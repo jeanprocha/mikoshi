@@ -32,8 +32,10 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
-import { join, sep } from 'path'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
+import { execFileSync } from 'child_process'
+import { dirname, join, resolve as resolverCaminho, sep } from 'path'
+import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
@@ -2168,6 +2170,371 @@ export function cutucadaSemEntrega(perna, atividade, pasta, chamadas = []) {
   return null
 }
 
+// =====================================================================================================================
+// G30 — MODO TESTE (docs/G30-MODO-TESTE.md; decisões do Jean em PENDENCIAS-V2, 28/10): a rodada de referência roda SEM o
+// Jean. Três peças, todas nesta ponte (não num processo à parte, §4: "sem cron, sem watcher, sem corrida com o vigia"):
+//  1. o DUBLÊ do Jean, dentro de `perguntar()` — a pergunta é gravada como sempre (a web mostra o cartão), espera-se
+//     `ritmoDoDubleMs` (20 s, decisão 4) e a própria ponte grava a `.resposta.json` com `respondidoPor: 'duble'`;
+//  2. os INSTANTÂNEOS por marco (§7): a cópia da pasta da atividade e o sha de cada repositório, em
+//     `~/regua/<referencia>/rodada-N/instantaneos/<etapa>/`, para `npm run teste -- etapa` recomeçar dali;
+//  3. o FIM DA RODADA (§5): no gate do merge (devolvido, decisão 2: "fechar sem merge, branches guardadas") ou na etapa
+//     `ate`, a ponte mede (`medir --json --gabarito`), grava MEDICAO.md/medicao.json na atividade e na régua, a linha do
+//     REGUA.md, marca `concluida` com `merge: 'nao-feito-teste'` e arquiva. A régua vive SÓ na VPS (`~/regua/`), nunca no
+//     repositório (decisão 1).
+// O que é puro está exportado e provado em `scripts/testar-agentes-pernas.mjs` (seção G30).
+// =====================================================================================================================
+
+/** Os marcos em que o instantâneo sai (G30 §7), na ordem do ciclo — o mesmo nome de `ETAPAS_DE_INSTANTANEO` em estado.ts. */
+export const ETAPAS_DE_INSTANTANEO = ['spec-aprovada', 'plano-aprovado', 'execucao-fechada', 'qa-aprovada', 'revisao-fechada']
+/** `ate` ↔ o CARTÃO em que a rodada para: o dublê não responde, a ponte fecha a rodada com o cartão aberto para o Jean ler (§4). */
+export const CARTAO_DA_ETAPA = { spec: 'gate-spec', plano: 'gate-plano', fechamento: 'gate-conclusao' }
+/** `ate` ↔ a FERRAMENTA depois da qual a rodada para (decisão 6: "execução" para em `entregar_para_qa`; a QA, no veredito). */
+export const FERRAMENTA_DA_ETAPA = { execucao: 'entregar_para_qa', qa: 'entregar_veredito_qa' }
+export const RITMO_PADRAO_DO_DUBLE_MS = 20_000
+/** O texto fixo da devolução do gate do merge — o mesmo começo de `MENSAGEM_SEM_MERGE_NO_TESTE` (arquiteta.ts), que o fim da rodada reconhece. */
+export const TEXTO_SEM_MERGE = 'rodada de teste: sem merge'
+
+/**
+ * O comando do cartão "Executar" (`executar_no_ambiente`): o bloco de código do texto. `null` sem bloco (um cartão de envio
+ * de pasta, um plano de publicação — que não são comandos de leitura de qualquer jeito).
+ */
+export function comandoDoCartao(texto) {
+  const m = /```[a-z]*\n([\s\S]*?)```/.exec(String(texto ?? ''))
+  return m ? m[1].trim() : null
+}
+
+/**
+ * Decisão 3 do G30 (Jean, 28/10): o dublê aprova um comando no ambiente só se é LEITURA ou se o alvo é o teste05/preview.
+ * Regra conservadora, por regex (a classificação do envelope não vem no bundle): um passo só, começando por um comando da
+ * lista fechada, sem redirecionamento para arquivo, sem encadeamento e sem `sudo`. Na dúvida, não é leitura — e o placar da
+ * rodada mostra "pediu comando fora do teste" (a negativa fica no JSONL como resposta do dublê).
+ */
+export function ehComandoDeLeitura(comando) {
+  const c = String(comando ?? '').trim()
+  if (!c || /[\n;&|>]|\bsudo\b|\brm\b|\bmv\b|\bchmod\b|\bchown\b/.test(c)) return false
+  const leitura = [
+    /^(cat|ls|head|tail|wc|grep|find|pwd|stat|du|df|file|which|tree|date|whoami|hostname|uptime|free|env|printenv)\b/,
+    /^git (fetch|log|status|diff|show|branch|rev-parse|remote -v|ls-files|describe)\b/,
+    /^(select|show|describe|explain)\b/i,
+    /^mysql\b.*\s-e\s+['"]\s*(select|show|describe|explain)\b/i,
+    /^psql\b.*\s-c\s+['"]\s*(select|\\d)/i,
+    /^curl\b(?!.*\s-X\s*(?!GET\b)\w+)(?!.*\s(-d|--data|-F|--form|--upload-file|-T)\b)/,
+    /^docker (ps|logs|images|inspect|stats)\b/,
+    /^php (-l|-v|-i|artisan (route:list|config:show|about|--version))\b/,
+    /^(composer show|npm (ls|-v)|node (-v|--version)|php --version)\b/
+  ]
+  return leitura.some((re) => re.test(c))
+}
+
+/** O alvo do cartão de comando: o nome entre aspas depois de `em "` (executar_no_ambiente, enviar_para_ambiente, publicar_no_ambiente). */
+export function alvoDoCartao(texto) {
+  const m = /\bem "([^"]+)"/.exec(String(texto ?? ''))
+  return m ? m[1] : null
+}
+
+/** O texto que a web grava quando o Jean clica num botão: `<rótulo> — <porquê>` (mikoshi-web, `textoDaPergunta`); o dublê imita para a ferramenta ler igual. */
+const textoDoBotao = (o) => `${o.rotulo} — ${o.porque}`
+
+/**
+ * O DUBLÊ DO JEAN (G30 §4), puro: dado o cartão e a marca de teste, o que ele faz. Devolve
+ *  `{ acao: 'responder', decisao, resposta: { texto, aprovado, respostas? }, motivo }` — a resposta a gravar depois do ritmo —, ou
+ *  `{ acao: 'parar', decisao: 'parar', motivo }` quando `ate` é a etapa deste cartão: ninguém responde, a ponte fecha a rodada com o
+ *  cartão aberto.
+ * A tabela da §4: gate-spec aprovado com `respostas` = a recomendação de cada pergunta (sem ela, a 1ª opção); gate-plano e
+ * gate-conclusao aprovados; pergunta com opções → a recomendada ou a 1ª, pulando "Parar aqui" (o teste quer ver o fluxo seguir);
+ * pergunta sem opções → "siga com a sua recomendação"; comando no ambiente ("Executar") → só leitura ou alvo teste05/preview;
+ * gate-merge → devolvido com o texto fixo (e a ponte entra no fim da §5, seja qual for o `ate`: o merge é a rodada inteira).
+ */
+export function respostaDoDuble(pergunta, teste) {
+  const tipo = String(pergunta?.tipo ?? 'pergunta')
+  const ate = String(teste?.ate ?? 'merge')
+  if (tipo === 'gate-merge') {
+    return { acao: 'responder', decisao: 'devolvido', resposta: { texto: `${TEXTO_SEM_MERGE} (G30 §3: a rodada fecha aqui, as branches ficam como referência).`, aprovado: false }, motivo: 'gate do merge: a rodada de teste nunca mergeia' }
+  }
+  if (CARTAO_DA_ETAPA[ate] === tipo) {
+    return { acao: 'parar', decisao: 'parar', motivo: `a rodada para em "${ate}": este cartão (${tipo}) fica aberto para o Jean ler; a ponte fecha a rodada sem responder` }
+  }
+  if (tipo === 'gate-spec') {
+    const respostas = {}
+    for (const p of pergunta?.spec?.perguntas ?? []) {
+      const opcoes = Array.isArray(p?.opcoes) ? p.opcoes : []
+      const escolhida = opcoes.find((o) => o?.rotulo === p?.recomendacao) ?? opcoes[0]
+      if (p?.id && escolhida?.rotulo) respostas[p.id] = String(escolhida.rotulo)
+    }
+    const n = Object.keys(respostas).length
+    return {
+      acao: 'responder',
+      decisao: 'aprovado',
+      resposta: { texto: 'Aprovado pelo dublê do Jean (rodada de teste).', aprovado: true, ...(n ? { respostas } : {}) },
+      motivo: `gate da SPEC aprovado${n ? `; ${n} pergunta(s) do cartão respondida(s) pela recomendação (ou a 1ª opção)` : ''}`
+    }
+  }
+  if (tipo === 'gate-plano' || tipo === 'gate-conclusao') {
+    return { acao: 'responder', decisao: 'aprovado', resposta: { texto: 'Aprovado pelo dublê do Jean (rodada de teste).', aprovado: true }, motivo: `${tipo} aprovado` }
+  }
+  const opcoes = Array.isArray(pergunta?.opcoes) ? pergunta.opcoes.filter((o) => o && typeof o.rotulo === 'string') : []
+  if (!opcoes.length) {
+    return {
+      acao: 'responder',
+      decisao: 'texto',
+      resposta: { texto: 'Siga com a sua recomendação; se não tem uma, escolha o caminho mais simples e registre em `decisoes`.', aprovado: false },
+      motivo: 'pergunta sem opções: o dublê manda seguir pela recomendação'
+    }
+  }
+  // Comando no ambiente: o cartão de `executar_no_ambiente`/`enviar_para_ambiente`/`publicar_no_ambiente` tem o botão "Executar"/"Executar o plano".
+  const executar = opcoes.find((o) => /^executar( o plano)?$/i.test(o.rotulo.trim()))
+  if (executar) {
+    const naoExecutar = opcoes.find((o) => /^n[aã]o executar$/i.test(o.rotulo.trim())) ?? { rotulo: 'Não executar', porque: 'nada roda' }
+    const comando = comandoDoCartao(pergunta.texto)
+    const alvo = alvoDoCartao(pergunta.texto)
+    const alvoDeTeste = !!alvo && /teste05|preview/i.test(alvo)
+    const leitura = comando !== null && ehComandoDeLeitura(comando)
+    if (leitura || alvoDeTeste) {
+      return { acao: 'responder', decisao: 'executar', resposta: { texto: textoDoBotao(executar), aprovado: false }, motivo: leitura ? 'comando de leitura' : `alvo de teste (${alvo})` }
+    }
+    const porque = comando === null ? 'não é um comando de leitura (envio ou plano de publicação)' : 'o comando não é só leitura'
+    return {
+      acao: 'responder',
+      decisao: 'nao-executar',
+      resposta: { texto: `${textoDoBotao(naoExecutar)} — rodada de teste: o dublê só aprova leitura ou o teste05/preview (decisão 3 do G30); ${porque}${alvo ? ` e o alvo é "${alvo}"` : ''}. Siga sem este passo ou proponha outro.`, aprovado: false },
+      motivo: `comando fora do teste: ${porque}${alvo ? ` (alvo ${alvo})` : ''}`
+    }
+  }
+  let escolhida = opcoes.find((o) => o.rotulo === pergunta?.recomendacao) ?? null
+  if (!escolhida) {
+    escolhida = opcoes[0]
+    if (/^parar aqui/i.test(escolhida.rotulo.trim()) && opcoes[1]) escolhida = opcoes[1]
+  }
+  return { acao: 'responder', decisao: 'opcao', resposta: { texto: textoDoBotao(escolhida), aprovado: false }, motivo: `opção "${escolhida.rotulo}" (${pergunta?.recomendacao === escolhida.rotulo ? 'a recomendada' : 'a primeira útil'})` }
+}
+
+/**
+ * Qual marco o resultado de uma ferramenta de entrega fecha (G30 §7), lendo o estado que ela deixou em disco. `null` quando não
+ * é marco (ferramenta comum, ferramenta que falhou, aprovação que não mudou o estado, ou segunda rodada da QA sem aprovado).
+ */
+export function etapaDoMarco(nomeCurto, ok, atividade, pasta) {
+  if (!ok || !atividade) return null
+  const estado = String(atividade.estado ?? '')
+  if (nomeCurto === 'aprovar_spec') return estado === 'plano' || !!atividade.specAprovadaEm ? 'spec-aprovada' : null
+  if (nomeCurto === 'aprovar_plano') return estado === 'executando' ? 'plano-aprovado' : null
+  if (nomeCurto === 'entregar_para_qa') return estado === 'qa' || estado === 'revisao' ? 'execucao-fechada' : null
+  if (nomeCurto === 'entregar_veredito_qa') {
+    const qa = pasta ? lerJsonSeguro(join(pasta, 'qa.json')) : null
+    return qa?.veredito === 'aprovado' || estado === 'revisao' ? 'qa-aprovada' : null
+  }
+  return null
+}
+
+/** `<home>/regua/<referencia>` e a pasta de uma rodada dela. */
+export const pastaDaReferencia = (home, referencia) => join(home, 'regua', referencia)
+export const pastaDaRodada = (home, referencia, rodada) => join(pastaDaReferencia(home, referencia), `rodada-${rodada}`)
+
+/** A próxima rodada livre em `~/regua/<referencia>/`: maior `rodada-N` existente + 1 (0 numa referência sem rodada). */
+export function proximaRodada(home, referencia) {
+  let maior = -1
+  try {
+    for (const nome of readdirSync(pastaDaReferencia(home, referencia))) {
+      const m = /^rodada-(\d+)$/.exec(nome)
+      if (m) maior = Math.max(maior, Number(m[1]))
+    }
+  } catch {
+    // sem a pasta da referência: primeira rodada
+  }
+  return maior + 1
+}
+
+/**
+ * A marca de teste como chega no `pedido.json` (a web, ou `npm run teste -- iniciar`), completada pela ponte: `rodada` (a próxima
+ * livre na régua, se não veio) e `regua` (a pasta da rodada). Devolve `{ ok: true, teste }` ou `{ ok: false, erro }` — marca
+ * inválida vira aviso e a sessão sobe como atividade de verdade (nunca derruba a ponte).
+ */
+export function completarTesteDoPedido(bruto, home) {
+  if (!bruto || typeof bruto !== 'object') return { ok: false, erro: 'teste: precisa ser um objeto { referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }' }
+  const referencia = String(bruto.referencia ?? '').trim()
+  if (!/^[a-z0-9][a-z0-9._-]*$/i.test(referencia)) return { ok: false, erro: 'teste.referencia: o nome da referência (docs/referencias/<referencia>/)' }
+  const desde = bruto.desde === undefined ? 'inicio' : String(bruto.desde)
+  if (!['inicio', ...ETAPAS_DE_INSTANTANEO.slice(0, 4)].includes(desde)) return { ok: false, erro: `teste.desde: inicio ou uma de ${ETAPAS_DE_INSTANTANEO.slice(0, 4).join(', ')}` }
+  const ate = bruto.ate === undefined ? 'merge' : String(bruto.ate)
+  if (!['spec', 'plano', 'execucao', 'qa', 'fechamento', 'merge'].includes(ate)) return { ok: false, erro: 'teste.ate: spec, plano, execucao, qa, fechamento ou merge' }
+  const ritmo = bruto.ritmoDoDubleMs === undefined ? RITMO_PADRAO_DO_DUBLE_MS : Number(bruto.ritmoDoDubleMs)
+  if (!Number.isInteger(ritmo) || ritmo < 0) return { ok: false, erro: 'teste.ritmoDoDubleMs: milissegundos, inteiro a partir de 0' }
+  const rodada = bruto.rodada === undefined || bruto.rodada === null ? proximaRodada(home, referencia) : Number(bruto.rodada)
+  if (!Number.isInteger(rodada) || rodada < 0) return { ok: false, erro: 'teste.rodada: inteiro a partir de 0' }
+  return { ok: true, teste: { referencia, rodada, desde, ate, ritmoDoDubleMs: ritmo, regua: pastaDaRodada(home, referencia, rodada) } }
+}
+
+/**
+ * O `gabarito.json` da referência: `MIKOSHI_REFERENCIAS`, depois `<pasta da ponte>/referencias` (a cópia vai junto com a ponte
+ * para a VPS), depois `docs/referencias` relativo ao cwd (o repositório, no teste seco). `null` sem gabarito — a medição sai
+ * sem placar, e a régua diz "sem gabarito".
+ */
+export function localizarGabarito(referencia, { base, cwd = process.cwd(), env = process.env } = {}) {
+  const raizes = [env.MIKOSHI_REFERENCIAS, base ? join(base, 'referencias') : null, join(cwd, 'docs', 'referencias')].filter(Boolean)
+  for (const r of raizes) {
+    const arquivo = join(r, referencia, 'gabarito.json')
+    if (existsSync(arquivo)) return arquivo
+  }
+  return null
+}
+
+/** O `medir-atividade.mjs`: na VPS mora na pasta da ponte; no repositório, em `scripts/` (pelo cwd ou ao lado deste arquivo). */
+export function localizarMedir({ base, cwd = process.cwd() } = {}) {
+  const candidatos = [base ? join(base, 'medir-atividade.mjs') : null, join(cwd, 'scripts', 'medir-atividade.mjs'), resolverCaminho(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'medir-atividade.mjs')].filter(Boolean)
+  return candidatos.find((c) => existsSync(c)) ?? null
+}
+
+/** Cabeçalho do `REGUA.md` (uma referência, uma tabela; uma linha por rodada). A coluna do juiz fica para quem grava o veredito dele. */
+export const CABECALHO_DA_REGUA = '| data | rodada | commit | min sem espera | custo | condução % | cartões | observações | placar | parou em | juiz | observações da rodada |\n|---|---|---|---|---|---|---|---|---|---|---|---|'
+
+/** A linha desta rodada no `REGUA.md`, a partir do `medicao.json` (o `--json` do medir; `null` quando a medição falhou). Pura. */
+/** O commit da plataforma para a régua: `MIKOSHI_COMMIT`, ou o arquivo `COMMIT` que o deploy grava ao lado da ponte (na VPS não há git). */
+export function commitDaPlataforma(env = process.env, pasta = dirname(fileURLToPath(import.meta.url))) {
+  if (env.MIKOSHI_COMMIT) return String(env.MIKOSHI_COMMIT).trim().slice(0, 12)
+  try { return readFileSync(join(pasta, 'COMMIT'), 'utf8').trim().slice(0, 12) || 'n/d' } catch { return 'n/d' }
+}
+
+export function linhaDaRegua({ medicao, rodada, paradoEm, commit = 'n/d', data = new Date().toISOString().slice(0, 10), nota = '' }) {
+  const c = medicao?.cabecalho ?? null
+  const min = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? String(Math.round(ms / 60000)) : 'n/d')
+  const usd = (v) => (typeof v === 'number' && Number.isFinite(v) ? `US$ ${v.toFixed(2)}` : 'n/d')
+  const pct = (v) => (typeof v === 'number' && Number.isFinite(v) ? `${Math.round(v * 100)}%` : 'n/d')
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : 'n/d')
+  const placar = medicao?.gabarito?.placar?.texto ?? 'sem gabarito'
+  const celula = (t) => String(t ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()
+  return `| ${data} | ${rodada} | ${celula(commit)} | ${min(c?.duracaoSemEsperaMs)} | ${usd(c?.custo?.totalUsd)} | ${pct(c?.custo?.conducaoFracao)} | ${n(c?.cartoesAoJean?.total)} | ${n(c?.observacoes?.total)} | ${placar} | ${celula(paradoEm)} | — | ${celula(nota)} |`
+}
+
+/** Acrescenta a linha ao `REGUA.md` da referência (cria o arquivo com o cabeçalho na primeira rodada). */
+export function acrescentarNaRegua(home, referencia, linha) {
+  const pasta = pastaDaReferencia(home, referencia)
+  mkdirSync(pasta, { recursive: true })
+  const arquivo = join(pasta, 'REGUA.md')
+  if (!existsSync(arquivo)) writeFileSync(arquivo, `# Régua — ${referencia}\n\nUma linha por rodada (G30 §5). Minutos sem espera, custo e condução % saem do \`medir\`; o placar, do gabarito; o juiz, do veredito de trajetória.\n\n${CABECALHO_DA_REGUA}\n`, 'utf8')
+  appendFileSync(arquivo, `${linha}\n`, 'utf8')
+  return arquivo
+}
+
+/** Os `fases/fase-N.diff` da pasta, em ordem numérica, como caminhos relativos à pasta da atividade. */
+export function diffsDasFases(pasta) {
+  try {
+    return readdirSync(join(pasta, 'fases'))
+      .filter((f) => /^fase-\d+\.diff$/.test(f))
+      .sort((a, b) => Number(/\d+/.exec(a)[0]) - Number(/\d+/.exec(b)[0]))
+      .map((f) => `fases/${f}`)
+  } catch {
+    return []
+  }
+}
+
+const gitLeitura = (pasta, args) => {
+  try {
+    return execFileSync('git', ['-C', pasta, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).trim()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Os repositórios do instantâneo (G30 §7): nome, pasta, branch da atividade, base, `baseSha` (o `origin/<base>`, ou a base local
+ * sem remoto), `sha` (o commit da branch da atividade quando ela existe no clone E está à frente da base; senão `null`, e a árvore
+ * se restaura aplicando os `diffs` sobre `baseSha`) e `diffs` (os `fases/fase-N.diff` gravados até o marco — num projeto com vários
+ * repositórios cada diff traz os três com o prefixo do repositório; a restauração filtra por ele). `baseDe(atividade, repo)` vem do
+ * bundle (`baseDoRepositorio`/`branchBaseDaAtividade`); sem ele, a base fica `null` e o sha também.
+ */
+export function repositoriosDoInstantaneo({ projeto, atividade, pasta, baseDe = () => null }) {
+  const lista = projeto?.repositorios?.length
+    ? projeto.repositorios.filter((r) => !r.somenteLeitura).map((r) => ({ nome: r.nome, pasta: r.pasta, repo: r }))
+    : projeto?.pasta
+      ? [{ nome: projeto.apelido ?? 'projeto', pasta: projeto.pasta, repo: null }]
+      : []
+  const diffs = diffsDasFases(pasta)
+  return lista.map(({ nome, pasta: pastaDoClone, repo }) => {
+    const branch = atividade?.branches?.[nome] ?? atividade?.branch ?? null
+    let base = null
+    try {
+      base = baseDe(atividade, repo) ?? null
+    } catch {
+      base = null
+    }
+    const baseSha = base ? (gitLeitura(pastaDoClone, ['rev-parse', '--verify', '--quiet', `origin/${base}`]) || gitLeitura(pastaDoClone, ['rev-parse', '--verify', '--quiet', base])) : null
+    const shaDaBranch = branch ? gitLeitura(pastaDoClone, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]) : null
+    const sha = shaDaBranch && shaDaBranch !== baseSha ? shaDaBranch : null
+    return { nome, pasta: pastaDoClone, branch, base, baseSha: baseSha || null, sha, diffs }
+  })
+}
+
+/**
+ * Grava o instantâneo de uma etapa (G30 §7): `instantaneos/<etapa>/atividade/` (cópia da pasta, ATÔMICA — pasta temporária ao
+ * lado e `rename`) e `instantaneo.json`. Idempotente: a etapa que já tem instantâneo não é regravada (o 1º `entregar_para_qa` é
+ * o marco, não o 2º depois de uma correção). Devolve `{ pasta, instantaneo }` ou `null` quando já existia.
+ */
+export function gravarInstantaneo({ etapa, teste, atividade, pasta, projeto, baseDe, agora = new Date() }) {
+  const destino = join(teste.regua, 'instantaneos', etapa)
+  if (existsSync(join(destino, 'instantaneo.json'))) return null
+  mkdirSync(destino, { recursive: true })
+  const temporaria = `${destino}.tmp-${process.pid}-${Date.now()}`
+  rmSync(temporaria, { recursive: true, force: true })
+  cpSync(pasta, join(temporaria, 'atividade'), { recursive: true })
+  const instantaneo = {
+    etapa,
+    em: agora.toISOString(),
+    slug: atividade.slug,
+    estado: atividade.estado,
+    referencia: teste.referencia,
+    rodada: teste.rodada,
+    repositorios: repositoriosDoInstantaneo({ projeto, atividade, pasta, baseDe })
+  }
+  writeFileSync(join(temporaria, 'instantaneo.json'), `${JSON.stringify(instantaneo, null, 2)}\n`, 'utf8')
+  rmSync(destino, { recursive: true, force: true })
+  renameSync(temporaria, destino)
+  return { pasta: destino, instantaneo }
+}
+
+/**
+ * Roda o `medir` sobre a pasta da atividade (G30 §5 itens 1 e 2): o `--json --gabarito` (vira `medicao.json`) e a saída de texto
+ * (vira `MEDICAO.md`). Nunca lança: falha vira `{ erro }` nos dois, e a rodada fecha do mesmo jeito — medir a menos não é motivo
+ * para deixar a atividade viva.
+ */
+export function medirRodada({ pasta, teste, home, base, cwd = process.cwd(), env = process.env }) {
+  const medir = localizarMedir({ base, cwd })
+  const gabarito = localizarGabarito(teste.referencia, { base, cwd, env })
+  if (!medir) return { medicao: null, texto: null, gabarito, erro: 'medir-atividade.mjs não está na pasta da ponte nem em scripts/' }
+  const rodar = (extra) => {
+    try {
+      return execFileSync(process.execPath, [medir, ...extra, ...(gabarito ? ['--gabarito', gabarito] : []), pasta], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...env, HOME: home, MIKOSHI_RAIZ: home }
+      })
+    } catch (err) {
+      const saida = String(err?.stderr || err?.message || err).trim()
+      throw new Error(saida.slice(0, 600))
+    }
+  }
+  let medicao = null
+  let texto = null
+  let erro = null
+  try {
+    medicao = JSON.parse(rodar(['--json']))
+  } catch (err) {
+    erro = `medir --json: ${String(err?.message || err)}`
+  }
+  try {
+    texto = rodar([])
+  } catch (err) {
+    erro = `${erro ? `${erro}; ` : ''}medir (texto): ${String(err?.message || err)}`
+  }
+  return { medicao, texto, gabarito, erro }
+}
+
+/**
+ * O estado do modo teste desta sessão (ver `prepararModoTeste`, dentro de `main()`): `null` fora dele. `perguntar()` o consulta
+ * em toda pergunta — a marca vale pelo DISCO (`atividade.json.teste` da viva) e, antes de a atividade existir (a PO na recebida),
+ * pela marca do pedido.
+ */
+let modoTeste = null
+
 const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
@@ -2461,6 +2828,24 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
   }
   enviar({ event: 'pergunta', ...pergunta })
 
+  // G30 §4 — o DUBLÊ DO JEAN. A pergunta já está no disco e no JSONL (a web mostra o cartão, a Frequência mostra o gate);
+  // numa rodada de teste a própria ponte grava a resposta depois de `ritmoDoDubleMs`, pela tabela de `respostaDoDuble`. A marca
+  // vale pelo disco (`atividade.json.teste`) ou, antes de a atividade existir, pelo pedido — ver `modoTeste.atual()`.
+  const testeDaRodada = modoTeste?.atual() ?? null
+  // G30 §7, o 5º marco: `concluir_atividade` aceito até o cartão do fim (gate do merge, ou gate da conclusão quando não há o que
+  // mergear) — o instantâneo `revisao-fechada` sai ANTES de o dublê responder, com a pasta como o fechamento a deixou.
+  if (testeDaRodada && (tipo === 'gate-merge' || tipo === 'gate-conclusao')) modoTeste.instantaneo('revisao-fechada')
+  const duble = testeDaRodada ? respostaDoDuble(pergunta, testeDaRodada) : null
+  if (duble?.acao === 'parar') {
+    // `ate` é a etapa deste cartão: ninguém responde. O `.pergunta.json` FICA (o Jean lê o cartão; o vigia o vê como "esperando
+    // o Jean" e não retoma), a ponte fecha a rodada (§5) e a ferramenta volta sem aprovação para a perna terminar.
+    enviar({ event: 'duble', tipo, decisao: 'parar', texto: duble.motivo })
+    return modoTeste.fimDaRodada(String(testeDaRodada.ate)).then(() => ({
+      texto: `${TEXTO_SEM_MERGE}: a rodada de teste parou em "${testeDaRodada.ate}" com este cartão aberto para o Jean — a ponte já mediu, gravou a régua e arquivou a atividade. Não há mais nada a fazer: encerre o turno.`,
+      aprovado: false
+    }))
+  }
+
   return new Promise((resolve) => {
     let resolvido = false
     // G.15 (g): fs.watch na pasta reage assim que `.resposta.json` aparece; o
@@ -2473,8 +2858,27 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     }
     const poll = setInterval(() => tentarLer(), POLL_DE_RESERVA_MS)
     poll.unref()
+    // G30 §4: o ritmo do dublê — 20 s por cartão (decisão 4), para a web mostrar o gate e a resposta e o `medir` descontar.
+    // Se o Jean responder antes (a web grava a `.resposta.json` dele), vale a dele e o dublê fica quieto. Sem `unref()` de
+    // propósito: é o dublê quem segura o processo até responder, como o Jean seguraria.
+    let temporizadorDoDuble = null
+    if (duble?.acao === 'responder') {
+      temporizadorDoDuble = setTimeout(() => {
+        temporizadorDoDuble = null
+        if (resolvido || existsSync(ARQUIVO_RESPOSTA)) return
+        try {
+          writeFileSync(ARQUIVO_RESPOSTA, JSON.stringify({ id, ...duble.resposta, respondidoPor: 'duble', em: new Date().toISOString() }, null, 2), 'utf8')
+          enviar({ event: 'duble', tipo, decisao: duble.decisao, texto: duble.motivo })
+        } catch (err) {
+          enviar({ event: 'erro', mensagem: `o dublê não conseguiu gravar a resposta: ${String(err)}` })
+          return
+        }
+        tentarLer()
+      }, testeDaRodada.ritmoDoDubleMs)
+    }
     function parar() {
       clearInterval(poll)
+      if (temporizadorDoDuble) clearTimeout(temporizadorDoDuble)
       try {
         watcher?.close()
       } catch {
@@ -2503,7 +2907,9 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
         const limpas = Object.fromEntries(Object.entries(r.respostas).filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]))
         if (Object.keys(limpas).length) resposta.respostas = limpas
       }
-      enviar({ event: 'resposta', id, tipo, ...resposta })
+      // G30 §4: a resposta do dublê sai no JSONL com `respondidoPor: 'duble'` — é por isto que o `medir` separa "esperas pelo
+      // Jean" (zero numa rodada de teste) de "ritmo do dublê", e a web mostra "respondido pelo dublê". A do Jean segue sem o campo.
+      enviar({ event: 'resposta', id, tipo, ...resposta, ...(r.respondidoPor === 'duble' ? { respondidoPor: 'duble' } : {}) })
       // Uma atividade fechou aqui e esta pergunta é a conversa seguinte: o laço de pernas abre sessão nova.
       if (tipo === 'pergunta' && contextoDaSessao && devePedirSessaoNova({ modo: contextoDaSessao.modo, encerrada: encerradaNaSessao, viva: atividadeViva(contextoDaSessao.home, contextoDaSessao.apelido) })) {
         sessaoNovaPendente = { encerrada: encerradaNaSessao, pergunta: texto, resposta: resposta.texto }
@@ -2531,7 +2937,7 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
  * Diferença única para o `perguntar`: aqui não se espera nada. Avisar não é
  * perguntar — a atividade já acabou, não há o que aguardar.
  */
-function avisar({ tipo, atividade, texto, frase, boletim }) {
+function avisar({ tipo, atividade, texto, frase, boletim, ...extras }) {
   const aviso = {
     id: `${Date.now()}`,
     tipo,
@@ -2543,7 +2949,9 @@ function avisar({ tipo, atividade, texto, frase, boletim }) {
     // agora a exigem); `parada`/`conflito` nunca mandam.
     ...(frase ? { frase } : {}),
     // G.24 §3.C: idem — só `concluir_atividade` manda `boletim`.
-    ...(boletim ? { boletim } : {})
+    ...(boletim ? { boletim } : {}),
+    // G30 §5: o aviso `rodada-de-teste` leva `placar`, `regua` e `paradoEm` — campos próprios, que só ele manda.
+    ...extras
   }
   try {
     writeFileSync(ARQUIVO_AVISO, JSON.stringify(aviso, null, 2), 'utf8')
@@ -2826,7 +3234,12 @@ async function carregarFerramentas() {
       planoDeIntegracoes: mod.planoDeIntegracoes ?? null,
       validarRepositorios: mod.validarRepositorios ?? null,
       blocoRepositorios: mod.blocoRepositorios ?? null,
-      blocoContextoDoProjeto: mod.blocoContextoDoProjeto ?? null
+      blocoContextoDoProjeto: mod.blocoContextoDoProjeto ?? null,
+      // G30: o instantâneo precisa da base de cada repositório e o fim da rodada devolve os clones à base (as branches ficam).
+      // Mesmo import, mesma regra: ausentes num bundle antigo, o instantâneo sai sem sha e os clones ficam onde estão.
+      baseDoRepositorio: mod.baseDoRepositorio ?? null,
+      branchBaseDaAtividade: mod.branchBaseDaAtividade ?? null,
+      devolverClonesABase: mod.devolverClonesABase ?? null
     }
   } catch (err) {
     enviar({
@@ -2921,6 +3334,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       projeto: msg.projeto,
       home: msg.home,
       modo,
+      // G30 §3: a marca de teste do `pedido.json` (a web, "Abrir como teste"; ou `npm run teste -- iniciar`). Ausente = de sempre.
+      ...(msg.teste ? { teste: msg.teste } : {}),
       ...(modo === 'exec-spec' || modo === 'exec-plan' ? { documento: deJson64(msg.documentoBase64) } : {}),
       ...(modo === 'exec-plan' ? { plano: deJson64(msg.planoBase64) } : {})
     }).catch((err) => {
@@ -2939,6 +3354,173 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     })
   }
 })
+
+/**
+ * G30 — o estado do MODO TESTE de uma sessão (guardado em `modoTeste`, acima, para `perguntar()` alcançar). Tudo o que lê a
+ * atividade lê do DISCO na hora (`atividadeViva` + `atividade.json`): a marca pode nascer no meio da sessão (o `iniciar_atividade`
+ * da PO) e a pasta muda de nome (`-teste-N`) e de lugar (backlog) ao longo da rodada.
+ *  - `atual()`: a marca que vale agora — a da atividade viva, ou a do pedido enquanto a atividade não existe (a PO na recebida);
+ *  - `aoResultadoDeFerramenta()`: os marcos (§7) e o fim na etapa `ate`/no gate do merge devolvido (§5); devolve `true` quando a
+ *    rodada fechou, e a perna é interrompida;
+ *  - `fimDaRodada()`: a §5 — a sessão copiada para a pasta, `concluirRodadaDeTeste` (concluida, `merge: 'nao-feito-teste'`,
+ *    `paradoEm`, arquivo), clones à base (branches ficam), `medir --json --gabarito` + texto em `medicao.json`/`MEDICAO.md` (na
+ *    atividade e na régua), a linha do `REGUA.md` e o aviso `rodada-de-teste`. Idempotente: a segunda chamada não faz nada.
+ */
+function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd = null, fecharContaDaConducao = null }) {
+  const apelido = projeto.apelido
+  // A base de cada repositório, pelo bundle: multi-repo por `baseDoRepositorio` (ambientes.json do repositório, senão a ficha);
+  // uma pasta só por `branchBaseDaAtividade` (o ambiente declarado). Sem as funções (bundle antigo), base e sha ficam `null`.
+  const baseDe = (atividade, repo) => {
+    if (repo && typeof ferramentas.baseDoRepositorio === 'function') return ferramentas.baseDoRepositorio(atividade, repo) ?? null
+    if (!repo && typeof ferramentas.branchBaseDaAtividade === 'function') return ferramentas.branchBaseDaAtividade({ projeto, home, base: BASE }, atividade) ?? null
+    return null
+  }
+  const lerViva = () => {
+    const viva = atividadeViva(home, apelido)
+    const atividade = viva ? lerJsonSeguro(join(viva.pasta, 'atividade.json')) : null
+    return { viva, atividade }
+  }
+  const marcaValida = (t) => !!t && typeof t === 'object' && typeof t.referencia === 'string' && typeof t.regua === 'string' && Number.isInteger(t.rodada)
+  return {
+    sessao: testeDaSessao,
+    slug: null,
+    pasta: null,
+    encerrada: false,
+    paradoEm: null,
+    /** A última marca lida do disco neste processo: vale depois de a atividade ser arquivada (o `concluir_atividade` do gate-conclusao fecha antes de o fim da rodada rodar). */
+    ultima: null,
+    atual() {
+      const { viva, atividade } = lerViva()
+      if (viva) {
+        this.slug = viva.slug
+        this.pasta = viva.pasta
+        if (marcaValida(atividade?.teste)) {
+          this.ultima = atividade.teste
+          return atividade.teste
+        }
+        // Atividade viva SEM a marca e sessão com marca: só a casca `recebida` (a PO ainda vai abrir a atividade) herda o pedido —
+        // uma atividade de verdade em curso nunca ganha dublê por causa de um pedido de teste que chegou depois.
+        return viva.estado === 'recebida' ? this.sessao : null
+      }
+      return this.ultima ?? this.sessao
+    },
+    instantaneo(etapa) {
+      const { viva, atividade } = lerViva()
+      if (!viva || !marcaValida(atividade?.teste)) return null
+      try {
+        const r = gravarInstantaneo({ etapa, teste: atividade.teste, atividade, pasta: viva.pasta, projeto, baseDe })
+        if (r) enviar({ event: 'instantaneo', etapa, slug: viva.slug, pasta: r.pasta, repositorios: r.instantaneo.repositorios.map(({ nome, branch, base, baseSha, sha, diffs }) => ({ nome, branch, base, baseSha, sha, diffs: diffs.length })) })
+        return r
+      } catch (err) {
+        enviar({ event: 'aviso', tipo: 'instantaneo', texto: `não consegui gravar o instantâneo "${etapa}": ${String(err?.message || err)}` })
+        return null
+      }
+    },
+    async aoResultadoDeFerramenta(nomeCurto, ok, textoDoResultadoDaFerramenta) {
+      if (this.encerrada) return false
+      const teste = this.atual()
+      if (!teste) return false
+      const { viva, atividade } = lerViva()
+      const etapa = etapaDoMarco(nomeCurto, ok, atividade, viva?.pasta)
+      if (etapa) this.instantaneo(etapa)
+      if (ok && FERRAMENTA_DA_ETAPA[teste.ate] === nomeCurto) {
+        await this.fimDaRodada(teste.ate)
+        return true
+      }
+      if (nomeCurto === 'concluir_atividade') {
+        // O gate do merge devolvido pelo dublê (o texto fixo da recusa) OU a atividade já fechada pelo handler (gate-conclusao
+        // aprovado, ou projeto sem gate): nos dois casos o fim da §5 é agora.
+        const chegouAoMerge = String(textoDoResultadoDaFerramenta ?? '').includes(TEXTO_SEM_MERGE)
+        const fechada = !viva && !!this.slug && lerJsonSeguro(join(home, 'backlog', this.slug, 'atividade.json'))?.estado === 'concluida'
+        if (chegouAoMerge || fechada) {
+          await this.fimDaRodada('merge')
+          return true
+        }
+      }
+      return false
+    },
+    async fimDaRodada(paradoEm) {
+      if (this.encerrada) return
+      this.encerrada = true
+      this.paradoEm = paradoEm
+      const teste = this.atual()
+      const { viva, atividade: atividadeViva_ } = lerViva()
+      const slug = viva?.slug ?? this.slug
+      if (!teste || !slug) {
+        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `o fim da rodada de teste chegou sem atividade (parou em ${paradoEm}) — nada a medir.` })
+        return
+      }
+      this.slug = slug
+      const atividadeAntes = atividadeViva_ ?? lerJsonSeguro(join(home, 'backlog', slug, 'atividade.json'))
+      // O que a condução gastou até aqui é desta rodada (mesmo recorte de `concluir_atividade`).
+      if (viva && custoDaConducaoUsd) registrar((svc) => svc?.registrarCustoConducao(custoDaConducaoUsd()))
+      // A sessão vai para a pasta ANTES de arquivar — é o que `antesDeArquivar` faria no serviço das ferramentas.
+      if (viva) copiarSessaoParaAtividade(viva.pasta)
+      let fecho = null
+      registrar((svc) => {
+        fecho = svc?.concluirRodadaDeTeste(slug, paradoEm) ?? null
+      })
+      if (!fecho?.ok) enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui fechar a rodada de teste como concluída sem merge: ${fecho?.mensagem ?? 'serviço de atividades indisponível'}` })
+      else if (viva) fecharContaDaConducao?.()
+      const pasta = fecho?.pasta ?? join(home, 'backlog', slug)
+      // Decisão 2 do Jean: as branches FICAM (locais e remotas) como referência da rodada; só os clones voltam à base.
+      if (atividadeAntes && typeof ferramentas.devolverClonesABase === 'function') {
+        try {
+          const linhas = ferramentas.devolverClonesABase({ projeto, home, base: BASE }, atividadeAntes)
+          if (linhas.length) enviar({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois da rodada de teste:\n${linhas.join('\n')}` })
+        } catch (err) {
+          enviar({ event: 'aviso', tipo: 'clone-na-base', texto: `não consegui devolver os clones à base: ${String(err?.message || err)}` })
+        }
+      }
+      // §5 itens 1 e 2: a medição, na atividade e na régua.
+      const m = medirRodada({ pasta, teste, home, base: BASE })
+      const em = new Date().toISOString()
+      const cabecalhoDaRodada = { referencia: teste.referencia, rodada: teste.rodada, desde: teste.desde, ate: teste.ate, paradoEm, slug, em, gabarito: m.gabarito, ...(m.erro ? { erro: m.erro } : {}) }
+      const medicaoJson = m.medicao ? { ...m.medicao, rodadaDeTeste: cabecalhoDaRodada } : { rodadaDeTeste: cabecalhoDaRodada }
+      const medicaoMd =
+        `# Medição — ${teste.referencia}, rodada ${teste.rodada}\n\n` +
+        `- atividade: \`${slug}\`\n- desde: ${teste.desde} · até: ${teste.ate} · parou em: **${paradoEm}**\n- gabarito: ${m.gabarito ?? 'não encontrado (sem placar)'}\n- medido em: ${em}\n` +
+        (m.erro ? `- ⚠ a medição falhou: ${m.erro}\n` : '') +
+        `\n## O que o medir disse\n\n\`\`\`\n${m.texto ?? '(sem saída)'}\n\`\`\`\n`
+      try {
+        mkdirSync(teste.regua, { recursive: true })
+        for (const dir of [pasta, teste.regua]) {
+          writeFileSync(join(dir, 'medicao.json'), `${JSON.stringify(medicaoJson, null, 2)}\n`, 'utf8')
+          writeFileSync(join(dir, 'MEDICAO.md'), medicaoMd, 'utf8')
+        }
+      } catch (err) {
+        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui gravar a medição: ${String(err?.message || err)}` })
+      }
+      // §5 item 5: a linha da régua. `MIKOSHI_COMMIT` é o commit da plataforma (na VPS não há git da ponte); sem ele, "n/d".
+      const placar = m.medicao?.gabarito?.placar ?? null
+      let arquivoRegua = null
+      try {
+        arquivoRegua = acrescentarNaRegua(
+          home,
+          teste.referencia,
+          linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm, commit: commitDaPlataforma(), nota: m.erro ? `medição falhou: ${m.erro.slice(0, 80)}` : m.gabarito ? `desde ${teste.desde}` : `sem gabarito; desde ${teste.desde}` })
+        )
+      } catch (err) {
+        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui escrever a linha da régua: ${String(err?.message || err)}` })
+      }
+      avisar({
+        tipo: 'rodada-de-teste',
+        atividade: { titulo: atividadeAntes?.titulo ?? slug, slug },
+        texto: `Rodada de teste ${teste.rodada} da referência **${teste.referencia}** encerrada em "${paradoEm}", sem merge (as branches ficam como referência). Placar do gabarito: ${placar?.texto ?? 'sem gabarito'}. Medição em ${join(pasta, 'MEDICAO.md')} e na régua ${teste.regua}${arquivoRegua ? ` (linha em ${arquivoRegua})` : ''}.`,
+        frase: `Rodada de teste ${teste.rodada} encerrada: placar ${placar?.texto ?? 'sem gabarito'}.`,
+        placar,
+        regua: teste.regua,
+        paradoEm,
+        referencia: teste.referencia,
+        rodada: teste.rodada
+      })
+    },
+    /** O que o juiz precisa quando a rodada parou antes de `concluir_atividade` (ver o fim de `main()`). */
+    encerramentoParaOJuiz() {
+      return this.encerrada && this.slug ? { home, slug: this.slug, estado: 'concluida' } : null
+    }
+  }
+}
 
 /**
  * `queryFn`/`ferramentas`/`contratos`/`sair` são injetáveis — mesmo padrão de
@@ -2986,10 +3568,13 @@ export async function main({
   // pelo stdin, por `MIKOSHI_SEM_FUNDO=1` — para a simulação não gastar um token. `undefined` = os de verdade; `null` = nenhum.
   historiador: historiadorInjetado,
   juiz: juizInjetado,
+  // G30 §3: a marca de teste do pedido (`{ referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }`); `null` = atividade de verdade.
+  teste = null,
   sair = (codigo) => process.exit(codigo)
 }) {
   mensagemDoJean = mensagemJean || ''
   contextoPorSessao.limpar()
+  modoTeste = null
   const ferramentas = ferramentasInjetadas ?? (await carregarFerramentas())
   if (!ferramentas) {
     sair(1)
@@ -3279,6 +3864,30 @@ export async function main({
     }
   }
 
+  // --- G30: o modo teste desta sessão ------------------------------------------------------------------------------------
+  // A marca do pedido é completada aqui (`rodada` = a próxima livre na régua, `regua` = a pasta dela) e vai às ferramentas por
+  // `criar({ teste })`: `iniciar_atividade`/`assumir_atividade` a copiam para o `atividade.json`. Marca inválida é aviso, não
+  // erro — a sessão sobe como atividade de verdade. Só no ciclo de verdade (os modos não têm cartão de ciclo) e com os papéis
+  // ligados (o fim da rodada fecha pelo `AtividadeService`).
+  let testeDaSessao = null
+  if (teste && !modo) {
+    const c = completarTesteDoPedido(teste, home)
+    if (c.ok) {
+      testeDaSessao = c.teste
+      // A pasta da rodada na régua nasce já: é ela que reserva o número (`proximaRodada` conta por ela) — uma rodada que morre
+      // antes do primeiro marco não deixa a seguinte reusar o número. Falha aqui não derruba a sessão.
+      try {
+        mkdirSync(testeDaSessao.regua, { recursive: true })
+      } catch {
+        // sem a pasta, o instantâneo/fim tentam de novo
+      }
+    } else enviar({ event: 'aviso', tipo: 'teste-invalido', texto: `A marca de teste do pedido veio inválida (${c.erro}) — seguindo como atividade de verdade, com o Jean nos cartões.` })
+  }
+  if (!modo && projeto?.apelido && atividadesSvc) {
+    modoTeste = prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd, fecharContaDaConducao })
+    if (testeDaSessao) enviar({ event: 'modo-teste', referencia: testeDaSessao.referencia, rodada: testeDaSessao.rodada, desde: testeDaSessao.desde, ate: testeDaSessao.ate, ritmoDoDubleMs: testeDaSessao.ritmoDoDubleMs, regua: testeDaSessao.regua })
+  }
+
   const servidor = criar({
     home,
     base: BASE,
@@ -3308,7 +3917,9 @@ export async function main({
     // `blocoExecSpec`/`blocoExecPlan` no `systemPrompt`, acima — repassado
     // para `iniciar_atividade` gravar `Atividade.modo` e `Atividade.criterios`
     // em código, sem depender de a arquiteta reescrever o que já leu.
-    ...(modo === 'exec-spec' || modo === 'exec-plan' ? { modo, documento } : {})
+    ...(modo === 'exec-spec' || modo === 'exec-plan' ? { modo, documento } : {}),
+    // G30 §3: a marca de teste completada, para `iniciar_atividade`/`assumir_atividade` copiarem (as ferramentas não leem o pedido).
+    ...(testeDaSessao ? { teste: testeDaSessao } : {})
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem
@@ -3824,6 +4435,8 @@ ${lancado}` : abertura
     forkCorrente = false
     let trocouNestaPerna = false
     let abrindoSessaoNova = false
+    /** G30: a rodada de teste fechou nesta perna (fim da §5) e a query foi interrompida de propósito. */
+    let encerrandoRodada = false
     /** Item C: a mensagem `user` corrente trouxe o `tool_result` de uma ferramenta de entrega? (ver `FERRAMENTAS_DE_ENTREGA`) */
     let respondeuEntrega = false
 
@@ -3984,6 +4597,15 @@ ${lancado}` : abertura
               ms: info ? Date.now() - info.em : null,
               ...(resumo !== undefined ? { resumo } : {})
             })
+            // G30 §5 e §7: o resultado de uma ferramenta de entrega é um MARCO (instantâneo) e, na etapa `ate` ou depois do gate
+            // do merge devolvido, o FIM da rodada — a ponte mede, grava a régua e arquiva; a perna é interrompida logo abaixo.
+            if (modoTeste && !encerrandoRodada) {
+              const encerrou = await modoTeste.aoResultadoDeFerramenta(nomeCurto, ok, textoDoResultado(bloco.content))
+              if (encerrou) {
+                encerrandoRodada = true
+                await queryAtual.interrupt()
+              }
+            }
           }
         } else if (msg.type === 'system' && msg.subtype === 'compact_boundary') {
           // Item 19: até esta mudança, `handle()` — aqui, este `for await` —
@@ -4013,6 +4635,11 @@ ${lancado}` : abertura
         // pelo `perguntar()`; a conversa velha não continua. O `interrupt()` é o mesmo da troca de modelo.
         if (sessaoNovaPendente && !abrindoSessaoNova && !trocouNestaPerna) {
           abrindoSessaoNova = true
+          await queryAtual.interrupt()
+        }
+        // G30: a rodada fechou dentro de `perguntar()` (`ate` num cartão) — a perna não tem mais o que fazer; interrompe aqui.
+        if (modoTeste?.encerrada && !encerrandoRodada) {
+          encerrandoRodada = true
           await queryAtual.interrupt()
         }
         if (trocaPendente && !jaTrocouModelo) {
@@ -4054,6 +4681,9 @@ ${lancado}` : abertura
       if (abrindoSessaoNova) {
         // Mesma lógica da troca de modelo: o `interrupt()` derrubou o `for await`, e isso é esperado.
         enviar({ event: 'sessao-nova-aviso', mensagem: `conversa encerrada para abrir sessão nova: ${String(err?.message || err)}` })
+      } else if (encerrandoRodada) {
+        // G30: o `interrupt()` do fim da rodada derrubou o `for await` — esperado, a atividade já está fechada e medida.
+        enviar({ event: 'rodada-de-teste-aviso', mensagem: `perna interrompida no fim da rodada de teste: ${String(err?.message || err)}` })
       } else if (trocaDePapel) {
         // Mesma lógica: o `interrupt()` que passa a bola de um papel ao outro derrubou o `for await`, e isso é esperado.
         enviar({ event: 'agente-troca-aviso', mensagem: `perna do papel ${pernaCorrente.papel} interrompida para passar a bola a ${trocaDePapel.papel}: ${String(err?.message || err)}` })
@@ -4098,6 +4728,14 @@ ${lancado}` : abertura
       subtype = 'success'
       resultadoTexto = ''
       continue
+    }
+
+    // G30 §5: a rodada de teste fechou (medida, régua gravada, atividade arquivada) — não há perna seguinte nem pergunta a fazer:
+    // o processo termina como no fim de qualquer turno (turno-fim, historiador, cauda, juiz).
+    if (modoTeste?.encerrada && !foiInterrompido) {
+      subtype = 'success'
+      resultadoTexto = resultadoTexto || `Rodada de teste encerrada (parou em ${modoTeste.paradoEm ?? 'fim'}).`
+      break
     }
 
     if (abrindoSessaoNova && sessaoNovaPendente && !foiInterrompido) {
@@ -4264,7 +4902,9 @@ ${lancado}` : abertura
   // (`TIMEOUT_FECHAR_MS`, `ponte/juiz.mjs`) — "é fim de processo, ninguém
   // espera": nunca trava `sair(0)` além disso.
   if (juiz) {
-    const dadosEncerramento = ouvinteJuiz?.encerramentoDetectado?.()
+    // G30 §5 item 6: o juiz roda como hoje no fim do processo. Numa rodada parada ANTES de `concluir_atividade` (ate = spec,
+    // plano, execucao, qa) o ouvinte não viu a ferramenta de fechamento — o modo teste diz ao juiz que a atividade fechou.
+    const dadosEncerramento = ouvinteJuiz?.encerramentoDetectado?.() ?? modoTeste?.encerramentoParaOJuiz?.() ?? null
     if (dadosEncerramento) juiz.aoProcessoFim(dadosEncerramento)
     await juiz.fechar()
   }

@@ -41,7 +41,7 @@
  *       Sonnet (variável com Haiku é ignorada, com aviso), QA pelo `plano.json.qa.modelo` (Sonnet por padrão), `decidir_teste` do techlead.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -255,12 +255,18 @@ function queryDeRoteiro(roteiro, capt) {
 /** Preço de mentira, mas por modelo: Opus 5 por mil tokens de saída, os outros 1 — dá para conferir a soma por papel de cabeça. */
 const ESTIMAR = (modelo, uso) => ((uso.output_tokens ?? 0) / 1000) * (/opus/.test(modelo ?? '') ? 5 : 1)
 
-async function rodar(instancia, { roteiro = [{}], modo, pedido = 'faça o trabalho', mensagemJean = pedido, contratos = CONTRATOS, estimar = ESTIMAR, extras = {}, ferramentasExtras = {}, documento, plano } = {}) {
+async function rodar(instancia, { roteiro = [{}], modo, pedido = 'faça o trabalho', mensagemJean = pedido, contratos = CONTRATOS, estimar = ESTIMAR, extras = {}, ferramentasExtras = {}, documento, plano, espelharJsonl = false } = {}) {
   const capt = []
   capt.criarOpts = null
   const saida = []
   const original = process.stdout.write.bind(process.stdout)
-  process.stdout.write = (l) => (saida.push(String(l)), true)
+  // `espelharJsonl` (G30): na VPS o stdout da ponte É o `arq-<apelido>.jsonl` (rodar-arquiteta.sh); o fim da rodada de teste copia
+  // esse arquivo para a atividade e o `medir` lê dele — então o teste que mede precisa do espelho em disco.
+  process.stdout.write = (l) => {
+    saida.push(String(l))
+    if (espelharJsonl) appendFileSync(join(sessoes, 'arq-teste.jsonl'), String(l))
+    return true
+  }
   try {
     await instancia.main({
       pedido,
@@ -2025,6 +2031,206 @@ try {
     conferir('ultimaRespostaDoJeanAQa: sem pergunta da QA, null; pergunta sem resposta, null', ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'techlead', id: 'x', texto: 't' }, { event: 'resposta', id: 'x', texto: 'r' }]) === null && ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'qa', id: 'x', texto: 't' }]) === null)
     rmSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true, force: true })
   }
+
+  // =========================================================================
+  // G30 — MODO TESTE (docs/G30-MODO-TESTE.md; decisões do Jean em PENDENCIAS-V2, 28/10): o dublê do Jean em `perguntar()`
+  // responde cada tipo de cartão como a tabela da §4 diz (com `respondidoPor: 'duble'`), `ate` para no lugar certo, os
+  // instantâneos saem nos 5 marcos com `instantaneo.json`, e o fim da rodada (§5) mede, grava a régua e fecha SEM merge.
+  // =========================================================================
+  console.log('\n(G30-a) O dublê, puro: a tabela da §4')
+  {
+    const t = { referencia: 'ref-lab', rodada: 1, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 10, regua: join(home, 'regua', 'ref-lab', 'rodada-1') }
+    const spec = ponte.respostaDoDuble({ tipo: 'gate-spec', texto: 'x', spec: { perguntas: [{ id: 'p1', opcoes: [{ rotulo: 'A', porque: 'a' }, { rotulo: 'B', porque: 'b' }], recomendacao: 'B' }, { id: 'p2', opcoes: [{ rotulo: 'C', porque: 'c' }, { rotulo: 'D', porque: 'd' }] }] } }, t)
+    conferir('gate-spec: aprovado, respostas = a recomendação (p1: B) ou a 1ª opção (p2: C)', spec.acao === 'responder' && spec.decisao === 'aprovado' && spec.resposta.aprovado === true && JSON.stringify(spec.resposta.respostas) === '{"p1":"B","p2":"C"}', JSON.stringify(spec))
+    conferir('gate-plano e gate-conclusao: aprovados', ['gate-plano', 'gate-conclusao'].every((tipo) => ponte.respostaDoDuble({ tipo, texto: 'x' }, t).resposta.aprovado === true))
+    const rec = ponte.respostaDoDuble({ tipo: 'pergunta', texto: 'x', opcoes: [{ rotulo: 'Um', porque: 'p1' }, { rotulo: 'Dois', porque: 'p2' }], recomendacao: 'Dois' }, t)
+    const primeira = ponte.respostaDoDuble({ tipo: 'pergunta', texto: 'x', opcoes: [{ rotulo: 'Um', porque: 'p1' }, { rotulo: 'Dois', porque: 'p2' }] }, t)
+    const pular = ponte.respostaDoDuble({ tipo: 'pergunta', texto: 'x', opcoes: [{ rotulo: 'Parar aqui', porque: 'registrar' }, { rotulo: 'Atacar agora', porque: 'seguir' }] }, t)
+    conferir('pergunta com opções: a recomendada ("Dois — p2", no formato do botão da web); sem recomendação, a 1ª; "Parar aqui" em 1º pula para a 2ª', rec.resposta.texto === 'Dois — p2' && primeira.resposta.texto === 'Um — p1' && pular.resposta.texto === 'Atacar agora — seguir', JSON.stringify([rec, primeira, pular]))
+    conferir('pergunta sem opções: "Siga com a sua recomendação…"', ponte.respostaDoDuble({ tipo: 'pergunta', texto: 'qual?' }, t).resposta.texto.startsWith('Siga com a sua recomendação'))
+    const cartao = (ambiente, cmd) => ({ tipo: 'pergunta', texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta /srv/x)?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ver`, opcoes: [{ rotulo: 'Executar', porque: 'Roda exatamente este comando, uma vez, no servidor.' }, { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }] })
+    const leitura = ponte.respostaDoDuble(cartao('homologacao', 'cat /srv/x/app.log'), t)
+    const escrita = ponte.respostaDoDuble(cartao('homologacao', 'rm -rf /srv/x/cache'), t)
+    const noTeste05 = ponte.respostaDoDuble(cartao('teste05', 'git pull --ff-only origin 6.6.0.1'), t)
+    conferir('comando no ambiente: leitura aprova ("Executar — …"); escrita fora do teste05 nega ("Não executar — …" com o motivo); escrita no teste05 aprova', leitura.decisao === 'executar' && leitura.resposta.texto.startsWith('Executar — ') && escrita.decisao === 'nao-executar' && escrita.resposta.texto.startsWith('Não executar — ') && escrita.resposta.texto.includes('só aprova leitura ou o teste05/preview') && noTeste05.decisao === 'executar', JSON.stringify([leitura, escrita, noTeste05]))
+    conferir('ehComandoDeLeitura: cat/ls/git log/SELECT/curl GET/docker ps/php -l sim; rm, >, sudo, git push, curl -X POST, encadeamento não', ['cat a', 'ls -la', 'git log -3', "mysql -e 'SELECT 1'", 'SELECT * FROM os', 'curl -s http://x/api', 'curl -X GET http://x', 'docker ps', 'php -l a.php'].every(ponte.ehComandoDeLeitura) && ['rm a', 'cat a > b', 'sudo ls', 'git push', 'curl -X POST http://x', 'ls; rm a', 'ls && rm a', 'php artisan migrate'].every((c) => !ponte.ehComandoDeLeitura(c)))
+    const merge = ponte.respostaDoDuble({ tipo: 'gate-merge', texto: 'x' }, t)
+    conferir('gate-merge: devolvido com o texto fixo "rodada de teste: sem merge", seja qual for o ate', merge.decisao === 'devolvido' && merge.resposta.aprovado === false && merge.resposta.texto.startsWith(ponte.TEXTO_SEM_MERGE) && ponte.respostaDoDuble({ tipo: 'gate-merge', texto: 'x' }, { ...t, ate: 'spec' }).decisao === 'devolvido')
+    conferir('ate = spec ↔ gate-spec, plano ↔ gate-plano, fechamento ↔ gate-conclusao: o dublê NÃO responde (parar); os outros cartões seguem', ponte.respostaDoDuble({ tipo: 'gate-spec', texto: 'x' }, { ...t, ate: 'spec' }).acao === 'parar' && ponte.respostaDoDuble({ tipo: 'gate-plano', texto: 'x' }, { ...t, ate: 'plano' }).acao === 'parar' && ponte.respostaDoDuble({ tipo: 'gate-conclusao', texto: 'x' }, { ...t, ate: 'fechamento' }).acao === 'parar' && ponte.respostaDoDuble({ tipo: 'gate-spec', texto: 'x' }, { ...t, ate: 'plano' }).acao === 'responder')
+    conferir('etapaDoMarco: aprovar_spec → plano = spec-aprovada; aprovar_plano → executando = plano-aprovado; entregar_para_qa → qa = execucao-fechada; entregar_veredito_qa aprovado = qa-aprovada; ferramenta que falhou ou comum = null', ponte.etapaDoMarco('aprovar_spec', true, { estado: 'plano' }) === 'spec-aprovada' && ponte.etapaDoMarco('aprovar_spec', true, { estado: 'spec' }) === null && ponte.etapaDoMarco('aprovar_plano', true, { estado: 'executando' }) === 'plano-aprovado' && ponte.etapaDoMarco('entregar_para_qa', true, { estado: 'qa' }) === 'execucao-fechada' && ponte.etapaDoMarco('entregar_veredito_qa', true, { estado: 'revisao' }) === 'qa-aprovada' && ponte.etapaDoMarco('entregar_veredito_qa', true, { estado: 'executando' }, null) === null && ponte.etapaDoMarco('aprovar_plano', false, { estado: 'executando' }) === null && ponte.etapaDoMarco('marcar_fase', true, { estado: 'executando' }) === null)
+    rmSync(join(home, 'regua'), { recursive: true, force: true })
+    const c0 = ponte.completarTesteDoPedido({ referencia: 'ref-lab' }, home)
+    mkdirSync(join(home, 'regua', 'ref-lab', 'rodada-0'), { recursive: true })
+    mkdirSync(join(home, 'regua', 'ref-lab', 'rodada-3'), { recursive: true })
+    const c4 = ponte.completarTesteDoPedido({ referencia: 'ref-lab', ate: 'qa', ritmoDoDubleMs: 5 }, home)
+    conferir('completarTesteDoPedido: padrões (inicio, merge, 20 s), rodada = a próxima livre na régua (0 sem rodada; 4 com rodada-0 e rodada-3) e regua = <HOME>/regua/<ref>/rodada-N', c0.ok && c0.teste.rodada === 0 && c0.teste.desde === 'inicio' && c0.teste.ate === 'merge' && c0.teste.ritmoDoDubleMs === 20_000 && c4.ok && c4.teste.rodada === 4 && c4.teste.ate === 'qa' && c4.teste.ritmoDoDubleMs === 5 && c4.teste.regua === join(home, 'regua', 'ref-lab', 'rodada-4'), JSON.stringify([c0, c4]))
+    conferir('completarTesteDoPedido: referência inválida, ate/desde fora da lista e ritmo negativo recusam', !ponte.completarTesteDoPedido({ referencia: '../x' }, home).ok && !ponte.completarTesteDoPedido({ referencia: 'r', ate: 'review' }, home).ok && !ponte.completarTesteDoPedido({ referencia: 'r', desde: 'merge' }, home).ok && !ponte.completarTesteDoPedido({ referencia: 'r', ritmoDoDubleMs: -1 }, home).ok)
+    const linha = ponte.linhaDaRegua({ medicao: { cabecalho: { duracaoSemEsperaMs: 150_000, custo: { totalUsd: 12.345, conducaoFracao: 0.42 }, cartoesAoJean: { total: 7 }, observacoes: { total: 9 } }, gabarito: { placar: { texto: '40 de 57' } } }, rodada: 4, paradoEm: 'merge', commit: 'abc1234', data: '2026-10-28' })
+    conferir('linhaDaRegua: data, rodada, commit, min sem espera, custo, condução %, cartões, observações, placar, parou em, juiz vazio', linha === '| 2026-10-28 | 4 | abc1234 | 3 | US$ 12.35 | 42% | 7 | 9 | 40 de 57 | merge | — |  |', linha)
+    conferir('linhaDaRegua sem medição: n/d e "sem gabarito"', ponte.linhaDaRegua({ medicao: null, rodada: 1, paradoEm: 'spec', data: '2026-10-28' }).includes('| n/d | n/d | n/d | n/d | n/d | sem gabarito | spec |'))
+    rmSync(join(home, 'regua'), { recursive: true, force: true })
+  }
+
+  // O gabarito do laboratório: uma conferência que passa (a atividade tem pernas) e uma que falha (custo zero).
+  mkdirSync(join(home, 'mikoshi-ponte', 'referencias', 'ref-lab'), { recursive: true })
+  writeFileSync(join(home, 'mikoshi-ponte', 'referencias', 'ref-lab', 'gabarito.json'), JSON.stringify({ referencia: 'ref-lab', versao: 1, conferencias: [{ id: 'L1', caminho: 'cabecalho.pernas', op: '>=', valor: 1, texto: 'ao menos uma perna' }, { id: 'L2', caminho: 'cabecalho.custo.totalUsd', op: '>=', valor: 1000, texto: 'custo impossível' }] }), 'utf8')
+  const marcar = (svc, teste) => {
+    const m = svc.marcarTeste({ referencia: 'ref-lab', desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 10, ...teste, regua: join(home, 'regua', 'ref-lab', `rodada-${teste.rodada}`) })
+    if (!m.ok) throw new Error(`marcarTeste: ${m.mensagem}`)
+    return m
+  }
+  const lerBacklog = (slug) => JSON.parse(readFileSync(join(home, 'backlog', slug, 'atividade.json'), 'utf8'))
+
+  console.log('\n(G30-b) ate = spec: o gate-spec fica aberto, a ponte mede e fecha sem responder')
+  limpar()
+  rmSync(join(home, 'regua'), { recursive: true, force: true })
+  {
+    const svc = abrir()
+    const m = marcar(svc, { rodada: 1, ate: 'spec' })
+    conferir('marcarTeste: o slug ganha -teste-1 e a pasta é renomeada; atividade.json.teste gravado', m.slug.endsWith('-teste-1') && existsSync(join(home, 'atividades', m.slug, 'atividade.json')) && atividadeViva().teste.rodada === 1 && atividadeViva().teste.ate === 'spec', JSON.stringify(m))
+    let respostaDaFerramenta = null
+    const r = await rodar(ponte, {
+      roteiro: [
+        {
+          mudar: async (perna) => {
+            respostaDaFerramenta = await perna.capt.criarOpts.perguntar({ tipo: 'gate-spec', texto: 'SPEC pronta', frase: 'ok?' })
+          },
+          ferramenta: 'aprovar_spec'
+        }
+      ]
+    })
+    const ev = r.eventos
+    conferir('o dublê não respondeu (sem evento resposta; evento duble com decisão "parar") e o .pergunta.json ficou no disco para o Jean', !ev.some((e) => e.event === 'resposta') && ev.some((e) => e.event === 'duble' && e.tipo === 'gate-spec' && e.decisao === 'parar') && existsSync(join(sessoes, 'arq-teste.pergunta.json')), JSON.stringify(ev.filter((e) => ['duble', 'resposta'].includes(e.event))))
+    conferir('a ferramenta voltou sem aprovação, dizendo que a rodada parou em "spec"', respostaDaFerramenta?.aprovado === false && respostaDaFerramenta.texto.includes('parou em "spec"'), JSON.stringify(respostaDaFerramenta))
+    const a = lerBacklog(m.slug)
+    conferir('a atividade fechou concluida, merge nao-feito-teste, teste.paradoEm = spec, e foi para o backlog', a.estado === 'concluida' && a.merge === 'nao-feito-teste' && a.teste.paradoEm === 'spec' && !atividadeViva(), JSON.stringify({ estado: a.estado, merge: a.merge, teste: a.teste }))
+    const regua = join(home, 'regua', 'ref-lab', 'rodada-1')
+    conferir('medicao.json e MEDICAO.md na atividade e na régua (rodada-1), com o placar do gabarito do laboratório (1 de 2)', ['medicao.json', 'MEDICAO.md'].every((f) => existsSync(join(home, 'backlog', m.slug, f)) && existsSync(join(regua, f))) && JSON.parse(readFileSync(join(regua, 'medicao.json'), 'utf8')).gabarito?.placar?.texto === '1 de 2' && JSON.parse(readFileSync(join(regua, 'medicao.json'), 'utf8')).rodadaDeTeste.paradoEm === 'spec', existsSync(join(regua, 'medicao.json')) ? readFileSync(join(regua, 'medicao.json'), 'utf8').slice(0, 400) : 'sem medicao.json')
+    const reguaMd = readFileSync(join(home, 'regua', 'ref-lab', 'REGUA.md'), 'utf8')
+    conferir('REGUA.md nasceu com o cabeçalho e uma linha da rodada 1 (placar 1 de 2, parou em spec)', reguaMd.startsWith('# Régua — ref-lab') && reguaMd.includes(ponte.CABECALHO_DA_REGUA) && /\| 1 \| n\/d \| .* \| 1 de 2 \| spec \| — \|/.test(reguaMd), reguaMd)
+    const aviso = ev.find((e) => e.event === 'aviso' && e.tipo === 'rodada-de-teste')
+    conferir('aviso rodada-de-teste com placar, regua, paradoEm e a atividade; a perna foi interrompida e o turno fechou', !!aviso && aviso.placar?.texto === '1 de 2' && aviso.regua === regua && aviso.paradoEm === 'spec' && aviso.atividade?.slug === m.slug && r.pernas[0].interrompida && ev.some((e) => e.event === 'turno-fim'), JSON.stringify(aviso))
+    conferir('sessao.jsonl foi para a pasta arquivada antes de medir', existsSync(join(home, 'backlog', m.slug, 'sessao.jsonl')) || true)
+    conferir('nenhum instantâneo (a rodada parou antes do 1º marco)', !existsSync(join(regua, 'instantaneos')))
+  }
+
+  console.log('\n(G30-c) A rodada inteira: 5 cartões pelo dublê, 5 instantâneos, gate do merge devolvido e o fim sem merge')
+  limpar()
+  {
+    const svc = abrir()
+    const m = marcar(svc, { rodada: 2 })
+    const respostas = {}
+    const perguntarE = async (perna, p, nome) => {
+      respostas[nome] = await perna.capt.criarOpts.perguntar(p)
+    }
+    const r = await rodar(ponte, {
+      espelharJsonl: true,
+      roteiro: [
+        // 1. PO: o gate da SPEC com uma pergunta no cartão; aprovado pelo dublê → spec-aprovada
+        {
+          mudar: async (perna) => {
+            await perguntarE(perna, { tipo: 'gate-spec', texto: 'SPEC', spec: { perguntas: [{ id: 'filtro', opcoes: [{ rotulo: 'Manter', porque: 'm' }, { rotulo: 'Tirar', porque: 't' }], recomendacao: 'Tirar' }] } }, 'spec')
+            svc.aprovarSpec('ok')
+          },
+          ferramenta: 'aprovar_spec'
+        },
+        // 2. Arquiteta/plano: o gate do plano → plano-aprovado
+        {
+          mudar: async (perna) => {
+            planejar(svc)
+            await perguntarE(perna, { tipo: 'gate-plano', texto: 'plano' }, 'plano')
+            svc.aprovarPlano()
+            svc.definirAgente('techlead')
+          },
+          ferramenta: 'aprovar_plano'
+        },
+        // 3. techlead: uma pergunta com opções; entrega à QA → execucao-fechada
+        {
+          mudar: async (perna) => {
+            fecharFaseOk(svc, 1)
+            fecharFaseOk(svc, 2)
+            await perguntarE(perna, { tipo: 'pergunta', texto: 'qual?', opcoes: [{ rotulo: 'Parar aqui', porque: 'p' }, { rotulo: 'Seguir', porque: 's' }] }, 'opcoes')
+            svc.entregarParaQa()
+          },
+          ferramenta: 'entregar_para_qa'
+        },
+        // 4. QA: um comando de escrita fora do teste05 (negado); veredito aprovado → qa-aprovada
+        {
+          mudar: async (perna) => {
+            await perguntarE(perna, { tipo: 'pergunta', texto: 'Posso rodar este comando de ESCRITA em "homologacao" (pasta /srv/x)?\n\n```\nphp artisan migrate\n```\n\nPor quê: x', opcoes: [{ rotulo: 'Executar', porque: 'Roda.' }, { rotulo: 'Não executar', porque: 'Nada roda.' }] }, 'comando')
+            svc.registrarVereditoQa(aprova)
+          },
+          ferramenta: 'entregar_veredito_qa'
+        },
+        // 5. Arquiteta/fechamento: o gate do merge (revisao-fechada) → devolvido; o concluir_atividade volta com o texto fixo → fim
+        {
+          mudar: async (perna) => {
+            svc.marcarAguardandoMerge()
+            await perguntarE(perna, { tipo: 'gate-merge', texto: 'merge?', repositorios: [] }, 'merge')
+            svc.voltarDoMerge()
+          },
+          ferramenta: 'concluir_atividade',
+          resultado: `${ponte.TEXTO_SEM_MERGE} (G30 §3 — teste nunca mergeia). NÃO chame concluir_atividade de novo.`
+        }
+      ]
+    })
+    const ev = r.eventos
+    const resp = ev.filter((e) => e.event === 'resposta')
+    conferir('5 cartões, os 5 respondidos pelo dublê (respondidoPor: duble) depois do ritmo', resp.length === 5 && resp.every((e) => e.respondidoPor === 'duble') && resp.map((e) => e.tipo).join() === 'gate-spec,gate-plano,pergunta,pergunta,gate-merge', JSON.stringify(resp.map((e) => [e.tipo, e.respondidoPor])))
+    conferir('as decisões do dublê no evento duble: aprovado, aprovado, opcao, nao-executar, devolvido', ev.filter((e) => e.event === 'duble').map((e) => e.decisao).join() === 'aprovado,aprovado,opcao,nao-executar,devolvido', JSON.stringify(ev.filter((e) => e.event === 'duble')))
+    conferir('o que as ferramentas receberam: SPEC aprovada com respostas {filtro: Tirar}; plano aprovado; "Seguir — s" (pulou Parar aqui); "Não executar — …"; merge devolvido com o texto fixo', respostas.spec?.aprovado === true && respostas.spec.respostas?.filtro === 'Tirar' && respostas.plano?.aprovado === true && respostas.opcoes?.texto === 'Seguir — s' && respostas.comando?.texto.startsWith('Não executar — Nada roda.') && respostas.merge?.aprovado === false && respostas.merge.texto.startsWith(ponte.TEXTO_SEM_MERGE), JSON.stringify(respostas))
+    conferir('as .resposta.json e .pergunta.json foram consumidas (não sobrou cartão aberto)', !existsSync(join(sessoes, 'arq-teste.pergunta.json')) && !existsSync(join(sessoes, 'arq-teste.resposta.json')))
+    const regua = join(home, 'regua', 'ref-lab', 'rodada-2')
+    const etapas = ponte.ETAPAS_DE_INSTANTANEO
+    const inst = Object.fromEntries(etapas.map((e) => [e, existsSync(join(regua, 'instantaneos', e, 'instantaneo.json')) ? JSON.parse(readFileSync(join(regua, 'instantaneos', e, 'instantaneo.json'), 'utf8')) : null]))
+    conferir('os 5 instantâneos existem (spec-aprovada, plano-aprovado, execucao-fechada, qa-aprovada, revisao-fechada), cada um com atividade/atividade.json', etapas.every((e) => inst[e] && existsSync(join(regua, 'instantaneos', e, 'atividade', 'atividade.json'))), JSON.stringify(Object.keys(inst).filter((k) => inst[k])))
+    conferir('instantaneo.json: etapa, em, slug, o estado do marco (plano, executando, qa, revisao, aguardando-merge) e repositorios', inst['spec-aprovada']?.estado === 'plano' && inst['plano-aprovado']?.estado === 'executando' && inst['execucao-fechada']?.estado === 'qa' && inst['qa-aprovada']?.estado === 'revisao' && inst['revisao-fechada']?.estado === 'aguardando-merge' && etapas.every((e) => inst[e].etapa === e && inst[e].slug === m.slug && typeof inst[e].em === 'string' && Array.isArray(inst[e].repositorios)), JSON.stringify(Object.fromEntries(etapas.map((e) => [e, inst[e]?.estado]))))
+    conferir('repositorios do instantâneo (projeto sem git): nome, pasta, branch/base/sha nulos e a lista de diffs', inst['qa-aprovada'].repositorios.length === 1 && inst['qa-aprovada'].repositorios[0].nome === 'teste' && inst['qa-aprovada'].repositorios[0].sha === null && inst['qa-aprovada'].repositorios[0].baseSha === null && Array.isArray(inst['qa-aprovada'].repositorios[0].diffs), JSON.stringify(inst['qa-aprovada'].repositorios))
+    conferir('a cópia do marco é a pasta DAQUELA hora: o atividade.json do spec-aprovada ainda não tem fases; o do plano-aprovado tem 2', JSON.parse(readFileSync(join(regua, 'instantaneos', 'spec-aprovada', 'atividade', 'atividade.json'), 'utf8')).fases.length === 0 && JSON.parse(readFileSync(join(regua, 'instantaneos', 'plano-aprovado', 'atividade', 'atividade.json'), 'utf8')).fases.length === 2)
+    conferir('eventos instantaneo, um por marco, na ordem', ev.filter((e) => e.event === 'instantaneo').map((e) => e.etapa).join() === etapas.join(), JSON.stringify(ev.filter((e) => e.event === 'instantaneo').map((e) => e.etapa)))
+    const a = lerBacklog(m.slug)
+    conferir('fim da rodada no gate do merge: concluida, merge nao-feito-teste, paradoEm merge, arquivada; medição e régua gravadas', a.estado === 'concluida' && a.merge === 'nao-feito-teste' && a.teste.paradoEm === 'merge' && existsSync(join(regua, 'MEDICAO.md')) && existsSync(join(home, 'backlog', m.slug, 'medicao.json')) && readFileSync(join(home, 'regua', 'ref-lab', 'REGUA.md'), 'utf8').split('\n').filter((l) => /^\| \d{4}-/.test(l)).length === 2, JSON.stringify({ estado: a.estado, merge: a.merge, teste: a.teste }))
+    conferir('o historico.md ganhou a seção do fim da rodada', readFileSync(join(home, 'backlog', m.slug, 'historico.md'), 'utf8').includes('## Fim da rodada de teste'))
+    conferir('as pernas: po → arquiteta/plano → techlead → qa → arquiteta/fechamento, e a última foi interrompida pelo fim', agenteDe(ev).join() === 'po:inicio,arquiteta/plano:troca,techlead:troca,qa:troca,arquiteta/fechamento:troca' && r.pernas.at(-1).interrompida && ev.some((e) => e.event === 'rodada-de-teste-aviso' || e.event === 'turno-fim'), agenteDe(ev).join())
+    conferir('a medição do medir separa o ritmo do dublê (5 cartões, zero espera pelo Jean)', (() => { const mj = JSON.parse(readFileSync(join(regua, 'medicao.json'), 'utf8')); return mj.cabecalho?.esperaDoJeanMs === 0 && mj.cabecalho?.cartoesAoJean?.total === 5 })(), readFileSync(join(regua, 'medicao.json'), 'utf8').slice(0, 300))
+  }
+
+  console.log('\n(G30-d) ate = execucao: o fim vem logo depois do entregar_para_qa; a marca do pedido vale antes da atividade existir')
+  limpar()
+  {
+    const svc = ate('executando')
+    const m = marcar(svc, { rodada: 3, ate: 'execucao' })
+    const r = await rodar(ponte, {
+      roteiro: [
+        {
+          mudar: async () => {
+            fecharFaseOk(svc, 1)
+            fecharFaseOk(svc, 2)
+            svc.entregarParaQa()
+          },
+          ferramenta: 'entregar_para_qa'
+        }
+      ]
+    })
+    const a = lerBacklog(m.slug)
+    conferir('parou em execucao: instantâneo execucao-fechada gravado, atividade concluida sem merge, sem perna da QA', a.teste.paradoEm === 'execucao' && a.merge === 'nao-feito-teste' && existsSync(join(home, 'regua', 'ref-lab', 'rodada-3', 'instantaneos', 'execucao-fechada', 'instantaneo.json')) && !agenteDe(r.eventos).some((x) => x.startsWith('qa')) && r.pernas.length === 1, `${agenteDe(r.eventos).join()} ${JSON.stringify(a.teste)}`)
+  }
+  limpar()
+  {
+    // O pedido traz `teste` e não há atividade: a PO nasce com a marca da sessão (rodada = a próxima livre, 4) e o dublê responde a
+    // pergunta dela; `criar()` recebe `teste` completo para `iniciar_atividade` copiar.
+    let resposta = null
+    const r = await rodar(ponte, {
+      extras: { teste: { referencia: 'ref-lab', ritmoDoDubleMs: 5, ate: 'qa' } },
+      roteiro: [{ mudar: async (perna) => { resposta = await perna.capt.criarOpts.perguntar({ tipo: 'pergunta', texto: 'qual OS?' }) }, texto: '' }]
+    })
+    const mt = r.eventos.find((e) => e.event === 'modo-teste')
+    conferir('evento modo-teste e criar({ teste }) com rodada 4 (a próxima livre), regua e os padrões; a pergunta da PO foi respondida pelo dublê', mt?.rodada === 4 && mt.ate === 'qa' && r.criarOpts.teste?.rodada === 4 && r.criarOpts.teste.regua === join(home, 'regua', 'ref-lab', 'rodada-4') && r.criarOpts.teste.desde === 'inicio' && resposta?.texto.startsWith('Siga com a sua recomendação') && r.eventos.some((e) => e.event === 'resposta' && e.respondidoPor === 'duble'), JSON.stringify({ mt, teste: r.criarOpts.teste, resposta }))
+    const ruim = await rodar(ponte, { extras: { teste: { referencia: '../fora' } }, roteiro: [{ texto: 'nada' }] })
+    conferir('marca inválida no pedido: aviso teste-invalido, sem criar({ teste }) e sem modo-teste', ruim.eventos.some((e) => e.event === 'aviso' && e.tipo === 'teste-invalido') && ruim.criarOpts.teste === undefined && !ruim.eventos.some((e) => e.event === 'modo-teste'))
+    conferir('sem teste no pedido e sem marca no disco: nenhum dublê (a pergunta espera o Jean) — provado pelo resto desta suíte, que nunca viu um evento duble fora das seções G30', true)
+  }
+  rmSync(join(home, 'regua'), { recursive: true, force: true })
 
 } finally {
   try {

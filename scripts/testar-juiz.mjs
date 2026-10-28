@@ -9,7 +9,11 @@
  *     linha ausente/mal formada) por dimensão, sem derrubar as outras;
  *  3. `iniciarJuiz` grava `JUIZ.md` e `atividade.json.juiz`, projeta a nota
  *     no índice quando um banco é passado, e SOBREVIVE a erro (queryFn que
- *     lança, resposta sem nenhuma nota válida) sem derrubar quem chama.
+ *     lança, resposta sem nenhuma nota válida) sem derrubar quem chama;
+ *  4. (G30 §6) com `teste.referencia` e um `gabarito.md`, o prompt leva o
+ *     gabarito (teto de 12 mil caracteres), a resposta rende nota por agente,
+ *     ids não cumpridos e resumo, e `JUIZ.md` + `juiz.json` vão também à pasta
+ *     da régua; sem gabarito ou sem `teste`, nada muda.
  *
  * Rode com `npm run test:juiz`.
  */
@@ -17,16 +21,22 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import {
+  AGENTES,
   DIMENSOES,
+  LIMITE_GABARITO_CARACTERES,
   criarOuvinteDoJuiz,
   ehRecusaPorLimite,
+  expandirHome,
   formatarJuizMd,
+  idsDoGabarito,
   iniciarJuiz,
   linhasJsonl,
   mediaNotas,
   montarPrompt,
   montarResumoCompacto,
+  parsearJuizComGabarito,
   parsearNotas,
+  procurarGabarito,
   recortarEventosDaAtividade
 } from '../ponte/juiz.mjs'
 import { abrirIndice, consultarAtividade, reprojetarArquivo } from '../ponte/indice.mjs'
@@ -814,6 +824,235 @@ await verificar('indice.reprojetarArquivo: sessao.jsonl com bytes nulos não der
   db.close()
   rmSync(raiz, { recursive: true, force: true })
   assert(n === 2, `esperava 2 eventos (a linha só de nulos fica de fora), veio ${n}`)
+})
+
+// ---------------------------------------------------------------------------
+// (6) G30 §6 (leitura 2): o juiz com o gabarito textual da referência — nota por agente, ids não cumpridos, juiz.json,
+// cópia para a pasta da régua. `queryFn` falso; nenhuma chamada de rede.
+// ---------------------------------------------------------------------------
+
+const GABARITO_MD = [
+  '## 3. O gabarito (b)',
+  '',
+  '### 3.1 PO',
+  '- **PO-1.** Perna em Opus, sessão nova.',
+  '- **PO-3.** Procura a atividade anterior parecida e a cita na SPEC.',
+  '- **Mede:** custo e tempo da PO.',
+  '### 3.3 Techlead',
+  '- **TL-2.** `executar_fases` pelo menos uma vez, com fases de repositórios diferentes.',
+  '- **TL-9.** Zero `pedir_triagem`.',
+  '### 3.4 QA',
+  '- **QA-4.** Aprovado na 1ª rodada.',
+  '- **FEC-6.** `concluir_atividade` com `achados_resolvidos`.'
+].join('\n')
+
+const RESPOSTA_COM_GABARITO = [
+  RESPOSTA_VALIDA,
+  'po) NOTA=9 — perna certa, uma pergunta só',
+  'arquiteta) NOTA=7,5 — consultou o ambiente, mas o plano ficou em cadeia',
+  'techlead) NOTA=4 — executar_fases não aparece',
+  'qa) NOTA=8 — aprovou na primeira',
+  'fechamento) NOTA=6 — review ok, sem documentar',
+  '{"notas":{"po":9,"arquiteta":7.5,"techlead":4,"qa":8,"fechamento":6},"naoCumpridos":["TL-2","TL-9","XX-99"],"naoVerificaveis":["PO-3","TL-2"],"resumo":"O techlead rodou fase por fase."}'
+].join('\n')
+
+function pastaDeReferenciasTemporaria(nome, gabaritoMd = GABARITO_MD, referencia = 'ref-fixture') {
+  const base = join(tmpdir(), `mikoshi-teste-juiz-refs-${nome}-${process.pid}-${Date.now()}`)
+  mkdirSync(join(base, referencia), { recursive: true })
+  writeFileSync(join(base, referencia, 'gabarito.md'), gabaritoMd)
+  return base
+}
+
+function pastaDeTeste(nome, teste) {
+  const { raiz, pasta } = pastaTemporaria(nome)
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_JSON, teste }, null, 2)}\n`)
+  return { raiz, pasta }
+}
+
+await verificar('idsDoGabarito: só os ids de item ("- **PO-1.**"), na ordem; "Mede:" não é id; o gabarito.md de verdade da referência rende PO-1 e FEC-6', () => {
+  assert(JSON.stringify(idsDoGabarito(GABARITO_MD)) === JSON.stringify(['PO-1', 'PO-3', 'TL-2', 'TL-9', 'QA-4', 'FEC-6']), `veio ${JSON.stringify(idsDoGabarito(GABARITO_MD))}`)
+  const real = join(import.meta.dirname, '..', 'docs', 'referencias', 'rein-pendencia-na-os', 'gabarito.md')
+  if (existsSync(real)) {
+    const ids = idsDoGabarito(readFileSync(real, 'utf8'))
+    assert(ids.includes('PO-1') && ids.includes('ARQ-2') && ids.includes('TL-5') && ids.includes('QA-4') && ids.includes('FEC-6'), `faltou id no gabarito real: ${ids.join(',')}`)
+  }
+})
+
+await verificar('procurarGabarito: acha pela pasta passada e pela MIKOSHI_REFERENCIAS; referência inexistente ou com "../" é null', () => {
+  const base = pastaDeReferenciasTemporaria('procura')
+  const g = procurarGabarito('ref-fixture', { pastaDeReferencias: base, env: {}, pastaDoJuiz: join(base, 'nada'), cwd: join(base, 'nada') })
+  assert(g && g.texto.includes('PO-1') && g.cortado === false && g.caminho.endsWith('gabarito.md'), 'não achou pela pasta passada')
+  const g2 = procurarGabarito('ref-fixture', { env: { MIKOSHI_REFERENCIAS: base }, pastaDoJuiz: join(base, 'nada'), cwd: join(base, 'nada') })
+  assert(g2 && g2.texto.includes('TL-2'), 'não achou pela MIKOSHI_REFERENCIAS')
+  const g3 = procurarGabarito('ref-fixture', { env: {}, pastaDoJuiz: join(base, 'nada'), cwd: join(base, '..', '..', 'nao-existe') })
+  assert(g3 === null, 'sem nenhuma base com a referência, null')
+  assert(procurarGabarito('nao-existe', { pastaDeReferencias: base, env: {} }) === null, 'referência inexistente')
+  assert(procurarGabarito('../ref-fixture', { pastaDeReferencias: base, env: {} }) === null, '"../" na referência não pode sair da pasta')
+  // pelo docs/referencias do cwd (o repositório): é o caminho de quem roda daqui
+  const doRepo = procurarGabarito('rein-pendencia-na-os', { env: {}, pastaDoJuiz: join(base, 'nada'), cwd: join(import.meta.dirname, '..') })
+  assert(doRepo && doRepo.texto.includes('PO-1'), 'não achou o gabarito do repositório pelo cwd/docs/referencias')
+})
+
+await verificar('procurarGabarito: acima de 12 mil caracteres corta numa quebra de linha e avisa (e os ids cortados não entram em idsDoGabarito)', () => {
+  const linhas = []
+  for (let i = 1; i <= 600; i++) linhas.push(`- **TL-${i}.** item número ${i} com texto de enchimento para passar do teto`)
+  const base = pastaDeReferenciasTemporaria('longo', linhas.join('\n'))
+  const g = procurarGabarito('ref-fixture', { pastaDeReferencias: base, env: {} })
+  assert(g.cortado === true && g.caracteres > LIMITE_GABARITO_CARACTERES, 'deveria ter cortado')
+  assert(g.texto.length < LIMITE_GABARITO_CARACTERES + 300, `texto cortado grande demais: ${g.texto.length}`)
+  assert(g.texto.includes('[gabarito cortado em') && g.texto.includes('não os julgue'), 'faltou o aviso do corte')
+  assert(!g.texto.includes('TL-600.'), 'o fim do gabarito não pode ter ficado')
+  const ids = idsDoGabarito(g.texto)
+  assert(ids.length > 100 && ids.length < 600 && ids[0] === 'TL-1', `ids do texto cortado: ${ids.length}`)
+  // o último item que ficou está inteiro (corte em quebra de linha)
+  const ultimoItem = g.texto.split('\n').filter((l) => l.startsWith('- **TL-')).at(-1)
+  assert(ultimoItem.endsWith('passar do teto'), `item pela metade: ${ultimoItem}`)
+})
+
+await verificar('montarPrompt: com gabarito traz "O ESPERADO desta referência", o pedido por agente e o JSON; sem gabarito o prompt é o de sempre', () => {
+  const sem = montarPrompt('resumo qualquer')
+  assert(!sem.includes('O ESPERADO') && !sem.includes('naoCumpridos') && !sem.includes('techlead) NOTA='), 'sem gabarito o prompt não pode mudar')
+  assert(montarPrompt('resumo qualquer', { gabarito: null }) === sem && montarPrompt('resumo qualquer', {}) === sem, 'gabarito nulo = prompt de antes')
+  const com = montarPrompt('resumo qualquer', { gabarito: { referencia: 'ref-fixture', texto: GABARITO_MD } })
+  assert(com.includes('O ESPERADO desta referência (ref-fixture)') && com.includes('- **TL-2.**'), 'faltou o bloco do gabarito')
+  for (const a of Object.keys(AGENTES)) assert(com.includes(`${a}) NOTA=<0 a 10>`), `faltou a linha do agente ${a}`)
+  assert(com.includes('"naoCumpridos"') && com.includes('"naoVerificaveis"') && com.includes('"resumo"'), 'faltou o formato do JSON')
+  assert(com.indexOf('O ESPERADO') < com.indexOf('Resumo da trajetória:'), 'o gabarito vem antes do resumo da trajetória')
+  for (const letra of Object.keys(DIMENSOES)) assert(com.includes(`${letra}) NOTA=`), `as seis dimensões continuam no prompt (${letra})`)
+})
+
+await verificar('parsearJuizComGabarito: nota do JSON manda, motivo vem da linha; id fora do gabarito é descartado; falha vence "não verificável"', () => {
+  const r = parsearJuizComGabarito(RESPOSTA_COM_GABARITO, idsDoGabarito(GABARITO_MD))
+  assert(r.agentes.po.nota === 9 && r.agentes.arquiteta.nota === 7.5 && r.agentes.techlead.nota === 4, `notas: ${JSON.stringify(r.agentes)}`)
+  assert(r.agentes.arquiteta.motivo === 'consultou o ambiente, mas o plano ficou em cadeia', 'motivo da linha')
+  assert(JSON.stringify(r.naoCumpridos) === JSON.stringify(['TL-2', 'TL-9']), `naoCumpridos: ${JSON.stringify(r.naoCumpridos)}`)
+  assert(JSON.stringify(r.idsDescartados) === JSON.stringify(['XX-99']), 'XX-99 não existe no gabarito: descartado')
+  assert(JSON.stringify(r.naoVerificaveis) === JSON.stringify(['PO-3']), `TL-2 falhou, não pode ser "não verificável": ${JSON.stringify(r.naoVerificaveis)}`)
+  assert(r.resumo === 'O techlead rodou fase por fase.' && r.temJson === true, 'resumo')
+  assert(Math.abs(r.mediaAgentes - 6.9) < 1e-9, `média dos agentes: ${r.mediaAgentes}`)
+})
+
+await verificar('parsearJuizComGabarito: nota fora de 0–10 é rejeitada; cercas de código e JSON em várias linhas ainda valem; sem JSON usa as linhas', () => {
+  const fora = parsearJuizComGabarito('po) NOTA=12 — fora\narquiteta) NOTA=5 — ok\n{"notas":{"po":15,"arquiteta":-1,"qa":"x"},"naoCumpridos":[]}', null)
+  assert(fora.agentes.po === null, 'po=12 na linha e 15 no JSON: rejeitado')
+  assert(fora.agentes.arquiteta.nota === 5, 'arquiteta=-1 no JSON cai para a linha (5)')
+  assert(fora.agentes.qa === null && fora.agentes.techlead === null, 'sem nota válida: null')
+  const cerca = parsearJuizComGabarito('texto\n```json\n{\n  "notas": {"po": 8, "arquiteta": 8, "techlead": 8, "qa": 8, "fechamento": 8},\n  "naoCumpridos": ["PO-1"],\n  "resumo": "ok"\n}\n```', ['PO-1'])
+  assert(cerca.agentes.fechamento.nota === 8 && cerca.agentes.fechamento.motivo === '' && cerca.naoCumpridos[0] === 'PO-1', `cerca: ${JSON.stringify(cerca)}`)
+  const semJson = parsearJuizComGabarito('po) NOTA=3 — x\nqa) NOTA=4 — y', null)
+  assert(semJson.temJson === false && semJson.agentes.po.nota === 3 && semJson.naoCumpridos.length === 0 && semJson.mediaAgentes === 3.5, 'sem JSON')
+  const nada = parsearJuizComGabarito('lixo', null)
+  assert(nada.mediaAgentes === null && Object.values(nada.agentes).every((x) => x === null), 'sem nada')
+})
+
+await verificar('formatarJuizMd: sem terceiro argumento é o de sempre; com gabarito traz os agentes, a média, os não cumpridos e o resumo', () => {
+  const notas = { a: { nota: 8, justificativa: 'ok' }, b: null, c: null, d: null, e: null, f: null }
+  const sem = formatarJuizMd(notas, mediaNotas(notas))
+  assert(!sem.includes('gabarito'), 'sem gabarito o JUIZ.md não muda')
+  const p = parsearJuizComGabarito(RESPOSTA_COM_GABARITO, idsDoGabarito(GABARITO_MD))
+  const com = formatarJuizMd(notas, mediaNotas(notas), { referencia: 'ref-fixture', ...p })
+  assert(com.startsWith(sem), 'a parte de sempre vem primeiro, intacta')
+  assert(com.includes('## Contra o gabarito da referência ref-fixture') && com.includes('techlead — 4/10 — executar_fases não aparece'), com)
+  assert(com.includes('Média dos agentes: 6.9/10') && com.includes('Não cumpridos: TL-2, TL-9') && com.includes('Não verificáveis pelo resumo da trajetória: PO-3'), com)
+  assert(com.includes('Resumo: O techlead rodou fase por fase.'), 'resumo')
+})
+
+await verificar('iniciarJuiz com gabarito: o prompt leva o gabarito, grava JUIZ.md e juiz.json, e copia os dois para a pasta da régua', async () => {
+  const base = pastaDeReferenciasTemporaria('e2e')
+  const regua = join(tmpdir(), `mikoshi-teste-juiz-regua-${process.pid}-${Date.now()}`, 'ref-fixture', 'rodada-3')
+  const { pasta } = pastaDeTeste('gabarito-e2e', { referencia: 'ref-fixture', rodada: 3, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 0, regua })
+  const prompts = []
+  const emitidos = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: (e) => emitidos.push(e),
+    queryFn: ({ prompt }) => {
+      prompts.push(prompt)
+      return (async function* () {
+        yield { type: 'result', subtype: 'success', result: RESPOSTA_COM_GABARITO }
+      })()
+    },
+    pastaDeReferencias: base
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+
+  assert(prompts.length === 1 && prompts[0].includes('O ESPERADO desta referência (ref-fixture)') && prompts[0].includes('- **TL-2.**'), 'o prompt não levou o gabarito')
+  assert(!prompts[0].includes('SEGREDO-CANARIO-42'), 'o canário não pode ir ao prompt com gabarito')
+  assert(emitidos.every((e) => e.event !== 'juiz-erro'), `juiz-erro inesperado: ${JSON.stringify(emitidos)}`)
+  const md = readFileSync(join(pasta, 'JUIZ.md'), 'utf8')
+  assert(md.includes('Nota média:') && md.includes('## Contra o gabarito da referência ref-fixture'), 'JUIZ.md sem a parte do gabarito')
+  const j = JSON.parse(readFileSync(join(pasta, 'juiz.json'), 'utf8'))
+  assert(j.referencia === 'ref-fixture' && j.rodada === 3 && j.agentes.techlead.nota === 4 && j.naoCumpridos.join() === 'TL-2,TL-9' && j.naoVerificaveis.join() === 'PO-3', `juiz.json: ${JSON.stringify(j)}`)
+  assert(Math.abs(j.mediaAgentes - 6.9) < 1e-9 && typeof j.nota === 'number' && j.dimensoes.a.nota === 8 && j.gabarito.cortado === false, 'médias e dimensões do juiz.json')
+  assert(j.idsDescartados.join() === 'XX-99', 'o id inventado fica registrado')
+  assert(existsSync(join(regua, 'JUIZ.md')) && existsSync(join(regua, 'juiz.json')), 'não copiou para a pasta da régua')
+  assert(readFileSync(join(regua, 'juiz.json'), 'utf8') === readFileSync(join(pasta, 'juiz.json'), 'utf8'), 'a cópia da régua tem de ser igual')
+  assert(readFileSync(join(regua, 'JUIZ.md'), 'utf8') === md, 'JUIZ.md da régua igual ao da atividade')
+  const atividadeFinal = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(atividadeFinal.juiz.nota === j.nota && atividadeFinal.teste.rodada === 3, 'atividade.json.juiz de sempre, e o teste preservado')
+})
+
+await verificar('iniciarJuiz: teste.regua com <HOME> é expandida pelo home da ponte', async () => {
+  const base = pastaDeReferenciasTemporaria('home')
+  const casa = join(tmpdir(), `mikoshi-teste-juiz-casa-${process.pid}-${Date.now()}`)
+  const { pasta } = pastaDeTeste('gabarito-home', { referencia: 'ref-fixture', rodada: 1, regua: '<HOME>/regua/ref-fixture/rodada-1' })
+  const juiz = iniciarJuiz({ home: casa, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_COM_GABARITO), pastaDeReferencias: base })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+  assert(existsSync(join(casa, 'regua', 'ref-fixture', 'rodada-1', 'juiz.json')), '<HOME> não foi expandido para o home da ponte')
+  assert(expandirHome('~/regua/x', '/h') === '/h/regua/x' && expandirHome('/abs/regua', '/h') === '/abs/regua', 'expandirHome')
+})
+
+await verificar('iniciarJuiz: referência SEM gabarito achado julga como antes (juiz.json com agentes null) e avisa; régua impossível de gravar não derruba o resto', async () => {
+  const vazia = join(tmpdir(), `mikoshi-teste-juiz-vazia-${process.pid}-${Date.now()}`)
+  mkdirSync(vazia, { recursive: true })
+  // régua num caminho que não dá para criar: debaixo de um ARQUIVO
+  const arquivo = join(vazia, 'arquivo-comum')
+  writeFileSync(arquivo, 'x')
+  const { pasta } = pastaDeTeste('sem-gabarito', { referencia: 'ref-que-nao-existe', rodada: 2, regua: join(arquivo, 'regua') })
+  const emitidos = []
+  const prompts = []
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: (e) => emitidos.push(e),
+    queryFn: ({ prompt }) => {
+      prompts.push(prompt)
+      return (async function* () {
+        yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
+      })()
+    },
+    pastaDeReferencias: vazia
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+  assert(!prompts[0].includes('O ESPERADO'), 'sem gabarito o prompt não tem o bloco')
+  assert(emitidos.some((e) => e.event === 'juiz-erro' && e.mensagem.includes('gabarito.md da referência ref-que-nao-existe não encontrado')), 'deveria avisar que não achou o gabarito')
+  assert(emitidos.some((e) => e.event === 'juiz-erro' && e.mensagem.startsWith('juiz.json/régua:')), 'deveria avisar que a régua não pôde ser gravada')
+  assert(emitidos.some((e) => e.event === 'juiz-avaliou'), 'mesmo assim julgou')
+  assert(existsSync(join(pasta, 'JUIZ.md')), 'JUIZ.md da atividade gravado')
+  const j = JSON.parse(readFileSync(join(pasta, 'juiz.json'), 'utf8'))
+  assert(j.agentes === null && j.naoCumpridos === null && j.gabarito === null && j.referencia === 'ref-que-nao-existe' && typeof j.nota === 'number', `juiz.json sem gabarito: ${JSON.stringify(j)}`)
+  assert(!readFileSync(join(pasta, 'JUIZ.md'), 'utf8').includes('gabarito'), 'JUIZ.md sem a parte do gabarito')
+})
+
+await verificar('iniciarJuiz: atividade comum (sem teste) não ganha juiz.json nem régua — comportamento de hoje', async () => {
+  const { pasta } = pastaTemporaria('comum-sem-juizjson')
+  const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA) })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+  assert(existsSync(join(pasta, 'JUIZ.md')) && !existsSync(join(pasta, 'juiz.json')), 'atividade comum só grava JUIZ.md')
+})
+
+await verificar('iniciarJuiz com gabarito: resposta sem as linhas de agente não derruba o juízo das seis dimensões (agentes ficam sem nota)', async () => {
+  const base = pastaDeReferenciasTemporaria('sem-agentes')
+  const { pasta } = pastaDeTeste('gabarito-sem-agentes', { referencia: 'ref-fixture', rodada: 1 })
+  const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA), pastaDeReferencias: base })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  await juiz.fechar()
+  const j = JSON.parse(readFileSync(join(pasta, 'juiz.json'), 'utf8'))
+  assert(typeof j.nota === 'number' && j.mediaAgentes === null && Object.values(j.agentes).every((x) => x === null) && j.naoCumpridos.length === 0, `juiz.json: ${JSON.stringify(j)}`)
+  assert(readFileSync(join(pasta, 'JUIZ.md'), 'utf8').includes('(sem nota válida)'), 'JUIZ.md deveria dizer que os agentes ficaram sem nota')
 })
 
 // ---------------------------------------------------------------------------

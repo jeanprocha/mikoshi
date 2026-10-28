@@ -164,7 +164,8 @@ existem: a QA sozinha custa minutos.
 - `src/main/arquiteta.ts`: guarda do merge em teste; `aprovar_merge` devolve sempre.
 - `ponte/ponte-arquiteta.mjs`: dublê em `perguntar()`; fim da rodada (medir, instantâneo, tag, régua); `ate`.
 - `scripts/medir-atividade.mjs`: `respondidoPor`, `--gabarito`, placar — **feito em 28/10** (placar da rodada 0: 40 de 57).
+- `scripts/medir-atividade.mjs`, qualidade: `--juiz` (seção 11), `--diff-contra <pasta da outra rodada>` (seção 12, leitura 3 do §6) e `linhaDaRegua`/`cabecalhoDaRegua` (a linha do `REGUA.md`, para a ponte) — **feito em 28/10**; a seção do gabarito continua sendo a 10.
 - `scripts/teste-regua.mjs` (novo): `iniciar`, `etapa`, `listar`, `comparar`; copiado para a VPS com a ponte.
-- `ponte/juiz.mjs`: rubrica com o gabarito textual.
+- `ponte/juiz.mjs`: rubrica com o gabarito textual — **feito em 28/10** (§6, leitura 2: com `teste.referencia` e um `gabarito.md`, o prompt traz "O ESPERADO desta referência" (teto de 12 mil caracteres) e o juiz devolve nota por agente, ids não cumpridos e resumo; grava `JUIZ.md` e `juiz.json` na atividade e na pasta da régua; testado com `queryFn` falso, `npm run test:juiz`).
 - `docs/referencias/rein-pendencia-na-os/{pedido.md,gabarito.json,README.md}`: a referência em forma de dados — **feito em 28/10**.
 - mikoshi-web: "Abrir como teste", selo TESTE, "respondido pelo dublê", página Régua.

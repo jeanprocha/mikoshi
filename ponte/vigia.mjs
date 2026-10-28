@@ -42,7 +42,7 @@
  * sessão), e um segundo caminho para a mesma coisa é onde a divergência nasce.
  */
 import { execFileSync } from 'child_process'
-import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 const HOME = process.env.HOME || '/home/jean'
@@ -283,6 +283,36 @@ export function textoDaRetomada(a, tentativa) {
   )
 }
 
+/**
+ * O LANÇADOR de uma sessão da arquiteta no tmux — a única fiação que sobe a ponte fora da web, compartilhada pelo vigia
+ * (`retomar`, abaixo) e por `npm run teste -- iniciar/etapa` (`scripts/teste-regua.mjs`, G30 §3 e §7: a rodada de teste é
+ * lançada "como o vigia lança"). Extraída de `retomar` em 28/10 para o modo teste não inventar um segundo lançador que
+ * divergisse deste nos sentinelas.
+ *
+ * `pedido`: quando vem, é gravado em `<chave>.pedido.json` (o MESMO formato que a web grava: `cmd`, `pedidoBase64`,
+ * `projeto`, `home`, e no modo teste `teste`); sem ele vale o que já está lá — e sem nada lá não há como saber onde o projeto
+ * mora. Limpa os sentinelas que envenenariam a sessão nova (`interromper`, `resposta.json`, `recado.json`, `jsonl.visto` —
+ * ver os porquês em `retomar`) e NUNCA o `.aviso.json` (o outbox) nem o `.jsonl` (a história, aberta em append pelo
+ * `rodar-arquiteta.sh`). `tmux` é injetável: o teste seco e o PC sem tmux só gravam e devolvem o comando.
+ */
+export function lancarSessao(chave, { modelo, sessao = '', pedido = null, tmux = (args) => execFileSync('tmux', args, { stdio: 'ignore' }) } = {}) {
+  const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
+  const argumentos = ['new-session', '-d', '-s', `mikoshi-${chave}`, `${BASE}/rodar-arquiteta.sh ${chave} '${modelo}' '${sessao}'`]
+  const comando = `tmux ${argumentos.slice(0, -1).join(' ')} "${argumentos.at(-1)}"`
+  try {
+    mkdirSync(SESSOES, { recursive: true })
+    if (pedido) writeFileSync(pedidoArq, `${JSON.stringify(pedido)}\n`, 'utf8')
+    else if (!existsSync(pedidoArq)) return { ok: false, motivo: `sem ${chave}.pedido.json — não sei onde o projeto mora` }
+    for (const sufixo of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) {
+      rmSync(join(SESSOES, `${chave}.${sufixo}`), { force: true })
+    }
+    tmux(argumentos)
+    return { ok: true, sessao, modelo, comando, pedido: pedidoArq }
+  } catch (err) {
+    return { ok: false, motivo: String(err?.message || err), comando, pedido: pedidoArq }
+  }
+}
+
 function retomar(chave, a, tentativa) {
   const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
   const anterior = lerJson(pedidoArq)
@@ -305,36 +335,18 @@ function retomar(chave, a, tentativa) {
   // pergunta que ela não fez.
   delete pedido.respostaPrevia
 
-  try {
-    writeFileSync(pedidoArq, `${JSON.stringify(pedido)}\n`, 'utf8')
-    // O sentinela de interrupção e a resposta velha envenenariam a sessão nova.
-    // O `.visto` sai porque ele significa "este desfecho já foi mostrado ao
-    // Jean" — com sessão nova escrevendo no mesmo arquivo, deixá-lo faria a
-    // Mikoshi ignorar tudo o que vier agora.
-    // O `.recado.json` entra na limpeza pelo mesmo motivo da resposta velha: um
-    // recado escrito para a sessão que morreu ("pare com essa abordagem")
-    // chegaria à sessão nova como se fosse sobre o que ela está fazendo agora.
-    // O `.aviso.json` NÃO entra: ele é o outbox, e some só quando for entregue.
-    for (const sufixo of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) {
-      rmSync(join(SESSOES, `${chave}.${sufixo}`), { force: true })
-    }
-    // Sem truncar o `.jsonl`: ele é a história desta atividade, e o
-    // `rodar-arquiteta.sh` já abre em modo append.
-    execFileSync(
-      'tmux',
-      [
-        'new-session',
-        '-d',
-        '-s',
-        `mikoshi-${chave}`,
-        `${BASE}/rodar-arquiteta.sh ${chave} '${modelo}' '${sessao}'`
-      ],
-      { stdio: 'ignore' }
-    )
-    return { ok: true, sessao, modelo }
-  } catch (err) {
-    return { ok: false, motivo: String(err?.message || err) }
-  }
+  // O sentinela de interrupção e a resposta velha envenenariam a sessão nova.
+  // O `.visto` sai porque ele significa "este desfecho já foi mostrado ao
+  // Jean" — com sessão nova escrevendo no mesmo arquivo, deixá-lo faria a
+  // Mikoshi ignorar tudo o que vier agora.
+  // O `.recado.json` entra na limpeza pelo mesmo motivo da resposta velha: um
+  // recado escrito para a sessão que morreu ("pare com essa abordagem")
+  // chegaria à sessão nova como se fosse sobre o que ela está fazendo agora.
+  // O `.aviso.json` NÃO entra: ele é o outbox, e some só quando for entregue.
+  // Sem truncar o `.jsonl`: ele é a história desta atividade, e o
+  // `rodar-arquiteta.sh` já abre em modo append. Tudo isso mora em `lancarSessao`.
+  const r = lancarSessao(chave, { modelo, sessao, pedido })
+  return r.ok ? { ok: true, sessao, modelo } : { ok: false, motivo: r.motivo }
 }
 
 /**

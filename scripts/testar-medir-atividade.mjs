@@ -26,18 +26,25 @@ import { join } from 'node:path'
 import {
   analisar,
   avaliarGabarito,
+  cabecalhoDaRegua,
   carregarAtividade,
+  compararCodigo,
+  contarDiff,
   esperasDoJean,
   eventosDoSlug,
   executar,
   fmtDur,
   fmtMin,
   fmtUsd,
+  formatarCodigo,
   formatarComparacao,
+  formatarJuiz,
   formatarTexto,
   lerArgumentos,
   lerCaminho,
+  lerCodigoDaRodada,
   lerJsonl,
+  linhaDaRegua,
   localizarAtividade,
   montarPernas,
   tipoDoCartao
@@ -1397,8 +1404,11 @@ try {
     raiz: 'r',
     sessao: null,
     gabarito: null,
+    juiz: false,
+    diffContra: null,
     ajuda: false
   })
+  igual('argumentos: --juiz e --diff-contra (G30)', [lerArgumentos(['x', '--juiz']).juiz, lerArgumentos(['x', '--diff-contra', 'p']).diffContra, lerArgumentos(['x']).diffContra], [true, 'p', null])
   igual('--gabarito recebe o arquivo', lerArgumentos(['x', '--gabarito', 'g.json']).gabarito, 'g.json')
   let lancou = false
   try {
@@ -1835,6 +1845,196 @@ console.log('(13) a rodada 0 em miniatura')
       rmSync(raiz2, { recursive: true, force: true })
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// (14) G30 §5/§6: o juiz (--juiz), o código contra a rodada anterior (--diff-contra) e a linha da régua
+// ---------------------------------------------------------------------------
+console.log('(14) --juiz, --diff-contra e a linha da régua')
+{
+  // ----- contarDiff: o cabeçalho de arquivo não é linha de código, e "-- x" dentro do hunk é remoção -----
+  const DIFF_A = [
+    'diff --git a/Api/app/A.php b/Api/app/A.php',
+    'index 111..222 100644',
+    '--- a/Api/app/A.php',
+    '+++ b/Api/app/A.php',
+    '@@ -1,3 +1,4 @@',
+    ' contexto',
+    '-velha',
+    '--- comentario SQL removido',
+    '+nova 1',
+    '+nova 2',
+    '\\ No newline at end of file',
+    'diff --git a/Web/src/B.vue b/Web/src/B.vue',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/Web/src/B.vue',
+    '@@ -0,0 +1,2 @@',
+    '+<template/>',
+    '+++ not a header',
+    'diff --git a/Api/old.php b/Api/old.php',
+    'deleted file mode 100644',
+    '--- a/Api/old.php',
+    '+++ /dev/null',
+    '@@ -1,2 +0,0 @@',
+    '-a',
+    '-b',
+    ''
+  ].join('\n')
+  const c = contarDiff(DIFF_A)
+  igual(
+    'contarDiff: linhas +/- por arquivo (cabeçalho não conta; "--- x" e "+++ x" dentro do hunk contam; apagado e novo entram)',
+    [...c].map(([k, v]) => [k, v.add, v.rem]),
+    [['Api/app/A.php', 2, 2], ['Web/src/B.vue', 2, 0], ['Api/old.php', 0, 2]]
+  )
+  igual('contarDiff: texto vazio ou lixo não lança', [contarDiff('').size, contarDiff(null).size, contarDiff('qualquer coisa\nsem diff').size], [0, 0, 0])
+
+  // ----- as pastas: duas rodadas de régua com instantâneos e uma atividade com a régua da rodada 2 -----
+  const mk = (arquivo, add, rem) => {
+    const linhas = [`diff --git a/${arquivo} b/${arquivo}`, `--- a/${arquivo}`, `+++ b/${arquivo}`, `@@ -1 +1 @@`]
+    for (let i = 0; i < rem; i++) linhas.push(`-r${i}`)
+    for (let i = 0; i < add; i++) linhas.push(`+a${i}`)
+    return linhas.join('\n') + '\n'
+  }
+  const raiz14 = mkdtempSync(join(tmpdir(), 'medir-g30-'))
+  try {
+    const reguaDe = (n) => join(raiz14, 'regua', 'ref-x', `rodada-${n}`)
+    const instantaneo = (rodada, etapa, fases, json) => {
+      const dir = join(reguaDe(rodada), 'instantaneos', etapa)
+      mkdirSync(join(dir, 'fases'), { recursive: true })
+      writeFileSync(join(dir, 'instantaneo.json'), JSON.stringify(json))
+      for (const [nome, texto] of Object.entries(fases)) writeFileSync(join(dir, 'fases', nome), texto)
+      return dir
+    }
+    // Rodada 2 (a desta atividade): o diff da fase 2 é o acumulado da 1 (A.php cresceu de 2+1 para 3+1) e acrescenta o Web.
+    instantaneo(2, 'revisao-fechada', { 'fase-1.diff': mk('Api/app/A.php', 2, 1), 'fase-2.diff': mk('Api/app/A.php', 3, 1) + mk('Web/src/B.vue', 2, 0) }, { em: '2026-10-28T12:00:00Z', repositorios: { Api: 'aaaaaaaaaaaa', Web: 'bbbbbbbbbbbb' } })
+    // Um instantâneo anterior na mesma rodada, que NÃO deve ser o escolhido (existe o revisao-fechada).
+    instantaneo(2, 'plano-aprovado', { 'fase-1.diff': mk('Api/app/Z.php', 9, 9) }, { em: '2026-10-28T09:00:00Z' })
+    // Rodada 1 (a anterior): sem o revisao-fechada; vale o ÚLTIMO instantâneo (pelo `em`), que é o 'qa-aprovada'.
+    instantaneo(1, 'plano-aprovado', { 'fase-1.diff': mk('Api/app/velho.php', 1, 1) }, { em: '2026-10-27T09:00:00Z' })
+    instantaneo(1, 'qa-aprovada', { 'fase-1.diff': mk('Api/app/A.php', 2, 1) + mk('Api/app/C.php', 1, 0) + mk('Ctrle/api/v1/D.php', 4, 0) }, { em: '2026-10-27T12:00:00Z', repositorios: [{ repositorio: 'Api', sha: 'cccccccccccc' }] })
+
+    const lado1 = lerCodigoDaRodada(reguaDe(1))
+    igual('lerCodigoDaRodada: sem revisao-fechada, vale o último instantâneo pelo "em"', [lado1.ok, lado1.etapa, Object.keys(lado1.repositorios)], [true, 'qa-aprovada', ['Api', 'Ctrle']])
+    const lado2 = lerCodigoDaRodada(reguaDe(2))
+    igual('lerCodigoDaRodada: com revisao-fechada, é ele; o diff é acumulado, vale a última fase que traz o arquivo (3+1, não 5+2)', [lado2.etapa, lado2.diffs, lado2.repositorios.Api.arquivos['Api/app/A.php'], lado2.repositorios.Api.add, lado2.repositorios.Web.rem], ['revisao-fechada', 2, { add: 3, rem: 1 }, 3, 0])
+    igual('lerCodigoDaRodada: os shas do instantaneo.json (objeto e lista), com 10 caracteres', [lado2.shas, lado1.shas], [{ Api: 'aaaaaaaaaa', Web: 'bbbbbbbbbb' }, { Api: 'cccccccccc' }])
+    igual('lerCodigoDaRodada: pasta que não existe, ou sem instantâneos nem fases, é {ok:false} com o motivo (não lança)', [lerCodigoDaRodada(join(raiz14, 'nada')).ok, lerCodigoDaRodada(raiz14).ok, lerCodigoDaRodada(raiz14).motivo.includes('sem instantâneos')], [false, false, true])
+    const cmp14 = compararCodigo(lado2, lado1)
+    igual('compararCodigo: só em A, só em B, em comum e o que mudou de tamanho, por repositório', [cmp14.repositorios.Api.soEmA, cmp14.repositorios.Api.soEmB, cmp14.repositorios.Api.emComum, cmp14.repositorios.Api.tamanhoDiferente, cmp14.repositorios.Web.soEmA, cmp14.repositorios.Ctrle.soEmB], [[], ['Api/app/C.php'], 1, ['Api/app/A.php'], ['Web/src/B.vue'], ['Ctrle/api/v1/D.php']])
+
+    // ----- a atividade: pasta com atividade.json (régua da rodada 2) e o juiz.json só na régua -----
+    const atividadeJson = (extra) => ({ apelido: 'ref', slug: 'ref-2026-10-28-a', titulo: 'Atividade A', objetivo: '', estado: 'concluida', fases: [], ...extra })
+    const pastaA = join(raiz14, 'atividades', 'ref-2026-10-28-a')
+    mkdirSync(pastaA, { recursive: true })
+    writeFileSync(join(pastaA, 'atividade.json'), JSON.stringify(atividadeJson({ teste: { referencia: 'ref-x', rodada: 2, regua: '<HOME>/regua/ref-x/rodada-2' } })))
+    const JUIZ = { versao: 1, em: '2026-10-28T13:00:00Z', referencia: 'ref-x', rodada: 2, nota: 8.1, dimensoes: { a: { nota: 8, justificativa: 'x' }, b: { nota: 8.2, justificativa: 'y' } }, agentes: { po: { nota: 9, motivo: 'perna certa' }, arquiteta: { nota: 7, motivo: 'plano em cadeia' }, techlead: { nota: 4, motivo: 'sem executar_fases' }, qa: { nota: 8, motivo: 'aprovou' }, fechamento: null }, mediaAgentes: 7, naoCumpridos: ['TL-2', 'TL-9'], naoVerificaveis: ['PO-3'], resumo: 'O techlead rodou fase por fase.' }
+    writeFileSync(join(reguaDe(2), 'juiz.json'), JSON.stringify(JUIZ))
+
+    // sem o juiz.json e sem --juiz: nada muda no relatório
+    const base14 = (extra = []) => {
+      let s = ''
+      const cod = executar(['--raiz', raiz14, 'ref-2026-10-28-a', ...extra], (t) => (s += t))
+      return { cod, s }
+    }
+    confere('sem --juiz e sem --diff-contra o relatório não tem as seções 11 e 12', !base14().s.includes('## 11.') && !base14().s.includes('## 12.'))
+
+    // --juiz lendo da régua (<HOME> expandido pela --raiz)
+    const comJuiz = base14(['--juiz'])
+    confere('--juiz: a seção 11 traz a fonte (a pasta da régua), a nota por agente, a média, os não cumpridos e o resumo', comJuiz.cod === 0 && comJuiz.s.includes('## 11. Juiz de trajetória') && comJuiz.s.includes(join(reguaDe(2), 'juiz.json')) && /techlead\s+4,0\s+sem executar_fases/.test(comJuiz.s) && comJuiz.s.includes('média dos agentes: 7,0/10') && comJuiz.s.includes('não cumpridos do gabarito: TL-2, TL-9') && comJuiz.s.includes('não verificáveis pelo resumo da trajetória: PO-3') && comJuiz.s.includes('resumo: O techlead rodou fase por fase.'), comJuiz.s.slice(-900))
+    confere('--juiz: agente sem nota válida aparece como n/d', /fechamento\s+n\/d/.test(comJuiz.s))
+    const jsonJuiz = JSON.parse(base14(['--juiz', '--json']).s)
+    igual('--juiz --json: o campo "juiz" com a média dos agentes e a fonte', [jsonJuiz.juiz.mediaAgentes, jsonJuiz.juiz.naoCumpridos, jsonJuiz.juiz.fonte.endsWith('juiz.json')], [7, ['TL-2', 'TL-9'], true])
+    confere('--json sem --juiz não traz o campo "juiz" nem "codigoContra"', !('juiz' in JSON.parse(base14(['--json']).s)) && !('codigoContra' in JSON.parse(base14(['--json']).s)))
+    // o juiz.json da pasta da atividade vale mais que o da régua
+    writeFileSync(join(pastaA, 'juiz.json'), JSON.stringify({ ...JUIZ, mediaAgentes: 5.5, agentes: null }))
+    igual('lerJuiz: o juiz.json da pasta da atividade vem antes do da régua', JSON.parse(base14(['--juiz', '--json']).s).juiz.mediaAgentes, 5.5)
+    rmSync(join(pastaA, 'juiz.json'))
+    // sem juiz.json em lugar nenhum: "sem juiz"; e a nota antiga do atividade.json (juiz sem gabarito) ainda aparece
+    const pastaB = join(raiz14, 'atividades', 'ref-2026-10-28-b')
+    mkdirSync(pastaB, { recursive: true })
+    writeFileSync(join(pastaB, 'atividade.json'), JSON.stringify(atividadeJson({ slug: 'ref-2026-10-28-b', titulo: 'Atividade B' })))
+    const semJuiz = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-b', '--juiz'], (t) => (s += t)); return s })()
+    confere('--juiz sem juiz.json diz "sem juiz"', semJuiz.includes('## 11. Juiz de trajetória') && semJuiz.includes('sem juiz:'), semJuiz.slice(-300))
+    igual('--juiz --json sem juízo: juiz é null', JSON.parse((() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-b', '--juiz', '--json'], (t) => (s += t)); return s })()).juiz, null)
+    writeFileSync(join(pastaB, 'atividade.json'), JSON.stringify(atividadeJson({ slug: 'ref-2026-10-28-b', titulo: 'Atividade B', juiz: { nota: 7.5, dimensoes: { a: { nota: 7, justificativa: 'k' } }, em: '2026-10-20T00:00:00Z' } })))
+    const antigo = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-b', '--juiz'], (t) => (s += t)); return s })()
+    confere('--juiz com só o atividade.json.juiz (sem gabarito): mostra a nota média e avisa que não há nota por agente', antigo.includes('sem nota por agente') && antigo.includes('7,5/10') && antigo.includes('atividade.json'), antigo.slice(-400))
+
+    // --contra compara as notas do juiz
+    const cmpJuiz = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-a', '--contra', 'ref-2026-10-28-b', '--juiz'], (t) => (s += t)); return s })()
+    confere('--juiz --contra: a comparação ganha as linhas do juiz (média dos agentes 7,0 contra n/d) e a seção 11 da A', cmpJuiz.includes('juiz: média dos agentes') && /juiz: média dos agentes\s+7,0\s+n\/d/.test(cmpJuiz) && /juiz: média das seis dimensões\s+8,1\s+7,5\s+-0,6/.test(cmpJuiz) && cmpJuiz.includes('## 11. Juiz de trajetória'), cmpJuiz)
+    const cmpSem = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-a', '--contra', 'ref-2026-10-28-b'], (t) => (s += t)); return s })()
+    confere('--contra sem --juiz não mostra as linhas do juiz (opcionais)', !cmpSem.includes('juiz:'))
+    const cmpJson = JSON.parse((() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-a', '--contra', 'ref-2026-10-28-b', '--juiz', '--json'], (t) => (s += t)); return s })())
+    igual('--contra --juiz --json: a comparação traz a média dos agentes de A e B', cmpJson.comparacao.find((x) => x.medida === 'juiz: média dos agentes'), { medida: 'juiz: média dos agentes', a: 7, b: null })
+
+    // --diff-contra: o lado A é a régua da atividade (rodada 2), o B é a pasta dada
+    const comDiff = base14(['--diff-contra', reguaDe(1)])
+    confere('--diff-contra: a seção 12 diz de qual rodada, as fontes, a tabela por repositório e as três listas', comDiff.s.includes('## 12. Código contra rodada 1') && comDiff.s.includes('instantâneo revisao-fechada') && comDiff.s.includes('instantâneo qa-aprovada') && /Api\s+1\s+2\s+1\s+\+3 -1\s+\+3 -1/.test(comDiff.s) && comDiff.s.includes('tocou nesta e não em rodada 1:') && comDiff.s.includes('Web/src/B.vue') && comDiff.s.includes('tocou em rodada 1 e não nesta:') && comDiff.s.includes('Api/app/C.php') && comDiff.s.includes('Ctrle/api/v1/D.php') && comDiff.s.includes('nos dois, mas com linhas diferentes:') && comDiff.s.includes('shas: esta Api aaaaaaaaaa'), comDiff.s.slice(-1500))
+    const jsonDiff = JSON.parse(base14(['--diff-contra', reguaDe(1), '--json']).s)
+    igual('--diff-contra --json: codigoContra com o rótulo, as etapas e a comparação', [jsonDiff.codigoContra.rotulo, jsonDiff.codigoContra.a.etapa, jsonDiff.codigoContra.b.etapa, jsonDiff.codigoContra.comparacao.repositorios.Api.soEmB], ['rodada 1', 'revisao-fechada', 'qa-aprovada', ['Api/app/C.php']])
+    // a outra rodada sem instantâneos: diz isso e segue (o resto do relatório sai)
+    const vazio = mkdtempSync(join(tmpdir(), 'medir-g30-vazio-'))
+    try {
+      const semInst = base14(['--diff-contra', vazio])
+      confere('--diff-contra com a outra pasta sem instantâneos: diz isso e o relatório segue', semInst.cod === 0 && semInst.s.includes('# Atividade A') && semInst.s.includes('## 12. Código contra') && semInst.s.includes('sem instantâneos em') && semInst.s.includes('a próxima rodada de teste os grava'), semInst.s.slice(-400))
+      igual('--diff-contra --json sem instantâneos: codigoContra.erro', typeof JSON.parse(base14(['--diff-contra', vazio, '--json']).s).codigoContra.erro, 'string')
+    } finally {
+      rmSync(vazio, { recursive: true, force: true })
+    }
+    // a atividade sem régua nem instantâneos, mas com fases/fase-N.diff na própria pasta (a rodada 0 foi assim): serve de lado A
+    mkdirSync(join(pastaB, 'fases'), { recursive: true })
+    writeFileSync(join(pastaB, 'fases', 'fase-1.diff'), mk('Api/app/A.php', 2, 1) + mk('Api/app/E.php', 1, 0))
+    const daPasta = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-b', '--diff-contra', reguaDe(1)], (t) => (s += t)); return s })()
+    confere('--diff-contra: sem instantâneo, a pasta da atividade (fases/fase-N.diff) vale como lado A, e a fonte diz isso', daPasta.includes('pasta da atividade (sem instantâneo)') && daPasta.includes('Api/app/E.php') && daPasta.includes('Api/app/C.php'), daPasta.slice(-900))
+    // a outra rodada pode ser dada como slug de atividade
+    const porSlug = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-a', '--diff-contra', 'ref-2026-10-28-b'], (t) => (s += t)); return s })()
+    confere('--diff-contra aceita o slug de outra atividade quando não é uma pasta', porSlug.includes('pasta da atividade (sem instantâneo)') && porSlug.includes('Api/app/E.php'), porSlug.slice(-600))
+    // --juiz e --diff-contra juntos, com --contra: as duas seções saem depois da comparação
+    const tudo = (() => { let s = ''; executar(['--raiz', raiz14, 'ref-2026-10-28-a', '--contra', 'ref-2026-10-28-b', '--juiz', '--diff-contra', reguaDe(1)], (t) => (s += t)); return s })()
+    confere('--contra + --juiz + --diff-contra: as seções 11 e 12 saem depois da comparação', tudo.indexOf('# Comparação') < tudo.indexOf('## 11.') && tudo.indexOf('## 11.') < tudo.indexOf('## 12.'))
+    // a ajuda fala das duas opções
+    let ajuda = ''
+    executar(['--ajuda'], (t) => (ajuda += t))
+    confere('a ajuda documenta --juiz e --diff-contra', ajuda.includes('--juiz') && ajuda.includes('--diff-contra'))
+  } finally {
+    rmSync(raiz14, { recursive: true, force: true })
+  }
+
+  // ----- formatarJuiz / formatarCodigo isolados -----
+  confere('formatarJuiz(null): "sem juiz"', formatarJuiz(null).join('\n').includes('sem juiz'))
+  confere('formatarCodigo({erro}): só a mensagem', formatarCodigo({ rotulo: 'rodada 4', erro: 'sem nada' }).join('\n') === '\n## 12. Código contra rodada 4\n  sem nada')
+
+  // ----- a linha da régua -----
+  const MED = {
+    cabecalho: {
+      concluidaEm: '2026-10-28T15:00:00.000Z',
+      duracaoMs: 90 * 60_000,
+      esperaDoJeanMs: 0,
+      ritmoDoDubleMs: 10 * 60_000,
+      custo: { totalUsd: 15.5, conducaoPct: 24.6 },
+      cartoesAoJean: { total: 12, comandosNoAmbiente: 3 },
+      observacoes: { porMomento: { po: 2, 'arquiteta/plano': 6, techlead: 1, qa: 0, 'arquiteta/fechamento': 2, 'arquiteta/triagem': 1 } }
+    },
+    gabarito: { placar: { texto: '40 de 57' } }
+  }
+  const cab = cabecalhoDaRegua().split('\n')
+  igual('cabecalhoDaRegua: duas linhas, 11 colunas, a segunda é a separação', [cab.length, cab[0].split('|').length - 2, /^\| (--- \| ){10}---? \|$/.test(cab[1]) || /^\| --- /.test(cab[1])], [2, 11, true])
+  confere('cabecalhoDaRegua tem as colunas do G30 (data, rodada, commit, min sem espera, custo, condução, cartões, observações, placar, juiz, parou em)', ['Data', 'Rodada', 'Commit', 'Min sem espera', 'Custo', 'Condução', 'Cartões', 'Observações por momento', 'Placar', 'Juiz', 'Parou em'].every((t) => cab[0].includes(t)))
+  igual(
+    'linhaDaRegua: data da conclusão, minutos sem a espera E sem o ritmo do dublê (80), custo, condução arredondada, cartões com os de comando, momentos, placar, juiz (média dos agentes), parou em',
+    linhaDaRegua(MED, { rodada: 1, commit: '0dbf603abcdef', paradoEm: 'merge', juiz: { mediaAgentes: 6.9, nota: 8.1 } }),
+    '| 2026-10-28 | 1 | 0dbf603 | 80,0 | US$ 15,50 | 25% | 12 (3 de comando) | po 2 · plano 6 · tl 1 · qa 0 · fech 2 · arquiteta/triagem 1 | 40 de 57 | 6,9 | merge |'
+  )
+  igual('linhaDaRegua: o juiz vem do medicaoJson.juiz quando a opção não passa; sem mediaAgentes cai na nota das seis dimensões', [linhaDaRegua({ ...MED, juiz: { mediaAgentes: 5.25 } }).split(' | ')[9], linhaDaRegua({ ...MED, juiz: { nota: 8.12 } }).split(' | ')[9]], ['5,3', '8,1 (6 dim.)'])
+  const vaziaLinha = linhaDaRegua({})
+  igual('linhaDaRegua: medição vazia vira n/d, nunca NaN nem zero inventado, e mantém as 11 colunas', [vaziaLinha.includes('NaN'), vaziaLinha.split(' | ').length, vaziaLinha.split(' | ').filter((x) => x.replace(/[| ]/g, '') === 'n/d').length >= 9], [false, 11, true])
+  confere('linhaDaRegua escapa "|" nas células', linhaDaRegua(MED, { paradoEm: 'qa|merge' }).includes('qa\\|merge'))
+  // com o relatório de verdade (analisar), não só com um objeto à mão
+  const rMini = analisar({ atividade: { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-10-28T10:00:00Z', concluidaEm: '2026-10-28T11:00:00Z', custoFasesUsd: 2, custoConducaoUsd: 1, custoTotalUsd: 3 }, eventos: [] })
+  const linhaMini = linhaDaRegua(rMini, { rodada: 7, commit: 'abc1234', paradoEm: 'qa' })
+  confere('linhaDaRegua sobre o analisar() de verdade: 60 min, US$ 3,00, 33% de condução', linhaMini.startsWith('| 2026-10-28 | 7 | abc1234 | 60,0 | US$ 3,00 | 33% | 0 |'), linhaMini)
 }
 
 console.log(

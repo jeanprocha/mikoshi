@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 13:11
+Rodada de teste (modo teste, G30): atividade com slug `-teste-N` tem os cartões respondidos por um dublê do Jean (aprova, escolhe a recomendada; comando no ambiente só de leitura ou no teste05) e NUNCA faz merge: o gate do merge volta "rodada de teste: sem merge" e a plataforma fecha a atividade, mede (`medir` + gabarito) e grava a régua em ~/regua. Instantâneos da pasta e das branches a cada marco. Nada muda para você fora de uma rodada de teste.
+
 ## 2026-10-28 12:22
 O teste da fase é seu, techlead: `decidir_teste` (arquivo, caso, novo/estendido/já coberto, redundância) antes de `executar_fase`, que recusa sem ela e lista os testes da área; o dev escreve só aquele caso. Teto de 3 observações por perna do techlead, aplicado pela ferramenta. Aberturas do techlead e da QA trazem plano, critérios, correções e o preview (login `preview`); `chamar_api` guarda tokens por nome; `ler a tela` lê a doca primeiro.
 

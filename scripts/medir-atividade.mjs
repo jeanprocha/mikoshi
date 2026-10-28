@@ -19,10 +19,15 @@
  * traz sai como "n/d" na tela e `null` no `--json`, nunca como zero inventado nem como `NaN`.
  *
  * Uso:
- *   npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
+ *   npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--juiz] [--diff-contra <pasta da outra rodada>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
  *
  * `--gabarito` confere o relatório contra `docs/referencias/<ref>/gabarito.json` (ver "Gabarito" abaixo): uma linha por
  * conferência e o placar "N de M".
+ *
+ * Modo teste (G30, docs/G30-MODO-TESTE.md §6): `--juiz` acrescenta a seção 11 (o `juiz.json` que o juiz de trajetória grava: nota por
+ * agente, itens do gabarito não cumpridos, resumo; com `--contra`, compara as notas) e `--diff-contra <pasta da outra rodada>` a seção 12
+ * (os arquivos e as linhas que o código tocou, por repositório, contra os instantâneos da outra rodada). `linhaDaRegua` e
+ * `cabecalhoDaRegua` montam a linha de `~/regua/<ref>/REGUA.md`, para a ponte e este script contarem a rodada do mesmo jeito.
  *
  * Teste: `npm run test:medir` (`scripts/testar-medir-atividade.mjs`).
  */
@@ -1802,7 +1807,13 @@ export function formatarTexto(r, gabarito = null) {
       `    perna ${x.perna} ${x.momento ? `${x.papel}/${x.momento}` : x.papel}: ${x.tipo}${x.de ? ` da sessão ${String(x.de).slice(0, 8)}` : ''}`
     )
   if (gabarito) L.push(...formatarGabarito(gabarito))
+  L.push(...secoesExtras(r))
   return L.join('\n') + '\n'
+}
+
+/** As seções que só saem quando pedidas: o juiz (`--juiz`, `r.juiz`; `null` = pedido e sem juízo) e o código (`--diff-contra`, `r.codigoContra`). */
+function secoesExtras(r) {
+  return [...(r.juiz !== undefined ? formatarJuiz(r.juiz) : []), ...(r.codigoContra ? formatarCodigo(r.codigoContra) : [])]
 }
 
 // ---------------------------------------------------------------------------
@@ -1975,6 +1986,371 @@ export function formatarGabarito(g) {
 }
 
 // ---------------------------------------------------------------------------
+// O juiz de trajetória (--juiz) — G30 §6, leitura 2
+// ---------------------------------------------------------------------------
+// O juiz (`ponte/juiz.mjs`) grava `juiz.json` na pasta da atividade e, em rodada de teste, na pasta da régua
+// (`atividade.json.teste.regua`, `~/regua/<ref>/rodada-N/`). Aqui só se LÊ: nota por agente, os ids do gabarito textual que
+// a trajetória não cumpriu e o resumo. A seção é a 11 (e a do código a 12) porque a 10 já é o gabarito mecânico.
+
+const fmtNota = (n) => (Number.isFinite(n) ? n.toFixed(1).replace('.', ',') : ND)
+/** Os agentes do juiz, na ordem do fluxo (as mesmas chaves de `AGENTES` em `ponte/juiz.mjs` e do `juiz.json`). */
+const AGENTES_DO_JUIZ = [
+  ['po', 'PO'],
+  ['arquiteta', 'Arquiteta'],
+  ['techlead', 'techlead'],
+  ['qa', 'QA'],
+  ['fechamento', 'fechamento']
+]
+
+/** `<HOME>/regua/…` e `~/regua/…` (como a ponte grava `teste.regua`) viram o caminho de verdade, a partir de `base`. */
+function expandirHome(caminho, base) {
+  return String(caminho ?? '').replace(/^(<HOME>|~)(?=[\\/]|$)/, base)
+}
+
+/** As pastas onde a régua da atividade pode estar: o `teste.regua` expandido com cada raiz de busca (e o HOME). Sem `teste.regua`, nenhuma. */
+function pastasDaRegua(atividade, { raiz, env = process.env } = {}) {
+  const regua = atividade?.teste?.regua
+  if (typeof regua !== 'string' || !regua) return []
+  const bases = [...new Set([...raizesDeBusca(raiz, env), resolve(homedir())])]
+  return [...new Set(bases.map((b) => resolve(expandirHome(regua, b))))]
+}
+
+/**
+ * O juízo gravado de uma atividade: `<pasta>/juiz.json`, depois o `juiz.json` da pasta da régua, depois (atividade julgada
+ * antes do modo teste) o campo `juiz` do `atividade.json`, que só tem a nota e as seis dimensões. `null` quando não há nada
+ * (a atividade não foi julgada, ou o juiz ainda não rodou). Devolve o conteúdo do arquivo mais `fonte`.
+ */
+export function lerJuiz(dados, { raiz, env = process.env } = {}) {
+  const candidatos = [join(dados.pasta, 'juiz.json'), ...pastasDaRegua(dados.atividade, { raiz, env }).map((p) => join(p, 'juiz.json'))]
+  for (const c of candidatos) {
+    const j = existsSync(c) ? lerJson(c) : null
+    if (j && typeof j === 'object') return { ...j, fonte: c }
+  }
+  const antigo = dados.atividade?.juiz
+  if (antigo && typeof antigo === 'object' && Number.isFinite(antigo.nota))
+    return { versao: 0, em: antigo.em ?? null, nota: antigo.nota, dimensoes: antigo.dimensoes ?? null, agentes: null, mediaAgentes: null, naoCumpridos: null, naoVerificaveis: null, resumo: null, fonte: join(dados.pasta, 'atividade.json') }
+  return null
+}
+
+/** As linhas da seção "11. Juiz de trajetória". `juiz` é o que `lerJuiz` devolveu, ou `null`. */
+export function formatarJuiz(juiz) {
+  const L = ['', '## 11. Juiz de trajetória']
+  if (!juiz) {
+    L.push('  sem juiz: nenhum juiz.json na pasta da atividade nem na da régua (a atividade não foi julgada, ou o juiz ainda não terminou).')
+    return L
+  }
+  L.push(
+    `  fonte ${juiz.fonte}${juiz.referencia ? ` · referência ${juiz.referencia}` : ''}${Number.isFinite(juiz.rodada) ? ` · rodada ${juiz.rodada}` : ''}${juiz.em ? ` · julgado em ${dataHora(juiz.em)}` : ''}`
+  )
+  const agentes = juiz.agentes && typeof juiz.agentes === 'object' ? juiz.agentes : null
+  if (agentes) {
+    L.push(
+      ...tabela(
+        [{ t: 'agente' }, { t: 'nota', d: true }, { t: 'motivo' }],
+        AGENTES_DO_JUIZ.map(([chave, nome]) => [nome, agentes[chave] ? fmtNota(agentes[chave].nota) : ND, agentes[chave]?.motivo ?? ''])
+      )
+    )
+    L.push(`  média dos agentes: ${Number.isFinite(juiz.mediaAgentes) ? `${fmtNota(juiz.mediaAgentes)}/10` : ND}`)
+  } else L.push('  sem nota por agente (o juiz rodou sem o gabarito textual da referência).')
+  if (Array.isArray(juiz.naoCumpridos))
+    L.push(`  não cumpridos do gabarito: ${juiz.naoCumpridos.length ? juiz.naoCumpridos.join(', ') : 'nenhum'}`)
+  if (Array.isArray(juiz.naoVerificaveis) && juiz.naoVerificaveis.length)
+    L.push(`  não verificáveis pelo resumo da trajetória: ${juiz.naoVerificaveis.join(', ')}`)
+  if (juiz.resumo) L.push(`  resumo: ${juiz.resumo}`)
+  if (juiz.dimensoes && typeof juiz.dimensoes === 'object') {
+    const dims = Object.entries(juiz.dimensoes)
+    L.push(`  as seis dimensões (média ${fmtNota(juiz.nota)}/10): ${dims.map(([letra, d]) => `${letra} ${d ? fmtNota(d.nota) : ND}`).join(' · ')}`)
+  } else if (Number.isFinite(juiz.nota)) L.push(`  nota média: ${fmtNota(juiz.nota)}/10`)
+  return L
+}
+
+// ---------------------------------------------------------------------------
+// O código contra a rodada anterior (--diff-contra) — G30 §6, leitura 3
+// ---------------------------------------------------------------------------
+// Só informativo: não há "certo", é para o Jean olhar quando o placar mudar. A unidade é o diff que o harness guarda por fase
+// (`fases/fase-N.diff`, o do repositório inteiro DESDE a base da atividade, ou seja, acumulado: o da fase 7 contém o da 3).
+// Por isso a união é por ARQUIVO e vale a contagem da última fase que o traz (somar contaria duas vezes). A pasta do
+// instantâneo é `instantaneos/revisao-fechada/` da rodada (ou o último que existir); como a rodada 0 não gravou
+// instantâneos, uma pasta de atividade com `fases/` também serve de lado da comparação.
+
+/** Lê um diff unificado e conta as linhas +/- por arquivo (`b/` do cabeçalho). Pura. Arquivo apagado conta pelo `a/`. */
+export function contarDiff(texto) {
+  const arquivos = new Map()
+  let atual = null
+  let emHunk = false
+  const garante = (caminho) => {
+    if (!arquivos.has(caminho)) arquivos.set(caminho, { add: 0, rem: 0 })
+    return arquivos.get(caminho)
+  }
+  for (const linha of String(texto ?? '').replace(/\r/g, '').split('\n')) {
+    if (linha.startsWith('diff --git ')) {
+      // `a/x b/x`: sem aspas nem espaço no caminho a divisão é a última " b/"; com espaço, o `+++` abaixo corrige.
+      const resto = linha.slice('diff --git '.length)
+      const i = resto.lastIndexOf(' b/')
+      atual = i >= 0 ? resto.slice(i + 3) : null
+      emHunk = false
+      if (atual) garante(atual)
+      continue
+    }
+    if (emHunk) {
+      if (!atual) continue
+      if (linha.startsWith('@@')) continue
+      if (linha.startsWith('+')) garante(atual).add++
+      else if (linha.startsWith('-')) garante(atual).rem++
+      continue
+    }
+    if (linha.startsWith('+++ ')) {
+      const alvo = linha.slice(4).trim()
+      if (alvo.startsWith('b/')) {
+        atual = alvo.slice(2)
+        garante(atual)
+      }
+    } else if (linha.startsWith('@@')) emHunk = true
+  }
+  return arquivos
+}
+
+/** O primeiro trecho do caminho é o repositório (`Ctrle7Api/app/…`); arquivo na raiz fica em "(raiz)". */
+const repositorioDoCaminho = (caminho) => (caminho.includes('/') ? caminho.slice(0, caminho.indexOf('/')) : '(raiz)')
+
+/** Os `fase-N.diff` de uma pasta, na ordem das fases. */
+function diffsDasFases(pastaDeFases) {
+  let nomes = []
+  try {
+    nomes = readdirSync(pastaDeFases)
+  } catch {
+    return []
+  }
+  return nomes
+    .map((nome) => ({ nome, n: Number(/^fase-(\d+)\.diff$/.exec(nome)?.[1]) }))
+    .filter((x) => Number.isFinite(x.n))
+    .sort((x, y) => x.n - y.n)
+}
+
+/** Os shas por repositório que o `instantaneo.json` traz, se trouxer (`repositorios`/`shas`/`branches`, objeto ou lista). Formato tolerante: o que não se entende fica de fora. */
+function shasDoInstantaneo(json) {
+  const bruto = json?.repositorios ?? json?.shas ?? json?.branches
+  const saida = {}
+  const curto = (s) => (typeof s === 'string' && /^[0-9a-f]{7,40}$/i.test(s) ? s.slice(0, 10) : null)
+  if (Array.isArray(bruto)) {
+    for (const x of bruto) {
+      const nome = x?.repositorio ?? x?.nome ?? x?.repo
+      const sha = curto(x?.sha ?? x?.commit ?? x?.head)
+      if (typeof nome === 'string' && sha) saida[nome] = sha
+    }
+  } else if (bruto && typeof bruto === 'object') {
+    for (const [nome, v] of Object.entries(bruto)) {
+      const sha = curto(typeof v === 'string' ? v : (v?.sha ?? v?.commit ?? v?.head))
+      if (sha) saida[nome] = sha
+    }
+  }
+  return saida
+}
+
+/**
+ * O que uma pasta (rodada, instantâneo ou atividade) diz do código: por repositório, os arquivos tocados e as linhas. A
+ * ordem de procura: `<pasta>/instantaneos/revisao-fechada/` (ou o último instantâneo com `instantaneo.json`), a própria
+ * `<pasta>` se ela é um instantâneo, e a `<pasta>/fases/` de uma atividade. Devolve `{ ok: true, fonte, etapa, repositorios,
+ * shas, diffs }` ou `{ ok: false, motivo }`. Nunca lança por causa do dado.
+ */
+export function lerCodigoDaRodada(caminho) {
+  const pasta = resolve(caminho)
+  if (!existsSync(pasta)) return { ok: false, motivo: `a pasta ${pasta} não existe` }
+  let dir = null
+  let fonte = null
+  const raizInst = join(pasta, 'instantaneos')
+  if (existsSync(raizInst)) {
+    let etapas = []
+    try {
+      etapas = readdirSync(raizInst).filter((n) => existsSync(join(raizInst, n, 'instantaneo.json')))
+    } catch {
+      etapas = []
+    }
+    const escolhida =
+      etapas.find((n) => n === 'revisao-fechada') ??
+      // o último que existir: pelo `em` do instantaneo.json, e pelo nome quando não há
+      [...etapas].sort((x, y) => {
+        const tx = Date.parse(lerJson(join(raizInst, x, 'instantaneo.json'))?.em)
+        const ty = Date.parse(lerJson(join(raizInst, y, 'instantaneo.json'))?.em)
+        return (Number.isFinite(tx) && Number.isFinite(ty) ? tx - ty : 0) || x.localeCompare(y)
+      })[etapas.length - 1]
+    if (escolhida) {
+      dir = join(raizInst, escolhida)
+      fonte = `instantâneo ${escolhida}`
+    }
+  }
+  if (!dir && existsSync(join(pasta, 'instantaneo.json'))) {
+    dir = pasta
+    fonte = `instantâneo ${basename(pasta)}`
+  }
+  if (!dir && diffsDasFases(join(pasta, 'fases')).length) {
+    dir = pasta
+    fonte = 'pasta da atividade (sem instantâneo)'
+  }
+  if (!dir) return { ok: false, motivo: `sem instantâneos em ${pasta} (nem instantaneos/, nem instantaneo.json, nem fases/*.diff)` }
+  // Onde ficam os fase-N.diff dentro do instantâneo: ao lado do instantaneo.json (`fases/`) ou na cópia da pasta da atividade.
+  const pastaDeFases = ['fases', join('atividade', 'fases'), join('pasta', 'fases')].map((p) => join(dir, p)).find((p) => diffsDasFases(p).length)
+  const json = existsSync(join(dir, 'instantaneo.json')) ? lerJson(join(dir, 'instantaneo.json')) : null
+  const shas = shasDoInstantaneo(json)
+  if (!pastaDeFases) return { ok: false, motivo: `${fonte} sem fases/fase-N.diff em ${dir}`, fonte, shas }
+  // Acumulado: a fase seguinte vale mais que a anterior para o mesmo arquivo.
+  const porArquivo = new Map()
+  const diffs = diffsDasFases(pastaDeFases)
+  for (const d of diffs) {
+    let texto = ''
+    try {
+      texto = readFileSync(join(pastaDeFases, d.nome), 'utf8')
+    } catch {
+      continue
+    }
+    for (const [arquivo, c] of contarDiff(texto)) porArquivo.set(arquivo, { ...c, fase: d.n })
+  }
+  const repositorios = {}
+  for (const [arquivo, c] of [...porArquivo].sort((x, y) => x[0].localeCompare(y[0]))) {
+    const repo = repositorioDoCaminho(arquivo)
+    repositorios[repo] ??= { arquivos: {}, add: 0, rem: 0 }
+    repositorios[repo].arquivos[arquivo] = { add: c.add, rem: c.rem }
+    repositorios[repo].add += c.add
+    repositorios[repo].rem += c.rem
+  }
+  return { ok: true, fonte, etapa: basename(dir), repositorios, shas, diffs: diffs.length }
+}
+
+/** A diferença entre dois `lerCodigoDaRodada` (os dois `ok`): por repositório, só em A, só em B e em comum. Pura. */
+export function compararCodigo(a, b) {
+  const repos = [...new Set([...Object.keys(a.repositorios), ...Object.keys(b.repositorios)])].sort()
+  const porRepo = {}
+  for (const repo of repos) {
+    const da = a.repositorios[repo]?.arquivos ?? {}
+    const db = b.repositorios[repo]?.arquivos ?? {}
+    const soEmA = Object.keys(da).filter((x) => !(x in db))
+    const soEmB = Object.keys(db).filter((x) => !(x in da))
+    const emComum = Object.keys(da).filter((x) => x in db)
+    porRepo[repo] = {
+      a: { arquivos: Object.keys(da).length, add: a.repositorios[repo]?.add ?? 0, rem: a.repositorios[repo]?.rem ?? 0 },
+      b: { arquivos: Object.keys(db).length, add: b.repositorios[repo]?.add ?? 0, rem: b.repositorios[repo]?.rem ?? 0 },
+      soEmA,
+      soEmB,
+      emComum: emComum.length,
+      // dos arquivos em comum, os que mudaram de tamanho: a rodada mexeu no mesmo arquivo, mas de outro jeito
+      tamanhoDiferente: emComum.filter((x) => da[x].add !== db[x].add || da[x].rem !== db[x].rem)
+    }
+  }
+  return { repositorios: porRepo, sha: { a: a.shas, b: b.shas } }
+}
+
+/** O número da rodada pelo nome da pasta (`…/rodada-3`); sem ele, o nome da pasta. */
+const rotuloDaRodada = (caminho) => {
+  const n = /rodada-(\d+)/i.exec(String(caminho))?.[1]
+  if (n) return `rodada ${n}`
+  const nome = basename(resolve(String(caminho)))
+  return nome.length > 40 ? `${nome.slice(0, 39)}…` : nome
+}
+
+/** As linhas da seção "12. Código contra a rodada N". `c` é `{ rotulo, erro }` ou `{ rotulo, a, b, comparacao }` (ver `executar`). */
+export function formatarCodigo(c) {
+  const rotuloB = c.rotulo ?? 'a outra rodada'
+  const L = ['', `## 12. Código contra ${rotuloB}`]
+  if (c.erro) {
+    L.push(`  ${c.erro}`)
+    return L
+  }
+  const { a, b, comparacao } = c
+  L.push(`  esta: ${a.fonte} (${a.diffs} diff(s) de fase) · ${rotuloB}: ${b.fonte} (${b.diffs} diff(s) de fase)`)
+  L.push('  diff de fase = acumulado desde a base; por arquivo vale a última fase que o traz. Só informativo: não há "certo".')
+  const repos = Object.entries(comparacao.repositorios)
+  if (!repos.length) {
+    L.push('  nenhum arquivo tocado em nenhuma das duas.')
+    return L
+  }
+  L.push(
+    ...tabela(
+      [
+        { t: 'repositório' },
+        { t: 'arq. esta', d: true },
+        { t: 'arq. outra', d: true },
+        { t: 'em comum', d: true },
+        { t: 'linhas esta', d: true },
+        { t: 'linhas outra', d: true }
+      ],
+      repos.map(([repo, x]) => [repo, x.a.arquivos, x.b.arquivos, x.emComum, `+${x.a.add} -${x.a.rem}`, `+${x.b.add} -${x.b.rem}`])
+    )
+  )
+  const sha = (lado) => Object.entries(comparacao.sha[lado] ?? {}).map(([r, s]) => `${r} ${s}`).join(' · ')
+  if (sha('a') || sha('b')) L.push(`  shas: esta ${sha('a') || ND} · ${rotuloB} ${sha('b') || ND}`)
+  const lista = (titulo, pegar) => {
+    const linhas = []
+    for (const [repo, x] of repos) {
+      const arquivos = pegar(x)
+      if (!arquivos.length) continue
+      const mostrados = arquivos.slice(0, 40)
+      linhas.push(`    ${repo}:`, ...mostrados.map((f) => `      ${f}`))
+      if (arquivos.length > mostrados.length) linhas.push(`      (+${arquivos.length - mostrados.length})`)
+    }
+    L.push(`  ${titulo}: ${linhas.length ? '' : 'nenhum'}`.trimEnd(), ...linhas)
+  }
+  lista(`tocou nesta e não em ${rotuloB}`, (x) => x.soEmA)
+  lista(`tocou em ${rotuloB} e não nesta`, (x) => x.soEmB)
+  lista('nos dois, mas com linhas diferentes', (x) => x.tamanhoDiferente)
+  return L
+}
+
+// ---------------------------------------------------------------------------
+// A linha da régua (REGUA.md) — G30 §5
+// ---------------------------------------------------------------------------
+// `~/regua/<referencia>/REGUA.md` é uma tabela markdown com uma linha por rodada. Quem acrescenta a linha é a ponte, no fim
+// da rodada (depois do `medir --json` e, se já houver, do juiz); este arquivo só sabe montar o texto, para a conta ser uma só.
+
+const COLUNAS_DA_REGUA = ['Data', 'Rodada', 'Commit', 'Min sem espera', 'Custo', 'Condução', 'Cartões', 'Observações por momento', 'Placar', 'Juiz', 'Parou em']
+
+/** O cabeçalho da tabela da régua: a linha de títulos e a de separação, em duas linhas. */
+export function cabecalhoDaRegua() {
+  return `| ${COLUNAS_DA_REGUA.join(' | ')} |\n| ${COLUNAS_DA_REGUA.map(() => '---').join(' | ')} |`
+}
+
+/** Os momentos do fluxo com o nome curto da tabela; um momento fora da lista aparece com o nome que tem. */
+const NOME_CURTO_DO_MOMENTO = { po: 'po', 'arquiteta/plano': 'plano', techlead: 'tl', qa: 'qa', 'arquiteta/fechamento': 'fech' }
+
+/**
+ * A linha da tabela da régua para UMA rodada. `medicaoJson` é o que `medir --json` imprime (com `gabarito` se a ponte passou
+ * `--gabarito`, e `juiz` se passou `--juiz`). `opcoes`: `rodada`, `commit` (da plataforma, os 7 primeiros caracteres),
+ * `paradoEm` (a etapa onde a rodada acabou: `merge`, `qa`…), `data` (AAAA-MM-DD; sem ela, a da conclusão) e `juiz` (o
+ * `juiz.json`, quando o medir não o trouxe porque o juiz roda depois). Campo que falta vira "n/d", nunca zero inventado.
+ *
+ * "Min sem espera" desconta a espera pelo Jean E o ritmo do dublê (G30 §4: "o `medir` desconta"): numa rodada de teste os 20 s
+ * por cartão são do harness, não do fluxo.
+ */
+export function linhaDaRegua(medicaoJson, { rodada = null, commit = null, paradoEm = null, data = null, juiz = null } = {}) {
+  const c = medicaoJson?.cabecalho ?? {}
+  const celula = (v) => String(v ?? ND).replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim() || ND
+  const quando = data ?? (typeof c.concluidaEm === 'string' ? c.concluidaEm.slice(0, 10) : null) ?? (typeof c.criadaEm === 'string' ? c.criadaEm.slice(0, 10) : null)
+  const semEspera =
+    Number.isFinite(c.duracaoMs) && Number.isFinite(c.esperaDoJeanMs) ? Math.max(0, c.duracaoMs - c.esperaDoJeanMs - (c.ritmoDoDubleMs || 0)) : null
+  const pct = c.custo?.conducaoPct
+  const cartoes = c.cartoesAoJean
+  const momentos = Object.entries(c.observacoes?.porMomento ?? {})
+    .map(([k, n]) => `${NOME_CURTO_DO_MOMENTO[k] ?? k} ${n}`)
+    .join(' · ')
+  const j = juiz ?? medicaoJson?.juiz ?? null
+  const notaDoJuiz = Number.isFinite(j?.mediaAgentes) ? fmtNota(j.mediaAgentes) : Number.isFinite(j?.nota) ? `${fmtNota(j.nota)} (6 dim.)` : null
+  return `| ${[
+    quando,
+    rodada,
+    commit ? String(commit).slice(0, 7) : null,
+    semEspera === null ? null : (semEspera / MIN).toFixed(1).replace('.', ','),
+    Number.isFinite(c.custo?.totalUsd) ? fmtUsd(c.custo.totalUsd) : null,
+    Number.isFinite(pct) ? `${Math.round(pct)}%` : null,
+    cartoes ? `${cartoes.total}${cartoes.comandosNoAmbiente ? ` (${cartoes.comandosNoAmbiente} de comando)` : ''}` : null,
+    momentos || null,
+    medicaoJson?.gabarito?.placar?.texto ?? null,
+    notaDoJuiz,
+    paradoEm
+  ]
+    .map(celula)
+    .join(' | ')} |`
+}
+
+// ---------------------------------------------------------------------------
 // Comparação lado a lado (--contra)
 // ---------------------------------------------------------------------------
 
@@ -2025,16 +2401,24 @@ export function numerosDoCabecalho(r) {
     ['  forks', c.tetos.forks, String],
     ['  ritmo do dublê', c.ritmoDoDubleMs, fmtDur],
     ['  fases com falha nova na verificação', c.verificacao.fasesComFalhaNova, String],
-    ['maior cacheLeitura', c.maiorCacheLeitura, fmtTokens]
+    ['maior cacheLeitura', c.maiorCacheLeitura, fmtTokens],
+    // O juiz (`--juiz`, G30 §6): só aparece na comparação quando uma das duas tem juízo (o 4º item marca a linha como opcional).
+    ['juiz: média dos agentes', r.juiz?.mediaAgentes ?? null, fmtNota, true],
+    ...AGENTES_DO_JUIZ.map(([chave, nome]) => [`  ${nome}`, r.juiz?.agentes?.[chave]?.nota ?? null, fmtNota, true]),
+    ['juiz: média das seis dimensões', r.juiz?.nota ?? null, fmtNota, true]
   ]
 }
 
-export function formatarComparacao(a, b, nomeA = 'A', nomeB = 'B') {
+/** As linhas da comparação: as opcionais (juiz) só entram quando pelo menos um dos lados tem o número. */
+function linhasDaComparacao(a, b) {
   const na = numerosDoCabecalho(a)
   const nb = numerosDoCabecalho(b)
+  return na.map(([rotulo, va, f, opcional], i) => ({ rotulo, va, vb: nb[i][1], f, opcional: !!opcional })).filter((x) => !x.opcional || x.va != null || x.vb != null)
+}
+
+export function formatarComparacao(a, b, nomeA = 'A', nomeB = 'B') {
   const cur = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
-  const linhas = na.map(([rot, va, f], i) => {
-    const vb = nb[i][1]
+  const linhas = linhasDaComparacao(a, b).map(({ rotulo: rot, va, vb, f }) => {
     const fa = va === null || va === undefined ? ND : f(va)
     const fb = vb === null || vb === undefined ? ND : f(vb)
     let delta = ''
@@ -2076,6 +2460,8 @@ export function lerArgumentos(argv) {
     raiz: null,
     sessao: null,
     gabarito: null,
+    juiz: false,
+    diffContra: null,
     ajuda: false
   }
   for (let i = 0; i < argv.length; i++) {
@@ -2086,6 +2472,8 @@ export function lerArgumentos(argv) {
     else if (x === '--raiz') r.raiz = argv[++i] ?? null
     else if (x === '--sessao') r.sessao = argv[++i] ?? null
     else if (x === '--gabarito') r.gabarito = argv[++i] ?? null
+    else if (x === '--juiz') r.juiz = true
+    else if (x === '--diff-contra') r.diffContra = argv[++i] ?? null
     else if (x.startsWith('--')) throw new Error(`opção desconhecida: ${x}`)
     else if (!r.pastaOuSlug) r.pastaOuSlug = x
     else throw new Error(`argumento a mais: ${x}`)
@@ -2093,21 +2481,54 @@ export function lerArgumentos(argv) {
   return r
 }
 
-const AJUDA = `npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
+const AJUDA = `npm run medir -- <pasta-ou-slug> [--contra <outra pasta-ou-slug>] [--gabarito <arquivo.json>] [--juiz] [--diff-contra <pasta da outra rodada>] [--json] [--raiz <dir>] [--sessao <arquivo.jsonl>]
 
   <pasta-ou-slug>  a pasta da atividade (tem atividade.json) ou o slug, inteiro ou um pedaço único dele;
                    o slug é procurado em <raiz>/atividades e <raiz>/backlog (raiz: --raiz, MIKOSHI_RAIZ ou o HOME).
   --contra         compara com outra atividade, lado a lado, nos números do cabeçalho.
   --gabarito       confere o relatório contra um gabarito (docs/referencias/<ref>/gabarito.json): uma linha por
                    conferência e o placar "N de M"; no --json, vira o campo "gabarito".
+  --juiz           acrescenta a seção 11, o juiz de trajetória: lê o juiz.json (da pasta da atividade ou da régua,
+                   atividade.json.teste.regua) e mostra a nota por agente, os itens do gabarito não cumpridos e o
+                   resumo; sem juiz.json diz "sem juiz". No --json, vira o campo "juiz"; com --contra, compara as notas.
+  --diff-contra    acrescenta a seção 12, o código contra a rodada da pasta dada (~/regua/<ref>/rodada-N): arquivos
+                   tocados por repositório e linhas, lidos de instantaneos/revisao-fechada (ou do último instantâneo, ou
+                   de uma pasta de atividade com fases/fase-N.diff); sem instantâneos, diz isso. No --json, "codigoContra".
   --json           saída para máquina (o relatório inteiro; com --contra, { a, b, comparacao }).
   --sessao         o JSONL da sessão, se não estiver onde o script procura.
 `
 
-function carregar(arg, opcoes) {
+/** Lê a atividade e devolve a análise junto com o que foi lido (a pasta e o `atividade.json`: o juiz e o código precisam deles). */
+function carregarComDados(arg, opcoes) {
   const achou = localizarAtividade(arg, { raiz: opcoes.raiz })
   if (achou.erro) throw new Error(achou.erro)
-  return analisar(carregarAtividade(achou.pasta, { sessao: opcoes.sessao, raiz: opcoes.raiz }))
+  const dados = carregarAtividade(achou.pasta, { sessao: opcoes.sessao, raiz: opcoes.raiz })
+  return { r: analisar(dados), dados }
+}
+
+/**
+ * A seção do código (`--diff-contra`): o lado A é a rodada da própria atividade (`teste.regua`; sem instantâneos nela, a
+ * pasta da atividade, que também guarda os `fases/fase-N.diff`) e o lado B é a pasta dada, que pode ser também um slug de
+ * atividade. Nunca lança por causa do dado: o que falta vira `{ erro }`, e o resto do relatório segue.
+ */
+export function codigoContraRodada(dadosA, pastaB, { raiz, env = process.env } = {}) {
+  const rotulo = rotuloDaRodada(pastaB)
+  let caminhoB = pastaB
+  if (!existsSync(resolve(pastaB))) {
+    const achou = localizarAtividade(pastaB, { raiz, env })
+    if (!achou.erro) caminhoB = achou.pasta
+  }
+  const b = lerCodigoDaRodada(caminhoB)
+  let a = { ok: false, motivo: 'a atividade não tem pasta' }
+  const motivos = []
+  for (const tentativa of [...pastasDaRegua(dadosA.atividade, { raiz, env }), dadosA.pasta]) {
+    a = lerCodigoDaRodada(tentativa)
+    if (a.ok) break
+    motivos.push(a.motivo)
+  }
+  if (!a.ok) return { rotulo, erro: `esta atividade: ${motivos.join('; ')}.` }
+  if (!b.ok) return { rotulo, erro: `${rotulo}: ${b.motivo}. Sem instantâneos não há o que comparar; a próxima rodada de teste os grava.` }
+  return { rotulo, a, b, comparacao: compararCodigo(a, b) }
 }
 
 export function executar(argv, escrever = (t) => process.stdout.write(t)) {
@@ -2116,8 +2537,16 @@ export function executar(argv, escrever = (t) => process.stdout.write(t)) {
     escrever(AJUDA)
     return op.ajuda ? 0 : 2
   }
-  const a = carregar(op.pastaOuSlug, op)
-  const b = op.contra ? carregar(op.contra, { raiz: op.raiz }) : null
+  const { r: a, dados: dadosA } = carregarComDados(op.pastaOuSlug, op)
+  const dadosContra = op.contra ? carregarComDados(op.contra, { raiz: op.raiz }) : null
+  const b = dadosContra?.r ?? null
+  // --juiz: `juiz` é o juízo gravado (ou `null`, "sem juiz") nos dois lados; sem a opção o campo nem existe.
+  if (op.juiz) {
+    a.juiz = lerJuiz(dadosA, { raiz: op.raiz })
+    if (b) b.juiz = lerJuiz(dadosContra.dados, { raiz: op.raiz })
+  }
+  // --diff-contra: o código desta atividade contra a rodada dada (leitura 3 do G30).
+  if (op.diffContra) a.codigoContra = codigoContraRodada(dadosA, op.diffContra, { raiz: op.raiz })
   // O gabarito confere o relatório de A (o `--json` sem o próprio campo `gabarito`).
   let gabarito = null
   if (op.gabarito) {
@@ -2137,10 +2566,10 @@ export function executar(argv, escrever = (t) => process.stdout.write(t)) {
           ? {
               a,
               b,
-              comparacao: numerosDoCabecalho(a).map(([rotulo, va], i) => ({
+              comparacao: linhasDaComparacao(a, b).map(({ rotulo, va, vb }) => ({
                 medida: rotulo.trim(),
                 a: va,
-                b: numerosDoCabecalho(b)[i][1]
+                b: vb
               }))
             }
           : a,
@@ -2153,7 +2582,7 @@ export function executar(argv, escrever = (t) => process.stdout.write(t)) {
   // Com --contra o que interessa é a régua lado a lado; o relatório inteiro de cada uma sai sem o --contra.
   escrever(
     b
-      ? formatarComparacao(a, b) + (gabarito ? formatarGabarito(gabarito).join('\n') + '\n' : '')
+      ? formatarComparacao(a, b) + (gabarito ? formatarGabarito(gabarito).join('\n') + '\n' : '') + (secoesExtras(a).length ? secoesExtras(a).join('\n') + '\n' : '')
       : formatarTexto(a, gabarito)
   )
   return 0

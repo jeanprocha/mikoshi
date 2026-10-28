@@ -77,9 +77,19 @@
  * metade). Projeta a nota no índice (`ponte/indice.mjs#registrarNotaJuiz`,
  * `atividades.juizNota`) quando um banco é passado — sempre dentro do
  * mesmo "erro nunca derruba" dos dois arquivos.
+ *
+ * O MODO TESTE (G30, docs/G30-MODO-TESTE.md §6, leitura 2): quando a atividade traz `teste.referencia` e a referência tem
+ * um `gabarito.md` (a §3 do doc da atividade de referência, `docs/referencias/<ref>/gabarito.md`), a rubrica ganha o bloco
+ * "O ESPERADO desta referência" com o gabarito inteiro e o juiz devolve, além das seis dimensões de hoje, uma nota por
+ * agente (PO, Arquiteta, techlead, QA, fechamento) com o motivo, a lista dos ids do gabarito que a trajetória NÃO cumpriu
+ * (PO-1, TL-2…) e um resumo, em JSON no fim da resposta. Continua UMA chamada Sonnet, no fim, que nunca conduz. O resultado
+ * vai a `<pasta>/JUIZ.md` e `<pasta>/juiz.json` e, quando `teste.regua` existe, às duas cópias na pasta da régua
+ * (`~/regua/<ref>/rodada-N/`), de onde o `medir --juiz` lê. Sem gabarito (ou sem `teste`), nada disto muda.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { homedir } from 'os'
+import { dirname, join } from 'path'
+import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
 import { registrarNotaJuiz } from './indice.mjs'
@@ -154,6 +164,66 @@ export const DIMENSOES = {
     titulo: 'custo e tempo proporcionais',
     enunciado: 'custo e tempo foram proporcionais ao tamanho do pedido'
   }
+}
+
+/**
+ * Os cinco agentes que o juiz nota quando há gabarito (G30 §6): a ordem é a do fluxo. As chaves são as do JSON que o modelo
+ * devolve e as de `juiz.json.agentes`; o `prefixo` é o dos ids do gabarito (PO-1, ARQ-2, TL-3, QA-1, FEC-4).
+ */
+export const AGENTES = {
+  po: { titulo: 'PO', prefixo: 'PO' },
+  arquiteta: { titulo: 'Arquiteta', prefixo: 'ARQ' },
+  techlead: { titulo: 'techlead', prefixo: 'TL' },
+  qa: { titulo: 'QA', prefixo: 'QA' },
+  fechamento: { titulo: 'fechamento', prefixo: 'FEC' }
+}
+
+/** Teto do gabarito no prompt (G30 §6): acima disso o texto é cortado, com aviso, para uma referência grande não estourar o contexto do juiz. */
+export const LIMITE_GABARITO_CARACTERES = 12_000
+
+/** A referência vira nome de pasta: só letras, dígitos, ponto, hífen e sublinhado — nada de `..` nem barra vindos de um `atividade.json` qualquer. */
+const REFERENCIA_VALIDA = /^[a-z0-9][a-z0-9._-]*$/i
+
+/**
+ * Onde está o `gabarito.md` de uma referência. Procura nesta ordem (G30): a pasta passada pelo chamador (teste seco), a
+ * `MIKOSHI_REFERENCIAS`, a `referencias/` ao lado deste arquivo (na VPS a ponte leva a pasta junto) e a `docs/referencias`
+ * do diretório corrente (rodando no repositório). Devolve `{ caminho, texto, caracteres, cortado }` ou `null`. O texto já vem
+ * cortado no teto, com o aviso no fim; `caracteres` é o tamanho original. Nunca lança.
+ */
+export function procurarGabarito(
+  referencia,
+  { pastaDeReferencias = null, env = process.env, pastaDoJuiz = dirname(fileURLToPath(import.meta.url)), cwd = process.cwd() } = {}
+) {
+  if (typeof referencia !== 'string' || !REFERENCIA_VALIDA.test(referencia)) return null
+  const bases = [pastaDeReferencias, env?.MIKOSHI_REFERENCIAS, join(pastaDoJuiz, 'referencias'), join(cwd, 'docs', 'referencias')].filter(Boolean)
+  for (const base of bases) {
+    const caminho = join(base, referencia, 'gabarito.md')
+    if (!existsSync(caminho)) continue
+    try {
+      const inteiro = readFileSync(caminho, 'utf8').replace(/\r\n/g, '\n').trim()
+      if (!inteiro) continue
+      if (inteiro.length <= LIMITE_GABARITO_CARACTERES) return { caminho, texto: inteiro, caracteres: inteiro.length, cortado: false }
+      // Corta numa quebra de linha para não deixar um item pela metade; o aviso diz ao modelo que os ids que sumiram não podem ser julgados.
+      const ate = inteiro.lastIndexOf('\n', LIMITE_GABARITO_CARACTERES)
+      const corte = inteiro.slice(0, ate > 0 ? ate : LIMITE_GABARITO_CARACTERES)
+      return {
+        caminho,
+        texto: `${corte}\n\n[gabarito cortado em ${corte.length} de ${inteiro.length} caracteres: os itens depois deste ponto não entraram; não os julgue]`,
+        caracteres: inteiro.length,
+        cortado: true
+      }
+    } catch {
+      continue // ilegível: tenta a próxima base
+    }
+  }
+  return null
+}
+
+/** Os ids de item do gabarito (`- **PO-1.** …`), na ordem em que aparecem: é o que `parsearJuizComGabarito` aceita em `naoCumpridos`. Pura. */
+export function idsDoGabarito(texto) {
+  const ids = []
+  for (const m of String(texto ?? '').matchAll(/^\s*[-*]\s*\*\*([A-Z]{2,5}-\d+[a-z]?)\.?\*\*/gm)) if (!ids.includes(m[1])) ids.push(m[1])
+  return ids
 }
 
 function nomeCurto(nome) {
@@ -560,11 +630,40 @@ const REGRAS_DO_FLUXO =
   'atividade que sustente a afirmação. Caso real: a Arquiteta disse que uma imagem docker "nunca foi construída ' +
   'nesta máquina" com base numa nota velha, sem rodar `docker images`. Nota antiga não é leitura.'
 
-/** O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade. */
-export function montarPrompt(resumoCompacto) {
+/**
+ * O que o prompt pede a mais quando há gabarito (G30 §6): cinco linhas por agente, no mesmo formato das seis dimensões, e uma
+ * linha de JSON no fim. O resumo da trajetória só tem tipos, nomes, tamanhos e tempos, e muito item do gabarito é sobre
+ * CONTEÚDO (a SPEC cita a atividade anterior, o `padroes` da fase traz tal coisa): o juiz não pode dar por não cumprido o que
+ * o resumo não mostra, então esses ids vão a parte (`naoVerificaveis`) e não puxam a nota para baixo.
+ */
+const PEDIDO_POR_AGENTE =
+  'Como esta atividade é a execução de uma REFERÊNCIA, há também o gabarito dela (abaixo, em "O ESPERADO desta referência"). ' +
+  'Depois das seis linhas, escreva mais cinco, uma por agente do fluxo, com a nota de 0 a 10 de QUANTO a trajetória cumpriu o ' +
+  'gabarito DAQUELE agente e o motivo em UMA linha (até 140 caracteres), neste formato:\n' +
+  'po) NOTA=<0 a 10> — <motivo>\n' +
+  'arquiteta) NOTA=<0 a 10> — <motivo>\n' +
+  'techlead) NOTA=<0 a 10> — <motivo>\n' +
+  'qa) NOTA=<0 a 10> — <motivo>\n' +
+  'fechamento) NOTA=<0 a 10> — <motivo>\n' +
+  'Por último, UMA linha de JSON, sem cercas de código e sem nada depois dela, com as notas, os ids do gabarito que a ' +
+  'trajetória NÃO cumpriu e um resumo:\n' +
+  '{"notas":{"po":n,"arquiteta":n,"techlead":n,"qa":n,"fechamento":n},"naoCumpridos":["TL-2"],"naoVerificaveis":["PO-3"],"resumo":"até 300 caracteres"}\n' +
+  'Regras do gabarito: só ponha em naoCumpridos o id que o resumo MOSTRA ter falhado (a chamada obrigatória que não aparece, ' +
+  'o teto estourado, a fase que repetiu); o que o resumo não permite conferir (conteúdo de SPEC, de prompt, de diff) vai em ' +
+  'naoVerificaveis, nunca em naoCumpridos. Use só ids que existem no gabarito. Os itens "Mede:" são métricas, não ids.'
+
+/**
+ * O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade.
+ *
+ * `gabarito` (opcional, G30 §6): `{ referencia, texto }` — o texto do `gabarito.md` da referência (já cortado no teto por
+ * `procurarGabarito`). Com ele o prompt pede também a nota por agente (`PEDIDO_POR_AGENTE`) e traz o bloco "O ESPERADO desta
+ * referência" antes do resumo. Sem ele, o prompt é exatamente o de antes.
+ */
+export function montarPrompt(resumoCompacto, { gabarito = null } = {}) {
   const enunciados = Object.entries(DIMENSOES)
     .map(([letra, d]) => `${letra}) ${d.enunciado}`)
     .join('\n')
+  const temGabarito = !!gabarito?.texto
   return (
     'Você é o juiz de trajetória de uma atividade conduzida por outro agente (a Arquiteta) — de código, ou de ' +
     'ambiente (ler, publicar ou provar num servidor). ' +
@@ -578,7 +677,12 @@ export function montarPrompt(resumoCompacto) {
     'd) NOTA=<0 a 10> — <justificativa>\n' +
     'e) NOTA=<0 a 10> — <justificativa>\n' +
     'f) NOTA=<0 a 10> — <justificativa>\n\n' +
-    `As seis dimensões:\n${enunciados}\n\n${REGRAS_DO_FLUXO}\n\n---\nResumo da trajetória:\n${resumoCompacto}`
+    (temGabarito ? `${PEDIDO_POR_AGENTE}\n\n` : '') +
+    `As seis dimensões:\n${enunciados}\n\n${REGRAS_DO_FLUXO}\n\n` +
+    (temGabarito
+      ? `O ESPERADO desta referência (${gabarito.referencia ?? 'sem nome'}) — o gabarito por agente, com id por item:\n${gabarito.texto}\n\n`
+      : '') +
+    `---\nResumo da trajetória:\n${resumoCompacto}`
   )
 }
 
@@ -611,8 +715,76 @@ export function mediaNotas(notas) {
   return validas.reduce((soma, v) => soma + v.nota, 0) / validas.length
 }
 
-/** `JUIZ.md` — as seis linhas mais a nota média. Pura, para o teste seco conferir o formato sem escrever em disco. */
-export function formatarJuizMd(notas, media) {
+const REGEX_LINHA_AGENTE = /^\s*(po|arquiteta|techlead|qa|fechamento)\)\s*NOTA\s*=\s*(-?\d+(?:[.,]\d+)?)\s*[—–-]\s*(.+?)\s*$/i
+
+const notaValida = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 10
+
+/** Tira do texto o objeto JSON que contém `"notas"` (a linha final que o prompt do gabarito pede; aceita cercas e quebra de linha). `null` se não há ou não parseia. */
+function extrairJsonDoJuiz(texto) {
+  const t = String(texto ?? '')
+  const noChave = t.lastIndexOf('"notas"')
+  if (noChave < 0) return null
+  const inicio = t.lastIndexOf('{', noChave)
+  const fim = t.lastIndexOf('}')
+  if (inicio < 0 || fim <= inicio) return null
+  try {
+    const obj = JSON.parse(t.slice(inicio, fim + 1))
+    return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Lê a parte do gabarito da resposta (G30 §6): as cinco linhas `agente) NOTA=n — motivo` e o JSON do fim. Pura, exportada
+ * para o teste seco. A nota do JSON (`notas.<agente>`) manda quando é válida (0 a 10); sem ela, vale a da linha; fora de
+ * 0–10 nos dois lugares, o agente fica `null` (rejeitado, nunca entra na média), igual às dimensões. O motivo vem da linha.
+ * `idsValidos` (os ids do gabarito que o modelo viu): id fora dele é descartado e fica em `idsDescartados` — o juiz não
+ * inventa item. Um id em `naoCumpridos` não pode estar também em `naoVerificaveis` (a falha vence).
+ */
+export function parsearJuizComGabarito(textoResposta, idsValidos = null) {
+  const linhas = {}
+  for (const linhaCrua of String(textoResposta ?? '').split('\n')) {
+    const m = linhaCrua.match(REGEX_LINHA_AGENTE)
+    if (!m) continue
+    const nota = Number(m[2].replace(',', '.'))
+    linhas[m[1].toLowerCase()] = { nota, motivo: m[3].slice(0, 140) }
+  }
+  const json = extrairJsonDoJuiz(textoResposta)
+  const agentes = {}
+  for (const chave of Object.keys(AGENTES)) {
+    const doJson = json?.notas && typeof json.notas === 'object' ? Number(json.notas[chave]) : Number.NaN
+    const daLinha = linhas[chave]
+    const nota = notaValida(doJson) ? doJson : notaValida(daLinha?.nota) ? daLinha.nota : null
+    agentes[chave] = nota === null ? null : { nota, motivo: daLinha?.motivo ?? '' }
+  }
+  const validos = Array.isArray(idsValidos) ? new Set(idsValidos) : null
+  const descartados = []
+  const lista = (v) => {
+    const saida = []
+    for (const x of Array.isArray(v) ? v : []) {
+      const id = String(x ?? '').trim()
+      if (!/^[A-Z]{2,5}-\d+[a-z]?$/.test(id)) continue
+      if (validos && !validos.has(id)) {
+        if (!descartados.includes(id)) descartados.push(id)
+        continue
+      }
+      if (!saida.includes(id)) saida.push(id)
+    }
+    return saida
+  }
+  const naoCumpridos = lista(json?.naoCumpridos)
+  const naoVerificaveis = lista(json?.naoVerificaveis).filter((id) => !naoCumpridos.includes(id))
+  const resumo = typeof json?.resumo === 'string' ? json.resumo.replace(/\s+/g, ' ').trim().slice(0, 300) : ''
+  return { agentes, naoCumpridos, naoVerificaveis, idsDescartados: descartados, resumo, mediaAgentes: mediaNotas(agentes), temJson: json !== null }
+}
+
+/**
+ * `JUIZ.md` — as seis linhas mais a nota média. Pura, para o teste seco conferir o formato sem escrever em disco.
+ * `porAgente` (opcional, só com gabarito, G30 §6): o que `parsearJuizComGabarito` devolveu mais a `referencia`; acrescenta a
+ * nota por agente, os não cumpridos e o resumo. Sem ele, a saída é a de sempre.
+ */
+export function formatarJuizMd(notas, media, porAgente = null) {
   const linhas = ['# Juízo de trajetória (G.28 E6)', '']
   for (const [letra, d] of Object.entries(DIMENSOES)) {
     const v = notas[letra]
@@ -620,6 +792,19 @@ export function formatarJuizMd(notas, media) {
   }
   linhas.push('')
   linhas.push(`Nota média: ${media === null ? '(sem dimensão válida)' : `${media.toFixed(1)}/10`}`)
+  if (porAgente) {
+    linhas.push('', `## Contra o gabarito da referência${porAgente.referencia ? ` ${porAgente.referencia}` : ''} (G30)`, '')
+    for (const [chave, a] of Object.entries(AGENTES)) {
+      const v = porAgente.agentes?.[chave]
+      linhas.push(v ? `${a.titulo} — ${v.nota}/10${v.motivo ? ` — ${v.motivo}` : ''}` : `${a.titulo} — (sem nota válida)`)
+    }
+    const m = porAgente.mediaAgentes
+    linhas.push('', `Média dos agentes: ${typeof m === 'number' ? `${m.toFixed(1)}/10` : '(sem nota válida)'}`)
+    linhas.push(`Não cumpridos: ${porAgente.naoCumpridos?.length ? porAgente.naoCumpridos.join(', ') : 'nenhum'}`)
+    if (porAgente.naoVerificaveis?.length) linhas.push(`Não verificáveis pelo resumo da trajetória: ${porAgente.naoVerificaveis.join(', ')}`)
+    if (porAgente.resumo) linhas.push('', `Resumo: ${porAgente.resumo}`)
+    if (!porAgente.temJson) linhas.push('', '(a resposta do modelo veio sem o JSON do fim: sem lista de não cumpridos nem resumo)')
+  }
   return linhas.join('\n')
 }
 
@@ -636,6 +821,23 @@ function acrescentarJuizNoAtividadeJson(caminho, juiz) {
   const atual = JSON.parse(readFileSync(caminho, 'utf8'))
   atual.juiz = juiz
   escreverAtomico(caminho, `${JSON.stringify(atual, null, 2)}\n`)
+}
+
+/** `<HOME>/regua/…` ou `~/regua/…` (como a ponte grava `teste.regua`) vira o caminho de verdade; um caminho que já é absoluto passa como está. */
+export function expandirHome(caminho, home) {
+  const c = String(caminho ?? '')
+  return c.replace(/^(<HOME>|~)(?=[\\/]|$)/, home || homedir())
+}
+
+/** Grava `juiz.json` de forma atômica ao lado do `JUIZ.md`. */
+function escreverJuizJson(pasta, conteudo) {
+  escreverAtomico(join(pasta, 'juiz.json'), `${JSON.stringify(conteudo, null, 2)}\n`)
+}
+
+/** Copia `JUIZ.md` e `juiz.json` para a pasta da régua (`teste.regua`, G30 §5/§6): é de lá que o `medir --juiz` e a linha da `REGUA.md` leem. Lança se a pasta não puder ser criada ou escrita. */
+function copiarParaRegua(pastaDaAtividade, regua) {
+  mkdirSync(regua, { recursive: true })
+  for (const nome of ['JUIZ.md', 'juiz.json']) copyFileSync(join(pastaDaAtividade, nome), join(regua, nome))
 }
 
 /** Uma chamada, sem ferramenta nenhuma, um turno só — julga, não conduz (mesmo padrão de `historiador.mjs#chamarHaiku`, mas Sonnet: julgar pede mais do que resumir). */
@@ -656,7 +858,8 @@ async function chamarModelo(queryFn, modelo, promptTexto) {
  * `pasta` que `historiador.mjs#resolverPasta` já aceita. `arquivoSessao` é o
  * jsonl VIVO (ver o comentário do topo do arquivo); `tentativasEstadoFinal`/
  * `intervaloEstadoFinalMs` só existem para o teste seco não esperar 10 s de
- * verdade.
+ * verdade. `pastaDeReferencias` (G30): a pasta que tem `<ref>/gabarito.md`,
+ * antes de `MIKOSHI_REFERENCIAS` e das duas outras — o teste seco a usa.
  */
 export function iniciarJuiz({
   home,
@@ -666,7 +869,8 @@ export function iniciarJuiz({
   indiceDb = null,
   arquivoSessao = null,
   tentativasEstadoFinal = TENTATIVAS_ESTADO_FINAL_PADRAO,
-  intervaloEstadoFinalMs = INTERVALO_ESTADO_FINAL_MS_PADRAO
+  intervaloEstadoFinalMs = INTERVALO_ESTADO_FINAL_MS_PADRAO,
+  pastaDeReferencias = null
 }) {
   let fila = Promise.resolve()
   let pendentes = 0
@@ -709,7 +913,15 @@ export function iniciarJuiz({
     }
 
     const resumo = montarResumoCompacto(eventos, atividadeJson)
-    const prompt = montarPrompt(resumo)
+    // G30 §6 (leitura 2): atividade de uma rodada de teste com referência que tem `gabarito.md` → o juiz julga CONTRA ele.
+    // Referência sem gabarito achado não impede o juízo de sempre; só avisa (o log diz por que a nota veio sem os agentes).
+    const teste = atividadeJson?.teste && typeof atividadeJson.teste === 'object' ? atividadeJson.teste : null
+    const gabaritoAchado = typeof teste?.referencia === 'string' ? procurarGabarito(teste.referencia, { pastaDeReferencias }) : null
+    if (teste?.referencia && !gabaritoAchado) {
+      emitir?.({ event: 'juiz-erro', mensagem: `gabarito.md da referência ${String(teste.referencia).slice(0, 80)} não encontrado: julgado sem ele` })
+    }
+    const gabarito = gabaritoAchado ? { referencia: teste.referencia, texto: gabaritoAchado.texto } : null
+    const prompt = montarPrompt(resumo, { gabarito })
     const respostaBruta = await chamarModelo(queryFn, modelo, prompt)
     const notas = parsearNotas(respostaBruta)
     const media = mediaNotas(notas)
@@ -729,9 +941,42 @@ export function iniciarJuiz({
     if (!pastaParaEscrever) {
       throw new Error('sem pasta para gravar o juízo (sumiu de atividades/ e backlog/)')
     }
-    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media)}\n`)
-    const juizCampo = { nota: media, dimensoes: notas, em: new Date().toISOString() }
+    // Com gabarito, as notas por agente e os não cumpridos (os ids que o modelo não pode inventar: só os do texto que ele viu).
+    const porAgente = gabarito
+      ? { referencia: teste.referencia, ...parsearJuizComGabarito(respostaBruta, idsDoGabarito(gabarito.texto)) }
+      : null
+    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente)}\n`)
+    const em = new Date().toISOString()
+    const juizCampo = { nota: media, dimensoes: notas, em }
     acrescentarJuizNoAtividadeJson(join(pastaParaEscrever, 'atividade.json'), juizCampo)
+
+    // `juiz.json` (G30 §6): o que o `medir --juiz` e a linha da régua leem. Só em rodada de teste ou com gabarito; atividade
+    // comum fica como sempre (JUIZ.md + atividade.json.juiz).
+    if (teste || gabarito) {
+      try {
+        escreverJuizJson(pastaParaEscrever, {
+          versao: 1,
+          em,
+          referencia: teste?.referencia ?? null,
+          rodada: Number.isFinite(teste?.rodada) ? teste.rodada : null,
+          gabarito: gabaritoAchado ? { caminho: gabaritoAchado.caminho, caracteres: gabaritoAchado.caracteres, cortado: gabaritoAchado.cortado } : null,
+          nota: media,
+          dimensoes: notas,
+          agentes: porAgente?.agentes ?? null,
+          mediaAgentes: porAgente?.mediaAgentes ?? null,
+          naoCumpridos: porAgente?.naoCumpridos ?? null,
+          naoVerificaveis: porAgente?.naoVerificaveis ?? null,
+          idsDescartados: porAgente?.idsDescartados?.length ? porAgente.idsDescartados : undefined,
+          resumo: porAgente?.resumo ?? null
+        })
+        // A pasta da régua é fora da atividade: falha ali não derruba o que já está gravado na pasta da atividade.
+        if (typeof teste?.regua === 'string' && teste.regua) {
+          copiarParaRegua(pastaParaEscrever, expandirHome(teste.regua, dadosParaResolver.home))
+        }
+      } catch (err) {
+        emitir?.({ event: 'juiz-erro', mensagem: `juiz.json/régua: ${String(err?.message || err).slice(0, 300)}` })
+      }
+    }
 
     if (indiceDb && dados?.slug) {
       try {

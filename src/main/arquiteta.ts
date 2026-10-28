@@ -66,7 +66,7 @@ import { REGRA_DE_IDIOMA } from './metodologia'
 // G.29 (PLANO-G29 §0.4): o código novo dos agentes nasce em módulos próprios e entra aqui por fiação mínima — handlers
 // (`ferramentas-*.ts`), descrições (`descricoes.ts`) e o estado em arquivos (`estado.ts`). Nada deles importa este arquivo.
 import type { Momento, Papel } from './agentes/papeis'
-import { escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta } from './agentes/estado'
+import { escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta, type TesteJson } from './agentes/estado'
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
@@ -1235,6 +1235,14 @@ export type OpcoesArquiteta = {
    * uma chamada que não passou pelo gancho entra na contagem aqui. `null` = a perna não tem teto (ou ponte antiga, sem a função).
    */
   tetoDeObservacao?: () => { teto: number | null; n: number; mensagem: string } | null
+  /**
+   * G30 (docs/G30-MODO-TESTE.md §3): a MARCA DE TESTE desta sessão, quando o `pedido.json` trouxe `teste` — a ponte a completa
+   * (`rodada` = o próximo número livre em `~/regua/<referencia>/`, `regua` = a pasta da rodada) e a entrega aqui para
+   * `iniciar_atividade`/`assumir_atividade` a copiarem para o `atividade.json` (`AtividadeService.marcarTeste`): as
+   * ferramentas nunca veem o `pedido.json`, só a ponte. Com a marca na atividade, o merge é SEMPRE recusado
+   * (`mergeComOkDoJean`), mesmo com "aprovado" no cartão. Ausente é o caso comum: atividade de verdade.
+   */
+  teste?: TesteJson
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -2683,7 +2691,7 @@ function trocarParaBranchNova(pasta: string, branch: string, ref: string): { ok:
  * só que `git push`/`git merge` ficam sem esta proteção A MAIS (master e
  * develop continuam protegidos incondicionalmente, sempre).
  */
-function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | undefined {
+export function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | undefined {
   if (!a.ambiente) return undefined
   try {
     return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.branchBase
@@ -5232,6 +5240,29 @@ async function okDaConclusaoSemMerge(
 }
 
 /**
+ * G30 §3: o texto FIXO da recusa do merge numa rodada de teste — a ponte o reconhece no `ferramenta-resultado` de
+ * `concluir_atividade` (é o sinal de que a rodada chegou ao gate do merge e o fim da §5 começa). Mudar as primeiras palavras
+ * quebra esse reconhecimento: `ponte-arquiteta.mjs` procura por "rodada de teste: sem merge".
+ */
+export const MENSAGEM_SEM_MERGE_NO_TESTE =
+  'rodada de teste: sem merge (G30 §3 — teste nunca mergeia, mesmo com "aprovado" no cartão). A PONTE fecha a rodada agora: ' +
+  'mede com `medir --gabarito`, grava MEDICAO.md e a régua, marca a atividade concluída com merge "nao-feito-teste" e a arquiva; ' +
+  'as branches ficam publicadas como referência. NÃO chame concluir_atividade de novo nem cancele: encerre o turno.'
+
+/**
+ * G30 §3: a marca de teste entra na atividade logo depois de `iniciar`/`assumir`, quando a sessão nasceu com `opts.teste`.
+ * Devolve o bloco para a resposta da ferramenta (vazio fora do modo teste). Falha aqui NÃO desfaz a abertura: a atividade
+ * segue aberta, sem a marca, e o aviso diz por quê — a ponte, sem a marca no disco, conduz como atividade de verdade.
+ */
+function blocoDaMarcaDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService): string {
+  if (!opts.teste) return ''
+  const m = atividades.marcarTeste(opts.teste)
+  return m.ok
+    ? `\n\nMODO TESTE (G30): ${m.mensagem}. Conduza como numa atividade de verdade; quem responde os cartões é o dublê do Jean.`
+    : `\n\n⚠ MODO TESTE (G30): não consegui marcar a rodada de teste na atividade — ${m.mensagem}. A atividade segue como atividade de verdade (com o Jean nos cartões).`
+}
+
+/**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
@@ -5311,6 +5342,13 @@ async function mergeComOkDoJean(
   } finally {
     // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai.
     await derrubarPreview(a.pasta)
+  }
+  // G30 §3, a GUARDA DURA: rodada de teste nunca mergeia — nem com "aprovado" no cartão (o dublê devolve, mas um clique do
+  // Jean ou uma resposta prévia relançada chegaria aqui aprovado). O cartão existiu de propósito (é um marco medido e a web o
+  // mostra); daqui em diante quem fecha é a PONTE (fim da rodada da §5: mede, grava a régua, arquiva sem merge), não esta
+  // ferramenta — por isso a mensagem manda não chamar de novo.
+  if (a.teste) {
+    return { ok: false, mensagem: MENSAGEM_SEM_MERGE_NO_TESTE }
   }
   if (resposta.aprovado !== true) {
     return {
@@ -6649,6 +6687,9 @@ export function criarFerramentasArquiteta(
           atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           atividades.gravarPartirDe(partirDe.mapa)
           let mensagem = r.mensagem
+          // G30 §3: a sessão nasceu como rodada de teste (o `pedido.json` trouxe `teste`) — a marca vai para a atividade AGORA, na
+          // abertura, e o slug ganha `-teste-N`. É a ponte quem lê a marca do disco depois (dublê, instantâneos, fim sem merge).
+          mensagem += blocoDaMarcaDeTeste(opts, atividades)
           mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
             ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
             : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`
@@ -7306,12 +7347,14 @@ export function criarFerramentasArquiteta(
           const r = atividades.assumir(slug)
           if (r.ok) atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           if (r.ok) atividades.gravarPartirDe(partirDe.mapa)
+          // G30 §3: mesma marca de `iniciar_atividade` — a registrada assumida numa rodada de teste também vira `-teste-N`.
+          const marcaDeTeste = r.ok ? blocoDaMarcaDeTeste(opts, atividades) : ''
           // Mesma regra de iniciar_atividade: o discovery de uma atividade assumida também lê clones em dia.
           const assumida = r.ok ? atividades.obterAtiva() ?? undefined : undefined
           const clones = r.ok ? blocoDosClonesAtualizados(opts, assumida) : ''
           // A sub-atividade veio de uma atividade cuja branch o Jean mergeia: se ela não pediu `partir_de` para isso, lembra — e diz se a branch já está na base.
           const sugestao = r.ok && assumida && !Object.keys(partirDe.mapa).length ? avisoDoPartirDeSugerido(opts, assumida) : ''
-          return r.ok ? texto(`${r.mensagem}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}${sugestao}`) : erro(r.mensagem)
+          return r.ok ? texto(`${r.mensagem}${marcaDeTeste}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}${sugestao}`) : erro(r.mensagem)
         }
       ),
 
@@ -10353,11 +10396,17 @@ ${saida.value.resultado}`
           // PLANO-G29 §2 manda ("atividade sem os campos novos lê como hoje") e o que `testar-multi-repo.mjs` confere em sete casos.
           const comGateDeMerge = !!a && !!a.agente && mergeComGate(opts)
           if (comGateDeMerge) atividades.marcarAguardandoMerge()
+          // G30 §3: numa rodada de teste SEM gate de merge (projeto de uma pasta, deploy autônomo do GitHub) não há cartão a
+          // devolver — a produção simplesmente não é cobrada nem feita; a atividade fecha aqui com o bloco "sem merge" e a ponte
+          // completa o fim da rodada (medição, régua, `merge: 'nao-feito-teste'`) ao ver o resultado. Com gate, o caminho é o de
+          // sempre até o cartão, e `mergeComOkDoJean` recusa depois dele (a guarda dura).
           const producaoVerificada = !a
             ? ({ ok: true, bloco: '', linha: undefined } as const)
             : mergeComGate(opts)
               ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste)
-              : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
+              : a.teste
+                ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); a branch fica publicada como referência.', linha: 'rodada de teste: sem merge' } as const)
+                : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) {
             if (comGateDeMerge) atividades.voltarDoMerge()
             return erro(producaoVerificada.mensagem)
@@ -10574,6 +10623,10 @@ ${saida.value.resultado}`
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
           // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
+          // G30 (decisão 2 do Jean, 28/10): numa rodada de teste as branches `mikoshi/<slug>-teste-N` são a REFERÊNCIA da rodada
+          // (o `desde` de uma etapa restaura a partir do sha delas) — cancelar NÃO apaga branch nenhuma, local nem remota; só os
+          // clones voltam à base, como em qualquer cancelamento. `devolverClonesABase` nunca apagou branch, e aqui fica dito que
+          // não pode passar a apagar.
           const devolvidos = a ? devolverClonesABase(opts, a) : []
           if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de cancelar:\n${devolvidos.join('\n')}` })
           // G.25 §11 (rodada 4e, achado 2) — mesmo `custo-final` de

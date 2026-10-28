@@ -2782,6 +2782,58 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
   }
 }
 
+// --- G30 — MODO TESTE (docs/G30-MODO-TESTE.md §3; decisões do Jean em PENDENCIAS-V2, 28/10) --------------------------------------
+// A marca de teste chega às ferramentas por `opts.teste` (a ponte a completa do pedido.json): `iniciar_atividade`/`assumir_atividade`
+// a copiam para o `atividade.json` e o slug ganha `-teste-N`; o merge é sempre recusado (a guarda dura); `cancelar_atividade` não
+// apaga branch nenhuma (as branches são a referência da rodada).
+{
+  console.log('\n(G30) Modo teste: a marca copiada na abertura, o sufixo -teste-N, assumir_atividade, cancelar sem apagar branch e o concluir sem merge')
+  const marca = { referencia: 'ref-lab', rodada: 7, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 10, regua: join(tmpdir(), 'regua-lab', 'ref-lab', 'rodada-7') }
+  const LT = await laboratorio({ teste: marca })
+  try {
+    const { MENSAGEM_SEM_MERGE_NO_TESTE } = await import(pathToFileURL(BUNDLE).href)
+    ok('(G30) MENSAGEM_SEM_MERGE_NO_TESTE (a guarda dura do merge) começa pelo texto fixo que a ponte reconhece', typeof MENSAGEM_SEM_MERGE_NO_TESTE === 'string' && MENSAGEM_SEM_MERGE_NO_TESTE.startsWith('rodada de teste: sem merge'))
+    LT.papel({ papel: 'po' })
+    const aberta = await LT.chamar('iniciar_atividade', { titulo: 'Rodada de teste', objetivo: 'provar a marca de teste na abertura da atividade', tipo: 'desenvolvimento', porte: 'medio' })
+    const a1 = LT.ativ()
+    ok('(G30) iniciar_atividade com opts.teste: a resposta diz MODO TESTE, o slug termina em -teste-7, a pasta foi renomeada e atividade.json.teste é a marca inteira', aberta.includes('MODO TESTE (G30)') && aberta.includes('rodada de teste 7 da referência "ref-lab"') && a1.slug.endsWith('-teste-7') && LT.pastaAtiva().endsWith('-teste-7') && a1.pasta === LT.pastaAtiva() && JSON.stringify(a1.teste) === JSON.stringify(marca), aberta)
+    ok('(G30) o evento atividade saiu com o slug novo (a web e o juiz seguem o slug pelo evento)', LT.eventos.filter((e) => e.event === 'atividade').at(-1)?.resumo?.slug === a1.slug, JSON.stringify(LT.eventos.filter((e) => e.event === 'atividade').at(-1)?.resumo))
+    const sessionMd = existsSync(join(LT.proj, '.IA', 'state', 'session.md')) ? readFileSync(join(LT.proj, '.IA', 'state', 'session.md'), 'utf8') : ''
+    ok('(G30) o session.md do projeto marca o slug novo e não deixou o bloco do slug velho', sessionMd.includes(`<!-- atividade:${a1.slug} -->`) && !sessionMd.includes(`<!-- atividade:${a1.slug.replace(/-teste-7$/, '')} -->`), sessionMd.slice(-400))
+    // A filha registrada aqui é assumida depois do cancelamento: também vira -teste-7.
+    await LT.chamar('registrar_sub_atividade', { titulo: 'Filha da rodada', objetivo: 'provar que assumir_atividade também copia a marca', motivo: 'é outro objetivo, achado no teste da fase 1', entrega_o_pedido: false })
+    const slugDaFilha = readdirSync(join(LT.base, 'atividades')).find((s) => s.startsWith('lab-agentes-') && JSON.parse(readFileSync(join(LT.base, 'atividades', s, 'atividade.json'), 'utf8')).estado === 'registrada')
+    // Uma branch da atividade no clone: cancelar NÃO pode apagá-la (nem local nem remota) — ela é a referência da rodada.
+    git(LT.proj, 'branch', 'mikoshi/rodada-de-teste-x')
+    LT.gravarAtividade((a) => {
+      a.branch = 'mikoshi/rodada-de-teste-x'
+    })
+    LT.papel({ papel: 'arquiteta', momento: 'plano' })
+    const cancelada = await LT.chamarCompleto('cancelar_atividade', { motivo: 'provar que o cancelamento mantém a branch', fraseParaOJean: 'Cancelei a rodada de teste para provar que a branch fica.' })
+    ok('(G30) cancelar_atividade numa rodada de teste: cancela, arquiva, e a branch da atividade continua no clone', !cancelada.erro && git(LT.proj, 'branch', '--list', 'mikoshi/rodada-de-teste-x').includes('mikoshi/rodada-de-teste-x') && existsSync(join(LT.base, 'backlog', a1.slug, 'atividade.json')) && JSON.parse(readFileSync(join(LT.base, 'backlog', a1.slug, 'atividade.json'), 'utf8')).estado === 'cancelada', cancelada.texto)
+    ok('(G30) …e o atividade.json cancelado guarda a marca (teste) — a régua sabe que foi uma rodada', JSON.parse(readFileSync(join(LT.base, 'backlog', a1.slug, 'atividade.json'), 'utf8')).teste?.rodada === 7)
+    LT.papel({ papel: 'po' })
+    const assumida = await LT.chamar('assumir_atividade', { slug: slugDaFilha, tipo: 'investigacao', porte: 'pequeno' })
+    const a2 = LT.ativ()
+    ok('(G30) assumir_atividade copia a marca: slug da filha com -teste-7, pasta renomeada, teste gravado, resposta com MODO TESTE', assumida.includes('MODO TESTE (G30)') && a2.slug === `${slugDaFilha}-teste-7` && LT.pastaAtiva().endsWith('-teste-7') && a2.teste?.referencia === 'ref-lab' && a2.estado === 'spec', `${assumida}\n${slugDaFilha} → ${a2.slug}`)
+    // A guarda do merge no projeto SEM gate (uma pasta, sem deploy autônomo): o concluir fecha com "sem merge", sem cartão de merge e
+    // sem cobrar `producao`. (Com gate — vários repositórios/Azure — `mergeComOkDoJean` recusa depois do cartão: `MENSAGEM_SEM_MERGE_NO_TESTE`.)
+    LT.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    const perguntasAntes = LT.perguntas.length
+    const concluida = await LT.chamarCompleto('concluir_atividade', { resultado: 'a atividade de investigação da rodada de teste terminou', consolidacao: 'nada a commitar: investigação', nao_confirmado: 'nada', fraseParaOJean: 'Concluí a atividade da rodada de teste, sem merge.' })
+    ok('(G30) concluir_atividade numa rodada de teste sem gate: fecha com "rodada de teste — sem merge" no bloco, sem cartão de merge/conclusão', !concluida.erro && concluida.texto.includes('rodada de teste — sem merge') && LT.perguntas.length === perguntasAntes && JSON.parse(readFileSync(join(LT.base, 'backlog', a2.slug, 'atividade.json'), 'utf8')).estado === 'concluida', concluida.texto)
+    ok('(G30) o historico.md da atividade guarda o bloco "Merge: rodada de teste — sem merge"', (readFileSync(join(LT.base, 'backlog', a2.slug, 'historico.md'), 'utf8')).includes('**Merge:** rodada de teste — sem merge'))
+    // Sem `opts.teste` (o laboratório principal): nenhuma marca — provado por todas as seções acima, que nunca viram -teste- no slug.
+    ok('(G30) sem opts.teste a abertura não marca nada (o laboratório principal nunca ganhou -teste-N)', !readdirSync(join(L.base, 'backlog')).some((s) => /-teste-\d+$/.test(s)))
+    // estado.validarTeste (puro): o formato fixo da marca.
+    const v = estado.validarTeste({ referencia: 'rein-pendencia-na-os', rodada: 3, regua: '/home/jean/regua/rein-pendencia-na-os/rodada-3' })
+    ok('(G30) validarTeste: padrões desde=inicio, ate=merge, ritmo 20 s; referencia/rodada/regua obrigatórios; etapas fora da lista recusam', v.ok && v.valor.desde === 'inicio' && v.valor.ate === 'merge' && v.valor.ritmoDoDubleMs === 20_000 && !estado.validarTeste({ referencia: 'x', regua: 'r' }).ok && !estado.validarTeste({ referencia: 'x', rodada: 1, regua: 'r', desde: 'merge' }).ok && !estado.validarTeste({ referencia: 'x', rodada: 1, regua: 'r', ate: 'review' }).ok && !estado.validarTeste({ referencia: 'a b', rodada: 1, regua: 'r' }).ok, JSON.stringify(v))
+  } finally {
+    LT.limpar()
+    rmSync(join(tmpdir(), 'regua-lab'), { recursive: true, force: true })
+  }
+}
+
 // o laboratório principal (L) é limpo aqui, depois de todas as verificações que dependiam dele
 L.limpar()
 

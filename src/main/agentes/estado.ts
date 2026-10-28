@@ -927,3 +927,67 @@ export function ligarPendenciaASubAtividade(pasta: string, id: string, slug: str
   gravarPendencias(pasta, lista)
   return sucesso(lista[i])
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// G30 (docs/G30-MODO-TESTE.md §3): a MARCA DE TESTE — `atividade.json.teste`. Nasce no `pedido.json` (a web, "Abrir como
+// teste", ou `npm run teste -- iniciar`), a ponte completa `rodada` e `regua` e `iniciar_atividade`/`assumir_atividade` a
+// copiam para a atividade. Com ela: o dublê do Jean responde os cartões, os instantâneos saem nos marcos e o merge é SEMPRE
+// recusado (decisão do Jean, 28/10: fim da rodada = devolver no gate do merge e fechar sem merge, branches guardadas).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** De onde a rodada parte: `inicio` (o pedido) ou um instantâneo gravado por uma rodada anterior (G30 §7). */
+export const ETAPAS_DESDE = ['inicio', 'spec-aprovada', 'plano-aprovado', 'execucao-fechada', 'qa-aprovada'] as const
+export type EtapaDesde = (typeof ETAPAS_DESDE)[number]
+/** Onde a rodada para: `spec` ↔ gate-spec, `plano` ↔ gate-plano, `execucao` ↔ `entregar_para_qa` (decisão 6 do G30), `qa` ↔ `entregar_veredito_qa`, `fechamento` ↔ gate-conclusao, `merge` ↔ gate-merge (a rodada inteira). */
+export const ETAPAS_ATE = ['spec', 'plano', 'execucao', 'qa', 'fechamento', 'merge'] as const
+export type EtapaAte = (typeof ETAPAS_ATE)[number]
+/** Decisão 4 do G30 (Jean, 28/10): 20 s por cartão — a Frequência mostra o gate e a resposta, e o `medir` desconta. */
+export const RITMO_PADRAO_DO_DUBLE_MS = 20_000
+/** Os marcos em que a ponte grava o instantâneo da atividade (G30 §7), na ordem do ciclo. */
+export const ETAPAS_DE_INSTANTANEO = ['spec-aprovada', 'plano-aprovado', 'execucao-fechada', 'qa-aprovada', 'revisao-fechada'] as const
+export type EtapaDeInstantaneo = (typeof ETAPAS_DE_INSTANTANEO)[number]
+
+export type TesteJson = {
+  /** O nome da referência: `docs/referencias/<referencia>/` (gabarito e pedido) e `~/regua/<referencia>/` (as rodadas). */
+  referencia: string
+  /** O número desta rodada — o próximo livre em `~/regua/<referencia>/` quando a ponte a completa. */
+  rodada: number
+  desde: EtapaDesde
+  ate: EtapaAte
+  ritmoDoDubleMs: number
+  /** `<HOME>/regua/<referencia>/rodada-N` — onde a medição, os instantâneos e a linha da régua desta rodada ficam. */
+  regua: string
+  /** Gravado pela ponte no fim da rodada: a etapa em que parou (`ate`, ou `merge` quando foi até o gate do merge). */
+  paradoEm?: string
+}
+
+const ehInteiro = (v: unknown, minimo: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= minimo
+
+/**
+ * Valida a marca de teste como chega do `pedido.json`/da ponte. `desde`, `ate` e `ritmoDoDubleMs` têm padrão (`inicio`,
+ * `merge`, 20 s); `referencia`, `rodada` e `regua` são obrigatórios — sem referência não há gabarito nem régua, e sem
+ * rodada não há sufixo no slug.
+ */
+export function validarTeste(x: unknown): Resultado<TesteJson> {
+  if (!x || typeof x !== 'object') return falha('teste: precisa ser um objeto { referencia, rodada, desde?, ate?, ritmoDoDubleMs?, regua }')
+  const t = x as Record<string, unknown>
+  if (!ehTexto(t.referencia) || !/^[a-z0-9][a-z0-9._-]*$/i.test(t.referencia.trim())) return falha('teste.referencia: o nome da referência (letras, dígitos, ".", "_" e "-"), como em docs/referencias/<referencia>/')
+  if (!ehInteiro(t.rodada, 0)) return falha('teste.rodada: um inteiro a partir de 0')
+  const desde = t.desde === undefined ? 'inicio' : t.desde
+  if (!ETAPAS_DESDE.includes(desde as EtapaDesde)) return falha(`teste.desde: uma de ${ETAPAS_DESDE.join(', ')}`)
+  const ate = t.ate === undefined ? 'merge' : t.ate
+  if (!ETAPAS_ATE.includes(ate as EtapaAte)) return falha(`teste.ate: uma de ${ETAPAS_ATE.join(', ')}`)
+  const ritmo = t.ritmoDoDubleMs === undefined ? RITMO_PADRAO_DO_DUBLE_MS : t.ritmoDoDubleMs
+  if (!ehInteiro(ritmo, 0)) return falha('teste.ritmoDoDubleMs: milissegundos, inteiro a partir de 0')
+  if (!ehTexto(t.regua)) return falha('teste.regua: a pasta da rodada na régua (<HOME>/regua/<referencia>/rodada-N)')
+  if (t.paradoEm !== undefined && typeof t.paradoEm !== 'string') return falha('teste.paradoEm: texto')
+  return sucesso({
+    referencia: t.referencia.trim(),
+    rodada: t.rodada,
+    desde: desde as EtapaDesde,
+    ate: ate as EtapaAte,
+    ritmoDoDubleMs: ritmo,
+    regua: t.regua.trim(),
+    ...(typeof t.paradoEm === 'string' ? { paradoEm: t.paradoEm } : {})
+  })
+}

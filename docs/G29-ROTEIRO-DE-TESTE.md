@@ -154,3 +154,40 @@ node ~/mikoshi-ponte/medir-atividade.mjs <slug> --contra <slug-da-rodada-anterio
 O que esperar no relatório: um cabeçalho (custo total e por papel, condução em %, fases por origem, tentativas, triagens, reviews, QA, documentações, pendências, cartões ao Jean, observações por momento), a tabela das **pernas** (papel, modelo, sessão nova/retomada/fork, duração, custo), o **tempo de modelo × ferramenta × espera pelo Jean × parada** por perna, as esperas pelo Jean, as fases (dev, ciclo, teste, verificação, modelo), o **contexto por chamada** com ALERTA acima de 400 mil, as recusas por papel e ferramenta, a QA por critério e a conferência com o `atividade.json`. Os números têm de bater com o `atividade.json`; uma linha `DIVERGE` na última seção é defeito do script ou do log: anote.
 
 Para ver o script funcionando sem a VPS: `npm run test:medir` (mais de cem casos sobre um JSONL montado à mão) e `npm run medir -- --raiz C:\Users\pierr\Documents\mikoshi-web\fixtures\raiz rein-2026-10-27-tarefas-vencidas-na-listagem` (a fixture viva da REIN, que a plataforma web usa nos testes).
+
+
+## 8. Modo teste: a rodada sem clique e a régua (G30)
+
+O desenho está em `docs/G30-MODO-TESTE.md`. Em resumo: a atividade de referência (§7) roda inteira com um dublê do Jean respondendo os cartões, não faz merge, e no fim mede, grava a medição e acrescenta uma linha na régua. Nada disto toca a atividade real de ninguém: a marca `teste` no `atividade.json` é o que liga o modo.
+
+**Abrir uma rodada (pela CLI).** No PC ou na VPS, com a ponte no ar:
+
+```
+npm run teste -- iniciar --projeto rein --referencia rein-pendencia-na-os
+npm run teste -- iniciar --projeto rein --referencia rein-pendencia-na-os --desde plano-aprovado --ate qa
+```
+
+Sem `--desde`/`--ate` é a rodada inteira (do pedido ao gate do merge). O comando grava o pedido da referência (`docs/referencias/<ref>/pedido.md`) como a web faz, e a atividade nasce com o selo TESTE e `teste.rodada` = N. Não há cartão para responder: o dublê aprova gates e escolhe a opção recomendada, e o gate do merge volta com "rodada de teste: sem merge".
+
+**Ler a régua.** Cada rodada deixa uma pasta em `~/regua/<referencia>/rodada-N/` (`medicao.json`, `MEDICAO.md`, `juiz.json`, `JUIZ.md` e `instantaneos/`) e uma linha em `~/regua/<referencia>/REGUA.md`:
+
+```
+cat ~/regua/rein-pendencia-na-os/REGUA.md
+```
+
+As colunas: data, rodada, commit da plataforma, minutos sem espera (já sem as esperas pelo Jean e sem o ritmo do dublê), custo, condução em %, cartões (e quantos de comando), observações por momento (po, plano, tl, qa, fech), placar do gabarito mecânico ("40 de 57"), nota do juiz (média dos cinco agentes) e onde a rodada parou. O que a régua guarda é o que muda de uma rodada para a outra: se o placar cai, a coluna que mexeu diz onde olhar.
+
+**Comparar rodadas.** As três leituras do G30 §6, todas sem modelo, sobre as atividades de teste (o slug de cada rodada fecha com `-teste-N`; elas ficam em `~/backlog` depois de fechadas):
+
+```
+npm run medir -- <slug-da-rodada-2> --contra <slug-da-rodada-1>
+npm run medir -- <slug-ou-pasta> --gabarito docs/referencias/rein-pendencia-na-os/gabarito.json
+npm run medir -- <slug-ou-pasta> --juiz
+npm run medir -- <slug-ou-pasta> --diff-contra ~/regua/rein-pendencia-na-os/rodada-1
+```
+
+- `--contra` põe os números do cabeçalho lado a lado (com `--juiz`, também as notas do juiz por agente) e `--gabarito` confere a mecânica (seção 10, o placar).
+- `--juiz` acrescenta a seção 11: a nota de 0 a 10 de cada agente (PO, Arquiteta, techlead, QA, fechamento) com o motivo, os ids do gabarito que a trajetória não cumpriu (PO-1, TL-2…), os que o resumo da trajetória não permitia conferir, e o resumo. Lê o `juiz.json` da pasta da atividade ou da régua; sem ele, diz "sem juiz" (o juiz roda no fim da atividade e leva alguns minutos). Na VPS o juiz precisa achar o `gabarito.md`: ele procura em `MIKOSHI_REFERENCIAS`, depois em `referencias/` ao lado de `juiz.mjs` e em `docs/referencias` do diretório corrente, então a pasta `referencias/<ref>/gabarito.md` tem de ir junto com a ponte; sem ele o juiz julga só as seis dimensões de sempre, e o `juiz-erro` do log avisa.
+- `--diff-contra` acrescenta a seção 12: por repositório, os arquivos que o código tocou nesta rodada e na outra, as linhas, e as listas "tocou aqui e não lá". Lê `instantaneos/revisao-fechada/` (ou o último instantâneo) das duas rodadas; a rodada 0 não gravou instantâneos, então para ela vale a pasta da atividade com `fases/fase-N.diff`. Sem instantâneos o relatório diz isso e segue. É só informativo: não há diff "certo".
+
+**Primeira rodada de verdade.** Ainda falta a rodada 1 em modo teste na REIN: as seções 11 e 12 só mostram dados depois dela (na cópia da rodada 0 saem "sem juiz" e "sem instantâneos").

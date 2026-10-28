@@ -16,7 +16,7 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // G.29: só TIPOS dos módulos de agentes (apagados na compilação) — o serviço de atividades não leva a máquina de papéis para dentro
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
-import type { Pendencia, QaJson } from './agentes/estado'
+import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 
 /**
@@ -935,6 +935,18 @@ export type Atividade = {
   triagens?: number
   /** G.29: espelho de `pendencias.json` (a Arquiteta, no fechamento) — o que ficou para depois. A fonte é o arquivo; o espelho existe para a plataforma ler do `atividade.json`, que ela já lê. */
   pendencias?: Pendencia[]
+  /**
+   * G30 (docs/G30-MODO-TESTE.md §3): esta atividade é uma RODADA DE TESTE da referência `teste.referencia` — o dublê do Jean
+   * responde os cartões, os instantâneos saem nos marcos e o merge é sempre recusado. Gravado por `marcarTeste` (chamado por
+   * `iniciar_atividade`/`assumir_atividade` quando o `pedido.json` traz `teste`); o slug ganha o sufixo `-teste-N`. Ausente é
+   * o caso comum: atividade de verdade, com o Jean nos cartões.
+   */
+  teste?: TesteJson
+  /**
+   * G30 §5 item 4: numa rodada de teste a atividade fecha `concluida` SEM merge — este campo é o que diz isso a quem lê o
+   * `atividade.json` depois (a régua, a web). Só `concluirRodadaDeTeste` grava; uma atividade de verdade nunca o tem.
+   */
+  merge?: 'nao-feito-teste'
 }
 
 /** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
@@ -3297,6 +3309,80 @@ export class AtividadeService {
     if (!a) return
     a.pendencias = pendencias
     this.salvar(a)
+  }
+
+  /**
+   * G30 §3: marca a atividade ativa como RODADA DE TESTE e dá ao slug o sufixo `-teste-N` (a pasta é renomeada junto — a
+   * pasta É a atividade, e o nome dela é o que a régua e os instantâneos citam). Chamado logo depois de `iniciar`/`assumir`
+   * pelas ferramentas, quando o `pedido.json` da sessão trouxe `teste`. Idempotente no sufixo: uma pasta que a web já criou
+   * com `-teste-N` (ou a restaurada por `npm run teste -- etapa`) não ganha um segundo sufixo. O bloco do `session.md` sai e
+   * volta porque a chave dele é o slug.
+   */
+  marcarTeste(teste: TesteJson): { ok: boolean; mensagem: string; slug?: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const sufixo = `-teste-${teste.rodada}`
+    if (!a.slug.endsWith(sufixo)) {
+      const novoSlug = `${a.slug.replace(/-teste-\d+$/, '')}${sufixo}`
+      const novaPasta = join(this.raizAtividades, novoSlug)
+      if (existsSync(novaPasta) || existsSync(join(this.raizBacklog, novoSlug))) {
+        return { ok: false, mensagem: `já existe uma atividade com o slug "${novoSlug}" — a rodada ${teste.rodada} da referência "${teste.referencia}" já foi aberta neste projeto` }
+      }
+      this.marcarNoSession(a, false)
+      try {
+        renameSync(a.pasta, novaPasta)
+      } catch (err) {
+        this.marcarNoSession(a, true)
+        return { ok: false, mensagem: `não consegui renomear a pasta da atividade para ${novoSlug}: ${String(err)}` }
+      }
+      a.slug = novoSlug
+      a.pasta = novaPasta
+    }
+    a.teste = { ...teste }
+    this.salvar(a)
+    this.marcarNoSession(a, true)
+    this.avisar(a)
+    return {
+      ok: true,
+      slug: a.slug,
+      mensagem: `rodada de teste ${teste.rodada} da referência "${teste.referencia}" (desde ${teste.desde}, até ${teste.ate}; dublê a cada ${Math.round(teste.ritmoDoDubleMs / 1000)} s) — slug ${a.slug}; os cartões são respondidos pelo dublê do Jean e no fim NÃO há merge: a ponte mede e grava a régua em ${teste.regua}`
+    }
+  }
+
+  /**
+   * G30 §5 (decisão 2 do Jean, 28/10): o FIM DA RODADA DE TESTE, feito pela ponte, não pela Arquiteta — a atividade fecha
+   * `concluida` com `merge: 'nao-feito-teste'` e `teste.paradoEm`, a história ganha a seção do fim, e a pasta vai para o
+   * backlog como em `concluir` (as branches ficam: quem devolve os clones à base é a ponte, por `devolverClonesABase`).
+   * Procura pelo slug em `atividades/` E em `backlog/`: quando a rodada vai até o `gate-conclusao` (nada a mergear), o
+   * handler de `concluir_atividade` já fechou e arquivou a atividade, e aqui só entram a marca do merge e a etapa.
+   */
+  concluirRodadaDeTeste(slug: string, paradoEm: string): { ok: boolean; mensagem: string; pasta?: string; jaEstavaConcluida?: boolean } {
+    const viva = this.lerEstado(join(this.raizAtividades, slug))
+    const a = viva ?? this.lerEstado(join(this.raizBacklog, slug))
+    if (!a) return { ok: false, mensagem: `não achei a atividade "${slug}" em ${this.raizAtividades} nem em ${this.raizBacklog}` }
+    if (!a.teste) return { ok: false, mensagem: `"${slug}" não é uma rodada de teste (sem o campo teste) — o fim da rodada não vale para ela` }
+    const jaEstavaConcluida = a.estado === 'concluida' || a.estado === 'cancelada'
+    a.merge = 'nao-feito-teste'
+    a.teste = { ...a.teste, paradoEm }
+    if (jaEstavaConcluida) {
+      this.salvar(a)
+      return { ok: true, mensagem: `a rodada já estava fechada (${a.estado}); marquei merge: nao-feito-teste e paradoEm: ${paradoEm}`, pasta: a.pasta, jaEstavaConcluida: true }
+    }
+    a.estado = 'concluida'
+    a.concluidaEm = new Date().toISOString()
+    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoTotalUsd = totalUsd
+    this.salvar(a)
+    this.avisar(null)
+    this.apendar(
+      a,
+      `\n## Fim da rodada de teste (${horaAgora()})\n\nRodada ${a.teste.rodada} da referência \`${a.teste.referencia}\`, parada em **${paradoEm}** (G30 §5). Sem merge: as branches ficam como referência; a medição está em MEDICAO.md e na régua (${a.teste.regua}).\n\n` +
+        `**Custo da atividade:** US$ ${totalUsd.toFixed(4)} — fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}\n`
+    )
+    this.marcarNoSession(a, false)
+    const destino = this.arquivarPasta(a)
+    return { ok: true, mensagem: `rodada de teste fechada sem merge (parou em ${paradoEm}) — arquivada em ${destino}`, pasta: destino }
   }
 
   /**
