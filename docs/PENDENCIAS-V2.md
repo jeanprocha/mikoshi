@@ -866,3 +866,37 @@ O que ficou sem prova real e o que apareceu de novo:
   baratos, nunca `eslint --fix`; a REIN tem Ctrle7Web e Ctrle7Api, o laboratório não tem `ambientes.json`); a ficha de
   QA da REIN e do Ctrl-e 2 na tela de Configuração (hosts, login por nome de variável, ambiente de teste, dados de
   teste); a skill `padrao-spec-plan` no host da REIN se a instalação remota falhar.
+
+## Da segunda atividade real com agentes (27/10 23:49 → 28/10 01:54, REIN, "versão no Sobre", com QA)
+
+A mesma atividade que em setembro custou US$ 40,60, 17 fases e foi cancelada duas vezes fechou com merge em `homolog`
+nos dois repositórios: US$ 21,70 (condução 25%: PO 1,08 · Arquiteta 3,13 · techlead 0,79 · QA 0,45; fases, reviews e
+provas 16,25), 4 fases (3 do plano + 1 do review), 1 tentativa repetida, 0 triagens, 2 reviews, QA aprovada na 1ª
+rodada com prova por tela e por API, 1 documentação pela Arquiteta na base da verdade (`documentar`, sem fase), 1
+pendência registrada em lote, 4 cartões ao Jean. Tempo: 125 min, dos quais ~16 esperando o Jean.
+
+Onde o tempo foi, e o que muda:
+- **Devs ~28 min** (7 a 10 min por fase em repositório grande): é o piso de hoje; trechos pré-lidos ajudam pouco quando o
+  dev precisa entender o módulo.
+- **Verificação mecânica do Web ~12 min**: seis comandos com `build`, antes e depois de cada fase. (a) Configuração do
+  Jean: deixar só `lint:check` e `types:check`. (b) Plataforma: o "antes" de uma fase pode ser o "depois" da anterior no
+  mesmo repositório, sem rodar de novo; só a primeira fase mede a linha de base.
+- **Reviews ~19 min**: as suítes completas dos dois repositórios, duas vezes; a segunda rodada era por um `phpunit.xml`.
+  O 2º review roda só o escopo do que a correção tocou (área do mapa de testes), não a suíte inteira.
+- **Arquiteta no plano 15 min, 13 `observar_projeto`**: teto no plano também (6), e o prompt de abertura do plano com a
+  SPEC e o índice da `.IA` inline.
+- **QA 7 min, 9 provas de tela** para achar a rota de Configurações: o `comoProvar` de critério de tela precisa trazer
+  a rota exata e o login a usar; e a QA trocou os ids dos critérios (provou C3 chamando de C1; o "não testável" descrevia
+  o C2): `entregar_veredito_qa` passa a conferir que a prova usada bate com o `provaPor` do critério.
+- **Reconhecedor do comando de teste com `docker run`**: na fase 1 a variante com `"$PWD"` não casou (teste sem
+  código); na fase 4 casou só o sufixo `php artisan test --testsuite=Contrato` e o rodou FORA do contêiner (exit 255),
+  custando uma tentativa. Casar módulo `$PWD`/caminho absoluto e, quando o declarado é um embrulho (`docker run …`),
+  rodar o sufixo dentro dele.
+- **`aprovar_spec` exigia contrato com consumidores da PO** (ela contornou com `muda: false`): corrigido em `ca00d57`
+  (`confirmar_pela_arquiteta`; a Arquiteta completa em `aprovar_plano` depois de `procurar_consumidores`).
+- **O revisor cobrou a `conferir:telas` do `CLAUDE.md` do Web** em vez de rodá-la (a conferência visual é dele, pelo
+  contrato), e o plano não a tinha nos `padroes` da fase de tela: quando o `CLAUDE.md` exige um comando para um tipo de
+  mudança, ele é padrão obrigatório da fase e verificação do review.
+- Miudezas: `ferramenta-resultado` de recusa sem `resumo` (1ª `perguntar_ao_jean` da PO); a PO sondou `ver_tela` com
+  URL inválida; o techlead tentou `testar_na_tela` (não é dele) antes de entregar à QA: dar `ver_tela` ao techlead para
+  conferir a tela antes de entregar, ou dizer na descrição de `subir_preview` que a prova é da QA.
