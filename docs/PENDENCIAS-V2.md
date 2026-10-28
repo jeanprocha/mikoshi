@@ -1185,3 +1185,23 @@ implantadas na VPS. O que mudou de verdade, por item:
   `sessao-nova` no cabeçalho da perna; `revisor-N.md` e `preview-ativo.json` na gaveta.
 
 **Sem prova real:** tudo acima. A prova é a rodada 1 em modo teste.
+
+## Da rodada 1 (28/10, tarde, modo teste, em andamento)
+
+Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 s. O que a rodada já mostrou:
+
+- **S. Contaminação entre rodadas.** A PO e a Arquiteta acharam a rodada 0 (backlog, `~/regua/`, clones com a branch
+  `mikoshi/<slug>`) e passaram a citá-la ("a rodada 0 desta mesma pedida está em…"). Em modo teste as rodadas anteriores
+  da mesma referência não podem aparecer: esconder do observador, do contexto do projeto e do `procurar_consumidores`
+  as pastas da régua e do backlog da referência, e as branches `mikoshi/*-teste-*` dos clones.
+- **T. Reescrita por seção (H) recusa "decisoes".** A regra "SPEC sem critérios" barra a reescrita da seção de decisões
+  mesmo com os critérios intactos: a regra tem de olhar só a seção que muda.
+- **U. Máscara de segredos pega o que não é segredo.** `segredos.env` tem valores de 4–7 caracteres (`teste05`,
+  `suporte`, tipo e porta do banco) e a máscara os trocou por •••• em registros legítimos. Mascarar só os valores de chaves
+  senha/token/key/secret (e os longos), nunca usuário, host, porta ou tipo.
+- **V. Teto de observações (A) vazou.** No plano, 10 observações, o gancho viu 5, a ferramenta não recusou: chamadas em
+  paralelo no mesmo turno passam pelo gancho menos vezes. Corrigido em c6ffb76 (o handler conta por conta própria; o
+  gancho só evita contar em dobro), implantado como `g29j`; vale a partir do reinício da ponte.
+- **W. Modelos por variável na VPS.** `MIKOSHI_MODELO_*` não estão definidas na VPS: valem os padrões do código
+  (techlead e QA Sonnet). Decidir se ficam no `.env` do vigia.
+- **X. Régua.** `REGUA.md` ainda sem a coluna do juiz; a comparação `--diff-contra` entre rodadas ainda não rodou.
