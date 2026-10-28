@@ -3884,13 +3884,21 @@ export async function main({
   // ligados (o fim da rodada fecha pelo `AtividadeService`).
   let testeDaSessao = null
   if (teste && !modo) {
-    const c = completarTesteDoPedido(teste, home)
+    // Retomada (o vigia relança com o MESMO pedido.json, que não traz `rodada`) de uma atividade que já tem a marca no disco: a marca
+    // é a dela. Recompletar daria "a próxima livre" — em 28/10 a retomada na QA da rodada 1 anunciou "rodada 2" e criou
+    // `~/regua/<ref>/rodada-2/` vazia (o dublê e o fim da rodada já liam o disco; só o anúncio e a pasta saíam errados).
+    const vivaMarcada = projeto?.apelido ? atividadeViva(home, projeto.apelido) : null
+    const marcaNoDisco = vivaMarcada ? lerJsonSeguro(join(vivaMarcada.pasta, 'atividade.json'))?.teste : null
+    const c =
+      marcaNoDisco && typeof marcaNoDisco.referencia === 'string' && Number.isInteger(marcaNoDisco.rodada) && typeof marcaNoDisco.regua === 'string'
+        ? { ok: true, teste: marcaNoDisco, doDisco: true }
+        : completarTesteDoPedido(teste, home)
     if (c.ok) {
       testeDaSessao = c.teste
       // A pasta da rodada na régua nasce já: é ela que reserva o número (`proximaRodada` conta por ela) — uma rodada que morre
       // antes do primeiro marco não deixa a seguinte reusar o número. Falha aqui não derruba a sessão.
       try {
-        mkdirSync(testeDaSessao.regua, { recursive: true })
+        if (!c.doDisco) mkdirSync(testeDaSessao.regua, { recursive: true })
       } catch {
         // sem a pasta, o instantâneo/fim tentam de novo
       }
