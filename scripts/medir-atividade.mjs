@@ -95,6 +95,10 @@ export function eventosDoSlug(eventos, slug) {
   const saida = []
   let atual = null
   let pendentes = []
+  // Rodada 1 em modo teste (28/10): a PO abre a atividade com o slug comum e `marcarTeste` o renomeia para `-teste-N` logo
+  // depois — o primeiro `atividade` do jsonl vem com o slug SEM o sufixo e a perna da PO inteira (8 min, o modelo dela e a
+  // sessão) ficava de fora da medição. O slug sem sufixo é a mesma atividade.
+  const mesmo = (m) => m === slug || (typeof m === 'string' && slug.startsWith(m) && /^-teste-\d+$/.test(slug.slice(m.length)))
   for (let i = 0; i < eventos.length; i++) {
     const ev = eventos[i]
     if (ev.event === 'sessao') {
@@ -112,7 +116,7 @@ export function eventosDoSlug(eventos, slug) {
       const semDono = abertura.length > 0 && (atual === null || abertura.some((x) => x.motivo === 'inicio'))
       if (semDono) {
         // Se `atual` era este slug, as linhas já foram para a saída: tira para a re-entrada abaixo não duplicar.
-        if (atual === slug) for (const x of abertura) {
+        if (mesmo(atual)) for (const x of abertura) {
           const k = saida.lastIndexOf(x)
           if (k >= 0) saida.splice(k, 1)
         }
@@ -125,12 +129,12 @@ export function eventosDoSlug(eventos, slug) {
       ev.event === 'atividade' && typeof ev.resumo?.slug === 'string' ? ev.resumo.slug : null
     if (marca) {
       atual = marca
-      if (marca === slug) saida.push(...pendentes, ev)
+      if (mesmo(marca)) saida.push(...pendentes, ev)
       pendentes = []
       continue
     }
     if (atual === null) pendentes.push(ev)
-    else if (atual === slug) saida.push(ev)
+    else if (mesmo(atual)) saida.push(ev)
   }
   return saida
 }

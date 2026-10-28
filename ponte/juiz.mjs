@@ -96,6 +96,8 @@ import { registrarNotaJuiz } from './indice.mjs'
 
 /** Nunca trava o `processo-fim` por mais que isto esperando o juízo terminar — é fim de processo, ninguém espera (mesmo teto que `historiador.mjs`, mas o juízo lê um jsonl inteiro e pode ser mais lento: 90s, não 60s). */
 const TIMEOUT_FECHAR_MS = 90_000
+/** Rodada de teste (gabarito): a avaliação é maior — ver `aoProcessoFim({ demorado })`. */
+const TIMEOUT_FECHAR_COM_GABARITO_MS = 6 * 60_000
 
 /** Quantas vezes `processarUmaAvaliacao` reconfere `atividade.json.estado` antes de desistir de esperar `concluida`/`cancelada` — default 10 × 1 s = 10 s (G.25 §11). Ambos injetáveis por `iniciarJuiz` só para o teste seco não esperar de verdade. */
 const TENTATIVAS_ESTADO_FINAL_PADRAO = 10
@@ -1032,7 +1034,12 @@ export function iniciarJuiz({
     emitir?.({ event: 'juiz-avaliou', nota: media })
   }
 
-  function aoProcessoFim(dados) {
+  // Item AF (rodada 1 da REIN, 28/10): com gabarito o juiz lê as 57 conferências e a trajetória inteira e não cabe nos 90 s —
+  // a rodada 1 saiu sem `juiz.json` e sem `juiz-erro`, porque `sair(0)` veio antes. Em rodada de teste a ponte pede `demorado`
+  // e o fechamento espera até 6 min; e o tempo esgotado passa a ser dito no jsonl.
+  let demorado = false
+  function aoProcessoFim(dados, opcoes = {}) {
+    if (opcoes.demorado) demorado = true
     pendentes++
     const vez = fila
       .then(() => processarUmaAvaliacao(dados))
@@ -1049,7 +1056,10 @@ export function iniciarJuiz({
 
   async function fechar() {
     if (pendentes === 0) return
-    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(resolve, TIMEOUT_FECHAR_MS))])
+    const teto = demorado ? TIMEOUT_FECHAR_COM_GABARITO_MS : TIMEOUT_FECHAR_MS
+    let esgotou = false
+    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(() => { esgotou = true; resolve() }, teto))])
+    if (esgotou && pendentes > 0) emitir?.({ event: 'juiz-erro', mensagem: `tempo esgotado (${Math.round(teto / 1000)} s): o processo saiu antes de o juiz terminar` })
   }
 
   return { aoProcessoFim, fechar }
