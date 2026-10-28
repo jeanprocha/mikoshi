@@ -4007,17 +4007,20 @@ export async function main({
    * `observacoesAEntregarAoHandler`; uma que não passou por ele é contada agora, com id sintético, e o `hook-observacao` com
    * `onde: 'ferramenta'` deixa escrito que o gancho não a viu.
    */
+  // Rodada 1 da REIN (28/10, tarde): com a fila acima o plano fez 10 observações, o gancho viu 5 e a ferramenta não recusou nenhuma
+  // — o handler é quem vê TODA chamada real, então a contagem dele é a verdade: `chamadasAoHandler` cresce a cada chamada e `n` é o
+  // maior entre ela e o que o gancho já contou para o mesmo id (a fila só evita contar em dobro). O evento sai só para a não vista.
+  let chamadasAoHandler = 0
   const tetoDeObservacao = () => {
     if (!pernaTemTetoDeObservacao(pernaCorrente)) return null
     const teto = tetoDeObservacoes(pernaCorrente)
     const contada = observacoesAEntregarAoHandler.shift()
-    let n
-    if (contada !== undefined && observacoesPorChamada.has(contada)) n = observacoesPorChamada.get(contada)
-    else {
-      n = ++observacoesNaPerna
-      observacoesPorChamada.set(`ferramenta-${n}`, n)
-      enviar({ event: 'hook-observacao', tool: FERRAMENTA_OBSERVAR, toolUseId: null, n, teto, onde: 'ferramenta' })
-    }
+    const doGancho = contada !== undefined && observacoesPorChamada.has(contada) ? observacoesPorChamada.get(contada) : null
+    chamadasAoHandler++
+    const n = Math.max(doGancho ?? 0, chamadasAoHandler, doGancho === null ? ++observacoesNaPerna : observacoesNaPerna)
+    if (doGancho === null) observacoesPorChamada.set(`ferramenta-${n}`, n)
+    if (n > observacoesNaPerna) observacoesNaPerna = n
+    if (doGancho === null) enviar({ event: 'hook-observacao', tool: FERRAMENTA_OBSERVAR, toolUseId: null, n, teto, onde: 'ferramenta', chamadasAoHandler })
     return { teto, n, mensagem: mensagemDoTeto(pernaCorrente) }
   }
 
@@ -4279,6 +4282,7 @@ ${lancado}` : abertura
     // Perna nova zera o contador de observações; a `retomada` (processo relançado por `resume` da MESMA perna) conta o que o jsonl já viu.
     observacoesPorChamada.clear()
     observacoesAEntregarAoHandler.length = 0
+    chamadasAoHandler = 0
     observacoesNaPerna = !perna.legado && motivo === 'retomada' && pernaTemTetoDeObservacao(perna) ? observacoesJaFeitasNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), perna) : 0
     // Item E: as ferramentas chamadas nesta perna e as cutucadas já dadas (a continuação da mesma perna não zera: é a mesma sessão).
     chamadasNaPerna.length = 0

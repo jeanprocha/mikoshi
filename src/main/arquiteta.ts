@@ -9220,6 +9220,8 @@ ${saida.value.resultado}`
           // Item A (rodada 0 da REIN, 28/10): a terceira barreira do teto por perna — ver `OpcoesArquiteta.tetoDeObservacao`. Vem ANTES
           // de qualquer outra checagem: a chamada conta mesmo que seja recusada depois por outro motivo (o gancho, quando chamado, já contou).
           const guardaDoTeto = opts.tetoDeObservacao?.() ?? null
+          // Rodada 1 (28/10): diagnóstico — se a ponte não entregou a função, o jsonl diz, em vez de o teto sumir em silêncio.
+          if (!opts.tetoDeObservacao) opts.emitir({ event: 'observar-sem-teto', papel: papelDaPerna().papel })
           if (guardaDoTeto && guardaDoTeto.teto !== null && guardaDoTeto.n > guardaDoTeto.teto) {
             const p = papelDaPerna()
             opts.emitir({ event: 'observacao-recusada', papel: p.papel, ...(p.momento ? { momento: p.momento } : {}), n: guardaDoTeto.n, onde: 'ferramenta' })
