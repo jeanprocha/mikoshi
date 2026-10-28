@@ -1225,3 +1225,7 @@ valem a partir da QA desta rodada e por inteiro na rodada 2.
 - **AB. A QA citou uma prova da rodada 0.** Aos 18 s de perna, com o código antigo, a QA tentou aprovar com
   `provas/tela-20261028-084132` (da rodada 0): outro sintoma de S — a fechada recente com discovery entrava no contexto.
   Coberto por S; conferir na rodada 2 que a QA não cita nada de fora da atividade.
+- **AC. Retomada anunciava a rodada seguinte.** O vigia relança a ponte com o mesmo `pedido.json` (marca sem `rodada`), e a
+  ponte recompletava: "modo-teste rodada 2" e `~/regua/<ref>/rodada-2/` vazia, embora o dublê e o fim da rodada já lessem o
+  disco (rodada 1). Corrigido em aee8bd0 (a marca do `atividade.json` manda na retomada), implantado como `g29o`. A pasta
+  `rodada-2` vazia na VPS é lixo para o Jean apagar (ou a rodada 2 a reaproveita).

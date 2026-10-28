@@ -2222,6 +2222,16 @@ try {
   }
   limpar()
   {
+    // Retomada pelo vigia (28/10, QA da rodada 1): o pedido relançado traz `teste` SEM rodada e a atividade viva JÁ tem a marca
+    // (rodada 1) — vale a do disco: nada de "próxima livre" (aqui seria 4, com rodada-0 e rodada-3 na régua) nem de pasta nova.
+    const svc = abrir()
+    marcar(svc, { rodada: 1, ate: 'merge' })
+    const rt = await rodar(ponte, { extras: { teste: { referencia: 'ref-lab', ritmoDoDubleMs: 5 } }, roteiro: [{ texto: '' }] })
+    const mtRt = rt.eventos.find((e) => e.event === 'modo-teste')
+    conferir('retomada com a marca no disco: modo-teste e criar({ teste }) com a rodada 1 do atividade.json, e sem rodada-4 na régua', mtRt?.rodada === 1 && rt.criarOpts.teste?.rodada === 1 && !existsSync(join(home, 'regua', 'ref-lab', 'rodada-4')), JSON.stringify({ mtRt, teste: rt.criarOpts.teste, regua: existsSync(join(home, 'regua', 'ref-lab')) ? readdirSync(join(home, 'regua', 'ref-lab')) : null }))
+  }
+  limpar()
+  {
     // O pedido traz `teste` e não há atividade: a PO nasce com a marca da sessão (rodada = a próxima livre, 4) e o dublê responde a
     // pergunta dela; `criar()` recebe `teste` completo para `iniciar_atividade` copiar.
     let resposta = null
