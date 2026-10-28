@@ -1023,7 +1023,7 @@ teste da REIN (`docs/G29-ATIVIDADE-DE-TESTE-REIN.md`, §7 lista o que confirmar 
 ## Da atividade de teste da REIN (28/10, "pendência na OS", rodada 0 da régua)
 
 Primeira rodada da referência de `docs/G29-ATIVIDADE-DE-TESTE-REIN.md`, conduzida à mão (gates do Jean), com a
-plataforma do commit `d7d8595`. Relatório inteiro em `docs/regua/rein-pendencia-na-os/rodada-0-2026-10-28.md`. Parou
+plataforma do commit `d7d8595`. Relatório inteiro na VPS, em `~/regua/rein-pendencia-na-os/rodada-0-2026-10-28.md` (decisão de 28/10: rodadas de teste não se versionam; régua só na VPS). Parou
 no gate do merge, como a régua manda. **O caminho inteiro funcionou** (PO → SPEC com perguntas no gate → plano com grupo
 paralelo entre repositórios → techlead em Haiku com `diff_lido` → QA com Chromium → um review só → `conferir_correcao`
 → `documentar` ×2 na base da verdade → pendências em lote → gate do merge), mas o tempo e o custo regrediram pelos
