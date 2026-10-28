@@ -1095,3 +1095,24 @@ L. **Haiku:** o techlead em Haiku serviu (julgou com o diff, usou o grupo parale
    ferramentas de D existirem; techlead segue Haiku.
 
 **Perdas que não são da plataforma:** 3h46 de espera pelo Jean (fora da conta), ~10 min dos meus dois reinícios.
+
+### Os prompts da rodada 0 (lidos em `prompts/`, 18 arquivos, 602 KB)
+
+M. **Contexto do projeto igual para todo papel (~20 KB por perna):** últimas atividades (4,5 KB), discovery da
+   atividade anterior (1,9 KB), chamadas recentes ao ambiente (2,2 KB, com os SQL da própria atividade), mapa de
+   testes (2,7 KB), acessos (1,9 KB), decisões, plataforma, ambientes — na PO, na Arquiteta, no techlead e na QA, e de
+   novo a cada retomada. Contexto por papel: a QA leva ficha, hosts e entrada do preview; o techlead, repositórios,
+   comandos e mapa; o resto fica com a Arquiteta e a PO.
+N. **Aberturas mandam ler arquivos que o papel não abre:** QA ("leia `spec.json` e `plano.json`") e techlead ("leia
+   `plano.json`, `spec.json`, `qa.json`, `REVIEW.md`") não têm ferramenta de leitura — daí os 3 `observar_projeto` da
+   QA (recusados) e as 6 do techlead lendo plano e REVIEW pelo observador. A abertura traz o conteúdo inline, como a do
+   plano já faz.
+O. **A QA não recebeu o preview:** nem a entrada de demonstração (resposta do `subir_preview`), nem um id de OS, nem o
+   aviso de que o preview não alcança o Ctrl-e (o caso C4 do `comoProvar`). Raiz dos 45 min dela.
+P. **Pacote do dev com o `CLAUDE.md` inteiro do repositório:** o da Ctrle7Api traz ~6 KB sobre skills, subagentes,
+   hooks, worktrees e modos de permissão do Claude Code. Os moldes inline e os trechos citados estão certos. Enxugar é no
+   `CLAUDE.md` do repositório (do Jean), ou o item 10 cortar seções que não falam de código.
+Q. **Faltam `prompts/revisor-N.md` e `prompts/qa.md`** (o pedido ao revisor de 15 min não ficou gravado).
+R. **O mapa de testes existe no `ambientes.json` da REIN e o item 16 não o casou** (áreas por nome, `--filter=Os` sem
+   caminho × arquivos em `app/Services/Os/`); e o filtro `--filter=Os` tem 673 testes — a revisão das suítes
+   (regra: o techlead decide o teste e confere redundância; `mapaDeTestes` com filtros por classe) é o que resolve.
