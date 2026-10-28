@@ -142,36 +142,38 @@ Cada linha é conferível no relatório de `npm run medir` ou nas pastas da ativ
 
 `npm run medir -- <slug>` imprime tudo isto. **Referência** é a atividade "versão no Sobre" da REIN (28/10, com QA), a mais próxima que existe; **meta** é o que esta rodada deve entregar; **alarme** é pior que a referência, ou seja, a rodada piorou. As metas por papel são propostas: reveja-as depois da primeira medida desta atividade, que passa a ser a referência dela mesma.
 
-| Medida | Onde no relatório | Referência 28/10 | Rodada 0 (28/10) | Meta | Alarme |
+| Medida | Onde no relatório | Referência 28/10 | Rodada 0 (28/10) | Rodada 1 (28/10, modo teste) | Meta | Alarme |
 |---|---|---|---|---|---|
-| Tempo total sem as esperas do Jean | cabeçalho, "sem as esperas" | 109 min (125 menos 16) | 156 min | ≤ 60 min (ideal 45) | > 109 min |
-| Esperas pelo Jean | seção 3 | 16 min | 226 min | só registrar (é o Jean, não a Mikoshi) | — |
-| Parada sem evento | cabeçalho e seção 2 | n/d | 0 | 0 | > 10 min (queda ou reinício) |
-| Tempo de dev por fase | seção 4, coluna `dev` | 7 a 10 min | 2 / 4 / **20** / 7 / 7 / 3 / 1 min | 3 a 5 min | > 10 min |
-| Tempo de modelo × ferramenta | seção 2 | n/d | 55 min de modelo × 101 min de ferramenta | sem meta na 1ª rodada: vira referência | — |
-| Custo total | cabeçalho | US$ 21,70 | US$ 32,55 | ≤ US$ 15 | > US$ 21,70 |
-| Condução (% do total) | cabeçalho | 25% | 38% | ≤ 25% | > 40% |
-| PO / Arquiteta / techlead / QA (US$) | cabeçalho, "condução" | 1,08 / 3,13 / 0,79 / 0,45 | 2,19 / 4,66 / 2,37 / 3,22 | ≤ 1,50 / ≤ 3,00 / ≤ 0,50 / ≤ 0,40 (propostas) | acima da referência |
-| Fases (plano + acrescentadas) | cabeçalho | 4 (3 + 1) | 7 (4 + 3) | 4 a 5 (≤ 1 acrescentada) | > 6 |
-| Fases em paralelo | cabeçalho, `||` na seção 4 | 0 | 2 | ≥ 2 (um grupo entre repositórios) | 0 |
-| Tentativas repetidas | cabeçalho | 1 | 0 | ≤ 1 | > 2 |
-| Triagens | cabeçalho | 0 | 0 | 0 | ≥ 1 |
-| Reviews finais | cabeçalho | 2 | 1 | 1 | ≥ 2 |
-| QA: rodadas e veredito | cabeçalho, seção 7 | 1, aprovada | 2 rodadas, aprovada | 1, aprovada | 2 ou mais |
-| QA: critérios provados / provas | seção 7 | 9 provas de tela | 35 provas de tela (25 ok), 8 de API; 1 de 6 critérios provados | tela e API provados; ≤ 5 provas de tela; nenhum "SEM PROVA" | reprovada |
-| Documentações | cabeçalho | 1 | 2 | 1 ou 2, sem fase | fase de documentação |
-| Pendências | cabeçalho | 1 | 3 | ≥ 1, em lote | atividade aberta no meio |
-| Cartões ao Jean (sem os de comando) | cabeçalho, `cartões ao Jean` | 4 | 7 (SPEC, plano, merge e 4 perguntas) | ≤ 4 (1 pergunta + SPEC + plano + merge) | > 6 |
-| Cartões de comando no ambiente | cabeçalho, "só de comando no ambiente" | n/d (38 cartões na P1, 26/10) | 0 | ≤ 2 | > 4 |
-| `observar_projeto`: plano / triagem / fechamento | cabeçalho, "por momento" | 13 / — / 2 | 7 / 0 / 2 | ≤ 6 / 0 / ≤ 2 | > 6 no plano, 3ª recusada |
-| `observar_projeto` do PO e do techlead | idem | n/d | 6 (4 aceitas + 2 recusadas) / 6 | ≤ 4 / ≤ 2 | acima |
-| Recusas de ferramenta | cabeçalho, seção 6 | n/d | 41 (QA 20) | ≤ 6, nenhuma por "ferramenta que o papel não tem" | > 10 |
-| Maior `cacheLeitura` por chamada | seção 5 | n/d | 250 mil (dev da fase 3) | < 400 mil em todo papel e em todo dev | ALERTA na seção 5 |
-| Verificação com NOVA FALHA | seção 4, coluna `verificação` | n/d | 0 fases (3 "já falhava") | ≤ 1 fase | ≥ 2 fases |
-| Pernas e sessões | seções 1 e 9 | 4 pernas | 11 pernas; techlead `nova` (sem fork), fechamento `nova` (sem retomada); as voltas retomaram | PO, plano, techlead (`fork`), QA, fechamento (`retomada`) | sessão nova onde devia haver `fork` ou `retomada` |
-| Prompts gravados | cabeçalho, "prompts" | n/d | 18 | um por perna, um por tentativa de dev, revisor e QA | nenhum |
+| Tempo total sem as esperas do Jean | cabeçalho, "sem as esperas" | 109 min (125 menos 16) | 156 min | 132 min | ≤ 60 min (ideal 45) | > 109 min |
+| Esperas pelo Jean | seção 3 | 16 min | 226 min | 0 (dublê: 1,3 min em 4 cartões) | só registrar (é o Jean, não a Mikoshi) | — |
+| Parada sem evento | cabeçalho e seção 2 | n/d | 0 | 0 | 0 | > 10 min (queda ou reinício) |
+| Tempo de dev por fase | seção 4, coluna `dev` | 7 a 10 min | 2 / 4 / **20** / 7 / 7 / 3 / 1 min | 3 / **17** / **11** / 4 / 6 / 1 min | 3 a 5 min | > 10 min |
+| Tempo de modelo × ferramenta | seção 2 | n/d | 55 min de modelo × 101 min de ferramenta | 38 min de modelo × 86 min de ferramenta | sem meta na 1ª rodada: vira referência | — |
+| Custo total | cabeçalho | US$ 21,70 | US$ 32,55 | US$ 23,77 | ≤ US$ 15 | > US$ 21,70 |
+| Condução (% do total) | cabeçalho | 25% | 38% | 45% | ≤ 25% | > 40% |
+| PO / Arquiteta / techlead / QA (US$) | cabeçalho, "condução" | 1,08 / 3,13 / 0,79 / 0,45 | 2,19 / 4,66 / 2,37 / 3,22 | 0,86 / 7,06 / 2,36 / 0,42 | ≤ 1,50 / ≤ 3,00 / ≤ 0,50 / ≤ 0,40 (propostas) | acima da referência |
+| Fases (plano + acrescentadas) | cabeçalho | 4 (3 + 1) | 7 (4 + 3) | 6 (4 + 2, as duas do review) | 4 a 5 (≤ 1 acrescentada) | > 6 |
+| Fases em paralelo | cabeçalho, `||` na seção 4 | 2 | 0 | 2 | ≥ 2 (um grupo entre repositórios) | 0 |
+| Tentativas repetidas | cabeçalho | 1 | 0 | 1 (fase 2: filtro com parênteses, AA) | ≤ 1 | > 2 |
+| Triagens | cabeçalho | 0 | 0 | 0 | 0 | ≥ 1 |
+| Reviews finais | cabeçalho | 2 | 1 | 1 | 1 | ≥ 2 |
+| QA: rodadas e veredito | cabeçalho, seção 7 | 1, aprovada | 2 rodadas, aprovada | 1, aprovada | 1, aprovada | 2 ou mais |
+| QA: critérios provados / provas | seção 7 | 9 provas de tela | 35 provas de tela (25 ok), 8 de API; 1 de 6 critérios provados | 2 provas de tela (2 ok), 4 de API; 3 de 6 critérios provados | tela e API provados; ≤ 5 provas de tela; nenhum "SEM PROVA" | reprovada |
+| Documentações | cabeçalho | 1 | 2 | 2 | 1 ou 2, sem fase | fase de documentação |
+| Pendências | cabeçalho | 1 | 3 | 2 (1 nasceu atividade) | ≥ 1, em lote | atividade aberta no meio |
+| Cartões ao Jean (sem os de comando) | cabeçalho, `cartões ao Jean` | 4 | 7 (SPEC, plano, merge e 4 perguntas) | 4 (SPEC, plano, 1 pergunta, merge), todos pelo dublê | ≤ 4 (1 pergunta + SPEC + plano + merge) | > 6 |
+| Cartões de comando no ambiente | cabeçalho, "só de comando no ambiente" | n/d (38 cartões na P1, 26/10) | 0 | 0 | ≤ 2 | > 4 |
+| `observar_projeto`: plano / triagem / fechamento | cabeçalho, "por momento" | 13 / — / 2 | 7 / 0 / 2 | 7 (6 + 1 recusada) / 0 / 2 | ≤ 6 / 0 / ≤ 2 | > 6 no plano, 3ª recusada |
+| `observar_projeto` do PO e do techlead | idem | n/d | 6 (4 aceitas + 2 recusadas) / 6 | 3 / 1 | ≤ 4 / ≤ 2 | acima |
+| Recusas de ferramenta | cabeçalho, seção 6 | n/d | 41 (QA 20) | 30 (Arquiteta 19, techlead 7, PO 3, QA 1; 25 por teto de tamanho) | ≤ 6, nenhuma por "ferramenta que o papel não tem" | > 10 |
+| Maior `cacheLeitura` por chamada | seção 5 | n/d | 250 mil (dev da fase 3) | 288 mil | < 400 mil em todo papel e em todo dev | ALERTA na seção 5 |
+| Verificação com NOVA FALHA | seção 4, coluna `verificação` | n/d | 0 fases (3 "já falhava") | 0 | ≤ 1 fase | ≥ 2 fases |
+| Pernas e sessões | seções 1 e 9 | 4 pernas | 11 pernas; techlead `nova` (sem fork), fechamento `nova` (sem retomada); as voltas retomaram | 8 pernas; PO `nova`, plano `nova`, techlead `fork`, QA `nova` (+1 retomada pelo reinício da ponte), fechamento `retomada` | PO, plano, techlead (`fork`), QA, fechamento (`retomada`) | sessão nova onde devia haver `fork` ou `retomada` |
+| Prompts gravados | cabeçalho, "prompts" | n/d | 18 | 16 | um por perna, um por tentativa de dev, revisor e QA | nenhum |
 
 A coluna **Rodada 0** é a primeira medida desta atividade (28/10, conduzida à mão, plataforma do commit `d7d8595`), lida pelo `medir` já corrigido: a perna da PO que antecede o `iniciar_atividade` (06:29 a 06:45) entra na tabela de pernas, por isso o PO aparece com 6 chamadas de `observar_projeto` (4 aceitas e 2 recusadas), não com 1. Os tetos de observação e as sessões (fork, retomada, sessão nova por contexto grande) estão na seção 9 do relatório; `--gabarito docs/referencias/rein-pendencia-na-os/gabarito.json` confere a rodada contra o gabarito da §3 e imprime o placar (rodada 0: 40 de 57).
+
+A coluna **Rodada 1** é a primeira rodada em MODO TESTE (28/10, 16:13 a 18:25 UTC, sem clique do Jean: o dublê respondeu os 4 cartões; plataforma `aee8bd0`, com as correções A-R e as de S a AC implantadas durante a rodada — da QA em diante). Medição e instantâneos em `~/regua/rein-pendencia-na-os/rodada-1/` na VPS; placar 48 de 57. As 9 linhas que falharam no gabarito: PO sem olhar a experiência, 7 observações no plano (a 7ª recusada), 2 fases de correção do review e 3 chamadas de `conferir_correcao`, 30 recusas, 132 min, US$ 23,77 e 45% de condução.
 
 Leitura rápida: o relatório da §4 é **bom** quando a coluna "meta" fecha em todas as linhas de custo, tempo, cartões e QA; **regrediu** quando uma linha cai no "alarme". Atividade parada, com `SEM RESPOSTA` na seção 3, ou com "parada sem evento" não conta: refaça.
 
