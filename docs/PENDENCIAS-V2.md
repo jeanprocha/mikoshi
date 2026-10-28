@@ -900,3 +900,13 @@ Onde o tempo foi, e o que muda:
 - Miudezas: `ferramenta-resultado` de recusa sem `resumo` (1ª `perguntar_ao_jean` da PO); a PO sondou `ver_tela` com
   URL inválida; o techlead tentou `testar_na_tela` (não é dele) antes de entregar à QA: dar `ver_tela` ao techlead para
   conferir a tela antes de entregar, ou dizer na descrição de `subir_preview` que a prova é da QA.
+
+### Item 8 (28/10, pedido do Jean): a Arquiteta numa sessão só, retomada nos três momentos; o techlead nasce por fork dela
+
+Hoje cada momento da Arquiteta (plano, triagem, fechamento) nasce fresco e relê o projeto (28/10: 13 leituras no plano
+e 2 em cada fechamento). Muda: a ponte retoma a MESMA sessão da Arquiteta nos três momentos (mesma pessoa, mesmo
+código já lido) e abre o techlead por `fork` da sessão do plano (cópia; a dela não muda), com o prompt inline como
+reserva quando a sessão não existe mais. PO → Arquiteta NÃO compartilha (a PO lê docs e tela, a Arquiteta precisa do
+código; o que a PO sabe vai por `spec.json`, discovery e "Perguntas para a Arquiteta"). Dev, QA e revisor seguem frescos
+(custo provado no laboratório; independência). Guarda: se a sessão da Arquiteta passar da janela de compactação, a
+perna seguinte nasce fresca. Medir: observações por momento, custo da Arquiteta e do techlead. Revê a decisão 1 do G29.
