@@ -910,3 +910,14 @@ reserva quando a sessão não existe mais. PO → Arquiteta NÃO compartilha (a 
 código; o que a PO sabe vai por `spec.json`, discovery e "Perguntas para a Arquiteta"). Dev, QA e revisor seguem frescos
 (custo provado no laboratório; independência). Guarda: se a sessão da Arquiteta passar da janela de compactação, a
 perna seguinte nasce fresca. Medir: observações por momento, custo da Arquiteta e do techlead. Revê a decisão 1 do G29.
+
+### Itens 9 a 11 (28/10, o pacote do dev): tempo do dev de 7-10 min para 3-5 por fase
+
+Na fase 2 da REIN o dev rodou sozinho o `npm run verificar` inteiro (seis comandos) porque o pacote mandava "rode a
+verificação antes de dizer pronto": é o mesmo bloco que o harness roda depois, duplicado. O resto do tempo é a leitura
+inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
+9. **O dev não roda a verificação completa:** o pacote diz "lint e format só nos arquivos que você tocou; a verificação
+   do projeto é do harness, depois". Ganho: 2 a 4 min por fase.
+10. **`CLAUDE.md` e o índice da `.IA` no system prompt do dev** (prefixo estável por repositório, cacheado entre fases),
+    em vez de leitura a cada fase.
+11. **Moldes pequenos inline:** arquivo citado como molde com menos de 8 KB vai inteiro nos trechos pré-lidos.
