@@ -109,6 +109,13 @@ em pendência, por escolha do Jean no cartão das 23:08). O plano levou 15 min d
 | 1.12 | **AM**: o juiz estourou os 90 s numa atividade real ("tempo esgotado (90 s): o processo saiu antes de o juiz terminar") e o backlog ficou sem `JUIZ.md` e sem nota. O AF só alongou para 6 min nas rodadas de teste. Mesma espera fora do modo teste. | `ponte-arquiteta.mjs` (`juiz.aoProcessoFim`, `demorado`), `ponte/juiz.mjs` (`TIMEOUT_FECHAR_MS`) | `JUIZ.md` gravado no backlog de uma atividade real. |
 | 1.13 | **AN**: a Arquiteta em triagem (Haiku) perguntou ao Jean três vezes em 5 min o que a regra já responde (commit manual fora da Mikoshi; fase 6 impossível porque o executor não dá push; "marco a fase 5 como falhou?") e a terceira esperou 10,5 min. A perna de triagem conhece o que ela não pode (sem `consolidar`/`publicar_branch`, push negado ao executor) e devolve a fase de ambiente ao fechamento sem perguntar. | `ponte/metodologia.md` (triagem), prompt da perna `arquiteta/triagem` | Rodada 2 com fase de ambiente e 0 perguntas na triagem. |
 
+**Feito em 28/10 à noite (antes da atividade de prova, por decisão do Jean):** 1.9, 1.10 e 1.12 — `validarContrato` acumula os
+problemas e `aprovar_plano` junta frase, tetos e contrato numa recusa numerada (`juntarProblemas`), com o nome da ficha aceito
+como prefixo (`resolverNomeDoRepositorio`); o gate do plano tira a seção do contrato do bloco "mudou" (`semASecaoDoContrato`)
+e a mostra uma vez, com a frase do que o ok significa, também na volta seguinte à devolução; o juiz tem um teto só de 6 min
+(`TIMEOUT_FECHAR_MS`), sem `demorado`. Testes em `testar-consumidores` (AJ) e `testar-agentes-ferramentas` P5 (AK). Ficam 1.11
+(AL, é desenho) e 1.13 (AN, medir na rodada 2).
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

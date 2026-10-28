@@ -4930,8 +4930,8 @@ ${lancado}` : abertura
     // G30 §5 item 6: o juiz roda como hoje no fim do processo. Numa rodada parada ANTES de `concluir_atividade` (ate = spec,
     // plano, execucao, qa) o ouvinte não viu a ferramenta de fechamento — o modo teste diz ao juiz que a atividade fechou.
     const dadosEncerramento = ouvinteJuiz?.encerramentoDetectado?.() ?? modoTeste?.encerramentoParaOJuiz?.() ?? null
-    // Rodada de teste: o juiz lê o gabarito inteiro e demora mais que os 90 s de sempre (AF, 28/10) — a ponte espera até 6 min.
-    if (dadosEncerramento) juiz.aoProcessoFim(dadosEncerramento, { demorado: !!modoTeste?.atual?.() })
+    // O juiz lê a trajetória inteira e não cabia nos 90 s nem em atividade real (AF e AM, 28/10): `fechar` espera até 6 min.
+    if (dadosEncerramento) juiz.aoProcessoFim(dadosEncerramento)
     await juiz.fechar()
   }
   // O índice não precisa de `fechar()` — cada `projetarEvento` já commitou

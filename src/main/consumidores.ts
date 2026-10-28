@@ -234,6 +234,9 @@ export function textoDaProcura(resultados: ResultadoDoRepositorio[], termos: str
 
 const NENHUM = /^(nenhum|nenhuma|nada|—|-)$/i
 
+/** O título da seção do `SPEC.md` que a declaração de contrato grava (`gravarContratoDaSpec`) e que o gate do plano reconhece (AK). */
+export const TITULO_DA_SECAO_DO_CONTRATO = 'Contrato e consumidores nos outros repositórios'
+
 /** Normaliza o `contrato` como a Arquiteta o escreve (snake_case, como os outros campos da ferramenta) para o formato guardado. */
 function normalizar(bruto: Record<string, unknown>): ContratoDaSpec {
   const consumidores = Array.isArray(bruto.consumidores) ? bruto.consumidores : []
@@ -273,7 +276,7 @@ export function validarContrato(
   repositorios: { nome: string }[],
   procuras: ProcuraDeConsumidores[],
   modo: ModoDaDeclaracao = {}
-): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string } {
+): { ok: true; contrato: ContratoDaSpec } | { ok: false; mensagem: string; problemas?: string[] } {
   const nomes = repositorios.map((r) => r.nome)
   if (modo.daPO) return validarContratoDaPO(bruto, nomes)
   if (!bruto || typeof bruto !== 'object' || typeof (bruto as Record<string, unknown>).muda !== 'boolean') {
@@ -301,46 +304,68 @@ export function validarContrato(
   const confirmada = (c: ContratoDaSpec): ContratoDaSpec => (modo.pendente ? { ...c, confirmarPelaArquiteta: true } : c)
   if (!contrato.muda) return { ok: true, contrato: confirmada({ muda: false, ...(contrato.oQue ? { oQue: contrato.oQue } : {}), consumidores: [] }) }
 
-  if (contrato.nasceEm && !nomes.includes(contrato.nasceEm)) {
-    return { ok: false, mensagem: `contrato.nasce_em: o repositório "${contrato.nasceEm}" não existe neste projeto (os que existem: ${nomes.join(', ')}).` }
+  // AJ (REIN, 28/10): tudo o que está errado volta de UMA vez. A Arquiteta regera o pedido inteiro do aprovar_plano (~10 mil
+  // caracteres, ~35 s de Opus) a cada recusa, e a primeira atividade real levou três voltas por três campos diferentes.
+  const problemas: string[] = []
+  if (contrato.nasceEm) {
+    const nome = resolverNomeDoRepositorio(contrato.nasceEm, nomes)
+    if (nome) contrato.nasceEm = nome
+    else problemas.push(`contrato.nasce_em: o repositório "${contrato.nasceEm}" não existe neste projeto (os que existem: ${nomes.join(', ')}).`)
   }
   if ((contrato.oQue ?? '').length < 10) {
-    return { ok: false, mensagem: `contrato.muda é true, mas falta "o_que": diga em uma frase o que muda no contrato (o campo, a rota, o retorno, o componente) e de qual para qual. ${ensinoDoContrato(nomes)}` }
+    problemas.push(`contrato.muda é true, mas falta "o_que": diga em uma frase o que muda no contrato (o campo, a rota, o retorno, o componente) e de qual para qual. ${ensinoDoContrato(nomes)}`)
   }
   for (const [i, c] of contrato.consumidores.entries()) {
-    if (!nomes.includes(c.repositorio)) {
-      return { ok: false, mensagem: `contrato.consumidores[${i}]: o repositório "${c.repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')}).` }
-    }
-    if (!c.onde) return { ok: false, mensagem: `contrato.consumidores[${i}] (${c.repositorio}): falta "onde" — o arquivo:linha de quem usa, ou "nenhum".` }
+    const nome = resolverNomeDoRepositorio(c.repositorio, nomes)
+    if (nome) c.repositorio = nome
+    else problemas.push(`contrato.consumidores[${i}]: o repositório "${c.repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')}).`)
+    if (!c.onde) problemas.push(`contrato.consumidores[${i}] (${c.repositorio}): falta "onde" — o arquivo:linha de quem usa, ou "nenhum".`)
     if (c.comoProcurei.length < 10) {
-      return {
-        ok: false,
-        mensagem: `contrato.consumidores[${i}] (${c.repositorio}): "como_procurei" está vazio ou curto demais — diga o que você procurou e onde (os termos do procurar_consumidores, os arquivos que leu)${NENHUM.test(c.onde) ? '; "nenhum" sem dizer como chegou nele não é declaração' : ''}.`
-      }
+      problemas.push(
+        `contrato.consumidores[${i}] (${c.repositorio}): "como_procurei" está vazio ou curto demais — diga o que você procurou e onde (os termos do procurar_consumidores, os arquivos que leu)${NENHUM.test(c.onde) ? '; "nenhum" sem dizer como chegou nele não é declaração' : ''}.`
+      )
     }
   }
   const origem = contrato.nasceEm ?? [...procuras].reverse().find((p) => p.origem)?.origem
   const faltam = nomes.filter((n) => n !== origem && !contrato.consumidores.some((c) => c.repositorio === n))
   if (faltam.length > 0) {
-    return {
-      ok: false,
-      mensagem:
-        `contrato.consumidores não cobre ${faltam.length === 1 ? 'o repositório' : 'os repositórios'} ${faltam.join(', ')}: com muda: true precisa haver UMA entrada para CADA outro repositório do projeto` +
+    problemas.push(
+      `contrato.consumidores não cobre ${faltam.length === 1 ? 'o repositório' : 'os repositórios'} ${faltam.join(', ')}: com muda: true precisa haver UMA entrada para CADA outro repositório do projeto` +
         `${origem ? ` (menos ${origem}, onde a mudança nasce)` : ' — diga em "nasce_em" onde a mudança nasce, e só ele fica de fora'}. ` +
         'Sem consumidor lá, a entrada diz onde: "nenhum" e em como_procurei como você procurou. ' +
-        ensinoDoContrato(nomes) +
-        ' NADA foi enviado ao Jean.'
-    }
+        ensinoDoContrato(nomes)
+    )
   }
   if (procuras.length === 0) {
-    return {
-      ok: false,
-      mensagem:
-        'contrato.muda é true, mas procurar_consumidores NÃO rodou nesta atividade. A declaração de consumidores é de quem procurou, não de quem lembrou: ' +
-        'chame procurar_consumidores com os termos do contrato que muda (o nome do campo, da rota, do componente ou do tipo) — ela procura em todos os repositórios, inclusive os só leitura — e declare a partir do que ela devolveu. NADA foi enviado ao Jean.'
-    }
+    problemas.push(
+      'contrato.muda é true, mas procurar_consumidores NÃO rodou nesta atividade. A declaração de consumidores é de quem procurou, não de quem lembrou: ' +
+        'chame procurar_consumidores com os termos do contrato que muda (o nome do campo, da rota, do componente ou do tipo) — ela procura em todos os repositórios, inclusive os só leitura — e declare a partir do que ela devolveu.'
+    )
   }
+  // `problemas` à parte: quem junta recusas de vários campos (o handler de aprovar_plano) os lista um a um, sem lista dentro de lista.
+  if (problemas.length > 0) return { ok: false, mensagem: `${juntarProblemas('no contrato', problemas)} NADA foi enviado ao Jean.`, problemas }
   return { ok: true, contrato: confirmada(contrato) }
+}
+
+/**
+ * Vários problemas numa recusa só (AJ): um vira a frase de sempre; mais de um vira uma lista numerada, para a chamada
+ * seguinte corrigir tudo de uma vez. `onde` é o complemento ("no contrato", "neste pedido").
+ */
+export function juntarProblemas(onde: string, problemas: string[]): string {
+  if (problemas.length === 1) return problemas[0]!
+  return `${problemas.length} problemas ${onde}, de uma vez — corrija todos e chame de novo:\n${problemas.map((p, i) => `${i + 1}. ${p}`).join('\n')}`
+}
+
+/**
+ * O nome do repositório como está na ficha, a partir do que a Arquiteta escreveu. Ela escreve "Ctrle (api/v1, branch 6.6.0.1)"
+ * querendo dizer "Ctrle" (REIN, 28/10): o nome da ficha vale como prefixo, desde que o que segue não seja letra nem número
+ * ("Ctrle7Web" não é "Ctrle"). Mais de um candidato: o mais longo. `null` quando nada casa.
+ */
+function resolverNomeDoRepositorio(escrito: string, nomes: string[]): string | null {
+  if (nomes.includes(escrito)) return escrito
+  const candidatos = nomes.filter((n) => escrito.startsWith(n) && !/^[\p{L}\p{N}]/u.test(escrito.slice(n.length)))
+  if (candidatos.length === 0) return null
+  return candidatos.reduce((maior, n) => (n.length > maior.length ? n : maior))
 }
 
 /**

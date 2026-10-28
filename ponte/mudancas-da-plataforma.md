@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 21:01
+`aprovar_plano` devolve TODAS as recusas do pedido de uma vez (frase falada, tetos e cada problema do contrato, numerados): corrija tudo e chame uma vez só. Em `nasce_em` e em `consumidores[].repositorio`, "Ctrle (api/v1, branch 6.6.0.1)" vale como "Ctrle" (o nome da ficha como prefixo). O cartão do plano mostra a seção do contrato que a PO deixou para você uma vez só, dizendo ao Jean que o ok no plano é o ok nela — não mais sob "A SPEC mudou depois do seu ok".
+
 ## 2026-10-28 17:05
 Três guardas novas (PENDENCIAS-V3, fase 1): em rodada de teste `publicar_branch` não publica (a branch fica local); depois da rodada de correção do review, `perguntar_ao_jean` recusa opção "corrigir agora / nesta atividade" (ofereça pendência ou descarte); `definir_fases` recusa fase que filtra por campo e valor de banco (`WHERE x = 3`, "filtrar por…") em atividade com ambiente sem medida do banco — meça com `consultar_ambiente` (sql) antes.
 

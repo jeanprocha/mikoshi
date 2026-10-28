@@ -302,7 +302,7 @@ try {
     const APROVAR = { resumo: 'uma fase de teste seco, na api', decisoes: 'nenhuma decisão: é teste seco', decisoes_da_spec: 'nada' }
     const { proj, repositorios } = projetoComVizinhos('rein3')
     // O Jean devolve sempre: assim nada passa da pergunta (a branch por repositório não é o que este teste prova).
-    const L = laboratorio({ apelido: 'rein', pasta: proj, repositorios }, [{ texto: 'devolvo para ver o cartão', aprovado: false }, { texto: 'devolvo de novo', aprovado: false }])
+    const L = laboratorio({ apelido: 'rein', pasta: proj, repositorios }, [{ texto: 'devolvo para ver o cartão', aprovado: false }, { texto: 'devolvo de novo', aprovado: false }, { texto: 'devolvo a terceira', aprovado: false }])
     await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Campo pequeno', objetivo: 'trocar id por codcadgeral na busca leve' })
     await L.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(1) })
     const plano = await L.chamar('definir_fases', { fases: [fase], ...PRONTO, spec_trivial: true })
@@ -324,6 +324,26 @@ try {
     ok('o SPEC.md ganhou a seção e a devolução do Jean', L.spec().includes('## Contrato e consumidores nos outros repositórios') && L.spec().includes('## Devolução do Jean (SPEC e plano)'), L.spec())
     const denovo = await L.chamar('aprovar_plano', { ...APROVAR, contrato: CONTRATO_COMPLETO })
     ok('pedir o ok de novo com a mesma declaração não duplica a seção', (L.spec().match(/## Contrato e consumidores nos outros repositórios/g) ?? []).length === 1 && L.perguntas.length === 2, denovo.slice(0, 200))
+
+    // AJ (REIN, 28/10): três campos errados (frase falada longa, nasce_em inexistente, vizinhos sem entrada) voltam numa recusa só,
+    // numerada — antes era uma recusa por campo, e cada uma custava à Arquiteta regerar o pedido inteiro.
+    const tres = await L.chamar('aprovar_plano', {
+      ...APROVAR,
+      fraseParaOJean: 'frase falada longa demais '.repeat(16),
+      contrato: { ...CONTRATO_COMPLETO, nasce_em: 'repositorio-que-nao-existe', consumidores: [CONSUMIDORES_COMPLETOS[0]] }
+    })
+    ok(
+      'AJ: frase longa, nasce_em errado e vizinhos faltando voltam numa recusa só, numerada, e o Jean não é acordado',
+      tres.includes('3 problemas neste pedido') && tres.includes('"fraseParaOJean"') && tres.includes('"repositorio-que-nao-existe" não existe') && tres.includes('não cobre os repositórios') && tres.includes('mobile, core') && tres.includes('NADA foi enviado ao Jean') && L.perguntas.length === 2,
+      tres
+    )
+    // AJ: "api (rotas da busca, branch main)" é a api da ficha — o nome vale como prefixo quando o que segue não é letra nem número.
+    const prefixo = await L.chamar('aprovar_plano', { ...APROVAR, contrato: { ...CONTRATO_COMPLETO, nasce_em: 'api (rotas da busca, branch main)', consumidores: [{ ...CONSUMIDORES_COMPLETOS[0], repositorio: 'web (src/)' }, CONSUMIDORES_COMPLETOS[1], CONSUMIDORES_COMPLETOS[2]] } })
+    ok(
+      'AJ: o nome do repositório com complemento entre parênteses é aceito como o da ficha (nasce_em e consumidores)',
+      L.perguntas.length === 3 && L.estado().contrato?.nasceEm === 'api' && L.estado().contrato?.consumidores?.[0]?.repositorio === 'web',
+      `${prefixo.slice(0, 200)} | ${JSON.stringify(L.estado().contrato)}`
+    )
 
     // Desenvolvimento médio com a SPEC já aprovada à parte: o contrato foi dado lá; o plano não pede de novo.
     const M = laboratorio({ apelido: 'rein', pasta: proj, repositorios }, [{ texto: 'devolvo o plano', aprovado: false }])

@@ -11,7 +11,7 @@ import { dirname, join } from 'path'
 import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, repositorioPorNome, type RepositorioDoProjeto } from './repositorios'
 import { PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
 import { extrairCriterios } from './criterios'
-import { textoDoContrato, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
+import { textoDoContrato, TITULO_DA_SECAO_DO_CONTRATO, type ContratoDaSpec, type ProcuraDeConsumidores } from './consumidores'
 import type { Boletim, ResumoAtividade } from '../shared/types'
 // G.29: só TIPOS dos módulos de agentes (apagados na compilação) — o serviço de atividades não leva a máquina de papéis para dentro
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
@@ -2746,7 +2746,7 @@ export class AtividadeService {
     const igual = a.contrato && textoDoContrato(a.contrato) === textoDoContrato(contrato)
     a.contrato = contrato
     this.salvar(a)
-    if (!igual) this.apendar(a, `\n## Contrato e consumidores nos outros repositórios (${horaAgora()})\n\n${textoDoContrato(contrato)}\n`, ARQUIVO_SPEC)
+    if (!igual) this.apendar(a, `\n## ${TITULO_DA_SECAO_DO_CONTRATO} (${horaAgora()})\n\n${textoDoContrato(contrato)}\n`, ARQUIVO_SPEC)
   }
 
   /** O Jean aprovou a SPEC (`aprovar_spec`, ou o gate do plano fundido — D1(b)). Grava no `SPEC.md` e no `atividade.json`. */

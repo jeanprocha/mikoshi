@@ -2304,10 +2304,18 @@ writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
       sj1.ok && !('pendenteDeConsumidores' in sj1.valor.contrato) && sj1.valor.contrato.nasceEm === 'api' && sj1.valor.contrato.consumidores?.length === 1 && sj1.valor.contrato.consumidores[0].onde === 'src/Cliente.vue:2' && sj1.valor.contrato.confirmarPelaArquiteta === true, JSON.stringify(LM.json('spec.json').contrato))
     ok('(P5) o SPEC.md ganha a segunda seção, com o consumidor (a primeira, "a confirmar", fica como história)', (LM.arquivo('SPEC.md').match(/## Contrato e consumidores nos outros repositórios/g) ?? []).length === 2 && LM.arquivo('SPEC.md').includes('web: src/Cliente.vue:2'))
     ok('(P5) a recusa do Jean volta como de sempre', completa.texto.includes('O Jean NÃO aprovou o plano'), completa.texto)
-    // Outra volta do plano (o Jean devolveu): o contrato já está gravado, então não se exige de novo e o cartão não o repete como "confirmado agora".
+    // AK (REIN, 28/10): a seção entrou no SPEC.md depois do ok da SPEC, nesta chamada — o cartão a mostra UMA vez, no bloco do
+    // contrato, dizendo o que o ok do plano significa para ela; nunca mais sob "A SPEC mudou depois do seu ok".
+    ok('(AK) a seção do contrato vai uma vez só, no bloco do contrato, e não sob "a SPEC mudou depois do seu ok"',
+      !p.texto.includes('**A SPEC mudou depois do seu ok:**') && p.texto.includes('o seu ok no plano é o ok nela') && (p.texto.match(/Contrato e consumidores nos outros repositórios/g) ?? []).length === 1, p?.texto.slice(-1200))
+    // Outra volta do plano (o Jean devolveu): o contrato já está gravado, então não se exige de novo; o cartão o mostra de novo, uma vez,
+    // dizendo que veio da volta anterior — não como "a PO deixou a confirmar" nem como "a SPEC mudou".
     LM.fila.push({ texto: 'devolvo de novo', aprovado: false })
     const denovo = await LM.chamarCompleto('aprovar_plano', APROVAR_MULTI)
-    ok('(P5) pedir o ok do plano de novo, sem o campo: não recusa (o contrato já foi completado) e o gate abre', !denovo.erro && denovo.texto.includes('O Jean NÃO aprovou o plano') && LM.perguntas.length === antes + 2 && !LM.perguntas[antes + 1].texto.includes('a PO deixou a confirmar'), denovo.texto)
+    const p2 = LM.perguntas[antes + 1]
+    ok('(P5) pedir o ok do plano de novo, sem o campo: não recusa (o contrato já foi completado) e o gate abre', !denovo.erro && denovo.texto.includes('O Jean NÃO aprovou o plano') && LM.perguntas.length === antes + 2 && !p2.texto.includes('a PO deixou a confirmar'), denovo.texto)
+    ok('(AK) na volta seguinte a seção aparece uma vez, como "declarou na volta anterior", e nada sob "mudou"',
+      p2.texto.includes('a Arquiteta declarou na volta anterior') && p2.texto.includes('web: src/Cliente.vue:2') && !p2.texto.includes('**A SPEC mudou depois do seu ok:**') && (p2.texto.match(/Contrato e consumidores nos outros repositórios/g) ?? []).length === 1, p2.texto.slice(-1200))
   } finally {
     LM.limpar()
   }

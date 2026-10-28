@@ -43,9 +43,11 @@ import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
   MAXIMO_TERMOS_DA_PROCURA,
   MINIMO_CARACTERES_DO_TERMO,
+  juntarProblemas,
   procurarConsumidores,
   textoDaProcura,
   textoDoContrato,
+  TITULO_DA_SECAO_DO_CONTRATO,
   validarContrato,
   validarTermos,
   type ContratoDaSpec,
@@ -846,6 +848,17 @@ function problemaFraseParaOJean(fraseParaOJean: string): string | null {
       ]
     }
   )
+}
+
+/**
+ * AK: o que entrou no `SPEC.md` depois do ok, sem a seção do contrato (`## <TITULO_DA_SECAO_DO_CONTRATO> (hh:mm)`), que o
+ * gate do plano mostra à parte. `tinhaContrato` diz se havia uma; `resto` é o que sobra para o bloco "a SPEC mudou".
+ */
+function semASecaoDoContrato(mudou: string): { resto: string; tinhaContrato: boolean } {
+  const titulo = `## ${TITULO_DA_SECAO_DO_CONTRATO}`
+  if (!mudou.includes(titulo)) return { resto: mudou, tinhaContrato: false }
+  const blocos = mudou.split(/^(?=## )/m)
+  return { resto: blocos.filter((b) => !b.startsWith(titulo)).join('').trim(), tinhaContrato: true }
 }
 
 /** Um repositório no ok do merge (docs/PLANO-MERGE-MULTI-REPO.md §2.3): o que entra na base, commit a commit. */
@@ -7646,9 +7659,13 @@ export function criarFerramentasArquiteta(
           branch: campoRenomearBranch
         },
         async ({ resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch }) => {
+          // AJ (REIN, 28/10): os problemas do pedido (frase, tetos, contrato) voltam numa recusa só. Cada recusa custa à
+          // Arquiteta regerar o pedido inteiro (~10 mil caracteres, ~35 s de Opus), e a primeira atividade real levou três
+          // voltas, uma por campo. O estado da atividade continua recusando sozinho: sem ele, o resto não faz sentido.
+          const recusas: string[] = []
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
-          if (problemaFrase) return erro(problemaFrase)
+          if (problemaFrase) recusas.push(problemaFrase)
           const problema = validarTetos(
             { resumo, decisoes },
             {
@@ -7664,7 +7681,7 @@ export function criarFerramentasArquiteta(
               ]
             }
           )
-          if (problema) return erro(problema)
+          if (problema) recusas.push(problema)
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           if (a.estado !== 'aguardando-ok') {
@@ -7690,9 +7707,17 @@ export function criarFerramentasArquiteta(
           // `procurar_consumidores` rodado e o campo `contrato` completo. Sem ele o plano não vai ao Jean; completo, o pendente some e o
           // `spec.json` ganha os consumidores. (Pedir o ok de novo depois de uma recusa do Jean não exige de novo: o contrato já foi gravado.)
           const pendenteDeConsumidores = a.contrato?.pendenteDeConsumidores === true
-          const declarado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { pendente: pendenteDeConsumidores }) : null
-          if (declarado && !declarado.ok) return erro(declarado.mensagem)
-          const notaDoContratoCompleto = pendenteDeConsumidores && declarado?.ok ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : ''
+          // Validar sem gravar (AJ): o contrato só entra no SPEC.md quando o pedido inteiro passa — senão a seção entraria
+          // numa chamada recusada e o gate seguinte a mostraria como "a SPEC mudou".
+          const validado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? validarContrato(contrato, opts.projeto.repositorios ?? [], a.procurasDeConsumidores ?? [], { pendente: pendenteDeConsumidores }) : null
+          if (validado && !validado.ok) recusas.push(...(validado.problemas ?? [validado.mensagem]))
+          if (recusas.length > 0) {
+            const mensagem = juntarProblemas('neste pedido', recusas)
+            return erro(mensagem.includes('NADA foi enviado ao Jean') ? mensagem : `${mensagem} NADA foi enviado ao Jean.`)
+          }
+          const declarado = validado?.ok ? validado : null
+          if (declarado) atividades.gravarContratoDaSpec(declarado.contrato)
+          const notaDoContratoCompleto = pendenteDeConsumidores && declarado ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : ''
           // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
           let nomeDaBranch = ''
           if (branch !== undefined) {
@@ -7705,10 +7730,21 @@ export function criarFerramentasArquiteta(
             : ''
           // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
           // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
-          const mudou = atividades.specDepoisDoOk()
+          // AK (REIN, 28/10): a seção do contrato que a PO deixou "a confirmar pela Arquiteta" entra no SPEC.md por
+          // `gravarContratoDaSpec`, acima, DEPOIS do ok da SPEC — e aparecia duas vezes no cartão, a segunda sob "a SPEC mudou
+          // depois do seu ok", que o Jean leu como mudança nas costas dele. Ela sai do bloco "mudou" e vai uma vez só, no
+          // bloco do contrato, com a frase que diz o que o ok do plano significa para ela.
+          const { resto: mudou, tinhaContrato } = semASecaoDoContrato(atividades.specDepoisDoOk())
           const specMudou = mudou
             ? `\n\n---\n\n**A SPEC mudou depois do seu ok:**\n\n${mudou.length > LIMITE_SPEC_MUDOU_NO_GATE ? `${mudou.slice(0, LIMITE_SPEC_MUDOU_NO_GATE)}\n\n_(cortado — o resto está no SPEC.md)_` : mudou}`
             : ''
+          // O contrato no cartão: o que a Arquiteta acabou de declarar, ou (pedindo o ok de novo depois de uma devolução) o que
+          // já está gravado desde a chamada anterior — o Jean lê a mesma seção nas duas vezes, nunca sob "mudou".
+          const contratoNoCartao = declarado?.contrato ?? (tinhaContrato && a.contrato?.confirmarPelaArquiteta && !a.contrato.pendenteDeConsumidores ? a.contrato : null)
+          const rotuloDoContrato = declarado
+            ? `a PO deixou a confirmar; a Arquiteta procurou${tinhaContrato ? ' — a seção entrou na SPEC depois do seu ok, e o seu ok no plano é o ok nela' : ''}`
+            : 'a Arquiteta declarou na volta anterior; a seção está na SPEC desde então, depois do seu ok, e o seu ok no plano é o ok nela'
+          const blocoDoContrato = !fundida && contratoNoCartao ? `\n\n**${TITULO_DA_SECAO_DO_CONTRATO}** (${rotuloDoContrato}):\n${textoDoContrato(contratoNoCartao)}` : ''
           // Seção própria e sempre presente, mesmo em "nada": o defeito que
           // ela conserta é de OMISSÃO, e uma seção que some quando não há o que
           // dizer treina o Jean a não procurá-la (§6.7).
@@ -7717,7 +7753,7 @@ export function criarFerramentasArquiteta(
           const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}${pendenteDeConsumidores && declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios** (a PO deixou a confirmar; a Arquiteta procurou):\n${textoDoContrato(declarado.contrato)}` : ''}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
