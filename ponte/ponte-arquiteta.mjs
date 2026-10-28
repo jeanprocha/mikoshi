@@ -2946,6 +2946,9 @@ export async function main({
     return mensagemDoTeto(pernaCorrente)
   }
   const hookTetoDeObservacoes = async (input) => {
+    // 28/10 (REIN): 12 observações no plano com teto 6 e nenhuma recusa; o teste seco passa e o SDK real nega por hook (provado em
+    // /tmp/teste-hook-mcp.mjs). Este evento diz se o gancho é chamado e com que nome — é o que falta para achar a diferença.
+    enviar({ event: 'hook-observacao', tool: input?.tool_name ?? null, toolUseId: input?.tool_use_id ?? null, n: observacoesNaPerna + 1, teto: tetoDeObservacoes(pernaCorrente) })
     const recusa = recusarObservacaoDeMais(input?.tool_name, input?.tool_use_id)
     return recusa ? { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: recusa } } : {}
   }
@@ -3252,6 +3255,8 @@ ${lancado}` : abertura
       ...(modo !== 'consulta' && projeto?.apelido ? [{ matcher: 'mcp__arquiteta__assumir_atividade', hooks: [hookAssumirFechaRecebida(home, projeto.apelido, enviar)] }] : []),
       ...(modo !== 'consulta' && pernaTemTetoDeObservacao(pernaCorrente) ? [{ matcher: FERRAMENTA_OBSERVAR, hooks: [hookTetoDeObservacoes] }] : [])
     ]
+    // 28/10: o que esta query() registra de hook (ver `hook-observacao`).
+    if (!pernaCorrente.legado) enviar({ event: 'hooks-da-perna', papel: pernaCorrente.papel, momento: pernaCorrente.momento ?? null, teto: tetoDeObservacoes(pernaCorrente), matchers: hooksPreToolUse.map((h) => h.matcher) })
     queryAtual = queryFn({
       prompt: promptCorrente,
       options: {
