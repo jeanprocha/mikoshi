@@ -921,3 +921,12 @@ inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
 10. **`CLAUDE.md` e o índice da `.IA` no system prompt do dev** (prefixo estável por repositório, cacheado entre fases),
     em vez de leitura a cada fase.
 11. **Moldes pequenos inline:** arquivo citado como molde com menos de 8 KB vai inteiro nos trechos pré-lidos.
+
+### Itens 12 e 13 (28/10, decisão do Jean: só duas revisões)
+
+12. **O techlead revisa o código de verdade:** `executar_fase` devolve o diff inteiro da fase (com teto e o caminho do
+    arquivo quando passar) e `julgar_fase` ganha `diff_lido` com uma linha do que foi conferido contra os padrões. Hoje
+    ele vê só o `--stat`; os dois `corrige` do 1º review de 27/10 estavam no diff.
+13. **Um review final só, pela sessão de revisor, e a correção conferida pela própria Arquiteta:** o revisor de olhos
+    frescos roda uma vez; a correção que sair dele é lida pela Arquiteta (com o item 8 ela conhece o código), com o diff
+    da correção e a verificação mecânica, sem segundo revisor nem suíte inteira. Substitui "duas rodadas de review".
