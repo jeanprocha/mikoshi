@@ -67,6 +67,13 @@ Fatos conferidos ao gerar os comandos: o `.env` do clone da Api na VPS já exist
 o Telegram (G.26) mora no app v1 (`src/main/telegram.ts`), que o Jean não usa — vai para a fase 5 como "levar à web";
 as pastas `anterior-*` ficam no servidor de homologação do C7 e o caminho exato se confere pelo cartão antes de apagar.
 
+**Aplicado em 28/10 à noite (0.8 e 0.9):** lixo da VPS apagado; no Azure da Rein foram as três famílias E as branches
+`mikoshi/*` já mergeadas (29 na Api, 15 no Web, 5 no Ctrle; sobraram só as de atividades abertas); nos clones do Linux
+(`~/Documentos/rein/ctrle7/`) as branches de backup e o stash da `.IA` antiga (ficou o `stash@{0}` do WIP da integração de
+15/10, anterior à P1, para o Jean olhar); `comandosDeVerificacao` do Web na VPS só com `types:check` e `lint:check` na
+imagem Node 24 (o `ambientes.json` do Web é ignorado pelo git: configuração local, sem commit). Falta só as pastas
+`anterior-*` no servidor do C7, por cartão da Mikoshi.
+
 **Pronto quando:** as nove linhas têm resposta registrada aqui. ✔
 
 ### Fase 1 — antes da rodada 2 (plataforma, pequeno, um dia)
