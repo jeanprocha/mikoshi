@@ -1205,3 +1205,11 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
 - **W. Modelos por variável na VPS.** `MIKOSHI_MODELO_*` não estão definidas na VPS: valem os padrões do código
   (techlead e QA Sonnet). Decidir se ficam no `.env` do vigia.
 - **X. Régua.** `REGUA.md` ainda sem a coluna do juiz; a comparação `--diff-contra` entre rodadas ainda não rodou.
+- **Y. Repositório sem suíte.** A regra do teste exigiu um arquivo de teste na fase 1 (Ctrle, PHP legado, sem suíte) e o
+  techlead inventou `api/v1/testes/PendenciaDaOsSintaxeTest.php` só para passar. Corrigido: situação `sem-suite` em
+  `decidir_teste` (arquivo de código, prova pelo comoProvar, comando só `php -l`); implantado como `g29l`.
+- **Z. Chamadas em paralelo passam menos pelo gancho.** Confirmado no techlead: 2 `observar_projeto` no mesmo turno, 1
+  `hook-observacao`. A contagem no handler (V) cobre; o gancho fica como diagnóstico.
+
+As correções T, U, V e Y foram implantadas durante a rodada (ponte reiniciada na entrega para a QA), então valem
+a partir da QA desta rodada e por inteiro na rodada 2.
