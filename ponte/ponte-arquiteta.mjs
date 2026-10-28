@@ -122,12 +122,14 @@ const POLL_DE_RESERVA_MS = 5000
  * `JANELA_AUTOCOMPACT` em `agent.ts`, que este comentário imitou de
  * propósito em vez de inventar um formato novo.
  *
- * 28/10 (item 8 de docs/PENDENCIAS-V2.md): subiu de 60 mil para 120 mil. Os 60 mil foram escritos quando a Arquiteta carregava um
- * contrato de 70 mil caracteres e observava sem teto; hoje o contrato é partido por momento (8 mil) e `observar_projeto` tem teto
- * por perna (6 no plano, 2 na triagem e no fechamento). Com 60 mil a sessão do plano compactava quase sempre, e a retomada nos três
- * momentos (que é o ganho do item 8) nunca valeria. 120 mil deixa 80 mil de folga até os 200 mil do modelo.
+ * 28/10, MEDIDO na atividade de teste da REIN: `autoCompactWindow` NÃO é o gatilho — é a FOLGA que o SDK reserva. A compactação
+ * dispara quando o contexto passa de (janela do modelo − autoCompactWindow): com 60 mil, aos ~140 mil (nunca aconteceu nas quatro
+ * atividades de 27/10, 0 `contexto-podado` em 1.189 `uso`); com 120 mil (subi por engano, lendo como gatilho), aos ~80 mil — a PO
+ * compactou duas vezes em 2,5 min (95 mil → 5,7 mil, 120 s; 89 mil → 6,5 mil, 131 s), porque o rabo preservado reentra e estoura de
+ * novo: um LAÇO de 2 min por turno. Voltou a 60 mil. O comentário acima está errado na leitura do número ("compacta cedo demais"
+ * = folga pequena), mas a escolha de 60 mil é boa pelo motivo certo: compactar só perto do teto do modelo.
  */
-const JANELA_AUTOCOMPACT_ARQUITETA = 120_000
+const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
 
 /**
  * O `subtype` de um `result` que não foi `success` chega do SDK em inglês (`error_max_turns`...), e o texto

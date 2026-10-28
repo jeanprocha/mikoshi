@@ -979,9 +979,9 @@ Os 22 itens acima (o 2 absorvido pelo 13) estão implementados, testados a seco 
 447/447, simulação de ponta a ponta com 26 conferências, web 242 testes) e implantados na VPS em 28/10. Decisões tomadas
 na execução, para o Jean confirmar quando olhar:
 
-- **Item 8, guarda de contexto:** a janela de autocompactação da Arquiteta subiu de 60 mil para 120 mil tokens (os 60 mil
-  eram da época do contrato de 70 mil caracteres sem teto de observação; com ela a sessão do plano compactava quase sempre
-  e a retomada nunca valeria). Só a compactação que apaga o histórico inteiro (`contexto-podado` sem rabo preservado)
+- **Item 8, guarda de contexto:** a janela de autocompactação ficou em 60 mil tokens. Tentei 120 mil e a atividade de teste da
+  REIN mostrou que `autoCompactWindow` é a FOLGA reservada pelo SDK, não o gatilho: com 120 mil a PO compactou aos 80 mil duas
+  vezes em 2,5 min (um laço de 2 min por turno); com 60 mil o gatilho é ~140 mil, que nenhuma atividade de 27/10 alcançou. Só a compactação que apaga o histórico inteiro (`contexto-podado` sem rabo preservado)
   desqualifica a retomada; a que preserva o rabo deixa a sessão retomável. Teto de retomada: 400 mil (Opus), 150 mil
   quando a perna seguinte é Haiku. O `forkSession` existe no SDK instalado (0.3.238); se o fork ou a retomada falhar, a
   perna nasce fresca com o prompt inline e `sessao-nova` motivo `retomada-falhou`.

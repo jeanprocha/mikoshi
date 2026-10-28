@@ -238,7 +238,7 @@ await verificar('(1) configCompactacao() liga autoCompact com a janela própria 
   assert(s.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true')
   assert(s.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
   assert(typeof s.autoCompactWindow === 'number', 'autoCompactWindow deveria ser um número')
-  assert(s.autoCompactWindow === 120_000, `autoCompactWindow deveria ser 120 mil (o número documentado no comentário, item 8 de 28/10), veio ${s.autoCompactWindow}`)
+  assert(s.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil (é a FOLGA reservada pelo SDK, não o gatilho — medido em 28/10), veio ${s.autoCompactWindow}`)
   assert(
     s.autoCompactWindow > 15_000 && s.autoCompactWindow < 200_000,
     `autoCompactWindow (${s.autoCompactWindow}) deveria ficar acima do custo fixo estimado (14-15 mil) e abaixo do teto do modelo (200 mil)`
@@ -368,7 +368,7 @@ await verificar('(5) main() liga a compactação nas options de queryFn e os eve
   const options = optionsCapturadas()
   assert(options.settings, 'options.settings deveria existir')
   assert(options.settings.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true nas options reais de queryFn')
-  assert(options.settings.autoCompactWindow === 120_000, `autoCompactWindow deveria ser 120 mil, veio ${options.settings.autoCompactWindow}`)
+  assert(options.settings.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil, veio ${options.settings.autoCompactWindow}`)
   assert(options.settings.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
 
   const podas = linhas.filter((l) => l.event === 'contexto-podado')
