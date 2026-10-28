@@ -500,7 +500,14 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
 // Arquiteta é dona do `mapaDeTestes` (a revisão das suítes é atividade à parte); aqui ele é lido, não escrito.
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const SITUACOES_DO_TESTE = ['novo', 'estendido', 'ja-coberto'] as const
+export const SITUACOES_DO_TESTE = ['novo', 'estendido', 'ja-coberto', 'sem-suite'] as const
+
+/**
+ * Rodada 1 da REIN (28/10): o Ctrle (PHP legado, api/v1) não tem suíte nenhuma, e a regra do teste fez o techlead inventar um
+ * "arquivo de teste" novo no legado só para passar. Num repositório SEM suíte a decisão é `sem-suite`: o arquivo é o de código
+ * que a fase prova, não há caso a escrever, e o comando (opcional) é uma checagem só de leitura — `php -l` encadeado por `&&`.
+ */
+const COMANDO_SO_DE_SINTAXE = /^php -l \S+( && php -l \S+)*$/
 
 export const ESQUEMA_DECIDIR_TESTE = {
   numero: z.number().int().min(1).describe('Número da fase cujo teste você decide (pendente; antes de executar_fase).'),
@@ -510,7 +517,7 @@ export const ESQUEMA_DECIDIR_TESTE = {
   caso: z.string().describe('O nome do caso: `test_pendencia_no_cabecalho`, `"mostra a pendência no cabeçalho"`. Um só.'),
   situacao: z
     .enum(SITUACOES_DO_TESTE)
-    .describe('novo (arquivo novo) | estendido (caso novo num arquivo que já existe) | ja-coberto (um caso que JÁ existe prova a fase: o dev não escreve teste, só roda aquele).'),
+    .describe('novo (arquivo novo) | estendido (caso novo num arquivo que já existe) | ja-coberto (um caso que JÁ existe prova a fase: o dev não escreve teste, só roda aquele) | sem-suite (o repositório NÃO tem suíte de testes — PHP legado sem framework: `arquivo` é o arquivo de CÓDIGO que a fase prova, `caso` é o que o dev confere à mão ou por script descartável em provas/, e `comando`, se houver, é só `php -l <arquivo>` encadeado por &&; NUNCA invente um arquivo de teste num repositório sem suíte).'),
   redundancia: z
     .string()
     .describe(
@@ -768,11 +775,13 @@ export function comandoDoTesteDecidido(
 export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: string | null, pastaDeProvas: string): string {
   const rodar = comando ? `rode SÓ este arquivo, uma vez: \`${comando}\`` : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
   const corpo =
-    decidido.situacao === 'ja-coberto'
+    decidido.situacao === 'sem-suite'
+      ? `Este repositório NÃO tem suíte de testes: não crie arquivo de teste nem framework. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\` (conferida à mão ou por script descartável em provas/)${decidido.comando ? `, mais a checagem de sintaxe \`${decidido.comando}\`` : ''}.`
+      : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo.`
   return (
-    `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
+    `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
     `Prova e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa.`
   )
 }
@@ -816,14 +825,18 @@ export function decidirTeste(
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
     return recusa(`"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
   }
-  if (!ehArquivoDeTeste(arquivo)) {
+  if (args.situacao !== 'sem-suite' && !ehArquivoDeTeste(arquivo)) {
     return recusa(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste.`)
   }
   const pasta = ganchos.pastaDaFase(fase)
   if (!pasta) return recusa(`a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)
   const existe = existsSync(join(pasta, arquivo))
+  if (args.situacao === 'sem-suite') {
+    if (ehArquivoDeTeste(arquivo)) return recusa(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto.`)
+    if (args.comando?.trim() && !COMANDO_SO_DE_SINTAXE.test(args.comando.trim())) return recusa(`em "sem-suite" o "comando" é só a checagem de sintaxe: \`php -l <arquivo>\`, um ou mais encadeados por && (veio "${args.comando.trim().slice(0, 120)}"). Sem suíte não há corredor a rodar: a prova da fase é o comoProvar e o relato do dev em provas/.`)
+  }
   if (args.situacao === 'novo' && existe) return recusa(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
-  if (args.situacao !== 'novo' && !existe) return recusa(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
+  if (args.situacao !== 'novo' && args.situacao !== 'sem-suite' && !existe) return recusa(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
   if (args.situacao === 'ja-coberto') {
     const casos = casosDoArquivoDeTeste(join(pasta, arquivo))
     const nome = args.caso.trim().replace(/^["']|["']$/g, '')
@@ -832,7 +845,7 @@ export function decidirTeste(
     }
   }
   const extras = ganchos.extras(pasta)
-  if (args.comando?.trim() && !comandoDeTesteParaRodar(args.comando.trim(), extras, pasta)) {
+  if (args.situacao !== 'sem-suite' && args.comando?.trim() && !comandoDeTesteParaRodar(args.comando.trim(), extras, pasta)) {
     return recusa(
       `"comando" precisa ser um comando de teste aceito pelo repositório — um corredor comum (php artisan test, npm test, npx vitest run, npx jest, pytest, go test…) ou um declarado no ambientes.json${extras.length ? ` (${extras.map((e) => `\`${e}\``).join(', ')})` : ''}, sem cauda de shell: veio \`${args.comando}\`. Omita "comando" para a ferramenta montar corredor + arquivo + caso.`
     )
@@ -855,7 +868,11 @@ export function decidirTeste(
       ? `O comando da fase passa a ser \`${montado.montado}\`${montado.comando !== montado.montado ? ` (roda como \`${montado.comando}\`)` : ''} — o harness o roda ao fim e o dev o recebe; o campo "teste" do plano fica só como o que provar.`
       : `Não reconheci um comando de teste para montar (o plano diz: ${fase.teste.trim().slice(0, 200)}): o harness não vai rodar teste ao fim desta fase — passe \`comando\` em decidir_teste se houver um.`,
     montado.aviso,
-    args.situacao === 'ja-coberto' ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".' : 'O dev recebe "escreva SÓ este caso; rode SÓ este arquivo, uma vez".',
+    args.situacao === 'ja-coberto'
+      ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".'
+      : args.situacao === 'sem-suite'
+        ? 'O dev recebe "repositório sem suíte: não crie arquivo de teste; prove pelo comoProvar e pela checagem de sintaxe".'
+        : 'O dev recebe "escreva SÓ este caso; rode SÓ este arquivo, uma vez".',
     `Agora: executar_fase ${args.numero}.`
   ]
   return sucesso(partes.filter(Boolean).join('\n\n'))
