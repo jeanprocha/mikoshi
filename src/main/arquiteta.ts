@@ -36,7 +36,7 @@ import {
 import { lerAmbientes } from './ambientes'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
-import { ambientesComOrigem, textoDeAmbientesQueExistem } from './contextoDoProjeto'
+import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { registrarNoIndiceDoAmbiente, type TipoDeChamada } from './indiceDoAmbiente'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
@@ -1641,6 +1641,8 @@ function rodarExecutor(
         ...(extra.provas ? { provas: extra.provas } : {}),
         // Item J (28/10): a pasta da atividade, para o envelope da ponte recusar escrita em outra pasta de `~/atividades`.
         ...(extra.pastaDaAtividade ? { pastaDaAtividade: extra.pastaDaAtividade, pastaDasAtividades: join(opts.home, 'atividades') } : {}),
+        // Modo teste (rodada 1 da REIN, 28/10): as pastas das outras rodadas da referência, que o envelope do subprocesso recusa.
+        ...(pastasEscondidasNoTeste(opts).length ? { pastasEscondidas: pastasEscondidasNoTeste(opts) } : {}),
         ...(extra.observadorPo ? { papel: 'observador-po' } : extra.observador ? { papel: 'observador' } : extra.documentacao ? { papel: 'documentacao' } : {}),
         ...(extra.raizesExtras?.length ? { raizesExtras: extra.raizesExtras } : {}),
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
@@ -2972,6 +2974,19 @@ function branchesDaAtividadeParaProva(atividades: AtividadeService): string[] {
 }
 
 /** `provas/publicacao-<hora>` nova, uma por plano (`-2`, `-3` se dois caírem no mesmo segundo: o que o Jean recusou e o corrigido logo em seguida), como as provas de tela. */
+/**
+ * Modo teste (rodada 1 da REIN, 28/10): as pastas das OUTRAS rodadas da mesma referência (`rodadasEscondidas`), para o envelope
+ * de todo subprocesso (observador, dev, revisor, documentação) recusar — a PO e a Arquiteta leram a rodada 0 e passaram a citá-la.
+ * Fora do modo teste, vazio. Lê o disco a cada chamada (barato: a pasta das atividades vivas e a régua da referência).
+ */
+function pastasEscondidasNoTeste(opts: OpcoesArquiteta): string[] {
+  try {
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync })?.pastas ?? []
+  } catch {
+    return []
+  }
+}
+
 function criarPastaDaPublicacao(pastaDaAtividade: string): string | null {
   const base = join(pastaDaAtividade, 'provas', `publicacao-${carimboDaPasta(new Date())}`)
   let pasta = base

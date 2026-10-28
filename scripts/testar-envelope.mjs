@@ -1108,6 +1108,16 @@ process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
     ['atividade (J): fora de ~/atividades a regra nao fala (o repositorio segue como sempre)', ['Write', { file_path: '/home/jean/projetos/dkt/src/x.ts', content: 'x' }], 'copia', ATIVIDADE],
     ['atividade (J): sem pastaDaAtividade no ctx nada muda (a ponte antiga)', ['Write', { file_path: '/home/jean/atividades/outra/provas/x.txt', content: 'x' }], 'copia']
   )
+  // Modo teste (S, rodada 1 da REIN, 28/10): a regua e as outras rodadas da referencia ficam escondidas — ler ou escrever estaciona.
+  const ESCONDIDAS = { pastasEscondidas: ['/home/jean/regua/rein-pendencia-na-os', '/home/jean/backlog/rein-2026-10-28-rodada-0', '/home/jean/atividades/rein-2026-10-28-rodada-0'], raizesExtras: ['/home/jean/atividades', '/home/jean/backlog'], somenteLeitura: true, papel: 'observador' }
+  CASOS.push(
+    ['escondidas (S): cat na regua da referencia estaciona dizendo que e de outra rodada', bash('cat /home/jean/regua/rein-pendencia-na-os/rodada-0/MEDICAO.md'), 'de outra rodada de teste', ESCONDIDAS],
+    ['escondidas (S): ls do backlog da rodada anterior estaciona (mesmo com o backlog nas raizes extras do observador)', bash('ls /home/jean/backlog/rein-2026-10-28-rodada-0/fases'), 'de outra rodada de teste', ESCONDIDAS],
+    ['escondidas (S): til expande — ~/regua/<ref> tambem estaciona', bash('cat ~/regua/rein-pendencia-na-os/REGUA.md'), 'de outra rodada de teste', ESCONDIDAS],
+    ['escondidas (S): Read de atividade.json da rodada anterior estaciona', ['Read', { file_path: '/home/jean/atividades/rein-2026-10-28-rodada-0/atividade.json' }], 'de outra rodada de teste', ESCONDIDAS],
+    ['escondidas (S): outra atividade do backlog, fora da lista, segue como sempre (liberar para o observador)', bash('cat /home/jean/backlog/rein-2026-10-20-outra/historico.md'), 'liberar', ESCONDIDAS],
+    ['escondidas (S): sem pastasEscondidas no ctx nada muda', bash('cat /home/jean/regua/rein-pendencia-na-os/rodada-0/MEDICAO.md'), 'liberar', { raizesExtras: ['/home/jean/regua'], somenteLeitura: true, papel: 'observador' }]
+  )
 }
 
 let falhou = 0

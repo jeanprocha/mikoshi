@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
-const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, resultadoDoHistorico, ultimasAtividades } = await import(
+const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, resultadoDoHistorico, rodadasEscondidas, ultimasAtividades } = await import(
   pathToFileURL(resolve(process.env.ARQUITETA_BUNDLE ?? 'ponte/arquiteta.bundle.mjs')).href
 )
 
@@ -230,6 +230,40 @@ try {
     // O parser: duas seções de discovery viram uma, e "Descoberta" também vale.
     const duas = discoveryDoHistorico('## Discovery — a (09:00)\n\nprimeira\n\n## Decisão (09:30)\n\nnão\n\n## Descoberta nova (10:00)\n\nsegunda\n')
     conferir('discoveryDoHistorico: junta as seções de discovery/descoberta e pula as outras', duas === 'primeira\n\nsegunda', JSON.stringify(duas))
+  }
+
+  // ---- S (rodada 1 da REIN em modo teste, 28/10): as outras rodadas da mesma referência ficam escondidas ----------------------------
+  {
+    const home2 = mkdtempSync(join(tmpdir(), 'contexto-teste-'))
+    try {
+      const pastaProj = join(home2, 'projetos', 'rein')
+      mkdirSync(pastaProj, { recursive: true })
+      const gravar = (raiz, slug, atividade, historico) => {
+        const p = join(home2, raiz, slug)
+        mkdirSync(p, { recursive: true })
+        writeFileSync(join(p, 'atividade.json'), JSON.stringify(atividade))
+        if (historico) writeFileSync(join(p, 'historico.md'), historico)
+        return p
+      }
+      // a viva em modo teste (rodada 2 da referência), a rodada 1 no backlog (com a marca), a rodada 0 (atividade comum, só a régua a
+      // conhece) e uma atividade normal do projeto
+      gravar('atividades', 'rein-2026-10-28-x-teste-2', { apelido: 'rein', titulo: 'Rodada 2', estado: 'plano', criadaEm: '2026-10-28T18:00:00Z', teste: { referencia: 'rein-pendencia-na-os', rodada: 2 } })
+      gravar('backlog', 'rein-2026-10-28-x-teste-1', { apelido: 'rein', titulo: 'Rodada 1', estado: 'concluida', concluidaEm: '2026-10-28T17:00:00Z', teste: { referencia: 'rein-pendencia-na-os', rodada: 1 } }, '## Resultado (17:00)\n\nResultado da rodada 1.\n\n## Discovery — o que existe hoje (16:20)\n\nmedido na rodada 1\n')
+      gravar('backlog', 'rein-2026-10-28-rodada-zero', { apelido: 'rein', titulo: 'Rodada 0', estado: 'concluida', concluidaEm: '2026-10-28T12:00:00Z' }, '## Resultado (12:00)\n\nResultado da rodada 0.\n')
+      gravar('backlog', 'rein-2026-10-25-normal', { apelido: 'rein', titulo: 'Normal', estado: 'concluida', concluidaEm: '2026-10-25T12:00:00Z' }, '## Resultado (12:00)\n\nResultado normal.\n')
+      const regua0 = join(home2, 'regua', 'rein-pendencia-na-os', 'rodada-0')
+      mkdirSync(join(regua0, 'instantaneos', 'spec-aprovada'), { recursive: true })
+      writeFileSync(join(regua0, 'medicao.json'), JSON.stringify({ slug: 'rein-2026-10-28-rodada-zero' }))
+      writeFileSync(join(regua0, 'instantaneos', 'spec-aprovada', 'instantaneo.json'), JSON.stringify({ slug: 'rein-2026-10-28-rodada-zero', etapa: 'spec-aprovada' }))
+      const r = rodadasEscondidas(home2, 'rein', fs)
+      conferir('rodadasEscondidas: acha a referência pela viva e os slugs das outras rodadas (marca no backlog + régua), nunca a viva', r && r.referencia === 'rein-pendencia-na-os' && r.slugAtual === 'rein-2026-10-28-x-teste-2' && r.slugs.join() === 'rein-2026-10-28-rodada-zero,rein-2026-10-28-x-teste-1', JSON.stringify(r))
+      conferir('rodadasEscondidas: as pastas são a régua da referência e as pastas de cada slug no backlog e nas vivas', r && r.pastas[0] === join(home2, 'regua', 'rein-pendencia-na-os') && r.pastas.includes(join(home2, 'backlog', 'rein-2026-10-28-x-teste-1')) && r.pastas.includes(join(home2, 'atividades', 'rein-2026-10-28-rodada-zero')), JSON.stringify(r?.pastas))
+      const bloco2 = blocoContextoDoProjeto({ apelido: 'rein', pasta: pastaProj }, home2, fs, { agora: Date.parse('2026-10-28T18:30:00Z') })
+      conferir('bloco em modo teste: a atividade normal entra; a rodada 0 e a rodada 1 (fechada há 1 h, com discovery) não aparecem em lugar nenhum', bloco2.includes('**Normal**') && !bloco2.includes('Rodada 0') && !bloco2.includes('Rodada 1') && !bloco2.includes('medido na rodada 1'), bloco2)
+      conferir('fora do modo teste (sem viva com a marca): rodadasEscondidas é null', rodadasEscondidas(home, 'rein', fs) === null)
+    } finally {
+      rmSync(home2, { recursive: true, force: true })
+    }
   }
 } finally {
   rmSync(home, { recursive: true, force: true })

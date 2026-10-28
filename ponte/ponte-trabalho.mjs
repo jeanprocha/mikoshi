@@ -258,6 +258,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     // escrever fora de `<atividade>/provas/` e ler ou escrever em outra atividade.
     pastaDaAtividade = typeof msg.pastaDaAtividade === 'string' && msg.pastaDaAtividade ? msg.pastaDaAtividade : null
     pastaDasAtividades = typeof msg.pastaDasAtividades === 'string' && msg.pastaDasAtividades ? msg.pastaDasAtividades : null
+    // Modo teste (rodada 1 da REIN, 28/10): as pastas das outras rodadas da referência — o envelope recusa lê-las (`pastasEscondidas`).
+    pastasEscondidas = Array.isArray(msg.pastasEscondidas) ? msg.pastasEscondidas.filter((x) => typeof x === 'string' && x) : []
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     // A base de cada pasta com ADRs (2026-10-26): quando a Arquiteta manda o mapa, ele é a única fonte — num projeto com vários
     // repositórios a base é de cada um, e a de `branchBaseArg` é só a do repositório da fase.
@@ -382,6 +384,7 @@ let protegerIA = null
 let raizesExtras = null
 /** A pasta desta atividade e a pasta-mãe das atividades (item J, 28/10): escrita de prova só em `<atividade>/provas/`. */
 let pastaDaAtividade = null
+let pastasEscondidas = []
 let pastaDasAtividades = null
 
 /** As decisões (ADR) existentes — só na fase de documentação. */
@@ -498,6 +501,7 @@ function ctxDoEnvelope(input) {
     ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
     ...(raizesExtras?.length ? { raizesExtras } : {}),
     ...(pastaDaAtividade ? { pastaDaAtividade, ...(pastaDasAtividades ? { pastaDasAtividades } : {}) } : {}),
+    ...(pastasEscondidas.length ? { pastasEscondidas } : {}),
     ...(adrsExistentes?.length ? { adrsExistentes, cwd: process.cwd() } : {})
   }
 }

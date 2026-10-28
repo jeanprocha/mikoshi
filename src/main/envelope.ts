@@ -756,6 +756,12 @@ export function decidir(
     pastaDaAtividade?: string
     pastaDasAtividades?: string
     /**
+     * Rodada 1 da REIN em modo teste (28/10): as pastas das OUTRAS rodadas da mesma referência (`~/regua/<referencia>`,
+     * `~/backlog/<slug>`, `~/atividades/<slug>`), absolutas — ler ou escrever nelas é recusado para a sessão não copiar a rodada
+     * anterior em vez de medir o fluxo. Vem de `rodadasEscondidas` (contextoDoProjeto.ts); ausente ou vazio: nada muda.
+     */
+    pastasEscondidas?: string[]
+    /**
      * docs/PLANO-IA-ENXUTA.md (2026-10-19): a `.IA` e o `CLAUDE.md` que a sessão
      * NÃO escreve (pastas e arquivos, absolutos). Ausente: tudo como sempre —
      * a fase de documentação e o pedido avulso chegam sem isto.
@@ -898,6 +904,11 @@ export function decidir(
   // `~/atividades/*` passar) e do `classificar` (a regra distingue ler de escrever pela classe do comando).
   const regraDaAtividade = avaliarPastaDaAtividade(ferramenta, ctx, raiz, candidatos, risco.classe)
   if (regraDaAtividade) return { acao: 'estacionar', motivo: regraDaAtividade }
+
+  // Modo teste (rodada 1 da REIN, 28/10): as pastas das outras rodadas da referência ficam escondidas — ver `pastasEscondidas`.
+  // Depois do chão (as raízes extras do observador incluem `~/backlog`, que é justamente onde a rodada anterior mora).
+  const escondida = avaliarPastasEscondidas(ctx, raiz, candidatos)
+  if (escondida) return { acao: 'estacionar', motivo: escondida }
 
   // A trava do revisor vem DEPOIS do piso e do chão, não antes: o motivo mais
   // específico é o que ajuda quem lê o JSONL, e "toca segredo" explica melhor
@@ -1109,6 +1120,23 @@ function avaliarPastaDaAtividade(
     if (escreve && alvo !== minha && !dentro(alvo, provas)) {
       return `"${bruto}" está na pasta da atividade, mas fora de provas/ — o resto da pasta é da plataforma: provas vão em \`${provas}/\``
     }
+  }
+  return null
+}
+
+/**
+ * Modo teste (rodada 1 da REIN, 28/10): caminho absoluto (ou com `~`/`$HOME`) dentro de uma pasta de `ctx.pastasEscondidas` — a
+ * régua e as outras rodadas da referência — é recusado para ler e para escrever: a rodada mede o fluxo, não a cópia da anterior.
+ * Caminho relativo não entra (a sessão roda no repositório; `../` já estaciona por "sobe para fora").
+ */
+function avaliarPastasEscondidas(ctx: { pastasEscondidas?: string[] }, raiz: string, candidatos: readonly string[]): string | null {
+  const pastas = (ctx.pastasEscondidas ?? []).filter((p) => typeof p === 'string' && p).map((p) => normalizar(expandirTil(p, raiz)))
+  if (!pastas.length) return null
+  for (const bruto of candidatos) {
+    if (PSEUDO_DISPOSITIVO.test(bruto) || !absoluto(bruto)) continue
+    const alvo = normalizar(expandirTil(bruto, raiz))
+    const pasta = pastas.find((p) => dentro(alvo, p))
+    if (pasta) return `"${bruto}" é de outra rodada de teste desta referência (${pasta}) e fica escondida nesta rodada: meça e decida com o que ESTA atividade levantou`
   }
   return null
 }

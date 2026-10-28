@@ -97,13 +97,79 @@ export function resultadoDoHistorico(historico: string): string {
 
 type AtividadeArquivada = { titulo: string; estado: string; quando: string; pasta: string; resultado: string }
 
-/** As últimas atividades do projeto já arquivadas em `~/backlog`, da mais recente para a mais antiga. */
-export function ultimasAtividades(home: string, apelido: string, fs: Fs): AtividadeArquivada[] {
+/**
+ * Rodada 1 da REIN em modo teste (28/10): a PO e a Arquiteta acharam a rodada 0 da MESMA referência (no backlog, na régua e nos
+ * clones) e passaram a citá-la — a rodada deixou de medir o fluxo e passou a medir a cópia. Em modo teste (uma atividade viva do
+ * projeto com `teste.referencia`), as outras rodadas da referência ficam escondidas: os slugs (as atividades com a mesma
+ * `teste.referencia`, mais os que a régua `~/regua/<referencia>/rodada-*` registra — a rodada 0 foi uma atividade comum) saem das
+ * "últimas atividades" e do discovery da fechada recente, e as pastas delas (`~/regua/<referencia>`, `~/backlog/<slug>`,
+ * `~/atividades/<slug>`) vão ao envelope dos subprocessos (`pastasEscondidas`), que recusa lê-las. Fora do modo teste: `null`.
+ */
+export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[] } | null {
+  const vivas = join(home, 'atividades')
+  if (!fs.existsSync(vivas)) return null
+  const lerJson = (p: string): Record<string, unknown> | null => {
+    try {
+      return fs.existsSync(p) ? (JSON.parse(fs.readFileSync(p, 'utf8')) as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+  const referenciaDe = (a: Record<string, unknown> | null): string | null => {
+    const t = a?.teste as { referencia?: unknown } | undefined
+    return typeof t?.referencia === 'string' && /^[\w.-]+$/.test(t.referencia) ? t.referencia : null
+  }
+  let referencia: string | null = null
+  let slugAtual = ''
+  for (const nome of fs.readdirSync(vivas)) {
+    if (!nome.startsWith(`${apelido}-`)) continue
+    const a = lerJson(join(vivas, nome, 'atividade.json'))
+    if (!a || (a.apelido !== undefined && a.apelido !== apelido) || a.estado === 'concluida' || a.estado === 'cancelada') continue
+    const ref = referenciaDe(a)
+    if (ref) {
+      referencia = ref
+      slugAtual = nome
+      break
+    }
+  }
+  if (!referencia) return null
+  const slugs = new Set<string>()
+  for (const raiz of [join(home, 'backlog'), vivas]) {
+    if (!fs.existsSync(raiz)) continue
+    for (const nome of fs.readdirSync(raiz)) {
+      if (nome === slugAtual || !nome.startsWith(`${apelido}-`)) continue
+      if (referenciaDe(lerJson(join(raiz, nome, 'atividade.json'))) === referencia) slugs.add(nome)
+    }
+  }
+  const regua = join(home, 'regua', referencia)
+  if (fs.existsSync(regua)) {
+    for (const rodada of fs.readdirSync(regua)) {
+      if (!/^rodada-\d+$/.test(rodada)) continue
+      const slugDe = (p: string) => {
+        const s = lerJson(p)?.slug
+        if (typeof s === 'string' && s && s !== slugAtual) slugs.add(s)
+      }
+      slugDe(join(regua, rodada, 'medicao.json'))
+      const instantaneos = join(regua, rodada, 'instantaneos')
+      if (fs.existsSync(instantaneos)) for (const etapa of fs.readdirSync(instantaneos)) slugDe(join(instantaneos, etapa, 'instantaneo.json'))
+    }
+  }
+  const lista = [...slugs].sort()
+  return {
+    referencia,
+    slugAtual,
+    slugs: lista,
+    pastas: [regua, ...lista.flatMap((s) => [join(home, 'backlog', s), join(vivas, s)])]
+  }
+}
+
+/** As últimas atividades do projeto já arquivadas em `~/backlog`, da mais recente para a mais antiga (menos as de `esconder`). */
+export function ultimasAtividades(home: string, apelido: string, fs: Fs, esconder: ReadonlySet<string> = new Set()): AtividadeArquivada[] {
   const backlog = join(home, 'backlog')
   if (!fs.existsSync(backlog)) return []
   const itens: AtividadeArquivada[] = []
   for (const nome of fs.readdirSync(backlog)) {
-    if (!nome.startsWith(`${apelido}-`)) continue
+    if (!nome.startsWith(`${apelido}-`) || esconder.has(nome)) continue
     const pasta = join(backlog, nome)
     try {
       const a = JSON.parse(fs.readFileSync(join(pasta, 'atividade.json'), 'utf8')) as Record<string, unknown>
@@ -354,7 +420,9 @@ export function blocoContextoDoProjeto(
     )
   }
 
-  const atividades = ultimasAtividades(home, projeto.apelido, fs)
+  // Modo teste: as outras rodadas da mesma referência não existem para esta sessão (ver `rodadasEscondidas`).
+  const escondidas = rodadasEscondidas(home, projeto.apelido, fs)
+  const atividades = ultimasAtividades(home, projeto.apelido, fs, new Set(escondidas?.slugs ?? []))
   if (atividades.length) {
     const linhas = atividades
       .map((a) => `- **${a.titulo}** — ${a.estado}, ${a.quando.slice(0, 10)}. ${a.resultado || '(sem resultado registrado)'} Pasta: \`${a.pasta}\``)
