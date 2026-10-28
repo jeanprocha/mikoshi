@@ -1249,3 +1249,17 @@ valem a partir da QA desta rodada e por inteiro na rodada 2.
 - **AG. O fim da rodada termina o turno como "erro durante a execução".** A recusa de `concluir_atividade` seguida da
   interrupção da query faz o SDK devolver `error_during_execution`, e o `turno-fim` grava "(terminou com problema)". É
   cosmético, mas engana quem lê o log: o fim da rodada deveria fechar com `subtype: 'rodada-de-teste'`.
+- **AH. O juiz contradiz o gabarito nas conferências mecânicas.** Rodado à mão para a rodada 1 (297 s; média dos agentes
+  6,4, seis dimensões 7,3), o juiz marcou como não cumpridos ARQ-3, TL-2 e FEC-6, que o `medir --gabarito` provou cumpridos
+  (consultou o ambiente no plano, grupo paralelo [5,6], chegou ao gate do merge). O juiz lê um resumo compacto da trajetória
+  e adivinha o que o resumo não mostra. Regra a implementar: as conferências que o `medir` decide entram no prompt do juiz
+  já decididas (ok/falhou), e ele só nota as que o resumo permite julgar; o que não dá para ver vai em "não verificáveis",
+  nunca em "não cumpridos".
+
+**Fim da rodada 1 (18:25 UTC):** 132 min sem espera, US$ 23,77, condução 45%, 4 cartões (todos pelo dublê), 13
+observações, 30 recusas, placar 48 de 57, juiz 6,4. Contra a rodada 0: −25 min, −US$ 8,97, −3 cartões, −14 observações,
+−13 recusas, +8 no placar, QA com 3 de 6 critérios provados (era 1 de 6) e 2 provas de tela (eram 35). O que não melhorou:
+a condução subiu (45% contra 39%: a Arquiteta gastou US$ 7,06 contra 4,85, por 2 fechamentos longos) e os tetos de tamanho
+viraram a maior fonte de recusas (25 de 30). Os defeitos de produto achados pela rodada (sessão do legado no gateway;
+filtro `versao = 3` que esconde toda pendência real) são da atividade, não da plataforma — a pendência p-1 já nasceu
+atividade.
