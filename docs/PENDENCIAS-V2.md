@@ -1019,3 +1019,79 @@ teste da REIN (`docs/G29-ATIVIDADE-DE-TESTE-REIN.md`, §7 lista o que confirmar 
   medir lá (ou medir no PC a partir de `~/backlog` copiado).
 - Variáveis de modelo no serviço da ponte, se quiser outro padrão: `MIKOSHI_MODELO_PO`, `_ARQUITETA_PLANO`,
   `_ARQUITETA_TRIAGEM`, `_ARQUITETA_FECHAMENTO`, `_TECHLEAD`, `_QA` (padrões: Opus, Opus, Haiku, Opus, Haiku, Haiku).
+
+## Da atividade de teste da REIN (28/10, "pendência na OS", rodada 0 da régua)
+
+Primeira rodada da referência de `docs/G29-ATIVIDADE-DE-TESTE-REIN.md`, conduzida à mão (gates do Jean), com a
+plataforma do commit `d7d8595`. Relatório inteiro em `docs/regua/rein-pendencia-na-os/rodada-0-2026-10-28.md`. Parou
+no gate do merge, como a régua manda. **O caminho inteiro funcionou** (PO → SPEC com perguntas no gate → plano com grupo
+paralelo entre repositórios → techlead em Haiku com `diff_lido` → QA com Chromium → um review só → `conferir_correcao`
+→ `documentar` ×2 na base da verdade → pendências em lote → gate do merge), mas o tempo e o custo regrediram pelos
+defeitos abaixo.
+
+### Contra as metas da §4
+
+| Medida | Rodada 0 | Meta | Situação |
+|---|---|---|---|
+| Tempo sem as esperas | 156 min | ≤ 60 (ref. 109) | alarme: ~10 min de reinícios meus, 20 da reprovação falsa, 45 da QA presa na ferramenta, 26 do techlead parado em texto |
+| Custo total / condução | US$ 32,55 / 38% | ≤ 15 / ≤ 25% | alarme (ref. 21,70 / 25%) |
+| PO / Arquiteta / techlead / QA | 2,19 / 4,66 / 2,37 / 3,22 | 1,50 / 3,00 / 0,50 / 0,40 | todos acima; a QA 8× |
+| Fases | 7 = 4 + 3 (2 "já existia" da reprovação falsa + 1 review) | 4 a 5 | alarme |
+| Fases em paralelo | 2 (Ctrle + Api) | ≥ 2 | ok |
+| Tentativas repetidas / triagens / reviews finais | 0 / 0 / 1 | ≤ 1 / 0 / 1 | ok |
+| QA | 2 rodadas, 35 provas de tela (25 ok), 1 de 6 provado | 1 rodada, ≤ 5 provas | alarme |
+| Documentações / pendências | 2 sem fase / 3 em lote | ok | ok |
+| Cartões | 7 (SPEC, plano, merge + 4 perguntas: 3 da QA, 1 do techlead) | ≤ 4 | alarme |
+| `observar_projeto` plano / PO / techlead / fechamento | 7 (teto falhou) / 1+2 recusadas / 6 / 2 | 6 / 4 / 2 / 2 | techlead acima |
+| Recusas de ferramenta | 41 (QA 20) | ≤ 6 | alarme |
+| Maior contexto | 250 mil (dev da fase 3) | < 400 mil | ok |
+| Pernas | techlead `nova` (sem fork), fechamento `nova` (sem retomada); as voltas retomaram | fork + retomada | defeito B |
+| Dev por fase | 2 / 4 / **20** / 7 / 7 / 3 / 1 min | 3 a 5 | fase 3 rodou a suíte `Os` (673 testes) no docker |
+
+### Defeitos encontrados, por ordem de dor
+
+A. **Teto de observações não vale em perna nascida por troca de papel.** Medido: o SDK registra o conjunto de ganchos
+   na primeira `query()` do processo; pernas seguintes com matcher novo não o ganham (o plano fez 12 observações sem
+   recusa; depois do reinício, com o plano como primeira query, a 7ª foi recusada; e no mesmo processo o fechamento, que
+   não era a primeira, também recusou porque o matcher já estava registrado desde o plano). Correção: registrar o gancho
+   de `observar_projeto` em TODA perna e deixar a função decidir pelo teto da perna corrente. Instrumentação
+   (`hooks-da-perna`, `hook-observacao`) está na ponte; pode ficar.
+B. **Guarda de contexto com o modelo errado na troca:** o fechamento (Opus, teto 400 mil) foi julgado pelo teto do
+   Haiku (150 mil) e descartou a sessão do plano (159 mil); o techlead também não forkou. `decidirSessaoDaPerna` recebe
+   o modelo da perna anterior, não o da nova.
+C. **A troca de papel corta o turno da Arquiteta:** a ponte passa a bola no primeiro `tool_result` que muda o estado
+   (`acrescentar_fase` origem review), e o `[corrige]` do Mobile ficou sem fase, virou pendência. Trocar só no fim do
+   turno, ou só depois das ferramentas de entrega (`entregar_para_qa`, `aprovar_*`).
+D. **QA presa na ferramenta (45 min, 3 cartões, 20 recusas):** (1) a fase de login da ficha é a do Ctrl-e no teste05 e
+   o preview só abre pela entrada de demonstração: `subir_preview` deve registrar na ficha o login "preview" e o
+   `comoProvar` apontar para ele; (2) a lista do Web mostra o NÚMERO da OS e a API busca por id (1016 = id 17): a QA
+   precisa de um id concreto no `comoProvar` ou da lista com id; (3) `ler a tela` devolve 3.000 caracteres e a doca vem
+   depois do menu e da lista: devolver primeiro o texto da camada sobreposta, ou subir o teto; (4) `chamar_api` mascara
+   o token do handoff e a QA não encadeia a chamada autenticada: porta-tokens por nome, como os logins da ficha; (5) o
+   veredito aprovado da rodada 2 não fechou a nota falsa `[bloqueia]` da rodada 1, que depois travou o techlead e a
+   conclusão; (6) uma QA em Haiku escreveu em espanhol; (7) ferramenta fora do papel devolve a mensagem genérica do SDK
+   (está em `disallowedTools`), não a que lista as do papel.
+E. **Techlead:** terminou o turno com texto ("encerro minha sessão") em vez de `entregar_para_qa` e virou cartão ao
+   Jean (26 min): com todas as fases ok e estado `executando`, a ponte deve devolver "chame entregar_para_qa"; o texto
+   da entrega ainda diz "o review seguinte confere" (é `conferir_correcao`); o teto de 200 do `veredito` estourou 3×
+   em Haiku (dizer o teto na descrição ou subir para 300); 6 observações na perna (meta 2).
+F. **Item 16:** sem `mapaDeTestes`, o pedido ao revisor saiu "suíte inteira" nos três repositórios mesmo com
+   `escopo_de_teste` por `--filter` no plano (1.291 + 2.068 testes, 15 min): sem mapa, usar os filtros do plano.
+G. **Dev da fase 3 (20 min, US$ 5,29):** o `teste` da fase era `php artisan test --filter=Os`, que são 673 testes no
+   docker; o item 9 tirou a verificação do dev, mas o teste da fase continua sendo o que o plano manda. A Arquiteta deve
+   limitar o filtro ao teste da fase (a classe nova), e a descrição de `definir_fases` dizer isso.
+H. **PO:** estourou o teto de 2.000 da SPEC três vezes (reescreve a SPEC inteira a cada recusa; aceitar regravar uma
+   seção); a guarda "textos de interface" não casa com `src/paginas` (duas recusas); citou um valor de segredo no
+   texto (mascarado). Compactação: ver o hotfix `a838adf` (janela de volta a 60 mil).
+I. **`medir`:** a perna da PO anterior ao `iniciar_atividade` (06:29-06:44) ficou fora da tabela de pernas; a soma dos
+   `fase-fim` diverge de `custoFasesUsd` porque o `documentar` não emite `fase-fim`; `plano.json` com 5 fases × 4 (a
+   fase de review entra, as da QA não).
+J. **Higiene:** o dev da fase 3 criou `~/atividades/pendencia-ctrle-no-cabecalho-da-os/provas/` (pasta solta na raiz
+   das atividades); um observador deixou um contêiner docker de pé (o envelope recusou o `docker rm`); três máscaras de
+   segredo em texto comum, conferir se algum valor do `segredos.env` da REIN é palavra corrente.
+K. **`definir_fases`** avisa "C6 sem fase" para critério de documentação, que por desenho não é fase.
+L. **Haiku:** o techlead em Haiku serviu (julgou com o diff, usou o grupo paralelo), mas a QA em Haiku errou em série
+   (id, login, leitura, idioma, pergunta ao Jean 3×). Proposta: QA de volta a Sonnet (`MIKOSHI_MODELO_QA`) até as
+   ferramentas de D existirem; techlead segue Haiku.
+
+**Perdas que não são da plataforma:** 3h46 de espera pelo Jean (fora da conta), ~10 min dos meus dois reinícios.
