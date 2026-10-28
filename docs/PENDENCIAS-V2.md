@@ -1237,3 +1237,15 @@ valem a partir da QA desta rodada e por inteiro na rodada 2.
   estado (a ferramenta `perguntar_ao_jean` conhece a atividade), ou a regra admite uma fase com origem `medicao` depois do
   review quando quem achou foi a Arquiteta medindo, com nova `conferir_correcao`. Decisão do Jean; recomendo a primeira
   (a regra existe para o review não virar laço) e registrar o achado como pendência que nasce atividade.
+- **AE. A perna da PO sumia da medição em modo teste.** A PO abre a atividade com o slug comum e `marcarTeste` o renomeia para
+  `-teste-N` logo depois; o primeiro `atividade` do jsonl vem com o slug sem sufixo e o `medir` jogava fora a perna inteira
+  da PO (8 min, US$ 1,37; PO-1/PO-1b "campo ausente"). Corrigido em 5140420 (`eventosDoSlug`: o slug sem sufixo é a mesma
+  atividade), implantado como `g29p`; a rodada 1 foi remedida (8 pernas, placar 48 de 57). Falta a mesma regra no
+  `Segmentador` da web (as duas andam juntas).
+- **AF. O juiz não rodou no fim da rodada.** Com gabarito o juiz lê as 57 conferências e a trajetória inteira; o `fechar()`
+  da ponte esperava 90 s e saía calado (`sair(0)`), sem `juiz.json` nem `juiz-erro`. Corrigido em 5140420: em rodada de
+  teste a espera vai a 6 min e o esgotamento vira `juiz-erro` no jsonl; implantado como `g29p`. O juiz da rodada 1 foi
+  rodado à mão (`/tmp/juiz-r1.mjs` na VPS).
+- **AG. O fim da rodada termina o turno como "erro durante a execução".** A recusa de `concluir_atividade` seguida da
+  interrupção da query faz o SDK devolver `error_during_execution`, e o `turno-fim` grava "(terminou com problema)". É
+  cosmético, mas engana quem lê o log: o fim da rodada deveria fechar com `subtype: 'rodada-de-teste'`.
