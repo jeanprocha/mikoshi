@@ -1206,7 +1206,13 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
   gancho só evita contar em dobro), implantado como `g29j`; vale a partir do reinício da ponte.
 - **W. Modelos por variável na VPS.** `MIKOSHI_MODELO_*` não estão definidas na VPS: valem os padrões do código
   (techlead e QA Sonnet). Decidir se ficam no `.env` do vigia.
-- **X. Régua.** `REGUA.md` ainda sem a coluna do juiz; a comparação `--diff-contra` entre rodadas ainda não rodou.
+- **X. Régua.** `REGUA.md` sem a coluna do juiz. Corrigido em 526dc98: a ponte lê o `juiz.json` da rodada se já existe e o juiz
+  preenche a célula quando termina depois (`preencherJuizNaRegua`); implantado como `g29n`. A comparação `--diff-contra`
+  entre rodadas ainda não rodou.
+- **AA. Filtro montado com a descrição do caso.** O techlead deu como `caso` uma descrição ("…(número e loja)…") e o comando
+  montado `--filter="…"` com parênteses deu "No tests found": ele reprovou a fase 2, que tinha passado, e a refez com Opus
+  (50 s, US$ 0,51). Corrigido em 526dc98: metacaracteres escapados nos corredores em que o caso é padrão (phpunit, vitest,
+  jest, node, go) e, em php/py/go, `caso` precisa ser o nome do método; implantado como `g29n`.
 - **Y. Repositório sem suíte.** A regra do teste exigiu um arquivo de teste na fase 1 (Ctrle, PHP legado, sem suíte) e o
   techlead inventou `api/v1/testes/PendenciaDaOsSintaxeTest.php` só para passar. Corrigido: situação `sem-suite` em
   `decidir_teste` (arquivo de código, prova pelo comoProvar, comando só `php -l`); implantado como `g29l`.
