@@ -1219,5 +1219,9 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
 - **Z. Chamadas em paralelo passam menos pelo gancho.** Confirmado no techlead: 2 `observar_projeto` no mesmo turno, 1
   `hook-observacao`. A contagem no handler (V) cobre; o gancho fica como diagnóstico.
 
-As correções T, U, V e Y foram implantadas durante a rodada (ponte reiniciada na entrega para a QA), então valem
-a partir da QA desta rodada e por inteiro na rodada 2.
+As correções T, U, V, Y, S, X e AA foram implantadas durante a rodada. O `.interromper` NÃO recarrega código (só troca
+de sessão no mesmo processo): a ponte foi morta às 17:32 UTC, na QA, e o vigia a reergueu com o código novo — então
+valem a partir da QA desta rodada e por inteiro na rodada 2.
+- **AB. A QA citou uma prova da rodada 0.** Aos 18 s de perna, com o código antigo, a QA tentou aprovar com
+  `provas/tela-20261028-084132` (da rodada 0): outro sintoma de S — a fechada recente com discovery entrava no contexto.
+  Coberto por S; conferir na rodada 2 que a QA não cita nada de fora da atividade.
