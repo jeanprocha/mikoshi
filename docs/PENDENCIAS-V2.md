@@ -945,3 +945,17 @@ inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
     justificou no `escopo_de_teste`. Em 27/10 o revisor rodou as duas suítes completas duas vezes: ~19 min.
 - Avaliado e descartado: o custo da troca de perna. Medido no JSONL da REIN, entre o evento `agente` e a primeira
   ferramenta da perna passam 4 a 9 s; nove pernas são ~1 min. Não é alavanca.
+
+### Itens 17 e 18 (28/10): o techlead usa os grupos paralelos; modelo por momento, com Haiku onde for rotina
+
+17. **O techlead roda os grupos paralelos que o plano traz.** `definir_fases` já grava `paralelizavel` (fases do mesmo
+    repositório sem arquivo em comum); o contrato e a descrição de `executar_fases` passam a mandar: "grupo pronto
+    (todas as dependências ok) roda junto, por `executar_fases`; em série só o que o plano não agrupou". A Arquiteta
+    declara independência sempre que os arquivos citados não se cruzam (a regra "na dúvida, declare a dependência" vale
+    só quando ela não sabe quais arquivos a fase toca).
+18. **Modelo por momento, configurável, e Haiku onde a decisão vem pronta.** Hoje: PO e Arquiteta em Opus (decisão 1 e
+    2 do G29), techlead e QA em Sonnet. Entra uma régua por perna com variável de ambiente (`MIKOSHI_MODELO_PO`,
+    `MIKOSHI_MODELO_ARQUITETA_PLANO`, `_TRIAGEM`, `_FECHAMENTO`, `MIKOSHI_MODELO_TECHLEAD`, `MIKOSHI_MODELO_QA`) e padrões
+    novos para experimentar: **triagem, techlead e QA em Haiku** (`claude-haiku-4-5`); plano, review e PO ficam em Opus
+    até medir. Medir na próxima atividade: custo e tempo por papel, e se a triagem e o techlead erraram mais (tentativas,
+    recusas, achados do review). Se o Haiku segurar, o próximo degrau é a PO em Sonnet.
