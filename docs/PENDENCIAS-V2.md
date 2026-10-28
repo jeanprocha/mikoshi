@@ -959,3 +959,16 @@ inicial (CLAUDE.md, .IA, os moldes citados) e o vitest subindo.
     novos para experimentar: **triagem, techlead e QA em Haiku** (`claude-haiku-4-5`); plano, review e PO ficam em Opus
     até medir. Medir na próxima atividade: custo e tempo por papel, e se a triagem e o techlead erraram mais (tentativas,
     recusas, achados do review). Se o Haiku segurar, o próximo degrau é a PO em Sonnet.
+
+### Itens 19 a 22 (28/10)
+
+19. **Gravar os prompts na pasta da atividade:** `prompts/NN-<papel>[-<momento>].md` com o system prompt e o prompt de
+    abertura de cada perna; `prompts/dev-fase-N[-tN].md` com o pacote do dev; `prompts/revisor-N.md` e `prompts/qa.md`.
+20. **`npm run medir -- <slug>`:** relatório pronto de uma atividade (tempo por perna, modelo × ferramenta, custo por
+    papel e fase, contexto por chamada, observações e recusas por perna, esperas pelo Jean, provas da QA), comparável
+    entre atividades.
+21. **Atividade de teste na REIN**, que usa todas as ferramentas (Ctrle `api/v1`, Ctrle7Api, Ctrle7Web; tela e API;
+    documentação; pendência) e para no gate do merge sem merge: é a régua para medir cada rodada de melhorias. Texto e
+    gabarito em `docs/G29-ATIVIDADE-DE-TESTE-REIN.md`.
+22. **Frequência da web mais legível:** depois das pernas, o Jean não acompanha bem o fluxo. Seções por perna (papel,
+    modelo, duração, custo), marcos em destaque, detalhe mecânico recolhido, "agora" fixo, filtro por papel.
