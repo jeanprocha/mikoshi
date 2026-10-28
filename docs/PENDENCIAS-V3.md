@@ -95,6 +95,20 @@ rodada de teste; `perguntar_ao_jean` recusa opção de correção depois da roda
 (`fasesQueFiltramPorBancoSemMedida`, só com ambiente declarado e sem `observacoes/consultas-ao-ambiente.md`). Os outros
 cinco (1.3, 1.4, 1.5, 1.7, 1.8) ficam para antes da rodada 2.
 
+**Da primeira atividade real depois das correções** (`rein-2026-10-28-prepare-a-api-v1-do-ctrl-e-…`, 21:01 → 23:19 UTC,
+2h18m, US$ 22,71, 51 min de espera pelo Jean, 11 cartões, 0 de 7 critérios provados; merge na 6.6.0.1 com C1, C2, C4 e C6
+em pendência, por escolha do Jean no cartão das 23:08). O plano levou 15 min do ok da SPEC ao cartão (a rodada 1 levou
+14m35s na mesma perna): 8 min de discovery, 4 min de geração e registros, e 2,5 min em três recusas seguidas do
+`aprovar_plano`. Achados novos, na mesma lista:
+
+| # | Item | Onde | Pronto quando |
+|---|---|---|---|
+| 1.9 | **AJ**: `aprovar_plano` recusa um campo por vez (frase falada > 300, depois `contrato.nasce_em` com nome composto "Ctrle (api/v1, branch 6.6.0.1)", depois falta do Core nos consumidores) e cada recusa regera o pedido inteiro (~10 mil caracteres, ~35 s de Opus). Validar tudo numa passada e devolver todas as recusas juntas; `nasce_em` aceita o nome do repositório como prefixo. | `arquiteta.ts`, handler de `aprovar_plano` (`validarContrato`, teto de `fraseParaOJean`) | Simulação com os três erros juntos recebe UMA recusa listando os três. |
+| 1.10 | **AK**: o cartão do plano mostra a seção do contrato duas vezes, e a segunda sob o título "A SPEC mudou depois do seu ok" (o bloco D5, feito para a SPEC que voltou ao discovery). Na REIN é sempre assim, porque a PO sobe o contrato "a confirmar pela Arquiteta". O Jean leu como mudança nas costas dele. O bloco D5 não repete a seção do contrato que o próprio cartão já traz; quando é só ela, diz "a seção do contrato que a PO deixou para a Arquiteta entrou na SPEC; o ok do plano é o ok dela". A regra (texto não reabre o gate, critério reabre) fica. | `arquiteta.ts` (`specMudou`, `specDepoisDoOk`) | Cartão de plano com contrato pendente traz a seção uma vez e sem o título "mudou". |
+| 1.11 | **AL**: a 1.2 não cobre a fase de PROVA. Às 22:45 a pergunta ofereceu "refazer a prova com OS 1 e loja 3, custa uma fase"; o Jean aceitou; às 23:08 `acrescentar_fase` recusou por "uma rodada de correção por review". A atividade fechou sem prova com uma correção autorizada. Ou a regra admite fase de prova (origem `medicao`, que o 0.2 já cogitou) depois do review, ou a pergunta não oferece o que vai ser recusado. | `arquiteta.ts`, `ferramentas-fechamento.ts` (`rodadaDeCorrecaoDoReviewJaRodou`, `perguntar_ao_jean`) | Simulação: pergunta depois do review com opção de fase de prova → ou a fase entra, ou a opção não aparece. |
+| 1.12 | **AM**: o juiz estourou os 90 s numa atividade real ("tempo esgotado (90 s): o processo saiu antes de o juiz terminar") e o backlog ficou sem `JUIZ.md` e sem nota. O AF só alongou para 6 min nas rodadas de teste. Mesma espera fora do modo teste. | `ponte-arquiteta.mjs` (`juiz.aoProcessoFim`, `demorado`), `ponte/juiz.mjs` (`TIMEOUT_FECHAR_MS`) | `JUIZ.md` gravado no backlog de uma atividade real. |
+| 1.13 | **AN**: a Arquiteta em triagem (Haiku) perguntou ao Jean três vezes em 5 min o que a regra já responde (commit manual fora da Mikoshi; fase 6 impossível porque o executor não dá push; "marco a fase 5 como falhou?") e a terceira esperou 10,5 min. A perna de triagem conhece o que ela não pode (sem `consolidar`/`publicar_branch`, push negado ao executor) e devolve a fase de ambiente ao fechamento sem perguntar. | `ponte/metodologia.md` (triagem), prompt da perna `arquiteta/triagem` | Rodada 2 com fase de ambiente e 0 perguntas na triagem. |
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)
