@@ -1128,3 +1128,10 @@ R. **O mapa de testes existe no `ambientes.json` da REIN e o item 16 não o caso
   escrever; o dev escreve só aquele caso e roda só aquele arquivo. Revisão das suítes como atividade por repositório
   (Api primeiro), com o `mapaDeTestes` por classe como produto. Em aberto: o techlead decide e o dev escreve, ou o
   techlead escreve o teste ele mesmo.
+- **Modo teste e régua (28/10, respostas à lista de decisões):** rodadas de teste não são atividade documentada no
+  repositório; medições, instantâneos e régua ficam só na VPS (`~/regua/`). Modelo da QA: a Arquiteta escolhe no plano
+  (Sonnet por padrão). Ordem: as correções A a F e M a O primeiro; depois replanejar o modo teste já sobre a ponte
+  corrigida. Fim da rodada: devolver no gate do merge e fechar sem merge, branches guardadas como tag. Dublê aprova só
+  leitura e teste05/preview; ritmo 20 s. A etapa "execução" para em `entregar_para_qa` (a Mikoshi define pelo fluxo e
+  revê no modo teste). Triagem em Haiku, mapeada para acompanhar. Revisão das suítes como atividade real na Ctrle7Api,
+  depois das correções. Push das branches `g29-agentes` feito em 28/10 (mikoshi e mikoshi-web).
