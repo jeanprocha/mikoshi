@@ -1193,7 +1193,9 @@ Aberta pela CLI às 16:13 UTC sem clique do Jean; o dublê aprovou a SPEC em 20 
 - **S. Contaminação entre rodadas.** A PO e a Arquiteta acharam a rodada 0 (backlog, `~/regua/`, clones com a branch
   `mikoshi/<slug>`) e passaram a citá-la ("a rodada 0 desta mesma pedida está em…"). Em modo teste as rodadas anteriores
   da mesma referência não podem aparecer: esconder do observador, do contexto do projeto e do `procurar_consumidores`
-  as pastas da régua e do backlog da referência, e as branches `mikoshi/*-teste-*` dos clones.
+  as pastas da régua e do backlog da referência, e as branches `mikoshi/*-teste-*` dos clones. Corrigido em b88bbb9
+  (`rodadasEscondidas`: contexto do projeto sem as outras rodadas; envelope recusa `~/regua/<ref>`, `~/backlog/<slug>` e
+  `~/atividades/<slug>` delas), implantado como `g29m`; as branches dos clones ficam (git grep só vê a árvore).
 - **T. Reescrita por seção (H) recusa "decisoes".** A regra "SPEC sem critérios" barra a reescrita da seção de decisões
   mesmo com os critérios intactos: a regra tem de olhar só a seção que muda.
 - **U. Máscara de segredos pega o que não é segredo.** `segredos.env` tem valores de 4–7 caracteres (`teste05`,

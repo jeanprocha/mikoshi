@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 14:05
+Da rodada 1 de teste da REIN: `decidir_teste` ganhou a situação `sem-suite` (repositório sem suíte: arquivo de código, prova pelo comoProvar, comando só `php -l`); "SPEC — decisoes" não cai mais na recusa de "sem critérios"; a máscara •••• só troca senha/token/chave; o teto de observações conta na ferramenta (paralelo não escapa); em rodada de teste as outras rodadas da referência (régua, backlog) ficam escondidas e o envelope as recusa.
+
 ## 2026-10-28 13:11
 Rodada de teste (modo teste): atividade com slug `-teste-N` tem os cartões respondidos por um dublê do Jean (aprova, escolhe a recomendada; comando no ambiente só de leitura ou no teste05) e NUNCA faz merge: o gate do merge volta "rodada de teste: sem merge" e a plataforma fecha a atividade, mede (`medir` + gabarito) e grava a régua em ~/regua. Instantâneos da pasta e das branches a cada marco. Nada muda para você fora de uma rodada de teste.
 
