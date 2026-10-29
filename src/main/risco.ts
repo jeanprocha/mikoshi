@@ -572,18 +572,41 @@ const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
  * linha), o suficiente para achar onde um `ps` começa e onde o trecho dele
  * termina, sem reimplementar o tokenizador inteiro só para isto.
  */
+// PENDENCIAS-V3 1.27 (BB, prova da P2b, 29/10): a forma antiga olhava TUDO depois do `ps`, inclusive os estágios seguintes do
+// pipe — `ps -eo pid,lstart,cmd | grep php-fpm` e `ps -o pid,lstart,cmd -C php-fpm8.5 | head -5` caíam por causa do `grep` e do
+// `head` (palavras com "e"), e o techlead não pôde medir o reload do php-fpm. Agora só o estágio do `ps` conta, e nele: o
+// `environ` em qualquer argumento (`-o environ`, `-o pid,environ`) ou a opção BSD solta com "e" no PRIMEIRO argumento
+// (`ps e`, `ps eww`, `ps auxe`). `-e`/`-eo` (todos os processos), `-C`, `aux` e `-o pid,lstart,cmd` são leitura.
 function psComOpcaoDeAmbiente(comando: string): boolean {
   for (const trecho of comando.split(/[;&\n]+/)) {
-    const m = trecho.trim().match(/^ps\b(.*)$/i)
-    if (!m) continue
-    const args = m[1].split(/[\s|]+/).filter(Boolean)
-    if (
-      args.some((arg) => /environ/i.test(arg) || (/^[a-zA-Z]+$/.test(arg) && arg.includes('e')))
-    ) {
-      return true
+    for (const estagio of trecho.split('|')) {
+      const m = estagio.trim().match(/^ps\b(.*)$/i)
+      if (!m) continue
+      const args = m[1].split(/\s+/).filter(Boolean)
+      if (args.some((arg) => /environ/i.test(arg))) return true
+      // Opção BSD solta com "e" (`e`, `eww`, `auxe`): palavra só de letras que não é o VALOR da opção anterior
+      // (`-C php-fpm8.5`, `-o user`, `-u jean`, `-p 12`) — assim `ps -C node` e `ps -o user` seguem leitura.
+      const recebeValor = /^-(?:C|p|u|U|g|G|t|s|q|o|O|-pid|-ppid|-user|-group|-tty|-sid|-format|-sort|-cols|-rows|-width|-lines|-quick-pid)$/
+      for (let i = 0; i < args.length; i++) {
+        const arg = args[i]!
+        if (!/^[a-zA-Z]+$/.test(arg) || !arg.includes('e')) continue
+        if (i > 0 && recebeValor.test(args[i - 1]!)) continue
+        return true
+      }
     }
   }
   return false
+}
+
+/**
+ * PENDENCIAS-V3 1.27 (BB): `LC_ALL=C find … | sort | xargs md5sum` era "irreversível" só pelo prefixo `LC_ALL=C` — a mesma linha
+ * com `env LC_ALL=C sort` passava. Atribuições de ambiente na frente de um comando (`NOME=valor cmd …`) não mudam o que o
+ * comando é: saem antes de classificar o trecho como leitura. Só prefixo seguido de comando; `a=b` sozinho não é leitura.
+ */
+const PREFIXO_DE_AMBIENTE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)+(?=\S)/
+
+function semPrefixoDeAmbiente(trecho: string): string {
+  return trecho.replace(PREFIXO_DE_AMBIENTE, '')
 }
 
 /** Apagar/mover arquivos: reversível SE conseguirmos identificar os alvos. */
@@ -799,7 +822,7 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
 }
 
 function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
-  let t = trecho.trim()
+  let t = semPrefixoDeAmbiente(trecho.trim())
   if (!t) return true
 
   // Literal solto de saída: 'CONTAS:', "Arquivos: {0}"

@@ -598,6 +598,24 @@ try {
   await L.chamar('perguntar_ao_jean', { pergunta: 'A C1 pode mostrar só a versão do web nesta atividade?' })
   const respJean = await L.chamar('responder_triagem', { decisao: 'jean', texto: 'O Jean decidiu: a C1 mostra só a versão do web por enquanto.' })
   ok('responder_triagem "jean" depois de perguntar_ao_jean: aceita', respJean.includes('respondida (jean)') && estado.lerTriagem(L.pastaAtiva()).valor.resposta?.decisao === 'jean', respJean)
+
+  // PENDENCIAS-V3 1.28 (BC, prova da P2b): ação do Jean no servidor nunca é botão no imperativo — e o techlead tem o cartão "faça você".
+  const imperativa = await L.chamarCompleto('perguntar_ao_jean', { pergunta: 'A Api está publicada; falta só o reload do php8.5-fpm (sudo). Você faz agora?', opcoes: [{ rotulo: 'Faça o reload', porque: 'Deixe C1 completo e eu sigo com a prova.' }, { rotulo: 'Depois', porque: 'A atividade fica parada aqui.' }] })
+  ok('(BC) perguntar_ao_jean com ação no servidor e opção no imperativo ("Faça o reload") recusa, pedindo "Rodei"/"Ainda não" ou o executar_no_ambiente', imperativa.erro && imperativa.texto.includes('imperativo') && imperativa.texto.includes('"Rodei"') && imperativa.texto.includes('executar_no_ambiente') && L.perguntas.every((p) => !/Faça o reload/.test(p.texto ?? '')), imperativa.texto)
+  const perguntasAntesDoJean = L.perguntas.length
+  L.fila.push({ texto: 'Rodei — pronto, recarreguei agora.' })
+  const noPassado = await L.chamarCompleto('perguntar_ao_jean', { pergunta: 'Falta só o reload do php8.5-fpm (sudo), que é seu. Já rodou?', opcoes: [{ rotulo: 'Rodei', porque: 'A atividade segue e confere.' }, { rotulo: 'Ainda não', porque: 'A atividade espera.' }] })
+  ok('(BC) a mesma pergunta com opções no passado vai ao Jean', !noPassado.erro && L.perguntas.length === perguntasAntesDoJean + 1, noPassado.texto)
+  L.papel({ papel: 'techlead' })
+  L.fila.push({ texto: 'Rodei — feito às 16:20.' })
+  const facaVoce = await L.chamarCompleto('executar_no_ambiente', { ambiente: 'homologacao', comando: 'sudo systemctl reload php8.5-fpm', porque: 'opcache.validate_timestamps=0: o código novo só vale depois do reload, que exige sudo.' })
+  const cartaoFacaVoce = L.perguntas.at(-1)
+  ok('(BC) executar_no_ambiente com sudo vira o cartão "faça você": comando exato, botões Rodei / Ainda não, e nada roda', !facaVoce.erro && facaVoce.texto.includes('disse que RODOU') && facaVoce.texto.includes('não medição') && facaVoce.texto.includes('consultar_ambiente') && cartaoFacaVoce?.texto.includes('sudo systemctl reload php8.5-fpm') && cartaoFacaVoce?.texto.includes('é SEU') && JSON.stringify(cartaoFacaVoce?.opcoes.map((o) => o.rotulo)) === '["Rodei","Ainda não"]', `${facaVoce.texto}\n${JSON.stringify(cartaoFacaVoce)}`)
+  ok('(BC) a resposta do Jean fica registrada em observacoes/consultas-ao-ambiente.md como "comando do Jean"', existsSync(join(L.pastaAtiva(), 'observacoes', 'consultas-ao-ambiente.md')) && /comando do Jean[\s\S]*sudo systemctl reload php8\.5-fpm[\s\S]*Rodei — feito às 16:20/.test(readFileSync(join(L.pastaAtiva(), 'observacoes', 'consultas-ao-ambiente.md'), 'utf8')))
+  L.fila.push({ texto: 'Ainda não — só depois do almoço.' })
+  const aindaNao = await L.chamarCompleto('executar_no_ambiente', { ambiente: 'homologacao', comando: 'sudo systemctl reload php8.5-fpm', porque: 'opcache.validate_timestamps=0: o código novo só vale depois do reload, que exige sudo.' })
+  ok('(BC) "Ainda não" devolve sem dar o passo por feito', !aindaNao.erro && aindaNao.texto.includes('ainda NÃO rodou') && aindaNao.texto.includes('não dê o passo por feito'), aindaNao.texto)
+  L.papel({ papel: 'arquiteta', momento: 'triagem' })
   ok('a bola voltou ao techlead (2ª triagem) e a conta é 2', L.ativ().agente === 'techlead' && L.ativ().triagens === 2)
 
   // A terceira: pendência — de uma fase (a 4) que falhou três vezes. O techlead a FECHA com passou:true citando a triagem,
@@ -2594,7 +2612,8 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const semSuiteComTeste = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'sem-suite', redundancia: 'o repositório não tem suíte' })
     ok('(Y) "sem-suite" com arquivo de teste recusa (é para repositório SEM suíte)', semSuiteComTeste.erro && semSuiteComTeste.texto.includes('repositório SEM suíte'), semSuiteComTeste.texto)
     const semSuiteComandoRuim = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'api/v1/recursos/Pendencias.php', caso: 'GET /pendencias?idos= devolve número e loja', situacao: 'sem-suite', redundancia: 'o repositório não tem suíte', comando: 'php artisan test' })
-    ok('(Y) "sem-suite" só aceita php -l como comando', semSuiteComandoRuim.erro && semSuiteComandoRuim.texto.includes('checagem de sintaxe'), semSuiteComandoRuim.texto)
+    // BA (1.26): o lab declara ./suite-lab.sh, então "sem-suite" cai antes, na regra do repositório com suíte (a do php -l fica para repositório sem declarado).
+    ok('(Y/BA) "sem-suite" num repositório com comando declarado recusa antes de olhar o comando', semSuiteComandoRuim.erro && semSuiteComandoRuim.texto.includes('declara comando de teste'), semSuiteComandoRuim.texto)
     const deAmbiente = await LR.chamarCompleto('decidir_teste', { numero: 3, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'estendido', redundancia: 'nenhum' })
     ok('(R) fase de ambiente não tem teste a decidir', deAmbiente.erro && deAmbiente.texto.includes('não tem teste a decidir'), deAmbiente.texto)
     ok('(R) nada foi gravado pelas recusas', LR.ativ().fases.every((f) => f.testeDecidido === undefined))
@@ -2613,6 +2632,29 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const phpunitComEspaco = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/UnitLab.php', caso: 'passa com espaço', situacao: 'ja-coberto', redundancia: 'o caso test_passa já cobre' })
     ok('(AX) phpunit clássico: caso com espaço continua recusado como nome de método', phpunitComEspaco.erro && phpunitComEspaco.texto.includes('NOME do método'), phpunitComEspaco.texto)
     ok('(AX) ehArquivoPest: it(…) no arquivo ou tests/Pest.php no repositório; .mjs nunca', techleadMod.ehArquivoPest(LR.proj, 'tests/PestLab.php') && !techleadMod.ehArquivoPest(LR.proj, 'tests/UnitLab.php') && !techleadMod.ehArquivoPest(LR.proj, 'tests/feature1.test.mjs'))
+
+    // PENDENCIAS-V3 1.26 (BA, prova da P2b): `sem-suite` é do repositório (o lab declara ./suite-lab.sh → recusa); a fase sem teste é `sem-teste`,
+    // que não monta corredor nenhum e aceita uma LEITURA como comando.
+    const semSuiteComDeclarado = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'provas/assinatura.txt', caso: 'md5 agregado da árvore', situacao: 'sem-suite', redundancia: 'a fase só mede a árvore e grava a assinatura em provas/' })
+    ok('(BA) "sem-suite" num repositório que declara comando de teste recusa, apontando "sem-teste"', semSuiteComDeclarado.erro && semSuiteComDeclarado.texto.includes('declara comando de teste') && semSuiteComDeclarado.texto.includes('"sem-teste"') && semSuiteComDeclarado.texto.includes('./suite-lab.sh'), semSuiteComDeclarado.texto)
+    const semTesteComEscrita = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'provas/assinatura.txt', caso: 'md5 agregado da árvore', situacao: 'sem-teste', redundancia: 'a fase só mede a árvore e grava a assinatura em provas/', comando: 'rm -rf provas' })
+    ok('(BA) "sem-teste" com comando que não é leitura recusa', semTesteComEscrita.erro && semTesteComEscrita.texto.includes('é uma LEITURA'), semTesteComEscrita.texto)
+    const semTesteComCorredor = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'provas/assinatura.txt', caso: 'md5 agregado da árvore', situacao: 'sem-teste', redundancia: 'a fase só mede a árvore e grava a assinatura em provas/', comando: './suite-lab.sh' })
+    ok('(BA) "sem-teste" com o corredor como comando recusa (nenhum corredor roda numa fase sem teste)', semTesteComCorredor.erro && semTesteComCorredor.texto.includes('é uma LEITURA'), semTesteComCorredor.texto)
+    const semTesteArquivoDeTeste = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'sem-teste', redundancia: 'a fase só mede a árvore e grava a assinatura em provas/' })
+    ok('(BA) "sem-teste" com arquivo de teste recusa (é para fase SEM teste a escrever)', semTesteArquivoDeTeste.erro && semTesteArquivoDeTeste.texto.includes('fase SEM teste'), semTesteArquivoDeTeste.texto)
+    const semTeste = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'provas/assinatura.txt', caso: 'md5 agregado da árvore', situacao: 'sem-teste', redundancia: 'a fase só mede a árvore e grava a assinatura em provas/', comando: 'cat README.md' })
+    ok('(BA) "sem-teste" com leitura: aceita, grava e diz que nenhum corredor roda e que a leitura é anexada', !semTeste.erro && semTeste.texto.includes('Fase SEM teste: nenhum corredor roda') && semTeste.texto.includes('roda a leitura `cat README.md`') && LR.ativ().fases[0].testeDecidido?.situacao === 'sem-teste' && LR.ativ().fases[0].testeDecidido?.comando === 'cat README.md', semTeste.texto)
+    const semTesteSemComando = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'dist/index.html', caso: 'build de produção com COMMIT.txt', situacao: 'sem-teste', redundancia: 'empacotamento, não comportamento: nenhum caso da suíte cobre o build' })
+    ok('(BA) "sem-teste" sem comando: aceita um arquivo que ainda não existe, sem corredor', !semTesteSemComando.erro && semTesteSemComando.texto.includes('nenhum corredor roda') && !semTesteSemComando.texto.includes('roda a leitura'), semTesteSemComando.texto)
+    const montadoSemTeste = techleadMod.comandoDoTesteDecidido('`./suite-lab.sh` passa', { arquivo: 'provas/assinatura.txt', caso: 'md5', situacao: 'sem-teste', comando: 'cat README.md' }, ['./suite-lab.sh'], LR.proj)
+    const montadoSemTesteVazio = techleadMod.comandoDoTesteDecidido('`./suite-lab.sh` passa', { arquivo: 'dist/index.html', caso: 'build', situacao: 'sem-teste' }, ['./suite-lab.sh'], LR.proj)
+    ok('(BA puro) comandoDoTesteDecidido em sem-teste: a leitura como está, ou nada — nunca o corredor do plano/declarado', montadoSemTeste.comando === 'cat README.md' && montadoSemTeste.montado === 'cat README.md' && montadoSemTesteVazio.comando === null && montadoSemTesteVazio.montado === null, JSON.stringify([montadoSemTeste, montadoSemTesteVazio]))
+    const blocoSemTeste = techleadMod.blocoDoTesteDecididoParaODev({ arquivo: 'provas/assinatura.txt', caso: 'md5 agregado', situacao: 'sem-teste', redundancia: 'só mede', comando: 'cat README.md', em: 'x', tentativa: 1 }, 'cat README.md', '/home/x/atividades/a/provas')
+    ok('(BA puro) o bloco do dev em sem-teste diz "NÃO tem teste a escrever", "não rode a suíte", "fase sem teste" e a leitura', blocoSemTeste.includes('NÃO tem teste a escrever') && blocoSemTeste.includes('não rode a suíte') && blocoSemTeste.includes('fase sem teste') && blocoSemTeste.includes('roda `cat README.md`'), blocoSemTeste)
+    ok('(BA puro) ehComandoDeLeituraDaFase: cat/md5sum/php -l/git status sim; rm, corredor e redirecionamento não', ['cat x.txt', 'md5sum app/a.php', 'php -l provas/prova.php', 'git status --short', 'grep -rl Pendência dist/assets'].every((c) => techleadMod.ehComandoDeLeituraDaFase(c)) && ['rm -rf x', './suite-lab.sh', 'cat x > y', 'php artisan test', 'cat a && rm b'].every((c) => !techleadMod.ehComandoDeLeituraDaFase(c)))
+    // Volta a fase 1 ao teste que as seções seguintes esperam.
+    await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'cria feature1', situacao: 'ja-coberto', redundancia: 'o caso já existe e prova a fase' })
 
     // ---- a decisão grava na fase e no plano.json, e monta o comando do arquivo/caso ---------------------------------------------------
     const decidida = await LR.chamar('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'cria feature1 de novo', situacao: 'estendido', redundancia: 'os casos "cria feature1" e "lê feature1" não conferem o texto da fase; este caso confere' })

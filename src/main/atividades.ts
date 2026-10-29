@@ -18,6 +18,7 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
+import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 
 /**
  * PENDENCIAS-V2 item 13 (decisão do Jean, 28/10, "só duas revisões"): UM review final por atividade na atividade conduzida por
@@ -386,7 +387,7 @@ export type TesteDecidido = {
    * `novo` (arquivo novo), `estendido` (caso novo num arquivo existente), `ja-coberto` (um caso que já existe prova a fase: o dev
    * não escreve teste) ou `sem-suite` (repositório sem suíte: `arquivo` é o de código que a fase prova; o comando, se houver, é `php -l`).
    */
-  situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite'
+  situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste'
   /** Por que o caso não repete um teste que já existe na área (até `TETOS_DOS_AGENTES.redundanciaDoTeste`). */
   redundancia: string
   /** O comando exato, quando o techlead o deu (aceito pelo repositório); sem ele, `executar_fase` monta sobre o corredor. */
@@ -2477,6 +2478,25 @@ export class AtividadeService {
   }
 
   /** Grava o plano em fases. Estado vai para "aguardando-ok" — o gate principal (§0.3/§1). */
+  /**
+   * PENDENCIAS-V3 1.29 (BD, prova da P2b, 29/10): as tabelas que a instrução da fase manda consultar/escrever por SQL e cujo schema
+   * ninguém leu nesta atividade (`observacoes/consultas-ao-ambiente.md`, onde toda `consultar_ambiente` fica registrada — inclusive
+   * a resposta automática "Colunas de `t`"). Só em atividade com ambiente (sem banco não há o que consultar) e fora da fase de
+   * documentação. Vazio = pode gravar.
+   */
+  private sqlSemSchemaNaFase(a: Atividade, f: { instrucao: string; documentacao?: boolean }): string[] | null {
+    if (!a.ambiente || f.documentacao) return null
+    let consultas = ''
+    try {
+      const caminho = join(a.pasta, 'observacoes', 'consultas-ao-ambiente.md')
+      if (existsSync(caminho)) consultas = readFileSync(caminho, 'utf8')
+    } catch {
+      consultas = ''
+    }
+    const faltam = tabelasSemSchemaConsultado(f.instrucao, consultas)
+    return faltam.length ? faltam : null
+  }
+
   definirFases(
     fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[] }>,
     testeFinal: string,
@@ -2639,6 +2659,11 @@ export class AtividadeService {
       }
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
+    }
+    // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
+    for (const [i, f] of fases.entries()) {
+      const semSchema = this.sqlSemSchemaNaFase(a, f)
+      if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase ${i + 1}`, f.nome, semSchema) }
     }
 
     // G.29 melhorias por agente, bloco 1: o plano diz as convenções de cada fase de código (ou diz que não há).
@@ -3033,6 +3058,9 @@ export class AtividadeService {
           mensagem: `fase acrescentada ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente (a fase 20 da P2b perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com enviar_ao_ambiente/executar_no_ambiente, sem executor) ou reescreva a instrução sem publicar.`
         }
       }
+      // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.
+      const semSchema = this.sqlSemSchemaNaFase(a, f)
+      if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase acrescentada ${i + 1}`, f.nome, semSchema) }
       if (f.so_comentario) {
         // A conferência de "só comentário" é feita no git do repositório da fase: sem git (ambiente, pasta-raiz) ou
         // misturada com documentação (que tem regra própria) ela não teria o que medir.

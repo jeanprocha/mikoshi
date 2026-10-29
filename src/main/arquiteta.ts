@@ -59,6 +59,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
+import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -289,6 +290,18 @@ const FRASE_NIVEIS_DE_ACHADO =
 const CAMINHO_AMBIENTE_MJS = './ambiente.mjs'
 /** O único botão que faz `executar_no_ambiente` rodar o comando (o texto da resposta começa por ele). */
 const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
+/**
+ * PENDENCIAS-V3 1.28 (BC, prova da P2b, 29/10): o reload do php8.5-fpm exige sudo, que a guarda recusa sempre, e o techlead não
+ * tinha como pedir ao Jean — foi triagem (Haiku, sessão nova, US$ 0,53, duas trocas de perna) para um `perguntar_ao_jean` cujo
+ * cartão dizia "Faça o reload": um clique que não roda nada e que a Arquiteta tomou como feito. Comando que é do Jean (sudo,
+ * systemctl, service) vira o cartão "faça você", de CONFIRMAÇÃO no passado — "Rodei" / "Ainda não" —, e a atividade só segue
+ * com o "Rodei", que é relato dele: quem chamou mede em seguida (`ps -o pid,lstart,comm -C …`).
+ */
+const ROTULO_RODEI = 'Rodei'
+const COMANDO_DO_JEAN = /^(?:sudo|doas|systemctl|service|reboot|shutdown)\b/i
+/** Uma opção no imperativo, pedindo ao Jean uma ação fora da plataforma — o botão que não roda nada e passa por feito. */
+const OPCAO_NO_IMPERATIVO = /^(?:fa[çc]a|fazer|rode|rodar|execute|executar|reinicie|reiniciar|recarregue|recarregar|publique|publicar|suba|subir|aplique|aplicar)\b/i
+const PERGUNTA_DE_ACAO_NO_SERVIDOR = /\b(?:sudo|reload|recarreg\w*|reinici\w*|restart|systemctl|service|opcache|php-?fpm|no servidor)\b/i
 /** O único botão que faz `publicar_no_ambiente` rodar o plano (o texto da resposta começa por ele). Diferente de 'Executar' de propósito: um clique num comando avulso nunca vale para um plano. */
 const ROTULO_EXECUTAR_O_PLANO = 'Executar o plano'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
@@ -2792,6 +2805,30 @@ export function fasesQueFiltramPorBancoSemMedida(
       return `- fase ${i + 1} ("${f.nome}"): a instrução filtra por campo e valor de banco ("${trecho}") e esta atividade ainda não mediu o banco — rode consultar_ambiente (tipo sql, ambiente "${a.ambiente}") para ver os valores que EXISTEM (rodada 1 da REIN: o plano mandou \`versao = 3\` e todas as pendências reais eram \`versao = 1\`), cite a medida na instrução e grave o plano de novo.`
     })
     .join('\n')
+}
+
+/**
+ * BD (1.29): as colunas de cada tabela da consulta que falhou por coluna desconhecida — pela MESMA `sql` da ponte (a guarda só
+ * aceita SELECT com limite; `information_schema` é leitura). Tenta a forma MariaDB e, recusada, a do SQL Server. Até 3 tabelas;
+ * o que não der para ler fica de fora, sem derrubar a resposta original.
+ */
+async function paragrafosDasColunasDaConsulta(
+  mod: { sql: (p: string, a: string, q: string) => Promise<{ ok: boolean; saida: string }> },
+  pastaDoProjeto: string,
+  ambiente: string,
+  consulta: string
+): Promise<string> {
+  let texto = ''
+  for (const tabela of tabelasDaConsultaSql(consulta).slice(0, 3)) {
+    try {
+      let r = await mod.sql(pastaDoProjeto, ambiente, consultaDeColunas(tabela, 'mariadb'))
+      if (!r.ok && /^recusado/i.test(r.saida)) r = await mod.sql(pastaDoProjeto, ambiente, consultaDeColunas(tabela, 'sqlsrv'))
+      if (r.ok) texto += paragrafoDasColunas(tabela, r.saida)
+    } catch {
+      // Sem as colunas a resposta original continua valendo.
+    }
+  }
+  return texto
 }
 
 function registrarConsultaAoAmbiente(opts: OpcoesArquiteta, a: Atividade | null | undefined, ambiente: string, tipo: string, consulta: string, ok: boolean, corpo: string): void {
@@ -6513,7 +6550,9 @@ export function criarFerramentasArquiteta(
     const decidido = fase.testeDecidido
     const montagem = decidido ? comandoDoTesteDecidido(fase.teste, decidido, extrasDoAmbiente, pastaDaFase) : null
     const testeParaRodar = montagem?.montado ? `\`${montagem.montado}\`` : fase.teste
-    const linhaDoComando = linhaDoComandoDaMaquina(extrasDoAmbiente, testeParaRodar, pastaDaFase)
+    // PENDENCIAS-V3 1.26 (BA): fase `sem-teste` não recebe "comando de teste desta máquina" — o dev não roda suíte nenhuma.
+    const faseSemTeste = decidido?.situacao === 'sem-teste'
+    const linhaDoComando = faseSemTeste ? '' : linhaDoComandoDaMaquina(extrasDoAmbiente, testeParaRodar, pastaDaFase)
     const pedidoComComando = linhaDoComando ? `${instrucaoFinal.trimEnd()}\n\n${linhaDoComando}` : instrucaoFinal
     // G.29 melhorias por agente, bloco 1 (docs/G29-MELHORIAS-POR-AGENTE.md §4 itens 1 e 2): o dev recebe os `padroes` da fase
     // ("confira antes de dizer pronto") e, se o projeto declara `comandosDeVerificacao`, a regra do item 9 (lint e format só
@@ -6616,7 +6655,9 @@ export function criarFerramentasArquiteta(
       // fica travada esperando um `observar_projeto` redundante.
       // Item 4: o que roda é o que `comandoDeTesteParaRodar` resolveu (o embrulho declarado mais o sufixo da fase).
       // Regra do teste (28/10): roda o comando do teste DECIDIDO (arquivo/caso), não o filtro largo do plano.
-      const comandoDeTeste = extrairComandoDeTeste(testeParaRodar, extrasDoAmbiente, pastaDaFase)
+      // BA (1.26): numa fase `sem-teste` o corredor NÃO roda — só a leitura que o techlead declarou, se declarou (na prova da P2b o
+      // harness montou `php artisan test provas/api/assinatura.txt --filter=…`, exit 2, quatro vezes, e o techlead julgou por cima).
+      const comandoDeTeste = faseSemTeste ? (montagem?.comando ?? null) : extrairComandoDeTeste(testeParaRodar, extrasDoAmbiente, pastaDaFase)
       let blocoTeste: string
       if (comandoDeTeste) {
         const inicioTeste = Date.now()
@@ -6624,14 +6665,16 @@ export function criarFerramentasArquiteta(
         const msTeste = Date.now() - inicioTeste
         const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
         atividades.registrarObservacao()
-        opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste })
-        blocoTeste =
-          `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
-          (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
+        opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste, ...(faseSemTeste ? { leitura: true } : {}) })
+        blocoTeste = faseSemTeste
+          ? `\n\n**Conferência da fase (fase sem teste; leitura, não corredor):** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\``
+          : `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
+            (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
       } else {
-        opts.emitir({ event: 'teste-da-fase', numero, comando: null })
-        blocoTeste =
-          '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
+        opts.emitir({ event: 'teste-da-fase', numero, comando: null, ...(faseSemTeste ? { leitura: true } : {}) })
+        blocoTeste = faseSemTeste
+          ? '\n\n(Fase SEM teste automatizado (sem-teste): nenhum corredor rodou. Julgue pelo que o campo "teste" da fase pede e pelo relato em provas/.)'
+          : '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
       }
 
       // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, comparada com a base. O bloco volta ao techlead (ou à
@@ -7948,6 +7991,18 @@ export function criarFerramentasArquiteta(
               )
             }
           }
+          // BC (1.28): pergunta que pede uma AÇÃO do Jean no servidor com botão no imperativo ("Faça o reload") — o clique não roda
+          // nada e a Arquiteta seguiu como se estivesse feito (19:18 da prova da P2b). O botão é confirmação no passado, ou a ação
+          // vai pelo cartão "faça você" de executar_no_ambiente (do techlead), que já mede depois.
+          if (!textoDoCheckpoint && PERGUNTA_DE_ACAO_NO_SERVIDOR.test(pergunta)) {
+            const imperativa = (opcoes ?? []).find((o) => OPCAO_NO_IMPERATIVO.test(o.rotulo.trim()))
+            if (imperativa) {
+              return erro(
+                `a opção "${imperativa.rotulo}" está no imperativo, e a pergunta pede uma ação do Jean no servidor: o clique não roda nada, e a atividade seguiria como se estivesse feito (foi assim com o reload do php-fpm em 29/10). ` +
+                  `Ofereça a confirmação no PASSADO — "Rodei" (ele rodou e a atividade confere) e "Ainda não" (a atividade espera) — ou, melhor, deixe o techlead pedir pelo executar_no_ambiente com o comando exato: sudo/systemctl viram o cartão "faça você" com esses dois botões e a conferência em seguida.`
+              )
+            }
+          }
           // G.24 A4 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, "uma decisão por
           // pergunta"): duas vezes em 2026-09-12 uma mensagem empacotou três
           // decisões e o Jean respondeu só duas. Cada "?" fora de crases/aspas é
@@ -8029,7 +8084,7 @@ export function criarFerramentasArquiteta(
             atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
             return texto(
               `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}\n\n` +
-                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação com mais de um passo, num ok só), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador) — ou, se o passo é do Jean, mande o roteiro e espere a resposta com perguntar_ao_jean. ` +
+                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação com mais de um passo, num ok só), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
@@ -9495,6 +9550,10 @@ ${saida.value.resultado}`
               tipo === 'sql'
                 ? await mod.sql(opts.projeto.pasta, ambiente, consultaTexto)
                 : await mod.comando(opts.projeto.pasta, ambiente, consultaTexto)
+            // BD (1.29): coluna que não existe volta COM as colunas da tabela — a correção vem na mesma volta, em vez de um chute novo.
+            if (tipo === 'sql' && !r.ok && colunaDesconhecida(r.saida)) {
+              r = { ...r, saida: `${r.saida}${await paragrafosDasColunasDaConsulta(mod, opts.projeto.pasta, ambiente, consultaTexto)}` }
+            }
           } catch (err) {
             const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
@@ -9670,7 +9729,7 @@ ${saida.value.resultado}`
 
       tool(
         'executar_no_ambiente',
-        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta (um comando que a guarda de leitura reconhece roda aqui sem cartão e a resposta começa por "Era LEITURA"). Saída acima de 8 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt da atividade (leia com Read; é evidência citável) e a resposta traz a cabeça, a cauda e o caminho. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar. O que é do Jean (sudo, systemctl, service: o reload do php-fpm, p. ex.) NÃO é recusado: vira o cartão "faça você", com o comando exato e os botões "Rodei" e "Ainda não" — a plataforma não roda nada; ele roda no servidor e confirma, a resposta fica como evidência, e você MEDE em seguida com consultar_ambiente (`ps -o pid,lstart,comm -C php-fpm8.5`, o /versao) antes de dar a fase por feita. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta (um comando que a guarda de leitura reconhece roda aqui sem cartão e a resposta começa por "Era LEITURA"). Saída acima de 8 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt da atividade (leia com Read; é evidência citável) e a resposta traz a cabeça, a cauda e o caminho. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           comando: z
@@ -9687,6 +9746,27 @@ ${saida.value.resultado}`
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'executar_no_ambiente', input: { ambiente, comando: cmd } })
           const problemaPorque = validarTetos({ porque }, { porque: [10, 400, undefined, 'diga em uma ou duas frases o que o comando muda e por quê.'] })
           if (problemaPorque) return erro(problemaPorque)
+          // BC (1.28): comando do Jean — a plataforma não roda; ele roda e confirma no passado. Antes de qualquer guarda e sem a ponte.
+          if (COMANDO_DO_JEAN.test(cmd.trim())) {
+            const resposta = await opts.perguntar({
+              tipo: 'pergunta',
+              texto: `Este comando em "${ambiente}" é SEU — a plataforma não roda sudo nem mexe em serviço:\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nRode você no servidor e clique "${ROTULO_RODEI}" quando tiver rodado. "Ainda não" devolve a bola sem nada feito; a atividade espera.`,
+              frase: `Tenho um comando que só você roda no servidor de ${ambiente}. Está no cartão: me avise quando tiver rodado.`,
+              opcoes: [
+                { rotulo: ROTULO_RODEI, porque: 'Você rodou exatamente este comando no servidor; a atividade segue e confere o efeito.' },
+                { rotulo: 'Ainda não', porque: 'Nada mudou; a atividade fica parada neste passo até você rodar.' }
+              ]
+            })
+            const rodou = resposta.texto.startsWith(`${ROTULO_RODEI} — `)
+            const a = atividades.obterAtiva()
+            registrarConsultaAoAmbiente(opts, a, ambiente, 'comando do Jean', cmd, rodou, `O Jean respondeu: ${resposta.texto}`)
+            atividades.registrarObservacao()
+            const corpo = rodou
+              ? `O Jean disse que RODOU no servidor de "${ambiente}": \`${cmd}\` (resposta: ${resposta.texto}). Isso é relato dele, não medição: confira AGORA com consultar_ambiente (um \`ps -o pid,lstart,comm -C <serviço>\`, o GET /versao, o arquivo que mudou) e cite a conferência na evidência da fase. A resposta ficou em observacoes/consultas-ao-ambiente.md.`
+              : `O Jean ainda NÃO rodou \`${cmd}\` em "${ambiente}" (resposta: ${resposta.texto}). Nada mudou no servidor: não dê o passo por feito. Se ele pediu para esperar, encerre o turno dizendo o que falta; se ele disse outra coisa, siga o que ele disse.`
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: false })
+            return texto(corpo)
+          }
           let mod: {
             avaliarEscrita: (p: string, a: string, c: string) => { ok: boolean; motivo?: string; host?: string; pasta?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>

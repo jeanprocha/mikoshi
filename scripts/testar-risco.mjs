@@ -561,6 +561,35 @@ for (const cmd of [
   })
 }
 
+// PENDENCIAS-V3 1.27 (BB, prova da P2b, 29/10): o techlead quis medir o reload do php-fpm e conferir o md5 das pastas no ar.
+for (const cmd of [
+  'ps -o pid,lstart,cmd -C php-fpm8.5 | head -5',
+  'ps -eo pid,lstart,cmd | grep php-fpm | grep -v grep',
+  'ps aux | grep php-fpm',
+  'ps -o pid,lstart,comm -C php-fpm8.5',
+  'LC_ALL=C find app routes config database/migrations -type f -name "*.php" -print0 | sort -z | xargs -0 md5sum | cut -c1-32 | md5sum',
+  'LC_ALL=C find app -type f -name "*.php" | LC_ALL=C sort | xargs md5sum | cut -c1-32 | md5sum',
+  'TZ=UTC date',
+  'GIT_PAGER=cat git log -1 --oneline'
+]) {
+  verificar(`BB: leitura com ps ou com prefixo NOME=valor é livre — ${cmd}`, () => {
+    const r = bash(cmd)
+    assert(r.classe === 'livre', `esperava livre, veio ${JSON.stringify(r)}`)
+  })
+}
+for (const cmd of ['ps e', 'ps eww', 'ps auxe', 'ps -o pid,environ', 'ps -eo pid,environ -C php-fpm8.5']) {
+  verificar(`BB: ps que lê o ambiente dos processos continua irreversível — ${cmd}`, () => {
+    const r = bash(cmd)
+    assert(r.classe === 'irreversivel' && r.motivo.includes('ps com'), `esperava irreversivel pelo ps, veio ${JSON.stringify(r)}`)
+  })
+}
+for (const cmd of ['LC_ALL=C rm -rf app', 'X=1', 'A=b B=c', 'FOO=bar mv a b']) {
+  verificar(`BB: o prefixo não transforma escrita em leitura — ${cmd}`, () => {
+    const r = bash(cmd)
+    assert(r.classe !== 'livre', `esperava não-livre, veio ${JSON.stringify(r)}`)
+  })
+}
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: risco íntegro')

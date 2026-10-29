@@ -164,6 +164,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     // executar_no_ambiente, porque consultar_ambiente lhe era negada pelo SDK ("ferramenta de outro papel").
     'consultar_ambiente',
     'enviar_ao_ambiente',
+    // PENDENCIAS-V3 1.25 (AZ, prova da P2b, 29/10): a fase de ambiente é do techlead e o texto dela manda "monte UM plano em
+    // publicar_no_ambiente" — mas a ferramenta só existia no fechamento. Ele publicou passo a passo: 25 cartões, 57 min do Jean.
+    'publicar_no_ambiente',
     'subir_preview',
     // PENDENCIAS-V2 item 7 (REIN 27/10: o techlead tentou `testar_na_tela`, que não é dele, antes de entregar à QA): `ver_tela` para
     // conferir que a tela subiu antes de `entregar_para_qa`. A PROVA de critério continua sendo da QA (`testar_na_tela`).

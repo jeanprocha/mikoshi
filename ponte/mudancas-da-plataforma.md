@@ -15,6 +15,17 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-29 18:05
+O techlead ganhou `publicar_no_ambiente`: a fase de ambiente com N passos (enviar, mv, artisan, conferir) vai num cartão só — na prova da P2b
+foram 25 cartões porque a ferramenta só existia no fechamento. `decidir_teste` ganhou a situação `sem-teste` (a FASE não tem teste a escrever:
+medição, script descartável em provas/, build): nenhum corredor roda ao fim, e `comando` pode ser uma leitura (cat, md5sum, php -l) que o harness
+anexa; `sem-suite` passa a ser recusado em repositório que declara comando de teste. Comando do Jean em `executar_no_ambiente` (sudo, systemctl,
+service) não é mais recusado: vira o cartão "faça você" com "Rodei"/"Ainda não" — a resposta fica em observacoes/consultas-ao-ambiente.md e quem
+chamou MEDE em seguida; `perguntar_ao_jean` recusa opção no imperativo ("Faça o reload") quando a pergunta pede ação no servidor. A guarda de
+leitura aceita `ps` sem `environ` (`ps -o pid,lstart,comm -C php-fpm8.5`, `ps -eo … | grep`) e o prefixo `NOME=valor` (`LC_ALL=C find … | md5sum`).
+`consultar_ambiente` (sql) que falha por coluna desconhecida volta com as colunas da tabela (information_schema); `definir_fases` e
+`acrescentar_fase` recusam fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade (a recusa traz a consulta exata).
+
 ## 2026-10-29 16:50
 Os comandos de teste e de verificação do `ambientes.json` do REPOSITÓRIO valem mesmo quando a atividade é de outro ambiente (`homologacao` da ficha do projeto, que não os declara): `decidir_teste` aceita o `docker run … php artisan test` declarado, o harness roda o embrulho e a verificação roda. Na triagem, `acrescentar_fase` saiu da sua lista: `responder_triagem` com "fase" É o acrescentar, e fase de mesmo nome já gravada nesta triagem é reaproveitada, não duplicada. Fase que manda publicar/enviar ao servidor precisa de `tipo: 'ambiente'` (acrescentar_fase e responder_triagem recusam sem ele: o dev não tem ferramenta de ambiente). Em arquivo Pest (`tests/Pest.php` ou `it(…)` no arquivo), o caso de `decidir_teste` é a descrição do `it`, e ela casa com o "ja-coberto".
 
