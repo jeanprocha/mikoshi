@@ -1105,16 +1105,16 @@ async function parteFolgaDeTamanho() {
     const motivoLongo = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(340)))
     ok('motivo de 340 recusa', motivoLongo.includes('"motivo" com 340 caracteres; o limite é 300'), motivoLongo)
 
-    // fraseParaOJean (teto 300): 338/349 da noite de 25/10 seguem recusadas; 320 grava com aviso.
+    // fraseParaOJean (teto 400 desde 28/10, antes 300): até 10% acima (440) passa com aviso; 449 é recusada.
     const frase = (n, pergunta) => lab.chamar('perguntar_ao_jean', { pergunta, fraseParaOJean: t(n) })
-    const f320 = await frase(320, 'Posso seguir com a fase acrescentada agora ou prefere parar?')
-    ok('fraseParaOJean de 320 passa, com aviso do teto 300 (e mire em 255)', !f320.includes('o limite é') && f320.includes('"fraseParaOJean" passou 20 caracteres do teto de 300') && f320.includes('mire em 255'), f320)
-    const f338 = await frase(338, 'O desenho das etapas restantes do plano está de acordo?')
-    ok('fraseParaOJean de 338 (a recusada de 25/10) continua recusada', f338.includes('com 338 caracteres; o limite é 300'), f338)
+    const f420 = await frase(420, 'Posso seguir com a fase acrescentada agora ou prefere parar?')
+    ok('fraseParaOJean de 420 passa, com aviso do teto 400 (e mire em 340)', !f420.includes('o limite é') && f420.includes('"fraseParaOJean" passou 20 caracteres do teto de 400') && f420.includes('mire em 340'), f420)
+    const f449 = await frase(449, 'O desenho das etapas restantes do plano está de acordo?')
+    ok('fraseParaOJean de 449 (acima da folga do teto 400) é recusada', f449.includes('com 449 caracteres; o limite é 400'), f449)
 
-    // Encerra com o resultado de cancelar_atividade (motivo, teto 1.200): 1.300 está na folga.
-    const cancelada = await lab.chamar('cancelar_atividade', { motivo: t(1300), fraseParaOJean: 'Cancelei a atividade de teste.' })
-    ok('motivo do cancelamento de 1.300 (teto 1.200) cancela e avisa', !cancelada.includes('o limite é') && cancelada.includes('"motivo" passou 100 caracteres do teto de 1200'), cancelada.slice(-300))
+    // Encerra com o resultado de cancelar_atividade (motivo, teto 1.600): 1.700 está na folga.
+    const cancelada = await lab.chamar('cancelar_atividade', { motivo: t(1700), fraseParaOJean: 'Cancelei a atividade de teste.' })
+    ok('motivo do cancelamento de 1.700 (teto 1.600) cancela e avisa', !cancelada.includes('o limite é') && cancelada.includes('"motivo" passou 100 caracteres do teto de 1600'), cancelada.slice(-300))
   } finally {
     lab.limpar()
   }

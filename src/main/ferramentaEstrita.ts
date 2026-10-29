@@ -81,7 +81,9 @@ interface Issue {
  * `arquiteta.ts` (`problemaFraseParaOJean`), para os dois arquivos nunca
  * divergirem no número.
  */
-export const LIMITE_FRASE_PARA_O_JEAN = 300
+// 300 → 400 em 28/10 (PENDENCIAS-V3 2.2): em duas atividades reais da REIN a frase veio com 333, 416 e 482 — cada recusa é uma
+// volta inteira de Opus regerando o pedido. Acima de 400 ainda é texto demais para ser falado.
+export const LIMITE_FRASE_PARA_O_JEAN = 400
 
 /**
  * G.25 §10 item 1 (rodada 4d, 2026-09-14): `fraseParaOJean` acima de 240

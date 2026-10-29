@@ -525,7 +525,8 @@ const LIMITE_SECAO_REGISTRO = 2000
  */
 const LIMITE_SECAO_DISCOVERY = 3000
 const LIMITE_HISTORIA_ATIVIDADE = 3000
-const LIMITE_RESULTADO_CONCLUSAO = 1200
+// 1200 → 1600 em 28/10 (PENDENCIAS-V3 2.2): o resumo honesto de uma atividade de 2 h veio com 1529 e foi recusado.
+const LIMITE_RESULTADO_CONCLUSAO = 1600
 /** O nome exato de seção que a recusa por tamanho da SPEC sugere para o detalhe: `ehSecaoDeDiscovery` a reconhece, teto `LIMITE_SECAO_DISCOVERY`. */
 const SECAO_DISCOVERY_SUGERIDA = 'Discovery — o que existe hoje'
 /**
@@ -2810,6 +2811,29 @@ function registrarConsultaAoAmbiente(opts: OpcoesArquiteta, a: Atividade | null 
     )
   } catch {
     // Sem registro, a consulta continua valendo; só não fica citável.
+  }
+}
+
+/** Teto do que uma chamada de ambiente devolve inline (AP). Acima disso a saída inteira vai para `provas/ambiente/` da atividade. */
+const LIMITE_SAIDA_DE_AMBIENTE_INLINE = 8000
+/**
+ * AP (REIN, 29/10): a prova devolveu 67 KB; o SDK guardou a saída num arquivo de resultados que o techlead não leu ("truncou em
+ * 2 KB"), e ele gastou 10 min, 3 cartões e uma fase para recuperá-la. Saída maior que o teto vai INTEIRA para
+ * `<atividade>/provas/ambiente/<hora>-<comando>.txt` (o techlead lê com Read; é evidência citável no review) e a chamada devolve
+ * cabeça, cauda e o caminho. Sem atividade ativa, ou sem conseguir gravar, devolve inteira como antes.
+ */
+function guardarSaidaGrandeDoAmbiente(a: Atividade | null | undefined, ambiente: string, comando: string, saida: string): string {
+  if (saida.length <= LIMITE_SAIDA_DE_AMBIENTE_INLINE || !a) return saida
+  try {
+    const pasta = join(a.pasta, 'provas', 'ambiente')
+    mkdirSync(pasta, { recursive: true })
+    const hora = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+    const apelido = comando.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'saida'
+    const caminho = join(pasta, `${hora}-${apelido}.txt`)
+    writeFileSync(caminho, `# ${ambiente} · ${new Date().toISOString()}\n# ${comando}\n\n${saida}`, 'utf8')
+    return `${saida.slice(0, 3000)}\n\n[… ${saida.length} caracteres ao todo. A saída INTEIRA está em ${caminho} — leia com Read; é evidência citável, na provas/ da atividade …]\n\n${saida.slice(-1500)}`
+  } catch {
+    return saida
   }
 }
 
@@ -9485,7 +9509,7 @@ ${saida.value.resultado}`
           const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
           atividades.registrarObservacao()
           const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
-          const corpo = `${r.saida}${cauda}`
+          const corpo = `${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, consultaTexto, r.saida)}${cauda}`
           // A consulta vira evidência citável na pasta da atividade, onde o revisor lê (ver `registrarConsultaAoAmbiente`).
           registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, tipo, consultaTexto, r.ok, corpo)
           // Bloco 4 (2026-10-26, caso 0.4c): "homologacao não existe" — lista os que existem e de qual arquivo vêm.
@@ -9648,7 +9672,7 @@ ${saida.value.resultado}`
 
       tool(
         'executar_no_ambiente',
-        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar; o que precisa de sudo vai como comando exato para o Jean rodar. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta (um comando que a guarda de leitura reconhece roda aqui sem cartão e a resposta começa por "Era LEITURA"). Saída acima de 8 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt da atividade (leia com Read; é evidência citável) e a resposta traz a cabeça, a cauda e o caminho. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           comando: z
@@ -9691,8 +9715,9 @@ ${saida.value.resultado}`
             const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
             atividades.registrarObservacao()
             const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
-            registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, 'comando', cmd, r.ok, `${r.saida}${cauda}`)
-            const corpo = `Era LEITURA: rodou sem cartão, como consultar_ambiente (use-a para ler; executar_no_ambiente é só para escrever).${r.ok ? '' : ' E FALHOU.'}\n\n${r.saida}${cauda}${faseAberta}`
+            const saida = guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)
+            registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, 'comando', cmd, r.ok, `${saida}${cauda}`)
+            const corpo = `Era LEITURA: rodou sem cartão, como consultar_ambiente (use-a para ler; executar_no_ambiente é só para escrever).${r.ok ? '' : ' E FALHOU.'}\n\n${saida}${cauda}${faseAberta}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
             return r.ok ? texto(corpo) : erro(corpo)
           }
@@ -9733,7 +9758,7 @@ ${saida.value.resultado}`
           const abertura = proSemCartao
             ? `Rodou sem cartão (comando de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
             : r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'
-          const corpo = `${abertura}\n\n${r.saida}${cauda}${faseAberta}`
+          const corpo = `${abertura}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }

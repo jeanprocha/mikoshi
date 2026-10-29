@@ -28,7 +28,8 @@ export const TETOS_DOS_AGENTES = {
    * `julgar_fase.veredito`: uma linha. Era 200 (o teto de `marcar_fase`); item E da rodada 0 da REIN (28/10): o techlead em
    * Haiku estourou o teto de 200 três vezes — subiu para 300 e a descrição diz o número.
    */
-  veredito: 300,
+  // 300 → 400 em 28/10 (PENDENCIAS-V3 2.2): um veredito real de 356 foi recusado; a linha ainda é uma linha.
+  veredito: 400,
   /**
    * Item E da rodada 0 (28/10): o techlead fez 6 `observar_projeto` numa perna (meta 2). A META por perna, dita nas descrições
    * de `executar_fase` e `julgar_fase`; quem CONTA é a ponte (o gancho de `observar_projeto` por perna, defeito A).
@@ -42,7 +43,8 @@ export const TETOS_DOS_AGENTES = {
   textoDaTriagem: 1500,
   /** `registrar_pendencias`: título e motivo de cada pendência. */
   tituloDaPendencia: 120,
-  motivoDaPendencia: 400,
+  // 400 → 600 em 28/10 (PENDENCIAS-V3 2.2): o motivo de uma pendência real veio com 495 e foi recusado.
+  motivoDaPendencia: 600,
   /** `registrar_achado.oQue`. */
   oQueDoAchado: 600,
   /** `chamar_api`: o corpo mascarado que volta à QA. */
@@ -59,7 +61,8 @@ export const TETOS_DOS_AGENTES = {
    * da instrução e do motivo. A 4ª, a instrução longa ou o motivo vazio é triagem (`correcao-do-techlead.ts` mede).
    */
   correcoesDoTechlead: 3,
-  instrucaoDaCorrecao: 400,
+  // 400 → 600 em 28/10 (PENDENCIAS-V3 2.2): a instrução de uma correção real veio com 436 e foi recusada; 600 ainda é "pequena".
+  instrucaoDaCorrecao: 600,
   motivoDaCorrecao: 300,
   /** Decisão 9 — `documentar`: quantos arquivos, a instrução ao subagente, o porquê, e o corte da instrução curta (Haiku). */
   documentacaoArquivos: 10,

@@ -507,9 +507,9 @@ try {
   ok('julgar_fase na fase que aguarda triagem recusa (não há o que julgar até a resposta)', julgarPresa.erro && julgarPresa.texto.includes('aguarda triagem') && f2().estado === 'pendente', julgarPresa.texto)
   const estadoPresa = await L.chamar('estado_da_atividade')
   ok('estado_da_atividade mostra "Fase 2 aguarda triagem" e a marca no checklist, sem oferecer a fase como PRONTA', estadoPresa.includes('Fase 2 aguarda triagem') && estadoPresa.includes('AGUARDA TRIAGEM') && !/2\. \[ \] .*PRONTA/.test(estadoPresa), estadoPresa)
-  const longo = await L.chamarCompleto('julgar_fase', { numero: 2, passou: true, diff_lido: true, veredito: 'x'.repeat(400) })
-  // Item E da rodada 0 (28/10): o teto subiu de 200 para 300 — o techlead em Haiku estourou 200 três vezes.
-  ok('veredito de 400 caracteres: recusa dizendo o campo e o teto 300', longo.erro && longo.texto.includes('veredito') && longo.texto.includes('300'), longo.texto)
+  const longo = await L.chamarCompleto('julgar_fase', { numero: 2, passou: true, diff_lido: true, veredito: 'x'.repeat(500) })
+  // Item E da rodada 0 (28/10): o teto subiu de 200 para 300; à noite, para 400 (PENDENCIAS-V3 2.2).
+  ok('veredito de 500 caracteres: recusa dizendo o campo e o teto 400', longo.erro && longo.texto.includes('veredito') && longo.texto.includes('400'), longo.texto)
 
   // =================================================================================================================
   console.log('\n(4) Triagem: pedir, responder (fase e jean)')
@@ -906,7 +906,7 @@ try {
   ok('as oito ferramentas novas estão registradas', novas.every((n) => registradas.has(n)), novas.filter((n) => !registradas.has(n)).join(', '))
   const desc = (n) => L.servidor.instance._registeredTools[n].description
   // Item E da rodada 0 (28/10): o teto do veredito subiu de 200 para 300 (o techlead em Haiku estourou 200 três vezes).
-  ok('julgar_fase: teto de 300, terceira falha → pedir_triagem, "não aprova sem ter olhado"', desc('julgar_fase').includes('300') && desc('julgar_fase').includes('TERCEIRA falha') && desc('julgar_fase').includes('pedir_triagem') && desc('julgar_fase').includes('ja_existia'))
+  ok('julgar_fase: teto de 400, terceira falha → pedir_triagem, "não aprova sem ter olhado"', desc('julgar_fase').includes('400') && desc('julgar_fase').includes('TERCEIRA falha') && desc('julgar_fase').includes('pedir_triagem') && desc('julgar_fase').includes('ja_existia'))
   ok('pedir_triagem: uma por vez, nunca o Jean, teto de 600', desc('pedir_triagem').includes('uma por vez') && desc('pedir_triagem').includes('NUNCA fala com o Jean') && desc('pedir_triagem').includes('600'))
   ok('responder_triagem: as três saídas, "jean" só depois de perguntar_ao_jean', desc('responder_triagem').includes('perguntar_ao_jean') && desc('responder_triagem').includes('pendencia') && desc('responder_triagem').includes('800'))
   ok('entregar_veredito_qa: passou com prova, não aprova parcialmente, duas rodadas', desc('entregar_veredito_qa').includes('Passou SEM prova é recusado') && desc('entregar_veredito_qa').includes('parcialmente') && desc('entregar_veredito_qa').includes('duas rodadas'))
@@ -923,7 +923,7 @@ try {
     aceita('julgar_fase', { numero: 1, passou: true, diff_lido: true, veredito: 'v', padroes_conferidos: true }) &&
       aceita('definir_fases', { fases: [fase(1, { padroes: ['x: y'] })], ...PLANO_BASE }) &&
       aceita('acrescentar_fase', { fases: [{ nome: 'ab', instrucao: 'x'.repeat(20), teste: 'y'.repeat(20), depende: [], padroes: ['x: y'] }], motivo: 'm'.repeat(20) }))
-  ok('descricoes.ts: os tetos das descrições são os do handler (veredito 300 desde o item E da rodada 0)', descricoes.TETOS_DOS_AGENTES.veredito === 300 && descricoes.TETOS_DOS_AGENTES.motivoDaTriagem === 600 && descricoes.TETOS_DOS_AGENTES.corpoDaApi === 4000)
+  ok('descricoes.ts: os tetos das descrições são os do handler (veredito 400 desde a noite de 28/10)', descricoes.TETOS_DOS_AGENTES.veredito === 400 && descricoes.TETOS_DOS_AGENTES.motivoDaTriagem === 600 && descricoes.TETOS_DOS_AGENTES.corpoDaApi === 4000)
 
   // "1c confere": as três travas que a tabela de regras pediu para conferir no código.
   const rt = L.servidor.instance._registeredTools
@@ -1168,7 +1168,7 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     await LC.chamar('executar_fase', { numero: 1 })
     const reprova = await LC.chamar('julgar_fase', { numero: 1, passou: false, veredito: 'faltou o cabeçalho do projeto no feature1.txt' })
     ok('(b) julgar_fase passou:false cita as duas saídas sem triagem (executar_fase com instrucao; acrescentar_fase origem techlead, com os limites e o teto) e só depois pedir_triagem',
-      reprova.includes('executar_fase com `instrucao`') && reprova.includes('acrescentar_fase') && reprova.includes('origem "techlead"') && reprova.includes('restam 3') && reprova.includes('400 caracteres') && reprova.indexOf('acrescentar_fase') < reprova.lastIndexOf('pedir_triagem'), reprova)
+      reprova.includes('executar_fase com `instrucao`') && reprova.includes('acrescentar_fase') && reprova.includes('origem "techlead"') && reprova.includes('restam 3') && reprova.includes('600 caracteres') && reprova.indexOf('acrescentar_fase') < reprova.lastIndexOf('pedir_triagem'), reprova)
     await LC.chamar('executar_fase', { numero: 1, instrucao: 'Criar o arquivo `feature1.txt` com o texto da fase 1 e o cabeçalho do projeto; só ele, nada mais.' })
     await LC.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
     await LC.chamar('executar_fase', { numero: 2 })
@@ -1189,7 +1189,7 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     await recusada('fase sem "atende": limite (a), a correção serve a critério aprovado', correcao({}, { atende: [] }), 'limite (a)', 'atende', 'pedir_triagem')
     await recusada('arquivo que a atividade não tocou: limite (b)', correcao({}, { instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `outro.js`; só ele.' }), 'limite (b)', 'outro.js', 'ainda não tocou', 'pedir_triagem')
     await recusada('arquivo .md: documentação é da arquiteta (documentar)', correcao({}, { instrucao: 'Acrescentar a seção de uso no `README.md`; só ele.' }), 'limite (b)', 'README.md', 'documentar', 'decisão 9')
-    await recusada('instrução de 500 caracteres: limite (c)', correcao({}, { instrucao: `Acrescentar o cabeçalho do projeto na primeira linha de \`feature1.txt\`; ${'e depois conferir de novo, '.repeat(18)}só ele.` }), 'limite (c)', '400', 'pedir_triagem')
+    await recusada('instrução de 740 caracteres: limite (c)', correcao({}, { instrucao: `Acrescentar o cabeçalho do projeto na primeira linha de \`feature1.txt\`; ${'e depois conferir de novo, '.repeat(28)}só ele.` }), 'limite (c)', '600', 'pedir_triagem')
     await recusada('sem motivo', correcao({ motivo: '' }), 'motivo')
     await recusada('instrução sem arquivo citado: a ferramenta não consegue medir', correcao({}, { instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha do arquivo da fase um; só ele.' }), 'limite (b)', 'não cita arquivo')
     await recusada('origem "review" na perna do techlead: só "techlead"', correcao({ origem: 'review' }), 'só com origem "techlead"')
@@ -1325,7 +1325,7 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     const descC = (n) => LC.servidor.instance._registeredTools[n].description
     ok('descrições: acrescentar_fase diz origem techlead (limites, teto, não conta no checkpoint); documentar diz sem fase, só documentação e o envelope; julgar_fase aponta as saídas do techlead',
       descC('acrescentar_fase').includes('origem: techlead') && descC('acrescentar_fase').includes('NÃO conta no checkpoint') && descC('documentar').includes('sem fase') && descC('documentar').includes('SÓ documentação') && descC('documentar').includes('consolidar') && descC('julgar_fase').includes('origem: techlead') && descC('definir_fases').includes('DOCUMENTAÇÃO NÃO É FASE') && descC('revisar_mudanca').includes('documentar'))
-    ok('os tetos da decisão 8 e 9 estão em TETOS_DOS_AGENTES (3 correções, 400, 10 arquivos, 1200)', descricoes.TETOS_DOS_AGENTES.correcoesDoTechlead === 3 && correcaoMod.TETO_DE_CORRECOES_DO_TECHLEAD === 3 && descricoes.TETOS_DOS_AGENTES.instrucaoDaCorrecao === 400 && descricoes.TETOS_DOS_AGENTES.documentacaoArquivos === 10 && descricoes.TETOS_DOS_AGENTES.documentacaoInstrucao === 1200)
+    ok('os tetos da decisão 8 e 9 estão em TETOS_DOS_AGENTES (3 correções, 600, 10 arquivos, 1200)', descricoes.TETOS_DOS_AGENTES.correcoesDoTechlead === 3 && correcaoMod.TETO_DE_CORRECOES_DO_TECHLEAD === 3 && descricoes.TETOS_DOS_AGENTES.instrucaoDaCorrecao === 600 && descricoes.TETOS_DOS_AGENTES.documentacaoArquivos === 10 && descricoes.TETOS_DOS_AGENTES.documentacaoInstrucao === 1200)
   } finally {
     LC.limpar()
   }
@@ -1390,7 +1390,7 @@ console.log('\n(15) Funções puras e o envelope da sessão de documentação')
   const problema = (extra) => c.problemaDaCorrecaoDoTechlead({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', atende: ['C1'] }], motivo: 'o teste mostrou o defeito em a.js', criterios: ['C1'], jaAbertas: 0, tocados: ['a.js'], citados, ...extra })
   ok('problemaDaCorrecaoDoTechlead: dentro dos limites = null; sem critérios na SPEC o "atende" não é exigido; so_comentario dispensa o "atende"; cada limite fora diz o seu número',
     problema({}) === null && problema({ criterios: [], fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.' }] }) === null && problema({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', so_comentario: true }] }) === null &&
-      /limite \(a\)/.test(problema({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', atende: ['C2'] }] })) && /limite \(b\)/.test(problema({ tocados: [] })) && /limite \(c\)/.test(problema({ fases: [{ nome: 'f', instrucao: `Alinhar \`a.js\`; ${'x'.repeat(420)}`, atende: ['C1'] }] })) && /limite \(d\)/.test(problema({ motivo: 'curto' })) && /limite \(e\)/.test(problema({ jaAbertas: 3 })) && problema({ jaAbertas: 2 }) === null)
+      /limite \(a\)/.test(problema({ fases: [{ nome: 'f', instrucao: 'Alinhar `a.js`; só ele.', atende: ['C2'] }] })) && /limite \(b\)/.test(problema({ tocados: [] })) && /limite \(c\)/.test(problema({ fases: [{ nome: 'f', instrucao: `Alinhar \`a.js\`; ${'x'.repeat(620)}`, atende: ['C1'] }] })) && /limite \(d\)/.test(problema({ motivo: 'curto' })) && /limite \(e\)/.test(problema({ jaAbertas: 3 })) && problema({ jaAbertas: 2 }) === null)
   ok('fasesQueTocaramOsMesmosArquivos: só as fases ok que tocaram (ou cujo teste é) o arquivo citado', c.fasesQueTocaramOsMesmosArquivos(['src/b.js'], [{ numero: 1, tocados: ['src/a.js'] }, { numero: 2, tocados: ['src/b.js'] }, { numero: 3, tocados: ['src/b.js', 'src/c.js'] }]).join() === '2,3' && c.fasesQueTocaramOsMesmosArquivos(['tests/c.test.js'], [{ numero: 1, tocados: ['src/c.js'] }]).join() === '1')
   const arq = (a, base) => dm.problemaDosArquivosDeDocumentacao(a, base)
   ok('problemaDosArquivosDeDocumentacao: vazio, 11, absoluto, "..", código e base incoerente recusam; a base é deduzida dos arquivos', !!arq([]).problema && !!arq(Array(11).fill('docs/a.md')).problema && !!arq(['/a.md']).problema && !!arq(['../a.md']).problema && !!arq(['a.js']).problema && !!arq(['README.md'], 'conhecimento').problema && !!arq(['CLAUDE.md'], 'verdade').problema &&
@@ -2614,16 +2614,16 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const ambiente = await LR.chamarCompleto('executar_fase', { numero: 3 })
     ok('(R) fase de ambiente roda sem decidir_teste (dispensa)', !ambiente.erro && ambiente.texto.includes('é de AMBIENTE') && LR.ativ().fases[2].estado === 'em-curso', ambiente.texto)
 
-    // ---- (E) os textos e o teto 300 ------------------------------------------------------------------------------------------------------
+    // ---- (E) os textos e o teto 400 ------------------------------------------------------------------------------------------------------
     const descE = (n) => LR.servidor.instance._registeredTools[n].description
     ok('(E) entregar_para_qa: "a correção se confere com conferir_correcao", não "o review seguinte"', descE('entregar_para_qa').includes('a correção se confere com `conferir_correcao`') && !descE('entregar_para_qa').includes('o review seguinte é o veredito') && descE('entregar_para_qa').includes('não encerre o turno com texto'))
-    ok('(E) TETOS_DOS_AGENTES.veredito é 300, observacoesDoTechlead 2, redundanciaDoTeste 400', descricoes.TETOS_DOS_AGENTES.veredito === 300 && descricoes.TETOS_DOS_AGENTES.observacoesDoTechlead === 2 && descricoes.TETOS_DOS_AGENTES.redundanciaDoTeste === 400)
-    ok('(E) a descrição e o esquema de julgar_fase dizem o teto 300', descE('julgar_fase').includes('até 300 caracteres') && techleadMod.ESQUEMA_JULGAR_FASE.veredito.description.includes('300'))
+    ok('(E) TETOS_DOS_AGENTES.veredito é 400, observacoesDoTechlead 2, redundanciaDoTeste 400', descricoes.TETOS_DOS_AGENTES.veredito === 400 && descricoes.TETOS_DOS_AGENTES.observacoesDoTechlead === 2 && descricoes.TETOS_DOS_AGENTES.redundanciaDoTeste === 400)
+    ok('(E) a descrição e o esquema de julgar_fase dizem o teto 400', descE('julgar_fase').includes('até 400 caracteres') && techleadMod.ESQUEMA_JULGAR_FASE.veredito.description.includes('400'))
     LR.papel({ papel: 'techlead' })
     const veredito250 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(250) })
     ok('(E) veredito de 250 caracteres passa pelo teto (a fase 3 reprovada volta a pendente)', !veredito250.erro && LR.ativ().fases[2].estado === 'pendente', veredito250.texto)
-    const veredito400 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(400) })
-    ok('(E) veredito de 400 caracteres é recusado dizendo o teto 300', veredito400.erro && veredito400.texto.includes('300'), veredito400.texto)
+    const veredito400 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(500) })
+    ok('(E) veredito de 500 caracteres é recusado dizendo o teto 400', veredito400.erro && veredito400.texto.includes('400'), veredito400.texto)
     ok('(E) entregarParaQa (atividades.ts): o motivo com a QA aprovada diz conferir_correcao', readFileSync(join(process.cwd(), 'src', 'main', 'atividades.ts'), 'utf8').includes("motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'"))
     ok('(R) decidir_teste está registrada, com a descrição que diz os dois lados (ja-coberto, recusa de executar_fase, julgar_fase, dispensas)', /ja-coberto[^]*executar_fase[^]*testes_extras_justificados[^]*Dispensam a decisão/.test(descE('decidir_teste')))
   } finally {

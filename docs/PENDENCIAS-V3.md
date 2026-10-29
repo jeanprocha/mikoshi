@@ -118,6 +118,7 @@ tamanho (fase 2.2).
 
 | # | Item | Onde | Pronto quando |
 |---|---|---|---|
+| 1.15 | **AP**: a prova devolveu 67 KB; o SDK guardou a saída num arquivo de resultados que o techlead não leu ("truncou em 2 KB") e ele gastou 10 min, 3 cartões e uma fase para recuperá-la (C8 reprovado no review). `consultar_ambiente` e `executar_no_ambiente` gravam saída acima de 8 KB inteira em `provas/ambiente/<hora>-<comando>.txt` e devolvem cabeça, cauda e o caminho. | `arquiteta.ts` (`guardarSaidaGrandeDoAmbiente`) | Prova grande lida pelo techlead sem volta extra. **Feito em 28/10 à noite**, teste em `testar-publicacao`. |
 | 1.14 | **AO**: o techlead lê o servidor sem cartão — ganha `consultar_ambiente`; e `executar_no_ambiente` reconhece comando de leitura (a guarda de `consultar_ambiente`) e o roda sem cartão, dizendo "Era LEITURA". | `agentes/papeis.ts`, `arquiteta.ts` (handler de `executar_no_ambiente`) | Atividade com prova no teste05 sem cartão de leitura. **Feito em 28/10 à noite**, testes em `testar-publicacao` e `testar-agentes-estado`. |
 
 **Feito em 28/10 à noite (antes da atividade de prova, por decisão do Jean):** 1.9, 1.10 e 1.12 — `validarContrato` acumula os
@@ -134,7 +135,7 @@ e a mostra uma vez, com a frase do que o ok significa, também na volta seguinte
 | # | Item | Pronto quando |
 |---|---|---|
 | 2.1 | Rodar a rodada 2 inteira (`npm run teste -- iniciar rein-pendencia-na-os`), sem hotfix no meio; comparar com `--contra` e `--diff-contra` contra as rodadas 0 e 1. | `REGUA.md` com três linhas e o juiz preenchido sozinho. |
-| 2.2 | **Tetos de tamanho** (25 das 30 recusas): com a rodada 2 medida, decidir por campo — subir os falados (`fraseParaOJean` 300→400, `veredito` 300→400, `instrucao` 800/1200→1200/1600, `motivo` 400→600) ou a ferramenta cortar sozinha e avisar. SPEC e registros ficam como estão (vão ao cartão). | Recusas por teto ≤ 5 na rodada 3. |
+| 2.2 | **Tetos de tamanho** (25 das 30 recusas). **Os falados subiram em 28/10 à noite**, por decisão do Jean com duas atividades reais medidas (15 recusas por teto, sempre os mesmos campos): `fraseParaOJean` e `veredito` 300→400, motivo da pendência e instrução da correção do techlead 400→600, resultado da conclusão 1200→1600. O resto: com a rodada 2 medida, decidir por campo — subir os falados (`fraseParaOJean` 300→400, `veredito` 300→400, `instrucao` 800/1200→1200/1600, `motivo` 400→600) ou a ferramenta cortar sozinha e avisar. SPEC e registros ficam como estão (vão ao cartão). | Recusas por teto ≤ 5 na rodada 3. |
 | 2.3 | Custo da Arquiteta (US$ 7 contra 3 de meta): o fechamento em dois pedaços custou 40 min; avaliar `conferir_correcao` com o diff já no prompt de abertura da volta, e o `documentar` em uma chamada por repositório com o texto pronto. | Arquiteta ≤ US$ 4 na rodada 3. |
 | 2.4 | QA contra o Ctrl-e real (dois de seis critérios provados só na demo): ou a Api de homologação apontando para o Ctrl-e do teste05, ou uma imagem Docker do Ctrle (PHP com `pdo_mysql`, configuração fora do git). É desenho; decidir com o Jean depois da rodada 2. | C1/C2/C5 provados fora da demo. |
 | 2.5 | Testar uma etapa só (`npm run teste -- etapa --desde qa`) a partir dos instantâneos da rodada 2, para provar o modo por etapa do G30 §7. | Uma rodada parcial medida. |

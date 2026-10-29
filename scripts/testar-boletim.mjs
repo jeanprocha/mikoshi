@@ -713,14 +713,14 @@ console.log(
     })
     // G.25 §15 item 6 (rodada 4i): o limite subiu de 240 para 300 — a frase
     // de prova sobe junto, para continuar acima do teto novo.
-    // 26/10: até 10% acima do teto (330) passa com aviso; a frase de prova é a de 349 da noite de 25/10, acima da folga.
-    const fraseDe320 = 'x'.repeat(349)
+    // 28/10: o teto subiu para 400 (PENDENCIAS-V3 2.2); a frase de prova é 449, acima da folga de 10%.
+    const fraseDe320 = 'x'.repeat(449)
     const resposta = await lab.chamar('cancelar_atividade', {
       motivo: 'Motivo de cancelamento qualquer, com tamanho suficiente para passar na trava.',
       fraseParaOJean: fraseDe320
     })
     ok(
-      resposta.includes('"fraseParaOJean" com 349 caracteres; o limite é 300'),
+      resposta.includes('"fraseParaOJean" com 449 caracteres; o limite é 400'),
       `a recusa deveria citar o campo e os dois tamanhos, em português, veio "${resposta.slice(0, 200)}"`
     )
     ok(

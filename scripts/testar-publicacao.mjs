@@ -75,6 +75,10 @@ writeFileSync(
     process.stderr.write('falha simulada do servidor\\n'); process.exit(3)
   } else if (script.includes('cat versao.txt')) {
     process.stdout.write('6.6.0.1\\n'); process.exit(0)
+  } else if (script.includes('saida-grande.txt')) {
+    // AP: uma saída de 20 KB, como a prova de 67 KB da REIN (29/10)
+    let s = ''; for (let i = 0; i < 400; i++) s += 'linha ' + i + ' ' + 'x'.repeat(40) + '\\n'
+    process.stdout.write('INICIO\\n' + s + 'FIM\\n'); process.exit(0)
   } else {
     process.stdout.write('feito: ' + script + '\\n'); process.exit(0)
   }
@@ -1011,6 +1015,19 @@ try {
         `executar_no_ambiente: \`${comando}\` é leitura — roda sem cartão e ensina consultar_ambiente`,
         !r.erro && r.texto.startsWith('Era LEITURA: rodou sem cartão, como consultar_ambiente') && cartoesPedidos(L) === pedidos && chamadasAoSsh().some((l) => l.includes(comando)),
         r.texto
+      )
+    }
+    // AP (REIN, 29/10): saída maior que 8 KB vai inteira para provas/ambiente/ da atividade e a resposta traz cabeça, cauda e o caminho.
+    {
+      limparLog()
+      const grande = await executar(`cat ${PROVA}/rota-x/saida-grande.txt`)
+      const pastaAmbiente = join(L.pasta(), 'provas', 'ambiente')
+      const arquivos = existsSync(pastaAmbiente) ? readdirSync(pastaAmbiente) : []
+      const gravado = arquivos.length === 1 ? readFileSync(join(pastaAmbiente, arquivos[0]), 'utf8') : ''
+      ok(
+        'executar_no_ambiente: saída de 20 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt, e a resposta traz cabeça, cauda e o caminho',
+        !grande.erro && grande.texto.includes('INICIO') && grande.texto.includes('FIM') && grande.texto.includes('A saída INTEIRA está em') && grande.texto.includes(join(pastaAmbiente, arquivos[0] ?? '?')) && grande.texto.length < 7000 && gravado.includes('linha 399') && gravado.startsWith('# homologacao'),
+        `${grande.texto.slice(0, 300)} … arquivos: ${arquivos.join(', ')}`
       )
     }
 

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-28 23:15
+Saída de `consultar_ambiente` e `executar_no_ambiente` acima de 8 KB vai INTEIRA para `provas/ambiente/<hora>-<comando>.txt` da atividade (leia com Read; é evidência citável no review) e a resposta traz a cabeça, a cauda e o caminho — a prova de 67 KB de 29/10 não se perde mais. Tetos falados subiram: `fraseParaOJean` e `veredito` 400, motivo da pendência e instrução da correção do techlead 600, resultado da conclusão 1600.
+
 ## 2026-10-28 22:50
 O techlead ganhou `consultar_ambiente` (ler o servidor sem cartão: `git log`, `cat`, `grep`, SQL). E `executar_no_ambiente` reconhece comando de LEITURA: roda sem cartão, pelo caminho de consultar_ambiente, e a resposta começa por "Era LEITURA" — o cartão do Jean fica só para o que escreve.
 
