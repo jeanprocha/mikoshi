@@ -482,6 +482,14 @@ export type EstadoAtividade =
  * (e "nenhum"/"-") é `[]` em qualquer forma; texto com vírgulas é a lista (`"C1, C3"`). `undefined` segue `undefined`: o campo
  * ausente tem regra própria (obrigatório com critérios, salvo documentação, so_comentario e ambiente).
  */
+/**
+ * PENDENCIAS-V3 1.20 (AU, P2b da REIN, 29/10): a fase que manda PUBLICAR no servidor (um verbo de publicação e, na mesma frase, o
+ * servidor/homologação/produção/"no ar") sem `tipo: 'ambiente'` ia ao dev, que não tem ferramenta de ambiente — a fase 20 perdeu uma
+ * tentativa ("ferramenta de ambiente negada") e o techlead publicou por fora. Uma frase: sem ponto nem quebra de linha entre o verbo e
+ * o alvo, para "corrija o bug que a QA viu em homologação" não casar.
+ */
+export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|cação|cacao)|envi(?:e|ar)|copi(?:e|ar)|sub(?:a|ir)|implant(?:e|ar))\b[^.\n]{0,100}\b(?:servidor|homologa[çc][ãa]o|produ[çc][ãa]o|no ar)\b/i
+
 export function normalizarAtende(v: string[] | string | undefined): string[] | undefined {
   if (v === undefined) return undefined
   const itens = (Array.isArray(v) ? v : v.split(/[,;]/)).map((x) => x.trim()).filter((x) => x && !/^(?:nada|nenhum|nenhuma|-|—|n\/a)$/i.test(x))
@@ -3018,6 +3026,13 @@ export class AtividadeService {
     for (const [i, f] of fases.entries()) {
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
+      // PENDENCIAS-V3 1.20 (AU): fase de publicação sem `tipo: 'ambiente'` não vai ao dev (ver `MANDA_PUBLICAR_NO_SERVIDOR`).
+      if (!f.tipo && !f.documentacao && !f.so_comentario && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+        return {
+          ok: false,
+          mensagem: `fase acrescentada ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente (a fase 20 da P2b perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com enviar_ao_ambiente/executar_no_ambiente, sem executor) ou reescreva a instrução sem publicar.`
+        }
+      }
       if (f.so_comentario) {
         // A conferência de "só comentário" é feita no git do repositório da fase: sem git (ambiente, pasta-raiz) ou
         // misturada com documentação (que tem regra própria) ela não teria o que medir.

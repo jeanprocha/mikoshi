@@ -578,6 +578,22 @@ export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidi
   })
 }
 
+/**
+ * PENDENCIAS-V3 1.23 (AX): o arquivo `.php` é de Pest — o caso é a descrição do `it(…)`, não um nome de método — quando o
+ * repositório tem `tests/Pest.php` ou o arquivo começa um caso com `it(`/`test(` na coluna zero. Arquivo que não existe (situação
+ * "novo") vale pelo `tests/Pest.php`.
+ */
+export function ehArquivoPest(pasta: string, arquivo: string): boolean {
+  if (!/\.php$/i.test(arquivo)) return false
+  if (existsSync(join(pasta, 'tests', 'Pest.php'))) return true
+  try {
+    const caminho = join(pasta, arquivo)
+    return existsSync(caminho) && statSync(caminho).size <= 512 * 1024 && /^\s*(?:it|test)\(\s*['"]/m.test(readFileSync(caminho, 'utf8'))
+  } catch {
+    return false
+  }
+}
+
 /** Os nomes dos casos de um arquivo de teste (`it(`, `test(`, `describe(`, `public function test…`, `#[Test]`, `def test_`, `func Test`, `#[test] fn`), na ordem. */
 export function casosDoArquivoDeTeste(caminho: string): string[] {
   let texto: string
@@ -837,14 +853,17 @@ export function decidirTeste(
   if (args.situacao !== 'sem-suite' && !ehArquivoDeTeste(arquivo)) {
     return recusa(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste.`)
   }
-  // Rodada 1 da REIN (28/10): em PHP (phpunit), Python e Go o caso é o NOME do método/função — uma descrição com espaços e
-  // parênteses vira um `--filter` que não acha teste nenhum. Em jest/vitest/node o `it("…")` é texto livre, e passa.
-  const casoLimpo = args.caso.trim().replace(/^["']|["']$/g, '')
-  if (args.situacao !== 'sem-suite' && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo)) {
-    return recusa(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia".`)
-  }
   const pasta = ganchos.pastaDaFase(fase)
   if (!pasta) return recusa(`a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)
+  // Rodada 1 da REIN (28/10): em PHP (phpunit), Python e Go o caso é o NOME do método/função — uma descrição com espaços e
+  // parênteses vira um `--filter` que não acha teste nenhum. Em jest/vitest/node o `it("…")` é texto livre, e passa.
+  // PENDENCIAS-V3 1.23 (AX, P2b da REIN, 29/10): no Pest o caso É a descrição (`it('passa por toda rota da API no roteiro')`) e
+  // o "ja-coberto" exige o texto como está no arquivo — a regra do nome de método recusava os dois jeitos (4 recusas na fase 25).
+  // Pest: `tests/Pest.php` no repositório, ou o arquivo com `it(`/`test(` na coluna zero.
+  const casoLimpo = args.caso.trim().replace(/^["']|["']$/g, '')
+  if (args.situacao !== 'sem-suite' && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo) && !ehArquivoPest(pasta, arquivo)) {
+    return recusa(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia". (No Pest, com tests/Pest.php ou it(…) no arquivo, a descrição vale.)`)
+  }
   const existe = existsSync(join(pasta, arquivo))
   if (args.situacao === 'sem-suite') {
     if (ehArquivoDeTeste(arquivo)) return recusa(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto.`)

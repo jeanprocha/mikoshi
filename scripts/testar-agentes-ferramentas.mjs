@@ -543,12 +543,32 @@ try {
     texto: 'criar a rota de versão antes da tela'
   })
   ok('responder_triagem "fase" SEM padroes num repositório com CLAUDE.md: recusa ("fase 4 sem padroes"), nada acrescentado, a triagem segue aberta', triagemSemPadroes.erro && triagemSemPadroes.texto.includes('fase 4 sem padroes') && L.ativ().fases.length === 3 && !!estado.triagemAberta(L.pastaAtiva()), triagemSemPadroes.texto)
+  // PENDENCIAS-V3 1.20 (AU, P2b da REIN): fase que manda publicar no servidor sem tipo ambiente iria ao dev, que não tem ferramenta de ambiente.
+  const publicaSemTipo = await L.chamarCompleto('responder_triagem', {
+    decisao: 'fase',
+    fases: [{ nome: 'Republicar app/ em homologação', instrucao: 'Publique o app/ da branch desta atividade em homologação, trocando no ar num passo.', teste: 'GET /versao devolve 200', atende: [], depende: [1], padroes: ['nenhum: publicação, sem código'] }],
+    texto: 'republicar antes da QA'
+  })
+  ok('(AU) responder_triagem "fase" que manda publicar no servidor SEM tipo ambiente: recusa pedindo tipo: \'ambiente\', nada acrescentado, a triagem segue aberta', publicaSemTipo.erro && publicaSemTipo.texto.includes("tipo: 'ambiente'") && L.ativ().fases.length === 3 && !!estado.triagemAberta(L.pastaAtiva()), publicaSemTipo.texto)
+  ok('(AU) o esquema de responder_triagem aceita tipo "ambiente"; MANDA_PUBLICAR_NO_SERVIDOR casa a fase 20 da P2b e não casa a correção de código que só cita homologação',
+    triagemMod.ESQUEMA_RESPONDER_TRIAGEM.fases.safeParse([{ nome: 'Republicar', instrucao: 'x', teste: 'y', tipo: 'ambiente' }]).success &&
+      atividadesMod.MANDA_PUBLICAR_NO_SERVIDOR.test('Publique o app/ (Ctrle7Api/app/) da branch desta atividade em homologação para que o código corrigido de AppServiceProvider.php esteja disponível') &&
+      atividadesMod.MANDA_PUBLICAR_NO_SERVIDOR.test('Envie dist/ do Ctrle7Web para o servidor e troque no ar') &&
+      !atividadesMod.MANDA_PUBLICAR_NO_SERVIDOR.test('Bug: GerarPendenciaDaOs chama o Ctrl-e sem o X-Sessao. A QA viu em homologação. Corrija e envie o cabeçalho da sessão no gateway.'))
+  // PENDENCIAS-V3 1.17 (AR, P2b da REIN): a Arquiteta chamava acrescentar_fase e depois responder_triagem com a mesma fase — duas gravações.
+  // A perna de triagem não oferece mais acrescentar_fase; e se a fase já foi gravada depois de a triagem abrir, responder_triagem a reaproveita.
+  const pelaOutraPorta = await L.chamar('acrescentar_fase', {
+    fases: [{ nome: 'Rota de versão da api', instrucao: 'Criar o arquivo `feature4.txt` com a rota de versão; só ele.', teste: 'rodar `node testar.mjs`: sai 0', atende: ['C1'], depende: [1], comoProvar: 'abrir /versao: a tela mostra a rota de versão com a versão do web e da api', padroes: [PADRAO_DO_LAB] }],
+    motivo: 'a mesma fase pela porta que a Arquiteta usava antes do AR'
+  })
+  ok('(AR) acrescentar_fase na triagem grava a fase 4 com origem triagem (a lista da perna é que deixou de oferecê-la)', pelaOutraPorta.includes('acrescentada') && L.ativ().fases.length === 4 && L.ativ().fases[3].origem === 'triagem', pelaOutraPorta)
+  ok('(AR) papeis: a perna de triagem não tem acrescentar_fase; o techlead e o fechamento continuam com ela', !papeis.FERRAMENTAS_POR_PAPEL['arquiteta-triagem'].includes('acrescentar_fase') && papeis.FERRAMENTAS_POR_PAPEL.techlead.includes('acrescentar_fase') && papeis.FERRAMENTAS_POR_PAPEL['arquiteta-fechamento'].includes('acrescentar_fase'))
   const respFase = await L.chamar('responder_triagem', {
     decisao: 'fase',
     fases: [{ nome: 'Rota de versão da api', instrucao: 'Criar o arquivo `feature4.txt` com a rota de versão; só ele.', teste: 'rodar `node testar.mjs`: sai 0', atende: ['C1'], depende: [1], comoProvar: 'GET na rota de versão devolve 200', padroes: [PADRAO_DO_LAB] }],
     texto: 'A rota estava no escopo de C1: crie-a agora (fase 4) e volte à fase 2 depois.'
   })
-  ok('responder_triagem "fase": acrescenta a fase 4', respFase.includes('fase(s) 4 acrescentada(s)') && L.ativ().fases.length === 4, respFase)
+  ok('(AR) responder_triagem "fase" com a MESMA fase: reaproveita a 4, nada em dobro (a atividade segue com 4 fases)', respFase.includes('reaproveitada') && respFase.includes('fase(s) 4 ') && !respFase.includes('fase(s) 5') && L.ativ().fases.length === 4, respFase)
   const f4 = L.ativ().fases.find((f) => f.numero === 4)
   ok('a fase 4 tem origem triagem, atende C1 e comoProvar no atividade.json', f4?.origem === 'triagem' && f4.atende.join() === 'C1' && f4.comoProvar.includes('rota de versão') && !!f4.acrescentadaEm, JSON.stringify(f4))
   const planoDepois = estado.validarPlano(L.json('plano.json'))
@@ -2514,6 +2534,14 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     git(LR.proj, 'add', '-A')
     git(LR.proj, 'commit', '-q', '-m', 'testes da área')
 
+    // PENDENCIAS-V3 1.16 (AQ, P2b da REIN): o repositório declara os comandos de teste sob `desenvolvimento` (a regra do ambiente da
+    // atividade que não declara nenhum é a função pura `comandosDeclarados`, provada em testar-comandos-de-teste). Aqui, o encanamento
+    // até decidir_teste: um script próprio (sem corredor) só é aceito por igualdade com o declarado — é o que prova que a lista chegou.
+    const caminhoDosAmbientes = join(LR.proj, '.IA', 'environment', 'ambientes.json')
+    const ambientesDoLab = JSON.parse(readFileSync(caminhoDosAmbientes, 'utf8'))
+    ambientesDoLab.desenvolvimento = { host: 'local', pasta: LR.proj, branchBase: 'main', comandosDeTeste: ['./suite-lab.sh'] }
+    writeFileSync(caminhoDosAmbientes, JSON.stringify(ambientesDoLab), 'utf8')
+
     LR.papel({ papel: 'arquiteta' })
     await LR.chamar('iniciar_atividade', { titulo: 'Regra do teste', objetivo: 'provar que o techlead decide o teste da fase antes do dev', tipo: 'desenvolvimento', porte: 'pequeno' })
     await LR.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o techlead decide o teste da fase antes do dev\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n- C2: quando a fase 2 entrega, o arquivo dela existe\n- C3: o ambiente foi conferido\n' })
@@ -2560,6 +2588,8 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     ok('(R) "ja-coberto" com caso que não está no arquivo recusa, listando os casos reconhecidos', casoErrado.erro && casoErrado.texto.includes('cria feature1, lê feature1'), casoErrado.texto)
     const comandoRuim = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'estendido', redundancia: 'nenhum caso cria o arquivo da fase', comando: 'rm -rf tests' })
     ok('(R) comando que não é de teste aceito recusa', comandoRuim.erro && comandoRuim.texto.includes('comando de teste aceito'), comandoRuim.texto)
+    // PENDENCIAS-V3 1.16 (AQ): a atividade é de `homologacao`, que não declara comandos; o declarado em `desenvolvimento` vale mesmo assim.
+    ok('(AQ) a recusa lista o comando declarado no ambientes.json do repositório (`desenvolvimento`)', comandoRuim.texto.includes('`./suite-lab.sh`'), comandoRuim.texto)
     // sem-suite (rodada 1 da REIN, 28/10): repositório sem suíte — arquivo de código, comando só php -l; nunca um arquivo de teste
     const semSuiteComTeste = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'sem-suite', redundancia: 'o repositório não tem suíte' })
     ok('(Y) "sem-suite" com arquivo de teste recusa (é para repositório SEM suíte)', semSuiteComTeste.erro && semSuiteComTeste.texto.includes('repositório SEM suíte'), semSuiteComTeste.texto)
@@ -2568,6 +2598,21 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const deAmbiente = await LR.chamarCompleto('decidir_teste', { numero: 3, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'estendido', redundancia: 'nenhum' })
     ok('(R) fase de ambiente não tem teste a decidir', deAmbiente.erro && deAmbiente.texto.includes('não tem teste a decidir'), deAmbiente.texto)
     ok('(R) nada foi gravado pelas recusas', LR.ativ().fases.every((f) => f.testeDecidido === undefined))
+    // PENDENCIAS-V3 1.16 (AQ): o encanamento do declarado até decidir_teste (a decisão de verdade da fase 1 vem logo abaixo e a substitui).
+    const declaradoDoRepo = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'x', situacao: 'estendido', redundancia: 'nenhum caso cria o arquivo da fase', comando: './suite-lab.sh' })
+    ok('(AQ) decidir_teste aceita o comando declarado sob `desenvolvimento` do repositório (script próprio, só por igualdade)', !declaradoDoRepo.erro && LR.ativ().fases[0].testeDecidido?.comando === './suite-lab.sh', declaradoDoRepo.texto)
+    // PENDENCIAS-V3 1.23 (AX): no Pest o caso é a descrição; num phpunit clássico continua sendo o nome do método.
+    writeFileSync(join(LR.proj, 'tests', 'PestLab.php'), "<?php\n\nit('passa por toda rota da API no roteiro', fn () => expect(true)->toBeTrue());\n", 'utf8')
+    writeFileSync(join(LR.proj, 'tests', 'UnitLab.php'), "<?php\n\nclass UnitLab extends TestCase\n{\n    public function test_passa(): void\n    {\n    }\n}\n", 'utf8')
+    git(LR.proj, 'add', '-A')
+    git(LR.proj, 'commit', '-q', '-m', 'testes php do lab')
+    const pestComDescricao = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/PestLab.php', caso: 'passa por toda rota da API no roteiro', situacao: 'ja-coberto', redundancia: 'o caso já confere o roteiro inteiro' })
+    ok('(AX) Pest: a descrição do it(…) é aceita como caso e casa com o ja-coberto', !pestComDescricao.erro && LR.ativ().fases[0].testeDecidido?.caso === 'passa por toda rota da API no roteiro', pestComDescricao.texto)
+    const pestNovo = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/OutroPestLab.php', caso: 'descrição livre de caso novo', situacao: 'novo', redundancia: 'não há caso para isto' })
+    ok('(AX) ...arquivo Pest que ainda não existe, sem tests/Pest.php: a regra do nome de método continua (recusa)', pestNovo.erro && pestNovo.texto.includes('NOME do método'), pestNovo.texto)
+    const phpunitComEspaco = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/UnitLab.php', caso: 'passa com espaço', situacao: 'ja-coberto', redundancia: 'o caso test_passa já cobre' })
+    ok('(AX) phpunit clássico: caso com espaço continua recusado como nome de método', phpunitComEspaco.erro && phpunitComEspaco.texto.includes('NOME do método'), phpunitComEspaco.texto)
+    ok('(AX) ehArquivoPest: it(…) no arquivo ou tests/Pest.php no repositório; .mjs nunca', techleadMod.ehArquivoPest(LR.proj, 'tests/PestLab.php') && !techleadMod.ehArquivoPest(LR.proj, 'tests/UnitLab.php') && !techleadMod.ehArquivoPest(LR.proj, 'tests/feature1.test.mjs'))
 
     // ---- a decisão grava na fase e no plano.json, e monta o comando do arquivo/caso ---------------------------------------------------
     const decidida = await LR.chamar('decidir_teste', { numero: 1, arquivo: 'tests/feature1.test.mjs', caso: 'cria feature1 de novo', situacao: 'estendido', redundancia: 'os casos "cria feature1" e "lê feature1" não conferem o texto da fase; este caso confere' })

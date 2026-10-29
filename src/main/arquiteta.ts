@@ -61,7 +61,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { classificar } from './risco'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
-import { comandoDeTesteParaRodar, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
+import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
 import { REGRA_DE_IDIOMA } from './metodologia'
@@ -2738,13 +2738,11 @@ function comandosDeTesteDaAtividade(
   const a = atividades.obterAtiva()
   if (!a) return []
   try {
-    const ambientes = lerAmbientes(pasta)
-    if (a.ambiente) return ambientes[a.ambiente]?.[campo] ?? []
-    // G.22 (2026-09-13): sem `ambiente` (sub-atividade, trabalho que não
-    // partiu de homologação/produção) a lista vinha vazia e o revisor da
-    // sub-atividade do ctrle2 teve o Pest recusado. Comando de teste é do
-    // PROJETO, não do ambiente — sem ambiente, vale a união dos declarados.
-    return [...new Set(Object.values(ambientes).flatMap((amb) => amb[campo] ?? []))]
+    // PENDENCIAS-V3 1.16 (AQ, P2b da REIN, 29/10): o ambiente da atividade (`homologacao`, da ficha do projeto) não declara
+    // comandos no `ambientes.json` do repositório (que os põe sob `desenvolvimento`) — a lista voltava vazia a atividade
+    // inteira. A regra pura está em `comandosDeclarados` (comandosDeTeste.ts): o ambiente só manda quando declara o campo;
+    // sem isso vale a união (G.22: comando de teste é do repositório, não do ambiente).
+    return comandosDeclarados(lerAmbientes(pasta), a.ambiente, campo)
   } catch {
     return []
   }

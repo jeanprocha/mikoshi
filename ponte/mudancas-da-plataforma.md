@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-29 16:50
+Os comandos de teste e de verificação do `ambientes.json` do REPOSITÓRIO valem mesmo quando a atividade é de outro ambiente (`homologacao` da ficha do projeto, que não os declara): `decidir_teste` aceita o `docker run … php artisan test` declarado, o harness roda o embrulho e a verificação roda. Na triagem, `acrescentar_fase` saiu da sua lista: `responder_triagem` com "fase" É o acrescentar, e fase de mesmo nome já gravada nesta triagem é reaproveitada, não duplicada. Fase que manda publicar/enviar ao servidor precisa de `tipo: 'ambiente'` (acrescentar_fase e responder_triagem recusam sem ele: o dev não tem ferramenta de ambiente). Em arquivo Pest (`tests/Pest.php` ou `it(…)` no arquivo), o caso de `decidir_teste` é a descrição do `it`, e ela casa com o "ja-coberto".
+
 ## 2026-10-28 23:15
 Saída de `consultar_ambiente` e `executar_no_ambiente` acima de 8 KB vai INTEIRA para `provas/ambiente/<hora>-<comando>.txt` da atividade (leia com Read; é evidência citável no review) e a resposta traz a cabeça, a cauda e o caminho — a prova de 67 KB de 29/10 não se perde mais. Tetos falados subiram: `fraseParaOJean` e `veredito` 400, motivo da pendência e instrução da correção do techlead 600, resultado da conclusão 1600.
 

@@ -108,10 +108,11 @@ export const FERRAMENTAS_POR_PAPEL = {
     'cancelar_atividade'
   ],
   // Triagem: três saídas e só três (fase agora, pendência, pergunta ao Jean) — por isso nenhuma ferramenta de execução (G29 §4.2).
+  // PENDENCIAS-V3 1.17 (AR, P2b da REIN, 29/10): `acrescentar_fase` saiu daqui — `responder_triagem` com decisão "fase" É o
+  // acrescentar, e com as duas a Arquiteta gravava a mesma fase duas vezes (5 cópias numa atividade).
   'arquiteta-triagem': [
     'estado_da_atividade',
     'observar_projeto',
-    'acrescentar_fase',
     'perguntar_ao_jean',
     'responder_triagem',
     'registrar_atividade'

@@ -34,7 +34,7 @@ buildSync({
   logLevel: 'error'
 })
 
-const { ehComandoDeTeste, comandoDeTesteParaRodar, linhaDoComandoDaMaquina, comandosDoRevisor, paragrafoDasVerificacoes } = await import(pathToFileURL(outfile).href)
+const { ehComandoDeTeste, comandoDeTesteParaRodar, linhaDoComandoDaMaquina, comandosDoRevisor, paragrafoDasVerificacoes, comandosDeclarados } = await import(pathToFileURL(outfile).href)
 
 let falhas = 0
 function caso(descricao, comando, extras, esperado) {
@@ -217,6 +217,18 @@ linha('vários comandos, a fase não cita nenhum: a lista toda', linhaDoComandoD
 // Item 4: a linha do brief também reconhece a variante com "$PWD" (com a pasta) e o sufixo do embrulho — e manda o DECLARADO.
 linha('item 4: a fase cita o declarado com "$PWD" e --filter: com a pasta, a linha manda o declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], `roda \`${DOCKER_PWD} --filter=VersaoTest\``, PASTA), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
 linha('item 4: a fase cita só o sufixo `php artisan test --testsuite=Contrato`: a linha manda o embrulho declarado', linhaDoComandoDaMaquina([DOCKER, OUTRO], 'roda `php artisan test --testsuite=Contrato`'), `Comando de teste desta máquina (use exatamente este; ${REGRA}): \`${DOCKER}\``)
+
+// PENDENCIAS-V3 1.16 (AQ, P2b da REIN, 29/10): o repositório da Ctrle7Api declara os comandos sob `desenvolvimento`; a atividade é de
+// `homologacao` (ficha do projeto, sem comandos) — a lista voltava vazia. O ambiente só manda quando declara o campo.
+console.log('\nAQ: comandosDeclarados — o ambiente da atividade sem o campo não esvazia a lista')
+const AMBIENTES_DA_API = { desenvolvimento: { comandosDeTeste: [DOCKER], comandosDeVerificacao: ['pint --test'] }, homologacao: { host: 'x' } }
+linha('AQ: ambiente "homologacao" sem comandosDeTeste → os de desenvolvimento', comandosDeclarados(AMBIENTES_DA_API, 'homologacao').join(' · '), DOCKER)
+linha('AQ: idem para comandosDeVerificacao', comandosDeclarados(AMBIENTES_DA_API, 'homologacao', 'comandosDeVerificacao').join(' · '), 'pint --test')
+linha('AQ: ambiente que não existe no arquivo → a união', comandosDeclarados(AMBIENTES_DA_API, 'producao').join(' · '), DOCKER)
+linha('AQ: sem ambiente → a união (G.22)', comandosDeclarados({ a: { comandosDeTeste: [DOCKER] }, b: { comandosDeTeste: [OUTRO, DOCKER] } }, undefined).join(' · '), `${DOCKER} · ${OUTRO}`)
+linha('AQ: o ambiente que DECLARA o campo manda sozinho', comandosDeclarados({ desenvolvimento: { comandosDeTeste: [DOCKER] }, homologacao: { comandosDeTeste: [OUTRO] } }, 'homologacao').join(' · '), OUTRO)
+linha('AQ: ambiente com a lista vazia declarada vale como declarada (vazia)', comandosDeclarados({ desenvolvimento: { comandosDeTeste: [DOCKER] }, homologacao: { comandosDeTeste: [] } }, 'homologacao').join(' · '), '')
+linha('AQ: nada declarado em lugar nenhum → vazio', comandosDeclarados({ homologacao: { host: 'x' } }, 'homologacao').join(' · '), '')
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)

@@ -74,6 +74,10 @@ const FASE_DA_TRIAGEM = z.object({
       'Como a QA prova o que a fase entrega, quando ela deixa um critério de tela ou API observável.'
     ),
   repositorio: z.string().optional().describe('O repositório, em projeto com vários.'),
+  tipo: z
+    .enum(['ambiente'])
+    .optional()
+    .describe('"ambiente": fase SEM executor — publicar, republicar, conferir ou provar no servidor; o techlead a cumpre com as ferramentas de ambiente. Obrigatório quando a instrução manda publicar/enviar ao servidor: o dev não tem ferramenta de ambiente.'),
   padroes: z
     .array(z.string())
     .optional()
@@ -266,28 +270,45 @@ export function responderTriagem(
       if (soDoc) return recusa(`fase recusada, nada foi acrescentado (a triagem ${t.id} continua aberta):\n${soDoc}\n\nO documento que faltou fica como pendência (decisao "pendencia"): o fechamento o escreve com documentar.`)
     }
     const antes = new Set(a.fases.map((f) => f.numero))
-    const r = ctx.atividades.acrescentarFases(
-      fases.map((f) => ({
-        nome: f.nome,
-        instrucao: f.instrucao,
-        teste: f.teste,
-        depende: f.depende ?? [],
-        atende: f.atende,
-        origem: 'triagem' as const,
-        ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
-        ...(f.padroes ? { padroes: f.padroes } : {}),
-        ...(f.repositorio ? { repositorio: f.repositorio } : {})
-      })),
-      motivo
-    )
-    // Recusa do serviço (inclusive o checkpoint de replanejamento: nada foi acrescentado): a triagem continua aberta.
-    if (!r.ok)
-      return recusa(
-        `${r.mensagem}\n\nA triagem ${t.id} continua aberta: resolva isto (se for o checkpoint, é a pergunta ao Jean que a mensagem pede) e chame responder_triagem de novo.`
+    // PENDENCIAS-V3 1.17 (AR, P2b da REIN, 29/10): a Arquiteta chamava `acrescentar_fase` e depois `responder_triagem` com as
+    // MESMAS fases, e cada triagem gravava a fase em dobro (9/10, 11/12, 13/14, 16/17, 20/21). Fase de mesmo nome acrescentada
+    // depois de a triagem abrir É esta fase: reaproveitada, não gravada de novo.
+    const chave = (s: string): string => s.trim().toLowerCase().replace(/\s+/g, ' ')
+    const jaAcrescentadas = a.fases.filter((f) => !!f.acrescentadaEm && f.acrescentadaEm >= t.em)
+    const reaproveitadas: number[] = []
+    const novas = fases.filter((f) => {
+      const igual = jaAcrescentadas.find((j) => chave(j.nome) === chave(f.nome))
+      if (igual) reaproveitadas.push(igual.numero)
+      return !igual
+    })
+    if (novas.length) {
+      const r = ctx.atividades.acrescentarFases(
+        novas.map((f) => ({
+          nome: f.nome,
+          instrucao: f.instrucao,
+          teste: f.teste,
+          depende: f.depende ?? [],
+          atende: f.atende,
+          origem: 'triagem' as const,
+          ...(f.comoProvar ? { comoProvar: f.comoProvar } : {}),
+          ...(f.padroes ? { padroes: f.padroes } : {}),
+          ...(f.repositorio ? { repositorio: f.repositorio } : {}),
+          ...(f.tipo ? { tipo: f.tipo } : {})
+        })),
+        motivo
       )
+      // Recusa do serviço (inclusive o checkpoint de replanejamento: nada foi acrescentado): a triagem continua aberta.
+      if (!r.ok)
+        return recusa(
+          `${r.mensagem}\n\nA triagem ${t.id} continua aberta: resolva isto (se for o checkpoint, é a pergunta ao Jean que a mensagem pede) e chame responder_triagem de novo.`
+        )
+    }
     const depois = ctx.atividades.obterAtiva()
-    numeros = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
-    if (depois) avisoDoPlano = acrescentarAoPlanoJson(depois, numeros)
+    const numerosNovos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+    numeros = [...reaproveitadas, ...numerosNovos].sort((x, y) => x - y)
+    // As reaproveitadas já estão no plano.json (quem as gravou foi o acrescentar_fase): só as novas entram.
+    if (depois && numerosNovos.length) avisoDoPlano = acrescentarAoPlanoJson(depois, numerosNovos)
+    if (reaproveitadas.length) avisoDoPlano = `${avisoDoPlano} fase(s) ${reaproveitadas.join(', ')} já estava(m) no plano (acrescentada(s) nesta triagem): reaproveitada(s), nada em dobro.`.trim()
   } else {
     const pendencias = args.pendencias ?? []
     if (!pendencias.length)

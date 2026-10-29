@@ -274,3 +274,21 @@ function argumentosParaCorredor(extra: string, comando: string): boolean {
   }
   return false
 }
+
+/**
+ * PENDENCIAS-V3 1.16 (AQ, P2b da REIN, 29/10): os comandos declarados (`comandosDeTeste` ou `comandosDeVerificacao`) que valem para
+ * uma atividade, dado o `ambientes.json` já lido e o `ambiente` dela. Num projeto com vários repositórios o ambiente da atividade
+ * (`homologacao`) é da ficha do PROJETO, e o arquivo de cada repositório declara os comandos sob `desenvolvimento` — a busca pelo
+ * nome do ambiente voltava VAZIA a atividade inteira (21 recusas de `decidir_teste`, 7 fases com o teste fora do docker, nenhuma
+ * verificação). A regra: o ambiente só manda quando ELE declara o campo; sem isso vale a união dos declarados no arquivo (comando
+ * de teste é do repositório, não do ambiente — G.22). Pura: sem I/O.
+ */
+export function comandosDeclarados(
+  ambientes: Record<string, { comandosDeTeste?: readonly string[]; comandosDeVerificacao?: readonly string[] } | undefined>,
+  ambiente: string | undefined,
+  campo: 'comandosDeTeste' | 'comandosDeVerificacao' = 'comandosDeTeste'
+): readonly string[] {
+  const doAmbiente = ambiente ? ambientes[ambiente]?.[campo] : undefined
+  if (doAmbiente) return doAmbiente
+  return [...new Set(Object.values(ambientes).flatMap((amb) => amb?.[campo] ?? []))]
+}

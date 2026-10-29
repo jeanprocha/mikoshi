@@ -181,7 +181,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   )
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-triagem'],
-    ['estado_da_atividade', 'observar_projeto', 'acrescentar_fase', 'perguntar_ao_jean', 'responder_triagem', 'registrar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'perguntar_ao_jean', 'responder_triagem', 'registrar_atividade'],
     'ferramentas da Arquiteta na triagem'
   )
   const fech = FERRAMENTAS_POR_PAPEL['arquiteta-fechamento']

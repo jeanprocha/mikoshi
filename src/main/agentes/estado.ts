@@ -656,7 +656,7 @@ export function responderTriagem(
   if (!atual.ok) return atual
   if (!atual.valor) return falha('não há triagem.json — nada para responder')
   if (atual.valor.resposta) return falha(`a triagem ${atual.valor.id} já foi respondida (${atual.valor.resposta.decisao}) — o techlead precisa pedir outra se houver uma dúvida nova`)
-  if (resposta.decisao === 'fase' && !(resposta.fases?.length)) return falha('decisao "fase" precisa dizer quais fases nasceram (os números devolvidos por acrescentar_fase)')
+  if (resposta.decisao === 'fase' && !(resposta.fases?.length)) return falha('decisao "fase" precisa dizer quais fases nasceram (os números que responder_triagem gravou)')
   if (resposta.decisao === 'pendencia' && !(resposta.pendencias?.length)) return falha('decisao "pendencia" precisa dizer os ids p-N gravados em pendencias.json')
   const v = validarTriagem({
     ...atual.valor,
