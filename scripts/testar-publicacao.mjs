@@ -1001,6 +1001,18 @@ try {
     limparLog()
     const corrente = await executar('git fetch origin && ls')
     ok('executar_no_ambiente: corrente com "&&" segue recusada pela guarda, antes de qualquer cartão', corrente.erro && corrente.texto.includes('recusado antes de perguntar') && chamadasAoSsh().length === 0, corrente.texto)
+    // AO (REIN, 29/10): o techlead pediu quatro cartões de "ESCRITA" para `git log -1`, `cat` e `grep` — leitura. O que a guarda
+    // de leitura aceita roda sem cartão, pelo caminho de consultar_ambiente, e a resposta diz qual é a ferramenta certa.
+    for (const comando of ['git log -1 --oneline', 'cat versao.txt', `grep -E "status|numtemp" ${PROVA}/rota-x/saida.txt`]) {
+      limparLog()
+      const pedidos = cartoesPedidos(L)
+      const r = await executar(comando)
+      ok(
+        `executar_no_ambiente: \`${comando}\` é leitura — roda sem cartão e ensina consultar_ambiente`,
+        !r.erro && r.texto.startsWith('Era LEITURA: rodou sem cartão, como consultar_ambiente') && cartoesPedidos(L) === pedidos && chamadasAoSsh().some((l) => l.includes(comando)),
+        r.texto
+      )
+    }
 
     // --- sem a ficha, o cartão de sempre (inclusive no mesmo comando)
     const S = laboratorio({ ambientes: AMBIENTES({ pasta: '/var/www/html/teste05', branchBase: '6.6.0.1', escritaExtra: [PROVA] }) })

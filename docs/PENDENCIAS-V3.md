@@ -109,6 +109,17 @@ em pendência, por escolha do Jean no cartão das 23:08). O plano levou 15 min d
 | 1.12 | **AM**: o juiz estourou os 90 s numa atividade real ("tempo esgotado (90 s): o processo saiu antes de o juiz terminar") e o backlog ficou sem `JUIZ.md` e sem nota. O AF só alongou para 6 min nas rodadas de teste. Mesma espera fora do modo teste. | `ponte-arquiteta.mjs` (`juiz.aoProcessoFim`, `demorado`), `ponte/juiz.mjs` (`TIMEOUT_FECHAR_MS`) | `JUIZ.md` gravado no backlog de uma atividade real. |
 | 1.13 | **AN**: a Arquiteta em triagem (Haiku) perguntou ao Jean três vezes em 5 min o que a regra já responde (commit manual fora da Mikoshi; fase 6 impossível porque o executor não dá push; "marco a fase 5 como falhou?") e a terceira esperou 10,5 min. A perna de triagem conhece o que ela não pode (sem `consolidar`/`publicar_branch`, push negado ao executor) e devolve a fase de ambiente ao fechamento sem perguntar. | `ponte/metodologia.md` (triagem), prompt da perna `arquiteta/triagem` | Rodada 2 com fase de ambiente e 0 perguntas na triagem. |
 
+**Da segunda atividade real** (`rein-2026-10-29-prove-no-teste05-…`, 00:24 → 01:25 UTC, verificação: 1h01m, US$ 8,99, 27 min de
+espera, 8 cartões, review ok em 8 de 9 critérios, JUIZ.md gravado — AM provado; `aprovar_plano` com UMA recusa — AJ provado).
+Dos 8 cartões, 5 foram `comando-no-ambiente` e 4 deles eram LEITURA (`git log -1 --oneline` duas vezes, `cat` e `grep` da
+saída da prova), rotulados "comando de ESCRITA". Causa: o techlead não tinha `consultar_ambiente` (o SDK negou "ferramenta
+de outro papel" às 01:09) e só lhe restava `executar_no_ambiente`, que não distingue leitura. Das 18 recusas, 8 são teto de
+tamanho (fase 2.2).
+
+| # | Item | Onde | Pronto quando |
+|---|---|---|---|
+| 1.14 | **AO**: o techlead lê o servidor sem cartão — ganha `consultar_ambiente`; e `executar_no_ambiente` reconhece comando de leitura (a guarda de `consultar_ambiente`) e o roda sem cartão, dizendo "Era LEITURA". | `agentes/papeis.ts`, `arquiteta.ts` (handler de `executar_no_ambiente`) | Atividade com prova no teste05 sem cartão de leitura. **Feito em 28/10 à noite**, testes em `testar-publicacao` e `testar-agentes-estado`. |
+
 **Feito em 28/10 à noite (antes da atividade de prova, por decisão do Jean):** 1.9, 1.10 e 1.12 — `validarContrato` acumula os
 problemas e `aprovar_plano` junta frase, tetos e contrato numa recusa numerada (`juntarProblemas`), com o nome da ficha aceito
 como prefixo (`resolverNomeDoRepositorio`); o gate do plano tira a seção do contrato do bloco "mudou" (`semASecaoDoContrato`)

@@ -9670,6 +9670,9 @@ ${saida.value.resultado}`
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
             /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
             comandoDeProvaSemCartao?: (p: string, a: string, c: string, branches: string[]) => { semCartao: boolean; motivo?: string }
+            /** A guarda e o caminho de LEITURA de consultar_ambiente (AO): opcionais pelo mesmo motivo. */
+            avaliarLeitura?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
+            comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
           }
           try {
             mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -9677,6 +9680,21 @@ ${saida.value.resultado}`
             const mensagem = `não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
+          }
+          // AO (REIN, 29/10): o techlead pediu cartão ao Jean para `git log -1`, `cat` e `grep` no teste05 — quatro cartões de
+          // LEITURA rotulados "comando de ESCRITA". O que a guarda de leitura aceita (a mesma de consultar_ambiente) roda aqui
+          // mesmo, sem cartão e pelo caminho de leitura; a resposta ensina a ferramenta certa. O que ela não reconhece segue
+          // como escrita, com a guarda e o cartão de sempre.
+          const leitura = mod.avaliarLeitura?.(opts.projeto.pasta, ambiente, cmd)
+          if (leitura?.ok && mod.comando) {
+            const r = await mod.comando(opts.projeto.pasta, ambiente, cmd)
+            const faseAberta = chegouAoServidor(r) ? abrirFaseDeAmbienteDaChamada() : ''
+            atividades.registrarObservacao()
+            const cauda = r.truncado ? '\n\n(saída truncada — mais de 200 KB, ficaram as últimas linhas)' : ''
+            registrarConsultaAoAmbiente(opts, atividades.obterAtiva(), ambiente, 'comando', cmd, r.ok, `${r.saida}${cauda}`)
+            const corpo = `Era LEITURA: rodou sem cartão, como consultar_ambiente (use-a para ler; executar_no_ambiente é só para escrever).${r.ok ? '' : ' E FALHOU.'}\n\n${r.saida}${cauda}${faseAberta}`
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
+            return r.ok ? texto(corpo) : erro(corpo)
           }
           // A guarda ANTES do Jean: ele nunca recebe para aprovar o que seria recusado depois.
           const previa = mod.avaliarEscrita(opts.projeto.pasta, ambiente, cmd)

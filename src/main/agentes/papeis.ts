@@ -159,6 +159,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     'entregar_para_qa',
     'observar_projeto',
     'executar_no_ambiente',
+    // AO (REIN, 29/10): sem esta, o techlead pedia cartão ao Jean para `git log`, `cat` e `grep` no teste05 — leitura, pelo
+    // executar_no_ambiente, porque consultar_ambiente lhe era negada pelo SDK ("ferramenta de outro papel").
+    'consultar_ambiente',
     'enviar_ao_ambiente',
     'subir_preview',
     // PENDENCIAS-V2 item 7 (REIN 27/10: o techlead tentou `testar_na_tela`, que não é dele, antes de entregar à QA): `ver_tela` para
