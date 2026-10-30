@@ -1,0 +1,203 @@
+# A Conversa: Claude Code dentro da web da Mikoshi (desenho, 30/10/2026)
+
+> Decisão do Jean em 30/10: uma conversa de **Claude Code puro**, sem persona nem contrato da Mikoshi, **uma por projeto**,
+> desenhada na web no lugar da Frequência, acessível de qualquer dispositivo. O fluxo de atividade não muda: "Nova atividade"
+> continua abrindo a Arquiteta. A Conversa faz o que o Claude Code do PC faz hoje — acompanha as atividades, avalia, propõe,
+> implementa e implanta — para **tudo o que vive na VPS**. A `mikoshi-web` continua sendo evoluída pelo Claude Code do PC.
+>
+> Este documento é o desenho. Nada dele está implementado. Base: leitura de `ponte-arquiteta.mjs`, `conversa.mjs`/`conversa.ts`
+> (a persona, o modelo mais próximo), `ponte-trabalho.mjs` e o envelope, `vigia.mjs`, e, na web, `historico.ts`, `seguidor.ts`,
+> `respostas.ts`, `recado.ts`, `http.ts`, `App.tsx`, `Trabalho.tsx`, `Frequencia.tsx`, `Pedido.tsx` e `linhas.ts`.
+
+## 1. O que é, em uma tela
+
+A aba **Conversa** de um projeto, ao lado da Visão geral. A mesma tela da atividade: a ficha grande em cima (projeto, sessão,
+custo do dia, o que está rodando), o transcrito no meio (as linhas da Frequência: o que o Claude disse, o que rodou, o que
+pediu), os cartões de aprovação onde hoje ficam os pedidos, e uma caixa de texto embaixo com "Enviar" e "Parar".
+
+Por trás, **um processo por projeto na VPS** que mantém uma sessão do Claude Agent SDK retomada por dias, na pasta do projeto,
+com as ferramentas normais do Claude Code. A sessão mora em `~/.claude/projects` da VPS, então também abre no terminal com
+`claude --resume <id>` e liga no Remote Control.
+
+## 2. Decisões fechadas
+
+| # | Decisão | Por quê |
+|---|---|---|
+| D1 | **Claude Code puro**: `systemPrompt` preset `claude_code` com um acréscimo curto (§4), sem `tools: []`, sem `allowedTools`, `settingSources: ['user','project']`. | É o pedido: "como aqui". A Arquiteta esvazia as ferramentas e injeta o contrato; a Conversa não. `allowedTools` auto-aprova e some com o `canUseTool` (nota em `conversa.ts:362-381`). |
+| D2 | **Um processo longo por projeto**, `systemd --user` com `Restart=on-failure`, unidade-modelo `mikoshi-conversa@<apelido>.service` (molde de `conversa.sh`). Um `query()` só, multi-turno, com o prompt em **AsyncGenerator** alimentado por fila (molde de `conversa.ts:268-279`). | Um processo por turno (o modelo da Arquiteta) só recebe recado quando uma ferramenta MCP devolve (`arquiteta.ts:6170`); o Claude Code puro não tem MCP nossa. O processo longo dispensa o vigia na maior parte dos casos. |
+| D3 | **Chave `cp-<apelido>`** nos mesmos lugares da Arquiteta: `~/mikoshi-ponte/sessoes/cp-<apelido>.jsonl` (+ `.err`, `.pergunta.json`, `.resposta.json`, `.interromper`). Estado próprio em `~/mikoshi-ponte/conversas/<apelido>/` (`sessao.json`, `entrada.jsonl`, `permissoes.json`, `historico/`). | A web já lê, segue e responde por chave. O prefixo novo não colide com `arq-` nem conta no `TETO_SESSOES` do vigia. |
+| D4 | **Mensagens do Jean por arquivo-fila**: a web acrescenta uma linha `{em, texto}` em `entrada.jsonl`; o processo a vê por `fs.watch` e empurra no gerador. Cada linha consumida vira evento `texto` com `ator: 'jean'`. "Parar" é o sentinela `.interromper` → `interrupt()`. | Reaproveita o canal por arquivo que a web e a ponte já usam; não abre porta nem WebSocket novo. |
+| D5 | **Permissão em três degraus** (§5): piso do envelope nega sem perguntar; `classificar` libera o que é leitura; o resto vira **cartão** (`perguntar` com `natureza: 'permissao'`), com "lembrar nesta conversa". A autonomia por projeto (G.22) decide se o reversível passa sem cartão. | É o `PreToolUse` + `canUseTool` que o `ponte-trabalho.mjs` já faz; só muda o destino do "ask". |
+| D6 | **Subagentes liberados** (`Agent`/`Task`), porque é como o Claude Code trabalha hoje; os tool calls deles passam pelos mesmos hooks. **Negados**: agendamento, mensageria entre sessões, plano (`EnterPlanMode`), worktree, `RemoteTrigger`, `PushNotification`. `AskUserQuestion` vira cartão (natureza `pergunta`). | O que é do harness do app desktop não existe na web; o que é pergunta tem cartão. |
+| D7 | **Modelo**: Opus por padrão; Sonnet por um seletor na caixa. Custo do dia na ficha, somando `uso`. | É o que o PC usa; o custo precisa ficar visível porque a sessão é longa. |
+| D8 | **Duas casas** (§6): `~/claude/<apelido>/` é do Claude; `<pasta do projeto>/docs/` é do projeto. Dentro dos repositórios, a regra das duas bases continua: `docs/` e `docs/.IA` só pela Arquiteta. | Pedido do Jean em 30/10. |
+| D9 | **O projeto `mikoshi` nasce na VPS** (§7): clone de `github.com/jeanprocha/mikoshi` em `~/projetos/mikoshi`, registrado em `projetos.json`; a implantação da ponte vira local, pela receita no próprio repositório. O PC para de implantar a ponte. | Sem isso a Conversa não evolui a Mikoshi, que hoje mora só no PC. |
+| D10 | **Branch própria**: a Conversa só escreve nos repositórios do projeto numa branch `conversa/<assunto>` ou na branch de trabalho da Mikoshi (`g29-agentes` hoje), nunca na branch de uma atividade em curso. Para REIN, o padrão é ler os clones e **entregar** mudanças à Arquiteta por "Nova atividade". | O chat e a Arquiteta pisam no mesmo clone. |
+
+## 3. A ponte: `ponte/conversa-projeto.mjs`
+
+**Entrada.** `node conversa-projeto.mjs <apelido>` (a unidade systemd passa o `%i`). Lê `projetos.json` (`apelido`, `pasta`),
+a ficha de acessos (`~/acessos/<apelido>`, `planoDeIntegracoes` para `mcpServers` do projeto, como a Arquiteta), e
+`conversas/<apelido>/sessao.json` (`{sessionId, modelo, criadaEm}`; sem o arquivo, sessão nova).
+
+**`query()`** (uma só, longa):
+
+```js
+query({
+  prompt: filaDeMensagens(),                      // AsyncGenerator<SDKUserMessage>: entrada.jsonl → gerador
+  options: {
+    cwd: pasta,                                    // a pasta do projeto
+    model,                                         // Opus; Sonnet pelo seletor
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: ACRESCIMO },   // §4
+    settingSources: ['user', 'project'],           // ~/.claude (skills, CLAUDE.md global) + CLAUDE.md da pasta
+    permissionMode: 'default',
+    canUseTool: decidirComCartao,                  // §5
+    hooks: { PreToolUse: [hookDoEnvelope] },       // §5
+    disallowedTools: NEGADAS_NA_CONVERSA,          // D6
+    mcpServers: integracoesDoProjeto,              // as da ficha, como a Arquiteta
+    settings: configCompactacao(),                 // autoCompact
+    includePartialMessages: false,                 // v1 sem delta; v2 liga para "digitando"
+    resume: sessionId, env: { MIKOSHI_SESSAO: `cp-${apelido}`, MIKOSHI_PAPEL: 'claude' }
+  }
+})
+```
+
+**Eventos** (o `enviar()` da Arquiteta, com `ator: 'claude'`): `sessao` (sessionId, modelo), `texto`, `ferramenta-inicio`
+(toolUseId, nome, input resumido, porque), `ferramenta-fim` (toolUseId, ok, ms, resumo da saída até 600), `uso`,
+`permissao-pedida` (id, ferramenta, resumo, classe), `permissao-decidida` (id, decisao, por: `cartao|regra|lembrado|piso`),
+`pergunta`/`resposta` (os cartões), `turno-inicio`/`turno-fim` (custo e duração do turno), `pulso` (a cada 60 s durante um
+turno, emitido pelo próprio processo — o vigia não varre conversas), `erro`. A linha do Jean: `texto` com `ator: 'jean'`.
+O jsonl é um por projeto; **rotação** ao passar de 20 MB ou na "Nova conversa": o atual vai para `conversas/<apelido>/historico/`
+e a web lê só o atual.
+
+**Vida.** Sobe no primeiro `POST .../conversa/mensagem` (`systemctl --user start mikoshi-conversa@<apelido>`), fica de pé;
+cai → `Restart=on-failure` retoma pela `sessao.json`. Ocioso não custa nada. `POST .../conversa/parar` manda o `.interromper`;
+`POST .../conversa/nova` encerra o turno, arquiva o jsonl, apaga `sessao.json` e sobe de novo. O teste seco é no molde de
+`testar-documentador.mjs` (dublê do `query` com a fila).
+
+## 4. O acréscimo ao prompt (curto, fixo)
+
+Vai no `append` do preset, não substitui nada:
+
+- "Você está na Conversa do projeto **<nome>** da web da Mikoshi, na VPS, na pasta `<pasta>`. Quem fala com você é o Jean,
+  por qualquer dispositivo. Responda em português do Brasil."
+- "Duas casas: `~/claude/<apelido>/` é sua (memória, notas, roteiros, rascunhos); `<pasta>/docs/` é do projeto. Dentro de um
+  repositório, `docs/` e `docs/.IA` só mudam pela Arquiteta: proponha por atividade."
+- "As atividades da Mikoshi moram em `~/atividades` (em curso) e `~/backlog` (fechadas); a régua em `~/regua`. Você as lê,
+  avalia e propõe; para executar trabalho num repositório do projeto, entregue um pedido pela Nova atividade (a web) em vez
+  de mexer na branch de uma atividade."
+- "O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine (`navegador.mjs`)."
+- Para o projeto `mikoshi`: "A ponte viva é `~/mikoshi-ponte`; a implantação é pela receita `scripts/implantar-ponte.sh` deste
+  repositório, sempre com backup e md5, e só com o ok do Jean."
+
+## 5. Aprovações
+
+Três degraus, na ordem, para toda chamada de ferramenta (inclusive as dos subagentes):
+
+1. **Piso** (`hooks.PreToolUse` → `envelope.decidir(ferramenta, entrada, {raiz: pasta, raizesExtras})`): o que o envelope
+   **estaciona** é `deny`, sem cartão, com a razão na linha do transcrito. Segredos, cofre, `git clean`, pacotes globais,
+   envio para fora, outra máquina, banco remoto. `raizesExtras` da Conversa: `~/claude/<apelido>`, `~/atividades`, `~/backlog`,
+   `~/regua`, `~/mikoshi-ponte` (leitura). Exceção do projeto `mikoshi`: escrita em `~/mikoshi-ponte` e `systemctl --user`
+   das unidades da Mikoshi deixam de ser piso e viram **cartão** (hoje são "plataforma protegida", `envelope.ts:812`).
+2. **Classe** (`risco.classificar`, que precisa ser **exportada no bundle** — hoje só `decidir` sai): `livre` (Read, Grep, Glob,
+   WebFetch, WebSearch, Bash de leitura) segue sem cartão e sem linha de permissão; `reversivel` e `irreversivel` vão ao
+   `canUseTool` com `permissionDecision: 'ask'`.
+3. **Cartão** (`canUseTool` → `perguntar({ tipo: 'pergunta', natureza: 'permissao', rotulo: 'Permitir <ferramenta>', texto:
+   <o comando ou o arquivo, a classe e o porquê>, opcoes: ['Permitir', 'Permitir e lembrar nesta conversa', 'Negar'] })`):
+   - "lembrar" grava em `conversas/<apelido>/permissoes.json` por padrão (`Edit` em `<pasta>/**`, `Bash: git commit`,
+     `Bash: npm test`…), e a próxima chamada igual passa com `permissao-decidida por: lembrado`;
+   - a autonomia do projeto (`~/acessos/<apelido>/decisoes.json`, `conversa.autonomia`): `perguntar` (padrão: tudo que não é
+     livre pede), `reversivel-livre` (Write/Edit dentro das raízes e Bash reversível passam com cópia na lixeira
+     `liberar-com-copia`; só o irreversível pede), `tudo` (só o piso nega; para o `laboratorio`);
+   - sem resposta em 30 min: `Negar`, e o Claude segue com a recusa no contexto;
+   - `AskUserQuestion` do Claude vira o mesmo cartão com `natureza: 'pergunta'` e as opções dele.
+
+A web desenha o cartão com o `Pedido` de hoje (natureza `permissao` já existe no refino), no mesmo lugar dos pedidos da
+atividade, e a resposta vai por `POST .../conversa/responder` → `cp-<apelido>.resposta.json`.
+
+## 6. As duas casas e os documentos
+
+- **`~/claude/<apelido>/`** (do Claude): `MEMORY.md` + `memoria/` (a memória automática do Claude Code mora em
+  `~/.claude/projects/<cwd codificado>/memory/`; a ponte cria o link simbólico `~/claude/<apelido>/memoria` para lá, e o
+  acréscimo do prompt diz onde está), `notas/`, `roteiros/` (implantação, testes), `rascunhos/`. Ninguém mais escreve ali; a
+  Arquiteta não lê. É `raizExtra` de escrita da Conversa.
+- **`<pasta do projeto>/docs/`** (do projeto): `~/projetos/mikoshi/docs` já tem pendências, avaliações e planos;
+  `~/projetos/rein/docs` existe ao lado dos três repositórios (hoje com `.IA/environment`). O que hoje nasce no `docs/` da
+  mikoshi sobre a REIN (caderno da integração, avaliações da REIN) passa a nascer em `~/projetos/rein/docs`.
+- **Dentro dos repositórios**: `docs/` (base da verdade) e `docs/.IA` (conhecimento) só pela Arquiteta — a Conversa propõe por
+  atividade. O piso do envelope já recusa escrita em `.IA` fora de fase de documentação.
+- **`~/.claude/CLAUDE.md` da VPS**: recebe as regras globais do PC (as duas bases, SPEC/PLAN pelas skills), para a Conversa ler
+  por `settingSources: ['user']`. As skills `padrao-spec-plan` e `padrao-ia` já estão instaladas na VPS.
+
+## 7. O projeto `mikoshi` na VPS
+
+1. `git clone https://github.com/jeanprocha/mikoshi.git ~/projetos/mikoshi` (helper de credencial já existe em `~/acessos/bin`),
+   `npm ci`, branch `g29-agentes`. Entrada em `~/mikoshi-web/projetos.json`: `{ apelido: 'mikoshi', pasta: '/home/jean/projetos/mikoshi',
+   nome: 'Mikoshi', notas: 'A plataforma. A ponte viva é ~/mikoshi-ponte; implantar pela receita do repositório.' }`.
+2. **Receita local** `scripts/implantar-ponte.sh` no repositório (hoje é um script de scratchpad do PC): backup em
+   `~/mikoshi-ponte/backup-<data>-<tag>`, `npx esbuild` dos bundles, `node --check`, cópia, `import()` real com restauração,
+   md5 PC×VPS vira md5 clone×vivo, `COMMIT`, e a metodologia semente → vivo `/home/jean/metodologia.md` com backup. Sem `scp`.
+3. **Divisão de trabalho**: a ponte e os agentes (`ponte/`, `src/main/`, `docs/` da mikoshi) passam a ser trabalhados pela
+   Conversa do projeto `mikoshi` na VPS e sobem para o GitHub; o PC só puxa. A `mikoshi-web` fica no PC (clone de leitura na
+   VPS para a Conversa consultar, em `~/projetos/mikoshi-web`, sem escrita). O serviço `mikoshi-web` continua implantado pelo
+   `scripts/implantar.sh` do PC.
+4. **Testes na VPS**: os labs (`npm run test:*`) rodam lá; o `test:navegador` sem `--sem-vps` passa a ser local.
+
+## 8. A web
+
+**Servidor** (`servidor/conversa.ts`, rotas em `http.ts` antes de `ROTA_ATIVIDADE`):
+
+| Método | Caminho | Faz | Chave |
+|---|---|---|---|
+| GET | `/api/projetos/<a>/conversa` | `{viva, sessionId, modelo, custoHojeUsd, turnoEmCurso, perguntaAberta, ultimaMensagemEm}` (do `sessao.json`, do jsonl e do systemd) | sim |
+| GET | `/api/projetos/<a>/conversa/historico?desde&limite` | página de eventos do `cp-<a>.jsonl`, **sem Segmentador** (não há evento `atividade`) | sim |
+| GET | `/api/projetos/<a>/conversa/eventos` | SSE, o mesmo `seguir` + `evento`/`reiniciar`/`ping`, sem exigir `detalhe(slug)` | sim |
+| POST | `/api/projetos/<a>/conversa/mensagem` | `{texto}` (até 20 000) → linha em `entrada.jsonl`; sobe o serviço se não está de pé | sim |
+| POST | `/api/projetos/<a>/conversa/responder` | o `responderPergunta` de hoje com a chave `cp-<a>` | sim |
+| POST | `/api/projetos/<a>/conversa/parar` | o sentinela `.interromper` | sim |
+| POST | `/api/projetos/<a>/conversa/nova` | encerra, arquiva, zera `sessao.json`, sobe de novo | sim |
+| POST | `/api/projetos/<a>/conversa/modelo` | `{modelo: 'opus'\|'sonnet'}` para o próximo turno | sim |
+
+As leituras **exigem a chave do navegador**, diferente das da atividade: o transcrito carrega saída de comandos e trechos de
+arquivos. `chaveDe`, `checarSessaoTmux`, `lerPergunta` e `responderPergunta` ganham o prefixo como parâmetro (`arq-`/`cp-`).
+
+**Front**: rota `/p/<a>/conversa` (`navegacao.ts`), `'conversa'` em `Ativa` e na memória das abas (`abas.ts`, igual a `config`),
+o botão fixo "Conversa" em `Abas.tsx` ao lado de "Visão geral", o ramo em `App.tsx`. `useConversa(apelido)` no molde de
+`useAtividade` (GET + EventSource + `Normalizador`). A tela `Conversa.tsx` reaproveita a estrutura de `Trabalho.tsx`:
+- ficha grande: `CLA · conversa` | nome do projeto · `sessão <id curto> · desde <data>` | custo hoje | modelo | estado
+  (`pensando`, `rodando <ferramenta>`, `espera você`, `parada`);
+- `Frequencia` com as linhas de sempre, mais: `ator: 'claude'` e `'jean'` no `Normalizador` (hoje sem `ator` tudo vira revisor e
+  "mecânica", `linhas.ts:364,375`), linha de permissão (`permissao-pedida`/`decidida`, com a classe e por quem) e o
+  `ferramenta-fim` ligado ao item da ferramenta (ok, ms, resumo); os textos "Arquiteta" dos vazios viram neutros;
+- o cartão `Pedido` com `caminho=/api/projetos/<a>/conversa/responder`, natureza `permissao` ou `pergunta`;
+- a caixa: variante de `RecadoDaAtividade` com Ctrl+Enter, 20 000 caracteres, "Enviar", "Parar" (só com turno em curso),
+  seletor de modelo e o menu "Nova conversa";
+- a linha do Jean no transcrito (fala com `ator: 'jean'`, alinhada à direita, para ler como chat).
+
+**Testes**: `servidor/conversa.test.ts` no molde de `recado.test.ts` (dublês de `systemctl`, `autorizar`); fixture
+`cp-x.jsonl` sem evento `atividade` para `historico`; `linhas.test.ts` com `ator: 'claude'`/`'jean'`, permissão e `ferramenta-fim`.
+
+## 9. O que fica de fora (e o que entra no lugar)
+
+| Do Claude Code do PC | Na Conversa |
+|---|---|
+| Painel de navegador do app | nada na v1; v2: a cabine (Chromium da VPS) como ferramenta de prova de tela |
+| Artefatos, SendUserFile | arquivos em `~/claude/<apelido>/` e links para a web abrir (v2: "Documentos" da conversa) |
+| Lista de tarefas, `wrap_up`, capítulos | nada; o `TodoWrite` do Claude Code vira linha do transcrito (v2) |
+| Plan mode, worktree do app | negados; o Claude planeja em texto |
+| Sessões paralelas, `SendMessage`, `ListAgents` | negados; subagentes (`Agent`) liberados |
+| Chrome do Jean, computador local | não existem na VPS |
+| "Digitando" (delta de texto) | v2 (`includePartialMessages` + `text-delta` no SSE) |
+| Classificador de permissão do app | o envelope + `classificar` + cartão (§5) |
+
+## 10. Etapas e prova
+
+| Etapa | Entrega | Prova |
+|---|---|---|
+| E1 ponte | `conversa-projeto.mjs`, unidade systemd, fila, eventos, permissões, `classificar` no bundle, `scripts/testar-conversa-projeto.mjs` | lab seco com dublê do SDK: mensagem → texto; ferramenta livre sem cartão; `Edit` → cartão → `Permitir e lembrar` → segunda passa; piso nega; `.interromper` corta; queda e retomada pela `sessao.json` |
+| E2 web | rotas, SSE, `useConversa`, aba, tela, cartão, caixa, linhas novas | testes do servidor e do compartilhado; conferência no app local com fixture |
+| E3 VPS | clone da `mikoshi`, `projetos.json`, receita local, `~/.claude/CLAUDE.md`, pastas `~/claude/<apelido>` | implantar a ponte pela receita local uma vez, com md5 igual ao do PC |
+| E4 real | abrir a Conversa da REIN e pedir "avalie a última atividade"; abrir a da Mikoshi e pedir uma correção pequena com implantação | a avaliação sai lendo `~/backlog`; a correção passa por cartão, commit, push e implantação com backup |
+
+Tamanho: E1 e E2 um dia cada, E3 meio dia, E4 meio dia. O que esta sessão do PC faz: E2 inteira (é a web) e o desenho; E1 e
+E3 podem nascer aqui (o código da ponte ainda mora no PC até o clone existir) e, a partir da E3, a Conversa da Mikoshi assume.
