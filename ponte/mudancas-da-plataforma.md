@@ -15,6 +15,20 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-30 09:00
+Lote FLUXO-V3 (docs/FLUXO-V3.md, decisão do Jean). ORDEM NOVA quando o plano tem fase de publicação: fases de código → `entregar_para_revisao`
+(techlead) → a Arquiteta no momento `revisao` faz o review final, abre as correções (`acrescentar_fase` origem review, sem devolver a bola) e
+chama `liberar_publicacao` → o techlead cumpre as correções e a fase de ambiente → `entregar_para_qa` (recusada antes disso) → a QA prova o build
+final → fechamento ENXUTO (conferir, pendências, consolidar, concluir; sem segundo review). Sem fase de publicação, a ordem de sempre.
+PLANO: `definir_fases` RECUSA acima do teto de fases de código do porte (pequeno 2, médio 3, grande 5; ambiente, documentação e só-comentário
+não contam) e a fase só de pontos de prova; o build deixou de ser fase — é o passo `{tipo:'build', repositorio, comando}` do plano de
+`publicar_no_ambiente` (roda nesta VPS, na pasta do repositório, com o comando EXATO do `publicacao.build` da ficha, antes do primeiro envio;
+plano que envia sem ele, em repositório tocado, é recusado antes do cartão). QA: na rodada 2 entregue só os critérios que falharam — os que
+passaram herdam ("rodada 1: …"); `ler_tela_no_codigo` (buscar/ler/listar só o código de interface e rotas) para achar seletor, rota e testid,
+nunca para julgar. DOCUMENTAÇÃO: `documentar` só aceita a base da verdade; a `.IA` é do documentador de fundo, que roda depois do merge com o
+que você deixar em `para_documentar` de `concluir_atividade` (commit só de docs/.IA; sem push onde o merge é do Jean). Os cartões levam
+`natureza` e `rotulo` (aprovação, permissão, confirmação, pergunta, replanejamento): a web mostra no cabeçalho.
+
 ## 2026-10-30 03:20
 O `.pergunta.json` leva `ator` (o papel da perna que perguntou): a web mostra no cartão quem pede e a natureza do pedido, com o que decide em destaque e o texto inteiro recolhido. Nada muda para quem pergunta.
 

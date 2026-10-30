@@ -1,0 +1,312 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do DOCUMENTADOR DE FUNDO (FLUXO-V3 F4/F5, docs/FLUXO-V3.md §4) — `ponte/documentador.mjs`.
+ *
+ * Sem rede, sem modelo: `rodarSessao` é injetável em `iniciarDocumentador` (o dublê escreve arquivos na `cwd` que recebe, como a
+ * sessão de Sonnet faria com Write). O git é de verdade (repositório temporário com um `origin` bare na mesma máquina), porque o
+ * contrato do documentador É commitar só a base de conhecimento — dublar o git aqui seria testar outra coisa. Molde de
+ * `scripts/testar-historiador.mjs`.
+ *
+ * O que prova, em ordem:
+ *  (1) deploy autônomo: o dublê escreve `docs/.IA/ARMADILHAS.md` → commit SÓ com esse arquivo na base, push no origin, evento
+ *      `documentacao` (slug, repositório, arquivos, commit, push: true, custo), seção `#### Documentação de fundo — <repo>` no
+ *      historico.md com o marcador; a segunda chamada (sessão que não muda nada) NÃO duplica a seção e vira `documentador-pulou`.
+ *  (2) o dublê escreve `src/x.ts` (código) junto com a .IA → NENHUM commit, `documentador-erro` com a lista do que ficou fora, os
+ *      arquivos ficam como estão (nunca `git checkout`/`reset`).
+ *  (3) base suja → `documentador-pulou` com o motivo, sem chamar a sessão; clone em outra branch → idem.
+ *  (4) deploy do Jean (DKT): sem commit na base e sem push — o diff vai para `observacoes/documentacao-pendente.md`, saem
+ *      `documentador-pendente` e `documentacao` (commit null, push false, pendente), e o clone fica limpo (a sessão rodou numa
+ *      worktree temporária, descartada).
+ *  (5) `fechar()` espera a fila (sessão lenta ainda está commitada quando ele devolve); erro na sessão vira `documentador-erro` e a
+ *      fila segue; repositório `somenteLeitura` e pasta sem `para-documentar.md` viram `documentador-pulou`.
+ *  (6) puras: `caminhoPermitido` (docs/.IA sim, environment/ não, CLAUDE.md sim, src/ não, `.IA` da raiz no projeto antigo),
+ *      `caminhosDoPorcelain` (rename, aspas), `lerParaDocumentar` (o bloco json), os prompts (notas, arquivos tocados, índice).
+ *  (7) `criarOuvinteDoDocumentador` (ponte-arquiteta.mjs): dispara no `ferramenta-resultado` de `concluir_atividade` com `ok`, e
+ *      NÃO no `ferramenta-inicio`, no resultado com erro nem em outra ferramenta; leva o slug do evento `atividade`.
+ *
+ * Rode com `node scripts/testar-documentador.mjs`.
+ */
+import { execFileSync } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+
+const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+const { iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador } = await import(url('ponte/documentador.mjs'))
+
+let falhou = 0
+async function verificar(nome, fn) {
+  try {
+    await fn()
+    console.log(`OK   - ${nome}`)
+  } catch (err) {
+    falhou++
+    console.log(`ERRO - ${nome}`)
+    console.log(`       ${err.stack ?? err.message}`)
+  }
+}
+function assert(condicao, mensagem) {
+  if (!condicao) throw new Error(mensagem)
+}
+function esperar(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }).toString().trim()
+
+/**
+ * Um cenário: `home` com `backlog/<slug>` (a atividade já arquivada, como na vida real quando a fila chega), um repositório git
+ * `Repo` com `docs/.IA/README.md` commitado na base `develop` e publicado num `origin` bare, e o `para-documentar.md` que
+ * `concluir_atividade` grava (com o bloco json do cabeçalho).
+ */
+function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em vez de 500. Armadilha: o seeder exige APP_KEY.', base = 'develop', somenteLeitura = false } = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'documentador-teste-'))
+  const home = join(raiz, 'home')
+  const slug = 'busca-de-peca'
+  const pasta = join(home, 'backlog', slug)
+  mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+  writeFileSync(join(pasta, 'historico.md'), '# Pedido recebido\n\n## História da atividade\n\nFoi feita.\n', 'utf8')
+
+  const remoto = join(raiz, 'origin.git')
+  mkdirSync(remoto)
+  g(remoto, ['init', '-q', '--bare'])
+  const repo = join(raiz, 'Repo')
+  mkdirSync(join(repo, 'docs', '.IA'), { recursive: true })
+  g(repo, ['init', '-q', '-b', base])
+  // O commit do documentador usa a identidade do clone (na VPS o git já a tem: o merge do `concluir_atividade` commita por lá).
+  g(repo, ['config', 'user.name', 'teste'])
+  g(repo, ['config', 'user.email', 'teste@mikoshi.local'])
+  writeFileSync(join(repo, 'docs', '.IA', 'README.md'), '# .IA\n\n- ARMADILHAS.md — o que já quebrou\n', 'utf8')
+  writeFileSync(join(repo, 'CLAUDE.md'), '# Repo\n\nRegras.\n', 'utf8')
+  mkdirSync(join(repo, 'src'))
+  writeFileSync(join(repo, 'src', 'a.ts'), 'export const a = 1\n', 'utf8')
+  g(repo, ['add', '.'])
+  g(repo, ['commit', '-q', '-m', 'base'])
+  g(repo, ['remote', 'add', 'origin', remoto])
+  g(repo, ['push', '-q', '-u', 'origin', base])
+
+  const cabecalho = {
+    slug,
+    titulo: 'Busca de peça',
+    data: '2026-10-30T12:00:00.000Z',
+    repositorios: [{ nome: 'Repo', pasta: repo, base, ...(somenteLeitura ? { somenteLeitura: true } : {}) }],
+    fases: [{ numero: 1, nome: 'Rota', repositorio: 'Repo', arquivosTocados: ['src/a.ts'] }]
+  }
+  writeFileSync(
+    join(pasta, 'observacoes', 'para-documentar.md'),
+    `# Para documentar — Busca de peça\n\n## Repositórios tocados\n\n- \`Repo\`\n\n## Notas da Arquiteta\n\n${notas}\n\n\`\`\`json\n${JSON.stringify(cabecalho, null, 2)}\n\`\`\`\n`,
+    'utf8'
+  )
+  const eventos = []
+  const emitir = (e) => eventos.push(e)
+  const limpar = () => rmSync(raiz, { recursive: true, force: true })
+  return { raiz, home, slug, pasta, repo, remoto, base, eventos, emitir, limpar }
+}
+
+/** Um dublê de sessão que escreve os `arquivos` ({ caminhoRelativo: conteúdo }) na cwd que recebe e devolve um relato. */
+function sessaoQueEscreve(arquivos, { custoUsd = 0.07, atrasoMs = 0, relato = 'Atualizei ARMADILHAS.md com o seeder.' } = {}) {
+  const chamadas = []
+  const rodarSessao = async (args) => {
+    chamadas.push(args)
+    if (atrasoMs) await esperar(atrasoMs)
+    for (const [rel, conteudo] of Object.entries(arquivos)) {
+      const alvo = join(args.cwd, rel)
+      mkdirSync(join(alvo, '..'), { recursive: true })
+      writeFileSync(alvo, conteudo, 'utf8')
+    }
+    return { resultado: relato, custoUsd }
+  }
+  return { rodarSessao, chamadas }
+}
+
+await verificar('(1) deploy autônomo: commit só com docs/.IA/ARMADILHAS.md na base, push, evento documentacao e seção no historico.md — sem duplicar', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && chamadas[0].cwd === c.repo && chamadas[0].repositorio === 'Repo', `uma sessão, na pasta do repositório: ${JSON.stringify(chamadas.map((x) => x.cwd))}`)
+    assert(chamadas[0].prompt.includes('o seeder exige APP_KEY') && chamadas[0].prompt.includes('`src/a.ts`') && chamadas[0].prompt.includes('ARMADILHAS.md — o que já quebrou'), 'o pedido leva as notas da Arquiteta, os arquivos tocados e o índice da .IA')
+    assert(chamadas[0].systemPrompt.includes('docs/.IA/**') && chamadas[0].systemPrompt.includes('PLANO-IA-ENXUTA') && chamadas[0].systemPrompt.includes('ATUALIZE, não acumule') && chamadas[0].systemPrompt.includes('português do Brasil'), 'o system prompt tem o envelope, o teto da .IA enxuta e a regra de idioma')
+    assert(chamadas[0].podeEscrever(join(c.repo, 'docs', '.IA', 'MAPA.md')) && !chamadas[0].podeEscrever(join(c.repo, 'src', 'a.ts')), 'a sessão recebe o juiz de escrita (docs/.IA sim, src não)')
+    const ev = c.eventos.find((e) => e.event === 'documentacao')
+    assert(ev && ev.slug === c.slug && ev.repositorio === 'Repo' && ev.arquivos.join() === 'docs/.IA/ARMADILHAS.md' && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.push === true && ev.custoUsd === 0.07, `esperava o evento documentacao completo: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['status', '--porcelain']) === '', 'o clone fica limpo depois do commit')
+    assert(g(c.repo, ['log', '-1', '--pretty=%s']) === `docs(.IA): documentação da atividade ${c.slug}`, 'a mensagem do commit')
+    assert(g(c.repo, ['show', '--stat', '--pretty=', 'HEAD']).includes('ARMADILHAS.md') && !g(c.repo, ['show', '--stat', '--pretty=', 'HEAD']).includes('src/'), 'o commit só tem o arquivo da .IA')
+    assert(g(c.repo, ['rev-parse', 'HEAD']) === g(c.remoto, ['rev-parse', c.base]), 'o push levou a base ao origin')
+    const historico = readFileSync(join(c.pasta, 'historico.md'), 'utf8')
+    assert(historico.includes('#### Documentação de fundo — Repo (') && historico.includes('<!-- documentador: Repo -->') && historico.includes('`docs/.IA/ARMADILHAS.md`') && historico.includes(`Commit \`${ev.commit}\``), `a seção no historico.md:\n${historico}`)
+
+    // Segunda chamada (a mesma conclusão de novo): a sessão escreve o MESMO conteúdo — nada muda, nada commita, a seção não duplica.
+    await d.aoConcluir({ slug: c.slug })
+    const depois = readFileSync(join(c.pasta, 'historico.md'), 'utf8')
+    assert((depois.match(/<!-- documentador: Repo -->/g) ?? []).length === 1, 'a seção do repositório aparece UMA vez só')
+    assert(c.eventos.filter((e) => e.event === 'documentacao').length === 1 && c.eventos.some((e) => e.event === 'documentador-pulou' && e.repositorio === 'Repo' && e.motivo.includes('não mudou')), `a segunda vez vira documentador-pulou: ${JSON.stringify(c.eventos.slice(-2))}`)
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'só um commit de documentação além da base')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(2) a sessão muda src/x.ts junto com a .IA: NENHUM commit, documentador-erro com a lista, arquivos ficam como estão', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n', 'src/x.ts': 'export const x = 2\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.repositorio === 'Repo' && erro.fora?.join() === 'src/x.ts' && erro.mensagem.includes('src/x.ts') && !erro.mensagem.includes('ARMADILHAS'), `esperava documentador-erro listando só o que ficou fora: ${JSON.stringify(c.eventos)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentacao'), 'sem evento documentacao')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'nenhum commit')
+    assert(existsSync(join(c.repo, 'src', 'x.ts')) && existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'os arquivos ficam como a sessão deixou (nunca checkout/reset)')
+    assert(g(c.repo, ['status', '--porcelain']).includes('src/x.ts'), 'o clone fica sujo, visível para quem olhar')
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('FORA da base de conhecimento'), 'o historico.md diz o que aconteceu')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(3) base suja ou clone fora da base: documentador-pulou com o motivo, sem chamar a sessão', async () => {
+  const c = montarCenario()
+  try {
+    writeFileSync(join(c.repo, 'src', 'a.ts'), 'export const a = 2\n', 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    let pulou = c.eventos.find((e) => e.event === 'documentador-pulou')
+    assert(pulou && pulou.repositorio === 'Repo' && pulou.motivo.includes('sujo'), `esperava documentador-pulou por clone sujo: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas.length === 0, 'a sessão não roda em clone sujo')
+
+    g(c.repo, ['checkout', '-q', '--', 'src/a.ts'])
+    g(c.repo, ['checkout', '-q', '-b', 'feat/outra'])
+    c.eventos.length = 0
+    await d.aoConcluir({ slug: c.slug })
+    pulou = c.eventos.find((e) => e.event === 'documentador-pulou')
+    assert(pulou && pulou.motivo.includes('feat/outra') && pulou.motivo.includes('develop'), `esperava documentador-pulou por estar fora da base: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas.length === 0 && g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'nada rodou, nada commitou')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(4) deploy do Jean (DKT): sem commit e sem push — diff em observacoes/documentacao-pendente.md, documentador-pendente, clone limpo', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n', 'CLAUDE.md': '# Repo\n\nRegras.\n\n- rode o seeder com APP_KEY\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'jean' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && chamadas[0].cwd !== c.repo, 'a sessão roda fora do clone (worktree temporária)')
+    assert(!existsSync(chamadas[0].cwd), 'a worktree temporária foi descartada')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['rev-parse', 'HEAD']) === g(c.remoto, ['rev-parse', c.base]), 'nenhum commit na base, nada publicado')
+    assert(g(c.repo, ['status', '--porcelain']) === '' && !existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'o clone de verdade fica limpo')
+    assert(g(c.repo, ['worktree', 'list']).split('\n').length === 1, 'sem worktree pendurada')
+    const pend = c.eventos.find((e) => e.event === 'documentador-pendente')
+    assert(pend && pend.repositorio === 'Repo' && pend.arquivos.includes('docs/.IA/ARMADILHAS.md') && pend.arquivos.includes('CLAUDE.md'), `esperava documentador-pendente: ${JSON.stringify(c.eventos)}`)
+    const doc = c.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.commit === null && doc.push === false && doc.pendente === true && doc.custoUsd === 0.07, `o evento documentacao sai com commit null e push false: ${JSON.stringify(doc)}`)
+    const arquivo = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(arquivo.includes('## Repo — base `develop`') && arquivo.includes('deploy "jean"') && arquivo.includes('```diff') && arquivo.includes('+- o seeder exige APP_KEY') && arquivo.includes('+- rode o seeder com APP_KEY') && arquivo.includes('docs/.IA/ARMADILHAS.md'), `o pendente leva o diff inteiro (arquivo novo e editado):\n${arquivo}`)
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('Sem commit: o merge deste projeto é do Jean'), 'o historico.md explica o porquê')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(5) fechar() espera a fila; erro na sessão vira documentador-erro e a fila segue; somenteLeitura e pasta sem para-documentar.md viram documentador-pulou', async () => {
+  const c = montarCenario()
+  try {
+    let vez = 0
+    const rodarSessao = async (args) => {
+      vez++
+      if (vez === 1) throw new Error('a API caiu (simulado)')
+      await esperar(150)
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# depois do erro\n', 'utf8')
+      return { resultado: 'ok', custoUsd: 0.01 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.repositorio === 'Repo' && erro.mensagem.includes('a API caiu'), `o erro da sessão vira evento com a mensagem: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['status', '--porcelain']) === '' && g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'nada commitado nem sujo depois do erro')
+
+    d.aoConcluir({ slug: c.slug }) // SEM await — fire-and-forget, como a produção usa
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'ainda não commitou — a fila é assíncrona')
+    await d.fechar()
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2' && c.eventos.some((e) => e.event === 'documentacao'), 'depois de fechar(), a sessão lenta já commitou')
+
+    // Sem para-documentar.md: pulou, sem erro.
+    c.eventos.length = 0
+    rmSync(join(c.pasta, 'observacoes', 'para-documentar.md'))
+    await d.aoConcluir({ slug: c.slug })
+    assert(c.eventos.some((e) => e.event === 'documentador-pulou' && e.motivo.includes('para-documentar.md')) && !c.eventos.some((e) => e.event === 'documentador-erro'), `sem o arquivo é pulou, não erro: ${JSON.stringify(c.eventos)}`)
+    // Atividade que não existe em lugar nenhum: erro (com a mensagem), sem derrubar nada.
+    c.eventos.length = 0
+    await d.aoConcluir({ slug: 'nao-existe' })
+    assert(c.eventos.some((e) => e.event === 'documentador-erro' && e.slug === 'nao-existe'), `sem pasta é documentador-erro: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+
+  const r = montarCenario({ somenteLeitura: true })
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    const d = iniciarDocumentador({ home: r.home, emitir: r.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: r.slug })
+    assert(chamadas.length === 0 && r.eventos.some((e) => e.event === 'documentador-pulou' && e.repositorio === 'Repo' && e.motivo.includes('só de leitura')), `somenteLeitura: pulou sem sessão: ${JSON.stringify(r.eventos)}`)
+  } finally {
+    r.limpar()
+  }
+})
+
+await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA e os prompts', async () => {
+  const repo = 'C:/x/Repo'
+  const ok = (p) => caminhoPermitido(repo, 'docs/.IA', p)
+  assert(ok('docs/.IA/ARMADILHAS.md') && ok('docs/.IA/decisoes/2026-10-30-x.md') && ok(join(repo, 'docs', '.IA', 'MAPA.md')) && ok('CLAUDE.md') && ok('AGENTS.md') && ok('docs\\.IA\\REGRAS.md'), 'a base de conhecimento passa (relativo, absoluto, barra invertida)')
+  assert(!ok('docs/.IA/environment/ambientes.json') && !ok('docs/.IA/state/session.md') && !ok('docs/.IA/rascunho/x.md'), 'as partes locais da .IA não passam')
+  assert(!ok('src/a.ts') && !ok('README.md') && !ok('docs/produto/regras.md') && !ok('docs/decisoes/adr.md') && !ok('../fora/docs/.IA/x.md') && !ok('C:/outro/docs/.IA/x.md') && !ok('docs/.IA') && !ok(''), 'código, base da verdade e fora do repositório não passam')
+  assert(caminhoPermitido(repo, '.IA', '.IA/ARMADILHAS.md') && !caminhoPermitido(repo, '.IA', 'docs/.IA/ARMADILHAS.md'), 'no projeto antigo vale a .IA da raiz, e só ela')
+
+  assert(caminhosDoPorcelain(' M docs/.IA/README.md\n?? docs/.IA/ARMADILHAS.md\nR  docs/.IA/a.md -> docs/.IA/b.md\n?? "docs/.IA/com espaço.md"\n\n').join('|') === 'docs/.IA/README.md|docs/.IA/ARMADILHAS.md|docs/.IA/b.md|docs/.IA/com espaço.md', 'o porcelain vira caminhos (rename: o destino; aspas tiradas)')
+  assert(caminhosDoPorcelain('').length === 0 && caminhosDoPorcelain(undefined).length === 0, 'vazio')
+
+  const cab = lerParaDocumentar('# x\r\n\r\n```json\r\n{"slug":"s","repositorios":[{"nome":"A","pasta":"/a"}]}\r\n```\r\n')
+  assert(cab && cab.slug === 's' && cab.repositorios[0].nome === 'A', 'lê o bloco json (com CRLF)')
+  assert(lerParaDocumentar('sem bloco') === null && lerParaDocumentar('```json\n{"slug":"s"}\n```') === null && lerParaDocumentar('```json\n{ quebrado\n```') === null, 'sem bloco, sem repositorios ou json quebrado: null')
+
+  const raiz = mkdtempSync(join(tmpdir(), 'documentador-ia-'))
+  try {
+    assert(prefixoDaIA(raiz) === 'docs/.IA', 'sem nada: docs/.IA (vai ser criada)')
+    mkdirSync(join(raiz, '.IA'))
+    assert(prefixoDaIA(raiz) === '.IA', 'só a antiga: .IA')
+    mkdirSync(join(raiz, 'docs', '.IA'), { recursive: true })
+    assert(prefixoDaIA(raiz) === 'docs/.IA', 'as duas: a nova vence')
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
+
+  const sp = systemPromptDoDocumentador({ repositorio: 'Ctrle7Api', prefixoIA: 'docs/.IA' })
+  assert(sp.includes('Ctrle7Api') && sp.includes('Sem Bash, sem commit, sem push') && sp.includes('ok humano NÃO escreva') && sp.includes('resumo arquivo por arquivo') && sp.includes('diário'), 'o system prompt: envelope, pendência para ok humano, resumo, sem diário')
+  const p = promptDoDocumentador({ slug: 's', titulo: 'T', repositorio: 'R', prefixoIA: 'docs/.IA', notas: '', arquivosTocados: [], indice: '' })
+  assert(p.includes('não deixou notas') && p.includes('nenhum arquivo medido') && p.includes('não existe ainda'), 'sem notas, sem arquivos, sem índice: o pedido diz')
+})
+
+await verificar('(7) criarOuvinteDoDocumentador: dispara só no ferramenta-resultado de concluir_atividade com ok, com o slug do evento atividade', async () => {
+  const { criarOuvinteDoDocumentador } = await import(`${url('ponte/ponte-arquiteta.mjs')}?documentador=1`)
+  const chamadas = []
+  const ouvinte = criarOuvinteDoDocumentador({ aoConcluir: (dados) => chamadas.push(dados) }, '/home/teste')
+  ouvinte({ event: 'atividade', resumo: { slug: 'minha-atividade' } })
+  ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__concluir_atividade', input: {} })
+  assert(chamadas.length === 0, 'o início não dispara (o merge ainda não aconteceu)')
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: false, resumo: 'recusado: fila de achados' })
+  assert(chamadas.length === 0, 'a conclusão recusada não dispara')
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__cancelar_atividade', ok: true })
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__marcar_fase', ok: true })
+  assert(chamadas.length === 0, 'outra ferramenta não dispara')
+  ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
+  assert(chamadas.length === 1 && chamadas[0].slug === 'minha-atividade' && chamadas[0].home === '/home/teste', `dispara com home e slug: ${JSON.stringify(chamadas)}`)
+})
+
+console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope, deixa pendência no deploy do Jean e drena a fila em fechar()')
+process.exit(falhou ? 1 : 0)

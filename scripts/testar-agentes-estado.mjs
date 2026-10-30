@@ -148,6 +148,9 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(papelAtual({ estado: 'spec', triagemAberta: true }), { papel: 'po' }, 'a triagem aberta só conta em executando')
   igual(papelAtual({ estado: 'qa' }), { papel: 'qa' }, 'qa: QA')
   igual(papelAtual({ estado: 'revisao' }), { papel: 'arquiteta', momento: 'fechamento' }, 'revisao: Arquiteta (fechamento)')
+  // FLUXO-V3 (30/10): em `revisao` com a revisão do código aberta, a Arquiteta está no momento `revisao` (o review antes da publicação).
+  igual(papelAtual({ estado: 'revisao', revisaoDoCodigoAberta: true }), { papel: 'arquiteta', momento: 'revisao' }, 'revisao com revisaoDoCodigoAberta: Arquiteta (revisao)')
+  igual(papelAtual({ estado: 'executando', revisaoDoCodigoAberta: true }), { papel: 'techlead' }, 'revisaoDoCodigoAberta só conta em revisao')
   igual(papelAtual({ estado: 'aguardando-merge' }), { papel: 'arquiteta', momento: 'fechamento' }, 'aguardando-merge: Arquiteta (fechamento)')
   for (const modo of ['consulta', 'exec-spec', 'exec-plan']) {
     igual(papelAtual({ estado: 'executando', modo }), { papel: 'arquiteta' }, `modo ${modo} (mesmo em executando): Arquiteta sem momento`)
@@ -184,6 +187,12 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
     ['estado_da_atividade', 'observar_projeto', 'perguntar_ao_jean', 'responder_triagem', 'registrar_atividade'],
     'ferramentas da Arquiteta na triagem'
   )
+  igual(
+    FERRAMENTAS_POR_PAPEL['arquiteta-revisao'],
+    // FLUXO-V3 (30/10): o review do código antes da publicação — review final, correções, pendências e a liberação; nada de consolidar/concluir.
+    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
+    'ferramentas da Arquiteta na revisão (FLUXO-V3)'
+  )
   const fech = FERRAMENTAS_POR_PAPEL['arquiteta-fechamento']
   ok(
     ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'registrar_pendencias', 'consolidar', 'corrigir_commit', 'publicar_no_ambiente', 'executar_no_ambiente', 'consultar_ambiente', 'perguntar_ao_jean', 'registrar_atividade', 'concluir_atividade', 'cancelar_atividade', 'assumir_atividade'].every((f) => fech.includes(f)),
@@ -195,13 +204,13 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead ganhou `acrescentar_fase` (só com origem techlead, limites medidos).
     // PENDENCIAS-V2 item 7 (28/10): `ver_tela` para conferir que a tela subiu antes de entregar à QA (a prova de critério segue da QA).
     // Decisão do Jean depois da rodada 0 (28/10): `decidir_teste` — o techlead decide o teste da fase antes de o dev escrever.
-    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
+    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'entregar_para_revisao', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
     'ferramentas do techlead'
   )
   igual(
     FERRAMENTAS_POR_PAPEL.qa,
     // Bloco 5 (item 20): a QA ganhou ver_tela (explorar sem roteiro) e dados_de_teste (massa no ambiente de teste da ficha).
-    ['estado_da_atividade', 'testar_na_tela', 'ver_tela', 'chamar_api', 'dados_de_teste', 'subir_preview', 'consultar_ambiente', 'registrar_atividade', 'entregar_veredito_qa'],
+    ['estado_da_atividade', 'testar_na_tela', 'ver_tela', 'chamar_api', 'dados_de_teste', 'ler_tela_no_codigo', 'subir_preview', 'consultar_ambiente', 'registrar_atividade', 'entregar_veredito_qa'],
     'ferramentas da QA'
   )
   ok(!FERRAMENTAS_POR_PAPEL.techlead.includes('perguntar_ao_jean') && !FERRAMENTAS_POR_PAPEL.techlead.includes('concluir_atividade'), 'o techlead não pergunta ao Jean nem conclui')
@@ -415,6 +424,50 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
   ok(!svc.entregarParaQa().ok, 'entregar de novo (já em qa): recusado')
   const errada = svc.acrescentarFases([{ nome: 'X', instrucao: 'x', teste: 'x', atende: ['C1'], origem: 'review' }], 'tentativa de acrescentar por fora do veredito')
   ok(!errada.ok && errada.mensagem.includes('origem "qa"') && svc.obterAtiva().estado === 'qa', 'em qa, acrescentar fase com origem review é recusado (quem devolve da QA é o veredito)')
+}
+{
+  // FLUXO-V3 (30/10): com fase de PUBLICAÇÃO no plano, o review do código vem antes de publicar — executando → revisao (entregarParaRevisao),
+  // a correção do review entra sem devolver a bola, liberarPublicacao devolve, e só então entregarParaQa.
+  console.log('\n(c-v3) revisão do código antes da publicação: entregarParaRevisao → review final → correção → liberarPublicacao → entregarParaQa')
+  const { svc } = abrirComPo('revisao-antes')
+  svc.aprovarSpec('ok')
+  const fasesComPublicacao = [...FASES, { nome: 'Publicar em homologação', instrucao: 'publicar a build em homologação pela receita da ficha (troca de pastas)', teste: 'o /versao responde a versão nova', atende: ['C1'], tipo: 'ambiente' }]
+  const plano = svc.definirFases(fasesComPublicacao, 'rodar os testes da área', 'a lista aparece e a API devolve cinco itens', false, 'testes da área', { exigida: true, motivo: 'C1 e C2 se provam por tela e API' })
+  ok(plano.ok, `plano com fase de publicação gravado (${plano.mensagem.slice(0, 60)}…)`)
+  svc.aprovarPlano()
+  svc.definirAgente('techlead')
+  ok(!svc.entregarParaRevisao().ok && svc.entregarParaRevisao().mensagem.includes('fase 1'), 'entregarParaRevisao com fase de código pendente: recusado, cita a fase')
+  fecharFaseOk(svc, 1)
+  fecharFaseOk(svc, 2)
+  const cedo = svc.entregarParaQa()
+  ok(!cedo.ok && cedo.mensagem.includes('entregar_para_revisao') && cedo.mensagem.includes('fase de publicação (3)'), `entregarParaQa antes do review, com fase de publicação: recusado e manda à revisão (${cedo.mensagem.slice(0, 80)}…)`)
+  const imp = svc.impedimentoParaConcluir('nada')
+  ok(imp && imp.includes('fase 3'), 'impedimentoParaConcluir em executando: a fase de ambiente pendente barra antes de qualquer outra régua')
+  const er = svc.entregarParaRevisao()
+  let a = svc.obterAtiva()
+  ok(er.ok && a.estado === 'revisao' && a.agente === 'arquiteta' && !!a.revisaoDoCodigo?.entregueEm && !a.revisaoDoCodigo.liberadaEm && er.mensagem.includes('fase de ambiente 3'), `entregarParaRevisao: executando → revisao, revisaoDoCodigo gravado (${er.mensagem.slice(0, 70)}…)`)
+  igual(papeis.papelAtual({ estado: a.estado, revisaoDoCodigoAberta: !!a.revisaoDoCodigo && !a.revisaoDoCodigo.liberadaEm }), { papel: 'arquiteta', momento: 'revisao' }, 'papelAtual: Arquiteta no momento revisao')
+  const semReview = svc.liberarPublicacao()
+  ok(!semReview.ok && semReview.mensagem.includes('revisar_mudanca'), 'liberarPublicacao sem review final: recusado, pede o review')
+  svc.registrarReview('final', undefined, '- [corrige] feature.txt:1 falta o cabeçalho\nComo olhei: git diff.')
+  const corr = svc.acrescentarFases([{ nome: 'Corrigir o cabeçalho', instrucao: 'ponha o cabeçalho', teste: 'o cabeçalho existe', atende: ['C1'], origem: 'review' }], 'o review pediu')
+  a = svc.obterAtiva()
+  ok(corr.ok && a.estado === 'revisao' && a.agente === 'arquiteta' && corr.mensagem.includes('liberar_publicacao'), `correção do review na revisão NÃO devolve a bola: segue em revisao (${corr.mensagem.slice(0, 90)}…)`)
+  const lib = svc.liberarPublicacao()
+  a = svc.obterAtiva()
+  ok(lib.ok && a.estado === 'executando' && a.agente === 'techlead' && !!a.revisaoDoCodigo.liberadaEm && lib.mensagem.includes('fases 4') && lib.mensagem.includes('fase de ambiente 3'), `liberarPublicacao: revisao → executando, cita a correção (4) e a fase de ambiente (3) (${lib.mensagem.slice(0, 90)}…)`)
+  ok(!svc.liberarPublicacao().ok, 'liberar de novo: recusado')
+  ok(!svc.entregarParaRevisao().ok && svc.entregarParaRevisao().mensagem.includes('um review final por atividade'), 'entregarParaRevisao de novo: recusado (um review final por atividade)')
+  fecharFaseOk(svc, 4)
+  const aindaPendente = svc.entregarParaQa()
+  ok(!aindaPendente.ok && aindaPendente.mensagem.includes('fase 3'), 'entregarParaQa com a fase de ambiente pendente (depois da liberação): recusa de sempre, cita a fase 3')
+  fecharFaseOk(svc, 3)
+  const eq = svc.entregarParaQa()
+  ok(eq.ok && eq.destino === 'qa' && svc.obterAtiva().estado === 'qa', `entregarParaQa depois da publicação: vai à QA (${eq.mensagem.slice(0, 60)}…)`)
+  // Sem fase de publicação, nada muda: entregarParaRevisao é recusado e a entrega é direta.
+  const semPub = ateAsFasesOk('sem-publicacao')
+  const rec = semPub.svc.entregarParaRevisao()
+  ok(!rec.ok && rec.mensagem.includes('não tem fase de publicação'), 'plano sem fase de publicação: entregarParaRevisao recusado (a entrega é entregar_para_qa)')
 }
 {
   // sem QA exigida, a entrega vai direto ao fechamento

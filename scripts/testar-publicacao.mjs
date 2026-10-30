@@ -1051,6 +1051,128 @@ try {
     ok('enviar_ao_ambiente: a descrição diz que a origem pode ser provas/ da atividade e fala do envio sem cartão', descricao('enviar_ao_ambiente').includes('`provas/` da atividade') && descricao('enviar_ao_ambiente').includes('provaSemCartao') && descricao('enviar_ao_ambiente').includes('Enviado sem cartão'), descricao('enviar_ao_ambiente').slice(-700))
     ok('executar_no_ambiente: a descrição lista os comandos de prova sem cartão', descricao('executar_no_ambiente').includes('provaSemCartao') && descricao('executar_no_ambiente').includes('git pull --ff-only origin') && descricao('executar_no_ambiente').includes('Rodou sem cartão'), descricao('executar_no_ambiente').slice(-900))
   }
+
+  // ============================================================================================ 11
+  // FLUXO-V3 F2 (30/10): o build DENTRO do plano de publicação — passo `build`, nesta VPS, na pasta do repositório, com o
+  // comando exato da receita da ficha (`publicacao.build`). Antes era uma fase do dev no plano da atividade: um ciclo inteiro
+  // (decidir teste, executor, julgar) para um `npm run build`, e na quinta atividade da REIN ela faltou e a QA provou um build velho.
+  console.log('\n11) o passo build do plano de publicação (FLUXO-V3 F2)')
+  {
+    // Comandos inofensivos declarados na ficha de teste: o "build" do web imprime a pasta em que rodou e a variável da plataforma.
+    const BUILD_OK = `node -e "console.log('build ok em ' + process.cwd() + ' ' + process.env.MIKOSHI_PLANO_BUILD)"`
+    const BUILD_RUIM = `node -e "console.error('faltou dependencia'); process.exit(2)"`
+    const FICHA_BUILD = (build) => AMBIENTES({ publicacao: { receita: ['build do web; enviar dist para web/6.6.0.novo; trocar com mv'], build } })
+    const repositorios = (proj) => [
+      { nome: 'api', pasta: join(proj, 'api'), branchBase: 'homolog' },
+      { nome: 'web', pasta: join(proj, 'web'), branchBase: 'homolog' }
+    ]
+    const novoLab = () => {
+      const L = laboratorio({ ambientes: FICHA_BUILD({ web: BUILD_OK, api: BUILD_RUIM }), repositorios })
+      for (const nome of ['api', 'web']) {
+        const p = join(L.proj, nome)
+        mkdirSync(p, { recursive: true })
+        git(p, 'init', '-q', '-b', 'homolog')
+        writeFileSync(join(p, 'README.md'), `# ${nome}\n`)
+        git(p, 'add', '.')
+        git(p, 'commit', '-q', '-m', 'base')
+      }
+      return L
+    }
+    const cartoesPedidos = (L) => L.perguntas.filter((p) => p.opcoes?.some((o) => /^Executar/.test(o.rotulo))).length
+    const ultimoCartao = (L) => L.perguntas.filter((p) => p.opcoes?.some((o) => /^Executar/.test(o.rotulo))).at(-1)
+    const PASSO_BUILD = { tipo: 'build', repositorio: 'web', comando: BUILD_OK }
+    const publicar = (L, passos) => L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos, conferir: CONFERIR_BOM })
+
+    // --- a guarda da ponte, direto (é a mesma que a ferramenta chama): o comando, a receita, o mapa, a ordem
+    const { avaliarPlano, executarPlano } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
+    const L = novoLab()
+    const mapa = { web: join(L.proj, 'web'), api: join(L.proj, 'api') }
+    const aval = (passos, opcoes) => avaliarPlano(L.proj, 'homologacao', passos, [], [], opcoes)
+    const aceito = aval([PASSO_BUILD, ...PASSOS_BONS], { repositorios: mapa })
+    ok('avaliarPlano: passo build com o comando exato da receita é aceito; o item traz repositório, comando, pasta e o rótulo', aceito.ok && aceito.itens[0].tipo === 'build' && aceito.itens[0].repositorio === 'web' && aceito.itens[0].comando === BUILD_OK && aceito.itens[0].pasta === mapa.web && aceito.itens[0].rotulo === `build web: \`${BUILD_OK}\`` && aceito.itens.length === 4, JSON.stringify(aceito))
+    const outroComando = aval([{ ...PASSO_BUILD, comando: 'npm run build' }, ...PASSOS_BONS], { repositorios: mapa })
+    ok('avaliarPlano: comando diferente do da receita é recusado, citando o da ficha', !outroComando.ok && outroComando.problemas.some((p) => p.includes('passo 1') && p.includes('EXATAMENTE o da receita') && p.includes(BUILD_OK)), JSON.stringify(outroComando.problemas))
+    const semReceita = aval([{ tipo: 'build', repositorio: 'outro', comando: 'x' }, ...PASSOS_BONS], { repositorios: { ...mapa, outro: mapa.web } })
+    ok('avaliarPlano: repositório sem build na receita é recusado, listando os que a receita tem', !semReceita.ok && semReceita.problemas.some((p) => p.includes('não declara build para outro') && p.includes('web, api')), JSON.stringify(semReceita.problemas))
+    const depoisDoEnvio = aval([PASSOS_BONS[0], PASSO_BUILD, PASSOS_BONS[1]], { repositorios: mapa })
+    ok('avaliarPlano: build DEPOIS de um enviar é recusado (o envio do dist pressupõe o build)', !depoisDoEnvio.ok && depoisDoEnvio.problemas.some((p) => p.includes('passo 2') && p.includes('ANTES do primeiro "enviar" (passo 1)')), JSON.stringify(depoisDoEnvio.problemas))
+    const semMapa = aval([PASSO_BUILD, ...PASSOS_BONS])
+    ok('avaliarPlano: sem o mapa de repositórios o passo build é recusado dizendo isso', !semMapa.ok && semMapa.problemas.some((p) => p.includes('passo 1') && p.includes('não recebeu o mapa dos repositórios')), JSON.stringify(semMapa.problemas))
+    const foraDoMapa = aval([{ ...PASSO_BUILD, repositorio: 'api', comando: BUILD_RUIM }, ...PASSOS_BONS], { repositorios: { web: mapa.web } })
+    ok('avaliarPlano: repositório fora do mapa é recusado com a lista dos que existem', !foraDoMapa.ok && foraDoMapa.problemas.some((p) => p.includes('"api" não é deste projeto') && p.includes('web')), JSON.stringify(foraDoMapa.problemas))
+    const pastaSumiu = aval([PASSO_BUILD, ...PASSOS_BONS], { repositorios: { ...mapa, web: join(L.proj, 'nao-existe') } })
+    ok('avaliarPlano: pasta do repositório que não existe nesta VPS é recusada', !pastaSumiu.ok && pastaSumiu.problemas.some((p) => p.includes('não existe nesta VPS')), JSON.stringify(pastaSumiu.problemas))
+    const semCampos = aval([{ tipo: 'build' }, ...PASSOS_BONS], { repositorios: mapa })
+    ok('avaliarPlano: build sem repositório/comando é recusado', !semCampos.ok && semCampos.problemas.some((p) => p.includes('falta "repositorio" ou "comando"')), JSON.stringify(semCampos.problemas))
+    const tipoErrado = aval([{ tipo: 'compilar' }, ...PASSOS_BONS], { repositorios: mapa })
+    ok('avaliarPlano: a lista de tipos agora inclui "build"', !tipoErrado.ok && tipoErrado.problemas.some((p) => p.includes('"comando", "enviar" ou "build"')), JSON.stringify(tipoErrado.problemas))
+
+    // --- executarPlano: o build roda nesta VPS, na pasta do repositório, com a saída capturada; falhou, o plano para
+    limparLog()
+    const rodou = await executarPlano(L.proj, 'homologacao', [PASSO_BUILD, ...PASSOS_BONS], [], [], { repositorios: mapa })
+    ok('executarPlano: o build roda (estado "rodou", ok) na pasta do repositório, com MIKOSHI_PLANO_BUILD=1, e os passos seguintes rodam', rodou.ok && rodou.passos[0].tipo === 'build' && rodou.passos[0].estado === 'rodou' && rodou.passos[0].ok && rodou.passos[0].saida.includes(`build ok em ${mapa.web} 1`) && rodou.passos.slice(1).every((p) => p.estado === 'rodou'), JSON.stringify(rodou.passos))
+    ok('executarPlano: o build não passa pelo ssh (roda nesta máquina); os outros passos sim', !chamadasAoSsh().some((l) => l.includes('node -e')) && chamadasAoSsh().length >= 3, chamadasAoSsh().join('\n'))
+    limparLog()
+    const falhou = await executarPlano(L.proj, 'homologacao', [{ tipo: 'build', repositorio: 'api', comando: BUILD_RUIM }, PASSO_BUILD, ...PASSOS_BONS], [], [], { repositorios: mapa })
+    ok('executarPlano: build que falha (exit 2) PARA o plano — saída com o erro e o exit code, os seguintes "nao-rodou", nada vai ao servidor', !falhou.ok && falhou.passos[0].estado === 'falhou' && !falhou.passos[0].ok && falhou.passos[0].saida.includes('faltou dependencia') && falhou.passos[0].saida.includes('exit code 2') && falhou.passos.slice(1).every((p) => p.estado === 'nao-rodou') && chamadasAoSsh().length === 0, JSON.stringify(falhou.passos))
+
+    // --- a ferramenta: a guarda do build que falta, o cartão, a resposta e a prova
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Publicar com build', objetivo: 'provar o passo build do plano de publicação' })
+    // A fase de ambiente aqui NÃO casa a régua PUBLICA de propósito: o teste é do plano de publicação, não do regime de review.
+    await L.chamar('definir_fases', { fases: [
+      { nome: 'tela da OS no web', instrucao: 'teste seco: mexer no web', teste: 'nada a testar, é teste seco', depende: [], repositorio: 'web' },
+      { nome: 'colocar o web novo no ar', instrucao: 'teste seco: um plano com a receita', teste: 'nada a testar, é teste seco', depende: [1], tipo: 'ambiente' }
+    ], ...PRONTO })
+    await L.chamar('aprovar_plano', APROVAR)
+    const mudarFases = (mudar) => L.gravarEstado({ fases: mudar(L.estado().fases) })
+    mudarFases((fases) => fases.map((f) => (f.numero === 1 ? { ...f, estado: 'ok' } : f)))
+    const pedidos0 = cartoesPedidos(L)
+    const semBuild = await publicar(L, PASSOS_BONS)
+    ok('publicar_no_ambiente: a atividade tocou o web, a receita exige o build e o plano envia sem o passo build → recusa reparadora ANTES do cartão, com o passo exato', semBuild.erro && semBuild.texto.startsWith('recusado antes de perguntar ao Jean') && semBuild.texto.includes(`{tipo:'build', repositorio:'web', comando:'${BUILD_OK}'}`) && semBuild.texto.includes('ANTES do primeiro "enviar"') && cartoesPedidos(L) === pedidos0 && chamadasAoSsh().length === 0, semBuild.texto)
+    const malFormado = await publicar(L, [{ ...PASSO_BUILD, origem: 'dist' }, ...PASSOS_BONS])
+    ok('passo build com origem é mal formado (recusa de formato, antes da ponte)', malFormado.erro && malFormado.texto.includes('mal formado') && malFormado.texto.includes('"build" não leva origem nem destino') && cartoesPedidos(L) === pedidos0, malFormado.texto)
+    const soComandos = await publicar(L, [PASSOS_BONS[1], PASSOS_BONS[2]])
+    ok('plano sem "enviar" (só a troca no servidor) não exige o passo build: vai ao cartão', !soComandos.texto.includes('não faz o build') && cartoesPedidos(L) === pedidos0 + 1 && soComandos.texto.includes('NÃO aprovou'), soComandos.texto)
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const comBuild = await publicar(L, [PASSO_BUILD, ...PASSOS_BONS])
+    const cartao = ultimoCartao(L)
+    ok('o cartão do Jean mostra o passo 1 como BUILD nesta VPS, com a pasta e o comando da receita, e que nada vai ao servidor nele', cartao.texto.includes(`1. BUILD de web nesta VPS (pasta \`${mapa.web}\`, nada vai ao servidor): \`${BUILD_OK}\` — o comando da receita da ficha`) && cartao.texto.includes('São 4 passos'), cartao.texto)
+    ok('a resposta traz o build como "rodou", com a saída (pasta do repositório, MIKOSHI_PLANO_BUILD=1), e os 4 passos rodaram', !comBuild.erro && comBuild.texto.includes('Os 4 passos rodaram') && comBuild.texto.includes(`1. rodou`) && comBuild.texto.includes(`build web: \`${BUILD_OK}\``) && comBuild.texto.includes(`build ok em ${mapa.web} 1`), comBuild.texto)
+    const pastasDeProva = readdirSync(join(L.pasta(), 'provas')).filter((d) => d.startsWith('publicacao-')).sort()
+    const prova = readFileSync(join(L.pasta(), 'provas', pastasDeProva.at(-1), 'publicacao.md'), 'utf8')
+    ok('a prova gravada (publicacao.md) tem o passo build e a saída dele', prova.includes('BUILD de web nesta VPS') && prova.includes('build ok em'), prova.slice(0, 800))
+    // Compatibilidade com o plano antigo: uma fase de código já ok que É o build do web dispensa o passo.
+    mudarFases((fases) => [...fases, { ...fases[0], numero: 3, nome: 'build do web para produção', instrucao: 'na pasta web: npm run build; copiar dist/ para provas/', estado: 'ok', repositorio: 'web' }])
+    const pedidos1 = cartoesPedidos(L)
+    const comFaseDeBuild = await publicar(L, PASSOS_BONS)
+    ok('com uma fase de código ok que é o build do web, o plano sem passo build vai ao cartão (o plano antigo continua valendo)', !comFaseDeBuild.texto.includes('não faz o build') && cartoesPedidos(L) === pedidos1 + 1 && comFaseDeBuild.texto.includes('NÃO aprovou'), comFaseDeBuild.texto)
+    mudarFases((fases) => fases.filter((f) => f.numero !== 3))
+    // O build que falha, pela ferramenta: o plano para, nada vai ao servidor, a resposta diz isso.
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const parou = await publicar(L, [{ tipo: 'build', repositorio: 'api', comando: BUILD_RUIM }, PASSO_BUILD, ...PASSOS_BONS])
+    ok('build que falha: a resposta diz que o plano PAROU no passo 1, que o build falhou nesta VPS sem tocar o servidor, com a saída do erro; nada passou pelo ssh', parou.erro && parou.texto.includes('O plano PAROU no passo 1') && parou.texto.includes('O build falhou NESTA VPS: nada foi enviado nem rodado no servidor') && parou.texto.includes('faltou dependencia') && parou.texto.includes('1. FALHOU') && parou.texto.includes('2. NÃO RODOU') && chamadasAoSsh().length === 0, parou.texto)
+
+    // --- projeto de uma pasta só: o apelido do projeto é o nome do repositório, e qualquer fase de código ok o toca
+    const U = laboratorio({ ambientes: FICHA_BUILD({ rein: BUILD_OK }) })
+    await U.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Publicar com build, uma pasta', objetivo: 'provar o passo build num projeto de uma pasta só' })
+    await U.chamar('definir_fases', { fases: [
+      { nome: 'tela da OS', instrucao: 'teste seco: mexer no código', teste: 'nada a testar, é teste seco', depende: [] },
+      { nome: 'colocar o site novo no ar', instrucao: 'teste seco: um plano com a receita', teste: 'nada a testar, é teste seco', depende: [1], tipo: 'ambiente' }
+    ], ...PRONTO })
+    await U.chamar('aprovar_plano', APROVAR)
+    U.gravarEstado({ fases: U.estado().fases.map((f) => (f.numero === 1 ? { ...f, estado: 'ok' } : f)) })
+    const umaPastaSemBuild = await publicar(U, PASSOS_BONS)
+    ok('uma pasta só: fase de código ok toca "rein" (o apelido) e o plano sem build é recusado com o passo a acrescentar', umaPastaSemBuild.erro && umaPastaSemBuild.texto.includes(`{tipo:'build', repositorio:'rein', comando:'${BUILD_OK}'}`) && cartoesPedidos(U) === 0, umaPastaSemBuild.texto)
+    U.cartoes.push({ texto: DEUS_OK })
+    const umaPastaComBuild = await publicar(U, [{ tipo: 'build', repositorio: 'rein', comando: BUILD_OK }, ...PASSOS_BONS])
+    ok('uma pasta só: o passo build "rein" roda na pasta do projeto', !umaPastaComBuild.erro && umaPastaComBuild.texto.includes(`build ok em ${U.proj} 1`) && ultimoCartao(U).texto.includes(`1. BUILD de rein nesta VPS (pasta \`${U.proj}\``), umaPastaComBuild.texto)
+
+    // --- as descrições
+    const descricao = (n) => L.ferramenta(n).description ?? ''
+    ok('publicar_no_ambiente: a descrição diz que o build é passo do plano, onde roda e a regra da receita', descricao('publicar_no_ambiente').includes("{tipo:'build', repositorio, comando}") && descricao('publicar_no_ambiente').includes('NESTA VPS, na pasta do repositório') && descricao('publicar_no_ambiente').includes('EXATAMENTE igual ao da ficha') && descricao('publicar_no_ambiente').includes('Não crie fase de build'), descricao('publicar_no_ambiente').slice(-1200))
+  }
 } finally {
   site.closeAllConnections?.()
   site.close()

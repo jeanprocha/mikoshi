@@ -23,7 +23,7 @@ import {
   type Pendencia
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import { problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
+import { ehDaBaseDeConhecimento, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
 import { exigenciasDoClaudeMd, exigenciasQueCasam, type ExigenciaDoClaudeMd } from './ferramentas-triagem'
 
@@ -267,6 +267,28 @@ export async function registrarPendencias(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// liberar_publicacao — FLUXO-V3 (30/10): o fim do momento de revisão do código, antes da publicação
+// ---------------------------------------------------------------------------------------------------------------------
+
+export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  // Achado [bloqueia]/[corrige] do review final sem destino (fase de correção ou pendência) não libera: depois daqui não há segundo
+  // review, e o que ficou sem destino seria descoberto só na QA — em homologação, com republicação (o caso da quinta atividade).
+  // `registrar_pendencias` e `achados_resolvidos` dão a baixa em `resolvido`; o que ficou sem ela está sem destino.
+  const semDestino = (a.achadosDoFinal ?? []).filter((x) => !x.resolvido)
+  const correcoesAbertas = a.fases.filter((f) => f.origem === 'review' && f.estado !== 'ok').length
+  if (semDestino.length && !correcoesAbertas) {
+    return recusa(
+      `o review final deixou ${semDestino.length} achado(s) [bloqueia]/[corrige] sem destino — antes de liberar, cada um vira fase de correção (acrescentar_fase, origem review; o techlead a cumpre antes de publicar) ou pendência (registrar_pendencias, só o que está fora do escopo):\n${listaDosAchadosAbertos(semDestino)}`
+    )
+  }
+  const r = ctx.atividades.liberarPublicacao()
+  if (!r.ok) return recusa(r.mensagem)
+  return sucesso(`${r.mensagem}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // O que revisar_mudanca e concluir_atividade conferem
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -398,7 +420,7 @@ export const ESQUEMA_DOCUMENTAR = {
   base: z
     .enum(['verdade', 'conhecimento'])
     .optional()
-    .describe('verdade (docs/ fora da .IA, README: só entra com o ok do Jean no merge) | conhecimento (docs/.IA, CLAUDE.md, AGENTS.md). Sai dos arquivos quando omitida.'),
+    .describe('verdade (docs/ fora da .IA, README: só entra com o ok do Jean no merge). "conhecimento" (docs/.IA, CLAUDE.md, AGENTS.md) é RECUSADA aqui: a .IA é do documentador de fundo, depois do merge — escreva o que ele precisa saber em `para_documentar` de concluir_atividade.'),
   repositorio: z.string().optional().describe('Em projeto com vários repositórios: onde os arquivos moram ("projeto" é a pasta-raiz, sem git). Em projeto de uma pasta só, omita.')
 }
 
@@ -412,6 +434,21 @@ export function validarDocumentar(
   const arquivos = (args.arquivos ?? []).map((a) => String(a).trim()).filter(Boolean)
   const dosArquivos = problemaDosArquivosDeDocumentacao(arquivos, args.base)
   if (dosArquivos.problema) return { ok: false, texto: dosArquivos.problema }
+  // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): a base de CONHECIMENTO saiu do fechamento. Na quinta atividade da REIN os dois
+  // fechamentos gastaram 38 min de Opus escrevendo .IA enquanto o merge esperava; agora a .IA é do documentador de fundo
+  // (`ponte/documentador.mjs`), que roda depois do merge a partir do `para-documentar.md` da atividade. Aqui só fica a base
+  // da verdade (ADR, docs/produto…), que precisa do ok do Jean no merge. A recusa vale pela base dita E pelo arquivo: um
+  // CLAUDE.md no meio de uma chamada "verdade" iria para a sessão do mesmo jeito.
+  const daBaseDeConhecimento = arquivos.filter(ehDaBaseDeConhecimento)
+  if (dosArquivos.base === 'conhecimento' || daBaseDeConhecimento.length) {
+    return {
+      ok: false,
+      texto:
+        `a .IA é do documentador de fundo, depois do merge: escreva o que ele precisa saber em \`para_documentar\` de concluir_atividade` +
+        (daBaseDeConhecimento.length ? ` (${daBaseDeConhecimento.map((a) => `\`${a}\``).join(', ')} é da base de conhecimento). ` : '. ') +
+        'documentar continua só para a base da VERDADE (ADR, docs/ fora da .IA, README), que passa pelo ok do Jean no merge.'
+    }
+  }
   const tetos = ctx.validarTetos(
     { instrucao: args.instrucao, motivo: args.motivo },
     {
@@ -456,6 +493,70 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
     '- Decisão aceita (ADR existente) não se edita: crie uma nova e, na antiga, só acrescente a linha `Status: superada por …`.',
     '- Confira cada fato que escrever no código ou nos testes (leitura). O que não conseguir confirmar, não escreva: diga no resumo.',
     '- Termine com um resumo curto: arquivo por arquivo, o que escreveu e o que deixou de fora.'
+  ].join('\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// FLUXO-V3 F4 (30/10) — o que o fechamento deixa para o documentador de fundo: `observacoes/para-documentar.md`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O teto de `para_documentar` em `concluir_atividade`: decisões, armadilhas, contratos e comandos novos — não a história. */
+export const TETO_PARA_DOCUMENTAR = 3000
+
+/** O nome do arquivo, um lugar só: `concluir_atividade` o grava e `ponte/documentador.mjs` o lê. */
+export const ARQUIVO_PARA_DOCUMENTAR = 'para-documentar.md'
+
+/** Um repositório tocado pela atividade, como o documentador de fundo precisa: onde ele está, em que base commitar, se pode escrever. */
+export type RepositorioParaDocumentar = { nome: string; pasta: string; base?: string; somenteLeitura?: boolean }
+
+/**
+ * O texto de `observacoes/para-documentar.md`. A parte MECÂNICA (slug, título, data, repositórios com pasta e base, fases ok com os
+ * arquivos tocados) vai num bloco ```json que o documentador lê como dado — mesmo molde da ficha de acessos (`acessos.ts`: markdown
+ * para gente, um bloco json para a máquina). As notas da Arquiteta vêm depois, em prosa; sem notas fica dito, e o documentador
+ * decide pelo diff. Pura: quem grava é o handler de `concluir_atividade` (`arquiteta.ts`).
+ */
+export function textoParaDocumentar(dados: {
+  slug: string
+  titulo: string
+  data: string
+  repositorios: readonly RepositorioParaDocumentar[]
+  fases: ReadonlyArray<{ numero: number; nome: string; estado: string; repositorio?: string; arquivosTocados?: readonly string[] }>
+  notas?: string
+}): string {
+  const fasesOk = dados.fases.filter((f) => f.estado === 'ok').map((f) => ({ numero: f.numero, nome: f.nome, ...(f.repositorio ? { repositorio: f.repositorio } : {}), arquivosTocados: [...(f.arquivosTocados ?? [])] }))
+  const mecanico = {
+    slug: dados.slug,
+    titulo: dados.titulo,
+    data: dados.data,
+    repositorios: dados.repositorios.map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.base ? { base: r.base } : {}), ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
+    fases: fasesOk
+  }
+  const notas = (dados.notas ?? '').trim()
+  return [
+    `# Para documentar — ${dados.titulo}`,
+    '',
+    `Atividade \`${dados.slug}\`, concluída em ${dados.data}. Quem lê isto é o documentador de fundo (\`ponte/documentador.mjs\`), depois do merge: ele atualiza a base de conhecimento (\`docs/.IA\`, \`CLAUDE.md\`) de cada repositório tocado e commita só isso.`,
+    '',
+    '## Repositórios tocados',
+    '',
+    ...(dados.repositorios.length
+      ? dados.repositorios.map((r) => `- \`${r.nome}\` — pasta \`${r.pasta}\`${r.base ? ` — base \`${r.base}\`` : ' — base desconhecida'}${r.somenteLeitura ? ' — só leitura (nada se documenta nele)' : ''}`)
+      : ['- (nenhum repositório com branch ou fase tocando arquivo)']),
+    '',
+    '## Fases concluídas e o que tocaram',
+    '',
+    ...(fasesOk.length
+      ? fasesOk.map((f) => `- ${f.numero}. ${f.nome}${f.repositorio ? ` (${f.repositorio})` : ''}: ${f.arquivosTocados.length ? f.arquivosTocados.map((x) => `\`${x}\``).join(', ') : '(sem arquivos medidos)'}`)
+      : ['- (nenhuma fase ok)']),
+    '',
+    '## Notas da Arquiteta',
+    '',
+    notas || '(a Arquiteta não deixou notas)',
+    '',
+    '```json',
+    JSON.stringify(mecanico, null, 2),
+    '```',
+    ''
   ].join('\n')
 }
 

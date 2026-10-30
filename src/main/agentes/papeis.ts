@@ -20,7 +20,8 @@ export type Papel = 'po' | 'arquiteta' | 'techlead' | 'qa'
  * triagem (só quando o techlead pede) e fechamento. Desde o item 8 (28/10) a SESSÃO é uma só, retomada nos três (a ponte
  * troca o contrato a cada `resume`); o estado continua lido da pasta.
  */
-export type Momento = 'plano' | 'triagem' | 'fechamento'
+// FLUXO-V3 (30/10): `revisao` é o review do código ANTES da publicação (só em plano com fase de publicação); o fechamento fica enxuto.
+export type Momento = 'plano' | 'triagem' | 'revisao' | 'fechamento'
 
 /**
  * Quem pode aparecer como `ator` num evento do JSONL: os quatro papéis, mais os processos filhos e o Jean. O
@@ -117,8 +118,21 @@ export const FERRAMENTAS_POR_PAPEL = {
     'responder_triagem',
     'registrar_atividade'
   ],
-  // Fechamento: o review final, a consolidação, a documentação e a conclusão. `registrar_pendencias` substitui a pergunta
-  // "Atacar agora / Parar aqui" que existia durante a execução (G29 §2.9: ninguém abre atividade no meio).
+  // FLUXO-V3 (30/10): a REVISÃO do código, antes da publicação — o review final (Opus), as correções (origem review) e a liberação
+  // da publicação. Sem consolidar, sem concluir, sem ambiente: a bola volta ao techlead, que publica e entrega à QA.
+  'arquiteta-revisao': [
+    'estado_da_atividade',
+    'observar_projeto',
+    'revisar_mudanca',
+    'acrescentar_fase',
+    'liberar_publicacao',
+    'registrar_pendencias',
+    'perguntar_ao_jean',
+    'registrar_atividade',
+    'cancelar_atividade'
+  ],
+  // Fechamento: o review final (quando não houve revisão antes da publicação), a consolidação, a documentação da base da verdade
+  // e a conclusão. `registrar_pendencias` substitui a pergunta "Atacar agora / Parar aqui" que existia durante a execução (G29 §2.9).
   'arquiteta-fechamento': [
     'estado_da_atividade',
     'observar_projeto',
@@ -158,6 +172,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'registrar_achado',
     'pedir_triagem',
     'entregar_para_qa',
+    // FLUXO-V3: com fase de publicação no plano, as fases de código vão ao review ANTES de publicar.
+    'entregar_para_revisao',
     'observar_projeto',
     'executar_no_ambiente',
     // AO (REIN, 29/10): sem esta, o techlead pedia cartão ao Jean para `git log`, `cat` e `grep` no teste05 — leitura, pelo
@@ -185,6 +201,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'ver_tela',
     'chamar_api',
     'dados_de_teste',
+    // F7 do FLUXO-V3 (decisão do Jean, 30/10): leitura do código da interface só para achar seletor, rota e testid — nunca para julgar.
+    'ler_tela_no_codigo',
     'subir_preview',
     'consultar_ambiente',
     'registrar_atividade',
@@ -229,6 +247,8 @@ export type EntradaDoPapel = {
   perfil?: { tipo?: string | null; porte?: string | null } | null
   /** `triagem.json` aberta (sem `resposta`) — só conta com a atividade `executando`. */
   triagemAberta?: boolean
+  /** FLUXO-V3: `atividade.revisaoDoCodigo` gravado e ainda sem `liberadaEm` — só conta com a atividade em `revisao`. */
+  revisaoDoCodigoAberta?: boolean
   /** O modo da sessão: nele o papel não muda, a ponte trata como sempre tratou. */
   modo?: ModoDaSessao | null
   /**
@@ -259,6 +279,7 @@ export function semPoPeloPerfil(perfil: EntradaDoPapel['perfil']): boolean {
  *  - `plano`, `aguardando-ok`: Arquiteta (plano);
  *  - `executando`: techlead — ou a Arquiteta (triagem) enquanto houver `triagem.json` sem resposta;
  *  - `qa`: QA;
+ *  - `revisao` com `revisaoDoCodigoAberta`: Arquiteta (revisao — FLUXO-V3, o review antes da publicação);
  *  - `revisao`, `aguardando-merge`: Arquiteta (fechamento).
  * `modo` ganha de tudo: `consulta`, `exec-spec` e `exec-plan` são a Arquiteta de hoje, sem momento.
  */
@@ -291,6 +312,8 @@ export function papelAtual(entrada: EntradaDoPapel): PapelEMomento {
     case 'qa':
       return { papel: 'qa' }
     case 'revisao':
+      // FLUXO-V3: a mesma Arquiteta, em dois momentos — a revisão do código (antes da publicação) e o fechamento (depois da QA).
+      return entrada.revisaoDoCodigoAberta ? { papel: 'arquiteta', momento: 'revisao' } : { papel: 'arquiteta', momento: 'fechamento' }
     case 'aguardando-merge':
       return { papel: 'arquiteta', momento: 'fechamento' }
     default:

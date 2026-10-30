@@ -591,7 +591,44 @@ export function temOndeProvar(pastaDoProjeto: string, extras: readonly string[] 
  */
 export const LIMITE_DE_FASES_POR_PORTE = { pequeno: 3, medio: 6, grande: 10 } as const
 
-/** O aviso (não recusa) do corte por camada, ou `null` quando o plano cabe no porte. Porte desconhecido (atividade antiga) não avisa. */
+/**
+ * FLUXO-V3 §3 (30/10): o teto de FASES DE CÓDIGO por porte — e agora é RECUSA, não aviso. Na quinta atividade da REIN (porte grande)
+ * o plano saiu com 8 fases de código por camada (3 na Api + 4 no Web) para UMA entrega (busca de peça): cabia em 3 (Api; tela da OS;
+ * Nova OS com os pontos de prova). O aviso de 27/10 (acima) não mudou o comportamento; a recusa manda cortar por entrega.
+ * Fase de ambiente, de documentação e só-comentário não contam.
+ */
+export const TETO_DE_FASES_DE_CODIGO_POR_PORTE = { pequeno: 2, medio: 3, grande: 5 } as const
+
+export type FaseParaOCorte = { nome: string; instrucao?: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }
+
+export const ehFaseDeCodigoDoPlano = (f: FaseParaOCorte): boolean => f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true
+
+export function recusaDoCorteDoPlano(fases: readonly FaseParaOCorte[], porte: string | undefined): string | null {
+  const limite = porte && porte in TETO_DE_FASES_DE_CODIGO_POR_PORTE ? TETO_DE_FASES_DE_CODIGO_POR_PORTE[porte as keyof typeof TETO_DE_FASES_DE_CODIGO_POR_PORTE] : undefined
+  const deCodigo = fases.filter(ehFaseDeCodigoDoPlano).length
+  if (limite === undefined || deCodigo <= limite) return null
+  return (
+    `plano recusado, nada foi gravado: ${deCodigo} fases de código para porte ${porte}, e o teto é ${limite} (fase de ambiente, documentação e só-comentário não contam). ` +
+    `Uma fase é uma ENTREGA TESTÁVEL por repositório, não uma camada: gateway + rota + repositório da mesma busca é UMA fase da Api (o teste de feature cobre as três); campo de busca com sugestões e "Ver mais" é UMA fase do Web; os pontos de prova da QA entram na fase da tela. ` +
+    `Junte as fases que um único teste cobre e defina de novo (na quinta atividade da REIN, 30/10, 8 fases de código cabiam em 3 — cada uma custa decidir_teste, dev, julgar e um pacote de 40 KB).`
+  )
+}
+
+/** FLUXO-V3 §3: a fase "só de pontos de prova" (data-testid, seletores para a QA) não existe à parte — entra na fase da tela. */
+const SO_PONTOS_DE_PROVA = /\b(?:pontos? de prova|data-testid|testids?|seletores (?:de|para) (?:a )?(?:qa|prova|teste))\b/i
+export function faseSoDePontosDeProva(fases: readonly FaseParaOCorte[]): { numero: number; nome: string } | null {
+  for (const [i, f] of fases.entries()) {
+    if (!ehFaseDeCodigoDoPlano(f)) continue
+    if (SO_PONTOS_DE_PROVA.test(f.nome)) return { numero: i + 1, nome: f.nome }
+  }
+  return null
+}
+
+export function recusaDeFaseSoDePontosDeProva(f: { numero: number; nome: string }): string {
+  return `plano recusado, nada foi gravado: a fase ${f.numero} ("${f.nome}") é só de pontos de prova (data-testid/seletores para a QA) — isso entra na fase da tela que ela prova, não numa fase à parte (FLUXO-V3 §3; na quinta atividade da REIN a fase 7 foi só isso, com um ciclo inteiro de dev).`
+}
+
+/** O aviso (não recusa) do corte por camada, ou `null` quando o plano cabe no porte. Porte desconhecido (atividade antiga) não avisa. Desde o FLUXO-V3 (30/10) a régua que vale é `recusaDoCorteDoPlano`; esta fica para a atividade antiga e os testes. */
 export function avisoDoCorteDoPlano(totalDeFases: number, porte: string | undefined): string | null {
   const limite = porte && porte in LIMITE_DE_FASES_POR_PORTE ? LIMITE_DE_FASES_POR_PORTE[porte as keyof typeof LIMITE_DE_FASES_POR_PORTE] : undefined
   if (limite === undefined || totalDeFases <= limite) return null

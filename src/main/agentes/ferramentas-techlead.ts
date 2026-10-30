@@ -57,6 +57,11 @@ export type ContextoDeAgentes = {
    * inerte (a ponte sem índice, o lab dos agentes): sem o dado, recusar seria bloquear no escuro.
    */
   entradasDoIndice?: (slug: string) => EntradaDoIndice[]
+  /**
+   * Os repositórios do projeto (`opts.projeto.repositorios`). `ler_tela_no_codigo` (FLUXO-V3 F7) lê a pasta do repositório que a QA nomeia;
+   * ausente ou vazio = projeto de uma pasta só (a leitura vale em `pastaDoProjeto`).
+   */
+  repositorios?: Array<{ nome: string; pasta: string; somenteLeitura?: boolean }>
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -537,6 +542,20 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
   return sucesso(
     `${r.mensagem}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// entregar_para_revisao — FLUXO-V3 (30/10): o review do código ANTES da publicação
+// ---------------------------------------------------------------------------------------------------------------------
+
+export function entregarParaRevisao(ctx: ContextoDeAgentes): Resposta {
+  const a = ctx.atividades.obterAtiva()
+  if (!a) return recusa('sem atividade ativa')
+  const aberta = triagemAberta(a.pasta)
+  if (aberta) return recusa(`há uma triagem aberta (${aberta.id}) — a Arquiteta ainda não respondeu; entregar agora passaria por cima da decisão dela.`)
+  const r = ctx.atividades.entregarParaRevisao()
+  if (!r.ok) return recusa(r.mensagem)
+  return sucesso(`${r.mensagem}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

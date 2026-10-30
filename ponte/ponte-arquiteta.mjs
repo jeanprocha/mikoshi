@@ -38,6 +38,9 @@ import { dirname, join, resolve as resolverCaminho, sep } from 'path'
 import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { iniciarHistoriador } from './historiador.mjs'
+// FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o documentador de fundo: a `.IA` de cada repositório tocado, escrita e commitada DEPOIS do
+// merge, no mesmo molde do historiador (fila de um por vez, erro nunca derruba esta ponte, `fechar()` antes do `processo-fim`).
+import { iniciarDocumentador } from './documentador.mjs'
 // G.28 E8/E6 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o índice
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
@@ -152,7 +155,7 @@ function motivoDoFimComProblema(subtype) {
  * G.29: as ferramentas que passam a bola entre papéis. Cada uma é um MARCO próprio: `classificarTexto` trata o texto que as
  * acompanha como `marco`, e o historiador escreve uma seção curta por elas (`criarOuvinteDoHistoriador`). Nomes CURTOS.
  */
-export const PASSAGENS_DE_BOLA = ['entregar_para_qa', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem', 'registrar_pendencias']
+export const PASSAGENS_DE_BOLA = ['entregar_para_qa', 'entregar_para_revisao', 'liberar_publicacao', 'entregar_veredito_qa', 'pedir_triagem', 'responder_triagem', 'registrar_pendencias']
 
 /**
  * Item C da rodada 0 da REIN (PENDENCIAS-V2, 28/10): as ferramentas de ENTREGA — as únicas cujo `tool_result` passa a bola NO MEIO do
@@ -754,6 +757,33 @@ export function criarOuvinteDoHistoriador(historiador, home) {
 }
 
 /**
+ * FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o ouvinte que dispara o DOCUMENTADOR DE FUNDO (`ponte/documentador.mjs`) quando
+ * `concluir_atividade` TERMINA sem erro. O historiador ouve o `ferramenta-inicio` (a conclusão como marco da história);
+ * aqui o gatilho é o FIM — o `ferramenta-resultado` (G.27 §6, emitido no laço de `tool_result` mais abaixo) com `ok: true` —
+ * porque só depois do handler inteiro é que o merge aconteceu, o `para-documentar.md` está gravado e a pasta já foi (ou
+ * está indo) para o backlog. `ok` vem de `resultadoDeFerramenta`: `is_error` do SDK ou texto que começa por "recusado"/
+ * "erro"/"não consegui" — a conclusão recusada (fila de achados, publicação defasada, gate negado) NÃO documenta nada.
+ * Mesmo rastreio de slug do historiador (evento `atividade`, `resumo.slug`), no próprio fechamento: `home`/`slug` vão ao
+ * documentador, que resolve a pasta NA HORA (`resolverPasta`). Pura, como `criarOuvinteDoHistoriador`, pelo mesmo motivo.
+ *
+ * @param {{ aoConcluir: (dados: { slug: string | null }) => unknown }} documentador
+ * @param {string} home
+ */
+export function criarOuvinteDoDocumentador(documentador, home) {
+  let slugAtividade = null
+  return (msg) => {
+    if (msg.event === 'atividade' && typeof msg.resumo?.slug === 'string') {
+      slugAtividade = msg.resumo.slug
+      return
+    }
+    if (msg.event !== 'ferramenta-resultado') return
+    const nome = String(msg.nome ?? '').replace(/^mcp__.*?__/, '')
+    if (nome !== 'concluir_atividade' || msg.ok !== true) return
+    documentador.aoConcluir({ home, slug: slugAtividade })
+  }
+}
+
+/**
  * G.28 E8 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3/§6) — o ouvinte
  * que alimenta o ÍNDICE (`ponte/indice.mjs#projetarEvento`) com TODO evento
  * emitido, não só os três marcos do historiador: `projetarEvento` sabe
@@ -952,6 +982,11 @@ const JUIZ_INERTE = {
   aoProcessoFim: () => undefined,
   fechar: async () => undefined
 }
+/** FLUXO-V3 F5: o documentador de fundo também chama modelo (Sonnet) e commita — inerte na simulação, pelo mesmo motivo. */
+const DOCUMENTADOR_INERTE = {
+  aoConcluir: () => undefined,
+  fechar: async () => undefined
+}
 
 /** Teto de trocas de perna num processo: um papel que ficasse indo e voltando sem ninguém avançar o estado não vira laço infinito. */
 const MAX_TROCAS_DE_PERNA = 40
@@ -986,6 +1021,9 @@ export function decidirPerna({ agentes, home, apelido, modo }) {
     perfil: { tipo: atividade.tipo ?? null, porte: atividade.porte ?? null },
     // Só importa em `executando`; ler o arquivo nos outros estados seria trabalho para nada.
     triagemAberta: estado === 'executando' && !!agentes.triagemAberta(viva.pasta),
+    // FLUXO-V3 (30/10): em `revisao`, a Arquiteta está no review do código (antes da publicação) enquanto `revisaoDoCodigo` não
+    // tiver `liberadaEm`; depois disso `revisao` volta a ser o fechamento de sempre.
+    revisaoDoCodigoAberta: estado === 'revisao' && !!atividade.revisaoDoCodigo && !atividade.revisaoDoCodigo.liberadaEm,
     legado: legada
   })
   return { ...r, legado: false, atividade, pasta: viva.pasta }
@@ -1213,7 +1251,7 @@ export function tetoDeObservacoes(perna) {
   if (!perna || perna.legado) return null
   if (perna.papel === 'techlead') return TETO_OBSERVACOES_DO_TECHLEAD
   if (perna.papel !== 'arquiteta') return null
-  if (perna.momento === 'triagem' || perna.momento === 'fechamento') return TETO_OBSERVACOES_POR_PERNA
+  if (perna.momento === 'triagem' || perna.momento === 'revisao' || perna.momento === 'fechamento') return TETO_OBSERVACOES_POR_PERNA
   if (perna.momento === 'plano' && perna.atividade?.comPo === true) return TETO_OBSERVACOES_NO_PLANO
   return null
 }
@@ -1526,12 +1564,52 @@ function resumoDaQa(pasta) {
   return `rodada ${qa.rodada}, veredito: ${qa.veredito}\n${listarComLimite([...criterios, ...notas], 1600, 'itens')}`
 }
 
+/**
+ * FLUXO-V3 (30/10): o prompt de abertura da Arquiteta na REVISÃO do código — antes da publicação. O que ela precisa: as fases (as de
+ * código ok, a de ambiente pendente), os critérios, o diff somado, os achados abertos da fila e, na retomada depois de uma pergunta,
+ * o review que já saiu. Nada de QA (ela ainda não rodou) nem de pendências/consolidação (são do fechamento).
+ */
+function aberturaInlineDaRevisao(pasta, { retomada = false, ferramentas = [] } = {}) {
+  const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+  const fases = fasesDaPasta(pasta, atividade)
+  const criterios = criteriosDaPasta(pasta, atividade)
+  const review = ultimoReviewFinal(pasta, 4000)
+  const abertos = lerAchadosDaPasta(pasta).filter((a) => !a.destino)
+  const stat = statAgregado(pasta)
+  const ambiente = fases.filter((f) => f.tipo === 'ambiente' && f.estado !== 'ok').map((f) => `${f.numero} («${f.nome}»)`)
+  const passos =
+    'O que fazer, nesta ordem: (1) `revisar_mudanca` com `tipo: "final"` — um só, em Opus; (2) cada [bloqueia]/[corrige] no escopo vira fase de correção com `acrescentar_fase` (origem review; a atividade NÃO volta ao techlead ainda), o que está fora do escopo vai em `registrar_pendencias`; (3) `liberar_publicacao` — a bola volta ao techlead para as correções e a fase de ambiente, e a QA prova o build final. Não há segundo review: a correção é conferida no fechamento com `conferir_correcao`.'
+  return comporComTeto({
+    abertura: retomada
+      ? `Você é a Arquiteta, agora no momento da REVISÃO do código — a MESMA conversa do plano: você já conhece o código que leu e o que decidiu. As fases de código terminaram e a publicação (fase ${ambiente.join(', ') || 'de ambiente'}) ainda NÃO aconteceu: o review final é agora, antes de publicar. Comece por \`estado_da_atividade\`. ${passos}`
+      : `Você é a Arquiteta, no momento da REVISÃO do código. Sessão nova: as fases de código terminaram e a publicação (fase ${ambiente.join(', ') || 'de ambiente'}) ainda NÃO aconteceu: o review final é agora, antes de publicar. Comece por \`estado_da_atividade\`. A ponte já leu da pasta da atividade o que você precisa (abaixo). ${passos}`,
+    secoes: [
+      {
+        titulo: retomada ? 'plano.json / atividade.json: o status das fases' : 'plano.json / atividade.json e spec.json: o status das fases e os critérios',
+        texto: `${fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1800, 'fases') : '(sem fases gravadas)'}${retomada ? '' : `\n\nCritérios:\n${criterios.length ? listarComLimite(criterios, 1500, 'critérios') : '(sem critérios gravados)'}`}`
+      },
+      ...(review ? [{ titulo: 'REVIEW.md: o review final que já saiu nesta revisão', texto: review }] : []),
+      { titulo: 'fases/achados.jsonl: os achados abertos (sem destino)', texto: abertos.length ? listarComLimite(abertos.map((a) => linhaDeAchado(a)), 1500, 'achados') : 'nenhum' },
+      {
+        titulo: 'fases/fase-N.diff: o que a atividade mudou (a ponte somou, sem rodar git)',
+        texto: stat ? `${stat.arquivos} arquivo(s), +${stat.mais} -${stat.menos}\n${listarComLimite(stat.linhas, 2200, 'arquivos')}` : '(sem snapshots fase-N.diff em fases/)'
+      }
+    ],
+    fecho: comFerramentas(FRASE_DO_TETO, 'arquiteta', 'revisao', ferramentas)
+  })
+}
+
 /** O prompt de abertura da Arquiteta no FECHAMENTO, com o material inline (item 9). `retomada`: ver `aberturaInlineDaTriagem` (item 8) — sem os critérios, que ela conhece do plano. */
 function aberturaInlineDoFechamento(pasta, { retomada = false, ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const fases = fasesDaPasta(pasta, atividade)
   const criterios = criteriosDaPasta(pasta, atividade)
   const review = ultimoReviewFinal(pasta, 4000)
+  // FLUXO-V3: com o review feito na revisão (antes da publicação), o fechamento é enxuto — conferir, pendências, consolidar, concluir.
+  const reviewNaRevisao = !!atividade?.revisaoDoCodigo?.liberadaEm
+  const oQueFazer = reviewNaRevisao
+    ? 'O review final JÁ FOI FEITO na revisão, antes da publicação: aqui é o fechamento ENXUTO — conferir (conferir_correcao se houve correção; o veredito da QA contra os achados), pendências em lote, consolidar e concluir (com `para_documentar`: a .IA é do documentador de fundo, depois do merge). Não rode revisar_mudanca de novo.'
+    : 'O review final, a consolidação, a documentação e a conclusão são seus.'
   const pendencias = lerJsonSeguro(join(pasta, 'pendencias.json'))?.pendencias
   const itensDePendencia = (Array.isArray(pendencias) ? pendencias : []).map(
     (p) => `- ${p.id} [${p.nivel}] ${emUmaLinha(p.titulo, 160)} — motivo: ${emUmaLinha(p.motivo, 200)}${p.achados?.length ? ` — achados ${p.achados.join(', ')}` : ''}${p.subAtividade ? ` — sub-atividade ${p.subAtividade}` : ''}`
@@ -1545,17 +1623,17 @@ function aberturaInlineDoFechamento(pasta, { retomada = false, ferramentas = [] 
     abertura: retomada
       ? 'Você é a Arquiteta, agora no momento do FECHAMENTO — a MESMA conversa do plano: você já conhece o código que leu e o que decidiu. ' +
         'O contrato e as ferramentas são os do fechamento. As fases terminaram. Comece por `estado_da_atividade`. ' +
-        'A ponte já leu da pasta da atividade o que é novo desde o plano (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.'
+        `A ponte já leu da pasta da atividade o que é novo desde o plano (abaixo). ${oQueFazer}`
       : 'Você é a Arquiteta, no momento do FECHAMENTO. Sessão nova: as fases terminaram. Comece por `estado_da_atividade`. ' +
-        'A ponte já leu da pasta da atividade o que você precisa (abaixo). O review final, a consolidação, a documentação e a conclusão são seus.',
+        `A ponte já leu da pasta da atividade o que você precisa (abaixo). ${oQueFazer}`,
     secoes: [
       {
         titulo: retomada ? 'plano.json / atividade.json: o status das fases' : 'plano.json / atividade.json e spec.json: o status das fases e os critérios',
         texto: `${fases.length ? listarComLimite(fases.map(cabecalhoDaFase), 1800, 'fases') : '(sem fases gravadas)'}${retomada ? '' : `\n\nCritérios:\n${criterios.length ? listarComLimite(criterios, 1500, 'critérios') : '(sem critérios gravados)'}`}`
       },
       {
-        titulo: 'REVIEW.md: o último review final',
-        texto: review ?? '(REVIEW.md ainda não tem review final — o review final é seu, com `revisar_mudanca`)'
+        titulo: reviewNaRevisao ? 'REVIEW.md: o review final (feito na revisão, antes da publicação — vale; não repita)' : 'REVIEW.md: o último review final',
+        texto: review ?? (reviewNaRevisao ? '(REVIEW.md sem o bloco do review final — confira com estado_da_atividade)' : '(REVIEW.md ainda não tem review final — o review final é seu, com `revisar_mudanca`)')
       },
       { titulo: 'qa.json / QA.md: o resumo da QA', texto: resumoDaQa(pasta) },
       { titulo: 'pendencias.json e os achados abertos', texto: textoDePendencias },
@@ -1747,7 +1825,9 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
     origem === 'qa'
       ? 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com origem qa (abaixo) dizem o que falhou.'
       : origem === 'review'
-        ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`: as fases de correção com origem review (abaixo) e os achados do review dizem o quê.'
+        ? atividade?.revisaoDoCodigo?.liberadaEm
+          ? 'A Arquiteta fez o review do código e LIBEROU a publicação: a atividade voltou para `executando`. Cumpra primeiro as fases de correção com origem review (abaixo, se houver), depois a fase de ambiente (a publicação: o build é um passo do plano de publicar_no_ambiente), e entregue com `entregar_para_qa` — a QA prova o build final.'
+          : 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`: as fases de correção com origem review (abaixo) e os achados do review dizem o quê.'
         : 'O estado mudou desde o seu último turno (abaixo, o que a ponte leu da pasta).'
   const correcoes = fases.filter((f) => f.estado !== 'ok' && f.origem !== 'plano' && f.origem !== 'ja-existia')
   // Numa sessão nova ou num fork que já encontra fases de correção (o relançamento depois da QA/do review), a abertura diz de onde vêm.
@@ -1790,7 +1870,9 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
     secoes,
     fecho: comFerramentas(
       `Siga o laço de fase com o que está acima; \`observar_projeto\` é para o que o pacote de \`executar_fase\` não trouxer (meta: 2 por perna; teto de ${TETO_OBSERVACOES_DO_TECHLEAD} chamadas). ` +
-        'Com todas as fases ok, chame `entregar_para_qa` — não termine o turno com texto.',
+        (fases.some((f) => f.tipo === 'ambiente' && f.estado !== 'ok') && !atividade?.revisaoDoCodigo
+          ? 'Este plano tem fase de publicação: com as fases de CÓDIGO ok, chame `entregar_para_revisao` (o review vem antes de publicar; a fase de ambiente fica para depois da liberação). Depois da publicação, `entregar_para_qa`. Não termine o turno com texto.'
+          : 'Com todas as fases ok, chame `entregar_para_qa` — não termine o turno com texto.'),
       'techlead',
       undefined,
       ferramentas
@@ -1844,6 +1926,7 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
   const preview = previewAtivoDaPasta(pasta)
   const avisos = avisosDoPlanoSobreOPreview(pasta, atividade)
   const qaAnterior = lerJsonSeguro(join(pasta, 'qa.json'))
+  const listaDaRodadaParcial = listaDaRodadaParcialDaQa(qaAnterior)
   // `PreviewAtivo` (navegador.ts): `entrada` é a URL de demonstração COMPLETA (por onde se entra), `url` a raiz do preview.
   const textoDoPreview = preview
     ? `De pé — entre por: ${preview.entrada || preview.url} (raiz do preview: ${preview.url})${preview.login ? ` — login "${preview.login}"` : ''}${preview.repositorio ? ` · repositório ${preview.repositorio}` : ''}${preview.subidoEm ? ` · subiu em ${preview.subidoEm}` : ''}.\n` +
@@ -1854,7 +1937,10 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
     { titulo: 'preview-ativo.json: o preview da atividade', texto: textoDoPreview },
     ...(avisos.length ? [{ titulo: 'O que o plano avisou sobre o preview (o que ele não alcança, por onde entrar)', texto: listarComLimite(avisos, 1200, 'avisos') }] : []),
     { titulo: 'navegador.json: a ficha de QA', texto: ficha ?? fichaDeQaParaOPrompt(null) },
-    ...(qaAnterior ? [{ titulo: `qa.json: a rodada anterior (${qaAnterior.rodada ?? '?'}) — prove de novo só o que falhou, e não repita o que passou`, texto: resumoDaQa(pasta) }] : []),
+    // F6 (FLUXO-V3): a rodada 2 re-prova SÓ o que falhou; o que passou herda a prova (a ferramenta copia). A lista sai do `criterios[].resultado`.
+    ...(qaAnterior
+      ? [{ titulo: `qa.json: a rodada anterior (${qaAnterior.rodada ?? '?'}) — prove de novo só o que falhou, e não repita o que passou`, texto: `${listaDaRodadaParcial.texto ? `${listaDaRodadaParcial.texto}\n` : ''}${resumoDaQa(pasta)}` }]
+      : []),
     // 30/10 (REIN, quinta atividade): a rodada 1 criou a OS 17 e a rodada 2 criou a 1018. O dado que a rodada anterior declarou em `dados_criados` chega aqui.
     ...(dadosCriados ? [{ titulo: 'Dados criados pelas rodadas anteriores (qa.json → dados_criados)', texto: dadosCriados }] : []),
     ...(respostaDoJean
@@ -1864,11 +1950,41 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
   return comporComTeto({
     abertura:
       'Você é a QA desta atividade. Sessão nova. Comece por `estado_da_atividade`. A ponte já leu da pasta da atividade o que você precisa (abaixo). ' +
-      'Você prova pela interface: não leia o código nem o diff.',
+      (ferramentas.some((n) => /ler_tela_no_codigo$/.test(String(n)))
+        ? 'Você prova pela interface: não leia o diff nem julgue o código; para achar seletor, rota, data-testid e o texto de um botão, use `ler_tela_no_codigo` (código lido não é prova).'
+        : 'Você prova pela interface: não leia o código nem o diff.'),
     secoes,
-    fecho: comFerramentas('Prove com o que está acima e entregue com `entregar_veredito_qa`, critério por critério, com a prova de cada um — se faltou algo, diga em `notas`; não termine o turno com texto.', 'qa', undefined, ferramentas),
+    fecho: comFerramentas(
+      listaDaRodadaParcial.aProvar.length
+        ? `Rodada ${listaDaRodadaParcial.rodada}: prove SÓ ${listaDaRodadaParcial.aProvar.join(', ')} (falharam na rodada anterior) e entregue com \`entregar_veredito_qa\` apenas esses — os já provados herdam a prova da rodada anterior e não se reprovam; critério que falhou e não vier é recusado. Se faltou algo, diga em \`notas\`; não termine o turno com texto.`
+        : 'Prove com o que está acima e entregue com `entregar_veredito_qa`, critério por critério, com a prova de cada um — se faltou algo, diga em `notas`; não termine o turno com texto.',
+      'qa',
+      undefined,
+      ferramentas
+    ),
     observacoes: 0
   })
+}
+
+/**
+ * F6 (FLUXO-V3, quinta atividade da REIN: a rodada 2 re-provou tudo, 54 min): do `qa.json` REPROVADO da rodada anterior sai o que a
+ * rodada nova prova (os `falhou`) e o que herda a prova sem reprova (`passou`, e `nao-testavel-aqui` com o mesmo motivo). `entregar_veredito_qa`
+ * faz a herança de verdade; aqui só se diz à QA, com os ids, o que ela NÃO precisa repetir. Sem falha na anterior, `aProvar` é vazio e nada muda.
+ */
+export function listaDaRodadaParcialDaQa(qaAnterior) {
+  const criterios = Array.isArray(qaAnterior?.criterios) ? qaAnterior.criterios.filter((c) => c?.id) : []
+  const ids = (resultado) => criterios.filter((c) => c.resultado === resultado).map((c) => String(c.id))
+  const aProvar = ids('falhou')
+  if (qaAnterior?.veredito !== 'reprovado' || !aProvar.length) return { texto: '', aProvar: [], rodada: null }
+  const n = Number(qaAnterior.rodada) || 1
+  const passaram = ids('passou')
+  const semAlcance = ids('nao-testavel-aqui')
+  const linhas = [
+    `A PROVAR nesta rodada (${n + 1}): ${aProvar.join(', ')} (falharam na rodada ${n}).`,
+    passaram.length ? `Já provados na rodada ${n} (herdam sem reprova — não os prove de novo): ${passaram.join(', ')}.` : '',
+    semAlcance.length ? `Não testáveis na rodada ${n} (herdam o motivo): ${semAlcance.join(', ')}.` : ''
+  ].filter(Boolean)
+  return { texto: linhas.join('\n'), aProvar, rodada: n + 1 }
 }
 
 /**
@@ -1929,6 +2045,13 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
       `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
         'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
         'e responda com `responder_triagem`.'
+    )
+  }
+  if (papel === 'arquiteta' && momento === 'revisao') {
+    if (pasta) return aberturaInlineDaRevisao(pasta, { retomada: sessao === 'retomada', ferramentas })
+    return fechar(
+      `Você é a Arquiteta, no momento da REVISÃO do código, antes da publicação. ${sessao === 'retomada' ? 'É a mesma conversa do plano.' : 'Sessão nova.'} ${comecar} ` +
+        'Leia na pasta da atividade `spec.json`, `plano.json` e `fases/achados.jsonl`. Faça o review final com `revisar_mudanca` (tipo final), abra as correções (acrescentar_fase, origem review) e libere a publicação com `liberar_publicacao`.'
     )
   }
   if (papel === 'arquiteta' && momento === 'fechamento') {
@@ -2171,12 +2294,23 @@ export function cutucadaSemEntrega(perna, atividade, pasta, chamadas = []) {
   const fases = Array.isArray(atividade.fases) ? atividade.fases : []
   const deTrabalho = chamadas.filter((n) => n !== 'estado_da_atividade')
   if (perna.papel === 'techlead' && atividade.estado === 'executando') {
-    if (chamadas.includes('entregar_para_qa') || chamadas.includes('pedir_triagem')) return null
+    if (chamadas.includes('entregar_para_qa') || chamadas.includes('entregar_para_revisao') || chamadas.includes('pedir_triagem')) return null
     if (fases.length && fases.every((f) => f.estado === 'ok')) {
       return {
         motivo: 'fases-ok-sem-entrega',
         prompt:
           'Todas as fases estão ok e a atividade continua em `executando`: chame `entregar_para_qa` (ela leva ao fechamento quando a QA já aprovou, ou quando o plano não a exige). ' +
+          'Não termine o turno sem a ferramenta.'
+      }
+    }
+    // FLUXO-V3: fases de código ok, fase de publicação pendente e nenhuma entrega à revisão ainda — a entrega é `entregar_para_revisao`.
+    const deCodigo = fases.filter((f) => f.tipo !== 'ambiente')
+    const publica = fases.some((f) => f.tipo === 'ambiente' && f.estado !== 'ok' && /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i.test(`${f.nome}\n${f.instrucao ?? ''}`))
+    if (publica && !atividade.revisaoDoCodigo && deCodigo.length && deCodigo.every((f) => f.estado === 'ok')) {
+      return {
+        motivo: 'codigo-ok-sem-entrega-a-revisao',
+        prompt:
+          'As fases de código estão ok e este plano tem fase de publicação: o review do código vem ANTES de publicar — chame `entregar_para_revisao` (a fase de ambiente fica para depois, com você). ' +
           'Não termine o turno sem a ferramenta.'
       }
     }
@@ -2826,7 +2960,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -2863,6 +2997,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     // 30/10 (pedido do Jean): o cartão diz QUEM pede — o papel da perna que chamou. O evento já levava `ator` pelo `enviar`;
     // o `.pergunta.json` que a web lê, não. Sem a perna (ponte antiga ou pergunta solta), a tela deduz pelo tipo.
     ...(atorCorrente ? { ator: atorCorrente } : {}),
+    // 30/10: a natureza e o rótulo que a ferramenta declarou (aprovação, permissão, confirmação, pergunta, replanejamento) — a web
+    // os mostra no cabeçalho do cartão; sem eles (bundle anterior), ela deduz pela forma.
+    ...(natureza ? { natureza } : {}),
+    ...(rotulo ? { rotulo } : {}),
     texto: corpo,
     ...(frase ? { frase } : {}),
     ...(opcoes ? { opcoes } : {}),
@@ -3628,6 +3766,8 @@ export async function main({
   // pelo stdin, por `MIKOSHI_SEM_FUNDO=1` — para a simulação não gastar um token. `undefined` = os de verdade; `null` = nenhum.
   historiador: historiadorInjetado,
   juiz: juizInjetado,
+  // FLUXO-V3 F5: o documentador de fundo, injetável como o historiador (a simulação sem modelo passa `null`).
+  documentador: documentadorInjetado,
   // G30 §3: a marca de teste do pedido (`{ referencia, desde?, ate?, ritmoDoDubleMs?, rodada? }`); `null` = atividade de verdade.
   teste = null,
   sair = (codigo) => process.exit(codigo)
@@ -3801,6 +3941,25 @@ export async function main({
             })
 
   /**
+   * FLUXO-V3 F5 (docs/FLUXO-V3.md §4) — o DOCUMENTADOR DE FUNDO (`ponte/documentador.mjs`), mesma condição de existência do
+   * historiador (só no ciclo de verdade; inerte com `MIKOSHI_SEM_FUNDO=1`; injetável pelo teste). `deploy` vem da ficha de
+   * acessos (G.22): `autonomo` (REIN) commita e publica a `.IA` na base; `jean` (DKT) deixa o diff como pendência — e sem
+   * ficha vale `jean`, o degrau seguro. Quem o dispara é `criarOuvinteDoDocumentador`, no `ouvinteGeral` abaixo.
+   */
+  const documentador =
+    documentadorInjetado !== undefined
+      ? documentadorInjetado
+      : modo === 'consulta'
+        ? null
+        : process.env.MIKOSHI_SEM_FUNDO === '1'
+          ? DOCUMENTADOR_INERTE
+          : iniciarDocumentador({
+              home,
+              emitir: enviar,
+              deploy: estadoFicha.estado === 'ok' ? estadoFicha.politica.deploy : 'jean'
+            })
+
+  /**
    * G.28 E8 — o ÍNDICE (`ponte/indice.mjs`), aberto uma vez por processo
    * (mesma exceção de `modo: 'consulta'` do historiador, acima: sem ciclo
    * de atividade, não há o que projetar). `abrirIndice` pode falhar (disco
@@ -3850,12 +4009,15 @@ export async function main({
   // `.catch()` própria — o juiz é a exceção: `criarOuvinteDoJuiz` só
   // DETECTA (G.25 §11), quem dispara é `main()`, depois da cauda (ver perto
   // de `acrescentarCaudaDaSessao()`, mais abaixo).
-  if (historiador || juiz) {
+  if (historiador || juiz || documentador) {
     const ouvinteHistoriador = historiador ? criarOuvinteDoHistoriador(historiador, home) : null
     ouvinteJuiz = juiz ? criarOuvinteDoJuiz(home) : null
+    // FLUXO-V3 F5: o documentador de fundo entra na mesma composição, no próprio fechamento (um não derruba o outro).
+    const ouvinteDocumentador = documentador ? criarOuvinteDoDocumentador(documentador, home) : null
     ouvinteGeral = (msg) => {
       if (ouvinteHistoriador) ouvinteHistoriador(msg)
       if (ouvinteJuiz) ouvinteJuiz(msg)
+      if (ouvinteDocumentador) ouvinteDocumentador(msg)
     }
   }
 
@@ -4202,7 +4364,8 @@ export async function main({
         }
       : {}
   /** Item N: de onde vem a volta do techlead (o que a abertura dele destaca): a QA reprovou, o review pediu correção, ou outra mudança. */
-  const origemDaVoltaDoTechlead = (anterior) => (anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && anterior.momento === 'fechamento' ? 'review' : 'outra')
+  // FLUXO-V3: a volta depois da revisão do código (momento `revisao`) também é 'review' — a abertura diz o que fazer com as correções e a publicação.
+  const origemDaVoltaDoTechlead = (anterior) => (anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && (anterior.momento === 'fechamento' || anterior.momento === 'revisao') ? 'review' : 'outra')
 
   /** O prompt de uma sessão NOVA do papel (ver `promptDeAbertura`). No lançamento leva também o que o lançador mandou, se diferir do pedido. */
   /** Item D7: as ferramentas da perna (nomes curtos, as da ficha com o prefixo próprio) para a linha do fecho de toda abertura. */
@@ -4975,6 +5138,9 @@ ${lancado}` : abertura
   // risco de nunca ser escrita: `sair(0)` mata o processo, e uma promise
   // pendente não sobrevive a `process.exit()`.
   if (historiador) await historiador.fechar()
+  // FLUXO-V3 F5: a sessão de documentação de fundo da atividade que acabou de concluir pode estar no meio (Sonnet lendo e
+  // escrevendo a .IA) — `fechar()` espera a fila com teto próprio (5 min, `ponte/documentador.mjs`), pelo mesmo motivo do historiador.
+  if (documentador) await documentador.fechar()
   // G.25 §9 (R4d) — ver o comentário de `acrescentarCaudaDaSessao`, acima:
   // depois do `historiador.fechar()` (que pode ter emitido
   // `historiador-escreveu`/`historiador-erro` nesse meio-tempo) é o ÚLTIMO

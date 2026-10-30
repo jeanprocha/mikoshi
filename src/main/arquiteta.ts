@@ -61,7 +61,7 @@ import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subi
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { backupQueOComandoApaga, backupsDoPlano, ehGitDeEscrita, faseDeBuildQueFalta, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -95,6 +95,8 @@ import {
   DESCRICAO_VER_TELA,
   DESCRICAO_DOCUMENTAR,
   DESCRICAO_ENTREGAR_PARA_QA,
+  DESCRICAO_ENTREGAR_PARA_REVISAO,
+  DESCRICAO_LIBERAR_PUBLICACAO,
   DESCRICAO_ENTREGAR_VEREDITO_QA,
   DESCRICAO_JULGAR_FASE,
   DESCRICAO_PEDIR_TRIAGEM,
@@ -141,6 +143,7 @@ import {
   verificacaoReaproveitavel,
   contarPacoteComoObservacao,
   entregarParaQa as entregarParaQaDoTechlead,
+  entregarParaRevisao as entregarParaRevisaoDoTechlead,
   ESQUEMA_JULGAR_FASE,
   ESQUEMA_PEDIR_TRIAGEM,
   ESQUEMA_REGISTRAR_ACHADO,
@@ -160,7 +163,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { chamarApi, dadosDeTeste, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   avaliarExperiencia,
@@ -179,6 +182,9 @@ import {
 import {
   acrescentarAoPlanoJson,
   avisoDoCorteDoPlano,
+  faseSoDePontosDeProva,
+  recusaDeFaseSoDePontosDeProva,
+  recusaDoCorteDoPlano,
   avisosDoPlano,
   decidirQa,
   ESQUEMA_RESPONDER_TRIAGEM,
@@ -202,6 +208,7 @@ import {
   blocoDaDocumentacaoNoCartao,
   blocoDaQaNoReview,
   conferirCorrecao,
+  liberarPublicacao,
   ESQUEMA_CONFERIR_CORRECAO,
   ESQUEMA_DOCUMENTAR,
   ESQUEMA_REGISTRAR_PENDENCIAS,
@@ -212,7 +219,12 @@ import {
   pedidoDaDocumentacao,
   registrarPendencias,
   textoDasPendencias,
-  validarDocumentar
+  validarDocumentar,
+  // FLUXO-V3 F4: o que o fechamento deixa para o documentador de fundo (`observacoes/para-documentar.md`).
+  ARQUIVO_PARA_DOCUMENTAR,
+  TETO_PARA_DOCUMENTAR,
+  textoParaDocumentar,
+  type RepositorioParaDocumentar
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
@@ -984,6 +996,14 @@ export type Pergunta = {
    * não exista.
    */
   recomendacao?: string
+  /**
+   * 30/10 (pedido do Jean, cartão refinado): a NATUREZA do pedido, declarada por quem pergunta — aprovação (gates), permissão
+   * (comando/envio/plano no servidor), confirmação (comando que só ele roda), pergunta, replanejamento (checkpoint de fases).
+   * A web deduzia pela forma do cartão; declarada aqui, vale para cartão novo que a tela ainda não conhece. `rotulo` é o texto
+   * curto do cabeçalho ("Permissão · comando no servidor"). Opcionais: um bundle anterior não os manda, e a web deduz.
+   */
+  natureza?: 'aprovacao' | 'permissao' | 'confirmacao' | 'pergunta' | 'replanejamento'
+  rotulo?: string
   /**
    * G.24 §3.D (docs/G24-ANALISE-DE-USO-E-UX.md §3.D, "o gate como
    * checklist") — só em `tipo: 'gate-plano'`: as fases do plano, uma por
@@ -3051,13 +3071,16 @@ async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, le
  * da Arquiteta e os que a ponte (`ponte/ambiente.mjs`, `avaliarPlano`/`executarPlano`) devolve — a guarda, o SSH e a VPN
  * continuam sendo dela, sem caminho paralelo.
  */
-type PassoDoPlano = { tipo: 'comando' | 'enviar'; comando?: string; origem?: string; destino?: string }
+/** FLUXO-V3 F2 (30/10): o passo `build` roda nesta VPS, na pasta do repositório, com o comando exato da receita da ficha — antes era uma fase do dev. */
+type PassoDoPlano = { tipo: 'comando' | 'enviar' | 'build'; comando?: string; origem?: string; destino?: string; repositorio?: string }
 type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number }
-type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; previa?: { arquivos?: number; bytes?: number } }
+type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; previa?: { arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
+/** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
+type OpcoesDoPlano = { repositorios: Record<string, string> }
 type ModuloDoPlano = {
-  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[]) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
-  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[]) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
@@ -3087,8 +3110,30 @@ function problemasDoFormatoDoPlano(passos: PassoDoPlano[], conferir: Conferencia
     if (p.tipo === 'enviar' && p.comando !== undefined) problemas.push(`passo ${n}: "enviar" não leva comando — são "origem" e "destino".`)
     if (p.tipo === 'comando' && !p.comando?.trim()) problemas.push(`passo ${n}: faltou o "comando".`)
     if (p.tipo === 'enviar' && (!p.origem?.trim() || !p.destino?.trim())) problemas.push(`passo ${n}: "enviar" precisa de "origem" (a pasta nesta VPS) e "destino" (o caminho novo no servidor).`)
+    // F2: o passo build leva repositório e comando; origem/destino são do envio.
+    if (p.tipo === 'build' && (p.origem !== undefined || p.destino !== undefined)) problemas.push(`passo ${n}: "build" não leva origem nem destino — são "repositorio" e "comando".`)
+    if (p.tipo === 'build' && (!p.repositorio?.trim() || !p.comando?.trim())) problemas.push(`passo ${n}: "build" precisa de "repositorio" (o nome do repositório do projeto) e "comando" (exatamente o da receita da ficha).`)
   })
   return problemas
+}
+
+/**
+ * F2: o mapa nome → pasta dos repositórios do projeto, para a ponte achar em que pasta desta VPS o passo `build` roda. Projeto
+ * de uma pasta só: o apelido do projeto é o nome (é o que a ficha usa em `publicacao.build`).
+ */
+function repositoriosParaOPlano(projeto: ProjetoDaArquiteta): Record<string, string> {
+  if (ehMultiRepo(projeto)) return Object.fromEntries((projeto.repositorios ?? []).map((r) => [r.nome, r.pasta]))
+  return { [projeto.apelido]: projeto.pasta }
+}
+
+/**
+ * F2: os repositórios que a atividade TOCOU (fases de código já ok) e essas fases, para `buildQueFaltaNoPlano`. Num projeto de
+ * uma pasta só, qualquer fase de código ok toca "o" repositório (o apelido), e as fases ganham esse nome para a régua de build.
+ */
+function fasesDeCodigoOk(projeto: ProjetoDaArquiteta, a: Atividade): { tocados: string[]; fases: { nome: string; instrucao: string; repositorio?: string }[] } {
+  const multi = ehMultiRepo(projeto)
+  const fases = a.fases.filter((f) => f.estado === 'ok' && f.tipo !== 'ambiente').map((f) => ({ nome: f.nome, instrucao: f.instrucao, repositorio: multi ? f.repositorio : projeto.apelido }))
+  return { tocados: [...new Set(fases.map((f) => f.repositorio).filter((n): n is string => !!n))], fases }
 }
 
 /** O texto do cartão do Jean: a lista numerada exata, a pasta, o porquê e as conferências. */
@@ -3098,6 +3143,8 @@ function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, 
       const kb = Math.max(1, Math.round((it.previa?.bytes ?? 0) / 1024))
       return `${it.n}. ENVIAR a pasta \`${it.origem}\` desta VPS (${it.previa?.arquivos ?? '?'} arquivo(s), ~${kb} KB) para \`${it.destino}\` no servidor (pasta nova: nada é sobrescrito)`
     }
+    // F2: o build roda AQUI, na pasta do repositório — o Jean vê que nada toca o servidor neste passo.
+    if (it.tipo === 'build') return `${it.n}. BUILD de ${it.repositorio} nesta VPS (pasta \`${it.pasta ?? '?'}\`, nada vai ao servidor): \`${it.comando}\` — o comando da receita da ficha`
     return `${it.n}. \`${it.comando}\``
   }
   const linhaDaConferencia = (c: ItemAvaliadoDoPlano): string => {
@@ -3115,20 +3162,22 @@ function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, 
 
 const segundos = (ms: number): string => `${(ms / 1000).toFixed(1).replace('.', ',')} s`
 const fimDaSaida = (s: string, max: number): string => (s.length > max ? `…${s.slice(-max)}` : s)
+/** F2: da saída de um build, a CABEÇA (o que rodou, a versão do vite) e a CAUDA (o erro, o resumo do dist) — o meio fica na prova. */
+const cabecaECauda = (s: string, max: number): string => (s.length > max ? `${s.slice(0, Math.floor(max / 3))}\n… (${s.length - max} caracteres omitidos; a saída inteira está na prova) …\n${s.slice(-Math.floor((2 * max) / 3))}` : s)
 
 /** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
 function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }): string {
   const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
   const linha = (it: ResultadoDoItem): string =>
     `${it.n}. ${rotuloDoEstado(it)}${it.estado === 'nao-rodou' ? '' : ` (${segundos(it.duracaoMs)})`} — ${it.rotulo}` +
-    (it.estado === 'nao-rodou' || !it.saida.trim() ? '' : `\n${fimDaSaida(it.saida.trim(), MAX_SAIDA_DO_PASSO_NA_RESPOSTA).split('\n').map((l) => `     ${l}`).join('\n')}`)
+    (it.estado === 'nao-rodou' || !it.saida.trim() ? '' : `\n${(it.tipo === 'build' ? cabecaECauda : fimDaSaida)(it.saida.trim(), MAX_SAIDA_DO_PASSO_NA_RESPOSTA).split('\n').map((l) => `     ${l}`).join('\n')}`)
   const rodaram = r.passos.filter((p) => p.estado === 'rodou')
   const falhou = r.passos.find((p) => p.estado === 'falhou')
   const naoRodaram = r.passos.filter((p) => p.estado === 'nao-rodou')
   const cabeca = r.vpn
     ? `A VPN do projeto não subiu e NENHUM passo rodou: ${r.vpn}`
     : falhou
-      ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.`
+      ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.${falhou.tipo === 'build' && rodaram.every((p) => p.tipo === 'build') ? ' O build falhou NESTA VPS: nada foi enviado nem rodado no servidor.' : ''}`
       : `Os ${r.passos.length} passos rodaram, com o ok do Jean.`
   const estadoFinal = falhou || r.vpn
     ? `Nada foi desfeito sozinho. Ficou FEITO no servidor: ${rodaram.length ? rodaram.map((p) => `passo ${p.n}`).join(', ') : 'nada'}. Ficou por fazer: ${[falhou, ...naoRodaram].filter(Boolean).map((p) => `passo ${p!.n}`).join(', ') || 'nada'}. Veja o que cada passo deixou (consultar_ambiente) antes de decidir o que fazer — o plano que já rodou NÃO vale de novo: um plano novo pede um ok novo.`
@@ -5436,6 +5485,8 @@ async function okDaConclusaoSemMerge(
 ): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const resposta = await opts.perguntar({
     tipo: 'gate-conclusao',
+    natureza: 'aprovacao',
+    rotulo: 'Aprovação · concluir a atividade',
     texto: `**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}`,
     frase: `Posso concluir a atividade "${a.titulo}"? Não há merge.`
   })
@@ -5545,6 +5596,8 @@ async function mergeComOkDoJean(
   try {
     resposta = await opts.perguntar({
       tipo: 'gate-merge',
+      natureza: 'aprovacao',
+      rotulo: 'Aprovação · merge na base',
       texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
@@ -5858,7 +5911,8 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
         bloco += `\nCommits à frente de origin/${amb.branchBase}:\n${log.saida || '(nenhum ainda)'}`
       }
       // BF (1.31): a receita de publicação da ficha entra no plano desde o gate — a fase de build e a fase de ambiente nascem dela.
-      if (amb.publicacao) bloco += `\n${textoDaReceita(a.ambiente, amb.publicacao)}\nNo plano: a fase de build (quando a receita pede) ANTES da fase de ambiente da publicação, e a fase de ambiente diz "um plano em publicar_no_ambiente com a receita".`
+      // FLUXO-V3 F2 (30/10): o build NÃO é fase — é passo `build` do plano de publicar_no_ambiente (roda nesta VPS, antes do envio).
+      if (amb.publicacao) bloco += `\n${textoDaReceita(a.ambiente, amb.publicacao)}\nNo plano: NÃO crie fase de build para o dev — o build (quando a receita pede) é um passo \`build\` do plano de publicar_no_ambiente, que roda nesta VPS na pasta do repositório antes do passo "enviar"; a fase de ambiente diz "um plano em publicar_no_ambiente com a receita: build, envio, troca, conferências".`
     } else {
       bloco += ` (o ambiente sumiu de ambientes.json)`
     }
@@ -5949,7 +6003,9 @@ export function criarFerramentasArquiteta(
     apelido: opts.projeto.apelido,
     arquivosCitados,
     // 1.32 / BG: a regra "o que está no ar" lê as publicações da atividade no índice de escritas do ambiente.
-    entradasDoIndice: (slug) => (opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, slug, { existsSync, readFileSync }) : [])
+    entradasDoIndice: (slug) => (opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, slug, { existsSync, readFileSync }) : []),
+    // FLUXO-V3 F7: `ler_tela_no_codigo` (QA) lê a pasta do repositório que ela nomeia.
+    repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) }))
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -7321,13 +7377,18 @@ export function criarFerramentasArquiteta(
           const avisosDoClaudeMd = avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados)
           // Itens 11 e 12: o aviso do corte (fase por entrega, não por camada) e os grupos que podem rodar juntos. PENDENCIAS-V2 item 14 (28/10):
           // com vários repositórios o grupo é "repositórios distintos e sem dependência" (cada fase roda na pasta do seu repositório, sem worktree).
-          const avisoDoCorte = avisoDoCorteDoPlano(fases.length, ativaAgora.porte)
+          // FLUXO-V3 §3 (30/10): o corte por entrega é RECUSA (teto de fases de código por porte: 2/3/5), e a fase só de pontos de
+          // prova não existe à parte. O aviso de 27/10 (`avisoDoCorteDoPlano`) ficou para a atividade antiga, sem porte declarado.
+          const recusaDoCorte = recusaDoCorteDoPlano(fases, ativaAgora.porte)
+          if (recusaDoCorte) return erro(recusaDoCorte)
+          const soPontosDeProva = faseSoDePontosDeProva(fases)
+          if (soPontosDeProva) return erro(recusaDeFaseSoDePontosDeProva(soPontosDeProva))
+          const avisoDoCorte = ativaAgora.porte ? null : avisoDoCorteDoPlano(fases.length, ativaAgora.porte)
           const paralelo = ehMultiRepo(opts.projeto)
             ? { grupos: gruposEntreRepositorios(fases.map((f, i) => ({ numero: i + 1, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio }))), avisos: [] as string[] }
             : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
-          // BF (1.31): a receita da ficha exige build antes de publicar — a fase de build entra no plano desde o gate, não por triagem.
-          const buildQueFalta = faseDeBuildQueFalta(fases.map((f) => ({ nome: f.nome, instrucao: f.instrucao, repositorio: f.repositorio, tipo: f.tipo })), publicacaoDaFicha(ativaAgora.ambiente))
-          if (buildQueFalta) return erro(recusaDeBuildQueFalta(buildQueFalta, ativaAgora.ambiente ?? '?'))
+          // BF (1.31) exigia aqui uma FASE de build; desde o FLUXO-V3 F2 (30/10) o build é um PASSO do plano de publicar_no_ambiente
+          // (roda nesta VPS, na pasta do repositório) — a guarda mora no handler de publicar_no_ambiente, e o plano não ganha fase para isso.
           const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
           if (!r.ok) return erro(r.mensagem)
           // PENDENCIAS-V2 K (rodada 0): o critério de documentação (C6) não é fase por desenho — sai do "sem fase" e ganha a linha do `documentar`.
@@ -7840,6 +7901,8 @@ export function criarFerramentasArquiteta(
           })
           const resposta = await opts.perguntar({
             tipo: 'gate-spec',
+            natureza: 'aprovacao',
+            rotulo: 'Aprovação · SPEC',
             texto: textoDaSpecNoGate(spec),
             frase: fraseParaOJean,
             spec
@@ -7994,6 +8057,8 @@ export function criarFerramentasArquiteta(
           const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
+            natureza: 'aprovacao',
+            rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
             texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
@@ -8221,6 +8286,8 @@ export function criarFerramentasArquiteta(
           }
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
+            natureza: textoDoCheckpoint ? 'replanejamento' : 'pergunta',
+            rotulo: textoDoCheckpoint ? 'Replanejamento · novas fases' : opcoes?.length ? 'Pergunta · com opções' : 'Pergunta',
             texto: pergunta,
             frase: fraseParaOJean,
             ...(opcoes ? { opcoes } : {}),
@@ -8277,7 +8344,7 @@ export function criarFerramentasArquiteta(
             const blocoDaReceita = receita && check.atividade.ambiente ? `\n\n${textoDaReceita(check.atividade.ambiente, receita)}` : ''
             return texto(
               `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}${blocoDaReceita}\n\n` +
-                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação INTEIRA num plano e num ok só: envios, \`mv\`, \`rm\` de sobras, migrate, caches, conferências), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). Comando ou envio SOLTO (um cartão cada) vale para no máximo ${MAX_ESCRITAS_SOLTAS_POR_FASE} nesta fase — do terceiro em diante a ferramenta recusa e manda para o plano. O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
+                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação INTEIRA num plano e num ok só: o passo \`build\` do plano roda o build nesta VPS, na pasta do repositório, ANTES do envio — quando a receita tem build, ele é passo do plano, não fase; depois envios, \`mv\`, \`rm\` de sobras, migrate, caches, conferências), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). Comando ou envio SOLTO (um cartão cada) vale para no máximo ${MAX_ESCRITAS_SOLTAS_POR_FASE} nesta fase — do terceiro em diante a ferramenta recusa e manda para o plano. O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
@@ -9965,6 +10032,8 @@ ${saida.value.resultado}`
           if (COMANDO_DO_JEAN.test(cmd.trim())) {
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
+              natureza: 'confirmacao',
+              rotulo: 'Confirmação · comando seu no servidor',
               texto: `Este comando em "${ambiente}" é SEU — a plataforma não roda sudo nem mexe em serviço:\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nRode você no servidor e clique "${ROTULO_RODEI}" quando tiver rodado. "Ainda não" devolve a bola sem nada feito; a atividade espera.`,
               frase: `Tenho um comando que só você roda no servidor de ${ambiente}. Está no cartão: me avise quando tiver rodado.`,
               opcoes: [
@@ -10043,6 +10112,8 @@ ${saida.value.resultado}`
             // clique em "Executar" começa assim. Texto livre nunca vale como ok.
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
+              natureza: 'permissao',
+              rotulo: 'Permissão · comando no servidor',
               texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez. Qualquer outra resposta não roda nada.`,
               frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
               opcoes: [
@@ -10132,6 +10203,8 @@ ${saida.value.resultado}`
             // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
+              natureza: 'permissao',
+              rotulo: 'Permissão · envio ao servidor',
               texto: `Posso ENVIAR esta pasta para "${ambiente}"?\n\n- de (esta VPS): \`${origem}\` — ${previa.arquivos} arquivo(s), ~${kb} KB\n- para (servidor, pasta nova): \`${destino}\`\n\nPor quê: ${porque}\n\nNada no servidor é sobrescrito: se o destino já existir, o envio falha. Só o botão "Executar" envia, uma vez.`,
               frase: `Tenho uma pasta para enviar ao servidor de ${ambiente}. Origem e destino estão no cartão.`,
               opcoes: [
@@ -10160,20 +10233,21 @@ ${saida.value.resultado}`
 
       tool(
         'publicar_no_ambiente',
-        `PUBLICA em homologação com UM ok do Jean para o plano inteiro: de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO} passos em ordem — cada um um comando de escrita (como em executar_no_ambiente) ou um envio de pasta desta VPS para um destino novo (como em enviar_ao_ambiente) — mais as \`conferir\` (1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO}) que provam a publicação depois. É a ferramenta de toda publicação com mais de um passo (a de 24/10 teve oito cartões). Cada passo passa ANTES, sem perguntar nada ao Jean, pela guarda que passaria sozinho (ambiente com "escrita": true, nada de segredo, sudo, systemctl, chown, caminho fora da pasta do ambiente e de "escritaExtra", um comando por passo sem ";", "&&", "||"; envio só de pasta sem segredo para destino que ainda não existe): se QUALQUER passo seria recusado, a ferramenta recusa o plano inteiro dizendo quais e por quê, e o Jean nunca vê um plano que seria barrado no meio. Aprovado, o Jean vê UM cartão com a lista numerada exata, a pasta, o seu "porque" e as conferências, e os botões "${ROTULO_EXECUTAR_O_PLANO}" e "Não executar": só o clique em "${ROTULO_EXECUTAR_O_PLANO}" roda; texto livre nunca vale como ok. Roda em ordem e PARA no primeiro passo que falhar (os seguintes ficam "não rodou"), sem desfazer nada sozinha — a resposta diz o que ficou feito no servidor e o que não. Com todos os passos ok, roda as conferências e devolve o resultado de cada uma. O plano aprovado vale UMA vez: repetir (ou mandar um plano corrigido) pede um ok novo. Plano, ok e resultado ficam em \`provas/publicacao-<hora>/publicacao.md\` da atividade — cite a pasta na evidência da fase. **Método da publicação** (decisão do Jean, 2026-10-26): ENVIE para uma pasta nova (\`<destino>.novo\`), troque no ar com um passo só (\`mv\` da antiga para \`.anterior\` e da nova para o lugar, ou a troca de um link simbólico) e declare SEMPRE \`conferir\` (o site publicado responde e mostra a versão): sem isso nada prova que publicou. Os comandos rodam com \`cd\` na pasta do ambiente: num ambiente com "escritaExtra" (a pasta do site, p. ex.), \`mv\`/\`cp\`/\`rm\`/\`ln\` com caminho RELATIVO são recusados antes do cartão — use caminho absoluto. Uma conferência por \`url\` leva um GET rápido antes do cartão: endereço que não responde (sem status) recusa o plano. Para LER, use consultar_ambiente; um passo avulso continua em executar_no_ambiente ou enviar_ao_ambiente.`,
+        `PUBLICA em homologação com UM ok do Jean para o plano inteiro: de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO} passos em ordem — cada um um comando de escrita (como em executar_no_ambiente) ou um envio de pasta desta VPS para um destino novo (como em enviar_ao_ambiente) — mais as \`conferir\` (1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO}) que provam a publicação depois. É a ferramenta de toda publicação com mais de um passo (a de 24/10 teve oito cartões). Cada passo passa ANTES, sem perguntar nada ao Jean, pela guarda que passaria sozinho (ambiente com "escrita": true, nada de segredo, sudo, systemctl, chown, caminho fora da pasta do ambiente e de "escritaExtra", um comando por passo sem ";", "&&", "||"; envio só de pasta sem segredo para destino que ainda não existe): se QUALQUER passo seria recusado, a ferramenta recusa o plano inteiro dizendo quais e por quê, e o Jean nunca vê um plano que seria barrado no meio. Aprovado, o Jean vê UM cartão com a lista numerada exata, a pasta, o seu "porque" e as conferências, e os botões "${ROTULO_EXECUTAR_O_PLANO}" e "Não executar": só o clique em "${ROTULO_EXECUTAR_O_PLANO}" roda; texto livre nunca vale como ok. Roda em ordem e PARA no primeiro passo que falhar (os seguintes ficam "não rodou"), sem desfazer nada sozinha — a resposta diz o que ficou feito no servidor e o que não. Com todos os passos ok, roda as conferências e devolve o resultado de cada uma. O plano aprovado vale UMA vez: repetir (ou mandar um plano corrigido) pede um ok novo. Plano, ok e resultado ficam em \`provas/publicacao-<hora>/publicacao.md\` da atividade — cite a pasta na evidência da fase. **Método da publicação** (decisão do Jean, 2026-10-26): ENVIE para uma pasta nova (\`<destino>.novo\`), troque no ar com um passo só (\`mv\` da antiga para \`.anterior\` e da nova para o lugar, ou a troca de um link simbólico) e declare SEMPRE \`conferir\` (o site publicado responde e mostra a versão): sem isso nada prova que publicou. Os comandos rodam com \`cd\` na pasta do ambiente: num ambiente com "escritaExtra" (a pasta do site, p. ex.), \`mv\`/\`cp\`/\`rm\`/\`ln\` com caminho RELATIVO são recusados antes do cartão — use caminho absoluto. Uma conferência por \`url\` leva um GET rápido antes do cartão: endereço que não responde (sem status) recusa o plano. **O build é passo do plano** (FLUXO-V3, 30/10): quando a receita da ficha (publicacao.build) exige build de um repositório que a atividade mudou, o plano leva um passo {tipo:'build', repositorio, comando} ANTES do primeiro "enviar" — ele roda NESTA VPS, na pasta do repositório (nunca no servidor), com o comando EXATAMENTE igual ao da ficha (outro comando, outro repositório ou build depois de um envio recusam o plano), e se falhar o plano para ali, sem enviar nada; a saída vai para a resposta e para a prova. Não crie fase de build para o dev. Plano que envia sem o passo build do repositório tocado é recusado dizendo o passo a acrescentar (exceção: uma fase de código já ok que é o build). Para LER, use consultar_ambiente; um passo avulso continua em executar_no_ambiente ou enviar_ao_ambiente.`,
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           porque: z.string().min(10).max(tetoComFolga(600)).describe('Em duas ou três frases, o que este plano publica e por quê — é o que o Jean lê para decidir.'),
           passos: z
             .array(
               z.object({
-                tipo: z.enum(['comando', 'enviar']).describe('"comando": um comando de ESCRITA no servidor, na pasta do ambiente. "enviar": copia uma pasta desta VPS para um destino novo no servidor.'),
-                comando: z.string().optional().describe('tipo "comando": UM comando, exatamente como vai rodar, relativo à pasta do ambiente (ex.: "mv 6.6.0 6.6.0.anterior"); sem ";", "&&", "||" nem quebra de linha — cada comando é um passo.'),
+                tipo: z.enum(['comando', 'enviar', 'build']).describe('"comando": um comando de ESCRITA no servidor, na pasta do ambiente. "enviar": copia uma pasta desta VPS para um destino novo no servidor. "build": roda o build de um repositório NESTA VPS (na pasta dele), antes do primeiro "enviar" — só com o comando exato que a receita da ficha declara em publicacao.build.'),
+                comando: z.string().optional().describe('tipo "comando": UM comando, exatamente como vai rodar, relativo à pasta do ambiente (ex.: "mv 6.6.0 6.6.0.anterior"); sem ";", "&&", "||" nem quebra de linha — cada comando é um passo. Tipo "build": o comando de build EXATAMENTE como está na receita da ficha (publicacao.build[repositorio]).'),
+                repositorio: z.string().optional().describe('tipo "build": o nome do repositório do projeto cujo build roda (ex.: "Ctrle7Web"); num projeto de uma pasta só, o apelido do projeto.'),
                 origem: z.string().optional().describe('tipo "enviar": a pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist"), ou uma pasta dentro da `provas/` da atividade ativa (caminho absoluto).'),
                 destino: z.string().optional().describe('tipo "enviar": o caminho absoluto no servidor, que ainda NÃO existe (ex.: "/var/www/html/c7/web/6.6.0.novo").')
               })
             )
-            .describe(`Os passos em ordem, de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Ex.: enviar dist para ".../web/6.6.0.novo"; comando "mv 6.6.0 6.6.0.anterior"; comando "mv 6.6.0.novo 6.6.0".`),
+            .describe(`Os passos em ordem, de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Ex.: build "Ctrle7Web" (o comando da receita, nesta VPS); enviar dist para ".../web/6.6.0.novo"; comando "mv 6.6.0 6.6.0.anterior"; comando "mv 6.6.0.novo 6.6.0".`),
           conferir: z
             .array(
               z.object({
@@ -10194,7 +10268,7 @@ ${saida.value.resultado}`
             ator: atorDaSessao(),
             detalhe: true,
             nome: 'publicar_no_ambiente',
-            input: { ambiente, passos: lista.map((p) => (p.tipo === 'enviar' ? { enviar: p.origem, para: p.destino } : { comando: p.comando })), conferir: conferencias.map((c) => c.comando ?? c.url) }
+            input: { ambiente, passos: lista.map((p) => (p.tipo === 'enviar' ? { enviar: p.origem, para: p.destino } : p.tipo === 'build' ? { build: p.repositorio, comando: p.comando } : { comando: p.comando })), conferir: conferencias.map((c) => c.comando ?? c.url) }
           })
           const recusa = (mensagem: string) => {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
@@ -10213,7 +10287,7 @@ ${saida.value.resultado}`
           // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
           const formato = problemasDoFormatoDoPlano(lista, conferencias)
           if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
-          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades))
+          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
           if (!avaliado.ok) {
             return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
           }
@@ -10221,6 +10295,17 @@ ${saida.value.resultado}`
           const contraAReceita = lista.map((p, i) => (p.tipo === 'comando' && p.comando ? { n: i + 1, motivo: recusaDaReceita(ambiente, p.comando) } : null)).filter((x): x is { n: number; motivo: string } => !!x?.motivo)
           if (contraAReceita.length) {
             return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${contraAReceita.map((x) => `- passo ${x.n}: ${x.motivo}`).join('\n')}`)
+          }
+          // FLUXO-V3 F2 (30/10): a receita exige build de um repositório que a atividade tocou e o plano envia sem o passo `build`
+          // dele — recusa reparadora, com o passo a acrescentar. Fase de código ok que JÁ é de build (o plano antigo) vale.
+          {
+            const ativa = atividades.obterAtiva()
+            const receitaDaFicha = publicacaoDaFicha(ambiente)
+            if (ativa && receitaDaFicha?.build) {
+              const { tocados, fases } = fasesDeCodigoOk(opts.projeto, ativa)
+              const falta = buildQueFaltaNoPlano(lista, receitaDaFicha, tocados, fases)
+              if (falta) return recusa(recusaDeBuildQueFaltaNoPlano(falta, ambiente))
+            }
           }
           // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
           if (typeof mod.verificarEnderecosAntes === 'function') {
@@ -10237,6 +10322,8 @@ ${saida.value.resultado}`
           // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
+            natureza: 'permissao',
+            rotulo: 'Permissão · plano de publicação',
             texto: cartao,
             frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
             opcoes: [
@@ -10252,10 +10339,10 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
             return texto(mensagem)
           }
-          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades))
+          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
           let faseAbertaPelaPublicacao = ''
           if (!r.recusado) {
-            const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : (lista[0]?.comando ?? '?')
+            const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : lista[0]?.tipo === 'build' ? `build ${lista[0].repositorio}` : (lista[0]?.comando ?? '?')
             registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok)
             faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
             atividades.registrarObservacao()
@@ -10451,6 +10538,11 @@ ${saida.value.resultado}`
 
       tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
 
+      // FLUXO-V3 (30/10): o review do código ANTES da publicação — o techlead entrega as fases de código à revisão, a Arquiteta
+      // (momento `revisao`) faz o review final e libera a publicação. A lógica mora em `atividades.ts` e nos módulos dos papéis.
+      tool('entregar_para_revisao', DESCRICAO_ENTREGAR_PARA_REVISAO, {}, async () => resposta(entregarParaRevisaoDoTechlead(agentes))),
+      tool('liberar_publicacao', DESCRICAO_LIBERAR_PUBLICACAO, {}, async () => resposta(liberarPublicacao(agentes))),
+
       // Regra do teste (decisão do Jean, 28/10, depois da rodada 0 da REIN): o techlead decide arquivo, caso e situação do teste da
       // fase, e confere a redundância contra os testes da área, ANTES de `executar_fase` (que recusa a fase sem a decisão). A lógica
       // mora em `ferramentas-techlead.ts`; daqui vão a pasta, os comandos declarados e o `mapaDeTestes` do repositório da fase.
@@ -10525,6 +10617,10 @@ ${saida.value.resultado}`
           )
       ),
 
+      // FLUXO-V3 F7 (decisão do Jean, 30/10): a leitura só da QA — achar seletor, rota, data-testid e o texto do botão, nunca julgar código.
+      // A lista de cada papel é de `papeis.ts`; a ferramenta ainda confere o papel por dentro.
+      tool('ler_tela_no_codigo', DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_LER_TELA_NO_CODIGO, async (args) => resposta(lerTelaNoCodigo(agentes, args))),
+
       tool(
         'registrar_pendencias',
         DESCRICAO_REGISTRAR_PENDENCIAS,
@@ -10553,6 +10649,9 @@ ${saida.value.resultado}`
           if (a.agente && a.estado !== 'revisao' && a.estado !== 'aguardando-merge') {
             return erro(`estado atual é "${a.estado}" — documentar é do FECHAMENTO (atividade em "revisao"), depois do review final. Durante a execução documentação não é fase: o que faltou o techlead registra como achado, e você o resolve aqui.`)
           }
+          // FLUXO-V3 F4 (30/10): `validarDocumentar` recusa a base de CONHECIMENTO (docs/.IA, CLAUDE.md, AGENTS.md) — ela é do
+          // documentador de fundo (`ponte/documentador.mjs`), depois do merge, a partir do `para_documentar` de concluir_atividade.
+          // Aqui só passa a base da verdade.
           const v = validarDocumentar(agentes, { arquivos, instrucao, motivo, base, repositorio })
           if (!v.ok) return erro(v.texto)
           const lista = arquivos.map((x) => x.trim()).filter(Boolean)
@@ -10711,7 +10810,7 @@ ${saida.value.resultado}`
             .string()
             .optional()
             .describe(
-              'A decisão da etapa DOCUMENTAR (item 5 da metodologia): "nada — porque X" (a resposta padrão) ou o que virou conhecimento e onde (ADR, REGRAS-NEGOCIO, ARMADILHAS, CLAUDE.md). Vai para o histórico.'
+              'A decisão da etapa DOCUMENTAR (item 5 da metodologia): "nada — porque X" (a resposta padrão) ou o que virou conhecimento e onde (ADR, REGRAS-NEGOCIO, ARMADILHAS, CLAUDE.md). Vai para o histórico. A .IA em si quem escreve é o documentador de fundo, a partir de `para_documentar`.'
             ),
           sem_producao_motivo: z
             .string()
@@ -10719,9 +10818,17 @@ ${saida.value.resultado}`
             .describe(
               'Só se, num projeto de deploy autônomo, o trabalho da branch NÃO deve ir para produção agora (ex.: o Jean pediu para segurar). A conclusão passa, mas fica registrado "NÃO foi para produção" com este motivo.'
             ),
+          // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): a .IA saiu do fechamento. O que a Arquiteta sabe e o diff não diz vai aqui, para
+          // o documentador de fundo (Sonnet, depois do merge). Teto em `validarTetos`, no handler, como `resultado`.
+          para_documentar: z
+            .string()
+            .optional()
+            .describe(
+              `O que a documentação de FUNDO precisa saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e o diff do merge e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo ele decide pelo diff. Não repita o resultado nem a história.`
+            ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar }) => {
           // 26/10 (REIN): antes de cobrar o destino dos achados, dá baixa nos que JÁ foram resolvidos aqui — o de comentário que
           // uma fase `so_comentario` corrigiu (sozinho, pelo que a plataforma mediu no diff) e os que a Arquiteta declara em
           // `achados_resolvidos` com a prova. Só o que sobra pede atividade nova.
@@ -10805,9 +10912,11 @@ ${saida.value.resultado}`
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
           const problema = validarTetos(
-            { resultado, consolidacao, nao_confirmado },
+            { resultado, consolidacao, nao_confirmado, para_documentar },
             {
               nao_confirmado: [0, LIMITE_RESULTADO_CONCLUSAO, undefined, 'resuma numa lista curta.'],
+              // FLUXO-V3 F4: notas para o documentador de fundo, não a história — o diff ele lê sozinho.
+              para_documentar: [0, TETO_PARA_DOCUMENTAR, undefined, 'corte para decisões, armadilhas, contratos e comandos novos — o documentador lê o diff do merge sozinho.'],
               resultado: [
                 10,
                 LIMITE_RESULTADO_CONCLUSAO,
@@ -10918,6 +11027,33 @@ ${saida.value.resultado}`
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
           if (a) await derrubarPreview(a.pasta)
+
+          // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO, gravado ANTES de
+          // `atividades.concluir` mover a pasta ao backlog (o documentador resolve a pasta na hora, como o historiador, e acha o
+          // arquivo nos dois lugares). Os repositórios tocados: num projeto com vários, os que têm branch da atividade ou fase ok com
+          // arquivo medido neles (`somenteLeitura` vai marcado — o documentador não escreve lá); numa pasta só, a própria pasta do
+          // projeto com a base do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou
+          // notas)": o documentador decide pelo diff. Falha ao gravar NÃO segura a conclusão (o merge já aconteceu): vira aviso.
+          if (a) {
+            const tocouNaFase = (nome: string) => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
+            const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
+              ? (opts.projeto.repositorios ?? [])
+                  .filter((r) => !!a.branches?.[r.nome] || tocouNaFase(r.nome))
+                  .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r), ...(r.somenteLeitura ? { somenteLeitura: true } : {}) }))
+              : [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
+            const notas = (para_documentar ?? '').trim()
+            try {
+              mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
+              writeFileSync(
+                join(a.pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR),
+                textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas }),
+                'utf8'
+              )
+              opts.emitir({ event: 'para-documentar', slug: a.slug, repositorios: reposParaDocumentar.filter((r) => !r.somenteLeitura).map((r) => r.nome), caracteres: notas.length })
+            } catch (err) {
+              opts.emitir({ event: 'aviso', tipo: 'para-documentar', texto: `não consegui gravar observacoes/${ARQUIVO_PARA_DOCUMENTAR}: ${String((err as Error)?.message ?? err)} — a documentação de fundo desta atividade não vai rodar.` })
+            }
+          }
 
           // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.

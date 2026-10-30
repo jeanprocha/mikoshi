@@ -13,8 +13,8 @@
  *  - `chamar_api` nunca sai da lista de hosts da ficha e nunca devolve nem grava um segredo: a máscara é a do navegador
  *    (`navegador.ts`), a mesma função, para as duas provas (tela e API) nunca discordarem sobre o que é segredo.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Stats } from 'fs'
+import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { LIMITE_DE_RODADAS_DA_QA } from '../atividades'
 import {
@@ -42,7 +42,9 @@ import {
   listarAchados,
   marcarDestinoDoAchado,
   NIVEIS_DE_ACHADO,
-  RESULTADOS_DO_CRITERIO
+  RESULTADOS_DO_CRITERIO,
+  validarQa,
+  type QaJson
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
@@ -97,7 +99,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
     )
     .min(1)
     .describe(
-      'Um item por critério da SPEC, na ordem dela. Todo critério com provaPor tela ou api precisa estar aqui.'
+      'Um item por critério da SPEC, na ordem dela. Todo critério com provaPor tela ou api precisa estar aqui. RODADA 2 (F6): só o que FALHOU na rodada 1 — o que passou (ou nao-testavel-aqui) lá HERDA a prova da rodada 1 sem reprova; critério que falhou na rodada 1 e não vem aqui é recusado.'
     ),
   notas: z
     .array(
@@ -227,6 +229,67 @@ export function fecharNotasSuperadasDaQa(pastaDaAtividade: string, rodada: numbe
   return fechados
 }
 
+/**
+ * F6 (FLUXO-V3, quinta atividade da REIN: a rodada 2 re-provou tudo, 54 min): o `qa.json` da rodada ANTERIOR, validado. Vem do
+ * `qa.json` quando ele é dessa rodada e, se a rodada nova já foi gravada uma vez (correção dela), do `qa.rodada-<n>.json` que
+ * `escreverQa` guarda. `null` quando não existe ou não dá para ler — aí a rodada é inteira, como sempre.
+ */
+export function lerQaDaRodada(pastaDaAtividade: string, rodada: number): QaJson | null {
+  for (const nome of ['qa.json', `qa.rodada-${rodada}.json`]) {
+    try {
+      const arquivo = join(pastaDaAtividade, nome)
+      if (!existsSync(arquivo)) continue
+      const v = validarQa(JSON.parse(readFileSync(arquivo, 'utf8')))
+      if (v.ok && v.valor.rodada === rodada) return v.valor
+    } catch {
+      // arquivo ilegível: segue para o próximo candidato
+    }
+  }
+  return null
+}
+
+const PREFIXO_DE_RODADA = /^rodada \d+:\s*/i
+
+/**
+ * F6: completa o veredito PARCIAL da rodada >= 2. O que a rodada anterior deu como `passou`/`nao-testavel-aqui` e não veio nesta
+ * chamada é COPIADO (mesma `prova`, com o prefixo "rodada N: ", e o mesmo `como`/`porque`); o que FALHOU e não veio é recusa
+ * reparadora. A lista devolvida segue a ordem da SPEC (as vindas e as herdadas misturadas). Sem rodada anterior legível, nada muda.
+ */
+export function herdarDaRodadaAnterior(
+  anterior: QaJson | null,
+  criterios: EntradaDoVeredito['criterios'],
+  idsDaSpec: readonly string[]
+): { ok: true; criterios: EntradaDoVeredito['criterios']; herdados: string[] } | { ok: false; texto: string } {
+  if (!anterior) return { ok: true, criterios, herdados: [] }
+  const chave = (id: string): string => id.trim().toUpperCase()
+  const vieram = new Set(criterios.map((c) => chave(c.id)))
+  const faltaramQueFalharam = anterior.criterios.filter((c) => c.resultado === 'falhou' && !vieram.has(chave(c.id)))
+  if (faltaramQueFalharam.length) {
+    return {
+      ok: false,
+      texto:
+        faltaramQueFalharam
+          .map((c) => `${c.id} falhou na rodada ${anterior.rodada} e não veio: prove-o (a rodada ${anterior.rodada} viu: ${(c.oQueVi ?? '').slice(0, 160) || 'sem relato'}; esperava: ${(c.esperava ?? '').slice(0, 120) || 'sem relato'})`)
+          .join('; ') +
+        `. Na rodada ${anterior.rodada + 1} você entrega os critérios que falharam; só os que passaram herdam a prova da rodada ${anterior.rodada}. Nada foi gravado.`
+    }
+  }
+  const herdados: EntradaDoVeredito['criterios'] = []
+  for (const c of anterior.criterios) {
+    if (vieram.has(chave(c.id))) continue
+    herdados.push({
+      id: c.id,
+      resultado: c.resultado,
+      ...(c.prova ? { prova: PREFIXO_DE_RODADA.test(c.prova) ? c.prova : `rodada ${anterior.rodada}: ${c.prova}` } : {}),
+      ...(c.como ? { como: c.como } : {}),
+      ...(c.porque ? { porque: c.porque } : {})
+    })
+  }
+  const ordem = new Map(idsDaSpec.map((id, i) => [chave(id), i]))
+  const todos = [...criterios, ...herdados].sort((a, b) => (ordem.get(chave(a.id)) ?? 1e6) - (ordem.get(chave(b.id)) ?? 1e6))
+  return { ok: true, criterios: todos, herdados: herdados.map((c) => c.id) }
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -236,8 +299,6 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     )
   }
   const rodada = (a.qa?.rodada ?? 0) + 1
-  const provados = args.criterios.filter((c) => c.resultado === 'passou').length
-  const total = args.criterios.length
 
   // Terceira rodada: nada é gravado — o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
   if (rodada > LIMITE_DE_RODADAS_DA_QA) {
@@ -288,6 +349,18 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     .filter((c) => c.resultado === 'passou' && spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor === 'codigo')
     .map((c) => c.id)
 
+  // F6: a rodada 2 entrega só o que falhou na 1; o resto herda ANTES de `escreverQa` (que exige todos os critérios da SPEC). Depois das
+  // conferências de prova acima de propósito: elas olham o que ESTA chamada anexou, e a prova herdada leva o prefixo "rodada N: ".
+  const heranca = herdarDaRodadaAnterior(
+    rodada >= 2 ? lerQaDaRodada(a.pasta, rodada - 1) : null,
+    args.criterios,
+    spec.valor.criterios.map((c) => c.id)
+  )
+  if (!heranca.ok) return recusa(heranca.texto)
+  const criteriosDoVeredito = heranca.criterios
+  const provados = criteriosDoVeredito.filter((c) => c.resultado === 'passou').length
+  const total = criteriosDoVeredito.length
+
   const em = new Date().toISOString()
   const notas = (args.notas ?? []).map((n) => ({
     nivel: n.nivel,
@@ -297,7 +370,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   }))
   const gravado = escreverQa(
     a.pasta,
-    { rodada, em, veredito: args.veredito, criterios: args.criterios, notas, ...(args.dados_criados?.length ? { dados_criados: args.dados_criados } : {}) },
+    { rodada, em, veredito: args.veredito, criterios: criteriosDoVeredito, notas, ...(args.dados_criados?.length ? { dados_criados: args.dados_criados } : {}) },
     spec.valor
   )
   if (!gravado.ok) return recusa(gravado.erro)
@@ -328,9 +401,11 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // D5: o aprovado fecha as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada não repetiu (`superada:rodada-N`).
   const superadas = args.veredito === 'aprovado' ? fecharNotasSuperadasDaQa(a.pasta, rodada, notas, em) : []
 
-  ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada })
+  ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada, ...(heranca.herdados.length ? { herdados: heranca.herdados.length } : {}) })
   return sucesso(
-    `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios provados). ${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
+    `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios provados). ` +
+      (heranca.herdados.length ? `Herdados da rodada ${rodada - 1} (não foram reprovados agora; a prova leva o prefixo "rodada ${rodada - 1}: "): ${heranca.herdados.join(', ')}. ` : '') +
+      `${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
       (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores que esta rodada aprovada não repetiu foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
       (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código — "nao-testavel-aqui" era o esperado; o "passou" pela interface foi aceito e o review final confere o código.) ` : '') +
       (args.veredito === 'aprovado'
@@ -1063,7 +1138,273 @@ export async function dadosDeTeste(
   return falhou ? recusa(texto) : sucesso(texto)
 }
 
-/** A linha "Ficha de QA: …" do `estado_da_atividade` da QA: o que a ficha do projeto declara para ela agir (ou que não declara nada). */
+// ---------------------------------------------------------------------------------------------------------------------
+// ler_tela_no_codigo (FLUXO-V3 F7, decidido pelo Jean em 30/10)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * A QA não lê código para JULGAR (o review final é de outro papel), mas gasta provas de tela adivinhando seletor, rota, `data-testid` e o
+ * texto do botão — na quinta atividade da REIN foram 66 provas e 18 falhas. Esta é a ferramenta de leitura SÓ dela: buscar/ler/listar dentro
+ * das pastas de interface e de rotas, em Node puro (`fs`, sem `grep` externo, sem shell), com o cercado abaixo.
+ */
+export const TETO_DA_LEITURA_DA_QA = 6 * 1024
+export const MAX_OCORRENCIAS_DA_BUSCA_DA_QA = 40
+export const MAX_NOMES_DA_LISTA_DA_QA = 200
+/** As pastas (primeiro nível do repositório) em que tudo o que não é binário pode ser lido. */
+const PASTAS_DE_INTERFACE = new Set(['src', 'app', 'resources', 'routes', 'public', 'templates', 'views', 'pages', 'components'])
+/** Fora das pastas acima, só estas extensões (as da tela e das rotas). */
+const EXTENSOES_DE_TELA = new Set(['.php', '.tsx', '.jsx', '.vue', '.svelte', '.html', '.js', '.mjs', '.cjs', '.ts'])
+/** Nunca entram, nem na busca nem na lista: dependência e artefato. */
+const PASTAS_FORA = new Set(['vendor', 'node_modules', 'dist', 'build', '.git'])
+const TETO_DE_ARQUIVO_LIDO = 1024 * 1024
+const TETO_DE_ARQUIVOS_VISTOS = 4000
+
+/** Por que este caminho (relativo ao repositório, com `/`) é sensível, ou `null`. Vale para qualquer segmento do caminho. */
+function motivoDeSensivel(rel: string): string | null {
+  const segs = rel.split('/').filter(Boolean)
+  const baixo = segs.map((s) => s.toLowerCase())
+  if (baixo.includes('.git')) return 'a pasta .git'
+  if (baixo.some((s) => s === '.env' || s.startsWith('.env.') || s.endsWith('.env'))) return 'um arquivo .env (segredo)'
+  for (let i = 0; i < baixo.length - 1; i++) if (baixo[i] === '.ia' && baixo[i + 1] === 'environment') return 'docs/.IA/environment (ficha de acesso)'
+  // Segmento que É a pasta/arquivo de acessos ("acessos/", "segredos.env"); um AcessosController.php de um módulo do produto não é.
+  if (baixo.some((s) => /^(acessos|segredos|credentials?)(\.|$)/.test(s))) return 'acessos/segredos'
+  if (baixo.some((s) => /\.(pem|key|p12|pfx)$/.test(s) || s === 'id_rsa' || s === 'id_ed25519')) return 'chave ou certificado (.pem, .key…)'
+  return null
+}
+
+/** Dentro das pastas de dependência/artefato? (`vendor/`, `node_modules/`, `dist/`, `build/` em qualquer nível.) */
+const emPastaFora = (rel: string): boolean => rel.split('/').some((s) => PASTAS_FORA.has(s.toLowerCase()))
+
+/** Este ARQUIVO é da tela/rota? Dentro de uma pasta de interface (1º nível) qualquer texto; fora dela, só as extensões de tela. */
+function arquivoDeTela(rel: string): boolean {
+  const segs = rel.split('/').filter(Boolean)
+  if (segs.length > 1 && PASTAS_DE_INTERFACE.has(segs[0].toLowerCase())) return true
+  return EXTENSOES_DE_TELA.has(extname(rel).toLowerCase())
+}
+
+const ehBinario = (buf: Buffer): boolean => buf.subarray(0, 4096).includes(0)
+
+export const ESQUEMA_LER_TELA_NO_CODIGO = {
+  repositorio: z.string().optional().describe('O nome do repositório. Obrigatório quando o projeto tem vários; num projeto de uma pasta só, omita.'),
+  acao: z.enum(['buscar', 'ler', 'listar']).describe('"buscar" procura `padrao` (regex ou texto) e devolve `arquivo:linha: trecho`; "ler" devolve um arquivo (ou o trecho `linhas`); "listar" mostra os nomes de uma pasta.'),
+  padrao: z.string().optional().describe('Só em "buscar": o texto ou a expressão regular (sem diferenciar maiúsculas), ex.: "data-testid", "Salvar", "/os/novo".'),
+  caminho: z.string().optional().describe('Arquivo ou pasta, relativo ao repositório (ex.: "src/pages/os"). Em "buscar" e "listar" omitido é a raiz; em "ler" é obrigatório.'),
+  linhas: z.string().optional().describe('Só em "ler": o trecho, "120-160" (ou só "120"). Sem ele vêm as primeiras linhas, até o teto.')
+}
+
+export const DESCRICAO_LER_TELA_NO_CODIGO =
+  `Lê o código da INTERFACE e das ROTAS para você achar o que a prova precisa: o seletor, a rota, o \`data-testid\`, o texto exato do botão ou do rótulo — e escrever o roteiro de \`testar_na_tela\` sem adivinhar (a quinta atividade da REIN gastou 66 provas e 18 falhas procurando campo). ` +
+  `NUNCA para julgar: você não avalia qualidade, arquitetura nem se o código está certo, e o resultado de um critério continua sendo decidido pela INTERFACE (tela ou API), com prova em \`provas/\`. Código lido não é prova. ` +
+  `\`acao\`: \`buscar\` (\`padrao\` em regex ou texto, até ${MAX_OCORRENCIAS_DA_BUSCA_DA_QA} ocorrências \`arquivo:linha: trecho\`), \`ler\` (\`caminho\` de um arquivo, \`linhas\` "120-160" para um trecho) e \`listar\` (os nomes de uma pasta, até ${MAX_NOMES_DA_LISTA_DA_QA}). Cada resposta cabe em ${TETO_DA_LEITURA_DA_QA / 1024} KB; o que passa é cortado com "…": refine o padrão ou o caminho. ` +
+  `Só entra o que é de tela e de rota: \`src/\`, \`app/\`, \`resources/\`, \`routes/\`, \`public/\`, \`templates/\`, \`views/\`, \`pages/\`, \`components/\` e arquivos .php, .blade.php, .tsx, .vue, .html, .js, .ts fora de \`vendor/\`, \`node_modules/\`, \`dist/\` e \`build/\`. ` +
+  `Nunca: \`.env*\`, \`docs/.IA/environment/\`, acessos, segredos, chaves (.pem, .key) e \`.git/\` — recusados com o motivo. \`repositorio\` é obrigatório em projeto com vários repositórios. Só leitura; não executa nada.`
+
+export type EntradaLerTelaNoCodigo = {
+  repositorio?: string
+  acao: 'buscar' | 'ler' | 'listar'
+  padrao?: string
+  caminho?: string
+  linhas?: string
+}
+
+/** O resultado cortado no teto, com o aviso do corte. */
+function cortarNoTeto(texto: string, aviso: string): string {
+  if (texto.length <= TETO_DA_LEITURA_DA_QA) return texto
+  return `${texto.slice(0, TETO_DA_LEITURA_DA_QA)}\n…(${aviso})`
+}
+
+export function lerTelaNoCodigo(ctx: ContextoDeAgentes, args: EntradaLerTelaNoCodigo): Resposta {
+  if (ctx.papelAtual().papel !== 'qa') return recusa('ler_tela_no_codigo é só da QA: achar seletor, rota e texto da tela para escrever a prova. Os outros papéis têm as próprias ferramentas de leitura.')
+  const acao = args.acao
+  const caminhoDito = (args.caminho ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+
+  // O repositório: num projeto de vários o nome é obrigatório; num de uma pasta só, a própria pasta do projeto.
+  const repos = ctx.repositorios ?? []
+  let nomeDoRepo = ''
+  let raiz = ctx.pastaDoProjeto
+  if (repos.length >= 2) {
+    const nome = args.repositorio?.trim()
+    if (!nome) return recusa(`este projeto tem vários repositórios — diga em qual procurar ("repositorio": ${repos.map((r) => r.nome).join(', ')}).`)
+    const achado = repos.find((r) => r.nome === nome)
+    if (!achado) return recusa(`o repositório "${nome}" não existe neste projeto (os que existem: ${repos.map((r) => r.nome).join(', ')}).`)
+    nomeDoRepo = achado.nome
+    raiz = achado.pasta
+  } else if (repos.length === 1) {
+    if (args.repositorio?.trim() && args.repositorio.trim() !== repos[0].nome) return recusa(`o repositório "${args.repositorio.trim()}" não existe neste projeto (o único é "${repos[0].nome}").`)
+    nomeDoRepo = repos[0].nome
+    raiz = repos[0].pasta
+  } else if (args.repositorio?.trim()) {
+    return recusa('este projeto tem uma pasta só: omita "repositorio".')
+  }
+  let raizReal: string
+  try {
+    raizReal = realpathSync(raiz)
+  } catch {
+    return recusa(`a pasta do repositório${nomeDoRepo ? ` "${nomeDoRepo}"` : ''} não está nesta máquina (${raiz}) — diga isso no relato e prove só pela interface.`)
+  }
+
+  // O caminho: dentro do repositório (sem `..`, sem caminho absoluto, sem link que saia dele) e fora do que é sensível.
+  if (caminhoDito) {
+    if (isAbsolute(caminhoDito) || /^[a-z]:/i.test(caminhoDito) || caminhoDito.split('/').includes('..')) return recusa(`"${args.caminho}": use um caminho relativo ao repositório, sem ".." (ex.: "src/pages/os").`)
+    const sensivel = motivoDeSensivel(caminhoDito)
+    if (sensivel) return recusa(`"${args.caminho}" é ${sensivel} — a QA não lê isso, nem para achar seletor. Recusado.`)
+    if (emPastaFora(caminhoDito)) return recusa(`"${args.caminho}" está em vendor/node_modules/dist/build — dependência e artefato não são a tela do projeto. Recusado.`)
+  }
+  const alvo = resolve(raizReal, caminhoDito || '.')
+  let alvoReal: string
+  try {
+    alvoReal = realpathSync(alvo)
+  } catch {
+    return recusa(`"${args.caminho ?? '.'}" não existe${nomeDoRepo ? ` em ${nomeDoRepo}` : ' no projeto'}. Use \`listar\` para ver o que há.`)
+  }
+  const relAlvo = relative(raizReal, alvoReal).replace(/\\/g, '/')
+  if (relAlvo.startsWith('..') || isAbsolute(relAlvo)) return recusa(`"${args.caminho}" sai do repositório (link simbólico?). Recusado.`)
+  // O destino real, depois de seguir links, também passa pelo cercado.
+  const sensivelReal = relAlvo ? motivoDeSensivel(relAlvo) : null
+  if (sensivelReal) return recusa(`"${args.caminho}" leva a ${sensivelReal} — a QA não lê isso. Recusado.`)
+  if (relAlvo && emPastaFora(relAlvo)) return recusa(`"${args.caminho}" leva a vendor/node_modules/dist/build. Recusado.`)
+
+  let st: Stats
+  try {
+    st = statSync(alvoReal)
+  } catch {
+    return recusa(`"${args.caminho ?? '.'}" não pôde ser lido.`)
+  }
+  const segredos = segredosDoProjeto(ctx.home, ctx.apelido)
+  const saida = (texto: string): Resposta => sucesso(mascararSegredosConhecidos(texto, segredos).texto)
+  const onde = nomeDoRepo ? `${nomeDoRepo}:` : ''
+  const emitir = (): void => ctx.emitir({ event: 'leitura-da-qa', acao, repositorio: nomeDoRepo || null, caminho: caminhoDito || '.', ...(acao === 'buscar' ? { padrao: args.padrao } : {}) })
+
+  // As entradas de uma pasta, já filtradas pelo cercado (a mesma régua da busca e da lista).
+  const entradasDe = (pastaReal: string): Array<{ nome: string; rel: string; pasta: boolean; real: string }> => {
+    const saida: Array<{ nome: string; rel: string; pasta: boolean; real: string }> = []
+    let nomes: string[] = []
+    try {
+      nomes = readdirSync(pastaReal).sort()
+    } catch {
+      return saida
+    }
+    for (const nome of nomes) {
+      const completo = join(pastaReal, nome)
+      let real: string
+      let s: Stats
+      try {
+        real = realpathSync(completo)
+        s = statSync(real)
+      } catch {
+        continue
+      }
+      const rel = relative(raizReal, completo).replace(/\\/g, '/')
+      const relReal = relative(raizReal, real).replace(/\\/g, '/')
+      if (relReal.startsWith('..') || isAbsolute(relReal)) continue
+      if (motivoDeSensivel(rel) || motivoDeSensivel(relReal) || emPastaFora(rel) || emPastaFora(relReal)) continue
+      if (s.isDirectory()) saida.push({ nome, rel, pasta: true, real })
+      else if (s.isFile() && arquivoDeTela(rel)) saida.push({ nome, rel, pasta: false, real })
+    }
+    return saida
+  }
+
+  if (acao === 'listar') {
+    if (!st.isDirectory()) return recusa(`"${args.caminho}" é um arquivo — \`listar\` é de pasta (use \`ler\`).`)
+    const itens = entradasDe(alvoReal)
+    emitir()
+    const nomes = itens.slice(0, MAX_NOMES_DA_LISTA_DA_QA).map((e) => (e.pasta ? `${e.nome}/` : e.nome))
+    const corte = itens.length > MAX_NOMES_DA_LISTA_DA_QA ? `\n…(${itens.length - MAX_NOMES_DA_LISTA_DA_QA} nome(s) a mais: use \`buscar\` ou uma subpasta)` : ''
+    return saida(cortarNoTeto(`${onde}${relAlvo || '.'}/ — ${itens.length} item(ns) de tela/rota:\n${nomes.join('\n') || '(nada de tela ou rota aqui)'}${corte}`, 'a lista passou do teto: use uma subpasta'))
+  }
+
+  if (acao === 'ler') {
+    if (!caminhoDito) return recusa('`ler` precisa de "caminho" (o arquivo, relativo ao repositório). Use `listar` ou `buscar` para achá-lo.')
+    if (!st.isFile()) return recusa(`"${args.caminho}" é uma pasta — \`ler\` é de arquivo (use \`listar\`).`)
+    if (!arquivoDeTela(relAlvo)) return recusa(`"${args.caminho}" não é arquivo de tela nem de rota (as pastas src/, app/, resources/, routes/, public/, templates/, views/, pages/, components/ e as extensões .php, .blade.php, .tsx, .vue, .html, .js, .ts). Recusado.`)
+    if (st.size > TETO_DE_ARQUIVO_LIDO * 4) return recusa(`"${args.caminho}" tem ${Math.round(st.size / 1024)} KB — grande demais para ler inteiro; use \`buscar\` com o padrão do que você procura.`)
+    let buf: Buffer
+    try {
+      buf = readFileSync(alvoReal)
+    } catch (err) {
+      return recusa(`não consegui ler "${args.caminho}": ${String((err as Error).message ?? err)}`)
+    }
+    if (ehBinario(buf)) return recusa(`"${args.caminho}" é binário — não há texto de tela nele.`)
+    const todas = buf.toString('utf8').split(/\r?\n/)
+    // O "\n" final não abre uma linha a mais.
+    if (todas.length > 1 && todas[todas.length - 1] === '') todas.pop()
+    let de = 1
+    let ate = todas.length
+    const pedido = args.linhas?.trim()
+    if (pedido) {
+      const m = /^(\d+)(?:\s*[-–:]\s*(\d+))?$/.exec(pedido)
+      if (!m) return recusa(`"linhas" é "120-160" (ou só "120"): recebi "${pedido}".`)
+      de = Math.max(1, Number(m[1]))
+      ate = m[2] ? Number(m[2]) : de
+      if (ate < de) return recusa(`"linhas" ${pedido}: o fim vem antes do começo.`)
+      if (de > todas.length) return recusa(`"${args.caminho}" tem só ${todas.length} linha(s).`)
+      ate = Math.min(ate, todas.length)
+    }
+    const trecho = todas.slice(de - 1, ate).map((l, i) => `${de + i}: ${l}`).join('\n')
+    emitir()
+    return saida(cortarNoTeto(`${onde}${relAlvo} (linhas ${de}-${ate} de ${todas.length}):\n${trecho}`, `cortado em ${TETO_DA_LEITURA_DA_QA / 1024} KB: peça o resto com "linhas": "${de}-${ate}" em pedaços menores`))
+  }
+
+  // buscar
+  const padrao = args.padrao?.trim()
+  if (!padrao) return recusa('`buscar` precisa de "padrao" (o texto ou a regex do que você procura: "data-testid", "Salvar", "/os/novo").')
+  let re: RegExp
+  try {
+    re = new RegExp(padrao, 'i')
+  } catch {
+    // Regex inválida (um "(" solto de quem procurou texto): vale como texto literal.
+    re = new RegExp(padrao.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
+  }
+  const achados: string[] = []
+  let vistos = 0
+  let truncou = false
+  const olhar = (real: string, rel: string): void => {
+    if (achados.length >= MAX_OCORRENCIAS_DA_BUSCA_DA_QA || vistos >= TETO_DE_ARQUIVOS_VISTOS) return
+    vistos++
+    let buf: Buffer
+    try {
+      if (statSync(real).size > TETO_DE_ARQUIVO_LIDO) return
+      buf = readFileSync(real)
+    } catch {
+      return
+    }
+    if (ehBinario(buf)) return
+    const linhas = buf.toString('utf8').split(/\r?\n/)
+    for (let i = 0; i < linhas.length; i++) {
+      if (!re.test(linhas[i])) continue
+      if (achados.length >= MAX_OCORRENCIAS_DA_BUSCA_DA_QA) {
+        truncou = true
+        return
+      }
+      const trecho = linhas[i].trim()
+      achados.push(`${rel}:${i + 1}: ${trecho.length > 200 ? `${trecho.slice(0, 200)}…` : trecho}`)
+    }
+  }
+  const percorrer = (pastaReal: string, profundidade: number): void => {
+    if (profundidade > 12 || achados.length >= MAX_OCORRENCIAS_DA_BUSCA_DA_QA || vistos >= TETO_DE_ARQUIVOS_VISTOS) return
+    for (const e of entradasDe(pastaReal)) {
+      if (achados.length >= MAX_OCORRENCIAS_DA_BUSCA_DA_QA) {
+        truncou = true
+        return
+      }
+      if (e.pasta) percorrer(e.real, profundidade + 1)
+      else olhar(e.real, e.rel)
+    }
+  }
+  if (st.isFile()) {
+    if (!arquivoDeTela(relAlvo)) return recusa(`"${args.caminho}" não é arquivo de tela nem de rota. Recusado.`)
+    olhar(alvoReal, relAlvo)
+  } else {
+    percorrer(alvoReal, 0)
+  }
+  emitir()
+  const cabeca = `Busca de /${padrao}/ em ${onde}${relAlvo || '.'}: ${achados.length}${truncou ? '+' : ''} ocorrência(s) em ${vistos} arquivo(s) de tela/rota.`
+  if (!achados.length) return saida(`${cabeca} Nada achado — tente um padrão mais curto ou outro caminho (\`listar\` mostra o que há).`)
+  const aviso = truncou ? `\n…(há mais de ${MAX_OCORRENCIAS_DA_BUSCA_DA_QA} ocorrências: refine o padrão ou o caminho)` : ''
+  return saida(cortarNoTeto(`${cabeca}\n${achados.join('\n')}${aviso}`, 'a busca passou do teto: refine o padrão ou o caminho'))
+}
+
+/** A linha "Ficha de QA: …" do `estado_da_atividade` da QA:o que a ficha do projeto declara para ela agir (ou que não declara nada). */
 export function linhaDaFichaDeQa(config: ConfigNavegador | null, preview: PreviewAtivo | null = null): string {
   // D1: o preview de pé é a primeira coisa que a QA lê — com a entrada de demonstração e o login `preview`, que não é o da ficha.
   const doPreview = preview ? ` · PREVIEW DE PÉ: ${preview.url} — entre pelo login "${LOGIN_DO_PREVIEW}" (abre ${preview.entrada} e espera "Início"; sem usuário nem senha); o login da ficha hospedada NÃO entra no preview e é recusado lá` : ''

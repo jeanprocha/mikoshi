@@ -767,7 +767,7 @@ try {
     conferir('decidirPerna em "plano" (com PO): arquiteta/plano', JSON.stringify([ponte.decidirPerna({ agentes, home, apelido: 'teste' }).papel, ponte.decidirPerna({ agentes, home, apelido: 'teste' }).momento]) === '["arquiteta","plano"]')
     conferir('decidirPerna com modo ou sem o bundle: a Arquiteta de antes (legada)', ponte.decidirPerna({ agentes, home, apelido: 'teste', modo: 'consulta' }).legado === true && ponte.decidirPerna({ agentes: null, home, apelido: 'teste' }).legado === true)
     conferir('decidirPerna de outro projeto: não vê a atividade do teste', ponte.decidirPerna({ agentes, home, apelido: 'outro' }).papel === 'po')
-    for (const [papel, momento] of [['po'], ['arquiteta', 'plano'], ['arquiteta', 'triagem'], ['arquiteta', 'fechamento'], ['techlead'], ['qa']]) {
+    for (const [papel, momento] of [['po'], ['arquiteta', 'plano'], ['arquiteta', 'triagem'], ['arquiteta', 'revisao'], ['arquiteta', 'fechamento'], ['techlead'], ['qa']]) {
       const t = ponte.promptDeAbertura(papel, momento, { pedido: 'o pedido', comPo: true })
       conferir(`promptDeAbertura(${papel}${momento ? `/${momento}` : ''}): curto, manda começar por estado_da_atividade`, t.length < 800 && t.includes('estado_da_atividade'), t)
     }
@@ -793,7 +793,8 @@ try {
     const { classificarTexto, criarOuvinteDoHistoriador, PASSAGENS_DE_BOLA } = ponte
     const marco = (ferramenta, input) => classificarTexto('Vou seguir.', { ferramenta: `mcp__arquiteta__${ferramenta}`, input })
     conferir('classificarTexto: julgar_fase com passou:true é marco; com passou:false, não', marco('julgar_fase', { passou: true }) === 'marco' && marco('julgar_fase', { passou: false }) === 'narracao')
-    conferir('classificarTexto: as cinco passagens de bola são marco', PASSAGENS_DE_BOLA.length === 5 && PASSAGENS_DE_BOLA.every((n) => marco(n, {}) === 'marco'), PASSAGENS_DE_BOLA.join())
+    // FLUXO-V3 (30/10): `entregar_para_revisao` e `liberar_publicacao` também passam a bola.
+    conferir('classificarTexto: as sete passagens de bola são marco', PASSAGENS_DE_BOLA.length === 7 && PASSAGENS_DE_BOLA.every((n) => marco(n, {}) === 'marco'), PASSAGENS_DE_BOLA.join())
     conferir('classificarTexto: pergunta continua ganhando (perguntar_ao_jean) e marcar_fase não mudou', marco('perguntar_ao_jean', {}) === 'pergunta' && marco('marcar_fase', { resultado: 'ok' }) === 'marco' && marco('marcar_fase', { resultado: 'falhou' }) === 'narracao')
 
     const chamadas = []
@@ -803,11 +804,11 @@ try {
     ouvinte({ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__julgar_fase', input: { numero: 3, passou: false, veredito: 'falhou' }, ator: 'techlead' })
     conferir('julgar_fase vira o marco "fase" (passou → ok, não passou → falhou), como marcar_fase', chamadas.length === 2 && chamadas[0].tipo === 'fase' && chamadas[0].dados.numero === 2 && chamadas[0].dados.resultado === 'ok' && chamadas[1].dados.resultado === 'falhou' && chamadas[0].dados.slug === 'lista-de-itens', JSON.stringify(chamadas))
     chamadas.length = 0
-    const papelDe = { entregar_para_qa: 'techlead', entregar_veredito_qa: 'qa', pedir_triagem: 'techlead', responder_triagem: 'arquiteta', registrar_pendencias: 'arquiteta' }
+    const papelDe = { entregar_para_qa: 'techlead', entregar_para_revisao: 'techlead', liberar_publicacao: 'arquiteta', entregar_veredito_qa: 'qa', pedir_triagem: 'techlead', responder_triagem: 'arquiteta', registrar_pendencias: 'arquiteta' }
     PASSAGENS_DE_BOLA.forEach((n, i) => ouvinte({ event: 'ferramenta-inicio', nome: `mcp__arquiteta__${n}`, input: { x: i }, ator: papelDe[n], em: `2026-10-27T10:0${i}:00.000Z` }))
     conferir(
       'cada passagem de bola é um marco "passagem" com o papel que a fez, a entrada e o carimbo',
-      chamadas.length === 5 && chamadas.every((c, i) => c.tipo === 'passagem' && c.dados.marco === PASSAGENS_DE_BOLA[i] && c.dados.papel === papelDe[PASSAGENS_DE_BOLA[i]] && c.dados.input.x === i && c.dados.em.endsWith(`0${i}:00.000Z`) && c.dados.slug === 'lista-de-itens'),
+      chamadas.length === 7 && chamadas.every((c, i) => c.tipo === 'passagem' && c.dados.marco === PASSAGENS_DE_BOLA[i] && c.dados.papel === papelDe[PASSAGENS_DE_BOLA[i]] && c.dados.input.x === i && c.dados.em.endsWith(`0${i}:00.000Z`) && c.dados.slug === 'lista-de-itens'),
       JSON.stringify(chamadas.map((c) => [c.dados.marco, c.dados.papel]))
     )
     chamadas.length = 0
@@ -1816,14 +1817,14 @@ try {
     })
     const qa = r.pernas[0]
     conferir('QA → observar_projeto: não está nas allowed, está nas disallowed (o esquema não chega ao modelo)', !qa.allowed.includes('mcp__arquiteta__observar_projeto') && qa.disallowed.includes('mcp__arquiteta__observar_projeto'))
-    conferir('...e a abertura da QA lista as ferramentas dela e cita observar_projeto como negada', qa.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, testar_na_tela, ver_tela, chamar_api, dados_de_teste, subir_preview, consultar_ambiente, registrar_atividade, entregar_veredito_qa.') && qa.prompt.includes('o que não está aqui (observar_projeto, executar_fase, julgar_fase…) é de outro papel e a chamada é negada'), qa.prompt.slice(-500))
+    conferir('...e a abertura da QA lista as ferramentas dela e cita observar_projeto como negada', qa.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, testar_na_tela, ver_tela, chamar_api, dados_de_teste, ler_tela_no_codigo, subir_preview, consultar_ambiente, registrar_atividade, entregar_veredito_qa.') && qa.prompt.includes('o que não está aqui (observar_projeto, executar_fase, julgar_fase…) é de outro papel e a chamada é negada'), qa.prompt.slice(-500))
     const pd = r.eventos.filter((e) => e.event === 'permissao-decidida')
     conferir('...e o tool_result "Permission to use … has been denied" vira permissao-decidida { toolName, acao: estacionar, motivo: ferramenta de outro papel (qa) }', pd.length === 1 && pd[0].toolName === 'mcp__arquiteta__observar_projeto' && pd[0].acao === 'estacionar' && pd[0].motivo.startsWith('ferramenta de outro papel (qa)'), JSON.stringify(pd))
     limpar()
     ate('executando')
     const t = await rodar(ponte, { roteiro: [{ mudar: () => {}, ferramenta: 'testar_na_tela', resultado: 'No matching deferred tools found for query: testar_na_tela', espera: false }] })
     const tl = t.pernas[0]
-    conferir('techlead → testar_na_tela/definir_fases: nas disallowed; a abertura lista as dele e cita as duas como negadas', ['testar_na_tela', 'definir_fases'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, julgar_fase, reabrir_fase, acrescentar_fase, registrar_evidencia, registrar_achado, pedir_triagem, entregar_para_qa, observar_projeto') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel'), tl.prompt.slice(-500))
+    conferir('techlead → testar_na_tela/definir_fases: nas disallowed; a abertura lista as dele e cita as duas como negadas', ['testar_na_tela', 'definir_fases'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, julgar_fase, reabrir_fase, acrescentar_fase, registrar_evidencia, registrar_achado, pedir_triagem, entregar_para_qa, entregar_para_revisao, observar_projeto') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel'), tl.prompt.slice(-500))
     conferir('..."No matching deferred tools" também vira permissao-decidida (techlead)', t.eventos.some((e) => e.event === 'permissao-decidida' && e.toolName === 'mcp__arquiteta__testar_na_tela' && /outro papel \(techlead\)/.test(e.motivo)))
     // As pernas da Arquiteta (plano, triagem, fechamento) e as retomadas também levam a linha
     limpar()

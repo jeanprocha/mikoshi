@@ -887,11 +887,18 @@ export async function verificarEnderecosAntes(conferencias) {
  * (`avaliarEscrita` para comando, `avaliarEnvio` para envio) e cada conferência pela de leitura / de endereço. Devolve TODOS
  * os problemas de uma vez (a Arquiteta corrige o plano numa volta só), nunca um a um.
  *
- * Passo: `{ tipo: 'comando', comando }` ou `{ tipo: 'enviar', origem, destino }`. Conferência: `{ comando?, url?,
- * esperadoTexto?, esperadoStatus? }` — exatamente um de `comando`/`url`; por endereço, ao menos um dos esperados.
- * `origensExtras`: as raízes extras de origem dos passos de envio (a `provas/` da atividade — ver `avaliarEnvio`).
+ * Passo: `{ tipo: 'comando', comando }`, `{ tipo: 'enviar', origem, destino }` ou `{ tipo: 'build', repositorio, comando }`.
+ * Conferência: `{ comando?, url?, esperadoTexto?, esperadoStatus? }` — exatamente um de `comando`/`url`; por endereço, ao
+ * menos um dos esperados. `origensExtras`: as raízes extras de origem dos passos de envio (a `provas/` da atividade — ver
+ * `avaliarEnvio`). `opcoes.repositorios`: o mapa `{ nome: pastaAbsoluta }` dos repositórios do projeto, que a Arquiteta
+ * passa (a ponte não conhece os repositórios) — sem ele nenhum passo `build` passa.
+ *
+ * FLUXO-V3 F2 (30/10): o passo `build` roda NESTA VPS (a máquina da ponte), na pasta do repositório, nunca no servidor. O
+ * comando tem de ser EXATAMENTE o `publicacao.build[repositorio]` da ficha do ambiente (a receita é dado, não sugestão), e
+ * todo `build` vem ANTES do primeiro `enviar` — o envio do dist pressupõe o build. Antes era uma fase do dev no plano da
+ * atividade: um ciclo inteiro (decidir teste, executor, julgar) para um `npm run build`.
  */
-export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = []) {
+export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = [], opcoes = {}) {
   let ambientes
   try {
     ambientes = lerAmbientes(pastaProjeto)
@@ -913,10 +920,39 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
 
   const itens = []
   const destinosCriados = new Map()
+  /** O número do primeiro `enviar` já visto: um `build` depois dele chega tarde (o dist já foi). */
+  let primeiroEnvio = 0
+  const mapaDeRepositorios = opcoes && typeof opcoes.repositorios === 'object' && opcoes.repositorios ? opcoes.repositorios : null
   passos.forEach((p, i) => {
     const n = i + 1
+    if (p?.tipo === 'build') {
+      const repositorio = typeof p.repositorio === 'string' ? p.repositorio.trim() : ''
+      const comando = typeof p.comando === 'string' ? p.comando.trim() : ''
+      const rotulo = `build ${repositorio || '?'}: \`${comando || '?'}\``
+      if (!repositorio || !comando) {
+        problemas.push(`passo ${n} (build): falta "repositorio" ou "comando"`)
+        return
+      }
+      const daFicha = amb.publicacao?.build?.[repositorio]
+      if (typeof daFicha !== 'string') {
+        problemas.push(`passo ${n} (${rotulo}): a receita de publicação de "${nomeAmbiente}" (ficha, campo publicacao.build) não declara build para ${repositorio}${amb.publicacao?.build ? ` — só para ${Object.keys(amb.publicacao.build).join(', ')}` : ' (a ficha não tem publicacao.build)'}; o passo build só existe para o que a receita exige`)
+      } else if (daFicha.trim() !== comando) {
+        problemas.push(`passo ${n} (${rotulo}): o comando tem de ser EXATAMENTE o da receita da ficha: \`${daFicha}\` — a receita é dado do projeto, não sugestão; se o comando certo mudou, é a ficha que muda`)
+      }
+      if (!mapaDeRepositorios) {
+        problemas.push(`passo ${n} (${rotulo}): a ponte não recebeu o mapa dos repositórios do projeto (a Arquiteta passa \`opcoes.repositorios\`), e sem ele não sei em que pasta desta VPS o build roda — o passo build é recusado`)
+      } else if (typeof mapaDeRepositorios[repositorio] !== 'string' || !mapaDeRepositorios[repositorio]) {
+        problemas.push(`passo ${n} (${rotulo}): o repositório "${repositorio}" não é deste projeto (os que existem: ${Object.keys(mapaDeRepositorios).join(', ') || '(nenhum)'})`)
+      } else if (!existsSync(mapaDeRepositorios[repositorio])) {
+        problemas.push(`passo ${n} (${rotulo}): a pasta do repositório ${repositorio} (${mapaDeRepositorios[repositorio]}) não existe nesta VPS`)
+      }
+      if (primeiroEnvio) problemas.push(`passo ${n} (${rotulo}): o build tem de vir ANTES do primeiro "enviar" (passo ${primeiroEnvio}) — o envio do dist pressupõe o build`)
+      itens.push({ n, tipo: 'build', rotulo, repositorio, comando, pasta: mapaDeRepositorios?.[repositorio] })
+      return
+    }
     if (p?.tipo === 'enviar') {
       const rotulo = `enviar \`${p.origem}\` → \`${p.destino}\``
+      if (!primeiroEnvio) primeiroEnvio = n
       if (typeof p.origem !== 'string' || !p.origem.trim() || typeof p.destino !== 'string' || !p.destino.trim()) {
         problemas.push(`passo ${n} (enviar): falta "origem" ou "destino"`)
         return
@@ -949,7 +985,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
       itens.push({ n, tipo: 'comando', rotulo, comando: p.comando, previa })
       return
     }
-    problemas.push(`passo ${n}: "tipo" tem de ser "comando" ou "enviar"`)
+    problemas.push(`passo ${n}: "tipo" tem de ser "comando", "enviar" ou "build"`)
   })
 
   const confs = []
@@ -978,15 +1014,60 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
   return { ok: problemas.length === 0, problemas, itens, conferencias: confs, host: amb.host, pasta: amb.pasta }
 }
 
+/** O teto de um passo `build` do plano (F2): um `npm ci && vite build` do Web da REIN leva minutos, não dezenas. Override só para teste. */
+const TIMEOUT_BUILD_MS = Number(process.env.AMBIENTE_TIMEOUT_BUILD_MS) || 10 * 60_000
+
+/**
+ * O passo `build` de um plano aprovado: o comando da receita, como string de shell (é o que o Jean escreveu na ficha:
+ * `VITE_BASE=… npm run build`), com `cwd` na pasta do repositório NESTA VPS. Nunca no servidor, nunca por SSH. A variável
+ * `MIKOSHI_PLANO_BUILD=1` diz ao script de build de quem quiser saber que é a plataforma rodando. Saída (stdout+stderr)
+ * truncada pelo fim como os outros passos; `ok` pelo exit code 0; estourou o teto, mata e devolve `ok: false`.
+ */
+function rodarBuildLocal(item) {
+  return new Promise((resolve) => {
+    let proc
+    try {
+      // Fora do Windows o filho nasce no próprio grupo de processos, para o teto matar o `npm` E o que ele abriu (o vite).
+      proc = spawn(item.comando, { shell: true, cwd: item.pasta, env: { ...process.env, MIKOSHI_PLANO_BUILD: '1' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
+    } catch (e) {
+      resolve({ ok: false, saida: `não consegui iniciar o build: ${String(e?.message ?? e)}`, truncado: false })
+      return
+    }
+    let out = ''
+    let resolvido = false
+    const finalizar = (ok, extra = '') => {
+      if (resolvido) return
+      resolvido = true
+      clearTimeout(t)
+      const { saida, truncado } = truncarNoFim(`${out}${extra}`.trim())
+      resolve({ ok, saida: saida || '(sem saída)', truncado })
+    }
+    const t = setTimeout(() => {
+      try {
+        if (process.platform !== 'win32') process.kill(-proc.pid, 'SIGKILL')
+        else proc.kill('SIGKILL')
+      } catch {
+        // já pode ter morrido
+      }
+      finalizar(false, `\n(o build não terminou em ${TIMEOUT_BUILD_MS}ms e foi morto)`)
+    }, TIMEOUT_BUILD_MS)
+    proc.stdout?.on('data', (d) => (out += d))
+    proc.stderr?.on('data', (d) => (out += d))
+    proc.on('close', (codigo) => finalizar(codigo === 0, codigo === 0 ? '' : `\n(exit code ${codigo ?? '?'})`))
+    proc.on('error', (e) => finalizar(false, `\n${String(e?.message ?? e)}`))
+  })
+}
+
 /**
  * Roda o plano JÁ APROVADO pelo Jean (o ok é da ferramenta; esta função nunca é chamada sem ele, e por isso não tem CLI).
  * A guarda roda de novo (a ficha do ambiente pode ter mudado entre a pergunta e o ok). Uma subida de VPN para tudo. Para no
  * primeiro passo que falha — os seguintes ficam `nao-rodou` — e NÃO desfaz nada. Só com todos os passos ok roda as
  * conferências. Devolve, por passo e por conferência: `estado` ('rodou' | 'falhou' | 'nao-rodou'), `ok`, `saida`, `duracaoMs`.
+ * O passo `build` (F2) roda aqui nesta VPS, na mesma ordem e com a mesma regra de parada: build que falha, plano parado.
  */
-export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = []) {
+export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = [], opcoes = {}) {
   const inicio = agora()
-  const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras)
+  const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras, opcoes)
   if (!plano.ok) return { ok: false, recusado: true, saida: `recusado: ${plano.problemas.join('; ')}`, passos: [], conferencias: [], duracaoMs: agora() - inicio }
   const naoRodou = (item) => ({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: 'nao-rodou', ok: false, saida: '', truncado: false, duracaoMs: 0 })
 
@@ -1001,7 +1082,7 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
       const t0 = agora()
       let r
       try {
-        r = item.tipo === 'enviar' ? await envioSemVpn(item.previa) : await escritaSemVpn(item.previa, item.comando)
+        r = item.tipo === 'build' ? await rodarBuildLocal(item) : item.tipo === 'enviar' ? await envioSemVpn(item.previa) : await escritaSemVpn(item.previa, item.comando)
       } catch (e) {
         r = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}`, truncado: false }
       }

@@ -6,7 +6,7 @@
  *
  *   npm run test:receita-de-publicacao
  */
-import { backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, ehGitDeEscrita, faseDeBuildQueFalta, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
+import { backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
 
 let falhou = 0
 function ok(nome, cond, detalhe = '') {
@@ -33,7 +33,7 @@ const REIN = {
 
 // O texto que o plano e a fase recebem.
 const t = textoDaReceita('homologacao', REIN)
-ok('texto da receita: cabeçalho com o ambiente, os passos numerados e as regras duras', t.startsWith('**Receita de publicação de "homologacao"') && t.includes('1. Api: enviar') && t.includes('3. Conferir') && t.includes('build ANTES de publicar: Ctrle7Web →') && t.includes('git do servidor NÃO se toca') && t.includes('`.pub<NN>`') && t.includes('`.env`, `storage`, `vendor`') && t.includes('`sudo systemctl reload php8.5-fpm` é do Jean'), t)
+ok('texto da receita: cabeçalho com o ambiente, os passos numerados e as regras duras', t.startsWith('**Receita de publicação de "homologacao"') && t.includes('1. Api: enviar') && t.includes('3. Conferir') && t.includes('build ANTES de enviar, como passo `build` do plano de publicar_no_ambiente') && t.includes('git do servidor NÃO se toca') && t.includes('`.pub<NN>`') && t.includes('`.env`, `storage`, `vendor`') && t.includes('`sudo systemctl reload php8.5-fpm` é do Jean'), t)
 ok('texto da receita sem regras: só os passos', !textoDaReceita('x', { receita: ['um'] }).includes('Regras:'))
 
 // O build que falta — o plano real da quinta atividade (8 fases, a 8 de ambiente, 4 do Web, nenhuma de build).
@@ -56,6 +56,25 @@ ok('build depois da publicação não vale', faseDeBuildQueFalta([...PLANO_REAL,
 ok('plano que não toca o Web: nada falta', faseDeBuildQueFalta([PLANO_REAL[0], PLANO_REAL[7]], REIN) === null)
 ok('plano sem fase de publicação: nada falta', faseDeBuildQueFalta(PLANO_REAL.slice(0, 7), REIN) === null)
 ok('ficha sem receita ou sem build: inerte', faseDeBuildQueFalta(PLANO_REAL, undefined) === null && faseDeBuildQueFalta(PLANO_REAL, { receita: ['x'] }) === null)
+
+// FLUXO-V3 F2 (30/10): o build é PASSO do plano de publicação, não fase — o texto da receita diz isso, com o passo pronto para copiar.
+ok('texto da receita: o build é passo `build` do plano de publicar_no_ambiente, nesta VPS, na pasta do repositório, e não fase', t.includes('roda nesta VPS, na pasta do repositório') && t.includes("{tipo:'build', repositorio:'Ctrle7Web', comando:'VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build'}") && t.includes('não é fase do plano da atividade') && !t.includes('fase de build no plano'), t)
+
+// O build que falta NO PLANO DE PUBLICAÇÃO: a atividade tocou o Web (fases de código ok), o plano envia e não tem o passo build.
+const ENVIA = [{ tipo: 'enviar' }, { tipo: 'comando' }, { tipo: 'comando' }]
+const COM_PASSO_BUILD = [{ tipo: 'build', repositorio: 'Ctrle7Web' }, ...ENVIA]
+const FASES_OK_SEM_BUILD = PLANO_REAL.slice(0, 7)
+const faltaNoPlano = buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Api', 'Ctrle7Web'], FASES_OK_SEM_BUILD)
+ok('plano que envia sem o passo build do Web tocado: falta o build do Web, com o comando da ficha', faltaNoPlano && faltaNoPlano.repositorio === 'Ctrle7Web' && faltaNoPlano.comando === REIN.build.Ctrle7Web, JSON.stringify(faltaNoPlano))
+ok('a recusa diz o passo exato a acrescentar, antes do primeiro "enviar", e que roda nesta VPS', recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes(`{tipo:'build', repositorio:'Ctrle7Web', comando:'${REIN.build.Ctrle7Web}'}`) && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes('ANTES do primeiro "enviar"') && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes('nesta VPS') && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').startsWith('recusado antes de perguntar ao Jean'), recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao'))
+ok('com o passo build do Web no plano: nada falta', buildQueFaltaNoPlano(COM_PASSO_BUILD, REIN, ['Ctrle7Api', 'Ctrle7Web'], FASES_OK_SEM_BUILD) === null)
+ok('passo build de OUTRO repositório não vale pelo Web', buildQueFaltaNoPlano([{ tipo: 'build', repositorio: 'Ctrle7Api' }, ...ENVIA], REIN, ['Ctrle7Web'], FASES_OK_SEM_BUILD) !== null)
+ok('o Web não foi tocado (só a Api): nada falta', buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Api'], PLANO_REAL.slice(0, 3)) === null)
+ok('plano sem "enviar" (só comandos no servidor): nada falta — não há dist a enviar', buildQueFaltaNoPlano([{ tipo: 'comando' }, { tipo: 'comando' }], REIN, ['Ctrle7Web'], FASES_OK_SEM_BUILD) === null)
+ok('compatibilidade com o plano antigo: uma fase de código ok que É o build do Web (régua BUILD) dispensa o passo', buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Web'], [...FASES_OK_SEM_BUILD, COM_BUILD[7]]) === null)
+ok('fase de build de outro repositório, ou fase de ambiente com "build" no nome, não dispensa', buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Web'], [...FASES_OK_SEM_BUILD, { ...COM_BUILD[7], repositorio: 'Ctrle7Api' }]) !== null && buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Web'], [...FASES_OK_SEM_BUILD, { ...COM_BUILD[7], tipo: 'ambiente' }]) !== null)
+ok('ficha sem receita ou sem build: inerte no plano também', buildQueFaltaNoPlano(ENVIA, undefined, ['Ctrle7Web'], FASES_OK_SEM_BUILD) === null && buildQueFaltaNoPlano(ENVIA, { receita: ['x'] }, ['Ctrle7Web'], FASES_OK_SEM_BUILD) === null)
+ok('a régua BUILD é exportada e casa "npm run build", "vite build", "dist/" e "compilar"', BUILD instanceof RegExp && BUILD.test('npm run build') && BUILD.test('copiar dist/ para provas') && BUILD.test('Compilação do Web') && !BUILD.test('ajustar a tela da OS'))
 
 // git no servidor.
 for (const c of ['git reset --hard HEAD', 'git reset --hard origin/homolog', 'git checkout -- .', 'git stash push -u -m limpeza', 'git pull --ff-only origin homolog', 'git fetch origin', 'cd x && git clean -fd']) ok(`git de escrita: ${c}`, ehGitDeEscrita(c))

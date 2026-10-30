@@ -506,7 +506,7 @@ export type EstadoAtividade =
 export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|cação|cacao)|envi(?:e|ar)|copi(?:e|ar)|sub(?:a|ir)|implant(?:e|ar))\b[^.\n]{0,100}\b(?:servidor|homologa[çc][ãa]o|produ[çc][ãa]o|no ar)\b/i
 // BF (1.31): `MEXE_NO_SERVIDOR` e `recusaDeFaseQueMexeNoServidor` moram em `receitaDePublicacao.ts` (puro, testável sem esta classe).
 export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
-import { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
+import { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
 
 export function normalizarAtende(v: string[] | string | undefined): string[] | undefined {
   if (v === undefined) return undefined
@@ -960,6 +960,14 @@ export type Atividade = {
      */
     ultimoVeredito?: 'aprovado' | 'reprovado'
   }
+  /**
+   * FLUXO-V3 (30/10): o REVIEW DO CÓDIGO ANTES DA PUBLICAÇÃO. Só existe num plano com fase de publicação
+   * (`revisaoAntesDaPublicacao`): o techlead entrega as fases de código ok (`entregarParaRevisao`, grava `entregueEm`), a Arquiteta
+   * faz o review final no momento `revisao`, e `liberarPublicacao` (grava `liberadaEm`) devolve a bola ao techlead para as
+   * correções e a fase de ambiente. Na quinta atividade da REIN o review veio DEPOIS da publicação e da QA: 3 defeitos reais
+   * achados tarde, 1h34 de republicação e re-prova. Ausente = fluxo de sempre (QA, depois o review no fechamento).
+   */
+  revisaoDoCodigo?: { entregueEm: string; liberadaEm?: string }
   /** G.29: quantas triagens o techlead pediu (só conta; o conteúdo está em `triagem.json`). Medida de "o plano estava bom?". */
   triagens?: number
   /** G.29: espelho de `pendencias.json` (a Arquiteta, no fechamento) — o que ficou para depois. A fonte é o arquivo; o espelho existe para a plataforma ler do `atividade.json`, que ela já lê. */
@@ -3223,7 +3231,10 @@ export class AtividadeService {
     // G.29: a fase acrescentada em `qa`/`revisao`/`aguardando-merge` devolve a bola ao techlead — é `executando` que
     // `podeExecutarFase` exige. Se o review final já tinha rodado, ele deixa de valer para o código de agora; isso é
     // `reabrirFase`/`registrarReview` (o review novo roda no próximo `revisao`), não deste método.
-    if (veioDeFora) {
+    // FLUXO-V3: na revisão do código (antes da publicação) a correção entra no plano SEM devolver a bola — quem devolve é
+    // `liberarPublicacao`, uma vez, com todas as correções do review já gravadas.
+    const naRevisaoDoCodigo = a.estado === 'revisao' && !!a.revisaoDoCodigo && !a.revisaoDoCodigo.liberadaEm
+    if (veioDeFora && !naRevisaoDoCodigo) {
       a.estado = 'executando'
       a.agente = 'techlead'
     }
@@ -3260,7 +3271,7 @@ export class AtividadeService {
     return {
       ok: true,
       mensagem:
-        `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. ${veioDeFora ? 'A atividade voltou para "executando": o techlead roda a fase e entrega de novo.' : 'A atividade segue em "executando".'}` +
+        `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. ${naRevisaoDoCodigo ? 'A atividade segue em "revisao": quando o review estiver fechado, liberar_publicacao devolve a bola ao techlead (correções, depois a fase de ambiente).' : veioDeFora ? 'A atividade voltou para "executando": o techlead roda a fase e entrega de novo.' : 'A atividade segue em "executando".'}` +
         `\n\nainda cabem ${cabem} fase(s) sem perguntar ao Jean; passe disso e a ferramenta pede o ok dele sozinha — não pergunte você antes.` +
         avisoCriterios
     }
@@ -3473,6 +3484,15 @@ export class AtividadeService {
       return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a QA (ou para o fechamento) com a atividade em "executando"` }
     }
     if (a.fases.length === 0) return { ok: false, mensagem: 'a atividade não tem fases — não há o que entregar' }
+    // FLUXO-V3: com fase de publicação no plano, o review do código vem ANTES de publicar — e esta entrega só vale depois dele.
+    // (Sem exigir `agente`: esta ferramenta só existe na perna do techlead; no lab o agente não é gravado.)
+    if (revisaoAntesDaPublicacao(a.fases) && !a.revisaoDoCodigo?.liberadaEm) {
+      const publica = a.fases.filter((f) => f.tipo === 'ambiente' && f.estado !== 'ok').map((f) => f.numero)
+      return {
+        ok: false,
+        mensagem: `este plano tem fase de publicação (${publica.join(', ') || 'ambiente'}), e nela o review do código vem ANTES de publicar: com as fases de código ok, chame entregar_para_revisao (a fase de ambiente fica para depois do review). A QA prova depois da publicação, sobre o build final.`
+      }
+    }
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
     if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase/marcar_fase) antes de entregar` }
     const pendente = a.fases.find((f) => f.estado === 'pendente')
@@ -3513,6 +3533,72 @@ export class AtividadeService {
         destino === 'qa'
           ? `entregue à QA (rodada ${rodada + 1} de ${LIMITE_DE_RODADAS_DA_QA}): a atividade está em "qa".`
           : `entregue ao fechamento (${motivo}): a atividade está em "revisao" — a Arquiteta faz o review final.`
+    }
+  }
+
+  /**
+   * FLUXO-V3 (30/10): `executando → revisao` ANTES da publicação. Só num plano com fase de publicação (`revisaoAntesDaPublicacao`):
+   * o techlead entrega as fases de CÓDIGO ok (a de ambiente fica pendente), a Arquiteta faz o review final no momento `revisao`,
+   * as correções entram como fases `origem: review` sem devolver a bola, e `liberarPublicacao` devolve. Uma vez por atividade:
+   * o review final é um só (item 13), e a correção se confere com `conferir_correcao` no fechamento.
+   */
+  entregarParaRevisao(): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a revisão com a atividade em "executando"` }
+    if (!revisaoAntesDaPublicacao(a.fases)) {
+      return { ok: false, mensagem: 'este plano não tem fase de publicação: a entrega é direta, com entregar_para_qa (a QA prova no preview, e o review final fica no fechamento)' }
+    }
+    if (a.revisaoDoCodigo) {
+      return {
+        ok: false,
+        mensagem: `o review do código desta atividade já aconteceu (entrega às ${a.revisaoDoCodigo.entregueEm.slice(11, 16)} UTC${a.revisaoDoCodigo.liberadaEm ? ', publicação liberada' : ''}) — um review final por atividade. Cumpra as correções e a fase de ambiente e entregue com entregar_para_qa; a correção se confere com conferir_correcao, no fechamento.`
+      }
+    }
+    const aberta = a.fases.find((f) => f.estado === 'em-curso')
+    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase) antes de entregar` }
+    const codigoPendente = a.fases.find((f) => f.estado === 'pendente' && f.tipo !== 'ambiente')
+    if (codigoPendente) {
+      return { ok: false, mensagem: `a fase ${codigoPendente.numero} ("${codigoPendente.nome}") ainda não passou — entregar_para_revisao é com TODAS as fases de código ok; só a fase de ambiente fica para depois do review` }
+    }
+    const ambiente = a.fases.filter((f) => f.estado === 'pendente' && f.tipo === 'ambiente').map((f) => f.numero)
+    a.revisaoDoCodigo = { entregueEm: new Date().toISOString() }
+    a.estado = 'revisao'
+    a.agente = 'arquiteta'
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Entrega para a revisão do código (${horaAgora()})\n\nFases de código ok; a Arquiteta faz o review final ANTES da publicação. Fase de ambiente pendente: ${ambiente.join(', ') || 'nenhuma'}.\n`)
+    return {
+      ok: true,
+      mensagem: `entregue à revisão: a atividade está em "revisao" — a Arquiteta faz o review final do código ANTES da publicação; a fase de ambiente ${ambiente.join(', ')} fica para depois, com você.`
+    }
+  }
+
+  /**
+   * FLUXO-V3: `revisao → executando` depois do review final — a Arquiteta libera a publicação. Exige o review final rodado nesta
+   * revisão; as correções (`acrescentarFases`, origem review) já estão no plano e o techlead as cumpre antes da fase de ambiente.
+   */
+  liberarPublicacao(): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'revisao' || !a.revisaoDoCodigo) {
+      return { ok: false, mensagem: `estado atual é "${a.estado}"${a.revisaoDoCodigo ? '' : ', sem entrega para a revisão'} — liberar_publicacao é o fim do momento de revisão (entregar_para_revisao → review final → liberar_publicacao)` }
+    }
+    if (a.revisaoDoCodigo.liberadaEm) return { ok: false, mensagem: `a publicação já foi liberada (${a.revisaoDoCodigo.liberadaEm.slice(11, 16)} UTC)` }
+    if (!a.ultimoReviewFinalEm || a.ultimoReviewFinalEm < a.revisaoDoCodigo.entregueEm) {
+      return { ok: false, mensagem: 'o review final ainda não rodou nesta revisão — chame revisar_mudanca com tipo "final" antes de liberar; o que ele apontar como [bloqueia]/[corrige] no escopo vira fase de correção (acrescentar_fase, origem review) ANTES de liberar' }
+    }
+    a.revisaoDoCodigo = { ...a.revisaoDoCodigo, liberadaEm: new Date().toISOString() }
+    a.estado = 'executando'
+    a.agente = 'techlead'
+    this.salvar(a)
+    this.avisar(a)
+    const correcoes = a.fases.filter((f) => f.estado !== 'ok' && f.origem === 'review').map((f) => f.numero)
+    const ambiente = a.fases.filter((f) => f.estado !== 'ok' && f.tipo === 'ambiente').map((f) => f.numero)
+    this.apendar(a, `\n### Publicação liberada pela revisão (${horaAgora()})\n\n${correcoes.length ? `Correções do review: fases ${correcoes.join(', ')}. ` : 'Sem correção do review. '}Fase de ambiente ${ambiente.join(', ') || '(nenhuma)'} com o techlead.\n`)
+    return {
+      ok: true,
+      mensagem: `publicação liberada: a atividade volta a "executando", com o techlead — ${correcoes.length ? `primeiro as correções do review (fases ${correcoes.join(', ')}), depois ` : ''}a fase de ambiente ${ambiente.join(', ')}; ao fim, entregar_para_qa.`
     }
   }
 
@@ -4596,7 +4682,7 @@ export class AtividadeService {
     if (a.agente && (a.estado === 'executando' || a.estado === 'qa')) {
       return a.estado === 'qa'
         ? 'a QA ainda não deu o veredito — quem conclui é a Arquiteta do fechamento, depois de entregar_veredito_qa'
-        : 'a atividade ainda está em "executando": o techlead entrega com entregar_para_qa (todas as fases ok), e quem conclui é a Arquiteta do fechamento, no estado "revisao"'
+        : `a atividade ainda está em "executando": o techlead entrega com ${revisaoAntesDaPublicacao(a.fases) && !a.revisaoDoCodigo?.liberadaEm ? 'entregar_para_revisao (fases de código ok; o review vem antes da publicação)' : 'entregar_para_qa (todas as fases ok)'}, e quem conclui é a Arquiteta do fechamento, no estado "revisao"`
     }
     // PENDENCIAS-V2 item 13: na atividade com agentes há UM review final; o código que mudou depois dele (fase de correção do review,
     // ou fase reaberta) é conferido pela própria Arquiteta, por `conferir_correcao` — que apaga a marca `reviewFinalInvalidado`.

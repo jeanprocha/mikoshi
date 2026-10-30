@@ -3,6 +3,11 @@
 > Proposta para a decisão do Jean (30/10/2026), depois de cinco atividades reais da REIN. Parte do que ficou medido
 > em `docs/PENDENCIAS-V3.md` (§1, "Da quarta/quinta atividade real") e em `docs/AVALIACAO-PECA-REIN.md`. Nada aqui
 > está implementado: é o desenho do fluxo e a lista do que a plataforma precisa mudar para ele valer.
+>
+> **30/10, manhã: implementado inteiro (F1 a F7), por decisão do Jean.** O regime do §2 (review antes da publicação) vale quando o plano tem
+> fase de publicação; sem ela, a ordem de sempre. O que ficou diferente do desenho: `documentar` continua existindo para a base da VERDADE
+> (ADR, docs/produto) — só a `.IA` foi para o documentador de fundo; onde o merge é do Jean (G.22) o documentador não commita, deixa o diff em
+> `observacoes/documentacao-pendente.md`. O que falta é a prova em atividade real (PENDENCIAS-V3, "Feito em 30/10 de manhã").
 
 ## 1. Onde o tempo e o retrabalho estão
 

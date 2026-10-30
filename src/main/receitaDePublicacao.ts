@@ -33,7 +33,9 @@ export function textoDaReceita(ambiente: string, p: PublicacaoDaFicha): string {
   const linhas: string[] = [`**Receita de publicação de "${ambiente}" (ficha do projeto — é a ordem, não uma sugestão):**`]
   p.receita.forEach((passo, i) => linhas.push(`${i + 1}. ${passo}`))
   const regras: string[] = []
-  if (p.build && Object.keys(p.build).length) regras.push(`build ANTES de publicar: ${Object.entries(p.build).map(([repo, cmd]) => `${repo} → \`${cmd}\``).join('; ')} (fase de build no plano, saída em provas/)`)
+  // FLUXO-V3 F2 (30/10): o build é um PASSO do plano de publicação, não uma fase do dev — a fase de build custava um ciclo
+  // inteiro (decidir teste, executor, julgar) para um `npm run build`. O passo roda nesta VPS, na pasta do repositório.
+  if (p.build && Object.keys(p.build).length) regras.push(`build ANTES de enviar, como passo \`build\` do plano de publicar_no_ambiente (roda nesta VPS, na pasta do repositório, com o comando EXATO da ficha): ${Object.entries(p.build).map(([repo, cmd]) => `{tipo:'build', repositorio:'${repo}', comando:'${cmd}'}`).join('; ')} — não é fase do plano da atividade`)
   if (p.git === 'nunca') regras.push('o git do servidor NÃO se toca (nem reset, nem checkout, nem stash, nem pull): publica-se por troca de pastas')
   if (p.backup) regras.push(`UM backup por publicação, sufixo \`${p.backup}\`: o backup da publicação ANTERIOR sai no mesmo plano; o de antes desta atividade, nunca`)
   if (p.naoTocar?.length) regras.push(`nunca tocar: ${p.naoTocar.map((c) => `\`${c}\``).join(', ')}`)
@@ -44,8 +46,24 @@ export function textoDaReceita(ambiente: string, p: PublicacaoDaFicha): string {
 
 export type FaseParaAReceita = { nome: string; instrucao: string; repositorio?: string | null; tipo?: 'ambiente' }
 
-const PUBLICA = /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i
-const BUILD = /\b(?:build|npm run build|vite build|compil(?:ar|e|a[çc][ãa]o)|dist\/)/i
+/**
+ * FLUXO-V3 (30/10): a fase de ambiente que PUBLICA (troca de pastas, envio, implantação). É o que liga o regime "review antes da
+ * publicação": com uma fase destas no plano, o techlead entrega as fases de código à revisão (`entregar_para_revisao`) ANTES de
+ * publicar, e a QA prova o build final. Plano sem fase de publicação segue a ordem de sempre (QA, depois o review no fechamento).
+ */
+export function ehFaseDePublicacao(f: Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'>): boolean {
+  return f.tipo === 'ambiente' && PUBLICA.test(`${f.nome}
+${f.instrucao}`)
+}
+
+/** O regime do FLUXO-V3 vale para a atividade: ao menos uma fase de publicação no plano. */
+export function revisaoAntesDaPublicacao(fases: readonly Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'>[]): boolean {
+  return fases.some(ehFaseDePublicacao)
+}
+
+export const PUBLICA = /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i
+/** A régua de "esta fase é de build": nome+instrução. Exportada porque o plano de publicação (F2) a usa para aceitar o plano antigo. */
+export const BUILD = /\b(?:build|npm run build|vite build|compil(?:ar|e|a[çc][ãa]o)|dist\/)/i
 
 /**
  * O build que FALTA no plano: a receita exige build de um repositório que o plano muda e nenhuma fase antes da publicação o faz.
@@ -69,6 +87,42 @@ export function recusaDeBuildQueFalta(falta: NonNullable<ReturnType<typeof faseD
     `plano recusado, nada foi gravado: a receita de publicação de "${ambiente}" (ficha) exige o build de ${falta.repositorio} (\`${falta.comando}\`) ANTES de publicar, o plano muda ${falta.repositorio} e nenhuma fase antes da fase ${falta.fasePublicacao} (a de publicação) o gera. ` +
     `Acrescente uma fase de build no repositório ${falta.repositorio}, antes da publicação: instrução com o comando exato e a saída copiada para provas/ da atividade (sem commitar), teste "a pasta existe com index.html e COMMIT.txt", situação de teste sem-teste. ` +
     `Na quinta atividade da REIN (30/10) essa fase faltou e custou duas triagens, uma pergunta ao Jean e uma rodada de QA num build velho.`
+  )
+}
+
+/** O passo de um plano de `publicar_no_ambiente` como a receita o vê: só o tipo e, no passo `build`, o repositório. */
+export type PassoParaAReceita = { tipo: string; repositorio?: string }
+
+/**
+ * FLUXO-V3 F2 (30/10): o build que FALTA no PLANO DE PUBLICAÇÃO. A receita exige build de um repositório que a atividade
+ * tocou (`repositoriosTocados`: os das fases de código já ok), o plano ENVIA (`enviar`) e nenhum passo `build` desse
+ * repositório está no plano — a menos que uma fase de código já ok seja de build dele (`fasesOk` pela régua `BUILD`:
+ * o plano antigo, com a fase de build do dev, continua valendo). Devolve `null` quando nada falta. Sem I/O: quem lê a
+ * ficha e a atividade é o handler em `arquiteta.ts`.
+ */
+export function buildQueFaltaNoPlano(
+  passos: readonly PassoParaAReceita[],
+  p: PublicacaoDaFicha | undefined,
+  repositoriosTocados: readonly string[],
+  fasesOk: readonly FaseParaAReceita[]
+): { repositorio: string; comando: string } | null {
+  if (!p?.build) return null
+  if (!passos.some((x) => x.tipo === 'enviar')) return null
+  for (const [repo, comando] of Object.entries(p.build)) {
+    if (!repositoriosTocados.includes(repo)) continue
+    if (passos.some((x) => x.tipo === 'build' && x.repositorio === repo)) continue
+    const faseDeBuildOk = fasesOk.some((f) => f.tipo !== 'ambiente' && (f.repositorio ?? '') === repo && BUILD.test(`${f.nome}\n${f.instrucao}`))
+    if (faseDeBuildOk) continue
+    return { repositorio: repo, comando }
+  }
+  return null
+}
+
+export function recusaDeBuildQueFaltaNoPlano(falta: NonNullable<ReturnType<typeof buildQueFaltaNoPlano>>, ambiente: string): string {
+  return (
+    `recusado antes de perguntar ao Jean: o plano envia (passo "enviar") mas não faz o build de ${falta.repositorio} (\`${falta.comando}\`), que a receita de publicação de "${ambiente}" (ficha) exige, e a atividade mudou ${falta.repositorio}. ` +
+    `Acrescente o passo {tipo:'build', repositorio:'${falta.repositorio}', comando:'${falta.comando}'} ANTES do primeiro "enviar": ele roda nesta VPS, na pasta do repositório, e o plano para se o build falhar. ` +
+    `O comando tem de ser EXATAMENTE o da ficha. Na quinta atividade da REIN (30/10) o build faltou e a QA provou um build velho.`
   )
 }
 

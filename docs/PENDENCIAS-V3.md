@@ -258,6 +258,20 @@ do projeto rein) é documentação do projeto — o conteúdo pronto está no fe
 **Sem prova real ainda:** o vigia de impasse com o SDK de verdade, a triagem no Opus numa atividade, o `ls -d` contra o servidor da REIN e
 o plano único com envios e `rm` juntos.
 
+**Feito em 30/10 de manhã (lote FLUXO-V3, `docs/FLUXO-V3.md` §5, por decisão do Jean — "implantar com todas as recomendações"):** F1 (o review do
+código ANTES da publicação, só em plano com fase de publicação: `Atividade.revisaoDoCodigo`, `entregarParaRevisao`/`liberarPublicacao`, o momento
+`revisao` da Arquiteta em `papeis.ts`/`metodologia.md`, `entregar_para_revisao` do techlead, `liberar_publicacao` que exige o review final e
+achado com destino, `entregar_para_qa` recusada antes da liberação, abertura inline da revisão na ponte, fechamento enxuto); F2 (o passo
+`build` do plano de `publicar_no_ambiente`, `ambiente.mjs`, `buildQueFaltaNoPlano`; `definir_fases` não exige mais fase de build); F3
+(`recusaDoCorteDoPlano` 2/3/5 fases de código por porte e `faseSoDePontosDeProva`, ambos recusa em `definir_fases`); F4 (`documentar` só base
+da verdade; `concluir_atividade.para_documentar` → `observacoes/para-documentar.md`); F5 (`ponte/documentador.mjs`: Sonnet, só `docs/.IA`,
+commit na base depois do merge, push onde o deploy é autônomo, `documentacao-pendente.md` onde o merge é do Jean; linha na Frequência da web);
+F6 (rodada 2 da QA herda o que passou; abertura lista "A PROVAR"); F7 (`ler_tela_no_codigo`); 0.10 (`natureza`/`rotulo` declarados em cada
+`perguntar`); o cartão da web ganhou o refino do plano de fases. Provas secas: lab dos agentes (bloco F1, F6/F7, (16) refeito para a recusa),
+`testar-agentes-estado` (c-v3), `testar-documentador` (novo), `testar-publicacao` (bloco 11), `testar-metodologia`. NÃO provado em atividade
+real: a ordem nova inteira numa atividade da REIN, o documentador contra um repositório de verdade e o passo build contra o servidor — a
+sexta atividade real é a régua.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

@@ -1083,7 +1083,8 @@ console.log('\n(9) Fases em paralelo (techlead): o pacote por fase e a seção s
   const L5 = await laboratorio({ situacionais: { 'techlead:paralela': 'SEÇÃO-DO-TECHLEAD-EM-PARALELO', 'arquiteta:paralela': 'SEÇÃO-DA-ARQUITETA-EM-PARALELO' } })
   try {
     L5.papel({ papel: 'arquiteta' })
-    await L5.chamar('iniciar_atividade', { titulo: 'Paralelas', objetivo: 'rodar duas fases independentes juntas', tipo: 'verificacao', porte: 'pequeno' })
+    // FLUXO-V3 §3: três fases de código passam do teto do porte pequeno (2); verificação dispensa a PO em qualquer porte.
+    await L5.chamar('iniciar_atividade', { titulo: 'Paralelas', objetivo: 'rodar duas fases independentes juntas', tipo: 'verificacao', porte: 'medio' })
     await L5.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nrodar duas fases juntas\n\n### Como saber que ficou certo\n\n- C1: quando as duas fases rodam, os dois arquivos existem\n' })
     const semPo = await L5.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] }), fase(2, { atende: ['C1'] }), fase(3, { atende: ['C1'], depende: [1, 2] })], teste_final: 'os dois arquivos existem na árvore do projeto', criterios_aceite: 'as duas fases juntas entregam os dois arquivos', spec_trivial: true })
     ok('sem PO (verificação, pequeno): SPEC trivial e plano num ok só; QA não exigida, com o motivo escrito', semPo.includes('QA: não exigida') && semPo.includes('sem spec.json'), semPo)
@@ -1120,7 +1121,8 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
   const LV = await laboratorio({}, { comandosDeVerificacao: [CMD_LINT, CMD_TIPOS] })
   try {
     LV.papel({ papel: 'arquiteta' })
-    await LV.chamar('iniciar_atividade', { titulo: 'Verificação mecânica', objetivo: 'provar padrões e verificação do projeto por fase', tipo: 'desenvolvimento', porte: 'pequeno' })
+    // FLUXO-V3 §3: três fases de código passam do teto do porte pequeno (2) e cabem no médio (3); a regra dos padroes é só de desenvolvimento.
+    await LV.chamar('iniciar_atividade', { titulo: 'Verificação mecânica', objetivo: 'provar padrões e verificação do projeto por fase', tipo: 'desenvolvimento', porte: 'medio' })
     await LV.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar padrões e verificação do projeto por fase\n\n### Como saber que ficou certo\n\n- C1: quando uma fase passa, o harness mediu a verificação do projeto\n- C2: quando a verificação quebra por causa da fase, ela não fecha como ok\n' })
     const plano = await LV.chamar('definir_fases', {
       fases: [
@@ -1389,9 +1391,12 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     // Sonnet: instrução longa e dois arquivos da base da verdade
     const docs2 = await LC.chamarCompleto('documentar', { arquivos: ['docs/produto/regras.md', 'docs/arquitetura/camadas.md'], instrucao: `Descrever as regras do comando e as camadas, com o arquivo:linha de cada fato. ${'Detalhe da regra, conferido no código. '.repeat(15)}`, motivo: 'a decisão de estrutura nova precisa ficar escrita' })
     ok('(c) documentar com dois arquivos e instrução longa: Sonnet; base "verdade" deduzida; doc-2.diff com os dois', !docs2.erro && LC.execucoes().at(-1).modelo === 'claude-sonnet-5' && LC.ativ().documentacoes[1].base === 'verdade' && (LC.arquivo('fases/doc-2.diff') ?? '').includes('docs/produto/regras.md') && (LC.arquivo('fases/doc-2.diff') ?? '').includes('docs/arquitetura/camadas.md') && docs2.texto.includes('Base da verdade'), docs2.texto)
+    // FLUXO-V3 F4 (30/10): a base de CONHECIMENTO saiu do fechamento — é do documentador de fundo, depois do merge (`para_documentar`).
     const docs3 = await LC.chamarCompleto('documentar', { arquivos: ['CLAUDE.md'], instrucao: 'Acrescentar ao CLAUDE.md a linha de uso do comando novo.', motivo: 'comando novo: a linha de uso entra no CLAUDE.md', base: 'conhecimento' })
-    ok('...CLAUDE.md é da base de conhecimento (a .IA, o CLAUDE.md): aceito e registrado como "conhecimento"', !docs3.erro && LC.ativ().documentacoes[2].base === 'conhecimento' && !docs3.texto.includes('Base da verdade:'), docs3.texto)
-    ok('...o cartão do merge lista a documentação escrita pela arquiteta (d-1, d-2, d-3, com a base e o motivo)', (() => { const b = fechamento.blocoDaDocumentacaoNoCartao(LC.ativ().documentacoes); return b.includes('Documentação escrita pela arquiteta') && b.includes('d-1 (base da verdade)') && b.includes('d-3 (base de conhecimento)') && b.includes('`CLAUDE.md`') && fechamento.blocoDaDocumentacaoNoCartao([]) === '' })())
+    ok('...CLAUDE.md (base de conhecimento) é RECUSADO: a .IA é do documentador de fundo, depois do merge — para_documentar de concluir_atividade', docs3.erro && docs3.texto.includes('documentador de fundo') && docs3.texto.includes('para_documentar') && LC.ativ().documentacoes.length === 2, docs3.texto)
+    const docs3b = await LC.chamarCompleto('documentar', { arquivos: ['README.md', 'docs/.IA/ARMADILHAS.md'], instrucao: 'Acrescentar a armadilha do seeder nos dois arquivos, com o arquivo:linha.', motivo: 'comando novo: a armadilha precisa estar escrita' })
+    ok('...um arquivo da .IA no meio de uma chamada "verdade" também recusa, nomeando o arquivo', docs3b.erro && docs3b.texto.includes('`docs/.IA/ARMADILHAS.md`') && docs3b.texto.includes('documentador de fundo') && LC.ativ().documentacoes.length === 2, docs3b.texto)
+    ok('...o cartão do merge lista a documentação escrita pela arquiteta (d-1, d-2, com a base e o motivo; uma de conhecimento antiga ainda aparece)', (() => { const b = fechamento.blocoDaDocumentacaoNoCartao([...LC.ativ().documentacoes, { id: 'd-9', arquivos: ['CLAUDE.md'], base: 'conhecimento', motivo: 'antiga' }]); return b.includes('Documentação escrita pela arquiteta') && b.includes('d-1 (base da verdade)') && b.includes('d-9 (base de conhecimento)') && b.includes('`CLAUDE.md`') && fechamento.blocoDaDocumentacaoNoCartao([]) === '' })())
 
     // as recusas de documentar
     const nDocs = LC.ativ().documentacoes.length
@@ -1526,44 +1531,52 @@ console.log('\n(15) Funções puras e o envelope da sessão de documentação')
 // A atividade de 27/10 ("Arquivar tarefas", 71 min, US$ 21,70): 9 fases por camada em cadeia (item 11), nenhuma declarada independente
 // (12), dois reviews finais e uma fase de README por causa do 2º (13), o dev relendo o `testar.mjs` de 86 KB (22), o evento do review sem
 // as contagens e o `achados_resolvidos` que não casou o texto (23). O item 19 (`comoProvar`) está na seção (2); o 21, em testar-modelo-por-fase.mjs.
-console.log('\n(16) Itens 11 e 12: fase por entrega (aviso do corte no retorno, PLAN.md e cartão do gate) e paralelismo sugerido (grupos, dependência sem arquivo em comum, acrescentar_fase, estado_da_atividade)')
+console.log('\n(16) Itens 11 e 12 (e FLUXO-V3 §3): fase por entrega (o teto de fases de código por porte é RECUSA; fase só de pontos de prova recusada) e paralelismo sugerido (grupos, dependência sem arquivo em comum, acrescentar_fase, estado_da_atividade)')
 {
   const LP = await laboratorio()
   try {
     LP.papel({ papel: 'arquiteta' })
-    await LP.chamar('iniciar_atividade', { titulo: 'Corte por entrega', objetivo: 'provar o aviso do corte e os grupos paralelizáveis', tipo: 'desenvolvimento', porte: 'pequeno' })
+    // FLUXO-V3 §3 (30/10): o teto por porte virou recusa (pequeno 2, médio 3, grande 5 fases de código). O bloco usa porte grande para
+    // os planos de 3 e 4 fases do paralelismo caberem; verificação dispensa a PO em qualquer porte (o que o bloco já assumia).
+    await LP.chamar('iniciar_atividade', { titulo: 'Corte por entrega', objetivo: 'provar o corte por entrega e os grupos paralelizáveis', tipo: 'verificacao', porte: 'grande' })
     await LP.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar o aviso do corte e os grupos paralelizáveis\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n- C2: quando a fase 3 entrega, o arquivo dela existe\n' })
     LP.papel({ papel: 'arquiteta', momento: 'plano' })
     const em = (n) => ({ atende: [n <= 2 ? 'C1' : 'C2'] })
-    // 4 fases em porte pequeno passam do limite: AVISO (não recusa), no retorno, no atividade.json, no PLAN.md; o plano é gravado.
+    // FLUXO-V3 §3: 6 fases de código em porte grande passam do teto (5) — RECUSA, nada gravado; a fase só de pontos de prova também recusa.
+    const seis = await LP.chamarCompleto('definir_fases', { fases: [fase(1, em(1)), fase(2, em(2)), fase(3, em(3)), fase(4, em(4)), fase(5, em(5)), fase(6, em(6))], ...PLANO_BASE, spec_trivial: true })
+    ok('(FLUXO-V3 §3) 6 fases de código em porte grande: RECUSA — "6 fases de código para porte grande, e o teto é 5", nada gravado', seis.erro && seis.texto.includes('6 fases de código para porte grande, e o teto é 5') && seis.texto.includes('ENTREGA TESTÁVEL') && LP.ativ().fases.length === 0, seis.texto)
+    const comAmbiente = await LP.chamarCompleto('definir_fases', { fases: [fase(1, em(1)), fase(2, em(2)), fase(3, em(3)), fase(4, em(4)), fase(5, em(5)), { nome: 'Conferir em homologação', instrucao: 'Conferir o /versao em homologação.', teste: 'o /versao responde', depende: [5], atende: ['C2'], tipo: 'ambiente', comoProvar: 'GET /versao' }], ...PLANO_BASE, spec_trivial: true })
+    ok('(FLUXO-V3 §3) 5 de código + 1 de ambiente cabem: a fase de ambiente não conta no teto', !comAmbiente.erro && LP.ativ().fases.length === 6, comAmbiente.texto)
+    const pontos = await LP.chamarCompleto('definir_fases', { fases: [fase(1, em(1)), { ...fase(2, em(2)), nome: 'Pontos de prova da QA (data-testid)' }], ...PLANO_BASE, spec_trivial: true })
+    ok('(FLUXO-V3 §3) fase só de pontos de prova: RECUSA ("entra na fase da tela")', pontos.erro && pontos.texto.includes('só de pontos de prova') && pontos.texto.includes('entra na fase da tela'), pontos.texto)
+    // 4 fases em porte grande cabem: plano gravado, sem aviso do corte (o aviso de 27/10 ficou para a atividade sem porte).
     const quatro = [fase(1, em(1)), fase(2, { ...em(2), depende: [1] }), fase(3, { ...em(3), depende: [1] }), fase(4, { ...em(4), depende: [2, 3] })]
     const planoQuatro = await LP.chamarCompleto('definir_fases', { fases: quatro, ...PLANO_BASE, spec_trivial: true })
-    ok('(11) 4 fases em porte pequeno: AVISO, não recusa — "4 fases para porte pequeno: uma fase é o que um teste prova; camadas do mesmo comando ficam juntas quando o teste é um só (… 9 sessões de dev)"',
-      !planoQuatro.erro && planoQuatro.texto.includes('4 fases para porte pequeno: uma fase é o que um teste prova; camadas do mesmo comando ficam juntas quando o teste é um só') && planoQuatro.texto.includes('9 fases por camada custaram 9 sessões de dev') && LP.ativ().fases.length === 4, planoQuatro.texto)
-    ok('(11) ...o aviso vai ao atividade.json e ao PLAN.md ("aviso do corte:")', LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno') && (LP.arquivo('PLAN.md') ?? '').includes('aviso do corte: 4 fases para porte pequeno'), LP.arquivo('PLAN.md')?.slice(-900))
+    ok('(11, FLUXO-V3) 4 fases em porte grande cabem: plano gravado, sem aviso do corte no retorno, no atividade.json nem no PLAN.md',
+      !planoQuatro.erro && !planoQuatro.texto.includes('fases para porte') && LP.ativ().fases.length === 4 && LP.ativ().avisoDoCorte === undefined && !(LP.arquivo('PLAN.md') ?? '').includes('aviso do corte:'), planoQuatro.texto)
     ok('(12) 2 e 3 (mesma onda, arquivos diferentes) formam o grupo: "grupos que podem rodar juntos: [2,3]"; a 4 depende das duas e fica sozinha', planoQuatro.texto.includes('grupos que podem rodar juntos: [2,3]') && !planoQuatro.texto.includes('[2,3,4]') && JSON.stringify(LP.ativ().paralelizavel) === '[[2,3]]', planoQuatro.texto)
     ok('(12) cada dependência declarada entre fases que não compartilham arquivo é avisada: "fases 1 e 2 não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas"', ['1 e 2', '1 e 3', '2 e 4', '3 e 4'].every((par) => planoQuatro.texto.includes(`fases ${par} não compartilham arquivo citado: se a dependência é só de ordem, tire-a para rodarem juntas`)), planoQuatro.texto)
     ok('(12) plano.json guarda paralelizavel [[2,3]] (válido) e o PLAN.md ganha a linha "paralelizáveis"', JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]' && estado.validarPlano(LP.json('plano.json')).ok && (LP.arquivo('PLAN.md') ?? '').includes('paralelizáveis (sem arquivo citado em comum): [2,3]'), JSON.stringify(LP.json('plano.json')))
     // 3 fases em porte pequeno cabem: o plano refeito não leva aviso (o do plano anterior sai do atividade.json), e as três, sem dependência
     // e com arquivos diferentes, saem como UM grupo.
     const tres = await LP.chamar('definir_fases', { fases: [fase(1, em(1)), fase(2, em(2)), fase(3, em(3))], ...PLANO_BASE, spec_trivial: true })
-    ok('(11) 3 fases em porte pequeno: sem aviso do corte — nem no retorno nem no atividade.json (o do plano de 4 fases foi trocado junto com o plano)', !tres.includes('fases para porte') && LP.ativ().avisoDoCorte === undefined, tres)
+    ok('(11) 3 fases em porte grande: sem aviso do corte — nem no retorno nem no atividade.json', !tres.includes('fases para porte') && LP.ativ().avisoDoCorte === undefined, tres)
     ok('(12) ...e as três (sem dependência, arquivos diferentes) saem como um grupo: "grupos que podem rodar juntos: [1,2,3]", sem aviso de dependência', tres.includes('grupos que podem rodar juntos: [1,2,3]') && !tres.includes('não compartilham') && JSON.stringify(LP.ativ().paralelizavel) === '[[1,2,3]]', tres)
     const mesmoArquivo = await LP.chamar('definir_fases', { fases: [fase(1, em(1)), fase(2, { ...em(2), instrucao: 'Criar o arquivo `feature2.txt` e acrescentar o texto da fase 2 em `feature1.txt`; só eles.' }), fase(3, em(3))], ...PLANO_BASE, spec_trivial: true })
     ok('(12) fases que citam o MESMO arquivo (a 1 e a 2 em feature1.txt) nunca saem no mesmo grupo: só [1,3] (a 2 conflita com a 1)', mesmoArquivo.includes('grupos que podem rodar juntos: [1,3]') && !mesmoArquivo.includes('[1,2') && !mesmoArquivo.includes('2,3') && JSON.stringify(LP.ativ().paralelizavel) === '[[1,3]]', mesmoArquivo)
     const quatroDeNovo = await LP.chamarCompleto('definir_fases', { fases: quatro, ...PLANO_BASE, spec_trivial: true })
-    ok('(11) refeito com 4 fases, o aviso volta (e o plano.json guarda os grupos outra vez)', !quatroDeNovo.erro && LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno') && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]', quatroDeNovo.texto)
+    ok('(11) refeito com 4 fases: aceito, sem aviso (e o plano.json guarda os grupos outra vez)', !quatroDeNovo.erro && LP.ativ().avisoDoCorte === undefined && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]', quatroDeNovo.texto)
     // O cartão do gate: a linha do aviso vai em `decisoes` (o campo que o Jean lê) e no texto.
     const aprovada = await LP.chamar('aprovar_plano', { resumo: 'Quatro fases: cada uma entrega um arquivo; a 2 e a 3 podem rodar juntas, a 4 fecha. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
     const cartao = LP.perguntas.at(-1)
-    ok('(11) o cartão do gate leva a linha do aviso em `decisoes` e no texto, depois do que a Arquiteta decidiu', cartao?.tipo === 'gate-plano' && cartao.decisoes.startsWith('nada') && cartao.decisoes.includes('aviso do corte: 4 fases para porte pequeno') && cartao.texto.includes('aviso do corte: 4 fases para porte pequeno') && aprovada.includes('O Jean aprovou'), JSON.stringify({ decisoes: cartao?.decisoes, texto: cartao?.texto?.slice(-500) }))
+    ok('(11, FLUXO-V3) o cartão do gate sai sem a linha do aviso (o plano cabe no porte) e com a natureza declarada', cartao?.tipo === 'gate-plano' && cartao.decisoes === 'nada' && !cartao.texto.includes('aviso do corte:') && cartao.natureza === 'aprovacao' && cartao.rotulo === 'Aprovação · SPEC e plano' && aprovada.includes('O Jean aprovou'), JSON.stringify({ decisoes: cartao?.decisoes, natureza: cartao?.natureza, rotulo: cartao?.rotulo, aviso: cartao?.texto?.includes('aviso do corte'), aprovada: aprovada.slice(0, 200) }))
 
     // acrescentar_fase: as fases novas entram na conta (duas, depois da 4, com arquivos diferentes: outro grupo) e a dependência sem arquivo é avisada.
     const acrescentar = (n) => ({ nome: `Fase ${n} acrescentada`, instrucao: `Criar o arquivo \`feature${n}.txt\` com o texto da fase ${n}; só ele, nada mais.`, teste: 'rodar `node testar.mjs`: sai 0 e imprime ok', depende: [4], atende: ['C2'], padroes: [PADRAO_DO_LAB] })
     const acr = await LP.chamarCompleto('acrescentar_fase', { fases: [acrescentar(5), acrescentar(6)], motivo: 'o teste da fase 4 mostrou duas entregas que faltam no mesmo objetivo (C2)' })
     ok('(12) acrescentar_fase devolve os grupos recalculados com as fases novas: "[2,3], [5,6]", e avisa a dependência da 4 sem arquivo em comum', !acr.erro && acr.texto.includes('grupos que podem rodar juntos: [2,3], [5,6]') && acr.texto.includes('fases 4 e 5 não compartilham arquivo citado') && acr.texto.includes('fases 4 e 6 não compartilham arquivo citado'), acr.texto)
     ok('(12) ...atividade.json e plano.json guardam [[2,3],[5,6]]', JSON.stringify(LP.ativ().paralelizavel) === '[[2,3],[5,6]]' && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3],[5,6]]' && estado.validarPlano(LP.json('plano.json')).ok, JSON.stringify(LP.json('plano.json').paralelizavel))
-    ok('(12) ...e o aviso do corte do plano aprovado continua (acrescentar não o apaga)', LP.ativ().avisoDoCorte?.startsWith('4 fases para porte pequeno'))
+    ok('(12, FLUXO-V3) ...e o plano aprovado segue sem aviso do corte (o teto por porte é recusa em definir_fases, não aviso)', LP.ativ().avisoDoCorte === undefined)
     // estado_da_atividade para o techlead mostra os grupos; o que já rodou sai do grupo (um grupo de uma fase só não é grupo).
     LP.papel({ papel: 'techlead' })
     const estado1 = await LP.chamar('estado_da_atividade')
@@ -1577,7 +1590,7 @@ console.log('\n(16) Itens 11 e 12: fase por entrega (aviso do corte no retorno, 
     const descE = LP.servidor.instance._registeredTools.executar_fases.description
     const descD = LP.servidor.instance._registeredTools.definir_fases.description
     ok('(12) a descrição de executar_fases manda usar os grupos do plano (estado_da_atividade, plano.json paralelizavel); a de definir_fases explica os grupos e o aviso de dependência',
-      descE.includes('estado_da_atividade') && descE.includes('paralelizavel') && descD.includes('grupos que podem rodar juntos') && descD.includes('tire-a para rodarem juntas') && descD.includes('9 fases por camada') && descD.includes('comoProvar') && descD.includes('OBRIGATÓRIO em toda fase que atende critério com'), descE.slice(-500))
+      descE.includes('estado_da_atividade') && descE.includes('paralelizavel') && descD.includes('grupos que podem rodar juntos') && descD.includes('tire-a para rodarem juntas') && descD.includes('RECUSA o plano acima do teto de fases de código do porte') && descD.includes('comoProvar') && descD.includes('OBRIGATÓRIO em toda fase que atende critério com'), descE.slice(-500))
   } finally {
     LP.limpar()
   }
@@ -1812,7 +1825,8 @@ console.log('\n(19) Item 14: executar_fases num projeto com vários repositório
   try {
     const faseMR = (n, repositorio, extra = {}) => ({ nome: `Fase ${n} (${repositorio})`, instrucao: `Criar o arquivo \`feature${n}.txt\` com o texto da fase ${n}; só ele, nada mais.`, teste: `abrir feature${n}.txt e ver o texto da fase ${n} (sem comando)`, depende: [], atende: ['C1'], repositorio, ...extra })
     LM.papel({ papel: 'arquiteta' })
-    const abertaMR = await LM.chamarCompleto('iniciar_atividade', { titulo: 'Paralelas entre repositórios', objetivo: 'rodar a fase da api e a do web juntas', tipo: 'verificacao', porte: 'pequeno' })
+    // FLUXO-V3 §3: quatro fases de código cabem no porte grande (teto 5); verificação dispensa a PO em qualquer porte.
+    const abertaMR = await LM.chamarCompleto('iniciar_atividade', { titulo: 'Paralelas entre repositórios', objetivo: 'rodar a fase da api e a do web juntas', tipo: 'verificacao', porte: 'grande' })
     ok('(14) a atividade abre no projeto com dois repositórios', !abertaMR.erro && !!LM.pastaAtiva(), abertaMR.texto)
     await LM.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nrodar a fase da api e a do web juntas\n\n### Como saber que ficou certo\n\n- C1: quando as fases rodam, cada repositório tem o seu arquivo\n' })
     const plano = await LM.chamarCompleto('definir_fases', { fases: [faseMR(1, 'api'), faseMR(2, 'web'), faseMR(3, 'api'), faseMR(4, 'web', { depende: [1, 2] })], teste_final: 'cada repositório tem o seu arquivo', criterios_aceite: 'api e web entregam juntos', escopo_de_teste: 'nada: teste seco', spec_trivial: true })
@@ -3153,7 +3167,8 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
   const LI = await laboratorio()
   try {
     LI.papel({ papel: 'arquiteta' })
-    await LI.chamar('iniciar_atividade', { titulo: 'Impasse do dev', objetivo: 'provar o teto de impasse', tipo: 'desenvolvimento', porte: 'pequeno' })
+    // FLUXO-V3 §3: quatro fases de código cabem no porte grande (teto 5); verificação dispensa a PO como o pequeno dispensava.
+    await LI.chamar('iniciar_atividade', { titulo: 'Impasse do dev', objetivo: 'provar o teto de impasse', tipo: 'verificacao', porte: 'grande' })
     await LI.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar o teto de impasse\n\n### Como saber que ficou certo\n\n- C1: quando o dev não escreve nada, a fase volta como impasse\n' })
     const instr = (n, marca) => `Criar o arquivo \`feature${n}.txt\` com o texto da fase ${n}; só ele. ${marca}`
     const plano = await LI.chamarCompleto('definir_fases', {
@@ -3241,6 +3256,275 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
   } finally {
     delete process.env.MIKOSHI_IMPASSE_DO_EXECUTOR_MS
     LI.limpar()
+  }
+}
+
+// =====================================================================================================================
+// FLUXO-V3 F6 e F7 (30/10, quinta atividade da REIN): a rodada 2 da QA re-provava tudo (54 min) e a QA gastava 66 provas de tela
+// adivinhando seletor e rota. F6: o veredito da rodada >= 2 pode ser PARCIAL — o que passou (ou não era testável) na rodada anterior e não
+// vem é HERDADO (a prova leva "rodada N: "), e o que falhou e não vem é recusado. F7: `ler_tela_no_codigo` (buscar/ler/listar só o código de
+// tela e de rota; nunca .env, .IA/environment, acessos, chaves). Laboratório próprio, depois dos blocos de ambiente (BG/BF/BH).
+// =====================================================================================================================
+// =====================================================================================================================
+// FLUXO-V3 F1 (30/10): o review do código ANTES da publicação. Com fase de publicação no plano, o techlead entrega as fases de
+// código à revisão (`entregar_para_revisao`), a Arquiteta (momento `revisao`) faz o review final, abre as correções sem devolver a
+// bola e libera a publicação (`liberar_publicacao`); só então a fase de ambiente roda e `entregar_para_qa` vale.
+// =====================================================================================================================
+console.log('\n(F1) Review antes da publicação: entregar_para_revisao → revisar_mudanca final → acrescentar_fase (review) → liberar_publicacao → entregar_para_qa')
+{
+  const LR1 = await laboratorio()
+  try {
+    LR1.papel({ papel: 'arquiteta' })
+    await LR1.chamar('iniciar_atividade', { titulo: 'Review antes de publicar', objetivo: 'provar a ordem código → revisão → publicação → QA', tipo: 'verificacao', porte: 'pequeno' })
+    await LR1.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a ordem\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe e está publicado\n' })
+    LR1.papel({ papel: 'arquiteta', momento: 'plano' })
+    const plano = await LR1.chamarCompleto('definir_fases', {
+      fases: [fase(1, { atende: ['C1'] }), { nome: 'Publicar em homologação', instrucao: 'Publicar por troca de pastas, conforme a receita da ficha, e conferir o site.', teste: 'o site responde com a versão nova', depende: [1], atende: ['C1'], tipo: 'ambiente', comoProvar: 'ver a versão na tela' }],
+      ...PLANO_BASE,
+      spec_trivial: true
+    })
+    ok('(F1) plano com fase de código e fase de publicação gravado', !plano.erro && LR1.ativ().fases.length === 2, plano.texto)
+    await LR1.chamar('aprovar_plano', { resumo: 'Uma fase de código e a publicação.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LR1.papel({ papel: 'techlead' })
+    const cedo = await LR1.chamarCompleto('entregar_para_revisao')
+    ok('(F1) entregar_para_revisao com a fase de código pendente: recusa cita a fase 1', cedo.erro && cedo.texto.includes('fase 1'), cedo.texto)
+    await LR1.chamar('executar_fase', { numero: 1 })
+    await LR1.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    const qaCedo = await LR1.chamarCompleto('entregar_para_qa')
+    ok('(F1) entregar_para_qa antes do review, com fase de publicação pendente: recusa manda à revisão', qaCedo.erro && qaCedo.texto.includes('entregar_para_revisao') && qaCedo.texto.includes('fase de publicação (2)') && LR1.ativ().estado === 'executando', qaCedo.texto)
+    const entrega = await LR1.chamar('entregar_para_revisao')
+    ok('(F1) entregar_para_revisao: executando → revisao, agente arquiteta, revisaoDoCodigo gravado; a resposta diz que a bola passou', entrega.includes('"revisao"') && entrega.includes('A bola passou') && LR1.ativ().estado === 'revisao' && LR1.ativ().agente === 'arquiteta' && !!LR1.ativ().revisaoDoCodigo?.entregueEm, entrega)
+    ok('(F1) papelAtual: Arquiteta no momento revisao', JSON.stringify(papeis.papelAtual({ estado: 'revisao', revisaoDoCodigoAberta: true })) === JSON.stringify({ papel: 'arquiteta', momento: 'revisao' }))
+    LR1.papel({ papel: 'arquiteta', momento: 'revisao' })
+    const semReview = await LR1.chamarCompleto('liberar_publicacao')
+    ok('(F1) liberar_publicacao sem o review final: recusa pede revisar_mudanca', semReview.erro && semReview.texto.includes('revisar_mudanca'), semReview.texto)
+    writeFileSync(join(LR1.base, 'veredito.txt'), '- [corrige] feature1.txt:1 a primeira linha não segue o cabeçalho do projeto. Risco: raro; dano pequeno; sem janela.\nComo olhei: git diff.\n', 'utf8')
+    const final = await LR1.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt'], tipo: 'final' })
+    ok('(F1) o review final roda na revisão (antes da publicação) e deixa um achado [corrige] em aberto', !final.erro && LR1.ativ().totalReviewsFinais === 1 && LR1.ativ().achadosDoFinalAbertos === 1, final.texto)
+    const semDestino = await LR1.chamarCompleto('liberar_publicacao')
+    ok('(F1) liberar_publicacao com achado [corrige] sem destino: recusa lista o achado e pede fase de correção ou pendência', semDestino.erro && semDestino.texto.includes('sem destino') && semDestino.texto.includes('feature1.txt:1'), semDestino.texto)
+    const correcao = await LR1.chamarCompleto('acrescentar_fase', { fases: [{ nome: 'Corrigir o cabeçalho', instrucao: 'Pôr a primeira linha de `feature1.txt` no padrão do projeto; só isso.', teste: 'rodar `node testar.mjs`: sai 0', depende: [1], atende: ['C1'], origem: 'review', padroes: [PADRAO_DO_LAB] }], motivo: 'o review final pediu o cabeçalho' })
+    ok('(F1) a correção do review entra no plano SEM devolver a bola: a atividade segue em revisao, e a resposta aponta liberar_publicacao', !correcao.erro && correcao.texto.includes('liberar_publicacao') && LR1.ativ().estado === 'revisao' && LR1.ativ().agente === 'arquiteta' && LR1.ativ().fases.length === 3 && LR1.ativ().fases[2].origem === 'review', correcao.texto)
+    const liberada = await LR1.chamar('liberar_publicacao')
+    ok('(F1) liberar_publicacao: revisao → executando, techlead; cita a correção (3) e a fase de ambiente (2), e a bola passou', liberada.includes('fases 3') && liberada.includes('fase de ambiente 2') && liberada.includes('A bola passou') && LR1.ativ().estado === 'executando' && LR1.ativ().agente === 'techlead' && !!LR1.ativ().revisaoDoCodigo.liberadaEm, liberada)
+    LR1.papel({ papel: 'techlead' })
+    const deNovo = await LR1.chamarCompleto('entregar_para_revisao')
+    ok('(F1) entregar_para_revisao de novo: recusa ("um review final por atividade")', deNovo.erro && deNovo.texto.includes('um review final por atividade'), deNovo.texto)
+    const ferramentas = LR1.servidor.instance._registeredTools
+    ok('(F1) as descrições: entregar_para_revisao diz "ANTES da publicação" e "liberar_publicacao"; liberar_publicacao diz "conferir_correcao"; entregar_para_qa continua inteira',
+      ferramentas.entregar_para_revisao.description.includes('ANTES da publicação') && ferramentas.entregar_para_revisao.description.includes('liberar_publicacao') && ferramentas.liberar_publicacao.description.includes('conferir_correcao') && ferramentas.entregar_para_qa.description.includes('não encerre o turno com texto'))
+  } finally {
+    LR1.limpar()
+  }
+}
+
+console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela_no_codigo')
+{
+  const LQ6 = await laboratorio()
+  try {
+    LQ6.papel({ papel: 'po' })
+    await LQ6.chamar('iniciar_atividade', { titulo: 'Rodada parcial', objetivo: 'mostrar a versão do web e da api', tipo: 'desenvolvimento', porte: 'medio' })
+    await LQ6.chamar('registrar_atividade', { secao: 'SPEC', texto: SPEC })
+    await LQ6.chamar('aprovar_spec', { ...SPEC_OK, criterios_prova: [{ id: 'C1', provaPor: 'tela' }, { id: 'C2', provaPor: 'api' }, { id: 'C3', provaPor: 'codigo' }] })
+    LQ6.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LQ6.chamar('definir_fases', {
+      fases: [
+        fase(1, { atende: ['C2'], comoProvar: 'GET na rota de versão devolve 200 com os campos web e api' }),
+        fase(2, { atende: ['C1'], depende: [1], comoProvar: 'abrir /inicio e ver as duas versões no rodapé' }),
+        fase(3, { atende: ['C3'], depende: [1], comoProvar: undefined, teste: 'abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)' })
+      ],
+      ...PLANO_BASE
+    })
+    await LQ6.chamar('aprovar_plano', { resumo: 'Três fases: a rota de versão, a tela e o teste.', decisoes: 'nada' })
+    LQ6.papel({ papel: 'techlead' })
+    for (const n of [1, 2, 3]) {
+      await LQ6.chamar('executar_fase', { numero: n })
+      await LQ6.chamar('julgar_fase', { numero: n, passou: true, diff_lido: true, padroes_conferidos: true, veredito: `node testar.mjs saiu 0; feature${n}.txt criado` })
+    }
+    await LQ6.chamar('entregar_para_qa')
+    ok('(F6) a atividade chegou à QA (rodada 1)', LQ6.ativ().estado === 'qa', LQ6.ativ().estado)
+
+    // ---- rodada 1: C1 falha, C2 passa (prova de API de verdade), C3 não é testável pela interface
+    LQ6.papel({ papel: 'qa' })
+    await LQ6.chamar('chamar_api', { metodo: 'GET', url: `http://127.0.0.1:${LQ6.api.porta}/versao` })
+    const c2 = { id: 'C2', resultado: 'passou', prova: 'provas/qa/1', como: 'GET na rota de versão: 200 com web e api' }
+    const c3 = { id: 'C3', resultado: 'nao-testavel-aqui', porque: 'só se prova lendo o código' }
+    const c1Falhou = { id: 'C1', resultado: 'falhou', como: 'abrir a tela inicial', oQueVi: 'a tela mostra só a versão do web', esperava: 'a versão do web e a da api' }
+    const r1 = await LQ6.chamarCompleto('entregar_veredito_qa', { veredito: 'reprovado', criterios: [c1Falhou, c2, c3] })
+    ok('(F6) rodada 1 completa: reprovada, sem herança na resposta', !r1.erro && r1.texto.includes('reprovou na rodada 1') && !r1.texto.includes('Herdados'), r1.texto)
+    LQ6.papel({ papel: 'techlead' })
+    await LQ6.chamar('executar_fase', { numero: 4 })
+    await LQ6.chamar('julgar_fase', { numero: 4, passou: true, diff_lido: true, veredito: 'node testar.mjs saiu 0; a correção da C1 está em feature4.txt' })
+    await LQ6.chamar('entregar_para_qa')
+    ok('(F6) a correção volta à QA: rodada 2', LQ6.ativ().estado === 'qa', LQ6.ativ().estado)
+
+    // ---- a abertura da rodada 2 diz o que provar e o que herda (aberturaInlineDaQa, ponte)
+    const { promptDeAbertura } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+    const abertura = promptDeAbertura('qa', undefined, { pasta: LQ6.pastaAtiva(), ferramentas: ['mcp__arquiteta__entregar_veredito_qa', 'mcp__arquiteta__ler_tela_no_codigo'] })
+    ok('(F6) a abertura da rodada 2 lista "A PROVAR nesta rodada (2): C1 (falharam na rodada 1)", os "Já provados na rodada 1 (herdam sem reprova…): C2" e os não testáveis (C3)', abertura.includes('A PROVAR nesta rodada (2): C1 (falharam na rodada 1)') && abertura.includes('Já provados na rodada 1 (herdam sem reprova') && abertura.includes('C2.') && abertura.includes('Não testáveis na rodada 1 (herdam o motivo): C3'), abertura.slice(abertura.indexOf('qa.json')))
+    ok('(F6) ...e o fecho manda entregar SÓ os que falharam', abertura.includes('prove SÓ C1 (falharam na rodada anterior)') && abertura.includes('herdam a prova da rodada anterior'), abertura.slice(-900))
+    ok('(F7) com ler_tela_no_codigo na lista, a abertura da QA troca o "não leia o código" por "use ler_tela_no_codigo (código lido não é prova)"', abertura.includes('use `ler_tela_no_codigo`') && !abertura.includes('não leia o código nem o diff'))
+    const aberturaSemLeitura = promptDeAbertura('qa', undefined, { pasta: LQ6.pastaAtiva(), ferramentas: ['mcp__arquiteta__entregar_veredito_qa'] })
+    ok('(F7) sem a ferramenta na lista, a abertura segue como antes ("não leia o código nem o diff")', aberturaSemLeitura.includes('não leia o código nem o diff'))
+
+    // ---- recusa: o que falhou na rodada 1 não pode faltar na 2
+    LQ6.papel({ papel: 'qa' })
+    mkdirSync(join(LQ6.pastaAtiva(), 'provas', 'tela-20261030-100000'), { recursive: true })
+    writeFileSync(join(LQ6.pastaAtiva(), 'provas', 'tela-20261030-100000', 'resultado.json'), '{"ok":true}\n', 'utf8')
+    const semC1 = await LQ6.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [c2] })
+    ok('(F6) rodada 2 sem o C1 (que falhou na 1): recusa "C1 falhou na rodada 1 e não veio: prove-o", com o que a rodada 1 viu; nada gravado', semC1.erro && semC1.texto.includes('C1 falhou na rodada 1 e não veio: prove-o') && semC1.texto.includes('a tela mostra só a versão do web') && semC1.texto.includes('Nada foi gravado') && LQ6.json('qa.json').rodada === 1 && LQ6.ativ().estado === 'qa', semC1.texto)
+
+    // ---- rodada 2 parcial: só o C1; C2 e C3 herdam
+    const c1Passou = { id: 'C1', resultado: 'passou', prova: 'provas/tela-20261030-100000', como: 'abrir /inicio: as duas versões aparecem' }
+    const parcial = await LQ6.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [c1Passou] })
+    ok('(F6) rodada 2 só com C1: aprovada, e a resposta diz o que foi herdado — "Herdados da rodada 1 … C2, C3"', !parcial.erro && parcial.texto.includes('aprovou na rodada 2') && parcial.texto.includes('Herdados da rodada 1') && parcial.texto.includes('C2, C3') && parcial.texto.includes('2 de 3'), parcial.texto)
+    const q2 = LQ6.json('qa.json')
+    ok('(F6) qa.json da rodada 2 tem os 3 critérios, na ordem da SPEC', q2.rodada === 2 && q2.criterios.map((c) => c.id).join() === 'C1,C2,C3', JSON.stringify(q2.criterios.map((c) => c.id)))
+    const h2 = q2.criterios.find((c) => c.id === 'C2')
+    const h3 = q2.criterios.find((c) => c.id === 'C3')
+    ok('(F6) C2 herdado: resultado passou, prova "rodada 1: provas/qa/1" e o mesmo "como"', h2.resultado === 'passou' && h2.prova === 'rodada 1: provas/qa/1' && h2.como === c2.como, JSON.stringify(h2))
+    ok('(F6) C3 herdado: nao-testavel-aqui com o mesmo porquê', h3.resultado === 'nao-testavel-aqui' && h3.porque === c3.porque && h3.prova === undefined, JSON.stringify(h3))
+    ok('(F6) C1 é o que a rodada 2 entregou, com a prova dela (sem prefixo)', q2.criterios[0].prova === 'provas/tela-20261030-100000', JSON.stringify(q2.criterios[0]))
+    ok('(F6) o QA.md mostra a prova herdada com o prefixo; a rodada 1 segue guardada', (LQ6.arquivo('QA.md') ?? '').includes('rodada 1: provas/qa/1') && !!LQ6.arquivo('qa.rodada-1.json'))
+    const evq = LQ6.eventos.filter((e) => e.event === 'qa-veredito').at(-1)
+    ok('(F6) o evento qa-veredito leva provados 2, total 3, herdados 2', evq?.provados === 2 && evq.total === 3 && evq.herdados === 2, JSON.stringify(evq))
+    const esquema = LQ6.servidor.instance._registeredTools.entregar_veredito_qa.inputSchema?.shape?.criterios?.description ?? ''
+    ok('(F6) a descrição do campo "criterios" de entregar_veredito_qa fala em "HERDA" e em "só o que FALHOU"', esquema.includes('HERDA') && esquema.includes('só o que FALHOU'), esquema)
+
+    // ---- função pura: sem rodada anterior, nada muda; o que vem agora vale mais que o da anterior
+    const qaMod6 = await import(bundlar('src/main/agentes/ferramentas-qa.ts', 'qa-f6'))
+    const lista = [{ id: 'C1', resultado: 'passou', prova: 'provas/x', como: 'a' }]
+    ok('(F6) herdarDaRodadaAnterior sem rodada anterior devolve a lista como veio', qaMod6.herdarDaRodadaAnterior(null, lista, ['C1', 'C2']).criterios === lista)
+    const anterior = { rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', notas: [], criterios: [{ id: 'C1', resultado: 'falhou', oQueVi: 'x', esperava: 'y' }, { id: 'C2', resultado: 'nao-testavel-aqui', porque: 'sem login' }, { id: 'C3', resultado: 'passou', prova: 'rodada 0: provas/z', como: 'b' }] }
+    const h = qaMod6.herdarDaRodadaAnterior(anterior, [{ id: 'c2', resultado: 'passou', prova: 'provas/qa/9', como: 'agora deu' }, { id: 'C1', resultado: 'passou', prova: 'provas/tela-1', como: 'c' }], ['C1', 'C2', 'C3'])
+    ok('(F6) o que vem agora vale mais que o da anterior (id sem caixa), e o prefixo "rodada N:" não se repete', h.ok && h.herdados.join() === 'C3' && h.criterios.find((c) => c.id === 'C3').prova === 'rodada 0: provas/z' && h.criterios.map((c) => c.id.toUpperCase()).join() === 'C1,C2,C3', JSON.stringify(h))
+
+    // =================================================================================================================
+    // F7: ler_tela_no_codigo
+    // =================================================================================================================
+    const raizL = LQ6.proj
+    mkdirSync(join(raizL, 'src', 'pages', 'os'), { recursive: true })
+    mkdirSync(join(raizL, 'node_modules', 'pacote'), { recursive: true })
+    mkdirSync(join(raizL, 'vendor'), { recursive: true })
+    mkdirSync(join(raizL, 'acessos'), { recursive: true })
+    mkdirSync(join(raizL, 'docs', 'sub'), { recursive: true })
+    writeFileSync(join(raizL, 'src', 'pages', 'os', 'Nova.vue'), '<template>\n  <form data-testid="form-os">\n    <button data-testid="salvar-os">Salvar OS</button>\n  </form>\n</template>\n', 'utf8')
+    writeFileSync(join(raizL, 'src', 'rotas.ts'), "export const rotas = [{ path: '/os/nova', nome: 'Nova OS' }]\n", 'utf8')
+    writeFileSync(join(raizL, 'src', 'grande.ts'), Array.from({ length: 800 }, (_, i) => `const linha${i + 1} = 'dado-${i + 1}'`).join('\n') + '\n', 'utf8')
+    writeFileSync(join(raizL, 'src', 'imagem.bin'), Buffer.from([0, 1, 2, 3, 0, 0]))
+    writeFileSync(join(raizL, 'src', 'AcessosController.php'), '<?php\n// data-testid do módulo de acessos do produto\n', 'utf8')
+    writeFileSync(join(raizL, '.env'), `SEGREDO_DO_ENV=${SEGREDO}\n`, 'utf8')
+    writeFileSync(join(raizL, 'src', '.env.local'), `DATA_TESTID=${SEGREDO}\n`, 'utf8')
+    writeFileSync(join(raizL, 'src', 'chave.pem'), `data-testid ${SEGREDO}\n`, 'utf8')
+    writeFileSync(join(raizL, 'node_modules', 'pacote', 'index.js'), "module.exports = 'data-testid-do-pacote'\n", 'utf8')
+    writeFileSync(join(raizL, 'vendor', 'x.php'), '<?php // data-testid-do-vendor\n', 'utf8')
+    writeFileSync(join(raizL, 'acessos', 'tela.js'), '// data-testid em acessos/\n', 'utf8')
+    writeFileSync(join(raizL, 'docs', 'sub', 'nota.md'), '# data-testid na documentação\n', 'utf8')
+    writeFileSync(join(raizL, 'rota-solta.php'), "<?php Route::get('/os/nova'); // data-testid\n", 'utf8')
+    writeFileSync(join(raizL, '.IA', 'environment', 'segredo.js'), `// data-testid ${SEGREDO}\n`, 'utf8')
+    const ler = (args) => LQ6.chamarCompleto('ler_tela_no_codigo', args)
+
+    LQ6.papel({ papel: 'qa' })
+    const achou = await ler({ acao: 'buscar', padrao: 'data-testid="salvar' })
+    ok('(F7) buscar acha o data-testid como "arquivo:linha: trecho"', !achou.erro && achou.texto.includes('src/pages/os/Nova.vue:3: <button data-testid="salvar-os">Salvar OS</button>'), achou.texto)
+    const emTudo = await ler({ acao: 'buscar', padrao: 'data-testid' })
+    const limite = await ler({ acao: 'buscar', padrao: 'linha\\d+ =' })
+    ok('(F7) a busca no repositório todo acha src/ e o .php solto da raiz, e NÃO acha node_modules, vendor, acessos/, .env, .pem, .IA/environment nem a documentação',
+      emTudo.texto.includes('src/pages/os/Nova.vue') && emTudo.texto.includes('rota-solta.php:1') && emTudo.texto.includes('src/AcessosController.php:2') && !/node_modules|vendor|acessos\/tela|\.env|chave\.pem|environment|nota\.md/.test(emTudo.texto) && !emTudo.texto.includes(SEGREDO), emTudo.texto.slice(0, 900))
+    ok('(F7) o limite da busca: no máximo 40 ocorrências, com o aviso de refinar', (limite.texto.match(/^[\w./-]+:\d+: /gm) ?? []).length === 40 && limite.texto.includes('há mais de 40 ocorrências'), limite.texto.slice(-300))
+    ok('(F7) a resposta cabe em 6 KB (corte com "…")', limite.texto.length <= 6 * 1024 + 200, String(limite.texto.length))
+    const regex = await ler({ acao: 'buscar', padrao: "path: '/os/\\w+'", caminho: 'src' })
+    ok('(F7) padrão como regex, restrito a uma pasta', !regex.erro && regex.texto.includes('src/rotas.ts:1') && !regex.texto.includes('rota-solta'), regex.texto)
+    const invalida = await ler({ acao: 'buscar', padrao: 'salvar(', caminho: 'src/pages' })
+    ok('(F7) regex inválida (um "(" solto) vale como texto literal, sem estourar', !invalida.erro, invalida.texto)
+    const semPadrao = await ler({ acao: 'buscar' })
+    ok('(F7) buscar sem padrao: recusa dizendo o campo', semPadrao.erro && semPadrao.texto.includes('padrao'), semPadrao.texto)
+
+    const lido = await ler({ acao: 'ler', caminho: 'src/pages/os/Nova.vue' })
+    ok('(F7) ler devolve o arquivo com número de linha', !lido.erro && lido.texto.includes('3:     <button data-testid="salvar-os">Salvar OS</button>') && lido.texto.includes('linhas 1-5 de 5'), lido.texto)
+    const trecho = await ler({ acao: 'ler', caminho: 'src/grande.ts', linhas: '120-123' })
+    ok('(F7) ler com "linhas" devolve só o trecho', !trecho.erro && trecho.texto.includes('linhas 120-123 de 800') && trecho.texto.includes('120: const linha120') && trecho.texto.includes('123: const linha123') && !trecho.texto.includes('124: ') && !trecho.texto.includes('119: '), trecho.texto)
+    const inteiro = await ler({ acao: 'ler', caminho: 'src/grande.ts' })
+    ok('(F7) ler um arquivo grande sem trecho: corta em 6 KB com "…" e diz como pedir o resto', !inteiro.erro && inteiro.texto.length <= 6 * 1024 + 300 && inteiro.texto.includes('…(cortado em 6 KB') && inteiro.texto.includes('"linhas"'), inteiro.texto.slice(-250))
+    const mal = await ler({ acao: 'ler', caminho: 'src/grande.ts', linhas: 'abc' })
+    ok('(F7) "linhas" torto: recusa mostrando o formato', mal.erro && mal.texto.includes('120-160'), mal.texto)
+    const alem = await ler({ acao: 'ler', caminho: 'src/grande.ts', linhas: '9000-9010' })
+    ok('(F7) "linhas" além do fim: recusa com o tamanho do arquivo', alem.erro && alem.texto.includes('800'), alem.texto)
+
+    const lista7 = await ler({ acao: 'listar', caminho: 'src' })
+    ok('(F7) listar mostra os nomes da pasta (pastas com "/"), sem o que é sensível', !lista7.erro && lista7.texto.includes('pages/') && lista7.texto.includes('rotas.ts') && lista7.texto.includes('grande.ts') && !lista7.texto.includes('.env.local') && !lista7.texto.includes('chave.pem'), lista7.texto)
+    const listaRaiz = await ler({ acao: 'listar' })
+    ok('(F7) listar a raiz esconde node_modules, vendor, acessos/ e o .env; mostra src/ e o .php solto', !listaRaiz.erro && listaRaiz.texto.includes('src/') && listaRaiz.texto.includes('rota-solta.php') && !/node_modules|vendor|acessos|\.env|CLAUDE|README/.test(listaRaiz.texto), listaRaiz.texto)
+
+    // as recusas, com o motivo
+    const env = await ler({ acao: 'ler', caminho: '.env' })
+    ok('(F7) ler .env: recusa citando segredo; o conteúdo nunca aparece', env.erro && env.texto.includes('.env') && !env.texto.includes(SEGREDO), env.texto)
+    const envLocal = await ler({ acao: 'ler', caminho: 'src/.env.local' })
+    ok('(F7) .env.local dentro de src/ também', envLocal.erro && !envLocal.texto.includes(SEGREDO), envLocal.texto)
+    const ambiente = await ler({ acao: 'ler', caminho: 'docs/.IA/environment/ambientes.json' })
+    ok('(F7) docs/.IA/environment/ recusa (mesmo sem o arquivo existir: a regra vem antes)', ambiente.erro && ambiente.texto.includes('environment'), ambiente.texto)
+    const ambienteReal = await ler({ acao: 'ler', caminho: '.IA/environment/segredo.js' })
+    ok('(F7) .IA/environment/ (o que o laboratório tem) recusa, mesmo sendo .js', ambienteReal.erro && !ambienteReal.texto.includes(SEGREDO), ambienteReal.texto)
+    const buscaNoAmbiente = await ler({ acao: 'buscar', padrao: 'data-testid', caminho: '.IA/environment' })
+    ok('(F7) buscar dentro de .IA/environment também recusa', buscaNoAmbiente.erro, buscaNoAmbiente.texto)
+    const acessos = await ler({ acao: 'ler', caminho: 'acessos/tela.js' })
+    ok('(F7) pasta acessos/ recusa', acessos.erro && acessos.texto.includes('acessos'), acessos.texto)
+    const pem = await ler({ acao: 'ler', caminho: 'src/chave.pem' })
+    ok('(F7) .pem recusa', pem.erro && !pem.texto.includes(SEGREDO), pem.texto)
+    const git7 = await ler({ acao: 'listar', caminho: '.git' })
+    ok('(F7) .git/ recusa', git7.erro && git7.texto.includes('.git'), git7.texto)
+    const nm = await ler({ acao: 'ler', caminho: 'node_modules/pacote/index.js' })
+    const vd = await ler({ acao: 'buscar', padrao: 'x', caminho: 'vendor' })
+    ok('(F7) node_modules/ e vendor/ recusam', nm.erro && vd.erro, nm.texto + vd.texto)
+    const doc = await ler({ acao: 'ler', caminho: 'docs/sub/nota.md' })
+    ok('(F7) arquivo que não é de tela nem de rota (documentação .md fora das pastas de interface) recusa', doc.erro && doc.texto.includes('não é arquivo de tela'), doc.texto)
+    const bin = await ler({ acao: 'ler', caminho: 'src/imagem.bin' })
+    ok('(F7) binário recusa', bin.erro && bin.texto.includes('binário'), bin.texto)
+    const sobe = await ler({ acao: 'ler', caminho: '../fora.ts' })
+    const absoluto = await ler({ acao: 'ler', caminho: join(LQ6.base, 'acessos', 'lab-agentes', 'segredos.env') })
+    ok('(F7) ".." e caminho absoluto recusam; o segredos.env do projeto nunca é lido', sobe.erro && absoluto.erro && !absoluto.texto.includes(SEGREDO), sobe.texto + absoluto.texto)
+    const inexistente = await ler({ acao: 'ler', caminho: 'src/nao-existe.ts' })
+    ok('(F7) arquivo inexistente: recusa e manda usar listar', inexistente.erro && inexistente.texto.includes('listar'), inexistente.texto)
+    const semCaminho = await ler({ acao: 'ler' })
+    ok('(F7) ler sem caminho recusa', semCaminho.erro && semCaminho.texto.includes('caminho'), semCaminho.texto)
+    const pastaComoArquivo = await ler({ acao: 'ler', caminho: 'src/pages' })
+    ok('(F7) ler uma pasta recusa mandando usar listar', pastaComoArquivo.erro && pastaComoArquivo.texto.includes('listar'), pastaComoArquivo.texto)
+    const repoEmUnico = await ler({ acao: 'listar', repositorio: 'api' })
+    ok('(F7) projeto de uma pasta só: "repositorio" é recusado', repoEmUnico.erro && repoEmUnico.texto.includes('uma pasta só'), repoEmUnico.texto)
+
+    const evl = LQ6.eventos.filter((e) => e.event === 'leitura-da-qa')
+    ok('(F7) o evento leitura-da-qa leva acao, repositorio, caminho e padrao — nunca o conteúdo', evl.length >= 5 && evl[0].acao === 'buscar' && evl[0].padrao === 'data-testid="salvar' && !JSON.stringify(evl).includes('Salvar OS') && !JSON.stringify(evl).includes(SEGREDO), JSON.stringify(evl.slice(0, 2)))
+    ok('(F7) as recusas não emitem leitura-da-qa (só leitura que aconteceu)', !evl.some((e) => ['.env', 'src/.env.local', 'acessos/tela.js'].includes(e.caminho)))
+
+    LQ6.papel({ papel: 'techlead' })
+    const deOutro = await ler({ acao: 'listar' })
+    ok('(F7) a ferramenta é só da QA: o techlead é recusado por dentro', deOutro.erro && deOutro.texto.includes('só da QA'), deOutro.texto)
+    const ferramenta = LQ6.servidor.instance._registeredTools.ler_tela_no_codigo
+    ok('(F7) a descrição: achar seletor, rota, data-testid e texto — "NUNCA para julgar", código lido não é prova, sem .env/environment', ferramenta.description.includes('data-testid') && ferramenta.description.includes('NUNCA para julgar') && ferramenta.description.includes('Código lido não é prova') && ferramenta.description.includes('.env') && ferramenta.description.includes('docs/.IA/environment'), ferramenta.description)
+
+    // ---- projeto com vários repositórios: o nome é obrigatório e cada um lê a própria pasta
+    const multi = mkdtempSync(join(tmpdir(), 'mikoshi-ler-tela-'))
+    try {
+      mkdirSync(join(multi, 'api', 'routes'), { recursive: true })
+      mkdirSync(join(multi, 'web', 'src'), { recursive: true })
+      writeFileSync(join(multi, 'api', 'routes', 'os.php'), "<?php Route::post('/api/v1/os');\n", 'utf8')
+      writeFileSync(join(multi, 'web', 'src', 'Nova.vue'), '<button data-testid="salvar">Salvar</button>\n', 'utf8')
+      const eventos7 = []
+      const ctx = { papelAtual: () => ({ papel: 'qa' }), emitir: (e) => eventos7.push(e), pastaDoProjeto: multi, home: LQ6.base, apelido: 'lab-agentes', repositorios: [{ nome: 'api', pasta: join(multi, 'api') }, { nome: 'web', pasta: join(multi, 'web'), somenteLeitura: true }] }
+      const semNome = qaMod6.lerTelaNoCodigo(ctx, { acao: 'buscar', padrao: 'Route' })
+      ok('(F7) vários repositórios: sem "repositorio" recusa listando os nomes', !semNome.ok && semNome.texto.includes('api, web'), semNome.texto)
+      const naoExiste = qaMod6.lerTelaNoCodigo(ctx, { acao: 'listar', repositorio: 'mobile' })
+      ok('(F7) ...repositório que não existe recusa com os que existem', !naoExiste.ok && naoExiste.texto.includes('api, web'), naoExiste.texto)
+      const daApi = qaMod6.lerTelaNoCodigo(ctx, { acao: 'buscar', padrao: 'Route', repositorio: 'api' })
+      const daWeb = qaMod6.lerTelaNoCodigo(ctx, { acao: 'buscar', padrao: 'data-testid', repositorio: 'web' })
+      ok('(F7) ...cada repositório lê a própria pasta, e a resposta e o evento levam o nome', daApi.ok && daApi.texto.includes('routes/os.php:1') && daApi.texto.includes('em api:') && daWeb.ok && daWeb.texto.includes('src/Nova.vue:1') && !daWeb.texto.includes('os.php') && eventos7[0].repositorio === 'api' && eventos7[1].repositorio === 'web', daApi.texto + daWeb.texto + JSON.stringify(eventos7))
+      const cruzado = qaMod6.lerTelaNoCodigo(ctx, { acao: 'ler', repositorio: 'web', caminho: '../api/routes/os.php' })
+      ok('(F7) ...e não sai de um repositório para o outro por ".."', !cruzado.ok, cruzado.texto)
+    } finally {
+      rmSync(multi, { recursive: true, force: true })
+    }
+  } finally {
+    LQ6.limpar()
   }
 }
 

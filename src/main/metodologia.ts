@@ -159,8 +159,8 @@ export const TETOS = { nucleo: 5000, po: 8000, arquiteta: 8000, techlead: 8000, 
 /** Os papéis que têm contrato. */
 export type Papel = 'po' | 'arquiteta' | 'techlead' | 'executor' | 'qa' | 'revisor'
 
-/** Os três momentos da arquiteta: cada um é uma sessão nova (G.29 §4.2), e cada um tem o seu `### Momento: …`. */
-export type Momento = 'plano' | 'triagem' | 'fechamento'
+/** Os momentos da arquiteta: cada um é uma sessão (G.29 §4.2) com o seu `### Momento: …`. FLUXO-V3 (30/10): `revisao` é o review do código antes da publicação. */
+export type Momento = 'plano' | 'triagem' | 'revisao' | 'fechamento'
 
 /**
  * Lê o arquivo vivo, criando-o a partir da semente quando ainda não existe.
@@ -205,7 +205,7 @@ export type Metodologia = {
   /** Contrato da PO (a sessão do entendimento e da SPEC). */
   po: string
   /**
-   * Contrato da ARQUITETA — os três momentos (`### Momento: plano|triagem|fechamento`) e o `### Sem PO`. Sem as seções
+   * Contrato da ARQUITETA — os momentos (`### Momento: plano|triagem|revisao|fechamento`) e o `### Sem PO`. Sem as seções
    * situacionais, sem o anexo do especialista e sem a regra de idioma (essa agora vem do núcleo). O nome é o mesmo de
    * antes, para `ponte-arquiteta.mjs` não mudar neste passo.
    */
@@ -283,7 +283,7 @@ export function medirContratos(
  */
 function recortarMomento(contrato: string, momento: string): string {
   const alvo = momento.trim().toLowerCase()
-  if (!['plano', 'triagem', 'fechamento'].includes(alvo)) return contrato
+  if (!['plano', 'triagem', 'revisao', 'fechamento'].includes(alvo)) return contrato
   const blocos = contrato.split(/\n(?=###\s)/)
   if (!blocos.some((b) => /^###\s*Momento:/i.test(b))) return contrato
   const mantidos = blocos.filter((b) => {
