@@ -596,6 +596,15 @@ export function ehComandoDeLeituraDaFase(comando: string): boolean {
  */
 const COMANDO_SO_DE_SINTAXE = /^php -l \S+( && php -l \S+)*$/
 
+/** BM: teto de casos extras numa decisão — fase com mais que isto é fase grande demais, e o corte é do plano. */
+export const MAX_OUTROS_CASOS = 8
+
+/** Os arquivos de teste de uma decisão: o principal e os dos outros casos, sem repetir, na ordem em que aparecem. */
+export function arquivosDoTesteDecidido(decidido: Pick<TesteDecidido, 'arquivo' | 'outros'>): string[] {
+  const todos = [decidido.arquivo, ...(decidido.outros ?? []).map((o) => o.arquivo)].map((a) => a.trim().replace(/\\/g, '/'))
+  return [...new Set(todos.filter(Boolean))]
+}
+
 export const ESQUEMA_DECIDIR_TESTE = {
   numero: z.number().int().min(1).describe('Número da fase cujo teste você decide (pendente; antes de executar_fase).'),
   arquivo: z
@@ -613,7 +622,14 @@ export const ESQUEMA_DECIDIR_TESTE = {
   comando: z
     .string()
     .optional()
-    .describe('Opcional: o comando exato de teste, quando o que a ferramenta monta (corredor + arquivo + caso) não serve. Precisa ser um comando de teste aceito pelo repositório (corredor comum ou declarado no ambientes.json). Em sem-teste: um comando de LEITURA (cat, grep, ls, md5sum, php -l) que o harness roda ao fim e anexa.')
+    .describe('Opcional: o comando exato de teste, quando o que a ferramenta monta (corredor + arquivo + caso) não serve. Precisa ser um comando de teste aceito pelo repositório (corredor comum ou declarado no ambientes.json). Em sem-teste: um comando de LEITURA (cat, grep, ls, md5sum, php -l) que o harness roda ao fim e anexa.'),
+  outros_casos: z
+    .array(z.object({ arquivo: z.string().optional(), caso: z.string() }))
+    .max(MAX_OUTROS_CASOS)
+    .optional()
+    .describe(
+      `Opcional, só em novo/estendido: os OUTROS casos que a mesma fase pede, quando a instrução manda escrever mais de um (até ${MAX_OUTROS_CASOS}). "arquivo" omitido = o mesmo de "arquivo". O dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso. Sem isto o dev lê "escreva SÓ este caso" e a fase de cinco casos volta incompleta (fases 2 e 8 da REIN, 30/10).`
+    )
 }
 
 /** O que `arquiteta.ts` sabe e este módulo não: a pasta do repositório da fase, os comandos declarados e o mapa de testes dele. */
@@ -655,13 +671,14 @@ export function ehArquivoDeTeste(caminho: string): boolean {
  * Os arquivos de teste que a fase tocou ALÉM do decidido. `tocados` vem do pacote (`arquivosTocados`), que num projeto com vários
  * repositórios traz o prefixo `nome/`: por isso o decidido casa por igualdade OU por sufixo `/arquivo`.
  */
-export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidido: Pick<TesteDecidido, 'arquivo'> | undefined): string[] {
-  const alvo = decidido ? caminhoNormal(decidido.arquivo) : null
+export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidido: Pick<TesteDecidido, 'arquivo' | 'outros'> | undefined): string[] {
+  // BM: os arquivos dos outros casos também são da decisão.
+  const alvos = decidido ? arquivosDoTesteDecidido(decidido).map(caminhoNormal) : null
   return tocados.filter((t) => {
     if (!ehArquivoDeTeste(t)) return false
-    if (!alvo) return true
+    if (!alvos) return true
     const n = caminhoNormal(t)
-    return n !== alvo && !n.endsWith(`/${alvo}`)
+    return !alvos.some((alvo) => n === alvo || n.endsWith(`/${alvo}`))
   })
 }
 
@@ -855,7 +872,7 @@ export function avisoDeComandoLargo(comando: string, arquivoDecidido: string): s
  */
 export function comandoDoTesteDecidido(
   testeDaFase: string,
-  decidido: Pick<TesteDecidido, 'arquivo' | 'caso' | 'comando'> & { situacao?: string },
+  decidido: Pick<TesteDecidido, 'arquivo' | 'caso' | 'comando' | 'outros'> & { situacao?: string },
   extras: readonly string[],
   pasta: string | undefined,
   aceitar: (comando: string, extras: readonly string[], pasta?: string) => string | null = comandoDeTesteParaRodar
@@ -871,12 +888,16 @@ export function comandoDoTesteDecidido(
   }
   const doPlano = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter(Boolean)
   const arquivo = decidido.arquivo.trim().replace(/\\/g, '/')
+  // BM: com outros casos o comando roda os arquivos decididos inteiros (um filtro de caso não junta N casos); o aviso de comando
+  // largo não se aplica, porque os arquivos são exatamente os da decisão.
+  const varios = (decidido.outros?.length ?? 0) > 0
+  const arquivos = arquivosDoTesteDecidido(decidido)
   for (const candidato of [...doPlano, ...extras]) {
     const fam = familiaDoComando(candidato)
     if (!fam) continue
-    const montado = fam.montar(fam.cabeca, arquivo, decidido.caso.trim())
+    const montado = varios ? fam.montar(fam.cabeca, arquivos.join(' '), '') : fam.montar(fam.cabeca, arquivo, decidido.caso.trim())
     const roda = aceitar(montado, extras, pasta)
-    if (roda) return { comando: roda, montado, aviso: avisoDeComandoLargo(montado, arquivo) }
+    if (roda) return { comando: roda, montado, aviso: varios ? '' : avisoDeComandoLargo(montado, arquivo) }
   }
   for (const candidato of doPlano) {
     const roda = aceitar(candidato, extras, pasta)
@@ -898,6 +919,8 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
         ? `Esta fase NÃO tem teste a escrever: não crie arquivo de teste e não rode a suíte. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\`, conferida pelo que o campo "teste" da fase pede e gravada em provas/${decidido.comando ? `; o harness roda \`${decidido.comando}\` ao fim e anexa a saída` : ''}.`
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
+      : decidido.outros?.length
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo.`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo.`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
@@ -923,7 +946,7 @@ export function gravarTesteDecididoNoPlano(pastaDaAtividade: string, numero: num
 
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[] },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -985,18 +1008,34 @@ export function decidirTeste(
       `"comando" precisa ser um comando de teste aceito pelo repositório — um corredor comum (php artisan test, npm test, npx vitest run, npx jest, pytest, go test…) ou um declarado no ambientes.json${extras.length ? ` (${extras.map((e) => `\`${e}\``).join(', ')})` : ''}, sem cauda de shell: veio \`${args.comando}\`. Omita "comando" para a ferramenta montar corredor + arquivo + caso.`
     )
   }
+  // BM: os outros casos da mesma fase. Só caso a ESCREVER (novo/estendido): "ja-coberto" já roda o que existe, e sem corredor
+  // não há caso. Arquivo de cada um passa pelas mesmas regras do principal (relativo, de teste, existente quando não é o principal).
+  const outros: { arquivo: string; caso: string }[] = []
+  for (const [i, o] of (args.outros_casos ?? []).entries()) {
+    if (args.situacao !== 'novo' && args.situacao !== 'estendido') return recusa(`"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`)
+    const caso = o.caso.trim()
+    const problemaDoCaso = ctx.validarTetos({ caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
+    if (problemaDoCaso) return recusa(`outros_casos[${i}]: ${problemaDoCaso}`)
+    const arq = (o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
+    if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) return recusa(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`)
+    if (!ehArquivoDeTeste(arq)) return recusa(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`)
+    if (arq !== arquivo && !existsSync(join(pasta, arq))) return recusa(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`)
+    if (caso === casoLimpo && arq === arquivo) continue
+    outros.push({ arquivo: arq, caso })
+  }
   const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
     arquivo,
     caso: args.caso.trim(),
     situacao: args.situacao,
     redundancia: args.redundancia.trim(),
-    ...(args.comando?.trim() ? { comando: args.comando.trim() } : {})
+    ...(args.comando?.trim() ? { comando: args.comando.trim() } : {}),
+    ...(outros.length ? { outros } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
   const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
   const montado = comandoDoTesteDecidido(fase.teste, r.fase.testeDecidido, extras, pasta)
-  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado })
+  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado, ...(outros.length ? { outros: outros.length } : {}) })
   const partes = [
     `${r.mensagem}. Gravado em fases[${args.numero}].testeDecidido${noPlano.ok ? ' (atividade.json e plano.json)' : ` (atividade.json; plano.json não: ${noPlano.erro})`}.`,
     args.situacao === 'sem-teste'
@@ -1011,7 +1050,9 @@ export function decidirTeste(
         ? 'O dev recebe "repositório sem suíte: não crie arquivo de teste; prove pelo comoProvar e pela checagem de sintaxe".'
         : args.situacao === 'sem-teste'
           ? 'O dev recebe "fase sem teste: não crie arquivo de teste nem rode a suíte; prove pelo comoProvar e grave em provas/".'
-          : 'O dev recebe "escreva SÓ este caso; rode SÓ este arquivo, uma vez".',
+          : outros.length
+            ? `O dev recebe a lista dos ${outros.length + 1} casos ("escreva ESTES casos, todos") e roda só ${arquivosDoTesteDecidido(decidido).length > 1 ? 'esses arquivos' : 'esse arquivo'}, uma vez.`
+            : 'O dev recebe "escreva SÓ este caso; rode SÓ este arquivo, uma vez". Se a instrução da fase pede mais de um caso, decida de novo com "outros_casos": com um caso só, o dev escreve um e a fase volta incompleta.',
     `Agora: executar_fase ${args.numero}.`
   ]
   return sucesso(partes.filter(Boolean).join('\n\n'))
@@ -1314,7 +1355,7 @@ export type StatusParaODev = {
     atende: { id: string; texto: string }[]
     teste: string
     /** Regra do teste (28/10): o que o techlead decidiu — o dev escreve só este caso e roda só este arquivo. */
-    testeDecidido?: { arquivo: string; caso: string; situacao: TesteDecidido['situacao'] }
+    testeDecidido?: { arquivo: string; caso: string; situacao: TesteDecidido['situacao']; outros?: TesteDecidido['outros'] }
   }
   fasesOk: { numero: number; nome: string }[]
   pendentes: { numero: number; nome: string }[]
@@ -1341,7 +1382,7 @@ export function statusParaODev(
       tentativa: fase.tentativa,
       atende: (fase.atende ?? []).map((id) => ({ id, texto: textoDe.get(id) ?? '' })),
       teste: fase.teste,
-      ...(fase.testeDecidido ? { testeDecidido: { arquivo: fase.testeDecidido.arquivo, caso: fase.testeDecidido.caso, situacao: fase.testeDecidido.situacao } } : {})
+      ...(fase.testeDecidido ? { testeDecidido: { arquivo: fase.testeDecidido.arquivo, caso: fase.testeDecidido.caso, situacao: fase.testeDecidido.situacao, ...(fase.testeDecidido.outros?.length ? { outros: fase.testeDecidido.outros } : {}) } } : {})
     },
     fasesOk: a.fases
       .filter((f) => f.estado === 'ok')

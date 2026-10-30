@@ -80,7 +80,7 @@ function descrever(p) {
     case 'foto':
       return `foto${p.nome ? ` ${p.nome}` : ''}`
     case 'conferir':
-      return `conferir que ${p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+      return `conferir que ${p.ausente ? 'NÃO aparece' : p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
     default:
       return p.acao
   }
@@ -372,9 +372,14 @@ async function executarPasso(ctx, p) {
           visivel = ''
           ehCampo = false
         }
-        if (textoConfere(visivel, p.texto, { exato: p.exato === true, ehCampo })) return {}
+        const confere = textoConfere(visivel, p.texto, { exato: p.exato === true, ehCampo })
+        // `ausente`: passa na primeira leitura em que o texto não está (o botão some depois da resposta do servidor).
+        if (p.ausente ? !confere : confere) return p.ausente ? { detalhe: `${JSON.stringify(p.texto)} não está na tela` } : {}
         await dormir(250)
       } while (Date.now() < fim)
+      if (p.ausente) {
+        throw new Error(`${JSON.stringify(p.texto)} continua na tela depois de ${Math.round((p.ms ?? 5000) / 1000)} s`)
+      }
       // Num campo a diferença pode ser UM espaço: mostra o esperado e o valor como estão, com os espaços repetidos marcados.
       if (ehCampo) {
         const esperado = entreAspasComEspacosMarcados(mascararTexto(p.texto, ctx.segredos))
@@ -722,7 +727,17 @@ export async function executarTela(entrada, { playwright } = {}) {
           })
           return 'parou'
         }
-        Object.assign(resultados[indiceFinal], { estado: 'ok', ms: Date.now() - inicioConferencia })
+        // BP (AVALIACAO-FECHAMENTO-REIN, 30/10): onde o login deixou o navegador. Na REIN o login é no c5 e o sistema abre no cdn;
+        // o plano disse c5 e a primeira prova da QA abriu a tela no host errado. Com a URL de chegada no resultado, a QA abre as
+        // telas no host certo (sem a query: o código de handoff viaja nela).
+        let chegou = ''
+        try {
+          const u = new URL(ctx.atual().url())
+          chegou = mascararTexto(`${u.origin}${u.pathname}`, ctx.segredos)
+        } catch {
+          chegou = ''
+        }
+        Object.assign(resultados[indiceFinal], { estado: 'ok', ms: Date.now() - inicioConferencia, ...(chegou ? { detalhe: `entrou em ${chegou} — abra as telas neste host` } : {}) })
       }
       const daProva = fila.filter((f) => f.fase === 'prova')
       return (await rodarOsPassos(ctx, daProva)) ? 'ok' : 'parou'

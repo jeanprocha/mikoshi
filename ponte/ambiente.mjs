@@ -41,7 +41,8 @@
  * sobem VPN nenhuma — nunca a de outro projeto.
  */
 import { execFile, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -543,7 +544,9 @@ function enviarPorTar(origem, host, destino) {
   return new Promise((resolver) => {
     const t1 = normalizarComando(TAR_CMD, ['-C', origem, '-cf', '-', '.'])
     const tar = spawn(t1.cmd, t1.args, { stdio: ['ignore', 'pipe', 'pipe'] })
-    const remoto = `mkdir -- '${destino}' && tar -C '${destino}' -xf - && find '${destino}' -type f | wc -l`
+    // BR (AVALIACAO-FECHAMENTO-REIN, 30/10): além da contagem, a impressão digital do que chegou, no formato de `impressaoDigitalLocal`
+    // — o md5 da `app` no ar nunca foi comparado com o da branch, e a conclusão disse que foi.
+    const remoto = `mkdir -- '${destino}' && tar -C '${destino}' -xf - && find '${destino}' -type f | wc -l && cd -- '${destino}' && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r md5sum | md5sum`
     const s1 = normalizarComando(SSH_CMD, ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, remoto])
     const ssh = spawn(s1.cmd, s1.args, { stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
@@ -588,10 +591,47 @@ export async function enviarParaAmbiente(pastaProjeto, nomeAmbiente, origem, des
 async function envioSemVpn(previa) {
   const r = await enviarPorTar(previa.origem, previa.host, previa.destino)
   const bruta = `${r.stdout}${r.stderr}`.trim()
-  const { saida, truncado } = truncarNoFim(
-    r.codigo === 0 ? `enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${r.stdout.trim()}` : bruta || '(sem saída)'
-  )
-  return { ok: r.codigo === 0, saida, truncado, duracaoMs: 0 }
+  if (r.codigo !== 0) {
+    const { saida, truncado } = truncarNoFim(bruta || '(sem saída)')
+    return { ok: false, saida, truncado, duracaoMs: 0 }
+  }
+  const { chegaram, remota } = lerSaidaDoEnvio(r.stdout)
+  let local = null
+  try {
+    local = impressaoDigitalLocal(previa.origem)
+  } catch {
+    local = null
+  }
+  const diferente = !!remota && !!local && remota !== local
+  const conferencia = !remota || !local
+    ? 'impressão digital: não conferida (sem o md5 de um dos lados)'
+    : diferente
+      ? `⚠ impressão digital DIFERENTE: daqui ${local}, lá ${remota} — o que chegou não é o que saiu`
+      : `impressão digital ${local}, igual nos dois lados (o que chegou é a pasta do clone)`
+  const { saida, truncado } = truncarNoFim(`enviados ${previa.arquivos} arquivo(s) para ${previa.destino}; lá chegaram: ${chegaram}; ${conferencia}`)
+  return { ok: !diferente, saida, truncado, duracaoMs: 0 }
+}
+
+/**
+ * BR: a impressão digital de uma pasta, igual à do servidor (`find . -type f -print0 | LC_ALL=C sort -z | xargs -0 md5sum | md5sum`):
+ * o md5 de cada arquivo comum, as linhas "<md5>  ./caminho" em ordem de bytes do caminho, e o md5 do texto inteiro. Link simbólico
+ * não entra (o `find -type f` também não o conta).
+ */
+export function impressaoDigitalLocal(pasta) {
+  const linhas = []
+  for (const nome of readdirSync(pasta, { recursive: true })) {
+    const rel = String(nome).split('\\').join('/')
+    if (!lstatSync(join(pasta, rel)).isFile()) continue
+    linhas.push({ chave: Buffer.from(`./${rel}`), linha: `${createHash('md5').update(readFileSync(join(pasta, rel))).digest('hex')}  ./${rel}\n` })
+  }
+  linhas.sort((a, b) => Buffer.compare(a.chave, b.chave))
+  return createHash('md5').update(linhas.map((l) => l.linha).join('')).digest('hex')
+}
+
+/** A saída do lado remoto do envio: a contagem e, na linha seguinte, a impressão digital ("<md5>  -"). */
+export function lerSaidaDoEnvio(stdout) {
+  const linhas = String(stdout ?? '').trim().split('\n').map((l) => l.trim()).filter(Boolean)
+  return { chegaram: linhas[0] ?? '', remota: /^([0-9a-f]{32})\b/.exec(linhas[1] ?? '')?.[1] ?? null }
 }
 
 // ------------------------------------------------- comandos de prova sem cartão
@@ -1339,13 +1379,29 @@ export async function sql(pastaProjeto, nomeAmbiente, query) {
   const fonte = fonteDoBanco(pastaProjeto, nomeAmbiente, amb)
   if (!fonte.ok) return { ok: false, saida: fonte.motivo, truncado: false, duracaoMs: agora() - inicio }
 
-  const guarda = guardaSql(query, fonte.dialeto)
+  const limitada = comLimiteAcrescentado(query, fonte.dialeto)
+  const guarda = guardaSql(limitada.query, fonte.dialeto)
   if (!guarda.ok) {
     return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(pastaProjeto, () => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query))
-  return { ...resultado, duracaoMs: agora() - inicio }
+  const resultado = await comVpn(pastaProjeto, () => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, limitada.query))
+  return { ...resultado, ...(limitada.acrescentou ? { saida: `(LIMIT ${LIMITE_ACRESCENTADO} acrescentado no fim — a consulta não tinha limite)\n${resultado.saida ?? ''}` } : {}), duracaoMs: agora() - inicio }
+}
+
+const LIMITE_ACRESCENTADO = 100
+
+/**
+ * BT (AVALIACAO-FECHAMENTO-REIN, 30/10): no MariaDB a guarda exige LIMIT no fim, e a QA perdeu uma volta com uma consulta por chave
+ * (`WHERE os_id = 17`). Quando a ÚNICA objeção da guarda é a falta do limite, ele é acrescentado aqui — e a consulta passa de novo
+ * pela guarda inteira, com o limite, antes de rodar. Qualquer outra recusa segue como está.
+ */
+export function comLimiteAcrescentado(query, dialeto) {
+  if (dialeto !== 'mariadb') return { query, acrescentou: false }
+  const g = guardaSql(query, dialeto)
+  if (g.ok || !/^sem LIMIT/.test(g.motivo)) return { query, acrescentou: false }
+  const comLimite = `${String(query).trim().replace(/;\s*$/, '')} LIMIT ${LIMITE_ACRESCENTADO}`
+  return guardaSql(comLimite, dialeto).ok ? { query: comLimite, acrescentou: true } : { query, acrescentou: false }
 }
 
 // ----------------------------------------------------------------- CLI

@@ -66,6 +66,9 @@ if (!NA_VPS) {
   ok('passos: tecla com símbolo, foto com nome ruim e ms fora da faixa são recusados', recusa([{ acao: 'teclar', tecla: 'a;b' }], 'tecla') && recusa([{ acao: 'foto', nome: '../x' }], 'nome') && recusa([{ acao: 'esperar', ms: 99999 }], 'ms') && recusa([{ acao: 'esperar', ms: -1 }], 'ms'))
   ok('passos: placeholder {{senha}} é recusado nos passos da Arquiteta, e aceito no login da ficha', recusa([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], '{{') && N.validarPassos([{ acao: 'digitar', alvo: 'a', texto: '{{senha}}' }], { permitirPlaceholders: true }).ok)
   ok('passos: alvo com papel inexistente é recusado na validação, não no navegador', recusa([{ acao: 'clicar', alvo: 'papel=banana:x' }], 'papel "banana"'))
+  // BT (AVALIACAO-FECHAMENTO-REIN): "o Ver mais sumiu" se prova com conferir ausente, não com um clique que falha
+  const ausente = N.validarPassos([{ acao: 'conferir', texto: 'Ver mais', ausente: true, ms: 3000 }])
+  ok('passos (BT): conferir com ausente: true passa e é guardado; ausente que não é booleano é recusado', ausente.ok && ausente.passos[0].ausente === true && recusa([{ acao: 'conferir', texto: 'x', ausente: 'sim' }], '`ausente`'), JSON.stringify(ausente))
   ok('passos: o teto do login da ficha é 15', recusa(Array(16).fill({ acao: 'ler' }), '16 passos', { max: N.MAX_PASSOS_DE_LOGIN }))
 
   // --- A (30/10, quinta atividade da REIN): o passo `escolher` para <select> nativo — a letra "T" caiu em TUBIS e criou 3 OS na loja errada
@@ -134,6 +137,14 @@ if (!NA_VPS) {
     }
     const dezesseis = N.avaliarLimiteDeProvas(c, passosDaChamada, tetos)
     ok('limite: 15 provas passam e a 16ª é recusada com "feche o veredito com o que tem"', c.chamadas === 15 && dezesseis.ok === false && dezesseis.motivo.includes('15 provas nesta rodada: feche o veredito com o que tem'), JSON.stringify(dezesseis))
+    // BT (AVALIACAO-FECHAMENTO-REIN): falhas em passos DIFERENTES somam — a 6ª prova depois de 5 falhas é recusada
+    let d = N.historicoVazioDeTela()
+    const diferentes = ['A', 'B', 'C', 'D', 'E'].map((alvo) => [{ acao: 'abrir', url: 'http://x/' }, clicar(alvo)])
+    for (const p of diferentes) d = N.somarProvaAoHistorico(d, p, { ok: false, passos: [{ fase: 'prova', n: 2, estado: 'falhou', descricao: `clicar ${p[1].alvo}` }] }, 'pX')
+    const tetosComRodada = { ...tetos, falhasNaRodada: 5 }
+    const sexta = N.avaliarLimiteDeProvas(d, [{ acao: 'abrir', url: 'http://x/' }, clicar('F')], tetosComRodada)
+    ok('limite (BT): 5 falhas em passos diferentes recusam a próxima prova e mandam ler a tela no código', sexta.ok === false && sexta.motivo.includes('5 provas falharam nesta rodada') && sexta.motivo.includes('ler_tela_no_codigo'), JSON.stringify(sexta))
+    ok('limite (BT): sem o teto da rodada, o comportamento antigo vale', N.avaliarLimiteDeProvas(d, [{ acao: 'abrir', url: 'http://x/' }, clicar('F')], tetos).ok === true)
     // Persistência por rodada, em disco
     const atv = mkdtempSync(join(tmpdir(), 'mikoshi-nav-lim-'))
     try {

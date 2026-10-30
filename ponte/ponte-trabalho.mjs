@@ -487,6 +487,11 @@ function branchAtualSeRelevante(input) {
  * A mensagem de negação é a MESMA que a Mikoshi montava (trabalho.ts) — a
  * sessão precisa do motivo para relatar em vez de insistir (§5.4).
  */
+/** A pasta temporária do Claude Code deste usuário (`/tmp/claude-<uid>`), onde ficam as saídas das tarefas em segundo plano. Fora do Linux, nada. */
+function pastaDeTarefasDoClaude() {
+  return typeof process.getuid === 'function' ? [`/tmp/claude-${process.getuid()}`] : []
+}
+
 function ctxDoEnvelope(input) {
   return {
     raiz: raizEnvelope,
@@ -499,7 +504,9 @@ function ctxDoEnvelope(input) {
     branchBase: branchBaseArg || undefined,
     ...(regrasDosRepositorios ? { ...regrasDosRepositorios, cwd: process.cwd() } : {}),
     ...(protegerIA?.length ? { protegerIA, cwd: process.cwd() } : {}),
-    ...(raizesExtras?.length ? { raizesExtras } : {}),
+    // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): a saída de uma tarefa em segundo plano do próprio Claude Code fica em
+    // `/tmp/claude-<uid>/…/tasks/*.output`; o revisor rodou a suíte em segundo plano, não pôde ler a saída e a rodou de novo (5 min).
+    raizesExtras: [...(raizesExtras ?? []), ...pastaDeTarefasDoClaude()],
     ...(pastaDaAtividade ? { pastaDaAtividade, ...(pastaDasAtividades ? { pastaDasAtividades } : {}) } : {}),
     ...(pastasEscondidas.length ? { pastasEscondidas } : {}),
     ...(adrsExistentes?.length ? { adrsExistentes, cwd: process.cwd() } : {})

@@ -595,6 +595,23 @@ const LIMITE_SPEC_EXEC_PRONTA = 6000
 const FOLGA_DE_TAMANHO = 0.1
 /** O maior tamanho aceito para um teto: o teto + 10%, arredondado para baixo. */
 const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_DE_TAMANHO))
+
+/**
+ * BT (AVALIACAO-FECHAMENTO-REIN, 30/10): a SEGUNDA tentativa do mesmo campo, logo depois de uma recusa por tamanho, ganha folga de
+ * 15% (as duas reais passaram 10,8% e 11,8%; mais que isso volta a ser prosa longa, e a recusa vale). No fechamento da sexta atividade da REIN foram 4 recusas assim (instrução do documentar 1.769 → 1.330 contra 1.200; o texto do
+ * registro 2.236 contra 2.000): a Arquiteta já tinha cortado o grosso e cada volta regenera o texto inteiro. Uma terceira tentativa
+ * longa demais é recusada como sempre.
+ */
+const FOLGA_DA_SEGUNDA_TENTATIVA = 0.15
+const JANELA_DA_SEGUNDA_TENTATIVA_MS = 10 * 60_000
+const recusasRecentesDeTamanho = new Map<string, number>()
+function tetoDaVez(campo: string, limite: number): number {
+  const ultima = recusasRecentesDeTamanho.get(campo)
+  return ultima !== undefined && Date.now() - ultima < JANELA_DA_SEGUNDA_TENTATIVA_MS ? Math.floor(limite * (1 + FOLGA_DA_SEGUNDA_TENTATIVA)) : tetoComFolga(limite)
+}
+function lembrarRecusaDeTamanho(campo: string): void {
+  recusasRecentesDeTamanho.set(campo, Date.now())
+}
 /**
  * Os avisos de "passou do teto, mas coube na folga" da chamada em curso. Quem os produz (`validarTetos` e os pontos que medem
  * à mão) empurra aqui; quem os entrega é `entregar`, o ponto único de saída das ferramentas — assim nenhum handler precisa
@@ -696,7 +713,8 @@ function validarTetos(
       ).error({ input: valor })
     }
     // `maximo: Infinity` é "sem teto" — só o piso importa para este campo.
-    if (Number.isFinite(maximo) && valor.length > tetoComFolga(maximo)) {
+    if (Number.isFinite(maximo) && valor.length > tetoDaVez(campo, maximo)) {
+      lembrarRecusaDeTamanho(campo)
       return recusaDeLimite(
         campo,
         maximo,
@@ -7156,8 +7174,11 @@ export function criarFerramentasArquiteta(
                 ? LIMITE_SECAO_DISCOVERY
                 : LIMITE_SECAO_REGISTRO
           // Até 10% acima do teto grava e avisa (`FOLGA_DE_TAMANHO`); só acima disso é recusa.
-          if (corpo.length > limiteDestaSecao && corpo.length <= tetoComFolga(limiteDestaSecao)) avisarTamanho('texto', corpo.length, limiteDestaSecao)
-          if (corpo.length > tetoComFolga(limiteDestaSecao)) {
+          // A SPEC fica de fora da segunda chance: ela vai ao cartão do Jean, e a recusa dela tem regra própria (abaixo).
+          const tetoDestaSecao = ehSecaoSpec(secao) ? tetoComFolga(limiteDestaSecao) : tetoDaVez(`registrar:${secao}`, limiteDestaSecao)
+          if (corpo.length > limiteDestaSecao && corpo.length <= tetoDestaSecao) avisarTamanho('texto', corpo.length, limiteDestaSecao)
+          if (corpo.length > tetoDestaSecao) {
+            lembrarRecusaDeTamanho(`registrar:${secao}`)
             // SPEC da própria Arquiteta (não a do /exec-spec, que é literal): 25/10, 2.938 → 2.284 → 2.228 → 2.115 contra 2.000
             // (quatro tentativas aparando pouco cada vez) e a 1.1 de 22/10 (cinco recusas). A mensagem manda cortar DE UMA VEZ
             // abaixo da meta e tirar o detalhe para a seção de discovery, que cabe mais; a segunda recusa seguida é mais firme.
@@ -8892,7 +8913,7 @@ ${saida.value.resultado}`
                   // fase pendente sem decisão, na perna do techlead, lembra de decidir (a recusa de executar_fase lista os testes da área).
                   const t = f.testeDecidido
                   const teste = t
-                    ? ` · teste: ${t.arquivo} · ${t.caso} (${t.situacao})`
+                    ? ` · teste: ${t.arquivo} · ${t.caso}${t.outros?.length ? ` +${t.outros.length} caso(s)` : ''} (${t.situacao})`
                     : f.estado === 'pendente' && papelDaPerna().papel === 'techlead' && !f.documentacao && f.tipo !== 'ambiente' && !f.so_comentario
                       ? ' · sem teste decidido: decidir_teste (ela lista os testes da área)'
                       : ''
@@ -9842,7 +9863,7 @@ ${saida.value.resultado}`
 
       tool(
         'testar_na_tela',
-        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `escolher` {alvo: o <select>, opcao: o value ou o rótulo exato} (a ÚNICA forma de trocar um <select> nativo: `teclar` letra ou ArrowDown em <select> cai na opção errada — foi assim que a loja TUBIS criou 3 OS por engano); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo; de um INPUT/TEXTAREA devolve o valor EXATO entre aspas, com espaços repetidos marcados como ␠); `foto` {nome?}; `conferir` {texto, alvo?, ms?, exato?} (falha se o texto não aparecer, e diz o que está visível; `exato: true` não normaliza espaço nem caixa e, num campo, exige o valor inteiro igual). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.' + ACRESCIMO_TESTAR_NA_TELA,
+        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `escolher` {alvo: o <select>, opcao: o value ou o rótulo exato} (a ÚNICA forma de trocar um <select> nativo: `teclar` letra ou ArrowDown em <select> cai na opção errada — foi assim que a loja TUBIS criou 3 OS por engano); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo; de um INPUT/TEXTAREA devolve o valor EXATO entre aspas, com espaços repetidos marcados como ␠); `foto` {nome?}; `conferir` {texto, alvo?, ms?, exato?, ausente?} (falha se o texto não aparecer, e diz o que está visível; `exato: true` não normaliza espaço nem caixa e, num campo, exige o valor inteiro igual; `ausente: true` inverte: passa quando o texto NÃO está na tela — é assim que se prova que um botão sumiu, nunca por um clique que falha). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.' + ACRESCIMO_TESTAR_NA_TELA,
         {
           url_inicial: z.string().optional().describe('Atalho: o endereço a abrir antes dos `passos` (equivale a um `abrir` no começo). Opcional.'),
           entrar_como: z.string().optional().describe('O nome de um login declarado em `navegador.json` do projeto (ex.: "suporte"). A ferramenta entra com ele antes dos seus passos. Nome que não existe devolve a lista dos que existem.'),
@@ -9857,6 +9878,7 @@ ${saida.value.resultado}`
                 tecla: z.string().optional().describe('teclar: Enter, Tab, Escape, ArrowDown, Control+A…'),
                 ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000). Máximo 30000.'),
                 exato: z.boolean().optional().describe('conferir: true compara SEM normalizar (um espaço a mais ou a menos, e a caixa, contam); com alvo de campo, o valor inteiro tem de ser igual a `texto`.'),
+                ausente: z.boolean().optional().describe('conferir: true passa quando `texto` NÃO está visível (some até `ms`) — prova de que um botão ou aviso sumiu.'),
                 nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).')
               })
             )
@@ -9908,7 +9930,7 @@ ${saida.value.resultado}`
             ...(historicoDaRodada
               ? {
                   antesDeAbrir: (validados) => {
-                    const v = avaliarLimiteDeProvas(historicoDaRodada, validados, { provas: TETOS_DOS_AGENTES.provasDeTelaPorRodada, falhasNoMesmoPasso: TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela })
+                    const v = avaliarLimiteDeProvas(historicoDaRodada, validados, { provas: TETOS_DOS_AGENTES.provasDeTelaPorRodada, falhasNoMesmoPasso: TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela, falhasNaRodada: TETOS_DOS_AGENTES.falhasNaRodadaDeTela })
                     return v.ok ? null : v.motivo
                   }
                 }
@@ -11035,7 +11057,7 @@ ${saida.value.resultado}`
           // projeto com a base do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou
           // notas)": o documentador decide pelo diff. Falha ao gravar NÃO segura a conclusão (o merge já aconteceu): vira aviso.
           if (a) {
-            const tocouNaFase = (nome: string) => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
+            const tocouNaFase = (nome: string): boolean => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
             const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
               ? (opts.projeto.repositorios ?? [])
                   .filter((r) => !!a.branches?.[r.nome] || tocouNaFase(r.nome))

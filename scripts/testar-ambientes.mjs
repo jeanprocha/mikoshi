@@ -1281,11 +1281,19 @@ try {
             JSON.stringify(['openvpn3 ReinVPN estado', 'openvpn3 ReinVPN subir', 'openvpn3 ReinVPN descer']),
           JSON.stringify(linhas)
         )
+        // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): sem LIMIT no MariaDB, a ferramenta acrescenta `LIMIT 100` e roda — a consulta com limite
+        // passa de novo pela guarda inteira; o que recusava por outro motivo continua recusado antes da VPN.
         const semLimit = await chamadasDuranteA(() => sql(projetoOpenvpn, 'homologacao', 'SELECT COUNT(*) FROM os3_tipo_os'))
         conferir(
-          'sql() pela ficha: sem LIMIT recusa pelo dialeto MariaDB, antes de subir a VPN',
-          semLimit.r.ok === false && semLimit.r.saida.includes('LIMIT') && semLimit.linhas.length === 0,
+          'sql() pela ficha (BT): sem LIMIT no MariaDB, o LIMIT 100 é acrescentado, a consulta roda e a saída diz isso',
+          semLimit.r.saida.startsWith('(LIMIT 100 acrescentado no fim') && semLimit.linhas.some((l) => l.includes('SELECT COUNT(*) FROM os3_tipo_os LIMIT 100')),
           JSON.stringify(semLimit)
+        )
+        const escrita = await chamadasDuranteA(() => sql(projetoOpenvpn, 'homologacao', 'DELETE FROM os3_tipo_os'))
+        conferir(
+          'sql() pela ficha (BT): recusa por outro motivo continua recusa, antes de subir a VPN (o LIMIT não conserta escrita)',
+          escrita.r.ok === false && escrita.r.saida.startsWith('recusado:') && escrita.linhas.length === 0,
+          JSON.stringify(escrita)
         )
         const falha = await sql(projetoOpenvpn, 'homologacao', "SELECT 'FAKEMARIADB_FALHA' LIMIT 1")
         conferir(

@@ -453,10 +453,14 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
   const corr = svc.acrescentarFases([{ nome: 'Corrigir o cabeçalho', instrucao: 'ponha o cabeçalho', teste: 'o cabeçalho existe', atende: ['C1'], origem: 'review' }], 'o review pediu')
   a = svc.obterAtiva()
   ok(corr.ok && a.estado === 'revisao' && a.agente === 'arquiteta' && corr.mensagem.includes('liberar_publicacao'), `correção do review na revisão NÃO devolve a bola: segue em revisao (${corr.mensagem.slice(0, 90)}…)`)
+  // BN (AVALIACAO-FECHAMENTO-REIN): a correção vira dependência da publicação — "a 8 e a 6 podem rodar juntas" não acontece mais.
+  ok(igualJson(a.fases.find((f) => f.numero === 3)?.depende, [4]) && corr.mensagem.includes('passou a depender de 4'), `(BN) a fase de ambiente 3 passou a depender da correção 4 (${corr.mensagem.slice(-160)})`)
   const lib = svc.liberarPublicacao()
   a = svc.obterAtiva()
   ok(lib.ok && a.estado === 'executando' && a.agente === 'techlead' && !!a.revisaoDoCodigo.liberadaEm && lib.mensagem.includes('fases 4') && lib.mensagem.includes('fase de ambiente 3'), `liberarPublicacao: revisao → executando, cita a correção (4) e a fase de ambiente (3) (${lib.mensagem.slice(0, 90)}…)`)
   ok(!svc.liberarPublicacao().ok, 'liberar de novo: recusado')
+  const publicarCedo = svc.podeExecutarFase(3)
+  ok(!publicarCedo.ok && publicarCedo.mensagem.includes('depende de 4'), `(BN) a publicação não começa antes da correção: ${publicarCedo.mensagem.slice(0, 80)}`)
   ok(!svc.entregarParaRevisao().ok && svc.entregarParaRevisao().mensagem.includes('um review final por atividade'), 'entregarParaRevisao de novo: recusado (um review final por atividade)')
   fecharFaseOk(svc, 4)
   const aindaPendente = svc.entregarParaQa()
@@ -483,6 +487,50 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
   semMotivo.svc.aprovarSpec('')
   const r = semMotivo.svc.definirFases(FASES, 'rodar os testes da área', 'a lista aparece e a API devolve cinco itens', false, 'testes da área', { exigida: false })
   ok(!r.ok && r.mensagem.includes('qa.motivo'), 'definirFases com qa.exigida false e sem motivo: recusado')
+}
+
+{
+  // BO (AVALIACAO-FECHAMENTO-REIN, 30/10): a QA reprovou C9/C10 porque a OS 17 não tinha linha em temp_osn (dado de ambiente). Só a
+  // fase de publicação atendia os critérios, e ela não tem repositório: o veredito não conseguia abrir correção e a QA ficou presa.
+  console.log('\n(BO) reprovado sem fase de código que atenda o critério, em projeto de vários repositórios: a bola vai à Arquiteta')
+  const home = mkdtempSync(join(dir, 'home-'))
+  const pastaProjeto = join(dir, `projeto-bo-${Math.random().toString(36).slice(2, 8)}`)
+  mkdirSync(join(pastaProjeto, '.IA'), { recursive: true })
+  const repositorios = [
+    { nome: 'Api', pasta: join(pastaProjeto, 'Api') },
+    { nome: 'Web', pasta: join(pastaProjeto, 'Web') }
+  ]
+  const svc = new AtividadeService({ home, projeto: { apelido: 'bo', pasta: pastaProjeto, repositorios }, aoMudar: () => {} })
+  svc.iniciar('Lista de itens', 'Mostrar a lista de itens na tela e na API.')
+  svc.definirPerfil('desenvolvimento', 'medio')
+  svc.registrar('SPEC', SPEC_COM_DOIS_CRITERIOS)
+  svc.aprovarSpec('ok')
+  const fases = [
+    { nome: 'API da lista', instrucao: 'exponha a API da lista', teste: 'a API devolve cinco itens', atende: ['C2'], repositorio: 'Api' },
+    { nome: 'Publicar em homologação', instrucao: 'publicar pela receita da ficha', teste: 'o /versao responde', atende: ['C1'], tipo: 'ambiente', depende: [1] }
+  ]
+  const plano = svc.definirFases(fases, 'rodar os testes da área', 'a lista aparece', false, 'testes da área', { exigida: true, motivo: 'C1 por tela' })
+  ok(plano.ok, `(BO) plano multi-repo com publicação (${plano.mensagem.slice(0, 60)}…)`)
+  svc.aprovarPlano()
+  svc.definirAgente('techlead')
+  fecharFaseOk(svc, 1)
+  svc.entregarParaRevisao()
+  svc.registrarReview('final', undefined, 'Nada a apontar.\nComo olhei: git diff.')
+  const lib = svc.liberarPublicacao()
+  fecharFaseOk(svc, 2)
+  const eq = svc.entregarParaQa()
+  ok(lib.ok && eq.ok && svc.obterAtiva().estado === 'qa', `(BO) chegou à QA (${eq.mensagem.slice(0, 60)}…)`)
+  const r = svc.registrarVereditoQa({
+    veredito: 'reprovado',
+    criterios: [
+      { id: 'C1', resultado: 'falhou', como: 'abri a OS 17', oQueVi: '503 O.S não encontrada', esperava: 'a lista' },
+      { id: 'C2', resultado: 'passou', prova: 'provas/qa/c2/' }
+    ]
+  })
+  const a = svc.obterAtiva()
+  ok(r.ok && r.paraArquiteta === true && a.estado === 'revisao' && a.agente === 'arquiteta', `(BO) reprovado sem fase de código: revisao, com a Arquiteta (${r.mensagem.slice(0, 90)}…)`)
+  ok(a.qa.rodada === 1 && a.qa.ultimoVeredito === 'reprovado' && a.fases.length === 2, '(BO) a rodada conta e nenhuma fase foi aberta')
+  ok(readFileSync(join(a.pasta, 'historico.md'), 'utf8').includes('sem fase de código para corrigir'), '(BO) o historico.md registra o porquê')
 }
 
 // =============================================================================

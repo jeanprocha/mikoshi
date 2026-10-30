@@ -181,6 +181,9 @@ function marcadorDePassagem(marco, chave) {
 }
 /** O título (humano) de cada passagem e o limite do corpo — curto: é um resumo de fatos, não uma narrativa. */
 const ROTULO_DA_PASSAGEM = {
+  // FLUXO-V3: as duas passagens da revisão do código antes da publicação (a sexta atividade da REIN deu "passagem desconhecida").
+  entregar_para_revisao: 'Código entregue para a revisão',
+  liberar_publicacao: 'Publicação liberada',
   entregar_para_qa: 'Entrega do techlead',
   entregar_veredito_qa: 'Veredito da QA',
   pedir_triagem: 'Triagem pedida',

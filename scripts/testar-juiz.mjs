@@ -341,12 +341,14 @@ await verificar('montarPrompt: o prompt inteiro (cabeçalho fixo + resumo) tamb�
 })
 
 await verificar(
-  'montarPrompt: traz a regra de 2026-10-22 (sem review de fase; achado do final vira atividade nova, não fase) — G.25 §13 rodada 4g item 7',
+  'montarPrompt: traz a regra de 2026-10-22 (sem review de fase) e a rodada de correção do review como contrato (BS, 30/10) — G.25 §13 rodada 4g item 7',
   () => {
     const prompt = montarPrompt('resumo qualquer')
     assert(prompt.includes('Regras do fluxo que você deve conhecer'), 'faltou o bloco de regras do fluxo no prompt')
     assert(prompt.includes('2026-10-22'), 'faltou a regra de 2026-10-22 no prompt')
-    assert(prompt.includes('NÃO vira fase'), 'faltou a regra "achado do final não vira fase" no prompt')
+    // BS (AVALIACAO-FECHAMENTO-REIN): o juiz deu 3/10 em (a) pela rodada de correção do review, que é o fluxo de hoje.
+    assert(prompt.includes('UMA rodada de correção') && prompt.includes('SÃO o contrato'), 'faltou a regra "a rodada de correção do review é o contrato" no prompt')
+    assert(!prompt.includes('NÃO vira fase'), 'a regra velha "achado do final não vira fase" voltou ao prompt')
     assert(prompt.includes('ja_existia=true'), 'faltou a regra de ja_existia=true (não é execução pulada) no prompt')
     assert(prompt.toLowerCase().includes('síntese dos parciais'), 'faltou a regra do review final virar síntese no prompt')
     // Nunca texto de conversa — o bloco é FIXO, não depende do resumo desta atividade.

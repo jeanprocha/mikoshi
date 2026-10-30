@@ -47,6 +47,11 @@ export type PassoDeTela = {
   nome?: string
   /** `conferir`: compara SEM normalizar (espaço, quebra e caixa contam); com alvo de campo, o valor inteiro tem de ser igual. */
   exato?: boolean
+  /**
+   * `conferir`: passa quando o texto NÃO está visível (some até `ms`). BT (AVALIACAO-FECHAMENTO-REIN, 30/10): a QA provou "o Ver mais
+   * some na última página" por um clique que FALHOU — o resultado estava certo, mas a prova saía como "FALHOU no passo 13".
+   */
+  ausente?: boolean
 }
 
 /** Teto de passos que a Arquiteta manda por chamada. O login da ficha tem o seu próprio teto. */
@@ -210,6 +215,10 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         if (p.exato !== undefined) {
           if (typeof p.exato !== 'boolean') return { ok: false, motivo: `passo ${n} (conferir): \`exato\` precisa ser true ou false` }
           if (p.exato) limpo.exato = true
+        }
+        if (p.ausente !== undefined) {
+          if (typeof p.ausente !== 'boolean') return { ok: false, motivo: `passo ${n} (conferir): \`ausente\` precisa ser true ou false` }
+          if (p.ausente) limpo.ausente = true
         }
         break
       }
@@ -715,10 +724,21 @@ export function chaveDoPassoDeTela(p: PassoDeTela): string {
 export function avaliarLimiteDeProvas(
   historico: HistoricoDeProvasDeTela,
   passos: readonly PassoDeTela[],
-  tetos: { provas: number; falhasNoMesmoPasso: number }
+  tetos: { provas: number; falhasNoMesmoPasso: number; falhasNaRodada?: number }
 ): { ok: true } | { ok: false; motivo: string } {
   if (historico.chamadas >= tetos.provas) {
     return { ok: false, motivo: `${tetos.provas} provas nesta rodada: feche o veredito com o que tem (entregar_veredito_qa) — o critério que não deu para provar é nao-testavel-aqui, com o motivo.` }
+  }
+  // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): as falhas da sexta atividade foram cada uma num passo diferente (abrir, digitar, esperar),
+  // e o teto "do mesmo passo" nunca disparou. A soma da rodada também tem teto: depois dele a QA para e lê a tela antes de tentar.
+  const totalDeFalhas = Object.values(historico.falhas).reduce((s, f) => s + (f?.n ?? 0), 0)
+  if (tetos.falhasNaRodada !== undefined && totalDeFalhas >= tetos.falhasNaRodada) {
+    return {
+      ok: false,
+      motivo:
+        `${totalDeFalhas} provas falharam nesta rodada, em passos diferentes. Pare de tentar às cegas: leia a tela no código (ler_tela_no_codigo: rota, data-testid, modo de edição) e o host em que o login entrou, e só então prove — ` +
+        'ou registre o critério como nao-testavel-aqui com o motivo.'
+    }
   }
   for (const p of passos) {
     const f = historico.falhas[chaveDoPassoDeTela(p)]

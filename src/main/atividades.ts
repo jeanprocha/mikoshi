@@ -406,6 +406,12 @@ export type TesteDecidido = {
   redundancia: string
   /** O comando exato, quando o techlead o deu (aceito pelo repositório); sem ele, `executar_fase` monta sobre o corredor. */
   comando?: string
+  /**
+   * BM (AVALIACAO-FECHAMENTO-REIN, 30/10): os outros casos que a MESMA fase pede (a fase 2 pedia cinco, a 8 pedia dois). Com um
+   * caso só o dev lia "escreva SÓ este caso", escrevia um e a tentativa 2 completava os outros (~US$ 1,60 e 6 min por fase).
+   * Com `outros`, o dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso.
+   */
+  outros?: { arquivo: string; caso: string }[]
   /** Quando foi decidido (ISO) e em que tentativa da fase. */
   em: string
   tentativa: number
@@ -3224,6 +3230,18 @@ export class AtividadeService {
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
+    // BN (AVALIACAO-FECHAMENTO-REIN, 30/10): fase de código nova vira dependência de toda fase de ambiente que ainda não rodou.
+    // O techlead propôs "a 8 e a 6 podem rodar juntas" — a publicação levaria o código sem a correção do review, que é o build
+    // velho na QA das três atividades anteriores. Publicar é sempre depois do último código.
+    const novasDeCodigo = novas.filter((f) => f.tipo !== 'ambiente' && !f.documentacao).map((f) => f.numero)
+    const publicacoesAdiadas: number[] = []
+    if (novasDeCodigo.length) {
+      for (const f of a.fases) {
+        if (f.tipo !== 'ambiente' || novas.includes(f) || f.estado === 'ok' || this.jaRodou(f)) continue
+        f.depende = [...new Set([...(f.depende ?? []), ...novasDeCodigo])].sort((x, y) => x - y)
+        publicacoesAdiadas.push(f.numero)
+      }
+    }
     if (a.checkpointFases?.pendente) delete a.checkpointFases.pendente // o acréscimo coube no limite: a pergunta armada ficou velha
     // Decisão 8 do Jean: o contador das correções do techlead mora aqui, no serviço — quem mede o teto (a ferramenta) o lê daqui.
     const dasCorrecoesDoTechlead = novas.filter((f) => f.origem === 'techlead').length
@@ -3272,6 +3290,9 @@ export class AtividadeService {
       ok: true,
       mensagem:
         `fase(s) ${numeros} acrescentada(s) ao plano, ${depoisDa === undefined ? 'no fim' : `logo depois da fase ${depoisDa}`} — nada do que já rodou foi tocado. ${naRevisaoDoCodigo ? 'A atividade segue em "revisao": quando o review estiver fechado, liberar_publicacao devolve a bola ao techlead (correções, depois a fase de ambiente).' : veioDeFora ? 'A atividade voltou para "executando": o techlead roda a fase e entrega de novo.' : 'A atividade segue em "executando".'}` +
+        (publicacoesAdiadas.length
+          ? `\n\nA fase de ambiente ${publicacoesAdiadas.join(', ')} passou a depender de ${novasDeCodigo.join(', ')}: a publicação só roda depois do último código, nunca junto.`
+          : '') +
         `\n\nainda cabem ${cabem} fase(s) sem perguntar ao Jean; passe disso e a ferramenta pede o ok dele sozinha — não pergunte você antes.` +
         avisoCriterios
     }
@@ -3619,6 +3640,8 @@ export class AtividadeService {
     rodada?: number
     fasesDeCorrecao?: number[]
     precisaDoJean?: boolean
+    /** BO: reprovado sem fase de código que atenda o critério — a bola foi à Arquiteta, não ao techlead. */
+    paraArquiteta?: boolean
   } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -3664,6 +3687,31 @@ export class AtividadeService {
 
     // Reprovado: uma fase de correção por critério que falhou. O repositório vem da fase que atendia o critério (projeto de
     // vários repositórios exige o campo, e a QA não lê código para saber onde mexer).
+    // BO (AVALIACAO-FECHAMENTO-REIN, 30/10): critério que falhou e que nenhuma fase de código atende (só a de publicação, que não
+    // tem repositório) não tem onde abrir correção num projeto de vários repositórios — o `acrescentarFases` recusava e a QA ficou
+    // presa, perguntando ao Jean. A falha era de AMBIENTE (a OS 17 sem linha em temp_osn), não de código. A rodada conta, e a
+    // bola vai à Arquiteta, que decide: fase de ambiente, fase de código com repositório, ou pergunta ao Jean.
+    const variosRepositorios = a.fases.some((f) => !!f.repositorio && f.repositorio !== RAIZ_DO_PROJETO)
+    const semDono = variosRepositorios ? falhados.filter((c) => !a.fases.some((f) => f.repositorio && (f.atende ?? []).includes(c.id))) : []
+    if (semDono.length) {
+      a.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+      a.estado = 'revisao'
+      a.agente = 'arquiteta'
+      this.salvar(a)
+      this.avisar(a)
+      this.apendar(
+        a,
+        `\n### QA — rodada ${rodada}: reprovada, sem fase de código para corrigir (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}; ${semDono.map((c) => c.id).join(', ')} não ${semDono.length === 1 ? 'é atendido' : 'são atendidos'} por fase de código (só ambiente). A Arquiteta decide a correção.\n`
+      )
+      return {
+        ok: true,
+        rodada,
+        paraArquiteta: true,
+        mensagem:
+          `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), e ${semDono.map((c) => c.id).join(', ')} não tem fase de código que o atenda — a falha pode ser de ambiente (dado, publicação), não de código. ` +
+          'A atividade foi para "revisao": a Arquiteta lê o qa.json e decide — fase de ambiente (acrescentar_fase tipo ambiente), fase de código com "repositorio", ou pergunta ao Jean.'
+      }
+    }
     const antes = new Set(a.fases.map((f) => f.numero))
     const textoDe = new Map((a.criterios ?? []).map((c) => [c.id, c.texto]))
     const novas = falhados.map((c) => {

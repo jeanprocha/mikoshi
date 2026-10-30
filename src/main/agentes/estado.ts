@@ -296,7 +296,7 @@ export type FaseDoPlano = {
    * Espelho de `Fase.testeDecidido` do atividade.json; opcional (plano gravado antes, fase que dispensa). Passa pela validação para
    * não se perder quando `acrescentar_fase`/`gravarParalelizavelNoPlano` reescrevem o plano.json.
    */
-  testeDecidido?: { arquivo: string; caso: string; situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste'; redundancia: string; comando?: string; em: string; tentativa: number }
+  testeDecidido?: { arquivo: string; caso: string; situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste'; redundancia: string; comando?: string; outros?: { arquivo: string; caso: string }[]; em: string; tentativa: number }
 }
 /**
  * Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido na atividade, pela Arquiteta no plano — Sonnet por padrão,

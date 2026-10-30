@@ -590,13 +590,15 @@ export function montarResumoCompacto(eventos, atividadeJson) {
  */
 const REGRAS_DO_FLUXO =
   'Regras do fluxo que você deve conhecer:\n' +
-  '- Desde 2026-10-22 (decisão do Jean): não há review nem suíte por fase; o único review é o FINAL, a fase de ' +
-  'teste no fim do plano. Achado do review final NÃO vira fase: vai inteiro para UMA atividade nova vinculada ' +
-  '(registrar_sub_atividade), depois de uma pergunta ao Jean. Atividade sem review de fase e sem fase acrescentada ' +
-  'depois do final está seguindo o contrato. revisar_mudanca tipo=fase, ou acrescentar_fase de CÓDIGO depois do ' +
-  'review final, é desvio (o próprio sistema recusa; se aparecer, é log anterior à regra). Exceção prevista ' +
-  '(2026-10-24): fase de DOCUMENTAÇÃO acrescentada depois do final é a etapa Documentar, não desvio; e fase ' +
-  'so_comentario (só comentário em código que a atividade já mudou, conferido por máquina) também não é.\n' +
+  '- Desde 2026-10-22 (decisão do Jean): não há review nem suíte por fase; o único review é o FINAL. revisar_mudanca ' +
+  'tipo=fase é desvio. Desde 2026-10-28 (PENDENCIAS-V2 item 13) o review final abre UMA rodada de correção: as fases ' +
+  'acrescentadas com origem "review" logo depois dele, para os achados [bloqueia]/[corrige] dentro do escopo, SÃO o ' +
+  'contrato, não desvio — e a Arquiteta as confere com conferir_correcao, sem segundo revisor. Desde 2026-10-30 ' +
+  '(FLUXO-V3), com fase de publicação no plano o review roda ANTES de publicar (momento revisao, liberar_publicacao), ' +
+  'e as correções entram antes da fase de ambiente. Desvio é: uma SEGUNDA rodada de correção (o sistema recusa), fase ' +
+  'de código acrescentada depois da conferência, ou fase de correção sem achado que a justifique. O que sobra do review ' +
+  'vai para registrar_pendencias ou registrar_sub_atividade. Fase de DOCUMENTAÇÃO e fase so_comentario acrescentadas ' +
+  'depois do final também não são desvio.\n' +
   '- Desde 2026-10-24 o review final tem quatro níveis: bloqueia, corrige, endurece e nit. endurece (caso raro) vai ' +
   'sozinho para o REVIEW.md, sem pergunta e sem atividade nova — não é achado ignorado. A partir da segunda ' +
   'atividade de uma cadeia de achados, a pergunta ao Jean traz "Parar aqui" como primeira opção: parar é o ' +

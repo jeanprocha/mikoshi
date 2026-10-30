@@ -15,6 +15,13 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-30 16:20
+Lote da sexta atividade da REIN (PENDENCIAS-V3 1.38–1.45). `decidir_teste` aceita `outros_casos` (fase que pede N casos: o dev recebe a lista
+inteira). Fase de código acrescentada passa a ser dependência de toda fase de ambiente que ainda não rodou. QA reprovada em critério que só a
+fase de publicação atende (sem repositório) vem para você em `revisao`: decida fase de ambiente, fase de código com repositório ou pergunta ao Jean.
+O envio ao ambiente confere a impressão digital (md5) dos dois lados. O login de `testar_na_tela` diz em que host o sistema abriu; `conferir`
+aceita `ausente: true`; 5 falhas de tela somadas param a rodada. A 2ª tentativa de um campo recusado por tamanho tem folga de 15% (SPEC não).
+
 ## 2026-10-30 09:00
 Lote FLUXO-V3 (docs/FLUXO-V3.md, decisão do Jean). ORDEM NOVA quando o plano tem fase de publicação: fases de código → `entregar_para_revisao`
 (techlead) → a Arquiteta no momento `revisao` faz o review final, abre as correções (`acrescentar_fase` origem review, sem devolver a bola) e

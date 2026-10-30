@@ -590,9 +590,12 @@ export function caminhosDoSegmento(seg: Segmento): string[] {
     // como caminho, estacionava o build do Ctrle7Web por "fora da raiz" (REIN,
     // 0.1b de 2026-10-21). Só o prefixo VITE_: `PATH=/etc/x cmd` segue no chão.
     if (/^VITE_\w*=/.test(arg)) continue
-    achados.push(arg)
-    if (/[=,]/.test(arg)) {
-      for (const pedaco of arg.split(/[=,]+/)) if (pedaco) achados.push(pedaco)
+    // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): dentro de um script inteiro (`bash -lc '… VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=… npm
+    // run build'`) a atribuição vem no meio do texto, e o corte por "=" fazia de "/ctrle7/6.6.0/ VITE_API_URL" um caminho fora da raiz.
+    const semVite = /\s/.test(arg) ? arg.replace(/(^|[\s;&|(])VITE_\w*=\S*/g, '$1') : arg
+    achados.push(semVite)
+    if (/[=,]/.test(semVite)) {
+      for (const pedaco of semVite.split(/[=,]+/)) if (pedaco) achados.push(pedaco)
     }
   }
   for (const r of seg.redirecionamentos) {

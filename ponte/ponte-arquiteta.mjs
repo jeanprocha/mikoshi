@@ -1242,6 +1242,10 @@ export const MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO =
 export const MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD =
   `teto de ${TETO_OBSERVACOES_DO_TECHLEAD} observações nesta perna: o prompt trouxe o plano, os critérios e as correções; ` +
   'decida o teste com decidir_teste (ela já lista os testes da área) e rode a fase.'
+/** A mesma recusa quando só falta a fase de ambiente: o que se lê agora é o servidor, e isso é `consultar_ambiente`, que não tem teto. */
+export const MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD_NA_PUBLICACAO =
+  `teto de ${TETO_OBSERVACOES_DO_TECHLEAD} observações nesta perna: o código já foi julgado fase a fase. ` +
+  'O que falta é a fase de ambiente — publique com publicar_no_ambiente (o envio já confere a impressão digital dos dois lados) e confira o que está no ar com consultar_ambiente, que não conta neste teto.'
 
 /**
  * O teto de `observar_projeto` da perna, ou `null` se ela não tem: a Arquiteta na triagem e no fechamento (2), no plano com PO (6) e
@@ -1263,7 +1267,14 @@ export function pernaTemTetoDeObservacao(perna) {
 
 /** A mensagem de recusa da perna (a do plano é outra: o que o prompt trouxe lá não é o que a triagem recebe). */
 export function mensagemDoTeto(perna) {
-  if (perna?.papel === 'techlead') return MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
+  if (perna?.papel === 'techlead') {
+    // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): na publicação o teto mandava "decidir o teste", que não tem nada a ver com o momento.
+    // A perna guarda o atividade.json de quando abriu; as fases mudam dentro dela, então relê da pasta.
+    const atual = (perna.pasta ? lerJsonSeguro(join(perna.pasta, 'atividade.json')) : null) ?? perna.atividade
+    const fases = Array.isArray(atual?.fases) ? atual.fases : []
+    const soFaltaAmbiente = fases.length > 0 && fases.every((f) => f?.estado === 'ok' || f?.tipo === 'ambiente') && fases.some((f) => f?.tipo === 'ambiente' && f?.estado !== 'ok')
+    return soFaltaAmbiente ? MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD_NA_PUBLICACAO : MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
+  }
   return perna?.momento === 'plano' ? MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO : MENSAGEM_TETO_DE_OBSERVACOES
 }
 
@@ -1561,7 +1572,12 @@ function resumoDaQa(pasta) {
     (c) => `- ${c.id}: ${c.resultado}${c.resultado === 'falhou' ? ` — viu: ${emUmaLinha(c.oQueVi, 200)}; esperava: ${emUmaLinha(c.esperava, 160)}` : ''}${c.resultado === 'nao-testavel-aqui' ? ` — ${emUmaLinha(c.porque, 200)}` : ''}`
   )
   const notas = (Array.isArray(qa.notas) ? qa.notas : []).map((n) => `- nota [${n.nivel}] ${emUmaLinha(n.oQue, 200)} — ${emUmaLinha(n.onde, 120)}`)
-  return `rodada ${qa.rodada}, veredito: ${qa.veredito}\n${listarComLimite([...criterios, ...notas], 1600, 'itens')}`
+  // BO: reprovado que chega ao fechamento é o que não tinha fase de código para corrigir (ou o teto de rodadas) — a decisão é dela.
+  const reprovado =
+    qa.veredito === 'reprovado'
+      ? '\n⚠ A QA REPROVOU e a correção não voltou ao techlead: o critério que falhou não tem fase de código que o atenda (falha de ambiente ou de dado), ou as rodadas acabaram. Decida antes de concluir: fase de ambiente (acrescentar_fase tipo ambiente), fase de código com "repositorio", ou perguntar_ao_jean (ex.: criar a massa de teste que falta).'
+      : ''
+  return `rodada ${qa.rodada}, veredito: ${qa.veredito}${reprovado}\n${listarComLimite([...criterios, ...notas], 1600, 'itens')}`
 }
 
 /**
@@ -1920,7 +1936,7 @@ export function previewAtivoDaPasta(pasta) {
  * URL, não pelo login da ficha"; o que o plano avisou sobre o preview; e, na rodada 2, o `qa.json` da rodada 1 e a última resposta
  * do Jean a uma pergunta da QA (para a sessão nova não repetir a pergunta). Sem "leia spec.json/plano.json/qa.json".
  */
-function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosCriados = '', ferramentas = [] } = {}) {
+function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosCriados = '', complementos = '', ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const criterios = criteriosComComoProvar(pasta, atividade)
   const preview = previewAtivoDaPasta(pasta)
@@ -1945,7 +1961,9 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
     ...(dadosCriados ? [{ titulo: 'Dados criados pelas rodadas anteriores (qa.json → dados_criados)', texto: dadosCriados }] : []),
     ...(respostaDoJean
       ? [{ titulo: 'A última resposta do Jean a uma pergunta da QA (não pergunte de novo)', texto: `pergunta: ${emUmaLinha(respostaDoJean.pergunta, 500)}\nresposta: ${cortarTexto(respostaDoJean.resposta, 1000)}` }]
-      : [])
+      : []),
+    // BP: o que o Jean escreveu nos cartões dos outros papéis (host, OS que serve, dado que falta) vale para a prova.
+    ...(complementos ? [{ titulo: 'O que o Jean escreveu nos cartões desta atividade (vale para você: host, massa de teste, o que não usar)', texto: complementos }] : [])
   ]
   return comporComTeto({
     abertura:
@@ -2024,7 +2042,7 @@ export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = 
  * só o que mudou desde então. `pasta` ausente = o apontamento curto de sempre (a reserva, sem ler o disco).
  * Item 3: o plano com `pasta` traz o material inline (`aberturaInlineDoPlano`); `repositorios` são os do projeto (`{ nome, pasta }`).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, dadosCriados = '', ferramentas = [] } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, dadosCriados = '', complementos = '', ferramentas = [] } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
@@ -2086,7 +2104,7 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
   }
   if (papel === 'qa') {
     // Item O: com a pasta os critérios com o comoProvar, a ficha, o preview e a rodada anterior vão inline; sem ela, o apontamento curto.
-    if (pasta) return aberturaInlineDaQa(pasta, { ficha: fichaDeQa, respostaDoJean, dadosCriados, ferramentas })
+    if (pasta) return aberturaInlineDaQa(pasta, { ficha: fichaDeQa, respostaDoJean, dadosCriados, complementos, ferramentas })
     return fechar(
       `Você é a QA desta atividade. Sessão nova. ${comecar} ` +
         '`estado_da_atividade` mostra os critérios (o `provaPor` de cada um) e o "como provar" das fases; se já houve uma rodada, o resultado dela. ' +
@@ -2244,7 +2262,12 @@ export function contextoDoProjetoPorPapel(bloco, perna) {
  */
 export function fichaDeQaParaOPrompt(cfg) {
   if (!cfg) return 'Ficha de QA: o projeto não tem navegador.json (sem hosts de tela nem logins declarados): a prova de tela é pelo preview vivo da atividade, se houver, e pelos hosts dos ambientes.'
-  const logins = Object.entries(cfg.logins ?? {}).map(([nome, l]) => `"${nome}"${l?.descricao ? ` (${emUmaLinha(l.descricao, 120)})` : ''}${l?.url ? ` — ${l.url}` : ''}`)
+  // BP: a URL do login é a TELA DE LOGIN, não onde o sistema abre (REIN: login no c5, sistema no cdn) — o `urlContem` diz o caminho
+  // do sistema, e o resultado do passo de login de testar_na_tela diz o host em que ele entrou.
+  const logins = Object.entries(cfg.logins ?? {}).map(
+    ([nome, l]) =>
+      `"${nome}"${l?.descricao ? ` (${emUmaLinha(l.descricao, 120)})` : ''}${l?.url ? ` — tela de login: ${l.url}` : ''}${l?.entrouQuando?.urlContem ? `; o sistema abre em "…${l.entrouQuando.urlContem}" (o host pode ser outro: o passo de login do resultado diz "entrou em …" — abra as telas nesse host)` : ''}`
+  )
   const partes = [
     `hosts: ${cfg.hosts?.length ? cfg.hosts.join(', ') : 'nenhum declarado'}`,
     `logins (pelo nome, em testar_na_tela): ${logins.length ? logins.join('; ') : 'nenhum'}`,
@@ -2277,6 +2300,51 @@ export function ultimaRespostaDoJeanAQa(eventos) {
     else if (e?.event === 'resposta' && e.id && perguntas.has(e.id)) ultima = { pergunta: perguntas.get(e.id), resposta: String(e.texto ?? '') }
   }
   return ultima
+}
+
+/** O que o cartão escreve por padrão quando o Jean só clica — não é complemento. */
+const RESPOSTA_SEM_COMPLEMENTO = /^aprovado pela tela\.?$/i
+
+/**
+ * BP (AVALIACAO-FECHAMENTO-REIN, 30/10): o que o Jean ESCREVEU nos cartões desta atividade, de qualquer papel. O "o host é cdn, não
+ * c5" foi escrito no cartão do reload do techlead e não chegou à QA, que errou o host na primeira prova. Da resposta de cartão com
+ * opções sai o rótulo e a descrição da opção clicada (o texto padrão); o que sobra é o complemento. Resposta livre vale inteira.
+ * `desde` (ISO) corta as atividades anteriores: o jsonl é um por projeto e acumula. Pura.
+ */
+export function complementosDoJean(eventos, desde = '') {
+  if (!Array.isArray(eventos)) return []
+  const perguntas = new Map()
+  const saida = []
+  for (const e of eventos) {
+    if (desde && String(e?.em ?? '') < desde) continue
+    if (e?.event === 'pergunta' && e.id) perguntas.set(e.id, e)
+    else if (e?.event === 'resposta' && e.id && perguntas.has(e.id)) {
+      const p = perguntas.get(e.id)
+      let texto = String(e.texto ?? '').trim()
+      // A web grava "rótulo — porquê da opção" e acrescenta o que o Jean escreveu depois.
+      for (const o of Array.isArray(p.opcoes) ? p.opcoes : []) {
+        if (!o?.rotulo) continue
+        const padrao = o.porque ? `${o.rotulo} — ${o.porque}` : o.rotulo
+        if (texto.startsWith(padrao)) {
+          texto = texto.slice(padrao.length).trim()
+          break
+        }
+      }
+      if (!texto || RESPOSTA_SEM_COMPLEMENTO.test(texto)) continue
+      saida.push({ ator: String(p.ator ?? e.ator ?? '?'), rotulo: String(p.rotulo ?? p.tipo ?? 'pergunta'), texto })
+    }
+  }
+  return saida
+}
+
+/** Os complementos do Jean como bloco de abertura (vazio sem nenhum). */
+export function blocoDosComplementosDoJean(complementos, teto = 1800) {
+  if (!complementos.length) return ''
+  return listarComLimite(
+    complementos.map((c) => `- no cartão "${emUmaLinha(c.rotulo, 60)}" (${c.ator}): ${emUmaLinha(c.texto, 600)}`),
+    teto,
+    'complementos'
+  )
 }
 
 /**
@@ -4360,9 +4428,19 @@ export async function main({
           fichaDeQa: fichaDeQaParaOPrompt(lerFichaDeQa(agentes, projeto)),
           respostaDoJean: ultimaRespostaDoJeanAQa(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`))),
           // Ponte antiga (bundle sem a função) segue sem o bloco, como sempre foi.
-          dadosCriados: perna.pasta && agentes.blocoDosDadosCriados ? agentes.blocoDosDadosCriados(perna.pasta) : ''
+          dadosCriados: perna.pasta && agentes.blocoDosDadosCriados ? agentes.blocoDosDadosCriados(perna.pasta) : '',
+          complementos: complementosDaAtividade(perna)
         }
       : {}
+  /** BP: os complementos do Jean nos cartões DESTA atividade (o jsonl é do projeto e acumula; corta pela criação da atividade). */
+  function complementosDaAtividade(perna) {
+    try {
+      const desde = perna.pasta ? String(lerJsonSeguro(join(perna.pasta, 'atividade.json'))?.criadaEm ?? '') : ''
+      return desde ? blocoDosComplementosDoJean(complementosDoJean(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), desde)) : ''
+    } catch {
+      return ''
+    }
+  }
   /** Item N: de onde vem a volta do techlead (o que a abertura dele destaca): a QA reprovou, o review pediu correção, ou outra mudança. */
   // FLUXO-V3: a volta depois da revisão do código (momento `revisao`) também é 'review' — a abertura diz o que fazer com as correções e a publicação.
   const origemDaVoltaDoTechlead = (anterior) => (anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && (anterior.momento === 'fechamento' || anterior.momento === 'revisao') ? 'review' : 'outra')

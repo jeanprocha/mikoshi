@@ -410,7 +410,9 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
       (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código — "nao-testavel-aqui" era o esperado; o "passou" pela interface foi aceito e o review final confere o código.) ` : '') +
       (args.veredito === 'aprovado'
         ? 'A bola passou para o fechamento — a sessão agora é de outro papel; não rode mais nada.'
-        : 'A bola voltou ao techlead, que corrige o que falhou — a sessão agora é de outro papel; não rode mais nada.')
+        : r.paraArquiteta
+          ? 'A bola passou à Arquiteta, que decide a correção — a sessão agora é de outro papel; não rode mais nada.'
+          : 'A bola voltou ao techlead, que corrige o que falhou — a sessão agora é de outro papel; não rode mais nada.')
   )
 }
 
