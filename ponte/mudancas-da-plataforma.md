@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-30 03:20
+O `.pergunta.json` leva `ator` (o papel da perna que perguntou): a web mostra no cartão quem pede e a natureza do pedido, com o que decide em destaque e o texto inteiro recolhido. Nada muda para quem pergunta.
+
 ## 2026-10-30 02:10
 Lote da quinta atividade da REIN (busca de peça). PUBLICAÇÃO: a ficha do ambiente ganha `publicacao` (a receita como dado: passos, `build` por
 repositório, `git: "nunca"`, `backup`, `naoTocar`, `reload`) — ela entra no plano e no pacote da fase de ambiente; `definir_fases` recusa plano que

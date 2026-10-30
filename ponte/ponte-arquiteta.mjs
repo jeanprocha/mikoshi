@@ -2860,6 +2860,9 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
   const pergunta = {
     id,
     tipo,
+    // 30/10 (pedido do Jean): o cartão diz QUEM pede — o papel da perna que chamou. O evento já levava `ator` pelo `enviar`;
+    // o `.pergunta.json` que a web lê, não. Sem a perna (ponte antiga ou pergunta solta), a tela deduz pelo tipo.
+    ...(atorCorrente ? { ator: atorCorrente } : {}),
     texto: corpo,
     ...(frase ? { frase } : {}),
     ...(opcoes ? { opcoes } : {}),
