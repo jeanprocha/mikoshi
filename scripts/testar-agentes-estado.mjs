@@ -842,7 +842,8 @@ console.log('\n(d) os arquivos de passagem — estado.ts')
   ok(wq.ok && existsSync(join(pastaQa, 'qa.json')) && existsSync(join(pastaQa, 'QA.md')), 'escreverQa grava qa.json e QA.md')
   const md = readFileSync(join(pastaQa, 'QA.md'), 'utf8')
   ok(md.startsWith('# QA — rodada 1: reprovado'), 'QA.md abre com a rodada e o veredito')
-  ok(md.includes('critérios provados: **1 de 3**'), 'QA.md conta os provados')
+  // B1 (avaliação de 30/10): o QA.md conta só tela/API; o critério de código (C3) vai na linha-resumo.
+  ok(md.includes('critérios de tela/API provados: **1 de 2**') && md.includes('critérios de código (C3): com o review e a conferência da publicação'), 'QA.md conta os provados só de tela/API e cita os de código à parte')
   ok(md.includes('| Critério | Resultado | Prova | O que a QA fez e viu |'), 'QA.md tem a tabela por critério')
   ok(md.includes('**C1** quando abro a tela, vejo a lista') && md.includes('| passou | `provas/qa/c1/` |'), 'a linha de C1 traz o texto da SPEC e a prova')
   ok(md.includes('Viu: lista vazia Esperava: cinco itens'), 'a linha de C2 diz o que viu e o que esperava')
@@ -1029,6 +1030,59 @@ console.log('\n(g) terceira falha: a fase espera a triagem e é liberada por QUA
   svc.aguardarTriagem(1)
   svc.fecharTriagem()
   ok(f().aguardaTriagem === false && !!f().aguardaTriagemDesde, 'fecharTriagem limpa aguardaTriagem e mantém a âncora aguardaTriagemDesde')
+}
+
+
+// =============================================================================
+console.log('\n(h) avaliação de 30/10 (Frente C): fase de medição, teste da fase gravado, suíte do review, a olhada da PO')
+// =============================================================================
+{
+  const { svc } = ateAsFasesOk('medicao')
+  // Depois da entrega ao fechamento, o review final e uma fase de MEDIÇÃO (C2) — sem código, aceita no estado revisao.
+  svc.definirAgente('techlead')
+  const eq = svc.entregarParaQa()
+  ok(eq.ok && eq.destino === 'qa', 'setup: entregue à QA')
+  svc.registrarVereditoQa(aprova)
+  let a = svc.obterAtiva()
+  ok(a.estado === 'revisao', `setup: QA aprovada, atividade em revisao (${a.estado})`)
+  svc.registrarReview('final', undefined, '- [nit] x\nComo olhei: git diff.\nSuíte: não rodada (docker recusado)')
+  svc.registrarSuiteDoReview({ estado: 'nao-rodada', texto: 'não rodada (docker recusado)' })
+  a = svc.obterAtiva()
+  ok(a.suiteDoReview?.estado === 'nao-rodada' && a.suiteDoReview.texto.includes('docker') && !!a.suiteDoReview.em, 'registrarSuiteDoReview grava estado, texto e hora no atividade.json')
+  const semCrases = svc.acrescentarFases([{ nome: 'Medir a suíte', instrucao: 'rode só o comando e relate', teste: 'rodar a suíte inteira', depende: [], medicao: true }], 'o review não rodou a suíte')
+  ok(!semCrases.ok && semCrases.mensagem.includes('ENTRE CRASES'), `(C2) medição sem o comando entre crases no teste: recusada (${semCrases.mensagem.slice(0, 70)}…)`)
+  const misturada = svc.acrescentarFases([{ nome: 'Medir', instrucao: 'rode só o comando e relate', teste: 'rodar `php artisan test`', depende: [], medicao: true, tipo: 'ambiente' }], 'x')
+  ok(!misturada.ok && misturada.mensagem.includes('não combina'), '(C2) medição com tipo ambiente: recusada')
+  const med = svc.acrescentarFases([{ nome: 'Medir a suíte', instrucao: 'rode só o comando e relate a contagem; não altere arquivo', teste: 'rodar `php artisan test`: 0 vermelhos', depende: [], medicao: true }], 'o review não rodou a suíte')
+  a = svc.obterAtiva()
+  const fm = a.fases.find((f) => f.numero === 3)
+  ok(med.ok && fm?.medicao === true && fm.origem === 'review' && fm.atende === undefined && a.estado === 'executando' && a.agente === 'techlead', `(C2) acrescentarFases medicao: true em revisao: aceita SEM atende (a SPEC tem critérios), origem review, bola ao techlead (${med.mensagem.slice(0, 60)}…)`)
+  // O teste da fase gravado pelo harness (C3) sobrevive à verificação de depois; `semTeste` marca o teste que não iniciou.
+  svc.marcarFaseEmCurso(3, 'rode só o comando')
+  svc.gravarTesteDaFase(3, { comando: 'php artisan test', codigo: 255, ms: 300, saida: 'PHP Fatal error' }, true)
+  a = svc.obterAtiva()
+  ok(a.fases[2].testeDaFase?.semTeste === true && a.fases[2].testeDaFase.codigo === 255 && a.fases[2].verificacao === undefined, '(C3) gravarTesteDaFase grava testeDaFase com semTeste true, sem inventar verificacao')
+  svc.gravarVerificacaoDaFase(3, { nova_falha: false, resumo: '`npm run lint` → 0 (antes 0)' })
+  a = svc.obterAtiva()
+  ok(a.fases[2].testeDaFase?.codigo === 255 && a.fases[2].testeDaFase.semTeste === true && a.fases[2].verificacao.resumo.includes('lint'), '(C3) gravarVerificacaoDaFase depois NÃO apaga o testeDaFase')
+  svc.gravarTesteDaFase(3, { comando: 'php artisan test', codigo: 0, ms: 90000 }, false)
+  a = svc.obterAtiva()
+  ok(a.fases[2].testeDaFase.codigo === 0 && a.fases[2].testeDaFase.semTeste === undefined, '(C3) o teste que rodou de verdade limpa semTeste')
+  svc.marcarFaseEmCurso(3, 'rode só o comando')
+  ok(svc.obterAtiva().fases[2].verificacao === undefined && svc.obterAtiva().fases[2].testeDaFase === undefined, 'uma tentativa nova zera a verificação e o teste da anterior')
+  svc.gravarTesteDaFase(3, { comando: 'php artisan test', codigo: 0, ms: 90000 }, false)
+  svc.registrarObservacao()
+  const okMed = svc.marcarFase(3, 'ok', 'php artisan test: 1302 testes, 0 vermelhos', 'nada')
+  a = svc.obterAtiva()
+  ok(okMed.ok && a.fases[2].estado === 'ok' && !!a.fases[2].concluidaEm && a.fases[2].concluidaEmIso === undefined, '(C2) a medição fecha ok SEM concluidaEmIso (não entra na conta de "o que está no ar"); a fase de código continua com o carimbo')
+  ok(!!a.fases[0].concluidaEmIso, '...a fase de código 1 tem concluidaEmIso')
+  // A olhada da PO (C4).
+  const { svc: po } = abrirComPo('olhada')
+  ok(po.obterAtiva().experienciaOlhada === undefined, '(C4) nasce sem experienciaOlhada')
+  po.registrarOlhadaNaExperiencia('verTela')
+  po.registrarOlhadaNaExperiencia('chamarApi')
+  po.registrarOlhadaNaExperiencia('verTela')
+  igual(po.obterAtiva().experienciaOlhada, { verTela: 2, chamarApi: 1 }, '(C4) registrarOlhadaNaExperiencia conta ver_tela e chamar_api')
 }
 
 // =============================================================================

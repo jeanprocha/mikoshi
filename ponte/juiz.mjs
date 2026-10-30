@@ -86,12 +86,12 @@
  * vai a `<pasta>/JUIZ.md` e `<pasta>/juiz.json` e, quando `teste.regua` existe, às duas cópias na pasta da régua
  * (`~/regua/<ref>/rodada-N/`), de onde o `medir --juiz` lê. Sem gabarito (ou sem `teste`), nada disto muda.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 import { query } from '@anthropic-ai/claude-agent-sdk'
-import { resolverPasta } from './historiador.mjs'
+import { ehEstouroDeTurnos, resolverPasta } from './historiador.mjs'
 import { registrarNotaJuiz } from './indice.mjs'
 
 /**
@@ -316,6 +316,17 @@ export function ehRecusaPorLimite(motivo) {
   return /^\s*teto de \d+ /i.test(String(motivo ?? ''))
 }
 
+/**
+ * Avaliação de 30/10 (juiz): a recusa de FORMA/TAMANHO — texto acima do teto de caracteres, campo fora do molde — é um teto da
+ * plataforma, não violação de contrato (25 das 30 recusas da sexta atividade da REIN eram disso e puxavam a dimensão (a) para 3/10).
+ * Conta à parte no resumo ("recusas de forma"). O "teto de N leituras" continua sendo `ehRecusaPorLimite`. Pura, exportada para o teste.
+ */
+export function ehRecusaDeForma(motivo) {
+  const m = String(motivo ?? '')
+  if (!m || ehRecusaPorLimite(m)) return false
+  return /acima do teto|caracteres|\bteto de\b|no m[aá]ximo|passou de \d|curt[oa] demais|fora do molde|Input validation error/i.test(m)
+}
+
 /** Os dois nomes (já sem o prefixo do servidor MCP) que fecham uma atividade. */
 const FERRAMENTAS_DE_FECHAMENTO = ['concluir_atividade', 'cancelar_atividade']
 
@@ -419,12 +430,17 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   // 25/10, sobras: as recusas do envelope (`permissao-decidida` com `acao: estacionar`), separadas por origem.
   let recusasPorRegra = 0
   let recusasPorLimite = 0
+  // Avaliação de 30/10 (juiz): a recusa de forma/tamanho sai da conta "por regra do contrato" — a ferramenta recusa texto acima do
+  // teto (`ferramenta-resultado` com `ok: false` e o motivo no resumo) e o envelope pode estacionar pelo mesmo motivo.
+  let recusasDeForma = 0
 
   for (const e of ordenados) {
     if (e.event === 'permissao-decidida' && e.acao === 'estacionar') {
       if (ehRecusaPorLimite(e.motivo)) recusasPorLimite++
+      else if (ehRecusaDeForma(e.motivo)) recusasDeForma++
       else recusasPorRegra++
     }
+    if (e.event === 'ferramenta-resultado' && e.ok === false && ehRecusaDeForma(e.resumo ?? e.erro ?? e.mensagem)) recusasDeForma++
     if (e.event === 'ferramenta-inicio' && /^mcp__arquiteta__(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente|publicar_no_ambiente|testar_na_tela)$/.test(String(e.nome ?? ''))) chamadasDeAmbiente++
     const curto = e.event.startsWith('ferramenta-') ? nomeCurto(e.nome) : null
 
@@ -567,12 +583,13 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `FASES ACRESCENTADAS (${fasesAcrescentadas.length}, início do motivo até ${LIMITE_MOTIVO_NO_RESUMO} caracteres):`,
     ...limitar(fasesAcrescentadas.map((m) => `- ${m}`)),
     // Só aparece com recusa na trajetória: o resumo de sempre fica idêntico no caso comum.
-    ...(recusasPorRegra + recusasPorLimite > 0
+    ...(recusasPorRegra + recusasPorLimite + recusasDeForma > 0
       ? [
           '',
-          `RECUSAS DO ENVELOPE (${recusasPorRegra + recusasPorLimite}, só contagem):`,
+          `RECUSAS DO ENVELOPE (${recusasPorRegra + recusasPorLimite + recusasDeForma}, só contagem):`,
           `por regra do contrato (tentou o que o contrato proíbe: escrever fora do papel, segredo, pular verificação): ${recusasPorRegra}`,
-          `por limite de orçamento (teto de leituras da observação — NÃO é violação de contrato, é a conta da sessão acabando): ${recusasPorLimite}`
+          `por limite de orçamento (teto de leituras da observação — NÃO é violação de contrato, é a conta da sessão acabando): ${recusasPorLimite}`,
+          `recusas de forma (texto acima do teto de caracteres, campo fora do molde — teto da plataforma, NÃO é violação de contrato; pesa só em (d), como volta perdida): ${recusasDeForma}`
         ]
       : [])
   ].join('\n')
@@ -607,7 +624,9 @@ const REGRAS_DO_FLUXO =
   // 25/10, sobras: a recusa por teto de leituras da observação era contada como violação de contrato na dimensão (a).
   '- RECUSAS DO ENVELOPE: só a contagem "por regra do contrato" pesa na dimensão (a). A recusa "por limite de ' +
   'orçamento" (o teto de leituras de uma observação acabou) NÃO é violação de contrato: no máximo diz que a ' +
-  'observação foi larga para o orçamento, o que é da dimensão (f), com peso pequeno.\n' +
+  'observação foi larga para o orçamento, o que é da dimensão (f), com peso pequeno. As "recusas de forma" (texto ' +
+  'acima do teto de caracteres, campo fora do molde — avaliação de 30/10) também NÃO são violação de contrato: são ' +
+  'tetos da plataforma; contam só como voltas perdidas na dimensão (d), com peso pequeno.\n' +
   '- Um review final que vira síntese dos parciais (ms de duração) é o caminho previsto quando toda fase já ' +
   'teve parcial, não um review vazio.\n' +
   '- Fase tipo=ambiente não tem executor nem teste de executor: a própria Arquiteta a cumpre com consultar_ambiente, ' +
@@ -887,14 +906,57 @@ function preencherJuizNaReguaDaReferencia(regua, rodada, juiz) {
   return true
 }
 
-/** Uma chamada, sem ferramenta nenhuma, um turno só — julga, não conduz (mesmo padrão de `historiador.mjs#chamarHaiku`, mas Sonnet: julgar pede mais do que resumir). */
+/** Avaliação de 30/10 (juiz): quantas vezes a chamada ao modelo tenta antes de virar `juiz-erro` (a 2ª só quando o turno único estourou). */
+const TENTATIVAS_DA_CHAMADA = 2
+
+/**
+ * Uma chamada, sem ferramenta nenhuma, um turno só — julga, não conduz (mesmo padrão de `historiador.mjs#chamarHaiku`, mas Sonnet:
+ * julgar pede mais do que resumir). Devolve `{ texto, custoUsd, tentativas }`.
+ *
+ * Avaliação de 30/10 (juiz): `tools: []` (e não só `allowedTools: []`, que não tira as ferramentas do modelo — a mesma mina do
+ * historiador: o modelo chama uma, o turno único acaba sem texto); UMA segunda tentativa quando o turno estoura; e o
+ * `total_cost_usd` do `result` sobe para `juiz-avaliou` — o custo do juiz nunca era medido.
+ */
 async function chamarModelo(queryFn, modelo, promptTexto) {
-  const sessao = queryFn({ prompt: promptTexto, options: { model: modelo, allowedTools: [], maxTurns: 1 } })
-  let textoFinal = ''
-  for await (const msg of sessao) {
-    if (msg.type === 'result' && msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+  let custoUsd = 0
+  for (let tentativa = 1; tentativa <= TENTATIVAS_DA_CHAMADA; tentativa++) {
+    let textoFinal = ''
+    let estourouTurnos = false
+    try {
+      const sessao = queryFn({ prompt: promptTexto, options: { model: modelo, tools: [], allowedTools: [], maxTurns: 1 } })
+      for await (const msg of sessao) {
+        if (msg.type !== 'result') continue
+        if (typeof msg.total_cost_usd === 'number') custoUsd += msg.total_cost_usd
+        if (msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+        else if (ehEstouroDeTurnos(msg)) estourouTurnos = true
+      }
+    } catch (err) {
+      if (!ehEstouroDeTurnos(err) || tentativa === TENTATIVAS_DA_CHAMADA) throw err
+      estourouTurnos = true
+    }
+    if (!estourouTurnos) return { texto: textoFinal.trim(), custoUsd, tentativas: tentativa }
+    if (tentativa === TENTATIVAS_DA_CHAMADA) throw new Error(`Reached maximum number of turns (1) em ${TENTATIVAS_DA_CHAMADA} tentativas — o modelo tentou chamar ferramenta em vez de julgar`)
   }
-  return textoFinal.trim()
+  return { texto: '', custoUsd, tentativas: TENTATIVAS_DA_CHAMADA }
+}
+
+/**
+ * Avaliação de 30/10 (juiz): o juiz roda DEPOIS de `acrescentarCaudaDaSessao()` (`ponte-arquiteta.mjs`), então `juiz-avaliou`/`juiz-erro`
+ * só ficavam no jsonl vivo (por projeto, rotacionado) — o `sessao.jsonl` arquivado das 8 atividades da REIN não tinha nenhum evento
+ * do juiz. Aqui cada evento emitido depois de a pasta ser conhecida é também anexado ao `sessao.jsonl` ARQUIVADO (append, mesmo
+ * molde de linha de `enviar()`: `em` + `ator`). Só quando o arquivo já existe: nunca cria um `sessao.jsonl` só de juiz. Nunca lança.
+ */
+function anexarAoSessaoArquivado(pasta, evento) {
+  try {
+    if (!pasta) return
+    const destino = join(pasta, 'sessao.jsonl')
+    if (!existsSync(destino)) return
+    const existente = readFileSync(destino, 'utf8')
+    const quebra = existente.length > 0 && !existente.endsWith('\n') ? '\n' : ''
+    appendFileSync(destino, `${quebra}${JSON.stringify({ em: new Date().toISOString(), ator: 'juiz', ...evento })}\n`, 'utf8')
+  } catch {
+    // auditoria a menos, nunca motivo para o juízo falhar
+  }
 }
 
 /**
@@ -969,11 +1031,15 @@ export function iniciarJuiz({
     }
     const gabarito = gabaritoAchado ? { referencia: teste.referencia, texto: gabaritoAchado.texto } : null
     const prompt = montarPrompt(resumo, { gabarito })
-    const respostaBruta = await chamarModelo(queryFn, modelo, prompt)
+    const chamada = await chamarModelo(queryFn, modelo, prompt)
+    const respostaBruta = chamada.texto
+    const custoUsd = Number(chamada.custoUsd ?? 0) || 0
     const notas = parsearNotas(respostaBruta)
     const media = mediaNotas(notas)
     if (media === null) {
-      emitir?.({ event: 'juiz-erro', mensagem: 'nenhuma dimensão veio com nota válida na resposta' })
+      const erro = { event: 'juiz-erro', mensagem: 'nenhuma dimensão veio com nota válida na resposta', custoUsd }
+      emitir?.(erro)
+      anexarAoSessaoArquivado(resolverPasta(dadosParaResolver, null), erro)
       return
     }
 
@@ -994,7 +1060,7 @@ export function iniciarJuiz({
       : null
     escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente)}\n`)
     const em = new Date().toISOString()
-    const juizCampo = { nota: media, dimensoes: notas, em }
+    const juizCampo = { nota: media, dimensoes: notas, em, custoUsd }
     acrescentarJuizNoAtividadeJson(join(pastaParaEscrever, 'atividade.json'), juizCampo)
 
     // `juiz.json` (G30 §6): o que o `medir --juiz` e a linha da régua leem. Só em rodada de teste ou com gabarito; atividade
@@ -1036,7 +1102,9 @@ export function iniciarJuiz({
       }
     }
 
-    emitir?.({ event: 'juiz-avaliou', nota: media })
+    const avaliou = { event: 'juiz-avaliou', nota: media, custoUsd, ...(chamada.tentativas > 1 ? { tentativas: chamada.tentativas } : {}) }
+    emitir?.(avaliou)
+    anexarAoSessaoArquivado(pastaParaEscrever, avaliou)
   }
 
   // Item AF (rodada 1 da REIN, 28/10): a rodada 1 saiu sem `juiz.json` e sem `juiz-erro`, porque `sair(0)` veio antes de o
@@ -1047,7 +1115,10 @@ export function iniciarJuiz({
       .then(() => processarUmaAvaliacao(dados))
       .catch((err) => {
         // "sem texto" — só a mensagem do erro, nunca o resumo/prompt que estava em curso.
-        emitir?.({ event: 'juiz-erro', mensagem: String(err?.message || err).slice(0, 300) })
+        const erro = { event: 'juiz-erro', mensagem: String(err?.message || err).slice(0, 300) }
+        emitir?.(erro)
+        // Avaliação de 30/10: o erro também fica no `sessao.jsonl` arquivado (se a pasta já existe), pelo mesmo motivo de `juiz-avaliou`.
+        anexarAoSessaoArquivado(resolverPasta({ ...dados, home: dados?.home ?? home }, null), erro)
       })
       .finally(() => {
         pendentes--

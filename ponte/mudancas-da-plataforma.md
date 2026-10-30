@@ -15,6 +15,28 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-30 17:29
+Lote da avaliação de todos os agentes (`docs/AVALIACAO-AGENTES.md` §4; decisão do Jean: "aplicar os pontos nos agentes"). PO: a abertura traz o
+molde da SPEC com os tetos por seção (grave por seção desde a 1ª chamada); `aprovar_spec` recusa SPEC com critério de tela/API sem nenhum
+`ver_tela`/`chamar_api` que deu certo (a recusa diz a URL da ficha). PLANO: `definir_fases` recusa `comoProvar` que cita um registro concreto
+("OS 17", "id 123") sem nenhum `consultar_ambiente` na perna — massa pelo tipo, ou conferida. TRIAGEM em sessão nova vem com "Discovery do plano"
+(historico.md) e "Decisões em vigor" (SPEC, gate do plano, cartões do Jean); antes de `perguntar_ao_jean`, o cartão diz o que foi conferido;
+triagem em Opus retoma a sua sessão do plano. REVISÃO: o veredito do revisor termina em `Suíte: rodada (N testes, M vermelhos, comando)` ou
+`Suíte: não rodada (motivo)`; com "não rodada", `liberar_publicacao` e `consolidar` RECUSAM até uma fase de MEDIÇÃO (`acrescentar_fase`,
+`medicao: true`: o dev só roda a suíte, sem código; aceita depois da rodada de correção, não conta como rodada nem no teto de fases, e a
+publicação pendente depende dela); `perguntar_ao_jean` depois da rodada só oferece medição ou pendência. TECHLEAD: `executar_fase(s)` devolve
+resumo por fase (diff inline só até 3 mil caracteres; acima, arquivos com +/− e o caminho de `fases/fase-N.diff` — leia antes de `julgar_fase`);
+teste que saiu 255/127 ou falhou em menos de 1 s NÃO rodou (`testeDaFase.semTeste`): "passou" só com `teste_nao_rodou_porque`;
+`entregar_para_qa` recusa código ok depois da última publicação DO REPOSITÓRIO e envio com impressão digital DIFERENTE sem envio ok depois.
+QA: o estado lista só critérios de tela/API (os de código viram uma linha: ficam com o review e a conferência da publicação) e a conta do
+veredito é só deles ("2 de 2"); `entregar_veredito_qa` aceita `roteiros` que ANDARAM numa prova desta atividade e os grava na ficha do projeto
+(`navegador.json`), que a próxima QA lê no estado; os tetos de tela 15/3/5 são recusa da ferramenta. FECHAMENTO: `registrar_atividade` com
+"História da atividade" é recusado (o historiador escreve a história); `concluir_atividade` recusa "md5/impressão digital conferido" sem
+`provas/publicacao-*` nem fase de ambiente "igual nos dois lados". FUNDO: historiador e juiz com `tools: []`, um retry e custo medido
+(`custoUsd` nos eventos; o juiz também no `sessao.jsonl` arquivado); recusa de forma não pesa na nota de contrato do juiz;
+`registrar_pendencias`/`responder_triagem` viram uma linha no histórico; documentador com teto de 4 min por repositório, pula repositório que as
+notas não citam, termina com "Não documentei: …" e assina o commit com `Documentador-da-Mikoshi`; o `vigia.log` sem o ruído do tmux.
+
 ## 2026-10-30 16:20
 Lote da sexta atividade da REIN (PENDENCIAS-V3 1.38–1.45). `decidir_teste` aceita `outros_casos` (fase que pede N casos: o dev recebe a lista
 inteira). Fase de código acrescentada passa a ser dependência de toda fase de ambiente que ainda não rodou. QA reprovada em critério que só a

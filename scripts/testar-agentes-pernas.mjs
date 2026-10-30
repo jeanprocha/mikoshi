@@ -327,7 +327,9 @@ try {
     conferir('o contrato é o núcleo + o da PO', p.systemPrompt.startsWith(comporContrato(CONTRATOS, 'po')) && p.systemPrompt.includes('Você é a PO') && p.systemPrompt.includes(CONTRATOS.nucleo.slice(0, 60)))
     conferir('sem a regra de conduzir fase nem o resto do contrato da arquiteta', !p.systemPrompt.includes('Você é a arquiteta') && !p.systemPrompt.includes('### Momento: plano'))
     conferir('o contexto do projeto continua no prompt de sistema', p.systemPrompt.includes('[CONTEXTO DO PROJETO]'))
-    conferir('o prompt de abertura é curto, cita o pedido e manda começar pelo estado', p.prompt.includes('quero uma lista de itens') && p.prompt.includes('estado_da_atividade') && p.prompt.length < 1600, p.prompt)
+    // Avaliação de 30/10 (PO): a abertura ganhou o molde da SPEC com os tetos por seção (~1.200 caracteres) — o teto do "curto" sobe junto.
+    conferir('o prompt de abertura é curto, cita o pedido e manda começar pelo estado', p.prompt.includes('quero uma lista de itens') && p.prompt.includes('estado_da_atividade') && p.prompt.length < 3200, p.prompt)
+    conferir('A5(a): a abertura da PO traz o molde da SPEC com os tetos da ferramenta (TETOS_DOS_AGENTES) e manda gravar por seção desde a primeira chamada', p.prompt.includes('grave por seção desde a primeira chamada: `secao: "SPEC — Escopo"`') && p.prompt.includes(`(até ${agentes.TETOS_DOS_AGENTES.secaoDoRegistro} caracteres cada)`) && p.prompt.includes(`"Discovery — o que existe hoje" (até ${agentes.TETOS_DOS_AGENTES.secaoDeDiscovery})`) && p.prompt.includes('"SPEC — Experiência"') && p.prompt.includes('um cenário "Cn: quando … então …" por critério de tela/API') && p.prompt.includes('ao menos um `ver_tela` ou um `chamar_api` GET'), p.prompt)
     conferir('as ferramentas sabem quem é a perna (papelAtual)', JSON.stringify(p.papelAtual) === '{"papel":"po"}', JSON.stringify(p.papelAtual))
     conferir('MIKOSHI_PAPEL no ambiente da sessão', p.env?.MIKOSHI_PAPEL === 'po' && p.env.MIKOSHI_SESSAO === 'arquiteta')
     conferir('github/railway não sobem na perna da PO (só o servidor da arquiteta)', JSON.stringify(p.mcp) === '["arquiteta"]')
@@ -754,6 +756,11 @@ try {
     conferir('triagemEstaAberta: arquivo sem resposta, sim', vigia.triagemEstaAberta(pasta) === true)
     writeFileSync(join(pasta, 'triagem.json'), JSON.stringify({ id: 't-1', resposta: { decisao: 'fase' } }))
     conferir('triagemEstaAberta: respondida, não', vigia.triagemEstaAberta(pasta) === false)
+    // Avaliação de 30/10 (vigia): o stderr do `tmux list-sessions` ("no server running") não vai mais para o vigia.log.
+    const chamadas = []
+    const semServidor = (cmd, args, opts) => { chamadas.push({ cmd, args, opts }); const e = new Error('no server running'); e.stderr = 'no server running on /tmp/tmux-1000/default'; throw e }
+    conferir('sessoesVivas: sem servidor tmux devolve 0 e a chamada descarta o stderr (stdio ignore/pipe/ignore)', vigia.sessoesVivas(semServidor) === 0 && chamadas.length === 1 && chamadas[0].cmd === 'tmux' && chamadas[0].args[0] === 'list-sessions' && JSON.stringify(chamadas[0].opts.stdio) === '["ignore","pipe","ignore"]', JSON.stringify(chamadas))
+    conferir('sessoesVivas: conta só as sessões mikoshi-arq-*', vigia.sessoesVivas(() => 'mikoshi-arq-a\noutra\nmikoshi-arq-b\n') === 2)
   }
 
   // =========================================================================
@@ -769,10 +776,57 @@ try {
     conferir('decidirPerna de outro projeto: não vê a atividade do teste', ponte.decidirPerna({ agentes, home, apelido: 'outro' }).papel === 'po')
     for (const [papel, momento] of [['po'], ['arquiteta', 'plano'], ['arquiteta', 'triagem'], ['arquiteta', 'revisao'], ['arquiteta', 'fechamento'], ['techlead'], ['qa']]) {
       const t = ponte.promptDeAbertura(papel, momento, { pedido: 'o pedido', comPo: true })
-      conferir(`promptDeAbertura(${papel}${momento ? `/${momento}` : ''}): curto, manda começar por estado_da_atividade`, t.length < 800 && t.includes('estado_da_atividade'), t)
+      // A PO leva o molde da SPEC (avaliação de 30/10, A5a): ~1.200 caracteres a mais que os outros.
+      conferir(`promptDeAbertura(${papel}${momento ? `/${momento}` : ''}): curto, manda começar por estado_da_atividade`, t.length < (papel === 'po' ? 2200 : 800) && t.includes('estado_da_atividade'), t)
     }
     conferir('promptDeAbertura: só a PO e a Arquiteta do plano levam o pedido do Jean', ['techlead', 'qa'].every((p) => !ponte.promptDeAbertura(p, undefined, { pedido: 'o pedido' }).includes('o pedido')) && ponte.promptDeAbertura('po', undefined, { pedido: 'o pedido' }).includes('> o pedido'))
     conferir('promptDeVoltaDaTriagem sem resposta não quebra', ponte.promptDeVoltaDaTriagem(null).includes('triagem.json'))
+    // A5(a): sem o bundle fixado o molde sai sem número; com ele, com os números da ferramenta.
+    {
+      const { moldeDaSpecParaAPo, fixarTetosDosAgentes } = ponte
+      fixarTetosDosAgentes(null)
+      const semNumero = moldeDaSpecParaAPo()
+      fixarTetosDosAgentes(agentes.TETOS_DOS_AGENTES)
+      const comNumero = moldeDaSpecParaAPo()
+      conferir('moldeDaSpecParaAPo: as seis seções "SPEC — …", sem número sem o bundle e com os tetos de TETOS_DOS_AGENTES com ele', ['Objetivo', 'Escopo', 'Decidi sozinha', 'Como saber que ficou certo', 'Experiência', 'Perguntas para a Arquiteta'].every((s) => semNumero.includes(`"SPEC — ${s}"`)) && !/até \d/.test(semNumero) && comNumero.includes(`(até ${agentes.TETOS_DOS_AGENTES.secaoDoRegistro} caracteres cada)`) && comNumero.includes(`(até ${agentes.TETOS_DOS_AGENTES.secaoDeDiscovery})`), comNumero)
+    }
+  }
+
+  // =========================================================================
+  console.log('\n(11b) Avaliação de 30/10 — A1: a triagem nova com a memória do plano; A5(b): os critérios de código numa linha só para a QA')
+  // =========================================================================
+  {
+    limpar()
+    const svc = ate('executando')
+    const pasta = pastaViva()
+    writeFileSync(join(pasta, 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'O campo Y trava', fase: 1, bloqueia: false, achados: [] }))
+    svc.abrirTriagem()
+    const longa = 'A causa do 401 está em SemSessaoDoLegadoException.php:15 e em tests/Pest.php:12. '.repeat(60)
+    appendFileSync(join(pasta, 'historico.md'), `\n## Discovery — o que existe hoje (10:23)\n\n${longa}FIM-DO-DISCOVERY\n\n## Decisão — build do Web (10:40)\n\nO build do Web entra como fase 3.\n\n## Nota solta (10:41)\n\nIsto não é discovery nem decisão.\n`, 'utf8')
+    // O spec.json é do handler de `aprovar_spec` (arquiteta.ts), não do serviço: aqui ele nasce à mão, com a decisão da PO.
+    writeFileSync(join(pasta, 'spec.json'), JSON.stringify({ criterios: [{ id: 'C1', provaPor: 'tela', texto: 'quando abro a tela, vejo a lista' }], spec: { decisoes: ['Paginação fica para depois'] } }, null, 2))
+    const t = ponte.promptDeAbertura('arquiteta', 'triagem', { pasta, decisoesDoPlano: 'nada além do pedido; o build do Web entra na fase 3', complementos: '- no cartão "Rodei o reload" (techlead): o host é cdn, não c5' })
+    const secao = (titulo) => { const i = t.indexOf(`### ${titulo}`); if (i < 0) return ''; const f = t.indexOf('\n### ', i + 4); return t.slice(i, f < 0 ? undefined : f) }
+    const discovery = secao('Discovery do plano')
+    const decisoes = secao('Decisões em vigor')
+    conferir('A1(b): a abertura NOVA da triagem tem a seção "Discovery do plano" com as seções de discovery/decisão do historico.md (e sem a nota solta)', discovery.includes('SemSessaoDoLegadoException.php:15') && discovery.includes('FIM-DO-DISCOVERY') && discovery.includes('O build do Web entra como fase 3') && !discovery.includes('Isto não é discovery'), discovery.slice(0, 400))
+    // O teto vale para o corpo; o título da seção (~120) e a nota do corte (~100) ficam por fora.
+    conferir('A1(b): teto de 2.500 do fim para o começo — a seção recente inteira, a longa cortada pelo INÍCIO (o fim fica)', discovery.length <= 2500 + 300 && discovery.includes('cortado no início') && discovery.indexOf('cortado no início') < discovery.indexOf('FIM-DO-DISCOVERY'), `${discovery.length}: ${discovery.slice(0, 300)}`)
+    conferir('A1(b): a seção "Decisões em vigor" traz a decisão da SPEC, a do gate do plano e o complemento do Jean', decisoes.includes('(SPEC) Paginação fica para depois') && decisoes.includes('(plano, aprovar_plano) nada além do pedido; o build do Web entra na fase 3') && decisoes.includes('o host é cdn, não c5'), decisoes)
+    conferir('A1(c): a linha fixa "antes de perguntar_ao_jean, diga no cartão o que conferiu" está na abertura (nova e retomada)', t.includes('Antes de `perguntar_ao_jean`, diga no cartão o que conferiu (`observar_projeto`, `estado_da_atividade`, o que está no ar)') && ponte.promptDeAbertura('arquiteta', 'triagem', { pasta, sessao: 'retomada' }).includes('Antes de `perguntar_ao_jean`, diga no cartão o que conferiu'))
+    conferir('A1(b): a RETOMADA (mesma conversa do plano) não repete o discovery nem as decisões', !ponte.promptDeAbertura('arquiteta', 'triagem', { pasta, sessao: 'retomada' }).includes('### Discovery do plano'))
+    conferir('A1(b): sem discovery no historico.md e sem decisão nenhuma, as seções dizem isso em vez de sumir', ponte.discoveryDoHistorico('# só o pedido\n\n## História da atividade\n\nx').includes('não tem seção de discovery') && ponte.decisoesEmVigor({}).includes('nenhuma decisão registrada'))
+    conferir('decisoesEmVigor respeita o teto de 1.200', ponte.decisoesEmVigor({ spec: { spec: { decisoes: Array.from({ length: 30 }, (_, i) => `decisão ${i} ${'x'.repeat(120)}`) } } }).length <= 1300)
+    conferir('decisoesDoPlanoNoJsonl: a ÚLTIMA pergunta gate-plano desde a criação da atividade; as anteriores (outra atividade) não', ponte.decisoesDoPlanoNoJsonl([{ event: 'pergunta', tipo: 'gate-plano', decisoes: 'velha', em: '2026-10-01T00:00:00.000Z' }, { event: 'pergunta', tipo: 'gate-spec', decisoes: 'da spec', em: '2026-10-30T10:00:00.000Z' }, { event: 'pergunta', tipo: 'gate-plano', decisoes: 'a de agora', em: '2026-10-30T10:30:00.000Z' }], '2026-10-30T09:00:00.000Z') === 'a de agora' && ponte.decisoesDoPlanoNoJsonl([], '') === '')
+
+    // A5(b): a QA não recebe os critérios de código um a um.
+    const pastaQa = join(home, 'qa-abertura')
+    mkdirSync(pastaQa, { recursive: true })
+    writeFileSync(join(pastaQa, 'spec.json'), JSON.stringify({ criterios: [{ id: 'C1', provaPor: 'tela', texto: 'quando abro a tela, vejo a lista' }, { id: 'C2', provaPor: 'codigo', texto: 'o repositório não traduz o legado' }, { id: 'C3', provaPor: 'codigo', texto: 'o teste do Web passa' }, { id: 'C4', provaPor: 'api', texto: 'GET devolve cinco itens' }] }))
+    writeFileSync(join(pastaQa, 'plano.json'), JSON.stringify({ fases: [{ numero: 1, nome: 'Tela', instrucao: 'x', atende: ['C1'], comoProvar: 'abra /itens e veja a lista' }] }))
+    const qa = ponte.promptDeAbertura('qa', undefined, { pasta: pastaQa })
+    conferir('A5(b): a abertura da QA lista só tela/api com o comoProvar e UMA linha para os de código, com a frase da Frente B', qa.includes('- C1 [tela]: quando abro a tela') && qa.includes('como provar (fase 1 «Tela»): abra /itens') && qa.includes('- C4 [api]:') && qa.includes('- Critérios de código (C2, C3): ficam com o review e a conferência da publicação; não entram no seu veredito.') && !qa.includes('C2 [codigo]') && !qa.includes('nao-testavel-aqui é o esperado'), qa.slice(0, 1200))
+    rmSync(pastaQa, { recursive: true, force: true })
   }
 
   // =========================================================================
@@ -1325,6 +1379,29 @@ try {
       svc.gravarSessaoDoPapel('arquiteta', 'sessao-antiga') // a corrida anterior gravou a sessão nova no lugar dela
       const r2 = await rodar(await importarPonte('sessao-do-techlead'), { pedido: 'Retomada automática: continue de onde parou.', mensagemJean: 'quero uma lista de itens', roteiro: [{}] })
       conferir('...sem contexto grande, retoma a sessão da Arquiteta mesmo com o lançador trazendo a de outro papel; o prompt leva o lançador junto', r2.pernas[0].resume === 'sessao-antiga' && r2.pernas[0].prompt.includes('a MESMA conversa do plano') && r2.pernas[0].prompt.includes('Retomada automática') && !r2.eventos.some((e) => e.event === 'sessao-nova'), `${r2.pernas[0].resume} ${r2.pernas[0].prompt.slice(-200)}`)
+    }
+    // A1(a) (avaliação de 30/10): com 200 mil de contexto, a triagem que vai ao Opus (bloqueia) RETOMA a sessão do plano (teto dela, 400 mil);
+    // a triagem comum, em Haiku, nasce nova (teto 150 mil) — e nasce com o discovery e as decisões inline.
+    limpar()
+    {
+      const jsonl200k = `${[{ event: 'sessao', sessionId: 'sessao-antiga', ator: 'arquiteta' }, { event: 'uso', ator: 'arquiteta', entrada: 5, cacheEscrita: 0, cacheLeitura: 200_000 }].map((e) => JSON.stringify(e)).join('\n')}\n`
+      const svc = ate('executando')
+      svc.gravarSessaoDoPapel('arquiteta', 'sessao-antiga')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: true, achados: [] }))
+      svc.abrirTriagem()
+      writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonl200k)
+      const opus = await rodar(await importarPonte('sessao-do-techlead'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{}] })
+      conferir('A1(a): triagem que bloqueia (Opus) com 200 mil de contexto RETOMA a sessão do plano em Opus, sem sessao-nova', opus.pernas[0].resume === 'sessao-antiga' && /opus/.test(opus.pernas[0].model) && !opus.eventos.some((e) => e.event === 'sessao-nova'), JSON.stringify({ resume: opus.pernas[0].resume, model: opus.pernas[0].model, novas: opus.eventos.filter((e) => e.event === 'sessao-nova') }))
+      limpar()
+      const svc2 = ate('executando')
+      svc2.gravarSessaoDoPapel('arquiteta', 'sessao-antiga')
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: false, achados: [] }))
+      svc2.abrirTriagem()
+      appendFileSync(join(pastaViva(), 'historico.md'), '\n## Discovery — o que existe hoje (10:23)\n\nA rota /itens já existe em routes/web.php:40.\n', 'utf8')
+      writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonl200k)
+      const haiku = await rodar(await importarPonte('sessao-do-techlead'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{}] })
+      const nova = haiku.eventos.find((e) => e.event === 'sessao-nova')
+      conferir('A1(a): a triagem comum (Haiku) com os mesmos 200 mil nasce nova (teto 150 mil) — e a abertura nova traz o discovery do plano', haiku.pernas[0].resume === undefined && /haiku/.test(haiku.pernas[0].model) && nova?.motivo === 'contexto-grande' && nova.teto === 150_000 && haiku.pernas[0].prompt.includes('### Discovery do plano') && haiku.pernas[0].prompt.includes('routes/web.php:40') && haiku.pernas[0].prompt.includes('### Decisões em vigor'), JSON.stringify({ resume: haiku.pernas[0].resume, model: haiku.pernas[0].model, nova, prompt: haiku.pernas[0].prompt.slice(0, 300) }))
     }
 
     // (d) a reserva: a retomada/fork que não abre
@@ -2068,7 +2145,8 @@ try {
     writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: 'http://127.0.0.1:47840/preview/teste-lista/', entrada: 'http://127.0.0.1:47840/preview/teste-lista/entrar?cliente=demo', login: 'preview', subidoEm: '2026-10-28T10:00:00.000Z', repositorio: 'web' }))
     const r = await rodar(ponte)
     const p = r.pernas[0].prompt
-    conferir('QA: cada critério com provaPor e o comoProvar INTEIRO da fase que o atende; o de código diz nao-testavel-aqui', p.includes('C1 [tela]: quando abro a tela, vejo a lista') && p.includes('como provar (fase 1 «Tela da lista»): Abra /itens no preview com o login "preview" e veja a lista. O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.') && p.includes('como provar (fase 2 «API da lista»): GET /api/itens devolve 200 com cinco itens.') && p.includes('C3 [codigo]') && p.includes('nao-testavel-aqui é o esperado'), p)
+    // Avaliação de 30/10 (A5b): o critério de código NÃO é listado um a um — vira a linha-resumo única (a frase da Frente B), fora do veredito.
+    conferir('QA: cada critério tela/api com provaPor e o comoProvar INTEIRO da fase que o atende; os de código numa linha só, fora do veredito', p.includes('C1 [tela]: quando abro a tela, vejo a lista') && p.includes('como provar (fase 1 «Tela da lista»): Abra /itens no preview com o login "preview" e veja a lista. O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.') && p.includes('como provar (fase 2 «API da lista»): GET /api/itens devolve 200 com cinco itens.') && !p.includes('C3 [codigo]') && p.includes('- Critérios de código (C3): ficam com o review e a conferência da publicação; não entram no seu veredito.') && !p.includes('nao-testavel-aqui é o esperado'), p)
     conferir('QA: a entrada do preview de pé (a URL completa), a raiz, o login "preview" e a frase "entre por esta URL, não pelo login da ficha"', p.includes('De pé — entre por: http://127.0.0.1:47840/preview/teste-lista/entrar?cliente=demo (raiz do preview: http://127.0.0.1:47840/preview/teste-lista/) — login "preview" · repositório web') && p.includes('No preview, entre por esta URL, não pelo login da ficha'), p)
     conferir('QA: o que o plano avisou sobre o preview (as frases do comoProvar que o citam)', p.includes('O que o plano avisou sobre o preview') && p.includes('(fase 1) O preview não alcança o Ctrl-e: o C2 se prova no teste05, OS de id 17.'), p)
     conferir('QA: a ficha (hosts, logins por nome, ambiente de teste) e o fecho pede o veredito; sem "Leia"', p.includes('hosts: teste.local') && p.includes('"admin" (o administrador do Ctrl-e) — tela de login: http://teste.local/login') && p.includes('ambiente de teste: teste05') && p.includes('entregue com `entregar_veredito_qa`') && !/[Ll]eia (na pasta|`spec\.json`|`plano\.json`|`qa\.json`)/.test(p) && !p.includes('qa.json: a rodada anterior'), p)

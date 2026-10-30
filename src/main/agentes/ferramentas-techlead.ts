@@ -143,6 +143,13 @@ export const ESQUEMA_JULGAR_FASE = {
     .optional()
     .describe(
       'Só quando o diff da fase tocou um arquivo de teste ALÉM do decidido em decidir_teste: UMA linha dizendo por que (contrato mudado e o teste de quem o usa; molde compartilhado). Sem isto, passou: true é recusado com a lista dos testes extras — reprove (passou: false) e mande o dev tirá-los.'
+    ),
+  // Avaliação de 30/10 (C3): o teste da fase NÃO iniciou (exit 255/127, ou falha em < 1 s) e o techlead aprova mesmo assim — só com a outra evidência dita.
+  teste_nao_rodou_porque: z
+    .string()
+    .optional()
+    .describe(
+      `Só quando o pacote disse "o teste NÃO rodou" (exit 255/127, ou saiu diferente de 0 em menos de 1 s): até ${TETOS_DOS_AGENTES.testeNaoRodouPorque} caracteres com o motivo E a outra evidência que prova a fase (um comando que você rodou, uma prova em provas/). Sem isto, passou: true é recusado. Se o ambiente não roda o teste, o caminho é pedir_triagem, não aprovar.`
     )
 }
 
@@ -165,10 +172,11 @@ export function julgarFase(
     padroes_conferidos?: boolean
     diff_lido?: boolean
     testes_extras_justificados?: string
+    teste_nao_rodou_porque?: string
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
-  const { numero, passou, achados = [], ja_existia, padroes_conferidos, diff_lido, testes_extras_justificados } = args
+  const { numero, passou, achados = [], ja_existia, padroes_conferidos, diff_lido, testes_extras_justificados, teste_nao_rodou_porque } = args
   let veredito = typeof args.veredito === 'string' ? args.veredito : ''
   // Veredito maior que a linha não é recusado de vez: o excesso é a saída crua, que já mora em `fases/` e em `provas/`.
   const problema = ctx.validarTetos(
@@ -229,10 +237,32 @@ export function julgarFase(
   }
   // Item 12 do PENDENCIAS-V2 (REIN 27/10): o techlead aprovava pelo `--stat`, e os dois `corrige` do 1º review estavam no diff.
   // `executar_fase` passou a devolver o diff inteiro da fase; aprovar sem dizer que o leu é recusado. Fase de ambiente não tem diff.
-  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && diff_lido !== true) {
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && !fase.medicao && diff_lido !== true) {
     return recusa(
-      `a fase ${numero} ("${fase.nome}"): leia o diff devolvido por executar_fase (bloco "Diff desta fase"; o inteiro em fases/fase-${numero}.diff) e diga em \`veredito\` o que conferiu contra os padrões — é a sua revisão técnica do que o dev fez, o review final não olha fase por fase. Chame julgar_fase de novo com "diff_lido": true.`
+      `a fase ${numero} ("${fase.nome}"): leia o diff devolvido por executar_fase (bloco "Diff desta fase" quando coube na resposta; o inteiro em fases/fase-${numero}.diff, com Read) e diga em \`veredito\` o que conferiu contra os padrões — é a sua revisão técnica do que o dev fez, o review final não olha fase por fase. Chame julgar_fase de novo com "diff_lido": true.`
     )
+  }
+  // Avaliação de 30/10 (C2): a fase de MEDIÇÃO não muda código — com arquivo tocado ela não fecha como ok.
+  if (passou && fase.medicao && fase.estado === 'em-curso' && !fechaPelaTriagem && (fase.arquivosTocados?.length ?? 0) > 0) {
+    return recusa(
+      `a fase ${numero} ("${fase.nome}") é de MEDIÇÃO (só roda comandos) e o diff dela tocou ${fase.arquivosTocados!.length} arquivo(s): ${fase.arquivosTocados!.map((c) => `\`${c}\``).join(', ')}. ` +
+        'Fase de medição não fecha ok com mudança de código: reprove (passou: false) e rode executar_fase de novo com a instrução "desfaça a mudança (git checkout -- <arquivo>) e só rode o comando" — se a mudança é necessária, ela é uma fase de correção (acrescentar_fase), não medição.'
+    )
+  }
+  // Avaliação de 30/10 (C3, executor/techlead): o teste que NÃO iniciou não é "passou". Na P2b o harness rodou `php artisan test` no host
+  // (exit 255 em < 1 s) em 7 fases e o techlead aprovou pelo relato. Com `testeDaFase.semTeste`, aprovar exige a outra evidência dita.
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.testeDaFase?.semTeste) {
+    const motivo = teste_nao_rodou_porque?.trim() ?? ''
+    const t = fase.testeDaFase
+    if (!motivo) {
+      return recusa(
+        `a fase ${numero} ("${fase.nome}"): o teste da fase NÃO rodou${t ? ` (\`${t.comando}\` saiu ${t.codigo} em ${t.ms} ms${t.saida ? `: ${t.saida.split('\n').slice(-3).join(' | ').slice(0, 200)}` : ''})` : ''} — exit 255/127 ou falha em menos de 1 s é teste que não iniciou, não teste que falhou. ` +
+          `"passou": true só com \`teste_nao_rodou_porque\` (até ${TETOS_DOS_AGENTES.testeNaoRodouPorque} caracteres: o motivo e a OUTRA evidência que prova a fase). Se o problema é o ambiente (sem PHP/docker nesta máquina, sem banco), não aprove: pedir_triagem (bloqueia: true) com a saída acima — a Arquiteta decide o corredor ou uma fase de medição.`
+      )
+    }
+    const tetoDoMotivo = ctx.validarTetos({ teste_nao_rodou_porque: motivo }, { teste_nao_rodou_porque: [10, TETOS_DOS_AGENTES.testeNaoRodouPorque, 'diga o motivo e a outra evidência, não uma palavra.', 'uma frase: o motivo e a outra evidência.'] })
+    if (tetoDoMotivo) return recusa(tetoDoMotivo)
+    veredito = `${veredito} [teste não rodou: ${motivo}]`
   }
 
   // G.29 melhorias por agente, bloco 1: as duas cobranças MECÂNICAS de `passou: true` — a verificação do projeto que passava e
@@ -643,8 +673,9 @@ export type GanchosDaDecisaoDeTeste = {
 }
 
 /** Fase que precisa do teste decidido antes de rodar: toda fase de código do techlead. Ambiente, documentação e só-comentário dispensam. */
-export function faseExigeTesteDecidido(fase: Pick<Fase, 'tipo' | 'documentacao' | 'so_comentario'>): boolean {
-  return fase.tipo !== 'ambiente' && !fase.documentacao && !fase.so_comentario
+export function faseExigeTesteDecidido(fase: Pick<Fase, 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>): boolean {
+  // Avaliação de 30/10 (C2): a fase de medição não escreve teste — o comando dela é o do campo `teste` (a suíte, uma contagem).
+  return fase.tipo !== 'ambiente' && !fase.documentacao && !fase.so_comentario && !fase.medicao
 }
 
 /** Caminho relativo de teste, normalizado (barras, `./` e maiúsculas fora) para comparar. */
@@ -1156,6 +1187,32 @@ export type PacoteDaFase = { texto: string; gravou: boolean; tocados: string[]; 
 
 /** Item 12: quantos caracteres do diff da fase vão no retorno de `executar_fase`; acima disso, o começo mais o caminho do arquivo. */
 export const TETO_DO_DIFF_NO_PACOTE = 20_000
+/** Avaliação de 30/10 (C5): o diff da fase só vai INLINE até aqui; acima, arquivos com +/− e o caminho de `fases/fase-N.diff`. */
+export const TETO_DO_DIFF_INLINE_NO_PACOTE: number = TETOS_DOS_AGENTES.diffInlineNoPacote
+
+/**
+ * Avaliação de 30/10 (C5, techlead): o relato do dev RESUMIDO para a resposta de `executar_fase`/`executar_fases` — cabeça e cauda
+ * dentro de `teto`, com o caminho do relato inteiro (`fases/fase-N.resumo.md`). Relato que cabe volta como veio.
+ */
+export function resumirRelatoDoDev(relato: string, numero: number, teto: number = TETOS_DOS_AGENTES.relatoDoDevNoPacote): string {
+  const t = relato.trim()
+  if (t.length <= teto) return t
+  const cabeca = Math.max(200, Math.floor(teto * 0.65))
+  const cauda = Math.max(100, teto - cabeca)
+  return `${t.slice(0, cabeca).trimEnd()}\n\n[… relato do dev com ${t.length} caracteres, resumido (avaliação de 30/10, C5): o inteiro está em fases/fase-${numero}.resumo.md — leia com Read se o que falta importa …]\n\n${t.slice(-cauda).trimStart()}`
+}
+
+/** C5: linhas acrescentadas/removidas de um bloco de diff (sem os cabeçalhos `+++`/`---`). */
+function maisMenosDoBloco(bloco: string): { mais: number; menos: number } {
+  let mais = 0
+  let menos = 0
+  for (const l of bloco.split('\n')) {
+    if (l.startsWith('+++') || l.startsWith('---')) continue
+    if (l.startsWith('+')) mais++
+    else if (l.startsWith('-')) menos++
+  }
+  return { mais, menos }
+}
 
 /**
  * Grava `fases/fase-N.diff` (o diff ACUMULADO da atividade, o mesmo que o revisor de fundo gravava em `aoFaseOk`) e
@@ -1171,10 +1228,10 @@ export const TETO_DO_DIFF_NO_PACOTE = 20_000
  */
 export function gravarPacoteDaFase(
   a: Pick<Atividade, 'pasta'>,
-  fase: Pick<Fase, 'numero' | 'tentativa'>,
+  fase: Pick<Fase, 'numero' | 'tentativa'> & Partial<Pick<Fase, 'testeDecidido' | 'medicao'>>,
   diffAtual: string,
   resumoDoDev: string,
-  opcoes: { anterior?: string; soCaminhosCom?: (caminho: string) => boolean } = {}
+  opcoes: { anterior?: string; soCaminhosCom?: (caminho: string) => boolean; tetoDoDiffInline?: number } = {}
 ): PacoteDaFase {
   const pastaFases = join(a.pasta, 'fases')
   try {
@@ -1182,10 +1239,14 @@ export function gravarPacoteDaFase(
     const anterior = opcoes.anterior ?? snapshotAnterior(pastaFases, fase.numero)
     const filtro = opcoes.soCaminhosCom ?? (() => true)
     const tocados = arquivosTocadosNaFase(anterior, diffAtual).filter(filtro)
-    const diffDaFase = [...blocosDoDiff(blocosTocadosEntreSnapshots(anterior, diffAtual))]
-      .filter(([caminho]) => filtro(caminho))
-      .map(([, bloco]) => (bloco.endsWith('\n') ? bloco : `${bloco}\n`))
-      .join('')
+    const blocosDaFase = [...blocosDoDiff(blocosTocadosEntreSnapshots(anterior, diffAtual))].filter(([caminho]) => filtro(caminho))
+    const diffDaFase = blocosDaFase.map(([, bloco]) => (bloco.endsWith('\n') ? bloco : `${bloco}\n`)).join('')
+    // Avaliação de 30/10 (C5): +/− por arquivo — é o que fica no pacote quando o diff não cabe inline.
+    const maisMenos = new Map(blocosDaFase.map(([caminho, bloco]) => [caminho, maisMenosDoBloco(bloco)]))
+    const rotuloDoArquivo = (c: string): string => {
+      const mm = maisMenos.get(c)
+      return mm ? `\`${c}\` (+${mm.mais} −${mm.menos})` : `\`${c}\``
+    }
     writeFileSync(join(pastaFases, `fase-${fase.numero}.diff`), diffAtual, 'utf8')
     writeFileSync(
       join(pastaFases, `fase-${fase.numero}.resumo.md`),
@@ -1193,17 +1254,26 @@ export function gravarPacoteDaFase(
       'utf8'
     )
     const stat = statDoDiff(diffAtual)
-    const cortado = diffDaFase.length > TETO_DO_DIFF_NO_PACOTE
-    const blocoDoDiff = diffDaFase.trim()
-      ? `\n**Diff desta fase** (é a sua revisão técnica do que o dev fez: leia-o contra os padrões e a instrução antes de julgar_fase, e declare \`diff_lido: true\`${cortado ? `; cortado em ${TETO_DO_DIFF_NO_PACOTE} caracteres — diff completo em fases/fase-${fase.numero}.diff: leia o resto com observar_projeto` : ''}):\n\`\`\`diff\n${(cortado ? diffDaFase.slice(0, TETO_DO_DIFF_NO_PACOTE) : diffDaFase).replace(/```/g, "'''")}\n\`\`\``
-      : ''
+    // Avaliação de 30/10 (C5): o diff INLINE só quando cabe no teto (3 mil por padrão; menor num conjunto de várias fases) — acima disso
+    // o techlead lê `fases/fase-N.diff` com Read. Na quinta atividade da REIN o pacote de 20 mil por fase levou o contexto a 420 mil.
+    const tetoInline = Math.max(0, opcoes.tetoDoDiffInline ?? TETO_DO_DIFF_INLINE_NO_PACOTE)
+    const cabeInline = diffDaFase.length <= tetoInline
+    const blocoDoDiff = !diffDaFase.trim()
+      ? ''
+      : cabeInline
+        ? `\n**Diff desta fase** (é a sua revisão técnica do que o dev fez: leia-o contra os padrões e a instrução antes de julgar_fase, e declare \`diff_lido: true\`):\n\`\`\`diff\n${diffDaFase.replace(/```/g, "'''")}\n\`\`\``
+        : `\n**Diff desta fase** NÃO veio inline (${diffDaFase.length} caracteres, acima do teto de ${tetoInline}; avaliação de 30/10, C5): leia \`fases/fase-${fase.numero}.diff\` com Read ANTES de julgar_fase — os blocos dos arquivos acima — e só então declare \`diff_lido: true\`.`
+    const cabecalho =
+      `tentativa ${fase.tentativa}` +
+      (fase.medicao ? ' · fase de MEDIÇÃO (não muda código)' : '') +
+      (fase.testeDecidido ? ` · teste decidido: ${fase.testeDecidido.arquivo}${fase.testeDecidido.caso ? ` / ${fase.testeDecidido.caso}` : ''} (${fase.testeDecidido.situacao})` : '')
     return {
       gravou: true,
       tocados,
       diffDaFase,
       texto:
-        `**Pacote da fase ${fase.numero}** (snapshot do diff em \`fases/fase-${fase.numero}.diff\`, resumo do dev em \`fases/fase-${fase.numero}.resumo.md\`):\n` +
-        `Arquivos que ESTA fase tocou: ${tocados.length ? tocados.map((c) => `\`${c}\``).join(', ') : '(nenhum — o diff não mudou em relação ao marco anterior)'}\n` +
+        `**Pacote da fase ${fase.numero}** (${cabecalho} · snapshot do diff em \`fases/fase-${fase.numero}.diff\`, relato inteiro do dev em \`fases/fase-${fase.numero}.resumo.md\`):\n` +
+        `Arquivos que ESTA fase tocou: ${tocados.length ? tocados.map(rotuloDoArquivo).join(', ') : '(nenhum — o diff não mudou em relação ao marco anterior)'}\n` +
         `git diff --stat (acumulado da atividade, arquivos novos incluídos):\n\`\`\`\n${stat}\n\`\`\`${blocoDoDiff}`
     }
   } catch (err) {

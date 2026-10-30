@@ -208,6 +208,29 @@ export function linhaDosTetosDaPerna(papel, momento) {
     return ''
   }
 }
+/** Avaliação de 30/10 (PO): a tabela `TETOS_DOS_AGENTES` do bundle, para o molde da SPEC na abertura da PO citar os números da ferramenta (nunca copiados à mão). */
+let tetosDosAgentes = null
+export function fixarTetosDosAgentes(tetos) {
+  tetosDosAgentes = tetos && typeof tetos === 'object' ? tetos : null
+}
+
+/**
+ * Avaliação de 30/10 (PO): o molde da SPEC na ABERTURA da PO — a seção "Experiência" saiu incompleta em 3 de 4 atividades e a SPEC
+ * passou do teto em 3 de 4, porque o molde e os tetos só apareciam na recusa de `aprovar_spec`/`registrar_atividade`. Os números vêm
+ * de `TETOS_DOS_AGENTES` (`fixarTetosDosAgentes`); sem o bundle, o molde sai sem número. Exportada para o teste.
+ */
+export function moldeDaSpecParaAPo() {
+  const T = tetosDosAgentes ?? {}
+  const secao = Number.isFinite(T.secaoDoRegistro) ? ` (até ${T.secaoDoRegistro} caracteres cada)` : ''
+  const discovery = Number.isFinite(T.secaoDeDiscovery) ? ` (até ${T.secaoDeDiscovery})` : ''
+  return (
+    `Molde da SPEC — grave por seção desde a primeira chamada: \`secao: "SPEC — Escopo"\` (uma seção por \`registrar_atividade\`; o SPEC.md acumula e a última versão de cada seção vale)${secao}: ` +
+    '"SPEC — Objetivo" (o que muda para quem usa); "SPEC — Escopo" (dentro / fora); "SPEC — Decidi sozinha" (só produto — nada de estado, campo, coluna, tabela, arquivo ou função); ' +
+    '"SPEC — Como saber que ficou certo" (C1, C2… uma por linha, "quando X, Y deve acontecer"); "SPEC — Experiência" (fluxo numerado, os textos que a pessoa lê entre aspas, o que muda em cada tela e um cenário "Cn: quando … então …" por critério de tela/API); ' +
+    `"SPEC — Perguntas para a Arquiteta" (um item por linha: o como, que é dela). O discovery (o que existe hoje, medidas, caminhos) NÃO vai na SPEC: seção à parte "Discovery — o que existe hoje"${discovery}. ` +
+    'Massa de teste citada no pedido (uma OS, um id) vira "a confirmar pela QA", não critério fixo. Com critério de tela/API, olhe a experiência antes de `aprovar_spec`: ao menos um `ver_tela` ou um `chamar_api` GET.'
+  )
+}
 /**
  * `texto` + a linha das ferramentas (quando há lista), separados por linha em branco; logo abaixo dela, na linha seguinte, os tetos de
  * texto das ferramentas do papel (o limite só aparecia NA recusa: 20 recusas de forma na quinta atividade da REIN, cada uma uma volta
@@ -1521,7 +1544,7 @@ function secaoDasFasesDaTriagem(pasta, fases, triagem) {
  * que a fase mexeu. Não vira só um apontamento ("leia triagem.json") porque ela não tem `Read`: teria de gastar as duas
  * observações do teto para ler um arquivo de poucas linhas, que é o defeito que o item 9 tirou.
  */
-function aberturaInlineDaTriagem(pasta, { retomada = false, ferramentas = [] } = {}) {
+function aberturaInlineDaTriagem(pasta, { retomada = false, ferramentas = [], decisoesDoPlano = '', complementos = '' } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const triagem = lerJsonSeguro(join(pasta, 'triagem.json'))
   const achados = lerAchadosDaPasta(pasta)
@@ -1535,21 +1558,97 @@ function aberturaInlineDaTriagem(pasta, { retomada = false, ferramentas = [] } =
   const textoDosAchados = (itensDeAchado.length ? listarComLimite(itensDeAchado, 4000, 'achados') : '(nenhum achado citado nem bloqueio aberto)') +
     (faltantes.length ? `\n(citados e não encontrados em fases/achados.jsonl: ${faltantes.join(', ')})` : '')
   const criterios = criteriosDaPasta(pasta, atividade)
+  // Avaliação de 30/10 (triagem): a sessão NOVA (contexto passou do teto, 4 de 6 atividades) nascia só com triagem.json, fases e
+  // critérios — sem o discovery do plano nem as decisões em vigor, e decidiu errado em 3 (git reset --hard, "o Web não mudou").
+  const memoriaDoPlano = retomada
+    ? []
+    : [
+        { titulo: 'Discovery do plano (historico.md: o que o plano mediu — as seções de discovery/evidência, as mais recentes por último)', texto: discoveryDoPlanoNaPasta(pasta) },
+        { titulo: 'Decisões em vigor (spec.json, o gate do plano e o que o Jean escreveu nos cartões)', texto: decisoesEmVigorNaPasta(pasta, { decisoesDoPlano, complementos }) }
+      ]
   return comporComTeto({
-    abertura: retomada
+    abertura: `${retomada
       ? 'Você é a Arquiteta, agora no momento da TRIAGEM — a MESMA conversa do plano: você já conhece o código que leu e o que decidiu. ' +
         'O contrato e as ferramentas são os da triagem. O techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
         'A ponte já leu da pasta da atividade o que é novo desde o plano (abaixo); responda com `responder_triagem`.'
       : 'Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. Comece por `estado_da_atividade`. ' +
-        'A ponte já leu da pasta da atividade o que você precisa (abaixo); responda com `responder_triagem`.',
+        'A ponte já leu da pasta da atividade o que você precisa (abaixo), inclusive o discovery do plano e as decisões em vigor; responda com `responder_triagem`.'
+    } ${FRASE_ANTES_DE_PERGUNTAR_NA_TRIAGEM}`,
     secoes: [
       { titulo: 'triagem.json (o pedido do techlead, ainda sem resposta)', texto: textoDaTriagem },
       { titulo: 'fases/achados.jsonl: os achados citados e os que bloqueiam sem destino', texto: textoDosAchados },
       { titulo: 'plano.json / atividade.json: as fases em jogo', texto: secaoDasFasesDaTriagem(pasta, fasesDaPasta(pasta, atividade), triagem) },
+      ...memoriaDoPlano,
       ...(retomada ? [] : [{ titulo: 'spec.json: os critérios', texto: criterios.length ? listarComLimite(criterios, 1800, 'critérios') : '(sem critérios gravados)' }])
     ],
     fecho: comFerramentas(FRASE_DO_TETO, 'arquiteta', 'triagem', ferramentas)
   })
+}
+
+/** Avaliação de 30/10 (triagem, item c): a linha fixa da abertura — 3 perguntas ao Jean em 5 min sobre o que a regra já respondia (A1). */
+const FRASE_ANTES_DE_PERGUNTAR_NA_TRIAGEM =
+  'Antes de `perguntar_ao_jean`, diga no cartão o que conferiu (`observar_projeto`, `estado_da_atividade`, o que está no ar) — pergunta sem conferência é o que a avaliação de 30/10 mais puniu.'
+/** Os tetos das duas seções de memória do plano na abertura da triagem (avaliação de 30/10). */
+const TETO_DISCOVERY_NA_TRIAGEM = 2500
+const TETO_DECISOES_NA_TRIAGEM = 1200
+
+/**
+ * As seções de discovery/evidência/decisão do `historico.md` (as que `registrar_atividade` grava como `## <seção> (HH:MM)`), do FIM para o
+ * começo até `teto` caracteres — o recente manda; a mais antiga que não coube é cortada pelo INÍCIO. Pura, exportada para o teste.
+ */
+export function discoveryDoHistorico(texto, teto = TETO_DISCOVERY_NA_TRIAGEM) {
+  const secoes = String(texto ?? '')
+    .replace(/\r\n/g, '\n')
+    .split(/\n(?=## )/)
+    .filter((s) => /^## [^\n]*(discovery|descobert|evid[êe]ncia|decis)/i.test(s) && !/^## História da atividade/i.test(s))
+    .map((s) => s.trim())
+  if (!secoes.length) return '(o historico.md não tem seção de discovery nem de decisão — o plano não registrou o que mediu)'
+  const escolhidas = []
+  let usado = 0
+  for (let i = secoes.length - 1; i >= 0; i--) {
+    const s = secoes[i]
+    if (usado + s.length + 2 <= teto) {
+      escolhidas.unshift(s)
+      usado += s.length + 2
+      continue
+    }
+    const sobra = teto - usado - 2
+    if (sobra > 200) escolhidas.unshift(`…(cortado no início; ${s.length - sobra} caracteres a menos — a seção inteira está no historico.md)\n${s.slice(s.length - sobra)}`)
+    else if (i < secoes.length - 1) escolhidas.unshift(`(…e mais ${i + 1} seção(ões) anterior(es) no historico.md)`)
+    break
+  }
+  return escolhidas.join('\n\n')
+}
+function discoveryDoPlanoNaPasta(pasta) {
+  return discoveryDoHistorico(lerTextoSeguro(join(pasta, 'historico.md')))
+}
+
+/**
+ * As decisões em vigor: as da SPEC (`spec.json`: `spec.decisoes`), as do gate do plano (`aprovar_plano.decisoes`, lidas do jsonl por
+ * `decisoesDoPlanoNoJsonl`) e os complementos do Jean nos cartões (`blocoDosComplementosDoJean`). Teto 1200. Pura, exportada para o teste.
+ */
+export function decisoesEmVigor({ spec = null, decisoesDoPlano = '', complementos = '' } = {}, teto = TETO_DECISOES_NA_TRIAGEM) {
+  const itens = []
+  const daSpec = Array.isArray(spec?.spec?.decisoes) ? spec.spec.decisoes : Array.isArray(spec?.decisoes) ? spec.decisoes : []
+  for (const d of daSpec) if (String(d ?? '').trim()) itens.push(`- (SPEC) ${emUmaLinha(d, 300)}`)
+  if (String(decisoesDoPlano ?? '').trim()) itens.push(`- (plano, aprovar_plano) ${emUmaLinha(decisoesDoPlano, 500)}`)
+  for (const linha of String(complementos ?? '').split('\n')) if (linha.trim()) itens.push(linha.trim().startsWith('-') ? linha.trim() : `- ${linha.trim()}`)
+  if (!itens.length) return '(nenhuma decisão registrada: SPEC sem "decidi sozinha", plano sem decisões, nenhum complemento do Jean)'
+  return listarComLimite(itens, teto, 'decisões')
+}
+function decisoesEmVigorNaPasta(pasta, extras) {
+  return decisoesEmVigor({ spec: lerJsonSeguro(join(pasta, 'spec.json')), ...extras })
+}
+
+/** O `decisoes` da ÚLTIMA pergunta `gate-plano` desta atividade no jsonl (o `aprovar_plano` o manda no cartão; `desde` corta as atividades anteriores). Pura. */
+export function decisoesDoPlanoNoJsonl(eventos, desde = '') {
+  let ultima = ''
+  for (const e of Array.isArray(eventos) ? eventos : []) {
+    if (e?.event !== 'pergunta' || e.tipo !== 'gate-plano') continue
+    if (desde && String(e.em ?? '') < desde) continue
+    if (typeof e.decisoes === 'string' && e.decisoes.trim()) ultima = e.decisoes.trim()
+  }
+  return ultima
 }
 
 /** O último bloco do REVIEW.md (o review final), entre os marcadores que `registrarReview` grava; até `max` caracteres. */
@@ -1897,21 +1996,29 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
   })
 }
 
-/** Os critérios com `provaPor` e, para cada fase que os atende, o `comoProvar` INTEIRO — é o roteiro da QA. */
+/**
+ * Os critérios com `provaPor` e, para cada fase que os atende, o `comoProvar` INTEIRO — é o roteiro da QA.
+ *
+ * Avaliação de 30/10 (QA): os critérios `provaPor: codigo` NÃO são listados um a um (21 de 36 critérios saíram "não testável aqui"
+ * porque chegavam à QA): viram UMA linha-resumo no fim — a mesma frase que `estado_da_atividade` usa (Frente B) — e ficam fora do veredito.
+ */
 function criteriosComComoProvar(pasta, atividade) {
   const spec = lerJsonSeguro(join(pasta, 'spec.json'))
   const lista = Array.isArray(spec?.criterios) && spec.criterios.length ? spec.criterios : Array.isArray(atividade?.criterios) ? atividade.criterios : []
   const fases = fasesParaOTechlead(pasta, atividade)
-  return lista
-    .filter((c) => c?.id)
+  const validos = lista.filter((c) => c?.id)
+  const deCodigo = validos.filter((c) => c.provaPor === 'codigo').map((c) => String(c.id))
+  const linhas = validos
+    .filter((c) => c.provaPor !== 'codigo')
     .map((c) => {
       const id = String(c.id).toUpperCase()
       const cabeca = `- ${c.id}${c.provaPor ? ` [${c.provaPor}]` : ''}: ${emUmaLinha(c.texto, 400)}`
-      if (c.provaPor === 'codigo') return `${cabeca}\n  (critério de código: nao-testavel-aqui é o esperado; o review final confere)`
       const delas = fases.filter((f) => f.atende.some((x) => String(x).trim().toUpperCase() === id))
       const como = delas.filter((f) => f.comoProvar?.trim()).map((f) => `  como provar (fase ${f.numero} «${f.nome}»): ${f.comoProvar.trim().replace(/\s*\n\s*/g, ' ')}`)
       return `${cabeca}\n${como.length ? como.join('\n') : '  (sem comoProvar no plano: diga isso no relato e não invente a rota)'}`
     })
+  if (deCodigo.length) linhas.push(`- Critérios de código (${deCodigo.join(', ')}): ficam com o review e a conferência da publicação; não entram no seu veredito.`)
+  return linhas
 }
 
 /** O que o plano avisou sobre o PREVIEW (as frases do `comoProvar` que o citam: o que ele não alcança, por onde entrar). */
@@ -2042,7 +2149,7 @@ export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = 
  * só o que mudou desde então. `pasta` ausente = o apontamento curto de sempre (a reserva, sem ler o disco).
  * Item 3: o plano com `pasta` traz o material inline (`aberturaInlineDoPlano`); `repositorios` são os do projeto (`{ nome, pasta }`).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, dadosCriados = '', complementos = '', ferramentas = [] } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, dadosCriados = '', complementos = '', decisoesDoPlano = '', ferramentas = [] } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
@@ -2050,15 +2157,16 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
   const fechar = (texto) => comFerramentas(texto, papel, momento, ferramentas)
   if (papel === 'techlead' && (sessao === 'fork' || sessao === 'retomada')) return promptDoTechleadEmOutraSessao(sessao, origem, pasta, ferramentas)
   if (papel === 'po') {
+    // Avaliação de 30/10 (PO): o molde da SPEC com os tetos por seção vai na abertura, não só na recusa (ver `moldeDaSpecParaAPo`).
     return fechar(
       `Você é a PO desta atividade. Sessão nova: o que vale está na pasta da atividade, não numa conversa anterior. ${comecar} ` +
         `Se já houver atividade, leia na pasta dela o \`SPEC.md\` e o \`spec.json\` (se existirem) antes de escrever qualquer coisa; ` +
-        `se não houver, entenda o pedido e abra com \`iniciar_atividade\`.${blocoDoPedido}`
+        `se não houver, entenda o pedido e abra com \`iniciar_atividade\`.\n\n${moldeDaSpecParaAPo()}${blocoDoPedido}`
     )
   }
   if (papel === 'arquiteta' && momento === 'triagem') {
     // G.29 melhorias por agente, item 9: com a pasta da atividade o conteúdo vai inline (sem ela, o apontamento curto de antes).
-    if (pasta) return aberturaInlineDaTriagem(pasta, { retomada: sessao === 'retomada', ferramentas })
+    if (pasta) return aberturaInlineDaTriagem(pasta, { retomada: sessao === 'retomada', ferramentas, decisoesDoPlano, complementos })
     return fechar(
       `Você é a Arquiteta, no momento da TRIAGEM. Sessão nova: o techlead pediu uma decisão e está parado esperando. ${comecar} ` +
         'Leia na pasta da atividade `triagem.json` (o pedido do techlead, ainda sem `resposta`), `fases/achados.jsonl`, `spec.json` e `plano.json`, ' +
@@ -3545,9 +3653,11 @@ async function carregarAgentes(contratos) {
       if (mod[n] === undefined) throw new Error(`bundle sem \`${n}\``)
     }
     fixarLinhaDosTetos(mod.linhaDosTetosDeTexto)
+    fixarTetosDosAgentes(mod.TETOS_DOS_AGENTES)
     return { agentes: mod, comporContrato, motivo: null }
   } catch (err) {
     fixarLinhaDosTetos(null)
+    fixarTetosDosAgentes(null)
     return { agentes: null, comporContrato, motivo: `agentes.bundle.mjs: ${String(err?.message || err)}` }
   }
 }
@@ -4460,9 +4570,20 @@ export async function main({
       repositorios,
       origem: origemDaVoltaDoTechlead(anterior),
       ferramentas: ferramentasDaPerna(perna),
-      ...extrasDaAberturaDaQa(perna)
+      ...extrasDaAberturaDaQa(perna),
+      ...extrasDaAberturaDaTriagem(perna)
     })
     return comOQueAcompanhou(abertura, { lancamento, literal })
+  }
+  /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
+  const extrasDaAberturaDaTriagem = (perna) => {
+    if (perna.papel !== 'arquiteta' || perna.momento !== 'triagem' || !perna.pasta) return {}
+    try {
+      const desde = String(lerJsonSeguro(join(perna.pasta, 'atividade.json'))?.criadaEm ?? '')
+      return { decisoesDoPlano: decisoesDoPlanoNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), desde), complementos: complementosDaAtividade(perna) }
+    } catch {
+      return {}
+    }
   }
 
   /**

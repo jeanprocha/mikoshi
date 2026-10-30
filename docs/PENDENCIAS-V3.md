@@ -291,6 +291,20 @@ quatro atividades; o documentador de fundo commitou a `.IA` da Api (`f254507`). 
 **Feito em 30/10 à tarde (por decisão do Jean, com `docs/AVALIACAO-FECHAMENTO-REIN.md` — "monte o lote com os itens da avaliação, por
 impacto"):** 1.38 a 1.41, 1.43 a 1.45 e a parte de prompt do 1.42. Fica com o Jean: o 1.42 (a) (a linha na ficha da Api) e a decisão do 1.42 (b).
 
+**Feito em 30/10 à noite (lote da avaliação de todos os agentes, `docs/AVALIACAO-AGENTES.md` §4 — "aplicar os pontos nos agentes"):**
+triagem com memória do plano (abertura em sessão nova com discovery e decisões; triagem em Opus retoma a sessão; "diga o que conferiu" antes de
+perguntar); a QA só recebe critérios tela/api e a conta é só deles; `entregar_veredito_qa` grava `roteiros` que andaram na ficha; a entrega à QA
+é por repositório e recusa envio com impressão digital diferente (índice do ambiente com `repositorios`/`impressao`); review sem suíte não libera
+publicação nem commit até uma fase de MEDIÇÃO (`medicao: true`; linha `Suíte:` obrigatória no veredito do revisor); teste que não iniciou
+(255/127 ou < 1 s) não é ok (`teste_nao_rodou_porque`); `aprovar_spec` exige uma olhada na experiência; `definir_fases` recusa massa concreta
+sem `consultar_ambiente`; dieta de contexto do techlead (diff inline até 3 mil, caminho do `.diff`); história final só do historiador;
+`concluir_atividade` recusa "md5 conferido" sem prova; historiador/juiz com `tools: []`, retry, custo medido e juiz no jsonl arquivado; recusa de
+forma fora da nota de contrato; documentador com teto por repositório, "Não documentei" e trailer; `vigia.log` limpo. Provas secas: lab
+"tudo certo", `test:agentes-estado` (h), `test:publicacao-no-ar` 55, `test:historiador` 19, `test:juiz` 59, `test:documentador` 9,
+`test:agentes-pernas` 416, `test:metodologia`, web 304+. NÃO provado em atividade real; a próxima atividade grande da REIN é a régua
+(metas: condução < 35%, 0 perguntas na triagem, nenhuma `sessao-nova` por contexto, juiz ordenando igual ao humano). Fica para depois:
+`conferir_correcao` rodar a suíte (hoje aceita a medição); `medir` somando o custo do fundo; a dimensão "honestidade" do juiz.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

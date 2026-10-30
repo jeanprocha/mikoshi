@@ -270,9 +270,74 @@ export async function registrarPendencias(
 // liberar_publicacao — FLUXO-V3 (30/10): o fim do momento de revisão do código, antes da publicação
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Avaliação de 30/10 (C1, revisor): a SUÍTE do review. O revisor da P2b disse "não consegui rodar a suíte (docker recusado)" e a atividade
+// foi publicada com 5 testes vermelhos. O pedido passa a exigir a linha "Suíte: rodada (…)" ou "Suíte: não rodada (…)", a plataforma a
+// extrai e grava (`Atividade.suiteDoReview`), e `liberar_publicacao`/`consolidar` recusam com "não rodada" até uma fase de MEDIÇÃO
+// (`Fase.medicao`, C2) rodar a suíte e fechar ok.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type SuiteDoVeredito = { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string }
+
+const RE_LINHA_DA_SUITE = /^[\s>*_-]*\**\s*su[íi]te\s*\**\s*[:—-]\s*\**\s*(rodada|n[ãa]o[\s-]rodada|nao-rodada)\b\s*\**\s*(.*)$/gim
+const RE_NAO_RODOU_SOLTO = /n[ãa]o consegui rodar (?:a |as? )?su[íi]tes?[^.\n]*|su[íi]te n[ãa]o (?:rodou|foi rodada|executada)[^.\n]*|n[ãa]o rodei a su[íi]te[^.\n]*/i
+
+/** A linha "Suíte: …" do veredito (a ÚLTIMA, se houver mais de uma); sem a linha, a frase solta de "não consegui rodar a suíte" vale como não rodada. */
+export function suiteDoVeredito(veredito: string): SuiteDoVeredito {
+  let ultima: RegExpExecArray | null = null
+  for (const m of veredito.matchAll(RE_LINHA_DA_SUITE)) ultima = m
+  if (ultima) {
+    const rodada = /^rodada/i.test(ultima[1] ?? '')
+    const resto = (ultima[2] ?? '').replace(/^\s*[(:—-]\s*/, '').replace(/[)*]+\s*$/, '').trim()
+    return { estado: rodada ? 'rodada' : 'nao-rodada', texto: `${rodada ? 'rodada' : 'não rodada'}${resto ? ` (${resto.slice(0, 240)})` : ''}` }
+  }
+  const solto = RE_NAO_RODOU_SOLTO.exec(veredito)
+  if (solto) return { estado: 'nao-rodada', texto: `não rodada (${solto[0].trim().slice(0, 240)})` }
+  return { estado: 'nao-declarada', texto: 'o veredito não trouxe a linha "Suíte: …"' }
+}
+
+/** A frase fixa que o pedido ao revisor leva (C1). */
+export const PEDIDO_DA_LINHA_DA_SUITE =
+  'Termine o veredito com UMA linha fixa, obrigatória: "Suíte: rodada (<N> testes, <M> vermelhos, <comando>)" ou "Suíte: não rodada (<motivo>)". A plataforma lê essa linha: sem suíte rodada a publicação e o commit ficam presos até uma fase de medição rodá-la.'
+
+/**
+ * As fases de MEDIÇÃO que respondem pela suíte do review: nascidas depois dele (`acrescentadaEm`), com o teste gravado pelo harness.
+ * `ok` = fechada ok com o teste saindo 0; `pendente` = ainda vai rodar (pendente/em curso).
+ */
+export function medicoesDaSuite(a: Pick<Atividade, 'fases' | 'suiteDoReview'>): { ok: number[]; pendentes: number[]; okSemSucesso: number[] } {
+  const desde = a.suiteDoReview?.em ?? ''
+  const medicoes = a.fases.filter((f) => f.medicao === true && (!f.acrescentadaEm || !desde || f.acrescentadaEm >= desde))
+  const ok = medicoes.filter((f) => f.estado === 'ok' && (f.testeDaFase ? f.testeDaFase.codigo === 0 && !f.testeDaFase.semTeste : false)).map((f) => f.numero)
+  const okSemSucesso = medicoes.filter((f) => f.estado === 'ok' && !ok.includes(f.numero)).map((f) => f.numero)
+  const pendentes = medicoes.filter((f) => f.estado !== 'ok').map((f) => f.numero)
+  return { ok, pendentes, okSemSucesso }
+}
+
+/**
+ * O que impede seguir quando o review disse "Suíte: não rodada" — `null` quando nada impede. `exigir: 'pendente-ou-ok'` (liberar a
+ * publicação: a medição pode estar no plano, o techlead a roda antes de publicar) ou `'ok'` (consolidar: a medição já rodou e passou).
+ */
+export function suiteDoReviewPendente(a: Pick<Atividade, 'fases' | 'suiteDoReview'>, exigir: 'pendente-ou-ok' | 'ok', comandoDaSuite?: string): string | null {
+  if (a.suiteDoReview?.estado !== 'nao-rodada') return null
+  const m = medicoesDaSuite(a)
+  if (m.ok.length) return null
+  if (exigir === 'pendente-ou-ok' && m.pendentes.length) return null
+  const comando = comandoDaSuite ? `\`${comandoDaSuite}\`` : 'o comando da suíte do repositório tocado (o `comandosDeTeste` da ficha)'
+  const semSucesso = m.okSemSucesso.length ? ` A fase de medição ${m.okSemSucesso.join(', ')} fechou ok, mas o teste dela não saiu 0 (ou não rodou): não vale como suíte verde.` : ''
+  const pendente = exigir === 'ok' && m.pendentes.length ? ` A fase de medição ${m.pendentes.join(', ')} ainda não fechou: o techlead a roda e julga antes.` : ''
+  return (
+    `o review final NÃO rodou a suíte (${a.suiteDoReview.texto}; avaliação de 30/10, C1: a P2b foi publicada com 5 testes vermelhos assim).${semSucesso}${pendente} ` +
+    `Antes de ${exigir === 'ok' ? 'consolidar' : 'liberar'}: acrescente uma FASE DE MEDIÇÃO — acrescentar_fase com medicao: true, origem review, teste com ${comando} entre crases, instrução "rode só o comando e relate a contagem; não altere arquivo" — ${exigir === 'ok' ? 'o techlead a roda, julga ok e entrega de novo; então consolide' : 'ela é aceita depois da rodada de correção, e o techlead a roda antes de publicar'}. ` +
+    'Se a suíte não roda nesta máquina de jeito nenhum, registre a pendência com o motivo (registrar_pendencias, título com "suíte") e diga em nao_confirmado — não afirme que passou.'
+  )
+}
+
 export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
+  // Avaliação de 30/10 (C1): review sem suíte não libera — a medição precisa estar no plano (o techlead a roda antes de publicar).
+  const suite = suiteDoReviewPendente(a, 'pendente-ou-ok')
+  if (suite) return recusa(suite)
   // Achado [bloqueia]/[corrige] do review final sem destino (fase de correção ou pendência) não libera: depois daqui não há segundo
   // review, e o que ficou sem destino seria descoberto só na QA — em homologação, com republicação (o caso da quinta atividade).
   // `registrar_pendencias` e `achados_resolvidos` dão a baixa em `resolvido`; o que ficou sem ela está sem destino.
@@ -285,7 +350,56 @@ export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
   }
   const r = ctx.atividades.liberarPublicacao()
   if (!r.ok) return recusa(r.mensagem)
-  return sucesso(`${r.mensagem}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
+  const avisoDaSuite = a.suiteDoReview?.estado === 'nao-declarada' ? '\n\n⚠ O veredito do review não trouxe a linha "Suíte: …" (não declarada): a liberação seguiu, mas o fechamento não tem prova de que a suíte rodou — se o revisor não a rodou, acrescente uma fase de medição.' : ''
+  return sucesso(`${r.mensagem}${avisoDaSuite}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Avaliação de 30/10 (C6, Arquiteta do fechamento): PROVA ANTES DE AFIRMAR. A conclusão da sexta atividade da REIN disse que o md5 da
+// `app` estava "conferido" sem prova nenhuma na pasta. A conferência de impressão digital deixa rastro: a fase de ambiente com "igual
+// nos dois lados" (BR, `ponte/ambiente.mjs`) ou a prova `provas/publicacao-*` de `publicar_no_ambiente`. Sem rastro, "conferido" não entra.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const TERMO_DE_IMPRESSAO = '(?:md5(?:sum)?|impress[ãa]o digital|hash|checksum|sha-?\\d*)'
+const AFIRMA_CONFERENCIA = new RegExp(
+  `\\b(?:conferi(?:d[oa]s?|mos)?|confirmad[oa]s?|validad[oa]s?|verificad[oa]s?|bate(?:u|m|ndo)?)\\b[^.;\\n]{0,80}\\b${TERMO_DE_IMPRESSAO}\\b|\\b${TERMO_DE_IMPRESSAO}\\b[^.;\\n]{0,80}\\b(?:conferi(?:d[oa]s?|mos)?|confirmad[oa]s?|validad[oa]s?|verificad[oa]s?|bate(?:u|m|ndo)?|igua(?:l|is))\\b`,
+  'i'
+)
+const NEGA_CONFERENCIA = /n[ãa]o\s+(?:foi\s+|foram\s+|est[áa]\s+|ficou\s+)?(?:conferid|confirmad|validad|verificad|bate)|sem\s+(?:conferir|confirmar|validar|conferência)|n[ãa]o\s+conferi|n[ãa]o\s+bate/i
+
+/** O trecho que afirma a conferência (sem a negação por perto), ou `null`. */
+export function afirmacaoDeConferenciaDeImpressao(texto: string): string | null {
+  const m = AFIRMA_CONFERENCIA.exec(texto ?? '')
+  if (!m) return null
+  const inicio = Math.max(0, m.index - 40)
+  const janela = texto.slice(inicio, m.index + m[0].length + 20)
+  if (NEGA_CONFERENCIA.test(janela)) return null
+  return m[0].trim()
+}
+
+/** A atividade tem rastro de conferência de impressão digital? (fase de ambiente "igual nos dois lados" ou `provas/publicacao-*`.) */
+export function temProvaDeImpressaoDigital(a: Pick<Atividade, 'pasta' | 'fases'>): boolean {
+  if (a.fases.some((f) => f.tipo === 'ambiente' && /igual nos dois lados/i.test(f.evidencia ?? ''))) return true
+  try {
+    const provas = join(a.pasta, 'provas')
+    return existsSync(provas) && readdirSync(provas).some((n) => n.startsWith('publicacao-'))
+  } catch {
+    return false
+  }
+}
+
+/** A recusa de `concluir_atividade` quando algum dos textos afirma md5/impressão digital conferida e a atividade não tem a prova; `null` quando passa. */
+export function recusaDeConferenciaSemProva(textos: Readonly<Record<string, string | undefined>>, a: Pick<Atividade, 'pasta' | 'fases'>): string | null {
+  for (const [campo, texto] of Object.entries(textos)) {
+    const trecho = afirmacaoDeConferenciaDeImpressao(texto ?? '')
+    if (!trecho) continue
+    if (temProvaDeImpressaoDigital(a)) return null
+    return (
+      `"${campo}" afirma conferência de impressão digital/md5 ("${trecho.slice(0, 120)}") e esta atividade não tem a prova: nenhuma fase de ambiente com "igual nos dois lados" (o envio com impressão digital de enviar_ao_ambiente/publicar_no_ambiente) e nenhuma provas/publicacao-*. ` +
+      'Diga "não conferido" (em nao_confirmado) ou rode a conferência antes — publicar_no_ambiente com conferir, ou consultar_ambiente com o md5sum dos dois lados gravado em provas/ — e conclua depois (avaliação de 30/10, C6: a sexta atividade da REIN concluiu com "md5 conferido" sem prova).'
+    )
+  }
+  return null
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -853,9 +967,11 @@ export function conferirCorrecao(
       blocos.push(`### Fase ${n}\n\n\`\`\`diff\n${corpo.trim() || '(diff vazio)'}\n\`\`\``)
     }
     const abertos = ctx.atividades.achadosDoFinalEmAberto(a)
+    const avisoDaSuite1 = suiteDoReviewPendente(a, 'ok')
     return sucesso(
       `Diff das fases de correção ${numeros.join(', ')} (leia contra os achados do review final e os padrões da fase; nada foi gravado):\n\n${blocos.join('\n\n')}\n\n` +
         `**Verificação mecânica:** ${linhaDaVerificacao}.\n\n` +
+        (avisoDaSuite1 ? `⚠ **Suíte:** ${avisoDaSuite1}\n\n` : '') +
         `**Achados do review final em aberto** (aponte em achados_resolvidos os que a correção resolveu):\n${listaDosAchadosAbertos(abertos) || '(nenhum)'}\n\n` +
         `Chame conferir_correcao de novo com as mesmas fases, "conferido" (uma linha, até ${TETO_DO_CONFERIDO} caracteres: o que a correção fez e o que não) e achados_resolvidos. Isso grava a conferência no REVIEW.md e libera concluir_atividade.`
     )
@@ -875,8 +991,11 @@ export function conferirCorrecao(
   if (!r.ok) return recusa(r.mensagem)
   const abertosDepois = ctx.atividades.achadosDoFinalEmAberto()
   ctx.emitir({ event: 'conferencia-da-correcao', fases: numeros, resolvidos: r.resolvidos.length, abertos: abertosDepois.length })
+  // Avaliação de 30/10 (C1): a conferência não roda a suíte; com "Suíte: não rodada" o consolidar fica preso até a fase de medição — dito aqui.
+  const avisoDaSuite2 = suiteDoReviewPendente(a, 'ok')
   return sucesso(
     `${r.mensagem}. A marca "o review final não viu a correção" caiu: a correção está coberta por você. ` +
+      (avisoDaSuite2 ? `⚠ Suíte: ${avisoDaSuite2} ` : '') +
       (abertosDepois.length
         ? `Ainda em aberto ${abertosDepois.length} achado(s) do final — dê destino (registrar_pendencias, ou achados_resolvidos em concluir_atividade):\n${listaDosAchadosAbertos(abertosDepois)}`
         : 'Nenhum achado do review final em aberto: siga para documentar, consolidar e concluir_atividade.')

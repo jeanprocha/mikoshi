@@ -13,11 +13,13 @@
  *  - `chamar_api` nunca sai da lista de hosts da ficha e nunca devolve nem grava um segredo: a máscara é a do navegador
  *    (`navegador.ts`), a mesma função, para as duas provas (tela e API) nunca discordarem sobre o que é segredo.
  */
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync, type Stats } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Stats } from 'fs'
 import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { LIMITE_DE_RODADAS_DA_QA } from '../atividades'
 import {
+  caminhoDaConfigNavegador,
+  chaveDoPassoDeTela,
   decidirLoginDaChamada,
   executarNaTela,
   fichaComPreview,
@@ -30,9 +32,15 @@ import {
   mascararObjeto,
   mascararTexto,
   mascararUrl,
+  MAX_ROTEIROS_DA_FICHA,
+  validarConfigNavegador,
+  validarPassos,
   type ConfigNavegador,
+  type PassoDeTela,
   type PreviewAtivo,
-  type RespostaDaTela
+  type RespostaDaTela,
+  type ResultadoDeTela,
+  type RoteiroDeTela
 } from '../navegador'
 import { pastaIA } from '../pastaIA'
 import {
@@ -55,6 +63,13 @@ const sucesso = (texto: string): Resposta => ({ ok: true, texto })
 // ---------------------------------------------------------------------------------------------------------------------
 // entregar_veredito_qa
 // ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * B3 (avaliação de 30/10, QA): os tetos dos roteiros aprendidos — quantos por veredito, passos por roteiro e o tamanho de um passo.
+ */
+export const ROTEIROS_POR_VEREDITO = TETOS_DOS_AGENTES.roteirosPorVereditoDaQa
+export const PASSOS_POR_ROTEIRO = TETOS_DOS_AGENTES.passosPorRoteiroDaQa
+export const CARACTERES_POR_PASSO_DO_ROTEIRO = TETOS_DOS_AGENTES.caracteresPorPassoDoRoteiroDaQa
 
 export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
   veredito: z
@@ -99,7 +114,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
     )
     .min(1)
     .describe(
-      'Um item por critério da SPEC, na ordem dela. Todo critério com provaPor tela ou api precisa estar aqui. RODADA 2 (F6): só o que FALHOU na rodada 1 — o que passou (ou nao-testavel-aqui) lá HERDA a prova da rodada 1 sem reprova; critério que falhou na rodada 1 e não vem aqui é recusado.'
+      'Um item por critério de TELA ou API da SPEC (provaPor tela|api), na ordem dela — os de código NÃO são seus: ficam com o review e a conferência da publicação, não entram na conta e não precisam vir (se vierem, são aceitos e não contam). RODADA 2 (F6): só o que FALHOU na rodada 1 — o que passou (ou nao-testavel-aqui) lá HERDA a prova da rodada 1 sem reprova; critério que falhou na rodada 1 e não vem aqui é recusado.'
     ),
   notas: z
     .array(
@@ -130,6 +145,20 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
     .optional()
     .describe(
       'TODO dado que ESTA rodada criou em ambiente hospedado (a OS 17 da homologação…), um item por dado. A rodada seguinte recebe esta lista e REUSA em vez de criar de novo: cada OS a mais deixa uma pendência real no sistema. Sem criação, omita.'
+    ),
+  roteiros: z
+    .array(
+      z.object({
+        nome: z.string().describe('O nome do caminho, curto e reutilizável ("Nova OS", "Editar itens", "Abrir OS por id"); até 80 caracteres.'),
+        para: z.string().describe('O que o roteiro faz, em uma frase (até 300).'),
+        passos: z.array(z.record(z.string(), z.unknown())).describe('Os passos de testar_na_tela, EXATAMENTE como rodaram numa prova desta atividade que passou (até 12 passos; sem o login).'),
+        nota: z.string().optional().describe('O que quem for repetir precisa saber (o campo só aparece depois de "Editar"…); até 600.')
+      })
+    )
+    .max(ROTEIROS_POR_VEREDITO)
+    .optional()
+    .describe(
+      `ROTEIROS APRENDIDOS (avaliação de 30/10: a QA entra sem roteiro da tela em toda atividade e 36% das provas falham procurando o caminho): quando você ACHOU o caminho de uma tela que outras atividades vão repetir, grave-o aqui — até ${ROTEIROS_POR_VEREDITO} por veredito, cada um com até ${PASSOS_POR_ROTEIRO} passos. A ferramenta só aceita roteiro cujos passos ANDARAM numa prova de tela desta atividade (provas/tela-*): roteiro inventado é recusado. Vai para a ficha do projeto (navegador.json), que a próxima QA lê no estado; roteiro com o mesmo nome é atualizado, os outros ficam.`
     )
 }
 
@@ -151,6 +180,7 @@ type EntradaDoVeredito = {
     prova?: string
   }>
   dados_criados?: Array<{ o_que: string; id: string | number; onde: string }>
+  roteiros?: Array<{ nome: string; para: string; passos: unknown[]; nota?: string }>
 }
 
 /** O caminho dito em `prova` precisa existir DENTRO da pasta da atividade — nada de `..` nem de caminho absoluto fora dela. */
@@ -176,10 +206,16 @@ export function tipoDaProva(pastaDaAtividade: string, prova: string): 'tela' | '
   return null
 }
 
+/** B1: a linha-resumo dos critérios de código no estado da QA (e no veredito) — eles não são dela. */
+export function linhaDosCriteriosDeCodigo(ids: readonly string[]): string {
+  return `- Critérios de código (${ids.join(', ')}): ficam com o review e a conferência da publicação; não entram no seu veredito.`
+}
+
 /**
  * Item 5: as linhas do `estado_da_atividade` na perna da QA — cada critério com o `provaPor`, o `comoProvar` da(s) fase(s) que o atende(m)
  * e a rota/login que o `comoProvar` traz, para ela não procurar a tela (REIN 27/10: 9 provas de tela para achar a rota de Configurações).
- * Critério `codigo`: "nao-testavel-aqui é o esperado". `''` sem spec.json.
+ * `''` sem spec.json. B1 (avaliação de 30/10, QA: 21 de 36 critérios saíram "não testável aqui" porque os de código chegavam à QA um a um):
+ * só os de `tela`/`api` são listados; os de `codigo` viram uma linha-resumo.
  */
 export function linhasDosCriteriosParaAQa(
   spec: { criterios: ReadonlyArray<{ id: string; texto: string; provaPor: string }> } | null,
@@ -189,10 +225,10 @@ export function linhasDosCriteriosParaAQa(
   preview: PreviewAtivo | null = null
 ): string {
   if (!spec?.criterios.length) return ''
-  const linhas = spec.criterios.map((c) => {
+  const deCodigo = spec.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id)
+  const linhas = spec.criterios.filter((c) => c.provaPor !== 'codigo').map((c) => {
     const id = c.id.toUpperCase()
     const dele = fases.filter((f) => (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : []).some((x) => x.trim().toUpperCase() === id))
-    if (c.provaPor === 'codigo') return `- ${c.id} (código): ${c.texto} — nao-testavel-aqui é o esperado (o review final confere)`
     const comoProvar = dele.filter((f) => f.comoProvar?.trim()).map((f) => `fase ${f.numero}: "${f.comoProvar!.trim()}"`)
     const texto = comoProvar.join(' · ')
     const rota = /(^|[\s"'`(:])(\/[\w.~-][\w./~:?=&%-]*)|(https?:\/\/\S+)/i.exec(texto)
@@ -205,6 +241,8 @@ export function linhasDosCriteriosParaAQa(
     ].filter(Boolean).join(' · ')
     return `- ${c.id} (${c.provaPor}): ${c.texto} — ${comoProvar.length ? `como provar: ${texto}${pistas ? ` (${pistas})` : ''}` : 'sem comoProvar no plano: diga isso no relato e não invente a rota'}`
   })
+  if (deCodigo.length) linhas.push(linhaDosCriteriosDeCodigo(deCodigo))
+  if (!linhas.length) return ''
   return `Critérios a provar (provaPor do spec.json; a prova de cada um precisa ser do tipo dito — tela com testar_na_tela/ver_tela, api com chamar_api):\n${linhas.join('\n')}`
 }
 
@@ -290,6 +328,140 @@ export function herdarDaRodadaAnterior(
   return { ok: true, criterios: todos, herdados: herdados.map((c) => c.id) }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// B3 (avaliação de 30/10, QA): roteiros aprendidos — o caminho que a QA ACHOU vai para a ficha do projeto, para a próxima QA não procurar
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Dois passos são "o mesmo" quando têm a mesma chave (ação + alvo/url/tecla) e o mesmo texto/opção/ausente — o que o navegador de fato faz. */
+function mesmoPasso(a: PassoDeTela, b: PassoDeTela): boolean {
+  const norm = (s: string | undefined): string => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  return chaveDoPassoDeTela(a) === chaveDoPassoDeTela(b) && norm(a.texto) === norm(b.texto) && norm(a.opcao) === norm(b.opcao) && !!a.ausente === !!b.ausente && !!a.exato === !!b.exato
+}
+
+/**
+ * Um roteiro ANDOU quando alguma prova de tela desta atividade (`provas/tela-*`: `passos.json` do que o navegador recebeu e `resultado.json`)
+ * rodou esses passos, nessa ordem e seguidos, e TODOS eles deram `ok`. A prova pode ter falhado depois (o trecho que andou vale) e pode ter
+ * passos antes (o `abrir` da url_inicial, um login). Sem isso, "roteiro" seria a QA escrevendo o que acha que anda — e a próxima QA pagaria.
+ */
+export function roteiroAndouNaAtividade(pastaDaAtividade: string, passos: readonly PassoDeTela[]): { andou: true; prova: string } | { andou: false } {
+  const raiz = join(pastaDaAtividade, 'provas')
+  let pastas: string[] = []
+  try {
+    pastas = readdirSync(raiz).filter((n) => /^tela-/.test(n)).sort().reverse()
+  } catch {
+    return { andou: false }
+  }
+  for (const nome of pastas) {
+    let rodados: PassoDeTela[]
+    let resultado: ResultadoDeTela
+    try {
+      rodados = (JSON.parse(readFileSync(join(raiz, nome, 'passos.json'), 'utf8')) as { passos?: PassoDeTela[] }).passos ?? []
+      resultado = JSON.parse(readFileSync(join(raiz, nome, 'resultado.json'), 'utf8')) as ResultadoDeTela
+    } catch {
+      continue
+    }
+    if (!Array.isArray(rodados) || !Array.isArray(resultado?.passos)) continue
+    const estadoDo = new Map(resultado.passos.filter((p) => p.fase === 'prova').map((p) => [p.n, p.estado]))
+    for (let i = 0; i + passos.length <= rodados.length; i++) {
+      let casa = true
+      for (let k = 0; k < passos.length; k++) {
+        if (!mesmoPasso(rodados[i + k], passos[k]) || estadoDo.get(i + k + 1) !== 'ok') {
+          casa = false
+          break
+        }
+      }
+      if (casa) return { andou: true, prova: `provas/${nome}` }
+    }
+  }
+  return { andou: false }
+}
+
+/**
+ * Valida os roteiros do veredito ANTES de gravar qualquer coisa: forma (nome, para, passos pela régua de `testar_na_tela`, nota), tetos, nome
+ * sem repetição e a prova de que andaram. A recusa diz qual roteiro e o que fazer em vez.
+ */
+export function validarRoteirosDaQa(pastaDaAtividade: string, roteiros: NonNullable<EntradaDoVeredito['roteiros']>): { ok: true; roteiros: Array<RoteiroDeTela & { prova: string }> } | { ok: false; texto: string } {
+  if (roteiros.length > ROTEIROS_POR_VEREDITO) return { ok: false, texto: `${roteiros.length} roteiros; o máximo por veredito é ${ROTEIROS_POR_VEREDITO} — grave os caminhos que outras atividades vão repetir, não cada prova. Nada foi gravado.` }
+  const saida: Array<RoteiroDeTela & { prova: string }> = []
+  for (const [i, r] of roteiros.entries()) {
+    const nome = String(r.nome ?? '').trim()
+    if (!nome || nome.length > 80) return { ok: false, texto: `roteiro ${i + 1}: "nome" é obrigatório, até 80 caracteres ("Nova OS", "Editar itens"). Nada foi gravado.` }
+    if (saida.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) return { ok: false, texto: `roteiro "${nome}": o nome está repetido no mesmo veredito. Nada foi gravado.` }
+    const para = String(r.para ?? '').trim()
+    if (!para || para.length > 300) return { ok: false, texto: `roteiro "${nome}": "para" é obrigatório — o que o roteiro faz, em uma frase de até 300 caracteres. Nada foi gravado.` }
+    const v = validarPassos(r.passos, { max: PASSOS_POR_ROTEIRO })
+    if (!v.ok) return { ok: false, texto: `roteiro "${nome}": ${v.motivo} (os passos são os de testar_na_tela, até ${PASSOS_POR_ROTEIRO}). Nada foi gravado.` }
+    const longo = v.passos.findIndex((p) => JSON.stringify(p).length > CARACTERES_POR_PASSO_DO_ROTEIRO)
+    if (longo >= 0) return { ok: false, texto: `roteiro "${nome}": o passo ${longo + 1} tem mais de ${CARACTERES_POR_PASSO_DO_ROTEIRO} caracteres — um roteiro leva passos curtos (o texto digitado numa prova não é roteiro). Nada foi gravado.` }
+    const andou = roteiroAndouNaAtividade(pastaDaAtividade, v.passos)
+    if (!andou.andou) {
+      return {
+        ok: false,
+        texto: `roteiro "${nome}": nenhuma prova de tela desta atividade (provas/tela-*) rodou esses ${v.passos.length} passos, nessa ordem, com todos ok — roteiro é o caminho que ANDOU, não o que você acha que anda. Copie os passos exatamente como foram numa prova que passou (sem o login), ou tire o roteiro. Nada foi gravado.`
+      }
+    }
+    const nota = typeof r.nota === 'string' && r.nota.trim() ? r.nota.trim().slice(0, 600) : undefined
+    saida.push({ nome, para, passos: v.passos, ...(nota ? { nota } : {}), prova: andou.prova })
+  }
+  return { ok: true, roteiros: saida }
+}
+
+/**
+ * Mescla os roteiros na ficha do projeto (`<.IA>/environment/navegador.json`, a que a ponte lê e a web edita): roteiro com o mesmo nome é
+ * trocado, os outros ficam, e NADA mais do arquivo muda. A ficha mesclada passa por `validarConfigNavegador` antes de ser escrita — ficha
+ * que não valida não é tocada. Sem ficha, ou ficha ilegível, não cria nem conserta: diz o que aconteceu (a ficha é do Jean).
+ */
+export function mesclarRoteirosNaFicha(pastaDoProjeto: string, roteiros: readonly RoteiroDeTela[], origem: string): { ok: boolean; texto: string; novos: string[]; atualizados: string[]; foraDoTeto: string[] } {
+  const caminho = caminhoDaConfigNavegador(pastaDoProjeto)
+  if (!existsSync(caminho)) return { ok: false, texto: 'o projeto não tem navegador.json: os roteiros ficaram só em provas/qa/roteiros.json da atividade (o Jean cria a ficha na Configuração da web)', novos: [], atualizados: [], foraDoTeto: [] }
+  let bruto: Record<string, unknown>
+  try {
+    const lido: unknown = JSON.parse(readFileSync(caminho, 'utf8'))
+    if (typeof lido !== 'object' || lido === null || Array.isArray(lido)) throw new Error('não é um objeto')
+    bruto = lido as Record<string, unknown>
+  } catch (e) {
+    return { ok: false, texto: `o navegador.json não abre (${String((e as Error).message ?? e).slice(0, 120)}): os roteiros ficaram só em provas/qa/roteiros.json da atividade`, novos: [], atualizados: [], foraDoTeto: [] }
+  }
+  const existentes: Array<Record<string, unknown>> = Array.isArray(bruto.roteiros) ? (bruto.roteiros as unknown[]).filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null && !Array.isArray(r)) : []
+  const novos: string[] = []
+  const atualizados: string[] = []
+  const foraDoTeto: string[] = []
+  const lista = [...existentes]
+  for (const r of roteiros) {
+    const i = lista.findIndex((x) => typeof x.nome === 'string' && x.nome.trim().toLowerCase() === r.nome.toLowerCase())
+    const entrada = { nome: r.nome, para: r.para, passos: r.passos, nota: (r.nota ? `${r.nota} ` : '') + `(QA: ${origem})` }
+    if (entrada.nota.length > 600) entrada.nota = entrada.nota.slice(0, 600)
+    if (i >= 0) {
+      // Mesmo nome (sem caixa): atualiza o caminho e mantém o nome como a ficha o escreve — o Jean e a web o conhecem por ele.
+      lista[i] = { ...lista[i], ...entrada, nome: lista[i].nome }
+      atualizados.push(r.nome)
+    } else if (lista.length >= MAX_ROTEIROS_DA_FICHA) {
+      foraDoTeto.push(r.nome)
+    } else {
+      lista.push(entrada)
+      novos.push(r.nome)
+    }
+  }
+  if (!novos.length && !atualizados.length) {
+    return { ok: false, texto: `a ficha já tem ${MAX_ROTEIROS_DA_FICHA} roteiros (o teto): nenhum foi acrescentado — o Jean apaga os que não servem na Configuração da web`, novos, atualizados, foraDoTeto }
+  }
+  const mesclada = { ...bruto, roteiros: lista }
+  try {
+    validarConfigNavegador(mesclada, caminho)
+  } catch (e) {
+    return { ok: false, texto: `a ficha mesclada não valida (${String((e as Error).message ?? e).slice(0, 160)}): o navegador.json NÃO foi tocado; os roteiros ficaram em provas/qa/roteiros.json`, novos: [], atualizados: [], foraDoTeto }
+  }
+  try {
+    const temporario = `${caminho}.qa-${process.pid}-${Date.now()}`
+    writeFileSync(temporario, JSON.stringify(mesclada, null, 2) + '\n', 'utf8')
+    renameSync(temporario, caminho)
+  } catch (e) {
+    return { ok: false, texto: `não consegui escrever o navegador.json (${String((e as Error).message ?? e).slice(0, 120)}); os roteiros ficaram em provas/qa/roteiros.json`, novos: [], atualizados: [], foraDoTeto }
+  }
+  const partes = [novos.length ? `novo${novos.length > 1 ? 's' : ''}: ${novos.map((n) => `"${n}"`).join(', ')}` : '', atualizados.length ? `atualizado${atualizados.length > 1 ? 's' : ''}: ${atualizados.map((n) => `"${n}"`).join(', ')}` : '', foraDoTeto.length ? `fora do teto de ${MAX_ROTEIROS_DA_FICHA} da ficha (não entraram): ${foraDoTeto.map((n) => `"${n}"`).join(', ')}` : ''].filter(Boolean)
+  return { ok: true, texto: `roteiros na ficha do projeto (navegador.json) — ${partes.join('; ')}`, novos, atualizados, foraDoTeto }
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -345,9 +517,11 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
         ': confira os ids — cada critério leva a prova do tipo que o spec.json diz (provaPor), na ordem da SPEC. Nada foi gravado.'
     )
   }
-  const codigoProvado = args.criterios
-    .filter((c) => c.resultado === 'passou' && spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor === 'codigo')
-    .map((c) => c.id)
+  const provaPorDe = (id: string): string | undefined => spec.valor!.criterios.find((x) => x.id.toUpperCase() === id.trim().toUpperCase())?.provaPor
+  const codigoProvado = args.criterios.filter((c) => c.resultado === 'passou' && provaPorDe(c.id) === 'codigo').map((c) => c.id)
+  // B3: os roteiros são conferidos ANTES de gravar qualquer arquivo — roteiro recusado recusa o veredito inteiro, com o que fazer em vez.
+  const roteiros = args.roteiros?.length ? validarRoteirosDaQa(a.pasta, args.roteiros) : null
+  if (roteiros && !roteiros.ok) return recusa(roteiros.texto)
 
   // F6: a rodada 2 entrega só o que falhou na 1; o resto herda ANTES de `escreverQa` (que exige todos os critérios da SPEC). Depois das
   // conferências de prova acima de propósito: elas olham o que ESTA chamada anexou, e a prova herdada leva o prefixo "rodada N: ".
@@ -358,8 +532,12 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   )
   if (!heranca.ok) return recusa(heranca.texto)
   const criteriosDoVeredito = heranca.criterios
-  const provados = criteriosDoVeredito.filter((c) => c.resultado === 'passou').length
-  const total = criteriosDoVeredito.length
+  // B1 (avaliação de 30/10, QA: "3 de 13" onde só 3 eram de tela): a conta é só dos critérios de TELA/API — os de código, se vieram, ficam
+  // gravados (o que a interface mostrou é evidência) mas não contam; o review e a conferência da publicação respondem por eles.
+  const daQa = criteriosDoVeredito.filter((c) => provaPorDe(c.id) !== 'codigo')
+  const deCodigoQueVieram = criteriosDoVeredito.filter((c) => provaPorDe(c.id) === 'codigo')
+  const provados = daQa.filter((c) => c.resultado === 'passou').length
+  const total = daQa.length
 
   const em = new Date().toISOString()
   const notas = (args.notas ?? []).map((n) => ({
@@ -376,14 +554,30 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   if (!gravado.ok) return recusa(gravado.erro)
 
   // A transição de estado: aprovado → revisao; reprovado → uma fase de correção por critério (origem qa), de volta ao techlead.
+  // B1: vai só o que é da QA — mais o critério de código que FALHOU pela interface (uma falha vista é correção a abrir); o de código que
+  // "passou" fica fora da conta que `registrarVereditoQa` escreve no histórico.
   const r = ctx.atividades.registrarVereditoQa({
     veredito: gravado.valor.veredito,
-    criterios: gravado.valor.criterios
+    criterios: gravado.valor.criterios.filter((c) => provaPorDe(c.id) !== 'codigo' || c.resultado === 'falhou')
   })
   if (!r.ok)
     return recusa(
       `o veredito foi gravado em qa.json, mas a atividade não mudou de estado: ${r.mensagem}`
     )
+  // B3: os roteiros que andaram vão para a ficha do projeto (e ficam na atividade como rastro), DEPOIS de o veredito valer.
+  let textoDosRoteiros = ''
+  if (roteiros?.ok) {
+    try {
+      const pastaQa = join(a.pasta, 'provas', 'qa')
+      mkdirSync(pastaQa, { recursive: true })
+      writeFileSync(join(pastaQa, 'roteiros.json'), JSON.stringify({ rodada, em, roteiros: roteiros.roteiros }, null, 2) + '\n', 'utf8')
+    } catch {
+      // o rastro na atividade não é condição: a ficha é o destino
+    }
+    const m = mesclarRoteirosNaFicha(ctx.pastaDoProjeto, roteiros.roteiros, `${a.slug}, rodada ${rodada}`)
+    ctx.emitir({ event: 'qa-roteiros', rodada, nomes: roteiros.roteiros.map((x) => x.nome), naFicha: m.ok, novos: m.novos, atualizados: m.atualizados })
+    textoDosRoteiros = `Roteiros aprendidos (${roteiros.roteiros.length}): ${m.texto}. `
+  }
 
   // As notas fora dos critérios entram na fila de achados (origem qa); o review final e a triagem as leem de lá.
   const ids = notas
@@ -401,13 +595,16 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // D5: o aprovado fecha as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada não repetiu (`superada:rodada-N`).
   const superadas = args.veredito === 'aprovado' ? fecharNotasSuperadasDaQa(a.pasta, rodada, notas, em) : []
 
-  ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada, ...(heranca.herdados.length ? { herdados: heranca.herdados.length } : {}) })
+  const idsDeCodigoDaSpec = spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id)
+  ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada, ...(heranca.herdados.length ? { herdados: heranca.herdados.length } : {}), ...(idsDeCodigoDaSpec.length ? { deCodigo: idsDeCodigoDaSpec.length } : {}) })
   return sucesso(
-    `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios provados). ` +
+    `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios de tela/API provados${idsDeCodigoDaSpec.length ? `; os de código — ${idsDeCodigoDaSpec.join(', ')} — ficam com o review e a conferência da publicação e não entram na conta` : ''}). ` +
       (heranca.herdados.length ? `Herdados da rodada ${rodada - 1} (não foram reprovados agora; a prova leva o prefixo "rodada ${rodada - 1}: "): ${heranca.herdados.join(', ')}. ` : '') +
       `${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
       (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores que esta rodada aprovada não repetiu foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
-      (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código — "nao-testavel-aqui" era o esperado; o "passou" pela interface foi aceito e o review final confere o código.) ` : '') +
+      textoDosRoteiros +
+      (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código: o "passou" pela interface ficou gravado como evidência, fora da conta; o review confere o código.) ` : '') +
+      (deCodigoQueVieram.length && !codigoProvado.length ? `(${deCodigoQueVieram.map((c) => c.id).join(', ')} é critério de código e não precisava vir.) ` : '') +
       (args.veredito === 'aprovado'
         ? 'A bola passou para o fechamento — a sessão agora é de outro papel; não rode mais nada.'
         : r.paraArquiteta

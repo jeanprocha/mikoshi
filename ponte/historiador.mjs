@@ -99,6 +99,16 @@ const LIMITE_TOKENS_PEDIDO = 150_000
 /** O teto de UM evento (um bloco da sessão): saída de comando e leitura de arquivo podem ter centenas de milhares de caracteres. */
 const TETO_POR_EVENTO = 4000
 
+/** Avaliação de 30/10 (historiador): quantas vezes a chamada ao modelo tenta antes de o marco virar `historiador-erro` (a 2ª só quando o turno único estourou). */
+const TENTATIVAS_DA_CHAMADA = 2
+
+/** O `result` do SDK (subtype `error_max_turns`) ou o erro lançado que dizem "estourou o turno único" — é o caso que merece a 2ª tentativa. */
+export function ehEstouroDeTurnos(msgOuErro) {
+  if (!msgOuErro) return false
+  if (msgOuErro.subtype === 'error_max_turns') return true
+  return /maximum number of turns/i.test(String(msgOuErro.message ?? msgOuErro.result ?? msgOuErro))
+}
+
 /** Estimativa grosseira e conservadora (pt-BR e JSON ficam em ~3 caracteres por token, ou menos). */
 export function estimarTokens(texto) {
   return Math.ceil(String(texto ?? '').length / CHARS_POR_TOKEN)
@@ -193,6 +203,24 @@ const ROTULO_DA_PASSAGEM = {
 const LIMITE_PASSAGEM = 500
 /** Como a linha do evento `agente` chama cada papel. */
 const NOME_DO_PAPEL = { po: 'a PO', arquiteta: 'a Arquiteta', techlead: 'o techlead', qa: 'a QA' }
+/** Avaliação de 30/10 (historiador): as passagens que viram UMA linha de fato (sem modelo) — a entrada da ferramenta já diz tudo. */
+const PASSAGENS_SEM_MODELO = new Set(['registrar_pendencias', 'responder_triagem'])
+
+/** A linha de fato de uma passagem sem modelo: quem, o quê, e o que a entrada traz de identificável (nunca o texto inteiro). Pura, exportada para o teste. */
+export function linhaDaPassagemSemModelo(marco, papel, input) {
+  const quem = NOME_DO_PAPEL[papel] ?? papel
+  const umaLinha = (t, n) => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+  if (marco === 'responder_triagem') {
+    const decisao = input?.decisao ? ` — decisão "${umaLinha(input.decisao, 40)}"` : ''
+    const fases = Array.isArray(input?.fases) && input.fases.length ? `, ${input.fases.length} fase(s) nova(s)` : ''
+    const pendencias = Array.isArray(input?.pendencias) && input.pendencias.length ? `, ${input.pendencias.length} pendência(s)` : ''
+    const texto = input?.texto ? `: ${umaLinha(input.texto, 200)}` : ''
+    return `${quem} respondeu a triagem (\`responder_triagem\`)${decisao}${fases}${pendencias}${texto}`
+  }
+  const lista = Array.isArray(input?.pendencias) ? input.pendencias : []
+  const titulos = lista.map((p) => umaLinha(p?.titulo, 80)).filter(Boolean)
+  return `${quem} registrou ${lista.length || 'as'} pendência(s) (\`registrar_pendencias\`)${titulos.length ? `: ${titulos.join('; ').slice(0, 300)}` : ''}`
+}
 const MARCADOR_HISTORIA = '<!-- historiador: historia -->'
 
 const CHAVE_HISTORIA_ATIVIDADE = '## História da atividade'
@@ -277,20 +305,44 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     }
   }
 
-  /** Uma chamada, sem ferramenta nenhuma (`allowedTools: []`), um turno só (`maxTurns: 1`) — é resumo, não conduz nada. */
+  /**
+   * Uma chamada, sem ferramenta nenhuma, um turno só (`maxTurns: 1`) — é resumo, não conduz nada. Devolve `{ texto, custoUsd, tentativas }`.
+   *
+   * Avaliação de 30/10 (historiador): `allowedTools: []` NÃO tira as ferramentas do modelo, só não as pré-aprova — o Haiku decidia
+   * chamar uma, o turno único acabava sem texto e a fase ficava sem narração ("Reached maximum number of turns (1)", 2 fases em 8
+   * atividades). `tools: []` é o que tira as ferramentas de verdade (`allowedTools: []` fica, por compatibilidade). E se mesmo assim
+   * o turno estourar, UMA segunda tentativa antes de desistir. `total_cost_usd` do `result` vai nos eventos: o fundo passa a ser medido.
+   */
   async function chamarHaiku(promptTexto) {
-    const sessao = queryFn({
-      prompt: promptTexto,
-      // O resumo vai para o historico.md e aparece ao Jean; os eventos brutos que ele lê estão em inglês em boa parte
-      // (nomes de ferramenta, saída de comando), e o modelo contaminava o texto com isso (24/10).
-      options: { model: modelo, allowedTools: [], maxTurns: 1, systemPrompt: REGRA_DE_IDIOMA }
-    })
-    let textoFinal = ''
-    for await (const msg of sessao) {
-      if (msg.type === 'result' && msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+    let custoUsd = 0
+    for (let tentativa = 1; tentativa <= TENTATIVAS_DA_CHAMADA; tentativa++) {
+      let textoFinal = ''
+      let estourouTurnos = false
+      try {
+        const sessao = queryFn({
+          prompt: promptTexto,
+          // O resumo vai para o historico.md e aparece ao Jean; os eventos brutos que ele lê estão em inglês em boa parte
+          // (nomes de ferramenta, saída de comando), e o modelo contaminava o texto com isso (24/10).
+          options: { model: modelo, tools: [], allowedTools: [], maxTurns: 1, systemPrompt: REGRA_DE_IDIOMA }
+        })
+        for await (const msg of sessao) {
+          if (msg.type !== 'result') continue
+          if (typeof msg.total_cost_usd === 'number') custoUsd += msg.total_cost_usd
+          if (msg.subtype === 'success') textoFinal = String(msg.result ?? '')
+          else if (ehEstouroDeTurnos(msg)) estourouTurnos = true
+        }
+      } catch (err) {
+        if (!ehEstouroDeTurnos(err) || tentativa === TENTATIVAS_DA_CHAMADA) throw err
+        estourouTurnos = true
+      }
+      if (!estourouTurnos) return { texto: textoFinal.trim(), custoUsd, tentativas: tentativa }
+      if (tentativa === TENTATIVAS_DA_CHAMADA) throw new Error(`Reached maximum number of turns (1) em ${TENTATIVAS_DA_CHAMADA} tentativas — o modelo tentou chamar ferramenta em vez de escrever`)
     }
-    return textoFinal.trim()
+    return { texto: '', custoUsd, tentativas: TENTATIVAS_DA_CHAMADA }
   }
+
+  /** O campo de custo dos eventos `historiador-escreveu` (só quando houve chamada ao modelo; a linha do agente não gasta nada). */
+  const comCusto = (r) => ({ custoUsd: Number(r?.custoUsd ?? 0) || 0, ...(r?.tentativas > 1 ? { tentativas: r.tentativas } : {}) })
 
   /** Ver `resolverPasta` (exportada, abaixo) para o contrato inteiro — aqui só fixa `pasta` (o default deste historiador) como `pastaPadrao`. */
   function pastaEfetiva(dados) {
@@ -315,7 +367,8 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `prosa curta ou lista. NÃO escreva título nem cabeçalho — só o corpo.\n\n` +
       `---\nEventos brutos desta fase (JSONL, um evento por linha):\n`
     const prompt = antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)')
-    const corpo = await chamarHaiku(prompt)
+    const resposta = await chamarHaiku(prompt)
+    const corpo = resposta.texto
     if (!corpo) return
     // G.25 §10 item 4 (rodada 4d): entre o `pastaEfetiva` de cima e aqui
     // houve um `await` (a chamada ao Haiku, que pode levar segundos) —
@@ -335,7 +388,7 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `\n#### Fase ${numero} · tentativa ${tentativa} — o que aconteceu (${horaAgora()})\n\n${marcador}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
       'utf8'
     )
-    emitir?.({ event: 'historiador-escreveu', tipo: 'fase', numero, tentativa })
+    emitir?.({ event: 'historiador-escreveu', tipo: 'fase', numero, tentativa, ...comCusto(resposta) })
   }
 
   async function escreverSecaoDeReview(dados, brutos) {
@@ -348,7 +401,8 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `(virou fase nova, foi para o Jean, ou foi descartado — e por quê). Sem narrar intenção, sem título nem ` +
       `cabeçalho — só o corpo.\n\n---\nEventos brutos do review (JSONL):\n`
     const prompt = antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)')
-    const corpo = await chamarHaiku(prompt)
+    const resposta = await chamarHaiku(prompt)
+    const corpo = resposta.texto
     if (!corpo) return
     // G.25 §10 item 4 — mesmo motivo de `escreverSecaoDeFase`: resolve DE
     // NOVO depois do `await chamarHaiku`, nunca reusa o caminho de antes.
@@ -359,26 +413,39 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `\n#### Review final — o que aconteceu (${horaAgora()})\n\n${MARCADOR_REVIEW_FINAL}\n\n${corpo.slice(0, LIMITE_SECAO)}\n`,
       'utf8'
     )
-    emitir?.({ event: 'historiador-escreveu', tipo: 'review' })
+    emitir?.({ event: 'historiador-escreveu', tipo: 'review', ...comCusto(resposta) })
   }
 
-  /** G.29: uma passagem de bola vira uma seção curta, "#### <rótulo> — <papel> (HH:MM)", com marcador próprio. */
+  /**
+   * G.29: uma passagem de bola vira uma seção curta, "#### <rótulo> — <papel> (HH:MM)", com marcador próprio.
+   *
+   * Avaliação de 30/10 (historiador): marco sem rótulo na tabela NÃO é erro — ganha o rótulo genérico "Passagem: <marco>" e segue
+   * (as duas passagens do FLUXO-V3 caíram em `throw` na VPS e a atividade ficou sem as seções). E `registrar_pendencias`/
+   * `responder_triagem` deixam de ser uma chamada ao modelo cada (4 seções "Pendências registradas" numa atividade, 9+9 na P2b, que
+   * só repetiam a entrada da ferramenta): viram UMA linha de fato, sem modelo, com o que a entrada já diz.
+   */
   async function escreverSecaoDePassagem(dados, brutos) {
     const marco = String(dados?.marco ?? '')
-    const rotulo = ROTULO_DA_PASSAGEM[marco]
-    if (!rotulo) throw new Error(`passagem desconhecida: "${marco}"`)
+    if (!marco) throw new Error('passagem sem `marco`')
+    const rotulo = ROTULO_DA_PASSAGEM[marco] ?? `Passagem: ${marco}`
     const pastaParaChecar = pastaEfetiva(dados)
     if (!pastaParaChecar) throw new Error('sem pasta para escrever historico.md')
     const papel = String(dados?.papel ?? 'arquiteta')
     const marcador = marcadorDePassagem(marco, dados?.em ?? `n${++passagens}`)
     if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), marcador)) return
+    if (PASSAGENS_SEM_MODELO.has(marco)) {
+      appendFileSync(join(pastaParaChecar, 'historico.md'), `\n_${horaAgora()} — ${linhaDaPassagemSemModelo(marco, papel, dados?.input)}._ ${marcador}\n`, 'utf8')
+      emitir?.({ event: 'historiador-escreveu', tipo: 'passagem', marco, papel, custoUsd: 0 })
+      return
+    }
     const entrada = dados?.input ? JSON.stringify(dados.input).slice(0, 1500) : '(sem entrada)'
     const antes =
       `Escreva a seção curta "${rotulo}" do historico.md de uma atividade de código: ${NOME_DO_PAPEL[papel] ?? papel} chamou ` +
       `\`${marco}\`. Até ${LIMITE_PASSAGEM} caracteres: o que foi decidido ou entregue e o que ficou para o papel seguinte ` +
       `(com os números de fase, critério ou achado que aparecerem). Sem narrar intenção, sem título nem cabeçalho — só o corpo.\n\n` +
       `---\nEntrada da chamada (JSON):\n${entrada}\n\n---\nEventos recentes (JSONL):\n`
-    const corpo = await chamarHaiku(antes + (eventosParaOPedido(brutos.slice(-6000), antes) || '(nenhum evento novo capturado)'))
+    const resposta = await chamarHaiku(antes + (eventosParaOPedido(brutos.slice(-6000), antes) || '(nenhum evento novo capturado)'))
+    const corpo = resposta.texto
     if (!corpo) return
     // Mesmo motivo das outras seções: a pasta pode ter ido para o backlog durante a chamada ao modelo.
     const pastaNaHora = pastaEfetiva(dados)
@@ -388,7 +455,7 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `\n#### ${rotulo} — ${papel} (${horaAgora()})\n\n${marcador}\n\n${corpo.slice(0, LIMITE_PASSAGEM)}\n`,
       'utf8'
     )
-    emitir?.({ event: 'historiador-escreveu', tipo: 'passagem', marco, papel })
+    emitir?.({ event: 'historiador-escreveu', tipo: 'passagem', marco, papel, ...comCusto(resposta) })
   }
 
   /**
@@ -429,7 +496,8 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `${jaEscrito.slice(-JANELA_CONTEXTO_HISTORIA) || '(vazio)'}` +
       `\n\n---\nÚltimos eventos da sessão (pode estar truncado no início):\n` +
       `${brutos.slice(-JANELA_CONTEXTO_HISTORIA) || '(nenhum evento novo capturado)'}`
-    const corpo = await chamarHaiku(prompt)
+    const resposta = await chamarHaiku(prompt)
+    const corpo = resposta.texto
     if (!corpo) return
     // O modelo pode ou não repetir o título sozinho (pedimos, mas é prosa
     // gerada) — tira se veio, e o título + marcador entram sempre pela
@@ -447,7 +515,7 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
       `\n${CHAVE_HISTORIA_ATIVIDADE}\n\n${MARCADOR_HISTORIA}\n\n${semTitulo.slice(0, LIMITE_HISTORIA_ATIVIDADE)}\n`,
       'utf8'
     )
-    emitir?.({ event: 'historiador-escreveu', tipo })
+    emitir?.({ event: 'historiador-escreveu', tipo, ...comCusto(resposta) })
   }
 
   async function processarUmMarco(tipo, dados) {

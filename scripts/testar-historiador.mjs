@@ -44,7 +44,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 
-const { iniciarHistoriador, ajustarEventos, estimarTokens } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'historiador.mjs')).href)
+const { iniciarHistoriador, ajustarEventos, estimarTokens, linhaDaPassagemSemModelo } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'historiador.mjs')).href)
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -77,6 +77,7 @@ function queryFalsaQueDevolve(respostaFn) {
     chamadas.push(config.prompt)
     opcoes.push(config.options)
     return {
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       [Symbol.asyncIterator]: async function* () {
         const resultado = await respostaFn(config.prompt)
         yield { type: 'result', subtype: 'success', result: resultado }
@@ -84,6 +85,21 @@ function queryFalsaQueDevolve(respostaFn) {
     }
   }
   return { queryFn, chamadas, opcoes }
+}
+
+/** O mesmo dublê, com `total_cost_usd` no result (avaliação de 30/10: o custo do fundo passa a ser medido). */
+function queryFalsaQueDevolveComCusto(texto, custoUsd) {
+  const chamadas = []
+  const queryFn = (config) => {
+    chamadas.push(config.prompt)
+    return {
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
+      [Symbol.asyncIterator]: async function* () {
+        yield { type: 'result', subtype: 'success', result: texto, total_cost_usd: custoUsd }
+      }
+    }
+  }
+  return { queryFn, chamadas }
 }
 
 /** Uma pasta de atividade + arquivo de sessão (jsonl) temporários, limpos no fim de cada teste. */
@@ -444,20 +460,111 @@ await verificar('(22b) a mesma passagem (mesmo carimbo) não duplica; a outra ro
   }
 })
 
-await verificar('(22c) cada uma das cinco passagens tem rótulo; passagem desconhecida vira historiador-erro e a fila segue', async () => {
+await verificar('(22c) cada passagem com modelo tem rótulo; passagem desconhecida ganha o rótulo genérico "Passagem: <marco>" (não é erro) e a fila segue', async () => {
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
-    const { queryFn } = queryFalsaQueDevolve(() => 'texto')
+    const { queryFn, opcoes } = queryFalsaQueDevolve(() => 'texto')
     const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
-    const rotulos = { entregar_para_qa: 'Entrega do techlead', entregar_veredito_qa: 'Veredito da QA', pedir_triagem: 'Triagem pedida', responder_triagem: 'Triagem respondida', registrar_pendencias: 'Pendências registradas' }
+    const rotulos = { entregar_para_qa: 'Entrega do techlead', entregar_para_revisao: 'Código entregue para a revisão', liberar_publicacao: 'Publicação liberada', entregar_veredito_qa: 'Veredito da QA', pedir_triagem: 'Triagem pedida' }
     let i = 0
     for (const marco of Object.keys(rotulos)) await h.aoMarco('passagem', { marco, papel: 'arquiteta', em: `t${i++}` })
+    // Avaliação de 30/10: na VPS as duas passagens do FLUXO-V3 caíram em "passagem desconhecida" — marco novo não pode ser erro.
     await h.aoMarco('passagem', { marco: 'inventada', papel: 'qa', em: 'tx' })
     await h.aoMarco('passagem', { marco: 'pedir_triagem', papel: 'techlead', em: 'ty' })
     const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
     for (const r of Object.values(rotulos)) assert(conteudo.includes(`#### ${r} — `), `faltou a seção "${r}"`)
-    assert(eventos.some((e) => e.event === 'historiador-erro' && e.tipo === 'passagem' && e.mensagem.includes('inventada')), 'a passagem desconhecida vira historiador-erro')
+    assert(conteudo.includes('#### Passagem: inventada — qa'), `a passagem desconhecida ganha o rótulo genérico:\n${conteudo}`)
+    assert(!eventos.some((e) => e.event === 'historiador-erro'), `nenhum historiador-erro: ${JSON.stringify(eventos.filter((e) => e.event === 'historiador-erro'))}`)
     assert((conteudo.match(/#### Triagem pedida/g) ?? []).length === 2, 'e o marco seguinte ainda processa')
+    assert(opcoes.every((o) => Array.isArray(o.tools) && o.tools.length === 0 && Array.isArray(o.allowedTools) && o.allowedTools.length === 0 && o.maxTurns === 1), `toda chamada vai com tools: [] (e allowedTools: []): ${JSON.stringify(opcoes[0])}`)
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(23) avaliação de 30/10: turno único estourado (error_max_turns ou o erro lançado) ganha UMA segunda tentativa; o custo do result vai em historiador-escreveu', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    // (a) o `result` com subtype error_max_turns na 1ª chamada; sucesso na 2ª — a seção sai, custo somado das duas, tentativas: 2.
+    let chamadas = 0
+    const queryFn = () => ({
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
+      [Symbol.asyncIterator]: async function* () {
+        chamadas++
+        if (chamadas === 1) yield { type: 'result', subtype: 'error_max_turns', is_error: true, total_cost_usd: 0.002 }
+        else yield { type: 'result', subtype: 'success', result: 'A fase passou.', total_cost_usd: 0.003 }
+      }
+    })
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    await h.aoMarco('fase', { numero: 1, resultado: 'ok' })
+    assert(chamadas === 2, `uma segunda tentativa, e só uma (chamadas: ${chamadas})`)
+    assert(readFileSync(join(pasta, 'historico.md'), 'utf8').includes('A fase passou.'), 'a seção foi escrita na 2ª tentativa')
+    const escreveu = eventos.find((e) => e.event === 'historiador-escreveu' && e.tipo === 'fase')
+    assert(escreveu && Math.abs(escreveu.custoUsd - 0.005) < 1e-9 && escreveu.tentativas === 2, `custoUsd somado e tentativas: ${JSON.stringify(escreveu)}`)
+    assert(!eventos.some((e) => e.event === 'historiador-erro'), 'sem erro quando a 2ª tentativa dá certo')
+
+    // (b) estoura nas duas: vira historiador-erro com a mensagem do estouro, sem a 3ª chamada; o marco seguinte segue.
+    chamadas = 0
+    eventos.length = 0
+    const queryQueSempreEstoura = () => ({
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
+      [Symbol.asyncIterator]: async function* () {
+        chamadas++
+        throw new Error('Reached maximum number of turns (1)')
+      }
+    })
+    const h2 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: queryQueSempreEstoura })
+    await h2.aoMarco('fase', { numero: 2, resultado: 'ok' })
+    assert(chamadas === 2, `duas tentativas e para (chamadas: ${chamadas})`)
+    assert(eventos.some((e) => e.event === 'historiador-erro' && e.tipo === 'fase' && /maximum number of turns/.test(e.mensagem)), `vira historiador-erro: ${JSON.stringify(eventos)}`)
+
+    // (c) erro que NÃO é estouro de turno não ganha retry (uma chamada só).
+    chamadas = 0
+    const queryQueCai = () => ({
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
+      [Symbol.asyncIterator]: async function* () {
+        chamadas++
+        throw new Error('ECONNRESET')
+      }
+    })
+    const h3 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: queryQueCai })
+    await h3.aoMarco('fase', { numero: 3, resultado: 'ok' })
+    assert(chamadas === 1, `erro comum: sem retry (chamadas: ${chamadas})`)
+
+    // (d) o custo também vai no review, na história e na passagem com modelo; a linha do agente não tem custo nenhum.
+    eventos.length = 0
+    const { queryFn: qf } = queryFalsaQueDevolveComCusto('texto', 0.011)
+    const h4 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: qf })
+    await h4.aoMarco('review', {})
+    await h4.aoMarco('passagem', { marco: 'entregar_para_qa', papel: 'techlead', em: 'c1' })
+    await h4.aoMarco('conclusao', {})
+    await h4.aoMarco('agente', { papel: 'qa', motivo: 'inicio', em: 'c2' })
+    const comModelo = eventos.filter((e) => e.event === 'historiador-escreveu' && ['review', 'passagem', 'conclusao'].includes(e.tipo))
+    assert(comModelo.length === 3 && comModelo.every((e) => e.custoUsd === 0.011 && e.tentativas === undefined), `custoUsd em review/passagem/história (sem "tentativas" quando foi de primeira): ${JSON.stringify(comModelo)}`)
+    const agente = eventos.find((e) => e.event === 'historiador-escreveu' && e.tipo === 'agente')
+    assert(agente && !('custoUsd' in agente), `a linha do agente não gasta modelo: ${JSON.stringify(agente)}`)
+  } finally {
+    limpar()
+  }
+})
+
+await verificar('(24) avaliação de 30/10: registrar_pendencias e responder_triagem viram UMA linha de fato, sem chamar o modelo (e sem duplicar pelo carimbo)', async () => {
+  const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
+  try {
+    const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'não deveria ser chamado')
+    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const pend = { marco: 'registrar_pendencias', papel: 'arquiteta', em: 'p1', input: { pendencias: [{ titulo: 'Medir C4 inteiro', motivo: 'ficou por áreas' }, { titulo: 'Suíte com md5', motivo: 'p-4' }] } }
+    await h.aoMarco('passagem', pend)
+    await h.aoMarco('passagem', pend)
+    await h.aoMarco('passagem', { marco: 'responder_triagem', papel: 'arquiteta', em: 'r1', input: { decisao: 'fase', fases: [{ nome: 'x' }], texto: 'O opcache do host precisa de reload; fase de ambiente, não de código.' } })
+    const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
+    assert(chamadas.length === 0, `nenhuma chamada ao modelo (chamadas: ${chamadas.length})`)
+    assert(conteudo.includes('a Arquiteta registrou 2 pendência(s) (`registrar_pendencias`): Medir C4 inteiro; Suíte com md5'), `a linha das pendências:\n${conteudo}`)
+    assert((conteudo.match(/registrou 2 pendência/g) ?? []).length === 1, 'o mesmo carimbo não duplica')
+    assert(conteudo.includes('respondeu a triagem (`responder_triagem`) — decisão "fase", 1 fase(s) nova(s): O opcache do host'), `a linha da triagem:\n${conteudo}`)
+    assert(!conteudo.includes('#### Pendências registradas') && !conteudo.includes('#### Triagem respondida'), 'sem seção de modelo para essas duas passagens')
+    assert(eventos.filter((e) => e.event === 'historiador-escreveu' && e.tipo === 'passagem').every((e) => e.custoUsd === 0), 'o evento sai com custoUsd 0')
+    assert(linhaDaPassagemSemModelo('registrar_pendencias', 'arquiteta', {}).includes('registrou as pendência(s)'), 'sem lista, ainda é uma linha')
   } finally {
     limpar()
   }

@@ -88,6 +88,16 @@ export type VerificacaoDaFase = {
 }
 
 /**
+ * Avaliação de 30/10 (C3, executor/techlead): o TESTE DA FASE que o harness rodou ao fim de uma tentativa — comando, código, duração e as
+ * últimas linhas (até 600 caracteres). Antes só vivia na resposta de `executar_fase`; agora `julgar_fase` e a fase de medição (C1/C2) o
+ * leem do `atividade.json`. `semTeste`: o teste NÃO INICIOU — exit 255 ou 127, ou saída diferente de 0 em menos de 1 s (na P2b o harness
+ * rodou `php artisan test` no host, exit 255 em < 1 s, em 7 fases, e o techlead julgou "passou"); com ela `julgar_fase` recusa
+ * `passou: true` até o techlead dizer `teste_nao_rodou_porque` com outra evidência. Campo próprio, e não parte de `verificacao`: a
+ * verificação só existe com `comandosDeVerificacao` declarados, e o teste da fase existe em todo projeto.
+ */
+export type TesteDaFase = { comando: string; codigo: number; ms: number; saida?: string; semTeste?: boolean }
+
+/**
  * G.29 melhorias por agente, bloco 1b (decisão 9 do Jean, 27/10): uma documentação feita pela Arquiteta no fechamento, por
  * `documentar` — um subagente próprio, SEM fase. Fica em `Atividade.documentacoes`, com o snapshot do que mudou em
  * `fases/doc-N.diff`; o custo entra em `custoFasesUsd`. O que a base da verdade (`docs/` fora da `.IA`) exige continua passando pelo
@@ -185,6 +195,14 @@ export type Fase = {
    * cumprir a regra, enquanto o corpo da atividade ficava fora de fase.
    */
   tipo?: 'ambiente'
+  /**
+   * Avaliação de 30/10 (C2, Arquiteta): fase de MEDIÇÃO — o dev só roda comandos (a suíte inteira, uma contagem) e não muda código;
+   * `julgar_fase` recusa `passou: true` se o diff dela não está vazio. Nasce por `acrescentar_fase` DEPOIS da rodada de correção do
+   * review (a regra "uma rodada por review" não a barra: ela não corrige nada), não conta no teto de fases de código do porte nem
+   * como rodada, e o resultado do teste dela (`testeDaFase`) é o que libera `liberar_publicacao`/`consolidar` quando o
+   * revisor declarou "Suíte: não rodada" (C1). Ausente = fase comum.
+   */
+  medicao?: boolean
   /**
    * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
    * critérios testáveis e rastreabilidade fase → critério") — quais
@@ -345,6 +363,8 @@ export type Fase = {
    * gravada por `executar_fase` depois do dev). Ausente = o projeto não declara `comandosDeVerificacao`, ou a fase não rodou.
    */
   verificacao?: VerificacaoDaFase
+  /** Avaliação de 30/10 (C3): o teste da fase desta TENTATIVA (zerado em `marcarFaseEmCurso`, gravado por `executar_fase` depois do dev). */
+  testeDaFase?: TesteDaFase
   /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): cada vez que `reabrir_fase` voltou esta fase de `ok` para
    * pendente, com o motivo que a Arquiteta deu. Caso real: um achado novo mostrou que uma fase fechada estava errada, e
@@ -974,6 +994,19 @@ export type Atividade = {
    * achados tarde, 1h34 de republicação e re-prova. Ausente = fluxo de sempre (QA, depois o review no fechamento).
    */
   revisaoDoCodigo?: { entregueEm: string; liberadaEm?: string }
+  /**
+   * Avaliação de 30/10 (C1, revisor): a linha "Suíte: …" que o veredito do review final traz — `rodada` (N testes, M vermelhos,
+   * comando), `nao-rodada` (o motivo) ou `nao-declarada` (o revisor não escreveu a linha). Na P2b o revisor disse "não consegui rodar
+   * a suíte (docker recusado)" e a atividade foi publicada com 5 testes vermelhos: com `nao-rodada`, `liberar_publicacao` e
+   * `consolidar` recusam até uma fase de medição (`Fase.medicao`) rodar a suíte. Gravado por `registrarSuiteDoReview`.
+   */
+  suiteDoReview?: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string; em: string }
+  /**
+   * Avaliação de 30/10 (C4, PO): quantas vezes a PO OLHOU a experiência (`ver_tela`, `chamar_api`) nesta atividade — 0 em 4 atividades
+   * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
+   * e houver onde olhar (ficha do navegador ou API conhecida). Gravado por `registrarOlhadaNaExperiencia`.
+   */
+  experienciaOlhada?: { verTela: number; chamarApi: number }
   /** G.29: quantas triagens o techlead pediu (só conta; o conteúdo está em `triagem.json`). Medida de "o plano estava bom?". */
   triagens?: number
   /** G.29: espelho de `pendencias.json` (a Arquiteta, no fechamento) — o que ficou para depois. A fonte é o arquivo; o espelho existe para a plataforma ler do `atividade.json`, que ela já lê. */
@@ -1475,10 +1508,11 @@ function semAcento(t: string): string {
  * A correção que o review final pediu (`origem: 'review'`) também não conta: é o mesmo objetivo, dentro do escopo, e o checkpoint é uma pergunta ao
  * Jean — não cabe empilhá-la sobre o fechamento (decisão 4 do Jean, 27/10). A `triagem` CONTINUA contando: mudar o escopo no meio da execução é o que o checkpoint vigia.
  */
-function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem'>): boolean {
+function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem' | 'medicao'>): boolean {
   // `techlead` (decisão 8 do Jean, 27/10): a correção pequena, dentro do escopo, que a ferramenta mede (critério já aprovado, arquivos
   // já tocados, teto de 3) — é o contrário de replanejar, então não pergunta ao Jean.
-  return f.documentacao !== true && f.so_comentario !== true && f.origem !== 'qa' && f.origem !== 'review' && f.origem !== 'techlead'
+  // Avaliação de 30/10 (C2): a fase de medição não muda código nem escopo — não conta.
+  return f.documentacao !== true && f.so_comentario !== true && f.medicao !== true && f.origem !== 'qa' && f.origem !== 'review' && f.origem !== 'techlead'
 }
 /** O que `acrescentar_fase` devolve na PRIMEIRA vez que o plano passa do limite: nada foi acrescentado, falta a pergunta. */
 function instrucaoDoCheckpointDeFases(aprovadas: number, acrescentadas: number): string {
@@ -2927,11 +2961,12 @@ export class AtividadeService {
    */
   private padroesFaltando(
     a: Atividade,
-    f: { nome: string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: string; padroes?: string[] },
+    f: { nome: string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; medicao?: boolean; origem?: string; padroes?: string[] },
     numero: number
   ): string | null {
     if (a.tipo !== 'desenvolvimento') return null
-    if (f.tipo === 'ambiente' || f.documentacao === true || f.so_comentario === true || f.origem === 'qa') return null
+    // Avaliação de 30/10 (C2): a fase de medição não escreve código — não tem convenção a seguir.
+    if (f.tipo === 'ambiente' || f.documentacao === true || f.so_comentario === true || f.medicao === true || f.origem === 'qa') return null
     if (normalizarPadroes(f.padroes)) return null
     const pasta = repositorioPorNome(this.opts.projeto, f.repositorio)?.pasta ?? this.opts.projeto.pasta
     if (!temConvencoesEscritas(pasta)) return null
@@ -2949,6 +2984,33 @@ export class AtividadeService {
     if (!fase) return
     if (verificacao) fase.verificacao = verificacao
     else delete fase.verificacao
+    this.salvar(a)
+  }
+
+  /** Avaliação de 30/10 (C3, executor/techlead): guarda o TESTE DA FASE que o harness rodou nesta tentativa e a marca de "não iniciou". */
+  gravarTesteDaFase(numero: number, teste: { comando: string; codigo: number; ms: number; saida?: string }, semTeste: boolean): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return
+    fase.testeDaFase = { ...teste, ...(semTeste ? { semTeste: true } : {}) }
+    this.salvar(a)
+  }
+
+  /** Avaliação de 30/10 (C4, PO): uma olhada na experiência (`ver_tela` ou `chamar_api`) que deu certo, na perna da PO. */
+  registrarOlhadaNaExperiencia(qual: 'verTela' | 'chamarApi'): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const atual = a.experienciaOlhada ?? { verTela: 0, chamarApi: 0 }
+    a.experienciaOlhada = { ...atual, [qual]: (atual[qual] ?? 0) + 1 }
+    this.salvar(a)
+  }
+
+  /** Avaliação de 30/10 (C1, revisor): a linha "Suíte: …" do veredito do review final (ver `Atividade.suiteDoReview`). */
+  registrarSuiteDoReview(suite: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string }): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.suiteDoReview = { estado: suite.estado, texto: suite.texto.slice(0, 300), em: new Date().toISOString() }
     this.salvar(a)
   }
 
@@ -3049,7 +3111,7 @@ export class AtividadeService {
    * achado do review sem como ser corrigido.
    */
   acrescentarFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; origem?: 'plano' | 'qa' | 'review' | 'triagem' | 'techlead'; comoProvar?: string; padroes?: string[] }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; so_comentario?: boolean; tipo?: 'ambiente'; medicao?: boolean; origem?: 'plano' | 'qa' | 'review' | 'triagem' | 'techlead'; comoProvar?: string; padroes?: string[] }>,
     motivo: string,
     depoisDa?: number
   ): { ok: boolean; mensagem: string } {
@@ -3103,6 +3165,12 @@ export class AtividadeService {
       // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.
       const semSchema = this.sqlSemSchemaNaFase(a, f)
       if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase acrescentada ${i + 1}`, f.nome, semSchema) }
+      // Avaliação de 30/10 (C2): a fase de medição é de executor (roda comandos) e só isso — nada de ambiente, documento ou comentário
+      // junto, e o `teste` precisa trazer o comando entre crases: é ele que o harness roda e que vale como a medida.
+      if (f.medicao) {
+        if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario) return { ok: false, mensagem: `fase acrescentada ${i + 1}: fase de medição (medicao: true) é só de executor rodando comandos — não combina com tipo ambiente, documentacao nem so_comentario` }
+        if (!/`[^`\n]{2,}`/.test(f.teste)) return { ok: false, mensagem: `fase acrescentada ${i + 1} ("${f.nome}"): fase de medição precisa do comando ENTRE CRASES no campo "teste" (ex.: \`php artisan test\`) — é esse comando que o harness roda e grava como a medida` }
+      }
       if (f.so_comentario) {
         // A conferência de "só comentário" é feita no git do repositório da fase: sem git (ambiente, pasta-raiz) ou
         // misturada com documentação (que tem regra própria) ela não teria o que medir.
@@ -3170,7 +3238,8 @@ export class AtividadeService {
         // Fase de documentação e fase `so_comentario` não atendem critério de produto (25/10, REIN: o `acrescentar_fase` da fase de
         // documentação foi recusado por falta de "atende" porque a SPEC tinha critérios): sem o campo vale como `[]`.
         // Fase de ambiente idem (26/10, REIN): ver `definirFases`.
-        if (f.atende === undefined && f.documentacao !== true && f.so_comentario !== true && f.tipo !== 'ambiente') {
+        // Avaliação de 30/10 (C2): fase de medição não atende critério de produto (ela só mede) — sem o campo vale como `[]`.
+        if (f.atende === undefined && f.documentacao !== true && f.so_comentario !== true && f.tipo !== 'ambiente' && f.medicao !== true) {
           return {
             ok: false,
             mensagem: `a fase "${f.nome}" não declara "atende" — a SPEC desta atividade tem critérios numerados (${[...idsCriterios].join(', ')}); diga quais esta fase atende, ou [] para "nada" (só fase de infraestrutura, com o porquê na instrução)`
@@ -3222,6 +3291,7 @@ export class AtividadeService {
       ...(f.documentacao ? { documentacao: true } : {}),
       ...(f.so_comentario ? { so_comentario: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
+      ...(f.medicao ? { medicao: true } : {}),
       // G.29: de onde a fase veio (a web mostra a etiqueta QA/REVIEW/TRIAGEM). Só grava quando quem chama disse — a fase do
       // fluxo antigo continua sem o campo, e "ausente" segue sendo "fase original".
       ...(f.origem ? { origem: f.origem } : {}),
@@ -3233,6 +3303,8 @@ export class AtividadeService {
     // BN (AVALIACAO-FECHAMENTO-REIN, 30/10): fase de código nova vira dependência de toda fase de ambiente que ainda não rodou.
     // O techlead propôs "a 8 e a 6 podem rodar juntas" — a publicação levaria o código sem a correção do review, que é o build
     // velho na QA das três atividades anteriores. Publicar é sempre depois do último código.
+    // Avaliação de 30/10 (C1/C2): a fase de MEDIÇÃO também adia a publicação — ela existe para provar a suíte que o review não rodou,
+    // e publicar antes dela seria publicar sem a prova.
     const novasDeCodigo = novas.filter((f) => f.tipo !== 'ambiente' && !f.documentacao).map((f) => f.numero)
     const publicacoesAdiadas: number[] = []
     if (novasDeCodigo.length) {
@@ -3262,7 +3334,7 @@ export class AtividadeService {
     const lista = novas
       .map(
         (f) =>
-          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${f.padroes?.length ? `\n   - padrões: ${f.padroes.join(' · ')}` : ''}`
+          `${f.numero}. [ ] **${f.nome}**${linhaDoRepositorio(f.repositorio)}${f.documentacao ? ' · documentação' : ''}${f.so_comentario ? ' · só comentário' : ''}${f.tipo === 'ambiente' ? ' · ambiente (sem executor)' : ''}${f.medicao ? ' · medição (sem mudança de código)' : ''}\n   - instrução: ${f.instrucao.trim()}\n   - **teste:** ${f.teste.trim()}\n   - depende de: ${f.depende?.length ? f.depende.join(', ') : '_nada, pode rodar em paralelo_'}${f.padroes?.length ? `\n   - padrões: ${f.padroes.join(' · ')}` : ''}`
       )
       .join('\n')
     // No PLAN.md, apendado: o plano aprovado não é reescrito. Quem ler depois
@@ -3962,6 +4034,8 @@ export class AtividadeService {
     // G.29 melhorias por agente, bloco 1: a verificação mecânica é DA TENTATIVA — a da anterior já foi julgada, e deixá-la aqui
     // faria `julgar_fase` recusar (ou aceitar) a tentativa nova com a medida velha. `executar_fase` grava a nova depois do dev.
     delete fase.verificacao
+    // Avaliação de 30/10 (C3): o teste da fase também é da tentativa.
+    delete fase.testeDaFase
     // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência
     // da tentativa que falhou já foi julgada; aproveitá-la para aprovar a
     // seguinte é o "julgou sem olhar" que a trava existe para impedir.
@@ -4373,7 +4447,10 @@ export class AtividadeService {
       fase.estado = 'ok'
       // G.25 §10 item 8 — a hora que a recusa "já está ok" acima cita.
       fase.concluidaEm = horaAgora()
-      fase.concluidaEmIso = new Date().toISOString()
+      // Avaliação de 30/10 (C2): a fase de medição não muda código, então não entra na conta de "o que está no ar" (`publicacaoNoAr.ts`
+      // compara `concluidaEmIso` com a última publicação e pediria republicar por ela). Até `ehFaseDeCodigoOk` conhecer `medicao`, a
+      // ausência do carimbo é o que a deixa de fora; a hora dela fica em `concluidaEm` e em `testeDaFase`.
+      if (!fase.medicao) fase.concluidaEmIso = new Date().toISOString()
       // G.25 §10 item 9 — só grava quando `true`: `[jaExistia ? {...} : {}]`
       // deixaria `origem` sumir na segunda chamada de uma fase que nasceu
       // "já existia" mas foi confirmada de novo sem o campo — aqui simples

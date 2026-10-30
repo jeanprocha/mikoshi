@@ -599,9 +599,42 @@ export const LIMITE_DE_FASES_POR_PORTE = { pequeno: 3, medio: 6, grande: 10 } as
  */
 export const TETO_DE_FASES_DE_CODIGO_POR_PORTE = { pequeno: 2, medio: 3, grande: 5 } as const
 
-export type FaseParaOCorte = { nome: string; instrucao?: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }
+export type FaseParaOCorte = { nome: string; instrucao?: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; medicao?: boolean }
 
-export const ehFaseDeCodigoDoPlano = (f: FaseParaOCorte): boolean => f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true
+// Avaliação de 30/10 (C2): a fase de medição não é fase de código — não conta no teto do porte.
+export const ehFaseDeCodigoDoPlano = (f: FaseParaOCorte): boolean => f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Avaliação de 30/10 (C8, Arquiteta do plano): a MASSA DE TESTE citada no `comoProvar` precisa ter sido conferida — a "OS 17" da sexta
+// atividade da REIN veio literal do pedido, não tinha `temp_osn`, e custou 4 provas de tela e um cartão. Um registro concreto ("OS 17",
+// "id 123", "cliente 15493", "pedido 9", "/os?id=17") só passa com um `consultar_ambiente` rodado na atividade; senão, descreva pelo tipo.
+// ---------------------------------------------------------------------------------------------------------------------
+const REGISTRO_CONCRETO = /\b(?:OS|ordem de servi[çc]o|id|c[óo]digo|cliente|pedido|produto|pe[çc]a|nota|pend[êe]ncia|contrato|usu[áa]rio|loja|temp_osn|cabmov_osn)\s*(?:n[ºo°]\.?|#|=|:)?\s*#?(\d{1,9})\b|[?&](?:id|os|idos|cliente|pedido|produto)=(\d{1,9})\b/i
+
+/** O trecho de `comoProvar` que cita um registro concreto, ou `null`. */
+export function registroConcretoNoComoProvar(comoProvar: string | undefined): string | null {
+  if (!comoProvar) return null
+  const m = REGISTRO_CONCRETO.exec(comoProvar)
+  return m ? m[0].trim() : null
+}
+
+/** Uma linha por fase cujo `comoProvar` cita registro concreto — vazio quando nenhuma cita. */
+export function fasesComMassaConcreta(fases: ReadonlyArray<{ nome?: string; comoProvar?: string }>, numeroInicial = 1): string[] {
+  const linhas: string[] = []
+  for (const [i, f] of fases.entries()) {
+    const trecho = registroConcretoNoComoProvar(f.comoProvar)
+    if (trecho) linhas.push(`fase ${numeroInicial + i}${f.nome ? ` ("${f.nome}")` : ''}: o comoProvar cita "${trecho}"`)
+  }
+  return linhas
+}
+
+export function recusaDeMassaSemConsulta(linhas: readonly string[], ambiente: string): string {
+  return (
+    `plano recusado, nada foi gravado — massa de teste citada sem conferir (avaliação de 30/10, C8):\n${linhas.map((l) => `- ${l}`).join('\n')}\n` +
+    `Nenhum consultar_ambiente rodou nesta atividade. Confirme a massa com consultar_ambiente (tipo sql ou comando, ambiente "${ambiente}": o registro existe e tem o que a prova precisa — a "OS 17" da sexta atividade da REIN não tinha temp_osn e custou 4 provas e um cartão) e cite a medida, ` +
+    `ou descreva a massa pelo TIPO ("uma OS do C7 com pendência no Ctrl-e; a QA escolhe pela lista") e grave o plano de novo.`
+  )
+}
 
 export function recusaDoCorteDoPlano(fases: readonly FaseParaOCorte[], porte: string | undefined): string | null {
   const limite = porte && porte in TETO_DE_FASES_DE_CODIGO_POR_PORTE ? TETO_DE_FASES_DE_CODIGO_POR_PORTE[porte as keyof typeof TETO_DE_FASES_DE_CODIGO_POR_PORTE] : undefined

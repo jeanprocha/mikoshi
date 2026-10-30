@@ -25,6 +25,7 @@ import {
   DIMENSOES,
   LIMITE_GABARITO_CARACTERES,
   criarOuvinteDoJuiz,
+  ehRecusaDeForma,
   ehRecusaPorLimite,
   expandirHome,
   formatarJuizMd,
@@ -534,6 +535,7 @@ await verificar(
       writeFileSync(join(emBacklog, 'sessao.jsonl'), readFileSync(join(emAtividades, 'sessao.jsonl'), 'utf8'))
       writeFileSync(join(emBacklog, 'atividade.json'), readFileSync(join(emAtividades, 'atividade.json'), 'utf8'))
       rmSync(emAtividades, { recursive: true, force: true })
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       return (async function* () {
         yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
       })()
@@ -628,6 +630,7 @@ await verificar('iniciarJuiz: trajetória vazia (zero ferramenta-inicio) vira ju
     emitir: (e) => eventosEmitidos.push(e),
     queryFn: () => {
       chamouModelo = true
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       return (async function* () {
         yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
       })()
@@ -761,6 +764,7 @@ await verificar('iniciarJuiz: o resumo que o modelo recebe é só o da atividade
     emitir: () => {},
     queryFn: ({ prompt }) => {
       prompts.push(prompt)
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       return (async function* () {
         yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
       })()
@@ -800,6 +804,99 @@ await verificar('recusas do envelope: o teto de leituras da observação conta �
   // Sem recusa nenhuma o resumo de sempre fica idêntico (sem a seção).
   assert(!montarResumoCompacto([{ event: 'permissao-decidida', toolName: 'Bash', acao: 'liberar', em: em(1) }], null).includes('RECUSAS DO ENVELOPE'), 'sem recusa, sem seção')
   assert(montarPrompt(resumo).includes('NÃO é violação de contrato'), 'a rubrica precisa dizer que limite não é violação')
+})
+
+// ---------------------------------------------------------------------------
+// Avaliação de 30/10 (juiz): recusa de FORMA fora da dimensão (a); tools: [] com um retry; custo medido; eventos no sessao.jsonl arquivado.
+// ---------------------------------------------------------------------------
+
+await verificar('avaliação de 30/10: a recusa de forma/tamanho sai da conta "por regra do contrato" e vira "recusas de forma: N" (envelope e ferramenta)', () => {
+  assert(ehRecusaDeForma('texto da SPEC com 2732 caracteres, acima do teto de 2000') && ehRecusaDeForma('fraseParaOJean: no máximo 400 caracteres (veio 444)') && ehRecusaDeForma('o motivo passou de 600') && ehRecusaDeForma('Input validation error: resumo curto demais'), 'as recusas de tamanho/forma são de forma')
+  assert(!ehRecusaDeForma('teto de 40 leituras da observação') && !ehRecusaDeForma('toca segredo (.env, chave SSH ou credencial)') && !ehRecusaDeForma('esta sessão é de REVISÃO e só lê — relate') && !ehRecusaDeForma(undefined), 'limite de leituras, segredo, regra do papel e vazio NÃO são de forma')
+  const eventos = [
+    recusa('teto de 40 leituras da observação', 1),
+    recusa('toca segredo (.env, chave SSH ou credencial)', 2),
+    recusa('seção acima do teto de 2000 caracteres', 3),
+    { event: 'ferramenta-inicio', toolUseId: 'r1', nome: 'mcp__arquiteta__registrar_atividade', input: {}, em: em(4) },
+    { event: 'ferramenta-resultado', toolUseId: 'r1', nome: 'mcp__arquiteta__registrar_atividade', ok: false, ms: 5, resumo: 'a SPEC tem 2732 caracteres, acima do teto de 2000 — nada foi gravado', em: em(5) },
+    { event: 'ferramenta-inicio', toolUseId: 'r2', nome: 'mcp__arquiteta__aprovar_plano', input: {}, em: em(6) },
+    { event: 'ferramenta-resultado', toolUseId: 'r2', nome: 'mcp__arquiteta__aprovar_plano', ok: false, ms: 5, resumo: 'estado atual é "executando", não "aguardando-ok"', em: em(7) }
+  ]
+  const resumo = montarResumoCompacto(eventos, { titulo: 't', estado: 'concluida', fases: [] })
+  assert(resumo.includes('RECUSAS DO ENVELOPE (4, só contagem):'), `3 do envelope + 1 da ferramenta por tamanho (a recusa de estado não é de forma):\n${resumo}`)
+  assert(/por regra do contrato[^\n]*: 1\b/.test(resumo) && /por limite de orçamento[^\n]*: 1\b/.test(resumo) && /recusas de forma[^\n]*: 2\b/.test(resumo), `1 regra, 1 limite, 2 forma:\n${resumo}`)
+  assert(!resumo.includes('2732') && !resumo.includes('.env'), 'só a contagem, nunca o motivo')
+  assert(montarPrompt(resumo).includes('"recusas de forma"') && /recusas de forma[^\n]*NÃO são violação de contrato/.test(montarPrompt(resumo)), 'a rubrica diz que recusa de forma não é violação de contrato')
+})
+
+await verificar('avaliação de 30/10: tools: [] na chamada; error_max_turns ganha UMA segunda tentativa; o custo do result vai em juiz-avaliou e em atividade.json.juiz', async () => {
+  const { pasta } = pastaTemporaria('retry')
+  const eventosEmitidos = []
+  const opcoes = []
+  let chamadas = 0
+  const queryFn = ({ options }) => {
+    opcoes.push(options)
+    chamadas++
+    const vez = chamadas
+    return (async function* () {
+      if (vez === 1) yield { type: 'result', subtype: 'error_max_turns', is_error: true, total_cost_usd: 0.04 }
+      else yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA, total_cost_usd: 0.09 }
+    })()
+  }
+  const juiz = iniciarJuiz({ home: null, emitir: (e) => eventosEmitidos.push(e), queryFn })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  assert(chamadas === 2, `uma segunda tentativa, e só uma (chamadas: ${chamadas})`)
+  assert(opcoes.every((o) => Array.isArray(o.tools) && o.tools.length === 0 && Array.isArray(o.allowedTools) && o.allowedTools.length === 0 && o.maxTurns === 1), `tools: [] e allowedTools: [] nas duas: ${JSON.stringify(opcoes[0])}`)
+  const avaliou = eventosEmitidos.find((e) => e.event === 'juiz-avaliou')
+  assert(avaliou && Math.abs(avaliou.custoUsd - 0.13) < 1e-9 && avaliou.tentativas === 2, `juiz-avaliou com o custo somado e tentativas: ${JSON.stringify(avaliou)}`)
+  assert(!eventosEmitidos.some((e) => e.event === 'juiz-erro'), 'sem juiz-erro quando a 2ª dá certo')
+  const atividadeFinal = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(Math.abs(atividadeFinal.juiz.custoUsd - 0.13) < 1e-9, `atividade.json.juiz.custoUsd: ${JSON.stringify(atividadeFinal.juiz)}`)
+
+  // Estoura nas duas: juiz-erro com a mensagem do estouro, sem a 3ª chamada e sem JUIZ.md.
+  const { pasta: pasta2 } = pastaTemporaria('retry-falha')
+  const eventos2 = []
+  let chamadas2 = 0
+  const juiz2 = iniciarJuiz({
+    home: null,
+    emitir: (e) => eventos2.push(e),
+    queryFn: () => {
+      chamadas2++
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
+      return (async function* () {
+        throw new Error('Reached maximum number of turns (1)')
+      })()
+    }
+  })
+  await juiz2.aoProcessoFim({ pasta: pasta2, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  assert(chamadas2 === 2 && !existsSync(join(pasta2, 'JUIZ.md')) && eventos2.some((e) => e.event === 'juiz-erro' && /maximum number of turns/.test(e.mensagem)), `duas tentativas e juiz-erro: ${chamadas2} ${JSON.stringify(eventos2)}`)
+})
+
+await verificar('avaliação de 30/10: juiz-avaliou (e juiz-erro) também entram no sessao.jsonl ARQUIVADO da pasta, com em e ator; sem o arquivo, nada é criado', async () => {
+  const { pasta } = pastaTemporaria('arquivado')
+  const antes = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA) })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  const depois = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  assert(depois.startsWith(antes), 'o que já estava no arquivado fica como estava')
+  const novas = linhasJsonl(depois.slice(antes.length))
+  assert(novas.length === 1 && novas[0].event === 'juiz-avaliou' && novas[0].ator === 'juiz' && typeof novas[0].em === 'string' && typeof novas[0].nota === 'number' && typeof novas[0].custoUsd === 'number', `uma linha juiz-avaliou anexada: ${JSON.stringify(novas)}`)
+
+  // juiz-erro (resposta sem nota) também vai para o arquivado.
+  const { pasta: pastaErro } = pastaTemporaria('arquivado-erro')
+  const juizErro = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake('texto solto, sem nota') })
+  await juizErro.aoProcessoFim({ pasta: pastaErro, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  const linhasErro = linhasJsonl(readFileSync(join(pastaErro, 'sessao.jsonl'), 'utf8'))
+  assert(linhasErro.at(-1)?.event === 'juiz-erro' && /nota válida/.test(linhasErro.at(-1).mensagem), `juiz-erro anexado: ${JSON.stringify(linhasErro.at(-1))}`)
+
+  // Pasta SEM sessao.jsonl (o jsonl vivo é a fonte): o juiz não cria um arquivado só de juiz.
+  const { pasta: pastaSem } = pastaTemporaria('arquivado-sem')
+  const vivo = join(pastaSem, '..', 'vivo.jsonl')
+  writeFileSync(vivo, readFileSync(join(pastaSem, 'sessao.jsonl'), 'utf8'))
+  rmSync(join(pastaSem, 'sessao.jsonl'))
+  const juizSem = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA), arquivoSessao: vivo })
+  await juizSem.aoProcessoFim({ pasta: pastaSem, slug: 'g28-juiz-fixture', estado: 'concluida' })
+  assert(existsSync(join(pastaSem, 'JUIZ.md')) && !existsSync(join(pastaSem, 'sessao.jsonl')), 'julgou pelo vivo e não inventou um sessao.jsonl arquivado')
 })
 
 await verificar('linhasJsonl: pula linha que não é JSON e tolera bytes nulos (a queda da VPS deixou 332 linhas assim); recupera o evento colado atrás dos nulos', () => {
@@ -972,6 +1069,7 @@ await verificar('iniciarJuiz com gabarito: o prompt leva o gabarito, grava JUIZ.
     emitir: (e) => emitidos.push(e),
     queryFn: ({ prompt }) => {
       prompts.push(prompt)
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       return (async function* () {
         yield { type: 'result', subtype: 'success', result: RESPOSTA_COM_GABARITO }
       })()
@@ -1022,6 +1120,7 @@ await verificar('iniciarJuiz: referência SEM gabarito achado julga como antes (
     emitir: (e) => emitidos.push(e),
     queryFn: ({ prompt }) => {
       prompts.push(prompt)
+      // eslint-disable-next-line require-yield -- dublê do SDK: devolve o result sem iterar
       return (async function* () {
         yield { type: 'result', subtype: 'success', result: RESPOSTA_VALIDA }
       })()

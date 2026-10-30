@@ -56,8 +56,15 @@ const REGRA_DE_IDIOMA =
 /** O arquivo que `concluir_atividade` grava (`ARQUIVO_PARA_DOCUMENTAR` em `ferramentas-fechamento.ts`) e o que este fundo deixa quando não pode commitar. */
 const ARQUIVO_PARA_DOCUMENTAR = 'para-documentar.md'
 const ARQUIVO_PENDENTE = 'documentacao-pendente.md'
-/** Nunca trava o `processo-fim` por mais que isto esperando a fila (uma sessão de Sonnet leva minutos, não segundos — teto maior que o do historiador). */
-const TIMEOUT_FECHAR_MS = 5 * 60_000
+/**
+ * Avaliação de 30/10 (documentador): o teto é POR REPOSITÓRIO, não para a fila inteira — a Api levou 4m15s com dois repositórios em
+ * série e, no teto único de 5 min, `sair(0)` matava a sessão no meio da escrita e o clone ficava sujo e sem aviso. Ao estourar, a
+ * sessão é abortada, sai `documentador-erro` com os arquivos que ficaram modificados (nada é limpo nem commitado) e a fila segue
+ * para o próximo repositório. (Proposto para `TETOS_DOS_AGENTES` como `documentadorPorRepositorioMs`; este `.mjs` roda solto na VPS.)
+ */
+export const TIMEOUT_POR_REPOSITORIO_MS = 4 * 60_000
+/** Nunca trava o `processo-fim` por mais que isto esperando a fila: dois repositórios no teto de cada um, mais o git. */
+const TIMEOUT_FECHAR_MS = 2 * TIMEOUT_POR_REPOSITORIO_MS + 60_000
 /** Quanto do índice da .IA (README.md) e do para-documentar.md entra no pedido — o resto o documentador lê com Read. */
 const JANELA_DO_INDICE = 6000
 const JANELA_DAS_NOTAS = 12_000
@@ -66,6 +73,10 @@ const MAX_TURNOS = 60
 /** As partes da .IA que não são documento nem versionadas (`PARTES_LOCAIS_DA_IA`, `src/main/pastaIA.ts`). */
 const PARTES_LOCAIS_DA_IA = new Set(['environment', 'state', 'rascunho'])
 const MODELO_PADRAO = 'claude-sonnet-5'
+/** O trailer do commit da documentação de fundo (avaliação de 30/10): `Documentador-da-Mikoshi: <slug>`. */
+export const TRAILER_DO_COMMIT = 'Documentador-da-Mikoshi'
+/** O sentinela da corrida entre a sessão e o teto por repositório. */
+const ESTOUROU_O_TETO = Symbol('estourou o teto por repositório')
 
 function horaAgora() {
   const d = new Date()
@@ -116,6 +127,26 @@ function notasDoParaDocumentar(texto) {
   if (inicio === -1) return ''
   const fim = normalizado.indexOf('```json', inicio)
   return normalizado.slice(inicio, fim === -1 ? undefined : fim).trim()
+}
+
+/**
+ * Avaliação de 30/10 (documentador): os repositórios que as notas da Arquiteta citam pelo nome. Quando as notas citam ao menos um,
+ * o que elas NÃO citam é pulado sem abrir sessão (o Web gastou US$ 0,24 para concluir que as notas eram todas da Api). Sem nenhum
+ * nome nas notas, todos entram (as notas falam do trabalho, não dos repositórios). Pura, exportada para o teste.
+ */
+export function repositoriosCitadosNasNotas(notas, nomes) {
+  const texto = String(notas ?? '')
+  if (!texto.trim()) return []
+  // Palavra inteira (caso-insensível): "Api" dentro de "Ctrle7Api" ou "a" dentro de "nada" não é citação.
+  const cita = (nome) => new RegExp(`(^|[^\\p{L}\\p{N}_])${String(nome).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}_])`, 'iu').test(texto)
+  return (Array.isArray(nomes) ? nomes : []).filter((n) => n && cita(n))
+}
+
+/** A linha "Não documentei: …" com que o relato termina (o que o modelo decidiu deixar de fora e por quê), até `max` caracteres; '' sem ela. Pura. */
+export function naoDocumenteiDoRelato(relato, max = 600) {
+  const m = /n[aã]o documentei\s*:\s*([\s\S]*)$/i.exec(String(relato ?? ''))
+  if (!m) return ''
+  return m[1].replace(/\s+/g, ' ').trim().slice(0, max)
 }
 
 /**
@@ -188,7 +219,9 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '',
     '## Como terminar',
     '',
-    'Termine com o resumo arquivo por arquivo: o que mudou em cada um (uma linha), o que deixou de fora e por quê, e as pendências que precisam de ok humano (ADR, base da verdade), se houver.'
+    'Termine com o resumo arquivo por arquivo: o que mudou em cada um (uma linha), e as pendências que precisam de ok humano (ADR, base da verdade), se houver.',
+    // Avaliação de 30/10 (documentador): as notas 4–7 da Api não foram escritas em lugar nenhum e ninguém soube — o que fica de fora é dito.
+    'A ÚLTIMA linha do relato é sempre "Não documentei: …" — o que das notas você decidiu deixar de fora e por quê (já estava na base da verdade, não confirmou no código, não é conhecimento de agente); se não deixou nada de fora, "Não documentei: nada". Essa linha vai para o historico.md da atividade.'
   ].join('\n')
 }
 
@@ -224,13 +257,15 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
  * `MIKOSHI_SESSAO=executor` é o que `ponte-trabalho.mjs` já põe na sessão do `documentar`: os hooks dos repositórios
  * (`docs-protegidos.sh`) leem isso.
  */
-async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever }) {
+async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever, abortController = new AbortController() }) {
   const sessao = query({
     prompt,
     options: {
       model: modelo,
       cwd,
       systemPrompt,
+      // Avaliação de 30/10: o teto por repositório aborta a sessão por aqui (`documentarRepositorio`), em vez de deixá-la correr até `sair(0)`.
+      abortController,
       tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
       allowedTools: ['Read', 'Grep', 'Glob'],
       disallowedTools: ['Bash', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'NotebookEdit', 'MultiEdit', 'TodoWrite', 'Skill', 'ScheduleWakeup', 'ListAgents'],
@@ -276,7 +311,7 @@ function jaTemMarcador(caminho, marcador) {
  * `deploy` é o `ModoDeDeploy` da ficha de acessos (`src/main/acessos.ts`: 'jean' | 'autonomo'); sem ficha vale 'jean', o degrau
  * seguro (nada é commitado na base de um projeto cujo merge é do Jean).
  */
-export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean' }) {
+export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = TIMEOUT_POR_REPOSITORIO_MS }) {
   let fila = Promise.resolve()
   let pendentes = 0
 
@@ -347,9 +382,33 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
       const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA })
       const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice })
-      const r = await rodarSessao({ cwd, systemPrompt, prompt, modelo, podeEscrever, repositorio: repo.nome, slug })
+      // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
+      const abortController = new AbortController()
+      let temporizador = null
+      // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
+      const teto = new Promise((resolve) => {
+        temporizador = setTimeout(() => resolve(ESTOUROU_O_TETO), tetoPorRepositorioMs)
+      })
+      let r
+      try {
+        r = await Promise.race([rodarSessao({ cwd, systemPrompt, prompt, modelo, podeEscrever, repositorio: repo.nome, slug, abortController }), teto])
+      } finally {
+        clearTimeout(temporizador)
+      }
+      if (r === ESTOUROU_O_TETO) {
+        abortController.abort()
+        const status = git(cwd, ['status', '--porcelain', '-uall'])
+        const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
+        const segundos = Math.round(tetoPorRepositorioMs / 1000)
+        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${modificados.length ? `ficaram modificados: ${modificados.join(', ')}` : 'nenhum arquivo ficou modificado'}`.slice(0, 600), arquivosModificados: modificados, tetoMs: tetoPorRepositorioMs })
+        anotarNoHistorico(dados, repo.nome, [`A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado. ${modificados.length ? `Ficaram modificados ${worktree ? 'na worktree temporária (descartada)' : 'no clone (não limpei)'}: ${modificados.map((m) => `\`${m}\``).join(', ')}.` : 'Nenhum arquivo ficou modificado.'}`])
+        return
+      }
       const custoUsd = Number(r?.custoUsd ?? 0) || 0
       const relato = String(r?.resultado ?? '').trim()
+      // (c') Avaliação de 30/10: o que o modelo decidiu NÃO documentar vai para o historico.md (e para o evento), em vez de sumir no relato.
+      const naoDocumentei = naoDocumenteiDoRelato(relato)
+      const linhaDoNaoDocumentei = naoDocumentei ? `Não documentei: ${naoDocumentei}` : 'Não documentei: (o relato não disse o que ficou de fora)'
 
       // (c) a guarda dupla: o que a sessão mudou de verdade, medido pelo git — não pelo que ela disse.
       const status = git(cwd, ['status', '--porcelain', '-uall'])
@@ -362,8 +421,8 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         return
       }
       if (!mudados.length) {
-        pulou(dados, repo.nome, 'a sessão não mudou nenhum arquivo da base de conhecimento', { custoUsd })
-        anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não mudou nenhum arquivo em \`${prefixoIA}\` (custo US$ ${custoUsd.toFixed(4)}).`, '', relato ? `Relato:\n${relato.slice(0, 1500)}` : ''])
+        pulou(dados, repo.nome, 'a sessão não mudou nenhum arquivo da base de conhecimento', { custoUsd, naoDocumentei })
+        anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não mudou nenhum arquivo em \`${prefixoIA}\` (custo US$ ${custoUsd.toFixed(4)}).`, '', linhaDoNaoDocumentei, '', relato ? `Relato:\n${relato.slice(0, 1500)}` : ''])
         return
       }
 
@@ -382,23 +441,26 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
           )
         }
         emitir?.({ event: 'documentador-pendente', slug, repositorio: repo.nome, arquivos: mudados, base, custoUsd })
-        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: null, push: false, pendente: true, custoUsd })
-        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Sem commit: o merge deste projeto é do Jean — o diff está em \`observacoes/${ARQUIVO_PENDENTE}\`. Custo: US$ ${custoUsd.toFixed(4)}.`])
+        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: null, push: false, pendente: true, custoUsd, naoDocumentei })
+        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Sem commit: o merge deste projeto é do Jean — o diff está em \`observacoes/${ARQUIVO_PENDENTE}\`. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei])
         return
       }
 
       // (c) o commit só com os caminhos permitidos; (d) push na base porque o projeto publica sozinho.
       const add = git(cwd, ['add', '--', ...mudados])
       if (!add.ok) throw new Error(`git add: ${add.saida.split('\n')[0]}`)
-      const commit = git(cwd, ['commit', '-q', '-m', `docs(.IA): documentação da atividade ${slug}`])
+      // Avaliação de 30/10 (d'): o trailer diz na história do repositório que foi o documentador, não o Jean (o autor é a identidade do clone).
+      const commit = git(cwd, ['commit', '-q', '-m', `docs(.IA): documentação da atividade ${slug}`, '-m', `${TRAILER_DO_COMMIT}: ${slug}`])
       if (!commit.ok) throw new Error(`git commit: ${commit.saida.split('\n')[0]}`)
       const sha = git(cwd, ['rev-parse', '--short', 'HEAD']).saida
       const push = git(cwd, ['push', 'origin', base], { timeoutMs: 120_000 })
-      emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: push.ok, ...(push.ok ? {} : { erroPush: push.saida.split('\n')[0].slice(0, 200) }), custoUsd })
+      emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: push.ok, ...(push.ok ? {} : { erroPush: push.saida.split('\n')[0].slice(0, 200) }), custoUsd, naoDocumentei })
       anotarNoHistorico(dados, repo.nome, [
         `${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`,
         '',
-        `Commit \`${sha}\` na base \`${base}\`${push.ok ? ', publicado' : ` — ⚠ o push falhou (${push.saida.split('\n')[0].slice(0, 160)}); o commit está no clone`}. Custo: US$ ${custoUsd.toFixed(4)}.`
+        `Commit \`${sha}\` na base \`${base}\`${push.ok ? ', publicado' : ` — ⚠ o push falhou (${push.saida.split('\n')[0].slice(0, 160)}); o commit está no clone`}. Custo: US$ ${custoUsd.toFixed(4)}.`,
+        '',
+        linhaDoNaoDocumentei
       ])
     } finally {
       if (worktree) {
@@ -426,9 +488,15 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       pulou(dados, null, 'nenhum repositório tocado no cabeçalho')
       return
     }
+    // (b') Avaliação de 30/10: as notas citam ao menos um repositório pelo nome → o que elas não citam é pulado sem sessão.
+    const citados = repositoriosCitadosNasNotas(notas, repositorios.map((r) => r.nome))
     for (const repo of repositorios) {
       if (repo.somenteLeitura) {
         pulou(dados, repo.nome, 'repositório só de leitura — nada se documenta nele')
+        continue
+      }
+      if (citados.length && !citados.includes(repo.nome)) {
+        pulou(dados, repo.nome, `notas não citam ${repo.nome} (citam ${citados.join(', ')}) — sem sessão; se havia o que documentar nele, a nota precisava dizer o repositório`)
         continue
       }
       try {

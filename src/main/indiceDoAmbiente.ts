@@ -28,6 +28,18 @@ export type EntradaDoIndice = {
   /** O comando (ou a consulta, ou "origem → destino"), numa linha só e cortado. */
   comando: string
   ok: boolean
+  /** B2 (avaliação de 30/10, QA): os repositórios que a publicação/o envio cobriu; sem o campo, a entrada vale para a atividade inteira. */
+  repositorios?: string[]
+  /** B2: o que o envio disse da impressão digital (BR, ponte/ambiente.mjs). Sem o campo, nada foi conferido. */
+  impressao?: 'igual' | 'diferente' | 'nao-conferida'
+}
+
+/** B2: os campos novos de uma linha do índice, lidos com tolerância (linha antiga não os tem). */
+function camposDePublicacao(e: Partial<EntradaDoIndice>): Pick<EntradaDoIndice, 'repositorios' | 'impressao'> {
+  return {
+    ...(Array.isArray(e.repositorios) ? { repositorios: (e.repositorios as unknown[]).filter((r): r is string => typeof r === 'string') } : {}),
+    ...(e.impressao === 'igual' || e.impressao === 'diferente' || e.impressao === 'nao-conferida' ? { impressao: e.impressao } : {})
+  }
 }
 
 const LIMITE_COMANDO = 140
@@ -73,7 +85,7 @@ export function chamadasRecentes(base: string, apelido: string, agora: number, f
         const e = JSON.parse(l) as Partial<EntradaDoIndice>
         const t = Date.parse(String(e.em))
         if (Number.isNaN(t) || t < corte || t > agora + 60_000 || typeof e.comando !== 'string') continue
-        achadas.push({ em: String(e.em), atividade: typeof e.atividade === 'string' ? e.atividade : null, ambiente: String(e.ambiente ?? '?'), tipo: (e.tipo ?? 'leitura') as TipoDeChamada, comando: e.comando, ok: e.ok !== false })
+        achadas.push({ em: String(e.em), atividade: typeof e.atividade === 'string' ? e.atividade : null, ambiente: String(e.ambiente ?? '?'), tipo: (e.tipo ?? 'leitura') as TipoDeChamada, comando: e.comando, ok: e.ok !== false, ...camposDePublicacao(e) })
       } catch {
         // linha estragada (escrita cortada no meio): fica de fora, as outras valem
       }
@@ -99,7 +111,7 @@ export function entradasDaAtividade(base: string, apelido: string, slug: string,
       try {
         const e = JSON.parse(l) as Partial<EntradaDoIndice>
         if (e.atividade !== slug || Number.isNaN(Date.parse(String(e.em))) || typeof e.comando !== 'string') continue
-        achadas.push({ em: String(e.em), atividade: slug, ambiente: String(e.ambiente ?? '?'), tipo: (e.tipo ?? 'leitura') as TipoDeChamada, comando: e.comando, ok: e.ok !== false })
+        achadas.push({ em: String(e.em), atividade: slug, ambiente: String(e.ambiente ?? '?'), tipo: (e.tipo ?? 'leitura') as TipoDeChamada, comando: e.comando, ok: e.ok !== false, ...camposDePublicacao(e) })
       } catch {
         // linha estragada: fica de fora, as outras valem
       }

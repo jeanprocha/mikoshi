@@ -108,13 +108,20 @@ const CARENCIA_MS = 2 * 60 * 1000
  */
 const TETO_SESSOES = 2
 
-/** As sessões de arquiteta vivas agora, por nome de tmux. */
-function sessoesVivas() {
+/**
+ * As sessões de arquiteta vivas agora, por nome de tmux. `exec` é injetável só para o teste seco (`testar-agentes-pernas`).
+ *
+ * Avaliação de 30/10 (vigia): sem servidor tmux o `list-sessions` escreve "no server running on /tmp/tmux-1000/default" no stderr,
+ * que herdava o do processo e ia parar no `vigia.log` — 13.568 das 17.067 linhas do log eram essa frase. O stderr é descartado
+ * (`tmuxVivo`, abaixo, já fazia isso); o `catch` continua respondendo "nenhuma viva".
+ */
+export function sessoesVivas(exec = execFileSync) {
   try {
-    const saida = execFileSync('tmux', ['list-sessions', '-F', '#{session_name}'], {
-      encoding: 'utf8'
+    const saida = exec('tmux', ['list-sessions', '-F', '#{session_name}'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
     })
-    return saida.split('\n').filter((n) => n.startsWith('mikoshi-arq-')).length
+    return String(saida).split('\n').filter((n) => n.startsWith('mikoshi-arq-')).length
   } catch {
     return 0 // sem servidor tmux: nenhuma viva
   }

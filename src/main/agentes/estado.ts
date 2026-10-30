@@ -793,11 +793,14 @@ const celula = (s: string | undefined): string => (s ?? '').replace(/\|/g, '\\|'
  */
 export function gerarQaMd(qa: QaJson, spec?: SpecJson | null): string {
   const texto = new Map((spec?.criterios ?? []).map((c) => [c.id, c.texto]))
-  const passaram = qa.criterios.filter((c) => c.resultado === 'passou').length
+  // B1 (avaliação de 30/10, QA): a conta é só dos critérios de tela/API — os de código ficam com o review e a conferência da publicação.
+  const deCodigo = new Set((spec?.criterios ?? []).filter((c) => c.provaPor === 'codigo').map((c) => c.id))
+  const daQa = qa.criterios.filter((c) => !deCodigo.has(c.id))
+  const passaram = daQa.filter((c) => c.resultado === 'passou').length
   const linhas: string[] = []
   linhas.push(`# QA — rodada ${qa.rodada}: ${qa.veredito}`)
   linhas.push('')
-  linhas.push(`${qa.em} · critérios provados: **${passaram} de ${qa.criterios.length}**`)
+  linhas.push(`${qa.em} · critérios de tela/API provados: **${passaram} de ${daQa.length}**${deCodigo.size ? ` · critérios de código (${[...deCodigo].join(', ')}): com o review e a conferência da publicação` : ''}`)
   linhas.push('')
   linhas.push('| Critério | Resultado | Prova | O que a QA fez e viu |')
   linhas.push('|---|---|---|---|')

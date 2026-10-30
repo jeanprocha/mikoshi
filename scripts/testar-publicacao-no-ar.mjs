@@ -14,6 +14,10 @@
  *  5. `envio` sem `publicação` conta; entrada com ok:false não conta; vale a ÚLTIMA publicação ok.
  *  6. `concluir`: pendência com /publica/i no título ou no motivo libera; sem ela recusa e a mensagem diz a saída; a `qa` ignora a pendência.
  *  7. O leitor do índice (`entradasDaAtividade`) devolve só as entradas da atividade, sem corte de dias, e sobrevive a linha estragada.
+ *  8. B2 (avaliação de 30/10, QA): por REPOSITÓRIO — com entradas que trazem `repositorios`, a fase do Web se compara à última publicação
+ *     do Web, não à da Api; sem o campo, vale a da atividade, como antes.
+ *  9. B2: impressão digital — o envio com `impressao: 'diferente'` sem envio/publicação ok depois recusa (QA e concluir, e a pendência de
+ *     publicação NÃO libera); um envio ok posterior limpa; uma tentativa posterior que FALHOU não limpa.
  */
 import { buildSync } from 'esbuild'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -42,7 +46,7 @@ function bundlar(entrada, nome) {
   buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
   return pathToFileURL(outfile).href
 }
-const { publicacaoDefasada, ultimaPublicacaoDaAtividade, ehFaseDeCodigoOk, horaLocal } = await import(bundlar('src/main/publicacaoNoAr.ts', 'regra'))
+const { publicacaoDefasada, ultimaPublicacaoDaAtividade, ultimaPublicacaoDoRepositorio, envioComImpressaoDiferente, ehFaseDeCodigoOk, horaLocal } = await import(bundlar('src/main/publicacaoNoAr.ts', 'regra'))
 const { entradasDaAtividade, registrarNoIndiceDoAmbiente } = await import(bundlar('src/main/indiceDoAmbiente.ts', 'indice'))
 
 // As horas são montadas no relógio LOCAL (é o que `horaLocal`/`horaAgora()` mostram), para o teste valer em qualquer fuso.
@@ -146,6 +150,57 @@ console.log('\n(7) O leitor do índice (entradasDaAtividade) e o registro de pon
   } finally {
     rmSync(pasta, { recursive: true, force: true })
   }
+}
+
+console.log('\n(8) B2 — por repositório: a publicação da Api não cobre a fase do Web')
+{
+  // O caso da REIN: Web publicado às 00:08, fase do Web corrigida às 00:30, Api publicada às 01:00. Antes, a última publicação (01:00) cobria tudo.
+  const web = publ(0, 8, { repositorios: ['Ctrle7Web'], comando: '3 passo(s), começando por: build Ctrle7Web' })
+  const api = publ(1, 0, { repositorios: ['Ctrle7Api'], comando: '2 passo(s), começando por: /srv/api.novo → /srv/api' })
+  const faseWeb = fase(11, 'Corrigir botão', 0, 30, { repositorio: 'Ctrle7Web' })
+  const faseApi = fase(12, 'Rota', 0, 50, { repositorio: 'Ctrle7Api' })
+  const r = publicacaoDefasada({ entradasDoIndice: [web, api], fases: [faseWeb, faseApi], slug: SLUG })
+  ok('fase do Web (00:30) depois da publicação do Web (00:08) → defasada, mesmo com a Api publicada às 01:00', r.defasada && r.fasesDepois.map((f) => f.numero).join() === '11', JSON.stringify(r.fasesDepois))
+  ok('...a mensagem cita a publicação DO REPOSITÓRIO (00:08, build Ctrle7Web) e diz "para o repositório Ctrle7Web"', r.mensagem.includes('para o repositório Ctrle7Web') && r.mensagem.includes('publicação das 00:08') && r.mensagem.includes('build Ctrle7Web') && !r.mensagem.includes('01:00'), r.mensagem)
+  ok('...e a última publicação da atividade continua sendo a da Api (01:00), para quem só quer saber a última', horaLocal(r.ultimaPublicacao.em) === '01:00')
+  const webDepois = publicacaoDefasada({ entradasDoIndice: [web, api, publ(1, 10, { repositorios: ['Ctrle7Web'] })], fases: [faseWeb, faseApi], slug: SLUG })
+  ok('publicação do Web depois da fase do Web (01:10) → ok', !webDepois.defasada)
+  const semCampo = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), publ(1, 0)], fases: [faseWeb, faseApi], slug: SLUG })
+  ok('entradas SEM `repositorios` (as de hoje): vale a última da atividade (01:00) → ok, como antes', !semCampo.defasada)
+  const mista = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), api], fases: [faseWeb, faseApi], slug: SLUG })
+  ok('repositório que nenhuma entrada nomeia (Web) cai na última da atividade (01:00) — a regra não inventa que ele nunca foi publicado', !mista.defasada)
+  const umaPasta = publicacaoDefasada({ entradasDoIndice: [web, api], fases: [fase(13, 'X', 0, 30, { repositorio: undefined })], slug: SLUG })
+  ok('fase sem repositório (projeto de uma pasta) compara com a última da atividade (01:00) → ok', !umaPasta.defasada)
+  ok('ultimaPublicacaoDoRepositorio isolada: a do Web é a das 00:08; de um repositório que ninguém nomeia é null; entrada ok:false não conta', horaLocal(ultimaPublicacaoDoRepositorio([web, api], SLUG, 'Ctrle7Web').em) === '00:08' && ultimaPublicacaoDoRepositorio([web, api], SLUG, 'Mobile') === null && ultimaPublicacaoDoRepositorio([{ ...web, ok: false }], SLUG, 'Ctrle7Web') === null)
+  const duasDepois = publicacaoDefasada({ entradasDoIndice: [web, api], fases: [faseWeb, fase(14, 'Outra do Web', 0, 45, { repositorio: 'Ctrle7Web' })], slug: SLUG })
+  ok('duas fases do Web depois da publicação do Web: as duas em fasesDepois, no plural', duasDepois.fasesDepois.length === 2 && duasDepois.mensagem.includes('às fases 11'), duasDepois.mensagem)
+}
+
+console.log('\n(9) B2 — impressão digital: o envio que chegou DIFERENTE recusa até um envio/publicação ok depois')
+{
+  const diferente = publ(0, 20, { tipo: 'envio', ok: false, impressao: 'diferente', comando: '/srv/web.novo ← provas/web' })
+  const r = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente], fases: [fase(1, 'Botão', 0, 5)], slug: SLUG, para: 'qa' })
+  ok('envio diferente depois da publicação ok, sem nada ok depois → defasada, com envioDiferente preenchido e fasesDepois vazia', r.defasada && r.envioDiferente?.em === diferente.em && r.fasesDepois.length === 0, JSON.stringify(r))
+  ok('...a mensagem da QA diz a hora, o comando, "impressão digital DIFERENTE" e a saída (reenviar e conferir "igual nos dois lados")', r.mensagem.includes('00:20') && r.mensagem.includes('/srv/web.novo') && r.mensagem.includes('impressão digital DIFERENTE') && r.mensagem.includes('igual nos dois lados') && r.mensagem.includes('A QA provaria'), r.mensagem)
+  const soDiferente = publicacaoDefasada({ entradasDoIndice: [diferente], fases: [], slug: SLUG })
+  ok('só o envio diferente (nenhuma publicação ok na atividade) também recusa — antes a regra era inerte aqui', soDiferente.defasada && soDiferente.ultimaPublicacao === null, soDiferente.mensagem)
+  const concluir = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente], fases: [], slug: SLUG, para: 'concluir', pendencias: [{ titulo: 'Republicar a homologação', motivo: 'depois' }] })
+  ok('concluir: recusa com a mensagem do concluir, e a pendência de publicação NÃO libera (o Jean adiou publicar, não aceitou publicar errado)', concluir.defasada && concluir.liberadaPor === null && concluir.mensagem.includes('Concluir agora'), concluir.mensagem)
+  const limpo = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente, publ(0, 30, { tipo: 'envio', impressao: 'igual' })], fases: [fase(1, 'Botão', 0, 5)], slug: SLUG })
+  ok('um envio ok DEPOIS do diferente limpa a divergência → não defasada', !limpo.defasada && limpo.envioDiferente === null)
+  const falhouDepois = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente, publ(0, 30, { tipo: 'envio', ok: false })], fases: [], slug: SLUG })
+  ok('uma tentativa posterior que FALHOU não limpa', falhouDepois.defasada && falhouDepois.envioDiferente?.em === diferente.em)
+  const antes = publicacaoDefasada({ entradasDoIndice: [diferente, publ(0, 40)], fases: [], slug: SLUG })
+  ok('publicação ok depois do diferente limpa também', !antes.defasada)
+  const outra = publicacaoDefasada({ entradasDoIndice: [{ ...diferente, atividade: 'outra' }], fases: [], slug: SLUG })
+  ok('envio diferente de OUTRA atividade não conta', !outra.defasada)
+  ok('impressao "igual" ou "nao-conferida" (ou ausente) com ok:false é falha comum do envio: não é divergência', !publicacaoDefasada({ entradasDoIndice: [publ(0, 20, { tipo: 'envio', ok: false, impressao: 'nao-conferida' }), publ(0, 21, { tipo: 'envio', ok: false })], fases: [], slug: SLUG }).defasada)
+  ok('envioComImpressaoDiferente isolada', envioComImpressaoDiferente([publ(0, 8), diferente], SLUG)?.em === diferente.em && envioComImpressaoDiferente([publ(0, 8)], SLUG) === null)
+  const publicacaoDiferente = publicacaoDefasada({ entradasDoIndice: [publ(0, 50, { ok: false, impressao: 'diferente' })], fases: [], slug: SLUG })
+  ok('um plano de publicar_no_ambiente cujo envio chegou DIFERENTE também recusa, e a mensagem diz "a última publicação"', publicacaoDiferente.defasada && publicacaoDiferente.mensagem.startsWith('a última publicação para "homologacao"'), publicacaoDiferente.mensagem)
+  // Quando há divergência E fase depois da publicação, a divergência fala primeiro (um servidor quebrado vem antes de um servidor velho).
+  const ambos = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG })
+  ok('divergência e defasagem juntas: a mensagem é a da impressão digital', ambos.defasada && ambos.mensagem.includes('impressão digital DIFERENTE'))
 }
 
 rmSync(dirBundle, { recursive: true, force: true })

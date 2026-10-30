@@ -13,6 +13,11 @@
  *
  * Inerte onde não há publicação: sem nenhuma entrada `ok` de `publicação`/`envio` DESTA atividade (preview só, documentação,
  * atividade de verificação) a regra não diz nada — não inventa uma exigência de publicar para quem nunca publicou.
+ *
+ * Avaliação de 30/10 (QA, B2): a regra era por ATIVIDADE — numa atividade de dois repositórios, a publicação da Api cobria a fase do Web
+ * concluída depois da publicação do Web; e o envio cuja impressão digital deu DIFERENTE (BR) saía `ok: false` e sumia da conta, como se
+ * nunca tivesse acontecido. Agora a entrada do índice pode trazer `repositorios` e `impressao` (`EntradaDePublicacao`): com eles, cada fase
+ * se compara à última publicação do repositório dela, e o envio diferente sem envio/publicação ok depois recusa a entrega e o concluir.
  */
 import type { EntradaDoIndice } from './indiceDoAmbiente'
 
@@ -25,11 +30,23 @@ export type FaseParaPublicacao = {
   documentacao?: boolean
   so_comentario?: boolean
   tipo?: 'ambiente'
+  /** Avaliação de 30/10 (C2): fase de MEDIÇÃO só roda a suíte, sem código — não muda o que está no ar. */
+  medicao?: boolean
   /** ISO da hora em que a fase foi julgada ok. Fase ok gravada antes deste campo não o tem e não pode ser comparada. */
   concluidaEmIso?: string
 }
 
 export type PendenciaParaPublicacao = { titulo: string; motivo: string }
+
+/** O que o envio (BR, `ponte/ambiente.mjs`) disse da impressão digital: igual nos dois lados, diferente, ou não conferida. */
+export type ImpressaoDoEnvio = 'igual' | 'diferente' | 'nao-conferida'
+
+/**
+ * Avaliação de 30/10 (QA, B2): a entrada do índice com o que a regra precisa além do que `indiceDoAmbiente.ts` grava hoje —
+ * `repositorios` (quais repositórios a publicação/o envio cobriu; sem o campo, a entrada vale para a atividade inteira, como antes) e
+ * `impressao` (o resultado da impressão digital do envio). Os dois são opcionais: entrada antiga continua lida como sempre.
+ */
+export type EntradaDePublicacao = EntradaDoIndice & { repositorios?: readonly string[]; impressao?: ImpressaoDoEnvio }
 
 export type ResultadoDaPublicacaoNoAr = {
   /** Há publicação nesta atividade e fase de código concluída depois dela (e nenhuma pendência de publicação a libera, no `concluir`). */
@@ -42,6 +59,8 @@ export type ResultadoDaPublicacaoNoAr = {
   fasesDepois: FaseParaPublicacao[]
   /** A pendência que liberou o `concluir` (só com `para: 'concluir'`). */
   liberadaPor: PendenciaParaPublicacao | null
+  /** B2: o último envio cuja impressão digital deu DIFERENTE e que nenhuma publicação/envio ok posterior cobriu; null = nada a dizer. */
+  envioDiferente: EntradaDePublicacao | null
 }
 
 /** Pendência em que o Jean decidiu, por escrito, deixar a publicação para depois. */
@@ -62,7 +81,7 @@ export function horaLocal(iso: string): string {
  */
 export function ehFaseDeCodigoOk(f: FaseParaPublicacao): boolean {
   // Só comentário: o build publicado se comporta igual — exigir republicação por um comentário seria ruído que ensinaria o techlead a ignorar a recusa.
-  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true
+  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true
 }
 
 export function ultimaPublicacaoDaAtividade(entradas: readonly EntradaDoIndice[], slug: string): EntradaDoIndice | null {
@@ -76,8 +95,44 @@ export function ultimaPublicacaoDaAtividade(entradas: readonly EntradaDoIndice[]
   return ultima
 }
 
+/**
+ * B2 (avaliação de 30/10, QA): a última publicação/envio ok que cobriu UM repositório — a entrada que traz `repositorios` com o nome.
+ * `null` quando nenhuma entrada da atividade nomeia esse repositório (aí vale a da atividade inteira, como antes: sem o dado, a regra
+ * não inventa que o repositório nunca foi publicado).
+ */
+export function ultimaPublicacaoDoRepositorio(entradas: readonly EntradaDePublicacao[], slug: string, repositorio: string): EntradaDePublicacao | null {
+  let ultima: EntradaDePublicacao | null = null
+  for (const e of entradas) {
+    if (e.atividade !== slug || !e.ok || (e.tipo !== 'publicação' && e.tipo !== 'envio')) continue
+    if (!e.repositorios?.includes(repositorio)) continue
+    const t = Date.parse(e.em)
+    if (Number.isNaN(t)) continue
+    if (!ultima || t > Date.parse(ultima.em)) ultima = e
+  }
+  return ultima
+}
+
+/**
+ * B2 (avaliação de 30/10, QA — o BR de a9a0a9a mede a impressão digital do envio, e um envio DIFERENTE sai `ok: false`, que a regra de
+ * antes simplesmente ignorava): o último envio que chegou diferente do que saiu, quando NENHUMA publicação/envio ok veio depois dele.
+ * O que limpa uma divergência é só um envio/publicação posterior que deu certo — não uma tentativa posterior que falhou.
+ */
+export function envioComImpressaoDiferente(entradas: readonly EntradaDePublicacao[], slug: string): EntradaDePublicacao | null {
+  const daAtividade = entradas.filter((e) => e.atividade === slug && (e.tipo === 'publicação' || e.tipo === 'envio') && !Number.isNaN(Date.parse(e.em)))
+  let diferente: EntradaDePublicacao | null = null
+  for (const e of daAtividade) {
+    // Vale para o envio avulso (enviar_ao_ambiente) e para o plano de publicar_no_ambiente, que também envia (passo `enviar`).
+    if (e.impressao !== 'diferente') continue
+    if (!diferente || Date.parse(e.em) > Date.parse(diferente.em)) diferente = e
+  }
+  if (!diferente) return null
+  const quando = Date.parse(diferente.em)
+  const cobertoDepois = daAtividade.some((e) => e.ok && Date.parse(e.em) > quando)
+  return cobertoDepois ? null : diferente
+}
+
 export function publicacaoDefasada(args: {
-  entradasDoIndice: readonly EntradaDoIndice[]
+  entradasDoIndice: readonly EntradaDePublicacao[]
   fases: readonly FaseParaPublicacao[]
   slug: string
   /** Quem pergunta: a QA/entrega (padrão) ou o concluir, que aceita a pendência de publicação. */
@@ -85,24 +140,41 @@ export function publicacaoDefasada(args: {
   pendencias?: readonly PendenciaParaPublicacao[]
 }): ResultadoDaPublicacaoNoAr {
   const para = args.para ?? 'qa'
+  const inerte = (ultimaPublicacao: EntradaDoIndice | null): ResultadoDaPublicacaoNoAr => ({ defasada: false, mensagem: '', ultimaPublicacao, fasesDepois: [], liberadaPor: null, envioDiferente: null })
   const ultimaPublicacao = ultimaPublicacaoDaAtividade(args.entradasDoIndice, args.slug)
-  if (!ultimaPublicacao) return { defasada: false, mensagem: '', ultimaPublicacao: null, fasesDepois: [], liberadaPor: null }
 
-  const publicadaEm = Date.parse(ultimaPublicacao.em)
+  // B2: a impressão digital vem ANTES da hora das fases — um envio que chegou diferente do que saiu não é "o que está no ar", é um
+  // servidor com arquivo quebrado; nem a pendência de publicação libera (o Jean adiou publicar, não aceitou publicar errado).
+  const envioDiferente = envioComImpressaoDiferente(args.entradasDoIndice, args.slug)
+  if (envioDiferente) {
+    const comando = envioDiferente.comando.length > LIMITE_DO_COMANDO ? `${envioDiferente.comando.slice(0, LIMITE_DO_COMANDO - 1)}…` : envioDiferente.comando
+    const mensagem =
+      `${envioDiferente.tipo === 'publicação' ? 'a última publicação' : 'o último envio'} para "${envioDiferente.ambiente}" (${horaLocal(envioDiferente.em)}, ${comando}) chegou com impressão digital DIFERENTE da que saiu daqui, e nenhum envio ou publicação ok veio depois — o que está no servidor não é o que a branch tem. ` +
+      (para === 'qa' ? 'A QA provaria um arquivo quebrado: reenvie (enviar_ao_ambiente, ou uma fase de ambiente com publicar_no_ambiente), confira "igual nos dois lados" e entregue depois.' : 'Concluir agora deixaria o servidor com um arquivo quebrado: reenvie (enviar_ao_ambiente, ou uma fase de ambiente com publicar_no_ambiente), confira "igual nos dois lados" e conclua depois.')
+    return { defasada: true, mensagem, ultimaPublicacao, fasesDepois: [], liberadaPor: null, envioDiferente }
+  }
+  if (!ultimaPublicacao) return inerte(null)
+
   // Fase sem `concluidaEmIso` (ok antes do campo existir) fica de fora: sem hora não há comparação, e bloquear no escuro seria pior que não avisar.
-  const fasesDepois = args.fases.filter((f) => ehFaseDeCodigoOk(f) && !!f.concluidaEmIso && Date.parse(f.concluidaEmIso) > publicadaEm)
-  if (fasesDepois.length === 0) return { defasada: false, mensagem: '', ultimaPublicacao, fasesDepois: [], liberadaPor: null }
+  // B2: a referência de cada fase é a última publicação DO REPOSITÓRIO dela quando alguma entrada nomeia esse repositório (REIN: Api publicada às
+  // 01:00 não cobre o Web corrigido às 00:30 e publicado às 00:08); sem entrada que o nomeie, vale a última da atividade, como antes.
+  const referenciaDe = (f: FaseParaPublicacao): EntradaDePublicacao => (f.repositorio ? (ultimaPublicacaoDoRepositorio(args.entradasDoIndice, args.slug, f.repositorio) ?? ultimaPublicacao) : ultimaPublicacao)
+  const fasesDepois = args.fases.filter((f) => ehFaseDeCodigoOk(f) && !!f.concluidaEmIso && Date.parse(f.concluidaEmIso) > Date.parse(referenciaDe(f).em))
+  if (fasesDepois.length === 0) return inerte(ultimaPublicacao)
 
   const liberadaPor = para === 'concluir' ? ((args.pendencias ?? []).find((p) => RE_PENDENCIA_DE_PUBLICACAO.test(p.titulo) || RE_PENDENCIA_DE_PUBLICACAO.test(p.motivo)) ?? null) : null
-  if (liberadaPor) return { defasada: false, mensagem: '', ultimaPublicacao, fasesDepois, liberadaPor }
+  if (liberadaPor) return { defasada: false, mensagem: '', ultimaPublicacao, fasesDepois, liberadaPor, envioDiferente: null }
 
+  // A publicação citada na mensagem é a referência da primeira fase defasada: no multi-repo, a do repositório dela.
+  const citada = referenciaDe(fasesDepois[0])
+  const porRepositorio = citada !== ultimaPublicacao
   const quais = fasesDepois.map((f) => `${f.numero} (${f.nome}${f.repositorio ? `, repositório ${f.repositorio}` : ''}) concluída às ${horaLocal(f.concluidaEmIso as string)}`)
-  const comando = ultimaPublicacao.comando.length > LIMITE_DO_COMANDO ? `${ultimaPublicacao.comando.slice(0, LIMITE_DO_COMANDO - 1)}…` : ultimaPublicacao.comando
-  const noAr = `o que está no ar em "${ultimaPublicacao.ambiente}" é a ${ultimaPublicacao.tipo === 'envio' ? 'última entrega de arquivo' : 'publicação'} das ${horaLocal(ultimaPublicacao.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
+  const comando = citada.comando.length > LIMITE_DO_COMANDO ? `${citada.comando.slice(0, LIMITE_DO_COMANDO - 1)}…` : citada.comando
+  const noAr = `o que está no ar em "${citada.ambiente}"${porRepositorio && fasesDepois[0].repositorio ? ` para o repositório ${fasesDepois[0].repositorio}` : ''} é a ${citada.tipo === 'envio' ? 'última entrega de arquivo' : 'publicação'} das ${horaLocal(citada.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
   const mensagem =
     para === 'qa'
       ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e entregue depois.`
       : `${noAr} — concluir agora deixaria o ambiente com o build anterior (foi assim que a homologação ficou velha em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e conclua depois. ` +
         'Se o Jean decidiu deixar a publicação para depois, registre essa decisão com registrar_pendencias (título ou motivo dizendo "publicação") e chame concluir_atividade de novo.'
-  return { defasada: true, mensagem, ultimaPublicacao, fasesDepois, liberadaPor: null }
+  return { defasada: true, mensagem, ultimaPublicacao, fasesDepois, liberadaPor: null, envioDiferente: null }
 }

@@ -163,6 +163,16 @@ if (!NA_VPS) {
         ok('limite (executarNaTela): o passo que falhou 3 vezes volta "Recusado, nada foi aberto", com os passos validados no gancho e SEM criar a pasta', r1.ok === false && r1.recusada === true && r1.texto.startsWith('Recusado, nada foi aberto: este passo já falhou 3 vezes') && vistos?.length === 2 && !existsSync(join(tmpAtv, 'provas')), r1.texto)
         const r2 = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: tmpAtv, apelido: 'x', config: cfgLim, passos: [{ acao: 'voar' }], antesDeAbrir: () => 'NÃO deveria rodar' })
         ok('limite (executarNaTela): passo malformado é recusado pela validação, antes do limite', r2.recusada === true && r2.texto.includes('voar') && !r2.texto.includes('NÃO deveria'), r2.texto)
+        // B4 (avaliação de 30/10, QA): os três tetos são da FERRAMENTA, pela mesma porta (`antesDeAbrir`) — aqui os dois que faltavam na
+        // execução: as falhas somadas da rodada e a 16ª prova. Nenhum abre navegador nem cria pasta.
+        const limiteDe = (hist, tetosDaChamada) => (p) => (N.avaliarLimiteDeProvas(hist, p, tetosDaChamada).ok ? null : N.avaliarLimiteDeProvas(hist, p, tetosDaChamada).motivo)
+        const r3 = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: tmpAtv, apelido: 'x', config: cfgLim, passos: [{ acao: 'abrir', url: 'http://127.0.0.1:9/' }, clicar('F')], antesDeAbrir: limiteDe(d, tetosComRodada) })
+        ok('limite (executarNaTela, B4): 5 falhas somadas em passos diferentes → "Recusado, nada foi aberto: 5 provas falharam nesta rodada", sem pasta', r3.recusada === true && r3.texto.startsWith('Recusado, nada foi aberto: 5 provas falharam nesta rodada') && r3.texto.includes('ler_tela_no_codigo') && !existsSync(join(tmpAtv, 'provas')), r3.texto)
+        const r4 = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: tmpAtv, apelido: 'x', config: cfgLim, passos: [{ acao: 'abrir', url: 'http://127.0.0.1:9/' }], antesDeAbrir: limiteDe(c, tetos) })
+        ok('limite (executarNaTela, B4): a 16ª prova da rodada → "Recusado, nada foi aberto: 15 provas nesta rodada: feche o veredito", sem pasta', r4.recusada === true && r4.texto.startsWith('Recusado, nada foi aberto: 15 provas nesta rodada: feche o veredito') && !existsSync(join(tmpAtv, 'provas')), r4.texto)
+        // Os números que a ferramenta usa na perna da QA (arquiteta.ts lê TETOS_DOS_AGENTES) são os que o texto promete: 15 / 3 / 5.
+        const { TETOS_DOS_AGENTES } = await import(pathToFileURL((() => { const out = join(tmpAtv, 'descricoes.mjs'); createRequire(import.meta.url)('esbuild').buildSync({ entryPoints: ['src/main/agentes/descricoes.ts'], bundle: true, format: 'esm', platform: 'node', external: ['zod', '@anthropic-ai/claude-agent-sdk'], outfile: out, logLevel: 'error' }); return out })()).href)
+        ok('limite (B4): TETOS_DOS_AGENTES diz 15 provas, 3 falhas no mesmo passo e 5 somadas — os mesmos tetos desta bateria', TETOS_DOS_AGENTES.provasDeTelaPorRodada === 15 && TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela === 3 && TETOS_DOS_AGENTES.falhasNaRodadaDeTela === 5, JSON.stringify([TETOS_DOS_AGENTES.provasDeTelaPorRodada, TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela, TETOS_DOS_AGENTES.falhasNaRodadaDeTela]))
       } finally {
         rmSync(tmpAtv, { recursive: true, force: true })
       }
