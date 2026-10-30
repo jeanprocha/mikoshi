@@ -238,6 +238,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
   let acordar = null
   const fila = []
   const inicioDeFerramenta = new Map()
+  const mensagensComUso = new Set()
   let ultimaNarracao = ''
   let fechando = false
   const relogios = []
@@ -493,8 +494,14 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       return
     }
     if (msg.type === 'assistant') {
+      // O SDK repete a mesma mensagem (mesmo `id`) a cada bloco de conteúdo; o `uso` dela conta UMA vez (visto na prova de 30/10:
+      // três `uso` iguais para uma resposta). Mesma régua da Arquiteta (`mensagensComUso`).
       const uso = msg.message?.usage
-      if (uso) emitir({ event: 'uso', modelo: msg.message?.model ?? model, entrada: uso.input_tokens ?? 0, saida: uso.output_tokens ?? 0, cacheEscrita: uso.cache_creation_input_tokens ?? 0, cacheLeitura: uso.cache_read_input_tokens ?? 0 })
+      const idMensagem = msg.message?.id
+      if (uso && (!idMensagem || !mensagensComUso.has(idMensagem))) {
+        if (idMensagem) mensagensComUso.add(idMensagem)
+        emitir({ event: 'uso', modelo: msg.message?.model ?? model, entrada: uso.input_tokens ?? 0, saida: uso.output_tokens ?? 0, cacheEscrita: uso.cache_creation_input_tokens ?? 0, cacheLeitura: uso.cache_read_input_tokens ?? 0 })
+      }
       const conteudo = msg.message?.content ?? []
       for (const bloco of conteudo) {
         if (bloco.type === 'text' && bloco.text) {
