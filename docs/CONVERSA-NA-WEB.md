@@ -5,7 +5,9 @@
 > continua abrindo a Arquiteta. A Conversa faz o que o Claude Code do PC faz hoje — acompanha as atividades, avalia, propõe,
 > implementa e implanta — para **tudo o que vive na VPS**. A `mikoshi-web` continua sendo evoluída pelo Claude Code do PC.
 >
-> Este documento é o desenho. Nada dele está implementado. Base: leitura de `ponte-arquiteta.mjs`, `conversa.mjs`/`conversa.ts`
+> **E1 implementada em 30/10 à noite** (`ponte/conversa-projeto.mjs`, `rodar-conversa.sh`, `conversa-projeto.sh`, `classificar` no bundle do envelope, `ctx.plataformaPorCartao`; lab `scripts/testar-conversa-projeto.mjs`, 31/31). Falta a prova real na VPS (a implantação pede a sua mão) e as etapas E2 a E4.
+>
+> Este documento é o desenho. Base: leitura de `ponte-arquiteta.mjs`, `conversa.mjs`/`conversa.ts`
 > (a persona, o modelo mais próximo), `ponte-trabalho.mjs` e o envelope, `vigia.mjs`, e, na web, `historico.ts`, `seguidor.ts`,
 > `respostas.ts`, `recado.ts`, `http.ts`, `App.tsx`, `Trabalho.tsx`, `Frequencia.tsx`, `Pedido.tsx` e `linhas.ts`.
 

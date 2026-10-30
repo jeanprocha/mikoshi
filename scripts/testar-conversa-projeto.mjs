@@ -1,0 +1,329 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO da CONVERSA DE PROJETO (docs/CONVERSA-NA-WEB.md, E1) — `ponte/conversa-projeto.mjs`.
+ *
+ * Sem rede, sem modelo: o `query` é um DUBLÊ do SDK que consome o gerador de mensagens e devolve, para cada mensagem do Jean, um
+ * roteiro de mensagens do SDK (init, assistant com texto e tool_use, user com tool_result, result). O dublê faz o que o SDK
+ * faria com a permissão: chama o hook `PreToolUse` e, quando ele devolve `ask` (ou a ferramenta não é leitura), o `canUseTool`.
+ * O envelope é o de verdade (`ponte/envelope.bundle.mjs`, gerado antes), porque o contrato da Conversa É o envelope.
+ *
+ * O que prova, em ordem:
+ *  (1) mensagem na fila (`entrada.jsonl`) → `texto` do jean, `turno-inicio`, a sessão nasce (`sessao` + `sessao.json`), o texto
+ *      do Claude vira `texto`, `Read` passa sem cartão e sem linha de permissão, `turno-fim` com custo;
+ *  (2) `Edit` dentro do projeto → `permissao-pedida` + `.pergunta.json` (natureza `permissao`, três opções); a resposta "Permitir e
+ *      lembrar nesta conversa" libera (`permissao-decidida por: cartao`), grava `permissoes.json`, e a segunda `Edit` na mesma pasta
+ *      passa `por: lembrado` sem cartão; `Negar` nega com mensagem; sem resposta no prazo nega `porTimeout`;
+ *  (3) piso: `cat .env` → o hook nega (`por: piso`) sem cartão; `git push` idem;
+ *  (4) autonomia `reversivel-livre` → `Edit` passa com cópia na lixeira sem cartão; `irreversivel` (`rm -r`) ainda pede;
+ *  (5) `.interromper` → `interrupt()` chamado e `turno-fim` com `interrompido: true`;
+ *  (6) retomada: segunda conversa com `sessao.json` → `options.resume` é o id; `modelo.json` troca o modelo; `AskUserQuestion` vira
+ *      cartão `natureza: pergunta` e a resposta volta em `updatedInput.answers`;
+ *  (7) puras: `acrescimoDoPrompt` (as duas casas, o bloco da mikoshi), `chaveDeLembranca`, `decidirPermissao`, `lerRespostaDoCartao`,
+ *      `lerProjeto`/`lerAutonomia`, `NEGADAS_NA_CONVERSA` sem `Agent`.
+ *
+ * Rode com `node scripts/testar-conversa-projeto.mjs` (gera o bundle do envelope antes: `npx esbuild` do `build:ponte:envelope`).
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { pathToFileURL } from 'url'
+
+process.env.MIKOSHI_CONVERSA_SEM_MAIN = '1'
+const url = (p) => pathToFileURL(join(process.cwd(), p)).href
+const M = await import(url('ponte/conversa-projeto.mjs'))
+const envelopeMod = await import(url('ponte/envelope.bundle.mjs'))
+if (typeof envelopeMod.classificar !== 'function') {
+  console.log('ERRO - o envelope.bundle.mjs não exporta `classificar`: gere o bundle (npx esbuild src/main/envelope.ts …) antes de rodar')
+  process.exit(1)
+}
+const envelope = { decidir: envelopeMod.decidir, classificar: envelopeMod.classificar }
+
+let falhou = 0
+let passou = 0
+function ok(nome, cond, detalhe) {
+  if (cond) {
+    passou++
+    console.log(`  ✓ ${nome}`)
+  } else {
+    falhou++
+    console.log(`  ✗ ${nome}${detalhe !== undefined ? `\n      ${String(detalhe).slice(0, 400)}` : ''}`)
+  }
+}
+const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
+async function ate(cond, ms = 4000) {
+  const fim = Date.now() + ms
+  while (Date.now() < fim) {
+    if (cond()) return true
+    await esperar(20)
+  }
+  return cond()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// O cenário: um `home` com projetos.json, a pasta do projeto, e o dublê do SDK.
+// ----------------------------------------------------------------------------------------------------------------------
+function cenario({ autonomia = null, decisoes = null } = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'conversa-teste-'))
+  const home = join(raiz, 'home')
+  const pasta = join(home, 'projetos', 'lab')
+  mkdirSync(join(pasta, 'src'), { recursive: true })
+  mkdirSync(join(home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(join(pasta, 'src', 'a.txt'), 'a\n', 'utf8')
+  writeFileSync(join(pasta, '.env'), 'SEGREDO=1\n', 'utf8')
+  writeFileSync(join(home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta, nome: 'Laboratório' }]), 'utf8')
+  if (autonomia || decisoes) {
+    mkdirSync(join(home, 'acessos', 'lab'), { recursive: true })
+    writeFileSync(join(home, 'acessos', 'lab', 'decisoes.json'), JSON.stringify({ decisoes: decisoes ?? [], ...(autonomia ? { conversa: { autonomia } } : {}) }), 'utf8')
+  }
+  const eventos = []
+  const emitir = (ev) => eventos.push(ev)
+  const sessoes = join(home, 'mikoshi-ponte', 'sessoes')
+  const base = join(home, 'mikoshi-ponte', 'conversas', 'lab')
+  const mandar = (texto) => {
+    mkdirSync(base, { recursive: true })
+    appendFileSync(join(base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto })}\n`, 'utf8')
+  }
+  const responder = (texto, id) => {
+    const pergunta = JSON.parse(readFileSync(join(sessoes, 'cp-lab.pergunta.json'), 'utf8'))
+    writeFileSync(join(sessoes, 'cp-lab.resposta.json'), JSON.stringify({ id: id ?? pergunta.id, texto, aprovado: /^permitir/i.test(texto) }), 'utf8')
+  }
+  const temPergunta = () => existsSync(join(sessoes, 'cp-lab.pergunta.json'))
+  const lerPergunta = () => JSON.parse(readFileSync(join(sessoes, 'cp-lab.pergunta.json'), 'utf8'))
+  return { raiz, home, pasta, eventos, emitir, sessoes, base, mandar, responder, temPergunta, lerPergunta, limpar: () => rmSync(raiz, { recursive: true, force: true }) }
+}
+
+/**
+ * O dublê do SDK: `roteiro(texto)` devolve a lista de "passos" para uma mensagem do Jean — `{ texto }` (o Claude fala),
+ * `{ ferramenta, input, saida, erro }` (o Claude chama uma ferramenta; o dublê passa pelo hook e pelo canUseTool), `{ pergunta }`
+ * (AskUserQuestion). No fim de cada mensagem, um `result`. Expõe `interrupt`, `return` e as `options` recebidas.
+ */
+function dubleDoSdk(roteiro) {
+  const estado = { options: null, interrupcoes: 0, retornos: 0, decisoes: [] }
+  function query({ prompt, options }) {
+    estado.options = options
+    let interromper = false
+    let n = 0
+    const hook = options.hooks?.PreToolUse?.[0]?.hooks?.[0]
+    async function permitir(nome, input) {
+      const h = hook ? await hook({ hook_event_name: 'PreToolUse', tool_name: nome, tool_input: input }) : {}
+      const decisao = h?.hookSpecificOutput?.permissionDecision
+      if (decisao === 'deny') return { ok: false, motivo: h.hookSpecificOutput.permissionDecisionReason, via: 'hook' }
+      // o SDK auto-aprova o que julga leitura quando o hook devolve `{}`; com `ask`, consulta o canUseTool
+      if (decisao !== 'ask' && envelope.classificar(nome, input).classe === 'livre') return { ok: true, via: 'auto' }
+      const r = await options.canUseTool(nome, input, { title: nome, description: '' })
+      return r.behavior === 'allow' ? { ok: true, via: 'canUseTool', updatedInput: r.updatedInput } : { ok: false, motivo: r.message, via: 'canUseTool' }
+    }
+    async function* corpo() {
+      yield { type: 'system', subtype: 'init', session_id: options.resume ?? `sess-${Date.now()}`, model: options.model, cwd: options.cwd }
+      for await (const m of prompt) {
+        n++
+        const texto = m.message.content
+        let custo = 0.01
+        const passos = roteiro(texto, n)
+        for (const passo of passos) {
+          if (interromper) break
+          if (passo.texto) {
+            yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'text', text: passo.texto }] } }
+          } else if (passo.ferramenta) {
+            const id = `tu-${n}-${Math.random().toString(36).slice(2, 8)}`
+            yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id, name: passo.ferramenta, input: passo.input }] } }
+            const p = await permitir(passo.ferramenta, passo.input)
+            estado.decisoes.push({ ferramenta: passo.ferramenta, ...p })
+            yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: p.ok ? passo.saida ?? 'ok' : `negado: ${p.motivo}`, is_error: !p.ok }] } }
+            custo += 0.02
+          } else if (passo.pergunta) {
+            const id = `tu-ask-${n}`
+            yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input: passo.pergunta }] } }
+            const p = await permitir('AskUserQuestion', passo.pergunta)
+            estado.decisoes.push({ ferramenta: 'AskUserQuestion', ...p })
+            yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: p.ok ? JSON.stringify(p.updatedInput.answers) : 'negado', is_error: !p.ok }] } }
+          } else if (passo.demora) {
+            const fim = Date.now() + passo.demora
+            while (Date.now() < fim && !interromper) await esperar(10)
+          }
+        }
+        const foi = interromper
+        interromper = false
+        yield { type: 'result', subtype: foi ? 'error_during_execution' : 'success', total_cost_usd: custo, duration_ms: 5, num_turns: passos.length, is_error: foi, result: foi ? 'interrompido' : 'ok', session_id: options.resume ?? 'sess' }
+      }
+    }
+    const it = corpo()
+    it.interrupt = async () => {
+      estado.interrupcoes++
+      interromper = true
+    }
+    const retornoOriginal = it.return.bind(it)
+    it.return = async (v) => {
+      estado.retornos++
+      return retornoOriginal(v)
+    }
+    return it
+  }
+  return { query, estado }
+}
+
+const base = { pollMs: 25, pulsoMs: 100000, timeoutCartaoMs: 1500 }
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(1) mensagem → turno, sessão, Read livre, turno-fim')
+{
+  const c = cenario()
+  const d = dubleDoSdk((texto) => [{ texto: `li "${texto}"` }, { ferramenta: 'Read', input: { file_path: join(c.pasta, 'src', 'a.txt') }, saida: 'a' }, { texto: 'pronto' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  c.mandar('oi')
+  await ate(() => c.eventos.some((e) => e.event === 'turno-fim'))
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  ok('(1) a mensagem do Jean vira texto com ator jean, e abre o turno', ev('texto').some((e) => e.ator === 'jean' && e.texto === 'oi') && ev('turno-inicio').length === 1)
+  ok('(1) a sessão nasce: evento sessao e sessao.json gravado', ev('sessao').length === 1 && existsSync(join(c.base, 'sessao.json')) && JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8')).sessionId === ev('sessao')[0].sessionId)
+  ok('(1) o texto do Claude vira texto (sem ator: o enviar carimba claude)', ev('texto').some((e) => e.texto === 'li "oi"' && !e.ator))
+  ok('(1) Read passa sem cartão e sem linha de permissão; ferramenta-inicio e ferramenta-fim com ok e resumo', ev('permissao-pedida').length === 0 && ev('permissao-decidida').length === 0 && ev('ferramenta-inicio').length === 1 && ev('ferramenta-fim')[0]?.ok === true && ev('ferramenta-fim')[0]?.resumo === 'a', JSON.stringify(ev('ferramenta-fim')))
+  ok('(1) turno-fim com custo e sem interrupção', ev('turno-fim')[0]?.custoUsd > 0 && ev('turno-fim')[0]?.interrompido === false)
+  ok('(1) as options do SDK: cwd da pasta, preset claude_code com acréscimo, settingSources, sem allowedTools, negadas sem Agent', d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt?.preset === 'claude_code' && d.estado.options.systemPrompt.append.includes('Duas casas') && JSON.stringify(d.estado.options.settingSources) === '["user","project"]' && !('allowedTools' in d.estado.options) && !d.estado.options.disallowedTools.includes('Agent') && d.estado.options.disallowedTools.includes('ScheduleWakeup'))
+  ok('(1) conversa-aberta diz a pasta, o modelo e que não é retomada', ev('conversa-aberta')[0]?.pasta === c.pasta && ev('conversa-aberta')[0]?.retomada === false && ev('conversa-aberta')[0]?.modelo === M.MODELOS.opus)
+  await conv.parar()
+  await rodando
+  ok('(1) parar fecha o gerador e a conversa emite conversa-fechada', ev('conversa-fechada').length === 1 && d.estado.retornos === 1)
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(2) Edit → cartão de permissão; lembrar; negar; timeout')
+{
+  const c = cenario()
+  const alvo = join(c.pasta, 'src', 'a.txt')
+  const d = dubleDoSdk((texto) => (texto === 'edite' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'a', new_string: 'b' }, saida: 'editado' }] : texto === 'edite de novo' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'b', new_string: 'c' }, saida: 'editado' }] : texto === 'escreva' ? [{ ferramenta: 'Write', input: { file_path: join(c.pasta, 'novo.txt'), content: 'x' }, saida: 'ok' }] : [{ ferramenta: 'Bash', input: { command: 'npm test' }, saida: 'ok' }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('edite')
+  await ate(() => c.temPergunta())
+  const p = c.lerPergunta()
+  ok('(2) Edit no projeto abre o cartão: permissao-pedida, .pergunta.json com natureza permissao, rótulo, 3 opções e o arquivo no texto', ev('permissao-pedida').length === 1 && p.natureza === 'permissao' && p.rotulo === 'Permitir Edit' && p.opcoes?.length === 3 && p.texto.includes('a.txt') && p.ator === 'claude', JSON.stringify(p).slice(0, 300))
+  c.responder('Permitir e lembrar nesta conversa — as próximas iguais passam')
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(2) "Permitir e lembrar" libera com cópia (por: cartao) e grava permissoes.json', ev('permissao-decidida').some((e) => e.toolName === 'Edit' && e.acao === 'liberar-com-copia' && e.por === 'cartao' && e.guardados === 1) && JSON.parse(readFileSync(join(c.base, 'permissoes.json'), 'utf8')).lembradas.some((k) => k.startsWith('Edit:src')), JSON.stringify(ev('permissao-decidida')))
+  ok('(2) a resposta saiu no jsonl e o cartão sumiu', ev('resposta').length === 1 && !c.temPergunta())
+  c.mandar('edite de novo')
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(2) a segunda Edit na mesma pasta passa por: lembrado, sem cartão', ev('permissao-pedida').length === 1 && ev('permissao-decidida').some((e) => e.por === 'lembrado'))
+  c.mandar('escreva')
+  await ate(() => c.temPergunta())
+  c.responder('Negar — não agora')
+  await ate(() => ev('turno-fim').length === 3)
+  ok('(2) "Negar" nega com motivo "o Jean negou" e o dublê recebeu a mensagem', ev('permissao-decidida').some((e) => e.toolName === 'Write' && e.acao === 'estacionar' && e.motivo === 'o Jean negou') && d.estado.decisoes.find((x) => x.ferramenta === 'Write')?.ok === false && /O Jean negou/.test(d.estado.decisoes.find((x) => x.ferramenta === 'Write').motivo))
+  c.mandar('rode')
+  await ate(() => c.temPergunta())
+  await ate(() => ev('turno-fim').length === 4, 4000)
+  ok('(2) sem resposta no prazo: nega porTimeout e a resposta diz porTimeout', ev('resposta').some((e) => e.porTimeout === true) && ev('permissao-decidida').some((e) => e.toolName === 'Bash' && /30 min/.test(e.motivo)))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(3) o piso do envelope nega sem cartão')
+{
+  const c = cenario()
+  // caminho POSIX de propósito: na VPS é assim, e a régua de segredo do envelope lê `/.env`, não `\.env` do Windows
+  const d = dubleDoSdk((texto) => (texto === 'segredo' ? [{ ferramenta: 'Bash', input: { command: `cat ${join(c.pasta, '.env').split('\\').join('/')}` } }] : [{ ferramenta: 'Bash', input: { command: 'git push' } }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('segredo')
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(3) cat .env: o hook nega (por: piso), sem cartão', ev('permissao-decidida').some((e) => e.por === 'piso' && e.acao === 'estacionar') && !c.temPergunta() && ev('permissao-pedida').length === 0 && d.estado.decisoes[0]?.via === 'hook', JSON.stringify(ev('permissao-decidida')))
+  c.mandar('push')
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(3) git push sem branch: piso também (push com branch é cartão, não piso)', ev('permissao-decidida').filter((e) => e.por === 'piso').length === 2 && envelope.classificar('Bash', { command: 'git push origin conversa/x' }).classe === 'irreversivel' && envelope.decidir('Bash', { command: 'git push origin conversa/x' }, { raiz: c.pasta }).acao === 'liberar')
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(4) autonomia reversivel-livre: Edit passa com cópia; rm -r ainda pede')
+{
+  const c = cenario({ autonomia: 'reversivel-livre' })
+  const alvo = join(c.pasta, 'src', 'a.txt')
+  const d = dubleDoSdk((texto) => (texto === 'edite' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'a', new_string: 'b' } }] : [{ ferramenta: 'Bash', input: { command: `rm -r ${join(c.pasta, 'src')}` } }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('edite')
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(4) Edit passa por regra (autonomia) com cópia na lixeira, sem cartão', ev('permissao-decidida').some((e) => e.toolName === 'Edit' && e.por === 'regra' && e.acao === 'liberar-com-copia') && ev('permissao-pedida').length === 0)
+  c.mandar('apague')
+  await ate(() => c.temPergunta())
+  ok('(4) rm -r é irreversível: pede cartão mesmo com a autonomia', c.temPergunta() && c.lerPergunta().texto.includes('irreversivel'))
+  c.responder('Permitir')
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(4) "Permitir" libera uma vez (por: cartao, liberar) e não grava lembrança', ev('permissao-decidida').some((e) => e.toolName === 'Bash' && e.por === 'cartao' && e.acao === 'liberar') && !existsSync(join(c.base, 'permissoes.json')))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(5) .interromper corta o turno')
+{
+  const c = cenario()
+  const d = dubleDoSdk(() => [{ texto: 'vou demorar' }, { demora: 3000 }, { texto: 'não chega aqui' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('demore')
+  await ate(() => ev('texto').some((e) => e.texto === 'vou demorar'))
+  writeFileSync(join(c.sessoes, 'cp-lab.interromper'), '', 'utf8')
+  await ate(() => ev('turno-fim').length === 1, 5000)
+  ok('(5) o sentinela some, interrupt() foi chamado, evento interrompido e turno-fim interrompido', !existsSync(join(c.sessoes, 'cp-lab.interromper')) && d.estado.interrupcoes === 1 && ev('interrompido').length === 1 && ev('turno-fim')[0]?.interrompido === true && !ev('texto').some((e) => e.texto === 'não chega aqui'), JSON.stringify(ev('turno-fim')))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(6) retomada pela sessao.json, modelo.json e AskUserQuestion')
+{
+  const c = cenario()
+  mkdirSync(c.base, { recursive: true })
+  writeFileSync(join(c.base, 'sessao.json'), JSON.stringify({ sessionId: 'sess-antiga', modelo: 'opus', criadaEm: '2026-10-30T00:00:00.000Z' }), 'utf8')
+  writeFileSync(join(c.base, 'modelo.json'), JSON.stringify({ modelo: 'sonnet' }), 'utf8')
+  const d = dubleDoSdk(() => [{ pergunta: { questions: [{ question: 'Qual caminho?', header: 'Caminho', options: [{ label: 'A', description: 'o curto' }, { label: 'B', description: 'o longo' }] }] } }, { texto: 'seguindo' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('decida')
+  await ate(() => c.temPergunta())
+  ok('(6) resume é o id da sessao.json e o modelo veio do modelo.json', d.estado.options.resume === 'sess-antiga' && d.estado.options.model === M.MODELOS.sonnet && ev('conversa-aberta')[0]?.retomada === true)
+  const p = c.lerPergunta()
+  ok('(6) AskUserQuestion vira cartão natureza pergunta com as opções do Claude', p.natureza === 'pergunta' && p.rotulo === 'Caminho' && p.opcoes?.length === 2 && p.opcoes[0].rotulo === 'A')
+  c.responder('B — o longo')
+  await ate(() => ev('turno-fim').length === 1)
+  const dec = d.estado.decisoes.find((x) => x.ferramenta === 'AskUserQuestion')
+  ok('(6) a resposta volta em updatedInput.answers com o rótulo escolhido', dec?.ok === true && dec.updatedInput?.answers?.['Qual caminho?'] === 'B', JSON.stringify(dec))
+  ok('(6) a sessao.json foi regravada com retomadaEm e manteve criadaEm', JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8')).criadaEm === '2026-10-30T00:00:00.000Z' && !!JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8')).retomadaEm)
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(7) puras')
+{
+  const a = M.acrescimoDoPrompt({ apelido: 'rein', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean' })
+  const posix = (t) => t.split('\\').join('/')
+  ok('(7) acrescimoDoPrompt: as duas casas, as atividades, sem o bloco da mikoshi, dentro do teto', posix(a).includes('/home/jean/claude/rein/') && posix(a).includes('/home/jean/projetos/rein/docs/') && posix(a).includes('/home/jean/backlog') && !a.includes('ponte VIVA') && a.length <= M.TETO_DO_ACRESCIMO)
+  const b = M.acrescimoDoPrompt({ apelido: 'mikoshi', nome: 'Mikoshi', pasta: '/home/jean/projetos/mikoshi', home: '/home/jean', ehMikoshi: true })
+  ok('(7) acrescimoDoPrompt da mikoshi: a ponte viva e a receita', b.includes('ponte VIVA') && b.includes('implantar-ponte.sh'))
+  ok('(7) chaveDeLembranca: arquivo pela pasta, comando pelas duas palavras, resto pelo nome', M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p') === 'Edit:src/a' && M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p') === 'Edit:src' && M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p') === 'Edit:.' && M.chaveDeLembranca('Bash', { command: 'git commit -m "x"' }, '/p') === 'Bash:git commit' && M.chaveDeLembranca('WebFetch', { url: 'x' }, '/p') === 'WebFetch', [M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p')].join(' | '))
+  ok('(7) decidirPermissao: livre → regra; lembrada → lembrado; tudo → regra; reversivel-livre só o reversível; senão cartão', M.decidirPermissao({ classe: { classe: 'livre' } }).por === 'regra' && M.decidirPermissao({ classe: { classe: 'reversivel', motivo: 'x' }, decisao: { acao: 'liberar-com-copia' }, lembrada: true }).acao === 'liberar-com-copia' && M.decidirPermissao({ classe: { classe: 'irreversivel', motivo: 'x' }, decisao: { acao: 'liberar' }, autonomia: 'tudo' }).por === 'regra' && M.decidirPermissao({ classe: { classe: 'reversivel', motivo: 'x' }, decisao: { acao: 'liberar-com-copia' }, autonomia: 'reversivel-livre' }).acao === 'liberar-com-copia' && M.decidirPermissao({ classe: { classe: 'irreversivel', motivo: 'x' }, decisao: { acao: 'liberar' }, autonomia: 'reversivel-livre' }).acao === 'perguntar')
+  ok('(7) lerRespostaDoCartao: lembrar, permitir (texto ou aprovado), negar', M.lerRespostaDoCartao({ texto: 'Permitir e lembrar nesta conversa — x' }) === 'lembrar' && M.lerRespostaDoCartao({ texto: 'Permitir — só esta' }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'ok', aprovado: true }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'Negar' }) === 'negar' && M.lerRespostaDoCartao({ texto: '' }) === 'negar')
+  const c = cenario({ autonomia: 'tudo' })
+  ok('(7) lerProjeto e lerAutonomia leem os arquivos; projeto que não existe é null; autonomia inválida é perguntar', M.lerProjeto(c.home, 'lab')?.nome === 'Laboratório' && M.lerProjeto(c.home, 'x') === null && M.lerAutonomia(c.home, 'lab') === 'tudo' && M.lerAutonomia(c.home, 'x') === 'perguntar')
+  c.limpar()
+  ok('(7) NEGADAS_NA_CONVERSA: sem Agent/Task/AskUserQuestion; com ScheduleWakeup, EnterPlanMode, SendMessage', !M.NEGADAS_NA_CONVERSA.includes('Agent') && !M.NEGADAS_NA_CONVERSA.includes('Task') && !M.NEGADAS_NA_CONVERSA.includes('AskUserQuestion') && ['ScheduleWakeup', 'EnterPlanMode', 'SendMessage'].every((n) => M.NEGADAS_NA_CONVERSA.includes(n)))
+}
+
+console.log(`\n${passou} ✓, ${falhou} ✗ — ${falhou ? 'falhou' : 'tudo certo'}`)
+process.exit(falhou ? 1 : 0)

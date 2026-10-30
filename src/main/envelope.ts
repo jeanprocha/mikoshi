@@ -40,6 +40,9 @@
 
 import { spawnSync } from 'node:child_process'
 import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
+// A Conversa (docs/CONVERSA-NA-WEB.md §5, 30/10): o bundle do envelope passa a expor também o classificador de risco — é o segundo
+// degrau da permissão da conversa de projeto (livre segue; reversível/irreversível vai ao cartão). Só `decidir` saía até aqui.
+export { classificar } from './risco'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'
@@ -716,6 +719,12 @@ export function decidir(
      */
     raizesExtras?: string[]
     /**
+     * A Conversa do projeto `mikoshi` (docs/CONVERSA-NA-WEB.md §5): a escrita na plataforma viva (`~/mikoshi-ponte`,
+     * `~/mikoshi-web`) deixa de ser piso e vai ao CARTÃO do Jean — é ela quem implanta a ponte pela receita do repositório.
+     * Em qualquer outra sessão o piso continua.
+     */
+    plataformaPorCartao?: boolean
+    /**
      * Branch em que o repositório está agora, quando o chamador sabe dizer
      * (G8.8.8b) — resolve `git push origin HEAD` (publica a atual, com o
      * mesmo nome) e decide `git merge` estando em `master`/`develop`. Sem
@@ -809,7 +818,7 @@ export function decidir(
   }
 
   // A plataforma da Mikoshi (~/mikoshi-web e ~/mikoshi-ponte) é piso de ESCRITA — ver `avaliarPlataformaProtegida`.
-  const regraPlataforma = avaliarPlataformaProtegida(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
+  const regraPlataforma = ctx.plataformaPorCartao ? null : avaliarPlataformaProtegida(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
   if (regraPlataforma) return { acao: 'estacionar', motivo: regraPlataforma }
 
   if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
