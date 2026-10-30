@@ -327,7 +327,7 @@ try {
     conferir('o contrato é o núcleo + o da PO', p.systemPrompt.startsWith(comporContrato(CONTRATOS, 'po')) && p.systemPrompt.includes('Você é a PO') && p.systemPrompt.includes(CONTRATOS.nucleo.slice(0, 60)))
     conferir('sem a regra de conduzir fase nem o resto do contrato da arquiteta', !p.systemPrompt.includes('Você é a arquiteta') && !p.systemPrompt.includes('### Momento: plano'))
     conferir('o contexto do projeto continua no prompt de sistema', p.systemPrompt.includes('[CONTEXTO DO PROJETO]'))
-    conferir('o prompt de abertura é curto, cita o pedido e manda começar pelo estado', p.prompt.includes('quero uma lista de itens') && p.prompt.includes('estado_da_atividade') && p.prompt.length < 900, p.prompt)
+    conferir('o prompt de abertura é curto, cita o pedido e manda começar pelo estado', p.prompt.includes('quero uma lista de itens') && p.prompt.includes('estado_da_atividade') && p.prompt.length < 1600, p.prompt)
     conferir('as ferramentas sabem quem é a perna (papelAtual)', JSON.stringify(p.papelAtual) === '{"papel":"po"}', JSON.stringify(p.papelAtual))
     conferir('MIKOSHI_PAPEL no ambiente da sessão', p.env?.MIKOSHI_PAPEL === 'po' && p.env.MIKOSHI_SESSAO === 'arquiteta')
     conferir('github/railway não sobem na perna da PO (só o servidor da arquiteta)', JSON.stringify(p.mcp) === '["arquiteta"]')
@@ -344,7 +344,8 @@ try {
   limpar()
   {
     const svc = abrir('medio')
-    const triagem = { id: 't-1', em: new Date().toISOString(), motivo: 'o campo X bloqueia o C1', fase: 1, bloqueia: true, achados: [] }
+    // Triagem de ROTINA (formato/escopo, não bloqueia, sem ambiente): é a que fica no Haiku. `bloqueia: true` ou motivo de servidor/contrato vai ao Opus (seção "triagem de ambiente" mais abaixo).
+    const triagem = { id: 't-1', em: new Date().toISOString(), motivo: 'o campo X bloqueia o C1', fase: 1, bloqueia: false, achados: [] }
     const roteiro = [
       /* 0 po          */ { mudar: () => svc.aprovarSpec('ok'), ferramenta: 'aprovar_spec' },
       /* 1 plano       */ { mudar: () => { planejar(svc); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
@@ -417,6 +418,27 @@ try {
     conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'fork-3' && P[6].prompt.includes('A QA reprovou a entrega') && P[6].prompt.includes('Fases de correção abertas') && P[6].prompt.includes('origem qa') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
     // (2g) fechamento
     const fe = P[8]
+    // PENDENCIAS-V3 1.36 (BK): a linha "Tetos de texto" logo abaixo de "Suas ferramentas nesta perna", em CADA papel, com os números LIDOS de
+    // TETOS_DOS_AGENTES (a mesma constante que a ferramenta usa para recusar) — as 20 recusas por tamanho da quinta atividade da REIN.
+    {
+      const T = agentes.TETOS_DOS_AGENTES
+      const dos = (prompt) => (prompt.match(/\nTetos de texto \(a ferramenta recusa acima disso; conte antes de mandar\): [^\n]+\.$/) ?? [''])[0]
+      const cola = (prompt) => /negada\.\nTetos de texto \(/.test(prompt)
+      const caso = (rotulo, perna, trechos) => {
+        const linha = dos(perna.prompt)
+        conferir(`BK tetos: ${rotulo} — a linha vem logo abaixo das ferramentas e cita ${trechos.length} tetos pelo número da constante`, !!linha && cola(perna.prompt) && trechos.every((t) => linha.includes(t)), linha || perna.prompt.slice(-400))
+      }
+      caso('PO', P[0], [`${T.secaoDoRegistro} por seção (${T.secaoDeDiscovery} na de discovery)`, `cada item de dentro/fora/decisoes ${T.itemDaSpecNoGate}`, `rótulo da opção e recomendacao ${T.rotuloDaOpcao}`, `legenda (porque) ${T.porqueDaOpcao}`, `fraseParaOJean ${T.fraseParaOJean}`])
+      caso('Arquiteta no plano', P[1], [`padroes ${T.padroesPorFase} itens de ${T.padrao}`, `fraseParaOJean ${T.fraseParaOJean}`, `${T.secaoDoRegistro} por seção`, `rótulo da opção e recomendacao ${T.rotuloDaOpcao}`])
+      caso('techlead (fork)', P[2], [`motivo ${T.motivoDaTriagem}`, `caso ${T.casoDoTeste} (o nome do caso)`, `redundancia ${T.redundanciaDoTeste}`, `veredito ${T.veredito} (uma linha)`, `oQue ${T.oQueDoAchado}`, `instrucao ${T.instrucaoDaCorrecao}, motivo ${T.motivoDaCorrecao}`])
+      caso('Arquiteta na triagem', P[3], [`texto ${T.textoDaTriagem}`, `instrucao ${T.instrucaoDaFase}, teste ${T.testeDaFase}, motivo ${T.motivoDaFase}`, `titulo ${T.tituloDaPendencia}, motivo ${T.motivoDaPendencia}`, `fraseParaOJean ${T.fraseParaOJean}`])
+      caso('techlead (retomada depois da triagem)', P[4], [`motivo ${T.motivoDaTriagem}`, `veredito ${T.veredito}`])
+      caso('QA', P[5], [`esperar ${T.esperarDaTela}`, `cortados em ${T.corpoDaApi}`])
+      caso('Arquiteta no fechamento', fe, [`conferido ${T.conferidoDaCorrecao}`, `resultado e nao_confirmado ${T.resultadoDaConclusao}`, `titulo ${T.tituloDaPendencia}, motivo ${T.motivoDaPendencia}`, `instrucao ${T.documentacaoInstrucao}, motivo ${T.documentacaoMotivo}`, `fraseParaOJean ${T.fraseParaOJean}`])
+      // Os números são os de verdade: o que o prompt promete é o que a ferramenta recusa (estes literais são os que as recusas da quinta atividade citavam).
+      conferir('BK tetos: os valores medidos na REIN — motivo da triagem 600, caso 200, veredito 400, SPEC por seção 2000, rótulo 40, fraseParaOJean 400, motivo de pendência 600', T.motivoDaTriagem === 600 && T.casoDoTeste === 200 && T.veredito === 400 && T.secaoDoRegistro === 2000 && T.rotuloDaOpcao === 40 && T.fraseParaOJean === 400 && T.motivoDaPendencia === 600)
+      conferir('BK tetos: papel desconhecido ou sem lista de ferramentas não ganha a linha', agentes.linhaDosTetosDeTexto('ninguem') === '' && !/Tetos de texto/.test(P[0].prompt.split('Suas ferramentas nesta perna')[0]))
+    }
     conferir('fechamento: Arquiteta RETOMA a sessão do plano, em Opus, com o contrato do fechamento e as ferramentas do fechamento', fe.model === 'claude-opus-5' && fe.resume === 'sess-2' && fe.systemPrompt.includes('### Momento: fechamento') && !fe.systemPrompt.includes('### Momento: plano') && mesmaLista(fe.allowed, prefixo(FERRAMENTAS_POR_PAPEL['arquiteta-fechamento'].filter((n) => n !== '@integracoes'))), JSON.stringify(fe.allowed))
     conferir('fechamento: o prompt da retomada traz o que é novo (review, QA, pendências) e é a mesma conversa', ['qa.json', 'REVIEW.md', 'pendencias.json'].every((a) => fe.prompt.includes(a)) && fe.prompt.includes('a MESMA conversa do plano') && !fe.prompt.includes('Sessão nova'), fe.prompt)
     conferir('fechamento: marcar aguardando-merge no meio da perna não troca a perna', P.length === 9)
@@ -904,7 +926,7 @@ try {
     }
     const FRASE = 'Decida com o que está acima; `observar_projeto` nesta perna tem teto de 2 chamadas.'
     // Item D7: depois da frase do teto vem a linha das ferramentas da perna — é ela que fecha o prompt agora.
-    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.$/
+    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.(\nTetos de texto \(a ferramenta recusa acima disso; conte antes de mandar\): [^\n]+\.)?$/
     /** A atividade no ponto da triagem: fase 1 em curso (instrução longa), fase 2 pendente, uma triagem aberta que cita a-1. */
     const montarTriagem = () => {
       const svc = ate('executando')
@@ -1342,7 +1364,7 @@ try {
   // =========================================================================
   {
     const { TETO_PROMPT_DE_ABERTURA, discoveryDaPo, indicesDaIa } = ponte
-    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.$/
+    const FIM_DAS_FERRAMENTAS = /\n\nSuas ferramentas nesta perna: [^\n]+ é de outro papel e a chamada é negada\.(\nTetos de texto \(a ferramenta recusa acima disso; conte antes de mandar\): [^\n]+\.)?$/
     const agora = new Date().toISOString()
     const specPlano = {
       tipo: 'desenvolvimento',
@@ -1437,7 +1459,7 @@ try {
     const SONNET = 'claude-sonnet-5'
     const abrirTriagem = () => {
       const svc = ate('executando')
-      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: true, achados: [] }))
+      writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: false, achados: [] }))
       svc.abrirTriagem()
     }
     const casos = [
@@ -1489,6 +1511,46 @@ try {
     abrirTriagem()
     const peloVigia = await rodar(await importarPonte('sessao-qualquer'), { pedido: 'Retomada automática: continue de onde parou.' })
     conferir('triagem relançada pelo vigia com modelo Opus no argumento: segue em Haiku (o argumento só vale para PO, plano e fechamento)', peloVigia.pernas[0].model === HAIKU, peloVigia.pernas[0].model)
+
+    // ---- PENDENCIAS-V3 1.24 (AY) e 1.31 (BF), 30/10: triagem de AMBIENTE ou CONTRATO vai ao Opus (a t-1 em Haiku decidiu `git reset --hard`
+    // no servidor; a t-2 leu só `git log`). O motivo da escolha sai no evento `agente` (`modeloPorque`); a triagem de rotina continua em Haiku.
+    {
+      const triagemCom = (motivo, { bloqueia = false, fase = 1, tipoDaFase = null } = {}) => {
+        limpar()
+        const svc = ate('executando')
+        const pasta = pastaViva()
+        writeFileSync(join(pasta, 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo, fase, bloqueia, achados: [] }))
+        if (tipoDaFase) {
+          const a = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+          a.fases[0].tipo = tipoDaFase
+          writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(a))
+        }
+        svc.abrirTriagem()
+      }
+      const agenteDe = (r) => r.eventos.find((e) => e.event === 'agente')
+      triagemCom('o teste do campo X falha por causa do nome da variável')
+      const rotina = await rodar(ponte)
+      conferir('triagem de rotina (formato, sem bloqueio, fase de código): Haiku, e o evento agente NÃO leva modeloPorque', rotina.pernas[0].model === HAIKU && agenteDe(rotina)?.modelo === HAIKU && agenteDe(rotina)?.modeloPorque === undefined, `${rotina.pernas[0].model}`)
+      triagemCom('o build do Web não está no plano e o dist/ do servidor pode estar velho')
+      const porMotivo = await rodar(ponte)
+      conferir('triagem cujo motivo fala de servidor/build (regex do ambiente): Opus, com modeloPorque no evento agente', porMotivo.pernas[0].model === OPUS && agenteDe(porMotivo)?.modelo === OPUS && /ambiente ou contrato/.test(agenteDe(porMotivo)?.modeloPorque ?? ''), `${porMotivo.pernas[0].model} ${agenteDe(porMotivo)?.modeloPorque}`)
+      triagemCom('a fase não fecha por causa do campo', { tipoDaFase: 'ambiente' })
+      const porFase = await rodar(ponte)
+      conferir('triagem de fase tipo ambiente (motivo neutro): Opus, modeloPorque cita a fase de ambiente', porFase.pernas[0].model === OPUS && /fase citada é de ambiente/.test(agenteDe(porFase)?.modeloPorque ?? ''), `${porFase.pernas[0].model} ${agenteDe(porFase)?.modeloPorque}`)
+      triagemCom('o campo X precisa de uma decisão', { bloqueia: true })
+      const porBloqueio = await rodar(ponte)
+      conferir('triagem com bloqueia: true (motivo neutro, fase de código): Opus, modeloPorque cita o bloqueio', porBloqueio.pernas[0].model === OPUS && /bloqueia a execução/.test(agenteDe(porBloqueio)?.modeloPorque ?? ''), `${porBloqueio.pernas[0].model} ${agenteDe(porBloqueio)?.modeloPorque}`)
+      triagemCom('o build do Web não está no plano', { bloqueia: true })
+      process.env.MIKOSHI_MODELO_ARQUITETA_TRIAGEM = 'modelo-da-variavel'
+      try {
+        conferir('a variável MIKOSHI_MODELO_ARQUITETA_TRIAGEM ainda manda sobre a regra da triagem de ambiente', (await rodar(ponte)).pernas[0].model === 'modelo-da-variavel')
+      } finally {
+        delete process.env.MIKOSHI_MODELO_ARQUITETA_TRIAGEM
+      }
+      triagemCom('o build do Web não está no plano', { bloqueia: true })
+      const peloVigiaAmbiente = await rodar(await importarPonte('sessao-qualquer'), { pedido: 'Retomada automática: continue de onde parou.' })
+      conferir('triagem de ambiente relançada pelo vigia: Opus (modelo do plano), não o Haiku', peloVigiaAmbiente.pernas[0].model === OPUS, peloVigiaAmbiente.pernas[0].model)
+    }
 
     // ---- Decisões do Jean depois da rodada 0 (28/10): o piso do techlead e o modelo da QA escolhido no plano
     for (const variavel of ['MIKOSHI_MODELO_TECHLEAD', 'MIKOSHI_ARQUITETA_MODELO_EXECUCAO']) {
@@ -2013,7 +2075,7 @@ try {
     console.log(`\n----- EXEMPLO REAL: prompt de abertura da QA (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
     // (f) a rodada 2: o qa.json da rodada 1 e a ÚLTIMA resposta do Jean a uma pergunta da QA, do jsonl
     svc.registrarVereditoQa(reprovaC2)
-    writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: reprovaC2.criterios, notas: [] }))
+    writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: reprovaC2.criterios, notas: [], dados_criados: [{ o_que: 'OS', id: '17', onde: 'homologacao' }] }))
     const n = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')).fases.find((f) => f.estado !== 'ok').numero
     fecharFaseOk(svc, n)
     svc.entregarParaQa()
@@ -2028,6 +2090,8 @@ try {
     )
     const p2 = (await rodar(ponte)).pernas[0].prompt
     conferir('QA rodada 2: o qa.json da rodada 1 (o que falhou) e a última resposta do Jean a uma pergunta da QA, não a do techlead', p2.includes('qa.json: a rodada anterior (1)') && p2.includes('C2: falhou — viu: lista vezia'.replace('vezia', 'vazia')) && p2.includes('A última resposta do Jean a uma pergunta da QA (não pergunte de novo)') && p2.includes('pergunta: Qual id de OS uso?') && p2.includes('resposta: use a OS 1016, que é o id 17') && !p2.includes('RESPOSTA-AO-TECHLEAD'), p2)
+    // 30/10 (REIN, quinta atividade): a rodada 2 criou a OS 1018 em vez de reusar a 17 — o que a rodada 1 declarou em `dados_criados` chega no prompt de abertura dela.
+    conferir('QA rodada 2: o prompt traz "Dados que a rodada anterior criou — REUSE, não crie de novo: OS 17 (homologacao, rodada 1)" e a regra de criar uma vez por atividade; a rodada 1 (sem qa.json) não traz o bloco', p2.includes('Dados criados pelas rodadas anteriores') && p2.includes('Dados que a rodada anterior criou — REUSE, não crie de novo: OS 17 (homologacao, rodada 1)') && p2.includes('crie dado uma vez por atividade') && !p.includes('REUSE, não crie de novo'), p2.slice(-1800))
     conferir('ultimaRespostaDoJeanAQa: sem pergunta da QA, null; pergunta sem resposta, null', ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'techlead', id: 'x', texto: 't' }, { event: 'resposta', id: 'x', texto: 'r' }]) === null && ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'qa', id: 'x', texto: 't' }]) === null)
     rmSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true, force: true })
   }

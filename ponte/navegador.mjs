@@ -31,6 +31,7 @@ import {
   classificarCaptcha,
   detalheDeCaptchaNoLogin,
   diagnosticarEntrada,
+  escolherOpcaoDoSelect,
   hostPermitido,
   interpretarAlvo,
   lerSegredosEnv,
@@ -68,6 +69,8 @@ function descrever(p) {
       return `clicar em${alvo}`
     case 'digitar':
       return `digitar em${alvo} (${(p.texto ?? '').length} caracteres: ${JSON.stringify((p.texto ?? '').slice(0, 60))})`
+    case 'escolher':
+      return `escolher ${JSON.stringify(p.opcao ?? '')} em${alvo}`
     case 'teclar':
       return `teclar ${p.tecla}`
     case 'esperar':
@@ -171,7 +174,8 @@ function traduzir(e, passo, ctx) {
     if (passo.acao === 'abrir') return `a página não carregou a tempo (${passo.url})`
     return `não achei${alvo || ' o elemento'} visível a tempo — confira o texto/rótulo exato ou use papel=, rotulo=, css=`
   }
-  return msg.split('\n')[0].slice(0, 240)
+  // `escolher` devolve a lista das opções (até 20) quando a opção não casa: cortar em 240 esconderia justamente o que ela veio dizer.
+  return msg.split('\n')[0].slice(0, passo.acao === 'escolher' ? 1200 : 240)
 }
 
 async function sossegar(pagina) {
@@ -289,6 +293,26 @@ async function executarPasso(ctx, p) {
       else if (texto.length > 0) await campo.fill(texto, { timeout: t })
       return {}
     }
+    case 'escolher': {
+      // Quinta atividade da REIN (30/10): a loja de um <select> nativo só trocou com ArrowDown, e a letra "T" caiu em TUBIS e criou três
+      // OS na loja errada. Aqui a opção é escolhida pelo value ou pelo rótulo, e o que não casa volta com a lista das opções.
+      const campo = visiveis(pagina, p.alvo).first()
+      await campo.waitFor({ state: 'attached', timeout: t })
+      const info = await campo.evaluate((el) =>
+        el.tagName === 'SELECT'
+          ? { select: true, multiplo: el.multiple, opcoes: [...el.options].map((o) => ({ value: o.value, label: o.label || o.textContent || '', disabled: o.disabled })) }
+          : { select: false, tag: el.tagName.toLowerCase(), papel: el.getAttribute('role') ?? '' }
+      )
+      if (!info.select) {
+        throw new Error(`o alvo ${JSON.stringify(p.alvo)} é um <${info.tag}${info.papel ? ` role=${info.papel}` : ''}>, não um <select> — \`escolher\` só serve para <select> nativo; em lista customizada, clique no campo e depois na opção`)
+      }
+      const decisao = escolherOpcaoDoSelect(info.opcoes, p.opcao ?? '')
+      if (!decisao.ok) throw new Error(mascararTexto(decisao.motivo, ctx.segredos))
+      await campo.selectOption({ index: decisao.indice }, { timeout: t })
+      const marcado = await campo.evaluate((el) => (el.selectedOptions[0]?.label ?? el.selectedOptions[0]?.textContent ?? '').replace(/\s+/g, ' ').trim())
+      await sossegar(ctx.atual())
+      return { detalhe: mascararTexto(`escolhida a opção ${JSON.stringify(marcado)}${decisao.aviso ? ` (${decisao.aviso})` : ''}`, ctx.segredos) }
+    }
     case 'teclar': {
       await pagina.keyboard.press(p.tecla)
       await sossegar(ctx.atual())
@@ -367,7 +391,7 @@ async function executarPasso(ctx, p) {
 /** Troca os placeholders em todos os campos de texto do passo (só o login da ficha tem placeholder). */
 function comValores(passo, valores) {
   const novo = { ...passo }
-  for (const campo of ['url', 'alvo', 'texto']) if (typeof novo[campo] === 'string') novo[campo] = substituirPlaceholders(novo[campo], valores)
+  for (const campo of ['url', 'alvo', 'texto', 'opcao']) if (typeof novo[campo] === 'string') novo[campo] = substituirPlaceholders(novo[campo], valores)
   return novo
 }
 

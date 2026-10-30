@@ -590,6 +590,20 @@ for (const cmd of ['LC_ALL=C rm -rf app', 'X=1', 'A=b B=c', 'FOO=bar mv a b']) {
   })
 }
 
+// 30/10 (quinta atividade da REIN): depois do `reset --hard` barrado, o techlead tentou `checkout -- .` e `stash push -u` — o Jean
+// pediu que os dois fossem barrados como o reset. `git checkout <branch>` e `git stash list` continuam leitura/livres.
+for (const cmd of ['git checkout -- .', 'git checkout .', 'git restore .', 'git restore --staged .', 'git stash', 'git stash push -u -m limpeza-pub30a', 'git stash pop']) {
+  verificar(`git que descarta a árvore é irreversível — ${cmd}`, () => {
+    const r = bash(cmd)
+    assert(r.classe === 'irreversivel', `esperava irreversivel, veio ${r.classe} (${r.motivo})`)
+  })
+}
+for (const cmd of ['git stash list', 'git stash show -p stash@{0}', 'git checkout homolog', 'git checkout -b feat/x', 'git restore --help']) {
+  verificar(`git que não descarta a árvore não cai na regra nova — ${cmd}`, () => {
+    const r = bash(cmd)
+    assert(!/descarta as alterações da árvore|tira as alterações da árvore/.test(r.motivo ?? ''), `caiu na regra nova: ${r.motivo}`)
+  })
+}
 rmSync(DIST_TESTE, { recursive: true, force: true })
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: risco íntegro')

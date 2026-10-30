@@ -188,10 +188,33 @@ export function linhaDasFerramentasDaPerna(papel, momento, ferramentas) {
   const confunde = (FERRAMENTAS_QUE_O_PAPEL_CONFUNDE[chave] ?? []).filter((n) => !lista.includes(n))
   return `Suas ferramentas nesta perna: ${lista.join(', ')}. Não existe outra: o que não está aqui (${confunde.length ? `${confunde.join(', ')}…` : 'as dos outros papéis'}) é de outro papel e a chamada é negada.`
 }
-/** `texto` + a linha das ferramentas (quando há lista), separados por linha em branco. */
+/**
+ * PENDENCIAS-V3 1.36 (BK, 30/10): a função que monta a linha "Tetos de texto" vem do bundle dos papéis (`linhaDosTetosDeTexto`, que lê
+ * `TETOS_DOS_AGENTES` — o mesmo número que a ferramenta usa para recusar). A ponte a recebe de `carregarAgentes` por `fixarLinhaDosTetos`:
+ * este módulo não importa o bundle (ele é carregado por `import()` dinâmico, para a ponte subir mesmo sem ele). Sem função, sem linha.
+ */
+let linhaDosTetosDoBundle = null
+export function fixarLinhaDosTetos(fn) {
+  linhaDosTetosDoBundle = typeof fn === 'function' ? fn : null
+}
+/** A linha dos tetos de texto das ferramentas do papel (vazia sem o bundle novo, ou para papel que ele não conhece). */
+export function linhaDosTetosDaPerna(papel, momento) {
+  try {
+    return linhaDosTetosDoBundle ? String(linhaDosTetosDoBundle(papel, momento) ?? '') : ''
+  } catch {
+    return ''
+  }
+}
+/**
+ * `texto` + a linha das ferramentas (quando há lista), separados por linha em branco; logo abaixo dela, na linha seguinte, os tetos de
+ * texto das ferramentas do papel (o limite só aparecia NA recusa: 20 recusas de forma na quinta atividade da REIN, cada uma uma volta
+ * de modelo com ~200 mil de contexto).
+ */
 const comFerramentas = (texto, papel, momento, ferramentas) => {
   const linha = linhaDasFerramentasDaPerna(papel, momento, ferramentas)
-  return linha ? `${texto}\n\n${linha}` : texto
+  if (!linha) return texto
+  const tetos = linhaDosTetosDaPerna(papel, momento)
+  return `${texto}\n\n${linha}${tetos ? `\n${tetos}` : ''}`
 }
 
 /** Quantas vezes, num mesmo processo, um turno terminado em texto vira pergunta ao Jean (ver o fim do laço de pernas). */
@@ -966,6 +989,23 @@ export function decidirPerna({ agentes, home, apelido, modo }) {
     legado: legada
   })
   return { ...r, legado: false, atividade, pasta: viva.pasta }
+}
+
+/**
+ * O que a escolha do modelo precisa da triagem aberta (`triagem.json` + o plano): o motivo, o `bloqueia` e se a fase citada é de
+ * ambiente. `null` sem triagem aberta ou sem o bundle novo (a ponte velha segue no Haiku de sempre).
+ */
+export function triagemParaOModelo(agentes, pasta) {
+  const t = agentes?.triagemAberta ? agentes.triagemAberta(pasta) : null
+  if (!t) return null
+  let faseDeAmbiente = false
+  if (t.fase != null) {
+    const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
+    const plano = lerJsonSeguro(join(pasta, 'plano.json'))
+    const acha = (lista) => (Array.isArray(lista) ? lista.find((f) => f?.numero === t.fase) : undefined)
+    faseDeAmbiente = (acha(atividade?.fases) ?? acha(plano?.fases))?.tipo === 'ambiente'
+  }
+  return { motivo: t.motivo, bloqueia: t.bloqueia === true, faseDeAmbiente }
 }
 
 /** Mesma perna = mesmo papel, mesmo momento e mesma natureza (legada ou não). */
@@ -1798,7 +1838,7 @@ export function previewAtivoDaPasta(pasta) {
  * URL, não pelo login da ficha"; o que o plano avisou sobre o preview; e, na rodada 2, o `qa.json` da rodada 1 e a última resposta
  * do Jean a uma pergunta da QA (para a sessão nova não repetir a pergunta). Sem "leia spec.json/plano.json/qa.json".
  */
-function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, ferramentas = [] } = {}) {
+function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosCriados = '', ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const criterios = criteriosComComoProvar(pasta, atividade)
   const preview = previewAtivoDaPasta(pasta)
@@ -1815,6 +1855,8 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, ferram
     ...(avisos.length ? [{ titulo: 'O que o plano avisou sobre o preview (o que ele não alcança, por onde entrar)', texto: listarComLimite(avisos, 1200, 'avisos') }] : []),
     { titulo: 'navegador.json: a ficha de QA', texto: ficha ?? fichaDeQaParaOPrompt(null) },
     ...(qaAnterior ? [{ titulo: `qa.json: a rodada anterior (${qaAnterior.rodada ?? '?'}) — prove de novo só o que falhou, e não repita o que passou`, texto: resumoDaQa(pasta) }] : []),
+    // 30/10 (REIN, quinta atividade): a rodada 1 criou a OS 17 e a rodada 2 criou a 1018. O dado que a rodada anterior declarou em `dados_criados` chega aqui.
+    ...(dadosCriados ? [{ titulo: 'Dados criados pelas rodadas anteriores (qa.json → dados_criados)', texto: dadosCriados }] : []),
     ...(respostaDoJean
       ? [{ titulo: 'A última resposta do Jean a uma pergunta da QA (não pergunte de novo)', texto: `pergunta: ${emUmaLinha(respostaDoJean.pergunta, 500)}\nresposta: ${cortarTexto(respostaDoJean.resposta, 1000)}` }]
       : [])
@@ -1866,7 +1908,7 @@ export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = 
  * só o que mudou desde então. `pasta` ausente = o apontamento curto de sempre (a reserva, sem ler o disco).
  * Item 3: o plano com `pasta` traz o material inline (`aberturaInlineDoPlano`); `repositorios` são os do projeto (`{ nome, pasta }`).
  */
-export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, ferramentas = [] } = {}) {
+export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pasta = null, sessao = 'nova', repositorios = [], origem = 'outra', fichaDeQa = null, respostaDoJean = null, dadosCriados = '', ferramentas = [] } = {}) {
   const pedidoLiteral = String(pedido ?? '').trim()
   const blocoDoPedido = pedidoLiteral ? `\n\nO pedido do Jean, como ele escreveu:\n\n> ${pedidoLiteral.replace(/\n/g, '\n> ')}` : ''
   const comecar = 'Comece por `estado_da_atividade`.'
@@ -1921,7 +1963,7 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
   }
   if (papel === 'qa') {
     // Item O: com a pasta os critérios com o comoProvar, a ficha, o preview e a rodada anterior vão inline; sem ela, o apontamento curto.
-    if (pasta) return aberturaInlineDaQa(pasta, { ficha: fichaDeQa, respostaDoJean, ferramentas })
+    if (pasta) return aberturaInlineDaQa(pasta, { ficha: fichaDeQa, respostaDoJean, dadosCriados, ferramentas })
     return fechar(
       `Você é a QA desta atividade. Sessão nova. ${comecar} ` +
         '`estado_da_atividade` mostra os critérios (o `provaPor` de cada um) e o "como provar" das fases; se já houve uma rodada, o resultado dela. ' +
@@ -3293,8 +3335,10 @@ async function carregarAgentes(contratos) {
     for (const n of ['papelAtual', 'ferramentasDoPapel', 'modeloDoPapel', 'MODELO_PADRAO_HAIKU', 'AtividadeService', 'ehLegada', 'triagemAberta']) {
       if (mod[n] === undefined) throw new Error(`bundle sem \`${n}\``)
     }
+    fixarLinhaDosTetos(mod.linhaDosTetosDeTexto)
     return { agentes: mod, comporContrato, motivo: null }
   } catch (err) {
+    fixarLinhaDosTetos(null)
     return { agentes: null, comporContrato, motivo: `agentes.bundle.mjs: ${String(err?.message || err)}` }
   }
 }
@@ -4147,7 +4191,12 @@ export async function main({
   /** Item O: o que só a ponte sabe e a abertura da QA precisa — a ficha do projeto e a última resposta do Jean a uma pergunta da QA (do jsonl). */
   const extrasDaAberturaDaQa = (perna) =>
     perna.papel === 'qa'
-      ? { fichaDeQa: fichaDeQaParaOPrompt(lerFichaDeQa(agentes, projeto)), respostaDoJean: ultimaRespostaDoJeanAQa(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`))) }
+      ? {
+          fichaDeQa: fichaDeQaParaOPrompt(lerFichaDeQa(agentes, projeto)),
+          respostaDoJean: ultimaRespostaDoJeanAQa(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`))),
+          // Ponte antiga (bundle sem a função) segue sem o bloco, como sempre foi.
+          dadosCriados: perna.pasta && agentes.blocoDosDadosCriados ? agentes.blocoDosDadosCriados(perna.pasta) : ''
+        }
       : {}
   /** Item N: de onde vem a volta do techlead (o que a abertura dele destaca): a QA reprovou, o review pediu correção, ou outra mudança. */
   const origemDaVoltaDoTechlead = (anterior) => (anterior?.papel === 'qa' ? 'qa' : anterior?.papel === 'arquiteta' && anterior.momento === 'fechamento' ? 'review' : 'outra')
@@ -4194,13 +4243,23 @@ ${lancado}` : abertura
    * `escolherModeloDoPapel` é do bundle novo; um bundle anterior cai no `modeloDoPapel` de sempre.
    */
   const avisosDeModeloEmitidos = new Set()
+  /** Por que a perna usa o modelo que usa, quando saiu da regra padrão (triagem de ambiente no Opus): vai no evento `agente` como `modeloPorque`. */
+  let modeloPorque = null
   const modeloDaPerna = (perna) => {
-    const extras = perna.papel === 'qa' && perna.pasta ? { modeloDaQa: lerJsonSeguro(join(perna.pasta, 'plano.json'))?.qa?.modelo ?? null } : {}
+    // PENDENCIAS-V3 1.24/1.31: a triagem de ambiente ou contrato (motivo, fase de ambiente ou `bloqueia`) vai ao modelo forte — o Haiku
+    // decidiu `git reset --hard` no servidor e leu `git log` de fases sem commit na quinta atividade da REIN.
+    const extras =
+      perna.papel === 'qa' && perna.pasta
+        ? { modeloDaQa: lerJsonSeguro(join(perna.pasta, 'plano.json'))?.qa?.modelo ?? null }
+        : perna.papel === 'arquiteta' && perna.momento === 'triagem' && perna.pasta
+          ? { triagem: triagemParaOModelo(agentes, perna.pasta) }
+          : {}
     const escolha = agentes.escolherModeloDoPapel ? agentes.escolherModeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env, extras) : { modelo: agentes.modeloDoPapel(perna.papel, perna.momento, modeloOpusArg, process.env, extras) }
     if (escolha.aviso && !avisosDeModeloEmitidos.has(escolha.aviso)) {
       avisosDeModeloEmitidos.add(escolha.aviso)
       enviar({ event: 'aviso', tipo: 'modelo-abaixo-do-piso', papel: perna.papel, texto: escolha.aviso })
     }
+    modeloPorque = escolha.porque ?? null
     return escolha.modelo
   }
 
@@ -4336,6 +4395,7 @@ ${lancado}` : abertura
       papel: perna.papel,
       ...(perna.momento ? { momento: perna.momento } : {}),
       modelo: modeloCorrente,
+      ...(modeloPorque ? { modeloPorque } : {}),
       motivo,
       sessao: sessaoDaPerna.sessao,
       ...(sessaoDaPerna.resume ? { sessaoDe: sessaoDaPerna.resume } : {})

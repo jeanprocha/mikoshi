@@ -17,6 +17,8 @@ import { basename, dirname, join } from 'path'
 import { z } from 'zod'
 import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFase } from '../atividades'
 import { comandoDeTesteParaRodar } from '../comandosDeTeste'
+import type { EntradaDoIndice } from '../indiceDoAmbiente'
+import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
 import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
@@ -49,6 +51,12 @@ export type ContextoDeAgentes = {
   apelido: string
   /** O `arquivosCitados` de `arquiteta.ts` (os arquivos que uma instrução de fase cita). Ausente = quem mede "fase só de documentação" não mede. */
   arquivosCitados?: (instrucao: string) => string[]
+  /**
+   * As entradas do índice de escritas do ambiente (`indiceDoAmbiente.ts`) de UMA atividade — a regra "o que está no ar"
+   * (`publicacaoNoAr.ts`, PENDENCIAS-V3 1.32) compara a última publicação com a hora das fases de código. Ausente = a regra fica
+   * inerte (a ponte sem índice, o lab dos agentes): sem o dado, recusar seria bloquear no escuro.
+   */
+  entradasDoIndice?: (slug: string) => EntradaDoIndice[]
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -181,6 +189,18 @@ export function julgarFase(
   // fase fica marcada `aguardaTriagem` — `executar_fase` a recusa até a Arquiteta responder. Antes a recusa deixava a fase
   // `em-curso`, e depois da decisão "fase" o techlead não tinha como rodá-la de novo (só `marcar_fase`, que ele não tem).
   const terceiraFalha = !passou && fase.estado === 'em-curso' && fase.tentativa >= 3
+  // PENDENCIAS-V3 1.33 (BH): a tentativa terminou em IMPASSE do dev (15 min sem alterar arquivo, ou "IMPASSE: …" no relato). Reprovar uma
+  // tentativa assim não abre a seguinte sozinha: a falha é gravada e a fase fica `aguardaTriagem` (como na terceira falha), e a próxima
+  // tentativa só roda depois da triagem — e sem subir o modelo (`executar_fase` lê `fase.impasse`). Se o techlead JÁ pediu a triagem
+  // (como `executar_fase` mandou) e a Arquiteta respondeu depois do impasse, não há o que esperar: a falha é gravada e a fase segue livre.
+  const noImpasse = !passou && fase.estado === 'em-curso' && !!fase.impasse
+  const triagemRespondidaDepoisDoImpasse = ((): string | null => {
+    if (!noImpasse || !fase.impasse) return null
+    const t = lerTriagem(a.pasta)
+    const resp = t.ok ? t.valor?.resposta : undefined
+    return t.ok && t.valor && resp && resp.em > fase.impasse.em ? t.valor.id : null
+  })()
+  const aguardarPorImpasse = noImpasse && !triagemRespondidaDepoisDoImpasse
   if (fase.estado === 'pendente' && fase.aguardaTriagem) {
     return recusa(
       `a fase ${numero} ("${fase.nome}") aguarda triagem: falhou pela terceira vez e a Arquiteta ainda não decidiu. Chame pedir_triagem (fase ${numero}, bloqueia: true) se ainda não pediu, e encerre a sessão — não há o que julgar até a resposta.`
@@ -265,7 +285,7 @@ export function julgarFase(
     : ctx.atividades.marcarFase(numero, passou ? 'ok' : 'falhou', veredito, textoDosAchados, ja_existia)
   if (!r.ok) return recusa(r.mensagem.replace(/marcar_fase/g, 'julgar_fase'))
   // A falha já está gravada: só agora a fase passa a esperar a triagem (um julgamento recusado não marca nada).
-  if (terceiraFalha) ctx.atividades.aguardarTriagem(numero)
+  if (terceiraFalha || aguardarPorImpasse) ctx.atividades.aguardarTriagem(numero)
 
   // Os achados só entram na fila DEPOIS de o julgamento valer: um julgamento recusado não deixa linha solta em `achados.jsonl`.
   const registrados = achados.map((x) =>
@@ -285,6 +305,20 @@ export function julgarFase(
 
   const partes: string[] = [r.mensagem]
   if (passou) {
+    // 30/10 (1.32 / BG): só aviso, não recusa — o techlead pode ter mais fases de código antes de republicar uma vez só. Mas a hora
+    // fica dita aqui, no momento em que a fase fecha, e não só quando a entrega é recusada 20 minutos depois.
+    {
+      const agoraAtiva = ctx.atividades.obterAtiva()
+      const fechada = agoraAtiva?.fases.find((x) => x.numero === numero)
+      if (agoraAtiva && fechada && ehFaseDeCodigoOk(fechada)) {
+        const d = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(agoraAtiva.slug) ?? [], fases: agoraAtiva.fases, slug: agoraAtiva.slug })
+        if (d.ultimaPublicacao && d.fasesDepois.some((x) => x.numero === numero)) {
+          partes.push(
+            `Atenção: esta fase mudou código depois da publicação das ${horaLocal(d.ultimaPublicacao.em)} em "${d.ultimaPublicacao.ambiente}": antes da QA/conclusão vai precisar republicar (fase de ambiente com publicar_no_ambiente) — entregar_para_qa e concluir_atividade recusam enquanto o que está no ar for anterior a ela.`
+          )
+        }
+      }
+    }
     const depois = ganchos.depoisDoOk?.(numero, arquivosDeComentario) ?? ''
     if (depois) partes.push(depois.trim())
     if (avisoDaVerificacao) partes.push(avisoDaVerificacao)
@@ -305,6 +339,15 @@ export function julgarFase(
               : ''
       )
     }
+  } else if (noImpasse) {
+    const f = ctx.atividades.obterAtiva()?.fases.find((x) => x.numero === numero)
+    partes.push(
+      triagemRespondidaDepoisDoImpasse
+        ? `A fase ${numero} ("${fase.nome}") terminou em IMPASSE; a falha desta tentativa foi gravada (pendente, tentativa ${f?.tentativa ?? '?'}) e a triagem ${triagemRespondidaDepoisDoImpasse} já respondeu: rode executar_fase ${numero} com o que a Arquiteta decidiu (a instrução pode ir ajustada). A tentativa nova não sobe o modelo — o impasse não foi falta de capacidade dele.`
+        : `A fase ${numero} ("${fase.nome}") terminou em IMPASSE: a falha foi gravada (pendente, tentativa ${f?.tentativa ?? '?'}), mas a tentativa seguinte NÃO sai por conta própria e NÃO sobe o modelo — executar_fase recusa esta fase até a decisão. ` +
+            `Chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato que o dev mediu e as alternativas que ele apontou (motivo até ${TETOS_DOS_AGENTES.motivoDaTriagem} caracteres). ` +
+            `Quando a Arquiteta responder: "fase" ou "jean" — rode executar_fase ${numero} de novo; "pendência" — feche a fase com julgar_fase passou: true citando a triagem no veredito.`
+    )
   } else if (terceiraFalha) {
     const f = ctx.atividades.obterAtiva()?.fases.find((x) => x.numero === numero)
     partes.push(
@@ -484,6 +527,11 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
     return recusa(
       `há uma triagem aberta (${aberta.id}) — a Arquiteta ainda não respondeu; entregar agora passaria por cima da decisão dela.`
     )
+  // 30/10 (REIN, 1.32 / BG): a QA provou em homologação um build das 00:08 depois de a fase 11 corrigir o código — C6 reprovou duas
+  // vezes pelo mesmo motivo (54 min). Vale também para a entrega que vai ao fechamento (sem QA): o review final e o merge também
+  // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.
+  const defasagem = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [], fases: a.fases, slug: a.slug, para: 'qa' })
+  if (defasagem.defasada) return recusa(defasagem.mensagem)
   const r = ctx.atividades.entregarParaQa()
   if (!r.ok) return recusa(r.mensagem)
   return sucesso(
@@ -869,7 +917,7 @@ export function decidirTeste(
     { redundancia: args.redundancia, caso: args.caso },
     {
       redundancia: [3, TETOS_DOS_AGENTES.redundanciaDoTeste, 'diga por que o caso não repete um teste da área, citando o arquivo e o caso que conferiu.', 'uma linha: o teste existente mais próximo e o que este caso prova que ele não prova.'],
-      caso: [1, 200, 'diga o nome do caso (test_x, ou "it" entre aspas).', 'o nome do caso, não a descrição dele.']
+      caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso (test_x, ou "it" entre aspas).', 'o nome do caso, não a descrição dele.']
     }
   )
   if (problema) return recusa(problema)

@@ -116,7 +116,19 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
       })
     )
     .optional()
-    .describe('O que você achou FORA dos critérios. Vai para a fila de achados, com origem qa.')
+    .describe('O que você achou FORA dos critérios. Vai para a fila de achados, com origem qa.'),
+  dados_criados: z
+    .array(
+      z.object({
+        o_que: z.string().describe('O tipo do dado criado ("OS", "cliente", "peça").'),
+        id: z.union([z.string(), z.number()]).describe('O identificador que a tela ou a API mostrou ("17").'),
+        onde: z.string().describe('Em que ambiente ("homologacao", "teste05").')
+      })
+    )
+    .optional()
+    .describe(
+      'TODO dado que ESTA rodada criou em ambiente hospedado (a OS 17 da homologação…), um item por dado. A rodada seguinte recebe esta lista e REUSA em vez de criar de novo: cada OS a mais deixa uma pendência real no sistema. Sem criação, omita.'
+    )
 }
 
 type EntradaDoVeredito = {
@@ -136,6 +148,7 @@ type EntradaDoVeredito = {
     onde?: string
     prova?: string
   }>
+  dados_criados?: Array<{ o_que: string; id: string | number; onde: string }>
 }
 
 /** O caminho dito em `prova` precisa existir DENTRO da pasta da atividade — nada de `..` nem de caminho absoluto fora dela. */
@@ -284,7 +297,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   }))
   const gravado = escreverQa(
     a.pasta,
-    { rodada, em, veredito: args.veredito, criterios: args.criterios, notas },
+    { rodada, em, veredito: args.veredito, criterios: args.criterios, notas, ...(args.dados_criados?.length ? { dados_criados: args.dados_criados } : {}) },
     spec.valor
   )
   if (!gravado.ok) return recusa(gravado.erro)
@@ -847,7 +860,7 @@ export async function verTela(
   if (!a) return recusa('sem atividade ativa — a foto e o texto da tela são gravados na pasta da atividade (provas/qa/<n>); abra a atividade antes.')
   const esperar = args.esperar?.trim()
   if (esperar) {
-    const problema = ctx.validarTetos({ esperar }, { esperar: [1, 200, undefined, 'um texto curto que precisa aparecer na tela (o rótulo, o título).'] })
+    const problema = ctx.validarTetos({ esperar }, { esperar: [1, TETOS_DOS_AGENTES.esperarDaTela, undefined, 'um texto curto que precisa aparecer na tela (o rótulo, o título).'] })
     if (problema) return recusa(problema)
   }
   let config: ConfigNavegador | null
@@ -1063,5 +1076,12 @@ export function linhaDaFichaDeQa(config: ConfigNavegador | null, preview: Previe
   const d = config.dadosDeTeste
   if (d) partes.push(`dados de teste: ${d.criar.length} comando(s) para criar, ${d.limpar.length} para limpar`)
   if (config.observacoes) partes.push(`observações do Jean: ${config.observacoes}`)
+  // Roteiros do projeto (PENDENCIAS-V3 1.21/1.35): a QA da REIN procurou a tela em três atividades seguidas; o caminho que anda já está na ficha.
+  if (config.roteiros?.length) {
+    const lista = config.roteiros.map((r) => `"${r.nome}" — ${r.para}${r.nota ? ` (${r.nota})` : ''}: passos ${JSON.stringify(r.passos)}`).join('\n  · ')
+    partes.push(
+      `ROTEIROS DE TELA do projeto (passos prontos de testar_na_tela) — comece por eles; se um roteiro falhar, diga na nota o passo e o que mudou:\n  · ${lista}`
+    )
+  }
   return `Ficha de QA: ${partes.join(' · ')}`
 }

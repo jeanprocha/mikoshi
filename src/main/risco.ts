@@ -491,6 +491,12 @@ const IRREVERSIVEL: Array<{ re: RegExp; motivo: string }> = [
   // depende do destino).
   { re: /\bgit\s+push\b/i, motivo: 'publica commits num repositório remoto' },
   { re: /\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)/i, motivo: 'descarta alterações sem cópia' },
+  // Quinta atividade da REIN (30/10): a guarda barrou `reset --hard` no servidor, e o techlead tentou em seguida `git checkout -- .`
+  // e `git stash push -u` — o mesmo efeito (a árvore volta sem cópia conferida; o stash some num `drop`). O Jean pediu que os dois
+  // fossem barrados como o reset. `git checkout <branch>` e `git stash list/show` não casam: só o que descarta a árvore.
+  { re: /\bgit\s+(?:checkout|restore)\s+(?:--\s+)?(?:\.|\*|:\/)(?:\s|$)/i, motivo: 'descarta as alterações da árvore sem cópia' },
+  { re: /\bgit\s+restore\s+(?:--worktree|--staged|-W|-S)\b/i, motivo: 'descarta as alterações da árvore sem cópia' },
+  { re: /\bgit\s+stash\b(?!\s+(?:list|show)\b)/i, motivo: 'tira as alterações da árvore (stash) — some num drop, sem cópia conferida' },
   { re: /\bnpm\s+(?:publish|unpublish)\b/i, motivo: 'publica pacote' },
   {
     re: /\b(?:npm|pnpm|yarn|pip|winget|choco|scoop)\s+(?:install|add|uninstall|remove)\b/i,

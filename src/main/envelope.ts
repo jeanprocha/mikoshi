@@ -877,7 +877,9 @@ export function decidir(
     if (subidaRelativa(bruto)) {
       return {
         acao: 'estacionar',
-        motivo: `"${bruto}" sobe para fora da pasta de trabalho (${raiz})`
+        // 30/10: o techlead quis `ls ../../web/` da pasta da api (o web é pasta irmã no mesmo servidor) — o caminho absoluto passa
+        // pela mesma guarda quando a ficha o cobre (`leituraExtra`/`escritaExtra`); a recusa diz isso em vez de só "sobe".
+        motivo: `"${bruto}" sobe para fora da pasta de trabalho (${raiz}) — para uma pasta irmã use o caminho absoluto (ele passa se a ficha a cobrir)`
       }
     }
     if (!absoluto(bruto)) continue

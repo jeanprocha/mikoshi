@@ -236,6 +236,26 @@ velho (BG). Dois custos novos e grandes: 53 min e US$ 7,42 do dev num impasse (B
 | 1.35 | **BJ**: a QA de novo (terceira repetição do AV, agora com os `data-testid` no ar): 66 provas de tela, 18 falhadas (27%), 40 min nas duas rodadas. "Nova OS" pelo texto do menu falhou 2× no começo; a troca de loja no `<select>` por teclado (ArrowDown, letra T) criou 3 OS por engano na loja TUBIS (1014, 1015, 1016), e a rodada 2 criou outra (1018) em vez de reusar a 17 — quatro OS reais em homologação, cada uma com pendência no Ctrl-e (`temp_osn` 975188-975192), anotadas em p-2 e sujando o C8 da próxima prova. O passo "escolher opção" do select (1.21) vira urgente; a rodada 2 recebe os dados da rodada 1 (`qa.json` guarda "OS criada: 17") e reusa quando o critério não é "criar"; e a criação de dado em ambiente hospedado tem teto por atividade (a SPEC diz "uma OS criada do zero": a 2ª criação pede confirmação do techlead). | ponte do navegador, prompt da QA, `qa.json` (dados da rodada) | Rodada com ≤ 3 falhas e nenhuma OS extra. |
 | 1.36 | **BK**: miúdos da quinta atividade. `chamar_api` negado ao techlead (00:15:38; conferiu por `curl` em `consultar_ambiente`): dar ao techlead para a conferência pós-publicação pela URL da ficha. `marcar_fase` negado ao techlead (02:45:57; o caminho é `julgar_fase ja_existia` — a resposta da triagem deve dizer). `responder_triagem` com campo `registrar` desconhecido (1). Recusas de forma, 20 (juiz): `pedir_triagem` motivo > 600 ×2 (727, 965), `decidir_teste` caso > 200 ×2, `julgar_fase` veredito > 400, SPEC > 2000 ×2, rótulo de opção > 40, critérios não reconhecidos (formato "## Como saber que ficou certo"), `aprovar_spec` ×2 — item (b) da §1 de novo. `consultar_ambiente` recusa `../../web/` ("sobe") mas aceita o caminho absoluto: a ficha da REIN tem só a pasta da api, e o web é irmão — ficha com as duas pastas, ou a recusa dizer "use o caminho absoluto". A leitura da fase `sem-teste` roda na pasta do repositório: `ls provas/dist-pub30a/` saiu 2 e `cat provas/dist-pub30b/COMMIT.txt` saiu 1 (as provas ficam na atividade) — o resultado diz a pasta em que rodou e aceita caminho da atividade. Fase 6 tentativa 1 perdida (Opus na 2ª, US$ 3,79 no total) porque `TabelaItensOs.vue` estava no `naoTocar` da fase 5, ainda em curso: `executar_fase` de fase cujo `naoTocar` cobre arquivo de que ela precisa espera a dona terminar, em vez de mandar o dev parar. `executar_fases` devolveu 55 mil caracteres (acima do teto da ferramenta). | vários | — |
 
+**Feito em 30/10 de madrugada (por decisão do Jean, com `docs/AVALIACAO-PECA-REIN.md`):** 1.30 (BE: `ls -d` do destino antes do cartão em
+`enviar_ao_ambiente`; teto de 2 escritas soltas por fase de ambiente, a 3ª manda para o plano), 1.31 (BF: `publicacao` na ficha — `receitaDePublicacao.ts`,
+`ambientes.ts`; receita no plano e na fase; `definir_fases` exige fase de build; git "nunca" e backup da própria atividade como guarda; `MEXE_NO_SERVIDOR`
+estende o AU; `git checkout -- .`/`restore .`/`stash` barrados no `risco.ts`), 1.32 (BG: `publicacaoNoAr.ts`, `entregar_para_qa`/`concluir_atividade`
+recusam publicação defasada; `Fase.concluidaEmIso`), 1.33 (BH: `agentes/impasse.ts`, vigia de 15 min sem escrita com sentinela de interrupção, fase
+em IMPASSE sem tentativa 2 até a triagem, bloco do dev e frase do revisor), 1.34 (BI: `perguntar_ao_jean` recusa pergunta sobre o estado do
+servidor), 1.35 (BJ: passo `escolher`, limite de 3 falhas no mesmo passo e 15 provas por rodada NA ferramenta, `dados_criados` no veredito e
+"REUSE" na rodada seguinte, `roteiros` em `navegador.json`), 1.36 (BK: `chamar_api` ao techlead, leitura `sem-teste` em `provas/` roda na atividade,
+recusa de `..` diz "use o caminho absoluto", resposta da triagem diz `julgar_fase ja_existia`), 1.24 (AY: triagem de ambiente/contrato no Opus,
+`modeloPorque` no evento) e a linha "Tetos de texto" em todo prompt (item (b) da §1). Testes novos: `testar-receita-de-publicacao`,
+`testar-publicacao-no-ar`, `testar-impasse`; casos em risco, ambientes, navegador, pernas, estado e na lab (BI, BF/BE, BG, BH, B/C/D da QA).
+**Ficou de fora, por decisão a tomar:** (a) a QA ler o código do Web (Read/Grep/Glob) — a perna da QA não tem ferramenta nativa e o gancho de
+permissão não dispara em toda chamada; o caminho seguro é uma ferramenta MCP só de leitura para a QA, ou `observar_projeto` com teto — é
+mudança do contrato "sem ler código", do Jean; (b) o review final ANTES da publicação (AVALIACAO §2.1) — muda a ordem dos estados; com o BG
+a correção pós-review exige republicar, que é o custo de hoje; (c) `.IA` da REIN: o `publicacao` da ficha (`docs/.IA/environment/ambientes.json`
+do projeto rein) é documentação do projeto — o conteúdo pronto está no fecho desta rodada e entra pela Arquiteta ou pela mão do Jean;
+(d) o esquema de `navegador.json` é da mikoshi-web (`servidor/qa.ts`): a tela de Configuração precisa conhecer `roteiros` para não os perder.
+**Sem prova real ainda:** o vigia de impasse com o SDK de verdade, a triagem no Opus numa atividade, o `ls -d` contra o servidor da REIN e
+o plano único com envios e `rm` juntos.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

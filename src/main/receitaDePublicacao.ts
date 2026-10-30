@@ -1,0 +1,159 @@
+/**
+ * A RECEITA de publicação de um ambiente, como DADO da ficha (`ambientes.json`, campo `publicacao`), e as regras puras que a
+ * plataforma tira dela — PENDENCIAS-V3 1.31 (BF), quinta atividade real da REIN (30/10). O caso: pela terceira atividade
+ * seguida o Jean ditou a publicação em cartões ("não mexa no git do servidor: troca de pastas .novo + mv .pubNN"), a triagem
+ * em Haiku decidiu `git reset --hard` no servidor, o build do Web não estava no plano (duas triagens), a publicação deixou
+ * a própria camada de sobras e o techlead propôs apagar o backup de antes da atividade. Tudo isso é regra fixa do projeto,
+ * e regra fixa mora na ficha, não na cabeça de quem conduz.
+ *
+ * Aqui não há I/O: quem lê a ficha é `ambientes.ts`; quem aplica é `arquiteta.ts` (o plano, a fase de ambiente, as guardas de
+ * `executar_no_ambiente`/`enviar_ao_ambiente`/`publicar_no_ambiente`). Testes em `scripts/testar-receita-de-publicacao.mjs`.
+ */
+
+export type PublicacaoDaFicha = {
+  /** Os passos da publicação em prosa, na ordem — o que o Jean ditou nos cartões; uma linha por passo. */
+  receita: string[]
+  /** Repositório → comando de build que precisa rodar ANTES de publicar aquele repositório (vira fase de build no plano). */
+  build?: Record<string, string>
+  /** Caminhos no servidor que publicação nenhuma toca (`.env`, `storage`, `vendor`). */
+  naoTocar?: string[]
+  /** `'nunca'`: o git do servidor não se toca — publica-se por troca de pastas. */
+  git?: 'nunca'
+  /** O comando que só o Jean roda depois de publicar (vira o cartão "Rodei / Ainda não"). */
+  reload?: string
+  /** O sufixo do backup da pasta trocada (ex.: `.pub<NN>`): um por publicação; o anterior sai no mesmo plano. */
+  backup?: string
+}
+
+/** Pasta de backup de publicação: `.pub30a`, `.anterior`, `.anterior-2026…`, `.bak`, `.backup-x`, `.old`. */
+export const BACKUP_DE_PUBLICACAO = /\.(?:pub[\w-]*|anterior[\w.-]*|bak|backup[\w.-]*|old)\/?$/i
+
+/** O texto que o plano e a fase de ambiente recebem — a receita como o Jean a escreveu, mais as regras duras. */
+export function textoDaReceita(ambiente: string, p: PublicacaoDaFicha): string {
+  const linhas: string[] = [`**Receita de publicação de "${ambiente}" (ficha do projeto — é a ordem, não uma sugestão):**`]
+  p.receita.forEach((passo, i) => linhas.push(`${i + 1}. ${passo}`))
+  const regras: string[] = []
+  if (p.build && Object.keys(p.build).length) regras.push(`build ANTES de publicar: ${Object.entries(p.build).map(([repo, cmd]) => `${repo} → \`${cmd}\``).join('; ')} (fase de build no plano, saída em provas/)`)
+  if (p.git === 'nunca') regras.push('o git do servidor NÃO se toca (nem reset, nem checkout, nem stash, nem pull): publica-se por troca de pastas')
+  if (p.backup) regras.push(`UM backup por publicação, sufixo \`${p.backup}\`: o backup da publicação ANTERIOR sai no mesmo plano; o de antes desta atividade, nunca`)
+  if (p.naoTocar?.length) regras.push(`nunca tocar: ${p.naoTocar.map((c) => `\`${c}\``).join(', ')}`)
+  if (p.reload) regras.push(`depois de trocar: \`${p.reload}\` é do Jean (executar_no_ambiente → cartão "Rodei"), e você mede em seguida`)
+  if (regras.length) linhas.push(`Regras: ${regras.join(' · ')}.`)
+  return linhas.join('\n')
+}
+
+export type FaseParaAReceita = { nome: string; instrucao: string; repositorio?: string | null; tipo?: 'ambiente' }
+
+const PUBLICA = /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i
+const BUILD = /\b(?:build|npm run build|vite build|compil(?:ar|e|a[çc][ãa]o)|dist\/)/i
+
+/**
+ * O build que FALTA no plano: a receita exige build de um repositório que o plano muda e nenhuma fase antes da publicação o faz.
+ * Devolve `null` quando nada falta (sem receita, sem fase de publicação, repositório não tocado, ou fase de build presente).
+ */
+export function faseDeBuildQueFalta(fases: readonly FaseParaAReceita[], p: PublicacaoDaFicha | undefined): { repositorio: string; comando: string; fasePublicacao: number } | null {
+  if (!p?.build) return null
+  const iPublica = fases.findIndex((f) => f.tipo === 'ambiente' && PUBLICA.test(`${f.nome}\n${f.instrucao}`))
+  if (iPublica < 0) return null
+  for (const [repo, comando] of Object.entries(p.build)) {
+    const mexe = fases.some((f, i) => i !== iPublica && f.tipo !== 'ambiente' && (f.repositorio ?? '') === repo)
+    if (!mexe) continue
+    const temBuild = fases.some((f, i) => i < iPublica && f.tipo !== 'ambiente' && (f.repositorio ?? '') === repo && BUILD.test(`${f.nome}\n${f.instrucao}`))
+    if (!temBuild) return { repositorio: repo, comando, fasePublicacao: iPublica + 1 }
+  }
+  return null
+}
+
+export function recusaDeBuildQueFalta(falta: NonNullable<ReturnType<typeof faseDeBuildQueFalta>>, ambiente: string): string {
+  return (
+    `plano recusado, nada foi gravado: a receita de publicação de "${ambiente}" (ficha) exige o build de ${falta.repositorio} (\`${falta.comando}\`) ANTES de publicar, o plano muda ${falta.repositorio} e nenhuma fase antes da fase ${falta.fasePublicacao} (a de publicação) o gera. ` +
+    `Acrescente uma fase de build no repositório ${falta.repositorio}, antes da publicação: instrução com o comando exato e a saída copiada para provas/ da atividade (sem commitar), teste "a pasta existe com index.html e COMMIT.txt", situação de teste sem-teste. ` +
+    `Na quinta atividade da REIN (30/10) essa fase faltou e custou duas triagens, uma pergunta ao Jean e uma rodada de QA num build velho.`
+  )
+}
+
+/** `git` que ESCREVE na árvore do servidor — o que a receita `git: 'nunca'` proíbe. `git log/status/show/diff/rev-parse/branch` são leitura e passam. */
+export function ehGitDeEscrita(comando: string): boolean {
+  return /(?:^|[;&|]\s*)git\s+(?:reset|checkout|restore|stash|pull|fetch|merge|rebase|clean|switch|commit|cherry-pick|revert|apply|am)\b/i.test(comando.trim())
+}
+
+/** As pastas de backup que um plano que RODOU criou: o destino de cada `mv A B` em que `B` tem cara de backup. */
+export function backupsDoPlano(passos: readonly { tipo: string; comando?: string }[]): string[] {
+  const out: string[] = []
+  for (const p of passos) {
+    if (p.tipo !== 'comando' || !p.comando) continue
+    const m = p.comando.trim().match(/^mv\s+(?:-[a-zA-Z]+\s+)*(\S+)\s+(\S+)\s*$/)
+    if (m && BACKUP_DE_PUBLICACAO.test(m[2]!)) out.push(m[2]!.replace(/\/$/, ''))
+  }
+  return out
+}
+
+/**
+ * O backup desta atividade que o comando apagaria (`rm`, `rmdir`), ou `null`. Só apagar conta: um `mv X X.pubNN` repetido não destrói
+ * o backup (move X para dentro dele), e repetir o mesmo plano com o mesmo nome é um caso legítimo (a suíte de publicação o prova).
+ */
+export function backupQueOComandoApaga(comando: string, backups: readonly string[]): string | null {
+  const t = comando.trim()
+  if (!/^(?:rm|rmdir)\b/.test(t)) return null
+  const alvos = t.split(/\s+/).slice(1).filter((a) => !a.startsWith('-')).map((a) => a.replace(/\/$/, ''))
+  for (const b of backups) {
+    const sem = b.replace(/\/$/, '')
+    if (alvos.some((a) => a === sem || a === `${sem}/`)) return b
+    // `rm -rf web/6.6.0.pub30a` com cd na pasta do ambiente: casa pelo fim do caminho também.
+    if (alvos.some((a) => !a.startsWith('/') && sem.endsWith(`/${a}`))) return b
+  }
+  return null
+}
+
+export function recusaDeBackupApagado(backup: string): string {
+  return `recusado antes de perguntar ao Jean: \`${backup}\` é o backup que ESTA atividade criou ao publicar — o único volta-atrás. Backup só se apaga na publicação SEGUINTE (a receita da ficha: um por publicação), nunca no meio da atividade que o criou. Em 30/10 o plano propôs apagar o Web de antes da atividade e o Jean barrou.`
+}
+
+/**
+ * Teto de escritas SOLTAS (um cartão cada) numa fase de ambiente — BE (1.30). Na quinta atividade o plano serviu só para os `mv`;
+ * 5 envios e 6 `rm -rf` foram um cartão cada (58 min do Jean). A partir da terceira, a resposta manda juntar no plano.
+ */
+export const MAX_ESCRITAS_SOLTAS_POR_FASE = 2
+
+export function recusaDeEscritaSolta(ambiente: string, ja: number, oQue: 'comando' | 'envio'): string {
+  return (
+    `recusado antes de perguntar ao Jean: esta fase já teve ${ja} cartão(ões) de ${ja === 1 ? 'escrita solta' : 'escritas soltas'} em "${ambiente}" — o teto é ${MAX_ESCRITAS_SOLTAS_POR_FASE}. ` +
+    `Junte este ${oQue} com o resto da publicação num plano de publicar_no_ambiente (passos "enviar" e "comando": envios, \`mv\`, \`rm\` de sobras, migrate, caches, na ordem) e as conferências: UM cartão, um ok. ` +
+    `Na quinta atividade da REIN (30/10) foram 22 cartões de ambiente porque só os \`mv\` foram no plano.`
+  )
+}
+
+/**
+ * Pergunta ao Jean sobre o ESTADO do servidor (BI, 1.34): "o dist/ está atualizado?", "existe no servidor?", opção "conferir no
+ * servidor — você acessa". A Arquiteta tinha consultar_ambiente e perguntou; o Jean respondeu em 18 s mandando medir.
+ */
+export const PERGUNTA_SOBRE_ESTADO_DO_SERVIDOR = /\b(?:est[áa] atualizad[oa]|existe no servidor|est[áa] no ar|(?:qual|que) (?:o )?(?:commit|build|vers[ãa]o|dist)\b[^?]{0,60}\b(?:no ar|publicad|no servidor|em homolog)|confer(?:ir|e|ira|iu) no servidor|voc[êe] acessa o servidor|j[áa] est[áa] publicad|est[áa] publicad[oa] em)/i
+export const OPCAO_DE_CONFERIR_NO_SERVIDOR = /\b(?:confer(?:ir|e|ira)|olhe|olhar|veja|ver|cheque|checar) no servidor\b|voc[êe] acessa o servidor|dist\/ est[áa] ok/i
+
+export function perguntaSobreEstadoDoServidor(pergunta: string, opcoes: readonly { rotulo: string; porque?: string }[] | undefined): string | null {
+  if (PERGUNTA_SOBRE_ESTADO_DO_SERVIDOR.test(pergunta)) return pergunta.match(PERGUNTA_SOBRE_ESTADO_DO_SERVIDOR)![0]
+  for (const o of opcoes ?? []) {
+    const t = `${o.rotulo} ${o.porque ?? ''}`
+    if (OPCAO_DE_CONFERIR_NO_SERVIDOR.test(t)) return t.match(OPCAO_DE_CONFERIR_NO_SERVIDOR)![0]
+  }
+  return null
+}
+
+export function recusaDePerguntaSobreOServidor(trecho: string, ambientes: readonly string[]): string {
+  return (
+    `a pergunta pede ao Jean o ESTADO do servidor ("${trecho.trim()}"), e isso você mede: consultar_ambiente em ${ambientes.map((a) => `"${a}"`).join(' ou ')} — \`ls -la <pasta>\`, \`cat <pasta>/COMMIT.txt\`, \`git log -1\` no clone, o GET /versao, o \`grep\` do que mudou no bundle publicado. ` +
+    `Meça, e se ainda houver decisão dele, pergunte com o que você mediu no texto (em 30/10 a pergunta "o dist/ está atualizado?" recomendou "está OK" e estava errada; o Jean respondeu em 18 s mandando medir).`
+  )
+}
+
+/**
+ * PENDENCIAS-V3 1.31 (BF, quinta atividade da REIN, 30/10): a fase 9 da triagem t-1 ("Em `/var/www/html/ctrle7/api/6.6.0`
+ * … `git reset --hard HEAD` … `git pull --ff-only origin homolog`", repositorio Ctrle7Api) passou pelo AU porque não diz
+ * "publicar" — e foi ao dev, que não tem acesso ao servidor (tentativa perdida). Instrução que manda mexer no git de uma pasta
+ * do servidor, ou que cita uma pasta de servidor (`/var/www`, `/srv`, `/opt`, `/home/<conta>` que não é desta VPS), é fase de
+ * ambiente ou não é fase.
+ */
+export const MEXE_NO_SERVIDOR = /\bgit\s+(?:reset|pull|fetch|checkout|stash|clean|restore|switch)\b[^.\n]{0,120}\b(?:servidor|homolog\w*|produ[çc][ãa]o|no ar|origin\/\w+)\b|(?:^|[\s`(])\/(?:var\/www|srv|opt)\/\S+|(?:^|[\s`(])\/home\/(?!jean\/(?:atividades|backlog|projetos|mikoshi))[a-z0-9_-]+\/\S+/im
+export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string): string {
+  return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.`
+}

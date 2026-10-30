@@ -21,7 +21,7 @@
  *    o Jean e a Arquiteta citam o id em prosa ("o a-7 vira a fase 9") e porque o teste consegue prever o próximo.
  *  - Funções que decidem algo (validar, gerar o markdown, calcular o próximo id) são puras; só as que tocam o disco usam `fs`.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -690,13 +690,24 @@ export type CriterioDoQa = {
   porque?: string
 }
 export type NotaDoQa = { nivel: NivelDeAchado; oQue: string; onde: string; prova?: string }
+/**
+ * Um dado que a rodada CRIOU no ambiente hospedado (`o_que`: "OS"; `id`: "17"; `onde`: "homologacao"). Quinta atividade da REIN (30/10): a
+ * rodada 1 criou a OS 17 e a rodada 2 criou a 1018 em vez de reusá-la — cada OS a mais deixa uma pendência real no Ctrl-e. A rodada
+ * seguinte lê esta lista no prompt ("REUSE, não crie de novo").
+ */
+export type DadoCriadoPelaQa = { o_que: string; id: string; onde: string }
 export type QaJson = {
   rodada: number
   em: string
   veredito: 'aprovado' | 'reprovado'
   criterios: CriterioDoQa[]
   notas: NotaDoQa[]
+  /** Opcional: o que esta rodada criou em ambiente hospedado. */
+  dados_criados?: DadoCriadoPelaQa[]
 }
+
+/** Quantos dados uma rodada pode declarar: passar disso é a QA criando em série, e o veredito deve dizer por quê. */
+export const MAX_DADOS_CRIADOS_PELA_QA = 30
 
 /**
  * O que a QA tem de provar para cada resultado (G29 §4.5): "passou é com prova anexada; sem prova é 'não consegui
@@ -746,7 +757,17 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     if (!ehObjeto(n) || !ehNivel(n.nivel) || !ehTexto(n.oQue) || typeof n.onde !== 'string') return falha(`${a}: notas[${i}] precisa ter nivel (${NIVEIS_DE_ACHADO.join(', ')}), oQue e onde`)
     notas.push({ nivel: n.nivel, oQue: n.oQue, onde: n.onde, ...(typeof n.prova === 'string' ? { prova: n.prova } : {}) })
   }
-  return sucesso({ rodada: x.rodada, em: x.em, veredito: x.veredito, criterios, notas })
+  const dadosCrus = x.dados_criados === undefined ? [] : x.dados_criados
+  if (!Array.isArray(dadosCrus)) return falha(`${a}: "dados_criados" precisa ser uma lista de { o_que, id, onde }`)
+  if (dadosCrus.length > MAX_DADOS_CRIADOS_PELA_QA) return falha(`${a}: "dados_criados" tem ${dadosCrus.length} itens; o máximo é ${MAX_DADOS_CRIADOS_PELA_QA}`)
+  const dados: DadoCriadoPelaQa[] = []
+  for (const [i, d] of dadosCrus.entries()) {
+    // O `id` costuma chegar como número (a OS 17): vale, e vira texto.
+    const id = typeof d?.id === 'number' ? String(d.id) : d?.id
+    if (!ehObjeto(d) || !ehTexto(d.o_que) || !ehTexto(id) || !ehTexto(d.onde)) return falha(`${a}: dados_criados[${i}] precisa ter o_que ("OS"), id ("17") e onde ("homologacao")`)
+    dados.push({ o_que: aparar(d.o_que, 120), id: aparar(id, 120), onde: aparar(d.onde, 120) })
+  }
+  return sucesso({ rodada: x.rodada, em: x.em, veredito: x.veredito, criterios, notas, ...(dados.length ? { dados_criados: dados } : {}) })
 }
 
 /**
@@ -798,6 +819,12 @@ export function gerarQaMd(qa: QaJson, spec?: SpecJson | null): string {
   } else {
     for (const n of qa.notas) linhas.push(`- **[${n.nivel}]** ${celula(n.oQue)}${n.onde ? ` — ${celula(n.onde)}` : ''}${n.prova ? ` (prova: \`${celula(n.prova)}\`)` : ''}`)
   }
+  if (qa.dados_criados?.length) {
+    linhas.push('')
+    linhas.push('## Dados que esta rodada criou')
+    linhas.push('')
+    for (const d of qa.dados_criados) linhas.push(`- ${celula(d.o_que)} ${celula(d.id)} (${celula(d.onde)})`)
+  }
   linhas.push('')
   return linhas.join('\n')
 }
@@ -841,6 +868,51 @@ function guardarRodadaAnteriorDaQa(pasta: string, rodadaNova: number): void {
       // sem permissão ou arquivo preso (Windows): a rodada antiga é sobrescrita como antes, o veredito novo não pode falhar por isto
     }
   }
+}
+
+/**
+ * Os dados que as rodadas JÁ ENTREGUES criaram (`qa.json` da última e `qa.rodada-N.json` das anteriores), do mais antigo ao mais novo e
+ * sem repetir o mesmo (o_que, id, onde). Arquivo ilegível ou torto é ignorado: é auxílio de prompt, nunca motivo de derrubar a perna.
+ */
+export function dadosCriadosPelaQa(pasta: string): Array<DadoCriadoPelaQa & { rodada: number }> {
+  let nomes: string[] = []
+  try {
+    nomes = readdirSync(pasta).filter((n) => /^qa(\.rodada-\d+)?\.json$/.test(n))
+  } catch {
+    return []
+  }
+  const rodadas: QaJson[] = []
+  for (const n of nomes) {
+    const j = lerJson(pasta, n)
+    if (!j.ok || j.valor === null) continue
+    const v = validarQa(j.valor)
+    if (v.ok) rodadas.push(v.valor)
+  }
+  rodadas.sort((a, b) => a.rodada - b.rodada)
+  const vistos = new Set<string>()
+  const saida: Array<DadoCriadoPelaQa & { rodada: number }> = []
+  for (const r of rodadas) {
+    for (const d of r.dados_criados ?? []) {
+      const chave = [d.o_que, d.id, d.onde].map((x) => x.toLowerCase()).join('|')
+      if (vistos.has(chave)) continue
+      vistos.add(chave)
+      saida.push({ ...d, rodada: r.rodada })
+    }
+  }
+  return saida
+}
+
+/**
+ * O bloco do prompt/estado da QA da rodada seguinte: o que a anterior criou, para REUSAR, e a regra de criação em ambiente hospedado.
+ * Vazio quando nenhuma rodada declarou dado. Quinta atividade da REIN (30/10): a rodada 1 criou a OS 17 e a rodada 2 a 1018.
+ */
+export function blocoDosDadosCriados(pasta: string): string {
+  const dados = dadosCriadosPelaQa(pasta)
+  if (!dados.length) return ''
+  return (
+    `Dados que a rodada anterior criou — REUSE, não crie de novo: ${dados.map((d) => `${d.o_que} ${d.id} (${d.onde}, rodada ${d.rodada})`).join('; ')}. ` +
+    'Em ambiente hospedado, crie dado uma vez por atividade; a segunda criação do mesmo tipo só se o critério for "criar", com o motivo na nota; toda criação vai em `dados_criados` do veredito.'
+  )
 }
 
 export function lerQa(pasta: string): Resultado<QaJson | null> {

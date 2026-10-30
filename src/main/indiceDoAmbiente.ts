@@ -84,6 +84,32 @@ export function chamadasRecentes(base: string, apelido: string, agora: number, f
   return achadas.sort((x, y) => Date.parse(y.em) - Date.parse(x.em)).slice(0, max)
 }
 
+/**
+ * Todas as entradas de UMA atividade, sem o corte de 7 dias nem o teto do contexto (que existem para o bloco de contexto da sessão).
+ * Quem usa é a regra "o que está no ar" (`publicacaoNoAr.ts`): uma atividade pode durar mais que a janela, e a publicação que importa
+ * pode ser a mais antiga. Arquivo ausente ou estragado = nenhuma (a regra então fica inerte, nunca bloqueia no escuro).
+ */
+export function entradasDaAtividade(base: string, apelido: string, slug: string, fs: FsLeitura): EntradaDoIndice[] {
+  const arq = arquivoDoIndice(base, apelido)
+  if (!fs.existsSync(arq)) return []
+  const achadas: EntradaDoIndice[] = []
+  try {
+    for (const l of fs.readFileSync(arq, 'utf8').split('\n')) {
+      if (!l.trim()) continue
+      try {
+        const e = JSON.parse(l) as Partial<EntradaDoIndice>
+        if (e.atividade !== slug || Number.isNaN(Date.parse(String(e.em))) || typeof e.comando !== 'string') continue
+        achadas.push({ em: String(e.em), atividade: slug, ambiente: String(e.ambiente ?? '?'), tipo: (e.tipo ?? 'leitura') as TipoDeChamada, comando: e.comando, ok: e.ok !== false })
+      } catch {
+        // linha estragada: fica de fora, as outras valem
+      }
+    }
+  } catch {
+    return []
+  }
+  return achadas
+}
+
 const dataHora = (iso: string): string => {
   const p = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Sao_Paulo' }).formatToParts(new Date(iso))
   const g = (t: string) => p.find((x) => x.type === t)?.value ?? '??'

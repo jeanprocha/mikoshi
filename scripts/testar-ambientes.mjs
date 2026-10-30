@@ -400,6 +400,36 @@ try {
     rmSync(ruim, { recursive: true, force: true })
   }
 
+  // publicacao (PENDENCIAS-V3 1.31, 30/10): a receita de publicação como dado da ficha.
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'ambientes-publicacao-'))
+    mkdirSync(join(dir, '.IA', 'environment'), { recursive: true })
+    const arq = join(dir, '.IA', 'environment', 'ambientes.json')
+    const base = { host: 'x', pasta: '/p', branchBase: 'b' }
+    const receita = { receita: ['Api por troca de pastas', 'Web por build e troca de pasta'], build: { Ctrle7Web: 'npm run build' }, naoTocar: ['.env', 'storage'], git: 'nunca', reload: 'sudo systemctl reload php8.5-fpm', backup: '.pub<NN>' }
+    writeFileSync(arq, JSON.stringify({ h: { ...base, publicacao: receita }, so: { ...base, publicacao: { receita: ['um passo'] } }, sem: base }))
+    const lidos = lerAmbientes(dir)
+    conferir('lerAmbientes: publicacao é lida inteira', JSON.stringify(lidos.h.publicacao) === JSON.stringify(receita), JSON.stringify(lidos.h.publicacao))
+    conferir('lerAmbientes: publicacao só com receita fica só com receita', JSON.stringify(lidos.so.publicacao) === JSON.stringify({ receita: ['um passo'] }), JSON.stringify(lidos.so.publicacao))
+    conferir('lerAmbientes: sem publicacao o campo nem existe', !('publicacao' in lidos.sem), JSON.stringify(lidos.sem))
+    for (const [nome, ruim, re] of [
+      ['receita vazia', { receita: [] }, /receita/],
+      ['receita que não é lista', { receita: 'texto' }, /receita/],
+      ['git que não é "nunca"', { receita: ['x'], git: 'sempre' }, /git/],
+      ['build que não é objeto', { receita: ['x'], build: ['npm run build'] }, /build/],
+      ['reload vazio', { receita: ['x'], reload: ' ' }, /reload/]
+    ]) {
+      writeFileSync(arq, JSON.stringify({ h: { ...base, publicacao: ruim } }))
+      try {
+        lerAmbientes(dir)
+        conferir(`lerAmbientes: publicacao com ${nome} é recusada`, false, 'nao lancou')
+      } catch (e) {
+        conferir(`lerAmbientes: publicacao com ${nome} é recusada`, re.test(e.message), e.message)
+      }
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+
   // comandosDeVerificacao (2026-10-25): campo irmão de comandosDeTeste, lido do mesmo ambientes.json
   {
     const dir = mkdtempSync(join(tmpdir(), 'ambientes-verificacao-'))

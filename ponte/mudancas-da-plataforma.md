@@ -15,6 +15,25 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-10-30 02:10
+Lote da quinta atividade da REIN (busca de peça). PUBLICAÇÃO: a ficha do ambiente ganha `publicacao` (a receita como dado: passos, `build` por
+repositório, `git: "nunca"`, `backup`, `naoTocar`, `reload`) — ela entra no plano e no pacote da fase de ambiente; `definir_fases` recusa plano que
+publica um repositório com `build` na receita sem a fase de build antes; `executar_no_ambiente`/`publicar_no_ambiente` recusam git de escrita no
+servidor com git "nunca" e `rm` de backup que ESTA atividade criou; `enviar_ao_ambiente` confere com `ls -d` se o destino já existe ANTES do cartão;
+numa fase de ambiente valem 2 cartões de escrita solta — do terceiro em diante é plano. Fase de dev cuja instrução cita git na pasta publicada ou um
+caminho de servidor sem `tipo: ambiente` é recusada (plano, acrescentar, triagem). A guarda de sempre barra `git checkout -- .`, `git restore .` e
+`git stash` como o `reset --hard`. `perguntar_ao_jean` recusa pergunta sobre o ESTADO do servidor ("está atualizado?", "conferir no servidor") —
+meça com consultar_ambiente. O techlead ganhou `chamar_api` (conferência pós-publicação). O QUE ESTÁ NO AR: `entregar_para_qa` (e a entrega ao
+fechamento) e `concluir_atividade` recusam quando a última publicação da atividade é anterior a uma fase de código concluída — publique antes;
+no concluir, uma pendência com "publicação" libera; `julgar_fase` avisa. EXECUTOR: 15 min sem escrever arquivo (ou narração de "impossível") →
+o harness interrompe o dev, a fase sai com IMPASSE e a tentativa 2 só depois da triagem, sem subir modelo; o prompt do dev manda parar em 10 min
+com "IMPASSE: fato; alternativas"; o revisor que marca [bloqueia] em fórmula/contrato diz a correção ou "decisão de contrato — triagem". TRIAGEM
+de ambiente/contrato (motivo com servidor, publicação, build, git, 500, rota, banco; fase de ambiente; bloqueia) roda no Opus; Haiku só para o
+resto. Toda perna recebe a linha "Tetos de texto" com os limites das suas ferramentas. QA: passo `escolher` (select por value ou rótulo exato,
+lista as opções quando não casa); o mesmo passo falhado 3 vezes na rodada é recusado antes de abrir o navegador, e a 16ª prova da rodada também;
+`entregar_veredito_qa` aceita `dados_criados` e a rodada seguinte recebe "REUSE, não crie de novo"; a ficha do navegador aceita `roteiros`, que a
+QA vê na ficha. A leitura `sem-teste` que cita `provas/` roda na pasta da atividade.
+
 ## 2026-10-29 18:05
 O techlead ganhou `publicar_no_ambiente`: a fase de ambiente com N passos (enviar, mv, artisan, conferir) vai num cartão só — na prova da P2b
 foram 25 cartões porque a ferramenta só existia no fechamento. `decidir_teste` ganhou a situação `sem-teste` (a FASE não tem teste a escrever:

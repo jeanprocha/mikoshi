@@ -37,7 +37,8 @@ import { lerAmbientes } from './ambientes'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
-import { registrarNoIndiceDoAmbiente, type TipoDeChamada } from './indiceDoAmbiente'
+import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type TipoDeChamada } from './indiceDoAmbiente'
+import { publicacaoDefasada } from './publicacaoNoAr'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -53,13 +54,14 @@ import {
   type ContratoDaSpec,
   type ModoDaDeclaracao
 } from './consumidores'
-import { ARQUIVO_PREVIEW_ATIVO, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, lerConfigNavegador, lerPreviewAtivo, LOGIN_DO_PREVIEW, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
+import { ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
+import { backupQueOComandoApaga, backupsDoPlano, ehGitDeEscrita, faseDeBuildQueFalta, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -69,7 +71,7 @@ import { REGRA_DE_IDIOMA } from './metodologia'
 // G.29 (PLANO-G29 §0.4): o código novo dos agentes nasce em módulos próprios e entra aqui por fiação mínima — handlers
 // (`ferramentas-*.ts`), descrições (`descricoes.ts`) e o estado em arquivos (`estado.ts`). Nada deles importa este arquivo.
 import type { Momento, Papel } from './agentes/papeis'
-import { escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta, type TesteJson } from './agentes/estado'
+import { blocoDosDadosCriados, escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta, type TesteJson } from './agentes/estado'
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
@@ -102,6 +104,16 @@ import {
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import { ehDocumentacao as ehDocumentacaoDoAgente, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
+import {
+  BLOCO_DE_IMPASSE_DO_DEV,
+  criarVigiaDeImpasse,
+  FRASE_DO_REVISOR_SOBRE_BLOQUEIO,
+  intervaloDoImpasseMs,
+  relatoDeImpasse,
+  tetoDeImpasseMs,
+  textoDoImpasse,
+  type ImpassePersistido
+} from './agentes/impasse'
 import {
   arquivosTocadosPelaAtividade,
   fasesQueTocaramOsMesmosArquivos,
@@ -280,6 +292,8 @@ const FRASE_NIVEIS_DE_ACHADO =
   '[endurece]: caso raro — janela curta, combinação improvável de ações, robustez além do pedido; não quebra o objetivo nem um fluxo comum. ' +
   '[nit]: polimento. ' +
   'Todo [bloqueia], [corrige] e [endurece] termina com "Risco: <com que frequência acontece>; <qual o dano>; <quanto dura a janela, se houver>". ' +
+  // PENDENCIAS-V3 1.33 (BH): o [bloqueia] "corrija a fórmula" sem a correção custou 53 min e US$ 7,42 do dev na quinta atividade da REIN.
+  `${FRASE_DO_REVISOR_SOBRE_BLOQUEIO} ` +
   'Você julga o diff contra a SPEC: o que achar em código que esta atividade NÃO tocou, ou fora do pedido, escreva SEM marcador (vira nota, não achado).'
 
 /**
@@ -522,11 +536,11 @@ const LIMITE_BLOCO_AVISO = 1600
  * arquivo.
  */
 const LIMITE_VEREDITO_FASE = 200
-const LIMITE_MOTIVO_FASE = 300
-const LIMITE_INSTRUCAO_FASE = 800
-const LIMITE_TESTE_FASE = 300
+const LIMITE_MOTIVO_FASE = TETOS_DOS_AGENTES.motivoDaFase
+const LIMITE_INSTRUCAO_FASE = TETOS_DOS_AGENTES.instrucaoDaFase
+const LIMITE_TESTE_FASE = TETOS_DOS_AGENTES.testeDaFase
 // 1.500 custava de 4 a 5 tentativas por SPEC na REIN (21 e 22/10): a SPEC real fica entre 1.500 e 1.900.
-const LIMITE_SECAO_REGISTRO = 2000
+const LIMITE_SECAO_REGISTRO = TETOS_DOS_AGENTES.secaoDoRegistro
 /**
  * 25/10, primeira prova de tela da REIN: a seção "Discovery — o que existe hoje" estourou o teto comum duas vezes seguidas
  * (2.249 e 2.050 caracteres) e foi regravada até caber em 1.933 — cada regravação gera o texto todo de novo. O teto comum
@@ -536,10 +550,10 @@ const LIMITE_SECAO_REGISTRO = 2000
  * dado, não a prosa. 3.000 = o mesmo teto da "História da atividade" (o maior que a seção comum tem), com 33% de folga sobre
  * o maior caso medido; custa ~1.000 tokens (uns 15 s) e só quando o discovery é de fato grande. A SPEC não muda: vai ao cartão do Jean.
  */
-const LIMITE_SECAO_DISCOVERY = 3000
-const LIMITE_HISTORIA_ATIVIDADE = 3000
+const LIMITE_SECAO_DISCOVERY = TETOS_DOS_AGENTES.secaoDeDiscovery
+const LIMITE_HISTORIA_ATIVIDADE = TETOS_DOS_AGENTES.historiaDaAtividade
 // 1200 → 1600 em 28/10 (PENDENCIAS-V3 2.2): o resumo honesto de uma atividade de 2 h veio com 1529 e foi recusado.
-const LIMITE_RESULTADO_CONCLUSAO = 1600
+const LIMITE_RESULTADO_CONCLUSAO = TETOS_DOS_AGENTES.resultadoDaConclusao
 /** O nome exato de seção que a recusa por tamanho da SPEC sugere para o detalhe: `ehSecaoDeDiscovery` a reconhece, teto `LIMITE_SECAO_DISCOVERY`. */
 const SECAO_DISCOVERY_SUGERIDA = 'Discovery — o que existe hoje'
 /**
@@ -902,7 +916,7 @@ export type SpecDoGate = {
 /** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
 const MAXIMO_ITENS_DISCOVERY = 10
 /** `aprovar_spec`: o teto de um item de qualquer lista do cartão. */
-const LIMITE_ITEM_SPEC_DO_GATE = 600
+const LIMITE_ITEM_SPEC_DO_GATE = TETOS_DOS_AGENTES.itemDaSpecNoGate
 /** `aprovar_plano` (D5): quanto do "a SPEC mudou depois do seu ok" vai no gate; o resto fica no SPEC.md. */
 const LIMITE_SPEC_MUDOU_NO_GATE = 4000
 
@@ -1496,8 +1510,21 @@ function rodarExecutor(
    * campo e repassa para o `ctx` de `decidirNaVps`.
    */
   comandosDeTeste?: readonly string[]
-): Promise<{ resultado: string; custoUsd: number; sessionId: string | null }> {
+): Promise<{ resultado: string; custoUsd: number; sessionId: string | null; impasse?: ImpassePersistido }> {
   return new Promise((resolvePromise, rejectPromise) => {
+    // PENDENCIAS-V3 1.33 (BH): o teto de impasse vale só para o DEV de uma fase (não o observador, o revisor nem a documentação). Para poder
+    // interrompê-lo DEPOIS (o stdin do filho já foi fechado com o pedido), a ponte recebe um arquivo sentinela — o mesmo mecanismo do
+    // `interromper` da Arquiteta (`observarSentinela`, ponte-trabalho.mjs): ela vê o arquivo, chama `interrupt()` no SDK e fecha o turno
+    // com o `turno-fim` e o custo, em vez de morrer no meio de uma ferramenta.
+    const comVigiaDeImpasse = !!extra.fase && !somenteLeitura && !extra.observador && !extra.revisorFundo && !extra.documentacao
+    const sentinelaDoImpasse = comVigiaDeImpasse ? join(tmpdir(), 'mikoshi-impasse', `dev-${process.pid}-${Date.now()}-${contadorDeExecucoes + 1}.interromper`) : ''
+    if (sentinelaDoImpasse) {
+      try {
+        mkdirSync(dirname(sentinelaDoImpasse), { recursive: true })
+      } catch {
+        // sem a pasta a ponte ainda reage ao poll do arquivo; pior caso, o teto não interrompe e a fase segue como antes
+      }
+    }
     const proc = spawn(
       'node',
       [
@@ -1509,7 +1536,7 @@ function rodarExecutor(
         // ninguém (docs/G8-MIKOSHI-SERVIDOR.md §5). Sem isto a fase pararia
         // esperando resposta de um app que pode nem estar aberto.
         opts.home,
-        '',
+        sentinelaDoImpasse,
         branchBase ?? ''
       ],
       {
@@ -1531,10 +1558,17 @@ function rodarExecutor(
     // Custo ao vivo (2026-10-19): o uso acumulado DESTA execução, para a estimativa.
     const idExecucao = ++contadorDeExecucoes
     const usoDaExecucao = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+    // Impasse do dev (PENDENCIAS-V3 1.33): o relógio que reavalia, a rede de segurança do kill e o que foi detectado.
+    let relogioDoImpasse: NodeJS.Timeout | null = null
+    let forcarFimDoImpasse: NodeJS.Timeout | null = null
+    let impasse: ImpassePersistido | null = null
     const finalizar = (fn: () => void): void => {
       if (finalizado) return
       finalizado = true
       CUSTO_AO_VIVO.get(opts)?.emCurso.delete(idExecucao)
+      if (relogioDoImpasse) clearInterval(relogioDoImpasse)
+      if (forcarFimDoImpasse) clearTimeout(forcarFimDoImpasse)
+      if (sentinelaDoImpasse) rmSync(sentinelaDoImpasse, { force: true })
       fn()
     }
 
@@ -1554,6 +1588,44 @@ function rodarExecutor(
     const ator = extra.observador ? 'observador' : extra.revisorFundo ? 'revisor' : extra.fase ? 'executor' : somenteLeitura ? 'revisor' : 'executor'
     const inicioDaExecucao = Date.now()
     const mensagensComUso = new Set<string>()
+
+    // PENDENCIAS-V3 1.33 (BH, 30/10): o TETO DE IMPASSE do dev. A fase 15 da quinta atividade da REIN ficou 53 min e US$ 7,42 com o dev
+    // provando que a fórmula não tinha correção — e terminou sem diff; o techlead só soube no fim. Aqui o harness mede o que o dev
+    // faz: sem NENHUMA escrita por `impasseDoExecutorMs` (15 min) desde o início, ou 15 min desde a última escrita com a narração
+    // dizendo que não tem saída (`avaliarImpasse`, agentes/impasse.ts), a sessão é interrompida (sentinela) e a fase volta ao techlead com
+    // `impasse` — o `fase-fim` leva `impasse: true`. O dev que PARA sozinho escrevendo "IMPASSE: …" (bloco do pedido) é marcado igual,
+    // no `turno-fim`. A rede de segurança: se o `turno-fim` não vem em 30 s depois da sentinela, o filho é morto e o custo é o estimado.
+    const vigiaDeImpasse = comVigiaDeImpasse ? criarVigiaDeImpasse({ inicio: inicioDaExecucao, teto: tetoDeImpasseMs(process.env) }) : null
+    const fecharPorImpasseForcado = (): void => {
+      if (finalizado || !impasse) return
+      const custo = estimarCustoUsd(modelo, usoDaExecucao)
+      const resultado = textoDoImpasse(impasse)
+      opts.emitir({ event: 'fase-fim', ...extrasEco, ator, modelo, ms: Date.now() - inicioDaExecucao, resultado, custoUsd: custo, sessionId, subtype: 'impasse', impasse: true, impasseMotivo: impasse.motivo, impasseMin: impasse.minutos })
+      const achado = impasse
+      finalizar(() => resolvePromise({ resultado, custoUsd: custo, sessionId, impasse: achado }))
+      try {
+        proc.kill()
+      } catch {
+        // já saiu
+      }
+    }
+    if (vigiaDeImpasse) {
+      const teto = tetoDeImpasseMs(process.env)
+      relogioDoImpasse = setInterval(() => {
+        if (finalizado || impasse) return
+        const d = vigiaDeImpasse.avaliar()
+        if (!d.impasse || !d.motivo) return
+        impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round(d.semEscritaMs / 60_000)), motivo: d.motivo, narracao: vigiaDeImpasse.narracao() }
+        opts.emitir({ event: 'impasse', ator, modelo, ...extrasEco, motivo: d.motivo, minutos: impasse.minutos, narracao: impasse.narracao.slice(0, 300) })
+        try {
+          writeFileSync(sentinelaDoImpasse, '', 'utf8')
+        } catch {
+          // sem sentinela só resta a rede de segurança abaixo
+        }
+        forcarFimDoImpasse = setTimeout(fecharPorImpasseForcado, Math.min(30_000, Math.max(200, teto)))
+      }, intervaloDoImpasseMs(teto))
+      relogioDoImpasse.unref?.()
+    }
 
     // O LEITOR DE STDOUT VEM ANTES DA ESCRITA NO STDIN, e a ordem é a regra —
     // não o acaso de quem digitou primeiro (2026-09-05, item 17 de
@@ -1596,6 +1668,9 @@ function rodarExecutor(
       } catch {
         return
       }
+      // O 'interrompido' que a ponte do dev emite ao ver a sentinela do impasse é NOSSO (já saiu o evento 'impasse'): repassado, a
+      // plataforma o leria como "o Jean interrompeu a sessão" (trabalho.ts: "interrupção entregue à sessão").
+      if (msg.event === 'interrompido' && impasse) return
       if (msg.event === 'sessao') {
         // NÃO repassado: quem lê o JSONL guarda o `sessionId` como sendo o da
         // sessão daquele canal, e este aqui é o do EXECUTOR — deixá-lo passar
@@ -1641,16 +1716,36 @@ function rodarExecutor(
         // Deixá-lo passar com o nome original encerraria o `tail` no meio da
         // atividade, que é exatamente o que esta etapa existe para impedir.
         // O observador não é fase: o fim dele não vai ao JSONL.
-        if (!extra.observador && !extra.documentacao) opts.emitir({ ...msg, event: 'fase-fim', ...extrasEco, ator, modelo, ms: Date.now() - inicioDaExecucao })
+        // Impasse (1.33): detectado pelo relógio (a sessão foi interrompida) ou DECLARADO pelo dev ("IMPASSE: …" no relato, bloco do pedido).
+        if (!impasse && vigiaDeImpasse && relatoDeImpasse(String(msg.resultado ?? ''))) {
+          impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round((Date.now() - inicioDaExecucao) / 60_000)), motivo: 'declarado', narracao: String(msg.resultado).trim() }
+        }
+        const achadoDeImpasse = impasse
+        // Interrompida, a sessão devolve custo 0 ou o do turno cortado: sem o real, vale a estimativa do uso que já passou por aqui.
+        const custoDoTurno = Number(msg.custoUsd ?? 0) || (achadoDeImpasse ? estimarCustoUsd(modelo, usoDaExecucao) : 0)
+        const resultadoFinal = achadoDeImpasse ? textoDoImpasse(achadoDeImpasse) : String(msg.resultado ?? '(sem resumo)')
+        if (!extra.observador && !extra.documentacao) {
+          opts.emitir({
+            ...msg,
+            event: 'fase-fim',
+            ...extrasEco,
+            ator,
+            modelo,
+            ms: Date.now() - inicioDaExecucao,
+            ...(achadoDeImpasse ? { impasse: true, impasseMotivo: achadoDeImpasse.motivo, impasseMin: achadoDeImpasse.minutos } : {})
+          })
+        }
         finalizar(() =>
           resolvePromise({
-            resultado: String(msg.resultado ?? '(sem resumo)'),
-            custoUsd: Number(msg.custoUsd ?? 0),
-            sessionId: sid
+            resultado: resultadoFinal,
+            custoUsd: custoDoTurno,
+            sessionId: sid,
+            ...(achadoDeImpasse ? { impasse: achadoDeImpasse } : {})
           })
         )
         return
       }
+      vigiaDeImpasse?.aoEvento(msg)
       extra.aoEvento?.(msg)
       opts.emitir({ ...msg, ...extrasEco, ator })
     })
@@ -5762,6 +5857,8 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
         const log = git(opts.projeto.pasta, ['log', '--oneline', `origin/${amb.branchBase}..HEAD`])
         bloco += `\nCommits à frente de origin/${amb.branchBase}:\n${log.saida || '(nenhum ainda)'}`
       }
+      // BF (1.31): a receita de publicação da ficha entra no plano desde o gate — a fase de build e a fase de ambiente nascem dela.
+      if (amb.publicacao) bloco += `\n${textoDaReceita(a.ambiente, amb.publicacao)}\nNo plano: a fase de build (quando a receita pede) ANTES da fase de ambiente da publicação, e a fase de ambiente diz "um plano em publicar_no_ambiente com a receita".`
     } else {
       bloco += ` (o ambiente sumiu de ambientes.json)`
     }
@@ -5850,7 +5947,9 @@ export function criarFerramentasArquiteta(
     pastaDoProjeto: opts.projeto.pasta,
     home: opts.home,
     apelido: opts.projeto.apelido,
-    arquivosCitados
+    arquivosCitados,
+    // 1.32 / BG: a regra "o que está no ar" lê as publicações da atividade no índice de escritas do ambiente.
+    entradasDoIndice: (slug) => (opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, slug, { existsSync, readFileSync }) : [])
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -6008,6 +6107,66 @@ export function criarFerramentasArquiteta(
     return f
       ? `\n\n(A fase ${f.numero} "${f.nome}" é de AMBIENTE e estava pendente: esta chamada a ABRIU — tentativa ${f.tentativa} — e conta como a observação dela. Quando o trabalho da fase estiver provado, marcar_fase(${f.numero}, 'ok', evidência).)`
       : ''
+  }
+
+  // ------------------------------------------------------------------ a receita de publicação da ficha (BF, 1.31) e o teto de
+  // escritas soltas por fase de ambiente (BE, 1.30) — quinta atividade da REIN, 30/10. Ver `receitaDePublicacao.ts`.
+  const publicacaoDaFicha = (ambiente: string | null | undefined): PublicacaoDaFicha | undefined => {
+    if (!ambiente) return undefined
+    try {
+      return lerAmbientes(opts.projeto.pasta)[ambiente]?.publicacao
+    } catch {
+      return undefined
+    }
+  }
+  /** Os backups que ESTA atividade criou ao publicar (destinos de `mv` com cara de backup): ninguém os apaga nela. */
+  const ARQUIVO_DOS_BACKUPS = 'backups-da-publicacao.json'
+  const backupsDaAtividade = (a: Atividade | null): string[] => {
+    if (!a) return []
+    try {
+      const caminho = join(a.pasta, 'observacoes', ARQUIVO_DOS_BACKUPS)
+      if (!existsSync(caminho)) return []
+      const lido = JSON.parse(readFileSync(caminho, 'utf8')) as unknown
+      return Array.isArray(lido) ? lido.filter((x): x is string => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  }
+  const lembrarBackups = (a: Atividade | null, novos: readonly string[]): void => {
+    if (!a || !novos.length) return
+    try {
+      mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
+      const todos = [...new Set([...backupsDaAtividade(a), ...novos])]
+      writeFileSync(join(a.pasta, 'observacoes', ARQUIVO_DOS_BACKUPS), JSON.stringify(todos, null, 2), 'utf8')
+    } catch {
+      // Sem o registro, a guarda do backup só não pega o próximo `rm`: nunca derruba a publicação que acabou de rodar.
+    }
+  }
+  /** O que a receita da ficha proíbe num comando de escrita (solto ou passo de plano): git no servidor, apagar backup desta atividade. */
+  const recusaDaReceita = (ambiente: string, comando: string): string | null => {
+    const p = publicacaoDaFicha(ambiente)
+    if (p?.git === 'nunca' && ehGitDeEscrita(comando)) {
+      return `recusado antes de perguntar ao Jean: a receita de publicação de "${ambiente}" (ficha) diz que o git do servidor NÃO se toca — nem reset, nem checkout, nem stash, nem pull. Publica-se por troca de pastas (envio para \`.novo\`, \`mv\` com backup \`${p.backup ?? '.pubNN'}\`). O comando era: \`${comando}\`.`
+    }
+    const backup = backupQueOComandoApaga(comando, backupsDaAtividade(atividades.obterAtiva()))
+    return backup ? recusaDeBackupApagado(backup) : null
+  }
+  /** Cartões de escrita solta (executar/enviar) por fase de ambiente em curso: chave `slug#fase`. Vive o processo da Arquiteta. */
+  const escritasSoltas = new Map<string, number>()
+  const chaveDaFaseDeAmbienteEmCurso = (): string | null => {
+    const a = atividades.obterAtiva()
+    const f = a?.fases.find((x) => x.estado === 'em-curso' && x.tipo === 'ambiente')
+    return a && f ? `${a.slug}#${f.numero}` : null
+  }
+  const recusaPorEscritaSolta = (ambiente: string, oQue: 'comando' | 'envio'): string | null => {
+    const chave = chaveDaFaseDeAmbienteEmCurso()
+    if (!chave) return null
+    const ja = escritasSoltas.get(chave) ?? 0
+    return ja >= MAX_ESCRITAS_SOLTAS_POR_FASE ? recusaDeEscritaSolta(ambiente, ja, oQue) : null
+  }
+  const contarEscritaSolta = (): void => {
+    const chave = chaveDaFaseDeAmbienteEmCurso()
+    if (chave) escritasSoltas.set(chave, (escritasSoltas.get(chave) ?? 0) + 1)
   }
 
   /**
@@ -6455,7 +6614,7 @@ export function criarFerramentasArquiteta(
   const semTesteDecidido = (fase: Fase): boolean => papelDaPerna().papel === 'techlead' && faseExigeTesteDecidido(fase) && !fase.testeDecidido
 
   type FaseRodada = {
-    r: { resultado: string; custoUsd: number; sessionId: string | null }
+    r: { resultado: string; custoUsd: number; sessionId: string | null; impasse?: ImpassePersistido }
     resolvido: ReturnType<typeof resolverModeloDaFase>
     pastaDaFase: string
     repoDaFase: RepositorioDoProjeto | null
@@ -6492,7 +6651,10 @@ export function criarFerramentasArquiteta(
     }
 
     const instrucaoFinal = instrucao ?? fase.instrucao
-    const resolvido = resolverModeloDaFase(instrucaoFinal, fase.tentativa, modelo)
+    // PENDENCIAS-V3 1.33: a tentativa que terminou em IMPASSE não sobe o modelo — o dev não falhou por falta de capacidade, a instrução é
+    // que não se cumpria (a fase 15 da quinta atividade da REIN: Opus não faria a fórmula sem estado existir). A que roda depois da
+    // triagem conta como a mesma tentativa para a régua do modelo.
+    const resolvido = resolverModeloDaFase(instrucaoFinal, fase.impasse ? Math.max(1, fase.tentativa - 1) : fase.tentativa, modelo)
     const modeloEfetivo = resolvido.modelo
 
     // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
@@ -6561,7 +6723,9 @@ export function criarFerramentasArquiteta(
     // antes. Vale nos dois caminhos (Arquiteta única e techlead).
     const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
     const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao)
-    const pedidoBase = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
+    const pedidoComPadroes = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
+    // PENDENCIAS-V3 1.33 (BH): o bloco "Impasse" — parar em 10 min com o fato e as alternativas, em vez de provar a impossibilidade por horas.
+    const pedidoBase = repoDaFase?.somenteLeitura === true ? pedidoComPadroes : `${pedidoComPadroes.trimEnd()}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
     // G.29 (PLANO-G29 §4.3, o pacote do dev): quando quem conduz é o techlead, o dev recebe do harness, além da instrução, o
     // status da atividade em JSON (o que já passou, o que esta fase atende, o que NÃO tocar) e o smoke que o harness rodou
     // antes — o dev entra com contexto fresco, sem o histórico, e ainda assim sabe onde está no plano. A Arquiteta que conduz
@@ -6647,6 +6811,12 @@ export function criarFerramentasArquiteta(
       atividades.somarCusto(r.custoUsd)
       atividades.gravarSessaoExecutor(r.sessionId)
       atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo, resolvido.motivo)
+      // PENDENCIAS-V3 1.33 (BH): o dev bateu no teto ou declarou o impasse. A fase fica marcada (`julgar_fase passou:false` não repete sozinha)
+      // e nenhum teste roda — não há o que provar de uma tentativa que parou de propósito; o pacote (diff do que sobrou) segue ao techlead.
+      if (r.impasse) {
+        atividades.gravarImpasseDaFase(numero, r.impasse)
+        return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste: '\n\n(Nenhum teste rodou: a tentativa terminou em impasse.)', blocoVerificacao: '', avisoBarrado: '', avisoDoTeste: '' }
+      }
 
       // G.25 §8 alavanca 6 ("julgar fase em um passo"): roda o teste
       // da fase AQUI, e anexa a saída ao relato — a mesma trava de
@@ -6661,13 +6831,16 @@ export function criarFerramentasArquiteta(
       let blocoTeste: string
       if (comandoDeTeste) {
         const inicioTeste = Date.now()
-        const { saida, codigo } = await executarBruto(pastaDaFase, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
+        // BK (1.36, 30/10): a leitura da fase `sem-teste` rodava na pasta do repositório e `ls provas/dist-pub30a/` saiu 2 — as provas
+        // ficam na pasta da ATIVIDADE. Leitura que cita `provas/` roda lá; o bloco diz em que pasta rodou.
+        const pastaDaLeitura = faseSemTeste && /(?:^|\s|['"])provas\//.test(comandoDeTeste) && atividade.pasta ? atividade.pasta : pastaDaFase
+        const { saida, codigo } = await executarBruto(pastaDaLeitura, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS)
         const msTeste = Date.now() - inicioTeste
         const ultimasLinhas = saida.split('\n').slice(-30).join('\n')
         atividades.registrarObservacao()
         opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste, ...(faseSemTeste ? { leitura: true } : {}) })
         blocoTeste = faseSemTeste
-          ? `\n\n**Conferência da fase (fase sem teste; leitura, não corredor):** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\``
+          ? `\n\n**Conferência da fase (fase sem teste; leitura, não corredor; rodou em \`${pastaDaLeitura}\`):** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\``
           : `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
             (codigo === 0 ? '' : '\n\n(saiu diferente de 0 — não é "passou" por si só, mas é forte evidência de "falhou")')
       } else {
@@ -7152,6 +7325,9 @@ export function criarFerramentasArquiteta(
           const paralelo = ehMultiRepo(opts.projeto)
             ? { grupos: gruposEntreRepositorios(fases.map((f, i) => ({ numero: i + 1, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio }))), avisos: [] as string[] }
             : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
+          // BF (1.31): a receita da ficha exige build antes de publicar — a fase de build entra no plano desde o gate, não por triagem.
+          const buildQueFalta = faseDeBuildQueFalta(fases.map((f) => ({ nome: f.nome, instrucao: f.instrucao, repositorio: f.repositorio, tipo: f.tipo })), publicacaoDaFicha(ativaAgora.ambiente))
+          if (buildQueFalta) return erro(recusaDeBuildQueFalta(buildQueFalta, ativaAgora.ambiente ?? '?'))
           const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
           if (!r.ok) return erro(r.mensagem)
           // PENDENCIAS-V2 K (rodada 0): o critério de documentação (C6) não é fase por desenho — sai do "sem fase" e ganha a linha do `documentar`.
@@ -7533,18 +7709,18 @@ export function criarFerramentasArquiteta(
             .array(
               z.object({
                 id: z.string().min(1).max(20).describe('Um identificador curto e único ("p1", "filtro"): a resposta do Jean volta por ele.'),
-                texto: z.string().min(10).max(400).describe('A pergunta, em prosa curta, com o contexto mínimo para ele responder no cartão.'),
+                texto: z.string().min(10).max(TETOS_DOS_AGENTES.perguntaDaSpec).describe('A pergunta, em prosa curta, com o contexto mínimo para ele responder no cartão.'),
                 opcoes: z
                   .array(
                     z.object({
-                      rotulo: z.string().min(2).max(40).describe('O texto do botão.'),
-                      porque: z.string().min(10).max(200).describe('Por que esta é uma opção razoável — a legenda do botão.')
+                      rotulo: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).describe('O texto do botão.'),
+                      porque: z.string().min(10).max(TETOS_DOS_AGENTES.porqueDaOpcao).describe('Por que esta é uma opção razoável — a legenda do botão.')
                     })
                   )
                   .min(2)
                   .max(5)
                   .describe('De 2 a 5 caminhos, como em perguntar_ao_jean.'),
-                recomendacao: z.string().min(2).max(40).optional().describe('O "rotulo" (idêntico) da opção que você recomenda — a que você já tomou na SPEC.')
+                recomendacao: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).optional().describe('O "rotulo" (idêntico) da opção que você recomenda — a que você já tomou na SPEC.')
               })
             )
             .max(3)
@@ -7916,12 +8092,12 @@ export function criarFerramentasArquiteta(
                 rotulo: z
                   .string()
                   .min(2)
-                  .max(40)
+                  .max(TETOS_DOS_AGENTES.rotuloDaOpcao)
                   .describe('O texto do botão — curto, ex.: "Manter compatibilidade".'),
                 porque: z
                   .string()
                   .min(10)
-                  .max(200)
+                  .max(TETOS_DOS_AGENTES.porqueDaOpcao)
                   .describe('Por que esta é uma opção razoável — aparece como legenda do botão.')
               })
             )
@@ -7934,7 +8110,7 @@ export function criarFerramentasArquiteta(
           recomendacao: z
             .string()
             .min(2)
-            .max(40)
+            .max(TETOS_DOS_AGENTES.rotuloDaOpcao)
             .optional()
             .describe(
               'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
@@ -8001,6 +8177,20 @@ export function criarFerramentasArquiteta(
                 `a opção "${imperativa.rotulo}" está no imperativo, e a pergunta pede uma ação do Jean no servidor: o clique não roda nada, e a atividade seguiria como se estivesse feito (foi assim com o reload do php-fpm em 29/10). ` +
                   `Ofereça a confirmação no PASSADO — "Rodei" (ele rodou e a atividade confere) e "Ainda não" (a atividade espera) — ou, melhor, deixe o techlead pedir pelo executar_no_ambiente com o comando exato: sudo/systemctl viram o cartão "faça você" com esses dois botões e a conferência em seguida.`
               )
+            }
+          }
+          // BI (1.34, 30/10): pergunta ao Jean sobre o ESTADO do servidor ("o dist/ está atualizado?", opção "conferir no servidor —
+          // você acessa") num projeto com ambiente na ficha — isso ela mede com consultar_ambiente; o Jean respondeu em 18 s mandando medir.
+          if (!textoDoCheckpoint) {
+            const trecho = perguntaSobreEstadoDoServidor(pergunta, opcoes)
+            if (trecho) {
+              let nomesDosAmbientes: string[] = []
+              try {
+                nomesDosAmbientes = Object.keys(lerAmbientes(opts.projeto.pasta))
+              } catch {
+                nomesDosAmbientes = []
+              }
+              if (nomesDosAmbientes.length) return erro(recusaDePerguntaSobreOServidor(trecho, nomesDosAmbientes))
             }
           }
           // G.24 A4 (docs/G24-ANALISE-DE-USO-E-UX.md §3.A, "uma decisão por
@@ -8082,9 +8272,12 @@ export function criarFerramentasArquiteta(
           if (check.fase.tipo === 'ambiente') {
             const instrucaoAmbiente = instrucao ?? check.fase.instrucao
             atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
+            // BF (1.31): a receita da ficha vai no pacote da fase; BE (1.30): a publicação é UM plano — soltos valem para dois passos.
+            const receita = publicacaoDaFicha(check.atividade.ambiente)
+            const blocoDaReceita = receita && check.atividade.ambiente ? `\n\n${textoDaReceita(check.atividade.ambiente, receita)}` : ''
             return texto(
-              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}\n\n` +
-                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação com mais de um passo, num ok só), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
+              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}${blocoDaReceita}\n\n` +
+                `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação INTEIRA num plano e num ok só: envios, \`mv\`, \`rm\` de sobras, migrate, caches, conferências), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). Comando ou envio SOLTO (um cartão cada) vale para no máximo ${MAX_ESCRITAS_SOLTAS_POR_FASE} nesta fase — do terceiro em diante a ferramenta recusa e manda para o plano. O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
           }
@@ -8128,7 +8321,7 @@ export function criarFerramentasArquiteta(
           // `ja_existia` sem gastar um executor cada, para quando o
           // relato desta fase disser isso.
           return texto(
-            `${avisoBarrado}${r.resultado}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+            `${avisoBarrado}${r.resultado}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
               'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
           )
         }
@@ -8354,7 +8547,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.tentativa, modelo))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.impasse ? Math.max(1, p.fase.tentativa - 1) : p.fase.tentativa, modelo))
           // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
           // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
           // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.
@@ -8382,7 +8575,7 @@ export function criarFerramentasArquiteta(
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
-            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}`
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {
@@ -8424,6 +8617,7 @@ export function criarFerramentasArquiteta(
             }
             atividades.somarCusto(saida.value.custoUsd)
             atividades.gravarSessionIdDaFase(fase.numero, saida.value.sessionId, resolvidos[i].modelo, resolvidos[i].motivo)
+            if (saida.value.impasse) atividades.gravarImpasseDaFase(fase.numero, saida.value.impasse)
             // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, ainda na worktree (antes do commit e do merge).
             let blocoVerificacaoParalela = ''
             const baseDaParalela = basesDasParalelas.get(fase.numero)
@@ -8716,6 +8910,9 @@ ${saida.value.resultado}`
               logins = Object.keys(config?.logins ?? {})
               // PENDENCIAS-V2 D1 (rodada 0): o preview de pé e o login `preview` entram na linha da ficha — antes da lista de critérios.
               linhasDosAgentes.push(linhaDaFichaDeQa(config, previewAtivoDaAtividade(a.pasta)))
+              // Quinta atividade da REIN (30/10): a rodada 2 criou a OS 1018 em vez de reusar a 17 da rodada 1 — o que a anterior criou vai aqui também.
+              const dadosDaRodadaAnterior = blocoDosDadosCriados(a.pasta)
+              if (dadosDaRodadaAnterior) linhasDosAgentes.push(dadosDaRodadaAnterior)
             } catch (err) {
               linhasDosAgentes.push(`Ficha de QA: não consegui ler o navegador.json (${String((err as Error).message ?? err).slice(0, 200)}) — diga isto no relato`)
             }
@@ -9578,16 +9775,17 @@ ${saida.value.resultado}`
 
       tool(
         'testar_na_tela',
-        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo; de um INPUT/TEXTAREA devolve o valor EXATO entre aspas, com espaços repetidos marcados como ␠); `foto` {nome?}; `conferir` {texto, alvo?, ms?, exato?} (falha se o texto não aparecer, e diz o que está visível; `exato: true` não normaliza espaço nem caixa e, num campo, exige o valor inteiro igual). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.' + ACRESCIMO_TESTAR_NA_TELA,
+        'Abre um NAVEGADOR de verdade (Chromium sem janela, nesta VPS) e faz o que uma pessoa faria na tela — para PROVAR critério de SPEC que fala de tela ou de fluxo de usuário, que até aqui só o Jean conferia à mão (entrar no sistema, buscar, selecionar um cliente e ver o endereço, salvar, conferir o site publicado). Você manda uma lista curta de `passos` simples e declarativos; a ferramenta roda um por vez, PARA no primeiro que falha (com foto da tela) e devolve, por passo, ok ou falha e o texto relevante, mais um resumo da rede (status >= 400 e chamadas `/api/`) e dos erros do console. Tudo fica em `<pasta da atividade>/provas/tela-<hora>/` (fotos .png, rede.json, console.txt, resumo.md) — cite essa pasta na evidência da fase e passe-a em `provas_de_tela` do `revisar_mudanca`. Ações: `abrir` {url}; `clicar` {alvo}; `digitar` {alvo, texto} (digita tecla a tecla, como a pessoa — serve para busca com sugestão); `escolher` {alvo: o <select>, opcao: o value ou o rótulo exato} (a ÚNICA forma de trocar um <select> nativo: `teclar` letra ou ArrowDown em <select> cai na opção errada — foi assim que a loja TUBIS criou 3 OS por engano); `teclar` {tecla: Enter, Tab, ArrowDown, Control+A…}; `esperar` {alvo, ms?} (espera aparecer, até `ms`, padrão 10 s) ou {ms} (pausa); `ler` {alvo?} (devolve o texto visível, da tela toda se sem alvo; de um INPUT/TEXTAREA devolve o valor EXATO entre aspas, com espaços repetidos marcados como ␠); `foto` {nome?}; `conferir` {texto, alvo?, ms?, exato?} (falha se o texto não aparecer, e diz o que está visível; `exato: true` não normaliza espaço nem caixa e, num campo, exige o valor inteiro igual). O `alvo` é TEXTO VISÍVEL por padrão ("Salvar"); prefixos: `papel=button:Salvar`, `rotulo=Usuário`, `placeholder=Buscar`, `texto-exato=Salvar`, `css=#id` (ou começar com #, ., [). Se o texto casa mais de um elemento visível, o resumo avisa e o clique vai no primeiro — seja específica. Para um sistema que exige login use `entrar_como` (o NOME de um login da ficha `navegador.json` do projeto, ex.: "suporte"): a ferramenta entra sozinha com o usuário e a senha guardados em `segredos.env` (você nunca os vê, e eles não aparecem em lugar nenhum da resposta) e segue até onde a ficha manda; seus passos começam já dentro. Sem `entrar_como`, o primeiro passo é `abrir` (ou use `url_inicial`). Limites: 40 passos e 120 s por chamada; só endereços http(s) dos hosts DECLARADOS para o projeto (a ficha e o preview vivo desta atividade) — outro host é recusado antes de abrir, e navegação para fora é abortada. Se o login pedir CAPTCHA a ferramenta para com `bloqueio: captcha` e NÃO o contorna: relate ao Jean, que pede à Rein um usuário/IP de teste sem o desafio. Isso vale também para o CAPTCHA INVISÍVEL (reCAPTCHA amarrado ao botão): o formulário simplesmente não é enviado e o login volta à tela de entrada — a ferramenta detecta o widget na página e diz `captcha`; NÃO tente de novo, o resultado é o mesmo. Onde mexer: no C7 de homologação e na base teste05 você pode fazer TUDO (clicar, salvar, criar OS de teste) — são só para validação; NUNCA em produção. Esta ferramenta é a prova de TELA; o que o servidor guarda você confere com `consultar_ambiente`.' + ACRESCIMO_TESTAR_NA_TELA,
         {
           url_inicial: z.string().optional().describe('Atalho: o endereço a abrir antes dos `passos` (equivale a um `abrir` no começo). Opcional.'),
           entrar_como: z.string().optional().describe('O nome de um login declarado em `navegador.json` do projeto (ex.: "suporte"). A ferramenta entra com ele antes dos seus passos. Nome que não existe devolve a lista dos que existem.'),
           passos: z
             .array(
               z.object({
-                acao: z.string().describe('abrir | clicar | digitar | teclar | esperar | ler | foto | conferir'),
+                acao: z.string().describe('abrir | clicar | digitar | escolher | teclar | esperar | ler | foto | conferir'),
                 url: z.string().optional().describe('abrir: o endereço completo (http:// ou https://).'),
-                alvo: z.string().optional().describe('clicar/digitar/esperar/ler/conferir: texto visível ("Salvar") ou com prefixo: papel=button:Salvar, rotulo=Usuário, placeholder=Buscar, texto-exato=Salvar, css=#id.'),
+                alvo: z.string().optional().describe('clicar/digitar/escolher/esperar/ler/conferir: texto visível ("Salvar") ou com prefixo: papel=button:Salvar, rotulo=Usuário, placeholder=Buscar, texto-exato=Salvar, css=#id. Em `escolher` é o próprio <select> (ex.: rotulo=Loja, css=[data-testid=os-loja]).'),
+                opcao: z.string().optional().describe('escolher: a opção do <select>, pelo value ou pelo rótulo visível EXATO dela (sem diferenciar caixa). Não casou: a falha lista as opções (até 20).'),
                 texto: z.string().optional().describe('digitar: o que digitar. conferir: o texto que deve estar visível.'),
                 tecla: z.string().optional().describe('teclar: Enter, Tab, Escape, ArrowDown, Control+A…'),
                 ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000). Máximo 30000.'),
@@ -9605,7 +9803,7 @@ ${saida.value.resultado}`
             ator: atorDaSessao(),
             detalhe: true,
             nome: 'testar_na_tela',
-            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, ms: p.ms, nome: p.nome, tecla: p.tecla, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}) })) }
+            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, opcao: p.opcao, ms: p.ms, nome: p.nome, tecla: p.tecla, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}) })) }
           })
           const fim = (mensagem: string, falhou: boolean) => {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })
@@ -9625,6 +9823,12 @@ ${saida.value.resultado}`
           const primeiraUrl = url_inicial ?? (passos ?? []).find((p) => p.acao === 'abrir' && p.url)?.url
           const decisaoDeLogin = decidirLoginDaChamada({ entrarComo: entrar_como, url: primeiraUrl, preview: previewAtivo, config })
           if (!decisaoDeLogin.ok) return fim(`Recusado, nada foi aberto: ${decisaoDeLogin.motivo}`, true)
+          // Quinta atividade da REIN (30/10): 66 provas de tela na QA, 18 falhadas, e o "pare após 3 falhas no mesmo passo" do plano não foi
+          // seguido. O limite é daqui: na perna da QA, o histórico da rodada (em disco, `provas/limites-de-tela.json`) recusa o passo que já
+          // falhou 3 vezes e a 16ª chamada, ANTES de abrir o navegador. Fora da QA (Arquiteta única) não há rodada, e nada muda.
+          const daQa = papelDaPerna().papel === 'qa' && a.estado === 'qa'
+          const rodadaDaQa = (a.qa?.rodada ?? 0) + 1
+          const historicoDaRodada = daQa ? lerHistoricoDeProvas(a.pasta, rodadaDaQa) : null
           const r = await executarNaTela({
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             pastaDaAtividade: a.pasta,
@@ -9633,8 +9837,19 @@ ${saida.value.resultado}`
             entrarComo: decisaoDeLogin.entrarComo,
             passos,
             config: fichaComPreview(config, previewAtivo),
-            hostsExtras: hostsDoPreviewVivo(a.pasta)
+            hostsExtras: hostsDoPreviewVivo(a.pasta),
+            ...(historicoDaRodada
+              ? {
+                  antesDeAbrir: (validados) => {
+                    const v = avaliarLimiteDeProvas(historicoDaRodada, validados, { provas: TETOS_DOS_AGENTES.provasDeTelaPorRodada, falhasNoMesmoPasso: TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela })
+                    return v.ok ? null : v.motivo
+                  }
+                }
+              : {})
           })
+          if (historicoDaRodada && !r.recusada) {
+            gravarHistoricoDeProvas(a.pasta, rodadaDaQa, somarProvaAoHistorico(historicoDaRodada, r.passos ?? [], r.resultado, r.pasta))
+          }
           // Chamada recusada não abriu navegador nem colheu nada; a que abriu é evidência colhida, passe ou falhe.
           const faseAberta = r.recusada ? '' : abrirFaseDeAmbienteDaChamada()
           if (!r.recusada) atividades.registrarObservacao()
@@ -9729,7 +9944,7 @@ ${saida.value.resultado}`
 
       tool(
         'executar_no_ambiente',
-        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar. O que é do Jean (sudo, systemctl, service: o reload do php-fpm, p. ex.) NÃO é recusado: vira o cartão "faça você", com o comando exato e os botões "Rodei" e "Ainda não" — a plataforma não roda nada; ele roda no servidor e confirma, a resposta fica como evidência, e você MEDE em seguida com consultar_ambiente (`ps -o pid,lstart,comm -C php-fpm8.5`, o /versao) antes de dar a fase por feita. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta (um comando que a guarda de leitura reconhece roda aqui sem cartão e a resposta começa por "Era LEITURA"). Saída acima de 8 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt da atividade (leia com Read; é evidência citável) e a resposta traz a cabeça, a cauda e o caminho. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando.',
+        'Roda UM comando de ESCRITA em homologação (publicar, corrigir permissão, limpar sobra) — e só depois do ok do Jean NAQUELE comando. A ferramenta mostra a ele um cartão com o ambiente, a pasta, o comando exato e o seu "porque", com os botões "Executar" e "Não executar"; só o botão "Executar" roda o comando, uma vez. Regras: o ambiente precisa ter "escrita": true no ambientes.json (decisão do Jean; produção nunca tem); um passo por chamada (sem ";", "&&", "||" ou quebra de linha); a guarda de sempre vale (nada de segredo, sudo, systemctl, chown, nem caminho fora da pasta do ambiente e de "escritaExtra"). Comando recusado pela guarda volta ANTES de perguntar — não tente reescrever para passar. O que é do Jean (sudo, systemctl, service: o reload do php-fpm, p. ex.) NÃO é recusado: vira o cartão "faça você", com o comando exato e os botões "Rodei" e "Ainda não" — a plataforma não roda nada; ele roda no servidor e confirma, a resposta fica como evidência, e você MEDE em seguida com consultar_ambiente (`ps -o pid,lstart,comm -C php-fpm8.5`, o /versao) antes de dar a fase por feita. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao" (uma pasta de prova), os comandos de prova da lista fechada rodam SEM cartão — "git fetch origin [<branch>]", "git checkout -B <branch> origin/<branch>" ou "git checkout <branch>", "git pull --ff-only origin <branch>" (branch da atividade ativa ou a base do ambiente), "php <pasta de prova>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]" e "rm -rf <pasta de prova>/<sub>"; a resposta começa por "Rodou sem cartão". Qualquer variação (corrente, outra branch, outro caminho) pede o cartão. Para LER, use consultar_ambiente, nunca esta (um comando que a guarda de leitura reconhece roda aqui sem cartão e a resposta começa por "Era LEITURA"). Saída acima de 8 KB vai INTEIRA para provas/ambiente/<hora>-<comando>.txt da atividade (leia com Read; é evidência citável) e a resposta traz a cabeça, a cauda e o caminho. UM comando avulso é com esta; publicação com mais de um passo (enviar, trocar, conferir) vai por publicar_no_ambiente, que leva o plano inteiro num ok só em vez de um cartão por comando. Teto (30/10): numa fase de ambiente valem no máximo 2 cartões de escrita solta (comando ou envio) — do terceiro em diante a ferramenta recusa e manda juntar no plano. A receita da ficha (campo publicacao) também é guarda: git no servidor com git "nunca", e o backup que esta atividade criou, não passam.',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           comando: z
@@ -9806,10 +10021,23 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
+          // BF (1.31): a receita da ficha também é guarda — git no servidor e backup desta atividade não passam nem com o ok do Jean.
+          const daReceita = recusaDaReceita(ambiente, cmd)
+          if (daReceita) {
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: daReceita, erro: true })
+            return erro(daReceita)
+          }
           // Item 5 (26/10): comando de PROVA pré-aprovado pela ficha de um ambiente de teste roda sem cartão. A guarda de sempre
           // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.
           const proSemCartao = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, ambiente, cmd, branchesDaAtividadeParaProva(atividades))?.semCartao === true
           if (!proSemCartao) {
+            // BE (1.30): a partir da terceira escrita solta na mesma fase de ambiente, é plano — não cartão.
+            const solta = recusaPorEscritaSolta(ambiente, 'comando')
+            if (solta) {
+              opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: solta, erro: true })
+              return erro(solta)
+            }
+            contarEscritaSolta()
             // O ok é por comando e só pelo botão: o texto da resposta de um botão é
             // "<rótulo> — <porquê>" (mikoshi-web, `textoDaPergunta`), então só um
             // clique em "Executar" começa assim. Texto livre nunca vale como ok.
@@ -9844,7 +10072,7 @@ ${saida.value.resultado}`
 
       tool(
         'enviar_ao_ambiente',
-        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve. Este é para um envio AVULSO: publicação com mais de um passo (enviar para `<destino>.novo`, trocar no ar com `mv`, conferir) vai inteira por publicar_no_ambiente, num ok só — não faça o envio aqui e a troca em executar_no_ambiente, que são dois cartões. A origem é uma pasta do projeto OU a `provas/` da atividade ativa (onde nasce o script de prova — não o copie para dentro do repositório). A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao", o envio para um subdiretório novo DIRETO da pasta de prova (ex.: "<pasta de prova>/rota-x") vai SEM cartão; a resposta começa por "Enviado sem cartão".',
+        'Copia UMA PASTA desta VPS (dentro do projeto, ex.: o dist/ de um build) para o servidor de homologação — e só depois do ok do Jean naquele envio. O destino é um caminho absoluto que AINDA NÃO EXISTE (ex.: ".../web/6.6.0.novo"), dentro da pasta do ambiente ou de "escritaExtra": nunca sobrescreve. Este é para um envio AVULSO: publicação com mais de um passo (enviar para `<destino>.novo`, trocar no ar com `mv`, conferir) vai inteira por publicar_no_ambiente, num ok só — não faça o envio aqui e a troca em executar_no_ambiente, que são dois cartões. O destino que JÁ EXISTE é conferido antes do cartão (um `ls -d` de leitura) e recusado — apague a sobra no plano, ou envie para `.novo`. Teto (30/10): no máximo 2 cartões de escrita solta por fase de ambiente; do terceiro em diante, plano. A origem é uma pasta do projeto OU a `provas/` da atividade ativa (onde nasce o script de prova — não o copie para dentro do repositório). A pasta não pode ter nada com cara de segredo (.env, chave, .pem). O ambiente precisa de "escrita": true. Recusa da guarda volta ANTES de perguntar ao Jean. Exceção (item 5, 26/10): num ambiente de TESTE cuja ficha tem "provaSemCartao", o envio para um subdiretório novo DIRETO da pasta de prova (ex.: "<pasta de prova>/rota-x") vai SEM cartão; a resposta começa por "Enviado sem cartão".',
         {
           ambiente: z.string().min(1).describe('Nome do ambiente, como está em ambientes.json (ex.: "homologacao").'),
           origem: z.string().min(1).describe('A pasta nesta VPS, absoluta ou relativa à pasta do projeto (ex.: "Ctrle7Web/dist"), ou uma pasta dentro da `provas/` da atividade ativa (caminho absoluto).'),
@@ -9860,6 +10088,8 @@ ${saida.value.resultado}`
             enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
             /** Opcional: a ponte antiga não tem — sem ela, o cartão de sempre. */
             envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
+            /** A leitura de consultar_ambiente (opcional): aqui, o `ls -d` que confere se o destino já existe ANTES do cartão. */
+            comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado: boolean; duracaoMs: number }>
           }
           try {
             mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -9875,9 +10105,29 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
             return erro(mensagem)
           }
+          // BE (1.30): o destino que já existe é conferido ANTES do cartão. Em 30/10 `database.novo` era sobra da publicação anterior,
+          // o techlead escreveu no cartão "se recusar por já existir, apago antes", o Jean clicou, a ponte esperou 12 min e falhou em
+          // `mkdir: File exists` — e foram mais dois cartões. Um `ls -d` de leitura resolve; se a leitura não responder, o cartão segue.
+          if (mod.comando) {
+            const semBarra = destino.replace(/'/g, '').replace(/\/+$/, '')
+            const existe = await mod.comando(opts.projeto.pasta, ambiente, `ls -d '${semBarra}'`)
+            // `ls -d` imprime o próprio caminho quando ele existe (e sai 2 quando não): a igualdade distingue de um eco qualquer.
+            if (existe.ok && existe.saida.trim().replace(/\/+$/, '') === semBarra) {
+              const mensagem = `recusado antes de perguntar ao Jean: o destino \`${destino}\` JÁ EXISTE no servidor de "${ambiente}" (o envio nunca sobrescreve). Se é sobra de outra publicação, apague-a no plano de publicar_no_ambiente (passo \`rm -rf\`) antes do passo "enviar"; se é a pasta no ar, envie para \`${destino}.novo\` e troque com \`mv\`.`
+              opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
+              return erro(mensagem)
+            }
+          }
           // Item 5 (26/10): envio para um subdiretório novo da pasta de prova de um ambiente de teste vai sem cartão.
           const proSemCartao = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, ambiente, destino)?.semCartao === true
           if (!proSemCartao) {
+            // BE (1.30): a partir da terceira escrita solta na mesma fase de ambiente, é plano — não cartão.
+            const solta = recusaPorEscritaSolta(ambiente, 'envio')
+            if (solta) {
+              opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: solta, erro: true })
+              return erro(solta)
+            }
+            contarEscritaSolta()
             const kb = Math.max(1, Math.round((previa.bytes ?? 0) / 1024))
             // Mesmo ok de `executar_no_ambiente`: só o botão, e o texto do botão começa pelo rótulo.
             const resposta = await opts.perguntar({
@@ -9967,6 +10217,11 @@ ${saida.value.resultado}`
           if (!avaliado.ok) {
             return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
           }
+          // BF (1.31): a receita da ficha vale para cada passo — git no servidor e `rm` de backup desta atividade recusam o plano inteiro.
+          const contraAReceita = lista.map((p, i) => (p.tipo === 'comando' && p.comando ? { n: i + 1, motivo: recusaDaReceita(ambiente, p.comando) } : null)).filter((x): x is { n: number; motivo: string } => !!x?.motivo)
+          if (contraAReceita.length) {
+            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${contraAReceita.map((x) => `- passo ${x.n}: ${x.motivo}`).join('\n')}`)
+          }
           // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
           if (typeof mod.verificarEnderecosAntes === 'function') {
             const naoRespondem = await mod.verificarEnderecosAntes(avaliado.conferencias)
@@ -10004,6 +10259,9 @@ ${saida.value.resultado}`
             registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok)
             faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
             atividades.registrarObservacao()
+            // BF (1.31): os backups que os `mv` deste plano criaram (os passos que RODARAM) ficam lembrados — ninguém os apaga nesta atividade.
+            const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
+            lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
           }
           const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}`
           const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
@@ -10571,6 +10829,19 @@ ${saida.value.resultado}`
           // Lido ANTES: `concluir` arquiva a pasta e a atividade deixa de ser a
           // ativa — depois disso não há mais de onde tirar título e slug.
           const a = atividades.obterAtiva()
+          // 30/10 (REIN, 1.32 / BG): as correções do review final (fases 14–18) foram mergeadas e a atividade concluída sem republicar —
+          // a homologação ficou com o build anterior. Só vale onde a atividade já publicou; o Jean decidir deixar a publicação para
+          // depois (pendência registrada, com "publica" no título ou no motivo) libera.
+          if (a) {
+            const defasagem = publicacaoDefasada({
+              entradasDoIndice: agentes.entradasDoIndice?.(a.slug) ?? [],
+              fases: a.fases,
+              slug: a.slug,
+              para: 'concluir',
+              pendencias: a.pendencias ?? []
+            })
+            if (defasagem.defasada) return erro(defasagem.mensagem)
+          }
           // A condução entra no registro ANTES de fechar, para o historico.md
           // fechar com o número certo (ver custos.ts) — é a última estimativa
           // que existe antes do total_cost_usd real do fim do turno, então é

@@ -17,6 +17,7 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
+import type { ImpassePersistido } from './agentes/impasse'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 
@@ -292,6 +293,12 @@ export type Fase = {
    */
   concluidaEm?: string
   /**
+   * 30/10 (REIN, PENDENCIAS-V3 1.32 / BG): a MESMA hora de `concluidaEm`, em ISO. O "HH:MM" não compara com a hora da última
+   * publicação no ambiente (índice de escritas, em ISO): a regra de `publicacaoNoAr.ts` precisa saber se esta fase de código foi
+   * julgada ok DEPOIS do que está no ar. Gravado onde `concluidaEm` é, apagado na reabertura. Ausente = fase ok de antes do campo.
+   */
+  concluidaEmIso?: string
+  /**
    * G.25 §12 item 2 (rodada 4f) — HH:MM em que esta TENTATIVA entrou
    * `em-curso` (`marcarFaseEmCurso`, abaixo). Existe para a recusa de
    * `executar_fase` numa fase já em curso dizer DESDE QUANDO ("a fase N está
@@ -361,6 +368,13 @@ export type Fase = {
    * fase. Some quando a fase roda de novo ou fecha.
    */
   aguardaTriagemDesde?: string
+  /**
+   * PENDENCIAS-V3 1.33 (BH, 30/10): o dev desta tentativa bateu no teto de impasse (15 min sem alterar arquivo) ou terminou escrevendo
+   * "IMPASSE: …". Gravada por `executar_fase` (`gravarImpasseDaFase`). Com ela, `julgar_fase passou:false` NÃO abre a tentativa seguinte
+   * sozinha: a fase fica `aguardaTriagem` (como na terceira falha) e a próxima tentativa só roda depois da triagem respondida — e sem
+   * subir o modelo (impasse não é falta de capacidade do modelo). Some quando a fase roda de novo ou fecha.
+   */
+  impasse?: ImpassePersistido
   /**
    * G.29 melhorias por agente, bloco 1b: os arquivos que ESTA fase tocou, medidos pelo harness no pacote do techlead
    * (`arquivosTocadosNaFase`). É com isto que a correção do techlead sabe de que fases ela depende (as `ok` que tocaram os mesmos
@@ -490,6 +504,9 @@ export type EstadoAtividade =
  * o alvo, para "corrija o bug que a QA viu em homologação" não casar.
  */
 export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|cação|cacao)|envi(?:e|ar)|copi(?:e|ar)|sub(?:a|ir)|implant(?:e|ar))\b[^.\n]{0,100}\b(?:servidor|homologa[çc][ãa]o|produ[çc][ãa]o|no ar)\b/i
+// BF (1.31): `MEXE_NO_SERVIDOR` e `recusaDeFaseQueMexeNoServidor` moram em `receitaDePublicacao.ts` (puro, testável sem esta classe).
+export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
+import { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
 
 export function normalizarAtende(v: string[] | string | undefined): string[] | undefined {
   if (v === undefined) return undefined
@@ -2659,6 +2676,13 @@ export class AtividadeService {
       }
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
+      // AU (1.20) e BF (1.31) também no plano: publicar, git na pasta publicada ou caminho de servidor sem `tipo: 'ambiente'` não vai ao dev.
+      if (!f.documentacao && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+        return { ok: false, mensagem: `fase ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente. Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem publicar.` }
+      }
+      if (!f.documentacao && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome) }
+      }
     }
     // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
     for (const [i, f] of fases.entries()) {
@@ -3057,6 +3081,10 @@ export class AtividadeService {
           ok: false,
           mensagem: `fase acrescentada ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente (a fase 20 da P2b perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com enviar_ao_ambiente/executar_no_ambiente, sem executor) ou reescreva a instrução sem publicar.`
         }
+      }
+      // BF (1.31): git na pasta publicada ou caminho de servidor na instrução → também é fase de ambiente (a fase 9 de 30/10).
+      if (!f.tipo && !f.documentacao && !f.so_comentario && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome) }
       }
       // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.
       const semSchema = this.sqlSemSchemaNaFase(a, f)
@@ -3643,6 +3671,7 @@ export class AtividadeService {
     fase.evidencia = `Fechada pela triagem ${triagemId} (pendência): ${evidencia}`.slice(0, 2000)
     fase.estado = 'ok'
     fase.concluidaEm = horaAgora()
+    fase.concluidaEmIso = new Date().toISOString()
     delete fase.aguardaTriagem
     delete fase.aguardaTriagemDesde
     this.salvar(a)
@@ -3721,7 +3750,7 @@ export class AtividadeService {
       return {
         ok: false,
         mensagem:
-          `a fase ${numero} ("${fase.nome}") aguarda triagem desde ${fase.aguardaTriagemDesde ?? '?'}: falhou pela terceira vez e a quarta tentativa não sai por conta própria. ` +
+          `a fase ${numero} ("${fase.nome}") aguarda triagem desde ${fase.aguardaTriagemDesde ?? '?'}: ${fase.impasse ? 'o dev chegou a um impasse e a próxima tentativa não sai por conta própria' : 'falhou pela terceira vez e a quarta tentativa não sai por conta própria'}. ` +
           `Chame pedir_triagem (bloqueia: true, fase ${numero}) com o que as tentativas mostraram — ou, se já pediu, encerre a sessão e espere a decisão da Arquiteta (responder_triagem); depois dela a fase volta a poder rodar.`
       }
     }
@@ -3809,6 +3838,8 @@ export class AtividadeService {
     // A fase roda de novo: a espera da triagem acabou (ou nunca foi desta decisão).
     delete fase.aguardaTriagem
     delete fase.aguardaTriagemDesde
+    // O impasse era da tentativa anterior (`executar_fase` já o leu para não subir o modelo); esta começa limpa.
+    delete fase.impasse
     this.salvar(a)
     this.avisar(a)
     this.apendar(
@@ -3914,6 +3945,26 @@ export class AtividadeService {
    * quem chama sem ele (nenhum código hoje) deixa `Fase.modeloMotivo`
    * ausente, igual a uma fase gravada antes desta mudança.
    */
+  /**
+   * PENDENCIAS-V3 1.33 (BH): a tentativa em curso da fase terminou em IMPASSE do dev. Só marca (e deixa a linha no `historico.md`): quem
+   * decide o que fazer é o techlead, que recebe o texto do impasse de `executar_fase`, e a Arquiteta, na triagem.
+   */
+  gravarImpasseDaFase(numero: number, impasse: ImpassePersistido): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase) return
+    fase.impasse = impasse
+    this.salvar(a)
+    this.avisar(a)
+    this.apendarNaFase(
+      a,
+      numero,
+      fase.tentativa,
+      `\n**Impasse do dev (${impasse.motivo}, ${impasse.minutos} min):** ${impasse.narracao.replace(/\s+/g, ' ').trim().slice(0, 500)}\n`
+    )
+  }
+
   gravarSessionIdDaFase(numero: number, sessionId: string | null, modelo: string, motivo?: string): void {
     const a = this.obterAtiva()
     if (!a) return
@@ -4188,11 +4239,13 @@ export class AtividadeService {
       fase.estado = 'ok'
       // G.25 §10 item 8 — a hora que a recusa "já está ok" acima cita.
       fase.concluidaEm = horaAgora()
+      fase.concluidaEmIso = new Date().toISOString()
       // G.25 §10 item 9 — só grava quando `true`: `[jaExistia ? {...} : {}]`
       // deixaria `origem` sumir na segunda chamada de uma fase que nasceu
       // "já existia" mas foi confirmada de novo sem o campo — aqui simples
       // porque este é o ÚNICO lugar que atribui `origem`, uma vez por fase.
       if (jaExistia) fase.origem = 'ja-existia'
+      delete fase.impasse
     } else {
       fase.estado = 'pendente'
       fase.tentativa += 1
@@ -4289,6 +4342,7 @@ export class AtividadeService {
     fase.estado = 'pendente'
     fase.tentativa += 1
     delete fase.concluidaEm
+    delete fase.concluidaEmIso
     // Se a fase nasceu "já existia", a correção que vem agora é trabalho feito nesta atividade.
     // (G.29: só esta origem — `qa`/`review`/`triagem` dizem DE ONDE a fase veio, e reabri-la não muda isso.)
     if (fase.origem === 'ja-existia') delete fase.origem

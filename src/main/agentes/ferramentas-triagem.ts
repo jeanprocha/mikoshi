@@ -37,9 +37,9 @@ const recusa = (texto: string): Resposta => ({ ok: false, texto })
 const sucesso = (texto: string): Resposta => ({ ok: true, texto })
 
 /** Os tetos de uma fase acrescentada — os mesmos de `acrescentar_fase` (G.25 §12 item 3): motivo 300, instrução 800, teste 300. */
-export const TETO_INSTRUCAO = 800
-export const TETO_TESTE = 300
-export const TETO_MOTIVO = 300
+export const TETO_INSTRUCAO: number = TETOS_DOS_AGENTES.instrucaoDaFase
+export const TETO_TESTE: number = TETOS_DOS_AGENTES.testeDaFase
+export const TETO_MOTIVO: number = TETOS_DOS_AGENTES.motivoDaFase
 
 // ---------------------------------------------------------------------------------------------------------------------
 // responder_triagem
@@ -372,7 +372,7 @@ export function responderTriagem(
   })
   return sucesso(
     `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
-      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json): encerre o seu trabalho nesta sessão.`
+      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )
 }
 

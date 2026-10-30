@@ -68,6 +68,98 @@ if (!NA_VPS) {
   ok('passos: alvo com papel inexistente é recusado na validação, não no navegador', recusa([{ acao: 'clicar', alvo: 'papel=banana:x' }], 'papel "banana"'))
   ok('passos: o teto do login da ficha é 15', recusa(Array(16).fill({ acao: 'ler' }), '16 passos', { max: N.MAX_PASSOS_DE_LOGIN }))
 
+  // --- A (30/10, quinta atividade da REIN): o passo `escolher` para <select> nativo — a letra "T" caiu em TUBIS e criou 3 OS na loja errada
+  {
+    const e = N.validarPassos([{ acao: 'escolher', alvo: 'rotulo=Loja', opcao: '  TUBIS - Matriz ' }])
+    ok('escolher: passa com alvo e opcao e guarda os dois (a ação entrou na lista fechada)', e.ok && e.passos[0].acao === 'escolher' && e.passos[0].alvo === 'rotulo=Loja' && e.passos[0].opcao === '  TUBIS - Matriz ' && N.ACOES_DE_TELA.includes('escolher'), JSON.stringify(e))
+    ok('escolher: sem alvo, sem opcao, opcao vazia e alvo com papel inventado são recusados dizendo o passo', recusa([{ acao: 'escolher', opcao: 'x' }], 'passo 1 (escolher): falta `alvo`') && recusa([{ acao: 'escolher', alvo: 'rotulo=Loja' }], 'passo 1 (escolher): falta `opcao`') && recusa([{ acao: 'escolher', alvo: 'rotulo=Loja', opcao: '' }], 'falta `opcao`') && recusa([{ acao: 'escolher', alvo: 'papel=banana:x', opcao: 'y' }], 'papel "banana"'))
+    ok('escolher: {{...}} na opção é recusado fora do login (a senha não passa pelos passos)', recusa([{ acao: 'escolher', alvo: 'rotulo=Loja', opcao: '{{senha}}' }], '{{'))
+    ok('passos: a mensagem de ação desconhecida lista escolher entre as ações', recusa([{ acao: 'voar' }], 'escolher'))
+
+    const lojas = [
+      { value: '', label: 'Selecione…' },
+      { value: '1', label: 'MATRIZ' },
+      { value: '2', label: 'TUBIS - Matriz' },
+      { value: '3', label: 'Loja 10' },
+      { value: '4', label: 'Loja 1' },
+      { value: '5', label: 'Fechada', disabled: true }
+    ]
+    const esc = (op, p) => N.escolherOpcaoDoSelect(op, p)
+    ok('escolher (decisão): pelo value igual', esc(lojas, '2').ok && esc(lojas, '2').indice === 2)
+    ok('escolher (decisão): pelo rótulo exato, sem caixa nem espaço repetido', esc(lojas, '  tubis   -  matriz ').indice === 2 && esc(lojas, 'MATRIZ').indice === 1)
+    ok('escolher (decisão): "T" NÃO casa com TUBIS (nada de contém) — o caso real que criou 3 OS', esc(lojas, 'T').ok === false && esc(lojas, 'TUBIS').ok === false)
+    ok('escolher (decisão): "Loja 1" pega a Loja 1 (value 4), nunca a Loja 10', esc(lojas, 'Loja 1').indice === 4 && esc(lojas, 'loja 10').indice === 3)
+    ok('escolher (decisão): value "" não é pedido válido por value (o placeholder se escolhe pelo rótulo)', esc(lojas, 'Selecione…').indice === 0)
+    const naoCasou = esc(lojas, 'Outra')
+    ok('escolher (decisão): quando não casa, a mensagem lista as opções (rótulo e value) e diz o pedido', naoCasou.ok === false && naoCasou.motivo.includes('"Outra"') && naoCasou.motivo.includes('"TUBIS - Matriz" (value "2")') && naoCasou.motivo.includes('"Fechada" (value "5") [desabilitada]'), naoCasou.motivo)
+    const muitas = Array.from({ length: 35 }, (_, i) => ({ value: `v${i}`, label: `Opção ${i}` }))
+    const longa = esc(muitas, 'nenhuma')
+    ok('escolher (decisão): a lista no erro vai até 20 opções e diz quantas ficaram de fora', longa.ok === false && longa.motivo.includes('"Opção 19"') && !longa.motivo.includes('"Opção 20"') && longa.motivo.includes('mais 15'), longa.motivo)
+    ok('escolher (decisão): opção desabilitada é recusada dizendo isso', esc(lojas, 'Fechada').ok === false && esc(lojas, 'Fechada').motivo.includes('desabilitada'))
+    ok('escolher (decisão): duas iguais — escolhe a primeira habilitada e avisa; <select> sem opção diz isso', esc([{ value: 'a', label: 'X' }, { value: 'b', label: 'x' }], 'x').aviso?.includes('2 opções') && esc([], 'x').motivo.includes('nenhuma opção'))
+  }
+
+  // --- B (30/10): o limite de provas por rodada de QA é da FERRAMENTA (o "pare após 3" do plano foi ignorado: 18 falhas em 66 provas)
+  {
+    const tetos = { provas: 15, falhasNoMesmoPasso: 3 }
+    const clicar = (alvo) => ({ acao: 'clicar', alvo })
+    ok('limite: a chave do passo ignora caixa e espaço repetido; ação e alvo diferentes são passos diferentes', N.chaveDoPassoDeTela(clicar('  Nova   OS ')) === N.chaveDoPassoDeTela(clicar('nova os')) && N.chaveDoPassoDeTela(clicar('Nova OS')) !== N.chaveDoPassoDeTela({ acao: 'digitar', alvo: 'Nova OS', texto: 'x' }) && N.chaveDoPassoDeTela(clicar('a')) !== N.chaveDoPassoDeTela(clicar('b')))
+    ok('limite: abrir vai pela url, teclar pela tecla, conferir leva o texto; digitar o texto NÃO muda o passo', N.chaveDoPassoDeTela({ acao: 'abrir', url: 'http://a/x' }) !== N.chaveDoPassoDeTela({ acao: 'abrir', url: 'http://a/y' }) && N.chaveDoPassoDeTela({ acao: 'teclar', tecla: 'Enter' }) !== N.chaveDoPassoDeTela({ acao: 'teclar', tecla: 'Tab' }) && N.chaveDoPassoDeTela({ acao: 'conferir', texto: 'A', alvo: '#x' }) !== N.chaveDoPassoDeTela({ acao: 'conferir', texto: 'B', alvo: '#x' }) && N.chaveDoPassoDeTela({ acao: 'digitar', alvo: '#b', texto: 'um' }) === N.chaveDoPassoDeTela({ acao: 'digitar', alvo: '#b', texto: 'dois' }))
+
+    const resultadoQueFalhaNoPasso = (n, descricao) => ({ ok: false, passos: [{ fase: 'login', n: 1, acao: 'entrar', descricao: 'entrar', estado: 'ok', ms: 1 }, { fase: 'prova', n, acao: 'clicar', descricao, estado: 'falhou', ms: 1 }] })
+    const passosDaChamada = [{ acao: 'abrir', url: 'http://x/' }, clicar('Nova OS')]
+    let h = N.historicoVazioDeTela()
+    ok('limite: histórico vazio passa', N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
+    h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-1')
+    h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-2')
+    ok('limite: duas falhas no mesmo passo ainda passam (a 3ª tentativa é permitida)', h.chamadas === 2 && h.falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 2 && N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
+    h = N.somarProvaAoHistorico(h, [{ acao: 'abrir', url: 'http://x/' }, clicar('NOVA   os')], resultadoQueFalhaNoPasso(2, 'clicar em "NOVA   os"'), '/atv/provas/tela-3')
+    const recusado = N.avaliarLimiteDeProvas(h, passosDaChamada, tetos)
+    ok('limite: depois da 3ª falha o MESMO passo (outra caixa/espaço) é recusado com o passo, o caminho alternativo e a pasta da última prova', recusado.ok === false && recusado.motivo.includes('já falhou 3 vezes nesta rodada') && recusado.motivo.includes('clicar em "NOVA   os"') && recusado.motivo.includes('`escolher`') && recusado.motivo.includes('nao-testavel-aqui') && recusado.motivo.includes('/atv/provas/tela-3'), JSON.stringify(recusado))
+    ok('limite: outro passo da mesma tela passa — só o que falhou 3 vezes é recusado', N.avaliarLimiteDeProvas(h, [{ acao: 'abrir', url: 'http://x/' }, clicar('Editar')], tetos).ok === true)
+    ok('limite: falha do login da ficha e prova que passou contam como chamada, mas não como falha de passo', (() => {
+      const h2 = N.somarProvaAoHistorico(N.historicoVazioDeTela(), passosDaChamada, { ok: false, passos: [{ fase: 'login', n: 1, acao: 'entrar', descricao: 'entrar', estado: 'falhou', ms: 1 }] }, 'p')
+      const h3 = N.somarProvaAoHistorico(h2, passosDaChamada, { ok: true, passos: [{ fase: 'prova', n: 2, acao: 'clicar', descricao: 'x', estado: 'ok', ms: 1 }] }, 'p')
+      return h3.chamadas === 2 && Object.keys(h3.falhas).length === 0
+    })())
+    ok('limite: sem resultado (navegador caiu) conta a chamada e não inventa falha de passo', (() => {
+      const h2 = N.somarProvaAoHistorico(N.historicoVazioDeTela(), passosDaChamada, undefined, 'p')
+      return h2.chamadas === 1 && Object.keys(h2.falhas).length === 0
+    })())
+    // Teto de chamadas por rodada: 15 passam, a 16ª é recusada
+    let c = N.historicoVazioDeTela()
+    for (let i = 0; i < 15; i++) {
+      if (!N.avaliarLimiteDeProvas(c, passosDaChamada, tetos).ok) break
+      c = N.somarProvaAoHistorico(c, passosDaChamada, { ok: true, passos: [] }, `p${i}`)
+    }
+    const dezesseis = N.avaliarLimiteDeProvas(c, passosDaChamada, tetos)
+    ok('limite: 15 provas passam e a 16ª é recusada com "feche o veredito com o que tem"', c.chamadas === 15 && dezesseis.ok === false && dezesseis.motivo.includes('15 provas nesta rodada: feche o veredito com o que tem'), JSON.stringify(dezesseis))
+    // Persistência por rodada, em disco
+    const atv = mkdtempSync(join(tmpdir(), 'mikoshi-nav-lim-'))
+    try {
+      ok('limite (disco): sem arquivo é rodada vazia', N.lerHistoricoDeProvas(atv, 1).chamadas === 0)
+      N.gravarHistoricoDeProvas(atv, 1, h)
+      N.gravarHistoricoDeProvas(atv, 2, N.historicoVazioDeTela())
+      ok('limite (disco): cada rodada tem o seu histórico — a 2ª começa zerada e a 1ª continua lá', N.lerHistoricoDeProvas(atv, 1).chamadas === 3 && N.lerHistoricoDeProvas(atv, 1).falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 3 && N.lerHistoricoDeProvas(atv, 2).chamadas === 0)
+      writeFileSync(join(atv, 'provas', 'limites-de-tela.json'), '{ torto')
+      ok('limite (disco): arquivo torto vale como rodada vazia (nunca derruba a prova)', N.lerHistoricoDeProvas(atv, 1).chamadas === 0)
+      // executarNaTela: o limite recusa ANTES de criar pasta e abrir navegador
+      const tmpAtv = mkdtempSync(join(tmpdir(), 'mikoshi-nav-lim2-'))
+      try {
+        const cfgLim = { hosts: ['127.0.0.1'], logins: {} }
+        let vistos = null
+        const r1 = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: tmpAtv, apelido: 'x', config: cfgLim, passos: [{ acao: 'abrir', url: 'http://127.0.0.1:9/' }, clicar('Nova OS')], antesDeAbrir: (p) => ((vistos = p), N.avaliarLimiteDeProvas(h, p, tetos).ok ? null : N.avaliarLimiteDeProvas(h, p, tetos).motivo) })
+        ok('limite (executarNaTela): o passo que falhou 3 vezes volta "Recusado, nada foi aberto", com os passos validados no gancho e SEM criar a pasta', r1.ok === false && r1.recusada === true && r1.texto.startsWith('Recusado, nada foi aberto: este passo já falhou 3 vezes') && vistos?.length === 2 && !existsSync(join(tmpAtv, 'provas')), r1.texto)
+        const r2 = await N.executarNaTela({ navegadorMjs: '/nao/existe.mjs', pastaDaAtividade: tmpAtv, apelido: 'x', config: cfgLim, passos: [{ acao: 'voar' }], antesDeAbrir: () => 'NÃO deveria rodar' })
+        ok('limite (executarNaTela): passo malformado é recusado pela validação, antes do limite', r2.recusada === true && r2.texto.includes('voar') && !r2.texto.includes('NÃO deveria'), r2.texto)
+      } finally {
+        rmSync(tmpAtv, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(atv, { recursive: true, force: true })
+    }
+  }
+
   // --- atrito 1 de 26/10: um espaço contra dois (a Arquiteta digitou "ZZ  YY" e leu "ZZ YY")
   {
     const ex = N.validarPassos([{ acao: 'conferir', texto: 'ZZ  YY', alvo: 'rotulo=Cliente', exato: true }, { acao: 'conferir', texto: 'ZZ', exato: false }])
@@ -244,6 +336,22 @@ if (!NA_VPS) {
     }
   }
   ok('ficha: sem entrouQuando, segredo com VALOR no lugar do nome, host com http:// e passo ruim são recusados', falhaFicha((f) => (delete f.logins.suporte.entrouQuando, f), 'entrouQuando') && falhaFicha((f) => ((f.logins.suporte.segredos.senha = 'minhaSenha123'), f), 'NOME de uma chave') && falhaFicha((f) => ((f.hosts = ['https://x.com']), f), 'hosts') && falhaFicha((f) => ((f.logins.suporte.passos = [{ acao: 'voar' }]), f), 'voar'))
+  // --- D (30/10): roteiros de tela na ficha — a QA da REIN procurou a tela em três atividades seguidas
+  {
+    const roteiro = { nome: 'criar OS pela tela', para: 'abrir a Nova OS, escolher a loja e o cliente', nota: 'a loja é um <select> nativo', passos: [{ acao: 'abrir', url: 'https://cdn.rein.net.br/ctrle7/os' }, { acao: 'escolher', alvo: 'css=[data-testid=os-loja]', opcao: 'MATRIZ' }, { acao: 'clicar', alvo: 'papel=button:Criar OS' }] }
+    const c = N.validarConfigNavegador({ ...JSON.parse(JSON.stringify(ficha)), roteiros: [roteiro, { nome: 'abrir OS', para: 'abrir a OS pelo id', passos: [{ acao: 'ler' }] }] })
+    ok('ficha: roteiros válidos passam, com os passos normalizados (inclusive escolher) e a nota', c.roteiros?.length === 2 && c.roteiros[0].nome === 'criar OS pela tela' && c.roteiros[0].passos[1].acao === 'escolher' && c.roteiros[0].passos[1].opcao === 'MATRIZ' && c.roteiros[0].nota === 'a loja é um <select> nativo' && c.roteiros[1].nota === undefined, JSON.stringify(c.roteiros))
+    ok('ficha: sem roteiros a chave não aparece (a ficha antiga continua igual)', !('roteiros' in cfg))
+    const falhaRoteiro = (roteiros, trecho) => {
+      try {
+        N.validarConfigNavegador({ ...JSON.parse(JSON.stringify(ficha)), roteiros })
+        return false
+      } catch (e) {
+        return String(e.message).includes(trecho)
+      }
+    }
+    ok('ficha: roteiro com passo ruim, sem nome, sem "para", sem passos, repetido ou fora de lista é recusado dizendo qual', falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'escolher', alvo: 'x' }] }], 'roteiro "a": passo 1 (escolher): falta `opcao`') && falhaRoteiro([{ para: 'b', passos: [{ acao: 'ler' }] }], 'roteiro 1: falta "nome"') && falhaRoteiro([{ nome: 'a', passos: [{ acao: 'ler' }] }], 'falta "para"') && falhaRoteiro([{ nome: 'a', para: 'b' }], 'roteiro "a"') && falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'ler' }] }, { nome: 'A', para: 'c', passos: [{ acao: 'ler' }] }], 'repetido') && falhaRoteiro('x', 'lista') && falhaRoteiro([{ nome: 'a', para: 'b', passos: [{ acao: 'digitar', alvo: 'x', texto: '{{senha}}' }] }], '{{'))
+  }
   ok('ficha: chaves do segredos.env — as declaradas, ou NAVEGADOR_<NOME>_*', N.chavesDeSegredo('suporte', cfg.logins.suporte).senha === 'NAVEGADOR_CTRLE_SENHA' && N.chavesDeSegredo('c7-teste').usuario === 'NAVEGADOR_C7_TESTE_USUARIO')
   ok('segredos.env: lê aspas simples do shell, aspas duplas e sem aspas; ignora lixo', JSON.stringify(N.lerSegredosEnv("A_B='x y'\nC=\"d\"\nE=f\n# nada\nminuscula=1\nG='it'\\''s'")) === JSON.stringify({ A_B: 'x y', C: 'd', E: 'f', G: "it's" }))
   ok('placeholders: troca os três e deixa o desconhecido', N.substituirPlaceholders('{{usuario}}/{{ senha }}/{{url}}/{{x}}', { usuario: 'u', senha: 's', url: 'h' }) === 'u/s/h/{{x}}')
@@ -370,6 +478,11 @@ function servidor() {
     if (url.pathname === '/') return html(HOME)
     if (url.pathname === '/api/os') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"id":42}'))
     if (url.pathname === '/api/falha') return (res.writeHead(500, { 'content-type': 'application/json' }), res.end('{"erro":"boom"}'))
+    // 30/10 (quinta atividade da REIN): a loja é um <select> nativo; a letra "T" caía em TUBIS. O div#escolhida mostra o que o `change` viu.
+    if (url.pathname === '/loja') {
+      return html(`<label for="loja">Loja</label><select id="loja" data-testid="os-loja"><option value="">Selecione…</option><option value="1">MATRIZ</option><option value="2">TUBIS - Matriz</option><option value="3" disabled>Fechada</option></select><div id="escolhida"></div><button id="botao">Salvar loja</button>
+<script>document.getElementById('loja').addEventListener('change',e=>{document.getElementById('escolhida').textContent='Loja escolhida: '+e.target.options[e.target.selectedIndex].text+' (value '+e.target.value+')'})</script>`)
+    }
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
     if (url.pathname === '/relatorio') return html('<h1>Relatório aberto</h1>')
     if (url.pathname === '/redir') return (res.writeHead(302, { location: `http://localhost:${porta}/` }), res.end())
@@ -513,6 +626,26 @@ try {
       ]
     }, ativ)
     ok('R1b: conferir exato de UM espaço contra um campo com DOIS falha, mostrando o valor com ␠␠', r2.ok === false && r2.texto.includes('"ZZ␠␠YY"'), r2.texto)
+  }
+
+  // R1c — 30/10: `escolher` num <select> nativo, por rótulo e por value; opção que não existe lista as opções; alvo que não é <select> diz isso.
+  {
+    const r = await chamar({
+      urlInicial: `${BASE}/loja`,
+      passos: [
+        { acao: 'escolher', alvo: 'rotulo=Loja', opcao: 'tubis - matriz' },
+        { acao: 'conferir', texto: 'Loja escolhida: TUBIS - Matriz (value 2)', alvo: 'css=#escolhida', exato: true },
+        { acao: 'escolher', alvo: 'css=[data-testid=os-loja]', opcao: '1' },
+        { acao: 'conferir', texto: 'Loja escolhida: MATRIZ (value 1)', alvo: 'css=#escolhida', exato: true }
+      ]
+    }, ativ)
+    ok('R1c: escolher troca o <select> pelo rótulo (sem caixa) e pelo value, e o change dispara', r.ok === true && r.texto.includes('escolhida a opção "TUBIS - Matriz"') && r.texto.includes('escolhida a opção "MATRIZ"'), r.texto)
+    const r2 = await chamar({ urlInicial: `${BASE}/loja`, passos: [{ acao: 'escolher', alvo: 'rotulo=Loja', opcao: 'T' }] }, ativ)
+    ok('R1c: a letra "T" NÃO escolhe TUBIS — a falha lista as opções', r2.ok === false && r2.texto.includes('não há opção "T"') && r2.texto.includes('"TUBIS - Matriz" (value "2")') && r2.texto.includes('"Fechada" (value "3") [desabilitada]'), r2.texto)
+    const r3 = await chamar({ urlInicial: `${BASE}/loja`, passos: [{ acao: 'escolher', alvo: 'papel=button:Salvar loja', opcao: 'x' }] }, ativ)
+    ok('R1c: escolher num botão diz que o alvo não é <select>', r3.ok === false && r3.texto.includes('não um <select>'), r3.texto)
+    const r4 = await chamar({ urlInicial: `${BASE}/loja`, passos: [{ acao: 'escolher', alvo: 'rotulo=Loja', opcao: 'Fechada' }] }, ativ)
+    ok('R1c: opção desabilitada é recusada', r4.ok === false && r4.texto.includes('desabilitada'), r4.texto)
   }
 
   // R2 — falha: para no passo, foto da falha, o resto "não executado".

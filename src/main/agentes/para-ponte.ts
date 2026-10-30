@@ -10,7 +10,9 @@
  * Só reexporta; nada de lógica aqui. A tabela de papéis continua UMA (`papeis.ts`).
  */
 export * from './papeis'
-export { lerTriagem, triagemAberta } from './estado'
+// PENDENCIAS-V3 1.36 (BK): a linha de tetos de texto que fecha a abertura de cada perna (os números são os das ferramentas).
+export { linhaDosTetosDeTexto, TETOS_DOS_AGENTES } from './descricoes'
+export { blocoDosDadosCriados, lerTriagem, triagemAberta } from './estado'
 export { AtividadeService, ehLegada, gateUnico } from '../atividades'
 // A QA sem tela (`qa:sem-tela`) depende de a ficha declarar host de tela; quem lê a ficha é o mesmo código da ferramenta `testar_na_tela`.
 export { lerConfigNavegador } from '../navegador'

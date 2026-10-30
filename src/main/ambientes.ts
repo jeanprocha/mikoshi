@@ -25,6 +25,8 @@ import { join } from 'path'
 import { tokenizar } from './comando'
 import { decidir, type Decisao } from './envelope'
 import { pastaIA } from './pastaIA'
+import type { PublicacaoDaFicha } from './receitaDePublicacao'
+export type { PublicacaoDaFicha } from './receitaDePublicacao'
 
 export type Ambiente = {
   /** Alias do `~/.ssh/config` da VPS. */
@@ -100,6 +102,14 @@ export type Ambiente = {
   escrita?: boolean
   /** Raízes onde a escrita pode cair além de `pasta` (ex.: a pasta do site). A leitura extra não vale para escrever. */
   escritaExtra?: string[]
+  /**
+   * A RECEITA de publicação deste ambiente, como dado (PENDENCIAS-V3 1.31, 30/10): os passos em prosa que o Jean ditava em
+   * cartão a cada atividade, mais as regras duras que a plataforma aplica sozinha — build obrigatório antes de publicar
+   * (`build`), git do servidor intocável (`git: 'nunca'`), um backup por publicação (`backup`), o que não se toca (`naoTocar`)
+   * e o comando que só o Jean roda (`reload`). Entra no plano desde o gate e no pacote da fase de ambiente. Opcional: ausente,
+   * a Arquiteta planeja a publicação como antes (e o Jean dita de novo).
+   */
+  publicacao?: PublicacaoDaFicha
 }
 
 export type Ambientes = Record<string, Ambiente>
@@ -232,6 +242,34 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     escritaExtra = v.escritaExtra as string[]
   }
 
+  let publicacao: PublicacaoDaFicha | undefined
+  if (v.publicacao !== undefined) {
+    const p = v.publicacao as Record<string, unknown> | null
+    const onde = `${caminho}: o ambiente "${nome}".publicacao`
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error(`${onde} precisa ser um objeto com "receita" (lista de passos em texto)`)
+    if (!Array.isArray(p.receita) || !p.receita.length || p.receita.some((x) => typeof x !== 'string' || !x.trim())) {
+      throw new Error(`${onde}.receita precisa ser uma lista de passos em texto, na ordem, com ao menos um`)
+    }
+    if (p.build !== undefined) {
+      const b = p.build as Record<string, unknown> | null
+      if (!b || typeof b !== 'object' || Array.isArray(b) || Object.values(b).some((x) => typeof x !== 'string' || !String(x).trim())) {
+        throw new Error(`${onde}.build precisa ser um objeto repositório → comando de build (texto)`)
+      }
+    }
+    if (p.naoTocar !== undefined && (!Array.isArray(p.naoTocar) || p.naoTocar.some((x) => typeof x !== 'string'))) throw new Error(`${onde}.naoTocar precisa ser uma lista de caminhos (texto)`)
+    if (p.git !== undefined && p.git !== 'nunca') throw new Error(`${onde}.git só aceita "nunca" (o git do servidor não se toca); sem a regra, omita o campo`)
+    if (p.reload !== undefined && (typeof p.reload !== 'string' || !p.reload.trim())) throw new Error(`${onde}.reload precisa ser o comando exato que o Jean roda (texto)`)
+    if (p.backup !== undefined && (typeof p.backup !== 'string' || !p.backup.trim())) throw new Error(`${onde}.backup precisa ser o sufixo do backup (texto, ex.: ".pub<NN>")`)
+    publicacao = {
+      receita: p.receita as string[],
+      ...(p.build ? { build: p.build as Record<string, string> } : {}),
+      ...(p.naoTocar ? { naoTocar: p.naoTocar as string[] } : {}),
+      ...(p.git === 'nunca' ? { git: 'nunca' as const } : {}),
+      ...(p.reload ? { reload: p.reload as string } : {}),
+      ...(p.backup ? { backup: p.backup as string } : {})
+    }
+  }
+
   return {
     host: v.host as string,
     pasta: v.pasta as string,
@@ -244,7 +282,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(envDeTeste ? { envDeTeste } : {}),
     ...(convencaoBranch ? { convencaoBranch } : {}),
     ...(v.escrita === true ? { escrita: true } : {}),
-    ...(escritaExtra ? { escritaExtra } : {})
+    ...(escritaExtra ? { escritaExtra } : {}),
+    ...(publicacao ? { publicacao } : {})
   }
 }
 

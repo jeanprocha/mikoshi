@@ -22,17 +22,23 @@ import { join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'teclar', 'esperar', 'ler', 'foto', 'conferir'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
 
 export type PassoDeTela = {
   acao: AcaoDeTela
   /** `abrir`: o endereço. */
   url?: string
-  /** `clicar`, `digitar`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
+  /** `clicar`, `digitar`, `escolher`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
   alvo?: string
   /** `digitar`: o que digitar. `conferir`: o texto que deve estar visível. */
   texto?: string
+  /**
+   * `escolher`: a opção do `<select>` — casa pelo `value` da `<option>` ou pelo rótulo visível dela (sem diferenciar caixa nem espaço
+   * repetido). Existe porque na quinta atividade da REIN (30/10) a QA trocou a loja de um `<select>` nativo com `teclar "T"`, caiu em
+   * TUBIS por engano e criou 3 OS na loja errada; `teclar ArrowDown` por tentativa não é prova, é roleta.
+   */
+  opcao?: string
   /** `teclar`: a tecla (`Enter`, `Control+A`, `ArrowDown`). */
   tecla?: string
   /** `esperar`: até quando (ms); sem `alvo` é uma pausa. `conferir`: quanto esperar o texto aparecer. */
@@ -164,6 +170,15 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         limpo.texto = p.texto
         break
       }
+      case 'escolher': {
+        const alvo = texto('alvo', 300)
+        if (!alvo) return falta('alvo')
+        const opcao = texto('opcao', 300)
+        if (!opcao) return falta('opcao')
+        limpo.alvo = alvo
+        limpo.opcao = opcao
+        break
+      }
       case 'teclar': {
         const tecla = texto('tecla', 40)
         if (!tecla || !RE_TECLA.test(tecla)) return { ok: false, motivo: `passo ${n} (teclar): \`tecla\` precisa ser um nome como Enter, Tab, Escape, ArrowDown ou Control+A` }
@@ -259,6 +274,33 @@ export function interpretarAlvo(alvo: string): AlvoInterpretado {
       return { ok: true, tipo: 'papel', papel: p, ...(n ? { nome: n } : {}) }
     }
   }
+}
+
+/** Uma `<option>` como o filho a lê do DOM: o `value`, o rótulo visível e se está desabilitada. */
+export type OpcaoDeSelect = { value: string; label: string; disabled?: boolean }
+
+/** Quantas opções a mensagem de erro do passo `escolher` lista (o `<select>` de lojas/clientes pode ter centenas). */
+export const MAX_OPCOES_NO_ERRO = 20
+
+/**
+ * O passo `escolher`: qual `<option>` o pedido (`opcao`) quer. Regra fixa e ESTRITA, de propósito: primeiro o `value` igual, depois o
+ * rótulo visível igual (sem caixa nem espaço repetido) — nada de "contém". Na quinta atividade da REIN (30/10) a letra "T" digitada num
+ * `<select>` caiu em TUBIS e criou três OS na loja errada; um casamento por pedaço repetiria o engano com outro nome ("Loja 1" achando
+ * "Loja 10"). Quando não casa, a mensagem lista as opções (até 20) para o próximo passo já vir certo. Pura: o filho lê o DOM, aqui se decide.
+ */
+export function escolherOpcaoDoSelect(opcoes: readonly OpcaoDeSelect[], pedido: string): { ok: true; indice: number; aviso?: string } | { ok: false; motivo: string } {
+  const norm = (s: string): string => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
+  const p = norm(pedido)
+  const lista = (): string => {
+    const mostradas = opcoes.slice(0, MAX_OPCOES_NO_ERRO).map((o) => `${JSON.stringify(o.label)}${o.value && norm(o.value) !== norm(o.label) ? ` (value ${JSON.stringify(o.value)})` : ''}${o.disabled ? ' [desabilitada]' : ''}`)
+    return opcoes.length ? `as opções são: ${mostradas.join(', ')}${opcoes.length > MAX_OPCOES_NO_ERRO ? ` … e mais ${opcoes.length - MAX_OPCOES_NO_ERRO}` : ''}` : 'o <select> não tem nenhuma opção'
+  }
+  const porValor = opcoes.map((o, i) => ({ o, i })).filter(({ o }) => norm(o.value) === p && o.value !== '')
+  const achadas = porValor.length ? porValor : opcoes.map((o, i) => ({ o, i })).filter(({ o }) => norm(o.label) === p)
+  if (!achadas.length) return { ok: false, motivo: `não há opção ${JSON.stringify(pedido)} (nem como value, nem como rótulo exato) — ${lista()}` }
+  const livres = achadas.filter(({ o }) => !o.disabled)
+  if (!livres.length) return { ok: false, motivo: `a opção ${JSON.stringify(pedido)} existe mas está desabilitada — ${lista()}` }
+  return { ok: true, indice: livres[0]!.i, ...(livres.length > 1 ? { aviso: `${livres.length} opções casam com ${JSON.stringify(pedido)}; escolhi a primeira` } : {}) }
 }
 
 /**
@@ -633,6 +675,110 @@ export function montarResumo(r: ResultadoDeTela): string {
   return linhas.join('\n')
 }
 
+// ------------------------------------------------------------------------------------------------ o limite de provas por rodada
+
+/**
+ * Quinta atividade da REIN (30/10, `rein-2026-10-29-faca-a-busca-de-peca-…`): a QA fez 66 provas de tela, 18 falharam, e o plano dizia
+ * "pare após 3 falhas no mesmo passo" — ela seguiu até 6 e 7 por rodada. Terceira atividade seguida com a mesma sangria (PENDENCIAS-V3
+ * 1.21/AV e 1.35/BJ), e a lição é que o limite escrito no prompt não é limite. Aqui ele é da FERRAMENTA: o histórico da rodada de QA
+ * fica em disco (`provas/limites-de-tela.json`, por número de rodada) para sobreviver a uma retomada da ponte no meio da perna, e
+ * `avaliarLimiteDeProvas` recusa ANTES de abrir o navegador.
+ */
+export type HistoricoDeProvasDeTela = {
+  /** Quantas chamadas abriram o navegador nesta rodada (recusadas não contam). */
+  chamadas: number
+  /** Por passo (`chaveDoPassoDeTela`): quantas vezes falhou, o passo em palavras e a pasta da última prova em que falhou. */
+  falhas: Record<string, { n: number; passo: string; pasta?: string }>
+}
+
+export const ARQUIVO_LIMITES_DE_TELA = join('provas', 'limites-de-tela.json')
+
+export function historicoVazioDeTela(): HistoricoDeProvasDeTela {
+  return { chamadas: 0, falhas: {} }
+}
+
+/**
+ * "O mesmo passo": mesma ação e mesmo alvo, ignorando caixa e espaço repetido. Sem `alvo`, o que identifica o passo é o endereço
+ * (`abrir`) ou a tecla (`teclar`); `conferir` leva também o texto, porque o mesmo recorte pode conferir coisas diferentes.
+ */
+export function chaveDoPassoDeTela(p: PassoDeTela): string {
+  const norm = (s: string | undefined): string => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const onde = p.alvo ?? p.url ?? p.tecla ?? (p.acao === 'conferir' ? undefined : p.texto)
+  return [p.acao, norm(onde), ...(p.acao === 'conferir' ? [norm(p.texto)] : [])].join('|')
+}
+
+/**
+ * A decisão pura: com o histórico da rodada, os passos que a chamada quer rodar e os tetos, diz se a chamada passa. Recusa quando a
+ * rodada já abriu `provas` navegadores, ou quando algum passo da chamada já falhou `falhasNoMesmoPasso` vezes (3ª falha já aconteceu:
+ * a 4ª tentativa não abre navegador). A mensagem é a que a QA lê: diz o passo, o que fazer no lugar e onde estão os alvos visíveis.
+ */
+export function avaliarLimiteDeProvas(
+  historico: HistoricoDeProvasDeTela,
+  passos: readonly PassoDeTela[],
+  tetos: { provas: number; falhasNoMesmoPasso: number }
+): { ok: true } | { ok: false; motivo: string } {
+  if (historico.chamadas >= tetos.provas) {
+    return { ok: false, motivo: `${tetos.provas} provas nesta rodada: feche o veredito com o que tem (entregar_veredito_qa) — o critério que não deu para provar é nao-testavel-aqui, com o motivo.` }
+  }
+  for (const p of passos) {
+    const f = historico.falhas[chaveDoPassoDeTela(p)]
+    if (f && f.n >= tetos.falhasNoMesmoPasso) {
+      return {
+        ok: false,
+        motivo:
+          `este passo já falhou ${f.n} vezes nesta rodada (passo: ${f.passo}). Mude o caminho (outro seletor, outra rota, um \`escolher\` para select), ou registre o critério como nao-testavel-aqui com o motivo; ` +
+          `os alvos visíveis estão na última prova gravada em ${f.pasta ?? 'provas/'}`
+      }
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Soma uma chamada que abriu o navegador ao histórico: +1 em `chamadas` e, se um passo da prova falhou, +1 nas falhas dele. `passos` são
+ * os validados que a chamada rodou (com o `abrir` da `url_inicial`); o `n` do resultado conta a partir de 1 nessa mesma lista. Falha do
+ * login da ficha ou bloqueio (captcha, teto) não é "passo da QA": não entra nas falhas, só na contagem de chamadas.
+ */
+export function somarProvaAoHistorico(historico: HistoricoDeProvasDeTela, passos: readonly PassoDeTela[], resultado: ResultadoDeTela | undefined, pasta: string | undefined): HistoricoDeProvasDeTela {
+  const novo: HistoricoDeProvasDeTela = { chamadas: historico.chamadas + 1, falhas: { ...historico.falhas } }
+  const falhou = resultado?.passos.find((r) => r.fase === 'prova' && r.estado === 'falhou')
+  const passo = falhou ? passos[falhou.n - 1] : undefined
+  if (falhou && passo) {
+    const chave = chaveDoPassoDeTela(passo)
+    novo.falhas[chave] = { n: (historico.falhas[chave]?.n ?? 0) + 1, passo: falhou.descricao, ...(pasta ? { pasta } : {}) }
+  }
+  return novo
+}
+
+/** Lê o histórico de UMA rodada de QA; arquivo ausente ou torto vale como rodada sem histórico (nunca derruba a prova). */
+export function lerHistoricoDeProvas(pastaDaAtividade: string, rodada: number): HistoricoDeProvasDeTela {
+  try {
+    const todos = JSON.parse(readFileSync(join(pastaDaAtividade, ARQUIVO_LIMITES_DE_TELA), 'utf8')) as Record<string, Partial<HistoricoDeProvasDeTela>>
+    const h = todos[String(rodada)]
+    if (!h || typeof h.chamadas !== 'number' || typeof h.falhas !== 'object' || h.falhas === null) return historicoVazioDeTela()
+    return { chamadas: h.chamadas, falhas: h.falhas as HistoricoDeProvasDeTela['falhas'] }
+  } catch {
+    return historicoVazioDeTela()
+  }
+}
+
+export function gravarHistoricoDeProvas(pastaDaAtividade: string, rodada: number, historico: HistoricoDeProvasDeTela): void {
+  const arquivo = join(pastaDaAtividade, ARQUIVO_LIMITES_DE_TELA)
+  let todos: Record<string, HistoricoDeProvasDeTela> = {}
+  try {
+    todos = JSON.parse(readFileSync(arquivo, 'utf8')) as Record<string, HistoricoDeProvasDeTela>
+  } catch {
+    todos = {}
+  }
+  todos[String(rodada)] = historico
+  try {
+    mkdirSync(join(pastaDaAtividade, 'provas'), { recursive: true })
+    writeFileSync(arquivo, JSON.stringify(todos, null, 2) + '\n', 'utf8')
+  } catch {
+    // sem o arquivo o limite não vale, mas a prova que já rodou não pode falhar por isto
+  }
+}
+
 // ------------------------------------------------------------------------------------------------ a ficha do login
 
 /**
@@ -751,9 +897,25 @@ export function decidirLoginDaChamada(args: { entrarComo?: string; url?: string;
   return { ok: true }
 }
 
+/**
+ * Um roteiro de tela do projeto (item D do brief de 30/10, PENDENCIAS-V3 1.21): os passos de `testar_na_tela` que o Jean (ou a plataforma)
+ * já sabe que funcionam na tela — "criar OS pela tela", "abrir a OS N". Existe porque a QA da REIN procurou a tela em três atividades
+ * seguidas (menu "Nova OS" que não existe, campo de peça sem clicar em "Editar", botão fora do bloco): tudo estava no `.vue`, que ela não
+ * lê. Com o roteiro ela começa pelo que anda, e quando ele falha diz na nota o passo que mudou, em vez de reinventar o caminho.
+ */
+export type RoteiroDeTela = {
+  nome: string
+  /** O que o roteiro faz, em uma frase ("criar OS pela tela"). */
+  para: string
+  passos: PassoDeTela[]
+  nota?: string
+}
+
 export type ConfigNavegador = {
   hosts?: string[]
   logins: Record<string, LoginDeclarado>
+  /** Roteiros de tela do projeto (opcional); a ficha da QA os lista. Validados com `validarPassos`, como os passos da QA. */
+  roteiros?: RoteiroDeTela[]
   /**
    * G.29 melhorias por agente, bloco 5 (item 18, gravados pela tela de Configuração da web — `mikoshi-web/servidor/qa.ts`, que é a dona do esquema):
    * o ambiente de TESTE onde a QA pode agir (um nome do `ambientes.json`), se ela pode criar dado nele sem pedir o cartão ao Jean, os comandos
@@ -767,6 +929,8 @@ export type ConfigNavegador = {
 }
 
 export const ARQUIVO_NAVEGADOR = 'navegador.json'
+/** Quantos roteiros a ficha aceita: a ficha da QA os lista inteiros no estado da atividade. */
+export const MAX_ROTEIROS_DA_FICHA = 30
 
 export function caminhoDaConfigNavegador(pastaProjeto: string): string {
   return join(pastaIA(pastaProjeto), 'environment', ARQUIVO_NAVEGADOR)
@@ -827,14 +991,33 @@ export function validarConfigNavegador(bruto: unknown, origem = 'navegador.json'
       ...(listaDeHosts(l.hosts, `login "${nome}".hosts`) ? { hosts: listaDeHosts(l.hosts, `login "${nome}".hosts`) } : {})
     }
   }
+  const roteiros: RoteiroDeTela[] = []
+  if (o.roteiros !== undefined) {
+    if (!Array.isArray(o.roteiros)) throw erro('"roteiros" precisa ser uma lista de { nome, para, passos, nota? }')
+    if (o.roteiros.length > MAX_ROTEIROS_DA_FICHA) throw erro(`"roteiros" tem ${o.roteiros.length} itens; o máximo é ${MAX_ROTEIROS_DA_FICHA}`)
+    for (const [i, bruto] of o.roteiros.entries()) {
+      if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) throw erro(`roteiro ${i + 1}: precisa ser um objeto { nome, para, passos }`)
+      const r = bruto as Record<string, unknown>
+      const nome = typeof r.nome === 'string' ? r.nome.trim() : ''
+      if (!nome || nome.length > 80) throw erro(`roteiro ${i + 1}: falta "nome" (até 80 caracteres)`)
+      if (roteiros.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) throw erro(`roteiro "${nome}": o nome está repetido`)
+      const para = typeof r.para === 'string' ? r.para.trim() : ''
+      if (!para || para.length > 300) throw erro(`roteiro "${nome}": falta "para" (o que o roteiro faz, em uma frase de até 300 caracteres)`)
+      const v = validarPassos(r.passos)
+      if (!v.ok) throw erro(`roteiro "${nome}": ${v.motivo}`)
+      const nota = typeof r.nota === 'string' && r.nota.trim() ? r.nota.trim().slice(0, 600) : undefined
+      roteiros.push({ nome, para, passos: v.passos, ...(nota ? { nota } : {}) })
+    }
+  }
   const textoOuNada = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined)
-  const comandos = (v: unknown): string[] => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && c.trim() !== '').map((c) => c.trim()) : [])
+  const comandos =(v: unknown): string[] => (Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string' && c.trim() !== '').map((c) => c.trim()) : [])
   const brutoDados = o.dadosDeTeste && typeof o.dadosDeTeste === 'object' && !Array.isArray(o.dadosDeTeste) ? (o.dadosDeTeste as Record<string, unknown>) : null
   const ambienteDeTeste = textoOuNada(o.ambienteDeTeste)
   const observacoes = textoOuNada(o.observacoes)
   return {
     ...(hosts ? { hosts } : {}),
     logins,
+    ...(roteiros.length ? { roteiros } : {}),
     ...(ambienteDeTeste ? { ambienteDeTeste } : {}),
     ...(typeof o.podeCriarDados === 'boolean' ? { podeCriarDados: o.podeCriarDados } : {}),
     ...(brutoDados ? { dadosDeTeste: { criar: comandos(brutoDados.criar), limpar: comandos(brutoDados.limpar) } } : {}),
@@ -935,9 +1118,22 @@ export type ChamadaDeTela = {
   node?: string
   /** Folga entre o teto do filho e o `kill` do pai (o filho fecha o navegador sozinho no teto; o pai só entra se ele travar). */
   margemDoPaiMs?: number
+  /**
+   * O limite da rodada de QA (`avaliarLimiteDeProvas`): recebe os passos JÁ validados (com o `abrir` da `url_inicial`) e devolve o motivo
+   * da recusa, ou `null` para seguir. Roda depois das recusas de forma e de host e ANTES de criar a pasta e abrir o navegador.
+   */
+  antesDeAbrir?: (passos: readonly PassoDeTela[]) => string | null
 }
 
-export type RespostaDaTela = { ok: boolean; texto: string; pasta?: string; resultado?: ResultadoDeTela; recusada?: boolean }
+export type RespostaDaTela = {
+  ok: boolean
+  texto: string
+  pasta?: string
+  resultado?: ResultadoDeTela
+  recusada?: boolean
+  /** Os passos validados que o navegador recebeu (com o `abrir` da `url_inicial`): o `n` do resultado conta nesta lista. */
+  passos?: PassoDeTela[]
+}
 
 /**
  * Valida, cria a pasta, dispara o filho e devolve o resumo. Recusa (antes de abrir qualquer navegador) passo mal formado,
@@ -976,6 +1172,8 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
     if (!h.ok) return recusa(`passo ${i + 1} (abrir): ${h.motivo}`)
   }
   if (!login && passos[0].acao !== 'abrir') return recusa('sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)')
+  const limite = c.antesDeAbrir?.(passos) ?? null
+  if (limite) return recusa(limite)
 
   const agora = c.agora ?? new Date()
   const pasta = criarPastaDeTela(c.pastaDaAtividade, agora)
@@ -1002,9 +1200,9 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
     } catch {
       // sem o arquivo, o texto continua indo para a Arquiteta
     }
-    return { ok: false, texto, pasta }
+    return { ok: false, texto, pasta, passos }
   }
-  return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado }
+  return { ok: resultado.ok, texto: montarResumo(resultado), pasta, resultado, passos }
 }
 
 function rodarFilho(node: string, script: string, entrada: string, tetoMs: number): Promise<{ codigo: number | null; estourou: boolean; erro: string }> {

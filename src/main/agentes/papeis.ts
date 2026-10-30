@@ -171,6 +171,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     // PENDENCIAS-V2 item 7 (REIN 27/10: o techlead tentou `testar_na_tela`, que não é dele, antes de entregar à QA): `ver_tela` para
     // conferir que a tela subiu antes de `entregar_para_qa`. A PROVA de critério continua sendo da QA (`testar_na_tela`).
     'ver_tela',
+    // BK (1.36, 30/10): a conferência pós-publicação pela URL da ficha (GET /versao) é do techlead — a chamada foi negada e ele
+    // contornou com `curl` em consultar_ambiente. A PROVA de critério de API continua sendo da QA.
+    'chamar_api',
     'simular_guarda',
     'registrar_atividade'
   ],
@@ -314,11 +317,32 @@ export function chaveDeModelo(papel: Papel, momento?: Momento): ChaveDeModelo {
   return `arquiteta-${momento ?? 'plano'}` as ChaveDeModelo
 }
 
-/** O que a ponte sabe da atividade e que pesa na escolha do modelo: hoje só o modelo da QA que o plano escolheu (`plano.json.qa.modelo`). */
-export type ExtrasDoModelo = { modeloDaQa?: string | null }
+/**
+ * PENDENCIAS-V3 1.24 (AY) e 1.31 (BF), decisão do Jean na avaliação da quinta atividade da REIN (30/10): diagnóstico de ambiente e
+ * de contrato é do Opus; o Haiku fica só com a triagem de formato e escopo. Por quê: a triagem t-1 (Haiku) decidiu `git reset --hard`
+ * no servidor como fase de dev (contra a regra do Jean: nunca git no servidor) e a t-2 disse que o Web "não mudou" olhando só o
+ * `git log` (as fases estavam sem commit). Ler o servidor e o contrato é raciocínio, não rotina.
+ */
+export const RE_TRIAGEM_DE_AMBIENTE =
+  /servidor|homolog|produ[çc][ãa]o|publica|build|dist\b|git|\b50[0-9]\b|ambiente|reload|php-?fpm|opcache|contrato|rota|api\/v1|banco|sql|tabela/i
 
-/** O modelo da perna e, quando uma variável foi ignorada por descer abaixo do piso, o aviso que a ponte emite (evento `aviso`). */
-export type EscolhaDeModelo = { modelo: string; aviso?: string }
+/** O que a ponte lê de `triagem.json` (e do plano) para decidir se a triagem é de ambiente/contrato: o motivo, o `bloqueia` e se a fase citada é `tipo: 'ambiente'`. */
+export type TriagemParaOModelo = { motivo?: string | null; bloqueia?: boolean; faseDeAmbiente?: boolean }
+
+/** Por que esta triagem merece o modelo forte (o texto vai no evento `agente`, `modeloPorque`); `null` = triagem de formato/escopo, Haiku. */
+export function porqueATriagemPedeOModeloForte(t: TriagemParaOModelo | null | undefined): string | null {
+  if (!t) return null
+  if (t.faseDeAmbiente) return 'triagem de ambiente (a fase citada é de ambiente)'
+  if (t.motivo && RE_TRIAGEM_DE_AMBIENTE.test(t.motivo)) return 'triagem de ambiente ou contrato (o motivo fala de servidor, publicação, git, contrato ou banco)'
+  if (t.bloqueia === true) return 'triagem que bloqueia a execução (decisão cara se errar)'
+  return null
+}
+
+/** O que a ponte sabe da atividade e que pesa na escolha do modelo: o modelo da QA que o plano escolheu (`plano.json.qa.modelo`) e a triagem aberta. */
+export type ExtrasDoModelo = { modeloDaQa?: string | null; triagem?: TriagemParaOModelo | null }
+
+/** O modelo da perna e, quando uma variável foi ignorada por descer abaixo do piso, o aviso que a ponte emite (evento `aviso`); `porque` só quando a escolha saiu da regra padrão. */
+export type EscolhaDeModelo = { modelo: string; aviso?: string; porque?: string }
 
 /**
  * O modelo de cada perna (PLANO-G29 §5, revisto pelo item 18 de 28/10 e pelas decisões do Jean depois da rodada 0, 28/10). A ordem
@@ -331,7 +355,8 @@ export type EscolhaDeModelo = { modelo: string; aviso?: string }
  *     sem os dois, a reserva `MIKOSHI_ARQUITETA_MODELO_EXECUCAO` e, por fim, Sonnet;
  *  4. PO, plano e fechamento: o `modeloArg` da sessão (Opus, ou o capricho do Jean) e, sem ele, Opus — entender errado o pedido,
  *     planejar mal e fechar mal são os erros caros do fluxo;
- *  5. triagem: Haiku, e o `modeloArg` NÃO vale — o vigia relança a triagem passando Opus (a tabela dele ainda é a de antes) e isso
+ *  5. triagem: Haiku — salvo triagem de ambiente/contrato, que leva o modelo da Arquiteta do plano (ver `porqueATriagemPedeOModeloForte`) —
+ *     e o `modeloArg` NÃO vale para o Haiku — o vigia relança a triagem passando Opus (a tabela dele ainda é a de antes) e isso
  *     desfaria o padrão. A triagem decide sobre um pedido do techlead com o projeto já lido pelo plano (item 8), então é rotina.
  * O resultado vale por perna, não por papel: uma Arquiteta que retoma a sessão do plano (item 8) pode mudar de modelo entre os
  * momentos (o `resume` aceita `model`); o evento `agente` registra o da perna.
@@ -363,7 +388,11 @@ export function escolherModeloDoPapel(
     const doPlano = typeof extras.modeloDaQa === 'string' ? extras.modeloDaQa.trim() : ''
     return { modelo: doPlano || reserva || MODELO_PADRAO_QA }
   }
-  if (chave === 'arquiteta-triagem') return { modelo: MODELO_PADRAO_HAIKU }
+  if (chave === 'arquiteta-triagem') {
+    const porque = porqueATriagemPedeOModeloForte(extras.triagem)
+    if (porque) return { modelo: modeloArg || MODELO_PADRAO_ARQUITETA, porque }
+    return { modelo: MODELO_PADRAO_HAIKU }
+  }
   return { modelo: modeloArg || MODELO_PADRAO_ARQUITETA }
 }
 

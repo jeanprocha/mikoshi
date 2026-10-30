@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO de `src/main/receitaDePublicacao.ts` — PENDENCIAS-V3 1.30 (BE), 1.31 (BF) e 1.34 (BI), quinta atividade da REIN
+ * (30/10): a receita de publicação como dado da ficha, o build que falta no plano, o git proibido no servidor, o backup que a
+ * própria atividade criou e não apaga, o teto de escritas soltas e a pergunta ao Jean sobre o estado do servidor.
+ *
+ *   npm run test:receita-de-publicacao
+ */
+import { backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, ehGitDeEscrita, faseDeBuildQueFalta, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
+
+let falhou = 0
+function ok(nome, cond, detalhe = '') {
+  if (cond) console.log(`OK   - ${nome}`)
+  else {
+    falhou++
+    console.log(`ERRO - ${nome}${detalhe ? `\n       ${String(detalhe).slice(0, 500)}` : ''}`)
+  }
+}
+
+// A receita da REIN como o Jean a ditou em 29 e 30/10.
+const REIN = {
+  receita: [
+    'Api: enviar app, routes, config e database para <pasta>.novo; mv do atual para .pubNN e do .novo para o lugar; php artisan migrate --force, config:cache, route:cache.',
+    'Web: build de produção (npm ci; VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build; COMMIT.txt) copiado para provas/; enviar para web/6.6.0.novo; mv com backup .pubNN.',
+    'Conferir: GET /versao e grep do que mudou no bundle publicado; md5 das pastas contra a branch.'
+  ],
+  build: { Ctrle7Web: 'VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build' },
+  naoTocar: ['.env', 'storage', 'vendor'],
+  git: 'nunca',
+  reload: 'sudo systemctl reload php8.5-fpm',
+  backup: '.pub<NN>'
+}
+
+// O texto que o plano e a fase recebem.
+const t = textoDaReceita('homologacao', REIN)
+ok('texto da receita: cabeçalho com o ambiente, os passos numerados e as regras duras', t.startsWith('**Receita de publicação de "homologacao"') && t.includes('1. Api: enviar') && t.includes('3. Conferir') && t.includes('build ANTES de publicar: Ctrle7Web →') && t.includes('git do servidor NÃO se toca') && t.includes('`.pub<NN>`') && t.includes('`.env`, `storage`, `vendor`') && t.includes('`sudo systemctl reload php8.5-fpm` é do Jean'), t)
+ok('texto da receita sem regras: só os passos', !textoDaReceita('x', { receita: ['um'] }).includes('Regras:'))
+
+// O build que falta — o plano real da quinta atividade (8 fases, a 8 de ambiente, 4 do Web, nenhuma de build).
+const PLANO_REAL = [
+  { nome: 'Gateway: listarProdutos na api/v1 do Ctrl-e', instrucao: 'Em app/Contracts/ClienteLegado.php…', repositorio: 'Ctrle7Api' },
+  { nome: 'GET /pecas aceita a OS e devolve meta', instrucao: '…', repositorio: 'Ctrle7Api' },
+  { nome: 'Busca de peça da fonte ctrle pela rota do Ctrl-e', instrucao: '…', repositorio: 'Ctrle7Api' },
+  { nome: 'Web: chamada da busca de peça da OS', instrucao: 'Em src/api/catalogo.ts…', repositorio: 'Ctrle7Web' },
+  { nome: 'Tela da OS: busca de peça com sugestões', instrucao: '…', repositorio: 'Ctrle7Web' },
+  { nome: 'Nova OS de fonte ctrle não oferece peça', instrucao: '…', repositorio: 'Ctrle7Web' },
+  { nome: 'Pontos de prova (data-testid) para a QA', instrucao: '…', repositorio: 'Ctrle7Web' },
+  { nome: 'Publicar Api e Web em homologação, pedir o reload e limpar sobras', instrucao: 'Publicar a Api por troca de pastas e o Web…', tipo: 'ambiente' }
+]
+const falta = faseDeBuildQueFalta(PLANO_REAL, REIN)
+ok('plano real da quinta atividade: falta o build do Ctrle7Web antes da fase 8', falta && falta.repositorio === 'Ctrle7Web' && falta.fasePublicacao === 8 && falta.comando === REIN.build.Ctrle7Web, JSON.stringify(falta))
+ok('a recusa cita a fase de publicação, o repositório, o comando e o que acrescentar', recusaDeBuildQueFalta(falta, 'homologacao').includes('fase 8') && recusaDeBuildQueFalta(falta, 'homologacao').includes('Ctrle7Web') && recusaDeBuildQueFalta(falta, 'homologacao').includes('npm run build') && recusaDeBuildQueFalta(falta, 'homologacao').includes('sem-teste'))
+const COM_BUILD = [...PLANO_REAL.slice(0, 7), { nome: 'Build do Web para produção', instrucao: 'Na pasta Ctrle7Web: npm ci; VITE_BASE=… npm run build; copiar dist/ para provas/dist-pub31/', repositorio: 'Ctrle7Web' }, PLANO_REAL[7]]
+ok('com a fase de build antes da publicação: nada falta', faseDeBuildQueFalta(COM_BUILD, REIN) === null)
+ok('build depois da publicação não vale', faseDeBuildQueFalta([...PLANO_REAL, COM_BUILD[7]], REIN) !== null)
+ok('plano que não toca o Web: nada falta', faseDeBuildQueFalta([PLANO_REAL[0], PLANO_REAL[7]], REIN) === null)
+ok('plano sem fase de publicação: nada falta', faseDeBuildQueFalta(PLANO_REAL.slice(0, 7), REIN) === null)
+ok('ficha sem receita ou sem build: inerte', faseDeBuildQueFalta(PLANO_REAL, undefined) === null && faseDeBuildQueFalta(PLANO_REAL, { receita: ['x'] }) === null)
+
+// git no servidor.
+for (const c of ['git reset --hard HEAD', 'git reset --hard origin/homolog', 'git checkout -- .', 'git stash push -u -m limpeza', 'git pull --ff-only origin homolog', 'git fetch origin', 'cd x && git clean -fd']) ok(`git de escrita: ${c}`, ehGitDeEscrita(c))
+for (const c of ['git log --oneline -1', 'git status --short', 'git show HEAD:config/versao.php', 'git diff --stat', 'git rev-parse HEAD', 'git branch --show-current', 'ls -la', 'cat .git/HEAD']) ok(`leitura, não é git de escrita: ${c}`, !ehGitDeEscrita(c))
+
+// Os backups do plano real (11 passos) e o `rm` deles.
+const PASSOS = [
+  { tipo: 'comando', comando: 'mv /var/www/html/ctrle7/api/6.6.0/app /var/www/html/ctrle7/api/6.6.0/app.pub30a' },
+  { tipo: 'comando', comando: 'mv /var/www/html/ctrle7/api/6.6.0/app.novo /var/www/html/ctrle7/api/6.6.0/app' },
+  { tipo: 'comando', comando: 'mv /var/www/html/ctrle7/web/6.6.0 /var/www/html/ctrle7/web/6.6.0.pub30a' },
+  { tipo: 'enviar', origem: 'Ctrle7Web/dist', destino: '/var/www/html/ctrle7/web/6.6.0.novo' },
+  { tipo: 'comando', comando: 'php artisan migrate --force' },
+  { tipo: 'comando', comando: 'mv /srv/x/atual /srv/x/anterior-2026-10-30' }
+]
+const backups = backupsDoPlano(PASSOS)
+ok('backupsDoPlano: só os destinos de mv com cara de backup', JSON.stringify(backups) === JSON.stringify(['/var/www/html/ctrle7/api/6.6.0/app.pub30a', '/var/www/html/ctrle7/web/6.6.0.pub30a']), JSON.stringify(backups))
+ok('BACKUP_DE_PUBLICACAO casa .pub30a, .anterior, .anterior-x, .bak e não casa .novo nem a pasta no ar', BACKUP_DE_PUBLICACAO.test('x.pub30a') && BACKUP_DE_PUBLICACAO.test('6.6.0.anterior') && BACKUP_DE_PUBLICACAO.test('6.6.0.anterior-2026-10-30') && BACKUP_DE_PUBLICACAO.test('app.bak') && !BACKUP_DE_PUBLICACAO.test('app.novo') && !BACKUP_DE_PUBLICACAO.test('/var/www/html/ctrle7/web/6.6.0'))
+ok('o rm do plano de 01:10 (o Web de antes da atividade) é pego', backupQueOComandoApaga('rm -rf /var/www/html/ctrle7/web/6.6.0.pub30a', backups) === '/var/www/html/ctrle7/web/6.6.0.pub30a')
+ok('rm relativo (cd na pasta do ambiente) também é pego pelo fim do caminho', backupQueOComandoApaga('rm -rf app.pub30a', backups) === '/var/www/html/ctrle7/api/6.6.0/app.pub30a')
+ok('só apagar conta: mv por cima do backup (plano repetido) passa; rm de sobra antiga (pub29b) passa; ls não é apagar', backupQueOComandoApaga('mv /var/www/html/ctrle7/web/6.6.0 /var/www/html/ctrle7/web/6.6.0.pub30a', backups) === null && backupQueOComandoApaga('rm -rf /var/www/html/ctrle7/api/6.6.0/app.pub29b', backups) === null && backupQueOComandoApaga('ls /var/www/html/ctrle7/web/6.6.0.pub30a', backups) === null)
+ok('a recusa diz que é o volta-atrás e quando se apaga', recusaDeBackupApagado('/x/app.pub30a').includes('volta-atrás') && recusaDeBackupApagado('/x/app.pub30a').includes('publicação SEGUINTE'))
+
+// Escritas soltas.
+ok('teto de escritas soltas é 2 e a recusa manda para o plano com passos enviar/comando', MAX_ESCRITAS_SOLTAS_POR_FASE === 2 && recusaDeEscritaSolta('homologacao', 2, 'envio').includes('publicar_no_ambiente') && recusaDeEscritaSolta('homologacao', 2, 'envio').includes('"enviar"'))
+
+// A pergunta sobre o estado do servidor (a de 00:07:49 de 30/10) e as que não são.
+const P1 = 'A fase 8 precisa publicar o Web em homologação com o código da branch busca-de-peça (commit e8fd8af em origin/homolog, sem mudança desde lá). O dist/ em /var/www/html/ctrle7/web/6.6.0 existe e está atualizado para esse commit? Ou preciso gerar um dist/ novo?'
+const O1 = [{ rotulo: 'dist/ está OK, use o que tem', porque: 'A publicação anterior já deixou o dist/ pronto' }, { rotulo: 'Gerar dist/ novo nesta atividade', porque: '…' }, { rotulo: 'Conferir no servidor', porque: 'Você acessa o servidor remoto; confira se o dist/ está em e8fd8af e me volta a resposta' }]
+ok('a pergunta do dist/ é sobre o estado do servidor', perguntaSobreEstadoDoServidor(P1, O1) !== null, String(perguntaSobreEstadoDoServidor(P1, O1)))
+ok('só a opção "Conferir no servidor — você acessa" já basta', perguntaSobreEstadoDoServidor('Qual caminho prefere para o Ver mais?', [{ rotulo: 'Conferir no servidor', porque: 'Você acessa o servidor remoto e me diz' }]) !== null)
+ok('decisão de contrato não é pergunta sobre o servidor', perguntaSobreEstadoDoServidor('A fase 15 precisa corrigir tem_mais. Qual das três você aprova: campo na resposta, parâmetro novo ou Cache?', [{ rotulo: 'Adicionar campo à resposta', porque: 'GET /pecas devolve meta.itensNestaPagina' }, { rotulo: 'Front envia itens carregados', porque: '…' }]) === null)
+ok('pergunta de escopo não é pergunta sobre o servidor', perguntaSobreEstadoDoServidor('Troco o select por um campo de busca com sugestões, como o de cliente?', [{ rotulo: 'Campo de busca, como o de cliente', porque: '…' }, { rotulo: 'Manter o select', porque: '…' }]) === null)
+ok('a recusa manda medir com consultar_ambiente e cita o ambiente', recusaDePerguntaSobreOServidor('está atualizado', ['homologacao', 'teste05']).includes('consultar_ambiente') && recusaDePerguntaSobreOServidor('x', ['homologacao']).includes('"homologacao"'))
+
+// A fase 9 da triagem t-1 (git no servidor, sem "publicar") agora é pega; a correção de código que cita homologação, não.
+const FASE_9 = 'Limpar a árvore suja de homolog\nEm `/var/www/html/ctrle7/api/6.6.0` (repositório Ctrle7Api, branch homolog), descartar as mudanças não commitadas de publicações anteriores (`git reset --hard HEAD`) e atualizar para o topo de homolog (`git pull --ff-only origin homolog`).'
+ok('MEXE_NO_SERVIDOR casa a fase 9 de 30/10', MEXE_NO_SERVIDOR.test(FASE_9))
+ok('MEXE_NO_SERVIDOR casa "git pull … origin/homolog" e um caminho /srv/', MEXE_NO_SERVIDOR.test('Rode git pull no servidor de homologação') && MEXE_NO_SERVIDOR.test('Confira em /srv/app/atual se o arquivo existe'))
+ok('MEXE_NO_SERVIDOR não casa correção de código que cita homologação, nem caminho desta VPS', !MEXE_NO_SERVIDOR.test('Bug: GerarPendenciaDaOs chama o Ctrl-e sem o X-Sessao. A QA viu em homologação. Corrija o gateway e rode git log para citar o commit.') && !MEXE_NO_SERVIDOR.test('Copie dist/ para /home/jean/atividades/x/provas/dist-pub31/ sem commitar') && !MEXE_NO_SERVIDOR.test('git checkout -b feat/x a partir de develop e abra o PR'))
+
+console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: receita de publicação íntegra')
+process.exit(falhou ? 1 : 0)

@@ -54,6 +54,13 @@ export const TETOS_DOS_AGENTES = {
   /** G.29 melhorias por agente, bloco 4/5 — `ver_tela`: o texto visível devolvido (o inteiro, até 3.000, fica em `provas/qa/<n>/texto.txt`) e a espera do `esperar`. */
   textoDaTela: 4000,
   esperaDaTelaMs: 10_000,
+  /**
+   * `testar_na_tela` na perna da QA, por RODADA (quinta atividade da REIN, 30/10: 66 provas, 18 falhas, o "pare após 3" escrito no plano não
+   * foi seguido): o teto de chamadas que abrem o navegador e quantas falhas o MESMO passo (ação + alvo) aguenta antes de a ferramenta
+   * recusar a próxima. Quem mede é `avaliarLimiteDeProvas` (navegador.ts); o número mora aqui, como os demais tetos.
+   */
+  provasDeTelaPorRodada: 15,
+  falhasNoMesmoPassoDeTela: 3,
   /** `dados_de_teste`: a saída devolvida à QA (a inteira fica em `provas/qa/dados-<acao>-<n>.txt`). */
   saidaDosDadosDeTeste: 4000,
   /**
@@ -68,8 +75,111 @@ export const TETOS_DOS_AGENTES = {
   documentacaoArquivos: 10,
   documentacaoInstrucao: 1200,
   documentacaoMotivo: 300,
-  documentacaoInstrucaoCurta: 400
+  documentacaoInstrucaoCurta: 400,
+  /**
+   * PENDENCIAS-V3 1.36 (BK, 30/10): os tetos que só existiam como literal dentro de `arquiteta.ts` / `ferramenta*.ts` e que a
+   * quinta atividade da REIN descobriu um a um, NA recusa (20 recusas de forma, cada uma uma volta de modelo com ~200 mil de
+   * contexto). Agora moram aqui, e `linhaDosTetosDeTexto` os põe no prompt de cada papel — o número tem um lugar só.
+   */
+  /** `fraseParaOJean` das ferramentas que param a Arquiteta/PO esperando o Jean (era `LIMITE_FRASE_PARA_O_JEAN` em `ferramentaEstrita.ts`). */
+  fraseParaOJean: 400,
+  /** `perguntar_ao_jean` e as perguntas do gate da SPEC: o botão (`rotulo`, `recomendacao`) e a legenda (`porque`). */
+  rotuloDaOpcao: 40,
+  porqueDaOpcao: 200,
+  /** `aprovar_spec.perguntas[].texto`. */
+  perguntaDaSpec: 400,
+  /** `registrar_atividade`: o texto de uma seção (a SPEC é gravada por seção; 2.501 e 2.202 foram recusadas na quinta atividade) e o teto das seções de discovery. */
+  secaoDoRegistro: 2000,
+  secaoDeDiscovery: 3000,
+  historiaDaAtividade: 3000,
+  /** `aprovar_spec`: cada item de `dentro`, `fora` e `decisoes` (é um cartão, não a SPEC). */
+  itemDaSpecNoGate: 600,
+  /** `concluir_atividade` (`resultado`, `nao_confirmado`) e `cancelar_atividade` (`motivo`). */
+  resultadoDaConclusao: 1600,
+  /** A fase de `acrescentar_fase` / `responder_triagem` (decisão "fase"): instrução, teste e o motivo da fase acrescentada. */
+  instrucaoDaFase: 800,
+  testeDaFase: 300,
+  motivoDaFase: 300,
+  /** `decidir_teste.caso`: o NOME do caso, não a descrição (254 e 236 foram recusados na quinta atividade). */
+  casoDoTeste: 200,
+  /** `conferir_correcao.conferido`. */
+  conferidoDaCorrecao: 600,
+  /** `ver_tela.esperar`. */
+  esperarDaTela: 200,
+  /**
+   * PENDENCIAS-V3 1.33 (BH, 30/10): o teto de IMPASSE do dev. A fase 15 da quinta atividade da REIN ficou 53 min e US$ 7,42 com o dev
+   * provando que a instrução ("corrija a fórmula") não tinha correção, e terminou sem diff. Passou isto sem o dev alterar arquivo
+   * (desde o início da fase, ou desde a última escrita com ele dizendo que não tem saída), o harness interrompe a sessão e devolve a
+   * fase ao techlead como impasse. Quem mede é `avaliarImpasse` (impasse.ts); `intervaloDoImpasseMs` é de quanto em quanto tempo o
+   * harness reavalia (o dev pode ficar minutos sem emitir evento).
+   */
+  impasseDoExecutorMs: 15 * 60_000,
+  intervaloDoImpasseMs: 30_000
 } as const
+
+/**
+ * PENDENCIAS-V3 1.36 (BK, 30/10): a linha "Tetos de texto" que fecha a abertura de cada perna, logo abaixo de "Suas ferramentas nesta
+ * perna" (`ponte-arquiteta.mjs`, `comFerramentas`). Por quê: na quinta atividade da REIN 20 chamadas foram recusadas só por tamanho
+ * (motivo de triagem 727 e 965 contra 600, `caso` 254 e 236 contra 200, veredito 640 contra 400, SPEC 2.501 e 2.202 contra 2.000,
+ * rótulo de opção, `fraseParaOJean`, motivo de pendência) — cada recusa é uma volta de modelo com ~200 mil de contexto, e o limite só
+ * aparecia NA recusa. Os números são lidos de `TETOS_DOS_AGENTES` (nunca copiados à mão), então o prompt nunca diverge da ferramenta.
+ * Só entram as ferramentas que o papel TEM (`FERRAMENTAS_POR_PAPEL`). Papel/momento desconhecido: linha vazia.
+ */
+export function linhaDosTetosDeTexto(papel: string, momento?: string | null): string {
+  const T = TETOS_DOS_AGENTES
+  const chave = papel === 'arquiteta' ? `arquiteta-${momento ?? 'plano'}` : papel
+  const opcao = `perguntar_ao_jean: rótulo da opção e recomendacao ${T.rotuloDaOpcao}, legenda (porque) ${T.porqueDaOpcao}`
+  const frase = `fraseParaOJean ${T.fraseParaOJean}`
+  const registro = `registrar_atividade: ${T.secaoDoRegistro} por seção (${T.secaoDeDiscovery} na de discovery)`
+  const fase = `fase acrescentada: instrucao ${T.instrucaoDaFase}, teste ${T.testeDaFase}, motivo ${T.motivoDaFase}, padroes ${T.padroesPorFase} itens de ${T.padrao}`
+  const pendencia = `registrar_pendencias: titulo ${T.tituloDaPendencia}, motivo ${T.motivoDaPendencia}`
+  let itens: string[]
+  switch (chave) {
+    case 'po':
+      itens = [
+        registro,
+        `aprovar_spec: cada item de dentro/fora/decisoes ${T.itemDaSpecNoGate}, texto de cada pergunta ${T.perguntaDaSpec}, ${frase}`,
+        opcao
+      ]
+      break
+    case 'arquiteta-plano':
+      itens = [
+        `definir_fases: padroes ${T.padroesPorFase} itens de ${T.padrao} caracteres`,
+        `aprovar_plano: ${frase}`,
+        registro,
+        opcao
+      ]
+      break
+    case 'arquiteta-triagem':
+      itens = [`responder_triagem: texto ${T.textoDaTriagem}; ${fase}`, pendencia, registro, `${opcao}; ${frase}`]
+      break
+    case 'arquiteta-fechamento':
+      itens = [
+        `conferir_correcao: conferido ${T.conferidoDaCorrecao}`,
+        `concluir_atividade: resultado e nao_confirmado ${T.resultadoDaConclusao}, ${frase}`,
+        pendencia,
+        `documentar: instrucao ${T.documentacaoInstrucao}, motivo ${T.documentacaoMotivo}`,
+        registro,
+        `${opcao}; ${frase}`
+      ]
+      break
+    case 'techlead':
+      itens = [
+        `pedir_triagem: motivo ${T.motivoDaTriagem}`,
+        `decidir_teste: caso ${T.casoDoTeste} (o nome do caso), redundancia ${T.redundanciaDoTeste}`,
+        `julgar_fase: veredito ${T.veredito} (uma linha)`,
+        `registrar_achado: oQue ${T.oQueDoAchado}`,
+        `acrescentar_fase de correção: instrucao ${T.instrucaoDaCorrecao}, motivo ${T.motivoDaCorrecao}, no máximo ${T.correcoesDoTechlead} por atividade`
+      ]
+      break
+    case 'qa':
+      itens = [`ver_tela: esperar ${T.esperarDaTela}`, `o corpo de chamar_api e o texto de ver_tela voltam cortados em ${T.corpoDaApi} (o inteiro fica em provas/qa/)`]
+      break
+    default:
+      return ''
+  }
+  return `Tetos de texto (a ferramenta recusa acima disso; conte antes de mandar): ${itens.join('; ')}.`
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // TECHLEAD
@@ -153,7 +263,8 @@ export const DESCRICAO_ENTREGAR_VEREDITO_QA =
   `\`veredito\`: \`aprovado\` só se nenhum critério falhou — a QA não aprova parcialmente; \`reprovado\` exige ao menos um \`falhou\`. O que você achou FORA dos critérios vai em \`notas\` (nível, o quê, onde): nunca reprova por gosto, e as notas entram na fila de achados. ` +
   `Reprovado: cada critério que falhou vira uma fase de correção para o techlead (sem gate) e a atividade volta a ele. Aprovado: segue para o review final. São duas rodadas de QA por atividade; na terceira a ferramenta recusa e a Arquiteta pergunta ao Jean. Você não lê código, não conserta e não discute arquitetura — critério que a interface não prova é \`nao-testavel-aqui\`, com o motivo. ` +
   `IDS CONFERIDOS (item 5 da PENDENCIAS-V2; na REIN de 27/10 a QA provou C3 chamando de C1): a prova anexada precisa ser do tipo que o \`provaPor\` do critério diz — critério \`tela\` com pasta de testar_na_tela/ver_tela, \`api\` com pasta de chamar_api (provas/qa/<n> com requisicao.json); a ferramenta recusa "C1 é tela, mas a prova é de API: confira os ids". Critério \`codigo\`: nao-testavel-aqui é o esperado. O estado_da_atividade lista cada critério com o provaPor, o comoProvar da fase e a rota/login: siga-o, não procure a tela. ` +
-  `NOTAS SUPERADAS (D5 da rodada 0 da REIN, 28/10: a nota [bloqueia] falsa da rodada 1 sobreviveu ao aprovado da rodada 2 e travou o techlead e a conclusão): o veredito APROVADO fecha, com destino \`superada:rodada-N\`, as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada NÃO repetiu — o techlead e o concluir_atividade deixam de vê-las; nota que continua valendo você repete nesta rodada, com o mesmo texto. Português do Brasil sempre, inclusive nas notas e no relato.`
+  `NOTAS SUPERADAS (D5 da rodada 0 da REIN, 28/10: a nota [bloqueia] falsa da rodada 1 sobreviveu ao aprovado da rodada 2 e travou o techlead e a conclusão): o veredito APROVADO fecha, com destino \`superada:rodada-N\`, as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada NÃO repetiu — o techlead e o concluir_atividade deixam de vê-las; nota que continua valendo você repete nesta rodada, com o mesmo texto. ` +
+  `DADOS CRIADOS (quinta atividade da REIN, 30/10: a rodada 1 criou a OS 17 e a rodada 2 criou a 1018 em vez de reusá-la): toda criação de dado em ambiente hospedado vai em \`dados_criados\` ({ o_que, id, onde }); a rodada seguinte recebe a lista e REUSA. Português do Brasil sempre, inclusive nas notas e no relato.`
 
 export const DESCRICAO_CHAMAR_API =
   `Faz UMA requisição HTTP para provar um critério de API, sem ler código — a prova de API da QA, irmã de \`testar_na_tela\`. Só hosts DECLARADOS para o projeto (\`navegador.json\` da ficha: \`hosts\`, hosts dos logins, e os endereços dos ambientes do \`ambientes.json\`); outro host é recusado ANTES de qualquer conexão, com a lista do que vale. Só http e https. ` +
@@ -244,7 +355,7 @@ export const DESCRICAO_CONFERIR_CORRECAO =
   `A 2ª, com \`conferido\` (UMA linha, até 600 caracteres: o que a correção fez e o que não) e \`achados_resolvidos\` (os achados do final que ela resolveu: número da lista, "arquivo:linha" ou trecho), exige que a verificação mecânica das fases não tenha falha NOVA, dá baixa nos achados citados, grava "## Conferência da correção pela arquiteta" no REVIEW.md e \`conferenciaDaCorrecao\` no atividade.json, e derruba a marca "o review final não viu a correção" — só então concluir_atividade aceita. ` +
   `Não chame revisar_mudanca de novo (recusado: um final por atividade). O que a correção NÃO resolveu vira registrar_pendencias (ou pergunta ao Jean, se bloqueia); uma segunda rodada de correção não existe (acrescentar_fase origem review recusa).`
 
-export const ACRESCIMO_TESTAR_NA_TELA = `\n\nG.29 — esta é a ferramenta da QA: critério com \`provaPor: tela\` se prova aqui, um por vez, e a pasta \`provas/tela-<hora>\` vai em \`prova\` do critério no \`entregar_veredito_qa\`. Falha idêntica duas vezes seguidas é sistemática: não tente de novo, relate o \`bloqueio\` literal. RODADA 0 DA REIN (28/10, D1 e D3): numa URL do preview da atividade o login padrão é \`preview\` (a entrada de demonstração de subir_preview; sem usuário nem senha) e \`entrar_como\` com um login da ficha hospedada é RECUSADO lá ("no preview, entre pelo login preview"). \`ler\` a tela inteira devolve o texto POR CAMADAS — primeiro o que está sobreposto (diálogo, doca, painel: "[camada sobreposta]"), depois o "[principal]" (main), depois o "[resto da tela]" — até 6.000 caracteres, e o resumo diz "camada sobreposta: N caracteres"; \`esperar\`/\`conferir\` acham o texto também dentro desses nós, sem acento e sem caixa.`
+export const ACRESCIMO_TESTAR_NA_TELA = `\n\nG.29 — esta é a ferramenta da QA: critério com \`provaPor: tela\` se prova aqui, um por vez, e a pasta \`provas/tela-<hora>\` vai em \`prova\` do critério no \`entregar_veredito_qa\`. Falha idêntica duas vezes seguidas é sistemática: não tente de novo, relate o \`bloqueio\` literal. LIMITE DA RODADA (quinta atividade da REIN, 30/10: 66 provas, 18 falhas, e o "pare após 3" escrito no plano foi ignorado — o limite é desta ferramenta): na perna da QA, o MESMO passo (ação + alvo) que já falhou ${TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela} vezes na rodada e a prova de número ${TETOS_DOS_AGENTES.provasDeTelaPorRodada + 1} são RECUSADOS antes de abrir o navegador; a recusa diz o que fazer (outro seletor, outra rota, \`escolher\` para select, ou nao-testavel-aqui com o motivo). \`<select>\` nativo: passo \`escolher\` {alvo, opcao}, nunca \`teclar\` letra. RODADA 0 DA REIN (28/10, D1 e D3): numa URL do preview da atividade o login padrão é \`preview\` (a entrada de demonstração de subir_preview; sem usuário nem senha) e \`entrar_como\` com um login da ficha hospedada é RECUSADO lá ("no preview, entre pelo login preview"). \`ler\` a tela inteira devolve o texto POR CAMADAS — primeiro o que está sobreposto (diálogo, doca, painel: "[camada sobreposta]"), depois o "[principal]" (main), depois o "[resto da tela]" — até 6.000 caracteres, e o resumo diz "camada sobreposta: N caracteres"; \`esperar\`/\`conferir\` acham o texto também dentro desses nós, sem acento e sem caixa.`
 
 export const ACRESCIMO_PERGUNTAR_AO_JEAN = `\n\nUma decisão por pergunta (texto com mais de uma pergunta e pergunta repetida na atividade são recusados). Falha idêntica duas vezes seguidas é sistemática: "tentar de novo" não é a primeira opção, a pergunta cita o \`bloqueio\` da ferramenta literal e a hipótese vai marcada como hipótese. Na triagem, perguntar ao Jean é a terceira saída, e só vale se a decisão muda escopo ou risco de produção.`
 

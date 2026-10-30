@@ -680,7 +680,7 @@ export function paragrafoDasVerificacoesDaCasa(porRepositorio: ReadonlyArray<{ n
 
 /** Até quanto do diff das fases de correção volta na 1ª chamada; o resto fica em `fases/fase-N.diff`. */
 export const TETO_DO_DIFF_DA_CORRECAO = 20_000
-export const TETO_DO_CONFERIDO = 600
+export const TETO_DO_CONFERIDO: number = TETOS_DOS_AGENTES.conferidoDaCorrecao
 
 export const ESQUEMA_CONFERIR_CORRECAO = {
   fases: z

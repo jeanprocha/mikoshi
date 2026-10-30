@@ -195,7 +195,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead ganhou `acrescentar_fase` (só com origem techlead, limites medidos).
     // PENDENCIAS-V2 item 7 (28/10): `ver_tela` para conferir que a tela subiu antes de entregar à QA (a prova de critério segue da QA).
     // Decisão do Jean depois da rodada 0 (28/10): `decidir_teste` — o techlead decide o teste da fase antes de o dev escrever.
-    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'simular_guarda', 'registrar_atividade'],
+    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
     'ferramentas do techlead'
   )
   igual(
@@ -234,6 +234,24 @@ console.log('\n(b) modeloDoPapel — a régua por momento (item 18, 28/10)')
   igual(modeloDoPapel('arquiteta', 'fechamento', 'claude-opus-9', {}), 'claude-opus-9', 'fechamento usa o modelo do argumento')
   igual(modeloDoPapel('po', undefined, 'claude-opus-9', { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'x' }), 'claude-opus-9', 'a variável da execução não mexe na PO')
   igual(modeloDoPapel('arquiteta', 'triagem', OPUS, {}), HAIKU, 'triagem ignora o argumento (o vigia relança a triagem passando Opus)')
+  // PENDENCIAS-V3 1.24 (AY) e 1.31 (BF): a triagem de ambiente/contrato é do modelo forte; formato e escopo ficam no Haiku.
+  {
+    const forte = (triagem, arg) => escolherModeloDoPapel('arquiteta', 'triagem', arg, {}, { triagem })
+    igual(forte({ motivo: 'o campo X falha no teste', bloqueia: false, faseDeAmbiente: false }).modelo, HAIKU, 'triagem de rotina (nada de ambiente, não bloqueia): Haiku')
+    ok(forte({ motivo: 'o campo X falha no teste', bloqueia: false }).porque === undefined, 'triagem de rotina: sem "porque"')
+    ok(forte(null).modelo === HAIKU && forte(undefined).modelo === HAIKU, 'sem triagem lida (ponte velha, arquivo ilegível): Haiku de sempre')
+    for (const motivo of ['git reset --hard no servidor', 'o build do Web não está no plano', 'homologação devolve 502', 'o contrato da rota /api/v1/produtos mudou', 'reload do php-fpm e opcache', 'a tabela cabmov_osn não tem a coluna', 'dist/ velho', 'erro 503 na publicação']) {
+      const r = forte({ motivo, bloqueia: false })
+      ok(r.modelo === OPUS && /ambiente ou contrato/.test(r.porque ?? ''), `motivo "${motivo}": Opus, com o porquê`)
+    }
+    ok(forte({ motivo: 'o digital do campo', bloqueia: false }).modelo === OPUS, 'a regex é frouxa de propósito ("digital" casa "git"): erra para o lado do Opus, que custa pouco, e não do Haiku, que errou duas vezes')
+    ok(forte({ motivo: 'o campo X precisa de decisão', faseDeAmbiente: true }).modelo === OPUS && /fase citada é de ambiente/.test(forte({ motivo: 'x', faseDeAmbiente: true }).porque ?? ''), 'fase tipo ambiente (motivo neutro): Opus')
+    ok(forte({ motivo: 'o campo X precisa de decisão', bloqueia: true }).modelo === OPUS && /bloqueia a execução/.test(forte({ motivo: 'x', bloqueia: true }).porque ?? ''), 'bloqueia: true (motivo neutro): Opus')
+    igual(forte({ motivo: 'git', bloqueia: true }, 'claude-opus-9').modelo, 'claude-opus-9', 'o argumento do Jean vale para a triagem forte (como no plano); o Haiku não é herdado')
+    igual(escolherModeloDoPapel('arquiteta', 'triagem', undefined, { MIKOSHI_MODELO_ARQUITETA_TRIAGEM: 'modelo-x' }, { triagem: { motivo: 'git', bloqueia: true } }).modelo, 'modelo-x', 'a variável da triagem vence a regra')
+    igual(escolherModeloDoPapel('arquiteta', 'plano', undefined, {}, { triagem: { motivo: 'git', bloqueia: true } }).modelo, OPUS, 'a regra é só da triagem: o plano segue no que sempre foi')
+    ok(papeis.porqueATriagemPedeOModeloForte({ motivo: 'x', bloqueia: false }) === null && papeis.RE_TRIAGEM_DE_AMBIENTE.test('API/V1') && papeis.RE_TRIAGEM_DE_AMBIENTE.test('erro 500') && !papeis.RE_TRIAGEM_DE_AMBIENTE.test('erro 5000'), 'porqueATriagemPedeOModeloForte e a regex (\\b50[0-9]\\b não casa 5000)')
+  }
   igual(modeloDoPapel('techlead', undefined, 'claude-opus-9', {}), SONNET, 'techlead ignora o argumento')
   igual(modeloDoPapel('qa', undefined, 'claude-opus-9', {}), SONNET, 'QA ignora o argumento')
   // O piso do techlead (decisão do Jean, 28/10): Haiku em MIKOSHI_MODELO_TECHLEAD ou na reserva vale Sonnet, com aviso dizendo qual variável foi ignorada.
