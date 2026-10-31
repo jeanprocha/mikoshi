@@ -109,7 +109,7 @@ function cenario({ autonomia = null, decisoes = null, apelido = 'lab', atividade
  * (AskUserQuestion). No fim de cada mensagem, um `result`. Expõe `interrupt`, `return` e as `options` recebidas.
  */
 function dubleDoSdk(roteiro) {
-  const estado = { options: null, interrupcoes: 0, retornos: 0, decisoes: [] }
+  const estado = { options: null, interrupcoes: 0, retornos: 0, decisoes: [], mensagens: [] }
   function query({ prompt, options }) {
     estado.options = options
     let interromper = false
@@ -128,7 +128,8 @@ function dubleDoSdk(roteiro) {
       yield { type: 'system', subtype: 'init', session_id: options.resume ?? `sess-${Date.now()}`, model: options.model, cwd: options.cwd }
       for await (const m of prompt) {
         n++
-        const texto = m.message.content
+        estado.mensagens.push(m.message.content)
+        const texto = typeof m.message.content === 'string' ? m.message.content : m.message.content.map((b) => b.text ?? '').join('\n')
         let custo = 0.01
         const passos = roteiro(texto, n)
         for (const passo of passos) {
@@ -416,6 +417,50 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   const viva = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/home/jean/projetos/lab', home: '/home/jean', atividade: { slug: 'x', titulo: 'X', pasta: '/home/jean/atividades/x', viva: true } })
   ok('(9) o acréscimo da atividade fechada diz que ela fechou; o da viva, que está correndo', fechada.includes('JÁ FECHOU') && !fechada.includes('está correndo') && viva.includes('está correndo') && !viva.includes('JÁ FECHOU'))
   ok('(9) tipoDaChave e etiquetaDoContexto puras', M.tipoDaChave('principal') === 'principal' && M.tipoDaChave('ca-x') === 'atividade' && M.tipoDaChave('rein') === 'projeto' && M.etiquetaDoContexto(null) === null && M.etiquetaDoContexto({ tela: 'home' }).includes('HOME') && M.etiquetaDoContexto({ tela: 'projeto', apelido: 'z' }) === '[Você está na tela do projeto z.]' && M.etiquetaDoContexto({ tela: 'atividade', slug: 's' }).includes('atividade s'))
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(10) anexos: a imagem vira bloco de imagem, o texto vai por extenso, o resto só o caminho; o evento texto leva os anexos')
+{
+  const c = cenario()
+  const pasta = join(c.base, 'anexos')
+  mkdirSync(pasta, { recursive: true })
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+  writeFileSync(join(pasta, 'k1-print.png'), png)
+  writeFileSync(join(pasta, 'k2-log.txt'), 'linha 1\nlinha 2', 'utf8')
+  writeFileSync(join(pasta, 'k3-doc.pdf'), 'x', 'utf8')
+  const d = dubleDoSdk(() => [{ texto: 'vi' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  mkdirSync(c.base, { recursive: true })
+  const anexos = [
+    { nome: 'print.png', tipo: 'image/png', tamanho: png.length, arquivo: 'k1-print.png' },
+    { nome: 'log.txt', tipo: 'text/plain', tamanho: 15, arquivo: 'k2-log.txt' },
+    { nome: 'doc.pdf', tipo: 'application/pdf', tamanho: 1, arquivo: 'k3-doc.pdf' },
+    { nome: 'fora.txt', tipo: 'text/plain', tamanho: 1, arquivo: '../../segredo.txt' },
+    { nome: 'sumiu.txt', tipo: 'text/plain', tamanho: 1, arquivo: 'k9-sumiu.txt' }
+  ]
+  appendFileSync(join(c.base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto: 'olhe isto', contexto: { tela: 'home' }, anexos })}\n`, 'utf8')
+  await ate(() => ev('turno-fim').length === 1)
+  const blocos = d.estado.mensagens[0]
+  ok('(10) com anexo a mensagem é uma lista de blocos: o texto com a etiqueta primeiro', Array.isArray(blocos) && blocos[0].type === 'text' && blocos[0].text.includes('HOME') && blocos[0].text.endsWith('olhe isto'), JSON.stringify(blocos)?.slice(0, 200))
+  const img = blocos.find((b) => b.type === 'image')
+  ok('(10) a imagem vai como bloco de imagem em base64 com o tipo', img?.source.media_type === 'image/png' && Buffer.from(img.source.data, 'base64').equals(png))
+  ok('(10) o texto vai por extenso dentro de <anexo>, com o caminho', blocos.some((b) => b.type === 'text' && b.text.includes('<anexo nome="log.txt"') && b.text.includes('linha 1\nlinha 2')))
+  ok('(10) o resto (pdf) vai só como caminho, mandando usar o Read', blocos.some((b) => b.type === 'text' && b.text.includes('doc.pdf') && b.text.includes('Read')))
+  ok('(10) o anexo com caminho fora da pasta é ignorado; o que sumiu vira aviso e não derruba a conversa', !blocos.some((b) => b.text?.includes('segredo')) && blocos.some((b) => b.type === 'text' && b.text.includes('sumiu.txt') && b.text.includes('não pôde ser lido')))
+  ok('(10) o evento texto do Jean leva os anexos (sem os inválidos) e o contexto', ev('texto').find((e) => e.ator === 'jean')?.anexos?.length === 4 && ev('texto').find((e) => e.ator === 'jean')?.anexos?.[0]?.arquivo === 'k1-print.png')
+  // só um print, sem texto, também vale uma mensagem
+  appendFileSync(join(c.base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), anexos: [anexos[0]] })}\n`, 'utf8')
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(10) uma mensagem só com o print vale: o bloco de texto diz que não há texto', d.estado.mensagens[1][0].text.includes('sem texto'))
+  ok('(10) sem anexo a mensagem segue sendo texto puro', (() => { const t = M.conteudoDaMensagem({ texto: 'oi', etiqueta: null, anexos: [], pasta: '', ler: () => Buffer.alloc(0) }); return t === 'oi' })())
+  const grande = M.conteudoDaMensagem({ texto: 'x', etiqueta: null, anexos: [{ nome: 'g.txt', tipo: 'text/plain', tamanho: 1, arquivo: 'g.txt' }], pasta: '/p', ler: () => Buffer.from('a'.repeat(M.TETO_DO_TEXTO_ANEXO + 50)) })
+  ok('(10) texto grande vai cortado no teto e avisa onde está o resto', grande[1].text.includes('cortado="sim"') && grande[1].text.includes('o resto está no arquivo'))
+  await conv.parar()
+  await rodando
   c.limpar()
 }
 

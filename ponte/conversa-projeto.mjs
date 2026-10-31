@@ -154,6 +154,57 @@ export function etiquetaDoContexto(contexto, projetos = []) {
   return null
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Anexos (31/10): o Jean cola um print ou um texto, ou escolhe um arquivo, na caixa da conversa. A web guarda o arquivo em
+// `conversas/<chave>/anexos/<arquivo>` e a linha da fila traz `anexos: [{nome, tipo, tamanho, arquivo}]`. Aqui eles viram o que
+// o Claude lê: a imagem como bloco de imagem, o texto por extenso dentro de <anexo>, o resto só como caminho (o Read abre).
+// ---------------------------------------------------------------------------------------------------------------------
+export const TIPOS_DE_IMAGEM = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+export const TETO_DA_IMAGEM = 5 * 1024 * 1024
+export const TETO_DO_TEXTO_ANEXO = 100_000
+export const MAX_ANEXOS = 8
+const ARQUIVO_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,139}$/
+
+/** Os anexos de uma linha da fila, só os de forma conhecida (o nome do arquivo é só o nome: nunca um caminho). */
+export function anexosDaLinha(brutos) {
+  if (!Array.isArray(brutos)) return []
+  const certos = []
+  for (const a of brutos.slice(0, MAX_ANEXOS)) {
+    if (!a || typeof a !== 'object') continue
+    if (typeof a.arquivo !== 'string' || !ARQUIVO_RE.test(a.arquivo) || a.arquivo.includes('..')) continue
+    certos.push({ nome: typeof a.nome === 'string' && a.nome ? a.nome.slice(0, 120) : a.arquivo, tipo: typeof a.tipo === 'string' ? a.tipo : 'application/octet-stream', tamanho: Number.isFinite(a.tamanho) ? a.tamanho : 0, arquivo: a.arquivo })
+  }
+  return certos
+}
+
+/**
+ * O que o Claude lê de uma mensagem: sem anexo, o texto (com a etiqueta); com anexo, os blocos. `ler(caminho)` devolve o Buffer
+ * do arquivo (injetável: o lab não precisa de disco).
+ */
+export function conteudoDaMensagem({ texto, etiqueta, anexos, pasta, ler }) {
+  const cabeca = [etiqueta, texto].filter((t) => t && t.trim()).join('\n\n')
+  if (!anexos.length) return cabeca
+  const blocos = [{ type: 'text', text: cabeca || '(sem texto: veja os anexos)' }]
+  for (const a of anexos) {
+    const caminho = join(pasta, a.arquivo)
+    try {
+      const dados = ler(caminho)
+      if (TIPOS_DE_IMAGEM.includes(a.tipo) && dados.length <= TETO_DA_IMAGEM) {
+        blocos.push({ type: 'text', text: `[Anexo: imagem "${a.nome}", arquivo em ${caminho}]` }, { type: 'image', source: { type: 'base64', media_type: a.tipo, data: dados.toString('base64') } })
+      } else if (a.tipo.startsWith('text/') || a.tipo === 'application/json') {
+        const inteiro = dados.toString('utf8')
+        const corte = inteiro.length > TETO_DO_TEXTO_ANEXO
+        blocos.push({ type: 'text', text: `<anexo nome="${a.nome}" arquivo="${caminho}"${corte ? ' cortado="sim"' : ''}>\n${corte ? inteiro.slice(0, TETO_DO_TEXTO_ANEXO) : inteiro}\n</anexo>${corte ? `\n(o anexo "${a.nome}" passou de ${TETO_DO_TEXTO_ANEXO} caracteres: o resto está no arquivo)` : ''}` })
+      } else {
+        blocos.push({ type: 'text', text: `[Anexo: "${a.nome}" (${a.tipo}${TIPOS_DE_IMAGEM.includes(a.tipo) ? ', grande demais para ir na mensagem' : ''}), arquivo em ${caminho}: leia com o Read]` })
+      }
+    } catch (err) {
+      blocos.push({ type: 'text', text: `[Anexo "${a.nome}" não pôde ser lido (${String(err?.message || err).slice(0, 120)})]` })
+    }
+  }
+  return blocos
+}
+
 /** `conversa.autonomia` em `~/acessos/<apelido>/decisoes.json` (G.22, por projeto). Sem o campo: `perguntar`. */
 export function lerAutonomia(home, apelido, fs = { existsSync, readFileSync }) {
   const arq = join(home, 'acessos', apelido, 'decisoes.json')
@@ -368,7 +419,10 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       if (!l.trim()) continue
       try {
         const m = JSON.parse(l)
-        if (typeof m.texto === 'string' && m.texto.trim()) fila.push({ texto: m.texto, em: m.em ?? new Date(agora()).toISOString(), contexto: m.contexto && typeof m.contexto === 'object' ? m.contexto : null })
+        const anexos = anexosDaLinha(m.anexos)
+        // Texto ou anexo: uma mensagem só com um print vale.
+        if ((typeof m.texto === 'string' && m.texto.trim()) || anexos.length)
+          fila.push({ texto: typeof m.texto === 'string' ? m.texto : '', em: m.em ?? new Date(agora()).toISOString(), contexto: m.contexto && typeof m.contexto === 'object' ? m.contexto : null, anexos })
       } catch {
         // linha estragada: fica de fora
       }
@@ -394,10 +448,10 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       contextoAtual = m.contexto
       // R2: a etiqueta de contexto vai na frente do que o Claude lê; o transcrito guarda o texto do Jean e o `contexto` à parte.
       const etiqueta = etiquetaDoContexto(m.contexto, eu.projetos)
-      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.contexto ? { contexto: m.contexto } : {}) })
+      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.contexto ? { contexto: m.contexto } : {}), ...(m.anexos.length ? { anexos: m.anexos } : {}) })
       emitir({ event: 'turno-inicio', ...(m.contexto ? { contexto: m.contexto } : {}) })
       iniciarPulso()
-      yield { type: 'user', message: { role: 'user', content: etiqueta ? `${etiqueta}\n\n${m.texto}` : m.texto }, parent_tool_use_id: null, session_id: sessionId ?? '' }
+      yield { type: 'user', message: { role: 'user', content: conteudoDaMensagem({ texto: m.texto, etiqueta, anexos: m.anexos, pasta: join(BASE, 'anexos'), ler: readFileSync }) }, parent_tool_use_id: null, session_id: sessionId ?? '' }
     }
   }
 
