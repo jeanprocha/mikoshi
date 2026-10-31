@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# A receita LOCAL de implantação da ponte (docs/CONVERSA-NA-WEB.md §7, E3): do clone deste repositório na VPS
+# (`~/projetos/mikoshi`) para a ponte viva (`~/mikoshi-ponte`). É o que a Conversa do projeto `mikoshi` roda — sempre com o ok do
+# Jean no cartão — e o que o PC rodava à mão por scp até 30/10 (scratchpad `implantar-g29*.sh`).
+#
+#   bash scripts/implantar-ponte.sh conferir     # só compara: o que difere entre o clone (bundles recém-gerados) e a ponte viva
+#   bash scripts/implantar-ponte.sh implantar    # backup do que muda, troca, node --check, import real (com restauração se falhar), md5, COMMIT
+#
+# O que vai: os bundles gerados aqui (`build:ponte:*` do package.json, por `npx esbuild`), os `ponte/*.mjs` e `ponte/*.sh` soltos,
+# `ponte/metodologia.md` (a SEMENTE — e o VIVO `/home/jean/metodologia.md`, que é o que a Arquiteta lê: lição do g29ae, 30/10),
+# `ponte/mudancas-da-plataforma.md`, `scripts/medir-atividade.mjs` e `docs/referencias/*` (→ `referencias/`). O que NUNCA vai:
+# `LEIA-ME-MESA.md` e `persona.md` (vivos da VPS que não se tocam sem ok).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+PONTE="${MIKOSHI_PONTE:-$HOME/mikoshi-ponte}"
+VIVO="${MIKOSHI_METODOLOGIA_VIVA:-$HOME/metodologia.md}"
+ACAO="${1:-conferir}"
+TAG="$(date +%Y-%m-%d-%H%M)"
+COMMIT="$(git rev-parse --short HEAD)"
+
+if [ "$ACAO" != "conferir" ] && [ "$ACAO" != "implantar" ]; then
+  echo "uso: $0 conferir|implantar" >&2
+  exit 2
+fi
+if [ ! -d "$PONTE" ]; then
+  echo "a ponte viva não existe em $PONTE" >&2
+  exit 1
+fi
+
+echo "== bundles (esbuild, pelos scripts build:ponte:* do package.json)"
+node -e '
+const p = require("./package.json").scripts
+for (const [k, v] of Object.entries(p)) if (k.startsWith("build:ponte:")) console.log(v.replace(/^esbuild /, ""))
+' | while read -r args; do
+  # shellcheck disable=SC2086
+  npx esbuild $args >/dev/null 2>&1 || { echo "esbuild falhou: $args" >&2; exit 1; }
+done
+
+md5de() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
+
+# origem relativa ao repositório → destino relativo à ponte
+LISTA=()
+for f in ponte/*.bundle.mjs ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataforma.md; do
+  [ -f "$f" ] || continue
+  case "$(basename "$f")" in LEIA-ME-MESA.md|persona.md) continue ;; esac
+  LISTA+=("$f:$(basename "$f")")
+done
+[ -f scripts/medir-atividade.mjs ] && LISTA+=("scripts/medir-atividade.mjs:medir-atividade.mjs")
+for f in docs/referencias/*; do
+  [ -f "$f" ] && LISTA+=("$f:referencias/$(basename "$f")")
+done
+
+MUDAM=()
+for par in "${LISTA[@]}"; do
+  src="${par%%:*}"; dst="${par#*:}"
+  if [ ! -f "$PONTE/$dst" ] || [ "$(md5de "$src")" != "$(md5de "$PONTE/$dst")" ]; then
+    MUDAM+=("$par")
+    printf '  %-9s %s\n' "$([ -f "$PONTE/$dst" ] && echo difere || echo novo)" "$dst"
+  fi
+done
+VIVO_DIFERE=0
+if [ -f "$VIVO" ] && [ "$(md5de ponte/metodologia.md)" != "$(md5de "$VIVO")" ]; then VIVO_DIFERE=1; echo "  difere    $VIVO (o vivo da metodologia)"; fi
+if [ ${#MUDAM[@]} -eq 0 ] && [ $VIVO_DIFERE -eq 0 ]; then
+  echo "== nada difere: a ponte viva já é o commit $COMMIT (${#LISTA[@]} arquivos conferidos)"
+  [ "$ACAO" = "implantar" ] && echo "$COMMIT" > "$PONTE/COMMIT"
+  exit 0
+fi
+echo "== ${#MUDAM[@]} arquivo(s) diferem do vivo (commit do clone: $COMMIT)"
+[ "$ACAO" = "conferir" ] && exit 0
+
+echo "== sessões de pé?"
+tmux ls 2>/dev/null || echo "(nenhuma sessão tmux)"
+systemctl --user list-units --type=service --state=running --no-legend 2>/dev/null | awk '{print $1}' | grep -E '^mikoshi-' || true
+
+BACKUP="$PONTE/backup-$TAG-local"
+echo "== backup do que muda em $BACKUP"
+mkdir -p "$BACKUP/referencias"
+for par in "${MUDAM[@]}"; do
+  dst="${par#*:}"
+  [ -f "$PONTE/$dst" ] && cp "$PONTE/$dst" "$BACKUP/$dst"
+done
+[ -f "$PONTE/COMMIT" ] && cp "$PONTE/COMMIT" "$BACKUP/COMMIT"
+[ -f "$VIVO" ] && cp "$VIVO" "$BACKUP/metodologia.vivo.md"
+
+echo "== node --check nos .mjs que mudam"
+for par in "${MUDAM[@]}"; do
+  src="${par%%:*}"
+  case "$src" in *.mjs) node --check "$src" ;; *.sh) sh -n "$src" ;; esac
+done
+
+echo "== troca"
+mkdir -p "$PONTE/referencias"
+for par in "${MUDAM[@]}"; do
+  src="${par%%:*}"; dst="${par#*:}"
+  cp "$src" "$PONTE/$dst"
+  case "$dst" in *.sh) chmod +x "$PONTE/$dst" ;; esac
+done
+if [ $VIVO_DIFERE -eq 1 ] || printf '%s\n' "${MUDAM[@]}" | grep -q ':metodologia.md$'; then
+  cp ponte/metodologia.md "$VIVO"
+  echo "   metodologia: semente e vivo atualizados"
+fi
+
+echo "== import real dos bundles e dos .mjs que mudaram (restaura o backup se falhar)"
+IMPORTS=""
+for par in "${MUDAM[@]}"; do
+  dst="${par#*:}"
+  case "$dst" in
+    vigia.mjs|rodar-*|*.sh|medir-atividade.mjs|referencias/*) ;;
+    *.mjs) IMPORTS="$IMPORTS await import('./$dst');" ;;
+  esac
+done
+if [ -n "$IMPORTS" ] && ! (cd "$PONTE" && MIKOSHI_CONVERSA_SEM_MAIN=1 MIKOSHI_VIGIA_SEM_MAIN=1 node --input-type=module -e "$IMPORTS console.log('imports ok')" 2>&1 | grep -v Warning); then
+  echo "!! import falhou: restaurando o backup" >&2
+  cp -r "$BACKUP"/. "$PONTE"/
+  [ -f "$BACKUP/metodologia.vivo.md" ] && cp "$BACKUP/metodologia.vivo.md" "$VIVO"
+  exit 1
+fi
+
+echo "== md5 clone x vivo"
+for par in "${MUDAM[@]}"; do
+  src="${par%%:*}"; dst="${par#*:}"
+  a="$(md5de "$src")"; b="$(md5de "$PONTE/$dst")"
+  printf '  %s %s %s\n' "$([ "$a" = "$b" ] && echo igual || echo DIFERE)" "${a:0:12}" "$dst"
+done
+echo "$COMMIT" > "$PONTE/COMMIT"
+echo "== pronto: COMMIT=$COMMIT · backup em $BACKUP"
