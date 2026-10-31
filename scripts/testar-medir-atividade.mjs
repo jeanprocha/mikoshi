@@ -620,7 +620,11 @@ e(38, 2, 'pendencias-registradas', { ator: 'arquiteta', quantas: 2 })
 e(38, 20, 'atividade', {
   resumo: { projeto: 'lab', slug: SLUG, titulo: 'Medir teste', estado: 'concluida' }
 })
-e(38, 30, 'juiz-avaliou', { nota: 8 }) // depois de concluída: não é tempo da atividade (ver o fim da perna 5)
+e(38, 30, 'juiz-avaliou', { nota: 8, custoUsd: 0.05 }) // depois de concluída: não é tempo da atividade (ver o fim da perna 5)
+// A trilha de fundo, que cobra à parte das fases e da condução: 0,02 + 0,05 + 0,08 = 0,15 (o `pulou` sem sessão não cobra)
+e(38, 31, 'historiador-escreveu', { tipo: 'conclusao', custoUsd: 0.02 })
+e(38, 32, 'documentacao', { slug: SLUG, repositorio: 'Api', arquivos: ['docs/.IA/a.md'], custoUsd: 0.08 })
+e(38, 33, 'documentador-pulou', { slug: SLUG, repositorio: 'Web', motivo: 'clone sujo' })
 
 const ATIVIDADE = {
   apelido: 'lab',
@@ -1014,6 +1018,28 @@ igual(
   [0.8, 1.6, 0.15, 0.1]
 )
 perto('soma dos fase-fim: 0,30 + 0,25 + 0,20 + 0,60', c.custo.dosFilhosNosEventosUsd, 1.35)
+// O fundo cobra fora das fases e da condução: historiador 0,02 + juiz 0,05 + documentação 0,08; o `documentador-pulou`
+// sem custoUsd (pulou antes de chamar a sessão) não entra, e sem nenhum evento com custo o campo é null, não zero.
+perto('custo do fundo somado dos eventos (historiador + juiz + documentador)', c.custo.fundoUsd, 0.15)
+igual(
+  'sem evento de fundo com custo, fundoUsd é null',
+  analisar({
+    atividade: ATIVIDADE,
+    eventos: eventos
+      .filter((v) => !['historiador-escreveu', 'juiz-avaliou', 'documentacao'].includes(v.event))
+      .map((v, i) => ({ ...v, seq: i })),
+    spec: SPEC,
+    plano: PLANO,
+    qa: QA,
+    pendencias: PENDENCIAS
+  }).cabecalho.custo.fundoUsd,
+  null
+)
+confere(
+  'a seção de custo da tela traz a linha do fundo',
+  formatarTexto(r).split('\n').some((l) => l.startsWith('fundo') && l.includes('US$ 0,15')),
+  formatarTexto(r).split('\n').find((l) => l.startsWith('fundo'))
+)
 igual(
   'fases: 3 no total, 2 do plano (aprovado com 2), 1 acrescentada pela QA',
   [

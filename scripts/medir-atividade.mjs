@@ -56,6 +56,8 @@ const MOMENTOS_DO_FLUXO = ['po', 'arquiteta/plano', 'techlead', 'qa', 'arquiteta
 const ORIGENS_DE_FASE = ['plano', 'qa', 'review', 'triagem', 'techlead', 'ja-existia']
 /** Quem roda como processo filho: o custo deles é custo de fase, não de condução. */
 const FILHOS = ['executor', 'revisor', 'observador', 'documentacao']
+/** Os eventos da trilha de fundo que trazem o custo do próprio agente (historiador, juiz e documentador). */
+const EVENTOS_DO_FUNDO = ['historiador-escreveu', 'juiz-avaliou', 'documentacao', 'documentador-pulou']
 /** Os eventos que a ponte grava ao ABRIR uma perna, antes do `sessao` (ver `eventosDoSlug`). */
 const ABERTURA_DE_PERNA = new Set(['agente', 'hooks-da-perna', 'sessao-nova'])
 
@@ -982,6 +984,14 @@ export function analisar({
       : []
   const eventoDePendencias = eventos.filter((e) => e.event === 'pendencias-registradas')
   const custoDosFilhos = somar(fasesFim.map((e) => e.custoUsd))
+  // A trilha de fundo (docs/AVALIACAO-AGENTES.md, "O fundo é invisível"): historiador, juiz e documentador rodam fora das
+  // fases e fora da condução, então o custo deles não entra em `custoFasesUsd` nem em `custoPorPapelUsd` — só existe nos
+  // próprios eventos. Sem esta soma, o medir não sabia quanto custa o fundo. `documentador-pulou` às vezes vem sem custo
+  // (pulou antes de chamar a sessão): entra só quando traz o número.
+  const doFundo = eventos.filter(
+    (e) => EVENTOS_DO_FUNDO.includes(e.event) && Number.isFinite(e.custoUsd)
+  )
+  const fundoUsd = doFundo.length ? arredonda(somar(doFundo.map((e) => e.custoUsd))) : null
   const cabecalho = {
     titulo: a.titulo,
     slug: a.slug,
@@ -1021,7 +1031,9 @@ export function analisar({
       porPapelMedidoNosEventos: Object.fromEntries(
         Object.entries(custoPorPapelMedido).map(([k, v]) => [k, arredonda(v)])
       ),
-      dosFilhosNosEventosUsd: fasesFim.length ? arredonda(custoDosFilhos) : null
+      dosFilhosNosEventosUsd: fasesFim.length ? arredonda(custoDosFilhos) : null,
+      // O fundo (historiador, juiz, documentador): fora do total, das fases e da condução — é custo a mais, não parcela.
+      fundoUsd
     },
     fases: {
       total: fases.length,
@@ -1426,6 +1438,10 @@ export function formatarTexto(r, gabarito = null) {
     )
   }
   if (c.custo.conducaoFonte && !c.custo.porPapel.length) kv('', `fonte: ${c.custo.conducaoFonte}`)
+  kv(
+    'fundo',
+    `${fmtUsd(c.custo.fundoUsd)} (historiador, juiz e documentador de fundo, somados dos eventos deles: custo A MAIS, fora do total acima)`
+  )
   const f = c.fases
   kv(
     'fases',
