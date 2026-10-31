@@ -411,6 +411,9 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   let erro = null
   try { M.criarConversa({ home: c.home, apelido: 'ca-nao-existe', query: d.query, emitir: c.emitir, envelope, ...base }) } catch (e) { erro = e }
   ok('(9) atividade que não existe: criarConversa recusa com erro claro', erro && /nao-existe/.test(erro.message))
+  const fechada = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/home/jean/projetos/lab', home: '/home/jean', atividade: { slug: 'x', titulo: 'X', pasta: '/home/jean/backlog/x', viva: false } })
+  const viva = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/home/jean/projetos/lab', home: '/home/jean', atividade: { slug: 'x', titulo: 'X', pasta: '/home/jean/atividades/x', viva: true } })
+  ok('(9) o acréscimo da atividade fechada diz que ela fechou; o da viva, que está correndo', fechada.includes('JÁ FECHOU') && !fechada.includes('está correndo') && viva.includes('está correndo') && !viva.includes('JÁ FECHOU'))
   ok('(9) tipoDaChave e etiquetaDoContexto puras', M.tipoDaChave('principal') === 'principal' && M.tipoDaChave('ca-x') === 'atividade' && M.tipoDaChave('rein') === 'projeto' && M.etiquetaDoContexto(null) === null && M.etiquetaDoContexto({ tela: 'home' }).includes('HOME') && M.etiquetaDoContexto({ tela: 'projeto', apelido: 'z' }) === '[Você está na tela do projeto z.]' && M.etiquetaDoContexto({ tela: 'atividade', slug: 's' }).includes('atividade s'))
   c.limpar()
 }
