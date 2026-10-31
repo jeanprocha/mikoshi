@@ -203,3 +203,22 @@ o botão fixo "Conversa" em `Abas.tsx` ao lado de "Visão geral", o ramo em `App
 
 Tamanho: E1 e E2 um dia cada, E3 meio dia, E4 meio dia. O que esta sessão do PC faz: E2 inteira (é a web) e o desenho; E1 e
 E3 podem nascer aqui (o código da ponte ainda mora no PC até o clone existir) e, a partir da E3, a Conversa da Mikoshi assume.
+
+## 11. Revisão de 31/10: a sessão principal, a sessão da atividade e a Linha de passos
+
+Decisão do Jean (31/10 de madrugada, com as quatro etapas acima provadas): a Conversa por projeto vira **uma sessão principal**,
+sempre de pé, visível na home e nas páginas de projeto; cada atividade ganha **a sua própria sessão**, que nasce com ela; e a tela
+da atividade divide ao meio — o chat da atividade à esquerda e, à direita, a **Linha de passos** (a direção visual de setembro), que
+substitui a Frequência e a Rota.
+
+| # | Decisão | Por quê |
+|---|---|---|
+| R1 | **A sessão principal** (`mikoshi-conversa@principal`): Claude Code puro rodando em `/home/jean`, com raízes extras em todas as pastas de projeto, `~/claude`, `~/atividades`, `~/backlog`, `~/regua` e `~/mikoshi-ponte`. Uma conversa só, por dias; memória em `~/claude/principal/`. | É "a mesma conversa" em qualquer tela. |
+| R2 | **Etiqueta de contexto**: a web manda cada mensagem com `{tela: 'home'\|'projeto', apelido?}`; a ponte a põe na frente do texto que o Claude lê (`[Você está na tela do projeto REIN — /home/jean/projetos/rein]`) e a grava no evento `texto` do Jean (`contexto`), que a web mostra como uma etiqueta discreta. A autonomia (G.22) é a do projeto da etiqueta; na home, `perguntar`. | O Claude sabe onde o Jean está sem o Jean dizer. |
+| R3 | **O que a principal faz nos repositórios**: pode escrever, pelo cartão, mas o acréscimo do prompt fixa o critério do Jean — *o que é trabalho de entrega vira atividade pela "Nova atividade"; o que é ajuste ou melhoria que estamos discutindo ela faz direto, numa branch `conversa/<assunto>`*. Ela sempre diz qual dos dois é antes de mexer. | "Certas coisas são atividades, certas coisas são ajustes que nós estamos discutindo." |
+| R4 | **A sessão da atividade** (`mikoshi-conversa@ca-<slug>`): nasce quando a atividade nasce — o servidor da web sobe a unidade ao aceitar o pedido da "Nova atividade" e enfileira a primeira mensagem com o pedido e a pasta da atividade. Roda na pasta do projeto, com raízes extras na pasta da atividade e em `~/claude/<apelido>/atividades/<slug>/`. Escreve livremente na pasta da atividade e na dela; mexer nos repositórios enquanto a atividade corre é cartão com aviso ("o techlead está nesta branch"). Não é a Arquiteta e não responde os gates. Fechada a atividade, a sessão para e fica guardada. | Toda atividade começa do mesmo jeito; o chat dela já a conhece desde o pedido. |
+| R5 | **A tela da atividade**: 50/50 — à esquerda o chat da atividade (a mesma tela da Conversa); à direita a Linha de passos: uma linha por perna ou fase (número, nome, agente, estado, última ação, tempo, custo); clicar expande e mostra o que a Frequência mostrava daquele trecho, mais o teste decidido, o diff (`ver diff`) e a verificação. Plano, triagens, revisão, QA e fechamento são linhas do mesmo tipo. O pedido da Arquiteta fica no alto da coluna da direita; a gaveta continua para os documentos. | A Frequência corrida não cabia ao lado de um chat. |
+| R6 | **A home e a página do projeto**: o chat principal num painel à direita, da altura da tela, recolhível (a largura lembrada no navegador); o conteúdo de hoje à esquerda. Na atividade o painel some: o chat ali é o da atividade. | Sempre visível, sem roubar a tela. |
+| R7 | **A Conversa por projeto** (aba `/p/<a>/conversa`, de 31/10) deixa de existir: o módulo e a unidade são os mesmos, com `tipo`; as sessões de projeto já abertas ficam guardadas em `~/mikoshi-ponte/conversas/<apelido>/historico/`. | Uma sessão principal basta. |
+
+**Etapas**: R-ponte (tipos `principal` e `atividade`, etiqueta, nascimento com a atividade, lab); R-web-1 (painel do chat principal na home e no projeto, etiqueta, `ResumoProjeto.conversa` → estado da principal); R-web-2 (a tela da atividade dividida e a Linha de passos, com o chat da atividade); R-prova (uma atividade real nascendo com o chat; a principal na home e no projeto). Três a quatro dias.
