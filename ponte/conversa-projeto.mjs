@@ -101,7 +101,7 @@ export function acrescimoDoPrompt({ apelido, nome, pasta, home, ehMikoshi = fals
     `Você está na Conversa do projeto **${nome}** da web da Mikoshi, na VPS, na pasta \`${pasta}\`. Quem fala com você é o Jean, por qualquer dispositivo; ele vê cada ferramenta que você roda e aprova as que pedem cartão. Responda em português do Brasil.`,
     `Duas casas: \`${minha}/\` é sua (memória, notas, roteiros, rascunhos — ninguém mais escreve ali); \`${join(pasta, 'docs')}/\` é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi: proponha por atividade.`,
     `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. Você as lê, avalia e propõe. Para executar trabalho num repositório deste projeto, o Jean entrega um pedido pela "Nova atividade" da web; não mexa na branch de uma atividade em curso. Quando precisar escrever num repositório, use uma branch \`conversa/<assunto>\`.`,
-    `O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
+    `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
   if (ehMikoshi) {
     linhas.push(
@@ -380,13 +380,25 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
     ...(ehMikoshi ? { plataformaPorCartao: true } : {})
   })
 
+  /**
+   * O que o envelope avalia: a mesma entrada, com `~/` e `$HOME/` trocados pela home. O envelope lê o texto literal, e na prova
+   * E4 (31/10) `ls ~/backlog` caiu no piso como "fora da raiz" embora `/home/jean/backlog` esteja nas raízes extras. A ferramenta
+   * recebe a entrada original; só a decisão olha a expandida.
+   */
+  function paraOEnvelope(input) {
+    const exp = (t) => t.replace(/(^|[\s=:"'])~(?=\/|$)/g, `$1${home}`).replace(/\$HOME(?=\/|$)/g, home)
+    const saida = { ...(input ?? {}) }
+    for (const k of ['command', 'script', 'file_path', 'notebook_path', 'path']) if (typeof saida[k] === 'string') saida[k] = exp(saida[k])
+    return saida
+  }
+
   async function hookPreToolUse(entrada) {
     if (entrada?.hook_event_name !== 'PreToolUse') return {}
     const toolName = entrada.tool_name
     const input = entrada.tool_input ?? {}
     let decisao
     try {
-      decisao = envelope.decidir(toolName, input, ctxDoEnvelope())
+      decisao = envelope.decidir(toolName, paraOEnvelope(input), ctxDoEnvelope())
     } catch (err) {
       decisao = { acao: 'estacionar', motivo: `o envelope falhou: ${String(err?.message || err)}` }
     }
@@ -400,7 +412,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
         }
       }
     }
-    const classe = envelope.classificar(toolName, input)
+    const classe = envelope.classificar(toolName, paraOEnvelope(input))
     if (classe.classe === 'livre') return {}
     return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: 'A conversa decide pelo cartão.' } }
   }
@@ -424,7 +436,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
     if (toolName === 'AskUserQuestion') return perguntaDoClaude(input)
     let decisao
     try {
-      decisao = envelope.decidir(toolName, input ?? {}, ctxDoEnvelope())
+      decisao = envelope.decidir(toolName, paraOEnvelope(input), ctxDoEnvelope())
     } catch (err) {
       decisao = { acao: 'estacionar', motivo: `o envelope falhou: ${String(err?.message || err)}` }
     }
@@ -432,7 +444,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       emitir({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, por: 'piso', resumo: resumoDaChamada(toolName, input) })
       return { behavior: 'deny', message: `Fora do envelope desta conversa: ${decisao.motivo}.` }
     }
-    const classe = envelope.classificar(toolName, input ?? {})
+    const classe = envelope.classificar(toolName, paraOEnvelope(input))
     const chaveL = chaveDeLembranca(toolName, input, pasta)
     const resumo = resumoDaChamada(toolName, input)
     let d = decidirPermissao({ classe, decisao, autonomia, lembrada: lembradas.has(chaveL) })

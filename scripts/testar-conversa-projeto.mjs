@@ -235,6 +235,17 @@ console.log('\n(3) o piso do envelope nega sem cartão')
   ok('(3) cat .env: o hook nega (por: piso), sem cartão', ev('permissao-decidida').some((e) => e.por === 'piso' && e.acao === 'estacionar') && !c.temPergunta() && ev('permissao-pedida').length === 0 && d.estado.decisoes[0]?.via === 'hook', JSON.stringify(ev('permissao-decidida')))
   c.mandar('push')
   await ate(() => ev('turno-fim').length === 2)
+  // E4 (31/10): `ls ~/backlog` caía no piso porque o envelope lê o `~` literal; a conversa expande antes de perguntar.
+  const d2 = dubleDoSdk(() => [{ ferramenta: 'Bash', input: { command: 'ls ~/backlog | tail -5' }, saida: 'x' }])
+  const c2 = cenario()
+  const conv2 = M.criarConversa({ home: c2.home, apelido: 'lab', query: d2.query, emitir: c2.emitir, envelope, ...base })
+  const rodando2 = conv2.iniciar()
+  c2.mandar('liste')
+  await ate(() => c2.eventos.some((e) => e.event === 'turno-fim'))
+  ok('(3) `ls ~/backlog` com `~`: a raiz extra vale (não cai no piso) e passa como leitura', !c2.eventos.some((e) => e.event === 'permissao-decidida' && e.por === 'piso') && d2.estado.decisoes[0]?.ok === true, JSON.stringify(c2.eventos.filter((e) => e.event === 'permissao-decidida')))
+  await conv2.parar()
+  await rodando2
+  c2.limpar()
   ok('(3) git push sem branch: piso também (push com branch é cartão, não piso)', ev('permissao-decidida').filter((e) => e.por === 'piso').length === 2 && envelope.classificar('Bash', { command: 'git push origin conversa/x' }).classe === 'irreversivel' && envelope.decidir('Bash', { command: 'git push origin conversa/x' }, { raiz: c.pasta }).acao === 'liberar')
   await conv.parar()
   await rodando

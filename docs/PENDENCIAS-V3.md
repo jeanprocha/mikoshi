@@ -305,6 +305,13 @@ forma fora da nota de contrato; documentador com teto por repositório, "Não do
 (metas: condução < 35%, 0 perguntas na triagem, nenhuma `sessao-nova` por contexto, juiz ordenando igual ao humano). Fica para depois:
 `conferir_correcao` rodar a suíte (hoje aceita a medição); `medir` somando o custo do fundo; a dimensão "honestidade" do juiz.
 
+**Feito em 31/10 de madrugada (a Conversa, `docs/CONVERSA-NA-WEB.md`, decisão do Jean em 30/10):** E1 a E4 — Claude Code puro por
+projeto dentro da web, no lugar da Frequência: `ponte/conversa-projeto.mjs` + unidade `mikoshi-conversa@<apelido>`; a aba Conversa na
+web (rotas, SSE, cartão, caixa); o clone `~/projetos/mikoshi` na VPS com a receita local `scripts/implantar-ponte.sh` (a ponte passa a
+ser implantada pela VPS); as casas `~/claude/<apelido>/`; provado com o laboratorio, a REIN (avaliação da última atividade) e a
+Mikoshi (uma correção real com commit, push e implantação pela receita, todos por cartão). **Pendência do Jean:** o token do GitHub da
+VPS não acessa `jeanprocha/mikoshi` (403) — até lá o clone sincroniza pelo remoto `espelho` que o PC alimenta.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)
