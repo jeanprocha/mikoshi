@@ -39,10 +39,12 @@ done
 md5de() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
 
 # origem relativa ao repositório → destino relativo à ponte
+# `ponte/*.mjs` já inclui os bundles. A PERSONA (conversa.mjs, conversa.bundle.mjs, conversa.sh, mesa.bundle.mjs) tem instalador
+# próprio (`conversa.sh instalar`) e um serviço de pé: não vai por esta receita.
 LISTA=()
-for f in ponte/*.bundle.mjs ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataforma.md; do
+for f in ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataforma.md; do
   [ -f "$f" ] || continue
-  case "$(basename "$f")" in LEIA-ME-MESA.md|persona.md) continue ;; esac
+  case "$(basename "$f")" in LEIA-ME-MESA.md|persona.md|conversa.mjs|conversa.bundle.mjs|conversa.sh|mesa.bundle.mjs) continue ;; esac
   LISTA+=("$f:$(basename "$f")")
 done
 [ -f scripts/medir-atividade.mjs ] && LISTA+=("scripts/medir-atividade.mjs:medir-atividade.mjs")
