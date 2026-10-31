@@ -111,7 +111,8 @@ export function lerAtividade(home, slug, fs = { existsSync, readFileSync }) {
 
 /** O tipo pela chave (§11): `principal`, `ca-<slug>` (atividade) ou o apelido de um projeto. */
 export function tipoDaChave(apelido) {
-  if (apelido === 'principal') return 'principal'
+  // 31/10: o chat principal tem abas — `principal` é a primeira, `principal-<id>` as outras; todas são a sessão principal.
+  if (apelido === 'principal' || (typeof apelido === 'string' && /^principal-[a-z0-9]{1,20}$/.test(apelido))) return 'principal'
   if (typeof apelido === 'string' && apelido.startsWith('ca-')) return 'atividade'
   return 'projeto'
 }
