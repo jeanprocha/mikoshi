@@ -81,6 +81,79 @@ export function lerProjeto(home, apelido, fs = { existsSync, readFileSync }) {
   }
 }
 
+/** Todos os projetos de `projetos.json` (`[{apelido, pasta, nome}]`), para a sessão principal enxergar as pastas. */
+export function lerProjetos(home, fs = { existsSync, readFileSync }) {
+  const arq = join(home, 'mikoshi-web', 'projetos.json')
+  if (!fs.existsSync(arq)) return []
+  try {
+    const lista = JSON.parse(fs.readFileSync(arq, 'utf8'))
+    return (Array.isArray(lista) ? lista : []).filter((p) => p && typeof p.apelido === 'string' && typeof p.pasta === 'string').map((p) => ({ apelido: p.apelido, pasta: p.pasta, nome: typeof p.nome === 'string' && p.nome ? p.nome : p.apelido }))
+  } catch {
+    return []
+  }
+}
+
+/** A atividade `<slug>` em `~/atividades` (em curso) ou `~/backlog` (fechada): `{slug, apelido, titulo, estado, pasta, viva}`; `null` se não existe. */
+export function lerAtividade(home, slug, fs = { existsSync, readFileSync }) {
+  for (const [raiz, viva] of [[join(home, 'atividades'), true], [join(home, 'backlog'), false]]) {
+    const arq = join(raiz, slug, 'atividade.json')
+    if (!fs.existsSync(arq)) continue
+    try {
+      const a = JSON.parse(fs.readFileSync(arq, 'utf8'))
+      return { slug, apelido: typeof a.apelido === 'string' ? a.apelido : null, titulo: typeof a.titulo === 'string' ? a.titulo : slug, estado: typeof a.estado === 'string' ? a.estado : null, pasta: join(raiz, slug), viva }
+    } catch {
+      return null
+    }
+  }
+  return null
+}
+
+/** O tipo pela chave (§11): `principal`, `ca-<slug>` (atividade) ou o apelido de um projeto. */
+export function tipoDaChave(apelido) {
+  if (apelido === 'principal') return 'principal'
+  if (typeof apelido === 'string' && apelido.startsWith('ca-')) return 'atividade'
+  return 'projeto'
+}
+
+/**
+ * Quem é esta conversa (§11): a pasta onde roda, as raízes que enxerga, a casa dela e o que o prompt diz.
+ *  - `principal`: roda em `home`, enxerga todas as pastas de projeto, `~/claude`, atividades, backlog, régua e a ponte; casa `~/claude/principal`.
+ *  - `atividade` (`ca-<slug>`): roda na pasta do projeto da atividade; enxerga a pasta da atividade e a casa `~/claude/<apelido>/atividades/<slug>`.
+ *  - `projeto`: roda na pasta do projeto; casa `~/claude/<apelido>`.
+ */
+export function resolverIdentidade(home, apelido, fs = { existsSync, readFileSync }, projeto = null) {
+  const tipo = tipoDaChave(apelido)
+  const comuns = [join(home, 'claude'), join(home, 'atividades'), join(home, 'backlog'), join(home, 'regua'), join(home, 'mikoshi-ponte'), ...(typeof process.getuid === 'function' ? [`/tmp/claude-${process.getuid()}`] : [])]
+  if (tipo === 'principal') {
+    const projetos = lerProjetos(home, fs)
+    return { tipo, apelido, pasta: home, nome: 'Mikoshi', projetos, minha: join(home, 'claude', 'principal'), extras: [...projetos.map((p) => p.pasta), join(home, 'mikoshi-web'), ...comuns], ehMikoshi: true, apelidoDoProjeto: null, atividade: null }
+  }
+  if (tipo === 'atividade') {
+    const slug = apelido.slice(3)
+    const atividade = lerAtividade(home, slug, fs)
+    if (!atividade) throw new Error(`atividade "${slug}" não está em ${join(home, 'atividades')} nem em ${join(home, 'backlog')}`)
+    const proj = projeto ?? (atividade.apelido ? lerProjeto(home, atividade.apelido, fs) : null)
+    if (!proj) throw new Error(`a atividade "${slug}" não diz o projeto, ou ele não está em projetos.json`)
+    const minha = join(home, 'claude', proj.apelido, 'atividades', slug)
+    return { tipo, apelido, pasta: proj.pasta, nome: proj.nome, projetos: [proj], minha, extras: [atividade.pasta, minha, ...comuns], ehMikoshi: proj.apelido === 'mikoshi', apelidoDoProjeto: proj.apelido, atividade }
+  }
+  const proj = projeto ?? lerProjeto(home, apelido, fs)
+  if (!proj) throw new Error(`projeto "${apelido}" não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
+  return { tipo, apelido, pasta: proj.pasta, nome: proj.nome, projetos: [proj], minha: join(home, 'claude', apelido), extras: [join(home, 'claude', apelido), ...comuns], ehMikoshi: apelido === 'mikoshi', apelidoDoProjeto: apelido, atividade: null }
+}
+
+/** A etiqueta de contexto (R2): o que vai na frente do texto que o Claude lê. `null` sem contexto. */
+export function etiquetaDoContexto(contexto, projetos = []) {
+  if (!contexto || typeof contexto !== 'object') return null
+  if (contexto.tela === 'home') return '[Você está na HOME da web da Mikoshi — nenhum projeto aberto.]'
+  if (contexto.tela === 'projeto' && typeof contexto.apelido === 'string') {
+    const p = projetos.find((x) => x.apelido === contexto.apelido)
+    return `[Você está na tela do projeto ${p?.nome ?? contexto.apelido}${p ? ` — ${p.pasta}` : ''}.]`
+  }
+  if (contexto.tela === 'atividade' && typeof contexto.slug === 'string') return `[Você está na tela da atividade ${contexto.slug}.]`
+  return null
+}
+
 /** `conversa.autonomia` em `~/acessos/<apelido>/decisoes.json` (G.22, por projeto). Sem o campo: `perguntar`. */
 export function lerAutonomia(home, apelido, fs = { existsSync, readFileSync }) {
   const arq = join(home, 'acessos', apelido, 'decisoes.json')
@@ -94,18 +167,31 @@ export function lerAutonomia(home, apelido, fs = { existsSync, readFileSync }) {
   }
 }
 
-/** O acréscimo ao preset `claude_code` (§4). Curto e fixo; o resto é o Claude Code de sempre. */
-export function acrescimoDoPrompt({ apelido, nome, pasta, home, ehMikoshi = false }) {
-  const minha = join(home, 'claude', apelido)
+/** O acréscimo ao preset `claude_code` (§4 e §11). Curto e fixo; o resto é o Claude Code de sempre. Aceita a identidade de `resolverIdentidade` ou o molde antigo `{apelido, nome, pasta, home, ehMikoshi}`. */
+export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home, ehMikoshi = false, minha: minhaDada = null, projetos = [], atividade = null }) {
+  const minha = minhaDada ?? join(home, 'claude', apelido)
+  const abertura =
+    tipo === 'principal'
+      ? `Você é a conversa PRINCIPAL da web da Mikoshi, na VPS, rodando em \`${pasta}\`: a mesma conversa na home e em qualquer projeto. Cada mensagem do Jean vem com uma etiqueta dizendo em que tela ele está (home, ou um projeto); leia-a e responda sobre aquele lugar. Os projetos e as pastas deles: ${projetos.map((p) => `${p.nome} (\`${p.pasta}\`)`).join('; ') || 'nenhum registrado'}. Quem fala com você é o Jean, por qualquer dispositivo; ele vê cada ferramenta que você roda e aprova as que pedem cartão. Responda em português do Brasil.`
+      : tipo === 'atividade'
+        ? `Você é a conversa da ATIVIDADE **${atividade?.titulo ?? apelido}** (\`${atividade?.slug ?? ''}\`) do projeto **${nome}**, na VPS, rodando na pasta do projeto \`${pasta}\`. A pasta da atividade é \`${atividade?.pasta ?? ''}\` (SPEC.md, PLAN.md, fases/, provas/, historico.md, qa.json): é a sua fonte; você acompanha, explica e ajuda o Jean a decidir — você NÃO é a Arquiteta nem responde os gates dela. Quem fala com você é o Jean; ele vê cada ferramenta que você roda e aprova as que pedem cartão. Responda em português do Brasil.`
+        : `Você está na Conversa do projeto **${nome}** da web da Mikoshi, na VPS, na pasta \`${pasta}\`. Quem fala com você é o Jean, por qualquer dispositivo; ele vê cada ferramenta que você roda e aprova as que pedem cartão. Responda em português do Brasil.`
   const linhas = [
-    `Você está na Conversa do projeto **${nome}** da web da Mikoshi, na VPS, na pasta \`${pasta}\`. Quem fala com você é o Jean, por qualquer dispositivo; ele vê cada ferramenta que você roda e aprova as que pedem cartão. Responda em português do Brasil.`,
-    `Duas casas: \`${minha}/\` é sua (memória, notas, roteiros, rascunhos — ninguém mais escreve ali); \`${join(pasta, 'docs')}/\` é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi: proponha por atividade.`,
-    `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. Você as lê, avalia e propõe. Para executar trabalho num repositório deste projeto, o Jean entrega um pedido pela "Nova atividade" da web; não mexa na branch de uma atividade em curso. Quando precisar escrever num repositório, use uma branch \`conversa/<assunto>\`.`,
+    abertura,
+    tipo === 'principal'
+      ? `Duas casas: \`${minha}/\` é sua (memória, notas, roteiros, rascunhos — ninguém mais escreve ali); a \`docs/\` de cada pasta de projeto é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi.`
+      : `Duas casas: \`${minha}/\` é sua (memória, notas, roteiros, rascunhos — ninguém mais escreve ali); \`${join(pasta, 'docs')}/\` é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi: proponha por atividade.`,
+    tipo === 'principal'
+      ? `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. O critério do Jean para mexer em código: o que é TRABALHO DE ENTREGA (uma funcionalidade, uma correção que precisa de SPEC, prova e merge) vira atividade — você redige o pedido e ele o entrega pela "Nova atividade" da web; o que é AJUSTE ou MELHORIA que vocês estão discutindo você faz direto, numa branch \`conversa/<assunto>\`, pelo cartão. Diga qual dos dois é antes de mexer. Nunca mexa na branch de uma atividade em curso.`
+      : tipo === 'atividade'
+        ? `A atividade está correndo: o techlead e os devs da Mikoshi estão na branch dela, nos repositórios de \`${pasta}\`. Leia o que quiser; escreva livremente na pasta da atividade (\`observacoes/\`, \`provas/\`) e na sua casa; mexer nos repositórios enquanto ela corre é cartão com aviso, e só quando o Jean pedir. O que muda o plano ou o escopo é da Arquiteta: redija a mensagem e o Jean manda pelo recado da atividade.`
+        : `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. Você as lê, avalia e propõe. Para executar trabalho num repositório deste projeto, o Jean entrega um pedido pela "Nova atividade" da web; não mexa na branch de uma atividade em curso. Quando precisar escrever num repositório, use uma branch \`conversa/<assunto>\`.`,
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
   if (ehMikoshi) {
+    const repo = tipo === 'principal' ? `${join(home, 'projetos', 'mikoshi')}` : 'deste repositório'
     linhas.push(
-      `Este projeto é a própria plataforma. A ponte VIVA é \`${join(home, 'mikoshi-ponte')}\` e a web viva é \`${join(home, 'mikoshi-web')}\` (esta é implantada pelo PC do Jean, não por você). Implantar a ponte é pela receita \`scripts/implantar-ponte.sh\` deste repositório — sempre com backup e md5, e só com o ok do Jean no cartão.`
+      `${tipo === 'principal' ? 'O projeto Mikoshi é a própria plataforma' : 'Este projeto é a própria plataforma'}. A ponte VIVA é \`${join(home, 'mikoshi-ponte')}\` e a web viva é \`${join(home, 'mikoshi-web')}\` (esta é implantada pelo PC do Jean, não por você). Implantar a ponte é pela receita \`scripts/implantar-ponte.sh\` ${tipo === 'principal' ? `do clone em \`${repo}\`` : repo} — sempre com backup e md5, e só com o ok do Jean no cartão.`
     )
   }
   return linhas.join('\n\n').slice(0, TETO_DO_ACRESCIMO)
@@ -189,13 +275,13 @@ function textoDoResultado(conteudo) {
  * @param {Function} [o.agora]
  */
 export function criarConversa({ home, apelido, query, emitir, envelope, projeto = null, modelo = null, agora = () => Date.now(), timeoutCartaoMs = TIMEOUT_CARTAO_MS, pulsoMs = PULSO_MS, pollMs = POLL_MS }) {
-  const proj = projeto ?? lerProjeto(home, apelido)
-  if (!proj) throw new Error(`projeto "${apelido}" não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
-  const pasta = proj.pasta
-  const ehMikoshi = apelido === 'mikoshi'
+  // §11: a chave diz o tipo — `principal`, `ca-<slug>` ou o apelido de um projeto.
+  const eu = resolverIdentidade(home, apelido, { existsSync, readFileSync }, projeto)
+  const pasta = eu.pasta
+  const ehMikoshi = eu.ehMikoshi
   const SESSOES = join(home, 'mikoshi-ponte', 'sessoes')
   const BASE = join(home, 'mikoshi-ponte', 'conversas', apelido)
-  const MINHA = join(home, 'claude', apelido)
+  const MINHA = eu.minha
   const chave = `${PREFIXO}${apelido}`
   const ARQ_PERGUNTA = join(SESSOES, `${chave}.pergunta.json`)
   const ARQ_RESPOSTA = join(SESSOES, `${chave}.resposta.json`)
@@ -228,7 +314,11 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
   const model = MODELOS[modeloEscolhido] ?? MODELOS[MODELO_PADRAO]
   const sessaoAnterior = lerJson(ARQ_SESSAO, null)
   const lembradas = new Set(lerJson(ARQ_PERMISSOES, { lembradas: [] }).lembradas ?? [])
-  const autonomia = lerAutonomia(home, apelido)
+  // A autonomia (G.22) é a do projeto: fixa na conversa de projeto e de atividade; na principal, a do projeto da etiqueta da
+  // mensagem em curso (`perguntar` na home).
+  const autonomiaFixa = eu.apelidoDoProjeto ? lerAutonomia(home, eu.apelidoDoProjeto) : 'perguntar'
+  let contextoAtual = null
+  const autonomia = () => (eu.tipo === 'principal' ? (contextoAtual?.apelido ? lerAutonomia(home, contextoAtual.apelido) : 'perguntar') : autonomiaFixa)
 
   let sessionId = sessaoAnterior?.sessionId ?? null
   let q = null
@@ -276,7 +366,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       if (!l.trim()) continue
       try {
         const m = JSON.parse(l)
-        if (typeof m.texto === 'string' && m.texto.trim()) fila.push({ texto: m.texto, em: m.em ?? new Date(agora()).toISOString() })
+        if (typeof m.texto === 'string' && m.texto.trim()) fila.push({ texto: m.texto, em: m.em ?? new Date(agora()).toISOString(), contexto: m.contexto && typeof m.contexto === 'object' ? m.contexto : null })
       } catch {
         // linha estragada: fica de fora
       }
@@ -299,10 +389,13 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
       const m = fila.shift()
       interrompido = false
       turnoEmCurso = true
-      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em })
-      emitir({ event: 'turno-inicio' })
+      contextoAtual = m.contexto
+      // R2: a etiqueta de contexto vai na frente do que o Claude lê; o transcrito guarda o texto do Jean e o `contexto` à parte.
+      const etiqueta = etiquetaDoContexto(m.contexto, eu.projetos)
+      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.contexto ? { contexto: m.contexto } : {}) })
+      emitir({ event: 'turno-inicio', ...(m.contexto ? { contexto: m.contexto } : {}) })
       iniciarPulso()
-      yield { type: 'user', message: { role: 'user', content: m.texto }, parent_tool_use_id: null, session_id: sessionId ?? '' }
+      yield { type: 'user', message: { role: 'user', content: etiqueta ? `${etiqueta}\n\n${m.texto}` : m.texto }, parent_tool_use_id: null, session_id: sessionId ?? '' }
     }
   }
 
@@ -376,7 +469,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
   const ctxDoEnvelope = () => ({
     raiz: pasta,
     somenteLeitura: false,
-    raizesExtras: [MINHA, join(home, 'atividades'), join(home, 'backlog'), join(home, 'regua'), join(home, 'mikoshi-ponte'), join(home, 'claude'), ...(typeof process.getuid === 'function' ? [`/tmp/claude-${process.getuid()}`] : [])],
+    raizesExtras: [MINHA, ...eu.extras],
     ...(ehMikoshi ? { plataformaPorCartao: true } : {})
   })
 
@@ -447,7 +540,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
     const classe = envelope.classificar(toolName, paraOEnvelope(input))
     const chaveL = chaveDeLembranca(toolName, input, pasta)
     const resumo = resumoDaChamada(toolName, input)
-    let d = decidirPermissao({ classe, decisao, autonomia, lembrada: lembradas.has(chaveL) })
+    let d = decidirPermissao({ classe, decisao, autonomia: autonomia(), lembrada: lembradas.has(chaveL) })
     if (d.acao === 'perguntar') {
       emitir({ event: 'permissao-pedida', toolName, classe: classe.classe, motivo: d.motivo, resumo })
       const resposta = await perguntar({
@@ -581,13 +674,13 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
     relogios.push(() => clearInterval(poll))
     observarInterrupcao()
     lerEntrada()
-    emitir({ event: 'conversa-aberta', apelido, pasta, modelo: model, autonomia, retomada: !!sessionId, lembradas: lembradas.size })
+    emitir({ event: 'conversa-aberta', apelido, tipo: eu.tipo, pasta, modelo: model, autonomia: autonomiaFixa, retomada: !!sessionId, lembradas: lembradas.size, ...(eu.atividade ? { slug: eu.atividade.slug, titulo: eu.atividade.titulo } : {}) })
     q = query({
       prompt: mensagens(),
       options: {
         cwd: pasta,
         model,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: acrescimoDoPrompt({ apelido, nome: proj.nome, pasta, home, ehMikoshi }) },
+        systemPrompt: { type: 'preset', preset: 'claude_code', append: acrescimoDoPrompt({ ...eu, home }) },
         settingSources: ['user', 'project'],
         permissionMode: 'default',
         canUseTool,
@@ -636,7 +729,7 @@ export function criarConversa({ home, apelido, query, emitir, envelope, projeto 
     }
   }
 
-  return { iniciar, parar, perguntar, canUseTool, hookPreToolUse, lerEntrada, estado: () => ({ sessionId, turnoEmCurso, fila: fila.length, lembradas: [...lembradas], autonomia, model }) }
+  return { iniciar, parar, perguntar, canUseTool, hookPreToolUse, lerEntrada, identidade: eu, estado: () => ({ sessionId, turnoEmCurso, fila: fila.length, lembradas: [...lembradas], autonomia: autonomia(), model, tipo: eu.tipo }) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -651,6 +744,10 @@ async function main() {
   }
   const home = homedir()
   const enviar = (msg) => process.stdout.write(`${JSON.stringify({ em: new Date().toISOString(), ator: 'claude', ...msg })}\n`)
+  if (!/^[a-z0-9][a-z0-9._-]{0,200}$/.test(apelido)) {
+    enviar({ event: 'erro', mensagem: `chave inválida: "${apelido}"` })
+    process.exit(2)
+  }
   let envelope
   try {
     const mod = await import('./envelope.bundle.mjs')

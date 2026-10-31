@@ -62,7 +62,7 @@ async function ate(cond, ms = 4000) {
 // ----------------------------------------------------------------------------------------------------------------------
 // O cenário: um `home` com projetos.json, a pasta do projeto, e o dublê do SDK.
 // ----------------------------------------------------------------------------------------------------------------------
-function cenario({ autonomia = null, decisoes = null } = {}) {
+function cenario({ autonomia = null, decisoes = null, apelido = 'lab', atividade = null, outro = false } = {}) {
   const raiz = mkdtempSync(join(tmpdir(), 'conversa-teste-'))
   const home = join(raiz, 'home')
   const pasta = join(home, 'projetos', 'lab')
@@ -70,7 +70,17 @@ function cenario({ autonomia = null, decisoes = null } = {}) {
   mkdirSync(join(home, 'mikoshi-web'), { recursive: true })
   writeFileSync(join(pasta, 'src', 'a.txt'), 'a\n', 'utf8')
   writeFileSync(join(pasta, '.env'), 'SEGREDO=1\n', 'utf8')
-  writeFileSync(join(home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta, nome: 'Laboratório' }]), 'utf8')
+  const projetos = [{ apelido: 'lab', pasta, nome: 'Laboratório' }]
+  if (outro) {
+    mkdirSync(join(home, 'projetos', 'outro'), { recursive: true })
+    projetos.push({ apelido: 'outro', pasta: join(home, 'projetos', 'outro'), nome: 'Outro' })
+  }
+  writeFileSync(join(home, 'mikoshi-web', 'projetos.json'), JSON.stringify(projetos), 'utf8')
+  if (atividade) {
+    // `~/atividades/<slug>/atividade.json`, como a ponte grava
+    mkdirSync(join(home, 'atividades', atividade, 'observacoes'), { recursive: true })
+    writeFileSync(join(home, 'atividades', atividade, 'atividade.json'), JSON.stringify({ slug: atividade, apelido: 'lab', titulo: 'Teste um', estado: 'em-curso' }), 'utf8')
+  }
   if (autonomia || decisoes) {
     mkdirSync(join(home, 'acessos', 'lab'), { recursive: true })
     writeFileSync(join(home, 'acessos', 'lab', 'decisoes.json'), JSON.stringify({ decisoes: decisoes ?? [], ...(autonomia ? { conversa: { autonomia } } : {}) }), 'utf8')
@@ -78,17 +88,18 @@ function cenario({ autonomia = null, decisoes = null } = {}) {
   const eventos = []
   const emitir = (ev) => eventos.push(ev)
   const sessoes = join(home, 'mikoshi-ponte', 'sessoes')
-  const base = join(home, 'mikoshi-ponte', 'conversas', 'lab')
-  const mandar = (texto) => {
+  const base = join(home, 'mikoshi-ponte', 'conversas', apelido)
+  const PERG = join(sessoes, `cp-${apelido}.pergunta.json`)
+  const mandar = (texto, contexto = null) => {
     mkdirSync(base, { recursive: true })
-    appendFileSync(join(base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto })}\n`, 'utf8')
+    appendFileSync(join(base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto, ...(contexto ? { contexto } : {}) })}\n`, 'utf8')
   }
   const responder = (texto, id) => {
-    const pergunta = JSON.parse(readFileSync(join(sessoes, 'cp-lab.pergunta.json'), 'utf8'))
-    writeFileSync(join(sessoes, 'cp-lab.resposta.json'), JSON.stringify({ id: id ?? pergunta.id, texto, aprovado: /^permitir/i.test(texto) }), 'utf8')
+    const pergunta = JSON.parse(readFileSync(PERG, 'utf8'))
+    writeFileSync(join(sessoes, `cp-${apelido}.resposta.json`), JSON.stringify({ id: id ?? pergunta.id, texto, aprovado: /^permitir/i.test(texto) }), 'utf8')
   }
-  const temPergunta = () => existsSync(join(sessoes, 'cp-lab.pergunta.json'))
-  const lerPergunta = () => JSON.parse(readFileSync(join(sessoes, 'cp-lab.pergunta.json'), 'utf8'))
+  const temPergunta = () => existsSync(PERG)
+  const lerPergunta = () => JSON.parse(readFileSync(PERG, 'utf8'))
   return { raiz, home, pasta, eventos, emitir, sessoes, base, mandar, responder, temPergunta, lerPergunta, limpar: () => rmSync(raiz, { recursive: true, force: true }) }
 }
 
@@ -334,6 +345,74 @@ console.log('\n(7) puras')
   ok('(7) lerProjeto e lerAutonomia leem os arquivos; projeto que não existe é null; autonomia inválida é perguntar', M.lerProjeto(c.home, 'lab')?.nome === 'Laboratório' && M.lerProjeto(c.home, 'x') === null && M.lerAutonomia(c.home, 'lab') === 'tudo' && M.lerAutonomia(c.home, 'x') === 'perguntar')
   c.limpar()
   ok('(7) NEGADAS_NA_CONVERSA: sem Agent/Task/AskUserQuestion; com ScheduleWakeup, EnterPlanMode, SendMessage', !M.NEGADAS_NA_CONVERSA.includes('Agent') && !M.NEGADAS_NA_CONVERSA.includes('Task') && !M.NEGADAS_NA_CONVERSA.includes('AskUserQuestion') && ['ScheduleWakeup', 'EnterPlanMode', 'SendMessage'].every((n) => M.NEGADAS_NA_CONVERSA.includes(n)))
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(8) a sessão principal (§11 R1–R3): etiqueta de contexto, autonomia do projeto da etiqueta, raízes de todos os projetos')
+{
+  const c = cenario({ apelido: 'principal', outro: true, autonomia: 'tudo' })
+  const recebidos = []
+  const d = dubleDoSdk((texto) => {
+    recebidos.push(texto)
+    if (/edite/.test(texto)) return [{ ferramenta: 'Edit', input: { file_path: join(c.pasta, 'src', 'a.txt'), old_string: 'a', new_string: 'b' }, saida: 'editado' }]
+    if (/outro/.test(texto)) return [{ ferramenta: 'Read', input: { file_path: join(c.home, 'projetos', 'outro', 'x.txt') }, saida: 'x' }, { ferramenta: 'Read', input: { file_path: join(c.home, 'claude', 'principal', 'memoria.md') }, saida: 'm' }]
+    return [{ texto: 'oi' }]
+  })
+  const conv = M.criarConversa({ home: c.home, apelido: 'principal', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('oi', { tela: 'projeto', apelido: 'lab' })
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(8) roda na home, o acréscimo é o da principal com as pastas dos dois projetos', d.estado.options.cwd === c.home && d.estado.options.systemPrompt.append.includes('PRINCIPAL') && d.estado.options.systemPrompt.append.includes(c.pasta) && d.estado.options.systemPrompt.append.includes(join(c.home, 'projetos', 'outro')) && d.estado.options.systemPrompt.append.includes('TRABALHO DE ENTREGA'), d.estado.options.systemPrompt.append.slice(0, 300))
+  ok('(8) o Claude lê a etiqueta na frente do texto; o transcrito guarda o texto limpo e o contexto', recebidos[0] === `[Você está na tela do projeto Laboratório — ${c.pasta}.]\n\noi` && ev('texto')[0]?.texto === 'oi' && ev('texto')[0]?.contexto?.apelido === 'lab', recebidos[0])
+  ok('(8) conversa-aberta diz tipo principal e autonomia perguntar (a da home)', ev('conversa-aberta')[0]?.tipo === 'principal' && ev('conversa-aberta')[0]?.autonomia === 'perguntar')
+  c.mandar('edite', { tela: 'projeto', apelido: 'lab' })
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(8) na tela do lab (autonomia tudo) o Edit passa por regra, sem cartão', ev('permissao-pedida').length === 0 && ev('permissao-decidida').some((e) => e.por === 'regra' && e.toolName === 'Edit'), JSON.stringify(ev('permissao-decidida')))
+  c.mandar('edite', { tela: 'home' })
+  await ate(() => c.temPergunta())
+  ok('(8) na home o mesmo Edit pede cartão (autonomia perguntar); a etiqueta é a da home', c.lerPergunta().natureza === 'permissao' && recebidos[2].startsWith('[Você está na HOME'))
+  c.responder('Negar')
+  await ate(() => ev('turno-fim').length === 3)
+  c.mandar('leia o outro', { tela: 'projeto', apelido: 'outro' })
+  await ate(() => ev('turno-fim').length === 4)
+  ok('(8) a pasta do outro projeto e a casa ~/claude/principal estão nas raízes: Read passa sem piso', ev('ferramenta-fim').filter((e) => e.ok).length >= 2 && !ev('permissao-decidida').some((e) => e.por === 'piso'), JSON.stringify(ev('permissao-decidida').filter((e) => e.por === 'piso')))
+  c.mandar('oi')
+  await ate(() => ev('turno-fim').length === 5)
+  ok('(8) mensagem sem contexto vai sem etiqueta', recebidos[4] === 'oi')
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na pasta do projeto, escreve na pasta da atividade')
+{
+  const c = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1' })
+  const alvo = join(c.home, 'atividades', 'teste-1', 'observacoes', 'nota.md')
+  const d = dubleDoSdk((texto) => (texto === 'anote' ? [{ ferramenta: 'Write', input: { file_path: alvo, content: 'nota' }, saida: 'ok' }] : [{ ferramenta: 'Read', input: { file_path: join(c.home, 'atividades', 'teste-1', 'atividade.json') }, saida: '{}' }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, envelope, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('leia')
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(9) roda na pasta do projeto da atividade; o acréscimo diz a atividade, o título e a pasta dela', d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt.append.includes('ATIVIDADE') && d.estado.options.systemPrompt.append.includes('Teste um') && d.estado.options.systemPrompt.append.includes(join(c.home, 'atividades', 'teste-1')) && d.estado.options.systemPrompt.append.includes('NÃO é a Arquiteta'), d.estado.options.systemPrompt.append.slice(0, 300))
+  ok('(9) conversa-aberta diz tipo atividade, o slug e o título; a autonomia é a do projeto (perguntar)', ev('conversa-aberta')[0]?.tipo === 'atividade' && ev('conversa-aberta')[0]?.slug === 'teste-1' && ev('conversa-aberta')[0]?.titulo === 'Teste um' && ev('conversa-aberta')[0]?.autonomia === 'perguntar')
+  ok('(9) ler a pasta da atividade passa (raiz extra)', ev('ferramenta-fim')[0]?.ok === true && !ev('permissao-decidida').some((e) => e.por === 'piso'))
+  c.mandar('anote')
+  await ate(() => c.temPergunta())
+  ok('(9) escrever em observacoes/ da atividade não é piso: vira cartão (reversível, autonomia perguntar)', c.lerPergunta().natureza === 'permissao' && c.lerPergunta().rotulo.includes('Write'), JSON.stringify(c.lerPergunta()).slice(0, 200))
+  c.responder('Permitir')
+  await ate(() => ev('turno-fim').length === 2)
+  ok('(9) permitido: Write roda', ev('ferramenta-fim')[1]?.ok === true)
+  ok('(9) estado expõe o tipo e a identidade', conv.estado().tipo === 'atividade' && conv.identidade.minha === join(c.home, 'claude', 'lab', 'atividades', 'teste-1'))
+  await conv.parar()
+  await rodando
+  let erro = null
+  try { M.criarConversa({ home: c.home, apelido: 'ca-nao-existe', query: d.query, emitir: c.emitir, envelope, ...base }) } catch (e) { erro = e }
+  ok('(9) atividade que não existe: criarConversa recusa com erro claro', erro && /nao-existe/.test(erro.message))
+  ok('(9) tipoDaChave e etiquetaDoContexto puras', M.tipoDaChave('principal') === 'principal' && M.tipoDaChave('ca-x') === 'atividade' && M.tipoDaChave('rein') === 'projeto' && M.etiquetaDoContexto(null) === null && M.etiquetaDoContexto({ tela: 'home' }).includes('HOME') && M.etiquetaDoContexto({ tela: 'projeto', apelido: 'z' }) === '[Você está na tela do projeto z.]' && M.etiquetaDoContexto({ tela: 'atividade', slug: 's' }).includes('atividade s'))
+  c.limpar()
 }
 
 console.log(`\n${passou} ✓, ${falhou} ✗ — ${falhou ? 'falhou' : 'tudo certo'}`)
