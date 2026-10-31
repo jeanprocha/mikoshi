@@ -309,8 +309,8 @@ forma fora da nota de contrato; documentador com teto por repositório, "Não do
 projeto dentro da web, no lugar da Frequência: `ponte/conversa-projeto.mjs` + unidade `mikoshi-conversa@<apelido>`; a aba Conversa na
 web (rotas, SSE, cartão, caixa); o clone `~/projetos/mikoshi` na VPS com a receita local `scripts/implantar-ponte.sh` (a ponte passa a
 ser implantada pela VPS); as casas `~/claude/<apelido>/`; provado com o laboratorio, a REIN (avaliação da última atividade) e a
-Mikoshi (uma correção real com commit, push e implantação pela receita, todos por cartão). **Pendência do Jean:** o token do GitHub da
-VPS não acessa `jeanprocha/mikoshi` (403) — até lá o clone sincroniza pelo remoto `espelho` que o PC alimenta.
+Mikoshi (uma correção real com commit, push e implantação pela receita, todos por cartão). O token do GitHub da VPS (`teste1mi`, fine-grained, vence em 15/11/2026) ganhou acesso a `mikoshi`, `mikoshi-web` e
+`prototio-ctrle-v2` em 31/10: o clone segue `origin/g29-agentes` e faz push direto; o remoto `espelho` fica de reserva.
 
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
