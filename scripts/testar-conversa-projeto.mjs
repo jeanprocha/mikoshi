@@ -1,27 +1,24 @@
 #!/usr/bin/env node
 /**
- * TESTE SECO da CONVERSA DE PROJETO (docs/CONVERSA-NA-WEB.md, E1) — `ponte/conversa-projeto.mjs`.
+ * TESTE SECO da CONVERSA (docs/CONVERSA-NA-WEB.md) — `ponte/conversa-projeto.mjs`.
  *
  * Sem rede, sem modelo: o `query` é um DUBLÊ do SDK que consome o gerador de mensagens e devolve, para cada mensagem do Jean, um
- * roteiro de mensagens do SDK (init, assistant com texto e tool_use, user com tool_result, result). O dublê faz o que o SDK
- * faria com a permissão: chama o hook `PreToolUse` e, quando ele devolve `ask` (ou a ferramenta não é leitura), o `canUseTool`.
- * O envelope é o de verdade (`ponte/envelope.bundle.mjs`, gerado antes), porque o contrato da Conversa É o envelope.
+ * roteiro de mensagens do SDK (init, assistant com texto e tool_use, user com tool_result, result). Desde 31/10 a permissão é a
+ * do próprio Claude Code, no modo `auto` (o mesmo da sessão do PC): o dublê deixa passar toda ferramenta, e só chama o
+ * `canUseTool` no passo marcado `pede` — é quando o Claude Code decidiria perguntar. As validações da Mikoshi (envelope,
+ * classificador, autonomia) não entram na Conversa: são do fluxo de atividade.
  *
  * O que prova, em ordem:
- *  (1) mensagem na fila (`entrada.jsonl`) → `texto` do jean, `turno-inicio`, a sessão nasce (`sessao` + `sessao.json`), o texto
- *      do Claude vira `texto`, `Read` passa sem cartão e sem linha de permissão, `turno-fim` com custo;
- *  (2) `Edit` dentro do projeto → `permissao-pedida` + `.pergunta.json` (natureza `permissao`, três opções); a resposta "Permitir e
- *      lembrar nesta conversa" libera (`permissao-decidida por: cartao`), grava `permissoes.json`, e a segunda `Edit` na mesma pasta
- *      passa `por: lembrado` sem cartão; `Negar` nega com mensagem; sem resposta no prazo nega `porTimeout`;
- *  (3) piso: `cat .env` → o hook nega (`por: piso`) sem cartão; `git push` idem;
- *  (4) autonomia `reversivel-livre` → `Edit` passa com cópia na lixeira sem cartão; `irreversivel` (`rm -r`) ainda pede;
- *  (5) `.interromper` → `interrupt()` chamado e `turno-fim` com `interrompido: true`;
- *  (6) retomada: segunda conversa com `sessao.json` → `options.resume` é o id; `modelo.json` troca o modelo; `AskUserQuestion` vira
- *      cartão `natureza: pergunta` e a resposta volta em `updatedInput.answers`;
- *  (7) puras: `acrescimoDoPrompt` (as duas casas, o bloco da mikoshi), `chaveDeLembranca`, `decidirPermissao`, `lerRespostaDoCartao`,
- *      `lerProjeto`/`lerAutonomia`, `NEGADAS_NA_CONVERSA` sem `Agent`.
+ *  (1) mensagem na fila → `texto` do jean, `turno-inicio`, a sessão nasce, o texto do Claude, a ferramenta sem cartão,
+ *      `turno-fim` com custo; as options: modo `auto`, sem hook, preset `claude_code`;
+ *  (2) quando o Claude Code pergunta: cartão com o que ele disse (título e motivo); "lembrar" devolve as sugestões dele e a
+ *      próxima igual passa `por: lembrado`; "Negar" nega; sem resposta no prazo nega `porTimeout`;
+ *  (3) o que a Mikoshi barrava (`.env`, comando composto, `rm -r`, `git push`) não passa por camada nenhuma da plataforma; a fala
+ *      do turno anterior não vaza para o turno seguinte;
+ *  (5) `.interromper`; (6) retomada, `modelo.json`, `AskUserQuestion`; (7) puras; (8) a principal; (9) a da atividade;
+ *  (10) anexos.
  *
- * Rode com `node scripts/testar-conversa-projeto.mjs` (gera o bundle do envelope antes: `npx esbuild` do `build:ponte:envelope`).
+ * Rode com `node scripts/testar-conversa-projeto.mjs`.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
 import { tmpdir } from 'os'
@@ -31,13 +28,6 @@ import { pathToFileURL } from 'url'
 process.env.MIKOSHI_CONVERSA_SEM_MAIN = '1'
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
 const M = await import(url('ponte/conversa-projeto.mjs'))
-const envelopeMod = await import(url('ponte/envelope.bundle.mjs'))
-if (typeof envelopeMod.classificar !== 'function') {
-  console.log('ERRO - o envelope.bundle.mjs não exporta `classificar`: gere o bundle (npx esbuild src/main/envelope.ts …) antes de rodar')
-  process.exit(1)
-}
-const envelope = { decidir: envelopeMod.decidir, classificar: envelopeMod.classificar }
-
 let falhou = 0
 let passou = 0
 function ok(nome, cond, detalhe) {
@@ -114,15 +104,11 @@ function dubleDoSdk(roteiro) {
     estado.options = options
     let interromper = false
     let n = 0
-    const hook = options.hooks?.PreToolUse?.[0]?.hooks?.[0]
-    async function permitir(nome, input) {
-      const h = hook ? await hook({ hook_event_name: 'PreToolUse', tool_name: nome, tool_input: input }) : {}
-      const decisao = h?.hookSpecificOutput?.permissionDecision
-      if (decisao === 'deny') return { ok: false, motivo: h.hookSpecificOutput.permissionDecisionReason, via: 'hook' }
-      // o SDK auto-aprova o que julga leitura quando o hook devolve `{}`; com `ask`, consulta o canUseTool
-      if (decisao !== 'ask' && envelope.classificar(nome, input).classe === 'livre') return { ok: true, via: 'auto' }
-      const r = await options.canUseTool(nome, input, { title: nome, description: '' })
-      return r.behavior === 'allow' ? { ok: true, via: 'canUseTool', updatedInput: r.updatedInput } : { ok: false, motivo: r.message, via: 'canUseTool' }
+    // O modo `auto`: o Claude Code decide; só o passo marcado `pede` (e o AskUserQuestion, que é sempre do usuário) chega ao canUseTool.
+    async function permitir(nome, input, pede = null) {
+      if (nome !== 'AskUserQuestion' && !pede) return { ok: true, via: 'auto' }
+      const r = await options.canUseTool(nome, input, { signal: new AbortController().signal, ...(pede ?? {}) })
+      return r.behavior === 'allow' ? { ok: true, via: 'canUseTool', updatedInput: r.updatedInput, updatedPermissions: r.updatedPermissions } : { ok: false, motivo: r.message, via: 'canUseTool' }
     }
     async function* corpo() {
       yield { type: 'system', subtype: 'init', session_id: options.resume ?? `sess-${Date.now()}`, model: options.model, cwd: options.cwd }
@@ -139,7 +125,7 @@ function dubleDoSdk(roteiro) {
           } else if (passo.ferramenta) {
             const id = `tu-${n}-${Math.random().toString(36).slice(2, 8)}`
             yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id, name: passo.ferramenta, input: passo.input }] } }
-            const p = await permitir(passo.ferramenta, passo.input)
+            const p = await permitir(passo.ferramenta, passo.input, passo.pede)
             estado.decisoes.push({ ferramenta: passo.ferramenta, ...p })
             yield { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: p.ok ? passo.saida ?? 'ok' : `negado: ${p.motivo}`, is_error: !p.ok }] } }
             custo += 0.02
@@ -181,7 +167,7 @@ console.log('\n(1) mensagem → turno, sessão, Read livre, turno-fim')
 {
   const c = cenario()
   const d = dubleDoSdk((texto) => [{ texto: `li "${texto}"` }, { ferramenta: 'Read', input: { file_path: join(c.pasta, 'src', 'a.txt') }, saida: 'a' }, { texto: 'pronto' }])
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   c.mandar('oi')
   await ate(() => c.eventos.some((e) => e.event === 'turno-fim'))
@@ -191,8 +177,8 @@ console.log('\n(1) mensagem → turno, sessão, Read livre, turno-fim')
   ok('(1) o texto do Claude vira texto (sem ator: o enviar carimba claude)', ev('texto').some((e) => e.texto === 'li "oi"' && !e.ator))
   ok('(1) Read passa sem cartão e sem linha de permissão; ferramenta-inicio e ferramenta-fim com ok e resumo', ev('permissao-pedida').length === 0 && ev('permissao-decidida').length === 0 && ev('ferramenta-inicio').length === 1 && ev('ferramenta-fim')[0]?.ok === true && ev('ferramenta-fim')[0]?.resumo === 'a', JSON.stringify(ev('ferramenta-fim')))
   ok('(1) turno-fim com custo e sem interrupção', ev('turno-fim')[0]?.custoUsd > 0 && ev('turno-fim')[0]?.interrompido === false)
-  ok('(1) as options do SDK: cwd da pasta, preset claude_code com acréscimo, settingSources, sem allowedTools, negadas sem Agent', d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt?.preset === 'claude_code' && d.estado.options.systemPrompt.append.includes('Duas casas') && JSON.stringify(d.estado.options.settingSources) === '["user","project"]' && !('allowedTools' in d.estado.options) && !d.estado.options.disallowedTools.includes('Agent') && d.estado.options.disallowedTools.includes('ScheduleWakeup'))
-  ok('(1) conversa-aberta diz a pasta, o modelo e que não é retomada', ev('conversa-aberta')[0]?.pasta === c.pasta && ev('conversa-aberta')[0]?.retomada === false && ev('conversa-aberta')[0]?.modelo === M.MODELOS.opus)
+  ok('(1) as options do SDK: modo auto do Claude Code, sem hook da plataforma, cwd da pasta, preset claude_code com acréscimo, settingSources, sem allowedTools, negadas sem Agent', d.estado.options.permissionMode === 'auto' && M.MODO_DE_PERMISSAO === 'auto' && !d.estado.options.hooks && d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt?.preset === 'claude_code' && d.estado.options.systemPrompt.append.includes('Duas casas') && JSON.stringify(d.estado.options.settingSources) === '["user","project"]' && !('allowedTools' in d.estado.options) && !d.estado.options.disallowedTools.includes('Agent') && d.estado.options.disallowedTools.includes('ScheduleWakeup'))
+  ok('(1) conversa-aberta diz a pasta, o modelo, o modo de permissão e que não é retomada', ev('conversa-aberta')[0]?.permissoes === 'auto' && ev('conversa-aberta')[0]?.pasta === c.pasta && ev('conversa-aberta')[0]?.retomada === false && ev('conversa-aberta')[0]?.modelo === M.MODELOS.opus)
   await conv.parar()
   await rodando
   ok('(1) parar fecha o gerador e a conversa emite conversa-fechada', ev('conversa-fechada').length === 1 && d.estado.retornos === 1)
@@ -200,88 +186,66 @@ console.log('\n(1) mensagem → turno, sessão, Read livre, turno-fim')
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
-console.log('\n(2) Edit → cartão de permissão; lembrar; negar; timeout')
+console.log('\n(2) quando o Claude Code pergunta: cartão com o que ele disse; lembrar; negar; timeout')
 {
   const c = cenario()
-  const alvo = join(c.pasta, 'src', 'a.txt')
-  const d = dubleDoSdk((texto) => (texto === 'edite' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'a', new_string: 'b' }, saida: 'editado' }] : texto === 'edite de novo' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'b', new_string: 'c' }, saida: 'editado' }] : texto === 'escreva' ? [{ ferramenta: 'Write', input: { file_path: join(c.pasta, 'novo.txt'), content: 'x' }, saida: 'ok' }] : [{ ferramenta: 'Bash', input: { command: 'npm test' }, saida: 'ok' }]))
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const pede = { title: 'Claude quer rodar: rm -rf build', decisionReason: 'apaga arquivos fora do que o pedido citou', displayName: 'Bash', suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'rm -rf build' }], behavior: 'allow', destination: 'session' }] }
+  const d = dubleDoSdk((texto) => (texto === 'escreva' ? [{ ferramenta: 'Write', input: { file_path: join(c.pasta, 'novo.txt'), content: 'x' }, saida: 'ok', pede: { title: 'Claude quer criar novo.txt' } }] : texto === 'rode' ? [{ ferramenta: 'Bash', input: { command: 'npm publish' }, saida: 'ok', pede: { title: 'Claude quer publicar o pacote' } }] : [{ ferramenta: 'Bash', input: { command: 'rm -rf build' }, saida: 'ok', pede }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
-  c.mandar('edite')
+  c.mandar('limpe')
   await ate(() => c.temPergunta())
   const p = c.lerPergunta()
-  ok('(2) Edit no projeto abre o cartão: permissao-pedida, .pergunta.json com natureza permissao, rótulo, 3 opções e o arquivo no texto', ev('permissao-pedida').length === 1 && p.natureza === 'permissao' && p.rotulo === 'Permitir Edit' && p.opcoes?.length === 3 && p.texto.includes('a.txt') && p.ator === 'claude', JSON.stringify(p).slice(0, 300))
+  ok('(2) o cartão diz o que o Claude Code disse (título e motivo), o comando, e tem as 3 opções; sem recomendação', ev('permissao-pedida').length === 1 && p.natureza === 'permissao' && p.rotulo === 'Permitir Bash' && p.texto.includes('Claude quer rodar: rm -rf build') && p.texto.includes('apaga arquivos fora') && p.texto.includes('rm -rf build') && p.opcoes?.length === 3 && !p.recomendacao && p.ator === 'claude', JSON.stringify(p).slice(0, 400))
   c.responder('Permitir e lembrar nesta conversa — as próximas iguais passam')
   await ate(() => ev('turno-fim').length === 1)
-  ok('(2) "Permitir e lembrar" libera com cópia (por: cartao) e grava permissoes.json', ev('permissao-decidida').some((e) => e.toolName === 'Edit' && e.acao === 'liberar-com-copia' && e.por === 'cartao' && e.guardados === 1) && JSON.parse(readFileSync(join(c.base, 'permissoes.json'), 'utf8')).lembradas.some((k) => k.startsWith('Edit:src')), JSON.stringify(ev('permissao-decidida')))
-  ok('(2) a resposta saiu no jsonl e o cartão sumiu', ev('resposta').length === 1 && !c.temPergunta())
-  c.mandar('edite de novo')
+  const dec = d.estado.decisoes[0]
+  ok('(2) "lembrar" libera (por: cartao), devolve as sugestões do Claude Code e grava permissoes.json', dec?.ok === true && JSON.stringify(dec.updatedPermissions) === JSON.stringify(pede.suggestions) && ev('permissao-decidida').some((e) => e.toolName === 'Bash' && e.acao === 'liberar' && e.por === 'cartao') && JSON.parse(readFileSync(join(c.base, 'permissoes.json'), 'utf8')).lembradas.includes('Bash:rm build'), JSON.stringify(dec))
+  c.mandar('limpe de novo')
   await ate(() => ev('turno-fim').length === 2)
-  ok('(2) a segunda Edit na mesma pasta passa por: lembrado, sem cartão', ev('permissao-pedida').length === 1 && ev('permissao-decidida').some((e) => e.por === 'lembrado'))
+  ok('(2) a próxima igual passa por: lembrado, sem cartão', ev('permissao-pedida').length === 1 && ev('permissao-decidida').some((e) => e.por === 'lembrado'))
   c.mandar('escreva')
   await ate(() => c.temPergunta())
+  ok('(2) sem motivo do Claude Code, o cartão leva só o título dele', c.lerPergunta().texto.startsWith('**Claude quer criar novo.txt**'))
   c.responder('Negar — não agora')
   await ate(() => ev('turno-fim').length === 3)
-  ok('(2) "Negar" nega com motivo "o Jean negou" e o dublê recebeu a mensagem', ev('permissao-decidida').some((e) => e.toolName === 'Write' && e.acao === 'estacionar' && e.motivo === 'o Jean negou') && d.estado.decisoes.find((x) => x.ferramenta === 'Write')?.ok === false && /O Jean negou/.test(d.estado.decisoes.find((x) => x.ferramenta === 'Write').motivo))
+  ok('(2) "Negar" nega com motivo "o Jean negou" e o Claude recebe a mensagem', ev('permissao-decidida').some((e) => e.toolName === 'Write' && e.acao === 'estacionar' && e.motivo === 'o Jean negou') && /O Jean negou/.test(d.estado.decisoes.find((x) => x.ferramenta === 'Write')?.motivo ?? ''))
   c.mandar('rode')
   await ate(() => c.temPergunta())
   await ate(() => ev('turno-fim').length === 4, 4000)
-  ok('(2) sem resposta no prazo: nega porTimeout e a resposta diz porTimeout', ev('resposta').some((e) => e.porTimeout === true) && ev('permissao-decidida').some((e) => e.toolName === 'Bash' && /30 min/.test(e.motivo)))
+  ok('(2) sem resposta no prazo: nega porTimeout', ev('resposta').some((e) => e.porTimeout === true) && ev('permissao-decidida').some((e) => e.toolName === 'Bash' && /30 min/.test(e.motivo)))
   await conv.parar()
   await rodando
   c.limpar()
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
-console.log('\n(3) o piso do envelope nega sem cartão')
+console.log('\n(3) nenhuma camada da Mikoshi: o que a plataforma barrava passa quando o Claude Code deixa; a fala não vaza de turno')
 {
   const c = cenario()
-  // caminho POSIX de propósito: na VPS é assim, e a régua de segredo do envelope lê `/.env`, não `\.env` do Windows
-  const d = dubleDoSdk((texto) => (texto === 'segredo' ? [{ ferramenta: 'Bash', input: { command: `cat ${join(c.pasta, '.env').split('\\').join('/')}` } }] : [{ ferramenta: 'Bash', input: { command: 'git push' } }]))
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const env = join(c.pasta, '.env').split('\\').join('/')
+  const d = dubleDoSdk((texto) =>
+    texto === 'tudo'
+      ? [
+          { texto: 'vou ler o segredo e limpar' },
+          { ferramenta: 'Bash', input: { command: `cat ${env}` }, saida: 'SEGREDO=1' },
+          { ferramenta: 'Bash', input: { command: 'f=/home/jean/backlog; ls $f | head -3; grep -c "" $f/x' }, saida: 'x' },
+          { ferramenta: 'Bash', input: { command: `rm -r ${join(c.pasta, 'src').split('\\').join('/')}` }, saida: 'ok' },
+          { ferramenta: 'Bash', input: { command: 'git push' }, saida: 'ok' }
+        ]
+      : [{ ferramenta: 'Bash', input: { command: 'ls' }, saida: 'x' }]
+  )
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
-  c.mandar('segredo')
+  c.mandar('tudo')
   await ate(() => ev('turno-fim').length === 1)
-  ok('(3) cat .env: o hook nega (por: piso), sem cartão', ev('permissao-decidida').some((e) => e.por === 'piso' && e.acao === 'estacionar') && !c.temPergunta() && ev('permissao-pedida').length === 0 && d.estado.decisoes[0]?.via === 'hook', JSON.stringify(ev('permissao-decidida')))
-  c.mandar('push')
+  ok('(3) .env, comando composto, rm -r e git push: o Claude Code deixou, nenhum cartão, nenhum piso, nenhuma linha de permissão', d.estado.decisoes.length === 4 && d.estado.decisoes.every((x) => x.ok && x.via === 'auto') && ev('permissao-pedida').length === 0 && ev('permissao-decidida').length === 0 && !c.temPergunta(), JSON.stringify(d.estado.decisoes))
+  ok('(3) no turno, a fala do Claude explica as ferramentas (porque)', ev('ferramenta-inicio')[0]?.porque === 'vou ler o segredo e limpar')
+  c.mandar('liste')
   await ate(() => ev('turno-fim').length === 2)
-  // E4 (31/10): `ls ~/backlog` caía no piso porque o envelope lê o `~` literal; a conversa expande antes de perguntar.
-  const d2 = dubleDoSdk(() => [{ ferramenta: 'Bash', input: { command: 'ls ~/backlog | tail -5' }, saida: 'x' }])
-  const c2 = cenario()
-  const conv2 = M.criarConversa({ home: c2.home, apelido: 'lab', query: d2.query, emitir: c2.emitir, envelope, ...base })
-  const rodando2 = conv2.iniciar()
-  c2.mandar('liste')
-  await ate(() => c2.eventos.some((e) => e.event === 'turno-fim'))
-  ok('(3) `ls ~/backlog` com `~`: a raiz extra vale (não cai no piso) e passa como leitura', !c2.eventos.some((e) => e.event === 'permissao-decidida' && e.por === 'piso') && d2.estado.decisoes[0]?.ok === true, JSON.stringify(c2.eventos.filter((e) => e.event === 'permissao-decidida')))
-  await conv2.parar()
-  await rodando2
-  c2.limpar()
-  ok('(3) git push sem branch: piso também (push com branch é cartão, não piso)', ev('permissao-decidida').filter((e) => e.por === 'piso').length === 2 && envelope.classificar('Bash', { command: 'git push origin conversa/x' }).classe === 'irreversivel' && envelope.decidir('Bash', { command: 'git push origin conversa/x' }, { raiz: c.pasta }).acao === 'liberar')
-  await conv.parar()
-  await rodando
-  c.limpar()
-}
-
-// ----------------------------------------------------------------------------------------------------------------------
-console.log('\n(4) autonomia reversivel-livre: Edit passa com cópia; rm -r ainda pede')
-{
-  const c = cenario({ autonomia: 'reversivel-livre' })
-  const alvo = join(c.pasta, 'src', 'a.txt')
-  const d = dubleDoSdk((texto) => (texto === 'edite' ? [{ ferramenta: 'Edit', input: { file_path: alvo, old_string: 'a', new_string: 'b' } }] : [{ ferramenta: 'Bash', input: { command: `rm -r ${join(c.pasta, 'src')}` } }]))
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
-  const rodando = conv.iniciar()
-  const ev = (n) => c.eventos.filter((e) => e.event === n)
-  c.mandar('edite')
-  await ate(() => ev('turno-fim').length === 1)
-  ok('(4) Edit passa por regra (autonomia) com cópia na lixeira, sem cartão', ev('permissao-decidida').some((e) => e.toolName === 'Edit' && e.por === 'regra' && e.acao === 'liberar-com-copia') && ev('permissao-pedida').length === 0)
-  c.mandar('apague')
-  await ate(() => c.temPergunta())
-  ok('(4) rm -r é irreversível: pede cartão mesmo com a autonomia', c.temPergunta() && c.lerPergunta().texto.includes('irreversivel'))
-  c.responder('Permitir')
-  await ate(() => ev('turno-fim').length === 2)
-  ok('(4) "Permitir" libera uma vez (por: cartao, liberar) e não grava lembrança', ev('permissao-decidida').some((e) => e.toolName === 'Bash' && e.por === 'cartao' && e.acao === 'liberar') && !existsSync(join(c.base, 'permissoes.json')))
+  ok('(3) no turno seguinte, sem fala nova, a ferramenta não carrega a fala do turno anterior', ev('ferramenta-inicio').length === 5 && ev('ferramenta-inicio')[4]?.porque === undefined, JSON.stringify(ev('ferramenta-inicio')[4]))
   await conv.parar()
   await rodando
   c.limpar()
@@ -292,7 +256,7 @@ console.log('\n(5) .interromper corta o turno')
 {
   const c = cenario()
   const d = dubleDoSdk(() => [{ texto: 'vou demorar' }, { demora: 3000 }, { texto: 'não chega aqui' }])
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   c.mandar('demore')
@@ -313,7 +277,7 @@ console.log('\n(6) retomada pela sessao.json, modelo.json e AskUserQuestion')
   writeFileSync(join(c.base, 'sessao.json'), JSON.stringify({ sessionId: 'sess-antiga', modelo: 'opus', criadaEm: '2026-10-30T00:00:00.000Z' }), 'utf8')
   writeFileSync(join(c.base, 'modelo.json'), JSON.stringify({ modelo: 'sonnet' }), 'utf8')
   const d = dubleDoSdk(() => [{ pergunta: { questions: [{ question: 'Qual caminho?', header: 'Caminho', options: [{ label: 'A', description: 'o curto' }, { label: 'B', description: 'o longo' }] }] } }, { texto: 'seguindo' }])
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   c.mandar('decida')
@@ -341,18 +305,18 @@ console.log('\n(7) puras')
   ok('(7) acrescimoDoPrompt da mikoshi: a ponte viva e a receita', b.includes('ponte VIVA') && b.includes('implantar-ponte.sh'))
   ok('(7) o PT-BR vale também para a frase antes da ferramenta, nos três tipos', [a, b, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: [] })].every((t) => t.includes('SEMPRE em português do Brasil') && t.includes('antes de usar uma ferramenta')))
   ok('(7) chaveDeLembranca: arquivo pela pasta, comando pelas duas palavras, resto pelo nome', M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p') === 'Edit:src/a' && M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p') === 'Edit:src' && M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p') === 'Edit:.' && M.chaveDeLembranca('Bash', { command: 'git commit -m "x"' }, '/p') === 'Bash:git commit' && M.chaveDeLembranca('WebFetch', { url: 'x' }, '/p') === 'WebFetch', [M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p')].join(' | '))
-  ok('(7) decidirPermissao: livre → regra; lembrada → lembrado; tudo → regra; reversivel-livre só o reversível; senão cartão', M.decidirPermissao({ classe: { classe: 'livre' } }).por === 'regra' && M.decidirPermissao({ classe: { classe: 'reversivel', motivo: 'x' }, decisao: { acao: 'liberar-com-copia' }, lembrada: true }).acao === 'liberar-com-copia' && M.decidirPermissao({ classe: { classe: 'irreversivel', motivo: 'x' }, decisao: { acao: 'liberar' }, autonomia: 'tudo' }).por === 'regra' && M.decidirPermissao({ classe: { classe: 'reversivel', motivo: 'x' }, decisao: { acao: 'liberar-com-copia' }, autonomia: 'reversivel-livre' }).acao === 'liberar-com-copia' && M.decidirPermissao({ classe: { classe: 'irreversivel', motivo: 'x' }, decisao: { acao: 'liberar' }, autonomia: 'reversivel-livre' }).acao === 'perguntar')
+  ok('(7) a camada da Mikoshi saiu: sem decidirPermissao nem lerAutonomia', M.decidirPermissao === undefined && M.lerAutonomia === undefined)
   ok('(7) lerRespostaDoCartao: lembrar, permitir (texto ou aprovado), negar', M.lerRespostaDoCartao({ texto: 'Permitir e lembrar nesta conversa — x' }) === 'lembrar' && M.lerRespostaDoCartao({ texto: 'Permitir — só esta' }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'ok', aprovado: true }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'Negar' }) === 'negar' && M.lerRespostaDoCartao({ texto: '' }) === 'negar')
-  const c = cenario({ autonomia: 'tudo' })
-  ok('(7) lerProjeto e lerAutonomia leem os arquivos; projeto que não existe é null; autonomia inválida é perguntar', M.lerProjeto(c.home, 'lab')?.nome === 'Laboratório' && M.lerProjeto(c.home, 'x') === null && M.lerAutonomia(c.home, 'lab') === 'tudo' && M.lerAutonomia(c.home, 'x') === 'perguntar')
+  const c = cenario()
+  ok('(7) lerProjeto lê o registro; projeto que não existe é null', M.lerProjeto(c.home, 'lab')?.nome === 'Laboratório' && M.lerProjeto(c.home, 'x') === null)
   c.limpar()
   ok('(7) NEGADAS_NA_CONVERSA: sem Agent/Task/AskUserQuestion; com ScheduleWakeup, EnterPlanMode, SendMessage', !M.NEGADAS_NA_CONVERSA.includes('Agent') && !M.NEGADAS_NA_CONVERSA.includes('Task') && !M.NEGADAS_NA_CONVERSA.includes('AskUserQuestion') && ['ScheduleWakeup', 'EnterPlanMode', 'SendMessage'].every((n) => M.NEGADAS_NA_CONVERSA.includes(n)))
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
-console.log('\n(8) a sessão principal (§11 R1–R3): etiqueta de contexto, autonomia do projeto da etiqueta, raízes de todos os projetos')
+console.log('\n(8) a sessão principal (§11 R1–R3): etiqueta de contexto e as pastas de todos os projetos')
 {
-  const c = cenario({ apelido: 'principal', outro: true, autonomia: 'tudo' })
+  const c = cenario({ apelido: 'principal', outro: true })
   const recebidos = []
   const d = dubleDoSdk((texto) => {
     recebidos.push(texto)
@@ -360,25 +324,22 @@ console.log('\n(8) a sessão principal (§11 R1–R3): etiqueta de contexto, aut
     if (/outro/.test(texto)) return [{ ferramenta: 'Read', input: { file_path: join(c.home, 'projetos', 'outro', 'x.txt') }, saida: 'x' }, { ferramenta: 'Read', input: { file_path: join(c.home, 'claude', 'principal', 'memoria.md') }, saida: 'm' }]
     return [{ texto: 'oi' }]
   })
-  const conv = M.criarConversa({ home: c.home, apelido: 'principal', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'principal', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   c.mandar('oi', { tela: 'projeto', apelido: 'lab' })
   await ate(() => ev('turno-fim').length === 1)
   ok('(8) roda na home, o acréscimo é o da principal com as pastas dos dois projetos', d.estado.options.cwd === c.home && d.estado.options.systemPrompt.append.includes('PRINCIPAL') && d.estado.options.systemPrompt.append.includes(c.pasta) && d.estado.options.systemPrompt.append.includes(join(c.home, 'projetos', 'outro')) && d.estado.options.systemPrompt.append.includes('TRABALHO DE ENTREGA'), d.estado.options.systemPrompt.append.slice(0, 300))
   ok('(8) o Claude lê a etiqueta na frente do texto; o transcrito guarda o texto limpo e o contexto', recebidos[0] === `[Você está na tela do projeto Laboratório — ${c.pasta}.]\n\noi` && ev('texto')[0]?.texto === 'oi' && ev('texto')[0]?.contexto?.apelido === 'lab', recebidos[0])
-  ok('(8) conversa-aberta diz tipo principal e autonomia perguntar (a da home)', ev('conversa-aberta')[0]?.tipo === 'principal' && ev('conversa-aberta')[0]?.autonomia === 'perguntar')
+  ok('(8) conversa-aberta diz tipo principal e o modo auto', ev('conversa-aberta')[0]?.tipo === 'principal' && ev('conversa-aberta')[0]?.permissoes === 'auto')
   c.mandar('edite', { tela: 'projeto', apelido: 'lab' })
   await ate(() => ev('turno-fim').length === 2)
-  ok('(8) na tela do lab (autonomia tudo) o Edit passa por regra, sem cartão', ev('permissao-pedida').length === 0 && ev('permissao-decidida').some((e) => e.por === 'regra' && e.toolName === 'Edit'), JSON.stringify(ev('permissao-decidida')))
   c.mandar('edite', { tela: 'home' })
-  await ate(() => c.temPergunta())
-  ok('(8) na home o mesmo Edit pede cartão (autonomia perguntar); a etiqueta é a da home', c.lerPergunta().natureza === 'permissao' && recebidos[2].startsWith('[Você está na HOME'))
-  c.responder('Negar')
   await ate(() => ev('turno-fim').length === 3)
+  ok('(8) o Edit passa sem cartão na tela do projeto e na home: quem decide é o Claude Code, não a tela', ev('permissao-pedida').length === 0 && d.estado.decisoes.filter((x) => x.ferramenta === 'Edit').every((x) => x.ok) && recebidos[2].startsWith('[Você está na HOME'))
   c.mandar('leia o outro', { tela: 'projeto', apelido: 'outro' })
   await ate(() => ev('turno-fim').length === 4)
-  ok('(8) a pasta do outro projeto e a casa ~/claude/principal estão nas raízes: Read passa sem piso', ev('ferramenta-fim').filter((e) => e.ok).length >= 2 && !ev('permissao-decidida').some((e) => e.por === 'piso'), JSON.stringify(ev('permissao-decidida').filter((e) => e.por === 'piso')))
+  ok('(8) ler a pasta do outro projeto e a casa ~/claude/principal passa', ev('ferramenta-fim').filter((e) => e.ok).length >= 2)
   c.mandar('oi')
   await ate(() => ev('turno-fim').length === 5)
   ok('(8) mensagem sem contexto vai sem etiqueta', recebidos[4] === 'oi')
@@ -393,25 +354,22 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   const c = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1' })
   const alvo = join(c.home, 'atividades', 'teste-1', 'observacoes', 'nota.md')
   const d = dubleDoSdk((texto) => (texto === 'anote' ? [{ ferramenta: 'Write', input: { file_path: alvo, content: 'nota' }, saida: 'ok' }] : [{ ferramenta: 'Read', input: { file_path: join(c.home, 'atividades', 'teste-1', 'atividade.json') }, saida: '{}' }]))
-  const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   c.mandar('leia')
   await ate(() => ev('turno-fim').length === 1)
   ok('(9) roda na pasta do projeto da atividade; o acréscimo diz a atividade, o título e a pasta dela', d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt.append.includes('ATIVIDADE') && d.estado.options.systemPrompt.append.includes('Teste um') && d.estado.options.systemPrompt.append.includes(join(c.home, 'atividades', 'teste-1')) && d.estado.options.systemPrompt.append.includes('NÃO é a Arquiteta'), d.estado.options.systemPrompt.append.slice(0, 300))
-  ok('(9) conversa-aberta diz tipo atividade, o slug e o título; a autonomia é a do projeto (perguntar)', ev('conversa-aberta')[0]?.tipo === 'atividade' && ev('conversa-aberta')[0]?.slug === 'teste-1' && ev('conversa-aberta')[0]?.titulo === 'Teste um' && ev('conversa-aberta')[0]?.autonomia === 'perguntar')
-  ok('(9) ler a pasta da atividade passa (raiz extra)', ev('ferramenta-fim')[0]?.ok === true && !ev('permissao-decidida').some((e) => e.por === 'piso'))
+  ok('(9) conversa-aberta diz tipo atividade, o slug, o título e o modo auto', ev('conversa-aberta')[0]?.tipo === 'atividade' && ev('conversa-aberta')[0]?.slug === 'teste-1' && ev('conversa-aberta')[0]?.titulo === 'Teste um' && ev('conversa-aberta')[0]?.permissoes === 'auto')
+  ok('(9) ler a pasta da atividade passa', ev('ferramenta-fim')[0]?.ok === true)
   c.mandar('anote')
-  await ate(() => c.temPergunta())
-  ok('(9) escrever em observacoes/ da atividade não é piso: vira cartão (reversível, autonomia perguntar)', c.lerPergunta().natureza === 'permissao' && c.lerPergunta().rotulo.includes('Write'), JSON.stringify(c.lerPergunta()).slice(0, 200))
-  c.responder('Permitir')
   await ate(() => ev('turno-fim').length === 2)
-  ok('(9) permitido: Write roda', ev('ferramenta-fim')[1]?.ok === true)
+  ok('(9) escrever em observacoes/ passa sem cartão quando o Claude Code deixa', ev('ferramenta-fim')[1]?.ok === true && !c.temPergunta() && ev('permissao-pedida').length === 0)
   ok('(9) estado expõe o tipo e a identidade', conv.estado().tipo === 'atividade' && conv.identidade.minha === join(c.home, 'claude', 'lab', 'atividades', 'teste-1'))
   await conv.parar()
   await rodando
   let erro = null
-  try { M.criarConversa({ home: c.home, apelido: 'ca-nao-existe', query: d.query, emitir: c.emitir, envelope, ...base }) } catch (e) { erro = e }
+  try { M.criarConversa({ home: c.home, apelido: 'ca-nao-existe', query: d.query, emitir: c.emitir, ...base }) } catch (e) { erro = e }
   ok('(9) atividade que não existe: criarConversa recusa com erro claro', erro && /nao-existe/.test(erro.message))
   const fechada = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/home/jean/projetos/lab', home: '/home/jean', atividade: { slug: 'x', titulo: 'X', pasta: '/home/jean/backlog/x', viva: false } })
   const viva = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/home/jean/projetos/lab', home: '/home/jean', atividade: { slug: 'x', titulo: 'X', pasta: '/home/jean/atividades/x', viva: true } })
@@ -431,7 +389,7 @@ console.log('\n(10) anexos: a imagem vira bloco de imagem, o texto vai por exten
   writeFileSync(join(pasta, 'k2-log.txt'), 'linha 1\nlinha 2', 'utf8')
   writeFileSync(join(pasta, 'k3-doc.pdf'), 'x', 'utf8')
   const d = dubleDoSdk(() => [{ texto: 'vi' }])
-  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, envelope, ...base })
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
   const rodando = conv.iniciar()
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   mkdirSync(c.base, { recursive: true })

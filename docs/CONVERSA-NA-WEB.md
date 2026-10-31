@@ -94,6 +94,8 @@ Vai no `append` do preset, não substitui nada:
 
 ## 5. Aprovações
 
+> **Revisto em 31/10 (decisão do Jean): a Conversa usa a permissão do próprio Claude Code, no modo `auto`, igual à sessão do PC.** "Esse chat precisa funcionar igual aqui; essas validações da Mikoshi são o fluxo de atividade." O que segue nesta seção (piso do envelope, `classificar`, autonomia por projeto) vale para os agentes da atividade, não para a Conversa. Na Conversa: `permissionMode: 'auto'`, sem hook `PreToolUse`; o Claude Code decide o que é seguro e só chama o `canUseTool` quando quer perguntar; aí o cartão mostra o que ele disse (`title`, `decisionReason`), e "lembrar nesta conversa" devolve as sugestões dele (`updatedPermissions`) e guarda a chave. Prova na VPS: no modo `auto`, um comando composto de leitura, outra leitura e uma escrita em `/tmp` rodaram sem nenhum pedido. Corrigido junto: o cartão levava a última fala do Claude, que podia ser de outro turno.
+
 Três degraus, na ordem, para toda chamada de ferramenta (inclusive as dos subagentes):
 
 1. **Piso** (`hooks.PreToolUse` → `envelope.decidir(ferramenta, entrada, {raiz: pasta, raizesExtras})`): o que o envelope
