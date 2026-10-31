@@ -625,6 +625,19 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
   // ----- vida ------------------------------------------------------------------------------------------------------------
   async function iniciar() {
     rmSync(ARQ_INTERROMPER, { force: true })
+    // Um cartão aberto que sobrou de um processo anterior (reinício, deploy) não tem mais quem o leia: a tela ficaria em "espera
+    // você" para sempre. Ele vai para a lixeira da ponte (não se apaga) e o transcrito diz por quê.
+    if (existsSync(ARQ_PERGUNTA)) {
+      try {
+        const lixeira = join(home, 'mikoshi-ponte', 'lixeira')
+        mkdirSync(lixeira, { recursive: true })
+        renameSync(ARQ_PERGUNTA, join(lixeira, `${chave}.pergunta.json.${agora()}`))
+        emitir({ event: 'erro', mensagem: 'o cartão aberto antes do reinício ficou sem resposta e foi descartado; se ainda for preciso, peça de novo' })
+      } catch {
+        rmSync(ARQ_PERGUNTA, { force: true })
+      }
+    }
+    rmSync(ARQ_RESPOSTA, { force: true })
     try {
       const w = watch(BASE, () => lerEntrada())
       w.unref?.()

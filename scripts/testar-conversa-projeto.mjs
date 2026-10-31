@@ -20,7 +20,7 @@
  *
  * Rode com `node scripts/testar-conversa-projeto.mjs`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -417,6 +417,24 @@ console.log('\n(10) anexos: a imagem vira bloco de imagem, o texto vai por exten
   ok('(10) sem anexo a mensagem segue sendo texto puro', (() => { const t = M.conteudoDaMensagem({ texto: 'oi', etiqueta: null, anexos: [], pasta: '', ler: () => Buffer.alloc(0) }); return t === 'oi' })())
   const grande = M.conteudoDaMensagem({ texto: 'x', etiqueta: null, anexos: [{ nome: 'g.txt', tipo: 'text/plain', tamanho: 1, arquivo: 'g.txt' }], pasta: '/p', ler: () => Buffer.from('a'.repeat(M.TETO_DO_TEXTO_ANEXO + 50)) })
   ok('(10) texto grande vai cortado no teto e avisa onde está o resto', grande[1].text.includes('cortado="sim"') && grande[1].text.includes('o resto está no arquivo'))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(11) o cartão que sobrou de um processo anterior é descartado ao subir (vai para a lixeira, não se apaga)')
+{
+  const c = cenario()
+  mkdirSync(c.sessoes, { recursive: true })
+  writeFileSync(join(c.sessoes, 'cp-lab.pergunta.json'), JSON.stringify({ id: 'velho', natureza: 'permissao', texto: 'x' }), 'utf8')
+  writeFileSync(join(c.sessoes, 'cp-lab.resposta.json'), JSON.stringify({ id: 'velho', texto: 'Permitir' }), 'utf8')
+  const d = dubleDoSdk(() => [{ texto: 'oi' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  await ate(() => c.eventos.some((e) => e.event === 'conversa-aberta'))
+  const lixo = existsSync(join(c.home, 'mikoshi-ponte', 'lixeira')) ? readdirSync(join(c.home, 'mikoshi-ponte', 'lixeira')) : []
+  ok('(11) o cartão velho e a resposta velha saem de sessoes/; o cartão vai para a lixeira; o transcrito avisa', !c.temPergunta() && !existsSync(join(c.sessoes, 'cp-lab.resposta.json')) && lixo.some((n) => n.startsWith('cp-lab.pergunta.json.')) && c.eventos.some((e) => e.event === 'erro' && /descartado/.test(e.mensagem)), JSON.stringify(lixo))
   await conv.parar()
   await rodando
   c.limpar()
