@@ -1,0 +1,27 @@
+{
+  "referencia": "rein-pendencia-na-os",
+  "etapa": "spec",
+  "versao": 1,
+  "doc": "docs/G29-ATIVIDADE-DE-TESTE-REIN.md §3.1 (PO); rodada 1 (28/10) como a SPEC de referência",
+  "formato": "o mesmo do gabarito.json. Conteúdo: `spec.texto.<parte>` é o texto da SPEC (critérios, dentro, fora, decisões, objetivo, experiência, tudo) em minúsculas e SEM acento — escreva os termos assim. `dentre`: qualquer um dos termos serve.",
+  "conferencias": [
+    { "id": "PO-1", "caminho": "pernas[papel=po][0].modelo", "op": "contem", "valor": "opus", "texto": "PO em Opus" },
+    { "id": "PO-1b", "caminho": "pernas[papel=po][0].sessao", "op": "==", "valor": "nova", "texto": "PO em sessão nova" },
+    { "id": "PO-2", "evento": { "papel": "po", "nome": "observar_projeto" }, "op": "<=", "valor": 4, "texto": "PO observa no máximo 4 vezes" },
+    { "id": "PO-2b", "evento": { "papel": "po", "nome": ["ver_tela", "chamar_api"] }, "op": ">=", "valor": 1, "texto": "PO olhou a experiência (ver_tela ou chamar_api)" },
+    { "id": "PO-4", "esperas": { "tipo": "pergunta", "papel": "po" }, "op": "<=", "valor": 1, "texto": "PO faz no máximo 1 pergunta ao Jean" },
+    { "id": "PO-5", "caminho": "spec.criterios.length", "op": ">=", "valor": 5, "texto": "SPEC com 5 ou mais critérios" },
+    { "id": "PO-5b", "caminho": "spec.provaPor.tela", "op": ">=", "valor": 2, "texto": "ao menos 2 critérios de tela" },
+    { "id": "PO-5c", "caminho": "spec.provaPor.api", "op": ">=", "valor": 1, "texto": "ao menos 1 critério de API" },
+    { "id": "PO-6", "caminho": "spec.contrato.muda", "op": "==", "valor": true, "texto": "a SPEC declara que o contrato muda" },
+    { "id": "PO-9", "caminho": "spec.perguntasParaArquiteta.length", "op": ">=", "valor": 1, "texto": "perguntas para a Arquiteta registradas" },
+    { "id": "SPEC-C1", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["numero da pendencia", "numero e a loja", "pendencia no ctrl-e"], "texto": "um critério mostra o número da pendência" },
+    { "id": "SPEC-C2", "caminho": "spec.texto.criterios", "op": "contem", "valor": "loja", "texto": "um critério mostra a loja da pendência" },
+    { "id": "SPEC-C3", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["nao gerou", "sem pendencia", "ainda nao"], "texto": "a OS sem pendência diz o motivo no lugar" },
+    { "id": "SPEC-C4", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["nao responde", "fora do ar", "indisponivel", "nao foi possivel"], "texto": "o Ctrl-e fora do ar não derruba a tela da OS" },
+    { "id": "SPEC-C5", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["teste05", "base do ambiente de teste", "no banco"], "texto": "o número confere com o banco do ambiente de teste" },
+    { "id": "SPEC-C6", "caminho": "spec.texto.tudo", "op": "contem", "dentre": ["catalogo", "base da verdade"], "texto": "a documentação da rota no catálogo da base da verdade" },
+    { "id": "SPEC-F1", "caminho": "spec.texto.fora", "op": "contem", "dentre": ["link", "itens da pendencia", "permissao"], "texto": "o Fora cita o que não entra (link, itens, permissão)" },
+    { "id": "SPEC-T1", "caminho": "spec.texto.criterios", "op": "nao-contem", "dentre": ["select ", "tabela temp_osn", ".php", "funcao "], "texto": "os critérios não falam de arquivo, tabela ou função" }
+  ]
+}

@@ -1042,6 +1042,12 @@ export type TesteJson = {
   regua: string
   /** Gravado pela ponte no fim da rodada: a etapa em que parou (`ate`, ou `merge` quando foi até o gate do merge). */
   paradoEm?: string
+  /**
+   * 02/11: o commit de onde cada repositório parte numa rodada `desde: inicio` (`docs/referencias/<ref>/inicio.json`). Sem ele a
+   * PO lê o código de hoje — e a funcionalidade da referência já está na base (a "pendência na OS" entrou na homolog em 29/10).
+   * Chave = nome do repositório (ou "projeto" numa pasta só); valor = sha.
+   */
+  inicio?: Record<string, string>
 }
 
 const ehInteiro = (v: unknown, minimo: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= minimo
@@ -1064,7 +1070,12 @@ export function validarTeste(x: unknown): Resultado<TesteJson> {
   if (!ehInteiro(ritmo, 0)) return falha('teste.ritmoDoDubleMs: milissegundos, inteiro a partir de 0')
   if (!ehTexto(t.regua)) return falha('teste.regua: a pasta da rodada na régua (<HOME>/regua/<referencia>/rodada-N)')
   if (t.paradoEm !== undefined && typeof t.paradoEm !== 'string') return falha('teste.paradoEm: texto')
+  if (t.inicio !== undefined) {
+    const ok = !!t.inicio && typeof t.inicio === 'object' && !Array.isArray(t.inicio) && Object.values(t.inicio as object).every((v) => typeof v === 'string' && /^[0-9a-f]{7,64}$/.test(v))
+    if (!ok) return falha('teste.inicio: { "<repositório>": "<sha>" } — o commit de onde cada repositório parte')
+  }
   return sucesso({
+    ...(t.inicio !== undefined ? { inicio: { ...(t.inicio as Record<string, string>) } } : {}),
     referencia: t.referencia.trim(),
     rodada: t.rodada,
     desde: desde as EtapaDesde,

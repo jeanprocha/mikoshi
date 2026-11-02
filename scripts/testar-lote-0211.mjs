@@ -130,5 +130,33 @@ console.log('\n(7) Mensagem do commit do documentador de fundo')
   ok('nenhuma das duas tem rastro da plataforma', R.rastrosDaPlataforma(m).length === 0)
 }
 
+console.log('\n(8) Testes por etapa: a SPEC (modo teste, 02/11)')
+{
+  const M = await import(pathToFileURL(join(process.cwd(), 'scripts', 'medir-atividade.mjs')).href)
+  const t = M.textoDaSpec({ objetivo: 'Cliente', criterios: [{ id: 'C1', texto: 'quando o cliente tem MAIS DE UM ENDEREÇO, o principal vem primeiro' }], fora: ['O Web não muda'] })
+  ok('textoDaSpec: minúsculas e sem acento, por parte e em "tudo"', t.criterios.includes('mais de um endereco') && t.fora.includes('o web nao muda') && t.tudo.includes('principal'), JSON.stringify(t))
+  process.env.MIKOSHI_PONTE_SEM_MAIN = '1'
+  process.env.MIKOSHI_ARQUITETA_SEM_MAIN = '1'
+  const PA = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const cwd = process.cwd()
+  const comAte = PA.localizarGabarito('rein-cliente-pela-api-v1', { cwd, env: {}, ate: 'spec' })
+  ok('localizarGabarito com ate: spec prefere gabarito-spec.json', !!comAte && comAte.endsWith('gabarito-spec.json'), String(comAte))
+  const semEtapa = PA.localizarGabarito('rein-pendencia-na-os', { cwd, env: {}, ate: 'merge' })
+  ok('...e na rodada inteira, o gabarito.json', !!semEtapa && semEtapa.endsWith('gabarito.json'), String(semEtapa))
+  const m = PA.completarTesteDoPedido({ referencia: 'rein-cliente-pela-api-v1', ate: 'spec', rodada: 0, inicio: { Ctrle7Api: '0fb16e901b190b9b80186660bc9ee473ef545f52' } }, '/tmp/home')
+  ok('completarTesteDoPedido leva o inicio adiante', m.ok && m.teste.inicio?.Ctrle7Api === '0fb16e901b190b9b80186660bc9ee473ef545f52', JSON.stringify(m))
+  ok('...e recusa inicio que não é sha', !PA.completarTesteDoPedido({ referencia: 'x', inicio: { Ctrle7Api: 'homolog' } }, '/tmp/home').ok)
+  const E = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
+  const v = E.validarTeste({ referencia: 'x', rodada: 0, regua: '/r', inicio: { Ctrle: '238cb7314e0b4c03019bb0ba8aaeb2811a07020f' } })
+  ok('validarTeste guarda o inicio', v.ok && v.valor.inicio?.Ctrle === '238cb7314e0b4c03019bb0ba8aaeb2811a07020f', JSON.stringify(v))
+  for (const ref of ['rein-pendencia-na-os', 'rein-get-clientes-ctrle', 'rein-cliente-pela-api-v1']) {
+    const { readFileSync, existsSync } = await import('node:fs')
+    const pasta = join(cwd, 'docs', 'referencias', ref)
+    const g = JSON.parse(readFileSync(join(pasta, 'gabarito-spec.json'), 'utf8'))
+    const i = JSON.parse(readFileSync(join(pasta, 'inicio.json'), 'utf8'))
+    ok(`${ref}: pedido.md, gabarito-spec.json (${g.conferencias.length} conferências, de conteúdo também) e inicio.json com shas`, existsSync(join(pasta, 'pedido.md')) && g.conferencias.some((c) => String(c.caminho ?? '').startsWith('spec.texto.')) && Object.values(i.repositorios).every((s) => /^[0-9a-f]{40}$/.test(s)))
+  }
+}
+
 console.log(`\n${falhas ? `${falhas} de ${total} FALHARAM` : `tudo certo (${total} conferências)`}`)
 process.exit(falhas ? 1 : 0)

@@ -19,7 +19,7 @@
  *
  * `etapa` restaura o instantâneo `~/regua/<ref>/rodada-N/instantaneos/<desde>/` numa pasta NOVA `~/atividades/<slug>-teste-M/`
  * (M = a próxima rodada livre; slug, pasta e `teste` trocados no `atividade.json`; o estado é o do instantâneo), cria em cada
- * clone a branch `mikoshi/<novo slug>` — a partir de `sha` quando a rodada tinha commit, senão de `baseSha` com os `diffs`
+ * clone a branch `feat/<novo slug>` — a partir de `sha` quando a rodada tinha commit, senão de `baseSha` com os `diffs`
  * das fases aplicados por cima (num projeto com vários repositórios o diff traz os três com o prefixo do repositório: só os
  * blocos daquele repositório entram, com `-p2`; diff vazio para um repositório não é erro) — faz checkout dela e lança a
  * ponte, que decide a perna pelo estado em disco (G30 §7: "qualquer pasta num estado é um ponto de partida").
@@ -244,6 +244,10 @@ export async function iniciar(op, ctx) {
   const pastaRef = localizarReferencia(teste.referencia, { base, cwd: ctx.cwd, env: ctx.env })
   if (!pastaRef || !existsSync(join(pastaRef, 'pedido.md'))) throw new Error(`não achei o pedido.md da referência "${teste.referencia}" (MIKOSHI_REFERENCIAS, <ponte>/referencias ou docs/referencias)`)
   const texto = readFileSync(join(pastaRef, 'pedido.md'), 'utf8').trim()
+  // 02/11: o ponto de partida da referência (`inicio.json`: { "repositorios": { "<nome>": "<sha>" } }) — sem ele a rodada lê o
+  // código de hoje, que já pode ter a funcionalidade pronta. A ponte põe cada clone no commit, com o HEAD solto, antes do discovery.
+  const inicio = lerJson(join(pastaRef, 'inicio.json'))?.repositorios
+  if (inicio && typeof inicio === 'object' && Object.keys(inicio).length) teste.inicio = { ...inicio }
   const chave = chaveArquiteta(apelido)
   const anterior = lerJson(join(base, 'sessoes', `${chave}.pedido.json`))
   const pedido = montarPedido({ anterior, apelido, pasta: typeof op.pasta === 'string' ? op.pasta : null, home, texto, teste })
@@ -252,6 +256,7 @@ export async function iniciar(op, ctx) {
   const r = await lancar(chave, { modelo: 'claude-opus-5', sessao: '', pedido })
   if (!r.ok) throw new Error(`não consegui lançar a ponte: ${r.motivo}`)
   const rodada = proximaRodada(home, teste.referencia)
+  if (teste.inicio) escrever(`Ponto de partida fixo: ${Object.entries(teste.inicio).map(([repo, sha]) => `${repo}@${String(sha).slice(0, 7)}`).join(', ')}\n`)
   escrever(`Rodada de teste da referência ${teste.referencia} (a ponte vai numerá-la ${rodada}; desde ${teste.desde}, até ${teste.ate}, dublê a cada ${teste.ritmoDoDubleMs} ms)\n`)
   escrever(`  pedido: ${r.pedido ?? join(base, 'sessoes', `${chave}.pedido.json`)}\n`)
   escrever(r.soGravou ? `  sem tmux aqui: o pedido está gravado; na VPS, lance com\n    ${r.comando}\n` : `  ponte lançada: ${r.comando}\n`)
@@ -293,7 +298,8 @@ export async function etapa(op, ctx) {
   const slug = `${original.slug.replace(/-teste-\d+$/, '')}-teste-${rodada}`
   const pasta = join(home, 'atividades', slug)
   if (existsSync(pasta) || existsSync(join(home, 'backlog', slug))) throw new Error(`já existe ${slug} em atividades/ ou backlog/`)
-  const nova = `mikoshi/${slug}`
+  // 02/11: nenhum nome de branch cita a plataforma (era `mikoshi/<slug>`).
+  const nova = `feat/${slug}`
   const marca = { ...teste, rodada, regua: pastaDaRodada(home, teste.referencia, rodada) }
   // A pasta da rodada na régua nasce AGORA: é ela que reserva o número (a próxima `etapa`/`iniciar` conta a partir daqui), mesmo
   // que a rodada morra antes do primeiro marco. A ponte faz o mesmo ao subir com a marca.

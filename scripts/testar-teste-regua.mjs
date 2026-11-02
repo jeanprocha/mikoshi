@@ -10,7 +10,7 @@
  *  (1) `iniciar` grava o pedido.json no formato da web com `teste` (sem `rodada`: a ponte numera), reusando projeto/home do pedido
  *      anterior, limpa os sentinelas (e não o aviso) e lança; sem pedido anterior e sem --pasta, recusa; com atividade viva, recusa.
  *  (2) `etapa` restaura um instantâneo sem commit (sha nulo): pasta nova `-teste-M`, atividade.json trocado (slug, pasta, teste,
- *      branches, sem sessões), branch `mikoshi/<novo slug>` em cada clone a partir de `baseSha`, e os diffs de fase aplicados SÓ
+ *      branches, sem sessões), branch `feat/<novo slug>` em cada clone a partir de `baseSha`, e os diffs de fase aplicados SÓ
  *      nos blocos do repositório (prefixo `a/<nome>/`, -p2 — o fato da rodada 0: o diff multi-repo repete nos três); diff vazio
  *      para um repositório não é erro; o pedido leva a marca com desde/rodada novos e a ponte é lançada no modelo do estado.
  *  (3) `etapa` com `sha` (rodada com commit): a branch nasce no commit, sem diff por cima.
@@ -121,7 +121,7 @@ try {
   console.log('\n(2) etapa: restaurar um instantâneo sem commit (diffs sobre a base, filtrados por repositório)')
   // =========================================================================
   const SLUG0 = 'lab-2026-10-28-pendencia-teste-1'
-  const BRANCH0 = `mikoshi/${SLUG0}`
+  const BRANCH0 = `feat/${SLUG0}`
   // O diff multi-repo como a ponte grava: um arquivo novo na api, o README mudado no web — os dois no MESMO fase-1.diff.
   const DIFF_MULTI =
     'diff --git a/api/novo.txt b/api/novo.txt\nnew file mode 100644\nindex 0000000..d95f3ad\n--- /dev/null\n+++ b/api/novo.txt\n@@ -0,0 +1 @@\n+novo\n' +
@@ -158,19 +158,19 @@ try {
     conferir('etapa: a pasta nova ~/atividades/<slug>-teste-2 existe (rodada 2 = a próxima livre depois da rodada-1)', r.codigo === 0 && existsSync(join(pasta2, 'atividade.json')), `${r.erro ?? ''}\n${r.saida}`)
     const a = existsSync(join(pasta2, 'atividade.json')) ? lerJson(join(pasta2, 'atividade.json')) : {}
     conferir('atividade.json: slug e pasta novos, teste { rodada 2, desde execucao-fechada, ate qa, ritmo 5, regua rodada-2 }, estado do instantâneo (qa), restauradoDe', a.slug === slug2 && a.pasta === pasta2 && a.teste?.rodada === 2 && a.teste.desde === 'execucao-fechada' && a.teste.ate === 'qa' && a.teste.ritmoDoDubleMs === 5 && a.teste.regua === join(home, 'regua', 'ref-lab', 'rodada-2') && a.estado === 'qa' && a.restauradoDe?.rodada === 1 && a.restauradoDe.etapa === 'execucao-fechada' && a.restauradoDe.slug === SLUG0, JSON.stringify({ slug: a.slug, teste: a.teste, estado: a.estado, restauradoDe: a.restauradoDe }))
-    conferir('as branches apontam para mikoshi/<novo slug>; as sessões dos papéis saíram (nascem frescas); os restos da rodada de origem (sessao.jsonl, MEDICAO.md) não vieram; as fases vieram', a.branch === `mikoshi/${slug2}` && a.branches?.api === `mikoshi/${slug2}` && a.branches?.web === `mikoshi/${slug2}` && a.sessoes === undefined && !existsSync(join(pasta2, 'sessao.jsonl')) && !existsSync(join(pasta2, 'MEDICAO.md')) && existsSync(join(pasta2, 'fases', 'fase-1.diff')) && a.fases?.length === 1, JSON.stringify({ branch: a.branch, branches: a.branches, sessoes: a.sessoes }))
-    conferir('api: branch mikoshi/<novo slug> em uso, no baseSha, com novo.txt do diff (árvore sem commit, como na origem) e SEM o README do web', git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `mikoshi/${slug2}` && git(apiDir, 'rev-parse', 'HEAD') === shaApi && readFileSync(join(apiDir, 'novo.txt'), 'utf8') === 'novo\n' && readFileSync(join(apiDir, 'README.md'), 'utf8') === '# api\n' && git(apiDir, 'status', '--porcelain') === '?? novo.txt', git(apiDir, 'status', '--porcelain'))
-    conferir('web: a mesma branch, no baseSha, com o README mudado pelo bloco dele e SEM o novo.txt da api', git(webDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `mikoshi/${slug2}` && git(webDir, 'rev-parse', 'HEAD') === shaWeb && readFileSync(join(webDir, 'README.md'), 'utf8') === '# web\nmudado\n' && !existsSync(join(webDir, 'novo.txt')) && git(webDir, 'status', '--porcelain') === 'M README.md', git(webDir, 'status', '--porcelain'))
+    conferir('as branches apontam para feat/<novo slug>; as sessões dos papéis saíram (nascem frescas); os restos da rodada de origem (sessao.jsonl, MEDICAO.md) não vieram; as fases vieram', a.branch === `feat/${slug2}` && a.branches?.api === `feat/${slug2}` && a.branches?.web === `feat/${slug2}` && a.sessoes === undefined && !existsSync(join(pasta2, 'sessao.jsonl')) && !existsSync(join(pasta2, 'MEDICAO.md')) && existsSync(join(pasta2, 'fases', 'fase-1.diff')) && a.fases?.length === 1, JSON.stringify({ branch: a.branch, branches: a.branches, sessoes: a.sessoes }))
+    conferir('api: branch feat/<novo slug> em uso, no baseSha, com novo.txt do diff (árvore sem commit, como na origem) e SEM o README do web', git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `feat/${slug2}` && git(apiDir, 'rev-parse', 'HEAD') === shaApi && readFileSync(join(apiDir, 'novo.txt'), 'utf8') === 'novo\n' && readFileSync(join(apiDir, 'README.md'), 'utf8') === '# api\n' && git(apiDir, 'status', '--porcelain') === '?? novo.txt', git(apiDir, 'status', '--porcelain'))
+    conferir('web: a mesma branch, no baseSha, com o README mudado pelo bloco dele e SEM o novo.txt da api', git(webDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `feat/${slug2}` && git(webDir, 'rev-parse', 'HEAD') === shaWeb && readFileSync(join(webDir, 'README.md'), 'utf8') === '# web\nmudado\n' && !existsSync(join(webDir, 'novo.txt')) && git(webDir, 'status', '--porcelain') === 'M README.md', git(webDir, 'status', '--porcelain'))
     const pedido = lerJson(join(base, 'sessoes', 'arq-lab.pedido.json'))
     conferir('o pedido: teste com rodada 2 e regua, o texto da retomada cita o instantâneo e a pasta, mensagemJean = o pedido.md; a ponte lançada em Sonnet (estado qa)', pedido.teste?.rodada === 2 && pedido.teste.desde === 'execucao-fechada' && pedido.teste.regua === a.teste.regua && de64(pedido.pedidoBase64).includes('restaurada do instantâneo "execucao-fechada" da rodada 1') && de64(pedido.pedidoBase64).includes(pasta2) && de64(pedido.mensagemJeanBase64).startsWith('Na tela da OS') && lancamentos.length === 1 && lancamentos[0].modelo === 'claude-sonnet-5', `${JSON.stringify(pedido.teste)} ${JSON.stringify(lancamentos)}`)
-    conferir('a saída relata cada clone (branch criada na base, 1 diff aplicado)', r.saida.includes('- api: branch `mikoshi/' + slug2 + '` criada em') && r.saida.includes('- api: 1 diff(s) de fase aplicado(s)') && r.saida.includes('- web: 1 diff(s) de fase aplicado(s)'), r.saida)
+    conferir('a saída relata cada clone (branch criada na base, 1 diff aplicado)', r.saida.includes('- api: branch `feat/' + slug2 + '` criada em') && r.saida.includes('- api: 1 diff(s) de fase aplicado(s)') && r.saida.includes('- web: 1 diff(s) de fase aplicado(s)'), r.saida)
     const deNovo = await rodarCli(['etapa', '--referencia', 'ref-lab', '--rodada', '1', '--desde', 'execucao-fechada'])
     conferir('com a atividade restaurada viva: uma segunda etapa recusa (uma de cada vez)', deNovo.erro?.includes('já existe uma atividade viva'), deNovo.erro)
     const semInst = await rodarCli(['etapa', '--referencia', 'ref-lab', '--rodada', '1', '--desde', 'qa-aprovada'])
     conferir('etapa de um instantâneo que não existe: recusa citando a pasta', semInst.erro?.includes('não há instantâneo "qa-aprovada" da rodada 1'), semInst.erro)
     apagarVivas()
     limparClones()
-    for (const { pasta } of REPOS) git(pasta, 'branch', '-D', `mikoshi/${slug2}`)
+    for (const { pasta } of REPOS) git(pasta, 'branch', '-D', `feat/${slug2}`)
   }
 
   // =========================================================================
@@ -203,12 +203,12 @@ try {
     })
     const r2 = await rodarCli(['etapa', '--referencia', 'ref-lab', '--rodada', '1', '--desde', 'qa-aprovada'])
     const slug3 = 'lab-2026-10-28-pendencia-teste-3'
-    conferir('api com sha: a branch nasce NO commit da rodada (commitado.txt presente), árvore limpa, sem diff aplicado', r2.codigo === 0 && git(apiDir, 'rev-parse', 'HEAD') === sha2 && git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `mikoshi/${slug3}` && existsSync(join(apiDir, 'commitado.txt')) && !existsSync(join(apiDir, 'novo.txt')) && git(apiDir, 'status', '--porcelain') === '', `${r2.erro ?? ''}\n${r2.saida}`)
-    conferir('web sem sha e sem diffs: a branch nasce na base, árvore limpa (diff vazio não é erro)', git(webDir, 'rev-parse', 'HEAD') === shaWeb && git(webDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `mikoshi/${slug3}` && git(webDir, 'status', '--porcelain') === '' && r2.saida.includes('- web: 0 diff(s) de fase aplicado(s)'), r2.saida)
+    conferir('api com sha: a branch nasce NO commit da rodada (commitado.txt presente), árvore limpa, sem diff aplicado', r2.codigo === 0 && git(apiDir, 'rev-parse', 'HEAD') === sha2 && git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `feat/${slug3}` && existsSync(join(apiDir, 'commitado.txt')) && !existsSync(join(apiDir, 'novo.txt')) && git(apiDir, 'status', '--porcelain') === '', `${r2.erro ?? ''}\n${r2.saida}`)
+    conferir('web sem sha e sem diffs: a branch nasce na base, árvore limpa (diff vazio não é erro)', git(webDir, 'rev-parse', 'HEAD') === shaWeb && git(webDir, 'rev-parse', '--abbrev-ref', 'HEAD') === `feat/${slug3}` && git(webDir, 'status', '--porcelain') === '' && r2.saida.includes('- web: 0 diff(s) de fase aplicado(s)'), r2.saida)
     conferir('estado revisao → a ponte é lançada em Opus (fechamento)', lancamentos.at(-1)?.modelo === 'claude-opus-5', JSON.stringify(lancamentos))
     apagarVivas()
     limparClones()
-    for (const { pasta } of REPOS) git(pasta, 'branch', '-D', `mikoshi/${slug3}`)
+    for (const { pasta } of REPOS) git(pasta, 'branch', '-D', `feat/${slug3}`)
   }
 
   // =========================================================================
@@ -218,7 +218,7 @@ try {
     writeFileSync(join(webDir, 'sujo.txt'), 's\n', 'utf8')
     const r = await rodarCli(['etapa', '--referencia', 'ref-lab', '--rodada', '1', '--desde', 'execucao-fechada'])
     const slug4 = 'lab-2026-10-28-pendencia-teste-4'
-    conferir('web sujo: recusa dizendo o repositório e o arquivo; nada fica — nem a pasta -teste-4, nem a régua rodada-4, nem a branch/o diff que a api já tinha ganhado (o clone volta à main)', r.erro?.includes('web: a árvore de') && r.erro.includes('sujo.txt') && !existsSync(join(home, 'atividades', slug4)) && !existsSync(join(home, 'regua', 'ref-lab', 'rodada-4')) && git(apiDir, 'branch', '--list', `mikoshi/${slug4}`) === '' && git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === 'main' && !existsSync(join(apiDir, 'novo.txt')) && git(apiDir, 'status', '--porcelain') === '', `${r.erro}\n${git(apiDir, 'branch', '-a')}\n${git(apiDir, 'status', '--porcelain')}`)
+    conferir('web sujo: recusa dizendo o repositório e o arquivo; nada fica — nem a pasta -teste-4, nem a régua rodada-4, nem a branch/o diff que a api já tinha ganhado (o clone volta à main)', r.erro?.includes('web: a árvore de') && r.erro.includes('sujo.txt') && !existsSync(join(home, 'atividades', slug4)) && !existsSync(join(home, 'regua', 'ref-lab', 'rodada-4')) && git(apiDir, 'branch', '--list', `feat/${slug4}`) === '' && git(apiDir, 'rev-parse', '--abbrev-ref', 'HEAD') === 'main' && !existsSync(join(apiDir, 'novo.txt')) && git(apiDir, 'status', '--porcelain') === '', `${r.erro}\n${git(apiDir, 'branch', '-a')}\n${git(apiDir, 'status', '--porcelain')}`)
     rmSync(join(webDir, 'sujo.txt'), { force: true })
     limparClones()
   }

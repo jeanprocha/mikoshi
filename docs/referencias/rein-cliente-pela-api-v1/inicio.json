@@ -1,0 +1,9 @@
+{
+  "doc": "O ponto de partida da rodada `desde: inicio`: o commit de cada repositório quando a atividade real abriu (02/11 03:29 UTC). A Ctrle7Api está no 0fb16e9, antes do código da B1; o Ctrle no fd7f7f38a, com a rota pelos métodos da Jeni.",
+  "repositorios": {
+    "Ctrle7Api": "0fb16e901b190b9b80186660bc9ee473ef545f52",
+    "Ctrle7Web": "5b9dfebbf98c339d23991f9c83d76534fc747466",
+    "Ctrle7Mobile": "c0f8fb8025e1c0ced794e530976529cf8a27dc3f",
+    "Ctrle": "fd7f7f38ae7d1c7b1ce0cd709463f22c5d4826c0"
+  }
+}

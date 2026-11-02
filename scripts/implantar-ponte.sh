@@ -48,8 +48,11 @@ for f in ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataform
   LISTA+=("$f:$(basename "$f")")
 done
 [ -f scripts/medir-atividade.mjs ] && LISTA+=("scripts/medir-atividade.mjs:medir-atividade.mjs")
-for f in docs/referencias/*; do
-  [ -f "$f" ] && LISTA+=("$f:referencias/$(basename "$f")")
+[ -f scripts/teste-regua.mjs ] && LISTA+=("scripts/teste-regua.mjs:teste-regua.mjs")
+# 02/11: as referências são pastas (docs/referencias/<ref>/pedido.md, gabarito*.json, inicio.json) — o laço antigo só via
+# arquivo solto, e as pastas iam à mão.
+for f in docs/referencias/* docs/referencias/*/*; do
+  [ -f "$f" ] && LISTA+=("$f:referencias/${f#docs/referencias/}")
 done
 
 MUDAM=()
@@ -79,6 +82,7 @@ echo "== backup do que muda em $BACKUP"
 mkdir -p "$BACKUP/referencias"
 for par in "${MUDAM[@]}"; do
   dst="${par#*:}"
+  mkdir -p "$(dirname "$BACKUP/$dst")"
   [ -f "$PONTE/$dst" ] && cp "$PONTE/$dst" "$BACKUP/$dst"
 done
 [ -f "$PONTE/COMMIT" ] && cp "$PONTE/COMMIT" "$BACKUP/COMMIT"
@@ -94,6 +98,7 @@ echo "== troca"
 mkdir -p "$PONTE/referencias"
 for par in "${MUDAM[@]}"; do
   src="${par%%:*}"; dst="${par#*:}"
+  mkdir -p "$(dirname "$PONTE/$dst")"
   cp "$src" "$PONTE/$dst"
   case "$dst" in *.sh) chmod +x "$PONTE/$dst" ;; esac
 done
@@ -107,7 +112,7 @@ IMPORTS=""
 for par in "${MUDAM[@]}"; do
   dst="${par#*:}"
   case "$dst" in
-    vigia.mjs|rodar-*|*.sh|medir-atividade.mjs|referencias/*) ;;
+    vigia.mjs|rodar-*|*.sh|medir-atividade.mjs|teste-regua.mjs|referencias/*) ;;
     *.mjs) IMPORTS="$IMPORTS await import('./$dst');" ;;
   esac
 done

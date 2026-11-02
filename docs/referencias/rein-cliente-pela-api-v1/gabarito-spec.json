@@ -1,0 +1,30 @@
+{
+  "referencia": "rein-cliente-pela-api-v1",
+  "etapa": "spec",
+  "versao": 1,
+  "doc": "A atividade real de 02/11 (B1: o cliente do C7 todo pela api/v1 do Ctrl-e), avaliada em docs/AVALIACAO-CLIENTE-API-V1-REIN.md; a SPEC aprovada dela é a referência do conteúdo.",
+  "formato": "o mesmo do gabarito.json da rein-pendencia-na-os. Conteúdo: `spec.texto.<parte>` em minúsculas e SEM acento.",
+  "conferencias": [
+    { "id": "PO-1", "caminho": "pernas[papel=po][0].modelo", "op": "contem", "valor": "opus", "texto": "PO em Opus" },
+    { "id": "PO-1b", "caminho": "pernas[papel=po][0].sessao", "op": "==", "valor": "nova", "texto": "PO em sessão nova" },
+    { "id": "PO-2", "evento": { "papel": "po", "nome": "observar_projeto" }, "op": "<=", "valor": 4, "texto": "PO observa no máximo 4 vezes" },
+    { "id": "PO-2b", "evento": { "papel": "po", "nome": ["ver_tela", "chamar_api"] }, "op": ">=", "valor": 1, "texto": "PO olhou a tela de hoje (ver_tela ou chamar_api)" },
+    { "id": "PO-4", "esperas": { "tipo": "pergunta", "papel": "po" }, "op": "<=", "valor": 1, "texto": "PO faz no máximo 1 pergunta ao Jean" },
+    { "id": "PO-5", "caminho": "spec.criterios.length", "op": ">=", "valor": 8, "texto": "SPEC com 8 ou mais critérios (o pedido tem 6 itens e 7 decisões)" },
+    { "id": "PO-5b", "caminho": "spec.provaPor.tela", "op": ">=", "valor": 2, "texto": "ao menos 2 critérios de tela (a seleção na Nova OS e a edição)" },
+    { "id": "PO-6", "caminho": "spec.contrato.muda", "op": "==", "valor": true, "texto": "a SPEC declara que o contrato muda" },
+    { "id": "PO-9", "caminho": "spec.perguntasParaArquiteta.length", "op": ">=", "valor": 1, "texto": "perguntas para a Arquiteta registradas" },
+    { "id": "SPEC-C1", "caminho": "spec.texto.criterios", "op": "contem", "valor": "principal", "texto": "os endereços com o principal primeiro" },
+    { "id": "SPEC-C2", "caminho": "spec.texto.criterios", "op": "contem", "valor": "acento", "texto": "o nome com acento" },
+    { "id": "SPEC-C3", "caminho": "spec.texto.criterios", "op": "contem", "valor": "editar", "texto": "editar uma OS do mesmo cliente segue certo" },
+    { "id": "SPEC-C4", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["desconhecido", "nao conhece", "404"], "texto": "404 é cliente desconhecido, não falha de integração" },
+    { "id": "SPEC-C5", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["ja conhece", "sombra", "guarda", "local"], "texto": "a api/v1 fora: a busca responde pelo que o C7 já tem" },
+    { "id": "SPEC-C6", "caminho": "spec.texto.criterios", "op": "contem", "valor": "sessao", "texto": "a sessão do legado expirada sobe sem retaguarda" },
+    { "id": "SPEC-C7", "caminho": "spec.texto.criterios", "op": "contem", "valor": "desligada", "texto": "a chave desligada funciona como hoje (o interruptor de volta)" },
+    { "id": "SPEC-C8", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["teste que falha", "garantid"], "texto": "um teste garante que nada lê o banco do Ctrl-e" },
+    { "id": "SPEC-C9", "caminho": "spec.texto.tudo", "op": "contem", "dentre": ["sobra", "clienterepositoryctrle"], "texto": "o relatório de onde sobra leitura direta (o C11 que faltou na atividade real)" },
+    { "id": "SPEC-C10", "caminho": "spec.texto.tudo", "op": "contem", "dentre": ["suite inteira", "suite"], "texto": "a suíte inteira medida depois das correções" },
+    { "id": "SPEC-C11", "caminho": "spec.texto.tudo", "op": "contem", "dentre": ["impressao digital", "md5"], "texto": "a impressão digital dos dois lados na publicação" },
+    { "id": "SPEC-F1", "caminho": "spec.texto.fora", "op": "contem", "dentre": ["web nao muda", "nenhuma tela nova", "o web"], "texto": "o Fora diz que o Web não muda" }
+  ]
+}

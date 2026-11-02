@@ -4963,6 +4963,13 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
       linhas.push(posicionarClonePorRef(nome, pasta, refPartirDe))
       continue
     }
+    // 02/11: rodada de teste com ponto de partida — o clone vai para o commit da referência (a PO lê o código daquele dia, não o de
+    // hoje, que já tem a funcionalidade). A próxima atividade de verdade traz o clone de volta à base (clone limpo fora da base, abaixo).
+    const shaDoInicio = opts.teste?.inicio?.[nome]
+    if (shaDoInicio) {
+      linhas.push(posicionarCloneNoCommit(nome, pasta, shaDoInicio))
+      continue
+    }
     if (!base) {
       // Uma pasta só sem ambiente não declara base: nada a avisar. Num projeto com vários, o clone sem base é um buraco na leitura.
       if (multi) linhas.push(`⚠ ${nome}: não sei qual é a branch base dele (nem no ambientes.json, nem na ficha), não atualizei; a leitura pode estar velha`)
@@ -5019,6 +5026,20 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
     linhas.push(`${nome}: ${n} ${n === 1 ? 'commit trazido' : 'commits trazidos'}, agora em ${sha.ok ? sha.saida : '?'}`)
   }
   return linhas
+}
+
+/** Rodada de teste (02/11): o clone vai para um commit fixo, com o HEAD solto. Só com a árvore limpa; o commit precisa existir. */
+function posicionarCloneNoCommit(nome: string, pasta: string, sha: string): string {
+  const aviso = (motivo: string): string => `⚠ ${nome}: ${motivo}, não coloquei no commit de início da referência (${sha.slice(0, 7)}); a leitura é do que o clone tem agora`
+  const sujo = git(pasta, ['status', '--porcelain'])
+  if (!sujo.ok) return aviso('não consegui ler o estado da árvore')
+  if (sujo.saida.trim()) return aviso('a árvore tem mudança sem commit')
+  git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+  if (!git(pasta, ['cat-file', '-e', `${sha}^{commit}`]).ok) return aviso('o commit não existe neste clone')
+  const co = git(pasta, ['checkout', '-q', '--detach', sha])
+  const agora = git(pasta, ['rev-parse', 'HEAD'])
+  if (!(agora.ok && agora.saida.startsWith(sha))) return aviso(`o checkout falhou (${co.saida.split('\n')[0] || 'erro do git'})`)
+  return `${nome}: no commit de início da referência (${sha.slice(0, 7)}), HEAD solto — rodada de teste`
 }
 
 /**
@@ -8457,6 +8478,15 @@ export function criarFerramentasArquiteta(
             const provaPor = provaDeclarada.get(c.id.toUpperCase())
             return provaPor ? { ...c, provaPor } : c
           })
+          // 02/11 (testes por etapa): a SPEC como foi PROPOSTA ao Jean, gravada antes do cartão. O `spec.json` só nasce no ok — e uma
+          // rodada de teste que para na SPEC (`ate: spec`) fecha com o cartão aberto, sem ok: o `medir` lê esta para conferir a SPEC.
+          if (specJson?.ok) {
+            try {
+              writeFileSync(join(a.pasta, 'spec-proposta.json'), `${JSON.stringify(specJson.valor.spec, null, 2)}\n`, 'utf8')
+            } catch {
+              // só registro: sem ele o medir cai no spec.json, como antes
+            }
+          }
           const resposta = await opts.perguntar({
             tipo: 'gate-spec',
             natureza: 'aprovacao',

@@ -1,0 +1,28 @@
+{
+  "referencia": "rein-get-clientes-ctrle",
+  "etapa": "spec",
+  "versao": 1,
+  "doc": "A atividade real de 01/11 (GET /clientes/{cod} pelos métodos da Jeni, só no Ctrle), avaliada em docs/AVALIACAO-GET-CLIENTES-REIN.md; a SPEC aprovada dela é a referência do conteúdo.",
+  "formato": "o mesmo do gabarito.json da rein-pendencia-na-os. Conteúdo: `spec.texto.<parte>` em minúsculas e SEM acento. Aqui não há tela: todo critério se prova por código/script (decisão do pedido).",
+  "conferencias": [
+    { "id": "PO-1", "caminho": "pernas[papel=po][0].modelo", "op": "contem", "valor": "opus", "texto": "PO em Opus" },
+    { "id": "PO-1b", "caminho": "pernas[papel=po][0].sessao", "op": "==", "valor": "nova", "texto": "PO em sessão nova" },
+    { "id": "PO-2", "evento": { "papel": "po", "nome": "observar_projeto" }, "op": "<=", "valor": 4, "texto": "PO observa no máximo 4 vezes" },
+    { "id": "PO-4", "esperas": { "tipo": "pergunta", "papel": "po" }, "op": "<=", "valor": 1, "texto": "PO faz no máximo 1 pergunta ao Jean (o pedido já decide quase tudo)" },
+    { "id": "PO-5", "caminho": "spec.criterios.length", "op": ">=", "valor": 5, "texto": "SPEC com 5 ou mais critérios" },
+    { "id": "PO-5t", "caminho": "spec.provaPor.tela", "op": "==", "valor": 0, "texto": "nenhum critério de tela (o pedido diz que não há tela)" },
+    { "id": "PO-6", "caminho": "spec.contrato.muda", "op": "==", "valor": true, "texto": "a SPEC declara que o contrato muda (a origem da rota)" },
+    { "id": "PO-9", "caminho": "spec.perguntasParaArquiteta.length", "op": ">=", "valor": 1, "texto": "perguntas para a Arquiteta registradas" },
+    { "id": "SPEC-C1", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["mesmo envelope", "mesmo conteudo", "mesmos campos", "mesmos valores", "como hoje"], "texto": "a resposta continua igual à de hoje (envelope e campos)" },
+    { "id": "SPEC-C2", "caminho": "spec.texto.criterios", "op": "contem", "valor": "mais de um endereco", "texto": "o cliente com mais de um endereço" },
+    { "id": "SPEC-C3", "caminho": "spec.texto.criterios", "op": "contem", "valor": "acento", "texto": "o acento sai legível" },
+    { "id": "SPEC-C4", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["sem endereco", "nao tem endereco"], "texto": "o cliente sem endereço" },
+    { "id": "SPEC-C5", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["nao existe", "inexistente"], "texto": "o código que não existe dá o erro de hoje" },
+    { "id": "SPEC-C6", "caminho": "spec.texto.criterios", "op": "contem", "valor": "422", "texto": "erro do método vira 422" },
+    { "id": "SPEC-C7", "caminho": "spec.texto.criterios", "op": "contem", "dentre": ["500", "legado"], "texto": "resposta ilegível vira 500 LEGADO" },
+    { "id": "SPEC-C8", "caminho": "spec.texto.criterios", "op": "contem", "valor": "ponte", "texto": "o que falta fica como ponte marcada e listada" },
+    { "id": "SPEC-C9", "caminho": "spec.texto.tudo", "op": "contem", "dentre": ["catalogo", "readme"], "texto": "a documentação da rota e o catálogo" },
+    { "id": "SPEC-C10", "caminho": "spec.texto.tudo", "op": "contem", "valor": "teste05", "texto": "a prova é no teste05" },
+    { "id": "SPEC-F1", "caminho": "spec.texto.fora", "op": "contem", "dentre": ["c7", "ctrle7"], "texto": "o Fora diz que o C7 não muda nesta atividade" }
+  ]
+}

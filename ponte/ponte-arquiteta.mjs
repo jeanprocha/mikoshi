@@ -2712,7 +2712,14 @@ export function completarTesteDoPedido(bruto, home) {
   if (!Number.isInteger(ritmo) || ritmo < 0) return { ok: false, erro: 'teste.ritmoDoDubleMs: milissegundos, inteiro a partir de 0' }
   const rodada = bruto.rodada === undefined || bruto.rodada === null ? proximaRodada(home, referencia) : Number(bruto.rodada)
   if (!Number.isInteger(rodada) || rodada < 0) return { ok: false, erro: 'teste.rodada: inteiro a partir de 0' }
-  return { ok: true, teste: { referencia, rodada, desde, ate, ritmoDoDubleMs: ritmo, regua: pastaDaRodada(home, referencia, rodada) } }
+  // 02/11: o commit de onde cada repositório parte (`docs/referencias/<ref>/inicio.json`, lido pelo `npm run teste -- iniciar`).
+  let inicio
+  if (bruto.inicio !== undefined) {
+    const valido = bruto.inicio && typeof bruto.inicio === 'object' && !Array.isArray(bruto.inicio) && Object.values(bruto.inicio).every((v) => typeof v === 'string' && /^[0-9a-f]{7,64}$/.test(v))
+    if (!valido) return { ok: false, erro: 'teste.inicio: { "<repositório>": "<sha>" }' }
+    inicio = { ...bruto.inicio }
+  }
+  return { ok: true, teste: { referencia, rodada, desde, ate, ritmoDoDubleMs: ritmo, regua: pastaDaRodada(home, referencia, rodada), ...(inicio ? { inicio } : {}) } }
 }
 
 /**
@@ -2720,11 +2727,16 @@ export function completarTesteDoPedido(bruto, home) {
  * para a VPS), depois `docs/referencias` relativo ao cwd (o repositório, no teste seco). `null` sem gabarito — a medição sai
  * sem placar, e a régua diz "sem gabarito".
  */
-export function localizarGabarito(referencia, { base, cwd = process.cwd(), env = process.env } = {}) {
+export function localizarGabarito(referencia, { base, cwd = process.cwd(), env = process.env, ate } = {}) {
   const raizes = [env.MIKOSHI_REFERENCIAS, base ? join(base, 'referencias') : null, join(cwd, 'docs', 'referencias')].filter(Boolean)
-  for (const r of raizes) {
-    const arquivo = join(r, referencia, 'gabarito.json')
-    if (existsSync(arquivo)) return arquivo
+  // 02/11 (testes por etapa): a rodada que para numa etapa (`ate: spec`) mede pelo gabarito DAQUELA etapa (`gabarito-spec.json`),
+  // quando existe — o gabarito da atividade inteira daria "campo ausente" em tudo o que vem depois da SPEC.
+  const nomes = [...(ate && ate !== 'merge' ? [`gabarito-${ate}.json`] : []), 'gabarito.json']
+  for (const nome of nomes) {
+    for (const r of raizes) {
+      const arquivo = join(r, referencia, nome)
+      if (existsSync(arquivo)) return arquivo
+    }
   }
   return null
 }
@@ -2862,7 +2874,7 @@ export function gravarInstantaneo({ etapa, teste, atividade, pasta, projeto, bas
  */
 export function medirRodada({ pasta, teste, home, base, cwd = process.cwd(), env = process.env }) {
   const medir = localizarMedir({ base, cwd })
-  const gabarito = localizarGabarito(teste.referencia, { base, cwd, env })
+  const gabarito = localizarGabarito(teste.referencia, { base, cwd, env, ate: teste.ate })
   if (!medir) return { medicao: null, texto: null, gabarito, erro: 'medir-atividade.mjs não está na pasta da ponte nem em scripts/' }
   const rodar = (extra) => {
     try {

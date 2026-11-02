@@ -1,0 +1,9 @@
+{
+  "doc": "O ponto de partida da rodada `desde: inicio` (02/11): o commit de cada repositório no começo da rodada 1 (28/10, instantâneo spec-aprovada). Sem ele a PO leria o código de hoje, em que a pendência na OS já está pronta.",
+  "repositorios": {
+    "Ctrle7Web": "d9126fe3553483164133bb8de96c9a51338285f3",
+    "Ctrle7Api": "d085a3a80226a4ba32fdc38365d6ae2895c9fe48",
+    "Ctrle7Mobile": "c0f8fb8025e1c0ced794e530976529cf8a27dc3f",
+    "Ctrle": "87b1b7743d53127fd072793de3810663a0665834"
+  }
+}

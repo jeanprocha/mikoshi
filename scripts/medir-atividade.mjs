@@ -149,6 +149,27 @@ function lerJson(caminho) {
   }
 }
 
+/**
+ * O texto da SPEC por parte, em minúsculas e sem acento, para o gabarito conferir CONTEÚDO (02/11, testes da etapa SPEC): os
+ * critérios, o dentro, o fora, as decisões e o objetivo — e `tudo`, a soma. Sem acento porque o modelo alterna "endereço"/"endereco".
+ */
+export function textoDaSpec(spec) {
+  const limpar = (v) =>
+    (Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : x?.texto ?? JSON.stringify(x ?? ''))).join('\n') : String(v ?? ''))
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+  const partes = {
+    objetivo: limpar(spec?.objetivo),
+    criterios: limpar(spec?.criterios),
+    dentro: limpar(spec?.dentro),
+    fora: limpar(spec?.fora),
+    decisoes: limpar(spec?.decisoes),
+    experiencia: limpar(spec?.experiencia)
+  }
+  return { ...partes, tudo: Object.values(partes).join('\n') }
+}
+
 /** As raízes onde procurar um slug: só a de `--raiz` quando ela vem (pedido explícito não procura no HOME); senão `MIKOSHI_RAIZ`, o HOME. Sem repetir. */
 function raizesDeBusca(extra, env = process.env) {
   const todas = extra ? [extra] : [env.MIKOSHI_RAIZ, env.HOME, homedir()]
@@ -245,7 +266,9 @@ export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {
     atividade,
     eventos: doSlug,
     fonteDoJsonl: fonte,
-    spec: lerJson(join(pasta, 'spec.json')),
+    // 02/11: a rodada que para na SPEC (`ate: spec`) fecha com o cartão aberto, sem spec.json — vale a SPEC proposta ao Jean.
+    spec: lerJson(join(pasta, 'spec.json')) ?? lerJson(join(pasta, 'spec-proposta.json')),
+    specProposta: !existsSync(join(pasta, 'spec.json')) && existsSync(join(pasta, 'spec-proposta.json')),
     plano: lerJson(join(pasta, 'plano.json')),
     qa: lerJson(join(pasta, 'qa.json')),
     pendencias: lerJson(join(pasta, 'pendencias.json')),
@@ -523,6 +546,7 @@ export function analisar({
   atividade: a,
   eventos: todos,
   spec = null,
+  specProposta = false,
   plano = null,
   qa = null,
   pendencias = null,
@@ -1252,7 +1276,11 @@ export function analisar({
         perguntasParaArquiteta: (spec.perguntasParaArquiteta ?? []).map((x) =>
           String(x).replace(/\s+/g, ' ').slice(0, 140)
         ),
-        aprovadaEm: spec.aprovadaEm ?? null
+        aprovadaEm: spec.aprovadaEm ?? null,
+        // 02/11 (testes da etapa SPEC): o TEXTO, para o gabarito conferir conteúdo ("contem"/"dentre"), não só contagens.
+        texto: textoDaSpec(spec),
+        // a SPEC veio da proposta (o cartão ficou aberto: rodada que parou na SPEC), não do spec.json aprovado
+        proposta: specProposta === true
       }
     : null
   // Grupos que rodaram juntos: o declarado no plano; sem ele (o plano.json perde o campo depois da execução), os do log.
