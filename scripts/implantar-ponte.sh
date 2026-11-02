@@ -116,7 +116,7 @@ for par in "${MUDAM[@]}"; do
     *.mjs) IMPORTS="$IMPORTS await import('./$dst');" ;;
   esac
 done
-if [ -n "$IMPORTS" ] && ! (cd "$PONTE" && MIKOSHI_CONVERSA_SEM_MAIN=1 MIKOSHI_VIGIA_SEM_MAIN=1 node --input-type=module -e "$IMPORTS console.log('imports ok')" 2>&1 | grep -v Warning); then
+if [ -n "$IMPORTS" ] && ! (cd "$PONTE" && MIKOSHI_CONVERSA_SEM_MAIN=1 MIKOSHI_VIGIA_SEM_MAIN=1 node --input-type=module -e "$IMPORTS console.log('imports ok')" < /dev/null 2>&1 | grep -v Warning); then
   echo "!! import falhou: restaurando o backup" >&2
   cp -r "$BACKUP"/. "$PONTE"/
   [ -f "$BACKUP/metodologia.vivo.md" ] && cp "$BACKUP/metodologia.vivo.md" "$VIVO"
