@@ -56,6 +56,8 @@ const DEPENDEM_DA_VPS = [
 ]
 
 const TETO_MS = 5 * 60 * 1000
+/** As suítes que passam do teto comum sem defeito: o multi-repo monta remotos git de verdade em cada caso (5m27s em 01/11). */
+const TETO_POR_SUITE = { 'multi-repo': 8 * 60 * 1000 }
 
 function analisarArgv(argv) {
   const opcoes = { so: null, pular: [], rapido: false }
@@ -108,7 +110,7 @@ for (const nome of nomes) {
   const inicio = Date.now()
   const resultado = spawnSync('npm', ['run', `test:${nome}`], {
     shell: true,
-    timeout: TETO_MS,
+    timeout: TETO_POR_SUITE[nome] ?? TETO_MS,
     encoding: 'utf8'
   })
   const duracao = Date.now() - inicio
@@ -123,7 +125,7 @@ for (const nome of nomes) {
     falhas++
     falhasNomes.push(nome)
     if (estourouTeto) {
-      console.log(`✗ ${nome} (estourou o teto de ${formatarDuracaoTotal(TETO_MS)})`)
+      console.log(`✗ ${nome} (estourou o teto de ${formatarDuracaoTotal(TETO_POR_SUITE[nome] ?? TETO_MS)})`)
     } else {
       console.log(`✗ ${nome} (rc=${resultado.status})`)
     }

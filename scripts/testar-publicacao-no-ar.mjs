@@ -46,7 +46,7 @@ function bundlar(entrada, nome) {
   buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
   return pathToFileURL(outfile).href
 }
-const { publicacaoDefasada, ultimaPublicacaoDaAtividade, ultimaPublicacaoDoRepositorio, envioComImpressaoDiferente, ehFaseDeCodigoOk, horaLocal } = await import(bundlar('src/main/publicacaoNoAr.ts', 'regra'))
+const { publicacaoDefasada, ultimaPublicacaoDaAtividade, ultimaPublicacaoDoRepositorio, envioComImpressaoDiferente, ehFaseDeCodigoOk, horaLocal, contaComoPublicacao } = await import(bundlar('src/main/publicacaoNoAr.ts', 'regra'))
 const { entradasDaAtividade, registrarNoIndiceDoAmbiente } = await import(bundlar('src/main/indiceDoAmbiente.ts', 'indice'))
 
 // As horas são montadas no relógio LOCAL (é o que `horaLocal`/`horaAgora()` mostram), para o teste valer em qualquer fuso.
@@ -201,6 +201,33 @@ console.log('\n(9) B2 — impressão digital: o envio que chegou DIFERENTE recus
   // Quando há divergência E fase depois da publicação, a divergência fala primeiro (um servidor quebrado vem antes de um servidor velho).
   const ambos = publicacaoDefasada({ entradasDoIndice: [publ(0, 8), diferente], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG })
   ok('divergência e defasagem juntas: a mensagem é a da impressão digital', ambos.defasada && ambos.mensagem.includes('impressão digital DIFERENTE'))
+}
+
+console.log('\n(10) 01/11 (REIN, Ctrle): o git que troca o código no clone conta; o envio de provas/ não conta; o índice guarda o commit no ar')
+{
+  const escrita = (h, m, comando, extra = {}) => ({ em: em(h, m), atividade: SLUG, ambiente: 'teste05', tipo: 'escrita', comando, ok: true, ...extra })
+  ok('git checkout -B da branch conta como publicação', contaComoPublicacao({ tipo: 'escrita', comando: 'git checkout -B mikoshi/x origin/mikoshi/x' }))
+  ok('git pull, git -C <pasta> switch e git reset --hard também', ['git pull --ff-only', 'git -C /var/www/html/teste05 switch 6.6.0.1', 'git reset --hard origin/x', 'git merge --ff-only origin/x'].every((c) => contaComoPublicacao({ tipo: 'escrita', comando: c })))
+  ok('git fetch, php da prova e rm não contam', ['git fetch origin x', 'php /home/atualizador/mikoshi-prova/f3/prova.php --multi=8', 'rm -rf /home/atualizador/mikoshi-prova/f3'].every((c) => !contaComoPublicacao({ tipo: 'escrita', comando: c })))
+  ok('o envio da pasta provas/ da atividade não conta; o envio do build conta', !contaComoPublicacao({ tipo: 'envio', comando: '/home/jean/atividades/s/provas/f3 → /home/atualizador/mikoshi-prova/f3' }) && contaComoPublicacao({ tipo: 'envio', comando: '/home/jean/projetos/rein/Ctrle7Web/dist → /var/www/html/c7/web/6.6.0.novo' }))
+  // O caso real: prova enviada às 04:39 e fase 1 corrigida às 04:42; o techlead pôs o teste05 na branch às 05:21 por executar_no_ambiente.
+  const entradas = [
+    { em: em(4, 39), atividade: SLUG, ambiente: 'teste05', tipo: 'envio', comando: '/home/jean/atividades/s/provas/f3 → /home/atualizador/mikoshi-prova/f3', ok: true, impressao: 'igual' },
+    escrita(4, 38, 'git checkout -B mikoshi/x origin/mikoshi/x'),
+    escrita(5, 21, 'git checkout -B mikoshi/x origin/mikoshi/x')
+  ]
+  const r = publicacaoDefasada({ entradasDoIndice: entradas, fases: [fase(1, 'Rota pelos métodos', 4, 42, { repositorio: 'Ctrle' })], slug: SLUG })
+  ok('o checkout das 05:21 cobre a fase das 04:42 — sem plano de publicação de faz-de-conta', !r.defasada && r.ultimaPublicacao?.tipo === 'escrita', JSON.stringify(r))
+  const r2 = publicacaoDefasada({ entradasDoIndice: entradas.slice(0, 2), fases: [fase(1, 'Rota pelos métodos', 4, 42, { repositorio: 'Ctrle' })], slug: SLUG })
+  ok('só o checkout das 04:38 (antes da fase): defasada, e a mensagem diz "troca de código no clone", não "entrega de arquivo" da prova', r2.defasada && r2.mensagem.includes('troca de código no clone') && !r2.mensagem.includes('entrega de arquivo'), r2.mensagem)
+  const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-publicacao-no-ar-'))
+  try {
+    registrarNoIndiceDoAmbiente(pasta, 'lab', { atividade: SLUG, ambiente: 'teste05', tipo: 'publicação', comando: '2 passo(s)', ok: true, noAr: 'e48b75911 api/v1: correções do review' })
+    const lidas = entradasDaAtividade(pasta, 'lab', SLUG, { existsSync, readFileSync })
+    ok('o índice guarda e devolve o commit no ar (noAr)', lidas[0]?.noAr === 'e48b75911 api/v1: correções do review', JSON.stringify(lidas))
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+  }
 }
 
 rmSync(dirBundle, { recursive: true, force: true })

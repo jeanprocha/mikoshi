@@ -180,6 +180,9 @@ export const FERRAMENTAS_POR_PAPEL = {
     // executar_no_ambiente, porque consultar_ambiente lhe era negada pelo SDK ("ferramenta de outro papel").
     'consultar_ambiente',
     'enviar_ao_ambiente',
+    // 01/11 (REIN, GET /clientes/{cod}): a fase de ambiente busca a branch no origin, e o commit só existia no fechamento — o Jean
+    // commitou e deu push à mão quatro vezes. Commit + push do código das fases ok, no meio da atividade.
+    'publicar_codigo',
     // PENDENCIAS-V3 1.25 (AZ, prova da P2b, 29/10): a fase de ambiente é do techlead e o texto dela manda "monte UM plano em
     // publicar_no_ambiente" — mas a ferramenta só existia no fechamento. Ele publicou passo a passo: 25 cartões, 57 min do Jean.
     'publicar_no_ambiente',

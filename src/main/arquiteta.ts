@@ -37,8 +37,8 @@ import { lerAmbientes } from './ambientes'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
-import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type TipoDeChamada } from './indiceDoAmbiente'
-import { publicacaoDefasada } from './publicacaoNoAr'
+import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
+import { contaComoPublicacao, ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from './publicacaoNoAr'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -119,6 +119,7 @@ import {
 import {
   arquivosTocadosPelaAtividade,
   fasesQueTocaramOsMesmosArquivos,
+  mesmoArquivoDaFase,
   problemaDaCorrecaoDoTechlead,
   TETO_DE_CORRECOES_DO_TECHLEAD
 } from './agentes/correcao-do-techlead'
@@ -2878,6 +2879,20 @@ export function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): stri
  * régua de `branchBaseDaAtividade`: falta de dado nunca vira exceção que
  * pare a ferramenta, só "sem extra".
  */
+/**
+ * Todos os repositórios em que as fases de código da atividade mexeram NÃO declaram comando de teste (o Ctrle, PHP legado sem suíte)?
+ * Então "o review não rodou a suíte" não é falta: não existe suíte. Projeto de uma pasta só e atividade sem fase de código: `false`.
+ */
+function repositoriosDeCodigoSemSuite(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade): boolean {
+  if (!ehMultiRepo(opts.projeto)) return false
+  const nomes = [...new Set(a.fases.filter((f) => f.repositorio && f.tipo !== 'ambiente' && !f.documentacao).map((f) => f.repositorio as string))]
+  if (!nomes.length) return false
+  return nomes.every((nome) => {
+    const repo = repositorioPorNome(opts.projeto, nome)
+    return !!repo && comandosDeTesteDaAtividade(opts, atividades, repo.pasta).length === 0
+  })
+}
+
 function comandosDeTesteDaAtividade(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -3053,9 +3068,15 @@ function registrarEscritaNoIndice(
   ok: boolean,
   // B2 (avaliação de 30/10, Frente B): de quais repositórios saiu o que foi enviado/publicado e o que a impressão digital disse —
   // é o que `publicacaoNoAr.ts` lê para a QA não receber a bola com código velho no ar ou com envio "diferente".
-  extra: { repositorios?: string[]; impressao?: 'igual' | 'diferente' | 'nao-conferida' } = {}
+  extra: { repositorios?: string[]; impressao?: 'igual' | 'diferente' | 'nao-conferida'; noAr?: string } = {}
 ): void {
   registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok, ...extra })
+}
+/** A primeira linha da conferência `git log -1` que rodou bem: o commit que a publicação deixou no clone do ambiente. */
+function commitNoArDasConferencias(conferencias: ReadonlyArray<{ rotulo?: string; estado?: string; saida?: string }>): string | undefined {
+  const c = conferencias.find((x) => x.estado === 'rodou' && /git\s+log\s+-1\b/.test(x.rotulo ?? ''))
+  const linha = (c?.saida ?? '').split('\n').map((l) => l.trim()).find((l) => /^[0-9a-f]{7,40}\b/.test(l))
+  return linha ? linha.slice(0, 120) : undefined
 }
 /** B2 (avaliação de 30/10): o que a saída do envio (BR, ponte/ambiente.mjs) disse da impressão digital. */
 function impressaoDaSaida(saida: string): 'igual' | 'diferente' | 'nao-conferida' | undefined {
@@ -4817,7 +4838,8 @@ function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: bool
     }
     const push = git(repo.pasta, ['push', '-u', 'origin', branch])
     if (!push.ok) ok = false
-    const azure = push.ok && remotoAzure(repo.pasta) ? ' — no Azure DevOps a ponte não abre PR: o PR é do Jean' : ''
+    // 01/11: com o merge pelo cartão (`mergeComGate`) a plataforma mergeia — dizer "o PR é do Jean" fez a Arquiteta escrever isso na conclusão.
+    const azure = push.ok && remotoAzure(repo.pasta) && !mergeComGate(opts) ? ' — no Azure DevOps a ponte não abre PR: o PR é do Jean' : ''
     linhas.push(push.ok ? `- ${repo.nome}: \`git push -u origin ${branch}\` — ok${azure}` : `- ${repo.nome}: ⚠ FALHOU — \`git push -u origin ${branch}\`: ${push.saida || '(sem saída)'}`)
   }
   return { ok, texto: linhas.join('\n') }
@@ -5587,6 +5609,26 @@ function blocoDaMarcaDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService
     : `\n\n⚠ MODO TESTE (G30): não consegui marcar a rodada de teste na atividade — ${m.mensagem}. A atividade segue como atividade de verdade (com o Jean nos cartões).`
 }
 
+/** Um ambiente de teste que volta para a base depois do merge (repositório de outra equipe, merge pela plataforma). */
+type PublicacaoDepoisDoMerge = { repositorio: string; base: string; sha: string; ambiente: string }
+
+/**
+ * O plano de publicação que volta o clone do ambiente para a base depois do merge: o clone ficou na branch da atividade (a prova
+ * rodou nela). `checkout -B` põe a base local exatamente no origin — e aborta sem perder nada se uma mudança local conflitar.
+ */
+function planoDeVoltarParaABase(p: PublicacaoDepoisDoMerge): { ambiente: string; porque: string; passos: PassoDoPlano[]; conferir: ConferenciaDoPlano[] } {
+  const sha7 = p.sha.slice(0, 7)
+  return {
+    ambiente: p.ambiente,
+    porque: `O merge de ${p.repositorio} entrou em ${p.base} (${sha7 || 'sem hash'}). Volto o ${p.ambiente} da branch da atividade para a ${p.base}, onde ele fica entre atividades, e confiro que o commit de lá é o do merge.`,
+    passos: [
+      { tipo: 'comando', comando: `git fetch origin ${p.base}` },
+      { tipo: 'comando', comando: `git checkout -B ${p.base} origin/${p.base}` }
+    ],
+    conferir: [{ comando: 'git log -1 --oneline', ...(sha7 ? { esperado_texto: sha7 } : {}) }]
+  }
+}
+
 /**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
@@ -5599,7 +5641,7 @@ async function mergeComOkDoJean(
   resultado: string,
   semProducaoMotivo: string | undefined,
   roteiroTeste?: string
-): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
+): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   if (motivo) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
   const plano = planoDeMerge(opts, a)
@@ -5636,10 +5678,13 @@ async function mergeComOkDoJean(
     .filter((m) => m.pelaPlataforma)
     .map((m) => {
       const amb = ambientesDeTesteDaBase(opts, m.base)
-      return amb.length ? `Depois do merge de ${m.nome}, peço o seu "Executar" para publicar no ${amb.map((x) => `\`${x}\``).join(' / ')} (\`git pull --ff-only\`) e confiro o commit lá.` : ''
+      return amb.length ? `Depois do merge de ${m.nome}, peço o seu "Executar" para voltar o ${amb.map((x) => `\`${x}\``).join(' / ')} para a \`${m.base}\` (\`git fetch\` e \`git checkout -B ${m.base} origin/${m.base}\`) e confiro o commit lá.` : ''
     })
     .filter(Boolean)
   const blocoDepois = depoisDoMerge.length ? `\n\n${depoisDoMerge.join('\n')}` : ''
+  // 01/11 (REIN): o roteiro da Arquiteta disse "teste05 em 860a1dfef" quando a 2ª publicação já tinha posto e48b75911. O que está no
+  // ar vem do registro (índice do ambiente), não da prosa: a última publicação desta atividade em cada ambiente de teste da base.
+  const blocoNoAr = noArNosAmbientesDeTeste(opts, a, plano.alvos.filter((m) => m.pelaPlataforma).map((m) => m.base))
   // Base da verdade (padrao-ia, 2026-10-19): `docs/` fora da `.IA` só entra com
   // aprovação de uma pessoa na tela — e o ok deste merge é essa aprovação. Por
   // isso o cartão lista esses documentos à parte, para não se perderem no meio
@@ -5662,7 +5707,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoNoAr}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -5694,21 +5739,48 @@ async function mergeComOkDoJean(
     const como = merge.modos[nome] === 'merge' ? `merge commit de \`${alvo?.branch}\`, feito pela plataforma; sem squash, sem rebase` : 'fast-forward'
     return `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (${como})`
   })
-  // O que falta depois do merge de um repositório de outra equipe: publicar no ambiente de teste da ficha (contrato da Arquiteta).
-  const faltaPublicar = plano.alvos
-    .filter((m) => m.pelaPlataforma)
-    .map((m) => {
-      const amb = ambientesDeTesteDaBase(opts, m.base)
-      const sha = merge.feitos[m.nome]?.sha.slice(0, 7) ?? '?'
-      return amb.length
-        ? `\n${m.nome}: falta publicar no ${amb.map((x) => `\`${x}\``).join(' / ')} — \`executar_no_ambiente\` com \`git pull --ff-only\` (cartão do Jean), e confira com \`consultar_ambiente\` que o \`git log -1\` de lá é \`${sha}\`; se a atividade mexeu em algo que aparece na tela, prove com \`testar_na_tela\`.`
-        : `\n${m.nome}: o merge entrou em \`${m.base}\`, mas a ficha da raiz não declara ambiente de teste com escrita e \`branchBase\` \`${m.base}\` — diga ao Jean; não tente outro caminho para publicar.`
-    })
+  // 01/11 (REIN, GET /clientes/{cod}): depois do merge num repositório de outra equipe, o ambiente de teste volta para a base. Antes
+  // isto era um texto "falta publicar" na resposta — mas o concluir arquiva a atividade logo em seguida e a sessão termina: o teste05
+  // ficou na branch da atividade. Agora quem publica é o próprio concluir (`publicarDepois`), pelo cartão "Executar o plano".
+  const publicarDepois: PublicacaoDepoisDoMerge[] = []
+  const semAmbiente: string[] = []
+  for (const m of plano.alvos.filter((x) => x.pelaPlataforma)) {
+    const amb = ambientesDeTesteDaBase(opts, m.base)
+    const sha = merge.feitos[m.nome]?.sha ?? ''
+    if (!amb.length) {
+      semAmbiente.push(`\n${m.nome}: o merge entrou em \`${m.base}\`, mas a ficha da raiz não declara ambiente de teste com escrita e \`branchBase\` \`${m.base}\` — diga ao Jean; não tente outro caminho para publicar.`)
+      continue
+    }
+    for (const ambiente of amb) publicarDepois.push({ repositorio: m.nome, base: m.base, sha, ambiente })
+  }
   return {
     ok: true,
-    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.${faltaPublicar.join('')}`,
-    linha: `merge em ${Object.keys(merge.feitos).join(', ')}`
+    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.${semAmbiente.join('')}`,
+    linha: `merge em ${Object.keys(merge.feitos).join(', ')}`,
+    ...(publicarDepois.length ? { publicarDepois } : {})
   }
+}
+
+/** "No ar agora", do índice do ambiente: a última publicação (ou troca de código no clone) desta atividade em cada ambiente de teste. */
+function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, a: Atividade, bases: readonly string[]): string {
+  if (!opts.base || !bases.length) return ''
+  const ambientes = [...new Set(bases.flatMap((b) => ambientesDeTesteDaBase(opts, b)))]
+  if (!ambientes.length) return ''
+  let entradas: EntradaDoIndice[] = []
+  try {
+    entradas = entradasDaAtividade(opts.base, opts.projeto.apelido, a.slug, { existsSync, readFileSync })
+  } catch {
+    return ''
+  }
+  const linhas = ambientes.map((amb) => {
+    const ultima = entradas.filter((e) => e.ambiente === amb && e.ok && contaComoPublicacao(e)).sort((x, y) => Date.parse(y.em) - Date.parse(x.em))[0]
+    if (!ultima) return `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
+    const quando = horaLocal(ultima.em)
+    return ultima.noAr
+      ? `- \`${amb}\`: \`${ultima.noAr}\` (conferido na publicação das ${quando})`
+      : `- \`${amb}\`: última troca às ${quando} (\`${ultima.comando.slice(0, 90)}\`), commit não conferido`
+  })
+  return `\n\n**No ar agora** (registro das publicações, não a memória da sessão):\n${linhas.join('\n')}`
 }
 
 /** Os ambientes da ficha da raiz que têm `escrita` e cuja `branchBase` é esta base: onde o merge se publica para teste. */
@@ -5801,6 +5873,92 @@ function consolidarPorRepositorio(
     feitos.push(`${repo.nome} ${hash.ok ? hash.saida.slice(0, 12) : '?'} na branch \`${br.saida.trim()}\` (${lista.length} arquivo(s): ${lista.join(', ')})${sobra.length ? ` — ficou sem commit: ${sobra.join(', ')}` : ''}`)
   }
   return { ok: true, mensagem: `Commits:\n${feitos.map((f) => `- ${f}`).join('\n')}` }
+}
+
+/**
+ * 01/11 (REIN, GET /clientes/{cod} no Ctrle): commit e push da branch da atividade NO MEIO dela, pelo techlead — a fase de ambiente
+ * busca a branch no origin (`git fetch` + `checkout -B` no teste05), e antes disso só o `consolidar` do fechamento commitava. O Jean
+ * commitou e deu push à mão quatro vezes (2 triagens, ~2 h de espera). Estreito de propósito:
+ *   - só arquivos que as fases de código OK tocaram (`arquivosTocados`): documentação, `definitions.php` e o que o dev não fez ficam de fora;
+ *   - só na branch da atividade (a base nunca), e só com nenhuma fase de código em curso (o commit não pega trabalho pela metade);
+ *   - rodada de teste commita e NÃO dá push (PENDENCIAS-V3 1.1).
+ */
+function publicarCodigoDaAtividade(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  mensagem: string,
+  arquivos: string[] | undefined,
+  repositorio: string | undefined
+): { ok: boolean; mensagem: string } {
+  const erro = (m: string) => ({ ok: false, mensagem: m })
+  const emCurso = a.fases.filter((f) => f.estado === 'em-curso' && f.tipo !== 'ambiente')
+  if (emCurso.length) return erro(`a fase ${emCurso.map((f) => f.numero).join(', ')} está em curso — julgue-a antes: o commit pegaria o trabalho pela metade. Nada foi commitado.`)
+  let alvo: { nome: string | null; pasta: string; branch: string | undefined }
+  if (ehMultiRepo(opts.projeto)) {
+    if (!repositorio) return erro(`diga em "repositorio" qual publicar (${(opts.projeto.repositorios ?? []).filter((r) => !r.somenteLeitura).map((r) => r.nome).join(', ')}) — uma chamada por repositório.`)
+    const repo = repositorioPorNome(opts.projeto, repositorio)
+    if (!repo) return erro(`o repositório "${repositorio}" não existe neste projeto.`)
+    if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele.`)
+    alvo = { nome: repo.nome, pasta: repo.pasta, branch: a.branches?.[repo.nome] }
+  } else {
+    if (repositorio) return erro('este projeto tem uma pasta só — não informe "repositorio".')
+    alvo = { nome: null, pasta: opts.projeto.pasta, branch: a.branch }
+  }
+  const onde = alvo.nome ? `${alvo.nome}: ` : ''
+  if (!alvo.branch) return erro(`${onde}a atividade não tem branch aqui — ela nasce ao aprovar o plano.`)
+  const atual = git(alvo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  if (!atual.ok) return erro(`${onde}não consegui ler a branch atual: ${atual.saida}`)
+  if (atual.saida.trim() !== alvo.branch) return erro(`${onde}a branch atual é "${atual.saida.trim()}", não a da atividade (\`${alvo.branch}\`) — nada foi commitado.`)
+
+  // O que as fases de código ok tocaram neste repositório, relativo a ele (no multi-repo o pacote grava "Repo/caminho").
+  const relativo = (c: string): string => (alvo.nome && c.startsWith(`${alvo.nome}/`) ? c.slice(alvo.nome.length + 1) : c)
+  const dasFases = [
+    ...new Set(
+      a.fases
+        .filter((f) => ehFaseDeCodigoOk(f) && (!alvo.nome || f.repositorio === alvo.nome))
+        .flatMap((f) => f.arquivosTocados ?? [])
+        .filter((c) => !alvo.nome || c.startsWith(`${alvo.nome}/`))
+        .map(relativo)
+    )
+  ]
+  const pendentesDasFases = dasFases.filter((c) => !semMudanca(alvo.pasta, [c]).length)
+  const lista = arquivos?.length ? arquivos.map((c) => relativo(c.trim().replace(/^\.?\//, ''))).filter(Boolean) : pendentesDasFases
+  if (!lista.length) {
+    const naBranch = git(alvo.pasta, ['log', '-1', '--oneline'])
+    return erro(`${onde}nenhum arquivo das fases de código ok tem mudança pendente — o código já está commitado (${naBranch.ok ? naBranch.saida : 'último commit não lido'}). Se só falta o push, chame de novo depois de commitar algo, ou siga: a branch já no origin é a que a fase de ambiente busca.`)
+  }
+  const foraDasFases = lista.filter((c) => !dasFases.some((d) => mesmoArquivoDaFase(c, d)))
+  if (foraDasFases.length) {
+    return erro(`${onde}${foraDasFases.map((c) => `\`${c}\``).join(', ')} não ${foraDasFases.length > 1 ? 'são arquivos' : 'é arquivo'} de fase de código ok desta atividade — aqui só entra o código que as fases fizeram (documentação é do consolidar, no fechamento). As fases tocaram: ${dasFases.map((c) => `\`${c}\``).join(', ') || '(nada)'}. Nada foi commitado.`)
+  }
+  const parados = semMudanca(alvo.pasta, lista)
+  if (parados.length) return erro(`${onde}sem mudança pendente em ${parados.join(', ')} — já foi commitado? Nada foi commitado.`)
+
+  const add = git(alvo.pasta, ['add', '--', ...lista])
+  if (!add.ok) return erro(`${onde}"git add" falhou: ${add.saida}`)
+  const arquivoTemp = join(tmpdir(), `mikoshi-publicar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
+  let commit: { ok: boolean; saida: string }
+  try {
+    writeFileSync(arquivoTemp, mensagem, 'utf8')
+    commit = git(alvo.pasta, ['commit', '-F', arquivoTemp])
+  } finally {
+    try {
+      rmSync(arquivoTemp, { force: true })
+    } catch {
+      /* temporário */
+    }
+  }
+  if (!commit.ok) return erro(`${onde}"git commit" falhou: ${commit.saida}`)
+  const hash = git(alvo.pasta, ['rev-parse', '--short=9', 'HEAD'])
+  const commitado = `${onde}commit ${hash.ok ? hash.saida : '?'} na branch \`${alvo.branch}\` (${lista.map((c) => `\`${c}\``).join(', ')})`
+  if (a.teste) return { ok: true, mensagem: `${commitado}. Rodada de teste: a branch fica LOCAL, nada vai ao remoto.` }
+  const push = git(alvo.pasta, ['push', '-u', 'origin', alvo.branch])
+  if (!push.ok) return erro(`${commitado} — mas o push FALHOU: \`git push -u origin ${alvo.branch}\`: ${push.saida || '(sem saída)'}. Não repita sem saber a causa: pedir_triagem com esta saída.`)
+  const sobra = arquivosModificados(alvo.pasta).filter((c) => dasFases.some((d) => mesmoArquivoDaFase(c, d)))
+  return {
+    ok: true,
+    mensagem: `${commitado}, publicado: \`git push -u origin ${alvo.branch}\` — ok. A fase de ambiente já pode buscar a branch (\`git fetch origin ${alvo.branch}\` e \`git checkout -B ${alvo.branch} origin/${alvo.branch}\`).${sobra.length ? ` Ficou sem commit (de fase): ${sobra.join(', ')}.` : ''}`
+  }
 }
 
 /**
@@ -6069,7 +6227,8 @@ export function criarFerramentasArquiteta(
     // 1.32 / BG: a regra "o que está no ar" lê as publicações da atividade no índice de escritas do ambiente.
     entradasDoIndice: (slug) => (opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, slug, { existsSync, readFileSync }) : []),
     // FLUXO-V3 F7: `ler_tela_no_codigo` (QA) lê a pasta do repositório que ela nomeia.
-    repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) }))
+    repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
+    repositorioSemSuite: (a) => repositoriosDeCodigoSemSuite(opts, atividades, a)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -7032,6 +7191,126 @@ export function criarFerramentasArquiteta(
     } catch (err) {
       return { erro: `Não consegui rodar a fase ${numero}: ${String(err)}` }
     }
+  }
+
+  /**
+   * O corpo de `publicar_no_ambiente`: a guarda antes do Jean, o cartão "Executar o plano", a execução, o índice e a prova. Função à
+   * parte (01/11, REIN) porque o `concluir_atividade` também a chama: depois do merge num repositório de outra equipe, o ambiente de
+   * teste volta para a base pelo MESMO cartão — antes era só um texto "falta publicar", e a atividade já arquivada não o cumpria.
+   */
+  const publicarNoAmbienteComOk = async ({
+    ambiente,
+    porque,
+    passos,
+    conferir
+  }: {
+    ambiente: string
+    porque: string
+    passos?: PassoDoPlano[]
+    conferir?: ConferenciaDoPlano[]
+  }) => {
+    const lista = (passos ?? []) as PassoDoPlano[]
+    const conferencias = (conferir ?? []) as ConferenciaDoPlano[]
+    opts.emitir({
+      event: 'ferramenta-inicio',
+      ator: atorDaSessao(),
+      detalhe: true,
+      nome: 'publicar_no_ambiente',
+      input: { ambiente, passos: lista.map((p) => (p.tipo === 'enviar' ? { enviar: p.origem, para: p.destino } : p.tipo === 'build' ? { build: p.repositorio, comando: p.comando } : { comando: p.comando })), conferir: conferencias.map((c) => c.comando ?? c.url) }
+    })
+    const recusa = (mensagem: string) => {
+      opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
+      return erro(mensagem)
+    }
+    const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
+    if (problemaPorque) return recusa(problemaPorque)
+    let mod: ModuloDoPlano
+    try {
+      mod = await import(CAMINHO_AMBIENTE_MJS)
+      if (typeof mod.avaliarPlano !== 'function' || typeof mod.executarPlano !== 'function') throw new Error('a ponte de ambientes (ambiente.mjs) é anterior à publicação com um ok — reenvie a ponte para a VPS')
+    } catch (err) {
+      return recusa(`não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`)
+    }
+    // A guarda ANTES do Jean: o formato, e depois cada passo e cada conferência pela guarda de sempre. Todos os problemas
+    // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
+    const formato = problemasDoFormatoDoPlano(lista, conferencias)
+    if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
+    const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
+    if (!avaliado.ok) {
+      return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
+    }
+    // BF (1.31): a receita da ficha vale para cada passo — git no servidor e `rm` de backup desta atividade recusam o plano inteiro.
+    const contraAReceita = lista.map((p, i) => (p.tipo === 'comando' && p.comando ? { n: i + 1, motivo: recusaDaReceita(ambiente, p.comando) } : null)).filter((x): x is { n: number; motivo: string } => !!x?.motivo)
+    if (contraAReceita.length) {
+      return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${contraAReceita.map((x) => `- passo ${x.n}: ${x.motivo}`).join('\n')}`)
+    }
+    // FLUXO-V3 F2 (30/10): a receita exige build de um repositório que a atividade tocou e o plano envia sem o passo `build`
+    // dele — recusa reparadora, com o passo a acrescentar. Fase de código ok que JÁ é de build (o plano antigo) vale.
+    {
+      const ativa = atividades.obterAtiva()
+      const receitaDaFicha = publicacaoDaFicha(ambiente)
+      if (ativa && receitaDaFicha?.build) {
+        const { tocados, fases } = fasesDeCodigoOk(opts.projeto, ativa)
+        const falta = buildQueFaltaNoPlano(lista, receitaDaFicha, tocados, fases)
+        if (falta) return recusa(recusaDeBuildQueFaltaNoPlano(falta, ambiente))
+      }
+    }
+    // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
+    if (typeof mod.verificarEnderecosAntes === 'function') {
+      const naoRespondem = await mod.verificarEnderecosAntes(avaliado.conferencias)
+      if (naoRespondem.length) {
+        return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${naoRespondem.map((p) => `- ${p}`).join('\n')}\n\nCorrija o endereço e chame de novo.`)
+      }
+    }
+    const a = atividades.obterAtiva()
+    const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
+    const cartao = textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)
+    // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
+    // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
+    // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
+    const resposta = await opts.perguntar({
+      tipo: 'pergunta',
+      natureza: 'permissao',
+      rotulo: 'Permissão · plano de publicação',
+      texto: cartao,
+      frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
+      opcoes: [
+        { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
+        { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
+      ]
+    })
+    const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
+    const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## Resposta do Jean\n\n> ${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
+    if (!aprovado) {
+      const gravada = gravarProvaDaPublicacao(pastaDaProva, cabecalho)
+      const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}${gravada ? '' : '\n\n(a prova não foi gravada na pasta da atividade)'}`
+      opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
+      return texto(mensagem)
+    }
+    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
+    let faseAbertaPelaPublicacao = ''
+    if (!r.recusado) {
+      const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : lista[0]?.tipo === 'build' ? `build ${lista[0].repositorio}` : (lista[0]?.comando ?? '?')
+      // B2 (Frente B): os repositórios do plano (build e origens dos envios) e a impressão digital; um passo DIFERENTE pesa mais que os demais.
+      const repositoriosDoPlano = [...new Set([...lista.filter((p) => p.tipo === 'build' && p.repositorio).map((p) => p.repositorio as string), ...repositoriosDaOrigem(opts.projeto, lista.filter((p) => p.tipo === 'enviar' && p.origem).map((p) => p.origem as string))])]
+      const impressaoDoPlano = (r.passos as Array<{ saida?: unknown }>).map((p) => impressaoDaSaida(String(p.saida ?? ''))).reduce<'igual' | 'diferente' | 'nao-conferida' | undefined>((acc, x) => (x === 'diferente' || acc === 'diferente' ? 'diferente' : (x ?? acc)), undefined)
+      const noAr = commitNoArDasConferencias(r.conferencias)
+      registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}) })
+      faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
+      atividades.registrarObservacao()
+      // BF (1.31): os backups que os `mv` deste plano criaram (os passos que RODARAM) ficam lembrados — ninguém os apaga nesta atividade.
+      const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
+      lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
+    }
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}`
+    const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
+    const gravada = gravarProvaDaPublicacao(
+      pastaDaProva,
+      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}`}\n`
+    )
+    const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
+    opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
+    return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
   }
 
   return criarServidorEstrito({
@@ -10432,109 +10711,7 @@ ${saida.value.resultado}`
             .optional()
             .describe(`De 1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO} conferências, rodadas só depois de TODOS os passos. Declare sempre: é o que prova que o site publicado responde e mostra a versão.`)
         },
-        async ({ ambiente, porque, passos, conferir }) => {
-          const lista = (passos ?? []) as PassoDoPlano[]
-          const conferencias = (conferir ?? []) as ConferenciaDoPlano[]
-          opts.emitir({
-            event: 'ferramenta-inicio',
-            ator: atorDaSessao(),
-            detalhe: true,
-            nome: 'publicar_no_ambiente',
-            input: { ambiente, passos: lista.map((p) => (p.tipo === 'enviar' ? { enviar: p.origem, para: p.destino } : p.tipo === 'build' ? { build: p.repositorio, comando: p.comando } : { comando: p.comando })), conferir: conferencias.map((c) => c.comando ?? c.url) }
-          })
-          const recusa = (mensagem: string) => {
-            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: true })
-            return erro(mensagem)
-          }
-          const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
-          if (problemaPorque) return recusa(problemaPorque)
-          let mod: ModuloDoPlano
-          try {
-            mod = await import(CAMINHO_AMBIENTE_MJS)
-            if (typeof mod.avaliarPlano !== 'function' || typeof mod.executarPlano !== 'function') throw new Error('a ponte de ambientes (ambiente.mjs) é anterior à publicação com um ok — reenvie a ponte para a VPS')
-          } catch (err) {
-            return recusa(`não consegui chamar a ponte de ambientes (ambiente.mjs): ${String(err)}`)
-          }
-          // A guarda ANTES do Jean: o formato, e depois cada passo e cada conferência pela guarda de sempre. Todos os problemas
-          // de uma vez, para o plano ser corrigido numa volta só — e o Jean nunca recebe para aprovar o que seria recusado.
-          const formato = problemasDoFormatoDoPlano(lista, conferencias)
-          if (formato.length) return recusa(`recusado antes de perguntar ao Jean — o plano está mal formado:\n${formato.map((p) => `- ${p}`).join('\n')}`)
-          const avaliado = mod.avaliarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
-          if (!avaliado.ok) {
-            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${complementoDeAmbienteInexistente(opts, avaliado.problemas.map((p) => `- ${p}`).join('\n'))}\n\nCorrija o que a guarda apontou e chame de novo. O que precisa de sudo, ou fora da pasta do ambiente, vai como comando exato para o Jean rodar.`)
-          }
-          // BF (1.31): a receita da ficha vale para cada passo — git no servidor e `rm` de backup desta atividade recusam o plano inteiro.
-          const contraAReceita = lista.map((p, i) => (p.tipo === 'comando' && p.comando ? { n: i + 1, motivo: recusaDaReceita(ambiente, p.comando) } : null)).filter((x): x is { n: number; motivo: string } => !!x?.motivo)
-          if (contraAReceita.length) {
-            return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${contraAReceita.map((x) => `- passo ${x.n}: ${x.motivo}`).join('\n')}`)
-          }
-          // FLUXO-V3 F2 (30/10): a receita exige build de um repositório que a atividade tocou e o plano envia sem o passo `build`
-          // dele — recusa reparadora, com o passo a acrescentar. Fase de código ok que JÁ é de build (o plano antigo) vale.
-          {
-            const ativa = atividades.obterAtiva()
-            const receitaDaFicha = publicacaoDaFicha(ambiente)
-            if (ativa && receitaDaFicha?.build) {
-              const { tocados, fases } = fasesDeCodigoOk(opts.projeto, ativa)
-              const falta = buildQueFaltaNoPlano(lista, receitaDaFicha, tocados, fases)
-              if (falta) return recusa(recusaDeBuildQueFaltaNoPlano(falta, ambiente))
-            }
-          }
-          // 26/10 (REIN): o endereço de conferência que nem responde só era descoberto DEPOIS do ok e dos passos. Um GET rápido agora.
-          if (typeof mod.verificarEnderecosAntes === 'function') {
-            const naoRespondem = await mod.verificarEnderecosAntes(avaliado.conferencias)
-            if (naoRespondem.length) {
-              return recusa(`recusado antes de perguntar ao Jean — nada foi enviado nem rodado, e o Jean não viu este plano:\n${naoRespondem.map((p) => `- ${p}`).join('\n')}\n\nCorrija o endereço e chame de novo.`)
-            }
-          }
-          const a = atividades.obterAtiva()
-          const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
-          const cartao = textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)
-          // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
-          // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
-          // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
-          const resposta = await opts.perguntar({
-            tipo: 'pergunta',
-            natureza: 'permissao',
-            rotulo: 'Permissão · plano de publicação',
-            texto: cartao,
-            frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
-            opcoes: [
-              { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
-              { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
-            ]
-          })
-          const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
-          const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## Resposta do Jean\n\n> ${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
-          if (!aprovado) {
-            const gravada = gravarProvaDaPublicacao(pastaDaProva, cabecalho)
-            const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}${gravada ? '' : '\n\n(a prova não foi gravada na pasta da atividade)'}`
-            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
-            return texto(mensagem)
-          }
-          const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
-          let faseAbertaPelaPublicacao = ''
-          if (!r.recusado) {
-            const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : lista[0]?.tipo === 'build' ? `build ${lista[0].repositorio}` : (lista[0]?.comando ?? '?')
-            // B2 (Frente B): os repositórios do plano (build e origens dos envios) e a impressão digital; um passo DIFERENTE pesa mais que os demais.
-            const repositoriosDoPlano = [...new Set([...lista.filter((p) => p.tipo === 'build' && p.repositorio).map((p) => p.repositorio as string), ...repositoriosDaOrigem(opts.projeto, lista.filter((p) => p.tipo === 'enviar' && p.origem).map((p) => p.origem as string))])]
-            const impressaoDoPlano = (r.passos as Array<{ saida?: unknown }>).map((p) => impressaoDaSaida(String(p.saida ?? ''))).reduce<'igual' | 'diferente' | 'nao-conferida' | undefined>((acc, x) => (x === 'diferente' || acc === 'diferente' ? 'diferente' : (x ?? acc)), undefined)
-            registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}) })
-            faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
-            atividades.registrarObservacao()
-            // BF (1.31): os backups que os `mv` deste plano criaram (os passos que RODARAM) ficam lembrados — ninguém os apaga nesta atividade.
-            const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
-            lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
-          }
-          const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}`
-          const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
-          const gravada = gravarProvaDaPublicacao(
-            pastaDaProva,
-            `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}`}\n`
-          )
-          const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
-          opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
-          return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
-        }
+        async ({ ambiente, porque, passos, conferir }) => publicarNoAmbienteComOk({ ambiente, porque, passos, conferir })
       ),
 
       tool(
@@ -11209,6 +11386,16 @@ ${saida.value.resultado}`
             if (comGateDeMerge) atividades.voltarDoMerge()
             return erro(producaoVerificada.mensagem)
           }
+          // 01/11: o ambiente de teste volta para a base ANTES de arquivar — depois a sessão termina e ninguém o faria.
+          let blocoDepoisDoMerge = ''
+          const publicarDepois = (producaoVerificada as { publicarDepois?: PublicacaoDepoisDoMerge[] }).publicarDepois ?? []
+          if (publicarDepois.length) {
+            for (const p of publicarDepois) {
+              const r = await publicarNoAmbienteComOk(planoDeVoltarParaABase(p))
+              const saida = r.content.map((c) => ('text' in c ? c.text : '')).join('\n').trim()
+              blocoDepoisDoMerge += `\n\n**${p.ambiente} de volta para a \`${p.base}\`:** ${truncarNaFrase(saida, 1500)}`
+            }
+          }
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
           if (a) await derrubarPreview(a.pasta)
@@ -11248,7 +11435,7 @@ ${saida.value.resultado}`
           const pendenciasDaAtividade = pendenciasLidas?.ok ? pendenciasLidas.valor : (a?.pendencias ?? [])
           const blocoPendencias = textoDasPendencias(pendenciasDaAtividade)
           const custoPorPapel = a?.custoPorPapelUsd ?? {}
-          const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDocumentar + (blocoPendencias ? `\n\n**Pendências (${pendenciasDaAtividade.length}):**\n${blocoPendencias}` : ''), naoConfirmadoFinal)
+          const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDepoisDoMerge + blocoDocumentar + (blocoPendencias ? `\n\n**Pendências (${pendenciasDaAtividade.length}):**\n${blocoPendencias}` : ''), naoConfirmadoFinal)
           if (!r.ok) {
             if (comGateDeMerge) atividades.voltarDoMerge()
             return erro(r.mensagem)
@@ -11300,7 +11487,7 @@ ${saida.value.resultado}`
               atividade: { titulo: a.titulo, slug: a.slug },
               texto:
                 `A atividade **${a.titulo}** foi concluída.` +
-                (producaoVerificada.bloco ? `\n${producaoVerificada.bloco.trimStart()}` : '') +
+                (producaoVerificada.bloco ? `\n${producaoVerificada.bloco.trimStart()}${blocoDepoisDoMerge}` : '') +
                 `\n\n**Consolidação:** ${truncarNaFrase(consolidacao, LIMITE_BLOCO_AVISO)}\n\n` +
                 `**Resultado:** ${truncarNaFrase(resultado, LIMITE_BLOCO_AVISO)}` +
                 (deriva ? `\n\n${deriva}` : '') +
@@ -11482,6 +11669,29 @@ ${saida.value.resultado}`
       ),
 
       tool(
+        'publicar_codigo',
+        'Commita e publica (`git push`) a branch da atividade NO MEIO dela — antes da fase de ambiente que busca a branch no origin (`git fetch` + `git checkout -B` no servidor). Só entra o que as fases de código OK tocaram: sem "arquivos", todos os que delas têm mudança pendente; com "arquivos", só esses, e recusa o que não for de fase (documentação é do consolidar, no fechamento). Recusa com fase de código em curso, fora da branch da atividade ou em repositório só leitura. Rodada de teste commita e não publica. Nunca peça ao Jean commit ou push de código de fase: é esta ferramenta.',
+        {
+          mensagem: z
+            .string()
+            .min(3, recusaDeMinimo('mensagem', 3, 'escreva a mensagem do commit, no padrão do projeto.'))
+            .describe('A mensagem do commit, no padrão do projeto (o que as fases fizeram) — pode ter várias linhas.'),
+          repositorio: z.string().optional().describe('Num projeto com vários repositórios: qual (obrigatório; uma chamada por repositório). Projeto de uma pasta só: não informe.'),
+          arquivos: z
+            .array(z.string().min(1))
+            .optional()
+            .describe('Opcional: os caminhos do commit, relativos ao repositório. Sem isto, entram todos os arquivos das fases de código ok com mudança pendente.')
+        },
+        async ({ mensagem, repositorio, arquivos }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const r = publicarCodigoDaAtividade(opts, a, mensagem, arquivos, repositorio)
+          if (r.ok) opts.emitir({ event: 'codigo-publicado', repositorio: repositorio ?? null, resumo: r.mensagem.slice(0, 300) })
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
         'consolidar',
         'G.25 §8 (item 6 da metodologia): COMMITA a consolidação da atividade — `git add` NOMINAL (nunca `-A`) e `git commit`, na pasta do projeto. SEM executor: é você commitando direto, pela ferramenta — não abra uma fase inteira só para um `git commit` (o que já custou uma fase inteira numa atividade medida). Recusa se a branch atual for a base do ambiente (ou master/develop, sempre protegidas) ou se algum caminho de "arquivos" estiver fora da pasta do projeto. Depois de consolidar, relate o hash e o resumo no campo `consolidacao` de `concluir_atividade` — esta ferramenta não fecha a atividade sozinha.',
         {
@@ -11507,7 +11717,9 @@ ${saida.value.resultado}`
           if (!a) return erro('sem atividade ativa')
           // Avaliação de 30/10 (C1): o review final disse "Suíte: não rodada" e nenhuma fase de medição a rodou — não há commit sem a medida.
           {
-            const suite = suiteDoReviewPendente(a, 'ok', comandosDeTesteDaAtividade(opts, atividades)[0])
+            // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório sem suíte não tem o que medir — a fase de medição fecha sem teste
+            // gravado (o harness só roda corredor reconhecido ou comando declarado) e o consolidar ficava preso para sempre.
+            const suite = suiteDoReviewPendente(a, 'ok', comandosDeTesteDaAtividade(opts, atividades)[0], { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, a) })
             if (suite) return erro(`consolidar recusado: ${suite}`)
           }
           {

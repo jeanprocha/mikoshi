@@ -208,8 +208,8 @@ const PLANO_PRONTO = {
 }
 
 /** Abre e aprova um plano com as fases dadas — o ponto de partida das duas travas. */
-async function atividadeExecutando(lab, fases) {
-  await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
+async function atividadeExecutando(lab, fases, porte = 'medio') {
+  await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte,
     titulo: 'Travas do ciclo',
     objetivo: 'provar as duas travas sem abrir sessão de modelo'
   })
@@ -545,7 +545,8 @@ async function parteDependenciaNaMesmaChamada() {
     deps.map((depende, i) => ({ ...fase(`nova ${i + 1}`, 'nada a testar, é teste seco'), depende }))
   try {
     // 4 aprovadas: as novas levam 5, 6, 7 e cabem (3 <= 4), então só a dependência está em jogo.
-    await atividadeExecutando(lab, [1, 2, 3, 4].map((n) => fase(`aprovada ${n}`, 'nada')))
+    // Porte grande: desde o teto 2/3/5 do FLUXO-V3 (30/10), 4 fases de código não cabem no porte médio.
+    await atividadeExecutando(lab, [1, 2, 3, 4].map((n) => fase(`aprovada ${n}`, 'nada')), 'grande')
     const motivo = 'o teste da fase 4 revelou trabalho do mesmo objetivo'
 
     const propria = await lab.chamar('acrescentar_fase', { fases: lote([5]), motivo })
@@ -1075,7 +1076,8 @@ async function parteFolgaDeTamanho() {
   console.log('\n17) tetos de texto: até 10% acima grava e avisa; acima disso recusa (atrito 4 de 26/10)')
   const lab = laboratorio()
   try {
-    await atividadeExecutando(lab, Array.from({ length: 6 }, (_, i) => fase(`aprovada ${i + 1}`,'nada a testar, é teste seco')))
+    // 6 aprovadas (o limite de acréscimos as conta); desde o teto 2/3/5 (30/10) o porte grande aceita 5 de código: a 6ª é só-comentário.
+    await atividadeExecutando(lab, Array.from({ length: 6 }, (_, i) => ({ ...fase(`aprovada ${i + 1}`, 'nada a testar, é teste seco'), ...(i === 5 ? { so_comentario: true } : {}) })), 'grande')
     const t = (n) => 'x'.repeat(n)
     const nova = (instrucao, teste = 'nada a testar, é teste seco', motivo = 'o teste revelou trabalho do mesmo objetivo') => ({
       fases: [{ nome: 'acrescentada', instrucao, teste, depende: [] }],

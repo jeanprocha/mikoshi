@@ -1434,6 +1434,41 @@ try {
       // plataforma o pula SÓ nesse push (`--no-verify`), depois do ok, e só se o gancho do clone é o da mikoshi-web.
       // Cada gancho de teste tem GUARDA DE RECURSÃO (um teste antigo de gancho recursivo abriu 1.400 processos): ele
       // nunca chama git e para sozinho depois de 20 execuções.
+      // (z3q) 01/11 (REIN, GET /clientes/{cod}): `publicar_codigo` — commit e push da branch da atividade NO MEIO dela, pelo techlead,
+      // para a fase de ambiente buscar a branch no origin. Antes só o consolidar do fechamento commitava: o Jean deu push à mão 4 vezes.
+      console.log('(z3q) publicar_codigo: commit e push do código das fases ok, no meio da atividade')
+      {
+        const L = montar({}, AUTONOMO, (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r)))
+        try {
+          await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Rota de clientes', objetivo: 'a rota de clientes chama o método', branch: 'feat/pub' })
+          await L.chamar('definir_fases', { fases: [fase('no web', 'web')], ...PRONTO })
+          await L.chamar('aprovar_plano', APROVAR)
+          const web = join(L.proj, 'web')
+          mkdirSync(join(web, 'api', 'v1'), { recursive: true })
+          writeFileSync(join(web, 'api', 'v1', 'clientes.php'), '<?php // rota pelos métodos\n')
+          writeFileSync(join(web, 'README.md'), '# doc que o documentar escreveria\n')
+          const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+          const gravar = (fn) => { const a = JSON.parse(readFileSync(arq, 'utf8')); fn(a); writeFileSync(arq, JSON.stringify(a, null, 2)) }
+          gravar((a) => { a.fases[0].estado = 'em-curso' })
+          const emCurso = await L.chamar('publicar_codigo', { mensagem: 'api/v1: rota de clientes', repositorio: 'web' })
+          ok('publicar_codigo com fase de código em curso: recusa (o commit pegaria trabalho pela metade)', emCurso.includes('está em curso'), emCurso)
+          gravar((a) => { a.fases[0].estado = 'ok'; a.fases[0].concluidaEm = new Date().toISOString(); a.fases[0].arquivosTocados = ['web/api/v1/clientes.php'] })
+          const semRepo = await L.chamar('publicar_codigo', { mensagem: 'api/v1: rota de clientes' })
+          ok('publicar_codigo sem "repositorio" num projeto com vários: recusa listando os repositórios', semRepo.includes('diga em "repositorio"') && semRepo.includes('web'), semRepo)
+          const doc = await L.chamar('publicar_codigo', { mensagem: 'docs', repositorio: 'web', arquivos: ['README.md'] })
+          ok('publicar_codigo com arquivo que não é de fase (documentação): recusa, nada commitado', doc.includes('não é arquivo de fase de código ok') && L.g(['status', '--porcelain'], web).includes('README.md') && L.g(['status', '--porcelain'], web).includes('api/'), doc)
+          const feito = await L.chamar('publicar_codigo', { mensagem: 'api/v1: rota de clientes pelos métodos', repositorio: 'web' })
+          const noRemoto = execFileSync('git', ['--git-dir', join(L.lab, 'remotos', 'web.git'), 'log', '--format=%s', '-1', 'refs/heads/feat/pub'], { stdio: 'pipe' }).toString().trim()
+          ok('publicar_codigo: commita só o arquivo da fase, na branch da atividade, e publica a branch no origin', feito.includes('publicado') && noRemoto === 'api/v1: rota de clientes pelos métodos' && L.branch('web') === 'feat/pub', `${feito}\nremoto: ${noRemoto}`)
+          ok('publicar_codigo: a documentação ficou fora do commit (é do consolidar)', L.g(['status', '--porcelain'], web).includes('README.md') && !L.g(['status', '--porcelain'], web).includes('clientes.php'))
+          ok('publicar_codigo: a base do remoto não andou', execFileSync('git', ['--git-dir', join(L.lab, 'remotos', 'web.git'), 'log', '--format=%s', '-1', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim() === 'um')
+          const deNovo = await L.chamar('publicar_codigo', { mensagem: 'de novo', repositorio: 'web' })
+          ok('publicar_codigo sem nada pendente das fases: diz que o código já está commitado', deNovo.includes('já está commitado'), deNovo)
+        } finally {
+          L.limpar()
+        }
+      }
+
       console.log('(z3p) merge pela plataforma no repositório de outra equipe (escritaSoEm + gancho da mikoshi-web)')
       {
         const AJUSTE = (l) => l.map((r) => (r.nome === 'web' ? { ...r, escritaSoEm: ['api/v1'], mergeDoJean: true } : r))
@@ -1494,10 +1529,14 @@ try {
             ok('merge pela plataforma (ff): o gate-merge lista o web com o commit', JSON.stringify(gate?.repositorios?.map((r) => r.nome)) === '["web"]' && gate?.repositorios?.[0]?.commits?.length === 1, JSON.stringify(gate?.repositorios))
             ok('merge pela plataforma (ff): o cartão diz que o merge é da plataforma e lista os arquivos', !!gate?.texto.includes('merge feito pela plataforma') && !!gate?.texto.includes('Arquivos que a branch muda (1): `api/v1/clientes.php`'), gate?.texto.slice(0, 700))
             ok('merge pela plataforma (ff): o cartão não fala em base da verdade (o Ctrle não tem as nossas duas bases)', !gate?.texto.includes('Base da verdade'))
-            ok('merge pela plataforma (ff): o cartão anuncia o "Executar" do pull no teste05', !!gate?.texto.includes('peço o seu "Executar" para publicar no `teste05`') && !!gate?.texto.includes('git pull --ff-only'), gate?.texto.slice(0, 900))
+            ok('merge pela plataforma (ff): o cartão anuncia o "Executar" que volta o teste05 para a base', !!gate?.texto.includes('peço o seu "Executar" para voltar o `teste05` para a `homolog`') && !!gate?.texto.includes('git checkout -B homolog origin/homolog'), gate?.texto.slice(0, 900))
+            ok('(01/11) o cartão mostra "No ar agora" do registro (sem publicação registrada no lab: diz isso)', !!gate?.texto.includes('**No ar agora**') && !!gate?.texto.includes('`teste05`: nenhuma publicação desta atividade registrada'), gate?.texto.slice(0, 1400))
             ok('merge pela plataforma (ff): a homolog do remoto é a ponta da branch (fast-forward, sem commit de merge)', baseDoWeb(L) === sha && baseDoWeb(L) !== antes && noPaiDoRemoto(L).length === 1, fim.slice(0, 500))
             ok('merge pela plataforma (ff): o gancho viu só a publicação da branch; o push na base da plataforma o pulou', naBaseNoGancho(L) === 0 && refsDoGancho(L).includes('refs/heads/feat/clientes'), JSON.stringify(refsDoGancho(L)))
-            ok('merge pela plataforma (ff): a resposta manda publicar no teste05 e conferir o commit', fim.includes(`web: falta publicar no \`teste05\``) && fim.includes('git pull --ff-only') && fim.includes(`\`${sha.slice(0, 7)}\``) && fim.includes('testar_na_tela'), fim.slice(-900))
+            // 01/11 (REIN): antes era só o texto "falta publicar", que ninguém cumpria (a atividade arquiva e a sessão termina).
+            const cartaoDaVolta = L.perguntas.find((p) => p.rotulo === 'Permissão · plano de publicação')
+            ok('(01/11) depois do merge, o próprio concluir pede o "Executar" que volta o teste05 para a homolog e confere o commit do merge', !!cartaoDaVolta?.texto.includes('git fetch origin homolog') && !!cartaoDaVolta?.texto.includes('git checkout -B homolog origin/homolog') && !!cartaoDaVolta?.texto.includes('git log -1 --oneline'), (cartaoDaVolta?.texto ?? fim).slice(0, 1200))
+            ok('(01/11) ...e o resultado entra na resposta, sem o "falta publicar"', fim.includes('**teste05 de volta para a `homolog`:**') && !fim.includes('falta publicar'), fim.slice(-900))
             ok('merge pela plataforma (ff): o clone voltou à homolog, limpo, já na ponta do merge', L.branch('web') === 'homolog' && limpo(L) && L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) === sha)
             ok('merge pela plataforma (ff): a atividade foi concluída', existsSync(join(L.lab, 'backlog')), fim.slice(0, 400))
             const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', readdirSync(join(L.lab, 'backlog'))[0], 'atividade.json'), 'utf8'))

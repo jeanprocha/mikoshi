@@ -317,8 +317,18 @@ export function medicoesDaSuite(a: Pick<Atividade, 'fases' | 'suiteDoReview'>): 
  * O que impede seguir quando o review disse "Suíte: não rodada" — `null` quando nada impede. `exigir: 'pendente-ou-ok'` (liberar a
  * publicação: a medição pode estar no plano, o techlead a roda antes de publicar) ou `'ok'` (consolidar: a medição já rodou e passou).
  */
-export function suiteDoReviewPendente(a: Pick<Atividade, 'fases' | 'suiteDoReview'>, exigir: 'pendente-ou-ok' | 'ok', comandoDaSuite?: string): string | null {
+export function suiteDoReviewPendente(
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'>,
+  exigir: 'pendente-ou-ok' | 'ok',
+  comandoDaSuite?: string,
+  opcoes: { repositorioSemSuite?: boolean } = {}
+): string | null {
   if (a.suiteDoReview?.estado !== 'nao-rodada') return null
+  // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório que não declara comando de teste não tem suíte a medir — a fase de medição
+  // fecha sem teste gravado e a trava não tinha saída (2 fases inventadas, 4 recusas, um cartão de 6 h).
+  if (opcoes.repositorioSemSuite) return null
+  // A saída que o próprio texto abaixo oferece ("registre a pendência, título com 'suíte'") não era honrada: agora é.
+  if (pendenciaDaSuite(a)) return null
   const m = medicoesDaSuite(a)
   if (m.ok.length) return null
   if (exigir === 'pendente-ou-ok' && m.pendentes.length) return null
@@ -328,15 +338,20 @@ export function suiteDoReviewPendente(a: Pick<Atividade, 'fases' | 'suiteDoRevie
   return (
     `o review final NÃO rodou a suíte (${a.suiteDoReview.texto}; avaliação de 30/10, C1: a P2b foi publicada com 5 testes vermelhos assim).${semSucesso}${pendente} ` +
     `Antes de ${exigir === 'ok' ? 'consolidar' : 'liberar'}: acrescente uma FASE DE MEDIÇÃO — acrescentar_fase com medicao: true, origem review, teste com ${comando} entre crases, instrução "rode só o comando e relate a contagem; não altere arquivo" — ${exigir === 'ok' ? 'o techlead a roda, julga ok e entrega de novo; então consolide' : 'ela é aceita depois da rodada de correção, e o techlead a roda antes de publicar'}. ` +
-    'Se a suíte não roda nesta máquina de jeito nenhum, registre a pendência com o motivo (registrar_pendencias, título com "suíte") e diga em nao_confirmado — não afirme que passou.'
+    'Se a suíte não roda nesta máquina de jeito nenhum, registre a pendência com o motivo (registrar_pendencias, título com "suíte") — isso libera esta trava — e diga em nao_confirmado; não afirme que passou.'
   )
+}
+
+/** A pendência registrada para a suíte que não roda (título com "suíte"/"suite"): é a saída declarada da trava. */
+export function pendenciaDaSuite(a: Pick<Atividade, 'pendencias'>): boolean {
+  return (a.pendencias ?? []).some((p) => /su[ií]te/i.test(p.titulo ?? ''))
 }
 
 export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
   // Avaliação de 30/10 (C1): review sem suíte não libera — a medição precisa estar no plano (o techlead a roda antes de publicar).
-  const suite = suiteDoReviewPendente(a, 'pendente-ou-ok')
+  const suite = suiteDoReviewPendente(a, 'pendente-ou-ok', undefined, { repositorioSemSuite: ctx.repositorioSemSuite?.(a) })
   if (suite) return recusa(suite)
   // Achado [bloqueia]/[corrige] do review final sem destino (fase de correção ou pendência) não libera: depois daqui não há segundo
   // review, e o que ficou sem destino seria descoberto só na QA — em homologação, com republicação (o caso da quinta atividade).
@@ -967,7 +982,7 @@ export function conferirCorrecao(
       blocos.push(`### Fase ${n}\n\n\`\`\`diff\n${corpo.trim() || '(diff vazio)'}\n\`\`\``)
     }
     const abertos = ctx.atividades.achadosDoFinalEmAberto(a)
-    const avisoDaSuite1 = suiteDoReviewPendente(a, 'ok')
+    const avisoDaSuite1 = suiteDoReviewPendente(a, 'ok', undefined, { repositorioSemSuite: ctx.repositorioSemSuite?.(a) })
     return sucesso(
       `Diff das fases de correção ${numeros.join(', ')} (leia contra os achados do review final e os padrões da fase; nada foi gravado):\n\n${blocos.join('\n\n')}\n\n` +
         `**Verificação mecânica:** ${linhaDaVerificacao}.\n\n` +
@@ -992,7 +1007,7 @@ export function conferirCorrecao(
   const abertosDepois = ctx.atividades.achadosDoFinalEmAberto()
   ctx.emitir({ event: 'conferencia-da-correcao', fases: numeros, resolvidos: r.resolvidos.length, abertos: abertosDepois.length })
   // Avaliação de 30/10 (C1): a conferência não roda a suíte; com "Suíte: não rodada" o consolidar fica preso até a fase de medição — dito aqui.
-  const avisoDaSuite2 = suiteDoReviewPendente(a, 'ok')
+  const avisoDaSuite2 = suiteDoReviewPendente(a, 'ok', undefined, { repositorioSemSuite: ctx.repositorioSemSuite?.(a) })
   return sucesso(
     `${r.mensagem}. A marca "o review final não viu a correção" caiu: a correção está coberta por você. ` +
       (avisoDaSuite2 ? `⚠ Suíte: ${avisoDaSuite2} ` : '') +

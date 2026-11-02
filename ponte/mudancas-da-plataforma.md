@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-01 16:30
+`publicar_codigo` (techlead): commit e push do código das fases ok antes da fase de ambiente; ninguém pede push ao Jean.
+Trava da suíte não vale sem comando de teste (Ctrle) e a pendência "suíte" a libera; checkout/pull no clone conta como publicação.
+Medição ignora o arquivo do documentar; depois do merge o concluir pede o "Executar" que volta o teste05 para a base.
+
 ## 2026-10-30 17:29
 Lote da avaliação de todos os agentes (`docs/AVALIACAO-AGENTES.md` §4; decisão do Jean: "aplicar os pontos nos agentes"). PO: a abertura traz o
 molde da SPEC com os tetos por seção (grave por seção desde a 1ª chamada); `aprovar_spec` recusa SPEC com critério de tela/API sem nenhum

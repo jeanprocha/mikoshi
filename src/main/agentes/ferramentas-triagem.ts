@@ -1091,7 +1091,7 @@ export function avisosDoPlano(
     const instrucao = f.instrucao ?? ''
     if (/\bgit\s+push\b/i.test(instrucao))
       avisos.push(
-        `a fase ${i + 1} ("${f.nome}") manda \`git push\`: o envelope recusa push em fase de executor — a publicação é da Arquiteta (concluir_atividade). Rode simular_guarda antes de aprovar.`
+        `a fase ${i + 1} ("${f.nome}") manda \`git push\`: o envelope recusa push em fase de executor — no meio da atividade o commit e o push são do techlead (publicar_codigo, antes da fase de ambiente que busca a branch); no fim, do concluir_atividade. Rode simular_guarda antes de aprovar.`
       )
     if (
       !f.documentacao &&

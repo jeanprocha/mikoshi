@@ -3887,6 +3887,15 @@ console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela
       fechamento.suiteDoReviewPendente({ ...base, fases: [{ numero: 5, estado: 'pendente', medicao: true }] }, 'ok') !== null &&
         fechamento.suiteDoReviewPendente({ ...base, fases: [{ numero: 5, estado: 'ok', medicao: true, testeDaFase: { comando: 'php artisan test', codigo: 0, ms: 90000 } }] }, 'ok') === null &&
         (fechamento.suiteDoReviewPendente({ ...base, fases: [{ numero: 5, estado: 'ok', medicao: true, testeDaFase: { comando: 'php artisan test', codigo: 1, ms: 90000 } }] }, 'ok') ?? '').includes('não saiu 0'))
+    // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório sem comando de teste, e a pendência "suíte" que o próprio texto oferece.
+    ok('(01/11) suiteDoReviewPendente: repositório sem suíte (repositorioSemSuite) não trava nem liberar nem consolidar',
+      fechamento.suiteDoReviewPendente(base, 'ok', undefined, { repositorioSemSuite: true }) === null && fechamento.suiteDoReviewPendente(base, 'pendente-ou-ok', undefined, { repositorioSemSuite: true }) === null)
+    const comPendenciaDaSuite = { ...base, pendencias: [{ id: 'p-1', titulo: 'Suíte: o Ctrle não tem suíte de testes', motivo: 'PHP legado', nivel: 'endurece' }] }
+    ok('(01/11) ...a pendência com "suíte" no título libera (era a saída prometida e não honrada); outra pendência não',
+      fechamento.suiteDoReviewPendente(comPendenciaDaSuite, 'ok') === null && fechamento.suiteDoReviewPendente({ ...base, pendencias: [{ id: 'p-2', titulo: 'endereço exterior', motivo: 'sem massa' }] }, 'ok') !== null)
+    const semSuiteNoCtx = fechamento.liberarPublicacao({ ...ctxDe(base), repositorioSemSuite: () => true })
+    ok('(01/11) liberarPublicacao com o contexto dizendo "repositório sem suíte": libera', semSuiteNoCtx.ok, semSuiteNoCtx.texto)
+    ok('(01/11) ...o texto da recusa diz que a pendência libera a trava', (fechamento.suiteDoReviewPendente(base, 'ok') ?? '').includes('isso libera esta trava'))
 
     // O fluxo inteiro, a seco: plano só de código (sem QA) → techlead → fechamento com "Suíte: não rodada" → consolidar preso → medição → consolidar.
     LS.papel({ papel: 'po' })
@@ -3928,7 +3937,16 @@ console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela
     LS.gravarAtividade((a) => { a.fases.find((f) => f.numero === 2).arquivosTocados = ['src/x.php'] })
     const okComDiff = await LS.chamarCompleto('julgar_fase', { numero: 2, passou: true, veredito: 'node testar.mjs saiu 0; 1 teste, 0 vermelhos' })
     ok('(C2) julgar_fase passou:true numa medição com arquivo tocado: RECUSA (fase de medição não muda código) mandando desfazer', okComDiff.erro && okComDiff.texto.includes('é de MEDIÇÃO') && okComDiff.texto.includes('src/x.php') && fm()?.estado === 'em-curso', okComDiff.texto)
-    LS.gravarAtividade((a) => { a.fases.find((f) => f.numero === 2).arquivosTocados = [] })
+    ok('(01/11) ...a recusa não manda mais `git checkout --` (apagou a documentação do documentar no Ctrle)', okComDiff.erro && !okComDiff.texto.includes('git checkout -- <arquivo>') && okComDiff.texto.includes('documentar'), okComDiff.texto)
+    // 01/11: o README que o documentar escreveu antes da medição aparece como tocado (o marco é o último fase-N.diff) — não conta.
+    LS.gravarAtividade((a) => {
+      a.fases.find((f) => f.numero === 2).arquivosTocados = ['Ctrle/api/v1/README.md']
+      a.documentacoes = [{ id: 'd-1', diff: 'fases/doc-1.diff', em: '2026-11-01T07:19:21.000Z', arquivos: ['api/v1/README.md'], instrucao: 'x', motivo: 'y', base: 'verdade', resumo: 'z', custoUsd: 0, modelo: 'm' }]
+    })
+    const okComDoc = await LS.chamarCompleto('julgar_fase', { numero: 2, passou: true, veredito: 'node testar.mjs saiu 0; 1 teste, 0 vermelhos' })
+    ok('(01/11) medição cujo único "tocado" é o arquivo do documentar: a recusa da medição não dispara', !okComDoc.texto.includes('é de MEDIÇÃO (só roda comandos)'), okComDoc.texto)
+    if (fm()?.estado === 'ok') LS.gravarAtividade((a) => { const f = a.fases.find((x) => x.numero === 2); f.estado = 'em-curso'; delete f.concluidaEm })
+    LS.gravarAtividade((a) => { a.fases.find((f) => f.numero === 2).arquivosTocados = []; delete a.documentacoes })
     const okMedicao = await LS.chamarCompleto('julgar_fase', { numero: 2, passou: true, veredito: 'node testar.mjs saiu 0; 1 teste, 0 vermelhos' })
     ok('(C2) ...sem arquivo tocado, passou:true fecha a medição SEM exigir diff_lido nem padroes_conferidos; a fase ok não leva concluidaEmIso (não pede republicação)', !okMedicao.erro && fm()?.estado === 'ok' && fm()?.concluidaEmIso === undefined && !!fm()?.concluidaEm, okMedicao.texto)
     LS.decidirSozinho(true)

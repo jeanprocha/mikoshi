@@ -312,6 +312,27 @@ ser implantada pela VPS); as casas `~/claude/<apelido>/`; provado com o laborato
 Mikoshi (uma correção real com commit, push e implantação pela receita, todos por cartão). O token do GitHub da VPS (`teste1mi`, fine-grained, vence em 15/11/2026) ganhou acesso a `mikoshi`, `mikoshi-web` e
 `prototio-ctrle-v2` em 31/10: o clone segue `origin/g29-agentes` e faz push direto; o remoto `espelho` fica de reserva.
 
+**A sétima atividade real (01/11, "GET /clientes/{cod} pelos métodos da Jeni", só no Ctrle, `docs/AVALIACAO-GET-CLIENTES-REIN.md`):** o
+trabalho técnico foi o melhor até aqui (zero pontes SQL; a prova em processo no teste05 achou o `catalogocontatos` que a Jeni não carrega; o
+dev desmentiu com medição um `[bloqueia]` do review e a Arquiteta mudou de posição em 2 min), mas custou US$ 32,63 e 9h50 de espera em 8
+cartões — 4 deles por lacuna da plataforma num repositório sem suíte e publicado por git. Juiz 7,5. Itens 1 a 6 do lote dela:
+
+| # | Item | Onde | Pronto quando |
+|---|---|---|---|
+| 1.46 | **CA**: commit e push no meio da atividade. A fase de ambiente busca a branch no origin e só o `consolidar` do fechamento commitava: o Jean commitou e deu push à mão 4 vezes (2 triagens, ~2 h). `publicar_codigo` (techlead): commita SÓ os `arquivosTocados` das fases de código ok com mudança pendente (com `arquivos`, só esses, e recusa o que não for de fase — documentação é do `consolidar`), só na branch da atividade, recusa com fase de código em curso, e dá `git push -u origin <branch>`; rodada de teste não publica. Contrato do techlead: "fase de ambiente que busca a branch: antes, `publicar_codigo`; nunca peça commit ou push ao Jean". | `arquiteta.ts` (`publicarCodigoDaAtividade`), `papeis.ts`, `metodologia.md`, `ferramentas-triagem.ts` | Nenhum cartão de push na próxima atividade do Ctrle. |
+| 1.47 | **CB**: a trava "o review não rodou a suíte" num repositório sem suíte. `suiteDoReviewPendente` ganha `repositorioSemSuite` (todos os repositórios de código da atividade sem comando de teste declarado) e honra a pendência com "suíte" no título — a saída que o próprio texto oferecia e não valia. Vale em `liberar_publicacao`, `consolidar` e nos avisos do `conferir_correcao` (o hotfix de 01/11 só cobria o `consolidar`). | `ferramentas-fechamento.ts`, `ferramentas-techlead.ts` (contexto), `arquiteta.ts` | Sem fase de medição inventada nem cartão de 6 h. |
+| 1.48 | **CC**: "o que está no ar" num ambiente que é checkout git. A regra só contava `publicação`/`envio`: o `git checkout -B` do techlead (gravado como "escrita") não contava, e o envio de `provas/f3` (o script da prova) contava como "a última entrega de arquivo". `contaComoPublicacao`: checkout/switch/pull/reset --hard/merge no clone contam; envio da pasta `provas/` não. | `publicacaoNoAr.ts` | Nenhum plano de publicação "só para o registro ver". |
+| 1.49 | **CD**: a medição apagou a documentação. O marco do pacote é o último `fase-N.diff`, e o README que o `documentar` escreveu depois dele aparecia como tocado pela fase de medição; a recusa mandava `git checkout --` e o dev apagou o d-1. Os arquivos das `documentacoes` da atividade não contam como diff da medição, e a recusa não manda mais `git checkout --`. | `ferramentas-techlead.ts` (`julgar_fase`) | Medição depois do `documentar` fecha na tentativa 1. |
+| 1.50 | **CE**: o estado do servidor vem do registro. A conferência `git log -1` de uma publicação grava o commit no índice (`noAr`); o cartão de merge mostra "No ar agora" por ambiente de teste, do registro (a Arquiteta afirmou 860a1dfef com e48b75911 no ar). Com o merge pelo cartão, o push das branches não diz mais "o PR é do Jean" (virou "o PR é seu" na conclusão). | `indiceDoAmbiente.ts`, `arquiteta.ts` (`noArNosAmbientesDeTeste`, `publicarPorRepositorio`) | Cartão de merge e conclusão sem estado inventado. |
+| 1.51 | **CF**: o teste05 depois do merge. O concluir devolvia "falta publicar no teste05 (`git pull --ff-only`)", arquivava a atividade e a sessão terminava — ninguém publicava, e o `pull` nem tiraria o clone da branch da atividade. Agora o próprio `concluir_atividade`, depois do merge e antes de arquivar, pede o "Executar o plano" (`git fetch origin <base>`, `git checkout -B <base> origin/<base>`, confere `git log -1` = o commit do merge) pelo mesmo caminho da `publicar_no_ambiente` (corpo extraído para `publicarNoAmbienteComOk`). | `arquiteta.ts` (`mergeComOkDoJean`, `planoDeVoltarParaABase`, `concluir_atividade`) | O teste05 volta para a base no fim de toda atividade do Ctrle. |
+
+**Feito em 01/11 (por decisão do Jean: "itens 1 a 6"):** 1.46 a 1.51. Provas secas: `test:publicacao-no-ar` (bloco 10), `testar-multi-repo`
+(z3q `publicar_codigo`; z3p o cartão e o "Executar" pós-merge), `testar-agentes-ferramentas` (suíte e medição de 01/11), `testar-metodologia`.
+NÃO provado em atividade real. Ficam para depois (itens 7 a 12 da avaliação): limites de tamanho no schema (13 de 37 recusas), `documentar`
+num segundo repositório sem branch (o falso "não mudou": `diffDoProjeto` só olha os repositórios com branch da atividade), historiador que
+pergunta e entrega do techlead com texto de outra atividade, documentador de fundo no repositório-dono, `contrato.consumidores` sem o Core
+só leitura, e o revisor que cita armadilha fora do contexto dela.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

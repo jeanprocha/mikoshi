@@ -327,7 +327,8 @@ async function parteParalela() {
   const s = SENTINELA['arquiteta:paralela']
   const lab = laboratorioGit()
   try {
-    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
+    // Porte grande: desde o teto 2/3/5 do FLUXO-V3 (30/10), 4 fases de código não cabem no porte médio.
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'grande',
       titulo: 'Trabalho com fases independentes',
       objetivo: 'provar a sentinela de paralela sem abrir sessão de modelo'
     })

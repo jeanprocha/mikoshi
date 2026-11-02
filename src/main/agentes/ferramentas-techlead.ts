@@ -26,7 +26,7 @@ import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, l
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import { TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
+import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
 /** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
 export type Resposta = { ok: boolean; texto: string }
@@ -62,6 +62,11 @@ export type ContextoDeAgentes = {
    * ausente ou vazio = projeto de uma pasta só (a leitura vale em `pastaDoProjeto`).
    */
   repositorios?: Array<{ nome: string; pasta: string; somenteLeitura?: boolean }>
+  /**
+   * 01/11 (REIN, Ctrle): todos os repositórios de código da atividade não declaram comando de teste — a trava "o review não rodou a
+   * suíte" não tem o que medir. Ausente = a trava vale como antes.
+   */
+  repositorioSemSuite?: (a: Atividade) => boolean
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -243,10 +248,16 @@ export function julgarFase(
     )
   }
   // Avaliação de 30/10 (C2): a fase de MEDIÇÃO não muda código — com arquivo tocado ela não fecha como ok.
-  if (passou && fase.medicao && fase.estado === 'em-curso' && !fechaPelaTriagem && (fase.arquivosTocados?.length ?? 0) > 0) {
+  // 01/11 (REIN, GET /clientes/{cod}): o marco do pacote é o último `fase-N.diff`, e a documentação que o `documentar` escreveu
+  // DEPOIS dele aparecia como "tocada" pela medição. A recusa mandou `git checkout --` e o README da base da verdade se perdeu.
+  // O que o documentar escreveu nesta atividade não é diff da medição.
+  const tocadosPelaMedicao = (fase.arquivosTocados ?? []).filter(
+    (c) => !(a.documentacoes ?? []).some((d) => d.arquivos.some((x) => mesmoArquivoDaFase(c, x)))
+  )
+  if (passou && fase.medicao && fase.estado === 'em-curso' && !fechaPelaTriagem && tocadosPelaMedicao.length > 0) {
     return recusa(
-      `a fase ${numero} ("${fase.nome}") é de MEDIÇÃO (só roda comandos) e o diff dela tocou ${fase.arquivosTocados!.length} arquivo(s): ${fase.arquivosTocados!.map((c) => `\`${c}\``).join(', ')}. ` +
-        'Fase de medição não fecha ok com mudança de código: reprove (passou: false) e rode executar_fase de novo com a instrução "desfaça a mudança (git checkout -- <arquivo>) e só rode o comando" — se a mudança é necessária, ela é uma fase de correção (acrescentar_fase), não medição.'
+      `a fase ${numero} ("${fase.nome}") é de MEDIÇÃO (só roda comandos) e o diff dela tocou ${tocadosPelaMedicao.length} arquivo(s): ${tocadosPelaMedicao.map((c) => `\`${c}\``).join(', ')}. ` +
+        'Fase de medição não fecha ok com mudança de código: reprove (passou: false) e rode executar_fase de novo com a instrução "desfaça SÓ o que você mudou nesta fase e só rode o comando" — nunca `git checkout --` de arquivo que outra fase ou o documentar escreveu. Se a mudança é necessária, ela é uma fase de correção (acrescentar_fase), não medição.'
     )
   }
   // Avaliação de 30/10 (C3, executor/techlead): o teste que NÃO iniciou não é "passou". Na P2b o harness rodou `php artisan test` no host

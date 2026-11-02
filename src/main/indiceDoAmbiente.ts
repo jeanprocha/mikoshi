@@ -32,11 +32,17 @@ export type EntradaDoIndice = {
   repositorios?: string[]
   /** B2: o que o envio disse da impressão digital (BR, ponte/ambiente.mjs). Sem o campo, nada foi conferido. */
   impressao?: 'igual' | 'diferente' | 'nao-conferida'
+  /**
+   * 01/11 (REIN): a primeira linha do `git log -1 --oneline` que a conferência da publicação leu no clone do ambiente — o commit que
+   * ficou no ar. O cartão de merge o mostra em vez da prosa da Arquiteta, que afirmou um commit velho.
+   */
+  noAr?: string
 }
 
 /** B2: os campos novos de uma linha do índice, lidos com tolerância (linha antiga não os tem). */
-function camposDePublicacao(e: Partial<EntradaDoIndice>): Pick<EntradaDoIndice, 'repositorios' | 'impressao'> {
+function camposDePublicacao(e: Partial<EntradaDoIndice>): Pick<EntradaDoIndice, 'repositorios' | 'impressao' | 'noAr'> {
   return {
+    ...(typeof e.noAr === 'string' && e.noAr ? { noAr: e.noAr } : {}),
     ...(Array.isArray(e.repositorios) ? { repositorios: (e.repositorios as unknown[]).filter((r): r is string => typeof r === 'string') } : {}),
     ...(e.impressao === 'igual' || e.impressao === 'diferente' || e.impressao === 'nao-conferida' ? { impressao: e.impressao } : {})
   }

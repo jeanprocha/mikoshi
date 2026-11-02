@@ -84,10 +84,31 @@ export function ehFaseDeCodigoOk(f: FaseParaPublicacao): boolean {
   return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true
 }
 
+/**
+ * Um `git` que MUDA o que o clone do ambiente tem no disco (teste05 é um checkout do Ctrle): checkout/switch de branch, pull, reset
+ * --hard, merge. O `git fetch` só baixa — não muda o que roda.
+ */
+const RE_GIT_QUE_PUBLICA = /^\s*git\s+(?:-C\s+\S+\s+)?(?:checkout|switch|pull|reset\s+--hard|merge)\b/
+
+/** O envio da pasta de provas da atividade (`…/provas/…`) leva um script de prova, não o código: não é o que está no ar. */
+const RE_ENVIO_DE_PROVA = /\/provas(?:\/|\s|$)[^→]*→/
+
+/**
+ * A entrada do índice muda o que está no ar? 01/11 (REIN, GET /clientes/{cod}): a regra só contava `publicação` e `envio`. O techlead pôs
+ * o teste05 na branch por `git checkout -B` (gravado como "escrita") e a regra não viu — o Jean aprovou dois planos de publicação só
+ * para o registro enxergar o que já estava lá. E o envio de `provas/f3` (o script da prova) contava como "a última entrega de arquivo".
+ */
+export function contaComoPublicacao(e: Pick<EntradaDoIndice, 'tipo' | 'comando'>): boolean {
+  if (e.tipo === 'publicação') return true
+  if (e.tipo === 'envio') return !RE_ENVIO_DE_PROVA.test(e.comando)
+  if (e.tipo === 'escrita') return RE_GIT_QUE_PUBLICA.test(e.comando)
+  return false
+}
+
 export function ultimaPublicacaoDaAtividade(entradas: readonly EntradaDoIndice[], slug: string): EntradaDoIndice | null {
   let ultima: EntradaDoIndice | null = null
   for (const e of entradas) {
-    if (e.atividade !== slug || !e.ok || (e.tipo !== 'publicação' && e.tipo !== 'envio')) continue
+    if (e.atividade !== slug || !e.ok || !contaComoPublicacao(e)) continue
     const t = Date.parse(e.em)
     if (Number.isNaN(t)) continue
     if (!ultima || t > Date.parse(ultima.em)) ultima = e
@@ -103,7 +124,7 @@ export function ultimaPublicacaoDaAtividade(entradas: readonly EntradaDoIndice[]
 export function ultimaPublicacaoDoRepositorio(entradas: readonly EntradaDePublicacao[], slug: string, repositorio: string): EntradaDePublicacao | null {
   let ultima: EntradaDePublicacao | null = null
   for (const e of entradas) {
-    if (e.atividade !== slug || !e.ok || (e.tipo !== 'publicação' && e.tipo !== 'envio')) continue
+    if (e.atividade !== slug || !e.ok || !contaComoPublicacao(e)) continue
     if (!e.repositorios?.includes(repositorio)) continue
     const t = Date.parse(e.em)
     if (Number.isNaN(t)) continue
@@ -118,7 +139,7 @@ export function ultimaPublicacaoDoRepositorio(entradas: readonly EntradaDePublic
  * O que limpa uma divergência é só um envio/publicação posterior que deu certo — não uma tentativa posterior que falhou.
  */
 export function envioComImpressaoDiferente(entradas: readonly EntradaDePublicacao[], slug: string): EntradaDePublicacao | null {
-  const daAtividade = entradas.filter((e) => e.atividade === slug && (e.tipo === 'publicação' || e.tipo === 'envio') && !Number.isNaN(Date.parse(e.em)))
+  const daAtividade = entradas.filter((e) => e.atividade === slug && contaComoPublicacao(e) && !Number.isNaN(Date.parse(e.em)))
   let diferente: EntradaDePublicacao | null = null
   for (const e of daAtividade) {
     // Vale para o envio avulso (enviar_ao_ambiente) e para o plano de publicar_no_ambiente, que também envia (passo `enviar`).
@@ -170,7 +191,7 @@ export function publicacaoDefasada(args: {
   const porRepositorio = citada !== ultimaPublicacao
   const quais = fasesDepois.map((f) => `${f.numero} (${f.nome}${f.repositorio ? `, repositório ${f.repositorio}` : ''}) concluída às ${horaLocal(f.concluidaEmIso as string)}`)
   const comando = citada.comando.length > LIMITE_DO_COMANDO ? `${citada.comando.slice(0, LIMITE_DO_COMANDO - 1)}…` : citada.comando
-  const noAr = `o que está no ar em "${citada.ambiente}"${porRepositorio && fasesDepois[0].repositorio ? ` para o repositório ${fasesDepois[0].repositorio}` : ''} é a ${citada.tipo === 'envio' ? 'última entrega de arquivo' : 'publicação'} das ${horaLocal(citada.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
+  const noAr = `o que está no ar em "${citada.ambiente}"${porRepositorio && fasesDepois[0].repositorio ? ` para o repositório ${fasesDepois[0].repositorio}` : ''} é a ${citada.tipo === 'envio' ? 'última entrega de arquivo' : citada.tipo === 'escrita' ? 'troca de código no clone' : 'publicação'} das ${horaLocal(citada.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
   const mensagem =
     para === 'qa'
       ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e entregue depois.`

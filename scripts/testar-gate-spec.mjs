@@ -443,7 +443,8 @@ console.log('\nregistrar_atividade: o teto de cada seção está na descrição,
     ok('a SPEC cortada de uma vez para 1.700 passa, sem aviso', specOk.startsWith('registrado em SPEC.md') && !specOk.includes('passou'), specOk)
     const spec3 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2300) })
     ok('depois de uma SPEC que passou, a contagem zera: a recusa seguinte volta a ser a 1ª', !spec3.includes('segunda recusa') && spec3.includes('DE UMA VEZ'), spec3)
-    const outra = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2300) })
+    // 2.400: a 2ª tentativa da mesma seção logo depois da recusa (linha do 2.300, acima) ganha 15% de folga (BT, 30/10) — 2.300 passaria.
+    const outra = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2400) })
     ok('seção que não é SPEC mantém a mensagem de sempre (sem sugestão de mover)', /limite da seção "Decisão" é 2000/.test(outra) && !outra.includes('DE UMA VEZ'), outra)
     const review = await lab.chamar('registrar_atividade', { secao: 'Evidência do review', texto: texto(2300) })
     ok('seção de review não pega o teto de discovery, mesmo com "evidência" no nome', /limite da seção "Evidência do review" é 2000/.test(review), review)
