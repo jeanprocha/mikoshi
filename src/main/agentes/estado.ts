@@ -677,7 +677,12 @@ export function responderTriagem(
 // qa.json + QA.md — o veredito da QA por critério, com a prova
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const RESULTADOS_DO_CRITERIO = ['passou', 'falhou', 'nao-testavel-aqui'] as const
+/**
+ * 02/11 (REIN, B1): `nao-provado` é o critério que a QA NÃO conseguiu provar nesta rodada por falta dela (o teto de tentativas de tela,
+ * a massa que não achou), não por defeito visto. A rodada 1 da B1 deu "falhou" nos três e virou três fases de "corrigir código" num
+ * código certo. `nao-provado` reprova sem abrir fase de código: a rodada seguinte prova de novo.
+ */
+export const RESULTADOS_DO_CRITERIO = ['passou', 'falhou', 'nao-provado', 'nao-testavel-aqui'] as const
 export type ResultadoDoCriterio = (typeof RESULTADOS_DO_CRITERIO)[number]
 
 export type CriterioDoQa = {
@@ -729,13 +734,14 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     if (typeof c.id !== 'string' || !RE_ID_CRITERIO.test(c.id)) return falha(`${a}: criterios[${i}].id precisa ser C1, C2…`)
     if (vistos.has(c.id)) return falha(`${a}: o critério ${c.id} aparece duas vezes`)
     vistos.add(c.id)
-    if (!(RESULTADOS_DO_CRITERIO as readonly string[]).includes(c.resultado as string)) return falha(`${a}: ${c.id}: "resultado" precisa ser passou, falhou ou nao-testavel-aqui`)
+    if (!(RESULTADOS_DO_CRITERIO as readonly string[]).includes(c.resultado as string)) return falha(`${a}: ${c.id}: "resultado" precisa ser passou, falhou, nao-provado ou nao-testavel-aqui`)
     const r = c.resultado as ResultadoDoCriterio
     for (const campo of ['prova', 'como', 'oQueVi', 'esperava', 'porque'] as const) {
       if (c[campo] !== undefined && typeof c[campo] !== 'string') return falha(`${a}: ${c.id}: "${campo}" precisa ser texto`)
     }
     if (r === 'passou' && !ehTexto(c.prova)) return falha(`${a}: ${c.id} "passou" sem "prova" — passou é com prova anexada (provas/qa/…); sem prova, o resultado é nao-testavel-aqui, com o motivo`)
     if (r === 'falhou' && (!ehTexto(c.oQueVi) || !ehTexto(c.esperava))) return falha(`${a}: ${c.id} "falhou" precisa de "oQueVi" e "esperava" — é o que o techlead lê para abrir a fase de correção`)
+    if (r === 'nao-provado' && !ehTexto(c.porque)) return falha(`${a}: ${c.id} "nao-provado" precisa de "porque" (o teto de tentativas, a massa que não achou) — e da massa que a rodada seguinte usa, se você já achou`)
     if (r === 'nao-testavel-aqui' && !ehTexto(c.porque)) return falha(`${a}: ${c.id} "nao-testavel-aqui" precisa de "porque" (login que não entra, host fora da ficha, só se prova por código…)`)
     criterios.push({
       id: c.id,
@@ -748,8 +754,10 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     })
   }
   const falhados = criterios.filter((c) => c.resultado === 'falhou').length
+  const naoProvados = criterios.filter((c) => c.resultado === 'nao-provado').length
   if (x.veredito === 'aprovado' && falhados > 0) return falha(`${a}: veredito "aprovado" com ${falhados} critério(s) "falhou" — a QA não aprova parcialmente: ou todos os testáveis passaram, ou é reprovado`)
-  if (x.veredito === 'reprovado' && falhados === 0) return falha(`${a}: veredito "reprovado" sem nenhum critério "falhou" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em "notas"`)
+  if (x.veredito === 'aprovado' && naoProvados > 0) return falha(`${a}: veredito "aprovado" com ${naoProvados} critério(s) "nao-provado" — o que não foi provado não aprova: é reprovado, e a rodada seguinte prova`)
+  if (x.veredito === 'reprovado' && falhados === 0 && naoProvados === 0) return falha(`${a}: veredito "reprovado" sem nenhum critério "falhou" ou "nao-provado" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em "notas"`)
   const notasCruas = x.notas === undefined ? [] : x.notas
   if (!Array.isArray(notasCruas)) return falha(`${a}: "notas" precisa ser uma lista`)
   const notas: NotaDoQa[] = []

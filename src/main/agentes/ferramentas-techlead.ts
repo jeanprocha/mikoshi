@@ -67,6 +67,11 @@ export type ContextoDeAgentes = {
    * suíte" não tem o que medir. Ausente = a trava vale como antes.
    */
   repositorioSemSuite?: (a: Atividade) => boolean
+  /**
+   * 02/11 (REIN, B1): o que o diff da fase não pode levar ao repositório — dado da massa da QA (nome, código, endereço de cliente
+   * real) e rastro da plataforma (Mikoshi, agente, fase, rodada, critério). Devolve a recusa pronta ou `null`. Ausente = sem a guarda.
+   */
+  conferirDiffDaFase?: (a: Atividade, numero: number) => string | null
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -259,6 +264,12 @@ export function julgarFase(
       `a fase ${numero} ("${fase.nome}") é de MEDIÇÃO (só roda comandos) e o diff dela tocou ${tocadosPelaMedicao.length} arquivo(s): ${tocadosPelaMedicao.map((c) => `\`${c}\``).join(', ')}. ` +
         'Fase de medição não fecha ok com mudança de código: reprove (passou: false) e rode executar_fase de novo com a instrução "desfaça SÓ o que você mudou nesta fase e só rode o comando" — nunca `git checkout --` de arquivo que outra fase ou o documentar escreveu. Se a mudança é necessária, ela é uma fase de correção (acrescentar_fase), não medição.'
     )
+  }
+  // 02/11 (REIN, B1): as fases 9 e 10 copiaram para testes o nome, o código e o endereço dos clientes que a QA usou, e passaram.
+  // E o repositório do cliente não fala da plataforma (decisão do Jean). O diff da fase é conferido antes do ok.
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && !fase.medicao) {
+    const proibido = ctx.conferirDiffDaFase?.(a, numero)
+    if (proibido) return recusa(`a fase ${numero} ("${fase.nome}") não fecha ok: ${proibido} Reprove (passou: false) e rode executar_fase de novo com essa troca na instrução.`)
   }
   // Avaliação de 30/10 (C3, executor/techlead): o teste que NÃO iniciou não é "passou". Na P2b o harness rodou `php artisan test` no host
   // (exit 255 em < 1 s) em 7 fases e o techlead aprovou pelo relato. Com `testeDaFase.semTeste`, aprovar exige a outra evidência dita.

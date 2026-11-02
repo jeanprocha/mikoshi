@@ -333,6 +333,27 @@ num segundo repositório sem branch (o falso "não mudou": `diffDoProjeto` só o
 pergunta e entrega do techlead com texto de outra atividade, documentador de fundo no repositório-dono, `contrato.consumidores` sem o Core
 só leitura, e o revisor que cita armadilha fora do contexto dela.
 
+**A oitava e a nona atividades reais (02/11, B1 "cliente do C7 todo pela api/v1" e "dados fictícios nos testes",
+`docs/AVALIACAO-CLIENTE-API-V1-REIN.md`):** execução limpa (zero repetições, condução em 38%, o `publicar_codigo` rodou sozinho), mas
+dado real de cliente entrou em teste versionado pelas fases de "correção" da QA e um "Aprovar" com texto de ajuste fez o merge — o
+commit `4e2a17c` ficou no histórico da `homolog` da Ctrle7Api (o Jean decidiu não reescrever: a Azure exige ForcePush). Lote feito
+em 02/11 ("1 ao 10 e C1 a C5", mais: nada de Mikoshi/agentes no repositório do projeto; ação recomendada em destaque e botão no chat):
+
+| # | Item | Onde | Pronto quando |
+|---|---|---|---|
+| 1.52 | Ok de merge cujo comentário pede mudança (`comentarioPedeMudanca`) não vira merge; a web pede confirmação ao aprovar com comentário (mikoshi-web). | `arquiteta.ts` (`mergeComOkDoJean`) | "Aprovar" com "Ajuste…" não mergeia. |
+| 1.53 | Massa da QA e rastro da plataforma no diff: `rastros.ts` (termos de `qa*.json`, nomes em maiúsculas e códigos; Mikoshi/agente/QA/fase/rodada/(Cn)); recusa no `julgar_fase` (`conferirDiffDaFase`) e antes de todo commit (`publicar_codigo`, `consolidar`, `corrigir_commit`); termo que já existia no repositório não conta; documentação fica fora do rastro. | `rastros.ts`, `arquiteta.ts`, `ferramentas-techlead.ts` | As fases 9 e 10 da B1 seriam recusadas. |
+| 1.54 | QA: `nao-provado` (não conseguiu provar nesta rodada) reprova sem fase de código e volta ao techlead para a rodada seguinte; o contrato manda achar a massa com `consultar_ambiente` antes da tela. | `estado.ts`, `ferramentas-qa.ts`, `atividades.ts`, `metodologia.md` | A rodada 1 da B1 viraria rodada 2 direto. |
+| 1.55 | Fase que só toca teste não pede republicação (`soMexeuEmTeste`); o `publicar_codigo` continua commitando teste. | `publicacaoNoAr.ts`, `arquiteta.ts` | Sem o 2º plano e o 2º reload da B1. |
+| 1.56 | Árvore suja vista ANTES do cartão do plano (`arvoresSujasAntesDoPlano`); o documentador de fundo abortado guarda o patch em `observacoes/documentacao-pendente.md` e devolve o clone limpo (`guardarEDesfazer`). | `arquiteta.ts`, `documentador.mjs` | Nenhum ok dado duas vezes. |
+| 1.57 | `acrescentar_fase`: a dependência da fase nova numa publicação pendente cai (a publicação passa a depender dela) e qualquer outro ciclo é recusado sem gravar (`cicloDeDependencias`). | `atividades.ts` | Sem a triagem e a fase 8 duplicada. |
+| 1.58 | `registrar_prova` (Arquiteta, revisão e fechamento): texto em `provas/<nome>.md`. | `arquiteta.ts`, `papeis.ts` | O C11 vai para `provas/c11.md`. |
+| 1.59 | Folga de tamanho 20% (30% na segunda tentativa); "No ar agora" em todo ambiente onde a atividade publicou; exemplo da frase falada sem "DKT". | `arquiteta.ts` | Metade das recusas por tamanho some. |
+| 1.60 | Nada de plataforma no repositório do projeto: branch padrão `feat/<slug>` (`branchPadraoDaAtividade`), merge sem "Feito pela Mikoshi", documentador sem slug nem trailer, contrato do executor e do revisor. | `atividades.ts`, `arquiteta.ts`, `documentador.mjs`, `metodologia.md` | Nenhum rastro novo nos repositórios da REIN. |
+| C1–C5 | Chat da atividade: o aviso leva os botões do cartão; QA, triagem e fases acrescentadas avisam; aviso sem ação não abre turno; ação recomendada em destaque e botão que responde o cartão (marcador `acao`); a Conversa sabe que "Aprovar" com comentário é ok, roda o comando antes de recomendar e não commita fora de atividade. | mikoshi-web (sessão do acompanhamento), `conversa-projeto.mjs` | A próxima atividade com o chat sem "cole no cartão" num cartão de botões. |
+
+Provas secas: `test:lote-0211` (33), `testar-documentador`, `testar-agentes-ferramentas` (nao-provado). NÃO provado em atividade real.
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

@@ -34,6 +34,20 @@ export type FaseParaPublicacao = {
   medicao?: boolean
   /** ISO da hora em que a fase foi julgada ok. Fase ok gravada antes deste campo não o tem e não pode ser comparada. */
   concluidaEmIso?: string
+  /** O que a fase tocou (com o prefixo do repositório no multi-repo). Só de teste = não muda o que está no ar. */
+  arquivosTocados?: string[]
+}
+
+/**
+ * Caminho de teste: a pasta `tests/`/`test/`/`__tests__/`/`spec/` em qualquer nível, ou o arquivo `*Test.php`, `*.test.*`, `*.spec.*`.
+ * Teste não vai para o servidor (a receita envia `app/`, o build), então a fase que só mexe nele não pede republicação.
+ */
+const RE_CAMINHO_DE_TESTE = /(?:^|\/)(?:tests?|__tests__|spec)\/|Test\.php$|\.(?:test|spec)\.[cm]?[jt]sx?$/
+
+/** A fase tocou só arquivos de teste (02/11, REIN: as fases 9 e 10 da B1 pediram uma republicação idêntica e mais um reload). */
+export function soMexeuEmTeste(f: Pick<FaseParaPublicacao, 'arquivosTocados'>): boolean {
+  const t = f.arquivosTocados ?? []
+  return t.length > 0 && t.every((c) => RE_CAMINHO_DE_TESTE.test(c))
 }
 
 export type PendenciaParaPublicacao = { titulo: string; motivo: string }
@@ -81,7 +95,7 @@ export function horaLocal(iso: string): string {
  */
 export function ehFaseDeCodigoOk(f: FaseParaPublicacao): boolean {
   // Só comentário: o build publicado se comporta igual — exigir republicação por um comentário seria ruído que ensinaria o techlead a ignorar a recusa.
-  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true
+  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true && !soMexeuEmTeste(f)
 }
 
 /**

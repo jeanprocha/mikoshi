@@ -28,6 +28,7 @@ import {
   listaDosAchadosAbertos,
   pareceCheckpointDeFases,
   OPCOES_CHECKPOINT_FASES,
+  branchPadraoDaAtividade,
   type Atividade,
   type Criterio,
   type Fase,
@@ -38,7 +39,8 @@ import { lerAmbientes } from './ambientes'
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
-import { contaComoPublicacao, ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from './publicacaoNoAr'
+import { contaComoPublicacao, horaLocal, publicacaoDefasada } from './publicacaoNoAr'
+import { massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -520,7 +522,7 @@ const RE_HOMOLOG = /homolog|produ[cç][aã]o|\bprod\b/i
  * tem o contexto fresco, não um segundo modelo lendo o resumo depois.
  */
 const DESCRICAO_FRASE_PARA_O_JEAN =
-  'A frase que a Mikoshi vai FALAR ao Jean, em voz alta, no instante em que você parar — uma ou duas frases, na primeira pessoa como se fosse a Mikoshi falando dele para ele (\'A arquiteta do DKT terminou o plano e quer o seu ok: são cinco fases, sem nada decidido por conta própria.\'), sem markdown, sem jargão de ferramenta, com o essencial que ele precisa saber ANTES de abrir o plano.'
+  'A frase que a Mikoshi vai FALAR ao Jean, em voz alta, no instante em que você parar — uma ou duas frases, na primeira pessoa como se fosse a Mikoshi falando dele para ele (\'A arquiteta do <apelido DESTE projeto> terminou o plano e quer o seu ok: são cinco fases, sem nada decidido por conta própria.\' — o apelido do projeto em que você está; 02/11: um cartão da REIN saiu "do DKT", copiado do exemplo), sem markdown, sem jargão de ferramenta, com o essencial que ele precisa saber ANTES de abrir o plano.'
 
 /**
  * G.24 A3: o teto de cada bloco (Consolidação, Resultado, Motivo do
@@ -601,8 +603,10 @@ const LIMITE_SPEC_EXEC_PRONTA = 6000
  * 15 s a minutos de condução). O teto existe pela VELOCIDADE e não por segurança, então 10% a mais custa quase nada e uma
  * volta custa muito. Mais que isso volta a ser prosa longa, e aí a recusa vale.
  */
-const FOLGA_DE_TAMANHO = 0.1
-/** O maior tamanho aceito para um teto: o teto + 10%, arredondado para baixo. */
+// 02/11 (B1 da REIN): ainda 4 recusas por tamanho, de 17% a 30% acima (SPEC 2.353, registro 2.502 e 2.343 contra 2.000; resultado 2.074
+// contra 1.600), cada uma regerando o texto inteiro. A folga sobe para 20% (e 30% na segunda tentativa): metade delas teria passado.
+const FOLGA_DE_TAMANHO = 0.2
+/** O maior tamanho aceito para um teto: o teto + 20%, arredondado para baixo. */
 const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_DE_TAMANHO))
 
 /**
@@ -611,7 +615,7 @@ const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_
  * registro 2.236 contra 2.000): a Arquiteta já tinha cortado o grosso e cada volta regenera o texto inteiro. Uma terceira tentativa
  * longa demais é recusada como sempre.
  */
-const FOLGA_DA_SEGUNDA_TENTATIVA = 0.15
+const FOLGA_DA_SEGUNDA_TENTATIVA = 0.3
 const JANELA_DA_SEGUNDA_TENTATIVA_MS = 10 * 60_000
 const recusasRecentesDeTamanho = new Map<string, number>()
 function tetoDaVez(campo: string, limite: number): number {
@@ -763,7 +767,7 @@ const campoRenomearBranch = z
   .min(1)
   .optional()
   .describe(
-    'Só para TROCAR o nome da branch da atividade (o que foi dado em iniciar_atividade, ou o padrão mikoshi/<slug>) — vale ANTES do ok do plano e recusa depois dele. Use quando o Jean pede outro nome ao ver a SPEC ou o plano: NÃO cancele a atividade para isso. O nome completo, pronto para "git checkout -B", com a mesma regra de iniciar_atividade (minúsculas, dígitos, "/", ".", "_", "-"). Sem este campo, o nome não muda.'
+    'Só para TROCAR o nome da branch da atividade (o que foi dado em iniciar_atividade, ou o padrão feat/<slug>) — vale ANTES do ok do plano e recusa depois dele. Use quando o Jean pede outro nome ao ver a SPEC ou o plano: NÃO cancele a atividade para isso. O nome completo, pronto para "git checkout -B", com a mesma regra de iniciar_atividade (minúsculas, dígitos, "/", ".", "_", "-"). Sem este campo, o nome não muda.'
   )
 
 /**
@@ -2479,9 +2483,9 @@ function validarNomeDeBranch(branch: string): string | null {
  *     repositório que não é nosso — a ferramenta já devolveu a convenção na
  *     abertura da atividade (`iniciar_atividade`), então chegar aqui sem
  *     nome é a arquiteta tê-la ignorado.
- *  3. Sem `branchPedida` e sem `convencaoBranch`: `mikoshi/<slug>`, como
- *     sempre foi — nenhum projeto que não declarou convenção nenhuma muda de
- *     comportamento.
+ *  3. Sem `branchPedida` e sem `convencaoBranch`: `feat/<slug>`
+ *     (`branchPadraoDaAtividade`). Era `mikoshi/<slug>` até 02/11, quando o
+ *     Jean decidiu que nenhum nome de branch cita a plataforma.
  *
  * Chamada por `aprovar_plano` DEPOIS de o Jean ter aprovado, e ANTES de
  * `atividades.aprovarPlano()` mudar o estado: se o git falhar aqui (árvore
@@ -2559,7 +2563,7 @@ export function criarBranchDaAtividade(
       mensagem: `o ambiente "${nomeAmbiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — mas iniciar_atividade não recebeu "branch" nenhuma. Melhor parar aqui do que criar a branch fora do padrão: chame iniciar_atividade de novo (ou registre a branch por outro meio) com um nome seguindo essa convenção.`
     }
   } else {
-    branch = `mikoshi/${a.slug}`
+    branch = branchPadraoDaAtividade(a.slug)
   }
 
   const fetch = git(opts.projeto.pasta, ['fetch', 'origin', amb.branchBase])
@@ -2712,7 +2716,7 @@ export function criarBranchesPorRepositorio(
         mensagem: `${comConvencao.map((r) => r.nome).join(', ')} declara(m) convenção de nome de branch no ambiente "${a.ambiente}", mas iniciar_atividade não recebeu "branch". Chame iniciar_atividade de novo com um nome que siga a convenção.`
       }
     }
-    branch = `mikoshi/${a.slug}`
+    branch = branchPadraoDaAtividade(a.slug)
   }
 
   // 1. A origem de cada um (a base, ou a ref do `partir_de`), buscada do remoto. `base` aqui é a ORIGEM da branch;
@@ -2798,7 +2802,7 @@ export function renomearBranchDaAtividade(
   }
   const invalido = validarNomeDeBranch(nova)
   if (invalido) return { ok: false, mensagem: `branch "${nova}" inválida: ${invalido}` }
-  const anterior = a.branchPedida ?? a.branch ?? `mikoshi/${a.slug}`
+  const anterior = a.branchPedida ?? a.branch ?? branchPadraoDaAtividade(a.slug)
   if (nova === anterior) return { ok: true, mensagem: `a branch da atividade já é \`${nova}\`` }
   // As que já existem nos clones: nenhuma, no caso comum.
   const existentes = ehMultiRepo(opts.projeto)
@@ -5380,7 +5384,8 @@ function fazerMerge(
         // Já dentro da base (ninguém tem o que mergear) não é o caso aqui: o plano já excluiu quem não tem commit à frente.
         const mescla = mesclarSemTocarNoClone(m.pasta, baseSha.saida, m.sha)
         if (!mescla.ok) return { ok: false, mensagem: `${recusaPorConflito(m.nome, m.branch, m.base, mescla)}${Object.keys(feitos).length ? ` Já entraram: ${Object.keys(feitos).join(', ')}.` : ''}` }
-        const mensagem = `Merge branch '${m.branch}' into ${m.base}\n\nFeito pela Mikoshi com o ok do Jean no cartão de merge${titulo ? ` (atividade "${titulo}")` : ''}.`
+        // 02/11 (decisão do Jean): o repositório do projeto não fala da plataforma — a mensagem diz o merge e o assunto, só.
+        const mensagem = `Merge branch '${m.branch}' into ${m.base}${titulo ? `\n\n${titulo}` : ''}`
         const commit = git(m.pasta, ['commit-tree', mescla.arvore, '-p', baseSha.saida, '-p', m.sha, '-m', mensagem])
         if (!commit.ok || !/^[0-9a-f]{40,64}$/.test(commit.saida)) return parou(i, m, `não consegui criar o commit do merge: ${commit.saida || '(sem saída)'}`)
         aEmpurrar = commit.saida
@@ -5629,6 +5634,41 @@ function planoDeVoltarParaABase(p: PublicacaoDepoisDoMerge): { ambiente: string;
   }
 }
 
+/** O teto de `registrar_prova` (02/11): um relatório que o Jean confere junto do ok, não um documento longo. */
+const TETO_DA_PROVA = 8000
+
+/**
+ * Os repositórios onde a branch da atividade vai nascer e que estão com mudança não commitada — conferidos ANTES do cartão do plano
+ * (02/11). `null` = todos limpos (ou a atividade não cria branch: sem ambiente, numa pasta só).
+ */
+function arvoresSujasAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): string | null {
+  const alvos: { nome: string; pasta: string }[] = ehMultiRepo(opts.projeto)
+    ? [...new Set(a.fases.map((f) => f.repositorio).filter((r): r is string => !!r))]
+        .map((nome) => repositorioPorNome(opts.projeto, nome))
+        .filter((r): r is RepositorioDoProjeto => !!r && !r.somenteLeitura)
+        .map((r) => ({ nome: r.nome, pasta: r.pasta }))
+    : a.ambiente
+      ? [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta }]
+      : []
+  const sujas = alvos.map((r) => ({ ...r, s: git(r.pasta, ['status', '--porcelain']) })).filter(({ s }) => s.ok && s.saida)
+  if (!sujas.length) return null
+  return (
+    `antes do ok: a árvore de ${sujas.map((r) => r.nome).join(', ')} tem mudança não commitada, e a branch da atividade só nasce de árvore limpa — o ok viraria um erro:\n\n` +
+    sujas.map((r) => `${r.nome}:\n${r.s.saida}`).join('\n\n') +
+    '\n\nNada foi perguntado ao Jean. Descubra de onde veio (git log, o historico.md da atividade anterior: documentação de fundo que abortou?) e pergunte ao Jean (perguntar_ao_jean) o que fazer — guardar num ramo à parte, descartar —, com o diff resumido. Depois chame aprovar_plano de novo.'
+  )
+}
+
+/**
+ * O comentário de um ok que na verdade pede mudança ("Ajuste antes do merge", "troque", "falta o C11"). O texto padrão do ok sem
+ * comentário ("Aprovado pela tela.") nunca pede. Exportada para o lab.
+ */
+export function comentarioPedeMudanca(texto: string): boolean {
+  const t = texto.trim()
+  if (!t || t === 'Aprovado pela tela.') return false
+  return /\b(?:ajust\w*|corrij\w*|corrig\w*|troqu\w*|refa[cç]\w*|remov\w*|tir[ea]\b|apague|falta\w*|devolv\w*|n[aã]o\s+(?:fa[cç]a|mergei?e|aprove))\b|antes\s+do\s+merge/i.test(t)
+}
+
 /**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
@@ -5684,7 +5724,8 @@ async function mergeComOkDoJean(
   const blocoDepois = depoisDoMerge.length ? `\n\n${depoisDoMerge.join('\n')}` : ''
   // 01/11 (REIN): o roteiro da Arquiteta disse "teste05 em 860a1dfef" quando a 2ª publicação já tinha posto e48b75911. O que está no
   // ar vem do registro (índice do ambiente), não da prosa: a última publicação desta atividade em cada ambiente de teste da base.
-  const blocoNoAr = noArNosAmbientesDeTeste(opts, a, plano.alvos.filter((m) => m.pelaPlataforma).map((m) => m.base))
+  // 02/11: também os repositórios da casa (a Ctrle7Api, publicada na homologação por troca de pasta), não só os de outra equipe.
+  const blocoNoAr = noArNosAmbientesDeTeste(opts, a, plano.alvos.map((m) => m.base))
   // Base da verdade (padrao-ia, 2026-10-19): `docs/` fora da `.IA` só entra com
   // aprovação de uma pessoa na tela — e o ok deste merge é essa aprovação. Por
   // isso o cartão lista esses documentos à parte, para não se perderem no meio
@@ -5728,6 +5769,14 @@ async function mergeComOkDoJean(
       mensagem: `O Jean NÃO autorizou o merge. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta e as branches já estão publicadas. Faça o que ele pediu e chame concluir_atividade de novo; se ele pediu para não mergear agora, conclua com "sem_producao_motivo" dizendo isso.`
     }
   }
+  // 02/11 (REIN, B1): o Jean colou "Ajuste antes do merge: …" e clicou Aprovar — o merge aconteceu e o dado real de cliente entrou no
+  // histórico da base. O merge é o único passo que não volta: um ok cujo comentário pede mudança não vira merge.
+  if (comentarioPedeMudanca(resposta.texto)) {
+    return {
+      ok: false,
+      mensagem: `O Jean clicou em Aprovar, mas o comentário dele pede mudança — NÃO fiz o merge:\n\n${resposta.texto}\n\nA atividade continua aberta. Faça o que o comentário pede e chame concluir_atividade de novo (o cartão volta). Se o comentário era só observação, diga isso em uma linha no resultado e chame de novo: o Jean confirma no cartão novo.`
+    }
+  }
   // Segunda barreira (barata): o hook de pre-push roda no `git push` do merge, e a imagem pode ter sumido enquanto o Jean lia o cartão.
   const faltaImagem = imagensQueFaltamParaOMerge(opts, atividades, plano.alvos)
   if (faltaImagem) return { ok: false, mensagem: `${faltaImagem} A atividade continua aberta.` }
@@ -5763,15 +5812,19 @@ async function mergeComOkDoJean(
 
 /** "No ar agora", do índice do ambiente: a última publicação (ou troca de código no clone) desta atividade em cada ambiente de teste. */
 function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, a: Atividade, bases: readonly string[]): string {
-  if (!opts.base || !bases.length) return ''
-  const ambientes = [...new Set(bases.flatMap((b) => ambientesDeTesteDaBase(opts, b)))]
-  if (!ambientes.length) return ''
+  if (!opts.base) return ''
   let entradas: EntradaDoIndice[] = []
   try {
     entradas = entradasDaAtividade(opts.base, opts.projeto.apelido, a.slug, { existsSync, readFileSync })
   } catch {
     return ''
   }
+  // Os ambientes de teste das bases (ficha com branchBase) e, além deles, todo ambiente onde ESTA atividade publicou — a homologação
+  // do C7 não declara branchBase (publica por troca de pasta) e ficava fora do bloco (B1 da REIN, 02/11).
+  const daFicha = bases.flatMap((b) => ambientesDeTesteDaBase(opts, b))
+  const ondePublicou = entradas.filter((e) => e.ok && contaComoPublicacao(e)).map((e) => e.ambiente)
+  const ambientes = [...new Set([...daFicha, ...ondePublicou])]
+  if (!ambientes.length) return ''
   const linhas = ambientes.map((amb) => {
     const ultima = entradas.filter((e) => e.ambiente === amb && e.ok && contaComoPublicacao(e)).sort((x, y) => Date.parse(y.em) - Date.parse(x.em))[0]
     if (!ultima) return `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
@@ -5830,6 +5883,8 @@ function consolidarPorRepositorio(
   }
 
   // 1. Confere todos antes de commitar qualquer um.
+  const recusaDaMensagem = recusaDeMensagemComRastro(mensagem)
+  if (recusaDaMensagem) return erro(recusaDaMensagem)
   for (const { repo, lista } of alvo) {
     if (repo.somenteLeitura) return erro(`${repo.nome} é só leitura — nada se commita nele`)
     const atual = git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -5854,6 +5909,11 @@ function consolidarPorRepositorio(
   for (const { repo, lista } of alvo) {
     const add = git(repo.pasta, ['add', '--', ...lista])
     if (!add.ok) return erro(`${repo.nome}: "git add" falhou: ${add.saida}${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
+    const proibido = conferirOQueVaiEntrar(repo.pasta, a)
+    if (proibido) {
+      git(repo.pasta, ['reset', '-q', '--', ...lista])
+      return erro(`${repo.nome}: ${proibido} Nada foi commitado aqui.${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
+    }
     const arquivoTemp = join(tmpdir(), `mikoshi-consolidar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
     let commit: { ok: boolean; saida: string }
     try {
@@ -5915,7 +5975,8 @@ function publicarCodigoDaAtividade(
   const dasFases = [
     ...new Set(
       a.fases
-        .filter((f) => ehFaseDeCodigoOk(f) && (!alvo.nome || f.repositorio === alvo.nome))
+        // Teste também se commita (só não pede republicação): por isso não é `ehFaseDeCodigoOk`, que o exclui.
+        .filter((f) => f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.medicao !== true && (!alvo.nome || f.repositorio === alvo.nome))
         .flatMap((f) => f.arquivosTocados ?? [])
         .filter((c) => !alvo.nome || c.startsWith(`${alvo.nome}/`))
         .map(relativo)
@@ -5934,8 +5995,15 @@ function publicarCodigoDaAtividade(
   const parados = semMudanca(alvo.pasta, lista)
   if (parados.length) return erro(`${onde}sem mudança pendente em ${parados.join(', ')} — já foi commitado? Nada foi commitado.`)
 
+  const recusaDaMensagem = recusaDeMensagemComRastro(mensagem)
+  if (recusaDaMensagem) return erro(`${onde}${recusaDaMensagem}`)
   const add = git(alvo.pasta, ['add', '--', ...lista])
   if (!add.ok) return erro(`${onde}"git add" falhou: ${add.saida}`)
+  const proibido = conferirOQueVaiEntrar(alvo.pasta, a)
+  if (proibido) {
+    git(alvo.pasta, ['reset', '-q', '--', ...lista])
+    return erro(`${onde}${proibido} Nada foi commitado.`)
+  }
   const arquivoTemp = join(tmpdir(), `mikoshi-publicar-${Date.now()}-${Math.random().toString(36).slice(2)}.txt`)
   let commit: { ok: boolean; saida: string }
   try {
@@ -5962,6 +6030,72 @@ function publicarCodigoDaAtividade(
 }
 
 /**
+ * 02/11 (REIN, B1): os textos da QA (`qa.json` e `qa.rodada-N.json`) — de onde saem os termos da massa real que ela usou.
+ * Todo valor de texto conta: o que ela viu, o que esperava, como provou, as notas.
+ */
+function textosDaQa(pasta: string): string[] {
+  const textos: string[] = []
+  const coletar = (v: unknown): void => {
+    if (typeof v === 'string') textos.push(v)
+    else if (Array.isArray(v)) v.forEach(coletar)
+    else if (v && typeof v === 'object') Object.values(v).forEach(coletar)
+  }
+  let nomes: string[] = []
+  try {
+    nomes = readdirSync(pasta).filter((n) => /^qa(?:\.rodada-\d+)?\.json$/.test(n))
+  } catch {
+    return []
+  }
+  for (const n of nomes) {
+    try {
+      coletar(JSON.parse(readFileSync(join(pasta, n), 'utf8')))
+    } catch {
+      // qa.json ilegível: sem termos dele
+    }
+  }
+  return textos
+}
+
+/**
+ * 02/11 (REIN, B1) — o que um diff não leva ao repositório do projeto: a massa real que a QA usou (em qualquer arquivo) e o rastro da
+ * plataforma no código (decisão do Jean: o repositório não fala da Mikoshi nem dos agentes). `null` = pode.
+ */
+function conferirDiff(pasta: string, a: Atividade, diff: string): string | null {
+  const termos = termosDaMassa(textosDaQa(a.pasta))
+  if (termos.length) {
+    const jaExistia = (termo: string): boolean => git(pasta, ['grep', '-q', '-I', /^[0-9]/.test(termo) ? '-w' : '-i', '-F', '-e', termo, 'HEAD', '--']).ok
+    const recusa = recusaDeMassaNoDiff(massaNoDiff(diff, termos, jaExistia))
+    if (recusa) return recusa
+  }
+  // A documentação fica de fora: a base de conhecimento fala dos agentes por padrão (padrao-ia).
+  const noCodigo = rastrosNoDiff(diff).filter((r) => !ehDocumentacao(r.arquivo))
+  if (noCodigo.length) {
+    const onde = [...new Set(noCodigo.map((r) => `"${r.trecho}" em \`${r.arquivo}\``))].slice(0, 6).join(', ')
+    return `o código cita a plataforma (${onde}) — o repositório do projeto não fala da Mikoshi, dos agentes, de fase, rodada ou critério, nem em comentário nem em nome de teste (decisão do Jean, 02/11). Diga o que o código faz ou o porquê de negócio.`
+  }
+  return null
+}
+
+/** O que está no index (`git add` já feito) contra a massa da QA e o rastro da plataforma — chamado logo antes de cada commit. */
+function conferirOQueVaiEntrar(pasta: string, a: Atividade): string | null {
+  const diff = git(pasta, ['diff', '--cached'])
+  return diff.ok ? conferirDiff(pasta, a, diff.saida) : null
+}
+
+/** O diff de UMA fase (`fases/fase-N.diff` do pacote) — para o `julgar_fase` recusar antes do ok. */
+function conferirDiffDaFase(opts: OpcoesArquiteta, a: Atividade, numero: number): string | null {
+  let diff = ''
+  try {
+    diff = readFileSync(join(a.pasta, 'fases', `fase-${numero}.diff`), 'utf8')
+  } catch {
+    return null
+  }
+  const fase = a.fases.find((f) => f.numero === numero)
+  const repo = fase?.repositorio ? repositorioPorNome(opts.projeto, fase.repositorio) : null
+  return conferirDiff(repo?.pasta ?? opts.projeto.pasta, a, diff)
+}
+
+/**
  * Decisão do Jean (2026-10-26), item 5 da reavaliação: troca SÓ A MENSAGEM do último commit da branch da atividade.
  * Caso real: um commit ficou com a mensagem errada (a do "fix" levou outra coisa — 2026-10-19) e não havia como emendar;
  * o `consolidar` só cria commit novo. Aqui a emenda é estreita de propósito, porque `commit --amend` reescreve história:
@@ -5977,6 +6111,8 @@ function corrigirUltimoCommit(opts: OpcoesArquiteta, a: Atividade, mensagem: str
   const erro = (m: string) => ({ ok: false, mensagem: m })
   const nova = mensagem.replace(/\s+$/, '')
   if (nova.trim().length < 3) return erro('escreva a mensagem nova do commit, no padrão do projeto.')
+  const recusaDaMensagem = recusaDeMensagemComRastro(nova)
+  if (recusaDaMensagem) return erro(recusaDaMensagem)
   let pasta: string
   let rotulo: string
   let branchDaAtividade: string | undefined
@@ -6228,7 +6364,8 @@ export function criarFerramentasArquiteta(
     entradasDoIndice: (slug) => (opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, slug, { existsSync, readFileSync }) : []),
     // FLUXO-V3 F7: `ler_tela_no_codigo` (QA) lê a pasta do repositório que ela nomeia.
     repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
-    repositorioSemSuite: (a) => repositoriosDeCodigoSemSuite(opts, atividades, a)
+    repositorioSemSuite: (a) => repositoriosDeCodigoSemSuite(opts, atividades, a),
+    conferirDiffDaFase: (a, numero) => conferirDiffDaFase(opts, a, numero)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -6811,7 +6948,7 @@ export function criarFerramentasArquiteta(
             // PENDENCIAS-V3 1.1 (decisão AI, 28/10): rodada de teste não publica — a rodada 1 empurrou `…-teste-1` para o Azure da
             // Rein nos três repositórios. A branch fica local, como referência da rodada.
             if (a.teste) {
-              return texto(`rodada de teste: a branch \`${a.branch ?? `mikoshi/${a.slug}`}\` fica LOCAL, como referência da rodada — nada vai ao remoto. Siga para o fechamento.`)
+              return texto(`rodada de teste: a branch \`${a.branch ?? branchPadraoDaAtividade(a.slug)}\` fica LOCAL, como referência da rodada — nada vai ao remoto. Siga para o fechamento.`)
             }
             if (ehMultiRepo(opts.projeto)) {
               const p = publicarPorRepositorio(opts, a)
@@ -7352,7 +7489,7 @@ export function criarFerramentasArquiteta(
             .min(1)
             .optional()
             .describe(
-              'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é "mikoshi/<slug>" — isto era um nome fixo da ferramenta, e cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "mikoshi/<slug>" (comportamento de sempre). Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
+              'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é um nome fixo da ferramenta: cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "feat/<slug>". Nunca ponha "mikoshi" nem nome de agente no nome da branch. Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
             )
         },
         async ({ titulo, objetivo, tipo, porte, ambiente, branch, partir_de }) => {
@@ -8476,6 +8613,10 @@ export function criarFerramentasArquiteta(
           // G29 melhorias por agente, item 11: o aviso do corte que `definir_fases` gravou (plano acima do que o porte comporta) vai ao Jean
           // junto das decisões — é ele quem aprova o corte, e o aviso é o que a Arquiteta não pode deixar de dizer.
           const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
+          // 02/11 (REIN): a árvore suja só era vista DEPOIS do ok (na criação da branch), e o Jean aprovou o mesmo plano duas vezes.
+          // Ela é conferida antes do cartão: sem a árvore limpa, o ok não tem onde virar branch.
+          const sujas = arvoresSujasAntesDoPlano(opts, a)
+          if (sujas) return erro(sujas)
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
             natureza: 'aprovacao',
@@ -11635,7 +11776,7 @@ ${saida.value.resultado}`
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
           // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
-          // G30 (decisão 2 do Jean, 28/10): numa rodada de teste as branches `mikoshi/<slug>-teste-N` são a REFERÊNCIA da rodada
+          // G30 (decisão 2 do Jean, 28/10): numa rodada de teste as branches `feat/<slug>-teste-N` são a REFERÊNCIA da rodada
           // (o `desde` de uma etapa restaura a partir do sha delas) — cancelar NÃO apaga branch nenhuma, local nem remota; só os
           // clones voltam à base, como em qualquer cancelamento. `devolverClonesABase` nunca apagou branch, e aqui fica dito que
           // não pode passar a apagar.
@@ -11688,6 +11829,29 @@ ${saida.value.resultado}`
           const r = publicarCodigoDaAtividade(opts, a, mensagem, arquivos, repositorio)
           if (r.ok) opts.emitir({ event: 'codigo-publicado', repositorio: repositorio ?? null, resumo: r.mensagem.slice(0, 300) })
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
+        'registrar_prova',
+        'Grava um texto como PROVA na pasta da atividade (`provas/<nome>.md`) — fora do repositório, então não entra em diff nem commit. Para o que o Jean pediu "em arquivo" e que não é documentação do projeto: um relatório que ele confere junto do ok (ex.: "onde sobra o ClienteRepositoryCtrle"), um levantamento, a evidência de um critério. Regrava se o nome já existe (diga isso no texto, se importar). Documentação do projeto é `documentar`; decisão e pendência, `registrar_atividade`/`registrar_pendencias`.',
+        {
+          nome: z.string().describe('O nome do arquivo, sem extensão: letras minúsculas, dígitos e "-" (ex.: "c11", "residuo-do-clienterepositoryctrle"). Vai para provas/<nome>.md.'),
+          texto: z.string().describe(`O conteúdo, em markdown, até ${TETO_DA_PROVA} caracteres.`)
+        },
+        async ({ nome, texto: conteudo }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const limpo = nome.trim().toLowerCase()
+          if (!/^[a-z0-9][a-z0-9-]{0,59}$/.test(limpo)) return erro('"nome": só letras minúsculas, dígitos e "-", até 60, sem extensão (ex.: "c11").')
+          if (!conteudo.trim()) return erro('"texto" vazio: nada foi gravado.')
+          if (conteudo.length > TETO_DA_PROVA) return erro(`"texto" com ${conteudo.length} caracteres; o teto é ${TETO_DA_PROVA}. Resuma e grave de novo.`)
+          const dir = join(a.pasta, 'provas')
+          mkdirSync(dir, { recursive: true })
+          const caminho = join(dir, `${limpo}.md`)
+          const existia = existsSync(caminho)
+          writeFileSync(caminho, conteudo.endsWith('\n') ? conteudo : `${conteudo}\n`, 'utf8')
+          return texto(`${existia ? 'regravado' : 'gravado'}: provas/${limpo}.md (${conteudo.length} caracteres). Cite o caminho onde o Jean vai procurar (o resultado do concluir, o cartão).`)
         }
       ),
 
@@ -11766,8 +11930,15 @@ ${saida.value.resultado}`
             )
           }
 
+          const recusaDaMensagem = recusaDeMensagemComRastro(mensagem)
+          if (recusaDaMensagem) return erro(recusaDaMensagem)
           const add = git(pasta, ['add', '--', ...lista])
           if (!add.ok) return erro(`"git add" falhou: ${add.saida}`)
+          const proibido = conferirOQueVaiEntrar(pasta, a)
+          if (proibido) {
+            git(pasta, ['reset', '-q', '--', ...lista])
+            return erro(`${proibido} Nada foi commitado.`)
+          }
 
           // `-F` por arquivo temporário, não `-m`: a mensagem pode ter várias
           // linhas, e escapar isso num argv é mais frágil do que um arquivo.

@@ -190,7 +190,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-revisao'],
     // FLUXO-V3 (30/10): o review do código antes da publicação — review final, correções, pendências e a liberação; nada de consolidar/concluir.
-    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'registrar_prova', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
     'ferramentas da Arquiteta na revisão (FLUXO-V3)'
   )
   const fech = FERRAMENTAS_POR_PAPEL['arquiteta-fechamento']

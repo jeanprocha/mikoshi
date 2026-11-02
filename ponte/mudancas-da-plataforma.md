@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-02 18:00
+Repositório do projeto não fala da plataforma: branch padrão `feat/<slug>`; commit, código e teste com Mikoshi/agente/QA/fase/rodada/(C1) são recusados.
+Massa da QA (cliente real) em diff é recusada no `julgar_fase` e no commit; QA tem `nao-provado` (sem fase de código); fase só de teste não pede republicar.
+Ok de merge cujo comentário pede mudança não vira merge; árvore suja é vista antes do cartão do plano; `registrar_prova` grava em provas/.
+
 ## 2026-11-01 16:30
 `publicar_codigo` (techlead): commit e push do código das fases ok antes da fase de ambiente; ninguém pede push ao Jean.
 Trava da suíte não vale sem comando de teste (Ctrle) e a pendência "suíte" a libera; checkout/pull no clone conta como publicação.

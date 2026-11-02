@@ -127,6 +127,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'acrescentar_fase',
     'liberar_publicacao',
     'registrar_pendencias',
+    // 02/11: o que o Jean pediu em arquivo e não é documentação do projeto (o C11 da B1) vai para provas/ da atividade.
+    'registrar_prova',
     'perguntar_ao_jean',
     'registrar_atividade',
     'cancelar_atividade'
@@ -143,6 +145,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     // G29, decisão 9 do Jean (27/10): documentação é da Arquiteta — um subagente próprio, sem fase, só no fechamento.
     'documentar',
     'registrar_pendencias',
+    'registrar_prova',
     'consolidar',
     'corrigir_commit',
     'publicar_no_ambiente',

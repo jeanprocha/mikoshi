@@ -534,6 +534,45 @@ export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|caçã
 export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
 import { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
 
+/**
+ * Um ciclo entre as fases que ainda não estão ok (A depende de B, B depende de A): devolve os números em ordem, ou `null`. Fase ok
+ * já rodou e não prende ninguém.
+ */
+export function cicloDeDependencias(fases: ReadonlyArray<Pick<Fase, 'numero' | 'depende' | 'estado'>>): number[] | null {
+  const abertas = new Map(fases.filter((f) => f.estado !== 'ok').map((f) => [f.numero, (f.depende ?? []).filter((d) => d !== f.numero)]))
+  const cor = new Map<number, 'cinza' | 'preta'>()
+  const pilha: number[] = []
+  const visitar = (n: number): number[] | null => {
+    cor.set(n, 'cinza')
+    pilha.push(n)
+    for (const d of abertas.get(n) ?? []) {
+      if (!abertas.has(d)) continue
+      if (cor.get(d) === 'cinza') return [...pilha.slice(pilha.indexOf(d)), d]
+      if (!cor.has(d)) {
+        const c = visitar(d)
+        if (c) return c
+      }
+    }
+    pilha.pop()
+    cor.set(n, 'preta')
+    return null
+  }
+  for (const n of abertas.keys()) {
+    if (cor.has(n)) continue
+    const c = visitar(n)
+    if (c) return c
+  }
+  return null
+}
+
+/**
+ * O nome da branch quando o projeto não tem convenção nem a Arquiteta escolheu um (02/11, decisão do Jean: nenhum nome de branch,
+ * mensagem de commit ou código no repositório do projeto cita a plataforma — era `mikoshi/<slug>`).
+ */
+export function branchPadraoDaAtividade(slug: string): string {
+  return `feat/${slug}`
+}
+
 export function normalizarAtende(v: string[] | string | undefined): string[] | undefined {
   if (v === undefined) return undefined
   const itens = (Array.isArray(v) ? v : v.split(/[,;]/)).map((x) => x.trim()).filter((x) => x && !/^(?:nada|nenhum|nenhuma|-|—|n\/a)$/i.test(x))
@@ -743,7 +782,8 @@ export type Atividade = {
    * (`ambientes.ts`), este campo precisa vir preenchido seguindo aquela
    * convenção — `criarBranchDaAtividade` recusa a criação sem ele. Sem
    * `convencaoBranch` no ambiente, este campo é opcional e, se ausente, a
-   * branch nasce como `mikoshi/<slug>` (comportamento de sempre).
+   * branch nasce como `feat/<slug>` (`branchPadraoDaAtividade`; até 02/11 era
+   * `mikoshi/<slug>`, e o Jean decidiu que nenhum nome de branch cita a plataforma).
    */
   branchPedida?: string
   /**
@@ -752,7 +792,7 @@ export type Atividade = {
    * o comentário lá para o porquê da ordem: git primeiro, estado muda
    * depois). Ausente com `ambiente` presente significa "ainda não aprovou o
    * plano". O nome é `branchPedida` quando ela veio informada, ou
-   * `mikoshi/<slug>` quando o projeto não declara `convencaoBranch`.
+   * `feat/<slug>` quando o projeto não declara `convencaoBranch`.
    */
   branch?: string
   /**
@@ -3299,6 +3339,9 @@ export class AtividadeService {
       ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
     }))
+    // Para desfazer na memória se o acréscimo fechar um ciclo (abaixo): a lista e o "depende" de cada fase de antes.
+    const fasesAntes = a.fases
+    const dependeAntes = new Map(a.fases.map((f) => [f.numero, f.depende]))
     a.fases = [...a.fases.slice(0, corte), ...novas, ...a.fases.slice(corte)]
     // BN (AVALIACAO-FECHAMENTO-REIN, 30/10): fase de código nova vira dependência de toda fase de ambiente que ainda não rodou.
     // O techlead propôs "a 8 e a 6 podem rodar juntas" — a publicação levaria o código sem a correção do review, que é o build
@@ -3307,12 +3350,32 @@ export class AtividadeService {
     // e publicar antes dela seria publicar sem a prova.
     const novasDeCodigo = novas.filter((f) => f.tipo !== 'ambiente' && !f.documentacao).map((f) => f.numero)
     const publicacoesAdiadas: number[] = []
+    // 02/11 (REIN, B1): a fase nova de medição dependia da 4 (a publicação), e a regra acima pôs a 4 dependendo da nova — um ciclo
+    // em que nenhuma das duas podia rodar (triagem, fase duplicada). A publicação vem sempre depois do código: a dependência da fase
+    // nova numa publicação pendente cai aqui, e o retorno diz.
+    const publicacoesPendentes = new Set(a.fases.filter((f) => f.tipo === 'ambiente' && !novas.includes(f) && f.estado !== 'ok' && !this.jaRodou(f)).map((f) => f.numero))
+    const dependenciasTiradas: string[] = []
+    for (const f of novas) {
+      if (!novasDeCodigo.includes(f.numero)) continue
+      const tiradas = (f.depende ?? []).filter((d) => publicacoesPendentes.has(d))
+      if (!tiradas.length) continue
+      f.depende = (f.depende ?? []).filter((d) => !publicacoesPendentes.has(d))
+      dependenciasTiradas.push(`a fase ${f.numero} não depende mais da ${tiradas.join(', ')} (publicação pendente, que passa a depender dela)`)
+    }
     if (novasDeCodigo.length) {
       for (const f of a.fases) {
         if (f.tipo !== 'ambiente' || novas.includes(f) || f.estado === 'ok' || this.jaRodou(f)) continue
         f.depende = [...new Set([...(f.depende ?? []), ...novasDeCodigo])].sort((x, y) => x - y)
         publicacoesAdiadas.push(f.numero)
       }
+    }
+    // Qualquer outro ciclo (fase nova e existente pendentes esperando uma pela outra) é recusado ANTES de gravar: o plano
+    // não pode ficar sem fase que rode.
+    const ciclo = cicloDeDependencias(a.fases)
+    if (ciclo) {
+      a.fases = fasesAntes
+      for (const f of a.fases) f.depende = dependeAntes.get(f.numero) ?? []
+      return { ok: false, mensagem: `o acréscimo deixaria as fases ${ciclo.join(' → ')} esperando umas pelas outras (ciclo de "depende"), e nenhuma rodaria. Nada foi gravado: refaça o "depende" das fases novas.` }
     }
     if (a.checkpointFases?.pendente) delete a.checkpointFases.pendente // o acréscimo coube no limite: a pergunta armada ficou velha
     // Decisão 8 do Jean: o contador das correções do techlead mora aqui, no serviço — quem mede o teto (a ferramenta) o lê daqui.
@@ -3365,6 +3428,7 @@ export class AtividadeService {
         (publicacoesAdiadas.length
           ? `\n\nA fase de ambiente ${publicacoesAdiadas.join(', ')} passou a depender de ${novasDeCodigo.join(', ')}: a publicação só roda depois do último código, nunca junto.`
           : '') +
+        (dependenciasTiradas.length ? `\n\nDependência ajustada para não fechar ciclo: ${dependenciasTiradas.join('; ')}.` : '') +
         `\n\nainda cabem ${cabem} fase(s) sem perguntar ao Jean; passe disso e a ferramenta pede o ok dele sozinha — não pergunte você antes.` +
         avisoCriterios
     }
@@ -3738,10 +3802,14 @@ export class AtividadeService {
       return { ok: false, mensagem: 'veredito precisa ser "aprovado" ou "reprovado"' }
     }
     const falhados = veredito.criterios.filter((c) => c.resultado === 'falhou')
+    const naoProvados = veredito.criterios.filter((c) => c.resultado === 'nao-provado')
+    if (veredito.veredito === 'aprovado' && naoProvados.length > 0) {
+      return { ok: false, mensagem: `veredito "aprovado" com ${naoProvados.length} critério(s) "nao-provado" (${naoProvados.map((c) => c.id).join(', ')}) — o que não foi provado não aprova` }
+    }
     if (veredito.veredito === 'aprovado' && falhados.length > 0) {
       return { ok: false, mensagem: `veredito "aprovado" com ${falhados.length} critério(s) "falhou" (${falhados.map((c) => c.id).join(', ')}) — a QA não aprova parcialmente` }
     }
-    if (veredito.veredito === 'reprovado' && falhados.length === 0) {
+    if (veredito.veredito === 'reprovado' && falhados.length === 0 && naoProvados.length === 0) {
       return { ok: false, mensagem: 'veredito "reprovado" sem nenhum critério "falhou" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em notas' }
     }
     const base = a.qa ?? { exigida: true, rodada: 0 }
@@ -3757,6 +3825,22 @@ export class AtividadeService {
       return { ok: true, rodada, mensagem: `QA aprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} critérios provados): a atividade está em "revisao".` }
     }
 
+    // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A rodada conta e a bola
+    // volta ao techlead, que abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou.
+    if (!falhados.length) {
+      a.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+      a.estado = 'executando'
+      a.agente = 'techlead'
+      this.salvar(a)
+      this.avisar(a)
+      const lista = naoProvados.map((c) => `${c.id} (${(c.porque ?? '').slice(0, 140)})`).join('; ')
+      this.apendar(a, `\n### QA — rodada ${rodada}: não provada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Não provados nesta rodada: ${lista}. Sem defeito visto: nenhuma fase de correção; a próxima rodada prova de novo.\n`)
+      return {
+        ok: true,
+        rodada,
+        mensagem: `QA não provou ${naoProvados.map((c) => c.id).join(', ')} na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito visto: nenhuma fase de código. A atividade voltou ao techlead, que chama entregar_para_qa de novo — a rodada ${rodada + 1} prova com a massa que esta achou.`
+      }
+    }
     // Reprovado: uma fase de correção por critério que falhou. O repositório vem da fase que atendia o critério (projeto de
     // vários repositórios exige o campo, e a QA não lê código para saber onde mexer).
     // BO (AVALIACAO-FECHAMENTO-REIN, 30/10): critério que falhou e que nenhuma fase de código atende (só a de publicação, que não
@@ -4185,7 +4269,7 @@ export class AtividadeService {
   }
 
   /**
-   * Grava a branch `mikoshi/<slug>` criada a partir da base do `ambiente`
+   * Grava a branch `feat/<slug>` criada a partir da base do `ambiente`
    * (Fase 6 do G.8.8a) — chamada por `aprovar_plano` DEPOIS de o `git
    * checkout -B` já ter dado certo (ver `criarBranchDaAtividade` em
    * `arquiteta.ts`). Esta classe não roda `git`: quem executa o comando e só
@@ -4244,7 +4328,7 @@ export class AtividadeService {
         mensagem: `a atividade está em "${a.estado}": o nome da branch só muda antes do ok do plano (depois dele a branch existe nos clones e as fases commitam nela).`
       }
     }
-    const anterior = a.branchPedida ?? a.branch ?? `mikoshi/${a.slug}`
+    const anterior = a.branchPedida ?? a.branch ?? branchPadraoDaAtividade(a.slug)
     a.branchPedida = nova
     if (a.branch) a.branch = nova
     if (a.branches) a.branches = Object.fromEntries(Object.keys(a.branches).map((repo) => [repo, nova]))

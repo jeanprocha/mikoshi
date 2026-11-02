@@ -25,8 +25,10 @@
  *      `AGENTS.md` da raiz — e também fora das partes LOCAIS da .IA (`environment/`, `state/`, `rascunho/`, que não são
  *      versionadas: `.git/info/exclude`);
  *  (c) depois da sessão mede `git status --porcelain -uall`: qualquer caminho fora do permitido ABORTA sem commit
- *      (`documentador-erro` com a lista; os arquivos ficam como estão — nunca `git checkout`/`reset` em clone de projeto);
- *      senão `git add` só desses caminhos e `git commit -m "docs(.IA): documentação da atividade <slug>"`;
+ *      (`documentador-erro` com a lista). Desde 02/11 o que a sessão abortada escreveu vai como patch para
+ *      `observacoes/documentacao-pendente.md` e é desfeito SÓ nesses caminhos (`guardarEDesfazer`): o clone estava limpo em (a),
+ *      e um clone sujo trava a próxima atividade. Senão `git add` só desses caminhos e `git commit -m "docs(.IA): armadilhas e
+ *      decisões — <título>"` (sem slug nem trailer: o repositório do projeto não fala da plataforma);
  *  (d) o push segue a ficha de acessos (G.22, `deploy`): `autonomo` (REIN, protótipo) → `git push origin <base>`;
  *      `jean` (DKT, o merge é dele) → NÃO commita na base: a sessão roda numa worktree temporária da base, o diff vai para
  *      `observacoes/documentacao-pendente.md` da atividade e sai `documentador-pendente` — o clone não fica sujo nem com
@@ -73,8 +75,14 @@ const MAX_TURNOS = 60
 /** As partes da .IA que não são documento nem versionadas (`PARTES_LOCAIS_DA_IA`, `src/main/pastaIA.ts`). */
 const PARTES_LOCAIS_DA_IA = new Set(['environment', 'state', 'rascunho'])
 const MODELO_PADRAO = 'claude-sonnet-5'
-/** O trailer do commit da documentação de fundo (avaliação de 30/10): `Documentador-da-Mikoshi: <slug>`. */
-export const TRAILER_DO_COMMIT = 'Documentador-da-Mikoshi'
+/**
+ * 02/11 (decisão do Jean): o repositório do projeto não fala da plataforma — nem na mensagem de commit. Saíram o trailer
+ * `Documentador-da-Mikoshi: <slug>` e o slug da atividade; a mensagem diz o assunto (o título da atividade).
+ */
+export function mensagemDoCommit(titulo) {
+  const t = String(titulo ?? '').replace(/\s+/g, ' ').trim().slice(0, 90)
+  return t ? `docs(.IA): armadilhas e decisões — ${t}` : 'docs(.IA): armadilhas e decisões de desenvolvimento'
+}
 /** O sentinela da corrida entre a sessão e o teto por repositório. */
 const ESTOUROU_O_TETO = Symbol('estourou o teto por repositório')
 
@@ -348,6 +356,33 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     return null
   }
 
+  /**
+   * 02/11 (REIN): a sessão abortada deixava no clone os arquivos que escreveu, e a atividade seguinte não conseguia nascer (a
+   * branch só nasce de árvore limpa) — o Jean aprovou o mesmo plano duas vezes. O clone estava limpo antes da sessão (a), então o
+   * que está modificado agora é dela: vai como patch para `observacoes/documentacao-pendente.md` e é desfeito no clone, caminho
+   * por caminho — nada além do que a sessão mudou.
+   */
+  function guardarEDesfazer(dados, repo, cwd, mudados, motivo) {
+    if (!mudados.length) return 'nenhum arquivo ficou modificado'
+    const add = git(cwd, ['add', '-A', '--', ...mudados])
+    const diff = add.ok ? git(cwd, ['diff', '--cached']) : { ok: false, saida: '' }
+    const pasta = pastaDaAtividade(dados)
+    if (pasta && diff.ok && diff.saida) {
+      mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+      const lista = mudados.map((m) => `\`${m}\``).join(', ')
+      appendFileSync(join(pasta, 'observacoes', ARQUIVO_PENDENTE), `\n## ${repo.nome} — ${motivo} (${new Date().toISOString()})\n\nArquivos: ${lista}\n\n\`\`\`diff\n${diff.saida}\n\`\`\`\n`, 'utf8')
+    }
+    git(cwd, ['reset', '-q', '--', ...mudados])
+    const rastreados = mudados.filter((m) => git(cwd, ['cat-file', '-e', `HEAD:${m}`]).ok)
+    if (rastreados.length) git(cwd, ['checkout', 'HEAD', '--', ...rastreados])
+    for (const m of mudados.filter((x) => !rastreados.includes(x))) rmSync(join(cwd, m), { force: true })
+    const depois = git(cwd, ['status', '--porcelain', '-uall'])
+    const sobrou = depois.ok ? caminhosDoPorcelain(depois.saida) : ['(não consegui medir)']
+    return sobrou.length
+      ? `o patch está em observacoes/${ARQUIVO_PENDENTE}, mas o clone continua sujo: ${sobrou.join(', ')}`
+      : `o que ela escreveu está em observacoes/${ARQUIVO_PENDENTE} e o clone voltou limpo`
+  }
+
   /** (b)+(c)+(d)+(e) para UM repositório. Lança só por erro inesperado (vira `documentador-erro` pela fila). */
   async function documentarRepositorio(dados, cabecalho, notas, repo) {
     const slug = cabecalho.slug
@@ -400,8 +435,11 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         const status = git(cwd, ['status', '--porcelain', '-uall'])
         const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
         const segundos = Math.round(tetoPorRepositorioMs / 1000)
-        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${modificados.length ? `ficaram modificados: ${modificados.join(', ')}` : 'nenhum arquivo ficou modificado'}`.slice(0, 600), arquivosModificados: modificados, tetoMs: tetoPorRepositorioMs })
-        anotarNoHistorico(dados, repo.nome, [`A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado. ${modificados.length ? `Ficaram modificados ${worktree ? 'na worktree temporária (descartada)' : 'no clone (não limpei)'}: ${modificados.map((m) => `\`${m}\``).join(', ')}.` : 'Nenhum arquivo ficou modificado.'}`])
+        const destino = worktree
+          ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
+          : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
+        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${destino}`.slice(0, 600), arquivosModificados: modificados, tetoMs: tetoPorRepositorioMs })
+        anotarNoHistorico(dados, repo.nome, [`A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado — ${destino}.`])
         return
       }
       const custoUsd = Number(r?.custoUsd ?? 0) || 0
@@ -416,8 +454,9 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       const mudados = caminhosDoPorcelain(status.saida)
       const fora = mudados.filter((c) => !caminhoPermitido(cwd, prefixoIA, c))
       if (fora.length) {
-        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}`.slice(0, 600), fora, custoUsd })
-        anotarNoHistorico(dados, repo.nome, [`A sessão de documentação mudou arquivo FORA da base de conhecimento (${fora.map((f) => `\`${f}\``).join(', ')}) — nada foi commitado; os arquivos ficaram como estão${worktree ? ' na worktree temporária, que foi descartada' : ' no clone'}.`, '', `Custo: US$ ${custoUsd.toFixed(4)}.`])
+        const destino = worktree ? 'os arquivos ficaram na worktree temporária, que foi descartada' : guardarEDesfazer(dados, repo, cwd, mudados, 'mudou arquivo fora da base de conhecimento')
+        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}; ${destino}`.slice(0, 600), fora, custoUsd })
+        anotarNoHistorico(dados, repo.nome, [`A sessão de documentação mudou arquivo FORA da base de conhecimento (${fora.map((f) => `\`${f}\``).join(', ')}) — nada foi commitado; ${destino}.`, '', `Custo: US$ ${custoUsd.toFixed(4)}.`])
         return
       }
       if (!mudados.length) {
@@ -436,7 +475,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
           mkdirSync(join(pasta, 'observacoes'), { recursive: true })
           appendFileSync(
             join(pasta, 'observacoes', ARQUIVO_PENDENTE),
-            `\n## ${repo.nome} — base \`${base}\` (${new Date().toISOString()})\n\nO merge deste projeto é do Jean (ficha de acessos: deploy "jean"), então a documentação de fundo NÃO foi commitada. Para aplicar na base: \`git -C ${repo.pasta} apply --index\` com o patch abaixo, e commit "docs(.IA): documentação da atividade ${slug}".\n\nArquivos: ${mudados.map((m) => `\`${m}\``).join(', ')}\n\n${relato ? `Relato do documentador:\n\n${relato.slice(0, 3000)}\n\n` : ''}\`\`\`diff\n${diff.saida}\n\`\`\`\n`,
+            `\n## ${repo.nome} — base \`${base}\` (${new Date().toISOString()})\n\nO merge deste projeto é do Jean (ficha de acessos: deploy "jean"), então a documentação de fundo NÃO foi commitada. Para aplicar na base: \`git -C ${repo.pasta} apply --index\` com o patch abaixo, e commit "${mensagemDoCommit(cabecalho.titulo)}".\n\nArquivos: ${mudados.map((m) => `\`${m}\``).join(', ')}\n\n${relato ? `Relato do documentador:\n\n${relato.slice(0, 3000)}\n\n` : ''}\`\`\`diff\n${diff.saida}\n\`\`\`\n`,
             'utf8'
           )
         }
@@ -449,8 +488,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       // (c) o commit só com os caminhos permitidos; (d) push na base porque o projeto publica sozinho.
       const add = git(cwd, ['add', '--', ...mudados])
       if (!add.ok) throw new Error(`git add: ${add.saida.split('\n')[0]}`)
-      // Avaliação de 30/10 (d'): o trailer diz na história do repositório que foi o documentador, não o Jean (o autor é a identidade do clone).
-      const commit = git(cwd, ['commit', '-q', '-m', `docs(.IA): documentação da atividade ${slug}`, '-m', `${TRAILER_DO_COMMIT}: ${slug}`])
+      const commit = git(cwd, ['commit', '-q', '-m', mensagemDoCommit(cabecalho.titulo)])
       if (!commit.ok) throw new Error(`git commit: ${commit.saida.split('\n')[0]}`)
       const sha = git(cwd, ['rev-parse', '--short', 'HEAD']).saida
       const push = git(cwd, ['push', 'origin', base], { timeoutMs: 120_000 })

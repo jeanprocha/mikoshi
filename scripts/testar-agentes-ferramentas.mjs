@@ -766,6 +766,11 @@ try {
   writeFileSync(join(L.pastaAtiva(), 'provas', 'tela-20261028-120000', 'resultado.json'), '{"ok":true}\n', 'utf8')
   const apiComTela = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou', prova: 'provas/tela-20261028-120000', como: 'abrir /inicio' }, { ...base1, prova: 'provas/tela-20261028-120000' }, base3] })
   ok('(5) ...e o contrário também: C2 é api com prova de tela (provas/tela-…) — recusa', apiComTela.erro && apiComTela.texto.includes('C2 é api, mas a prova') && apiComTela.texto.includes('é de tela'), apiComTela.texto)
+  // 02/11 (REIN, B1): `nao-provado` é "não consegui provar nesta rodada" (teto, massa) — não é defeito e não aprova.
+  const naoProvadoSemPorque = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado' }, base1, base3] })
+  ok('(02/11) "nao-provado" sem "porque": recusa', naoProvadoSemPorque.erro && naoProvadoSemPorque.texto.includes('"nao-provado" precisa de "porque"'), naoProvadoSemPorque.texto)
+  const aprovaNaoProvado = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: 'teto de tentativas de tela' }, base1, base3] })
+  ok('(02/11) "aprovado" com critério "nao-provado": recusa (o que não foi provado não aprova)', aprovaNaoProvado.erro && aprovaNaoProvado.texto.includes('não foi provado não aprova'), aprovaNaoProvado.texto)
   ok('nada foi gravado pelas recusas (sem qa.json) e o estado segue "qa"', L.arquivo('qa.json') === null && L.ativ().estado === 'qa')
 
   const reprovado = await L.chamar('entregar_veredito_qa', {
@@ -1412,7 +1417,8 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     }
     await recDoc('arquivo de código (src/app.js)', { arquivos: ['src/app.js'] }, 'só DOCUMENTAÇÃO', 'src/app.js', 'so_comentario')
     await recDoc('código dentro de docs/ (docs/exemplo.js)', { arquivos: ['docs/exemplo.js'] }, 'só DOCUMENTAÇÃO')
-    await recDoc('instrução de 1500 caracteres', { arquivos: ['README.md'], instrucao: 'x'.repeat(1500) }, 'instrucao', '1200')
+    // 02/11: folga de 20% (30% na 2ª tentativa: 1.560) — o caso acima dela é 1.600.
+    await recDoc('instrução de 1600 caracteres', { arquivos: ['README.md'], instrucao: 'x'.repeat(1600) }, 'instrucao', '1200')
     await recDoc('11 arquivos', { arquivos: Array.from({ length: 11 }, (_, i) => `docs/produto/p${i}.md`) }, 'teto é 10')
     await recDoc('caminho absoluto', { arquivos: ['/etc/passwd.md'] }, 'caminho relativo')
     await recDoc('caminho com ".."', { arquivos: ['../fora/README.md'] }, 'caminho relativo')
@@ -2816,8 +2822,9 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     LR.papel({ papel: 'techlead' })
     const veredito250 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(250) })
     ok('(E) veredito de 250 caracteres passa pelo teto (a fase 3 reprovada volta a pendente)', !veredito250.erro && LR.ativ().fases[2].estado === 'pendente', veredito250.texto)
-    const veredito400 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(500) })
-    ok('(E) veredito de 500 caracteres é recusado dizendo o teto 400', veredito400.erro && veredito400.texto.includes('400'), veredito400.texto)
+    // 02/11: a recusa anterior do mesmo campo (no mesmo processo) dá 30% à 2ª tentativa (520): o caso acima dela é 600.
+    const veredito400 = await LR.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a'.repeat(600) })
+    ok('(E) veredito de 600 caracteres é recusado dizendo o teto 400', veredito400.erro && veredito400.texto.includes('400'), veredito400.texto)
     ok('(E) entregarParaQa (atividades.ts): o motivo com a QA aprovada diz conferir_correcao', readFileSync(join(process.cwd(), 'src', 'main', 'atividades.ts'), 'utf8').includes("motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'"))
     ok('(R) decidir_teste está registrada, com a descrição que diz os dois lados (ja-coberto, recusa de executar_fase, julgar_fase, dispensas)', /ja-coberto[^]*executar_fase[^]*testes_extras_justificados[^]*Dispensam a decisão/.test(descE('decidir_teste')))
   } finally {

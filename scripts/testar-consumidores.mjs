@@ -329,7 +329,8 @@ try {
     // numerada — antes era uma recusa por campo, e cada uma custava à Arquiteta regerar o pedido inteiro.
     const tres = await L.chamar('aprovar_plano', {
       ...APROVAR,
-      fraseParaOJean: 'frase falada longa demais '.repeat(18),
+      // 02/11: a folga subiu para 20% (480 para o teto de 400): 20 repetições = 520.
+      fraseParaOJean: 'frase falada longa demais '.repeat(20),
       contrato: { ...CONTRATO_COMPLETO, nasce_em: 'repositorio-que-nao-existe', consumidores: [CONSUMIDORES_COMPLETOS[0]] }
     })
     ok(

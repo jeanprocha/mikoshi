@@ -337,7 +337,8 @@ try {
         writeFileSync(join(L.proj, 'web', 'README.md'), '# mexido\n')
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         const r = await L.chamar('aprovar_plano', APROVAR)
-        ok('árvore suja: recusa citando o repositório', r.includes('web') && r.includes('Nenhum repositório trocou de branch'), r)
+        // 02/11: a árvore suja é vista ANTES do cartão — nada é perguntado ao Jean (antes ele aprovava e só então via o erro).
+        ok('árvore suja: recusa citando o repositório, antes do cartão', r.includes('web') && r.includes('Nada foi perguntado ao Jean'), r)
         ok('árvore suja: nenhum repositório trocou', L.branch('api') === 'homolog' && L.branch('web') === 'homolog' && L.atividade().estado === 'aguardando-ok')
       } finally {
         L.limpar()

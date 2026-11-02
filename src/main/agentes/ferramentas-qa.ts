@@ -84,7 +84,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
         resultado: z
           .enum(RESULTADOS_DO_CRITERIO)
           .describe(
-            'passou (com prova) | falhou (com oQueVi e esperava) | nao-testavel-aqui (com porque).'
+            'passou (com prova) | falhou (com oQueVi e esperava: um defeito que você VIU) | nao-provado (com porque: você não conseguiu provar nesta rodada — o teto de tentativas, a massa que não achou; reprova SEM abrir fase de código, e a rodada seguinte prova de novo) | nao-testavel-aqui (com porque: a interface não prova isto).'
           ),
         prova: z
           .string()
@@ -108,7 +108,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
           .string()
           .optional()
           .describe(
-            'Só em "nao-testavel-aqui": por que a interface não prova isto (login que não entra, CAPTCHA, host fora da ficha, só por código…).'
+            'Em "nao-testavel-aqui": por que a interface não prova isto (login que não entra, CAPTCHA, host fora da ficha, só por código…). Em "nao-provado": o que faltou nesta rodada e, se já achou, a massa que a próxima usa (o cliente, a OS).'
           )
       })
     )
@@ -301,7 +301,8 @@ export function herdarDaRodadaAnterior(
   if (!anterior) return { ok: true, criterios, herdados: [] }
   const chave = (id: string): string => id.trim().toUpperCase()
   const vieram = new Set(criterios.map((c) => chave(c.id)))
-  const faltaramQueFalharam = anterior.criterios.filter((c) => c.resultado === 'falhou' && !vieram.has(chave(c.id)))
+  // `nao-provado` não herda: a rodada seguinte existe justamente para prová-lo.
+  const faltaramQueFalharam = anterior.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && !vieram.has(chave(c.id)))
   if (faltaramQueFalharam.length) {
     return {
       ok: false,

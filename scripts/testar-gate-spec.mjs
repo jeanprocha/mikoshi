@@ -418,18 +418,19 @@ console.log('\nregistrar_atividade: o teto de cada seção está na descrição,
     // 2.228 → 2.115 contra 2.000 — as duas últimas teriam passado de primeira.
     const discoNaFolga = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(3100) })
     ok('discovery de 3.100 (100 acima do teto) é gravado, com o aviso "passou 100 caracteres do teto de 3000" e a meta 2550', discoNaFolga.startsWith('registrado em historico.md') && discoNaFolga.includes('passou 100 caracteres do teto de 3000') && discoNaFolga.includes('mire em 2550'), discoNaFolga)
-    const discoGrande = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(3400) })
-    ok('discovery de 3.400 (mais de 10% acima) é recusado, dizendo o limite 3000 e quanto cortar', /limite da seção "Discovery — o que existe hoje" é 3000/.test(discoGrande) && discoGrande.includes('corte pelo menos 400') && !discoGrande.includes('registrado em'), discoGrande)
+    const discoGrande = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(3700) })
+    // 02/11: a folga subiu para 20% (3.600 para o teto de 3.000).
+    ok('discovery de 3.700 (mais de 20% acima) é recusado, dizendo o limite 3000 e quanto cortar', /limite da seção "Discovery — o que existe hoje" é 3000/.test(discoGrande) && discoGrande.includes('corte pelo menos 700') && !discoGrande.includes('registrado em'), discoGrande)
     const evid = await lab.chamar('registrar_atividade', { secao: 'Evidência da medição', texto: texto(2500) })
     ok('seção "Evidência …" também tem o teto de discovery (2.500 cabe, sem aviso)', evid.startsWith('registrado em historico.md') && !evid.includes('passou'), evid)
     const comumNaFolga = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2100) })
     ok('seção comum de 2.100: grava com aviso (o teto continua 2000)', comumNaFolga.startsWith('registrado em historico.md') && comumNaFolga.includes('passou 100 caracteres do teto de 2000'), comumNaFolga)
-    const comum = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2300) })
-    ok('seção comum de 2.300 é recusada: o limite continua 2.000', /limite da seção "Decisão" é 2000/.test(comum) && !comum.includes('registrado em'), comum)
+    const comum = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2500) })
+    ok('seção comum de 2.500 é recusada: o limite continua 2.000', /limite da seção "Decisão" é 2000/.test(comum) && !comum.includes('registrado em'), comum)
     const specNaFolga = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2100) })
     ok('a SPEC de 2.100 (a 2.115 da noite de 25/10 teria passado) grava com aviso — e o aviso diz o teto 2000', specNaFolga.startsWith('registrado em SPEC.md') && specNaFolga.includes('passou 100 caracteres do teto de 2000'), specNaFolga)
-    const spec = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2300) })
-    ok('a SPEC acima da folga (2.300) é recusada: o limite continua 2.000 no modo normal', /limite da seção "SPEC" é 2000/.test(spec) && !spec.includes('registrado em'), spec)
+    const spec = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2500) })
+    ok('a SPEC acima da folga (2.500) é recusada: o limite continua 2.000 no modo normal', /limite da seção "SPEC" é 2000/.test(spec) && !spec.includes('registrado em'), spec)
     // 25/10 (item 8): a 1ª recusa manda cortar de uma vez para 1.700 e mover o detalhe para a seção de discovery (nome exato,
     // teto 3.000); a 2ª seguida é mais firme, com a diferença exata.
     ok('SPEC acima do teto (1ª recusa): manda cortar de uma vez para até 1700 e mover o detalhe para "Discovery — o que existe hoje" (teto 3000)', spec.includes('DE UMA VEZ para até 1700') && spec.includes('"Discovery — o que existe hoje"') && spec.includes('teto 3000') && !spec.includes('segunda recusa'), spec)
@@ -437,18 +438,18 @@ console.log('\nregistrar_atividade: o teto de cada seção está na descrição,
     // discovery, e gravá-la devolvia a SPEC para a mensagem "de primeira").
     const meio = await lab.chamar('registrar_atividade', { secao: 'Discovery — o que existe hoje', texto: texto(1200) })
     ok('uma seção de outro nome gravada no meio é aceita normalmente', meio.startsWith('registrado em historico.md'), meio)
-    const spec2 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2315) })
-    ok('2ª recusa seguida da SPEC (com outra seção gravada no meio): mais firme, com a diferença exata (315) e a sugestão de mover repetida', spec2.includes('segunda recusa seguida') && spec2.includes('315 acima do teto de 2000') && spec2.includes('"Discovery — o que existe hoje"') && spec2.includes('até 1700'), spec2)
+    const spec2 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2515) })
+    ok('2ª recusa seguida da SPEC (com outra seção gravada no meio): mais firme, com a diferença exata (515) e a sugestão de mover repetida', spec2.includes('segunda recusa seguida') && spec2.includes('515 acima do teto de 2000') && spec2.includes('"Discovery — o que existe hoje"') && spec2.includes('até 1700'), spec2)
     const specOk = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(1700) })
     ok('a SPEC cortada de uma vez para 1.700 passa, sem aviso', specOk.startsWith('registrado em SPEC.md') && !specOk.includes('passou'), specOk)
-    const spec3 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2300) })
+    const spec3 = await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: texto(2500) })
     ok('depois de uma SPEC que passou, a contagem zera: a recusa seguinte volta a ser a 1ª', !spec3.includes('segunda recusa') && spec3.includes('DE UMA VEZ'), spec3)
-    // 2.400: a 2ª tentativa da mesma seção logo depois da recusa (linha do 2.300, acima) ganha 15% de folga (BT, 30/10) — 2.300 passaria.
-    const outra = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2400) })
+    // 2.700: a 2ª tentativa da mesma seção logo depois da recusa (linha do 2.500, acima) ganha 30% de folga (BT, 30/10; 02/11) — 2.500 passaria.
+    const outra = await lab.chamar('registrar_atividade', { secao: 'Decisão', texto: texto(2700) })
     ok('seção que não é SPEC mantém a mensagem de sempre (sem sugestão de mover)', /limite da seção "Decisão" é 2000/.test(outra) && !outra.includes('DE UMA VEZ'), outra)
-    const review = await lab.chamar('registrar_atividade', { secao: 'Evidência do review', texto: texto(2300) })
+    const review = await lab.chamar('registrar_atividade', { secao: 'Evidência do review', texto: texto(2500) })
     ok('seção de review não pega o teto de discovery, mesmo com "evidência" no nome', /limite da seção "Evidência do review" é 2000/.test(review), review)
-    const plano = await lab.chamar('registrar_atividade', { secao: 'Plano — discovery das fases', texto: texto(2300) })
+    const plano = await lab.chamar('registrar_atividade', { secao: 'Plano — discovery das fases', texto: texto(2500) })
     ok('seção de plano não pega o teto de discovery', /é 2000/.test(plano), plano)
   } finally {
     lab.limpar()

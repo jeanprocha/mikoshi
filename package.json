@@ -59,6 +59,7 @@
     "test:consumidores": "node scripts/testar-consumidores.mjs",
     "test:publicacao": "node scripts/testar-publicacao.mjs",
     "test:publicacao-no-ar": "node scripts/testar-publicacao-no-ar.mjs",
+    "test:lote-0211": "node scripts/testar-lote-0211.mjs",
     "test:navegador": "node scripts/testar-navegador.mjs",
     "test:boletim": "node scripts/testar-boletim.mjs",
     "test:aviso-direto": "node scripts/testar-aviso-direto.mjs",

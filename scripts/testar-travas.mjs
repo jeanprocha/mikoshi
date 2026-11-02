@@ -629,7 +629,7 @@ async function parteAmbienteCriaBranch() {
     ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
-    ok('a branch atual segue o padrão mikoshi/<slug>', /^mikoshi\//.test(branchAtual), branchAtual)
+    ok('a branch atual segue o padrão feat/<slug> (02/11: nenhum nome de branch cita a plataforma)', /^feat\//.test(branchAtual), branchAtual)
 
     const baseMaster = lab.git(['rev-parse', 'origin/master'])
     const head = lab.git(['rev-parse', 'HEAD'])
@@ -654,7 +654,7 @@ async function parteArvoreSujaRecusa() {
     })
     await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
     const recusa = await lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
-    ok('a recusa cita a árvore suja', /árvore do projeto tem mudança não commitada/.test(recusa), recusa.slice(0, 300))
+    ok('a recusa cita a árvore suja', /(árvore do projeto|árvore de .*) tem mudança não commitada/.test(recusa), recusa.slice(0, 300))
     ok('a recusa mostra O QUE está sujo, não só que está', recusa.includes('sujeira.txt'), recusa)
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
@@ -779,7 +779,7 @@ async function parteConvencaoSemBranchRecusaNaAprovacaoTambem() {
 }
 
 async function parteSemConvencaoMantemMikoshi() {
-  console.log('\n12) ambiente sem convencaoBranch mantém mikoshi/<slug> mesmo com o campo novo existindo no schema')
+  console.log('\n12) ambiente sem convencaoBranch usa feat/<slug> mesmo com o campo novo existindo no schema')
   const lab = laboratorioGit()
   try {
     await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio',
@@ -792,7 +792,7 @@ async function parteSemConvencaoMantemMikoshi() {
     ok('a resposta confirma a branch criada', /Branch da atividade criada/.test(aprovado), aprovado.slice(0, 400))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
-    ok('a branch segue mikoshi/<slug>, como antes', /^mikoshi\//.test(branchAtual), branchAtual)
+    ok('a branch segue feat/<slug> (era mikoshi/<slug> até 02/11)', /^feat\//.test(branchAtual), branchAtual)
   } finally {
     lab.limpar()
   }
@@ -1073,7 +1073,7 @@ async function parteAspasEmObservarProjeto() {
  * `fraseParaOJean` 338 e 349 contra 300. Um aviso de uma chamada recusada por outro motivo não vaza para a seguinte.
  */
 async function parteFolgaDeTamanho() {
-  console.log('\n17) tetos de texto: até 10% acima grava e avisa; acima disso recusa (atrito 4 de 26/10)')
+  console.log('\n17) tetos de texto: até 20% acima grava e avisa (10% até 02/11); acima disso recusa (atrito 4 de 26/10)')
   const lab = laboratorio()
   try {
     // 6 aprovadas (o limite de acréscimos as conta); desde o teto 2/3/5 (30/10) o porte grande aceita 5 de código: a 6ª é só-comentário.
@@ -1090,29 +1090,30 @@ async function parteFolgaDeTamanho() {
     ok('a fase de 850 entrou no plano', lab.estado().fases.length === 8, String(lab.estado().fases.length))
     const na880 = await lab.chamar('acrescentar_fase', nova(t(880)))
     ok('instrução de 880 (o limite da folga) ainda passa', /acrescentada\(s\) ao plano/.test(na880) && na880.includes('passou 80 caracteres'), na880)
-    const na915 = await lab.chamar('acrescentar_fase', nova(t(915)))
-    ok('a instrução de 915 da noite de 25/10 (contra 800) era recusada: 915 passa de 880 e segue recusada, com o corte exato', na915.includes('"instrucao" com 915 caracteres; o limite é 800') && na915.includes('Corte pelo menos 115') && !na915.includes('acrescentada(s)') && lab.estado().fases.length === 9, na915)
+    // 02/11: a folga subiu para 20% (960 para o teto de 800) — o 915 de 25/10 passaria; o caso acima da folga agora é 980.
+    const na915 = await lab.chamar('acrescentar_fase', nova(t(980)))
+    ok('a instrução de 980 (contra 800) passa da folga de 960 e é recusada, com o corte exato', na915.includes('"instrucao" com 980 caracteres; o limite é 800') && na915.includes('Corte pelo menos 180') && !na915.includes('acrescentada(s)') && lab.estado().fases.length === 9, na915)
     const na1152 = await lab.chamar('acrescentar_fase', nova(t(1152)))
     ok('a instrução de 1.152 continua recusada', na1152.includes('com 1152 caracteres; o limite é 800') && lab.estado().fases.length === 9, na1152)
 
     // Dois campos na folga: um aviso para cada um. Um campo acima da folga + outro na folga: recusa, SEM aviso e sem vazar para a próxima.
     const doisAvisos = await lab.chamar('acrescentar_fase', nova(t(850), t(320)))
     ok('instrução e teste na folga: os dois avisos vêm', doisAvisos.includes('"instrucao" passou 50') && doisAvisos.includes('"teste" passou 20 caracteres do teto de 300'), doisAvisos)
-    const recusaComAviso = await lab.chamar('acrescentar_fase', nova(t(850), t(340)))
-    ok('teste acima da folga (340) com a instrução na folga: recusa o conjunto, sem aviso de gravação', recusaComAviso.includes('"teste" com 340 caracteres; o limite é 300') && !recusaComAviso.includes('aceito desta vez'), recusaComAviso)
+    const recusaComAviso = await lab.chamar('acrescentar_fase', nova(t(850), t(380)))
+    ok('teste acima da folga (380) com a instrução na folga: recusa o conjunto, sem aviso de gravação', recusaComAviso.includes('"teste" com 380 caracteres; o limite é 300') && !recusaComAviso.includes('aceito desta vez'), recusaComAviso)
     const seguinte = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco'))
     ok('o aviso da chamada recusada não vaza para a chamada seguinte', /acrescentada\(s\) ao plano/.test(seguinte) && !seguinte.includes('passou'), seguinte)
     const motivoNaFolga = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(320)))
     ok('motivo de 320 (teto 300) grava e avisa', /acrescentada\(s\) ao plano/.test(motivoNaFolga) && motivoNaFolga.includes('"motivo" passou 20 caracteres do teto de 300'), motivoNaFolga)
-    const motivoLongo = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(340)))
-    ok('motivo de 340 recusa', motivoLongo.includes('"motivo" com 340 caracteres; o limite é 300'), motivoLongo)
+    const motivoLongo = await lab.chamar('acrescentar_fase', nova('instrução curta e boa', 'nada a testar, é teste seco', t(380)))
+    ok('motivo de 380 recusa', motivoLongo.includes('"motivo" com 380 caracteres; o limite é 300'), motivoLongo)
 
     // fraseParaOJean (teto 400 desde 28/10, antes 300): até 10% acima (440) passa com aviso; 449 é recusada.
     const frase = (n, pergunta) => lab.chamar('perguntar_ao_jean', { pergunta, fraseParaOJean: t(n) })
     const f420 = await frase(420, 'Posso seguir com a fase acrescentada agora ou prefere parar?')
     ok('fraseParaOJean de 420 passa, com aviso do teto 400 (e mire em 340)', !f420.includes('o limite é') && f420.includes('"fraseParaOJean" passou 20 caracteres do teto de 400') && f420.includes('mire em 340'), f420)
-    const f449 = await frase(449, 'O desenho das etapas restantes do plano está de acordo?')
-    ok('fraseParaOJean de 449 (acima da folga do teto 400) é recusada', f449.includes('com 449 caracteres; o limite é 400'), f449)
+    const f449 = await frase(490, 'O desenho das etapas restantes do plano está de acordo?')
+    ok('fraseParaOJean de 490 (acima da folga de 480 do teto 400) é recusada', f449.includes('com 490 caracteres; o limite é 400'), f449)
 
     // Encerra com o resultado de cancelar_atividade (motivo, teto 1.600): 1.700 está na folga.
     const cancelada = await lab.chamar('cancelar_atividade', { motivo: t(1700), fraseParaOJean: 'Cancelei a atividade de teste.' })

@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, TRAILER_DO_COMMIT, TIMEOUT_POR_REPOSITORIO_MS } = await import(url('ponte/documentador.mjs'))
+const { iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -134,9 +134,8 @@ await verificar('(1) deploy autônomo: commit só com docs/.IA/ARMADILHAS.md na 
     const ev = c.eventos.find((e) => e.event === 'documentacao')
     assert(ev && ev.slug === c.slug && ev.repositorio === 'Repo' && ev.arquivos.join() === 'docs/.IA/ARMADILHAS.md' && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.push === true && ev.custoUsd === 0.07, `esperava o evento documentacao completo: ${JSON.stringify(c.eventos)}`)
     assert(g(c.repo, ['status', '--porcelain']) === '', 'o clone fica limpo depois do commit')
-    assert(g(c.repo, ['log', '-1', '--pretty=%s']) === `docs(.IA): documentação da atividade ${c.slug}`, 'a mensagem do commit')
-    // Avaliação de 30/10 (d): o trailer diz que foi o documentador; (c): o "Não documentei" vai ao historico.md e ao evento.
-    assert(g(c.repo, ['log', '-1', '--pretty=%B']).includes(`${TRAILER_DO_COMMIT}: ${c.slug}`) && TRAILER_DO_COMMIT === 'Documentador-da-Mikoshi', `o commit leva o trailer Documentador-da-Mikoshi: <slug>:\n${g(c.repo, ['log', '-1', '--pretty=%B'])}`)
+    // 02/11 (decisão do Jean): o repositório do projeto não fala da plataforma — a mensagem diz o assunto, sem slug nem trailer.
+    assert(g(c.repo, ['log', '-1', '--pretty=%s']) === mensagemDoCommit('Busca de peça') && !/Mikoshi|Documentador|rein-/.test(g(c.repo, ['log', '-1', '--pretty=%B'])), `a mensagem do commit, sem rastro da plataforma:\n${g(c.repo, ['log', '-1', '--pretty=%B'])}`)
     assert(ev.naoDocumentei === 'a decisão do 404 já está na base da verdade (docs/decisoes).', `o evento documentacao leva naoDocumentei: ${JSON.stringify(ev)}`)
     assert(g(c.repo, ['show', '--stat', '--pretty=', 'HEAD']).includes('ARMADILHAS.md') && !g(c.repo, ['show', '--stat', '--pretty=', 'HEAD']).includes('src/'), 'o commit só tem o arquivo da .IA')
     assert(g(c.repo, ['rev-parse', 'HEAD']) === g(c.remoto, ['rev-parse', c.base]), 'o push levou a base ao origin')
@@ -155,7 +154,7 @@ await verificar('(1) deploy autônomo: commit só com docs/.IA/ARMADILHAS.md na 
   }
 })
 
-await verificar('(2) a sessão muda src/x.ts junto com a .IA: NENHUM commit, documentador-erro com a lista, arquivos ficam como estão', async () => {
+await verificar('(2) a sessão muda src/x.ts junto com a .IA: NENHUM commit, documentador-erro com a lista, o que ela escreveu vira patch e o clone volta limpo', async () => {
   const c = montarCenario()
   try {
     const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n', 'src/x.ts': 'export const x = 2\n' })
@@ -165,8 +164,10 @@ await verificar('(2) a sessão muda src/x.ts junto com a .IA: NENHUM commit, doc
     assert(erro && erro.repositorio === 'Repo' && erro.fora?.join() === 'src/x.ts' && erro.mensagem.includes('src/x.ts') && !erro.mensagem.includes('ARMADILHAS'), `esperava documentador-erro listando só o que ficou fora: ${JSON.stringify(c.eventos)}`)
     assert(!c.eventos.some((e) => e.event === 'documentacao'), 'sem evento documentacao')
     assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'nenhum commit')
-    assert(existsSync(join(c.repo, 'src', 'x.ts')) && existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'os arquivos ficam como a sessão deixou (nunca checkout/reset)')
-    assert(g(c.repo, ['status', '--porcelain']).includes('src/x.ts'), 'o clone fica sujo, visível para quem olhar')
+    // 02/11 (REIN): o clone sujo travava a atividade seguinte — o que a sessão escreveu vira patch e o clone volta limpo.
+    assert(g(c.repo, ['status', '--porcelain']) === '', `o clone volta limpo:\n${g(c.repo, ['status', '--porcelain'])}`)
+    const pendente = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pendente.includes('src/x.ts') && pendente.includes('ARMADILHAS.md') && pendente.includes('```diff'), `o patch fica em observacoes/documentacao-pendente.md:\n${pendente.slice(0, 400)}`)
     assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('FORA da base de conhecimento'), 'o historico.md diz o que aconteceu')
   } finally {
     c.limpar()
@@ -304,7 +305,7 @@ await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocume
   assert(TIMEOUT_POR_REPOSITORIO_MS === 4 * 60_000, 'o teto por repositório é 4 min')
 })
 
-await verificar('(8) avaliação de 30/10: teto POR repositório — estourou: aborta a sessão, documentador-erro com os arquivos modificados (sem limpar, sem commitar) e o próximo repositório ainda roda', async () => {
+await verificar('(8) avaliação de 30/10: teto POR repositório — estourou: aborta a sessão, documentador-erro com os arquivos modificados (patch guardado, clone limpo, sem commit) e o próximo repositório ainda roda', async () => {
   const c = montarCenario()
   // Um segundo repositório, limpo, para provar que a fila segue depois do estouro.
   const repo2 = join(c.raiz, 'Repo2')
@@ -342,10 +343,11 @@ await verificar('(8) avaliação de 30/10: teto POR repositório — estourou: a
     const erro = c.eventos.find((e) => e.event === 'documentador-erro' && e.repositorio === 'Repo')
     assert(erro && /teto de 0 s|teto de \d+ s/.test(erro.mensagem) && erro.arquivosModificados?.join() === 'docs/.IA/ARMADILHAS.md' && erro.tetoMs === 50, `documentador-erro do teto com os arquivos modificados: ${JSON.stringify(c.eventos)}`)
     assert(chamadas[0].abortController.signal.aborted === true, 'a sessão presa foi abortada')
-    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']).includes('ARMADILHAS.md'), 'nada commitado no Repo e o arquivo ficou como estava (não limpa)')
-    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('estourou o teto') && readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('`docs/.IA/ARMADILHAS.md`'), 'o historico.md diz o que ficou modificado')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '', 'nada commitado no Repo e o clone voltou limpo')
+    assert(readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8').includes('ARMADILHAS.md'), 'o que a sessão escreveu ficou como patch em observacoes/')
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('estourou o teto') && readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('documentacao-pendente.md'), 'o historico.md diz onde ficou o patch')
     const doc = c.eventos.find((e) => e.event === 'documentacao' && e.repositorio === 'Repo2')
-    assert(chamadas.length === 2 && doc && doc.push === true && g(repo2, ['rev-list', '--count', 'HEAD']) === '2' && g(repo2, ['log', '-1', '--pretty=%B']).includes('Documentador-da-Mikoshi'), `o Repo2 ainda foi documentado e commitado: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas.length === 2 && doc && doc.push === true && g(repo2, ['rev-list', '--count', 'HEAD']) === '2' && g(repo2, ['log', '-1', '--pretty=%s']).startsWith('docs(.IA): armadilhas e decisões'), `o Repo2 ainda foi documentado e commitado: ${JSON.stringify(c.eventos)}`)
     assert(doc.naoDocumentei === 'nada', 'o "Não documentei: nada" chega inteiro')
   } finally {
     c.limpar()
@@ -386,5 +388,5 @@ await verificar('(7) criarOuvinteDoDocumentador: dispara só no ferramenta-resul
   assert(chamadas.length === 1 && chamadas[0].slug === 'minha-atividade' && chamadas[0].home === '/home/teste', `dispara com home e slug: ${JSON.stringify(chamadas)}`)
 })
 
-console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope, deixa pendência no deploy do Jean e drena a fila em fechar()')
+console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

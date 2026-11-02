@@ -39,8 +39,8 @@ export const POLL_MS = 2_000
 export const TETO_DO_RESUMO = 600
 /** O modo de permissão do Claude Code na Conversa: `auto`, o mesmo da sessão do PC (o Claude Code decide e só pergunta o arriscado). */
 export const MODO_DE_PERMISSAO = 'auto'
-/** O acréscimo ao prompt padrão não é contrato: é curto de propósito. */
-export const TETO_DO_ACRESCIMO = 2_500
+/** O acréscimo ao prompt padrão não é contrato: é curto de propósito. 02/11: 3.500 — a regra dos cartões da atividade (C1/C4/C5) cortava a última linha. */
+export const TETO_DO_ACRESCIMO = 3_500
 /** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
 export const ORIGEM_DO_AVISO = 'acompanhamento'
 
@@ -231,6 +231,14 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
           ? `A atividade JÁ FECHOU (está em \`${join(home, 'backlog')}\`): você a lê, avalia e explica — o que entregou, o que ficou pendente, o que custou. Escreva livremente na sua casa; nos repositórios de \`${pasta}\`, nada por ela: o que faltar vira pedido novo pela "Nova atividade".`
           : `A atividade está correndo: o techlead e os devs da Mikoshi estão na branch dela, nos repositórios de \`${pasta}\`. Leia o que quiser; escreva livremente na pasta da atividade (\`observacoes/\`, \`provas/\`) e na sua casa; mexer nos repositórios enquanto ela corre, só quando o Jean pedir. O que muda o plano ou o escopo é da Arquiteta: redija a mensagem e o Jean manda pelo recado da atividade. As mensagens que começam com "Aviso do acompanhamento" vêm da Mikoshi, não do Jean: avalie e responda como combinado — o que aconteceu, avaliação, ação recomendada e, se precisar, a mensagem pronta para ele copiar.`
         : `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. Você as lê, avalia e propõe. Para executar trabalho num repositório deste projeto, o Jean entrega um pedido pela "Nova atividade" da web; não mexa na branch de uma atividade em curso. Quando precisar escrever num repositório, use uma branch \`conversa/<assunto>\`.`,
+    // 02/11 (avaliação da B1 da REIN, docs/AVALIACAO-CLIENTE-API-V1-REIN.md, C1/C4/C5): a Conversa mandou "colar no cartão" onde só havia
+    // botões, não sabia que "Aprovar" com comentário é ok (um ajuste virou merge), repetiu um grep sem testar e commitou num repositório
+    // da REIN fora de atividade. O marcador `acao` vira o botão da web que responde o cartão (mikoshi-web).
+    ...(tipo === 'atividade' && atividade?.viva !== false
+      ? [
+          'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso diz os botões de cada cartão: recomende texto só onde ele aceita texto. Quando a ação for responder um cartão aberto, feche com o bloco ```acao {"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}``` — a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
+        ]
+      : []),
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
   if (ehMikoshi) {
