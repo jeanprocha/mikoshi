@@ -3222,8 +3222,8 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
   if (testeDaRodada && (tipo === 'gate-merge' || tipo === 'gate-conclusao')) modoTeste.instantaneo('revisao-fechada')
   const duble = testeDaRodada ? respostaDoDuble(pergunta, testeDaRodada) : null
   if (duble?.acao === 'parar') {
-    // `ate` é a etapa deste cartão: ninguém responde. O `.pergunta.json` FICA (o Jean lê o cartão; o vigia o vê como "esperando
-    // o Jean" e não retoma), a ponte fecha a rodada (§5) e a ferramenta volta sem aprovação para a perna terminar.
+    // `ate` é a etapa deste cartão: ninguém responde. A ponte fecha a rodada (§5), que leva o `.pergunta.json` para a pasta
+    // arquivada (`cartao-aberto-no-fim.json`), e a ferramenta volta sem aprovação para a perna terminar.
     enviar({ event: 'duble', tipo, decisao: 'parar', texto: duble.motivo })
     return modoTeste.fimDaRodada(String(testeDaRodada.ate)).then(() => ({
       texto: `${TEXTO_SEM_MERGE}: a rodada de teste parou em "${testeDaRodada.ate}" com este cartão aberto para o Jean — a ponte já mediu, gravou a régua e arquivou a atividade. Não há mais nada a fazer: encerre o turno.`,
@@ -3852,6 +3852,14 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
       if (!fecho?.ok) enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui fechar a rodada de teste como concluída sem merge: ${fecho?.mensagem ?? 'serviço de atividades indisponível'}` })
       else if (viva) fecharContaDaConducao?.()
       const pasta = fecho?.pasta ?? join(home, 'backlog', slug)
+      // A rodada que para num cartão (`ate`) deixava o `.pergunta.json` em `sessoes/` depois de arquivar: sem atividade viva,
+      // a web o mostrava na tela do projeto como pergunta "antes de abrir a atividade" (02/11). O cartão vai junto com a
+      // atividade arquivada — o conteúdo dele já está lá (spec-proposta.json, PLAN.md…).
+      try {
+        if (existsSync(ARQUIVO_PERGUNTA) && existsSync(pasta)) renameSync(ARQUIVO_PERGUNTA, join(pasta, 'cartao-aberto-no-fim.json'))
+      } catch (err) {
+        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui tirar o cartão aberto de sessoes/: ${String(err?.message || err)}` })
+      }
       // Decisão 2 do Jean: as branches FICAM (locais e remotas) como referência da rodada; só os clones voltam à base.
       if (atividadeAntes && typeof ferramentas.devolverClonesABase === 'function') {
         try {

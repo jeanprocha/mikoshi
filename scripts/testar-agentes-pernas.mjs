@@ -2261,7 +2261,8 @@ try {
       ]
     })
     const ev = r.eventos
-    conferir('o dublê não respondeu (sem evento resposta; evento duble com decisão "parar") e o .pergunta.json ficou no disco para o Jean', !ev.some((e) => e.event === 'resposta') && ev.some((e) => e.event === 'duble' && e.tipo === 'gate-spec' && e.decisao === 'parar') && existsSync(join(sessoes, 'arq-teste.pergunta.json')), JSON.stringify(ev.filter((e) => ['duble', 'resposta'].includes(e.event))))
+    // 02/11: o cartão que ficava em sessoes/ aparecia na tela do projeto como pergunta "antes de abrir a atividade".
+    conferir('o dublê não respondeu (sem evento resposta; evento duble com decisão "parar") e o .pergunta.json saiu de sessoes/ para a pasta arquivada', !ev.some((e) => e.event === 'resposta') && ev.some((e) => e.event === 'duble' && e.tipo === 'gate-spec' && e.decisao === 'parar') && !existsSync(join(sessoes, 'arq-teste.pergunta.json')) && existsSync(join(home, 'backlog', m.slug, 'cartao-aberto-no-fim.json')), JSON.stringify(ev.filter((e) => ['duble', 'resposta'].includes(e.event))))
     conferir('a ferramenta voltou sem aprovação, dizendo que a rodada parou em "spec"', respostaDaFerramenta?.aprovado === false && respostaDaFerramenta.texto.includes('parou em "spec"'), JSON.stringify(respostaDaFerramenta))
     const a = lerBacklog(m.slug)
     conferir('a atividade fechou concluida, merge nao-feito-teste, teste.paradoEm = spec, e foi para o backlog', a.estado === 'concluida' && a.merge === 'nao-feito-teste' && a.teste.paradoEm === 'spec' && !atividadeViva(), JSON.stringify({ estado: a.estado, merge: a.merge, teste: a.teste }))
