@@ -1,5 +1,6 @@
 {
-  "doc": "O ponto de partida da rodada `desde: inicio`: o commit de cada repositório quando a atividade real abriu (02/11 03:29 UTC). A Ctrle7Api está no 0fb16e9, antes do código da B1; o Ctrle no fd7f7f38a, com a rota pelos métodos da Jeni.",
+  "doc": "O ponto de partida da rodada `desde: inicio`: o commit de cada repositório quando a atividade real abriu (02/11 03:29 UTC). A Ctrle7Api está no 0fb16e9, antes do código da B1; o Ctrle no fd7f7f38a, com a rota pelos métodos da Jeni. `data`: o mundo da rodada termina aqui — a sessão não vê as atividades arquivadas depois.",
+  "data": "2026-11-02T03:29:41Z",
   "repositorios": {
     "Ctrle7Api": "0fb16e901b190b9b80186660bc9ee473ef545f52",
     "Ctrle7Web": "5b9dfebbf98c339d23991f9c83d76534fc747466",

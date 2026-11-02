@@ -246,8 +246,11 @@ export async function iniciar(op, ctx) {
   const texto = readFileSync(join(pastaRef, 'pedido.md'), 'utf8').trim()
   // 02/11: o ponto de partida da referência (`inicio.json`: { "repositorios": { "<nome>": "<sha>" } }) — sem ele a rodada lê o
   // código de hoje, que já pode ter a funcionalidade pronta. A ponte põe cada clone no commit, com o HEAD solto, antes do discovery.
-  const inicio = lerJson(join(pastaRef, 'inicio.json'))?.repositorios
+  const arquivoInicio = lerJson(join(pastaRef, 'inicio.json'))
+  const inicio = arquivoInicio?.repositorios
   if (inicio && typeof inicio === 'object' && Object.keys(inicio).length) teste.inicio = { ...inicio }
+  // A data da referência: a sessão não vê as atividades arquivadas depois dela (a rodada da GET /clientes viu a real e fechou sem SPEC).
+  if (typeof arquivoInicio?.data === 'string' && Number.isFinite(Date.parse(arquivoInicio.data))) teste.corte = arquivoInicio.data
   const chave = chaveArquiteta(apelido)
   const anterior = lerJson(join(base, 'sessoes', `${chave}.pedido.json`))
   const pedido = montarPedido({ anterior, apelido, pasta: typeof op.pasta === 'string' ? op.pasta : null, home, texto, teste })
@@ -256,7 +259,7 @@ export async function iniciar(op, ctx) {
   const r = await lancar(chave, { modelo: 'claude-opus-5', sessao: '', pedido })
   if (!r.ok) throw new Error(`não consegui lançar a ponte: ${r.motivo}`)
   const rodada = proximaRodada(home, teste.referencia)
-  if (teste.inicio) escrever(`Ponto de partida fixo: ${Object.entries(teste.inicio).map(([repo, sha]) => `${repo}@${String(sha).slice(0, 7)}`).join(', ')}\n`)
+  if (teste.inicio) escrever(`Ponto de partida fixo: ${Object.entries(teste.inicio).map(([repo, sha]) => `${repo}@${String(sha).slice(0, 7)}`).join(', ')}${teste.corte ? ` · o mundo termina em ${teste.corte}` : ''}\n`)
   escrever(`Rodada de teste da referência ${teste.referencia} (a ponte vai numerá-la ${rodada}; desde ${teste.desde}, até ${teste.ate}, dublê a cada ${teste.ritmoDoDubleMs} ms)\n`)
   escrever(`  pedido: ${r.pedido ?? join(base, 'sessoes', `${chave}.pedido.json`)}\n`)
   escrever(r.soGravou ? `  sem tmux aqui: o pedido está gravado; na VPS, lance com\n    ${r.comando}\n` : `  ponte lançada: ${r.comando}\n`)

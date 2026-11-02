@@ -2719,7 +2719,8 @@ export function completarTesteDoPedido(bruto, home) {
     if (!valido) return { ok: false, erro: 'teste.inicio: { "<repositório>": "<sha>" }' }
     inicio = { ...bruto.inicio }
   }
-  return { ok: true, teste: { referencia, rodada, desde, ate, ritmoDoDubleMs: ritmo, regua: pastaDaRodada(home, referencia, rodada), ...(inicio ? { inicio } : {}) } }
+  const corte = typeof bruto.corte === 'string' && Number.isFinite(Date.parse(bruto.corte)) ? bruto.corte : undefined
+  return { ok: true, teste: { referencia, rodada, desde, ate, ritmoDoDubleMs: ritmo, regua: pastaDaRodada(home, referencia, rodada), ...(inicio ? { inicio } : {}), ...(corte ? { corte } : {}) } }
 }
 
 /**
@@ -4074,7 +4075,9 @@ export async function main({
     if (ehGeral || !ferramentas.blocoContextoDoProjeto) return ''
     try {
       // `base`: onde moram o mudancas-da-plataforma.md e o índice das chamadas ao ambiente (bloco 4, 2026-10-26).
-      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync }, { base: BASE, agora: Date.now() })
+      // 02/11: rodada de teste com ponto de partida fixo — o mundo termina na data da referência (`teste.corte`, do inicio.json).
+      const corte = typeof teste?.corte === 'string' && Number.isFinite(Date.parse(teste.corte)) ? teste.corte : undefined
+      return ferramentas.blocoContextoDoProjeto(projeto, home, { existsSync, readFileSync, readdirSync }, { base: BASE, agora: Date.now(), ...(corte ? { corte } : {}) })
     } catch (err) {
       enviar({ event: 'aviso', tipo: 'contexto-do-projeto', texto: `não consegui montar o contexto do projeto: ${String(err?.message || err)}` })
       return ''
@@ -5342,6 +5345,23 @@ ${lancado}` : abertura
   // defeito para caçar aqui.
   descarregarPrompts() // item 19: a perna que abriu sem atividade (e a abriu depois) ainda tem o prompt em memória
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
+  // 02/11 (testes por etapa): a rodada que termina SEM ter aberto a atividade (a PO concluiu que o pedido já estava feito) não chegava
+  // ao fim da rodada — nada na régua, e quem esperava a medição esperava para sempre. Fica o registro do desfecho, com a fala final.
+  if (testeDaSessao?.regua) {
+    try {
+      if (!existsSync(join(testeDaSessao.regua, 'medicao.json')) && !existsSync(join(testeDaSessao.regua, 'MEDICAO.md'))) {
+        mkdirSync(testeDaSessao.regua, { recursive: true })
+        writeFileSync(
+          join(testeDaSessao.regua, 'MEDICAO.md'),
+          `# Medição — ${testeDaSessao.referencia}, rodada ${testeDaSessao.rodada}\n\n- desde: ${testeDaSessao.desde} · até: ${testeDaSessao.ate} · parou em: **sem atividade** (a sessão terminou sem abrir a atividade)\n- custo: US$ ${Number(custoUsd || 0).toFixed(2)}\n- terminou em: ${new Date().toISOString()}\n\n## A fala final da sessão\n\n${String(resultadoTexto || '(sem texto)').slice(0, 3000)}\n`,
+          'utf8'
+        )
+        writeFileSync(join(testeDaSessao.regua, 'medicao.json'), `${JSON.stringify({ referencia: testeDaSessao.referencia, rodada: testeDaSessao.rodada, paradoEm: 'sem-atividade', custoUsd, resultado: String(resultadoTexto || '').slice(0, 3000) }, null, 2)}\n`, 'utf8')
+      }
+    } catch {
+      // só registro: a sessão fecha do mesmo jeito
+    }
+  }
   // Espera a fila do historiador esvaziar (teto de 60s, `fechar()` em
   // `ponte/historiador.mjs`) ANTES do `processo-fim` que `rodar-arquiteta.sh`
   // escreve depois deste processo sair — sem isto, a última seção (a

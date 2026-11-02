@@ -1048,6 +1048,8 @@ export type TesteJson = {
    * Chave = nome do repositório (ou "projeto" numa pasta só); valor = sha.
    */
   inicio?: Record<string, string>
+  /** 02/11: a data da referência (`inicio.json` → `data`): a sessão não vê as atividades arquivadas depois dela. */
+  corte?: string
 }
 
 const ehInteiro = (v: unknown, minimo: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= minimo
@@ -1074,8 +1076,10 @@ export function validarTeste(x: unknown): Resultado<TesteJson> {
     const ok = !!t.inicio && typeof t.inicio === 'object' && !Array.isArray(t.inicio) && Object.values(t.inicio as object).every((v) => typeof v === 'string' && /^[0-9a-f]{7,64}$/.test(v))
     if (!ok) return falha('teste.inicio: { "<repositório>": "<sha>" } — o commit de onde cada repositório parte')
   }
+  if (t.corte !== undefined && !(typeof t.corte === 'string' && Number.isFinite(Date.parse(t.corte)))) return falha('teste.corte: uma data ISO (a data da referência)')
   return sucesso({
     ...(t.inicio !== undefined ? { inicio: { ...(t.inicio as Record<string, string>) } } : {}),
+    ...(typeof t.corte === 'string' ? { corte: t.corte } : {}),
     referencia: t.referencia.trim(),
     rodada: t.rodada,
     desde: desde as EtapaDesde,

@@ -287,7 +287,12 @@ export function discoveryDaMaeDaEmCurso(home: string, apelido: string, fs: Fs): 
 }
 
 /** O que só a ponte sabe: onde ela mora (o arquivo de mudanças e o índice de chamadas) e que horas são. Sem `base`, essas duas partes ficam de fora. */
-export type ExtrasDoContexto = { base?: string; agora?: number }
+/**
+ * `corte` (02/11, testes por etapa): numa rodada de teste com ponto de partida fixo, o mundo da sessão termina na data da referência —
+ * as atividades arquivadas depois dela, o discovery delas e as chamadas ao ambiente não entram (a rodada 2 da GET /clientes viu a
+ * atividade real de 01/11 na lista e fechou "já está feito", sem SPEC).
+ */
+export type ExtrasDoContexto = { base?: string; agora?: number; corte?: string }
 
 const MAX_MUDANCAS = 8
 const LIMITE_MUDANCA = 450
@@ -422,7 +427,9 @@ export function blocoContextoDoProjeto(
 
   // Modo teste: as outras rodadas da mesma referência não existem para esta sessão (ver `rodadasEscondidas`).
   const escondidas = rodadasEscondidas(home, projeto.apelido, fs)
-  const atividades = ultimasAtividades(home, projeto.apelido, fs, new Set(escondidas?.slugs ?? []))
+  const corteMs = extras.corte ? Date.parse(extras.corte) : Number.NaN
+  const temCorte = Number.isFinite(corteMs)
+  const atividades = ultimasAtividades(home, projeto.apelido, fs, new Set(escondidas?.slugs ?? [])).filter((a) => !temCorte || (Date.parse(a.quando) || 0) < corteMs)
   if (atividades.length) {
     const linhas = atividades
       .map((a) => `- **${a.titulo}** — ${a.estado}, ${a.quando.slice(0, 10)}. ${a.resultado || '(sem resultado registrado)'} Pasta: \`${a.pasta}\``)
@@ -434,13 +441,13 @@ export function blocoContextoDoProjeto(
 
   // 25/10, primeira prova de tela da REIN: a 2ª tentativa refez o discovery da 1ª (cancelada uma hora antes); à noite, a 3ª refez o
   // da 2ª (CONCLUÍDA) e errou o caminho. A fechada mais recente (qualquer fim) entra com o discovery, e a mãe de uma sub-atividade também.
-  const agoraMs = extras.agora ?? Date.now()
+  const agoraMs = temCorte ? corteMs : (extras.agora ?? Date.now())
   const moldura = (cabecalho: string, d: DiscoveryDeAtividadeFechada, situacao: string): string => {
     const quando = d.quando.slice(0, 16).replace('T', ' ')
     return `### ${cabecalho}\n\n**${d.titulo}** ${situacao} (${quando} UTC).${d.motivo ? ` ${d.estado === 'cancelada' ? 'Motivo' : 'Resultado'}: ${d.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(d.pasta, 'historico.md')}\`):\n\n${d.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.`
   }
   const fechada = fechadaRecenteComDiscovery(atividades, agoraMs, fs)
-  const mae = discoveryDaMaeDaEmCurso(home, projeto.apelido, fs)
+  const mae = temCorte ? null : discoveryDaMaeDaEmCurso(home, projeto.apelido, fs)
   if (fechada) {
     const horas = Math.round((agoraMs - Date.parse(fechada.quando)) / 3_600_000)
     const haQuanto = horas < 1 ? 'menos de 1 hora' : `${horas} h`
@@ -470,7 +477,7 @@ export function blocoContextoDoProjeto(
     partes.push(`### Os ambientes deste projeto (de qual \`ambientes.json\` vem cada um)\n\nAntes de dizer que um ambiente não existe, procure em TODOS os arquivos abaixo.\n\n${ambientes.join('\n')}`)
   }
 
-  const chamadas = extras.base ? chamadasRecentes(extras.base, projeto.apelido, extras.agora ?? Date.now(), fs) : []
+  const chamadas = extras.base && !temCorte ? chamadasRecentes(extras.base, projeto.apelido, extras.agora ?? Date.now(), fs) : []
   if (chamadas.length) {
     partes.push(
       `### Suas chamadas recentes ao ambiente (últimos ${DIAS_DO_INDICE} dias, até ${MAX_NO_CONTEXTO}, da mais nova)\n\nForam SUAS, em atividades deste projeto. Um erro no log ou uma mudança no servidor que bate com uma linha daqui provavelmente é rastro delas: confira antes de atribuir a outra pessoa.\n\n${chamadas.map(linhaDoIndice).join('\n')}`

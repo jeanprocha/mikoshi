@@ -158,5 +158,25 @@ console.log('\n(8) Testes por etapa: a SPEC (modo teste, 02/11)')
   }
 }
 
+console.log('\n(9) O mundo da rodada termina na data da referência (corte)')
+{
+  const fs = await import('node:fs')
+  const C = await import(bundlar('src/main/contextoDoProjeto.ts', 'contexto'))
+  const home = fs.mkdtempSync(join(DIST_TESTE, 'corte-'))
+  const arquivar = (slug, titulo, criadaEm) => {
+    fs.mkdirSync(join(home, 'backlog', slug), { recursive: true })
+    fs.writeFileSync(join(home, 'backlog', slug, 'atividade.json'), JSON.stringify({ apelido: 'rein', titulo, estado: 'concluida', criadaEm, concluidaEm: criadaEm }))
+    fs.writeFileSync(join(home, 'backlog', slug, 'historico.md'), '# Pedido recebido\n')
+  }
+  arquivar('rein-2026-10-30-antes', 'A de antes', '2026-10-30T10:00:00Z')
+  arquivar('rein-2026-11-01-depois', 'GET /clientes pelos métodos da Jeni', '2026-11-01T05:00:00Z')
+  const projeto = { apelido: 'rein', pasta: join(home, 'projetos', 'rein') }
+  fs.mkdirSync(projeto.pasta, { recursive: true })
+  const comCorte = C.blocoContextoDoProjeto(projeto, home, fs, { corte: '2026-11-01T03:02:41Z', agora: Date.parse('2026-11-02T00:00:00Z') })
+  const semCorte = C.blocoContextoDoProjeto(projeto, home, fs, { agora: Date.parse('2026-11-02T00:00:00Z') })
+  ok('com corte, a atividade arquivada depois da referência não aparece', comCorte.includes('A de antes') && !comCorte.includes('GET /clientes pelos métodos'), comCorte.slice(0, 600))
+  ok('sem corte, aparece como sempre', semCorte.includes('GET /clientes pelos métodos'))
+}
+
 console.log(`\n${falhas ? `${falhas} de ${total} FALHARAM` : `tudo certo (${total} conferências)`}`)
 process.exit(falhas ? 1 : 0)
