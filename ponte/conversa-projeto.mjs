@@ -41,6 +41,8 @@ export const TETO_DO_RESUMO = 600
 export const MODO_DE_PERMISSAO = 'auto'
 /** O acréscimo ao prompt padrão não é contrato: é curto de propósito. */
 export const TETO_DO_ACRESCIMO = 2_500
+/** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
+export const ORIGEM_DO_AVISO = 'acompanhamento'
 
 /**
  * O que a Conversa NÃO tem (D6): o que é do harness do app desktop e não existe na web. Subagentes (`Agent`/`Task`) ficam de
@@ -227,7 +229,7 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
       : tipo === 'atividade'
         ? atividade?.viva === false
           ? `A atividade JÁ FECHOU (está em \`${join(home, 'backlog')}\`): você a lê, avalia e explica — o que entregou, o que ficou pendente, o que custou. Escreva livremente na sua casa; nos repositórios de \`${pasta}\`, nada por ela: o que faltar vira pedido novo pela "Nova atividade".`
-          : `A atividade está correndo: o techlead e os devs da Mikoshi estão na branch dela, nos repositórios de \`${pasta}\`. Leia o que quiser; escreva livremente na pasta da atividade (\`observacoes/\`, \`provas/\`) e na sua casa; mexer nos repositórios enquanto ela corre, só quando o Jean pedir. O que muda o plano ou o escopo é da Arquiteta: redija a mensagem e o Jean manda pelo recado da atividade.`
+          : `A atividade está correndo: o techlead e os devs da Mikoshi estão na branch dela, nos repositórios de \`${pasta}\`. Leia o que quiser; escreva livremente na pasta da atividade (\`observacoes/\`, \`provas/\`) e na sua casa; mexer nos repositórios enquanto ela corre, só quando o Jean pedir. O que muda o plano ou o escopo é da Arquiteta: redija a mensagem e o Jean manda pelo recado da atividade. As mensagens que começam com "Aviso do acompanhamento" vêm da Mikoshi, não do Jean: avalie e responda como combinado — o que aconteceu, avaliação, ação recomendada e, se precisar, a mensagem pronta para ele copiar.`
         : `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. Você as lê, avalia e propõe. Para executar trabalho num repositório deste projeto, o Jean entrega um pedido pela "Nova atividade" da web; não mexa na branch de uma atividade em curso. Quando precisar escrever num repositório, use uma branch \`conversa/<assunto>\`.`,
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
@@ -393,7 +395,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
         const anexos = anexosDaLinha(m.anexos)
         // Texto ou anexo: uma mensagem só com um print vale.
         if ((typeof m.texto === 'string' && m.texto.trim()) || anexos.length)
-          fila.push({ texto: typeof m.texto === 'string' ? m.texto : '', em: m.em ?? new Date(agora()).toISOString(), contexto: m.contexto && typeof m.contexto === 'object' ? m.contexto : null, anexos })
+          fila.push({ texto: typeof m.texto === 'string' ? m.texto : '', em: m.em ?? new Date(agora()).toISOString(), contexto: m.contexto && typeof m.contexto === 'object' ? m.contexto : null, anexos, origem: m.origem === ORIGEM_DO_AVISO ? ORIGEM_DO_AVISO : null })
       } catch {
         // linha estragada: fica de fora
       }
@@ -419,8 +421,9 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       // A fala do Claude é do turno: a do turno anterior não explica as ferramentas deste.
       ultimaNarracao = ''
       // R2: a etiqueta de contexto vai na frente do que o Claude lê; o transcrito guarda o texto do Jean e o `contexto` à parte.
-      const etiqueta = etiquetaDoContexto(m.contexto, eu.projetos)
-      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.contexto ? { contexto: m.contexto } : {}), ...(m.anexos.length ? { anexos: m.anexos } : {}) })
+      // 02/11: o aviso do acompanhamento (a web o grava na fila) não é o Jean falando: vai sem etiqueta e o transcrito diz a origem.
+      const etiqueta = m.origem ? null : etiquetaDoContexto(m.contexto, eu.projetos)
+      emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.origem ? { origem: m.origem } : {}), ...(m.contexto ? { contexto: m.contexto } : {}), ...(m.anexos.length ? { anexos: m.anexos } : {}) })
       emitir({ event: 'turno-inicio', ...(m.contexto ? { contexto: m.contexto } : {}) })
       iniciarPulso()
       yield { type: 'user', message: { role: 'user', content: conteudoDaMensagem({ texto: m.texto, etiqueta, anexos: m.anexos, pasta: join(BASE, 'anexos'), ler: readFileSync }) }, parent_tool_use_id: null, session_id: sessionId ?? '' }

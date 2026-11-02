@@ -366,6 +366,11 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   await ate(() => ev('turno-fim').length === 2)
   ok('(9) escrever em observacoes/ passa sem cartão quando o Claude Code deixa', ev('ferramenta-fim')[1]?.ok === true && !c.temPergunta() && ev('permissao-pedida').length === 0)
   ok('(9) estado expõe o tipo e a identidade', conv.estado().tipo === 'atividade' && conv.identidade.minha === join(c.home, 'claude', 'lab', 'atividades', 'teste-1'))
+  // 02/11: o aviso do acompanhamento que a web grava na fila (origem 'acompanhamento'): sem etiqueta, e o transcrito diz a origem.
+  appendFileSync(join(c.base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto: 'Aviso do acompanhamento: pede seu ok.', origem: M.ORIGEM_DO_AVISO, contexto: { tela: 'atividade', slug: 'teste-1' } })}\n`, 'utf8')
+  await ate(() => ev('turno-fim').length === 3)
+  ok('(9) o aviso do acompanhamento chega sem etiqueta e o evento texto leva a origem', d.estado.mensagens[2] === 'Aviso do acompanhamento: pede seu ok.' && ev('texto').some((e) => e.ator === 'jean' && e.origem === 'acompanhamento') && ev('texto').filter((e) => e.ator === 'jean' && e.origem).length === 1, JSON.stringify(d.estado.mensagens[2]))
+  ok('(9) o acréscimo da atividade viva explica os avisos', d.estado.options.systemPrompt.append.includes('Aviso do acompanhamento'))
   await conv.parar()
   await rodando
   let erro = null
