@@ -115,7 +115,9 @@ function dubleDoSdk(roteiro) {
       for await (const m of prompt) {
         n++
         estado.mensagens.push(m.message.content)
-        const texto = typeof m.message.content === 'string' ? m.message.content : m.message.content.map((b) => b.text ?? '').join('\n')
+        // 03/11: o lembrete do idioma vai no fim de toda mensagem; o roteiro escolhe pelo texto do Jean, sem ele.
+        const cru = typeof m.message.content === 'string' ? m.message.content : m.message.content.map((b) => b.text ?? '').join('\n')
+        const texto = cru.split(`\n\n${M.LEMBRETE_DO_IDIOMA}`).join('').split(M.LEMBRETE_DO_IDIOMA).join('')
         let custo = 0.01
         const passos = roteiro(texto, n)
         for (const passo of passos) {
@@ -174,6 +176,9 @@ console.log('\n(1) mensagem → turno, sessão, Read livre, turno-fim')
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   ok('(1) a mensagem do Jean vira texto com ator jean, e abre o turno', ev('texto').some((e) => e.ator === 'jean' && e.texto === 'oi') && ev('turno-inicio').length === 1)
   ok('(1) a sessão nasce: evento sessao e sessao.json gravado', ev('sessao').length === 1 && existsSync(join(c.base, 'sessao.json')) && JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8')).sessionId === ev('sessao')[0].sessionId)
+  ok('(1) 03/11: toda mensagem que entra termina com o lembrete do PT-BR (o transcrito guarda o texto limpo)', d.estado.mensagens[0] === `oi
+
+${M.LEMBRETE_DO_IDIOMA}` && ev('texto').some((e) => e.ator === 'jean' && e.texto === 'oi'), JSON.stringify(d.estado.mensagens[0]))
   ok('(1) o texto do Claude vira texto (sem ator: o enviar carimba claude)', ev('texto').some((e) => e.texto === 'li "oi"' && !e.ator))
   ok('(1) Read passa sem cartão e sem linha de permissão; ferramenta-inicio e ferramenta-fim com ok e resumo', ev('permissao-pedida').length === 0 && ev('permissao-decidida').length === 0 && ev('ferramenta-inicio').length === 1 && ev('ferramenta-fim')[0]?.ok === true && ev('ferramenta-fim')[0]?.resumo === 'a', JSON.stringify(ev('ferramenta-fim')))
   ok('(1) turno-fim com custo e sem interrupção', ev('turno-fim')[0]?.custoUsd > 0 && ev('turno-fim')[0]?.interrompido === false)
@@ -369,7 +374,9 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   // 02/11: o aviso do acompanhamento que a web grava na fila (origem 'acompanhamento'): sem etiqueta, e o transcrito diz a origem.
   appendFileSync(join(c.base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto: 'Aviso do acompanhamento: pede seu ok.', origem: M.ORIGEM_DO_AVISO, contexto: { tela: 'atividade', slug: 'teste-1' } })}\n`, 'utf8')
   await ate(() => ev('turno-fim').length === 3)
-  ok('(9) o aviso do acompanhamento chega sem etiqueta e o evento texto leva a origem', d.estado.mensagens[2] === 'Aviso do acompanhamento: pede seu ok.' && ev('texto').some((e) => e.ator === 'jean' && e.origem === 'acompanhamento') && ev('texto').filter((e) => e.ator === 'jean' && e.origem).length === 1, JSON.stringify(d.estado.mensagens[2]))
+  ok('(9) o aviso do acompanhamento chega sem etiqueta e o evento texto leva a origem', d.estado.mensagens[2] === `Aviso do acompanhamento: pede seu ok.
+
+${M.LEMBRETE_DO_IDIOMA}` && ev('texto').some((e) => e.ator === 'jean' && e.origem === 'acompanhamento') && ev('texto').filter((e) => e.ator === 'jean' && e.origem).length === 1, JSON.stringify(d.estado.mensagens[2]))
   ok('(9) o acréscimo da atividade viva explica os avisos', d.estado.options.systemPrompt.append.includes('Aviso do acompanhamento'))
   await conv.parar()
   await rodando
@@ -408,7 +415,7 @@ console.log('\n(10) anexos: a imagem vira bloco de imagem, o texto vai por exten
   appendFileSync(join(c.base, 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto: 'olhe isto', contexto: { tela: 'home' }, anexos })}\n`, 'utf8')
   await ate(() => ev('turno-fim').length === 1)
   const blocos = d.estado.mensagens[0]
-  ok('(10) com anexo a mensagem é uma lista de blocos: o texto com a etiqueta primeiro', Array.isArray(blocos) && blocos[0].type === 'text' && blocos[0].text.includes('HOME') && blocos[0].text.endsWith('olhe isto'), JSON.stringify(blocos)?.slice(0, 200))
+  ok('(10) com anexo a mensagem é uma lista de blocos: o texto com a etiqueta primeiro', Array.isArray(blocos) && blocos[0].type === 'text' && blocos[0].text.includes('HOME') && blocos[0].text.includes('olhe isto') && blocos[0].text.endsWith(M.LEMBRETE_DO_IDIOMA), JSON.stringify(blocos)?.slice(0, 200))
   const img = blocos.find((b) => b.type === 'image')
   ok('(10) a imagem vai como bloco de imagem em base64 com o tipo', img?.source.media_type === 'image/png' && Buffer.from(img.source.data, 'base64').equals(png))
   ok('(10) o texto vai por extenso dentro de <anexo>, com o caminho', blocos.some((b) => b.type === 'text' && b.text.includes('<anexo nome="log.txt"') && b.text.includes('linha 1\nlinha 2')))

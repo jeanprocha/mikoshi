@@ -43,6 +43,12 @@ export const MODO_DE_PERMISSAO = 'auto'
 export const TETO_DO_ACRESCIMO = 3_500
 /** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
 export const ORIGEM_DO_AVISO = 'acompanhamento'
+/**
+ * 03/11 (o Jean viu respostas em inglês na conversa da atividade): o PT-BR do acréscimo fica no começo de uma conversa que
+ * cresce, e depois de muito código e saída em inglês o modelo escorrega. O lembrete vai no FIM de toda mensagem que entra
+ * (do Jean ou aviso), só para o Claude — o transcrito guarda o texto como veio.
+ */
+export const LEMBRETE_DO_IDIOMA = '[Responda em português do Brasil, inclusive as frases curtas antes de usar uma ferramenta.]'
 
 /**
  * O que a Conversa NÃO tem (D6): o que é do harness do app desktop e não existe na web. Subagentes (`Agent`/`Task`) ficam de
@@ -185,10 +191,11 @@ export function anexosDaLinha(brutos) {
  * O que o Claude lê de uma mensagem: sem anexo, o texto (com a etiqueta); com anexo, os blocos. `ler(caminho)` devolve o Buffer
  * do arquivo (injetável: o lab não precisa de disco).
  */
-export function conteudoDaMensagem({ texto, etiqueta, anexos, pasta, ler }) {
-  const cabeca = [etiqueta, texto].filter((t) => t && t.trim()).join('\n\n')
+export function conteudoDaMensagem({ texto, etiqueta, anexos, pasta, ler, lembrete = null }) {
+  const corpo = [etiqueta, texto].filter((t) => t && t.trim()).join('\n\n')
+  const cabeca = [corpo, lembrete].filter((t) => t && t.trim()).join('\n\n')
   if (!anexos.length) return cabeca
-  const blocos = [{ type: 'text', text: cabeca || '(sem texto: veja os anexos)' }]
+  const blocos = [{ type: 'text', text: corpo ? cabeca : ['(sem texto: veja os anexos)', lembrete].filter(Boolean).join('\n\n') }]
   for (const a of anexos) {
     const caminho = join(pasta, a.arquivo)
     try {
@@ -434,7 +441,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       emitir({ event: 'texto', ator: 'jean', texto: m.texto, em: m.em, ...(m.origem ? { origem: m.origem } : {}), ...(m.contexto ? { contexto: m.contexto } : {}), ...(m.anexos.length ? { anexos: m.anexos } : {}) })
       emitir({ event: 'turno-inicio', ...(m.contexto ? { contexto: m.contexto } : {}) })
       iniciarPulso()
-      yield { type: 'user', message: { role: 'user', content: conteudoDaMensagem({ texto: m.texto, etiqueta, anexos: m.anexos, pasta: join(BASE, 'anexos'), ler: readFileSync }) }, parent_tool_use_id: null, session_id: sessionId ?? '' }
+      yield { type: 'user', message: { role: 'user', content: conteudoDaMensagem({ texto: m.texto, etiqueta, anexos: m.anexos, pasta: join(BASE, 'anexos'), ler: readFileSync, lembrete: LEMBRETE_DO_IDIOMA }) }, parent_tool_use_id: null, session_id: sessionId ?? '' }
     }
   }
 
