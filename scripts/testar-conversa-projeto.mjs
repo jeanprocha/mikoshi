@@ -191,6 +191,76 @@ ${M.LEMBRETE_DO_IDIOMA}` && ev('texto').some((e) => e.ator === 'jean' && e.texto
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(1c) 04/11: na troca, a mensagem do Jean vai para a sessão NOVA, com a entrada consumida à parte, como o SDK real faz')
+{
+  // O dublê de sempre fecha a entrada junto com a saída, e por isso não pegou o defeito: no SDK real um laço à parte segue lendo o gerador antigo.
+  const estado = { opcoes: [], mensagens: [] }
+  const query = ({ prompt, options }) => {
+    const numero = estado.opcoes.push(options)
+    const fila = []
+    let acorda = null
+    ;(async () => {
+      for await (const m of prompt) {
+        fila.push(m)
+        acorda?.()
+        acorda = null
+      }
+    })()
+    async function* corpo() {
+      let iniciada = false
+      for (;;) {
+        while (!fila.length) await new Promise((r) => (acorda = r))
+        const m = fila.shift()
+        // Como no SDK real: a sessão só ganha id quando a primeira mensagem chega.
+        if (!iniciada) yield { type: 'system', subtype: 'init', session_id: options.resume ?? `sessao-${numero}`, model: options.model, cwd: options.cwd }
+        iniciada = true
+        const texto = typeof m.message.content === 'string' ? m.message.content : m.message.content.map((b) => b.text ?? '').join('\n')
+        estado.mensagens.push({ query: numero, texto })
+        yield { type: 'assistant', message: { id: `m-${numero}-${estado.mensagens.length}`, model: options.model, usage: { input_tokens: texto.startsWith('pesada') ? 200_000 : 10, output_tokens: 5 }, content: [{ type: 'text', text: `li ${texto.slice(0, 20)}` }] } }
+        yield { type: 'result', subtype: 'success', total_cost_usd: 0.01, duration_ms: 5, num_turns: 1 }
+      }
+    }
+    const it = corpo()
+    it.interrupt = async () => {}
+    return it
+  }
+  const c = cenario()
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('pesada')
+  await ate(() => ev('sessao-renovada').length === 1)
+  await esperar(60)
+  const salva = JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8'))
+  ok('(1c) a troca fica gravada: reiniciar não retoma a sessão grande', salva.sessionId === null && salva.renovada === true, JSON.stringify(salva))
+  c.mandar('depois da troca')
+  await ate(() => ev('turno-fim').length === 3, 1500)
+  const ultima = estado.mensagens.at(-1)
+  ok('(1c) a mensagem chega à sessão nova e o turno termina', ev('turno-fim').length === 3 && ultima?.query === 2 && ultima.texto.includes('depois da troca'), JSON.stringify(estado.mensagens.map((m) => [m.query, m.texto.slice(0, 20)])))
+  ok('(1c) a sessão nova não retoma e sabe onde ler a passagem', estado.opcoes[1]?.resume === undefined && estado.opcoes[1]?.systemPrompt?.append.includes('renovada por tamanho'))
+  const parado = conv.parar()
+  await Promise.race([parado.then(() => rodando), esperar(500)])
+  const c2Sessao = JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8'))
+  ok('(1c) a sessão nova grava o id dela, sem a marca de renovada', c2Sessao.sessionId === 'sessao-2' && !c2Sessao.renovada, JSON.stringify(c2Sessao))
+  c.limpar()
+}
+
+console.log('\n(1d) 04/11: processo reiniciado logo depois da troca abre a sessão nova, com o aviso da passagem')
+{
+  const c = cenario()
+  mkdirSync(c.base, { recursive: true })
+  writeFileSync(join(c.base, 'sessao.json'), JSON.stringify({ sessionId: null, renovada: true, modelo: 'opus' }), 'utf8')
+  const d = dubleDoSdk(() => [{ texto: 'oi' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  c.mandar('oi')
+  await ate(() => c.eventos.some((e) => e.event === 'turno-fim'))
+  ok('(1d) sem resume e com o aviso da passagem', d.estado.options?.resume === undefined && d.estado.options?.systemPrompt?.append.includes('renovada por tamanho'), JSON.stringify(d.estado.options?.resume ?? null))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
 console.log('\n(1b) 04/11: passou do teto de contexto, o chat escreve a passagem e a conversa segue em sessão nova')
 {
   const c = cenario()

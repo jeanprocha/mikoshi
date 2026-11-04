@@ -398,7 +398,10 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
   let sessionId = sessaoAnterior?.sessionId ?? null
   // A renovação da sessão: null → 'escrevendo' (o chat grava a passagem) → 'trocar' (a query fecha e a próxima nasce sem `resume`).
   let renovacao = null
-  let renovada = false
+  // Gravado na troca: a sessão nova só ganha id na primeira mensagem, e reiniciar antes disso não pode retomar a sessão grande nem perder o aviso da passagem.
+  let renovada = sessaoAnterior?.renovada === true
+  // Cada query lê a fila com o seu gerador, e o SDK segue lendo o antigo depois do fim da query. Só o da geração atual pode tirar mensagem da fila.
+  let geracaoDaQuery = 0
   let contextoAtual = 0
   let enviadas = 0
   let respondidas = 0
@@ -463,16 +466,16 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     }
   }
 
-  async function* mensagens() {
+  async function* mensagens(minha) {
     for (;;) {
       // Enquanto a passagem é escrita, nada entra: a mensagem seguinte vai para a sessão nova.
-      while (!fila.length || renovacao === 'escrevendo') {
+      while (minha === geracaoDaQuery && (!fila.length || renovacao === 'escrevendo')) {
         if (fechando || renovacao === 'trocar') return
         await new Promise((r) => {
           acordar = r
         })
       }
-      if (renovacao === 'trocar') return
+      if (minha !== geracaoDaQuery || renovacao === 'trocar') return
       const m = fila.shift()
       enviadas++
       if (m.origem === ORIGEM_DA_PASSAGEM) renovacao = 'escrevendo'
@@ -720,7 +723,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     try {
       for (;;) {
         q = query({
-          prompt: mensagens(),
+          prompt: mensagens(geracaoDaQuery),
           options: {
             cwd: pasta,
             model,
@@ -761,6 +764,9 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
         contextoAtual = 0
         enviadas = 0
         respondidas = 0
+        gravarJson(ARQ_SESSAO, { sessionId: null, renovada: true, modelo: modeloEscolhido, model, criadaEm: new Date(agora()).toISOString() })
+        // Antes de acordar: o gerador antigo, parado na espera, volta e encerra sem tocar na fila nem em `acordar`.
+        geracaoDaQuery++
         if (acordar) {
           const a = acordar
           acordar = null
