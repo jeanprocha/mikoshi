@@ -244,6 +244,23 @@ function minhaCasa(eu, home) {
 export function pedidoDaPassagem(arquivo) {
   return `Esta sessão passou de ${TETO_DE_CONTEXTO_DA_CONVERSA / 1000} mil tokens e será renovada para não encarecer cada turno. Grave agora em \`${arquivo}\` (sobrescreva; até 6 KB) o que a sessão seguinte precisa: o que o Jean pediu e ainda não foi feito, o que está em andamento, as decisões e os fatos medidos com a fonte, e onde estão suas notas. Depois responda só "ok".`
 }
+/**
+ * O que o Jean respondeu num cartão, para o Claude: o rótulo da opção, mais o que ele escreveu junto. Pura.
+ * A web grava `rótulo — porquê`, e com complemento tira a pontuação final do porquê antes de emendar (`textoDaPergunta`, na mikoshi-web).
+ * Só conta como opção o texto padrão inteiro: resposta livre que começa com as mesmas letras de um rótulo segue como ele escreveu.
+ */
+export function respostaDoCartao(opcoes, texto) {
+  for (const o of opcoes) {
+    if (texto === o.rotulo) return o.rotulo
+    if (!o.porque) continue
+    const padrao = `${o.rotulo} — ${o.porque}`
+    if (texto === padrao) return o.rotulo
+    const semPonto = padrao.replace(/[.!?…]+$/, '')
+    if (texto.startsWith(`${semPonto}. `)) return `${o.rotulo}. Complemento do Jean: ${texto.slice(semPonto.length + 2).trim()}`
+  }
+  return texto
+}
+
 export function blocoDaSessaoRenovada(arquivo) {
   return `\n\nEsta conversa continua uma sessão anterior, renovada por tamanho. Antes de responder à primeira mensagem, leia \`${arquivo}\`. O transcrito inteiro segue na tela do Jean: se ele citar algo que não está ali, pergunte.`
 }
@@ -600,18 +617,27 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     return { behavior: 'allow', updatedInput: input, ...sugestoes }
   }
 
-  /** `AskUserQuestion` do Claude vira cartão com as opções dele; a resposta volta em `updatedInput.answers` (§5). */
+  /**
+   * `AskUserQuestion` do Claude vira cartão com as opções dele; a resposta volta em `updatedInput.answers` (§5).
+   * 04/11: a tela tem um cartão por vez. Mostrar só a primeira pergunta e repetir a resposta nas outras fez decisões entrarem num pedido sem o Jean tê-las visto.
+   */
   async function perguntaDoClaude(input) {
     const perguntas = Array.isArray(input?.questions) ? input.questions : []
-    const p = perguntas[0]
-    if (!p) return { behavior: 'deny', message: 'Pergunta sem conteúdo.' }
-    const opcoes = Array.isArray(p.options) ? p.options.map((o) => ({ rotulo: String(o.label ?? o), porque: typeof o.description === 'string' ? o.description : '' })) : []
-    const resposta = await perguntar({ natureza: 'pergunta', rotulo: String(p.header ?? 'Pergunta').slice(0, 40), texto: String(p.question ?? ''), opcoes, recomendacao: opcoes[0]?.rotulo })
-    const texto = resposta.porTimeout ? '' : String(resposta.texto ?? '').trim()
-    if (!texto) return { behavior: 'deny', message: 'O Jean não respondeu a tempo; siga com a sua recomendação e diga que foi sem resposta.' }
-    const escolhida = opcoes.find((o) => texto.toLowerCase().startsWith(o.rotulo.toLowerCase()))?.rotulo ?? texto
+    if (!perguntas.length) return { behavior: 'deny', message: 'Pergunta sem conteúdo.' }
     const answers = {}
-    for (const pergunta of perguntas) answers[String(pergunta.question ?? '')] = escolhida
+    for (const [i, p] of perguntas.entries()) {
+      const opcoes = Array.isArray(p.options) ? p.options.map((o) => ({ rotulo: String(o.label ?? o), porque: typeof o.description === 'string' ? o.description : '' })) : []
+      const cabeca = String(p.header ?? 'Pergunta')
+      const rotulo = perguntas.length > 1 ? `${cabeca.slice(0, 30)} (${i + 1} de ${perguntas.length})` : cabeca.slice(0, 40)
+      const resposta = await perguntar({ natureza: 'pergunta', rotulo, texto: String(p.question ?? ''), opcoes, recomendacao: opcoes[0]?.rotulo })
+      const texto = resposta.porTimeout ? '' : String(resposta.texto ?? '').trim()
+      if (!texto) {
+        const respondidas = Object.entries(answers).map(([q, r]) => `"${q}" = "${r}"`)
+        const semResposta = perguntas.slice(i).map((q) => `"${String(q.question ?? '')}"`)
+        return { behavior: 'deny', message: `O Jean não respondeu a tempo. ${respondidas.length ? `Respondeu: ${respondidas.join('; ')}. ` : ''}Sem resposta: ${semResposta.join('; ')}. Siga com a sua recomendação nessas e diga que foi sem resposta.` }
+      }
+      answers[String(p.question ?? '')] = respostaDoCartao(opcoes, texto)
+    }
     return { behavior: 'allow', updatedInput: { ...input, answers } }
   }
 

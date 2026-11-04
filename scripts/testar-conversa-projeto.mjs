@@ -395,6 +395,65 @@ console.log('\n(6) retomada pela sessao.json, modelo.json e AskUserQuestion')
   c.limpar()
 }
 
+console.log('\n(6b) 04/11: várias perguntas de uma vez viram um cartão por pergunta, cada uma com a sua resposta')
+{
+  const c = cenario()
+  const perguntas = [
+    { question: 'Primeira?', header: 'Um', options: [{ label: 'A', description: 'o curto.' }, { label: 'B', description: 'o longo' }] },
+    { question: 'Segunda?', header: 'Dois', options: [{ label: 'X', description: 'o rápido.' }, { label: 'Y', description: 'o lento' }] },
+    { question: 'Terceira?', header: 'Três', options: [{ label: 'M', description: 'o meio' }, { label: 'N', description: 'o outro' }] }
+  ]
+  const d = dubleDoSdk(() => [{ pergunta: { questions: perguntas } }, { texto: 'seguindo' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('decida')
+  await ate(() => c.temPergunta())
+  const p1 = c.lerPergunta()
+  ok('(6b) o primeiro cartão traz só a primeira pergunta e diz quantas são', p1.texto === 'Primeira?' && p1.rotulo === 'Um (1 de 3)' && p1.opcoes?.[0]?.rotulo === 'A', JSON.stringify(p1.rotulo))
+  await esperar(5)
+  c.responder('A — o curto.')
+  await ate(() => c.temPergunta() && c.lerPergunta().texto === 'Segunda?')
+  const p2 = c.lerPergunta()
+  ok('(6b) a segunda pergunta aparece em cartão próprio, com as opções dela', p2.texto === 'Segunda?' && p2.id !== p1.id && p2.rotulo === 'Dois (2 de 3)' && p2.opcoes?.[0]?.rotulo === 'X', JSON.stringify(p2.texto))
+  await esperar(5)
+  c.responder('Y — o lento. e avise o Jean')
+  await ate(() => c.temPergunta() && c.lerPergunta().texto === 'Terceira?')
+  await esperar(5)
+  c.responder('Outra coisa, nenhuma das duas')
+  await ate(() => ev('turno-fim').length === 1)
+  const dec = d.estado.decisoes.find((x) => x.ferramenta === 'AskUserQuestion')
+  const a = dec?.updatedInput?.answers ?? {}
+  ok('(6b) cada pergunta volta com a resposta dela', a['Primeira?'] === 'A' && a['Segunda?']?.startsWith('Y') && a['Terceira?'] === 'Outra coisa, nenhuma das duas', JSON.stringify(a))
+  ok('(6b) o complemento escrito junto com a opção chega ao Claude', a['Segunda?']?.includes('e avise o Jean'), JSON.stringify(a['Segunda?']))
+  ok('(6b) foram três cartões', ev('pergunta').length === 3, String(ev('pergunta').length))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+{
+  const o = [{ rotulo: 'B', porque: 'o longo.' }, { rotulo: 'A', porque: '' }]
+  ok('(6b) só o clique devolve o rótulo', M.respostaDoCartao(o, 'B — o longo.') === 'B' && M.respostaDoCartao(o, 'A') === 'A')
+  ok('(6b) texto livre que começa com a letra de um rótulo não vira a opção', M.respostaDoCartao(o, 'Bom, prefiro falar antes') === 'Bom, prefiro falar antes')
+  ok('(6b) o complemento vem depois do rótulo', M.respostaDoCartao(o, 'B — o longo. e avise').includes('e avise') && M.respostaDoCartao(o, 'B — o longo. e avise').startsWith('B'))
+}
+{
+  const c = cenario()
+  const d = dubleDoSdk(() => [{ pergunta: { questions: [{ question: 'Primeira?', header: 'Um', options: [{ label: 'A', description: 'x' }] }, { question: 'Segunda?', header: 'Dois', options: [{ label: 'X', description: 'y' }] }] } }, { texto: 'seguindo' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base, timeoutCartaoMs: 120 })
+  const rodando = conv.iniciar()
+  c.mandar('decida')
+  await ate(() => c.temPergunta() && c.lerPergunta().texto === 'Primeira?')
+  await esperar(5)
+  c.responder('A — x')
+  await ate(() => c.eventos.some((e) => e.event === 'turno-fim'), 1500)
+  const dec = d.estado.decisoes.find((x) => x.ferramenta === 'AskUserQuestion')
+  ok('(6b) sem resposta na segunda, o Claude sabe o que foi respondido e o que ficou sem resposta', dec?.ok === false && String(dec?.message ?? dec?.motivo ?? JSON.stringify(dec)).includes('Primeira?') && JSON.stringify(dec).includes('Segunda?'), JSON.stringify(dec))
+  await conv.parar()
+  await rodando
+  c.limpar()
+}
+
 // ----------------------------------------------------------------------------------------------------------------------
 console.log('\n(7) puras')
 {
