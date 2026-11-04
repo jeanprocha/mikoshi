@@ -21,6 +21,8 @@ export type PublicacaoDaFicha = {
   git?: 'nunca'
   /** O comando que só o Jean roda depois de publicar (vira o cartão "Rodei / Ainda não"). */
   reload?: string
+  /** 04/11: o servidor aceita o reload com `sudo -n` (regra só para este comando): a plataforma roda sozinha, depois dos passos e antes das conferências. */
+  reloadAutomatico?: boolean
   /** O sufixo do backup da pasta trocada (ex.: `.pub<NN>`): um por publicação; o anterior sai no mesmo plano. */
   backup?: string
 }
@@ -39,7 +41,13 @@ export function textoDaReceita(ambiente: string, p: PublicacaoDaFicha): string {
   if (p.git === 'nunca') regras.push('o git do servidor NÃO se toca (nem reset, nem checkout, nem stash, nem pull): publica-se por troca de pastas')
   if (p.backup) regras.push(`UM backup por publicação, sufixo \`${p.backup}\`: o backup da publicação ANTERIOR sai no mesmo plano; o de antes desta atividade, nunca`)
   if (p.naoTocar?.length) regras.push(`nunca tocar: ${p.naoTocar.map((c) => `\`${c}\``).join(', ')}`)
-  if (p.reload) regras.push(`depois de trocar: \`${p.reload}\` é do Jean (executar_no_ambiente → cartão "Rodei"), e você mede em seguida`)
+  if (p.reload) {
+    regras.push(
+      p.reloadAutomatico
+        ? `depois de trocar: a plataforma roda \`${p.reload}\` sozinha, entre os passos e as conferências do plano; não peça ao Jean, a não ser que a resposta do plano diga que falhou`
+        : `depois de trocar: \`${p.reload}\` é do Jean (executar_no_ambiente → cartão "Rodei"), e você mede em seguida`
+    )
+  }
   if (regras.length) linhas.push(`Regras: ${regras.join(' · ')}.`)
   return linhas.join('\n')
 }

@@ -3179,12 +3179,12 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
-type OpcoesDoPlano = { repositorios: Record<string, string> }
+type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean }
 type ModuloDoPlano = {
-  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean }
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean; reloadAutomatico?: { servico: string; comando: string } }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
   impressaoDigitalLocal?: (pasta: string) => string | null
-  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number; reload?: { ok: boolean; comando: string; saida: string } }>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
@@ -7545,7 +7545,8 @@ export function criarFerramentasArquiteta(
     }
     const avisoSemNovidade = semNovidade.length ? `\n\n⚠ Sem novidade: ${semNovidade.map((d) => `\`${d}\``).join(', ')} ${semNovidade.length > 1 ? 'são idênticos' : 'é idêntico'} ao que esta atividade já publicou (mesma impressão digital).` : ''
     const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
-    const cartao = `${textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)}${avisoSemNovidade}`
+    const avisoDoReload = avaliado.reloadAutomatico && planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? []) ? `\n\nDepois dos passos e antes das conferências, a plataforma roda \`${avaliado.reloadAutomatico.comando}\`.` : ''
+    const cartao = `${textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)}${avisoDoReload}${avisoSemNovidade}`
     // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
     // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
     // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
@@ -7573,7 +7574,8 @@ export function criarFerramentasArquiteta(
       opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: false })
       return texto(mensagem)
     }
-    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
+    const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
+    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo })
     let faseAbertaPelaPublicacao = ''
     let avisoDeReload = ''
     if (!r.recusado) {
@@ -7588,9 +7590,15 @@ export function criarFerramentasArquiteta(
       const digitais = digitaisDosEnvios(lista.flatMap((p, i) => (p.tipo === 'enviar' ? [{ destino: p.destino ?? '', saida: String((r.passos as Array<{ saida?: unknown }>)[i]?.saida ?? '') }] : [])))
       registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, passosRodaram, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}), ...(Object.keys(digitais).length ? { digitais } : {}) })
       // 04/11 (item 4): trocar código num servidor com opcache sem revalidação não vale até o reload (a QA gastou 2 rodadas contra o código velho).
-      if (passosRodaram && avaliado.reloadAposPublicar && planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])) {
+      if (passosRodaram && r.reload?.ok) {
+        // 04/11: o reload já rodou, antes das conferências acima. Limpa também o que uma publicação anterior tenha deixado pendente.
+        atividades.confirmarReload(ambiente)
+        opts.emitir({ event: 'reload-automatico', ator: atorDaSessao(), ambiente, ok: true, comando: r.reload.comando })
+        avisoDeReload = `\n\nReload automático em "${ambiente}": \`${r.reload.comando}\` rodou antes das conferências.${r.reload.saida ? ` Processos agora:\n${fimDaSaida(r.reload.saida, 600)}` : ''}`
+      } else if (passosRodaram && avaliado.reloadAposPublicar && trocaCodigo) {
+        if (r.reload) opts.emitir({ event: 'reload-automatico', ator: atorDaSessao(), ambiente, ok: false, comando: r.reload.comando, saida: r.reload.saida.slice(0, 300) })
         atividades.marcarReloadPendente(ambiente, avaliado.reloadAposPublicar)
-        avisoDeReload = `\n\n⚠ O código em "${ambiente}" foi trocado e o servidor pode continuar servindo o anterior (opcache). Peça agora ao Jean, por executar_no_ambiente: \`${avaliado.reloadAposPublicar}\` (é dele; vira o cartão "Rodei"). Depois do "Rodei", meça que o servidor serve o código novo com uma conferência funcional. entregar_para_qa e o merge recusam enquanto esse reload estiver pendente.`
+        avisoDeReload = `\n\n${r.reload ? `⚠ O reload automático falhou: ${r.reload.saida.slice(0, 300)}\n\n` : ''}⚠ O código em "${ambiente}" foi trocado e o servidor pode continuar servindo o anterior (opcache). Peça agora ao Jean, por executar_no_ambiente: \`${avaliado.reloadAposPublicar}\` (é dele; vira o cartão "Rodei"). Depois do "Rodei", meça que o servidor serve o código novo com uma conferência funcional. entregar_para_qa e o merge recusam enquanto esse reload estiver pendente.`
       }
       faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
       atividades.registrarObservacao()

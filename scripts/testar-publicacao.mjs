@@ -71,7 +71,7 @@ writeFileSync(
       if (script.includes('JA_EXISTE')) { process.stderr.write('mkdir: cannot create directory: File exists\\n'); process.exit(1) }
       process.stdout.write((n > 0 ? '2' : '0') + '\\n'); process.exit(0)
     })
-  } else if (script.includes('FALHA')) {
+  } else if (script.includes('FALHA') || script.includes('reload falha-fpm')) {
     process.stderr.write('falha simulada do servidor\\n'); process.exit(3)
   } else if (script.includes('cat versao.txt')) {
     process.stdout.write('6.6.0.1\\n'); process.exit(0)
@@ -1203,6 +1203,55 @@ try {
     ok('a prova registra de onde veio o ok', readdirSync(join(L.pasta(), 'provas')).some((d) => d.startsWith('publicacao-')))
     const emProducao = await L.chamarCru('publicar_no_ambiente', { ambiente: 'producao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
     ok('ambiente sem a marca continua sem passe', cartoes() === antes && emProducao.erro, emProducao.texto)
+  }
+
+  // ============================================================================================ 04/11
+  console.log('\n04/11) reload automático: só com a marca da ficha, o comando exato, antes das conferências')
+  {
+    const receita = (reload, extra = {}) => AMBIENTES({ publicaNoOkDoPlano: true, publicacao: { receita: ['um passo'], reload, reloadAutomatico: true, ...extra } })
+    const montar = async (ambientes) => {
+      const L = laboratorio({ ambientes })
+      await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Reload automático', objetivo: 'provar o reload sem cartão' })
+      await L.chamar('definir_fases', { fases: [{ nome: 'colocar no ar', instrucao: 'teste seco: um plano', teste: 'nada a testar, é teste seco', depende: [], tipo: 'ambiente' }], ...PRONTO })
+      await L.chamar('aprovar_plano', APROVAR)
+      return L
+    }
+    const plano = (L) => L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    {
+      const L = await montar(receita('sudo systemctl reload php8.5-fpm'))
+      limparLog()
+      const r = await plano(L)
+      const ssh = chamadasAoSsh()
+      const iReload = ssh.findIndex((l) => l.includes('sudo -n systemctl reload php8.5-fpm'))
+      const iConferencia = ssh.findIndex((l) => l.includes('cat versao.txt'))
+      ok('o reload roda com sudo -n, depois dos passos e antes das conferências', iReload > 0 && iConferencia > iReload, ssh.join(' | '))
+      ok('e mede os processos do PHP em seguida', ssh[iReload + 1]?.includes('ps -o pid,lstart,comm -C php-fpm8.5'), ssh.join(' | '))
+      ok('a resposta conta o reload e nada fica pendente', r.texto.includes('Reload automático em "homologacao"') && !L.estado().reloadsPendentes, r.texto)
+    }
+    {
+      const L = await montar(receita('sudo systemctl reload falha-fpm'))
+      const r = await plano(L)
+      ok('se o reload falha: a publicação conta, o reload fica pendente e volta a ser do Jean', r.texto.includes('O reload automático falhou') && L.estado().reloadsPendentes?.homologacao === 'sudo systemctl reload falha-fpm', r.texto)
+    }
+    {
+      const L = await montar(receita('sudo systemctl reload php8.5-fpm; rm -rf /'))
+      limparLog()
+      await plano(L)
+      ok('comando fora da forma exata não roda sozinho', !chamadasAoSsh().some((l) => l.includes('sudo')), chamadasAoSsh().join(' | '))
+      ok('e fica pendente, como antes', !!L.estado().reloadsPendentes?.homologacao)
+    }
+    {
+      const L = await montar(AMBIENTES({ publicaNoOkDoPlano: true, publicacao: { receita: ['um passo'], reload: 'sudo systemctl reload php8.5-fpm' } }))
+      limparLog()
+      await plano(L)
+      ok('sem a marca na ficha: nenhum sudo, e o reload fica pendente', !chamadasAoSsh().some((l) => l.includes('sudo')) && !!L.estado().reloadsPendentes?.homologacao)
+    }
+    {
+      const L = await montar(receita('sudo systemctl reload php8.5-fpm'))
+      limparLog()
+      await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [{ tipo: 'comando', comando: 'chmod -R g+w 6.6.0' }], conferir: CONFERIR_BOM })
+      ok('plano que não troca código não faz reload', !chamadasAoSsh().some((l) => l.includes('sudo')), chamadasAoSsh().join(' | '))
+    }
   }
 } finally {
   site.closeAllConnections?.()

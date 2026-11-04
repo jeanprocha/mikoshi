@@ -1075,7 +1075,8 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
     // 04/11 (item 4): o `reload` da receita é o que torna o código novo visível (opcache sem revalidação); a Arquiteta marca a atividade até o Jean rodar.
     ...(typeof amb.publicacao?.reload === 'string' && amb.publicacao.reload.trim() ? { reloadAposPublicar: amb.publicacao.reload.trim() } : {}),
     ...(Array.isArray(amb.escritaExtra) ? { escritaExtra: amb.escritaExtra } : {}),
-    ...(amb.publicaNoOkDoPlano === true ? { publicaNoOkDoPlano: true } : {})
+    ...(amb.publicaNoOkDoPlano === true ? { publicaNoOkDoPlano: true } : {}),
+    ...(reloadAutomaticoDaFicha(amb) ? { reloadAutomatico: reloadAutomaticoDaFicha(amb) } : {})
   }
 }
 
@@ -1124,6 +1125,27 @@ function rodarBuildLocal(item) {
 }
 
 /**
+ * 04/11: o único `systemctl` que a plataforma roda, e só quando a ficha marca `publicacao.reloadAutomatico` e o comando é exatamente
+ * `sudo systemctl reload <serviço>`. O "piso permanente" da guarda continua valendo para todo o resto: isto não passa por `comandoRemotoDeEscrita`,
+ * e nenhum agente escolhe o comando, que vem da ficha. `sudo -n`: sem a regra no servidor ele falha na hora, em vez de esperar senha. `null` = desligado. Pura.
+ */
+export function reloadAutomaticoDaFicha(amb) {
+  if (amb?.publicacao?.reloadAutomatico !== true || typeof amb.publicacao.reload !== 'string') return null
+  const m = /^sudo systemctl reload ([a-z0-9][a-z0-9.@_-]*)$/.exec(amb.publicacao.reload.trim())
+  if (!m) return null
+  const php = /^php(\d+\.\d+)-fpm$/.exec(m[1])
+  return { servico: m[1], comando: `sudo -n systemctl reload ${m[1]}`, medir: php ? `ps -o pid,lstart,comm -C php-fpm${php[1]}` : null }
+}
+
+/** O reload e a medida dele, dentro da VPN do plano. O motivo de falhar volta na saída; a publicação em si já aconteceu. */
+async function rodarReloadAutomatico(alvo, reload) {
+  const r = await leituraSemVpn(alvo, reload.comando)
+  if (!r.ok) return { ok: false, comando: reload.comando, saida: r.saida }
+  const medida = reload.medir ? await leituraSemVpn(alvo, reload.medir) : null
+  return { ok: true, comando: reload.comando, saida: medida?.saida ?? '' }
+}
+
+/**
  * Roda o plano JÁ APROVADO pelo Jean (o ok é da ferramenta; esta função nunca é chamada sem ele, e por isso não tem CLI).
  * A guarda roda de novo (a ficha do ambiente pode ter mudado entre a pergunta e o ok). Uma subida de VPN para tudo. Para no
  * primeiro passo que falha — os seguintes ficam `nao-rodou` — e NÃO desfaz nada. Só com todos os passos ok roda as
@@ -1154,6 +1176,15 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
       feitos.push({ n: item.n, tipo: item.tipo, rotulo: item.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: r.truncado, duracaoMs: agora() - t0 })
       if (!r.ok) parou = true
     }
+    // Antes das conferências: uma conferência funcional só prova o código novo depois do reload (opcache sem revalidação).
+    let reload = null
+    if (!parou && opcoes?.reloadDepoisDosPassos === true && plano.reloadAutomatico) {
+      try {
+        reload = await rodarReloadAutomatico({ host: plano.host, pasta: plano.pasta }, plano.reloadAutomatico)
+      } catch (e) {
+        reload = { ok: false, comando: plano.reloadAutomatico.comando, saida: `erro inesperado: ${e?.message ?? String(e)}` }
+      }
+    }
     const conferidas = []
     for (const c of plano.conferencias) {
       if (parou) {
@@ -1182,7 +1213,7 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
       }
       conferidas.push({ n: c.n, tipo: c.tipo, rotulo: c.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: Boolean(r.truncado), duracaoMs: agora() - t0 })
     }
-    return { ok: !parou && conferidas.every((c) => c.ok), saida: '', truncado: false, duracaoMs: 0, passos: feitos, conferencias: conferidas }
+    return { ok: !parou && conferidas.every((c) => c.ok), saida: '', truncado: false, duracaoMs: 0, passos: feitos, conferencias: conferidas, ...(reload ? { reload } : {}) }
   })
 
   // A VPN do projeto não subiu: `comVpn` devolve só o motivo, sem rodar `operar` — nenhum passo rodou.

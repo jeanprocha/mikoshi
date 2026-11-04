@@ -268,6 +268,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
       ...(p.naoTocar ? { naoTocar: p.naoTocar as string[] } : {}),
       ...(p.git === 'nunca' ? { git: 'nunca' as const } : {}),
       ...(p.reload ? { reload: p.reload as string } : {}),
+      // Produção nunca, nem por engano na ficha: a régua é a mesma de `provaSemCartao` (o nome contém "prod").
+      ...(p.reload && p.reloadAutomatico === true && !/prod/i.test(nome) ? { reloadAutomatico: true } : {}),
       ...(p.backup ? { backup: p.backup as string } : {})
     }
   }

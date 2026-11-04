@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-04 20:00
+Com `publicacao.reloadAutomatico` na ficha, o plano roda o reload sozinho, depois dos passos e antes das conferências. Só se ele falhar o reload volta a ser cartão do Jean.
+
 ## 2026-11-04 18:00
 `caderno.md`: PO, Arquiteta e techlead anotam com `anotar_no_caderno` o que o próximo papel precisaria redescobrir; ele vem na abertura.
 Sessão: sem fork; retoma só com cache vivo e até 100 mil tokens. Cada perna só enxerga as ferramentas dela. Só teste vermelho sobe o modelo.
