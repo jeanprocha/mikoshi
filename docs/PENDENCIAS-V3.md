@@ -361,6 +361,8 @@ Provas secas: `test:lote-0211` (33), `testar-documentador`, `testar-agentes-ferr
 | 1.61 | Ficha `teste05` sem `publicacao`: o reload do C5 não fica pendente sozinho. O parser exige `receita` junto do `reload`. | Jean dita a receita | Publicar no teste05 pede o reload. |
 | 1.62 | Ficha `homologacao` sem `provaSemCartao`: a pasta precisa existir no servidor, fora da raiz web. | Jean ou atividade da REIN | Script de prova tem para onde ir. |
 | 1.63 | Molde com comentários p-1 e p-2 na REIN. | atividade da REIN | O molde não ensina o comentário proibido. |
+| 1.64 | Encurtar as descrições das ferramentas maiores (`definir_fases` 15 KB, `acrescentar_fase` 12 KB, `aprovar_spec` 10 KB) e o pacote curto de nova tentativa do dev. | plataforma | Decidir depois da medição na 2.2. |
+| 1.65 | `sudo` sem senha só para o reload (0.7): tira os 2 cartões de reload (119 min no Serviço). | Jean, com a Rein | O reload roda dentro do plano de publicação. |
 
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 

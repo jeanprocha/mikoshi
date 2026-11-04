@@ -12,7 +12,8 @@
  *  6. O teto da QA conta as rodadas que o Jean liberou.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -41,6 +42,7 @@ const P = await import(bundlar('src/main/publicacaoNoAr.ts', 'publicacao'))
 const I = await import(bundlar('src/main/indiceDoAmbiente.ts', 'indice'))
 const A = await import(bundlar('src/main/atividades.ts', 'atividades'))
 const F = await import(bundlar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento'))
+const Q = await import(bundlar('src/main/arquiteta.ts', 'arquiteta'))
 const Am = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
 
 console.log('\n(1) Rastro da plataforma')
@@ -135,6 +137,42 @@ console.log('\n(6) Teto da QA')
 {
   ok('sem extra, o teto é o de sempre', A.limiteDeRodadasDaQa({ qa: { rodada: 2 } }) === A.LIMITE_DE_RODADAS_DA_QA)
   ok('cada rodada liberada soma um', A.limiteDeRodadasDaQa({ qa: { rodadasExtras: 1 } }) === A.LIMITE_DE_RODADAS_DA_QA + 1)
+}
+
+
+console.log('\n(7) O caderno')
+{
+  const home = mkdtempSync(join(tmpdir(), 'lote-0411-'))
+  const pasta = join(home, 'proj')
+  mkdirSync(join(pasta, '.IA'), { recursive: true })
+  const svc = new A.AtividadeService({ home, projeto: { apelido: 'lab', pasta }, aoMudar: () => {} })
+  ok('sem atividade: recusa', !svc.anotarNoCaderno('PO', 'x').ok)
+  svc.iniciar('Trabalho de teste', 'Objetivo do teste')
+  const a = svc.obterAtiva()
+  if (a) {
+    const caminho = join(a.pasta, 'caderno.md')
+    ok('anota com quem e quando', svc.anotarNoCaderno('PO', 'O catálogo vem do legado.').ok && /## PO · \d\d\/\d\d \d\d:\d\d/.test(readFileSync(caminho, 'utf8')))
+    ok('acumula', svc.anotarNoCaderno('Arquiteta', 'Usa o molde da peça.').ok && readFileSync(caminho, 'utf8').includes('O catálogo vem do legado.') && readFileSync(caminho, 'utf8').includes('molde da peça'))
+    ok('nota vazia é recusada', !svc.anotarNoCaderno('PO', '   ').ok)
+    ok('nota longa é recusada', !svc.anotarNoCaderno('PO', 'x'.repeat(A.TETO_DA_NOTA_DO_CADERNO + 1)).ok)
+    for (let i = 0; i < 5; i++) svc.anotarNoCaderno('Techlead', 'y'.repeat(A.TETO_DA_NOTA_DO_CADERNO))
+    const cheio = svc.anotarNoCaderno('Techlead', 'z'.repeat(2400))
+    ok('passou do teto: pede o resumo', !cheio.ok && /substituir_tudo/.test(cheio.mensagem), cheio.mensagem)
+    ok('a resposta do Jean nunca é recusada', svc.anotarNoCaderno('Jean', 'a OS é a 1021', { daPlataforma: true }).ok && readFileSync(caminho, 'utf8').includes('a OS é a 1021'))
+    ok('o resumo troca tudo', svc.anotarNoCaderno('Arquiteta', 'Resumo do que vale.', { substituirTudo: true }).ok && !readFileSync(caminho, 'utf8').includes('yyyy') && readFileSync(caminho, 'utf8').includes('Resumo do que vale.'))
+  } else ok('abriu a atividade do teste', false)
+  ok('a resposta sem texto próprio não vai ao caderno', Q.complementoDaResposta([{ rotulo: 'Sim', porque: 'Segue.' }], 'Sim — Segue.') === '' && Q.complementoDaResposta(undefined, 'Aprovado pela tela.') === '')
+  ok('o que o Jean escreveu vai, sem o texto do botão', Q.complementoDaResposta([{ rotulo: 'Sim', porque: 'Segue.' }], 'Sim — Segue. A OS é a 1021') === 'A OS é a 1021')
+}
+
+console.log('\n(8) Modelo, publicação e documentador')
+{
+  ok('teste vermelho sobe o degrau', Q.tentativaParaOModelo({ tentativa: 2, testeAnteriorFalhou: true }) === 2)
+  ok('tentativa por texto ou guarda não sobe', Q.tentativaParaOModelo({ tentativa: 5 }) === 1)
+  const fases = [{ tipo: 'ambiente' }]
+  ok('o ok do plano diz o que autoriza', /homologacao e teste05 rodam sem novo cartão/.test(Q.avisoDePublicacaoNoOk(fases, () => ({ homologacao: { publicaNoOkDoPlano: true }, teste05: { publicaNoOkDoPlano: true }, producao: {} }))))
+  ok('plano sem fase de ambiente não fala disso', Q.avisoDePublicacaoNoOk([{}], () => ({ homologacao: { publicaNoOkDoPlano: true } })) === '')
+  ok('ficha ilegível não derruba o cartão', Q.avisoDePublicacaoNoOk(fases, () => { throw new Error('x') }) === '')
 }
 
 console.log(`\n${total - falhas}/${total} ok`)

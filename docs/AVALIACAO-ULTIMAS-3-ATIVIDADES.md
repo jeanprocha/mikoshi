@@ -5,7 +5,7 @@ Atividades: **Serviço** (2.1 + 3.3), **Pedido** (o texto da 2.1) e **Dados fict
 Fontes: `npm run medir`, os eventos `sessao.jsonl`, os 60 prompts da pasta `prompts/` (a estrutura de todos; o texto de um ou dois por papel) e as sessões do chat.
 
 Limites:
-- Os valores em US$ são estimativas pelo preço da API. O chat não registra custo: calculei pelos tokens, no preço do Opus.
+- Os valores em US$ são estimativas pelo preço da API. O do chat vem do evento `turno-fim`, que nenhum relatório mostrava.
 - As economias são contas minhas, e parte delas se sobrepõe. Só uma atividade real mede de verdade.
 - O peso das ferramentas foi medido de forma indireta (§2, item 2).
 
@@ -16,7 +16,7 @@ Limites:
 | Custo | US$ 92,90 | US$ 10,18 | US$ 7,80 | ≤ 15 |
 | Condução | 53% | 56% | 62% | ≤ 25% |
 | Fundo (historiador, juiz, documentador) | US$ 6,39 | US$ 1,34 | US$ 0,93 | — |
-| Chat da atividade (estimado, fora do total) | **US$ 83** | US$ 0,56 | US$ 2,40 | — |
+| Chat da atividade (fora do total) | **US$ 91,16** | ~US$ 0,56 | ~US$ 2,40 | — |
 | Trabalho sem espera | 4h55 | 38 min | 22 min | ≤ 60 min |
 | Esperando o Jean | 22h19 (82%) | 35 min | 6h54 | — |
 | Cartões ao Jean | 26 | 2 | 4 | ≤ 4 |
@@ -30,10 +30,10 @@ Limites:
 | # | Vazamento | Medida | Causa | Economia estimada no Serviço |
 |---|---|---|---|---|
 | 1 | **Retomar uma sessão fria reescreve o contexto inteiro no cache** | 19 reescritas acima de 50 mil tokens, na Arquiteta e no techlead: US$ 24,70. Na Arquiteta são US$ 19,13, ou 67% do custo dela. Cada triagem pagou até US$ 2,19 só para abrir | O cache expira enquanto o cartão espera, ou o contrato do momento muda. A retomada acontece mesmo assim (item 8 de 28/10, `decidirSessaoDaPerna`). As 6 triagens custaram US$ 16,65 | ~US$ 15 (junto com o item 3) |
-| 2 | **Todas as 48 ferramentas parecem ir em toda perna** | Os esquemas somam 181 mil caracteres (~53 mil tokens). A PO abre com 84 mil tokens, embora use 9 ferramentas (~10 mil). PO e Arquiteta, e também QA e techlead, compartilham o mesmo início de 62 mil tokens | Evidência indireta: se a lista fosse por papel, esse início não seria igual. O bloqueio por `disallowedTools` impede a chamada, mas não parece reduzir o que é enviado. **Confirmar primeiro** | ~US$ 9. Nas pequenas, ~15% |
+| 2 | **Todas as 48 ferramentas vão em toda perna** (medido depois, ver §11) | Os esquemas somam 181 mil caracteres (~53 mil tokens). A PO abre com 84 mil tokens, embora use 9 ferramentas (~10 mil). PO e Arquiteta, e também QA e techlead, compartilham o mesmo início de 62 mil tokens | Evidência indireta: se a lista fosse por papel, esse início não seria igual. O bloqueio por `disallowedTools` impede a chamada, mas não parece reduzir o que é enviado. **Confirmar primeiro** | ~US$ 9. Nas pequenas, ~15% |
 | 3 | **O techlead nasce por fork com o contexto do plano** | Nasce com 209 mil tokens e chega a 427 mil, média de 270 mil. A leitura de cache é ~60% do custo dele (US$ 17,49). Mesmo assim fez 28 `observar_projeto` | O fork foi feito para evitar reler, e não evitou | ~US$ 6 |
 | 4 | **A compactação nunca roda** | 0 compactações nas 3 atividades e no chat | A conta de 28/10 supõe janela de 200 mil. O contexto passou de 400 mil sem compactar, então a janela real é maior e o gatilho nunca chega | Viabiliza 1 e 3 |
-| 5 | **O chat chegou a 679 mil tokens** | 68 turnos, 376 chamadas em Opus, 137 milhões de tokens lidos. O turno passou de US$ 0,11 a ~US$ 2. 303 Bash | Sem teto de contexto, e o custo não aparece em lugar nenhum | ~US$ 55 |
+| 5 | **O chat chegou a 679 mil tokens** | 68 turnos, 376 chamadas em Opus, 137 milhões de tokens lidos. O turno passou de US$ 0,11 a ~US$ 2. 303 Bash | Sem teto de contexto, e o custo não aparece em nenhum relatório | ~US$ 55 |
 | 6 | **A nova tentativa sobe para Opus mesmo quando a falha é de texto** | Fases 4 e 5: da segunda à quinta tentativa com o dev em Opus, várias só para trocar comentário | `modeloSugeridoParaFase` não olha o motivo da falha | ~US$ 3 |
 | 7 | **O historiador chama modelo 104 vezes** | US$ 6,19 só no Serviço | Escreve a cada marco; o `historico.md` é pouco lido | ~US$ 5 |
 
@@ -160,3 +160,20 @@ Nas 4h55 sem espera: modelo 2h15, ferramentas 2h39 (fases 1h48, `observar_projet
 2. **Publicação em `homologacao` e `teste05` aprovada no ok do plano?** Recomendo que sim, só nesses dois ambientes de teste. Merge, SPEC e plano seguem como cliques dele. Muda a regra de 22/10, que inclui o Executar.
 3. **Teto de contexto no chat, com sessão nova acima de ~150 mil?** Recomendo que sim, mantendo o Opus.
 4. **Pedir à Rein o `sudo` sem senha só para o reload?** Recomendo que sim.
+
+## 11. O que foi decidido e aplicado depois (04/11)
+
+O Jean escolheu o caderno em vez da sessão única (a simulação deu US$ 42 a US$ 132 para a sessão única no Serviço, contra US$ 18,73), e aprovou a onda 1, a publicação no ok do plano e o teto do chat.
+
+- **Ferramentas:** medição real em Haiku com 12 ferramentas. `disallowedTools` e `allowedTools` mantêm 13.924 tokens; `.disable()` no servidor reduz para 4.673. Agora cada perna liga só as dela.
+- **Caderno:** `caderno.md` por atividade, com `anotar_no_caderno`. Vai na abertura de PO, Arquiteta e techlead. A plataforma anota sozinha as respostas do Jean, as decisões do plano e as da triagem.
+- **Sessões:** sem fork; retoma só com cache vivo (30 min) e contexto até 100 mil tokens.
+- **Prompts:** sem o bloco do Claude Code e as regras velhas no dev; a PO sem mapa de testes e sem chamadas ao ambiente; triagem, revisão e fechamento só com o que usam; sem rodadas de teste nas últimas atividades.
+- **Modelo:** só teste vermelho sobe o degrau.
+- **Fase de medição:** pode nascer no plano, e o `julgar_fase` não exige padrões nela.
+- **Historiador:** a seção da fase sai dos eventos, sem modelo.
+- **Documentador:** teto proporcional às notas, nada fica em stage, falha avisa o Jean, e o que é de repositório restrito vai para o dono.
+- **Publicação:** ambiente com `publicaNoOkDoPlano` na ficha roda o plano sem cartão depois do ok do plano, e o cartão do plano avisa. Fora disso, segue com cartão.
+- **Chat:** acima de 150 mil tokens, escreve a passagem e segue em sessão nova, com o Opus. O `medir` mostra o custo do chat. Na tela não, porque o Jean tirou o custo do rodapé do chat.
+
+**Ficou de fora:** encurtar as descrições das ferramentas maiores e o pacote curto de nova tentativa do dev. Com as ferramentas por papel, ficam para depois da medição na 2.2.

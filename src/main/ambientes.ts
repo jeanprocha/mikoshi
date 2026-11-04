@@ -102,6 +102,8 @@ export type Ambiente = {
   escrita?: boolean
   /** Raízes onde a escrita pode cair além de `pasta` (ex.: a pasta do site). A leitura extra não vale para escrever. */
   escritaExtra?: string[]
+  /** 04/11: decisão do Jean: neste ambiente de teste, o plano de publicação fica aprovado no ok do plano da atividade, sem cartão próprio. */
+  publicaNoOkDoPlano?: boolean
   /**
    * A RECEITA de publicação deste ambiente, como dado (PENDENCIAS-V3 1.31, 30/10): os passos em prosa que o Jean ditava em
    * cartão a cada atividade, mais as regras duras que a plataforma aplica sozinha — build obrigatório antes de publicar
@@ -283,6 +285,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(convencaoBranch ? { convencaoBranch } : {}),
     ...(v.escrita === true ? { escrita: true } : {}),
     ...(escritaExtra ? { escritaExtra } : {}),
+    // Produção nunca, nem por engano na ficha: a régua é a mesma de `provaSemCartao` (o nome contém "prod").
+    ...(v.publicaNoOkDoPlano === true && !/prod/i.test(nome) ? { publicaNoOkDoPlano: true } : {}),
     ...(publicacao ? { publicacao } : {})
   }
 }

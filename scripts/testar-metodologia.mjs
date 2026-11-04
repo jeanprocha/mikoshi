@@ -372,14 +372,14 @@ const IDIOMA = 'Escreva tudo em português do Brasil, inclusive a `description` 
     }
 
     // O especialista e a regra de idioma: SÓ o executor.
-    conferir('novo: o especialista vai SO para o executor', m.executor.includes('SENTINELA-ESPECIALISTA') && [m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('SENTINELA-ESPECIALISTA')))
+    conferir('novo: nenhum contrato leva o especialista (04/11)', [m.executor, m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('SENTINELA-ESPECIALISTA')))
     conferir('novo: a regra de idioma fecha o executor e nao fecha mais os outros', m.executor.trimEnd().endsWith(IDIOMA) && [m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes(IDIOMA)))
 
     // comporContrato: núcleo + contrato do papel; o especialista só no executor.
     for (const papel of ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
       const c = comporContrato(m, papel)
       conferir(`comporContrato('${papel}') comeca pelo nucleo e traz o contrato do papel`, c.startsWith(m.nucleo) && c.includes(m[papel]) && c === `${m.nucleo}\n\n${m[papel]}`, c.slice(0, 200))
-      conferir(`comporContrato('${papel}') ${papel === 'executor' ? 'traz' : 'nao traz'} o especialista`, c.includes('SENTINELA-ESPECIALISTA') === (papel === 'executor'))
+      conferir(`comporContrato('${papel}') nao traz o especialista`, !c.includes('SENTINELA-ESPECIALISTA'))
     }
 
     // O momento recorta o contrato da arquiteta: cada sessão recebe só o seu.
@@ -508,10 +508,10 @@ const IDIOMA = 'Escreva tudo em português do Brasil, inclusive a `description` 
     conferir('real: o revisor manda nao repetir o que a QA provou', m.revisor.includes('`qa.json`') && m.revisor.includes('não repita o que a QA já provou'))
     conferir('real: o revisor mantem o veredito por nivel e a secao do git cego (como situacional)', m.revisor.includes('`[bloqueia]`') && (m.situacionais['revisor:git-cego'] ?? '').includes('Diga que estava cego'))
     conferir('real: o nucleo traz a regra de idioma e o executor tambem a leva no fim', m.nucleo.includes('Português do Brasil') && m.executor.trimEnd().endsWith(IDIOMA))
-    conferir('real: o especialista so no executor', m.executor.includes('O que o Claude Code sabe fazer') && [m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('O que o Claude Code sabe fazer')))
+    conferir('real: nenhum contrato leva o especialista (04/11)', [m.executor, m.nucleo, m.po, m.arquiteta, m.techlead, m.qa, m.revisor].every((c) => !c.includes('O que o Claude Code sabe fazer')))
     for (const papel of ['po', 'arquiteta', 'techlead', 'executor', 'qa', 'revisor']) {
       conferir(`real: comporContrato('${papel}') = nucleo + contrato`, comporContrato(m, papel) === `${m.nucleo}\n\n${m[papel]}`)
-      conferir(`real: comporContrato('${papel}') ${papel === 'executor' ? 'traz' : 'nao traz'} o especialista`, comporContrato(m, papel).includes('O que o Claude Code sabe fazer') === (papel === 'executor'))
+      conferir(`real: comporContrato('${papel}') nao traz o especialista`, !comporContrato(m, papel).includes('O que o Claude Code sabe fazer'))
     }
 
     // O contrato antigo: existe no fim do arquivo (para comparar) e nao entra em nenhuma carga.

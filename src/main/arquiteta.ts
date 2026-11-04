@@ -24,6 +24,8 @@ import {
   gateUnico,
   ehPerguntaDoCheckpointDeFases,
   LIMITE_DE_RODADAS_DA_QA,
+  TETO_DA_NOTA_DO_CADERNO,
+  TETO_DO_CADERNO,
   limiteDeRodadasDaQa,
   limiteDeReviewsFinais,
   listaDosAchadosAbertos,
@@ -472,6 +474,15 @@ export function modeloSugeridoParaFase(
  * ela ver que foi ignorado (mesma régua do review final ignorando um modelo
  * pedido abaixo de Opus, `avisoModeloIgnorado` em `revisar_mudanca`).
  */
+/**
+ * A tentativa que conta para a régua do modelo. 04/11: só o teste vermelho sobe o degrau. Nas fases 4 e 5 do serviço, da 2ª à 5ª tentativa foram
+ * em Opus para trocar comentário, e US$ 12 foram embora nisso. Fora do teste vermelho, quem pede um modelo maior é o techlead (`modelo`).
+ */
+export function tentativaParaOModelo(fase: { tentativa: number; impasse?: unknown; testeAnteriorFalhou?: boolean }): number {
+  if (!fase.testeAnteriorFalhou) return 1
+  return fase.impasse ? Math.max(1, fase.tentativa - 1) : fase.tentativa
+}
+
 export function resolverModeloDaFase(
   instrucao: string,
   tentativa: number,
@@ -3170,7 +3181,7 @@ type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
 type OpcoesDoPlano = { repositorios: Record<string, string> }
 type ModuloDoPlano = {
-  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[] }
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
   impressaoDigitalLocal?: (pasta: string) => string | null
   executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
@@ -6402,9 +6413,49 @@ function lerValorDoEnv(caminho: string, chave: string): string {
     .replace(/^["']|["']$/g, '')
 }
 
+/** O que o ok do plano passa a autorizar: o Jean precisa ler isto no cartão, porque não verá outro cartão de publicação. Pura. */
+export function avisoDePublicacaoNoOk(fases: ReadonlyArray<{ tipo?: string }>, ler: () => Record<string, { publicaNoOkDoPlano?: boolean }>): string {
+  if (!fases.some((f) => f.tipo === 'ambiente')) return ''
+  let nomes: string[] = []
+  try {
+    nomes = Object.entries(ler()).filter(([, amb]) => amb.publicaNoOkDoPlano === true).map(([nome]) => nome)
+  } catch {
+    return ''
+  }
+  return nomes.length ? `\n\n**Com este ok, as publicações em ${nomes.join(' e ')} rodam sem novo cartão.** O merge continua sendo seu.` : ''
+}
+
+/** O que o Jean escreveu num cartão, sem o texto padrão do botão. Vazio se ele só clicou. Pura. */
+export function complementoDaResposta(opcoes: ReadonlyArray<{ rotulo: string; porque?: string }> | undefined, resposta: string): string {
+  let t = String(resposta ?? '').trim()
+  if (t === 'Aprovado pela tela.') return ''
+  for (const o of opcoes ?? []) {
+    const padrao = o.porque ? `${o.rotulo} — ${o.porque}` : o.rotulo
+    if (t.startsWith(padrao)) {
+      t = t.slice(padrao.length).trim()
+      break
+    }
+  }
+  return t
+}
+
 export function criarFerramentasArquiteta(
-  opts: OpcoesArquiteta
+  optsDaPonte: OpcoesArquiteta
 ): ReturnType<typeof criarServidorEstrito> {
+  // 04/11: o que o Jean responde em qualquer cartão vai para o caderno, sem depender de quem perguntou lembrar de anotar.
+  const opts: OpcoesArquiteta = {
+    ...optsDaPonte,
+    perguntar: async (p) => {
+      const r = await optsDaPonte.perguntar(p)
+      try {
+        const complemento = complementoDaResposta(p.opcoes, r.texto)
+        if (complemento) atividades.anotarNoCaderno('Jean', `No cartão "${String(p.rotulo ?? p.tipo).slice(0, 80)}": ${complemento.slice(0, 1500)}`, { daPlataforma: true })
+      } catch {
+        // O caderno nunca atrapalha a resposta.
+      }
+      return r
+    }
+  }
   const atividades = new AtividadeService({
     home: opts.home,
     projeto: opts.projeto,
@@ -7176,7 +7227,7 @@ export function criarFerramentasArquiteta(
     // PENDENCIAS-V3 1.33: a tentativa que terminou em IMPASSE não sobe o modelo — o dev não falhou por falta de capacidade, a instrução é
     // que não se cumpria (a fase 15 da quinta atividade da REIN: Opus não faria a fórmula sem estado existir). A que roda depois da
     // triagem conta como a mesma tentativa para a régua do modelo.
-    const resolvido = resolverModeloDaFase(instrucaoFinal, fase.impasse ? Math.max(1, fase.tentativa - 1) : fase.tentativa, modelo)
+    const resolvido = resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo)
     const modeloEfetivo = resolvido.modelo
 
     // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
@@ -7498,17 +7549,22 @@ export function criarFerramentasArquiteta(
     // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
     // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
     // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
-    const resposta = await opts.perguntar({
-      tipo: 'pergunta',
-      natureza: 'permissao',
-      rotulo: 'Permissão · plano de publicação',
-      texto: cartao,
-      frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
-      opcoes: [
-        { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
-        { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
-      ]
-    })
+    // 04/11 (decisão do Jean): nos ambientes de teste marcados na ficha, o ok do plano da atividade já vale para as publicações. O resto segue com cartão.
+    const aprovadoNoPlano = avaliado.publicaNoOkDoPlano === true && !!a && !['recebida', 'spec', 'plano', 'aguardando-ok'].includes(a.estado)
+    if (aprovadoNoPlano) opts.emitir({ event: 'publicacao-aprovada-no-plano', ator: atorDaSessao(), ambiente, passos: avaliado.itens.length, porque: porque.slice(0, 400) })
+    const resposta = aprovadoNoPlano
+      ? { texto: `${ROTULO_EXECUTAR_O_PLANO} — aprovado no ok do plano da atividade.` }
+      : await opts.perguntar({
+          tipo: 'pergunta',
+          natureza: 'permissao',
+          rotulo: 'Permissão · plano de publicação',
+          texto: cartao,
+          frase: `Tenho um plano de publicação com ${avaliado.itens.length} passos para rodar em ${ambiente}. A lista exata está no cartão.`,
+          opcoes: [
+            { rotulo: ROTULO_EXECUTAR_O_PLANO, porque: `Roda exatamente estes ${avaliado.itens.length} passos, nesta ordem, uma vez, e depois as conferências.` },
+            { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este plano ou propõe outro.' }
+          ]
+        })
     const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
     const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## Resposta do Jean\n\n> ${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
     if (!aprovado) {
@@ -7899,6 +7955,7 @@ export function criarFerramentasArquiteta(
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
                 documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é da arquiteta, no fechamento (`documentar`, decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
+                medicao: z.boolean().optional().describe('Fase de MEDIÇÃO: o dev SÓ roda o comando do campo teste e relata os números, sem tocar em arquivo (ex.: a linha de base da suíte que o Jean pediu).'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
                   .union([z.array(z.string()), z.string()])
@@ -8729,11 +8786,12 @@ export function criarFerramentasArquiteta(
           // Ela é conferida antes do cartão: sem a árvore limpa, o ok não tem onde virar branch.
           const sujas = arvoresSujasAntesDoPlano(opts, a)
           if (sujas) return erro(sujas)
+          const avisoDePublicacao = avisoDePublicacaoNoOk(a.fases, () => lerAmbientes(opts.projeto.pasta))
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',
             natureza: 'aprovacao',
             rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
@@ -8801,6 +8859,7 @@ export function criarFerramentasArquiteta(
           }
           const r = atividades.aprovarPlano()
           if (r.ok) {
+            if (!ehNada(decisoes)) atividades.anotarNoCaderno('Arquiteta', `Decidi no plano: ${decisoes.trim().slice(0, 2000)}`, { daPlataforma: true })
             // G.29: o plano em arquivo ganha o carimbo da aprovação (`aprovadoEm`). Atividade sem plano.json: nada a carimbar.
             const aprovada = atividades.obterAtiva()
             if (aprovada && lerPlano(aprovada.pasta).ok) marcarPlanoAprovado(aprovada.pasta)
@@ -9296,7 +9355,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, p.fase.impasse ? Math.max(1, p.fase.tentativa - 1) : p.fase.tentativa, modelo))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, tentativaParaOModelo(p.fase), modelo))
           // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
           // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
           // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.
@@ -11140,7 +11199,11 @@ ${saida.value.resultado}`
         'responder_triagem',
         DESCRICAO_RESPONDER_TRIAGEM,
         ESQUEMA_RESPONDER_TRIAGEM,
-        async (args) => resposta(responderTriagem(agentes, args, { perguntouDepoisDe: (iso) => ultimaRespostaDoJeanEm >= Date.parse(iso) }))
+        async (args) => {
+          const r = responderTriagem(agentes, args, { perguntouDepoisDe: (iso) => ultimaRespostaDoJeanEm >= Date.parse(iso) })
+          if (r.ok && typeof args.texto === 'string') atividades.anotarNoCaderno('Arquiteta', `Triagem, decisão "${args.decisao}": ${args.texto.trim().slice(0, 1500)}`, { daPlataforma: true })
+          return resposta(r)
+        }
       ),
 
       tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
@@ -11691,7 +11754,7 @@ ${saida.value.resultado}`
             const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
               ? (opts.projeto.repositorios ?? [])
                   .filter((r) => !!a.branches?.[r.nome] || tocouNaFase(r.nome))
-                  .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r), ...(r.somenteLeitura ? { somenteLeitura: true } : {}) }))
+                  .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r), ...(r.somenteLeitura ? { somenteLeitura: true } : {}), ...(r.escritaSoEm?.length ? { escritaSoEm: r.escritaSoEm } : {}) }))
               : [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
             const notas = (para_documentar ?? '').trim()
             try {
@@ -11967,6 +12030,20 @@ ${saida.value.resultado}`
           if (!a) return erro('sem atividade ativa')
           const r = publicarCodigoDaAtividade(opts, a, mensagem, arquivos, repositorio)
           if (r.ok) opts.emitir({ event: 'codigo-publicado', repositorio: repositorio ?? null, resumo: r.mensagem.slice(0, 300) })
+          return r.ok ? texto(r.mensagem) : erro(r.mensagem)
+        }
+      ),
+
+      tool(
+        'anotar_no_caderno',
+        `Escreve no caderno da atividade (\`caderno.md\`), que PO, Arquiteta e techlead recebem na abertura de cada perna. Anote antes de passar a bola o que o próximo papel precisaria redescobrir: a decisão e o porquê, o \`arquivo:linha\` que você conferiu, o que mediu e o que descartou. Não repita plano, SPEC nem estado da atividade. Até ${TETO_DA_NOTA_DO_CADERNO} caracteres por nota e ${TETO_DO_CADERNO} no caderno; passou, reescreva tudo com substituir_tudo: true, mantendo as respostas do Jean.`,
+        {
+          texto: z.string().describe('A nota, curta e direta.'),
+          substituir_tudo: z.boolean().optional().describe('true: troca o caderno inteiro por este texto, o resumo do que ainda vale.')
+        },
+        async ({ texto: nota, substituir_tudo }) => {
+          const quem = { po: 'PO', arquiteta: 'Arquiteta', techlead: 'Techlead', qa: 'QA' }[atorDaSessao()]
+          const r = atividades.anotarNoCaderno(quem, nota, { substituirTudo: substituir_tudo === true })
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)
         }
       ),

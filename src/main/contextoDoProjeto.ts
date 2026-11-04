@@ -169,7 +169,8 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs, esconde
   if (!fs.existsSync(backlog)) return []
   const itens: AtividadeArquivada[] = []
   for (const nome of fs.readdirSync(backlog)) {
-    if (!nome.startsWith(`${apelido}-`) || esconder.has(nome)) continue
+    // 04/11: rodada de teste não é evidência para ninguém: 3 das 6 entradas do prompt eram "(sem resultado registrado)".
+    if (!nome.startsWith(`${apelido}-`) || esconder.has(nome) || /-teste-\d+$/.test(nome)) continue
     const pasta = join(backlog, nome)
     try {
       const a = JSON.parse(fs.readFileSync(join(pasta, 'atividade.json'), 'utf8')) as Record<string, unknown>

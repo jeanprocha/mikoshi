@@ -41,6 +41,11 @@ export const TETO_DO_RESUMO = 600
 export const MODO_DE_PERMISSAO = 'auto'
 /** O acréscimo ao prompt padrão não é contrato: é curto de propósito. 02/11: 3.500 — a regra dos cartões da atividade (C1/C4/C5) cortava a última linha. */
 export const TETO_DO_ACRESCIMO = 5_500
+/**
+ * 04/11: o chat do Serviço chegou a 679 mil tokens e custou US$ 91, com o turno passando de US$ 0,11 a ~US$ 2. A compactação do SDK nunca dispara nessa janela.
+ * Passou disto, o chat escreve a passagem e a conversa segue numa sessão nova, com o mesmo modelo.
+ */
+export const TETO_DE_CONTEXTO_DA_CONVERSA = 150_000
 /** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
 export const ORIGEM_DO_AVISO = 'acompanhamento'
 /**
@@ -228,6 +233,21 @@ const BLOCO_DE_AVALIAR_CARTAO = [
   '- Responda cada pergunta do Jean antes de recomendar. Feche com o nome exato do botão (ele muda quando há comentário) e uma mensagem final, pronta, sem perguntar se ele a quer. Antes de enviar, releia estas regras.'
 ].join('\n')
 
+const ORIGEM_DA_PASSAGEM = 'renovacao-da-sessao'
+
+/** A casa do chat, a mesma de `acrescimoDoPrompt`. */
+function minhaCasa(eu, home) {
+  return eu.minha ?? join(home, 'claude', eu.apelido)
+}
+
+/** O pedido da passagem e o aviso à sessão nova. Puros. */
+export function pedidoDaPassagem(arquivo) {
+  return `Esta sessão passou de ${TETO_DE_CONTEXTO_DA_CONVERSA / 1000} mil tokens e será renovada para não encarecer cada turno. Grave agora em \`${arquivo}\` (sobrescreva; até 6 KB) o que a sessão seguinte precisa: o que o Jean pediu e ainda não foi feito, o que está em andamento, as decisões e os fatos medidos com a fonte, e onde estão suas notas. Depois responda só "ok".`
+}
+export function blocoDaSessaoRenovada(arquivo) {
+  return `\n\nEsta conversa continua uma sessão anterior, renovada por tamanho. Antes de responder à primeira mensagem, leia \`${arquivo}\`. O transcrito inteiro segue na tela do Jean: se ele citar algo que não está ali, pergunte.`
+}
+
 /** O acréscimo ao preset `claude_code` (§4 e §11). Curto e fixo; o resto é o Claude Code de sempre. Aceita a identidade de `resolverIdentidade` ou o molde antigo `{apelido, nome, pasta, home, ehMikoshi}`. */
 export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home, ehMikoshi = false, minha: minhaDada = null, projetos = [], atividade = null }) {
   const minha = minhaDada ?? join(home, 'claude', apelido)
@@ -376,6 +396,13 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
   const lembradas = new Set(lerJson(ARQ_PERMISSOES, { lembradas: [] }).lembradas ?? [])
 
   let sessionId = sessaoAnterior?.sessionId ?? null
+  // A renovação da sessão: null → 'escrevendo' (o chat grava a passagem) → 'trocar' (a query fecha e a próxima nasce sem `resume`).
+  let renovacao = null
+  let renovada = false
+  let contextoAtual = 0
+  let enviadas = 0
+  let respondidas = 0
+  const arquivoDaPassagem = join(minhaCasa(eu, home), `passagem-${chave}.md`)
   let q = null
   let turnoEmCurso = false
   let interrompido = false
@@ -438,13 +465,17 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
 
   async function* mensagens() {
     for (;;) {
-      while (!fila.length) {
-        if (fechando) return
+      // Enquanto a passagem é escrita, nada entra: a mensagem seguinte vai para a sessão nova.
+      while (!fila.length || renovacao === 'escrevendo') {
+        if (fechando || renovacao === 'trocar') return
         await new Promise((r) => {
           acordar = r
         })
       }
+      if (renovacao === 'trocar') return
       const m = fila.shift()
+      enviadas++
+      if (m.origem === ORIGEM_DA_PASSAGEM) renovacao = 'escrevendo'
       interrompido = false
       turnoEmCurso = true
       // A fala do Claude é do turno: a do turno anterior não explica as ferramentas deste.
@@ -601,6 +632,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       const idMensagem = msg.message?.id
       if (uso && (!idMensagem || !mensagensComUso.has(idMensagem))) {
         if (idMensagem) mensagensComUso.add(idMensagem)
+        contextoAtual = (uso.input_tokens ?? 0) + (uso.cache_creation_input_tokens ?? 0) + (uso.cache_read_input_tokens ?? 0)
         emitir({ event: 'uso', modelo: msg.message?.model ?? model, entrada: uso.input_tokens ?? 0, saida: uso.output_tokens ?? 0, cacheEscrita: uso.cache_creation_input_tokens ?? 0, cacheLeitura: uso.cache_read_input_tokens ?? 0 })
       }
       const conteudo = msg.message?.content ?? []
@@ -630,6 +662,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       pararPulso()
       const foiInterrompido = interrompido
       interrompido = false
+      respondidas++
       emitir({ event: 'turno-fim', subtype: msg.subtype, custoUsd: msg.total_cost_usd ?? null, duracaoMs: msg.duration_ms ?? null, turnos: msg.num_turns ?? null, interrompido: foiInterrompido, erro: msg.is_error && !foiInterrompido ? String(msg.result ?? msg.subtype) : null })
     }
   }
@@ -684,24 +717,56 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     observarInterrupcao()
     lerEntrada()
     emitir({ event: 'conversa-aberta', apelido, tipo: eu.tipo, pasta, modelo: model, permissoes: MODO_DE_PERMISSAO, retomada: !!sessionId, lembradas: lembradas.size, ...(eu.atividade ? { slug: eu.atividade.slug, titulo: eu.atividade.titulo } : {}) })
-    q = query({
-      prompt: mensagens(),
-      options: {
-        cwd: pasta,
-        model,
-        systemPrompt: { type: 'preset', preset: 'claude_code', append: acrescimoDoPrompt({ ...eu, home }) },
-        settingSources: ['user', 'project'],
-        permissionMode: MODO_DE_PERMISSAO,
-        canUseTool,
-        disallowedTools: NEGADAS_NA_CONVERSA,
-        includePartialMessages: false,
-        settings: { autoCompactEnabled: true, precomputeCompactionEnabled: true },
-        env: { ...process.env, MIKOSHI_SESSAO: chave, MIKOSHI_PAPEL: 'claude' },
-        ...(sessionId ? { resume: sessionId } : {})
-      }
-    })
     try {
-      for await (const msg of q) traduzir(msg)
+      for (;;) {
+        q = query({
+          prompt: mensagens(),
+          options: {
+            cwd: pasta,
+            model,
+            systemPrompt: { type: 'preset', preset: 'claude_code', append: `${acrescimoDoPrompt({ ...eu, home })}${renovada ? blocoDaSessaoRenovada(arquivoDaPassagem) : ''}` },
+            settingSources: ['user', 'project'],
+            permissionMode: MODO_DE_PERMISSAO,
+            canUseTool,
+            disallowedTools: NEGADAS_NA_CONVERSA,
+            includePartialMessages: false,
+            settings: { autoCompactEnabled: true, precomputeCompactionEnabled: true },
+            env: { ...process.env, MIKOSHI_SESSAO: chave, MIKOSHI_PAPEL: 'claude' },
+            ...(sessionId ? { resume: sessionId } : {})
+          }
+        })
+        for await (const msg of q) {
+          traduzir(msg)
+          if (msg.type !== 'result' || enviadas !== respondidas) continue
+          // Só com nada a caminho: a resposta a uma mensagem já enviada não se perde na troca.
+          if (renovacao === 'escrevendo') {
+            renovacao = 'trocar'
+            break
+          }
+          if (!renovacao && !fechando && contextoAtual >= TETO_DE_CONTEXTO_DA_CONVERSA) {
+            fila.unshift({ texto: pedidoDaPassagem(arquivoDaPassagem), em: new Date(agora()).toISOString(), origem: ORIGEM_DA_PASSAGEM, anexos: [] })
+            if (acordar) {
+              const a = acordar
+              acordar = null
+              a()
+            }
+          }
+        }
+        if (renovacao !== 'trocar' || fechando) break
+        // A query velha acabou: a próxima nasce sem `resume`, e a mensagem que chegou no meio segue na fila.
+        emitir({ event: 'sessao-renovada', sessionIdAnterior: sessionId, contexto: contextoAtual, passagem: arquivoDaPassagem })
+        renovacao = null
+        renovada = true
+        sessionId = null
+        contextoAtual = 0
+        enviadas = 0
+        respondidas = 0
+        if (acordar) {
+          const a = acordar
+          acordar = null
+          a()
+        }
+      }
     } catch (err) {
       emitir({ event: 'erro', mensagem: String(err?.message || err).slice(0, 600) })
       throw err

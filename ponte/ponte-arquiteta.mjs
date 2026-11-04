@@ -185,7 +185,8 @@ const FERRAMENTAS_QUE_O_PAPEL_CONFUNDE = {
 }
 /** A linha do fecho de toda abertura: as ferramentas da perna (nomes curtos) e as de outro papel que a chamada nega. Vazia sem lista. */
 export function linhaDasFerramentasDaPerna(papel, momento, ferramentas) {
-  const lista = (Array.isArray(ferramentas) ? ferramentas : []).map((n) => String(n).replace(/^mcp__arquiteta__/, '')).filter(Boolean)
+  // O caderno tem a regra dele na abertura, logo acima desta linha.
+  const lista = (Array.isArray(ferramentas) ? ferramentas : []).map((n) => String(n).replace(/^mcp__arquiteta__/, '')).filter((n) => n && n !== 'anotar_no_caderno')
   if (!lista.length) return ''
   const chave = papel === 'arquiteta' ? `arquiteta-${momento ?? 'plano'}` : papel
   const confunde = (FERRAMENTAS_QUE_O_PAPEL_CONFUNDE[chave] ?? []).filter((n) => !lista.includes(n))
@@ -1080,8 +1081,8 @@ export function mesmaPerna(a, b) {
 //
 // Por quê: cada momento nascia fresco e relia o projeto — na REIN de 27/10, 13 `observar_projeto` no plano e 2 em cada fechamento,
 // e a Arquiteta "nasceu fresca" três vezes. A mesma sessão já leu o código; o `resume` aceita system prompt e modelo novos, então o
-// contrato do momento troca a cada retomada. O techlead herda por `forkSession` (cópia: a conversa dela não muda) o que a
-// Arquiteta leu do projeto. A PO NÃO entra (ela lê docs e tela; o que sabe vai por spec.json e discovery) e dev, QA e revisor
+// contrato do momento troca a cada retomada. 04/11: o techlead deixou de herdar por fork, e a retomada só vale com o cache vivo e contexto
+// abaixo do teto; o que uma perna precisa da outra vai pelo caderno (`caderno.md`). A PO NÃO entra (ela lê docs e tela; o que sabe vai por spec.json e discovery) e dev, QA e revisor
 // seguem frescos (independência). O que ameaça a ideia é o contexto: sessão que passou da janela ou foi compactada nasce de novo.
 // ---------------------------------------------------------------------------------------------------------------------
 
@@ -1089,7 +1090,14 @@ export function mesmaPerna(a, b) {
  * Passou disto (tokens do contexto da última chamada da sessão), a perna seguinte NÃO retoma: nasce fresca com o prompt inline.
  * Mede-se entrada + cache escrito + cache lido da última `uso`: só o cache lido subconta quando o cache expirou na espera pelo Jean.
  */
-export const TETO_DE_CONTEXTO_DA_ARQUITETA = 400_000
+export const TETO_DE_CONTEXTO_DA_ARQUITETA = 100_000
+/**
+ * 04/11 (docs/AVALIACAO-ULTIMAS-3-ATIVIDADES.md): sessão parada há mais que isto retoma fria e reescreve o contexto inteiro no cache (US$ 24,70 no
+ * Serviço, com sessões de até 370 mil tokens). Mediu-se acerto até 17 min e erro a partir de 36 min. Fria nasce nova: o que importa está no caderno.
+ */
+export const CACHE_VIVO_MS = 30 * 60_000
+/** O caderno da atividade: o conhecimento que PO, Arquiteta e techlead compartilham sem compartilhar a sessão (`anotar_no_caderno`). */
+export const ARQUIVO_DO_CADERNO = 'caderno.md'
 /** O Haiku (triagem, techlead, QA) tem janela de 200 mil: retomar nele uma sessão de 300 mil estouraria na primeira chamada. */
 export const TETO_DE_CONTEXTO_DO_HAIKU = 150_000
 
@@ -1110,7 +1118,7 @@ export function criarRastreadorDeContexto() {
   const porSessao = new Map()
   const doId = (id) => {
     let c = porSessao.get(id)
-    if (!c) porSessao.set(id, (c = { tokens: null, cacheLeitura: null, podado: false }))
+    if (!c) porSessao.set(id, (c = { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null }))
     return c
   }
   return {
@@ -1126,13 +1134,14 @@ export function criarRastreadorDeContexto() {
         const c = doId(sessaoAtual)
         c.cacheLeitura = e.cacheLeitura
         c.tokens = e.cacheLeitura + (Number(e.cacheEscrita) || 0) + (Number(e.entrada) || 0)
+        if (typeof e.em === 'string') c.ultimoUsoEm = e.em
       } else if (e.event === 'contexto-podado' && e.raboPreservado !== true) {
         // Item 8 (28/10): a compactação do SDK preserva o rabo (`raboPreservado`), e uma sessão assim continua retomável; só a que
         // resumiu TUDO perde o fio e desqualifica a retomada. Sem o campo (evento antigo), vale o lado conservador: podado.
         doId(sessaoAtual).podado = true
       } else if (e.event === 'contexto-podado-resumiu-tudo') doId(sessaoAtual).podado = true
     },
-    de: (id) => ({ ...(porSessao.get(id) ?? { tokens: null, cacheLeitura: null, podado: false }) }),
+    de: (id) => ({ ...(porSessao.get(id) ?? { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null }) }),
     limpar() {
       sessaoAtual = null
       porSessao.clear()
@@ -1158,7 +1167,7 @@ export function contextoDaSessaoNoJsonl(eventos, sessionId) {
  * que não se retomam mais (a mesma perna seguinte também nasce nova, e o evento diz por quê).
  * `lancador` é o `sessionId` com que o processo foi lançado (só no arranque): vale como "mesma perna" se for o do papel.
  */
-export function decidirSessaoDaPerna({ perna, lancador = null, volta = false, contextoDe = () => ({ tokens: null, podado: false }), modelo = null, descartadas = new Map() }) {
+export function decidirSessaoDaPerna({ perna, lancador = null, volta = false, contextoDe = () => ({ tokens: null, podado: false }), modelo = null, descartadas = new Map(), agora = Date.now() }) {
   const s = perna?.atividade?.sessoes ?? {}
   const dono = s[perna?.papel] ?? null
   if (lancador && dono && lancador === dono) return { sessao: 'retomada', resume: dono, mesmaPerna: true }
@@ -1169,6 +1178,8 @@ export function decidirSessaoDaPerna({ perna, lancador = null, volta = false, co
     const teto = tetoDeContexto(modelo)
     if (c.podado) return { sessionId: id, motivo: 'contexto-grande', razao: 'podado', tokens: c.tokens ?? null, teto }
     if (Number.isFinite(c.tokens) && c.tokens > teto) return { sessionId: id, motivo: 'contexto-grande', razao: 'tokens', tokens: c.tokens, teto }
+    const paradaHa = c.ultimoUsoEm ? agora - Date.parse(c.ultimoUsoEm) : Number.NaN
+    if (Number.isFinite(paradaHa) && paradaHa > CACHE_VIVO_MS) return { sessionId: id, motivo: 'cache-frio', razao: 'parada', tokens: c.tokens ?? null, paradaMs: paradaHa, teto }
     return null
   }
   // Aproveita a sessão `id` (retomando-a ou forkando-a) se ela serve; senão a perna nasce nova, e o `descarte` diz por quê.
@@ -1179,8 +1190,8 @@ export function decidirSessaoDaPerna({ perna, lancador = null, volta = false, co
   }
   if (perna?.papel === 'arquiteta') return s.arquiteta ? aproveitar(s.arquiteta, 'retomada') : nova()
   if (perna?.papel === 'techlead') {
+    // 04/11: o techlead não nasce mais por fork da Arquiteta. Ele herdava 209 mil tokens do plano e mesmo assim fez 28 `observar_projeto`.
     if (volta && s.techlead) return aproveitar(s.techlead, 'retomada')
-    if (!s.techlead && s.arquiteta) return aproveitar(s.arquiteta, 'fork')
   }
   return nova()
 }
@@ -2223,6 +2234,18 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
 }
 
 /**
+ * A abertura com o caderno da atividade e a regra de usá-lo. Pura. O caderno é o que faz sessões separadas valerem como um só conhecimento:
+ * PO, Arquiteta e techlead escrevem para o próximo papel o que o estado da atividade não diz.
+ */
+export function blocoDoCaderno(abertura, caderno) {
+  const regra =
+    'Antes de passar a bola, anote com `anotar_no_caderno` o que o próximo papel precisaria redescobrir: a decisão e o porquê, o `arquivo:linha` que você conferiu, o que mediu e o que descartou. Não repita o plano nem a SPEC.'
+  const texto = String(caderno ?? '').trim()
+  // Na frente: a abertura termina com as ferramentas e os tetos da perna, e é isso que a perna deve ler por último.
+  return `### O caderno da atividade\n\n${regra}${texto ? `\n\n${texto}` : '\n\n(ainda vazio)'}\n\n---\n\n${abertura}`
+}
+
+/**
  * O prompt do techlead quando a triagem é respondida e ele volta POR `resume` (a única volta que continua a conversa: a
  * Arquiteta decidiu o que ele pediu, e ele segue do ponto onde parou). Leva a decisão por escrito, do `triagem.json`; o
  * raciocínio da Arquiteta ele nunca vê, só o que ela gravou (G29 §2.7).
@@ -2293,6 +2316,25 @@ export function permitidasDaPerna({ agentes, perna, planoAcessos }) {
 }
 
 /**
+ * 04/11 (medido com o SDK, em Haiku: 12 ferramentas = 13.924 tokens; com 11 em `disallowedTools` ou fora de `allowedTools`, os mesmos 13.924; com
+ * 11 em `.disable()`, 4.673): `disallowedTools` impede a CHAMADA, mas o esquema vai ao modelo do mesmo jeito. Os 48 esquemas custavam ~53 mil tokens em
+ * toda perna. Só o que a perna usa fica ligado. `permitidas` tem os nomes completos (`mcp__arquiteta__x`); `null` liga todas (a Arquiteta única).
+ */
+export function deixarSoAsFerramentasDaPerna(servidor, permitidas) {
+  const registradas = servidor?.instance?._registeredTools
+  if (!registradas) return
+  const curtas = permitidas ? new Set(permitidas.map((n) => String(n).replace(/^mcp__arquiteta__/, ''))) : null
+  for (const [nome, t] of Object.entries(registradas)) {
+    try {
+      if (!curtas || curtas.has(nome)) t.enable?.()
+      else t.disable?.()
+    } catch {
+      // A notificação de lista alterada pode falhar entre duas sessões; o estado da ferramenta já mudou.
+    }
+  }
+}
+
+/**
  * O que a perna NÃO pode: o resto do ciclo (tudo que alguma perna tem e esta não), as embutidas de harness, o que a ficha
  * negou — e, fora do fechamento, as integrações que a ficha liberou (github/railway/vercel/publicar_branch: só quem fecha
  * a atividade publica). É o cinto além do suspensório de `allowedTools`/`canUseTool`, como sempre foi.
@@ -2340,10 +2382,16 @@ export function recusaDoSdkNoResultado(texto) {
  * calada; quem cria seção lá acrescenta o título aqui.
  */
 const TITULOS_DO_CONTEXTO = ['As regras do projeto', 'Decisões em vigor', 'As últimas atividades', 'O discovery da atividade', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'Suas chamadas recentes', 'O mapa de testes']
-/** O que cada papel leva. PO e Arquiteta (e a perna legada) não estão aqui: levam o bloco inteiro. */
+/** O que cada papel leva. A Arquiteta no plano (e a perna legada) não está aqui: leva o bloco inteiro. */
 const SECOES_DO_CONTEXTO_POR_PAPEL = {
   // O techlead conduz o plano aprovado: regras do projeto (CLAUDE.md), comandos/ambientes, mapa de testes e o que a plataforma mudou.
   techlead: ['As regras do projeto', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'O mapa de testes'],
+  // 04/11: a PO lê docs e tela; o mapa de testes e as chamadas ao ambiente (5 KB) são de quem conduz.
+  po: ['As regras do projeto', 'Decisões em vigor', 'As últimas atividades', 'O discovery da atividade', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto'],
+  // A Arquiteta planeja com o bloco inteiro. Depois do plano, o que pesa é a atividade dela, que vem na abertura e no caderno.
+  'arquiteta:triagem': ['As regras do projeto', 'Decisões em vigor', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto'],
+  'arquiteta:revisao': ['As regras do projeto', 'Decisões em vigor', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'O mapa de testes'],
+  'arquiteta:fechamento': ['As regras do projeto', 'Decisões em vigor', 'O que a PLATAFORMA mudou', 'Os ambientes deste projeto', 'O mapa de testes'],
   // A QA prova pela interface: ambientes/hosts e o que a plataforma mudou (a ficha de QA entra à parte, `fichaDeQaParaOPrompt`).
   qa: ['O que a PLATAFORMA mudou', 'Os ambientes deste projeto']
 }
@@ -2356,7 +2404,7 @@ const REGEX_CORTE_DE_SECAO = new RegExp(`\\r?\\n(?=### (?:${TITULOS_DO_CONTEXTO.
  */
 export function contextoDoProjetoPorPapel(bloco, perna) {
   const texto = String(bloco ?? '')
-  const secoes = perna && !perna.legado ? SECOES_DO_CONTEXTO_POR_PAPEL[perna.papel] : null
+  const secoes = perna && !perna.legado ? (SECOES_DO_CONTEXTO_POR_PAPEL[`${perna.papel}:${perna.momento}`] ?? SECOES_DO_CONTEXTO_POR_PAPEL[perna.papel]) : null
   if (!secoes || !texto.trim() || !/(^|\n)### /.test(texto)) return texto
   const partes = texto.split(REGEX_CORTE_DE_SECAO)
   const cabecalho = partes.shift().replace(/\s+$/, '')
@@ -4598,7 +4646,7 @@ export async function main({
       ...extrasDaAberturaDaQa(perna),
       ...extrasDaAberturaDaTriagem(perna)
     })
-    return comOQueAcompanhou(abertura, { lancamento, literal })
+    return comOCaderno(comOQueAcompanhou(abertura, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
   const extrasDaAberturaDaTriagem = (perna) => {
@@ -4615,6 +4663,18 @@ export async function main({
    * Relançada pelo vigia/web numa perna nova (ou numa retomada de OUTRA perna, item 8): o texto do lançador (a resposta do Jean, o
    * aviso da retomada) não pode se perder; ele vai depois da abertura, quando difere do pedido literal do gate.
    */
+  /** O caderno vai na abertura dos três papéis que o compartilham; dev, QA e revisor recebem só o pacote deles. */
+  const comOCaderno = (abertura, perna) => {
+    if (!['po', 'arquiteta', 'techlead'].includes(perna.papel)) return abertura
+    let texto = ''
+    try {
+      const pasta = perna.pasta ?? atividadeViva(home, projeto?.apelido)?.pasta
+      if (pasta && existsSync(join(pasta, ARQUIVO_DO_CADERNO))) texto = readFileSync(join(pasta, ARQUIVO_DO_CADERNO), 'utf8')
+    } catch {
+      // Sem o caderno a perna segue: a pasta da atividade continua lá.
+    }
+    return blocoDoCaderno(abertura, texto)
+  }
   const comOQueAcompanhou = (abertura, { lancamento = false, literal = '' } = {}) => {
     const lancado = String(pedido ?? '').trim()
     return lancamento && literal && lancado && lancado !== literal.trim() ? `${abertura}
@@ -4664,7 +4724,7 @@ ${lancado}` : abertura
   const contextoDeSessao = (id) => {
     const memoria = contextoPorSessao.de(id)
     const disco = contextoDaSessaoNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), id)
-    return { tokens: memoria.tokens ?? disco.tokens, cacheLeitura: memoria.cacheLeitura ?? disco.cacheLeitura, podado: memoria.podado || disco.podado }
+    return { tokens: memoria.tokens ?? disco.tokens, cacheLeitura: memoria.cacheLeitura ?? disco.cacheLeitura, podado: memoria.podado || disco.podado, ultimoUsoEm: memoria.ultimoUsoEm ?? disco.ultimoUsoEm }
   }
 
   /**
@@ -4720,7 +4780,7 @@ ${lancado}` : abertura
     } else {
       abertura = promptDeAbertura(perna.papel, perna.momento, { pedido: literal || pedido, comPo: perna.atividade?.comPo === true, pasta: perna.pasta ?? null, sessao: 'retomada', ferramentas })
     }
-    return comOQueAcompanhou(abertura, { lancamento, literal })
+    return comOCaderno(comOQueAcompanhou(abertura, { lancamento, literal }), perna)
   }
 
   // --- Item 19: os prompts de cada perna na pasta da atividade -----------------------------------------------------------------
@@ -4761,12 +4821,14 @@ ${lancado}` : abertura
       permitidas = permitidasDaArquitetaUnica
       disallowedAtual = disallowedDaArquitetaUnica
       comIntegracoes = true
+      deixarSoAsFerramentasDaPerna(servidor, null)
       systemPrompt = comporSystemPrompt(blocoContextoAtual)
       return
     }
     permitidas = permitidasDaPerna({ agentes, perna, planoAcessos })
     comIntegracoes = agentes.ferramentasDoPapel(perna.papel, perna.momento, { comPo: perna.atividade?.comPo === true }).includes(agentes.MARCADOR_INTEGRACOES)
     disallowedAtual = negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, comIntegracoes })
+    deixarSoAsFerramentasDaPerna(servidor, permitidas)
     modeloCorrente = modeloDaPerna(perna)
     // Item M (rodada 0 da REIN): o contexto do projeto é POR PAPEL — techlead e QA levam só as seções deles (`contextoDoProjetoPorPapel`);
     // a QA leva ainda a ficha de QA do projeto, como seção própria. PO e Arquiteta continuam com o bloco inteiro.

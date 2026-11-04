@@ -1074,7 +1074,8 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
     pasta: amb.pasta,
     // 04/11 (item 4): o `reload` da receita é o que torna o código novo visível (opcache sem revalidação); a Arquiteta marca a atividade até o Jean rodar.
     ...(typeof amb.publicacao?.reload === 'string' && amb.publicacao.reload.trim() ? { reloadAposPublicar: amb.publicacao.reload.trim() } : {}),
-    ...(Array.isArray(amb.escritaExtra) ? { escritaExtra: amb.escritaExtra } : {})
+    ...(Array.isArray(amb.escritaExtra) ? { escritaExtra: amb.escritaExtra } : {}),
+    ...(amb.publicaNoOkDoPlano === true ? { publicaNoOkDoPlano: true } : {})
   }
 }
 

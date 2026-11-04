@@ -124,7 +124,7 @@ await verificar('(1) um marco "fase" vira uma seção "#### Fase N · tentativa 
   try {
     acrescentarEvento(arquivoSessao, { event: 'ferramenta-fim', toolUseId: 'x', saida: 'node testar.mjs saiu 0' })
     const { queryFn, opcoes } = queryFalsaQueDevolve(() => 'A fase rodou o teste e ele passou, 3/3.')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('fase', { numero: 3, resultado: 'ok' })
     assert(String(opcoes[0]?.systemPrompt ?? '').includes('português do Brasil'), `o resumo precisa sair em português: a chamada ao modelo leva a regra de idioma, veio ${JSON.stringify(opcoes[0])}`)
     const caminho = join(pasta, 'historico.md')
@@ -153,7 +153,7 @@ await verificar(
       // isto foi outro código, não este arquivo.
       writeFileSync(caminho, '### Fase 5 · tentativa 1 (10:00)\n\n**Instrução:** faça o que for preciso.\n', 'utf8')
       const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'O desfecho da fase 5, escrito pelo historiador.')
-      const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+      const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
       await h.aoMarco('fase', { numero: 5, resultado: 'ok', tentativa: 1 })
       assert(chamadas.length === 1, `deveria ter chamado o modelo (o header de atividades.ts não é o marcador do historiador) — chamou ${chamadas.length} vez(es)`)
       const conteudo = readFileSync(caminho, 'utf8')
@@ -176,7 +176,7 @@ await verificar('(2b) marcador já existente (mesma fase/tentativa) não duplica
       'utf8'
     )
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'NÃO deveria aparecer no arquivo')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('fase', { numero: 5, resultado: 'ok', tentativa: 1 })
     assert(chamadas.length === 0, `não deveria ter chamado o modelo — chamou ${chamadas.length} vez(es)`)
     const conteudo = readFileSync(caminho, 'utf8')
@@ -199,7 +199,7 @@ await verificar('(3) erro na chamada do modelo não derruba a fila — vira hist
       if (vez === 1) throw new Error('a API caiu no meio do teste (simulado)')
       return 'A segunda fase escreveu normalmente, depois do erro da primeira.'
     })
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     // Marco 1: vai falhar. NÃO deve rejeitar a promise nem lançar.
     await h.aoMarco('fase', { numero: 1, resultado: 'ok' })
     const erro = eventos.find((e) => e.event === 'historiador-erro')
@@ -226,7 +226,7 @@ await verificar('(4) fechar() espera a fila esvaziar antes de devolver (marco le
       await esperar(150) // simula uma chamada de Haiku "lenta"
       return 'Escrita que só termina depois de um tempinho.'
     })
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     h.aoMarco('fase', { numero: 7, resultado: 'ok' }) // SEM await — fire-and-forget, como a produção usa
     const caminho = join(pasta, 'historico.md')
     assert(!existsSync(caminho) || !readFileSync(caminho, 'utf8').includes('Escrita que só termina'), 'não deveria ter escrito ainda — a fila é assíncrona')
@@ -246,7 +246,7 @@ await verificar(
     const { queryFn, chamadas } = queryFalsaQueDevolve((prompt) =>
       prompt.includes('review FINAL') ? 'O revisor aprovou, achados menores viraram fase 4.' : 'Resumo final da atividade inteira.'
     )
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('review', {})
     await h.aoMarco('review', {}) // segunda chamada — mesma regra da fase/conclusão: não duplica
     await h.aoMarco('conclusao', {})
@@ -287,13 +287,13 @@ await verificar('(6) dados.home/dados.slug resolvem a pasta na hora — backlog 
     const { queryFn } = queryFalsaQueDevolve(() => 'Corpo qualquer.')
 
     // Ainda "em atividades/" (não arquivada) — deveria escrever lá.
-    const h1 = iniciarHistoriador({ pasta: null, arquivoSessao, emitir: () => {}, queryFn })
+    const h1 = iniciarHistoriador({ resumirFasesComModelo: true, pasta: null, arquivoSessao, emitir: () => {}, queryFn })
     await h1.aoMarco('fase', { numero: 1, resultado: 'ok', home, slug })
     assert(existsSync(join(emAtividades, 'historico.md')), 'deveria ter escrito em atividades/<slug> (ainda não arquivada)')
 
     // Agora "arquivada" — backlog/<slug> passa a existir e deve VENCER atividades/<slug>.
     mkdirSync(emBacklog, { recursive: true })
-    const h2 = iniciarHistoriador({ pasta: null, arquivoSessao, emitir: () => {}, queryFn })
+    const h2 = iniciarHistoriador({ resumirFasesComModelo: true, pasta: null, arquivoSessao, emitir: () => {}, queryFn })
     await h2.aoMarco('fase', { numero: 2, resultado: 'ok', home, slug })
     assert(existsSync(join(emBacklog, 'historico.md')), 'deveria ter escrito em backlog/<slug> (já arquivada)')
     assert(
@@ -330,7 +330,7 @@ await verificar(
         return 'O desfecho, escrito depois da pasta já ter mudado de lugar.'
       })
       const eventos = []
-      const h = iniciarHistoriador({ pasta: null, arquivoSessao, emitir: (e) => eventos.push(e), queryFn })
+      const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta: null, arquivoSessao, emitir: (e) => eventos.push(e), queryFn })
 
       await h.aoMarco('fase', { numero: 4, resultado: 'ok', home, slug })
 
@@ -394,7 +394,7 @@ await verificar('(21c) marco "fase" com ~270 mil tokens de eventos: o pedido ao 
   try {
     writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'A fase fez o que devia, apesar do log enorme.')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('fase', { numero: 7, resultado: 'ok' })
     assert(chamadas.length === 1, 'uma chamada ao modelo')
     assert(estimarTokens(chamadas[0]) < 150_000, 'pedido de ' + estimarTokens(chamadas[0]) + ' tokens estimados (o limite do modelo é 200 mil; a meta é abaixo de 150 mil)')
@@ -411,7 +411,7 @@ await verificar('(21d) marco "review" e marco "conclusao" também ficam abaixo d
   try {
     writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'Texto do historiador.')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('review', {})
     writeFileSync(arquivoSessao, logGrande(400, 2000), 'utf8')
     await h.aoMarco('conclusao', {})
@@ -430,7 +430,7 @@ await verificar('(22a) marco "passagem" escreve uma seção curta "#### <rótulo
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'O techlead entregou as fases 1 e 2; a QA prova C1 e C2.')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('passagem', { marco: 'entregar_para_qa', papel: 'techlead', input: { observacao: 'tudo ok' }, em: '2026-10-27T10:00:00.000Z' })
     const conteudo = readFileSync(join(pasta, 'historico.md'), 'utf8')
     assert(conteudo.includes('#### Entrega do techlead — techlead'), `esperava o cabeçalho da passagem, veio:\n${conteudo}`)
@@ -447,7 +447,7 @@ await verificar('(22b) a mesma passagem (mesmo carimbo) não duplica; a outra ro
   const { pasta, arquivoSessao, emitir, limpar } = montarCenario()
   try {
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'Veredito escrito.')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     const rodada1 = { marco: 'entregar_veredito_qa', papel: 'qa', input: { veredito: 'reprovado' }, em: '2026-10-27T10:00:00.000Z' }
     await h.aoMarco('passagem', rodada1)
     await h.aoMarco('passagem', rodada1)
@@ -464,7 +464,7 @@ await verificar('(22c) cada passagem com modelo tem rótulo; passagem desconheci
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
     const { queryFn, opcoes } = queryFalsaQueDevolve(() => 'texto')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     const rotulos = { entregar_para_qa: 'Entrega do techlead', entregar_para_revisao: 'Código entregue para a revisão', liberar_publicacao: 'Publicação liberada', entregar_veredito_qa: 'Veredito da QA', pedir_triagem: 'Triagem pedida' }
     let i = 0
     for (const marco of Object.keys(rotulos)) await h.aoMarco('passagem', { marco, papel: 'arquiteta', em: `t${i++}` })
@@ -495,7 +495,7 @@ await verificar('(23) avaliação de 30/10: turno único estourado (error_max_tu
         else yield { type: 'result', subtype: 'success', result: 'A fase passou.', total_cost_usd: 0.003 }
       }
     })
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('fase', { numero: 1, resultado: 'ok' })
     assert(chamadas === 2, `uma segunda tentativa, e só uma (chamadas: ${chamadas})`)
     assert(readFileSync(join(pasta, 'historico.md'), 'utf8').includes('A fase passou.'), 'a seção foi escrita na 2ª tentativa')
@@ -513,7 +513,7 @@ await verificar('(23) avaliação de 30/10: turno único estourado (error_max_tu
         throw new Error('Reached maximum number of turns (1)')
       }
     })
-    const h2 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: queryQueSempreEstoura })
+    const h2 = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn: queryQueSempreEstoura })
     await h2.aoMarco('fase', { numero: 2, resultado: 'ok' })
     assert(chamadas === 2, `duas tentativas e para (chamadas: ${chamadas})`)
     assert(eventos.some((e) => e.event === 'historiador-erro' && e.tipo === 'fase' && /maximum number of turns/.test(e.mensagem)), `vira historiador-erro: ${JSON.stringify(eventos)}`)
@@ -527,14 +527,14 @@ await verificar('(23) avaliação de 30/10: turno único estourado (error_max_tu
         throw new Error('ECONNRESET')
       }
     })
-    const h3 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: queryQueCai })
+    const h3 = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn: queryQueCai })
     await h3.aoMarco('fase', { numero: 3, resultado: 'ok' })
     assert(chamadas === 1, `erro comum: sem retry (chamadas: ${chamadas})`)
 
     // (d) o custo também vai no review, na história e na passagem com modelo; a linha do agente não tem custo nenhum.
     eventos.length = 0
     const { queryFn: qf } = queryFalsaQueDevolveComCusto('texto', 0.011)
-    const h4 = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn: qf })
+    const h4 = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn: qf })
     await h4.aoMarco('review', {})
     await h4.aoMarco('passagem', { marco: 'entregar_para_qa', papel: 'techlead', em: 'c1' })
     await h4.aoMarco('conclusao', {})
@@ -552,7 +552,7 @@ await verificar('(24) avaliação de 30/10: registrar_pendencias e responder_tri
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'não deveria ser chamado')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     const pend = { marco: 'registrar_pendencias', papel: 'arquiteta', em: 'p1', input: { pendencias: [{ titulo: 'Medir C4 inteiro', motivo: 'ficou por áreas' }, { titulo: 'Suíte com md5', motivo: 'p-4' }] } }
     await h.aoMarco('passagem', pend)
     await h.aoMarco('passagem', pend)
@@ -575,7 +575,7 @@ await verificar('(22d) a passagem NÃO consome os eventos: o marco de fase segui
   try {
     acrescentarEvento(arquivoSessao, { event: 'ferramenta-fim', toolUseId: 'antes-da-triagem', saida: 'a fase 4 rodou o teste' })
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'texto')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('passagem', { marco: 'pedir_triagem', papel: 'techlead', em: 'a' })
     assert(chamadas[0].includes('antes-da-triagem'), 'a passagem vê os eventos recentes')
     await h.aoMarco('fase', { numero: 4, resultado: 'ok' })
@@ -589,7 +589,7 @@ await verificar('(22e) o evento "agente" vira UMA linha no historico.md, sem cha
   const { pasta, arquivoSessao, emitir, eventos, limpar } = montarCenario()
   try {
     const { queryFn, chamadas } = queryFalsaQueDevolve(() => 'não deveria ser chamado')
-    const h = iniciarHistoriador({ pasta, arquivoSessao, emitir, queryFn })
+    const h = iniciarHistoriador({ resumirFasesComModelo: true, pasta, arquivoSessao, emitir, queryFn })
     await h.aoMarco('agente', { papel: 'techlead', motivo: 'troca', em: 'e1' })
     assert(!existsSync(join(pasta, 'historico.md')) && !eventos.some((e) => e.event === 'historiador-erro'), 'sem historico.md ainda: nada escrito e nenhum erro')
     writeFileSync(join(pasta, 'historico.md'), '# Pedido recebido\n', 'utf8')

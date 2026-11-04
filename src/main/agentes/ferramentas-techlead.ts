@@ -305,7 +305,8 @@ export function julgarFase(
     }
     if (v?.antigas?.length)
       avisoDaVerificacao = `Verificação do projeto: ${v.antigas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
-    const aConferir = padroesDeFato(fase.padroes)
+    // 04/11: fase de medição não muda código, então não há padrão a conferir no diff (4 recusas nas linhas de base do serviço).
+    const aConferir = fase.medicao ? [] : padroesDeFato(fase.padroes)
     if (aConferir.length && !ja_existia && padroes_conferidos !== true) {
       return recusa(
         `a fase ${numero} ("${fase.nome}") tem padrões do projeto a cumprir e você não declarou padroes_conferidos: true. Confira o diff (fases/fase-${numero}.diff) contra CADA um e chame julgar_fase de novo com "padroes_conferidos": true; se o diff contraria algum, reprove (passou: false) dizendo qual. Os padrões:\n${aConferir.map((p) => `- ${p}`).join('\n')}`

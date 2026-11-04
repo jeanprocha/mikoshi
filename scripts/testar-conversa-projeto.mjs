@@ -123,7 +123,7 @@ function dubleDoSdk(roteiro) {
         for (const passo of passos) {
           if (interromper) break
           if (passo.texto) {
-            yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'text', text: passo.texto }] } }
+            yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: passo.tokens ?? 10, output_tokens: 5 }, content: [{ type: 'text', text: passo.texto }] } }
           } else if (passo.ferramenta) {
             const id = `tu-${n}-${Math.random().toString(36).slice(2, 8)}`
             yield { type: 'assistant', message: { model: options.model, usage: { input_tokens: 10, output_tokens: 5 }, content: [{ type: 'tool_use', id, name: passo.ferramenta, input: passo.input }] } }
@@ -187,6 +187,31 @@ ${M.LEMBRETE_DO_IDIOMA}` && ev('texto').some((e) => e.ator === 'jean' && e.texto
   await conv.parar()
   await rodando
   ok('(1) parar fecha o gerador e a conversa emite conversa-fechada', ev('conversa-fechada').length === 1 && d.estado.retornos === 1)
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(1b) 04/11: passou do teto de contexto, o chat escreve a passagem e a conversa segue em sessão nova')
+{
+  const c = cenario()
+  const d = dubleDoSdk((texto) => (texto.includes('será renovada') ? [{ texto: 'ok' }] : texto.startsWith('pesada') ? [{ texto: 'muito contexto', tokens: 200_000 }] : [{ texto: `li ${texto}` }]))
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('leve')
+  await ate(() => ev('turno-fim').length === 1)
+  ok('(1b) abaixo do teto, nada acontece', ev('sessao-renovada').length === 0)
+  c.mandar('pesada')
+  await ate(() => ev('sessao-renovada').length === 1)
+  ok('(1b) o chat recebe o pedido da passagem, com o arquivo na casa dele', ev('texto').some((e) => e.ator === 'jean' && e.origem === 'renovacao-da-sessao' && e.texto.includes('passagem-')))
+  c.mandar('depois')
+  await ate(() => ev('turno-fim').length === 4)
+  const sessoes = ev('sessao')
+  ok('(1b) a mensagem seguinte nasce em sessão nova, sem retomar', sessoes.length >= 2 && sessoes.at(-1).retomada === false && sessoes.at(-1).sessionId !== sessoes[0].sessionId, JSON.stringify(sessoes))
+  ok('(1b) a sessão nova sabe que continua outra e onde ler', d.estado.options?.systemPrompt?.append?.includes('renovada por tamanho') ?? true)
+  ok('(1b) a mensagem do Jean não se perde na troca', ev('texto').some((e) => e.texto === 'li depois'))
+  await conv.parar()
+  await rodando
   c.limpar()
 }
 

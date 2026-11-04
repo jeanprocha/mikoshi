@@ -254,6 +254,25 @@ function jaTemMarcador(caminho, marcador) {
  * enfrenta EXATAMENTE o mesmo problema no `processo-fim` — reusa esta,
  * em vez de duplicar a resolução.
  */
+/** A seção de uma fase a partir dos eventos dela: o veredito, o teste e o relato do dev. Pura. */
+export function secaoDaFaseSemModelo(brutos, numero, resultado) {
+  const eventos = String(brutos ?? '')
+    .split('\n')
+    .flatMap((l) => {
+      try {
+        return l.trim() ? [JSON.parse(l)] : []
+      } catch {
+        return []
+      }
+    })
+  const teste = eventos.filter((e) => e.event === 'teste-da-fase' && e.numero === numero).pop()
+  const fim = eventos.filter((e) => e.event === 'fase-fim' && e.ator === 'executor' && (e.fase === undefined || e.fase === numero)).pop()
+  const linhas = [`Veredito: ${resultado}.`]
+  if (teste?.comando) linhas.push(`Teste: \`${String(teste.comando).slice(0, 200)}\` saiu com código ${teste.codigo ?? '?'}.`)
+  if (typeof fim?.resultado === 'string' && fim.resultado.trim()) linhas.push(`Relato do dev:\n\n${fim.resultado.trim().slice(0, LIMITE_SECAO - 400)}`)
+  return linhas.join('\n\n')
+}
+
 export function resolverPasta(dados, pastaPadrao = null) {
   if (dados && typeof dados.pasta === 'string' && dados.pasta) return dados.pasta
   if (dados && typeof dados.home === 'string' && typeof dados.slug === 'string' && dados.slug) {
@@ -273,7 +292,7 @@ export function resolverPasta(dados, pastaPadrao = null) {
  * (`queryFn` em `main()`) — só para `scripts/testar-historiador.mjs`: em
  * produção `queryFn` é sempre o `query()` de verdade do SDK.
  */
-export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'claude-haiku-4-5', queryFn = query }) {
+export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'claude-haiku-4-5', queryFn = query, resumirFasesComModelo = false }) {
   /** Offset em CARACTERES já lidos de `arquivoSessao` — cada marco só manda o que é NOVO desde o marco anterior. */
   let offsetLido = 0
   /** Fase → quantas vezes `aoMarco('fase', ...)` já veio para ela nesta vida do processo (1ª chamada = tentativa 1). */
@@ -359,16 +378,20 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
     if (jaTemMarcador(join(pastaParaChecar, 'historico.md'), marcador)) return
 
     const resultado = String(dados?.resultado ?? 'desconhecido')
-    const antes =
-      `Escreva a seção da fase ${numero} (tentativa ${tentativa}, veredito da Arquiteta: "${resultado}") do ` +
-      `historico.md de uma atividade de código. Até ${LIMITE_SECAO} caracteres: o que foi feito nesta fase, a ` +
-      `evidência que confirma o veredito, e o que deu errado (se deu — "falhou" é veredito legítimo, diga por ` +
-      `quê). Sem narrar intenção ("a Arquiteta decidiu", "resolvi olhar") — descreva o que aconteceu, direto, em ` +
-      `prosa curta ou lista. NÃO escreva título nem cabeçalho — só o corpo.\n\n` +
-      `---\nEventos brutos desta fase (JSONL, um evento por linha):\n`
-    const prompt = antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)')
-    const resposta = await chamarHaiku(prompt)
-    const corpo = resposta.texto
+    // 04/11: a seção da fase custava US$ 5,29 das 6,19 do historiador no Serviço, para repetir o que o relato do dev já diz. Sai dos eventos, sem modelo.
+    let corpo = secaoDaFaseSemModelo(brutos, numero, resultado)
+    let resposta = { custoUsd: 0 }
+    if (resumirFasesComModelo) {
+      const antes =
+        `Escreva a seção da fase ${numero} (tentativa ${tentativa}, veredito da Arquiteta: "${resultado}") do ` +
+        `historico.md de uma atividade de código. Até ${LIMITE_SECAO} caracteres: o que foi feito nesta fase, a ` +
+        `evidência que confirma o veredito, e o que deu errado (se deu — "falhou" é veredito legítimo, diga por ` +
+        `quê). Sem narrar intenção ("a Arquiteta decidiu", "resolvi olhar") — descreva o que aconteceu, direto, em ` +
+        `prosa curta ou lista. NÃO escreva título nem cabeçalho — só o corpo.\n\n` +
+        `---\nEventos brutos desta fase (JSONL, um evento por linha):\n`
+      resposta = await chamarHaiku(antes + (eventosParaOPedido(brutos, antes) || '(nenhum evento novo capturado)'))
+      corpo = resposta.texto
+    }
     if (!corpo) return
     // G.25 §10 item 4 (rodada 4d): entre o `pastaEfetiva` de cima e aqui
     // houve um `await` (a chamada ao Haiku, que pode levar segundos) —

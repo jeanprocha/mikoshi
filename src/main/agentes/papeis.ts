@@ -92,6 +92,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'chamar_api',
     'registrar_atividade',
     'perguntar_ao_jean',
+    'anotar_no_caderno',
     'aprovar_spec',
     'cancelar_atividade'
   ],
@@ -105,6 +106,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'definir_fases',
     'aprovar_plano',
     'perguntar_ao_jean',
+    'anotar_no_caderno',
     'registrar_atividade',
     'cancelar_atividade'
   ],
@@ -116,6 +118,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'observar_projeto',
     'perguntar_ao_jean',
     'responder_triagem',
+    'anotar_no_caderno',
     'registrar_atividade'
   ],
   // FLUXO-V3 (30/10): a REVISÃO do código, antes da publicação — o review final (Opus), as correções (origem review) e a liberação
@@ -131,6 +134,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'registrar_prova',
     'pedir_rodada_extra_da_qa',
     'perguntar_ao_jean',
+    'anotar_no_caderno',
     'registrar_atividade',
     'cancelar_atividade'
   ],
@@ -154,6 +158,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'executar_no_ambiente',
     'consultar_ambiente',
     'perguntar_ao_jean',
+    'anotar_no_caderno',
     'registrar_atividade',
     'concluir_atividade',
     'cancelar_atividade',
@@ -171,6 +176,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     // antes de o dev escrever — `executar_fase` recusa a fase sem o teste decidido (ferramentas-techlead.ts, `decidir_teste`).
     'decidir_teste',
     'julgar_fase',
+    'anotar_no_caderno',
     'reabrir_fase',
     'acrescentar_fase',
     'registrar_evidencia',

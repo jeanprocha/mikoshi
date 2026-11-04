@@ -274,8 +274,35 @@ export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {
     pendencias: lerJson(join(pasta, 'pendencias.json')),
     triagem: lerJson(join(pasta, 'triagem.json')),
     prompts,
-    fasesArquivos: listarArquivos(join(pasta, 'fases')).map((f) => f.nome)
+    fasesArquivos: listarArquivos(join(pasta, 'fases')).map((f) => f.nome),
+    chat: resumoDoChat([...(raizDaPasta ? [raizDaPasta] : []), ...raizesDeBusca(raiz, env)], atividade.slug)
   }
+}
+
+/**
+ * O chat da atividade (`cp-ca-<slug>.jsonl`): 04/11, o do Serviço custou US$ 91 e nenhum relatório dizia. `custoUsd` do `turno-fim` é acumulado por
+ * processo: quando ele cai, o processo reiniciou, e soma-se o que veio antes. `null` sem chat.
+ */
+export function resumoDoChat(raizes, slug) {
+  const caminho = raizes.map((r) => join(r, 'mikoshi-ponte', 'sessoes', `cp-ca-${slug}.jsonl`)).find((c) => existsSync(c))
+  if (!caminho) return null
+  const eventos = lerJsonl(readFileSync(caminho, 'utf8'))
+  let custo = 0
+  let ultimo = 0
+  let turnos = 0
+  let maiorContexto = 0
+  let renovacoes = 0
+  for (const e of eventos) {
+    if (e.event === 'turno-fim') {
+      turnos++
+      const c = Number(e.custoUsd) || 0
+      if (c < ultimo) custo += ultimo
+      ultimo = c
+    } else if (e.event === 'uso') {
+      maiorContexto = Math.max(maiorContexto, (Number(e.entrada) || 0) + (Number(e.cacheEscrita) || 0) + (Number(e.cacheLeitura) || 0))
+    } else if (e.event === 'sessao-renovada') renovacoes++
+  }
+  return { custoUsd: custo + ultimo, turnos, maiorContexto, renovacoes }
 }
 
 // ---------------------------------------------------------------------------
@@ -543,6 +570,7 @@ function ciclosDasFases(eventos) {
 // ---------------------------------------------------------------------------
 
 export function analisar({
+  chat = null,
   atividade: a,
   eventos: todos,
   spec = null,
@@ -1057,7 +1085,8 @@ export function analisar({
       ),
       dosFilhosNosEventosUsd: fasesFim.length ? arredonda(custoDosFilhos) : null,
       // O fundo (historiador, juiz, documentador): fora do total, das fases e da condução — é custo a mais, não parcela.
-      fundoUsd
+      fundoUsd,
+      chat
     },
     fases: {
       total: fases.length,
@@ -1470,6 +1499,9 @@ export function formatarTexto(r, gabarito = null) {
     'fundo',
     `${fmtUsd(c.custo.fundoUsd)} (historiador, juiz e documentador de fundo, somados dos eventos deles: custo A MAIS, fora do total acima)`
   )
+  if (c.custo.chat) {
+    kv('chat', `${fmtUsd(c.custo.chat.custoUsd)} em ${c.custo.chat.turnos} turnos · maior contexto ${fmtTokens(c.custo.chat.maiorContexto)} · ${c.custo.chat.renovacoes} renovação(ões) (custo A MAIS, fora do total acima)`)
+  }
   const f = c.fases
   kv(
     'fases',

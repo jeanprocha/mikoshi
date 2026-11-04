@@ -371,9 +371,9 @@ try {
     // Item 8 (28/10): a Arquiteta é UMA sessão (sess-2, a do plano) retomada na triagem e no fechamento; o techlead nasce por FORK dela
     // (fork-3) e as voltas dele (triagem, QA) retomam a sessão dele; PO e QA seguem frescos.
     conferir('PO, plano, QA (duas vezes) abrem sessão NOVA (sem resume)', [0, 1, 5, 7].every((i) => P[i].resume === undefined && P[i].fork === undefined), JSON.stringify(P.map((p) => p.resume)))
-    conferir('a sequência de sessões é: nova, nova, fork, retomada, retomada, nova, retomada, nova, retomada', agenteDeSessao(r.eventos).join(' ') === 'po:nova arquiteta/plano:nova techlead:fork arquiteta/triagem:retomada techlead:retomada qa:nova techlead:retomada qa:nova arquiteta/fechamento:retomada', agenteDeSessao(r.eventos).join(' '))
-    conferir('o techlead nasce por FORK da sessão da Arquiteta do plano (forkSession + resume = a dela), e o id do fork é outro', P[2].fork === true && P[2].resume === 'sess-2' && P[2].sessao === 'fork-3', JSON.stringify([P[2].fork, P[2].resume, P[2].sessao]))
-    conferir('as voltas do techlead (depois da triagem e da QA) RETOMAM a sessão dele, sem fork', P[4].resume === 'fork-3' && P[4].fork === undefined && P[6].resume === 'fork-3' && P[6].fork === undefined, JSON.stringify([P[4].resume, P[4].fork, P[6].resume, P[6].fork]))
+    conferir('a sequência de sessões é: nova, nova, nova (04/11: sem fork), retomada, retomada, nova, retomada, nova, retomada', agenteDeSessao(r.eventos).join(' ') === 'po:nova arquiteta/plano:nova techlead:nova arquiteta/triagem:retomada techlead:retomada qa:nova techlead:retomada qa:nova arquiteta/fechamento:retomada', agenteDeSessao(r.eventos).join(' '))
+    conferir('o techlead nasce em sessão própria, sem fork da Arquiteta (04/11)', P[2].fork === undefined && P[2].resume === undefined && P[2].sessao === 'sess-3', JSON.stringify([P[2].fork, P[2].resume, P[2].sessao]))
+    conferir('as voltas do techlead (depois da triagem e da QA) RETOMAM a sessão dele, sem fork', P[4].resume === 'sess-3' && P[4].fork === undefined && P[6].resume === 'sess-3' && P[6].fork === undefined, JSON.stringify([P[4].resume, P[4].fork, P[6].resume, P[6].fork]))
     conferir('a triagem e o fechamento RETOMAM a sessão da Arquiteta do plano (sess-2), sem fork', P[3].resume === 'sess-2' && P[8].resume === 'sess-2' && P[3].fork === undefined && P[8].fork === undefined, JSON.stringify([P[3].resume, P[8].resume]))
     conferir('as pernas trocadas por tool_result foram interrompidas; a achada no fim da perna (7) não precisou', [0, 1, 2, 3, 4, 5, 6].every((i) => P[i].interrompida) && !P[7].interrompida && !P[8].interrompida, JSON.stringify(P.map((p) => p.interrompida)))
 
@@ -388,7 +388,7 @@ try {
     // Decisão do Jean depois da rodada 0 (28/10): o techlead é no mínimo Sonnet.
     conferir('techlead: Sonnet (o piso, decisão do Jean de 28/10)', tl.model === 'claude-sonnet-5', tl.model)
     conferir('techlead: ferramentas do techlead, e o contrato dele (com o núcleo)', mesmaLista(tl.allowed, FERRAMENTAS_TECHLEAD) && tl.systemPrompt.includes('Você é o techlead') && tl.systemPrompt.startsWith(comporContrato(CONTRATOS, 'techlead')))
-    conferir('techlead (fork): o prompt diz que a conversa é cópia da Arquiteta do plano e aponta plano.json e spec.json', tl.prompt.includes('CÓPIA da sessão da Arquiteta') && tl.prompt.includes('plano.json') && tl.prompt.includes('spec.json') && !tl.prompt.includes('Sessão nova'), tl.prompt)
+    conferir('techlead (sessão nova): o prompt traz o plano, a SPEC e o caderno, e não fala em cópia da Arquiteta', tl.prompt.includes('O caderno da atividade') && tl.prompt.includes('plano.json') && tl.prompt.includes('spec.json') && !tl.prompt.includes('CÓPIA da sessão da Arquiteta'), tl.prompt)
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead PODE acrescentar_fase (só origem techlead, limites medidos pela ferramenta).
     conferir('techlead: não pergunta ao Jean nem redefine o plano (negadas); acrescentar_fase é dele (correção própria, decisão 8)', ['perguntar_ao_jean', 'definir_fases', 'concluir_atividade'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.allowed.includes('mcp__arquiteta__acrescentar_fase') && !tl.disallowed.includes('mcp__arquiteta__acrescentar_fase'))
     conferir('D7: a abertura do techlead (fork) lista as ferramentas dele e cita testar_na_tela e definir_fases como de outro papel', tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, julgar_fase') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel e a chamada é negada'), tl.prompt.slice(-500))
@@ -417,7 +417,7 @@ try {
     conferir('QA: o prompt de abertura NÃO manda ler spec.json/plano.json (item O): traz os critérios (aqui sem spec.json: os da atividade), o preview e o fecho com o veredito', !/[Ll]eia .*spec\.json/.test(qa.prompt) && qa.prompt.includes('C1') && qa.prompt.includes('quando abro a tela, vejo a lista') && qa.prompt.includes('preview-ativo.json') && qa.prompt.includes('entregar_veredito_qa'), qa.prompt)
     // (2f) o techlead depois da QA reprovar RETOMA a sessão dele (item 8: as voltas dele — triagem, QA, review — são resume)
     // Item N: a volta traz as fases de correção (origem qa) inline — o qa.json em si é gravado pela ferramenta, não pelo serviço deste teste (ver o teste 27b).
-    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'fork-3' && P[6].prompt.includes('A QA reprovou a entrega') && P[6].prompt.includes('Fases de correção abertas') && P[6].prompt.includes('origem qa') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
+    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'sess-3' && P[6].prompt.includes('A QA reprovou a entrega') && P[6].prompt.includes('Fases de correção abertas') && P[6].prompt.includes('origem qa') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
     // (2g) fechamento
     const fe = P[8]
     // PENDENCIAS-V3 1.36 (BK): a linha "Tetos de texto" logo abaixo de "Suas ferramentas nesta perna", em CADA papel, com os números LIDOS de
@@ -452,8 +452,8 @@ try {
     const lidoDePrompts = (n) => readFileSync(join(dirPrompts, n), 'utf8')
     const doTechlead = lidoDePrompts('03-techlead.md')
     conferir(
-      '03-techlead.md: cabeçalho (hora, papel, modelo, sessao, id da sessão, fork de) e as duas seções com os textos INTEIROS',
-      /- hora: \d{4}-\d{2}-\d{2}T/.test(doTechlead) && doTechlead.includes('- papel: techlead') && doTechlead.includes('- modelo: claude-sonnet-5') && doTechlead.includes('- sessao: fork') && doTechlead.includes('- id da sessão: fork-3') && doTechlead.includes('- fork de: sess-2') &&
+      '03-techlead.md: cabeçalho (hora, papel, modelo, sessao, id da sessão) e as duas seções com os textos INTEIROS',
+      /- hora: \d{4}-\d{2}-\d{2}T/.test(doTechlead) && doTechlead.includes('- papel: techlead') && doTechlead.includes('- modelo: claude-sonnet-5') && doTechlead.includes('- sessao: nova') && doTechlead.includes('- id da sessão: sess-3') &&
         doTechlead.includes(`## System prompt\n\n${P[2].systemPrompt}\n\n## Prompt de abertura\n\n${P[2].prompt}\n`),
       doTechlead.slice(0, 400)
     )
@@ -468,7 +468,7 @@ try {
     const a = atividadeViva()
     conferir('o estado do disco é aguardando-merge e o agente é a Arquiteta', a.estado === 'aguardando-merge' && a.agente === 'arquiteta', `${a.estado} ${a.agente}`)
     // Item 8: UMA sessão da Arquiteta (a do plano, nos três momentos); o techlead tem a do fork (a da Arquiteta não muda); a QA, a mais recente.
-    conferir('sessoes: a Arquiteta é uma só (sess-2) e o techlead o fork (fork-3), PO e QA como antes', a.sessoes?.po === 'sess-1' && a.sessoes.arquiteta === 'sess-2' && a.sessoes.techlead === 'fork-3' && a.sessoes.qa === 'sess-8', JSON.stringify(a.sessoes))
+    conferir('sessoes: a Arquiteta é uma só (sess-2) e o techlead tem a dele (sess-3), PO e QA como antes', a.sessoes?.po === 'sess-1' && a.sessoes.arquiteta === 'sess-2' && a.sessoes.techlead === 'sess-3' && a.sessoes.qa === 'sess-8', JSON.stringify(a.sessoes))
     // legs: 0 po (opus,1k) 1 arq (opus,2k) 2 tl (haiku,3k) 3 arq (HAIKU,4k) 4 tl (haiku,5k) 5 qa (haiku,6k) 6 tl (7k) 7 qa (8k) 8 arq (opus,9k)
     const c = a.custoPorPapelUsd ?? {}
     const perto = (x, y) => Math.abs((x ?? 0) - y) < 1e-9
@@ -1085,7 +1085,9 @@ try {
       writeFileSync(join(pasta, 'fases', 'fase-1.diff'), diffDe(Array.from({ length: 120 }, (_, i) => [`src/modulo/arquivo-com-nome-comprido-${i}.js`, i + 1, 1])))
       const r = await rodar(ponte, { roteiro: [{}] })
       const grande = r.pernas[0].prompt
-      conferir('teto: com material demais o prompt NÃO passa de 12 mil caracteres', grande.length <= TETO_PROMPT_DE_ABERTURA, `${grande.length}`)
+      // O caderno tem o teto dele e vem na frente, separado por "---": o de 12 mil é o da abertura.
+      const aberturaSemCaderno = grande.slice(grande.indexOf('\n\n---\n\n') + 7)
+      conferir('teto: com material demais o prompt NÃO passa de 12 mil caracteres', aberturaSemCaderno.length <= TETO_PROMPT_DE_ABERTURA, `${aberturaSemCaderno.length}`)
       conferir('teto: o review passa por 4 mil caracteres e diz que foi cortado', grande.includes('(cortado: o review final tem') && !grande.includes('FIM-DO-REVIEW'))
       conferir('teto: o aviso diz o que foi cortado ou ficou de fora, e a frase final continua no fim', grande.includes('Aviso: o prompt de abertura tem teto de 12000 caracteres') && /cortada\(s\) no fim|fora por falta de espaço/.test(grande) && grande.includes(FRASE) && FIM_DAS_FERRAMENTAS.test(grande), grande.slice(-900))
       console.log(`\n----- EXEMPLO: o aviso do teto (prompt de ${grande.length} caracteres) -----\n${grande.slice(grande.indexOf('(Aviso:'))}\n----- fim do exemplo -----\n`)
@@ -1290,20 +1292,20 @@ try {
     const d = (p, extra = {}) => decidirSessaoDaPerna({ perna: p, contextoDe: com(10_000), modelo: OPUS, ...extra })
 
     // (a) as decisões puras
-    conferir('TETO_DE_CONTEXTO_DA_ARQUITETA é 400 mil tokens; o do Haiku (janela de 200 mil) é menor', TETO_DE_CONTEXTO_DA_ARQUITETA === 400_000 && tetoDeContexto(OPUS) === 400_000 && tetoDeContexto(HAIKU) < 200_000)
+    conferir('TETO_DE_CONTEXTO_DA_ARQUITETA é 100 mil tokens (04/11), em qualquer modelo', TETO_DE_CONTEXTO_DA_ARQUITETA === 100_000 && tetoDeContexto(OPUS) === 100_000 && tetoDeContexto(HAIKU) === 100_000)
     const arq = perna('arquiteta', 'triagem', { arquiteta: 'A' })
     conferir('Arquiteta com sessoes.arquiteta e contexto folgado: retoma a MESMA sessão (em qualquer momento)', ['plano', 'triagem', 'fechamento'].every((m) => { const r = d(perna('arquiteta', m, { arquiteta: 'A' })); return r.sessao === 'retomada' && r.resume === 'A' && r.mesmaPerna === false }))
     conferir('Arquiteta sem sessoes.arquiteta: nova, sem descarte', d(perna('arquiteta', 'plano', {})).sessao === 'nova' && d(perna('arquiteta', 'plano', undefined)).descarte === undefined)
     conferir('contexto acima de 400 mil: nasce nova, e o descarte diz id, razão tokens e o motivo contexto-grande', (() => { const r = d(arq, { contextoDe: com(450_000) }); return r.sessao === 'nova' && r.descarte?.sessionId === 'A' && r.descarte.razao === 'tokens' && r.descarte.motivo === 'contexto-grande' && r.descarte.tokens === 450_000 })())
-    conferir('o teto é "acima de": 400.000 ainda retoma, 400.001 não', d(arq, { contextoDe: com(400_000) }).sessao === 'retomada' && d(arq, { contextoDe: com(400_001) }).sessao === 'nova')
+    conferir('o teto é "acima de": 100.000 ainda retoma, 100.001 não', d(arq, { contextoDe: com(100_000) }).sessao === 'retomada' && d(arq, { contextoDe: com(100_001) }).sessao === 'nova')
     conferir('sessão compactada (contexto-podado) nasce nova mesmo com poucos tokens (razão podado)', (() => { const r = d(arq, { contextoDe: com(20_000, true) }); return r.sessao === 'nova' && r.descarte?.razao === 'podado' })())
-    conferir('o teto do Haiku vale na triagem: 200 mil retoma em Opus e NÃO em Haiku', d(arq, { contextoDe: com(200_000), modelo: OPUS }).sessao === 'retomada' && d(arq, { contextoDe: com(200_000), modelo: HAIKU }).sessao === 'nova')
+    conferir('cache frio (04/11): parada há mais de 30 min nasce nova mesmo com pouco contexto; há 10 min, retoma', (() => { const agora = Date.parse('2026-11-04T12:00:00Z'); const frio = d(arq, { agora, contextoDe: () => ({ tokens: 50_000, podado: false, ultimoUsoEm: '2026-11-04T11:00:00Z' }) }); const vivo = d(arq, { agora, contextoDe: () => ({ tokens: 50_000, podado: false, ultimoUsoEm: '2026-11-04T11:50:00Z' }) }); return frio.sessao === 'nova' && frio.descarte?.motivo === 'cache-frio' && vivo.sessao === 'retomada' })())
     conferir('id já descartado (Map) não volta, e o descarte guardado é repetido', (() => { const guardado = { sessionId: 'A', motivo: 'contexto-grande', razao: 'tokens', tokens: 1, teto: 2 }; const r = d(arq, { descartadas: new Map([['A', guardado]]) }); return r.sessao === 'nova' && r.descarte === guardado })())
     const tl = (s) => perna('techlead', undefined, s)
-    conferir('techlead sem sessão própria e com a da Arquiteta: nasce por FORK dela (só a 1ª perna)', (() => { const r = d(tl({ arquiteta: 'A' }), { volta: true }); return r.sessao === 'fork' && r.resume === 'A' })())
+    conferir('techlead sem sessão própria e com a da Arquiteta: nasce NOVO, sem fork (04/11)', (() => { const r = d(tl({ arquiteta: 'A' }), { volta: true }); return r.sessao === 'nova' && r.resume === undefined })())
     conferir('techlead que já tem sessão e volta (triagem, QA, review): RETOMA a dele, não forka', (() => { const r = d(tl({ arquiteta: 'A', techlead: 'T' }), { volta: true }); return r.sessao === 'retomada' && r.resume === 'T' })())
     conferir('techlead com a dele grande demais: nasce nova — NÃO volta a forkar a da Arquiteta', (() => { const r = d(tl({ arquiteta: 'A', techlead: 'T' }), { volta: true, contextoDe: (id) => ({ tokens: id === 'T' ? 500_000 : 1_000, podado: false }) }); return r.sessao === 'nova' && r.descarte?.sessionId === 'T' })())
-    conferir('fork com a sessão da Arquiteta grande/compactada: techlead nasce novo, com o descarte', d(tl({ arquiteta: 'A' }), { volta: true, contextoDe: com(450_000) }).descarte?.sessionId === 'A' && d(tl({ arquiteta: 'A' }), { contextoDe: com(1, true) }).sessao === 'nova')
+    conferir('a sessão da Arquiteta grande ou compactada não pesa no techlead: nasce novo, sem descarte', d(tl({ arquiteta: 'A' }), { volta: true, contextoDe: com(450_000) }).descarte === undefined && d(tl({ arquiteta: 'A' }), { contextoDe: com(1, true) }).sessao === 'nova')
     conferir('techlead sem Arquiteta (porte pequeno, relançamento): nova', d(tl({}), { volta: true }).sessao === 'nova')
     conferir('relançamento: techlead com sessão gravada mas lançador de outra: nova (a regra de antes), com o lançador no descarte', (() => { const r = d(tl({ arquiteta: 'A', techlead: 'T' }), { lancador: 'OUTRA' }); return r.sessao === 'nova' && r.lancadorDescartado === 'OUTRA' })())
     conferir('relançamento: lançador igual ao do papel = a MESMA perna, sem guarda de contexto', (() => { const r = d(tl({ techlead: 'T' }), { lancador: 'T', contextoDe: com(900_000) }); return r.sessao === 'retomada' && r.mesmaPerna === true && r.resume === 'T' })())
@@ -1343,7 +1345,7 @@ try {
       const P = r.pernas
       const novas = r.eventos.filter((e) => e.event === 'sessao-nova')
       conferir('contexto grande: plano nova, techlead NOVO (sem fork), triagem NOVA (sem resume), techlead volta por resume da sessão dele', P.length === 4 && agenteDeSessao(r.eventos).join(' ') === 'arquiteta/plano:nova techlead:nova arquiteta/triagem:nova techlead:retomada' && P[1].fork === undefined && P[1].resume === undefined && P[2].resume === undefined && P[3].resume === P[1].sessao, `${agenteDeSessao(r.eventos).join(' ')} ${JSON.stringify(P.map((p) => [p.resume, p.fork]))}`)
-      conferir('sessao-nova motivo contexto-grande nas duas pernas, com papel, momento, razão e a sessão descartada', novas.length === 2 && novas.every((e) => e.motivo === 'contexto-grande' && e.razao === 'tokens' && e.retomadaDescartada === 'sess-1' && e.tokens > 400_000) && novas[0].papel === 'techlead' && novas[1].papel === 'arquiteta' && novas[1].momento === 'triagem', JSON.stringify(novas))
+      conferir('sessao-nova motivo contexto-grande na triagem, com papel, momento, razão e a sessão descartada', novas.length === 1 && novas.every((e) => e.motivo === 'contexto-grande' && e.razao === 'tokens' && e.retomadaDescartada === 'sess-1' && e.tokens > 400_000) && novas[0].papel === 'arquiteta' && novas[0].momento === 'triagem', JSON.stringify(novas))
       conferir('a triagem fresca usa o prompt INLINE completo (a reserva): "Sessão nova" e os critérios da SPEC', P[2].prompt.includes('Sessão nova') && P[2].prompt.includes('o campo X bloqueia o C1') && P[2].prompt.includes('### spec.json: os critérios'), P[2].prompt.slice(0, 300))
       conferir('o techlead fresco usa o prompt de sempre ("Sessão nova"), não o do fork', P[1].prompt.includes('Sessão nova') && !P[1].prompt.includes('CÓPIA'))
       const a = atividadeViva()
@@ -1361,7 +1363,7 @@ try {
         ]
       })
       const nova = r.eventos.find((e) => e.event === 'sessao-nova')
-      conferir('sessão compactada (contexto-podado no jsonl): o techlead nasce novo, sessao-nova contexto-grande razão podado', r.pernas.length === 2 && r.pernas[1].fork === undefined && r.pernas[1].resume === undefined && nova?.motivo === 'contexto-grande' && nova.razao === 'podado' && nova.papel === 'techlead', JSON.stringify(nova))
+      conferir('sessão compactada (contexto-podado no jsonl): o techlead nasce novo, sem fork', r.pernas.length === 2 && r.pernas[1].fork === undefined && r.pernas[1].resume === undefined && nova === undefined, JSON.stringify(nova))
     }
     // ...e o contexto de um processo ANTERIOR (o vigia/web relançaram): vem do jsonl
     limpar()
@@ -1390,8 +1392,9 @@ try {
       writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ id: 't-1', em: new Date().toISOString(), motivo: 'preciso decidir', fase: 1, bloqueia: true, achados: [] }))
       svc.abrirTriagem()
       writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonl200k)
+      writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonl200k.replace('200000', '80000'))
       const opus = await rodar(await importarPonte('sessao-do-techlead'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{}] })
-      conferir('A1(a): triagem que bloqueia (Opus) com 200 mil de contexto RETOMA a sessão do plano em Opus, sem sessao-nova', opus.pernas[0].resume === 'sessao-antiga' && /opus/.test(opus.pernas[0].model) && !opus.eventos.some((e) => e.event === 'sessao-nova'), JSON.stringify({ resume: opus.pernas[0].resume, model: opus.pernas[0].model, novas: opus.eventos.filter((e) => e.event === 'sessao-nova') }))
+      conferir('A1(a): triagem que bloqueia (Opus) com 80 mil de contexto RETOMA a sessão do plano em Opus, sem sessao-nova', opus.pernas[0].resume === 'sessao-antiga' && /opus/.test(opus.pernas[0].model) && !opus.eventos.some((e) => e.event === 'sessao-nova'), JSON.stringify({ resume: opus.pernas[0].resume, model: opus.pernas[0].model, novas: opus.eventos.filter((e) => e.event === 'sessao-nova') }))
       limpar()
       const svc2 = ate('executando')
       svc2.gravarSessaoDoPapel('arquiteta', 'sessao-antiga')
@@ -1401,30 +1404,9 @@ try {
       writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonl200k)
       const haiku = await rodar(await importarPonte('sessao-do-techlead'), { pedido: 'Retomada automática: continue de onde parou.', roteiro: [{}] })
       const nova = haiku.eventos.find((e) => e.event === 'sessao-nova')
-      conferir('A1(a): a triagem comum (Haiku) com os mesmos 200 mil nasce nova (teto 150 mil) — e a abertura nova traz o discovery do plano', haiku.pernas[0].resume === undefined && /haiku/.test(haiku.pernas[0].model) && nova?.motivo === 'contexto-grande' && nova.teto === 150_000 && haiku.pernas[0].prompt.includes('### Discovery do plano') && haiku.pernas[0].prompt.includes('routes/web.php:40') && haiku.pernas[0].prompt.includes('### Decisões em vigor'), JSON.stringify({ resume: haiku.pernas[0].resume, model: haiku.pernas[0].model, nova, prompt: haiku.pernas[0].prompt.slice(0, 300) }))
+      conferir('A1(a): a triagem comum (Haiku) com 200 mil nasce nova (teto 100 mil) — e a abertura nova traz o discovery do plano', haiku.pernas[0].resume === undefined && /haiku/.test(haiku.pernas[0].model) && nova?.motivo === 'contexto-grande' && nova.teto === 100_000 && haiku.pernas[0].prompt.includes('### Discovery do plano') && haiku.pernas[0].prompt.includes('routes/web.php:40') && haiku.pernas[0].prompt.includes('### Decisões em vigor'), JSON.stringify({ resume: haiku.pernas[0].resume, model: haiku.pernas[0].model, nova, prompt: haiku.pernas[0].prompt.slice(0, 300) }))
     }
 
-    // (d) a reserva: a retomada/fork que não abre
-    limpar()
-    {
-      const svc = abrir('medio')
-      svc.aprovarSpec('ok')
-      const r = await rodar(ponte, {
-        roteiro: [
-          /* 0 plano                    */ { mudar: () => { planejar(svc); svc.aprovarPlano() } },
-          /* 1 techlead (fork que falha) */ { falhar: true },
-          /* 2 techlead (a reserva)      */ {}
-        ]
-      })
-      const P = r.pernas
-      const falha = r.eventos.find((e) => e.event === 'sessao-nova')
-      conferir('fork que não abre: 3 chamadas ao SDK — plano, o fork que falhou e a reserva', P.length === 3 && P[1].fork === true && P[1].resume === 'sess-1', JSON.stringify(P.map((p) => [p.resume, p.fork])))
-      conferir('...a reserva é sessão NOVA com o prompt de sempre (Sessão nova, plano.json), sem resume nem fork', P[2].resume === undefined && P[2].fork === undefined && P[2].prompt.includes('Sessão nova') && P[2].prompt.includes('plano.json'), P[2].prompt)
-      conferir('...e o evento sessao-nova diz retomada-falhou, o papel e a sessão descartada', falha?.motivo === 'retomada-falhou' && falha.papel === 'techlead' && falha.retomadaDescartada === 'sess-1' && /No conversation found/.test(falha.mensagem), JSON.stringify(falha))
-      conferir('...o techlead grava a sessão da reserva (a que abriu), e a da Arquiteta fica como estava', atividadeViva().sessoes?.techlead === P[2].sessao && atividadeViva().sessoes?.arquiteta === 'sess-1', JSON.stringify(atividadeViva().sessoes))
-      const salvo = readFileSync(join(pastaViva(), 'prompts', '02-techlead.md'), 'utf8')
-      conferir('...e prompts/02-techlead.md registra a sessão que de fato rodou (nova), com o prompt da reserva', salvo.includes('- sessao: nova') && salvo.includes('Sessão nova') && !salvo.includes('retomada de') && !salvo.includes('fork de'), salvo.slice(0, 300))
-    }
     // Triagem da Arquiteta cuja retomada falha: nasce nova com o inline
     limpar()
     {
@@ -1849,8 +1831,8 @@ try {
     ]
     const r = await rodar(ponte, { roteiro })
     const P = r.pernas
-    conferir('techlead em Sonnet: a sessão do plano com 159 mil tokens FORKA (teto 400 mil para não-Haiku)', P.length === 4 && P[1].fork === true && P[1].resume === P[0].sessao && P[1].model === SONNET, JSON.stringify(P.map((p) => [p.model, p.resume, p.fork])))
-    conferir('QA em Haiku (plano.json) → fechamento em Opus RETOMA a sessão do plano (159 mil < 400 mil); nenhum sessao-nova contexto-grande', P[2].model === HAIKU && P[3].model === OPUS && P[3].resume === P[0].sessao && P[3].fork === undefined && !r.eventos.some((e) => e.event === 'sessao-nova'), JSON.stringify([P[2].model, P[3].model, P[3].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+    conferir('techlead em Sonnet: nasce em sessão própria, sem herdar os 159 mil tokens do plano', P.length === 4 && P[1].fork === undefined && P[1].resume === undefined && P[1].model === SONNET, JSON.stringify(P.map((p) => [p.model, p.resume, p.fork])))
+    conferir('QA em Haiku (plano.json) → fechamento em Opus nasce novo: o plano passou de 100 mil tokens', P[2].model === HAIKU && P[3].model === OPUS && P[3].resume === undefined && P[3].fork === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([P[2].model, P[3].model, P[3].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
   }
   // Um Haiku no ARGUMENTO do lançador (o relançamento repassa o modelo da última perna) não é capricho: o fechamento roda em Opus e o teto é o dele.
   limpar()
@@ -1859,7 +1841,7 @@ try {
     servico().gravarSessaoDoPapel('arquiteta', 'sessao-do-plano')
     writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonlR0([{ event: 'sessao', sessionId: 'sessao-do-plano', ator: 'arquiteta' }, { event: 'uso', ator: 'arquiteta', entrada: 5, cacheEscrita: 0, cacheLeitura: 159_000 }]))
     const r = await rodar(await importarPonte('sessao-da-qa', 'claude-haiku-4-5'), { pedido: 'Retomada automática: continue de onde parou.', mensagemJean: 'quero uma lista de itens' })
-    conferir('fechamento relançado com Haiku no argumento: roda em Opus e RETOMA a sessão do plano (159 mil), sem descartá-la pelo teto do Haiku', r.pernas[0].model === 'claude-opus-5' && r.pernas[0].resume === 'sessao-do-plano' && !r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([r.pernas[0].model, r.pernas[0].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+    conferir('fechamento relançado com Haiku no argumento: roda em Opus e nasce novo, porque a sessão do plano passou de 100 mil', r.pernas[0].model === 'claude-opus-5' && r.pernas[0].resume === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([r.pernas[0].model, r.pernas[0].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
   }
 
   // =========================================================================
@@ -1878,7 +1860,7 @@ try {
     const P = r.pernas
     conferir('o acrescentar_fase mudou o estado (executando) mas NÃO interrompeu a perna: a bola passa no fim do turno', P.length === 2 && P[0].interrompida === false && agenteDe(r.eventos).join(' ') === 'arquiteta/fechamento:inicio techlead:troca', `${JSON.stringify(P.map((p) => p.interrompida))} ${agenteDe(r.eventos).join(' ')}`)
     conferir('...o registrar_pendencias do mesmo turno ainda rodou (os dois tool_result chegaram antes do fim)', r.eventos.filter((e) => e.event === 'ferramenta-resultado' && /acrescentar_fase|registrar_pendencias/.test(e.nome)).length === 2)
-    conferir('...e o techlead abre (fork da sessão da Arquiteta) com a fase de correção e o motivo inline (item N)', P[1].fork === true && P[1].prompt.includes('Fases de correção abertas') && P[1].prompt.includes('Fase 3 «Corrigir o Mobile» — pendente, tentativa 1, origem review') && P[1].prompt.includes('acrescente a linha de uso que o review apontou'), P[1].prompt)
+    conferir('...e o techlead abre (sessão nova) com a fase de correção e o motivo inline (item N)', P[1].fork === undefined && P[1].prompt.includes('Fases de correção abertas') && P[1].prompt.includes('Fase 3 «Corrigir o Mobile» — pendente, tentativa 1, origem review') && P[1].prompt.includes('acrescente a linha de uso que o review apontou'), P[1].prompt)
   }
   // =========================================================================
   console.log('\n(24) Item D7: prevenção — a abertura de toda perna lista as ferramentas do papel; a recusa do SDK vira permissao-decidida')
@@ -2021,7 +2003,17 @@ try {
     const qa = contextoDoProjetoPorPapel(bloco, { papel: 'qa', legado: false })
     const tem = (t, ...marcas) => marcas.every((m) => t.includes(`${m} xxx`))
     const naoTem = (t, ...marcas) => marcas.every((m) => !t.includes(`${m} xxx`))
-    conferir('PO, Arquiteta (qualquer momento) e perna legada: o bloco inteiro', [{ papel: 'po', legado: false }, { papel: 'arquiteta', momento: 'plano', legado: false }, { papel: 'arquiteta', momento: 'fechamento', legado: false }, { papel: 'arquiteta', legado: true }].every((p) => contextoDoProjetoPorPapel(bloco, p) === bloco))
+    {
+      const estados = {}
+      const falsa = { instance: { _registeredTools: Object.fromEntries(['a', 'b'].map((n) => [n, { enable: () => (estados[n] = true), disable: () => (estados[n] = false) }])) } }
+      ponte.deixarSoAsFerramentasDaPerna(falsa, ['mcp__arquiteta__a'])
+      conferir('04/11: só as ferramentas da perna ficam ligadas', estados.a === true && estados.b === false)
+      ponte.deixarSoAsFerramentasDaPerna(falsa, null)
+      conferir('04/11: a Arquiteta única liga todas', estados.a === true && estados.b === true)
+      conferir('04/11: o caderno vem na frente da abertura, e a abertura continua no fim', ponte.blocoDoCaderno('ABERTURA', 'nota 1').startsWith('### O caderno da atividade') && ponte.blocoDoCaderno('ABERTURA', 'nota 1').includes('nota 1') && ponte.blocoDoCaderno('ABERTURA', '').endsWith('ABERTURA'))
+    }
+    conferir('Arquiteta no plano e perna legada: o bloco inteiro', [{ papel: 'arquiteta', momento: 'plano', legado: false }, { papel: 'arquiteta', legado: true }].every((p) => contextoDoProjetoPorPapel(bloco, p) === bloco))
+    conferir('PO, triagem e fechamento (04/11): sem as chamadas ao ambiente; a triagem também sem as últimas atividades e o mapa de testes', ['po', 'arquiteta'].every((papel) => !contextoDoProjetoPorPapel(bloco, { papel, momento: 'fechamento', legado: false }).includes('### Suas chamadas recentes')) && !contextoDoProjetoPorPapel(bloco, { papel: 'arquiteta', momento: 'triagem', legado: false }).includes('### As últimas atividades') && !contextoDoProjetoPorPapel(bloco, { papel: 'arquiteta', momento: 'triagem', legado: false }).includes('### O mapa de testes'))
     conferir('techlead: regras, plataforma, ambientes e mapa de testes; SEM últimas atividades, discovery, chamadas recentes e decisões', tem(tl, 'REGRAS', 'PLATAFORMA', 'AMBIENTES', 'MAPA') && naoTem(tl, 'ULTIMAS', 'DISCOVERY', 'CHAMADAS', 'DECISOES') && tl.startsWith('\n\n## Contexto do projeto teste\n\n### As regras'), tl.slice(0, 200))
     conferir('QA: ambientes e plataforma só', tem(qa, 'PLATAFORMA', 'AMBIENTES') && naoTem(qa, 'REGRAS', 'ULTIMAS', 'DISCOVERY', 'CHAMADAS', 'DECISOES', 'MAPA'), qa.slice(0, 200))
     console.log(`\n----- MEDIDA (item M): contexto do projeto por papel — PO/Arquiteta ${bloco.length} caracteres; techlead ${tl.length}; QA ${qa.length} -----\n`)
@@ -2129,7 +2121,7 @@ try {
     svc.aprovarSpec('ok')
     const r = await rodar(ponte, { roteiro: [{ mudar: () => { planejar(svc); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' }, {}] })
     const p = r.pernas[1].prompt
-    conferir('techlead por fork: "CÓPIA da sessão da Arquiteta", o plano resumido (plano.json) e os critérios (spec.json) inline; sem "Sessão nova"', r.pernas[1].fork === true && p.includes('CÓPIA da sessão da Arquiteta') && p.includes('### plano.json: as fases') && p.includes('Fase 1 «Tela da lista»') && p.includes('spec.json') && !p.includes('Sessão nova'), p)
+    conferir('techlead sem fork: o plano resumido (plano.json) e os critérios (spec.json) inline', r.pernas[1].fork === undefined && !p.includes('CÓPIA da sessão da Arquiteta') && p.includes('### plano.json: as fases') && p.includes('Fase 1 «Tela da lista»') && p.includes('spec.json'), p)
   }
   limpar()
   {

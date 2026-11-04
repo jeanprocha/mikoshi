@@ -65,8 +65,15 @@ const ARQUIVO_PENDENTE = 'documentacao-pendente.md'
  * para o próximo repositório. (Proposto para `TETOS_DOS_AGENTES` como `documentadorPorRepositorioMs`; este `.mjs` roda solto na VPS.)
  */
 export const TIMEOUT_POR_REPOSITORIO_MS = 4 * 60_000
+export const TIMEOUT_MAXIMO_POR_REPOSITORIO_MS = 10 * 60_000
+/**
+ * 04/11: as notas de 11,6 KB do Serviço estouraram os 4 min na Api, e a documentação se perdeu. O teto cresce com o que há para documentar: 30 s por KB. Pura.
+ */
+export function tetoPelasNotas(notas) {
+  return Math.min(TIMEOUT_MAXIMO_POR_REPOSITORIO_MS, TIMEOUT_POR_REPOSITORIO_MS + Math.ceil(String(notas ?? '').length / 1024) * 30_000)
+}
 /** Nunca trava o `processo-fim` por mais que isto esperando a fila: dois repositórios no teto de cada um, mais o git. */
-const TIMEOUT_FECHAR_MS = 2 * TIMEOUT_POR_REPOSITORIO_MS + 60_000
+const TIMEOUT_FECHAR_MS = 2 * TIMEOUT_MAXIMO_POR_REPOSITORIO_MS + 60_000
 /** Quanto do índice da .IA (README.md) e do para-documentar.md entra no pedido — o resto o documentador lê com Read. */
 const JANELA_DO_INDICE = 6000
 const JANELA_DAS_NOTAS = 12_000
@@ -233,7 +240,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
   ].join('\n')
 }
 
-export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice }) {
+export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [] }) {
   const tocados = arquivosTocados.length ? arquivosTocados.map((a) => `- \`${a}\``).join('\n') : '- (nenhum arquivo medido nas fases)'
   return [
     `# Documentar a atividade \`${slug}\` — ${titulo}`,
@@ -244,6 +251,7 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     '',
     tocados,
     '',
+    ...(semBase.length ? [`## Repositórios sem base própria`, '', `${semBase.join(', ')} só aceita(m) escrita na pasta do código, sem \`.IA\`. As armadilhas e os mapas dele(s) que estiverem nas notas entram aqui, em \`${prefixoIA}/ARMADILHAS.md\`, com o nome do repositório no item.`, ''] : []),
     '## O que a Arquiteta deixou para você',
     '',
     (notas || '(a Arquiteta não deixou notas — decida pelo diff: leia os arquivos tocados e compare com o que a .IA diz deles)').slice(0, JANELA_DAS_NOTAS),
@@ -319,9 +327,15 @@ function jaTemMarcador(caminho, marcador) {
  * `deploy` é o `ModoDeDeploy` da ficha de acessos (`src/main/acessos.ts`: 'jean' | 'autonomo'); sem ficha vale 'jean', o degrau
  * seguro (nada é commitado na base de um projeto cujo merge é do Jean).
  */
-export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = TIMEOUT_POR_REPOSITORIO_MS }) {
+export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = null }) {
   let fila = Promise.resolve()
   let pendentes = 0
+
+  /** 04/11: a documentação do Serviço se perdeu nos três repositórios e ninguém soube. Falha vira aviso para o Jean, além do evento. */
+  function falhou(evento) {
+    emitir?.({ event: 'documentador-erro', ...evento })
+    emitir?.({ event: 'aviso', tipo: 'documentacao-falhou', texto: `A documentação de ${evento.repositorio ?? 'uma atividade'} não foi gravada: ${String(evento.mensagem ?? '').slice(0, 300)} As notas continuam em observacoes/${ARQUIVO_PARA_DOCUMENTAR} da atividade.` })
+  }
 
   function pastaDaAtividade(dados) {
     return resolverPasta({ pasta: dados?.pasta, home, slug: dados?.slug }, null)
@@ -389,6 +403,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     const motivo = motivoParaPular(repo)
     if (motivo) {
       pulou(dados, repo.nome, motivo)
+      emitir?.({ event: 'aviso', tipo: 'documentacao-falhou', texto: `A documentação de ${repo.nome} não foi gravada: ${motivo}. As notas continuam em observacoes/${ARQUIVO_PARA_DOCUMENTAR} da atividade.` })
       return
     }
     // Sem base declarada (pasta só, sem ambiente): a branch em que o clone está é a base de fato.
@@ -416,13 +431,15 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     try {
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
       const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA })
-      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice })
+      const semBase = (cabecalho.repositorios ?? []).filter((r) => r?.nome && r.nome !== repo.nome && r.escritaSoEm?.length).map((r) => r.nome)
+      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [] })
+      const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notas)
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
       const abortController = new AbortController()
       let temporizador = null
       // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
       const teto = new Promise((resolve) => {
-        temporizador = setTimeout(() => resolve(ESTOUROU_O_TETO), tetoPorRepositorioMs)
+        temporizador = setTimeout(() => resolve(ESTOUROU_O_TETO), tetoMs)
       })
       let r
       try {
@@ -434,11 +451,11 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         abortController.abort()
         const status = git(cwd, ['status', '--porcelain', '-uall'])
         const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
-        const segundos = Math.round(tetoPorRepositorioMs / 1000)
+        const segundos = Math.round(tetoMs / 1000)
         const destino = worktree
           ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
           : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
-        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${destino}`.slice(0, 600), arquivosModificados: modificados, tetoMs: tetoPorRepositorioMs })
+        falhou({ slug, repositorio: repo.nome, mensagem: `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${destino}`.slice(0, 600), arquivosModificados: modificados, tetoMs })
         anotarNoHistorico(dados, repo.nome, [`A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado — ${destino}.`])
         return
       }
@@ -455,7 +472,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       const fora = mudados.filter((c) => !caminhoPermitido(cwd, prefixoIA, c))
       if (fora.length) {
         const destino = worktree ? 'os arquivos ficaram na worktree temporária, que foi descartada' : guardarEDesfazer(dados, repo, cwd, mudados, 'mudou arquivo fora da base de conhecimento')
-        emitir?.({ event: 'documentador-erro', slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}; ${destino}`.slice(0, 600), fora, custoUsd })
+        falhou({ slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}; ${destino}`.slice(0, 600), fora, custoUsd })
         anotarNoHistorico(dados, repo.nome, [`A sessão de documentação mudou arquivo FORA da base de conhecimento (${fora.map((f) => `\`${f}\``).join(', ')}) — nada foi commitado; ${destino}.`, '', `Custo: US$ ${custoUsd.toFixed(4)}.`])
         return
       }
@@ -489,7 +506,13 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       const add = git(cwd, ['add', '--', ...mudados])
       if (!add.ok) throw new Error(`git add: ${add.saida.split('\n')[0]}`)
       const commit = git(cwd, ['commit', '-q', '-m', mensagemDoCommit(cabecalho.titulo)])
-      if (!commit.ok) throw new Error(`git commit: ${commit.saida.split('\n')[0]}`)
+      if (!commit.ok) {
+        // 04/11: o commit recusado pelo hook do Ctrle deixou os arquivos em stage, e isso travaria o plano da próxima atividade. Nunca fica nada para trás.
+        const destino = guardarEDesfazer(dados, repo, cwd, mudados, 'commit recusado')
+        falhou({ slug, repositorio: repo.nome, mensagem: `git commit: ${commit.saida.split('\n')[0]} — ${destino}`.slice(0, 600), custoUsd })
+        anotarNoHistorico(dados, repo.nome, [`O commit da documentação foi recusado (${commit.saida.split('\n')[0].slice(0, 200)}); ${destino}.`])
+        return
+      }
       const sha = git(cwd, ['rev-parse', '--short', 'HEAD']).saida
       const push = git(cwd, ['push', 'origin', base], { timeoutMs: 120_000 })
       emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: push.ok, ...(push.ok ? {} : { erroPush: push.saida.split('\n')[0].slice(0, 200) }), custoUsd, naoDocumentei })
@@ -528,20 +551,30 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     }
     // (b') Avaliação de 30/10: as notas citam ao menos um repositório pelo nome → o que elas não citam é pulado sem sessão.
     const citados = repositoriosCitadosNasNotas(notas, repositorios.map((r) => r.nome))
+    // 04/11 (padrao-ia §5): repositório com escrita restrita (o Ctrle: só `api/v1/`) não tem `.IA`. O que for dele vai para o dono, o primeiro
+    // repositório que pode escrever e tem a base da verdade (`docs/decisoes`). O dono entra mesmo que as notas só citem o restrito.
+    const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
+    const candidatos = repositorios.filter((r) => !r.somenteLeitura && !r.escritaSoEm?.length)
+    const dono = restritos.length ? (candidatos.find((r) => existsSync(join(r.pasta, 'docs', 'decisoes'))) ?? candidatos[0] ?? null) : null
+    const restritoCitado = restritos.some((r) => !citados.length || citados.includes(r.nome))
     for (const repo of repositorios) {
       if (repo.somenteLeitura) {
         pulou(dados, repo.nome, 'repositório só de leitura — nada se documenta nele')
         continue
       }
-      if (citados.length && !citados.includes(repo.nome)) {
+      if (repo.escritaSoEm?.length) {
+        pulou(dados, repo.nome, `só aceita escrita em ${repo.escritaSoEm.join(', ')}: sem base de conhecimento própria${dono ? `, o que for dele vai para ${dono.nome}` : ''}`)
+        continue
+      }
+      if (citados.length && !citados.includes(repo.nome) && !(repo === dono && restritoCitado)) {
         pulou(dados, repo.nome, `notas não citam ${repo.nome} (citam ${citados.join(', ')}) — sem sessão; se havia o que documentar nele, a nota precisava dizer o repositório`)
         continue
       }
       try {
-        await documentarRepositorio(dados, cabecalho, notas, repo)
+        await documentarRepositorio(dados, cabecalho, notas, { ...repo, dono: repo === dono })
       } catch (err) {
         // Um repositório que falha não cala os outros: o erro vira evento e a volta segue.
-        emitir?.({ event: 'documentador-erro', slug: cabecalho.slug, repositorio: repo.nome, mensagem: String(err?.message || err).slice(0, 300) })
+        falhou({ slug: cabecalho.slug, repositorio: repo.nome, mensagem: String(err?.message || err).slice(0, 300) })
       }
     }
   }
@@ -552,7 +585,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     const vez = fila
       .then(() => processarUmaConclusao(dados))
       .catch((err) => {
-        emitir?.({ event: 'documentador-erro', slug: dados?.slug ?? null, mensagem: String(err?.message || err).slice(0, 300) })
+        falhou({ slug: dados?.slug ?? null, mensagem: String(err?.message || err).slice(0, 300) })
       })
       .finally(() => {
         pendentes--

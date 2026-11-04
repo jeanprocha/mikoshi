@@ -1182,6 +1182,28 @@ try {
     const descricao = (n) => L.ferramenta(n).description ?? ''
     ok('publicar_no_ambiente: a descrição diz que o build é passo do plano, onde roda e a regra da receita', descricao('publicar_no_ambiente').includes("{tipo:'build', repositorio, comando}") && descricao('publicar_no_ambiente').includes('NESTA VPS, na pasta do repositório') && descricao('publicar_no_ambiente').includes('EXATAMENTE igual ao da ficha') && descricao('publicar_no_ambiente').includes('Não crie fase de build'), descricao('publicar_no_ambiente').slice(-1200))
   }
+  // ============================================================================================ 04/11
+  console.log('\n04/11) publicação aprovada no ok do plano, nos ambientes marcados na ficha')
+  {
+    const L = laboratorio({ ambientes: AMBIENTES({ publicaNoOkDoPlano: true }) })
+    const cartoes = () => L.perguntas.filter((p) => p.opcoes?.some((o) => /^Executar/.test(o.rotulo))).length
+    const plano = () => L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    L.cartoes.push({ texto: 'Não executar — Nada roda' })
+    await plano()
+    ok('sem atividade aprovada: o plano ainda pede o cartão', cartoes() === 1)
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Publicar no ok do plano', objetivo: 'provar a publicação sem cartão' })
+    await L.chamar('definir_fases', { fases: [{ nome: 'colocar no ar', instrucao: 'teste seco: um plano', teste: 'nada a testar, é teste seco', depende: [], tipo: 'ambiente' }], ...PRONTO })
+    await L.chamar('aprovar_plano', APROVAR)
+    const gate = L.perguntas.find((p) => p.tipo === 'gate-plano')
+    ok('o cartão do plano diz que as publicações rodam sem novo cartão', gate?.texto.includes('as publicações em homologacao rodam sem novo cartão'), gate?.texto)
+    limparLog()
+    const antes = cartoes()
+    const r = await plano()
+    ok('com o plano aprovado: roda sem cartão, com os passos e as conferências', cartoes() === antes && !r.erro && r.texto.includes('Os 3 passos rodaram'), r.texto)
+    ok('a prova registra de onde veio o ok', readdirSync(join(L.pasta(), 'provas')).some((d) => d.startsWith('publicacao-')))
+    const emProducao = await L.chamarCru('publicar_no_ambiente', { ambiente: 'producao', porque: PORQUE, passos: PASSOS_BONS, conferir: CONFERIR_BOM })
+    ok('ambiente sem a marca continua sem passe', cartoes() === antes && emProducao.erro, emProducao.texto)
+  }
 } finally {
   site.closeAllConnections?.()
   site.close()

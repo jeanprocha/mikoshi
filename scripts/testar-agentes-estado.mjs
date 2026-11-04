@@ -174,23 +174,23 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(
     FERRAMENTAS_POR_PAPEL.po,
     // Bloco 4 (item 16): o discovery da PO é pela experiência — ganhou ver_tela e chamar_api (esta só de leitura: GET/HEAD).
-    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'registrar_atividade', 'perguntar_ao_jean', 'aprovar_spec', 'cancelar_atividade'],
+    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'registrar_atividade', 'perguntar_ao_jean', 'anotar_no_caderno', 'aprovar_spec', 'cancelar_atividade'],
     'ferramentas da PO'
   )
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-plano'],
-    ['estado_da_atividade', 'observar_projeto', 'procurar_consumidores', 'consultar_ambiente', 'simular_guarda', 'definir_fases', 'aprovar_plano', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'procurar_consumidores', 'consultar_ambiente', 'simular_guarda', 'definir_fases', 'aprovar_plano', 'perguntar_ao_jean', 'anotar_no_caderno', 'registrar_atividade', 'cancelar_atividade'],
     'ferramentas da Arquiteta no plano'
   )
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-triagem'],
-    ['estado_da_atividade', 'observar_projeto', 'perguntar_ao_jean', 'responder_triagem', 'registrar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'perguntar_ao_jean', 'responder_triagem', 'anotar_no_caderno', 'registrar_atividade'],
     'ferramentas da Arquiteta na triagem'
   )
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-revisao'],
     // FLUXO-V3 (30/10): o review do código antes da publicação — review final, correções, pendências e a liberação; nada de consolidar/concluir.
-    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'registrar_prova', 'pedir_rodada_extra_da_qa', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'registrar_prova', 'pedir_rodada_extra_da_qa', 'perguntar_ao_jean', 'anotar_no_caderno', 'registrar_atividade', 'cancelar_atividade'],
     'ferramentas da Arquiteta na revisão (FLUXO-V3)'
   )
   const fech = FERRAMENTAS_POR_PAPEL['arquiteta-fechamento']
@@ -204,7 +204,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead ganhou `acrescentar_fase` (só com origem techlead, limites medidos).
     // PENDENCIAS-V2 item 7 (28/10): `ver_tela` para conferir que a tela subiu antes de entregar à QA (a prova de critério segue da QA).
     // Decisão do Jean depois da rodada 0 (28/10): `decidir_teste` — o techlead decide o teste da fase antes de o dev escrever.
-    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'entregar_para_revisao', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_codigo', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
+    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'julgar_fase', 'anotar_no_caderno', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'entregar_para_revisao', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_codigo', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
     'ferramentas do techlead'
   )
   igual(

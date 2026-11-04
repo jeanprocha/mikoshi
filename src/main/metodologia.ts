@@ -347,10 +347,7 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
     return ''
   }
 
-  const especialista = lerVivoOuSemear(vivoDir, sementeDir, ARQUIVO_ESPECIALISTA).trim()
-  const anexo = especialista
-    ? `\n\n---\n\n# O que o Claude Code sabe fazer\n\nO bloco abaixo é FATO verificável na documentação oficial da Anthropic, não opinião — cada afirmação carrega a URL da fonte. Use-o para escolher o mecanismo certo; se ele não menciona uma capacidade, trate como não confirmada.\n\n${especialista}`
-    : ''
+  // 04/11: saiu o anexo "O que o Claude Code sabe fazer" (9 KB nos 23 prompts de dev do Serviço, conferido em 31/08): falava de subagentes e worktrees a quem não os tem.
 
   const nucleo = secao('Núcleo')
   const po = secao('Contrato da PO')
@@ -403,7 +400,7 @@ export function carregarContratos(vivoDir: string, sementeDir: string): Metodolo
     po,
     arquiteta: arquiteta.base,
     techlead,
-    executor: executor.base + anexo + idioma,
+    executor: executor.base + idioma,
     qa,
     revisor: revisor.base,
     situacionais,

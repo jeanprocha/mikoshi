@@ -662,7 +662,7 @@ export const TETO_PARA_DOCUMENTAR = 3000
 export const ARQUIVO_PARA_DOCUMENTAR = 'para-documentar.md'
 
 /** Um repositório tocado pela atividade, como o documentador de fundo precisa: onde ele está, em que base commitar, se pode escrever. */
-export type RepositorioParaDocumentar = { nome: string; pasta: string; base?: string; somenteLeitura?: boolean }
+export type RepositorioParaDocumentar = { nome: string; pasta: string; base?: string; somenteLeitura?: boolean; escritaSoEm?: readonly string[] }
 
 /**
  * O texto de `observacoes/para-documentar.md`. A parte MECÂNICA (slug, título, data, repositórios com pasta e base, fases ok com os
@@ -683,7 +683,7 @@ export function textoParaDocumentar(dados: {
     slug: dados.slug,
     titulo: dados.titulo,
     data: dados.data,
-    repositorios: dados.repositorios.map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.base ? { base: r.base } : {}), ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
+    repositorios: dados.repositorios.map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.base ? { base: r.base } : {}), ...(r.somenteLeitura ? { somenteLeitura: true } : {}), ...(r.escritaSoEm?.length ? { escritaSoEm: [...r.escritaSoEm] } : {}) })),
     fases: fasesOk
   }
   const notas = (dados.notas ?? '').trim()

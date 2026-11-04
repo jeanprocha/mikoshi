@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS } = await import(url('ponte/documentador.mjs'))
+const { tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -119,6 +119,48 @@ function sessaoQueEscreve(arquivos, { custoUsd = 0.07, atrasoMs = 0, relato = 'A
   }
   return { rodarSessao, chamadas }
 }
+
+await verificar('(0a) 04/11: commit recusado por hook: nada fica em stage, o Jean é avisado e o patch fica guardado', async () => {
+  const c = montarCenario()
+  try {
+    writeFileSync(join(c.repo, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho "aqui so se escreve em api/v1" >&2\nexit 1\n', { mode: 0o755 })
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- algo\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const status = execFileSync('git', ['status', '--porcelain'], { cwd: c.repo, encoding: 'utf8' })
+    assert(status.trim() === '', `o clone ficou sujo: ${status}`)
+    assert(c.eventos.some((e) => e.event === 'documentador-erro'), 'sem documentador-erro')
+    assert(c.eventos.some((e) => e.event === 'aviso' && e.tipo === 'documentacao-falhou'), 'sem aviso ao Jean')
+    assert(readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8').includes('algo'), 'o patch não ficou guardado')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(0b) 04/11: repositório com escrita restrita não abre sessão, e o dono recebe o que é dele mesmo sem ser citado', async () => {
+  const c = montarCenario({ notas: 'Armadilha do Legado: idos não é numtemp.' })
+  try {
+    const caminho = join(c.pasta, 'observacoes', 'para-documentar.md')
+    const texto = readFileSync(caminho, 'utf8')
+    const cab = JSON.parse(/```json\n([\s\S]*?)```/.exec(texto)[1])
+    cab.repositorios.push({ nome: 'Legado', pasta: join(c.raiz, 'Legado'), base: '6.6.0.1', escritaSoEm: ['api/v1'] })
+    writeFileSync(caminho, texto.replace(/```json\n[\s\S]*?```/, `\`\`\`json\n${JSON.stringify(cab)}\n\`\`\``), 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- idos\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && chamadas[0].repositorio === 'Repo', `sessões: ${chamadas.map((x) => x.repositorio)}`)
+    assert(chamadas[0].prompt.includes('Repositórios sem base própria') && chamadas[0].prompt.includes('Legado'), 'o dono não foi avisado do que recebe')
+    assert(c.eventos.some((e) => e.event === 'documentador-pulou' && e.repositorio === 'Legado'), 'o restrito não foi pulado')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(0c) 04/11: o teto cresce com as notas, até 10 min', async () => {
+  assert(tetoPelasNotas('x'.repeat(11_900)) === 10 * 60_000, `11,6 KB: ${tetoPelasNotas('x'.repeat(11_900))}`)
+  assert(tetoPelasNotas('curta') === 4.5 * 60_000, `curta: ${tetoPelasNotas('curta')}`)
+  assert(tetoPelasNotas('x'.repeat(100_000)) === 10 * 60_000, 'sem limite')
+})
 
 await verificar('(1) deploy autônomo: commit só com docs/.IA/ARMADILHAS.md na base, push, evento documentacao e seção no historico.md — sem duplicar', async () => {
   const c = montarCenario()

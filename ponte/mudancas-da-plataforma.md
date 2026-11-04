@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-04 18:00
+`caderno.md`: PO, Arquiteta e techlead anotam com `anotar_no_caderno` o que o próximo papel precisaria redescobrir; ele vem na abertura.
+Sessão: sem fork; retoma só com cache vivo e até 100 mil tokens. Cada perna só enxerga as ferramentas dela. Só teste vermelho sobe o modelo.
+Plano de publicação em ambiente marcado na ficha roda sem cartão depois do ok do plano: confira cada parâmetro antes.
+
 ## 2026-11-04 12:00
 Reload da ficha pendente ou arquivo fora do commit recusam `entregar_para_qa` e o merge; suíte anterior a fase de código recusa o merge.
 `pedir_rodada_extra_da_qa`: rodada extra com o clique do Jean. Plano aceita 1 passo; conferência por comando pede `esperado_texto` ou `esperado_vazio`.

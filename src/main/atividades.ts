@@ -365,6 +365,8 @@ export type Fase = {
   verificacao?: VerificacaoDaFase
   /** Avaliação de 30/10 (C3): o teste da fase desta TENTATIVA (zerado em `marcarFaseEmCurso`, gravado por `executar_fase` depois do dev). */
   testeDaFase?: TesteDaFase
+  /** 04/11: o teste da tentativa anterior saiu vermelho. Sem isto, a nova tentativa é por texto, guarda ou ajuste e não sobe de modelo sozinha. */
+  testeAnteriorFalhou?: boolean
   /**
    * Decisão do Jean (2026-10-26, item 5 da reavaliação): cada vez que `reabrir_fase` voltou esta fase de `ok` para
    * pendente, com o motivo que a Arquiteta deu. Caso real: um achado novo mostrou que uma fase fechada estava errada, e
@@ -1074,6 +1076,14 @@ export type Atividade = {
 
 /** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
 export const LIMITE_DE_RODADAS_DA_QA = 2
+
+/**
+ * O caderno da atividade (04/11): o que PO, Arquiteta e techlead precisam saber uns dos outros e o estado não diz. Vai na abertura de cada perna
+ * deles, então tem teto: o que passa dele se resume. Dev, QA e revisor não o leem.
+ */
+export const ARQUIVO_DO_CADERNO = 'caderno.md'
+export const TETO_DO_CADERNO = 12_000
+export const TETO_DA_NOTA_DO_CADERNO = 2_500
 
 /** O teto desta atividade: as duas rodadas mais as que o Jean liberou (04/11, item 5). */
 export function limiteDeRodadasDaQa(a: { qa?: { rodadasExtras?: number } }): number {
@@ -2619,7 +2629,7 @@ export class AtividadeService {
   }
 
   definirFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[] }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[]; medicao?: boolean }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
@@ -2810,6 +2820,7 @@ export class AtividadeService {
       tentativa: 1,
       ...(f.repositorio ? { repositorio: f.repositorio } : {}),
       ...(f.documentacao ? { documentacao: true } : {}),
+      ...(f.medicao ? { medicao: true } : {}),
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
       ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
@@ -3709,6 +3720,35 @@ export class AtividadeService {
     }
   }
 
+  /**
+   * Escreve no caderno. O agente respeita o teto: passou, a recusa pede o resumo (`substituirTudo`). A plataforma (as respostas do Jean, as decisões
+   * dos gates) nunca é recusada: o que o Jean disse não se perde por falta de espaço.
+   */
+  anotarNoCaderno(quem: string, texto: string, opcoes: { substituirTudo?: boolean; daPlataforma?: boolean } = {}): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const limpo = texto.trim()
+    if (!limpo) return { ok: false, mensagem: 'nota vazia: nada foi gravado' }
+    const caminho = join(a.pasta, ARQUIVO_DO_CADERNO)
+    const atual = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+    if (opcoes.substituirTudo) {
+      if (limpo.length > TETO_DO_CADERNO) return { ok: false, mensagem: `o resumo tem ${limpo.length} caracteres e o teto é ${TETO_DO_CADERNO}: corte o que já foi superado` }
+      writeFileSync(caminho, `# Caderno da atividade\n\n${limpo}\n`, 'utf8')
+      return { ok: true, mensagem: `caderno resumido: ${limpo.length} de ${TETO_DO_CADERNO} caracteres` }
+    }
+    if (!opcoes.daPlataforma) {
+      if (limpo.length > TETO_DA_NOTA_DO_CADERNO) return { ok: false, mensagem: `a nota tem ${limpo.length} caracteres e o teto é ${TETO_DA_NOTA_DO_CADERNO}: guarde só o que o próximo papel precisaria redescobrir` }
+      if (atual.length + limpo.length > TETO_DO_CADERNO) {
+        return { ok: false, mensagem: `o caderno passaria de ${TETO_DO_CADERNO} caracteres (tem ${atual.length}): reescreva-o com substituir_tudo: true, tirando o que já foi superado e mantendo as respostas do Jean, e anote de novo` }
+      }
+    }
+    const d = new Date()
+    const dois = (n: number): string => String(n).padStart(2, '0')
+    const entrada = `## ${quem} · ${dois(d.getDate())}/${dois(d.getMonth() + 1)} ${horaAgora()}\n\n${limpo}\n`
+    writeFileSync(caminho, atual ? `${atual.replace(/\s+$/, '')}\n\n${entrada}` : `# Caderno da atividade\n\n${entrada}`, 'utf8')
+    return { ok: true, mensagem: `anotado: o caderno tem ${atual.length + entrada.length} de ${TETO_DO_CADERNO} caracteres` }
+  }
+
   /** 04/11 (item 4): a publicação trocou código num servidor cuja receita tem reload. O "Rodei" do Jean limpa (`confirmarReload`). */
   marcarReloadPendente(ambiente: string, comando: string): void {
     const a = this.obterAtiva()
@@ -4178,6 +4218,10 @@ export class AtividadeService {
     // faria `julgar_fase` recusar (ou aceitar) a tentativa nova com a medida velha. `executar_fase` grava a nova depois do dev.
     delete fase.verificacao
     // Avaliação de 30/10 (C3): o teste da fase também é da tentativa.
+    // 04/11: antes de zerar, guarda se o teste falhou: só isso sobe o modelo da tentativa seguinte (`tentativaParaOModelo`).
+    const codigoDoTeste = fase.testeDaFase?.codigo
+    if (typeof codigoDoTeste === 'number' && codigoDoTeste !== 0) fase.testeAnteriorFalhou = true
+    else delete fase.testeAnteriorFalhou
     delete fase.testeDaFase
     // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência
     // da tentativa que falhou já foi julgada; aproveitá-la para aprovar a
