@@ -301,6 +301,32 @@ export const PEDIDO_DA_LINHA_DA_SUITE =
   'Termine o veredito com UMA linha fixa, obrigatória: "Suíte: rodada (<N> testes, <M> vermelhos, <comando>)" ou "Suíte: não rodada (<motivo>)". A plataforma lê essa linha: sem suíte rodada a publicação e o commit ficam presos até uma fase de medição rodá-la.'
 
 /**
+ * A suíte do review envelheceu: uma fase de código fechou depois dela e nenhuma medição cobre esse repositório depois da última mudança.
+ * 04/11 (item 6): o cartão de merge do serviço saiu com a suíte de cinco horas antes, sem 7 arquivos de produção. `null` = em dia.
+ * `temSuite`: o repositório declara comando de teste (o de outra equipe, sem suíte, não tem o que medir).
+ */
+export function suiteVelhaNoMerge(
+  a: Pick<Atividade, 'fases' | 'suiteDoReview'>,
+  temSuite: (repositorio: string | undefined) => boolean
+): string | null {
+  const desde = a.suiteDoReview?.estado === 'rodada' ? a.suiteDoReview.em : ''
+  if (!desde) return null
+  const mudaram = a.fases.filter(
+    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
+  )
+  if (!mudaram.length) return null
+  const faltam = [...new Set(mudaram.map((f) => f.repositorio ?? ''))].filter((repo) => {
+    const ultima = mudaram.filter((f) => (f.repositorio ?? '') === repo).map((f) => f.concluidaEmIso as string).sort().pop() as string
+    return !a.fases.some((m) => m.medicao === true && m.estado === 'ok' && (m.repositorio ?? '') === repo && !!m.concluidaEmIso && m.concluidaEmIso >= ultima)
+  })
+  if (!faltam.length) return null
+  return (
+    `a suíte do review é anterior às fases ${mudaram.map((f) => f.numero).join(', ')}, e nada mediu ${faltam.map((r) => r || 'o projeto').join(', ')} depois delas. ` +
+    'Acrescente uma fase de medição por repositório (acrescentar_fase com medicao: true, origem review, teste com a suíte inteira), compare com a linha de base e peça o merge depois.'
+  )
+}
+
+/**
  * As fases de MEDIÇÃO que respondem pela suíte do review: nascidas depois dele (`acrescentadaEm`), com o teste gravado pelo harness.
  * `ok` = fechada ok com o teste saindo 0; `pendente` = ainda vai rodar (pendente/em curso).
  */

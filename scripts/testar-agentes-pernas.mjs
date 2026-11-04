@@ -2183,6 +2183,10 @@ try {
       { em: '2026-10-30T11:57:00Z', event: 'resposta', id: 'm', texto: 'Aprovado pela tela.' }
     ]
     const complementos = ponte.complementosDoJean(eventosDeCartao, '2026-10-30T10:00:00Z')
+    // 04/11: a QA do serviço não viu 12 complementos, porque o corte guardava os mais velhos.
+    const muitosComplementos = Array.from({ length: 30 }, (_, i) => ({ rotulo: `cartão ${i}`, ator: 'techlead', texto: `complemento número ${i} ${'x'.repeat(200)}` }))
+    const blocoDeComplementos = ponte.blocoDosComplementosDoJean(muitosComplementos)
+    conferir('blocoDosComplementosDoJean: quando corta, o mais novo fica e o mais velho cai', blocoDeComplementos.includes('complemento número 29') && !blocoDeComplementos.includes('complemento número 0 ') && blocoDeComplementos.indexOf('número 29') < blocoDeComplementos.indexOf('número 28'), blocoDeComplementos.slice(0, 200))
     conferir('complementosDoJean (BP): só o que o Jean escreveu, desta atividade, sem o texto padrão da opção nem o "Aprovado pela tela."', complementos.length === 1 && complementos[0].texto === 'O host da homologação é cdn, não c5.' && complementos[0].ator === 'techlead' && ponte.blocoDosComplementosDoJean(complementos).includes('O host da homologação é cdn, não c5.') && ponte.blocoDosComplementosDoJean([]) === '', JSON.stringify(complementos))
     conferir('ultimaRespostaDoJeanAQa: sem pergunta da QA, null; pergunta sem resposta, null', ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'techlead', id: 'x', texto: 't' }, { event: 'resposta', id: 'x', texto: 'r' }]) === null && ponte.ultimaRespostaDoJeanAQa([{ event: 'pergunta', ator: 'qa', id: 'x', texto: 't' }]) === null)
     rmSync(join(pastaProjeto, '.IA', 'environment'), { recursive: true, force: true })

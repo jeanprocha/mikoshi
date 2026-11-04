@@ -37,11 +37,14 @@ export type EntradaDoIndice = {
    * ficou no ar. O cartão de merge o mostra em vez da prosa da Arquiteta, que afirmou um commit velho.
    */
   noAr?: string
+  /** 04/11 (item 13): a impressão digital de cada pasta enviada (destino final, sem `.novo` → md5): é o que diz se um plano novo traz novidade. */
+  digitais?: Record<string, string>
 }
 
 /** B2: os campos novos de uma linha do índice, lidos com tolerância (linha antiga não os tem). */
-function camposDePublicacao(e: Partial<EntradaDoIndice>): Pick<EntradaDoIndice, 'repositorios' | 'impressao' | 'noAr'> {
+function camposDePublicacao(e: Partial<EntradaDoIndice>): Pick<EntradaDoIndice, 'repositorios' | 'impressao' | 'noAr' | 'digitais'> {
   return {
+    ...(e.digitais && typeof e.digitais === 'object' ? { digitais: e.digitais } : {}),
     ...(typeof e.noAr === 'string' && e.noAr ? { noAr: e.noAr } : {}),
     ...(Array.isArray(e.repositorios) ? { repositorios: (e.repositorios as unknown[]).filter((r): r is string => typeof r === 'string') } : {}),
     ...(e.impressao === 'igual' || e.impressao === 'diferente' || e.impressao === 'nao-conferida' ? { impressao: e.impressao } : {})

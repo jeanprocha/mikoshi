@@ -354,6 +354,14 @@ em 02/11 ("1 ao 10 e C1 a C5", mais: nada de Mikoshi/agentes no repositório do 
 
 Provas secas: `test:lote-0211` (33), `testar-documentador`, `testar-agentes-ferramentas` (nao-provado). NÃO provado em atividade real.
 
+**Lote de 04/11 (avaliação do serviço, [AVALIACAO-SERVICO-REIN.md](AVALIACAO-SERVICO-REIN.md), tabela "O que foi aplicado"):** itens 1 a 13, 15, 16, regras do chat e aviso na tela; o 14 foi avaliado e não pede ferramenta. Prova seca: `test:lote-0411`. NÃO provado em atividade real: a prova é a 2.2 (lojas). Sobra fora do código:
+
+| # | Item | Dono | Pronto quando |
+|---|---|---|---|
+| 1.61 | Ficha `teste05` sem `publicacao`: o reload do C5 não fica pendente sozinho. O parser exige `receita` junto do `reload`. | Jean dita a receita | Publicar no teste05 pede o reload. |
+| 1.62 | Ficha `homologacao` sem `provaSemCartao`: a pasta precisa existir no servidor, fora da raiz web. | Jean ou atividade da REIN | Script de prova tem para onde ir. |
+| 1.63 | Molde com comentários p-1 e p-2 na REIN. | atividade da REIN | O molde não ensina o comentário proibido. |
+
 **Pronto quando:** tudo testado a seco, implantado com backup, `COMMIT` da VPS atualizado e a rodada 2 aberta.
 
 ### Fase 2 — rodada 2 e os tetos (medir antes de mexer)

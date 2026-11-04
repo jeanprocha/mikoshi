@@ -112,6 +112,74 @@ const RE_ENVIO_DE_PROVA = /\/provas(?:\/|\s|$)[^→]*→/
  * o teste05 na branch por `git checkout -B` (gravado como "escrita") e a regra não viu — o Jean aprovou dois planos de publicação só
  * para o registro enxergar o que já estava lá. E o envio de `provas/f3` (o script da prova) contava como "a última entrega de arquivo".
  */
+/**
+ * O plano trocou o código que o servidor de aplicação serve? Envio, `mv` ou checkout na pasta do ambiente, sim. O que cai só em `escritaExtra`
+ * é o site estático (o dist do Web da REIN), que não passa pelo opcache e não pede reload. 04/11 (item 4).
+ */
+export function planoTrocaCodigoDoServidor(
+  passos: ReadonlyArray<{ tipo: string; destino?: string; comando?: string }>,
+  escritaExtra: readonly string[]
+): boolean {
+  const soNoExtra = (texto: string): boolean => escritaExtra.some((e) => texto.includes(e))
+  return passos.some((p) => {
+    if (p.tipo === 'enviar') return !soNoExtra(p.destino ?? '')
+    if (p.tipo !== 'comando') return false
+    const c = (p.comando ?? '').trim()
+    return /^(?:git\s+(?:checkout|pull|merge|reset)|mv)\b/.test(c) && !soNoExtra(c)
+  })
+}
+
+/**
+ * As linhas de `git status --porcelain` que o merge deixaria para trás. Arquivo rastreado e modificado sempre conta: a árvore nasce limpa antes
+ * do plano. Arquivo novo (`??`) só conta se a atividade o tocou: um arquivo solto de outra origem não pode travar o merge. Protegido não conta.
+ * `prefixo` é o `Repo/` que os nomes de `tocados` carregam num projeto com vários repositórios.
+ */
+export function linhasForaDoCommit(porcelain: string, tocados: readonly string[], prefixo: string, protegidos: readonly string[]): string[] {
+  return porcelain.split('\n').filter((l) => {
+    if (!l.trim()) return false
+    const caminho = l.slice(3).replace(/^.* -> /, '').trim().replace(/^"|"$/g, '')
+    if (protegidos.some((p) => caminho.endsWith(p))) return false
+    if (!l.startsWith('??')) return true
+    const nome = `${prefixo}${caminho}`
+    return tocados.some((t) => (nome.endsWith('/') ? t.startsWith(nome) : t === nome))
+  })
+}
+
+/** A impressão digital de cada envio que chegou igual, pela saída do passo: destino final (sem `.novo`) → md5. */
+export function digitaisDosEnvios(envios: ReadonlyArray<{ destino: string; saida: string }>): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const { destino, saida } of envios) {
+    const m = /impressão digital ([0-9a-f]{32}), igual/.exec(saida)
+    if (m && destino) out[destino.replace(/\.novo$/, '')] = m[1]!
+  }
+  return out
+}
+
+/**
+ * Os destinos deste plano idênticos ao que a atividade já publicou no ambiente (mesma impressão digital da última vez que aquele destino foi
+ * enviado). 04/11 (item 13): um cartão pediu republicar "as correções 14 e 15", que só tinham mexido em teste.
+ */
+export function enviosSemNovidade(
+  envios: ReadonlyArray<{ destino: string; origem: string }>,
+  entradas: readonly EntradaDoIndice[],
+  ambiente: string,
+  digitalLocal: (origem: string) => string | null
+): string[] {
+  const ultima = new Map<string, string>()
+  for (const e of [...entradas].sort((x, y) => Date.parse(x.em) - Date.parse(y.em))) {
+    if (e.ambiente !== ambiente || !e.ok) continue
+    for (const [destino, md5] of Object.entries(e.digitais ?? {})) ultima.set(destino, md5)
+  }
+  return envios
+    .map((x) => ({ final: x.destino.replace(/\.novo$/, ''), origem: x.origem }))
+    .filter((x) => {
+      const noAr = ultima.get(x.final)
+      if (!noAr || !x.origem) return false
+      return digitalLocal(x.origem) === noAr
+    })
+    .map((x) => x.final)
+}
+
 export function contaComoPublicacao(e: Pick<EntradaDoIndice, 'tipo' | 'comando'>): boolean {
   if (e.tipo === 'publicação') return true
   if (e.tipo === 'envio') return !RE_ENVIO_DE_PROVA.test(e.comando)

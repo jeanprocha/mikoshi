@@ -40,7 +40,7 @@ export const TETO_DO_RESUMO = 600
 /** O modo de permissão do Claude Code na Conversa: `auto`, o mesmo da sessão do PC (o Claude Code decide e só pergunta o arriscado). */
 export const MODO_DE_PERMISSAO = 'auto'
 /** O acréscimo ao prompt padrão não é contrato: é curto de propósito. 02/11: 3.500 — a regra dos cartões da atividade (C1/C4/C5) cortava a última linha. */
-export const TETO_DO_ACRESCIMO = 3_500
+export const TETO_DO_ACRESCIMO = 5_500
 /** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
 export const ORIGEM_DO_AVISO = 'acompanhamento'
 /**
@@ -217,6 +217,17 @@ export function conteudoDaMensagem({ texto, etiqueta, anexos, pasta, ler, lembre
 }
 
 
+const BLOCO_DE_AVALIAR_CARTAO = [
+  'Ao avaliar um cartão ou plano de uma atividade, o Jean decide pelo que você disser:',
+  '- Cite o id e a hora do cartão, e leia os eventos desde a sua última leitura.',
+  '- A justificativa do cartão é alegação, não fato. Leia o comando exato e confira cada parâmetro no código, com `arquivo:linha`. O que dá para medir, meça você: nada de "deve ser" nem "confira".',
+  '- Rastreie o dado de ponta a ponta. As opções do cartão são ponto de partida, e o benefício prometido se confere no código.',
+  '- Confira o que precisa estar no ar e em que fase, o estado que os planos anteriores deixaram e, antes de publicar, se a árvore bate com o commit.',
+  '- Evidência tem hora e fuso: prova anterior ao fato não prova. Refaça as contas. Fato de ambiente precisa de fonte (ficha ou comando).',
+  '- Antes de propor um caminho, veja se a ferramenta deixa. Comentário de merge: teste-o contra a trava de quem pede mudança ("ajuste", "corrija", "falta", "antes do merge" barram o merge).',
+  '- Responda cada pergunta do Jean antes de recomendar. Feche com o nome exato do botão (ele muda quando há comentário) e uma mensagem final, pronta, sem perguntar se ele a quer. Antes de enviar, releia estas regras.'
+].join('\n')
+
 /** O acréscimo ao preset `claude_code` (§4 e §11). Curto e fixo; o resto é o Claude Code de sempre. Aceita a identidade de `resolverIdentidade` ou o molde antigo `{apelido, nome, pasta, home, ehMikoshi}`. */
 export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home, ehMikoshi = false, minha: minhaDada = null, projetos = [], atividade = null }) {
   const minha = minhaDada ?? join(home, 'claude', apelido)
@@ -246,6 +257,9 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
           'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso diz os botões de cada cartão: recomende texto só onde ele aceita texto. Quando a ação for responder um cartão aberto, feche com o bloco ```acao {"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}``` — a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
         ]
       : []),
+    // 04/11 (docs/AVALIACAO-SERVICO-REIN.md, frente 2): estas regras estavam no checklist de uma atividade da REIN, e o chat só as seguia
+    // enquanto relia o arquivo; em outro projeto não existiam. Os fatos de cada projeto continuam nas notas dele.
+    ...(atividade?.viva === false ? [] : [BLOCO_DE_AVALIAR_CARTAO]),
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
   if (ehMikoshi) {

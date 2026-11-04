@@ -16,7 +16,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Stats } from 'fs'
 import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
-import { LIMITE_DE_RODADAS_DA_QA } from '../atividades'
+import { limiteDeRodadasDaQa } from '../atividades'
 import {
   caminhoDaConfigNavegador,
   chaveDoPassoDeTela,
@@ -474,7 +474,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   const rodada = (a.qa?.rodada ?? 0) + 1
 
   // Terceira rodada: nada é gravado — o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
-  if (rodada > LIMITE_DE_RODADAS_DA_QA) {
+  if (rodada > limiteDeRodadasDaQa(a)) {
     const r = ctx.atividades.registrarVereditoQa({
       veredito: args.veredito,
       criterios: args.criterios

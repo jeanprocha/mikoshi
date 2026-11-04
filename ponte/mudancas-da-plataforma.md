@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-04 12:00
+Reload da ficha pendente ou arquivo fora do commit recusam `entregar_para_qa` e o merge; suíte anterior a fase de código recusa o merge.
+`pedir_rodada_extra_da_qa`: rodada extra com o clique do Jean. Plano aceita 1 passo; conferência por comando pede `esperado_texto` ou `esperado_vazio`.
+Rastros: a recusa lista tudo, só do repositório da fase. Envio idêntico ao que está no ar e `.php` por redirecionamento são recusados.
+
 ## 2026-11-02 18:00
 Repositório do projeto não fala da plataforma: branch padrão `feat/<slug>`; commit, código e teste com Mikoshi/agente/QA/fase/rodada/(C1) são recusados.
 Massa da QA (cliente real) em diff é recusada no `julgar_fase` e no commit; QA tem `nao-provado` (sem fase de código); fase só de teste não pede republicar.

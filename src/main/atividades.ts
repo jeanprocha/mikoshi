@@ -1025,7 +1025,14 @@ export type Atividade = {
      * volta, até o teto de rodadas. Sem este campo as duas situações seriam indistinguíveis pela `rodada` sozinha.
      */
     ultimoVeredito?: 'aprovado' | 'reprovado'
+    /** 04/11 (item 5): as rodadas além do teto que o Jean liberou num cartão (`pedir_rodada_extra_da_qa`). Ausente = nenhuma. */
+    rodadasExtras?: number
   }
+  /**
+   * 04/11 (item 4): ambiente → o comando de reload da receita, depois de uma publicação que trocou código e antes do "Rodei" do Jean. Com ele
+   * aberto, a entrega à QA e o merge recusam: a QA provaria o código velho, como nas 2 rodadas da atividade do serviço.
+   */
+  reloadsPendentes?: Record<string, string>
   /**
    * FLUXO-V3 (30/10): o REVIEW DO CÓDIGO ANTES DA PUBLICAÇÃO. Só existe num plano com fase de publicação
    * (`revisaoAntesDaPublicacao`): o techlead entrega as fases de código ok (`entregarParaRevisao`, grava `entregueEm`), a Arquiteta
@@ -1067,6 +1074,11 @@ export type Atividade = {
 
 /** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
 export const LIMITE_DE_RODADAS_DA_QA = 2
+
+/** O teto desta atividade: as duas rodadas mais as que o Jean liberou (04/11, item 5). */
+export function limiteDeRodadasDaQa(a: { qa?: { rodadasExtras?: number } }): number {
+  return LIMITE_DE_RODADAS_DA_QA + (a.qa?.rodadasExtras ?? 0)
+}
 
 /**
  * O tipo da atividade, que a Arquiteta declara ao abrir e que decide o caminho (decisão do Jean, 2026-10-23):
@@ -2336,12 +2348,16 @@ export class AtividadeService {
     return baixados
   }
 
-  /** Guarda os arquivos que a fase tocou (o pacote do techlead os mede): é com eles que a correção do techlead escolhe as fases de que depende. */
+  /**
+   * Guarda os arquivos que a fase tocou (o pacote do techlead os mede): é com eles que a correção do techlead escolhe as fases de que depende,
+   * e o `publicar_codigo` decide o que entra no commit. SOMA as tentativas: cada pacote mede só o que mudou desde o snapshot anterior, e
+   * substituir a lista deixou 14 arquivos fora dos commits na atividade do serviço (04/11, item 3).
+   */
   gravarArquivosTocadosDaFase(numero: number, arquivos: string[]): void {
     const a = this.obterAtiva()
     const f = a?.fases.find((x) => x.numero === numero)
     if (!a || !f) return
-    f.arquivosTocados = [...new Set(arquivos)]
+    f.arquivosTocados = [...new Set([...(f.arquivosTocados ?? []), ...arquivos])]
     this.salvar(a)
   }
 
@@ -3668,9 +3684,9 @@ export class AtividadeService {
       // Item E da rodada 0 (28/10): dizia "que o review seguinte confere" — não há review seguinte (item 13: um final por atividade); a
       // correção do review final se confere com `conferir_correcao`.
       motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'
-    } else if (rodada >= LIMITE_DE_RODADAS_DA_QA) {
+    } else if (rodada >= limiteDeRodadasDaQa(a)) {
       destino = 'revisao'
-      motivo = `a QA já rodou ${rodada} vez(es), o teto — a terceira só com o Jean; a Arquiteta do fechamento lê o qa.json e pergunta a ele`
+      motivo = `a QA já rodou ${rodada} vez(es), o teto — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e decide se pede`
     }
     a.estado = destino
     a.agente = destino === 'qa' ? 'qa' : 'arquiteta'
@@ -3688,9 +3704,52 @@ export class AtividadeService {
       rodada: destino === 'qa' ? rodada + 1 : rodada,
       mensagem:
         destino === 'qa'
-          ? `entregue à QA (rodada ${rodada + 1} de ${LIMITE_DE_RODADAS_DA_QA}): a atividade está em "qa".`
+          ? `entregue à QA (rodada ${rodada + 1} de ${limiteDeRodadasDaQa(a)}): a atividade está em "qa".`
           : `entregue ao fechamento (${motivo}): a atividade está em "revisao" — a Arquiteta faz o review final.`
     }
+  }
+
+  /** 04/11 (item 4): a publicação trocou código num servidor cuja receita tem reload. O "Rodei" do Jean limpa (`confirmarReload`). */
+  marcarReloadPendente(ambiente: string, comando: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.reloadsPendentes = { ...(a.reloadsPendentes ?? {}), [ambiente]: comando }
+    this.salvar(a)
+    this.avisar(a)
+  }
+
+  confirmarReload(ambiente: string): void {
+    const a = this.obterAtiva()
+    if (!a?.reloadsPendentes?.[ambiente]) return
+    const { [ambiente]: _feito, ...resto } = a.reloadsPendentes
+    if (Object.keys(resto).length) a.reloadsPendentes = resto
+    else delete a.reloadsPendentes
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Reload confirmado pelo Jean em "${ambiente}" (${horaAgora()})\n`)
+  }
+
+  /**
+   * 04/11 (item 5): `revisao → qa` com o ok do Jean (o cartão é da ferramenta `pedir_rodada_extra_da_qa`). O teto de duas rodadas
+   * dizia "a terceira só com o Jean", e não havia como: na atividade do serviço as duas rodadas provaram código velho (opcache) e a
+   * prova de tela ficou com ele. Com fase aberta não abre: a QA prova o que está pronto.
+   */
+  liberarRodadaExtraDaQa(motivo: string): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'revisao') return { ok: false, mensagem: `estado atual é "${a.estado}" — a rodada extra sai do momento de revisão, depois de gastas as rodadas da QA` }
+    if (!a.qa?.exigida) return { ok: false, mensagem: 'esta atividade não tem QA' }
+    if (a.qa.rodada < limiteDeRodadasDaQa(a)) return { ok: false, mensagem: `a QA rodou ${a.qa.rodada} de ${limiteDeRodadasDaQa(a)}: ainda há rodada, sem precisar de extra` }
+    const aberta = a.fases.find((f) => f.estado !== 'ok')
+    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") não está ok — a QA prova o que está pronto` }
+    a.qa = { ...a.qa, rodadasExtras: (a.qa.rodadasExtras ?? 0) + 1 }
+    delete a.qa.ultimoVeredito
+    a.estado = 'qa'
+    a.agente = 'qa'
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Rodada extra da QA liberada pelo Jean (${horaAgora()})\n\n${motivo}\n`)
+    return { ok: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada: a atividade está em "qa".` }
   }
 
   /**
@@ -3785,17 +3844,17 @@ export class AtividadeService {
       return { ok: false, mensagem: `estado atual é "${a.estado}" — o veredito da QA só vale com a atividade em "qa" (entregar_para_qa abre a rodada)` }
     }
     const rodada = (a.qa?.rodada ?? 0) + 1
-    if (rodada > LIMITE_DE_RODADAS_DA_QA) {
+    if (rodada > limiteDeRodadasDaQa(a)) {
       // Recusa, mas não deixa a atividade presa: o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
       a.estado = 'revisao'
       a.agente = 'arquiteta'
       this.salvar(a)
       this.avisar(a)
-      this.apendar(a, `\n### QA — terceira rodada recusada (${horaAgora()})\n\nA QA já rodou ${rodada - 1} vezes, o teto; a terceira só com o Jean. A Arquiteta do fechamento pergunta a ele.\n`)
+      this.apendar(a, `\n### QA — rodada além do teto recusada (${horaAgora()})\n\nA QA já rodou ${rodada - 1} vezes, o teto; outra só com o ok do Jean. A Arquiteta do fechamento decide se pede.\n`)
       return {
         ok: false,
         precisaDoJean: true,
-        mensagem: `a QA já rodou ${rodada - 1} vezes — o teto é ${LIMITE_DE_RODADAS_DA_QA}, e a terceira só com o Jean. A atividade foi para "revisao": a Arquiteta lê o qa.json e pergunta a ele (perguntar_ao_jean) o que fazer com o que ainda falha.`
+        mensagem: `a QA já rodou ${rodada - 1} vezes — o teto é ${limiteDeRodadasDaQa(a)}, e outra só com o Jean. A atividade foi para "revisao": a Arquiteta lê o qa.json e, se precisar de mais uma, pede com pedir_rodada_extra_da_qa.`
       }
     }
     if (veredito.veredito !== 'aprovado' && veredito.veredito !== 'reprovado') {

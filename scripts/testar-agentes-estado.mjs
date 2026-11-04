@@ -190,7 +190,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-revisao'],
     // FLUXO-V3 (30/10): o review do código antes da publicação — review final, correções, pendências e a liberação; nada de consolidar/concluir.
-    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'registrar_prova', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'revisar_mudanca', 'acrescentar_fase', 'liberar_publicacao', 'registrar_pendencias', 'registrar_prova', 'pedir_rodada_extra_da_qa', 'perguntar_ao_jean', 'registrar_atividade', 'cancelar_atividade'],
     'ferramentas da Arquiteta na revisão (FLUXO-V3)'
   )
   const fech = FERRAMENTAS_POR_PAPEL['arquiteta-fechamento']
@@ -534,6 +534,37 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
 }
 
 // =============================================================================
+console.log('\n(04/11) rodada extra da QA e reload pendente')
+// =============================================================================
+{
+  const { svc } = ateAsFasesOk('rodada-extra')
+  svc.definirAgente('techlead')
+  ok(!svc.liberarRodadaExtraDaQa('prova de tela que faltou nas duas rodadas').ok, 'rodada extra fora da revisão: recusada')
+  svc.entregarParaQa()
+  svc.registrarVereditoQa(reprovaC2)
+  fecharFaseOk(svc, 3)
+  svc.entregarParaQa()
+  svc.registrarVereditoQa(reprovaC2)
+  fecharFaseOk(svc, 4)
+  const semRodada = svc.entregarParaQa()
+  ok(semRodada.ok && semRodada.destino === 'revisao' && semRodada.mensagem.includes('pedir_rodada_extra_da_qa'), `gastas as duas: vai à revisão e aponta o caminho (${semRodada.mensagem.slice(0, 90)}…)`)
+  const lib = svc.liberarRodadaExtraDaQa('as duas rodadas provaram o código anterior ao reload')
+  const a = svc.obterAtiva()
+  ok(lib.ok && a.estado === 'qa' && a.agente === 'qa' && a.qa.rodadasExtras === 1, `com o ok do Jean: volta à QA (${lib.mensagem})`)
+  ok(!a.qa.ultimoVeredito, 'o veredito anterior não prende a rodada nova')
+  const ap = svc.registrarVereditoQa(aprova)
+  ok(ap.ok && ap.rodada === 3 && svc.obterAtiva().estado === 'revisao', `a terceira rodada vale (${ap.mensagem.slice(0, 70)}…)`)
+  ok(readFileSync(join(a.pasta, 'historico.md'), 'utf8').includes('Rodada extra da QA liberada pelo Jean'), 'o historico.md registra quem liberou e o motivo')
+
+  svc.marcarReloadPendente('homologacao', 'sudo systemctl reload php8.5-fpm')
+  ok(svc.obterAtiva().reloadsPendentes?.homologacao === 'sudo systemctl reload php8.5-fpm', 'publicação com reload na receita fica pendente')
+  svc.confirmarReload('teste05')
+  ok(!!svc.obterAtiva().reloadsPendentes?.homologacao, 'o "Rodei" de outro ambiente não limpa')
+  svc.confirmarReload('homologacao')
+  ok(!svc.obterAtiva().reloadsPendentes, 'o "Rodei" limpa')
+}
+
+// =============================================================================
 console.log('\n(c3) qa → executando (fase de correção origem qa) → qa → revisao')
 // =============================================================================
 let slugDoFluxo
@@ -640,7 +671,7 @@ console.log('\n(c4) o teto de duas rodadas de QA; a terceira é recusada')
   writeFileSync(caminho, JSON.stringify(bruto), 'utf8')
   const t = s2.registrarVereditoQa(reprovaC2)
   const b = s2.obterAtiva()
-  ok(!t.ok && t.precisaDoJean === true && t.mensagem.includes('terceira só com o Jean'), `terceira rodada recusada (${t.mensagem.slice(0, 80)}…)`)
+  ok(!t.ok && t.precisaDoJean === true && t.mensagem.includes('outra só com o Jean') && t.mensagem.includes('pedir_rodada_extra_da_qa'), `terceira rodada recusada (${t.mensagem.slice(0, 80)}…)`)
   ok(b.estado === 'revisao' && b.agente === 'arquiteta' && b.fases.length === 2 && b.qa.rodada === 2, 'e a recusa não deixa a atividade presa: vai a revisao, sem fase nova, rodada intacta')
 }
 

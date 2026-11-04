@@ -12,9 +12,12 @@
  * Funções puras (o git entra por parâmetro), para o lab testar sem repositório.
  */
 
-/** Vocabulário da plataforma que não pode aparecer no que vai para o repositório do projeto. */
+/**
+ * Vocabulário da plataforma que não pode aparecer no que vai para o repositório do projeto.
+ * 04/11 (AVALIACAO-SERVICO-REIN, item 1): "C6 da SPEC" e "(C6/C7 da SPEC)" passavam; "(C7)" sozinho não conta, porque C7 é o nome do produto da REIN.
+ */
 const RE_RASTRO =
-  /\bmikoshi\b|\barquiteta\b|\btech\s?-?lead\b|\bQA\b|\bagentes?\s+(?:dev|executor|revisor|qa|po)\b|\b(?:rodada|fase)\s+\d+\b|\bcritério\s+C\d+\b|\(C\d+(?:\s*[/,]\s*C\d+)*\)|\bdocumentador\b|\bhistoriador\b|\bjuiz de trajet/i
+  /\bmikoshi\b|\barquiteta\b|\btech\s?-?lead\b|\bQA\b|\bagentes?\s+(?:dev|executor|revisor|qa|po)\b|\b(?:rodada|fase)\s+\d+\b|\bcrit[ée]rios?\s+C\d+\b|\bC\d+(?:\s*[/,]\s*C\d+)*\s+da\s+SPEC\b|\((?!C7\))C\d+(?:\s*[/,]\s*C\d+)*\)|\bdocumentador\b|\bhistoriador\b|\bjuiz de trajet/i
 
 /** Os rastros da plataforma num texto (mensagem de commit, linha acrescentada): cada trecho que casou, sem repetição. */
 export function rastrosDaPlataforma(texto: string): string[] {
@@ -46,12 +49,33 @@ export function linhasAcrescentadas(diff: string): { arquivo: string; linha: str
 }
 
 /** Os rastros da plataforma nas linhas que o diff acrescenta (código, comentário, teste). */
-export function rastrosNoDiff(diff: string): { arquivo: string; trecho: string }[] {
-  const out: { arquivo: string; trecho: string }[] = []
+export function rastrosNoDiff(diff: string): { arquivo: string; trecho: string; linha: string }[] {
+  const out: { arquivo: string; trecho: string; linha: string }[] = []
   for (const { arquivo, linha } of linhasAcrescentadas(diff)) {
-    for (const t of rastrosDaPlataforma(linha)) out.push({ arquivo, trecho: t })
+    for (const t of rastrosDaPlataforma(linha)) out.push({ arquivo, trecho: t, linha: linha.trim() })
   }
   return out
+}
+
+/**
+ * A lista INTEIRA dos rastros, uma linha por ocorrência; o teto é só de segurança. 04/11 (item 1): a recusa mostrava 6 trechos, o dev
+ * corrigia o lote e o seguinte aparecia na rodada seguinte: 5 tentativas e 2 triagens na fase 4 do serviço.
+ */
+export function listaDosRastros(rastros: readonly { arquivo: string; trecho: string; linha: string }[], teto = 60): string {
+  const unicas = [...new Set(rastros.map((r) => `- \`${r.arquivo}\` ("${r.trecho}"): ${r.linha.slice(0, 120)}`))]
+  const resto = unicas.length - teto
+  return unicas.slice(0, teto).join('\n') + (resto > 0 ? `\n… e mais ${resto}` : '')
+}
+
+/**
+ * Só o que é da fase num diff acumulado da atividade. 04/11 (item 2): o snapshot junta todos os repositórios, e a fase 5 (Ctrle) foi
+ * recusada por linhas da Api. Com `tocados`, fica só nesses arquivos; sem eles, no repositório da fase (o prefixo `Repo/` do diff).
+ */
+export function diffSoDaFase(diff: string, tocados: readonly string[], prefixo: string | null): string {
+  const nome = (bloco: string): string => /^diff --git a\/.+? b\/(.+)$/m.exec(bloco)?.[1]?.trim() ?? ''
+  const blocos = diff.split(/(?=^diff --git )/m).filter((b) => b.trim())
+  const doRepo = prefixo ? blocos.filter((b) => nome(b).startsWith(prefixo)) : blocos
+  return (tocados.length ? doRepo.filter((b) => tocados.includes(nome(b))) : doRepo).join('')
 }
 
 /** Rótulos de tela e palavras de domínio em maiúsculas que aparecem nos relatos da QA e não são dado de ninguém. */

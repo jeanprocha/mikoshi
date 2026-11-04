@@ -104,7 +104,7 @@ try {
     const r = criarBranchDaAtividade(opcoes('autonomo'), servico(a), a)
     ok(r.ok, 'autônomo sem ambiente: aprova', r.mensagem)
     ok(a.ambiente === 'producao', 'herdou o único ambiente (producao)')
-    ok(a.branch === 'mikoshi/teste-herda' && g(clone, 'branch', '--show-current') === 'mikoshi/teste-herda', 'branch mikoshi/<slug> criada a partir de origin/main')
+    ok(a.branch === 'feat/teste-herda' && g(clone, 'branch', '--show-current') === 'feat/teste-herda', 'branch feat/<slug> criada a partir de origin/main')
     ok(/herdado/.test(r.mensagem), 'a mensagem diz que o ambiente foi herdado')
     g(clone, 'checkout', '-q', 'main')
 
@@ -125,7 +125,7 @@ try {
   // ===========================================================================
   console.log('\n2. verificarProducaoAoConcluir')
   // ===========================================================================
-  const branch = 'mikoshi/teste-herda'
+  const branch = 'feat/teste-herda'
   const a = { slug: 'teste-herda', ambiente: 'producao', branch }
 
   {

@@ -204,12 +204,13 @@ try {
     await recusa('envio para fora da pasta do ambiente', { passos: [{ tipo: 'enviar', origem: 'dist', destino: '/etc/nginx/site' }, PASSOS_BONS[1]] }, ['passo 1'])
     await recusa('origem que não existe', { passos: [{ tipo: 'enviar', origem: 'nao-existe', destino: '/var/www/html/c7/web/x.novo' }, PASSOS_BONS[1]] }, ['passo 1'])
     await recusa('dois envios para o mesmo destino', { passos: [PASSOS_BONS[0], PASSOS_BONS[0]] }, ['passo 2', 'passo 1 já cria'])
-    await recusa('um passo só', { passos: [PASSOS_BONS[1]] }, ['1 passo(s)', 'de 2 a 15'])
+    await recusa('nenhum passo', { passos: [] }, ['0 passo(s)', 'de 1 a 15'])
+    await recusa('conferência por comando sem o que esperar', { conferir: [{ comando: 'cat versao.txt' }] }, ['conferência 1', 'esperado_vazio'])
     await recusa('mais de quinze passos', { passos: Array.from({ length: 16 }, (_, i) => ({ tipo: 'comando', comando: `touch a${i}` })) }, ['16 passo(s)'])
     await recusa('passo com os dois formatos misturados', { passos: [{ tipo: 'comando', comando: 'touch a', destino: '/x' }, PASSOS_BONS[1]] }, ['passo 1', 'não leva origem nem destino'])
     await recusa('envio sem destino', { passos: [{ tipo: 'enviar', origem: 'dist' }, PASSOS_BONS[1]] }, ['passo 1', 'origem'])
     await recusa('mais de cinco conferências', { conferir: Array.from({ length: 6 }, () => ({ comando: 'cat versao.txt' })) }, ['6 conferências'])
-    await recusa('conferência por leitura que escreve', { conferir: [{ comando: 'rm versao.txt' }] }, ['conferência 1'])
+    await recusa('conferência por leitura que escreve', { conferir: [{ comando: 'rm versao.txt', esperado_texto: 'x' }] }, ['conferência 1'])
     await recusa('conferência por endereço sem o que esperar', { conferir: [{ url: `${URL_DO_SITE}/` }] }, ['conferência 1', 'esperado_texto'])
     await recusa('conferência com os dois (comando e url)', { conferir: [{ comando: 'cat versao.txt', url: `${URL_DO_SITE}/`, esperado_texto: 'x' }] }, ['conferência 1', 'exatamente um'])
     await recusa('conferência por endereço que não é http', { conferir: [{ url: 'ftp://exemplo.com/x', esperado_texto: 'x' }] }, ['conferência 1'])
@@ -219,11 +220,17 @@ try {
     process.env.AMBIENTE_CONFERIR_LOCAL = '1'
     const varios = await recusa(
       'três problemas juntos',
-      { passos: [{ tipo: 'comando', comando: 'cat .env' }, PASSOS_BONS[1], { tipo: 'comando', comando: 'touch a && touch b' }], conferir: [{ comando: 'rm x' }] },
+      { passos: [{ tipo: 'comando', comando: 'cat .env' }, PASSOS_BONS[1], { tipo: 'comando', comando: 'touch a && touch b' }], conferir: [{ comando: 'rm x', esperado_texto: 'x' }] },
       ['passo 1', 'passo 3', 'conferência 1']
     )
     ok('os problemas vêm um por linha, para corrigir o plano numa volta só', (varios.match(/^- /gm) ?? []).length >= 3, varios)
     ok('nada foi perguntado em nenhuma das recusas', L.perguntas.length === 0)
+    // 04/11 (item 9): o passo de enfeite (`php artisan --version`) só existia porque o mínimo era 2.
+    limparLog()
+    L.cartoes.push({ texto: 'Não executar — Nada roda' })
+    const umPasso = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [PASSOS_BONS[1]], conferir: CONFERIR_BOM })
+    ok('um passo só chega ao cartão', !umPasso.erro && umPasso.texto.includes('NÃO aprovou'), umPasso.texto)
+    L.perguntas.length = 0
 
     // 26/10 (REIN), atrito 3a: ambiente com escritaExtra (a pasta do Web) — o relativo de mv/cp/rm/ln cairia em <pasta>.
     const E = laboratorio({ ambientes: AMBIENTES({ pasta: '/var/www/html/c7/api', escritaExtra: ['/var/www/html/c7/web'] }) })
@@ -359,7 +366,9 @@ try {
     ok('o redirecionamento não é seguido: quem espera 301 recebe 301', !redirecionamento.erro && redirecionamento.texto.includes('HTTP 301 (esperado 301) — confere'), redirecionamento.texto)
     const lento = await publicar([{ url: `${URL_DO_SITE}/lento`, esperado_status: 200 }])
     ok('endereço que não responde no prazo: falha dizendo o prazo, sem pendurar', lento.erro && lento.texto.includes('não respondeu em 1500ms'), lento.texto)
-    const leituraFalha = await publicar([{ comando: 'cat FALHA.txt' }])
+    const naoVazia = await publicar([{ comando: 'cat versao.txt', esperado_vazio: true }])
+    ok('esperado_vazio com saída: falha e diz por quê', naoVazia.erro && naoVazia.texto.includes('deveria ser vazia'), naoVazia.texto)
+    const leituraFalha = await publicar([{ comando: 'cat FALHA.txt', esperado_texto: 'x' }])
     ok('conferência por leitura que sai com erro: falha', leituraFalha.erro && leituraFalha.texto.includes('falha simulada do servidor'), leituraFalha.texto)
     const semConferir = await publicar(undefined)
     ok('sem conferir: roda, mas a resposta avisa que nada prova a publicação', !semConferir.erro && semConferir.texto.includes('Nenhuma conferência foi declarada'), semConferir.texto)

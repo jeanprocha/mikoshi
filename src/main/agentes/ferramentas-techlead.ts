@@ -72,6 +72,8 @@ export type ContextoDeAgentes = {
    * real) e rastro da plataforma (Mikoshi, agente, fase, rodada, critério). Devolve a recusa pronta ou `null`. Ausente = sem a guarda.
    */
   conferirDiffDaFase?: (a: Atividade, numero: number) => string | null
+  /** 04/11 (item 3): os arquivos fora do commit: a QA provaria o que o merge não leva. Devolve a recusa pronta ou `null`. Ausente = sem a guarda. */
+  arvoresForaDoCommit?: (a: Atividade) => string | null
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -589,6 +591,13 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
   // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.
   const defasagem = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [], fases: a.fases, slug: a.slug, para: 'qa' })
   if (defasagem.defasada) return recusa(defasagem.mensagem)
+  // 04/11 (item 4): a QA provou duas rodadas contra o opcache, e as fases 14 e 15 procuraram defeito que não existia.
+  const reloads = Object.entries(a.reloadsPendentes ?? {})
+  if (reloads.length) {
+    return recusa(`falta o reload do servidor depois da publicação: ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}. Peça ao Jean por executar_no_ambiente, meça com uma conferência funcional que o servidor serve o código novo, e entregue depois. A QA não prova código velho.`)
+  }
+  const foraDoCommit = defasagem.ultimaPublicacao ? (ctx.arvoresForaDoCommit?.(a) ?? null) : null
+  if (foraDoCommit) return recusa(foraDoCommit)
   const r = ctx.atividades.entregarParaQa()
   if (!r.ok) return recusa(r.mensagem)
   return sucesso(

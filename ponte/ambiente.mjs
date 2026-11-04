@@ -435,7 +435,20 @@ export function avaliarEscrita(pastaProjeto, nomeAmbiente, cmd) {
   }
   const decisao = comandoRemotoDeEscrita(amb, cmd)
   if (decisao.acao === 'estacionar') return { ok: false, motivo: decisao.motivo }
+  const scriptPhp = redirecionamentoParaPhp(fichaCruaDoAmbiente(pastaProjeto, nomeAmbiente)?.provaSemCartao?.pasta, cmd)
+  if (scriptPhp) return { ok: false, motivo: scriptPhp }
   return { ok: true, host: amb.host, pasta: amb.pasta }
+}
+
+/**
+ * 04/11 (item 10): o `printf '<?php …' > arquivo.php` da prova: o script nasce dentro da pasta servida e fica lá, acessível pela web. A pasta
+ * declarada para prova (`provaSemCartao.pasta`) continua valendo. `null` = o comando não faz isso.
+ */
+export function redirecionamentoParaPhp(pastaDeProva, cmd) {
+  const alvos = [...String(cmd).matchAll(/>>?\s*(['"]?)([^\s'";|&]+\.php)\1/g)].map((m) => m[2])
+  const fora = alvos.filter((a) => !(pastaDeProva && a.startsWith(`${pastaDeProva}/`)))
+  if (!fora.length) return null
+  return `${fora.map((a) => `\`${a}\``).join(', ')}: script PHP não se escreve no servidor por redirecionamento, porque fica na pasta servida. Para medir, rode \`php -r '… ?>'\` (uma instrução, fechada com \`?>\`, porque a guarda recusa \`;\`), ou envie o script (enviar_ao_ambiente) para ${pastaDeProva ? `\`${pastaDeProva}\`` : 'uma pasta de prova fora da raiz web'}.`
 }
 
 /**
@@ -765,7 +778,8 @@ export function envioDeProvaSemCartao(pastaProjeto, nomeAmbiente, destino) {
 // passam, roda as conferências. O ok é da ferramenta (`publicar_no_ambiente`, em arquiteta.ts); nada daqui roda sem ele.
 
 /** Quantos passos e quantas conferências um plano aceita. */
-export const MINIMO_DE_PASSOS_DO_PLANO = 2
+// 04/11 (item 9): era 2, e a publicação de um envio só virou um `ls` de enfeite para passar pela guarda. O cartão com conferências vale para um passo também.
+export const MINIMO_DE_PASSOS_DO_PLANO = 1
 export const MAXIMO_DE_PASSOS_DO_PLANO = 15
 export const MAXIMO_DE_CONFERENCIAS = 5
 
@@ -951,7 +965,7 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
   }
   const problemas = []
   if (!Array.isArray(passos) || passos.length < MINIMO_DE_PASSOS_DO_PLANO || passos.length > MAXIMO_DE_PASSOS_DO_PLANO) {
-    problemas.push(`o plano tem de ter de ${MINIMO_DE_PASSOS_DO_PLANO} a ${MAXIMO_DE_PASSOS_DO_PLANO} passos (veio ${Array.isArray(passos) ? passos.length : 0}); um passo só vai por executar_no_ambiente ou enviar_ao_ambiente`)
+    problemas.push(`o plano tem de ter de ${MINIMO_DE_PASSOS_DO_PLANO} a ${MAXIMO_DE_PASSOS_DO_PLANO} passos (veio ${Array.isArray(passos) ? passos.length : 0})`)
   }
   if (!Array.isArray(conferencias) || conferencias.length > MAXIMO_DE_CONFERENCIAS) {
     problemas.push(`no máximo ${MAXIMO_DE_CONFERENCIAS} conferências (vieram ${Array.isArray(conferencias) ? conferencias.length : '?'})`)
@@ -1049,9 +1063,19 @@ export function avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = 
     }
     const g = avaliarLeitura(pastaProjeto, nomeAmbiente, c.comando)
     if (!g.ok) problemas.push(`conferência ${n} (\`${c.comando}\`): ${g.motivo}`)
-    confs.push({ n, tipo: 'comando', rotulo: `\`${c.comando}\``, comando: c.comando, esperadoTexto: c.esperadoTexto })
+    confs.push({ n, tipo: 'comando', rotulo: `\`${c.comando}\``, comando: c.comando, esperadoTexto: c.esperadoTexto, ...(c.esperadoVazio === true ? { esperadoVazio: true } : {}) })
   })
-  return { ok: problemas.length === 0, problemas, itens, conferencias: confs, host: amb.host, pasta: amb.pasta }
+  return {
+    ok: problemas.length === 0,
+    problemas,
+    itens,
+    conferencias: confs,
+    host: amb.host,
+    pasta: amb.pasta,
+    // 04/11 (item 4): o `reload` da receita é o que torna o código novo visível (opcache sem revalidação); a Arquiteta marca a atividade até o Jean rodar.
+    ...(typeof amb.publicacao?.reload === 'string' && amb.publicacao.reload.trim() ? { reloadAposPublicar: amb.publicacao.reload.trim() } : {}),
+    ...(Array.isArray(amb.escritaExtra) ? { escritaExtra: amb.escritaExtra } : {})
+  }
 }
 
 /** O teto de um passo `build` do plano (F2): um `npm ci && vite build` do Web da REIN leva minutos, não dezenas. Override só para teste. */
@@ -1142,8 +1166,15 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
           r = await conferirEndereco(c.url, { esperadoTexto: c.esperadoTexto, esperadoStatus: c.esperadoStatus })
         } else {
           const lida = await leituraSemVpn({ host: plano.host, pasta: plano.pasta }, c.comando)
-          const textoOk = c.esperadoTexto === undefined || lida.saida.includes(c.esperadoTexto)
-          r = { ok: lida.ok && textoOk, saida: c.esperadoTexto !== undefined ? `${lida.saida}\n(texto "${c.esperadoTexto}": ${textoOk ? 'encontrado' : 'NÃO encontrado'})` : lida.saida, truncado: lida.truncado }
+          if (c.esperadoVazio) {
+            // 04/11 (item 11): o `grep` que confere a remoção: sem achar nada ele sai com código 1, e esse é o caso BOM. Vale a saída, não o código.
+            const semCodigo = lida.saida.replace(/\s*\(exit code \d+\)\s*$/, '').trim()
+            const vazia = semCodigo === '' || semCodigo === '(sem saída)'
+            r = { ok: vazia, saida: vazia ? '(saída vazia, como esperado)' : `${lida.saida}\n(a saída deveria ser vazia e não é)`, truncado: lida.truncado }
+          } else {
+            const textoOk = c.esperadoTexto === undefined || lida.saida.includes(c.esperadoTexto)
+            r = { ok: lida.ok && textoOk, saida: c.esperadoTexto !== undefined ? `${lida.saida}\n(texto "${c.esperadoTexto}": ${textoOk ? 'encontrado' : 'NÃO encontrado'})` : lida.saida, truncado: lida.truncado }
+          }
         }
       } catch (e) {
         r = { ok: false, saida: `erro inesperado: ${e?.message ?? String(e)}` }

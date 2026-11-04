@@ -24,6 +24,7 @@ import {
   gateUnico,
   ehPerguntaDoCheckpointDeFases,
   LIMITE_DE_RODADAS_DA_QA,
+  limiteDeRodadasDaQa,
   limiteDeReviewsFinais,
   listaDosAchadosAbertos,
   pareceCheckpointDeFases,
@@ -39,8 +40,8 @@ import { lerAmbientes } from './ambientes'
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
-import { contaComoPublicacao, horaLocal, publicacaoDefasada } from './publicacaoNoAr'
-import { massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
+import { contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada } from './publicacaoNoAr'
+import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -234,6 +235,7 @@ import {
   PEDIDO_DA_LINHA_DA_SUITE,
   recusaDeConferenciaSemProva,
   suiteDoReviewPendente,
+  suiteVelhaNoMerge,
   suiteDoVeredito,
   type RepositorioParaDocumentar
 } from './agentes/ferramentas-fechamento'
@@ -3072,7 +3074,7 @@ function registrarEscritaNoIndice(
   ok: boolean,
   // B2 (avaliação de 30/10, Frente B): de quais repositórios saiu o que foi enviado/publicado e o que a impressão digital disse —
   // é o que `publicacaoNoAr.ts` lê para a QA não receber a bola com código velho no ar ou com envio "diferente".
-  extra: { repositorios?: string[]; impressao?: 'igual' | 'diferente' | 'nao-conferida'; noAr?: string } = {}
+  extra: { repositorios?: string[]; impressao?: 'igual' | 'diferente' | 'nao-conferida'; noAr?: string; digitais?: Record<string, string> } = {}
 ): void {
   registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok, ...extra })
 }
@@ -3162,18 +3164,21 @@ async function evidenciaMedidaDoAmbiente(opts: OpcoesArquiteta, a: Atividade, le
  */
 /** FLUXO-V3 F2 (30/10): o passo `build` roda nesta VPS, na pasta do repositório, com o comando exato da receita da ficha — antes era uma fase do dev. */
 type PassoDoPlano = { tipo: 'comando' | 'enviar' | 'build'; comando?: string; origem?: string; destino?: string; repositorio?: string }
-type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number }
-type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; previa?: { arquivos?: number; bytes?: number } }
+type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
+type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
 type OpcoesDoPlano = { repositorios: Record<string, string> }
 type ModuloDoPlano = {
-  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string }
+  avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[] }
+  /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
+  impressaoDigitalLocal?: (pasta: string) => string | null
   executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number }>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
-const MINIMO_DE_PASSOS_DA_PUBLICACAO = 2
+// 04/11 (item 9): era 2, e o teto de escritas soltas mandava para o plano: a prova de um comando só ganhou `php artisan --version` de enfeite.
+const MINIMO_DE_PASSOS_DA_PUBLICACAO = 1
 const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 15
 const MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO = 5
 /** De cada saída, o FIM (é onde está o erro) — o resto fica no arquivo da prova, cortado em 3000. */
@@ -3181,18 +3186,26 @@ const MAX_SAIDA_DO_PASSO_NA_RESPOSTA = 700
 
 /** A Arquiteta manda snake_case; a ponte fala camelCase. */
 function conferenciasParaAPonte(conferir: ConferenciaDoPlano[]): unknown[] {
-  return conferir.map((c) => ({ comando: c.comando, url: c.url, esperadoTexto: c.esperado_texto, esperadoStatus: c.esperado_status }))
+  return conferir.map((c) => ({ comando: c.comando, url: c.url, esperadoTexto: c.esperado_texto, esperadoStatus: c.esperado_status, esperadoVazio: c.esperado_vazio }))
 }
 
 /** O que há de errado no FORMATO do plano, antes de a guarda da ponte olhar o conteúdo. Lista vazia = formato bom. */
 function problemasDoFormatoDoPlano(passos: PassoDoPlano[], conferir: ConferenciaDoPlano[]): string[] {
   const problemas: string[] = []
   if (passos.length < MINIMO_DE_PASSOS_DA_PUBLICACAO || passos.length > MAXIMO_DE_PASSOS_DA_PUBLICACAO) {
-    problemas.push(`o plano tem ${passos.length} passo(s) e precisa ter de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Um passo só vai por executar_no_ambiente (comando) ou enviar_ao_ambiente (pasta).`)
+    problemas.push(`o plano tem ${passos.length} passo(s) e precisa ter de ${MINIMO_DE_PASSOS_DA_PUBLICACAO} a ${MAXIMO_DE_PASSOS_DA_PUBLICACAO}. Passos demais vão em mais de um plano, cada um com seu ok.`)
   }
   if (conferir.length > MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO) {
     problemas.push(`são ${conferir.length} conferências e o máximo é ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO} — escolha as que provam a publicação.`)
   }
+  // 04/11 (item 11): "deve sair sem erro" não compara nada (o md5 da fase 7 não tinha com o que bater), e o `grep` da remoção, no caso BOM, sai com código 1.
+  conferir.forEach((c, i) => {
+    if (!c.comando?.trim()) return
+    if (c.esperado_vazio && c.esperado_texto !== undefined) problemas.push(`conferência ${i + 1} (\`${c.comando}\`): use "esperado_texto" OU "esperado_vazio", não os dois.`)
+    if (!c.esperado_vazio && c.esperado_texto === undefined) {
+      problemas.push(`conferência ${i + 1} (\`${c.comando}\`): diga o que esperar — "esperado_texto" (o texto que a saída deve conter: um md5 medido aqui, um commit) ou "esperado_vazio": true (nenhuma linha na saída, como um grep do que saiu). "Saiu sem erro" não prova nada.`)
+    }
+  })
   passos.forEach((p, i) => {
     const n = i + 1
     if (p.tipo === 'comando' && (p.origem !== undefined || p.destino !== undefined)) problemas.push(`passo ${n}: "comando" não leva origem nem destino.`)
@@ -3237,7 +3250,7 @@ function textoDoCartaoDaPublicacao(ambiente: string, pasta: string | undefined, 
     return `${it.n}. \`${it.comando}\``
   }
   const linhaDaConferencia = (c: ItemAvaliadoDoPlano): string => {
-    const esperado = [c.esperadoStatus !== undefined ? `responder ${c.esperadoStatus}` : c.tipo === 'url' ? 'responder 2xx' : '', c.esperadoTexto !== undefined ? `conter "${c.esperadoTexto}"` : ''].filter(Boolean).join(' e ')
+    const esperado = [c.esperadoStatus !== undefined ? `responder ${c.esperadoStatus}` : c.tipo === 'url' ? 'responder 2xx' : '', c.esperadoTexto !== undefined ? `conter "${c.esperadoTexto}"` : '', c.esperadoVazio ? 'não imprimir nada' : ''].filter(Boolean).join(' e ')
     return c.tipo === 'url' ? `${c.n}. no site: ${c.url} — deve ${esperado}` : `${c.n}. no servidor (só leitura): \`${c.comando}\`${esperado ? ` — deve ${esperado}` : ' — deve sair sem erro'}`
   }
   return (
@@ -5681,6 +5694,36 @@ function arvoresSujasAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): string |
 }
 
 /**
+ * Os repositórios da atividade com arquivo fora do commit: o que o Jean provou na tela (a árvore publicada) não é o que o merge leva.
+ * 04/11 (item 3): o commit da Api usava uma classe que não estava nele, e o do Ctrle deixava a rota apontando para o método removido; só
+ * uma conferência manual pegou. `null` = tudo commitado. Arquivo protegido do repositório não conta.
+ */
+function arvoresForaDoCommit(opts: OpcoesArquiteta, a: Atividade): string | null {
+  const alvos: { nome: string; pasta: string; protegidos: string[] }[] = ehMultiRepo(opts.projeto)
+    ? Object.keys(a.branches ?? {})
+        .map((nome) => repositorioPorNome(opts.projeto, nome))
+        .filter((r): r is RepositorioDoProjeto => !!r && !r.somenteLeitura)
+        .map((r) => ({ nome: r.nome, pasta: r.pasta, protegidos: r.protegidos ?? [] }))
+    : a.branch
+      ? [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, protegidos: [] }]
+      : []
+  const tocados = a.fases.flatMap((f) => f.arquivosTocados ?? [])
+  const multi = ehMultiRepo(opts.projeto)
+  const sujas = alvos
+    .map((r) => {
+      const s = git(r.pasta, ['status', '--porcelain'])
+      return { ...r, linhas: s.ok ? linhasForaDoCommit(s.saida, tocados, multi ? `${r.nome}/` : '', r.protegidos) : [] }
+    })
+    .filter((r) => r.linhas.length)
+  if (!sujas.length) return null
+  return (
+    `a árvore tem arquivo fora do commit, e o merge levaria só o que foi commitado:\n` +
+    sujas.map((r) => `${r.nome}:\n${r.linhas.join('\n')}`).join('\n\n') +
+    '\n\nCommite com a lista explícita (publicar_codigo, ou consolidar no fechamento). Se a mudança não é da atividade, desfaça-a na árvore.'
+  )
+}
+
+/**
  * O comentário de um ok que na verdade pede mudança ("Ajuste antes do merge", "troque", "falta o C11"). O texto padrão do ok sem
  * comentário ("Aprovado pela tela.") nunca pede. Exportada para o lab.
  */
@@ -5713,6 +5756,17 @@ async function mergeComOkDoJean(
     const porque = plano.fora.length ? `não há merge a fazer aqui:${notaFora}\n\n` : 'não há nada a mergear (nenhum commit à frente da base)'
     return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, porque)
   }
+
+  // 04/11 (itens 3, 4 e 6): o que o cartão de merge não pode esconder do Jean; a Arquiteta resolve antes de ele ver o cartão.
+  const foraDoCommit = arvoresForaDoCommit(opts, a)
+  if (foraDoCommit) return { ok: false, mensagem: `Antes do cartão de merge: ${foraDoCommit} A atividade continua aberta.` }
+  const reloads = Object.entries(a.reloadsPendentes ?? {})
+  if (reloads.length) return { ok: false, mensagem: `Antes do cartão de merge: falta o reload em ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}, e a prova na tela não vale sem ele. Peça ao Jean por executar_no_ambiente. A atividade continua aberta.` }
+  const suiteVelha = suiteVelhaNoMerge(a, (nome) => {
+    const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
+    return comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta).length > 0
+  })
+  if (suiteVelha) return { ok: false, mensagem: `Antes do cartão de merge: ${suiteVelha} A atividade continua aberta.` }
 
   // Decisão do Jean (2026-10-24): a imagem que falta é achada ANTES do cartão — ele não aprova o merge para vê-lo falhar
   // e aprovar de novo. Há uma segunda conferência logo antes do push (a imagem pode sumir enquanto ele lê o cartão).
@@ -6091,8 +6145,7 @@ function conferirDiff(pasta: string, a: Atividade, diff: string): string | null 
   // A documentação fica de fora: a base de conhecimento fala dos agentes por padrão (padrao-ia).
   const noCodigo = rastrosNoDiff(diff).filter((r) => !ehDocumentacao(r.arquivo))
   if (noCodigo.length) {
-    const onde = [...new Set(noCodigo.map((r) => `"${r.trecho}" em \`${r.arquivo}\``))].slice(0, 6).join(', ')
-    return `o código cita a plataforma (${onde}) — o repositório do projeto não fala da Mikoshi, dos agentes, de fase, rodada ou critério, nem em comentário nem em nome de teste (decisão do Jean, 02/11). Diga o que o código faz ou o porquê de negócio.`
+    return `o código cita a plataforma — o repositório do projeto não fala da Mikoshi, dos agentes, de fase, rodada ou critério, nem em comentário nem em nome de teste (decisão do Jean, 02/11). Troque TODAS estas linhas de uma vez, dizendo o que o código faz ou o porquê de negócio:\n${listaDosRastros(noCodigo)}\n`
   }
   return null
 }
@@ -6105,15 +6158,21 @@ function conferirOQueVaiEntrar(pasta: string, a: Atividade): string | null {
 
 /** O diff de UMA fase (`fases/fase-N.diff` do pacote) — para o `julgar_fase` recusar antes do ok. */
 function conferirDiffDaFase(opts: OpcoesArquiteta, a: Atividade, numero: number): string | null {
+  // 04/11 (item 2): medido agora, não no snapshot: o arquivo só se renovava quando a fase fechava ok, e a recusa dele prendia a própria fase.
   let diff = ''
   try {
-    diff = readFileSync(join(a.pasta, 'fases', `fase-${numero}.diff`), 'utf8')
+    diff = diffDoProjeto(opts, a)
   } catch {
-    return null
+    try {
+      diff = readFileSync(join(a.pasta, 'fases', `fase-${numero}.diff`), 'utf8')
+    } catch {
+      return null
+    }
   }
   const fase = a.fases.find((f) => f.numero === numero)
   const repo = fase?.repositorio ? repositorioPorNome(opts.projeto, fase.repositorio) : null
-  return conferirDiff(repo?.pasta ?? opts.projeto.pasta, a, diff)
+  const prefixo = ehMultiRepo(opts.projeto) && repo ? `${repo.nome}/` : null
+  return conferirDiff(repo?.pasta ?? opts.projeto.pasta, a, diffSoDaFase(diff, fase?.arquivosTocados ?? [], prefixo))
 }
 
 /**
@@ -6386,7 +6445,8 @@ export function criarFerramentasArquiteta(
     // FLUXO-V3 F7: `ler_tela_no_codigo` (QA) lê a pasta do repositório que ela nomeia.
     repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
     repositorioSemSuite: (a) => repositoriosDeCodigoSemSuite(opts, atividades, a),
-    conferirDiffDaFase: (a, numero) => conferirDiffDaFase(opts, a, numero)
+    conferirDiffDaFase: (a, numero) => conferirDiffDaFase(opts, a, numero),
+    arvoresForaDoCommit: (a) => arvoresForaDoCommit(opts, a)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -7421,8 +7481,20 @@ export function criarFerramentasArquiteta(
       }
     }
     const a = atividades.obterAtiva()
+    // 04/11 (item 13): a justificativa do cartão dizia "corrigido depois da publicação", e os envios eram idênticos ao que estava no ar. O cartão mede.
+    const semNovidade = enviosSemNovidade(
+      (avaliado.itens as ItemAvaliadoDoPlano[]).filter((i) => i.tipo === 'enviar').map((i) => ({ destino: i.destino ?? '', origem: i.previa?.origem ?? '' })),
+      a && opts.base ? entradasDaAtividade(opts.base, opts.projeto.apelido, a.slug, { existsSync, readFileSync }) : [],
+      ambiente,
+      (origem) => mod.impressaoDigitalLocal?.(origem) ?? null
+    )
+    const envios = lista.filter((p) => p.tipo === 'enviar').length
+    if (envios > 0 && semNovidade.length === envios && !lista.some((p) => p.tipo === 'build')) {
+      return recusa(`recusado antes de perguntar ao Jean — nada foi enviado: ${semNovidade.map((d) => `\`${d}\``).join(', ')} ${semNovidade.length > 1 ? 'são idênticos' : 'é idêntico'} ao que esta atividade já publicou (mesma impressão digital). Não há nada novo a publicar: confira no diff antes de repetir.`)
+    }
+    const avisoSemNovidade = semNovidade.length ? `\n\n⚠ Sem novidade: ${semNovidade.map((d) => `\`${d}\``).join(', ')} ${semNovidade.length > 1 ? 'são idênticos' : 'é idêntico'} ao que esta atividade já publicou (mesma impressão digital).` : ''
     const pastaDaProva = a ? criarPastaDaPublicacao(a.pasta) : null
-    const cartao = textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)
+    const cartao = `${textoDoCartaoDaPublicacao(ambiente, avaliado.pasta, avaliado.itens, avaliado.conferencias, porque)}${avisoSemNovidade}`
     // O ok é por PLANO e só pelo botão: o texto da resposta de um botão é "<rótulo> — <porquê>" (mikoshi-web,
     // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
     // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
@@ -7447,20 +7519,30 @@ export function criarFerramentasArquiteta(
     }
     const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto) })
     let faseAbertaPelaPublicacao = ''
+    let avisoDeReload = ''
     if (!r.recusado) {
       const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : lista[0]?.tipo === 'build' ? `build ${lista[0].repositorio}` : (lista[0]?.comando ?? '?')
       // B2 (Frente B): os repositórios do plano (build e origens dos envios) e a impressão digital; um passo DIFERENTE pesa mais que os demais.
       const repositoriosDoPlano = [...new Set([...lista.filter((p) => p.tipo === 'build' && p.repositorio).map((p) => p.repositorio as string), ...repositoriosDaOrigem(opts.projeto, lista.filter((p) => p.tipo === 'enviar' && p.origem).map((p) => p.origem as string))])]
       const impressaoDoPlano = (r.passos as Array<{ saida?: unknown }>).map((p) => impressaoDaSaida(String(p.saida ?? ''))).reduce<'igual' | 'diferente' | 'nao-conferida' | undefined>((acc, x) => (x === 'diferente' || acc === 'diferente' ? 'diferente' : (x ?? acc)), undefined)
       const noAr = commitNoArDasConferencias(r.conferencias)
-      registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, r.ok, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}) })
+      // 04/11 (item 12): o "ok" do índice é "os passos rodaram". A conferência que falha não desfaz a troca: a publicação das 00:25 ficou fora do
+      // "No ar agora" do cartão de merge porque o grep da conferência saiu com código 1. Quem lê o resultado da conferência é o relato, abaixo.
+      const passosRodaram = (r.passos as Array<{ ok?: unknown }>).every((p) => p.ok === true)
+      const digitais = digitaisDosEnvios(lista.flatMap((p, i) => (p.tipo === 'enviar' ? [{ destino: p.destino ?? '', saida: String((r.passos as Array<{ saida?: unknown }>)[i]?.saida ?? '') }] : [])))
+      registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, passosRodaram, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}), ...(Object.keys(digitais).length ? { digitais } : {}) })
+      // 04/11 (item 4): trocar código num servidor com opcache sem revalidação não vale até o reload (a QA gastou 2 rodadas contra o código velho).
+      if (passosRodaram && avaliado.reloadAposPublicar && planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])) {
+        atividades.marcarReloadPendente(ambiente, avaliado.reloadAposPublicar)
+        avisoDeReload = `\n\n⚠ O código em "${ambiente}" foi trocado e o servidor pode continuar servindo o anterior (opcache). Peça agora ao Jean, por executar_no_ambiente: \`${avaliado.reloadAposPublicar}\` (é dele; vira o cartão "Rodei"). Depois do "Rodei", meça que o servidor serve o código novo com uma conferência funcional. entregar_para_qa e o merge recusam enquanto esse reload estiver pendente.`
+      }
       faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
       atividades.registrarObservacao()
       // BF (1.31): os backups que os `mv` deste plano criaram (os passos que RODARAM) ficam lembrados — ninguém os apaga nesta atividade.
       const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
       lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
     }
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}`
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}${avisoDeReload}`
     const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
@@ -9561,7 +9643,7 @@ ${saida.value.resultado}`
           if (a.agente) linhasDosAgentes.push(`Com quem: ${a.agente}`)
           // qa.modelo (decisão do Jean, 28/10): na perna da QA o estado diz em que modelo ela roda (do plano; sem o campo, Sonnet).
           const modeloDaQa = papelDaPerna().papel === 'qa' && a.qa?.exigida ? ` · QA em ${a.qa.modelo ?? 'claude-sonnet-5'}${a.qa.motivoDoModelo ? ` (${a.qa.motivoDoModelo})` : ''}` : ''
-          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${LIMITE_DE_RODADAS_DA_QA}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
+          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${limiteDeRodadasDaQa(a)}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
           // Terceira falha gravada, triagem ainda sem resposta: a fase está `pendente`, mas NÃO é para rodar (executar_fase a recusa).
           for (const f of a.fases) if (f.aguardaTriagem) linhasDosAgentes.push(`Fase ${f.numero} aguarda triagem (terceira falha): pedir_triagem, e só depois da resposta ela roda de novo`)
           const triagemDaVez = triagemAberta(a.pasta)
@@ -10660,6 +10742,7 @@ ${saida.value.resultado}`
             })
             const rodou = resposta.texto.startsWith(`${ROTULO_RODEI} — `)
             const a = atividades.obterAtiva()
+            if (rodou && /\b(?:reload|restart)\b/.test(cmd)) atividades.confirmarReload(ambiente)
             registrarConsultaAoAmbiente(opts, a, ambiente, 'comando do Jean', cmd, rodou, `O Jean respondeu: ${resposta.texto}`)
             atividades.registrarObservacao()
             const corpo = rodou
@@ -10875,7 +10958,8 @@ ${saida.value.resultado}`
               z.object({
                 comando: z.string().optional().describe('Uma conferência POR LEITURA no servidor (a mesma guarda do consultar_ambiente), ex.: "cat 6.6.0/versao.txt". Exatamente um entre "comando" e "url".'),
                 url: z.string().optional().describe('Uma conferência POR ENDEREÇO: um GET http(s) no site publicado, ex.: "https://cdn.rein.net.br/ctrle7/". Exige ao menos "esperado_texto" ou "esperado_status".'),
-                esperado_texto: z.string().optional().describe('O texto que a resposta (ou a saída do comando) deve conter — a versão publicada, um título.'),
+                esperado_texto: z.string().optional().describe('O texto que a resposta (ou a saída do comando) deve conter — a versão publicada, um título, o md5 medido nesta VPS. Conferência por comando exige este campo ou "esperado_vazio".'),
+                esperado_vazio: z.boolean().optional().describe('Só em "comando": true = a saída tem de vir sem nenhuma linha, como um grep do que saiu (grep sem ocorrência sai com código 1, e é o caso bom).'),
                 esperado_status: z.number().int().optional().describe('O status HTTP esperado (só em "url"). Sem ele, vale qualquer 2xx.')
               })
             )
@@ -11060,6 +11144,31 @@ ${saida.value.resultado}`
       ),
 
       tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
+
+      // 04/11 (item 5): "a terceira só com o Jean" não tinha caminho no código. O cartão é o ok dele; a rodada só abre com o clique.
+      tool(
+        'pedir_rodada_extra_da_qa',
+        'Pede ao Jean, num cartão, mais UMA rodada de QA depois de gastas as duas (ex.: as rodadas provaram código velho, ou faltou prova de tela). Só com o clique "Liberar rodada" a atividade volta à QA, e a sessão passa a outro papel. Diga no motivo o que a rodada nova prova e por que as anteriores não valem.',
+        { motivo: z.string().describe('Até 600 caracteres: o que a rodada nova prova e por que as anteriores não bastam.') },
+        async ({ motivo }) => {
+          const problema = validarTetos({ motivo }, { motivo: [20, 600, undefined, 'diga o que a rodada nova prova e por que as anteriores não bastam.'] })
+          if (problema) return erro(problema)
+          const resposta = await opts.perguntar({
+            tipo: 'pergunta',
+            natureza: 'permissao',
+            rotulo: 'Permissão · mais uma rodada de QA',
+            texto: `A QA já gastou as ${LIMITE_DE_RODADAS_DA_QA} rodadas. Posso abrir mais uma?\n\n${motivo}`,
+            frase: 'Quero mais uma rodada de QA, além das duas que a atividade tem. O motivo está no cartão.',
+            opcoes: [
+              { rotulo: 'Liberar rodada', porque: 'A atividade volta à QA, que prova de novo pela interface.' },
+              { rotulo: 'Não liberar', porque: 'A atividade segue no fechamento, com a prova que há.' }
+            ]
+          })
+          if (!resposta.texto.startsWith('Liberar rodada')) return texto(`O Jean não liberou a rodada: ${resposta.texto}`)
+          const r = atividades.liberarRodadaExtraDaQa(motivo)
+          return r.ok ? texto(`${r.mensagem}\n\nA bola passou: encerre o turno; a QA assume na sequência.`) : erro(r.mensagem)
+        }
+      ),
 
       // FLUXO-V3 (30/10): o review do código ANTES da publicação — o techlead entrega as fases de código à revisão, a Arquiteta
       // (momento `revisao`) faz o review final e libera a publicação. A lógica mora em `atividades.ts` e nos módulos dos papéis.

@@ -2446,10 +2446,12 @@ export function complementosDoJean(eventos, desde = '') {
 }
 
 /** Os complementos do Jean como bloco de abertura (vazio sem nenhum). */
-export function blocoDosComplementosDoJean(complementos, teto = 1800) {
+export function blocoDosComplementosDoJean(complementos, teto = 3000) {
   if (!complementos.length) return ''
+  // 04/11 (item 7): o corte guardava os mais velhos, e a QA da atividade do serviço não viu 12 complementos, entre eles "só serviços; peça é outra
+  // atividade" e o valor correto do item (mediu o limite errado). O mais recente é o que vale; se algo cair, cai o mais antigo.
   return listarComLimite(
-    complementos.map((c) => `- no cartão "${emUmaLinha(c.rotulo, 60)}" (${c.ator}): ${emUmaLinha(c.texto, 600)}`),
+    [...complementos].reverse().map((c) => `- no cartão "${emUmaLinha(c.rotulo, 60)}" (${c.ator}): ${emUmaLinha(c.texto, 600)}`),
     teto,
     'complementos'
   )

@@ -129,6 +129,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'registrar_pendencias',
     // 02/11: o que o Jean pediu em arquivo e não é documentação do projeto (o C11 da B1) vai para provas/ da atividade.
     'registrar_prova',
+    'pedir_rodada_extra_da_qa',
     'perguntar_ao_jean',
     'registrar_atividade',
     'cancelar_atividade'
@@ -146,6 +147,7 @@ export const FERRAMENTAS_POR_PAPEL = {
     'documentar',
     'registrar_pendencias',
     'registrar_prova',
+    'pedir_rodada_extra_da_qa',
     'consolidar',
     'corrigir_commit',
     'publicar_no_ambiente',
