@@ -1480,7 +1480,7 @@ try {
       writeFileSync(IA, `# Índice da .IA\n\n${Array.from({ length: 40 }, (_, i) => `- [documento-${i}](documento-${i}.md) — ${'descrição longa '.repeat(8)}`).join('\n')}\n\nCORPO-DO-INDICE-GRANDE-DEMAIS ${'texto '.repeat(500)}`)
       const r = await rodar(ponte, { pedido: 'pedido enorme '.repeat(4000), mensagemJean: 'pedido enorme '.repeat(4000) })
       const p = r.pernas[0].prompt
-      conferir('plano inline com material demais e pedido de 56 mil caracteres: NÃO passa de 12 mil', p.length <= TETO_PROMPT_DE_ABERTURA, `${p.length}`)
+      conferir('plano inline com material demais e pedido de 56 mil caracteres: o pedido para em 20 mil, e o resto segue no teto de 12 mil', p.length <= TETO_PROMPT_DE_ABERTURA + 16_500, `${p.length}`)
       conferir('...o discovery passa por 2 mil caracteres (cortado) e o índice da .IA grande vira só os títulos', discoveryDaPo(pasta, 2000).length <= 2000 && !discoveryDaPo(pasta, 2000).includes('FIM-DO-DISCOVERY') && indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.includes('só os títulos') && indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.length <= 1500 && !indicesDaIa([{ nome: 'teste', pasta: pastaProjeto }], 1500)[0].texto.includes('CORPO-DO-INDICE-GRANDE-DEMAIS'))
       conferir('...e a frase do teto continua no fim', p.includes('numa observação que junte vários comandos.') && FIM_DAS_FERRAMENTAS.test(p), p.slice(-300))
     }

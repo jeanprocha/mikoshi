@@ -1851,6 +1851,9 @@ export function indicesDaIa(repositorios, max = 1500) {
  * índice da `.IA` de cada repositório, dentro dos 12 mil de `comporComTeto`. O pedido entra como SEÇÃO (cortada em 3.500) e não na
  * abertura, que nunca é cortada: um pedido de dezenas de KB estouraria o teto.
  */
+/** O maior pedido que a Nova atividade aceita (mikoshi-web, `LIMITE_PEDIDO`). Acima disso só chega por relançamento, e aí o corte protege o prompt. */
+const TETO_DO_PEDIDO_NO_PLANO = 20_000
+
 function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios = [], ferramentas = [] } = {}) {
   const spec = lerJsonSeguro(join(pasta, 'spec.json'))
   const discovery = discoveryDaPo(pasta, 2000)
@@ -1864,7 +1867,7 @@ function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios 
       `${comPo ? ' A PO decidiu o produto; o como é seu.' : semPo} ` +
       'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).',
     secoes: [
-      ...(pedidoLiteral ? [{ titulo: 'O pedido do Jean, como ele escreveu', texto: `> ${pedidoLiteral.replace(/\n/g, '\n> ')}` }] : []),
+      ...(pedidoLiteral ? [{ titulo: 'O pedido do Jean, como ele escreveu', texto: `> ${cortarTexto(pedidoLiteral, TETO_DO_PEDIDO_NO_PLANO).replace(/\n/g, '\n> ')}` }] : []),
       { titulo: 'spec.json: o que a PO fechou', texto: textoDoSpecJson(spec) },
       { titulo: 'Discovery que a PO registrou (SPEC.md / historico.md)', texto: discovery ?? '(a PO não registrou seção de discovery)' },
       ...indicesDaIa(repositorios, 1500)
@@ -1874,7 +1877,7 @@ function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios 
     observacoes: TETO_OBSERVACOES_NO_PLANO,
     // 04/11: o pedido do Jean chegava à Arquiteta cortado em 3.500 caracteres, sem aviso: o do Serviço tinha 7,6 mil e perdeu a segunda metade. Ele vai
     // inteiro; o que passa dos 3.500 aumenta o teto, para não tirar espaço da SPEC, do discovery e dos índices.
-    teto: TETO_PROMPT_DE_ABERTURA + Math.max(0, pedidoLiteral.length - 3500)
+    teto: TETO_PROMPT_DE_ABERTURA + Math.max(0, Math.min(pedidoLiteral.length, TETO_DO_PEDIDO_NO_PLANO) - 3500)
   })
 }
 
