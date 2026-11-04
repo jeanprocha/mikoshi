@@ -1455,6 +1455,12 @@ try {
       const p = r.pernas[0].prompt
       conferir('plano inline: abre como Arquiteta/plano em sessão nova, manda começar pelo estado e diz que a PO decidiu o produto e o como é dela', agenteDe(r.eventos).join() === 'arquiteta/plano:inicio' && p.includes('no momento do PLANO. Sessão nova.') && p.includes('estado_da_atividade') && p.includes('A PO decidiu o produto; o como é seu.') && !p.includes('não há PO'), p.slice(0, 500))
       conferir('plano inline: o pedido do Jean, como ele escreveu', p.includes('O pedido do Jean, como ele escreveu') && p.includes('> quero a versão no Sobre'))
+      {
+        // 04/11: o pedido longo chega inteiro, e o resto da abertura não perde espaço por causa dele.
+        const longo = `COMECO ${'x'.repeat(14_000)} FIM-DO-PEDIDO`
+        const comLongo = ponte.promptDeAbertura('arquiteta', 'plano', { pedido: longo, comPo: true, pasta: pastaViva(), sessao: 'nova' })
+        conferir('plano inline: pedido de 14 mil caracteres chega inteiro, e a SPEC continua lá', comLongo.includes('FIM-DO-PEDIDO') && comLongo.includes('spec.json: o que a PO fechou'), String(comLongo.length))
+      }
       conferir('plano inline: spec.json — objetivo, critérios com provaPor, dentro/fora, decisões da PO', p.includes('objetivo: mostrar a versão do app na tela Sobre') && p.includes('C1 [tela]: quando abro Sobre, vejo a versão do app') && p.includes('C2 [api]: quando chamo GET /versao') && p.includes('a tela Sobre') && p.includes('changelog completo') && p.includes('formato da versão: vX.Y.Z (porque: é o do package.json)'), p)
       conferir('plano inline: as perguntasParaArquiteta da PO, numeradas', p.includes('perguntasParaArquiteta') && p.includes('1. De onde a tela lê a versão: do build ou da API?') && p.includes('2. Onde guardar a constante da versão?'), p)
       conferir('plano inline: a experiência resumida em 800 caracteres (o fim fica de fora)', p.includes('EXPERIENCIA-INICIO') && !p.includes('EXPERIENCIA-FIM') && p.includes('resumo; a seção inteira está no SPEC.md'))

@@ -1864,14 +1864,17 @@ function aberturaInlineDoPlano(pasta, { pedido = '', comPo = true, repositorios 
       `${comPo ? ' A PO decidiu o produto; o como é seu.' : semPo} ` +
       'Se `spec.json` tiver `perguntasParaArquiteta`, responda cada uma no plano (na instrução da fase que a resolve ou em `decisoes` do gate).',
     secoes: [
-      ...(pedidoLiteral ? [{ titulo: 'O pedido do Jean, como ele escreveu', texto: `> ${cortarTexto(pedidoLiteral, 3500).replace(/\n/g, '\n> ')}` }] : []),
+      ...(pedidoLiteral ? [{ titulo: 'O pedido do Jean, como ele escreveu', texto: `> ${pedidoLiteral.replace(/\n/g, '\n> ')}` }] : []),
       { titulo: 'spec.json: o que a PO fechou', texto: textoDoSpecJson(spec) },
       { titulo: 'Discovery que a PO registrou (SPEC.md / historico.md)', texto: discovery ?? '(a PO não registrou seção de discovery)' },
       ...indicesDaIa(repositorios, 1500)
     ],
     // Sem PO o discovery é todo dela e `observar_projeto` não tem teto (ver `tetoDeObservacoes`).
     fecho: comFerramentas(comPo ? FRASE_DO_TETO_NO_PLANO : 'Parta do que está acima; `observar_projeto` é o que você usa para o resto do discovery.', 'arquiteta', 'plano', ferramentas),
-    observacoes: TETO_OBSERVACOES_NO_PLANO
+    observacoes: TETO_OBSERVACOES_NO_PLANO,
+    // 04/11: o pedido do Jean chegava à Arquiteta cortado em 3.500 caracteres, sem aviso: o do Serviço tinha 7,6 mil e perdeu a segunda metade. Ele vai
+    // inteiro; o que passa dos 3.500 aumenta o teto, para não tirar espaço da SPEC, do discovery e dos índices.
+    teto: TETO_PROMPT_DE_ABERTURA + Math.max(0, pedidoLiteral.length - 3500)
   })
 }
 
