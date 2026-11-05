@@ -74,6 +74,18 @@ console.log('\n(2) Publicação depois de todas as fases: ok')
   ok('...e a última publicação vem preenchida (o julgar_fase usa)', r.ultimaPublicacao?.ambiente === 'homologacao' && horaLocal(r.ultimaPublicacao.em) === '01:11')
 }
 
+console.log('\n(2b) 05/11: fase do repositório "projeto" depois da publicação não pede republicar (o script de prova da 6.1)')
+{
+  const prova = fase(6, 'Script de prova', 1, 40, { repositorio: 'projeto' })
+  ok('ehFaseDeCodigoOk: fase de projeto não é código publicado', !ehFaseDeCodigoOk(prova))
+  const r = publicacaoDefasada({ entradasDoIndice: [publ(1, 11)], fases: [fase(1, 'Rotas', 0, 40), prova], slug: SLUG })
+  ok('só a fase de projeto veio depois da publicação → não defasada, a entrega passa', !r.defasada && r.fasesDepois.length === 0, r.mensagem)
+  const c = publicacaoDefasada({ entradasDoIndice: [publ(1, 11)], fases: [fase(1, 'Rotas', 0, 40), prova], slug: SLUG, para: 'concluir' })
+  ok('...e o concluir também passa', !c.defasada, c.mensagem)
+  const comCodigo = publicacaoDefasada({ entradasDoIndice: [publ(1, 11)], fases: [fase(1, 'Rotas', 1, 50), prova], slug: SLUG })
+  ok('fase de código depois da publicação continua pedindo republicar, e a de projeto não entra na lista', comCodigo.defasada && comCodigo.fasesDepois.length === 1 && comCodigo.fasesDepois[0].numero === 1)
+}
+
 console.log('\n(3) Fase de código ok depois da publicação: defasada (o caso do C6)')
 {
   const r = publicacaoDefasada({ entradasDoIndice: [publ(0, 8)], fases: [fase(10, 'Tela de busca', 0, 5), fase(11, 'Corrigir botão Criar OS', 0, 31)], slug: SLUG, para: 'qa' })

@@ -95,7 +95,9 @@ export function horaLocal(iso: string): string {
  */
 export function ehFaseDeCodigoOk(f: FaseParaPublicacao): boolean {
   // Só comentário: o build publicado se comporta igual — exigir republicação por um comentário seria ruído que ensinaria o techlead a ignorar a recusa.
-  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true && !soMexeuEmTeste(f)
+  // Repositório "projeto" é a pasta fora dos clones (script de prova, notas): nada dela vai ao ar. Em 05/11 a fase do script de prova da 6.1 fez a
+  // entrega ser recusada por "código velho", e como ela é a única porta para o fechamento, a atividade ficou presa num laço de cartões.
+  return f.estado === 'ok' && f.tipo !== 'ambiente' && f.repositorio !== 'projeto' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true && !soMexeuEmTeste(f)
 }
 
 /**
