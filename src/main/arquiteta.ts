@@ -66,7 +66,7 @@ import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subi
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -10862,6 +10862,11 @@ ${saida.value.resultado}`
           if (daReceita) {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: daReceita, erro: true })
             return erro(daReceita)
+          }
+          const foraDaPublicacao = recusaDeCheckoutForaDaPublicacao(cmd, atividades.obterAtiva()?.fases ?? [], branchesDaAtividadeParaProva(atividades))
+          if (foraDaPublicacao) {
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: foraDaPublicacao, erro: true })
+            return erro(foraDaPublicacao)
           }
           // Item 5 (26/10): comando de PROVA pré-aprovado pela ficha de um ambiente de teste roda sem cartão. A guarda de sempre
           // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.

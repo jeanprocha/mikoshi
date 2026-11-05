@@ -670,6 +670,18 @@ try {
     )
 
     try {
+      // --- 05/11: o aviso do teto não some quando há saída parcial
+      {
+        const { textoDaSaida } = await import(pathToFileURL(resolve('ponte/ambiente.mjs')).href)
+        conferir(
+          'textoDaSaida: com saída parcial, o aviso do teto vem no fim; sem saída, só o aviso; sem matar, a saída',
+          textoDaSaida('linha 1', true, 300000).endsWith('(o comando não terminou em 300000ms e foi morto: a saída acima é parcial)') &&
+            textoDaSaida('', true, 300000) === '(o comando não terminou em 300000ms e foi morto)' &&
+            textoDaSaida('linha 1', false, 300000) === 'linha 1' &&
+            textoDaSaida('', false, 300000) === '(sem saída)',
+          textoDaSaida('linha 1', true, 300000)
+        )
+      }
       // --- comando(): sucesso passa direto e prova o `cd` para a pasta do ambiente
       {
         const r = await comando(projeto, 'homologacao', 'tail -n 200 storage/logs/laravel.log')

@@ -6,7 +6,7 @@
  *
  *   npm run test:receita-de-publicacao
  */
-import { backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
+import { recusaDeCheckoutForaDaPublicacao, recusaDeFaseDeAmbienteSemAutor, backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
 
 let falhou = 0
 function ok(nome, cond, detalhe = '') {
@@ -114,6 +114,18 @@ const FASE_9 = 'Limpar a árvore suja de homolog\nEm `/var/www/html/ctrle7/api/6
 ok('MEXE_NO_SERVIDOR casa a fase 9 de 30/10', MEXE_NO_SERVIDOR.test(FASE_9))
 ok('MEXE_NO_SERVIDOR casa "git pull … origin/homolog" e um caminho /srv/', MEXE_NO_SERVIDOR.test('Rode git pull no servidor de homologação') && MEXE_NO_SERVIDOR.test('Confira em /srv/app/atual se o arquivo existe'))
 ok('MEXE_NO_SERVIDOR não casa correção de código que cita homologação, nem caminho desta VPS', !MEXE_NO_SERVIDOR.test('Bug: GerarPendenciaDaOs chama o Ctrl-e sem o X-Sessao. A QA viu em homologação. Corrija o gateway e rode git log para citar o commit.') && !MEXE_NO_SERVIDOR.test('Copie dist/ para /home/jean/atividades/x/provas/dist-pub31/ sem commitar') && !MEXE_NO_SERVIDOR.test('git checkout -b feat/x a partir de develop e abra o PR'))
+
+// 05/11 (6.1 da REIN)
+const PROVA = { nome: 'Prova crua', tipo: 'ambiente', instrucao: 'Fase de AMBIENTE. 1) Escreva UM arquivo PHP, provas/provar-enderecos.php na pasta desta atividade. Mande-o ao teste05 com enviar_ao_ambiente.' }
+ok('fase de ambiente que manda escrever arquivo sem autor é recusada', recusaDeFaseDeAmbienteSemAutor('fase 2', PROVA, [{ instrucao: 'Crie api/v1/recursos/Enderecos.php' }])?.includes('provar-enderecos.php'))
+ok('com fase anterior que escreve o arquivo, passa', recusaDeFaseDeAmbienteSemAutor('fase 2', PROVA, [{ instrucao: 'Escreva provas/provar-enderecos.php' }]) === null)
+ok('outra fase de ambiente não conta como autora', recusaDeFaseDeAmbienteSemAutor('fase 2', PROVA, [{ tipo: 'ambiente', instrucao: 'provar-enderecos.php' }]) !== null)
+ok('publicar, criar pasta e fase de código não são recusados', recusaDeFaseDeAmbienteSemAutor('f', { nome: 'P', tipo: 'ambiente', instrucao: 'Publique a api/v1 e rode php -l em Enderecos.php' }, []) === null && recusaDeFaseDeAmbienteSemAutor('f', { nome: 'P', tipo: 'ambiente', instrucao: 'Crie a pasta nova no servidor' }, []) === null && recusaDeFaseDeAmbienteSemAutor('f', { nome: 'P', instrucao: 'Escreva o arquivo a.php' }, []) === null)
+const PUBL = [{ nome: 'Publicar no teste05', tipo: 'ambiente', instrucao: 'publicar_no_ambiente' }]
+const BR = ['feat/x']
+ok('checkout da branch da atividade num plano com publicação é recusado', recusaDeCheckoutForaDaPublicacao('git checkout -B feat/x origin/feat/x', PUBL, BR)?.includes('publicar_no_ambiente'))
+ok('voltar à base passa', recusaDeCheckoutForaDaPublicacao('git checkout -B 6.6.0.1 origin/6.6.0.1', PUBL, BR) === null)
+ok('git fetch passa, e plano sem publicação segue com a prova sem cartão', recusaDeCheckoutForaDaPublicacao('git fetch origin feat/x', PUBL, BR) === null && recusaDeCheckoutForaDaPublicacao('git checkout -B feat/x origin/feat/x', [{ nome: 'Código', instrucao: 'x' }], BR) === null)
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: receita de publicação íntegra')
 process.exit(falhou ? 1 : 0)

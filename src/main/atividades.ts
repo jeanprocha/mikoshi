@@ -534,7 +534,7 @@ export type EstadoAtividade =
 export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|cação|cacao)|envi(?:e|ar)|copi(?:e|ar)|sub(?:a|ir)|implant(?:e|ar))\b[^.\n]{0,100}\b(?:servidor|homologa[çc][ãa]o|produ[çc][ãa]o|no ar)\b/i
 // BF (1.31): `MEXE_NO_SERVIDOR` e `recusaDeFaseQueMexeNoServidor` moram em `receitaDePublicacao.ts` (puro, testável sem esta classe).
 export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
-import { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
+import { MEXE_NO_SERVIDOR, recusaDeFaseDeAmbienteSemAutor, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
 
 /**
  * Um ciclo entre as fases que ainda não estão ok (A depende de B, B depende de A): devolve os números em ordem, ou `null`. Fase ok
@@ -1570,7 +1570,10 @@ function semAcento(t: string): string {
  * A correção que o review final pediu (`origem: 'review'`) também não conta: é o mesmo objetivo, dentro do escopo, e o checkpoint é uma pergunta ao
  * Jean — não cabe empilhá-la sobre o fechamento (decisão 4 do Jean, 27/10). A `triagem` CONTINUA contando: mudar o escopo no meio da execução é o que o checkpoint vigia.
  */
-function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem' | 'medicao'>): boolean {
+function contaNoCheckpoint(f: Pick<Fase, 'documentacao' | 'so_comentario' | 'origem' | 'medicao' | 'tipo'>): boolean {
+  // 05/11 (6.1 da REIN): republicar não muda escopo, e a própria plataforma exige. O checkpoint recusava a fase, e o "Continuar" já não existia: 2h06 presa.
+  // O ok dessa fase é o cartão do plano de publicação.
+  if (f.tipo === 'ambiente') return false
   // `techlead` (decisão 8 do Jean, 27/10): a correção pequena, dentro do escopo, que a ferramenta mede (critério já aprovado, arquivos
   // já tocados, teto de 3) — é o contrário de replanejar, então não pergunta ao Jean.
   // Avaliação de 30/10 (C2): a fase de medição não muda código nem escopo — não conta.
@@ -2797,6 +2800,8 @@ export class AtividadeService {
       if (!f.documentacao && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome) }
       }
+      const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
+      if (semAutor) return { ok: false, mensagem: semAutor }
     }
     // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
     for (const [i, f] of fases.entries()) {
@@ -3229,6 +3234,8 @@ export class AtividadeService {
       if (!f.tipo && !f.documentacao && !f.so_comentario && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome) }
       }
+      const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])
+      if (semAutor) return { ok: false, mensagem: semAutor }
       // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.
       const semSchema = this.sqlSemSchemaNaFase(a, f)
       if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase acrescentada ${i + 1}`, f.nome, semSchema) }
@@ -3661,6 +3668,12 @@ export class AtividadeService {
    *  - QA não exigida, QA que já aprovou (uma fase de correção do review final NÃO volta à QA: o review final é o veredito
    *    seguinte) ou QA que já usou as duas rodadas (a terceira só com o Jean): `revisao`, com o aviso dito.
    */
+  /** A entrega desta atividade pula a QA? O mesmo critério de `entregarParaQa`, para a regra do que está no ar saber quem vai olhar o resultado. */
+  entregaVaiAoFechamento(): boolean {
+    const a = this.obterAtiva()
+    return !a || a.qa?.exigida !== true || a.qa?.ultimoVeredito === 'aprovado' || (a.qa?.rodada ?? 0) >= limiteDeRodadasDaQa(a)
+  }
+
   entregarParaQa(): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }

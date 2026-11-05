@@ -108,6 +108,16 @@ function agora() {
  * Mantém só as ÚLTIMAS linhas até caber no limite — é o fim de um comando ou
  * log longo que carrega a informação (o erro, o resultado), não o começo.
  */
+/**
+ * 05/11 (6.1 da REIN): o script de prova imprimiu até o teto de 300 s e foi morto. Como havia saída, o aviso sumia, e o caderno atribuiu a falha a outra causa.
+ * O aviso vai no fim porque `truncarNoFim` guarda a cauda.
+ */
+export function textoDaSaida(bruta, matou, tetoMs) {
+  if (!matou) return bruta || '(sem saída)'
+  const aviso = `(o comando não terminou em ${tetoMs}ms e foi morto${bruta ? ': a saída acima é parcial' : ''})`
+  return bruta ? `${bruta}\n\n${aviso}` : aviso
+}
+
 function truncarNoFim(texto, limite = LIMITE_SAIDA) {
   const buf = Buffer.from(texto, 'utf8')
   if (buf.length <= limite) return { saida: texto, truncado: false }
@@ -408,9 +418,7 @@ async function leituraSemVpn(amb, cmd) {
     { timeout: TIMEOUT_COMANDO_MS }
   )
   const bruta = `${r.stdout}${r.stderr}`.trim()
-  const { saida, truncado } = truncarNoFim(
-    bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_COMANDO_MS}ms)` : '(sem saída)')
-  )
+  const { saida, truncado } = truncarNoFim(textoDaSaida(bruta, r.matou, TIMEOUT_COMANDO_MS))
   return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
 }
 
@@ -475,9 +483,7 @@ async function escritaSemVpn(previa, cmd) {
     { timeout: TIMEOUT_ESCRITA_MS }
   )
   const bruta = `${r.stdout}${r.stderr}`.trim()
-  const { saida, truncado } = truncarNoFim(
-    bruta || (r.matou ? `(o comando não terminou em ${TIMEOUT_ESCRITA_MS}ms)` : '(sem saída)')
-  )
+  const { saida, truncado } = truncarNoFim(textoDaSaida(bruta, r.matou, TIMEOUT_ESCRITA_MS))
   return { ok: r.codigo === 0 && !r.matou, saida, truncado, duracaoMs: 0 }
 }
 

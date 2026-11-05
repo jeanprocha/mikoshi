@@ -90,7 +90,7 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
   decisao: z
     .enum(['fase', 'pendencia', 'jean'])
     .describe(
-      'fase (correção no escopo, agora) | pendencia (fica para o fechamento) | jean (muda escopo ou risco de produção: só depois de perguntar_ao_jean nesta perna).'
+      'fase (correção no escopo, agora; republicar é fase tipo "ambiente") | pendencia (fica para o fechamento; publicação adiada precisa dizer "publicação" no título ou no motivo, e só libera a entrega quando ela não vai à QA) | jean (muda escopo ou risco de produção: só depois de perguntar_ao_jean nesta perna).'
     ),
   fases: z
     .array(FASE_DA_TRIAGEM)

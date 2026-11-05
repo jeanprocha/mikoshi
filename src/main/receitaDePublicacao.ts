@@ -216,6 +216,42 @@ export function recusaDePerguntaSobreOServidor(trecho: string, ambientes: readon
  * ambiente ou não é fase.
  */
 export const MEXE_NO_SERVIDOR = /\bgit\s+(?:reset|pull|fetch|checkout|stash|clean|restore|switch)\b[^.\n]{0,120}\b(?:servidor|homolog\w*|produ[çc][ãa]o|no ar|origin\/\w+)\b|(?:^|[\s`(])\/(?:var\/www|srv|opt)\/\S+|(?:^|[\s`(])\/home\/(?!jean\/(?:atividades|backlog|projetos|mikoshi))[a-z0-9_-]+\/\S+/im
+/**
+ * 05/11 (6.1 da REIN): a fase de ambiente mandava "Escreva UM arquivo PHP", e fase de ambiente não tem executor: o techlead não escreve arquivo. O dev só entrou
+ * depois de uma triagem, e o script custou 85% do gasto dos devs. Só conta código citado por nome, para não pegar "crie a pasta" nem arquivo de configuração.
+ */
+const MANDA_ESCREVER_ARQUIVO = /\b(?:escrev[ae]\w*|crie|criar|gere|gerar|redija|monte)\b[^.\n]{0,60}\b(?:arquivo|script)\b/i
+const ARQUIVO_DE_CODIGO = /[\w./-]+\.(?:php|sh|py|mjs|js|ts|sql)\b/gi
+const nomeDoArquivo = (c: string): string => c.split('/').pop()!.toLowerCase()
+export function recusaDeFaseDeAmbienteSemAutor(
+  rotulo: string,
+  fase: { nome: string; instrucao: string; tipo?: string },
+  anteriores: ReadonlyArray<{ instrucao: string; tipo?: string }>
+): string | null {
+  if (fase.tipo !== 'ambiente' || !MANDA_ESCREVER_ARQUIVO.test(fase.instrucao)) return null
+  const citados = [...new Set((fase.instrucao.match(ARQUIVO_DE_CODIGO) ?? []).map(nomeDoArquivo))]
+  if (!citados.length) return null
+  const dasFases = anteriores.filter((f) => f.tipo !== 'ambiente').map((f) => f.instrucao.toLowerCase())
+  const semAutor = citados.filter((c) => !dasFases.some((i) => i.includes(c)))
+  if (semAutor.length < citados.length || !semAutor.length) return null
+  return `${rotulo} ("${fase.nome}") manda escrever ${semAutor.map((c) => `\`${c}\``).join(', ')}, e fase de ambiente não tem executor: o techlead envia e roda, não escreve arquivo. Ponha antes uma fase de código que escreva o arquivo (repositorio "projeto", se ele fica fora dos clones) e deixe a de ambiente só enviar e rodar. Na 6.1 da REIN isso custou uma triagem e um dev fora do plano.`
+}
+
+/**
+ * 05/11 (6.1 da REIN): num plano com fase de publicação, o techlead pôs o teste05 na branch por `git checkout -B`, sem cartão e antes do review. Trocar o código
+ * do ambiente é publicar: vai por publicar_no_ambiente. Devolver à base continua livre, e plano sem publicação segue com a prova sem cartão.
+ */
+export function recusaDeCheckoutForaDaPublicacao(
+  comando: string,
+  fases: readonly Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'>[],
+  branchesDaAtividade: readonly string[]
+): string | null {
+  if (!revisaoAntesDaPublicacao(fases) || !/^\s*git\s+(?:-C\s+\S+\s+)?(?:checkout|switch|pull)\b/.test(comando)) return null
+  const branch = branchesDaAtividade.find((b) => comando.includes(b))
+  if (!branch) return null
+  return `recusado antes de perguntar ao Jean: este plano tem fase de publicação, e pôr a branch ${branch} no ambiente é publicar. Use publicar_no_ambiente, na fase de ambiente, depois do review. Voltar o ambiente à branch base continua valendo por aqui.`
+}
+
 export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string): string {
   return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.`
 }

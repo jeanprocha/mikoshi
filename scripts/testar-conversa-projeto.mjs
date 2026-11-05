@@ -182,7 +182,7 @@ ${M.LEMBRETE_DO_IDIOMA}` && ev('texto').some((e) => e.ator === 'jean' && e.texto
   ok('(1) o texto do Claude vira texto (sem ator: o enviar carimba claude)', ev('texto').some((e) => e.texto === 'li "oi"' && !e.ator))
   ok('(1) Read passa sem cartão e sem linha de permissão; ferramenta-inicio e ferramenta-fim com ok e resumo', ev('permissao-pedida').length === 0 && ev('permissao-decidida').length === 0 && ev('ferramenta-inicio').length === 1 && ev('ferramenta-fim')[0]?.ok === true && ev('ferramenta-fim')[0]?.resumo === 'a', JSON.stringify(ev('ferramenta-fim')))
   ok('(1) turno-fim com custo e sem interrupção', ev('turno-fim')[0]?.custoUsd > 0 && ev('turno-fim')[0]?.interrompido === false)
-  ok('(1) as options do SDK: modo auto do Claude Code, sem hook da plataforma, cwd da pasta, preset claude_code com acréscimo, settingSources, sem allowedTools, negadas sem Agent', d.estado.options.permissionMode === 'auto' && M.MODO_DE_PERMISSAO === 'auto' && !d.estado.options.hooks && d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt?.preset === 'claude_code' && d.estado.options.systemPrompt.append.includes('Duas casas') && JSON.stringify(d.estado.options.settingSources) === '["user","project"]' && !('allowedTools' in d.estado.options) && !d.estado.options.disallowedTools.includes('Agent') && d.estado.options.disallowedTools.includes('ScheduleWakeup'))
+  ok('(1) as options do SDK: modo auto do Claude Code, só o hook dos segredos, cwd da pasta, preset claude_code com acréscimo, settingSources, sem allowedTools, negadas sem Agent', d.estado.options.permissionMode === 'auto' && M.MODO_DE_PERMISSAO === 'auto' && d.estado.options.hooks?.PreToolUse?.length === 1 && Object.keys(d.estado.options.hooks).length === 1 && d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt?.preset === 'claude_code' && d.estado.options.systemPrompt.append.includes('Duas casas') && JSON.stringify(d.estado.options.settingSources) === '["user","project"]' && !('allowedTools' in d.estado.options) && !d.estado.options.disallowedTools.includes('Agent') && d.estado.options.disallowedTools.includes('ScheduleWakeup'))
   ok('(1) conversa-aberta diz a pasta, o modelo, o modo de permissão e que não é retomada', ev('conversa-aberta')[0]?.permissoes === 'auto' && ev('conversa-aberta')[0]?.pasta === c.pasta && ev('conversa-aberta')[0]?.retomada === false && ev('conversa-aberta')[0]?.modelo === M.MODELOS.opus)
   await conv.parar()
   await rodando
@@ -242,6 +242,78 @@ console.log('\n(1c) 04/11: na troca, a mensagem do Jean vai para a sessão NOVA,
   await Promise.race([parado.then(() => rodando), esperar(500)])
   const c2Sessao = JSON.parse(readFileSync(join(c.base, 'sessao.json'), 'utf8'))
   ok('(1c) a sessão nova grava o id dela, sem a marca de renovada', c2Sessao.sessionId === 'sessao-2' && !c2Sessao.renovada, JSON.stringify(c2Sessao))
+  c.limpar()
+}
+
+console.log('\n(1e) 05/11: duas mensagens juntas numa resposta não travam a renovação')
+{
+  const estado = { mensagens: [] }
+  let liberarPrimeira = null
+  const query = ({ prompt, options }) => {
+    const fila = []
+    let acorda = null
+    ;(async () => {
+      for await (const m of prompt) {
+        fila.push(m)
+        acorda?.()
+        acorda = null
+      }
+    })()
+    async function* corpo() {
+      yield { type: 'system', subtype: 'init', session_id: options.resume ?? 'sessao-junta', model: options.model, cwd: options.cwd }
+      for (;;) {
+        while (!fila.length) await new Promise((r) => (acorda = r))
+        const m = fila.shift()
+        const texto = typeof m.message.content === 'string' ? m.message.content : m.message.content.map((b) => b.text ?? '').join('\n')
+        estado.mensagens.push(texto)
+        if (texto.startsWith('primeira')) {
+          // A segunda entra no meio da primeira: o SDK as responde juntas, com um `result` só.
+          await new Promise((r) => (liberarPrimeira = r))
+          while (!fila.length) await new Promise((r) => (acorda = r))
+          estado.mensagens.push('(junto) ' + fila.shift().message.content)
+        }
+        yield { type: 'assistant', message: { id: `j-${estado.mensagens.length}`, model: options.model, usage: { input_tokens: 200_000, output_tokens: 5 }, content: [{ type: 'text', text: 'li' }] } }
+        yield { type: 'result', subtype: 'success', total_cost_usd: 0.01, duration_ms: 5, num_turns: 1 }
+      }
+    }
+    const it = corpo()
+    it.interrupt = async () => {}
+    return it
+  }
+  const c = cenario()
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query, emitir: c.emitir, ...base, esperaDaContaMs: 60 })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  c.mandar('primeira')
+  await ate(() => liberarPrimeira !== null)
+  c.mandar('segunda')
+  await ate(() => ev('turno-inicio').length === 2)
+  liberarPrimeira()
+  await ate(() => ev('sessao-renovada').length === 1, 1500)
+  ok('(1e) a conta se acerta e a passagem é pedida', ev('conta-de-mensagens-acertada').length === 1 && ev('sessao-renovada').length === 1, JSON.stringify(ev('conta-de-mensagens-acertada')))
+  const parado = conv.parar()
+  await Promise.race([parado.then(() => rodando), esperar(500)])
+  c.limpar()
+}
+
+console.log('\n(1f) 05/11: arquivo de segredo não passa nem no modo auto')
+{
+  const s = M.arquivoDeSegredoNaChamada
+  ok('(1f) barra o cofre, o .env e o sql.class, por Read, Grep e Bash', s('Read', { file_path: '/home/jean/acessos/rein/navegador.json' }) && s('Bash', { command: 'cat .env' }) && s('Bash', { command: 'grep -n PDO includes/classes/sql.class.php' }) && s('Grep', { pattern: 'x', path: '/p/.env.ambientes' }) && s('Glob', { pattern: '**/segredos.env' }))
+  ok('(1f) deixa passar o .env.example, o navegador.mjs, a ficha, a pasta environment e o process.env', !s('Read', { file_path: '/p/.env.example' }) && !s('Bash', { command: 'node /home/jean/mikoshi-ponte/navegador.mjs' }) && !s('Read', { file_path: '/p/docs/.IA/environment/ambientes.json' }) && !s('Bash', { command: 'grep -n "process.env.FOO" a.mjs' }) && !s('Grep', { pattern: 'navegador.json', path: '/p/ponte' }))
+  ok('(1f) mensagem de commit pode citar o nome', !s('Bash', { command: 'git commit -m "tira sql.class.php"' }))
+  const c = cenario()
+  const d = dubleDoSdk(() => [{ texto: 'oi' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'lab', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  c.mandar('oi')
+  await ate(() => c.eventos.some((e) => e.event === 'turno-fim'))
+  const hook = d.estado.options.hooks.PreToolUse[0].hooks[0]
+  const negado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/x/navegador.json' } })
+  const liberado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/x/a.txt' } })
+  ok('(1f) o hook nega com o motivo, deixa o evento na auditoria e não mexe no resto', negado.hookSpecificOutput?.permissionDecision === 'deny' && Object.keys(liberado).length === 0 && c.eventos.some((e) => e.event === 'permissao-decidida' && e.por === 'hook'))
+  await conv.parar()
+  await rodando
   c.limpar()
 }
 
@@ -465,6 +537,7 @@ console.log('\n(7) puras')
   // 04/11: o corte é silencioso (`slice`). A regra do fim do bloco precisa chegar inteira, e no maior prompt.
   const maior = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'mikoshi', nome: 'Mikoshi', pasta: '/home/jean/projetos/mikoshi', home: '/home/jean', ehMikoshi: true, atividade: { titulo: 'T', slug: 's', pasta: '/home/jean/atividades/s', viva: true } })
   ok('(7) as regras de avaliar cartão chegam inteiras nos três tipos, dentro do teto', [a, b, maior, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'x', nome: 'x', pasta: '/x', home: '/home/jean', projetos: [] })].every((p) => p.includes('releia estas regras')) && maior.length < M.TETO_DO_ACRESCIMO, String(maior.length))
+  ok('(7) 05/11: as regras de decidir chegam inteiras no maior prompt', maior.includes('Como decidir com o Jean') && maior.includes('o detalhe vai para um arquivo seu') && maior.includes('releia estas regras'), String(maior.length))
   ok('(7) o PT-BR vale também para a frase antes da ferramenta, nos três tipos', [a, b, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: [] })].every((t) => t.includes('SEMPRE em português do Brasil') && t.includes('antes de usar uma ferramenta')))
   ok('(7) chaveDeLembranca: arquivo pela pasta, comando pelas duas palavras, resto pelo nome', M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p') === 'Edit:src/a' && M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p') === 'Edit:src' && M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p') === 'Edit:.' && M.chaveDeLembranca('Bash', { command: 'git commit -m "x"' }, '/p') === 'Bash:git commit' && M.chaveDeLembranca('WebFetch', { url: 'x' }, '/p') === 'WebFetch', [M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p')].join(' | '))
   ok('(7) a camada da Mikoshi saiu: sem decidirPermissao nem lerAutonomia', M.decidirPermissao === undefined && M.lerAutonomia === undefined)

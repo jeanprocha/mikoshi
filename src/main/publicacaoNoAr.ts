@@ -240,8 +240,11 @@ export function publicacaoDefasada(args: {
   entradasDoIndice: readonly EntradaDePublicacao[]
   fases: readonly FaseParaPublicacao[]
   slug: string
-  /** Quem pergunta: a QA/entrega (padrão) ou o concluir, que aceita a pendência de publicação. */
-  para?: 'qa' | 'concluir'
+  /**
+   * Quem pergunta: a entrega à QA (padrão), a entrega ao fechamento ou o concluir. As duas últimas aceitam a pendência de publicação. Em 05/11 a 6.1 ficou
+   * 2h06 presa: a triagem decidiu "pendência", mas a entrega é a única porta para o fechamento e não a lia. A QA continua sem aceitar: provaria código velho.
+   */
+  para?: 'qa' | 'fechamento' | 'concluir'
   pendencias?: readonly PendenciaParaPublicacao[]
 }): ResultadoDaPublicacaoNoAr {
   const para = args.para ?? 'qa'
@@ -267,7 +270,7 @@ export function publicacaoDefasada(args: {
   const fasesDepois = args.fases.filter((f) => ehFaseDeCodigoOk(f) && !!f.concluidaEmIso && Date.parse(f.concluidaEmIso) > Date.parse(referenciaDe(f).em))
   if (fasesDepois.length === 0) return inerte(ultimaPublicacao)
 
-  const liberadaPor = para === 'concluir' ? ((args.pendencias ?? []).find((p) => RE_PENDENCIA_DE_PUBLICACAO.test(p.titulo) || RE_PENDENCIA_DE_PUBLICACAO.test(p.motivo)) ?? null) : null
+  const liberadaPor = para !== 'qa' ? ((args.pendencias ?? []).find((p) => RE_PENDENCIA_DE_PUBLICACAO.test(p.titulo) || RE_PENDENCIA_DE_PUBLICACAO.test(p.motivo)) ?? null) : null
   if (liberadaPor) return { defasada: false, mensagem: '', ultimaPublicacao, fasesDepois, liberadaPor, envioDiferente: null }
 
   // A publicação citada na mensagem é a referência da primeira fase defasada: no multi-repo, a do repositório dela.
@@ -278,8 +281,10 @@ export function publicacaoDefasada(args: {
   const noAr = `o que está no ar em "${citada.ambiente}"${porRepositorio && fasesDepois[0].repositorio ? ` para o repositório ${fasesDepois[0].repositorio}` : ''} é a ${citada.tipo === 'envio' ? 'última entrega de arquivo' : citada.tipo === 'escrita' ? 'troca de código no clone' : 'publicação'} das ${horaLocal(citada.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
   const mensagem =
     para === 'qa'
-      ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e entregue depois.`
-      : `${noAr} — concluir agora deixaria o ambiente com o build anterior (foi assim que a homologação ficou velha em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e conclua depois. ` +
+      ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Publique antes: peça com pedir_triagem uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e entregue depois.`
+      : para === 'fechamento'
+        ? `${noAr} — o merge partiria de um ambiente com o build anterior. Publique antes: peça com pedir_triagem uma fase de ambiente com o plano de publicação (publicar_no_ambiente). Se a Arquiteta decidir deixar para depois, a pendência dela, com "publicação" no título ou no motivo, libera esta entrega e aparece no fechamento.`
+        : `${noAr} — concluir agora deixaria o ambiente com o build anterior (foi assim que a homologação ficou velha em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e conclua depois. ` +
         'Se o Jean decidiu deixar a publicação para depois, registre essa decisão com registrar_pendencias (título ou motivo dizendo "publicação") e chame concluir_atividade de novo.'
   return { defasada: true, mensagem, ultimaPublicacao, fasesDepois, liberadaPor: null, envioDiferente: null }
 }

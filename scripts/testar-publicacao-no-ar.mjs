@@ -63,6 +63,14 @@ console.log('\n(1) Sem publicação: a regra é inerte')
   ok('publicação de OUTRA atividade não conta (a regra é por slug)', !outra.defasada && outra.ultimaPublicacao === null)
   const semAtividade = publicacaoDefasada({ entradasDoIndice: [publ(0, 8, { atividade: null })], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG })
   ok('chamada sem atividade ativa (atividade: null) não conta', !semAtividade.defasada)
+  // 05/11 (6.1 da REIN): a decisão "pendência" da triagem não abria a única porta para o fechamento.
+  {
+    const pendencias = [{ titulo: 'Publicação fica para depois', motivo: 'decisão da triagem' }]
+    const args = { entradasDoIndice: [publ(0, 8)], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG, pendencias }
+    ok('sem QA, a pendência de publicação libera a entrega ao fechamento', !publicacaoDefasada({ ...args, para: 'fechamento' }).defasada)
+    ok('sem pendência, a entrega ao fechamento continua recusada e ensina a saída', publicacaoDefasada({ ...args, para: 'fechamento', pendencias: [] }).mensagem.includes('pedir_triagem'))
+    ok('com QA, a pendência não libera: ela provaria código velho', publicacaoDefasada({ ...args, para: 'qa' }).defasada)
+  }
   const leitura = publicacaoDefasada({ entradasDoIndice: [publ(0, 8, { tipo: 'leitura' }), publ(0, 9, { tipo: 'escrita' }), publ(0, 10, { tipo: 'sql' })], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG })
   ok('leitura, sql e escrita (executar_no_ambiente) não são publicação nem envio', !leitura.defasada && leitura.ultimaPublicacao === null)
 }

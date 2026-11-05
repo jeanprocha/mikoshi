@@ -40,12 +40,17 @@ export const TETO_DO_RESUMO = 600
 /** O modo de permissão do Claude Code na Conversa: `auto`, o mesmo da sessão do PC (o Claude Code decide e só pergunta o arriscado). */
 export const MODO_DE_PERMISSAO = 'auto'
 /** O acréscimo ao prompt padrão não é contrato: é curto de propósito. 02/11: 3.500 — a regra dos cartões da atividade (C1/C4/C5) cortava a última linha. */
-export const TETO_DO_ACRESCIMO = 5_500
+export const TETO_DO_ACRESCIMO = 8_000
 /**
  * 04/11: o chat do Serviço chegou a 679 mil tokens e custou US$ 91, com o turno passando de US$ 0,11 a ~US$ 2. A compactação do SDK nunca dispara nessa janela.
  * Passou disto, o chat escreve a passagem e a conversa segue numa sessão nova, com o mesmo modelo.
  */
 export const TETO_DE_CONTEXTO_DA_CONVERSA = 150_000
+/**
+ * 05/11 (6.1 da REIN): duas mensagens juntas numa resposta dão um `result` só, e a conta enviadas × respondidas nunca mais fechava. A renovação parou às
+ * 02:42 e o chat foi a 354 mil tokens. O SDK não diz se vem outro `result`: sem nenhum evento por este tempo, a conta se acerta.
+ */
+export const ESPERA_PARA_ACERTAR_A_CONTA_MS = 20_000
 /** 02/11: a linha da fila que a web grava como aviso do acompanhamento da atividade (mikoshi-web servidor/acompanhamento.ts). */
 export const ORIGEM_DO_AVISO = 'acompanhamento'
 /**
@@ -233,7 +238,52 @@ const BLOCO_DE_AVALIAR_CARTAO = [
   '- Responda cada pergunta do Jean antes de recomendar. Feche com o nome exato do botão (ele muda quando há comentário) e uma mensagem final, pronta, sem perguntar se ele a quer. Antes de enviar, releia estas regras.'
 ].join('\n')
 
+/**
+ * 05/11 (avaliação da 6.1): US$ 26 de chat contra US$ 21 da atividade, 127 mil caracteres de resposta, oito afirmações que precisaram de correção e um furo do
+ * plano que ninguém pegou. Cada linha vem de um desses casos.
+ */
+const BLOCO_DE_DECIDIR = [
+  'Como decidir com o Jean:',
+  '- Fato é o que você leu ou mediu nesta resposta, com `arquivo:linha` ou a saída. O resto leva "não medi". "Não existe", "é falso", "não se conserta aí" e "o próximo passo é X" só depois de conferir.',
+  '- Antes de dizer que alguém errou ou inventou, procure a origem no caderno, nos recados e nas mensagens do Jean. A instrução pode existir.',
+  '- Plano: para cada fase, diga quem escreve cada arquivo que ela pede e com qual ferramenta, quem roda a prova e o que acontece se falhar. Item sem dono é furo: aponte antes do ok. Se a prova vai custar mais que o código, proponha o caminho mais barato.',
+  '- Duas recusas iguais: pare de sugerir a mesma coisa. Leia a trava no código e diga o que a destrava, ou que não há saída.',
+  '- Antes de sugerir apagar ou encerrar algo, veja quem ainda vai usar aquilo.',
+  '- Cartão de merge: confira se o diff ou a decisão tomada no cartão contradizem a base da verdade (`docs/`, ADR, `integracoes/`), e se o documento que o código aponta tem o contrato. Se faltar, diga o que falta antes do ok.',
+  '- Aviso sem cartão: só importa o que muda uma decisão agora (risco no ar, prova falsa, desvio do pedido). Sem isso, responda "sem ação" em uma linha, sem abrir arquivo.',
+  '- Recomende uma coisa só, com o porquê em uma frase e o custo de errar. Até 120 palavras; o detalhe vai para um arquivo seu, e você diz onde está.'
+].join('\n')
+
 const ORIGEM_DA_PASSAGEM = 'renovacao-da-sessao'
+
+/**
+ * 05/11 (6.1 da REIN): o chat leu o cofre do navegador três vezes e um grep levou credencial do legado para o log dele. Nada barrava: o Claude Code aprova
+ * leitura sem chamar o `canUseTool`, então a regra só vale num hook. Protege do engano, não de um script gravado em arquivo nem de um grep recursivo.
+ */
+const ARQUIVOS_DE_SEGREDO = [
+  /(?:^|[\s/'"=<])\.env(?!\.(?:example|sample|dist|exemplo|modelo)\b)(?:\.[\w-]+)?(?=$|[\s'";|&)<>])/im,
+  /navegador\.json/i,
+  /segredos\.env/i,
+  /bootstrap\/cache\/config\.php/i,
+  /app\/config\/(?:config|integracao)\.php/i,
+  /sql\.class\.php/i,
+  /\.credentials\.json/i,
+  /\.ssh\/(?:id_|rein_)/i
+]
+
+/** O arquivo de segredo que a chamada alcança, ou `null`. Pura. A mensagem de commit pode citar o nome de um arquivo: não é leitura. */
+export function arquivoDeSegredoNaChamada(toolName, input) {
+  const i = input ?? {}
+  const alvos = toolName === 'Bash' ? (/^\s*git\s+commit\b/.test(String(i.command ?? '')) ? [] : [i.command]) : [i.file_path, i.notebook_path, i.path, i.glob, toolName === 'Glob' ? i.pattern : null]
+  for (const alvo of alvos) {
+    if (typeof alvo !== 'string') continue
+    for (const re of ARQUIVOS_DE_SEGREDO) {
+      const m = re.exec(alvo)
+      if (m) return m[0].trim().replace(/^['"=</]+/, '')
+    }
+  }
+  return null
+}
 
 /** A casa do chat, a mesma de `acrescimoDoPrompt`. */
 function minhaCasa(eu, home) {
@@ -296,7 +346,7 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
       : []),
     // 04/11 (docs/AVALIACAO-SERVICO-REIN.md, frente 2): estas regras estavam no checklist de uma atividade da REIN, e o chat só as seguia
     // enquanto relia o arquivo; em outro projeto não existiam. Os fatos de cada projeto continuam nas notas dele.
-    ...(atividade?.viva === false ? [] : [BLOCO_DE_AVALIAR_CARTAO]),
+    ...(atividade?.viva === false ? [] : [BLOCO_DE_AVALIAR_CARTAO, BLOCO_DE_DECIDIR]),
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
   ]
   if (ehMikoshi) {
@@ -373,7 +423,7 @@ function textoDoResultado(conteudo) {
  * @param {string} [o.modelo] — `opus`|`sonnet`; sem ele, lê `modelo.json` ou o padrão
  * @param {Function} [o.agora]
  */
-export function criarConversa({ home, apelido, query, emitir, projeto = null, modelo = null, agora = () => Date.now(), timeoutCartaoMs = TIMEOUT_CARTAO_MS, pulsoMs = PULSO_MS, pollMs = POLL_MS }) {
+export function criarConversa({ home, apelido, query, emitir, projeto = null, modelo = null, agora = () => Date.now(), timeoutCartaoMs = TIMEOUT_CARTAO_MS, pulsoMs = PULSO_MS, pollMs = POLL_MS, esperaDaContaMs = ESPERA_PARA_ACERTAR_A_CONTA_MS }) {
   // §11: a chave diz o tipo — `principal`, `ca-<slug>` ou o apelido de um projeto.
   const eu = resolverIdentidade(home, apelido, { existsSync, readFileSync }, projeto)
   const pasta = eu.pasta
@@ -422,6 +472,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
   let contextoAtual = 0
   let enviadas = 0
   let respondidas = 0
+  let relogioDaConta = null
   const arquivoDaPassagem = join(minhaCasa(eu, home), `passagem-${chave}.md`)
   let q = null
   let turnoEmCurso = false
@@ -494,6 +545,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       }
       if (minha !== geracaoDaQuery || renovacao === 'trocar') return
       const m = fila.shift()
+      cancelarAcertoDaConta()
       enviadas++
       if (m.origem === ORIGEM_DA_PASSAGEM) renovacao = 'escrevendo'
       interrompido = false
@@ -574,6 +626,42 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       }
       tentar()
     })
+  }
+
+  // ----- a renovação da sessão -------------------------------------------------------------------------------------------
+  function pedirPassagemSePreciso() {
+    if (renovacao || fechando || contextoAtual < TETO_DE_CONTEXTO_DA_CONVERSA) return
+    fila.unshift({ texto: pedidoDaPassagem(arquivoDaPassagem), em: new Date(agora()).toISOString(), origem: ORIGEM_DA_PASSAGEM, anexos: [] })
+    if (acordar) {
+      const a = acordar
+      acordar = null
+      a()
+    }
+  }
+  function cancelarAcertoDaConta() {
+    if (relogioDaConta) clearTimeout(relogioDaConta)
+    relogioDaConta = null
+  }
+  /** A conta não fechou num `result`: se nada mais chegar, as mensagens foram respondidas juntas. Qualquer evento novo cancela. */
+  function armarAcertoDaConta() {
+    cancelarAcertoDaConta()
+    relogioDaConta = setTimeout(() => {
+      relogioDaConta = null
+      emitir({ event: 'conta-de-mensagens-acertada', enviadas, respondidas })
+      respondidas = enviadas
+      // A passagem sem resposta contada prenderia a fila: a interrupção produz o `result` que faz a troca.
+      if (renovacao === 'escrevendo') q?.interrupt?.().catch?.(() => {})
+      else pedirPassagemSePreciso()
+    }, esperaDaContaMs)
+    relogioDaConta.unref?.()
+  }
+
+  // ----- o que nem o modo auto libera --------------------------------------------------------------------------------------
+  async function hookDosSegredos(entrada) {
+    const arquivo = arquivoDeSegredoNaChamada(entrada?.tool_name, entrada?.tool_input)
+    if (!arquivo) return {}
+    emitir({ event: 'permissao-decidida', toolName: entrada.tool_name, acao: 'estacionar', motivo: `arquivo de segredo: ${arquivo}`, por: 'hook', resumo: resumoDaChamada(entrada.tool_name, entrada.tool_input) })
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `${arquivo} guarda segredo e o chat não o lê. Não tente por outro comando. Se precisa de um fato dele (hosts, por exemplo), diga qual e o Jean responde. Comando que só cita o nome é barrado do mesmo jeito: reescreva sem citá-lo.` } }
   }
 
   // ----- a permissão: a do Claude Code -----------------------------------------------------------------------------------
@@ -744,6 +832,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     poll.unref?.()
     relogios.push(() => clearInterval(poll))
     observarInterrupcao()
+    relogios.push(cancelarAcertoDaConta)
     lerEntrada()
     emitir({ event: 'conversa-aberta', apelido, tipo: eu.tipo, pasta, modelo: model, permissoes: MODO_DE_PERMISSAO, retomada: !!sessionId, lembradas: lembradas.size, ...(eu.atividade ? { slug: eu.atividade.slug, titulo: eu.atividade.titulo } : {}) })
     try {
@@ -758,6 +847,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
             permissionMode: MODO_DE_PERMISSAO,
             canUseTool,
             disallowedTools: NEGADAS_NA_CONVERSA,
+            hooks: { PreToolUse: [{ hooks: [hookDosSegredos] }] },
             includePartialMessages: false,
             settings: { autoCompactEnabled: true, precomputeCompactionEnabled: true },
             env: { ...process.env, MIKOSHI_SESSAO: chave, MIKOSHI_PAPEL: 'claude' },
@@ -766,20 +856,18 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
         })
         for await (const msg of q) {
           traduzir(msg)
-          if (msg.type !== 'result' || enviadas !== respondidas) continue
+          cancelarAcertoDaConta()
+          if (msg.type !== 'result') continue
+          if (enviadas !== respondidas) {
+            armarAcertoDaConta()
+            continue
+          }
           // Só com nada a caminho: a resposta a uma mensagem já enviada não se perde na troca.
           if (renovacao === 'escrevendo') {
             renovacao = 'trocar'
             break
           }
-          if (!renovacao && !fechando && contextoAtual >= TETO_DE_CONTEXTO_DA_CONVERSA) {
-            fila.unshift({ texto: pedidoDaPassagem(arquivoDaPassagem), em: new Date(agora()).toISOString(), origem: ORIGEM_DA_PASSAGEM, anexos: [] })
-            if (acordar) {
-              const a = acordar
-              acordar = null
-              a()
-            }
-          }
+          pedirPassagemSePreciso()
         }
         if (renovacao !== 'trocar' || fechando) break
         // A query velha acabou: a próxima nasce sem `resume`, e a mensagem que chegou no meio segue na fila.

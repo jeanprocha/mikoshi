@@ -590,7 +590,7 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
   // 30/10 (REIN, 1.32 / BG): a QA provou em homologação um build das 00:08 depois de a fase 11 corrigir o código — C6 reprovou duas
   // vezes pelo mesmo motivo (54 min). Vale também para a entrega que vai ao fechamento (sem QA): o review final e o merge também
   // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.
-  const defasagem = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [], fases: a.fases, slug: a.slug, para: 'qa' })
+  const defasagem = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [], fases: a.fases, slug: a.slug, para: ctx.atividades.entregaVaiAoFechamento() ? 'fechamento' : 'qa', pendencias: a.pendencias ?? [] })
   if (defasagem.defasada) return recusa(defasagem.mensagem)
   // 04/11 (item 4): a QA provou duas rodadas contra o opcache, e as fases 14 e 15 procuraram defeito que não existia.
   const reloads = Object.entries(a.reloadsPendentes ?? {})
