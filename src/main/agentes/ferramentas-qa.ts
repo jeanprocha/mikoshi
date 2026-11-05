@@ -19,6 +19,7 @@ import { z } from 'zod'
 import { limiteDeRodadasDaQa } from '../atividades'
 import {
   caminhoDaConfigNavegador,
+  chavesDeSegredo,
   chaveDoPassoDeTela,
   decidirLoginDaChamada,
   executarNaTela,
@@ -661,7 +662,39 @@ export const ESQUEMA_CHAMAR_API = {
     .optional()
     .describe(
       'PORTA-TOKENS (D4): o nome de um token guardado antes com `guardar_como`. A ferramenta manda `Authorization: Bearer <valor>` (ou o cookie, se foi um Set-Cookie) sem você ver o valor. Nome que não existe devolve a lista dos guardados.'
+    ),
+  credencial: z
+    .string()
+    .optional()
+    .describe(
+      'O nome de um login da ficha (ex.: "suporte"). No POST da QA, o servidor troca {{usuario}} e {{senha}} do corpo JSON pelos valores do login, só no envio: você nunca os vê, e a prova guarda os marcadores. Só em host da ficha ou dos ambientes, nunca no preview. Um 401 é resposta: relate, não repita, porque 5 falhas por minuto bloqueiam o login.'
     )
+}
+
+/**
+ * 05/11 (6.2 da REIN): a prova real precisa de POST /sessao com a senha do login da ficha, e a QA só tinha como mandá-la escrevendo em texto, o que a levaria
+ * ao modelo e aos logs. Igual ao login da tela: a ficha nomeia as chaves, o servidor lê os valores, e só o que vai pela rede leva a troca.
+ */
+function credencialDoLogin(ctx: ContextoDeAgentes, nome: string): { ok: true; usuario: string; senha: string } | { ok: false; motivo: string } {
+  let config: ReturnType<typeof lerConfigNavegador> = null
+  try {
+    config = lerConfigNavegador(ctx.pastaDoProjeto)
+  } catch {
+    config = null
+  }
+  const login = config?.logins[nome]
+  if (!login) return { ok: false, motivo: `não há login "${nome}" na ficha (logins: ${Object.keys(config?.logins ?? {}).join(', ') || 'nenhum'})` }
+  const chaves = chavesDeSegredo(nome, login)
+  let valores: Record<string, string> = {}
+  try {
+    valores = lerSegredosEnv(readFileSync(join(ctx.home, 'acessos', ctx.apelido, 'segredos.env'), 'utf8'))
+  } catch {
+    valores = {}
+  }
+  const usuario = valores[chaves.usuario]
+  const senha = valores[chaves.senha]
+  if (!usuario || !senha) return { ok: false, motivo: `faltam no segredos.env do projeto as chaves do login "${nome}": ${[!usuario && chaves.usuario, !senha && chaves.senha].filter(Boolean).join(', ')}` }
+  return { ok: true, usuario, senha }
 }
 
 /**
@@ -866,6 +899,7 @@ export async function chamarApi(
     esperar?: { status?: number; contem?: string }
     guardar_como?: string
     usar?: string
+    credencial?: string
   },
   deps: DependenciasDaApi = {}
 ): Promise<Resposta> {
@@ -922,6 +956,28 @@ export async function chamarApi(
       return recusa(`${args.metodo} não leva corpo — use POST, PUT ou PATCH, ou tire "corpo".`)
   }
 
+  // 05/11: a troca vale só para o que sai pela rede; `corpo`, que é o que fica gravado, segue com os marcadores.
+  let corpoEnviado = corpo
+  const nomeDaCredencial = args.credencial?.trim() || undefined
+  if (nomeDaCredencial) {
+    const nada = 'Nada foi enviado.'
+    if (ctx.papelAtual().papel !== 'qa') return recusa(`credencial é só da QA. ${nada}`)
+    if (args.metodo !== 'POST') return recusa(`credencial é só para POST. ${nada}`)
+    if (typeof args.corpo !== 'object' || corpo === undefined || !corpo.includes('{{senha}}')) return recusa(`credencial pede um corpo JSON com {{senha}}. ${nada}`)
+    // O preview roda o código da atividade: a senha real não vai para ele.
+    const semPreview = hostPermitido(args.url, hostsDeProvaDoProjeto(ctx.pastaDoProjeto))
+    if (!semPreview.ok) return recusa(`credencial só vale em host da ficha ou dos ambientes, nunca no preview: ${semPreview.motivo} ${nada}`)
+    const url = new URL(args.url)
+    if (url.protocol !== 'https:' && url.hostname !== '127.0.0.1' && url.hostname !== 'localhost') return recusa(`credencial só vai por https. ${nada}`)
+    const c = credencialDoLogin(ctx, nomeDaCredencial)
+    if (!c.ok) return recusa(`credencial: ${c.motivo}. ${nada}`)
+    const emJson = (v: string): string => JSON.stringify(v).slice(1, -1)
+    // Um servidor que ecoa o corpo devolve o valor escapado, uma ou duas vezes: a máscara do valor cru deixaria passar um pedaço. O mais longo primeiro.
+    const formas = [c.senha, emJson(c.senha), emJson(emJson(c.senha)), c.usuario, emJson(c.usuario), emJson(emJson(c.usuario))]
+    segredos.push(...[...new Set(formas)].sort((x, y) => y.length - x.length))
+    corpoEnviado = corpo.split('{{usuario}}').join(emJson(c.usuario)).split('{{senha}}').join(emJson(c.senha))
+  }
+
   const prova = proximaPastaDeProva(a.pasta)
   const em = new Date().toISOString()
   // A requisição fica gravada ANTES de ir: se a conexão falhar, a prova da tentativa existe.
@@ -946,7 +1002,7 @@ export async function chamarApi(
     resposta = await (deps.fetchFn ?? fetch)(args.url, {
       method: args.metodo,
       headers: cabecalhos,
-      ...(corpo !== undefined ? { body: corpo } : {}),
+      ...(corpoEnviado !== undefined ? { body: corpoEnviado } : {}),
       // Redirecionamento manual: seguir um 302 para fora da lista seria a saída do cercado por uma porta lateral.
       redirect: 'manual',
       signal: controle.signal
