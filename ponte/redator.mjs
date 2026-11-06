@@ -23,7 +23,8 @@ export const INSTRUCOES = [
   '- nunca use caminho de arquivo, número de linha (":123"), hash de commit, nome de função, classe ou variável, comando, crase ou markdown;',
   '- troque jargão por palavras comuns ("rotas" pode ficar; "envelope dados" vira "formato do envio"; "suíte" vira "testes");',
   '- não invente: se o texto não diz, a frase também não diz;',
-  '- o texto começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"); "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
+  '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
+  '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',
   '- item do tipo "fase" é uma fase de um plano: diga o que a fase ENTREGA, começando por um verbo ("Cria…", "Corrige…", "Publica…").',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id>": "<frase>", ...}, com os mesmos ids que recebeu.'
 ].join('\n')
@@ -49,11 +50,20 @@ export function frasesDaResposta(texto, ids) {
   const r = {}
   for (const [id, frase] of Object.entries(obj ?? {})) {
     if (!pedidos.has(id) || typeof frase !== 'string') continue
-    const f = frase.replace(/`/g, '').replace(/\s+/g, ' ').trim()
-    if (!f) continue
+    // 06/11, prova na 6.2: o modelo repetia o "[Chat]" da entrada e escrevia "[Você]" até nas fases.
+    const f = frase.replace(/`/g, '').replace(/^\s*\[[^\]]{1,20}\]\s*/, '').replace(/\s+/g, ' ').trim()
+    if (!f || tecnica(f)) continue
     r[id] = f.length > TETO ? `${f.slice(0, TETO - 1)}…` : f
   }
   return r
+}
+
+/**
+ * A frase que ainda fala a língua do código não serve: o servidor fica com o título de regra. Na prova da 6.2 o modelo
+ * escreveu "Completa o docblock do método noBrasil() em PaisDoEndereco.php" apesar da instrução.
+ */
+export function tecnica(frase) {
+  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|md|py|sql|sh|yml|yaml)\b/i.test(frase) || /\w\(\)/.test(frase) || /::|=>|->/.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || /\b[0-9a-f]{7,40}\b/.test(frase)
 }
 
 export async function redigir(itens, queryFn = query) {

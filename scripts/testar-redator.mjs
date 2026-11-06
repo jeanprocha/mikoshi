@@ -35,6 +35,10 @@ ok('só os ids pedidos e frases de texto', Object.keys(r).join() === 'triagem:t-
 ok('a crase sai', r['triagem:t-1'] === 'Publicação parada: há arquivos fora do git.', r['triagem:t-1'])
 ok('frase longa é cortada no teto', frasesDaResposta(`{"a": "${'x'.repeat(300)}"}`, ['a']).a.length === 120)
 ok('resposta sem JSON vira nada', Object.keys(frasesDaResposta('não sei', ['a'])).length === 0)
+// 06/11, prova na 6.2: o colchete repetido e a frase técnica.
+const prova = frasesDaResposta('{"a":"[Chat] Aprovar o merge.","b":"[Você] Completa o docblock do método noBrasil() em PaisDoEndereco.php","c":"Publica em /var/www/html/x","d":"Commit f0d4ea9 foi feito","e":"Cria as rotas de endereço do cliente"}', ['a', 'b', 'c', 'd', 'e'])
+ok('o colchete de quem fez sai da frase', prova.a === 'Aprovar o merge.', JSON.stringify(prova))
+ok('frase com arquivo, método, caminho ou hash é descartada', !prova.b && !prova.c && !prova.d && prova.e === 'Cria as rotas de endereço do cliente', JSON.stringify(prova))
 
 const falsoQuery = () =>
   (async function* () {
