@@ -110,7 +110,8 @@ try {
 
     const b = { slug: 'teste-jean', ambiente: undefined }
     const rj = criarBranchDaAtividade(opcoes('jean'), servico(b), b)
-    ok(rj.ok && !b.ambiente && !b.branch && rj.mensagem === '', 'deploy "jean" sem ambiente: segue sem branch, como sempre')
+    // 06/11 (atividade teste, item 13): sem ambiente, a atividade abre a branch dela a partir de onde o clone está, local.
+    ok(rj.ok && !b.ambiente && b.branch === 'feat/teste-jean' && /fica local/.test(rj.mensagem), 'deploy "jean" sem ambiente: abre a branch dela, local', rj.mensagem)
 
     escreverAmbientes({
       producao: { host: 'sem-ssh', pasta: clone, branchBase: 'main' },

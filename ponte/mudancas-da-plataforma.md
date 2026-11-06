@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-06 12:20
+No ok da SPEC e do plano, as respostas do Jean às perguntas do cartão e o comentário dele ficam escritos no SPEC.md (e no PLAN.md), na seção "Decisões do Jean no ok". Elas valem como parte do que foi aprovado: o plano as cumpre.
+Atividade sem ambiente agora ganha a branch dela no aprovar_plano (`feat/<slug>`, a partir de onde o clone está), e ela fica local: concluir_atividade não faz push e diz onde o código ficou. Não peça ao Jean para "conferir antes de aprovar" quando não há cartão de merge.
+A sessão do dev confere o rastro da plataforma antes de entregar: se o código citar fase, review, agente ou a Mikoshi, ela troca ali mesmo, sem gastar uma tentativa.
+
 ## 2026-11-06 02:43
 A fase de medição agora fecha com hora, e a conferência do merge a enxerga: uma medição ok do repositório, acrescentada depois da última fase de código, libera o cartão de merge. Antes ela recusava igual com qualquer número de medições.
 

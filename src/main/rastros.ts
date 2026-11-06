@@ -124,3 +124,18 @@ export function recusaDeMassaNoDiff(achados: readonly { termo: string; arquivo: 
   if (!achados.length) return null
   return `o diff põe no repositório dado da massa que a QA usou na homologação: ${achados.map((a) => `"${a.termo}" em \`${a.arquivo}\``).join(', ')}. Nome, código, documento e endereço de cliente real nunca entram em arquivo versionado — nem em teste. Troque por dado fictício que prove a mesma coisa; e critério que a QA não conseguiu provar se resolve com uma nova rodada da QA, não com teste sobre a massa real.`
 }
+
+/** Documentação fala dos agentes por padrão (padrao-ia): o rastro só conta no código. A mesma régua de `conferirDiff` (arquiteta.ts). */
+function ehDocumentacaoDoRastro(caminho: string): boolean {
+  const c = caminho.replace(/\\/g, '/')
+  return /\.(md|mdx|txt|rst|adoc)$/i.test(c) || /(^|\/)(docs|\.IA)\//.test(c)
+}
+
+/**
+ * 06/11 (atividade teste do Laboratório, item 11): os rastros no CÓDIGO de um diff — o que o `julgar_fase` recusa. Exposto ao
+ * gancho de parada da sessão do dev (ponte-trabalho.mjs), que confere antes de ele entregar: a recusa no julgamento custava uma
+ * tentativa inteira (sessão nova, uns 3 minutos) para trocar um comentário.
+ */
+export function rastrosNoCodigo(diff: string): { arquivo: string; trecho: string; linha: string }[] {
+  return rastrosNoDiff(diff).filter((r) => !ehDocumentacaoDoRastro(r.arquivo))
+}

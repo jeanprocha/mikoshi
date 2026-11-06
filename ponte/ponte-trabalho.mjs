@@ -36,7 +36,7 @@
  */
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
-import { copyFileSync, existsSync, mkdirSync, rmSync, watch } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch } from 'fs'
 import { execFileSync, execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -563,6 +563,59 @@ function hookDoEnvelope() {
   }
 }
 
+/**
+ * 06/11 (atividade teste do Laboratório, item 11): o gancho de PARADA da sessão do dev. Antes de ele entregar, o diff da pasta
+ * (o que mudou desde o último commit, e os arquivos novos) passa pela mesma régua do `julgar_fase` (`rastrosNoCodigo`): o
+ * repositório do projeto não fala da plataforma. Achou rastro, a sessão não termina — o dev troca as linhas ali mesmo. Antes a
+ * recusa vinha só no julgamento e custava uma tentativa inteira (sessão nova, uns 3 minutos) para trocar um comentário.
+ * Duas vezes no máximo: a terceira entrega passa, e o julgamento recusa como antes.
+ */
+function hookDoRastro() {
+  let vezes = 0
+  return async (entrada) => {
+    if (entrada?.stop_hook_active || vezes >= 2) return {}
+    let mod
+    try {
+      mod = await import('./envelope.bundle.mjs')
+    } catch {
+      return {}
+    }
+    if (typeof mod.rastrosNoCodigo !== 'function') return {}
+    const rastros = mod.rastrosNoCodigo(diffDaPasta(process.cwd()))
+    if (!rastros.length) return {}
+    vezes++
+    enviar({ event: 'rastro-na-parada', n: rastros.length, vez: vezes })
+    return {
+      decision: 'block',
+      reason:
+        'Antes de entregar: o código que você escreveu cita a plataforma. O repositório do projeto não fala da Mikoshi, dos agentes, de fase, rodada, review ou critério — nem em comentário nem em nome de teste. ' +
+        `Troque TODAS estas linhas, dizendo o que o código faz ou o porquê de negócio, rode o teste da fase de novo e entregue:\n${mod.listaDosRastros(rastros)}`
+    }
+  }
+}
+
+/** O que mudou na pasta desde o último commit, em diff unificado, com os arquivos novos (não rastreados) como linhas acrescentadas. */
+function diffDaPasta(pasta) {
+  const rodar = (args) => {
+    try {
+      return execFileSync('git', args, { cwd: pasta, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
+    } catch {
+      return ''
+    }
+  }
+  let diff = rodar(['diff', 'HEAD'])
+  for (const arq of rodar(['ls-files', '--others', '--exclude-standard']).split('\n').filter(Boolean)) {
+    try {
+      const conteudo = readFileSync(join(pasta, arq), 'utf8')
+      if (conteudo.length > 512 * 1024 || conteudo.includes('\u0000')) continue
+      diff += `\n+++ b/${arq}\n${conteudo.split('\n').map((l) => `+${l}`).join('\n')}\n`
+    } catch {
+      // ilegível: fica de fora
+    }
+  }
+  return diff
+}
+
 function decidirNaVps(toolName, input) {
   const decisao = decidirLocalmente(toolName, input ?? {}, ctxDoEnvelope(input))
   const guardados =
@@ -696,7 +749,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       disallowedTools: FERRAMENTAS_DE_HARNESS,
       // G.22: só no modo destacado (onde há envelope aqui). O caminho local
       // continua perguntando à Mikoshi pelo `canUseTool`, como sempre.
-      ...(decidirLocalmente ? { hooks: { PreToolUse: [{ hooks: [hookDoEnvelope()] }] } } : {}),
+      // 06/11: a sessão do dev (não o revisor nem o observador) confere o rastro antes de entregar (`hookDoRastro`).
+      ...(decidirLocalmente ? { hooks: { PreToolUse: [{ hooks: [hookDoEnvelope()] }], ...(!somenteLeitura && papel !== 'observador' && papel !== 'observador-po' ? { Stop: [{ hooks: [hookDoRastro()] }] } : {}) } } : {}),
       ...(sessaoArg ? { resume: sessaoArg } : {})
     }
   })

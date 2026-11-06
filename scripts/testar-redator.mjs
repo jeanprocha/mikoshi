@@ -42,6 +42,12 @@ const daFase = frasesDaResposta('{"f":"O techlead remove citações do código",
 ok('a fase começa pelo verbo, sem "O techlead" nem "Você"', daFase.f === 'Remove citações do código' && daFase.g === 'Roda os testes', JSON.stringify(daFase))
 ok('frase com arquivo, método, caminho ou hash é descartada', !prova.b && !prova.c && !prova.d && prova.e === 'Cria as rotas de endereço do cliente', JSON.stringify(prova))
 
+// 06/11 (plano por tópicos): a fase volta como objeto; o exemplo pode ter o comando digitado, mas não arquivo.
+const top = frasesDaResposta('{"f":{"faz":"o dev guarda notas na tarefa","exemplo":"anotar 2 \\"liguei\\" mostra anotada: Ligar","como":"a nota entra com a data de hoje"},"g":{"faz":"Muda src/x.js"},"h":{"faz":"Cria a porta","exemplo":"roda node bin/tarefa.js"}}', ['f','g','h'], new Set(['f','g','h']))
+const tf = top.f ? JSON.parse(top.f) : null
+ok('a fase volta com faz, exemplo e como', tf && tf.faz === 'Guarda notas na tarefa' && /anotar 2/.test(tf.exemplo) && /data de hoje/.test(tf.como), JSON.stringify(top))
+ok('faz técnico descarta a fase; exemplo com arquivo fica vazio', !top.g && JSON.parse(top.h).exemplo === '', JSON.stringify(top))
+
 const falsoQuery = () =>
   (async function* () {
     yield { type: 'result', subtype: 'success', result: '{"triagem:t-1":"Frase."}', total_cost_usd: 0.0012 }

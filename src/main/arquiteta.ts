@@ -2510,6 +2510,30 @@ function validarNomeDeBranch(branch: string): string | null {
  * que mantém o laboratório e os evals de antes desta fase se comportando
  * igual (deliberado, ver o comentário de `Atividade.ambiente`).
  */
+/**
+ * 06/11 (atividade teste do Laboratório, item 13): sem `ambiente`, nenhuma branch nascia, e o commit caiu na branch de uma
+ * atividade de setembro em que o clone tinha ficado. Agora a atividade abre a branch dela a partir de onde o clone está (não há
+ * base declarada para buscar), com o nome padrão (`feat/<slug>`, sem citar a plataforma). Ela fica LOCAL: sem ambiente não
+ * há para onde publicar (`concluir_atividade` não faz push dela). Nunca trava o plano: árvore suja ou git que falha deixam o
+ * trabalho na branch atual, como antes, e a resposta diz isso.
+ */
+function criarBranchSemAmbiente(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade): { ok: true; mensagem: string } {
+  if (a.branch) return { ok: true, mensagem: '' }
+  const pasta = opts.projeto.pasta
+  const dentro = git(pasta, ['rev-parse', '--is-inside-work-tree'])
+  if (!dentro.ok || dentro.saida.trim() !== 'true') return { ok: true, mensagem: '' }
+  const sujo = git(pasta, ['status', '--porcelain'])
+  if (sujo.ok && sujo.saida) return { ok: true, mensagem: '\n\n(A branch da atividade não nasceu: a árvore do projeto tem mudança não commitada. O trabalho fica na branch atual; diga ao Jean qual é.)' }
+  const pedida = a.branchPedida?.trim()
+  const branch = pedida && !validarNomeDeBranch(pedida) ? pedida : branchPadraoDaAtividade(a.slug)
+  const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+  const origem = atual.ok ? atual.saida.trim() : 'HEAD'
+  const checkout = trocarParaBranchNova(pasta, branch, 'HEAD')
+  if (!checkout.ok) return { ok: true, mensagem: `\n\n(Não consegui criar a branch ${branch}: ${checkout.saida.slice(0, 300)}. O trabalho fica na branch ${origem}; diga isso ao Jean.)` }
+  atividades.gravarBranch(branch)
+  return { ok: true, mensagem: `\n\nBranch da atividade: \`${branch}\`, criada a partir de \`${origem}\` (onde o clone estava; o projeto não tem ambiente com base declarada). Ela fica local.${checkout.aviso ? ` ${checkout.aviso}` : ''}` }
+}
+
 export function criarBranchDaAtividade(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -2544,7 +2568,7 @@ export function criarBranchDaAtividade(
       }
     }
   }
-  if (!nomeAmbiente) return { ok: true, mensagem: '' }
+  if (!nomeAmbiente) return criarBranchSemAmbiente(opts, atividades, a)
 
   let ambientes: ReturnType<typeof lerAmbientes>
   try {
@@ -8659,14 +8683,18 @@ export function criarFerramentasArquiteta(
               ? comSituacional(resultado, 'arquiteta:gate-recusa')
               : resultado
           }
-          const r = atividades.aprovarSpec(resposta.texto)
+          const r = atividades.aprovarSpec(
+            resposta.texto,
+            false,
+            (perguntasDoGate ?? []).map((p) => ({ pergunta: p.texto.trim(), resposta: resposta.respostas?.[p.id.trim()]?.trim() ?? '' }))
+          )
           if (!r.ok) return erro(r.mensagem)
           // G.29: a SPEC aprovada vira `spec.json` — a passagem para quem planeja (Arquiteta), prova (QA) e executa (techlead).
           const aprovadaAgora = atividades.obterAtiva()
           const notaDoSpecJson = specJson?.ok && aprovadaAgora ? gravarSpecJson(aprovadaAgora, { ...specJson.valor.spec, aprovadaEm: aprovadaAgora.specAprovadaEm ?? specJson.valor.spec.aprovadaEm }, specJson.valor.avisos) : ''
           return texto(
             `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}${respostasDoGate}\n\n${r.mensagem} ` +
-              `Se ele comentou algo, leve em conta no plano. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
+              `As respostas e o comentário dele estão escritos no SPEC.md (seção "Decisões do Jean no ok") e valem como parte da SPEC aprovada: o plano os cumpre. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
           )
         }
       ),
@@ -8865,7 +8893,7 @@ export function criarFerramentasArquiteta(
               if (sj.ok) notaDoSpecJson = gravarSpecJson(comSpec, sj.valor.spec, sj.valor.avisos)
             }
           }
-          const r = atividades.aprovarPlano()
+          const r = atividades.aprovarPlano(resposta.texto)
           if (r.ok) {
             if (!ehNada(decisoes)) atividades.anotarNoCaderno('Arquiteta', `Decidi no plano: ${decisoes.trim().slice(0, 2000)}`, { daPlataforma: true })
             // G.29: o plano em arquivo ganha o carimbo da aprovação (`aprovadoEm`). Atividade sem plano.json: nada a carimbar.
@@ -11705,6 +11733,10 @@ ${saida.value.resultado}`
               return erro(`A publicação falhou em algum repositório — a atividade continua aberta:\n${p.texto}\n\nResolva (rede, credencial, branch) e chame concluir_atividade de novo; o que já foi publicado fica como está.`)
             }
             publicacao = p.texto ? `\n\n**Publicação:**\n${p.texto}` : ''
+          } else if (a?.branch && !a.ambiente) {
+            // 06/11 (item 13): a branch de atividade sem ambiente é local (criarBranchSemAmbiente) — não há para onde publicar.
+            // Item 12: a fala de fechamento mandava o Jean "conferir a branch antes de aprovar", e não havia nada a aprovar.
+            publicacao = `\n\n**Onde ficou:** branch \`${a.branch}\`, local no clone do projeto (sem ambiente, nada é publicado). Na sua fala de fechamento, diga isso ao Jean em palavras simples; não há merge nem ok a pedir.`
           } else if (a?.branch && semCommitAlemDaBase(opts.projeto.pasta, a.branch, branchBaseDaAtividade(opts, a))) {
             publicacao = `\n\n**Publicação:** \`${a.branch}\` sem commit além da base — não publicada.`
           } else if (a?.branch) {
@@ -11928,7 +11960,7 @@ ${saida.value.resultado}`
                 const n = base ? git(repo.pasta, ['rev-list', '--count', `origin/${base}..${branch}`]) : null
                 return !!n?.ok && n.saida.trim() === '0'
               })
-          } else if (a?.branch) {
+          } else if (a?.branch && branchBaseDaAtividade(opts, a)) {
             const base = branchBaseDaAtividade(opts, a)
             if (base) {
               const aFrente = git(opts.projeto.pasta, [

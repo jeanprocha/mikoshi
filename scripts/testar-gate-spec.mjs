@@ -145,6 +145,8 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
     ok('aprovar_spec volta aprovada', aprovada.includes('O Jean aprovou a SPEC'), aprovada)
     ok('specAprovadaEm gravado', !!lab.estado().specAprovadaEm, JSON.stringify(lab.estado()))
     ok('o SPEC.md registra o ok', lab.spec().includes('## SPEC aprovada pelo Jean'), lab.spec())
+    // 06/11 (atividade teste, item 5): o comentário do ok fica escrito na SPEC, na seção das decisões dele.
+    ok('o comentário do ok fica escrito na SPEC', lab.spec().includes('### Decisões do Jean no ok') && lab.spec().includes('Comentário: pode ir'), lab.spec().slice(-400))
     const deNovo = await lab.chamar('aprovar_spec', SPEC_OK)
     ok('pedir de novo é recusado', deNovo.includes('já foi aprovada'), deNovo)
     const plano = await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2', 'C3', 'C4'])], ...PLANO })

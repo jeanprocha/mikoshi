@@ -194,3 +194,132 @@ O caminho A ("frase na origem") fica como reserva, se o redator resumir mal com 
 - **O diário duplica dados.** É aceitável: ele é derivado, pode ser refeito das fontes, e o tamanho fica perto de 5% do `sessao.jsonl`, porque o nível 3 entra só como contagem.
 - **O redator (Haiku) pode errar o resumo.** Ele não decide o que aparece, só a frase; o original fica a um clique. A régua conta quantas vezes o Jean abriu o original.
 - **O comunicador cair não pode esconder nada.** Sem ele, a linha do diário sai com o título por modelo de texto ou o texto original cortado, como hoje.
+
+## 6. Achados da atividade teste (Laboratório, notas nas tarefas, 06/11)
+
+Anotados durante a atividade; corrigir juntos no fim.
+
+1. **Abertura do chat como fala do Jean.** A mensagem automática que abre o chat da atividade entra no diário como "Você no chat: A atividade …", nível 1, com crase e o nome técnico. É da plataforma: nível 3, ou fora do diário.
+2. **Aviso de cartão no chat repete o cartão inteiro.** O bloco "Acompanhamento · pede seu ok" mostra o texto da SPEC. Basta a frase do pedido e um botão "Ver na dock", que abre o cartão.
+3. **Dois botões no cartão: "Ver SPEC completa" e "Registro completo".** O Jean não entendeu a diferença. Fica só "Ver SPEC completa", mostrando tudo o que a Mikoshi gerou.
+4. **Falas de passagem do chat.** "Vou ler a SPEC…", "Agora o código: …", "Conferindo o domínio: …", cada uma entre grupos de "Claude conferiu N coisas". Juntar tudo num grupo só até a resposta final.
+5. **"Aprovar com comentário" quando o comentário responde perguntas e aponta furos.**
+   - O chat mandou aprovar e colar um comentário com as respostas e dois furos para o plano.
+   - O aviso de confirmação diz que o comentário "vai só como observação", mas na ponte (`aprovar_spec`) o comentário vai à Arquiteta com "leve em conta no plano". O aviso engana.
+   - O Jean prefere devolver e avaliar a SPEC nova, porque a decisão fica escrita na SPEC, não num comentário.
+   - A corrigir:
+     - quando o comentário muda escopo ou critério, ou responde perguntas da SPEC, o chat recomenda "Devolver com comentário";
+     - quando é só nota para o plano, recomenda "Aprovar";
+     - o aviso diz o que acontece de verdade com o comentário em cada cartão.
+   - Conferir também se as perguntas da SPEC têm campo próprio de resposta no cartão (`respostas` por id), em vez de ir tudo no comentário.
+6. **Hora do plano no diário.**
+   - O cabeçalho "## Plano (10:19)" vem na hora da VPS (UTC), e `cabecalhosDoPlano` o lê como hora de Brasília.
+   - Resultado: o fato ganhou a data `2026-11-05T13:19Z`, um dia antes, e na tela do Diário fica fora de ordem.
+   - Corrigir: entre as duas leituras, ficar com a que cai mais perto do mtime sem passar dele.
+   - O título "Plano escrito: Plano (10:19)" também não diz nada: melhor "Arquiteta escreveu o plano (N fases)".
+7. **O plano por tópicos (pedido do Jean).** O cartão e o quadro do plano passam a ter quatro partes:
+   - **Descrição breve.**
+   - **Objetivo.**
+   - **Fases:** cada uma no molde das perguntas feitas para a Jeni e o Rogério:
+     - o que a fase faz, em uma frase;
+     - um exemplo real (o comando e o que aparece, tirado do teste da fase);
+     - a solução escolhida (como vai fazer, sem nome de arquivo).
+   - **Critérios de aceite:** a lista do que precisa valer para considerar a atividade feita.
+
+   Mudar a apresentação (cartão, quadro e redator) ou o PLAN.md (ferramentas da Arquiteta e skill `padrao-spec-plan`): decidir com o Jean. A primeira opção é menor.
+8. **O mesmo do item 5 no cartão do plano.** O chat recomendou aprovar com um comentário de três correções: números de linha e imports. Aqui a nota não muda decisão, então aprovar está certo. A regra do item 5 tem de valer para os dois cartões.
+9. **"Review final passou (1 a corrigir)" se contradiz.** Dizer o que há para corrigir em palavras do Jean: "Review: os 10 critérios ok; falta testar os comandos novos pela linha de comando". O título vem por regra, sem passar pelo redator: o redator deveria reescrever o primeiro achado [corrige].
+10. **Fim de fase sem o resultado do teste.** "Dev terminou a fase 4 (…)" saiu sem "o teste passou", embora o relato do dev diga que passou. Nas fases 1 a 3 apareceu. Ver de onde a regra tira o resultado (provavelmente do evento de fim da fase, que na fase acrescentada pelo review não traz o teste).
+11. **"De novo (tentativa 2)" sem o motivo, e o motivo é de novo o rastro.**
+    - A fase 4 passou no teste, mas voltou porque o dev escreveu no comentário de teste "review apontou que a fase 3…". É a mesma recusa da 6.2.
+    - O motivo está em `evidencia` da fase, no atividade.json: o diário deve levá-lo, pelo redator ("Voltou: o comentário do teste citava a plataforma").
+    - Na origem: a conferência do rastro tem de rodar DENTRO da sessão do dev antes de ele entregar (pendência antiga). Assim a volta inteira, uns 2 minutos e uma sessão a mais, não acontece.
+12. **"Confira a branch antes de aprovar" sem nada para aprovar.** No Laboratório a conclusão é autônoma, sem cartão de merge. A fala de fechamento da Arquiteta, nível 2, manda o Jean conferir antes de aprovar: confunde. A conclusão também não disse em palavras simples onde o código ficou.
+13. **O commit caiu na branch de uma atividade velha** (`…-2026-09-13-reabrir-tarefa-fechada`), porque o clone do Laboratório ficou nela. A própria Arquiteta marcou "não confirmado". A atividade nova deveria abrir a branch dela a partir da base.
+14. **O QA não foi exigido** (CLI sem tela; os critérios provados por teste) e o diário não diz isso. Uma linha "QA dispensado: os testes provam os 10 critérios" ajuda a entender por que não houve QA.
+15. **O custo do chat não ficou à vista.** A conversa da atividade não guarda o custo por resposta em lugar que o diário leia. Para medir a etapa 5, o diário precisa de "Chat respondeu (US$ x)".
+
+### Números da atividade teste
+
+- **Tempo:** 1h03 do pedido à conclusão; a execução das fases levou cerca de 30 min.
+- **Custo:** US$ 8,57 na atividade, mais US$ 2,71 no chat.
+  - O chat teve 3 turnos: a abertura (0,21), a SPEC (0,90) e o plano (1,59).
+  - Na 6.1 o chat passou do custo da atividade; aqui ficou em 32% dele.
+- **Resultado:** 10 de 10 critérios provados por teste. Houve 1 fase de correção do review e 1 volta por rastro.
+
+## 7. Plano de correção (06/11)
+
+O que causa cada achado, conferido no código e nos arquivos da atividade:
+- **1:** a mensagem de abertura tem o campo `contexto`, e `entradasDoChat` só pula `origem`.
+- **10:** o diário gravou o fim da fase 6 s antes de chegar o evento `teste-da-fase`. Como o arquivo só recebe linhas novas, o resultado não volta mais.
+- **5:** as duas perguntas da PO ao Jean vieram em prosa, fora do campo estruturado `perguntas` do cartão. Por isso a resposta só cabia no comentário. Com o ok, o comentário vai à Arquiteta ("leve em conta no plano"), mas não fica escrito no SPEC.md.
+- **13:** projeto sem `ambiente` não ganha branch (`criarBranchDaAtividade`), e o commit cai onde o clone estiver.
+- **11:** a volta veio do observador, que achou "review"/"fase 3" num comentário. O motivo fica em `evidencia` da fase.
+
+### Lote A: o diário diz a verdade (web, `compartilhado/diario.ts`)
+
+| Item | Mudança |
+|---|---|
+| 1 | Pular a mensagem da fila com `contexto` (a abertura). |
+| 6 | Hora do cabeçalho: entre UTC e Brasília, a leitura mais perto do mtime sem passar dele. Título "Arquiteta escreveu o plano (N fases)" e "Arquiteta mudou o plano: <o quê>". |
+| 9 | Review com achado a corrigir: "Review: N a corrigir", redigido a partir do primeiro achado; sem achado, "Review aprovou". |
+| 10 | O fim da fase espera o `teste-da-fase` (ou 60 s), como o grupo de ferramentas espera a linha seguinte. |
+| 11a | Fase refeita leva o motivo: a `evidencia` da fase, passada pelo redator ("Voltou: o comentário do teste citava a plataforma"). |
+| 14 | QA não exigida vira uma linha: "QA dispensada: os testes provam os N critérios". |
+| 15 | Cada turno do chat entra com o custo, no nível 2: "Chat respondeu (US$ 0,90)". |
+
+### Lote B: o chat da web (web, `Frequencia.tsx`)
+
+| Item | Mudança |
+|---|---|
+| 2 | O aviso de cartão no chat mostra só a frase do pedido e o botão "Ver na dock", que abre o cartão. O cartão inteiro continua indo ao modelo. |
+| 4 | As falas do meio do turno ("Agora o código…") entram no grupo "Claude conferiu N coisas". Na tela, cada turno fica com um grupo só e a resposta. |
+| — | Abertura sem modelo: o contexto da atividade vai junto com o primeiro cartão, e não num turno próprio (economiza US$ 0,21 por atividade). |
+
+### Lote C: o cartão e a regra aprovar × devolver (web e ponte)
+
+| Item | Mudança |
+|---|---|
+| 3 | Um botão só, "Ver SPEC completa" (no plano, "Ver plano completo"), que mostra tudo, inclusive o registro. "Registro completo" sai. |
+| 5 | **PO:** pergunta ao Jean sempre no campo `perguntas` (opções no cartão), nunca em prosa. A ponte recusa uma SPEC com pergunta ao Jean no texto e sem o campo. |
+| 5 | **Ponte:** no ok, as respostas e o comentário entram no SPEC.md, na seção "Decisões do Jean no ok". A decisão fica escrita na SPEC sem rodar outra volta. |
+| 5/8 | **Chat:** recomenda "Devolver com comentário" quando o comentário muda escopo ou critério. Quando ele responde as perguntas, a resposta vai nas opções do cartão e a recomendação é "Aprovar". Quando é só nota de execução (linha, import), "Aprovar com nota". |
+| 5 | **Aviso de confirmação:** diz o que acontece de verdade: "O comentário fica escrito na SPEC e vai à Arquiteta para o plano. Se ele muda o que a SPEC pede, use Devolver." |
+
+### Lote D: o plano por tópicos (item 7)
+
+O cartão do plano e o quadro da gaveta ganham quatro partes:
+- **Descrição breve:** o resumo de `aprovar_plano`.
+- **Objetivo:** o da SPEC.
+- **Fases:** cada uma com três linhas, feitas pelo redator a partir do nome, do teste e da instrução: "Faz", "Exemplo" (o comando e o que aparece) e "Como".
+- **Critérios de aceite:** a lista C1…Cn da SPEC.
+
+O texto inteiro fica em "Ver plano completo". O PLAN.md não muda: só a apresentação (decisão pendente do Jean).
+
+### Lote E: a origem (ponte)
+
+| Item | Mudança |
+|---|---|
+| 11b | Gancho de parada na sessão do dev: antes de entregar, roda `rastrosNoDiff` no diff da fase. Achou rastro, o dev corrige ali mesmo, sem gastar uma volta e uma sessão nova. |
+| 13 | Atividade sem `ambiente` cria a própria branch a partir de onde o clone está, com o nome da atividade e sem "mikoshi/", e grava em `a.branch`. |
+| 12 | Conclusão sem cartão de merge (projeto autônomo): a fala de fechamento diz onde o código ficou e não manda "conferir antes de aprovar". |
+
+### Ordem e prova
+
+1. **Lotes A e C**, pequenos e com mais efeito.
+2. **Lote B.**
+3. **Lote D,** depois da decisão do Jean.
+4. **Lote E,** mexe na ponte e precisa de reinício seguro.
+
+Cada lote sai com teste unitário, implantação com backup e roteiro. No fim, roda uma segunda atividade teste no Laboratório, com pergunta ao Jean na SPEC de propósito, e compara com esta: tempo, custo, voltas e frases.
+
+### Aplicado em 06/11 (falta implantar)
+
+Os cinco lotes estão no código, com testes (web 415/415; ponte: gate-spec, redator, travas, produção autônoma, agentes) e conferidos na tela com uma cópia local desta atividade.
+
+Três ajustes em relação ao plano acima:
+- **Item 5, a PO:** ela já mandou as duas perguntas no campo `perguntas`. Quem errou foi o chat, que mandou responder no comentário. Por isso a ponte não ganhou a recusa: a correção ficou na regra do chat e no aviso do cartão, que agora lista as perguntas e as opções.
+- **Item 6, a hora:** a ponte escreve a hora do PLAN.md no relógio da VPS (UTC). O diário passou a ler assim; a leitura como Brasília é que jogava o fato um dia para trás.
+- **Item 13, a branch:** a branch nasce de onde o clone está, com o nome `feat/<slug>`, e fica local. Sem ambiente não há para onde publicar, então `concluir_atividade` não faz push dela.
+
+O plano por tópicos (item 7) ficou só na apresentação; o PLAN.md não mudou. Os tópicos de cada fase (Faz, Exemplo, Como) vêm do redator, então só aparecem nas atividades novas.

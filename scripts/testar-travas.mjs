@@ -677,7 +677,7 @@ async function parteSemAmbienteNaoMexeEmBranch() {
     ok('aprovou sem mencionar branch nenhuma', !/Branch da atividade criada/.test(aprovado), aprovado.slice(0, 300))
 
     const branchAtual = lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])
-    ok('a branch continua sendo a que já estava (master)', branchAtual === 'master', branchAtual)
+    ok('a branch é a da atividade, nascida de master', branchAtual.startsWith('feat/teste-travas-git-'), branchAtual)
   } finally {
     lab.limpar()
   }

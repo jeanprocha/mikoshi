@@ -2927,15 +2927,17 @@ export class AtividadeService {
   }
 
   /** O Jean aprovou a SPEC (`aprovar_spec`, ou o gate do plano fundido — D1(b)). Grava no `SPEC.md` e no `atividade.json`. */
-  aprovarSpec(comentario: string, fundida = false): { ok: boolean; mensagem: string } {
+  aprovarSpec(comentario: string, fundida = false, respostas: { pergunta: string; resposta: string }[] = []): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const dito = comentario.trim()
-    this.apendar(
-      a,
-      `\n## SPEC aprovada pelo Jean${fundida ? ' (junto com o plano)' : ''} (${horaAgora()})\n\n${dito ? `> ${dito.replace(/\n/g, '\n> ')}` : '_sem comentário_'}\n`,
-      ARQUIVO_SPEC
-    )
+    // 06/11 (atividade teste, item 5): as respostas às perguntas do cartão e o comentário ficam ESCRITOS na SPEC, numa seção
+    // própria — a decisão do Jean é parte do que foi aprovado, não um recado que só a Arquiteta leu.
+    const decisoes = respostas.filter((r) => r.resposta.trim())
+    const blocoDasDecisoes = decisoes.length || dito
+      ? `\n### Decisões do Jean no ok\n\n${decisoes.map((r) => `- ${r.pergunta.trim()} → ${r.resposta.trim()}`).join('\n')}${decisoes.length && dito ? '\n' : ''}${dito ? `${decisoes.length ? '\n' : ''}Comentário: ${dito.replace(/\n/g, ' ')}` : ''}\n`
+      : '\n_sem comentário_\n'
+    this.apendar(a, `\n## SPEC aprovada pelo Jean${fundida ? ' (junto com o plano)' : ''} (${horaAgora()})\n${blocoDasDecisoes}`, ARQUIVO_SPEC)
     a.specAprovadaEm = new Date().toISOString()
     a.criteriosAprovados = assinaturaDosCriterios(a.criterios)
     a.specTamanhoNoOk = this.tamanhoDoArquivo(a, ARQUIVO_SPEC)
@@ -3524,7 +3526,7 @@ export class AtividadeService {
    * arquiteta DEPOIS de o Jean ter respondido que aprova — o gate mora no
    * canal de pergunta (arquiteta.ts), não aqui.
    */
-  aprovarPlano(): { ok: boolean; mensagem: string } {
+  aprovarPlano(comentario = ''): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     if (a.estado !== 'aguardando-ok') {
@@ -3541,7 +3543,9 @@ export class AtividadeService {
     a.estado = 'executando'
     this.salvar(a)
     this.avisar(a)
-    this.apendar(a, `\n## Plano aprovado pelo Jean (${horaAgora()})\n`, ARQUIVO_PLANO)
+    // 06/11 (atividade teste, item 8): o comentário do ok fica escrito no plano, como o da SPEC fica na SPEC.
+    const dito = comentario.trim()
+    this.apendar(a, `\n## Plano aprovado pelo Jean (${horaAgora()})\n${dito ? `\n### Decisões do Jean no ok\n\nComentário: ${dito.replace(/\n/g, ' ')}\n` : ''}`, ARQUIVO_PLANO)
     this.marcarNoSession(a, true)
     return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
   }

@@ -25,8 +25,8 @@ export const INSTRUCOES = [
   '- não invente: se o texto não diz, a frase também não diz;',
   '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',
-  '- item do tipo "fase" é uma fase de um plano: diga o que a fase ENTREGA, começando por um verbo ("Cria…", "Corrige…", "Publica…").',
-  'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id>": "<frase>", ...}, com os mesmos ids que recebeu.'
+  '- item do tipo "fase" é uma fase de um plano e a resposta dele é um OBJETO com três frases: "faz" (o que a fase ENTREGA, começando por um verbo: "Cria…", "Corrige…", "Publica…"), "exemplo" (um caso real tirado do teste da fase: o que a pessoa faz e o que aparece; aqui pode citar o comando que a pessoa digita ou o texto que aparece na tela, entre aspas, mas nunca arquivo, função ou caminho) e "como" (a solução escolhida, em palavras de quem usa o sistema, sem nome de arquivo); se o texto não dá um exemplo, "exemplo" fica vazio.',
+  'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id de fato>": "<frase>", "<id de fase>": {"faz": "…", "exemplo": "…", "como": "…"}, ...}, com os mesmos ids que recebeu.'
 ].join('\n')
 
 /** O prompt de um lote: as instruções e os itens, cada texto cortado (o fato longo não precisa ir inteiro para virar uma frase). */
@@ -49,6 +49,20 @@ export function frasesDaResposta(texto, ids, fases = new Set()) {
   }
   const r = {}
   for (const [id, frase] of Object.entries(obj ?? {})) {
+    // 06/11 (plano por tópicos): a fase volta como objeto {faz, exemplo, como}; segue ao servidor como JSON em texto, com o
+    // "faz" passando pelas mesmas regras da frase. Sem "faz" aproveitável, a fase fica sem frase (o servidor usa o nome).
+    if (pedidos.has(id) && fases.has(id) && frase && typeof frase === 'object') {
+      const limpo = (v, teto, comando = false) => {
+        let t = typeof v === 'string' ? v.replace(/`/g, '').replace(/\s+/g, ' ').trim() : ''
+        if (!t || (comando ? caminhoOuHash(t) : tecnica(t))) return ''
+        return t.length > teto ? `${t.slice(0, teto - 1)}…` : t
+      }
+      let faz = limpo(frase.faz, TETO).replace(/^(?:(?:o|a)\s+(?:techlead|dev|arquiteta|qa|plataforma|revisor)|você)\s+/i, '')
+      faz = faz.charAt(0).toUpperCase() + faz.slice(1)
+      if (!faz) continue
+      r[id] = JSON.stringify({ faz, exemplo: limpo(frase.exemplo, 200, true), como: limpo(frase.como, 200) })
+      continue
+    }
     if (!pedidos.has(id) || typeof frase !== 'string') continue
     // 06/11, prova na 6.2: o modelo repetia o "[Chat]" da entrada e escrevia "[Você]" até nas fases.
     let f = frase.replace(/`/g, '').replace(/^\s*\[[^\]]{1,20}\]\s*/, '').replace(/\s+/g, ' ').trim()
@@ -69,6 +83,11 @@ export function frasesDaResposta(texto, ids, fases = new Set()) {
  */
 export function tecnica(frase) {
   return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|md|py|sql|sh|yml|yaml)\b/i.test(frase) || /\w\(\)/.test(frase) || /::|=>|->/.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || /\b[0-9a-f]{7,40}\b/.test(frase)
+}
+
+/** O exemplo pode citar o comando que a pessoa digita; caminho de arquivo e hash continuam fora. */
+export function caminhoOuHash(frase) {
+  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|py|sql|sh|yml|yaml)\b/i.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || /\b[0-9a-f]{7,40}\b/.test(frase)
 }
 
 export async function redigir(itens, queryFn = query) {

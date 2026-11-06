@@ -43,6 +43,8 @@ import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
 // A Conversa (docs/CONVERSA-NA-WEB.md §5, 30/10): o bundle do envelope passa a expor também o classificador de risco — é o segundo
 // degrau da permissão da conversa de projeto (livre segue; reversível/irreversível vai ao cartão). Só `decidir` saía até aqui.
 export { classificar } from './risco'
+// 06/11: o gancho de parada do dev (ponte-trabalho.mjs) confere o rastro antes da entrega; vai no mesmo bundle do envelope.
+export { listaDosRastros, rastrosNoCodigo } from './rastros'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'
