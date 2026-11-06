@@ -38,6 +38,8 @@ ok('resposta sem JSON vira nada', Object.keys(frasesDaResposta('não sei', ['a']
 // 06/11, prova na 6.2: o colchete repetido e a frase técnica.
 const prova = frasesDaResposta('{"a":"[Chat] Aprovar o merge.","b":"[Você] Completa o docblock do método noBrasil() em PaisDoEndereco.php","c":"Publica em /var/www/html/x","d":"Commit f0d4ea9 foi feito","e":"Cria as rotas de endereço do cliente"}', ['a', 'b', 'c', 'd', 'e'])
 ok('o colchete de quem fez sai da frase', prova.a === 'Aprovar o merge.', JSON.stringify(prova))
+const daFase = frasesDaResposta('{"f":"O techlead remove citações do código","g":"você roda os testes"}', ['f', 'g'], new Set(['f', 'g']))
+ok('a fase começa pelo verbo, sem "O techlead" nem "Você"', daFase.f === 'Remove citações do código' && daFase.g === 'Roda os testes', JSON.stringify(daFase))
 ok('frase com arquivo, método, caminho ou hash é descartada', !prova.b && !prova.c && !prova.d && prova.e === 'Cria as rotas de endereço do cliente', JSON.stringify(prova))
 
 const falsoQuery = () =>

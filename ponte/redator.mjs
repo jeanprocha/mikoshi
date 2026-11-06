@@ -36,7 +36,7 @@ export function promptDoLote(itens) {
 }
 
 /** As frases da resposta: o primeiro objeto JSON do texto, só com ids pedidos e frases de texto, cortadas no teto. */
-export function frasesDaResposta(texto, ids) {
+export function frasesDaResposta(texto, ids, fases = new Set()) {
   const pedidos = new Set(ids)
   const inicio = texto.indexOf('{')
   const fim = texto.lastIndexOf('}')
@@ -51,7 +51,12 @@ export function frasesDaResposta(texto, ids) {
   for (const [id, frase] of Object.entries(obj ?? {})) {
     if (!pedidos.has(id) || typeof frase !== 'string') continue
     // 06/11, prova na 6.2: o modelo repetia o "[Chat]" da entrada e escrevia "[Você]" até nas fases.
-    const f = frase.replace(/`/g, '').replace(/^\s*\[[^\]]{1,20}\]\s*/, '').replace(/\s+/g, ' ').trim()
+    let f = frase.replace(/`/g, '').replace(/^\s*\[[^\]]{1,20}\]\s*/, '').replace(/\s+/g, ' ').trim()
+    // A fase diz o que entrega, começando pelo verbo; o modelo punha "O techlead remove…", "Você roda…".
+    if (fases.has(id)) {
+      f = f.replace(/^(?:(?:o|a)\s+(?:techlead|dev|arquiteta|qa|plataforma|revisor)|você)\s+/i, '')
+      f = f.charAt(0).toUpperCase() + f.slice(1)
+    }
     if (!f || tecnica(f)) continue
     r[id] = f.length > TETO ? `${f.slice(0, TETO - 1)}…` : f
   }
@@ -79,7 +84,7 @@ export async function redigir(itens, queryFn = query) {
     if (typeof msg.total_cost_usd === 'number') custoUsd += msg.total_cost_usd
     if (msg.subtype === 'success') texto = String(msg.result ?? '')
   }
-  return { ok: true, frases: frasesDaResposta(texto, itens.map((i) => i.id)), custoUsd }
+  return { ok: true, frases: frasesDaResposta(texto, itens.map((i) => i.id), new Set(itens.filter((i) => i.tipo === 'fase').map((i) => i.id))), custoUsd }
 }
 
 async function main() {
