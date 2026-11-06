@@ -373,3 +373,61 @@ Na segunda atividade teste (adiar, 06/11 à tarde) apareceram mais dois achados,
 - **Branch local.** A branch de atividade sem ambiente fica fora da conferência de árvore suja e do merge, como antes de ela existir. Os testes antigos (agentes-ferramentas) esbarraram nisso e na regra de uma fase por vez; foram ajustados.
 
 O plano por tópicos (item 7) ficou só na apresentação; o PLAN.md não mudou. Os tópicos de cada fase (Faz, Exemplo, Como) vêm do redator, então só aparecem nas atividades novas.
+
+### Terceira atividade teste (repetir, 06/11 à noite)
+
+Pedido: `repetir <n> <semanal|mensal>`, com duas decisões para o Jean (o mês sem dia 31 e o cancelar). Branch local `feat/laboratorio-2026-11-06-tarefas-que-se-repetem-…`, commits `76e672e` (código) e `09facaa` (README).
+
+**Números (contra as anteriores):**
+
+| | 1ª (notas) | 2ª (adiar) | 3ª (repetir) |
+|---|---|---|---|
+| Tempo total | 1h03 | 1h21 | 2h46 (≈ 2h de espera do Jean; ≈ 47 min de máquina) |
+| Custo da atividade | US$ 8,57 | US$ 9,51 | US$ 9,11 (fases 5,54 + condução 3,57) |
+| Custo do chat | US$ 2,71 | US$ 5,70 | US$ 1,73 (Sonnet: 0,18 → 0,36 → 0,50 → 0,69) |
+| Voltas | 1 | 3 + 2 triagens | 0 (as 4 fases na 1ª tentativa; a 4ª veio do review) |
+
+**As correções da tarde, na prática:**
+- **Chat em Sonnet:** confirmado (`modelo.json` e a sessão em `claude-sonnet-5`). O custo caiu 70%. Cada resposta ainda cresce com o contexto (33 mil → 66 mil tokens lidos do cache), mas o cache lido é barato no Sonnet. Na resposta do plano, o chat ainda fez 4 buscas inúteis (`ambientes.json`, `.IA/environment`).
+- **Valores do teste:** recalculei com o módulo os valores citados no teste de cada fase contra o diff dela. Nenhum faltou (as 10 datas da fase 1 estavam lá), então o aviso ficou quieto, como devia. Ele ainda não foi visto disparando.
+- **Uma fase por vez, trava, triagem:** as fases rodaram em série, sem triagem e sem nenhuma volta da trava.
+- **Branch local:** commits na `feat/…`, sem merge e sem acusar árvore suja.
+
+**Achados:**
+1. **Nada foi commitado entre as fases, e isso não é defeito.** Os diffs das fases são acumulados (131 → 367 → 431 → 495 linhas acrescentadas). Conferi no código antes de mexer:
+   - A trava de só-comentário compara com o diff de antes da fase, então o que as fases anteriores fizeram se cancela.
+   - O review de cada fase recebe só os arquivos que mudaram desde a fase anterior.
+   - A conferência dos valores do teste quer saber se o caso existe na suíte, e um caso que outra fase já escreveu conta.
+   - Nada mudou.
+2. **Uma decisão foi atribuída ao Jean sem que ele a tomasse.** O histórico e o pacote do revisor dizem que "`prazo` e `adiar` não movem o dia-alvo" é "decisão do Jean no gate". Ele só decidiu o mês curto. Na prática, a tarefa mensal do dia 31 que a pessoa muda para `prazo 15/03` tem a próxima em 30/04, não em 15/04. O README documenta isso como regra. Era comportamento fora da SPEC, então devia virar pendência de produto para o Jean (como a p-1), não uma linha no README.
+3. **`prazo N nenhum` numa tarefa recorrente:** a tarefa fica `[r]` sem prazo, e o `concluir` encerra a série sem a linha "encerrada". Isso fere a regra da própria SPEC ("só repete com prazo"). Ninguém viu.
+4. **A PO fez as duas perguntas uma por vez.** A segunda só apareceu depois que o Jean respondeu a primeira, 73 min depois. Era um cartão com as duas perguntas.
+5. **O ok do plano mudou o texto do C4** (de `tarefa sem prazo` para `tarefa não tem prazo`) e a SPEC ficou com o texto velho. A mudança está declarada no gate e faz sentido (reusa a frase do `adiar`). Só falta a SPEC registrá-la.
+6. **Redator:**
+   - O "faz" das fases 2 e 4 saiu cortado em "…".
+   - Ele escreveu "abas recorrentes" no lugar de "tarefas recorrentes".
+   - Ele inventou "documentou o README com as informações do dia anterior".
+   - Saíram dois marcos de "decidiu o teste da fase 3" seguidos.
+7. **Menores:**
+   - A primeira fala da PO saiu em inglês.
+   - O dev da fase 2 teve um `mkdir` negado na pasta da atividade.
+   - A sessão de documentação tentou usar uma Skill e foi negada.
+
+**Conferi à mão:**
+- Funcionam: 31/01 → 28/02 → 31/03 → 30/04; 2028-01-31 → 2028-02-29; as recusas; o cancelar, que encerra a série; o `[r]`; o adiar seguido de concluir.
+- A suíte está verde.
+- Os furos são os dos achados 2 e 3, e a p-1 (reabrir e concluir duplica a tarefa).
+
+**Aplicado depois da análise (06/11, noite):**
+- **Decisão do Jean é só o que ele decidiu.** O contrato da Arquiteta, no fechamento, ganhou a regra:
+  - o que ela deduz das decisões é dela e se diz dela;
+  - comportamento visível que a SPEC não decide vai em `registrar_pendencias` como decisão de produto, não no README.
+  
+  O revisor aponta esse caso como "a SPEC não decide".
+- **PO:** decisões que o Jean pediu e que não dependem uma da outra vão em `perguntas` do `aprovar_spec`, num cartão só.
+- **Ok do plano:** o comentário também é escrito no SPEC.md ("Decisões do Jean no ok do plano").
+- **Redator:**
+  - O "faz" da fase tem teto de 200 caracteres, como o "como", e o modelo é pedido a ficar em 100.
+  - A instrução proíbe trocar o nome das coisas ("aba" por "tarefa") e inventar quando ("do dia anterior").
+
+Não mexi nos furos do comando `repetir` (`prazo` na série mensal, `prazo nenhum`, reabrir). São do Laboratório e decisões de produto.

@@ -15,6 +15,8 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 const MODELO = process.env.MIKOSHI_REDATOR_MODELO || 'claude-haiku-4-5'
 /** Teto da frase: cabe numa linha da Linha de passos. */
 const TETO = 120
+/** Teto de cada tópico de uma fase do plano (faz, exemplo, como): o cartão do plano tem espaço para a frase inteira. */
+const TETO_DO_TOPICO = 200
 
 export const INSTRUCOES = [
   'Você reescreve fatos de uma plataforma de desenvolvimento para o dono do produto, o Jean. Ele não é dev e lê rápido.',
@@ -22,11 +24,12 @@ export const INSTRUCOES = [
   '- diga o que aconteceu ou o que muda no produto, e o que depende do Jean, se depender;',
   '- nunca use caminho de arquivo, número de linha (":123"), hash de commit, nome de função, classe ou variável, comando, crase ou markdown;',
   '- troque jargão por palavras comuns ("rotas" pode ficar; "envelope dados" vira "formato do envio"; "suíte" vira "testes");',
-  '- não invente: se o texto não diz, a frase também não diz;',
+  '- não invente: se o texto não diz, a frase também não diz; nada de quando ("ontem", "do dia anterior") que o texto não traz;',
+  '- chame cada coisa do produto pelo nome que o texto usa (tarefa é "tarefa", nunca "aba" ou "item"); não troque por sinônimo;',
   '- README é README (não traduza para "documento de boas-vindas"); número de cartão, de pergunta ou de commit não entra na frase;',
   '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',
-  '- item do tipo "fase" é uma fase de um plano e a resposta dele é um OBJETO com três frases: "faz" (o que a fase ENTREGA, começando por um verbo: "Cria…", "Corrige…", "Publica…"), "exemplo" (um caso real tirado do teste da fase: o que a pessoa faz e o que aparece; aqui pode citar o comando que a pessoa digita ou o texto que aparece na tela, entre aspas, mas nunca arquivo, função ou caminho) e "como" (a solução escolhida, em palavras de quem usa o sistema, sem nome de arquivo); se o texto não dá um exemplo, "exemplo" fica vazio.',
+  '- item do tipo "fase" é uma fase de um plano e a resposta dele é um OBJETO com três frases: "faz" (o que a fase ENTREGA, começando por um verbo: "Cria…", "Corrige…", "Publica…", com no máximo 100 caracteres),"exemplo" (um caso real tirado do teste da fase: o que a pessoa faz e o que aparece; aqui pode citar o comando que a pessoa digita ou o texto que aparece na tela, entre aspas, mas nunca arquivo, função ou caminho) e "como" (a solução escolhida, em palavras de quem usa o sistema, sem nome de arquivo); se o texto não dá um exemplo, "exemplo" fica vazio.',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id de fato>": "<frase>", "<id de fase>": {"faz": "…", "exemplo": "…", "como": "…"}, ...}, com os mesmos ids que recebeu.'
 ].join('\n')
 
@@ -58,10 +61,12 @@ export function frasesDaResposta(texto, ids, fases = new Set()) {
         if (!t || (comando ? caminhoOuHash(t) : tecnica(t))) return ''
         return t.length > teto ? `${t.slice(0, teto - 1)}…` : t
       }
-      let faz = limpo(frase.faz, TETO).replace(/^(?:(?:o|a)\s+(?:techlead|dev|arquiteta|qa|plataforma|revisor)|você)\s+/i, '')
+      // 06/11 (terceira atividade teste): o "faz" das fases 2 e 4 passou de 120 e saiu cortado em "…" no cartão do plano. No
+      // cartão cabe a frase inteira; o teto dele é o do "como".
+      let faz = limpo(frase.faz, TETO_DO_TOPICO).replace(/^(?:(?:o|a)\s+(?:techlead|dev|arquiteta|qa|plataforma|revisor)|você)\s+/i, '')
       faz = faz.charAt(0).toUpperCase() + faz.slice(1)
       if (!faz) continue
-      r[id] = JSON.stringify({ faz, exemplo: limpo(frase.exemplo, 200, true), como: limpo(frase.como, 200) })
+      r[id] = JSON.stringify({ faz, exemplo: limpo(frase.exemplo, TETO_DO_TOPICO, true), como: limpo(frase.como, TETO_DO_TOPICO) })
       continue
     }
     if (!pedidos.has(id) || typeof frase !== 'string') continue

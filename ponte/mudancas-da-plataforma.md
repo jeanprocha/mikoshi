@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-06 22:30
+"Decisão do Jean" é só o que ele respondeu ou escreveu no ok. Comportamento visível que a SPEC não decide (outro comando agindo sobre o que a atividade criou) vira pendência de produto do Jean, não regra no README.
+PO: duas ou três decisões que o Jean pediu para tomar junto e que não dependem uma da outra vão em `perguntas` do aprovar_spec, num cartão só, e não em perguntar_ao_jean uma atrás da outra. O comentário do ok do plano também fica escrito no SPEC.md.
+
 ## 2026-11-06 16:30
 O pacote de executar_fase avisa quando o teste da fase, no plano, cita valores (datas, entradas entre crases) que o diff não tem: confira antes de julgar "passou"; caso do plano que falta é volta, não pendência. A sessão do dev faz a mesma conferência antes de entregar.
 O motivo de pedir_triagem aceita até 20% acima de 600, como os outros campos. A branch local de atividade sem ambiente fica fora da conferência de árvore suja e do merge.

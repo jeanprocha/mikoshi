@@ -3567,6 +3567,9 @@ export class AtividadeService {
     // 06/11 (atividade teste, item 8): o comentário do ok fica escrito no plano, como o da SPEC fica na SPEC.
     const dito = comentario.trim()
     this.apendar(a, `\n## Plano aprovado pelo Jean (${horaAgora()})\n${dito ? `\n### Decisões do Jean no ok\n\nComentário: ${dito.replace(/\n/g, ' ')}\n` : ''}`, ARQUIVO_PLANO)
+    // 06/11 (terceira atividade teste): o ok do plano trocou o texto de um critério (C4) e a SPEC ficou com o velho. O que o
+    // Jean diz no ok do plano também vale como SPEC, então fica escrito lá.
+    if (dito) this.apendar(a, `\n## Ok do plano (${horaAgora()})\n\n### Decisões do Jean no ok do plano\n\nComentário: ${dito.replace(/\n/g, ' ')}\n`, ARQUIVO_SPEC)
     this.marcarNoSession(a, true)
     return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
   }

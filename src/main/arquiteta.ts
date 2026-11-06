@@ -322,7 +322,10 @@ const FRASE_NIVEIS_DE_ACHADO =
   'Todo [bloqueia], [corrige] e [endurece] termina com "Risco: <com que frequência acontece>; <qual o dano>; <quanto dura a janela, se houver>". ' +
   // PENDENCIAS-V3 1.33 (BH): o [bloqueia] "corrija a fórmula" sem a correção custou 53 min e US$ 7,42 do dev na quinta atividade da REIN.
   `${FRASE_DO_REVISOR_SOBRE_BLOQUEIO} ` +
-  'Você julga o diff contra a SPEC: o que achar em código que esta atividade NÃO tocou, ou fora do pedido, escreva SEM marcador (vira nota, não achado).'
+  'Você julga o diff contra a SPEC: o que achar em código que esta atividade NÃO tocou, ou fora do pedido, escreva SEM marcador (vira nota, não achado). ' +
+  // 06/11 (terceira atividade teste): a nota "prazo/adiar não movem o dia-alvo é consequência da decisão do Jean" virou regra no
+  // README como se ele tivesse decidido; ele só decidiu o mês curto.
+  'Comportamento que o usuário vê e que a SPEC não decide (outro comando agindo sobre o que a atividade criou) você aponta como "a SPEC não decide", nunca como consequência de uma decisão do Jean.'
 
 /**
  * Caminho da ponte dos ambientes do DKT (docs/G8.8-AMBIENTE-DKT.md, Fase 3 do

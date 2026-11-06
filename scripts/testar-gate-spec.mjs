@@ -160,6 +160,8 @@ console.log('\n1) Atividade nova: sem o ok da SPEC não há plano; recusas antes
     ok('o gate do plano mostra a SPEC mudada', gatePlano?.tipo === 'gate-plano' && gatePlano.texto.includes('A SPEC mudou depois do seu ok') && gatePlano.texto.includes('commit curto'), gatePlano?.texto)
     ok('sem SPEC fundida no gate comum', gatePlano?.spec === undefined, JSON.stringify(gatePlano?.spec))
     ok('plano aprovado', lab.estado().estado === 'executando', aprovouPlano)
+    // 06/11 (terceira atividade teste): o ok do plano trocou o texto do C4 e a SPEC ficou com o velho; o comentário vai à SPEC também.
+    ok('o comentário do ok do plano fica escrito na SPEC', lab.spec().includes('### Decisões do Jean no ok do plano'), lab.spec().slice(-400))
   } finally {
     lab.limpar()
   }
