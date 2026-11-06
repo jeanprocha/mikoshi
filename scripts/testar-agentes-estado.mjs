@@ -1105,7 +1105,7 @@ console.log('\n(h) avaliação de 30/10 (Frente C): fase de medição, teste da 
   svc.registrarObservacao()
   const okMed = svc.marcarFase(3, 'ok', 'php artisan test: 1302 testes, 0 vermelhos', 'nada')
   a = svc.obterAtiva()
-  ok(okMed.ok && a.fases[2].estado === 'ok' && !!a.fases[2].concluidaEm && a.fases[2].concluidaEmIso === undefined, '(C2) a medição fecha ok SEM concluidaEmIso (não entra na conta de "o que está no ar"); a fase de código continua com o carimbo')
+  ok(okMed.ok && a.fases[2].estado === 'ok' && !!a.fases[2].concluidaEm && !!a.fases[2].concluidaEmIso, '(06/11) a medição fecha ok COM concluidaEmIso: sem ele a conferência do merge nunca a via (6.2 da REIN)')
   ok(!!a.fases[0].concluidaEmIso, '...a fase de código 1 tem concluidaEmIso')
   // A olhada da PO (C4).
   const { svc: po } = abrirComPo('olhada')

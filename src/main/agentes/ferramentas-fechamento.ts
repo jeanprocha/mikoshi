@@ -317,7 +317,11 @@ export function suiteVelhaNoMerge(
   if (!mudaram.length) return null
   const faltam = [...new Set(mudaram.map((f) => f.repositorio ?? ''))].filter((repo) => {
     const ultima = mudaram.filter((f) => (f.repositorio ?? '') === repo).map((f) => f.concluidaEmIso as string).sort().pop() as string
-    return !a.fases.some((m) => m.medicao === true && m.estado === 'ok' && (m.repositorio ?? '') === repo && !!m.concluidaEmIso && m.concluidaEmIso >= ultima)
+    // Medição fechada antes de 06/11 não tem `concluidaEmIso`; a hora em que foi acrescentada basta, porque ela só roda depois de nascer.
+    return !a.fases.some((m) => {
+      const hora = m.concluidaEmIso ?? m.acrescentadaEm
+      return m.medicao === true && m.estado === 'ok' && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
+    })
   })
   if (!faltam.length) return null
   return (

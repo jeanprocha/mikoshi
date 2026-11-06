@@ -120,6 +120,18 @@ console.log('\n(4) Suíte velha no merge')
   )
   ok('repositório sem suíte não tem o que medir', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Ctrle' })] }, () => false) === null)
   ok('fase de ambiente não conta', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', tipo: 'ambiente' })] }, comSuite) === null)
+  // 06/11 (6.2 da REIN): o formato real. A medição fechava sem `concluidaEmIso`, e o teste acima, que o inventava, não via a trava.
+  const real = {
+    suiteDoReview: { estado: 'rodada', texto: 'rodada', em: '2026-11-05T23:20:06.475Z' },
+    fases: [
+      fase(9, { concluidaEmIso: '2026-11-06T01:11:52.779Z', repositorio: 'Ctrle7Api', acrescentadaEm: '2026-11-06T01:02:11.578Z' }),
+      fase(10, { repositorio: 'Ctrle7Api', medicao: true, acrescentadaEm: '2026-11-06T01:28:02.951Z' })
+    ]
+  }
+  ok('medição antiga, sem carimbo, nascida depois da última fase: libera', F.suiteVelhaNoMerge(real, comSuite) === null, F.suiteVelhaNoMerge(real, comSuite))
+  const antes = { ...real, fases: [real.fases[0], fase(10, { repositorio: 'Ctrle7Api', medicao: true, acrescentadaEm: '2026-11-06T01:00:00.000Z' })] }
+  ok('medição sem carimbo nascida ANTES da última fase: não libera', F.suiteVelhaNoMerge(antes, comSuite) !== null)
+  ok('medição com carimbo não pede republicação', P.ehFaseDeCodigoOk({ numero: 10, nome: 'm', estado: 'ok', medicao: true, repositorio: 'Ctrle7Api', concluidaEmIso: '2026-11-06T01:41:00.000Z' }) === false)
   ok('sem suíte registrada: quem cobra é outra guarda', F.suiteVelhaNoMerge({ fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z' })] }, comSuite) === null)
 }
 

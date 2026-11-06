@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-06 02:43
+A fase de medição agora fecha com hora, e a conferência do merge a enxerga: uma medição ok do repositório, acrescentada depois da última fase de código, libera o cartão de merge. Antes ela recusava igual com qualquer número de medições.
+
 ## 2026-11-04 20:00
 Com `publicacao.reloadAutomatico` na ficha, o plano roda o reload sozinho, depois dos passos e antes das conferências. Só se ele falhar o reload volta a ser cartão do Jean.
 

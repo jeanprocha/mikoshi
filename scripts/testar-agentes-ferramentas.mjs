@@ -3955,7 +3955,7 @@ console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela
     if (fm()?.estado === 'ok') LS.gravarAtividade((a) => { const f = a.fases.find((x) => x.numero === 2); f.estado = 'em-curso'; delete f.concluidaEm })
     LS.gravarAtividade((a) => { a.fases.find((f) => f.numero === 2).arquivosTocados = []; delete a.documentacoes })
     const okMedicao = await LS.chamarCompleto('julgar_fase', { numero: 2, passou: true, veredito: 'node testar.mjs saiu 0; 1 teste, 0 vermelhos' })
-    ok('(C2) ...sem arquivo tocado, passou:true fecha a medição SEM exigir diff_lido nem padroes_conferidos; a fase ok não leva concluidaEmIso (não pede republicação)', !okMedicao.erro && fm()?.estado === 'ok' && fm()?.concluidaEmIso === undefined && !!fm()?.concluidaEm, okMedicao.texto)
+    ok('(C2) ...sem arquivo tocado, passou:true fecha a medição SEM exigir diff_lido nem padroes_conferidos; a fase ok leva concluidaEmIso desde 06/11 (a republicação a ignora por medicao)', !okMedicao.erro && fm()?.estado === 'ok' && !!fm()?.concluidaEmIso && !!fm()?.concluidaEm, okMedicao.texto)
     LS.decidirSozinho(true)
     const entregue2 = await LS.chamar('entregar_para_qa')
     ok('(setup) a entrega volta ao fechamento', LS.ativ().estado === 'revisao', entregue2)

@@ -4647,10 +4647,10 @@ export class AtividadeService {
       fase.estado = 'ok'
       // G.25 §10 item 8 — a hora que a recusa "já está ok" acima cita.
       fase.concluidaEm = horaAgora()
-      // Avaliação de 30/10 (C2): a fase de medição não muda código, então não entra na conta de "o que está no ar" (`publicacaoNoAr.ts`
-      // compara `concluidaEmIso` com a última publicação e pediria republicar por ela). Até `ehFaseDeCodigoOk` conhecer `medicao`, a
-      // ausência do carimbo é o que a deixa de fora; a hora dela fica em `concluidaEm` e em `testeDaFase`.
-      if (!fase.medicao) fase.concluidaEmIso = new Date().toISOString()
+      // 06/11 (6.2 da REIN): a medição também leva o carimbo. Antes ela ficava sem ele para não pedir republicação, mas
+      // `ehFaseDeCodigoOk` já a deixa de fora por `medicao`, e sem a hora `suiteVelhaNoMerge` nunca a via: duas medições ok e o merge
+      // recusado igual nas duas.
+      fase.concluidaEmIso = new Date().toISOString()
       // G.25 §10 item 9 — só grava quando `true`: `[jaExistia ? {...} : {}]`
       // deixaria `origem` sumir na segunda chamada de uma fase que nasceu
       // "já existia" mas foi confirmada de novo sem o campo — aqui simples
