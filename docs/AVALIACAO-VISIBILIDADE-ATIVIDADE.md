@@ -364,6 +364,12 @@ Na segunda atividade teste (adiar, 06/11 à tarde) apareceram mais dois achados,
   - No ok, "comportamento" (mensagem, saída, borda, recusa, linha de ajuda, critério) é Devolver, e só "o como" é nota de execução.
   - A ação não cita o número do cartão.
 
-**Em aberto:** o custo do chat cresce a cada resposta. Falta medir se é a conversa acumulando ou leitura demais por turno, antes de mexer.
+**Custo do chat (medido):** Opus, o cache lido subiu de 21 mil para 90 mil tokens, o cache se reescreve quando a espera entre cartões passa de 5 min, e cada resposta fez de 4 a 9 leituras.
+
+**Aplicado depois da avaliação (06/11, fim da tarde):**
+- **Chat da atividade em Sonnet.** Ele nasce com `modelo.json` em Sonnet; o seletor da caixa troca para Opus. A regra pede que leia cada arquivo uma vez, inteiro, e não releia sem motivo. O chat principal segue em Opus.
+- **Valores do teste.** O teste da fase 1 listava as viradas de data e o `1e9`, e ninguém conferiu. Os valores citados no teste (datas, entradas entre crases) que o diff não tem viram aviso no pacote do techlead, e o gancho de parada do dev confere uma vez antes de entregar.
+- **Triagem.** O motivo aceita 20% acima de 600, como os outros campos (706 foi recusado e regerado). As outras duas recusas por tamanho ficaram: a do plano virou duas seções e a da instrução virou duas fases, que é o que o teto quer.
+- **Branch local.** A branch de atividade sem ambiente fica fora da conferência de árvore suja e do merge, como antes de ela existir. Os testes antigos (agentes-ferramentas) esbarraram nisso e na regra de uma fase por vez; foram ajustados.
 
 O plano por tópicos (item 7) ficou só na apresentação; o PLAN.md não mudou. Os tópicos de cada fase (Faz, Exemplo, Como) vêm do redator, então só aparecem nas atividades novas.

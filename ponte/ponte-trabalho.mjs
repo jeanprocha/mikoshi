@@ -260,6 +260,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
     pastaDasAtividades = typeof msg.pastaDasAtividades === 'string' && msg.pastaDasAtividades ? msg.pastaDasAtividades : null
     // Modo teste (rodada 1 da REIN, 28/10): as pastas das outras rodadas da referência — o envelope recusa lê-las (`pastasEscondidas`).
     pastasEscondidas = Array.isArray(msg.pastasEscondidas) ? msg.pastasEscondidas.filter((x) => typeof x === 'string' && x) : []
+    // 06/11 (segunda atividade teste): os valores que o teste da fase cita no plano; o gancho de parada confere se o diff os tem.
+    valoresDoTeste = Array.isArray(msg.valoresDoTeste) ? msg.valoresDoTeste.filter((x) => typeof x === 'string' && x).slice(0, 40) : []
     // Fase de documentação: as ADRs que já existem (aceita não se edita, só se supera).
     // A base de cada pasta com ADRs (2026-10-26): quando a Arquiteta manda o mapa, ele é a única fonte — num projeto com vários
     // repositórios a base é de cada um, e a de `branchBaseArg` é só a do repositório da fase.
@@ -385,6 +387,7 @@ let raizesExtras = null
 /** A pasta desta atividade e a pasta-mãe das atividades (item J, 28/10): escrita de prova só em `<atividade>/provas/`. */
 let pastaDaAtividade = null
 let pastasEscondidas = []
+let valoresDoTeste = []
 let pastaDasAtividades = null
 
 /** As decisões (ADR) existentes — só na fase de documentação. */
@@ -569,9 +572,12 @@ function hookDoEnvelope() {
  * repositório do projeto não fala da plataforma. Achou rastro, a sessão não termina — o dev troca as linhas ali mesmo. Antes a
  * recusa vinha só no julgamento e custava uma tentativa inteira (sessão nova, uns 3 minutos) para trocar um comentário.
  * Duas vezes no máximo: a terceira entrega passa, e o julgamento recusa como antes.
+ * Com o rastro limpo, confere uma vez os VALORES que o teste da fase cita no plano (`valoresDoTeste`, segunda atividade teste:
+ * as viradas de data que o dev pulou). Uma parada só, porque é conferência de texto e pode ser falso alarme.
  */
 function hookDoRastro() {
   let vezes = 0
+  let valoresConferidos = false
   return async (entrada) => {
     if (entrada?.stop_hook_active || vezes >= 2) return {}
     let mod
@@ -581,8 +587,17 @@ function hookDoRastro() {
       return {}
     }
     if (typeof mod.rastrosNoCodigo !== 'function') return {}
-    const rastros = mod.rastrosNoCodigo(diffDaPasta(process.cwd()))
-    if (!rastros.length) return {}
+    const diff = diffDaPasta(process.cwd())
+    const rastros = mod.rastrosNoCodigo(diff)
+    if (!rastros.length) {
+      // Os valores do teste: UMA parada só (é conferência de texto, pode ser falso alarme), e só depois que o rastro está limpo.
+      if (valoresConferidos || !valoresDoTeste.length || typeof mod.valoresAusentesDoDiff !== 'function') return {}
+      valoresConferidos = true
+      const aviso = mod.avisoDeValoresAusentes(mod.valoresAusentesDoDiff(valoresDoTeste, diff))
+      if (!aviso) return {}
+      enviar({ event: 'valores-na-parada', vez: 1 })
+      return { decision: 'block', reason: `Antes de entregar: ${aviso} Escreva os casos que faltam, rode o teste da fase de novo e entregue.` }
+    }
     vezes++
     enviar({ event: 'rastro-na-parada', n: rastros.length, vez: vezes })
     return {

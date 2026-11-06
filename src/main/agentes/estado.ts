@@ -625,7 +625,9 @@ export function abrirTriagem(
     return falha(`já há uma triagem aberta (${atual.valor.id}: "${atual.valor.motivo.slice(0, 80)}") — espere a decisão da Arquiteta; uma por vez`)
   }
   const motivo = entrada.motivo?.trim() ?? ''
-  if (motivo.length > 600) return falha(`o motivo da triagem tem ${motivo.length} caracteres — o limite é 600; diga o fato e o que bloqueia, o resto vai em achados`)
+  // 06/11 (segunda atividade teste): 706 foi recusado e regerado inteiro. Os outros campos aceitam 20% acima do teto
+  // (`FOLGA_DE_TAMANHO`, arquiteta.ts); a triagem passa a aceitar o mesmo. O número dito ao techlead continua 600.
+  if (motivo.length > 720) return falha(`o motivo da triagem tem ${motivo.length} caracteres — o limite é 600; diga o fato e o que bloqueia, o resto vai em achados`)
   const achados = entrada.achados ?? []
   const existentes = new Set(listarAchados(pasta).map((a) => a.id))
   const faltando = achados.filter((id) => !existentes.has(id))

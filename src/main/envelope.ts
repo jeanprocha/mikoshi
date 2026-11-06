@@ -45,6 +45,7 @@ import { classificar, ehCurlSoStatusDeUrl, PSEUDO_DISPOSITIVO } from './risco'
 export { classificar } from './risco'
 // 06/11: o gancho de parada do dev (ponte-trabalho.mjs) confere o rastro antes da entrega; vai no mesmo bundle do envelope.
 export { listaDosRastros, rastrosNoCodigo } from './rastros'
+export { avisoDeValoresAusentes, valoresAusentesDoDiff } from './valoresDoTeste'
 import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'

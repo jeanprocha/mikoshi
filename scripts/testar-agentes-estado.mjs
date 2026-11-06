@@ -826,7 +826,7 @@ console.log('\n(d) os arquivos de passagem — estado.ts')
   const { abrirTriagem, responderTriagem, triagemAberta, lerTriagem } = estado
   ok(triagemAberta(pasta) === null && lerTriagem(pasta).valor === null, 'sem triagem.json: não há triagem aberta')
   ok(!abrirTriagem(pasta, { motivo: 'achado grave', bloqueia: true, achados: ['a-77'] }).ok, 'citar achado que não existe: recusado')
-  ok(!abrirTriagem(pasta, { motivo: 'x'.repeat(601), bloqueia: true }).ok, 'motivo com mais de 600 caracteres: recusado')
+  ok(!abrirTriagem(pasta, { motivo: 'x'.repeat(721), bloqueia: true }).ok, 'motivo com mais de 720 caracteres (600 + 20% de folga): recusado')
   const t1 = abrirTriagem(pasta, { motivo: 'o login quebra a C1', fase: 1, bloqueia: true, achados: ['a-3'] }, '2026-10-27T13:00:00.000Z')
   ok(t1.ok && t1.valor.id === 't-1' && triagemAberta(pasta)?.id === 't-1', 'abrirTriagem: t-1, aberta')
   ok(!abrirTriagem(pasta, { motivo: 'outra', bloqueia: false }).ok, 'uma por vez: a segunda é recusada enquanto a primeira está aberta')

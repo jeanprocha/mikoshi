@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-06 16:30
+O pacote de executar_fase avisa quando o teste da fase, no plano, cita valores (datas, entradas entre crases) que o diff não tem: confira antes de julgar "passou"; caso do plano que falta é volta, não pendência. A sessão do dev faz a mesma conferência antes de entregar.
+O motivo de pedir_triagem aceita até 20% acima de 600, como os outros campos. A branch local de atividade sem ambiente fica fora da conferência de árvore suja e do merge.
+
 ## 2026-11-06 14:40
 Techlead: executar_fase roda uma fase por vez — com outra fase rodando ou sem julgamento, a chamada é recusada; para duas ao mesmo tempo, use executar_fases (que isola). A trava da fase só-comentário mede contra o commit em que a fase começou: commitar as outras fases no meio não a prende mais.
 O rastro da plataforma pega também "pela fase", "pedida na SPEC" e "review apontou" no código. registrar_atividade não repete uma seção com o mesmo texto da última vez.

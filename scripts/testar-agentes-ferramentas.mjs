@@ -673,6 +673,11 @@ try {
   L.papel({ papel: 'arquiteta', momento: 'triagem' })
   ok('a bola voltou ao techlead (2ª triagem) e a conta é 2', L.ativ().agente === 'techlead' && L.ativ().triagens === 2)
 
+  // 06/11: uma fase por vez na perna do techlead — a 2 (4ª tentativa, em curso) é julgada antes de a 4 rodar; antes, a 4 rodava
+  // com a 2 sem julgamento, e na segunda atividade teste duas fases assim se misturaram na mesma pasta.
+  L.papel({ papel: 'techlead' })
+  const fecha2 = await L.chamar('julgar_fase', { numero: 2, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'aceita: a rota veio na fase 4 (triagem t-1), a tela fica com a versão do web (t-2)' })
+  ok('a fase 2 (4ª tentativa, liberada pela triagem) fecha com o pacote da própria execução', fecha2.includes('fase concluída'), fecha2)
   // A terceira: pendência — de uma fase (a 4) que falhou três vezes. O techlead a FECHA com passou:true citando a triagem,
   // mesmo ela estando pendente (a falha já foi gravada); antes da resposta, nem executar nem julgar.
   L.papel({ papel: 'techlead' })
@@ -703,12 +708,11 @@ try {
   ok('o historico.md registra o fechamento pela triagem sob a própria fase', (L.arquivo('historico.md') ?? '').includes('### Fase 4 · fechada pela triagem t-3'))
   const jaFechada = await L.chamarCompleto('executar_fase', { numero: 4 })
   ok('a fase 4 fechada não roda de novo', jaFechada.erro && jaFechada.texto.includes('já está concluída'), jaFechada.texto)
-  const fecha2 = await L.chamar('julgar_fase', { numero: 2, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'aceita: a rota veio na fase 4 (triagem t-1), a tela fica com a versão do web (t-2)' })
-  ok('a fase 2 (4ª tentativa, liberada pela triagem) fecha com o pacote da própria execução', fecha2.includes('fase concluída') && fecha2.includes('entregar_para_qa'), fecha2)
+  ok('fechada a 4, a última pendente, o julgamento manda entregar_para_qa', fecha4.includes('entregar_para_qa'), fecha4)
   // Julgada DEPOIS das tentativas da fase 4, a evidência da 2 tem de estar sob o cabeçalho da 2 (defeito do historico.md da simulação).
   const secoesDoHistorico = (L.arquivo('historico.md') ?? '').split(/^### /m)
   const secaoDa = (cab) => secoesDoHistorico.find((s) => s.startsWith(cab)) ?? ''
-  ok('historico.md: a evidência da fase 2 (julgada depois da 4) está sob "Fase 2 · tentativa 4", e não sob a última tentativa da fase 4', secaoDa('Fase 2 · tentativa 4').includes('a tela fica com a versão do web (t-2)') && !secaoDa('Fase 4 · tentativa 4').includes('a tela fica com a versão do web') && !secaoDa('Fase 4 · tentativa 3').includes('a tela fica com a versão do web'), secoesDoHistorico.map((s) => s.slice(0, 40)).join(' | '))
+  ok('historico.md: a evidência da fase 2 (julgada antes da 4) está sob "Fase 2 · tentativa 4", e não sob a última tentativa da fase 4', secaoDa('Fase 2 · tentativa 4').includes('a tela fica com a versão do web (t-2)') && !secaoDa('Fase 4 · tentativa 4').includes('a tela fica com a versão do web') && !secaoDa('Fase 4 · tentativa 3').includes('a tela fica com a versão do web'), secoesDoHistorico.map((s) => s.slice(0, 40)).join(' | '))
   const entrega = await L.chamar('entregar_para_qa')
   ok('entregar_para_qa: todas ok e o plano exige QA → estado "qa", agente qa', entrega.includes('"qa"') && L.ativ().estado === 'qa' && L.ativ().agente === 'qa', entrega)
   const estadoDaQa = await L.chamar('estado_da_atividade')
@@ -3253,6 +3257,8 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
     ok('(BH) o modelo NÃO sobe na tentativa depois do impasse (as duas rodam no mesmo degrau: ' + modelos.join(' → ') + ')', modelos.length === 2 && modelos[0] === modelos[1], modelos.join(' → '))
     ok('(BH) ...e a prova de que a regra é o que segura: a régua mecânica, para a MESMA instrução na tentativa 2 sem impasse, subiria para Sonnet', modeloSugeridoParaFase({ instrucao: 'Criar o arquivo `feature1.txt` com o texto da fase 1, usando o total da meta; só ele.' }, 2).modelo === 'claude-sonnet-5')
 
+    // 06/11: uma fase por vez na perna do techlead — a 1 é julgada antes de a 2 rodar.
+    await LI.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'aceita: feature1.txt criado com o total da meta' })
     // ---- (4) o dev que PARA sozinho escrevendo "IMPASSE: …": marcado sem esperar o teto
     const r2 = await LI.chamar('executar_fase', { numero: 2 })
     ok('(BH) relato que começa por "IMPASSE:" é marcado como impasse declarado, com o texto do techlead', r2.startsWith('IMPASSE (declarado pelo dev, depois de ') && r2.includes('IMPASSE: tem_mais precisa do total') && r2.includes('pedir_triagem (bloqueia)'), r2.slice(0, 300))
@@ -3275,6 +3281,8 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
     const r3 = await LI.chamar('executar_fase', { numero: 3 })
     ok('(BH) dev que escreveu e demora mais que o teto com narração normal NÃO é impasse (fase 3: pacote normal, sem IMPASSE, sem marca)', !r3.includes('IMPASSE') && r3.includes('Pacote da fase 3') && !f(3).impasse && fim(3)?.impasse === undefined, r3.slice(0, 200))
 
+    // 06/11: uma fase por vez — a 3 é julgada antes de a 4 rodar.
+    await LI.chamar('julgar_fase', { numero: 3, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'aceita: feature3.txt criado' })
     // ---- (7) a rede de segurança: a sentinela não é obedecida (sem turno-fim) — o filho é morto e a fase volta como impasse
     const r4 = await LI.chamar('executar_fase', { numero: 4 })
     ok('(BH) ponte que não responde à sentinela: o harness mata o filho e devolve o impasse (custo estimado)', r4.startsWith('IMPASSE: o dev ficou') && fim(4)?.impasse === true && fim(4).subtype === 'impasse' && f(4).impasse?.motivo === 'sem-escrita', (r4 + JSON.stringify(fim(4))).slice(0, 400))

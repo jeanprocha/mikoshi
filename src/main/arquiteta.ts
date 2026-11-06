@@ -64,6 +64,7 @@ import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
+import { avisoDeValoresAusentes, valoresAusentesDoDiff, valoresCitadosNoTeste } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
 import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
@@ -1543,6 +1544,8 @@ function rodarExecutor(
     raizesExtras?: string[]
     /** Teto de ferramentas da sessão (o observador: lista + pista). */
     limiteDeFerramentas?: number
+    /** 06/11: os valores que o teste da fase cita (`valoresCitadosNoTeste`); o gancho de parada do dev confere se o diff os tem. */
+    valoresDoTeste?: string[]
     /** Cada evento do executor, antes de ir ao JSONL — o rastro cru do observador. */
     aoEvento?: (msg: Record<string, unknown>) => void
     /** 2026-10-25: onde a PONTE guarda a saída dos testes e de que imagens docker ela limpa os contêineres ao fim (ponte/provas-e-conteineres.mjs). */
@@ -1824,6 +1827,7 @@ function rodarExecutor(
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
+        ...(extra.valoresDoTeste?.length ? { valoresDoTeste: extra.valoresDoTeste } : {}),
         ...(extra.provas ? { provas: extra.provas } : {}),
         // Item J (28/10): a pasta da atividade, para o envelope da ponte recusar escrita em outra pasta de `~/atividades`.
         ...(extra.pastaDaAtividade ? { pastaDaAtividade: extra.pastaDaAtividade, pastaDasAtividades: join(opts.home, 'atividades') } : {}),
@@ -5308,6 +5312,12 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
       fora.push(`${c.nome}: o merge é seu, por PR — a branch \`${c.branch}\` está publicada para você abrir o PR na \`${c.base ?? '?'}\``)
       continue
     }
+    // 06/11: a branch de atividade sem ambiente nasce local, de onde o clone estava (`criarBranchSemAmbiente`): não há base
+    // declarada para o merge, e ela fica fora dele, como antes, quando essa atividade não tinha branch nenhuma.
+    if (!c.base && !a.ambiente && !ehMultiRepo(opts.projeto)) {
+      fora.push(`${c.nome}: a branch \`${c.branch}\` é local (o projeto não tem ambiente com base declarada) — o merge não passa por aqui`)
+      continue
+    }
     if (!c.base) return { ok: false, mensagem: `${c.nome}: não sei a branch base para o merge (nem no ambiente da atividade, nem na ficha).` }
     const fetch = git(c.pasta, ['fetch', 'origin', c.base])
     if (!fetch.ok) return { ok: false, mensagem: `${c.nome}: "git fetch origin ${c.base}" falhou: ${fetch.saida}` }
@@ -5756,7 +5766,9 @@ function arvoresForaDoCommit(opts: OpcoesArquiteta, a: Atividade): string | null
         .map((nome) => repositorioPorNome(opts.projeto, nome))
         .filter((r): r is RepositorioDoProjeto => !!r && !r.somenteLeitura)
         .map((r) => ({ nome: r.nome, pasta: r.pasta, protegidos: r.protegidos ?? [] }))
-    : a.branch
+    : // 06/11: a branch local da atividade sem ambiente (`criarBranchSemAmbiente`) não vai a merge nem a publicação: a conferência
+      // fica de fora, como quando essa atividade não tinha branch. O commit dela é o do fechamento.
+      a.branch && a.ambiente
       ? [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, protegidos: [] }]
       : []
   const tocados = a.fases.flatMap((f) => f.arquivosTocados ?? [])
@@ -7424,7 +7436,8 @@ export function criarFerramentasArquiteta(
             comandos: comandosDoRevisor(extrasDoAmbiente, comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao'))
           }),
           // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
-          pastaDaAtividade: atividade.pasta
+          pastaDaAtividade: atividade.pasta,
+          valoresDoTeste: valoresCitadosNoTeste(fase.teste ?? '')
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -7499,6 +7512,14 @@ export function criarFerramentasArquiteta(
       const avisoBarrado = relatoBarradoPeloHarness(r.resultado)
         ? '⚠ o executor foi barrado pelo harness antes de terminar (ferramenta negada) — julgue como falhou e reexecute; se repetir na tentativa 2, perguntar_ao_jean.\n\n'
         : ''
+      // 06/11 (segunda atividade teste): o techlead aprovou a fase 1 sem as viradas de data que o teste do plano listava. Os valores
+      // citados que o diff não tem vão no pacote; é conferência de texto, então avisa e não recusa.
+      const ausentes = valoresAusentesDoDiff(valoresCitadosNoTeste(fase.teste ?? ''), gitDiffHead(pastaDaFase).saida)
+      const avisoDosValores = avisoDeValoresAusentes(ausentes)
+      if (avisoDosValores) {
+        opts.emitir({ event: 'valores-do-teste-ausentes', numero, valores: ausentes })
+        blocoTeste += `\n\n⚠ ${avisoDosValores} Confira no diff antes de julgar "passou": caso do plano que falta é volta, não pendência.`
+      }
       return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste, blocoVerificacao, avisoBarrado, avisoDoTeste: montagem?.aviso ?? '' }
     } catch (err) {
       return { erro: `Não consegui rodar a fase ${numero}: ${String(err)}` }
@@ -9473,7 +9494,7 @@ export function criarFerramentasArquiteta(
                 null,
                 false,
                 // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}) },
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresCitadosNoTeste(p.fase.teste ?? '') },
                 branchBase
               )
             })
