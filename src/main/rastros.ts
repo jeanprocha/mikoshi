@@ -15,9 +15,12 @@
 /**
  * Vocabulário da plataforma que não pode aparecer no que vai para o repositório do projeto.
  * 04/11 (AVALIACAO-SERVICO-REIN, item 1): "C6 da SPEC" e "(C6/C7 da SPEC)" passavam; "(C7)" sozinho não conta, porque C7 é o nome do produto da REIN.
+ * 06/11 (segunda atividade teste): "é a mesma pedida pela fase" passou pelo gancho do dev e pelo julgamento — "fase" sem número
+ * não contava. Entram as expressões de processo ("pela fase", "pedida na SPEC", "o review apontou"), não a palavra solta: "fase"
+ * é palavra comum no domínio dos clientes.
  */
 const RE_RASTRO =
-  /\bmikoshi\b|\barquiteta\b|\btech\s?-?lead\b|\bQA\b|\bagentes?\s+(?:dev|executor|revisor|qa|po)\b|\b(?:rodada|fase)\s+\d+\b|\bcrit[ée]rios?\s+C\d+\b|\bC\d+(?:\s*[/,]\s*C\d+)*\s+da\s+SPEC\b|\((?!C7\))C\d+(?:\s*[/,]\s*C\d+)*\)|\bdocumentador\b|\bhistoriador\b|\bjuiz de trajet/i
+  /\bmikoshi\b|\barquiteta\b|\btech\s?-?lead\b|\bQA\b|\bagentes?\s+(?:dev|executor|revisor|qa|po)\b|\b(?:rodada|fase)\s+\d+\b|\bcrit[ée]rios?\s+C\d+\b|\bC\d+(?:\s*[/,]\s*C\d+)*\s+da\s+SPEC\b|\((?!C7\))C\d+(?:\s*[/,]\s*C\d+)*\)|\bdocumentador\b|\bhistoriador\b|\bjuiz de trajet|\bpela\s+fase\b|\b(?:pedid|definid|exigid|listad)[oa]s?\s+(?:pela|na|no)\s+(?:fase|SPEC|PLAN)\b|\breview\s+(?:apontou|pediu|achou|mandou|final)\b/i
 
 /** Os rastros da plataforma num texto (mensagem de commit, linha acrescentada): cada trecho que casou, sem repetição. */
 export function rastrosDaPlataforma(texto: string): string[] {

@@ -2081,6 +2081,23 @@ export class AtividadeService {
    * vez de tentar reescrever a que já existe (esta classe só ACRESCENTA a
    * arquivo, nunca substitui um trecho já gravado).
    */
+  /** O texto da última seção `## <secao> (hh:mm)` do arquivo, ou `null` quando ela não existe (ou o arquivo não pôde ser lido). */
+  private ultimaSecaoIgual(a: Atividade, arquivo: string, secao: string): string | null {
+    let conteudo = ''
+    try {
+      conteudo = readFileSync(join(a.pasta, arquivo), 'utf8').replace(/\r\n/g, '\n')
+    } catch {
+      return null
+    }
+    const cab = `\n## ${secao} (`
+    const i = conteudo.lastIndexOf(cab)
+    if (i < 0) return null
+    const inicio = conteudo.indexOf('\n', i + 1)
+    if (inicio < 0) return null
+    const fim = conteudo.indexOf('\n## ', inicio)
+    return conteudo.slice(inicio, fim < 0 ? undefined : fim).trim()
+  }
+
   registrar(secao: string, texto: string): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -2092,6 +2109,10 @@ export class AtividadeService {
       }
     }
     const arquivo = this.arquivoDaSecao(secao)
+    // 06/11 (segunda atividade teste): a PO registrou "SPEC — Decidi sozinha" duas vezes no mesmo minuto, palavra por palavra,
+    // e o SPEC.md ficou com a seção em dobro. A mesma seção com o mesmo texto da última vez não entra de novo.
+    const ultima = this.ultimaSecaoIgual(a, arquivo, secao)
+    if (ultima !== null && ultima === texto.trim()) return { ok: true, mensagem: `a seção "${secao}" já está no documento com este mesmo texto — nada a acrescentar.` }
     this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
     // G.28 §3 E5 — quando a seção é a SPEC (`arquivoDaSecao` já decidiu isso
     // por "spec" no nome), tenta extrair critérios numerados do texto. Só

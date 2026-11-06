@@ -23,6 +23,7 @@ export const INSTRUCOES = [
   '- nunca use caminho de arquivo, número de linha (":123"), hash de commit, nome de função, classe ou variável, comando, crase ou markdown;',
   '- troque jargão por palavras comuns ("rotas" pode ficar; "envelope dados" vira "formato do envio"; "suíte" vira "testes");',
   '- não invente: se o texto não diz, a frase também não diz;',
+  '- README é README (não traduza para "documento de boas-vindas"); número de cartão, de pergunta ou de commit não entra na frase;',
   '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',
   '- item do tipo "fase" é uma fase de um plano e a resposta dele é um OBJETO com três frases: "faz" (o que a fase ENTREGA, começando por um verbo: "Cria…", "Corrige…", "Publica…"), "exemplo" (um caso real tirado do teste da fase: o que a pessoa faz e o que aparece; aqui pode citar o comando que a pessoa digita ou o texto que aparece na tela, entre aspas, mas nunca arquivo, função ou caminho) e "como" (a solução escolhida, em palavras de quem usa o sistema, sem nome de arquivo); se o texto não dá um exemplo, "exemplo" fica vazio.',
@@ -82,12 +83,17 @@ export function frasesDaResposta(texto, ids, fases = new Set()) {
  * escreveu "Completa o docblock do método noBrasil() em PaisDoEndereco.php" apesar da instrução.
  */
 export function tecnica(frase) {
-  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|md|py|sql|sh|yml|yaml)\b/i.test(frase) || /\w\(\)/.test(frase) || /::|=>|->/.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || /\b[0-9a-f]{7,40}\b/.test(frase)
+  // 06/11 (segunda atividade teste): o número do cartão (só dígitos) passava por hash e a frase boa era descartada; e
+  // "adiarPrazo" passava por não ter parênteses. Hash tem letra; nome em camelCase é de código.
+  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|md|py|sql|sh|yml|yaml)\b/i.test(frase) || /\w\(\)/.test(frase) || /::|=>|->/.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || ehHash(frase) || /\b[a-z]+[A-Z][A-Za-z]*\b/.test(frase)
 }
+
+/** Um hash de commit: 7 a 40 caracteres hexadecimais com pelo menos uma letra (o número de um cartão é só dígitos). */
+const ehHash = (frase) => /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/.test(frase)
 
 /** O exemplo pode citar o comando que a pessoa digita; caminho de arquivo e hash continuam fora. */
 export function caminhoOuHash(frase) {
-  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|py|sql|sh|yml|yaml)\b/i.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || /\b[0-9a-f]{7,40}\b/.test(frase)
+  return /\b[\w-]+\.(php|ts|tsx|js|mjs|json|py|sql|sh|yml|yaml)\b/i.test(frase) || /(^|\s)\/[\w.-]+\/[\w./-]+/.test(frase) || ehHash(frase)
 }
 
 export async function redigir(itens, queryFn = query) {

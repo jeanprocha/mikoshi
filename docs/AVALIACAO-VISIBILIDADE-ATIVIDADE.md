@@ -322,4 +322,48 @@ Três ajustes em relação ao plano acima:
 - **Item 6, a hora:** a ponte escreve a hora do PLAN.md no relógio da VPS (UTC). O diário passou a ler assim; a leitura como Brasília é que jogava o fato um dia para trás.
 - **Item 13, a branch:** a branch nasce de onde o clone está, com o nome `feat/<slug>`, e fica local. Sem ambiente não há para onde publicar, então `concluir_atividade` não faz push dela.
 
+Na segunda atividade teste (adiar, 06/11 à tarde) apareceram mais dois achados, corrigidos no mesmo dia:
+- **Abertura junto do aviso:** o diário marcava como "abertura" (nível técnico) o turno do primeiro aviso, que agora leva o contexto junto, e a resposta ao Jean sumia. Passou a contar como abertura só o turno que responde ao contexto sozinho.
+- **Pergunta da PO com caso novo colado:** o chat mandou marcar a opção e colar dois casos que a pergunta não fez. Caso novo é melhoria da SPEC. A regra passou a ser: a resposta é só a opção; o que o chat achar a mais vai numa seção "Para a SPEC cobrir", que o Jean manda à PO por "Mandar recado"; no ok, se a SPEC não cobriu, a ação é Devolver.
+
+### Segunda atividade teste (adiar, 06/11 à tarde)
+
+**Números (contra a primeira):**
+
+| | 1ª (notas) | 2ª (adiar) |
+|---|---|---|
+| Tempo | 1h03 | 1h21 |
+| Custo da atividade | US$ 8,57 | US$ 9,51 |
+| Custo do chat | US$ 2,71 | US$ 5,70 (cada resposta mais cara: 0,56 → 1,02 → 1,84 → 2,29) |
+| Voltas | 1 (rastro) | 3 na fase 3 e 2 triagens, todas da trava de só-comentário |
+
+**Funcionou:**
+- a abertura sem turno próprio;
+- as respostas do ok escritas na SPEC e no PLAN;
+- o plano por tópicos;
+- o fim de fase com o teste;
+- o motivo da volta;
+- "QA dispensada";
+- a branch `feat/<slug>` própria.
+
+**Achados e o que mudou (aplicados no fim da atividade, como o Jean pediu):**
+- **Ponte: duas fases ao mesmo tempo.** O techlead chamou `executar_fase 3` e `4` no mesmo turno, e as duas rodaram na mesma pasta. Agora `executar_fase` recusa enquanto outra fase roda ou espera julgamento; o paralelo é o `executar_fases`.
+- **Ponte: a trava de só-comentário media contra o HEAD de agora.** Depois do commit do techlead, o código das outras fases contou como da fase 3 (206 linhas). Agora ela guarda o commit em que a fase começou e mede contra ele.
+- **Ponte: rastro.** "pedida pela fase" passou. Entram as expressões de processo ("pela fase", "pedida na SPEC", "review apontou"), não a palavra solta.
+- **Ponte: seção repetida.** "SPEC — Decidi sozinha" saiu duas vezes. A mesma seção com o mesmo texto não entra de novo.
+- **Diário: fim de fase.** Com duas fases, o fim da 3 saiu como "fase 4" e sem teste, e o fim da 4 sumiu. O número agora vem do evento.
+- **Diário: volta depois da triagem.** Agora diz a decisão da triagem, não o veredito velho.
+- **Diário: plano.** "Escreveu o plano" é a seção que lista as fases; o que vem antes é "anotou no plano".
+- **Diário: "Techlead foi retomada"** passou a concordar com o papel.
+- **Diário: o teste decidido sem frase** ganhou título legível, sem arquivo e sem `&lt;`.
+- **Diário: a fase acrescentada pelo review** diz quem acrescentou e o que a fase faz.
+- **Redator.** O número do cartão não é hash; nome em camelCase é técnico; README não vira "documento de boas-vindas".
+- **Cartão da SPEC.** "Decidiu sem você" mostra a decisão inteira, e o porquê fica num clique ("por quê").
+- **Chat.**
+  - Na pergunta, o comentário junto da opção volta a valer: o Jean achou que ali faz sentido.
+  - No ok, "comportamento" (mensagem, saída, borda, recusa, linha de ajuda, critério) é Devolver, e só "o como" é nota de execução.
+  - A ação não cita o número do cartão.
+
+**Em aberto:** o custo do chat cresce a cada resposta. Falta medir se é a conversa acumulando ou leitura demais por turno, antes de mexer.
+
 O plano por tópicos (item 7) ficou só na apresentação; o PLAN.md não mudou. Os tópicos de cada fase (Faz, Exemplo, Como) vêm do redator, então só aparecem nas atividades novas.

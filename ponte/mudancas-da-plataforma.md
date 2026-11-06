@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-06 14:40
+Techlead: executar_fase roda uma fase por vez — com outra fase rodando ou sem julgamento, a chamada é recusada; para duas ao mesmo tempo, use executar_fases (que isola). A trava da fase só-comentário mede contra o commit em que a fase começou: commitar as outras fases no meio não a prende mais.
+O rastro da plataforma pega também "pela fase", "pedida na SPEC" e "review apontou" no código. registrar_atividade não repete uma seção com o mesmo texto da última vez.
+
 ## 2026-11-06 12:20
 No ok da SPEC e do plano, as respostas do Jean às perguntas do cartão e o comentário dele ficam escritos no SPEC.md (e no PLAN.md), na seção "Decisões do Jean no ok". Elas valem como parte do que foi aprovado: o plano as cumpre.
 Atividade sem ambiente agora ganha a branch dela no aprovar_plano (`feat/<slug>`, a partir de onde o clone está), e ela fica local: concluir_atividade não faz push e diz onde o código ficou. Não peça ao Jean para "conferir antes de aprovar" quando não há cartão de merge.

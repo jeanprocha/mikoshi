@@ -47,6 +47,10 @@ const top = frasesDaResposta('{"f":{"faz":"o dev guarda notas na tarefa","exempl
 const tf = top.f ? JSON.parse(top.f) : null
 ok('a fase volta com faz, exemplo e como', tf && tf.faz === 'Guarda notas na tarefa' && /anotar 2/.test(tf.exemplo) && /data de hoje/.test(tf.como), JSON.stringify(top))
 ok('faz técnico descarta a fase; exemplo com arquivo fica vazio', !top.g && JSON.parse(top.h).exemplo === '', JSON.stringify(top))
+// 06/11 (segunda atividade teste): o número do cartão não é hash; o nome em camelCase é de código.
+const { tecnica } = await import('../ponte/redator.mjs')
+ok('número de cartão não derruba a frase; hash com letra derruba', !tecnica('No cartão 1793979056539, marque a primeira opção') && tecnica('O commit f0d4ea9 entrou'))
+ok('nome de função em camelCase é técnico', tecnica('Cria a função adiarPrazo') && !tecnica('Cria o comando adiar'))
 
 const falsoQuery = () =>
   (async function* () {

@@ -3549,8 +3549,8 @@ const LIMITE_ARQUIVOS_NOVOS = 200
  * índice temporário falhar, cai no `git diff HEAD` puro: arquivo novo faltando
  * é o comportamento antigo, não um erro novo.
  */
-function gitDiffHead(pasta: string, prefixo?: string, protegidos: readonly string[] = []): { ok: boolean; saida: string } {
-  const args = ['diff', 'HEAD', ...(prefixo ? [`--src-prefix=a/${prefixo}/`, `--dst-prefix=b/${prefixo}/`] : [])]
+function gitDiffHead(pasta: string, prefixo?: string, protegidos: readonly string[] = [], ref = 'HEAD'): { ok: boolean; saida: string } {
+  const args = ['diff', ref, ...(prefixo ? [`--src-prefix=a/${prefixo}/`, `--dst-prefix=b/${prefixo}/`] : [])]
   const lista = git(pasta, ['ls-files', '--others', '--exclude-standard', '-z'])
   const prot = protegidos.map((p) => p.replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/+$/, ''))
   const novos = (lista.ok ? lista.saida.split('\0') : [])
@@ -3817,15 +3817,20 @@ function nomeInicioFase(numero: number): string {
   return `inicio-fase-${numero}.diff`
 }
 
+/** O commit em que o diff de antes da fase `so_comentario` foi medido (ao lado do `inicio-fase-<N>.diff`). */
+function nomeInicioFaseHead(numero: number): string {
+  return `inicio-fase-${numero}.head`
+}
+
 /**
  * O `git diff HEAD` do projeto para conferir uma fase `so_comentario`. Diferente de `gitDiffCompleto` (que devolve
  * vazio quando o git falha), aqui falhar é ERRO: um diff vazio por falha de git faria a conferência passar sem ter
  * olhado nada.
  */
-function diffParaConferirFase(opts: OpcoesArquiteta, a: Atividade): { ok: true; diff: string } | { ok: false; mensagem: string } {
+function diffParaConferirFase(opts: OpcoesArquiteta, a: Atividade, ref = 'HEAD'): { ok: true; diff: string } | { ok: false; mensagem: string } {
   try {
     if (ehMultiRepo(opts.projeto)) return { ok: true, diff: diffDoProjeto(opts, a) }
-    const r = gitDiffHead(opts.projeto.pasta)
+    const r = gitDiffHead(opts.projeto.pasta, undefined, [], ref)
     return r.ok ? { ok: true, diff: r.saida } : { ok: false, mensagem: `git diff falhou: ${r.saida}` }
   } catch (err) {
     return { ok: false, mensagem: String((err as Error)?.message ?? err) }
@@ -3846,6 +3851,11 @@ function guardarInicioDaFaseSoComentario(opts: OpcoesArquiteta, a: Atividade, nu
   try {
     mkdirSync(pastaFases, { recursive: true })
     writeFileSync(arquivo, d.diff, 'utf8')
+    // 06/11 (segunda atividade teste): o commit de onde o diff de antes foi medido. Se um commit acontecer no meio (o techlead
+    // publicou as outras fases), o diff de agora é medido contra ESTE commit, não contra o HEAD novo — senão o código já
+    // commitado some do "depois" e a conferência o conta como mudança desta fase (206 linhas, 4 tentativas, 2 triagens).
+    const head = ehMultiRepo(opts.projeto) ? null : git(opts.projeto.pasta, ['rev-parse', 'HEAD'])
+    if (head?.ok && head.saida.trim()) writeFileSync(join(pastaFases, nomeInicioFaseHead(numero)), head.saida.trim(), 'utf8')
   } catch (err) {
     return { ok: false, mensagem: `não consegui gravar o diff de antes da fase ${numero}: ${String((err as Error)?.message ?? err)}` }
   }
@@ -3865,7 +3875,14 @@ function conferirFaseSoComentarioAoFechar(
       mensagem: `a fase ${numero} é de só-comentário e não tem o diff de antes (${nomeInicioFase(numero)}): ela precisa ter sido aberta por executar_fase para a plataforma conferir o que mudou. Rode executar_fase ${numero}.`
     }
   }
-  const agora = diffParaConferirFase(opts, a)
+  let base = 'HEAD'
+  try {
+    const salvo = readFileSync(join(a.pasta, PASTA_FASES, nomeInicioFaseHead(numero)), 'utf8').trim()
+    if (/^[0-9a-f]{7,40}$/.test(salvo)) base = salvo
+  } catch {
+    // fase aberta antes de 06/11: compara contra o HEAD, como antes
+  }
+  const agora = diffParaConferirFase(opts, a, base)
   if (!agora.ok) return { ok: false, mensagem: `não consegui medir o diff para conferir a fase ${numero} (${agora.mensagem}) — ela não fecha sem essa conferência.` }
   const r = conferirSoComentario(readFileSync(arquivo, 'utf8'), agora.diff)
   if (r.ok) return { ok: true, mensagem: '', arquivos: r.arquivos }
@@ -7221,6 +7238,8 @@ export function criarFerramentasArquiteta(
     /** Item G da rodada 0: o aviso quando o comando montado do teste decidido ainda cobre mais de um arquivo/classe. Vazio sem aviso. */
     avisoDoTeste: string
   }
+  /** A fase que um `executar_fase` está rodando agora (06/11): a segunda chamada no mesmo turno é recusada. */
+  let faseRodandoAgora: number | null = null
   const rodarFaseNaPasta = async (
     check: { fase: Fase; atividade: Atividade },
     instrucao: string | undefined,
@@ -9122,7 +9141,23 @@ export function criarFerramentasArquiteta(
           // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste ANTES de a fase rodar — a recusa é reparadora e traz
           // os testes existentes da área (mapaDeTestes + git grep), que é o que ele confere para a redundância de `decidir_teste`.
           if (semTesteDecidido(check.fase)) return erro(recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase)))
-          const rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo)
+          // 06/11 (segunda atividade teste do Laboratório): o techlead chamou executar_fase 3 e 4 no mesmo turno, e as duas rodaram
+          // juntas na mesma árvore, sem isolamento. A trava de só-comentário da 3 viu o código da 4: uma volta e duas triagens.
+          // Uma fase por vez aqui; duas ao mesmo tempo é o executar_fases, que isola (e recusa o que não pode ir junto).
+          // Só na perna do techlead (G.29): no fluxo antigo, da Arquiteta única, duas fases em curso eram deliberadas (item 6).
+          const doTechleadAqui = papelDaPerna().papel === 'techlead'
+          const outraEmCurso = doTechleadAqui ? check.atividade.fases.find((f) => f.numero !== numero && f.estado === 'em-curso' && f.tipo !== 'ambiente') : undefined
+          if ((doTechleadAqui && faseRodandoAgora !== null) || outraEmCurso) {
+            const qual = faseRodandoAgora ?? outraEmCurso!.numero
+            return erro(`a fase ${qual} ainda está rodando ou sem julgamento: uma fase por vez com executar_fase (duas na mesma pasta se misturam e a conferência de uma vê o código da outra). Espere ela voltar e julgue-a com julgar_fase; para rodar fases ao mesmo tempo, use executar_fases.`)
+          }
+          faseRodandoAgora = numero
+          let rodada: Awaited<ReturnType<typeof rodarFaseNaPasta>>
+          try {
+            rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo)
+          } finally {
+            faseRodandoAgora = null
+          }
           if ('erro' in rodada) return erro(rodada.erro)
           const { r, resolvido, blocoTeste, blocoVerificacao, avisoBarrado, avisoDoTeste } = rodada
           const doTechlead = papelDaPerna().papel === 'techlead'
