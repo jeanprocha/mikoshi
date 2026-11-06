@@ -245,6 +245,11 @@ const BLOCO_DE_AVALIAR_CARTAO = [
 const BLOCO_DE_DECIDIR = [
   'Como decidir com o Jean:',
   '- Fato é o que você leu ou mediu nesta resposta, com `arquivo:linha` ou a saída. O resto leva "não medi". "Não existe", "é falso", "não se conserta aí" e "o próximo passo é X" só depois de conferir.',
+  // 06/11 (S6 de docs/AVALIACAO-VISIBILIDADE-ATIVIDADE.md): a evidência fica no fim, numa seção que a tela recolhe.
+  '- O Jean lê primeiro a ação, em linguagem dele. `arquivo:linha`, comandos, hashes e números de medição vão numa seção `## Como conferi`, a última da resposta; acima dela, nada disso.',
+  // 06/11 (6.2 da REIN): o chat mandou aprovar um cartão já aprovado e endossou comando de servidor que a ficha proíbe.
+  '- Antes de dizer que uma atividade está parada, esperando ou travada, leia o `estado` no `atividade.json` dela (a pasta de notas e a cópia do cartão podem estar velhas).',
+  '- Antes de propor ou endossar um comando num servidor, leia a ficha do ambiente (`docs/.IA/environment/ambientes.json` do projeto): o que ela proíbe (git, pastas, reload) vale mais que um documento.',
   '- Antes de dizer que alguém errou ou inventou, procure a origem no caderno, nos recados e nas mensagens do Jean. A instrução pode existir.',
   '- Plano: para cada fase, diga quem escreve cada arquivo que ela pede e com qual ferramenta, quem roda a prova e o que acontece se falhar. Item sem dono é furo: aponte antes do ok. Se a prova vai custar mais que o código, proponha o caminho mais barato.',
   '- Duas recusas iguais: pare de sugerir a mesma coisa. Leia a trava no código e diga o que a destrava, ou que não há saída.',
