@@ -23,6 +23,7 @@ export const INSTRUCOES = [
   '- nunca use caminho de arquivo, número de linha (":123"), hash de commit, nome de função, classe ou variável, comando, crase ou markdown;',
   '- troque jargão por palavras comuns ("rotas" pode ficar; "envelope dados" vira "formato do envio"; "suíte" vira "testes");',
   '- não invente: se o texto não diz, a frase também não diz;',
+  '- o texto começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"); "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- item do tipo "fase" é uma fase de um plano: diga o que a fase ENTREGA, começando por um verbo ("Cria…", "Corrige…", "Publica…").',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id>": "<frase>", ...}, com os mesmos ids que recebeu.'
 ].join('\n')
@@ -30,7 +31,7 @@ export const INSTRUCOES = [
 /** O prompt de um lote: as instruções e os itens, cada texto cortado (o fato longo não precisa ir inteiro para virar uma frase). */
 export function promptDoLote(itens) {
   const corpo = itens.map((i) => JSON.stringify({ id: i.id, tipo: i.tipo === 'fase' ? 'fase' : 'fato', texto: String(i.texto ?? '').slice(0, 1800) })).join('\n')
-  return `${INSTRUCOES}\n\nItens (um JSON por linha):\n${corpo}`
+  return `Itens (um JSON por linha):\n${corpo}`
 }
 
 /** As frases da resposta: o primeiro objeto JSON do texto, só com ids pedidos e frases de texto, cortadas no teto. */
@@ -59,7 +60,11 @@ export async function redigir(itens, queryFn = query) {
   if (!Array.isArray(itens) || itens.length === 0) return { ok: true, frases: {}, custoUsd: 0 }
   let texto = ''
   let custoUsd = 0
-  for await (const msg of queryFn({ prompt: promptDoLote(itens), options: { model: MODELO, tools: [], allowedTools: [], maxTurns: 1 } })) {
+  // 06/11, medido na VPS: com o padrão do SDK uma chamada de 2 itens custou US$ 0,06 — o prompt inteiro do Claude Code, os
+  // servidores MCP e ~1.000 tokens de raciocínio por frase. O redator não usa ferramenta, não lê o projeto e não precisa pensar:
+  // o sistema é só a instrução dele, sem configuração do disco nem MCP, e sem raciocínio. 10 itens: US$ 0,0046.
+  const opcoes = { model: MODELO, systemPrompt: INSTRUCOES, settingSources: [], mcpServers: {}, strictMcpConfig: true, agents: {}, maxThinkingTokens: 0, tools: [], allowedTools: [], maxTurns: 1 }
+  for await (const msg of queryFn({ prompt: promptDoLote(itens), options: opcoes })) {
     if (msg.type !== 'result') continue
     if (typeof msg.total_cost_usd === 'number') custoUsd += msg.total_cost_usd
     if (msg.subtype === 'success') texto = String(msg.result ?? '')

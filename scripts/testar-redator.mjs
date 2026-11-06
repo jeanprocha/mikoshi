@@ -23,8 +23,12 @@ const itens = [
   { id: 'fase:2:abc', tipo: 'fase', texto: 'Rotas de incluir, alterar e ler endereço\nNo repositório Ctrle7Api, crie as três rotas…' }
 ]
 const p = promptDoLote(itens)
-ok('o prompt proíbe caminho, linha e hash', /caminho de arquivo/.test(p) && /número de linha/.test(p) && /hash/.test(p))
+const { INSTRUCOES } = await import('../ponte/redator.mjs')
+ok('as instruções proíbem caminho, linha e hash, e dizem quem é o sujeito', /caminho de arquivo/.test(INSTRUCOES) && /número de linha/.test(INSTRUCOES) && /hash/.test(INSTRUCOES) && /QUEM fez/.test(INSTRUCOES))
 ok('o prompt leva cada item com id e tipo', p.includes('"id":"triagem:t-1"') && p.includes('"tipo":"fase"'))
+let opcoesVistas = null
+await redigir([itens[0]], (q) => ((opcoesVistas = q.options), (async function* () {})()))
+ok('o sistema é só a instrução do redator, sem configuração do disco', opcoesVistas?.systemPrompt === INSTRUCOES && Array.isArray(opcoesVistas?.settingSources) && opcoesVistas.settingSources.length === 0 && opcoesVistas.tools.length === 0 && opcoesVistas.maxThinkingTokens === 0 && opcoesVistas.strictMcpConfig === true)
 
 const r = frasesDaResposta('Claro! {"triagem:t-1": "Publicação parada: há `arquivos` fora do git.", "intruso": "x", "fase:2:abc": 42}', ['triagem:t-1', 'fase:2:abc'])
 ok('só os ids pedidos e frases de texto', Object.keys(r).join() === 'triagem:t-1', JSON.stringify(r))
