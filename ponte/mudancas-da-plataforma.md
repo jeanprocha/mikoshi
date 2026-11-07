@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-07 18:19
+Pergunta de plano com "Publicar…" ou "Subir…" vai ao Jean: publicar e subir preview são da atividade. A recusa de forma não autoriza decidir o contrário da sua recomendação: reescreva a opção e pergunte de novo.
+Fase sem arquivo tocado não pede fase de medição da suíte.
+
 ## 2026-11-07 20:30
 A receita de publicação da ficha vem no seu bloco de ambiente mesmo sem ambiente declarado. Fase que publica traz o build EXATO da ficha na instrução, ou o plano é recusado.
 Sem QA com critério de tela/API e host: só depois de perguntar ao Jean. A falta de tela no ambiente se resolve com fase que publica a branch.

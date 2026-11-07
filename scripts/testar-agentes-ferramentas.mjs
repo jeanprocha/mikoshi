@@ -650,6 +650,12 @@ try {
   L.fila.push({ texto: 'Rodei — pronto, recarreguei agora.' })
   const noPassado = await L.chamarCompleto('perguntar_ao_jean', { pergunta: 'Falta só o reload do php8.5-fpm (sudo), que é seu. Já rodou?', opcoes: [{ rotulo: 'Rodei', porque: 'A atividade segue e confere.' }, { rotulo: 'Ainda não', porque: 'A atividade espera.' }] })
   ok('(BC) a mesma pergunta com opções no passado vai ao Jean', !noPassado.erro && L.perguntas.length === perguntasAntesDoJean + 1, noPassado.texto)
+  ok('(6.3) a recusa do imperativo diz que é de forma e não autoriza decidir o contrário', imperativa.texto.includes('decisão do plano') && imperativa.texto.includes('não autoriza decidir sozinha'), imperativa.texto)
+  // 6.3 (07/11): decisão de plano em que quem publica é a atividade — "Publicar a branch" não é ação do Jean.
+  const perguntasAntesDaDecisao = L.perguntas.length
+  L.fila.push({ texto: 'Publicar a branch; QA antes do merge' })
+  const decisaoDoPlano = await L.chamarCompleto('perguntar_ao_jean', { pergunta: 'Onde a QA prova a tela? A homologação serve o site publicado a partir da homolog; publicar no servidor da Rein é decisão sua.', opcoes: [{ rotulo: 'Publicar a branch; QA antes do merge', porque: 'Entra uma fase de ambiente e a QA prova antes do merge.' }, { rotulo: 'Código agora; aceite depois', porque: 'Plano de 2 fases, sem QA.' }], recomendacao: 'Publicar a branch; QA antes do merge' })
+  ok('(6.3) decisão de plano com "Publicar a branch" e "no servidor" vai ao Jean: publicar é da atividade', !decisaoDoPlano.erro && L.perguntas.length === perguntasAntesDaDecisao + 1, decisaoDoPlano.texto)
   L.papel({ papel: 'techlead' })
   L.fila.push({ texto: 'Rodei — feito às 16:20.' })
   const facaVoce = await L.chamarCompleto('executar_no_ambiente', { ambiente: 'homologacao', comando: 'sudo systemctl reload php8.5-fpm', porque: 'opcache.validate_timestamps=0: o código novo só vale depois do reload, que exige sudo.' })

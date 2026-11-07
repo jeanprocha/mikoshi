@@ -311,8 +311,11 @@ export function suiteVelhaNoMerge(
 ): string | null {
   const desde = a.suiteDoReview?.estado === 'rodada' ? a.suiteDoReview.em : ''
   if (!desde) return null
+  // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
+  // Fase que não tocou arquivo não envelhece a suíte.
+  const semDiff = (f: Atividade['fases'][number]): boolean => Array.isArray(f.arquivosTocados) && f.arquivosTocados.length === 0
   const mudaram = a.fases.filter(
-    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
+    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
   )
   if (!mudaram.length) return null
   const faltam = [...new Set(mudaram.map((f) => f.repositorio ?? ''))].filter((repo) => {

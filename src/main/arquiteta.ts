@@ -345,8 +345,13 @@ const ROTULO_EXECUTAR_NO_AMBIENTE = 'Executar'
  */
 const ROTULO_RODEI = 'Rodei'
 const COMANDO_DO_JEAN = /^(?:sudo|doas|systemctl|service|reboot|shutdown)\b/i
-/** Uma opção no imperativo, pedindo ao Jean uma ação fora da plataforma — o botão que não roda nada e passa por feito. */
-const OPCAO_NO_IMPERATIVO = /^(?:fa[çc]a|fazer|rode|rodar|execute|executar|reinicie|reiniciar|recarregue|recarregar|publique|publicar|suba|subir|aplique|aplicar)\b/i
+/**
+ * Uma opção no imperativo, pedindo ao Jean uma ação fora da plataforma — o botão que não roda nada e passa por feito.
+ * Sem "publicar"/"subir" (6.3, 07/11): publicar e subir preview são da própria atividade (`publicar_no_ambiente`,
+ * `subir_preview`); a guarda recusou "Publicar a branch; QA antes do merge", uma decisão de plano, e a Arquiteta
+ * desistiu da pergunta e planejou o contrário da própria recomendação.
+ */
+const OPCAO_NO_IMPERATIVO = /^(?:fa[çc]a|fazer|rode|rodar|execute|executar|reinicie|reiniciar|recarregue|recarregar|aplique|aplicar)\b/i
 const PERGUNTA_DE_ACAO_NO_SERVIDOR = /\b(?:sudo|reload|recarreg\w*|reinici\w*|restart|systemctl|service|opcache|php-?fpm|no servidor)\b/i
 /** O único botão que faz `publicar_no_ambiente` rodar o plano (o texto da resposta começa por ele). Diferente de 'Executar' de propósito: um clique num comando avulso nunca vale para um plano. */
 const ROTULO_EXECUTAR_O_PLANO = 'Executar o plano'
@@ -9303,7 +9308,8 @@ export function criarFerramentasArquiteta(
             if (imperativa) {
               return erro(
                 `a opção "${imperativa.rotulo}" está no imperativo, e a pergunta pede uma ação do Jean no servidor: o clique não roda nada, e a atividade seguiria como se estivesse feito (foi assim com o reload do php-fpm em 29/10). ` +
-                  `Ofereça a confirmação no PASSADO — "Rodei" (ele rodou e a atividade confere) e "Ainda não" (a atividade espera) — ou, melhor, deixe o techlead pedir pelo executar_no_ambiente com o comando exato: sudo/systemctl viram o cartão "faça você" com esses dois botões e a conferência em seguida.`
+                  `Ofereça a confirmação no PASSADO — "Rodei" (ele rodou e a atividade confere) e "Ainda não" (a atividade espera) — ou, melhor, deixe o techlead pedir pelo executar_no_ambiente com o comando exato: sudo/systemctl viram o cartão "faça você" com esses dois botões e a conferência em seguida. ` +
+                  `Se a pergunta é uma decisão do plano e quem faz é a atividade, não o Jean, reescreva a opção como decisão ("Sim, a atividade faz") e pergunte de novo: a recusa é da forma, e não autoriza decidir sozinha o contrário da sua recomendação.`
               )
             }
           }

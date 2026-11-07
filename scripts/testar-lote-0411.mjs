@@ -120,6 +120,9 @@ console.log('\n(4) Suíte velha no merge')
   )
   ok('repositório sem suíte não tem o que medir', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Ctrle' })] }, () => false) === null)
   ok('fase de ambiente não conta', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', tipo: 'ambiente' })] }, comSuite) === null)
+  // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e pediu uma medição que só repetiu a suíte do review.
+  ok('(6.3) fase sem arquivo tocado não envelhece a suíte', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(4, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Api', arquivosTocados: [] })] }, comSuite) === null)
+  ok('(6.3) a mesma fase com arquivo tocado envelhece', F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(4, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Api', arquivosTocados: ['Api/app/x.php'] })] }, comSuite) !== null)
   // 06/11 (6.2 da REIN): o formato real. A medição fechava sem `concluidaEmIso`, e o teste acima, que o inventava, não via a trava.
   const real = {
     suiteDoReview: { estado: 'rodada', texto: 'rodada', em: '2026-11-05T23:20:06.475Z' },

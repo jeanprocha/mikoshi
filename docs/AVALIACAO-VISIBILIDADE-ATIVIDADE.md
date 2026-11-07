@@ -561,3 +561,135 @@ O fechamento leu o 84909 no teste05: PR, município 4115200, país 1058. O lado 
 - A inclusão repetida devolve 201, e não 200, para o mesmo endereço.
 - p-1, a UF fora do Brasil: decisão de produto do Jean.
 - Dado criado: endereço 233 ↔ 84909 no cliente 380, para reaproveitar.
+
+## 9. Análise da 6.3 (REIN, Nova OS com o endereço principal, 07/11)
+
+Atividade `rein-2026-11-07-nova-os-ja-com-o-endereco-principal-do-cliente-selecionado-c`, desenvolvimento, porte
+médio, só no Ctrle7Web. Primeira atividade de código da REIN depois das pontes `1e736b5` e `9cfd550`, e a primeira com
+o chat em Sonnet. Os deploys `47c0464`/`b23f2dd` vieram depois dela.
+
+**Números** (`medir-atividade.mjs`):
+
+| | 6.1 (05/11) | 6.2 (06/11) | aceite da 6.2 (07/11) | 6.3 (07/11) |
+|---|---|---|---|---|
+| Tempo total | — | 10h14 | 1h31 | 3h41 (1h36 sem as esperas; 2h05 de espera do Jean) |
+| Custo da atividade | US$ 21,41 | US$ 51,51 | US$ 10,97 | US$ 15,05 (condução 48%; Arquiteta 66% da condução) + fundo US$ 0,95 |
+| Custo do chat | US$ 26,03 | US$ 19,82 | US$ 1,82 | US$ 2,43 (6 turnos, contexto máx. 162 mil, 1 renovação) |
+| Cartões ao Jean | — | — | 4 | 5 (SPEC, plano 3×, merge) |
+| Fases | — | — | 1 → 5 | 3 no plano → 5 (1 do review, 1 de medição) |
+| QA | — | 2 rodadas | 1 rodada, 7 de 7 | 1 rodada, 8 de 8, US$ 0,74 |
+| Juiz | 7,8 | 7,8 | — | 7,7 |
+
+**Resultado conferido à mão:** o diff de código do `a6d75fe` são 7 linhas em `useClienteDaOs.ts`
+(`find((e) => e.principal)?.id ?? [0]?.id ?? null`, sem reordenar), o `<span>` da marca em `SecaoCliente.vue` e o
+campo opcional em `formularioOsNova.ts`. O `principal` chega como booleano de verdade: `EnderecoResource.php:40` faz
+`(bool)` e o model tem o cast `boolean`, então `"0"` não vira verdadeiro. Não rodei a suíte de novo: no mesmo commit,
+a fase 5 rodou a suíte inteira (190 arquivos, 2091 testes, todos verdes), e o review e o chat também a rodaram.
+
+**O que funcionou:**
+- **A abertura na branch padrão** rodou às 14:47, com `clones-atualizados`. O Ctrle7Web saiu da `homolog` em dia.
+- **O chat ficou barato e acertou:**
+  - conferiu no código a premissa da SPEC, com as linhas;
+  - achou o build sem `VITE_BASE`/`VITE_API_URL` antes do Jean, com a mensagem de devolução pronta;
+  - no merge, conferiu o diff e o fast-forward e rodou os testes;
+  - não usou subagente: as duas transcrições não têm `Agent` nem `Task`.
+- **A publicação deu certa na primeira:** em 2m34, build com as variáveis, os dois `grep` antes do `mv`, md5 e
+  `6.6.0.commit`. A QA provou 8 de 8 na tela e pela API numa rodada só.
+- **O review (Opus) achou um defeito de verdade:** o caso de teste com o nome errado, no achado 4.
+
+**Achados:**
+1. **A guarda do "imperativo" barrou uma pergunta certa, e a Arquiteta decidiu o contrário sozinha.**
+   - Caso: às 15:31 a Arquiteta perguntou onde a QA prova a tela. A opção recomendada era "Publicar a branch; QA
+     antes do merge". O `perguntar_ao_jean` recusou porque a pergunta dizia "no servidor" e a opção começava por
+     "Publicar". A recusa mandou usar "Rodei"/"Ainda não", que não serve para uma decisão de plano. Ela desistiu da
+     pergunta e mandou um plano sem a publicação ("A publicação do site e a prova em tela não estão neste plano"),
+     embora a SPEC tivesse a prova na homologação dentro do escopo.
+   - Custo: a primeira devolução do Jean e dois cartões de plano a mais. Foram 84,6 min de espera em 3 cartões de
+     plano, onde 1 bastaria.
+   - Causa: `PERGUNTA_DE_ACAO_NO_SERVIDOR` casa "no servidor" em qualquer pergunta, e `OPCAO_NO_IMPERATIVO` inclui
+     `publicar`, que é uma ação da própria atividade (`publicar_no_ambiente`), não do Jean (`arquiteta.ts:347-349`,
+     `:9246`).
+   - Remédio: tirar `publicar`/`subir` do imperativo, porque quem publica é a atividade, e exigir um comando do Jean
+     (sudo, systemctl, reload) em vez de "no servidor". A recusa deve dizer como manter a pergunta e nunca abrir
+     espaço para decidir o oposto do recomendado.
+2. **O comando de build da fase de ambiente não foi conferido contra a ficha.**
+   - Caso: a fase 3 dizia "gerar o build pelo script `build` do package.json", sem as duas variáveis que a ficha
+     exige (`homologacao.publicacao.build.Ctrle7Web`). Foi a segunda devolução do Jean.
+   - Causa: a Arquiteta estourou o teto de 6 observações antes de ler o `publicacao.md`; o pacote do techlead diz
+     isso no item D. O `9cfd550` só testa se a guarda aceita o comando, não se ele bate com a ficha.
+   - Remédio: no `definir_fases`/`acrescentar_fase`, numa fase de ambiente que faz o build de um repositório com
+     `publicacao.build.<repo>` na ficha, a instrução tem de trazer esse comando literal. Se não trouxer, a fase é
+     recusada e a mensagem cita o comando.
+3. **`documentar` num repositório sem branch da atividade.**
+   - Caso: no fechamento, a Arquiteta mandou documentar a regra nova em `Ctrle7Api/docs/produto/os-e-projeto.md`,
+     cuja linha 91 diz "o de menor id, não o principal". O subagente escreveu, mas a ferramenta respondeu "NÃO mudou
+     nenhum arquivo". O `consolidar` recusou ("a branch atual é homolog, protegida"), a nota foi desfeita (US$ 0,49
+     nas duas chamadas) e virou uma atividade nova (p-1) para colar um parágrafo.
+   - Causa: o `diffDoProjeto` mede só os repositórios das fases e das branches da atividade
+     (`repositoriosDoDiff`, `arquiteta.ts:3623`). Nenhuma ferramenta abre a branch da atividade num repositório que
+     só recebe documentação.
+   - Remédio: `documentar` num repositório do projeto sem branch abre a `feat/<slug>` a partir da base dele e passa
+     a medi-lo. A documentação entra no cartão de merge junto com o resto.
+4. **Uma fase do review fechou com o diff vazio e o achado ficou aberto.**
+   - Caso: o review deu `[corrige]` porque o caso de `TabelaItensOs.test.ts:579` se chama "ao editar uma OS
+     existente", mas monta a `SecaoCliente` da Nova OS. A fase 4 pedia para renomear. O techlead decidiu
+     `ja-coberto` e o dev achou que o título já servia, então o diff saiu vazio. O título continua o mesmo no
+     `a6d75fe`, mas o corpo do commit diz "renomeado o caso… para descrever o que ele de fato prova", e a Arquiteta
+     citou o commit como prova no fechamento.
+   - Custo: a fase 4, a fase 5 (achado 5) e uma atividade nova (p-3).
+   - Remédio: numa fase de origem review cuja instrução muda um arquivo, o `julgar_fase` não aceita diff vazio sem
+     uma citação do trecho que já atende. Quem escreve a mensagem de commit só descreve o que está no diff.
+5. **Medição da suíte depois de uma fase que não mudou nada.**
+   - Caso: o `concluir_atividade` exigiu a fase 5 ("a suíte do review é anterior às fases 4") com o diff da fase 4
+     vazio. Custou cerca de 6 min e US$ 0,40.
+   - Remédio: medir pelo diff real desde a suíte do review. Sem arquivo novo tocado, a medição é dispensada. É a
+     mesma regra do `9cfd550`, que hoje só vale para verificação e investigação.
+6. **Chat:**
+   - `AskUserQuestion`, já corrigido no `47c0464`:
+     - foram 3 cartões próprios, e 2 ficaram 30 min presos até o tempo esgotar;
+     - o primeiro, às 15:39, trazia o achado certo ("fechar só com código+testes, sem prova em tela"), mas só como
+       pergunta: nunca virou texto no chat. O Jean devolveu às 16:00 sem ver a recomendação;
+     - o segundo voltou com "siga com a sua recomendação", e o chat escreveu "Sem resposta a tempo — sigo com a
+       recomendação: Aprovar" às 17:19, 8 min depois de o Jean aprovar na dock.
+   - **Custo no diário:** "Chat respondeu (US$ X)" mostra o acumulado da sessão do chat, não o da resposta
+     (0,55 → 1,45 → 1,56; renovou; 0,24 → 0,42 → 0,87). O `medir` soma certo, US$ 2,43.
+     - Remédio: em `compartilhado/diario.ts`, mostrar a diferença para o valor anterior da mesma sessão.
+7. **Clone do Core parado:** `app/config/config.php` e `app/config/integracao.php` estão com `skip-worktree`, a
+   `6.6.0` local está 53 commits atrás da `origin/6.6.0`, e o fast-forward falha na abertura e no fechamento de
+   toda atividade da REIN. A leitura do Core está velha desde 26/10.
+   - Não é código da Mikoshi: é um acerto no clone da VPS, que depende do ok do Jean.
+
+**Não posto à prova:**
+- "o que a SPEC não decide vira pendência";
+- a prova de 0 byte;
+- os casos da instrução no pacote do techlead (não achei o trecho no pacote);
+- a `.IA` local do documentador: a `.IA` do Ctrle7Web é versionada e foi commitada (`7ecae7b`);
+- o deploy de 07/11 às 18:34Z.
+
+**Da REIN, fora da Mikoshi:**
+- p-1 (nota de produto no Ctrle7Api) e p-3 (nome do caso de teste) viraram atividades e estão em `~/atividades`;
+- o item 6.3 do checklist ainda está `[ ]`;
+- dado criado: OS 1024 (id 24) do cliente 380 no teste05.
+
+**Correções (07/11 à noite, com o ok do Jean):**
+- **Achados 2, 3 e 4:** entraram pelo `8d05673`, de outra sessão que analisou a 6.3 em paralelo. Esse commit foi
+  implantado às 19:47Z (backup `backup-2026-11-07-1947-local`) e faz:
+  - o build EXATO da ficha na fase que publica, e o passo `build` do `publicar_no_ambiente` exige o comando da ficha;
+  - `documentar` cria a branch no repositório que não tem;
+  - a fase do review sem diff só fecha depois de a triagem ser respondida.
+
+  O mesmo commit traz ainda:
+  - a QA só dispensada pelo Jean;
+  - os casos rotulados da instrução;
+  - o commit no ar.
+
+  Essas três ficam fora desta análise. A versão que escrevi destes achados ficou só na branch local
+  `lote-6-3-f8fbf34`.
+- **Achado 1, neste commit:** `publicar`/`subir` saíram de `OPCAO_NO_IMPERATIVO`. A recusa agora diz que é de forma e que
+  não autoriza decidir o contrário.
+- **Achado 5, neste commit:** em `suiteVelhaNoMerge`, uma fase com `arquivosTocados: []` não envelhece a suíte do review.
+- **Achado 6 (web `1c302a9`, implantada às 21:20Z):**
+  - o diário mostra o custo do turno do chat como a diferença para o acumulado da sessão;
+  - a conta zera numa sessão nova e no `conversa-aberta`;
+  - no log real da 6.3 deu 0,55 / 0,90 / 0,11 / 0,24 / 0,19 / 0,44, que somam US$ 2,43.
+- **Achado 7, o clone do Core:** segue para o Jean.
