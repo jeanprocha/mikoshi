@@ -86,8 +86,13 @@ export const NEGADAS_NA_CONVERSA = [
  * 06/11 (quarta atividade teste): o chat da ATIVIDADE mandou um subagente em segundo plano conferir o código e encerrou a resposta
  * com "aguardo a verificação"; a recomendação veio 70 s depois, numa segunda resposta paga. O conselheiro do cartão lê os
  * arquivos direto (a regra dele já pede ler cada um uma vez): sem subagente. O chat principal e o do projeto continuam com eles.
+ *
+ * 07/11 (6.3 da REIN, primeira da REIN com o chat em Sonnet): a cada cartão da dock o chat abriu um `AskUserQuestion` espelhando
+ * o cartão ("Confirmo o ok do merge?", com os botões dele) — o cartão aparecia DUAS vezes e o "Aprovar" do chat não respondia
+ * a dock. O chat da atividade é acompanhamento: avalia e recomenda na fala, com o marcador `acao`; quem decide é o Jean, no
+ * cartão. Sem `AskUserQuestion` aqui; o principal e o do projeto continuam com ele.
  */
-export const NEGADAS_NA_CONVERSA_DA_ATIVIDADE = [...NEGADAS_NA_CONVERSA, 'Agent', 'Task']
+export const NEGADAS_NA_CONVERSA_DA_ATIVIDADE = [...NEGADAS_NA_CONVERSA, 'Agent', 'Task', 'AskUserQuestion']
 
 /** As ferramentas negadas pelo tipo da conversa. */
 export const negadasNaConversa = (tipo) => (tipo === 'atividade' ? NEGADAS_NA_CONVERSA_DA_ATIVIDADE : NEGADAS_NA_CONVERSA)
@@ -356,13 +361,16 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
     // da REIN fora de atividade. O marcador `acao` vira o botão da web que responde o cartão (mikoshi-web).
     ...(tipo === 'atividade' && atividade?.viva !== false
       ? [
-          'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso de cartão chega assim que o cartão abre e traz o texto inteiro e os botões: não o releia, gaste as ferramentas conferindo o código. Recomende texto só onde o cartão aceita texto. Aviso "publicou sem cartão": a publicação já rodou, então confira logo o plano e o resultado em `provas/` e diga o que está errado. Quando a ação for responder um cartão aberto, feche com o bloco ```acao {"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}``` — a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
+          'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso de cartão chega assim que o cartão abre e traz o texto inteiro e os botões: não o releia, gaste as ferramentas conferindo o código. Recomende texto só onde o cartão aceita texto. Aviso "publicou sem cartão": a publicação já rodou, então confira logo o plano e o resultado em `provas/` e diga o que está errado. Você não abre cartão próprio nem repete o cartão da dock em pergunta: quem decide é o Jean, no cartão; você avalia e recomenda na fala. Quando a ação for responder um cartão aberto, feche com um bloco de código `acao`, o JSON na linha de baixo da abertura:\n```acao\n{"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}\n```\n— a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
         ]
       : []),
     // 04/11 (docs/AVALIACAO-SERVICO-REIN.md, frente 2): estas regras estavam no checklist de uma atividade da REIN, e o chat só as seguia
     // enquanto relia o arquivo; em outro projeto não existiam. Os fatos de cada projeto continuam nas notas dele.
     ...(atividade?.viva === false ? [] : [BLOCO_DE_AVALIAR_CARTAO, BLOCO_DE_DECIDIR]),
-    `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: o que precisa de decisão vira pergunta curta, com opções.`
+    `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. O que você não tem aqui: painel de navegador, artefatos, o PC do Jean. Prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Não há ninguém olhando um terminal: ${
+      // 07/11: no chat da atividade a "pergunta curta, com opções" virou um cartão que repetia o da dock — lá a decisão é recomendação na fala.
+      tipo === 'atividade' ? 'o que precisa de decisão do Jean vira recomendação curta na fala, com o porquê; ele responde no cartão da dock ou escrevendo aqui.' : 'o que precisa de decisão vira pergunta curta, com opções.'
+    }`
   ]
   if (ehMikoshi) {
     const repo = tipo === 'principal' ? `${join(home, 'projetos', 'mikoshi')}` : 'deste repositório'

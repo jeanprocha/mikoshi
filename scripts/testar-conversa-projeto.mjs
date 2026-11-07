@@ -596,6 +596,13 @@ console.log('\n(9) a sessão da atividade (§11 R4): nasce da atividade, roda na
   const ev = (n) => c.eventos.filter((e) => e.event === n)
   c.mandar('leia')
   await ate(() => ev('turno-fim').length === 1)
+  // 07/11 (6.3 da REIN): o chat espelhava o cartão da dock num AskUserQuestion, e o marcador `acao` numa linha só não virava botão.
+  {
+    const ap = d.estado.options.systemPrompt.append
+    ok('(9) o chat da atividade fica sem AskUserQuestion (não abre cartão próprio); o principal e o do projeto continuam com ele', d.estado.options.disallowedTools.includes('AskUserQuestion') && M.negadasNaConversa('atividade').includes('AskUserQuestion') && !M.negadasNaConversa('principal').includes('AskUserQuestion') && !M.negadasNaConversa('projeto').includes('AskUserQuestion'))
+    ok('(9) o acréscimo da atividade manda recomendar na fala, não perguntar com opções, e não repetir o cartão', ap.includes('não abre cartão próprio nem repete o cartão da dock') && ap.includes('vira recomendação curta na fala') && !ap.includes('vira pergunta curta, com opções'), ap.slice(-600))
+    ok('(9) o exemplo do marcador `acao` traz o JSON na linha de baixo da abertura (o formato que a web lê)', /```acao\n\{"cartao"/.test(ap), ap.slice(ap.indexOf('```acao') - 40, ap.indexOf('```acao') + 120))
+  }
   ok('(9) roda na pasta do projeto da atividade; o acréscimo diz a atividade, o título e a pasta dela', d.estado.options.cwd === c.pasta && d.estado.options.systemPrompt.append.includes('ATIVIDADE') && d.estado.options.systemPrompt.append.includes('Teste um') && d.estado.options.systemPrompt.append.includes(join(c.home, 'atividades', 'teste-1')) && d.estado.options.systemPrompt.append.includes('NÃO é a Arquiteta'), d.estado.options.systemPrompt.append.slice(0, 300))
   ok('(9) conversa-aberta diz tipo atividade, o slug, o título e o modo auto', ev('conversa-aberta')[0]?.tipo === 'atividade' && ev('conversa-aberta')[0]?.slug === 'teste-1' && ev('conversa-aberta')[0]?.titulo === 'Teste um' && ev('conversa-aberta')[0]?.permissoes === 'auto')
   ok('(9) ler a pasta da atividade passa', ev('ferramenta-fim')[0]?.ok === true)
