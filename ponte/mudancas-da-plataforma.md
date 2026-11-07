@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-07 15:26
+Seção "Quando não há commit": com branch de ambiente, o observar_projeto só a anexa se o `git status` vier limpo E a branch não tiver commit — árvore limpa depois de commitar é o normal. A conclusão mede por conta própria e anexa a seção mesmo que o observar já a tenha mostrado.
+
 ## 2026-11-07 06:45
 Fase de ambiente: o comando de servidor citado na instrução passa pela guarda já no definir_fases/acrescentar_fase; o que ela barraria (ex.: `git hash-object` numa fase só leitura) é recusado antes do ok — troque por leitura aceita (md5sum).
 Verificação/investigação sem arquivo tocado não precisa de fase de medição. Prova de 0 byte não fecha critério: peça as contagens.

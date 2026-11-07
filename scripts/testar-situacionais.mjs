@@ -40,8 +40,11 @@
  *     ausente num comando que não fala de git status; e anexado em
  *     `concluir_atividade` quando não há commit novo (com branch de
  *     ambiente: commits entre a base e a branch; sem branch: árvore limpa) —
- *     ausente quando há trabalho commitado; e, nos dois pontos, não repete
- *     para a MESMA atividade.
+ *     ausente quando há trabalho commitado. Com branch de ambiente, o
+ *     `observar_projeto` também conta os commits da branch: árvore limpa logo
+ *     depois de um commit de verdade não anexa (07/11). Cada ponto tem a vez
+ *     própria e não repete para a MESMA atividade: o observar do meio não cala
+ *     a medição da conclusão.
  *  5. A PROVA DE COBERTURA: toda chave que `situacionais` pode carregar de
  *     verdade (lida de `TITULOS_SITUACIONAIS_ARQUITETA` +
  *     `TITULO_SITUACIONAL_EXECUTOR`/`TITULO_SITUACIONAL_REVISOR`, do
@@ -491,7 +494,9 @@ async function parteConsolidacaoPendencia() {
       await labSemCommit.chamar('definir_fases', { fases: [fase('única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
       await labSemCommit.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
       await labSemCommit.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-      await labSemCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
+      const obsSemCommit = await labSemCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
+      // O git status do observar_projeto roda por /bin/sh: no Windows ele nem roda, e a seção não sai ali.
+      if (temSh) ok('4d. observar_projeto com a árvore limpa e nada commitado na branch anexa a sentinela', obsSemCommit.includes(s), obsSemCommit)
       await labSemCommit.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'nada a fazer mesmo, é teste seco', achados: 'nada' })
 
       const semNadaParaCommitar = await labSemCommit.chamar('concluir_atividade', {
@@ -500,7 +505,7 @@ async function parteConsolidacaoPendencia() {
         // G.24 §3.C: campo obrigatório desde esta etapa.
         nao_confirmado: 'nada'
       })
-      ok('4d. sem commit novo na branch, concluir_atividade anexa a sentinela', semNadaParaCommitar.includes(s), semNadaParaCommitar)
+      ok('4d. sem commit novo na branch, concluir_atividade anexa a sentinela (mesmo depois do observar ter anexado: a vez da conclusão é dela)', semNadaParaCommitar.includes(s), semNadaParaCommitar)
     } finally {
       labSemCommit.limpar()
     }
@@ -521,7 +526,9 @@ async function parteConsolidacaoPendencia() {
       writeFileSync(join(labComCommit.pastaProjeto, 'corrigido.txt'), 'a correção\n', 'utf8')
       labComCommit.git(['add', '.'])
       labComCommit.git(['commit', '-m', 'a correção de verdade'])
-      await labComCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
+      const obsDepoisDoCommit = await labComCommit.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
+      // 07/11: árvore limpa logo depois de um commit de verdade é o normal — antes a seção saía aqui (na VPS; no Windows o git status nem rodava).
+      ok('4d. observar_projeto logo depois de um commit de verdade na branch NÃO anexa a sentinela', !obsDepoisDoCommit.includes(s), obsDepoisDoCommit)
       await labComCommit.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'arquivo corrigido.txt criado e commitado', achados: 'nada' })
 
       const comCommit = await labComCommit.chamar('concluir_atividade', {

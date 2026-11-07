@@ -336,11 +336,14 @@ await verificar('(5) fechar() espera a fila; erro na sessão vira documentador-e
 })
 
 await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA e os prompts', async () => {
-  const repo = 'C:/x/Repo'
+  // A raiz tem de ser absoluta NA PLATAFORMA que roda o teste: no Linux (a VPS, onde a ponte vive) `C:/x/Repo` é caminho relativo,
+  // e o `join` dele não é "absoluto" — o caso testaria outra coisa (07/11, primeira rodada no Linux).
+  const raizDoSistema = process.platform === 'win32' ? 'C:/' : '/'
+  const repo = `${raizDoSistema}x/Repo`
   const ok = (p) => caminhoPermitido(repo, 'docs/.IA', p)
   assert(ok('docs/.IA/ARMADILHAS.md') && ok('docs/.IA/decisoes/2026-10-30-x.md') && ok(join(repo, 'docs', '.IA', 'MAPA.md')) && ok('CLAUDE.md') && ok('AGENTS.md') && ok('docs\\.IA\\REGRAS.md'), 'a base de conhecimento passa (relativo, absoluto, barra invertida)')
   assert(!ok('docs/.IA/environment/ambientes.json') && !ok('docs/.IA/state/session.md') && !ok('docs/.IA/rascunho/x.md'), 'as partes locais da .IA não passam')
-  assert(!ok('src/a.ts') && !ok('README.md') && !ok('docs/produto/regras.md') && !ok('docs/decisoes/adr.md') && !ok('../fora/docs/.IA/x.md') && !ok('C:/outro/docs/.IA/x.md') && !ok('docs/.IA') && !ok(''), 'código, base da verdade e fora do repositório não passam')
+  assert(!ok('src/a.ts') && !ok('README.md') && !ok('docs/produto/regras.md') && !ok('docs/decisoes/adr.md') && !ok('../fora/docs/.IA/x.md') && !ok(`${raizDoSistema}outro/docs/.IA/x.md`) && !ok('docs/.IA') && !ok(''), 'código, base da verdade e fora do repositório não passam')
   assert(caminhoPermitido(repo, '.IA', '.IA/ARMADILHAS.md') && !caminhoPermitido(repo, '.IA', 'docs/.IA/ARMADILHAS.md'), 'no projeto antigo vale a .IA da raiz, e só ela')
 
   assert(caminhosDoPorcelain(' M docs/.IA/README.md\n?? docs/.IA/ARMADILHAS.md\nR  docs/.IA/a.md -> docs/.IA/b.md\n?? "docs/.IA/com espaço.md"\n\n').join('|') === 'docs/.IA/README.md|docs/.IA/ARMADILHAS.md|docs/.IA/b.md|docs/.IA/com espaço.md', 'o porcelain vira caminhos (rename: o destino; aspas tiradas)')

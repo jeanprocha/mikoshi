@@ -198,8 +198,12 @@ try {
 
       const obsWeb = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'web' })
       ok('observar_projeto: roda git dentro do repositório pedido', !obsWeb.toLowerCase().includes('not a git repository'), obsWeb)
+      // Desde f9a3f59 (19/10) o observar_projeto vai por um observador (aqui, o executor falso, que responde "fase seca feita") e a
+      // Arquiteta recebe o destilado dele, não a saída crua do comando. Aceitar é não recusar e entregar ao observador; que o envelope
+      // dele deixa o comando rodar, prova o `comandosDeTeste` recebido, mais abaixo, com o observador dublê. A asserção antiga esperava
+      // a saída crua e, presa ao `temSh`, nunca rodou no Windows: ficou velha sem ninguém ver.
       const obsTeste = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['node conferir.mjs --so-da-api'], repositorio: 'api' })
-      if (temSh) ok('observar_projeto: aceita o comando de teste do ambientes.json do repositório', obsTeste.includes(`teste rodou em ${lista[0].pasta}`), obsTeste)
+      ok('observar_projeto: aceita o comando de teste do ambientes.json do repositório (não recusa e entrega ao observador)', !obsTeste.startsWith('Recusado') && obsTeste.includes('fase seca feita'), obsTeste)
       const obsNaoAceito = await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['node conferir.mjs --so-da-api'], repositorio: 'web' })
       ok('observar_projeto: o comando de teste de um repositório não vale no outro', obsNaoAceito.startsWith('Recusado'), obsNaoAceito)
       if (!temSh) console.log('  · (Windows: as verificações que rodam comando de teste por /bin/sh valem só no Linux/VPS)')
@@ -212,6 +216,8 @@ try {
       const comObservador = criarFerramentasArquiteta({ home: lab, base, projeto: projMulti, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {}, observador: async (args) => ((recebido = args), { resultado: 'lido', custoUsd: 0, leituras: [] }) })
       await comObservador.instance._registeredTools.observar_projeto.handler({ objetivo: 'ver o web', comandos: ['git status --short'], repositorio: 'web' }, {})
       ok('observar_projeto: o observador começa na pasta do repositório pedido (cwd), não na raiz do projeto', recebido?.cwd === lista[1].pasta && recebido.cwd !== proj, JSON.stringify(recebido?.cwd))
+      await comObservador.instance._registeredTools.observar_projeto.handler({ objetivo: 'rodar o teste da api', comandos: ['node conferir.mjs --so-da-api'], repositorio: 'api' }, {})
+      ok('observar_projeto: o observador recebe o comando de teste do ambientes.json do repositório entre os que o envelope dele deixa rodar', recebido?.cwd === lista[0].pasta && !!recebido?.comandosDeTeste?.includes('node conferir.mjs --so-da-api'), JSON.stringify(recebido?.comandosDeTeste))
       const pedido = pedidoDoObservador('ver o web', ['git status --short'], lista[1].pasta, proj, lista.map((r) => ({ nome: r.nome, pasta: r.pasta })))
       ok('pedido do observador: lista cada repositório com o caminho absoluto e marca a Pasta de partida', lista.every((r) => pedido.includes(`- ${r.nome}: \`${r.pasta}\``)) && pedido.includes(`- web: \`${lista[1].pasta}\` ← a Pasta`) && !pedido.includes(`- api: \`${lista[0].pasta}\` ← a Pasta`), pedido)
       ok('pedido do observador: projeto de uma pasta só não ganha a lista', !pedidoDoObservador('x', ['ls'], proj, proj).includes('Repositórios do projeto'))

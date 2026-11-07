@@ -2920,6 +2920,32 @@ export function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): stri
 }
 
 /**
+ * Situação `arquiteta:consolidacao-pendencia` (item 18): a atividade com branch de ambiente não commitou nada? Conta os commits
+ * entre a BASE do ambiente e a branch da atividade — zero é o sinal sem ambiguidade, porque a branch nasceu exatamente dali
+ * (`criarBranchDaAtividade`, em `aprovar_plano`). Em projeto multi, em cada repositório com branch: zero em todos. `null` quando
+ * não há branch de ambiente para medir; quem chama decide o que vale sem ela.
+ *
+ * 07/11 (primeira rodada no Linux): o `observar_projeto` só olhava o `git status` vazio, que também é o resultado normal de quem
+ * JÁ commitou tudo — a seção saía logo depois de um commit de verdade. No Windows o `git status` dele nem rodava (sem `/bin/sh`),
+ * por isso ninguém viu; na VPS acontecia. Agora os dois pontos (observar e concluir) medem por aqui.
+ */
+export function nadaCommitadoNaBranch(opts: OpcoesArquiteta, a: Atividade): boolean | null {
+  if (ehMultiRepo(opts.projeto)) {
+    const itens = repositoriosComBranch(opts, a)
+    if (!itens.length) return null
+    return itens.every(({ repo, branch }) => {
+      const base = origemDaBranch(a, repo)
+      const n = base ? git(repo.pasta, ['rev-list', '--count', `origin/${base}..${branch}`]) : null
+      return !!n?.ok && n.saida.trim() === '0'
+    })
+  }
+  const base = a.branch ? branchBaseDaAtividade(opts, a) : undefined
+  if (!a.branch || !base) return null
+  const aFrente = git(opts.projeto.pasta, ['rev-list', '--count', `origin/${base}..${a.branch}`])
+  return aFrente.ok && aFrente.saida.trim() === '0'
+}
+
+/**
  * Os `comandosDeTeste` do ambiente da atividade ATIVA (G23 §2) — os extras
  * que `ehComandoDeTeste` aceita por igualdade exata, além dos corredores
  * comuns. `[]` sem atividade ativa, sem `ambiente` declarado, sem esse
@@ -10777,12 +10803,17 @@ ${saida.value.resultado}`
           // quando a própria arquiteta checa o git e ele NÃO mostra o que ela
           // esperava. Medido aqui, pela ponte, sem modelo — a resposta do
           // observador é destilada e não serve de sinal:
-          //  1. um `git status` da lista volta vazio — "não há o que commitar";
+          //  1. um `git status` da lista volta vazio — "não há o que commitar" —
+          //     e, com branch de ambiente, a branch também não tem commit
+          //     (`nadaCommitadoNaBranch`): árvore limpa logo depois de um
+          //     commit de verdade é o normal, não a situação (07/11);
           //  2. um `git status -- <caminho>` aponta caminho invisível ao git
           //     (`caminhosInvisiveisAoGit`, a mesma medição do revisor).
+          const ativaNaObservacao = atividades.obterAtiva()
+          const branchSemCommit = ativaNaObservacao ? nadaCommitadoNaBranch(opts, ativaNaObservacao) : null
           let situacao = false
           for (const comando of comandos.filter((c) => /^git\s+status\b/i.test(c.trim()))) {
-            if ((await observar(pastaAlvo, comando)) === '(sem saída)') situacao = true
+            if (branchSemCommit !== false && (await observar(pastaAlvo, comando)) === '(sem saída)') situacao = true
             const caminhos = caminhosApósDoisTracos(comando)
             if (!situacao && caminhos.length) situacao = (await caminhosInvisiveisAoGit(pastaAlvo, caminhos)).length > 0
             if (situacao) break
@@ -12180,31 +12211,20 @@ ${saida.value.resultado}`
           //    Aqui a ambiguidade (árvore limpa por já ter commitado tudo vs.
           //    por não haver nada versionável) é real; é exatamente o que a
           //    seção situacional existe para a arquiteta resolver, olhando.
+          // A contagem da branch é `nadaCommitadoNaBranch` (a mesma do observar_projeto). Projeto multi sem repositório com branch fica
+          // `false`, como sempre: a raiz dele nem é repositório para o `git status`.
           let semNadaParaCommitar = false
-          if (a && ehMultiRepo(opts.projeto)) {
-            const itens = repositoriosComBranch(opts, a)
-            semNadaParaCommitar =
-              itens.length > 0 &&
-              itens.every(({ repo, branch }) => {
-                const base = origemDaBranch(a, repo)
-                const n = base ? git(repo.pasta, ['rev-list', '--count', `origin/${base}..${branch}`]) : null
-                return !!n?.ok && n.saida.trim() === '0'
-              })
-          } else if (a?.branch && branchBaseDaAtividade(opts, a)) {
-            const base = branchBaseDaAtividade(opts, a)
-            if (base) {
-              const aFrente = git(opts.projeto.pasta, [
-                'rev-list',
-                '--count',
-                `origin/${base}..${a.branch}`
-              ])
-              semNadaParaCommitar = aFrente.ok && aFrente.saida.trim() === '0'
-            }
-          } else {
+          const medidaDaBranch = a ? nadaCommitadoNaBranch(opts, a) : null
+          if (medidaDaBranch !== null) {
+            semNadaParaCommitar = medidaDaBranch
+          } else if (!(a && ehMultiRepo(opts.projeto))) {
             const statusFinal = git(opts.projeto.pasta, ['status', '--porcelain'])
             semNadaParaCommitar = statusFinal.ok && !statusFinal.saida
           }
-          return semNadaParaCommitar && primeiraVez('arquiteta:consolidacao-pendencia', a?.slug)
+          // A conclusão tem a vez própria (07/11): é a medição que vale, e o observar_projeto do meio da atividade não pode calá-la por
+          // ter anexado a mesma seção antes. O preço, aceito pelo Jean: numa atividade que observou o git limpo e fechou sem commit, a
+          // seção aparece duas vezes.
+          return semNadaParaCommitar && primeiraVez('arquiteta:consolidacao-pendencia:conclusao', a?.slug)
             ? comSituacional(respostaFinal, 'arquiteta:consolidacao-pendencia')
             : respostaFinal
         }
