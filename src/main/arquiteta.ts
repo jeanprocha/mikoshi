@@ -67,7 +67,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, textoParaValores, valoresAusentesDoDiff, valoresCitadosNoTeste } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -195,6 +195,7 @@ import {
   recusaDoCorteDoPlano,
   avisosDoPlano,
   decidirQa,
+  jeanFoiPerguntadoSobreAQa,
   ESQUEMA_RESPONDER_TRIAGEM,
   gravarPlanoJson,
   gravarSpecJson,
@@ -3147,8 +3148,12 @@ function registrarEscritaNoIndice(
   registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok, ...extra })
 }
 /** A primeira linha da conferência `git log -1` que rodou bem: o commit que a publicação deixou no clone do ambiente. */
-function commitNoArDasConferencias(conferencias: ReadonlyArray<{ rotulo?: string; estado?: string; saida?: string }>): string | undefined {
-  const c = conferencias.find((x) => x.estado === 'rodou' && /git\s+log\s+-1\b/.test(x.rotulo ?? ''))
+export function commitNoArDasConferencias(conferencias: ReadonlyArray<{ rotulo?: string; estado?: string; saida?: string }>): string | undefined {
+  // 07/11 (REIN, 6.3): o site publica por troca de pastas e grava o sha num arquivo (`cat …/6.6.0.commit`, `dist/COMMIT.txt`); só o
+  // `git log -1` contava, e o cartão do merge disse "commit não conferido" com o a6d75fe55 lido na conferência.
+  const c = conferencias.find(
+    (x) => x.estado === 'rodou' && (/git\s+(?:log\s+-1|rev-parse)\b/.test(x.rotulo ?? '') || /\bcat\s+\S*(?:\.commit|COMMIT\.txt)\b/i.test(x.rotulo ?? ''))
+  )
   const linha = (c?.saida ?? '').split('\n').map((l) => l.trim()).find((l) => /^[0-9a-f]{7,40}\b/.test(l))
   return linha ? linha.slice(0, 120) : undefined
 }
@@ -6422,6 +6427,33 @@ function linhaDaVpn(opts: OpcoesArquiteta): string {
   }
 }
 
+/**
+ * 07/11 (REIN, 6.3): a receita de publicação só entrava no bloco quando a atividade declarava ambiente E o projeto era de uma pasta.
+ * A REIN é multi-repo e a 6.3 não declarou ambiente: a Arquiteta planejou a publicação do site sem ver a ficha, mandou o build sem
+ * `VITE_BASE`/`VITE_API_URL` e o Jean devolveu o plano. Agora a receita vai junto enquanto o plano é feito, e enquanto houver fase
+ * de ambiente nele: a do ambiente declarado, ou a de cada ambiente da ficha que tem receita (a fase cita onde publica).
+ */
+function receitasDaFichaParaOPlano(opts: OpcoesArquiteta, a: Atividade): string {
+  const planejando = a.estado === 'recebida' || a.estado === 'spec' || a.estado === 'plano' || a.estado === 'aguardando-ok'
+  if (!planejando && !a.fases.some((f) => f.tipo === 'ambiente')) return ''
+  let ambientes: ReturnType<typeof lerAmbientes>
+  try {
+    ambientes = lerAmbientes(opts.projeto.pasta)
+  } catch {
+    return ''
+  }
+  const comReceita = Object.entries(ambientes).filter(([nome, amb]) => amb.publicacao && (!a.ambiente || nome === a.ambiente))
+  if (!comReceita.length) return ''
+  const cabecalho = a.ambiente
+    ? ''
+    : '\nA atividade não declara ambiente. Se o plano PUBLICAR, a fase de ambiente cita o nome do ambiente e segue a receita dele (o build com o comando EXATO da ficha):'
+  return (
+    cabecalho +
+    comReceita.map(([nome, amb]) => `\n${textoDaReceita(nome, amb.publicacao!)}`).join('') +
+    '\nNo plano: NÃO crie fase de build para o dev — o build é um passo `build` do plano de publicar_no_ambiente, com o comando da ficha, e a instrução da fase de publicação o traz literal.'
+  )
+}
+
 function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
   // Fase 5 do plano multi-repo: um bloco por repositório com branch.
   if (ehMultiRepo(opts.projeto)) {
@@ -6433,7 +6465,7 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
     const linhaPartirDe = partidas ? `\nPartir de (partir_de): ${partidas} — o merge e a publicação continuam indo para a base de cada repositório.` : ''
     if (!itens.length) {
       const prevista = a.branchPedida ? `\nBranch prevista: \`${a.branchPedida}\` (renomeável até o ok do plano)` : ''
-      return `${a.ambiente ? `\nAmbiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)} (branches ainda não criadas — aprove o plano)` : ''}${prevista}${linhaPartirDe}`
+      return `${a.ambiente ? `\nAmbiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)} (branches ainda não criadas — aprove o plano)` : ''}${prevista}${linhaPartirDe}${receitasDaFichaParaOPlano(opts, a)}`
     }
     const linhas = itens.map(({ repo, branch }) => {
       const base = baseDoRepositorio(a, repo)
@@ -6443,9 +6475,9 @@ function infoAmbiente(opts: OpcoesArquiteta, a: Atividade): string {
       const nasceu = origem !== base ? `nasceu de origin/${origem} (partir_de) · base de merge origin/${base ?? '?'}` : `base origin/${base ?? '?'}`
       return `- ${repo.nome}: branch \`${branch}\` · ${nasceu} · ${n === null ? 'commits à frente: não consegui ler' : `${n} commit(s) à frente`}`
     })
-    return `\n${a.ambiente ? `Ambiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)}\n` : ''}Branches da atividade:\n${linhas.join('\n')}`
+    return `\n${a.ambiente ? `Ambiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)}\n` : ''}Branches da atividade:\n${linhas.join('\n')}${receitasDaFichaParaOPlano(opts, a)}`
   }
-  if (!a.ambiente) return ''
+  if (!a.ambiente) return receitasDaFichaParaOPlano(opts, a)
   let bloco = `\nAmbiente: ${a.ambiente}${origemDoAmbiente(opts, a.ambiente)}${
     a.branch ? ` · branch: \`${a.branch}\`` : ' (branch ainda não criada — aprove o plano)'
   }`
@@ -6898,17 +6930,37 @@ export function criarFerramentasArquiteta(
    * `recusaDosComandosDeAmbiente`. Sem ficha legível ou sem a ponte de ambientes, não recusa (a guarda de sempre continua na execução).
    */
   const recusaDosComandosDeAmbienteDoPlano = async (
-    fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[] }>,
-    primeiroNumero = 1
+    fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[]; repositorio?: string | null }>,
+    primeiroNumero = 1,
+    fasesDeContexto: ReadonlyArray<{ tipo?: string; repositorio?: string | null }> = []
   ): Promise<string> => {
     if (!fases.some((f) => f.tipo === 'ambiente')) return ''
-    let nomes: string[]
+    let ambientesDaFicha: ReturnType<typeof lerAmbientes>
     try {
-      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
+      ambientesDaFicha = lerAmbientes(opts.projeto.pasta)
     } catch {
       return ''
     }
+    const nomes = Object.keys(ambientesDaFicha)
     if (!nomes.length) return ''
+    // 07/11 (REIN, 6.3): a fase que publica traz o build EXATO da ficha — ver `buildDaFichaQueFaltaNaPublicacao`.
+    const doBuild = recusaDoBuildDaFichaNaPublicacao(
+      buildDaFichaQueFaltaNaPublicacao(
+        fases,
+        Object.fromEntries(Object.entries(ambientesDaFicha).map(([nome, amb]) => [nome, amb.publicacao])),
+        opts.projeto.apelido,
+        primeiroNumero,
+        fasesDeContexto
+      )
+    )
+    const doServidor = await recusaDosComandosDeServidor(fases, nomes, primeiroNumero)
+    return [doBuild, doServidor].filter(Boolean).join('\n\n')
+  }
+  const recusaDosComandosDeServidor = async (
+    fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[] }>,
+    nomes: string[],
+    primeiroNumero: number
+  ): Promise<string> => {
     // Só carrega o ambiente.mjs quando há comando de servidor a conferir: ele lê as variáveis na carga do módulo.
     if (!fases.some((f) => f.tipo === 'ambiente' && comandosDeAmbienteNaInstrucao(f.instrucao ?? '', nomes).length > 0)) return ''
     let mod: {
@@ -8330,7 +8382,7 @@ export function criarFerramentasArquiteta(
           const loginsDoComoProvar = [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])]
           const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar })
           if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
-          const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa)
+          const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
           if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
           // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
           const avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, spec.valor, { temPreview, logins: loginsDaFicha() })
@@ -8480,7 +8532,7 @@ export function criarFerramentasArquiteta(
           // 07/11 (REIN, aceite da 6.2): a fase de ambiente acrescentada passa pela mesma guarda dos comandos de servidor.
           {
             const proximo = Math.max(0, ...(ativaAntes?.fases ?? []).map((f) => f.numero)) + 1
-            const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases, proximo)
+            const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases, proximo, ativaAntes?.fases ?? [])
             if (doServidor) return erro(`fase não acrescentada:\n${doServidor}`)
           }
           // G29 melhorias por agente, item 13 (c): UMA rodada de correção por review. Depois do 2º review final (`LIMITE_DE_REVIEWS_FINAIS`) a
@@ -11660,13 +11712,22 @@ ${saida.value.resultado}`
           if (!repoOk.ok) return erro(repoOk.erro)
           const repoDoc = ehMultiRepo(opts.projeto) && repositorio && repositorio !== RAIZ_DO_PROJETO ? repositorioPorNome(opts.projeto, repositorio) : null
           if (repoDoc?.somenteLeitura) return erro(`${repoDoc.nome} é só leitura — nada se documenta nele.`)
+          // 07/11 (REIN, 6.3): a nota de produto ia para o Ctrle7Api, repositório-dono da base da verdade, onde a atividade não tinha
+          // branch. O subagente escreveu no clone, que estava na base: o diff da atividade não o viu ("não mudou nenhum arquivo"), o
+          // consolidar recusou commitar na `homolog` e a nota virou outra atividade. Como a fase que entra num repositório depois do
+          // ok (`executar_fase`), a documentação ganha a branch da atividade nele ANTES de escrever — e entra no ok do merge do Jean.
+          if (repoDoc && !a.branches?.[repoDoc.nome]) {
+            const nova = criarBranchesPorRepositorio(opts, atividades, a, [repoDoc])
+            if (!nova.ok) return erro(`não consegui criar a branch da atividade em ${repoDoc.nome} para documentar: ${nova.mensagem}`)
+          }
           const cwd = repoDoc?.pasta ?? opts.projeto.pasta
           const modeloDoc = modeloDaDocumentacao(instrucao, lista)
           const numero = atividades.proximoNumeroDeDocumentacao()
           // O diff de ANTES: o snapshot da documentação é só o que o subagente mudou (o acumulado da atividade não diria o que ele escreveu).
           let diffAntes = ''
           try {
-            diffAntes = diffDoProjeto(opts, a)
+            // A atividade relida: a branch que acabou de nascer (acima) já conta no diff de antes.
+            diffAntes = diffDoProjeto(opts, atividades.obterAtiva() ?? a)
           } catch {
             diffAntes = ''
           }

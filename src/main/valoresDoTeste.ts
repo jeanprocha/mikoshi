@@ -38,10 +38,39 @@ export function valoresCitadosNoTeste(teste: string): string[] {
  */
 export function casosDaInstrucao(instrucao: string): string[] {
   const m = /\bcobrindo\s*:?\s*([\s\S]*?)(?:\n\s*\n|$)/i.exec(instrucao)
-  if (!m) return []
+  if (!m) return casosRotuladosDaInstrucao(instrucao)
   return m[1]!
     .split(';')
     .map((c) => c.replace(/\s+/g, ' ').trim().replace(/[.;]$/, ''))
+    .filter((c) => c.length > 3)
+    .slice(0, 15)
+}
+
+/**
+ * 07/11 (REIN, 6.3): a Arquiteta escreveu "quatro casos: (a) …; (b) …; (c) …; (d) …", sem "cobrindo", e o pacote do techlead
+ * saiu sem a lista — o `teste` dizia só "os quatro casos novos passam". A lista rotulada depois de "caso(s) … :" também vale:
+ * um item por rótulo `(a)`/`(1)`, até o fim do parágrafo; o último item para na primeira frase nova ("… false. Se as fixtures…").
+ */
+function casosRotuladosDaInstrucao(instrucao: string): string[] {
+  const m = /\bcasos?\b[^.\n]{0,80}?:\s*(\(\s*(a|1)\s*\)[\s\S]*?)(?:\n\s*\n|$)/i.exec(instrucao)
+  if (!m) return []
+  // Os rótulos seguem em ordem — (a), (b), (c)… —, e só eles cortam: "partindo de (a)" dentro do item (d) é citação, não item novo.
+  const trecho = m[1]!
+  const rotulo = (i: number): string => (/\d/.test(m[2]!) ? String(i + 1) : String.fromCharCode('a'.charCodeAt(0) + i))
+  const inicios: Array<{ de: number; ate: number }> = []
+  let desde = 0
+  for (let i = 0; i < 15; i++) {
+    const r = new RegExp(`\\(\\s*${rotulo(i)}\\s*\\)\\s*`, 'i')
+    const achado = r.exec(trecho.slice(desde))
+    if (!achado) break
+    const de = desde + achado.index
+    inicios.push({ de, ate: de + achado[0].length })
+    desde = de + achado[0].length
+  }
+  return inicios
+    .map((x, i) => trecho.slice(x.ate, inicios[i + 1]?.de ?? trecho.length))
+    .map((c) => c.replace(/\s+/g, ' ').trim())
+    .map((c) => c.split(/\.\s+(?=[A-ZÁÉÍÓÚÂÊÔÃÕÇ])/)[0]!.trim().replace(/[.;,]$/, '').replace(/\s+e$/, ''))
     .filter((c) => c.length > 3)
     .slice(0, 15)
 }

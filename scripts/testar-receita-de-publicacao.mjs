@@ -62,12 +62,14 @@ ok('texto da receita: o build é passo `build` do plano de publicar_no_ambiente,
 
 // O build que falta NO PLANO DE PUBLICAÇÃO: a atividade tocou o Web (fases de código ok), o plano envia e não tem o passo build.
 const ENVIA = [{ tipo: 'enviar' }, { tipo: 'comando' }, { tipo: 'comando' }]
-const COM_PASSO_BUILD = [{ tipo: 'build', repositorio: 'Ctrle7Web' }, ...ENVIA]
+// 07/11 (6.3): o passo build vale só com o comando da ficha.
+const COM_PASSO_BUILD = [{ tipo: 'build', repositorio: 'Ctrle7Web', comando: REIN.build.Ctrle7Web }, ...ENVIA]
 const FASES_OK_SEM_BUILD = PLANO_REAL.slice(0, 7)
 const faltaNoPlano = buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Api', 'Ctrle7Web'], FASES_OK_SEM_BUILD)
 ok('plano que envia sem o passo build do Web tocado: falta o build do Web, com o comando da ficha', faltaNoPlano && faltaNoPlano.repositorio === 'Ctrle7Web' && faltaNoPlano.comando === REIN.build.Ctrle7Web, JSON.stringify(faltaNoPlano))
 ok('a recusa diz o passo exato a acrescentar, antes do primeiro "enviar", e que roda nesta VPS', recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes(`{tipo:'build', repositorio:'Ctrle7Web', comando:'${REIN.build.Ctrle7Web}'}`) && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes('ANTES do primeiro "enviar"') && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').includes('nesta VPS') && recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao').startsWith('recusado antes de perguntar ao Jean'), recusaDeBuildQueFaltaNoPlano(faltaNoPlano, 'homologacao'))
 ok('com o passo build do Web no plano: nada falta', buildQueFaltaNoPlano(COM_PASSO_BUILD, REIN, ['Ctrle7Api', 'Ctrle7Web'], FASES_OK_SEM_BUILD) === null)
+ok('passo build do Web com outro comando (npm run build puro): falta o da ficha', buildQueFaltaNoPlano([{ tipo: 'build', repositorio: 'Ctrle7Web', comando: 'npm run build' }, ...ENVIA], REIN, ['Ctrle7Api', 'Ctrle7Web'], FASES_OK_SEM_BUILD)?.repositorio === 'Ctrle7Web')
 ok('passo build de OUTRO repositório não vale pelo Web', buildQueFaltaNoPlano([{ tipo: 'build', repositorio: 'Ctrle7Api' }, ...ENVIA], REIN, ['Ctrle7Web'], FASES_OK_SEM_BUILD) !== null)
 ok('o Web não foi tocado (só a Api): nada falta', buildQueFaltaNoPlano(ENVIA, REIN, ['Ctrle7Api'], PLANO_REAL.slice(0, 3)) === null)
 ok('plano sem "enviar" (só comandos no servidor): nada falta — não há dist a enviar', buildQueFaltaNoPlano([{ tipo: 'comando' }, { tipo: 'comando' }], REIN, ['Ctrle7Web'], FASES_OK_SEM_BUILD) === null)

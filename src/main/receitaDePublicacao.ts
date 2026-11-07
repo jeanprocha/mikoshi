@@ -98,8 +98,60 @@ export function recusaDeBuildQueFalta(falta: NonNullable<ReturnType<typeof faseD
   )
 }
 
-/** O passo de um plano de `publicar_no_ambiente` como a receita o vê: só o tipo e, no passo `build`, o repositório. */
-export type PassoParaAReceita = { tipo: string; repositorio?: string }
+/** Comando comparável: espaços em sequência viram um, sem as pontas. */
+const comandoNormalizado = (c: string): string => String(c ?? '').replace(/\s+/g, ' ').trim()
+const semAcento = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const citaOAmbiente = (texto: string, nome: string): boolean =>
+  new RegExp('(^|[^\\w-])' + semAcento(nome).replace(/[.*+?^$()|[\]\\{}]/g, '\\$&') + '([^\\w-]|$)').test(semAcento(texto))
+
+type FaseDoPlanoParaOBuild = { numero?: number; nome?: string; tipo?: string; instrucao?: string; repositorio?: string | null }
+
+/**
+ * 07/11 (REIN, 6.3): a atividade não declarava ambiente e a receita da ficha não chegou ao plano. A fase 3 publicava o site com
+ * "gerar o build pelo script build" — sem `VITE_BASE`/`VITE_API_URL`, o bundle sairia chamando a API em localhost, e nem o md5 nem
+ * o `curl` pegariam (os dois lados igualmente errados). Quem viu foi o chat, e custou uma devolução ao Jean.
+ * Pura: para cada fase de PUBLICAÇÃO que cita um ambiente da ficha com `publicacao.build`, cada repositório do plano que esse build
+ * cobre tem de aparecer com o comando EXATO na instrução. Devolve uma linha por falta (vazio quando nada falta). Fase que não cita
+ * ambiente não é adivinhada. `repositorioPadrao`: o nome das fases sem `repositorio` (projeto de uma pasta: o apelido).
+ */
+export function buildDaFichaQueFaltaNaPublicacao(
+  fases: readonly FaseDoPlanoParaOBuild[],
+  publicacoes: Readonly<Record<string, PublicacaoDaFicha | undefined>>,
+  repositorioPadrao: string,
+  primeiroNumero = 1,
+  fasesDeContexto: readonly FaseDoPlanoParaOBuild[] = []
+): string[] {
+  const todas = [...fasesDeContexto, ...fases]
+  const repositorios = new Set(todas.filter((f) => f.tipo !== 'ambiente').map((f) => (f.repositorio ?? '').trim() || repositorioPadrao))
+  const linhas: string[] = []
+  fases.forEach((f, i) => {
+    const texto = `${f.nome ?? ''}\n${f.instrucao ?? ''}`
+    if (!ehFaseDePublicacao({ nome: f.nome ?? '', instrucao: f.instrucao ?? '', tipo: f.tipo === 'ambiente' ? 'ambiente' : undefined })) return
+    const instrucao = comandoNormalizado(f.instrucao ?? '')
+    for (const [ambiente, p] of Object.entries(publicacoes)) {
+      if (!p?.build || !citaOAmbiente(texto, ambiente)) continue
+      for (const [repo, comando] of Object.entries(p.build)) {
+        if (!repositorios.has(repo)) continue
+        if (instrucao.includes(comandoNormalizado(comando))) continue
+        linhas.push(`- fase ${f.numero ?? primeiroNumero + i} (publica em ${ambiente}): a instrução não traz o build de ${repo} da ficha, literal: \`${comando}\``)
+      }
+    }
+  })
+  return linhas
+}
+
+export function recusaDoBuildDaFichaNaPublicacao(linhas: readonly string[]): string {
+  if (!linhas.length) return ''
+  return (
+    'a fase de publicação tem de trazer o build EXATO da ficha (`publicacao.build` do ambiente) — 07/11, REIN, 6.3: o plano mandava o build ' +
+    'sem as variáveis, o site sairia chamando a API em localhost, e nem o md5 nem o curl pegariam:\n' +
+    `${linhas.join('\n')}\n` +
+    'Escreva o comando literal na instrução da fase (o passo `build` do publicar_no_ambiente usa o mesmo). Leia a receita inteira do ambiente no bloco "Receita de publicação" deste pacote.'
+  )
+}
+
+/** O passo de um plano de `publicar_no_ambiente` como a receita o vê: o tipo e, no passo `build`, o repositório e o comando. */
+export type PassoParaAReceita = { tipo: string; repositorio?: string; comando?: string }
 
 /**
  * FLUXO-V3 F2 (30/10): o build que FALTA no PLANO DE PUBLICAÇÃO. A receita exige build de um repositório que a atividade
@@ -118,7 +170,9 @@ export function buildQueFaltaNoPlano(
   if (!passos.some((x) => x.tipo === 'enviar')) return null
   for (const [repo, comando] of Object.entries(p.build)) {
     if (!repositoriosTocados.includes(repo)) continue
-    if (passos.some((x) => x.tipo === 'build' && x.repositorio === repo)) continue
+    // 07/11 (REIN, 6.3): "tem um passo build" não bastava — o comando precisa ser o da ficha (um `npm run build` puro saía
+    // com a API em localhost). Outros passos `build` do mesmo repositório (um md5 do dist/, por exemplo) continuam valendo ao lado.
+    if (passos.some((x) => x.tipo === 'build' && x.repositorio === repo && comandoNormalizado(x.comando ?? '') === comandoNormalizado(comando))) continue
     const faseDeBuildOk = fasesOk.some((f) => f.tipo !== 'ambiente' && (f.repositorio ?? '') === repo && BUILD.test(`${f.nome}\n${f.instrucao}`))
     if (faseDeBuildOk) continue
     return { repositorio: repo, comando }

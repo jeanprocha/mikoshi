@@ -1886,7 +1886,9 @@ console.log('\n(8) Funções puras: decidirQa, problemasDoPlano, statDoDiff, arq
   ok('decidirQa: tela/api SEM host → não exigida, motivo diz que falta o host', q(spec(['tela']), false).qa.exigida === false && q(spec(['tela']), false).qa.motivo.includes('não declara host'))
   ok('decidirQa: só código → não exigida', q(spec(['codigo']), true).qa.exigida === false)
   ok('decidirQa: sem spec.json (fluxo antigo) → não exigida, com motivo', q(null, true).qa.exigida === false && q(null, true).qa.motivo.includes('sem spec.json'))
-  ok('decidirQa: forçar exigida:false exige motivo', q(spec(['tela']), true, { exigida: false }).ok === false && q(spec(['tela']), true, { exigida: false, motivo: 'só código' }).qa.exigida === false)
+  // 07/11 (6.3): com critério de tela e host, dispensar a QA só depois de o Jean ser perguntado (opcoes.jeanDispensouAQa).
+  ok('decidirQa: forçar exigida:false exige motivo', q(spec(['tela']), true, { exigida: false }).ok === false && q(spec(['tela']), true, { exigida: false, motivo: 'só código' }, { jeanDispensouAQa: true }).qa.exigida === false)
+  ok('decidirQa: exigida:false com critério de tela e host, sem o Jean: recusa', q(spec(['tela']), true, { exigida: false, motivo: 'fica para depois' }).ok === false)
   ok('decidirQa: forçar exigida:true sem host ou sem critério de interface recusa', q(spec(['tela']), false, { exigida: true }).ok === false && q(spec(['codigo']), true, { exigida: true }).ok === false)
   const p = triagemMod.problemasDoPlano
   ok('problemasDoPlano: "code review da casa", conferir:telas e relatório de review recusam; fase normal passa', p([{ nome: 'Rodar o code review da casa' }]).length === 1 && p([{ nome: 'Telas', instrucao: 'rodar `npm run conferir:telas`' }]).length === 1 && p([{ nome: 'Review', instrucao: 'escrever o relatório de review em arquivo do repositório' }]).length === 1 && p([{ nome: 'Criar a rota', instrucao: 'Criar `api.js`' }]).length === 0)

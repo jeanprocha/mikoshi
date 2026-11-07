@@ -488,9 +488,10 @@ export function gravarSpecJson(
 export function decidirQa(
   spec: SpecJson | null,
   temHost: boolean,
-  pedido?: { exigida?: boolean; motivo?: string; modelo?: string; motivo_do_modelo?: string }
+  pedido?: { exigida?: boolean; motivo?: string; modelo?: string; motivo_do_modelo?: string },
+  opcoes: { jeanDispensouAQa?: boolean } = {}
 ): { ok: true; qa: DecisaoDeQa } | { ok: false; erro: string } {
-  const base = decidirSeHaQa(spec, temHost, pedido?.exigida === undefined ? undefined : { exigida: pedido.exigida, motivo: pedido.motivo })
+  const base = decidirSeHaQa(spec, temHost, pedido?.exigida === undefined ? undefined : { exigida: pedido.exigida, motivo: pedido.motivo }, opcoes)
   if (!base.ok) return base
   const modelo = decidirModeloDaQa(pedido)
   if (!modelo.ok) return modelo
@@ -516,7 +517,8 @@ export function decidirModeloDaQa(pedido?: { modelo?: string; motivo_do_modelo?:
 function decidirSeHaQa(
   spec: SpecJson | null,
   temHost: boolean,
-  pedido?: { exigida: boolean; motivo?: string }
+  pedido?: { exigida: boolean; motivo?: string },
+  opcoes: { jeanDispensouAQa?: boolean } = {}
 ): { ok: true; qa: { exigida: boolean; motivo?: string } } | { ok: false; erro: string } {
   const provaveis = (spec?.criterios ?? []).filter(
     (c) => c.provaPor === 'tela' || c.provaPor === 'api'
@@ -527,6 +529,17 @@ function decidirSeHaQa(
       return {
         ok: false,
         erro: 'sem QA (qa.exigida: false) o plano diz o motivo em qa.motivo — o review final passa a ser o único veredito, e isso fica escrito.'
+      }
+    // 07/11 (REIN, 6.3): a SPEC aprovada tinha 8 critérios de tela/API e "prova na tela" no escopo; o plano dispensou a QA citando um
+    // precedente que não existia ("a 6.2 deixou o aceite para depois" — a 6.2 publicou e a QA provou antes do merge). Tirar a prova do
+    // que o Jean aprovou é decisão dele: com critério de tela/API e host para provar, dispensar a QA só depois de perguntar.
+    if (provaveis.length && temHost && !opcoes.jeanDispensouAQa)
+      return {
+        ok: false,
+        erro:
+          `sem QA, ${ids} (critérios de tela/API da SPEC que o Jean aprovou) ficam sem prova nesta atividade — isso tira do escopo o que ele aprovou, e não é decisão do plano. ` +
+          'Se a mudança ainda não está no ambiente, o caminho é uma fase de ambiente que publica a branch antes da QA (a receita da ficha). ' +
+          'Se mesmo assim a QA não cabe, pergunte ao Jean com perguntar_ao_jean (cite "QA" na pergunta e os critérios); com a resposta dele, chame definir_fases de novo.'
       }
     return { ok: true, qa: { exigida: false, motivo: pedido.motivo.trim() } }
   }
@@ -1104,4 +1117,12 @@ export function avisosDoPlano(
     }
   }
   return avisos
+}
+
+/**
+ * 07/11 (REIN, 6.3): o Jean respondeu uma pergunta da Arquiteta sobre a QA nesta atividade — é a saída de `decidirQa` para
+ * dispensar a QA quando a SPEC tem critério de tela/API. A resposta em si está no histórico; aqui basta saber que ele foi ouvido.
+ */
+export function jeanFoiPerguntadoSobreAQa(respondidas: ReadonlyArray<{ resumo: string; resposta: string }> | undefined): boolean {
+  return (respondidas ?? []).some((p) => /\bQA\b|prova (?:na|em) tela|sem prova/i.test(p.resumo) && !!p.resposta?.trim())
 }

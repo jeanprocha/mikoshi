@@ -247,6 +247,22 @@ export function julgarFase(
         `Rode executar_fase ${numero} — ou, se a fase foi feita por outro caminho, observar_projeto com o teste que você escreveu (${fase.teste.trim().slice(0, 200)}) — e chame julgar_fase de novo. Reprovar ("passou": false) continua disponível sem esta trava.`
     )
   }
+  // 07/11 (REIN, 6.3): a fase 4 foi aberta pelo review final para corrigir um teste que dizia cobrir a edição de OS e montava a Nova OS.
+  // O techlead discordou e a fechou com `ja_existia` e diff vazio ("o título já descreve o que prova"); o achado ficou de pé, virou
+  // pendência e uma atividade nova. Discordar do review é decisão da Arquiteta: fase do review sem arquivo mudado só fecha depois de
+  // uma triagem respondida sobre ela.
+  if (passou && fase.origem === 'review' && fase.tipo !== 'ambiente' && !fase.medicao && !fechaPelaTriagem) {
+    const semMudanca = ja_existia || !(fase.arquivosTocados?.length ?? 0)
+    const t = semMudanca ? lerTriagem(a.pasta) : null
+    const triagemRespondida = !!(t?.ok && t.valor && t.valor.fase === numero && t.valor.resposta)
+    if (semMudanca && !triagemRespondida) {
+      return recusa(
+        `a fase ${numero} ("${fase.nome}") foi aberta pelo review final para corrigir um achado, e você vai fechá-la sem mudar arquivo. ` +
+          'Discordar do review não é decisão do techlead: chame pedir_triagem (fase ' + numero + ', bloqueia: true) com o seu argumento e o trecho que o prova. ' +
+          'A Arquiteta mantém a correção (você manda o dev fazer) ou aceita e registra; depois da resposta, julgar_fase fecha. Se o dev só não fez, reprove ("passou": false) com o que falta.'
+      )
+    }
+  }
   // Item 12 do PENDENCIAS-V2 (REIN 27/10): o techlead aprovava pelo `--stat`, e os dois `corrige` do 1º review estavam no diff.
   // `executar_fase` passou a devolver o diff inteiro da fase; aprovar sem dizer que o leu é recusado. Fase de ambiente não tem diff.
   if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && !fase.medicao && diff_lido !== true) {

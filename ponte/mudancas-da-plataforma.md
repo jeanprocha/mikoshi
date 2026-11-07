@@ -15,6 +15,11 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-07 20:30
+A receita de publicação da ficha vem no seu bloco de ambiente mesmo sem ambiente declarado. Fase que publica traz o build EXATO da ficha na instrução, ou o plano é recusado.
+Sem QA com critério de tela/API e host: só depois de perguntar ao Jean. A falta de tela no ambiente se resolve com fase que publica a branch.
+Documentar num repositório sem branch cria a branch antes.
+
 ## 2026-11-07 15:26
 Seção "Quando não há commit": com branch de ambiente, o observar_projeto só a anexa se o `git status` vier limpo E a branch não tiver commit — árvore limpa depois de commitar é o normal. A conclusão mede por conta própria e anexa a seção mesmo que o observar já a tenha mostrado.
 
