@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-07 06:45
+Fase de ambiente: o comando de servidor citado na instrução passa pela guarda já no definir_fases/acrescentar_fase; o que ela barraria (ex.: `git hash-object` numa fase só leitura) é recusado antes do ok — troque por leitura aceita (md5sum).
+Verificação/investigação sem arquivo tocado não precisa de fase de medição. Prova de 0 byte não fecha critério: peça as contagens.
+
 ## 2026-11-07 00:00
 Toda atividade abre na branch padrão, em dia (sem base declarada: `origin/HEAD` ou `main`/`master`); a branch dela nasce dali.
 O `teste` da fase lista os casos, não só "a suíte passa". O pacote de executar_fase traz os casos da instrução do plano ("cobrindo: a; b"), mesmo após complemento: confira um a um.

@@ -491,3 +491,73 @@ Pedido: `duplicar <n>`, com duas decisões para o Jean (as notas e a repetição
 - **Toda atividade abre na branch padrão, em dia** (pedido do Jean).
   - Sem base declarada, vale `origin/HEAD` ou `main`/`master`.
   - Sem remoto, só o checkout.
+
+## 8. Achados da verificação da 6.2 (REIN, aceite das rotas de endereço, 07/11)
+
+Atividade `rein-2026-11-07-verifique-na-homologacao-as-tres-rotas-de-endereco-do-client`, tipo verificação, porte
+pequeno. Primeira verificação da REIN depois das correções de 07/11. Sem código, sem merge.
+
+**Números** (`medir-atividade.mjs`):
+
+| | 6.1 (05/11) | 6.2 (06/11) | aceite da 6.2 (07/11) |
+|---|---|---|---|
+| Tipo | desenvolvimento | desenvolvimento | verificação |
+| Tempo total | — | 10h14 | 1h31 (1h03 sem as esperas; 27,7 min de espera do Jean) |
+| Custo da atividade | US$ 21,41 | US$ 51,51 | US$ 10,97 (condução 60%; Arquiteta 72% da condução) |
+| Custo do chat | US$ 26,03 | US$ 19,82 | US$ 1,82 (5 turnos, contexto máx. 178 mil, 1 renovação) |
+| Cartões ao Jean | — | — | 4 (SPEC, plano 2×, conclusão) |
+| Fases | — | — | 1 no plano, 5 no fim (3 da triagem, 1 do review) |
+| QA | — | 2 rodadas | 1 rodada, 7 de 7, US$ 0,23 em 1m33 |
+| Juiz | 7,8 | 7,8 | não saiu ainda: roda quando a ponte `arq-rein` sai (`ponte-arquiteta.mjs:5458`) |
+
+**Resultado conferido à mão:** as 428 `.php` de `app/`, `routes/` e `config/` publicadas são iguais às da `homolog`
+`a1192b6` (refeito com md5 dos dois lados). As 6 chamadas da QA, nas respostas cruas: 201 com 233/84909, o mesmo
+233/84909 na repetição, 200 só com o número trocado, 422 em `cidade`, 422 fora do Brasil, 422 em `logradouro`.
+O fechamento leu o 84909 no teste05: PR, município 4115200, país 1058. O lado de cá passou de 9 para 10 endereços.
+
+**O que funcionou:**
+- A Arquiteta achou sozinha que o `f0d4ea9` do pedido é só documentação (o código está no `9ccb300`) e trocou a URL
+  do site pela da Api.
+- Ela simulou o `curl` do dev na guarda antes de planejar e por isso deixou as chamadas para a QA.
+- A QA foi barata e certa. O fechamento mediu nos dois bancos, em vez de confiar no relato.
+- **"O que a SPEC não decide vira pendência" foi exercitado e deu certo:** a UF de endereço fora do Brasil (C7 grava
+  "Buenos Aires"/"Bu", o Ctrl-e grava nulo) virou p-1 como decisão de produto, sem correção por conta própria.
+- **O chat ficou barato** (US$ 1,82, contra US$ 19,82 e US$ 26,03 nas duas anteriores) e acertou dois de quatro
+  pontos de verdade: login e senha faltando no fluxo da SPEC; 11 de 22 arquivos no plano. Na conclusão ele refez o C1
+  e leu as chamadas cruas.
+
+**Achados:**
+1. **Plano de fase de ambiente aprovado com comandos que a guarda recusa.**
+   - Caso: os passos 1b e 1c usavam `git hash-object` e `find … -exec git hash-object` no servidor. O
+     `comandoRemotoPermitido` estaciona os dois ("não é reconhecido como leitura"); `LC_ALL=C find … | sort | xargs
+     md5sum` passa.
+   - Custo: 2 triagens e 3 fases acrescentadas (2, 3 e 4), cerca de 20 min e US$ 1,80.
+   - Causa: a Arquiteta simulou só o comando do dev, não os do ambiente. O `aprovar_plano` não confere comando de
+     fase de ambiente, e o chat aprovou sem testar.
+   - Remédio: o `aprovar_plano` passa cada comando entre crases de fase `ambiente` pelo `comandoRemotoPermitido` e
+     recusa o que estaciona, citando o motivo. Opcional: `git hash-object` sem `-w`/`--stdin` no `GIT_LEITURA`.
+2. **Teto de 3 observações do techlead, gasto antes da saída óbvia.**
+   - Caso: depois da recusa, o techlead tinha o md5 do servidor, mas já não podia rodar no clone o mesmo `find |
+     xargs md5sum` (2 recusas do teto, `observacao-recusada n=4`). Foi para a triagem.
+   - Remédio: comando recusado pela guarda não conta no teto, ou a recusa já traz a forma aceita.
+3. **Medição de suíte numa verificação sem código** (fase 5, origem review).
+   - Caso: a SPEC deixava a suíte de fora. O review escreveu "Suíte: não rodada (verificação sem código alterado)" e
+     o contrato obriga uma fase de medição antes de liberar.
+   - Custo: pequeno (US$ 0,40, ~5 min), mas é passo sem serviço.
+   - Remédio: sem diff de código na atividade, o "não rodada" com esse motivo dispensa a medição.
+4. **Prova de 0 byte** (nit do review): o `diff-md5-c1.txt` vazio não distingue "sem diferença" de "não rodou".
+   - Remédio: a prova de comparação imprime as contagens dos dois lados e "0 diferenças".
+   - A Arquiteta já anotou a lição.
+5. **Chat:**
+   - Errou num cartão: no plano revisado mandou "aprovar, sem comentário" e conferiu só o lado do git. Foi o cartão
+     que travou a fase 1.
+   - Remédio: pelo achado 1; com a guarda no `aprovar_plano`, o chat não precisa simular.
+   - Não consegui confirmar se ele usou subagente: a transcrição da conversa não estava onde procurei.
+
+**Não posto à prova:** Ctrl-e fora do ar (503, C11 da 6.2); a correção "casos da instrução no pacote do techlead"
+(só a fase 4 teve dev, sem caso de borda); a abertura na branch padrão (o clone já estava na `homolog`, em dia).
+
+**Da REIN, fora da Mikoshi:**
+- A inclusão repetida devolve 201, e não 200, para o mesmo endereço.
+- p-1, a UF fora do Brasil: decisão de produto do Jean.
+- Dado criado: endereço 233 ↔ 84909 no cliente 380, para reaproveitar.

@@ -6498,6 +6498,101 @@ export function avisoDePublicacaoNoOk(fases: ReadonlyArray<{ tipo?: string }>, l
   return nomes.length ? `\n\n**Com este ok, as publicações em ${nomes.join(' e ')} rodam sem novo cartão.** O merge continua sendo seu.` : ''
 }
 
+/**
+ * 07/11 (REIN, aceite da 6.2): o plano aprovado mandava `git hash-object` no servidor de homologação, numa fase "só leitura". A guarda
+ * de leitura (a mesma de consultar_ambiente) não o reconhece, e isso só apareceu na execução: duas triagens, três fases a mais, ~20 min.
+ * Aqui saem da instrução os comandos que ela manda rodar NUM AMBIENTE, para passarem pela guarda antes do ok do Jean.
+ * Estreita de propósito: a linha (ou a frase) precisa citar o nome do ambiente e não falar do clone, e o comando entre crases precisa
+ * começar por um programa de shell — `POST /x`, caminhos e nomes soltos ficam de fora. Uma frase sem ambiente nem clone herda o ambiente
+ * da anterior na mesma linha ("No ambiente `x` (a pasta é …). Rodar `cmd`.").
+ */
+const PROGRAMAS_DE_SHELL = new Set([
+  'git', 'find', 'md5sum', 'sha1sum', 'sha256sum', 'ls', 'cat', 'stat', 'wc', 'grep', 'head', 'tail', 'php', 'composer', 'du', 'df',
+  'diff', 'sort', 'xargs', 'readlink', 'file', 'tar', 'cp', 'mv', 'rm', 'sed', 'awk', 'curl', 'ps', 'systemctl', 'touch', 'mkdir',
+  'chmod', 'chown', 'ln', 'rsync', 'zip', 'unzip', 'tee', 'sudo', 'npm', 'node', 'mysql', 'mysqldump'
+])
+const semAcentoDoTexto = (s: string): string => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+const nomeComoPalavra = (nome: string): RegExp =>
+  new RegExp('(^|[^\\w-])' + semAcentoDoTexto(nome).replace(/[.*+?^$()|[\]\\{}]/g, '\\$&') + '([^\\w-]|$)')
+const FALA_DO_CLONE =/\b(clone|nesta vps|localmente|no repositorio|na worktree)\b/
+
+/** Pura: os comandos entre crases que a instrução manda rodar num ambiente declarado, com o ambiente de cada um. */
+export function comandosDeAmbienteNaInstrucao(instrucao: string, nomesDosAmbientes: readonly string[]): Array<{ ambiente: string; comando: string }> {
+  const nomes = nomesDosAmbientes.filter((n) => n.trim())
+  if (!nomes.length) return []
+  const saida: Array<{ ambiente: string; comando: string }> = []
+  const vistos = new Set<string>()
+  for (const linha of String(instrucao ?? '').split(/\n+/)) {
+    // As crases saem antes de cortar as frases: `find . -name x` tem ". " dentro.
+    const crases: string[] = []
+    const fora = linha.replace(/`([^`\n]+)`/g, (_m, c: string) => {
+      crases.push(c)
+      return `\u0000${crases.length - 1}\u0000`
+    })
+    let ambiente: string | null = null
+    for (const frase of fora.split(/(?<=[.;!?])\s+/)) {
+      const inteira = semAcentoDoTexto(frase.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => crases[Number(i)] ?? ''))
+      const citado = nomes.find((n) => nomeComoPalavra(n).test(inteira))
+      if (FALA_DO_CLONE.test(semAcentoDoTexto(frase.replace(/\u0000\d+\u0000/g, ' ')))) ambiente = null
+      else if (citado) ambiente = citado
+      if (!ambiente) continue
+      for (const m of frase.matchAll(/\u0000(\d+)\u0000/g)) {
+        const comando = (crases[Number(m[1])] ?? '').trim()
+        const programa = comando.split(/\s+/)[0] ?? ''
+        if (!/\s/.test(comando) || !PROGRAMAS_DE_SHELL.has(programa)) continue
+        const chave = `${ambiente}\u0000${comando}`
+        if (vistos.has(chave)) continue
+        vistos.add(chave)
+        saida.push({ ambiente, comando })
+      }
+    }
+  }
+  return saida
+}
+
+/** A fase diz que é só leitura (na instrução, no nome ou nos padrões)? */
+const FASE_SO_DE_LEITURA = /\b(so leitura|somente leitura|sem escrita|apenas leitura)\b/
+
+/**
+ * Pura: a recusa dos comandos de servidor das fases de ambiente que não vão rodar como a fase pede — vazio quando nada barra.
+ * Barra o que a guarda de leitura recusa numa fase que se diz só de leitura, e o que nem a guarda de escrita aceita em qualquer fase de
+ * ambiente. O que é escrita legítima numa fase de publicação (`mv app.novo app`) passa: é publicar_no_ambiente, com o ok do plano.
+ */
+export function recusaDosComandosDeAmbiente(
+  fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[] }>,
+  nomesDosAmbientes: readonly string[],
+  avaliar: (ambiente: string, comando: string) => { leitura: { ok: boolean; motivo?: string }; escrita: { ok: boolean; motivo?: string } },
+  primeiroNumero = 1
+): string {
+  const linhas: string[] = []
+  fases.forEach((f, i) => {
+    if (f.tipo !== 'ambiente') return
+    const numero = f.numero ?? primeiroNumero + i
+    const soLeitura = FASE_SO_DE_LEITURA.test(semAcentoDoTexto(`${f.nome ?? ''}\n${f.instrucao ?? ''}\n${(f.padroes ?? []).join('\n')}`))
+    for (const { ambiente, comando } of comandosDeAmbienteNaInstrucao(f.instrucao ?? '', nomesDosAmbientes)) {
+      let av: ReturnType<typeof avaliar>
+      try {
+        av = avaliar(ambiente, comando)
+      } catch {
+        continue
+      }
+      if (av.leitura.ok) continue
+      if (!soLeitura && av.escrita.ok) continue
+      const curto = comando.length > 160 ? `${comando.slice(0, 157)}…` : comando
+      const motivo = (soLeitura || !av.escrita.motivo ? av.leitura.motivo : av.escrita.motivo) ?? 'recusado pela guarda'
+      linhas.push(`- fase ${numero} (${ambiente}${soLeitura ? ', só leitura' : ''}): \`${curto}\` — ${motivo.slice(0, 220)}`)
+    }
+  })
+  if (!linhas.length) return ''
+  return (
+    'comandos de servidor que a guarda NÃO deixa rodar como a fase pede (a mesma guarda do consultar_ambiente, testada agora — 07/11, REIN: ' +
+    'um `git hash-object` aprovado no plano custou 2 triagens e 3 fases):\n' +
+    `${linhas.join('\n')}\n` +
+    'Troque por um comando de leitura que a guarda aceita (ex.: `find app -type f -name "*.php" -exec md5sum {} +` no lugar de `git hash-object`; ' +
+    'teste com consultar_ambiente se tiver dúvida) ou, se o comando roda no clone e não no servidor, diga "no clone" na mesma frase.'
+  )
+}
+
 /** O que o Jean escreveu num cartão, sem o texto padrão do botão. Vazio se ele só clicou. Pura. */
 export function complementoDaResposta(opcoes: ReadonlyArray<{ rotulo: string; porque?: string }> | undefined, resposta: string): string {
   let t = String(resposta ?? '').trim()
@@ -6771,6 +6866,46 @@ export function criarFerramentasArquiteta(
     }
     const backup = backupQueOComandoApaga(comando, backupsDaAtividade(atividades.obterAtiva()))
     return backup ? recusaDeBackupApagado(backup) : null
+  }
+  /**
+   * 07/11 (REIN, aceite da 6.2): os comandos de servidor das fases de ambiente passam pela guarda ANTES do ok — ver
+   * `recusaDosComandosDeAmbiente`. Sem ficha legível ou sem a ponte de ambientes, não recusa (a guarda de sempre continua na execução).
+   */
+  const recusaDosComandosDeAmbienteDoPlano = async (
+    fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[] }>,
+    primeiroNumero = 1
+  ): Promise<string> => {
+    if (!fases.some((f) => f.tipo === 'ambiente')) return ''
+    let nomes: string[]
+    try {
+      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
+    } catch {
+      return ''
+    }
+    if (!nomes.length) return ''
+    // Só carrega o ambiente.mjs quando há comando de servidor a conferir: ele lê as variáveis na carga do módulo.
+    if (!fases.some((f) => f.tipo === 'ambiente' && comandosDeAmbienteNaInstrucao(f.instrucao ?? '', nomes).length > 0)) return ''
+    let mod: {
+      avaliarLeitura?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
+      avaliarEscrita?: (p: string, a: string, c: string) => { ok: boolean; motivo?: string }
+    }
+    try {
+      mod = await import(CAMINHO_AMBIENTE_MJS)
+    } catch {
+      return ''
+    }
+    const { avaliarLeitura, avaliarEscrita } = mod
+    if (typeof avaliarLeitura !== 'function' || typeof avaliarEscrita !== 'function') return ''
+    return recusaDosComandosDeAmbiente(
+      fases,
+      nomes,
+      (ambiente, comando) => {
+        const escrita = avaliarEscrita(opts.projeto.pasta, ambiente, comando)
+        const daReceita = escrita.ok ? recusaDaReceita(ambiente, comando) : null
+        return { leitura: avaliarLeitura(opts.projeto.pasta, ambiente, comando), escrita: daReceita ? { ok: false, motivo: daReceita } : escrita }
+      },
+      primeiroNumero
+    )
   }
   /** Cartões de escrita solta (executar/enviar) por fase de ambiente em curso: chave `slug#fase`. Vive o processo da Arquiteta. */
   const escritasSoltas = new Map<string, number>()
@@ -8131,6 +8266,9 @@ export function criarFerramentasArquiteta(
           // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
           const proibidas = problemasDoPlano(fases)
           if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
+          // 07/11 (REIN, aceite da 6.2): comando de servidor que a guarda barraria é recusado aqui, não na execução.
+          const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases)
+          if (doServidor) return erro(`plano recusado, nada foi gravado:\n${doServidor}`)
           // PENDENCIAS-V3 1.6 (rodada 1, 28/10): fase que filtra por campo e valor de banco sem o banco ter sido medido nesta atividade —
           // o plano mandou `versao = 3` e as 36 pendências reais do teste05 eram `versao = 1`; nem a QA nem o review pegariam.
           const semMedidaDoBanco = fasesQueFiltramPorBancoSemMedida(fases, atividades.obterAtiva())
@@ -8312,6 +8450,12 @@ export function criarFerramentasArquiteta(
           }
           if (perna.papel === 'techlead' && origem && origem !== 'techlead') {
             return erro(`o techlead acrescenta fase só com origem "techlead" (veio "${origem}"): "triagem" e "review" são da arquiteta. Fora dos limites da correção do techlead, o caminho é pedir_triagem.`)
+          }
+          // 07/11 (REIN, aceite da 6.2): a fase de ambiente acrescentada passa pela mesma guarda dos comandos de servidor.
+          {
+            const proximo = Math.max(0, ...(ativaAntes?.fases ?? []).map((f) => f.numero)) + 1
+            const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases, proximo)
+            if (doServidor) return erro(`fase não acrescentada:\n${doServidor}`)
           }
           // G29 melhorias por agente, item 13 (c): UMA rodada de correção por review. Depois do 2º review final (`LIMITE_DE_REVIEWS_FINAIS`) a
           // fase com origem "review" não existe: o 2º final já leu a correção, e o que ele apontou vira pendência ou pergunta ao Jean. A
@@ -8888,6 +9032,10 @@ export function criarFerramentasArquiteta(
           // Ela é conferida antes do cartão: sem a árvore limpa, o ok não tem onde virar branch.
           const sujas = arvoresSujasAntesDoPlano(opts, a)
           if (sujas) return erro(sujas)
+          // 07/11 (REIN, aceite da 6.2): o Jean não aprova fase de ambiente com comando que a guarda barraria (definir_fases já recusa;
+          // aqui pega o plano gravado antes dessa regra).
+          const doServidorNoOk = await recusaDosComandosDeAmbienteDoPlano(a.fases)
+          if (doServidorNoOk) return erro(`o plano não foi ao Jean — corrija com definir_fases:\n${doServidorNoOk}`)
           const avisoDePublicacao = avisoDePublicacaoNoOk(a.fases, () => lerAmbientes(opts.projeto.pasta))
           const resposta = await opts.perguntar({
             tipo: 'gate-plano',

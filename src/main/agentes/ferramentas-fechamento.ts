@@ -348,7 +348,7 @@ export function medicoesDaSuite(a: Pick<Atividade, 'fases' | 'suiteDoReview'>): 
  * publicação: a medição pode estar no plano, o techlead a roda antes de publicar) ou `'ok'` (consolidar: a medição já rodou e passou).
  */
 export function suiteDoReviewPendente(
-  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'>,
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'> & Partial<Pick<Atividade, 'tipo'>>,
   exigir: 'pendente-ou-ok' | 'ok',
   comandoDaSuite?: string,
   opcoes: { repositorioSemSuite?: boolean } = {}
@@ -357,6 +357,9 @@ export function suiteDoReviewPendente(
   // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório que não declara comando de teste não tem suíte a medir — a fase de medição
   // fecha sem teste gravado e a trava não tinha saída (2 fases inventadas, 4 recusas, um cartão de 6 h).
   if (opcoes.repositorioSemSuite) return null
+  // 07/11 (REIN, aceite da 6.2): verificação sem código alterado — o revisor disse "não rodada" porque não havia o que medir, e a trava
+  // obrigou uma fase de medição (US$ 0,40, ~5 min) contra a própria SPEC. Vale para verificação e investigação em que nenhuma fase tocou arquivo.
+  if (semCodigoAlterado(a)) return null
   // A saída que o próprio texto abaixo oferece ("registre a pendência, título com 'suíte'") não era honrada: agora é.
   if (pendenciaDaSuite(a)) return null
   const m = medicoesDaSuite(a)
@@ -370,6 +373,12 @@ export function suiteDoReviewPendente(
     `Antes de ${exigir === 'ok' ? 'consolidar' : 'liberar'}: acrescente uma FASE DE MEDIÇÃO — acrescentar_fase com medicao: true, origem review, teste com ${comando} entre crases, instrução "rode só o comando e relate a contagem; não altere arquivo" — ${exigir === 'ok' ? 'o techlead a roda, julga ok e entrega de novo; então consolide' : 'ela é aceita depois da rodada de correção, e o techlead a roda antes de publicar'}. ` +
     'Se a suíte não roda nesta máquina de jeito nenhum, registre a pendência com o motivo (registrar_pendencias, título com "suíte") — isso libera esta trava — e diga em nao_confirmado; não afirme que passou.'
   )
+}
+
+/** Verificação ou investigação em que nenhuma fase (fora a de medição) tocou arquivo: não há suíte a medir. */
+export function semCodigoAlterado(a: Pick<Atividade, 'fases'> & Partial<Pick<Atividade, 'tipo'>>): boolean {
+  if (a.tipo !== 'verificacao' && a.tipo !== 'investigacao') return false
+  return !a.fases.some((f) => !f.medicao && (f.arquivosTocados?.length ?? 0) > 0)
 }
 
 /** A pendência registrada para a suíte que não roda (título com "suíte"/"suite"): é a saída declarada da trava. */
