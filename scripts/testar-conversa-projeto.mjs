@@ -546,6 +546,8 @@ console.log('\n(7) puras')
   ok('(7) lerProjeto lê o registro; projeto que não existe é null', M.lerProjeto(c.home, 'lab')?.nome === 'Laboratório' && M.lerProjeto(c.home, 'x') === null)
   c.limpar()
   ok('(7) NEGADAS_NA_CONVERSA: sem Agent/Task/AskUserQuestion; com ScheduleWakeup, EnterPlanMode, SendMessage', !M.NEGADAS_NA_CONVERSA.includes('Agent') && !M.NEGADAS_NA_CONVERSA.includes('Task') && !M.NEGADAS_NA_CONVERSA.includes('AskUserQuestion') && ['ScheduleWakeup', 'EnterPlanMode', 'SendMessage'].every((n) => M.NEGADAS_NA_CONVERSA.includes(n)))
+  // 06/11 (quarta atividade teste): o chat da atividade respondeu vazio depois de mandar um subagente em segundo plano.
+  ok('(7b) o chat da ATIVIDADE fica sem Agent/Task; o principal e o do projeto continuam com eles', M.negadasNaConversa('atividade').includes('Agent') && M.negadasNaConversa('atividade').includes('Task') && !M.negadasNaConversa('principal').includes('Agent') && !M.negadasNaConversa('projeto').includes('Agent'))
 }
 
 // ----------------------------------------------------------------------------------------------------------------------

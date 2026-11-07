@@ -26,6 +26,8 @@ export const INSTRUCOES = [
   '- troque jargão por palavras comuns ("rotas" pode ficar; "envelope dados" vira "formato do envio"; "suíte" vira "testes");',
   '- não invente: se o texto não diz, a frase também não diz; nada de quando ("ontem", "do dia anterior") que o texto não traz;',
   '- chame cada coisa do produto pelo nome que o texto usa (tarefa é "tarefa", nunca "aba" ou "item"); não troque por sinônimo;',
+  '- só diga que o Jean precisa fazer ou validar algo quando o texto pede isso a ele com essas palavras; relato de agente não é pedido ao Jean;',
+  '- o assunto da frase é o que foi feito; custo em dólares não entra quando o texto diz o que foi feito (só quando o texto é só o custo);',
   '- README é README (não traduza para "documento de boas-vindas"); número de cartão, de pergunta ou de commit não entra na frase;',
   '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',

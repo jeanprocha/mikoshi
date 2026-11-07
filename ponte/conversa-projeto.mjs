@@ -82,6 +82,16 @@ export const NEGADAS_NA_CONVERSA = [
   'PushNotification'
 ]
 
+/**
+ * 06/11 (quarta atividade teste): o chat da ATIVIDADE mandou um subagente em segundo plano conferir o código e encerrou a resposta
+ * com "aguardo a verificação"; a recomendação veio 70 s depois, numa segunda resposta paga. O conselheiro do cartão lê os
+ * arquivos direto (a regra dele já pede ler cada um uma vez): sem subagente. O chat principal e o do projeto continuam com eles.
+ */
+export const NEGADAS_NA_CONVERSA_DA_ATIVIDADE = [...NEGADAS_NA_CONVERSA, 'Agent', 'Task']
+
+/** As ferramentas negadas pelo tipo da conversa. */
+export const negadasNaConversa = (tipo) => (tipo === 'atividade' ? NEGADAS_NA_CONVERSA_DA_ATIVIDADE : NEGADAS_NA_CONVERSA)
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Funções puras (testáveis sem processo): o projeto, o acréscimo do prompt, a chave de lembrança e a leitura do cartão.
 // ---------------------------------------------------------------------------------------------------------------------
@@ -851,7 +861,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
             settingSources: ['user', 'project'],
             permissionMode: MODO_DE_PERMISSAO,
             canUseTool,
-            disallowedTools: NEGADAS_NA_CONVERSA,
+            disallowedTools: negadasNaConversa(eu.tipo),
             hooks: { PreToolUse: [{ hooks: [hookDosSegredos] }] },
             includePartialMessages: false,
             settings: { autoCompactEnabled: true, precomputeCompactionEnabled: true },

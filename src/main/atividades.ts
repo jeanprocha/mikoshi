@@ -135,6 +135,12 @@ export type Fase = {
   nome: string
   instrucao: string
   /**
+   * 06/11 (quarta atividade teste): a instrução do plano aprovado, guardada no primeiro disparo. A reexecução com complemento
+   * troca `instrucao` pelo complemento, e a lista de casos que o plano pedia sumia do pacote do techlead (o caso da linha de uso
+   * da fase 2 da `duplicar` só o review achou).
+   */
+  instrucaoDoPlano?: string
+  /**
    * Como julgar que a fase passou — campo, não recomendação.
    *
    * A metodologia sempre exigiu teste por fase, mas era prosa: o `PLAN.md`
@@ -4253,6 +4259,7 @@ export class AtividadeService {
     // Capturada ANTES da sobrescrita: é o texto que o Jean aprovou no gate, e
     // é contra ele que compara para saber se o disparo trocou a instrução.
     const instrucaoAprovada = fase.instrucao
+    if (fase.instrucaoDoPlano === undefined) fase.instrucaoDoPlano = instrucaoAprovada
     fase.estado = 'em-curso'
     fase.instrucao = instrucao
     // G.29 melhorias por agente, bloco 1: a verificação mecânica é DA TENTATIVA — a da anterior já foi julgada, e deixá-la aqui

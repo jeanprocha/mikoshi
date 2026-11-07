@@ -431,3 +431,63 @@ Pedido: `repetir <n> <semanal|mensal>`, com duas decisões para o Jean (o mês s
   - A instrução proíbe trocar o nome das coisas ("aba" por "tarefa") e inventar quando ("do dia anterior").
 
 Não mexi nos furos do comando `repetir` (`prazo` na série mensal, `prazo nenhum`, reabrir). São do Laboratório e decisões de produto.
+
+### Quarta atividade teste (duplicar, 06/11 à noite)
+
+Pedido: `duplicar <n>`, com duas decisões para o Jean (as notas e a repetição na cópia). Branch local `feat/…-duplicar-…`, nascida da branch da `repetir`. Commit `01f55cf`.
+
+**Números:**
+
+| | adiar | repetir | duplicar |
+|---|---|---|---|
+| Tempo total | 1h21 | 2h46 | 53 min (≈ 15 min de espera do Jean) |
+| Custo da atividade | US$ 9,51 | US$ 9,11 | US$ 7,77 (fases 4,74 + condução 3,04) |
+| Custo do chat | US$ 5,70 | US$ 1,73 | US$ 1,28 (0,23 + 0,43 + 0,62) |
+| Cartões do Jean | 4 | 4 | 2 |
+| Voltas | 3 + 2 triagens | 0 | 1 do techlead (fase 2) + 1 fase do review |
+| Juiz | 7,25 | — | 8,3 |
+
+**O que se confirmou:**
+- A PO mandou as perguntas no cartão da SPEC. Foram três: ela acrescentou a das dependências, com o porquê.
+- O comentário do ok do plano ficou escrito no SPEC.md.
+- O "faz" das fases saiu inteiro, sem "…".
+- Uma fase por vez.
+- Nenhuma decisão foi atribuída ao Jean sem ele ter tomado. Mas a regra não foi posta à prova: a SPEC cobriu fechadas, dependências e repetição, e não sobrou comportamento para virar pendência.
+- Conferi o comando à mão e ele está certo: fechadas, arquivadas, dependência, recorrente, cópia da cópia e recusas (0, −1, 1.5, abc, 99).
+
+**Achados:**
+1. **O chat da atividade mandou um subagente em segundo plano e encerrou a resposta sem recomendar nada.** O diário mostrou "O Chat aguarda verificação…", e a recomendação só veio 70 s depois, numa segunda resposta paga. Remédio: o chat da atividade não usa `Agent` (ele lê os arquivos direto, que é a regra dele).
+2. **O campo "teste" das fases dizia só "`npm test` passa".** Os casos estavam na instrução. Por isso:
+   - a conferência dos valores do teste não teve o que conferir;
+   - o exemplo do cartão saiu vazio de sentido;
+   - o techlead julgou pela lista de critérios, e não pela de casos. Ele pegou C9/C11 na volta, mas deixou passar a linha de uso, que só o review achou (fase 3).
+
+   Remédio:
+   - `definir_fases` recusa o "teste" que só nomeia o comando, sem caso;
+   - a conferência dos valores também lê os literais entre crases da lista "casos cobrindo" da instrução.
+3. **A documentação de fundo perdeu a `.IA`.** O documentador diz que criou `.IA/README.md` e `.IA/ARMADILHAS.md`, mas a `.IA` do Laboratório é ignorada pelo git (`.git/info/exclude`), e o patch só levou `CLAUDE.md` e `AGENTS.md`. Esses dois apontam para um `.IA/README.md` que não existe. O patch ficou como pendência manual "para você revisar". Remédio: o documentador escreve só no que o git versiona, ou a ponte inclui no patch a `.IA` não versionada. Num projeto sem ambiente, de branch local, o patch pode ir commitado na própria branch da atividade.
+4. **Redator:**
+   - Ele escreveu "O dev devolveu a fase 2", quando foi o techlead.
+   - Ele inventou "você precisa validar se a fase…", e não havia nada para o Jean.
+   - Ele escreveu "documentou o README com custo de 0,28 dólares", em vez de dizer o que entrou no README.
+5. **A sessão de documentação tentou uma Skill de novo e foi negada** (como na `repetir`). Tirar a Skill da lista dessa sessão.
+
+**Aplicado depois da análise da quarta (07/11, madrugada):**
+- **Chat da atividade sem subagente** (`negadasNaConversa`, `ponte/conversa-projeto.mjs`). O principal e o do projeto continuam com eles.
+- **Casos da instrução:**
+  - A fase guarda a instrução do plano no primeiro disparo (`instrucaoDoPlano`), porque a reexecução com complemento a trocava.
+  - O pacote do techlead lista os casos da instrução ("cobrindo: a; b; c") para conferir um a um.
+  - A conferência dos valores lê o `teste` e esses casos.
+  - A descrição do campo `teste` de `definir_fases` pede os casos, não só "a suíte passa".
+- **Documentador com a `.IA` fora do git:**
+  - A worktree recebe uma cópia da `.IA` do clone.
+  - O que a sessão escreve nela volta ao clone, sem commit.
+  - O patch leva só o que o git versiona.
+- **Diário:** a volta de uma fase é do techlead ("O techlead devolveu a fase N ao dev").
+- **Redator:**
+  - Só diz que o Jean precisa fazer algo quando o texto pede.
+  - O custo não vira o assunto da frase.
+- **Sessão de documentação sem Skill.**
+- **Toda atividade abre na branch padrão, em dia** (pedido do Jean).
+  - Sem base declarada, vale `origin/HEAD` ou `main`/`master`.
+  - Sem remoto, só o checkout.

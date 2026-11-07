@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-07 00:00
+Toda atividade abre na branch padrão, em dia (sem base declarada: `origin/HEAD` ou `main`/`master`); a branch dela nasce dali.
+O `teste` da fase lista os casos, não só "a suíte passa". O pacote de executar_fase traz os casos da instrução do plano ("cobrindo: a; b"), mesmo após complemento: confira um a um.
+
 ## 2026-11-06 22:30
 "Decisão do Jean" é só o que ele respondeu ou escreveu no ok. Comportamento visível que a SPEC não decide (outro comando agindo sobre o que a atividade criou) vira pendência de produto do Jean, não regra no README.
 PO: duas ou três decisões que o Jean pediu para tomar junto e que não dependem uma da outra vão em `perguntas` do aprovar_spec, num cartão só, e não em perguntar_ao_jean uma atrás da outra. O comentário do ok do plano também fica escrito no SPEC.md.

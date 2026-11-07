@@ -262,6 +262,33 @@ await verificar('(4) deploy do Jean (DKT): sem commit e sem push — diff em obs
   }
 })
 
+await verificar('(4b) 06/11: .IA fora do git (exclude): a worktree recebe a cópia, o que a sessão escreve nela volta ao clone, o patch leva só o versionado', async () => {
+  const c = montarCenario()
+  try {
+    g(c.repo, ['rm', '-q', '-r', '--cached', 'docs/.IA'])
+    g(c.repo, ['commit', '-q', '-m', 'tira a .IA do git'])
+    writeFileSync(join(c.repo, '.git', 'info', 'exclude'), 'docs/.IA/\n', 'utf8')
+    let viuOIndice = false
+    const base = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- criar() é o único jeito de nascer tarefa\n', 'CLAUDE.md': '# Repo\n\nRegras.\n\n- veja .IA\n' })
+    const rodarSessao = async (args) => {
+      viuOIndice = existsSync(join(args.cwd, 'docs', '.IA', 'README.md'))
+      return base.rodarSessao(args)
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'jean' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(viuOIndice, 'a sessão, na worktree, enxerga a .IA que o clone tem')
+    assert(readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').includes('criar()'), 'o que ela escreveu na .IA foi gravado no clone')
+    assert(g(c.repo, ['status', '--porcelain']) === '', 'o clone continua limpo para o git')
+    const arquivo = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(arquivo.includes('Arquivos: `CLAUDE.md`\n') && !arquivo.includes('diff --git a/docs/.IA'), `o patch leva só o que o git versiona:\n${arquivo}`)
+    const local = c.eventos.find((e) => e.event === 'documentacao' && e.local)
+    assert(local && local.arquivos.includes('docs/.IA/ARMADILHAS.md'), `sai o evento da .IA local: ${JSON.stringify(c.eventos)}`)
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('não é versionada'), 'o historico.md diz que a .IA foi gravada direto no clone')
+  } finally {
+    c.limpar()
+  }
+})
+
 await verificar('(5) fechar() espera a fila; erro na sessão vira documentador-erro e a fila segue; somenteLeitura e pasta sem para-documentar.md viram documentador-pulou', async () => {
   const c = montarCenario()
   try {

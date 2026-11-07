@@ -64,7 +64,7 @@ import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
-import { avisoDeValoresAusentes, valoresAusentesDoDiff, valoresCitadosNoTeste } from './valoresDoTeste'
+import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, textoParaValores, valoresAusentesDoDiff, valoresCitadosNoTeste } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
 import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
@@ -5023,11 +5023,16 @@ function avancarParaOrigin(pasta: string, base: string): { ok: boolean; saida: s
  */
 export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): string[] {
   const alvos = ehMultiRepo(opts.projeto)
-    ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo), multi: true }))
-    : [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a), multi: false }]
+    ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, declarada: baseDoRepositorio(a, repo), multi: true }))
+    : [{ nome: 'projeto', pasta: opts.projeto.pasta, declarada: branchBaseDaAtividade(opts, a), multi: false }]
   const linhas: string[] = []
-  for (const { nome, pasta, base, multi } of alvos) {
-    if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok || !git(pasta, ['remote', 'get-url', 'origin']).ok) continue
+  for (const { nome, pasta, declarada, multi } of alvos) {
+    if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok) continue
+    // Decisão do Jean (06/11, terceira atividade teste): TODA atividade abre na branch padrão, em dia. O Laboratório não declara
+    // base nem tem remoto, e a atividade `duplicar` nasceu em cima da branch da `repetir`, onde o clone tinha ficado. Sem base
+    // declarada vale a branch padrão do clone; sem `origin`, só o checkout (não há o que puxar).
+    const temOrigin = git(pasta, ['remote', 'get-url', 'origin']).ok
+    const base = declarada ?? branchPadraoDoClone(pasta)
     // Bloco 6: repositório com `partir_de` — o discovery lê o código da branch de onde a da atividade vai nascer, não o da base
     // (23/10: uma sub-atividade leu o arquivo da base e concluiu "falso-positivo" porque o código estava na branch do PR).
     const refPartirDe = multi ? a.partirDe?.[nome] : undefined
@@ -5058,7 +5063,7 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
         linhas.push(`⚠ ${nome}: está ${onde} (a base é \`${base}\`), não atualizei; a leitura pode estar velha`)
         continue
       }
-      git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+      if (temOrigin) git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
       const volta = irParaABase(pasta, base)
       if (!volta.ok) {
         linhas.push(`⚠ ${nome}: está ${onde} (a base é \`${base}\`), não consegui voltar à base (${volta.saida.split('\n')[0] || 'erro do git'}); a leitura pode estar velha`)
@@ -5076,6 +5081,7 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
       linhas.push(`⚠ ${nome}: ${mudados} ${mudados === 1 ? 'arquivo modificado' : 'arquivos modificados'}, não atualizei; a leitura pode estar velha`)
       continue
     }
+    if (!temOrigin) continue
     // Sem prompt de senha e sem ficar pendurado: rede ruim vira aviso em um minuto, não uma atividade parada.
     const busca = git(pasta, ['fetch', '-q', 'origin'], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
     if (!busca.ok) {
@@ -5098,6 +5104,17 @@ export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): s
     linhas.push(`${nome}: ${n} ${n === 1 ? 'commit trazido' : 'commits trazidos'}, agora em ${sha.ok ? sha.saida : '?'}`)
   }
   return linhas
+}
+
+/**
+ * A branch padrão de um clone que não declara base: a do `origin/HEAD` e, sem ela (clone sem remoto, como o Laboratório), a
+ * `main` ou a `master` local que existir. `undefined` quando nenhuma responde: aí o clone fica onde está.
+ */
+export function branchPadraoDoClone(pasta: string): string | undefined {
+  const remota = git(pasta, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  if (remota.ok && remota.saida.startsWith('origin/')) return remota.saida.slice('origin/'.length)
+  for (const nome of ['main', 'master']) if (git(pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${nome}`]).ok) return nome
+  return undefined
 }
 
 /** Rodada de teste (02/11): o clone vai para um commit fixo, com o HEAD solto. Só com a árvore limpa; o commit precisa existir. */
@@ -7440,7 +7457,7 @@ export function criarFerramentasArquiteta(
           }),
           // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
           pastaDaAtividade: atividade.pasta,
-          valoresDoTeste: valoresCitadosNoTeste(fase.teste ?? '')
+          valoresDoTeste: valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', fase.instrucaoDoPlano ?? fase.instrucao ?? ''))
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -7517,12 +7534,18 @@ export function criarFerramentasArquiteta(
         : ''
       // 06/11 (segunda atividade teste): o techlead aprovou a fase 1 sem as viradas de data que o teste do plano listava. Os valores
       // citados que o diff não tem vão no pacote; é conferência de texto, então avisa e não recusa.
-      const ausentes = valoresAusentesDoDiff(valoresCitadosNoTeste(fase.teste ?? ''), gitDiffHead(pastaDaFase).saida)
+      // 06/11 (quarta atividade teste): os casos que a instrução do PLANO lista também entram (o `teste` vinha só "npm test passa"),
+      // e o pacote os mostra um a um — a reexecução com complemento não os apaga, porque vêm de `instrucaoDoPlano`.
+      const faseAgora = atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase
+      const instrucaoDoPlano = faseAgora.instrucaoDoPlano ?? faseAgora.instrucao ?? ''
+      const ausentes = valoresAusentesDoDiff(valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', instrucaoDoPlano)), gitDiffHead(pastaDaFase).saida)
       const avisoDosValores = avisoDeValoresAusentes(ausentes)
       if (avisoDosValores) {
         opts.emitir({ event: 'valores-do-teste-ausentes', numero, valores: ausentes })
         blocoTeste += `\n\n⚠ ${avisoDosValores} Confira no diff antes de julgar "passou": caso do plano que falta é volta, não pendência.`
       }
+      const blocoDosCasos = blocoDosCasosDaInstrucao(casosDaInstrucao(instrucaoDoPlano))
+      if (blocoDosCasos) blocoTeste += `\n\n${blocoDosCasos}`
       return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste, blocoVerificacao, avisoBarrado, avisoDoTeste: montagem?.aviso ?? '' }
     } catch (err) {
       return { erro: `Não consegui rodar a fase ${numero}: ${String(err)}` }
@@ -8021,7 +8044,7 @@ export function criarFerramentasArquiteta(
                   .string()
                   .min(10)
                   .describe(
-                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou. Nada de "verificar se funcionou" — algo que você mesma consiga julgar com observar_projeto.'
+                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou. Nada de "verificar se funcionou" — algo que você mesma consiga julgar com observar_projeto. Liste os CASOS (entrada → o que sai), não só "a suíte passa": é o que o techlead confere no diff.'
                   ),
                 depende: z
                   .array(z.number().int().min(1))
@@ -8213,7 +8236,7 @@ export function criarFerramentasArquiteta(
                 teste: z
                   .string()
                   .describe(
-                    `COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou, até ${LIMITE_TESTE_FASE} caracteres. Escreva o comando ENTRE CRASES (ex.: \`node testar.mjs\`) — executar_fase roda esse comando sozinha ao fim da fase e devolve a saída junto com o relato do executor.`
+                    `COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou, até ${LIMITE_TESTE_FASE} caracteres. Escreva o comando ENTRE CRASES (ex.: \`node testar.mjs\`) — executar_fase roda esse comando sozinha ao fim da fase e devolve a saída junto com o relato do executor. Liste os CASOS (entrada → o que sai, datas e valores entre crases), não só "a suíte passa": é o que o techlead e a conferência dos valores cobram no diff.`
                   ),
                 depende: z
                   .array(z.number().int().min(1))
@@ -9497,7 +9520,7 @@ export function criarFerramentasArquiteta(
                 null,
                 false,
                 // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresCitadosNoTeste(p.fase.teste ?? '') },
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresCitadosNoTeste(textoParaValores(p.fase.teste ?? '', p.fase.instrucaoDoPlano ?? p.fase.instrucao ?? '')) },
                 branchBase
               )
             })

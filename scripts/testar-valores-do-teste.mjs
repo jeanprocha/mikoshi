@@ -55,6 +55,17 @@ ok(V.avisoDeValoresAusentes([]) === null, 'nada faltando: sem aviso')
 ok(/`1e9`/.test(V.avisoDeValoresAusentes(['1e9']) ?? ''), 'o aviso cita o valor entre crases')
 ok(igual(V.valoresAusentesDoDiff([], diff), []), 'teste sem valor citado: nada a conferir')
 
+// 06/11 (quarta atividade teste, `duplicar`): o `teste` dizia só "npm test passa"; os casos estavam na instrução.
+const instrucao =
+  'Acrescente em testar.mjs, junto dos casos de CLI, casos cobrindo: `duplicar 2` imprime a linha certa; `duplicar abc` escreve `erro: uso: tarefa duplicar <N>`; ' +
+  '`duplicar 99` escreve `erro: não existe a tarefa 99`, sai 1; e a linha de uso impressa pelo comando sem argumentos contém `duplicar`.\n\nDepois rode npm test.'
+const casos = V.casosDaInstrucao(instrucao)
+ok(casos.length === 4 && casos[3].startsWith('e a linha de uso'), 'os casos da instrução saem um por item, até o fim do parágrafo', JSON.stringify(casos))
+ok(igual(V.casosDaInstrucao('Faça o comando, sem lista de casos.'), []), 'instrução sem "cobrindo" não vira lista')
+const deTudo = V.valoresCitadosNoTeste(V.textoParaValores('`npm test` passa com 0 falhas', instrucao))
+ok(deTudo.includes('duplicar 2') === false && deTudo.includes('duplicar'), 'os valores incluem os da instrução (só os sem espaço, como no teste)', JSON.stringify(deTudo))
+ok(/confira cada um no diff/.test(V.blocoDosCasosDaInstrucao(casos)) && V.blocoDosCasosDaInstrucao([]) === '', 'o bloco do pacote lista os casos; sem casos, nada')
+
 // O gancho do dev importa estas duas pelo envelope.bundle.mjs.
 ok(typeof E.valoresAusentesDoDiff === 'function' && typeof E.avisoDeValoresAusentes === 'function', 'o envelope exporta a conferência para o gancho do dev')
 

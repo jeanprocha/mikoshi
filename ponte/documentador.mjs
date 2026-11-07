@@ -45,9 +45,9 @@
  * `rodarSessao`/`agora` são injetáveis só para `scripts/testar-documentador.mjs`; em produção é o `query()` de verdade.
  */
 import { execFileSync } from 'child_process'
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { isAbsolute, join, relative, resolve } from 'path'
+import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
 
@@ -172,6 +172,49 @@ export function prefixoDaIA(pastaRepositorio) {
   if (existsSync(join(pastaRepositorio, 'docs', '.IA'))) return 'docs/.IA'
   if (existsSync(join(pastaRepositorio, '.IA'))) return '.IA'
   return 'docs/.IA'
+}
+
+/**
+ * 06/11 (quarta atividade teste, `duplicar`): a `.IA` do Laboratório está no `.git/info/exclude` (projeto antigo). O git não a
+ * enxerga: a worktree temporária nasceu sem ela, o documentador escreveu `.IA/README.md` e `.IA/ARMADILHAS.md` lá, o `status`
+ * não os viu e a worktree foi descartada com eles — o patch só levou `CLAUDE.md` e `AGENTS.md`, apontando para um índice que
+ * não existe. Com a `.IA` fora do git ela é conhecimento LOCAL: a worktree recebe uma cópia antes da sessão, e o que a sessão
+ * escreveu volta ao clone direto, sem commit.
+ */
+export function iaForaDoGit(pastaRepositorio, prefixoIA) {
+  return git(pastaRepositorio, ['check-ignore', '-q', `${prefixoIA}/README.md`]).ok
+}
+
+/** Os arquivos da `.IA` (menos as partes locais) com o conteúdo: `{ 'README.md': '…' }`, relativos ao prefixo. Pura de leitura. */
+export function arquivosDaIA(raiz, prefixoIA) {
+  const base = join(raiz, prefixoIA)
+  const out = {}
+  if (!existsSync(base)) return out
+  const andar = (dir) => {
+    for (const nome of readdirSync(dir)) {
+      const cheio = join(dir, nome)
+      const rel = relative(base, cheio).replace(/\\/g, '/')
+      if (PARTES_LOCAIS_DA_IA.has(rel.split('/')[0])) continue
+      const st = statSync(cheio)
+      if (st.isDirectory()) andar(cheio)
+      else if (st.isFile() && st.size <= 512 * 1024) out[rel] = readFileSync(cheio, 'utf8')
+    }
+  }
+  andar(base)
+  return out
+}
+
+/** Grava em `destino/<prefixo>` os arquivos de `depois` que não existem ou mudaram em relação a `antes`. Devolve os caminhos gravados. */
+export function copiarIAMudada(antes, depois, destino, prefixoIA) {
+  const gravados = []
+  for (const [rel, conteudo] of Object.entries(depois)) {
+    if (antes[rel] === conteudo) continue
+    const alvo = join(destino, prefixoIA, rel)
+    mkdirSync(dirname(alvo), { recursive: true })
+    writeFileSync(alvo, conteudo, 'utf8')
+    gravados.push(`${prefixoIA}/${rel}`)
+  }
+  return gravados
 }
 
 /**
@@ -427,6 +470,10 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       }
       cwd = worktree
     }
+    // A `.IA` fora do git: a foto de antes vem do clone, e a worktree recebe uma cópia para a sessão ler o que já existe.
+    const iaLocal = iaForaDoGit(repo.pasta, prefixoIA)
+    const iaAntes = iaLocal ? arquivosDaIA(repo.pasta, prefixoIA) : {}
+    if (iaLocal && worktree) copiarIAMudada({}, iaAntes, worktree, prefixoIA)
 
     try {
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
@@ -475,6 +522,13 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         falhou({ slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}; ${destino}`.slice(0, 600), fora, custoUsd })
         anotarNoHistorico(dados, repo.nome, [`A sessão de documentação mudou arquivo FORA da base de conhecimento (${fora.map((f) => `\`${f}\``).join(', ')}) — nada foi commitado; ${destino}.`, '', `Custo: US$ ${custoUsd.toFixed(4)}.`])
         return
+      }
+      // A `.IA` fora do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e vai para o clone (sem commit).
+      const iaGravada = iaLocal ? copiarIAMudada(iaAntes, arquivosDaIA(cwd, prefixoIA), repo.pasta, prefixoIA) : []
+      if (iaGravada.length) {
+        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: iaGravada, commit: null, push: false, local: true, custoUsd: mudados.length ? 0 : custoUsd, naoDocumentei })
+        anotarNoHistorico(dados, repo.nome, [`${iaGravada.length} arquivo(s) da \`${prefixoIA}\` gravados direto no clone (a \`${prefixoIA}\` deste repositório não é versionada, então não há commit): ${iaGravada.map((m) => `\`${m}\``).join(', ')}.`])
+        if (!mudados.length) return
       }
       if (!mudados.length) {
         pulou(dados, repo.nome, 'a sessão não mudou nenhum arquivo da base de conhecimento', { custoUsd, naoDocumentei })

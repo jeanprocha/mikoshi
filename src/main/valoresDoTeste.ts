@@ -31,6 +31,32 @@ export function valoresCitadosNoTeste(teste: string): string[] {
   return [...out]
 }
 
+/**
+ * 06/11 (quarta atividade teste, `duplicar`): o campo `teste` das fases dizia só "`npm test` passa", e os casos estavam na
+ * instrução ("casos cobrindo: a; b; c"). Os casos que a instrução do plano lista, um por item: o trecho depois de "cobrindo"
+ * até o fim do parágrafo, cortado em ";". Sem a lista, nada (a instrução em prosa livre não vira checklist inventado).
+ */
+export function casosDaInstrucao(instrucao: string): string[] {
+  const m = /\bcobrindo\s*:?\s*([\s\S]*?)(?:\n\s*\n|$)/i.exec(instrucao)
+  if (!m) return []
+  return m[1]!
+    .split(';')
+    .map((c) => c.replace(/\s+/g, ' ').trim().replace(/[.;]$/, ''))
+    .filter((c) => c.length > 3)
+    .slice(0, 15)
+}
+
+/** O texto de onde saem os valores conferidos: o `teste` da fase e os casos que a instrução do plano lista. */
+export function textoParaValores(teste: string, instrucao: string): string {
+  return [teste, ...casosDaInstrucao(instrucao)].join('\n')
+}
+
+/** O bloco do pacote do techlead com os casos da instrução, para conferir um a um (ou vazio sem lista). */
+export function blocoDosCasosDaInstrucao(casos: readonly string[]): string {
+  if (!casos.length) return ''
+  return `Casos que a instrução do plano pede nesta fase — confira cada um no diff antes de julgar "passou" (caso que falta é volta, não pendência):\n${casos.map((c) => `- ${c}`).join('\n')}`
+}
+
 /** Os valores citados que nenhuma linha acrescentada do diff contém (comparação literal, com caixa). */
 export function valoresAusentesDoDiff(valores: readonly string[], diff: string): string[] {
   if (!valores.length) return []

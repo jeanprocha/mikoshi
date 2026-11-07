@@ -761,7 +761,9 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       // mensagem genérica que não é a do envelope (ver `permissao-negada-
       // pelo-sdk` mais abaixo). A Arquiteta já nega estas pelo nome
       // (`ponte-arquiteta.mjs`, `subagentes`); aqui era a porta que faltava.
-      disallowedTools: FERRAMENTAS_DE_HARNESS,
+      // 06/11 (terceira e quarta atividades teste): a sessão de documentação tentou abrir uma Skill nas duas e o envelope negou.
+      // Ela só escreve documento com Write/Edit: a Skill sai da lista dela antes de ser oferecida.
+      disallowedTools: papel === 'documentacao' ? [...FERRAMENTAS_DE_HARNESS, 'Skill'] : FERRAMENTAS_DE_HARNESS,
       // G.22: só no modo destacado (onde há envelope aqui). O caminho local
       // continua perguntando à Mikoshi pelo `canUseTool`, como sempre.
       // 06/11: a sessão do dev (não o revisor nem o observador) confere o rastro antes de entregar (`hookDoRastro`).

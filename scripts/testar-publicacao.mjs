@@ -693,6 +693,8 @@ try {
       git(p, 'add', '.')
       git(p, 'commit', '-q', '-m', 'base')
     }
+    // 07/11: a abertura leva todo clone limpo à base (decisão do Jean); a branch da atividade nasce DEPOIS dela, como na vida real.
+    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Emendar multi', objetivo: 'emendar no repositório certo' })
     const api = join(L.proj, 'api')
     git(api, 'checkout', '-q', '-b', 'feat/multi')
     writeFileSync(join(api, 'x.txt'), 'x\n')
@@ -702,7 +704,6 @@ try {
     writeFileSync(join(L.proj, 'ref', 'y.txt'), 'y\n')
     git(join(L.proj, 'ref'), 'add', 'y.txt')
     git(join(L.proj, 'ref'), 'commit', '-q', '-m', 'ref: ERRADA')
-    await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'pequeno', titulo: 'Emendar multi', objetivo: 'emendar no repositório certo' })
     L.gravarEstado({ branches: { api: 'feat/multi', ref: 'feat/multi' } })
     const refAntes = git(join(L.proj, 'ref'), 'rev-parse', 'HEAD')
     const semRepo = await L.chamarCru('corrigir_commit', { mensagem: 'feat: certa' })
