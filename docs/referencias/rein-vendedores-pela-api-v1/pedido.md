@@ -15,4 +15,4 @@ Como provar:
 - Pela API: `GET /api/v1/vendedores` do C7 devolve a mesma lista que a rota do Ctrl-e, menos os desativados.
 - A suíte inteira da Ctrle7Api, dizendo quais testes já falhavam antes.
 
-Não publique na homologação: esta atividade prova pelo preview. O merge da Api é na `homolog`, com o meu ok.
+A prova é pelo preview, e a publicação na homologação não é desta atividade. O merge é: no fim, peça o meu ok do merge da Api na `homolog` (o merge não publica nada).

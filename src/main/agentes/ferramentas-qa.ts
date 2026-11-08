@@ -233,6 +233,63 @@ export function tiposDaProva(pastaDaAtividade: string, prova: string): Array<'te
   return existsSync(join(resolve(pastaDaAtividade, rel), 'respostas-api.json')) ? ['tela', 'api'] : ['tela']
 }
 
+/**
+ * Onde a prova foi feita: o 1º `abrir` do `passos.json` (testar_na_tela), o `origem.json` (ver_tela) ou o `requisicao.json`
+ * (chamar_api). `null` quando a pasta não diz — aí ninguém é recusado.
+ */
+export function urlDaProva(pastaDaAtividade: string, prova: string): string | null {
+  const pasta = resolve(pastaDaAtividade, prova.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, ''))
+  const ler = (nome: string): Record<string, unknown> | null => {
+    try {
+      return JSON.parse(readFileSync(join(pasta, nome), 'utf8')) as Record<string, unknown>
+    } catch {
+      return null
+    }
+  }
+  const passos = ler('passos.json')?.passos
+  if (Array.isArray(passos)) {
+    const abrir = passos.find((p) => p && typeof p === 'object' && (p as { acao?: unknown }).acao === 'abrir') as { url?: unknown } | undefined
+    if (typeof abrir?.url === 'string') return abrir.url
+  }
+  for (const nome of ['origem.json', 'requisicao.json']) {
+    const url = ler(nome)?.url
+    if (typeof url === 'string') return url
+  }
+  return null
+}
+
+/**
+ * Rodada 1 da rein-vendedores-pela-api-v1 (08/11): o preview rodava dados de demonstração, a QA provou C1–C4 no teste05 — que roda
+ * o código PUBLICADO, não a branch — e aprovou; nenhuma prova de tela exercitou a mudança. Com o preview de pé numa atividade que
+ * mudou código, "passou" só vale com ao menos uma prova feita nele. Devolve os critérios de tela/API cujas provas (as que dizem a URL)
+ * foram todas feitas fora, com os hosts.
+ */
+export function criteriosProvadosForaDoPreview(
+  pastaDaAtividade: string,
+  criterios: ReadonlyArray<{ id: string; resultado: string; prova?: string }>,
+  preview: Pick<PreviewAtivo, 'url'>,
+  provaPorDe: (id: string) => string | undefined
+): Array<{ id: string; hosts: string[] }> {
+  let prefixo: string
+  try {
+    prefixo = new URL(preview.url).pathname.replace(/\/?$/, '/')
+  } catch {
+    return []
+  }
+  const noPreview = (url: string): boolean => {
+    try {
+      return new URL(url).pathname.startsWith(prefixo)
+    } catch {
+      return false
+    }
+  }
+  return criterios
+    .filter((c) => c.resultado === 'passou' && c.prova && provaPorDe(c.id) !== 'codigo')
+    .map((c) => ({ id: c.id, urls: pedacosDaProva(c.prova!).map((p) => urlDaProva(pastaDaAtividade, p)).filter((u): u is string => !!u) }))
+    .filter(({ urls }) => urls.length > 0 && !urls.some(noPreview))
+    .map(({ id, urls }) => ({ id, hosts: [...new Set(urls.map((u) => hostDe(u) ?? u))] }))
+}
+
 /** B1: a linha-resumo dos critérios de código no estado da QA (e no veredito) — eles não são dela. */
 export function linhaDosCriteriosDeCodigo(ids: readonly string[]): string {
   return `- Critérios de código (${ids.join(', ')}): ficam com o review e a conferência da publicação; não entram no seu veredito.`
@@ -560,6 +617,18 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     )
   }
   const provaPorDe = (id: string): string | undefined => spec.valor!.criterios.find((x) => x.id.toUpperCase() === id.trim().toUpperCase())?.provaPor
+  // Rodada 1 da rein-vendedores (08/11): prova no sistema hospedado não prova a branch. Só quando uma fase de código RODOU (sessionId):
+  // numa atividade de verificação, sem código, o hospedado roda o mesmo código e vale.
+  const previewDePe = lerPreviewAtivo(a.pasta)
+  const mudouCodigo = a.fases.some((f) => f.estado === 'ok' && !!f.sessionId && !f.documentacao && !f.so_comentario && f.tipo !== 'ambiente' && !f.medicao)
+  const foraDoPreview = previewDePe && mudouCodigo ? criteriosProvadosForaDoPreview(a.pasta, args.criterios, previewDePe, provaPorDe) : []
+  if (foraDoPreview.length) {
+    return recusa(
+      `${foraDoPreview.map((x) => `${x.id} (prova em ${x.hosts.join(', ')})`).join('; ')}: a prova foi feita fora do preview desta atividade (${previewDePe!.url}). ` +
+        'Só o preview roda o código da branch; o sistema hospedado roda o código publicado, e lá "passou" não prova a mudança. ' +
+        'Prove no preview. Se o preview não consegue mostrar o critério (dados de demonstração, por exemplo), o resultado é nao-provado, com o porquê: quem decide o que fazer é a Arquiteta, com o Jean. Nada foi gravado.'
+    )
+  }
   const codigoProvado = args.criterios.filter((c) => c.resultado === 'passou' && provaPorDe(c.id) === 'codigo').map((c) => c.id)
   // B3: os roteiros são conferidos ANTES de gravar qualquer arquivo — roteiro recusado recusa o veredito inteiro, com o que fazer em vez.
   const roteiros = args.roteiros?.length ? validarRoteirosDaQa(a.pasta, args.roteiros) : null

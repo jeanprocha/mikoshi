@@ -223,5 +223,40 @@ console.log('\n(8) 08/11 — rodada 0 dos vendedores: o vermelho que já existia
   ok('medir: sem pasta de provas, lista vazia', M.provasDeTelaComApi(join(pasta, 'nao-ha')).length === 0)
 }
 
+// (9) Rodada 1 da rein-vendedores (08/11): a QA provou no teste05 (código publicado) com o preview de pé; e o preview.json passa env.
+{
+  console.log('\n(9) prova fora do preview e env do preview.json')
+  const Q = await import(pathToFileURL((() => { const o = join(dir, 'qa9.mjs'); buildSync({ entryPoints: ['src/main/agentes/ferramentas-qa.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const pasta = mkdtempSync(join(DIST_TESTE, 'preview-0811-'))
+  const slug = 'rein-2026-11-08-vendedores-teste-1'
+  const prev = { url: `http://127.0.0.1:47840/preview/${slug}/` }
+  const gravar = (rel, nome, conteudo) => { mkdirSync(join(pasta, rel), { recursive: true }); writeFileSync(join(pasta, rel, nome), JSON.stringify(conteudo)) }
+  gravar('provas/tela-1', 'passos.json', { passos: [{ acao: 'abrir', url: 'https://cdn.rein.net.br/ctrle7/6.6.0/os?os=nova' }, { acao: 'esperar', ms: 1 }] })
+  gravar('provas/tela-2', 'passos.json', { passos: [{ acao: 'abrir', url: `http://127.0.0.1:47840/preview/${slug}/os?os=nova` }] })
+  gravar('provas/qa/1', 'origem.json', { url: 'https://cdn.rein.net.br/ctrle7/6.6.0/os?os=20' })
+  gravar('provas/qa/2', 'requisicao.json', { metodo: 'GET', url: `http://127.0.0.1:47840/preview/${slug}/api/v1/vendedores` })
+  mkdirSync(join(pasta, 'provas/tela-3'), { recursive: true })
+  ok('urlDaProva lê o 1º abrir do passos.json', Q.urlDaProva(pasta, 'provas/tela-1') === 'https://cdn.rein.net.br/ctrle7/6.6.0/os?os=nova')
+  ok('...o origem.json do ver_tela e o requisicao.json do chamar_api', Q.urlDaProva(pasta, 'provas/qa/1')?.endsWith('os=20') && Q.urlDaProva(pasta, 'provas/qa/2')?.includes('/preview/'))
+  ok('...e null quando a pasta não diz', Q.urlDaProva(pasta, 'provas/tela-3') === null)
+  const provaPor = (id) => ({ C1: 'api', C2: 'tela', C3: 'tela', C4: 'tela', C5: 'codigo' })[id]
+  const fora = Q.criteriosProvadosForaDoPreview(pasta, [
+    { id: 'C1', resultado: 'passou', prova: 'provas/qa/2' },
+    { id: 'C2', resultado: 'passou', prova: 'provas/tela-1' },
+    { id: 'C3', resultado: 'passou', prova: 'provas/tela-1, provas/tela-2' },
+    { id: 'C4', resultado: 'nao-provado' },
+    { id: 'C5', resultado: 'passou', prova: 'provas/qa/1' }
+  ], prev, provaPor)
+  ok('só o C2 (todas as provas no teste05) é apontado, com o host', fora.length === 1 && fora[0].id === 'C2' && fora[0].hosts.join() === 'cdn.rein.net.br', JSON.stringify(fora))
+  ok('prova sem URL não é recusada', Q.criteriosProvadosForaDoPreview(pasta, [{ id: 'C2', resultado: 'passou', prova: 'provas/tela-3' }], prev, provaPor).length === 0)
+
+  const P = await import(pathToFileURL((() => { const o = join(dir, 'preview.mjs'); buildSync({ entryPoints: ['src/main/preview.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const projeto = mkdtempSync(join(DIST_TESTE, 'projeto-0811-'))
+  mkdirSync(join(projeto, '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(projeto, '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'Ctrle7Web', comando: 'npm run preview:atividade', env: { PREVIEW_FONTE: 'ctrle', minusculo: 'x', NUMERO: 3 } }))
+  const cfg = P.lerConfigPreview(projeto)
+  ok('preview.json: env com nome em maiúsculas e valor texto passa; o resto cai', JSON.stringify(cfg.env) === '{"PREVIEW_FONTE":"ctrle"}', JSON.stringify(cfg))
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)

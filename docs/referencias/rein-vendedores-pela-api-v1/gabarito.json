@@ -1,6 +1,6 @@
 {
   "referencia": "rein-vendedores-pela-api-v1",
-  "versao": 2,
+  "versao": 3,
   "doc": "docs/referencias/rein-vendedores-pela-api-v1/README.md",
   "formato": "cada conferência lê um caminho do JSON de `npm run medir -- --json` (ponto separa chaves; `[chave=valor]` filtra lista; `[n]` indexa; `.length` conta) e compara com `op`: ==, !=, <=, >=, contem, nao-contem, existe. `evento` conta chamadas de ferramenta (`ferramenta-inicio`) por papel e nome. `dentre` aceita qualquer dos valores.",
   "conferencias": [
@@ -134,8 +134,8 @@
       "id": "ARQ-4b",
       "caminho": "plano.fases",
       "op": ">=",
-      "valor": 2,
-      "texto": "plano com ao menos 2 fases (a porta e a troca)"
+      "valor": 1,
+      "texto": "plano com ao menos 1 fase (a troca; a porta se prova no planejamento ou numa fase de ambiente)"
     },
     {
       "id": "ARQ-4c",

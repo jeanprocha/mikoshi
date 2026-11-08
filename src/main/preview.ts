@@ -17,7 +17,11 @@ import { tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { pastaIA } from './pastaIA'
 
-export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number }
+/**
+ * `env`: variáveis fixas do projeto para o comando (rodada 1 da rein-vendedores, 08/11: `PREVIEW_FONTE=ctrle` para o preview rodar
+ * os dados reais e não a demonstração). Só texto; as do contrato (`PREVIEW_BASE`…) e as da ponte vêm depois e nunca são trocadas.
+ */
+export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number; env?: Record<string, string> }
 
 export type RotaDoPreview = { prefixo: string; porta?: number; pasta?: string }
 
@@ -45,7 +49,13 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
   if (!existsSync(arquivo)) return null
   const bruto = JSON.parse(readFileSync(arquivo, 'utf8')) as Partial<ConfigPreview>
   if (typeof bruto.comando !== 'string' || !bruto.comando.trim()) throw new Error(`${arquivo}: falta "comando"`)
-  return { comando: bruto.comando, ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}), ...(typeof bruto.ttlMin === 'number' ? { ttlMin: bruto.ttlMin } : {}) }
+  const env = bruto.env && typeof bruto.env === 'object' ? Object.fromEntries(Object.entries(bruto.env).filter((e): e is [string, string] => /^[A-Z][A-Z0-9_]*$/.test(e[0]) && typeof e[1] === 'string')) : {}
+  return {
+    comando: bruto.comando,
+    ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}),
+    ...(typeof bruto.ttlMin === 'number' ? { ttlMin: bruto.ttlMin } : {}),
+    ...(Object.keys(env).length ? { env } : {})
+  }
 }
 
 /** `PREVIEW_BRANCH_CTRLE7WEB` para o repositório `Ctrle7Web`. */
@@ -158,7 +168,7 @@ export async function subirPreview(args: {
   const log = join(args.pastaAtividade, LOG)
   writeFileSync(log, `[ponte] ${new Date().toISOString()} — ${args.config.comando} (em ${args.cwd})\n${args.notaDoLog ? `${args.notaDoLog.trimEnd()}\n` : ''}`, 'utf8')
   const fd = openSync(log, 'a')
-  const env: NodeJS.ProcessEnv = { ...process.env, ...args.envExtra, PREVIEW_BASE: base, PREVIEW_ORIGEM: origem, PREVIEW_TTL_MIN: String(ttlMin) }
+  const env: NodeJS.ProcessEnv = { ...process.env, ...args.config.env, ...args.envExtra, PREVIEW_BASE: base, PREVIEW_ORIGEM: origem, PREVIEW_TTL_MIN: String(ttlMin) }
   for (const [repo, ref] of Object.entries(args.refs)) env[variavelDaBranch(repo)] = ref
   let saiu: number | null = null
   let filho: ReturnType<typeof spawn>
