@@ -292,3 +292,8 @@ O passo de tela que falha diz o que achou (DESABILITADO: falta preencher algo; O
 ## 2026-11-08 01:16
 A prova de tela guarda a sessão do login da atividade: só a primeira prova faz o login, as seguintes já abrem dentro (se a sessão cair, o login é refeito sozinho). A sessão some quando a atividade conclui ou é cancelada.
 O observador do observar_projeto roda em Haiku 5.5 com esforço baixo; o techlead, com esforço médio. A verificação do Ctrle7Web usa cache (vue-tsc incremental e eslint --cache): ~11 s por fase em vez de ~38 s.
+
+## 2026-11-08 02:01
+Plano em partes: toda recusa do definir_fases guarda o rascunho; corrija SÓ o que mudou com ajustar_plano (a fase pelo número e os campos novos; null apaga um campo), sem reescrever o plano inteiro.
+Suíte do review envelhecida por fases de código depois dele: a plataforma a roda sozinha no concluir_atividade (sem fase de medição). Vermelha, a recusa traz as últimas linhas para você comparar com a linha de base.
+O revisor roda com esforço médio.

@@ -841,6 +841,7 @@ const FERRAMENTAS_DO_CICLO = [
   'iniciar_atividade',
   'registrar_atividade',
   'definir_fases',
+  'ajustar_plano',
   'acrescentar_fase',
   'registrar_sub_atividade',
   'assumir_atividade',

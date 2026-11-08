@@ -92,5 +92,48 @@ console.log('\n(4) o contrato do executor na semente')
   ok('o "pode ser um pedido avulso (investigar…)" saiu', !c.includes('Pode ser um pedido avulso (investigar'))
 }
 
+console.log('\n(5) 08/11 manhã — o plano em partes, a suíte pela plataforma e o esforço do revisor')
+{
+  const F = await import(pathToFileURL((() => { const o = join(dir, 'fechamento.mjs'); buildSync({ entryPoints: ['src/main/agentes/ferramentas-fechamento.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const D = await import(pathToFileURL((() => { const o = join(dir, 'descricoes.mjs'); buildSync({ entryPoints: ['src/main/agentes/descricoes.ts'], bundle: true, format: 'esm', platform: 'node', outfile: o, logLevel: 'error' }); return o })()).href)
+  ok('o revisor (final e de fundo) roda com esforço médio', D.TETOS_DOS_AGENTES.esforcoDoRevisor === 'medium')
+
+  // o rascunho do plano
+  const pasta = mkdtempSync(join(dir, 'rascunho-'))
+  ok('sem rascunho: null', L.lerRascunhoDoPlano(pasta) === null)
+  const plano = { fases: [{ nome: 'Provar a porta', instrucao: 'x'.repeat(20), teste: 'y'.repeat(20), depende: [], tipo: 'ambiente', repositorio: 'Ctrle7Api' }, { nome: 'Chamadas', instrucao: 'a'.repeat(20), teste: 'b'.repeat(20), depende: [1], comoProvar: 'no preview' }], teste_final: 't'.repeat(20), criterios_aceite: 'c'.repeat(20) }
+  L.gravarRascunhoDoPlano(pasta, plano)
+  const lido = L.lerRascunhoDoPlano(pasta)
+  ok('o definir_fases (gravado ou recusado) deixa o rascunho', lido && lido.fases.length === 2)
+  const r = L.aplicarAjustesAoRascunho(lido, { ajustes: [{ numero: 1, repositorio: null }, { numero: 2, repositorio: 'Ctrle7Web', comoProvar: 'no hospedado' }] })
+  ok('a recusa da 6.4 corrigida em partes: a fase de ambiente perde o repositorio (null apaga) e a 2 ganha o dela', r.ok && !('repositorio' in r.args.fases[0]) && r.args.fases[1].repositorio === 'Ctrle7Web' && r.args.fases[1].comoProvar === 'no hospedado', JSON.stringify(r))
+  ok('...e o resto do plano fica intacto (nome, instrução, teste_final)', r.ok && r.args.fases[1].instrucao === 'a'.repeat(20) && r.args.teste_final === 't'.repeat(20) && r.args.fases[0].tipo === 'ambiente')
+  ok('o rascunho no disco não muda com o ajuste (quem grava de novo é o definir_fases, ao passar)', L.lerRascunhoDoPlano(pasta).fases[0].repositorio === 'Ctrle7Api')
+  const fora = L.aplicarAjustesAoRascunho(lido, { ajustes: [{ numero: 5, nome: 'zz' }] })
+  ok('fase que não existe no rascunho: recusa dizendo quantas há', !fora.ok && fora.motivo.includes('2 fase(s)'), JSON.stringify(fora))
+  const tirada = L.aplicarAjustesAoRascunho(lido, { ajustes: [{ numero: 1, remover: true }] })
+  ok('remover tira a fase', tirada.ok && tirada.args.fases.length === 1 && tirada.args.fases[0].nome === 'Chamadas')
+  ok('tirar todas: recusa', !L.aplicarAjustesAoRascunho(lido, { ajustes: [{ numero: 1, remover: true }, { numero: 2, remover: true }] }).ok)
+  ok('sem nada a ajustar: recusa', !L.aplicarAjustesAoRascunho(lido, {}).ok)
+  const topo = L.aplicarAjustesAoRascunho(lido, { criterios_aceite: 'novo critério de aceite' })
+  ok('campo do plano (criterios_aceite) também se ajusta sozinho', topo.ok && topo.args.criterios_aceite === 'novo critério de aceite' && topo.args.fases.length === 2)
+  ok('a dica que vai em toda recusa do definir_fases cita o ajustar_plano', L.DICA_DO_RASCUNHO.includes('ajustar_plano') && L.DICA_DO_RASCUNHO.includes('sem reescrever'))
+
+  // a suíte medida pela plataforma
+  const fase = (numero, repositorio, concluidaEmIso, extra = {}) => ({ numero, repositorio, estado: 'ok', concluidaEmIso, arquivosTocados: ['a.ts'], ...extra })
+  const base = { suiteDoReview: { estado: 'rodada', texto: '2103', em: '2026-11-08T00:00:00Z' }, fases: [fase(7, 'Ctrle7Web', '2026-11-08T00:22:00Z'), fase(9, 'Ctrle7Web', '2026-11-08T00:53:00Z')] }
+  const tem = () => true
+  const v = F.reposComSuiteVelha(base, tem)
+  ok('as fases 7 e 9 depois do review envelhecem a suíte do Ctrle7Web', v.faltam.length === 1 && v.faltam[0] === 'Ctrle7Web' && v.fases.join() === '7,9', JSON.stringify(v))
+  ok('...e o texto antigo continua valendo enquanto ninguém mediu', F.suiteVelhaNoMerge(base, tem)?.includes('anterior às fases 7, 9'))
+  const medida = { ...base, suitesMedidas: [{ repositorio: 'Ctrle7Web', em: '2026-11-08T01:07:50Z', comando: 'npm test', codigo: 0, ms: 156000, resumo: '2115 passed' }] }
+  ok('a suíte que a plataforma rodou depois da última fase, verde, cobre o repositório', F.reposComSuiteVelha(medida, tem).faltam.length === 0 && F.suiteVelhaNoMerge(medida, tem) === null)
+  const vermelha = { ...base, suitesMedidas: [{ ...medida.suitesMedidas[0], codigo: 1 }] }
+  ok('vermelha não cobre', F.reposComSuiteVelha(vermelha, tem).faltam.length === 1)
+  const antiga = { ...base, suitesMedidas: [{ ...medida.suitesMedidas[0], em: '2026-11-08T00:30:00Z' }] }
+  ok('medida antes da última fase de código não cobre', F.reposComSuiteVelha(antiga, tem).faltam.length === 1)
+  ok('sem suíte do review rodada não há o que envelhecer', F.reposComSuiteVelha({ ...base, suiteDoReview: undefined }, tem).faltam.length === 0)
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)

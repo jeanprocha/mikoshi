@@ -136,6 +136,8 @@ export const TETOS_DOS_AGENTES = {
    * as três verdes e com o mesmo diff na essência. Para quem executa uma instrução fechada, raciocinar mais só custa tempo.
    */
   esforcoDoDev: 'low' as const,
+  /** 08/11: o esforço do revisor (final e de fundo) — médio: o review da 6.4 em 295 s, contra 386 s no alto, com os mesmos achados. */
+  esforcoDoRevisor: 'medium' as const,
   /**
    * Avaliação de 30/10 (C3, techlead): `julgar_fase.teste_nao_rodou_porque` — a outra evidência que o techlead cita quando o teste da
    * fase NÃO iniciou (exit 255/127, ou falha em menos de 1 s) e ainda assim ele aprova.

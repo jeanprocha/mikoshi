@@ -1057,6 +1057,11 @@ export type Atividade = {
    */
   suiteDoReview?: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string; em: string }
   /**
+   * 08/11 (6.4 da REIN): a suíte que a PLATAFORMA rodou no fechamento, por repositório, quando a do review envelheceu (fases de código
+   * depois dele). Antes era uma fase de medição — perna de techlead e dev para um `npm test`: ~9,5 min por uma medida de 2,6.
+   */
+  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string }>
+  /**
    * Avaliação de 30/10 (C4, PO): quantas vezes a PO OLHOU a experiência (`ver_tela`, `chamar_api`) nesta atividade — 0 em 4 atividades
    * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
    * e houver onde olhar (ficha do navegador ou API conhecida). Gravado por `registrarOlhadaNaExperiencia`.
@@ -3104,6 +3109,14 @@ export class AtividadeService {
     if (!a) return
     const atual = a.experienciaOlhada ?? { verTela: 0, chamarApi: 0 }
     a.experienciaOlhada = { ...atual, [qual]: (atual[qual] ?? 0) + 1 }
+    this.salvar(a)
+  }
+
+  /** 08/11: a suíte que a plataforma rodou no fechamento (ver `Atividade.suitesMedidas`). */
+  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string }): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.suitesMedidas = [...(a.suitesMedidas ?? []), { ...m, resumo: m.resumo.slice(-800), em: new Date().toISOString() }]
     this.salvar(a)
   }
 

@@ -1959,3 +1959,64 @@ export function comandoDeFumaca(pastaIA: string, ambienteDaAtividade?: string): 
   }
   return null
 }
+
+/**
+ * 08/11 (6.4 da REIN): o rascunho do plano. Cada `definir_fases` (gravado OU recusado) guarda os argumentos aqui, e o `ajustar_plano`
+ * aplica só o que muda por cima dele. Na 6.4 a Arquiteta escreveu o plano inteiro (18 KB, ~95 s) quatro vezes: duas por recusa de forma
+ * (o `repositorio` de uma fase) e uma para trocar o texto de um `comoProvar`.
+ */
+const ARQUIVO_RASCUNHO_DO_PLANO = 'plano-rascunho.json'
+
+export const DICA_DO_RASCUNHO =
+  'O rascunho deste plano ficou guardado: corrija SÓ o que a recusa diz com ajustar_plano (a fase pelo número e os campos novos), sem reescrever o plano inteiro.'
+
+export function gravarRascunhoDoPlano(pastaDaAtividade: string, args: unknown): void {
+  try {
+    escreverAtomico(join(pastaDaAtividade, ARQUIVO_RASCUNHO_DO_PLANO), JSON.stringify(args, null, 2))
+  } catch {
+    // sem rascunho, o ajustar_plano pede o plano inteiro de novo
+  }
+}
+
+export function lerRascunhoDoPlano(pastaDaAtividade: string): Record<string, unknown> | null {
+  try {
+    const caminho = join(pastaDaAtividade, ARQUIVO_RASCUNHO_DO_PLANO)
+    if (!existsSync(caminho)) return null
+    const r = JSON.parse(readFileSync(caminho, 'utf8')) as unknown
+    return r && typeof r === 'object' && Array.isArray((r as { fases?: unknown }).fases) ? (r as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+export type AjusteDoPlano = { numero: number; remover?: boolean } & Record<string, unknown>
+
+/** Aplica os ajustes ao rascunho: cada fase pelo número (posição), `null` apaga o campo, `remover` tira a fase. Puro. */
+export function aplicarAjustesAoRascunho(
+  rascunho: Record<string, unknown>,
+  mudancas: { ajustes?: readonly AjusteDoPlano[]; teste_final?: string; criterios_aceite?: string; escopo_de_teste?: string; qa?: unknown }
+): { ok: true; args: Record<string, unknown> } | { ok: false; motivo: string } {
+  const args = JSON.parse(JSON.stringify(rascunho)) as Record<string, unknown> & { fases: Array<Record<string, unknown>> }
+  const nada = !mudancas.ajustes?.length && mudancas.teste_final === undefined && mudancas.criterios_aceite === undefined && mudancas.escopo_de_teste === undefined && mudancas.qa === undefined
+  if (nada) return { ok: false, motivo: 'nenhum ajuste: diga as fases que mudam (ajustes) ou os campos do plano (teste_final, criterios_aceite, escopo_de_teste, qa).' }
+  const remover = new Set<number>()
+  for (const a of mudancas.ajustes ?? []) {
+    const fase = args.fases[a.numero - 1]
+    if (!fase) return { ok: false, motivo: `o rascunho tem ${args.fases.length} fase(s): não existe a fase ${a.numero}.` }
+    if (a.remover) {
+      remover.add(a.numero - 1)
+      continue
+    }
+    for (const [campo, valor] of Object.entries(a)) {
+      if (campo === 'numero' || campo === 'remover' || valor === undefined) continue
+      if (valor === null) delete fase[campo]
+      else fase[campo] = valor
+    }
+  }
+  args.fases = args.fases.filter((_, i) => !remover.has(i))
+  if (!args.fases.length) return { ok: false, motivo: 'os ajustes tiraram todas as fases: um plano precisa de ao menos uma.' }
+  for (const campo of ['teste_final', 'criterios_aceite', 'escopo_de_teste', 'qa'] as const) {
+    if (mudancas[campo] !== undefined) args[campo] = mudancas[campo]
+  }
+  return { ok: true, args }
+}

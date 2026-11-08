@@ -2930,6 +2930,12 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     // (qa.modelo, 08/11) Sonnet 5.5 sem motivo é recusado antes de gravar — o padrão é o Haiku 5.5.
     const haikuSemMotivo = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar com o login da ficha (admin), abrir /os?id=17 e ver "Pendência no Ctrl-e" na doca' })], ...planoR0, qa: { modelo: 'claude-sonnet-5-5' } })
     ok('(qa.modelo) qa.modelo claude-sonnet-5-5 sem motivo_do_modelo: recusa dizendo que o padrão é o Haiku 5.5; nada gravado', haikuSemMotivo.erro && haikuSemMotivo.texto.includes('qa.modelo claude-sonnet-5-5 pede qa.motivo_do_modelo') && LR.ativ().fases.length === 0, haikuSemMotivo.texto)
+    // 08/11 (6.4 da REIN): a recusa guarda o rascunho e o ajustar_plano corrige SÓ o que ela disse, pelo mesmo caminho de gravação.
+    ok('(ajustar_plano) a recusa do definir_fases aponta o ajustar_plano', haikuSemMotivo.texto.includes('ajustar_plano'), haikuSemMotivo.texto)
+    const ajustado = await LR.chamarCompleto('ajustar_plano', { qa: { modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'a prova lê um relatório longo' } })
+    ok('(ajustar_plano) só o qa corrigido sobre o rascunho recusado: o plano é gravado com as 2 fases e o motivo', !ajustado.erro && LR.ativ().fases.length === 2 && LR.json('plano.json').qa.motivoDoModelo === 'a prova lê um relatório longo', ajustado.texto)
+    const semRascunhoMas = await LR.chamarCompleto('ajustar_plano', { ajustes: [{ numero: 9, nome: 'não existe' }] })
+    ok('(ajustar_plano) fase que o rascunho não tem é recusada sem mexer no plano gravado', semRascunhoMas.erro && semRascunhoMas.texto.includes('não existe a fase 9') && LR.ativ().fases.length === 2, semRascunhoMas.texto)
     const modeloErrado = triagemMod.decidirModeloDaQa({ modelo: 'claude-opus-5-5' })
     ok('(qa.modelo) decidirModeloDaQa (puro): modelo fora da lista é recusado; sem pedido é Haiku 5.5; Sonnet 5.5 com motivo passa', !modeloErrado.ok && modeloErrado.erro.includes('claude-haiku-5-5 ou claude-sonnet-5-5') && triagemMod.decidirModeloDaQa().qa.modelo === 'claude-haiku-5-5' && triagemMod.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'duas provas de tela' }).qa.motivoDoModelo === 'duas provas de tela')
     // (D1)(K)(qa.modelo) o plano gravado: aviso do login da ficha com preview; C4 é documentação; qa.modelo no plano.json.

@@ -306,31 +306,46 @@ export const PEDIDO_DA_LINHA_DA_SUITE =
  * `temSuite`: o repositório declara comando de teste (o de outra equipe, sem suíte, não tem o que medir).
  */
 export function suiteVelhaNoMerge(
-  a: Pick<Atividade, 'fases' | 'suiteDoReview'>,
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'suitesMedidas'>,
   temSuite: (repositorio: string | undefined) => boolean
 ): string | null {
+  const v = reposComSuiteVelha(a, temSuite)
+  if (!v.faltam.length) return null
+  return (
+    `a suíte do review é anterior às fases ${v.fases.join(', ')}, e nada mediu ${v.faltam.map((r) => r || 'o projeto').join(', ')} depois delas. ` +
+    'Acrescente uma fase de medição por repositório (acrescentar_fase com medicao: true, origem review, teste com a suíte inteira), compare com a linha de base e peça o merge depois.'
+  )
+}
+
+/**
+ * Os repositórios cuja suíte envelheceu depois do review (e as fases de código que a envelheceram). Uma medição cobre o repositório
+ * quando veio depois da última mudança: a fase de medição ok ou, desde 08/11, a suíte que a plataforma rodou no fechamento com saída 0.
+ */
+export function reposComSuiteVelha(
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'suitesMedidas'>,
+  temSuite: (repositorio: string | undefined) => boolean
+): { fases: number[]; faltam: string[] } {
+  const nada = { fases: [], faltam: [] }
   const desde = a.suiteDoReview?.estado === 'rodada' ? a.suiteDoReview.em : ''
-  if (!desde) return null
+  if (!desde) return nada
   // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
   // Fase que não tocou arquivo não envelhece a suíte.
   const semDiff = (f: Atividade['fases'][number]): boolean => Array.isArray(f.arquivosTocados) && f.arquivosTocados.length === 0
   const mudaram = a.fases.filter(
     (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
   )
-  if (!mudaram.length) return null
+  if (!mudaram.length) return nada
   const faltam = [...new Set(mudaram.map((f) => f.repositorio ?? ''))].filter((repo) => {
     const ultima = mudaram.filter((f) => (f.repositorio ?? '') === repo).map((f) => f.concluidaEmIso as string).sort().pop() as string
     // Medição fechada antes de 06/11 não tem `concluidaEmIso`; a hora em que foi acrescentada basta, porque ela só roda depois de nascer.
-    return !a.fases.some((m) => {
+    const porFase = a.fases.some((m) => {
       const hora = m.concluidaEmIso ?? m.acrescentadaEm
       return m.medicao === true && m.estado === 'ok' && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
     })
+    const pelaPlataforma = (a.suitesMedidas ?? []).some((s) => s.repositorio === repo && s.codigo === 0 && s.em >= ultima)
+    return !porFase && !pelaPlataforma
   })
-  if (!faltam.length) return null
-  return (
-    `a suíte do review é anterior às fases ${mudaram.map((f) => f.numero).join(', ')}, e nada mediu ${faltam.map((r) => r || 'o projeto').join(', ')} depois delas. ` +
-    'Acrescente uma fase de medição por repositório (acrescentar_fase com medicao: true, origem review, teste com a suíte inteira), compare com a linha de base e peça o merge depois.'
-  )
+  return faltam.length ? { fases: mudaram.map((f) => f.numero), faltam } : nada
 }
 
 /**

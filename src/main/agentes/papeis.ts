@@ -105,6 +105,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'consultar_ambiente',
     'simular_guarda',
     'definir_fases',
+    // 08/11: corrigir o plano em partes, sobre o rascunho do último definir_fases.
+    'ajustar_plano',
     'aprovar_plano',
     'perguntar_ao_jean',
     'anotar_no_caderno',

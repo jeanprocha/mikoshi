@@ -161,6 +161,10 @@ import {
   gravarBaseDaVerificacao,
   lerBaseDaVerificacao,
   conferirRespostaAoDev,
+  gravarRascunhoDoPlano,
+  lerRascunhoDoPlano,
+  aplicarAjustesAoRascunho,
+  DICA_DO_RASCUNHO,
   gravarPacoteDaFase,
   gruposEntreRepositorios,
   julgarFase,
@@ -245,6 +249,7 @@ import {
   recusaDeConferenciaSemProva,
   suiteDoReviewPendente,
   suiteVelhaNoMerge,
+  reposComSuiteVelha,
   suiteDoVeredito,
   type RepositorioParaDocumentar
 } from './agentes/ferramentas-fechamento'
@@ -367,6 +372,9 @@ const OBSERVAR_TIMEOUT_MS = 60_000
  * o bastante para título e objetivo. O discovery acontece dentro da atividade.
  */
 const LIMITE_OBSERVACOES_SEM_ATIVIDADE = 3
+/** 08/11: a suíte inteira que a plataforma roda no fechamento (a do Ctrle7Web: 2115 testes em ~2,6 min na VPS). */
+const TEMPO_DA_SUITE_NO_FECHAMENTO_MS = 20 * 60_000
+
 /** Comando de TESTE do projeto (G23 §2) tem tempo maior — suíte real demora. */
 const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 
@@ -1838,6 +1846,9 @@ function rodarExecutor(
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         // 08/11 (6.4 da REIN): o dev de fase EXECUTA, não raciocina o desenho — esforço baixo corta o tempo de cada rodada.
         ...(comVigiaDeImpasse || extra.observador ? { esforco: TETOS_DOS_AGENTES.esforcoDoDev } : {}),
+        // 08/11: o review final da 6.4 repetido — Opus 5 695 s; Opus 5.5 386 s; Opus 5.5 com esforço médio 295 s, com os mesmos achados
+        // (inclusive o defeito do Cancelar que o review original não viu). Vale para o revisor final e o de fundo.
+        ...(somenteLeitura && !extra.observador && !extra.fase ? { esforco: TETOS_DOS_AGENTES.esforcoDoRevisor } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.valoresDoTeste?.length ? { valoresDoTeste: extra.valoresDoTeste } : {}),
@@ -5888,10 +5899,35 @@ async function mergeComOkDoJean(
   if (foraDoCommit) return { ok: false, mensagem: `Antes do cartão de merge: ${foraDoCommit} A atividade continua aberta.` }
   const reloads = Object.entries(a.reloadsPendentes ?? {})
   if (reloads.length) return { ok: false, mensagem: `Antes do cartão de merge: falta o reload em ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}, e a prova na tela não vale sem ele. Peça ao Jean por executar_no_ambiente. A atividade continua aberta.` }
-  const suiteVelha = suiteVelhaNoMerge(a, (nome) => {
+  const temSuite = (nome: string | undefined): boolean => {
     const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
     return comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta).length > 0
-  })
+  }
+  // 08/11 (6.4 da REIN): a suíte que envelheceu depois do review é medida AQUI, pela plataforma — antes era a fase de medição (uma perna
+  // de techlead e dev só para o `npm test`, mais uma perna nova de fechamento: ~9,5 min por uma medida de 2,6). Vermelha, volta à Arquiteta.
+  const velha = reposComSuiteVelha(a, temSuite)
+  for (const nome of velha.faltam) {
+    const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
+    const pasta = repo?.pasta ?? opts.projeto.pasta
+    const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
+    if (!comando) continue
+    const inicio = Date.now()
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
+    const { saida, codigo } = await executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
+    const ms = Date.now() - inicio
+    const resumo = saida.split('\n').slice(-20).join('\n')
+    atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo })
+    opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
+    if (codigo !== 0) {
+      return {
+        ok: false,
+        mensagem:
+          `Antes do cartão de merge: a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(ms / 1000)} s) e ela saiu ${codigo}:\n\n\`\`\`\n${resumo.slice(-1200)}\n\`\`\`\n\n` +
+          'Compare com a linha de base do review: falha nova é correção (acrescentar_fase), falha que já existia vai ao Jean. A atividade continua aberta.'
+      }
+    }
+  }
+  const suiteVelha = suiteVelhaNoMerge(atividades.obterAtiva() ?? a, temSuite)
   if (suiteVelha) return { ok: false, mensagem: `Antes do cartão de merge: ${suiteVelha} A atividade continua aberta.` }
 
   // Decisão do Jean (2026-10-24): a imagem que falta é achada ANTES do cartão — ele não aprova o merge para vê-lo falhar
@@ -7943,6 +7979,20 @@ export function criarFerramentasArquiteta(
     return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
   }
 
+  // 08/11 (6.4 da REIN): o núcleo do `definir_fases` — o `ajustar_plano` chama o mesmo caminho (todas as recusas, a gravação).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let definirFasesCore: ((args: any) => Promise<ReturnType<typeof texto> | ReturnType<typeof erro>>) | null = null
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const comRascunho = async (args: any): Promise<ReturnType<typeof texto> | ReturnType<typeof erro>> => {
+    const ativa = atividades.obterAtiva()
+    if (ativa) gravarRascunhoDoPlano(ativa.pasta, args)
+    const r = await definirFasesCore!(args)
+    if (!ativa || !('isError' in r)) return r
+    const ultimo = r.content.at(-1)
+    if (ultimo) ultimo.text = `${ultimo.text}\n\n${DICA_DO_RASCUNHO}`
+    return r
+  }
+
   return criarServidorEstrito({
     name: 'arquiteta',
     version: '0.1.0',
@@ -8261,7 +8311,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'definir_fases',
-        'Grava o PLANO da atividade ativa, substituindo o que houver. Recusa antes do ok do Jean na SPEC (aprovar_spec) — salvo SPEC trivial, com spec_trivial. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.' + ACRESCIMO_DEFINIR_FASES,
+        'Grava o PLANO da atividade ativa, substituindo o que houver. Para corrigir poucos campos depois (uma recusa de forma, um texto), use ajustar_plano, que manda só o que muda. Recusa antes do ok do Jean na SPEC (aprovar_spec) — salvo SPEC trivial, com spec_trivial. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.' + ACRESCIMO_DEFINIR_FASES,
         {
           fases: z
             .array(
@@ -8352,7 +8402,7 @@ export function criarFerramentasArquiteta(
             ),
           branch: campoRenomearBranch
         },
-        async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch, qa }) => {
+        (definirFasesCore = async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch, qa }) => {
           // Bloco 6: o nome é conferido antes de gravar o plano (inválido não deixa efeito); a troca vem depois, com o plano gravado.
           if (branch !== undefined) {
             const invalido = validarNomeDeBranch(branch)
@@ -8441,7 +8491,7 @@ export function criarFerramentasArquiteta(
               : ''
           const notaDoPlano =
             `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
-            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-haiku-5-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão; Haiku só com qa.modelo e motivo_do_modelo)'}.` : '') +
+            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-haiku-5-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão)'}.` : '') +
             avisoDoContratoPendente +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
             (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
@@ -8453,6 +8503,53 @@ export function criarFerramentasArquiteta(
           if (branch === undefined) return texto(`${mensagemDoPlano}${notaDoPlano}`)
           const troca = renomearBranchDaAtividade(opts, atividades, branch)
           return troca.ok ? texto(`${mensagemDoPlano}${notaDoPlano}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${mensagemDoPlano}${notaDoPlano}`)
+        }) && comRascunho
+      ),
+
+      tool(
+        'ajustar_plano',
+        'Corrige o plano mandando SÓ o que muda — sobre o último definir_fases desta atividade (gravado ou recusado), que a plataforma guardou. Use depois de uma recusa de forma ("diga o repositorio da fase 2") ou para trocar poucos campos antes do gate: cada fase por "numero" (a posição dela no plano), com os campos novos; "null" apaga um campo opcional (ex.: repositorio de uma fase de ambiente). O resultado passa pelas MESMAS recusas e gravação do definir_fases. Reescrever o plano inteiro (18 KB, ~95 s) para mudar uma linha é o que este caminho evita.',
+        {
+          ajustes: z
+            .array(
+              z.object({
+                numero: z.number().int().min(1).describe('A fase, pela posição no plano (1 = a primeira).'),
+                remover: z.boolean().optional().describe('true: tira esta fase do rascunho (as outras não são renumeradas aqui; o definir_fases renumera ao gravar).'),
+                nome: z.string().min(2).optional(),
+                instrucao: z.string().min(10).optional(),
+                teste: z.string().min(10).optional(),
+                depende: z.array(z.number().int().min(1)).optional(),
+                repositorio: z.string().nullable().optional(),
+                documentacao: z.boolean().nullable().optional(),
+                medicao: z.boolean().nullable().optional(),
+                tipo: z.enum(['ambiente']).nullable().optional(),
+                atende: z.union([z.array(z.string()), z.string()]).nullable().optional(),
+                comoProvar: z.string().nullable().optional(),
+                padroes: z.array(z.string()).nullable().optional()
+              })
+            )
+            .optional()
+            .describe('As fases que mudam, cada uma só com os campos novos.'),
+          teste_final: z.string().min(10).optional(),
+          criterios_aceite: z.string().min(10).optional(),
+          escopo_de_teste: z.string().optional(),
+          qa: z
+            .object({
+              exigida: z.boolean().optional(),
+              motivo: z.string().optional(),
+              modelo: z.enum(['claude-haiku-5-5', 'claude-sonnet-5-5']).optional(),
+              motivo_do_modelo: z.string().optional()
+            })
+            .optional()
+        },
+        async ({ ajustes, teste_final, criterios_aceite, escopo_de_teste, qa }) => {
+          const ativa = atividades.obterAtiva()
+          if (!ativa) return erro('sem atividade ativa')
+          const rascunho = lerRascunhoDoPlano(ativa.pasta)
+          if (!rascunho) return erro('não há rascunho do plano nesta atividade: o primeiro plano vai inteiro, por definir_fases.')
+          const r = aplicarAjustesAoRascunho(rascunho, { ajustes, teste_final, criterios_aceite, escopo_de_teste, qa })
+          if (!r.ok) return erro(r.motivo)
+          return comRascunho(r.args)
         }
       ),
 
