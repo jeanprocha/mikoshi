@@ -448,7 +448,7 @@ if (!NA_VPS) {
       if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
       const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/mikoshi-ponte/node_modules ${dirRemoto}/node_modules`, tar.stdout)
       if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
-      const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && NAVEGADOR_DIR=. timeout 280 node testar-navegador.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 300_000 })
+      const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && NAVEGADOR_DIR=. timeout 420 node testar-navegador.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 450_000 })
       process.stdout.write(r.stdout ?? '')
       if (r.stderr) process.stderr.write(r.stderr)
       const linhas = (r.stdout ?? '').split('\n')
@@ -695,10 +695,33 @@ try {
     const lixo = spawnSync('grep', ['-rl', SENHA, r.pasta], { encoding: 'utf8' })
     ok('R3: grep -r da senha na pasta inteira (inclusive o PNG) não acha nada', lixo.stdout.trim() === '', lixo.stdout)
   }
+  // R15 — 08/11 (decisão do Jean): a sessão do login nasce com a atividade e só morre no fim dela.
+  {
+    const arquivoDaSessao = join(acessos, 'proj-teste', 'sessoes-tela', 'atividade--suporte.json')
+    ok('R15: o primeiro login que deu certo guardou a sessão no cofre, só para o dono (0600), sem a senha', existsSync(arquivoDaSessao) && (statSync(arquivoDaSessao).mode & 0o777) === 0o600 && !readFileSync(arquivoDaSessao, 'utf8').includes(SENHA), existsSync(arquivoDaSessao) ? (statSync(arquivoDaSessao).mode & 0o777).toString(8) : 'sem arquivo')
+    const t0 = Date.now()
+    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'conferir', texto: 'Sessão ativa' }] }, ativ)
+    const doLogin = r.resultado?.passos.filter((x) => x.fase === 'login') ?? []
+    ok('R15: a prova seguinte da mesma atividade NÃO refaz o login e entra (sessão da atividade)', r.ok === true && doLogin[0]?.detalhe?.includes('login não refeito') && doLogin.find((x) => x.acao === 'entrar')?.detalhe?.includes('(sessão da atividade)'), r.texto)
+    ok('R15: ...e o texto diz isso sem mostrar senha nem cookie', !r.texto.includes(SENHA) && !r.texto.includes('sessao=ok'), r.texto)
+    // A sessão caiu (o servidor não reconhece mais o cookie): o login inteiro roda de novo, na mesma chamada, e a sessão nova é guardada.
+    const guardada = JSON.parse(readFileSync(arquivoDaSessao, 'utf8'))
+    for (const c of guardada.storageState.cookies) c.value = 'expirou'
+    writeFileSync(arquivoDaSessao, JSON.stringify(guardada), { mode: 0o600 })
+    const r2 = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'conferir', texto: 'Sessão ativa' }] }, ativ)
+    const doLogin2 = r2.resultado?.passos.filter((x) => x.fase === 'login') ?? []
+    ok('R15: sessão vencida → o login é refeito na mesma prova, que passa', r2.ok === true && !doLogin2[0]?.detalhe?.includes('login não refeito') && doLogin2.find((x) => x.acao === 'entrar')?.estado === 'ok', r2.texto)
+    ok('R15: ...e a sessão nova substitui a vencida', JSON.parse(readFileSync(arquivoDaSessao, 'utf8')).storageState.cookies.some((c) => c.value === 'ok'))
+    ok('R15: outra atividade não usa a sessão desta', !existsSync(join(acessos, 'proj-teste', 'sessoes-tela', 'outra--suporte.json')))
+    ok('R15: apagarSessoesDeTela (o concluir e o cancelar) apaga a sessão da atividade e devolve quantas', N.apagarSessoesDeTela('proj-teste', 'atividade') === 1 && !existsSync(arquivoDaSessao))
+    ok('R15: (tempo) a prova com a sessão guardada levou menos que o teto', Date.now() - t0 < 60_000)
+  }
   // R4 — senha errada: bloqueio de login com o que a tela disse.
   {
     writeFileSync(join(acessos, 'proj-teste', 'segredos.env'), `NAVEGADOR_TESTE_USUARIO='${USUARIO}'\nNAVEGADOR_TESTE_SENHA='senha-errada-123'\n`)
-    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ)
+    const ativ4 = join(tmp, 'atividade-r4')
+    mkdirSync(ativ4)
+    const r = await chamar({ entrarComo: 'suporte', passos: [{ acao: 'ler' }] }, ativ4)
     const ent = r.resultado?.passos.find((p) => p.acao === 'entrar')
     ok('R4: senha errada para no login com bloqueio "login" e mostra a mensagem da tela', r.ok === false && r.resultado.bloqueio === 'login' && ent?.estado === 'falhou' && ent.detalhe.includes('Credenciais inválidas') && r.resultado.passos.at(-1).estado === 'nao-executado', r.texto)
     ok('R4: login sem CAPTCHA que falha por senha continua "login" (não vira "captcha")', r.resultado?.bloqueio === 'login' && !/CAPTCHA/i.test(r.texto), r.texto)
@@ -856,7 +879,7 @@ try {
     const rodar = (passos) => executarTela({ apelido: 'x', pasta: (() => { const d = join(pasta, String(++nRodada)); mkdirSync(d); return d })(), passos: [{ acao: 'abrir', url: BASE + '/nova-os' }, ...passos], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
     const d = await rodar([{ acao: 'clicar', alvo: 'Criar OS' }])
     const det = d.passos.at(-1)?.detalhe ?? ''
-    ok('R14: botão DESABILITADO não vira "não achei visível": diz que está desabilitado e que não é seletor errado', d.ok === false && det.includes('DESABILITADO') && det.includes('Não é seletor errado') && !det.includes('não achei'), det)
+    ok('R14: botão DESABILITADO não vira "não achei visível": diz que está desabilitado e que não é seletor errado', d.ok === false && det.includes('DESABILITADO') && det.includes('Não é seletor errado') && !det.includes('não achei'), JSON.stringify(d).slice(0, 1500))
     ok('R14: ...e lista o que há na tela: o botão desabilitado com o data-testid e o campo vazio', det.includes('"Criar OS" (DESABILITADO) [data-testid=os-nova-criar]') && det.includes('"Logradouro *" (vazio)') && !det.includes('Excluir'), det)
     const o = await rodar([{ acao: 'clicar', alvo: 'Excluir' }])
     ok('R14: elemento que existe mas está oculto: diz OCULTO', o.ok === false && (o.passos.at(-1)?.detalhe ?? '').includes('OCULTO'), o.passos.at(-1)?.detalhe)

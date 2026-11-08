@@ -22,9 +22,9 @@
  * Playwright vem de `~/mikoshi-ponte/node_modules` (a ponte já o instala). Ver `package.json` da ponte.
  */
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   chavesDeSegredo,
@@ -592,6 +592,30 @@ export async function executarTela(entrada, { playwright } = {}) {
   }
   entrada.passos.forEach((p, i) => empurrar('prova', i + 1, p))
 
+  // 08/11 (decisão do Jean): a sessão do login nasce com a atividade e só morre no fim dela. Cada prova refazia o login inteiro (10 a
+  // 15 s, 7 passos na REIN); agora o estado do navegador (cookies e armazenamento) do primeiro login que deu certo fica no cofre
+  // (`~/acessos/<projeto>/sessoes-tela/<atividade>--<login>.json`, 0600, fora da pasta da atividade e de onde os agentes leem), e as
+  // provas seguintes abrem já logadas — conferindo que entraram; se a sessão caiu, o login é refeito e guardado de novo. Quem apaga
+  // no fim da atividade é `apagarSessoesDeTela` (navegador.ts), no concluir e no cancelar.
+  const nomeSeguro = (x) => typeof x === 'string' && /^[\w.-]+$/.test(x)
+  const arquivoDaSessao = indiceDaConferencia >= 0 && nomeSeguro(entrada.sessao) && nomeSeguro(entrada.entrarComo) ? join(ACESSOS, entrada.apelido, 'sessoes-tela', `${entrada.sessao}--${entrada.entrarComo}.json`) : null
+  let sessaoGuardada = null
+  if (arquivoDaSessao && existsSync(arquivoDaSessao)) {
+    try {
+      const lida = JSON.parse(readFileSync(arquivoDaSessao, 'utf8'))
+      if (lida && typeof lida.urlDeEntrada === 'string' && lida.storageState) sessaoGuardada = lida
+    } catch {
+      sessaoGuardada = null
+    }
+  }
+  const esquecerSessao = () => {
+    try {
+      if (arquivoDaSessao) rmSync(arquivoDaSessao, { force: true })
+    } catch {
+      // sem o arquivo, a próxima prova faz o login inteiro
+    }
+  }
+
   async function fechar() {
     const rede = resumirRede(eventosDeRede, ctx.segredos)
     const cons = resumirConsole(mensagensDeConsole, ctx.segredos)
@@ -636,7 +660,7 @@ export async function executarTela(entrada, { playwright } = {}) {
       resultados[0].detalhe = `não consegui abrir o Chromium (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}) — na VPS: npx playwright install chromium`
       return await fechar()
     }
-    contexto = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: false })
+    contexto = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: false, ...(sessaoGuardada ? { storageState: sessaoGuardada.storageState } : {}) })
     // A lista de hosts vale para NAVEGAÇÃO de página (principal): recurso de CDN, fonte e reCAPTCHA continuam livres, senão o
     // sistema nem desenha. Isto pega a PRIMEIRA navegação (o endereço pedido, o clique que leva a outro host). O Chromium NÃO
     // roteia os saltos de um redirecionamento (medido em 2026-10-25): esses são pegos por `exigirHostPermitido`, que olha a URL
@@ -722,6 +746,77 @@ export async function executarTela(entrada, { playwright } = {}) {
             }
           }
         }
+        const q = loginDeclarado.entrouQuando
+        const conferirQueEntrou = async (prazoMs) => {
+          let entrou = false
+          let violacao = ''
+          const fim = Date.now() + Math.min(prazoMs, ctx.restante())
+          do {
+            // O handoff do login pode terminar num host não declarado: a página é largada e o motivo é dito, sem ler o conteúdo.
+            try {
+              await exigirHostPermitido(ctx)
+            } catch (e) {
+              violacao = String(e.message)
+              break
+            }
+            const pg = ctx.atual()
+            try {
+              // 25/10: o texto é lido mesmo quando a URL não bate — a ficha errada só é reconhecida ("o texto bateu e a URL não")
+              // se os dois critérios forem medidos; a decisão de entrar continua sendo "os dois declarados batem".
+              const visivel = q.texto ? await textoDe(pg, undefined).catch(() => '') : ''
+              const urlOk = q.urlContem ? pg.url().includes(q.urlContem) : true
+              const textoOk = q.texto ? norm(visivel).includes(norm(q.texto)) : true
+              entrou = urlOk && textoOk
+            } catch {
+              entrou = false
+            }
+            if (entrou) break
+            await dormir(300)
+          } while (Date.now() < fim)
+          return { entrou, violacao }
+        }
+        const ondeChegou = () => {
+          try {
+            const u = new URL(ctx.atual().url())
+            return mascararTexto(`${u.origin}${u.pathname}`, ctx.segredos)
+          } catch {
+            return ''
+          }
+        }
+        // A sessão guardada da atividade: abre onde o login deixou o navegador e confere que está dentro. Deu, pula o login.
+        if (sessaoGuardada) {
+          const inicioReuso = Date.now()
+          let dentro = false
+          try {
+            await ctx.atual().goto(sessaoGuardada.urlDeEntrada, { waitUntil: 'load', timeout: Math.max(1000, Math.min(20_000, ctx.restante())) })
+            await sossegar(ctx.atual())
+            dentro = (await conferirQueEntrou(8000)).entrou
+          } catch {
+            dentro = false
+          }
+          if (dentro) {
+            const doLoginNoResultado = resultados.filter((r) => r.fase === 'login')
+            for (const r of doLoginNoResultado) Object.assign(r, { estado: 'ok', ms: 0 })
+            if (doLoginNoResultado[0]) doLoginNoResultado[0].detalhe = 'login não refeito: a sessão desta atividade continua aberta'
+            const chegouReuso = ondeChegou()
+            Object.assign(resultados[indiceDaConferencia], { ms: Date.now() - inicioReuso, ...(chegouReuso ? { detalhe: `entrou em ${chegouReuso} (sessão da atividade) — abra as telas neste host` } : {}) })
+            ctx.antesDoPasso = undefined
+            ctx.depoisDoPasso = undefined
+            const daProvaReuso = fila.filter((f) => f.fase === 'prova')
+            return (await rodarOsPassos(ctx, daProvaReuso)) ? 'ok' : 'parou'
+          }
+          // A sessão caiu: esquece, limpa o que ela deixou e faz o login inteiro.
+          esquecerSessao()
+          await contexto.clearCookies().catch(() => {})
+          await ctx.atual().evaluate(() => {
+            try {
+              localStorage.clear()
+              sessionStorage.clear()
+            } catch {
+              // origem sem armazenamento
+            }
+          }).catch(() => {})
+        }
         const loginRodou = await rodarOsPassos(ctx, doLogin)
         ctx.antesDoPasso = undefined
         ctx.depoisDoPasso = undefined
@@ -738,32 +833,7 @@ export async function executarTela(entrada, { playwright } = {}) {
         }
         const indiceFinal = indiceDaConferencia
         const inicioConferencia = Date.now()
-        const q = loginDeclarado.entrouQuando
-        let entrou = false
-        let violacao = ''
-        const fim = Date.now() + Math.min(20_000, ctx.restante())
-        do {
-          // O handoff do login pode terminar num host não declarado: a página é largada e o motivo é dito, sem ler o conteúdo.
-          try {
-            await exigirHostPermitido(ctx)
-          } catch (e) {
-            violacao = String(e.message)
-            break
-          }
-          const pg = ctx.atual()
-          try {
-            // 25/10: o texto é lido mesmo quando a URL não bate — a ficha errada só é reconhecida ("o texto bateu e a URL não")
-            // se os dois critérios forem medidos; a decisão de entrar continua sendo "os dois declarados batem".
-            const visivel = q.texto ? await textoDe(pg, undefined).catch(() => '') : ''
-            const urlOk = q.urlContem ? pg.url().includes(q.urlContem) : true
-            const textoOk = q.texto ? norm(visivel).includes(norm(q.texto)) : true
-            entrou = urlOk && textoOk
-          } catch {
-            entrou = false
-          }
-          if (entrou) break
-          await dormir(300)
-        } while (Date.now() < fim)
+        const { entrou, violacao } = await conferirQueEntrou(20_000)
         if (!entrou && violacao) {
           ctx.bloqueio = 'login'
           Object.assign(resultados[indiceFinal], { estado: 'falhou', ms: Date.now() - inicioConferencia, detalhe: violacao })
@@ -814,6 +884,17 @@ export async function executarTela(entrada, { playwright } = {}) {
           chegou = ''
         }
         Object.assign(resultados[indiceFinal], { estado: 'ok', ms: Date.now() - inicioConferencia, ...(chegou ? { detalhe: `entrou em ${chegou} — abra as telas neste host` } : {}) })
+        // O login deu certo: o estado do navegador fica guardado para as próximas provas desta atividade (sem a query da URL).
+        if (arquivoDaSessao) {
+          try {
+            const u = new URL(ctx.atual().url())
+            const storageState = await contexto.storageState()
+            mkdirSync(dirname(arquivoDaSessao), { recursive: true, mode: 0o700 })
+            writeFileSync(arquivoDaSessao, JSON.stringify({ em: new Date().toISOString(), urlDeEntrada: `${u.origin}${u.pathname}`, storageState }), { mode: 0o600 })
+          } catch {
+            // sem guardar, a próxima prova faz o login inteiro, como antes
+          }
+        }
       }
       const daProva = fila.filter((f) => f.fase === 'prova')
       return (await rodarOsPassos(ctx, daProva)) ? 'ok' : 'parou'

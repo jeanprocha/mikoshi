@@ -59,7 +59,7 @@ import {
   type ContratoDaSpec,
   type ModoDaDeclaracao
 } from './consumidores'
-import { ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
+import { apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
@@ -1837,7 +1837,7 @@ function rodarExecutor(
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         // 08/11 (6.4 da REIN): o dev de fase EXECUTA, não raciocina o desenho — esforço baixo corta o tempo de cada rodada.
-        ...(comVigiaDeImpasse ? { esforco: TETOS_DOS_AGENTES.esforcoDoDev } : {}),
+        ...(comVigiaDeImpasse || extra.observador ? { esforco: TETOS_DOS_AGENTES.esforcoDoDev } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.valoresDoTeste?.length ? { valoresDoTeste: extra.valoresDoTeste } : {}),
@@ -1976,7 +1976,9 @@ export type ObservadorFn = (args: {
 /** Até quantos comandos a Arquiteta manda por chamada, e quantas leituras de pista o observador faz além deles. */
 const COMANDOS_POR_OBSERVACAO = 10
 const LEITURAS_DE_PISTA = 10
-const MODELO_DO_OBSERVADOR = 'claude-sonnet-5-5'
+// 08/11: a observação 014 da 6.4 repetida — Sonnet 5 na atividade 60 s; Sonnet 5.5 33 s; Haiku 5.5 em esforço baixo 20 s, com a mesma
+// resposta e um defeito a mais achado. O observador lê e relata: o desenho do dev (modelo rápido, esforço baixo).
+const MODELO_DO_OBSERVADOR = 'claude-haiku-5-5'
 
 const CONTRATO_DO_OBSERVADOR = `Você é o observador da Arquiteta da Mikoshi. Você lê o projeto por ela e devolve SÓ o que ela precisa para o objetivo que mandou — ela não vê o que você leu, só a sua resposta.
 
@@ -12186,6 +12188,8 @@ ${saida.value.resultado}`
           }
           // Fechou de verdade: o que a condução gastou até aqui ficou nesta atividade; a próxima começa do zero.
           opts.fecharContaDaConducao?.()
+          // 08/11: a sessão de login das provas de tela morre com a atividade.
+          if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
           // O relato da volta à base vai também na resposta (25/10): era só um aviso solto, e a Arquiteta não sabia que o clone
           // sujo ficou onde estava.
           const devolvidos = a ? devolverClonesABase(opts, a) : []
@@ -12366,6 +12370,7 @@ ${saida.value.resultado}`
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
+          if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home) // 08/11: a sessão de login das provas morre com a atividade
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
           // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
           // G30 (decisão 2 do Jean, 28/10): numa rodada de teste as branches `feat/<slug>-teste-N` são a REFERÊNCIA da rodada

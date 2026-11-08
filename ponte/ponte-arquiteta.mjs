@@ -4923,7 +4923,8 @@ ${lancado}` : abertura
       options: {
         ...(modeloCorrente ? { model: modeloCorrente } : {}),
         // 08/11 (decisão do Jean): a QA no desenho do dev — executa o roteiro dos critérios e relata; raciocinar mais só custa tempo.
-        ...(pernaCorrente?.papel === 'qa' ? { effort: 'low' } : {}),
+        // 08/11: o techlead decide o teste e julga pelo pacote — raciocínio médio basta (o padrão, alto, gastava ~11 s por chamada).
+        ...(pernaCorrente?.papel === 'qa' ? { effort: 'low' } : pernaCorrente?.papel === 'techlead' ? { effort: 'medium' } : {}),
         ...(systemPrompt ? { systemPrompt } : {}),
         // G.22 (fase 4/5): `github`/`railway` entram aqui SEM `env` nenhum — os
         // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o

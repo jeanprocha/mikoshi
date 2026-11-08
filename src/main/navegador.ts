@@ -17,8 +17,9 @@
  *  - nada de `Authorization`, cookie, `X-Sessao`, senha ou token sai em rede, console, texto lido ou resumo.
  */
 import { spawn } from 'child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { join, relative, resolve, sep } from 'path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { homedir } from 'os'
+import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
@@ -1118,6 +1119,35 @@ export type EntradaDoFilho = {
   login?: LoginDeclarado
   hosts: string[]
   tetoMs: number
+  /**
+   * 08/11: a chave da sessão de login guardada (o slug da atividade). O filho guarda o estado do navegador do primeiro login que deu
+   * certo em `~/acessos/<apelido>/sessoes-tela/<sessao>--<login>.json` e as provas seguintes da atividade abrem já logadas.
+   */
+  sessao?: string
+}
+
+/** Onde mora a sessão de login guardada das provas de tela de um projeto (o cofre; os agentes não leem ali). */
+export function pastaDasSessoesDeTela(apelido: string, home: string = homedir()): string {
+  return join(process.env.AMBIENTE_ACESSOS_DIR || join(home, 'acessos'), apelido, 'sessoes-tela')
+}
+
+/**
+ * 08/11 (decisão do Jean): a sessão de login das provas nasce com a atividade e MORRE no fim dela — concluir e cancelar apagam o que
+ * a atividade guardou. Devolve quantos arquivos saíram. Nunca lança: sem a pasta, não há o que apagar.
+ */
+export function apagarSessoesDeTela(apelido: string, slug: string, home: string = homedir()): number {
+  const pasta = pastaDasSessoesDeTela(apelido, home)
+  let n = 0
+  try {
+    for (const f of readdirSync(pasta)) {
+      if (!f.startsWith(`${slug}--`)) continue
+      rmSync(join(pasta, f), { force: true })
+      n++
+    }
+  } catch {
+    // sem a pasta: nada guardado
+  }
+  return n
 }
 
 export type ChamadaDeTela = {
@@ -1198,7 +1228,7 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   const agora = c.agora ?? new Date()
   const pasta = criarPastaDeTela(c.pastaDaAtividade, agora)
   const tetoMs = c.tetoMs ?? TETO_DE_TELA_MS
-  const entrada: EntradaDoFilho = { apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), ...(login ? { login } : {}), hosts, tetoMs }
+  const entrada: EntradaDoFilho = { apelido: c.apelido, pasta, passos, ...(c.entrarComo ? { entrarComo: c.entrarComo } : {}), ...(login ? { login, sessao: basename(c.pastaDaAtividade) } : {}), hosts, tetoMs }
   writeFileSync(join(pasta, 'passos.json'), JSON.stringify(entrada, null, 2), 'utf8')
 
   const prazoDoPai = tetoMs + (c.margemDoPaiMs ?? 15_000)

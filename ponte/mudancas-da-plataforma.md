@@ -288,3 +288,7 @@ Instrução de fase com `arquivo:linha` e o que fazer em cada ponto: é o que de
 ## 2026-11-08 00:26
 PO, Arquiteta e revisor em Opus 5.5; techlead e observador em Sonnet 5.5; dev, QA e triagem de rotina em Haiku 5.5. A QA roda com esforço baixo e executa o roteiro como o dev: Sonnet 5.5 nela só com qa.motivo_do_modelo.
 O passo de tela que falha diz o que achou (DESABILITADO: falta preencher algo; OCULTO; "não está na tela") e lista os botões e campos da tela. A prova de um critério aceita várias pastas separadas por vírgula. ler_tela_no_codigo sem repositório usa o repositório web.
+
+## 2026-11-08 01:16
+A prova de tela guarda a sessão do login da atividade: só a primeira prova faz o login, as seguintes já abrem dentro (se a sessão cair, o login é refeito sozinho). A sessão some quando a atividade conclui ou é cancelada.
+O observador do observar_projeto roda em Haiku 5.5 com esforço baixo; o techlead, com esforço médio. A verificação do Ctrle7Web usa cache (vue-tsc incremental e eslint --cache): ~11 s por fase em vez de ~38 s.
