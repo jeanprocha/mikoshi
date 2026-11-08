@@ -2020,3 +2020,25 @@ export function aplicarAjustesAoRascunho(
   }
   return { ok: true, args }
 }
+
+/**
+ * 08/11 (6.4 da REIN): a fase 1 do plano ("Provar a porta da Api na homologação") era de AMBIENTE — do techlead — e pedia 3 chamadas
+ * autenticadas (Bearer do usuário Suporte). O `chamar_api` do techlead recusa credencial (é só da QA): a fase virou triagem e ~6 min.
+ * Prova que precisa de login é da QA (o `comoProvar` do critério) ou da suíte do repositório. Recusado antes de gravar o plano.
+ */
+const RE_PEDE_LOGIN = /\bBearer\b|autenticad[ao]s?\b|\bcredencia(?:l|is)\b|token de (?:sess[aã]o|acesso)|\bentrar_como\b/i
+const RE_CHAMA_A_API = /\b(?:GET|POST|PUT|PATCH|DELETE)\b|\/api\/|chamar_api|\bcurl\b/i
+
+export function fasesDeAmbienteComLogin(fases: ReadonlyArray<{ nome: string; instrucao?: string; teste?: string; tipo?: string }>): string[] {
+  const problemas: string[] = []
+  fases.forEach((f, i) => {
+    if (f.tipo !== 'ambiente') return
+    const texto = `${f.instrucao ?? ''}\n${f.teste ?? ''}`
+    if (RE_PEDE_LOGIN.test(texto) && RE_CHAMA_A_API.test(texto)) {
+      problemas.push(
+        `fase ${i + 1} ("${f.nome}"): é de ambiente (do techlead) e pede chamada AUTENTICADA à API — só a QA tem credencial; o chamar_api do techlead recusa. Prove isso pela QA (no comoProvar do critério) ou pela suíte de testes do repositório, e tire a chamada autenticada desta fase.`
+      )
+    }
+  })
+  return problemas
+}

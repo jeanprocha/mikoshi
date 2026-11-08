@@ -297,3 +297,6 @@ O observador do observar_projeto roda em Haiku 5.5 com esforço baixo; o techlea
 Plano em partes: toda recusa do definir_fases guarda o rascunho; corrija SÓ o que mudou com ajustar_plano (a fase pelo número e os campos novos; null apaga um campo), sem reescrever o plano inteiro.
 Suíte do review envelhecida por fases de código depois dele: a plataforma a roda sozinha no concluir_atividade (sem fase de medição). Vermelha, a recusa traz as últimas linhas para você comparar com a linha de base.
 O revisor roda com esforço médio.
+
+## 2026-11-08 02:24
+Fase de ambiente (sua, no techlead) que pede chamada autenticada à API é recusada no plano: só a QA tem credencial. Prove pela QA (comoProvar do critério) ou pela suíte do repositório.

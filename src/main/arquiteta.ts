@@ -161,6 +161,7 @@ import {
   gravarBaseDaVerificacao,
   lerBaseDaVerificacao,
   conferirRespostaAoDev,
+  fasesDeAmbienteComLogin,
   gravarRascunhoDoPlano,
   lerRascunhoDoPlano,
   aplicarAjustesAoRascunho,
@@ -8415,7 +8416,7 @@ export function criarFerramentasArquiteta(
             if (dosPadroes) return erro(dosPadroes)
           }
           // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
-          const proibidas = problemasDoPlano(fases)
+          const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
           if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
           // 07/11 (REIN, aceite da 6.2): comando de servidor que a guarda barraria é recusado aqui, não na execução.
           const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases)
@@ -8711,7 +8712,7 @@ export function criarFerramentasArquiteta(
             }
           )
           if (problemaMotivo) return erro(problemaMotivo)
-          const proibidas = problemasDoPlano(fases)
+          const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
           if (proibidas.length) return erro(`fase recusada, nada foi acrescentado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
           // Decisão 9 do Jean (G29): fase cujo alvo é só documentação não existe — nem a do techlead, nem a da triagem, nem a do review. A
           // Arquiteta a faz no fechamento com `documentar`. (O techlead passa pelos limites (a)-(e) abaixo, que já recusam documento. `so_comentario`, comentário em CÓDIGO, continua fase; a atividade de tipo

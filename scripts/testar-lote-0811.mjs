@@ -135,5 +135,15 @@ console.log('\n(5) 08/11 manhã — o plano em partes, a suíte pela plataforma 
   ok('sem suíte do review rodada não há o que envelhecer', F.reposComSuiteVelha({ ...base, suiteDoReview: undefined }, tem).faltam.length === 0)
 }
 
+console.log('\n(6) 08/11 — fase de ambiente (do techlead) que pede chamada autenticada é recusada no plano')
+{
+  const fase1 = { nome: 'Provar a porta da Api na homologação', tipo: 'ambiente', instrucao: 'Faça 3 chamadas autenticadas (Bearer do usuário Suporte) em /ctrle7/bridge/6.6.0/api/v1/clientes/380/enderecos na homologação e grave as respostas.', teste: 'GET devolve 200 com a lista.' }
+  const p1 = L.fasesDeAmbienteComLogin([fase1])
+  ok('a fase 1 da 6.4 (Bearer + /api/) é recusada, dizendo que a prova é da QA ou da suíte', p1.length === 1 && p1[0].includes('fase 1') && p1[0].includes('só a QA tem credencial'), JSON.stringify(p1))
+  ok('publicação de ambiente sem login passa', L.fasesDeAmbienteComLogin([{ nome: 'Publicar', tipo: 'ambiente', instrucao: 'build, enviar e conferir GET /api/v1/versao responde 200', teste: 'o grep acha o texto' }]).length === 0)
+  ok('fase de código que fala de token não é de ambiente: passa', L.fasesDeAmbienteComLogin([{ nome: 'Token', instrucao: 'renove o token de sessão no POST /sessao', teste: 'npm test' }]).length === 0)
+  ok('ambiente que fala de credencial sem chamar a API passa (ex.: conferir um arquivo)', L.fasesDeAmbienteComLogin([{ nome: 'Conferir', tipo: 'ambiente', instrucao: 'confira que o arquivo de credencial NÃO foi enviado (ls)', teste: 'ls vazio' }]).length === 0)
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)
