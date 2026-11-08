@@ -280,3 +280,7 @@ Achado `[corrige]` que é só comentário em código que a atividade já mudou s
 
 ## 2026-10-24 19:49
 O review final ganhou o nível `[endurece]` (vai para o backlog sem pergunta) e o "Risco:" em cada achado. A pergunta dos achados tem texto fixo e, em atividade nascida de achado, abre com "Parar aqui".
+
+## 2026-11-07 23:50
+O dev de fase só EXECUTA: o que a instrução não responde ele devolve como "DÚVIDA: …" (ou a plataforma o para depois de 12 chamadas com o teste vermelho). O techlead responde com executar_fase + `resposta_ao_dev` e o MESMO dev continua; triagem só para desenho fora do plano.
+Instrução de fase com `arquivo:linha` e o que fazer em cada ponto: é o que deixa o dev fechar em segundos.

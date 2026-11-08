@@ -118,6 +118,9 @@ import {
   FRASE_DO_REVISOR_SOBRE_BLOQUEIO,
   intervaloDoImpasseMs,
   relatoDeImpasse,
+  relatoDeDuvida,
+  ehDuvidaDoDev,
+  textoDaRespostaAoDev,
   tetoDeImpasseMs,
   textoDoImpasse,
   type ImpassePersistido
@@ -156,6 +159,8 @@ import {
   ESQUEMA_REGISTRAR_ACHADO,
   fecharVerificacao,
   gravarBaseDaVerificacao,
+  lerBaseDaVerificacao,
+  conferirRespostaAoDev,
   gravarPacoteDaFase,
   gruposEntreRepositorios,
   julgarFase,
@@ -291,8 +296,6 @@ export * from './estadoDaVpn'
  * para a mesma coisa.
  */
 
-/** Modelo padrão de uma fase — o mesmo ponto de partida de sempre. */
-const MODELO_PADRAO = 'claude-sonnet-5'
 /**
  * Modelo padrão do REVISOR — um degrau acima do executor (item 8 da
  * metodologia): sessão nova com o mesmo modelo repete o mesmo ponto cego, e
@@ -370,7 +373,8 @@ const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 // Sem o Fable: quem usa MODELOS é executor e revisor, e nenhum dos dois
 // decide desenho (item 8). O Fable da arquiteta entra por outro caminho
 // (`entregar_a_arquiteta`, pedido do Jean), não pela escolha de uma fase.
-const MODELOS = ['claude-haiku-4-5', 'claude-sonnet-5', 'claude-opus-5'] as const
+// 08/11 (6.4 da REIN): o degrau de baixo é o Haiku 5.5 — o dev de fase, com o contrato de quem só executa (ver modeloSugeridoParaFase).
+const MODELOS = ['claude-haiku-5-5', 'claude-sonnet-5', 'claude-opus-5'] as const
 type ModeloDeFase = (typeof MODELOS)[number]
 
 /**
@@ -452,20 +456,14 @@ export function modeloSugeridoParaFase(
   fase: { instrucao: string },
   tentativa: number
 ): { modelo: ModeloDeFase; motivo: string } {
-  const arquivos = arquivosCitados(fase.instrucao)
-  const curtaEUmArquivo = fase.instrucao.length <= 400 && arquivos.length === 1
-
-  let base: ModeloDeFase
-  let motivoBase: string
-  // G29 melhorias por agente, item 21 (revoga a decisão de 25/10 "fase com teste a rodar nunca vai a Haiku"): o teste da fase quem
-  // roda é o harness, ao fim da fase, e devolve a saída ao techlead; o dev só escreve. Ficou, de 25/10, o degrau da 2ª tentativa.
-  if (curtaEUmArquivo) {
-    base = 'claude-haiku-4-5'
-    motivoBase = 'sugerido (instrução com até 400 caracteres e um único arquivo)'
-  } else {
-    base = MODELO_PADRAO
-    motivoBase = 'sugerido (padrão)'
-  }
+  // 08/11 (6.4 da REIN; decisão do Jean: o que importa é tempo, com a mesma qualidade): TODA fase começa no Haiku 5.5, com esforço baixo
+  // e o contrato do dev que só executa. Medido na VPS repetindo os pedidos reais: DEV 9 (caso comum) 46-61 s contra 85-118 s do Sonnet
+  // e 2 min 19 s na atividade; DEV 7 (instrução contraditória) 22 s até a DÚVIDA certa, contra 21 min na atividade e 320 s do Sonnet;
+  // DEV 3 (formulário novo) 28 s até a DÚVIDA de desenho que o Sonnet decidiu sozinho em 353 s. O Haiku 4.5, na DEV 9, levou 155 s.
+  // A régua antiga ("curta e de um arquivo" no Haiku 4.5) saiu com ele. O degrau da 2ª tentativa continua: teste vermelho sobe ao Sonnet.
+  const base: ModeloDeFase = 'claude-haiku-5-5'
+  const motivoBase = 'sugerido (padrão do dev: Haiku 5.5, que executa e pergunta)'
+  void fase
 
   if (tentativa < 2) return { modelo: base, motivo: motivoBase }
   const indiceBase = MODELOS.indexOf(base)
@@ -1796,6 +1794,10 @@ function rodarExecutor(
         if (!impasse && vigiaDeImpasse && relatoDeImpasse(String(msg.resultado ?? ''))) {
           impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round((Date.now() - inicioDaExecucao) / 60_000)), motivo: 'declarado', narracao: String(msg.resultado).trim() }
         }
+        // 08/11: a DÚVIDA do dev (contrato do executor) também para a fase, mas volta ao techlead para ELE responder, retomando esta sessão.
+        if (!impasse && vigiaDeImpasse && relatoDeDuvida(String(msg.resultado ?? ''))) {
+          impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round((Date.now() - inicioDaExecucao) / 60_000)), motivo: 'duvida', narracao: String(msg.resultado).trim() }
+        }
         const achadoDeImpasse = impasse
         // Interrompida, a sessão devolve custo 0 ou o do turno cortado: sem o real, vale a estimativa do uso que já passou por aqui.
         const custoDoTurno = Number(msg.custoUsd ?? 0) || (achadoDeImpasse ? estimarCustoUsd(modelo, usoDaExecucao) : 0)
@@ -1834,6 +1836,8 @@ function rodarExecutor(
         pedidoBase64: Buffer.from(pedido, 'utf8').toString('base64'),
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
+        // 08/11 (6.4 da REIN): o dev de fase EXECUTA, não raciocina o desenho — esforço baixo corta o tempo de cada rodada.
+        ...(comVigiaDeImpasse ? { esforco: TETOS_DOS_AGENTES.esforcoDoDev } : {}),
         ...(comandosDeTeste?.length ? { comandosDeTeste } : {}),
         ...(extra.limiteDeFerramentas ? { limiteDeFerramentas: extra.limiteDeFerramentas } : {}),
         ...(extra.valoresDoTeste?.length ? { valoresDoTeste: extra.valoresDoTeste } : {}),
@@ -7495,7 +7499,12 @@ export function criarFerramentasArquiteta(
     instrucao: string | undefined,
     modelo: string | undefined,
     /** Item 14: os nomes dos OUTROS repositórios cujas fases rodam ao mesmo tempo que esta (o dev é avisado; sem retomada de sessão). */
-    emParaleloCom: readonly string[] = []
+    emParaleloCom: readonly string[] = [],
+    /**
+     * 08/11 (6.4 da REIN): a RESPOSTA do techlead à dúvida do dev. A mesma sessão do dev continua (resume), com o modelo dela e com tudo o
+     * que ela já leu — sem tentativa nova, sem reler o pacote. A base da verificação é a de antes da primeira volta (o dev já mexeu na árvore).
+     */
+    retomada?: { sessionId: string; modelo: string; resposta: string }
   ): Promise<FaseRodada | { erro: string }> => {
     const { fase, atividade } = check
     const numero = fase.numero
@@ -7520,7 +7529,9 @@ export function criarFerramentasArquiteta(
     // PENDENCIAS-V3 1.33: a tentativa que terminou em IMPASSE não sobe o modelo — o dev não falhou por falta de capacidade, a instrução é
     // que não se cumpria (a fase 15 da quinta atividade da REIN: Opus não faria a fórmula sem estado existir). A que roda depois da
     // triagem conta como a mesma tentativa para a régua do modelo.
-    const resolvido = resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo)
+    const resolvido = retomada
+      ? { modelo: retomada.modelo as ModeloDeFase, motivo: 'a mesma sessão do dev, retomada com a resposta à dúvida', aviso: '' }
+      : resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo)
     const modeloEfetivo = resolvido.modelo
 
     // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
@@ -7544,7 +7555,7 @@ export function criarFerramentasArquiteta(
       !!anterior?.sessionId &&
       anterior.modelo === modeloEfetivo &&
       (fase.depende ?? []).includes(anterior.numero)
-    const sessaoAnterior = podeRetomar ? (anterior!.sessionId as string) : null
+    const sessaoAnterior = retomada ? retomada.sessionId : podeRetomar ? (anterior!.sessionId as string) : null
 
     // Fase `so_comentario` (2026-10-24): o diff de ANTES é guardado agora, antes de o executor tocar em qualquer
     // arquivo — é o ponto de comparação com que `marcar_fase` confere que só comentário mudou. Sem ele a fase não
@@ -7553,7 +7564,8 @@ export function criarFerramentasArquiteta(
       const base = guardarInicioDaFaseSoComentario(opts, atividade, numero)
       if (!base.ok) return { erro: base.mensagem }
     }
-    atividades.marcarFaseEmCurso(numero, instrucaoFinal)
+    if (retomada) atividades.limparImpasseDaFase(numero)
+    else atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
     const avisoSoComentario = fase.so_comentario
       ? '\n\nEsta fase é SÓ DE COMENTÁRIO: altere apenas linhas de comentário (`//`, `/* */`, `*`, `#`) — nenhum código, nenhuma linha em branco de lógica, nenhum import. A plataforma confere o diff ao fechar a fase; qualquer linha que não seja comentário faz a fase falhar. Se corrigir o comentário exigir mudar o código, pare e relate, sem mudar.'
@@ -7620,8 +7632,10 @@ export function criarFerramentasArquiteta(
       // e (item J) o caminho absoluto de `provas/` da atividade, onde prova e script descartável moram.
       if (decidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoTesteDecididoParaODev(decidido, montagem?.montado ?? null, join(atividade.pasta, 'provas'))}`
     }
+    // 08/11: na retomada o dev já tem o pacote no histórico; o pedido é só a resposta do techlead.
+    if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta)
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
-    gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor })
+    gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor }, retomada ? 'resposta' : undefined)
 
     // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
     // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
@@ -7631,7 +7645,9 @@ export function criarFerramentasArquiteta(
     const pastaDosArquivosDaFase = join(atividade.pasta, 'fases')
     let baseDaVerificacao: ResultadoDeVerificacao[] | null = null
     let antesReaproveitadoDe: number | null = null
-    if (comandosDeVerificacao.length) {
+    const baseGuardada = retomada && comandosDeVerificacao.length ? lerBaseDaVerificacao(pastaDosArquivosDaFase, numero) : null
+    if (baseGuardada) baseDaVerificacao = baseGuardada
+    else if (comandosDeVerificacao.length) {
       const arvoreAntes = hashDaArvoreDeTrabalho(pastaDaFase)
       const fasesOkDoRepositorio = (atividades.obterAtiva()?.fases ?? atividade.fases)
         .filter((f) => f.estado === 'ok' && f.numero !== numero && (f.repositorio ?? '') === (fase.repositorio ?? ''))
@@ -9397,12 +9413,24 @@ export function criarFerramentasArquiteta(
             .enum(MODELOS)
             .optional()
             .describe(
-              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é calculado: haiku para fase curta (até 400 caracteres) e de um arquivo só, mesmo com teste a rodar (quem roda o teste é o harness); sonnet no resto, documentação longa incluída; a 2ª tentativa sobe um degrau sozinha. Use este campo só quando a instrução exige escolher entre abordagens que o plano não fechou (aí opus).'
+              'Modelo desta fase, só para SUBIR em relação ao que a régua mecânica sugeriria (item 8 da metodologia, G.28 §3 E9) — pedir um degrau abaixo é ignorado, com aviso no retorno. O padrão é o Haiku 5.5 em toda fase (o dev executa e devolve DÚVIDA no que a instrução não diz); a 2ª tentativa sobe para Sonnet sozinha. Suba só quando a fase é escrever muito código novo de uma vez a partir de uma instrução que já fechou o desenho (sonnet).'
+            ),
+          resposta_ao_dev: z
+            .string()
+            .min(10)
+            .max(TETOS_DOS_AGENTES.respostaAoDev)
+            .optional()
+            .describe(
+              'Só quando a última volta desta fase foi DÚVIDA do dev (ou ele parou com o teste vermelho): a sua decisão, em poucas linhas, com arquivo:linha quando houver. A MESMA sessão do dev continua com ela — sem tentativa nova, sem reler o pacote. Decisão de desenho que o plano não fechou não se responde aqui: pedir_triagem.'
             )
         },
-        async ({ numero, instrucao, modelo }) => {
-          const check = atividades.podeExecutarFase(numero)
+        async ({ numero, instrucao, modelo, resposta_ao_dev }) => {
+          // 08/11: a resposta à DÚVIDA do dev não abre tentativa — a fase continua em curso e a mesma sessão do dev retoma.
+          const daDuvida = resposta_ao_dev !== undefined ? conferirRespostaAoDev(atividades.obterAtiva(), numero) : null
+          if (daDuvida && !daDuvida.ok) return erro(daDuvida.mensagem)
+          const check = daDuvida?.ok ? { ok: true, mensagem: '', fase: daDuvida.fase, atividade: daDuvida.atividade } : atividades.podeExecutarFase(numero)
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
+          const retomada = daDuvida?.ok && resposta_ao_dev ? { sessionId: daDuvida.sessionId, modelo: daDuvida.modelo, resposta: resposta_ao_dev } : undefined
           // Fase de ambiente (2026-10-22): sem executor. Fica em curso para as observações contarem nela, e o
           // trabalho volta para a Arquiteta — antes ela abria um executor que só respondia "isto é seu".
           if (check.fase.tipo === 'ambiente') {
@@ -9433,7 +9461,7 @@ export function criarFerramentasArquiteta(
           faseRodandoAgora = numero
           let rodada: Awaited<ReturnType<typeof rodarFaseNaPasta>>
           try {
-            rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo)
+            rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo, [], retomada)
           } finally {
             faseRodandoAgora = null
           }
@@ -9475,7 +9503,7 @@ export function criarFerramentasArquiteta(
           // Avaliação de 30/10 (C5): para o techlead o relato do dev volta resumido (o inteiro está em fases/fase-N.resumo.md).
           const relatoDoDev = doTechlead ? resumirRelatoDoDev(r.resultado, numero) : r.resultado
           return texto(
-            `${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+            `${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse && ehDuvidaDoDev(r.impasse) ? `(Fase ${numero} parada com DÚVIDA do dev: responda com executar_fase ${numero} e \`resposta_ao_dev\` — não julgue esta volta; se a resposta é decisão de desenho fora do plano, pedir_triagem.)` : r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
               'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
           )
         }

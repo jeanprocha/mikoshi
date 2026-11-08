@@ -124,6 +124,19 @@ export const TETOS_DOS_AGENTES = {
   impasseDoExecutorMs: 15 * 60_000,
   intervaloDoImpasseMs: 30_000,
   /**
+   * 08/11 (6.4 da REIN, fase 7): o teste da fase ficou vermelho no minuto 4 e o dev passou 12 min e ~70 chamadas investigando o porquê
+   * (código de biblioteca em node_modules, script de prova, console.log) em vez de devolver a dúvida ao techlead. Depois de um teste
+   * vermelho, este tanto de chamadas sem um verde interrompe a sessão como DÚVIDA. Uma fase inteira normal usa 15 a 30.
+   */
+  chamadasDoDevAposVermelho: 12,
+  /** 08/11: a resposta do techlead à dúvida do dev (`executar_fase.resposta_ao_dev`): uma decisão, não uma instrução nova. */
+  respostaAoDev: 1200,
+  /**
+   * 08/11: o esforço do dev de fase. A DEV 9 da 6.4 repetida na VPS com o mesmo pedido: padrão (alto) 118 s, médio 101 s, baixo 85 s,
+   * as três verdes e com o mesmo diff na essência. Para quem executa uma instrução fechada, raciocinar mais só custa tempo.
+   */
+  esforcoDoDev: 'low' as const,
+  /**
    * Avaliação de 30/10 (C3, techlead): `julgar_fase.teste_nao_rodou_porque` — a outra evidência que o techlead cita quando o teste da
    * fase NÃO iniciou (exit 255/127, ou falha em menos de 1 s) e ainda assim ele aprova.
    */

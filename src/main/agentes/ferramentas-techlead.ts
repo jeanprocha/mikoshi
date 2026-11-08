@@ -26,6 +26,7 @@ import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, l
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { ehDuvidaDoDev } from './impasse'
 import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
 /** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
@@ -1413,9 +1414,11 @@ export function blocoDoRepositorioParaODev(pastaDoRepositorio: string): string {
 export function gravarPromptDoDev(
   pastaDaAtividade: string,
   fase: Pick<Fase, 'numero' | 'tentativa'>,
-  conteudo: { modelo: string; pasta: string; systemPrompt: string; pedido: string }
+  conteudo: { modelo: string; pasta: string; systemPrompt: string; pedido: string },
+  /** 08/11: `resposta` na retomada da dúvida — o pedido da primeira volta da tentativa não é sobrescrito. */
+  sufixo?: string
 ): string | null {
-  const caminho = join(pastaDaAtividade, 'prompts', `dev-fase-${fase.numero}-t${fase.tentativa}.md`)
+  const caminho = join(pastaDaAtividade, 'prompts', `dev-fase-${fase.numero}-t${fase.tentativa}${sufixo ? `-${sufixo}` : ''}.md`)
   try {
     escreverAtomico(
       caminho,
@@ -1800,6 +1803,42 @@ export function gravarBaseDaVerificacao(
  * `arquiteta.ts` mede); aqui, se a assinatura de agora é a mesma e os comandos são os mesmos, os resultados de lá valem como a
  * base de cá. `null` quando não dá para reaproveitar (sem arquivo, árvore diferente, comandos diferentes, JSON ilegível).
  */
+/** 08/11: a base gravada na primeira volta da tentativa — a retomada da dúvida compara com ela, não com a árvore que o dev já mexeu. */
+export function lerBaseDaVerificacao(pastaFases: string, numero: number): ResultadoDeVerificacao[] | null {
+  try {
+    const caminho = caminhoDaVerificacao(pastaFases, numero, 'antes')
+    if (!existsSync(caminho)) return null
+    const lido = JSON.parse(readFileSync(caminho, 'utf8')) as { resultados?: ResultadoDeVerificacao[] }
+    return lido.resultados?.length ? lido.resultados : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 08/11 (6.4 da REIN): `executar_fase` com `resposta_ao_dev` só vale para a fase cuja última volta foi DÚVIDA do dev (ou o teste vermelho
+ * que o parou), com a sessão dele guardada. É o que deixa o techlead responder sem abrir tentativa nem triagem — a dúvida é dele.
+ */
+export function conferirRespostaAoDev(
+  a: Atividade | null | undefined,
+  numero: number
+): { ok: true; fase: Fase; atividade: Atividade; sessionId: string; modelo: string } | { ok: false; mensagem: string } {
+  if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+  if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" para responder ao dev` }
+  const fase = a.fases.find((f) => f.numero === numero)
+  if (!fase) return { ok: false, mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})` }
+  if (fase.estado !== 'em-curso' || !ehDuvidaDoDev(fase.impasse)) {
+    return {
+      ok: false,
+      mensagem: `resposta_ao_dev só vale para a fase cuja última volta foi DÚVIDA do dev (ou o teste vermelho que o parou); a fase ${numero} ("${fase.nome}") está "${fase.estado}"${fase.impasse ? ` com impasse "${fase.impasse.motivo}" (esse vai à triagem)` : ', sem dúvida pendente'}. Para reexecutar com um complemento, julgue a tentativa e use \`instrucao\`.`
+    }
+  }
+  if (!fase.sessionId || !fase.modelo) {
+    return { ok: false, mensagem: `a sessão do dev da fase ${numero} não foi guardada: julgue passou: false e reexecute com \`instrucao\` levando a sua resposta.` }
+  }
+  return { ok: true, fase, atividade: a, sessionId: fase.sessionId, modelo: fase.modelo }
+}
+
 export function verificacaoReaproveitavel(
   pastaFases: string,
   numeroAnterior: number,

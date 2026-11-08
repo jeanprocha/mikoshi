@@ -61,7 +61,7 @@ export type EntradaDoImpasse = {
 export type DecisaoDeImpasse = {
   impasse: boolean
   /** `sem-escrita`: o teto inteiro sem escrever nada; `parado-apos-escrita`: o teto desde a última escrita, e o dev diz que não tem saída. */
-  motivo?: 'sem-escrita' | 'parado-apos-escrita'
+  motivo?: 'sem-escrita' | 'parado-apos-escrita' | 'vermelho'
   /** Há quanto tempo o dev não altera arquivo (desde a última escrita, ou desde o início), em ms. */
   semEscritaMs: number
 }
@@ -95,6 +95,21 @@ export function intervaloDoImpasseMs(teto: number): number {
   return Math.min(TETOS_DOS_AGENTES.intervaloDoImpasseMs, Math.max(20, Math.floor(teto / 4)))
 }
 
+/**
+ * 08/11 (6.4 da REIN, fase 7): o comando que é TESTE (o do bloco "O teste desta fase" e os parentes de cada pilha). Só ele liga e desliga o
+ * contador de chamadas depois do vermelho — lint, grep e build não contam como teste.
+ */
+export const RE_COMANDO_DE_TESTE = /(?:^|[\s;&|(])(?:npm\s+(?:run\s+)?test|npx\s+(?:vitest|jest)|vitest|jest|pnpm\s+test|yarn\s+test|phpunit|artisan\s+test|pest|pytest|go\s+test|cargo\s+test)\b/
+
+/** A saída de um teste: `vermelho` (alguma falha), `verde` (só passou) ou `null` (não deu para dizer — saída cortada, comando que não iniciou). */
+export function veredictoDoTeste(saida: string, erro = false): 'vermelho' | 'verde' | null {
+  // eslint-disable-next-line no-control-regex
+  const t = saida.replace(/\x1b\[[0-9;]*m/g, '')
+  if (/\b\d+\s+(?:failed|failing)\b|FAILURES!|ERRORS!|\bTests?:\s+\d+\s+failed|^\s*FAIL\s+\S|\bFAILED\b/m.test(t)) return 'vermelho'
+  if (/\b\d+\s+passed\b|\bOK\s+\(\d+\s+tests?|\bTests?:\s+\d+\s+passed/.test(t)) return 'verde'
+  return erro ? 'vermelho' : null
+}
+
 export type VigiaDeImpasse = {
   /** Cada evento repassado do dev (`texto` guarda a narração, `ferramenta-inicio` de escrita zera o relógio). */
   aoEvento: (msg: Record<string, unknown>, agora?: number) => void
@@ -103,15 +118,39 @@ export type VigiaDeImpasse = {
   ultimaEscrita: () => number | null
 }
 
-export function criarVigiaDeImpasse(opcoes: { inicio: number; teto: number }): VigiaDeImpasse {
+/**
+ * O estado em volta das duas decisões: o relógio sem escrita (`avaliarImpasse`) e, desde 08/11, o contador de chamadas depois de um teste
+ * VERMELHO. A fase 7 da 6.4 viu o vermelho no minuto 4 e investigou até o 16 escrevendo `console.log` — o relógio sem escrita nunca
+ * disparou, porque depurar é escrever. O contador zera num teste verde; passou de `chamadasAposVermelho` sem verde, é DÚVIDA.
+ */
+export function criarVigiaDeImpasse(opcoes: { inicio: number; teto: number; chamadasAposVermelho?: number }): VigiaDeImpasse {
   let ultimaEscrita: number | null = null
   let narracao = ''
+  const testes = new Set<string>()
+  let aposVermelho: number | null = null
+  const tetoDeChamadas = opcoes.chamadasAposVermelho ?? TETOS_DOS_AGENTES.chamadasDoDevAposVermelho
   return {
     aoEvento(msg, agora = Date.now()) {
       if (msg.event === 'texto' && typeof msg.texto === 'string' && msg.texto.trim()) narracao = msg.texto
-      else if (msg.event === 'ferramenta-inicio' && ehEscritaDoDev(String(msg.nome ?? ''), msg.input)) ultimaEscrita = agora
+      else if (msg.event === 'ferramenta-inicio') {
+        if (aposVermelho !== null) aposVermelho++
+        const comando = msg.input && typeof msg.input === 'object' ? (msg.input as { command?: unknown }).command : undefined
+        if (msg.nome === 'Bash' && typeof comando === 'string' && RE_COMANDO_DE_TESTE.test(comando) && typeof msg.toolUseId === 'string') testes.add(msg.toolUseId)
+        if (ehEscritaDoDev(String(msg.nome ?? ''), msg.input)) ultimaEscrita = agora
+      } else if (msg.event === 'ferramenta-fim' && typeof msg.toolUseId === 'string' && testes.has(msg.toolUseId)) {
+        testes.delete(msg.toolUseId)
+        // A ponte manda o começo da saída (`saida`) e, quando ela é longa, o fim (`cauda`) — onde o resumo do corredor mora.
+        const v = veredictoDoTeste(`${String(msg.saida ?? '')}\n${String(msg.cauda ?? '')}`, msg.erro === true)
+        if (v === 'verde') aposVermelho = null
+        else if (v === 'vermelho' && aposVermelho === null) aposVermelho = 0
+      }
     },
-    avaliar: (agora = Date.now()) => avaliarImpasse({ inicio: opcoes.inicio, ultimaEscrita, agora, narracao, teto: opcoes.teto }),
+    avaliar(agora = Date.now()) {
+      if (aposVermelho !== null && aposVermelho >= tetoDeChamadas) {
+        return { impasse: true, motivo: 'vermelho', semEscritaMs: Math.max(0, agora - (ultimaEscrita ?? opcoes.inicio)) }
+      }
+      return avaliarImpasse({ inicio: opcoes.inicio, ultimaEscrita, agora, narracao, teto: opcoes.teto })
+    },
     narracao: () => narracao,
     ultimaEscrita: () => ultimaEscrita
   }
@@ -121,6 +160,22 @@ export function criarVigiaDeImpasse(opcoes: { inicio: number; teto: number }): V
 export function relatoDeImpasse(resultado: string): boolean {
   return /^\s*\**\s*IMPASSE\s*:/i.test(resultado)
 }
+
+/** 08/11: o dev terminou com uma DÚVIDA ao techlead ("DÚVIDA: …" na primeira linha, como manda o contrato do executor)? */
+export function relatoDeDuvida(resultado: string): boolean {
+  return /^\s*\**\s*D[ÚU]VIDA\s*:/i.test(resultado)
+}
+
+/** O pedido da retomada: a resposta do techlead, e o resto da fase no mesmo ritmo do contrato. */
+export function textoDaRespostaAoDev(resposta: string): string {
+  return (
+    `Resposta do techlead à sua dúvida:\n\n${resposta.trim()}\n\n` +
+    'Continue a fase de onde parou, no mesmo ritmo: o que falta da instrução, o teste da fase uma vez, lint e format só do que você tocou, e o resumo. Se a resposta não resolver, nova DÚVIDA — não investigue.'
+  )
+}
+
+/** A volta do dev que o techlead pode responder ele mesmo (`executar_fase` com `resposta_ao_dev`), retomando a MESMA sessão. */
+export const ehDuvidaDoDev = (i: Pick<ImpassePersistido, 'motivo'> | undefined | null): boolean => i?.motivo === 'duvida' || i?.motivo === 'vermelho'
 
 /** Um trecho do relato/narração, numa linha, para o texto do impasse. */
 const trecho = (s: string, n = 700): string => {
@@ -132,7 +187,7 @@ export type ImpassePersistido = {
   /** ISO. */
   em: string
   minutos: number
-  motivo: 'sem-escrita' | 'parado-apos-escrita' | 'declarado'
+  motivo: 'sem-escrita' | 'parado-apos-escrita' | 'declarado' | 'duvida' | 'vermelho'
   /** A última narração do dev (ou o "IMPASSE: …" que ele escreveu), até 700 caracteres. */
   narracao: string
 }
@@ -141,6 +196,17 @@ export type ImpassePersistido = {
 export function textoDoImpasse(i: Pick<ImpassePersistido, 'minutos' | 'motivo' | 'narracao'>): string {
   const instrucao =
     'Não abra tentativa 2: registre o achado e chame pedir_triagem (bloqueia) com o fato e as alternativas que ele apontou.'
+  if (i.motivo === 'duvida' || i.motivo === 'vermelho') {
+    const como =
+      i.motivo === 'duvida'
+        ? `DÚVIDA do dev (depois de ${i.minutos} min): ${trecho(i.narracao)}`
+        : `O dev parou: o teste da fase ficou vermelho e ele passou ${TETOS_DOS_AGENTES.chamadasDoDevAposVermelho} chamadas sem fazê-lo passar (${i.minutos} min). A última coisa que disse: ${trecho(i.narracao) || '(sem narração)'}`
+    return (
+      `${como}. A sessão dele está guardada: responda você, se o plano, a SPEC ou o código respondem (observar_projeto para conferir) — ` +
+      'executar_fase com o mesmo número e `resposta_ao_dev` (a decisão em poucas linhas, com arquivo:linha quando houver); o MESMO dev continua, com tudo o que já leu. ' +
+      'Só se for decisão de desenho que o plano não fechou: pedir_triagem (bloqueia).'
+    )
+  }
   if (i.motivo === 'declarado') {
     return `IMPASSE (declarado pelo dev, depois de ${i.minutos} min): ${trecho(i.narracao)}. ${instrucao}`
   }
@@ -153,8 +219,8 @@ export function textoDoImpasse(i: Pick<ImpassePersistido, 'minutos' | 'motivo' |
  * impossibilidade por uma hora. Curto de propósito — o dev lê o pedido inteiro antes de agir.
  */
 export const BLOCO_DE_IMPASSE_DO_DEV =
-  "**Impasse:** se concluir que a instrução não se cumpre como está escrita (fórmula impossível, contrato que precisa mudar, decisão que não é sua), PARE em até 10 minutos: escreva 'IMPASSE: <fato medido>; <2–3 alternativas, cada uma com o que muda>' e termine — não prove a impossibilidade por horas. " +
-  `A plataforma interrompe a fase que passa ${TETOS_DOS_AGENTES.impasseDoExecutorMs / 60_000} minutos sem você alterar arquivo e a devolve ao techlead como impasse.`
+  "**Dúvida:** o que a instrução não responde é do techlead, não pesquisa sua. Se ela não se cumpre como está escrita (o teste pedido não passa com o que ela manda, duas partes se contradizem, falta o método ou o arquivo, a decisão não é sua), PARE NA HORA: escreva como primeira linha 'DÚVIDA: <o fato medido>; <a pergunta>; <2–3 opções, cada uma com o que muda>' e termine — o techlead responde e você continua nesta mesma sessão. " +
+  `A plataforma te para depois de ${TETOS_DOS_AGENTES.chamadasDoDevAposVermelho} chamadas com o teste da fase vermelho, ou ${TETOS_DOS_AGENTES.impasseDoExecutorMs / 60_000} minutos sem alterar arquivo.`
 
 /** A frase que o revisor recebe junto da régua de níveis: [bloqueia] numa fórmula ou num contrato diz a correção, ou manda para a triagem. */
 export const FRASE_DO_REVISOR_SOBRE_BLOQUEIO =

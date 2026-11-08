@@ -4408,6 +4408,17 @@ export class AtividadeService {
     )
   }
 
+  /** 08/11: a resposta do techlead à dúvida do dev retoma a fase sem `marcarFaseEmCurso` (não é tentativa nova): só a marca da dúvida sai. */
+  limparImpasseDaFase(numero: number): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    const fase = a.fases.find((f) => f.numero === numero)
+    if (!fase?.impasse) return
+    delete fase.impasse
+    this.salvar(a)
+    this.avisar(a)
+  }
+
   gravarSessionIdDaFase(numero: number, sessionId: string | null, modelo: string, motivo?: string): void {
     const a = this.obterAtiva()
     if (!a) return

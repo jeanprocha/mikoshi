@@ -224,6 +224,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
   if (msg.cmd === 'iniciar' && !iniciado) {
     iniciado = true
     somenteLeitura = msg.somenteLeitura === true
+    // 08/11: o esforço de raciocínio da sessão (o dev de fase vai em `low`); ausente, o padrão do modelo.
+    esforco = ['low', 'medium', 'high', 'xhigh', 'max'].includes(msg.esforco) ? msg.esforco : null
     // G23 §2 (docs/G23-REVIEW-AVALIADO-E-TESTES.md): os comandos de teste
     // que o AMBIENTE desta atividade declara, além dos corredores comuns
     // que `ehComandoDeTeste` já reconhece sozinho — só importam junto de
@@ -344,6 +346,7 @@ let decidirLocalmente = null
  * mais uma chance de a ordem chegar trocada depois de atravessar tmux e sh.
  */
 let somenteLeitura = false
+let esforco = null
 
 /**
  * Os `comandosDeTeste` do ambiente desta atividade (G23 §2,
@@ -744,6 +747,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
     prompt: pedido,
     options: {
       ...(modeloArg ? { model: modeloArg } : {}),
+      ...(esforco ? { effort: esforco } : {}),
       ...(prompt ? { systemPrompt: prompt } : {}),
       // Os hooks dos repositórios (`.claude/settings.json`) também rodam aqui — o
       // SDK carrega as configurações do projeto. `MIKOSHI_SESSAO` diz a eles que
@@ -890,6 +894,9 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
             event: 'ferramenta-fim',
             toolUseId: bloco.tool_use_id,
             saida: texto.slice(0, LIMITE_SAIDA),
+            // 08/11: o resumo do corredor de teste ("2 failed", "26 passed") fica no FIM da saída; cortada no começo, o vigia do
+            // harness (impasse.ts, contador depois do vermelho) não saberia se o teste passou.
+            ...(texto.length > LIMITE_SAIDA ? { cauda: texto.slice(-1500) } : {}),
             erro: bloco.is_error === true,
             ...(iniciouEm ? { ms: Date.now() - iniciouEm } : {})
           })

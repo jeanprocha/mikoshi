@@ -1061,7 +1061,7 @@ try {
   const parse = (v) => (schemaExec?.safeParse ? schemaExec.safeParse(v) : schemaExec?.['~standard']?.validate?.(v))
   const fable = parse({ numero: 1, modelo: 'claude-fable-5' })
   const sonnet = parse({ numero: 1, modelo: 'claude-sonnet-5' })
-  ok('Fable não é opção de fase: o schema de executar_fase recusa e lista os modelos aceitos', fable && fable.success === false && JSON.stringify(fable.error?.issues ?? fable.error).includes('claude-haiku-4-5') && sonnet?.success === true, JSON.stringify(fable?.error?.issues ?? fable).slice(0, 300))
+  ok('Fable não é opção de fase: o schema de executar_fase recusa e lista os modelos aceitos', fable && fable.success === false && JSON.stringify(fable.error?.issues ?? fable.error).includes('claude-haiku-5-5') && sonnet?.success === true, JSON.stringify(fable?.error?.issues ?? fable).slice(0, 300))
 } catch (err) {
   falhas++
   console.log(`  ✗ o teste quebrou: ${err?.stack ?? err}`)
@@ -3238,7 +3238,7 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
     ok('(BH) o evento impasse sai com o motivo e a narração; o "interrompido" do dev NÃO vai ao JSONL (a plataforma o leria como interrupção do Jean)', LI.eventos.some((e) => e.event === 'impasse' && e.fase === 1 && e.motivo === 'sem-escrita' && e.narracao.includes('impossivel')) && !LI.eventos.some((e) => e.event === 'interrompido'))
     ok('(BH) a fase guarda o impasse (motivo, minutos, narração) e segue em-curso até o julgamento', f(1).impasse?.motivo === 'sem-escrita' && f(1).impasse.narracao.includes('impossivel') && f(1).estado === 'em-curso', JSON.stringify(f(1).impasse))
     ok('(BH) o historico.md registra o impasse', (LI.arquivo('historico.md') ?? '').includes('Impasse do dev (sem-escrita'))
-    ok('(BH) o pedido do dev leva o bloco "Impasse": parar em até 10 minutos com "IMPASSE: <fato medido>; <alternativas>"', LI.execucoes()[0].pedido.includes('**Impasse:**') && LI.execucoes()[0].pedido.includes('PARE em até 10 minutos') && LI.execucoes()[0].pedido.includes('IMPASSE: <fato medido>'))
+    ok('(BH, 08/11) o pedido do dev leva o bloco "Dúvida": parar na hora com "DÚVIDA: <o fato medido>; <a pergunta>; <opções>"', LI.execucoes()[0].pedido.includes('**Dúvida:**') && LI.execucoes()[0].pedido.includes('PARE NA HORA') && LI.execucoes()[0].pedido.includes('DÚVIDA: <o fato medido>'))
 
     // ---- (2) julgar_fase passou:false no impasse: a falha é gravada, mas a fase AGUARDA a triagem e nada repete sozinho
     const rej = await LI.chamarCompleto('julgar_fase', { numero: 1, passou: false, veredito: 'o dev parou em impasse: a fórmula não tem correção sem estado' })
