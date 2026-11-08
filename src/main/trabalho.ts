@@ -107,7 +107,7 @@ const MODELO_PADRAO = 'claude-sonnet-5'
  * O que continua sendo escolha DELA é o modelo das sessões que ela abre
  * (`executar_fase`, `revisar_mudanca`) — trabalho, não julgamento.
  */
-const MODELO_ARQUITETA = 'claude-opus-5'
+const MODELO_ARQUITETA = 'claude-opus-5-5'
 
 /**
  * O capricho da arquiteta (ver comentário de `MODELO_ARQUITETA` acima) — só

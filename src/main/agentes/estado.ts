@@ -303,9 +303,16 @@ export type FaseDoPlano = {
  * Haiku só quando as provas são só tela/API simples (na rodada 0 a QA em Haiku errou em série: id, login, leitura, idioma). A ponte
  * lê `plano.json.qa.modelo`.
  */
-export const MODELOS_DA_QA = ['claude-sonnet-5', 'claude-haiku-4-5'] as const
+/**
+ * 08/11 (6.4 da REIN; decisão do Jean): a QA no MESMO desenho do dev — modelo rápido, esforço baixo, executa o roteiro e relata. Haiku 5.5
+ * é o padrão; Sonnet 5.5 só com motivo. Os dois nomes antigos ficam na lista só para ler planos já gravados (o plano novo não os oferece).
+ */
+export const MODELOS_DA_QA = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-sonnet-5', 'claude-haiku-4-5'] as const
+export const MODELOS_DA_QA_NO_PLANO = ['claude-haiku-5-5', 'claude-sonnet-5-5'] as const
 export type ModeloDaQa = (typeof MODELOS_DA_QA)[number]
-export const MODELO_PADRAO_DA_QA: ModeloDaQa = 'claude-sonnet-5'
+export const MODELO_PADRAO_DA_QA: ModeloDaQa = 'claude-haiku-5-5'
+/** Sonnet na QA pede motivo (o padrão agora é o Haiku 5.5). */
+export const qaPedeMotivo = (modelo: string): boolean => /sonnet/.test(modelo) || modelo === 'claude-haiku-4-5'
 
 export type PlanoJson = {
   fases: FaseDoPlano[]
@@ -374,6 +381,7 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
   if (x.qa.modelo !== undefined && !(MODELOS_DA_QA as readonly string[]).includes(x.qa.modelo as string)) return falha(`${a}: "qa.modelo" precisa ser ${MODELOS_DA_QA.join(' ou ')}`)
   if (x.qa.motivoDoModelo !== undefined && typeof x.qa.motivoDoModelo !== 'string') return falha(`${a}: "qa.motivoDoModelo" precisa ser texto`)
   if (x.qa.modelo === 'claude-haiku-4-5' && !ehTexto(x.qa.motivoDoModelo)) return falha(`${a}: QA em Haiku ("qa.modelo") pede "qa.motivoDoModelo" — Haiku só quando as provas são só tela/API simples (rodada 0: a QA em Haiku errou em série)`)
+  if (x.qa.modelo === 'claude-sonnet-5-5' && !ehTexto(x.qa.motivoDoModelo)) return falha(`${a}: QA em Sonnet 5.5 ("qa.modelo") pede "qa.motivoDoModelo" — o padrão é o Haiku 5.5`)
   if (x.aprovadoEm !== undefined && (typeof x.aprovadoEm !== 'string' || Number.isNaN(Date.parse(x.aprovadoEm)))) return falha(`${a}: "aprovadoEm" precisa ser uma data ISO`)
   if (x.paralelizavel !== undefined && !(Array.isArray(x.paralelizavel) && x.paralelizavel.every((g) => Array.isArray(g) && g.every(ehInteiroPositivo)))) {
     return falha(`${a}: "paralelizavel" precisa ser uma lista de grupos, cada grupo uma lista de números de fase (ex.: [[2, 3], [5, 6]])`)

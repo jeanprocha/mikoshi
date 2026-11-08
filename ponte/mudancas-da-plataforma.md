@@ -284,3 +284,7 @@ O review final ganhou o nível `[endurece]` (vai para o backlog sem pergunta) e 
 ## 2026-11-07 23:50
 O dev de fase só EXECUTA: o que a instrução não responde ele devolve como "DÚVIDA: …" (ou a plataforma o para depois de 12 chamadas com o teste vermelho). O techlead responde com executar_fase + `resposta_ao_dev` e o MESMO dev continua; triagem só para desenho fora do plano.
 Instrução de fase com `arquivo:linha` e o que fazer em cada ponto: é o que deixa o dev fechar em segundos.
+
+## 2026-11-08 00:26
+PO, Arquiteta e revisor em Opus 5.5; techlead e observador em Sonnet 5.5; dev, QA e triagem de rotina em Haiku 5.5. A QA roda com esforço baixo e executa o roteiro como o dev: Sonnet 5.5 nela só com qa.motivo_do_modelo.
+O passo de tela que falha diz o que achou (DESABILITADO: falta preencher algo; OCULTO; "não está na tela") e lista os botões e campos da tela. A prova de um critério aceita várias pastas separadas por vírgula. ler_tela_no_codigo sem repositório usa o repositório web.

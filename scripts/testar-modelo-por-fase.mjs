@@ -60,21 +60,21 @@ for (const [nome, instrucao] of [
 console.log('\n2. a 2ª tentativa sobe um degrau; a 3ª não passa dele')
 {
   const r2 = modeloSugeridoParaFase({ instrucao: LONGA }, 2)
-  ok(r2.modelo === 'claude-sonnet-5' && r2.motivo.includes('2ª tentativa'), `2ª tentativa: Sonnet, veio "${r2.modelo}"`)
-  ok(modeloSugeridoParaFase({ instrucao: CURTA_UM_ARQUIVO }, 3).modelo === 'claude-sonnet-5', 'a 3ª, a partir da mesma base, fica no degrau seguinte')
+  ok(r2.modelo === 'claude-sonnet-5-5' && r2.motivo.includes('2ª tentativa'), `2ª tentativa: Sonnet, veio "${r2.modelo}"`)
+  ok(modeloSugeridoParaFase({ instrucao: CURTA_UM_ARQUIVO }, 3).modelo === 'claude-sonnet-5-5', 'a 3ª, a partir da mesma base, fica no degrau seguinte')
 }
 
 console.log('\n3. resolverModeloDaFase')
 {
   const r = resolverModeloDaFase(SEM_ARQUIVO, 1, undefined)
   ok(r.modelo === 'claude-haiku-5-5' && r.aviso === '', `sem pedido: a sugestão, sem aviso (veio "${r.modelo}")`)
-  const s = resolverModeloDaFase(SEM_ARQUIVO, 1, 'claude-sonnet-5')
-  ok(s.modelo === 'claude-sonnet-5' && s.motivo.includes('acima do sugerido') && s.aviso === '', 'pedido de Sonnet (acima): vale, sem aviso')
-  ok(resolverModeloDaFase(SEM_ARQUIVO, 1, 'claude-opus-5').modelo === 'claude-opus-5', 'pedido de Opus (acima): vale')
+  const s = resolverModeloDaFase(SEM_ARQUIVO, 1, 'claude-sonnet-5-5')
+  ok(s.modelo === 'claude-sonnet-5-5' && s.motivo.includes('acima do sugerido') && s.aviso === '', 'pedido de Sonnet (acima): vale, sem aviso')
+  ok(resolverModeloDaFase(SEM_ARQUIVO, 1, 'claude-opus-5-5').modelo === 'claude-opus-5-5', 'pedido de Opus (acima): vale')
   const h = resolverModeloDaFase(SEM_ARQUIVO, 1, 'claude-haiku-5-5')
   ok(h.modelo === 'claude-haiku-5-5' && h.aviso === '', 'pedido igual ao sugerido: vale, sem aviso')
   const d = resolverModeloDaFase(SEM_ARQUIVO, 2, 'claude-haiku-5-5')
-  ok(d.modelo === 'claude-sonnet-5' && d.aviso.includes('não é permitido'), 'na 2ª tentativa, pedir Haiku (abaixo do Sonnet sugerido): ignorado, com aviso')
+  ok(d.modelo === 'claude-sonnet-5-5' && d.aviso.includes('não é permitido'), 'na 2ª tentativa, pedir Haiku (abaixo do Sonnet sugerido): ignorado, com aviso')
 }
 
 rmSync(DIST_TESTE, { recursive: true, force: true })

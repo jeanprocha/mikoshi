@@ -239,10 +239,10 @@ function chaveArquiteta(apelido) {
  * Sonnet. Estado que a tabela não conhece (arquivo de versão futura) mantém o modelo em que a sessão estava.
  */
 export function modeloDaRetomada(estado, ultimo, { triagemAberta = false } = {}) {
-  if (['spec', 'plano', 'aguardando-ok', 'registrada', 'recebida', 'revisao', 'aguardando-merge'].includes(estado)) return 'claude-opus-5'
-  if (estado === 'executando' && triagemAberta) return 'claude-opus-5'
-  if (estado === 'executando' || estado === 'qa') return 'claude-sonnet-5'
-  return ultimo || 'claude-sonnet-5'
+  if (['spec', 'plano', 'aguardando-ok', 'registrada', 'recebida', 'revisao', 'aguardando-merge'].includes(estado)) return 'claude-opus-5-5'
+  if (estado === 'executando' && triagemAberta) return 'claude-opus-5-5'
+  if (estado === 'executando' || estado === 'qa') return 'claude-sonnet-5-5'
+  return ultimo || 'claude-sonnet-5-5'
 }
 
 /** `triagem.json` existe e ainda não tem `resposta`: a bola está com a Arquiteta da triagem, não com o techlead. */

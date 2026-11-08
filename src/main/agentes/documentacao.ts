@@ -118,10 +118,10 @@ export function problemaDosArquivosDeDocumentacao(
 }
 
 /** O modelo do subagente de documentação: Haiku quando a instrução é curta (até 400 caracteres) e há um arquivo só; Sonnet no resto. */
-export function modeloDaDocumentacao(instrucao: string, arquivos: readonly string[]): { modelo: 'claude-haiku-4-5' | 'claude-sonnet-5'; motivo: string } {
+export function modeloDaDocumentacao(instrucao: string, arquivos: readonly string[]): { modelo: 'claude-haiku-5-5' | 'claude-sonnet-5-5'; motivo: string } {
   return instrucao.trim().length <= TETOS_DA_DOCUMENTACAO.instrucaoCurta && arquivos.length === 1
-    ? { modelo: 'claude-haiku-4-5', motivo: `instrução de até ${TETOS_DA_DOCUMENTACAO.instrucaoCurta} caracteres e um arquivo só` }
-    : { modelo: 'claude-sonnet-5', motivo: 'padrão (documentação que descreve comportamento erra como código erra)' }
+    ? { modelo: 'claude-haiku-5-5', motivo: `instrução de até ${TETOS_DA_DOCUMENTACAO.instrucaoCurta} caracteres e um arquivo só` }
+    : { modelo: 'claude-sonnet-5-5', motivo: 'padrão (documentação que descreve comportamento erra como código erra)' }
 }
 
 /**

@@ -19,7 +19,8 @@ import {
   lerPlano,
   marcarDestinoDoAchado,
   MODELO_PADRAO_DA_QA,
-  MODELOS_DA_QA,
+  MODELOS_DA_QA_NO_PLANO,
+  qaPedeMotivo,
   NIVEIS_DE_ACHADO,
   responderTriagem as gravarRespostaDaTriagem,
   triagemAberta,
@@ -508,9 +509,9 @@ export type DecisaoDeQa = { exigida: boolean; motivo?: string; modelo?: ModeloDa
 export function decidirModeloDaQa(pedido?: { modelo?: string; motivo_do_modelo?: string }): { ok: true; qa: { modelo: ModeloDaQa; motivoDoModelo?: string } } | { ok: false; erro: string } {
   const modelo = pedido?.modelo?.trim()
   if (!modelo) return { ok: true, qa: { modelo: MODELO_PADRAO_DA_QA } }
-  if (!(MODELOS_DA_QA as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA.join(' ou ')} (Sonnet é o padrão; Haiku só quando as provas são só tela/API simples, com qa.motivo_do_modelo).` }
+  if (!(MODELOS_DA_QA_NO_PLANO as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA_NO_PLANO.join(' ou ')} (Haiku 5.5 é o padrão: ela executa o roteiro e relata; Sonnet 5.5 só com qa.motivo_do_modelo).` }
   const motivo = pedido?.motivo_do_modelo?.trim()
-  if (modelo === 'claude-haiku-4-5' && !motivo) return { ok: false, erro: 'qa.modelo claude-haiku-4-5 pede qa.motivo_do_modelo (ex.: "duas provas de tela, sem login nem dado de teste") — na rodada 0 a QA em Haiku errou em série (id, login, leitura, idioma); Sonnet é o padrão.' }
+  if (qaPedeMotivo(modelo) && !motivo) return { ok: false, erro: `qa.modelo ${modelo} pede qa.motivo_do_modelo (ex.: "a prova depende de ler um relatório longo e comparar valores") — o padrão é o Haiku 5.5.` }
   return { ok: true, qa: { modelo: modelo as ModeloDaQa, ...(motivo ? { motivoDoModelo: motivo } : {}) } }
 }
 

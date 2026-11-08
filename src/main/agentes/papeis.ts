@@ -37,14 +37,14 @@ export function ehPapel(x: unknown): x is Papel {
 }
 
 /** O modelo padrão da PO e da Arquiteta (`MODELO_ARQUITETA`, trabalho.ts) e o da execução (`modeloPosGate`, arquiteta.ts). */
-export const MODELO_PADRAO_ARQUITETA = 'claude-opus-5'
-export const MODELO_PADRAO_EXECUCAO = 'claude-sonnet-5'
+export const MODELO_PADRAO_ARQUITETA = 'claude-opus-5-5'
+export const MODELO_PADRAO_EXECUCAO = 'claude-sonnet-5-5'
 /**
  * Item 18 (PENDENCIAS-V2, 28/10): o modelo de rotina — onde a decisão já vem pronta. Depois da rodada 0 da REIN (28/10) só a
  * TRIAGEM fica nele: a Arquiteta decide sobre um pedido do techlead com o projeto já lido pelo plano. O techlead e a QA saíram
  * (ver `MODELO_PADRAO_TECHLEAD`/`MODELO_PADRAO_QA`).
  */
-export const MODELO_PADRAO_HAIKU = 'claude-haiku-4-5'
+export const MODELO_PADRAO_HAIKU = 'claude-haiku-5-5'
 /**
  * Decisão do Jean depois da rodada 0 (PENDENCIAS-V2, "Decisões do Jean depois da rodada 0", 28/10): o techlead é NO MÍNIMO Sonnet,
  * sem exceção — na rodada 0 o techlead em Haiku serviu, mas a QA em Haiku errou em série (id, login, leitura, idioma, pergunta ao Jean
@@ -56,7 +56,8 @@ export const MODELO_PADRAO_TECHLEAD = MODELO_PADRAO_EXECUCAO
  * A QA é "decisão na hora" (mesma decisão do Jean): a Arquiteta escolhe o modelo no plano (`plano.json.qa.modelo`, gravado por
  * `definir_fases`), Sonnet por padrão, Haiku quando as provas são simples. Sem o campo no plano vale este padrão.
  */
-export const MODELO_PADRAO_QA = MODELO_PADRAO_EXECUCAO
+// 08/11 (decisão do Jean): a QA no desenho do dev — Haiku 5.5, esforço baixo (ponte-arquiteta.mjs), executa e relata.
+export const MODELO_PADRAO_QA = 'claude-haiku-5-5'
 
 /** O modelo é um Haiku? (qualquer versão: `claude-haiku-4-5`, `claude-haiku-5`…). */
 export function ehHaiku(modelo: string | null | undefined): boolean {

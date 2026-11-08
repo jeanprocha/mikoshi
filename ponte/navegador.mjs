@@ -134,7 +134,16 @@ async function rodarOsPassos(ctx, lista) {
         ctx.bloqueio ??= 'teto'
         return false
       }
-      const motivo = traduzir(e, passo, ctx)
+      let motivo = traduzir(e, passo, ctx)
+      // 08/11 (6.4 da REIN): "não achei visível a tempo" era a tradução de QUALQUER espera estourada — o "Criar OS" estava na tela,
+      // DESABILITADO (faltava o Logradouro), e a QA tentou outros textos às cegas 4 vezes. Agora o passo que falha diz o que achou.
+      if (passo.alvo && ['clicar', 'digitar', 'escolher'].includes(passo.acao) && /visível a tempo/.test(motivo)) {
+        const pagina = ctx.atual()
+        const d = pagina ? await diagnosticarAlvo(pagina, passo.alvo) : null
+        if (d) motivo = mascararTexto(d, ctx.segredos)
+        const naTela = pagina ? await oQueHaNaTela(pagina) : ''
+        if (naTela) motivo += ` — ${mascararTexto(naTela, ctx.segredos)}`
+      }
       let foto
       try {
         foto = await tirarFoto(ctx, `falha-${item.fase}-${item.n}`)
@@ -162,6 +171,73 @@ async function exigirHostPermitido(ctx) {
   ctx.bloqueadas.push(mascararUrl(url, ctx.segredos))
   await pagina.goto('about:blank').catch(() => {})
   throw new Error(`navegação recusada: a página foi parar num host fora dos declarados do projeto (${mascararUrl(url, ctx.segredos)})`)
+}
+
+/**
+ * 08/11: por que o alvo de um passo não pôde ser usado. AUSENTE (nada casa), OCULTO (casa, mas nada visível), DESABILITADO (visível e
+ * desligado: o sistema não deixa agora — quase sempre falta preencher algo; NÃO é seletor errado) ou visível e habilitado (outro
+ * elemento por cima, ou a página mudou no meio). `null` quando nem a leitura deu certo.
+ */
+async function diagnosticarAlvo(pagina, alvoTexto) {
+  try {
+    const a = interpretarAlvo(alvoTexto)
+    if (!a.ok) return null
+    const todos = localizador(pagina, a)
+    const n = await todos.count()
+    const rotulo = JSON.stringify(alvoTexto)
+    if (n === 0) return `${rotulo} não está na tela agora (nada casa com esse texto/rótulo)`
+    const vis = todos.filter({ visible: true })
+    if ((await vis.count()) === 0) return `${rotulo} existe na página (${n}×), mas está OCULTO agora — a tela ainda não chegou ao ponto em que ele aparece`
+    const el = vis.first()
+    const desabilitado = await el
+      .evaluate((x) => x.disabled === true || x.getAttribute('aria-disabled') === 'true' || !!x.closest('fieldset[disabled]'))
+      .catch(() => false)
+    if (desabilitado) return `achei ${rotulo} na tela, mas ele está DESABILITADO: o sistema não deixa usar agora (em geral falta preencher um campo obrigatório ou escolher algo antes). Não é seletor errado — preencha o que falta antes deste passo`
+    return `achei ${rotulo} visível e habilitado, mas a ação não pegou a tempo (outro elemento por cima dele, ou a tela mudou no meio)`
+  } catch {
+    return null
+  }
+}
+
+/** 08/11: os botões e campos visíveis agora (até 25 de cada), com os desabilitados e os vazios marcados — para a QA acertar na próxima. */
+async function oQueHaNaTela(pagina) {
+  try {
+    const t = await pagina.evaluate(() => {
+      const vis = (el) => {
+        const r = el.getBoundingClientRect()
+        const st = getComputedStyle(el)
+        return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'
+      }
+      const limpo = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
+      const botoes = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')]
+        .filter(vis)
+        .map((el) => {
+          const nome = limpo(el.getAttribute('aria-label') || el.innerText || el.value)
+          if (!nome) return ''
+          const off = el.disabled || el.getAttribute('aria-disabled') === 'true'
+          const tid = el.getAttribute('data-testid')
+          return `"${nome}"${off ? ' (DESABILITADO)' : ''}${tid ? ` [data-testid=${tid}]` : ''}`
+        })
+        .filter(Boolean)
+      const campos = [...document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]), select, textarea')]
+        .filter(vis)
+        .map((el) => {
+          const porId = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null
+          const nome = limpo(porId?.innerText || el.closest('label')?.innerText || el.getAttribute('aria-label') || el.placeholder || el.name)
+          if (!nome) return ''
+          const vazio = el.type !== 'password' && el.tagName !== 'SELECT' && !el.value
+          return `"${nome}"${vazio ? ' (vazio)' : ''}${el.disabled ? ' (DESABILITADO)' : ''}`
+        })
+        .filter(Boolean)
+      return { botoes: [...new Set(botoes)].slice(0, 25), campos: [...new Set(campos)].slice(0, 25) }
+    })
+    const partes = []
+    if (t.botoes.length) partes.push(`botões na tela: ${t.botoes.join(', ')}`)
+    if (t.campos.length) partes.push(`campos: ${t.campos.join(', ')}`)
+    return partes.join('; ')
+  } catch {
+    return ''
+  }
 }
 
 /** Erro do Playwright (inglês, comprido, com log de chamada) vira uma frase que diz o que corrigir. */

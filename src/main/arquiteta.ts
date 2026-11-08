@@ -301,7 +301,7 @@ export * from './estadoDaVpn'
  * metodologia): sessão nova com o mesmo modelo repete o mesmo ponto cego, e
  * "olhos frescos" (item 5) inclui o modelo, não só a sessão.
  */
-const MODELO_REVISOR = 'claude-opus-5'
+const MODELO_REVISOR = 'claude-opus-5-5'
 
 /**
  * G.27 §3 (item 1, "Contrato do revisor") — a MESMA frase nos dois pedidos de
@@ -374,7 +374,7 @@ const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
 // decide desenho (item 8). O Fable da arquiteta entra por outro caminho
 // (`entregar_a_arquiteta`, pedido do Jean), não pela escolha de uma fase.
 // 08/11 (6.4 da REIN): o degrau de baixo é o Haiku 5.5 — o dev de fase, com o contrato de quem só executa (ver modeloSugeridoParaFase).
-const MODELOS = ['claude-haiku-5-5', 'claude-sonnet-5', 'claude-opus-5'] as const
+const MODELOS = ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'] as const
 type ModeloDeFase = (typeof MODELOS)[number]
 
 /**
@@ -1976,7 +1976,7 @@ export type ObservadorFn = (args: {
 /** Até quantos comandos a Arquiteta manda por chamada, e quantas leituras de pista o observador faz além deles. */
 const COMANDOS_POR_OBSERVACAO = 10
 const LEITURAS_DE_PISTA = 10
-const MODELO_DO_OBSERVADOR = 'claude-sonnet-5'
+const MODELO_DO_OBSERVADOR = 'claude-sonnet-5-5'
 
 const CONTRATO_DO_OBSERVADOR = `Você é o observador da Arquiteta da Mikoshi. Você lê o projeto por ela e devolve SÓ o que ela precisa para o objetivo que mandou — ela não vê o que você leu, só a sua resposta.
 
@@ -3488,7 +3488,7 @@ function resumoDoEventoDeTela(r: { ok: boolean; pasta?: string; resultado?: Resu
  * ganho que a trilha de fundo existe para dar. O review FINAL continua Opus,
  * sem exceção (`MODELO_REVISOR`, acima) — só o parcial troca de modelo.
  */
-const MODELO_REVISOR_FUNDO = 'claude-sonnet-5'
+const MODELO_REVISOR_FUNDO = 'claude-sonnet-5-5'
 /**
  * Decisão do Jean (2026-10-24, bloco 6): o executor que muda um contrato roda também os testes de quem o usa. O caso real
  * (23/10): um executor mudou o contrato de um componente e rodou só o teste do próprio componente; os testes de quem o usava
@@ -8310,9 +8310,9 @@ export function criarFerramentasArquiteta(
             .object({
               exigida: z.boolean().optional().describe('true: a QA prova os critérios de tela/API depois das fases; false: o review final é o único veredito (exige "motivo"). Omitido: a ferramenta calcula.'),
               motivo: z.string().optional().describe('Obrigatório com exigida: false (ex.: "só código, sem tela nem API alcançável").'),
-              // Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido no plano; a QA em Haiku errou em série (id, login, leitura, idioma).
-              modelo: z.enum(['claude-sonnet-5', 'claude-haiku-4-5']).optional().describe('O modelo da QA (decisão do Jean, 28/10): claude-sonnet-5 é o PADRÃO; claude-haiku-4-5 só quando as provas são só tela/API simples (poucas provas, sem login nem dado de teste), e exige motivo_do_modelo. Vai no plano.json (qa.modelo), que a ponte lê.'),
-              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-haiku-4-5: por que as provas desta atividade são simples o bastante para Haiku.')
+              // 08/11 (decisão do Jean): a QA no desenho do dev — Haiku 5.5 executa o roteiro e relata; Sonnet 5.5 só com motivo.
+              modelo: z.enum(['claude-haiku-5-5', 'claude-sonnet-5-5']).optional().describe('O modelo da QA: claude-haiku-5-5 é o PADRÃO (executa o roteiro dos critérios e relata); claude-sonnet-5-5 só quando a prova pede interpretar muito (ler um relatório longo e comparar valores), e exige motivo_do_modelo. Vai no plano.json (qa.modelo), que a ponte lê.'),
+              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-sonnet-5-5: por que esta QA precisa de mais que o padrão.')
             })
             .optional()
             .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova, e o modelo é Sonnet. Informe para FORÇAR `exigida: false` com o motivo, ou para escolher `modelo` (Haiku só com motivo_do_modelo: as provas são só tela/API simples).'),
@@ -8439,7 +8439,7 @@ export function criarFerramentasArquiteta(
               : ''
           const notaDoPlano =
             `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
-            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-sonnet-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão; Haiku só com qa.modelo e motivo_do_modelo)'}.` : '') +
+            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-haiku-5-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão; Haiku só com qa.modelo e motivo_do_modelo)'}.` : '') +
             avisoDoContratoPendente +
             (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
             (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
@@ -10079,7 +10079,7 @@ ${saida.value.resultado}`
           const linhasDosAgentes: string[] = []
           if (a.agente) linhasDosAgentes.push(`Com quem: ${a.agente}`)
           // qa.modelo (decisão do Jean, 28/10): na perna da QA o estado diz em que modelo ela roda (do plano; sem o campo, Sonnet).
-          const modeloDaQa = papelDaPerna().papel === 'qa' && a.qa?.exigida ? ` · QA em ${a.qa.modelo ?? 'claude-sonnet-5'}${a.qa.motivoDoModelo ? ` (${a.qa.motivoDoModelo})` : ''}` : ''
+          const modeloDaQa = papelDaPerna().papel === 'qa' && a.qa?.exigida ? ` · QA em ${a.qa.modelo ?? 'claude-haiku-5-5'}${a.qa.motivoDoModelo ? ` (${a.qa.motivoDoModelo})` : ''}` : ''
           if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${limiteDeRodadasDaQa(a)}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
           // Terceira falha gravada, triagem ainda sem resposta: a fase está `pendente`, mas NÃO é para rodar (executar_fase a recusa).
           for (const f of a.fases) if (f.aguardaTriagem) linhasDosAgentes.push(`Fase ${f.numero} aguarda triagem (terceira falha): pedir_triagem, e só depois da resposta ela roda de novo`)

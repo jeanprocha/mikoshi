@@ -3131,7 +3131,7 @@ function enviar(msg) {
  * que já fixa Opus e não é tocada aqui).
  */
 export function modeloPosGate() {
-  return process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || 'claude-sonnet-5'
+  return process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO || 'claude-sonnet-5-5'
 }
 
 let queryAtual = null
@@ -4922,6 +4922,8 @@ ${lancado}` : abertura
       prompt: promptCorrente,
       options: {
         ...(modeloCorrente ? { model: modeloCorrente } : {}),
+        // 08/11 (decisão do Jean): a QA no desenho do dev — executa o roteiro dos critérios e relata; raciocinar mais só custa tempo.
+        ...(pernaCorrente?.papel === 'qa' ? { effort: 'low' } : {}),
         ...(systemPrompt ? { systemPrompt } : {}),
         // G.22 (fase 4/5): `github`/`railway` entram aqui SEM `env` nenhum — os
         // wrappers (`ponte/integracoes/mcp-github.sh`/`mcp-railway.sh`) leem o

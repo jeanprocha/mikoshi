@@ -27,7 +27,7 @@ import { homedir } from 'os'
 import { join, resolve, sep } from 'path'
 
 export const PREFIXO = 'cp-'
-export const MODELOS = { opus: 'claude-opus-5', sonnet: 'claude-sonnet-5' }
+export const MODELOS = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' }
 export const MODELO_PADRAO = 'opus'
 /** Quanto tempo um cartão de permissão espera o Jean antes de virar "Negar" (§5). */
 export const TIMEOUT_CARTAO_MS = 30 * 60_000

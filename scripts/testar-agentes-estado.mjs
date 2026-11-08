@@ -226,9 +226,9 @@ console.log('\n(b) modeloDoPapel — a régua por momento (item 18, 28/10)')
 // =============================================================================
 {
   const { modeloDoPapel, escolherModeloDoPapel, ehHaiku, MODELO_PADRAO_TECHLEAD, MODELO_PADRAO_QA } = papeis
-  const OPUS = 'claude-opus-5'
-  const HAIKU = 'claude-haiku-4-5'
-  const SONNET = 'claude-sonnet-5'
+  const OPUS = 'claude-opus-5-5'
+  const HAIKU = 'claude-haiku-5-5'
+  const SONNET = 'claude-sonnet-5-5'
   // Os padrões: PO, plano e fechamento em Opus; triagem em Haiku; techlead e QA em Sonnet (decisões do Jean depois da rodada 0, 28/10).
   igual(modeloDoPapel('po', undefined, undefined, {}), OPUS, 'PO sem argumento: Opus')
   igual(modeloDoPapel('arquiteta', 'plano', undefined, {}), OPUS, 'Arquiteta no plano: Opus')
@@ -236,8 +236,8 @@ console.log('\n(b) modeloDoPapel — a régua por momento (item 18, 28/10)')
   igual(modeloDoPapel('arquiteta', 'triagem', undefined, {}), HAIKU, 'Arquiteta na triagem: Haiku')
   igual(modeloDoPapel('arquiteta', undefined, undefined, {}), OPUS, 'Arquiteta sem momento cai no plano: Opus')
   igual(modeloDoPapel('techlead', undefined, undefined, {}), SONNET, 'techlead sem variável: Sonnet (o piso)')
-  igual(modeloDoPapel('qa', undefined, undefined, {}), SONNET, 'QA sem variável e sem plano: Sonnet')
-  ok(MODELO_PADRAO_TECHLEAD === SONNET && MODELO_PADRAO_QA === SONNET, 'MODELO_PADRAO_TECHLEAD e MODELO_PADRAO_QA são Sonnet')
+  igual(modeloDoPapel('qa', undefined, undefined, {}), HAIKU, 'QA sem variável e sem plano: Haiku 5.5 (08/11, o desenho do dev)')
+  ok(MODELO_PADRAO_TECHLEAD === SONNET && MODELO_PADRAO_QA === HAIKU, 'MODELO_PADRAO_TECHLEAD é Sonnet e MODELO_PADRAO_QA é Haiku 5.5')
   // O capricho do Jean (modeloArg) vale para PO, plano e fechamento — e não para a triagem, nem para techlead e QA.
   igual(modeloDoPapel('arquiteta', 'plano', 'claude-opus-9', {}), 'claude-opus-9', 'plano usa o modelo do argumento (o capricho do Jean)')
   igual(modeloDoPapel('arquiteta', 'fechamento', 'claude-opus-9', {}), 'claude-opus-9', 'fechamento usa o modelo do argumento')
@@ -262,21 +262,21 @@ console.log('\n(b) modeloDoPapel — a régua por momento (item 18, 28/10)')
     ok(papeis.porqueATriagemPedeOModeloForte({ motivo: 'x', bloqueia: false }) === null && papeis.RE_TRIAGEM_DE_AMBIENTE.test('API/V1') && papeis.RE_TRIAGEM_DE_AMBIENTE.test('erro 500') && !papeis.RE_TRIAGEM_DE_AMBIENTE.test('erro 5000'), 'porqueATriagemPedeOModeloForte e a regex (\\b50[0-9]\\b não casa 5000)')
   }
   igual(modeloDoPapel('techlead', undefined, 'claude-opus-9', {}), SONNET, 'techlead ignora o argumento')
-  igual(modeloDoPapel('qa', undefined, 'claude-opus-9', {}), SONNET, 'QA ignora o argumento')
+  igual(modeloDoPapel('qa', undefined, 'claude-opus-9', {}), HAIKU, 'QA ignora o argumento')
   // O piso do techlead (decisão do Jean, 28/10): Haiku em MIKOSHI_MODELO_TECHLEAD ou na reserva vale Sonnet, com aviso dizendo qual variável foi ignorada.
   {
     const pelaVariavel = escolherModeloDoPapel('techlead', undefined, undefined, { MIKOSHI_MODELO_TECHLEAD: HAIKU })
     const pelaReserva = escolherModeloDoPapel('techlead', undefined, undefined, { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-haiku-5' })
     ok(pelaVariavel.modelo === SONNET && pelaVariavel.aviso?.includes(`MIKOSHI_MODELO_TECHLEAD=${HAIKU}`) && pelaVariavel.aviso.includes('no mínimo Sonnet'), 'MIKOSHI_MODELO_TECHLEAD=Haiku: Sonnet, com aviso que cita a variável')
     ok(pelaReserva.modelo === SONNET && pelaReserva.aviso?.includes('MIKOSHI_ARQUITETA_MODELO_EXECUCAO=claude-haiku-5'), 'MIKOSHI_ARQUITETA_MODELO_EXECUCAO=Haiku (qualquer versão): Sonnet, com aviso')
-    ok(escolherModeloDoPapel('techlead', undefined, undefined, { MIKOSHI_MODELO_TECHLEAD: 'claude-opus-5' }).aviso === undefined && escolherModeloDoPapel('techlead', undefined, undefined, {}).aviso === undefined, 'sem Haiku, sem aviso')
-    ok(ehHaiku('claude-haiku-4-5') && ehHaiku('Claude-Haiku-5') && !ehHaiku('claude-sonnet-5') && !ehHaiku(null), 'ehHaiku: qualquer versão de Haiku, e só ela')
+    ok(escolherModeloDoPapel('techlead', undefined, undefined, { MIKOSHI_MODELO_TECHLEAD: 'claude-opus-5-5' }).aviso === undefined && escolherModeloDoPapel('techlead', undefined, undefined, {}).aviso === undefined, 'sem Haiku, sem aviso')
+    ok(ehHaiku('claude-haiku-5-5') && ehHaiku('Claude-Haiku-5') && !ehHaiku('claude-sonnet-5-5') && !ehHaiku(null), 'ehHaiku: qualquer versão de Haiku, e só ela')
   }
   // A QA: a variável manda quando existe; sem ela, o que o plano escolheu (plano.json.qa.modelo); sem os dois, a reserva e depois Sonnet.
   igual(modeloDoPapel('qa', undefined, undefined, {}, { modeloDaQa: HAIKU }), HAIKU, 'QA com o modelo do plano (Haiku, provas simples): Haiku')
   igual(modeloDoPapel('qa', undefined, undefined, { MIKOSHI_MODELO_QA: 'modelo-x' }, { modeloDaQa: HAIKU }), 'modelo-x', 'QA: a variável vence o plano')
   igual(modeloDoPapel('qa', undefined, undefined, { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9' }, { modeloDaQa: HAIKU }), HAIKU, 'QA: o plano vence a reserva')
-  igual(modeloDoPapel('qa', undefined, undefined, {}, { modeloDaQa: '  ' }), SONNET, 'QA: plano com modelo vazio cai no padrão')
+  igual(modeloDoPapel('qa', undefined, undefined, {}, { modeloDaQa: '  ' }), HAIKU, 'QA: plano com modelo vazio cai no padrão')
   igual(modeloDoPapel('techlead', undefined, undefined, {}, { modeloDaQa: HAIKU }), SONNET, 'o modelo da QA do plano não mexe no techlead')
   // A variável de cada perna, na ordem do item 18.
   const porVariavel = [
@@ -293,12 +293,12 @@ console.log('\n(b) modeloDoPapel — a régua por momento (item 18, 28/10)')
     const outras = porVariavel.filter(([v]) => v !== variavel).map(([, p, m]) => modeloDoPapel(p, m, undefined, { [variavel]: 'modelo-x' }))
     ok(outras.every((m) => m !== 'modelo-x'), variavel + ' não mexe nas outras pernas')
   }
-  igual(modeloDoPapel('arquiteta', 'triagem', undefined, { MIKOSHI_MODELO_ARQUITETA_TRIAGEM: 'claude-opus-5' }), OPUS, 'a variável da triagem devolve a triagem ao Opus')
+  igual(modeloDoPapel('arquiteta', 'triagem', undefined, { MIKOSHI_MODELO_ARQUITETA_TRIAGEM: 'claude-opus-5-5' }), OPUS, 'a variável da triagem devolve a triagem ao Opus')
   igual(modeloDoPapel('po', undefined, undefined, { MIKOSHI_MODELO_PO: '  ' }), OPUS, 'variável só com espaços cai no padrão')
   // MIKOSHI_ARQUITETA_MODELO_EXECUCAO continua valendo como reserva do techlead e da QA (quando a específica não existe).
-  igual(modeloDoPapel('techlead', undefined, 'claude-opus-5', { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9' }), 'claude-sonnet-9', 'techlead com MIKOSHI_ARQUITETA_MODELO_EXECUCAO')
-  igual(modeloDoPapel('qa', undefined, 'claude-opus-5', { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9' }), 'claude-sonnet-9', 'QA com MIKOSHI_ARQUITETA_MODELO_EXECUCAO')
-  igual(modeloDoPapel('techlead', undefined, undefined, { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9', MIKOSHI_MODELO_TECHLEAD: 'claude-opus-5' }), OPUS, 'a específica vence a reserva')
+  igual(modeloDoPapel('techlead', undefined, 'claude-opus-5-5', { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9' }), 'claude-sonnet-9', 'techlead com MIKOSHI_ARQUITETA_MODELO_EXECUCAO')
+  igual(modeloDoPapel('qa', undefined, 'claude-opus-5-5', { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9' }), 'claude-sonnet-9', 'QA com MIKOSHI_ARQUITETA_MODELO_EXECUCAO')
+  igual(modeloDoPapel('techlead', undefined, undefined, { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: 'claude-sonnet-9', MIKOSHI_MODELO_TECHLEAD: 'claude-opus-5-5' }), OPUS, 'a específica vence a reserva')
   igual(modeloDoPapel('techlead', undefined, undefined, { MIKOSHI_ARQUITETA_MODELO_EXECUCAO: '' }), SONNET, 'variável de execução vazia cai no padrão (Sonnet)')
   ok(papeis.chaveDeModelo('arquiteta', 'fechamento') === 'arquiteta-fechamento' && papeis.chaveDeModelo('qa') === 'qa' && papeis.chaveDeModelo('arquiteta') === 'arquiteta-plano', 'chaveDeModelo: seis degraus')
 }

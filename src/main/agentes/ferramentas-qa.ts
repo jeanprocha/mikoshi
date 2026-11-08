@@ -185,7 +185,21 @@ type EntradaDoVeredito = {
 }
 
 /** O caminho dito em `prova` precisa existir DENTRO da pasta da atividade — nada de `..` nem de caminho absoluto fora dela. */
+/**
+ * 08/11 (6.4 da REIN): um critério provado por tela E API leva as duas pastas ("provas/qa/9 e provas/qa/10", "a, b") — a QA juntava
+ * e a recusa dizia que a prova "não existe", três vezes na mesma atividade. As pastas são separadas por vírgula, ponto e vírgula,
+ * " e " ou " + "; cada uma tem de existir.
+ */
+export function pedacosDaProva(prova: string): string[] {
+  return prova.split(/\s*(?:,|;|\s\+\s|\se\s)\s*/).map((x) => x.trim()).filter(Boolean)
+}
+
 function provaExiste(pastaDaAtividade: string, prova: string): boolean {
+  const pedacos = pedacosDaProva(prova)
+  return pedacos.length > 0 && pedacos.every((x) => umaProvaExiste(pastaDaAtividade, x))
+}
+
+function umaProvaExiste(pastaDaAtividade: string, prova: string): boolean {
   const alvo = resolve(pastaDaAtividade, prova.trim().replace(/[\\/]+$/, ''))
   const rel = relative(resolve(pastaDaAtividade), alvo)
   if (!rel || rel.startsWith('..') || isAbsolute(rel)) return false
@@ -511,7 +525,13 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // interface pode provar o que a SPEC achou que só o código provava): vai como aviso na resposta.
   const trocados = args.criterios
     .filter((c) => c.resultado === 'passou' && c.prova)
-    .map((c) => ({ c, provaPor: spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor, tipo: tipoDaProva(a.pasta, c.prova!) }))
+    .map((c) => {
+      const provaPor = spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor
+      // 08/11: com várias pastas, basta uma do tipo que o critério pede (a de API ao lado da de tela é conferência cruzada, não troca).
+      const tipos = pedacosDaProva(c.prova!).map((x) => tipoDaProva(a.pasta, x))
+      const tipo = tipos.includes(provaPor as 'tela' | 'api') ? (provaPor as 'tela' | 'api') : (tipos.find((x) => x !== null) ?? null)
+      return { c, provaPor, tipo }
+    })
     .filter(({ provaPor, tipo }) => tipo !== null && ((provaPor === 'tela' && tipo === 'api') || (provaPor === 'api' && tipo === 'tela')))
   if (trocados.length) {
     return recusa(
@@ -1479,7 +1499,9 @@ export function lerTelaNoCodigo(ctx: ContextoDeAgentes, args: EntradaLerTelaNoCo
   let nomeDoRepo = ''
   let raiz = ctx.pastaDoProjeto
   if (repos.length >= 2) {
-    const nome = args.repositorio?.trim()
+    // 08/11 (6.4 da REIN): a QA lê TELA; sem o nome, vale o único repositório com "web" no nome (o Ctrle7Web) — antes era recusa.
+    const daWeb = repos.filter((r) => /web/i.test(r.nome))
+    const nome = args.repositorio?.trim() || (daWeb.length === 1 ? daWeb[0].nome : '')
     if (!nome) return recusa(`este projeto tem vários repositórios — diga em qual procurar ("repositorio": ${repos.map((r) => r.nome).join(', ')}).`)
     const achado = repos.find((r) => r.nome === nome)
     if (!achado) return recusa(`o repositório "${nome}" não existe neste projeto (os que existem: ${repos.map((r) => r.nome).join(', ')}).`)

@@ -504,6 +504,11 @@ function servidor() {
       return html(`<label for="loja">Loja</label><select id="loja" data-testid="os-loja"><option value="">Selecione…</option><option value="1">MATRIZ</option><option value="2">TUBIS - Matriz</option><option value="3" disabled>Fechada</option></select><div id="escolhida"></div><button id="botao">Salvar loja</button>
 <script>document.getElementById('loja').addEventListener('change',e=>{document.getElementById('escolhida').textContent='Loja escolhida: '+e.target.options[e.target.selectedIndex].text+' (value '+e.target.value+')'})</script>`)
     }
+    // 08/11 (6.4 da REIN): o "Criar OS" fica desabilitado até preencher o Logradouro; o "Excluir" existe mas oculto.
+    if (url.pathname === '/nova-os') {
+      return html(`<label for="logr">Logradouro *</label><input id="logr"><button id="criar" data-testid="os-nova-criar" disabled>Criar OS</button><button style="display:none">Excluir</button><div id="st"></div>
+<script>const l=document.getElementById('logr'),b=document.getElementById('criar');l.addEventListener('input',()=>{b.disabled=!l.value});b.onclick=()=>{document.getElementById('st').textContent='OS criada'}</script>`)
+    }
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
     if (url.pathname === '/relatorio') return html('<h1>Relatório aberto</h1>')
     if (url.pathname === '/redir') return (res.writeHead(302, { location: `http://localhost:${porta}/` }), res.end())
@@ -676,7 +681,7 @@ try {
     ok('R2: falha no passo 2 (o 1 é o abrir da url_inicial), diz o que está visível, e o seguinte não roda', r.ok === false && ps[0].estado === 'ok' && ps[1].estado === 'falhou' && ps[1].detalhe.includes('Nova OS') && ps[2].estado === 'nao-executado' && r.texto.includes('FALHOU no passo 2'), r.texto)
     ok('R2: há a foto da falha', readdirSync(r.pasta).some((f) => f.startsWith('falha-prova-2') && f.endsWith('.png')), readdirSync(r.pasta).join(','))
     const r2 = await chamar({ urlInicial: `${BASE}/`, passos: [{ acao: 'clicar', alvo: 'Botão que não existe' }] }, ativ)
-    ok('R2b: elemento que não aparece a tempo vira frase em português, sem log do Playwright', r2.ok === false && r2.texto.includes('não achei "Botão que não existe"') && !r2.texto.includes('waiting for'), r2.texto)
+    ok('R2b: elemento que não aparece a tempo vira frase em português, sem log do Playwright', r2.ok === false && r2.texto.includes('"Botão que não existe" não está na tela agora') && r2.texto.includes('botões na tela:') && !r2.texto.includes('waiting for'), r2.texto)
   }
 
   // R3 — login pela ficha: usuário e senha do segredos.env, que não vazam em lugar nenhum.
@@ -842,6 +847,22 @@ try {
     const falso = { chromium: { launch: async () => { throw new Error('Executable doesn\'t exist at /x/chrome') } } }
     const r = await executarTela({ apelido: 'x', pasta, passos: [{ acao: 'abrir', url: `${BASE}/` }], hosts: ['127.0.0.1'], tetoMs: 5000 }, { playwright: falso })
     ok('R12: Chromium que não abre vira bloqueio "navegador" com a dica de instalar', r.ok === false && r.bloqueio === 'navegador' && r.passos[0].detalhe.includes('playwright install'), JSON.stringify(r.passos))
+  }
+  // R14 — 08/11 (6.4 da REIN): o passo que falha diz o que achou — desabilitado, oculto ou ausente — e o que há na tela.
+  {
+    const pasta = join(tmp, 'diagnostico')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (passos) => executarTela({ apelido: 'x', pasta: (() => { const d = join(pasta, String(++nRodada)); mkdirSync(d); return d })(), passos: [{ acao: 'abrir', url: BASE + '/nova-os' }, ...passos], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
+    const d = await rodar([{ acao: 'clicar', alvo: 'Criar OS' }])
+    const det = d.passos.at(-1)?.detalhe ?? ''
+    ok('R14: botão DESABILITADO não vira "não achei visível": diz que está desabilitado e que não é seletor errado', d.ok === false && det.includes('DESABILITADO') && det.includes('Não é seletor errado') && !det.includes('não achei'), det)
+    ok('R14: ...e lista o que há na tela: o botão desabilitado com o data-testid e o campo vazio', det.includes('"Criar OS" (DESABILITADO) [data-testid=os-nova-criar]') && det.includes('"Logradouro *" (vazio)') && !det.includes('Excluir'), det)
+    const o = await rodar([{ acao: 'clicar', alvo: 'Excluir' }])
+    ok('R14: elemento que existe mas está oculto: diz OCULTO', o.ok === false && (o.passos.at(-1)?.detalhe ?? '').includes('OCULTO'), o.passos.at(-1)?.detalhe)
+    // O elemento que não existe ("não está na tela agora" + a lista) é o R2b, acima.
+    const certo = await rodar([{ acao: 'digitar', alvo: 'rotulo=Logradouro *', texto: 'Rua A' }, { acao: 'clicar', alvo: 'Criar OS' }, { acao: 'conferir', texto: 'OS criada' }])
+    ok('R14: preenchido o campo, o mesmo clique passa', certo.ok === true, JSON.stringify(certo.passos.map((x) => x.detalhe ?? x.estado)))
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))
