@@ -256,7 +256,8 @@ export async function iniciar(op, ctx) {
   const pedido = montarPedido({ anterior, apelido, pasta: typeof op.pasta === 'string' ? op.pasta : null, home, texto, teste })
   const viva = atividadeVivaDoProjeto(home, pedido.projeto.apelido)
   if (viva) throw new Error(`já existe uma atividade viva em "${pedido.projeto.apelido}" (${viva.slug}, ${viva.estado}) — conclua ou cancele antes de abrir uma rodada de teste`)
-  const r = await lancar(chave, { modelo: 'claude-opus-5', sessao: '', pedido })
+  // 08/11: o modelo da PO e da Arquiteta é o da plataforma (Opus 5.5); o fixo antigo fazia a rodada inteira delas no Opus 5.
+  const r = await lancar(chave, { modelo: 'claude-opus-5-5', sessao: '', pedido })
   if (!r.ok) throw new Error(`não consegui lançar a ponte: ${r.motivo}`)
   const rodada = proximaRodada(home, teste.referencia)
   if (teste.inicio) escrever(`Ponto de partida fixo: ${Object.entries(teste.inicio).map(([repo, sha]) => `${repo}@${String(sha).slice(0, 7)}`).join(', ')}${teste.corte ? ` · o mundo termina em ${teste.corte}` : ''}\n`)
@@ -373,7 +374,7 @@ export async function etapa(op, ctx) {
     `Sua memória é a pasta da atividade: leia o que está lá e continue de onde a etapa parou, sem refazer o que já está ok. O pedido original do Jean:\n\n${literal}`
   const pedido = montarPedido({ anterior, apelido, pasta: anterior?.projeto?.pasta ?? (typeof op.pasta === 'string' ? op.pasta : null), home, texto: textoDaRetomada, teste: marca })
   pedido.mensagemJeanBase64 = b64(literal)
-  const modelo = ['spec-aprovada'].includes(desde) || a.estado === 'revisao' || a.estado === 'aguardando-merge' ? 'claude-opus-5' : 'claude-sonnet-5'
+  const modelo = ['spec-aprovada'].includes(desde) || a.estado === 'revisao' || a.estado === 'aguardando-merge' ? 'claude-opus-5-5' : 'claude-sonnet-5-5'
   const r = await lancar(chave, { modelo, sessao: '', pedido })
   if (!r.ok) throw new Error(`a pasta e as branches estão restauradas, mas não consegui lançar a ponte: ${r.motivo}`)
   escrever(`Rodada ${rodada} da referência ${teste.referencia}, desde "${desde}" (instantâneo da rodada ${rodadaDeOrigem}), até ${teste.ate}\n  atividade: ${pasta} (estado ${a.estado})\n${relato.join('\n')}\n  pedido: ${r.pedido ?? ''}\n`)

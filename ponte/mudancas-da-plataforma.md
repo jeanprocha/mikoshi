@@ -300,3 +300,7 @@ O revisor roda com esforço médio.
 
 ## 2026-11-08 02:24
 Fase de ambiente (sua, no techlead) que pede chamada autenticada à API é recusada no plano: só a QA tem credencial. Prove pela QA (comoProvar do critério) ou pela suíte do repositório.
+
+## 2026-11-08 03:30
+A DÚVIDA do dev é reconhecida nas primeiras linhas do relato, e a parada do dev não o manda mais escrever casos depois de uma DÚVIDA ou IMPASSE.
+Linha de critério do review ("C3 ATENDIDO…") nunca vira achado, e a palavra "alta" sozinha não é mais gravidade.

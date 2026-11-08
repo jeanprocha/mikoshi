@@ -35,7 +35,7 @@
  *      final, artefato do `.trim()` de `git()`) não conta como tocado só
  *      por causa disso — a comparação ignora espaço em branco no fim.
  *  (3) `criarRevisorDeFundo().aoFaseOk`: fase com mudança real dispara UMA
- *      sessão de revisor SEMPRE em `claude-sonnet-5` (nunca Opus), grava
+ *      sessão de revisor SEMPRE em `claude-sonnet-5-5` (nunca Opus), grava
  *      `fases/fase-<N>.diff` e `fases/review-<N>.md`, acrescenta achados a
  *      `fases/achados.jsonl`, emite `review-fundo` iniciado→concluído.
  *      (3c) G.25 §15 item 2 (rodada 4i item a): o PEDIDO ao revisor leva só
@@ -392,7 +392,7 @@ function montarCenario() {
   return { pastaProjeto, opts, atividades, eventos, pastaAtividade: abertura.atividade.pasta }
 }
 
-await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet-5, grava snapshot/review/achados e emite os eventos', async () => {
+await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet-5-5, grava snapshot/review/achados e emite os eventos', async () => {
   const { pastaProjeto, opts, atividades, eventos, pastaAtividade } = montarCenario()
   writeFileSync(join(pastaProjeto, 'a.txt'), 'linha original\nlinha nova da fase 1\n', 'utf8')
   const { rodar, chamadas } = rodarDublê(() => '- a.txt:2 a linha nova não tem teste — crítico\nresto ok')
@@ -403,7 +403,7 @@ await verificar('(3) fase com mudança real dispara UMA sessão em claude-sonnet
   assert(completou, 'a fila deveria ter esvaziado dentro do teto')
 
   assert(chamadas.length === 1, `esperava 1 chamada ao revisor, veio ${chamadas.length}`)
-  assert(chamadas[0].modelo === 'claude-sonnet-5', `o parcial deveria SEMPRE rodar em claude-sonnet-5, veio "${chamadas[0].modelo}"`)
+  assert(chamadas[0].modelo === 'claude-sonnet-5-5', `o parcial deveria SEMPRE rodar em claude-sonnet-5-5, veio "${chamadas[0].modelo}"`)
   assert(chamadas[0].somenteLeitura === true, 'a sessão do revisor deveria ser somenteLeitura')
   assert(chamadas[0].sessaoAnterior === null, 'a sessão do revisor deveria ser sempre NOVA (sessaoAnterior null)')
   assert(chamadas[0].pedido.includes('a.txt'), 'o pedido deveria citar o arquivo tocado')

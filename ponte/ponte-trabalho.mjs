@@ -578,11 +578,21 @@ function hookDoEnvelope() {
  * Com o rastro limpo, confere uma vez os VALORES que o teste da fase cita no plano (`valoresDoTeste`, segunda atividade teste:
  * as viradas de data que o dev pulou). Uma parada só, porque é conferência de texto e pode ser falso alarme.
  */
+/**
+ * 08/11 (Laboratório, comando resumo): a última fala do dev, para a parada saber que ele parou DE PROPÓSITO. O dev escreveu a DÚVIDA
+ * certa ("o commit 01f55cf não está na branch: trago ou sigo sem?"), e a conferência dos valores do teste o mandou de volta escrever os
+ * casos — a resposta final virou "Continuo parado na DÚVIDA anterior…", e a plataforma tratou a volta como fase entregue.
+ */
+let ultimaFalaDoDev = ''
+const RE_PARADA_DE_PROPOSITO = /^\s*[*_`]*\s*(?:D[ÚU]VIDA|IMPASSE)\b/
+
 function hookDoRastro() {
   let vezes = 0
   let valoresConferidos = false
   return async (entrada) => {
     if (entrada?.stop_hook_active || vezes >= 2) return {}
+    // DÚVIDA ou IMPASSE: o dev parou sem escrever código de propósito — nem o rastro nem os valores do teste têm o que cobrar.
+    if (RE_PARADA_DE_PROPOSITO.test(ultimaFalaDoDev)) return {}
     let mod
     try {
       mod = await import('./envelope.bundle.mjs')
@@ -823,6 +833,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       for (const bloco of msg.message?.content ?? []) {
         if (bloco.type === 'text' && bloco.text) {
           ultimaNarracao = bloco.text
+          ultimaFalaDoDev = bloco.text
           enviar({ event: 'texto', texto: bloco.text })
         } else if (bloco.type === 'tool_use') {
           nomePorToolUseId.set(bloco.id, bloco.name)

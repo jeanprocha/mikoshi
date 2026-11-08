@@ -4034,16 +4034,18 @@ function corpoDoItemDoVeredito(linhaCrua: string): string | null {
  * decisão pendente para a Arquiteta, é contexto (`agruparAchadosPorNivel`
  * trata `nota` à parte, sem levar à Arquiteta).
  */
-function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string } {
+function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string; comMarcador: boolean } {
   const marcador = RE_MARCADOR_DE_NIVEL.exec(corpo)
   if (marcador && marcador.index <= ALCANCE_DO_MARCADOR) {
     let sem = `${corpo.slice(0, marcador.index)}${corpo.slice(marcador.index + marcador[0].length)}`.trim()
     // `**[bloqueia] texto**` (negrito aberto no marcador e fechado no fim): sobraria um `**` solto.
     if ((sem.match(/\*\*/g) ?? []).length % 2 === 1) sem = sem.replace(/\s*\*\*\s*$/, '').replace(/^\*\*\s*/, '')
-    return { gravidade: marcador[1].toLowerCase() as GravidadeDeAchado, corpo: sem }
+    return { gravidade: marcador[1].toLowerCase() as GravidadeDeAchado, corpo: sem, comMarcador: true }
   }
-  const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave|alta)\b/i.test(corpo)
-  return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'nota', corpo }
+  // 08/11 (Laboratório, comando resumo): "C3 ATENDIDO: … o teste "alta 2, media 0, baixa 1"" virou [bloqueia] pela palavra "alta" (a
+  // PRIORIDADE das tarefas) e travou o concluir. "alta" sozinha não é mais gravidade: só "gravidade/severidade/prioridade do achado alta".
+  const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave)\b|\b(?:gravidade|severidade)\s*:?\s*alta\b/i.test(corpo)
+  return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'nota', corpo, comMarcador: false }
 }
 
 /**
@@ -4072,9 +4074,9 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
     if (bruto === null) continue
     houveLinhaDeLista = true
     if (!bruto) continue
-    const { gravidade, corpo } = classificarGravidadeAchado(bruto)
+    const { gravidade, corpo, comMarcador } = classificarGravidadeAchado(bruto)
     if (RE_SEM_ACHADOS.test(corpo)) continue
-    if (gravidade === 'nota' && RE_LINHA_DE_CRITERIO.test(corpo)) continue
+    if (!comMarcador && RE_LINHA_DE_CRITERIO.test(corpo)) continue
     const m = reArquivoLinha.exec(corpo)
     achados.push({
       fase,
@@ -4118,9 +4120,9 @@ export function contarMarcadoresDeNivel(
   for (const linhaCrua of veredito.split('\n')) {
     const bruto = corpoDoItemDoVeredito(linhaCrua)
     if (!bruto) continue
-    const { gravidade, corpo } = classificarGravidadeAchado(bruto)
+    const { gravidade, corpo, comMarcador } = classificarGravidadeAchado(bruto)
     if (RE_SEM_ACHADOS.test(corpo)) continue
-    if (gravidade === 'nota' && RE_LINHA_DE_CRITERIO.test(corpo)) continue
+    if (!comMarcador && RE_LINHA_DE_CRITERIO.test(corpo)) continue
     contagem[gravidade]++
   }
   return contagem

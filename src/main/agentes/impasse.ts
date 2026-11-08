@@ -163,7 +163,11 @@ export function relatoDeImpasse(resultado: string): boolean {
 
 /** 08/11: o dev terminou com uma DÚVIDA ao techlead ("DÚVIDA: …" na primeira linha, como manda o contrato do executor)? */
 export function relatoDeDuvida(resultado: string): boolean {
-  return /^\s*\**\s*D[ÚU]VIDA\s*:/i.test(resultado)
+  // 08/11: o "DÚVIDA:" pode não ser a primeira linha ("Continuo parado na DÚVIDA anterior…" — a volta que uma conferência forçou).
+  // Em maiúsculas, nas primeiras linhas, é o marcador do contrato; "sem dúvida" e "tive uma dúvida" em prosa não contam.
+  if (/^\s*\**\s*D[ÚU]VIDA\s*:/i.test(resultado)) return true
+  const comeco = resultado.split('\n').slice(0, 6).join('\n')
+  return /\bD[ÚU]VIDA\b/.test(comeco) && /\b(?:parado|parei|paro|pergunt|op[çc][õo]es|devo)\b/i.test(comeco)
 }
 
 /** O pedido da retomada: a resposta do techlead, e o resto da fase no mesmo ritmo do contrato. */

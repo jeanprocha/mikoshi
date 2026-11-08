@@ -145,5 +145,23 @@ console.log('\n(6) 08/11 — fase de ambiente (do techlead) que pede chamada aut
   ok('ambiente que fala de credencial sem chamar a API passa (ex.: conferir um arquivo)', L.fasesDeAmbienteComLogin([{ nome: 'Conferir', tipo: 'ambiente', instrucao: 'confira que o arquivo de credencial NÃO foi enviado (ls)', teste: 'ls vazio' }]).length === 0)
 }
 
+console.log('\n(7) 08/11 — o Laboratório (comando resumo): a dúvida que a parada forçou a reescrever, e a linha de critério com "alta"')
+{
+  const I = await import(pathToFileURL((() => { const o = join(dir, 'impasse.mjs'); buildSync({ entryPoints: ['src/main/agentes/impasse.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  ok('a resposta real do dev ("Continuo parado na DÚVIDA anterior…") é dúvida', I.relatoDeDuvida('Continuo parado na DÚVIDA anterior e não escrevi os casos de teste. Motivo: git merge-base saiu 1.'))
+  ok('"DÚVIDA (repetida):" numa linha do começo também', I.relatoDeDuvida('Não alterei nenhum arquivo.\n\nDÚVIDA (repetida): o fato medido é a saída exit 1; devo trazer o commit?'))
+  ok('relato normal com "sem dúvida" em minúsculas não é dúvida', !I.relatoDeDuvida('Fase concluída. Sem dúvida o teste cobre o caso; parei no fim.'))
+  ok('"DÚVIDA" lá no fim do relato (não no começo) não conta', !I.relatoDeDuvida('Fiz.\n1\n2\n3\n4\n5\n6\n7\nDÚVIDA: devo?'))
+
+  const A = await import(pathToFileURL((() => { const o = join(dir, 'arquiteta.mjs'); buildSync({ entryPoints: ['src/main/arquiteta.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const veredito = '**Achados:**\n- [endurece] bin/tarefa.js:272 — etiqueta em branco diz undefined.\n- [nit] testar.mjs:4246 — linha de uso sem teste.\n\n**Por critério:**\n- C3 ATENDIDO: :535-536, e o teste "alta 2, media 0, baixa 1".\n- C12 PARCIAL: a suíte passa; o README fica para o fechamento.'
+  const achados = A.extrairAchados(veredito, 0)
+  ok('o veredito real do review: só o [endurece] e o [nit] — a linha "C3 ATENDIDO … alta 2" não vira [bloqueia]', achados.length === 2 && !achados.some((x) => x.gravidade === 'bloqueia'), JSON.stringify(achados.map((x) => [x.gravidade, x.texto.slice(0, 30)])))
+  const conta = A.contarMarcadoresDeNivel(veredito)
+  ok('a contagem do juiz também: 0 bloqueia, 1 endurece, 1 nit', conta.bloqueia === 0 && conta.endurece === 1 && conta.nit === 1, JSON.stringify(conta))
+  ok('sem marcador, "gravidade alta" ainda vale como bloqueio (compatibilidade)', A.extrairAchados('- o cálculo da taxa erra para 0 — gravidade alta', 0)[0]?.gravidade === 'bloqueia')
+  ok('sem marcador, a prioridade "alta" de uma tarefa é só nota', A.extrairAchados('- a tarefa de prioridade alta aparece primeiro', 0)[0]?.gravidade === 'nota')
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)
