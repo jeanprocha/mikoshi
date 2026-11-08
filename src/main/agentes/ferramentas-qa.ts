@@ -323,13 +323,17 @@ const PREFIXO_DE_RODADA = /^rodada \d+:\s*/i
 export function herdarDaRodadaAnterior(
   anterior: QaJson | null,
   criterios: EntradaDoVeredito['criterios'],
-  idsDaSpec: readonly string[]
+  idsDaSpec: readonly string[],
+  idsDeCodigo: readonly string[] = []
 ): { ok: true; criterios: EntradaDoVeredito['criterios']; herdados: string[] } | { ok: false; texto: string } {
   if (!anterior) return { ok: true, criterios, herdados: [] }
   const chave = (id: string): string => id.trim().toUpperCase()
   const vieram = new Set(criterios.map((c) => chave(c.id)))
+  // Rodada 0 dos vendedores (08/11): o critério que a triagem do Jean passou para o código (`criterios_por_codigo`) não volta à QA — nem
+  // é exigido, nem herda a falha (que abriria fase de correção para o que o review final já responde).
+  const deCodigo = new Set(idsDeCodigo.map(chave))
   // `nao-provado` não herda: a rodada seguinte existe justamente para prová-lo.
-  const faltaramQueFalharam = anterior.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && !vieram.has(chave(c.id)))
+  const faltaramQueFalharam = anterior.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && !vieram.has(chave(c.id)) && !deCodigo.has(chave(c.id)))
   if (faltaramQueFalharam.length) {
     return {
       ok: false,
@@ -343,6 +347,10 @@ export function herdarDaRodadaAnterior(
   const herdados: EntradaDoVeredito['criterios'] = []
   for (const c of anterior.criterios) {
     if (vieram.has(chave(c.id))) continue
+    if (deCodigo.has(chave(c.id)) && (c.resultado === 'falhou' || c.resultado === 'nao-provado')) {
+      herdados.push({ id: c.id, resultado: 'nao-testavel-aqui', porque: 'passou a se provar pelo código por decisão do Jean na triagem; o review final responde por ele' })
+      continue
+    }
     herdados.push({
       id: c.id,
       resultado: c.resultado,
@@ -562,7 +570,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   const heranca = herdarDaRodadaAnterior(
     rodada >= 2 ? lerQaDaRodada(a.pasta, rodada - 1) : null,
     args.criterios,
-    spec.valor.criterios.map((c) => c.id)
+    spec.valor.criterios.map((c) => c.id),
+    spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id)
   )
   if (!heranca.ok) return recusa(heranca.texto)
   const criteriosDoVeredito = heranca.criterios

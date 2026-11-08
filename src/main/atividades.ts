@@ -769,7 +769,8 @@ export type Atividade = {
    * porque o processo da ponte pode reiniciar (reconexão) no meio dela e a
    * regra tem de sobreviver a isso — a mesma razão de `sessaoExecutor`.
    */
-  perguntasRespondidas?: { resumo: string; resposta: string }[]
+  /** `em` (desde 08/11): a hora da resposta — o vermelho da suíte só se aceita com resposta do Jean posterior à medida. */
+  perguntasRespondidas?: { resumo: string; resposta: string; em?: string }[]
   /**
    * O ambiente do DKT (docs/G8.8-AMBIENTE-DKT.md) de onde este trabalho
    * partiu, quando `iniciar_atividade` o recebeu — o nome bate com uma chave
@@ -1059,8 +1060,9 @@ export type Atividade = {
   /**
    * 08/11 (6.4 da REIN): a suíte que a PLATAFORMA rodou no fechamento, por repositório, quando a do review envelheceu (fases de código
    * depois dele). Antes era uma fase de medição — perna de techlead e dev para um `npm test`: ~9,5 min por uma medida de 2,6.
+   * `aceitaPeloJean`: a medida vermelha que o Jean aceitou numa pergunta respondida depois dela (o vermelho que já existia na base).
    */
-  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string }>
+  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string; aceitaPeloJean?: string }>
   /**
    * Avaliação de 30/10 (C4, PO): quantas vezes a PO OLHOU a experiência (`ver_tela`, `chamar_api`) nesta atividade — 0 em 4 atividades
    * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
@@ -3120,6 +3122,14 @@ export class AtividadeService {
     this.salvar(a)
   }
 
+  /** Rodada 0 dos vendedores (08/11): marca a medida vermelha (pela hora) como aceita pelo Jean, com as palavras dele. */
+  aceitarSuiteVermelha(em: string, resposta: string): void {
+    const a = this.obterAtiva()
+    if (!a?.suitesMedidas) return
+    a.suitesMedidas = a.suitesMedidas.map((s) => (s.em === em ? { ...s, aceitaPeloJean: resposta.slice(0, 300) } : s))
+    this.salvar(a)
+  }
+
   /** Avaliação de 30/10 (C1, revisor): a linha "Suíte: …" do veredito do review final (ver `Atividade.suiteDoReview`). */
   registrarSuiteDoReview(suite: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string }): void {
     const a = this.obterAtiva()
@@ -4577,7 +4587,7 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     const lista = a.perguntasRespondidas ?? []
-    lista.push({ resumo, resposta })
+    lista.push({ resumo, resposta, em: new Date().toISOString() })
     a.perguntasRespondidas = lista.slice(-40)
     this.salvar(a)
   }
@@ -4664,8 +4674,16 @@ export class AtividadeService {
     // `ja_existia`, ou `resultado: 'falhou'` — continua recusado do jeito de
     // sempre: não dá para julgar uma fase que nunca rodou.
     const jaExistiaSemExecutor = jaExistia === true && resultado === 'ok' && fase.estado === 'pendente'
+    // Rodada 0 dos vendedores (08/11): o techlead quis fechar sem objeto as fases 3 e 4 (pendentes) sem `ja_existia`, levou a recusa
+    // seca, e dois devs rodaram à toa para "ganhar" o direito de fechá-las. A recusa diz a saída.
     if (fase.estado !== 'em-curso' && !jaExistiaSemExecutor)
-      return { ok: false, mensagem: `a fase ${numero} não está em curso` }
+      return {
+        ok: false,
+        mensagem:
+          fase.estado === 'pendente' && resultado === 'ok'
+            ? `a fase ${numero} não está em curso (nunca rodou). Se ela não tem objeto (o que pede já existe, ou uma decisão a dispensou), feche-a SEM executor: a mesma chamada com ja_existia: true e o porquê no veredito. Se tem trabalho, rode-a com executar_fase.`
+            : `a fase ${numero} não está em curso`
+      }
 
     // A TRAVA DA EVIDÊNCIA (item 6 — ver `Fase.observacoesNaTentativa` para a
     // medição e a pesquisa que a pediram).

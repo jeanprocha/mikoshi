@@ -319,13 +319,14 @@ export function suiteVelhaNoMerge(
 
 /**
  * Os repositórios cuja suíte envelheceu depois do review (e as fases de código que a envelheceram). Uma medição cobre o repositório
- * quando veio depois da última mudança: a fase de medição ok ou, desde 08/11, a suíte que a plataforma rodou no fechamento com saída 0.
+ * quando veio depois da última mudança: a fase de medição ok com o teste saindo 0 ou, desde 08/11, a suíte que a plataforma rodou no
+ * fechamento com saída 0 ou com o vermelho aceito pelo Jean. `ultimas`: a hora da última mudança de cada repositório.
  */
 export function reposComSuiteVelha(
   a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'suitesMedidas'>,
   temSuite: (repositorio: string | undefined) => boolean
-): { fases: number[]; faltam: string[] } {
-  const nada = { fases: [], faltam: [] }
+): { fases: number[]; faltam: string[]; ultimas: Record<string, string> } {
+  const nada = { fases: [], faltam: [], ultimas: {} }
   const desde = a.suiteDoReview?.estado === 'rodada' ? a.suiteDoReview.em : ''
   if (!desde) return nada
   // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
@@ -335,17 +336,57 @@ export function reposComSuiteVelha(
     (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
   )
   if (!mudaram.length) return nada
+  const ultimas: Record<string, string> = {}
   const faltam = [...new Set(mudaram.map((f) => f.repositorio ?? ''))].filter((repo) => {
     const ultima = mudaram.filter((f) => (f.repositorio ?? '') === repo).map((f) => f.concluidaEmIso as string).sort().pop() as string
+    ultimas[repo] = ultima
     // Medição fechada antes de 06/11 não tem `concluidaEmIso`; a hora em que foi acrescentada basta, porque ela só roda depois de nascer.
+    // Rodada 0 dos vendedores (08/11): a medição "ok" com a suíte vermelha cobria o repositório e virou a saída torta da trava; o
+    // vermelho que já existia passa pelo ok do Jean (`aceitaPeloJean`), não por uma fase que fecha ok com exit 1.
     const porFase = a.fases.some((m) => {
       const hora = m.concluidaEmIso ?? m.acrescentadaEm
-      return m.medicao === true && m.estado === 'ok' && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
+      const vermelha = !!m.testeDaFase && !m.testeDaFase.semTeste && m.testeDaFase.codigo !== 0
+      return m.medicao === true && m.estado === 'ok' && !vermelha && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
     })
-    const pelaPlataforma = (a.suitesMedidas ?? []).some((s) => s.repositorio === repo && s.codigo === 0 && s.em >= ultima)
+    const pelaPlataforma = (a.suitesMedidas ?? []).some((s) => s.repositorio === repo && (s.codigo === 0 || !!s.aceitaPeloJean) && s.em >= ultima)
     return !porFase && !pelaPlataforma
   })
-  return faltam.length ? { fases: mudaram.map((f) => f.numero), faltam } : nada
+  return faltam.length ? { fases: mudaram.map((f) => f.numero), faltam, ultimas } : nada
+}
+
+type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]
+
+/**
+ * Rodada 0 dos vendedores (08/11): a medida da plataforma que já vale para `repo` (a mais recente depois da última mudança). Com ela o
+ * `concluir_atividade` não roda a suíte de novo — foram três rodadas de 4m36 com o mesmo vermelho que já existia, sem nada mudar no código.
+ */
+export function suiteJaMedida(a: Pick<Atividade, 'suitesMedidas'>, repo: string, desde: string): SuiteMedida | null {
+  const depois = (a.suitesMedidas ?? []).filter((s) => s.repositorio === repo && s.em >= desde)
+  return depois.length ? (depois[depois.length - 1] as SuiteMedida) : null
+}
+
+const normalizarTrecho = (t: string): string =>
+  String(t ?? '')
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[“”"'`*_]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase()
+
+/**
+ * A resposta do Jean que aceita o vermelho: uma pergunta respondida DEPOIS da medida (`medidaEm`) cujo texto contém o trecho que a
+ * Arquiteta citou (`suite_vermelha_aceita`). `null` = não há — a Arquiteta não aceita o vermelho por conta própria.
+ */
+export function respostaQueAceitaVermelho(
+  perguntas: ReadonlyArray<{ resposta: string; em?: string }> | undefined,
+  medidaEm: string,
+  trecho: string
+): string | null {
+  const t = normalizarTrecho(trecho)
+  if (t.length < 8) return null
+  const achada = [...(perguntas ?? [])].reverse().find((p) => !!p.em && p.em > medidaEm && normalizarTrecho(p.resposta).includes(t))
+  return achada ? achada.resposta : null
 }
 
 /**

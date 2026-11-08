@@ -251,6 +251,8 @@ import {
   suiteDoReviewPendente,
   suiteVelhaNoMerge,
   reposComSuiteVelha,
+  suiteJaMedida,
+  respostaQueAceitaVermelho,
   suiteDoVeredito,
   type RepositorioParaDocumentar
 } from './agentes/ferramentas-fechamento'
@@ -5884,7 +5886,8 @@ async function mergeComOkDoJean(
   a: Atividade,
   resultado: string,
   semProducaoMotivo: string | undefined,
-  roteiroTeste?: string
+  roteiroTeste?: string,
+  suiteVermelhaAceita?: string
 ): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   if (motivo) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
@@ -5914,20 +5917,39 @@ async function mergeComOkDoJean(
     const pasta = repo?.pasta ?? opts.projeto.pasta
     const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
     if (!comando) continue
-    const inicio = Date.now()
-    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
-    const { saida, codigo } = await executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
-    const ms = Date.now() - inicio
-    const resumo = saida.split('\n').slice(-20).join('\n')
-    atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo })
-    opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
-    if (codigo !== 0) {
+    // Rodada 0 dos vendedores (08/11): a medida que já vale (nada mudou no código depois dela) não roda de novo — eram 4m36 a cada
+    // concluir, três vezes, com o mesmo vermelho que já existia.
+    let medida = suiteJaMedida(atividades.obterAtiva() ?? a, nome, velha.ultimas[nome] ?? '')
+    const reaproveitada = !!medida
+    if (!medida) {
+      const inicio = Date.now()
+      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
+      const { saida, codigo } = await executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
+      const ms = Date.now() - inicio
+      const resumo = saida.split('\n').slice(-20).join('\n')
+      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo })
+      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
+      medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
+    }
+    if (medida.codigo === 0 || medida.aceitaPeloJean) continue
+    const hora = medida.em.slice(11, 16)
+    if (suiteVermelhaAceita?.trim()) {
+      const resposta = respostaQueAceitaVermelho(atividades.obterAtiva()?.perguntasRespondidas, medida.em, suiteVermelhaAceita)
+      if (resposta) {
+        atividades.aceitarSuiteVermelha(medida.em, resposta)
+        opts.emitir({ event: 'suite-vermelha-aceita', repositorio: nome, medidaEm: medida.em, resposta: resposta.slice(0, 200) })
+        continue
+      }
       return {
         ok: false,
-        mensagem:
-          `Antes do cartão de merge: a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(ms / 1000)} s) e ela saiu ${codigo}:\n\n\`\`\`\n${resumo.slice(-1200)}\n\`\`\`\n\n` +
-          'Compare com a linha de base do review: falha nova é correção (acrescentar_fase), falha que já existia vai ao Jean. A atividade continua aberta.'
+        mensagem: `Antes do cartão de merge: "suite_vermelha_aceita" não bate com nenhuma resposta do Jean dada DEPOIS da medida das ${hora}Z de ${nome || 'o projeto'}. Cite as palavras da resposta dele (o rótulo da opção que ele escolheu basta); sem resposta, pergunte com perguntar_ao_jean. A atividade continua aberta.`
       }
+    }
+    return {
+      ok: false,
+      mensagem:
+        `Antes do cartão de merge: ${reaproveitada ? `a suíte de ${nome || 'o projeto'} medida pela plataforma às ${hora}Z (nada mudou no código depois; não rodei de novo)` : `a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(medida.ms / 1000)} s) e ela`} saiu ${medida.codigo}:\n\n\`\`\`\n${medida.resumo.slice(-1200)}\n\`\`\`\n\n` +
+        'Compare com a linha de base do review. Falha nova é correção (acrescentar_fase). Falha que já existia vai ao Jean (perguntar_ao_jean); com o ok dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele — a plataforma confere a resposta e não roda a suíte de novo. Não acrescente fase de medição para isso. A atividade continua aberta.'
     }
   }
   const suiteVelha = suiteVelhaNoMerge(atividades.obterAtiva() ?? a, temSuite)
@@ -12027,6 +12049,13 @@ ${saida.value.resultado}`
             .describe(
               'Só se, num projeto de deploy autônomo, o trabalho da branch NÃO deve ir para produção agora (ex.: o Jean pediu para segurar). A conclusão passa, mas fica registrado "NÃO foi para produção" com este motivo.'
             ),
+          // Rodada 0 dos vendedores (08/11): o vermelho que já existia na base não tinha onde receber o ok do Jean.
+          suite_vermelha_aceita: z
+            .string()
+            .optional()
+            .describe(
+              'Só quando a suíte que a plataforma mediu antes do cartão de merge saiu vermelha com uma falha que JÁ EXISTIA na base e o Jean, perguntado DEPOIS da medida, aceitou concluir assim: as palavras da resposta dele (o rótulo da opção basta). A plataforma confere a resposta e não roda a suíte de novo.'
+            ),
           // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): a .IA saiu do fechamento. O que a Arquiteta sabe e o diff não diz vai aqui, para
           // o documentador de fundo (Sonnet, depois do merge). Teto em `validarTetos`, no handler, como `resultado`.
           para_documentar: z
@@ -12037,7 +12066,7 @@ ${saida.value.resultado}`
             ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar, suite_vermelha_aceita }) => {
           // 26/10 (REIN): antes de cobrar o destino dos achados, dá baixa nos que JÁ foram resolvidos aqui — o de comentário que
           // uma fase `so_comentario` corrigiu (sozinho, pelo que a plataforma mediu no diff) e os que a Arquiteta declara em
           // `achados_resolvidos` com a prova. Só o que sobra pede atividade nova.
@@ -12235,7 +12264,7 @@ ${saida.value.resultado}`
           const producaoVerificada = !a
             ? ({ ok: true, bloco: '', linha: undefined } as const)
             : mergeComGate(opts)
-              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste)
+              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita)
               : a.teste
                 ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); a branch fica publicada como referência.', linha: 'rodada de teste: sem merge' } as const)
                 : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)

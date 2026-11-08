@@ -17,6 +17,7 @@ import {
   gravarParalelizavelNoPlano,
   lerPendencias,
   lerPlano,
+  lerSpec,
   marcarDestinoDoAchado,
   MODELO_PADRAO_DA_QA,
   MODELOS_DA_QA_NO_PLANO,
@@ -122,10 +123,36 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .string()
     .describe(
       `A decisão em palavras e o porquê (até ${TETOS_DOS_AGENTES.textoDaTriagem} caracteres): é o que o techlead lê no lugar do seu raciocínio. Com decisao "jean", a resposta dele entra aqui.`
+    ),
+  // Rodada 0 dos vendedores (08/11): o Jean decidiu "C2 e C3 provados pela suíte", mas o spec.json seguiu com tela/api e a QA da
+  // rodada 2 testou os dois de novo no preview que não os alcança.
+  criterios_por_codigo: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Só com decisao "jean": os critérios (Cn) que a resposta dele manda provar pelo CÓDIGO (suíte, teste) em vez de tela/API. A plataforma troca o provaPor no spec.json: a QA não os testa mais, e o review final responde por eles.'
     )
 }
 
 type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>
+
+/**
+ * `criterios_por_codigo` da triagem decidida pelo Jean: troca o `provaPor` desses critérios para `codigo` no spec.json. Devolve os ids
+ * trocados; recusa id que a SPEC não tem (nada é gravado).
+ */
+export function provarPeloCodigo(pasta: string, ids: readonly string[]): Resultado<string[]> {
+  const s = lerSpec(pasta)
+  if (!s.ok) return s
+  if (!s.valor) return { ok: false, erro: 'sem spec.json: não há critério a mudar de prova.' }
+  const pedidos = [...new Set(ids.map((x) => x.trim().toUpperCase()).filter(Boolean))]
+  const existem = new Set(s.valor.criterios.map((c) => c.id.toUpperCase()))
+  const faltam = pedidos.filter((id) => !existem.has(id))
+  if (faltam.length) return { ok: false, erro: `"criterios_por_codigo" cita ${faltam.join(', ')}, que a SPEC não tem (ela tem ${[...existem].join(', ')}).` }
+  const criterios = s.valor.criterios.map((c) => (pedidos.includes(c.id.toUpperCase()) ? { ...c, provaPor: 'codigo' as const } : c))
+  const g = escreverSpec(pasta, { ...s.valor, criterios })
+  if (!g.ok) return g
+  return { ok: true, valor: pedidos }
+}
 
 /** Os tetos de instrução, teste e motivo de fases acrescentadas; a mesma recusa reparadora do `acrescentar_fase`. */
 export function validarTetosDasFases(
@@ -218,6 +245,7 @@ export function responderTriagem(
       nivel: (typeof NIVEIS_DE_ACHADO)[number]
     }>
     texto: string
+    criterios_por_codigo?: string[]
   },
   deps: DependenciasDaTriagem
 ): Resposta {
@@ -244,6 +272,10 @@ export function responderTriagem(
   let numeros: number[] = []
   let idsDePendencias: string[] = []
   let avisoDoPlano = ''
+  let porCodigo: string[] = []
+
+  if (args.criterios_por_codigo?.length && args.decisao !== 'jean')
+    return recusa('"criterios_por_codigo" muda a prova que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
 
   if (args.decisao === 'jean') {
     if (!deps.perguntouDepoisDe(t.em)) {
@@ -251,6 +283,11 @@ export function responderTriagem(
         `decisao "jean" só vale depois de perguntar_ao_jean NESTA perna, depois que a triagem ${t.id} foi aberta (${t.em}) — a resposta dele é o que vai em "texto". Faça UMA perguntar_ao_jean (uma decisão, com opções e recomendação) e chame responder_triagem de novo. ` +
           'Se a correção cabe no escopo da SPEC, a saída é "fase"; se pode esperar, "pendencia".'
       )
+    }
+    if (args.criterios_por_codigo?.length) {
+      const r = provarPeloCodigo(a.pasta, args.criterios_por_codigo)
+      if (!r.ok) return recusa(`${r.erro} Nada foi gravado; a triagem ${t.id} continua aberta.`)
+      porCodigo = r.valor
     }
   } else if (args.decisao === 'fase') {
     const fases = args.fases ?? []
@@ -373,6 +410,7 @@ export function responderTriagem(
   })
   return sucesso(
     `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
+      `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
       `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )
 }

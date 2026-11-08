@@ -1,0 +1,10 @@
+{
+  "doc": "O ponto de partida da rodada `desde: inicio` (08/11 11:31 UTC): o commit de cada repositório quando a referência foi criada. Nem o código nem a homologação têm o 2.4 do checklist (vendedores pela api/v1): o VendedorRepositoryCtrle ainda lê `usuarios` direto do banco. `data`: o mundo da rodada termina aqui.",
+  "data": "2026-11-08T11:31:14Z",
+  "repositorios": {
+    "Ctrle7Api": "8f03261baaabbeb7bc486f092cd6ad136b6dfd5e",
+    "Ctrle7Web": "84c4aec6801e28fa9f33185c3c8f665a3e0a1495",
+    "Ctrle7Mobile": "c0f8fb8025e1c0ced794e530976529cf8a27dc3f",
+    "Ctrle": "8454cf4419140dd0fe3a3f1d4f3470b90e09a1cb"
+  }
+}

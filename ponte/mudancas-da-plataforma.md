@@ -308,3 +308,7 @@ Linha de critério do review ("C3 ATENDIDO…") nunca vira achado, e a palavra "
 Pergunta que pede ao Jean para criar ou operar algo na tela ("crie uma OS", opção "Criei") é recusada quando a ficha tem login de tela: quem opera é a QA (testar_na_tela, roteiros, dados_de_teste).
 testar_na_tela ganhou o passo `resposta` {url, texto?}: lê o JSON que a tela recebeu da Api, e vale como prova de API.
 Sonnet na QA exige motivo de material longo, cálculo ou visual.
+
+## 2026-11-08 10:35
+Suíte vermelha antes do cartão de merge: a plataforma não roda de novo se nada mudou. Falha que já existia vai ao Jean; com o ok, `concluir_atividade` com `suite_vermelha_aceita` (as palavras dele). Medição "ok" com a suíte vermelha não cobre mais.
+Triagem "jean" aceita `criterios_por_codigo`: a QA não os testa mais. Fase pendente sem objeto fecha com `julgar_fase` e `ja_existia: true`.

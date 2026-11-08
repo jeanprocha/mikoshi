@@ -163,5 +163,65 @@ console.log('\n(7) 08/11 — o Laboratório (comando resumo): a dúvida que a pa
   ok('sem marcador, a prioridade "alta" de uma tarefa é só nota', A.extrairAchados('- a tarefa de prioridade alta aparece primeiro', 0)[0]?.gravidade === 'nota')
 }
 
+console.log('\n(8) 08/11 — rodada 0 dos vendedores: o vermelho que já existia, a triagem que muda a prova e a medição')
+{
+  const F = await import(pathToFileURL(join(dir, 'fechamento.mjs')).href)
+  const fase = (numero, repositorio, concluidaEmIso, extra = {}) => ({ numero, repositorio, estado: 'ok', concluidaEmIso, arquivosTocados: ['a.php'], ...extra })
+  const base = { suiteDoReview: { estado: 'rodada', texto: '1355', em: '2026-11-08T11:58:00Z' }, fases: [fase(7, 'Ctrle7Api', '2026-11-08T12:00:30Z')] }
+  const tem = () => true
+  const medida = { repositorio: 'Ctrle7Api', em: '2026-11-08T12:07:14Z', comando: 'php artisan test', codigo: 1, ms: 276000, resumo: '1 failed, 1354 passed' }
+  const v = F.reposComSuiteVelha(base, tem)
+  ok('reposComSuiteVelha devolve a hora da última mudança por repositório', v.ultimas.Ctrle7Api === '2026-11-08T12:00:30Z', JSON.stringify(v))
+  ok('vermelha sem o ok do Jean não cobre', F.reposComSuiteVelha({ ...base, suitesMedidas: [medida] }, tem).faltam.length === 1)
+  ok('vermelha aceita pelo Jean cobre', F.reposComSuiteVelha({ ...base, suitesMedidas: [{ ...medida, aceitaPeloJean: 'Concluir com o vermelho da base' }] }, tem).faltam.length === 0)
+  const medicaoVermelha = fase(8, 'Ctrle7Api', '2026-11-08T12:33:00Z', { medicao: true, testeDaFase: { codigo: 1 } })
+  ok('a fase de medição "ok" com a suíte vermelha NÃO cobre mais o repositório', F.reposComSuiteVelha({ ...base, fases: [...base.fases, medicaoVermelha] }, tem).faltam.length === 1)
+  const medicaoVerde = fase(8, 'Ctrle7Api', '2026-11-08T12:33:00Z', { medicao: true, testeDaFase: { codigo: 0 } })
+  ok('...e a verde cobre, como antes', F.reposComSuiteVelha({ ...base, fases: [...base.fases, medicaoVerde] }, tem).faltam.length === 0)
+  ok('suiteJaMedida acha a medida depois da última mudança (não roda de novo)', F.suiteJaMedida({ suitesMedidas: [medida] }, 'Ctrle7Api', v.ultimas.Ctrle7Api)?.em === medida.em)
+  ok('...e ignora a medida de antes da última mudança', F.suiteJaMedida({ suitesMedidas: [{ ...medida, em: '2026-11-08T11:59:00Z' }] }, 'Ctrle7Api', v.ultimas.Ctrle7Api) === null)
+  ok('...e a de outro repositório', F.suiteJaMedida({ suitesMedidas: [medida] }, 'Ctrle7Web', v.ultimas.Ctrle7Api) === null)
+  const perguntas = [
+    { resumo: 'antes', resposta: 'Corrigir o Web nesta atividade — uma fase curta', em: '2026-11-08T11:39:45Z' },
+    { resumo: 'a suite', resposta: 'Concluir com o vermelho da base — A falha é anterior, fora do escopo.', em: '2026-11-08T12:12:59Z' }
+  ]
+  ok('a resposta do Jean DEPOIS da medida, com o rótulo citado, aceita o vermelho', F.respostaQueAceitaVermelho(perguntas, medida.em, 'concluir com o vermelho da base')?.startsWith('Concluir'))
+  ok('...com aspas e acento diferentes também', !!F.respostaQueAceitaVermelho(perguntas, medida.em, '"Concluir com o vermelho  da base"'))
+  ok('a resposta de ANTES da medida não aceita', F.respostaQueAceitaVermelho(perguntas, '2026-11-08T12:20:00Z', 'Concluir com o vermelho da base') === null)
+  ok('trecho que o Jean não disse não aceita', F.respostaQueAceitaVermelho(perguntas, medida.em, 'pode concluir sem a suíte') === null)
+  ok('trecho curto demais não aceita', F.respostaQueAceitaVermelho(perguntas, medida.em, 'base') === null)
+  ok('resposta antiga, sem hora gravada, não aceita', F.respostaQueAceitaVermelho([{ resumo: 'x', resposta: 'Concluir com o vermelho da base' }], medida.em, 'Concluir com o vermelho da base') === null)
+
+  const T = await import(pathToFileURL((() => { const o = join(dir, 'triagem.mjs'); buildSync({ entryPoints: ['src/main/agentes/ferramentas-triagem.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const pasta = mkdtempSync(join(DIST_TESTE, 'spec-0811-'))
+  const spec = {
+    tipo: 'desenvolvimento', porte: 'medio', objetivo: 'Vendedores pela api/v1', dentro: ['a troca'], fora: ['o 2.3'], decisoes: [],
+    criterios: [{ id: 'C1', texto: 'a porta', provaPor: 'api' }, { id: 'C2', texto: 'a Nova OS lista', provaPor: 'tela' }, { id: 'C3', texto: 'a Api devolve', provaPor: 'api' }],
+    contrato: { muda: false }, decidiSozinha: [], aprovadaEm: '2026-11-08T11:36:32Z'
+  }
+  writeFileSync(join(pasta, 'spec.json'), JSON.stringify(spec))
+  const r = T.provarPeloCodigo(pasta, ['c2', 'C3'])
+  const depois = JSON.parse(readFileSync(join(pasta, 'spec.json'), 'utf8'))
+  ok('provarPeloCodigo troca o provaPor de C2 e C3 para codigo e deixa o C1', r.ok && depois.criterios.map((c) => c.provaPor).join() === 'api,codigo,codigo', JSON.stringify(r.ok ? depois.criterios : r))
+  const r2 = T.provarPeloCodigo(pasta, ['C9'])
+  ok('...e recusa critério que a SPEC não tem, sem gravar nada', !r2.ok && r2.erro.includes('C9'), JSON.stringify(r2))
+
+  const Q = await import(pathToFileURL((() => { const o = join(dir, 'qa.mjs'); buildSync({ entryPoints: ['src/main/agentes/ferramentas-qa.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' }); return o })()).href)
+  const anterior = { rodada: 1, criterios: [{ id: 'C2', resultado: 'falhou', prova: 'provas/tela-1', oQueVi: 'demo' }, { id: 'C3', resultado: 'falhou', prova: 'provas/tela-2' }, { id: 'C4', resultado: 'nao-provado' }] }
+  const h = Q.herdarDaRodadaAnterior(anterior, [{ id: 'C4', resultado: 'passou', prova: 'provas/tela-3', como: 'abriu a OS' }], ['C1', 'C2', 'C3', 'C4'], ['C2', 'C3'])
+  ok('rodada 2: C2 e C3 passados ao código não são exigidos de novo', h.ok, JSON.stringify(h))
+  ok('...e não herdam a falha (viram nao-testavel-aqui com o porquê)', h.ok && h.criterios.filter((c) => c.id === 'C2' || c.id === 'C3').every((c) => c.resultado === 'nao-testavel-aqui' && /triagem/.test(c.porque)), JSON.stringify(h.ok && h.criterios))
+  const h2 = Q.herdarDaRodadaAnterior(anterior, [{ id: 'C4', resultado: 'passou', prova: 'provas/tela-3', como: 'abriu' }], ['C1', 'C2', 'C3', 'C4'])
+  ok('sem a troca, C2 que falhou e não veio continua recusado', !h2.ok && h2.texto.includes('C2 falhou'))
+
+  const M = await import(pathToFileURL(join(process.cwd(), 'scripts', 'medir-atividade.mjs')).href)
+  const provas = join(pasta, 'provas')
+  mkdirSync(join(provas, 'tela-20261108-085139'), { recursive: true })
+  mkdirSync(join(provas, 'tela-20261108-085117'), { recursive: true })
+  writeFileSync(join(provas, 'tela-20261108-085139', 'respostas-api.json'), '[]')
+  ok('medir: a prova de tela com respostas-api.json é achada', M.provasDeTelaComApi(provas).join() === 'tela-20261108-085139')
+  ok('medir: sem pasta de provas, lista vazia', M.provasDeTelaComApi(join(pasta, 'nao-ha')).length === 0)
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)

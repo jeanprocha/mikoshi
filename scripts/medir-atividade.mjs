@@ -275,7 +275,18 @@ export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {
     triagem: lerJson(join(pasta, 'triagem.json')),
     prompts,
     fasesArquivos: listarArquivos(join(pasta, 'fases')).map((f) => f.nome),
+    // 08/11: a prova de tela que leu a resposta da Api (passo `resposta`) grava respostas-api.json — ela também é prova de API.
+    provasComApi: provasDeTelaComApi(join(pasta, 'provas')),
     chat: resumoDoChat([...(raizDaPasta ? [raizDaPasta] : []), ...raizesDeBusca(raiz, env)], atividade.slug)
+  }
+}
+
+/** Os nomes das pastas de prova de tela que têm `respostas-api.json` (a prova de tela que também provou a Api). */
+export function provasDeTelaComApi(dirProvas) {
+  try {
+    return readdirSync(dirProvas).filter((n) => existsSync(join(dirProvas, n, 'respostas-api.json')))
+  } catch {
+    return []
   }
 }
 
@@ -580,7 +591,8 @@ export function analisar({
   pendencias = null,
   triagem = null,
   prompts = [],
-  fonteDoJsonl = null
+  fonteDoJsonl = null,
+  provasComApi = []
 }) {
   const eventos = [...todos].sort((x, y) => (x.seq ?? 0) - (y.seq ?? 0))
   const avisos = []
@@ -986,7 +998,9 @@ export function analisar({
     notas: Array.isArray(qa?.notas) ? qa.notas.length : 0,
     provasDeTela: eventosDeTela.filter(doAtorQa).length,
     provasDeTelaOk: eventosDeTela.filter(doAtorQa).filter((e) => e.ok === true).length,
-    provasDeApi: eventosDeApi.filter(doAtorQa).length,
+    provasDeApi:
+      eventosDeApi.filter(doAtorQa).length +
+      eventosDeTela.filter(doAtorQa).filter((e) => typeof e.pasta === 'string' && provasComApi.includes(basename(e.pasta))).length,
     vereditos: eventos
       .filter((e) => e.event === 'qa-veredito')
       .map((e) => ({
