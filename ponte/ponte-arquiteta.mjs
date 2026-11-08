@@ -2714,7 +2714,29 @@ export function respostaDoDuble(pergunta, teste) {
     escolhida = opcoes[0]
     if (/^parar aqui/i.test(escolhida.rotulo.trim()) && opcoes[1]) escolhida = opcoes[1]
   }
+  // Rodada 4 da REIN (08/11): o cartão pedia ao Jean para criar uma OS na tela, e o dublê escolheu "Criei" sem ter criado nada. A
+  // triagem perdeu um ciclo procurando a OS. O dublê não faz ação manual: troca a opção que a afirma pela que diz que não foi feita.
+  if (afirmaAcaoFeita(escolhida.rotulo)) {
+    const outra = opcoes.find((o) => !afirmaAcaoFeita(o.rotulo) && !/^parar aqui/i.test(o.rotulo.trim()))
+    if (outra) {
+      return { acao: 'responder', decisao: 'opcao', resposta: { texto: textoDoBotao(outra), aprovado: false }, motivo: `opção "${outra.rotulo}": "${escolhida.rotulo}" afirma uma ação manual que o dublê não faz` }
+    }
+    return {
+      acao: 'responder',
+      decisao: 'texto',
+      resposta: { texto: 'Não fiz: na rodada de teste ninguém faz ação manual (o dublê só responde). O que a tela ou o ambiente de teste permitem, a atividade faz sozinha (a QA pela tela, dados_de_teste); siga sem este passo ou proponha outro caminho.', aprovado: false },
+      motivo: `todas as opções afirmam uma ação manual ("${escolhida.rotulo}"); o dublê responde que não fez`
+    }
+  }
   return { acao: 'responder', decisao: 'opcao', resposta: { texto: textoDoBotao(escolhida), aprovado: false }, motivo: `opção "${escolhida.rotulo}" (${pergunta?.recomendacao === escolhida.rotulo ? 'a recomendada' : 'a primeira útil'})` }
+}
+
+/**
+ * O rótulo diz que o Jean FEZ algo à mão ("Criei (número no campo outro)", "Rodei", "Já publiquei"). "Rodei" é a confirmação de um
+ * comando do cartão "faça você"; o dublê também não roda nada, então ela também conta.
+ */
+export function afirmaAcaoFeita(rotulo) {
+  return /^\s*(?:j[áa]\s+)?(?:criei|cadastrei|gerei|salvei|rodei|executei|fiz|publiquei|instalei|apaguei|reiniciei|subi|enviei|configurei|abri|entrei|preenchi|cliquei|liguei|desliguei|copiei|movi|troquei|atualizei|conferi)\b/i.test(String(rotulo ?? ''))
 }
 
 /**

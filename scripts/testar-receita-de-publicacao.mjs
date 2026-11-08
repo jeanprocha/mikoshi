@@ -6,7 +6,7 @@
  *
  *   npm run test:receita-de-publicacao
  */
-import { recusaDeCheckoutForaDaPublicacao, recusaDeFaseDeAmbienteSemAutor, backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
+import { recusaDeCheckoutForaDaPublicacao, recusaDeFaseDeAmbienteSemAutor, backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
 
 let falhou = 0
 function ok(nome, cond, detalhe = '') {
@@ -110,6 +110,15 @@ ok('só a opção "Conferir no servidor — você acessa" já basta', perguntaSo
 ok('decisão de contrato não é pergunta sobre o servidor', perguntaSobreEstadoDoServidor('A fase 15 precisa corrigir tem_mais. Qual das três você aprova: campo na resposta, parâmetro novo ou Cache?', [{ rotulo: 'Adicionar campo à resposta', porque: 'GET /pecas devolve meta.itensNestaPagina' }, { rotulo: 'Front envia itens carregados', porque: '…' }]) === null)
 ok('pergunta de escopo não é pergunta sobre o servidor', perguntaSobreEstadoDoServidor('Troco o select por um campo de busca com sugestões, como o de cliente?', [{ rotulo: 'Campo de busca, como o de cliente', porque: '…' }, { rotulo: 'Manter o select', porque: '…' }]) === null)
 ok('a recusa manda medir com consultar_ambiente e cita o ambiente', recusaDePerguntaSobreOServidor('está atualizado', ['homologacao', 'teste05']).includes('consultar_ambiente') && recusaDePerguntaSobreOServidor('x', ['homologacao']).includes('"homologacao"'))
+
+// Rodada 4 da REIN (08/11): a Arquiteta pediu ao Jean para criar uma OS na tela, com a opção "Criei".
+const P4 = 'O que eu conferi: a última OS é a 1026. Por isso C4 e C5 só se provam com uma OS nova.\n\nRoteiro:\n1) Entre no site do C7 de homologação como Suporte.\n2) Abra Ordens de serviço → Nova OS.\n\nVocê cria a OS agora?'
+const F4 = 'A arquiteta do REIN precisa que você crie uma OS de teste no site do C7 de homologação e diga o número dela.'
+ok('a pergunta da rodada 4 pede ação na tela (pelo texto, pela frase e pela opção "Criei")', perguntaPedeAcaoNaTela(P4, F4, []) !== null && perguntaPedeAcaoNaTela('Como seguimos?', F4, []) !== null && perguntaPedeAcaoNaTela('Como seguimos?', undefined, [{ rotulo: 'Criei (número no campo outro)' }]) !== null)
+ok('pergunta de produto sobre a tela não é pedido de ação', perguntaPedeAcaoNaTela('Quando você cria uma OS, o que espera ver no cabeçalho?', 'Pergunta sobre o cabeçalho da OS.', [{ rotulo: 'Número e loja', porque: 'x' }, { rotulo: 'Só o número', porque: 'y' }]) === null)
+ok('decisão de seguir sem a prova não é pedido de ação', perguntaPedeAcaoNaTela('Sem a OS, C1 fica sem prova. Como seguimos?', 'Preciso de uma decisão sua.', [{ rotulo: 'Seguir sem OS nova', porque: 'a' }, { rotulo: 'Parar a atividade', porque: 'b' }]) === null)
+ok('em produção a regra não se aplica (lá ninguém cria dado de teste)', perguntaPedeAcaoNaTela('Preciso que você crie a OS na produção e diga o número.', undefined, []) === null)
+ok('a recusa diz que a QA opera a tela, cita o login e o dados_de_teste', recusaDePerguntaDeAcaoNaTela('Criei', ['suporte']).includes('testar_na_tela') && recusaDePerguntaDeAcaoNaTela('Criei', ['suporte']).includes('"suporte"') && recusaDePerguntaDeAcaoNaTela('Criei', ['suporte']).includes('dados_de_teste'))
 
 // A fase 9 da triagem t-1 (git no servidor, sem "publicar") agora é pega; a correção de código que cita homologação, não.
 const FASE_9 = 'Limpar a árvore suja de homolog\nEm `/var/www/html/ctrle7/api/6.6.0` (repositório Ctrle7Api, branch homolog), descartar as mudanças não commitadas de publicações anteriores (`git reset --hard HEAD`) e atualizar para o topo de homolog (`git pull --ff-only origin homolog`).'

@@ -46,7 +46,11 @@ import {
   resumirRede,
   substituirPlaceholders,
   textoConfere,
+  corpoDaRespostaParaProva,
+  MAX_BYTES_DA_RESPOSTA_NA_TELA,
+  MAX_RESPOSTAS_DA_API,
   MAX_TEXTO_LIDO,
+  RE_ROTA_DE_SESSAO,
   SELETORES_DE_CAMADA_SOBREPOSTA
 } from './navegador.bundle.mjs'
 
@@ -81,6 +85,8 @@ function descrever(p) {
       return `foto${p.nome ? ` ${p.nome}` : ''}`
     case 'conferir':
       return `conferir que ${p.ausente ? 'NÃO aparece' : p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+    case 'resposta':
+      return `ler a resposta da Api em ${JSON.stringify(p.url)}${p.texto ? ` e conferir que contém ${JSON.stringify(p.texto)}` : ''}`
     default:
       return p.acao
   }
@@ -464,6 +470,29 @@ async function executarPasso(ctx, p) {
       const trecho = mascararTexto(String(visivel).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 300)
       throw new Error(`não achei ${JSON.stringify(p.texto)} na tela. O que está visível: ${JSON.stringify(trecho)}`)
     }
+    case 'resposta': {
+      // A última resposta da Api cujo endereço contém o trecho, entre as que a tela recebeu desde o começo desta chamada. Sem ela ainda,
+      // espera até `ms` (a tela pode estar carregando); a sessão é a da própria tela, e o token nunca passa por aqui.
+      const fim = Date.now() + Math.min(p.ms ?? 10_000, ctx.restante())
+      let achada = null
+      do {
+        achada = ctx.respostasDaApi.filter((r) => r.url.includes(p.url)).at(-1) ?? null
+        if (achada) break
+        await dormir(250)
+      } while (Date.now() < fim)
+      if (!achada) {
+        const vistas = [...new Set(ctx.respostasDaApi.map((r) => { try { return new URL(r.url).pathname } catch { return r.url } }))].slice(-12)
+        throw new Error(`nenhuma resposta da Api com ${JSON.stringify(p.url)} no endereço. A tela chamou: ${vistas.length ? vistas.join(', ') : 'nenhuma rota JSON'}`)
+      }
+      const corpoBruto = await achada.corpo
+      const corpo = corpoDaRespostaParaProva(corpoBruto, ctx.segredos)
+      const linha = `${achada.metodo} ${mascararUrl(achada.url, ctx.segredos)} → HTTP ${achada.status}`
+      ctx.respostasLidas.push({ metodo: achada.metodo, url: mascararUrl(achada.url, ctx.segredos), status: achada.status, corpo })
+      if (p.texto && !textoConfere(corpo, p.texto, { exato: false })) {
+        throw new Error(`${linha}: o corpo não contém ${JSON.stringify(p.texto)}. Começo do corpo: ${JSON.stringify(corpo.replace(/\s+/g, ' ').slice(0, 300))}`)
+      }
+      return { detalhe: linha, lido: corpo.slice(0, MAX_TEXTO_LIDO) }
+    }
     default:
       throw new Error(`ação desconhecida: ${p.acao}`)
   }
@@ -531,6 +560,9 @@ export async function executarTela(entrada, { playwright } = {}) {
     // de envio é o momento certo: depois dele a ficha já pode ter seguido para outro endereço). `fotosDoLogin`: as fotos tiradas
     // logo depois do envio, para a prova mostrar a tela do login e não só o fim.
     captchaNoLogin: new Set(),
+    // O passo `resposta`: as respostas JSON que a tela recebeu (fetch/xhr, fora das rotas de sessão), e as que um passo leu.
+    respostasDaApi: [],
+    respostasLidas: [],
     fotosDoLogin: [],
     antesDoPasso: undefined,
     depoisDoPasso: undefined,
@@ -643,6 +675,8 @@ export async function executarTela(entrada, { playwright } = {}) {
     const resultado = mascararObjeto(bruto, ctx.segredos)
     writeFileSync(join(entrada.pasta, 'rede.json'), JSON.stringify(mascararObjeto(rede, ctx.segredos), null, 2), 'utf8')
     writeFileSync(join(entrada.pasta, 'console.txt'), cons.texto, 'utf8')
+    // A prova de API pela tela: só existe quando um passo `resposta` leu algo (tipoDaProva a reconhece pelo nome).
+    if (ctx.respostasLidas.length) writeFileSync(join(entrada.pasta, 'respostas-api.json'), JSON.stringify(mascararObjeto(ctx.respostasLidas, ctx.segredos), null, 2), 'utf8')
     writeFileSync(join(entrada.pasta, 'resultado.json'), JSON.stringify(resultado, null, 2), 'utf8')
     writeFileSync(join(entrada.pasta, 'resumo.md'), montarResumo(resultado) + '\n', 'utf8')
     return resultado
@@ -695,6 +729,17 @@ export async function executarTela(entrada, { playwright } = {}) {
         if (eventosDeRede.length >= 3000) return
         const q = r.request()
         eventosDeRede.push({ metodo: q.method(), url: q.url(), status: r.status(), tipo: q.resourceType() })
+        // O corpo é lido JÁ (depois de navegar, o Chromium pode descartar o de uma chamada da página anterior), com teto de tamanho.
+        try {
+          const tipo = q.resourceType()
+          const conteudo = r.headers()['content-type'] ?? ''
+          if ((tipo === 'fetch' || tipo === 'xhr') && /json/i.test(conteudo) && !RE_ROTA_DE_SESSAO.test(q.url()) && ctx.respostasDaApi.length < MAX_RESPOSTAS_DA_API) {
+            const corpo = r.body().then((b) => b.subarray(0, MAX_BYTES_DA_RESPOSTA_NA_TELA).toString('utf8')).catch((e) => `(o corpo não pôde ser lido: ${String(e?.message ?? e).split('\n')[0].slice(0, 120)})`)
+            ctx.respostasDaApi.push({ metodo: q.method(), url: q.url(), status: r.status(), corpo })
+          }
+        } catch {
+          // uma resposta que não se deixa ler não derruba a prova
+        }
       })
       p.on('requestfailed', (q) => {
         const erro = q.failure()?.errorText ?? 'falhou'

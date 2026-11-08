@@ -286,9 +286,8 @@ O dev de fase só EXECUTA: o que a instrução não responde ele devolve como "D
 Instrução de fase com `arquivo:linha` e o que fazer em cada ponto: é o que deixa o dev fechar em segundos.
 
 ## 2026-11-08 00:26
-PO, Arquiteta e revisor em Opus 5.5; techlead e observador em Sonnet 5.5; dev, QA e triagem de rotina em Haiku 5.5. A QA roda com esforço baixo e executa o roteiro como o dev: Sonnet 5.5 nela só com qa.motivo_do_modelo.
-O passo de tela que falha diz o que achou (DESABILITADO: falta preencher algo; OCULTO; "não está na tela") e lista os botões e campos da tela. A prova de um critério aceita várias pastas separadas por vírgula. ler_tela_no_codigo sem repositório usa o repositório web.
-
+PO, Arquiteta e revisor em Opus 5.5; techlead e observador em Sonnet 5.5; dev, QA e triagem de rotina em Haiku 5.5. A QA executa o roteiro com esforço baixo (Sonnet 5.5 só com qa.motivo_do_modelo).
+O passo de tela que falha diz DESABILITADO, OCULTO ou "não está na tela" e lista botões e campos. A prova aceita várias pastas por vírgula.
 ## 2026-11-08 01:16
 A prova de tela guarda a sessão do login da atividade: só a primeira prova faz o login, as seguintes já abrem dentro (se a sessão cair, o login é refeito sozinho). A sessão some quando a atividade conclui ou é cancelada.
 O observador do observar_projeto roda em Haiku 5.5 com esforço baixo; o techlead, com esforço médio. A verificação do Ctrle7Web usa cache (vue-tsc incremental e eslint --cache): ~11 s por fase em vez de ~38 s.
@@ -304,3 +303,8 @@ Fase de ambiente (sua, no techlead) que pede chamada autenticada à API é recus
 ## 2026-11-08 03:30
 A DÚVIDA do dev é reconhecida nas primeiras linhas do relato, e a parada do dev não o manda mais escrever casos depois de uma DÚVIDA ou IMPASSE.
 Linha de critério do review ("C3 ATENDIDO…") nunca vira achado, e a palavra "alta" sozinha não é mais gravidade.
+
+## 2026-11-08 08:20
+Pergunta que pede ao Jean para criar ou operar algo na tela ("crie uma OS", opção "Criei") é recusada quando a ficha tem login de tela: quem opera é a QA (testar_na_tela, roteiros, dados_de_teste).
+testar_na_tela ganhou o passo `resposta` {url, texto?}: lê o JSON que a tela recebeu da Api, e vale como prova de API.
+Sonnet na QA exige motivo de material longo, cálculo ou visual.

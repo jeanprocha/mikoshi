@@ -263,6 +263,33 @@ export function recusaDePerguntaSobreOServidor(trecho: string, ambientes: readon
 }
 
 /**
+ * Rodada 4 da REIN (08/11): a Arquiteta pediu ao Jean "crie uma OS de teste no site do C7 de homologação e diga o número", com um roteiro de
+ * cliques e a opção "Criei". A homologação é livre para a atividade criar dado, e a QA tem a tela (`testar_na_tela`, com os roteiros da
+ * ficha) e o `dados_de_teste`. Pergunta que manda o Jean criar ou operar algo na tela é recusada quando o projeto tem login de tela na ficha.
+ */
+// Só o PEDIDO ("preciso que você crie…", "você pode abrir…", "você cria a OS agora?", um roteiro "1) Entre no site…"): a pergunta de
+// produto ("quando você cria uma OS, o que espera ver?") passa.
+export const PEDE_ACAO_NA_TELA = /(?:\b(?:precis[ao]|pe[çc]o)\s+que\s+voc[êe]\s+|\bvoc[êe]\s+(?:pode|consegue|poderia)\s+)(?:cri|cadastr|ger|abr|entr|preench|cliqu|salv|lanc|registr)\w*\b[^.?\n]{0,80}\b(?:OS|ordem|cliente|registro|pedido|tela|site|sistema|homologa\w*|teste05)\b|\bvoc[êe]\s+(?:cria|cadastra|gera|abre|lan[çc]a)\s+(?:a|o|uma|um)\b[^?\n]{0,60}\bagora\b|^\s*\d\)\s*(?:entre|abra|clique|escolha|preencha|salve)\b[^\n]{0,80}\b(?:site|tela|sistema|homologa\w*|OS)\b/im
+export const OPCAO_DE_ACAO_FEITA_NA_TELA = /^\s*(?:j[áa]\s+)?(?:criei|cadastrei|gerei|salvei|lancei|preenchi|cliquei)\b/i
+
+export function perguntaPedeAcaoNaTela(pergunta: string, frase: string | undefined, opcoes: readonly { rotulo: string }[] | undefined): string | null {
+  if (/\bprodu[çc][ãa]o\b/i.test(`${pergunta} ${frase ?? ''}`)) return null
+  for (const t of [pergunta, frase ?? '']) {
+    const m = t.match(PEDE_ACAO_NA_TELA)
+    if (m) return m[0]
+  }
+  const feita = (opcoes ?? []).find((o) => OPCAO_DE_ACAO_FEITA_NA_TELA.test(o.rotulo))
+  return feita ? feita.rotulo : null
+}
+
+export function recusaDePerguntaDeAcaoNaTela(trecho: string, logins: readonly string[]): string {
+  return (
+    `a pergunta pede ao Jean uma ação na tela ("${trecho.trim().slice(0, 120)}"), e quem opera a tela é a atividade: a QA entra com ${logins.map((l) => `"${l}"`).join(', ')} pelo testar_na_tela (os roteiros da ficha começam por "criar OS pela tela") e cria a massa no ambiente de teste com dados_de_teste. ` +
+    `Ponha a criação do dado no comoProvar do critério (a QA cria e prova na mesma rodada), ou numa fase com prova de tela. Na rodada 4 da REIN (08/11) a pergunta "crie uma OS de teste" travou a fase e a triagem não achou OS nenhuma.`
+  )
+}
+
+/**
  * PENDENCIAS-V3 1.31 (BF, quinta atividade da REIN, 30/10): a fase 9 da triagem t-1 ("Em `/var/www/html/ctrle7/api/6.6.0`
  * … `git reset --hard HEAD` … `git pull --ff-only origin homolog`", repositorio Ctrle7Api) passou pelo AU porque não diz
  * "publicar" — e foi ao dev, que não tem acesso ao servidor (tentativa perdida). Instrução que manda mexer no git de uma pasta

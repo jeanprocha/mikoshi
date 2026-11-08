@@ -841,7 +841,7 @@ try {
         ok('observador: o pedido traz o objetivo e a lista, na ordem', s?.pedido.includes('onde está o README e o que ele diz') && /1\. `git status --short`\n2\. `cat README\.md`\n3\. `git log --oneline -3`/.test(s?.pedido ?? ''), s?.pedido)
         const pastaObs = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes')
         const rastros = existsSync(pastaObs) ? readdirSync(pastaObs) : []
-        ok('observador: a Arquiteta recebe o destilado e o caminho do cru', r.includes('sem achados') && r.includes('observador claude-sonnet-5') && r.includes(join(pastaObs, rastros[rastros.length - 1] ?? '?')), r.slice(0, 400))
+        ok('observador: a Arquiteta recebe o destilado e o caminho do cru', r.includes('sem achados') && r.includes('observador claude-haiku-5-5') && r.includes(join(pastaObs, rastros[rastros.length - 1] ?? '?')), r.slice(0, 400))
         ok('observador: o rastro da atividade tem uma observação por chamada', rastros.length === 7 && readFileSync(join(pastaObs, '007.md'), 'utf8').includes('**Objetivo:** onde está o README'), rastros.join(','))
 
         const ruim = await L.chamar('observar_projeto', { objetivo: 'x', comandos: ['git status --short', 'rm -rf src'], repositorio: 'api' })

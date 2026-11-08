@@ -70,6 +70,16 @@ if (!NA_VPS) {
   const ausente = N.validarPassos([{ acao: 'conferir', texto: 'Ver mais', ausente: true, ms: 3000 }])
   ok('passos (BT): conferir com ausente: true passa e é guardado; ausente que não é booleano é recusado', ausente.ok && ausente.passos[0].ausente === true && recusa([{ acao: 'conferir', texto: 'x', ausente: 'sim' }], '`ausente`'), JSON.stringify(ausente))
   ok('passos: o teto do login da ficha é 15', recusa(Array(16).fill({ acao: 'ler' }), '16 passos', { max: N.MAX_PASSOS_DE_LOGIN }))
+  // Rodada 4 da REIN (08/11): a sessão do C7 só existe no navegador; o passo `resposta` lê o JSON que a tela recebeu.
+  {
+    const r = N.validarPassos([{ acao: 'resposta', url: '/api/os/25', texto: 'pendencia_ctrle', ms: 8000 }])
+    ok('passos (resposta): url, texto e ms passam e são guardados', r.ok && r.passos[0].url === '/api/os/25' && r.passos[0].texto === 'pendencia_ctrle' && r.passos[0].ms === 8000, JSON.stringify(r))
+    ok('passos (resposta): sem url é recusado com o exemplo', recusa([{ acao: 'resposta' }], 'falta `url`'))
+    ok('passos (resposta): rota de sessão, handoff, login ou token nunca se lê', ['/api/sessao', '/api/sessao/handoff', '/login', '/oauth/token', '/api/auth/me'].every((u) => recusa([{ acao: 'resposta', url: u }], 'rota de sessão')))
+    const corpo = N.corpoDaRespostaParaProva('{"id":25,"pendencia_ctrle":{"numero":975200},"token":"tok-xyz-123456","senha":"s3"}', [])
+    ok('corpoDaRespostaParaProva: as chaves sensíveis saem mascaradas e o dado fica', corpo.includes('975200') && !corpo.includes('tok-xyz-123456') && !corpo.includes('"s3"'), corpo)
+    ok('corpoDaRespostaParaProva: corpo que não é JSON passa pela máscara dos segredos conhecidos', !N.corpoDaRespostaParaProva('erro com Zq9-segredo', ['Zq9-segredo']).includes('Zq9-segredo'))
+  }
 
   // --- A (30/10, quinta atividade da REIN): o passo `escolher` para <select> nativo — a letra "T" caiu em TUBIS e criou 3 OS na loja errada
   {
@@ -509,6 +519,13 @@ function servidor() {
       return html(`<label for="logr">Logradouro *</label><input id="logr"><button id="criar" data-testid="os-nova-criar" disabled>Criar OS</button><button style="display:none">Excluir</button><div id="st"></div>
 <script>const l=document.getElementById('logr'),b=document.getElementById('criar');l.addEventListener('input',()=>{b.disabled=!l.value});b.onclick=()=>{document.getElementById('st').textContent='OS criada'}</script>`)
     }
+    // 08/11 (rodada 4 da REIN): a tela da OS busca a OS na Api com a sessão dela; o passo `resposta` lê esse JSON.
+    if (url.pathname === '/os-tela') {
+      return html(`<h1>OS 1025</h1><div id="pend"></div>
+<script>fetch('/api/sessao').then(r=>r.json()).then(()=>fetch('/api/os/25',{headers:{Authorization:'Bearer tok-da-tela-999'}})).then(r=>r.json()).then(j=>{document.getElementById('pend').textContent='Pendência '+j.pendencia_ctrle.numero})</script>`)
+    }
+    if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
+    if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
     if (url.pathname === '/relatorio') return html('<h1>Relatório aberto</h1>')
     if (url.pathname === '/redir') return (res.writeHead(302, { location: `http://localhost:${porta}/` }), res.end())
@@ -886,6 +903,29 @@ try {
     // O elemento que não existe ("não está na tela agora" + a lista) é o R2b, acima.
     const certo = await rodar([{ acao: 'digitar', alvo: 'rotulo=Logradouro *', texto: 'Rua A' }, { acao: 'clicar', alvo: 'Criar OS' }, { acao: 'conferir', texto: 'OS criada' }])
     ok('R14: preenchido o campo, o mesmo clique passa', certo.ok === true, JSON.stringify(certo.passos.map((x) => x.detalhe ?? x.estado)))
+  }
+  // R16 — o passo `resposta`: a prova de API pela sessão da própria tela (rodada 4 da REIN, 08/11).
+  {
+    const pasta = join(tmp, 'resposta')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (passos) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + '/os-tela' }, ...passos], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW }).then((r) => ({ r, d }))
+    }
+    const { r, d } = await rodar([{ acao: 'resposta', url: '/api/os/25', texto: 'pendencia_ctrle' }])
+    const p = r.passos.at(-1) ?? {}
+    ok('R16: o passo lê o JSON que a tela recebeu e confere o texto', r.ok === true && (p.detalhe ?? '').includes('GET') && (p.detalhe ?? '').includes('HTTP 200') && (p.lido ?? '').includes('975200'), JSON.stringify(r.passos).slice(0, 1200))
+    const gravado = existsSync(join(d, 'respostas-api.json')) ? readFileSync(join(d, 'respostas-api.json'), 'utf8') : ''
+    ok('R16: respostas-api.json existe, com o dado e sem o token do corpo', gravado.includes('975200') && !gravado.includes('tok-no-corpo-555'), gravado.slice(0, 600))
+    const tudo = ['resultado.json', 'resumo.md', 'rede.json', 'respostas-api.json'].map((f) => (existsSync(join(d, f)) ? readFileSync(join(d, f), 'utf8') : '')).join('\n')
+    ok('R16: nenhum arquivo da prova traz o token da sessão, o do corpo ou o do cabeçalho', !tudo.includes('tok-da-sessao-777') && !tudo.includes('tok-no-corpo-555') && !tudo.includes('tok-da-tela-999'))
+    const semTexto = await rodar([{ acao: 'resposta', url: '/api/os/25', texto: 'campo-que-nao-existe' }])
+    ok('R16: corpo sem o texto pedido falha e mostra o começo do corpo', semTexto.r.ok === false && (semTexto.r.passos.at(-1)?.detalhe ?? '').includes('não contém') && (semTexto.r.passos.at(-1)?.detalhe ?? '').includes('975200'), semTexto.r.passos.at(-1)?.detalhe)
+    const nenhuma = await rodar([{ acao: 'resposta', url: '/api/clientes/9', ms: 1500 }])
+    const detN = nenhuma.r.passos.at(-1)?.detalhe ?? ''
+    ok('R16: rota que a tela não chamou falha e lista as que ela chamou, sem a de sessão', nenhuma.r.ok === false && detN.includes('/api/os/25') && !detN.includes('/api/sessao'), detN)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

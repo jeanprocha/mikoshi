@@ -23,16 +23,16 @@ import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
 
 export type PassoDeTela = {
   acao: AcaoDeTela
-  /** `abrir`: o endereço. */
+  /** `abrir`: o endereço. `resposta`: um trecho do endereço da chamada que a tela fez à Api (`/api/os/25`). */
   url?: string
   /** `clicar`, `digitar`, `escolher`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
   alvo?: string
-  /** `digitar`: o que digitar. `conferir`: o texto que deve estar visível. */
+  /** `digitar`: o que digitar. `conferir`: o texto que deve estar visível. `resposta`: o texto que o corpo da resposta deve conter. */
   texto?: string
   /**
    * `escolher`: a opção do `<select>` — casa pelo `value` da `<option>` ou pelo rótulo visível dela (sem diferenciar caixa nem espaço
@@ -53,6 +53,25 @@ export type PassoDeTela = {
    * some na última página" por um clique que FALHOU — o resultado estava certo, mas a prova saía como "FALHOU no passo 13".
    */
   ausente?: boolean
+}
+
+/**
+ * `resposta` (rodada 4 da REIN, 08/11): o C7 guarda a sessão no sessionStorage, e o `chamar_api` não tem como obtê-la. A QA deixou C3 e
+ * C4, os critérios de API, como "não testável aqui". O passo lê a resposta que a própria tela recebeu da Api, já autenticada. Rota de
+ * sessão, login ou token nunca é lida: a resposta dela traz o token.
+ */
+export const RE_ROTA_DE_SESSAO = /sess(?:a|ã|%c3%a3)o|handoff|login|logout|token|oauth|\bauth|senha|password|credenc/i
+/** Quantas respostas da Api o filho guarda por chamada, e o teto do corpo de cada uma. */
+export const MAX_RESPOSTAS_DA_API = 300
+export const MAX_BYTES_DA_RESPOSTA_NA_TELA = 256 * 1024
+
+/** O corpo de uma resposta da Api, pronto para a prova: JSON com as chaves sensíveis e os segredos mascarados, ou o texto mascarado. */
+export function corpoDaRespostaParaProva(corpo: string, segredos: readonly string[] = []): string {
+  try {
+    return JSON.stringify(mascararObjeto(JSON.parse(corpo), segredos), null, 2)
+  } catch {
+    return mascararTexto(String(corpo ?? ''), segredos)
+  }
 }
 
 /** Teto de passos que a Arquiteta manda por chamada. O login da ficha tem o seu próprio teto. */
@@ -208,6 +227,15 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         }
         break
       }
+      case 'resposta': {
+        const url = texto('url', 300)
+        if (!url) return { ok: false, motivo: `passo ${n} (resposta): falta \`url\` — um trecho do endereço da chamada que a tela faz à Api (ex.: "/api/os/25")` }
+        if (RE_ROTA_DE_SESSAO.test(url)) return { ok: false, motivo: `passo ${n} (resposta): "${url}" é rota de sessão ou login, e a resposta dela traz o token — não se lê. Leia a rota do dado (a OS, o cliente)` }
+        limpo.url = url
+        const t = texto('texto', 300)
+        if (t) limpo.texto = t
+        break
+      }
       case 'conferir': {
         const t = texto('texto', 300)
         if (!t) return falta('texto')
@@ -228,7 +256,7 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
       if (typeof p.ms !== 'number' || !Number.isFinite(p.ms) || p.ms < 0 || p.ms > MAX_ESPERA_MS) {
         return { ok: false, motivo: `passo ${n} (${acao}): \`ms\` precisa ser um número entre 0 e ${MAX_ESPERA_MS}` }
       }
-      if (acao === 'esperar' || acao === 'conferir') limpo.ms = Math.round(p.ms)
+      if (acao === 'esperar' || acao === 'conferir' || acao === 'resposta') limpo.ms = Math.round(p.ms)
     }
     // `alvo` que não passa por `interpretarAlvo` só falharia no navegador, depois de gastar a chamada.
     if (limpo.alvo !== undefined && !limpo.alvo.includes('{{')) {

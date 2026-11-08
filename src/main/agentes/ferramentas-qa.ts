@@ -221,6 +221,18 @@ export function tipoDaProva(pastaDaAtividade: string, prova: string): 'tela' | '
   return null
 }
 
+/**
+ * Os tipos que uma prova cobre. Uma prova de tela com `respostas-api.json` (o passo `resposta` do testar_na_tela leu a chamada que a
+ * tela fez à Api, com a sessão dela) vale também para critério de API: na rodada 4 da REIN (08/11) a sessão do C7 só existia no navegador,
+ * e C3 e C4 ficaram "não testável aqui".
+ */
+export function tiposDaProva(pastaDaAtividade: string, prova: string): Array<'tela' | 'api'> {
+  const tipo = tipoDaProva(pastaDaAtividade, prova)
+  if (tipo !== 'tela') return tipo ? [tipo] : []
+  const rel = prova.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  return existsSync(join(resolve(pastaDaAtividade, rel), 'respostas-api.json')) ? ['tela', 'api'] : ['tela']
+}
+
 /** B1: a linha-resumo dos critérios de código no estado da QA (e no veredito) — eles não são dela. */
 export function linhaDosCriteriosDeCodigo(ids: readonly string[]): string {
   return `- Critérios de código (${ids.join(', ')}): ficam com o review e a conferência da publicação; não entram no seu veredito.`
@@ -258,7 +270,7 @@ export function linhasDosCriteriosParaAQa(
   })
   if (deCodigo.length) linhas.push(linhaDosCriteriosDeCodigo(deCodigo))
   if (!linhas.length) return ''
-  return `Critérios a provar (provaPor do spec.json; a prova de cada um precisa ser do tipo dito — tela com testar_na_tela/ver_tela, api com chamar_api):\n${linhas.join('\n')}`
+  return `Critérios a provar (provaPor do spec.json; a prova de cada um precisa ser do tipo dito — tela com testar_na_tela/ver_tela, api com chamar_api ou, quando a sessão da Api só existe no navegador, com o passo resposta do testar_na_tela):\n${linhas.join('\n')}`
 }
 
 /**
@@ -528,8 +540,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     .map((c) => {
       const provaPor = spec.valor!.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor
       // 08/11: com várias pastas, basta uma do tipo que o critério pede (a de API ao lado da de tela é conferência cruzada, não troca).
-      const tipos = pedacosDaProva(c.prova!).map((x) => tipoDaProva(a.pasta, x))
-      const tipo = tipos.includes(provaPor as 'tela' | 'api') ? (provaPor as 'tela' | 'api') : (tipos.find((x) => x !== null) ?? null)
+      const tipos = pedacosDaProva(c.prova!).flatMap((x) => tiposDaProva(a.pasta, x))
+      const tipo = tipos.includes(provaPor as 'tela' | 'api') ? (provaPor as 'tela' | 'api') : (tipos[0] ?? null)
       return { c, provaPor, tipo }
     })
     .filter(({ provaPor, tipo }) => tipo !== null && ((provaPor === 'tela' && tipo === 'api') || (provaPor === 'api' && tipo === 'tela')))

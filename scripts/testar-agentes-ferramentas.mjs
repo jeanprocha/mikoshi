@@ -776,6 +776,13 @@ try {
   writeFileSync(join(L.pastaAtiva(), 'provas', 'tela-20261028-120000', 'resultado.json'), '{"ok":true}\n', 'utf8')
   const apiComTela = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou', prova: 'provas/tela-20261028-120000', como: 'abrir /inicio' }, { ...base1, prova: 'provas/tela-20261028-120000' }, base3] })
   ok('(5) ...e o contrário também: C2 é api com prova de tela (provas/tela-…) — recusa', apiComTela.erro && apiComTela.texto.includes('C2 é api, mas a prova') && apiComTela.texto.includes('é de tela'), apiComTela.texto)
+  // Rodada 4 da REIN (08/11): a prova de tela em que o passo `resposta` leu a Api (respostas-api.json) vale para o critério de API.
+  mkdirSync(join(L.pastaAtiva(), 'provas', 'tela-20261108-065100'), { recursive: true })
+  writeFileSync(join(L.pastaAtiva(), 'provas', 'tela-20261108-065100', 'resultado.json'), '{"ok":true}\n', 'utf8')
+  writeFileSync(join(L.pastaAtiva(), 'provas', 'tela-20261108-065100', 'respostas-api.json'), '[{"metodo":"GET","url":"x/api/os/25","status":200,"corpo":"{}"}]\n', 'utf8')
+  // C1 "falhou" com "aprovado": a recusa vem DEPOIS da conferência do tipo (aprova parcialmente), e nada é gravado.
+  const apiPelaTela = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'falhou', oQueVi: 'a', esperava: 'b' }, { ...base1, prova: 'provas/tela-20261108-065100', como: 'resposta da Api na tela' }, base3] })
+  ok('(08/11) critério de API com prova de tela que tem respostas-api.json: passa a conferência do tipo', apiPelaTela.erro && apiPelaTela.texto.includes('aprova parcialmente') && !apiPelaTela.texto.includes('C2 é api, mas a prova'), apiPelaTela.texto)
   // 02/11 (REIN, B1): `nao-provado` é "não consegui provar nesta rodada" (teto, massa) — não é defeito e não aprova.
   const naoProvadoSemPorque = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado' }, base1, base3] })
   ok('(02/11) "nao-provado" sem "porque": recusa', naoProvadoSemPorque.erro && naoProvadoSemPorque.texto.includes('"nao-provado" precisa de "porque"'), naoProvadoSemPorque.texto)
@@ -2937,7 +2944,10 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const semRascunhoMas = await LR.chamarCompleto('ajustar_plano', { ajustes: [{ numero: 9, nome: 'não existe' }] })
     ok('(ajustar_plano) fase que o rascunho não tem é recusada sem mexer no plano gravado', semRascunhoMas.erro && semRascunhoMas.texto.includes('não existe a fase 9') && LR.ativ().fases.length === 2, semRascunhoMas.texto)
     const modeloErrado = triagemMod.decidirModeloDaQa({ modelo: 'claude-opus-5-5' })
-    ok('(qa.modelo) decidirModeloDaQa (puro): modelo fora da lista é recusado; sem pedido é Haiku 5.5; Sonnet 5.5 com motivo passa', !modeloErrado.ok && modeloErrado.erro.includes('claude-haiku-5-5 ou claude-sonnet-5-5') && triagemMod.decidirModeloDaQa().qa.modelo === 'claude-haiku-5-5' && triagemMod.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'duas provas de tela' }).qa.motivoDoModelo === 'duas provas de tela')
+    ok('(qa.modelo) decidirModeloDaQa (puro): modelo fora da lista é recusado; sem pedido é Haiku 5.5; Sonnet 5.5 com motivo passa', !modeloErrado.ok && modeloErrado.erro.includes('claude-haiku-5-5 ou claude-sonnet-5-5') && triagemMod.decidirModeloDaQa().qa.modelo === 'claude-haiku-5-5' && triagemMod.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'a prova lê um relatório de 40 linhas e soma os totais' }).qa.motivoDoModelo === 'a prova lê um relatório de 40 linhas e soma os totais')
+    // Rodada 4 da REIN (08/11): comparar o valor da tela com o registrado é o roteiro de toda QA, não motivo de Sonnet.
+    const fraco = triagemMod.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'A QA compara o número e a loja da tela com os valores que a fase 1 registrou' })
+    ok('(qa.modelo) motivo que só descreve o roteiro (conferir, comparar) é recusado e diz o que vale', !fraco.ok && fraco.erro.includes('o Haiku 5.5 faz') && fraco.erro.includes('relatório'), JSON.stringify(fraco))
     // (D1)(K)(qa.modelo) o plano gravado: aviso do login da ficha com preview; C4 é documentação; qa.modelo no plano.json.
     const gravado = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar com o login da ficha (admin), abrir /os?id=17 e ver "Pendência no Ctrl-e" na doca' })], ...planoR0, qa: { modelo: 'claude-haiku-5-5', motivo_do_modelo: 'duas provas: uma tela e um GET, sem dado de teste' } })
     ok('(D1) comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview: o plano é gravado COM aviso ("o preview local só abre pela entrada de demonstração (login \\"preview\\"…")', !gravado.erro && LR.ativ().fases.length === 2 && gravado.texto.includes('fase 2 ("Fase 2 do lab"): o comoProvar manda entrar com o login da ficha, mas esta atividade tem preview') && gravado.texto.includes('no preview, entre pelo login preview'), gravado.texto)

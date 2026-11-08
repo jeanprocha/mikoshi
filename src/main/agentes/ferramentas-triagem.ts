@@ -502,16 +502,26 @@ export function decidirQa(
 export type DecisaoDeQa = { exigida: boolean; motivo?: string; modelo?: ModeloDaQa; motivoDoModelo?: string }
 
 /**
- * Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido no plano — Sonnet por padrão, Haiku só com motivo
- * (`qa.motivo_do_modelo`: "as provas são só tela/API simples"). A variável de ambiente da ponte deixa de mandar sozinha. Vai no
- * `plano.json.qa.modelo`, que a ponte lê. Modelo fora da lista é recusado antes de gravar.
+ * O modelo da QA vai no plano (`plano.json.qa.modelo`, que a ponte lê). Desde 08/11 o padrão é o Haiku 5.5, que executa o roteiro e relata;
+ * o Sonnet 5.5 pede `qa.motivo_do_modelo`. Modelo fora da lista é recusado antes de gravar.
+ *
+ * Rodada 4 da REIN (08/11): o motivo foi "a QA compara o número e a loja da tela com os valores que a fase 1 registrou". Isso é o roteiro
+ * de toda QA, e era quase o exemplo que esta recusa dava. O motivo agora precisa citar o que o Haiku não faz bem: material longo
+ * (relatório, PDF, planilha, log), cálculo, muitos itens a cruzar, ou julgamento visual.
  */
+export const MOTIVO_QUE_PEDE_SONNET = /relat[óo]rio|\bpdf\b|planilha|\bcsv\b|\blogs?\b|c[áa]lcul|\bsoma[rs]?\b|totaliza|\b(?:dezenas|centenas)\b|\bmais de \d{2,}\b|\b\d{2,}\s+(?:linhas|itens|campos|registros|telas|valores)\b|layout|visual|imagem|gr[áa]fico|acessibilidade/i
 export function decidirModeloDaQa(pedido?: { modelo?: string; motivo_do_modelo?: string }): { ok: true; qa: { modelo: ModeloDaQa; motivoDoModelo?: string } } | { ok: false; erro: string } {
   const modelo = pedido?.modelo?.trim()
   if (!modelo) return { ok: true, qa: { modelo: MODELO_PADRAO_DA_QA } }
   if (!(MODELOS_DA_QA_NO_PLANO as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA_NO_PLANO.join(' ou ')} (Haiku 5.5 é o padrão: ela executa o roteiro e relata; Sonnet 5.5 só com qa.motivo_do_modelo).` }
   const motivo = pedido?.motivo_do_modelo?.trim()
-  if (qaPedeMotivo(modelo) && !motivo) return { ok: false, erro: `qa.modelo ${modelo} pede qa.motivo_do_modelo (ex.: "a prova depende de ler um relatório longo e comparar valores") — o padrão é o Haiku 5.5.` }
+  if (qaPedeMotivo(modelo) && !motivo) return { ok: false, erro: `qa.modelo ${modelo} pede qa.motivo_do_modelo (ex.: "a prova lê um relatório de 40 linhas e soma os totais") — o padrão é o Haiku 5.5.` }
+  if (qaPedeMotivo(modelo) && motivo && !MOTIVO_QUE_PEDE_SONNET.test(motivo)) {
+    return {
+      ok: false,
+      erro: `qa.motivo_do_modelo "${motivo.slice(0, 160)}" descreve o roteiro de toda QA (abrir, conferir, comparar o valor da tela ou da resposta com o esperado), e isso o Haiku 5.5 faz. O Sonnet 5.5 é para material longo (relatório, PDF, planilha, log), cálculo, dezenas de itens a cruzar ou julgamento visual: diga qual, ou tire o qa.modelo.`
+    }
+  }
   return { ok: true, qa: { modelo: modelo as ModeloDaQa, ...(motivo ? { motivoDoModelo: motivo } : {}) } }
 }
 
