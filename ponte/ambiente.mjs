@@ -336,9 +336,23 @@ export async function garantirVpnDaAtividade(pastaProjeto) {
   if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
   // A snx-rs (DKT) segue as regras antigas: sobe, opera, derruba (decisão do Jean, G.22: o DKT mantém as regras de antes).
   if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'VPN do DKT: segue o ciclo de cada operação', truncado: false, duracaoMs: 0 }
-  const r = await rodarOpenvpn3(vpn.perfil, 'subir', { VPN_LIMITE: '0' })
+  // 09/11: a implantação da mikoshi-web reinstalou o script antigo, que lê VPN_LIMITE=0 como "derrubar já" e derrubou a VPN da
+  // prova do preview ctrle no fechamento. Script sem a marca "sem limite": um limite longo no lugar do 0.
+  const r = await rodarOpenvpn3(vpn.perfil, 'subir', { VPN_LIMITE: scriptConheceSemLimite() ? '0' : String(LIMITE_COM_SCRIPT_ANTIGO_S) })
   const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
   return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+}
+
+/** Com o script antigo (sem `VPN_LIMITE=0`), o limite que a VPN da atividade usa: 12 h. O fim da atividade continua derrubando. */
+const LIMITE_COM_SCRIPT_ANTIGO_S = 12 * 3600
+
+/** O `vpn-openvpn3.sh` instalado conhece a VPN sem limite (a marca SEM_LIMITE)? Sem conseguir ler, não. */
+export function scriptConheceSemLimite(caminho = OPENVPN3_SH) {
+  try {
+    return readFileSync(caminho, 'utf8').includes('SEM_LIMITE')
+  } catch {
+    return false
+  }
 }
 
 /** Derruba a VPN openvpn3 do projeto no fim da atividade (concluída ou cancelada). DKT/sem VPN: nada a fazer. */

@@ -335,6 +335,8 @@ export type Fase = {
   emCursoDesde?: string
   /** O mesmo instante, em ISO: a referência de `arquivos_mudados` no `julgar_fase` (09/11). */
   emCursoDesdeIso?: string
+  /** 09/11: fase de correção da QA que a triagem substituiu por outras (`fases_da_qa`): não roda; fecha com julgar_fase ja_existia. */
+  substituidaPor?: number[]
   /**
    * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
    * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
@@ -2409,6 +2411,17 @@ export class AtividadeService {
    * e o `publicar_codigo` decide o que entra no commit. SOMA as tentativas: cada pacote mede só o que mudou desde o snapshot anterior, e
    * substituir a lista deixou 14 arquivos fora dos commits na atividade do serviço (04/11, item 3).
    */
+  /** 09/11: a triagem substituiu esta fase de correção da QA pelas fases `por` (`fases_da_qa` em responder_triagem). */
+  marcarFaseSubstituida(numero: number, por: number[]): void {
+    const a = this.obterAtiva()
+    const fase = a?.fases.find((f) => f.numero === numero)
+    if (!a || !fase) return
+    fase.substituidaPor = [...por]
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n_Fase ${numero} ("${fase.nome}") substituída pela triagem pelas fases ${por.join(', ')}: não roda; o techlead a fecha com ja_existia (${horaAgora()})._\n`)
+  }
+
   gravarArquivosTocadosDaFase(numero: number, arquivos: string[]): void {
     const a = this.obterAtiva()
     const f = a?.fases.find((x) => x.numero === numero)
@@ -4229,6 +4242,11 @@ export class AtividadeService {
         mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})`
       }
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} já está concluída` }
+    if (fase.substituidaPor?.length)
+      return {
+        ok: false,
+        mensagem: `a fase ${numero} ("${fase.nome}") foi substituída pela triagem pelas fases ${fase.substituidaPor.join(', ')}: não há o que executar. Feche-a com julgar_fase (passou: true, ja_existia: true), dizendo no veredito que as fases ${fase.substituidaPor.join(', ')} cobriram o critério.`
+      }
     // G.29: terceira falha gravada e triagem ainda sem resposta — a quarta tentativa não sai por conta própria.
     if (fasePresaNaTriagem(a.pasta, fase)) {
       return {

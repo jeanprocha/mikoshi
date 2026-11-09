@@ -124,6 +124,14 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .describe(
       `A decisão em palavras e o porquê (até ${TETOS_DOS_AGENTES.textoDaTriagem} caracteres): é o que o techlead lê no lugar do seu raciocínio. Com decisao "jean", a resposta dele entra aqui.`
     ),
+  // 09/11 (prova do preview ctrle): a QA abriu a fase 2 "Corrigir C1"; a triagem resolveu o C1 com as fases 3 a 5 e a fase 2 ficou
+  // pendente, rodou no fim com a instrução velha e o dev perguntou o que fazer. A triagem dá destino a ela.
+  fases_da_qa: z
+    .array(z.object({ numero: z.number().int().min(1), destino: z.enum(['substituida', 'mantida']) }))
+    .optional()
+    .describe(
+      'Com decisao "fase", quando há fase de correção da QA (origem qa) PENDENTE para um critério que as fases novas também atendem: o destino de cada uma — "substituida" (as fases novas cobrem o critério; ela não roda e o techlead a fecha com julgar_fase ja_existia: true) ou "mantida" (ela ainda roda depois das novas). A resposta recusa sem isto e lista as fases.'
+    ),
   // Rodada 0 dos vendedores (08/11): o Jean decidiu "C2 e C3 provados pela suíte", mas o spec.json seguiu com tela/api e a QA da
   // rodada 2 testou os dois de novo no preview que não os alcança.
   criterios_por_codigo: z
@@ -135,6 +143,16 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
 }
 
 type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>
+
+/** As fases de correção da QA ainda pendentes (e não substituídas) cujos critérios as fases novas também atendem. */
+export function fasesDaQaCobertas(
+  fases: ReadonlyArray<{ numero: number; nome: string; origem?: string; estado: string; atende?: string[]; substituidaPor?: number[] }>,
+  novas: ReadonlyArray<{ atende?: string | string[] }>
+): Array<{ numero: number; nome: string; atende?: string[] }> {
+  const criterios = new Set(novas.flatMap((f) => (typeof f.atende === 'string' ? f.atende.split(/[,\s]+/) : f.atende ?? []).filter(Boolean)))
+  if (!criterios.size) return []
+  return fases.filter((f) => f.origem === 'qa' && f.estado === 'pendente' && !f.substituidaPor?.length && (f.atende ?? []).some((c) => criterios.has(c)))
+}
 
 /**
  * `criterios_por_codigo` da triagem decidida pelo Jean: troca o `provaPor` desses critérios para `codigo` no spec.json. Devolve os ids
@@ -246,6 +264,7 @@ export function responderTriagem(
     }>
     texto: string
     criterios_por_codigo?: string[]
+    fases_da_qa?: Array<{ numero: number; destino: 'substituida' | 'mantida' }>
   },
   deps: DependenciasDaTriagem
 ): Resposta {
@@ -301,6 +320,16 @@ export function responderTriagem(
     )
     const tetos = validarTetosDasFases(ctx, fases, motivo)
     if (tetos) return recusa(tetos)
+    // A fase de correção da QA pendente para um critério que as fases novas também atendem: a triagem diz o destino dela.
+    const daQa = fasesDaQaCobertas(a.fases, fases)
+    const destinos = new Map((args.fases_da_qa ?? []).map((d) => [d.numero, d.destino]))
+    const semDestino = daQa.filter((f) => !destinos.has(f.numero))
+    if (semDestino.length) {
+      return recusa(
+        `as fases novas atendem ${[...new Set(semDestino.flatMap((f) => f.atende ?? []))].join(', ')}, e há fase de correção da QA pendente para isso: ${semDestino.map((f) => `${f.numero} ("${f.nome}", atende ${(f.atende ?? []).join(', ')})`).join('; ')}. ` +
+          'Diga o destino de cada uma em "fases_da_qa": "substituida" (as novas cobrem; ela não roda e o techlead a fecha com julgar_fase ja_existia: true) ou "mantida" (ainda roda depois). Nada foi gravado; a triagem continua aberta.'
+      )
+    }
     // Decisão 9 do Jean (G29): documentação não é fase. A triagem decide "fase" para correção de CÓDIGO; o documento que faltou vai para
     // `pendencia` (o fechamento o escreve com `documentar`). Atividade de tipo `documentacao` (cujo objetivo É a doc) segue como sempre.
     if (a.tipo !== 'documentacao' && ctx.arquivosCitados) {
@@ -347,6 +376,9 @@ export function responderTriagem(
     // As reaproveitadas já estão no plano.json (quem as gravou foi o acrescentar_fase): só as novas entram.
     if (depois && numerosNovos.length) avisoDoPlano = acrescentarAoPlanoJson(depois, numerosNovos)
     if (reaproveitadas.length) avisoDoPlano = `${avisoDoPlano} fase(s) ${reaproveitadas.join(', ')} já estava(m) no plano (acrescentada(s) nesta triagem): reaproveitada(s), nada em dobro.`.trim()
+    const substituidas = daQa.filter((f) => destinos.get(f.numero) === 'substituida').map((f) => f.numero)
+    for (const n of substituidas) ctx.atividades.marcarFaseSubstituida(n, numeros)
+    if (substituidas.length) avisoDoPlano = `${avisoDoPlano} Fase(s) da QA ${substituidas.join(', ')} substituída(s) pelas fases ${numeros.join(', ')}: não roda(m); feche-a(s) com julgar_fase ja_existia: true depois delas.`.trim()
   } else {
     const pendencias = args.pendencias ?? []
     if (!pendencias.length)

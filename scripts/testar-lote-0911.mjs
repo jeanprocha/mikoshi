@@ -56,7 +56,7 @@ console.log('(1) VPN da atividade — ponte/ambiente.mjs')
   const log = join(raiz, 'vpn.log')
   writeFileSync(log, '')
   const duble = join(raiz, 'vpn-duble.mjs')
-  writeFileSync(duble, "import { appendFileSync } from 'node:fs'\nconst [perfil, sub] = process.argv.slice(2)\nappendFileSync(process.env.FAKE_VPN_LOG, `${sub} ${perfil} LIMITE=${process.env.VPN_LIMITE ?? ''}\\n`)\nif (sub === 'estado') process.stdout.write('VPN ' + perfil + ': fora.\\n')\nelse process.stdout.write('VPN ' + perfil + ': ok\\n')\n")
+  writeFileSync(duble, "// SEM_LIMITE (o script novo conhece VPN_LIMITE=0)\nimport { appendFileSync } from 'node:fs'\nconst [perfil, sub] = process.argv.slice(2)\nappendFileSync(process.env.FAKE_VPN_LOG, `${sub} ${perfil} LIMITE=${process.env.VPN_LIMITE ?? ''}\\n`)\nif (sub === 'estado') process.stdout.write('VPN ' + perfil + ': fora.\\n')\nelse process.stdout.write('VPN ' + perfil + ': ok\\n')\n")
   const ssh = join(raiz, 'ssh-duble.mjs')
   writeFileSync(ssh, "process.stdout.write('servidor\\n')\n")
   Object.assign(process.env, {
@@ -111,6 +111,9 @@ console.log('(1) VPN da atividade — ponte/ambiente.mjs')
   gravarAtiv('executando')
   limpar()
   ok('projeto sem VPN: garantirVpnDaAtividade não chama o script', (await A.garantirVpnDaAtividade(projeto)).ok && chamadas().length === 0)
+  const antigo = join(raiz, 'vpn-antigo.sh')
+  writeFileSync(antigo, '#!/usr/bin/env bash\nLIMITE="${VPN_LIMITE:-300}"\n')
+  ok('09/11: o script novo (com SEM_LIMITE) é reconhecido; o antigo, que lê 0 como "derrubar já", não', A.scriptConheceSemLimite(duble) && !A.scriptConheceSemLimite(antigo) && !A.scriptConheceSemLimite(join(raiz, 'nao-existe.sh')))
   const vigia = readFileSync(join(process.cwd(), 'ponte', 'vigia.mjs'), 'utf8')
   ok('o vigia de 5 min chama fecharVpnsSemAtividade depois do main', /main\(\)\s*\n\s*await fecharVpnsOrfas\(\)/.test(vigia) && vigia.includes('fecharVpnsSemAtividade'))
 }
@@ -234,6 +237,39 @@ console.log('\n(7) julgar_fase com diff vazio e arquivo mudado (fora do git, ou 
   ok('tentativa sem a hora de início (fase antiga): recusa, manda triagem', !T.conferirArquivosMudados(projeto, ['docs/.IA/environment/REDE-VPN.md'], undefined).ok)
   const d = T.ESQUEMA_JULGAR_FASE.arquivos_mudados
   ok('julgar_fase tem o campo arquivos_mudados', !!d)
+}
+
+console.log('\n(8) a triagem dá destino à fase de correção da QA pendente')
+{
+  const G = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'triagem.mjs')
+  const fases = [
+    { numero: 1, nome: 'Ligar ctrle', estado: 'ok', atende: ['C1', 'C2', 'C3'] },
+    { numero: 2, nome: 'Corrigir C1 (QA, rodada 1)', estado: 'pendente', origem: 'qa', atende: ['C1'] },
+    { numero: 3, nome: 'Corrigir C3 (QA)', estado: 'pendente', origem: 'qa', atende: ['C3'] }
+  ]
+  const cobertas = G.fasesDaQaCobertas(fases, [{ atende: ['C1'] }, { atende: 'C1' }])
+  ok('fase nova que atende C1: a fase 2 da QA (C1) é coberta; a 3 (C3) não', cobertas.length === 1 && cobertas[0].numero === 2, JSON.stringify(cobertas))
+  ok('fase nova sem "atende": nada é coberto (sem chute)', G.fasesDaQaCobertas(fases, [{}]).length === 0)
+  ok('fase da QA já substituída não volta a pedir destino', G.fasesDaQaCobertas([{ ...fases[1], substituidaPor: [4] }], [{ atende: ['C1'] }]).length === 0)
+  ok('responder_triagem tem o campo fases_da_qa', !!G.ESQUEMA_RESPONDER_TRIAGEM.fases_da_qa)
+
+  const S = await empacotar('src/main/atividades.ts', 'atividades2.mjs')
+  const home = mkdtempSync(join(dir, 'home2-'))
+  const raiz = join(home, 'atividades', 'lab-2026-11-09-z')
+  mkdirSync(raiz, { recursive: true })
+  writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug: 'lab-2026-11-09-z', apelido: 'lab', titulo: 'z', objetivo: 'z', estado: 'executando', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: fases.map((f) => ({ ...f, instrucao: 'x', teste: 'x', depende: [], tentativa: 1 })) }))
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {} })
+  svc.marcarFaseSubstituida(2, [4, 5])
+  const p = svc.podeExecutarFase(2)
+  ok('fase substituída: executar_fase recusa e manda fechar com julgar_fase ja_existia', !p.ok && p.mensagem.includes('substituída') && p.mensagem.includes('ja_existia: true') && p.mensagem.includes('4, 5'), p.mensagem)
+  ok('...a outra fase da QA segue executável', svc.podeExecutarFase(3).ok)
+}
+
+console.log('\n(9) escrita no banco é do Jean desde o primeiro cartão')
+{
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('SQL_DO_JEAN reconhece mysql/mariadb e entra no mesmo "faça você" do sudo', /const SQL_DO_JEAN = \/\^\(\?:mysql\|mariadb\)\\b\/i/.test(fonte) && fonte.includes('if (COMANDO_DO_JEAN.test(cmd.trim()) || ehSqlDoJean)'))
+  ok('...com o texto que manda o Jean usar a credencial dele, nunca no chat', fonte.includes('a plataforma não tem credencial de escrita no banco (e não deve ter)'))
 }
 
 console.log(`\n${total - falhas}/${total} ok`)

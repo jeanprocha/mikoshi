@@ -323,3 +323,6 @@ O techlead lê o diff da fase com `ler_diff_da_fase`; `decidir_teste` recusa dec
 
 ## 2026-11-09 00:46
 Fase com diff vazio que mudou arquivo (fora do git, como a .IA da raiz, ou já commitado): o techlead fecha com `arquivos_mudados` no julgar_fase, conferido pela data de modificação, sem triagem.
+
+## 2026-11-09 02:49
+Escrita no banco por mysql/mariadb em executar_no_ambiente vira direto o cartão "faça você" do Jean (a plataforma não tem credencial de banco). Fase de correção da QA pendente que as fases novas da triagem também atendem: responder_triagem exige `fases_da_qa` (substituida ou mantida); a substituída não roda e fecha com julgar_fase ja_existia.
