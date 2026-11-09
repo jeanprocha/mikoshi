@@ -286,9 +286,18 @@ console.log('\n4) De qual ambientes.json vem cada ambiente; o índice gravado pe
     chamados.push(chave)
     return chave in saidas ? saidas[chave] : null
   }
-  const ligada = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes, 'systemctl list-timers --all --no-pager --no-legend': timers }))
-  ok('openvpn3 ligada: perfil casa pelo "Config name", desde quando (Created) e até quando (o timer de VPN)', ligada.estado === 'ligada' && ligada.perfil === 'rein' && !!ligada.desde && ligada.ate === '2026-10-25T20:32:18.000Z' && ligada.timer === 'mikoshi-vpn-morto.timer', JSON.stringify(ligada))
-  ok('o texto diz LIGADA, desde quando, o desligamento, e que ela só LÊ', /LIGADA, desde 25\/10 \d\d:\d\d, o desligamento automático dispara às 25\/10 17:32 \(timer mikoshi-vpn-morto\.timer\)/.test(textoDoEstadoDaVpn(ligada)) && textoDoEstadoDaVpn(ligada).includes('Você só LÊ'), textoDoEstadoDaVpn(ligada))
+  // 09/11: o timer do openvpn3 é o `vpn-<perfil>-limite.timer` (do usuário); o `mikoshi-vpn-morto` é o da snx-rs do DKT.
+  const timersDoUsuario = 'Sun 2026-10-25 21:00:00 UTC  4h left n/a n/a vpn-rein-limite.timer vpn-rein-limite.service\n'
+  const ligada = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes, 'systemctl list-timers --all --no-pager --no-legend': timers, 'systemctl --user list-timers --all --no-pager --no-legend': timersDoUsuario }))
+  ok('openvpn3 ligada: perfil casa pelo "Config name", desde quando (Created) e até quando (o timer DESTE perfil)', ligada.estado === 'ligada' && ligada.perfil === 'rein' && !!ligada.desde && ligada.ate === '2026-10-25T21:00:00.000Z' && ligada.timer === 'vpn-rein-limite.timer', JSON.stringify(ligada))
+  ok('o texto diz LIGADA, desde quando, o desligamento, e que ela só LÊ', /LIGADA, desde 25\/10 \d\d:\d\d, o desligamento automático dispara às 25\/10 18:00 \(timer vpn-rein-limite\.timer\)/.test(textoDoEstadoDaVpn(ligada)) && textoDoEstadoDaVpn(ligada).includes('Você só LÊ'), textoDoEstadoDaVpn(ligada))
+  const soODoDkt = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes, 'systemctl list-timers --all --no-pager --no-legend': timers }))
+  ok('09/11: o homem-morto da snx-rs do DKT NÃO vira o timer da ReinVPN (a Arquiteta pediu 3× ao Jean que desligasse um timer que não existia)', soODoDkt.estado === 'ligada' && !soODoDkt.ate && soODoDkt.limiteNaoEncontrado === true, JSON.stringify(soODoDkt))
+  mkdirSync(join(home, '.cache'), { recursive: true })
+  writeFileSync(join(home, '.cache', 'vpn-rein-limite.sem-limite'), '2026-11-09T00:00:00Z\n')
+  const daAtividade = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes, 'systemctl --user list-timers --all --no-pager --no-legend': timersDoUsuario }))
+  ok('09/11: com a marca "sem limite", a VPN é da atividade — sem desligamento automático, cai no fim dela; e o texto não manda pedir ao Jean', daAtividade.semLimite === true && !daAtividade.ate && /sem desligamento automático \(a VPN da atividade: cai no fim dela\)/.test(textoDoEstadoDaVpn(daAtividade)) && /Nunca peça ao Jean para ligar a VPN/.test(textoDoEstadoDaVpn(daAtividade)), textoDoEstadoDaVpn(daAtividade))
+  rmSync(join(home, '.cache', 'vpn-rein-limite.sem-limite'))
   const semTimer = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes }))
   ok('sem timer de desligamento: diz que não encontrou (não inventa limite)', semTimer.estado === 'ligada' && !semTimer.ate && /não encontrei timer de desligamento/.test(textoDoEstadoDaVpn(semTimer)), textoDoEstadoDaVpn(semTimer))
   const outroPerfil = lerEstadoDaVpn(home, 'rein', leitor({ 'openvpn3 sessions-list': sessoes.replace('Config name: rein', 'Config name: outra') }))

@@ -27,7 +27,16 @@ export const COMANDOS_DE_LEITURA: readonly string[] = ['openvpn3 sessions-list',
 export type EstadoDaVpn =
   | { tipo: 'nenhuma'; apelido: string }
   | { tipo: 'invalida'; apelido: string; motivo: string }
-  | { tipo: 'openvpn3' | 'snx-rs'; apelido: string; perfil?: string; estado: 'ligada' | 'desligada' | 'subindo' | 'desconhecido'; detalhe?: string; desde?: string; ate?: string; timer?: string; limiteNaoEncontrado?: boolean }
+  | { tipo: 'openvpn3' | 'snx-rs'; apelido: string; perfil?: string; estado: 'ligada' | 'desligada' | 'subindo' | 'desconhecido'; detalhe?: string; desde?: string; ate?: string; timer?: string; limiteNaoEncontrado?: boolean; semLimite?: boolean }
+
+/** O nome da unidade do desligamento automático que `vpn-openvpn3.sh` arma (a mesma conta do script). */
+export const unidadeDoOpenvpn3 = (perfil: string): string => `vpn-${perfil.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-limite`
+
+/**
+ * A marca que o `vpn-openvpn3.sh subir` com `VPN_LIMITE=0` grava: a VPN da atividade, sem timer, que cai no fim da atividade
+ * (decisão do Jean, 09/11; ponte/ambiente.mjs `garantirVpnDaAtividade`).
+ */
+export const marcaSemLimite = (home: string, perfil: string): string => join(home, '.cache', `${unidadeDoOpenvpn3(perfil)}.sem-limite`)
 
 const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
 /** Projetos de antes das fichas de VPN continuam na VPN que sempre usaram (como em `ponte/ambiente.mjs`). */
@@ -54,7 +63,7 @@ export function lerEstadoDaVpn(home: string, apelido: string, ler: LeitorDeComan
     }
   }
   if (tipo === 'nenhuma') return { tipo: 'nenhuma', apelido }
-  return tipo === 'openvpn3' ? estadoDoOpenvpn3(apelido, perfil!, ler) : estadoDaSnx(apelido, ler)
+  return tipo === 'openvpn3' ? estadoDoOpenvpn3(apelido, perfil!, ler, home) : estadoDaSnx(apelido, ler)
 }
 
 /** O horário que o `openvpn3` imprime ("Sun Oct 25 06:53:00 2026") é o do relógio desta máquina, o mesmo do processo. */
@@ -63,7 +72,7 @@ const paraIso = (texto: string): string | undefined => {
   return Number.isNaN(t) ? undefined : new Date(t).toISOString()
 }
 
-function estadoDoOpenvpn3(apelido: string, perfil: string, ler: LeitorDeComando): EstadoDaVpn {
+function estadoDoOpenvpn3(apelido: string, perfil: string, ler: LeitorDeComando, home: string): EstadoDaVpn {
   const saida = ler('openvpn3', ['sessions-list'])
   if (saida === null) return { tipo: 'openvpn3', apelido, perfil, estado: 'desconhecido', detalhe: 'não consegui rodar `openvpn3 sessions-list`' }
   // Uma sessão por bloco, separado por uma linha de traços.
@@ -82,7 +91,7 @@ function estadoDoOpenvpn3(apelido: string, perfil: string, ler: LeitorDeComando)
       estado: ligada ? 'ligada' : 'subindo',
       detalhe: status || undefined,
       desde,
-      ...limiteDeDesligamento(ler)
+      ...(existsSync(marcaSemLimite(home, perfil)) ? { semLimite: true } : limiteDeDesligamento(ler, `${unidadeDoOpenvpn3(perfil)}.timer`))
     }
   }
   return { tipo: 'openvpn3', apelido, perfil, estado: 'desligada' }
@@ -92,18 +101,21 @@ function estadoDaSnx(apelido: string, ler: LeitorDeComando): EstadoDaVpn {
   const links = ler('ip', ['-o', 'link', 'show'])
   if (links === null) return { tipo: 'snx-rs', apelido, estado: 'desconhecido', detalhe: 'não consegui rodar `ip -o link show`' }
   if (!/snx-tun:/.test(links)) return { tipo: 'snx-rs', apelido, estado: 'desligada' }
-  return { tipo: 'snx-rs', apelido, estado: 'ligada', ...limiteDeDesligamento(ler) }
+  return { tipo: 'snx-rs', apelido, estado: 'ligada', ...limiteDeDesligamento(ler, 'mikoshi-vpn-morto.timer') }
 }
 
 /**
  * O desligamento automático: o primeiro timer do systemd com "vpn" no nome. A linha de `list-timers --no-legend` começa
  * pelo próximo disparo ("Sun 2026-10-25 20:32:18 UTC"). Sem timer: o limite não foi encontrado (não é erro).
  */
-function limiteDeDesligamento(ler: LeitorDeComando): { ate?: string; timer?: string; limiteNaoEncontrado?: boolean } {
+function limiteDeDesligamento(ler: LeitorDeComando, unidade: string): { ate?: string; timer?: string; limiteNaoEncontrado?: boolean } {
   const saidas = [ler('systemctl', ['list-timers', '--all', '--no-pager', '--no-legend']), ler('systemctl', ['--user', 'list-timers', '--all', '--no-pager', '--no-legend'])]
   for (const saida of saidas) {
     for (const linha of (saida ?? '').split('\n')) {
-      if (!/vpn/i.test(linha)) continue
+      // Só o timer DESTA VPN (09/11): qualquer timer com "vpn" no nome pegava o homem-morto da snx-rs do DKT, que o vigia
+      // rearma a cada 5 min — a Arquiteta leu "o horário anda a cada leitura" e pediu ao Jean, três vezes, que desligasse
+      // um timer da REIN que já estava desligado.
+      if (!linha.includes(unidade)) continue
       const m = /^\s*\w{3}\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2})\s+(\w+)/.exec(linha)
       if (!m) continue
       const t = Date.parse(`${m[1]}T${m[2]}${m[3] === 'UTC' || m[3] === 'GMT' ? 'Z' : ''}`)
@@ -118,14 +130,16 @@ const hora = (iso: string): string =>
 
 /** A linha que a Arquiteta lê no `estado_da_atividade`. */
 export function textoDoEstadoDaVpn(e: EstadoDaVpn): string {
-  const aviso = 'Você só LÊ este estado: quem liga e desliga é o Jean (tela Conexão) e as ferramentas de ambiente, que sobem e derrubam a VPN sozinhas; nunca por outro caminho.'
+  // Decisão do Jean (09/11): a VPN é do projeto e os agentes têm autonomia para ligá-la — pela plataforma, nunca por comando.
+  const aviso =
+    'Você só LÊ este estado. A VPN é da plataforma: numa atividade viva, as ferramentas de ambiente e o preview com "vpn" ligam a VPN sozinhos, sem timer, e ela cai no fim da atividade. Nunca peça ao Jean para ligar a VPN nem para desligar timer.'
   if (e.tipo === 'nenhuma') return `VPN do projeto: o projeto ${e.apelido} não usa VPN.`
   if (e.tipo === 'invalida') return `VPN do projeto: ficha inválida — ${e.motivo}. ${aviso}`
   const nome = e.tipo === 'openvpn3' ? `openvpn3, perfil ${e.perfil}` : 'snx-rs'
   if (e.estado === 'desconhecido') return `VPN do projeto (${nome}): não consegui ler o estado — ${e.detalhe ?? 'sem detalhe'}. Não afirme que está ligada nem desligada. ${aviso}`
   if (e.estado === 'desligada') return `VPN do projeto (${nome}): DESLIGADA agora. As ferramentas de ambiente a sobem sozinhas quando precisam. ${aviso}`
   const desde = e.desde ? `, desde ${hora(e.desde)}` : ''
-  const ate = e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
+  const ate = e.semLimite ? ', sem desligamento automático (a VPN da atividade: cai no fim dela)' : e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
   return `VPN do projeto (${nome}): ${e.estado === 'ligada' ? 'LIGADA' : `SUBINDO (${e.detalhe ?? 'sem detalhe'})`}${desde}${ate}. Uma consulta ao ambiente a deixa como está. ${aviso}`
 }
 

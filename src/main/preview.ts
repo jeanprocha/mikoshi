@@ -20,8 +20,12 @@ import { pastaIA } from './pastaIA'
 /**
  * `env`: variáveis fixas do projeto para o comando (rodada 1 da rein-vendedores, 08/11: `PREVIEW_FONTE=ctrle` para o preview rodar
  * os dados reais e não a demonstração). Só texto; as do contrato (`PREVIEW_BASE`…) e as da ponte vêm depois e nunca são trocadas.
+ *
+ * `vpn`: o preview precisa da VPN do projeto (o modo ctrle da REIN alcança o Ctrl-e e o banco da homologação por ela). Com
+ * `true`, a plataforma liga a VPN da atividade antes do comando (decisão do Jean, 09/11: os agentes ligam a VPN sozinhos e
+ * ela cai no fim da atividade). Sem o campo, nada de VPN: a demonstração não precisa dela.
  */
-export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number; env?: Record<string, string> }
+export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number; env?: Record<string, string>; vpn?: boolean }
 
 export type RotaDoPreview = { prefixo: string; porta?: number; pasta?: string }
 
@@ -54,7 +58,8 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
     comando: bruto.comando,
     ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}),
     ...(typeof bruto.ttlMin === 'number' ? { ttlMin: bruto.ttlMin } : {}),
-    ...(Object.keys(env).length ? { env } : {})
+    ...(Object.keys(env).length ? { env } : {}),
+    ...(bruto.vpn === true ? { vpn: true } : {})
   }
 }
 

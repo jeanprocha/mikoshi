@@ -178,6 +178,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     // Decisão do Jean depois da rodada 0 da REIN (28/10): o techlead decide o teste da fase (arquivo, caso, novo/estendido/já coberto)
     // antes de o dev escrever — `executar_fase` recusa a fase sem o teste decidido (ferramentas-techlead.ts, `decidir_teste`).
     'decidir_teste',
+    // 09/11: o diff da fase, que o techlead não tinha como ler (sem Read) — duas triagens na atividade do preview ctrle.
+    'ler_diff_da_fase',
     'julgar_fase',
     'anotar_no_caderno',
     'reabrir_fase',

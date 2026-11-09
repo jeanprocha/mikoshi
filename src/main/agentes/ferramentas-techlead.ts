@@ -268,7 +268,7 @@ export function julgarFase(
   // `executar_fase` passou a devolver o diff inteiro da fase; aprovar sem dizer que o leu é recusado. Fase de ambiente não tem diff.
   if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.tipo !== 'ambiente' && !fase.medicao && diff_lido !== true) {
     return recusa(
-      `a fase ${numero} ("${fase.nome}"): leia o diff devolvido por executar_fase (bloco "Diff desta fase" quando coube na resposta; o inteiro em fases/fase-${numero}.diff, com Read) e diga em \`veredito\` o que conferiu contra os padrões — é a sua revisão técnica do que o dev fez, o review final não olha fase por fase. Chame julgar_fase de novo com "diff_lido": true.`
+      `a fase ${numero} ("${fase.nome}"): leia o diff devolvido por executar_fase (bloco "Diff desta fase" quando coube na resposta; senão com ler_diff_da_fase, numero ${numero}) e diga em \`veredito\` o que conferiu contra os padrões — é a sua revisão técnica do que o dev fez, o review final não olha fase por fase. Chame julgar_fase de novo com "diff_lido": true.`
     )
   }
   // Avaliação de 30/10 (C2): a fase de MEDIÇÃO não muda código — com arquivo tocado ela não fecha como ok.
@@ -684,6 +684,38 @@ export function arquivosDoTesteDecidido(decidido: Pick<TesteDecidido, 'arquivo' 
   return [...new Set(todos.filter(Boolean))]
 }
 
+/**
+ * 09/11 (atividade do preview ctrle): o texto mandava o techlead ler `fases/fase-N.diff` "com Read", mas a sessão dos papéis
+ * nasce com `tools: []` — ninguém tem Read. Ele gastou as observações e pediu triagem duas vezes só para a Arquiteta ler o
+ * diff por ele. Esta ferramenta devolve o diff DESTA fase (`fase-N.delta.diff`; o `fase-N.diff` é o acumulado) em pedaços.
+ */
+export const TETO_DO_PEDACO_DO_DIFF = 24_000
+
+export const ESQUEMA_LER_DIFF_DA_FASE = {
+  numero: z.number().int().min(1).describe('Número da fase cujo diff você lê (a que executar_fase acabou de rodar).'),
+  de: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(`A partir de qual caractere (0 = o começo). A resposta diz onde continuar quando o diff passa de ${TETO_DO_PEDACO_DO_DIFF} caracteres.`)
+}
+
+/** O pedaço do diff da fase, com a indicação de onde continuar. Sem o arquivo do delta (pacote antigo), o acumulado, avisado. */
+export function lerDiffDaFase(pastaAtividade: string, args: { numero: number; de?: number }): { ok: boolean; texto: string } {
+  const delta = join(pastaAtividade, 'fases', `fase-${args.numero}.delta.diff`)
+  const acumulado = join(pastaAtividade, 'fases', `fase-${args.numero}.diff`)
+  const arquivo = existsSync(delta) ? delta : existsSync(acumulado) ? acumulado : null
+  if (!arquivo) return { ok: false, texto: `não há diff gravado da fase ${args.numero} (fases/fase-${args.numero}.delta.diff): ela rodou por executar_fase? O pacote grava o diff ao fim de cada fase.` }
+  const tudo = readFileSync(arquivo, 'utf8')
+  if (!tudo.trim()) return { ok: true, texto: `A fase ${args.numero} não mudou nenhum arquivo (diff vazio).` }
+  const de = Math.min(args.de ?? 0, tudo.length)
+  const ate = Math.min(de + TETO_DO_PEDACO_DO_DIFF, tudo.length)
+  const aviso = arquivo === acumulado ? ' (pacote antigo: é o diff ACUMULADO da atividade, não só o desta fase)' : ''
+  const resto = ate < tudo.length ? `\n\n(continua: chame ler_diff_da_fase com numero ${args.numero} e de ${ate}; faltam ${tudo.length - ate} caracteres)` : '\n\n(fim do diff)'
+  return { ok: true, texto: `Diff da fase ${args.numero}${aviso}, caracteres ${de}–${ate} de ${tudo.length}:\n\`\`\`diff\n${tudo.slice(de, ate).replace(/```/g, "'''")}\n\`\`\`${resto}` }
+}
+
 export const ESQUEMA_DECIDIR_TESTE = {
   numero: z.number().int().min(1).describe('Número da fase cujo teste você decide (pendente; antes de executar_fase).'),
   arquivo: z
@@ -708,7 +740,27 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .optional()
     .describe(
       `Opcional, só em novo/estendido: os OUTROS casos que a mesma fase pede, quando a instrução manda escrever mais de um (até ${MAX_OUTROS_CASOS}). "arquivo" omitido = o mesmo de "arquivo". O dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso. Sem isto o dev lê "escreva SÓ este caso" e a fase de cinco casos volta incompleta (fases 2 e 8 da REIN, 30/10).`
+    ),
+  casos_fora: z
+    .string()
+    .optional()
+    .describe(
+      'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), diga aqui quais ficam de fora e por quê (já cobertos por outro teste, juntados num caso só). Sem isto a ferramenta recusa a decisão menor que o plano.'
     )
+}
+
+/**
+ * Os casos que o campo "teste" do plano lista depois de "Casos:", separados por ";" até "Passou:" (o formato que o plano
+ * escreve). Vazio quando o plano não lista casos. 09/11 (preview ctrle): o plano pediu 6 e 6 casos nas fases 1 e 2, o
+ * techlead decidiu 1 em cada sem `outros_casos`, e o review final achou 10 dos 12 faltando.
+ */
+export function casosPedidosNoPlano(teste: string | undefined): string[] {
+  const m = /\bcasos\s*:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
+  if (!m) return []
+  return m[1]!
+    .split(/;|\n\s*[-•]\s+/)
+    .map((c) => c.trim().replace(/[.\s]+$/, ''))
+    .filter((c) => c.length > 3)
 }
 
 /** O que `arquiteta.ts` sabe e este módulo não: a pasta do repositório da fase, os comandos declarados e o mapa de testes dele. */
@@ -1026,7 +1078,7 @@ export function gravarTesteDecididoNoPlano(pastaDaAtividade: string, numero: num
 
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[] },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[]; casos_fora?: string },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -1043,6 +1095,15 @@ export function decidirTeste(
     }
   )
   if (problema) return recusa(problema)
+  // O plano pediu mais casos do que a decisão traz: cada um vira outros_casos, ou o porquê de ficar fora vai em casos_fora.
+  const pedidos = casosPedidosNoPlano(fase.teste)
+  const decididos = 1 + (args.outros_casos?.length ?? 0)
+  if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && !args.casos_fora?.trim()) {
+    return recusa(
+      `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}: ${pedidos.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. ` +
+        `Liste os que faltam em "outros_casos" (até ${MAX_OUTROS_CASOS}; o dev recebe a lista inteira), ou diga em "casos_fora" quais ficam de fora e por quê. Na atividade do preview ctrle (09/11) a fase decidiu 1 de 6 e o review final achou 10 dos 12 casos faltando.`
+    )
+  }
   const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
     return recusa(`"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
@@ -1297,6 +1358,8 @@ export function gravarPacoteDaFase(
       return mm ? `\`${c}\` (+${mm.mais} −${mm.menos})` : `\`${c}\``
     }
     writeFileSync(join(pastaFases, `fase-${fase.numero}.diff`), diffAtual, 'utf8')
+    // 09/11: o `fase-N.diff` é o ACUMULADO (o marco dos snapshots); o que o techlead lê é só o desta fase.
+    writeFileSync(join(pastaFases, `fase-${fase.numero}.delta.diff`), diffDaFase, 'utf8')
     writeFileSync(
       join(pastaFases, `fase-${fase.numero}.resumo.md`),
       `# Fase ${fase.numero} — tentativa ${fase.tentativa}\n\n${resumoDoDev.trim()}\n`,
@@ -1304,14 +1367,14 @@ export function gravarPacoteDaFase(
     )
     const stat = statDoDiff(diffAtual)
     // Avaliação de 30/10 (C5): o diff INLINE só quando cabe no teto (3 mil por padrão; menor num conjunto de várias fases) — acima disso
-    // o techlead lê `fases/fase-N.diff` com Read. Na quinta atividade da REIN o pacote de 20 mil por fase levou o contexto a 420 mil.
+    // o techlead lê o diff com `ler_diff_da_fase` (09/11: ele não tem Read). Na quinta atividade da REIN o pacote de 20 mil por fase levou o contexto a 420 mil.
     const tetoInline = Math.max(0, opcoes.tetoDoDiffInline ?? TETO_DO_DIFF_INLINE_NO_PACOTE)
     const cabeInline = diffDaFase.length <= tetoInline
     const blocoDoDiff = !diffDaFase.trim()
       ? ''
       : cabeInline
         ? `\n**Diff desta fase** (é a sua revisão técnica do que o dev fez: leia-o contra os padrões e a instrução antes de julgar_fase, e declare \`diff_lido: true\`):\n\`\`\`diff\n${diffDaFase.replace(/```/g, "'''")}\n\`\`\``
-        : `\n**Diff desta fase** NÃO veio inline (${diffDaFase.length} caracteres, acima do teto de ${tetoInline}; avaliação de 30/10, C5): leia \`fases/fase-${fase.numero}.diff\` com Read ANTES de julgar_fase — os blocos dos arquivos acima — e só então declare \`diff_lido: true\`.`
+        : `\n**Diff desta fase** NÃO veio inline (${diffDaFase.length} caracteres, acima do teto de ${tetoInline}; avaliação de 30/10, C5): leia-o com \`ler_diff_da_fase\` (numero ${fase.numero}; em pedaços de ${TETO_DO_PEDACO_DO_DIFF} caracteres, sem gastar observação) ANTES de julgar_fase, e só então declare \`diff_lido: true\`.`
     const cabecalho =
       `tentativa ${fase.tentativa}` +
       (fase.medicao ? ' · fase de MEDIÇÃO (não muda código)' : '') +

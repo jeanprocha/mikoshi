@@ -98,6 +98,7 @@ import {
   DESCRICAO_CHAMAR_API,
   DESCRICAO_DADOS_DE_TESTE,
   DESCRICAO_DECIDIR_TESTE,
+  DESCRICAO_LER_DIFF_DA_FASE,
   DESCRICAO_VER_TELA,
   DESCRICAO_DOCUMENTAR,
   DESCRICAO_ENTREGAR_PARA_QA,
@@ -146,6 +147,8 @@ import {
   comandoDoTesteDecidido,
   decidirTeste,
   ESQUEMA_DECIDIR_TESTE,
+  ESQUEMA_LER_DIFF_DA_FASE,
+  lerDiffDaFase,
   faseExigeTesteDecidido,
   recusaSemTesteDecidido,
   testesExistentesDaArea,
@@ -364,6 +367,19 @@ const COMANDO_DO_JEAN = /^(?:sudo|doas|systemctl|service|reboot|shutdown)\b/i
  */
 const OPCAO_NO_IMPERATIVO = /^(?:fa[çc]a|fazer|rode|rodar|execute|executar|reinicie|reiniciar|recarregue|recarregar|aplique|aplicar)\b/i
 const PERGUNTA_DE_ACAO_NO_SERVIDOR = /\b(?:sudo|reload|recarreg\w*|reinici\w*|restart|systemctl|service|opcache|php-?fpm|no servidor)\b/i
+/**
+ * A pergunta que manda o Jean ligar a VPN ou desligar o timer dela (09/11, atividade do preview ctrle: "VPN religada e sem
+ * timer", "Religuei sem timer", "Desliguei o timer"). Exportada para o teste seco.
+ */
+export function pedeAoJeanParaLigarAVpn(pergunta: string, opcoes?: { rotulo: string }[]): boolean {
+  const texto = `${pergunta}\n${(opcoes ?? []).map((o) => o.rotulo).join('\n')}`
+  // Sem \b antes: "ReinVPN" é uma palavra só.
+  if (!/VPN\b/i.test(texto)) return false
+  // A pergunta que a recusa manda fazer (outra máquina com o mesmo login derrubando esta) passa.
+  if (/\boutr[ao] (?:m[aá]quina|computador|dispositivo|conex[aã]o)\b|\bmesmo login\b/i.test(texto)) return false
+  return /\b(?:ligue|liguei|ligar|religue|religuei|religar|desativ\w* o (?:timer|limite)|deslig\w* o (?:timer|limite)|sem timer|sem o limite)\b/i.test(texto)
+}
+
 /** O único botão que faz `publicar_no_ambiente` rodar o plano (o texto da resposta começa por ele). Diferente de 'Executar' de propósito: um clique num comando avulso nunca vale para um plano. */
 const ROTULO_EXECUTAR_O_PLANO = 'Executar o plano'
 /** Comando de evidência é leitura: se demora mais que isso, não é leitura. */
@@ -5581,6 +5597,42 @@ function fazerMerge(
 }
 
 /**
+ * VPN da atividade (decisão do Jean, 09/11): o preview com `"vpn": true` no preview.json liga a VPN do projeto antes do
+ * comando — sem timer, até o fim da atividade (`garantirVpnDaAtividade`, ponte/ambiente.mjs). Na atividade do preview ctrle
+ * (08/11) as rodadas da QA caíram porque a VPN estava fora e só o Jean a ligava. Devolve o motivo quando não subiu, '' quando
+ * subiu ou não precisa. Sem a ponte de ambientes (PC, teste), nada: o comando do preview diz se não alcançou.
+ */
+async function garantirVpnDoPreview(opts: OpcoesArquiteta, config: ReturnType<typeof lerConfigPreview>): Promise<string> {
+  if (!config?.vpn) return ''
+  let mod: { garantirVpnDaAtividade?: (pasta: string) => Promise<{ ok: boolean; saida: string }> }
+  try {
+    mod = await import(CAMINHO_AMBIENTE_MJS)
+  } catch {
+    return ''
+  }
+  if (typeof mod.garantirVpnDaAtividade !== 'function') return ''
+  const r = await mod.garantirVpnDaAtividade(opts.projeto.pasta)
+  return r.ok ? '' : `a VPN do projeto não subiu: ${truncarNaFrase(r.saida, 200)}`
+}
+
+/**
+ * VPN da atividade: cai no fim dela (decisão do Jean, 09/11). Chamado depois que a atividade fechou (concluída ou cancelada):
+ * `vpnFimDaAtividade` só derruba se o projeto não tem mais atividade viva. Falha não segura o fechamento — o vigia de 5 min
+ * (`fecharVpnsSemAtividade`) derruba no tique seguinte.
+ */
+async function derrubarVpnDaAtividade(opts: OpcoesArquiteta): Promise<void> {
+  // Só projeto com ficha de VPN: carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
+  const fichaDaVpn = join(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido, 'vpn', 'config.json')
+  if (!existsSync(fichaDaVpn)) return
+  try {
+    const mod = (await import(CAMINHO_AMBIENTE_MJS)) as { vpnFimDaAtividade?: (pasta: string) => Promise<unknown> }
+    if (typeof mod.vpnFimDaAtividade === 'function') await mod.vpnFimDaAtividade(opts.projeto.pasta)
+  } catch {
+    // sem a ponte de ambientes (PC, teste) ou falha da VPN: o vigia garante
+  }
+}
+
+/**
  * docs/PLANO-PREVIEW-DA-ATIVIDADE.md: sobe o preview das branches da atividade
  * e devolve a linha do cartão — o link, ou por que não subiu. Sem
  * `preview.json` no projeto, nada (a linha some). Nunca impede o merge.
@@ -5601,6 +5653,8 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
     : { [basename(opts.projeto.pasta)]: a.branch ?? 'HEAD' }
   // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes.
   await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)
+  const semVpn = await garantirVpnDoPreview(opts, config)
+  if (semVpn) return `\n\n**Preview:** não subiu — ${semVpn}`
   const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
   if (!r.ok) return `\n\n**Preview:** não subiu — ${r.motivo} (log: \`${join(a.pasta, 'preview.log')}\`)`
   const horas = Math.round(r.preview.ttlMin / 60)
@@ -5633,6 +5687,8 @@ async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): 
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
   await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
+  const semVpn = await garantirVpnDoPreview(opts, config)
+  if (semVpn) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(semVpn, 300)}\nLog: \`${log}\`` }
   const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
   if (!r.ok) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(r.motivo, 300)}\nLog: \`${log}\`` }
   const horas = Math.round(r.preview.ttlMin / 60)
@@ -9453,6 +9509,15 @@ export function criarFerramentasArquiteta(
               )
             }
           }
+          // VPN da atividade (decisão do Jean, 09/11): na atividade do preview ctrle, 6 dos 14 cartões pediram ao Jean que ligasse a
+          // ReinVPN ou desligasse o timer dela (2h de espera). A VPN agora é da plataforma: as ferramentas de ambiente e o preview
+          // com "vpn" ligam sozinhos, sem timer, até o fim da atividade.
+          if (!textoDoCheckpoint && pedeAoJeanParaLigarAVpn(pergunta, opcoes)) {
+            return erro(
+              'a pergunta pede ao Jean que ligue a VPN ou mexa no timer dela, e isso não é mais dele (decisão do Jean, 09/11): numa atividade viva, consultar_ambiente, executar_no_ambiente, publicar_no_ambiente e subir_preview (com "vpn": true no preview.json) ligam a VPN do projeto sozinhos, sem desligamento automático, e ela cai no fim da atividade. ' +
+                'Rode a ferramenta que precisa da VPN. Se ela não alcançar o servidor mesmo assim, o problema é de rede (a ReinVPN aceita uma conexão por vez: outra máquina com o mesmo login derruba esta) — aí pergunte isso ao Jean, com o que a ferramenta disse.'
+            )
+          }
           // BI (1.34, 30/10): pergunta ao Jean sobre o ESTADO do servidor ("o dist/ está atualizado?", opção "conferir no servidor —
           // você acessa") num projeto com ambiente na ficha — isso ela mede com consultar_ambiente; o Jean respondeu em 18 s mandando medir.
           if (!textoDoCheckpoint) {
@@ -11766,6 +11831,14 @@ ${saida.value.resultado}`
       // mora em `ferramentas-techlead.ts`; daqui vão a pasta, os comandos declarados e o `mapaDeTestes` do repositório da fase.
       tool('decidir_teste', DESCRICAO_DECIDIR_TESTE, ESQUEMA_DECIDIR_TESTE, async (args) => resposta(decidirTeste(agentes, args, ganchosDaDecisaoDeTeste))),
 
+      // 09/11: o diff da fase para o techlead, que não tem Read (`tools: []`). Não conta como observação.
+      tool('ler_diff_da_fase', DESCRICAO_LER_DIFF_DA_FASE, ESQUEMA_LER_DIFF_DA_FASE, async (args) => {
+        const a = atividades.obterAtiva()
+        if (!a) return erro('sem atividade ativa')
+        const r = lerDiffDaFase(a.pasta, args)
+        return r.ok ? texto(r.texto) : erro(r.texto)
+      }),
+
       tool('entregar_veredito_qa', DESCRICAO_ENTREGAR_VEREDITO_QA, ESQUEMA_ENTREGAR_VEREDITO_QA, async (args) => resposta(entregarVereditoQa(agentes, args))),
 
       // PENDENCIAS-V2 item 13 (28/10): a correção do review final conferida pela própria Arquiteta, no lugar do 2º revisor. O diff
@@ -12328,6 +12401,7 @@ ${saida.value.resultado}`
           }
           // Fechou de verdade: o que a condução gastou até aqui ficou nesta atividade; a próxima começa do zero.
           opts.fecharContaDaConducao?.()
+          await derrubarVpnDaAtividade(opts)
           // 08/11: a sessão de login das provas de tela morre com a atividade.
           if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
           // O relato da volta à base vai também na resposta (25/10): era só um aviso solto, e a Arquiteta não sabia que o clone
@@ -12509,6 +12583,7 @@ ${saida.value.resultado}`
           if (a) await derrubarPreview(a.pasta)
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
+          await derrubarVpnDaAtividade(opts)
           opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
           if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home) // 08/11: a sessão de login das provas morre com a atividade
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a

@@ -673,4 +673,21 @@ function main() {
 }
 
 // `MIKOSHI_VIGIA_SEM_MAIN=1` só existe para o teste importar as funções puras sem varrer `~/atividades/`; o cron nunca o define.
-if (!process.env.MIKOSHI_VIGIA_SEM_MAIN) main()
+if (!process.env.MIKOSHI_VIGIA_SEM_MAIN) {
+  main()
+  await fecharVpnsOrfas()
+}
+
+/**
+ * VPN DA ATIVIDADE (decisão do Jean, 09/11): a VPN openvpn3 que uma atividade ligou fica de pé sem timer e cai no fim da
+ * atividade. O fechamento já a derruba; este tique é a garantia para o fim que não passou por ele (ponte que caiu,
+ * cancelamento pela web). Falhar aqui nunca derruba o vigia.
+ */
+async function fecharVpnsOrfas() {
+  try {
+    const { fecharVpnsSemAtividade } = await import(new URL('./ambiente.mjs', import.meta.url).href)
+    for (const f of await fecharVpnsSemAtividade()) anotar({ vpn: f.apelido, situacao: f.ok ? 'vpn-derrubada-sem-atividade' : 'vpn-nao-derrubou', saida: f.saida })
+  } catch (e) {
+    anotar({ situacao: 'vpn-orfa-falhou', motivo: String(e?.message ?? e) })
+  }
+}

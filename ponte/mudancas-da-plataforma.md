@@ -316,3 +316,7 @@ Triagem "jean" aceita `criterios_por_codigo`: a QA não os testa mais. Fase pend
 ## 2026-11-08 13:30
 Com o preview de pé numa atividade que mudou código, o veredito da QA recusa "passou" com prova só no sistema hospedado (ele roda o código publicado): prove no preview ou dê nao-provado com o porquê, e a decisão é sua com o Jean.
 O preview.json da ficha aceita `env` (ex.: `PREVIEW_FONTE`), repassado ao comando do preview.
+
+## 2026-11-09 02:53
+VPN da atividade: com atividade viva, as ferramentas de ambiente e o preview com "vpn": true ligam a VPN do projeto sozinhos, sem timer, e ela cai no fim da atividade. Nunca peça ao Jean para ligar a VPN ou desligar timer (a pergunta é recusada).
+O techlead lê o diff da fase com `ler_diff_da_fase`; `decidir_teste` recusa decidir menos casos que o plano sem `casos_fora`; rodada da QA em que o preview não subiu não conta no teto (até 2).

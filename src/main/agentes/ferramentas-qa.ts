@@ -555,6 +555,24 @@ export function mesclarRoteirosNaFicha(pastaDoProjeto: string, roteiros: readonl
   return { ok: true, texto: `roteiros na ficha do projeto (navegador.json) — ${partes.join('; ')}`, novos, atualizados, foraDoTeto }
 }
 
+/**
+ * 09/11 (preview ctrle): a linha do `preview.log` que diz por que o preview NÃO subiu, quando ele não está de pé agora — ou null.
+ * As 4 rodadas da QA daquela atividade acabaram assim ("não alcancei o banco", "mariadb-dump falhou", build com exit 127) e
+ * contaram no teto: a QA nunca viu uma tela. Com a linha, o veredito todo "nao-provado" não conta (`registrarVereditoQa`).
+ */
+export function motivoDoPreviewQueNaoSubiu(pastaDaAtividade: string): string | null {
+  if (lerPreviewAtivo(pastaDaAtividade)) return null
+  let log = ''
+  try {
+    log = readFileSync(join(pastaDaAtividade, 'preview.log'), 'utf8')
+  } catch {
+    return null
+  }
+  const linhas = log.split('\n').slice(-60).reverse()
+  const linha = linhas.find((l) => /^\[preview\].*(?:n[ãa]o subiu|n[ãa]o alcancei|falhou)/i.test(l.trim()))
+  return linha ? linha.trim().slice(0, 300) : null
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -668,10 +686,13 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // A transição de estado: aprovado → revisao; reprovado → uma fase de correção por critério (origem qa), de volta ao techlead.
   // B1: vai só o que é da QA — mais o critério de código que FALHOU pela interface (uma falha vista é correção a abrir); o de código que
   // "passou" fica fora da conta que `registrarVereditoQa` escreve no histórico.
-  const r = ctx.atividades.registrarVereditoQa({
-    veredito: gravado.valor.veredito,
-    criterios: gravado.valor.criterios.filter((c) => provaPorDe(c.id) !== 'codigo' || c.resultado === 'falhou')
-  })
+  const r = ctx.atividades.registrarVereditoQa(
+    {
+      veredito: gravado.valor.veredito,
+      criterios: gravado.valor.criterios.filter((c) => provaPorDe(c.id) !== 'codigo' || c.resultado === 'falhou')
+    },
+    { previewNaoSubiu: motivoDoPreviewQueNaoSubiu(a.pasta) ?? undefined }
+  )
   if (!r.ok)
     return recusa(
       `o veredito foi gravado em qa.json, mas a atividade não mudou de estado: ${r.mensagem}`

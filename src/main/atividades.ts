@@ -1034,6 +1034,11 @@ export type Atividade = {
      * volta, até o teto de rodadas. Sem este campo as duas situações seriam indistinguíveis pela `rodada` sozinha.
      */
     ultimoVeredito?: 'aprovado' | 'reprovado'
+    /**
+     * 09/11 (preview ctrle): rodadas em que o preview NÃO SUBIU e a QA não viu nada — não contam no teto (as 4 rodadas daquela
+     * atividade foram gastas assim: VPN, build, dump, VPN). Teto próprio (`RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM`) para não virar laço.
+     */
+    rodadasSemPreview?: number
     /** 04/11 (item 5): as rodadas além do teto que o Jean liberou num cartão (`pedir_rodada_extra_da_qa`). Ausente = nenhuma. */
     rodadasExtras?: number
   }
@@ -1089,6 +1094,8 @@ export type Atividade = {
 
 /** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
 export const LIMITE_DE_RODADAS_DA_QA = 2
+/** Quantas rodadas "o preview não subiu" deixam de contar no teto da QA, por atividade (09/11). */
+export const RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM = 2
 
 /**
  * O caderno da atividade (04/11): o que PO, Arquiteta e techlead precisam saber uns dos outros e o estado não diz. Vai na abertura de cada perna
@@ -3939,7 +3946,7 @@ export class AtividadeService {
    * Recebe só o que o estado precisa do `qa.json` (veredito e critérios): quem valida o formato e contra a SPEC é
    * `escreverQa` (agentes/estado.ts), chamado ANTES pela ferramenta — aqui não se regrava o arquivo.
    */
-  registrarVereditoQa(veredito: Pick<QaJson, 'veredito' | 'criterios'>): {
+  registrarVereditoQa(veredito: Pick<QaJson, 'veredito' | 'criterios'>, opcoes: { previewNaoSubiu?: string } = {}): {
     ok: boolean
     mensagem: string
     rodada?: number
@@ -3994,6 +4001,22 @@ export class AtividadeService {
       return { ok: true, rodada, mensagem: `QA aprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} critérios provados): a atividade está em "revisao".` }
     }
 
+    // 09/11 (preview ctrle): tudo "nao-provado" porque o preview NÃO SUBIU — a QA não viu nada, e o defeito é de fase ou de ambiente.
+    // A rodada não conta (até RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) e a bola volta ao techlead, que faz o preview subir antes de entregar.
+    const semPreview = base.rodadasSemPreview ?? 0
+    if (!falhados.length && provados === 0 && opcoes.previewNaoSubiu && semPreview < RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) {
+      a.qa = { ...base, rodadasSemPreview: semPreview + 1, ultimoVeredito: 'reprovado' }
+      a.estado = 'executando'
+      a.agente = 'techlead'
+      this.salvar(a)
+      this.avisar(a)
+      this.apendar(a, `\n### QA — o preview não subiu, a rodada não conta (${horaAgora()})\n\nO preview parou antes de a QA ver qualquer tela: ${opcoes.previewNaoSubiu.slice(0, 300)}. A bola voltou ao techlead, que faz o preview subir (subir_preview) e entrega de novo; a rodada ${rodada} continua livre.\n`)
+      return {
+        ok: true,
+        rodada: rodada - 1,
+        mensagem: `o preview não subiu (${opcoes.previewNaoSubiu.slice(0, 200)}), e a QA não viu nada: esta rodada NÃO conta no teto. A atividade voltou ao techlead, que faz o preview subir com subir_preview (é defeito de fase ou de ambiente, não de critério) e chama entregar_para_qa de novo.`
+      }
+    }
     // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A rodada conta e a bola
     // volta ao techlead, que abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou.
     if (!falhados.length) {

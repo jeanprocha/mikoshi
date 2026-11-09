@@ -176,19 +176,20 @@ function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
  * como o próprio usuário) e sem segredo (a autenticação mora no perfil
  * importado no openvpn3 da VPS).
  */
-function rodarOpenvpn3(perfil, subcomando) {
+function rodarOpenvpn3(perfil, subcomando, env) {
   return rodarProcesso(OPENVPN3_SH, [perfil, subcomando], {
     timeout: TIMEOUT_OPENVPN3_MS,
-    rotulo: `vpn-openvpn3.sh ${perfil} ${subcomando}`
+    rotulo: `vpn-openvpn3.sh ${perfil} ${subcomando}`,
+    env
   })
 }
 
-function rodarProcesso(cmdBruto, argsBrutos, { stdin, timeout, rotulo }) {
+function rodarProcesso(cmdBruto, argsBrutos, { stdin, timeout, rotulo, env }) {
   const { cmd, args } = normalizarComando(cmdBruto, argsBrutos)
   return new Promise((resolve) => {
     let proc
     try {
-      proc = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+      proc = spawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], ...(env ? { env: { ...process.env, ...env } } : {}) })
     } catch (e) {
       resolve({ codigo: -1, stdout: '', stderr: String(e?.message ?? e) })
       return
@@ -295,6 +296,90 @@ async function vpnJaConectada(vpn) {
   return vpn.tipo === 'openvpn3' ? /de pé\./.test(r.stdout) : r.stdout.trim() === 'conectada'
 }
 
+/** Onde moram as atividades (a mesma varredura de `Atividades.obterAtiva`) — override só para teste. */
+const ATIVIDADES_DIR = process.env.AMBIENTE_ATIVIDADES_DIR || join(homedir(), 'atividades')
+
+/**
+ * O slug da atividade VIVA do projeto, ou null. A regra é a de `obterAtiva` (src/main/atividades.ts): a pasta em
+ * `~/atividades/` com `atividade.json` do apelido, fora de `registrada`/`concluida`/`cancelada`. Varredura, não marcador:
+ * a pasta da atividade é a verdade, e um marcador à parte desatualizaria se a ponte caísse no meio.
+ */
+export function atividadeViva(apelido) {
+  let pastas = []
+  try {
+    pastas = readdirSync(ATIVIDADES_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+  } catch {
+    return null
+  }
+  for (const nome of pastas.sort()) {
+    try {
+      const a = JSON.parse(readFileSync(join(ATIVIDADES_DIR, nome, 'atividade.json'), 'utf8'))
+      if (a?.apelido !== apelido) continue
+      if (['registrada', 'concluida', 'cancelada'].includes(a.estado)) continue
+      return typeof a.slug === 'string' ? a.slug : nome
+    } catch {
+      // pasta sem atividade.json legível: não é atividade
+    }
+  }
+  return null
+}
+
+/**
+ * Sobe (ou confirma) a VPN openvpn3 do projeto SEM desligamento automático (`VPN_LIMITE=0`: o script desarma o timer e
+ * grava a marca "sem limite", que faz o botão da tela Conexão não rearmar os 5 min enquanto ela valer). Chamar de novo é
+ * barato e idempotente: com a VPN de pé, o script só desarma um timer que o botão tenha armado.
+ */
+export async function garantirVpnDaAtividade(pastaProjeto) {
+  const inicio = agora()
+  const vpn = vpnDoProjeto(pastaProjeto)
+  if (vpn.tipo === 'nenhuma') return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
+  if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
+  // A snx-rs (DKT) segue as regras antigas: sobe, opera, derruba (decisão do Jean, G.22: o DKT mantém as regras de antes).
+  if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'VPN do DKT: segue o ciclo de cada operação', truncado: false, duracaoMs: 0 }
+  const r = await rodarOpenvpn3(vpn.perfil, 'subir', { VPN_LIMITE: '0' })
+  const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
+  return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+}
+
+/** Derruba a VPN openvpn3 do projeto no fim da atividade (concluída ou cancelada). DKT/sem VPN: nada a fazer. */
+export async function vpnFimDaAtividade(pastaProjeto) {
+  const vpn = vpnDoProjeto(pastaProjeto)
+  if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'sem VPN de atividade neste projeto', truncado: false, duracaoMs: 0 }
+  if (atividadeViva(vpn.apelido)) return { ok: true, saida: 'ainda há atividade viva neste projeto: a VPN fica', truncado: false, duracaoMs: 0 }
+  return vpnDescer(pastaProjeto)
+}
+
+/** A marca que o `vpn-openvpn3.sh subir` com `VPN_LIMITE=0` grava (mesmo nome de unidade do script). */
+export function marcaSemLimite(perfil, home = homedir()) {
+  const unidade = `vpn-${perfil.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-limite`
+  return join(home, '.cache', `${unidade}.sem-limite`)
+}
+
+/**
+ * O vigia de 5 min (`ponte/vigia.mjs`): derruba a VPN openvpn3 que uma atividade ligou (marca "sem limite") quando o
+ * projeto já não tem atividade viva. É a garantia de "cai sempre no fim da atividade" mesmo se o fechamento não a
+ * derrubou (ponte que caiu, atividade cancelada pela web). Devolve o que fez, um item por projeto.
+ */
+export async function fecharVpnsSemAtividade() {
+  const feitos = []
+  let lista = []
+  try {
+    lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
+  } catch {
+    return feitos
+  }
+  for (const p of Array.isArray(lista) ? lista : []) {
+    if (!p?.pasta || !p?.apelido) continue
+    const vpn = vpnDoProjeto(p.pasta)
+    if (vpn.tipo !== 'openvpn3') continue
+    if (!existsSync(marcaSemLimite(vpn.perfil))) continue
+    if (atividadeViva(vpn.apelido)) continue
+    const r = await vpnDescer(p.pasta)
+    feitos.push({ apelido: vpn.apelido, ok: r.ok, saida: r.saida })
+  }
+  return feitos
+}
+
 /**
  * O ciclo inteiro da Fase 4: sobe a VPN do projeto (se preciso), roda
  * `operar()`, e derruba no fim — SEMPRE, mesmo se `operar()` lançar ou
@@ -313,6 +398,15 @@ async function comVpn(pastaProjeto, operar) {
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo === 'invalida') return { ok: false, saida: `VPN não subiu: ${vpn.motivo}`, truncado: false, duracaoMs: 0 }
   if (vpn.tipo === 'nenhuma') return operar()
+  // VPN DA ATIVIDADE (decisão do Jean, 09/11): com uma atividade viva do projeto, a VPN openvpn3 sobe sem desligamento
+  // automático e NÃO cai depois da operação — cai no fim da atividade (`vpnFimDaAtividade` no concluir/cancelar e o vigia
+  // de 5 min em `fecharVpnsSemAtividade`). Na atividade do preview ctrle (08/11) o ciclo sobe→opera→desce e o timer de 5
+  // min derrubaram a VPN no meio do preview três vezes, e o Jean esperou 2h em cartões de "ligue a VPN".
+  if (vpn.tipo === 'openvpn3' && atividadeViva(vpn.apelido)) {
+    const subida = await garantirVpnDaAtividade(pastaProjeto)
+    if (!subida.ok) return { ok: false, saida: `VPN não subiu: ${subida.saida}`, truncado: false, duracaoMs: subida.duracaoMs }
+    return operar()
+  }
   const jaEstavaDePe = await vpnJaConectada(vpn)
   if (!(vpn.tipo === 'openvpn3' && jaEstavaDePe)) {
     const subida = await vpnSubir(pastaProjeto)

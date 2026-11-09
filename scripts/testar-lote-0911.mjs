@@ -1,0 +1,220 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do lote de 09/11 (avaliação da atividade do preview com a fonte ctrle da REIN: 3h40, 151 min de espera do Jean,
+ * 14 cartões — 6 só de VPN —, 10 triagens e 4 rodadas da QA sem nenhum preview de pé).
+ *
+ *   node scripts/testar-lote-0911.mjs
+ *
+ *  (1) VPN da atividade (ponte/ambiente.mjs): com atividade viva a openvpn3 sobe com VPN_LIMITE=0 e NÃO cai depois da
+ *      operação; sem atividade, o ciclo de sempre; `vpnFimDaAtividade` e `fecharVpnsSemAtividade` derrubam no fim;
+ *  (2) o estado da VPN lê o timer DESTE perfil e a marca "sem limite" (a parte de `estadoDaVpn.ts` está no
+ *      `testar-contexto-arquiteta.mjs`); aqui, o preview.json com "vpn": true;
+ *  (3) a pergunta que manda o Jean ligar a VPN ou desligar o timer é reconhecida (e a que pergunta de outra máquina, não);
+ *  (4) o techlead lê o diff da fase por `ler_diff_da_fase` (o delta, em pedaços), e o pacote grava `fase-N.delta.diff`;
+ *  (5) `casosPedidosNoPlano`: os casos do campo "teste" do plano;
+ *  (6) a QA cujo preview não subiu: `motivoDoPreviewQueNaoSubiu` e a rodada que não conta no teto.
+ */
+import { buildSync } from 'esbuild'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+
+let falhas = 0
+let total = 0
+function ok(nome, condicao, detalhe = '') {
+  total++
+  if (condicao) console.log(`  ✓ ${nome}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${nome}${detalhe ? `\n      ${String(detalhe).slice(0, 900).replace(/\n/g, '\n      ')}` : ''}`)
+  }
+}
+
+const DIST_TESTE = join(process.cwd(), 'dist-teste')
+mkdirSync(DIST_TESTE, { recursive: true })
+const dir = mkdtempSync(join(DIST_TESTE, 'lote-0911-'))
+const empacotar = (entrada, nome) => {
+  const o = join(dir, nome)
+  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' })
+  return import(pathToFileURL(o).href)
+}
+
+console.log('(1) VPN da atividade — ponte/ambiente.mjs')
+{
+  const raiz = mkdtempSync(join(dir, 'vpn-'))
+  const acessos = join(raiz, 'acessos')
+  const atividades = join(raiz, 'atividades')
+  const projeto = join(raiz, 'projetos', 'rein')
+  mkdirSync(join(acessos, 'rein', 'vpn'), { recursive: true })
+  mkdirSync(atividades, { recursive: true })
+  mkdirSync(join(projeto, '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(acessos, 'rein', 'vpn', 'config.json'), JSON.stringify({ tipo: 'openvpn3', perfil: 'ReinVPN' }))
+  writeFileSync(join(acessos, 'projetos.json'), JSON.stringify([{ apelido: 'rein', pasta: projeto }]))
+  writeFileSync(join(projeto, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h-hml', pasta: '/var/www/hml', branchBase: 'homolog' } }))
+  // Dublê do vpn-openvpn3.sh: anota "<subcomando> LIMITE=<VPN_LIMITE>"; o estado diz "fora" (ninguém subiu à mão).
+  const log = join(raiz, 'vpn.log')
+  writeFileSync(log, '')
+  const duble = join(raiz, 'vpn-duble.mjs')
+  writeFileSync(duble, "import { appendFileSync } from 'node:fs'\nconst [perfil, sub] = process.argv.slice(2)\nappendFileSync(process.env.FAKE_VPN_LOG, `${sub} ${perfil} LIMITE=${process.env.VPN_LIMITE ?? ''}\\n`)\nif (sub === 'estado') process.stdout.write('VPN ' + perfil + ': fora.\\n')\nelse process.stdout.write('VPN ' + perfil + ': ok\\n')\n")
+  const ssh = join(raiz, 'ssh-duble.mjs')
+  writeFileSync(ssh, "process.stdout.write('servidor\\n')\n")
+  Object.assign(process.env, {
+    AMBIENTE_ACESSOS_DIR: acessos,
+    AMBIENTE_PROJETOS_JSON: join(acessos, 'projetos.json'),
+    AMBIENTE_ATIVIDADES_DIR: atividades,
+    AMBIENTE_OPENVPN3_SH: duble,
+    AMBIENTE_SSH_CMD: ssh,
+    FAKE_VPN_LOG: log,
+    HOME: raiz,
+    USERPROFILE: raiz
+  })
+  const A = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href + `?t=${Date.now()}`)
+  const chamadas = () => readFileSync(log, 'utf8').split('\n').filter(Boolean)
+  const limpar = () => writeFileSync(log, '')
+
+  ok('sem atividade viva: atividadeViva é null', A.atividadeViva('rein') === null)
+  limpar()
+  const r0 = await A.estado(projeto)
+  ok('sem atividade: o ciclo de sempre — confere, sobe com o limite padrão e DERRUBA no fim', chamadas().join(' | ') === 'estado ReinVPN LIMITE= | subir ReinVPN LIMITE= | descer ReinVPN LIMITE=', chamadas().join(' | ') + ' // ' + JSON.stringify(r0))
+
+  const pastaAtiv = join(atividades, 'rein-2026-11-09-x')
+  mkdirSync(pastaAtiv)
+  const gravarAtiv = (estado) => writeFileSync(join(pastaAtiv, 'atividade.json'), JSON.stringify({ slug: 'rein-2026-11-09-x', apelido: 'rein', estado }))
+  gravarAtiv('registrada')
+  ok('atividade "registrada" não é viva', A.atividadeViva('rein') === null)
+  gravarAtiv('executando')
+  ok('atividade "executando" é viva (o slug)', A.atividadeViva('rein') === 'rein-2026-11-09-x')
+  ok('...e só do apelido dela', A.atividadeViva('dkt') === null)
+  limpar()
+  const r = await A.estado(projeto)
+  ok('com atividade viva: sobe com VPN_LIMITE=0 e NÃO derruba depois da operação', r.ok && chamadas().join(' | ') === 'subir ReinVPN LIMITE=0', chamadas().join(' | '))
+  limpar()
+  await A.vpnFimDaAtividade(projeto)
+  ok('vpnFimDaAtividade com a atividade ainda viva: não derruba', chamadas().length === 0, chamadas().join(' | '))
+  gravarAtiv('concluida')
+  await A.vpnFimDaAtividade(projeto)
+  ok('...concluída: derruba', chamadas().join(' | ') === 'descer ReinVPN LIMITE=', chamadas().join(' | '))
+
+  ok('marcaSemLimite: o mesmo nome de unidade do script (vpn-reinvpn-limite)', A.marcaSemLimite('ReinVPN', raiz) === join(raiz, '.cache', 'vpn-reinvpn-limite.sem-limite'))
+  limpar()
+  ok('fecharVpnsSemAtividade sem a marca: nada a fazer', (await A.fecharVpnsSemAtividade()).length === 0 && chamadas().length === 0)
+  mkdirSync(join(raiz, '.cache'), { recursive: true })
+  writeFileSync(A.marcaSemLimite('ReinVPN'), 'x')
+  gravarAtiv('qa')
+  ok('...com a marca e atividade viva: não derruba', (await A.fecharVpnsSemAtividade()).length === 0 && chamadas().length === 0)
+  gravarAtiv('cancelada')
+  const feitos = await A.fecharVpnsSemAtividade()
+  ok('...com a marca e sem atividade viva: derruba (a garantia do vigia)', feitos.length === 1 && feitos[0].apelido === 'rein' && chamadas().join(' | ') === 'descer ReinVPN LIMITE=', JSON.stringify(feitos))
+
+  writeFileSync(join(acessos, 'rein', 'vpn', 'config.json'), JSON.stringify({ tipo: 'nenhuma' }))
+  gravarAtiv('executando')
+  limpar()
+  ok('projeto sem VPN: garantirVpnDaAtividade não chama o script', (await A.garantirVpnDaAtividade(projeto)).ok && chamadas().length === 0)
+  const vigia = readFileSync(join(process.cwd(), 'ponte', 'vigia.mjs'), 'utf8')
+  ok('o vigia de 5 min chama fecharVpnsSemAtividade depois do main', /main\(\)\s*\n\s*await fecharVpnsOrfas\(\)/.test(vigia) && vigia.includes('fecharVpnsSemAtividade'))
+}
+
+console.log('\n(2) preview.json com "vpn": true')
+{
+  const P = await empacotar('src/main/preview.ts', 'preview.mjs')
+  const projeto = mkdtempSync(join(dir, 'projeto-'))
+  mkdirSync(join(projeto, '.IA', 'environment'), { recursive: true })
+  const gravar = (c) => writeFileSync(join(projeto, '.IA', 'environment', 'preview.json'), JSON.stringify(c))
+  gravar({ repositorio: 'Ctrle7Web', comando: 'npm run preview:atividade', env: { PREVIEW_FONTE: 'ctrle' }, vpn: true })
+  ok('"vpn": true passa', P.lerConfigPreview(projeto).vpn === true)
+  gravar({ comando: 'npm run preview:atividade', vpn: 'sim' })
+  ok('...qualquer outro valor cai (a demonstração não liga VPN)', P.lerConfigPreview(projeto).vpn === undefined)
+}
+
+console.log('\n(3) a pergunta que manda o Jean ligar a VPN')
+{
+  const Q = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const pede = Q.pedeAoJeanParaLigarAVpn
+  ok('"A VPN já está ligada de novo, sem o desligamento automático?" / "VPN religada e sem timer"', pede('A VPN já está ligada de novo, sem o desligamento automático vencer no meio?', [{ rotulo: 'VPN religada e sem timer' }, { rotulo: 'Ainda não' }]))
+  ok('"Como você prefere que ela fique ligada?" / "Religuei sem timer"', pede('Pela regra da raiz, só você liga a VPN. Como você prefere?', [{ rotulo: 'Religuei sem timer' }]))
+  ok('"Desliguei o timer" da ReinVPN', pede('O timer da ReinVPN continua ativo. Como seguimos?', [{ rotulo: 'Desliguei o timer' }, { rotulo: 'QA corre já com o timer' }]))
+  ok('a pergunta que a recusa manda fazer (outra máquina com o mesmo login) passa', !pede('A ReinVPN cai a cada 4 min: você está ligado nela em outra máquina com o mesmo login?', [{ rotulo: 'Sim, desligo lá' }]))
+  ok('pergunta sem VPN passa', !pede('Libera uma 3ª rodada de QA depois da correção?', [{ rotulo: 'Liberar 3ª rodada' }]))
+}
+
+console.log('\n(4) o techlead lê o diff da fase')
+{
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead.mjs')
+  const pasta = mkdtempSync(join(dir, 'ativ-'))
+  mkdirSync(join(pasta, 'fases'))
+  const bloco = (arq, n) => `diff --git a/${arq} b/${arq}\n--- a/${arq}\n+++ b/${arq}\n@@ -0,0 +1,${n} @@\n${Array.from({ length: n }, (_, i) => `+linha ${i} de ${arq}`).join('\n')}\n`
+  const antes = bloco('Web/a.js', 10)
+  writeFileSync(join(pasta, 'fases', 'fase-1.diff'), antes)
+  const depois = antes + bloco('Web/b.js', 2000)
+  const pacote = T.gravarPacoteDaFase({ pasta }, { numero: 2, tentativa: 1 }, depois, 'feito')
+  const delta = readFileSync(join(pasta, 'fases', 'fase-2.delta.diff'), 'utf8')
+  ok('o pacote grava fase-2.delta.diff só com o arquivo desta fase; fase-2.diff segue o acumulado', pacote.gravou && delta.includes('Web/b.js') && !delta.includes('Web/a.js') && readFileSync(join(pasta, 'fases', 'fase-2.diff'), 'utf8').includes('Web/a.js'))
+  ok('o pacote manda ler com ler_diff_da_fase, não com Read', pacote.texto.includes('ler_diff_da_fase') && !pacote.texto.includes('com Read'), pacote.texto.slice(0, 600))
+  const p1 = T.lerDiffDaFase(pasta, { numero: 2 })
+  ok('1º pedaço: até o teto, diz de onde continuar', p1.ok && p1.texto.includes(`caracteres 0–${T.TETO_DO_PEDACO_DO_DIFF} de ${delta.length}`) && p1.texto.includes(`de ${T.TETO_DO_PEDACO_DO_DIFF};`), p1.texto.slice(0, 200))
+  const p2 = T.lerDiffDaFase(pasta, { numero: 2, de: T.TETO_DO_PEDACO_DO_DIFF })
+  ok('...o pedaço seguinte chega ao fim', p2.ok && p2.texto.includes('(fim do diff)'))
+  const velho = T.lerDiffDaFase(pasta, { numero: 1 })
+  ok('pacote antigo (sem delta): o acumulado, avisado', velho.ok && velho.texto.includes('pacote antigo'))
+  ok('fase sem diff gravado: recusa que explica', !T.lerDiffDaFase(pasta, { numero: 9 }).ok)
+  const D = await empacotar('src/main/agentes/descricoes.ts', 'descricoes.mjs')
+  const P = await empacotar('src/main/agentes/papeis.ts', 'papeis.mjs')
+  ok('ler_diff_da_fase é do techlead e tem descrição', P.FERRAMENTAS_POR_PAPEL.techlead.includes('ler_diff_da_fase') && /não conta como observação/i.test(D.DESCRICAO_LER_DIFF_DA_FASE))
+  const todas = Object.values(D).filter((v) => typeof v === 'string').join('\n')
+  ok('nenhum texto do techlead manda ler o diff "com Read"', !/fase-N\.diff\\?`?,? com Read|leia com Read antes de julgar_fase/.test(todas))
+}
+
+console.log('\n(5) os casos que o plano pede')
+{
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead2.mjs')
+  const teste =
+    "Arquivo novo testes/visual/lib/config-ctrle.test.js (vitest). Casos: arquivo inexistente → erro com o caminho; permissão 644 → erro de permissão; falta HML_COPIA_SENHA e CTRLE_URL → erro lista os dois nomes; montarEnvApi('ctrle', …) → FONTE_DADOS=ctrle; montarEnvApi sem fonte → FONTE_DADOS=demo; guarda com DB_HOST igual ao host da homologação → lança. Passou: todos verdes."
+  const casos = T.casosPedidosNoPlano(teste)
+  ok('o teste da fase 1 do preview ctrle: 6 casos', casos.length === 6, JSON.stringify(casos))
+  ok('sem "Casos:": nenhum', T.casosPedidosNoPlano('npm test -- testes/visual verde').length === 0)
+  ok('em lista com hífens também', T.casosPedidosNoPlano('Casos:\n- vazio dá erro\n- cheio passa\nPassou: verde').length === 2)
+}
+
+console.log('\n(6) a QA cujo preview não subiu')
+{
+  const Q = await empacotar('src/main/agentes/ferramentas-qa.ts', 'qa.mjs')
+  const pasta = mkdtempSync(join(dir, 'qa-'))
+  ok('sem preview.log: null', Q.motivoDoPreviewQueNaoSubiu(pasta) === null)
+  writeFileSync(join(pasta, 'preview.log'), '[ponte] npm run preview\n[copia] subindo MariaDB\n[preview] não subiu: o mariadb-dump da homologação falhou\n')
+  ok('com a linha "[preview] não subiu" e nada de pé: a linha', Q.motivoDoPreviewQueNaoSubiu(pasta) === '[preview] não subiu: o mariadb-dump da homologação falhou')
+  writeFileSync(join(pasta, 'preview.log'), '[preview] modo ctrle: não alcancei o banco da homologação — a ReinVPN está de pé?\n')
+  ok('"não alcancei" também', Q.motivoDoPreviewQueNaoSubiu(pasta)?.includes('não alcancei'))
+
+  const S = await empacotar('src/main/atividades.ts', 'atividades.mjs')
+  const home = mkdtempSync(join(dir, 'home-'))
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {} })
+  const caminho = (() => {
+    const raiz = join(home, 'atividades', 'lab-2026-11-09-y')
+    mkdirSync(raiz, { recursive: true })
+    writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug: 'lab-2026-11-09-y', apelido: 'lab', titulo: 'y', objetivo: 'y', estado: 'qa', fases: [], pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, qa: { exigida: true, rodada: 0 } }))
+    return join(raiz, 'atividade.json')
+  })()
+  const naoProvado = { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: 'o preview não subiu' }] }
+  const r1 = svc.registrarVereditoQa(naoProvado, { previewNaoSubiu: '[preview] não subiu: dump' })
+  const a1 = JSON.parse(readFileSync(caminho, 'utf8'))
+  ok('preview que não subiu + tudo nao-provado: a rodada NÃO conta, volta ao techlead', r1.ok && a1.qa.rodada === 0 && a1.qa.rodadasSemPreview === 1 && a1.estado === 'executando' && /NÃO conta/.test(r1.mensagem), JSON.stringify({ r1, qa: a1.qa, estado: a1.estado }))
+  a1.estado = 'qa'
+  writeFileSync(caminho, JSON.stringify(a1))
+  svc.registrarVereditoQa(naoProvado, { previewNaoSubiu: '[preview] não subiu: dump' })
+  const a2 = JSON.parse(readFileSync(caminho, 'utf8'))
+  a2.estado = 'qa'
+  writeFileSync(caminho, JSON.stringify(a2))
+  const r3 = svc.registrarVereditoQa(naoProvado, { previewNaoSubiu: '[preview] não subiu: dump' })
+  const a3 = JSON.parse(readFileSync(caminho, 'utf8'))
+  ok(`depois de ${2} rodadas sem preview, a seguinte CONTA (não vira laço)`, a2.qa.rodadasSemPreview === 2 && a3.qa.rodada === 1 && r3.ok, JSON.stringify(a3.qa))
+  a3.estado = 'qa'
+  a3.qa = { exigida: true, rodada: 0 }
+  writeFileSync(caminho, JSON.stringify(a3))
+  svc.registrarVereditoQa(naoProvado)
+  ok('sem o motivo do preview: conta como sempre', JSON.parse(readFileSync(caminho, 'utf8')).qa.rodada === 1)
+  ok('existsSync de sanidade', existsSync(caminho))
+}
+
+console.log(`\n${total - falhas}/${total} ok`)
+process.exit(falhas ? 1 : 0)
