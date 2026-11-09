@@ -59,6 +59,13 @@ console.log('\n(1) Rastro da plataforma')
   const diff = ['--- a/app/X.php', '+++ b/app/X.php', '@@', '-// fase 3 do plano antigo', '+// o principal vem primeiro (fase 9 da QA)', '+$x = 1;'].join('\n')
   const noDiff = R.rastrosNoDiff(diff)
   ok('no diff, só a linha acrescentada conta, com o arquivo', noDiff.length === 2 && noDiff.every((x) => x.arquivo === 'app/X.php'), JSON.stringify(noDiff))
+  // 09/11: o registro dos hooks (e o temporário dele, pego no meio do `mv`) não é código — a linha real da fase 3 das armadilhas.
+  const linhaDoLog = '+2026-11-07 14:49:12 | Stop | - | passa | sessão da Mikoshi: o revisor da ponte revisa'
+  const comLog = ['+++ b/.claude/hooks/ultimas-execucoes.log.3719962.tmp', linhaDoLog, '+++ b/.claude/hooks/ultimas-execucoes.log', linhaDoLog,
+    '+++ b/Ctrle7Api/.claude/hooks/ultimas-execucoes.log.42.tmp', linhaDoLog, '+++ b/app/Y.php', '+// sessão da Mikoshi'].join('\n')
+  const doLog = R.rastrosNoCodigo(comLog)
+  ok('o log dos hooks e os temporários dele não contam; o código ao lado continua contando', doLog.length === 1 && doLog[0].arquivo === 'app/Y.php', JSON.stringify(doLog))
+  ok('arquivo de código com nome parecido continua contando', R.rastrosNoCodigo(['+++ b/app/ultimas-execucoes.logger.php', '+// sessão da Mikoshi'].join('\n')).length === 1)
 }
 
 console.log('\n(2) Massa da QA')

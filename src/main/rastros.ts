@@ -46,9 +46,20 @@ export function linhasAcrescentadas(diff: string): { arquivo: string; linha: str
       arquivo = l.slice(4).replace(/^b\//, '').trim()
       continue
     }
-    if (l.startsWith('+') && !l.startsWith('+++')) out.push({ arquivo, linha: l.slice(1) })
+    if (l.startsWith('+') && !l.startsWith('+++') && !ehRegistroDosHooks(arquivo)) out.push({ arquivo, linha: l.slice(1) })
   }
   return out
+}
+
+/**
+ * 09/11 (REIN, fase 3 da documentação das armadilhas): o registro que os hooks do repositório gravam a cada execução
+ * (`_rastro.sh` → `ultimas-execucoes.log`) não é código de ninguém, e fala da plataforma por ofício ("sessão da Mikoshi…"). O
+ * `.gitignore` cobre o log, mas não o temporário `ultimas-execucoes.log.<pid>.tmp` que o hook grava antes do `mv`: os hooks de
+ * parada do repositório rodam junto com o gancho de parada da ponte, e o `ls-files --others` pegou o temporário no meio da troca
+ * — o dev recebeu 129 linhas "a trocar" num arquivo que já não existia e ficou 5 min parado. O log e os temporários dele não contam.
+ */
+function ehRegistroDosHooks(caminho: string): boolean {
+  return /(^|\/)ultimas-execucoes\.log(\.[^/]*)?$/.test(caminho.replace(/\\/g, '/'))
 }
 
 /** Os rastros da plataforma nas linhas que o diff acrescenta (código, comentário, teste). */
