@@ -1111,7 +1111,7 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo.`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
-    `Prova e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa.`
+    `Prova, log de comando (\`| tee\`, \`> arquivo\`) e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa o comando inteiro.`
   )
 }
 

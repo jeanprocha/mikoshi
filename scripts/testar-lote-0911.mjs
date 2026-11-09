@@ -272,5 +272,28 @@ console.log('\n(9) escrita no banco é do Jean desde o primeiro cartão')
   ok('...com o texto que manda o Jean usar a credencial dele, nunca no chat', fonte.includes('a plataforma não tem credencial de escrita no banco (e não deve ter)'))
 }
 
+console.log('\n(10) atividade só de documentação não exige a fase de medição da suíte')
+{
+  const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+  const suite = { estado: 'nao-rodada', texto: 'não rodada (só documentação)', em: '2026-11-09T15:29:40.364Z' }
+  const soDocs = { tipo: 'documentacao', suiteDoReview: suite, pendencias: [], fases: [{ numero: 1, estado: 'ok', documentacao: true, arquivosTocados: ['Ctrle7Api/docs/.IA/ARMADILHAS.md'] }] }
+  ok('só ARMADILHAS.md tocado: a trava da suíte não pede medição', F.suiteDoReviewPendente(soDocs, 'ok') === null)
+  ok('...nem para liberar a publicação', F.suiteDoReviewPendente(soDocs, 'pendente-ou-ok') === null)
+  const comCodigo = { ...soDocs, fases: [...soDocs.fases, { numero: 2, estado: 'ok', arquivosTocados: ['Ctrle7Api/app/Http/Rota.php'] }] }
+  ok('com um .php tocado, a trava continua pedindo a medição', typeof F.suiteDoReviewPendente(comCodigo, 'ok') === 'string')
+  ok('sem arquivo tocado registrado, a trava não presume documentação', F.soDocumentacaoAlterada({ fases: [{ numero: 1, arquivosTocados: [] }] }) === false)
+  ok('a fase de medição não conta como arquivo tocado', F.soDocumentacaoAlterada({ fases: [...soDocs.fases, { numero: 3, medicao: true, arquivosTocados: ['x.php'] }] }) === true)
+}
+
+console.log('\n(11) a fase do dev liga a VPN do projeto que declara "vpn": true')
+{
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  const inicio = fonte.indexOf('const rodarFaseNaPasta = async (')
+  const trecho = fonte.slice(inicio, inicio + 4000)
+  ok('rodarFaseNaPasta chama garantirVpnDoPreview antes do executor', inicio > 0 && trecho.includes('await garantirVpnDoPreview(opts, lerConfigPreview(opts.projeto.pasta))'))
+  const T = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-techlead.ts'), 'utf8')
+  ok('o pedido do dev diz que log de comando (| tee) também não vai para /tmp', T.includes('log de comando (\\`| tee\\`'))
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)

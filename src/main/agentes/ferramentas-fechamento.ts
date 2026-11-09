@@ -23,7 +23,7 @@ import {
   type Pendencia
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import { ehDaBaseDeConhecimento, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
+import { ehDaBaseDeConhecimento, ehDocumentacaoDeFase, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
 import { exigenciasDoClaudeMd, exigenciasQueCasam, type ExigenciaDoClaudeMd } from './ferramentas-triagem'
 
@@ -419,6 +419,9 @@ export function suiteDoReviewPendente(
   // 07/11 (REIN, aceite da 6.2): verificação sem código alterado — o revisor disse "não rodada" porque não havia o que medir, e a trava
   // obrigou uma fase de medição (US$ 0,40, ~5 min) contra a própria SPEC. Vale para verificação e investigação em que nenhuma fase tocou arquivo.
   if (semCodigoAlterado(a)) return null
+  // 09/11 (REIN, armadilhas na .IA da Ctrle7Api): o pedido do review final manda NÃO rodar a suíte quando só mudou documentação, e a
+  // trava depois exigia a medição mesmo assim — 1350 testes por 5 min (duas vezes, ~17 min com o impasse) para um ARMADILHAS.md.
+  if (soDocumentacaoAlterada(a)) return null
   // A saída que o próprio texto abaixo oferece ("registre a pendência, título com 'suíte'") não era honrada: agora é.
   if (pendenciaDaSuite(a)) return null
   const m = medicoesDaSuite(a)
@@ -438,6 +441,13 @@ export function suiteDoReviewPendente(
 export function semCodigoAlterado(a: Pick<Atividade, 'fases'> & Partial<Pick<Atividade, 'tipo'>>): boolean {
   if (a.tipo !== 'verificacao' && a.tipo !== 'investigacao') return false
   return !a.fases.some((f) => !f.medicao && (f.arquivosTocados?.length ?? 0) > 0)
+}
+
+/** Toda fase (fora a de medição) só tocou documentação, e alguma tocou: nenhum teste muda de resultado, não há suíte a medir. */
+export function soDocumentacaoAlterada(a: Pick<Atividade, 'fases'>): boolean {
+  const tocados = a.fases.filter((f) => !f.medicao).flatMap((f) => f.arquivosTocados ?? [])
+  // O critério de FASE: `.txt` solto (requirements.txt, dado em texto) é código para a suíte.
+  return tocados.length > 0 && tocados.every(ehDocumentacaoDeFase)
 }
 
 /** A pendência registrada para a suíte que não roda (título com "suíte"/"suite"): é a saída declarada da trava. */

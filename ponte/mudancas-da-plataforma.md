@@ -326,3 +326,7 @@ Fase com diff vazio que mudou arquivo (fora do git, como a .IA da raiz, ou já c
 
 ## 2026-11-09 02:49
 Escrita no banco por mysql/mariadb em executar_no_ambiente vira direto o cartão "faça você" do Jean (a plataforma não tem credencial de banco). Fase de correção da QA pendente que as fases novas da triagem também atendem: responder_triagem exige `fases_da_qa` (substituida ou mantida); a substituída não roda e fecha com julgar_fase ja_existia.
+
+## 2026-11-09 13:15
+Atividade em que as fases só tocaram documentação não pede fase de medição da suíte, mesmo com "Suíte: não rodada" no review final.
+No projeto com "vpn": true no preview.json, a VPN liga também antes de cada fase do dev (o dev que roda o preview ou alcança a homologação não precisa de fase [ambiente] para ligá-la).

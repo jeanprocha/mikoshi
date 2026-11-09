@@ -7649,6 +7649,15 @@ export function criarFerramentasArquiteta(
       const nova = criarBranchesPorRepositorio(opts, atividades, atividade, [repoDaFase])
       if (!nova.ok) return { erro: nova.mensagem }
     }
+    // 09/11 (REIN, cache do preview): o dev rodou o preview ctrle numa fase de medição e não alcançou o banco — só o preview da QA e
+    // as ferramentas de ambiente ligavam a VPN. Custou uma triagem e uma fase [ambiente] só para ligá-la. O projeto que declara
+    // `"vpn": true` no preview.json liga a VPN antes da fase também; ela fica até o fim da atividade, como no preview. Falha não
+    // segura a fase: o comando do dev diz se não alcançou.
+    try {
+      await garantirVpnDoPreview(opts, lerConfigPreview(opts.projeto.pasta))
+    } catch {
+      // preview.json inválido: o preview já reclama disso no gate
+    }
 
     const instrucaoFinal = instrucao ?? fase.instrucao
     // PENDENCIAS-V3 1.33: a tentativa que terminou em IMPASSE não sobe o modelo — o dev não falhou por falta de capacidade, a instrução é
