@@ -13,7 +13,7 @@
  */
 import { execFileSync } from 'child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
-import { basename, dirname, join } from 'path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFase } from '../atividades'
 import { comandoDeTesteParaRodar } from '../comandosDeTeste'
@@ -157,6 +157,15 @@ export const ESQUEMA_JULGAR_FASE = {
     .describe(
       'Só quando o diff da fase tocou um arquivo de teste ALÉM do decidido em decidir_teste: UMA linha dizendo por que (contrato mudado e o teste de quem o usa; molde compartilhado). Sem isto, passou: true é recusado com a lista dos testes extras — reprove (passou: false) e mande o dev tirá-los.'
     ),
+  // 09/11 (documentação da VPN da REIN): a fase mudou arquivo e o diff veio vazio — o arquivo está fora do git (a `.IA` da raiz) ou o
+  // dev já commitou. Duas triagens só para a Arquiteta aceitar a leitura.
+  arquivos_mudados: z
+    .array(z.string())
+    .max(20)
+    .optional()
+    .describe(
+      'Só quando o pacote veio com o diff VAZIO mas a fase mudou arquivo (arquivo fora do git, como a .IA da raiz; ou o dev já commitou): os caminhos que ela mudou, absolutos ou relativos à pasta do projeto. A ferramenta confere que cada um existe e foi modificado depois do início desta tentativa; vale como a mudança da fase (e como o diff que você leu, conferido por observar_projeto).'
+    ),
   // Avaliação de 30/10 (C3): o teste da fase NÃO iniciou (exit 255/127, ou falha em < 1 s) e o techlead aprova mesmo assim — só com a outra evidência dita.
   teste_nao_rodou_porque: z
     .string()
@@ -164,6 +173,43 @@ export const ESQUEMA_JULGAR_FASE = {
     .describe(
       `Só quando o pacote disse "o teste NÃO rodou" (exit 255/127, ou saiu diferente de 0 em menos de 1 s): até ${TETOS_DOS_AGENTES.testeNaoRodouPorque} caracteres com o motivo E a outra evidência que prova a fase (um comando que você rodou, uma prova em provas/). Sem isto, passou: true é recusado. Se o ambiente não roda o teste, o caminho é pedir_triagem, não aprovar.`
     )
+}
+
+/**
+ * 09/11: os `arquivos_mudados` que o techlead declara quando o diff da fase veio vazio. Cada um precisa existir dentro da pasta do
+ * projeto e ter sido modificado depois do início da tentativa (`emCursoDesdeIso`). Sem a referência (fase de antes deste campo),
+ * só existir não basta: recusa, para não aprovar pela palavra.
+ */
+export function conferirArquivosMudados(
+  pastaDoProjeto: string,
+  arquivos: string[],
+  desdeIso: string | undefined
+): { ok: true; arquivos: string[] } | { ok: false; mensagem: string } {
+  if (!desdeIso) return { ok: false, mensagem: 'esta tentativa não guardou a hora de início (fase de antes de 09/11): "arquivos_mudados" não tem com o que comparar. Peça triagem com a evidência por leitura.' }
+  const desde = Date.parse(desdeIso)
+  const raiz = resolve(pastaDoProjeto)
+  const problemas: string[] = []
+  const conferidos: string[] = []
+  for (const bruto of arquivos) {
+    const caminho = isAbsolute(bruto) ? resolve(bruto) : resolve(raiz, bruto)
+    const rel = relative(raiz, caminho)
+    if (rel.startsWith('..') || isAbsolute(rel)) {
+      problemas.push(`"${bruto}" está fora da pasta do projeto`)
+      continue
+    }
+    let mtime: number
+    try {
+      mtime = statSync(caminho).mtimeMs
+    } catch {
+      problemas.push(`"${bruto}" não existe`)
+      continue
+    }
+    // 2 s de folga: a hora de início é gravada um instante antes de o dev começar.
+    if (mtime + 2000 < desde) problemas.push(`"${bruto}" não foi modificado nesta tentativa (última mudança ${new Date(mtime).toISOString()}, a tentativa começou ${desdeIso})`)
+    else conferidos.push(rel.replace(/\\/g, '/'))
+  }
+  if (problemas.length) return { ok: false, mensagem: `arquivos_mudados não confere: ${problemas.join('; ')}. Liste só o que a fase mudou, com o caminho certo.` }
+  return { ok: true, arquivos: conferidos }
 }
 
 /** O que `arquiteta.ts` sabe fazer e este módulo não: conferir "só comentário" e dar o lembrete do preview. */
@@ -186,6 +232,7 @@ export function julgarFase(
     diff_lido?: boolean
     testes_extras_justificados?: string
     teste_nao_rodou_porque?: string
+    arquivos_mudados?: string[]
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
@@ -252,8 +299,16 @@ export function julgarFase(
   // O techlead discordou e a fechou com `ja_existia` e diff vazio ("o título já descreve o que prova"); o achado ficou de pé, virou
   // pendência e uma atividade nova. Discordar do review é decisão da Arquiteta: fase do review sem arquivo mudado só fecha depois de
   // uma triagem respondida sobre ela.
+  // 09/11: diff vazio com arquivo de fato mudado (fora do git, ou já commitado) — conferido pela data de modificação.
+  let mudadosConferidos: string[] = []
+  if (passou && args.arquivos_mudados?.length && !(fase.arquivosTocados?.length ?? 0)) {
+    const c = conferirArquivosMudados(ctx.pastaDoProjeto, args.arquivos_mudados, fase.emCursoDesdeIso)
+    if (!c.ok) return recusa(c.mensagem)
+    mudadosConferidos = c.arquivos
+    ctx.atividades.gravarArquivosTocadosDaFase(numero, mudadosConferidos)
+  }
   if (passou && fase.origem === 'review' && fase.tipo !== 'ambiente' && !fase.medicao && !fechaPelaTriagem) {
-    const semMudanca = ja_existia || !(fase.arquivosTocados?.length ?? 0)
+    const semMudanca = ja_existia || (!(fase.arquivosTocados?.length ?? 0) && !mudadosConferidos.length)
     const t = semMudanca ? lerTriagem(a.pasta) : null
     const triagemRespondida = !!(t?.ok && t.valor && t.valor.fase === numero && t.valor.resposta)
     if (semMudanca && !triagemRespondida) {
@@ -1371,7 +1426,7 @@ export function gravarPacoteDaFase(
     const tetoInline = Math.max(0, opcoes.tetoDoDiffInline ?? TETO_DO_DIFF_INLINE_NO_PACOTE)
     const cabeInline = diffDaFase.length <= tetoInline
     const blocoDoDiff = !diffDaFase.trim()
-      ? ''
+      ? `\n**Diff desta fase:** vazio. Se a fase mudou arquivo fora do git (a .IA da raiz) ou o dev já commitou, confira o arquivo com observar_projeto e informe-o em \`arquivos_mudados\` no julgar_fase (09/11).`
       : cabeInline
         ? `\n**Diff desta fase** (é a sua revisão técnica do que o dev fez: leia-o contra os padrões e a instrução antes de julgar_fase, e declare \`diff_lido: true\`):\n\`\`\`diff\n${diffDaFase.replace(/```/g, "'''")}\n\`\`\``
         : `\n**Diff desta fase** NÃO veio inline (${diffDaFase.length} caracteres, acima do teto de ${tetoInline}; avaliação de 30/10, C5): leia-o com \`ler_diff_da_fase\` (numero ${fase.numero}; em pedaços de ${TETO_DO_PEDACO_DO_DIFF} caracteres, sem gastar observação) ANTES de julgar_fase, e só então declare \`diff_lido: true\`.`

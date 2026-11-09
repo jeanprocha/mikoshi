@@ -333,6 +333,8 @@ export type Fase = {
    * esta etapa.
    */
   emCursoDesde?: string
+  /** O mesmo instante, em ISO: a referência de `arquivos_mudados` no `julgar_fase` (09/11). */
+  emCursoDesdeIso?: string
   /**
    * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
    * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
@@ -4324,6 +4326,8 @@ export class AtividadeService {
     // G.25 §12 item 2 — a hora que a recusa "já está em curso" (podeExecutarFase)
     // cita. Sobrescrita a cada tentativa nova, como `observacoesNaTentativa`.
     fase.emCursoDesde = horaAgora()
+    // 09/11: o instante exato, para `julgar_fase` conferir `arquivos_mudados` pela data de modificação (fase fora do git ou que já commitou).
+    fase.emCursoDesdeIso = new Date().toISOString()
     // A fase roda de novo: a espera da triagem acabou (ou nunca foi desta decisão).
     delete fase.aguardaTriagem
     delete fase.aguardaTriagemDesde

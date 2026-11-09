@@ -320,3 +320,6 @@ O preview.json da ficha aceita `env` (ex.: `PREVIEW_FONTE`), repassado ao comand
 ## 2026-11-08 23:53
 VPN da atividade: com atividade viva, as ferramentas de ambiente e o preview com "vpn": true ligam a VPN do projeto sozinhos, sem timer, e ela cai no fim da atividade. Nunca peça ao Jean para ligar a VPN ou desligar timer (a pergunta é recusada).
 O techlead lê o diff da fase com `ler_diff_da_fase`; `decidir_teste` recusa decidir menos casos que o plano sem `casos_fora`; rodada da QA em que o preview não subiu não conta no teto (até 2).
+
+## 2026-11-09 00:46
+Fase com diff vazio que mudou arquivo (fora do git, como a .IA da raiz, ou já commitado): o techlead fecha com `arquivos_mudados` no julgar_fase, conferido pela data de modificação, sem triagem.

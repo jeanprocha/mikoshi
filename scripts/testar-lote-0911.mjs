@@ -216,5 +216,25 @@ console.log('\n(6) a QA cujo preview não subiu')
   ok('existsSync de sanidade', existsSync(caminho))
 }
 
+console.log('\n(7) julgar_fase com diff vazio e arquivo mudado (fora do git, ou já commitado)')
+{
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead3.mjs')
+  const projeto = mkdtempSync(join(dir, 'raiz-'))
+  mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  const antes = new Date(Date.now() - 60_000).toISOString()
+  writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'REDE-VPN.md'), 'regra nova\n')
+  const r = T.conferirArquivosMudados(projeto, ['docs/.IA/environment/REDE-VPN.md'], antes)
+  ok('arquivo modificado depois do início da tentativa: confere, com o caminho relativo', r.ok && r.arquivos[0] === 'docs/.IA/environment/REDE-VPN.md', JSON.stringify(r))
+  ok('...também pelo caminho absoluto', T.conferirArquivosMudados(projeto, [join(projeto, 'docs', '.IA', 'environment', 'REDE-VPN.md')], antes).ok)
+  const depois = new Date(Date.now() + 60_000).toISOString()
+  const velho = T.conferirArquivosMudados(projeto, ['docs/.IA/environment/REDE-VPN.md'], depois)
+  ok('arquivo NÃO modificado nesta tentativa: recusa, com as duas horas', !velho.ok && velho.mensagem.includes('não foi modificado nesta tentativa'), JSON.stringify(velho))
+  ok('arquivo que não existe: recusa', !T.conferirArquivosMudados(projeto, ['docs/nada.md'], antes).ok)
+  ok('fora da pasta do projeto: recusa', !T.conferirArquivosMudados(projeto, ['../fora.md'], antes).ok)
+  ok('tentativa sem a hora de início (fase antiga): recusa, manda triagem', !T.conferirArquivosMudados(projeto, ['docs/.IA/environment/REDE-VPN.md'], undefined).ok)
+  const d = T.ESQUEMA_JULGAR_FASE.arquivos_mudados
+  ok('julgar_fase tem o campo arquivos_mudados', !!d)
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)
