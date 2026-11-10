@@ -23,7 +23,7 @@ import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
 
 export type PassoDeTela = {
@@ -34,6 +34,17 @@ export type PassoDeTela = {
    */
   largura?: number
   altura?: number
+  /**
+   * `medir` com `alvo`: as propriedades CSS a ler do estilo calculado (até 12; padrão `PROPRIEDADES_DA_MEDICAO`). 10/11 (REIN, Novo
+   * cliente): "no mesmo estilo do Novo endereço" e "10px, caixa alta, cinza" ficaram conferidos só pela leitura do código, porque a
+   * prova de tela não lia estilo — a QA mede os dois botões e compara.
+   */
+  propriedades?: string[]
+  /**
+   * `medir` sem `alvo`: falha se a página rola na horizontal, se algum elemento passa da borda direita ou se algum contêiner rola de
+   * lado. 10/11: o critério "390 px sem rolagem horizontal" passou só pela foto.
+   */
+  semRolagem?: boolean
   /** `abrir`: o endereço. `resposta`: um trecho do endereço da chamada que a tela fez à Api (`/api/os/25`). */
   url?: string
   /** `clicar`, `digitar`, `escolher`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
@@ -139,6 +150,33 @@ const PLACEHOLDERS = ['usuario', 'senha', 'url'] as const
 const RE_PLACEHOLDER = /\{\{\s*(usuario|senha|url)\s*\}\}/g
 const RE_NOME_FOTO = /^[a-z0-9][a-z0-9_-]{0,60}$/i
 const RE_TECLA = /^[A-Za-z0-9+_ -]{1,40}$/
+const RE_PROPRIEDADE_CSS = /^-{0,2}[a-zA-Z][a-zA-Z-]{1,40}$/
+
+/** O que o `medir` lê de um elemento quando a QA não diz as propriedades: o que um critério de "mesmo estilo" costuma cobrar. */
+export const PROPRIEDADES_DA_MEDICAO = ['font-size', 'font-weight', 'text-transform', 'letter-spacing', 'color', 'background-color', 'border', 'border-radius', 'padding'] as const
+
+/** O que o filho mediu da página inteira (`medir` sem alvo). `passam`/`rolam`: a descrição curta de cada elemento (até 5). */
+export type MedidaDeRolagem = { janela: number; pagina: number; passam: readonly string[]; rolam: readonly string[] }
+
+/** O texto do `medir` sem alvo, e se há rolagem horizontal (página mais larga que a janela, elemento além da borda ou contêiner que rola de lado). */
+export function resumirRolagem(m: MedidaDeRolagem): { detalhe: string; temRolagem: boolean } {
+  const aMais = m.pagina - m.janela
+  const partes = [aMais > 1 ? `ROLAGEM: a página tem ${m.pagina} px numa janela de ${m.janela} (${aMais} px a mais)` : `janela de ${m.janela} px, a página cabe (sem rolagem horizontal)`]
+  partes.push(m.passam.length ? `passam da borda direita: ${m.passam.join('; ')}` : 'nenhum elemento passa da borda')
+  partes.push(m.rolam.length ? `rolam de lado por dentro: ${m.rolam.join('; ')}` : 'nenhum contêiner rola de lado')
+  return { detalhe: partes.join(' · '), temRolagem: aMais > 1 || m.passam.length > 0 || m.rolam.length > 0 }
+}
+
+/** O que o filho mediu de um elemento (`medir` com alvo). */
+export type MedidaDeEstilo = { elemento: string; x: number; y: number; largura: number; altura: number; estilos: Readonly<Record<string, string>>; passaDaBorda: boolean }
+
+/** O texto do `medir` com alvo: o elemento, a caixa e as propriedades, numa linha que a QA compara com a de outro elemento. */
+export function resumirEstilo(m: MedidaDeEstilo, quantos = 1): string {
+  const estilos = Object.entries(m.estilos).map(([k, v]) => `${k}: ${String(v).replace(/\s+/g, ' ').trim() || '(vazio)'}`).join('; ')
+  const varios = quantos > 1 ? ` (${quantos} correspondências visíveis; medi a da frente)` : ''
+  const borda = m.passaDaBorda ? ' · PASSA da borda direita da janela' : ''
+  return `${m.elemento} — ${m.largura}×${m.altura} px em (${m.x}, ${m.y})${borda}${varios} · ${estilos}`
+}
 
 /** Os papéis ARIA que `papel=` aceita — a lista é do Playwright (`getByRole`), recortada no que serve a uma tela de sistema. */
 const PAPEIS = new Set([
@@ -251,6 +289,23 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
           const altura = medida(p.altura, 480, 2000)
           if (altura === null) return { ok: false, motivo: `passo ${n} (janela): \`altura\` precisa ser um inteiro de 480 a 2000` }
           limpo.altura = altura
+        }
+        break
+      }
+      case 'medir': {
+        if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        if (p.propriedades !== undefined) {
+          if (!limpo.alvo) return { ok: false, motivo: `passo ${n} (medir): \`propriedades\` é do estilo de um elemento — informe o \`alvo\`` }
+          const lista = p.propriedades
+          if (!Array.isArray(lista) || lista.length === 0 || lista.length > 12 || !lista.every((x) => typeof x === 'string' && RE_PROPRIEDADE_CSS.test(x))) {
+            return { ok: false, motivo: `passo ${n} (medir): \`propriedades\` é uma lista de 1 a 12 nomes de CSS como "font-size", "color", "text-transform"` }
+          }
+          limpo.propriedades = lista.map((x) => x.toLowerCase())
+        }
+        if (p.semRolagem !== undefined) {
+          if (typeof p.semRolagem !== 'boolean') return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` precisa ser true ou false` }
+          if (limpo.alvo && p.semRolagem) return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` mede a página inteira — tire o \`alvo\` (ou meça o estilo e a rolagem em dois passos)` }
+          if (p.semRolagem) limpo.semRolagem = true
         }
         break
       }

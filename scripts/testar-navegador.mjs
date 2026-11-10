@@ -536,6 +536,14 @@ function servidor() {
     if (url.pathname === '/largura') {
       return html(`<div id="l"></div><script>const f=()=>{document.getElementById('l').textContent=(innerWidth<600?'celular ':'computador ')+innerWidth};f();addEventListener('resize',f)</script>`)
     }
+    // 10/11 (Novo cliente da REIN): dois botões que deveriam ter o mesmo estilo, e uma linha que passa da borda em 390 px. `?cabe=1`: nada passa.
+    if (url.pathname === '/estilo') {
+      const cabe = url.searchParams.get('cabe') === '1'
+      return html(`<style>body{margin:0}.acao{font-size:10px;text-transform:uppercase;color:rgb(90,90,90);background:none;border:0}.outra{font-size:13px;color:rgb(0,0,200)}.linha{display:flex;gap:8px}.linha input{width:${cabe ? '100px' : '260px'};flex:none}</style>
+<div><span>Buscar cliente</span> <button class="acao" data-testid="novo-cliente">Novo cliente</button></div>
+<div><span>Endereço</span> <button class="acao">Novo endereço</button> <button class="outra">Outro botão</button></div>
+<div class="linha"><input aria-label="Nome"><input aria-label="Documento"></div>`)
+    }
     if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
     if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
@@ -954,8 +962,10 @@ try {
     ok('R17: clicar sem esperar antes pega a sugestão da gaveta quando ela chega, não a linha coberta de trás', c.ok === true, JSON.stringify(c.passos.map((x) => x.detalhe ?? x.estado)))
     ok('R17: ...e o detalhe diz que ignorou a coberta', (c.passos[2]?.detalhe ?? '').includes('coberta'), c.passos[2]?.detalhe)
     const e = await rodar('/gaveta', [digitar, { acao: 'esperar', alvo: 'Padaria Pão Quente Teste C7', ms: 6000 }, { acao: 'conferir', texto: 'Padaria' }])
+    // A sugestão chega 400 ms depois da ÚLTIMA tecla; parte disso passa dentro do próprio `digitar` (deu 292 ms numa rodada lenta).
+    // O que se prova é não passar em ~20 ms pela linha de trás — 150 ms separa os dois com folga.
     const msEspera = e.passos[2]?.ms ?? 0
-    ok('R17: esperar o texto só passa quando a sugestão da frente chega (não em 20 ms pela linha de trás)', e.ok === true && msEspera >= 300, `ms=${msEspera} ${JSON.stringify(e.passos.map((x) => x.detalhe ?? x.estado))}`)
+    ok('R17: esperar o texto só passa quando a sugestão da frente chega (não em 20 ms pela linha de trás)', e.ok === true && msEspera >= 150, `ms=${msEspera} ${JSON.stringify(e.passos.map((x) => x.detalhe ?? x.estado))}`)
     const s = await rodar('/gaveta?sem=1', [digitar, { acao: 'clicar', alvo: 'Padaria Pão Quente' }])
     const detS = s.passos.at(-1)?.detalhe ?? ''
     ok('R17: só o texto coberto: o clique falha dizendo COBERTO e quem cobre (a gaveta), sem clicar atrás', s.ok === false && detS.includes('COBERTO') && detS.includes('drawer') && !detS.includes('clicou na lista'), detS)
@@ -969,6 +979,30 @@ try {
     mkdirSync(d)
     const r = await executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + '/largura' }, { acao: 'conferir', texto: 'computador' }, { acao: 'janela', largura: 390, altura: 844 }, { acao: 'conferir', texto: 'celular 390' }], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
     ok('R18: janela 390 px troca o layout para celular, e o detalhe diz a medida', r.ok === true && (r.passos[2]?.detalhe ?? '').includes('390×844'), JSON.stringify(r.passos.map((x) => x.detalhe ?? x.estado)))
+  }
+  // R19 — 10/11 (Novo cliente): `medir` lê o estilo calculado e a rolagem horizontal, que a foto não prova.
+  {
+    const pasta = join(tmp, 'medir')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (url, passos) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + url }, ...passos], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
+    }
+    const e = await rodar('/estilo', [{ acao: 'medir', alvo: 'Novo cliente' }, { acao: 'medir', alvo: 'Novo endereço' }, { acao: 'medir', alvo: 'Outro botão', propriedades: ['font-size', 'color'] }])
+    const [, a, b, c] = e.passos.map((x) => x.detalhe ?? '')
+    const valores = (d) => d.slice(d.lastIndexOf(' · ') + 3)
+    ok('R19: medir lê o estilo calculado do elemento (tamanho, caixa, cor)', e.ok === true && a.includes('font-size: 10px') && a.includes('text-transform: uppercase') && a.includes('color: rgb(90, 90, 90)') && a.includes('[data-testid=novo-cliente]'), a)
+    ok('R19: ...e dois botões de mesmo estilo dão os mesmos valores (a QA compara)', valores(a) === valores(b), `${valores(a)}
+${valores(b)}`)
+    ok('R19: propriedades escolhidas: só elas, e o valor diferente aparece', c.includes('font-size: 13px') && c.includes('color: rgb(0, 0, 200)') && !c.includes('text-transform'), c)
+    const r = await rodar('/estilo', [{ acao: 'janela', largura: 390, altura: 844 }, { acao: 'medir' }, { acao: 'medir', semRolagem: true }])
+    const det = r.passos[2]?.detalhe ?? ''
+    ok('R19: em 390 px, medir sem alvo diz a rolagem e quem passa da borda (o campo largo)', det.includes('ROLAGEM') && det.includes('passam da borda') && det.includes('<input'), det)
+    ok('R19: ...e com semRolagem: true o passo FALHA', r.ok === false && (r.passos[3]?.detalhe ?? '').includes('há rolagem horizontal'), r.passos[3]?.detalhe)
+    const s = await rodar('/estilo?cabe=1', [{ acao: 'janela', largura: 390 }, { acao: 'medir', semRolagem: true }])
+    ok('R19: página que cabe: semRolagem passa e diz que cabe', s.ok === true && (s.passos[2]?.detalhe ?? '').includes('a página cabe'), s.passos[2]?.detalhe)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

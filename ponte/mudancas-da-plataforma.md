@@ -343,3 +343,6 @@ Na prova de tela, `clicar` e `esperar` por texto usam o elemento da frente: o te
 A plataforma roda a suíte inteira junto do review final; medição com filtro não vale como suíte, e vermelho antigo não reprova medição.
 Publicação aceita até 25 passos. Rota nova ou serviço externo sem base da verdade segura o cartão de merge uma vez.
 Prova de tela tem o passo `janela` (largura em px, ex.: 390).
+
+## 2026-11-10 21:40
+Prova de tela tem o passo `medir`: com `alvo`, o estilo calculado do elemento (tamanho, cor, caixa, borda); sem alvo, a rolagem horizontal da página, e `semRolagem: true` falha se houver.

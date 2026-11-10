@@ -41,6 +41,9 @@ import {
   mascararUrl,
   montarResumo,
   montarTextoPorCamadas,
+  resumirEstilo,
+  resumirRolagem,
+  PROPRIEDADES_DA_MEDICAO,
   mostrarValorDeCampo,
   resumirConsole,
   resumirRede,
@@ -87,6 +90,8 @@ function descrever(p) {
       return `conferir que ${p.ausente ? 'NÃO aparece' : p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
     case 'janela':
       return `janela de ${p.largura}${p.altura ? `×${p.altura}` : ''} px`
+    case 'medir':
+      return p.alvo ? `medir o estilo de${alvo}` : `medir a rolagem horizontal${p.semRolagem ? ' (exige nenhuma)' : ''}`
     case 'resposta':
       return `ler a resposta da Api em ${JSON.stringify(p.url)}${p.texto ? ` e conferir que contém ${JSON.stringify(p.texto)}` : ''}`
     default:
@@ -509,6 +514,75 @@ async function executarPasso(ctx, p) {
       await pagina.setViewportSize({ width: p.largura, height: p.altura ?? atual?.height ?? 900 })
       await sossegar(ctx.atual())
       return { detalhe: `${p.largura}×${p.altura ?? atual?.height ?? 900}` }
+    }
+    case 'medir': {
+      // 10/11 (REIN, Novo cliente): "mesmo estilo do Novo endereço" e "390 px sem rolagem horizontal" passaram só pela leitura do
+      // código e pela foto — a prova não lia estilo nem rolagem. Aqui é o estilo CALCULADO pelo navegador e a geometria de verdade.
+      if (p.alvo) {
+        const alvo = visiveis(pagina, p.alvo)
+        await alvo.first().waitFor({ state: 'attached', timeout: t })
+        const camadas = await camadasDosCandidatos(alvo)
+        const i = escolherCandidato(camadas) ?? 0
+        const n = await alvo.count()
+        const medida = await alvo.nth(i).evaluate((el, props) => {
+          const r = el.getBoundingClientRect()
+          const s = getComputedStyle(el)
+          const estilos = {}
+          for (const k of props) estilos[k] = s.getPropertyValue(k)
+          const classe = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''
+          const tid = el.getAttribute('data-testid')
+          const texto = String(el.innerText ?? el.value ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
+          return {
+            elemento: `<${el.tagName.toLowerCase()}${classe ? ` .${classe}` : ''}${tid ? ` [data-testid=${tid}]` : ''}>${texto ? ` "${texto}"` : ''}`,
+            x: Math.round(r.left), y: Math.round(r.top), largura: Math.round(r.width), altura: Math.round(r.height),
+            estilos,
+            passaDaBorda: r.width > 0 && r.right > document.documentElement.clientWidth + 1
+          }
+        }, p.propriedades ?? [...PROPRIEDADES_DA_MEDICAO])
+        return { detalhe: mascararTexto(resumirEstilo(medida, n), ctx.segredos) }
+      }
+      const medida = await pagina.evaluate(() => {
+        const janela = document.documentElement.clientWidth
+        const paginaLarg = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)
+        const desc = (el, extra) => {
+          const classe = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''
+          const tid = el.getAttribute('data-testid')
+          const texto = String(el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 30)
+          return `<${el.tagName.toLowerCase()}${classe ? ` .${classe}` : ''}${tid ? ` [data-testid=${tid}]` : ''}>${texto ? ` "${texto}"` : ''} ${extra}`
+        }
+        const visivel = (el, s) => s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0
+        // Um elemento além da borda só conta se nenhum ancestral o recorta (overflow-x diferente de visible) dentro da janela: o que
+        // está dentro de um contêiner que rola aparece em `rolam`, e o que passa da borda com o pai também passando conta só o de fora.
+        const recortado = (el) => {
+          for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+            const s = getComputedStyle(a)
+            if (s.overflowX !== 'visible' && a.getBoundingClientRect().right <= janela + 1) return true
+          }
+          return false
+        }
+        const passam = []
+        const rolam = []
+        const todos = document.body ? document.body.querySelectorAll('*') : []
+        for (let k = 0; k < todos.length && k < 8000; k++) {
+          const el = todos[k]
+          const s = getComputedStyle(el)
+          if (!visivel(el, s)) continue
+          const r = el.getBoundingClientRect()
+          if ((s.overflowX === 'auto' || s.overflowX === 'scroll') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && rolam.length < 5) {
+            rolam.push(desc(el, `(${el.scrollWidth} px de conteúdo em ${el.clientWidth})`))
+          }
+          if (r.width > 0 && r.right > janela + 1 && passam.length < 5) {
+            const pai = el.parentElement
+            const paiPassa = pai && pai !== document.body && pai.getBoundingClientRect().right > janela + 1
+            if (!paiPassa && !recortado(el)) passam.push(desc(el, `(até ${Math.round(r.right)} px)`))
+          }
+        }
+        return { janela, pagina: paginaLarg, passam, rolam }
+      })
+      const { detalhe, temRolagem } = resumirRolagem(medida)
+      const texto = mascararTexto(detalhe, ctx.segredos)
+      if (p.semRolagem && temRolagem) throw new Error(`há rolagem horizontal — ${texto}`)
+      return { detalhe: texto }
     }
     case 'foto': {
       const arquivo = await tirarFoto(ctx, p.nome ?? `passo-${ctx.proximaFoto++}`)

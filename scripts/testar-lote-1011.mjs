@@ -119,5 +119,26 @@ console.log('\n(5) o passo janela da prova de tela')
   ok('a ferramenta testar_na_tela aceita janela, largura e altura', fonte.includes('| resposta | janela') && fonte.includes("largura: z.number().optional()"))
 }
 
+console.log('\n(6) o passo medir: estilo calculado e rolagem horizontal')
+{
+  const N = await empacotar('src/main/navegador.ts', 'navegador-medir.mjs')
+  const v = N.validarPassos([{ acao: 'medir', alvo: 'Novo cliente' }, { acao: 'medir', alvo: 'Novo endereço', propriedades: ['font-size', 'Color'] }, { acao: 'medir', semRolagem: true }, { acao: 'medir' }])
+  ok('medir com alvo, com propriedades, com semRolagem e vazio passam', v.ok === true && v.passos[1].propriedades[1] === 'color' && v.passos[2].semRolagem === true, JSON.stringify(v))
+  ok('propriedades sem alvo é recusado', N.validarPassos([{ acao: 'medir', propriedades: ['color'] }]).ok === false)
+  ok('propriedade que não é nome de CSS é recusada', N.validarPassos([{ acao: 'medir', alvo: 'x', propriedades: ['color; background:url(x)'] }]).ok === false)
+  ok('mais de 12 propriedades é recusado', N.validarPassos([{ acao: 'medir', alvo: 'x', propriedades: Array.from({ length: 13 }, (_, i) => `p-${'a'.repeat(i + 1)}`) }]).ok === false)
+  ok('semRolagem com alvo é recusado (mede a página inteira)', N.validarPassos([{ acao: 'medir', alvo: 'x', semRolagem: true }]).ok === false)
+  const cabe = N.resumirRolagem({ janela: 390, pagina: 390, passam: [], rolam: [] })
+  ok('rolagem: página que cabe não tem rolagem', cabe.temRolagem === false && cabe.detalhe.includes('a página cabe'), cabe.detalhe)
+  const passa = N.resumirRolagem({ janela: 390, pagina: 452, passam: ['<input> (até 452 px)'], rolam: [] })
+  ok('rolagem: página mais larga diz quanto e quem passa da borda', passa.temRolagem && passa.detalhe.includes('62 px a mais') && passa.detalhe.includes('<input>'), passa.detalhe)
+  ok('rolagem: contêiner que rola de lado conta como rolagem', N.resumirRolagem({ janela: 390, pagina: 390, passam: [], rolam: ['<div .dock>'] }).temRolagem === true)
+  const est = N.resumirEstilo({ elemento: '<button .acao>', x: 10, y: 20, largura: 80, altura: 14, estilos: { 'font-size': '10px', color: 'rgb(1, 2, 3)' }, passaDaBorda: false }, 2)
+  ok('estilo: elemento, caixa, as propriedades e o aviso de várias correspondências', est.includes('80×14 px em (10, 20)') && est.includes('font-size: 10px; color: rgb(1, 2, 3)') && est.includes('2 correspondências'), est)
+  ok('a ferramenta testar_na_tela aceita medir, propriedades e semRolagem', fonte.includes('| janela | medir') && fonte.includes('propriedades: z.array(z.string()).optional()') && fonte.includes('semRolagem: z.boolean().optional()'))
+  const d = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'descricoes.ts'), 'utf8')
+  ok('a QA é orientada a provar estilo e largura com medir (não mais "não testável")', d.includes('ESTILO E LARGURA') && d.includes('semRolagem: true'))
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)
