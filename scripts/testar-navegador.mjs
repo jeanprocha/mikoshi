@@ -532,6 +532,10 @@ function servidor() {
 <div id="gaveta" class="drawer" style="position:fixed;inset:0;background:#fff"><label for="busca">Trocar cliente</label><input id="busca"><div id="sug"></div><div id="st"></div></div>
 <script>document.getElementById('busca').addEventListener('input',()=>{${sem ? '' : `setTimeout(()=>{document.getElementById('sug').innerHTML='<button class="resultado">Padaria Pão Quente Teste C7</button>';document.querySelector('.resultado').onclick=()=>{document.getElementById('st').textContent='escolheu a da gaveta'}},400)`}})</script>`)
     }
+    // 10/11 (card do Cliente): a tela que muda com a largura — o passo `janela` prova o critério "no celular (390 px)".
+    if (url.pathname === '/largura') {
+      return html(`<div id="l"></div><script>const f=()=>{document.getElementById('l').textContent=(innerWidth<600?'celular ':'computador ')+innerWidth};f();addEventListener('resize',f)</script>`)
+    }
     if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
     if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
@@ -958,6 +962,13 @@ try {
     const se = await rodar('/gaveta?sem=1', [digitar, { acao: 'esperar', alvo: 'Padaria Pão Quente Teste C7', ms: 2000 }])
     const detSe = se.passos.at(-1)?.detalhe ?? ''
     ok('R17: só o texto coberto: a espera falha dizendo que está coberto', se.ok === false && detSe.includes('coberto'), detSe)
+  }
+  // R18 — 10/11 (card do Cliente): o passo `janela` muda a largura para os passos seguintes.
+  {
+    const d = join(tmp, 'janela')
+    mkdirSync(d)
+    const r = await executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + '/largura' }, { acao: 'conferir', texto: 'computador' }, { acao: 'janela', largura: 390, altura: 844 }, { acao: 'conferir', texto: 'celular 390' }], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
+    ok('R18: janela 390 px troca o layout para celular, e o detalhe diz a medida', r.ok === true && (r.passos[2]?.detalhe ?? '').includes('390×844'), JSON.stringify(r.passos.map((x) => x.detalhe ?? x.estado)))
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

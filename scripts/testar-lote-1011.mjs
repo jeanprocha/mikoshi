@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do lote de 10/11 (avaliação da atividade do card Cliente da Nova OS, REIN: 3h49, US$ 22,51, QA 11/13).
+ *
+ *   node scripts/testar-lote-1011.mjs
+ *
+ *  (1) a suíte INTEIRA roda em paralelo ao review final e a nota volta com o veredito; medição recortada não vale como suíte;
+ *  (2) o vermelho antigo não reprova a medição (descrição do julgar_fase);
+ *  (3) a publicação aceita até 25 passos;
+ *  (4) contrato novo (rota, serviço externo) sem base da verdade segura o cartão de merge uma vez;
+ *  (5) o passo `janela` da prova de tela.
+ */
+import { buildSync } from 'esbuild'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+
+let falhas = 0
+let total = 0
+function ok(nome, condicao, detalhe = '') {
+  total++
+  if (condicao) console.log(`  ✓ ${nome}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${nome}${detalhe ? `\n      ${String(detalhe).slice(0, 900).replace(/\n/g, '\n      ')}` : ''}`)
+  }
+}
+
+const DIST_TESTE = join(process.cwd(), 'dist-teste')
+mkdirSync(DIST_TESTE, { recursive: true })
+const dir = mkdtempSync(join(DIST_TESTE, 'lote-1011-'))
+const empacotar = (entrada, nome) => {
+  const o = join(dir, nome)
+  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' })
+  return import(pathToFileURL(o).href)
+}
+const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+
+console.log('\n(1) suíte inteira em paralelo ao review final; medição recortada não vale')
+{
+  const i = fonte.indexOf('const suitesInteiras = ')
+  const r = fonte.indexOf('const r = await rodarExecutor(', i)
+  const espera = fonte.indexOf('await Promise.all(suitesInteiras)', r)
+  ok('a suíte começa ANTES do revisor e é esperada DEPOIS dele', i > 0 && r > i && espera > r && r - i < 400)
+  ok('cada medida é registrada (vale no merge por suiteJaMedida) e a nota entra nas duas respostas do review', fonte.slice(espera, espera + 400).includes('registrarSuiteMedida(m)') && (fonte.match(/\$\{notaDaSuite\}\$\{notaDasInteiras\}/g) ?? []).length === 2)
+  ok('...só no review final com diff', fonte.includes("tipo === 'final' && !semDiffNoFinal ? iniciarSuitesInteiras(opts, atividades, a) : []"))
+  const verde = F.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Web', comando: 'npm test', codigo: 0, ms: 173000, resumo: 'ok' }])
+  ok('nota verde: diz o repositório e o tempo, sem pedir nada', verde.includes('Ctrle7Web: verde') && verde.includes('173 s') && !verde.includes('[corrige]'), verde)
+  const vermelha = F.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 316000, resumo: 'FAILED RotasFechadasTest' }])
+  ok('nota vermelha: traz o fim da saída e manda a falha nova para ESTA rodada de correção', vermelha.includes('RotasFechadasTest') && vermelha.includes('NESTA rodada de correção') && vermelha.includes('pendência registrada'), vermelha)
+  ok('sem medida: nota vazia', F.notaDasSuitesInteiras([]) === '')
+  ok('medição com --filter é recortada', F.medicaoRecortada({ teste: '`php artisan test --filter=Os`' }))
+  ok('...com --testsuite também (o caso do card do Cliente)', F.medicaoRecortada({ teste: '`php artisan test --testsuite=Arquitetura --exclude-group=plantas`' }))
+  ok('...vitest com arquivo também', F.medicaoRecortada({ teste: '`npm test -- src/x.test.ts`' }))
+  ok('suíte inteira não é recortada', !F.medicaoRecortada({ teste: '`php artisan test`', testeDaFase: { comando: 'docker run --rm img php artisan test' } }) && !F.medicaoRecortada({ teste: '`npm run verificar`' }))
+  const base = {
+    suiteDoReview: { estado: 'rodada', texto: 'rodada', em: '2026-11-10T13:05:00Z' },
+    suitesMedidas: [],
+    fases: [
+      { numero: 10, estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['app/X.php'], concluidaEmIso: '2026-11-10T13:11:00Z' },
+      { numero: 13, estado: 'ok', medicao: true, repositorio: 'Ctrle7Api', teste: '`php artisan test --filter=Os`', testeDaFase: { codigo: 0 }, concluidaEmIso: '2026-11-10T13:20:00Z' }
+    ]
+  }
+  ok('reposComSuiteVelha: medição recortada depois da mudança NÃO cobre o repositório', F.reposComSuiteVelha(base, () => true).faltam.includes('Ctrle7Api'))
+  const inteira = { ...base, fases: [base.fases[0], { ...base.fases[1], teste: '`php artisan test`' }] }
+  ok('...a medição da suíte inteira cobre', F.reposComSuiteVelha(inteira, () => true).faltam.length === 0)
+}
+
+console.log('\n(2) o vermelho antigo não reprova a medição')
+{
+  const d = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'descricoes.ts'), 'utf8')
+  ok('o julgar_fase diz que medição só mede e que o vermelho registrado não reprova', d.includes('Medição só MEDE') && d.includes('não reprova a medição'))
+  ok('...e que a suíte inteira é da plataforma (não se cria medição "da suíte completa")', d.includes('Não crie medição para "a suíte completa"'))
+}
+
+console.log('\n(3) publicação até 25 passos')
+{
+  ok('MAXIMO_DE_PASSOS_DA_PUBLICACAO é 25', /const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 25\b/.test(fonte))
+}
+
+console.log('\n(4) contrato novo sem base da verdade')
+{
+  const diff = [
+    'diff --git a/routes/api.php b/routes/api.php',
+    '+++ b/routes/api.php',
+    "+    Route::get('/cep/{cep}', [CepController::class, 'mostrar'])->where('cep', '[0-9]{8}');",
+    '+++ b/config/cep.php',
+    "+    'url' => env('VIACEP_URL', 'https://viacep.com.br/ws'),",
+    '+++ b/tests/Feature/CepTest.php',
+    "+    Http::fake(['https://viacep.com.br/*' => Http::response([])]);",
+    "+    Route::get('/so-no-teste', fn () => 1);",
+    '+++ b/app/Services/X.php',
+    '+    // ver https://viacep.com.br/ para o formato',
+    "+    $base = 'http://localhost:8000';",
+    '+++ b/docs/integracoes/viacep.md',
+    '+https://viacep.com.br/ws/01001000/json'
+  ].join('\n')
+  const achados = F.contratoNovoNoDiff(diff)
+  ok('acha a rota nova do arquivo de rotas', achados.some((x) => x.includes('rota nova') && x.includes('/cep/{cep}')), JSON.stringify(achados))
+  ok('acha o serviço externo na config', achados.some((x) => x.includes('serviço externo') && x.includes('viacep.com.br') && x.includes('config/cep.php')), JSON.stringify(achados))
+  ok('ignora teste, comentário, localhost e documentação', achados.length === 2, JSON.stringify(achados))
+  ok('diff sem contrato: nada', F.contratoNovoNoDiff('+++ b/src/x.ts\n+const a = 1').length === 0)
+  const m = fonte.indexOf('if (!ativaAgora.contratoSemDocumentoAvisadoEm)')
+  ok('o merge segura UMA vez, só sem documento da base da verdade, e registra o aviso', m > 0 && fonte.slice(m, m + 1800).includes('contrato.length && !temVerdade') && fonte.slice(m, m + 1800).includes('registrarAvisoDeContratoSemDocumento()'))
+  ok('...e vem antes do cartão (depois da suíte velha)', m > fonte.indexOf('const suiteVelha = suiteVelhaNoMerge') && m < fonte.indexOf('const faltaImagemAntes = '))
+}
+
+console.log('\n(5) o passo janela da prova de tela')
+{
+  const N = await empacotar('src/main/navegador.ts', 'navegador.mjs')
+  const v = N.validarPassos([{ acao: 'janela', largura: 390 }, { acao: 'janela', largura: 1280, altura: 800 }])
+  ok('janela com largura (e altura) passa', v.ok === true && v.passos[0].largura === 390 && v.passos[1].altura === 800, JSON.stringify(v))
+  const fora = N.validarPassos([{ acao: 'janela', largura: 100 }])
+  ok('largura fora de 320–1920 é recusada', fora.ok === false && fora.motivo.includes('largura'), JSON.stringify(fora))
+  const sem = N.validarPassos([{ acao: 'janela' }])
+  ok('janela sem largura é recusada', sem.ok === false, JSON.stringify(sem))
+  ok('a ferramenta testar_na_tela aceita janela, largura e altura', fonte.includes('| resposta | janela') && fonte.includes("largura: z.number().optional()"))
+}
+
+console.log(`\n${total - falhas}/${total} ok`)
+process.exit(falhas ? 1 : 0)

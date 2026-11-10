@@ -346,12 +346,69 @@ export function reposComSuiteVelha(
     const porFase = a.fases.some((m) => {
       const hora = m.concluidaEmIso ?? m.acrescentadaEm
       const vermelha = !!m.testeDaFase && !m.testeDaFase.semTeste && m.testeDaFase.codigo !== 0
-      return m.medicao === true && m.estado === 'ok' && !vermelha && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
+      return m.medicao === true && m.estado === 'ok' && !vermelha && !medicaoRecortada(m) && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
     })
     const pelaPlataforma = (a.suitesMedidas ?? []).some((s) => s.repositorio === repo && (s.codigo === 0 || !!s.aceitaPeloJean) && s.em >= ultima)
     return !porFase && !pelaPlataforma
   })
   return faltam.length ? { fases: mudaram.map((f) => f.numero), faltam, ultimas } : nada
+}
+
+/**
+ * 10/11 (REIN, card do Cliente): a "medição da suíte completa" do techlead rodou `--testsuite=Arquitetura`, `--filter=Os`… — o harness
+ * gravou só o primeiro comando (exit 0) e a fase contou como suíte verde, mas o `RotasFechadasTest` estava fora de todos os recortes.
+ * Medição com filtro, grupo ou recorte de arquivo não responde pela suíte inteira.
+ */
+export function medicaoRecortada(f: { teste?: string; testeDaFase?: { comando?: string } | null }): boolean {
+  const texto = `${f.teste ?? ''}\n${f.testeDaFase?.comando ?? ''}`
+  return /--(?:filter|testsuite|group|exclude-group|grep|testNamePattern|project)\b|\s-t\s|\s--\s+\S+\.(?:test|spec)\.|\btests?\/\S+\.(?:php|[jt]s)\b/.test(texto)
+}
+
+/**
+ * 10/11 (REIN, card do Cliente): a Api ganhou `GET /cep/{cep}` e passou a chamar o ViaCEP, e o Documentar não pôs nada na base da
+ * verdade — foi o chat que lembrou no cartão de merge, e o Jean aprovou com comentário (segundo cartão). O que no diff é contrato novo,
+ * pelo texto das linhas ACRESCENTADAS: rota declarada (Laravel `Route::`, `router.get(`…) em arquivo de rotas e endereço de serviço externo
+ * (http/https que não é local nem exemplo) em código que não é teste nem documentação. Lista curta, para a Arquiteta conferir.
+ */
+export function contratoNovoNoDiff(diff: string): string[] {
+  const achados: string[] = []
+  let arquivo = ''
+  for (const linha of diff.split('\n')) {
+    const cab = /^\+\+\+ b\/(.+)$/.exec(linha)
+    if (cab) {
+      arquivo = cab[1]!
+      continue
+    }
+    if (!linha.startsWith('+') || linha.startsWith('+++')) continue
+    const texto = linha.slice(1).trim()
+    if (!arquivo || /(^|\/)(tests?|__tests__|docs)\//.test(arquivo) || /\.(test|spec)\.[jt]sx?$|Test\.php$|\.md$/.test(arquivo)) continue
+    if (/(^|\/)routes?\//.test(arquivo) && /\bRoute::(get|post|put|patch|delete|match|any|resource|apiResource)\s*\(|\brouter\.(get|post|put|patch|delete)\s*\(/.test(texto)) {
+      achados.push(`rota nova em \`${arquivo}\`: \`${texto.slice(0, 120)}\``)
+      continue
+    }
+    const url = /https?:\/\/([a-z0-9.-]+)/i.exec(texto)
+    if (url && !/^(localhost|127\.|0\.0\.0\.0|example\.|exemplo\.|.*\.test$|.*\.local$)/i.test(url[1]!) && !/^\s*(\/\/|\*|#)/.test(texto)) {
+      achados.push(`serviço externo em \`${arquivo}\`: ${url[1]}`)
+    }
+  }
+  return [...new Set(achados)].slice(0, 6)
+}
+
+/** A nota que acompanha o veredito do review final com a suíte inteira medida em paralelo. */
+export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string }>): string {
+  if (!medidas.length) return ''
+  const linhas = medidas.map((m) =>
+    m.codigo === 0
+      ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s).`
+      : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s):\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
+  )
+  const vermelha = medidas.some((m) => m.codigo !== 0)
+  return (
+    `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (o revisor rodou só as áreas do mapa):\n${linhas.join('\n')}` +
+    (vermelha
+      ? '\n\nCompare com a linha de base e com as pendências: falha NOVA que o review não citou entra NESTA rodada de correção, como um achado [corrige]; o vermelho que já existia (pendência registrada) não pede fase — no merge ele vai ao Jean como sempre.'
+      : '')
+  )
 }
 
 type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]

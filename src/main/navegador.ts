@@ -23,11 +23,17 @@ import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
-export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta'] as const
+export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela'] as const
 export type AcaoDeTela = (typeof ACOES_DE_TELA)[number]
 
 export type PassoDeTela = {
   acao: AcaoDeTela
+  /**
+   * `janela`: a largura (e, opcional, a altura) da janela em px, de 320 a 1920 — vale para os passos seguintes. 10/11 (REIN, card do
+   * Cliente): o critério "no celular (390 px)" ficou não-testável porque a prova só abria na largura padrão.
+   */
+  largura?: number
+  altura?: number
   /** `abrir`: o endereço. `resposta`: um trecho do endereço da chamada que a tela fez à Api (`/api/os/25`). */
   url?: string
   /** `clicar`, `digitar`, `escolher`, `esperar`, `ler` (e `conferir`, para limitar a área): onde — ver `interpretarAlvo`. */
@@ -234,6 +240,18 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         limpo.url = url
         const t = texto('texto', 300)
         if (t) limpo.texto = t
+        break
+      }
+      case 'janela': {
+        const medida = (v: unknown, min: number, max: number): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null)
+        const largura = medida(p.largura, 320, 1920)
+        if (largura === null) return { ok: false, motivo: `passo ${n} (janela): \`largura\` precisa ser um inteiro de 320 a 1920 (ex.: 390 para celular)` }
+        limpo.largura = largura
+        if (p.altura !== undefined) {
+          const altura = medida(p.altura, 480, 2000)
+          if (altura === null) return { ok: false, motivo: `passo ${n} (janela): \`altura\` precisa ser um inteiro de 480 a 2000` }
+          limpo.altura = altura
+        }
         break
       }
       case 'conferir': {

@@ -85,6 +85,8 @@ function descrever(p) {
       return `foto${p.nome ? ` ${p.nome}` : ''}`
     case 'conferir':
       return `conferir que ${p.ausente ? 'NÃO aparece' : p.exato ? 'é exatamente' : 'aparece'} ${JSON.stringify(p.texto)}${alvo ? ` em${alvo}` : ''}`
+    case 'janela':
+      return `janela de ${p.largura}${p.altura ? `×${p.altura}` : ''} px`
     case 'resposta':
       return `ler a resposta da Api em ${JSON.stringify(p.url)}${p.texto ? ` e conferir que contém ${JSON.stringify(p.texto)}` : ''}`
     default:
@@ -500,6 +502,13 @@ async function executarPasso(ctx, p) {
       const lido = mascararTexto(String(bruto).replace(/[ \t\r]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
       // D3: `camada` só existe na leitura da tela inteira — o resumo diz "camada sobreposta: N caracteres".
       return { lido: lido || '(vazio)', ...(camada !== undefined ? { camada } : {}) }
+    }
+    case 'janela': {
+      // 10/11: vale para os passos seguintes, na mesma página (o layout responde ao resize como no navegador de verdade).
+      const atual = pagina.viewportSize()
+      await pagina.setViewportSize({ width: p.largura, height: p.altura ?? atual?.height ?? 900 })
+      await sossegar(ctx.atual())
+      return { detalhe: `${p.largura}×${p.altura ?? atual?.height ?? 900}` }
     }
     case 'foto': {
       const arquivo = await tirarFoto(ctx, p.nome ?? `passo-${ctx.proximaFoto++}`)

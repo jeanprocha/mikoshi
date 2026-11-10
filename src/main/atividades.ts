@@ -1057,6 +1057,8 @@ export type Atividade = {
    * ("a homologação já foi publicada") e o código provado ficou só na branch.
    */
   mergeRecusadoEm?: string
+  /** 10/11: a hora em que o cartão de merge foi segurado UMA vez por contrato novo sem base da verdade (`contratoNovoNoDiff`). */
+  contratoSemDocumentoAvisadoEm?: string
   /**
    * FLUXO-V3 (30/10): o REVIEW DO CÓDIGO ANTES DA PUBLICAÇÃO. Só existe num plano com fase de publicação
    * (`revisaoAntesDaPublicacao`): o techlead entrega as fases de código ok (`entregarParaRevisao`, grava `entregueEm`), a Arquiteta
@@ -3163,6 +3165,14 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     a.mergeRecusadoEm = new Date().toISOString()
+    this.salvar(a)
+  }
+
+  /** O aviso de contrato novo sem base da verdade já foi dado (ver `Atividade.contratoSemDocumentoAvisadoEm`): ele vale uma vez. */
+  registrarAvisoDeContratoSemDocumento(): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.contratoSemDocumentoAvisadoEm = new Date().toISOString()
     this.salvar(a)
   }
 

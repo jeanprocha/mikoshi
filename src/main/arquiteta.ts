@@ -112,7 +112,7 @@ import {
   DESCRICAO_RESPONDER_TRIAGEM,
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
-import { ehDocumentacao as ehDocumentacaoDoAgente, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
+import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
   criarVigiaDeImpasse,
@@ -255,6 +255,8 @@ import {
   suiteVelhaNoMerge,
   reposComSuiteVelha,
   suiteJaMedida,
+  contratoNovoNoDiff,
+  notaDasSuitesInteiras,
   respostaQueAceitaVermelho,
   suiteDoVeredito,
   type RepositorioParaDocumentar
@@ -3299,7 +3301,9 @@ type ModuloDoPlano = {
 }
 // 04/11 (item 9): era 2, e o teto de escritas soltas mandava para o plano: a prova de um comando só ganhou `php artisan --version` de enfeite.
 const MINIMO_DE_PASSOS_DA_PUBLICACAO = 1
-const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 15
+// 10/11 (REIN, card do Cliente): Api + Web numa publicação só deu 16 passos; o `route:cache` ficou fora e virou cartão avulso (38 min
+// esperando o Jean). Era 15.
+const MAXIMO_DE_PASSOS_DA_PUBLICACAO = 25
 const MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO = 5
 /** De cada saída, o FIM (é onde está o erro) — o resto fica no arquivo da prova, cortado em 3000. */
 const MAX_SAIDA_DO_PASSO_NA_RESPOSTA = 700
@@ -5957,6 +5961,40 @@ export function recusaDoSemMergeSemRecusaDoJean(commitsAMergear: number, mergeRe
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
  */
+/**
+ * 10/11 (REIN, card do Cliente): o revisor roda só as ÁREAS do mapa de testes, e a fase de medição do techlead rodou filtros. O
+ * `RotasFechadasTest` (fora das áreas) só saiu vermelho na suíte inteira que a plataforma roda antes do cartão de merge — depois da
+ * rodada de correção, e o ajuste de uma linha virou atividade nova. A plataforma passa a rodar a suíte INTEIRA de cada repositório de
+ * código EM PARALELO ao review final (a da Api leva ~5 min, o review ~9): o vermelho chega junto do veredito, a tempo da correção, e a
+ * medida vale no merge se nada mudar depois (`suiteJaMedida`). Os testes rodam no contêiner de teste da ficha, com banco próprio.
+ */
+function iniciarSuitesInteiras(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade
+): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string }>> {
+  const comCodigo = a.fases.filter(
+    (f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && (f.arquivosTocados?.length ?? 0) > 0 && !(f.arquivosTocados ?? []).every(ehDocumentacaoDeFase)
+  )
+  const repos = [...new Set(comCodigo.map((f) => f.repositorio ?? ''))]
+  return repos.flatMap((nome) => {
+    const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
+    const comando = comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta)[0]
+    if (!comando) return []
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
+    const inicio = Date.now()
+    return [
+      executarBruto(repo?.pasta ?? opts.projeto.pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS).then(({ saida, codigo }) => ({
+        repositorio: nome,
+        comando,
+        codigo,
+        ms: Date.now() - inicio,
+        resumo: saida.split('\n').slice(-20).join('\n')
+      }))
+    ]
+  })
+}
+
 async function mergeComOkDoJean(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -6035,6 +6073,30 @@ async function mergeComOkDoJean(
   }
   const suiteVelha = suiteVelhaNoMerge(atividades.obterAtiva() ?? a, temSuite)
   if (suiteVelha) return { ok: false, mensagem: `Antes do cartão de merge: ${suiteVelha} A atividade continua aberta.` }
+
+  // 10/11 (REIN, card do Cliente): rota nova e serviço externo passaram pelo Documentar sem nada na base da verdade; o chat lembrou no
+  // cartão e o Jean aprovou com comentário — segundo cartão. Segura UMA vez: depois do aviso, a decisão é da Arquiteta.
+  const ativaAgora = atividades.obterAtiva() ?? a
+  if (!ativaAgora.contratoSemDocumentoAvisadoEm) {
+    const daCasa = plano.alvos.filter((m) => !m.pelaPlataforma)
+    const contrato = daCasa.flatMap((m) => {
+      const r = git(m.pasta, ['diff', `origin/${m.base}...${m.sha}`, '--', '.', ':(exclude)docs'])
+      return r.ok ? contratoNovoNoDiff(r.saida).map((x) => `${m.nome}: ${x}`) : []
+    })
+    const temVerdade = daCasa.some((m) => {
+      const r = git(m.pasta, ['diff', '--name-only', `origin/${m.base}...${m.sha}`, '--', 'docs', ':(exclude)docs/.IA'])
+      return r.ok && r.saida.trim().length > 0
+    })
+    if (contrato.length && !temVerdade) {
+      atividades.registrarAvisoDeContratoSemDocumento()
+      return {
+        ok: false,
+        mensagem:
+          `Antes do cartão de merge: o diff traz contrato novo e a base da verdade (\`docs/\` fora da .IA) não muda neste merge:\n${contrato.map((c) => `- ${c}`).join('\n')}\n\n` +
+          'Rota nova e integração com serviço externo são da base da verdade (integracoes/, arquitetura/ do repositório-dono): documente com `documentar` (base "verdade") e chame concluir_atividade de novo. Se não muda contrato de verdade (rota interna, URL que já estava documentada), diga por quê em `documentacao` e chame de novo — este aviso vale uma vez. A atividade continua aberta.'
+      }
+    }
+  }
 
   // Decisão do Jean (2026-10-24): a imagem que falta é achada ANTES do cartão — ele não aprova o merge para vê-lo falhar
   // e aprovar de novo. Há uma segunda conferência logo antes do push (a imagem pode sumir enquanto ele lê o cartão).
@@ -10859,6 +10921,8 @@ ${saida.value.resultado}`
             // prompts/revisor-N.md ANTES de a sessão começar, como `gravarPromptDoDev`.
             const systemPromptDoRevisor = opts.contratoRevisor + (cegos.length && !semDiffNoFinal ? anexarSituacional(opts, 'revisor:git-cego') : '')
             gravarPromptDoRevisor(a.pasta, { modelo: modeloEfetivo, tipo, systemPrompt: systemPromptDoRevisor, pedido: partes.join('\n') })
+            // 10/11: a suíte inteira roda junto do review final (ver `iniciarSuitesInteiras`); o resultado entra na nota abaixo.
+            const suitesInteiras = tipo === 'final' && !semDiffNoFinal ? iniciarSuitesInteiras(opts, atividades, a) : []
             const r = await rodarExecutor(
               opts,
               partes.join('\n'),
@@ -10936,6 +11000,12 @@ ${saida.value.resultado}`
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
             const suiteDoFinal = tipo === 'final' ? suiteDoVeredito(r.resultado) : null
             if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
+            const medidasInteiras = await Promise.all(suitesInteiras)
+            for (const m of medidasInteiras) {
+              atividades.registrarSuiteMedida(m)
+              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true })
+            }
+            const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
             // 09/11 (REIN, levar o 9d42579 ao homolog): numa verificação sem arquivo tocado a trava já libera (`semCodigoAlterado`), mas
             // este aviso dizia "ficam recusados" mesmo assim — a Arquiteta acreditou, perguntou ao Jean e abriu duas fases à toa.
             // O aviso agora segue a trava: só aparece quando ela de fato vai recusar.
@@ -11000,7 +11070,7 @@ ${saida.value.resultado}`
             const soDeDocumentacao = !deCodigo.length && achadosDoVeredito.some((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && x.arquivo && ehDocumentacaoDoAgente(x.arquivo))
             if (soDeDocumentacao) {
               return texto(
-                `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}\n\n${instrucao}\n\n` +
+                `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n${instrucao}\n\n` +
                   `(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Todos os achados [bloqueia]/[corrige] são de documentação: são seus, por \`documentar\`, ` +
                   `sem fase, sem pergunta ao Jean e sem novo review — a plataforma dá baixa neles quando a documentação muda o arquivo do achado.${notaPolimento} ` +
                   'O que ele disse não ter conseguido verificar não conta como aprovado.)' +
@@ -11008,7 +11078,7 @@ ${saida.value.resultado}`
               )
             }
             return texto(
-              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}\n\n` +
+              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n` +
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
                 '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Os achados acima ' +
                 'já vêm agrupados por nível, e nenhum vira fase (decisão do Jean, 2026-10-22): bloqueia e corrige ' +
@@ -11231,7 +11301,7 @@ ${saida.value.resultado}`
           passos: z
             .array(
               z.object({
-                acao: z.string().describe('abrir | clicar | digitar | escolher | teclar | esperar | ler | foto | conferir | resposta'),
+                acao: z.string().describe('abrir | clicar | digitar | escolher | teclar | esperar | ler | foto | conferir | resposta | janela'),
                 url: z.string().optional().describe('abrir: o endereço completo (http:// ou https://). resposta: um trecho do endereço da chamada à Api que a tela fez (ex.: "/api/os/25").'),
                 alvo: z.string().optional().describe('clicar/digitar/escolher/esperar/ler/conferir: texto visível ("Salvar") ou com prefixo: papel=button:Salvar, rotulo=Usuário, placeholder=Buscar, texto-exato=Salvar, css=#id. Em `escolher` é o próprio <select> (ex.: rotulo=Loja, css=[data-testid=os-loja]).'),
                 opcao: z.string().optional().describe('escolher: a opção do <select>, pelo value ou pelo rótulo visível EXATO dela (sem diferenciar caixa). Não casou: a falha lista as opções (até 20).'),
@@ -11240,7 +11310,9 @@ ${saida.value.resultado}`
                 ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000); resposta: quanto esperar a chamada chegar (padrão 10000). Máximo 30000.'),
                 exato: z.boolean().optional().describe('conferir: true compara SEM normalizar (um espaço a mais ou a menos, e a caixa, contam); com alvo de campo, o valor inteiro tem de ser igual a `texto`.'),
                 ausente: z.boolean().optional().describe('conferir: true passa quando `texto` NÃO está visível (some até `ms`) — prova de que um botão ou aviso sumiu.'),
-                nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).')
+                nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).'),
+                largura: z.number().optional().describe('janela: a largura da janela em px (320 a 1920; 390 = celular), para os passos seguintes — prova de critério no celular.'),
+                altura: z.number().optional().describe('janela: a altura em px (480 a 2000), opcional.')
               })
             )
             .optional()
@@ -11253,7 +11325,7 @@ ${saida.value.resultado}`
             ator: atorDaSessao(),
             detalhe: true,
             nome: 'testar_na_tela',
-            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, opcao: p.opcao, ms: p.ms, nome: p.nome, tecla: p.tecla, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}) })) }
+            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, opcao: p.opcao, ms: p.ms, nome: p.nome, tecla: p.tecla, largura: p.largura, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}) })) }
           })
           const fim = (mensagem: string, falhou: boolean) => {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })

@@ -338,3 +338,8 @@ Fase de medição e fase `sem-teste` não conferem os "valores do teste".
 
 ## 2026-11-10 08:12
 Na prova de tela, `clicar` e `esperar` por texto usam o elemento da frente: o texto igual coberto por gaveta ou modal não conta. Só coberto, o erro diz quem cobre.
+
+## 2026-11-10 12:33
+A plataforma roda a suíte inteira junto do review final; medição com filtro não vale como suíte, e vermelho antigo não reprova medição.
+Publicação aceita até 25 passos. Rota nova ou serviço externo sem base da verdade segura o cartão de merge uma vez.
+Prova de tela tem o passo `janela` (largura em px, ex.: 390).
