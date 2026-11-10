@@ -330,3 +330,8 @@ Escrita no banco por mysql/mariadb em executar_no_ambiente vira direto o cartão
 ## 2026-11-09 13:15
 Atividade em que as fases só tocaram documentação não pede fase de medição da suíte, mesmo com "Suíte: não rodada" no review final.
 No projeto com "vpn": true no preview.json, a VPN liga também antes de cada fase do dev (o dev que roda o preview ou alcança a homologação não precisa de fase [ambiente] para ligá-la).
+
+## 2026-11-09 22:41
+Com cartão de merge, `sem_producao_motivo` só fecha sem merge depois de o Jean recusar o cartão de merge: homologação publicada não é merge.
+O aviso "SUÍTE NÃO RODADA" do review só aparece quando a trava da suíte vai recusar.
+Fase de medição e fase `sem-teste` não conferem os "valores do teste".

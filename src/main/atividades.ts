@@ -1052,6 +1052,12 @@ export type Atividade = {
    */
   reloadsPendentes?: Record<string, string>
   /**
+   * 09/11 (REIN, proteger o rascunho): quando o Jean recusou o cartão de merge desta atividade. Só depois dessa recusa o
+   * `sem_producao_motivo` fecha uma atividade com commits à frente da base sem merge — antes, a Arquiteta o usou por conta própria
+   * ("a homologação já foi publicada") e o código provado ficou só na branch.
+   */
+  mergeRecusadoEm?: string
+  /**
    * FLUXO-V3 (30/10): o REVIEW DO CÓDIGO ANTES DA PUBLICAÇÃO. Só existe num plano com fase de publicação
    * (`revisaoAntesDaPublicacao`): o techlead entrega as fases de código ok (`entregarParaRevisao`, grava `entregueEm`), a Arquiteta
    * faz o review final no momento `revisao`, e `liberarPublicacao` (grava `liberadaEm`) devolve a bola ao techlead para as
@@ -3149,6 +3155,14 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a?.suitesMedidas) return
     a.suitesMedidas = a.suitesMedidas.map((s) => (s.em === em ? { ...s, aceitaPeloJean: resposta.slice(0, 300) } : s))
+    this.salvar(a)
+  }
+
+  /** O Jean recusou o cartão de merge (ver `Atividade.mergeRecusadoEm`). */
+  registrarMergeRecusado(): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.mergeRecusadoEm = new Date().toISOString()
     this.salvar(a)
   }
 

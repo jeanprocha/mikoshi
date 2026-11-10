@@ -75,6 +75,22 @@ function casosRotuladosDaInstrucao(instrucao: string): string[] {
     .slice(0, 15)
 }
 
+/**
+ * Os valores que a parada do dev e o pacote do techlead conferem nesta fase. 09/11 (REIN, levar o 9d42579 ao homolog): fase de
+ * MEDIÇÃO e fase `sem-teste` não escrevem caso nenhum — o diff vazio é o certo —, e a conferência mandava o dev "escrever os casos
+ * que faltam" para o hash e a data de hoje; ele parou em DÚVIDA três vezes. Nelas não há o que conferir.
+ */
+export function valoresParaConferir(fase: {
+  teste?: string
+  instrucao?: string
+  instrucaoDoPlano?: string
+  medicao?: boolean
+  testeDecidido?: { situacao?: string }
+}): string[] {
+  if (fase.medicao || fase.testeDecidido?.situacao === 'sem-teste') return []
+  return valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', fase.instrucaoDoPlano ?? fase.instrucao ?? ''))
+}
+
 /** O texto de onde saem os valores conferidos: o `teste` da fase e os casos que a instrução do plano lista. */
 export function textoParaValores(teste: string, instrucao: string): string {
   return [teste, ...casosDaInstrucao(instrucao)].join('\n')

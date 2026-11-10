@@ -64,7 +64,7 @@ import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
-import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, textoParaValores, valoresAusentesDoDiff, valoresCitadosNoTeste } from './valoresDoTeste'
+import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
 import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
@@ -5938,6 +5938,21 @@ export function comentarioPedeMudanca(texto: string): boolean {
 }
 
 /**
+ * 09/11 (REIN, proteger o rascunho): num projeto com cartão de merge, `sem_producao_motivo` fechava a atividade sem merge por decisão
+ * da própria Arquiteta ("a homologação já foi publicada pela fase 3") — o Jean aprovou um cartão de CONCLUSÃO, o 9d42579 ficou só na
+ * branch e precisou de outra atividade para chegar ao homolog. Homologação publicada não é merge. Com commit à frente da base, o
+ * motivo só vale depois de o Jean recusar o cartão de merge desta atividade. Exportada para o lab.
+ */
+export function recusaDoSemMergeSemRecusaDoJean(commitsAMergear: number, mergeRecusadoEm: string | undefined, rodadaDeTeste: boolean): string | null {
+  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm) return null
+  return (
+    'sem_producao_motivo recusado: neste projeto o merge é o cartão do Jean, e a branch tem commit à frente da base. Publicar na ' +
+    'homologação (ou em teste) NÃO substitui o merge — sem ele, o código provado fica só na branch. Chame concluir_atividade SEM ' +
+    'sem_producao_motivo: o cartão de merge abre, e se o Jean não quiser o merge agora ele recusa ali; só então conclua com o motivo.'
+  )
+}
+
+/**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
@@ -5952,8 +5967,12 @@ async function mergeComOkDoJean(
   suiteVermelhaAceita?: string
 ): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
-  if (motivo) return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
   const plano = planoDeMerge(opts, a)
+  if (motivo) {
+    const recusa = recusaDoSemMergeSemRecusaDoJean(plano.ok ? plano.alvos.length : 0, atividades.obterAtiva()?.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste)
+    if (recusa) return { ok: false, mensagem: recusa }
+    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
+  }
   if (!plano.ok) return plano
   const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
   if (!plano.alvos.length) {
@@ -6088,6 +6107,7 @@ async function mergeComOkDoJean(
     return { ok: false, mensagem: MENSAGEM_SEM_MERGE_NO_TESTE }
   }
   if (resposta.aprovado !== true) {
+    atividades.registrarMergeRecusado()
     return {
       ok: false,
       mensagem: `O Jean NÃO autorizou o merge. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta e as branches já estão publicadas. Faça o que ele pediu e chame concluir_atividade de novo; se ele pediu para não mergear agora, conclua com "sem_producao_motivo" dizendo isso.`
@@ -7825,7 +7845,7 @@ export function criarFerramentasArquiteta(
           }),
           // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
           pastaDaAtividade: atividade.pasta,
-          valoresDoTeste: valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', fase.instrucaoDoPlano ?? fase.instrucao ?? ''))
+          valoresDoTeste: valoresParaConferir(fase)
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -7906,7 +7926,7 @@ export function criarFerramentasArquiteta(
       // e o pacote os mostra um a um — a reexecução com complemento não os apaga, porque vêm de `instrucaoDoPlano`.
       const faseAgora = atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase
       const instrucaoDoPlano = faseAgora.instrucaoDoPlano ?? faseAgora.instrucao ?? ''
-      const ausentes = valoresAusentesDoDiff(valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', instrucaoDoPlano)), gitDiffHead(pastaDaFase).saida)
+      const ausentes = valoresAusentesDoDiff(valoresParaConferir({ ...faseAgora, teste: fase.teste, instrucaoDoPlano }), gitDiffHead(pastaDaFase).saida)
       const avisoDosValores = avisoDeValoresAusentes(ausentes)
       if (avisoDosValores) {
         opts.emitir({ event: 'valores-do-teste-ausentes', numero, valores: ausentes })
@@ -9995,7 +10015,7 @@ export function criarFerramentasArquiteta(
                 null,
                 false,
                 // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresCitadosNoTeste(textoParaValores(p.fase.teste ?? '', p.fase.instrucaoDoPlano ?? p.fase.instrucao ?? '')) },
+                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase) },
                 branchBase
               )
             })
@@ -10916,8 +10936,15 @@ ${saida.value.resultado}`
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
             const suiteDoFinal = tipo === 'final' ? suiteDoVeredito(r.resultado) : null
             if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
+            // 09/11 (REIN, levar o 9d42579 ao homolog): numa verificação sem arquivo tocado a trava já libera (`semCodigoAlterado`), mas
+            // este aviso dizia "ficam recusados" mesmo assim — a Arquiteta acreditou, perguntou ao Jean e abriu duas fases à toa.
+            // O aviso agora segue a trava: só aparece quando ela de fato vai recusar.
+            const ativaDepois = suiteDoFinal?.estado === 'nao-rodada' ? atividades.obterAtiva() : null
+            const travaDaSuite = ativaDepois
+              ? suiteDoReviewPendente(ativaDepois, 'pendente-ou-ok', undefined, { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, ativaDepois) })
+              : null
             const notaDaSuite =
-              suiteDoFinal?.estado === 'nao-rodada'
+              suiteDoFinal?.estado === 'nao-rodada' && travaDaSuite
                 ? `\n\n⚠ SUÍTE NÃO RODADA pelo revisor (${suiteDoFinal.texto}): liberar_publicacao e consolidar ficam recusados até uma fase de MEDIÇÃO rodar a suíte — acrescentar_fase com medicao: true (origem review; aceita mesmo depois da rodada de correção), teste com o comando da suíte entre crases.`
                 : suiteDoFinal?.estado === 'nao-declarada'
                   ? '\n\n⚠ O revisor não escreveu a linha "Suíte: …": não há prova de que a suíte rodou. Se ele não a rodou, acrescente uma fase de medição (medicao: true); liberar_publicacao só avisa neste caso.'

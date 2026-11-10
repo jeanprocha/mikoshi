@@ -295,5 +295,47 @@ console.log('\n(11) a fase do dev liga a VPN do projeto que declara "vpn": true'
   ok('o pedido do dev diz que log de comando (| tee) também não vai para /tmp', T.includes('log de comando (\\`| tee\\`'))
 }
 
+console.log('\n(12) sem_producao_motivo não pula o merge sem o Jean ter recusado o cartão')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const r = A.recusaDoSemMergeSemRecusaDoJean
+  ok('commit à frente e nenhuma recusa: recusa, e diz que homologação não é merge', typeof r(1, undefined, false) === 'string' && r(1, undefined, false).includes('NÃO substitui o merge'))
+  ok('...com o Jean tendo recusado o cartão de merge: o motivo vale', r(1, '2026-11-09T23:00:00.000Z', false) === null)
+  ok('...sem commit a mergear: o motivo vale', r(0, undefined, false) === null)
+  ok('...rodada de teste: segue o caminho dela', r(2, undefined, true) === null)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  const i = fonte.indexOf('O Jean NÃO autorizou o merge.')
+  ok('a recusa do cartão de merge fica gravada na atividade', i > 0 && fonte.slice(i - 150, i).includes('atividades.registrarMergeRecusado()'))
+  const home = mkdtempSync(join(dir, 'home-merge-'))
+  const raiz = join(home, 'atividades', 'lab-2026-11-09-m')
+  mkdirSync(raiz, { recursive: true })
+  writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug: 'lab-2026-11-09-m', apelido: 'lab', titulo: 'm', objetivo: 'm', estado: 'aguardando-merge', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [] }))
+  const S = await empacotar('src/main/atividades.ts', 'atividades-merge.mjs')
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {} })
+  svc.registrarMergeRecusado()
+  ok('registrarMergeRecusado grava mergeRecusadoEm no atividade.json', !!JSON.parse(readFileSync(join(raiz, 'atividade.json'), 'utf8')).mergeRecusadoEm)
+}
+
+console.log('\n(13) o aviso "SUÍTE NÃO RODADA" do review segue a trava')
+{
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('a nota da suíte só aparece quando suiteDoReviewPendente recusaria', fonte.includes("suiteDoFinal?.estado === 'nao-rodada' && travaDaSuite"))
+  const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-13.mjs')
+  const suite = { estado: 'nao-rodada', texto: 'não rodada (sem diff versionado)', em: '2026-11-10T00:35:18.565Z' }
+  ok('verificação cuja fase 1 é de ambiente, sem arquivo tocado: a trava libera', F.suiteDoReviewPendente({ tipo: 'verificacao', suiteDoReview: suite, pendencias: [], fases: [{ numero: 1, estado: 'ok' }] }, 'pendente-ou-ok') === null)
+}
+
+console.log('\n(14) fase de medição e fase sem-teste não conferem "valores do teste"')
+{
+  const V = await empacotar('src/main/valoresDoTeste.ts', 'valores.mjs')
+  const teste = 'HEAD igual a `9d42579` e 0 vermelhos em 2026-11-10'
+  ok('fase comum: os valores citados são conferidos', V.valoresParaConferir({ teste }).includes('9d42579') && V.valoresParaConferir({ teste }).includes('2026-11-10'))
+  ok('...fase de medição: nada a conferir', V.valoresParaConferir({ teste, medicao: true }).length === 0)
+  ok('...fase sem-teste: nada a conferir', V.valoresParaConferir({ teste, testeDecidido: { situacao: 'sem-teste' } }).length === 0)
+  ok('...fase "novo": confere', V.valoresParaConferir({ teste, testeDecidido: { situacao: 'novo' } }).length === 2)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('as três chamadas (dev, fase paralela, pacote do techlead) usam valoresParaConferir', (fonte.match(/valoresParaConferir\(/g) ?? []).length === 3 && !fonte.includes('valoresCitadosNoTeste(textoParaValores('))
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)
