@@ -335,3 +335,6 @@ No projeto com "vpn": true no preview.json, a VPN liga também antes de cada fas
 Com cartão de merge, `sem_producao_motivo` só fecha sem merge depois de o Jean recusar o cartão de merge: homologação publicada não é merge.
 O aviso "SUÍTE NÃO RODADA" do review só aparece quando a trava da suíte vai recusar.
 Fase de medição e fase `sem-teste` não conferem os "valores do teste".
+
+## 2026-11-10 08:12
+Na prova de tela, `clicar` e `esperar` por texto usam o elemento da frente: o texto igual coberto por gaveta ou modal não conta. Só coberto, o erro diz quem cobre.

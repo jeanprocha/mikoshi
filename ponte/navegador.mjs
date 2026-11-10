@@ -115,6 +115,42 @@ const visiveis = (pagina, alvo) => {
 }
 
 /**
+ * 10/11 (6.6 da REIN): "Padaria Pão Quente Teste C7" estava na sugestão do popover E na lista de OS atrás da gaveta. O `.first()`
+ * pegava o da lista (vem antes no DOM), coberto pela gaveta: o clique insistiu 12 s e falhou, e o `esperar` anterior passou em 20 ms
+ * antes de a sugestão existir. "Visível" para o Playwright é só "tem caixa" — coberto conta como visível. Aqui, cada candidato vira
+ * `topo` (recebe o ponteiro no centro), `fora` (centro fora da janela: o clique rola até ele, não dá para saber) ou `coberto`
+ * (outro elemento, que não é ele nem parente, recebe o ponteiro), com a descrição de quem cobre.
+ */
+async function camadasDosCandidatos(alvo) {
+  return alvo
+    .evaluateAll((els) =>
+      els.slice(0, 20).map((el) => {
+        const r = el.getBoundingClientRect()
+        const x = r.left + r.width / 2
+        const y = r.top + r.height / 2
+        if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return { estado: 'fora' }
+        const h = document.elementFromPoint(x, y)
+        if (!h || el === h || el.contains(h) || h.contains(el)) return { estado: 'topo' }
+        // quem cobre: a camada (diálogo, gaveta, popover) se houver, senão o próprio elemento
+        const camada = h.closest('[role="dialog"], dialog, [aria-modal="true"], [class*="drawer"], [class*="gaveta"], [class*="modal"], [class*="popover"]') ?? h
+        const tid = camada.getAttribute('data-testid')
+        const classe = typeof camada.className === 'string' ? camada.className.trim().split(/\s+/).slice(0, 2).join('.') : ''
+        const texto = String(camada.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 50)
+        return { estado: 'coberto', por: `<${camada.tagName.toLowerCase()}${classe ? ` .${classe}` : ''}${tid ? ` [data-testid=${tid}]` : ''}>${texto ? ` "${texto}"` : ''}` }
+      }),
+    )
+    .catch(() => [])
+}
+
+/** O candidato a usar: o primeiro `topo`, senão o primeiro `fora`; `null` quando todos estão cobertos (ou não há nenhum). */
+function escolherCandidato(camadas) {
+  const i = camadas.findIndex((c) => c.estado === 'topo')
+  if (i >= 0) return i
+  const j = camadas.findIndex((c) => c.estado === 'fora')
+  return j >= 0 ? j : null
+}
+
+/**
  * Roda a lista de passos (já com os placeholders trocados) até o primeiro que falhar. `registrar(i, patch)` atualiza o
  * resultado do passo `i`. Devolve `true` se todos deram certo.
  */
@@ -143,7 +179,7 @@ async function rodarOsPassos(ctx, lista) {
       let motivo = traduzir(e, passo, ctx)
       // 08/11 (6.4 da REIN): "não achei visível a tempo" era a tradução de QUALQUER espera estourada — o "Criar OS" estava na tela,
       // DESABILITADO (faltava o Logradouro), e a QA tentou outros textos às cegas 4 vezes. Agora o passo que falha diz o que achou.
-      if (passo.alvo && ['clicar', 'digitar', 'escolher'].includes(passo.acao) && /visível a tempo/.test(motivo)) {
+      if (passo.alvo && ['clicar', 'digitar', 'escolher'].includes(passo.acao) && /visível a tempo|intercepts pointer events/.test(motivo)) {
         const pagina = ctx.atual()
         const d = pagina ? await diagnosticarAlvo(pagina, passo.alvo) : null
         if (d) motivo = mascararTexto(d, ctx.segredos)
@@ -199,6 +235,12 @@ async function diagnosticarAlvo(pagina, alvoTexto) {
       .evaluate((x) => x.disabled === true || x.getAttribute('aria-disabled') === 'true' || !!x.closest('fieldset[disabled]'))
       .catch(() => false)
     if (desabilitado) return `achei ${rotulo} na tela, mas ele está DESABILITADO: o sistema não deixa usar agora (em geral falta preencher um campo obrigatório ou escolher algo antes). Não é seletor errado — preencha o que falta antes deste passo`
+    // 10/11 (6.6): a frase genérica escondia o "intercepts pointer events" do Playwright. Diga quem cobre.
+    const camadas = await camadasDosCandidatos(vis)
+    if (camadas.length && camadas.every((c) => c.estado === 'coberto')) {
+      const nVis = await vis.count()
+      return `achei ${rotulo} visível (${nVis}×), mas COBERTO por outra camada: ${camadas[0].por}. O texto que a pessoa vê na frente não é esse — use um alvo que só a camada da frente tem (css=… dentro dela, ou papel=button:…), ou feche a camada antes`
+    }
     return `achei ${rotulo} visível e habilitado, mas a ação não pegou a tempo (outro elemento por cima dele, ou a tela mudou no meio)`
   } catch {
     return null
@@ -360,10 +402,22 @@ async function executarPasso(ctx, p) {
     case 'clicar': {
       const alvo = visiveis(pagina, p.alvo)
       await alvo.first().waitFor({ state: 'attached', timeout: t })
+      // Espera (dentro do prazo do passo) um candidato que NÃO esteja coberto: a sugestão do popover chega depois do debounce e da
+      // Api, e até lá só existe o texto igual por trás da gaveta. Todos cobertos até o fim: clica no primeiro, e o erro diz quem cobre.
+      const fim = Date.now() + t
+      let camadas = await camadasDosCandidatos(alvo)
+      let i = escolherCandidato(camadas)
+      while (i === null && Date.now() < fim - 500) {
+        await dormir(250)
+        camadas = await camadasDosCandidatos(alvo)
+        i = escolherCandidato(camadas)
+      }
       const n = await alvo.count()
-      await alvo.first().click({ timeout: t })
+      await alvo.nth(i ?? 0).click({ timeout: Math.max(1000, fim - Date.now()) })
       await sossegar(ctx.atual())
-      return n > 1 ? { detalhe: `${n} correspondências visíveis; cliquei na primeira` } : {}
+      if (n <= 1) return {}
+      const cobertos = camadas.filter((c) => c.estado === 'coberto').length
+      return { detalhe: `${n} correspondências visíveis; cliquei na ${i === null || i === 0 ? 'primeira' : `${i + 1}ª`}${cobertos ? ` (${cobertos} coberta(s) por outra camada, ignorada(s))` : ''}` }
     }
     case 'digitar': {
       const campo = visiveis(pagina, p.alvo).first()
@@ -410,13 +464,21 @@ async function executarPasso(ctx, p) {
         // DOM, e o que a pessoa vê é o `innerText` (caixa alta por CSS, texto repartido em vários nós). Então, em alvo de TEXTO, a
         // espera alterna o localizador com a leitura por camadas (doca primeiro) — achado em qualquer um dos dois, passou.
         do {
+          // 10/11 (6.6): achar o texto só por trás de uma gaveta não é "apareceu" — passou em 20 ms com o popover ainda vazio. Com
+          // candidatos e todos cobertos, segue esperando (sem a leitura por camadas, que também leria o texto de trás).
+          let soCobertos = false
           try {
-            await visiveis(ctx.atual(), p.alvo).first().waitFor({ state: 'attached', timeout: Math.max(250, Math.min(1000, fim - Date.now())) })
-            return {}
+            const vis = visiveis(ctx.atual(), p.alvo)
+            await vis.first().waitFor({ state: 'attached', timeout: Math.max(250, Math.min(1000, fim - Date.now())) })
+            const camadas = await camadasDosCandidatos(vis)
+            if (!camadas.length || escolherCandidato(camadas) !== null) return {}
+            soCobertos = true
+            ultimoErro = new Error(`achei "${p.alvo}", mas só coberto por outra camada (${camadas.find((c) => c.por)?.por ?? '?'}) — o que a pessoa vê na frente não tem esse texto`)
+            await dormir(250)
           } catch (e) {
             ultimoErro = e
           }
-          if (alvo.ok && alvo.tipo === 'texto') {
+          if (!soCobertos && alvo.ok && alvo.tipo === 'texto') {
             try {
               const { texto } = await lerATelaPorCamadas(ctx.atual())
               if (textoConfere(texto, alvo.valor, { exato: alvo.exato })) return { detalhe: 'achado no texto visível da tela (leitura por camadas)' }

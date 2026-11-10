@@ -524,6 +524,14 @@ function servidor() {
       return html(`<h1>OS 1025</h1><div id="pend"></div>
 <script>fetch('/api/sessao').then(r=>r.json()).then(()=>fetch('/api/os/25',{headers:{Authorization:'Bearer tok-da-tela-999'}})).then(r=>r.json()).then(j=>{document.getElementById('pend').textContent='Pendência '+j.pendencia_ctrle.numero})</script>`)
     }
+    // 10/11 (6.6 da REIN): o mesmo nome na lista de OS (atrás) e na sugestão do popover da gaveta (na frente), que só chega 400 ms
+    // depois de digitar. `?sem=1`: a sugestão nunca chega — só sobra o texto coberto.
+    if (url.pathname === '/gaveta') {
+      const sem = url.searchParams.get('sem') === '1'
+      return html(`<ul><li><button onclick="document.getElementById('st').textContent='clicou na lista de trás'">Padaria Pão Quente Teste C7</button></li></ul>
+<div id="gaveta" class="drawer" style="position:fixed;inset:0;background:#fff"><label for="busca">Trocar cliente</label><input id="busca"><div id="sug"></div><div id="st"></div></div>
+<script>document.getElementById('busca').addEventListener('input',()=>{${sem ? '' : `setTimeout(()=>{document.getElementById('sug').innerHTML='<button class="resultado">Padaria Pão Quente Teste C7</button>';document.querySelector('.resultado').onclick=()=>{document.getElementById('st').textContent='escolheu a da gaveta'}},400)`}})</script>`)
+    }
     if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
     if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
@@ -926,6 +934,30 @@ try {
     const nenhuma = await rodar([{ acao: 'resposta', url: '/api/clientes/9', ms: 1500 }])
     const detN = nenhuma.r.passos.at(-1)?.detalhe ?? ''
     ok('R16: rota que a tela não chamou falha e lista as que ela chamou, sem a de sessão', nenhuma.r.ok === false && detN.includes('/api/os/25') && !detN.includes('/api/sessao'), detN)
+  }
+  // R17 — 10/11 (6.6 da REIN): texto igual atrás da gaveta. O clique e a espera usam o que está na frente; só coberto, o erro diz quem cobre.
+  {
+    const pasta = join(tmp, 'gaveta')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (url, passos, tetoMs = 30_000) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos: [{ acao: 'abrir', url: BASE + url }, ...passos], hosts: ['127.0.0.1'], tetoMs }, { playwright: PW })
+    }
+    const digitar = { acao: 'digitar', alvo: 'rotulo=Trocar cliente', texto: 'Padaria' }
+    const c = await rodar('/gaveta', [digitar, { acao: 'clicar', alvo: 'Padaria Pão Quente' }, { acao: 'conferir', texto: 'escolheu a da gaveta' }])
+    ok('R17: clicar sem esperar antes pega a sugestão da gaveta quando ela chega, não a linha coberta de trás', c.ok === true, JSON.stringify(c.passos.map((x) => x.detalhe ?? x.estado)))
+    ok('R17: ...e o detalhe diz que ignorou a coberta', (c.passos[2]?.detalhe ?? '').includes('coberta'), c.passos[2]?.detalhe)
+    const e = await rodar('/gaveta', [digitar, { acao: 'esperar', alvo: 'Padaria Pão Quente Teste C7', ms: 6000 }, { acao: 'conferir', texto: 'Padaria' }])
+    const msEspera = e.passos[2]?.ms ?? 0
+    ok('R17: esperar o texto só passa quando a sugestão da frente chega (não em 20 ms pela linha de trás)', e.ok === true && msEspera >= 300, `ms=${msEspera} ${JSON.stringify(e.passos.map((x) => x.detalhe ?? x.estado))}`)
+    const s = await rodar('/gaveta?sem=1', [digitar, { acao: 'clicar', alvo: 'Padaria Pão Quente' }])
+    const detS = s.passos.at(-1)?.detalhe ?? ''
+    ok('R17: só o texto coberto: o clique falha dizendo COBERTO e quem cobre (a gaveta), sem clicar atrás', s.ok === false && detS.includes('COBERTO') && detS.includes('drawer') && !detS.includes('clicou na lista'), detS)
+    const se = await rodar('/gaveta?sem=1', [digitar, { acao: 'esperar', alvo: 'Padaria Pão Quente Teste C7', ms: 2000 }])
+    const detSe = se.passos.at(-1)?.detalhe ?? ''
+    ok('R17: só o texto coberto: a espera falha dizendo que está coberto', se.ok === false && detSe.includes('coberto'), detSe)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))
