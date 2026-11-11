@@ -6,12 +6,79 @@
  * põe no prompt e no `estado_da_atividade` — e um projeto de uma pasta só fica
  * exatamente como antes. Pela porta que a VPS usa: o `arquiteta.bundle.mjs`.
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync as mkdtempSyncDoNode, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process'
+
+/*
+ * 10/11: esta bateria abre ~9.900 processos git (repositórios de verdade em cada caso). No Windows isso levava de 6 a 9 min e passava do
+ * teto da suíte; na VPS (Linux) a mesma bateria leva ~2 min. Por padrão ela roda LÁ: o `npm test` daqui envia os bundles e os scripts
+ * para uma pasta temporária, roda com `--na-vps` e apaga a pasta. `--aqui` (ou MULTI_REPO_AQUI=1) roda nesta máquina.
+ */
+const NA_VPS = process.argv.includes('--na-vps')
+const AQUI = process.argv.includes('--aqui') || process.env.MULTI_REPO_AQUI === '1'
+if (!NA_VPS && !AQUI) {
+  execSync('npm run --silent build:ponte', { stdio: 'inherit' })
+  const dirRemoto = `/tmp/mikoshi-teste-multi-repo-${process.pid}-${Date.now().toString(36)}`
+  const ssh = (cmd, input) => spawnSync('ssh', ['mikoshi', cmd], { input, encoding: input ? undefined : 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  let codigo = 1
+  try {
+    const tar = spawnSync('tar', ['cf', '-', '--exclude=ponte/node_modules', '--exclude=ponte/backup*', 'ponte', 'scripts/testar-multi-repo.mjs', 'scripts/apoio-spec-aprovada.mjs', 'package.json'], { maxBuffer: 256 * 1024 * 1024 })
+    if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
+    const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/projetos/mikoshi/node_modules ${dirRemoto}/node_modules`, tar.stdout)
+    if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
+    const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && ARQUITETA_BUNDLE=${dirRemoto}/ponte/arquiteta.bundle.mjs ENVELOPE_BUNDLE=${dirRemoto}/ponte/envelope.bundle.mjs timeout 300 node scripts/testar-multi-repo.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 330_000 })
+    process.stdout.write(r.stdout ?? '')
+    if (r.stderr) process.stderr.write(r.stderr)
+    codigo = r.status ?? 1
+    if (r.status === null) console.log(`✗ a execução na VPS não terminou (${r.error?.code ?? r.signal ?? 'sem código'})`)
+  } catch (e) {
+    console.log(`✗ execução na VPS: ${String(e.message ?? e)} — rode com --aqui para usar esta máquina`)
+  } finally {
+    // Só apaga o que é nosso: o nome tem de começar pelo prefixo do teste.
+    if (dirRemoto.startsWith('/tmp/mikoshi-teste-multi-repo-')) ssh(`rm -rf ${dirRemoto}`)
+  }
+  process.exit(codigo)
+}
+
+// A manutenção automática do git (gc/maintenance depois de commit, fetch e push) abria ~960 processos por rodada, em repositórios que
+// vivem segundos. Desligada para este processo e todos os git que ele (e a plataforma testada) abrir.
+{
+  const n = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  for (const [i, [k, v]] of [['maintenance.auto', 'false'], ['gc.auto', '0']].entries()) {
+    process.env[`GIT_CONFIG_KEY_${n + i}`] = k
+    process.env[`GIT_CONFIG_VALUE_${n + i}`] = v
+  }
+  process.env.GIT_CONFIG_COUNT = String(n + 2)
+}
+
+// Toda pasta temporária desta bateria sai no fim, mesmo quando um caso lança ou o processo recebe SIGTERM/SIGINT. Morto à força (o teto
+// do Windows mata sem aviso), sobra — e a próxima rodada varre as que têm o prefixo da bateria e mais de 30 min.
+const PREFIXOS_DESTA_BATERIA = ['mikoshi-multi-', 'mikoshi-um-repo-', 'mikoshi-merge-azure-', 'mikoshi-descricao-', 'mikoshi-paralela-brief-', 'mikoshi-uma-pasta-']
+const pastasCriadas = new Set()
+const mkdtempSync = (prefixo) => {
+  const p = mkdtempSyncDoNode(prefixo)
+  pastasCriadas.add(p)
+  return p
+}
+const apagarPastasCriadas = () => {
+  for (const p of pastasCriadas) rmSync(p, { recursive: true, force: true, maxRetries: 2 })
+  pastasCriadas.clear()
+}
+process.on('exit', apagarPastasCriadas)
+for (const sinal of ['SIGINT', 'SIGTERM']) process.on(sinal, () => process.exit(130))
+for (const nome of readdirSync(tmpdir())) {
+  if (!PREFIXOS_DESTA_BATERIA.some((p) => nome.startsWith(p))) continue
+  const p = join(tmpdir(), nome)
+  try {
+    if (Date.now() - statSync(p).mtimeMs > 30 * 60_000) rmSync(p, { recursive: true, force: true })
+  } catch {
+    /* outra rodada apagou antes */
+  }
+}
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
@@ -251,6 +318,35 @@ try {
      * — serve para fazer o checkout falhar DEPOIS do fetch), e o clone dentro
      * da pasta do projeto, com o environment/ fora do git.
      */
+    /**
+     * O molde do laboratório, montado com git uma vez por rodada: para api, web e ref, o origin bare com `homolog` e a tag `v1`, o
+     * repositório de trabalho que os criou (`tmp/`) e o clone em `rein/<nome>`, com o usuário configurado e o environment/ fora do git.
+     */
+    const MOLDE = { atual: '' }
+    const moldeDoLab = (g) => {
+      if (MOLDE.atual) return MOLDE.atual
+      const m = mkdtempSync(join(tmpdir(), 'mikoshi-multi-molde-'))
+      for (const nome of ['api', 'web', 'ref']) {
+        const bare = join(m, 'remotos', `${nome}.git`)
+        const t = join(m, 'tmp', nome)
+        mkdirSync(t, { recursive: true })
+        g(['init', '-q', '--bare', '-b', 'homolog', bare])
+        g(['init', '-q', '-b', 'homolog'], t)
+        writeFileSync(join(t, 'README.md'), `# ${nome}\n`)
+        g(['add', '.'], t)
+        g(['commit', '-q', '-m', 'um'], t)
+        g(['tag', 'v1'], t)
+        g(['push', '-q', bare, 'homolog', 'v1'], t)
+        const p = join(m, 'rein', nome)
+        g(['clone', '-q', bare, p])
+        g(['config', 'user.name', 'Teste'], p)
+        g(['config', 'user.email', 'teste@mikoshi.local'], p)
+        writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
+        mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
+      }
+      MOLDE.atual = m
+      return m
+    }
     const montar = (bases = {}, extra = {}, ajustar = (l) => l) => {
       const lab = mkdtempSync(join(tmpdir(), 'mikoshi-multi-branch-'))
       const proj = join(lab, 'rein')
@@ -265,24 +361,16 @@ try {
         'utf8'
       )
       const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+      // 10/11: os remotos e os clones saem de uma cópia do molde (git uma vez por rodada, não 30 processos por caso); só o `origin` de
+      // cada clone, que aponta para o molde, é reescrito para o remoto desta pasta.
+      cpSync(moldeDoLab(g), lab, { recursive: true })
       const lista = []
       for (const nome of ['api', 'web', 'ref']) {
-        const bare = join(lab, 'remotos', `${nome}.git`)
-        const t = join(lab, 'tmp', nome)
-        mkdirSync(t, { recursive: true })
-        g(['init', '-q', '--bare', '-b', 'homolog', bare])
-        g(['init', '-q', '-b', 'homolog'], t)
-        writeFileSync(join(t, 'README.md'), `# ${nome}\n`)
-        g(['add', '.'], t)
-        g(['commit', '-q', '-m', 'um'], t)
-        g(['tag', 'v1'], t)
-        g(['push', '-q', bare, 'homolog', 'v1'], t)
         const p = join(proj, nome)
-        g(['clone', '-q', bare, p])
-        g(['config', 'user.name', 'Teste'], p)
-        g(['config', 'user.email', 'teste@mikoshi.local'], p)
-        writeFileSync(join(p, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n')
-        mkdirSync(join(p, 'docs', '.IA', 'environment'), { recursive: true })
+        const cfg = join(p, '.git', 'config')
+        let texto = readFileSync(cfg, 'utf8')
+        for (const [de, para] of [[MOLDE.atual, lab], [MOLDE.atual.replace(/\\/g, '/'), lab.replace(/\\/g, '/')], [MOLDE.atual.replace(/\\/g, '\\\\'), lab.replace(/\\/g, '\\\\')]]) texto = texto.split(de).join(para)
+        writeFileSync(cfg, texto)
         writeFileSync(join(p, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ desenvolvimento: { host: 'x', pasta: p, branchBase: bases[nome] ?? 'homolog', ...(nome === 'api' ? { comandosDeTeste: ['node conferir.mjs'], comandosDeVerificacao: ['npm run excecoes:contar'] } : {}), ...(nome === 'web' ? { comandosDeVerificacao: ['npm run types:check', 'npm run lint'] } : {}) } }))
         lista.push({ nome, pasta: p, branchBase: 'homolog', ...(nome === 'ref' ? { somenteLeitura: true, protegidos: ['config/segredo.php'] } : {}), ...(nome === 'api' ? { protegidos: ['segredo.env'] } : {}) })
       }
@@ -870,20 +958,6 @@ try {
       } finally {
         L.limpar()
       }
-      // Outro laboratório: depois de um final, o seguinte vira síntese dos parciais, sem sessão nova.
-      const L2 = montar()
-      try {
-        await L2.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Docs e código', objetivo: 'mudar doc e um arquivo de código', branch: 'feat/codigo' })
-        await L2.chamar('definir_fases', { fases: [fase('readme da api', 'api'), fase('código do web', 'web')], ...PRONTO })
-        await L2.chamar('aprovar_plano', APROVAR)
-        writeFileSync(join(L2.proj, 'api', 'README.md'), '# api, só o texto\n')
-        writeFileSync(join(L2.proj, 'web', 'app.ts'), 'export const x = 1\n')
-        await L2.chamar('revisar_mudanca', { foco: 'a atividade: doc e código', caminhos: ['api/README.md', 'web/app.ts'], tipo: 'final' })
-        const f2 = L2.execucoes().filter((e) => e.pedido.includes('Este é o review FINAL')).at(-1)
-        ok('com um arquivo de código: o final roda o escopo aprovado', !!f2?.pedido.includes('ESCOPO DE TESTE aprovado') && !f2?.pedido.includes('NÃO rode a suíte'), f2?.pedido.slice(0, 600))
-      } finally {
-        L2.limpar()
-      }
     }
 
     console.log('(17) fase na pasta-raiz do projeto (repositorio "projeto"), só de documentação')
@@ -1421,16 +1495,7 @@ try {
           writeFileSync(join(L.proj, 'web', 'api', 'v1', 'clientes.php'), '<?php // rota\n')
           const dentro = await L.chamar('consolidar', { mensagem: 'feat: rota de clientes', arquivos: ['web/api/v1/clientes.php'] })
           ok('consolidar dentro da pasta de escrita: commita', !dentro.includes('só se escreve'), dentro.slice(0, 300))
-          await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
-          await L.chamar('observar_projeto', { objetivo: 'evidência', comandos: ['git log --oneline -1'], repositorio: 'web' })
-          await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'a rota entrou, visto no git log do web', achados: 'nada' })
-          const antes = naBase(L.lab, 'web')
-          const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
-          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
-          ok('repositório de outra equipe: o concluir abre o gate-merge (não é mais "o merge é seu, por PR")', !!gate && !L.perguntas.some((p) => p.tipo === 'gate-conclusao'), (gate?.texto ?? fim).slice(0, 400))
-          ok('repositório de outra equipe: com o ok, a base do remoto andou até a branch', naBase(L.lab, 'web') === L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web')) && naBase(L.lab, 'web') !== antes, fim.slice(0, 400))
-          const publicada = execFileSync('git', ['--git-dir', join(L.lab, 'remotos', 'web.git'), 'branch', '--list', 'feat/clientes'], { stdio: 'pipe' }).toString().trim()
-          ok('repositório de outra equipe: a branch da atividade está publicada', publicada.includes('feat/clientes'), publicada)
+          // O merge deste repositório (gate-merge, base que anda, branch publicada) é provado no (z3p-a), com a mesma configuração.
         } finally {
           L.limpar()
         }

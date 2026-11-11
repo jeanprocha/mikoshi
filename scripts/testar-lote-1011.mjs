@@ -140,5 +140,41 @@ console.log('\n(6) o passo medir: estilo calculado e rolagem horizontal')
   ok('a QA é orientada a provar estilo e largura com medir (não mais "não testável")', d.includes('ESTILO E LARGURA') && d.includes('semRolagem: true'))
 }
 
+console.log('\n(7) avaliação de 10/11 à noite: preview do cartão, suíte na QA, publicação depois do review')
+{
+  const R = await empacotar('src/main/receitaDePublicacao.ts', 'receita.mjs')
+  const P = await empacotar('src/main/publicacaoNoAr.ts', 'noar.mjs')
+  const codigo = { nome: 'Abas no cabeçalho', instrucao: 'mexe na OsNova.vue' }
+  const publica = { nome: 'Publicar o Web na homologação', instrucao: 'publicar_no_ambiente com o build', tipo: 'ambiente' }
+  ok('publicação antes do review: recusada, mandando entregar_para_revisao', (R.recusaDePublicacaoAntesDoReview({ fases: [codigo, publica] }) ?? '').includes('entregar_para_revisao'))
+  ok('...depois de liberada pela Arquiteta: passa', R.recusaDePublicacaoAntesDoReview({ fases: [codigo, publica], revisaoDoCodigo: { entregueEm: 'x', liberadaEm: 'y' } }) === null)
+  ok('...com review final já gravado (atividade antiga): passa', R.recusaDePublicacaoAntesDoReview({ fases: [codigo, publica], totalReviewsFinais: 1 }) === null)
+  ok('...plano só de ambiente (republicar): passa', R.recusaDePublicacaoAntesDoReview({ fases: [publica] }) === null)
+  ok('...plano sem fase de publicação: passa', R.recusaDePublicacaoAntesDoReview({ fases: [codigo] }) === null)
+  ok('as duas ferramentas de publicação usam a regra (push e plano no ambiente)', (fonte.match(/recusaDePublicacaoAntesDoReview\(/g) ?? []).length === 2)
+
+  const fase = (n, iso, extra = {}) => ({ numero: n, nome: `f${n}`, estado: 'ok', concluidaEmIso: iso, arquivosTocados: ['src/x.vue'], ...extra })
+  const pub = (em, extra = {}) => ({ em, atividade: 's', ambiente: 'homologacao', tipo: 'publicação', comando: 'troca de pasta', ok: true, ...extra })
+  const emDia = P.ambienteDeTesteEmDia({ entradasDoIndice: [pub('2026-11-10T20:50:00Z')], fases: [fase(1, '2026-11-10T20:20:00Z'), fase(4, '2026-11-10T20:45:00Z')], slug: 's' })
+  ok('homologação publicada depois da última fase: em dia (o cartão não sobe preview)', emDia?.ambiente === 'homologacao', JSON.stringify(emDia))
+  ok('fase de código depois da publicação: não está em dia', P.ambienteDeTesteEmDia({ entradasDoIndice: [pub('2026-11-10T20:50:00Z')], fases: [fase(1, '2026-11-10T20:55:00Z')], slug: 's' }) === null)
+  ok('sem publicação: não está em dia', P.ambienteDeTesteEmDia({ entradasDoIndice: [], fases: [fase(1, '2026-11-10T20:20:00Z')], slug: 's' }) === null)
+  ok('publicação na produção não conta', P.ambienteDeTesteEmDia({ entradasDoIndice: [pub('2026-11-10T20:50:00Z', { ambiente: 'producao' })], fases: [fase(1, '2026-11-10T20:20:00Z')], slug: 's' }) === null)
+  const dois = [fase(1, '2026-11-10T20:20:00Z', { repositorio: 'Ctrle7Api' }), fase(2, '2026-11-10T20:25:00Z', { repositorio: 'Ctrle7Web' })]
+  ok('dois repositórios e só o Web publicado: não está em dia', P.ambienteDeTesteEmDia({ entradasDoIndice: [pub('2026-11-10T20:50:00Z', { repositorios: ['Ctrle7Web'] })], fases: dois, slug: 's' }) === null)
+  ok('...os dois publicados: em dia', P.ambienteDeTesteEmDia({ entradasDoIndice: [pub('2026-11-10T20:40:00Z', { repositorios: ['Ctrle7Api'] }), pub('2026-11-10T20:50:00Z', { repositorios: ['Ctrle7Web'] })], fases: dois, slug: 's' }) !== null)
+  const g = fonte.indexOf('async function previewParaOGate')
+  ok('o preview do cartão consulta a homologação em dia ANTES de subir', g > 0 && fonte.indexOf('ambienteDeTesteEmDia(', g) > g && fonte.indexOf('ambienteDeTesteEmDia(', g) < fonte.indexOf('subirPreview(', g))
+
+  ok('a entrega à QA adianta a suíte que envelheceu', /entregar_para_qa[\s\S]{0,300}adiantarSuitesVelhas\(opts, atividades, depois\)/.test(fonte))
+  const m = fonte.indexOf('const adiantadas = SUITES_ADIANTADAS.get(a.slug)')
+  ok('o merge espera a suíte adiantada antes de decidir o que falta medir', m > 0 && m < fonte.indexOf('const velha = reposComSuiteVelha(atividades.obterAtiva() ?? a, temSuite)'))
+  const at = readFileSync(join(process.cwd(), 'src', 'main', 'atividades.ts'), 'utf8')
+  ok('a medida adiantada vale pela hora de INÍCIO (correção no meio a deixa velha)', at.includes('em: iniciadaEm ?? new Date().toISOString()') && fonte.includes('registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split'))
+  const base = { suiteDoReview: { estado: 'rodada', em: '2026-11-10T20:34:00Z' }, fases: [fase(4, '2026-11-10T20:45:00Z', { repositorio: 'Ctrle7Web' })] }
+  ok('suíte iniciada ANTES de uma correção não cobre a correção', F.reposComSuiteVelha({ ...base, suitesMedidas: [{ repositorio: 'Ctrle7Web', codigo: 0, em: '2026-11-10T20:44:00Z' }] }, () => true).faltam.includes('Ctrle7Web'))
+  ok('...iniciada depois da última fase cobre', F.reposComSuiteVelha({ ...base, suitesMedidas: [{ repositorio: 'Ctrle7Web', codigo: 0, em: '2026-11-10T20:50:00Z' }] }, () => true).faltam.length === 0)
+}
+
 console.log(`\n${total - falhas}/${total} ok`)
 process.exit(falhas ? 1 : 0)

@@ -69,6 +69,23 @@ export function revisaoAntesDaPublicacao(fases: readonly Pick<FaseParaAReceita, 
   return fases.some(ehFaseDePublicacao)
 }
 
+/**
+ * 10/11 (REIN, abas e fichário da Nova OS): o techlead publicou na homologação ANTES do review final em duas de três atividades, e
+ * publicou de novo depois das correções — a plataforma só barrava na entrega à QA. Aqui a publicação (o push e o plano no ambiente)
+ * é recusada enquanto há fase de código e o review do código não liberou a publicação. Plano só de ambiente (republicar) não tem o
+ * que revisar e passa; review final já gravado (atividade antiga, sem `revisaoDoCodigo`) também.
+ */
+export function recusaDePublicacaoAntesDoReview(a: {
+  fases: readonly (Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'> & { documentacao?: boolean; medicao?: boolean })[]
+  revisaoDoCodigo?: { liberadaEm?: string }
+  totalReviewsFinais?: number
+}): string | null {
+  if (!revisaoAntesDaPublicacao(a.fases) || a.revisaoDoCodigo?.liberadaEm || (a.totalReviewsFinais ?? 0) > 0) return null
+  const deCodigo = a.fases.some((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao)
+  if (!deCodigo) return null
+  return 'o review do código vem ANTES de publicar (o plano tem fase de publicação): com as fases de código ok, chame entregar_para_revisao. Publicado antes, as correções do review obrigam a publicar de novo. Depois que a Arquiteta liberar a publicação, faça o push e a fase de ambiente.'
+}
+
 export const PUBLICA = /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i
 /** A régua de "esta fase é de build": nome+instrução. Exportada porque o plano de publicação (F2) a usa para aceitar o plano antigo. */
 export const BUILD = /\b(?:build|npm run build|vite build|compil(?:ar|e|a[çc][ãa]o)|dist\/)/i

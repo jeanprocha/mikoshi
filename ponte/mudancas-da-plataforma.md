@@ -346,3 +346,7 @@ Prova de tela tem o passo `janela` (largura em px, ex.: 390).
 
 ## 2026-11-10 21:40
 Prova de tela tem o passo `medir`: com `alvo`, o estilo calculado do elemento (tamanho, cor, caixa, borda); sem alvo, a rolagem horizontal da página, e `semRolagem: true` falha se houver.
+
+## 2026-11-10 23:30
+Com fase de publicação no plano, o push e a publicação só depois do review do código. A suíte que envelheceu depois do review roda já na entrega à QA.
+O cartão de merge não sobe preview quando a homologação já tem o código final da atividade: teste lá.

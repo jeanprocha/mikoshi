@@ -42,7 +42,7 @@ import { lerAmbientes } from './ambientes'
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
-import { contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada } from './publicacaoNoAr'
+import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada } from './publicacaoNoAr'
 import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
@@ -67,7 +67,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -5655,6 +5655,17 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
     return `\n\n**Preview:** não subiu — ${String(err)}`
   }
   if (!config) return ''
+  // 10/11: com a homologação já no código final desta atividade, o preview (341 s a cada cartão) não mostra nada que ela não mostre.
+  if (opts.base) {
+    let entradas: EntradaDoIndice[] = []
+    try {
+      entradas = entradasDaAtividade(opts.base, opts.projeto.apelido, a.slug, { existsSync, readFileSync })
+    } catch {
+      entradas = []
+    }
+    const emDia = ambienteDeTesteEmDia({ entradasDoIndice: entradas, fases: a.fases, slug: a.slug })
+    if (emDia) return `\n\n**Preview:** não subi — \`${emDia.ambiente}\` já tem o código final desta atividade (publicação das ${horaLocal(emDia.em)}); teste lá.`
+  }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return `\n\n**Preview:** não subiu — o repositório "${config.repositorio}" do preview.json não existe neste projeto`
   // Cada repositório na branch da atividade; o que ela não tocou, na base dele.
@@ -5968,6 +5979,43 @@ export function recusaDoSemMergeSemRecusaDoJean(commitsAMergear: number, mergeRe
  * código EM PARALELO ao review final (a da Api leva ~5 min, o review ~9): o vermelho chega junto do veredito, a tempo da correção, e a
  * medida vale no merge se nada mudar depois (`suiteJaMedida`). Os testes rodam no contêiner de teste da ficha, com banco próprio.
  */
+/** O repositório (ou o projeto, sem nome) tem comando de suíte declarado. */
+function temSuiteNoRepositorio(opts: OpcoesArquiteta, atividades: AtividadeService, nome: string | undefined): boolean {
+  const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
+  return comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta).length > 0
+}
+
+/** As suítes adiantadas na entrega à QA, por atividade: o merge espera por elas antes de decidir se precisa rodar de novo. */
+const SUITES_ADIANTADAS = new Map<string, Promise<void>[]>()
+
+/**
+ * 10/11 (REIN, abas, fichário e Novo cliente): a suíte que envelheceu depois do review (as correções dele) rodava no fechamento, ~2,5
+ * min com o Jean esperando o cartão. Na entrega à QA o código já é o final; ela começa ali, em segundo plano, e a medida vale pela hora
+ * de início (`iniciadaEm`). Correção que vier no meio a deixa velha, e o merge roda de novo, como antes.
+ */
+function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade): void {
+  const velha = reposComSuiteVelha(a, (nome) => temSuiteNoRepositorio(opts, atividades, nome))
+  for (const nome of velha.faltam) {
+    if (suiteJaMedida(a, nome, velha.ultimas[nome] ?? '')) continue
+    const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
+    const pasta = repo?.pasta ?? opts.projeto.pasta
+    const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
+    if (!comando) continue
+    const iniciadaEm = new Date().toISOString()
+    const inicio = Date.now()
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true })
+    const p = executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
+      .then(({ saida, codigo }) => {
+        const ms = Date.now() - inicio
+        if (atividades.obterAtiva()?.slug !== a.slug) return
+        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true })
+      })
+      .catch(() => undefined)
+    SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
+  }
+}
+
 function iniciarSuitesInteiras(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -6024,13 +6072,16 @@ async function mergeComOkDoJean(
   if (foraDoCommit) return { ok: false, mensagem: `Antes do cartão de merge: ${foraDoCommit} A atividade continua aberta.` }
   const reloads = Object.entries(a.reloadsPendentes ?? {})
   if (reloads.length) return { ok: false, mensagem: `Antes do cartão de merge: falta o reload em ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}, e a prova na tela não vale sem ele. Peça ao Jean por executar_no_ambiente. A atividade continua aberta.` }
-  const temSuite = (nome: string | undefined): boolean => {
-    const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
-    return comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta).length > 0
+  const temSuite = (nome: string | undefined): boolean => temSuiteNoRepositorio(opts, atividades, nome)
+  // 10/11: a suíte adiantada na entrega à QA termina antes de decidir o que falta medir.
+  const adiantadas = SUITES_ADIANTADAS.get(a.slug)
+  if (adiantadas?.length) {
+    await Promise.all(adiantadas)
+    SUITES_ADIANTADAS.delete(a.slug)
   }
   // 08/11 (6.4 da REIN): a suíte que envelheceu depois do review é medida AQUI, pela plataforma — antes era a fase de medição (uma perna
   // de techlead e dev só para o `npm test`, mais uma perna nova de fechamento: ~9,5 min por uma medida de 2,6). Vermelha, volta à Arquiteta.
-  const velha = reposComSuiteVelha(a, temSuite)
+  const velha = reposComSuiteVelha(atividades.obterAtiva() ?? a, temSuite)
   for (const nome of velha.faltam) {
     const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
     const pasta = repo?.pasta ?? opts.projeto.pasta
@@ -8033,6 +8084,11 @@ export function criarFerramentasArquiteta(
     }
     const problemaPorque = validarTetos({ porque }, { porque: [10, 600, undefined, 'diga em duas ou três frases o que o plano publica e por quê.'] })
     if (problemaPorque) return recusa(problemaPorque)
+    {
+      const ativa = atividades.obterAtiva()
+      const antesDoReview = ativa ? recusaDePublicacaoAntesDoReview(ativa) : null
+      if (antesDoReview) return recusa(`recusado antes de perguntar ao Jean — nada foi enviado: ${antesDoReview}`)
+    }
     let mod: ModuloDoPlano
     try {
       mod = await import(CAMINHO_AMBIENTE_MJS)
@@ -11911,7 +11967,12 @@ ${saida.value.resultado}`
         }
       ),
 
-      tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => resposta(entregarParaQaDoTechlead(agentes))),
+      tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => {
+        const r = entregarParaQaDoTechlead(agentes)
+        const depois = atividades.obterAtiva()
+        if (depois?.estado === 'qa') adiantarSuitesVelhas(opts, atividades, depois)
+        return resposta(r)
+      }),
 
       // 04/11 (item 5): "a terceira só com o Jean" não tinha caminho no código. O cartão é o ok dele; a rodada só abre com o clique.
       tool(
@@ -12755,6 +12816,8 @@ ${saida.value.resultado}`
         async ({ mensagem, repositorio, arquivos }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          const antesDoReview = recusaDePublicacaoAntesDoReview(a)
+          if (antesDoReview) return erro(`nada foi commitado nem enviado: ${antesDoReview}`)
           const r = publicarCodigoDaAtividade(opts, a, mensagem, arquivos, repositorio)
           if (r.ok) opts.emitir({ event: 'codigo-publicado', repositorio: repositorio ?? null, resumo: r.mensagem.slice(0, 300) })
           return r.ok ? texto(r.mensagem) : erro(r.mensagem)

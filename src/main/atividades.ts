@@ -3145,10 +3145,13 @@ export class AtividadeService {
   }
 
   /** 08/11: a suíte que a plataforma rodou no fechamento (ver `Atividade.suitesMedidas`). */
-  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string }): void {
+  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; iniciadaEm?: string }): void {
     const a = this.obterAtiva()
     if (!a) return
-    a.suitesMedidas = [...(a.suitesMedidas ?? []), { ...m, resumo: m.resumo.slice(-800), em: new Date().toISOString() }]
+    // `iniciadaEm` (10/11): a suíte adiantada na QA pode terminar DEPOIS de uma fase de correção que começou no meio dela — a medida
+    // vale pela hora em que começou, senão cobriria um código que ela não rodou.
+    const { iniciadaEm, ...resto } = m
+    a.suitesMedidas = [...(a.suitesMedidas ?? []), { ...resto, resumo: m.resumo.slice(-800), em: iniciadaEm ?? new Date().toISOString() }]
     this.salvar(a)
   }
 

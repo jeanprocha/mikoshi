@@ -288,3 +288,19 @@ export function publicacaoDefasada(args: {
         'Se o Jean decidiu deixar a publicação para depois, registre essa decisão com registrar_pendencias (título ou motivo dizendo "publicação") e chame concluir_atividade de novo.'
   return { defasada: true, mensagem, ultimaPublicacao, fasesDepois, liberadaPor: null, envioDiferente: null }
 }
+
+/**
+ * 10/11 (REIN, abas, fichário e Novo cliente da Nova OS): o cartão de merge subia um preview em TODA atividade (341 s: cópia do banco
+ * vencida e build do Web) com o mesmo código já publicado na homologação, que é onde o Jean testa. Aqui se decide se o ambiente de
+ * teste já tem o código final: há publicação ok desta atividade fora da produção, nenhuma fase de código ok depois dela (a mesma régua
+ * de `publicacaoDefasada`, sem pendência que libere) e, com mais de um repositório tocado, cada um com publicação própria registrada.
+ */
+export function ambienteDeTesteEmDia(args: { entradasDoIndice: readonly EntradaDePublicacao[]; fases: readonly FaseParaPublicacao[]; slug: string }): { ambiente: string; em: string } | null {
+  const defasagem = publicacaoDefasada({ entradasDoIndice: args.entradasDoIndice, fases: args.fases, slug: args.slug, para: 'qa' })
+  const ultima = defasagem.ultimaPublicacao
+  if (!ultima || defasagem.defasada || defasagem.fasesDepois.length) return null
+  if (/produ/i.test(ultima.ambiente)) return null
+  const repos = [...new Set(args.fases.filter(ehFaseDeCodigoOk).map((f) => f.repositorio ?? ''))]
+  if (repos.length > 1 && repos.some((r) => !r || !ultimaPublicacaoDoRepositorio(args.entradasDoIndice, args.slug, r))) return null
+  return { ambiente: ultima.ambiente, em: ultima.em }
+}

@@ -45,6 +45,7 @@ const DEPENDEM_DA_VPS = [
   'linha-do-tempo',
   'memoria-trabalho',
   'mente',
+  'multi-repo',
   'navegador',
   'miniatura',
   'producao-autonoma',
@@ -56,9 +57,10 @@ const DEPENDEM_DA_VPS = [
 ]
 
 const TETO_MS = 5 * 60 * 1000
-/** As suítes que passam do teto comum sem defeito: o multi-repo monta remotos git de verdade em cada caso (5m27s em 01/11). */
+/** As suítes que passam do teto comum sem defeito. */
 // 08/11: o navegador real na VPS ganhou casos (diagnóstico da falha, sessão guardada) e passou de 5 min; o juiz chama o modelo de verdade.
-const TETO_POR_SUITE = { 'multi-repo': 10 * 60 * 1000, navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000 }
+// 10/11: o multi-repo saiu daqui — ~9.900 processos git levavam 6 a 9 min no Windows e estouravam os 10 min; agora roda na VPS (~2 min).
+const TETO_POR_SUITE = { navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000 }
 
 function analisarArgv(argv) {
   const opcoes = { so: null, pular: [], rapido: false }
