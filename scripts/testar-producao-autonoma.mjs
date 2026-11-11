@@ -27,7 +27,8 @@ import { join, dirname } from 'path'
 import { pathToFileURL, fileURLToPath } from 'url'
 
 const RAIZ = join(dirname(fileURLToPath(import.meta.url)), '..')
-execFileSync('npm', ['run', 'build:ponte:arquiteta'], { cwd: RAIZ, stdio: 'pipe', shell: process.platform === 'win32' })
+// Com a suíte inteira (`npm test`), os bundles já foram feitos uma vez no começo — refazer aqui disputaria o arquivo com as outras suítes.
+if (!process.env.MIKOSHI_BUNDLES_PRONTOS) execFileSync('npm', ['run', 'build:ponte:arquiteta'], { cwd: RAIZ, stdio: 'pipe', shell: process.platform === 'win32' })
 const { criarBranchDaAtividade, verificarProducaoAoConcluir } = await import(
   pathToFileURL(join(RAIZ, 'ponte', 'arquiteta.bundle.mjs')).href
 )

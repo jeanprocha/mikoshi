@@ -40,7 +40,7 @@ import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 // encontra o `node_modules` do projeto, e `@anthropic-ai/claude-agent-sdk`
 // (external no bundle de agent.ts) dá ERR_MODULE_NOT_FOUND. `dist-teste/` já
 // está no `.gitignore`, reservado para saída descartável de teste.
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 
 /** Bundla um .ts do main num .mjs isolado, para importar sem subir o Electron. */

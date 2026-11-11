@@ -4647,10 +4647,14 @@ export function criarRevisorDeFundo(
       // rodada 4h, G.25 §14): o que não terminar dentro dele entra no
       // pedido do final como "parcial pendente, não sintetizado"
       // (`revisar_mudanca`, mais abaixo).
+      // 10/11: o relógio do teto é desligado quando o parcial termina antes (pendente, segurava o processo até o fim do teto).
+      let relogio: ReturnType<typeof setTimeout> | undefined
       return Promise.race([
         emAndamento.promessa.then(() => true).catch(() => true),
-        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs))
-      ])
+        new Promise<boolean>((resolve) => {
+          relogio = setTimeout(() => resolve(false), timeoutMs)
+        })
+      ]).finally(() => clearTimeout(relogio))
     },
     estadoDesdeUltimoFinal() {
       // G.25 §13 (rodada 4g, item 1a/1b): percorre `fasesDesdeUltimoFinal`

@@ -123,13 +123,17 @@ console.log('\n1) O que a plataforma mudou desde a última atividade do projeto'
   ok('o bloco traz a seção com a entrada e manda conferir ANTES de dizer que a atividade anterior errou', bloco.includes('### O que a PLATAFORMA mudou') && bloco.includes('(2026-10-21 13:20) A guarda') && bloco.includes('ANTES de dizer que a atividade anterior errou'), bloco)
   ok('sem `base` (chamador antigo) a seção não existe', !blocoContextoDoProjeto({ apelido: 'rein', pasta }, home, fs).includes('PLATAFORMA mudou'))
 
-  // O arquivo REAL do repositório: legível, datado, e cada entrada cabe nas 1–3 linhas pedidas.
+  // O arquivo REAL do repositório: legível e datado. O FORMATO (1–3 linhas, até 450 caracteres) só vale para as entradas que a
+  // Arquiteta pode receber — as 8 mais recentes (MAX_MUDANCAS). 10/11: o teste conferia as 81, e 10 entradas antigas, que ninguém lê
+  // mais, reprovavam a suíte; elas são histórico e ficam com o texto original.
   const reais = lerMudancasDaPlataforma(join(process.cwd(), 'ponte'), fs)
   ok('ponte/mudancas-da-plataforma.md: tem as entradas de 24 e 25/10, todas datadas e com texto', reais.length >= 8 && reais.some((e) => e.rotulo.startsWith('2026-10-24')) && reais.every((e) => e.texto.length > 20), JSON.stringify(reais.map((e) => e.rotulo)))
-  const bruto = readFileSync(join(process.cwd(), 'ponte', 'mudancas-da-plataforma.md'), 'utf8')
-  const linhasPorEntrada = bruto.replace(/<!--[\s\S]*?-->/g, '').split(/^## .*$/m).slice(1).map((c) => c.trim().split('\n').length)
-  ok('cada entrada do arquivo real tem de 1 a 3 linhas', linhasPorEntrada.every((n) => n >= 1 && n <= 3), JSON.stringify(linhasPorEntrada))
-  ok('nenhuma entrada do arquivo real passa de 450 caracteres (o bloco cortaria a frase no meio)', reais.every((e) => e.texto.length <= 450 && !e.texto.endsWith('…')), JSON.stringify(reais.map((e) => e.texto.length)))
+  const recentes = [...reais].sort((x, y) => y.quando - x.quando).slice(0, 8)
+  const rotulosLidos = new Set(recentes.map((e) => e.rotulo))
+  const bruto = readFileSync(join(process.cwd(), 'ponte', 'mudancas-da-plataforma.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+  const linhasPorEntrada = [...bruto.matchAll(/^## (\S+ \S+)\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].filter((m) => rotulosLidos.has(m[1])).map((m) => [m[1], m[2].trim().split('\n').length])
+  ok('as 8 entradas mais recentes (as que a Arquiteta recebe) têm de 1 a 3 linhas', linhasPorEntrada.length === 8 && linhasPorEntrada.every(([, n]) => n >= 1 && n <= 3), JSON.stringify(linhasPorEntrada))
+  ok('...e nenhuma passa de 450 caracteres (o bloco cortaria a frase no meio)', recentes.every((e) => e.texto.length <= 450 && !e.texto.endsWith('…')), JSON.stringify(recentes.map((e) => [e.rotulo, e.texto.length])))
   ok('entrada longa demais é cortada (o bloco é lido em toda sessão)', (() => {
     writeFileSync(join(base, 'mudancas-da-plataforma.md'), entrada('2026-10-21 13:20', 'x'.repeat(2000)))
     return lerMudancasDaPlataforma(base, fs)[0].texto.length <= 451

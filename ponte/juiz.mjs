@@ -1131,7 +1131,11 @@ export function iniciarJuiz({
     if (pendentes === 0) return
     const teto = TIMEOUT_FECHAR_MS
     let esgotou = false
-    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(() => { esgotou = true; resolve() }, teto))])
+    let relogio
+    await Promise.race([fila.catch(() => {}), new Promise((resolve) => { relogio = setTimeout(() => { esgotou = true; resolve() }, teto) })])
+    // 10/11: o relógio do teto ficava pendente depois de o juiz terminar, e o processo só saía 6 min depois (o teste do juiz levava 360 s
+    // por isso; na ponte, o processo que fecha o juiz também ficava de pé até o teto).
+    clearTimeout(relogio)
     if (esgotou && pendentes > 0) emitir?.({ event: 'juiz-erro', mensagem: `tempo esgotado (${Math.round(teto / 1000)} s): o processo saiu antes de o juiz terminar` })
   }
 

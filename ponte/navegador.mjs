@@ -58,8 +58,13 @@ import {
 } from './navegador.bundle.mjs'
 
 const ACESSOS = process.env.AMBIENTE_ACESSOS_DIR || join(homedir(), 'acessos')
-/** Tempo que um passo espera o elemento aparecer, antes de dizer que não achou. */
-const ESPERA_DO_PASSO_MS = 12_000
+/**
+ * Tempo que um passo espera o elemento aparecer, antes de dizer que não achou; e quanto a conferência do login espera a entrada.
+ * As variáveis existem só para o teste (`testar-navegador`): as páginas dele respondem em milissegundos, e os casos de FALHA esperavam o
+ * prazo inteiro (11 casos de login × 20 s eram 260 dos 333 s da bateria). Sem elas, os prazos de sempre — o C7 de verdade é lento.
+ */
+const ESPERA_DO_PASSO_MS = Number(process.env.NAVEGADOR_ESPERA_DO_PASSO_MS) || 12_000
+const ESPERA_DA_ENTRADA_MS = Number(process.env.NAVEGADOR_ESPERA_DA_ENTRADA_MS) || 20_000
 /** Depois de clicar/abrir, quanto esperar a rede sossegar (SPA): só um teto, nunca uma exigência. */
 const SOSSEGO_MS = 2_000
 
@@ -1023,7 +1028,7 @@ export async function executarTela(entrada, { playwright } = {}) {
         }
         const indiceFinal = indiceDaConferencia
         const inicioConferencia = Date.now()
-        const { entrou, violacao } = await conferirQueEntrou(20_000)
+        const { entrou, violacao } = await conferirQueEntrou(ESPERA_DA_ENTRADA_MS)
         if (!entrou && violacao) {
           ctx.bloqueio = 'login'
           Object.assign(resultados[indiceFinal], { estado: 'falhou', ms: Date.now() - inicioConferencia, detalhe: violacao })

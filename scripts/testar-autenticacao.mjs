@@ -41,7 +41,7 @@ import { pathToFileURL } from 'node:url'
 import { WebSocket } from 'ws'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 
 /** Mesmo padrão de `testar-transporte.mjs`/`testar-persona.mjs`: o bundle

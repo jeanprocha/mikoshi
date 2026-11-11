@@ -26,7 +26,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const raiz = process.cwd()
-const DIST_TESTE = join(raiz, 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(raiz, 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 const dir = mkdtempSync(join(DIST_TESTE, 'provas-'))
 

@@ -458,7 +458,7 @@ if (!NA_VPS) {
       if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
       const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/mikoshi-ponte/node_modules ${dirRemoto}/node_modules`, tar.stdout)
       if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
-      const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && NAVEGADOR_DIR=. timeout 420 node testar-navegador.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 450_000 })
+      const r = spawnSync('ssh', ['mikoshi', `cd ${dirRemoto} && NAVEGADOR_DIR=. NAVEGADOR_ESPERA_DO_PASSO_MS=3000 NAVEGADOR_ESPERA_DA_ENTRADA_MS=4000 timeout 420 node testar-navegador.mjs --na-vps`], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 450_000 })
       process.stdout.write(r.stdout ?? '')
       if (r.stderr) process.stderr.write(r.stderr)
       const linhas = (r.stdout ?? '').split('\n')

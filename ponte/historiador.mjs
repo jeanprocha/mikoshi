@@ -576,7 +576,10 @@ export function iniciarHistoriador({ pasta, arquivoSessao, emitir, modelo = 'cla
   /** Espera a fila esvaziar antes do `processo-fim` — nunca mais que `TIMEOUT_FECHAR_MS`. */
   async function fechar() {
     if (pendentes === 0) return
-    await Promise.race([fila.catch(() => {}), new Promise((resolve) => setTimeout(resolve, TIMEOUT_FECHAR_MS))])
+    // 10/11: o relógio do teto é desligado quando a fila esvazia antes — pendente, ele segurava o processo vivo até o fim do teto.
+    let relogio
+    await Promise.race([fila.catch(() => {}), new Promise((resolve) => { relogio = setTimeout(resolve, TIMEOUT_FECHAR_MS) })])
+    clearTimeout(relogio)
   }
 
   return { aoMarco, fechar }

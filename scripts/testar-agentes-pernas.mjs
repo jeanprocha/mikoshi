@@ -1789,7 +1789,7 @@ try {
       try {
         // Dentro do repositório (dist-teste/), como testar-agentes-ferramentas: os externos (`@anthropic-ai/claude-agent-sdk`, zod) resolvem pelo node_modules daqui.
         mkdirSync(join(process.cwd(), 'dist-teste'), { recursive: true })
-        const dir = mkdtempSync(join(process.cwd(), 'dist-teste', 'agentes-pernas-'))
+        const dir = mkdtempSync(join(process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste'), 'agentes-pernas-'))
         const outfile = join(dir, 'arquiteta.bundle.mjs')
         buildSync({ entryPoints: ['src/main/arquiteta.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
         bundle = await import(pathToFileURL(outfile).href)

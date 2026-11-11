@@ -577,7 +577,7 @@ async function parteDependenciaNaMesmaChamada() {
 async function parteParserDoCheckpoint() {
   console.log('\n4d) o parser da resposta ao checkpoint: decisão e número de fases (26/10)')
   mkdirSync(join(process.cwd(), 'dist-teste'), { recursive: true })
-  const dir = mkdtempSync(join(process.cwd(), 'dist-teste', 'travas-'))
+  const dir = mkdtempSync(join(process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste'), 'travas-'))
   let m
   try {
     const outfile = join(dir, 'atividades.mjs')

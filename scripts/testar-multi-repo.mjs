@@ -21,7 +21,7 @@ import { execFileSync, execSync, spawn, spawnSync } from 'node:child_process'
 const NA_VPS = process.argv.includes('--na-vps')
 const AQUI = process.argv.includes('--aqui') || process.env.MULTI_REPO_AQUI === '1'
 if (!NA_VPS && !AQUI) {
-  execSync('npm run --silent build:ponte', { stdio: 'inherit' })
+  if (!process.env.MIKOSHI_BUNDLES_PRONTOS) execSync('npm run --silent build:ponte', { stdio: 'inherit' })
   const dirRemoto = `/tmp/mikoshi-teste-multi-repo-${process.pid}-${Date.now().toString(36)}`
   const ssh = (cmd, input) => spawnSync('ssh', ['mikoshi', cmd], { input, encoding: input ? undefined : 'utf8', maxBuffer: 64 * 1024 * 1024 })
   let codigo = 1

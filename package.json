@@ -23,6 +23,7 @@
     "bench": "node scripts/rodar-bench.mjs",
     "lint": "eslint --cache .",
     "test": "node scripts/testar-tudo.mjs",
+    "teste:mudou": "node scripts/testar-tudo.mjs --mudou",
     "test:envelope": "node scripts/testar-envelope.mjs",
     "test:comandos-de-teste": "node scripts/testar-comandos-de-teste.mjs",
     "test:imagens-docker": "node scripts/testar-imagens-docker.mjs",

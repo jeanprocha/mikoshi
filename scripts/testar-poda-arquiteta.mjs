@@ -90,7 +90,7 @@ import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 // conferem `disallowedTools` comparam contra ELA, não contra um número fixo.
 import { FERRAMENTAS_DE_HARNESS } from '../ponte/ferramentas-negadas.mjs'
 
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 
 function bundlar(entrada, externos = []) {

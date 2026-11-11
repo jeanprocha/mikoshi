@@ -34,7 +34,7 @@ import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 // dist-teste/ já está no .gitignore, reservado para saída descartável de teste
 // (mesmo motivo de testar-persona.mjs: o bundle precisa morar dentro do
 // repositório para o esbuild achar node_modules ao resolver um `external`).
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 
 function bundlar(entrada) {

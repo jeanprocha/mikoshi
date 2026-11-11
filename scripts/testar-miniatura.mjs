@@ -35,7 +35,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 
 /** Mesmo padrão de `testar-transporte.mjs`: o bundle mora DENTRO do repositório para o Node resolver `node_modules` subindo diretórios. */

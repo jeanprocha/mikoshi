@@ -25,7 +25,7 @@ function ok(nome, condicao, detalhe = '') {
   }
 }
 
-const DIST_TESTE = join(process.cwd(), 'dist-teste')
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
 const dirBundle = mkdtempSync(join(DIST_TESTE, 'lote-0711-'))
 function bundlar(entrada, nome) {
