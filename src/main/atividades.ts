@@ -4163,6 +4163,22 @@ export class AtividadeService {
   }
 
   /**
+   * 7.2 da REIN (11/11): o Jean passou TODOS os critérios para prova pelo código na triagem, mas `qa.exigida` seguiu true
+   * (só o plano a grava) e `entregaVaiAoFechamento` mandava de volta à QA — 2h30 de trava, saída por edição à mão. Sem
+   * critério de tela ou API não há o que a QA testar: a decisão do Jean que tirou o último deles dispensa a QA, com o motivo.
+   */
+  dispensarQaSemCriterioDeInterface(motivo: string): { ok: boolean; mensagem: string; dispensou?: boolean } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (!a.qa?.exigida) return { ok: true, dispensou: false, mensagem: 'a QA já não era exigida' }
+    a.qa = { ...a.qa, exigida: false, motivo }
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n_QA dispensada (${horaAgora()}): ${motivo}._\n`)
+    return { ok: true, dispensou: true, mensagem: `QA dispensada: ${motivo}` }
+  }
+
+  /**
    * G.29: marca a fase que acabou de falhar pela TERCEIRA vez (`julgar_fase`, depois de `marcarFase` gravar a falha): ela fica
    * `pendente`, com a tentativa somada, mas `executar_fase` a recusa até a triagem ser respondida (`podeExecutarFase`).
    */
@@ -4805,6 +4821,9 @@ export class AtividadeService {
       // "já existia" mas foi confirmada de novo sem o campo — aqui simples
       // porque este é o ÚNICO lugar que atribui `origem`, uma vez por fase.
       if (jaExistia) fase.origem = 'ja-existia'
+      // 7.2 da REIN (11/11): fechada sem executor, a fase não mexeu em arquivo nenhum. Sem a lista vazia, `ehFaseDeCodigoOk` a
+      // contava como código novo depois da publicação, e entrega e republicação se recusavam uma à outra.
+      if (jaExistiaSemExecutor) fase.arquivosTocados = []
       delete fase.impasse
     } else {
       fase.estado = 'pendente'

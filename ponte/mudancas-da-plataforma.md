@@ -350,3 +350,8 @@ Prova de tela tem o passo `medir`: com `alvo`, o estilo calculado do elemento (t
 ## 2026-11-10 23:30
 Com fase de publicação no plano, o push e a publicação só depois do review do código. A suíte que envelheceu depois do review roda já na entrega à QA.
 O cartão de merge não sobe preview quando a homologação já tem o código final da atividade: teste lá.
+
+## 2026-11-11 11:10
+Triagem com decisao "jean" que passa o último critério de tela/API para o código DISPENSA a QA sozinha: a entrega vai ao fechamento.
+Fase fechada com `ja_existia` sem executor não conta mais como código depois da publicação (não pede republicar).
+QA: `chamar_api` aceita `esperar.nao_contem`, conferido no corpo inteiro, mesmo quando o mostrado vem cortado.

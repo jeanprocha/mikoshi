@@ -292,6 +292,7 @@ export function responderTriagem(
   let idsDePendencias: string[] = []
   let avisoDoPlano = ''
   let porCodigo: string[] = []
+  let qaDispensada = false
 
   if (args.criterios_por_codigo?.length && args.decisao !== 'jean')
     return recusa('"criterios_por_codigo" muda a prova que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
@@ -307,6 +308,14 @@ export function responderTriagem(
       const r = provarPeloCodigo(a.pasta, args.criterios_por_codigo)
       if (!r.ok) return recusa(`${r.erro} Nada foi gravado; a triagem ${t.id} continua aberta.`)
       porCodigo = r.valor
+      // 7.2 da REIN (11/11): sem critério de tela ou API a QA não tem o que testar — sem isto a entrega voltava à QA.
+      const spec = lerSpec(a.pasta)
+      if (spec.ok && spec.valor && spec.valor.criterios.every((c) => c.provaPor === 'codigo')) {
+        const d = ctx.atividades.dispensarQaSemCriterioDeInterface(
+          `o Jean passou todos os critérios para prova pelo código na triagem ${t.id}: não sobrou critério de tela ou API para a QA`
+        )
+        if (d.dispensou) qaDispensada = true
+      }
     }
   } else if (args.decisao === 'fase') {
     const fases = args.fases ?? []
@@ -443,6 +452,7 @@ export function responderTriagem(
   return sucesso(
     `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
       `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
+      `${qaDispensada ? ' Nenhum critério ficou com tela ou API: a QA foi DISPENSADA (qa.exigida: false), e o entregar_para_qa vai direto ao fechamento.' : ''}` +
       `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )
 }

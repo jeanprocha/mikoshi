@@ -776,7 +776,10 @@ export const ESQUEMA_CHAMAR_API = {
         .int()
         .optional()
         .describe('O status HTTP esperado. Sem ele não se confere o status.'),
-      contem: z.string().optional().describe('Um texto que o corpo da resposta deve conter.')
+      contem: z.string().optional().describe('Um texto que o corpo da resposta deve conter.'),
+      // 7.2 da REIN (11/11): "o 245 sumiu da lista" ficou não provado porque o corpo mostrado corta em 4000 caracteres; a conferência
+      // lê o corpo INTEIRO, então a ausência se prova aqui.
+      nao_contem: z.string().optional().describe('Um texto que o corpo da resposta NÃO pode conter (o item apagado que sumiu da lista). Confere o corpo inteiro, mesmo quando o mostrado vem cortado.')
     })
     .optional()
     .describe(
@@ -1027,7 +1030,7 @@ export async function chamarApi(
     url: string
     cabecalhos?: Record<string, string>
     corpo?: string | Record<string, unknown>
-    esperar?: { status?: number; contem?: string }
+    esperar?: { status?: number; contem?: string; nao_contem?: string }
     guardar_como?: string
     usar?: string
     credencial?: string
@@ -1235,6 +1238,11 @@ export async function chamarApi(
     !corpoMascarado.toLowerCase().includes(args.esperar.contem.toLowerCase())
   )
     conferencias.push(`o corpo não contém "${args.esperar.contem}"`)
+  if (
+    args.esperar?.nao_contem !== undefined &&
+    corpoMascarado.toLowerCase().includes(args.esperar.nao_contem.toLowerCase())
+  )
+    conferencias.push(`o corpo contém "${args.esperar.nao_contem}", que não devia estar lá`)
   const cabeca =
     `${args.metodo} ${requisicaoMascarada.url} → ${resposta.status} ${resposta.statusText} (${ms} ms)` +
     (resposta.status >= 300 && resposta.status < 400
@@ -1242,7 +1250,7 @@ export async function chamarApi(
       : '')
   const corpoCortado =
     corpoMascarado.length > TETOS_DOS_AGENTES.corpoDaApi
-      ? `${corpoMascarado.slice(0, TETOS_DOS_AGENTES.corpoDaApi)}\n…(cortado: o corpo inteiro, mascarado, está em ${prova.relativa}/resposta.json)`
+      ? `${corpoMascarado.slice(0, TETOS_DOS_AGENTES.corpoDaApi)}\n…(cortado: o corpo inteiro, mascarado, está em ${prova.relativa}/resposta.json. Para provar o que não aparece aqui, chame de novo com esperar.contem ou esperar.nao_contem: a conferência lê o corpo inteiro)`
       : corpoMascarado
   const texto2 =
     `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
