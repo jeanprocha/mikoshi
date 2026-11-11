@@ -185,6 +185,22 @@ export function avisosDeCriteriosTecnicos(criterios: ReadonlyArray<{ id: string;
   return avisos
 }
 
+/**
+ * 11/11 (7.3 da REIN): o C12 era "editar e salvar, Novo endereço e trocar o endereço da OS continuam funcionando", com prova pela tela.
+ * A QA nunca chegou nele em 4 rodadas (o teto de provas acabava antes) e o Jean provou a olho — e esses fluxos já tinham teste
+ * automático. Regra do Jean: regressão é da suíte. Critério que diz que o que JÁ EXISTIA continua funcionando se prova por `codigo`
+ * (a suíte inteira roda no review e no fechamento); a QA prova o que a atividade muda.
+ */
+const RE_REGRESSAO = /\bcontinua(?:m)?\s+(?:a\s+)?(?:funciona(?:ndo|r)|passa(?:ndo|r)|igua(?:l|is)|como antes|salvando|abrindo|mostrando)|\bregress[ãa]o\b|\bo que j[áa] (?:existia|funcionava)\b|\bcomo (?:era|estava) antes\b|\bnada (?:mais )?quebra\b/i
+export function criteriosDeRegressaoNaTela(criterios: ReadonlyArray<{ id: string; texto: string; provaPor?: string }>): string[] {
+  return criterios.filter((c) => (c.provaPor === 'tela' || c.provaPor === 'api') && RE_REGRESSAO.test(c.texto)).map((c) => c.id)
+}
+export const textoDaRecusaDeRegressao = (ids: readonly string[]): string =>
+  `${ids.join(', ')} ${ids.length > 1 ? 'são critérios' : 'é critério'} de regressão (o que já existia continua funcionando) com prova pela tela ou API. ` +
+  'Regressão é da suíte (regra do Jean; na 7.3 da REIN a QA nunca chegou nesse critério em 4 rodadas e o Jean teve de provar a olho): ' +
+  `marque ${ids.length > 1 ? 'esses critérios' : 'esse critério'} com provaPor "codigo" — a suíte inteira roda no review e no fechamento — e deixe a tela e a API para o que esta atividade MUDA. ` +
+  'Se um fluxo antigo for tocado diretamente pela mudança, escreva-o como comportamento novo ("quando salvo o endereço depois de apagar outro, …"), não como "continua funcionando". Nada foi enviado ao Jean.'
+
 export const textoDoAvisoDeCriterios = (avisos: readonly string[]): string =>
   avisos.length
     ? `\n\n⚠ Critério na língua do desenvolvedor (não recusei): ${avisos.join('; ')}. O critério diz o que a pessoa faz e vê ("quando o usuário faz X, ele vê Y"); detalhe técnico (código de saída, o que foi gravado, arquivo, função) vai para o plano da Arquiteta como PROVA, não para o critério. Se mudar os critérios, o ok do Jean cai e o gate se repete — só reescreva se o Jean não puder reconhecer o critério na tela.`

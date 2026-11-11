@@ -574,7 +574,7 @@ export function decidirQa(
 ): { ok: true; qa: DecisaoDeQa } | { ok: false; erro: string } {
   const base = decidirSeHaQa(spec, temHost, pedido?.exigida === undefined ? undefined : { exigida: pedido.exigida, motivo: pedido.motivo }, opcoes)
   if (!base.ok) return base
-  const modelo = decidirModeloDaQa(pedido)
+  const modelo = decidirModeloDaQa(pedido, spec)
   if (!modelo.ok) return modelo
   return { ok: true, qa: { ...base.qa, ...modelo.qa } }
 }
@@ -588,20 +588,26 @@ export type DecisaoDeQa = { exigida: boolean; motivo?: string; modelo?: ModeloDa
  * Rodada 4 da REIN (08/11): o motivo foi "a QA compara o número e a loja da tela com os valores que a fase 1 registrou". Isso é o roteiro
  * de toda QA, e era quase o exemplo que esta recusa dava. O motivo agora precisa citar o que o Haiku não faz bem: material longo
  * (relatório, PDF, planilha, log), cálculo, muitos itens a cruzar, ou julgamento visual.
+ *
+ * 11/11 (7.3 da REIN, decisão do Jean: "importa o tempo, não o custo"): a Arquiteta pediu o Sonnet com um motivo de roteiro longo
+ * (duas telas, massa criada e apagada, recarga, 390 px, três regressões) e esta função recusou; o Haiku gastou 4 rodadas e 31 min, com
+ * 16 provas falhadas de 41 e dois cartões de rodada extra ao Jean. Agora: (1) pedido do Sonnet com QUALQUER motivo escrito vale — o
+ * motivo fica registrado; (2) sem pedido, com `CRITERIOS_DE_TELA_PARA_SONNET` ou mais critérios de tela na SPEC, o padrão é o Sonnet.
  */
-export const MOTIVO_QUE_PEDE_SONNET = /relat[óo]rio|\bpdf\b|planilha|\bcsv\b|\blogs?\b|c[áa]lcul|\bsoma[rs]?\b|totaliza|\b(?:dezenas|centenas)\b|\bmais de \d{2,}\b|\b\d{2,}\s+(?:linhas|itens|campos|registros|telas|valores)\b|layout|visual|imagem|gr[áa]fico|acessibilidade/i
-export function decidirModeloDaQa(pedido?: { modelo?: string; motivo_do_modelo?: string }): { ok: true; qa: { modelo: ModeloDaQa; motivoDoModelo?: string } } | { ok: false; erro: string } {
+export const CRITERIOS_DE_TELA_PARA_SONNET = 6
+export function decidirModeloDaQa(
+  pedido?: { modelo?: string; motivo_do_modelo?: string },
+  spec?: Pick<SpecJson, 'criterios'> | null
+): { ok: true; qa: { modelo: ModeloDaQa; motivoDoModelo?: string } } | { ok: false; erro: string } {
   const modelo = pedido?.modelo?.trim()
-  if (!modelo) return { ok: true, qa: { modelo: MODELO_PADRAO_DA_QA } }
-  if (!(MODELOS_DA_QA_NO_PLANO as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA_NO_PLANO.join(' ou ')} (Haiku 5.5 é o padrão: ela executa o roteiro e relata; Sonnet 5.5 só com qa.motivo_do_modelo).` }
-  const motivo = pedido?.motivo_do_modelo?.trim()
-  if (qaPedeMotivo(modelo) && !motivo) return { ok: false, erro: `qa.modelo ${modelo} pede qa.motivo_do_modelo (ex.: "a prova lê um relatório de 40 linhas e soma os totais") — o padrão é o Haiku 5.5.` }
-  if (qaPedeMotivo(modelo) && motivo && !MOTIVO_QUE_PEDE_SONNET.test(motivo)) {
-    return {
-      ok: false,
-      erro: `qa.motivo_do_modelo "${motivo.slice(0, 160)}" descreve o roteiro de toda QA (abrir, conferir, comparar o valor da tela ou da resposta com o esperado), e isso o Haiku 5.5 faz. O Sonnet 5.5 é para material longo (relatório, PDF, planilha, log), cálculo, dezenas de itens a cruzar ou julgamento visual: diga qual, ou tire o qa.modelo.`
-    }
+  if (!modelo) {
+    const deTela = (spec?.criterios ?? []).filter((c) => c.provaPor === 'tela').length
+    if (deTela >= CRITERIOS_DE_TELA_PARA_SONNET) return { ok: true, qa: { modelo: 'claude-sonnet-5-5', motivoDoModelo: `${deTela} critérios de tela: roteiro longo (padrão desde 11/11 a partir de ${CRITERIOS_DE_TELA_PARA_SONNET})` } }
+    return { ok: true, qa: { modelo: MODELO_PADRAO_DA_QA } }
   }
+  if (!(MODELOS_DA_QA_NO_PLANO as readonly string[]).includes(modelo)) return { ok: false, erro: `qa.modelo "${modelo}" não existe: a QA roda em ${MODELOS_DA_QA_NO_PLANO.join(' ou ')} (Haiku 5.5 é o padrão de roteiro curto; Sonnet 5.5 com qa.motivo_do_modelo, ou sozinho a partir de ${CRITERIOS_DE_TELA_PARA_SONNET} critérios de tela).` }
+  const motivo = pedido?.motivo_do_modelo?.trim()
+  if (qaPedeMotivo(modelo) && !motivo) return { ok: false, erro: `qa.modelo ${modelo} pede qa.motivo_do_modelo — uma frase com o que torna a prova difícil (roteiro longo, várias telas, massa a criar, relatório a ler); fica registrada.` }
   return { ok: true, qa: { modelo: modelo as ModeloDaQa, ...(motivo ? { motivoDoModelo: motivo } : {}) } }
 }
 

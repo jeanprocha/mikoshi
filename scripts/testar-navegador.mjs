@@ -544,6 +544,13 @@ function servidor() {
 <div><span>Endereço</span> <button class="acao">Novo endereço</button> <button class="outra">Outro botão</button></div>
 <div class="linha"><input aria-label="Nome"><input aria-label="Documento"></div>`)
     }
+    if (url.pathname === '/rolagem') {
+      // 11/11 (7.3): a tabela de OS rola de lado (já rolava); o formulário é o que o critério mede.
+      const largo = url.searchParams.get('largo') === '1'
+      return html(`<style>body{margin:0}.tabela{overflow-x:auto}.tabela table{width:700px}.form{padding:8px}.form input{width:${largo ? '500px' : '200px'}}</style>
+<div class="tabela"><table><tr><th>OS</th><th>Cliente</th><th>Técnico</th></tr></table></div>
+<form class="form" data-testid="form-endereco"><input aria-label="Rua"><button type="button">Apagar endereço</button></form>`)
+    }
     if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
     if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
@@ -1003,6 +1010,14 @@ ${valores(b)}`)
     ok('R19: ...e com semRolagem: true o passo FALHA', r.ok === false && (r.passos[3]?.detalhe ?? '').includes('há rolagem horizontal'), r.passos[3]?.detalhe)
     const s = await rodar('/estilo?cabe=1', [{ acao: 'janela', largura: 390 }, { acao: 'medir', semRolagem: true }])
     ok('R19: página que cabe: semRolagem passa e diz que cabe', s.ok === true && (s.passos[2]?.detalhe ?? '').includes('a página cabe'), s.passos[2]?.detalhe)
+    // R20 (11/11, 7.3): semRolagem com alvo mede só o elemento — a tabela que rola em outra parte não reprova o formulário.
+    const pg = await rodar('/rolagem', [{ acao: 'janela', largura: 390 }, { acao: 'medir', semRolagem: true }])
+    ok('R20: a página inteira acusa a tabela que rola de lado', pg.ok === false && (pg.passos[2]?.detalhe ?? '').includes('.tabela'), pg.passos[2]?.detalhe)
+    const so = await rodar('/rolagem', [{ acao: 'janela', largura: 390 }, { acao: 'medir', alvo: 'css=[data-testid=form-endereco]', semRolagem: true }])
+    const dso = so.passos[2]?.detalhe ?? ''
+    ok('R20: com alvo, só o formulário: passa e diz que mediu só dentro dele', so.ok === true && dso.includes('medi só dentro de <form') && !dso.includes('.tabela'), dso)
+    const lg = await rodar('/rolagem?largo=1', [{ acao: 'janela', largura: 390 }, { acao: 'medir', alvo: 'css=[data-testid=form-endereco]', semRolagem: true }])
+    ok('R20: formulário que estoura a janela: o passo com alvo FALHA e aponta o campo', lg.ok === false && (lg.passos[2]?.detalhe ?? '').includes('<input'), lg.passos[2]?.detalhe)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

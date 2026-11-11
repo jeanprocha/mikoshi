@@ -42,7 +42,9 @@ export type PassoDeTela = {
   propriedades?: string[]
   /**
    * `medir` sem `alvo`: falha se a página rola na horizontal, se algum elemento passa da borda direita ou se algum contêiner rola de
-   * lado. 10/11: o critério "390 px sem rolagem horizontal" passou só pela foto.
+   * lado. 10/11: o critério "390 px sem rolagem horizontal" passou só pela foto. Com `alvo`, mede SÓ aquele elemento e o que está
+   * dentro dele: 11/11 (7.3 da REIN), o critério era o formulário de endereço em 390 px e a medição da página inteira acusou a tabela
+   * de OS, que já rolava antes e estava fora do diff — duas rodadas da QA e um "prove a olho" para o Jean.
    */
   semRolagem?: boolean
   /** `abrir`: o endereço. `resposta`: um trecho do endereço da chamada que a tela fez à Api (`/api/os/25`). */
@@ -156,12 +158,25 @@ const RE_PROPRIEDADE_CSS = /^-{0,2}[a-zA-Z][a-zA-Z-]{1,40}$/
 export const PROPRIEDADES_DA_MEDICAO = ['font-size', 'font-weight', 'text-transform', 'letter-spacing', 'color', 'background-color', 'border', 'border-radius', 'padding'] as const
 
 /** O que o filho mediu da página inteira (`medir` sem alvo). `passam`/`rolam`: a descrição curta de cada elemento (até 5). */
-export type MedidaDeRolagem = { janela: number; pagina: number; passam: readonly string[]; rolam: readonly string[] }
+export type MedidaDeRolagem = {
+  janela: number
+  pagina: number
+  passam: readonly string[]
+  rolam: readonly string[]
+  /** Medida só dentro deste elemento (`medir` com `alvo` e `semRolagem`): a largura da página não conta. */
+  elemento?: string
+}
 
 /** O texto do `medir` sem alvo, e se há rolagem horizontal (página mais larga que a janela, elemento além da borda ou contêiner que rola de lado). */
 export function resumirRolagem(m: MedidaDeRolagem): { detalhe: string; temRolagem: boolean } {
-  const aMais = m.pagina - m.janela
-  const partes = [aMais > 1 ? `ROLAGEM: a página tem ${m.pagina} px numa janela de ${m.janela} (${aMais} px a mais)` : `janela de ${m.janela} px, a página cabe (sem rolagem horizontal)`]
+  const aMais = m.elemento ? 0 : m.pagina - m.janela
+  const partes = [
+    m.elemento
+      ? `medi só dentro de ${m.elemento}, janela de ${m.janela} px (a rolagem do resto da página não conta)`
+      : aMais > 1
+        ? `ROLAGEM: a página tem ${m.pagina} px numa janela de ${m.janela} (${aMais} px a mais)`
+        : `janela de ${m.janela} px, a página cabe (sem rolagem horizontal)`
+  ]
   partes.push(m.passam.length ? `passam da borda direita: ${m.passam.join('; ')}` : 'nenhum elemento passa da borda')
   partes.push(m.rolam.length ? `rolam de lado por dentro: ${m.rolam.join('; ')}` : 'nenhum contêiner rola de lado')
   return { detalhe: partes.join(' · '), temRolagem: aMais > 1 || m.passam.length > 0 || m.rolam.length > 0 }
@@ -304,7 +319,7 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         }
         if (p.semRolagem !== undefined) {
           if (typeof p.semRolagem !== 'boolean') return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` precisa ser true ou false` }
-          if (limpo.alvo && p.semRolagem) return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` mede a página inteira — tire o \`alvo\` (ou meça o estilo e a rolagem em dois passos)` }
+          if (limpo.propriedades && p.semRolagem) return { ok: false, motivo: `passo ${n} (medir): \`semRolagem\` mede a rolagem, \`propriedades\` o estilo — meça cada um num passo` }
           if (p.semRolagem) limpo.semRolagem = true
         }
         break

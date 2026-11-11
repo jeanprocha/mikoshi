@@ -118,5 +118,80 @@ console.log('\n(3) a QA confere a ausência no corpo inteiro')
   ok('o aviso do corte manda usar esperar.contem/nao_contem', fonte.includes('chame de novo com esperar.contem ou esperar.nao_contem'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Avaliação da 7.3 (11/11 à tarde): QA Haiku forçada, medir sem escopo, C12 de regressão na tela, cartões de rodada extra e "prove a olho".
+// (B, o medir com alvo, está no testar-navegador R20 e no testar-lote-1011.)
+// ---------------------------------------------------------------------------------------------------------------------
+const PO = await empacotar('src/main/agentes/ferramentas-po.ts', 'po.mjs')
+const QA = await empacotar('src/main/agentes/ferramentas-qa.ts', 'qa.mjs')
+
+console.log('\n(A) a QA de tela longa roda no Sonnet')
+{
+  const crit = (n, prova = 'tela') => Array.from({ length: n }, (_, i) => ({ id: `C${i + 1}`, texto: 'x', provaPor: prova }))
+  const seis = G.decidirModeloDaQa(undefined, { criterios: crit(6) })
+  ok('sem pedido, 6 critérios de tela: Sonnet, com o motivo escrito', seis.ok && seis.qa.modelo === 'claude-sonnet-5-5' && /6 critérios de tela/.test(seis.qa.motivoDoModelo ?? ''), JSON.stringify(seis))
+  const cinco = G.decidirModeloDaQa(undefined, { criterios: [...crit(5), { id: 'C9', texto: 'x', provaPor: 'api' }] })
+  ok('sem pedido, 5 de tela (+1 de API): Haiku', cinco.ok && cinco.qa.modelo === 'claude-haiku-5-5', JSON.stringify(cinco))
+  const daArquiteta = G.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5', motivo_do_modelo: 'roteiro longo em duas telas com criação e apagamento de massa, recarga, medida de 390 px e três regressões' })
+  ok('o pedido da 7.3 (recusado antes) agora passa', daArquiteta.ok && daArquiteta.qa.modelo === 'claude-sonnet-5-5', JSON.stringify(daArquiteta))
+  ok('Sonnet sem motivo continua recusado', !G.decidirModeloDaQa({ modelo: 'claude-sonnet-5-5' }).ok)
+  const plano = E.validarPlano?.({ fases: [], qa: { exigida: true, ...seis.qa } })
+  ok('o motivo automático satisfaz o validador do plano.json (Sonnet pede motivoDoModelo)', !plano || plano.ok || !/motivoDoModelo/.test(plano.erro ?? ''), JSON.stringify(plano))
+}
+
+console.log('\n(C) regressão é da suíte')
+{
+  const r = PO.criteriosDeRegressaoNaTela([
+    { id: 'C1', texto: 'Quando clico em Apagar endereço e confirmo, o endereço some do seletor', provaPor: 'tela' },
+    { id: 'C12', texto: 'Editar e salvar o endereço, criar pelo Novo endereço e trocar o endereço da OS continuam funcionando', provaPor: 'tela' },
+    { id: 'C13', texto: 'O salvar continua funcionando como antes', provaPor: 'codigo' },
+    { id: 'C14', texto: 'A busca por código continua igual', provaPor: 'api' }
+  ])
+  ok('o C12 da 7.3 (tela) e um "continua igual" de API são recusados; o de código e o critério novo passam', JSON.stringify(r) === '["C12","C14"]', JSON.stringify(r))
+  const t = PO.textoDaRecusaDeRegressao(['C12'])
+  ok('a recusa manda provaPor "codigo" e diz que nada foi ao Jean', t.includes('provaPor "codigo"') && t.includes('Nada foi enviado ao Jean'), t)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('o aprovar_spec da PO chama a recusa antes do cartão', fonte.includes('const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)'))
+}
+
+console.log('\n(D) rodada extra automática enquanto a QA avança')
+{
+  const fasesOk = [{ numero: 1, nome: 'código', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok' }]
+  const veredito = (provados, total = 9) => ({ veredito: 'reprovado', criterios: Array.from({ length: total }, (_, i) => ({ id: `C${i + 1}`, resultado: i < provados ? 'passou' : 'nao-provado', porque: 'faltou prova' })) })
+  const rodar = (sequencia) => {
+    const at = atividade(`auto-${sequencia.join('')}`, { estado: 'executando', qa: { exigida: true, rodada: 0 }, fases: fasesOk })
+    const destinos = []
+    for (const p of sequencia) {
+      const e = at.svc.entregarParaQa()
+      destinos.push(e.destino ?? `recusa: ${e.mensagem}`)
+      if (e.destino !== 'qa') break
+      const v = at.svc.registrarVereditoQa(veredito(p))
+      if (!v.ok) { destinos.push(`veredito recusado: ${v.mensagem}`); break }
+      const b = at.ler()
+      if (b.estado !== 'executando') { destinos.push(`estado ${b.estado}`); break }
+    }
+    const fim = at.svc.entregarParaQa()
+    destinos.push(fim.destino)
+    return { destinos, a: at.ler() }
+  }
+  const sete = rodar([0, 3, 5, 7])
+  ok('7.3 (0 → 3 → 5 → 7): as rodadas 3 e 4 saem sem cartão; depois da 4ª vai ao fechamento', JSON.stringify(sete.destinos) === '["qa","qa","qa","qa","revisao"]' && sete.a.qa.rodadasAutomaticas === 2, JSON.stringify({ d: sete.destinos, qa: sete.a.qa }))
+  ok('...o histórico de provados fica gravado', JSON.stringify(sete.a.qa.provadosPorRodada) === '[0,3,5,7]', JSON.stringify(sete.a.qa.provadosPorRodada))
+  const empacou = rodar([3, 3])
+  ok('empacada (3 → 3): a terceira volta a ser cartão (vai ao fechamento)', JSON.stringify(empacou.destinos) === '["qa","qa","revisao"]' && !empacou.a.qa.rodadasAutomaticas, JSON.stringify(empacou.destinos))
+  ok('...e o histórico mostra a historia (entregaVaiAoFechamento coerente)', JSON.stringify(empacou.a.qa.provadosPorRodada) === '[3,3]')
+}
+
+console.log('\n(E) "prove a olho" é o último recurso')
+{
+  const op = (rotulo, porque = 'um porquê qualquer aqui') => ({ rotulo, porque })
+  const fechamento = QA.problemaDeProvaPeloJean('A QA provou 7 de 9. Como fecho a 7.3?', [op('Concluir; C12 vira pendência'), op('Mais uma rodada de QA'), op('Eu provo C11 e C12 a olho')])
+  ok('o cartão da 7.3 é recusado, citando a opção e os outros caminhos', !!fechamento && fechamento.includes('"Eu provo C11 e C12 a olho"') && fechamento.includes('semRolagem') && fechamento.includes('Já tentei'), fechamento)
+  ok('com "Já tentei: …" na pergunta, passa', QA.problemaDeProvaPeloJean('Já tentei: medir com alvo (o PDF baixado não abre no navegador), chamar_api (não há rota). Você confere o PDF?', [op('Eu confiro o PDF'), op('Fica pendência')]) === null)
+  ok('pergunta comum não é afetada (rodar migração manualmente, escolha de produto)', QA.problemaDeProvaPeloJean('Rodo a migração manualmente na homologação ou espero o deploy?', [op('Rodar agora'), op('Esperar o deploy')]) === null && QA.problemaDeProvaPeloJean('O principal pode ser apagado?', [op('Não'), op('Sim, com aviso')]) === null)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('o perguntar_ao_jean aplica a recusa', fonte.includes('problemaDeProvaPeloJean(perguntaDita, opcoesDitas)'))
+}
+
 console.log(`\n${total - falhas}/${total} passaram`)
 process.exit(falhas ? 1 : 0)

@@ -1045,6 +1045,10 @@ export type Atividade = {
     rodadasSemPreview?: number
     /** 04/11 (item 5): as rodadas além do teto que o Jean liberou num cartão (`pedir_rodada_extra_da_qa`). Ausente = nenhuma. */
     rodadasExtras?: number
+    /** 11/11 (D da 7.3): quantos critérios cada rodada reprovada provou, em ordem — decide a rodada extra automática. */
+    provadosPorRodada?: number[]
+    /** 11/11: quantas das `rodadasExtras` a própria plataforma liberou, porque a QA vinha avançando (sem cartão ao Jean). */
+    rodadasAutomaticas?: number
   }
   /**
    * 04/11 (item 4): ambiente → o comando de reload da receita, depois de uma publicação que trocou código e antes do "Rodei" do Jean. Com ele
@@ -1116,6 +1120,19 @@ export const RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM = 2
 export const ARQUIVO_DO_CADERNO = 'caderno.md'
 export const TETO_DO_CADERNO = 12_000
 export const TETO_DA_NOTA_DO_CADERNO = 2_500
+
+/**
+ * 11/11 (D da 7.3 da REIN): até esta rodada a plataforma abre a extra SOZINHA enquanto a QA avança (a última rodada provou mais
+ * critérios que a anterior). Na 7.3 a QA ia 0 → 3 → 5 → 7 e cada rodada além da segunda custou um cartão ao Jean (10 e 4 min de
+ * espera); empacada (provou o mesmo ou menos), ou passada desta, o caminho volta a ser o cartão.
+ */
+export const RODADAS_AUTOMATICAS_ATE = 4
+
+/** A QA vem avançando: a última rodada reprovada provou mais critérios que a anterior. */
+export function qaAvancando(a: { qa?: { provadosPorRodada?: number[] } }): boolean {
+  const h = a.qa?.provadosPorRodada ?? []
+  return h.length >= 2 && h[h.length - 1] > h[h.length - 2]
+}
 
 /** O teto desta atividade: as duas rodadas mais as que o Jean liberou (04/11, item 5). */
 export function limiteDeRodadasDaQa(a: { qa?: { rodadasExtras?: number } }): number {
@@ -3777,7 +3794,10 @@ export class AtividadeService {
   /** A entrega desta atividade pula a QA? O mesmo critério de `entregarParaQa`, para a regra do que está no ar saber quem vai olhar o resultado. */
   entregaVaiAoFechamento(): boolean {
     const a = this.obterAtiva()
-    return !a || a.qa?.exigida !== true || a.qa?.ultimoVeredito === 'aprovado' || (a.qa?.rodada ?? 0) >= limiteDeRodadasDaQa(a)
+    if (!a || a.qa?.exigida !== true || a.qa?.ultimoVeredito === 'aprovado') return true
+    const rodada = a.qa?.rodada ?? 0
+    // 11/11 (D): a extra automática vai à QA, não ao fechamento.
+    return rodada >= limiteDeRodadasDaQa(a) && !(rodada < RODADAS_AUTOMATICAS_ATE && qaAvancando(a))
   }
 
   entregarParaQa(): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
@@ -3815,8 +3835,15 @@ export class AtividadeService {
       // correção do review final se confere com `conferir_correcao`.
       motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'
     } else if (rodada >= limiteDeRodadasDaQa(a)) {
-      destino = 'revisao'
-      motivo = `a QA já rodou ${rodada} vez(es), o teto — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e decide se pede`
+      if (rodada < RODADAS_AUTOMATICAS_ATE && qaAvancando(a)) {
+        // D (11/11): a QA está avançando — a rodada seguinte sai sem cartão (RODADAS_AUTOMATICAS_ATE).
+        const h = a.qa?.provadosPorRodada ?? []
+        a.qa = { ...a.qa!, rodadasExtras: (a.qa?.rodadasExtras ?? 0) + 1, rodadasAutomaticas: (a.qa?.rodadasAutomaticas ?? 0) + 1 }
+        this.apendar(a, `\n_Rodada extra da QA liberada pela plataforma (${horaAgora()}): ela vinha avançando (${h.join(' → ')} critérios provados); sem cartão ao Jean até a rodada ${RODADAS_AUTOMATICAS_ATE}._\n`)
+      } else {
+        destino = 'revisao'
+        motivo = `a QA já rodou ${rodada} vez(es), o teto — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e decide se pede${rodada < RODADAS_AUTOMATICAS_ATE ? ' (a extra automática não valeu: a última rodada não provou mais que a anterior)' : ''}`
+      }
     }
     a.estado = destino
     a.agente = destino === 'qa' ? 'qa' : 'arquiteta'
@@ -4062,7 +4089,7 @@ export class AtividadeService {
     // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A rodada conta e a bola
     // volta ao techlead, que abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou.
     if (!falhados.length) {
-      a.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
       a.estado = 'executando'
       a.agente = 'techlead'
       this.salvar(a)
@@ -4084,7 +4111,7 @@ export class AtividadeService {
     const variosRepositorios = a.fases.some((f) => !!f.repositorio && f.repositorio !== RAIZ_DO_PROJETO)
     const semDono = variosRepositorios ? falhados.filter((c) => !a.fases.some((f) => f.repositorio && (f.atende ?? []).includes(c.id))) : []
     if (semDono.length) {
-      a.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
       a.estado = 'revisao'
       a.agente = 'arquiteta'
       this.salvar(a)
@@ -4125,7 +4152,7 @@ export class AtividadeService {
     // `acrescentarFases` já devolveu a atividade a `executando` (e a bola ao techlead); falta só contar a rodada.
     const b = this.obterAtiva()
     if (!b) return { ok: false, mensagem: 'a atividade sumiu entre a fase de correção e o registro da rodada' }
-    b.qa = { ...base, rodada, ultimoVeredito: 'reprovado' }
+    b.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
     this.salvar(b)
     this.avisar(b)
     const numeros = b.fases.filter((f) => !antes.has(f.numero)).map((f) => f.numero)

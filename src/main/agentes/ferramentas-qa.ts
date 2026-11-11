@@ -296,6 +296,26 @@ export function linhaDosCriteriosDeCodigo(ids: readonly string[]): string {
 }
 
 /**
+ * 11/11 (E da 7.3 da REIN): no fechamento, a Arquiteta ofereceu "Eu provo C11 e C12 a olho" — o C11 só falhava porque a medida
+ * pegava a tabela de fora do formulário, e o C12 era regressão que a suíte já provava. Passar a prova ao Jean é o ÚLTIMO recurso: a
+ * pergunta (ou uma opção dela) que faz isso é recusada até dizer "Já tentei: …" com os outros caminhos e por que não alcançaram.
+ */
+const RE_PROVA_PELO_JEAN = /\ba olho\b|\beu (?:provo|testo|confiro)\b|\bvoc[êe] (?:prova|testa|confere)\b|\bteste manual\b|\bprova manual\b|\bprova(?:r)? manualmente\b|\bprovar (?:na|pela) (?:tela|homologa[çc][ãa]o) (?:voc[êe]|o jean)\b/i
+export function problemaDeProvaPeloJean(pergunta: string, opcoes?: ReadonlyArray<{ rotulo: string; porque: string }>): string | null {
+  const onde = RE_PROVA_PELO_JEAN.test(pergunta) ? 'a pergunta' : (opcoes ?? []).find((o) => RE_PROVA_PELO_JEAN.test(`${o.rotulo} ${o.porque}`))?.rotulo
+  if (!onde) return null
+  if (/j[áa] tentei\s*:/i.test(pergunta)) return null
+  return (
+    `${onde === 'a pergunta' ? 'a pergunta' : `a opção "${onde}"`} passa a prova ao Jean. Isso é o último recurso (7.3 da REIN, 11/11: o "prove a olho" cobriu um critério que a medida errada reprovava e uma regressão que a suíte já provava). Antes, tente: ` +
+    '(1) largura de uma parte da tela: `medir` {alvo: <a parte>, semRolagem: true} mede só ela; ' +
+    '(2) o que a tela mostra também se lê pela API (`chamar_api`) ou pelo banco (`consultar_ambiente`); ' +
+    '(3) regressão, ou comportamento com teste automático nomeado: a suíte que rodou prova — conclua citando o teste (arquivo e caso) no resultado; ' +
+    '(4) a QA empacou num roteiro: outra rodada com o roteiro do que faltou (a extra é automática enquanto ela avança). ' +
+    'Se nenhum alcança (arquivo baixado, outro sistema, impressão, olho humano sobre o visual), escreva na pergunta "Já tentei: <cada caminho e por que não deu>" e pergunte de novo. Nada foi enviado ao Jean.'
+  )
+}
+
+/**
  * Item 5: as linhas do `estado_da_atividade` na perna da QA — cada critério com o `provaPor`, o `comoProvar` da(s) fase(s) que o atende(m)
  * e a rota/login que o `comoProvar` traz, para ela não procurar a tela (REIN 27/10: 9 provas de tela para achar a rota de Configurações).
  * `''` sem spec.json. B1 (avaliação de 30/10, QA: 21 de 36 critérios saíram "não testável aqui" porque os de código chegavam à QA um a um):

@@ -355,3 +355,8 @@ O cartão de merge não sobe preview quando a homologação já tem o código fi
 Triagem com decisao "jean" que passa o último critério de tela/API para o código DISPENSA a QA sozinha: a entrega vai ao fechamento.
 Fase fechada com `ja_existia` sem executor não conta mais como código depois da publicação (não pede republicar).
 QA: `chamar_api` aceita `esperar.nao_contem`, conferido no corpo inteiro, mesmo quando o mostrado vem cortado.
+
+## 2026-11-11 13:20
+QA: Sonnet por padrão a partir de 6 critérios de tela, e Sonnet pedido vale com qualquer motivo; `medir` {alvo, semRolagem: true} mede a rolagem só daquela parte da tela.
+SPEC da PO: critério de regressão ("continua funcionando") com prova por tela ou API é recusado: regressão é `codigo`.
+Rodada extra da QA sai sem cartão enquanto ela avança (até a 4ª); `perguntar_ao_jean` que passa a prova ao Jean ("a olho") exige "Já tentei: …" na pergunta.

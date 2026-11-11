@@ -96,6 +96,7 @@ function descrever(p) {
     case 'janela':
       return `janela de ${p.largura}${p.altura ? `×${p.altura}` : ''} px`
     case 'medir':
+      if (p.alvo && p.semRolagem) return `medir a rolagem horizontal só dentro de${alvo} (exige nenhuma)`
       return p.alvo ? `medir o estilo de${alvo}` : `medir a rolagem horizontal${p.semRolagem ? ' (exige nenhuma)' : ''}`
     case 'resposta':
       return `ler a resposta da Api em ${JSON.stringify(p.url)}${p.texto ? ` e conferir que contém ${JSON.stringify(p.texto)}` : ''}`
@@ -397,6 +398,59 @@ async function lerATelaPorCamadas(pagina) {
 }
 const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
+/**
+ * Roda NO NAVEGADOR (vai serializada ao `evaluate`, por isso não usa nada de fora). `raiz` nula: a página inteira; um elemento: só
+ * ele e o que está dentro dele (`medir` com `alvo` e `semRolagem`), e aí a largura da página não conta.
+ */
+function medirRolagemNoNavegador(raiz) {
+  const janela = document.documentElement.clientWidth
+  const paginaLarg = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)
+  const desc = (el, extra) => {
+    const classe = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''
+    const tid = el.getAttribute('data-testid')
+    const texto = String(el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 30)
+    return `<${el.tagName.toLowerCase()}${classe ? ` .${classe}` : ''}${tid ? ` [data-testid=${tid}]` : ''}>${texto ? ` "${texto}"` : ''}${extra ? ` ${extra}` : ''}`
+  }
+  const visivel = (el, s) => s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0
+  const rolaDeLado = (el, s) => (s.overflowX === 'auto' || s.overflowX === 'scroll') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1
+  // Um elemento além da borda só conta se nenhum ancestral o recorta (overflow-x diferente de visible) dentro da janela: o que
+  // está dentro de um contêiner que rola aparece em `rolam`, e o que passa da borda com o pai também passando conta só o de fora.
+  const recortado = (el) => {
+    for (let a = el.parentElement; a && a !== document.body && a !== raiz; a = a.parentElement) {
+      const s = getComputedStyle(a)
+      if (s.overflowX !== 'visible' && a.getBoundingClientRect().right <= janela + 1) return true
+    }
+    return false
+  }
+  const passam = []
+  const rolam = []
+  if (raiz) {
+    // O próprio elemento: passar da janela conta mesmo recortado, e caber mal num contêiner de fora que rola por causa dele também.
+    const r = raiz.getBoundingClientRect()
+    if (r.width > 0 && r.right > janela + 1) passam.push(desc(raiz, `(até ${Math.round(r.right)} px)`))
+    for (let a = raiz.parentElement; a && a !== document.body; a = a.parentElement) {
+      const s = getComputedStyle(a)
+      if (!rolaDeLado(a, s)) continue
+      if (r.right > a.getBoundingClientRect().right + 1) rolam.push(desc(a, `(rola porque o elemento medido não cabe: ${a.scrollWidth} px de conteúdo em ${a.clientWidth})`))
+      break
+    }
+  }
+  const todos = raiz ? [raiz, ...raiz.querySelectorAll('*')] : document.body ? [...document.body.querySelectorAll('*')] : []
+  for (let k = 0; k < todos.length && k < 8000; k++) {
+    const el = todos[k]
+    const s = getComputedStyle(el)
+    if (!visivel(el, s)) continue
+    const r = el.getBoundingClientRect()
+    if (rolaDeLado(el, s) && rolam.length < 5) rolam.push(desc(el, `(${el.scrollWidth} px de conteúdo em ${el.clientWidth})`))
+    if (el !== raiz && r.width > 0 && r.right > janela + 1 && passam.length < 5) {
+      const pai = el.parentElement
+      const paiPassa = pai && pai !== document.body && pai.getBoundingClientRect().right > janela + 1
+      if (!paiPassa && !recortado(el)) passam.push(desc(el, `(até ${Math.round(r.right)} px)`))
+    }
+  }
+  return { janela, pagina: paginaLarg, passam, rolam, ...(raiz ? { elemento: desc(raiz, '') } : {}) }
+}
+
 async function executarPasso(ctx, p) {
   const pagina = ctx.atual()
   const t = Math.max(1000, Math.min(ESPERA_DO_PASSO_MS, ctx.restante()))
@@ -523,6 +577,18 @@ async function executarPasso(ctx, p) {
     case 'medir': {
       // 10/11 (REIN, Novo cliente): "mesmo estilo do Novo endereço" e "390 px sem rolagem horizontal" passaram só pela leitura do
       // código e pela foto — a prova não lia estilo nem rolagem. Aqui é o estilo CALCULADO pelo navegador e a geometria de verdade.
+      if (p.alvo && p.semRolagem) {
+        // 11/11 (7.3): a rolagem SÓ do elemento do critério — a tabela de OS da mesma página, que já rolava, não reprova o formulário.
+        const alvo = visiveis(pagina, p.alvo)
+        await alvo.first().waitFor({ state: 'attached', timeout: t })
+        const camadas = await camadasDosCandidatos(alvo)
+        const i = escolherCandidato(camadas) ?? 0
+        const medida = await alvo.nth(i).evaluate(medirRolagemNoNavegador)
+        const { detalhe, temRolagem } = resumirRolagem(medida)
+        const texto = mascararTexto(detalhe, ctx.segredos)
+        if (temRolagem) throw new Error(`há rolagem horizontal — ${texto}`)
+        return { detalhe: texto }
+      }
       if (p.alvo) {
         const alvo = visiveis(pagina, p.alvo)
         await alvo.first().waitFor({ state: 'attached', timeout: t })
@@ -546,44 +612,7 @@ async function executarPasso(ctx, p) {
         }, p.propriedades ?? [...PROPRIEDADES_DA_MEDICAO])
         return { detalhe: mascararTexto(resumirEstilo(medida, n), ctx.segredos) }
       }
-      const medida = await pagina.evaluate(() => {
-        const janela = document.documentElement.clientWidth
-        const paginaLarg = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)
-        const desc = (el, extra) => {
-          const classe = typeof el.className === 'string' ? el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''
-          const tid = el.getAttribute('data-testid')
-          const texto = String(el.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 30)
-          return `<${el.tagName.toLowerCase()}${classe ? ` .${classe}` : ''}${tid ? ` [data-testid=${tid}]` : ''}>${texto ? ` "${texto}"` : ''} ${extra}`
-        }
-        const visivel = (el, s) => s.display !== 'none' && s.visibility !== 'hidden' && el.getClientRects().length > 0
-        // Um elemento além da borda só conta se nenhum ancestral o recorta (overflow-x diferente de visible) dentro da janela: o que
-        // está dentro de um contêiner que rola aparece em `rolam`, e o que passa da borda com o pai também passando conta só o de fora.
-        const recortado = (el) => {
-          for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
-            const s = getComputedStyle(a)
-            if (s.overflowX !== 'visible' && a.getBoundingClientRect().right <= janela + 1) return true
-          }
-          return false
-        }
-        const passam = []
-        const rolam = []
-        const todos = document.body ? document.body.querySelectorAll('*') : []
-        for (let k = 0; k < todos.length && k < 8000; k++) {
-          const el = todos[k]
-          const s = getComputedStyle(el)
-          if (!visivel(el, s)) continue
-          const r = el.getBoundingClientRect()
-          if ((s.overflowX === 'auto' || s.overflowX === 'scroll') && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && rolam.length < 5) {
-            rolam.push(desc(el, `(${el.scrollWidth} px de conteúdo em ${el.clientWidth})`))
-          }
-          if (r.width > 0 && r.right > janela + 1 && passam.length < 5) {
-            const pai = el.parentElement
-            const paiPassa = pai && pai !== document.body && pai.getBoundingClientRect().right > janela + 1
-            if (!paiPassa && !recortado(el)) passam.push(desc(el, `(até ${Math.round(r.right)} px)`))
-          }
-        }
-        return { janela, pagina: paginaLarg, passam, rolam }
-      })
+      const medida = await pagina.evaluate(medirRolagemNoNavegador, null)
       const { detalhe, temRolagem } = resumirRolagem(medida)
       const texto = mascararTexto(detalhe, ctx.segredos)
       if (p.semRolagem && temRolagem) throw new Error(`há rolagem horizontal — ${texto}`)

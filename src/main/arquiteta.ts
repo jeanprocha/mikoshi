@@ -184,11 +184,13 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   avaliarExperiencia,
   avisosDeCriteriosTecnicos,
+  criteriosDeRegressaoNaTela,
+  textoDaRecusaDeRegressao,
   decisoesDaSecaoDecidiSozinha,
   experienciaDaSpec,
   TETO_DA_EXPERIENCIA_NO_SPEC_JSON,
@@ -8601,11 +8603,12 @@ export function criarFerramentasArquiteta(
               exigida: z.boolean().optional().describe('true: a QA prova os critérios de tela/API depois das fases; false: o review final é o único veredito (exige "motivo"). Omitido: a ferramenta calcula.'),
               motivo: z.string().optional().describe('Obrigatório com exigida: false (ex.: "só código, sem tela nem API alcançável").'),
               // 08/11 (decisão do Jean): a QA no desenho do dev — Haiku 5.5 executa o roteiro e relata; Sonnet 5.5 só com motivo.
-              modelo: z.enum(['claude-haiku-5-5', 'claude-sonnet-5-5']).optional().describe('O modelo da QA: claude-haiku-5-5 é o PADRÃO (executa o roteiro dos critérios e relata); claude-sonnet-5-5 só quando a prova pede interpretar muito (ler um relatório longo, calcular, cruzar dezenas de itens), e exige motivo_do_modelo. Vai no plano.json (qa.modelo), que a ponte lê.'),
-              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-sonnet-5-5: o que o Haiku não faz bem nesta prova (relatório/PDF/planilha/log longo, cálculo, dezenas de itens a cruzar, julgamento visual). Conferir e comparar valores é o roteiro de toda QA e é recusado como motivo.')
+              // 11/11 (7.3): o Sonnet passa a valer com qualquer motivo e é o padrão a partir de 6 critérios de tela (decidirModeloDaQa).
+              modelo: z.enum(['claude-haiku-5-5', 'claude-sonnet-5-5']).optional().describe('O modelo da QA. Sem este campo: Sonnet 5.5 quando a SPEC tem 6 ou mais critérios de tela, Haiku 5.5 abaixo disso. claude-sonnet-5-5 pedido aqui vale com motivo_do_modelo (uma frase com o que torna a prova difícil: roteiro longo, várias telas, massa a criar, relatório a ler) — em dúvida, peça o Sonnet: o que importa é o tempo, e o Haiku errando em série custa rodadas e cartões ao Jean (7.3, 11/11). Vai no plano.json (qa.modelo), que a ponte lê.'),
+              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-sonnet-5-5: uma frase com o que torna esta prova difícil (roteiro longo em várias telas, massa a criar e apagar, recarga, relatório/PDF/log a ler, cálculo). Fica registrado.')
             })
             .optional()
-            .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova, e o modelo é o Haiku 5.5. Informe para FORÇAR `exigida: false` com o motivo, ou para pedir o Sonnet 5.5 com motivo_do_modelo (material longo, cálculo, dezenas de itens ou julgamento visual; comparar o valor da tela com o esperado é o roteiro do Haiku).'),
+            .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova, e o modelo é o Sonnet 5.5 com 6 ou mais critérios de tela (Haiku 5.5 abaixo). Informe para FORÇAR `exigida: false` com o motivo, ou para pedir o Sonnet 5.5 com motivo_do_modelo num roteiro curto que ainda assim é difícil.'),
           teste_final: z
             .string()
             .min(10)
@@ -9261,6 +9264,9 @@ export function criarFerramentasArquiteta(
           let avisoDosCriterios = ''
           if (daPO && specJson?.ok) {
             const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
+            // 11/11 (7.3): regressão é da suíte — recusa antes de acordar o Jean (criteriosDeRegressaoNaTela).
+            const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)
+            if (regressao.length) return erro(textoDaRecusaDeRegressao(regressao))
             let experiencia: string | null = experienciaDaSpec(specMd)
             if (idsDeTelaOuApi.length) {
               const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
@@ -9608,6 +9614,9 @@ export function criarFerramentasArquiteta(
           // PENDENCIAS-V3 1.2 (decisão AD, 28/10): depois da rodada de correção do review, "corrigir agora / nesta atividade" não é
           // uma opção que a plataforma aceita (`acrescentar_fase` recusa) — a pergunta só oferece o que o estado permite.
           const ativaDaPergunta = atividades.obterAtiva()
+          // 11/11 (E da 7.3): prova passada ao Jean só depois dos outros caminhos (problemaDeProvaPeloJean).
+          const provaPeloJean = ativaDaPergunta?.agente ? problemaDeProvaPeloJean(perguntaDita, opcoesDitas) : null
+          if (provaPeloJean) return erro(provaPeloJean)
           if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta)) {
             // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (só rodar a suíte/medir, sem código) continua cabendo depois da rodada — a opção que a oferece passa.
             const ehDeMedicao = (o: { rotulo: string; porque: string }): boolean => /medi[çc][ãa]o|\bmedir\b|rodar a su[íi]te|s[óo] (?:a )?su[íi]te|pend[êe]ncia/i.test(`${o.rotulo} ${o.porque}`)
@@ -11374,7 +11383,7 @@ ${saida.value.resultado}`
                 largura: z.number().optional().describe('janela: a largura da janela em px (320 a 1920; 390 = celular), para os passos seguintes — prova de critério no celular.'),
                 altura: z.number().optional().describe('janela: a altura em px (480 a 2000), opcional.'),
                 propriedades: z.array(z.string()).optional().describe('medir com alvo: as propriedades CSS a ler do estilo calculado (até 12, ex.: ["font-size","color","text-transform"]); sem elas, lê tamanho, peso, caixa, espaçamento, cor, fundo, borda, raio e padding.'),
-                semRolagem: z.boolean().optional().describe('medir sem alvo: true FALHA se a página rola na horizontal, se algum elemento passa da borda direita ou se algum contêiner rola de lado — prova de "sem rolagem horizontal".')
+                semRolagem: z.boolean().optional().describe('medir: true FALHA se há rolagem horizontal — sem alvo, na página inteira (a página rola, algum elemento passa da borda direita ou algum contêiner rola de lado); COM alvo, só dentro daquele elemento (ex.: o formulário do critério), e a tabela que já rolava em outra parte da página não conta. Quando o critério fala de uma parte da tela, meça com o alvo dela.')
               })
             )
             .optional()
