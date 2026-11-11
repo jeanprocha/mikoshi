@@ -193,5 +193,79 @@ console.log('\n(E) "prove a olho" é o último recurso')
   ok('o perguntar_ao_jean aplica a recusa', fonte.includes('problemaDeProvaPeloJean(perguntaDita, opcoesDitas)'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Avaliação da 7.4 (11/11 à noite): F1 (teste decidido de um caso só), F3 (a QA entrar na Api), F4 (vermelhos já aceitos).
+// (F2, a resposta do cartão, e o chat em Opus estão nos testes da mikoshi-web.)
+// ---------------------------------------------------------------------------------------------------------------------
+const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead-1111.mjs')
+const V = await empacotar('src/main/vermelhosDaSuite.ts', 'vermelhos.mjs')
+
+console.log('\n(F1) o teste decidido traz todos os casos que o plano pede')
+{
+  const teste74 =
+    'Pelo comando de teste, rodar `php artisan test --filter=CadastroDoClientePelaApiV1Test`. Os casos novos em CadastroDoClientePelaApiV1Test (entrada → saída):\n' +
+    '- documento 11 dígitos com DV errado → 422;\n- CNPJ com o último dígito trocado → 422;\n- documento com 12 dígitos → 422 documento;\n- pessoa J + CPF válido → 422 documento;\n' +
+    '- pessoa sem documento → 422;\n- fone "4733" → 422 fone;\n- whatsapp "abc" → 422 whatsapp;\n- email_fiscal "x@" → 422;\n- indicador 2 + inscrição "123" → 422;\n' +
+    '- indicador 1 + inscrição vazia → 422;\n- indicador "7", fora da lista → 422 indicador_ie.\nTodos sem PUT ao legado.'
+  ok('o "Os casos novos em X (entrada → saída):" da 7.4 dá 11 casos (antes: zero)', T.casosPedidosNoPlano(teste74).length === 11, JSON.stringify(T.casosPedidosNoPlano(teste74)))
+  ok('"Os casos (entrada → saída):" também', T.casosPedidosNoPlano('Rodar npm test. Os casos (entrada → saída):\n- a → b;\n- c → d.').length === 2)
+  ok('o formato antigo "Casos: a; b. Passou:" continua', T.casosPedidosNoPlano('Casos: vazio dá erro; cheio passa; nulo passa. Passou: verde').length === 3)
+  ok('casos_fora "nenhum: o dev escreve todos os casos" é reconhecido como nenhum de fora', T.casosForaDizNenhum('nenhum: o dev escreve todos os casos do campo teste do plano; o arquivo inteiro roda.'))
+  ok('...e um casos_fora de verdade não', !T.casosForaDizNenhum('o caso do 503 fica para a fase 3, que mexe no gateway'))
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-techlead.ts'), 'utf8')
+  ok('o decidir_teste recusa "nenhum de fora" com menos casos que o plano', fonte.includes('casosForaDizNenhum(args.casos_fora)'))
+
+  const { svc, ler } = atividade('decidir-em-duvida', {
+    fases: [{ numero: 1, nome: 'Api', instrucao: 'x', teste: teste74, depende: [], tentativa: 1, estado: 'em-curso' }]
+  })
+  const decidido = { arquivo: 'tests/Feature/XTest.php', caso: 'test_a', situacao: 'estendido', redundancia: 'nenhum caso da área' }
+  ok('fase em curso com o dev RODANDO: decidir de novo é recusado', svc.gravarTesteDecidido(1, decidido).ok === false)
+  svc.gravarImpasseDaFase(1, { em: new Date().toISOString(), minutos: 1, motivo: 'duvida', narracao: 'DÚVIDA: o pacote diz escreva SÓ este caso' })
+  const r = svc.gravarTesteDecidido(1, { ...decidido, outros: [{ arquivo: 'tests/Feature/XTest.php', caso: 'test_b' }] })
+  ok('fase em curso com o dev PARADO em dúvida: a decisão nova é aceita', r.ok && ler().fases[0].testeDecidido?.outros?.length === 1, JSON.stringify(r))
+}
+
+console.log('\n(F3) a QA entra na Api antes de dar o critério como impossível')
+{
+  ok('o porquê da 7.4 ("chamar_api sem sessão devolve 401") é reconhecido', QA.RE_SEM_SESSAO.test('chamar_api não tem sessão (PUT /clientes/518 devolve 401 Unauthenticated)'))
+  ok('...e um porquê de massa não', !QA.RE_SEM_SESSAO.test('o 380 não tem OS em homologação'))
+  ok('a dica diz credencial, {{usuario}}/{{senha}}, guardar_como e usar', ['credencial', '{{usuario}}', 'guardar_como', 'usar'].every((t) => QA.DICA_DE_LOGIN_NA_API.includes(t)))
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-qa.ts'), 'utf8')
+  ok('o 401 sem token na resposta do chamar_api traz a dica', fonte.includes('resposta.status === 401 && !tokenParaUsar && !args.credencial'))
+  ok('o veredito recusa critério de API sem sessão quando nenhum token foi guardado', fonte.includes('semSessao.length && tokensGuardados(a.pasta).length === 0'))
+}
+
+console.log('\n(F4) os vermelhos que o Jean já aceitou não viram cartão de novo')
+{
+  const esc = '\u001b'
+  const pest =
+    `  ${esc}[41;1m FAILED ${esc}[49;22m ${esc}[1mTests\\Feature\\RotasFechadasTest${esc}[22m ${esc}[90m>${esc}[39m it toda rota do v1 fora da list…   \n` +
+    '  Expected response status code [401] but received 404.\n' +
+    `  ${esc}[41;1m FAILED ${esc}[49;22m ${esc}[1mTests\\Feature\\OsFiltroPorAtividadeTest${esc}[22m ${esc}[90m>${esc}[39m it filtra pela data de hoje   \n` +
+    `  ${esc}[90mTests:${esc}[39m    ${esc}[31;1m2 failed${esc}[39;22m${esc}[90m,${esc}[39m 1399 passed (9725 assertions)\n`
+  const v = V.vermelhosDaSaida(pest)
+  ok('Pest: os dois vermelhos, sem cor e sem a reticência', v.length === 2 && v[0] === 'Tests\\Feature\\RotasFechadasTest > it toda rota do v1 fora da list', JSON.stringify(v))
+  ok('Pest: "Tests: 2 failed"', V.quantosFalharam(pest) === 2)
+  const vitest = `${esc}[41m${esc}[1m FAIL ${esc}[22m${esc}[49m testes/lint/contador.test.ts${esc}[2m > ${esc}[22mprops-funcao em toda grafia${esc}[2m > ${esc}[22mArray<fn> e fn[]\n      Tests  1 failed | 2114 passed (2115)\n`
+  ok('Vitest: o vermelho e a contagem', JSON.stringify(V.vermelhosDaSaida(vitest)) === JSON.stringify(['testes/lint/contador.test.ts > props-funcao em toda grafia > Array<fn> e fn[]']) && V.quantosFalharam(vitest) === 1, JSON.stringify(V.vermelhosDaSaida(vitest)))
+  ok('o arquivo do vermelho do Pest', V.arquivoDoVermelho(v[0]) === 'tests/Feature/RotasFechadasTest.php', V.arquivoDoVermelho(v[0]))
+
+  const aceitos = new Set(v)
+  ok('mesmos vermelhos já aceitos, arquivos não tocados: aceita sozinha', JSON.stringify(V.vermelhosJaConhecidos({ codigo: 1, vermelhos: v, falharam: 2 }, aceitos, ['app/X.php'])) === JSON.stringify(v))
+  ok('um vermelho NOVO: pergunta', V.vermelhosJaConhecidos({ codigo: 1, vermelhos: [...v, 'Tests\\Feature\\NovoTest > it quebra'], falharam: 3 }, aceitos, []) === null)
+  ok('a atividade mexeu no arquivo do teste: pergunta', V.vermelhosJaConhecidos({ codigo: 1, vermelhos: v, falharam: 2 }, aceitos, ['tests/Feature/RotasFechadasTest.php']) === null)
+  ok('a contagem da saída não bate com os nomes lidos (vermelho escondido): pergunta', V.vermelhosJaConhecidos({ codigo: 1, vermelhos: v, falharam: 3 }, aceitos, []) === null)
+  ok('sem nome lido nenhum: pergunta', V.vermelhosJaConhecidos({ codigo: 1, vermelhos: [], falharam: 2 }, aceitos, []) === null)
+
+  // O aceite do Jean fica lembrado no projeto (o arquivo oculto na raiz das atividades).
+  const { svc } = atividade('suite-aceita', { fases: [] })
+  svc.registrarSuiteMedida({ repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 1000, resumo: '…', iniciadaEm: '2026-11-11T18:44:29.257Z', vermelhos: v, falharam: 2 })
+  ok('antes do aceite: nada lembrado', svc.vermelhosJaAceitos('Ctrle7Api').size === 0)
+  svc.aceitarSuiteVermelha('2026-11-11T18:44:29.257Z', 'Aceitar e concluir — os dois vermelhos já existiam')
+  ok('depois do aceite do Jean: os dois ficam lembrados para a próxima atividade', svc.vermelhosJaAceitos('Ctrle7Api').size === 2 && svc.vermelhosJaAceitos('Ctrle7Web').size === 0)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('o merge aceita sozinho e o cartão diz "não perguntei de novo"', fonte.includes('vermelhosJaConhecidos(medida, atividades.vermelhosJaAceitos(nome), tocadosNoRepo)') && fonte.includes('não perguntei de novo'))
+}
+
 console.log(`\n${total - falhas}/${total} passaram`)
 process.exit(falhas ? 1 : 0)

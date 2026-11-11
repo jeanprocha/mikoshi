@@ -624,6 +624,17 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     )
   }
 
+  // 11/11 (7.4 da REIN): o C5 (API) saiu "nao-provado: chamar_api sem sessão devolve 401" em duas rodadas, sem nenhuma tentativa de
+  // entrar — e a terceira entrou e provou. Critério de API dado como impossível por falta de sessão, sem token guardado nesta
+  // atividade, é recusado com o caminho.
+  const semSessao = args.criterios.filter((c) => {
+    if (c.resultado !== 'nao-provado' && c.resultado !== 'nao-testavel-aqui') return false
+    const provaPor = spec.ok ? spec.valor?.criterios.find((x) => x.id.toUpperCase() === c.id.trim().toUpperCase())?.provaPor : undefined
+    return provaPor === 'api' && RE_SEM_SESSAO.test(c.porque ?? '')
+  })
+  if (semSessao.length && tokensGuardados(a.pasta).length === 0) {
+    return recusa(`${semSessao.map((c) => c.id).join(', ')} ficou sem prova por falta de sessão, e nenhuma sessão foi aberta nesta atividade. ${DICA_DE_LOGIN_NA_API} Nada foi gravado.`)
+  }
   // Prova que não existe não é prova. Conferida ANTES de gravar qualquer arquivo, com a lista do que faltou.
   const semProva = args.criterios.filter(
     (c) => c.resultado === 'passou' && c.prova && !provaExiste(a.pasta, c.prova)
@@ -857,6 +868,14 @@ function credencialDoLogin(ctx: ContextoDeAgentes, nome: string): { ok: true; us
  * no cabeçalho. Em disco vai só `provas/qa/tokens.json` com os NOMES (nunca o valor): a prova de que a QA encadeou.
  */
 type TokenGuardado = { tipo: 'bearer' | 'cookie'; valor: string; origem: string; guardadoEm: string }
+
+/** O caminho de entrar na Api do sistema (7.4 da REIN, 11/11): a resposta de um 401 e a recusa do veredito o dizem. */
+export const DICA_DE_LOGIN_NA_API =
+  'A API pediu SESSÃO (401) — isso não é "não testável". Entre primeiro: `chamar_api` POST na rota de sessão/login da própria Api (ex.: `<base da api>/sessao`), ' +
+  'com `credencial: "<um login da ficha>"`, o corpo JSON com {{usuario}} e {{senha}} nos campos que a rota pede, e `guardar_como: "sessao"`; ' +
+  'depois repita a chamada com `usar: "sessao"`. Se o 401 vier do próprio login, aí sim relate o bloqueio literal.'
+/** O porquê de um critério de API dado como impossível por falta de sessão. */
+export const RE_SEM_SESSAO = /\b401\b|unauthenticated|sem sess[ãa]o|n[ãa]o (tem|h[áa]) sess[ãa]o|sess[ãa]o s[óo] (existe|nasce)|autenticar/i
 const PORTA_TOKENS = new Map<string, Map<string, TokenGuardado>>()
 const RE_NOME_DE_TOKEN = /^[a-z0-9][\w-]{0,40}$/i
 /** Os nomes dos tokens guardados nesta atividade (para a resposta e para o teste). */
@@ -1272,9 +1291,12 @@ export async function chamarApi(
     corpoMascarado.length > TETOS_DOS_AGENTES.corpoDaApi
       ? `${corpoMascarado.slice(0, TETOS_DOS_AGENTES.corpoDaApi)}\n…(cortado: o corpo inteiro, mascarado, está em ${prova.relativa}/resposta.json. Para provar o que não aparece aqui, chame de novo com esperar.contem ou esperar.nao_contem: a conferência lê o corpo inteiro)`
       : corpoMascarado
+  // 11/11 (7.4 da REIN): duas rodadas deram o C5 como impossível ("chamar_api sem sessão devolve 401"); na terceira a QA entrou pela
+  // rota de sessão da Api com credencial + guardar_como e provou. O 401 de uma chamada sem token é o aviso de que falta entrar.
+  const notaDoLogin = resposta.status === 401 && !tokenParaUsar && !args.credencial ? `\n\n${DICA_DE_LOGIN_NA_API}` : ''
   const texto2 =
     `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
-    `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`${notaDoToken}\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`
+    `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`${notaDoToken}${notaDoLogin}\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`
   if (conferencias.length)
     return recusa(`CONFERÊNCIA FALHOU: ${conferencias.join('; ')}.\n${texto2}`)
   return sucesso(`${args.esperar ? 'Conferência passou. ' : ''}${texto2}`)

@@ -184,6 +184,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
+import { quantosFalharam, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
@@ -6014,7 +6015,7 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
       .then(({ saida, codigo }) => {
         const ms = Date.now() - inicio
         if (atividades.obterAtiva()?.slug !== a.slug) return
-        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm })
+        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
         opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true })
       })
       .catch(() => undefined)
@@ -6026,7 +6027,7 @@ function iniciarSuitesInteiras(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade
-): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string }>> {
+): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null }>> {
   const comCodigo = a.fases.filter(
     (f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && (f.arquivosTocados?.length ?? 0) > 0 && !(f.arquivosTocados ?? []).every(ehDocumentacaoDeFase)
   )
@@ -6043,7 +6044,9 @@ function iniciarSuitesInteiras(
         comando,
         codigo,
         ms: Date.now() - inicio,
-        resumo: saida.split('\n').slice(-20).join('\n')
+        resumo: saida.split('\n').slice(-20).join('\n'),
+        vermelhos: vermelhosDaSaida(saida),
+        falharam: quantosFalharam(saida)
       }))
     ]
   })
@@ -6103,11 +6106,20 @@ async function mergeComOkDoJean(
       const { saida, codigo } = await executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
       const ms = Date.now() - inicio
       const resumo = saida.split('\n').slice(-20).join('\n')
-      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo })
+      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
       opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
       medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
     }
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
+    // 11/11 (F4): os mesmos vermelhos que o Jean já aceitou neste repositório, em arquivo que a atividade não tocou, não viram cartão.
+    const tocadosNoRepo = (atividades.obterAtiva() ?? a).fases.filter((f) => (f.repositorio ?? '') === nome).flatMap((f) => f.arquivosTocados ?? [])
+    const conhecidos = vermelhosJaConhecidos(medida, atividades.vermelhosJaAceitos(nome), tocadosNoRepo)
+    if (conhecidos) {
+      const texto = `vermelhos que o Jean já aceitou antes neste repositório, em arquivos que esta atividade não tocou: ${conhecidos.join('; ')}`
+      atividades.aceitarSuiteVermelha(medida.em, texto, { jaConhecidos: true })
+      opts.emitir({ event: 'suite-vermelha-aceita', repositorio: nome, medidaEm: medida.em, resposta: texto.slice(0, 200), jaConhecidos: true })
+      continue
+    }
     const hora = medida.em.slice(11, 16)
     if (suiteVermelhaAceita?.trim()) {
       const resposta = respostaQueAceitaVermelho(atividades.obterAtiva()?.perguntasRespondidas, medida.em, suiteVermelhaAceita)
@@ -6188,6 +6200,11 @@ async function mergeComOkDoJean(
   // ar vem do registro (índice do ambiente), não da prosa: a última publicação desta atividade em cada ambiente de teste da base.
   // 02/11: também os repositórios da casa (a Ctrle7Api, publicada na homologação por troca de pasta), não só os de outra equipe.
   const blocoNoAr = noArNosAmbientesDeTeste(opts, a, plano.alvos.map((m) => m.base))
+  // 11/11 (F4): a suíte vermelha aceita sozinha (os vermelhos que o Jean já tinha aceitado) aparece no cartão, para ele ver o que passou.
+  const aceitasSozinhas = (atividades.obterAtiva() ?? a).suitesMedidas?.filter((s) => s.aceitaPeloJean?.startsWith('vermelhos que o Jean já aceitou antes')) ?? []
+  const blocoVermelhos = aceitasSozinhas.length
+    ? `\n\n**Suíte:** ${aceitasSozinhas.map((s) => `${s.repositorio || 'o projeto'} saiu com ${s.vermelhos?.length ?? 0} vermelho(s) que você já tinha aceitado antes (${(s.vermelhos ?? []).join('; ').slice(0, 300)}); não perguntei de novo`).join(' · ')}.`
+    : ''
   // Base da verdade (padrao-ia, 2026-10-19): `docs/` fora da `.IA` só entra com
   // aprovação de uma pessoa na tela — e o ok deste merge é essa aprovação. Por
   // isso o cartão lista esses documentos à parte, para não se perderem no meio
@@ -6210,7 +6227,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoNoAr}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoNoAr}${blocoVermelhos}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })

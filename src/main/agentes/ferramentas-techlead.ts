@@ -810,12 +810,21 @@ export const ESQUEMA_DECIDIR_TESTE = {
  * techlead decidiu 1 em cada sem `outros_casos`, e o review final achou 10 dos 12 faltando.
  */
 export function casosPedidosNoPlano(teste: string | undefined): string[] {
-  const m = /\bcasos\s*:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
+  // 11/11 (7.4): o plano escreveu "Os casos novos em CadastroDoClientePelaApiV1Test (entrada → saída):" e "Os casos (entrada →
+  // saída):", seguidos de uma lista com "-": o "casos:" colado não casava, a lista de 11 virou zero e a trava não viu nada.
+  const m = /\bcasos\b[^:\n]{0,120}:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
   if (!m) return []
   return m[1]!
-    .split(/;|\n\s*[-•]\s+/)
-    .map((c) => c.trim().replace(/[.\s]+$/, ''))
+    .replace(/^\s*[-•]\s+/, '')
+    .split(/;\s*\n|\n\s*[-•]\s+|;(?!\s*$)/)
+    .map((c) => c.trim().replace(/[.;\s]+$/, ''))
     .filter((c) => c.length > 3)
+}
+
+/** `casos_fora` que diz que NADA fica de fora ("nenhum", "todos", "o dev escreve todos") — o contrário do que o campo é. */
+export function casosForaDizNenhum(casosFora: string | undefined): boolean {
+  const t = (casosFora ?? '').trim()
+  return !!t && /^(nenhum|nada|todos)\b|\btodos os casos\b|\bescreve todos\b|\bnenhum fica\b/i.test(t)
 }
 
 /** O que `arquiteta.ts` sabe e este módulo não: a pasta do repositório da fase, os comandos declarados e o mapa de testes dele. */
@@ -1153,6 +1162,15 @@ export function decidirTeste(
   // O plano pediu mais casos do que a decisão traz: cada um vira outros_casos, ou o porquê de ficar fora vai em casos_fora.
   const pedidos = casosPedidosNoPlano(fase.teste)
   const decididos = 1 + (args.outros_casos?.length ?? 0)
+  // 11/11 (7.4 da REIN): "casos_fora: nenhum: o dev escreve todos os casos do campo teste" passou pela trava acima com UM caso
+  // decidido — e o dev recebeu "escreva SÓ este caso", parou em dúvida nas fases 1, 2 e 5 e a triagem abriu uma fase só de testes.
+  // "Nenhum fica de fora" é exatamente o caso de listar todos em outros_casos.
+  if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && casosForaDizNenhum(args.casos_fora)) {
+    return recusa(
+      `"casos_fora" diz que nenhum caso fica de fora ("${(args.casos_fora ?? '').trim().slice(0, 120)}"), mas a decisão traz ${decididos} de ${pedidos.length}: o dev recebe "escreva SÓ este caso" e para em dúvida. ` +
+        `Liste os ${pedidos.length - decididos} que faltam em "outros_casos" (o comando roda o arquivo inteiro) e tire o "casos_fora" — ele é só para o caso que fica DE FORA, com o porquê.`
+    )
+  }
   if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && !args.casos_fora?.trim()) {
     return recusa(
       `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}: ${pedidos.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. ` +

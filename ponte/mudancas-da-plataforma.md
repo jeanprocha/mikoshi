@@ -360,3 +360,8 @@ QA: `chamar_api` aceita `esperar.nao_contem`, conferido no corpo inteiro, mesmo 
 QA: Sonnet por padrão a partir de 6 critérios de tela, e Sonnet pedido vale com qualquer motivo; `medir` {alvo, semRolagem: true} mede a rolagem só daquela parte da tela.
 SPEC da PO: critério de regressão ("continua funcionando") com prova por tela ou API é recusado: regressão é `codigo`.
 Rodada extra da QA sai sem cartão enquanto ela avança (até a 4ª); `perguntar_ao_jean` que passa a prova ao Jean ("a olho") exige "Já tentei: …" na pergunta.
+
+## 2026-11-11 20:00
+`decidir_teste`: "casos_fora: nenhum" com menos casos que o plano é recusado (liste em outros_casos), e a fase com o dev parado em dúvida aceita nova decisão.
+QA: 401 de chamada sem token traz o caminho do login (credencial + guardar_como); critério de API sem prova "por falta de sessão" é recusado sem tentar entrar.
+Suíte vermelha só com vermelhos que o Jean já aceitou, em arquivo não tocado, não vira cartão: o cartão de merge diz isso.

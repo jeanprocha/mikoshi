@@ -17,7 +17,8 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
-import type { ImpassePersistido } from './agentes/impasse'
+import { ehDuvidaDoDev, type ImpassePersistido } from './agentes/impasse'
+import { lembrarVermelhosAceitos, vermelhosAceitos } from './vermelhosDaSuite'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 
@@ -1083,7 +1084,7 @@ export type Atividade = {
    * depois dele). Antes era uma fase de medição — perna de techlead e dev para um `npm test`: ~9,5 min por uma medida de 2,6.
    * `aceitaPeloJean`: a medida vermelha que o Jean aceitou numa pergunta respondida depois dela (o vermelho que já existia na base).
    */
-  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string; aceitaPeloJean?: string }>
+  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string; aceitaPeloJean?: string; vermelhos?: string[]; falharam?: number | null }>
   /**
    * Avaliação de 30/10 (C4, PO): quantas vezes a PO OLHOU a experiência (`ver_tela`, `chamar_api`) nesta atividade — 0 em 4 atividades
    * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
@@ -3162,7 +3163,7 @@ export class AtividadeService {
   }
 
   /** 08/11: a suíte que a plataforma rodou no fechamento (ver `Atividade.suitesMedidas`). */
-  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; iniciadaEm?: string }): void {
+  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; iniciadaEm?: string; vermelhos?: string[]; falharam?: number | null }): void {
     const a = this.obterAtiva()
     if (!a) return
     // `iniciadaEm` (10/11): a suíte adiantada na QA pode terminar DEPOIS de uma fase de correção que começou no meio dela — a medida
@@ -3173,11 +3174,19 @@ export class AtividadeService {
   }
 
   /** Rodada 0 dos vendedores (08/11): marca a medida vermelha (pela hora) como aceita pelo Jean, com as palavras dele. */
-  aceitarSuiteVermelha(em: string, resposta: string): void {
+  aceitarSuiteVermelha(em: string, resposta: string, opcoes: { jaConhecidos?: boolean } = {}): void {
     const a = this.obterAtiva()
     if (!a?.suitesMedidas) return
     a.suitesMedidas = a.suitesMedidas.map((s) => (s.em === em ? { ...s, aceitaPeloJean: resposta.slice(0, 300) } : s))
     this.salvar(a)
+    // 11/11 (F4): o que o Jean aceitou fica lembrado no projeto; a próxima atividade com os MESMOS vermelhos não pergunta de novo.
+    const medida = a.suitesMedidas.find((s) => s.em === em)
+    if (!opcoes.jaConhecidos && medida?.vermelhos?.length) lembrarVermelhosAceitos(this.opts.home, this.opts.projeto.apelido, medida.repositorio, medida.vermelhos, a.slug, resposta)
+  }
+
+  /** 11/11 (F4): os testes que o Jean já aceitou vermelhos neste projeto, no repositório dado. */
+  vermelhosJaAceitos(repositorio: string): Set<string> {
+    return vermelhosAceitos(this.opts.home, this.opts.projeto.apelido, repositorio)
   }
 
   /** O Jean recusou o cartão de merge (ver `Atividade.mergeRecusadoEm`). */
@@ -3215,7 +3224,11 @@ export class AtividadeService {
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return { ok: false, mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})` }
     if (fase.estado === 'ok') return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") já está concluída — não há teste a decidir` }
-    if (fase.estado === 'em-curso') return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") está em curso (tentativa ${fase.tentativa}): o dev já recebeu o comando; decida o teste da próxima tentativa depois de julgar esta` }
+    // 11/11 (7.4 da REIN): o dev PAROU em dúvida justamente por causa do teste decidido ("escreva SÓ este caso" contra um plano de
+    // 11 casos) e a recusa daqui mandou a correção para a triagem. Parado em dúvida, o dev não está rodando: a decisão nova vale
+    // para a volta seguinte (`resposta_ao_dev`), que já leva o pacote com o teste de novo.
+    const paradoEmDuvida = fase.estado === 'em-curso' && ehDuvidaDoDev(fase.impasse)
+    if (fase.estado === 'em-curso' && !paradoEmDuvida) return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") está em curso (tentativa ${fase.tentativa}): o dev já recebeu o comando; decida o teste da próxima tentativa depois de julgar esta` }
     fase.testeDecidido = { ...decidido, em: new Date().toISOString(), tentativa: fase.tentativa }
     this.salvar(a)
     return { ok: true, mensagem: `teste da fase ${numero} decidido: ${decidido.arquivo} · ${decidido.caso} (${decidido.situacao})`, fase }
