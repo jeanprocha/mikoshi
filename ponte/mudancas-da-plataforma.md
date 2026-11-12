@@ -365,3 +365,8 @@ Rodada extra da QA sai sem cartão enquanto ela avança (até a 4ª); `perguntar
 `decidir_teste`: "casos_fora: nenhum" com menos casos que o plano é recusado (liste em outros_casos), e a fase com o dev parado em dúvida aceita nova decisão.
 QA: 401 de chamada sem token traz o caminho do login (credencial + guardar_como); critério de API sem prova "por falta de sessão" é recusado sem tentar entrar.
 Suíte vermelha só com vermelhos que o Jean já aceitou, em arquivo não tocado, não vira cartão: o cartão de merge diz isso.
+
+## 2026-11-11 23:20
+O envelope não lê mais o corpo de `cat > arquivo <<'EOF'` (ou `tee`) como comando: `/**` e '/api/…' no PHP não barram a fase. Corpo para bash, `| bash` ou com `$(…)` sem aspas continua conferido.
+Plano: gravação nova no legado leva, antes de publicar, fase de ambiente com a rota real e o corpo do código, por variante.
+QA: o conferir que falha lista os erros de validação fora da vista. `documentar` recebe o trecho "Documentação" do pedido.

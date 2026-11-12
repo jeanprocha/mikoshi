@@ -244,6 +244,7 @@ import {
   paragrafoDasVerificacoesDaCasa,
   pedidoDeTestesPorArea,
   pedidoDaDocumentacao,
+  documentacaoDitadaNoPedido,
   registrarPendencias,
   textoDasPendencias,
   validarDocumentar,
@@ -439,6 +440,15 @@ const RE_COMANDO_DE_EXEMPLO = /^(node|npm|git|grep)\s/
  * `README.md` fora de crase de comando, `bin/tarefa.js` só dentro do
  * exemplo `` `node bin/tarefa.js renomear 1 "..."` ``).
  */
+/** O trecho "Documentação" do pedido do Jean (`historico.md` da atividade), para o subagente de `documentar`; `null` sem ele. */
+function documentacaoDitada(pasta: string): string | null {
+  try {
+    return documentacaoDitadaNoPedido(readFileSync(join(pasta, 'historico.md'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 function neutralizarExemplosDeComando(instrucao: string): string {
   return instrucao.replace(RE_TRECHO_ENTRE_CRASES, (trechoCompleto, conteudo) =>
     RE_COMANDO_DE_EXEMPLO.test(conteudo.trim()) ? ' '.repeat(trechoCompleto.length) : trechoCompleto
@@ -12189,7 +12199,7 @@ ${saida.value.resultado}`
           try {
             r = await rodarExecutor(
               opts,
-              pedidoDaDocumentacao({ arquivos: lista, instrucao, motivo, base: v.base, repositorio }, v.base),
+              pedidoDaDocumentacao({ arquivos: lista, instrucao, motivo, base: v.base, repositorio }, v.base, documentacaoDitada(a.pasta)),
               systemPrompt,
               modeloDoc.modelo,
               null,

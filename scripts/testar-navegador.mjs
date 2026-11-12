@@ -551,6 +551,12 @@ function servidor() {
 <div class="tabela"><table><tr><th>OS</th><th>Cliente</th><th>Técnico</th></tr></table></div>
 <form class="form" data-testid="form-endereco"><input aria-label="Rua"><button type="button">Apagar endereço</button></form>`)
     }
+    // 12/11 (7.6b da REIN): o Salvar não grava porque a Razão social é obrigatória; o erro aparece no campo, lá embaixo, fora da vista.
+    if (url.pathname === '/salvar-erro') {
+      return html(`<style>body{margin:0}.alto{height:2000px}</style><button id="s">Salvar</button><div class="alto"></div>
+<label for="rz">Razão social *</label><input id="rz" aria-describedby="rz-erro"><p id="rz-erro"></p>
+<script>document.getElementById('s').onclick=()=>{const c=document.getElementById('rz');c.setAttribute('aria-invalid','true');const p=document.getElementById('rz-erro');p.setAttribute('role','alert');p.textContent='Informe a razão social'}</script>`)
+    }
     if (url.pathname === '/api/sessao') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"token":"tok-da-sessao-777"}'))
     if (url.pathname === '/api/os/25') return (res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' }), res.end('{"id":25,"pendencia_ctrle":{"numero":975200,"loja":"TUBIS"},"access_token":"tok-no-corpo-555"}'))
     if (url.pathname === '/popup') return html('<a href="/relatorio" target="_blank">Abrir relatório</a>')
@@ -1018,6 +1024,12 @@ ${valores(b)}`)
     ok('R20: com alvo, só o formulário: passa e diz que mediu só dentro dele', so.ok === true && dso.includes('medi só dentro de <form') && !dso.includes('.tabela'), dso)
     const lg = await rodar('/rolagem?largo=1', [{ acao: 'janela', largura: 390 }, { acao: 'medir', alvo: 'css=[data-testid=form-endereco]', semRolagem: true }])
     ok('R20: formulário que estoura a janela: o passo com alvo FALHA e aponta o campo', lg.ok === false && (lg.passos[2]?.detalhe ?? '').includes('<input'), lg.passos[2]?.detalhe)
+    // R21 (12/11, 7.6b): o conferir que falha depois de um Salvar sem efeito diz o erro de validação, mesmo fora da vista.
+    const sv = await rodar('/salvar-erro', [{ acao: 'clicar', alvo: 'Salvar' }, { acao: 'conferir', texto: 'Cliente cadastrado', ms: 800 }])
+    const dsv = sv.passos[2]?.detalhe ?? ''
+    ok('R21: o conferir que falha lista o erro do campo e diz que está fora da vista', sv.ok === false && dsv.includes('Razão social') && dsv.includes('Informe a razão social') && dsv.includes('FORA DA VISTA'), dsv)
+    const sem = await rodar('/estilo?cabe=1', [{ acao: 'conferir', texto: 'não existe', ms: 300 }])
+    ok('R21: sem erro de validação na página, o detalhe não ganha a parte dos erros', sem.ok === false && !(sem.passos[1]?.detalhe ?? '').includes('erros de validação'), sem.passos[1]?.detalhe)
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

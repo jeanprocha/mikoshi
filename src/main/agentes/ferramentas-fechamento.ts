@@ -764,8 +764,42 @@ export function validarDocumentar(
   return { ok: true, base: dosArquivos.base }
 }
 
+/** O teto do trecho "Documentação" do pedido que vai ao subagente (o pedido inteiro passa de 6 mil caracteres). */
+export const TETO_DA_DOCUMENTACAO_DITADA = 2000
+
+/**
+ * O trecho "Documentação…" que o Jean escreveu no PEDIDO da atividade (o `# Pedido recebido` do `historico.md`, citado com `> `),
+ * ou `null` quando o pedido não tem um.
+ *
+ * 12/11 (7.6b da REIN): o pedido ditava a frase do PUT ("desde o 576b55f93 o Ctrl-e recusa CPF inválido e nome vazio, mas o CNPJ
+ * inválido só gera aviso") e a instrução da Arquiteta ao subagente resumiu e perdeu a frase: o merge levou à base da verdade
+ * "o Ctrl-e grava sem conferir o formato (CPF/CNPJ…)", falso desde aquele commit. O trecho vai ao subagente como está.
+ * O trecho começa na linha "Documentação…:" (com ou sem negrito) e vai até a próxima linha de rótulo ("Testes:", "Fora desta
+ * atividade:"…) ou o fim do pedido.
+ */
+export function documentacaoDitadaNoPedido(historico: string): string | null {
+  const ini = historico.indexOf('# Pedido recebido')
+  if (ini < 0) return null
+  const linhas: string[] = []
+  for (const l of historico.slice(ini).split(/\r?\n/).slice(1)) {
+    if (/^\s*>/.test(l)) linhas.push(l.replace(/^\s*>\s?/, ''))
+    else if (linhas.length && l.trim()) break // a citação acabou: o resto do histórico não é pedido
+  }
+  const rotulo = (l: string): boolean => /^\s*(?:\*\*)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^.:\n*]{0,70}(?:\*\*)?:(?:\*\*)?(\s|$)/.test(l)
+  const comeco = linhas.findIndex((l) => /^\s*(?:\*\*)?Documenta[çc][ãa]o\b/i.test(l) && rotulo(l))
+  if (comeco < 0) return null
+  const trecho: string[] = [linhas[comeco]!]
+  for (const l of linhas.slice(comeco + 1)) {
+    if (rotulo(l)) break
+    trecho.push(l)
+  }
+  const texto = trecho.join('\n').trim()
+  if (!texto) return null
+  return texto.length > TETO_DA_DOCUMENTACAO_DITADA ? `${texto.slice(0, TETO_DA_DOCUMENTACAO_DITADA)}…` : texto
+}
+
 /** O pedido ao subagente de documentação: o que escrever, onde, o porquê e as regras de casa (padrao-ia). */
-export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumentacao): string {
+export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumentacao, ditado?: string | null): string {
   return [
     '# Documentação pedida pela arquiteta',
     '',
@@ -780,6 +814,16 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
     '',
     args.motivo.trim(),
     '',
+    ...(ditado
+      ? [
+          '## O que o Jean ditou no pedido da atividade',
+          '',
+          'Onde este trecho fala de um dos arquivos acima, ele vale como está: use a frase dele, sem resumir nem trocar o sentido. Se o código de hoje desmente uma frase, não a escreva e diga no resumo qual e por quê.',
+          '',
+          ditado.split('\n').map((l) => `> ${l}`).join('\n'),
+          ''
+        ]
+      : []),
     '## Regras',
     '',
     '- Escreva com Write/Edit, só nos arquivos acima. Outro arquivo, código e comando que muda estado (commit, push, instalação) são recusados: o commit é da arquiteta.',

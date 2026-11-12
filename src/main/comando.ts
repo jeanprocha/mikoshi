@@ -251,6 +251,8 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
   const substituicoes: string[] = []
   let buf = ''
   let tinhaAspas = false
+  /** Corpos de heredoc que são só dado: `[início, fim)` em `texto`, pulados quando a varredura chega neles. */
+  const pulos: Array<[number, number]> = []
 
   const flush = (): void => {
     if (buf || tinhaAspas) itens.push({ t: 'palavra', v: buf })
@@ -259,6 +261,11 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
   }
 
   for (let i = 0; i < texto.length; i++) {
+    const pulo = pulos.find(([ini]) => ini === i)
+    if (pulo) {
+      i = pulo[1] - 1
+      continue
+    }
     const c = texto[i]
 
     if (c === '\\' && i + 1 < texto.length) {
@@ -335,6 +342,16 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
           continue
         }
       }
+      if (op === '<<' && texto[i + 1] !== '<') {
+        const corpo = corpoDeHeredocSoDado(texto, i + 1, itens)
+        if (corpo) {
+          pulos.push([corpo.inicio, corpo.fim])
+          itens.push({ t: 'redir', op, alvo: null })
+          itens.push({ t: 'palavra', v: corpo.delimitador })
+          i = corpo.depoisDoDelimitador - 1
+          continue
+        }
+      }
       itens.push({ t: 'redir', op, alvo: null })
       continue
     }
@@ -348,6 +365,89 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
   }
   flush()
   return { itens, substituicoes }
+}
+
+/** Quem recebe um heredoc e só o GRAVA como texto (no terminal ou num arquivo): o corpo é dado, não comando. */
+const HEREDOC_SO_DADO = new Set(['cat', 'tee'])
+
+/**
+ * O corpo de um heredoc (`cat > a.php <<'EOF' … EOF`) que é só DADO, para a varredura pular; `null` quando ele pode
+ * executar e tem de continuar sendo lido como comando.
+ *
+ * 11/11 (REIN, 7.6b): o dev escreveu PHP com `cat > arquivo <<'EOF'` e o envelope estacionou a fase com "~/mikoshi-web é a
+ * plataforma": o corpo era varrido como shell, e o `/**` do PHPDoc virava um glob na raiz que alcança `~/mikoshi-web`.
+ * O corpo só é dado quando:
+ *  - quem o recebe é `cat` ou `tee` (o `bash <<EOF`, `python <<EOF`, `ssh x <<EOF` EXECUTAM o corpo: seguem varridos);
+ *  - o resto da linha de abertura não tem `|` (`cat <<EOF | bash` também executa);
+ *  - com delimitador sem aspas, o corpo não tem `$(` nem crase — ali o shell expande, e a substituição executa.
+ * Gravar o corpo num arquivo com `cat >` é o mesmo que o `Write` já faz livremente; o alvo do `>` continua conferido.
+ * `posDepoisDoOperador` é a posição logo depois do `<<`; `itens` são os já varridos, para achar o comando do trecho.
+ */
+function corpoDeHeredocSoDado(
+  texto: string,
+  posDepoisDoOperador: number,
+  itens: Item[]
+): { delimitador: string; depoisDoDelimitador: number; inicio: number; fim: number } | null {
+  // O comando do trecho: a primeira palavra desde o último separador que não é alvo de redirecionamento nem atribuição.
+  let comando = ''
+  let k = itens.length - 1
+  while (k >= 0 && itens[k]!.t !== 'sep') k--
+  for (let j = k + 1; j < itens.length; j++) {
+    const it = itens[j]!
+    if (it.t === 'redir') {
+      if (it.alvo === null) j++ // a palavra seguinte é o alvo
+      continue
+    }
+    if (it.t === 'palavra' && !/^[A-Za-z_]\w*=/.test(it.v)) {
+      comando = it.v.replace(/^.*\//, '')
+      break
+    }
+  }
+  if (!HEREDOC_SO_DADO.has(comando)) return null
+
+  let p = posDepoisDoOperador
+  const tira = texto[p] === '-'
+  if (tira) p++
+  while (texto[p] === ' ' || texto[p] === '\t') p++
+  let delimitador = ''
+  let citado = false
+  const q = texto[p]
+  if (q === "'" || q === '"') {
+    const fecha = texto.indexOf(q, p + 1)
+    if (fecha < 0) return null
+    delimitador = texto.slice(p + 1, fecha)
+    citado = true
+    p = fecha + 1
+  } else {
+    const m = /^\\?([A-Za-z_][\w.-]*)/.exec(texto.slice(p))
+    if (!m) return null
+    delimitador = m[1]!
+    citado = m[0].startsWith('\\')
+    p += m[0].length
+  }
+  if (!delimitador) return null
+
+  const fimDaAbertura = texto.indexOf('\n', p)
+  if (fimDaAbertura < 0) return null // sem corpo nesta linha de comando
+  if (texto.slice(p, fimDaAbertura).includes('|')) return null
+
+  const inicio = fimDaAbertura + 1
+  let fim = texto.length
+  let linhaIni = inicio
+  while (linhaIni <= texto.length) {
+    const nl = texto.indexOf('\n', linhaIni)
+    const linha = texto.slice(linhaIni, nl < 0 ? texto.length : nl)
+    if ((tira ? linha.replace(/^\t+/, '') : linha) === delimitador) {
+      // pula a linha do delimitador também; a quebra depois dela segue sendo separador
+      fim = nl < 0 ? texto.length : nl
+      break
+    }
+    if (nl < 0) break
+    linhaIni = nl + 1
+  }
+  const corpo = texto.slice(inicio, fim)
+  if (!citado && /\$\(|`/.test(corpo)) return null
+  return { delimitador, depoisDoDelimitador: p, inicio, fim }
 }
 
 /** Acha o `)` que fecha o `(` da posição dada, respeitando aninhamento e aspas. */

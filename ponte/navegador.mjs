@@ -301,6 +301,53 @@ async function oQueHaNaTela(pagina) {
   }
 }
 
+/**
+ * 12/11 (7.6b da REIN, rodada 2 da QA): o Salvar "não fez nada" — o erro da Razão social estava no campo, FORA da vista, e o
+ * trecho de 300 caracteres do `conferir` mostrava só o topo da página. A QA reprovou o C1 sem saber por quê e a rodada se perdeu.
+ * Aqui: as mensagens de validação da página inteira (`role="alert"`, campos com `aria-invalid="true"` e o texto que os descreve),
+ * cada uma dizendo se está na vista ou fora dela. Vazio quando não há nenhuma.
+ */
+async function errosDeValidacao(pagina) {
+  try {
+    const achados = await pagina.evaluate(() => {
+      const limpo = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 80)
+      const existe = (el) => {
+        const st = getComputedStyle(el)
+        return st.display !== 'none' && st.visibility !== 'hidden' && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0)
+      }
+      const naVista = (el) => {
+        const r = el.getBoundingClientRect()
+        return r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth
+      }
+      const rotuloDe = (campo) => {
+        const porId = campo.id ? document.querySelector(`label[for="${CSS.escape(campo.id)}"]`) : null
+        return limpo(porId?.innerText || campo.closest('label')?.innerText || campo.getAttribute('aria-label') || campo.placeholder || campo.name)
+      }
+      const vistos = new Set()
+      const lista = []
+      for (const campo of document.querySelectorAll('[aria-invalid="true"]')) {
+        if (!existe(campo)) continue
+        const ids = (campo.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)
+        const descritos = ids.map((id) => document.getElementById(id)).filter(Boolean)
+        const perto = campo.closest('label, div, fieldset')?.querySelector('[role="alert"]')
+        const msgs = [...descritos, ...(perto ? [perto] : [])]
+        msgs.forEach((m) => vistos.add(m))
+        const msg = limpo(msgs.map((m) => m.innerText).join(' '))
+        lista.push(`${JSON.stringify(rotuloDe(campo) || 'campo')}${msg ? `: ${JSON.stringify(msg)}` : ''} (${naVista(campo) ? 'na vista' : 'FORA DA VISTA — role a tela'})`)
+      }
+      for (const alerta of document.querySelectorAll('[role="alert"]')) {
+        if (vistos.has(alerta) || !existe(alerta)) continue
+        const msg = limpo(alerta.innerText)
+        if (msg) lista.push(`${JSON.stringify(msg)} (${naVista(alerta) ? 'na vista' : 'FORA DA VISTA — role a tela'})`)
+      }
+      return lista.slice(0, 10)
+    })
+    return achados.length ? `erros de validação na página: ${achados.join('; ')}` : ''
+  } catch {
+    return ''
+  }
+}
+
 /** Erro do Playwright (inglês, comprido, com log de chamada) vira uma frase que diz o que corrigir. */
 function traduzir(e, passo, ctx) {
   const msg = String(e?.message ?? e)
@@ -647,7 +694,10 @@ async function executarPasso(ctx, p) {
         throw new Error(`o campo ${p.exato ? 'não é' : 'não contém'} ${esperado}. O que ele tem — ${mostrarValorDeCampo(String(visivel), ctx.segredos, 300)}`)
       }
       const trecho = mascararTexto(String(visivel).replace(/\s+/g, ' ').trim(), ctx.segredos).slice(0, 300)
-      throw new Error(`não achei ${JSON.stringify(p.texto)} na tela. O que está visível: ${JSON.stringify(trecho)}`)
+      const erros = ctx.atual() ? await errosDeValidacao(ctx.atual()) : ''
+      throw new Error(
+        `não achei ${JSON.stringify(p.texto)} na tela. O que está visível: ${JSON.stringify(trecho)}${erros ? ` — ${mascararTexto(erros, ctx.segredos)}` : ''}`
+      )
     }
     case 'resposta': {
       // A última resposta da Api cujo endereço contém o trecho, entre as que a tela recebeu desde o começo desta chamada. Sem ela ainda,

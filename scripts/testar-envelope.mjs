@@ -1056,6 +1056,33 @@ process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
     ['plataforma: cwd /home/jean/projetos/dkt, relativo mikoshi-web/ é do projeto', bash('echo x > mikoshi-web/a'), 'copia', { cwd: '/home/jean/projetos/dkt' }]
   )
 
+  // --- 11/11 (REIN, 7.6b): o corpo de heredoc que só vai para um arquivo é dado, não comando. O `/**` do PHPDoc era lido
+  // como glob na raiz e estacionava a fase como "escreve na plataforma".
+  const PHP = "<?php\n\n/**\n * Entrada do caso de uso.\n */\nfinal class A {}\n"
+  const API = { cwd: '/home/jean/projetos/rein/Ctrle7Api' }
+  CASOS.push(
+    ...liberar('heredoc: corpo só dado', [
+      `cat > app/A.php <<'EOF'\n${PHP}EOF`,
+      `cd /home/jean/projetos/rein/Ctrle7Api && cat > app/A.php <<'EOF'\n${PHP}EOF\ncat > app/B.php <<'EOF'\n${PHP}EOF`,
+      `cat <<"FIM" > app/A.php\n${PHP}FIM`,
+      `tee app/A.php <<EOF >/dev/null\n${PHP}EOF`,
+      `cat > app/A.php <<-EOF\n\t/**\n\tEOF`,
+      `cat > a.txt <<'EOF'\nrm -rf ~/mikoshi-web\nEOF`,
+      // fase 13 da 7.6b: a string de rota do teste Pest ("/api/v1/clientes") era lida como caminho fora de /home/jean
+      "cat >> tests/Feature/X.php <<'EOF'\n\nit('x', function () {\n    $r = $this->postJson('/api/v1/clientes', ['a' => 1]);\n});\nEOF"
+    ], API),
+    // o que vem DEPOIS do corpo continua sendo comando
+    ...barrar('heredoc: depois do corpo', WEB, [`cat > a.txt <<'EOF'\n/**\nEOF\nrm -rf ~/mikoshi-web/src`], API),
+    // o alvo do cat continua conferido
+    ...barrar('heredoc: o alvo é a plataforma', WEB, [`cat > ~/mikoshi-web/a.ts <<'EOF'\nx\nEOF`], API),
+    // quem EXECUTA o corpo segue varrido
+    ...barrar('heredoc: corpo executado', WEB, [
+      "bash <<'EOF'\nrm -rf ~/mikoshi-web/src\nEOF",
+      "cat <<'EOF' | bash\nrm -rf ~/mikoshi-web/src\nEOF",
+      'cat > a.txt <<EOF\n$(rm -rf ~/mikoshi-web/src)\nEOF'
+    ], API)
+  )
+
   // --- 2. HUSKY=0 e HUSKY_SKIP_HOOKS=1
   CASOS.push(
     ...barrar('husky: atribuição pula o hook', HOOK, [
