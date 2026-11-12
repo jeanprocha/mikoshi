@@ -1091,7 +1091,10 @@ export function mesmaPerna(a, b) {
  * Passou disto (tokens do contexto da última chamada da sessão), a perna seguinte NÃO retoma: nasce fresca com o prompt inline.
  * Mede-se entrada + cache escrito + cache lido da última `uso`: só o cache lido subconta quando o cache expirou na espera pelo Jean.
  */
-export const TETO_DE_CONTEXTO_DA_ARQUITETA = 100_000
+// 12/11 (análise das 7.6/7.7 da REIN): 100 mil era pouco — a sessão já nasce com ~53 mil (contrato, ferramentas, plano), sobravam
+// ~47 mil e o techlead recomeçava frio a cada 2–3 fases (6 sessões novas na 7.6b; o fechamento da 7.7a entrou sem lembrar da
+// publicação que tinha falhado). Com o cache vivo, retomar 150 mil custa leitura de cache, bem menos que reler o projeto.
+export const TETO_DE_CONTEXTO_DA_ARQUITETA = 150_000
 /**
  * 04/11 (docs/AVALIACAO-ULTIMAS-3-ATIVIDADES.md): sessão parada há mais que isto retoma fria e reescreve o contexto inteiro no cache (US$ 24,70 no
  * Serviço, com sessões de até 370 mil tokens). Mediu-se acerto até 17 min e erro a partir de 36 min. Fria nasce nova: o que importa está no caderno.
@@ -2049,6 +2052,31 @@ function avisosDoPlanoSobreOPreview(pasta, atividade) {
   return frases
 }
 
+/**
+ * 12/11: as provas de tela que deram certo nesta atividade (`provas/tela-*` com `resultado.json` ok), da mais nova, até 3 — os passos
+ * de `passos.json` sem o login (a ficha já o faz), para a rodada seguinte copiar em vez de reescrever seletores. Seção vazia sem nenhuma.
+ */
+export function roteirosQueAndaram(pasta) {
+  const provas = join(pasta, 'provas')
+  let pastas = []
+  try {
+    pastas = readdirSync(provas).filter((d) => d.startsWith('tela-')).sort().reverse()
+  } catch {
+    return []
+  }
+  const roteiros = []
+  for (const d of pastas) {
+    if (roteiros.length >= 3) break
+    const resultado = lerJsonSeguro(join(provas, d, 'resultado.json'))
+    const passos = lerJsonSeguro(join(provas, d, 'passos.json'))?.passos
+    if (resultado?.ok !== true || !Array.isArray(passos) || passos.length < 2) continue
+    roteiros.push(`- provas/${d}: ${cortarTexto(JSON.stringify(passos), 900)}`)
+  }
+  return roteiros.length
+    ? [{ titulo: 'Roteiros que ANDARAM nas rodadas anteriores (copie os seletores; o login a ficha já faz)', texto: roteiros.join('\n') }]
+    : []
+}
+
 /** O `preview-ativo.json` da pasta da atividade (gravado por `subir_preview`: `url`, `entrada`, `login`, `subidoEm`, `repositorio`). `null` sem preview de pé. */
 export function previewAtivoDaPasta(pasta) {
   const p = pasta ? lerJsonSeguro(join(pasta, 'preview-ativo.json')) : null
@@ -2084,6 +2112,9 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
       : []),
     // 30/10 (REIN, quinta atividade): a rodada 1 criou a OS 17 e a rodada 2 criou a 1018. O dado que a rodada anterior declarou em `dados_criados` chega aqui.
     ...(dadosCriados ? [{ titulo: 'Dados criados pelas rodadas anteriores (qa.json → dados_criados)', texto: dadosCriados }] : []),
+    // 12/11 (7.7b da REIN): a rodada 2 nasceu sem os passos da rodada 1 e chutou seletores ("Cliente novo" em vez de
+    // `papel=button:Novo cliente`) — 3 falhas e ~3 min. Os roteiros que ANDARAM (prova ok) vêm prontos para copiar.
+    ...(qaAnterior ? roteirosQueAndaram(pasta) : []),
     ...(respostaDoJean
       ? [{ titulo: 'A última resposta do Jean a uma pergunta da QA (não pergunte de novo)', texto: `pergunta: ${emUmaLinha(respostaDoJean.pergunta, 500)}\nresposta: ${cortarTexto(respostaDoJean.resposta, 1000)}` }]
       : []),

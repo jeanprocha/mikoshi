@@ -185,6 +185,7 @@ import {
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
 import { quantosFalharam, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
+import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
@@ -3229,7 +3230,9 @@ function impressaoDaSaida(saida: string): 'igual' | 'diferente' | 'nao-conferida
 /** B2: de quais repositórios do projeto as origens vêm (a pasta do repositório é prefixo da origem). */
 function repositoriosDaOrigem(projeto: ProjetoDaArquiteta, origens: readonly string[]): string[] {
   const pastas = repositoriosParaOPlano(projeto)
-  return [...new Set(origens.flatMap((o) => Object.entries(pastas).filter(([, pasta]) => resolve(o).toLowerCase().startsWith(resolve(pasta).toLowerCase())).map(([nome]) => nome)))]
+  // 12/11 (7.6b da REIN): a origem vem relativa à pasta do PROJETO ("Ctrle7Api/app"); resolvida contra o cwd da ponte, ela não
+  // casava com repositório nenhum, o índice gravava só o Web e o preview do cartão de merge subia à toa (351 s).
+  return [...new Set(origens.flatMap((o) => Object.entries(pastas).filter(([, pasta]) => resolve(projeto.pasta, o).toLowerCase().startsWith(resolve(pasta).toLowerCase())).map(([nome]) => nome)))]
 }
 
 /**
@@ -5896,7 +5899,10 @@ function planoDeVoltarParaABase(p: PublicacaoDepoisDoMerge): { ambiente: string;
     porque: `O merge de ${p.repositorio} entrou em ${p.base} (${sha7 || 'sem hash'}). Volto o ${p.ambiente} da branch da atividade para a ${p.base}, onde ele fica entre atividades, e confiro que o commit de lá é o do merge.`,
     passos: [
       { tipo: 'comando', comando: `git fetch origin ${p.base}` },
-      { tipo: 'comando', comando: `git checkout -B ${p.base} origin/${p.base}` }
+      // 12/11 (7.7a da REIN): a publicação por troca de pastas deixa a árvore do ambiente "suja" (os arquivos da branch, já
+      // iguais aos do merge), e o `checkout -B` sem `-f` falhava com "local changes would be overwritten" — o ambiente ficou no
+      // commit antigo e um reset do lado do servidor apagou a rota nova. O `-f` troca pelos arquivos do merge, que são os mesmos.
+      { tipo: 'comando', comando: `git checkout -f -B ${p.base} origin/${p.base}` }
     ],
     conferir: [{ comando: 'git log -1 --oneline', ...(sha7 ? { esperado_texto: sha7 } : {}) }]
   }
@@ -6209,7 +6215,7 @@ async function mergeComOkDoJean(
   // 01/11 (REIN): o roteiro da Arquiteta disse "teste05 em 860a1dfef" quando a 2ª publicação já tinha posto e48b75911. O que está no
   // ar vem do registro (índice do ambiente), não da prosa: a última publicação desta atividade em cada ambiente de teste da base.
   // 02/11: também os repositórios da casa (a Ctrle7Api, publicada na homologação por troca de pasta), não só os de outra equipe.
-  const blocoNoAr = noArNosAmbientesDeTeste(opts, a, plano.alvos.map((m) => m.base))
+  const blocoNoAr = noArNosAmbientesDeTeste(opts, atividades, a, plano.alvos.map((m) => m.base))
   // 11/11 (F4): a suíte vermelha aceita sozinha (os vermelhos que o Jean já tinha aceitado) aparece no cartão, para ele ver o que passou.
   const aceitasSozinhas = (atividades.obterAtiva() ?? a).suitesMedidas?.filter((s) => s.aceitaPeloJean?.startsWith('vermelhos que o Jean já aceitou antes')) ?? []
   const blocoVermelhos = aceitasSozinhas.length
@@ -6301,7 +6307,7 @@ async function mergeComOkDoJean(
 }
 
 /** "No ar agora", do índice do ambiente: a última publicação (ou troca de código no clone) desta atividade em cada ambiente de teste. */
-function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, a: Atividade, bases: readonly string[]): string {
+function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, bases: readonly string[]): string {
   if (!opts.base) return ''
   let entradas: EntradaDoIndice[] = []
   try {
@@ -6314,7 +6320,9 @@ function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, a: Atividade, bases: rea
   const daFicha = bases.flatMap((b) => ambientesDeTesteDaBase(opts, b))
   const ondePublicou = entradas.filter((e) => e.ok && contaComoPublicacao(e)).map((e) => e.ambiente)
   const ambientes = [...new Set([...daFicha, ...ondePublicou])]
-  if (!ambientes.length) return ''
+  // 12/11: o ambiente que ficou fora da base num merge anterior aparece aqui também — o Jean não aprova contando com ele.
+  const fora = avisoDosAmbientesForaDaBase(atividades.ambientesForaDaBase())
+  if (!ambientes.length) return fora ? `\n\n${fora}` : ''
   const linhas = ambientes.map((amb) => {
     const ultima = entradas.filter((e) => e.ambiente === amb && e.ok && contaComoPublicacao(e)).sort((x, y) => Date.parse(y.em) - Date.parse(x.em))[0]
     if (!ultima) return `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
@@ -6323,7 +6331,7 @@ function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, a: Atividade, bases: rea
       ? `- \`${amb}\`: \`${ultima.noAr}\` (conferido na publicação das ${quando})`
       : `- \`${amb}\`: última troca às ${quando} (\`${ultima.comando.slice(0, 90)}\`), commit não conferido`
   })
-  return `\n\n**No ar agora** (registro das publicações, não a memória da sessão):\n${linhas.join('\n')}`
+  return `\n\n**No ar agora** (registro das publicações, não a memória da sessão):\n${linhas.join('\n')}${fora ? `\n${fora}` : ''}`
 }
 
 /** Os ambientes da ficha da raiz que têm `escrita` e cuja `branchBase` é esta base: onde o merge se publica para teste. */
@@ -12570,7 +12578,14 @@ ${saida.value.resultado}`
             for (const p of publicarDepois) {
               const r = await publicarNoAmbienteComOk(planoDeVoltarParaABase(p))
               const saida = r.content.map((c) => ('text' in c ? c.text : '')).join('\n').trim()
-              blocoDepoisDoMerge += `\n\n**${p.ambiente} de volta para a \`${p.base}\`:** ${truncarNaFrase(saida, 1500)}`
+              // 12/11 (7.7a): a volta que falhou era colada no boletim com o mesmo rótulo de sucesso, e a atividade concluía dizendo que
+              // publicou. Falhou: o rótulo diz, o Jean vê no topo e a próxima publicação nesse ambiente sabe que ele não está na base.
+              const falhou = !!(r as { isError?: boolean }).isError || /\bFALHOU\b|NÃO RODOU/.test(saida)
+              if (falhou) atividades.registrarAmbienteForaDaBase(p.ambiente, p.base, truncarNaFrase(saida, 400))
+              else atividades.registrarAmbienteNaBase(p.ambiente)
+              blocoDepoisDoMerge += falhou
+                ? `\n\n**⚠ ${p.ambiente} NÃO voltou para a \`${p.base}\`** — o ambiente continua com os arquivos publicados, mas o git dele não está na base. Antes da próxima publicação nele, alguém precisa conferir e acertar (\`git status\` e \`git checkout -f -B ${p.base} origin/${p.base}\`).\n${truncarNaFrase(saida, 1500)}`
+                : `\n\n**${p.ambiente} de volta para a \`${p.base}\`:** ${truncarNaFrase(saida, 1500)}`
             }
           }
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,

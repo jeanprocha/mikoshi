@@ -19,6 +19,7 @@ import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
 import { ehDuvidaDoDev, type ImpassePersistido } from './agentes/impasse'
 import { lembrarVermelhosAceitos, vermelhosAceitos } from './vermelhosDaSuite'
+import { ambientesForaDaBase, limparAmbienteForaDaBase, marcarAmbienteForaDaBase, type AmbienteForaDaBase } from './ambientesForaDaBase'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 
@@ -1202,6 +1203,10 @@ export type VinculoAtividade = {
    */
   entregaOPedido?: boolean
 }
+
+/** 12/11: a QA reprovou sem saber dizer o que aconteceu — a correção não vira fase sozinha (ver `registrarVereditoQa`). */
+export const RE_DIAGNOSTICO_INCERTO =
+  /n[ãa]o consegui (confirmar|ver|saber|identificar|verificar)|n[ãa]o (sei|d[áa] para (ver|saber)) se|sem (saber|conseguir ver) (se|o que)|n[ãa]o ficou claro se/i
 
 /** Os dois artefatos que o método exige como porta; o resto da pasta é dela (G8 §4). */
 export const ARQUIVO_SPEC = 'SPEC.md'
@@ -3184,6 +3189,27 @@ export class AtividadeService {
     if (!opcoes.jaConhecidos && medida?.vermelhos?.length) lembrarVermelhosAceitos(this.opts.home, this.opts.projeto.apelido, medida.repositorio, medida.vermelhos, a.slug, resposta)
   }
 
+  /** 12/11: a volta à base do ambiente falhou depois do merge (ver `ambientesForaDaBase.ts`). */
+  registrarAmbienteForaDaBase(ambiente: string, base: string, saida: string): void {
+    marcarAmbienteForaDaBase(this.opts.home, this.opts.projeto.apelido, {
+      ambiente,
+      base,
+      em: new Date().toISOString(),
+      atividade: this.obterAtiva()?.slug ?? '',
+      saida: saida.slice(0, 400)
+    })
+  }
+
+  /** 12/11: o ambiente voltou para a base (a volta deu certo): sai da lista. */
+  registrarAmbienteNaBase(ambiente: string): void {
+    limparAmbienteForaDaBase(this.opts.home, this.opts.projeto.apelido, ambiente)
+  }
+
+  /** 12/11: os ambientes deste projeto que estão fora da base agora. */
+  ambientesForaDaBase(): AmbienteForaDaBase[] {
+    return ambientesForaDaBase(this.opts.home, this.opts.projeto.apelido)
+  }
+
   /** 11/11 (F4): os testes que o Jean já aceitou vermelhos neste projeto, no repositório dado. */
   vermelhosJaAceitos(repositorio: string): Set<string> {
     return vermelhosAceitos(this.opts.home, this.opts.projeto.apelido, repositorio)
@@ -4122,7 +4148,14 @@ export class AtividadeService {
     // presa, perguntando ao Jean. A falha era de AMBIENTE (a OS 17 sem linha em temp_osn), não de código. A rodada conta, e a
     // bola vai à Arquiteta, que decide: fase de ambiente, fase de código com repositório, ou pergunta ao Jean.
     const variosRepositorios = a.fases.some((f) => !!f.repositorio && f.repositorio !== RAIZ_DO_PROJETO)
-    const semDono = variosRepositorios ? falhados.filter((c) => !a.fases.some((f) => f.repositorio && (f.atende ?? []).includes(c.id))) : []
+    // 12/11 (7.6b da REIN): a QA reprovou o C1 dizendo "não consegui confirmar se o POST saiu" e a plataforma abriu "Corrigir C1"
+    // sozinha; a fase não mudou código de produção (o erro estava fora da vista). Falha que a própria QA não sabe explicar não é
+    // defeito de código ainda: vai à Arquiteta, como a falha sem fase dona.
+    const incertos = falhados.filter((c) => RE_DIAGNOSTICO_INCERTO.test(`${c.oQueVi ?? ''} ${c.porque ?? ''}`))
+    const semDono = [
+      ...(variosRepositorios ? falhados.filter((c) => !a.fases.some((f) => f.repositorio && (f.atende ?? []).includes(c.id))) : []),
+      ...incertos
+    ].filter((c, i, todos) => todos.findIndex((x) => x.id === c.id) === i)
     if (semDono.length) {
       a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
       a.estado = 'revisao'
@@ -4131,14 +4164,14 @@ export class AtividadeService {
       this.avisar(a)
       this.apendar(
         a,
-        `\n### QA — rodada ${rodada}: reprovada, sem fase de código para corrigir (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}; ${semDono.map((c) => c.id).join(', ')} não ${semDono.length === 1 ? 'é atendido' : 'são atendidos'} por fase de código (só ambiente). A Arquiteta decide a correção.\n`
+        `\n### QA — rodada ${rodada}: reprovada, sem fase de código para corrigir (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}; ${semDono.map((c) => c.id).join(', ')} ${incertos.length ? 'veio sem diagnóstico (a QA não conseguiu ver o que aconteceu) ou ' : ''}não ${semDono.length === 1 ? 'é atendido' : 'são atendidos'} por fase de código. A Arquiteta decide a correção.\n`
       )
       return {
         ok: true,
         rodada,
         paraArquiteta: true,
         mensagem:
-          `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), e ${semDono.map((c) => c.id).join(', ')} não tem fase de código que o atenda — a falha pode ser de ambiente (dado, publicação), não de código. ` +
+          `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), e ${semDono.map((c) => c.id).join(', ')} ${incertos.length ? 'veio sem diagnóstico ou ' : ''}não tem fase de código que o atenda — a falha pode ser de ambiente (dado, publicação) ou da própria prova, não de código. ` +
           'A atividade foi para "revisao": a Arquiteta lê o qa.json e decide — fase de ambiente (acrescentar_fase tipo ambiente), fase de código com "repositorio", ou pergunta ao Jean.'
       }
     }

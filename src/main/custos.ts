@@ -37,6 +37,8 @@ export type PrecoModelo = {
   entrada: number
   /** US$ por milhão de tokens de SAÍDA. */
   saida: number
+  /** US$ por milhão de tokens LIDOS do cache, quando o modelo não segue a razão padrão (0,1 da entrada). Os 5.5 cobram 0,05. */
+  leituraCache?: number
 }
 
 /**
@@ -51,11 +53,29 @@ export type PrecoModelo = {
 const PADRAO = 'claude-opus-5'
 
 export const PRECOS_USD_POR_MILHAO: Record<string, PrecoModelo> = {
+  // 12/11 (análise das 7.6/7.7 da REIN): os 5.5 não estavam na tabela e caíam no PADRAO (Opus 5) — techlead e QA em Sonnet e o
+  // dev em Haiku saíam com preço de Opus no custo da condução, no custo ao vivo e na medição. Preços oficiais de 03/11/2026.
+  'claude-opus-5-5': { entrada: 4, saida: 20, leituraCache: 0.2 },
+  'claude-sonnet-5-5': { entrada: 2, saida: 10, leituraCache: 0.1 },
+  'claude-haiku-5-5': { entrada: 0.1, saida: 0.5 },
   'claude-opus-5': { entrada: 5, saida: 25 },
   'claude-sonnet-5': { entrada: 2, saida: 10 },
   'claude-haiku-4-5': { entrada: 1, saida: 5 },
   'claude-fable-5': { entrada: 10, saida: 50 },
   'claude-fable-5-1': { entrada: 10, saida: 50 }
+}
+
+/**
+ * O preço de um id de modelo como os eventos o trazem: exato, sem o sufixo de contexto (`claude-opus-5-5[1m]`) ou, por fim, pela
+ * chave mais longa que é prefixo dele (um id com data). Desconhecido: o `PADRAO`.
+ */
+export function precoDoModelo(modelo: string): PrecoModelo {
+  const limpo = String(modelo ?? '').replace(/\[[^\]]*\]$/, '').trim()
+  if (PRECOS_USD_POR_MILHAO[limpo]) return PRECOS_USD_POR_MILHAO[limpo]!
+  const porPrefixo = Object.keys(PRECOS_USD_POR_MILHAO)
+    .filter((k) => limpo.startsWith(`${k}-`))
+    .sort((a, b) => b.length - a.length)[0]
+  return porPrefixo ? PRECOS_USD_POR_MILHAO[porPrefixo]! : PRECOS_USD_POR_MILHAO[PADRAO]!
 }
 
 /** Razões padrão da API para tokens de cache — sobre o preço de ENTRADA do modelo. */
@@ -79,14 +99,14 @@ export type UsoTokens = {
  * estimativa aproximada vale mais que uma exceção no meio do turno.
  */
 export function estimarCustoUsd(modelo: string, uso: UsoTokens): number {
-  const preco = PRECOS_USD_POR_MILHAO[modelo] ?? PRECOS_USD_POR_MILHAO[PADRAO]
+  const preco = precoDoModelo(modelo)
   const porMilhao = (tokens: number | undefined, precoPorMilhao: number): number =>
     ((tokens ?? 0) / 1_000_000) * precoPorMilhao
 
   const entrada = porMilhao(uso.input_tokens, preco.entrada)
   const saida = porMilhao(uso.output_tokens, preco.saida)
   const escritaCache = porMilhao(uso.cache_creation_input_tokens, preco.entrada * RAZAO_ESCRITA_CACHE)
-  const leituraCache = porMilhao(uso.cache_read_input_tokens, preco.entrada * RAZAO_LEITURA_CACHE)
+  const leituraCache = porMilhao(uso.cache_read_input_tokens, preco.leituraCache ?? preco.entrada * RAZAO_LEITURA_CACHE)
 
   return entrada + saida + escritaCache + leituraCache
 }

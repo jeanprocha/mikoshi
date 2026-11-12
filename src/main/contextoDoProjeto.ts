@@ -37,6 +37,7 @@
  */
 import { join } from 'path'
 import { chamadasRecentes, linhaDoIndice, DIAS_DO_INDICE, MAX_NO_CONTEXTO } from './indiceDoAmbiente'
+import { ambientesForaDaBase, avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 
 export type DecisaoDoProjeto = {
   id: string
@@ -477,6 +478,11 @@ export function blocoContextoDoProjeto(
   if (ambientes.length) {
     partes.push(`### Os ambientes deste projeto (de qual \`ambientes.json\` vem cada um)\n\nAntes de dizer que um ambiente não existe, procure em TODOS os arquivos abaixo.\n\n${ambientes.join('\n')}`)
   }
+
+  // 12/11 (7.7b da REIN): o ambiente que ficou fora da base no merge de uma atividade anterior. O plano conta com o que está no ar —
+  // aqui ele vê que precisa conferir antes.
+  const fora = avisoDosAmbientesForaDaBase(ambientesForaDaBase(home, projeto.apelido))
+  if (fora) partes.push(`### Ambiente fora da base\n\n${fora}`)
 
   const chamadas = extras.base && !temCorte ? chamadasRecentes(extras.base, projeto.apelido, extras.agora ?? Date.now(), fs) : []
   if (chamadas.length) {

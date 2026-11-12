@@ -249,6 +249,11 @@ const BLOCO_DE_AVALIAR_CARTAO = [
   '- Rastreie o dado de ponta a ponta. As opções do cartão são ponto de partida, e o benefício prometido se confere no código.',
   '- Confira o que precisa estar no ar e em que fase, o estado que os planos anteriores deixaram e, antes de publicar, se a árvore bate com o commit.',
   '- Evidência tem hora e fuso: prova anterior ao fato não prova. Refaça as contas. Fato de ambiente precisa de fonte (ficha ou comando).',
+  // 12/11 (7.7b da REIN): o chat afirmou "a porta da 7.7a já está publicada" lendo o git do clone e um relato; o teste05 estava sem a rota
+  // e a QA reprovou com 503.
+  '- Estado de servidor (o que está no ar, em que commit) só é fato se você mediu agora ou se o `publicacao.md` mostra a conferência passando. Vindo de relato, boletim ou nota, escreva "segundo <fonte>, não medido" — e um passo FALHOU no registro da publicação desmente o relato.',
+  // 12/11 (7.6a): o cartão recomendava uma opção, o chat recomendou outra e nem citou a terceira, que foi a que o Jean escolheu.
+  '- Diga a recomendação de quem perguntou e, se a sua for outra, por quê. Comente cada botão em meia linha: o Jean escolhe entre todos, não só entre o seu e o do cartão.',
   '- Antes de propor um caminho, veja se a ferramenta deixa. Comentário de merge: teste-o contra a trava de quem pede mudança ("ajuste", "corrija", "falta", "antes do merge" barram o merge).',
   '- Responda cada pergunta do Jean antes de recomendar. Feche com o nome exato do botão (ele muda quando há comentário) e uma mensagem final, pronta, sem perguntar se ele a quer. Antes de enviar, releia estas regras.'
 ].join('\n')
@@ -271,7 +276,12 @@ const BLOCO_DE_DECIDIR = [
   '- Antes de sugerir apagar ou encerrar algo, veja quem ainda vai usar aquilo.',
   '- Cartão de merge: confira se o diff ou a decisão tomada no cartão contradizem a base da verdade (`docs/`, ADR, `integracoes/`), e se o documento que o código aponta tem o contrato. Se faltar, diga o que falta antes do ok.',
   '- Aviso sem cartão: só importa o que muda uma decisão agora (risco no ar, prova falsa, desvio do pedido). Sem isso, responda "sem ação" em uma linha, sem abrir arquivo.',
-  '- Recomende uma coisa só, com o porquê em uma frase e o custo de errar. Até 120 palavras; o detalhe vai para um arquivo seu, e você diz onde está.'
+  // 12/11: as respostas tinham 109–194 palavras acima do "Como conferi" contra um teto de 120 que ninguém media; vale o texto que o Jean lê.
+  '- Recomende uma coisa só, com o porquê em uma frase e o custo de errar. Até 160 palavras ACIMA do `## Como conferi` (ele não conta); o detalhe vai para um arquivo seu, e você diz onde está.',
+  // 12/11 (7.6b): o teste05 com CADASTROCNPJ=1 foi achado no chat da 7.6a e o da 7.6b aprovou uma SPEC que dependia do contrário.
+  '- Fatos de ambiente valem para as próximas atividades do projeto: antes de avaliar um cartão, leia `~/claude/<apelido>/fatos-de-ambiente.md` se existir; o fato que você MEDIU e que outra atividade vai precisar (parâmetro do servidor de teste, rota publicada ou não, regra do legado) acrescente lá numa linha datada, com a fonte.',
+  // 12/11: cartões de SPEC e plano sem risco custaram ~US$ 1,2 em turnos que só disseram "aprovar sem comentário".
+  '- Cartão de SPEC ou de plano: leia a SPEC/o plano e só o que um ponto dele pede conferir; no máximo 6 leituras. Sem ponto que mude a decisão, "Aprovar sem comentário" em duas linhas.'
 ].join('\n')
 
 const ORIGEM_DA_PASSAGEM = 'renovacao-da-sessao'
@@ -361,7 +371,7 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
     // da REIN fora de atividade. O marcador `acao` vira o botão da web que responde o cartão (mikoshi-web).
     ...(tipo === 'atividade' && atividade?.viva !== false
       ? [
-          'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso de cartão chega assim que o cartão abre e traz o texto inteiro e os botões: não o releia, gaste as ferramentas conferindo o código. Recomende texto só onde o cartão aceita texto. Aviso "publicou sem cartão": a publicação já rodou, então confira logo o plano e o resultado em `provas/` e diga o que está errado. Você não abre cartão próprio nem repete o cartão da dock em pergunta: quem decide é o Jean, no cartão; você avalia e recomenda na fala. Quando a ação for responder um cartão aberto, feche com um bloco de código `acao`, o JSON na linha de baixo da abertura:\n```acao\n{"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}\n```\n— a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
+          'Cartões: "Aprovar" com comentário é OK (o comentário vai só como observação); pedir mudança é "Devolver com comentário". O aviso de cartão chega assim que o cartão abre e traz o texto inteiro e os botões: não o releia, gaste as ferramentas conferindo o código. Recomende texto só onde o cartão aceita texto. Aviso "publicou sem cartão": a publicação já rodou, então confira logo o plano e o resultado em `provas/` e diga o que está errado. Você não abre cartão próprio nem repete o cartão da dock em pergunta: quem decide é o Jean, no cartão; você avalia e recomenda na fala. Toda vez que você recomenda um botão de um cartão aberto — inclusive "Aprovar" sem comentário — feche com um bloco de código `acao` (obrigatório: 9 de 20 recomendações saíram sem ele em 11–12/11, e o Jean teve de achar o botão à mão), o JSON na linha de baixo da abertura:\n```acao\n{"cartao":"<id>","resposta":"<rótulo exato do botão>","comentario":"<opcional>"}\n```\n— a web o mostra como botão. Antes de recomendar um comando de prova (grep, teste), rode-o e mostre a saída. Nos repositórios, fora de atividade: só arrumação de git (guardar num ramo à parte, limpar a árvore), com o "vai" explícito do Jean; nunca push nem commit de código.'
         ]
       : []),
     // 04/11 (docs/AVALIACAO-SERVICO-REIN.md, frente 2): estas regras estavam no checklist de uma atividade da REIN, e o chat só as seguia

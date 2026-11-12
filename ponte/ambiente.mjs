@@ -894,7 +894,9 @@ export function envioDeProvaSemCartao(pastaProjeto, nomeAmbiente, destino) {
 /** Quantos passos e quantas conferências um plano aceita. */
 // 04/11 (item 9): era 2, e a publicação de um envio só virou um `ls` de enfeite para passar pela guarda. O cartão com conferências vale para um passo também.
 export const MINIMO_DE_PASSOS_DO_PLANO = 1
-export const MAXIMO_DE_PASSOS_DO_PLANO = 15
+// 12/11 (7.6b e 7.7b da REIN): a publicação da Api + Web pela receita da ficha tem 16 a 24 passos (envio, troca e backup por pasta,
+// migrate, caches, build); com teto 15 a Arquiteta recortava o plano e perdia um passo da receita. A tela já dizia 25 (arquiteta.ts).
+export const MAXIMO_DE_PASSOS_DO_PLANO = 25
 export const MAXIMO_DE_CONFERENCIAS = 5
 
 /** O teto de espera de uma conferência por endereço — o site que acabou de trocar já responde, ou o plano falhou. */

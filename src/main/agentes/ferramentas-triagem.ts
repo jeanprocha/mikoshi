@@ -1192,13 +1192,42 @@ export function problemasDoPlano(
   return problemas
 }
 
+/**
+ * Os caminhos absolutos fora de /home/jean que um texto de fase manda o dev usar (`--raiz=/nao/existe`, `/tmp/x`). Ficam de fora o
+ * `/dev/null` e as rotas de URL (depois de `:` ou de um host). Só o que parece argumento de comando: depois de espaço, `=` ou crase.
+ */
+export function caminhosForaDoChao(texto: string): string[] {
+  const achados = new Set<string>()
+  const re = /(?:^|[\s=`'"(])(\/(?:[\w.-]+\/?)+)/g
+  for (const m of texto.matchAll(re)) {
+    const c = m[1]!.replace(/[.,;:)]+$/, '')
+    const antes = texto.slice(Math.max(0, (m.index ?? 0) - 12), m.index ?? 0)
+    if (/https?:\/\/\S*$/.test(antes)) continue
+    if (/^\/home\//.test(c) || /^\/dev\/(null|stdout|stderr)$/.test(c)) continue
+    // rota de API ou de tela citada no texto ("GET /cep/{cep}", "/ctrle7/6.6.0/os"): não é caminho de disco
+    if (/\b(GET|POST|PUT|PATCH|DELETE|rota|URL|url)\s*$/.test(antes.trim()) || /^\/(api|ctrle7|cep|clientes|os|v1)\b/.test(c)) continue
+    if (!/^\/(tmp|var|etc|opt|usr|srv|root|mnt|nao|nonexistent|inexistente)\b/.test(c)) continue
+    achados.add(c)
+  }
+  return [...achados]
+}
+
 /** Avisos (não recusas) sobre o que o envelope vai recusar no meio da fase: `git push` e escrita na `.IA` numa fase comum. */
 export function avisosDoPlano(
-  fases: Array<{ nome: string; instrucao?: string; documentacao?: boolean }>
+  fases: Array<{ nome: string; instrucao?: string; documentacao?: boolean; teste?: string; tipo?: string }>
 ): string[] {
   const avisos: string[] = []
   for (const [i, f] of fases.entries()) {
     const instrucao = f.instrucao ?? ''
+    // 12/11 (7.7a da REIN): o teste da fase mandava rodar o script com `--raiz=/nao/existe`; o envelope do dev recusa caminho fora
+    // de /home/jean, e a fase ficou incompleta em 3 tentativas. Fase de ambiente roda no servidor, não no envelope do dev.
+    if (f.tipo !== 'ambiente') {
+      const fora = caminhosForaDoChao(`${instrucao}\n${f.teste ?? ''}`)
+      if (fora.length)
+        avisos.push(
+          `a fase ${i + 1} ("${f.nome}") manda o dev usar caminho fora de /home/jean (${fora.map((c) => `\`${c}\``).join(', ')}): o envelope do dev recusa, mesmo para um caminho que não existe de propósito. Use um caminho dentro do chão (ex.: /home/jean/nao-existe) ou tire o caso.`
+        )
+    }
     if (/\bgit\s+push\b/i.test(instrucao))
       avisos.push(
         `a fase ${i + 1} ("${f.nome}") manda \`git push\`: o envelope recusa push em fase de executor — no meio da atividade o commit e o push são do techlead (publicar_codigo, antes da fase de ambiente que busca a branch); no fim, do concluir_atividade. Rode simular_guarda antes de aprovar.`

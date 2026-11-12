@@ -91,6 +91,19 @@ export function lembrarVermelhosAceitos(home: string, apelido: string, repositor
 }
 
 /**
+ * Quantos testes FALHARAM nesta lista de vermelhos. O Pest escreve cada falha duas vezes: a linha da classe
+ * ("Tests\Feature\XTest") e a do caso ("Tests\Feature\XTest > it faz y"). 12/11 (7.7b da REIN): 2 falhas viravam 4 nomes, a
+ * contagem nunca batia com o "Tests: 2 failed" e os vermelhos já aceitos voltaram a ser cartão. Conta cada caso uma vez, e a
+ * classe só quando ela aparece sem nenhum caso.
+ */
+export function quantosCasos(vermelhos: readonly string[]): number {
+  const casos = vermelhos.filter((t) => /\s>\s/.test(t))
+  const classesComCaso = new Set(casos.map((t) => t.split(/\s*>\s*/)[0]!.trim()))
+  const soltos = vermelhos.filter((t) => !/\s>\s/.test(t) && !classesComCaso.has(t.trim()))
+  return casos.length + soltos.length
+}
+
+/**
  * A medida vermelha que se aceita sozinha: todos os vermelhos já foram aceitos pelo Jean neste repositório, a contagem da saída bate
  * com os nomes lidos (nenhum vermelho escondido) e a atividade não tocou no arquivo de nenhum deles. `null` quando não se aceita.
  */
@@ -101,7 +114,7 @@ export function vermelhosJaConhecidos(
 ): string[] | null {
   const v = medida.vermelhos ?? []
   if (medida.codigo === 0 || !v.length) return null
-  if (medida.falharam != null && medida.falharam !== v.length) return null
+  if (medida.falharam != null && medida.falharam !== quantosCasos(v)) return null
   if (!v.every((t) => aceitos.has(t))) return null
   const tocados = new Set(arquivosTocados.map((f) => f.replace(/\\/g, '/')))
   if (v.some((t) => tocados.has(arquivoDoVermelho(t)))) return null

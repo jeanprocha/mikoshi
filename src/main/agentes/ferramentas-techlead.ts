@@ -166,6 +166,13 @@ export const ESQUEMA_JULGAR_FASE = {
     .describe(
       'Só quando o pacote veio com o diff VAZIO mas a fase mudou arquivo (arquivo fora do git, como a .IA da raiz; ou o dev já commitou): os caminhos que ela mudou, absolutos ou relativos à pasta do projeto. A ferramenta confere que cada um existe e foi modificado depois do início desta tentativa; vale como a mudança da fase (e como o diff que você leu, conferido por observar_projeto).'
     ),
+  // 12/11: fase de ambiente cuja publicação teve passo ou conferência FALHOU — aprovar só dizendo por que a conferência estava errada.
+  conferencia_falha_porque: z
+    .string()
+    .optional()
+    .describe(
+      'Só em fase de AMBIENTE cuja publicação (provas/publicacao-*/publicacao.md desta tentativa) teve passo ou conferência "FALHOU": uma linha com o erro da conferência (palpite de contagem, arquivo que a própria fase apagou) e o que prova a publicação no lugar dela. Sem isto, passou: true é recusado.'
+    ),
   // Avaliação de 30/10 (C3): o teste da fase NÃO iniciou (exit 255/127, ou falha em < 1 s) e o techlead aprova mesmo assim — só com a outra evidência dita.
   teste_nao_rodou_porque: z
     .string()
@@ -212,6 +219,36 @@ export function conferirArquivosMudados(
   return { ok: true, arquivos: conferidos }
 }
 
+/**
+ * 12/11: os passos e as conferências que FALHARAM nas publicações desta tentativa da fase (`provas/publicacao-<hora>/publicacao.md`
+ * gravados a partir de `desdeIso`, com 2 s de folga). Cada item é o comando como o registro o escreve.
+ */
+export function falhasDaPublicacaoDaFase(pastaDaAtividade: string, desdeIso: string | undefined): string[] {
+  const provas = join(pastaDaAtividade, 'provas')
+  if (!existsSync(provas)) return []
+  const desde = desdeIso ? Date.parse(desdeIso) - 2000 : 0
+  const falhas: string[] = []
+  let pastas: string[] = []
+  try {
+    pastas = readdirSync(provas).filter((d) => d.startsWith('publicacao-'))
+  } catch {
+    return []
+  }
+  for (const d of pastas) {
+    const arq = join(provas, d, 'publicacao.md')
+    try {
+      if (statSync(arq).mtimeMs < desde) continue
+      for (const linha of readFileSync(arq, 'utf8').split('\n')) {
+        const m = /^###\s+\d+\.\s+FALHOU\b[^—]*—\s*(.+)$/.exec(linha.trim())
+        if (m) falhas.push(m[1]!.replace(/^`|`$/g, '').slice(0, 160))
+      }
+    } catch {
+      // registro ilegível: não inventa falha
+    }
+  }
+  return falhas
+}
+
 /** O que `arquiteta.ts` sabe fazer e este módulo não: conferir "só comentário" e dar o lembrete do preview. */
 export type GanchosDoJulgamento = {
   /** Antes de fechar a fase como ok: a recusa (`ok: false`) ou os arquivos de comentário medidos. */
@@ -233,6 +270,7 @@ export function julgarFase(
     testes_extras_justificados?: string
     teste_nao_rodou_porque?: string
     arquivos_mudados?: string[]
+    conferencia_falha_porque?: string
   },
   ganchos: GanchosDoJulgamento = {}
 ): Resposta {
@@ -359,6 +397,20 @@ export function julgarFase(
     const tetoDoMotivo = ctx.validarTetos({ teste_nao_rodou_porque: motivo }, { teste_nao_rodou_porque: [10, TETOS_DOS_AGENTES.testeNaoRodouPorque, 'diga o motivo e a outra evidência, não uma palavra.', 'uma frase: o motivo e a outra evidência.'] })
     if (tetoDoMotivo) return recusa(tetoDoMotivo)
     veredito = `${veredito} [teste não rodou: ${motivo}]`
+  }
+
+  // 12/11 (7.7a e 7.7b da REIN): a fase de ambiente fechava ok com a conferência da publicação FALHADA — um `grep -c` esperando "3"
+  // (palpite) e um `ls` esperando um arquivo que a própria atividade apagou. Com passo ou conferência falhada na publicação desta
+  // tentativa, aprovar exige dizer por quê (a conferência estava errada e o que prova a publicação no lugar dela).
+  if (passou && fase.tipo === 'ambiente' && fase.estado === 'em-curso' && !fechaPelaTriagem) {
+    const falhas = falhasDaPublicacaoDaFase(a.pasta, fase.emCursoDesdeIso)
+    if (falhas.length && !args.conferencia_falha_porque?.trim()) {
+      return recusa(
+        `a fase ${numero} ("${fase.nome}") publicou com ${falhas.length === 1 ? 'um passo ou conferência que FALHOU' : `${falhas.length} passos ou conferências que FALHARAM`}: ${falhas.map((f) => `\`${f}\``).join('; ')}. ` +
+          'Publicação com conferência falha não é publicação provada. Se a conferência estava errada (palpite de contagem, arquivo que a fase apagou), chame julgar_fase de novo com "conferencia_falha_porque": "<o erro da conferência e o que prova a publicação no lugar dela>"; senão reprove (passou: false) e republique.'
+      )
+    }
+    if (falhas.length) veredito = `${veredito} [conferência falha justificada: ${args.conferencia_falha_porque!.trim().slice(0, 300)}]`
   }
 
   // G.29 melhorias por agente, bloco 1: as duas cobranças MECÂNICAS de `passou: true` — a verificação do projeto que passava e
@@ -731,7 +783,8 @@ export function ehComandoDeLeituraDaFase(comando: string): boolean {
 const COMANDO_SO_DE_SINTAXE = /^php -l \S+( && php -l \S+)*$/
 
 /** BM: teto de casos extras numa decisão — fase com mais que isto é fase grande demais, e o corte é do plano. */
-export const MAX_OUTROS_CASOS = 8
+// 12/11 (7.7b da REIN): o plano pediu 11 casos e o techlead teve 6 recusas seguidas tentando caber em 8.
+export const MAX_OUTROS_CASOS = 15
 
 /** Os arquivos de teste de uma decisão: o principal e os dos outros casos, sem repetir, na ordem em que aparecem. */
 export function arquivosDoTesteDecidido(decidido: Pick<TesteDecidido, 'arquivo' | 'outros'>): string[] {
@@ -872,6 +925,13 @@ export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidi
   const alvos = decidido ? arquivosDoTesteDecidido(decidido).map(caminhoNormal) : null
   return tocados.filter((t) => {
     if (!ehArquivoDeTeste(t)) return false
+    // 12/11 (7.6b e 7.7b da REIN): o roteiro gravado de um teste (`sonda-contrato.json`, fixture `.json`) era cobrado como "teste além
+    // do decidido" e virava recusa no julgar_fase. Dado ao lado de um teste decidido no mesmo diretório é parte dele.
+    if (/\.(json|ya?ml|txt|snap)$/i.test(t) && alvos?.length) {
+      const pastaDe = (c: string) => c.replace(/[^/]+$/, '')
+      const pastaDoTocado = pastaDe(caminhoNormal(t))
+      if (alvos.some((alvo) => !!pastaDe(alvo) && (pastaDoTocado === pastaDe(alvo) || pastaDoTocado.endsWith(`/${pastaDe(alvo)}`)))) return false
+    }
     if (!alvos) return true
     const n = caminhoNormal(t)
     return !alvos.some((alvo) => n === alvo || n.endsWith(`/${alvo}`))

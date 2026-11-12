@@ -656,7 +656,14 @@ export function analisar({
     if (u.custo !== null && u.ev.ator)
       custoPorPapelMedido[u.ev.ator] = (custoPorPapelMedido[u.ev.ator] ?? 0) + u.custo
 
-  const refusasTodas = eventos.filter((e) => e.event === 'ferramenta-resultado' && e.ok === false)
+  // 12/11 (análise das 7.6/7.7 da REIN): "recusas 46" misturava a ferramenta que RECUSOU (pedido fora da regra) com a prova que rodou e
+  // FALHOU (tela que não mostrou o texto, publicação com passo vermelho, grep sem resultado). A prova falhada é resultado, não recusa.
+  const ehProvaQueFalhou = (e) =>
+    /^(testar_na_tela|ver_tela|chamar_api|publicar_no_ambiente|executar_no_ambiente|consultar_ambiente|observar_projeto)$/.test(curto(e.nome)) &&
+    !/recusad|não é reconhecido|fora do (papel|envelope)|teto/i.test(String(e.resumo ?? ''))
+  const resultadosFalhos = eventos.filter((e) => e.event === 'ferramenta-resultado' && e.ok === false)
+  const provasQueFalharam = resultadosFalhos.filter(ehProvaQueFalhou)
+  const refusasTodas = resultadosFalhos.filter((e) => !ehProvaQueFalhou(e))
   const fasesFim = eventos.filter((e) => e.event === 'fase-fim')
 
   const pernasMedidas = pernas.map((p) => {
@@ -903,6 +910,7 @@ export function analisar({
   }
   const recusas = {
     total: refusasTodas.length,
+    provasQueFalharam: provasQueFalharam.length,
     porPapel: contar(exemplos.map((e) => e.papel)),
     porFerramenta: contar(exemplos.map((e) => e.ferramenta)),
     porPapelEFerramenta: [...porPapelEFerr.entries()]
@@ -1174,6 +1182,7 @@ export function analisar({
       porMomento: observacoesPorMomento
     },
     recusas: recusas.total,
+    provasQueFalharam: recusas.provasQueFalharam,
     tetos: {
       recusasDoTeto: tetos.recusadasPeloTeto,
       sessoesNovasPorContexto: tetos.sessoesNovasPorContexto,
@@ -1553,7 +1562,7 @@ export function formatarTexto(r, gabarito = null) {
   )
   kv(
     'observar_projeto',
-    `${c.observacoes.total}${Object.keys(c.observacoes.porMomento).length ? ` (${pares(c.observacoes.porMomento)})` : ''} · recusas ${c.recusas} · maior cacheLeitura ${fmtTokens(c.maiorCacheLeitura)}`
+    `${c.observacoes.total}${Object.keys(c.observacoes.porMomento).length ? ` (${pares(c.observacoes.porMomento)})` : ''} · recusas ${c.recusas}${c.provasQueFalharam ? ` (+ ${c.provasQueFalharam} provas que rodaram e falharam)` : ''} · maior cacheLeitura ${fmtTokens(c.maiorCacheLeitura)}`
   )
   kv(
     'tetos e sessões',

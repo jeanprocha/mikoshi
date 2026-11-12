@@ -593,6 +593,18 @@ export function motivoDoPreviewQueNaoSubiu(pastaDaAtividade: string): string | n
   return linha ? linha.trim().slice(0, 300) : null
 }
 
+/**
+ * 12/11: o "nao-provado" justificado só pelo outro critério que falhou ("como C1 falhou", "C1 reprovado, não segui"), sem dizer o
+ * que este critério USA do outro. `true` = recusar. "depende de Cn: …" passa.
+ */
+export function problemaDeNaoProvadoPorOutro(porque: string, falharam: readonly string[]): boolean {
+  if (!falharam.length) return false
+  if (/\bdepende\s+(d[oa]s?\s+)?C\d+\s*[:—-]\s*\S/i.test(porque)) return false
+  const ids = falharam.map((id) => id.trim().toUpperCase()).filter(Boolean)
+  const citaOutro = ids.some((id) => new RegExp(`\\b${id}\\b`, 'i').test(porque))
+  return citaOutro && /\b(falhou|falha|reprovad|não passou|nao passou|quebrou|bloquead)/i.test(porque)
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -634,6 +646,18 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   })
   if (semSessao.length && tokensGuardados(a.pasta).length === 0) {
     return recusa(`${semSessao.map((c) => c.id).join(', ')} ficou sem prova por falta de sessão, e nenhuma sessão foi aberta nesta atividade. ${DICA_DE_LOGIN_NA_API} Nada foi gravado.`)
+  }
+  // 12/11 (7.6b da REIN): C2 e C3 saíram "nao-provado: como C1 falhou…" em duas rodadas; o C3 (pessoa F) não dependia do C1 (pessoa J)
+  // e, provado na rodada 1, teria achado a razão social nula duas rodadas antes. Só o critério que USA o resultado do outro espera.
+  const porOutroQueFalhou = args.criterios.filter(
+    (c) =>
+      c.resultado === 'nao-provado' &&
+      problemaDeNaoProvadoPorOutro(c.porque ?? '', args.criterios.filter((x) => x.resultado === 'falhou').map((x) => x.id))
+  )
+  if (porOutroQueFalhou.length) {
+    return recusa(
+      `${porOutroQueFalhou.map((c) => c.id).join(', ')} ficou "nao-provado" porque outro critério falhou. Critério que não usa o resultado do outro se prova nesta mesma rodada (o C3 de pessoa F não espera o C1 de pessoa J): prove-o. Se ele depende de fato (usa o cliente, a OS ou a tela que o outro cria), diga em "porque": "depende de Cn: <o que ele usa do Cn>". Nada foi gravado.`
+    )
   }
   // Prova que não existe não é prova. Conferida ANTES de gravar qualquer arquivo, com a lista do que faltou.
   const semProva = args.criterios.filter(

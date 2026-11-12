@@ -370,3 +370,7 @@ Suíte vermelha só com vermelhos que o Jean já aceitou, em arquivo não tocado
 O envelope não lê mais o corpo de `cat > arquivo <<'EOF'` (ou `tee`) como comando: `/**` e '/api/…' no PHP não barram a fase. Corpo para bash, `| bash` ou com `$(…)` sem aspas continua conferido.
 Plano: gravação nova no legado leva, antes de publicar, fase de ambiente com a rota real e o corpo do código, por variante.
 QA: o conferir que falha lista os erros de validação fora da vista. `documentar` recebe o trecho "Documentação" do pedido.
+
+## 2026-11-12 03:30
+Volta à base usa `checkout -f`; se falhar, o ambiente fica "fora da base" no contexto e no cartão. Fase de ambiente com conferência FALHOU só fecha com `conferencia_falha_porque`. Triagem: valor validado pelo legado se decide lendo o legado. Teto de contexto 150 mil; 25 passos de publicação; 15 casos no decidir_teste.
+QA: "não provado porque Cn falhou" é recusado; a rodada nova recebe os roteiros que andaram.

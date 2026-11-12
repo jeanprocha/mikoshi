@@ -332,8 +332,12 @@ export function reposComSuiteVelha(
   // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
   // Fase que não tocou arquivo não envelhece a suíte.
   const semDiff = (f: Atividade['fases'][number]): boolean => Array.isArray(f.arquivosTocados) && f.arquivosTocados.length === 0
+  // 12/11 (7.7b da REIN): a fase 5 só trocou um PHPDoc e a plataforma rodou a suíte inteira de novo (5 min) e trouxe de volta o cartão
+  // dos vermelhos antigos (50 min de espera). Fase só de comentário, ou que tocou só documentação, não muda o que a suíte mede.
+  const soTexto = (f: Atividade['fases'][number]): boolean =>
+    !!f.so_comentario || (Array.isArray(f.arquivosTocados) && f.arquivosTocados.length > 0 && f.arquivosTocados.every((c) => /\.(md|markdown|txt|rst)$/i.test(c) || /(^|\/)docs\//.test(c.replace(/\\/g, '/'))))
   const mudaram = a.fases.filter(
-    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
+    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !soTexto(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
   )
   if (!mudaram.length) return nada
   const ultimas: Record<string, string> = {}
@@ -830,6 +834,9 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
     '- Cada fato num lugar só; nada de diário da atividade, inventário do código nem relatório de review. Comente o PORQUÊ, não o que o código já diz.',
     '- Decisão aceita (ADR existente) não se edita: crie uma nova e, na antiga, só acrescente a linha `Status: superada por …`.',
     '- Confira cada fato que escrever no código ou nos testes (leitura). O que não conseguir confirmar, não escreva: diga no resumo.',
+    // 12/11 (7.7b da REIN): a ADR prometeu "fora do ar é 503, nunca CEP não encontrado", portado do documento antigo; o contrato do
+    // provedor (README da api/v1 do Ctrle) dizia que a falha dos Correios também chega como 404. O Jean devolveu o merge.
+    '- Integração com sistema externo (integracoes/, ADR de integração): leia ANTES o contrato do provedor — o README ou a documentação da rota que o código chama, inclusive os avisos para quem chama — e não escreva promessa ("sempre", "nunca", "só") que ele não garanta. Texto copiado de um documento antigo que esta atividade substituiu vale como rascunho, não como fato.',
     '- Termine com um resumo curto: arquivo por arquivo, o que escreveu e o que deixou de fora.'
   ].join('\n')
 }

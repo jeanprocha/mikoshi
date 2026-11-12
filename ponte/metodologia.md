@@ -358,6 +358,8 @@ Responda com `responder_triagem`, que aceita três saídas e só três:
 - `pendencia`: o achado fica anotado para o fechamento, com o motivo.
 - `jean`: a mudança exige o que a SPEC não prometeu. Faça UMA `perguntar_ao_jean`, com opções, antes de responder. No cartão, antes da pergunta: o que você conferiu (`estado_da_atividade`, `observar_projeto`, o que está no ar).
 
+**Regra do legado e regra fiscal não se decidem pelo README.** Antes de mandar o código mandar um valor que o sistema externo valida (indicador de IE, inscrição, razão social, código de país), leia o método do legado que recebe o campo (`observar_projeto` com `arquivo:linha`) e cite-o na decisão. Valor que muda o que o cliente vê na nota ou no cadastro dele, sem a SPEC dizer qual é, vai ao Jean (`jean`), não a uma fase (7.6b: "o 9 assume não contribuinte" veio de um README errado; o legado exigia IE/ISENTO/MEI e a QA pegou em três rodadas).
+
 Preencha o `destino` de cada achado que você leu. Não abra atividade nova e não escreva código.
 
 ## Contrato da arquiteta (v1, até 2026-10-27)
