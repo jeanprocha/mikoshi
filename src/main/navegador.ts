@@ -815,6 +815,29 @@ export type HistoricoDeProvasDeTela = {
   chamadas: number
   /** Por passo (`chaveDoPassoDeTela`): quantas vezes falhou, o passo em palavras e a pasta da última prova em que falhou. */
   falhas: Record<string, { n: number; passo: string; pasta?: string }>
+  /** 14/11: quantas vezes a leitura da tela no código (`ler_tela_no_codigo`) reabriu a rodada depois do teto de falhas. */
+  liberacoes?: number
+}
+
+/**
+ * 14/11 (ponto 1 da avaliação da semana): o teto de falhas da rodada era um muro — depois de 5, toda prova era recusada até o fim da rodada, e
+ * a própria recusa mandava "ler a tela no código e então provar". Agora ele é uma pausa: cada leitura no código feita com a rodada parada
+ * reabre `FALHAS_LIBERADAS_POR_LEITURA` tentativas, até `TETO_DE_LIBERACOES_POR_LEITURA` vezes. O teto de provas da rodada segue duro.
+ */
+export const FALHAS_LIBERADAS_POR_LEITURA = 3
+export const TETO_DE_LIBERACOES_POR_LEITURA = 2
+
+/** O teto de falhas da rodada com as liberações que ela já ganhou. */
+export function tetoDeFalhasComLiberacoes(historico: Pick<HistoricoDeProvasDeTela, 'liberacoes'>, falhasNaRodada: number): number {
+  return falhasNaRodada + FALHAS_LIBERADAS_POR_LEITURA * Math.min(historico.liberacoes ?? 0, TETO_DE_LIBERACOES_POR_LEITURA)
+}
+
+/** A rodada está parada no teto de falhas e ainda pode ser liberada? Devolve o histórico com a liberação somada, ou null. */
+export function liberarRodadaPelaLeitura(historico: HistoricoDeProvasDeTela, falhasNaRodada: number): HistoricoDeProvasDeTela | null {
+  const total = Object.values(historico.falhas).reduce((s, f) => s + (f?.n ?? 0), 0)
+  if (total < tetoDeFalhasComLiberacoes(historico, falhasNaRodada)) return null
+  if ((historico.liberacoes ?? 0) >= TETO_DE_LIBERACOES_POR_LEITURA) return null
+  return { ...historico, liberacoes: (historico.liberacoes ?? 0) + 1 }
 }
 
 export const ARQUIVO_LIMITES_DE_TELA = join('provas', 'limites-de-tela.json')
@@ -849,12 +872,13 @@ export function avaliarLimiteDeProvas(
   // BT (AVALIACAO-FECHAMENTO-REIN, 30/10): as falhas da sexta atividade foram cada uma num passo diferente (abrir, digitar, esperar),
   // e o teto "do mesmo passo" nunca disparou. A soma da rodada também tem teto: depois dele a QA para e lê a tela antes de tentar.
   const totalDeFalhas = Object.values(historico.falhas).reduce((s, f) => s + (f?.n ?? 0), 0)
-  if (tetos.falhasNaRodada !== undefined && totalDeFalhas >= tetos.falhasNaRodada) {
+  if (tetos.falhasNaRodada !== undefined && totalDeFalhas >= tetoDeFalhasComLiberacoes(historico, tetos.falhasNaRodada)) {
+    const podeLiberar = (historico.liberacoes ?? 0) < TETO_DE_LIBERACOES_POR_LEITURA
     return {
       ok: false,
-      motivo:
-        `${totalDeFalhas} provas falharam nesta rodada, em passos diferentes. Pare de tentar às cegas: leia a tela no código (ler_tela_no_codigo: rota, data-testid, modo de edição) e o host em que o login entrou, e só então prove — ` +
-        'ou registre o critério como nao-testavel-aqui com o motivo.'
+      motivo: podeLiberar
+        ? `${totalDeFalhas} provas falharam nesta rodada, em passos diferentes. Pare de tentar às cegas: leia a tela no código (ler_tela_no_codigo: rota, data-testid, modo de edição) e o host em que o login entrou — a leitura reabre ${FALHAS_LIBERADAS_POR_LEITURA} tentativas nesta rodada. Ou registre o critério como nao-testavel-aqui com o motivo.`
+        : `${totalDeFalhas} provas falharam nesta rodada, mesmo depois de ${TETO_DE_LIBERACOES_POR_LEITURA} leituras no código: feche o veredito com o que tem — o critério que não deu para provar é nao-testavel-aqui, com o motivo e o que a tela mostrou.`
     }
   }
   for (const p of passos) {
@@ -877,7 +901,7 @@ export function avaliarLimiteDeProvas(
  * login da ficha ou bloqueio (captcha, teto) não é "passo da QA": não entra nas falhas, só na contagem de chamadas.
  */
 export function somarProvaAoHistorico(historico: HistoricoDeProvasDeTela, passos: readonly PassoDeTela[], resultado: ResultadoDeTela | undefined, pasta: string | undefined): HistoricoDeProvasDeTela {
-  const novo: HistoricoDeProvasDeTela = { chamadas: historico.chamadas + 1, falhas: { ...historico.falhas } }
+  const novo: HistoricoDeProvasDeTela = { chamadas: historico.chamadas + 1, falhas: { ...historico.falhas }, ...(historico.liberacoes ? { liberacoes: historico.liberacoes } : {}) }
   const falhou = resultado?.passos.find((r) => r.fase === 'prova' && r.estado === 'falhou')
   const passo = falhou ? passos[falhou.n - 1] : undefined
   if (falhou && passo) {
@@ -893,7 +917,7 @@ export function lerHistoricoDeProvas(pastaDaAtividade: string, rodada: number): 
     const todos = JSON.parse(readFileSync(join(pastaDaAtividade, ARQUIVO_LIMITES_DE_TELA), 'utf8')) as Record<string, Partial<HistoricoDeProvasDeTela>>
     const h = todos[String(rodada)]
     if (!h || typeof h.chamadas !== 'number' || typeof h.falhas !== 'object' || h.falhas === null) return historicoVazioDeTela()
-    return { chamadas: h.chamadas, falhas: h.falhas as HistoricoDeProvasDeTela['falhas'] }
+    return { chamadas: h.chamadas, falhas: h.falhas as HistoricoDeProvasDeTela['falhas'], ...(typeof h.liberacoes === 'number' && h.liberacoes > 0 ? { liberacoes: h.liberacoes } : {}) }
   } catch {
     return historicoVazioDeTela()
   }

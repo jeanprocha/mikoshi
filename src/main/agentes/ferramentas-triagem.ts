@@ -139,7 +139,33 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .optional()
     .describe(
       'Só com decisao "jean": os critérios (Cn) que a resposta dele manda provar pelo CÓDIGO (suíte, teste) em vez de tela/API. A plataforma troca o provaPor no spec.json: a QA não os testa mais, e o review final responde por eles.'
+    ),
+  // 14/11 (ponto 1 da avaliação da semana): o critério que o Jean mudou no meio da atividade não chegava ao spec.json, e a QA provava o texto
+  // velho — duas rodadas na 7.5, e num caso o dev mudou o código para caber num roteiro que contradizia a SPEC.
+  criterios_reescritos: z
+    .array(z.object({ id: z.string().describe('O critério (Cn).'), texto: z.string().describe('O texto novo, como o Jean decidiu (até 600 caracteres).') }))
+    .optional()
+    .describe(
+      'Só com decisao "jean": os critérios cujo TEXTO a resposta dele muda. A plataforma reescreve o texto no spec.json e na atividade — a QA da rodada seguinte prova o texto novo. O provaPor não muda (para isso, criterios_por_codigo).'
     )
+}
+
+/** 14/11: reescreve o texto de critérios do spec.json (decisão do Jean na triagem). Recusa id que a SPEC não tem; nada é gravado. */
+export function reescreverCriteriosDaSpec(pasta: string, itens: ReadonlyArray<{ id: string; texto: string }>): Resultado<Array<{ id: string; texto: string }>> {
+  const s = lerSpec(pasta)
+  if (!s.ok) return s
+  if (!s.valor) return { ok: false, erro: 'sem spec.json: não há critério a reescrever.' }
+  const pedidos = itens.map((x) => ({ id: x.id.trim().toUpperCase(), texto: x.texto.trim() }))
+  const existem = new Set(s.valor.criterios.map((c) => c.id.toUpperCase()))
+  const faltam = pedidos.filter((x) => !existem.has(x.id)).map((x) => x.id)
+  if (faltam.length) return { ok: false, erro: `"criterios_reescritos" cita ${faltam.join(', ')}, que a SPEC não tem (ela tem ${[...existem].join(', ')}).` }
+  const vazio = pedidos.find((x) => x.texto.length < 10 || x.texto.length > 720)
+  if (vazio) return { ok: false, erro: `"criterios_reescritos": o texto de ${vazio.id} precisa ter de 10 a 600 caracteres — o critério inteiro, como o Jean decidiu.` }
+  const porId = new Map(pedidos.map((x) => [x.id, x.texto]))
+  const criterios = s.valor.criterios.map((c) => (porId.has(c.id.toUpperCase()) ? { ...c, texto: porId.get(c.id.toUpperCase()) as string } : c))
+  const g = escreverSpec(pasta, { ...s.valor, criterios })
+  if (!g.ok) return g
+  return { ok: true, valor: criterios.filter((c) => porId.has(c.id.toUpperCase())).map((c) => ({ id: c.id, texto: c.texto })) }
 }
 
 type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>
@@ -264,6 +290,7 @@ export function responderTriagem(
     }>
     texto: string
     criterios_por_codigo?: string[]
+    criterios_reescritos?: Array<{ id: string; texto: string }>
     fases_da_qa?: Array<{ numero: number; destino: 'substituida' | 'mantida' }>
   },
   deps: DependenciasDaTriagem
@@ -296,6 +323,9 @@ export function responderTriagem(
 
   if (args.criterios_por_codigo?.length && args.decisao !== 'jean')
     return recusa('"criterios_por_codigo" muda a prova que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
+  if (args.criterios_reescritos?.length && args.decisao !== 'jean')
+    return recusa('"criterios_reescritos" muda o critério que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
+  let reescritos: Array<{ id: string; texto: string }> = []
 
   if (args.decisao === 'jean') {
     if (!deps.perguntouDepoisDe(t.em)) {
@@ -303,6 +333,12 @@ export function responderTriagem(
         `decisao "jean" só vale depois de perguntar_ao_jean NESTA perna, depois que a triagem ${t.id} foi aberta (${t.em}) — a resposta dele é o que vai em "texto". Faça UMA perguntar_ao_jean (uma decisão, com opções e recomendação) e chame responder_triagem de novo. ` +
           'Se a correção cabe no escopo da SPEC, a saída é "fase"; se pode esperar, "pendencia".'
       )
+    }
+    if (args.criterios_reescritos?.length) {
+      const r = reescreverCriteriosDaSpec(a.pasta, args.criterios_reescritos)
+      if (!r.ok) return recusa(`${r.erro} Nada foi gravado; a triagem ${t.id} continua aberta.`)
+      reescritos = r.valor
+      ctx.atividades.reescreverCriterios(reescritos, `decisão do Jean na triagem ${t.id}`)
     }
     if (args.criterios_por_codigo?.length) {
       const r = provarPeloCodigo(a.pasta, args.criterios_por_codigo)
@@ -452,6 +488,7 @@ export function responderTriagem(
   return sucesso(
     `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
       `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
+      `${reescritos.length ? ` Critério(s) reescrito(s) no spec.json, como o Jean decidiu: ${reescritos.map((c) => c.id).join(', ')} — a QA prova o texto novo.` : ''}` +
       `${qaDispensada ? ' Nenhum critério ficou com tela ou API: a QA foi DISPENSADA (qa.exigida: false), e o entregar_para_qa vai direto ao fechamento.' : ''}` +
       `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )

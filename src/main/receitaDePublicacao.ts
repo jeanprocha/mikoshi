@@ -25,6 +25,12 @@ export type PublicacaoDaFicha = {
   reloadAutomatico?: boolean
   /** O sufixo do backup da pasta trocada (ex.: `.pub<NN>`): um por publicação; o anterior sai no mesmo plano. */
   backup?: string
+  /**
+   * 14/11: os repositórios do projeto que este ambiente serve (REIN: homologação → Ctrle7Api e Ctrle7Web; teste05 → Ctrle). A publicação que
+   * não diz de onde veio (o checkout da branch no clone do teste05) é gravada com eles, e a fase de um repositório declarado aqui sem
+   * publicação própria não passa à QA (`publicacaoDefasada`).
+   */
+  repositorios?: string[]
 }
 
 /** Pasta de backup de publicação: `.pub30a`, `.anterior`, `.anterior-2026…`, `.bak`, `.backup-x`, `.old`. */

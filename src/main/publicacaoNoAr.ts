@@ -131,9 +131,15 @@ export function planoTrocaCodigoDoServidor(
     if (p.tipo === 'enviar') return !soNoExtra(p.destino ?? '')
     if (p.tipo !== 'comando') return false
     const c = (p.comando ?? '').trim()
-    return /^(?:git\s+(?:checkout|pull|merge|reset)|mv)\b/.test(c) && !soNoExtra(c)
+    return (/^(?:git\s+(?:checkout|pull|merge|reset)|mv)\b/.test(c) || RE_ARTISAN_QUE_CACHEIA.test(c)) && !soNoExtra(c)
   })
 }
+
+/**
+ * O cache do Laravel é PHP que o opcache serve: `route:cache`, `config:cache`, `optimize`… sem o reload depois, o servidor segue com o cache
+ * velho. 13/11 (REIN, CPF/CNPJ): o `route:cache` rodou depois do reload, e a rodada 3 da QA provou a rota antiga.
+ */
+export const RE_ARTISAN_QUE_CACHEIA = /\bphp\s+(?:\S*\/)?artisan\s+(?:(?:route|config|view|event):(?:cache|clear)|optimize(?::clear)?)\b/
 
 /**
  * As linhas de `git status --porcelain` que o merge deixaria para trás. Arquivo rastreado e modificado sempre conta: a árvore nasce limpa antes
@@ -250,6 +256,12 @@ export function publicacaoDefasada(args: {
    */
   para?: 'qa' | 'fechamento' | 'concluir'
   pendencias?: readonly PendenciaParaPublicacao[]
+  /**
+   * 14/11 (ponto 1 da avaliação da semana): repositório → os ambientes que a ficha diz servi-lo (`publicacao.repositorios`). Com ele, a fase de
+   * um repositório declarado que NENHUMA publicação desta atividade nomeia conta como não publicada — antes ela herdava a publicação de outro
+   * repositório (a do Web na homologação "cobria" o Ctrle, que vai ao teste05). Ausente ou sem o repositório = a regra de antes.
+   */
+  ambientesDosRepositorios?: Readonly<Record<string, readonly string[]>>
 }): ResultadoDaPublicacaoNoAr {
   const para = args.para ?? 'qa'
   const inerte = (ultimaPublicacao: EntradaDoIndice | null): ResultadoDaPublicacaoNoAr => ({ defasada: false, mensagem: '', ultimaPublicacao, fasesDepois: [], liberadaPor: null, envioDiferente: null })
@@ -266,6 +278,24 @@ export function publicacaoDefasada(args: {
     return { defasada: true, mensagem, ultimaPublicacao, fasesDepois: [], liberadaPor: null, envioDiferente }
   }
   if (!ultimaPublicacao) return inerte(null)
+
+  const semPublicacaoPropria = args.fases.filter(
+    (f) => ehFaseDeCodigoOk(f) && !!f.repositorio && (args.ambientesDosRepositorios?.[f.repositorio]?.length ?? 0) > 0 && !ultimaPublicacaoDoRepositorio(args.entradasDoIndice, args.slug, f.repositorio)
+  )
+  if (semPublicacaoPropria.length) {
+    const liberada = para !== 'qa' ? ((args.pendencias ?? []).find((p) => RE_PENDENCIA_DE_PUBLICACAO.test(p.titulo) || RE_PENDENCIA_DE_PUBLICACAO.test(p.motivo)) ?? null) : null
+    if (liberada) return { defasada: false, mensagem: '', ultimaPublicacao, fasesDepois: semPublicacaoPropria, liberadaPor: liberada, envioDiferente: null }
+    const repos = [...new Set(semPublicacaoPropria.map((f) => f.repositorio as string))]
+    const onde = repos.map((r) => `${r} (ambiente: ${(args.ambientesDosRepositorios?.[r] ?? []).join(' ou ')})`).join('; ')
+    const quais = semPublicacaoPropria.map((f) => `${f.numero} (${f.nome})`).join(', ')
+    const mensagem =
+      `nenhuma publicação desta atividade levou ${repos.length > 1 ? 'os repositórios' : 'o repositório'} ${onde} ao ar, e as fases ${quais} mudaram ${repos.length > 1 ? 'esses repositórios' : 'esse repositório'}. ` +
+      `A última publicação ("${ultimaPublicacao.ambiente}", ${horaLocal(ultimaPublicacao.em)}) é de outro repositório. ` +
+      (para === 'qa'
+        ? 'A QA provaria o código antigo: publique antes (fase de ambiente com publicar_no_ambiente no ambiente dele) e entregue depois.'
+        : 'Publique antes (fase de ambiente com publicar_no_ambiente). Se o Jean decidiu deixar para depois, a pendência com "publicação" no título ou no motivo libera.')
+    return { defasada: true, mensagem, ultimaPublicacao, fasesDepois: semPublicacaoPropria, liberadaPor: null, envioDiferente: null }
+  }
 
   // Fase sem `concluidaEmIso` (ok antes do campo existir) fica de fora: sem hora não há comparação, e bloquear no escuro seria pior que não avisar.
   // B2: a referência de cada fase é a última publicação DO REPOSITÓRIO dela quando alguma entrada nomeia esse repositório (REIN: Api publicada às
@@ -299,8 +329,13 @@ export function publicacaoDefasada(args: {
  * teste já tem o código final: há publicação ok desta atividade fora da produção, nenhuma fase de código ok depois dela (a mesma régua
  * de `publicacaoDefasada`, sem pendência que libere) e, com mais de um repositório tocado, cada um com publicação própria registrada.
  */
-export function ambienteDeTesteEmDia(args: { entradasDoIndice: readonly EntradaDePublicacao[]; fases: readonly FaseParaPublicacao[]; slug: string }): { ambiente: string; em: string } | null {
-  const defasagem = publicacaoDefasada({ entradasDoIndice: args.entradasDoIndice, fases: args.fases, slug: args.slug, para: 'qa' })
+export function ambienteDeTesteEmDia(args: {
+  entradasDoIndice: readonly EntradaDePublicacao[]
+  fases: readonly FaseParaPublicacao[]
+  slug: string
+  ambientesDosRepositorios?: Readonly<Record<string, readonly string[]>>
+}): { ambiente: string; em: string } | null {
+  const defasagem = publicacaoDefasada({ entradasDoIndice: args.entradasDoIndice, fases: args.fases, slug: args.slug, para: 'qa', ...(args.ambientesDosRepositorios ? { ambientesDosRepositorios: args.ambientesDosRepositorios } : {}) })
   const ultima = defasagem.ultimaPublicacao
   if (!ultima || defasagem.defasada || defasagem.fasesDepois.length) return null
   if (/produ/i.test(ultima.ambiente)) return null

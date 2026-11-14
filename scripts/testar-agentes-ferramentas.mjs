@@ -722,7 +722,7 @@ try {
   const entrega = await L.chamar('entregar_para_qa')
   ok('entregar_para_qa: todas ok e o plano exige QA → estado "qa", agente qa', entrega.includes('"qa"') && L.ativ().estado === 'qa' && L.ativ().agente === 'qa', entrega)
   const estadoDaQa = await L.chamar('estado_da_atividade')
-  ok('estado_da_atividade mostra com quem está a bola, a QA e a fila de achados', estadoDaQa.includes('Com quem: qa') && estadoDaQa.includes('QA: exigida (rodada 0 de 2') && estadoDaQa.includes('Fila de achados sem destino:'), estadoDaQa)
+  ok('estado_da_atividade mostra com quem está a bola, a QA e a fila de achados', estadoDaQa.includes('Com quem: qa') && estadoDaQa.includes('QA: exigida (rodada 0; 0 de 2 com defeito de código; teto total 6') && estadoDaQa.includes('Fila de achados sem destino:'), estadoDaQa)
 
   L.papel({ papel: 'qa' })
   // PENDENCIAS-V2 item 5: a QA lê no estado cada critério com o provaPor, o comoProvar da fase e a rota — para não procurar a tela.
@@ -799,6 +799,12 @@ try {
   })
   // B1 (avaliação de 30/10): a conta é só dos critérios de tela/API — C3 (código) não entra: "1 de 2", não "1 de 3".
   ok('veredito reprovado: 1 de 2 provados (C3 é de código e não conta), fase de correção e volta ao techlead', reprovado.includes('reprovou na rodada 1') && reprovado.includes('1 de 2') && !reprovado.includes('1 de 3') && L.ativ().estado === 'executando' && L.ativ().agente === 'techlead', reprovado)
+  // 14/11 (ponto 1 da avaliação da semana): o veredito não abre fase sozinho — o techlead classifica, e só "codigo" abre a correção.
+  ok('(14/11) o veredito não abre fase: a reprovação espera a classificação', !L.ativ().fases.some((f) => f.numero === 5) && L.ativ().qa.aClassificar?.criterios?.[0]?.id === 'C1')
+  L.papel({ papel: 'techlead' })
+  const classificada = await L.chamar('classificar_reprovacao', { criterios: [{ id: 'C1', causa: 'codigo', evidencia: 'a tela inicial não chama o /versao da api (feature1.txt não tem a chamada)' }] })
+  ok('(14/11) classificar_reprovacao com "codigo": abre a fase 5', classificada.includes('fase(s) 5'), classificada)
+  L.papel({ papel: 'qa' })
   const f5 = L.ativ().fases.find((f) => f.numero === 5)
   ok('a fase 5 é de correção da QA: origem qa, atende C1, sem checkpoint', f5?.origem === 'qa' && f5.atende.join() === 'C1' && !L.ativ().checkpointFases?.pendente, JSON.stringify(f5))
   const qa1 = estado.validarQa(L.json('qa.json'))
@@ -2997,7 +3003,7 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     LR.papel({ papel: 'qa' })
     const estadoR0 = await LR.chamar('estado_da_atividade')
     ok('(D1) estado_da_atividade (QA) com preview de pé: a ficha lista o login "preview" com a entrada de demonstração e avisa que o login da ficha hospedada não entra no preview', estadoR0.includes('PREVIEW DE PÉ: ' + raizDoPreview) && estadoR0.includes(`entre pelo login "preview" (abre ${entradaDoPreview} e espera "Início"`) && estadoR0.includes('logins: admin, vendedor, preview'), estadoR0)
-    ok('(qa.modelo) ...e na perna da QA o estado diz "QA em <modelo>" (o plano aprovado ficou com o padrão Haiku 5.5)', estadoR0.includes('QA: exigida (rodada 0 of 2'.replace(' of ', ' de ')) && estadoR0.includes(' · QA em claude-haiku-5-5'), estadoR0)
+    ok('(qa.modelo) ...e na perna da QA o estado diz "QA em <modelo>" (o plano aprovado ficou com o padrão Haiku 5.5)', estadoR0.includes('QA: exigida (rodada 0; 0 de 2 com defeito de código; teto total 6') && estadoR0.includes(' · QA em claude-haiku-5-5'), estadoR0)
     ok('(D2) ...e por critério de TELA repete o comoProvar E a entrada do preview ("no preview: abra …; login: preview; o login da ficha "admin" é do sistema hospedado")', estadoR0.includes('- C1 (tela):') && estadoR0.includes('fase 2: "no preview, entre pelo login preview, abra /os?id=17') && estadoR0.includes(`no preview: abra ${entradaDoPreview} (login: preview`) && estadoR0.includes('- C2 (api):') && !/- C2 \(api\):[^\n]*no preview: abra/.test(estadoR0), estadoR0)
     const hospedadoNoPreview = await LR.chamarCompleto('ver_tela', { url: `${raizDoPreview}os?id=17`, entrar_como: 'admin' })
     ok('(D1) ver_tela numa URL do preview com entrar_como "admin" (login da ficha hospedada): RECUSADO antes de abrir — "no preview, entre pelo login preview"', hospedadoNoPreview.erro && hospedadoNoPreview.texto.includes('no preview, entre pelo login preview') && hospedadoNoPreview.texto.includes('"admin" é da ficha hospedada') && hospedadoNoPreview.texto.includes('Recusado, nada foi aberto'), hospedadoNoPreview.texto)
@@ -3425,9 +3431,9 @@ console.log('\n(B1–B4) QA e entrega: critérios de código fora da QA, entrega
     const ctxB = (entradas) => ({ atividades: svcB, emitir: () => {}, papelAtual: () => ({ papel: 'techlead' }), validarTetos: () => null, pastaDoProjeto: LB.proj, home: LB.base, apelido: 'lab-agentes', entradasDoIndice: () => entradas })
     const t0 = Date.now()
     const envioDiferente = { em: new Date(t0).toISOString(), atividade: slugB, ambiente: 'homologacao', tipo: 'envio', comando: 'provas/web → /srv/web.novo', ok: false, impressao: 'diferente' }
-    const rDiferente = techleadMod.entregarParaQa(ctxB([envioDiferente]))
+    const rDiferente = await techleadMod.entregarParaQa(ctxB([envioDiferente]))
     ok('(B2) entregar_para_qa (ferramentas-techlead) com o último envio de impressão digital DIFERENTE: recusa dizendo "impressão digital DIFERENTE" e a saída (reenviar, "igual nos dois lados"); a atividade segue em executando', !rDiferente.ok && rDiferente.texto.includes('impressão digital DIFERENTE') && rDiferente.texto.includes('igual nos dois lados') && LB.ativ().estado === 'executando', rDiferente.texto)
-    const rFalhouDepois = techleadMod.entregarParaQa(ctxB([envioDiferente, { ...envioDiferente, em: new Date(t0 + 500).toISOString(), impressao: 'nao-conferida' }]))
+    const rFalhouDepois = await techleadMod.entregarParaQa(ctxB([envioDiferente, { ...envioDiferente, em: new Date(t0 + 500).toISOString(), impressao: 'nao-conferida' }]))
     ok('(B2) uma tentativa posterior que também falhou não limpa a divergência: recusa de novo', !rFalhouDepois.ok && rFalhouDepois.texto.includes('impressão digital DIFERENTE') && LB.ativ().estado === 'executando', rFalhouDepois.texto)
     const pubModB = await import(bundlar('src/main/publicacaoNoAr.ts', 'publicacao-b'))
     const envioIgual = { ...envioDiferente, em: new Date(t0 + 1000).toISOString(), comando: 'provas/web → /srv/web.novo2', ok: true, impressao: 'igual' }
@@ -3435,7 +3441,10 @@ console.log('\n(B1–B4) QA e entrega: critérios de código fora da QA, entrega
     // O envio ok fica no índice real (o leitor descarta `impressao`, mas a hora vale): é o que faz o BG por atividade valer no resto do bloco.
     await pausa(30)
     registrarNoIndiceDoAmbiente(LB.base, 'lab-agentes', { atividade: slugB, ambiente: 'homologacao', tipo: 'envio', comando: 'provas/web → /srv/web.novo2', ok: true, impressao: 'igual' })
-    const entregaB = await LB.chamarCompleto('entregar_para_qa')
+    // 14/11: com publicação no índice, a entrega à QA leva a fumaça (a plataforma confere o ambiente antes de passar a bola).
+    const semFumacaB = await LB.chamarCompleto('entregar_para_qa')
+    ok('(14/11) com o envio ok no índice, a entrega sem fumaça recusa', semFumacaB.erro && semFumacaB.texto.includes('falta a fumaça') && LB.ativ().estado === 'executando', semFumacaB.texto)
+    const entregaB = await LB.chamarCompleto('entregar_para_qa', { fumaca: [{ metodo: 'GET', url: `http://127.0.0.1:${LB.api.porta}/versao`, esperar: { status: 200, contem: 'web' } }] })
     ok('(B2) pelo handler real, com o envio ok no índice, a entrega passa: a atividade está em qa (rodada 1)', !entregaB.erro && LB.ativ().estado === 'qa', entregaB.texto)
 
     // ---- B1 (a): o estado da QA lista só tela/api e resume os de código numa linha
@@ -3486,6 +3495,11 @@ console.log('\n(B1–B4) QA e entrega: critérios de código fora da QA, entrega
     ok('(B1) qa.json guarda o que veio (C1, C2, C3, C4) — o que a interface mostrou é evidência; C5 não veio e não faltou', qaB1.criterios.map((c) => c.id).join() === 'C1,C2,C3,C4', JSON.stringify(qaB1.criterios.map((c) => c.id)))
     const evB1 = LB.eventos.filter((e) => e.event === 'qa-veredito').at(-1)
     ok('(B1) o evento qa-veredito leva provados 1, total 2 e deCodigo 3', evB1?.provados === 1 && evB1.total === 2 && evB1.deCodigo === 3, JSON.stringify(evB1))
+    // 14/11 (ponto 1): o veredito não abre fase; o techlead classifica a falha da C1 (a única que falhou) e só "codigo" abre a correção.
+    ok('(B1) a reprovação espera a classificação só da C1 (o de código que não falhou não entra)', LB.ativ().qa?.aClassificar?.criterios?.map((c) => c.id).join() === 'C1', JSON.stringify(LB.ativ().qa?.aClassificar))
+    LB.papel({ papel: 'techlead' })
+    await LB.chamar('classificar_reprovacao', { criterios: [{ id: 'C1', causa: 'codigo', evidencia: 'a tela /inicio não mostra a versão: feature1.txt não tem a chamada da api' }] })
+    LB.papel({ papel: 'qa' })
     ok('(B1) só C1 (tela) virou fase de correção; nenhuma para os de código; a bola voltou ao techlead', LB.ativ().fases.filter((f) => f.origem === 'qa').map((f) => f.atende.join()).join('|') === 'C1' && LB.ativ().estado === 'executando', JSON.stringify(LB.ativ().fases.filter((f) => f.origem === 'qa')))
     ok('(B1) o historico.md conta "1 de 2 critérios provados"', (LB.arquivo('historico.md') ?? '').includes('1 de 2 critérios provados'))
 
@@ -3498,7 +3512,7 @@ console.log('\n(B1–B4) QA e entrega: critérios de código fora da QA, entrega
     ok('(B2) a correção julgada ok DEPOIS do último envio recusa a entrega (BG, por atividade): "o que está no ar"', semRepublicar.erro && semRepublicar.texto.includes('o que está no ar em "homologacao"'), semRepublicar.texto)
     await pausa(30)
     registrarNoIndiceDoAmbiente(LB.base, 'lab-agentes', { atividade: slugB, ambiente: 'homologacao', tipo: 'publicação', comando: '2 passo(s), começando por: build', ok: true })
-    await LB.chamar('entregar_para_qa')
+    await LB.chamar('entregar_para_qa', { fumaca: [{ metodo: 'GET', url: `http://127.0.0.1:${LB.api.porta}/versao`, esperar: { status: 200 } }] })
     ok('(B2) republicada, a entrega passa: rodada 2', LB.ativ().estado === 'qa' && (LB.ativ().qa?.rodada ?? 0) === 1, LB.ativ().estado)
 
     // ---- B3: roteiros no veredito da rodada 2 — só o que ANDOU
@@ -3590,6 +3604,8 @@ console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela
     const r1 = await LQ6.chamarCompleto('entregar_veredito_qa', { veredito: 'reprovado', criterios: [c1Falhou, c2, c3] })
     ok('(F6) rodada 1 completa: reprovada, sem herança na resposta', !r1.erro && r1.texto.includes('reprovou na rodada 1') && !r1.texto.includes('Herdados'), r1.texto)
     LQ6.papel({ papel: 'techlead' })
+    // 14/11 (ponto 1): a reprovação é classificada pelo techlead antes; "codigo" abre a fase 4.
+    await LQ6.chamar('classificar_reprovacao', { criterios: [{ id: 'C1', causa: 'codigo', evidencia: 'a tela inicial não chama a rota de versão da api (feature1.txt)' }] })
     await LQ6.chamar('executar_fase', { numero: 4 })
     await LQ6.chamar('julgar_fase', { numero: 4, passou: true, diff_lido: true, veredito: 'node testar.mjs saiu 0; a correção da C1 está em feature4.txt' })
     await LQ6.chamar('entregar_para_qa')

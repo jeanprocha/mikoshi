@@ -1051,6 +1051,22 @@ export type Atividade = {
     provadosPorRodada?: number[]
     /** 11/11: quantas das `rodadasExtras` a própria plataforma liberou, porque a QA vinha avançando (sem cartão ao Jean). */
     rodadasAutomaticas?: number
+    /**
+     * 14/11 (ponto 1 da avaliação da semana: 36 de 47 rodadas reprovadas não eram defeito de código): as rodadas reprovadas SEM defeito de
+     * código — só "não provado", ou tudo classificado como ambiente, massa, critério ou prova. Não contam no teto de `LIMITE_DE_RODADAS_DA_QA`;
+     * quem as limita é o teto total (`TETO_TOTAL_DE_RODADAS_DA_QA`) e a regra do "empacou" (`qaEmpacada`).
+     */
+    rodadasSemDefeito?: number
+    /** 14/11: a reprovação com "falhou" que espera a classificação do techlead (`classificarReprovacao`). Enquanto existe, fase nenhuma roda e a entrega recusa. */
+    aClassificar?: { rodada: number; em: string; criterios: CriterioAClassificar[] }
+    /** 14/11: o que o techlead classificou em cada reprovação — a QA da rodada seguinte lê. */
+    classificacoes?: ClassificacaoDaReprovacao[]
+    /** 14/11: quando a rodada em curso abriu. A rodada sem nenhuma prova desde então (QA sem ferramentas) não conta. */
+    rodadaAbertaEm?: string
+    /** 14/11: o que o Jean escreveu no cartão da rodada extra. O techlead cumpre antes de entregar; a QA lê. */
+    condicaoDaExtra?: string
+    /** 14/11: a extra que o Jean liberou com condição e que o techlead ainda não entregou — a próxima entrega abre a rodada mesmo com a QA "empacada". */
+    extraLiberada?: boolean
   }
   /**
    * 04/11 (item 4): ambiente → o comando de reload da receita, depois de uma publicação que trocou código e antes do "Rodei" do Jean. Com ele
@@ -1139,6 +1155,71 @@ export function qaAvancando(a: { qa?: { provadosPorRodada?: number[] } }): boole
 /** O teto desta atividade: as duas rodadas mais as que o Jean liberou (04/11, item 5). */
 export function limiteDeRodadasDaQa(a: { qa?: { rodadasExtras?: number } }): number {
   return LIMITE_DE_RODADAS_DA_QA + (a.qa?.rodadasExtras ?? 0)
+}
+
+/**
+ * 14/11 (ponto 1 da avaliação da semana): de onde veio a falha que a QA viu. Só `codigo` abre fase de correção. Na semana de 09 a 14/11,
+ * 18 das 28 fases "Corrigir Cn" fecharam como "já existia": a falha era do ambiente, da massa, do roteiro ou da própria prova, e a fase
+ * nascia sozinha do veredito, sem ninguém olhar a causa.
+ */
+export const CAUSAS_DA_REPROVACAO = ['codigo', 'ambiente', 'massa', 'criterio', 'prova'] as const
+export type CausaDaReprovacao = (typeof CAUSAS_DA_REPROVACAO)[number]
+export type CriterioAClassificar = { id: string; oQueVi?: string; esperava?: string; como?: string; porque?: string }
+export type ClassificacaoDaReprovacao = { rodada: number; id: string; causa: CausaDaReprovacao; evidencia: string; fase?: number }
+
+/** 14/11: teto de rodadas de QA de qualquer tipo, com ou sem defeito de código (as que o Jean libera somam). */
+export const TETO_TOTAL_DE_RODADAS_DA_QA = 6
+
+type QaParaContar = { qa?: { rodada?: number; rodadasExtras?: number; rodadasAutomaticas?: number; rodadasSemDefeito?: number; provadosPorRodada?: number[]; extraLiberada?: boolean } }
+
+/** As rodadas que contam no teto de `LIMITE_DE_RODADAS_DA_QA`: as reprovadas por defeito de código (e a aprovada). */
+export function rodadasQueContam(a: QaParaContar): number {
+  return Math.max(0, (a.qa?.rodada ?? 0) - (a.qa?.rodadasSemDefeito ?? 0))
+}
+
+/** O teto total desta atividade: o fixo mais as rodadas que o JEAN liberou (as automáticas não sobem o teto total). */
+export function tetoTotalDeRodadas(a: QaParaContar): number {
+  return TETO_TOTAL_DE_RODADAS_DA_QA + Math.max(0, (a.qa?.rodadasExtras ?? 0) - (a.qa?.rodadasAutomaticas ?? 0))
+}
+
+/** Duas rodadas seguidas sem provar mais que a anterior: outra rodada igual não muda nada, quem decide é o Jean. */
+export function qaEmpacada(a: QaParaContar): boolean {
+  const h = a.qa?.provadosPorRodada ?? []
+  const n = h.length
+  return n >= 3 && h[n - 1] <= h[n - 2] && h[n - 2] <= h[n - 3]
+}
+
+/**
+ * A QA pode abrir mais uma rodada sem o Jean? `automatica`: abre porque vinha avançando (D da 7.3), e a plataforma soma a extra. Senão, o
+ * motivo que vai ao fechamento — de onde a Arquiteta leva ao Jean um cartão só (mais uma rodada, provar a olho, pelo código ou pendência).
+ */
+export function proximaRodadaDaQa(a: QaParaContar): { abre: true; automatica?: boolean } | { abre: false; motivo: string } {
+  const rodada = a.qa?.rodada ?? 0
+  // A extra que o Jean liberou com condição já é a decisão dele: a entrega seguinte abre a rodada.
+  if (a.qa?.extraLiberada) return { abre: true }
+  if (rodada >= tetoTotalDeRodadas(a)) {
+    return { abre: false, motivo: `a QA já rodou ${rodada} vezes, o teto total — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e leva a decisão ao Jean num cartão só` }
+  }
+  if (qaEmpacada(a)) {
+    const h = a.qa?.provadosPorRodada ?? []
+    return {
+      abre: false,
+      motivo: `as duas últimas rodadas não provaram mais que a anterior (${h.join(' → ')} critérios provados) — outra rodada igual não muda nada. A Arquiteta do fechamento leva ao Jean, num cartão só, o que fazer com os critérios que faltam: mais uma rodada (com o que muda nela), prova pelo código ou pendência`
+    }
+  }
+  if (rodadasQueContam(a) >= limiteDeRodadasDaQa(a)) {
+    if (rodada < RODADAS_AUTOMATICAS_ATE && qaAvancando(a)) return { abre: true, automatica: true }
+    return {
+      abre: false,
+      motivo: `a QA já teve ${rodadasQueContam(a)} rodada(s) que contam (com defeito de código), o teto — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e decide se pede${rodada < RODADAS_AUTOMATICAS_ATE ? ' (a extra automática não valeu: a última rodada não provou mais que a anterior)' : ''}`
+    }
+  }
+  return { abre: true }
+}
+
+/** O veredito de uma rodada que já não podia ter aberto (teto total, ou rodadas com defeito esgotadas). */
+export function rodadaDaQaForaDoTeto(a: QaParaContar): boolean {
+  return (a.qa?.rodada ?? 0) >= tetoTotalDeRodadas(a) || rodadasQueContam(a) >= limiteDeRodadasDaQa(a)
 }
 
 /**
@@ -3834,12 +3915,18 @@ export class AtividadeService {
   entregaVaiAoFechamento(): boolean {
     const a = this.obterAtiva()
     if (!a || a.qa?.exigida !== true || a.qa?.ultimoVeredito === 'aprovado') return true
-    const rodada = a.qa?.rodada ?? 0
-    // 11/11 (D): a extra automática vai à QA, não ao fechamento.
-    return rodada >= limiteDeRodadasDaQa(a) && !(rodada < RODADAS_AUTOMATICAS_ATE && qaAvancando(a))
+    // 11/11 (D): a extra automática vai à QA, não ao fechamento. 14/11: a regra inteira mora em `proximaRodadaDaQa`.
+    return !proximaRodadaDaQa(a).abre
   }
 
-  entregarParaQa(): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
+  /** 14/11: a reprovação da QA que o techlead ainda não classificou — a recusa pronta, ou null. */
+  reprovacaoSemClassificar(a: Atividade): string | null {
+    const p = a.qa?.aClassificar
+    if (!p) return null
+    return `a QA reprovou ${p.criterios.map((c) => c.id).join(', ')} na rodada ${p.rodada}, e a reprovação ainda não foi classificada — chame classificar_reprovacao antes (código, ambiente, massa, critério ou prova, com a evidência de cada um): só "código" abre fase de correção.`
+  }
+
+  entregarParaQa(opcoes: { fumaca?: readonly string[] } = {}): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     if (a.estado !== 'executando') {
@@ -3861,6 +3948,8 @@ export class AtividadeService {
     if (pendente) {
       return { ok: false, mensagem: `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes` }
     }
+    const semClassificar = this.reprovacaoSemClassificar(a)
+    if (semClassificar) return { ok: false, mensagem: semClassificar }
     const exigida = a.qa?.exigida === true
     const rodada = a.qa?.rodada ?? 0
     let destino: 'qa' | 'revisao' = 'qa'
@@ -3873,25 +3962,31 @@ export class AtividadeService {
       // Item E da rodada 0 (28/10): dizia "que o review seguinte confere" — não há review seguinte (item 13: um final por atividade); a
       // correção do review final se confere com `conferir_correcao`.
       motivo = 'a QA já aprovou; o que mudou desde então é a correção do review final, e a correção se confere com conferir_correcao'
-    } else if (rodada >= limiteDeRodadasDaQa(a)) {
-      if (rodada < RODADAS_AUTOMATICAS_ATE && qaAvancando(a)) {
+    } else {
+      const proxima = proximaRodadaDaQa(a)
+      if (!proxima.abre) {
+        destino = 'revisao'
+        motivo = proxima.motivo
+      } else if (proxima.automatica) {
         // D (11/11): a QA está avançando — a rodada seguinte sai sem cartão (RODADAS_AUTOMATICAS_ATE).
         const h = a.qa?.provadosPorRodada ?? []
         a.qa = { ...a.qa!, rodadasExtras: (a.qa?.rodadasExtras ?? 0) + 1, rodadasAutomaticas: (a.qa?.rodadasAutomaticas ?? 0) + 1 }
         this.apendar(a, `\n_Rodada extra da QA liberada pela plataforma (${horaAgora()}): ela vinha avançando (${h.join(' → ')} critérios provados); sem cartão ao Jean até a rodada ${RODADAS_AUTOMATICAS_ATE}._\n`)
-      } else {
-        destino = 'revisao'
-        motivo = `a QA já rodou ${rodada} vez(es), o teto — outra só com o ok do Jean (pedir_rodada_extra_da_qa); a Arquiteta do fechamento lê o qa.json e decide se pede${rodada < RODADAS_AUTOMATICAS_ATE ? ' (a extra automática não valeu: a última rodada não provou mais que a anterior)' : ''}`
       }
+    }
+    if (destino === 'qa') {
+      a.qa = { ...a.qa!, rodadaAbertaEm: new Date().toISOString() }
+      delete a.qa.extraLiberada
     }
     a.estado = destino
     a.agente = destino === 'qa' ? 'qa' : 'arquiteta'
     this.salvar(a)
     this.avisar(a)
+    const fumaca = opcoes.fumaca?.length ? `\nFumaça da entrega (a plataforma conferiu o ambiente antes de passar a bola):\n${opcoes.fumaca.map((l) => `- ${l}`).join('\n')}\n` : ''
     this.apendar(
       a,
       destino === 'qa'
-        ? `\n### Entrega para a QA — rodada ${rodada + 1} (${horaAgora()})\n\nTodas as ${a.fases.length} fases estão ok; a QA prova os critérios pela interface.\n`
+        ? `\n### Entrega para a QA — rodada ${rodada + 1} (${horaAgora()})\n\nTodas as ${a.fases.length} fases estão ok; a QA prova os critérios pela interface.\n${fumaca}`
         : `\n### Entrega para o fechamento (${horaAgora()})\n\nTodas as ${a.fases.length} fases estão ok; ${motivo}.\n`
     )
     return {
@@ -3900,7 +3995,7 @@ export class AtividadeService {
       rodada: destino === 'qa' ? rodada + 1 : rodada,
       mensagem:
         destino === 'qa'
-          ? `entregue à QA (rodada ${rodada + 1} de ${limiteDeRodadasDaQa(a)}): a atividade está em "qa".`
+          ? `entregue à QA (rodada ${rodada + 1}; ${rodadasQueContam(a)} de ${limiteDeRodadasDaQa(a)} rodadas com defeito de código já gastas, teto total ${tetoTotalDeRodadas(a)}): a atividade está em "qa".`
           : `entregue ao fechamento (${motivo}): a atividade está em "revisao" — a Arquiteta faz o review final.`
     }
   }
@@ -3959,22 +4054,37 @@ export class AtividadeService {
    * dizia "a terceira só com o Jean", e não havia como: na atividade do serviço as duas rodadas provaram código velho (opcache) e a
    * prova de tela ficou com ele. Com fase aberta não abre: a QA prova o que está pronto.
    */
-  liberarRodadaExtraDaQa(motivo: string): { ok: boolean; mensagem: string } {
+  liberarRodadaExtraDaQa(motivo: string, opcoes: { condicao?: string } = {}): { ok: boolean; mensagem: string; paraOTechlead?: boolean } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     if (a.estado !== 'revisao') return { ok: false, mensagem: `estado atual é "${a.estado}" — a rodada extra sai do momento de revisão, depois de gastas as rodadas da QA` }
     if (!a.qa?.exigida) return { ok: false, mensagem: 'esta atividade não tem QA' }
-    if (a.qa.rodada < limiteDeRodadasDaQa(a)) return { ok: false, mensagem: `a QA rodou ${a.qa.rodada} de ${limiteDeRodadasDaQa(a)}: ainda há rodada, sem precisar de extra` }
+    // 14/11: a extra vale depois de QUALQUER fim de rodadas (teto das com defeito, teto total ou o "empacou"), não só do primeiro.
+    if (a.qa.ultimoVeredito !== 'aprovado' && proximaRodadaDaQa(a).abre) return { ok: false, mensagem: `a QA rodou ${a.qa.rodada} vez(es) e ainda tem rodada: entregar_para_qa abre a próxima, sem precisar de extra` }
     const aberta = a.fases.find((f) => f.estado !== 'ok')
     if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") não está ok — a QA prova o que está pronto` }
-    a.qa = { ...a.qa, rodadasExtras: (a.qa.rodadasExtras ?? 0) + 1 }
+    const condicao = opcoes.condicao?.trim() ?? ''
+    a.qa = { ...a.qa, rodadasExtras: (a.qa.rodadasExtras ?? 0) + 1, ...(condicao ? { condicaoDaExtra: condicao } : {}) }
+    if (!condicao) delete a.qa.condicaoDaExtra
     delete a.qa.ultimoVeredito
-    a.estado = 'qa'
-    a.agente = 'qa'
+    // 14/11 (ponto 1: 13 de 13 cartões liberados, e a condição escrita neles não era cumprida por ninguém — a rodada começava direto): com
+    // condição, a bola vai ao techlead, que a cumpre e entrega (a fumaça confere o ambiente); sem condição, direto à QA, como antes.
+    if (condicao) {
+      a.qa.extraLiberada = true
+      a.estado = 'executando'
+      a.agente = 'techlead'
+    } else {
+      a.estado = 'qa'
+      a.agente = 'qa'
+      a.qa.rodadaAbertaEm = new Date().toISOString()
+    }
     this.salvar(a)
     this.avisar(a)
-    this.apendar(a, `\n### Rodada extra da QA liberada pelo Jean (${horaAgora()})\n\n${motivo}\n`)
-    return { ok: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada: a atividade está em "qa".` }
+    this.apendar(a, `\n### Rodada extra da QA liberada pelo Jean (${horaAgora()})\n\n${motivo}\n${condicao ? `\nCondição do Jean, que o techlead cumpre antes de entregar: ${condicao}\n` : ''}`)
+    if (condicao) this.anotarNoCaderno('Jean (rodada extra da QA)', `Liberou mais uma rodada com a condição: ${condicao}`, { daPlataforma: true })
+    return condicao
+      ? { ok: true, paraOTechlead: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada COM condição: a atividade voltou ao techlead, que cumpre "${condicao.slice(0, 200)}" e entrega com entregar_para_qa.` }
+      : { ok: true, mensagem: `rodada ${a.qa.rodada + 1} da QA liberada: a atividade está em "qa".` }
   }
 
   /**
@@ -4054,14 +4164,13 @@ export class AtividadeService {
    * Recebe só o que o estado precisa do `qa.json` (veredito e critérios): quem valida o formato e contra a SPEC é
    * `escreverQa` (agentes/estado.ts), chamado ANTES pela ferramenta — aqui não se regrava o arquivo.
    */
-  registrarVereditoQa(veredito: Pick<QaJson, 'veredito' | 'criterios'>, opcoes: { previewNaoSubiu?: string } = {}): {
+  registrarVereditoQa(veredito: Pick<QaJson, 'veredito' | 'criterios'>, opcoes: { previewNaoSubiu?: string; semFerramentas?: boolean } = {}): {
     ok: boolean
     mensagem: string
     rodada?: number
-    fasesDeCorrecao?: number[]
     precisaDoJean?: boolean
-    /** BO: reprovado sem fase de código que atenda o critério — a bola foi à Arquiteta, não ao techlead. */
-    paraArquiteta?: boolean
+    /** 14/11: os critérios que falharam e esperam a classificação do techlead (`classificarReprovacao`). */
+    aClassificar?: string[]
   } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
@@ -4069,7 +4178,7 @@ export class AtividadeService {
       return { ok: false, mensagem: `estado atual é "${a.estado}" — o veredito da QA só vale com a atividade em "qa" (entregar_para_qa abre a rodada)` }
     }
     const rodada = (a.qa?.rodada ?? 0) + 1
-    if (rodada > limiteDeRodadasDaQa(a)) {
+    if (rodadaDaQaForaDoTeto(a)) {
       // Recusa, mas não deixa a atividade presa: o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
       a.estado = 'revisao'
       a.agente = 'arquiteta'
@@ -4079,7 +4188,7 @@ export class AtividadeService {
       return {
         ok: false,
         precisaDoJean: true,
-        mensagem: `a QA já rodou ${rodada - 1} vezes — o teto é ${limiteDeRodadasDaQa(a)}, e outra só com o Jean. A atividade foi para "revisao": a Arquiteta lê o qa.json e, se precisar de mais uma, pede com pedir_rodada_extra_da_qa.`
+        mensagem: `a QA já rodou ${rodada - 1} vezes (${rodadasQueContam(a)} com defeito de código, de ${limiteDeRodadasDaQa(a)}; teto total ${tetoTotalDeRodadas(a)}), e outra só com o Jean. A atividade foi para "revisao": a Arquiteta lê o qa.json e, se precisar de mais uma, pede com pedir_rodada_extra_da_qa.`
       }
     }
     if (veredito.veredito !== 'aprovado' && veredito.veredito !== 'reprovado') {
@@ -4111,104 +4220,199 @@ export class AtividadeService {
 
     // 09/11 (preview ctrle): tudo "nao-provado" porque o preview NÃO SUBIU — a QA não viu nada, e o defeito é de fase ou de ambiente.
     // A rodada não conta (até RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) e a bola volta ao techlead, que faz o preview subir antes de entregar.
+    // 14/11 (ponto 1): a QA sem nenhuma prova na rodada (a sessão sem ferramentas da semana de 09/11) cai na mesma régua do preview: não conta.
     const semPreview = base.rodadasSemPreview ?? 0
-    if (!falhados.length && provados === 0 && opcoes.previewNaoSubiu && semPreview < RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) {
+    const naoViuNada = opcoes.previewNaoSubiu ?? (opcoes.semFerramentas ? 'a QA não fez nenhuma prova nesta rodada (nenhuma chamada de tela nem de API)' : '')
+    if (!falhados.length && provados === 0 && naoViuNada && semPreview < RODADAS_SEM_PREVIEW_QUE_NAO_CONTAM) {
       a.qa = { ...base, rodadasSemPreview: semPreview + 1, ultimoVeredito: 'reprovado' }
       a.estado = 'executando'
       a.agente = 'techlead'
       this.salvar(a)
       this.avisar(a)
-      this.apendar(a, `\n### QA — o preview não subiu, a rodada não conta (${horaAgora()})\n\nO preview parou antes de a QA ver qualquer tela: ${opcoes.previewNaoSubiu.slice(0, 300)}. A bola voltou ao techlead, que faz o preview subir (subir_preview) e entrega de novo; a rodada ${rodada} continua livre.\n`)
+      this.apendar(
+        a,
+        opcoes.previewNaoSubiu
+          ? `\n### QA — o preview não subiu, a rodada não conta (${horaAgora()})\n\nO preview parou antes de a QA ver qualquer tela: ${opcoes.previewNaoSubiu.slice(0, 300)}. A bola voltou ao techlead, que faz o preview subir (subir_preview) e entrega de novo; a rodada ${rodada} continua livre.\n`
+          : `\n### QA — rodada sem nenhuma prova, não conta (${horaAgora()})\n\n${naoViuNada}. A bola voltou ao techlead, que entrega de novo; a rodada ${rodada} continua livre.\n`
+      )
       return {
         ok: true,
         rodada: rodada - 1,
-        mensagem: `o preview não subiu (${opcoes.previewNaoSubiu.slice(0, 200)}), e a QA não viu nada: esta rodada NÃO conta no teto. A atividade voltou ao techlead, que faz o preview subir com subir_preview (é defeito de fase ou de ambiente, não de critério) e chama entregar_para_qa de novo.`
+        mensagem: opcoes.previewNaoSubiu
+          ? `o preview não subiu (${opcoes.previewNaoSubiu.slice(0, 200)}), e a QA não viu nada: esta rodada NÃO conta no teto. A atividade voltou ao techlead, que faz o preview subir com subir_preview (é defeito de fase ou de ambiente, não de critério) e chama entregar_para_qa de novo.`
+          : `${naoViuNada}: esta rodada NÃO conta no teto. A atividade voltou ao techlead, que chama entregar_para_qa de novo — a rodada ${rodada} sai com uma QA nova.`
       }
     }
-    // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A rodada conta e a bola
-    // volta ao techlead, que abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou.
+    // 02/11 (REIN, B1): reprovado SÓ por "nao-provado" — nenhum defeito visto, então nenhuma fase de código. A bola volta ao techlead, que
+    // abre a rodada seguinte (entregar_para_qa) com a massa que esta já achou. 14/11: e a rodada não conta no teto das com defeito.
     if (!falhados.length) {
-      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
+      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado', rodadasSemDefeito: (base.rodadasSemDefeito ?? 0) + 1 }
       a.estado = 'executando'
       a.agente = 'techlead'
       this.salvar(a)
       this.avisar(a)
       const lista = naoProvados.map((c) => `${c.id} (${(c.porque ?? '').slice(0, 140)})`).join('; ')
-      this.apendar(a, `\n### QA — rodada ${rodada}: não provada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Não provados nesta rodada: ${lista}. Sem defeito visto: nenhuma fase de correção; a próxima rodada prova de novo.\n`)
+      this.apendar(a, `\n### QA — rodada ${rodada}: não provada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Não provados nesta rodada: ${lista}. Sem defeito visto: nenhuma fase de correção, e a rodada não conta no teto das com defeito; a próxima prova de novo.\n`)
       return {
         ok: true,
         rodada,
-        mensagem: `QA não provou ${naoProvados.map((c) => c.id).join(', ')} na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito visto: nenhuma fase de código. A atividade voltou ao techlead, que chama entregar_para_qa de novo — a rodada ${rodada + 1} prova com a massa que esta achou.`
+        mensagem: `QA não provou ${naoProvados.map((c) => c.id).join(', ')} na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), sem defeito visto: nenhuma fase de código, e a rodada não conta no teto das com defeito. A atividade voltou ao techlead, que resolve o que impediu a prova (ambiente, massa) e chama entregar_para_qa de novo — a rodada ${rodada + 1} prova com a massa que esta achou.`
       }
     }
-    // Reprovado: uma fase de correção por critério que falhou. O repositório vem da fase que atendia o critério (projeto de
-    // vários repositórios exige o campo, e a QA não lê código para saber onde mexer).
-    // BO (AVALIACAO-FECHAMENTO-REIN, 30/10): critério que falhou e que nenhuma fase de código atende (só a de publicação, que não
-    // tem repositório) não tem onde abrir correção num projeto de vários repositórios — o `acrescentarFases` recusava e a QA ficou
-    // presa, perguntando ao Jean. A falha era de AMBIENTE (a OS 17 sem linha em temp_osn), não de código. A rodada conta, e a
-    // bola vai à Arquiteta, que decide: fase de ambiente, fase de código com repositório, ou pergunta ao Jean.
-    const variosRepositorios = a.fases.some((f) => !!f.repositorio && f.repositorio !== RAIZ_DO_PROJETO)
-    // 12/11 (7.6b da REIN): a QA reprovou o C1 dizendo "não consegui confirmar se o POST saiu" e a plataforma abriu "Corrigir C1"
-    // sozinha; a fase não mudou código de produção (o erro estava fora da vista). Falha que a própria QA não sabe explicar não é
-    // defeito de código ainda: vai à Arquiteta, como a falha sem fase dona.
-    const incertos = falhados.filter((c) => RE_DIAGNOSTICO_INCERTO.test(`${c.oQueVi ?? ''} ${c.porque ?? ''}`))
-    const semDono = [
-      ...(variosRepositorios ? falhados.filter((c) => !a.fases.some((f) => f.repositorio && (f.atende ?? []).includes(c.id))) : []),
-      ...incertos
-    ].filter((c, i, todos) => todos.findIndex((x) => x.id === c.id) === i)
-    if (semDono.length) {
-      a.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
-      a.estado = 'revisao'
-      a.agente = 'arquiteta'
-      this.salvar(a)
-      this.avisar(a)
-      this.apendar(
-        a,
-        `\n### QA — rodada ${rodada}: reprovada, sem fase de código para corrigir (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}; ${semDono.map((c) => c.id).join(', ')} ${incertos.length ? 'veio sem diagnóstico (a QA não conseguiu ver o que aconteceu) ou ' : ''}não ${semDono.length === 1 ? 'é atendido' : 'são atendidos'} por fase de código. A Arquiteta decide a correção.\n`
-      )
-      return {
-        ok: true,
+    // 14/11 (ponto 1 da avaliação da semana): reprovado com "falhou" NÃO abre mais fase sozinho. Das 28 "Corrigir Cn" da semana de 09/11,
+    // 18 fecharam como "já existia": a falha era de ambiente, massa, roteiro ou da própria prova. A bola vai ao techlead, que classifica cada
+    // falha com a evidência (`classificarReprovacao`) — só "código" abre fase. A QA não lê código para saber a causa; o techlead lê.
+    // 12/11 (7.6b): a falha que a própria QA não sabe explicar (RE_DIAGNOSTICO_INCERTO) vai marcada, para o techlead investigar antes.
+    const incertos = new Set(falhados.filter((c) => RE_DIAGNOSTICO_INCERTO.test(`${c.oQueVi ?? ''} ${c.porque ?? ''}`)).map((c) => c.id))
+    a.qa = {
+      ...base,
+      provadosPorRodada: [...(base.provadosPorRodada ?? []), provados],
+      rodada,
+      ultimoVeredito: 'reprovado',
+      aClassificar: {
         rodada,
-        paraArquiteta: true,
-        mensagem:
-          `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados), e ${semDono.map((c) => c.id).join(', ')} ${incertos.length ? 'veio sem diagnóstico ou ' : ''}não tem fase de código que o atenda — a falha pode ser de ambiente (dado, publicação) ou da própria prova, não de código. ` +
-          'A atividade foi para "revisao": a Arquiteta lê o qa.json e decide — fase de ambiente (acrescentar_fase tipo ambiente), fase de código com "repositorio", ou pergunta ao Jean.'
+        em: new Date().toISOString(),
+        criterios: falhados.map((c) => ({
+          id: c.id,
+          ...(c.oQueVi ? { oQueVi: c.oQueVi } : {}),
+          ...(c.esperava ? { esperava: c.esperava } : {}),
+          ...(c.como ? { como: c.como } : {}),
+          ...(c.porque ? { porque: c.porque } : {})
+        }))
       }
     }
-    const antes = new Set(a.fases.map((f) => f.numero))
-    const textoDe = new Map((a.criterios ?? []).map((c) => [c.id, c.texto]))
-    const novas = falhados.map((c) => {
-      const repositorio = a.fases.find((f) => f.repositorio && (f.atende ?? []).includes(c.id))?.repositorio
-      return {
-        nome: `Corrigir ${c.id} (QA, rodada ${rodada})`,
-        instrucao: `Corrigir o critério ${c.id}: ${c.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${c.esperava ?? '(sem descrição do esperado)'}`,
-        teste: `Refazer pela interface o que a QA fez${c.como ? ` (${c.como})` : ' (ver qa.json)'} e ver o esperado: ${c.esperava ?? textoDe.get(c.id) ?? c.id}`,
-        depende: [] as number[],
-        atende: [c.id],
-        origem: 'qa' as const,
-        ...(c.como ? { comoProvar: c.como } : {}),
-        ...(repositorio ? { repositorio } : {})
-      }
-    })
-    const r = this.acrescentarFases(
-      novas,
-      `A QA reprovou ${falhados.map((c) => c.id).join(', ')} na rodada ${rodada}: ${falhados.length === 1 ? 'é critério' : 'são critérios'} que a SPEC já prometia, então a correção é do mesmo objetivo.`
+    a.estado = 'executando'
+    a.agente = 'techlead'
+    this.salvar(a)
+    this.avisar(a)
+    const ids = falhados.map((c) => c.id)
+    this.apendar(
+      a,
+      `\n### QA — rodada ${rodada}: reprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${ids.join(', ')}${incertos.size ? ` (${[...incertos].join(', ')} sem diagnóstico da QA)` : ''}. O techlead classifica cada falha (código, ambiente, massa, critério ou prova) antes de qualquer fase.\n`
     )
-    if (!r.ok) return { ok: false, mensagem: `o veredito reprovado não pôde abrir as fases de correção: ${r.mensagem}` }
-    // `acrescentarFases` já devolveu a atividade a `executando` (e a bola ao techlead); falta só contar a rodada.
-    const b = this.obterAtiva()
-    if (!b) return { ok: false, mensagem: 'a atividade sumiu entre a fase de correção e o registro da rodada' }
-    b.qa = { ...base, provadosPorRodada: [...(base.provadosPorRodada ?? []), provados], rodada, ultimoVeredito: 'reprovado' }
-    this.salvar(b)
-    this.avisar(b)
-    const numeros = b.fases.filter((f) => !antes.has(f.numero)).map((f) => f.numero)
-    this.apendar(b, `\n### QA — rodada ${rodada}: reprovada (${horaAgora()})\n\n${provados} de ${veredito.criterios.length} critérios provados. Falharam: ${falhados.map((c) => c.id).join(', ')}. Fases de correção: ${numeros.join(', ')}.\n`)
     return {
       ok: true,
       rodada,
-      fasesDeCorrecao: numeros,
-      mensagem: `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados): ${numeros.length} fase(s) de correção (${numeros.join(', ')}, origem qa) e a atividade voltou a "executando".`
+      aClassificar: ids,
+      mensagem: `QA reprovou na rodada ${rodada} (${provados} de ${veredito.criterios.length} provados): ${ids.join(', ')} falharam. A atividade voltou ao techlead, que classifica cada falha com classificar_reprovacao antes de qualquer fase — só "código" abre fase de correção.`
     }
+  }
+
+  /**
+   * 14/11 (ponto 1 da avaliação da semana): o techlead diz de onde veio cada falha da QA, com a evidência. `codigo` abre a fase "Corrigir Cn"
+   * (origem qa, sem gate: o critério é o que a SPEC já prometeu — decisão 4 do Jean, 27/10). `ambiente` e `massa`: o techlead corrige sem fase
+   * e entrega de novo (a fumaça da entrega confere). `criterio`: o roteiro ou o texto do critério está errado, e isso é da Arquiteta com o
+   * Jean (a ferramenta abre a triagem). `prova`: a QA errou ou a ferramenta não alcançou; a próxima rodada prova de novo. A rodada sem
+   * nenhum "código" não conta no teto das rodadas com defeito.
+   */
+  classificarReprovacao(itens: ReadonlyArray<{ id: string; causa: string; evidencia: string; repositorio?: string }>): {
+    ok: boolean
+    mensagem: string
+    fasesDeCorrecao?: number[]
+    porCausa?: Partial<Record<CausaDaReprovacao, string[]>>
+  } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const pend = a.qa?.aClassificar
+    if (!pend) return { ok: false, mensagem: 'não há reprovação da QA esperando classificação' }
+    if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a classificação é do techlead, com a atividade em "executando"` }
+    const esperados = pend.criterios.map((c) => c.id.toUpperCase())
+    const dados = itens.map((i) => ({ ...i, id: i.id.trim().toUpperCase(), evidencia: i.evidencia.trim(), repositorio: i.repositorio?.trim() || undefined }))
+    const repetidos = dados.map((d) => d.id).filter((id, i, todos) => todos.indexOf(id) !== i)
+    if (repetidos.length) return { ok: false, mensagem: `${[...new Set(repetidos)].join(', ')} aparece mais de uma vez: uma causa por critério (a que a evidência mostra)` }
+    const sobra = dados.filter((d) => !esperados.includes(d.id)).map((d) => d.id)
+    if (sobra.length) return { ok: false, mensagem: `${sobra.join(', ')} não falhou na rodada ${pend.rodada} (falharam: ${esperados.join(', ')})` }
+    const faltam = esperados.filter((id) => !dados.some((d) => d.id === id))
+    if (faltam.length) return { ok: false, mensagem: `falta classificar ${faltam.join(', ')}: todo critério que falhou na rodada ${pend.rodada} leva uma causa` }
+    const causaErrada = dados.find((d) => !(CAUSAS_DA_REPROVACAO as readonly string[]).includes(d.causa))
+    if (causaErrada) return { ok: false, mensagem: `${causaErrada.id}: causa "${causaErrada.causa}" não existe — use ${CAUSAS_DA_REPROVACAO.join(', ')}` }
+    const curta = dados.find((d) => d.evidencia.length < 30)
+    if (curta) {
+      return {
+        ok: false,
+        mensagem: `${curta.id}: a evidência precisa dizer o que você VIU (arquivo:linha, a resposta do ambiente, o registro do banco, a prova da QA) — "${curta.evidencia}" não basta. Sem evidência, a causa é palpite.`
+      }
+    }
+    const longa = dados.find((d) => d.evidencia.length > 1200)
+    if (longa) return { ok: false, mensagem: `${longa.id}: a evidência tem ${longa.evidencia.length} caracteres, o teto é 1200 — fique com o fato que decide a causa` }
+    const variosRepositorios = a.fases.some((f) => !!f.repositorio && f.repositorio !== RAIZ_DO_PROJETO)
+    const deCodigo = dados.filter((d) => d.causa === 'codigo')
+    const donoDe = (id: string): string | undefined => a.fases.find((f) => f.repositorio && (f.atende ?? []).some((x) => x.toUpperCase() === id))?.repositorio
+    for (const d of deCodigo) {
+      if (variosRepositorios && !d.repositorio && !donoDe(d.id)) {
+        return { ok: false, mensagem: `${d.id} é "codigo", mas nenhuma fase de código atende o critério: diga em "repositorio" onde está o defeito (${[...new Set(a.fases.map((f) => f.repositorio).filter(Boolean))].join(', ')})` }
+      }
+    }
+    const porId = new Map(pend.criterios.map((c) => [c.id.toUpperCase(), c]))
+    const textoDe = new Map((a.criterios ?? []).map((c) => [c.id.toUpperCase(), c.texto]))
+    const antes = new Set(a.fases.map((f) => f.numero))
+    if (deCodigo.length) {
+      const novas = deCodigo.map((d) => {
+        const c = porId.get(d.id)
+        const repositorio = d.repositorio ?? donoDe(d.id)
+        return {
+          nome: `Corrigir ${c?.id ?? d.id} (QA, rodada ${pend.rodada})`,
+          instrucao: `Corrigir o critério ${c?.id ?? d.id}: ${c?.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${c?.esperava ?? '(sem descrição do esperado)'}. Causa no código, pelo techlead: ${d.evidencia}`,
+          teste: `Refazer pela interface o que a QA fez${c?.como ? ` (${c.como})` : ' (ver qa.json)'} e ver o esperado: ${c?.esperava ?? textoDe.get(d.id) ?? d.id}`,
+          depende: [] as number[],
+          atende: [c?.id ?? d.id],
+          origem: 'qa' as const,
+          ...(c?.como ? { comoProvar: c.como } : {}),
+          ...(repositorio ? { repositorio } : {})
+        }
+      })
+      const r = this.acrescentarFases(
+        novas,
+        `A QA reprovou ${deCodigo.map((d) => d.id).join(', ')} na rodada ${pend.rodada} e o techlead achou a causa no código: ${deCodigo.length === 1 ? 'é critério' : 'são critérios'} que a SPEC já prometia, então a correção é do mesmo objetivo.`
+      )
+      if (!r.ok) return { ok: false, mensagem: `a classificação não foi gravada: a fase de correção não pôde ser aberta (${r.mensagem})` }
+    }
+    const b = this.obterAtiva()
+    if (!b?.qa) return { ok: false, mensagem: 'a atividade sumiu entre a fase de correção e o registro da classificação' }
+    const numeros = b.fases.filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+    const faseDe = new Map(numeros.map((n) => [(b.fases.find((f) => f.numero === n)?.atende?.[0] ?? '').toUpperCase(), n]))
+    const registradas: ClassificacaoDaReprovacao[] = dados.map((d) => {
+      const fase = faseDe.get(d.id)
+      return { rodada: pend.rodada, id: porId.get(d.id)?.id ?? d.id, causa: d.causa as CausaDaReprovacao, evidencia: d.evidencia, ...(fase ? { fase } : {}) }
+    })
+    b.qa = {
+      ...b.qa,
+      classificacoes: [...(b.qa.classificacoes ?? []), ...registradas],
+      ...(deCodigo.length ? {} : { rodadasSemDefeito: (b.qa.rodadasSemDefeito ?? 0) + 1 })
+    }
+    delete b.qa.aClassificar
+    this.salvar(b)
+    this.avisar(b)
+    const porCausa: Partial<Record<CausaDaReprovacao, string[]>> = {}
+    for (const d of registradas) (porCausa[d.causa] ??= []).push(d.id)
+    const linhas = registradas.map((d) => `- ${d.id}: ${d.causa}${d.fase ? ` (fase ${d.fase})` : ''} — ${d.evidencia.slice(0, 300)}`).join('\n')
+    this.apendar(b, `\n### Reprovação da rodada ${pend.rodada} classificada pelo techlead (${horaAgora()})\n\n${linhas}\n${deCodigo.length ? '' : '\nNenhuma causa no código: a rodada não conta no teto das com defeito.\n'}`)
+    const passos: string[] = []
+    if (porCausa.codigo?.length) passos.push(`código (${porCausa.codigo.join(', ')}): fase(s) ${numeros.join(', ')} aberta(s), origem qa — execute-as`)
+    if (porCausa.ambiente?.length) passos.push(`ambiente (${porCausa.ambiente.join(', ')}): corrija sem fase de código (publicar_no_ambiente, o reload) — a fumaça da entrega confere`)
+    if (porCausa.massa?.length) passos.push(`massa (${porCausa.massa.join(', ')}): ponha na fumaça da entrega o GET que mostra a massa; a QA da rodada seguinte cria ou acha a que falta`)
+    if (porCausa.criterio?.length) passos.push(`critério (${porCausa.criterio.join(', ')}): o roteiro ou o texto do critério está errado — é da Arquiteta com o Jean, pela triagem`)
+    if (porCausa.prova?.length) passos.push(`prova (${porCausa.prova.join(', ')}): a QA da rodada seguinte prova de novo, sabendo o que falhou`)
+    return {
+      ok: true,
+      ...(numeros.length ? { fasesDeCorrecao: numeros } : {}),
+      porCausa,
+      mensagem: `Classificação gravada (rodada ${pend.rodada}). ${passos.join('; ')}.${deCodigo.length ? '' : ' Sem causa no código, esta rodada não conta no teto das com defeito.'} Ao fim, entregar_para_qa.`
+    }
+  }
+
+  /**
+   * 14/11 (ponto 1 da avaliação da semana): o texto novo de critérios que o Jean decidiu (na triagem) — o `spec.json` já foi regravado por quem
+   * chama; aqui a atividade acompanha, para a fase de correção e o cartão de merge citarem o critério de agora.
+   */
+  reescreverCriterios(itens: ReadonlyArray<{ id: string; texto: string }>, motivo: string): void {
+    const a = this.obterAtiva()
+    if (!a?.criterios?.length || !itens.length) return
+    const porId = new Map(itens.map((x) => [x.id.toUpperCase(), x.texto]))
+    a.criterios = a.criterios.map((c) => (porId.has(c.id.toUpperCase()) ? { ...c, texto: porId.get(c.id.toUpperCase()) as string } : c))
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n### Critério reescrito (${horaAgora()}) — ${motivo}\n\n${itens.map((x) => `- ${x.id}: ${x.texto}`).join('\n')}\n`)
   }
 
   /** O techlead pediu triagem: só conta e passa a bola à Arquiteta. O conteúdo da pergunta é do `triagem.json` (agentes/estado.ts); o estado segue `executando`. */
@@ -4350,6 +4554,9 @@ export class AtividadeService {
         mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" (plano aprovado) para rodar fases`
       }
     }
+    // 14/11: a reprovação da QA se classifica antes — a fase que rodasse agora poderia ser a "Corrigir" que não deveria existir.
+    const semClassificar = this.reprovacaoSemClassificar(a)
+    if (semClassificar) return { ok: false, mensagem: semClassificar }
     const indice = a.fases.findIndex((f) => f.numero === numero)
     const fase = indice === -1 ? undefined : a.fases[indice]
     if (!fase)

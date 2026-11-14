@@ -167,7 +167,7 @@ console.log('\n(7) avaliação de 10/11 à noite: preview do cartão, suíte na 
   const g = fonte.indexOf('async function previewParaOGate')
   ok('o preview do cartão consulta a homologação em dia ANTES de subir', g > 0 && fonte.indexOf('ambienteDeTesteEmDia(', g) > g && fonte.indexOf('ambienteDeTesteEmDia(', g) < fonte.indexOf('subirPreview(', g))
 
-  ok('a entrega à QA adianta a suíte que envelheceu', /entregar_para_qa[\s\S]{0,300}adiantarSuitesVelhas\(opts, atividades, depois\)/.test(fonte))
+  ok('a entrega à QA adianta a suíte que envelheceu', /entregar_para_qa[\s\S]{0,900}adiantarSuitesVelhas\(opts, atividades, depois\)/.test(fonte))
   const m = fonte.indexOf('const adiantadas = SUITES_ADIANTADAS.get(a.slug)')
   ok('o merge espera a suíte adiantada antes de decidir o que falta medir', m > 0 && m < fonte.indexOf('const velha = reposComSuiteVelha(atividades.obterAtiva() ?? a, temSuite)'))
   const at = readFileSync(join(process.cwd(), 'src', 'main', 'atividades.ts'), 'utf8')

@@ -23,10 +23,11 @@ import {
   PORTES_ATIVIDADE,
   gateUnico,
   ehPerguntaDoCheckpointDeFases,
-  LIMITE_DE_RODADAS_DA_QA,
   TETO_DA_NOTA_DO_CADERNO,
   TETO_DO_CADERNO,
   limiteDeRodadasDaQa,
+  rodadasQueContam,
+  tetoTotalDeRodadas,
   limiteDeReviewsFinais,
   listaDosAchadosAbertos,
   pareceCheckpointDeFases,
@@ -42,7 +43,7 @@ import { lerAmbientes } from './ambientes'
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
-import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada } from './publicacaoNoAr'
+import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
 import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
@@ -101,6 +102,7 @@ import {
   DESCRICAO_LER_DIFF_DA_FASE,
   DESCRICAO_VER_TELA,
   DESCRICAO_DOCUMENTAR,
+  DESCRICAO_CLASSIFICAR_REPROVACAO,
   DESCRICAO_ENTREGAR_PARA_QA,
   DESCRICAO_ENTREGAR_PARA_REVISAO,
   DESCRICAO_LIBERAR_PUBLICACAO,
@@ -157,6 +159,9 @@ import {
   contarPacoteComoObservacao,
   entregarParaQa as entregarParaQaDoTechlead,
   entregarParaRevisao as entregarParaRevisaoDoTechlead,
+  classificarReprovacao,
+  ESQUEMA_CLASSIFICAR_REPROVACAO,
+  ESQUEMA_ENTREGAR_PARA_QA,
   ESQUEMA_JULGAR_FASE,
   ESQUEMA_PEDIR_TRIAGEM,
   ESQUEMA_REGISTRAR_ACHADO,
@@ -3208,7 +3213,48 @@ function registrarEscritaNoIndice(
   // é o que `publicacaoNoAr.ts` lê para a QA não receber a bola com código velho no ar ou com envio "diferente".
   extra: { repositorios?: string[]; impressao?: 'igual' | 'diferente' | 'nao-conferida'; noAr?: string; digitais?: Record<string, string> } = {}
 ): void {
-  registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok, ...extra })
+  // 14/11: a publicação que não diz de onde veio (o checkout da branch no clone do teste05: só comandos, sem build nem envio) fica com os
+  // repositórios que a ficha diz que o ambiente serve. Sem isso a fase do Ctrle comparava com a publicação da homologação.
+  const semOrigem = !extra.repositorios?.length && (tipo === 'publicação' || (tipo === 'escrita' && contaComoPublicacao({ tipo, comando })))
+  const daFicha = semOrigem ? lerRepositoriosDoAmbiente(opts.projeto.pasta, ambiente) : []
+  registrarNoIndiceDoAmbiente(opts.base, opts.projeto.apelido, { atividade: atividades.obterAtiva()?.slug ?? null, ambiente, tipo, comando, ok, ...extra, ...(daFicha.length ? { repositorios: daFicha } : {}) })
+}
+
+/** Os repositórios que a ficha diz que o ambiente serve (`publicacao.repositorios`); [] sem o campo ou sem ficha legível. */
+function lerRepositoriosDoAmbiente(pastaDoProjeto: string, ambiente: string): string[] {
+  try {
+    return lerAmbientes(pastaDoProjeto)[ambiente]?.publicacao?.repositorios ?? []
+  } catch {
+    return []
+  }
+}
+
+/** O porquê do botão "Liberar rodada": a resposta da web é "<rótulo> — <porquê>", e o texto do Jean vem emendado depois dele. */
+export const PORQUE_DA_RODADA_EXTRA = 'A atividade volta à QA, que prova de novo pela interface.'
+
+/**
+ * 14/11: o que o Jean escreveu junto com "Liberar rodada". A web (`textoDaPergunta`) emenda o texto dele depois do porquê do botão, sem a
+ * pontuação final; vazio quando ele só clicou.
+ */
+export function condicaoDaRodadaExtra(resposta: string): string {
+  const t = resposta.trim()
+  const base = `Liberar rodada — ${PORQUE_DA_RODADA_EXTRA}`.replace(/[.!?…]+$/, '')
+  if (t.startsWith(base)) return t.slice(base.length).replace(/^[\s.!?…]+/, '').trim()
+  return t.startsWith('Liberar rodada') ? t.slice('Liberar rodada'.length).replace(/^[\s—–:.-]+/, '').trim() : ''
+}
+
+/** 14/11: repositório → os ambientes de teste que a ficha diz servi-lo. Produção fica de fora (atividade não publica lá). */
+export function ambientesDosRepositoriosDaFicha(pastaDoProjeto: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  try {
+    for (const [nome, amb] of Object.entries(lerAmbientes(pastaDoProjeto))) {
+      if (/prod/i.test(nome)) continue
+      for (const r of amb.publicacao?.repositorios ?? []) (out[r] ??= []).push(nome)
+    }
+  } catch {
+    return {}
+  }
+  return out
 }
 /** A primeira linha da conferência `git log -1` que rodou bem: o commit que a publicação deixou no clone do ambiente. */
 export function commitNoArDasConferencias(conferencias: ReadonlyArray<{ rotulo?: string; estado?: string; saida?: string }>): string | undefined {
@@ -3228,11 +3274,14 @@ function impressaoDaSaida(saida: string): 'igual' | 'diferente' | 'nao-conferida
   return undefined
 }
 /** B2: de quais repositórios do projeto as origens vêm (a pasta do repositório é prefixo da origem). */
-function repositoriosDaOrigem(projeto: ProjetoDaArquiteta, origens: readonly string[]): string[] {
+export function repositoriosDaOrigem(projeto: ProjetoDaArquiteta, origens: readonly string[]): string[] {
   const pastas = repositoriosParaOPlano(projeto)
   // 12/11 (7.6b da REIN): a origem vem relativa à pasta do PROJETO ("Ctrle7Api/app"); resolvida contra o cwd da ponte, ela não
   // casava com repositório nenhum, o índice gravava só o Web e o preview do cartão de merge subia à toa (351 s).
-  return [...new Set(origens.flatMap((o) => Object.entries(pastas).filter(([, pasta]) => resolve(projeto.pasta, o).toLowerCase().startsWith(resolve(pasta).toLowerCase())).map(([nome]) => nome)))]
+  // 14/11: o prefixo agora termina na barra — "Ctrle7Api/app" começa com "Ctrle", e toda publicação da homologação gravava também o Ctrle.
+  // A entrega do Ctrle (que vai ao teste05) passou a ser comparada com a homologação e foi recusada (13/11, triagem da 7.5).
+  const dentro = (alvo: string, raiz: string): boolean => alvo === raiz || alvo.startsWith(raiz.endsWith(sep) ? raiz : `${raiz}${sep}`)
+  return [...new Set(origens.flatMap((o) => Object.entries(pastas).filter(([, pasta]) => dentro(resolve(projeto.pasta, o).toLowerCase(), resolve(pasta).toLowerCase())).map(([nome]) => nome)))]
 }
 
 /**
@@ -5683,7 +5732,7 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
     } catch {
       entradas = []
     }
-    const emDia = ambienteDeTesteEmDia({ entradasDoIndice: entradas, fases: a.fases, slug: a.slug })
+    const emDia = ambienteDeTesteEmDia({ entradasDoIndice: entradas, fases: a.fases, slug: a.slug, ambientesDosRepositorios: ambientesDosRepositoriosDaFicha(opts.projeto.pasta) })
     if (emDia) return `\n\n**Preview:** não subi — \`${emDia.ambiente}\` já tem o código final desta atividade (publicação das ${horaLocal(emDia.em)}); teste lá.`
   }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
@@ -7031,7 +7080,9 @@ export function criarFerramentasArquiteta(
     repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, ...(r.somenteLeitura ? { somenteLeitura: true } : {}) })),
     repositorioSemSuite: (a) => repositoriosDeCodigoSemSuite(opts, atividades, a),
     conferirDiffDaFase: (a, numero) => conferirDiffDaFase(opts, a, numero),
-    arvoresForaDoCommit: (a) => arvoresForaDoCommit(opts, a)
+    arvoresForaDoCommit: (a) => arvoresForaDoCommit(opts, a),
+    // 14/11: que ambiente serve cada repositório (ficha) — a fase de um repositório sem publicação própria não vai à QA.
+    ambientesDosRepositorios: () => ambientesDosRepositoriosDaFicha(opts.projeto.pasta)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -10489,7 +10540,18 @@ ${saida.value.resultado}`
           if (a.agente) linhasDosAgentes.push(`Com quem: ${a.agente}`)
           // qa.modelo (decisão do Jean, 28/10): na perna da QA o estado diz em que modelo ela roda (do plano; sem o campo, Sonnet).
           const modeloDaQa = papelDaPerna().papel === 'qa' && a.qa?.exigida ? ` · QA em ${a.qa.modelo ?? 'claude-haiku-5-5'}${a.qa.motivoDoModelo ? ` (${a.qa.motivoDoModelo})` : ''}` : ''
-          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada} de ${limiteDeRodadasDaQa(a)}${a.qa.ultimoVeredito ? `, último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
+          if (a.qa) linhasDosAgentes.push(`QA: ${a.qa.exigida ? `exigida (rodada ${a.qa.rodada}; ${rodadasQueContam(a)} de ${limiteDeRodadasDaQa(a)} com defeito de código; teto total ${tetoTotalDeRodadas(a)}${a.qa.ultimoVeredito ? `; último veredito: ${a.qa.ultimoVeredito}` : ''})` : `não exigida — ${a.qa.motivo ?? ''}`}${modeloDaQa}`)
+          // 14/11 (ponto 1): a reprovação que espera a causa, e o que o Jean pediu junto com a rodada extra.
+          if (a.qa?.aClassificar) {
+            linhasDosAgentes.push(
+              `REPROVAÇÃO A CLASSIFICAR (rodada ${a.qa.aClassificar.rodada}): ${a.qa.aClassificar.criterios.map((c) => `${c.id} — a QA viu: ${(c.oQueVi ?? c.porque ?? '?').slice(0, 200)}`).join(' · ')}. Nada roda antes de classificar_reprovacao: investigue (qa.json, provas/, ler_diff_da_fase, consultar_ambiente) e diga a causa de cada um.`
+            )
+          }
+          if (a.qa?.condicaoDaExtra) linhasDosAgentes.push(`Rodada extra liberada pelo Jean com a condição: "${a.qa.condicaoDaExtra.slice(0, 600)}"`)
+          if (papelDaPerna().papel === 'qa' && a.qa?.classificacoes?.length) {
+            const daUltima = a.qa.classificacoes.filter((c) => c.rodada === a.qa!.rodada)
+            if (daUltima.length) linhasDosAgentes.push(`A reprovação da rodada ${a.qa.rodada}, pela causa que o techlead achou: ${daUltima.map((c) => `${c.id} ${c.causa}${c.fase ? ` (corrigido na fase ${c.fase})` : ''}: ${c.evidencia.slice(0, 240)}`).join(' · ')}`)
+          }
           // Terceira falha gravada, triagem ainda sem resposta: a fase está `pendente`, mas NÃO é para rodar (executar_fase a recusa).
           for (const f of a.fases) if (f.aguardaTriagem) linhasDosAgentes.push(`Fase ${f.numero} aguarda triagem (terceira falha): pedir_triagem, e só depois da resposta ela roda de novo`)
           const triagemDaVez = triagemAberta(a.pasta)
@@ -11672,6 +11734,14 @@ ${saida.value.resultado}`
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: foraDaPublicacao, erro: true })
             return erro(foraDaPublicacao)
           }
+          // 14/11 (ponto 1): cache do artisan solto, sem o reload depois, deixa o servidor com o cache velho (13/11, CPF/CNPJ: a rodada 3 da
+          // QA provou a rota antiga). No plano de publicação a plataforma faz o reload depois dos passos.
+          const reloadDaReceita = publicacaoDaFicha(ambiente)?.reload
+          if (reloadDaReceita && RE_ARTISAN_QUE_CACHEIA.test(cmd)) {
+            const mensagem = `recusado antes de perguntar ao Jean: \`${cmd}\` gera cache que o opcache de "${ambiente}" só enxerga depois do reload (\`${reloadDaReceita}\`). Solto, o servidor segue com o cache velho — foi assim que a rodada 3 da QA do CPF/CNPJ (13/11) provou a rota antiga. Ponha o comando num plano de publicação (publicar_no_ambiente): lá o reload roda depois dos passos.`
+            opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: true })
+            return erro(mensagem)
+          }
           // Item 5 (26/10): comando de PROVA pré-aprovado pela ficha de um ambiente de teste roda sem cartão. A guarda de sempre
           // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.
           const proSemCartao = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, ambiente, cmd, branchesDaAtividadeParaProva(atividades))?.semCartao === true
@@ -12023,12 +12093,20 @@ ${saida.value.resultado}`
         }
       ),
 
-      tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, {}, async () => {
-        const r = entregarParaQaDoTechlead(agentes)
+      tool('entregar_para_qa', DESCRICAO_ENTREGAR_PARA_QA, ESQUEMA_ENTREGAR_PARA_QA, async (args) => {
+        // 14/11: a fumaça roda pelo mesmo chamar_api da QA (hosts da ficha, máscara de segredo, login por credencial), como a QA.
+        const ativa = atividades.obterAtiva()
+        const comoQa: ContextoDeAgentes = { ...agentes, papelAtual: () => ({ papel: 'qa' }) }
+        const r = await entregarParaQaDoTechlead(agentes, args, {
+          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [] })
+        })
         const depois = atividades.obterAtiva()
         if (depois?.estado === 'qa') adiantarSuitesVelhas(opts, atividades, depois)
         return resposta(r)
       }),
+
+      // 14/11 (ponto 1 da avaliação da semana): a reprovação da QA não abre fase sozinha — o techlead diz a causa de cada falha.
+      tool('classificar_reprovacao', DESCRICAO_CLASSIFICAR_REPROVACAO, ESQUEMA_CLASSIFICAR_REPROVACAO, async (args) => resposta(classificarReprovacao(agentes, args))),
 
       // 04/11 (item 5): "a terceira só com o Jean" não tinha caminho no código. O cartão é o ok dele; a rodada só abre com o clique.
       tool(
@@ -12042,16 +12120,19 @@ ${saida.value.resultado}`
             tipo: 'pergunta',
             natureza: 'permissao',
             rotulo: 'Permissão · mais uma rodada de QA',
-            texto: `A QA já gastou as ${LIMITE_DE_RODADAS_DA_QA} rodadas. Posso abrir mais uma?\n\n${motivo}`,
-            frase: 'Quero mais uma rodada de QA, além das duas que a atividade tem. O motivo está no cartão.',
+            texto: `A QA chegou ao fim das rodadas que abre sozinha. Posso abrir mais uma?\n\n${motivo}\n\nSe a rodada nova depende de algo antes (republicar, criar a massa, corrigir o roteiro), escreva junto com o botão: vira a condição que o techlead cumpre antes de entregar.`,
+            frase: 'Quero mais uma rodada de QA. O motivo está no cartão.',
             opcoes: [
-              { rotulo: 'Liberar rodada', porque: 'A atividade volta à QA, que prova de novo pela interface.' },
+              { rotulo: 'Liberar rodada', porque: PORQUE_DA_RODADA_EXTRA },
               { rotulo: 'Não liberar', porque: 'A atividade segue no fechamento, com a prova que há.' }
             ]
           })
           if (!resposta.texto.startsWith('Liberar rodada')) return texto(`O Jean não liberou a rodada: ${resposta.texto}`)
-          const r = atividades.liberarRodadaExtraDaQa(motivo)
-          return r.ok ? texto(`${r.mensagem}\n\nA bola passou: encerre o turno; a QA assume na sequência.`) : erro(r.mensagem)
+          // 14/11 (ponto 1: 13 de 13 cartões liberados, e a condição escrita junto não era cumprida): o que o Jean escreveu além do botão é condição.
+          const condicao = condicaoDaRodadaExtra(resposta.texto)
+          const r = atividades.liberarRodadaExtraDaQa(motivo, condicao ? { condicao } : {})
+          if (!r.ok) return erro(r.mensagem)
+          return texto(`${r.mensagem}\n\nA bola passou: encerre o turno; ${r.paraOTechlead ? 'o techlead cumpre a condição e entrega' : 'a QA assume na sequência'}.`)
         }
       ),
 
@@ -12498,7 +12579,8 @@ ${saida.value.resultado}`
               fases: a.fases,
               slug: a.slug,
               para: 'concluir',
-              pendencias: a.pendencias ?? []
+              pendencias: a.pendencias ?? [],
+              ambientesDosRepositorios: ambientesDosRepositoriosDaFicha(opts.projeto.pasta)
             })
             if (defasagem.defasada) return erro(defasagem.mensagem)
           }

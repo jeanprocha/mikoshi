@@ -262,6 +262,9 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     if (p.git !== undefined && p.git !== 'nunca') throw new Error(`${onde}.git só aceita "nunca" (o git do servidor não se toca); sem a regra, omita o campo`)
     if (p.reload !== undefined && (typeof p.reload !== 'string' || !p.reload.trim())) throw new Error(`${onde}.reload precisa ser o comando exato que o Jean roda (texto)`)
     if (p.backup !== undefined && (typeof p.backup !== 'string' || !p.backup.trim())) throw new Error(`${onde}.backup precisa ser o sufixo do backup (texto, ex.: ".pub<NN>")`)
+    if (p.repositorios !== undefined && (!Array.isArray(p.repositorios) || p.repositorios.some((x) => typeof x !== 'string' || !x.trim()))) {
+      throw new Error(`${onde}.repositorios precisa ser a lista dos repositórios do projeto que este ambiente serve (nomes, texto)`)
+    }
     publicacao = {
       receita: p.receita as string[],
       ...(p.build ? { build: p.build as Record<string, string> } : {}),
@@ -270,7 +273,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
       ...(p.reload ? { reload: p.reload as string } : {}),
       // Produção nunca, nem por engano na ficha: a régua é a mesma de `provaSemCartao` (o nome contém "prod").
       ...(p.reload && p.reloadAutomatico === true && !/prod/i.test(nome) ? { reloadAutomatico: true } : {}),
-      ...(p.backup ? { backup: p.backup as string } : {})
+      ...(p.backup ? { backup: p.backup as string } : {}),
+      ...(Array.isArray(p.repositorios) && p.repositorios.length ? { repositorios: (p.repositorios as string[]).map((x) => x.trim()) } : {})
     }
   }
 

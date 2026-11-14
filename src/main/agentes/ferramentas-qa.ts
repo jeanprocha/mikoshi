@@ -16,13 +16,18 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync, type Stats } from 'fs'
 import { extname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
-import { limiteDeRodadasDaQa } from '../atividades'
+import { rodadaDaQaForaDoTeto } from '../atividades'
 import {
   caminhoDaConfigNavegador,
   chavesDeSegredo,
   chaveDoPassoDeTela,
   decidirLoginDaChamada,
   executarNaTela,
+  FALHAS_LIBERADAS_POR_LEITURA,
+  gravarHistoricoDeProvas,
+  lerHistoricoDeProvas,
+  liberarRodadaPelaLeitura,
+  TETO_DE_LIBERACOES_POR_LEITURA,
   fichaComPreview,
   hostDe,
   hostPermitido,
@@ -605,6 +610,34 @@ export function problemaDeNaoProvadoPorOutro(porque: string, falharam: readonly 
   return citaOutro && /\b(falhou|falha|reprovad|não passou|nao passou|quebrou|bloquead)/i.test(porque)
 }
 
+/**
+ * 14/11 (ponto 1 da avaliação da semana): quantas provas a QA fez nesta rodada — chamadas de tela (o histórico da rodada) e o que caiu em
+ * `provas/` desde que a rodada abriu (pastas de tela, `provas/qa/<n>` da API, os dados de teste). Na semana de 09/11 uma rodada saiu sem
+ * ferramenta nenhuma e contou no teto. `null` sem a hora de abertura (rodada de antes desta regra): aí ninguém é dispensado.
+ */
+export function provasDaRodada(pastaDaAtividade: string, abertaEm: string | undefined, rodada: number): number | null {
+  const desde = abertaEm ? Date.parse(abertaEm) : NaN
+  if (Number.isNaN(desde)) return null
+  let n = lerHistoricoDeProvas(pastaDaAtividade, rodada).chamadas
+  const contar = (pasta: string, ignorar: (nome: string) => boolean): void => {
+    try {
+      for (const nome of readdirSync(pasta)) {
+        if (ignorar(nome)) continue
+        try {
+          if (statSync(join(pasta, nome)).mtimeMs >= desde) n++
+        } catch {
+          // entrada que sumiu no meio: não conta
+        }
+      }
+    } catch {
+      // sem a pasta: nada a contar
+    }
+  }
+  contar(join(pastaDaAtividade, 'provas'), (nome) => nome === 'qa' || nome === 'limites-de-tela.json')
+  contar(join(pastaDaAtividade, 'provas', 'qa'), (nome) => nome === 'roteiros.json')
+  return n
+}
+
 export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredito): Resposta {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
@@ -615,8 +648,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   }
   const rodada = (a.qa?.rodada ?? 0) + 1
 
-  // Terceira rodada: nada é gravado — o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
-  if (rodada > limiteDeRodadasDaQa(a)) {
+  // Rodada além do teto: nada é gravado — o fim da linha da QA é o Jean, e quem fala com ele é a Arquiteta do fechamento.
+  if (rodadaDaQaForaDoTeto(a)) {
     const r = ctx.atividades.registrarVereditoQa({
       veredito: args.veredito,
       criterios: args.criterios
@@ -746,7 +779,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
       veredito: gravado.valor.veredito,
       criterios: gravado.valor.criterios.filter((c) => provaPorDe(c.id) !== 'codigo' || c.resultado === 'falhou')
     },
-    { previewNaoSubiu: motivoDoPreviewQueNaoSubiu(a.pasta) ?? undefined }
+    { previewNaoSubiu: motivoDoPreviewQueNaoSubiu(a.pasta) ?? undefined, semFerramentas: provasDaRodada(a.pasta, a.qa?.rodadaAbertaEm, rodada) === 0 }
   )
   if (!r.ok)
     return recusa(
@@ -795,9 +828,9 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
       (deCodigoQueVieram.length && !codigoProvado.length ? `(${deCodigoQueVieram.map((c) => c.id).join(', ')} é critério de código e não precisava vir.) ` : '') +
       (args.veredito === 'aprovado'
         ? 'A bola passou para o fechamento — a sessão agora é de outro papel; não rode mais nada.'
-        : r.paraArquiteta
-          ? 'A bola passou à Arquiteta, que decide a correção — a sessão agora é de outro papel; não rode mais nada.'
-          : 'A bola voltou ao techlead, que corrige o que falhou — a sessão agora é de outro papel; não rode mais nada.')
+        : r.aClassificar?.length
+          ? 'A bola voltou ao techlead, que classifica a causa de cada falha antes de qualquer correção — a sessão agora é de outro papel; não rode mais nada.'
+          : 'A bola voltou ao techlead — a sessão agora é de outro papel; não rode mais nada.')
   )
 }
 
@@ -1674,7 +1707,26 @@ function cortarNoTeto(texto: string, aviso: string): string {
   return `${texto.slice(0, TETO_DA_LEITURA_DA_QA)}\n…(${aviso})`
 }
 
+/**
+ * 14/11 (ponto 1 da avaliação da semana): a leitura que a recusa do teto de falhas manda fazer agora reabre a rodada — antes, depois de 5 falhas
+ * nenhuma prova passava até o fim dela, mesmo com a leitura feita. Só na perna da QA, com a rodada parada no teto.
+ */
 export function lerTelaNoCodigo(ctx: ContextoDeAgentes, args: EntradaLerTelaNoCodigo): Resposta {
+  const r = lerTelaNoCodigoSemLiberar(ctx, args)
+  // Sem o serviço (o lab que monta só a leitura), a liberação não tem o que medir: a leitura vale como sempre.
+  const a = (ctx.atividades as Partial<typeof ctx.atividades> | undefined)?.obterAtiva?.() ?? null
+  if (!r.ok || !a || a.estado !== 'qa' || ctx.papelAtual().papel !== 'qa') return r
+  const rodada = (a.qa?.rodada ?? 0) + 1
+  const liberado = liberarRodadaPelaLeitura(lerHistoricoDeProvas(a.pasta, rodada), TETOS_DOS_AGENTES.falhasNaRodadaDeTela)
+  if (!liberado) return r
+  gravarHistoricoDeProvas(a.pasta, rodada, liberado)
+  return {
+    ok: true,
+    texto: `${r.texto}\n\nA rodada estava parada no teto de falhas de tela: esta leitura reabriu ${FALHAS_LIBERADAS_POR_LEITURA} tentativas (liberação ${liberado.liberacoes} de ${TETO_DE_LIBERACOES_POR_LEITURA}). Prove com o que a leitura mostrou.`
+  }
+}
+
+function lerTelaNoCodigoSemLiberar(ctx: ContextoDeAgentes, args: EntradaLerTelaNoCodigo): Resposta {
   if (ctx.papelAtual().papel !== 'qa') return recusa('ler_tela_no_codigo é só da QA: achar seletor, rota e texto da tela para escrever a prova. Os outros papéis têm as próprias ferramentas de leitura.')
   const acao = args.acao
   const caminhoDito = (args.caminho ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')

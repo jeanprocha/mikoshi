@@ -188,6 +188,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'registrar_achado',
     'pedir_triagem',
     'entregar_para_qa',
+    // 14/11 (ponto 1 da avaliação da semana): a reprovação da QA só abre fase depois que o techlead diz a causa.
+    'classificar_reprovacao',
     // FLUXO-V3: com fase de publicação no plano, as fases de código vão ao review ANTES de publicar.
     'entregar_para_revisao',
     'observar_projeto',

@@ -355,7 +355,7 @@ try {
       /* 3 triagem     */ { mudar: () => { writeFileSync(join(pastaViva(), 'triagem.json'), JSON.stringify({ ...triagem, resposta: { em: new Date().toISOString(), decisao: 'fase', fases: [3], texto: 'Acrescentei a fase 3 para tratar o campo X.' } })); svc.fecharTriagem() }, ferramenta: 'responder_triagem' },
       /* 4 techlead(r) */ { mudar: () => { fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
       /* 5 qa          */ { mudar: () => svc.registrarVereditoQa(reprovaC2), ferramenta: 'entregar_veredito_qa' },
-      /* 6 techlead    */ { mudar: () => { const n = atividadeViva().fases.find((f) => f.estado !== 'ok').numero; fecharFaseOk(svc, n); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
+      /* 6 techlead    */ { mudar: () => { const pend = atividadeViva().qa?.aClassificar; if (pend) svc.classificarReprovacao(pend.criterios.map((c) => ({ id: c.id, causa: 'codigo', evidencia: `o diff da fase não trata o caso de ${c.id} (Itens.php:12)` }))); const n = atividadeViva().fases.find((f) => f.estado !== 'ok').numero; fecharFaseOk(svc, n); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
       /* 7 qa          */ { mudar: () => svc.registrarVereditoQa(aprova), semMensagem: true },
       /* 8 fechamento  */ { mudar: () => svc.marcarAguardandoMerge(), espera: false },
       /* 9 não existe  */ {}
@@ -417,7 +417,7 @@ try {
     conferir('QA: o prompt de abertura NÃO manda ler spec.json/plano.json (item O): traz os critérios (aqui sem spec.json: os da atividade), o preview e o fecho com o veredito', !/[Ll]eia .*spec\.json/.test(qa.prompt) && qa.prompt.includes('C1') && qa.prompt.includes('quando abro a tela, vejo a lista') && qa.prompt.includes('preview-ativo.json') && qa.prompt.includes('entregar_veredito_qa'), qa.prompt)
     // (2f) o techlead depois da QA reprovar RETOMA a sessão dele (item 8: as voltas dele — triagem, QA, review — são resume)
     // Item N: a volta traz as fases de correção (origem qa) inline — o qa.json em si é gravado pela ferramenta, não pelo serviço deste teste (ver o teste 27b).
-    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'sess-3' && P[6].prompt.includes('A QA reprovou a entrega') && P[6].prompt.includes('Fases de correção abertas') && P[6].prompt.includes('origem qa') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
+    conferir('techlead depois da QA reprovar: RETOMA a sessão dele, com o prompt da volta (a QA reprovou; a fase de correção origem qa inline) e sem "Sessão nova"', P[6].resume === 'sess-3' && P[6].prompt.includes('A QA reprovou') && P[6].prompt.includes('classificar_reprovacao') && P[6].prompt.includes('MESMA conversa') && !P[6].prompt.includes('Sessão nova'), P[6].prompt)
     // (2g) fechamento
     const fe = P[8]
     // PENDENCIAS-V3 1.36 (BK): a linha "Tetos de texto" logo abaixo de "Suas ferramentas nesta perna", em CADA papel, com os números LIDOS de
@@ -1889,7 +1889,7 @@ try {
     ate('executando')
     const t = await rodar(ponte, { roteiro: [{ mudar: () => {}, ferramenta: 'testar_na_tela', resultado: 'No matching deferred tools found for query: testar_na_tela', espera: false }] })
     const tl = t.pernas[0]
-    conferir('techlead → testar_na_tela/definir_fases: nas disallowed; a abertura lista as dele e cita as duas como negadas', ['testar_na_tela', 'definir_fases'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, ler_diff_da_fase, julgar_fase, reabrir_fase, acrescentar_fase, registrar_evidencia, registrar_achado, pedir_triagem, entregar_para_qa, entregar_para_revisao, observar_projeto') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel'), tl.prompt.slice(-500))
+    conferir('techlead → testar_na_tela/definir_fases: nas disallowed; a abertura lista as dele e cita as duas como negadas', ['testar_na_tela', 'definir_fases'].every((n) => tl.disallowed.includes(`mcp__arquiteta__${n}`)) && tl.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, executar_fase, executar_fases, decidir_teste, ler_diff_da_fase, julgar_fase, reabrir_fase, acrescentar_fase, registrar_evidencia, registrar_achado, pedir_triagem, entregar_para_qa, classificar_reprovacao, entregar_para_revisao, observar_projeto') && tl.prompt.includes('(testar_na_tela, definir_fases, perguntar_ao_jean…) é de outro papel'), tl.prompt.slice(-500))
     conferir('..."No matching deferred tools" também vira permissao-decidida (techlead)', t.eventos.some((e) => e.event === 'permissao-decidida' && e.toolName === 'mcp__arquiteta__testar_na_tela' && /outro papel \(techlead\)/.test(e.motivo)))
     // As pernas da Arquiteta (plano, triagem, fechamento) e as retomadas também levam a linha
     limpar()
@@ -2098,8 +2098,9 @@ try {
       ]
     })
     const p = r.pernas[2]?.prompt ?? ''
-    conferir('techlead de volta (QA reprovou): retoma a sessão dele; o prompt diz que é a MESMA conversa, sem "Leia qa.json"', r.pernas[2]?.resume === r.pernas[0].sessao && p.includes('a MESMA conversa de antes') && p.includes('A QA reprovou a entrega') && !/[Ll]eia `qa\.json`/.test(p), `${agenteDe(r.eventos).join(' ')} | ${JSON.stringify(r.eventos.filter((e) => e.event === 'aviso' || e.event === 'erro').slice(0, 3))} | ${p}`)
-    conferir('techlead de volta: o status das fases e a fase de correção aberta com origem qa e o motivo', p.includes('### plano.json / atividade.json: o status das fases') && p.includes('Fases de correção abertas') && /Fase 3 «[^»]*» — pendente, tentativa 1, origem qa, atende C2/.test(p), p)
+    conferir('techlead de volta (QA reprovou): retoma a sessão dele; o prompt diz que é a MESMA conversa, sem "Leia qa.json"', r.pernas[2]?.resume === r.pernas[0].sessao && p.includes('a MESMA conversa de antes') && p.includes('A QA reprovou C2') && p.includes('classificar_reprovacao') && !/[Ll]eia `qa\.json`/.test(p), `${agenteDe(r.eventos).join(' ')} | ${JSON.stringify(r.eventos.filter((e) => e.event === 'aviso' || e.event === 'erro').slice(0, 3))} | ${p}`)
+    // 14/11 (ponto 1): a volta não traz fase de correção — o veredito não abre fase; o techlead classifica a causa antes.
+    conferir('techlead de volta: o status das fases, sem fase de correção aberta (a reprovação espera a classificação)', p.includes('### plano.json / atividade.json: o status das fases') && !/Fase 3 «/.test(p) && p.includes('SEM fase de correção'), p)
     conferir('techlead de volta: o que a QA viu e esperava (qa.json)', p.includes('qa.json: o que a QA viu e esperava') && p.includes('C2 falhou (como: GET /itens) — viu: lista vazia; esperava: cinco itens'), p)
     console.log(`\n----- EXEMPLO REAL: prompt da volta do techlead depois da QA (${p.length} caracteres) -----\n${p}\n----- fim do exemplo -----\n`)
   }
@@ -2153,6 +2154,7 @@ try {
     // (f) a rodada 2: o qa.json da rodada 1 e a ÚLTIMA resposta do Jean a uma pergunta da QA, do jsonl
     svc.registrarVereditoQa(reprovaC2)
     writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: reprovaC2.criterios, notas: [], dados_criados: [{ o_que: 'OS', id: '17', onde: 'homologacao' }] }))
+    svc.classificarReprovacao([{ id: 'C2', causa: 'codigo', evidencia: 'a rota /itens devolve a lista vazia: o filtro está invertido (Itens.php:12)' }])
     const n = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')).fases.find((f) => f.estado !== 'ok').numero
     fecharFaseOk(svc, n)
     svc.entregarParaQa()

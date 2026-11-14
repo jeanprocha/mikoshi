@@ -1957,9 +1957,14 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
   const fases = fasesParaOTechlead(pasta, atividade)
   const comecar = 'Comece por `estado_da_atividade`.'
   const volta = sessao === 'retomada'
-  const motivoDaVolta =
-    origem === 'qa'
-      ? 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com origem qa (abaixo) dizem o que falhou.'
+  // 14/11: a rodada extra que o Jean liberou com condição volta ao techlead (não à QA) — a abertura diz a condição antes de tudo.
+  const condicaoDaExtra = atividade?.qa?.extraLiberada && atividade?.qa?.condicaoDaExtra ? String(atividade.qa.condicaoDaExtra) : ''
+  const motivoDaVolta = condicaoDaExtra
+    ? `O Jean liberou mais uma rodada de QA com uma condição: "${condicaoDaExtra.slice(0, 600)}". Cumpra a condição (ela pode pedir publicação, massa ou ajuste de ambiente) e entregue com \`entregar_para_qa\`, com a fumaça.`
+    : origem === 'qa'
+      ? atividade?.qa?.aClassificar
+        ? `A QA reprovou ${(atividade.qa.aClassificar.criterios ?? []).map((c) => c.id).join(', ')} na rodada ${atividade.qa.aClassificar.rodada} e a atividade voltou para \`executando\` SEM fase de correção: nada roda antes de \`classificar_reprovacao\`. Investigue a causa de cada falha (o qa.json, a prova em provas/, ler_diff_da_fase, consultar_ambiente) e classifique — só "codigo" abre fase; ambiente e massa você corrige sem fase; "criterio" vai à triagem.`
+        : 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com origem qa (abaixo), se houver, dizem o que falhou; sem elas, resolva o que impediu a prova e entregue de novo.'
       : origem === 'review'
         ? atividade?.revisaoDoCodigo?.liberadaEm
           ? 'A Arquiteta fez o review do código e LIBEROU a publicação: a atividade voltou para `executando`. Cumpra primeiro as fases de correção com origem review (abaixo, se houver), depois a fase de ambiente (a publicação: o build é um passo do plano de publicar_no_ambiente), e entregue com `entregar_para_qa` — a QA prova o build final.'
@@ -1967,7 +1972,9 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
         : 'O estado mudou desde o seu último turno (abaixo, o que a ponte leu da pasta).'
   const correcoes = fases.filter((f) => f.estado !== 'ok' && f.origem !== 'plano' && f.origem !== 'ja-existia')
   // Numa sessão nova ou num fork que já encontra fases de correção (o relançamento depois da QA/do review), a abertura diz de onde vêm.
-  const avisoDeCorrecoes = !volta && correcoes.length ? ` ${origem === 'qa' || origem === 'review' ? motivoDaVolta : 'Há fase(s) de correção aberta(s) (abaixo): elas vêm antes do resto.'}` : ''
+  const avisoDeCorrecoes = !volta && (atividade?.qa?.aClassificar || condicaoDaExtra)
+    ? ` ${motivoDaVolta}`
+    : !volta && correcoes.length ? ` ${origem === 'qa' || origem === 'review' ? motivoDaVolta : 'Há fase(s) de correção aberta(s) (abaixo): elas vêm antes do resto.'}` : ''
   const abertura =
     sessao === 'fork'
       ? `Você é o techlead desta atividade. Esta conversa nasceu de uma CÓPIA da sessão da Arquiteta que fez o plano: o que ela leu do projeto você já tem; ` +
@@ -2182,7 +2189,7 @@ export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = 
   }
   const motivo =
     origem === 'qa'
-      ? 'A QA reprovou a entrega e a atividade voltou para `executando`: as fases de correção com `origem: qa` dizem o que falhou (estado_da_atividade as mostra).'
+      ? 'A QA reprovou a entrega e a atividade voltou para `executando`. Se o estado_da_atividade mostrar REPROVAÇÃO A CLASSIFICAR, nada roda antes de `classificar_reprovacao` (a causa de cada falha, com a evidência); as fases de correção com `origem: qa` dizem o que já foi aberto.'
       : origem === 'review'
         ? 'O review final da Arquiteta pediu correção e a atividade voltou para `executando`: as fases de correção com `origem: review` dizem o quê.'
         : 'O estado mudou desde o seu último turno.'

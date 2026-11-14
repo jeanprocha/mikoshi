@@ -174,12 +174,24 @@ console.log('\n(D) rodada extra automática enquanto a QA avança')
     destinos.push(fim.destino)
     return { destinos, a: at.ler() }
   }
+  // 14/11 (ponto 1 da avaliação da semana): rodada só "não provada" não conta no teto das com defeito — a 7.3 (0 → 3 → 5 → 7) sai inteira sem
+  // cartão e sem extra automática; quem limita é o teto total e o "empacou".
   const sete = rodar([0, 3, 5, 7])
-  ok('7.3 (0 → 3 → 5 → 7): as rodadas 3 e 4 saem sem cartão; depois da 4ª vai ao fechamento', JSON.stringify(sete.destinos) === '["qa","qa","qa","qa","revisao"]' && sete.a.qa.rodadasAutomaticas === 2, JSON.stringify({ d: sete.destinos, qa: sete.a.qa }))
+  ok('7.3 (0 → 3 → 5 → 7), só "não provado": as quatro rodadas e a quinta saem sem cartão nem extra', JSON.stringify(sete.destinos) === '["qa","qa","qa","qa","qa"]' && !sete.a.qa.rodadasAutomaticas && sete.a.qa.rodadasSemDefeito === 4, JSON.stringify({ d: sete.destinos, qa: sete.a.qa }))
   ok('...o histórico de provados fica gravado', JSON.stringify(sete.a.qa.provadosPorRodada) === '[0,3,5,7]', JSON.stringify(sete.a.qa.provadosPorRodada))
-  const empacou = rodar([3, 3])
-  ok('empacada (3 → 3): a terceira volta a ser cartão (vai ao fechamento)', JSON.stringify(empacou.destinos) === '["qa","qa","revisao"]' && !empacou.a.qa.rodadasAutomaticas, JSON.stringify(empacou.destinos))
-  ok('...e o histórico mostra a historia (entregaVaiAoFechamento coerente)', JSON.stringify(empacou.a.qa.provadosPorRodada) === '[3,3]')
+  const empacou = rodar([3, 3, 3])
+  ok('empacada (3 → 3 → 3): duas rodadas seguidas sem avanço vão ao fechamento', JSON.stringify(empacou.destinos) === '["qa","qa","qa","revisao"]', JSON.stringify(empacou.destinos))
+  ok('...e o histórico mostra a história (entregaVaiAoFechamento coerente)', JSON.stringify(empacou.a.qa.provadosPorRodada) === '[3,3,3]')
+  const seis = rodar([1, 2, 3, 4, 5, 6])
+  ok('teto total: depois de 6 rodadas, mesmo avançando, vai ao fechamento', JSON.stringify(seis.destinos) === '["qa","qa","qa","qa","qa","qa","revisao"]', JSON.stringify(seis.destinos))
+  // A extra automática segue valendo para as rodadas COM defeito de código (as que contam no teto de duas).
+  const comDefeito = (provados) => atividade(`defeito-${provados.join('')}`, { estado: 'executando', qa: { exigida: true, rodada: 2, provadosPorRodada: provados, ultimoVeredito: 'reprovado' }, fases: fasesOk })
+  const avancando = comDefeito([3, 5])
+  const ea = avancando.svc.entregarParaQa()
+  ok('duas rodadas com defeito, avançando (3 → 5): a terceira sai sem cartão (extra automática)', ea.destino === 'qa' && avancando.ler().qa.rodadasAutomaticas === 1, JSON.stringify({ ea, qa: avancando.ler().qa }))
+  const parado = comDefeito([3, 3])
+  const ep = parado.svc.entregarParaQa()
+  ok('duas rodadas com defeito, sem avanço: vai ao fechamento, com o caminho do cartão', ep.destino === 'revisao' && ep.mensagem.includes('pedir_rodada_extra_da_qa'), ep.mensagem)
 }
 
 console.log('\n(E) "prove a olho" é o último recurso')

@@ -377,3 +377,7 @@ QA: "não provado porque Cn falhou" é recusado; a rodada nova recebe os roteiro
 
 ## 2026-11-14 04:50
 Publicação: depois de um plano que rodou e passou nas conferências, a plataforma apaga sozinha os `<pasta>.pubNN` antigos de cada pasta trocada. Ficam o backup que o plano acabou de criar e os desta atividade. Não ponha `rm` de backup antigo no plano; o resultado lista o que foi apagado.
+
+## 2026-11-14 16:30
+QA reprovada com "falhou" não abre fase sozinha: o techlead classifica cada falha (`classificar_reprovacao`: codigo, ambiente, massa, criterio, prova) e só "codigo" abre "Corrigir Cn"; "criterio" abre a triagem, e `responder_triagem` com decisão "jean" reescreve o texto do critério (`criterios_reescritos`). Só a rodada com defeito de código conta no teto de duas; teto total de 6; duas rodadas seguidas sem avanço vão ao fechamento. O que o Jean escreve junto com "Liberar rodada" volta ao techlead como condição.
+Entrega à QA num ambiente publicado leva a `fumaca` (1 a 4 chamadas que a plataforma roda antes de passar a bola). A ficha pode dizer, em `publicacao.repositorios`, quem cada ambiente serve: repositório sem publicação própria não herda a de outro. Cache do artisan solto é recusado: vai no plano de publicação. Na QA, `ler_tela_no_codigo` reabre 3 tentativas depois das 5 falhas da rodada (até 2 vezes).

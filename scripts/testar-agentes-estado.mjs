@@ -90,6 +90,15 @@ function planejar(svc, qa = { exigida: true, motivo: 'C1 e C2 se provam por tela
   if (!r.ok) throw new Error(`definirFases falhou: ${r.mensagem}`)
 }
 
+/** 14/11: a reprovação com "falhou" espera a causa do techlead; aqui, todas como defeito de código (abre as "Corrigir Cn"). */
+function classificarComoCodigo(svc) {
+  const pend = svc.obterAtiva().qa?.aClassificar
+  if (!pend) throw new Error('não há reprovação a classificar')
+  const r = svc.classificarReprovacao(pend.criterios.map((c) => ({ id: c.id, causa: 'codigo', evidencia: `o diff da fase não trata o caso de ${c.id} (Itens.php:12)` })))
+  if (!r.ok) throw new Error(`classificarReprovacao falhou: ${r.mensagem}`)
+  return r
+}
+
 function fecharFaseOk(svc, numero) {
   svc.marcarFaseEmCurso(numero, `faça a fase ${numero}`)
   svc.registrarObservacao()
@@ -204,7 +213,7 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
     // G.29 melhorias por agente, bloco 1b (decisão 8 do Jean, 27/10): o techlead ganhou `acrescentar_fase` (só com origem techlead, limites medidos).
     // PENDENCIAS-V2 item 7 (28/10): `ver_tela` para conferir que a tela subiu antes de entregar à QA (a prova de critério segue da QA).
     // Decisão do Jean depois da rodada 0 (28/10): `decidir_teste` — o techlead decide o teste da fase antes de o dev escrever.
-    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'ler_diff_da_fase', 'julgar_fase', 'anotar_no_caderno', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'entregar_para_revisao', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_codigo', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
+    ['estado_da_atividade', 'executar_fase', 'executar_fases', 'decidir_teste', 'ler_diff_da_fase', 'julgar_fase', 'anotar_no_caderno', 'reabrir_fase', 'acrescentar_fase', 'registrar_evidencia', 'registrar_achado', 'pedir_triagem', 'entregar_para_qa', 'classificar_reprovacao', 'entregar_para_revisao', 'observar_projeto', 'executar_no_ambiente', 'consultar_ambiente', 'enviar_ao_ambiente', 'publicar_codigo', 'publicar_no_ambiente', 'subir_preview', 'ver_tela', 'chamar_api', 'simular_guarda', 'registrar_atividade'],
     'ferramentas do techlead'
   )
   igual(
@@ -492,7 +501,7 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
 {
   // BO (AVALIACAO-FECHAMENTO-REIN, 30/10): a QA reprovou C9/C10 porque a OS 17 não tinha linha em temp_osn (dado de ambiente). Só a
   // fase de publicação atendia os critérios, e ela não tem repositório: o veredito não conseguia abrir correção e a QA ficou presa.
-  console.log('\n(BO) reprovado sem fase de código que atenda o critério, em projeto de vários repositórios: a bola vai à Arquiteta')
+  console.log('\n(BO, 14/11) reprovado sem fase de código que atenda o critério, em projeto de vários repositórios: o techlead classifica')
   const home = mkdtempSync(join(dir, 'home-'))
   const pastaProjeto = join(dir, `projeto-bo-${Math.random().toString(36).slice(2, 8)}`)
   mkdirSync(join(pastaProjeto, '.IA'), { recursive: true })
@@ -528,9 +537,19 @@ console.log('\n(c2) executando → qa; o trânsito protegido; conclusão recusad
     ]
   })
   const a = svc.obterAtiva()
-  ok(r.ok && r.paraArquiteta === true && a.estado === 'revisao' && a.agente === 'arquiteta', `(BO) reprovado sem fase de código: revisao, com a Arquiteta (${r.mensagem.slice(0, 90)}…)`)
-  ok(a.qa.rodada === 1 && a.qa.ultimoVeredito === 'reprovado' && a.fases.length === 2, '(BO) a rodada conta e nenhuma fase foi aberta')
-  ok(readFileSync(join(a.pasta, 'historico.md'), 'utf8').includes('sem fase de código para corrigir'), '(BO) o historico.md registra o porquê')
+  ok(r.ok && r.aClassificar?.join() === 'C1' && a.estado === 'executando' && a.agente === 'techlead', `(BO) reprovado: volta ao techlead, para classificar (${r.mensagem.slice(0, 90)}…)`)
+  ok(a.qa.rodada === 1 && a.qa.ultimoVeredito === 'reprovado' && a.fases.length === 2 && a.qa.aClassificar?.criterios[0]?.oQueVi === '503 O.S não encontrada', '(BO) a rodada fica registrada, nenhuma fase aberta, e o que a QA viu fica para o techlead')
+  ok(readFileSync(join(a.pasta, 'historico.md'), 'utf8').includes('O techlead classifica cada falha'), '(BO) o historico.md registra que a causa é do techlead')
+  ok(!svc.entregarParaQa().ok, '(BO) sem a classificação, a entrega recusa')
+  const semRepo = svc.classificarReprovacao([{ id: 'C1', causa: 'codigo', evidencia: 'a rota devolve 503 porque a OS 17 não existe em temp_osn' }])
+  ok(!semRepo.ok && semRepo.mensagem.includes('repositorio'), `(BO) "codigo" sem fase dona e sem repositório: recusado (${semRepo.mensagem.slice(0, 80)}…)`)
+  const curta = svc.classificarReprovacao([{ id: 'C1', causa: 'ambiente', evidencia: 'ambiente' }])
+  ok(!curta.ok && curta.mensagem.includes('evidência'), '(BO) evidência curta: recusada (sem evidência a causa é palpite)')
+  const amb = svc.classificarReprovacao([{ id: 'c1', causa: 'ambiente', evidencia: 'SELECT em temp_osn: a OS 17 não tem linha — o dado do ambiente, não o código' }])
+  const b = svc.obterAtiva()
+  ok(amb.ok && b.fases.length === 2 && b.qa.rodadasSemDefeito === 1 && !b.qa.aClassificar, `(BO) "ambiente": nenhuma fase, e a rodada não conta no teto das com defeito (${amb.mensagem.slice(0, 80)}…)`)
+  ok(b.qa.classificacoes?.[0]?.causa === 'ambiente' && b.qa.classificacoes[0].id === 'C1', '(BO) a classificação fica gravada para a QA da rodada seguinte')
+  ok(readFileSync(join(b.pasta, 'historico.md'), 'utf8').includes('classificada pelo techlead'), '(BO) o historico.md registra a classificação')
 }
 
 // =============================================================================
@@ -542,9 +561,11 @@ console.log('\n(04/11) rodada extra da QA e reload pendente')
   ok(!svc.liberarRodadaExtraDaQa('prova de tela que faltou nas duas rodadas').ok, 'rodada extra fora da revisão: recusada')
   svc.entregarParaQa()
   svc.registrarVereditoQa(reprovaC2)
+  classificarComoCodigo(svc)
   fecharFaseOk(svc, 3)
   svc.entregarParaQa()
   svc.registrarVereditoQa(reprovaC2)
+  classificarComoCodigo(svc)
   fecharFaseOk(svc, 4)
   const semRodada = svc.entregarParaQa()
   ok(semRodada.ok && semRodada.destino === 'revisao' && semRodada.mensagem.includes('pedir_rodada_extra_da_qa'), `gastas as duas: vai à revisão e aponta o caminho (${semRodada.mensagem.slice(0, 90)}…)`)
@@ -580,15 +601,17 @@ let slugDoFluxo
   ok(!mal2.ok, 'reprovado sem critério "falhou": recusado')
 
   const r = svc.registrarVereditoQa(reprovaC2)
+  ok(r.ok && r.rodada === 1 && svc.obterAtiva().estado === 'executando' && svc.obterAtiva().agente === 'techlead', `reprovado: volta a executando com o techlead (${r.mensagem})`)
+  ok(svc.obterAtiva().fases.length === 2 && !svc.podeExecutarFase(1).ok && svc.podeExecutarFase(1).mensagem.includes('classificar_reprovacao'), '14/11: nenhuma fase nasce do veredito, e nada roda antes da classificação')
+  const cls = classificarComoCodigo(svc)
   const a = svc.obterAtiva()
-  ok(r.ok && r.rodada === 1 && a.estado === 'executando' && a.agente === 'techlead', `reprovado: volta a executando com o techlead (${r.mensagem})`)
   const fix = a.fases.find((f) => f.numero === 3)
   ok(fix && fix.origem === 'qa' && igualJson(fix.atende, ['C2']) && fix.estado === 'pendente' && !!fix.acrescentadaEm, 'fase 3 é a correção: origem qa, atende [C2], pendente, marcada como acrescentada')
-  ok(fix?.instrucao === 'Corrigir o critério C2: lista vazia / esperava cinco itens', `instrução da fase de correção: "${fix?.instrucao}"`)
+  ok(fix?.instrucao?.startsWith('Corrigir o critério C2: lista vazia / esperava cinco itens. Causa no código, pelo techlead: o diff da fase'), `instrução da fase de correção: "${fix?.instrucao}"`)
   ok(fix?.comoProvar === 'GET /itens' && fix.teste.includes('cinco itens'), 'comoProvar vem do "como" da QA e o teste diz o esperado')
   ok(a.qa.rodada === 1 && a.qa.ultimoVeredito === 'reprovado' && a.qa.exigida === true, 'qa.rodada = 1, último veredito reprovado, exigida preservada')
   ok(!a.checkpointFases, 'a fase de correção da QA NÃO dispara o checkpoint de replanejamento')
-  ok(r.fasesDeCorrecao.join() === '3', 'o retorno diz quais fases nasceram')
+  ok(cls.fasesDeCorrecao.join() === '3', 'o retorno da classificação diz quais fases nasceram')
   ok(readFileSync(join(a.pasta, 'PLAN.md'), 'utf8').includes('origem: qa'), 'o PLAN.md registra a origem da fase acrescentada')
   ok(readFileSync(join(a.pasta, 'historico.md'), 'utf8').includes('QA — rodada 1: reprovada'), 'o historico.md registra a rodada')
   ok(svc.podeExecutarFase(3).ok, 'a fase de correção pode rodar (a atividade está em executando)')
@@ -641,6 +664,7 @@ console.log('\n(c4) o teto de duas rodadas de QA; a terceira é recusada')
   svc.definirAgente('techlead')
   svc.entregarParaQa()
   const r1 = svc.registrarVereditoQa(reprovaC2)
+  classificarComoCodigo(svc)
   fecharFaseOk(svc, 3)
   const e2 = svc.entregarParaQa()
   ok(r1.ok && e2.destino === 'qa', 'rodada 1 reprovada, corrigida, volta à QA')
@@ -652,8 +676,9 @@ console.log('\n(c4) o teto de duas rodadas de QA; a terceira é recusada')
       { id: 'C2', resultado: 'falhou', oQueVi: 'erro 500', esperava: 'cinco itens' }
     ]
   })
+  const c2 = classificarComoCodigo(svc)
   const a = svc.obterAtiva()
-  ok(r2.ok && r2.rodada === 2 && r2.fasesDeCorrecao.join() === '4,5' && a.estado === 'executando', `rodada 2 reprovada: duas fases de correção (${r2.fasesDeCorrecao}), sem pergunta de checkpoint`)
+  ok(r2.ok && r2.rodada === 2 && c2.fasesDeCorrecao.join() === '4,5' && a.estado === 'executando', `rodada 2 reprovada: duas fases de correção (${c2.fasesDeCorrecao}), sem pergunta de checkpoint`)
   ok(!a.checkpointFases?.pendente, 'nenhum checkpoint armado pelas fases da QA')
   fecharFaseOk(svc, 4)
   fecharFaseOk(svc, 5)

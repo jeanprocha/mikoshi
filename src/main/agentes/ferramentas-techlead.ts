@@ -75,6 +75,8 @@ export type ContextoDeAgentes = {
   conferirDiffDaFase?: (a: Atividade, numero: number) => string | null
   /** 04/11 (item 3): os arquivos fora do commit: a QA provaria o que o merge não leva. Devolve a recusa pronta ou `null`. Ausente = sem a guarda. */
   arvoresForaDoCommit?: (a: Atividade) => string | null
+  /** 14/11: repositório → os ambientes que a ficha diz servi-lo (`publicacao.repositorios`). Ausente = a regra do que está no ar como antes. */
+  ambientesDosRepositorios?: () => Record<string, string[]>
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -495,7 +497,7 @@ export function julgarFase(
       const agoraAtiva = ctx.atividades.obterAtiva()
       const fechada = agoraAtiva?.fases.find((x) => x.numero === numero)
       if (agoraAtiva && fechada && ehFaseDeCodigoOk(fechada)) {
-        const d = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(agoraAtiva.slug) ?? [], fases: agoraAtiva.fases, slug: agoraAtiva.slug })
+        const d = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(agoraAtiva.slug) ?? [], fases: agoraAtiva.fases, slug: agoraAtiva.slug, ambientesDosRepositorios: ctx.ambientesDosRepositorios?.() ?? {} })
         if (d.ultimaPublicacao && d.fasesDepois.some((x) => x.numero === numero)) {
           partes.push(
             `Atenção: esta fase mudou código depois da publicação das ${horaLocal(d.ultimaPublicacao.em)} em "${d.ultimaPublicacao.ambiente}": antes da QA/conclusão vai precisar republicar (fase de ambiente com publicar_no_ambiente) — entregar_para_qa e concluir_atividade recusam enquanto o que está no ar for anterior a ela.`
@@ -703,7 +705,78 @@ export function pedirTriagem(
 // entregar_para_qa
 // ---------------------------------------------------------------------------------------------------------------------
 
-export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
+/**
+ * 14/11 (ponto 1 da avaliação da semana): a FUMAÇA da entrega. 6 rodadas de QA da semana de 09/11 reprovaram com 500, 503 ou bundle velho
+ * no ar, e 6 dos 11 defeitos reais eram a primeira chamada real ao legado (422, 503, lista vazia) — tudo visível com UMA chamada antes da
+ * QA. O techlead declara de 1 a 4 chamadas (a rota nova com a massa que a QA vai usar; no Web, a página com o nome do bundle novo) e a
+ * PLATAFORMA as roda, sem modelo, pelo mesmo `chamar_api` da QA. 5xx, 404 ou conferência que não bate: a bola não passa.
+ */
+export const ESQUEMA_ENTREGAR_PARA_QA = {
+  fumaca: z
+    .array(
+      z.object({
+        metodo: z.enum(['GET', 'HEAD', 'POST']).describe('GET/HEAD para conferir; POST só para entrar (com "credencial" e o corpo da rota de sessão).'),
+        url: z.string().describe('O endereço completo, de um host da ficha (o ambiente onde a QA vai provar).'),
+        credencial: z.string().optional().describe('Só no POST de login: o nome de um login da ficha; o corpo leva {{usuario}} e {{senha}}.'),
+        corpo: z.union([z.string(), z.record(z.string(), z.unknown())]).optional().describe('Só no POST de login.'),
+        guardar_como: z.string().optional().describe('No POST de login: o nome do token para as chamadas seguintes.'),
+        usar: z.string().optional().describe('O token guardado por uma chamada anterior desta fumaça.'),
+        esperar: z
+          .object({ status: z.number().int().optional(), contem: z.string().optional() })
+          .optional()
+          .describe('O que a resposta precisa ter: o status e um texto do corpo (o dado da massa, o campo novo, o nome do bundle novo).')
+      })
+    )
+    .max(4)
+    .optional()
+    .describe(
+      'Obrigatória quando a QA vai provar num ambiente publicado: de 1 a 4 chamadas que mostram que o ambiente serve o código NOVO e que a massa existe — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página publicada com esperar.contem = o nome do bundle do build (assets/index-<hash>.js). Login antes, se a rota pede: POST com credencial e guardar_como, e usar nas seguintes.'
+    )
+}
+
+export type ItemDaFumaca = {
+  metodo: 'GET' | 'HEAD' | 'POST'
+  url: string
+  credencial?: string
+  corpo?: string | Record<string, unknown>
+  guardar_como?: string
+  usar?: string
+  esperar?: { status?: number; contem?: string }
+}
+
+/** Roda a fumaça em ordem e para na primeira que falha. `chamar` é o `chamar_api` (em `arquiteta.ts`, com o papel da QA). */
+export async function rodarFumaca(itens: readonly ItemDaFumaca[], chamar: (item: ItemDaFumaca) => Promise<Resposta>): Promise<{ ok: boolean; linhas: string[] }> {
+  const linhas: string[] = []
+  for (const [i, item] of itens.entries()) {
+    const n = i + 1
+    if (item.metodo === 'POST' && !item.credencial) {
+      linhas.push(`${n}. POST ${item.url} — FALHOU: na fumaça, POST é só o login (com "credencial"); conferência é GET ou HEAD`)
+      return { ok: false, linhas }
+    }
+    let r: Resposta
+    try {
+      r = await chamar(item)
+    } catch (e) {
+      linhas.push(`${n}. ${item.metodo} ${item.url} — FALHOU: ${String((e as Error)?.message ?? e).slice(0, 200)}`)
+      return { ok: false, linhas }
+    }
+    const status = Number(/→\s*(\d{3})\b/.exec(r.texto)?.[1] ?? NaN)
+    const statusRuim = Number.isFinite(status) && (status >= 500 || status === 404)
+    if (!r.ok || statusRuim || !Number.isFinite(status)) {
+      const motivo = r.texto.split('\n').slice(0, 3).join(' ').slice(0, 400)
+      linhas.push(`${n}. ${item.metodo} ${item.url} → ${Number.isFinite(status) ? status : '?'} — FALHOU: ${motivo}`)
+      return { ok: false, linhas }
+    }
+    linhas.push(`${n}. ${item.metodo} ${item.url} → ${status}${item.esperar?.contem ? ` (contém "${item.esperar.contem.slice(0, 60)}")` : ''}`)
+  }
+  return { ok: true, linhas }
+}
+
+export async function entregarParaQa(
+  ctx: ContextoDeAgentes,
+  args: { fumaca?: ItemDaFumaca[] } = {},
+  deps: { chamar?: (item: ItemDaFumaca) => Promise<Resposta> } = {}
+): Promise<Resposta> {
   const a = ctx.atividades.obterAtiva()
   if (!a) return recusa('sem atividade ativa')
   const aberta = triagemAberta(a.pasta)
@@ -711,10 +784,20 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
     return recusa(
       `há uma triagem aberta (${aberta.id}) — a Arquiteta ainda não respondeu; entregar agora passaria por cima da decisão dela.`
     )
+  const semClassificar = ctx.atividades.reprovacaoSemClassificar(a)
+  if (semClassificar) return recusa(semClassificar)
   // 30/10 (REIN, 1.32 / BG): a QA provou em homologação um build das 00:08 depois de a fase 11 corrigir o código — C6 reprovou duas
   // vezes pelo mesmo motivo (54 min). Vale também para a entrega que vai ao fechamento (sem QA): o review final e o merge também
   // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.
-  const defasagem = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [], fases: a.fases, slug: a.slug, para: ctx.atividades.entregaVaiAoFechamento() ? 'fechamento' : 'qa', pendencias: a.pendencias ?? [] })
+  const vaiAoFechamento = ctx.atividades.entregaVaiAoFechamento()
+  const defasagem = publicacaoDefasada({
+    entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [],
+    fases: a.fases,
+    slug: a.slug,
+    para: vaiAoFechamento ? 'fechamento' : 'qa',
+    pendencias: a.pendencias ?? [],
+    ambientesDosRepositorios: ctx.ambientesDosRepositorios?.() ?? {}
+  })
   if (defasagem.defasada) return recusa(defasagem.mensagem)
   // 04/11 (item 4): a QA provou duas rodadas contra o opcache, e as fases 14 e 15 procuraram defeito que não existia.
   const reloads = Object.entries(a.reloadsPendentes ?? {})
@@ -723,11 +806,74 @@ export function entregarParaQa(ctx: ContextoDeAgentes): Resposta {
   }
   const foraDoCommit = defasagem.ultimaPublicacao ? (ctx.arvoresForaDoCommit?.(a) ?? null) : null
   if (foraDoCommit) return recusa(foraDoCommit)
-  const r = ctx.atividades.entregarParaQa()
+  // 14/11: a fumaça — obrigatória quando a bola vai à QA e a QA prova num ambiente publicado (sem publicação, ela prova no preview).
+  const itens = args.fumaca ?? []
+  let linhasDaFumaca: string[] = []
+  if (!vaiAoFechamento && a.qa?.exigida && defasagem.ultimaPublicacao && !itens.length) {
+    return recusa(
+      `falta a fumaça: a QA vai provar em "${defasagem.ultimaPublicacao.ambiente}", e antes de passar a bola a plataforma confere que o ambiente serve o código novo e que a massa existe. ` +
+        'Chame entregar_para_qa com "fumaca": de 1 a 4 chamadas — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página publicada com esperar.contem = o nome do bundle do build; login antes, se a rota pede (POST com credencial e guardar_como). ' +
+        'Na semana de 09/11, 6 rodadas reprovaram com 500, 503 ou bundle velho no ar.'
+    )
+  }
+  if (!vaiAoFechamento && itens.length) {
+    if (!deps.chamar) return recusa('a fumaça não tem como rodar nesta ponte (sem chamar_api): entregue sem "fumaca" e diga isso no relato.')
+    const f = await rodarFumaca(itens, deps.chamar)
+    linhasDaFumaca = f.linhas
+    if (!f.ok) {
+      return recusa(
+        `a fumaça falhou, e a bola NÃO passou à QA:\n${f.linhas.map((l) => `- ${l}`).join('\n')}\n\n` +
+          'Resolva o que a linha mostra antes de entregar: 5xx ou 404 é ambiente (publicação, reload, rota em cache) ou código (a fase que mexeu na rota); o texto ausente é massa (o registro que a QA vai usar) ou o build velho no ar. Depois chame entregar_para_qa de novo.'
+      )
+    }
+  }
+  const r = ctx.atividades.entregarParaQa(linhasDaFumaca.length ? { fumaca: linhasDaFumaca } : {})
   if (!r.ok) return recusa(r.mensagem)
   return sucesso(
-    `${r.mensagem}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
+    `${r.mensagem}${linhasDaFumaca.length ? `\n\nFumaça ok:\n${linhasDaFumaca.map((l) => `- ${l}`).join('\n')}` : ''}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// classificar_reprovacao — 14/11 (ponto 1 da avaliação da semana)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ESQUEMA_CLASSIFICAR_REPROVACAO = {
+  criterios: z
+    .array(
+      z.object({
+        id: z.string().describe('O critério que falhou (Cn), como está no qa.json.'),
+        causa: z
+          .enum(['codigo', 'ambiente', 'massa', 'criterio', 'prova'])
+          .describe(
+            'codigo: o defeito está no código da atividade (abre fase de correção) · ambiente: o servidor não serve o código novo ou está quebrado (publicação, reload, cache, VPN) · massa: o dado que a QA usou não existe ou não serve · criterio: o roteiro da QA ou o texto do critério está errado (contradiz a SPEC ou a decisão do Jean) · prova: a QA errou ou a ferramenta não alcançou (dica, hover, iframe)'
+          ),
+        evidencia: z.string().describe('O que você VIU e decide a causa: arquivo:linha, a resposta do ambiente, o SELECT, a prova da QA (30 a 1200 caracteres).'),
+        repositorio: z.string().optional().describe('Só em "codigo", quando nenhuma fase de código atende o critério: o repositório do defeito.')
+      })
+    )
+    .min(1)
+    .describe('Um item por critério que falhou na rodada.')
+}
+
+export function classificarReprovacao(
+  ctx: ContextoDeAgentes,
+  args: { criterios: Array<{ id: string; causa: string; evidencia: string; repositorio?: string }> }
+): Resposta {
+  const r = ctx.atividades.classificarReprovacao(args.criterios)
+  if (!r.ok) return recusa(r.mensagem)
+  const deCriterio = r.porCausa?.criterio ?? []
+  if (!deCriterio.length) return sucesso(r.mensagem)
+  // O critério ou o roteiro errado é decisão da Arquiteta com o Jean: a triagem abre aqui, com a evidência — o techlead não reescreve a SPEC.
+  const evidencias = args.criterios
+    .filter((c) => c.causa === 'criterio')
+    .map((c) => `${c.id}: ${c.evidencia.trim()}`)
+    .join(' | ')
+  const motivo = `A QA reprovou ${deCriterio.join(', ')} e a causa é o critério ou o roteiro, não o código: ${evidencias}`.slice(0, 590)
+  const t = pedirTriagem(ctx, { motivo, bloqueia: true })
+  return t.ok
+    ? sucesso(`${r.mensagem}\n\n${t.texto}`)
+    : sucesso(`${r.mensagem}\n\n⚠ A triagem do critério não abriu (${t.texto}). Peça com pedir_triagem: a Arquiteta decide com o Jean se o critério muda (responder_triagem reescreve o texto no spec.json).`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
