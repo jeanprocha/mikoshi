@@ -390,3 +390,7 @@ Fase que grava no legado cita `arquivo.php:linha`. Achado num arquivo da fase: `
 ## 2026-11-14 12:40
 Ok da SPEC, do plano e do merge: o chat confere antes do Jean; devolvendo, chame de novo com `conferencia` (cada ponto corrigido ou mantido, com motivo). Uma volta só.
 Critério revisto após o ok da SPEC não derruba o ok: o cartão do plano o mostra e o ok regrava o spec.json. Comentário do Jean tem id (cj-N); o fechamento cobra o destino uma vez (`comentarios_atendidos`).
+
+## 2026-11-14 15:56
+Retentativa leva o veredito e a verificação que falhou. Recusas de aprovar_spec e decidir_teste vêm juntas. Fase de correção herda comoProvar e repositório. executar_fase só barra fase do mesmo repositório.
+php do kit de prova sem cartão até 3 níveis de pasta. arquivos_mudados aceita provas/. Envelope: recusa de forma diz como refazer; atribuição, `../` e leitura em grupo passam.

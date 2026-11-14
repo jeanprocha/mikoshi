@@ -828,7 +828,7 @@ function provaDoAmbiente(pastaProjeto, nomeAmbiente) {
  *  1. `git fetch origin` | `git fetch origin <b>`
  *  2. `git checkout -B <b> origin/<b>` | `git checkout <b>`
  *  3. `git pull --ff-only origin <b>`
- *  4. `php <pasta>/<sub>/<arquivo>.php [--chave[=valor]]… [2>&1]`
+ *  4. `php <pasta>/<sub>[/<sub>[/<sub>]]/<arquivo>.php [--chave[=valor] | valor]… [2>&1]` (14/11: até 3 níveis e posicional)
  *  5. `rm -rf <pasta>/<sub>` (um subdiretório direto; nunca a própria pasta)
  * `<b>` é uma das `branchesPermitidas` (as da atividade ativa; quem chama as acha) ou a `branchBase` da ficha — para devolver
  * o ambiente à base depois do merge. `<pasta>` é a `provaSemCartao.pasta` da ficha.
@@ -863,10 +863,13 @@ export function comandoDeProvaSemCartao(pastaProjeto, nomeAmbiente, cmd, branche
   const e = escaparParaRegex(pasta)
   const segmentoRuim = (s) => s === '.' || s.includes('..')
   if (ehPhp) {
-    const arg = '--[A-Za-z][A-Za-z0-9_-]*(?:=[\\p{L}0-9._,:/@%+=-]+)?'
-    m = corpo.match(new RegExp(`^php ${e}/(${SEGMENTO_DE_PROVA})/(${SEGMENTO_DE_PROVA}\\.php)(?: ${arg})*$`, 'u'))
-    if (m && !segmentoRuim(m[1]) && !m[2].includes('..')) return sim
-    return nao(`o php sem cartão é só "php ${pasta}/<sub>/<arquivo>.php [--chave[=valor]]…", com argumentos simples`)
+    // 14/11 (ponto 5 da avaliação da semana, docs/AVALIACAO-PONTO-5-FERRAMENTAS.md): até 3 níveis de pasta dentro da pasta de prova e
+    // argumento posicional simples. Na semana de 09/11, 10 dos 15 cartões de comando do Jean eram `php` do kit de prova a dois níveis de pasta
+    // ou com argumento posicional, e cada um gastava também o teto de escritas soltas da fase.
+    const arg = '(?:--[A-Za-z][A-Za-z0-9_-]*(?:=[\\p{L}0-9._,:/@%+=-]+)?|[\\p{L}0-9._,:/@%+=][\\p{L}0-9._,:/@%+=-]*)'
+    m = corpo.match(new RegExp(`^php ${e}/((?:${SEGMENTO_DE_PROVA}/){1,3})(${SEGMENTO_DE_PROVA}\\.php)((?: ${arg})*)$`, 'u'))
+    if (m && !m[1].split('/').filter(Boolean).some(segmentoRuim) && !m[2].includes('..') && !m[3].includes('..')) return sim
+    return nao(`o php sem cartão é só "php ${pasta}/<sub>[/<sub>…]/<arquivo>.php [--chave[=valor] | valor]…" (até 3 níveis de pasta), com argumentos simples`)
   }
   m = corpo.match(new RegExp(`^rm -rf ${e}/(${SEGMENTO_DE_PROVA})/?$`))
   if (m && !segmentoRuim(m[1])) return sim

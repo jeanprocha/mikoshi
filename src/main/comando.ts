@@ -71,7 +71,31 @@ export type Segmento = {
    * pergunta "isto muda o ambiente do comando?" olha aqui; quem pergunta "que caminho isto cita?" continua nos argumentos.
    */
   atribuicoes: string[]
+  /**
+   * 14/11 (ponto 5 da avaliação da semana, E3): a saída deste trecho vai para um `|` (ou `|&`), e quem vem depois a consome.
+   * O texto de um `echo`/`printf` só deixa de ser caminho quando vai para o terminal ou para um arquivo: num `echo /etc/passwd |
+   * xargs cat` ele É o caminho que o próximo comando abre.
+   */
+  saidaEmPipe?: boolean
+  /** 14/11 (E3): veio de `$(…)`, de crase ou de `<(…)`/`>(…)` — a saída vira argumento ou entrada de outro comando. */
+  deSubstituicao?: boolean
+  /**
+   * 14/11 (E8): o escopo de shell em que o trecho roda, para seguir o `cd`. O `cd` dentro de `bash -c "…"`, de `$(…)` ou de
+   * `find -exec` muda a pasta do shell FILHO, não a do comando de fora; sem o escopo, um `bash -c "cd a/b/c"` faria o envelope
+   * achar que o `../../..` seguinte ainda está dentro da pasta. É a cadeia de escopos, do shell de fora (0) até o deste trecho:
+   * a substituição vem ANTES do trecho que a hospeda, e o escopo pai pode ainda não ter aparecido quando ela chega.
+   */
+  escopos?: number[]
+  /** 14/11 (E8): o trecho tinha uma substituição de comando — o texto dela não está nos argumentos, então um `cd $(…)` vai para um lugar que não se vê. */
+  comSubstituicao?: boolean
 }
+
+/** O escopo de shell de uma chamada de `tokenizar` (E8): o contador é compartilhado por toda a árvore de uma linha. */
+type Escopo = { cadeia: number[]; contador: { n: number } }
+const escopoFilho = (de: Escopo): Escopo => ({ cadeia: [...de.cadeia, de.contador.n++], contador: de.contador })
+
+/** Embrulhos que rodam o comando no MESMO shell (`command cd ..` muda a pasta de quem chamou); os outros abrem um processo filho. */
+const EMBRULHOS_DO_MESMO_SHELL = new Set(['command', 'builtin', 'time'])
 
 /** Comandos que executam OUTRO comando: o que interessa está nos argumentos. */
 const EMBRULHOS = new Set([
@@ -110,22 +134,45 @@ const FUNDO = 3
  * Todos os segmentos são devolvidos, e quem chama avalia TODOS: em
  * `ls | rm -rf /` o primeiro é inofensivo e não empresta inocência ao segundo.
  */
-export function tokenizar(texto: string, profundidade = 0): Segmento[] {
+export function tokenizar(texto: string, profundidade = 0, escopo?: Escopo): Segmento[] {
+  const meu: Escopo = escopo ?? { cadeia: [0], contador: { n: 1 } }
   const { itens, substituicoes } = varrer(texto)
   const segmentos: Segmento[] = []
 
+  // Substituição de comando (`$(...)`, crases, `<(...)`): o conteúdo vira segmento derivado e passa pelas MESMAS regras. Ela
+  // continua sendo tratada com desconfiança de propósito — o que está lá dentro executa de verdade, e um `echo $(cat /etc/shadow)`
+  // não é `echo`. 14/11 (E8): os derivados entram ANTES do trecho que os hospeda (é quando o shell os roda), num escopo filho —
+  // antes iam todos para o fim da linha, e o `cd` de fora que vinha depois parecia valer para eles.
+  let trecho = 0
+  const derivadosDoTrecho = (k: number): Segmento[] => {
+    if (profundidade >= FUNDO) return []
+    const saida: Segmento[] = []
+    for (const s of substituicoes) {
+      if (s.trecho !== k) continue
+      const filho = escopoFilho(meu)
+      for (const seg of tokenizar(s.texto, profundidade + 1, filho)) saida.push({ ...seg, derivado: true, deSubstituicao: true })
+    }
+    return saida
+  }
+
   let atual: { palavras: string[]; redirs: Redirecionamento[] } = { palavras: [], redirs: [] }
-  const fechar = (): void => {
+  const fechar = (pipe: boolean): void => {
+    segmentos.push(...derivadosDoTrecho(trecho))
     if (atual.palavras.length || atual.redirs.length) {
-      segmentos.push(...montar(atual.palavras, atual.redirs, profundidade > 0, profundidade))
+      const k = trecho
+      const comSubstituicao = substituicoes.some((s) => s.trecho === k)
+      for (const seg of montar(atual.palavras, atual.redirs, profundidade > 0, profundidade, pipe, meu)) {
+        segmentos.push(comSubstituicao ? { ...seg, comSubstituicao } : seg)
+      }
     }
     atual = { palavras: [], redirs: [] }
+    trecho++
   }
 
   for (let i = 0; i < itens.length; i++) {
     const item = itens[i]
     if (item.t === 'sep') {
-      fechar()
+      fechar(item.pipe)
       continue
     }
     if (item.t === 'palavra') {
@@ -147,19 +194,8 @@ export function tokenizar(texto: string, profundidade = 0): Segmento[] {
       especie: item.op.includes('<') ? 'leitura' : 'escrita'
     })
   }
-  fechar()
-
-  // Substituição de comando (`$(...)`, crases): o conteúdo vira segmento
-  // derivado e passa pelas MESMAS regras. Ela continua sendo tratada com
-  // desconfiança de propósito — o que está lá dentro executa de verdade, e um
-  // `echo $(cat /etc/shadow)` não é `echo`.
-  if (profundidade < FUNDO) {
-    for (const dentro of substituicoes) {
-      for (const seg of tokenizar(dentro, profundidade + 1)) {
-        segmentos.push({ ...seg, derivado: true })
-      }
-    }
-  }
+  // Todo trecho é fechado por um separador ou por este último `fechar`, então nenhuma substituição fica sem ser avaliada.
+  fechar(false)
 
   return segmentos
 }
@@ -176,7 +212,9 @@ function montar(
   palavras: string[],
   redirs: Redirecionamento[],
   derivado: boolean,
-  profundidade: number
+  profundidade: number,
+  pipe: boolean,
+  escopo: Escopo
 ): Segmento[] {
   // `FOO=bar cmd` — a atribuição é prefixo, não o comando. Ela continua entre
   // os argumentos para a análise de caminho ver (`PATH=/etc/x cmd`).
@@ -197,13 +235,18 @@ function montar(
     redirecionamentos: redirs,
     linha: [nome, ...argumentos].join(' '),
     derivado,
-    atribuicoes
+    atribuicoes,
+    saidaEmPipe: pipe,
+    escopos: escopo.cadeia
   }
   if (profundidade >= FUNDO) return [base]
 
   const dentro = desembrulhar(nome, argumentos)
   if (!dentro) return [base]
-  return [base, ...tokenizar(dentro, profundidade + 1).map((s) => ({ ...s, derivado: true }))]
+  // 14/11 (E8): `bash -c`, `xargs`, `find -exec`, `sudo`… rodam num processo filho (escopo novo); `command`/`builtin`/`time`, no
+  // mesmo shell. (E3): o que está dentro de um embrulho cuja saída vai para um pipe também tem a saída consumida.
+  const filho = EMBRULHOS_DO_MESMO_SHELL.has(puro) ? escopo : escopoFilho(escopo)
+  return [base, ...tokenizar(dentro, profundidade + 1, filho).map((s) => ({ ...s, derivado: true, saidaEmPipe: !!s.saidaEmPipe || pipe }))]
 }
 
 /** O texto do comando que este comando vai executar, ou null. */
@@ -236,7 +279,72 @@ function desembrulhar(nome: string, argumentos: string[]): string | null {
 }
 
 type Item =
-  { t: 'palavra'; v: string } | { t: 'sep' } | { t: 'redir'; op: string; alvo: string | null }
+  { t: 'palavra'; v: string } | { t: 'sep'; pipe: boolean } | { t: 'redir'; op: string; alvo: string | null }
+
+/** O texto de uma substituição e o trecho (contado em separadores) em que ela aparece — é antes dele que o shell a roda. */
+type Substituicao = { texto: string; trecho: number }
+
+/**
+ * O fim de um trecho entre aspas DUPLAS que começa em `abre`, com o texto que o shell vê e as substituições que ele roda.
+ *
+ * 14/11 (ponto 5 da avaliação da semana, E3): até aqui as aspas duplas fechavam no primeiro `"`, e `\"` fechava o trecho no meio —
+ * o resto da linha era lido como shell e texto virava caminho. E o `$(…)` dentro delas virava texto, sem ser avaliado: `echo
+ * "$(cat /etc/passwd)"` passava pelo chão. Dentro de aspas duplas a barra só escapa `$`, `` ` ``, `"`, `\` e a quebra de linha (as
+ * regras do shell), e `$(…)`/crase continuam executando. `null` quando as aspas não fecham.
+ */
+function lerAspasDuplas(texto: string, abre: number): { fim: number; conteudo: string; substituicoes: string[] } | null {
+  let conteudo = ''
+  const substituicoes: string[] = []
+  for (let j = abre + 1; j < texto.length; j++) {
+    const ch = texto[j]
+    if (ch === '\\' && j + 1 < texto.length) {
+      const prox = texto[j + 1]
+      if (prox === '\n') {
+        j++
+        continue
+      }
+      if (prox === '$' || prox === '`' || prox === '"' || prox === '\\') {
+        conteudo += prox
+        j++
+        continue
+      }
+      conteudo += ch
+      continue
+    }
+    if (ch === '"') return { fim: j, conteudo, substituicoes }
+    if (ch === '$' && texto[j + 1] === '(' && texto[j + 2] !== '(') {
+      const fim = casarParentese(texto, j + 1)
+      // Sem fechamento: fica como texto (o que já era antes) — o shell daria erro de sintaxe e não rodaria nada.
+      if (fim > 0) {
+        substituicoes.push(texto.slice(j + 2, fim))
+        j = fim
+        continue
+      }
+    }
+    if (ch === '`') {
+      const fim = fimDaCrase(texto, j)
+      if (fim > 0) {
+        substituicoes.push(texto.slice(j + 1, fim))
+        j = fim
+        continue
+      }
+    }
+    conteudo += ch
+  }
+  return null
+}
+
+/** A crase que fecha a que abre em `abre` (pulando `` \` ``), ou -1. */
+function fimDaCrase(texto: string, abre: number): number {
+  for (let k = abre + 1; k < texto.length; k++) {
+    if (texto[k] === '\\') {
+      k++
+      continue
+    }
+    if (texto[k] === '`') return k
+  }
+  return -1
+}
 
 /**
  * A varredura caractere a caractere.
@@ -246,11 +354,13 @@ type Item =
  * o shell faria com `$VAR` não nos interessa: variável não resolvida vira
  * token opaco, e token opaco não vira permissão.
  */
-function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
+function varrer(texto: string): { itens: Item[]; substituicoes: Substituicao[] } {
   const itens: Item[] = []
-  const substituicoes: string[] = []
+  const substituicoes: Substituicao[] = []
   let buf = ''
   let tinhaAspas = false
+  /** Quantos separadores já passaram: o trecho onde cada substituição roda (E8). */
+  let trecho = 0
   /** Corpos de heredoc que são só dado: `[início, fim)` em `texto`, pulados quando a varredura chega neles. */
   const pulos: Array<[number, number]> = []
 
@@ -258,6 +368,11 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
     if (buf || tinhaAspas) itens.push({ t: 'palavra', v: buf })
     buf = ''
     tinhaAspas = false
+  }
+  const separar = (pipe: boolean): void => {
+    flush()
+    itens.push({ t: 'sep', pipe })
+    trecho++
   }
 
   for (let i = 0; i < texto.length; i++) {
@@ -274,7 +389,7 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
       continue
     }
 
-    if (c === "'" || c === '"') {
+    if (c === "'") {
       const fim = texto.indexOf(c, i + 1)
       if (fim < 0) {
         // Aspas sem par: o resto é um token só. Não sabemos o que o shell
@@ -289,10 +404,24 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
       continue
     }
 
+    if (c === '"') {
+      const lido = lerAspasDuplas(texto, i)
+      if (!lido) {
+        buf += texto.slice(i + 1)
+        tinhaAspas = true
+        break
+      }
+      buf += lido.conteudo
+      for (const s of lido.substituicoes) substituicoes.push({ texto: s, trecho })
+      tinhaAspas = true
+      i = lido.fim
+      continue
+    }
+
     if (c === '`') {
-      const fim = texto.indexOf('`', i + 1)
+      const fim = fimDaCrase(texto, i)
       if (fim < 0) break
-      substituicoes.push(texto.slice(i + 1, fim))
+      substituicoes.push({ texto: texto.slice(i + 1, fim), trecho })
       i = fim
       continue
     }
@@ -300,9 +429,22 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
     if (c === '$' && texto[i + 1] === '(') {
       const fim = casarParentese(texto, i + 1)
       if (fim < 0) break
-      substituicoes.push(texto.slice(i + 2, fim))
+      substituicoes.push({ texto: texto.slice(i + 2, fim), trecho })
       i = fim
       continue
+    }
+
+    // 14/11 (E3): `<(cmd)` e `>(cmd)` — substituição de PROCESSO. O comando de dentro roda e a saída dele vira um arquivo
+    // (`/dev/fd/63`) que o de fora lê: `while read f; do cat "$f"; done < <(echo /etc/passwd)` lê o que o `echo` imprime.
+    // Antes o `(` virava separador e o `echo` parecia um comando solto, com a saída no terminal.
+    if ((c === '<' || c === '>') && texto[i + 1] === '(' && !buf && !tinhaAspas) {
+      const fim = casarParentese(texto, i + 1)
+      if (fim > 0) {
+        substituicoes.push({ texto: texto.slice(i + 2, fim), trecho })
+        itens.push({ t: 'palavra', v: '/dev/fd/63' })
+        i = fim
+        continue
+      }
     }
 
     // `&>arquivo` antes de `&` virar separador.
@@ -315,8 +457,9 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
     }
 
     if (c === '|' || c === '&' || c === ';' || c === '\n' || c === '(' || c === ')') {
-      flush()
-      itens.push({ t: 'sep' })
+      // `|` e `|&` passam a saída adiante (E3); `||`, `&&`, `;`, `&` não.
+      const pipe = c === '|' && texto[i + 1] !== '|'
+      separar(pipe)
       if ((c === '|' || c === '&') && texto[i + 1] === c) i++
       continue
     }
@@ -371,6 +514,20 @@ function varrer(texto: string): { itens: Item[]; substituicoes: string[] } {
 const HEREDOC_SO_DADO = new Set(['cat', 'tee'])
 
 /**
+ * 14/11 (ponto 5 da avaliação da semana, E3): `git commit -F - <<'EOF'` — a mensagem do commit vem da entrada, e o corpo é TEXTO.
+ * Varrido como shell, cada linha da mensagem virava um comando e cada palavra com barra um caminho: no Ctrl-e (escrita só em
+ * `api/v1`) a mensagem "ajusta src/x" recusava o commit. `-F -`, `-F-`, `--file=-` e `--file -`.
+ */
+function ehCommitComMensagemDaEntrada(comando: string, palavras: string[]): boolean {
+  if (comando !== 'git') return false
+  const resto = palavras.slice(1)
+  let sub = 0
+  while (sub < resto.length && resto[sub]!.startsWith('-')) sub += resto[sub] === '-C' || resto[sub] === '-c' ? 2 : 1
+  if (resto[sub] !== 'commit') return false
+  return resto.slice(sub + 1).some((p, n, a) => p === '-F-' || p === '--file=-' || ((p === '-F' || p === '--file') && a[n + 1] === '-'))
+}
+
+/**
  * O corpo de um heredoc (`cat > a.php <<'EOF' … EOF`) que é só DADO, para a varredura pular; `null` quando ele pode
  * executar e tem de continuar sendo lido como comando.
  *
@@ -388,8 +545,8 @@ function corpoDeHeredocSoDado(
   posDepoisDoOperador: number,
   itens: Item[]
 ): { delimitador: string; depoisDoDelimitador: number; inicio: number; fim: number } | null {
-  // O comando do trecho: a primeira palavra desde o último separador que não é alvo de redirecionamento nem atribuição.
-  let comando = ''
+  // As palavras do trecho desde o último separador, sem os alvos de redirecionamento e sem as atribuições do começo.
+  const palavras: string[] = []
   let k = itens.length - 1
   while (k >= 0 && itens[k]!.t !== 'sep') k--
   for (let j = k + 1; j < itens.length; j++) {
@@ -398,12 +555,10 @@ function corpoDeHeredocSoDado(
       if (it.alvo === null) j++ // a palavra seguinte é o alvo
       continue
     }
-    if (it.t === 'palavra' && !/^[A-Za-z_]\w*=/.test(it.v)) {
-      comando = it.v.replace(/^.*\//, '')
-      break
-    }
+    if (it.t === 'palavra' && (palavras.length || !/^[A-Za-z_]\w*=/.test(it.v))) palavras.push(it.v)
   }
-  if (!HEREDOC_SO_DADO.has(comando)) return null
+  const comando = (palavras[0] ?? '').replace(/^.*\//, '')
+  if (!HEREDOC_SO_DADO.has(comando) && !ehCommitComMensagemDaEntrada(comando, palavras)) return null
 
   let p = posDepoisDoOperador
   const tira = texto[p] === '-'
@@ -450,15 +605,25 @@ function corpoDeHeredocSoDado(
   return { delimitador, depoisDoDelimitador: p, inicio, fim }
 }
 
-/** Acha o `)` que fecha o `(` da posição dada, respeitando aninhamento e aspas. */
+/** Acha o `)` que fecha o `(` da posição dada, respeitando aninhamento, aspas e (14/11, E3) a barra que escapa — `\"` não fecha aspas. */
 function casarParentese(texto: string, abre: number): number {
   let nivel = 0
   for (let i = abre; i < texto.length; i++) {
     const c = texto[i]
-    if (c === "'" || c === '"') {
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (c === "'") {
       const fim = texto.indexOf(c, i + 1)
       if (fim < 0) return -1
       i = fim
+      continue
+    }
+    if (c === '"') {
+      const lido = lerAspasDuplas(texto, i)
+      if (!lido) return -1
+      i = lido.fim
       continue
     }
     if (c === '(') nivel++
@@ -484,6 +649,7 @@ function casarParentese(texto: string, abre: number): number {
 function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
   const scripts = new Set<number>()
   const base = seg.nome.split(/[/\\]/).pop() ?? ''
+  if (base === 'perl') return indicesDeScriptDePerl(seg.argumentos)
   if (!/^(?:sed|gsed|awk|gawk|mawk|nawk)$/.test(base)) return scripts
   const comValor = /awk$/.test(base) ? new Set(['-f', '-v', '-F']) : new Set(['-f', '-l'])
   let explicito = false
@@ -517,6 +683,81 @@ function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
 }
 
 /**
+ * 14/11 (ponto 5 da avaliação da semana, E3): o script de `perl -e`/`-E` é como o de `sed`: código, não arquivo — `perl -pi -e
+ * 's#/api/v1/x#/api/v1/y#' api/v1/a.php` estacionava com "/api/v1/x… está fora". Num grupo de letras, `-e` toma o resto do grupo ou o
+ * próximo argumento; `-i`, `-I`, `-M`, `-m`, `-x`, `-d`, `-D`, `-C` tomam o resto do grupo (`-pie` é `-p -i` com extensão "e", não um
+ * script). Sem `-e`, o primeiro argumento é o arquivo do script — caminho de verdade, e continua conferido, como os arquivos depois.
+ */
+function indicesDeScriptDePerl(args: string[]): Set<number> {
+  const scripts = new Set<number>()
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--' || !a.startsWith('-') || a === '-') break
+    for (let k = 1; k < a.length; k++) {
+      const c = a[k]!
+      if (c === 'e' || c === 'E') {
+        if (k < a.length - 1) scripts.add(i)
+        else scripts.add(++i)
+        break
+      }
+      if ('iIMmxdDC'.includes(c)) break
+      if (c === 'l' || c === '0') while (k + 1 < a.length && /[0-9a-fA-Fx]/.test(a[k + 1]!)) k++
+    }
+  }
+  return scripts
+}
+
+/**
+ * Onde começa o subcomando do `git` em `argumentos` (pulando as atribuições do prefixo e as opções globais `-C <pasta>`, `-c <cfg>`,
+ * `--git-dir=`, `--no-pager`…), ou -1 quando o trecho não é `git`.
+ */
+function indiceDoSubcomandoGit(seg: Segmento): number {
+  if ((seg.nome.split(/[/\\]/).pop() ?? '') !== 'git') return -1
+  const args = seg.argumentos
+  let i = 0
+  while (i < args.length && /^[A-Za-z_]\w*=/.test(args[i]!)) i++
+  while (i < args.length && args[i]!.startsWith('-')) i += args[i] === '-C' || args[i] === '-c' || args[i] === '--git-dir' || args[i] === '--work-tree' ? 2 : 1
+  return i < args.length ? i : -1
+}
+
+/**
+ * 14/11 (E3): a mensagem de `git commit/tag/merge/stash -m "…"` é TEXTO. "/api/v1/clientes aceita POST" ou "volta ../x" como mensagem
+ * estacionavam o commit como caminho fora da pasta. `-m X`, `-mX`, `-am X`, `--message X`, `--message=X`. `-F <arquivo>` continua
+ * caminho (é arquivo de verdade).
+ */
+function indicesDeMensagemGit(seg: Segmento): Set<number> {
+  const msgs = new Set<number>()
+  const sub = indiceDoSubcomandoGit(seg)
+  if (sub < 0 || !/^(?:commit|tag|merge|stash|notes)$/.test(seg.argumentos[sub]!)) return msgs
+  const args = seg.argumentos
+  for (let i = sub + 1; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '--') break
+    if (a === '--message' || a === '-m') {
+      msgs.add(++i)
+      continue
+    }
+    if (a.startsWith('--message=')) {
+      msgs.add(i)
+      continue
+    }
+    if (/^-[a-zA-Z]+$/.test(a) || /^-[a-zA-Z]*m/.test(a)) {
+      for (let k = 1; k < a.length; k++) {
+        const c = a[k]!
+        if (c === 'm') {
+          if (k < a.length - 1) msgs.add(i)
+          else msgs.add(++i)
+          break
+        }
+        // letras que tomam valor (o arquivo do -F, o -C/-c de reaproveitar mensagem, o -t de template): o resto não é mensagem
+        if ('FCcto'.includes(c)) break
+      }
+    }
+  }
+  return msgs
+}
+
+/**
  * Os índices de `argumentos` que são o PADRÃO de um `grep`/`egrep`/`fgrep`/`rg`, não arquivo.
  *
  * 26/10 (REIN, três vezes na mesma noite): `grep -o '/ctrle7/[^"']*' dist/index.html` estacionou no envelope do executor
@@ -539,18 +780,24 @@ const RG_LONGAS_COM_VALOR = new Set([
   '--pre-glob', '--colors', '--context-separator', '--dfa-size-limit', '--engine', '--ignore-file', '--path-separator',
   '--type-add', '--type-clear', '--regex-size-limit', '--field-context-separator', '--field-match-separator'
 ])
+/** 14/11 (E3): as opções do `git grep` que levam valor no token seguinte, além das do `grep`. */
+const GIT_GREP_LONGAS_COM_VALOR = new Set([...GREP_LONGAS_COM_VALOR, '--max-depth', '--threads'])
 function indicesDePadraoDeGrep(seg: Segmento): Set<number> {
   const padroes = new Set<number>()
   const base = seg.nome.split(/[/\\]/).pop() ?? ''
   const ehRg = base === 'rg'
-  if (!ehRg && !/^(?:grep|egrep|fgrep)$/.test(base)) return padroes
+  // 14/11 (ponto 5 da avaliação da semana, E3): `git grep -n "/api/v1/x"` — o padrão do `git grep` é o do `grep`, não caminho. Depois
+  // dele vêm revisão e caminhos (que seguem conferidos); com `--` no meio, o que vem depois é sempre caminho.
+  const subGit = indiceDoSubcomandoGit(seg)
+  const ehGitGrep = subGit >= 0 && seg.argumentos[subGit] === 'grep'
+  if (!ehRg && !ehGitGrep && !/^(?:grep|egrep|fgrep)$/.test(base)) return padroes
   const curtas = ehRg ? RG_CURTAS_COM_VALOR : GREP_CURTAS_COM_VALOR
-  const longas = ehRg ? RG_LONGAS_COM_VALOR : GREP_LONGAS_COM_VALOR
+  const longas = ehRg ? RG_LONGAS_COM_VALOR : ehGitGrep ? GIT_GREP_LONGAS_COM_VALOR : GREP_LONGAS_COM_VALOR
   const args = seg.argumentos
   let padraoPorOpcao = false
   let fimDasOpcoes = false
   const soltos: number[] = []
-  for (let i = 0; i < args.length; i++) {
+  for (let i = ehGitGrep ? subGit + 1 : 0; i < args.length; i++) {
     const a = args[i]
     if (fimDasOpcoes || !a.startsWith('-') || a === '-') {
       soltos.push(i)
@@ -664,6 +911,22 @@ function caminhosDoHostNoDocker(seg: Segmento): string[] | null {
 }
 
 /**
+ * 14/11 (ponto 5 da avaliação da semana, E3): os argumentos de `echo`/`printf` são TEXTO. `printf '%s\n' a > api/v1/x.sh` era
+ * recusado no Ctrl-e porque o `%s\n` (com barra invertida) virava caminho fora de `api/v1`, e `echo "== /etc/hosts =="` estacionava
+ * como "fora da pasta". O alvo do `>`/`>>` continua conferido (é onde a saída é gravada).
+ *
+ * Só quando a saída vai para o terminal ou para um arquivo — gravar texto num arquivo é o que o `Write` já faz livremente. Quando ela
+ * é CONSUMIDA (`echo /etc/passwd | xargs cat`, `cat $(echo /etc/passwd)`, `done < <(printf …)`), o texto é o caminho que o próximo
+ * comando abre, e continua conferido. `printf -v X …` grava numa variável que o resto da linha usa: também continua.
+ */
+function argumentosSaoSoTexto(seg: Segmento): boolean {
+  const base = seg.nome.split(/[/\\]/).pop() ?? ''
+  if (base !== 'echo' && base !== 'printf') return false
+  if (seg.saidaEmPipe || seg.deSubstituicao) return false
+  return !(base === 'printf' && seg.argumentos.some((a) => /^-[a-zA-Z]*v/.test(a)))
+}
+
+/**
  * Os pedaços de um segmento que podem ser CAMINHO.
  *
  * O alvo de redirecionamento entra — `> /etc/passwd` continua tendo de
@@ -683,8 +946,12 @@ export function caminhosDoSegmento(seg: Segmento): string[] {
   if (/[/\\~]/.test(seg.nome)) achados.push(seg.nome)
   const scripts = indicesDeScriptDeEditor(seg)
   for (const i of indicesDePadraoDeGrep(seg)) scripts.add(i)
+  for (const i of indicesDeMensagemGit(seg)) scripts.add(i)
+  // As atribuições do prefixo (`X=/etc/x echo oi`) vêm primeiro nos argumentos e continuam conferidas; o texto do echo, não.
+  const soTexto = argumentosSaoSoTexto(seg)
   for (const [i, arg] of seg.argumentos.entries()) {
     if (scripts.has(i)) continue
+    if (soTexto && i >= seg.atribuicoes.length) continue
     // `VITE_BASE=/ctrle7/6.6.0/ npm run build`: variável `VITE_*` vira TEXTO no
     // bundle do Vite (a base da URL, o endereço da Api), não lugar no disco. Lida
     // como caminho, estacionava o build do Ctrle7Web por "fora da raiz" (REIN,

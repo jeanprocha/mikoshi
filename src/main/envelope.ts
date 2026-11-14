@@ -52,13 +52,30 @@ import { ehDocumentacao } from './agentes/documentacao'
 // G.29 melhorias por agente, bloco 4 (item 16): o que o observador da PO pode ler (a MESMA régua que `observar_projeto` usa antes de abrir a sessão).
 import { avaliarLeituraDaPO } from './agentes/leitura-da-po'
 
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E1): o TIPO da recusa. Dos 58 bloqueios do dev na semana, em 25 ele parou sem tentar mais
+ * nada, porque o gancho mandava "encerre relatando" para qualquer recusa — inclusive para `/tmp`, `../` e "fora de api/v1", que têm
+ * um caminho certo logo ali. Agora:
+ *  - `piso`: segredo, sistema, rede, plataforma, push/git perigoso, papel só de leitura — continua "encerre relatando";
+ *  - `forma`: o lugar está errado e há um certo (`/tmp`, `../`, fora de `provas/`, fora de `api/v1`, caminho fora da pasta) — o
+ *    gancho diz "refaça com o caminho certo: <dica>" e não manda encerrar. Nada que era recusado passa a ser liberado.
+ * `tipo` é opcional no tipo para quem monta uma `Decisao` sem ele (ambientes.ts): sem tipo, vale como piso.
+ */
+export type TipoDeRecusa = 'piso' | 'forma'
+
 export type Decisao =
   /** Dentro do chão: passa direto. */
   | { acao: 'liberar' }
   /** Dentro do chão e com alvos identificáveis: passa, guardando o original. */
   | { acao: 'liberar-com-copia'; caminhos: string[] }
-  /** Piso permanente ou fora do chão: nega com o motivo; a sessão relata e segue. */
-  | { acao: 'estacionar'; motivo: string }
+  /** Piso permanente ou fora do chão: nega com o motivo; a sessão relata e segue (ou, na recusa de forma, refaz pela dica). */
+  | { acao: 'estacionar'; motivo: string; tipo?: TipoDeRecusa; dica?: string }
+
+/** Uma recusa das regras do envelope, já com o tipo (E1). */
+type Recusa = { motivo: string; tipo: TipoDeRecusa; dica?: string }
+const recusaDePiso = (motivo: string): Recusa => ({ motivo, tipo: 'piso' })
+const recusaDeForma = (motivo: string, dica: string): Recusa => ({ motivo, tipo: 'forma', dica })
+const estacionar = (r: Recusa): Decisao => ({ acao: 'estacionar', ...r })
 
 /**
  * Opções GLOBAIS do git que podem vir antes do subcomando sem mudar o efeito.
@@ -797,6 +814,19 @@ export function decidir(
   /** Candidatos a caminho, na ordem dos campos — a ordem decide o MOTIVO. */
   const candidatos: string[] = []
   let segmentos: Segmento[] = []
+  const cwdDaSessao = ctx.cwd ? normalizar(ctx.cwd) : undefined
+
+  // 14/11 (ponto 5 da avaliação da semana, E2): `X=<literal>` vale para `$X`, `${X}` e `"$X"` no resto do comando — o valor é
+  // julgado pelo chão (e por toda regra abaixo) como se estivesse escrito ali. Antes `P=/…/api/v1/x; cat > $P/a.php` era lido como
+  // `$P/a.php` relativo à raiz do Ctrl-e e recusado ("só em api/v1"), e `F=/etc/passwd; cat "$F"` passava o `$F` sem ninguém ver o
+  // `/etc/passwd`. Daqui em diante a entrada é a resolvida, para o classificador, o teste e o piso verem o mesmo texto.
+  for (const campo of CAMPOS_DE_COMANDO) {
+    const v = entrada[campo]
+    if (typeof v === 'string' && v.trim()) {
+      const resolvido = resolverAtribuicoes(v)
+      if (resolvido !== v) entrada = { ...entrada, [campo]: resolvido }
+    }
+  }
 
   for (const campo of CAMPOS_DE_TEXTO) {
     const v = entrada[campo]
@@ -805,10 +835,16 @@ export function decidir(
     if (CAMPOS_DE_COMANDO.has(campo)) {
       const segs = tokenizar(semUrl(v))
       segmentos = segmentos.concat(segs)
-      for (const seg of segs) candidatos.push(...caminhosDoSegmento(seg))
+      // 14/11 (E8): o `../` (e todo caminho com `..`) é resolvido contra a pasta em que o trecho roda — a da sessão, seguindo os
+      // `cd` do próprio comando, escopo a escopo — e daí em diante é um caminho absoluto como outro qualquer, julgado pelas mesmas
+      // regras (chão, plataforma, atividade, repositório). Sem pasta conhecida, segue como era: estaciona.
+      const { antes } = estadosPorEscopo(segs, { cwd: cwdDaSessao }, (estado, seg) => passoDoCd(estado, seg, raiz))
+      segs.forEach((seg, k) => {
+        for (const c of caminhosDoSegmento(seg)) candidatos.push(resolverSubida(c, antes[k]!.cwd))
+      })
     } else {
       // Campo de caminho é caminho: não passa por tokenizador nenhum.
-      candidatos.push(v.trim())
+      candidatos.push(resolverSubida(v.trim(), cwdDaSessao))
     }
   }
   const tudo = textos.join('   ')
@@ -817,41 +853,35 @@ export function decidir(
     const bateu = quando ? segmentos.some(quando) : escopo === 'comando' ? segmentos.some((seg) => re.test(seg.linha)) : re.test(tudo)
     if (!bateu) continue
     if (metadados && (soMetadadosDeSegredo(ferramenta, entrada, segmentos, re) || soStatusDeUrlDeSegredo(ferramenta, entrada, re))) continue
-    return { acao: 'estacionar', motivo }
+    return estacionar(recusaDePiso(motivo))
   }
 
   // A plataforma da Mikoshi (~/mikoshi-web e ~/mikoshi-ponte) é piso de ESCRITA — ver `avaliarPlataformaProtegida`.
   const regraPlataforma = ctx.plataformaPorCartao ? null : avaliarPlataformaProtegida(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
-  if (regraPlataforma) return { acao: 'estacionar', motivo: regraPlataforma }
+  if (regraPlataforma) return estacionar(recusaDePiso(regraPlataforma))
 
   if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
-    return {
-      acao: 'estacionar',
-      motivo:
-        'conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'
-    }
+    return estacionar(recusaDePiso('conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'))
   }
 
   if (segmentos.some((seg) => psExpoeAmbiente(seg))) {
-    return {
-      acao: 'estacionar',
-      motivo:
-        'lê o ambiente de outros processos (ps com opção de ambiente) — pode expor os tokens do cofre de acessos — piso permanente'
-    }
+    return estacionar(
+      recusaDePiso('lê o ambiente de outros processos (ps com opção de ambiente) — pode expor os tokens do cofre de acessos — piso permanente')
+    )
   }
 
   for (const seg of segmentos) {
     const motivo = configShowExpoeSegredo(seg)
-    if (motivo) return { acao: 'estacionar', motivo }
+    if (motivo) return estacionar(recusaDePiso(motivo))
   }
 
   // docs/PLANO-MULTI-REPO.md, fase 6 — protegidos, só leitura e push por -C.
   const regraRepositorios = avaliarRegrasDosRepositorios(ferramenta, entrada, ctx, raiz, candidatos, segmentos, tudo)
-  if (regraRepositorios) return { acao: 'estacionar', motivo: regraRepositorios }
+  if (regraRepositorios) return estacionar(regraRepositorios)
   const regraIA = avaliarIAProtegida(ferramenta, entrada, ctx, raiz, candidatos)
-  if (regraIA) return { acao: 'estacionar', motivo: regraIA }
+  if (regraIA) return estacionar(recusaDePiso(regraIA))
   const regraADR = avaliarADRImutavel(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
-  if (regraADR) return { acao: 'estacionar', motivo: regraADR }
+  if (regraADR) return estacionar(recusaDePiso(regraADR))
 
   // git push / git merge — ver o comentário de `avaliarGitPush` acima.
   const ctxPush: ContextoPush = { branchAtual: ctx.branchAtual, branchBase: ctx.branchBase, basesDosRepositorios: ctx.basesDosRepositorios }
@@ -859,7 +889,7 @@ export function decidir(
     const argsPush = argumentosDoGitPush(seg)
     if (argsPush) {
       const motivo = avaliarGitPush(argsPush, ctxPush)
-      if (motivo) return { acao: 'estacionar', motivo }
+      if (motivo) return estacionar(recusaDePiso(motivo))
     }
   }
   if (
@@ -867,10 +897,9 @@ export function decidir(
     NOMES_BASE_FIXOS.includes(ctx.branchAtual) &&
     segmentos.some((seg) => ehGitMerge(seg))
   ) {
-    return {
-      acao: 'estacionar',
-      motivo: `merge estando em "${ctx.branchAtual}" — é a branch entrando nela, e esse passo é sempre manual, do Jean — piso permanente`
-    }
+    return estacionar(
+      recusaDePiso(`merge estando em "${ctx.branchAtual}" — é a branch entrando nela, e esse passo é sempre manual, do Jean — piso permanente`)
+    )
   }
 
   // O CHÃO: qualquer caminho absoluto citado precisa estar dentro da raiz.
@@ -881,25 +910,34 @@ export function decidir(
   // em pedaços "que parecem caminho": o alvo de um redirecionamento continua
   // sendo olhado (`> /etc/passwd` estaciona), mas o `2>` e o `2>&1` deixaram
   // de largar pedaço de encanamento no meio dos caminhos.
+  // 14/11 (E1): a recusa do chão é de FORMA — o lugar está errado, e a dica diz o certo. `/tmp` continua fora (não é liberado):
+  // a dica manda para a `provas/` da atividade, que é onde arquivo de trabalho mora.
+  const provasDaAtividade = ctx.pastaDaAtividade ? `${normalizar(ctx.pastaDaAtividade)}/provas/` : null
+  const dicaDoChao = provasDaAtividade
+    ? `use um caminho dentro de ${raiz} — para arquivo temporário ou de prova, ${provasDaAtividade}`
+    : `use um caminho dentro de ${raiz} (para arquivo temporário, uma pasta sua dentro dele, nunca /tmp)`
   for (const bruto of candidatos) {
     // `/dev/null` e a família não são lugar: descartar saída não age em
     // canto nenhum, então "sair do chão" não quer dizer nada aqui. A lista
     // é fechada no risco.ts — `/dev/sda` NÃO vira chão por isto.
     if (PSEUDO_DISPOSITIVO.test(bruto)) continue
     if (subidaRelativa(bruto)) {
-      return {
-        acao: 'estacionar',
-        // 30/10: o techlead quis `ls ../../web/` da pasta da api (o web é pasta irmã no mesmo servidor) — o caminho absoluto passa
-        // pela mesma guarda quando a ficha o cobre (`leituraExtra`/`escritaExtra`); a recusa diz isso em vez de só "sobe".
-        motivo: `"${bruto}" sobe para fora da pasta de trabalho (${raiz}) — para uma pasta irmã use o caminho absoluto (ele passa se a ficha a cobrir)`
-      }
+      // 30/10: o techlead quis `ls ../../web/` da pasta da api (o web é pasta irmã no mesmo servidor) — o caminho absoluto passa
+      // pela mesma guarda quando a ficha o cobre (`leituraExtra`/`escritaExtra`); a recusa diz isso em vez de só "sobe".
+      // 14/11 (E8): só chega aqui o `..` que não deu para resolver (a pasta em que o trecho roda não é conhecida).
+      return estacionar(
+        recusaDeForma(
+          `"${bruto}" sobe para fora da pasta de trabalho (${raiz}) — para uma pasta irmã use o caminho absoluto (ele passa se a ficha a cobrir)`,
+          `escreva o caminho absoluto (${raiz}/…) em vez do "..": ele passa pelas mesmas regras`
+        )
+      )
     }
     if (!absoluto(bruto)) continue
     const alvo = normalizar(expandirTil(bruto, raiz))
     if (dentro(alvo, raiz)) continue
     const numaExtra = (ctx.raizesExtras ?? []).some((extra) => dentro(alvo, normalizar(extra)))
     if (numaExtra) continue
-    return { acao: 'estacionar', motivo: `"${bruto}" está fora de ${raiz}` }
+    return estacionar(recusaDeForma(`"${bruto}" está fora de ${raiz}`, dicaDoChao))
   }
 
   // Ferramenta da Mikoshi (ou de MCP qualquer) que o risco.ts não nomeou:
@@ -907,7 +945,7 @@ export function decidir(
   // shell dentro da VPS; uma ferramenta MCP desconhecida pode agir em
   // qualquer lugar, e nenhuma análise de caminho cobre isso.
   if (ferramenta.startsWith('mcp__') && !ferramentaMikoshiLiberada(ferramenta, entrada)) {
-    return { acao: 'estacionar', motivo: `a ferramenta ${ferramenta} não faz parte do envelope` }
+    return estacionar(recusaDePiso(`a ferramenta ${ferramenta} não faz parte do envelope`))
   }
 
   // `git fetch` só é leitura quando o comando toca um repositório que a Mikoshi apenas lê (só leitura, ou com escrita
@@ -917,12 +955,12 @@ export function decidir(
   // Item J da rodada 0 da REIN (28/10): a pasta da atividade — ver `avaliarPastaDaAtividade`. Depois do chão (que é o home e deixa
   // `~/atividades/*` passar) e do `classificar` (a regra distingue ler de escrever pela classe do comando).
   const regraDaAtividade = avaliarPastaDaAtividade(ferramenta, ctx, raiz, candidatos, risco.classe)
-  if (regraDaAtividade) return { acao: 'estacionar', motivo: regraDaAtividade }
+  if (regraDaAtividade) return estacionar(regraDaAtividade)
 
   // Modo teste (rodada 1 da REIN, 28/10): as pastas das outras rodadas da referência ficam escondidas — ver `pastasEscondidas`.
   // Depois do chão (as raízes extras do observador incluem `~/backlog`, que é justamente onde a rodada anterior mora).
   const escondida = avaliarPastasEscondidas(ctx, raiz, candidatos)
-  if (escondida) return { acao: 'estacionar', motivo: escondida }
+  if (escondida) return estacionar(recusaDePiso(escondida))
 
   // A trava do revisor vem DEPOIS do piso e do chão, não antes: o motivo mais
   // específico é o que ajuda quem lê o JSONL, e "toca segredo" explica melhor
@@ -935,17 +973,17 @@ export function decidir(
   if (
     ctx.somenteLeitura &&
     risco.classe !== 'livre' &&
-    !(ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? []))
+    !(ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx))
   ) {
-    return {
-      acao: 'estacionar',
-      motivo:
+    return estacionar(
+      recusaDePiso(
         ctx.papel === 'observador' || ctx.papel === 'observador-po'
           ? 'esta sessão é de OBSERVAÇÃO e só lê — use um comando de leitura (cat, grep, git log/show/diff, Read, Grep) ou responda com o que já tem; o que não der para ler vai em "Não verifiquei"'
           : ctx.papel === 'ambiente'
             ? 'consulta a ambiente compartilhado só lê, e este comando não é reconhecido como leitura (pode escrever no servidor) — use um comando de leitura; o que não der para ler fica "sem evidência", ou peça ao Jean o comando exato'
             : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
-    }
+      )
+    )
   }
 
   // O observador da PO (G29 melhorias por agente, item 16): a PO olha o produto, não o código. Só leitura (a trava acima já garantiu), e
@@ -953,14 +991,14 @@ export function decidir(
   // Vale para as "leituras de pista" que a Arquiteta não escreveu, que é onde o observador de 27/10 foi parar em `tarefas.js`.
   if (ctx.papel === 'observador-po') {
     const motivoDaPO = avaliarLeituraDaPO(ferramenta, entrada, ctx.cwd)
-    if (motivoDaPO) return { acao: 'estacionar', motivo: motivoDaPO }
+    if (motivoDaPO) return estacionar(recusaDePiso(motivoDaPO))
   }
 
   // A sessão de DOCUMENTAÇÃO da Arquiteta (`documentar`, decisão 9 do Jean, G29): escreve documento e mais nada. A trava vem DEPOIS
   // do piso e do chão, como a do revisor, para o motivo mais específico (segredo, fora da raiz) ganhar do genérico.
   if (ctx.papel === 'documentacao') {
     const motivoDoc = avaliarSessaoDeDocumentacao(ferramenta, entrada, risco.classe)
-    if (motivoDoc) return { acao: 'estacionar', motivo: motivoDoc }
+    if (motivoDoc) return estacionar(recusaDePiso(motivoDoc))
   }
 
   // Dentro do chão. A reversibilidade deixa de decidir e vira só a dica de
@@ -1058,26 +1096,26 @@ function avaliarPlataformaProtegida(
     return classificar(ferramenta, entrada).classe === 'livre' ? null : motivo(qual)
   }
 
-  let cwd = cwdDaSessao
-  let naPlataforma: string | null = cwd ? qualPlataforma(cwd, undefined, false) : null
-  for (const seg of segmentos) {
+  // 14/11 (E8): a pasta e o "estou dentro da plataforma" seguem os `cd` escopo a escopo — o `cd` dentro de `bash -c "…"` ou de
+  // `$(…)` não muda onde o resto do comando de fora roda (nem o contrário).
+  type Estado = { cwd: string | undefined; naPlataforma: string | null }
+  const passo = (e: Estado, seg: Segmento): Estado => {
     const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
-    if (nome === 'cd' || nome === 'pushd') {
-      const alvos = seg.argumentos.filter((a) => !/^-./.test(a))
-      if (alvos.includes('-')) continue // `cd -` volta para onde estava: segue como está, sem adivinhar
-      const destino = alvos[alvos.length - 1]
-      if (!destino) {
-        if (homes[0]) cwd = homes[0]
-        naPlataforma = null
-        continue
-      }
-      const q = qualPlataforma(destino, cwd, false)
-      const r = resolverCandidato(destino, raiz, cwd)
-      if (r) cwd = r
-      if (q) naPlataforma = q
-      else if (r) naPlataforma = null
-      continue
-    }
+    if (nome !== 'cd' && nome !== 'pushd') return e
+    const alvos = seg.argumentos.filter((a) => !/^-./.test(a))
+    if (alvos.includes('-')) return e // `cd -` volta para onde estava: segue como está, sem adivinhar
+    const destino = alvos[alvos.length - 1]
+    if (!destino) return { cwd: homes[0] ?? e.cwd, naPlataforma: null }
+    const q = qualPlataforma(destino, e.cwd, false)
+    const r = resolverCandidato(destino, raiz, e.cwd)
+    return { cwd: r ?? e.cwd, naPlataforma: q ?? (r ? null : e.naPlataforma) }
+  }
+  const inicial: Estado = { cwd: cwdDaSessao, naPlataforma: cwdDaSessao ? qualPlataforma(cwdDaSessao, undefined, false) : null }
+  const { antes } = estadosPorEscopo(segmentos, inicial, passo)
+  for (const [k, seg] of segmentos.entries()) {
+    const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+    if (nome === 'cd' || nome === 'pushd') continue
+    const { cwd, naPlataforma } = antes[k]!
     for (const redir of seg.redirecionamentos) {
       if (redir.especie !== 'escrita' || !redir.alvo) continue
       const q = qualPlataforma(redir.alvo, cwd, false)
@@ -1118,21 +1156,23 @@ function avaliarPastaDaAtividade(
   raiz: string,
   candidatos: readonly string[],
   classe: string
-): string | null {
+): Recusa | null {
   if (!ctx.pastaDaAtividade) return null
   const minha = normalizar(ctx.pastaDaAtividade)
   const todas = normalizar(ctx.pastaDasAtividades ?? minha.replace(/\/[^/]+$/, ''))
   const provas = `${minha}/provas`
   const escreve = ferramenta === 'Bash' ? classe !== 'livre' : FERRAMENTAS_QUE_ESCREVEM.has(ferramenta)
+  // 14/11 (E1): as duas são recusas de forma — o lugar certo existe e a dica o diz.
+  const dica = `grave em ${provas}/ (a pasta de provas desta atividade)`
   for (const bruto of candidatos) {
     if (PSEUDO_DISPOSITIVO.test(bruto) || !absoluto(bruto)) continue
     const alvo = normalizar(expandirTil(bruto, raiz))
     if (!dentro(alvo, todas)) continue
     if (!dentro(alvo, minha)) {
-      return `"${bruto}" é de outra atividade (ou uma pasta nova em ${todas}) — nada ali é desta sessão: provas vão em \`${provas}/\``
+      return recusaDeForma(`"${bruto}" é de outra atividade (ou uma pasta nova em ${todas}) — nada ali é desta sessão: provas vão em \`${provas}/\``, dica)
     }
     if (escreve && alvo !== minha && !dentro(alvo, provas)) {
-      return `"${bruto}" está na pasta da atividade, mas fora de provas/ — o resto da pasta é da plataforma: provas vão em \`${provas}/\``
+      return recusaDeForma(`"${bruto}" está na pasta da atividade, mas fora de provas/ — o resto da pasta é da plataforma: provas vão em \`${provas}/\``, dica)
     }
   }
   return null
@@ -1168,12 +1208,68 @@ function tocaRepositorioDeLeitura(
   return (cwd !== undefined && raizes.some((r) => dentro(cwd, r))) || resolvidos.some((c) => raizes.some((r) => dentro(c, r)))
 }
 
-/** Um candidato a caminho, absoluto: o absoluto normalizado; o relativo, contra `cwd` (sem `cwd`, ignorado). */
+/**
+ * Um candidato a caminho, absoluto: o absoluto normalizado; o relativo, contra `cwd` (sem `cwd`, ignorado).
+ * 14/11 (E8): o `../` também se resolve contra o `cwd` — antes ele era ignorado aqui (o chão já o recusava), e agora que o chão o
+ * deixa passar quando a pasta é conhecida, cada regra o julga pelo lugar onde ele cai. O `$X` que sobrou sem resolver segue como
+ * sempre foi, um nome de pasta qualquer (`<cwd>/$X/a.php`): no Ctrl-e isso cai fora de `api/v1` e recusa, que é o lado certo.
+ */
 function resolverCandidato(c: string, raiz: string, cwd: string | undefined): string | null {
   if (PSEUDO_DISPOSITIVO.test(c)) return null
   if (absoluto(c)) return normalizar(expandirTil(c, raiz))
-  if (!cwd || subidaRelativa(c)) return null
+  if (!cwd) return null
   return normalizar(`${cwd}/${c}`)
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E8): o candidato com `..` resolvido contra a pasta em que o trecho roda — daí em diante
+ * ele é um caminho absoluto, e o chão, a plataforma, a atividade e os repositórios o julgam como julgariam o absoluto. Antes todo
+ * `../` estacionava ("sobe para fora"), e dos 58 bloqueios do dev na semana 8 eram `../` que caía dentro do projeto. Sem pasta
+ * conhecida (ou com `$` no caminho), o candidato volta como veio e o chão o recusa como antes.
+ */
+function resolverSubida(c: string, cwd: string | undefined): string {
+  if (!cwd || absoluto(c) || /\s|[$`]/.test(c) || !/(?:^|[/\\])\.\.(?:[/\\]|$)/.test(c)) return c
+  return normalizar(`${cwd}/${c}`)
+}
+
+/**
+ * 14/11 (E8): o estado de cada trecho (a pasta em que ele roda, e o que mais a regra seguir), escopo a escopo. O trecho de um escopo
+ * novo (`bash -c`, `$(…)`, `find -exec`) começa do estado do escopo pai NAQUELE momento, e o que ele muda não volta para o pai. Sem
+ * isso, `bash -c "cd a/b/c/d" && cat ../../../../../../etc/passwd` faria a regra achar que o `..` parte de `a/b/c/d`.
+ * `antes[k]` é o estado em que o trecho `k` roda; `final`, o do comando de fora depois do último trecho.
+ */
+function estadosPorEscopo<T>(segmentos: readonly Segmento[], inicial: T, passo: (estado: T, seg: Segmento) => T): { antes: T[]; final: T } {
+  const estados = new Map<number, T>([[0, inicial]])
+  const antes: T[] = []
+  for (const seg of segmentos) {
+    const cadeia = seg.escopos?.length ? seg.escopos : [0]
+    for (let n = 1; n < cadeia.length; n++) {
+      if (!estados.has(cadeia[n]!)) estados.set(cadeia[n]!, estados.get(cadeia[n - 1]!) ?? inicial)
+    }
+    const id = cadeia[cadeia.length - 1]!
+    const estado = estados.get(id) ?? inicial
+    antes.push(estado)
+    estados.set(id, passo(estado, seg))
+  }
+  return { antes, final: estados.get(0) ?? inicial }
+}
+
+/**
+ * 14/11 (E8): a pasta depois de um trecho. `cd <alvo>`/`pushd <alvo>` resolvem o alvo contra a pasta atual; `cd` sozinho vai para o
+ * home (quando a raiz é um home); `cd -`, `popd`, alvo com variável que sobrou sem resolver ou com substituição de comando (o texto
+ * dela não está no alvo) deixam a pasta DESCONHECIDA — e com ela desconhecida o `..` volta a ser recusado.
+ */
+function passoDoCd(estado: { cwd: string | undefined }, seg: Segmento, raiz: string): { cwd: string | undefined } {
+  const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+  if (nome === 'popd') return { cwd: undefined }
+  if (nome !== 'cd' && nome !== 'pushd') return estado
+  if (seg.comSubstituicao) return { cwd: undefined }
+  const alvos = seg.argumentos.slice(seg.atribuicoes.length).filter((a) => a === '-' || !a.startsWith('-'))
+  if (alvos.includes('-')) return { cwd: undefined }
+  const destino = alvos[alvos.length - 1]
+  if (destino === undefined) return { cwd: /^\/(?:home\/[^/]+|root)$/.test(raiz) ? raiz : undefined }
+  if (/[$`]/.test(destino.replace(/^\$(?:HOME|\{HOME\})(?=[/\\]|$)/, ''))) return { cwd: undefined }
+  return { cwd: resolverCandidato(destino, raiz, estado.cwd) ?? undefined }
 }
 
 /** O texto cita o caminho relativo como caminho (não como pedaço de outro nome). */
@@ -1480,36 +1576,45 @@ function avaliarRegrasDosRepositorios(
   candidatos: string[],
   segmentos: Segmento[],
   tudo: string
-): string | null {
+): Recusa | null {
   const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
   const resolvidos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+  // 14/11 (E8): a pasta em que cada trecho roda, seguindo os `cd` do próprio comando escopo a escopo — o `cd` de dentro de um
+  // `bash -c` ou de um `$(…)` não muda a pasta de quem vem depois dele.
+  const pastaDoTrecho = estadosPorEscopo(segmentos, { cwd }, (estado, seg) => passoDoCd(estado, seg, raiz)).antes
 
   for (const p of ctx.protegidos ?? []) {
     const abs = normalizar(p.absoluto)
     if (resolvidos.some((r) => r === abs || dentro(r, abs)) || citaCaminho(tudo, p.relativo)) {
-      return `"${p.relativo}" é arquivo PROTEGIDO deste projeto — não leia, não abra e não cite (está sem permissão de propósito); documente o que ele configura pelo uso no código, nunca pelo conteúdo`
+      return recusaDePiso(
+        `"${p.relativo}" é arquivo PROTEGIDO deste projeto — não leia, não abra e não cite (está sem permissão de propósito); documente o que ele configura pelo uso no código, nunca pelo conteúdo`
+      )
     }
   }
 
   const ro = (ctx.raizesSomenteLeitura ?? []).map(normalizar)
   if (ro.length) {
-    const dentroDeRo = (c: string) => ro.some((r) => dentro(c, r))
+    const dentroDeRo = (c: string): boolean => ro.some((r) => dentro(c, r))
     const tocaRo = (cwd !== undefined && dentroDeRo(cwd)) || resolvidos.some(dentroDeRo)
     if (tocaRo) {
-      const teste = ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])
+      const teste = ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx)
       // `git fetch` conta como leitura aqui (decisão do Jean, 2026-10-25): só atualiza as refs remotas, e é como a
       // sessão vê a branch que a equipe do Core/Ctrl-e acabou de subir. `pull`, `merge`, `checkout`, `reset`, `push`,
       // `branch -d/-m` e `tag <nome>` seguem recusados (não são leitura no risco.ts).
       if (classificar(ferramenta, entrada, { gitFetch: true }).classe !== 'livre' && !teste) {
-        return 'este repositório é SÓ LEITURA neste projeto — nada de escrita, commit, push, branch ou PR nele; leia e relate'
+        return recusaDePiso('este repositório é SÓ LEITURA neste projeto — nada de escrita, commit, push, branch ou PR nele; leia e relate')
       }
     }
     if (!ctx.somenteLeitura && ferramenta === 'Bash') {
-      for (const seg of segmentos) {
+      for (const [k, seg] of segmentos.entries()) {
         if (!/^\s*cd(\s|$)/.test(seg.linha)) continue
-        const alvos = caminhosDoSegmento(seg).map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
+        const alvos = caminhosDoSegmento(seg).map((c) => resolverCandidato(c, raiz, pastaDoTrecho[k]!.cwd)).filter((c): c is string => !!c)
         if (alvos.some(dentroDeRo)) {
-          return 'entrar com cd num repositório SÓ LEITURA numa sessão que escreve não — leia os arquivos dele pelo caminho completo'
+          // 14/11 (E1): é recusa de forma — o que ele quer (ler) tem caminho certo.
+          return recusaDeForma(
+            'entrar com cd num repositório SÓ LEITURA numa sessão que escreve não — leia os arquivos dele pelo caminho completo',
+            'leia pelo caminho completo do arquivo, sem o cd (cat <repositório>/<arquivo>, grep -rn x <repositório>/<pasta>)'
+          )
         }
       }
     }
@@ -1522,61 +1627,352 @@ function avaliarRegrasDosRepositorios(
   // não contam como escrita, e os relativos dos outros trechos se resolvem contra a pasta depois dele.
   // No Bash, só contam os trechos que não são leitura (`php -v; which php` não escreve nada), e nem opção (`-p`)
   // nem código entre aspas (`php -r "…"`) é caminho.
-  let cwdDoComando = cwd
-  let candidatosDeEscrita = candidatos
+  // 14/11 (E8): o relativo de cada trecho se resolve contra a pasta DAQUELE trecho (antes, contra a do último `cd`, e
+  // `touch a.php && cd api/v1` parecia escrever em api/v1); o trecho que escreve sem caminho nenhum é julgado pela pasta em que roda.
+  let resolvidosDeEscrita = resolvidos
+  let pastasSemCaminho: string[] = !resolvidos.length && cwd ? [cwd] : []
   let soLeitura = false
   if (ferramenta === 'Bash') {
-    candidatosDeEscrita = []
+    resolvidosDeEscrita = []
+    pastasSemCaminho = []
     let trechosDeEscrita = 0
-    for (const seg of segmentos) {
-      const alvos = caminhosDoSegmento(seg)
-      if (/^\s*cd(\s|$)/.test(seg.linha)) {
-        const destino = alvos.length ? resolverCandidato(alvos[alvos.length - 1], raiz, cwdDoComando) : null
-        if (destino) cwdDoComando = destino
-        continue
-      }
+    for (const [k, seg] of segmentos.entries()) {
+      if (/^\s*cd(\s|$)/.test(seg.linha)) continue
+      // 14/11 (E2): a atribuição sozinha (`F=api/v1/x.php`) não escreve nada — o valor conta onde ele é usado.
+      if (!seg.nome && seg.atribuicoes.length) continue
       const semDescritor = seg.linha.replace(/\s\d*>&\d+/g, '')
-      if (classificar('Bash', { command: semDescritor }, { gitFetch: true }).classe === 'livre') continue
+      if (classificar('Bash', { command: semDescritor }, { gitFetch: true }).classe === 'livre' && !seg.redirecionamentos.some((r) => r.especie === 'escrita' && !PSEUDO_DISPOSITIVO.test(r.alvo))) continue
       trechosDeEscrita++
+      const pasta = pastaDoTrecho[k]!.cwd
       // Só o que parece caminho: absoluto, com barra ou com extensão. Subcomando, hash e nome de branch
       // (`git checkout e1d4e179e -- api/v1/x.php`) não são caminho, e contados como tal travavam todo git na raiz
-      // do Ctrle (23/10). Comando sem caminho nenhum cai na regra da pasta onde roda, abaixo.
-      candidatosDeEscrita.push(...alvos.filter((c) => !c.startsWith('-') && !/\s/.test(c) && (absoluto(c) || /[/\\]/.test(c) || /\.[A-Za-z0-9]{1,8}$/.test(c))))
+      // do Ctrle (23/10). 14/11 (E3): barra invertida só separa caminho com raiz Windows (`C:\…`) — o `%s\n` de um
+      // printf era "caminho" fora de api/v1.
+      const alvos = caminhosDoSegmento(seg).filter((c) => !c.startsWith('-') && !/\s/.test(c) && (absoluto(c) || c.includes('/') || /\.[A-Za-z0-9]{1,8}$/.test(c)))
+      const rs = alvos.map((c) => resolverCandidato(c, raiz, pasta)).filter((c): c is string => !!c)
+      resolvidosDeEscrita.push(...rs)
+      // Sem caminho nenhum, vale a pasta onde o trecho roda. Um trecho que só cita caminhos fora do
+      // repositório (`php /home/jean/atividades/x/prova.php`) é julgado por eles: o que ele escrever no Ctrle fora
+      // das pastas ainda para no `consolidar` e no pre-commit.
+      if (!alvos.length && pasta) pastasSemCaminho.push(pasta)
     }
     soLeitura = trechosDeEscrita === 0
   }
-  const resolvidosNoCd = candidatosDeEscrita
-    .map((c) => resolverCandidato(c, raiz, cwdDoComando))
-    .filter((c): c is string => !!c)
   for (const er of ctx.escritaRestrita ?? []) {
     if (soLeitura) break
     const raizRepo = normalizar(er.raiz)
     const pastas = er.pastas.map(normalizar)
-    const noRepo = (c: string) => c === raizRepo || dentro(c, raizRepo)
-    const nasPastas = (c: string) => pastas.some((p) => c === p || dentro(c, p))
-    const tocados = resolvidosNoCd.filter(noRepo)
-    const cwdNoRepo = cwdDoComando !== undefined && noRepo(cwdDoComando)
-    if (!tocados.length && !cwdNoRepo) continue
+    const noRepo = (c: string): boolean => c === raizRepo || dentro(c, raizRepo)
+    const nasPastas = (c: string): boolean => pastas.some((p) => c === p || dentro(c, p))
+    const tocados = [...resolvidosDeEscrita, ...pastasSemCaminho].filter(noRepo)
+    if (!tocados.length) continue
     if (classificar(ferramenta, entrada, { gitFetch: true }).classe === 'livre') continue
-    if (ferramenta === 'Bash' && ehComandoDeTeste(String(entrada.command ?? ''), ctx.comandosDeTeste ?? [])) continue
-    const foraDaEscrita = tocados.filter((c) => !nasPastas(c))
-    // Sem caminho nenhum no comando, vale a pasta onde ele roda. Um comando que só cita caminhos fora do
-    // repositório (`php /home/jean/atividades/x/prova.php`) é julgado por eles: o que ele escrever no Ctrle fora
-    // das pastas ainda para no `consolidar` e no pre-commit.
-    const semCaminho = !resolvidosNoCd.length && cwdNoRepo && !nasPastas(cwdDoComando!)
-    if (foraDaEscrita.length || semCaminho) {
-      return `no repositório ${er.nome} só se escreve em ${er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/') + '/').join(', ')} — o resto dele é de outra equipe; leia à vontade, escreva só ali`
+    if (ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx)) continue
+    if (tocados.some((c) => !nasPastas(c))) {
+      const onde = er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/') + '/').join(', ')
+      // 14/11 (E1): recusa de forma — o certo é escrever dentro das pastas liberadas (pelo caminho absoluto, que não depende do cd).
+      return recusaDeForma(
+        `no repositório ${er.nome} só se escreve em ${onde} — o resto dele é de outra equipe; leia à vontade, escreva só ali`,
+        `escreva só dentro de ${pastas.map((p) => `${p}/`).join(' ou ')} (de preferência pelo caminho absoluto); o que precisaria mudar fora dali, relate`
+      )
     }
   }
 
   if (ctx.multiRepo) {
     for (const seg of segmentos) {
       if (argumentosDoGitPush(seg) && /(^|\s)-C\s/.test(seg.linha)) {
-        return 'git push com -C para outro repositório — a proteção da branch vale para a pasta desta sessão; publique pela ferramenta da Arquiteta ou de dentro do repositório'
+        return recusaDePiso(
+          'git push com -C para outro repositório — a proteção da branch vale para a pasta desta sessão; publique pela ferramenta da Arquiteta ou de dentro do repositório'
+        )
       }
     }
   }
   return null
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E7): é o teste do projeto? A mesma régua de sempre (`ehComandoDeTeste`), mais as duas formas
+ * que o revisor e o observador escrevem de verdade e eram recusadas: a cauda `; echo "EXIT=$?"` e o `cd <repositório do projeto> &&`
+ * na frente. "Repositório do projeto" é a pasta da sessão (e o que há dentro dela) e as raízes dos repositórios que o ctx declara;
+ * sem nenhuma delas, o `cd` na frente segue recusado.
+ */
+function ehTesteDoProjeto(
+  comando: string,
+  ctx: { cwd?: string; comandosDeTeste?: readonly string[]; raizesSomenteLeitura?: string[]; escritaRestrita?: { raiz: string }[] }
+): boolean {
+  const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
+  const pastasDoProjeto = [...(cwd ? [cwd] : []), ...(ctx.raizesSomenteLeitura ?? []), ...(ctx.escritaRestrita ?? []).map((e) => e.raiz)].map(normalizar)
+  return ehComandoDeTeste(comando, ctx.comandosDeTeste ?? [], undefined, { cwd, pastasDoProjeto })
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E2): o comando com `$X`, `${X}` e `"$X"` trocados pelo valor quando `X=<literal>` veio
+ * antes, sozinho, no comando de fora. Dos 12 bloqueios "Ctrle só em api/v1" do dev na semana, 4 eram `$P` não resolvida; e `F=/etc/
+ * passwd; cat "$F"` passava o chão sem ninguém ver o `/etc/passwd`.
+ *
+ * Só se grava o que CERTAMENTE vale no resto da linha, e na dúvida o `$X` fica como estava (opaco, como sempre foi):
+ *  - a atribuição está sozinha no trecho (`X=1 cmd` é ambiente do `cmd`, não variável do shell), no comando de fora (não dentro de
+ *    `( … )`, `{ … }`, `$( … )`), não é condicional (depois de `&&`/`||`, ou depois de `if`/`for`/`while`/`case`…), nem roda num
+ *    subshell (trecho de pipe ou de `&`);
+ *  - o valor é literal (sem `$`, crase, barra nem operador do shell: `;|&<>()#` mudariam a leitura do resto da linha);
+ *  - o nome não aparece de novo, solto, entre a atribuição e o uso (`read X`, `for X in`, `export X=$(…)`, `eval 'X=…'`,
+ *    `${X:=…}`…) — se aparece, dali em diante não se troca mais nada.
+ * O corpo de heredoc fica como está (é dado, ou é lido por outro shell).
+ */
+export function resolverAtribuicoes(comando: string): string {
+  if (!comando.includes('$') || !/[A-Za-z_]\w*=/.test(comando)) return comando
+  const { declaracoes, corpos } = declaracoesDoTopo(comando)
+  const gravadas: Array<{ nome: string; valor: string; inicio: number; fim: number }> = []
+  for (const d of declaracoes) {
+    if (d.aposControle || d.antes === '&&' || d.antes === '||' || d.depois === '|' || d.depois === '|&' || d.depois === '&') continue
+    for (const a of atribuicoesLiterais(comando.slice(d.inicio, d.fim)) ?? []) {
+      if (a.valor !== null) gravadas.push({ nome: a.nome, valor: a.valor, inicio: d.inicio, fim: d.fim })
+    }
+  }
+  if (!gravadas.length) return comando
+
+  const nomes = new Set(gravadas.map((g) => g.nome))
+  // Onde cada nome volta a aparecer SOLTO (sem `$`), fora da própria atribuição gravada: dali em diante o valor não é mais certo.
+  const sujos = new Map<string, number[]>()
+  for (const nome of nomes) {
+    const re = new RegExp(`(?<![\\w$])${nome}(?!\\w)`, 'g')
+    for (const m of comando.matchAll(re)) {
+      const p = m.index!
+      const usoComChaves = comando.slice(p - 2, p) === '${' && !/^\w*:?=/.test(comando.slice(p + nome.length))
+      if (usoComChaves) continue
+      if (gravadas.some((g) => g.nome === nome && p >= g.inicio && p < g.fim)) continue
+      sujos.set(nome, [...(sujos.get(nome) ?? []), p])
+    }
+  }
+  const valorEm = (nome: string, p: number): string | null => {
+    const g = gravadas.filter((x) => x.nome === nome && x.fim <= p).pop()
+    if (!g) return null
+    if ((sujos.get(nome) ?? []).some((s) => s >= g.fim && s < p)) return null
+    return g.valor
+  }
+
+  let saida = ''
+  let aspa: string | null = null
+  for (let i = 0; i < comando.length; i++) {
+    const corpo = corpos.find(([ini]) => ini === i)
+    if (corpo && !aspa) {
+      saida += comando.slice(corpo[0], corpo[1])
+      i = corpo[1] - 1
+      continue
+    }
+    const c = comando[i]!
+    if (aspa === "'") {
+      if (c === "'") aspa = null
+      saida += c
+      continue
+    }
+    if (c === '\\' && i + 1 < comando.length) {
+      saida += c + comando[i + 1]
+      i++
+      continue
+    }
+    if (c === "'" && !aspa) aspa = "'"
+    else if (c === '"') aspa = aspa === '"' ? null : '"'
+    if (c === '$') {
+      const m = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(comando.slice(i))
+      const nome = m ? (m[1] ?? m[2])! : ''
+      const valor = m && nomes.has(nome) ? valorEm(nome, i) : null
+      if (m && valor !== null) {
+        saida += valor
+        i += m[0].length - 1
+        continue
+      }
+    }
+    saida += c
+  }
+  return saida
+}
+
+/** Valor que pode ser trocado no lugar do `$X` sem mudar a leitura do resto da linha (nem aspas, nem barra, nem operador). */
+const VALOR_SUBSTITUIVEL = /^[^'"\\$`;|&<>()#\n]*$/
+const PALAVRAS_DE_CONTROLE = /^(?:if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|coproc)$/
+
+type Declaracao = { inicio: number; fim: number; antes: string; depois: string; aposControle: boolean }
+
+/** O `{` abre um grupo (e não é `${`, `{a,b}` nem `{}`) quando está onde começa um comando. */
+function emPosicaoDeComando(texto: string, i: number): boolean {
+  const antes = texto.slice(0, i).replace(/[ \t]+$/, '')
+  return !antes || /[;&|({\n]$/.test(antes) || /(?:^|\s)(?:then|do|else)$/.test(antes)
+}
+
+/**
+ * As declarações do comando de FORA (separadas por `;`, `&&`, `||`, `|`, `&` e quebra de linha fora de aspas, de grupos e de
+ * substituições), com o separador antes e depois de cada uma, e os corpos de heredoc (`[início, fim)`), que não são declaração.
+ */
+function declaracoesDoTopo(texto: string): { declaracoes: Declaracao[]; corpos: Array<[number, number]> } {
+  const declaracoes: Declaracao[] = []
+  const corpos: Array<[number, number]> = []
+  const pilha: string[] = []
+  const heredocs: Array<{ delim: string; tira: boolean }> = []
+  let aspa: string | null = null
+  let inicio = 0
+  let antes = ''
+  let controle = false
+  const fechar = (fim: number, sep: string): void => {
+    if (pilha.length) return
+    const primeira = /^\s*([A-Za-z_][\w-]*)/.exec(texto.slice(inicio, fim))?.[1] ?? ''
+    if (PALAVRAS_DE_CONTROLE.test(primeira)) controle = true
+    declaracoes.push({ inicio, fim, antes, depois: sep, aposControle: controle })
+    antes = sep
+    inicio = fim + sep.length
+  }
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa === "'") {
+      if (c === "'") aspa = null
+      continue
+    }
+    if (aspa === '"') {
+      if (c === '\\') i++
+      else if (c === '"') aspa = null
+      continue
+    }
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (c === "'" || c === '"') {
+      aspa = c
+      continue
+    }
+    if (c === '#' && (i === 0 || /[\s;&|(]/.test(texto[i - 1]!))) {
+      while (i + 1 < texto.length && texto[i + 1] !== '\n') i++
+      continue
+    }
+    if (c === '<' && texto[i + 1] === '<' && texto[i + 2] !== '<') {
+      const m = /^<<(-?)[ \t]*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_][\w.-]*))/.exec(texto.slice(i))
+      if (m) {
+        heredocs.push({ delim: m[2] ?? m[3] ?? m[4] ?? '', tira: m[1] === '-' })
+        i += m[0].length - 1
+        continue
+      }
+    }
+    if (c === '\n') {
+      fechar(i, '\n')
+      if (heredocs.length) {
+        let p = i + 1
+        for (const h of heredocs) {
+          const ini = p
+          let fimDoCorpo = texto.length
+          let depois = texto.length
+          while (p < texto.length) {
+            const nl = texto.indexOf('\n', p)
+            const linha = texto.slice(p, nl < 0 ? texto.length : nl)
+            if ((h.tira ? linha.replace(/^\t+/, '') : linha) === h.delim) {
+              fimDoCorpo = p
+              depois = nl < 0 ? texto.length : nl + 1
+              break
+            }
+            p = nl < 0 ? texto.length : nl + 1
+          }
+          corpos.push([ini, fimDoCorpo])
+          p = depois
+        }
+        heredocs.length = 0
+        if (!pilha.length) inicio = p
+        i = p - 1
+      }
+      continue
+    }
+    if (c === '(') {
+      pilha.push('(')
+      continue
+    }
+    if (c === ')') {
+      if (pilha[pilha.length - 1] === '(') pilha.pop()
+      continue
+    }
+    if (c === '{' && /\s/.test(texto[i + 1] ?? '') && emPosicaoDeComando(texto, i)) {
+      pilha.push('{')
+      continue
+    }
+    if (c === '}' && pilha[pilha.length - 1] === '{' && /[\s;]/.test(texto[i - 1] ?? ' ')) {
+      pilha.pop()
+      continue
+    }
+    if (c === ';' || c === '&' || c === '|') {
+      // `&>`, `>&2`, `2>&1`: o `&` é de redirecionamento, não separa nada
+      if (c === '&' && (texto[i + 1] === '>' || /[<>]/.test(texto[i - 1] ?? ''))) continue
+      let sep: string = c
+      if ((c === '&' || c === '|') && texto[i + 1] === c) sep = c + c
+      else if (c === '|' && texto[i + 1] === '&') sep = '|&'
+      else if (c === ';' && texto[i + 1] === ';') sep = ';;'
+      fechar(i, sep)
+      i += sep.length - 1
+    }
+  }
+  fechar(texto.length, '')
+  return { declaracoes, corpos }
+}
+
+/**
+ * As atribuições de uma declaração que é SÓ atribuição (`A=1 B='x y'`), com o valor literal de cada uma — `null` no valor quando ele
+ * não é literal (`$(…)`, `$Y`, barra…) ou não pode ser trocado no lugar do `$X`. `null` no todo quando a declaração tem um comando.
+ */
+function atribuicoesLiterais(texto: string): Array<{ nome: string; valor: string | null }> | null {
+  const t = texto.trim()
+  if (!t) return null
+  const saida: Array<{ nome: string; valor: string | null }> = []
+  let i = 0
+  while (i < t.length) {
+    const m = /^([A-Za-z_]\w*)=/.exec(t.slice(i))
+    if (!m) return null
+    i += m[0].length
+    let valor = ''
+    let literal = true
+    while (i < t.length && !/\s/.test(t[i]!)) {
+      const c = t[i]!
+      if (c === "'") {
+        const f = t.indexOf("'", i + 1)
+        if (f < 0) return null
+        valor += t.slice(i + 1, f)
+        i = f + 1
+        continue
+      }
+      if (c === '"') {
+        let j = i + 1
+        while (j < t.length && t[j] !== '"') {
+          if (t[j] === '\\' || t[j] === '$' || t[j] === '`') literal = false
+          if (t[j] === '\\') j++
+          valor += t[j] ?? ''
+          j++
+        }
+        if (j >= t.length) return null
+        i = j + 1
+        continue
+      }
+      if (c === '$' && t[i + 1] === '(') {
+        literal = false
+        let nivel = 0
+        let j = i + 1
+        for (; j < t.length; j++) {
+          if (t[j] === '(') nivel++
+          else if (t[j] === ')' && --nivel === 0) break
+        }
+        i = j + 1
+        continue
+      }
+      if (c === '`') {
+        literal = false
+        const f = t.indexOf('`', i + 1)
+        if (f < 0) return null
+        i = f + 1
+        continue
+      }
+      if (/[;&|<>()]/.test(c)) return null
+      if (c === '\\' || c === '$') literal = false
+      valor += c
+      i++
+    }
+    saida.push({ nome: m[1]!, valor: literal && VALOR_SUBSTITUIVEL.test(valor) ? valor : null })
+    while (i < t.length && /\s/.test(t[i]!)) i++
+  }
+  return saida
 }
 
 /** `~/x` só é o chão quando a raiz É o home POSIX — o caso do host remoto
@@ -1584,6 +1980,8 @@ function avaliarRegrasDosRepositorios(
  * usuário está FORA dela; expandir para a raiz ali seria mentira, então o
  * caminho vira sentinela e estaciona. */
 function expandirTil(caminho: string, raiz: string): string {
+  // 14/11 (E8): `$HOME/…` é o mesmo lugar que `~/…`. Antes ele nem era absoluto, e `cat $HOME/../../etc/passwd` passava o chão.
+  caminho = caminho.replace(/^\$(?:HOME|\{HOME\})(?=[/\\]|$)/, '~')
   if (!/^~(?:[/\\]|$)/.test(caminho)) return caminho
   if (/^\/(?:home\/[^/]+|root)$/.test(raiz)) return raiz + caminho.slice(1)
   return `/~${caminho.slice(1)}`
@@ -1593,13 +1991,27 @@ function absoluto(t: string): boolean {
   return (
     /^\/(?:[^\s/]|$)/.test(t) ||
     /^~(?:[/\\]|$)/.test(t) ||
+    /^\$(?:HOME|\{HOME\})(?:[/\\]|$)/.test(t) ||
     /^[A-Za-z]:[\\/]/.test(t) ||
     t.startsWith('\\\\')
   )
 }
 
+/**
+ * O caminho relativo sobe acima da pasta onde começa? `../x`, e (14/11, E8) também `..` sozinho e `src/../../x` — antes só o que
+ * COMEÇAVA com `../` contava, e `cat src/../../../../etc/passwd` passava como relativo "dentro por construção". Só chega aqui o que
+ * não deu para resolver contra a pasta do trecho (`resolverSubida`).
+ */
 function subidaRelativa(t: string): boolean {
-  return /^\.\.[/\\]/.test(t)
+  if (/^\.\.[/\\]/.test(t)) return true
+  if (absoluto(t) || /\s/.test(t)) return false
+  let nivel = 0
+  for (const parte of t.split(/[/\\]/)) {
+    if (parte === '..') {
+      if (--nivel < 0) return true
+    } else if (parte && parte !== '.') nivel++
+  }
+  return false
 }
 
 /**

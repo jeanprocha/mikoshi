@@ -191,5 +191,56 @@ console.log('\n(5) ponto 4: a publicação não provada tem motivo')
   ok('a conferência que falhou (rodou, mas não bateu)', A.motivoDaPublicacaoNaoProvada({ passos: [passo(1, 'rodou')], conferencias: [passo(1, 'rodou'), conf] }) === 'os passos rodaram, mas a conferência 2 falhou (GET /versao)')
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Ponto 5 (docs/AVALIACAO-PONTO-5-FERRAMENTAS.md): as ferramentas pequenas (o envelope está nas suítes do envelope e do risco).
+console.log('\n(6) ponto 5: retentativa, fixture, dúvida, correção herdada, provas/ e caminho do observador')
+{
+  const I = await empacotar('src/main/agentes/impasse.ts', 'impasse.mjs')
+  // A retentativa leva o veredito e a verificação que falhou.
+  const x = atividade('retentativa', { fases: [{ numero: 1, nome: 'E-mails', instrucao: 'faça', teste: 't', estado: 'em-curso', tentativa: 1 }] })
+  const m = x.svc.marcarFase(1, 'falhou', 'o vue-tsc acusou 2 erros nas fixtures de ClienteCard.test.ts:40 (campo emailNfe)', 'nada')
+  const fase = x.ler().fases[0]
+  ok('marcarFase "falhou" guarda o veredito da tentativa em ultimaFalha', m.ok && fase.tentativa === 2 && fase.ultimaFalha?.tentativa === 1 && fase.ultimaFalha.veredito.includes('emailNfe'), JSON.stringify(fase))
+  const pastaFases = join(x.raiz, 'fases')
+  mkdirSync(pastaFases, { recursive: true })
+  writeFileSync(join(pastaFases, 'verificacao-fase-1.depois.json'), JSON.stringify({ numero: 1, resultados: [{ comando: 'npx vue-tsc --noEmit', codigo: 2, linhas: ['src/x.test.ts(40,7): error TS2741: emailNfe is missing'] }] }))
+  const bloco = T.blocoDaTentativaAnterior(pastaFases, { ...fase, verificacao: { nova_falha: true, resumo: '', novas: [{ comando: 'npx vue-tsc --noEmit', codigo: 2 }] } })
+  ok('blocoDaTentativaAnterior: o veredito e as últimas linhas da verificação que falhou', bloco.includes('A tentativa 1 desta fase falhou') && bloco.includes('emailNfe') && bloco.includes('error TS2741'), bloco)
+  ok('...e nada na primeira tentativa', T.blocoDaTentativaAnterior(pastaFases, { numero: 1, tentativa: 1 }) === '')
+  // A fixture de tipo não é "teste além do decidido".
+  const diff = [
+    'diff --git a/src/a.test.ts b/src/a.test.ts', '--- a/src/a.test.ts', '+++ b/src/a.test.ts', '@@ -1 +1,2 @@', "+  emailNfe: 'x@y.z',",
+    'diff --git a/src/b.test.ts b/src/b.test.ts', '--- a/src/b.test.ts', '+++ b/src/b.test.ts', '@@ -1 +1,2 @@', "+it('mostra o e-mail fiscal', () => {})"
+  ].join('\n')
+  const extras = T.arquivosDeTesteForaDoDecidido(['src/a.test.ts', 'src/b.test.ts', 'src/c.test.ts'], { arquivo: 'src/d.test.ts' }, diff)
+  ok('fixture ajustada (sem caso novo) não conta; caso novo conta; arquivo fora do diff conta como antes', extras.join(',') === 'src/b.test.ts,src/c.test.ts', JSON.stringify(extras))
+  ok('diffAcrescentaCasoDeTeste reconhece it(, test(, function test e #[Test]', T.diffAcrescentaCasoDeTeste("+  test('x', () => {})") && T.diffAcrescentaCasoDeTeste('+    public function test_cep(): void') && T.diffAcrescentaCasoDeTeste('+    #[Test]') && !T.diffAcrescentaCasoDeTeste("+  emailNfe: 'x@y.z',\n-  nome: 'a',"))
+  // A dúvida fora da primeira linha.
+  ok('relatoDeDuvida: "DÚVIDA:" numa linha das 6 primeiras vale (a fase 3 dos dois e-mails)', I.relatoDeDuvida('Antes de editar, há uma contradição entre a instrução e o teste decidido.\n\nDÚVIDA: posso ajustar a fixture do ClienteCard?') && !I.relatoDeDuvida('Fiz a fase.\nSem dúvida, o teste passou.'))
+  // A fase de correção herda o comoProvar e o repositório.
+  const ativa = { fases: [{ numero: 2, atende: ['C3'], comoProvar: 'GET /clientes/12 devolve emailNfe', repositorio: 'Ctrle7Api' }] }
+  const repos = [{ nome: 'Ctrle7Api', pasta: '/r/api' }, { nome: 'Ctrle7Web', pasta: '/r/web' }]
+  const h = A.completarFasesDeCorrecao([{ instrucao: 'corrija o C3', atende: ['C3'] }], ativa, repos)
+  ok('completarFasesDeCorrecao: comoProvar e repositório da fase que atende o mesmo critério, com a nota', h.fases[0].comoProvar === ativa.fases[0].comoProvar && h.fases[0].repositorio === 'Ctrle7Api' && h.notas.length === 2, JSON.stringify(h))
+  const pelosArquivos = A.completarFasesDeCorrecao([{ instrucao: 'ajuste src/componentes/ClienteCard.vue', atende: ['C9'] }], ativa, repos, (c) => c.replace(/\\/g, '/').startsWith('/r/web/'))
+  ok('...sem fase irmã, o repositório sai dos arquivos citados quando só um os tem', pelosArquivos.fases[0].repositorio === 'Ctrle7Web' && !pelosArquivos.fases[0].comoProvar, JSON.stringify(pelosArquivos))
+  const ambiguo = A.completarFasesDeCorrecao([{ instrucao: 'ajuste README.md', atende: ['C9'] }], ativa, repos, () => true)
+  ok('...e sem fonte única nada é inventado', !ambiguo.fases[0].repositorio && !ambiguo.notas.length)
+  // arquivos_mudados aceita a provas/ da atividade.
+  const proj = join(x.raiz, '..', '..', 'projetos', 'lab')
+  mkdirSync(proj, { recursive: true })
+  mkdirSync(join(x.raiz, 'provas'), { recursive: true })
+  writeFileSync(join(x.raiz, 'provas', 'medicao.txt'), 'x')
+  const desde = new Date(Date.now() - 60_000).toISOString()
+  const c1 = T.conferirArquivosMudados(proj, [join(x.raiz, 'provas', 'medicao.txt')], desde, join(x.raiz, 'provas'))
+  ok('conferirArquivosMudados aceita arquivo da provas/ da atividade', c1.ok && c1.arquivos[0] === 'provas/medicao.txt', JSON.stringify(c1))
+  ok('...sem a provas/ informada continua fora', !T.conferirArquivosMudados(proj, [join(x.raiz, 'provas', 'medicao.txt')], desde).ok)
+  // O observador recebe o caminho que existe com o mesmo nome.
+  const d = A.dicasDeCaminho(['cat src/components/ClienteCard.vue', 'grep -n x src/paginas/Inicio.vue:12'], '/r/web', (c) => c.replace(/\\/g, '/').endsWith('src/paginas/Inicio.vue'), () => ['src/componentes/ClienteCard.vue', 'src/paginas/Inicio.vue'])
+  ok('dicasDeCaminho: o caminho chutado ganha o que existe com o mesmo nome; o que existe não aparece', d.includes('`src/components/ClienteCard.vue` não existe') && d.includes('`src/componentes/ClienteCard.vue`') && !d.includes('Inicio.vue'), d)
+  ok('...e nada quando todos existem', A.dicasDeCaminho(['cat a/b.ts'], '/r', () => true) === '')
+  ok('o pedido do observador manda procurar pelo nome e traz a provas/', A.pedidoDoObservador('ver', ['ls'], '/r/web', '/r', [], '/home/x/atividades/s/provas').includes('procure UMA vez pelo NOME') && A.pedidoDoObservador('ver', ['ls'], '/r/web', '/r', [], '/home/x/atividades/s/provas').includes('Provas desta atividade'))
+}
+
 console.log(`\n${total - falhas}/${total} casos passaram`)
 process.exit(falhas ? 1 : 0)

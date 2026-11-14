@@ -112,8 +112,72 @@ function pwdParaRodar(comando: string): string {
  * texto mudou) nem passa pela guarda de cauda. `pasta` é o caminho absoluto do
  * repositório, para `$PWD` e ele valerem o mesmo (item 4).
  */
-export function ehComandoDeTeste(comando: string, extras: readonly string[] = [], pasta?: string): boolean {
-  return comandoDeTesteParaRodar(comando, extras, pasta) !== null
+export function ehComandoDeTeste(comando: string, extras: readonly string[] = [], pasta?: string, opcoes?: OpcoesDoTeste): boolean {
+  if (comandoDeTesteParaRodar(comando, extras, pasta) !== null) return true
+  // 14/11 (ponto 5 da avaliação da semana, E7): o núcleo, sem a cauda de status e sem o `cd` para o repositório.
+  const nucleo = nucleoDoTeste(comando, opcoes)
+  return nucleo !== null && comandoDeTesteParaRodar(nucleo.comando, extras, nucleo.pasta ?? pasta) !== null
+}
+
+/**
+ * Onde o comando roda, para o `cd <repositório> &&` da frente (E7): a pasta da sessão (para o `cd` relativo) e as pastas que são
+ * "repositório do projeto" — a da sessão e as raízes dos repositórios que o ambiente declara. Sem elas, o `cd` na frente reprova.
+ */
+export type OpcoesDoTeste = { cwd?: string; pastasDoProjeto?: readonly string[] }
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E7): 7 dos 61 bloqueios "só lê" do revisor e do observador eram o TESTE do projeto escrito
+ * como se escreve no terminal — com a cauda `; echo "EXIT=$?"` (para ver o código de saída) ou com `cd <repositório> &&` na frente
+ * (num projeto de vários repositórios, é como se entra em cada um). O núcleo é o mesmo teste; o que se aceita em volta dele é só:
+ *  - na frente, UM `cd <pasta>` + `&&`, com a pasta sem variável nem aspas abertas, resolvida contra `cwd` e DENTRO de um
+ *    repositório do projeto (`pastasDoProjeto`) — o `$PWD` e o caminho do declarado passam a valer para ela;
+ *  - atrás, `; echo …$?…` só com texto simples e `$?` (e o `2>&1` logo antes dela, se houver).
+ * Qualquer outra cauda continua reprovando — `| tail`, `| tee`, `&& rm` (`CAUDA_PROIBIDA` vale para o núcleo). `null` quando não
+ * sobra nada a tirar.
+ */
+function nucleoDoTeste(comando: string, opcoes?: OpcoesDoTeste): { comando: string; pasta?: string } | null {
+  let c = normalizar(comando)
+  let pasta: string | undefined
+  let mudou = false
+  const cd = /^cd\s+("[^"$`\\]+"|'[^']+'|[\w@%+.,/~-]+)\s*&&\s*/.exec(c)
+  if (cd) {
+    const alvo = cd[1]!.replace(/^["']|["']$/g, '')
+    const resolvido = resolverPasta(alvo, opcoes?.cwd)
+    const projeto = (opcoes?.pastasDoProjeto ?? []).map((p) => normalizarCaminho(p))
+    if (!resolvido || !projeto.some((p) => resolvido === p || resolvido.startsWith(`${p}/`))) return null
+    pasta = resolvido
+    c = c.slice(cd[0].length)
+    mudou = true
+  }
+  const eco = /\s*;\s*echo(?:\s+(?:"(?:[^"`\\$]|\$\?)*"|(?:[\w=:.,/-]|\$\?)+))+\s*$/.exec(c)
+  if (eco && eco[0].includes('$?')) {
+    c = c.slice(0, eco.index)
+    // com a cauda de status, o `2>&1` logo antes dela (juntar o erro à saída) também sai — só duplica um descritor
+    c = c.replace(/\s+2>&1\s*$/, '')
+    mudou = true
+  }
+  return mudou && c.trim() ? { comando: c.trim(), pasta } : null
+}
+
+/** A pasta do `cd`, absoluta e normalizada: o absoluto como está, o relativo contra `cwd`. `~` e sem `cwd`: não sei. */
+function resolverPasta(alvo: string, cwd?: string): string | null {
+  if (alvo.startsWith('/')) return normalizarCaminho(alvo)
+  if (!cwd || alvo.startsWith('~')) return null
+  return normalizarCaminho(`${cwd}/${alvo}`)
+}
+
+/** Separadores e `.`/`..` resolvidos, sem tocar o disco. */
+function normalizarCaminho(bruto: string): string {
+  const pilha: string[] = []
+  for (const parte of bruto.replace(/\\/g, '/').split('/')) {
+    if (parte === '.' || (parte === '' && pilha.length)) continue
+    if (parte === '..') {
+      if (pilha.length > 1) pilha.pop()
+      continue
+    }
+    pilha.push(parte)
+  }
+  return pilha.join('/') || '/'
 }
 
 /**

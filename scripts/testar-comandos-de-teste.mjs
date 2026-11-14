@@ -230,6 +230,40 @@ linha('AQ: o ambiente que DECLARA o campo manda sozinho', comandosDeclarados({ d
 linha('AQ: ambiente com a lista vazia declarada vale como declarada (vazia)', comandosDeclarados({ desenvolvimento: { comandosDeTeste: [DOCKER] }, homologacao: { comandosDeTeste: [] } }, 'homologacao').join(' · '), '')
 linha('AQ: nada declarado em lugar nenhum → vazio', comandosDeclarados({ homologacao: { host: 'x' } }, 'homologacao').join(' · '), '')
 
+// 14/11 (ponto 5 da avaliação da semana, E7): o teste do projeto escrito como no terminal — com a cauda `; echo "EXIT=$?"` ou com
+// `cd <repositório do projeto> &&` na frente — continua sendo o teste. O `cd` só vale para pasta do projeto (com `pastasDoProjeto`).
+console.log('\nE7: cauda de status e cd para o repositório do projeto')
+const PROJETO = { cwd: '/home/jean/projetos/rein', pastasDoProjeto: ['/home/jean/projetos/rein', '/home/jean/projetos/rein/Ctrle'] }
+function casoCom(descricao, comando, extras, opcoes, esperado) {
+  const veio = ehComandoDeTeste(comando, extras, undefined, opcoes)
+  if (veio === esperado) console.log(`  ✓ ${descricao}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${descricao} — comando ${JSON.stringify(comando)}, esperava ${esperado}, veio ${veio}`)
+  }
+}
+caso('E7: npm test; echo "EXIT=$?"', 'npm test; echo "EXIT=$?"', [], true)
+caso('E7: npm test 2>&1; echo "EXIT=$?"', 'npm test 2>&1; echo "EXIT=$?"', [], true)
+caso('E7: npm test; echo EXIT=$?', 'npm test; echo EXIT=$?', [], true)
+caso('E7: pytest -k x; echo "saiu com $?"', 'pytest -k x; echo "saiu com $?"', [], true)
+caso('E7: declarado (docker) com a cauda de status', `${DOCKER} --filter=X; echo "EXIT=$?"`, [DOCKER], true)
+casoCom('E7: cd <subpasta do projeto> && npm test', 'cd Ctrle7Web && npm test', [], PROJETO, true)
+casoCom('E7: cd <caminho absoluto do projeto> && php artisan test; echo "EXIT=$?"', 'cd /home/jean/projetos/rein/Ctrle7Api && php artisan test; echo "EXIT=$?"', [], PROJETO, true)
+casoCom('E7: cd para o repositório e o declarado com $PWD vale pela pasta do cd', `cd /home/jean/projetos/rein/Ctrle7Api && ${DOCKER_PWD}`, [DOCKER], PROJETO, true)
+// o que continua recusado
+caso('E7: echo sem $? não é cauda de status', 'npm test; echo pronto', [], false)
+caso('E7: cauda de status com substituição', 'npm test; echo "$(touch x) $?"', [], false)
+caso('E7: cauda de status e mais um comando', 'npm test; echo "EXIT=$?"; rm -rf x', [], false)
+caso('E7: pipe antes da cauda de status', 'npm test | tee x; echo "EXIT=$?"', [], false)
+caso('E7: | tail continua recusado (decisão de 22/10)', 'npm test 2>&1 | tail -20', [], false)
+caso('E7: cd sem as pastas do projeto não vira teste', 'cd /home/jean/projetos/rein && npm test', [], false)
+casoCom('E7: cd para fora do projeto', 'cd /home/jean/outro && npm test', [], PROJETO, false)
+casoCom('E7: cd com .. que sai do projeto', 'cd ../.. && npm test', [], PROJETO, false)
+casoCom('E7: cd com variável', 'cd "$X" && npm test', [], PROJETO, false)
+casoCom('E7: cd e algo que não é teste', 'cd Ctrle7Web && npm run build', [], PROJETO, false)
+casoCom('E7: dois cd na frente', 'cd a && cd b && npm test', [], PROJETO, false)
+casoCom('E7: cd com ; em vez de &&', 'cd Ctrle7Web; npm test', [], PROJETO, false)
+
 rmSync(DIST_TESTE, { recursive: true, force: true })
 console.log(falhas === 0 ? '\nTudo certo.\n' : `\n${falhas} falha(s).\n`)
 process.exit(falhas === 0 ? 0 : 1)

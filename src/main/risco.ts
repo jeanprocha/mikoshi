@@ -241,8 +241,10 @@ export const PSEUDO_DISPOSITIVO =
 // (raiz + `leituraExtra`), não daqui: o `php -l` em si só lê.
 const ARG_LEITURA = String.raw`(?:"[^"]*"|'[^']*'|[^\s|;&<>\`()]+)`
 const ARQ_PHP_L = String.raw`(?:"[^"\-][^"]*"|'[^'\-][^']*'|[^\s|;&<>\`()\-][^\s|;&<>\`()]*)`
+// 14/11 (ponto 5 da avaliação da semana, E6): `sed` entra sem o `-n` — sem `-i` e sem os comandos que gravam ou executam (`w`, `W`,
+// `e`), ele só imprime, e quem decide isso é `ehSedLeitura`, palavra por palavra (2 bloqueios do observador na semana).
 const LEITURA_PURA = new RegExp(
-  String.raw`^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed\s+-n|jq|cut|tr|basename|dirname|realpath|readlink|crontab\s+(?:-u\s+\S+\s+)?-l)\b`,
+  String.raw`^(?:ls|dir|pwd|cd|cat|type|head|tail|find|findstr|grep|rg|wc|echo|whoami|hostname|date|which|where|tree|du|df|ps|top|env|printenv|man|help|history|stat|file|diff|sort|uniq|awk|sed|jq|cut|tr|basename|dirname|realpath|readlink|crontab\s+(?:-u\s+\S+\s+)?-l)\b`,
   'i'
 )
 
@@ -264,8 +266,9 @@ const PHP_LEITURA = new RegExp(
  *  - `<programa> --version` (e o `-v`/`-V` que cada um aceita): o ambiente de execução é a pergunta mais comum do
  *    observador antes de qualquer teste, e `node --version`/`npm --version` estacionavam.
  */
+// 14/11 (E6): `command -v <nome>` (e `-V`) só diz onde o programa está — `command <prog>` sem a opção EXECUTA, e fica de fora.
 const LEITURA_EXATA = new RegExp(
-  String.raw`^(?:(?:id|groups)(?:\s+-[a-zA-Z]+)*(?:\s+[\w.-]+)?|umask(?:\s+-S)?|getent\s+group(?:\s+[\w.-]+)?|(?:md5sum|sha(?:1|224|256|384|512)sum|b2sum|cksum)(?:\s+${ARG_LEITURA})*|(?:node|npm|npx|pnpm|yarn|php|composer|git|docker|python3?|pip3?)\s+--version|(?:node|npm|npx|pnpm|yarn|php|docker)\s+-v|(?:python3?|composer)\s+-V)\s*$`
+  String.raw`^(?:(?:id|groups)(?:\s+-[a-zA-Z]+)*(?:\s+[\w.-]+)?|umask(?:\s+-S)?|getent\s+group(?:\s+[\w.-]+)?|(?:md5sum|sha(?:1|224|256|384|512)sum|b2sum|cksum)(?:\s+${ARG_LEITURA})*|(?:node|npm|npx|pnpm|yarn|php|composer|git|docker|python3?|pip3?)\s+--version|(?:node|npm|npx|pnpm|yarn|php|docker)\s+-v|(?:python3?|composer)\s+-V|command\s+-[vV](?:\s+[\w.+-]+)+)\s*$`
 )
 
 const CMDLETS_LEITURA =
@@ -302,8 +305,10 @@ const CMDLETS_LEITURA =
 // branch -d x`, `git branch nova`, `git remote add …` e `git remote set-url …` passarem como "só consulta" — numa
 // sessão só de leitura, e num repositório SÓ LEITURA, isso era escrita liberada. Entraram `grep` e `ls-tree`
 // (a reavaliação da semana os listou como leitura barrada).
+// 14/11 (ponto 5 da avaliação da semana, E5): `git worktree list` só lista (7 bloqueios do revisor e do observador na semana);
+// `add`, `remove`, `prune`, `move` e `lock` continuam fora.
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|rev-parse|describe|blame|ls-files|ls-tree|ls-remote|grep|shortlog|check-ignore|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|rev-parse|describe|blame|ls-files|ls-tree|ls-remote|grep|shortlog|check-ignore|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list|worktree\s+list)\b/
 
 /**
  * O que faz um `git` de consulta ESCREVER ou EXECUTAR: `--output=<arquivo>` (diff/log gravam o resultado no arquivo) e
@@ -611,8 +616,69 @@ function psComOpcaoDeAmbiente(comando: string): boolean {
  */
 const PREFIXO_DE_AMBIENTE = /^(?:[A-Za-z_][A-Za-z0-9_]*=(?:"[^"]*"|'[^']*'|[^\s"']*)\s+)+(?=\S)/
 
-function semPrefixoDeAmbiente(trecho: string): string {
-  return trecho.replace(PREFIXO_DE_AMBIENTE, '')
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E2): as variáveis que mudam QUEM é executado ou O QUE o shell e os programas carregam —
+ * `PATH=/x:$PATH ls` roda o `ls` que estiver em /x, `LD_PRELOAD=/x/y.so cat a` injeta código no `cat`, `IFS` muda como o shell
+ * corta as palavras, `HOME`/`CDPATH` mudam para onde `~` e `cd` levam, `GIT_*` (`GIT_EXTERNAL_DIFF`, `GIT_SSH_COMMAND`,
+ * `GIT_CONFIG_PARAMETERS`…) executam comando no git, `BASH_ENV`/`ENV`/`PROMPT_COMMAND`/`PS4` executam no shell, e os `*OPT*`/`*PATH`
+ * dos interpretadores carregam código. Atribuí-las nunca é leitura — nem sozinha (`PATH=/x`), nem na frente de um comando de leitura
+ * (até aqui o prefixo saía sem olhar o nome, e `PATH=/x:$PATH ls` passava como `ls`). Exceção: `GIT_PAGER`/`PAGER` vazios ou `cat`,
+ * que só DESLIGAM o paginador (a forma que o techlead usa: `GIT_PAGER=cat git log`).
+ */
+const NOME_PERIGOSO =
+  /^(?:PATH|LD_\w*|DYLD_\w*|IFS|HOME|CDPATH|GIT_\w*|BASH_ENV|BASH_\w*|ENV|PROMPT_COMMAND|PS4|SHELLOPTS|BASHOPTS|SHELL|NODE_OPTIONS|NODE_PATH|PYTHON\w*|PERL5\w*|PERLLIB|RUBYOPT|RUBYLIB|PAGER|MANPAGER|LESSOPEN|LESSCLOSE|EDITOR|VISUAL)$/
+const PAGINADOR_DESLIGADO = /^(?:GIT_)?PAGER=(?:cat|""|'')?$/
+
+function atribuicaoPerigosa(atribuicao: string): boolean {
+  const nome = atribuicao.slice(0, atribuicao.indexOf('='))
+  return NOME_PERIGOSO.test(nome) && !PAGINADOR_DESLIGADO.test(atribuicao)
+}
+
+/** O trecho sem as atribuições do prefixo (`LC_ALL=C sort`), ou `null` quando alguma delas é de nome perigoso (E2). */
+function semPrefixoDeAmbiente(trecho: string): string | null {
+  const prefixo = PREFIXO_DE_AMBIENTE.exec(trecho)?.[0] ?? ''
+  if (prefixo && (palavrasDeShell(prefixo) ?? []).some(atribuicaoPerigosa)) return null
+  return trecho.slice(prefixo.length)
+}
+
+/**
+ * 14/11 (E2): o trecho é SÓ atribuição (`F=api/v1/x.php`, `N=3 M='a b'`, `R=$(git rev-parse --show-toplevel)`)? Numa sessão só
+ * de leitura isso é leitura: nada sai do shell. Vale quando todo valor é literal, ou referência a variável, ou substituição de
+ * comando que é leitura — e nenhum nome é perigoso (`NOME_PERIGOSO`). `null` quando o trecho tem um comando.
+ */
+function atribuicaoSoltaSoLeitura(t: string, opcoes: OpcoesRisco): boolean | null {
+  const palavras: string[] = []
+  let i = 0
+  while (i < t.length) {
+    const m = /^[A-Za-z_]\w*\+?=/.exec(t.slice(i))
+    if (!m) return null
+    let j = i + m[0].length
+    let aspa: string | null = null
+    let nivel = 0
+    for (; j < t.length; j++) {
+      const c = t[j]!
+      if (aspa) {
+        if (c === '\\' && aspa === '"') j++
+        else if (c === aspa) aspa = null
+        continue
+      }
+      if (c === '\\') {
+        j++
+        continue
+      }
+      if (c === "'" || c === '"') aspa = c
+      else if (c === '(') nivel++
+      else if (c === ')') nivel--
+      else if (nivel === 0 && /\s/.test(c)) break
+      else if (nivel === 0 && /[;&|<>`]/.test(c)) return null
+    }
+    if (aspa || nivel !== 0) return null
+    palavras.push(t.slice(i, j))
+    i = j
+    while (i < t.length && /\s/.test(t[i]!)) i++
+  }
+  if (!palavras.length) return null
+  return palavras.every((p) => !atribuicaoPerigosa(p.replace('+=', '=')) && substituicoesSaoLeitura(p.slice(p.indexOf('=') + 1), opcoes))
 }
 
 /** Apagar/mover arquivos: reversível SE conseguirmos identificar os alvos. */
@@ -704,6 +770,14 @@ function classificarComando(comando: string, opcoes: OpcoesRisco = {}): Classe {
     }
   }
 
+  // 14/11 (ponto 5 da avaliação da semana, E4): o que roda por substituição (`$(…)`, crase, `<(…)`) vale o que vale o comando de
+  // dentro — inclusive DENTRO de aspas duplas, onde o shell também o executa. Até aqui `echo "$(touch x)"` e `$(touch x)` sozinho
+  // passavam como leitura (o `echo` e o "literal" mandavam), e só o `rm`/`mv` lá dentro era pego, por acaso, pelo APAGA_OU_MOVE —
+  // que agora deixa de olhar o que está entre aspas.
+  if (!substituicoesSaoLeitura(limpo, opcoes)) {
+    return { classe: 'irreversivel', motivo: 'executa por substituição ($(…), crase ou <(…)) um comando que não é leitura' }
+  }
+
   // Um comando composto vale pelo pedaço mais arriscado. O pipe simples NÃO
   // separa aqui: `($f | Measure-Object)` é uma expressão só, e quebrá-la
   // deixava pedaços sem sentido que caíam no "não sei avaliar".
@@ -731,14 +805,19 @@ function classificarComando(comando: string, opcoes: OpcoesRisco = {}): Classe {
     // com `/dev/null` na lista de cópias. Cair fora do `if` devolve o trecho
     // à análise normal — inclusive ao ramo de remoção, que assim volta a ver
     // os alvos de verdade de um `rm a.txt 2>/dev/null`.
-    const redirecionado = parte.match(REDIRECIONA)
-    if (redirecionado && !PSEUDO_DISPOSITIVO.test(redirecionado[1])) {
+    // 14/11 (E4): `>`, `mv` e `rm` DENTRO de aspas são texto (`grep -n "a > b"`, `grep -rn "mv " src`) — 9 leituras do revisor e do
+    // observador barradas na semana. A busca é no trecho com as aspas mascaradas; o alvo, lido do original na mesma posição. O que
+    // entre aspas ESCREVE de verdade (o `print > "x"` do awk, o `w` do sed) é pego por `ehAwkLeitura`/`ehSedLeitura`.
+    const mascarada = mascararAspas(parte)
+    const redirecionado = mascarada.match(REDIRECIONA)
+    const alvoDoRedirecionamento = redirecionado ? (REDIRECIONA.exec(parte.slice(redirecionado.index))?.[1] ?? redirecionado[1]!) : null
+    if (alvoDoRedirecionamento !== null && !PSEUDO_DISPOSITIVO.test(alvoDoRedirecionamento)) {
       houveEscrita = true
-      caminhos.push(redirecionado[1])
+      caminhos.push(alvoDoRedirecionamento)
       continue
     }
 
-    if (APAGA_OU_MOVE.test(parte)) {
+    if (APAGA_OU_MOVE.test(mascarada)) {
       if (ALVO_RAIZ.test(parte) || ALVO_SISTEMA.test(parte)) {
         return { classe: 'irreversivel', motivo: 'apaga em caminho crítico ou por curinga amplo' }
       }
@@ -795,6 +874,10 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
   const pedacos: string[] = []
   let atual = ''
   let aspa: string | null = null
+  // 14/11 (ponto 5 da avaliação da semana, E6): grupos `( … )`, `{ …; }` e substituições `$( … )` não se cortam por dentro — o
+  // `( cd src && ls ) | wc -l` virava os pedaços `( cd src` e `ls ) | wc -l`, e nenhum dos dois era leitura (5 bloqueios na semana).
+  // O grupo inteiro é julgado depois pelo que tem dentro (`ehLeitura` → `classificarComando`).
+  const pilha: string[] = []
   for (let i = 0; i < texto.length; i++) {
     const c = texto[i]!
     if (aspa) {
@@ -814,7 +897,11 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
       atual += c + texto[++i]
       continue
     }
-    const sep = separadores.find((s) => texto.startsWith(s, i))
+    if (c === '(') pilha.push('(')
+    else if (c === ')' && pilha[pilha.length - 1] === '(') pilha.pop()
+    else if (c === '{' && /\s/.test(texto[i + 1] ?? '') && grupoAbreAqui(texto, i)) pilha.push('{')
+    else if (c === '}' && pilha[pilha.length - 1] === '{' && /[\s;]/.test(texto[i - 1] ?? ' ')) pilha.pop()
+    const sep = pilha.length ? undefined : separadores.find((s) => texto.startsWith(s, i))
     if (sep) {
       pedacos.push(atual)
       atual = ''
@@ -827,8 +914,135 @@ function dividirForaDeAspas(texto: string, separadores: string[]): string[] {
   return pedacos
 }
 
+/**
+ * O `{` em `i` abre um grupo de comandos (e não é `${x}`, `{a,b}`, `{}` do find nem o bloco do PowerShell depois de `)`)? Só
+ * quando está onde começa um comando: no início, depois de `;`, `&`, `|`, `(`, `{`, de quebra de linha, ou de `then`/`do`/`else`.
+ */
+function grupoAbreAqui(texto: string, i: number): boolean {
+  const antes = texto.slice(0, i).replace(/[ \t]+$/, '')
+  return !antes || /[;&|({\n]$/.test(antes) || /(?:^|\s)(?:then|do|else)$/.test(antes)
+}
+
+/**
+ * 14/11 (E4): o texto com o que está entre aspas (e o caractere escapado por `\`) trocado por `x`, do MESMO tamanho — para procurar
+ * redirecionamento e remoção só no que o shell interpreta, e ler o alvo do original na mesma posição.
+ */
+function mascararAspas(texto: string): string {
+  let saida = ''
+  let aspa: string | null = null
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa) {
+      if (aspa === '"' && c === '\\' && i + 1 < texto.length) {
+        saida += 'xx'
+        i++
+      } else if (c === aspa) {
+        aspa = null
+        saida += c
+      } else saida += 'x'
+      continue
+    }
+    if (c === '\\' && i + 1 < texto.length) {
+      saida += 'xx'
+      i++
+      continue
+    }
+    if (c === '"' || c === "'") aspa = c
+    saida += c
+  }
+  return saida
+}
+
+/**
+ * 14/11 (E4): os comandos que o texto roda por substituição — `$(…)` (fora de aspas simples, inclusive dentro de aspas duplas),
+ * crase e `<(…)`/`>(…)`. `null` quando uma delas não fecha (não sei o que roda). No PowerShell a crase é escape e a barra não é:
+ * quando o texto tem cara de cmdlet (`Get-Item`), só o `$(…)` conta.
+ */
+function substituicoesDe(texto: string): string[] | null {
+  const saida: string[] = []
+  const powerShell = /\b[A-Z][a-z]+-[A-Z][A-Za-z]+\b/.test(texto)
+  let aspa: string | null = null
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa === "'") {
+      if (c === "'") aspa = null
+      continue
+    }
+    if (c === '\\' && !powerShell) {
+      i++
+      continue
+    }
+    if (c === "'" && !aspa) {
+      aspa = "'"
+      continue
+    }
+    if (c === '"') {
+      aspa = aspa === '"' ? null : '"'
+      continue
+    }
+    const processo = (c === '<' || c === '>') && !aspa
+    if ((c === '$' || processo) && texto[i + 1] === '(') {
+      // `$((…))` é aritmética: não roda comando; um `$(` lá dentro é achado na sequência da varredura.
+      if (c === '$' && texto[i + 2] === '(') {
+        i += 2
+        continue
+      }
+      const fim = fechaParentese(texto, i + 1)
+      if (fim < 0) return null
+      saida.push(texto.slice(i + 2, fim))
+      i = fim
+      continue
+    }
+    if (c === '`' && !powerShell) {
+      let f = i + 1
+      while (f < texto.length && texto[f] !== '`') f += texto[f] === '\\' ? 2 : 1
+      if (f >= texto.length) return null
+      saida.push(texto.slice(i + 1, f))
+      i = f
+    }
+  }
+  return saida
+}
+
+/** O `)` que fecha o `(` em `abre`, pulando aspas e escapes; -1 quando não fecha. */
+function fechaParentese(texto: string, abre: number): number {
+  let nivel = 0
+  let aspa: string | null = null
+  for (let i = abre; i < texto.length; i++) {
+    const c = texto[i]!
+    if (aspa) {
+      if (aspa === '"' && c === '\\') i++
+      else if (c === aspa) aspa = null
+      continue
+    }
+    if (c === '\\') {
+      i++
+      continue
+    }
+    if (c === "'" || c === '"') aspa = c
+    else if (c === '(') nivel++
+    else if (c === ')' && --nivel === 0) return i
+  }
+  return -1
+}
+
+/** 14/11 (E4): todo comando que o texto roda por substituição é leitura? (Ver `substituicoesDe`.) */
+function substituicoesSaoLeitura(texto: string, opcoes: OpcoesRisco): boolean {
+  const internas = substituicoesDe(texto)
+  return internas !== null && internas.every((s) => classificarComando(s, opcoes).classe === 'livre')
+}
+
 function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
-  let t = semPrefixoDeAmbiente(trecho.trim())
+  // 14/11 (ponto 5 da avaliação da semana, E2): atribuição sozinha (`F=api/v1/x.php`, `R=$(git rev-parse --show-toplevel)`) não
+  // muda nada fora do shell — 22 bloqueios do revisor e do observador na semana. Menos os nomes perigosos (`NOME_PERIGOSO`). Vem
+  // antes do corte do prefixo, que leria o `R=$(git ` como prefixo de um comando `rev-parse …)`.
+  const atribuicaoSolta = atribuicaoSoltaSoLeitura(trecho.trim(), opcoes)
+  if (atribuicaoSolta !== null) return atribuicaoSolta
+
+  const semPrefixo = semPrefixoDeAmbiente(trecho.trim())
+  // 14/11 (E2): `PATH=/x:$PATH ls`, `LD_PRELOAD=/x/y.so cat a` — o prefixo de nome perigoso faz do `ls` outro programa.
+  if (semPrefixo === null) return false
+  let t = semPrefixo
   if (!t) return true
 
   // Literal solto de saída: 'CONTAS:', "Arquivos: {0}"
@@ -853,11 +1067,8 @@ function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
       .every((p) => ehLeitura(p, opcoes))
   }
 
-  // Parênteses de subexpressão: ($f | Measure-Object).Count
-  const sub = t.match(/^\(([\s\S]*)\)(?:\.\w+|\[\d+\])?\s*$/)
-  if (sub && !sub[1].includes('(')) t = sub[1].trim()
-
-  // Encadeamento: cada estágio precisa ser de leitura.
+  // Encadeamento: cada estágio precisa ser de leitura. 14/11 (E6): o corte é fora de grupos, então `( cd src && ls ) | wc -l`
+  // chega aqui como `( cd src && ls )` e `wc -l`.
   const estagios = dividirForaDeAspas(t, ['|'])
   if (estagios.length > 1) {
     return estagios
@@ -866,10 +1077,16 @@ function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
       .every((p) => ehLeitura(p, opcoes))
   }
 
+  // Parênteses de subexpressão do PowerShell — ($f | Measure-Object).Count — e (14/11, E6) o subshell `( a; b )` e o grupo
+  // `{ a; b; }` do bash: valem o que vale o que está dentro, julgado por inteiro (cada trecho pela mesma régua, com a busca de
+  // escrita e de remoção). Antes o conteúdo era lido como UM comando, e o prefixo de leitura do primeiro (`cd`) bastava.
+  const sub = t.match(/^\(([\s\S]*)\)(?:\.\w+|\[\d+\])?\s*$/) ?? t.match(/^\{\s([\s\S]*?)\s*\}\s*$/)
+  if (sub) return classificarComando(sub[1]!, opcoes).classe === 'livre'
+
   // Expressão pura (`$_.Attributes.value__ -band 0x400000`, `$a.UserEmail`):
   // não invoca nada. Só vale como leitura se não houver cmdlet nem comando
   // escondido — e o perigoso já foi barrado antes, no nível da parte.
-  if (/^[$@]/.test(t) && !/\b[A-Za-z]\w*-\w+\b/.test(t) && !/[<>]/.test(t)) return true
+  if (/^[$@]/.test(t) && !/\b[A-Za-z]\w*-\w+\b/.test(t) && !/[<>]/.test(mascararAspas(t))) return true
 
   // Comandos que o prefixo de LEITURA_PURA aceitaria inteiros mas têm uma FORMA que escreve ou executa: cada um decide
   // pelos argumentos. `find -delete`/`-exec touch`, `sed -n -i` e `xargs` (que só vale se o que ele roda for leitura).
@@ -880,7 +1097,11 @@ function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
   const primeira = t.match(/^[\w.-]+/)?.[0]?.toLowerCase()
   if (primeira === 'find') return ehFindLeitura(t, opcoes)
   if (primeira === 'sed' && !ehSedLeitura(t)) return false
+  // 14/11 (E4): o furo do `awk 'BEGIN{system("touch x")}'`, que passava como leitura para o observador.
+  if (primeira && /^(?:awk|gawk|mawk|nawk)$/.test(primeira) && !ehAwkLeitura(t)) return false
   if (primeira === 'xargs') return ehXargsLeitura(t, opcoes)
+  if (primeira === 'env') return ehEnvLeitura(t, opcoes)
+  if (primeira && !leituraSemOpcaoQueEscreve(primeira, t)) return false
   if (primeira === 'git' && GIT_LEITURA_COM_EFEITO.test(t)) return false
 
   return (
@@ -975,11 +1196,283 @@ function ehFindLeitura(t: string, opcoes: OpcoesRisco): boolean {
  * arquivo, e o comando `w <arquivo>` (ou a flag `w` do `s///`) grava. O `LEITURA_PURA` aceitava tudo o que começasse
  * com `sed -n`.
  */
+//
+// 14/11 (ponto 5 da avaliação da semana, E4 e E6): com o `sed` sem `-n` entrando como leitura, a busca do `w` por texto não basta —
+// `sed -n '1e id' a` (o comando `e` EXECUTA a linha), `sed 's/x/y/e'` (a flag `e` executa o resultado) e `sed 'W x'` passavam. Agora
+// o script é lido comando a comando (`scriptSedSoLeitura`): `w`, `W`, `e` e as flags `w`/`e` do `s` não são leitura; `-i`/`--in-place`
+// (inclusive colado, `-ni`) edita; `-f arquivo` traz um script que não se vê, e também fica de fora.
 function ehSedLeitura(t: string): boolean {
   const p = palavrasDeShell(t)
   if (!p) return false
-  if (p.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith('--in-place'))) return false
-  return !p.slice(1).some((a) => !a.startsWith('-') && /(?:^|[;{}\s\d$/])[wW][ \t]+\S/.test(a))
+  const scripts: string[] = []
+  const soltos: string[] = []
+  let explicito = false
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i]!
+    if (a === '--') {
+      soltos.push(...p.slice(i + 1))
+      break
+    }
+    if (a === '-e' || a === '--expression') {
+      scripts.push(p[++i] ?? '')
+      explicito = true
+      continue
+    }
+    if (a.startsWith('--expression=')) {
+      scripts.push(a.slice('--expression='.length))
+      explicito = true
+      continue
+    }
+    if (a.startsWith('--')) {
+      if (/^--(?:in-place|file)\b/.test(a)) return false
+      if (a === '--line-length') i++
+      continue
+    }
+    if (a.startsWith('-') && a.length > 1) {
+      for (let k = 1; k < a.length; k++) {
+        const c = a[k]!
+        if (c === 'i' || c === 'f') return false
+        if (c === 'e') {
+          scripts.push(k < a.length - 1 ? a.slice(k + 1) : (p[++i] ?? ''))
+          explicito = true
+          break
+        }
+        if (c === 'l') {
+          if (k === a.length - 1) i++
+          break
+        }
+      }
+      continue
+    }
+    soltos.push(a)
+  }
+  if (!explicito) {
+    if (!soltos.length) return false
+    scripts.push(soltos[0]!)
+  }
+  return scripts.every(scriptSedSoLeitura)
+}
+
+/**
+ * 14/11 (E4): o script do `sed` só imprime? Lido comando a comando — endereço (`3`, `$`, `/re/`, `\%re%`, `a,b`, `a,+n`, `~`, `!`) e
+ * comando: `s`/`y` com os delimitadores e as flags, `a`/`i`/`c`/`r`/`R` com o texto até o fim da linha, rótulos de `b`/`t`/`T`/`:`. `w`,
+ * `W`, `e` e as flags `w`/`e` do `s` gravam ou executam: não. Comando que não reconheço também não (o lado certo de errar).
+ */
+function scriptSedSoLeitura(s: string): boolean {
+  let i = 0
+  const n = s.length
+  const ateFimDaLinha = (): void => {
+    while (i < n && s[i] !== '\n') {
+      if (s[i] === '\\' && s[i + 1] === '\n') i++
+      i++
+    }
+  }
+  const delimitada = (d: string): boolean => {
+    while (i < n) {
+      if (s[i] === '\\') {
+        i += 2
+        continue
+      }
+      if (s[i] === d) {
+        i++
+        return true
+      }
+      if (s[i] === '\n') return false
+      i++
+    }
+    return false
+  }
+  const endereco = (): boolean | null => {
+    const c = s[i]
+    if (c !== undefined && /\d/.test(c)) {
+      while (i < n && /[\d~]/.test(s[i]!)) i++
+      return true
+    }
+    if (c === '$') {
+      i++
+      return true
+    }
+    if (c === '/' || c === '\\') {
+      const d = c === '/' ? '/' : s[i + 1]
+      i += c === '/' ? 1 : 2
+      if (!d || !delimitada(d)) return null
+      while (i < n && /[IM]/.test(s[i]!)) i++
+      return true
+    }
+    return false
+  }
+  while (i < n) {
+    while (i < n && /[\s;]/.test(s[i]!)) i++
+    if (i >= n) break
+    if (s[i] === '#') {
+      ateFimDaLinha()
+      continue
+    }
+    if (s[i] === '}') {
+      i++
+      continue
+    }
+    const e1 = endereco()
+    if (e1 === null) return false
+    if (e1) {
+      while (s[i] === ' ' || s[i] === '\t') i++
+      if (s[i] === ',') {
+        i++
+        while (s[i] === ' ' || s[i] === '\t') i++
+        if (s[i] === '+' || s[i] === '~') {
+          i++
+          while (i < n && /\d/.test(s[i]!)) i++
+        } else if (!endereco()) return false
+      }
+    }
+    while (s[i] === ' ' || s[i] === '\t' || s[i] === '!') i++
+    const c = s[i++]
+    if (c === undefined) return true
+    if (c === '{') continue
+    if (c === 'w' || c === 'W' || c === 'e') return false
+    if (c === 's' || c === 'y') {
+      const d = s[i]
+      if (!d || d === '\n' || d === '\\') return false
+      i++
+      if (!delimitada(d) || !delimitada(d)) return false
+      if (c === 'y') continue
+      while (i < n && !/[;\n}]/.test(s[i]!)) {
+        const f = s[i]!
+        if (f === 'w' || f === 'W' || f === 'e') return false
+        if (!/[gpiImM0-9 \t]/.test(f)) return false
+        i++
+      }
+      continue
+    }
+    if ('aicrR'.includes(c)) {
+      ateFimDaLinha()
+      continue
+    }
+    if (c === ':' || c === 'b' || c === 't' || c === 'T' || c === 'v') {
+      while (i < n && !/[;\n}]/.test(s[i]!)) i++
+      continue
+    }
+    if ('qQlL'.includes(c)) {
+      while (i < n && /[\d \t]/.test(s[i]!)) i++
+      continue
+    }
+    if ('=dDgGhHnNpPxzF'.includes(c)) continue
+    return false
+  }
+  return true
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E4): o `awk` só lê? Até aqui o `LEITURA_PURA` aceitava qualquer `awk`, e `awk
+ * 'BEGIN{system("touch x")}'` passava como leitura para o observador. Não é leitura: script em arquivo (`-f`), extensão (`-l`,
+ * `@load`), `-E`, as opções que gravam arquivo (`-o`, `-p`, `-d`), e no script `system(`, `| getline` (roda comando), `getline <`,
+ * `|&` (coprocesso) e a saída de `print`/`printf` mandada a arquivo ou comando (`> "x"`, `>> f`, `| "sort"`). Comparar com `>` fora
+ * de um `print` (`$3 > 100`) e dentro de parênteses (`print ($1 > 5)`) continua leitura.
+ */
+function ehAwkLeitura(t: string): boolean {
+  const p = palavrasDeShell(t)
+  if (!p) return false
+  const scripts: string[] = []
+  let i = 1
+  for (; i < p.length; i++) {
+    const a = p[i]!
+    if (a === '--') {
+      i++
+      break
+    }
+    if (a === '-F' || a === '-v' || a === '--field-separator' || a === '--assign') {
+      i++
+      continue
+    }
+    if (/^-[Fv]./.test(a) || /^--(?:field-separator|assign)=/.test(a)) continue
+    if (a === '-e' || a === '--source') {
+      scripts.push(p[++i] ?? '')
+      continue
+    }
+    if (a.startsWith('--source=')) {
+      scripts.push(a.slice('--source='.length))
+      continue
+    }
+    if (/^-(?:[bcPrsSMNOtn]+|-(?:posix|traditional|sandbox|re-interval|characters-as-bytes|non-decimal-data|optimize|lint|bignum|use-lc-numeric))$/.test(a)) continue
+    if (a.startsWith('-') && a !== '-') return false
+    break
+  }
+  if (!scripts.length) {
+    if (i >= p.length) return false
+    scripts.push(p[i]!)
+  }
+  return scripts.every(scriptAwkSoLeitura)
+}
+
+function scriptAwkSoLeitura(s: string): boolean {
+  if (/\bsystem\s*\(/.test(s) || /\|\s*&|\|\s*getline\b/.test(s) || /\bgetline\b[^;{}\n]*</.test(s) || /@(?:load|include)\b/.test(s)) return false
+  for (const m of s.matchAll(/\bprintf?\b/g)) {
+    let nivel = 0
+    let texto = false
+    for (let i = m.index! + m[0].length; i < s.length; i++) {
+      const c = s[i]!
+      if (texto) {
+        if (c === '\\') i++
+        else if (c === '"') texto = false
+        continue
+      }
+      if (c === '"') texto = true
+      else if (c === '(') nivel++
+      else if (c === ')') {
+        if (nivel === 0) break
+        nivel--
+      } else if (c === ';' || c === '}' || c === '\n') break
+      else if (nivel === 0 && (c === '>' || c === '|')) return false
+    }
+  }
+  return true
+}
+
+/**
+ * 14/11 (E2): `env` sozinho (ou com `-0`) só imprime o ambiente; `env [-i] [-u NOME] [NOME=valor…] <comando>` vale o que vale o
+ * comando — até aqui o `LEITURA_PURA` aceitava qualquer `env`, e `env touch x` passava como leitura. Atribuição de nome perigoso
+ * (`env PATH=/x ls`) e as opções que mudam a pasta ou quebram a linha em comando (`-C`, `-S`) não são leitura.
+ */
+function ehEnvLeitura(t: string, opcoes: OpcoesRisco): boolean {
+  const p = palavrasDeShell(t)
+  if (!p || p[0]?.toLowerCase() !== 'env') return false
+  let i = 1
+  while (i < p.length) {
+    const a = p[i]!
+    if (a === '-0' || a === '--null' || a === '-i' || a === '--ignore-environment' || a === '-' || a.startsWith('--unset=')) i++
+    else if (a === '-u') i += 2
+    else if (a.startsWith('-')) return false
+    else if (/^[A-Za-z_]\w*=/.test(a)) {
+      if (atribuicaoPerigosa(a)) return false
+      i++
+    } else break
+  }
+  const resto = p.slice(i)
+  return !resto.length || ehLeitura(rejuntar(resto), opcoes)
+}
+
+/**
+ * 14/11: comandos do `LEITURA_PURA` com uma opção que GRAVA arquivo ou executa — `sort -o saida`, `sort --compress-program=sh`,
+ * `uniq entrada saida`, `tree -o saida`, `history -w`/`-c`, `man -P <paginador>` (o paginador é um comando). O resto da forma
+ * continua leitura.
+ */
+function leituraSemOpcaoQueEscreve(comando: string, t: string): boolean {
+  if (comando !== 'sort' && comando !== 'uniq' && comando !== 'tree' && comando !== 'history' && comando !== 'man') return true
+  const p = palavrasDeShell(t)
+  if (!p) return false
+  const args = p.slice(1)
+  if (comando === 'sort') return !args.some((a) => /^--(?:output|compress-program)(?:=|$)/.test(a) || /^-[a-zA-Z]*o/.test(a))
+  if (comando === 'tree') return !args.some((a) => a === '-o' || a.startsWith('--output'))
+  if (comando === 'history') return args.every((a) => /^\d+$/.test(a))
+  if (comando === 'man') return !args.some((a) => /^-[a-zA-Z]*[PHX]/.test(a) || /^--(?:pager|html|gxditview|preprocessor|config-file)\b/.test(a))
+  // uniq [opções] [entrada [saída]]: o segundo argumento solto é o arquivo que ele grava
+  let soltos = 0
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (a === '-f' || a === '-s' || a === '-w') i++
+    else if (!a.startsWith('-') || a === '-') soltos++
+  }
+  return soltos <= 1
 }
 
 /**
@@ -1048,9 +1541,12 @@ function corpoSoDeLeitura(partes: string[], opcoes: OpcoesRisco): boolean {
       continue
     }
     const parte = partes[i]!
-    const redirecionado = parte.match(REDIRECIONA)
-    if (redirecionado && !PSEUDO_DISPOSITIVO.test(redirecionado[1])) return false
-    if (APAGA_OU_MOVE.test(parte)) return false
+    // 14/11 (E4): o que está entre aspas é texto — a mesma máscara de `classificarComando`.
+    const mascarada = mascararAspas(parte)
+    const redirecionado = mascarada.match(REDIRECIONA)
+    const alvo = redirecionado ? (REDIRECIONA.exec(parte.slice(redirecionado.index))?.[1] ?? redirecionado[1]!) : null
+    if (alvo !== null && !PSEUDO_DISPOSITIVO.test(alvo)) return false
+    if (APAGA_OU_MOVE.test(mascarada)) return false
     if (!substituicoesSoDeLeitura(parte, opcoes) || !ehLeitura(parte, opcoes)) return false
   }
   return true

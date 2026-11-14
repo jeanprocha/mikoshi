@@ -1065,6 +1065,10 @@ try {
             `php ${PROVA}/rota-x/prova.php`,
             `php ${PROVA}/rota-x/prova.php --rota=api/v1/os --modo=teste --verbose`,
             `php ${PROVA}/rota-x/prova.php --nome=João --email=a@b.com --pct=10%+2 2>&1`,
+            // 14/11 (ponto 5): o kit de prova a dois ou três níveis de pasta, e com argumento posicional simples.
+            `php ${PROVA}/atividade-x/kit-teste05/ler-api.php --rota=clientes/12`,
+            `php ${PROVA}/a/b/c/prova.php`,
+            `php ${PROVA}/x/prova.php solto C1 2>&1`,
             `rm -rf ${PROVA}/rota-x`,
             `rm -rf ${PROVA}/rota-x/`
           ]) {
@@ -1099,7 +1103,10 @@ try {
             ['php com ".." para sair', `php ${PROVA}/x/../../y/prova.php`],
             ['php direto na pasta, sem subdiretório', `php ${PROVA}/prova.php`],
             ['php de arquivo que não é .php', `php ${PROVA}/x/prova.txt`],
-            ['php com argumento posicional', `php ${PROVA}/x/prova.php solto`],
+            ['php de quatro níveis de pasta', `php ${PROVA}/a/b/c/d/prova.php`],
+            ['php com ".." no meio do caminho', `php ${PROVA}/a/../b/prova.php`],
+            ['php com ".." num argumento posicional', `php ${PROVA}/x/prova.php ../../etc/passwd`],
+            ['php com argumento posicional começando por "-"', `php ${PROVA}/x/prova.php -d`],
             ['php com $( no argumento', `php ${PROVA}/x/prova.php --a=$(id)`],
             ['php com crase no argumento', `php ${PROVA}/x/prova.php --a=\`id\``],
             ['php com aspas simples', `php ${PROVA}/x/prova.php --a='x'`],

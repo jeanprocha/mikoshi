@@ -167,6 +167,10 @@ export function relatoDeDuvida(resultado: string): boolean {
   // Em maiúsculas, nas primeiras linhas, é o marcador do contrato; "sem dúvida" e "tive uma dúvida" em prosa não contam.
   if (/^\s*\**\s*D[ÚU]VIDA\s*:/i.test(resultado)) return true
   const comeco = resultado.split('\n').slice(0, 6).join('\n')
+  // 14/11 (ponto 5 da avaliação da semana): uma LINHA que começa por "DÚVIDA:" nas primeiras 6 também vale. Na fase 3 dos dois e-mails o dev
+  // abriu com "Antes de editar, há uma contradição…" e o "DÚVIDA:" veio duas linhas depois: não foi reconhecida, o `resposta_ao_dev` foi
+  // recusado e a tentativa se perdeu.
+  if (/^\s*\**\s*D[ÚU]VIDA\s*\**\s*:/m.test(comeco)) return true
   return /\bD[ÚU]VIDA\b/.test(comeco) && /\b(?:parado|parei|paro|pergunt|op[çc][õo]es|devo)\b/i.test(comeco)
 }
 

@@ -583,9 +583,63 @@ for (const cmd of ['ps e', 'ps eww', 'ps auxe', 'ps -o pid,environ', 'ps -eo pid
     assert(r.classe === 'irreversivel' && r.motivo.includes('ps com'), `esperava irreversivel pelo ps, veio ${JSON.stringify(r)}`)
   })
 }
-for (const cmd of ['LC_ALL=C rm -rf app', 'X=1', 'A=b B=c', 'FOO=bar mv a b']) {
+// 14/11 (E2): `X=1` e `A=b B=c` SOZINHOS saíram desta lista de propósito — atribuição sozinha não sai do shell e passou a ser
+// leitura (ver o bloco do E2 abaixo). O prefixo continua sem transformar escrita em leitura, e o nome perigoso entrou aqui.
+for (const cmd of ['LC_ALL=C rm -rf app', 'FOO=bar mv a b', 'PATH=/x', 'LD_PRELOAD=/x/y.so', 'PATH=/x:$PATH ls']) {
   verificar(`BB: o prefixo não transforma escrita em leitura — ${cmd}`, () => {
     const r = bash(cmd)
+    assert(r.classe !== 'livre', `esperava não-livre, veio ${JSON.stringify(r)}`)
+  })
+}
+
+// ====================================================================================================================
+// 14/11 (ponto 5 da avaliação da semana, docs/AVALIACAO-PONTO-5-FERRAMENTAS.md §1): o classificador de leitura — E2, E4, E5,
+// E6 e o furo do `awk 'BEGIN{system(…)}'`. Cada regra com o que passa a ser leitura e o vizinho que continua não sendo.
+// ====================================================================================================================
+const LEITURAS_DE_14_11 = [
+  // E2: atribuição sozinha (literal, variável ou substituição de leitura)
+  'F=api/v1/x.php', 'X=1', 'A=b B=c', "N=3 M='a b'", 'R=$(git rev-parse --show-toplevel)', 'F=api/v1/x.php; wc -l "$F"; sort -k2 "$F" | md5sum', 'X=foo; echo $X', 'Y="$X/a"',
+  'GIT_PAGER=cat git log -1 --oneline', 'PAGER= git log -1', 'TZ=UTC date', 'LC_ALL=C sort a',
+  // E4: >, <, mv, rm dentro de aspas são texto
+  'grep -rn "mv " src', 'grep -rn "rm -rf" docs', 'grep -n "a > b" src/x.ts', 'grep -n "<template>" src/App.vue', "grep -n 'x >> y' a", 'grep -n "a\\" > b" x',
+  "awk '$3 > 100 {print $1}' a.txt", "awk -F, '{print ($2 > 5)}' a.csv", "awk '{printf \"%s\\n\", $1}' a", "awk -v n=3 'NR <= n' a", "awk '{print $(NF)}' a", 'awk -- "{print}" a',
+  // E5
+  'git worktree list', 'git worktree list --porcelain', 'git -C /x worktree list',
+  // E6: grupos, sed sem -n, command -v
+  '( cd src && ls ) | wc -l', '{ git log -1; git status; } | head -5', '(cat a; cat b) | sort', "sed 's/a/b/' x.txt", "sed -E 's/(a|b)/X/g' x.txt", "sed '1d;$d' x", "sed -n '/^## /,$p' x",
+  "sed -e 's/a/b/' -e 's/c/d/' x", "sed 's#/a#/b#g' x", "sed '/x/{p;d}' x", 'command -v php', 'command -v node npm', 'command -V git',
+  // substituição de leitura continua leitura
+  'echo "$(date)"', 'echo "hoje: $(date +%F)"', 'cat "$(git rev-parse --show-toplevel)/README.md"', 'diff <(sort a) <(sort b)',
+  // env e as opções sem escrita
+  'env', 'env -0', 'env LC_ALL=C sort a', 'sort -n -k2 a', 'sort -t, -k1 a', 'uniq -c a', 'tree -L 2', 'history', 'man ls'
+]
+for (const cmd of LEITURAS_DE_14_11) {
+  verificar(`14/11: leitura passa como livre — ${cmd}`, () => {
+    assert(comoLivre(cmd), `esperava livre, veio ${JSON.stringify(classificar('Bash', { command: cmd }))}`)
+  })
+}
+const VIZINHOS_DE_14_11 = [
+  // E2: nome perigoso e atribuição que executa
+  'PATH=/home/jean/bin:$PATH ls', 'LD_PRELOAD=/home/jean/y.so cat a', 'IFS=: ; cat a', 'HOME=/x', 'CDPATH=/etc', 'GIT_EXTERNAL_DIFF=x.sh git diff', 'GIT_DIR=/x/.git', 'BASH_ENV=x.sh', 'ENV=x.sh',
+  'PROMPT_COMMAND=ls', 'GIT_PAGER=sh git log', 'NODE_OPTIONS="--require x.js" node --version', 'X=$(touch y)', 'X="$(rm -rf a)"', 'X=`touch y`', 'X=1 rm a',
+  // o furo do awk e o resto do awk que grava ou executa
+  "awk 'BEGIN{system(\"touch x\")}'", "awk '{print > \"x\"}' a", "awk '{print $1 >> \"x\"}' a", "awk '{print > f}' a", "awk '{print | \"sh\"}' a", "awk '{print $0 |& \"cat\"}' a",
+  "awk 'BEGIN{\"date\" | getline d; print d}'", "awk 'BEGIN{while ((getline l < \"a\") > 0) print l}'", "awk '{printf(\"%s\", $1) > \"x\"}' a", 'awk -f prog.awk a', "awk -e 'BEGIN{system(\"x\")}'",
+  "gawk '@load \"filefuncs\"; BEGIN{}'", "awk -l ordchr 'BEGIN{}'", "awk -o saida '{print}' a",
+  // sed que grava ou executa
+  "sed 'w x' a", "sed -n '1e id' a", "sed 's/a/b/e' a", "sed 's/a/b/w x' a", "sed '/x/W out' a", "sed -i 's/a/b/' a", 'sed -ni p a', 'sed --in-place s/a/b/ a', 'sed -f script.sed a', "sed -e 'e ls' a",
+  // E4: escrita de verdade continua escrita; substituição que não é leitura também
+  'grep -rn x src > saida.txt', 'echo "$(touch x)"', '$(touch x)', 'echo `touch x`', 'cat <(touch x)', 'echo "a" > "b c.txt"', 'rm "a b.txt"', 'mv "a" "b"',
+  // E5: o resto do worktree escreve
+  'git worktree add ../y', 'git worktree remove y', 'git worktree prune',
+  // E6: o grupo vale o que tem dentro
+  '( cd src && touch x ) | wc -l', '{ cat a; rm b; } | head', '( cat a; touch b )', '(cat a; touch b) | sort', 'command php -r "x();"', 'command rm a',
+  // env com comando que escreve, e as opções que escrevem
+  'env touch x', 'env -C /x ls', 'env PATH=/x ls', 'env -S "touch x"', 'sort -o saida a', 'sort --output=saida a', 'sort --compress-program=sh a', 'uniq a saida', 'tree -o saida', 'history -c', 'history -w x', 'man -P "sh -c x" ls'
+]
+for (const cmd of VIZINHOS_DE_14_11) {
+  verificar(`14/11: o vizinho continua não-livre — ${cmd}`, () => {
+    const r = classificar('Bash', { command: cmd })
     assert(r.classe !== 'livre', `esperava não-livre, veio ${JSON.stringify(r)}`)
   })
 }

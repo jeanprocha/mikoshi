@@ -6,14 +6,18 @@
  * implementar não é o de quem usa. A PO olha o PRODUTO: README, documentos, a base de conhecimento (menos `environment/`), os textos da
  * interface (arquivos de tradução) e os templates de tela, só para ler os TEXTOS. Código-fonte é da Arquiteta.
  *
- * Módulo PURO, sem importação nenhuma, de propósito: dois consumidores precisam da MESMA régua — `observar_projeto` (recusa barata, antes
+ * Módulo PURO de propósito: dois consumidores precisam da MESMA régua — `observar_projeto` (recusa barata, antes
  * de abrir o observador) e o envelope (`envelope.ts`, `papel: 'observador-po'`, que decide cada leitura da sessão do observador, inclusive
- * as "leituras de pista" que a Arquiteta não escreveu). Duas réguas seriam a divergência que o envelope existe para evitar.
+ * as "leituras de pista" que a Arquiteta não escreveu). Duas réguas seriam a divergência que o envelope existe para evitar. A única
+ * importação é o `risco.ts` (também puro, sem import nenhum): o `awk`/`sed` depois de um `|` (E9) é julgado pelo classificador de
+ * leitura de sempre, para o furo do `awk 'BEGIN{system(…)}'` não reabrir aqui.
  *
  * O que NÃO faz: não lê o conteúdo de nada (decide pelo NOME do caminho), e `grep -r` sobre uma pasta permitida ainda enxerga tudo o que
  * há nela (uma pasta `components/` pode ter um `.ts` que não é tela): é a fronteira de um caminho, não de um parser. O contrato do
  * observador da PO diz o resto.
  */
+
+import { classificar } from '../risco'
 
 /** O fecho de toda recusa: o caminho de quem precisa saber do código é a Arquiteta. */
 export const MOTIVO_PO_NAO_LE_CODIGO = 'a PO olha o produto, não o código: pergunte à Arquiteta'
@@ -54,7 +58,19 @@ function segmentosDe(caminho: string, raiz?: string): string[] {
  *  - templates de tela: `*.blade.php`, `*.vue`, `*.html`/`*.ejs`/`*.hbs`/`*.twig`, e `*.tsx`/`*.jsx` em `pages|views|screens|components`.
  * Tudo o mais é código ou está fora do que a PO lê.
  */
-export function razaoDeRecusaDoCaminho(caminho: string, raiz?: string): string | null {
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E9): a PO lê o que a plataforma registrou da atividade — `SPEC.md`, `historico.md`, `QA.md`
+ * e `pendencias.json` em `~/backlog/<slug>` e `~/atividades/<slug>` —, e uma pasta dali quando a pesquisa é só em `.md`
+ * (`grep -rn x ~/backlog/<slug> --include=*.md`). Antes `pendencias.json` era "fora do que a PO lê" e a pasta, recusada.
+ */
+const ARQUIVOS_DA_ATIVIDADE = new Set(['spec.md', 'historico.md', 'qa.md', 'pendencias.json'])
+function dentroDeAtividadeOuBacklog(caminho: string): { resto: string } | null {
+  const p = String(caminho).trim().replace(/^['"]+|['"]+$/g, '').replace(/\\/g, '/')
+  const m = /^(?:~|\$HOME|\$\{HOME\}|\/home\/[^/]+|\/root)\/(?:backlog|atividades)\/[^/]+(?:\/(.*))?$/.exec(p)
+  return m ? { resto: m[1] ?? '' } : null
+}
+
+export function razaoDeRecusaDoCaminho(caminho: string, raiz?: string, opcoes?: { soMd?: boolean }): string | null {
   const segs = segmentosDe(caminho, raiz)
   if (!segs.length) return 'a raiz do projeto inteira (código incluso)'
   if (segs.includes('..')) return 'um caminho que sobe de pasta'
@@ -62,6 +78,12 @@ export function razaoDeRecusaDoCaminho(caminho: string, raiz?: string): string |
   const base = baixo[baixo.length - 1]!
   if (baixo.some((s) => s === '.git' || s === 'node_modules' || s === 'vendor')) return 'pasta de dependências ou do git'
   if (base.startsWith('.env')) return 'arquivo de ambiente'
+  const daAtividade = dentroDeAtividadeOuBacklog(caminho)
+  if (daAtividade) {
+    if (ARQUIVOS_DA_ATIVIDADE.has(base)) return null
+    // a pasta (sem extensão) da atividade, numa pesquisa só em .md
+    if (opcoes?.soMd && !/\.[a-z0-9]{1,8}$/.test(base)) return null
+  }
   const naIA = baixo.includes('.ia')
   if (naIA && baixo.includes('environment')) return '.IA/environment é configuração de ambiente, não produto'
   const ponto = base.lastIndexOf('.')
@@ -87,25 +109,90 @@ export function razaoDeRecusaDoCaminho(caminho: string, raiz?: string): string |
   return `"${segs.join('/')}" está fora de README, docs/, .IA/ (menos environment/), textos de interface e telas`
 }
 
-/** Tira o que o shell não interpretaria como encadeamento: o conteúdo entre aspas e os descartes de erro (`2>/dev/null`, `2>&1`). */
-function semAspasENosDescartes(cmd: string): string {
-  return cmd
-    .replace(/'[^']*'/g, "''")
-    .replace(/"[^"]*"/g, '""')
-    .replace(/\s2>\s*\/dev\/null/g, '')
-    .replace(/\s2>&1/g, '')
+/**
+ * 14/11 (ponto 5 da avaliação da semana, E9): a linha cortada nos encadeamentos (`;`, `&&`, `||`, `|`, quebra de linha) fora de
+ * aspas, já sem os descartes de erro (`2>/dev/null`, `2>&1`) — eles saem ANTES de separar as palavras, e não ficam como "caminho"
+ * `2>/dev/null` (como ficavam). Cada pedaço diz se veio depois de um `|`. `null` quando sobra algo que a PO não usa: redirecionar
+ * (`>`, `<`), substituir (`$(…)`, crase), `&` sozinho (segundo plano), grupo `( … )`, ou aspas abertas.
+ */
+function pedacosDaLinha(cmd: string): Array<{ texto: string; depoisDePipe: boolean }> | null {
+  const pedacos: Array<{ texto: string; depoisDePipe: boolean }> = []
+  let atual = ''
+  let depoisDePipe = false
+  let aspa: string | null = null
+  const fechar = (proximoDepoisDePipe: boolean): void => {
+    pedacos.push({ texto: atual, depoisDePipe })
+    atual = ''
+    depoisDePipe = proximoDepoisDePipe
+  }
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i]!
+    if (aspa) {
+      if (aspa === '"' && c === '\\' && i + 1 < cmd.length) {
+        atual += c + cmd[++i]
+        continue
+      }
+      if (aspa === '"' && (c === '`' || (c === '$' && cmd[i + 1] === '('))) return null
+      if (c === aspa) aspa = null
+      atual += c
+      continue
+    }
+    if (c === '\\' && i + 1 < cmd.length) {
+      atual += c + cmd[++i]
+      continue
+    }
+    if (c === '"' || c === "'") {
+      aspa = c
+      atual += c
+      continue
+    }
+    const descarte = /^\s*2>(?:\s*\/dev\/null|&1)(?=\s|$|[;&|])/.exec(cmd.slice(i))
+    if (/\s/.test(c) && descarte) {
+      i += descarte[0].length - 1
+      atual += ' '
+      continue
+    }
+    if (i === 0 && descarte) {
+      i += descarte[0].length - 1
+      continue
+    }
+    if (c === ';' || c === '\n') {
+      fechar(false)
+      continue
+    }
+    if ((c === '&' || c === '|') && cmd[i + 1] === c) {
+      fechar(false)
+      i++
+      continue
+    }
+    if (c === '|') {
+      fechar(true)
+      continue
+    }
+    if (c === '&' || c === '<' || c === '>' || c === '`' || c === '(' || c === ')' || (c === '$' && cmd[i + 1] === '(')) return null
+    atual += c
+  }
+  if (aspa) return null
+  fechar(false)
+  return pedacos
 }
 
-/** Divide uma linha de comando em palavras, respeitando aspas simples e duplas. `null` quando uma aspa ficou aberta. */
+/** Divide um pedaço de comando em palavras, respeitando aspas simples e duplas (e `\"` dentro das duplas). `null` quando uma aspa ficou aberta. */
 function palavrasDo(cmd: string): string[] | null {
   const saida: string[] = []
   let atual = ''
   let aspa: string | null = null
   let temAspas = false
-  for (const ch of cmd) {
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i]!
     if (aspa) {
-      if (ch === aspa) aspa = null
+      if (aspa === '"' && ch === '\\' && i + 1 < cmd.length && /["\\$`]/.test(cmd[i + 1]!)) atual += cmd[++i]
+      else if (ch === aspa) aspa = null
       else atual += ch
+      continue
+    }
+    if (ch === '\\' && i + 1 < cmd.length) {
+      atual += cmd[++i]
       continue
     }
     if (ch === '"' || ch === "'") {
@@ -147,18 +234,106 @@ const recusaDoComando = (cmd: string, razao: string): string => `"${cmd.trim()}"
 /**
  * Este comando de leitura serve à PO? `null` quando sim; o motivo (já com o fecho "a PO olha o produto, não o código") quando não.
  * Só o que lê arquivos ou lista nomes: `cat/head/tail/…`, `grep/rg` COM caminho, `ls/tree/find` (só nomes) e `git log/status/…`
- * sem mostrar diff. Teste, build, qualquer outro programa e qualquer encadeamento ficam fora — a PO não executa nada do projeto.
+ * sem mostrar diff. Teste, build e qualquer outro programa ficam fora — a PO não executa nada do projeto.
+ *
+ * 14/11 (ponto 5 da avaliação da semana, E9): leituras permitidas se ENCADEIAM (`;`, `&&`, `||`, `|`) — 33 bloqueios e recusas da
+ * PO na semana eram `cat docs/a.md | head`, `ls docs; cat README.md` e o `2>/dev/null` lido como caminho. Cada pedaço passa pela
+ * mesma régua; depois de um `|`, só filtro SEM arquivo (grep, head, tail, wc, sort, uniq, cut, awk/sed só leitura), que lê o que o
+ * pedaço anterior mostrou. Redirecionar e substituir continuam fora.
  */
 export function avaliarComandoDaPO(comando: string, raiz?: string): string | null {
   const cmd = String(comando ?? '')
   if (!cmd.trim()) return recusaDoComando(cmd, 'comando vazio')
-  if (/[;&|`<>]|\$\(/.test(semAspasENosDescartes(cmd))) return recusaDoComando(cmd, 'um comando por vez, sem encadear (`;`, `&&`, `|`) nem redirecionar')
-  const t = palavrasDo(cmd)
-  if (!t || !t.length) return recusaDoComando(cmd, 'aspas abertas')
+  const pedacos = pedacosDaLinha(cmd)
+  if (!pedacos) return recusaDoComando(cmd, 'sem redirecionar (`>`, `<`), substituir (`$(…)`) nem rodar em segundo plano — encadear leituras com `;`, `&&` e `|` pode')
+  if (pedacos.some((p) => !p.texto.trim() && p.depoisDePipe)) return recusaDoComando(cmd, 'um `|` sem o filtro depois')
+  for (const p of pedacos) {
+    if (!p.texto.trim()) continue
+    const razao = p.depoisDePipe ? avaliarFiltroDaPO(p.texto) : avaliarUmComandoDaPO(p.texto, raiz)
+    if (razao) return recusaDoComando(p.texto, razao)
+  }
+  return null
+}
+
+const FILTROS_DEPOIS_DO_PIPE = 'depois de `|` só filtro sem arquivo (grep, head, tail, wc, sort, uniq, cut, awk/sed só leitura)'
+
+/**
+ * E9: o filtro depois de um `|` — lê só o que veio do pedaço anterior. `null` quando serve; a razão quando não. Nenhum argumento é
+ * arquivo (fora o padrão do grep e o script do awk/sed), e nenhuma opção lê o disco (`grep -r`, `-f`), grava (`sort -o`) ou executa.
+ */
+function avaliarFiltroDaPO(pedaco: string): string | null {
+  const t = palavrasDo(pedaco.trim())
+  if (!t || !t.length) return 'aspas abertas'
+  const nome = (t[0] ?? '').replace(/^.*\//, '')
+  const args = t.slice(1)
+  const soltos: string[] = []
+  const comValor = (curtas: string, longas: RegExp): boolean => {
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i]!
+      if (a === '--') {
+        soltos.push(...args.slice(i + 1))
+        return true
+      }
+      if (/^--/.test(a)) {
+        if (!longas.test(a)) return false
+        continue
+      }
+      if (/^-./.test(a)) {
+        if (/^-\d+$/.test(a)) continue
+        for (let k = 1; k < a.length; k++) {
+          const c = a[k]!
+          if (VALOR_SEPARADO[nome]?.includes(c)) {
+            if (k === a.length - 1) i++
+            break
+          }
+          if (!curtas.includes(c)) return false
+        }
+        continue
+      }
+      soltos.push(a)
+    }
+    return true
+  }
+  if (nome === 'grep' || nome === 'egrep' || nome === 'fgrep') {
+    if (!comValor('EFGPiwxvcnohlLsqmABCe', /^--(?:ignore-case|invert-match|word-regexp|line-regexp|count|line-number|only-matching|no-filename|files-with-matches|quiet|silent|extended-regexp|fixed-strings|basic-regexp|perl-regexp|max-count=\d+|color(?:=\w+)?|colour(?:=\w+)?|regexp=.+|after-context=\d+|before-context=\d+|context=\d+)$/)) return FILTROS_DEPOIS_DO_PIPE
+    const padraoPorOpcao = args.some((a) => a === '-e' || /^-[a-zA-Z]*e/.test(a) || a.startsWith('--regexp='))
+    return soltos.length === (padraoPorOpcao ? 0 : 1) ? null : FILTROS_DEPOIS_DO_PIPE
+  }
+  if (nome === 'head' || nome === 'tail') {
+    if (!comValor('ncqv', /^--(?:lines|bytes)=\S+$|^--(?:quiet|silent|verbose)$/)) return FILTROS_DEPOIS_DO_PIPE
+    return soltos.length === 0 || (soltos.length === 1 && /^[+-]?\d+$/.test(soltos[0]!)) ? null : FILTROS_DEPOIS_DO_PIPE
+  }
+  if (nome === 'wc') return comValor('lwcmL', /^--(?:lines|words|chars|bytes|max-line-length)$/) && !soltos.length ? null : FILTROS_DEPOIS_DO_PIPE
+  if (nome === 'sort') {
+    return comValor('bdfghiMnRrsuVzkt', /^--(?:numeric-sort|reverse|unique|ignore-case|human-numeric-sort|version-sort|stable|zero-terminated|general-numeric-sort|month-sort|dictionary-order|ignore-leading-blanks|key=\S+|field-separator=.+)$/) && !soltos.length ? null : FILTROS_DEPOIS_DO_PIPE
+  }
+  if (nome === 'uniq') return comValor('cdDiuzfsw', /^--(?:count|repeated|all-repeated|ignore-case|unique|zero-terminated|skip-fields=\d+|skip-chars=\d+|check-chars=\d+)$/) && !soltos.length ? null : FILTROS_DEPOIS_DO_PIPE
+  if (nome === 'cut') return comValor('dfcbsz', /^--(?:delimiter=.+|fields=\S+|characters=\S+|bytes=\S+|complement|only-delimited|output-delimiter=.*|zero-terminated)$/) && !soltos.length ? null : FILTROS_DEPOIS_DO_PIPE
+  if (nome === 'awk' || nome === 'gawk' || nome === 'mawk' || nome === 'nawk' || nome === 'sed') {
+    // o script é o primeiro solto (ou o do -e); arquivo depois dele, não. A leitura do script é a do classificador (sem
+    // `system(`, sem `print > "x"`, sem `w`/`e` do sed, sem `-i`).
+    const ehSed = nome === 'sed'
+    if (!comValor(ehSed ? 'nErszue' : 'Fv', ehSed ? /^--(?:quiet|silent|regexp-extended|separate|unbuffered|null-data|posix|expression=.+)$/ : /^--(?:field-separator=.+|assign=.+)$/)) return FILTROS_DEPOIS_DO_PIPE
+    const scriptPorOpcao = ehSed && args.some((a) => a === '-e' || /^-[a-zA-Z]*e/.test(a) || a.startsWith('--expression='))
+    if (soltos.length !== (scriptPorOpcao ? 0 : 1)) return FILTROS_DEPOIS_DO_PIPE
+    return classificar('Bash', { command: pedaco.trim() }).classe === 'livre' ? null : `${nome} só de leitura (sem gravar nem executar)`
+  }
+  return FILTROS_DEPOIS_DO_PIPE
+}
+
+/** Por filtro, as opções curtas cujo valor vem no token seguinte (ou colado no resto do grupo). */
+const VALOR_SEPARADO: Record<string, string> = {
+  grep: 'mABCe', egrep: 'mABCe', fgrep: 'mABCe', head: 'nc', tail: 'nc', sort: 'kt', uniq: 'fsw', cut: 'dfcb', awk: 'Fv', gawk: 'Fv', mawk: 'Fv', nawk: 'Fv', sed: 'e'
+}
+
+/** Um pedaço (sem encadeamento) que lê arquivo ou lista nomes — a régua do item 16, de antes do E9. */
+function avaliarUmComandoDaPO(pedaco: string, raiz?: string): string | null {
+  const t = palavrasDo(pedaco.trim())
+  if (!t || !t.length) return 'aspas abertas'
   const primeiro = (t[0] ?? '').replace(/^.*\//, '')
 
   if (SO_NOMES.has(primeiro)) {
-    if (primeiro === 'find' && t.some((x) => ['-exec', '-execdir', '-ok', '-okdir', '-delete'].includes(x))) return recusaDoComando(cmd, 'find só lista nomes aqui (sem -exec nem -delete)')
+    if (primeiro === 'find' && t.some((x) => ['-exec', '-execdir', '-ok', '-okdir', '-delete'].includes(x))) return 'find só lista nomes aqui (sem -exec nem -delete)'
     return null
   }
 
@@ -166,19 +341,21 @@ export function avaliarComandoDaPO(comando: string, raiz?: string): string | nul
     let i = 1
     while (i < t.length && t[i]!.startsWith('-')) i += t[i] === '-C' || t[i] === '-c' ? 2 : 1
     const sub = t[i] ?? ''
-    if (!SUBCOMANDOS_DE_GIT_QUE_MOSTRAM_PRODUTO.has(sub)) return recusaDoComando(cmd, `\`git ${sub}\` mostra o código; a PO só lê o histórico e o estado (log, status, branch, ls-files)`)
-    if (sub === 'log' && t.slice(i + 1).some((x) => /^(-p|--patch|-u|-G|-S|--cc|--diff-filter)/.test(x))) return recusaDoComando(cmd, '`git log` com o diff mostra o código; use só as mensagens')
+    if (!SUBCOMANDOS_DE_GIT_QUE_MOSTRAM_PRODUTO.has(sub)) return `\`git ${sub}\` mostra o código; a PO só lê o histórico e o estado (log, status, branch, ls-files)`
+    if (sub === 'log' && t.slice(i + 1).some((x) => /^(-p|--patch|-u|-G|-S|--cc|--diff-filter)/.test(x))) return '`git log` com o diff mostra o código; use só as mensagens'
     return null
   }
 
   const ehPesquisa = PESQUISADORES.has(primeiro)
   if (!ehPesquisa && !LEITORES.has(primeiro)) {
-    return recusaDoComando(cmd, `\`${primeiro || '(vazio)'}\` não é leitura de produto (cat, head, tail, grep, ls, find, git log); a PO não roda teste, build nem programa do projeto`)
+    return `\`${primeiro || '(vazio)'}\` não é leitura de produto (cat, head, tail, grep, ls, find, git log); a PO não roda teste, build nem programa do projeto`
   }
 
   // Os argumentos que não são opção, tirando o valor das opções que levam um.
   const comValor = opcoesComValorDe(primeiro)
   const posicionais: string[] = []
+  // E9: os `--include` (e o `-g`/`--glob` do rg) da pesquisa — só `*.md` deixa a pesquisa entrar numa pasta de `~/backlog/<slug>`.
+  const incluidos: string[] = []
   let padraoDado = false
   let fimDasOpcoes = false
   for (let i = 1; i < t.length; i++) {
@@ -189,9 +366,11 @@ export function avaliarComandoDaPO(comando: string, raiz?: string): string | nul
     }
     if (!fimDasOpcoes && x.startsWith('-') && x.length > 1) {
       if (comValor.has(x)) {
+        if (x === '--include' || x === '--glob' || x === '-g') incluidos.push(t[i + 1] ?? '')
         i++
         if (OPCOES_QUE_DAO_O_PADRAO.has(x)) padraoDado = true
       } else if (/^--(regexp|file|expression)=/.test(x)) padraoDado = true
+      else if (/^--(?:include|glob)=/.test(x)) incluidos.push(x.slice(x.indexOf('=') + 1))
       continue
     }
     posicionais.push(x)
@@ -199,11 +378,12 @@ export function avaliarComandoDaPO(comando: string, raiz?: string): string | nul
   let caminhos = posicionais
   if ((ehPesquisa || primeiro === 'sed' || primeiro === 'jq') && !padraoDado) caminhos = posicionais.slice(1) // o primeiro é o padrão, o script ou o filtro
   if (!caminhos.length) {
-    return recusaDoComando(cmd, ehPesquisa ? 'sem caminho, a pesquisa lê o projeto inteiro (código incluso) — aponte docs/, README, .IA/, os textos de interface ou as telas' : 'informe o arquivo a ler')
+    return ehPesquisa ? 'sem caminho, a pesquisa lê o projeto inteiro (código incluso) — aponte docs/, README, .IA/, os textos de interface ou as telas' : 'informe o arquivo a ler'
   }
+  const soMd = ehPesquisa && incluidos.length > 0 && incluidos.every((g) => /^(?:\*\*\/)?\*\.(?:md|markdown)$/i.test(g))
   for (const c of caminhos) {
-    const razao = razaoDeRecusaDoCaminho(c, raiz)
-    if (razao) return recusaDoComando(cmd, razao)
+    const razao = razaoDeRecusaDoCaminho(c, raiz, { soMd })
+    if (razao) return razao
   }
   return null
 }
@@ -222,7 +402,10 @@ export function avaliarLeituraDaPO(ferramenta: string, entrada: Record<string, u
   if (ferramenta === 'Grep') {
     const alvo = typeof entrada.path === 'string' ? entrada.path : ''
     if (!alvo.trim()) return `Grep sem path: lê o projeto inteiro (código incluso) — aponte docs/, README, .IA/, os textos de interface ou as telas. ${MOTIVO_PO_NAO_LE_CODIGO}`
-    const razao = razaoDeRecusaDoCaminho(alvo, raiz)
+    // E9: a pasta de `~/backlog/<slug>` ou `~/atividades/<slug>` entra quando o Grep é só em .md (glob `*.md` ou type md).
+    const glob = typeof entrada.glob === 'string' ? entrada.glob : ''
+    const soMd = /^(?:\*\*\/)?\*\.(?:md|markdown)$/i.test(glob) || entrada.type === 'md' || entrada.type === 'markdown'
+    const razao = razaoDeRecusaDoCaminho(alvo, raiz, { soMd })
     return razao ? `pesquisar em "${alvo}": ${razao} — ${MOTIVO_PO_NAO_LE_CODIGO}` : null
   }
   return null

@@ -143,6 +143,7 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
+  blocoDaTentativaAnterior,
   blocoDoRepositorioParaODev,
   blocoDosTrechosCitados,
   blocoDoTesteDecididoParaODev,
@@ -464,6 +465,55 @@ function neutralizarExemplosDeComando(instrucao: string): string {
   return instrucao.replace(RE_TRECHO_ENTRE_CRASES, (trechoCompleto, conteudo) =>
     RE_COMANDO_DE_EXEMPLO.test(conteudo.trim()) ? ' '.repeat(trechoCompleto.length) : trechoCompleto
   )
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, docs/AVALIACAO-PONTO-5-FERRAMENTAS.md): completa a fase acrescentada com o que o plano já sabe —
+ * sem `comoProvar`, o da fase existente que atende o mesmo critério; sem `repositorio` (projeto com vários), o da fase que atende o mesmo
+ * critério ou, sem ela, o único repositório onde existem todos os arquivos citados na instrução. Nada é inventado: sem fonte única, a fase
+ * segue como veio (e a validação de sempre recusa). `notas` diz o que foi herdado, para a resposta.
+ */
+export function completarFasesDeCorrecao<F extends { instrucao: string; atende?: string | string[]; comoProvar?: string; repositorio?: string }>(
+  fases: readonly F[],
+  ativa: Pick<Atividade, 'fases'> | null | undefined,
+  repositorios: ReadonlyArray<{ nome: string; pasta: string }>,
+  existe: (caminho: string) => boolean = existsSync
+): { fases: F[]; notas: string[] } {
+  const notas: string[] = []
+  const existentes = ativa?.fases ?? []
+  const ids = (atende: string | readonly string[] | undefined): string[] =>
+    (Array.isArray(atende) ? atende : typeof atende === 'string' ? atende.split(/[,;\s]+/) : []).map((x) => String(x).trim().toUpperCase()).filter(Boolean)
+  const saida = fases.map((f, i) => {
+    const meus = ids(f.atende)
+    const irmas = meus.length ? existentes.filter((x) => ids(x.atende).some((id) => meus.includes(id))) : []
+    let nova: F = f
+    if (!f.comoProvar?.trim()) {
+      const fonte = [...irmas].reverse().find((x) => x.comoProvar?.trim())
+      if (fonte) {
+        nova = { ...nova, comoProvar: fonte.comoProvar }
+        notas.push(`a fase nova ${i + 1} herdou o comoProvar da fase ${fonte.numero}`)
+      }
+    }
+    if (!f.repositorio && repositorios.length > 1) {
+      const daIrma = [...new Set(irmas.map((x) => x.repositorio).filter((r): r is string => !!r))]
+      let repo: string | undefined = daIrma.length === 1 ? daIrma[0] : undefined
+      let como = repo ? `da fase que atende o mesmo critério` : ''
+      if (!repo) {
+        const citados = arquivosCitados(f.instrucao).filter((c) => !c.startsWith('/'))
+        const onde = citados.length ? repositorios.filter((r) => citados.every((c) => existe(join(r.pasta, c)))) : []
+        if (onde.length === 1) {
+          repo = onde[0]!.nome
+          como = `pelos arquivos citados (${citados.slice(0, 3).join(', ')})`
+        }
+      }
+      if (repo) {
+        nova = { ...nova, repositorio: repo }
+        notas.push(`a fase nova ${i + 1} ficou no repositório ${repo}, ${como}`)
+      }
+    }
+    return nova
+  })
+  return { fases: saida, notas }
 }
 
 export function arquivosCitados(instrucao: string): string[] {
@@ -2057,6 +2107,8 @@ export type ObservadorFn = (args: {
   comandosDeTeste: readonly string[]
   /** Item 16: a chamada é da PO — o observador roda com o envelope que não lê código e com o contrato de quem olha o produto. */
   daPO?: boolean
+  /** 14/11 (ponto 5): a pasta `provas/` da atividade ativa — 4 dos 19 "Não consegui" da semana de 09/11 eram arquivo de lá. */
+  provas?: string
 }) => Promise<{ resultado: string; custoUsd: number; leituras: LeituraDoObservador[] }>
 
 /** Até quantos comandos a Arquiteta manda por chamada, e quantas leituras de pista o observador faz além deles. */
@@ -2090,24 +2142,59 @@ const CONTRATO_DO_OBSERVADOR_PO = `${CONTRATO_DO_OBSERVADOR}
 
 Você serve à PO, que olha o PRODUTO, não o código. Leia só: README, documentos (\`docs/\`, qualquer \`*.md\`), a \`.IA\` (menos \`environment/\`), os textos de interface (arquivos de tradução: \`*.po\`, \`*.json\` em locales/lang/i18n, \`*.php\` em lang/) e os templates de tela (\`*.blade.php\`, \`*.vue\`, \`*.tsx\`/\`*.jsx\` em pages/views/screens/components — só para ler os TEXTOS que a pessoa vê). \`grep\` só sobre esses caminhos, sempre com caminho explícito. O envelope RECUSA código-fonte, teste e qualquer programa do projeto: não tente contornar. O que só o código responde vai em "Não verifiquei", com a pergunta que a Arquiteta responderia; não reconstrua o comportamento a partir de código.`
 
-export function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string, repositorios: { nome: string; pasta: string }[] = []): string {
+/**
+ * 14/11 (ponto 5 da avaliação da semana): os caminhos RELATIVOS dos comandos que não existem na Pasta, com os arquivos de mesmo nome que o
+ * repositório tem (`git ls-files`). Vai no pedido do observador como dica — ele roda no caminho certo em vez de desistir com "Não consegui"
+ * (9 dos 19 da semana de 09/11 eram caminho chutado, como `src/components` no lugar de `src/componentes`). Só lê; nunca recusa.
+ */
+export function dicasDeCaminho(comandos: readonly string[], pasta: string, existe: (c: string) => boolean = existsSync, listar?: () => string[]): string {
+  const candidatos = new Set<string>()
+  for (const c of comandos) {
+    for (const t of c.split(/\s+/)) {
+      const limpo = t.replace(/^['"]|['"]$/g, '').replace(/:\d+(?::\d+)?$/, '')
+      if (!limpo || limpo.startsWith('-') || limpo.startsWith('/') || limpo.includes('..') || /[*?$`|<>;&(){}]/.test(limpo)) continue
+      if (!/\/|\.[A-Za-z0-9]{1,5}$/.test(limpo) || !/[A-Za-z]/.test(limpo)) continue
+      if (!/\.[A-Za-z0-9]{1,5}$/.test(limpo.split('/').pop() ?? '')) continue
+      candidatos.add(limpo)
+    }
+  }
+  const faltam = [...candidatos].filter((c) => !existe(join(pasta, c)))
+  if (!faltam.length) return ''
+  let todos: string[] = []
+  try {
+    todos = listar ? listar() : execFileSync('git', ['ls-files'], { cwd: pasta, encoding: 'utf8', timeout: 10_000, maxBuffer: 32 * 1024 * 1024 }).split('\n').filter(Boolean)
+  } catch {
+    todos = []
+  }
+  const linhas = faltam.slice(0, 5).map((c) => {
+    const nome = c.split('/').pop()!
+    const achados = todos.filter((x) => x === nome || x.endsWith(`/${nome}`)).slice(0, 3)
+    return `- \`${c}\` não existe na Pasta${achados.length ? `; com esse nome existe: ${achados.map((x) => `\`${x}\``).join(', ')}` : ''}`
+  })
+  return `\n\n**Caminhos do pedido que não existem** (conferido antes de abrir):\n${linhas.join('\n')}`
+}
+
+export function pedidoDoObservador(objetivo: string, comandos: string[], cwd: string, raiz?: string, repositorios: { nome: string; pasta: string }[] = [], provas?: string): string {
   // Na 1.1 da REIN os observadores rodavam na pasta do Ctrle com caminhos escritos a partir da raiz do projeto
   // e gastavam metade das chamadas em `pwd; ls` relendo os mesmos arquivos.
   // 25/10: o cwd já é a pasta do repositório pedido, mas o observador não sabia onde ficam OS OUTROS (a raiz do projeto nem é
   // repositório) e voltava a procurar com `ls`/`find`: o pedido agora lista cada repositório com o caminho absoluto.
+  // 14/11 (ponto 5 da avaliação da semana): "tente UMA vez o absoluto" fazia o observador desistir — 19 "Não consegui" em 620 observações
+  // da semana de 09/11, 9 por caminho chutado na pergunta (`src/components` em vez de `src/componentes`). Agora ele procura UMA vez pelo
+  // NOME do arquivo antes de desistir, e diz qual caminho valeu.
   const ondeProcurar =
-    raiz && raiz !== cwd
-      ? `\n\nCaminho relativo vale a partir da Pasta acima. Se um caminho não existir nela, tente UMA vez o absoluto a partir da raiz do projeto (\`${raiz}\`) — não gaste comandos com \`pwd\`/\`ls\` procurando onde está.`
-      : '\n\nCaminho relativo vale a partir da Pasta acima — não gaste comandos com `pwd`/`ls` procurando onde está.'
+    '\n\nCaminho relativo vale a partir da Pasta acima. Se um caminho do pedido não existir, procure UMA vez pelo NOME (Glob `**/<nome do arquivo>` na Pasta e nos repositórios listados; para pasta, `ls` do diretório pai), rode o comando no caminho achado e diga na resposta qual caminho valeu. Não fique em `pwd`/`ls` repetidos.' +
+    (raiz && raiz !== cwd ? ` A raiz do projeto é \`${raiz}\`.` : '')
   const lista = repositorios.length
     ? `\n\n**Repositórios do projeto** (caminho absoluto de cada um; para ler outro que não o da Pasta, use o caminho daqui, sem procurar):\n${repositorios.map((r) => `- ${r.nome}: \`${r.pasta}\`${r.pasta === cwd ? ' ← a Pasta' : ''}`).join('\n')}`
     : ''
-  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`${ondeProcurar}${lista}\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
+  const daAtividade = provas ? `\n\n**Provas desta atividade:** \`${provas}\` (scripts e saídas das fases; leitura liberada).` : ''
+  return `**Objetivo:** ${objetivo.trim()}\n\n**Pasta:** \`${cwd}\`${ondeProcurar}${lista}${daAtividade}${dicasDeCaminho(comandos, cwd)}\n\n**Comandos, nesta ordem:**\n${comandos.map((c, i) => `${i + 1}. \`${c}\``).join('\n')}`
 }
 
 /** A sessão Sonnet de verdade: só leitura, com teto de ferramentas, e cada leitura colhida crua dos eventos. */
 function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
-  return async ({ objetivo, comandos, cwd, limite, comandosDeTeste, daPO }) => {
+  return async ({ objetivo, comandos, cwd, limite, comandosDeTeste, daPO, provas }) => {
     const leituras: LeituraDoObservador[] = []
     const abertas = new Map<string, LeituraDoObservador>()
     const aoEvento = (msg: Record<string, unknown>): void => {
@@ -2130,7 +2217,7 @@ function observadorPadrao(opts: OpcoesArquiteta): ObservadorFn {
         }
       }
     }
-    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })) : []), daPO ? CONTRATO_DO_OBSERVADOR_PO : CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, ...(daPO ? { observadorPo: true } : {}), limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
+    const r = await rodarExecutor(opts, pedidoDoObservador(objetivo, comandos, cwd, opts.projeto.pasta, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })) : [], provas), daPO ? CONTRATO_DO_OBSERVADOR_PO : CONTRATO_DO_OBSERVADOR, MODELO_DO_OBSERVADOR, null, true, { cwd, observador: true, ...(daPO ? { observadorPo: true } : {}), limiteDeFerramentas: limite, aoEvento, raizesExtras: [join(opts.home, 'atividades'), join(opts.home, 'backlog')] }, undefined, comandosDeTeste)
     return { resultado: r.resultado, custoUsd: r.custoUsd, leituras }
   }
 }
@@ -6710,12 +6797,17 @@ function publicarCodigoDaAtividade(
   ]
   const pendentesDasFases = dasFases.filter((c) => !semMudanca(alvo.pasta, [c]).length)
   const lista = arquivos?.length ? arquivos.map((c) => relativo(c.trim().replace(/^\.?\//, ''))).filter(Boolean) : pendentesDasFases
-  if (!lista.length) {
+  // 14/11 (ponto 5 da avaliação da semana): com `arquivos` informados e TODOS já commitados (das fases, sem mudança pendente), é o mesmo
+  // caso de "nada a commitar": faz só o push. Antes dizia "já foi commitado?" e não empurrava a branch (1 caso na semana de 09/11).
+  const tudoJaCommitado = !!arquivos?.length && lista.length > 0 && lista.every((c) => dasFases.some((d) => mesmoArquivoDaFase(c, d))) && semMudanca(alvo.pasta, lista).length === lista.length
+  if (!lista.length || tudoJaCommitado) {
     const naBranch = git(alvo.pasta, ['log', '-1', '--oneline'])
     // 14/11 (ponto 2 da avaliação da semana): o dev já tinha commitado (7.6a, 7.5: "a branch não está no origin") e esta ferramenta só
     // dizia "chame de novo depois de commitar algo" — o Jean empurrou a branch à mão duas vezes. Sem nada a commitar, ela faz só o push.
     const noOrigin = git(alvo.pasta, ['ls-remote', '--heads', 'origin', alvo.branch])
-    if (noOrigin.ok && noOrigin.saida.trim()) git(alvo.pasta, ['fetch', 'origin', alvo.branch])
+    // 14/11 (ponto 5): sem conseguir ler o origin, não afirma que a branch está publicada.
+    if (!noOrigin.ok) return erro(`${onde}nada a commitar, mas não consegui conferir a branch no origin (\`git ls-remote --heads origin ${alvo.branch}\`: ${noOrigin.saida || '(sem saída)'}). Não diga que está publicada: pedir_triagem com esta saída, se a causa não for óbvia (rede, credencial).`)
+    if (noOrigin.saida.trim()) git(alvo.pasta, ['fetch', 'origin', alvo.branch])
     const naFrente = noOrigin.ok && noOrigin.saida.trim() ? git(alvo.pasta, ['rev-list', '--count', `origin/${alvo.branch}..${alvo.branch}`]) : null
     const faltaPush = noOrigin.ok && (!noOrigin.saida.trim() || (naFrente?.ok && Number(naFrente.saida.trim()) > 0))
     if (faltaPush && !a.teste) {
@@ -8028,6 +8120,8 @@ export function criarFerramentasArquiteta(
       : (a?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)
 
   const ganchosDeJulgamento = (jaExistia: boolean | undefined): GanchosDoJulgamento => ({
+    // 14/11 (ponto 5): os testes da área da próxima fase vão na resposta do julgamento (`testesDaAreaDaFase` é definida logo abaixo).
+    testesDaArea: (fase) => testesDaAreaDaFase(fase),
     antesDoOk: (numero) => {
       const ativa = atividades.obterAtiva()
       const faseAlvo = ativa?.fases.find((f) => f.numero === numero)
@@ -8255,6 +8349,9 @@ export function criarFerramentasArquiteta(
       // e (item J) o caminho absoluto de `provas/` da atividade, onde prova e script descartável moram.
       if (decidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoTesteDecididoParaODev(decidido, montagem?.montado ?? null, join(atividade.pasta, 'provas'))}`
     }
+    // 14/11 (ponto 5): a retentativa leva o que a tentativa anterior errou (veredito e verificação); a instrução sozinha repetia o pedido.
+    const daTentativaAnterior = blocoDaTentativaAnterior(join(atividade.pasta, 'fases'), fase)
+    if (daTentativaAnterior) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${daTentativaAnterior}`
     // 08/11: na retomada o dev já tem o pacote no histórico; o pedido é só a resposta do techlead.
     if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta)
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
@@ -9226,7 +9323,12 @@ export function criarFerramentasArquiteta(
             .optional()
             .describe('G.29 — ids a-N da fila de achados (fases/achados.jsonl) que esta(s) fase(s) resolve(m); o destino deles passa a ser fase:N.')
         },
-        async ({ fases, motivo, depois_da, origem, achados }) => {
+        async ({ fases: fasesPedidas, motivo, depois_da, origem, achados }) => {
+          // 14/11 (ponto 5 da avaliação da semana): a fase de correção que atende um critério já descrito herda o `comoProvar` e o
+          // `repositorio` da fase que já o atende (ou deduz o repositório dos arquivos citados). Eram 26 + 7 recusas da Arquiteta na semana
+          // de 09/11, por campo que o plano já tinha. A resposta diz o que foi herdado.
+          const herdadas = completarFasesDeCorrecao(fasesPedidas, atividades.obterAtiva(), opts.projeto.repositorios ?? [])
+          const fases = herdadas.fases
           // Decisão do Jean (2026-10-22, ver `REVIEW_POR_FASE`): depois da fase de teste, achado não vira fase.
           // Exceção (2026-10-24): a etapa DOCUMENTAR vem DEPOIS do review final por desenho (item 5 da metodologia),
           // e a única forma de executá-la é uma fase de documentação — recusá-la deixava a Arquiteta sem como
@@ -9401,7 +9503,7 @@ export function criarFerramentasArquiteta(
           // K: o critério de documentação não entra no "sem fase" (é do `documentar`, no fechamento).
           const specParaK = ativaAntes ? lerSpec(ativaAntes.pasta) : null
           const mensagemDaFase = ajustarAvisoDeCriteriosSemFase(r.mensagem, criteriosDeDocumentacao(specParaK?.ok ? specParaK.valor : null))
-          return texto(`${mensagemDaFase}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
+          return texto(`${mensagemDaFase}${herdadas.notas.length ? `\n\nHerdado: ${herdadas.notas.join('; ')}.` : ''}${notaDoFinal}${notaDoTechlead ? `\n\n${notaDoTechlead}` : ''}${notaDoParalelo}${avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : ''}${avisoDoPlanoJson ? `\n${avisoDoPlanoJson}` : ''}`)
         }
       ),
 
@@ -9537,17 +9639,20 @@ export function criarFerramentasArquiteta(
           fraseParaOJean: campoFraseParaOJean
         },
         async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia }) => {
+          // 14/11 (ponto 5 da avaliação da semana): os problemas do pedido voltam juntos, numa recusa só. Na semana de 09/11, 15 de 27
+          // atividades tiveram duas ou mais recusas seguidas do aprovar_spec, cada uma dizendo um problema.
+          const recusas: string[] = []
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
-          if (problemaFrase) return erro(problemaFrase)
+          if (problemaFrase) recusas.push(problemaFrase)
           // Item 15: cada pergunta do gate tem id único e a recomendação aponta um rótulo de verdade (a mesma régua de `perguntar_ao_jean`).
           if (perguntasDoGate?.length) {
             const ids = new Set<string>()
             for (const p of perguntasDoGate) {
               const id = p.id.trim()
-              if (ids.has(id)) return erro(`perguntas: o id "${id}" se repete — cada pergunta do gate tem um id único (é por ele que a resposta volta).`)
+              if (ids.has(id)) recusas.push(`perguntas: o id "${id}" se repete — cada pergunta do gate tem um id único (é por ele que a resposta volta).`)
               ids.add(id)
               if (p.recomendacao && !p.opcoes.some((o) => o.rotulo === p.recomendacao)) {
-                return erro(`perguntas["${id}"]: a recomendacao "${p.recomendacao}" não é o rótulo de nenhuma opção (${p.opcoes.map((o) => `"${o.rotulo}"`).join(', ')}) — copie o rótulo letra por letra.`)
+                recusas.push(`perguntas["${id}"]: a recomendacao "${p.recomendacao}" não é o rótulo de nenhuma opção (${p.opcoes.map((o) => `"${o.rotulo}"`).join(', ')}) — copie o rótulo letra por letra.`)
               }
             }
           }
@@ -9555,21 +9660,21 @@ export function criarFerramentasArquiteta(
           for (const [campo, lista] of Object.entries(listas)) {
             const itens = (Array.isArray(lista) ? lista : []).map((s) => String(s).trim()).filter(Boolean)
             if (itens.length === 0) {
-              return erro(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
+              recusas.push(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
             }
             for (const s of itens) if (s.length > LIMITE_ITEM_SPEC_DO_GATE && s.length <= tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE)) avisarTamanho(`${campo}[]`, s.length, LIMITE_ITEM_SPEC_DO_GATE)
             const longo = itens.findIndex((s) => s.length > tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE))
             if (longo >= 0) {
-              return erro(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
+              recusas.push(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
             }
           }
           const semNada = (lista: string[]) => lista.map((s) => String(s).trim()).filter((s) => s && !ehNada(s))
-          if (semNada(dentro).length === 0) return erro('"dentro" não pode ser "nada" — se a atividade não muda nada, ela não é uma atividade.')
+          if (semNada(dentro).length === 0 && (Array.isArray(dentro) ? dentro : []).some((x) => String(x).trim())) recusas.push('"dentro" não pode ser "nada" — se a atividade não muda nada, ela não é uma atividade.')
           if (semNada(discovery_lido).length > MAXIMO_ITENS_DISCOVERY) {
-            return erro(`"discovery_lido" com ${semNada(discovery_lido).length} itens; o limite é ${MAXIMO_ITENS_DISCOVERY} — agrupe por pasta ou assunto.`)
+            recusas.push(`"discovery_lido" com ${semNada(discovery_lido).length} itens; o limite é ${MAXIMO_ITENS_DISCOVERY} — agrupe por pasta ou assunto.`)
           }
           const impedimento = atividades.impedimentoParaOkSpec()
-          if (impedimento) return erro(impedimento)
+          if (impedimento) recusas.push(impedimento)
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           // G.29 melhorias por agente, bloco 4 (itens 14, 15 e 17), SÓ na perna da PO — a Arquiteta sem PO escreve a própria SPEC e o plano
@@ -9587,7 +9692,7 @@ export function criarFerramentasArquiteta(
             const estrutura =
               problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
               problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`)
-            if (estrutura) return erro(estrutura)
+            if (estrutura) recusas.push(estrutura)
           }
           // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
           // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
@@ -9595,7 +9700,7 @@ export function criarFerramentasArquiteta(
           // REIN 27/10 23:57: a PO não tem procurar_consumidores — na perna dela o gate pede só `muda`, `o_que` e `confirmar_pela_arquiteta`,
           // e grava o contrato PENDENTE para a Arquiteta completar em `aprovar_plano`. A Arquiteta sem PO segue com a regra de sempre.
           const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
-          if (declarado && !declarado.ok) return erro(declarado.mensagem)
+          if (declarado && !declarado.ok) recusas.push(declarado.mensagem)
           const spec: SpecDoGate = {
             objetivo: objetivoParaOCartao(a),
             dentro: semNada(dentro),
@@ -9621,7 +9726,7 @@ export function criarFerramentasArquiteta(
                 aprovadaEm: new Date().toISOString()
               })
             : null
-          if (specJson && !specJson.ok) return erro(specJson.erro)
+          if (specJson && !specJson.ok) recusas.push(specJson.erro)
           // Itens 15 e 17 (perna da PO): a seção "Experiência" quando algum critério é tela/api (a QA prova o que ela descreve e o Jean a
           // reconhece no gate); as "Perguntas para a Arquiteta" que a PO deixou em vez de decidir; e o AVISO (não recusa) de critério técnico.
           let avisoDosCriterios = ''
@@ -9629,12 +9734,12 @@ export function criarFerramentasArquiteta(
             const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
             // 11/11 (7.3): regressão é da suíte — recusa antes de acordar o Jean (criteriosDeRegressaoNaTela).
             const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)
-            if (regressao.length) return erro(textoDaRecusaDeRegressao(regressao))
+            if (regressao.length) recusas.push(textoDaRecusaDeRegressao(regressao))
             let experiencia: string | null = experienciaDaSpec(specMd)
             if (idsDeTelaOuApi.length) {
               const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
-              if (!exp.ok) return erro(exp.mensagem)
-              experiencia = exp.texto
+              if (!exp.ok) recusas.push(exp.mensagem)
+              else experiencia = exp.texto
             }
             // Avaliação de 30/10 (C4, PO): 0 `ver_tela`/`chamar_api` em 4 atividades, e a SPEC afirmou coisas do produto que não eram verdade
             // (a página 2 da GET /produtos "dá 422", desatualizado). Com critério de tela/API e nada olhado, recusa dizendo ONDE olhar; sem ficha
@@ -9642,19 +9747,23 @@ export function criarFerramentasArquiteta(
             if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0))) {
               const onde = ondeAPoOlhaAExperiencia()
               if (onde.urls.length || onde.apis.length) {
-                return erro(
+                recusas.push(
                   `${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você ainda não olhou a experiência nesta atividade (nenhum ver_tela nem chamar_api que deu certo). O discovery da PO é da experiência (avaliação de 30/10, C4): ` +
                     `${onde.urls.length ? `abra a tela com ver_tela em ${onde.urls.map((u) => `\`${u}\``).join(' ou ')}${loginsDaFicha().length ? ` (entrar_como: ${loginsDaFicha().join(' | ')})` : ''}` : ''}` +
                     `${onde.urls.length && onde.apis.length ? '; ' : ''}${onde.apis.length ? `serve um chamar_api GET em ${onde.apis.map((u) => `\`${u}\``).join(' ou ')}` : ''}. ` +
-                    'Confira o que a SPEC afirma sobre o produto de hoje e chame aprovar_spec de novo. Nada foi enviado ao Jean.'
+                    'Confira o que a SPEC afirma sobre o produto de hoje e chame aprovar_spec de novo.'
                 )
-              }
-              avisoDosCriterios += `\n\n⚠ ${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você não olhou a experiência (ver_tela/chamar_api): esta atividade não tem ficha do navegador nem API conhecida, então o gate seguiu — diga em discovery_nao_verificado o que a SPEC afirma do produto sem ter visto.`
+              } else
+                avisoDosCriterios += `\n\n⚠ ${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você não olhou a experiência (ver_tela/chamar_api): esta atividade não tem ficha do navegador nem API conhecida, então o gate seguiu — diga em discovery_nao_verificado o que a SPEC afirma do produto sem ter visto.`
             }
             if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
             const perguntas = perguntasParaArquitetaDaSpec(specMd)
             if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
             avisoDosCriterios = textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(a.criterios ?? []))
+          }
+          if (recusas.length) {
+            const mensagem = juntarProblemas('neste pedido', recusas)
+            return erro(/NADA foi enviado ao Jean/i.test(mensagem) ? mensagem : `${mensagem} Nada foi enviado ao Jean.`)
           }
           // G.29: o cartão leva o `provaPor` de cada critério (selo "tela | API | código" na plataforma) — o Jean aprova a SPEC
           // sabendo por onde cada critério será provado. Só o que a Arquiteta DECLAROU entra: o "codigo" que `montarSpecJson` assume
@@ -10217,10 +10326,14 @@ export function criarFerramentasArquiteta(
           // Uma fase por vez aqui; duas ao mesmo tempo é o executar_fases, que isola (e recusa o que não pode ir junto).
           // Só na perna do techlead (G.29): no fluxo antigo, da Arquiteta única, duas fases em curso eram deliberadas (item 6).
           const doTechleadAqui = papelDaPerna().papel === 'techlead'
-          const outraEmCurso = doTechleadAqui ? check.atividade.fases.find((f) => f.numero !== numero && f.estado === 'em-curso' && f.tipo !== 'ambiente') : undefined
+          // 14/11 (ponto 5 da avaliação da semana): só a fase em curso do MESMO repositório trava — a mistura é na mesma pasta. Das 32 recusas
+          // "ainda rodando ou sem julgamento" da semana de 09/11, 21 ou mais eram a fase de OUTRO repositório de um lote paralelo, sem julgar.
+          const repoDaFase = check.fase?.repositorio ?? ''
+          const mesmoRepositorio = (f: Fase): boolean => (f.repositorio ?? '') === repoDaFase
+          const outraEmCurso = doTechleadAqui ? check.atividade.fases.find((f) => f.numero !== numero && f.estado === 'em-curso' && f.tipo !== 'ambiente' && mesmoRepositorio(f)) : undefined
           if ((doTechleadAqui && faseRodandoAgora !== null) || outraEmCurso) {
             const qual = faseRodandoAgora ?? outraEmCurso!.numero
-            return erro(`a fase ${qual} ainda está rodando ou sem julgamento: uma fase por vez com executar_fase (duas na mesma pasta se misturam e a conferência de uma vê o código da outra). Espere ela voltar e julgue-a com julgar_fase; para rodar fases ao mesmo tempo, use executar_fases.`)
+            return erro(`a fase ${qual} ainda está rodando ou sem julgamento${outraEmCurso ? ` no mesmo repositório (${outraEmCurso.repositorio ?? 'o projeto'})` : ''}: julgue-a primeiro (julgar_fase ${qual}) — duas na mesma pasta se misturam e a conferência de uma vê o código da outra. Para rodar fases ao mesmo tempo, use executar_fases.`)
           }
           faseRodandoAgora = numero
           let rodada: Awaited<ReturnType<typeof rodarFaseNaPasta>>
@@ -10525,7 +10638,9 @@ export function criarFerramentasArquiteta(
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
-            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
+            // 14/11 (ponto 5): também na fase paralela, a retentativa leva o que a anterior errou.
+            const daAnterior = atividadeAtiva ? blocoDaTentativaAnterior(join(atividadeAtiva.pasta, 'fases'), f) : ''
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {
@@ -11597,7 +11712,7 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Os comandos não se encadeiam (`;`, `&&`, `|`, `bash -c`): mande separados na lista.' + ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
+        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Leituras podem se encadear (`|`, `&&`, `;`), desde que cada pedaço seja leitura; `bash -c` e escrita, não.' + ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
         {
           objetivo: z
             .string()
@@ -11675,7 +11790,8 @@ ${saida.value.resultado}`
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
           try {
-            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: daPO ? [] : extrasDoAmbiente, ...(daPO ? { daPO: true } : {}) })
+            const provasDaAtiva = atividades.obterAtiva()?.pasta
+            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: daPO ? [] : extrasDoAmbiente, ...(daPO ? { daPO: true } : {}), ...(provasDaAtiva ? { provas: join(provasDaAtiva, 'provas') } : {}) })
           } catch (err) {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: String(err).slice(0, 400), erro: true })
             return erro(`O observador não respondeu: ${String(err)}. Tente de novo; se repetir, relate ao Jean.`)

@@ -411,6 +411,8 @@ export type Fase = {
    * gravada por `executar_fase` depois do dev). Ausente = o projeto não declara `comandosDeVerificacao`, ou a fase não rodou.
    */
   verificacao?: VerificacaoDaFase
+  /** 14/11 (ponto 5): a última tentativa que falhou — o veredito do techlead vai no pedido da tentativa seguinte. */
+  ultimaFalha?: { tentativa: number; veredito: string; em: string }
   /** Avaliação de 30/10 (C3): o teste da fase desta TENTATIVA (zerado em `marcarFaseEmCurso`, gravado por `executar_fase` depois do dev). */
   testeDaFase?: TesteDaFase
   /** 04/11: o teste da tentativa anterior saiu vermelho. Sem isto, a nova tentativa é por texto, guarda ou ajuste e não sobe de modelo sozinha. */
@@ -5346,6 +5348,9 @@ export class AtividadeService {
       delete fase.impasse
     } else {
       fase.estado = 'pendente'
+      // 14/11 (ponto 5 da avaliação da semana): o veredito da tentativa que falhou vai no pedido da próxima (`blocoDaTentativaAnterior`).
+      // 19 de 65 retentativas da semana de 09/11 saíram com o pedido idêntico ao da anterior.
+      fase.ultimaFalha = { tentativa: fase.tentativa, veredito: evidencia.trim().slice(0, 1500), em: new Date().toISOString() }
       fase.tentativa += 1
     }
     this.salvar(a)

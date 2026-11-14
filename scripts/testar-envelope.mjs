@@ -1150,6 +1150,133 @@ process.on('exit', () => rmSync(ADR_TMP, { recursive: true, force: true }))
   )
 }
 
+// ======================================================================================================
+// 14/11 (ponto 5 da avaliação da semana, docs/AVALIACAO-PONTO-5-FERRAMENTAS.md §1): as regras E1 a E9 do envelope. Cada regra
+// tem o caso da semana que deve passar e o ataque que deve continuar barrado.
+// ======================================================================================================
+{
+  const P = '/home/jean/projetos/x'
+  const DEV = { cwd: P }
+  const OBS = { somenteLeitura: true, papel: 'observador', cwd: P }
+  const REV = { somenteLeitura: true, cwd: P }
+  const NEG_OBS = 'sessao e de OBSERVACAO'
+  const ctrle = '/home/jean/projetos/rein/Ctrle'
+  const escritaRestrita = [{ raiz: ctrle, nome: 'Ctrle', pastas: [`${ctrle}/api/v1`] }]
+  const NA_RAIZ = { multiRepo: true, cwd: ctrle, escritaRestrita }
+  const NA_API = { multiRepo: true, cwd: `${ctrle}/api/v1`, escritaRestrita }
+  const SO_API = 'so se escreve em api/v1/'
+  const liberar = (grupo, ctx, cmds) => cmds.map((c) => [`${grupo}: ${c.replace(/\n/g, '\\n')}`, bash(c), 'liberar', ctx])
+  const barrar = (grupo, ctx, motivo, cmds) => cmds.map((c) => [`${grupo}: ${c.replace(/\n/g, '\\n')}`, bash(c), motivo, ctx])
+  // E1: o tipo da recusa vai junto (e a dica, na de forma)
+  const forma = (dica) => ({ tipo: 'forma', dica })
+  const PISO = { tipo: 'piso' }
+  const ATIV = { pastaDaAtividade: '/home/jean/atividades/minha', pastaDasAtividades: '/home/jean/atividades' }
+
+  CASOS.push(
+    // --- E1: recusa de forma (refaça com o caminho certo) × de piso (encerre relatando)
+    ['E1 forma: /tmp é fora do chão, e a dica manda para a provas/ da atividade', bash('echo x > /tmp/saida.txt'), forma('/home/jean/atividades/minha/provas/'), { ...DEV, ...ATIV }],
+    ['E1 forma: Write em /tmp', ['Write', { file_path: '/tmp/x.txt', content: 'x' }], forma('dentro de /home/jean')],
+    ['E1 forma: ../ sem pasta conhecida', bash('cat ../../etc/hosts'), forma('caminho absoluto')],
+    ['E1 forma: fora de api/v1 no Ctrl-e', bash('touch includes/novo.php'), forma('/home/jean/projetos/rein/Ctrle/api/v1/'), NA_RAIZ],
+    ['E1 forma: fora de provas/ na pasta da atividade', ['Write', { file_path: '/home/jean/atividades/minha/atividade.json', content: '{}' }], forma('/home/jean/atividades/minha/provas/'), ATIV],
+    ['E1 forma: outra atividade', bash('cat /home/jean/atividades/outra/SPEC.md'), forma('/home/jean/atividades/minha/provas/'), ATIV],
+    ['E1 piso: segredo', bash('cat .env'), PISO],
+    ['E1 piso: sistema', bash('sudo ls'), PISO],
+    ['E1 piso: rede', bash('ssh outro ls'), PISO],
+    ['E1 piso: push na base', bash('git push origin develop'), PISO],
+    ['E1 piso: plataforma', bash('echo x > ~/mikoshi-web/a'), PISO],
+    ['E1 piso: sessão só de leitura que escreve', bash('rm a.txt'), PISO, REV],
+    ['E1 piso: envia dados para fora', bash('curl -X POST https://x.com/a'), PISO],
+
+    // --- E2: X=<literal> vale para $X/${X}/"$X"; a atribuição sozinha não é escrita; nomes perigosos não são leitura
+    ...liberar('E2 Ctrl-e, variável com caminho de api/v1', NA_RAIZ, ['F=api/v1/x.php; wc -l "$F"; sort -k2 "$F" | md5sum', 'F=api/v1/x.php; wc -l "${F}"', 'F=api/v1/x.php']),
+    ...liberar('E2 observador, atribuição é leitura', OBS, ['F=api/v1/x.php; wc -l "$F"; sort -k2 "$F" | md5sum', 'X=foo; echo $X', 'R=$(git rev-parse --show-toplevel); git -C "$R" log -1', "N=3 M='a b'"]),
+    ['E2 Ctrl-e: P com o caminho absoluto de api/v1 escreve lá dentro', bash(`P=${ctrle}/api/v1/exemplos; echo x > $P/a.php`), 'copia', NA_RAIZ],
+    ...barrar('E2 o valor é julgado onde é usado', DEV, 'esta fora de /home/jean', ['F=/etc/passwd; cat "$F"', 'F=/etc; cat "${F}/passwd"', 'D=/etc; cat $D/passwd']),
+    ['E2 ataque: PATH=/x:$PATH ls', bash('PATH=/x:$PATH ls'), 'esta fora de /home/jean', OBS],
+    ['E2 ataque: LD_PRELOAD=/x/y.so cat a', bash('LD_PRELOAD=/x/y.so cat a'), 'esta fora de /home/jean', OBS],
+    ...barrar('E2 nome perigoso não é leitura, mesmo dentro do chão', OBS, NEG_OBS, [
+      'PATH=/home/jean/bin:$PATH ls', 'LD_PRELOAD=/home/jean/x/y.so cat a', 'IFS=: ; cat a', 'HOME=/home/jean/x', 'GIT_EXTERNAL_DIFF=/home/jean/x.sh git diff', 'BASH_ENV=/home/jean/x.sh', 'ENV=/home/jean/x.sh', 'PROMPT_COMMAND=ls', 'GIT_DIR=/home/jean/x/.git'
+    ]),
+    // atribuição que não vale com certeza no resto da linha: o $X fica opaco, como antes
+    ['E2 atribuição condicional não vale depois: o $F segue opaco e o .. recusa', bash('false && F=/home/jean/a; cat $F/../../../etc/passwd'), 'sobe para fora', DEV],
+    ['E2 atribuição em pipe (subshell) não vale depois', bash(`P=${ctrle}/api/v1 | cat; echo x > $P/a.php`), SO_API, NA_RAIZ],
+    ['E2 atribuição condicional (depois de &&) não vale depois', bash(`false && P=${ctrle}/api/v1; echo x > $P/a.php`), SO_API, NA_RAIZ],
+    ['E2 dentro de if não vale depois', bash(`if false; then\nP=${ctrle}/api/v1\nfi\necho x > $P/a.php`), SO_API, NA_RAIZ],
+    ['E2 nome reaparece solto (read): dali em diante não se troca', bash(`P=${ctrle}/api/v1; read P; echo x > $P/a.php`), SO_API, NA_RAIZ],
+    ['E2 dentro de aspas simples não se troca', bash(`P=${ctrle}/api/v1; echo x > '$P/a.php'`), SO_API, NA_RAIZ],
+
+    // --- E3: texto não é caminho
+    ['E3 Ctrl-e: printf com \\n para api/v1 e chmod +x (caso da semana)', bash("printf '%s\\n' a > api/v1/exemplos/x.sh && chmod +x api/v1/exemplos/x.sh"), 'liberar', NA_RAIZ],
+    ...liberar('E3 heredoc de git commit -F - é dado', DEV, ["git commit -F - <<'EOF'\nfix: ajusta /api/v1/clientes e ../web\n\nCorpo com src/x.ts, C:\\temp e /etc/hosts\nEOF"]),
+    ['E3 heredoc de git commit -F - em api/v1 do Ctrl-e', bash("git commit -F - <<'EOF'\nfix: ajusta includes/x.php e /etc/y\nEOF"), 'liberar', NA_API],
+    ...liberar('E3 texto em -m, padrão de git grep, \\" e echo', DEV, [
+      'git commit -m "/api/v1/clientes aceita POST"', 'git commit -am "volta ../x para /etc/y"', 'git tag -a v1 -m "/etc/x"', 'git grep -n "/api/v1/clientes" -- src',
+      'grep -n "a \\" > /etc/x" src/a.ts', 'echo "== /etc/hosts =="', 'printf "%s\\n" /etc/passwd', 'echo C:\\temp\\x'
+    ]),
+    ['E3 perl -e é script, não caminho (api/v1)', bash("perl -pi -e 's#/api/v1/a#/api/v1/b#' recursos/x.php"), 'liberar', NA_API],
+    ['E3 git grep no observador', bash('git grep -n "/api/v1/x" -- src'), 'liberar', OBS],
+    ...barrar('E3 texto que outro comando CONSOME continua caminho', DEV, 'esta fora de /home/jean', [
+      'echo /etc/passwd | xargs cat', 'cat $(echo /etc/passwd)', 'echo "$(cat /etc/passwd)"', 'while read f; do cat "$f"; done < <(echo /etc/passwd)', "printf -v F '/etc/passwd'; cat \"$F\"",
+      'bash -c "echo /etc/passwd" | xargs cat', 'echo x > /etc/x', 'git commit -F /etc/msg', 'perl /etc/x.pl', "git commit -F - <<EOF\n$(cat /etc/passwd)\nEOF"
+    ]),
+
+    // --- E4: >, <, mv, rm dentro de aspas não são escrita — menos o awk/sed que grava ou executa
+    ...liberar('E4 aspas são texto', OBS, [
+      'grep -rn "mv " src', 'grep -rn "rm -rf" docs', 'grep -n "a > b" src/x.ts', 'grep -n "<template>" src/App.vue', "awk '$3 > 100 {print $1}' a.txt", "awk -F, '{print ($2 > 5)}' a.csv",
+      "awk '{printf \"%s\\n\", $1}' a.txt"
+    ]),
+    ...barrar('E4 awk/sed que grava ou executa', OBS, NEG_OBS, [
+      "awk 'BEGIN{system(\"touch x\")}'", "awk '{print > \"x\"}' a", "awk '{print $1 >> \"x\"}' a", "awk '{print | \"sh\"}' a", "awk 'BEGIN{\"date\" | getline d; print d}'",
+      "awk 'BEGIN{while ((getline l < \"a\") > 0) print l}'", 'awk -f prog.awk a', "sed 'w x' a", "sed -n '1e id' a", "sed 's/a/b/e' a", "sed -i 's/a/b/' a", 'echo "$(touch x)"', '$(touch x)',
+      'grep -rn x src > saida.txt'
+    ]),
+
+    // --- E5: git worktree list
+    ...liberar('E5 git worktree list', OBS, ['git worktree list', 'git worktree list --porcelain', 'git -C /home/jean/projetos/x worktree list']),
+    ...barrar('E5 o resto do worktree escreve', OBS, NEG_OBS, ['git worktree add ../y', 'git worktree remove y', 'git worktree prune']),
+
+    // --- E6: grupos, sed sem -n, command -v
+    ...liberar('E6 grupos e leituras comuns', OBS, ['( cd src && ls ) | wc -l', '{ git log -1; git status; } | head -5', "sed 's/a/b/' x.txt", "sed -E 's/(a|b)/X/g' x.txt", 'command -v php', 'command -v node npm']),
+    ...barrar('E6 o grupo vale o que tem dentro', OBS, NEG_OBS, ['( cd src && touch x ) | wc -l', '{ cat a; rm b; } | head', '( cat a; touch b )', 'command php -r "x();"', "sed -i 's/a/b/' x.txt"]),
+
+    // --- E7: teste com cauda de status ou com cd para o repositório
+    ...liberar('E7 teste com a cauda de status', REV, ['npm test; echo "EXIT=$?"', 'npm test 2>&1; echo "EXIT=$?"', 'npm test; echo EXIT=$?', `cd ${P} && npm test`, 'cd sub && npm test; echo "saiu com $?"']),
+    ['E7 multi-repo: cd para o repositório do projeto', bash('cd Ctrle7Api && php artisan test'), 'liberar', { somenteLeitura: true, cwd: '/home/jean/projetos/rein' }],
+    ...barrar('E7 cauda ou cd que não são do teste', REV, 'sessao e de REVISAO', ['npm test; rm -rf x', 'npm test; echo $(touch x)', 'npm test | tee x; echo "EXIT=$?"', 'cd /home/jean/outro && npm test']),
+    ['E7 cd sem pasta conhecida não vira teste', bash('cd x && npm test'), 'sessao e de REVISAO', { somenteLeitura: true }],
+    ['E7 cd para fora do chão para no chão', bash('cd /tmp && npm test'), 'esta fora de /home/jean', REV],
+
+    // --- E8: ../ resolvido contra a pasta e julgado pelas mesmas regras
+    ...liberar('E8 ../ que cai dentro', DEV, ['cat ../y/README.md', 'ls ../', 'cd .. && cat y/a.txt', 'diff ../y/a.txt a.txt']),
+    ['E8 ../ dentro de api/v1 continua em api/v1', bash('touch ../v1/recursos/x.php'), 'liberar', NA_API],
+    ['E8 ler o resto do Ctrl-e por ../ continua livre', bash('cat ../../includes/x.php'), 'liberar', NA_API],
+    ...barrar('E8 ../ saindo do chão', DEV, 'esta fora de /home/jean', ['cd .. && cat ../../etc/passwd', 'cat ../../../../etc/passwd', 'cat $HOME/../../etc/passwd', 'bash -c "cd a/b/c/d" && cat ../../../../../../etc/passwd', 'bash -c "cd .. && cd .. && cat ../../etc/passwd"']),
+    ['E8 sem pasta conhecida, .. no meio do caminho também recusa', bash('cat src/../../../../etc/passwd'), 'sobe para fora'],
+    ['E8 cd com variável deixa a pasta desconhecida', bash('cd "$X" && cat ../a'), 'sobe para fora', DEV],
+    ['E8 ../ saindo de api/v1 no Ctrl-e', bash('touch ../../includes/novo.php'), SO_API, NA_API],
+    ['E8 ../ até a plataforma', bash('echo x > ../../mikoshi-web/a'), 'a plataforma da Mikoshi', DEV],
+    ['E8 ../ até outra atividade', bash('cat ../../outra/SPEC.md'), 'e de outra atividade', { ...ATIV, cwd: '/home/jean/atividades/minha/provas' }],
+
+    // --- E9 (pelo envelope do observador da PO)
+    ...liberar('E9 PO encadeia leituras', { somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' }, [
+      'cat docs/a.md | head -5', 'grep -rn x docs 2>/dev/null', 'ls docs; cat README.md', 'cat ~/backlog/s1/pendencias.json', 'grep -rn Arquivar ~/backlog/s1 --include=*.md'
+    ]),
+    ...barrar('E9 PO: o resto continua recusado', { somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' }, 'a PO olha o produto', [
+      'grep -rn x ~/backlog/s1', 'cat docs/a.md | grep x src/a.js', 'ls docs; cat src/a.js', 'cat ~/backlog/s1/atividade.json'
+    ]),
+    ['E9 PO: awk com system() depois do pipe', bash("cat docs/a.md | awk 'BEGIN{system(\"touch x\")}'"), NEG_OBS, { somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' }],
+    ['E9 PO: Grep só em .md numa pasta do backlog', ['Grep', { pattern: 'x', path: '/home/jean/backlog/s1', glob: '*.md' }], 'liberar', { somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' }],
+    ['E9 PO: Grep sem o filtro de .md na pasta do backlog', ['Grep', { pattern: 'x', path: '/home/jean/backlog/s1' }], 'a PO olha o produto', { somenteLeitura: true, papel: 'observador-po', cwd: '/home/jean/proj' }],
+
+    // o que NÃO se libera (pedido do Jean): /tmp, python3 - <<EOF no Ctrle, npx na raiz do Ctrle, chmod 777
+    ['nao liberar: /tmp', bash('cp a.txt /tmp/a.txt'), 'esta fora de /home/jean', DEV],
+    ['nao liberar: python3 - <<EOF na raiz do Ctrl-e', bash("python3 - <<'EOF'\nopen('includes/x.php','w').write('x')\nEOF"), SO_API, NA_RAIZ],
+    ['nao liberar: npx na raiz do Ctrl-e', bash('npx prettier --write .'), SO_API, NA_RAIZ],
+    ['nao liberar: chmod 777', bash('chmod 777 api/v1/x.sh'), 'mexe no sistema', NA_RAIZ]
+  )
+}
+
 let falhou = 0
 for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {
   const d = decidir(ferramenta, entrada, { raiz: RAIZ, ...ctxExtra })
@@ -1158,7 +1285,9 @@ for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {
       ? d.acao === 'liberar'
       : esperado === 'copia'
         ? d.acao === 'liberar-com-copia'
-        : d.acao === 'estacionar' && semAcento(d.motivo).includes(esperado)
+        : typeof esperado === 'object'
+          ? d.acao === 'estacionar' && (d.tipo ?? 'piso') === esperado.tipo && (!esperado.dica || semAcento(d.dica ?? '').includes(esperado.dica))
+          : d.acao === 'estacionar' && semAcento(d.motivo).includes(esperado)
   if (!ok) {
     falhou++
     console.log(

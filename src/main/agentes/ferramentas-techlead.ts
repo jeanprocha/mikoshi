@@ -200,7 +200,8 @@ export const ESQUEMA_JULGAR_FASE = {
 export function conferirArquivosMudados(
   pastaDoProjeto: string,
   arquivos: string[],
-  desdeIso: string | undefined
+  desdeIso: string | undefined,
+  pastaDeProvas?: string
 ): { ok: true; arquivos: string[] } | { ok: false; mensagem: string } {
   if (!desdeIso) return { ok: false, mensagem: 'esta tentativa não guardou a hora de início (fase de antes de 09/11): "arquivos_mudados" não tem com o que comparar. Peça triagem com a evidência por leitura.' }
   const desde = Date.parse(desdeIso)
@@ -210,8 +211,13 @@ export function conferirArquivosMudados(
   for (const bruto of arquivos) {
     const caminho = isAbsolute(bruto) ? resolve(bruto) : resolve(raiz, bruto)
     const rel = relative(raiz, caminho)
-    if (rel.startsWith('..') || isAbsolute(rel)) {
-      problemas.push(`"${bruto}" está fora da pasta do projeto`)
+    // 14/11 (ponto 5 da avaliação da semana): a `provas/` da atividade também vale — é o produto da fase sem teste (o script descartável,
+    // a medição). As 12 recusas "arquivos_mudados não confere" da semana de 09/11 eram todas arquivos de lá.
+    const relProvas = pastaDeProvas ? relative(resolve(pastaDeProvas), caminho) : '..'
+    const naProva = !relProvas.startsWith('..') && !isAbsolute(relProvas)
+    const foraDoProjeto = rel.startsWith('..') || isAbsolute(rel)
+    if (foraDoProjeto && !naProva) {
+      problemas.push(`"${bruto}" está fora da pasta do projeto${pastaDeProvas ? ' e da provas/ da atividade' : ''}`)
       continue
     }
     let mtime: number
@@ -223,7 +229,7 @@ export function conferirArquivosMudados(
     }
     // 2 s de folga: a hora de início é gravada um instante antes de o dev começar.
     if (mtime + 2000 < desde) problemas.push(`"${bruto}" não foi modificado nesta tentativa (última mudança ${new Date(mtime).toISOString()}, a tentativa começou ${desdeIso})`)
-    else conferidos.push(rel.replace(/\\/g, '/'))
+    else conferidos.push((foraDoProjeto ? `provas/${relProvas}` : rel).replace(/\\/g, '/'))
   }
   if (problemas.length) return { ok: false, mensagem: `arquivos_mudados não confere: ${problemas.join('; ')}. Liste só o que a fase mudou, com o caminho certo.` }
   return { ok: true, arquivos: conferidos }
@@ -265,6 +271,8 @@ export type GanchosDoJulgamento = {
   antesDoOk?: (numero: number) => { ok: boolean; mensagem: string; arquivos?: string[] }
   /** Depois de fechar como ok: texto a somar à resposta (baixa de achados de comentário, lembrete do preview). */
   depoisDoOk?: (numero: number, arquivos?: string[]) => string
+  /** 14/11 (ponto 5): os testes existentes da área de uma fase — vão na resposta quando a próxima fase ainda não tem teste decidido. */
+  testesDaArea?: (fase: Fase) => string[]
 }
 
 export function julgarFase(
@@ -365,7 +373,7 @@ export function julgarFase(
   // 09/11: diff vazio com arquivo de fato mudado (fora do git, ou já commitado) — conferido pela data de modificação.
   let mudadosConferidos: string[] = []
   if (passou && args.arquivos_mudados?.length && !(fase.arquivosTocados?.length ?? 0)) {
-    const c = conferirArquivosMudados(ctx.pastaDoProjeto, args.arquivos_mudados, fase.emCursoDesdeIso)
+    const c = conferirArquivosMudados(ctx.pastaDoProjeto, args.arquivos_mudados, fase.emCursoDesdeIso, join(a.pasta, 'provas'))
     if (!c.ok) return recusa(c.mensagem)
     mudadosConferidos = c.arquivos
     ctx.atividades.gravarArquivosTocadosDaFase(numero, mudadosConferidos)
@@ -477,7 +485,7 @@ export function julgarFase(
       }
     }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
-      const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido)
+      const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
       if (extras.length && !testes_extras_justificados?.trim()) {
         return recusa(
           `a fase ${numero} ("${fase.nome}") tocou arquivo de teste ALÉM do decidido${fase.testeDecidido ? ` (\`${fase.testeDecidido.arquivo}\`)` : ''}: ${extras.map((e) => `\`${e}\``).join(', ')}. ` +
@@ -559,7 +567,11 @@ export function julgarFase(
         prontas.length > 1
           ? `Podem rodar ao mesmo tempo agora: ${prontas.map((f) => f.numero).join(', ')} (executar_fases, se forem independentes; senão uma de cada vez com executar_fase).`
           : prontas.length === 1
-            ? `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — executar_fase.`
+            ? // 14/11 (ponto 5): a próxima fase sem teste decidido já recebe os testes da área aqui — antes eles só chegavam pela recusa do
+              // executar_fase (28 das 29 recusas "sem teste decidido" da semana de 09/11 eram a primeira chamada da fase).
+              faseExigeTesteDecidido(prontas[0]) && !prontas[0].testeDecidido && ganchos.testesDaArea
+              ? `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — primeiro decidir_teste (o plano pede provar: ${prontas[0].teste.trim().slice(0, 300)}), depois executar_fase. Os testes existentes da área:\n${ganchos.testesDaArea(prontas[0]).join('\n')}`
+              : `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — executar_fase.`
             : motivoDeQuemNao.length
               ? `Nenhuma fase pode começar: ${motivoDeQuemNao.join('; ')}.`
               : ''
@@ -1202,11 +1214,44 @@ export function ehArquivoDeTeste(caminho: string): boolean {
  * Os arquivos de teste que a fase tocou ALÉM do decidido. `tocados` vem do pacote (`arquivosTocados`), que num projeto com vários
  * repositórios traz o prefixo `nome/`: por isso o decidido casa por igualdade OU por sufixo `/arquivo`.
  */
-export function arquivosDeTesteForaDoDecidido(tocados: readonly string[], decidido: Pick<TesteDecidido, 'arquivo' | 'outros'> | undefined): string[] {
+/**
+ * 14/11 (ponto 5 da avaliação da semana): o trecho do diff de UM arquivo acrescenta caso de teste novo? (`it(`, `test(`, `describe(`,
+ * `function test…`, `#[Test]`, `@test`). Fixture de tipo ajustada (um campo novo num objeto de teste) não acrescenta. Pura.
+ */
+export function diffAcrescentaCasoDeTeste(diffDoArquivo: string): boolean {
+  return diffDoArquivo
+    .split('\n')
+    .some((l) => l.startsWith('+') && !l.startsWith('+++') && /\b(?:it|test|describe)(?:\.each)?\s*\(|\bfunction\s+test\w*\s*\(|#\[Test\]|@test\b/.test(l))
+}
+
+/** 14/11: o trecho do diff unificado (`git diff`) de um arquivo, pelo caminho do fim (`b/<arquivo>`). `null` se o arquivo não está no diff. */
+export function trechoDoDiff(diff: string, arquivo: string): string | null {
+  const alvo = caminhoNormal(arquivo)
+  const blocos = diff.split(/^(?=diff --git )/m)
+  const bloco = blocos.find((b) => {
+    const m = /^diff --git a\/\S+ b\/(\S+)/.exec(b)
+    return !!m && (caminhoNormal(m[1]!) === alvo || caminhoNormal(m[1]!).endsWith(`/${alvo}`) || alvo.endsWith(`/${caminhoNormal(m[1]!)}`))
+  })
+  return bloco ?? null
+}
+
+export function arquivosDeTesteForaDoDecidido(
+  tocados: readonly string[],
+  decidido: Pick<TesteDecidido, 'arquivo' | 'outros'> | undefined,
+  diffDaFase?: string | null
+): string[] {
   // BM: os arquivos dos outros casos também são da decisão.
   const alvos = decidido ? arquivosDoTesteDecidido(decidido).map(caminhoNormal) : null
   return tocados.filter((t) => {
     if (!ehArquivoDeTeste(t)) return false
+    // 14/11 (ponto 5): o arquivo de teste de OUTRO caso que só teve a fixture ajustada (nenhum caso novo no diff) não é "teste além do
+    // decidido": quando um tipo ganha campo, a verificação (vue-tsc) exige a fixture nova. Na fase 3 dos dois e-mails a regra proibia o
+    // ajuste que a verificação cobrava, e foram 3 tentativas e 2 triagens. 16 recusas "teste além" na semana de 09/11.
+    // Só arquivo que JÁ existia: um arquivo de teste novo nunca é "fixture ajustada".
+    if (diffDaFase) {
+      const trecho = trechoDoDiff(diffDaFase, t)
+      if (trecho && !/^new file mode|^--- \/dev\/null/m.test(trecho) && !diffAcrescentaCasoDeTeste(trecho)) return false
+    }
     // 12/11 (7.6b e 7.7b da REIN): o roteiro gravado de um teste (`sonda-contrato.json`, fixture `.json`) era cobrado como "teste além
     // do decidido" e virava recusa no julgar_fase. Dado ao lado de um teste decidido no mesmo diretório é parte dele.
     if (/\.(json|ya?ml|txt|snap)$/i.test(t) && alvos?.length) {
@@ -1458,8 +1503,8 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo.`
-      : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo.`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo. Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo. Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
     `Prova, log de comando (\`| tee\`, \`> arquivo\`) e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa o comando inteiro.`
@@ -1482,6 +1527,13 @@ export function gravarTesteDecididoNoPlano(pastaDaAtividade: string, numero: num
   }
 }
 
+/** 14/11 (ponto 5): os problemas da decisão de teste numa recusa só — um vira a frase de sempre; mais de um, lista numerada. */
+function recusaDaDecisao(problemas: readonly string[], ultimo?: string): Resposta {
+  const todos = ultimo ? [...problemas, ultimo] : [...problemas]
+  if (todos.length === 1) return recusa(todos[0]!)
+  return recusa(`${todos.length} problemas nesta decisão, de uma vez — corrija todos e chame de novo:\n${todos.map((p, i) => `${i + 1}. ${p}`).join('\n')}`)
+}
+
 export function decidirTeste(
   ctx: ContextoDeAgentes,
   args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[]; casos_fora?: string },
@@ -1493,6 +1545,9 @@ export function decidirTeste(
   const fase = a.fases.find((f) => f.numero === args.numero)
   if (!fase) return recusa(`não existe a fase ${args.numero} (a atividade tem ${a.fases.length})`)
   if (!faseExigeTesteDecidido(fase)) return recusa(`a fase ${args.numero} ("${fase.nome}") é de ${fase.tipo === 'ambiente' ? 'ambiente' : fase.documentacao ? 'documentação' : 'só-comentário'}: não tem teste a decidir — rode executar_fase direto.`)
+  // 14/11 (ponto 5 da avaliação da semana): os problemas da decisão voltam juntos, numa recusa só. Na semana de 09/11 foram 81 recusas
+  // do decidir_teste em 254 chamadas, 18 sequências de duas ou mais, cada uma dizendo um problema.
+  const problemas: string[] = []
   const problema = ctx.validarTetos(
     { redundancia: args.redundancia, caso: args.caso },
     {
@@ -1500,7 +1555,7 @@ export function decidirTeste(
       caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso (test_x, ou "it" entre aspas).', 'o nome do caso, não a descrição dele.']
     }
   )
-  if (problema) return recusa(problema)
+  if (problema) problemas.push(problema)
   // O plano pediu mais casos do que a decisão traz: cada um vira outros_casos, ou o porquê de ficar fora vai em casos_fora.
   const pedidos = casosPedidosNoPlano(fase.teste)
   const decididos = 1 + (args.outros_casos?.length ?? 0)
@@ -1508,26 +1563,26 @@ export function decidirTeste(
   // decidido — e o dev recebeu "escreva SÓ este caso", parou em dúvida nas fases 1, 2 e 5 e a triagem abriu uma fase só de testes.
   // "Nenhum fica de fora" é exatamente o caso de listar todos em outros_casos.
   if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && casosForaDizNenhum(args.casos_fora)) {
-    return recusa(
+    problemas.push(
       `"casos_fora" diz que nenhum caso fica de fora ("${(args.casos_fora ?? '').trim().slice(0, 120)}"), mas a decisão traz ${decididos} de ${pedidos.length}: o dev recebe "escreva SÓ este caso" e para em dúvida. ` +
         `Liste os ${pedidos.length - decididos} que faltam em "outros_casos" (o comando roda o arquivo inteiro) e tire o "casos_fora" — ele é só para o caso que fica DE FORA, com o porquê.`
     )
   }
   if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && !args.casos_fora?.trim()) {
-    return recusa(
+    problemas.push(
       `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}: ${pedidos.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. ` +
         `Liste os que faltam em "outros_casos" (até ${MAX_OUTROS_CASOS}; o dev recebe a lista inteira), ou diga em "casos_fora" quais ficam de fora e por quê. Na atividade do preview ctrle (09/11) a fase decidiu 1 de 6 e o review final achou 10 dos 12 casos faltando.`
     )
   }
   const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
-    return recusa(`"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
+    return recusaDaDecisao(problemas, `"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
   }
   if (!ehSituacaoSemCorredor(args.situacao) && !ehArquivoDeTeste(arquivo)) {
-    return recusa(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste. Se a fase NÃO tem teste a escrever (medição, script descartável em provas/, build), a situação é "sem-teste".`)
+    problemas.push(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste. Se a fase NÃO tem teste a escrever (medição, script descartável em provas/, build), a situação é "sem-teste".`)
   }
   const pasta = ganchos.pastaDaFase(fase)
-  if (!pasta) return recusa(`a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)
+  if (!pasta) return recusaDaDecisao(problemas, `a fase ${args.numero} não diz em qual repositório trabalha ("${fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio" antes de decidir o teste.`)
   // Rodada 1 da REIN (28/10): em PHP (phpunit), Python e Go o caso é o NOME do método/função — uma descrição com espaços e
   // parênteses vira um `--filter` que não acha teste nenhum. Em jest/vitest/node o `it("…")` é texto livre, e passa.
   // PENDENCIAS-V3 1.23 (AX, P2b da REIN, 29/10): no Pest o caso É a descrição (`it('passa por toda rota da API no roteiro')`) e
@@ -1535,32 +1590,32 @@ export function decidirTeste(
   // Pest: `tests/Pest.php` no repositório, ou o arquivo com `it(`/`test(` na coluna zero.
   const casoLimpo = args.caso.trim().replace(/^["']|["']$/g, '')
   if (!ehSituacaoSemCorredor(args.situacao) && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo) && !ehArquivoPest(pasta, arquivo)) {
-    return recusa(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia". (No Pest, com tests/Pest.php ou it(…) no arquivo, a descrição vale.)`)
+    problemas.push(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia". (No Pest, com tests/Pest.php ou it(…) no arquivo, a descrição vale.)`)
   }
   const existe = existsSync(join(pasta, arquivo))
   const extras = ganchos.extras(pasta)
   if (args.situacao === 'sem-suite') {
-    if (ehArquivoDeTeste(arquivo)) return recusa(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto — ou "sem-teste", quando a fase não tem teste a escrever.`)
+    if (ehArquivoDeTeste(arquivo)) problemas.push(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto — ou "sem-teste", quando a fase não tem teste a escrever.`)
     // BA: a Ctrle7Api declara o docker de teste e mesmo assim foi "sem-suite" três vezes — a situação é do repositório, não da fase.
-    if (extras.length) return recusa(`"sem-suite" é para repositório SEM suíte, e este declara comando de teste no ambientes.json (${extras.map((e) => `\`${e.slice(0, 60)}${e.length > 60 ? '…' : ''}\``).join(', ')}). Se a FASE não tem teste a escrever (medição, script descartável em provas/, build), a situação é "sem-teste": nenhum corredor roda, e "comando" pode ser uma leitura que o harness anexa.`)
-    if (args.comando?.trim() && !COMANDO_SO_DE_SINTAXE.test(args.comando.trim())) return recusa(`em "sem-suite" o "comando" é só a checagem de sintaxe: \`php -l <arquivo>\`, um ou mais encadeados por && (veio "${args.comando.trim().slice(0, 120)}"). Sem suíte não há corredor a rodar: a prova da fase é o comoProvar e o relato do dev em provas/.`)
+    if (extras.length) problemas.push(`"sem-suite" é para repositório SEM suíte, e este declara comando de teste no ambientes.json (${extras.map((e) => `\`${e.slice(0, 60)}${e.length > 60 ? '…' : ''}\``).join(', ')}). Se a FASE não tem teste a escrever (medição, script descartável em provas/, build), a situação é "sem-teste": nenhum corredor roda, e "comando" pode ser uma leitura que o harness anexa.`)
+    if (args.comando?.trim() && !COMANDO_SO_DE_SINTAXE.test(args.comando.trim())) problemas.push(`em "sem-suite" o "comando" é só a checagem de sintaxe: \`php -l <arquivo>\`, um ou mais encadeados por && (veio "${args.comando.trim().slice(0, 120)}"). Sem suíte não há corredor a rodar: a prova da fase é o comoProvar e o relato do dev em provas/.`)
   }
   if (args.situacao === 'sem-teste') {
-    if (ehArquivoDeTeste(arquivo)) return recusa(`"sem-teste" é para fase SEM teste a escrever: "arquivo" é o que a fase produz ou prova (o script em provas/, o dist/, o arquivo de código), não um arquivo de teste (veio "${arquivo}"). Se há teste a escrever ou a rodar, a situação é novo | estendido | ja-coberto.`)
+    if (ehArquivoDeTeste(arquivo)) problemas.push(`"sem-teste" é para fase SEM teste a escrever: "arquivo" é o que a fase produz ou prova (o script em provas/, o dist/, o arquivo de código), não um arquivo de teste (veio "${arquivo}"). Se há teste a escrever ou a rodar, a situação é novo | estendido | ja-coberto.`)
     const cmd = args.comando?.trim()
-    if (cmd && !ehComandoDeLeituraDaFase(cmd)) return recusa(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
+    if (cmd && !ehComandoDeLeituraDaFase(cmd)) problemas.push(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
   }
-  if (args.situacao === 'novo' && existe) return recusa(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
-  if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && !existe) return recusa(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
+  if (args.situacao === 'novo' && existe) problemas.push(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
+  if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && !existe) problemas.push(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
   if (args.situacao === 'ja-coberto') {
     const casos = casosDoArquivoDeTeste(join(pasta, arquivo))
     const nome = args.caso.trim().replace(/^["']|["']$/g, '')
     if (casos.length && !casos.some((c) => c === nome || c.includes(nome) || nome.includes(c))) {
-      return recusa(`"ja-coberto" exige um caso que JÁ existe em \`${arquivo}\`, e "${args.caso}" não está entre os reconhecidos: ${casos.slice(0, 12).join(', ')}${casos.length > 12 ? ` (+${casos.length - 12})` : ''}. Cite o caso como está no arquivo, ou declare "estendido".`)
+      problemas.push(`"ja-coberto" exige um caso que JÁ existe em \`${arquivo}\`, e "${args.caso}" não está entre os reconhecidos: ${casos.slice(0, 12).join(', ')}${casos.length > 12 ? ` (+${casos.length - 12})` : ''}. Cite o caso como está no arquivo, ou declare "estendido".`)
     }
   }
   if (!ehSituacaoSemCorredor(args.situacao) && args.comando?.trim() && !comandoDeTesteParaRodar(args.comando.trim(), extras, pasta)) {
-    return recusa(
+    problemas.push(
       `"comando" precisa ser um comando de teste aceito pelo repositório — um corredor comum (php artisan test, npm test, npx vitest run, npx jest, pytest, go test…) ou um declarado no ambientes.json${extras.length ? ` (${extras.map((e) => `\`${e}\``).join(', ')})` : ''}, sem cauda de shell: veio \`${args.comando}\`. Omita "comando" para a ferramenta montar corredor + arquivo + caso.`
     )
   }
@@ -1568,17 +1623,18 @@ export function decidirTeste(
   // não há caso. Arquivo de cada um passa pelas mesmas regras do principal (relativo, de teste, existente quando não é o principal).
   const outros: { arquivo: string; caso: string }[] = []
   for (const [i, o] of (args.outros_casos ?? []).entries()) {
-    if (args.situacao !== 'novo' && args.situacao !== 'estendido') return recusa(`"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`)
+    if (args.situacao !== 'novo' && args.situacao !== 'estendido') { problemas.push(`"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`); continue }
     const caso = o.caso.trim()
     const problemaDoCaso = ctx.validarTetos({ caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
-    if (problemaDoCaso) return recusa(`outros_casos[${i}]: ${problemaDoCaso}`)
+    if (problemaDoCaso) { problemas.push(`outros_casos[${i}]: ${problemaDoCaso}`); continue }
     const arq = (o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
-    if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) return recusa(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`)
-    if (!ehArquivoDeTeste(arq)) return recusa(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`)
-    if (arq !== arquivo && !existsSync(join(pasta, arq))) return recusa(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`)
+    if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) { problemas.push(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`); continue }
+    if (!ehArquivoDeTeste(arq)) { problemas.push(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`); continue }
+    if (arq !== arquivo && !existsSync(join(pasta, arq))) { problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`); continue }
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso })
   }
+  if (problemas.length) return recusaDaDecisao(problemas)
   const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
     arquivo,
     caso: args.caso.trim(),
@@ -2388,6 +2444,37 @@ export function fecharVerificacao(
     verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },
     bloco
   }
+}
+
+/**
+ * 14/11 (ponto 5 da avaliação da semana, docs/AVALIACAO-PONTO-5-FERRAMENTAS.md): o que a tentativa anterior errou, no pedido da seguinte —
+ * o veredito do techlead e as últimas linhas da verificação que falhou nela (o `.depois.json` ainda é o dela). A resposta do julgar_fase
+ * prometia "o dev recebe o que falhou na instrução", e 19 de 65 retentativas da semana de 09/11 saíram com o pedido idêntico: na fase 3 dos
+ * dois e-mails o veredito listava as linhas das fixtures do vue-tsc e o dev da tentativa 3 não mexeu em nada. `''` na primeira tentativa.
+ */
+export function blocoDaTentativaAnterior(pastaFases: string, fase: Pick<Fase, 'numero' | 'tentativa' | 'ultimaFalha' | 'verificacao'>): string {
+  const f = fase.ultimaFalha
+  if (!f || fase.tentativa <= 1 || f.tentativa >= fase.tentativa) return ''
+  let verificacao = ''
+  const novas = fase.verificacao?.novas ?? []
+  if (novas.length) {
+    try {
+      const depois = JSON.parse(readFileSync(caminhoDaVerificacao(pastaFases, fase.numero, 'depois'), 'utf8')) as { resultados?: ResultadoDeVerificacao[] }
+      verificacao = novas
+        .map((n) => {
+          const r = (depois.resultados ?? []).find((x) => x.comando === n.comando)
+          return `\`${n.comando}\` (código ${n.codigo}) — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).slice(-25).join('\n') || '(sem saída)'}\n\`\`\``
+        })
+        .join('\n')
+    } catch {
+      verificacao = novas.map((n) => `\`${n.comando}\` saiu ${n.codigo}`).join('; ')
+    }
+  }
+  return (
+    `\n\n**A tentativa ${f.tentativa} desta fase falhou.** O que o techlead viu:\n${f.veredito}` +
+    (verificacao ? `\n\nA verificação do projeto que falhou nela:\n${verificacao}` : '') +
+    '\n\nComece por aí: é isso que esta tentativa tem de resolver.'
+  )
 }
 
 /** O bloco que vai no PEDIDO do dev (depois da instrução): o status em JSON e, se o projeto declara, o smoke que o harness já rodou. */

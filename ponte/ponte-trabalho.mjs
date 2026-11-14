@@ -520,6 +520,20 @@ function ctxDoEnvelope(input) {
 }
 
 /**
+ * 14/11 (ponto 5 da avaliação da semana, E1): o texto que a sessão recebe quando o envelope recusa. Até aqui toda recusa dizia "Não
+ * tente contornar — encerre relatando", e em 25 dos 58 bloqueios do dev na semana ele parou ali, mesmo quando o lugar certo estava
+ * logo ao lado (`/tmp` → a pasta de provas; `../` → o caminho absoluto; fora de `api/v1` → dentro dela). A recusa de FORMA (o
+ * envelope diz `tipo: 'forma'` e a `dica`) manda refazer pelo caminho certo; a de PISO (segredo, sistema, rede, plataforma, push,
+ * papel só de leitura — e qualquer recusa sem tipo, de um envelope antigo) continua mandando encerrar relatando.
+ */
+function textoDaRecusa(motivo, tipo, dica) {
+  if (tipo === 'forma' && dica) {
+    return `Fora do envelope desta sessão: ${motivo}. Refaça com o caminho certo: ${dica}. (Só se não houver caminho certo para o que você precisa, encerre relatando o que ficou pendente e por quê.)`
+  }
+  return `Fora do envelope desta sessão: ${motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+}
+
+/**
  * G.22 (2026-09-13) — a porta que o SDK NÃO pula: um hook `PreToolUse`.
  *
  * O `canUseTool` só é consultado quando o Claude Code acha que precisa pedir
@@ -558,12 +572,12 @@ function hookDoEnvelope() {
     // `git worktree list` ao revisor (sub-atividade do ctrle2, 2026-09-13).
     const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), somenteLeitura: false })
     if (decisao.acao !== 'estacionar') return {}
-    enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, via: 'hook', guardados: 0 })
+    enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, tipo: decisao.tipo, via: 'hook', guardados: 0 })
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'deny',
-        permissionDecisionReason: `Fora do envelope desta sessão: ${decisao.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+        permissionDecisionReason: textoDaRecusa(decisao.motivo, decisao.tipo, decisao.dica)
       }
     }
   }
@@ -656,6 +670,7 @@ function decidirNaVps(toolName, input) {
     toolName,
     acao: decisao.acao,
     motivo: decisao.motivo,
+    ...(decisao.acao === 'estacionar' && decisao.tipo ? { tipo: decisao.tipo } : {}),
     caminhos: decisao.acao === 'liberar-com-copia' ? decisao.caminhos : undefined,
     guardados
   })
@@ -663,7 +678,7 @@ function decidirNaVps(toolName, input) {
   if (decisao.acao === 'estacionar') {
     return {
       behavior: 'deny',
-      message: `Fora do envelope desta sessão: ${decisao.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
+      message: textoDaRecusa(decisao.motivo, decisao.tipo, decisao.dica)
     }
   }
   return { behavior: 'allow', updatedInput: input }
@@ -698,9 +713,8 @@ const canUseTool = async (toolName, input, ctx) => {
     ? { behavior: 'allow', updatedInput: input }
     : {
         behavior: 'deny',
-        message: resposta.motivo
-          ? `Fora do envelope desta sessão: ${resposta.motivo}. Não tente contornar — encerre relatando o que ficou pendente e por quê.`
-          : 'O Jean negou esta ação.'
+        // E1: o tipo e a dica só chegam aqui quando o lado da Mikoshi os manda na resposta; sem eles, vale como piso.
+        message: resposta.motivo ? textoDaRecusa(resposta.motivo, resposta.tipo, resposta.dica) : 'O Jean negou esta ação.'
       }
 }
 

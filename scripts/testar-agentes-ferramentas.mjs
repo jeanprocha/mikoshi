@@ -2089,10 +2089,11 @@ console.log('\n(8) Funções puras: decidirQa, problemasDoPlano, statDoDiff, arq
     const r1 = await recusaCodigo(['cat src/tarefas.js'])
     ok('(16) observar_projeto (PO) recusa comando que lê código-fonte: "a PO olha o produto, não o código: pergunte à Arquiteta", aponta a seção Perguntas e o ver_tela; nenhum observador abriu',
       r1.erro && r1.texto.includes('a PO olha o produto, não o código: pergunte à Arquiteta') && r1.texto.includes('comando 1 da lista') && r1.texto.includes('Perguntas para a Arquiteta') && r1.texto.includes('ver_tela') && chamadasDoObservador.length === 0, r1.texto)
-    const outras = [['grep -rn arquivar src/'], ['grep -rn arquivar bin/'], ['grep -rn arquivar'], ['npm test'], ['cat README.md', 'cat src/x.js'], ['git diff'], ['cat .IA/environment/ambientes.json'], ['cat docs/a.md | head']]
+    // 14/11 (E9): `cat docs/a.md | head` passou a valer (leituras se encadeiam); o encadeamento recusado aqui é o pipe para quem não é filtro.
+    const outras = [['grep -rn arquivar src/'], ['grep -rn arquivar bin/'], ['grep -rn arquivar'], ['npm test'], ['cat README.md', 'cat src/x.js'], ['git diff'], ['cat .IA/environment/ambientes.json'], ['cat docs/a.md | xargs cat']]
     const respostas = []
     for (const c of outras) respostas.push(await recusaCodigo(c))
-    ok('(16) ...grep em src/ e bin/, grep sem caminho, npm test, um comando de código no meio da lista, git diff, a .IA/environment e encadeamento: todos recusados', respostas.every((r) => r.erro && r.texto.includes('a PO olha o produto')) && respostas[4].texto.includes('comando 2 da lista') && chamadasDoObservador.length === 0, respostas.map((r) => r.texto.slice(0, 160)).join('\n'))
+    ok('(16) ...grep em src/ e bin/, grep sem caminho, npm test, um comando de código no meio da lista, git diff, a .IA/environment e o pipe para um não-filtro: todos recusados', respostas.every((r) => r.erro && r.texto.includes('a PO olha o produto')) && respostas[4].texto.includes('comando 2 da lista') && chamadasDoObservador.length === 0, respostas.map((r) => r.texto.slice(0, 160)).join('\n'))
     const bons = await LO.chamarCompleto('observar_projeto', { objetivo: 'o que o README e os docs dizem de arquivar', comandos: ['cat README.md', 'grep -rn Arquivar docs/produto', 'cat resources/lang/pt/messages.php', 'git log --oneline -5'] })
     ok('(16) ...README, grep em docs/, texto de interface e git log passam, SEM ter gasto a conta de "observações sem atividade" (as 8 recusas antes não contaram: o limite é 3); o observador recebeu daPO e nenhum comando de teste',
       !bons.erro && chamadasDoObservador.length === 1 && chamadasDoObservador[0].daPO === true && chamadasDoObservador[0].comandosDeTeste.length === 0 && chamadasDoObservador[0].comandos.length === 4, bons.texto)
@@ -2155,9 +2156,28 @@ console.log('\n(8) Funções puras: decidirQa, problemasDoPlano, statDoDiff, arq
     ['grep -rn x', false], ['head -n 20 docs/produto/x.md', true], ['sed -n 1,20p docs/a.md', true], ['sed -n 1,20p src/a.js', false], ['ls src', true], ['find . -name "*.md"', true], ['find . -exec rm {} +', false],
     ['git log --oneline -5', true], ['git log -p', false], ['git show HEAD', false], ['git status --short', true], ['npm test', false], ['cat .IA/environment/ambientes.json', false], ['cat docs/.IA/state/x.md', true],
     ['cat resources/views/tarefas.blade.php', true], ['cat src/components/Lista.tsx', true], ['cat src/hooks/useX.ts', false], ['cat /home/jean/proj/README.md', true], ['cat /home/jean/proj/src/a.js', false],
-    ['grep -rn "x" locales/', true], ['cat locales/pt.json', true], ['cat package.json', false], ['cat tarefas.js', false], ['wc -l README.md', true], ['cat docs/a.md | head', false], ['cat docs/a.md > /tmp/x', false], ['cat ../outro/README.md', false]
+    // 14/11 (E9): `cat docs/a.md | head` passou a valer — leituras se encadeiam, e depois do `|` vem filtro sem arquivo
+    ['grep -rn "x" locales/', true], ['cat locales/pt.json', true], ['cat package.json', false], ['cat tarefas.js', false], ['wc -l README.md', true], ['cat docs/a.md | head', true], ['cat docs/a.md > /tmp/x', false], ['cat ../outro/README.md', false]
   ]
   ok('ferramentas-po: a tabela de comandos (cat/grep/sed/head/ls/find/git/npm) bate com a régua do item 16', casosDe(tabela) === '', casosDe(tabela))
+  // 14/11 (ponto 5 da avaliação da semana, E9): encadear leituras permitidas, `2>/dev/null` fora antes de separar as palavras, e o que a
+  // plataforma registrou da atividade (SPEC, historico, QA, pendencias) em ~/backlog/<slug> e ~/atividades/<slug>.
+  const tabelaE9 = [
+    ['cat docs/a.md | head -n 5', true], ['ls docs; cat README.md', true], ['cat README.md && grep -n x docs/a.md', true], ['cat README.md || cat docs/a.md', true], ['grep -rn x docs 2>/dev/null', true],
+    ['grep -rn x docs 2>/dev/null | wc -l', true], ['cat docs/a.md 2>&1 | grep -c Salvar', true], ['cat docs/a.md | grep -n Salvar | sort | uniq -c', true], ["cat docs/a.md | awk '{print $1}'", true],
+    ["cat docs/a.md | sed -n '1,5p'", true], ['cat docs/a.md | cut -d: -f1 | sort -u', true], ['cat docs/a.md | tail -n +3', true], ['ls docs\ncat README.md', true],
+    ['cat ~/backlog/s1/SPEC.md', true], ['cat ~/atividades/s1/historico.md', true], ['cat ~/backlog/s1/QA.md', true], ['cat ~/backlog/s1/pendencias.json', true], ['cat /home/jean/atividades/s1/pendencias.json', true],
+    ['grep -rn Arquivar ~/backlog/s1 --include=*.md', true], ["grep -rn x ~/atividades/s1 --include='*.md'", true], ['grep -rn x ~/backlog/s1 --include *.md 2>/dev/null | head', true],
+    // o que continua fora
+    ['cat docs/a.md | cat src/a.js', false], ['cat docs/a.md | grep x src/a.js', false], ['cat docs/a.md | grep -r x', false], ['cat docs/a.md | grep -f padroes.txt', false], ['cat docs/a.md | sort -o saida', false],
+    ["cat docs/a.md | awk 'BEGIN{system(\"touch x\")}'", false], ["cat docs/a.md | awk '{print > \"x\"}'", false], ["cat docs/a.md | sed 'w x'", false], ['cat docs/a.md | sed -i s/a/b/', false],
+    ['cat docs/a.md | awk -f p.awk', false], ['cat docs/a.md | tee x', false], ['cat docs/a.md | xargs cat', false], ['ls docs; cat src/a.js', false], ['cat README.md && npm test', false],
+    ['cat docs/a.md > /tmp/x', false], ['cat $(ls docs)', false], ['cat docs/a.md &', false], ['cat docs/a.md |', false], ['(cat docs/a.md)', false], ['cat docs/a.md 2>/tmp/erro', false],
+    ['grep -rn x ~/backlog/s1', false], ['grep -rn x ~/backlog/s1 --include=*.js', false], ['grep -rn x ~/backlog/s1 --include=*.md --include=*.ts', false], ['cat ~/backlog/s1/atividade.json', false],
+    ['cat ~/backlog/s1/../outro/SPEC.md', false], ['cat ~/backlog/s1/.env', false]
+  ]
+  ok('ferramentas-po (E9): encadear leituras, 2>/dev/null e o backlog/atividades da PO', casosDe(tabelaE9) === '', casosDe(tabelaE9))
+  ok('ferramentas-po (E9): Grep só em .md numa pasta do backlog passa; sem o filtro, não', poMod.avaliarLeituraDaPO('Grep', { pattern: 'x', path: '/home/jean/backlog/s1', glob: '*.md' }, '/home/jean/proj') === null && poMod.avaliarLeituraDaPO('Grep', { pattern: 'x', path: '/home/jean/backlog/s1' }, '/home/jean/proj') !== null)
   ok('ferramentas-po: a recusa de caminho diz a razão (código-fonte × fora do que a PO lê × .IA/environment)', poMod.razaoDeRecusaDoCaminho('src/tarefas.js').includes('código-fonte') && poMod.razaoDeRecusaDoCaminho('package.json').includes('fora de README') && poMod.razaoDeRecusaDoCaminho('docs/.IA/environment/x.json').includes('environment') && poMod.razaoDeRecusaDoCaminho('docs/produto/x.md') === null)
   ok('ferramentas-po: motivosDeEstrutura acha arquivo, pasta de código, função, snake_case e as palavras do modelo de dados; comportamento e "tarefa(s)" não', poMod.motivosDeEstrutura('mexer em src/lib/x e bin/y').length >= 1 && poMod.motivosDeEstrutura('rodar tarefa()').join().includes('tarefa()') && poMod.motivosDeEstrutura('a tabela e o enum').length === 1 && poMod.motivosDeEstrutura('a lista mostra tarefa(s) arquivada(s) e some ao concluir').length === 0 && poMod.motivosDeEstrutura(DECISAO_DE_PRODUTO).length === 0)
 
