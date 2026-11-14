@@ -1268,6 +1268,57 @@ async function rodarReloadAutomatico(alvo, reload) {
  * conferências. Devolve, por passo e por conferência: `estado` ('rodou' | 'falhou' | 'nao-rodou'), `ok`, `saida`, `duracaoMs`.
  * O passo `build` (F2) roda aqui nesta VPS, na mesma ordem e com a mesma regra de parada: build que falha, plano parado.
  */
+/**
+ * 14/11 (REIN, task 22462): a receita da ficha guarda UM backup por publicação (`mv <pasta> <pasta>.pubNN`), mas nenhum plano
+ * apagava os anteriores, e em duas semanas a homologação juntou 20 na web e 33 na api. Quem limpa agora é a ponte, no fim de um
+ * plano que rodou e foi conferido: apaga os `<pasta>.pubNN` irmãos do backup que o plano acabou de criar. Ficam o recém-criado e
+ * os `protegidos` (os backups da atividade em curso: o volta-atrás dela, que a receita nunca deixa apagar no meio). Só o padrão
+ * `.pub<número>` entra: `.anterior-*` e outros nomes foram feitos à mão e não são da receita.
+ */
+const MV_PARA_PUB = /^mv\s+(?:-[a-zA-Z]+\s+)*(\S+?)\/?\s+(\S+?\.pub[0-9]+[a-z]?)\/?\s*$/
+
+/** Os backups `.pubNN` que os `mv` do plano criam, em caminho absoluto (o relativo é da pasta do ambiente, onde o passo roda). */
+export function backupsPubDoPlano(itens, pastaDoAmbiente) {
+  const base = String(pastaDoAmbiente ?? '').replace(/\/$/, '')
+  const absoluto = (p) => (p.startsWith('/') ? p : `${base}/${p}`)
+  const out = []
+  for (const item of itens ?? []) {
+    if (item?.tipo !== 'comando' || typeof item.comando !== 'string') continue
+    const m = item.comando.trim().match(MV_PARA_PUB)
+    if (!m) continue
+    const origem = absoluto(m[1])
+    const backup = absoluto(m[2])
+    if (backup.startsWith(`${origem}.pub`)) out.push({ origem, backup })
+  }
+  return out
+}
+
+/** Dos caminhos listados no servidor, os `<origem>.pubNN` que saem: nunca a própria origem, nunca um dos que ficam. */
+export function backupsVelhos(listados, origem, manter) {
+  const escapado = origem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const padrao = new RegExp(`^${escapado}\\.pub[0-9]+[a-z]?$`)
+  const fica = new Set((manter ?? []).map((b) => String(b).replace(/\/$/, '')))
+  return listados.map((l) => String(l).trim().replace(/\/$/, '')).filter((l) => padrao.test(l) && !fica.has(l))
+}
+
+const citar = (p) => `'${String(p).replace(/'/g, "'\\''")}'`
+
+/** Lista e apaga os backups velhos de cada pasta trocada pelo plano. `null` quando o plano não criou backup `.pubNN`. */
+async function limparBackupsVelhos(alvo, itens, protegidos) {
+  const criados = backupsPubDoPlano(itens, alvo.pasta)
+  if (!criados.length) return null
+  const manter = [...protegidos, ...criados.map((c) => c.backup)]
+  const apagar = []
+  for (const origem of new Set(criados.map((c) => c.origem))) {
+    const lido = await leituraSemVpn(alvo, `ls -1d -- ${citar(origem)}.pub* 2>/dev/null || true`)
+    apagar.push(...backupsVelhos(lido.saida.split('\n'), origem, manter))
+  }
+  const unicos = [...new Set(apagar)]
+  if (!unicos.length) return { ok: true, apagados: [], saida: '' }
+  const r = await escritaSemVpn(alvo, `rm -rf -- ${unicos.map(citar).join(' ')}`)
+  return { ok: r.ok, apagados: r.ok ? unicos : [], saida: r.saida }
+}
+
 export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferencias = [], origensExtras = [], opcoes = {}) {
   const inicio = agora()
   const plano = avaliarPlano(pastaProjeto, nomeAmbiente, passos, conferencias, origensExtras, opcoes)
@@ -1329,7 +1380,16 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
       }
       conferidas.push({ n: c.n, tipo: c.tipo, rotulo: c.rotulo, estado: r.ok ? 'rodou' : 'falhou', ok: r.ok, saida: r.saida, truncado: Boolean(r.truncado), duracaoMs: agora() - t0 })
     }
-    return { ok: !parou && conferidas.every((c) => c.ok), saida: '', truncado: false, duracaoMs: 0, passos: feitos, conferencias: conferidas, ...(reload ? { reload } : {}) }
+    // Só com tudo rodado e conferido: se a conferência falha, os backups ficam até a próxima publicação que der certo.
+    let limpeza = null
+    if (!parou && conferidas.every((c) => c.ok)) {
+      try {
+        limpeza = await limparBackupsVelhos({ host: plano.host, pasta: plano.pasta }, plano.itens, opcoes?.backupsProtegidos ?? [])
+      } catch (e) {
+        limpeza = { ok: false, apagados: [], saida: `erro inesperado: ${e?.message ?? String(e)}` }
+      }
+    }
+    return { ok: !parou && conferidas.every((c) => c.ok), saida: '', truncado: false, duracaoMs: 0, passos: feitos, conferencias: conferidas, ...(reload ? { reload } : {}), ...(limpeza ? { limpeza } : {}) }
   })
 
   // A VPN do projeto não subiu: `comVpn` devolve só o motivo, sem rodar `operar` — nenhum passo rodou.

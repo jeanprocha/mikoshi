@@ -73,6 +73,10 @@ writeFileSync(
     })
   } else if (script.includes('FALHA') || script.includes('reload falha-fpm')) {
     process.stderr.write('falha simulada do servidor\\n'); process.exit(3)
+  } else if (script.includes('ls -1d -- ')) {
+    // 14/11: a listagem dos backups que a ponte faz antes de limpar — três .pubNN, a própria pasta e um .anterior feito à mão
+    const origem = (script.match(/ls -1d -- '([^']+)'\\.pub/) || [])[1] || ''
+    process.stdout.write([origem + '.pub1', origem + '.pub2', origem + '.pub3', origem, origem + '.anterior-x'].join('\\n') + '\\n'); process.exit(0)
   } else if (script.includes('cat versao.txt')) {
     process.stdout.write('6.6.0.1\\n'); process.exit(0)
   } else if (script.includes('saida-grande.txt')) {
@@ -1253,6 +1257,54 @@ try {
       await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [{ tipo: 'comando', comando: 'chmod -R g+w 6.6.0' }], conferir: CONFERIR_BOM })
       ok('plano que não troca código não faz reload', !chamadasAoSsh().some((l) => l.includes('sudo')), chamadasAoSsh().join(' | '))
     }
+  }
+
+  // ============================================================================================ 14/11
+  // REIN, task 22462: a receita guarda um backup por publicação, mas ninguém apagava os anteriores (20 na web, 33 na api). A ponte
+  // limpa os `<pasta>.pubNN` velhos depois de um plano rodado e conferido; ficam o recém-criado e os da atividade em curso.
+  console.log('\n14/11) a ponte apaga os backups .pubNN velhos depois da publicação')
+  {
+    const { backupsPubDoPlano, backupsVelhos, executarPlano } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
+    const W = '/var/www/html/c7/web'
+    const criados = backupsPubDoPlano(
+      [
+        { tipo: 'comando', comando: `mv ${W}/6.6.0 ${W}/6.6.0.pub3` },
+        { tipo: 'comando', comando: 'mv app app.pub7b' },
+        { tipo: 'comando', comando: `mv ${W}/6.6.0.novo ${W}/6.6.0` },
+        { tipo: 'comando', comando: 'mv 6.6.0 6.6.0.anterior' },
+        { tipo: 'comando', comando: `mv ${W}/a ${W}/b.pub1` },
+        { tipo: 'enviar', origem: 'dist', destino: `${W}/6.6.0.novo` }
+      ],
+      W
+    )
+    ok(
+      'backupsPubDoPlano: só o `mv X X.pubNN` conta (absoluto ou relativo à pasta); .novo, .anterior, outro nome e envio não',
+      JSON.stringify(criados) === JSON.stringify([{ origem: `${W}/6.6.0`, backup: `${W}/6.6.0.pub3` }, { origem: `${W}/app`, backup: `${W}/app.pub7b` }]),
+      JSON.stringify(criados)
+    )
+    const velhos = backupsVelhos([`${W}/6.6.0.pub1`, `${W}/6.6.0.pub2/`, `${W}/6.6.0.pub3`, `${W}/6.6.0`, `${W}/6.6.0.anterior-x`, `${W}/6.6.0.pubx`, `${W}/6.6.01.pub1`, '(sem saída)'], `${W}/6.6.0`, [`${W}/6.6.0.pub3`, `${W}/6.6.0.pub2`])
+    ok('backupsVelhos: sai só o `.pubNN` que não fica; nunca a pasta no ar, o .anterior feito à mão, nome parecido ou lixo da saída', JSON.stringify(velhos) === JSON.stringify([`${W}/6.6.0.pub1`]), JSON.stringify(velhos))
+
+    const L = laboratorio()
+    const PASSOS_PUB = [
+      { tipo: 'enviar', origem: 'dist', destino: `${W}/6.6.0.novo` },
+      { tipo: 'comando', comando: `mv ${W}/6.6.0 ${W}/6.6.0.pub3` },
+      { tipo: 'comando', comando: `mv ${W}/6.6.0.novo ${W}/6.6.0` }
+    ]
+    limparLog()
+    const r = await executarPlano(L.proj, 'homologacao', PASSOS_PUB, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {}, backupsProtegidos: [`${W}/6.6.0.pub2`] })
+    const rm = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
+    ok(
+      'executarPlano conferido: lista os backups e apaga só o velho que não é da atividade (pub1); ficam o recém-criado (pub3) e o protegido (pub2)',
+      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.pub1`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.pub1'`),
+      `${JSON.stringify(r.limpeza)}\n${chamadasAoSsh().join('\n')}`
+    )
+    limparLog()
+    const conferenciaFalha = await executarPlano(L.proj, 'homologacao', PASSOS_PUB, [{ comando: 'cat versao.txt', esperadoTexto: '9.9.9' }], [], { repositorios: {} })
+    ok('conferência que falha: nada é apagado (os backups ficam para a próxima publicação que der certo)', !conferenciaFalha.ok && !conferenciaFalha.limpeza && !chamadasAoSsh().some((l) => l.includes('rm -rf') || l.includes('ls -1d')), chamadasAoSsh().join('\n'))
+    limparLog()
+    const semPub = await executarPlano(L.proj, 'homologacao', PASSOS_BONS, [], [], { repositorios: {} })
+    ok('plano sem backup .pubNN (o .anterior dos testes antigos): nenhuma listagem nem limpeza', semPub.ok && !semPub.limpeza && !chamadasAoSsh().some((l) => l.includes('ls -1d') || l.includes('rm -rf')), chamadasAoSsh().join('\n'))
   }
 } finally {
   site.closeAllConnections?.()

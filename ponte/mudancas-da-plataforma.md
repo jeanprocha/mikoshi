@@ -374,3 +374,6 @@ QA: o conferir que falha lista os erros de validação fora da vista. `documenta
 ## 2026-11-12 03:30
 Volta à base usa `checkout -f`; se falhar, o ambiente fica "fora da base" no contexto e no cartão. Fase de ambiente com conferência FALHOU só fecha com `conferencia_falha_porque`. Triagem: valor validado pelo legado se decide lendo o legado. Teto de contexto 150 mil; 25 passos de publicação; 15 casos no decidir_teste.
 QA: "não provado porque Cn falhou" é recusado; a rodada nova recebe os roteiros que andaram.
+
+## 2026-11-14 04:50
+Publicação: depois de um plano que rodou e passou nas conferências, a plataforma apaga sozinha os `<pasta>.pubNN` antigos de cada pasta trocada. Ficam o backup que o plano acabou de criar e os desta atividade. Não ponha `rm` de backup antigo no plano; o resultado lista o que foi apagado.

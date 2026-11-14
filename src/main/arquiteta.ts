@@ -3306,12 +3306,12 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
-type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean }
+type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean; backupsProtegidos?: string[] }
 type ModuloDoPlano = {
   avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean; reloadAutomatico?: { servico: string; comando: string } }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
   impressaoDigitalLocal?: (pasta: string) => string | null
-  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number; reload?: { ok: boolean; comando: string; saida: string } }>
+  executarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => Promise<{ ok: boolean; recusado?: boolean; vpn?: string; saida: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[]; duracaoMs: number; reload?: { ok: boolean; comando: string; saida: string }; limpeza?: { ok: boolean; apagados: string[]; saida: string } }>
   /** Opcional: a ponte antiga não tem. O GET rápido nos endereços de conferência, antes do cartão (26/10). */
   verificarEnderecosAntes?: (conferencias: unknown[]) => Promise<string[]>
 }
@@ -8212,7 +8212,8 @@ export function criarFerramentasArquiteta(
       return texto(mensagem)
     }
     const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
-    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo })
+    // 14/11 (REIN, task 22462): a ponte apaga os `.pubNN` velhos depois de um plano conferido; os desta atividade ficam (o volta-atrás dela).
+    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo, backupsProtegidos: backupsDaAtividade(a) })
     let faseAbertaPelaPublicacao = ''
     let avisoDeReload = ''
     if (!r.recusado) {
@@ -8243,11 +8244,18 @@ export function criarFerramentasArquiteta(
       const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
       lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
     }
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}${avisoDeReload}`
+    const avisoDaLimpeza = !r.limpeza
+      ? ''
+      : !r.limpeza.ok
+        ? `\n\n⚠ A limpeza dos backups antigos falhou (a publicação não foi afetada; a próxima tenta de novo): ${r.limpeza.saida.slice(0, 300)}`
+        : r.limpeza.apagados.length
+          ? `\n\nBackups antigos apagados pela plataforma (fica um por publicação): ${r.limpeza.apagados.map((b) => `\`${b}\``).join(', ')}.`
+          : ''
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
     const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
-      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}`}\n`
+      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}`}\n`
     )
     const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
     opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
