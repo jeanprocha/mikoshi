@@ -349,13 +349,13 @@ console.log('\n(c1) spec → plano com PO; spec → aguardando-ok sem PO')
   s3.aprovarSpec('', true)
   ok(s3.obterAtiva().estado === 'aguardando-ok', 'aprovarSpec fundida (gate do plano) não muda o estado')
 
-  // o ok cai quando os critérios mudam: de "plano" volta para "spec", e a PO refaz
+  // 14/11 (ponto 3, mudança 4): critério revisto em "plano" não derruba mais o ok — fica marcado para o cartão do plano
   const { svc: s4 } = abrirComPo('ok-cai')
   s4.aprovarSpec('')
   ok(s4.obterAtiva().estado === 'plano', 'preparo: em plano')
   const rr = s4.registrar('SPEC — revisão', '### Como saber que ficou certo (revisão)\n\n- C3: quando exporto, o arquivo sai\n')
   const depois = s4.obterAtiva()
-  ok(rr.mensagem.includes('o ok caiu') && depois.estado === 'spec' && !depois.specAprovadaEm, 'critério novo derruba o ok e a atividade volta de "plano" para "spec" (a PO reescreve)')
+  ok(rr.mensagem.includes('cartão do plano') && depois.estado === 'plano' && !!depois.specAprovadaEm && !!depois.criteriosRevistosEm, 'critério novo em "plano" mantém o ok e fica marcado para o cartão do plano')
 
   // sem PO: estado fica em spec até definirFases, como sempre foi
   for (const [tipo, porte] of [['desenvolvimento', 'pequeno'], ['verificacao', 'medio'], ['documentacao', 'grande'], ['investigacao', 'pequeno']]) {

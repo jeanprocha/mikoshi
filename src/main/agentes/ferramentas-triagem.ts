@@ -27,6 +27,7 @@ import {
   triagemAberta,
   type ModeloDaQa,
   type PlanoJson,
+  type ProvaPor,
   type Resultado,
   type SpecJson
 } from './estado'
@@ -166,6 +167,41 @@ export function reescreverCriteriosDaSpec(pasta: string, itens: ReadonlyArray<{ 
   const g = escreverSpec(pasta, { ...s.valor, criterios })
   if (!g.ok) return g
   return { ok: true, valor: criterios.filter((c) => porId.has(c.id.toUpperCase())).map((c) => ({ id: c.id, texto: c.texto })) }
+}
+
+/** Por onde se prova um critério que nasceu numa revisão sem `provaPor`, pelo texto dele. O cartão do plano diz que foi inferido. */
+export function provaPorInferida(texto: string): ProvaPor {
+  if (/\b(tela|bot[aã]o|campo|cliq\w*|clic\w*|formul[aá]rio|aparece|mostra|exibe|card|modal|lista|m[aá]scara|mensagem)\b/i.test(texto)) return 'tela'
+  if (/\b(rota|endpoint|api|GET|POST|PUT|PATCH|DELETE|status\s*\d{3}|json|http)\b/.test(texto)) return 'api'
+  return 'codigo'
+}
+
+/**
+ * 14/11 (ponto 3, mudança 4): no ok do plano, os critérios revistos depois do ok da SPEC entram no `spec.json` — é ele que a QA lê. Na
+ * 7.5 (13/11) a rodada 2 reprovou C1 pelo texto velho. Mesmo id herda o `provaPor`; id novo ganha o inferido pelo texto. Sem spec.json
+ * (atividade sem tipo e porte), `null`: não há o que regravar.
+ */
+export function criteriosRevistosNoSpecJson(
+  pasta: string,
+  criterios: ReadonlyArray<{ id: string; texto: string }>
+): Resultado<{ novos: Array<{ id: string; provaPor: ProvaPor }>; sairam: string[] } | null> {
+  const s = lerSpec(pasta)
+  if (!s.ok) return s
+  if (!s.valor) return { ok: true, valor: null }
+  const antes = new Map(s.valor.criterios.map((c) => [c.id.toUpperCase(), c]))
+  const novos: Array<{ id: string; provaPor: ProvaPor }> = []
+  const lista = criterios.map((c) => {
+    const velho = antes.get(c.id.toUpperCase())
+    if (velho) return { ...velho, id: c.id, texto: c.texto }
+    const provaPor = provaPorInferida(c.texto)
+    novos.push({ id: c.id, provaPor })
+    return { id: c.id, texto: c.texto, provaPor }
+  })
+  const ids = new Set(criterios.map((c) => c.id.toUpperCase()))
+  const sairam = s.valor.criterios.filter((c) => !ids.has(c.id.toUpperCase())).map((c) => c.id)
+  const g = escreverSpec(pasta, { ...s.valor, criterios: lista })
+  if (!g.ok) return g
+  return { ok: true, valor: { novos, sairam } }
 }
 
 type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>

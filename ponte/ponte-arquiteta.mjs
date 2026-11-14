@@ -1072,6 +1072,18 @@ export function triagemParaOModelo(agentes, pasta) {
 }
 
 /** Mesma perna = mesmo papel, mesmo momento e mesma natureza (legada ou não). */
+/**
+ * 14/11 (ponto 3 da avaliação da semana, mudança 5): o texto com que o turno terminou NÃO vira cartão ao Jean quando a atividade está em
+ * `qa` ou `revisao` e a vez é de outro papel (o que `decidirPerna` escolheria não é a perna que terminou). Na 7.5 (13/11) o techlead
+ * terminou três turnos dizendo "o Jean não precisa fazer nada" com a QA por começar (o teto de trocas de perna tinha estourado), e cada
+ * texto virou um cartão — 22 min do Jean. Nos outros estados, e quando a vez é da própria perna, o cartão continua: pode ser um impasse.
+ */
+export function fimDeTurnoSemCartao(estado, perna, alvo) {
+  if (estado !== 'qa' && estado !== 'revisao') return false
+  if (!perna || perna.legado || !alvo?.atividade || alvo.legado) return false
+  return !mesmaPerna(perna, alvo)
+}
+
 export function mesmaPerna(a, b) {
   return !!a && !!b && a.papel === b.papel && (a.momento ?? null) === (b.momento ?? null) && !!a.legado === !!b.legado
 }
@@ -3266,7 +3278,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo }) {
+function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo, conferencia, conferenciaDoChat }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -3317,6 +3329,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     ...(repositorios ? { repositorios } : {}),
     // docs/PLANO-GATE-SPEC.md §2.3: no `gate-spec` (e no `gate-plano` fundido) — a SPEC estruturada para o cartão.
     ...(spec ? { spec } : {}),
+    // 14/11 (ponto 3, mudança 1): `pedir` — a web segura o cartão até o chat conferir e, se ele recomenda devolver, devolve sozinha
+    // (`respondidoPor: 'chat'`); `feita` — o cartão de depois, com os pontos e a resposta do emissor em `conferenciaDoChat`.
+    ...(conferencia === 'pedir' || conferencia === 'feita' ? { conferencia } : {}),
+    ...(conferenciaDoChat ? { conferenciaDoChat } : {}),
     em: new Date().toISOString()
   }
   try {
@@ -3409,9 +3425,13 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
         const limpas = Object.fromEntries(Object.entries(r.respostas).filter(([k, v]) => typeof k === 'string' && typeof v === 'string' && v.trim()).map(([k, v]) => [k, v.trim()]))
         if (Object.keys(limpas).length) resposta.respostas = limpas
       }
+      // 14/11 (ponto 3, mudança 1): a devolução da conferência é do chat (só num cartão `pedir`, que o Jean ainda não viu). A ferramenta
+      // do ok a trata como volta ao emissor, não como devolução do Jean.
+      const doChat = r.respondidoPor === 'chat' && conferencia === 'pedir' && resposta.aprovado !== true
+      if (doChat) resposta.porChat = true
       // G30 §4: a resposta do dublê sai no JSONL com `respondidoPor: 'duble'` — é por isto que o `medir` separa "esperas pelo
       // Jean" (zero numa rodada de teste) de "ritmo do dublê", e a web mostra "respondido pelo dublê". A do Jean segue sem o campo.
-      enviar({ event: 'resposta', id, tipo, ...resposta, ...(r.respondidoPor === 'duble' ? { respondidoPor: 'duble' } : {}) })
+      enviar({ event: 'resposta', id, tipo, ...resposta, ...(r.respondidoPor === 'duble' ? { respondidoPor: 'duble' } : doChat ? { respondidoPor: 'chat' } : {}) })
       // Uma atividade fechou aqui e esta pergunta é a conversa seguinte: o laço de pernas abre sessão nova.
       if (tipo === 'pergunta' && contextoDaSessao && devePedirSessaoNova({ modo: contextoDaSessao.modo, encerrada: encerradaNaSessao, viva: atividadeViva(contextoDaSessao.home, contextoDaSessao.apelido) })) {
         sessaoNovaPendente = { encerrada: encerradaNaSessao, pergunta: texto, resposta: resposta.texto }
@@ -5445,6 +5465,12 @@ ${lancado}` : abertura
         // estimador (ponte antiga), cai no real de sempre.
         const conducaoDaRecebida = fecharContaDaConducao ? fecharContaDaConducao() : custoUsd
         if (fecharRecebida(home, viva.slug, resultadoTexto, conducaoDaRecebida)) enviar({ event: 'atividade-respondida', slug: viva.slug })
+        break
+      }
+      // 14/11 (ponto 3, mudança 5): em `qa`/`revisao` com a vez de outro papel, o texto não acorda o Jean — o processo termina e o vigia
+      // retoma a perna certa (é o que já acontece quando o teto de trocas de perna estoura).
+      if (viva && resultadoTexto.trim() && !pernaCorrente.legado && fimDeTurnoSemCartao(viva.estado, pernaCorrente, decidirPerna({ agentes, home, apelido: projeto?.apelido, modo }))) {
+        enviar({ event: 'fim-de-turno-sem-cartao', papel: pernaCorrente.papel, estado: viva.estado, texto: resultadoTexto.trim().slice(0, 300) })
         break
       }
       if (viva && !existsSync(ARQUIVO_PERGUNTA) && resultadoTexto.trim()) {

@@ -11,6 +11,9 @@ import {
   ARQUIVO_PLANO,
   ARQUIVO_SPEC,
   AtividadeService,
+  blocoDosComentariosDoJean,
+  blocoDosCriteriosRevistos,
+  comentariosEmAberto,
   ehMarcadorDeIndefinicao,
   ehSecaoDeDiscovery,
   ehSecaoHistoriaDaAtividade,
@@ -43,7 +46,7 @@ import { lerAmbientes } from './ambientes'
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
-import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
+import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
 import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
@@ -221,6 +224,7 @@ import {
   ESQUEMA_RESPONDER_TRIAGEM,
   gravarPlanoJson,
   gravarSpecJson,
+  criteriosRevistosNoSpecJson,
   montarSpecJson,
   paralelizavelDoPlano,
   avisosDePadroesExigidosPeloClaudeMd,
@@ -239,6 +243,7 @@ import {
   achadosDaFilaSemDestino,
   areasDoMapaParaArquivos,
   blocoDaDocumentacaoNoCartao,
+  blocoParaDocumentarNoCartao,
   blocoDaQaNoReview,
   conferirCorrecao,
   liberarPublicacao,
@@ -832,6 +837,15 @@ const campoFraseParaOJean = z
   .max(20_000, recusaDeLimite('fraseParaOJean', 20_000, 'isso é grande demais até para um teto de segurança — releia o que você quis mandar.'))
   .describe(DESCRICAO_FRASE_PARA_O_JEAN)
 
+/** 14/11 (ponto 3, mudança 1): a resposta do emissor aos pontos da conferência do chat — só na chamada depois da devolução dele. */
+const campoConferencia = z
+  .string()
+  .max(20_000)
+  .optional()
+  .describe(
+    'Só depois que o CHAT devolveu este cartão na conferência (a resposta anterior desta ferramenta diz isso): o que você fez com cada ponto — corrigido (e onde) ou mantido (e por quê). Vai ao Jean junto com os pontos. Fora disso, não mande.'
+  )
+
 /**
  * `branch` de `definir_fases` e `aprovar_plano` (bloco 6, 2026-10-24): troca o NOME da branch da atividade, só antes do ok do
  * plano. É parâmetro e não ferramenta própria porque a lista de ferramentas liberadas da Arquiteta (`ponte-arquiteta.mjs`) é
@@ -1126,6 +1140,14 @@ export type Pergunta = {
    * no meio do resumo.
    */
   decisoes?: string
+  /**
+   * 14/11 (ponto 3, mudança 1): só nos oks da SPEC, do plano e do merge. `pedir`: o cartão ainda não foi conferido — a web o segura até o
+   * chat da atividade recomendar e, se ele recomendar "Devolver com comentário", devolve ao emissor sem o Jean ver (`Resposta.porChat`).
+   * `feita`: a conferência já houve (este é o cartão de depois); a web só o segura como sempre.
+   */
+  conferencia?: 'pedir' | 'feita'
+  /** 14/11 (mudança 1): no cartão `feita`, os pontos que o chat devolveu e o que o emissor (`quem`: "a PO", "a Arquiteta") fez com eles. */
+  conferenciaDoChat?: { em: string; pontos: string; quem: string; resposta: string }
 }
 
 export type Resposta = {
@@ -1137,6 +1159,13 @@ export type Resposta = {
    * por `id` (`{ "p1": "Manter o filtro" }`), como a web a grava no `.resposta.json`. Ausente numa ponte anterior a isto.
    */
   respostas?: Record<string, string>
+  /**
+   * 14/11 (ponto 3, mudança 1): quem devolveu foi o CHAT, na conferência antes do Jean (cartão com `conferencia: 'pedir'`). Não é
+   * devolução do Jean: nada vai ao SPEC.md como "Devolução do Jean", nem ao caderno, nem conta como merge recusado.
+   */
+  porChat?: boolean
+  /** 14/11 (ponto 3, mudança 3): o id (`cj-N`) do comentário do Jean que esta resposta registrou, quando ele escreveu algo além do botão. */
+  comentarioId?: string
 }
 
 /**
@@ -6235,7 +6264,9 @@ async function mergeComOkDoJean(
   resultado: string,
   semProducaoMotivo: string | undefined,
   roteiroTeste?: string,
-  suiteVermelhaAceita?: string
+  suiteVermelhaAceita?: string,
+  paraDocumentar?: string,
+  conferencia?: string
 ): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
@@ -6395,15 +6426,21 @@ async function mergeComOkDoJean(
     : ''
   // G29, decisão 9: a documentação que a Arquiteta escreveu por `documentar` (sem fase) também aparece no cartão — o commit dela leva os
   // arquivos, e o que é da base da verdade já está listado acima; aqui o Jean vê QUEM escreveu o quê, e por quê.
-  const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? [])
+  const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? []) + blocoParaDocumentarNoCartao(paraDocumentar)
+  // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
+  const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
+  // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+  const conf = preparoDaConferencia(atividades.obterAtiva() ?? a, 'gate-merge', conferencia, 'a Arquiteta')
+  if (!conf.ok) return { ok: false, mensagem: conf.mensagem }
   const preview = await previewParaOGate(opts, a)
   let resposta: Awaited<ReturnType<OpcoesArquiteta['perguntar']>>
   try {
     resposta = await opts.perguntar({
+      ...conf.campos,
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoNoAr}${blocoVermelhos}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -6418,6 +6455,11 @@ async function mergeComOkDoJean(
   if (a.teste) {
     return { ok: false, mensagem: MENSAGEM_SEM_MERGE_NO_TESTE }
   }
+  if (resposta.porChat) {
+    atividades.registrarConferenciaDoChat('gate-merge', resposta.texto)
+    return { ok: false, mensagem: textoDaDevolucaoDoChat('concluir_atividade', resposta.texto) }
+  }
+  atividades.registrarConferenciaDoChat('gate-merge', null)
   if (resposta.aprovado !== true) {
     atividades.registrarMergeRecusado()
     return {
@@ -6487,9 +6529,19 @@ function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, atividades: AtividadeSer
     const ultima = entradas.filter((e) => e.ambiente === amb && e.ok && contaComoPublicacao(e)).sort((x, y) => Date.parse(y.em) - Date.parse(x.em))[0]
     if (!ultima) return `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
     const quando = horaLocal(ultima.em)
+    // 14/11 (ponto 3, mudança 2): o envio de pasta (o Web) não tem commit no destino; a impressão digital conferida no envio é a prova.
+    const digitais = digitaisNoAr(entradas, amb)
+    const conferidos = digitais.length
+      ? `; ${digitais.length === 1 ? 'envio conferido' : 'envios conferidos'} pela impressão digital (o md5 que chegou é igual ao da origem): ${digitais
+          .slice(0, 4)
+          .map((d) => `\`${d.destino}\` \`${d.md5.slice(0, 8)}\` às ${horaLocal(d.em)}`)
+          .join(', ')}${digitais.length > 4 ? ` e mais ${digitais.length - 4}` : ''}`
+      : ''
     return ultima.noAr
-      ? `- \`${amb}\`: \`${ultima.noAr}\` (conferido na publicação das ${quando})`
-      : `- \`${amb}\`: última troca às ${quando} (\`${ultima.comando.slice(0, 90)}\`), commit não conferido`
+      ? `- \`${amb}\`: \`${ultima.noAr}\` (conferido na publicação das ${quando})${conferidos}`
+      : conferidos
+        ? `- \`${amb}\`: última troca às ${quando}, sem commit no destino para conferir${conferidos}`
+        : `- \`${amb}\`: última troca às ${quando} (\`${ultima.comando.slice(0, 90)}\`), commit não conferido`
   })
   return `\n\n**No ar agora** (registro das publicações, não a memória da sessão):\n${linhas.join('\n')}${fora ? `\n${fora}` : ''}`
 }
@@ -7130,6 +7182,66 @@ export function recusaDosComandosDeAmbiente(
   )
 }
 
+/** 14/11 (ponto 3, mudança 1): o teto da resposta do emissor aos pontos que o chat devolveu na conferência. */
+export const TETO_DA_RESPOSTA_A_CONFERENCIA = 1500
+
+type GateConferido = 'gate-spec' | 'gate-plano' | 'gate-merge'
+
+/**
+ * 14/11 (ponto 3 da avaliação da semana, mudança 1): o chat da atividade confere o cartão do ok ANTES do Jean. Na semana de 09/11 ele
+ * comentou 60% dos cartões, e 85 dos 118 comentários completavam o cartão (caso fora do plano, prova da QA, documentação, SPEC incoerente)
+ * — o Jean lia, copiava e devolvia. Agora o primeiro cartão de cada ok sai com `conferencia: 'pedir'`: a web o segura até o chat recomendar
+ * e, se ele recomenda "Devolver com comentário", devolve ao emissor sem o Jean ver. O emissor corrige ou mantém cada ponto com motivo e
+ * chama de novo com `conferencia`; o segundo cartão (`feita`) vai ao Jean com os pontos e a resposta. Uma volta só. Pura.
+ */
+export function preparoDaConferencia(
+  a: Pick<Atividade, 'conferenciaDoChat' | 'teste'>,
+  gate: GateConferido,
+  resposta: string | undefined,
+  quem: string
+): { ok: true; campos: Pick<Pergunta, 'conferencia' | 'conferenciaDoChat'> } | { ok: false; mensagem: string } {
+  // A rodada de teste tem o dublê no lugar do Jean e não tem chat: nada a conferir.
+  if (a.teste) return { ok: true, campos: {} }
+  const pendente = a.conferenciaDoChat?.gate === gate ? a.conferenciaDoChat : null
+  if (!pendente) return { ok: true, campos: { conferencia: 'pedir' } }
+  const r = (resposta ?? '').trim()
+  if (r.length < 20 || r.length > TETO_DA_RESPOSTA_A_CONFERENCIA)
+    return {
+      ok: false,
+      mensagem:
+        `${r.length ? `"conferencia" tem ${r.length} caracteres; vai de 20 a ${TETO_DA_RESPOSTA_A_CONFERENCIA}.` : 'Falta "conferencia".'} O chat devolveu este cartão na conferência das ${horaLocal(pendente.em)}: chame de novo com "conferencia" — o que você fez com cada ponto (corrigido, e onde; ou mantido, e por quê). Nada foi enviado ao Jean. Os pontos:\n\n${pendente.pontos}`
+    }
+  return { ok: true, campos: { conferencia: 'feita', conferenciaDoChat: { em: pendente.em, pontos: pendente.pontos, quem, resposta: r } } }
+}
+
+/** A volta ao emissor quando o chat devolveu o cartão na conferência. */
+export function textoDaDevolucaoDoChat(ferramenta: string, pontos: string): string {
+  return (
+    `O CHAT da atividade conferiu este cartão ANTES de ele ir ao Jean e o devolveu — o Jean ainda não viu nada, e isto não é devolução dele:\n\n${pontos}\n\n` +
+    'Para cada ponto: corrija (registrar_atividade, definir_fases, documentar…) ou mantenha, com o motivo — o chat também erra (2 em 15 comentários conferidos na semana de 09/11). ' +
+    `Depois chame ${ferramenta} de novo com "conferencia": o que você fez com cada ponto. É uma volta só: o próximo cartão vai ao Jean com os pontos do chat e a sua resposta.`
+  )
+}
+
+/**
+ * 14/11 (ponto 3, mudança 3): o complemento que só repete o ok ("ok", "pode ir", "sim, pode seguir", "pode mergear") não é comentário a
+ * cumprir — vai ao caderno como sempre, mas não vira item cobrado no fechamento. Pura.
+ */
+export function soConfirmacao(texto: string): boolean {
+  const s = texto
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[.!,;:—-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+  if (!s) return true
+  if (s.length > 40) return false
+  const palavras = new Set(['ok', 'okay', 'sim', 'pode', 'ir', 'seguir', 'siga', 'segue', 'aprovado', 'aprovo', 'agora', 'fechar', 'mergear', 'merge', 'rodar', 'executar', 'manda', 'vai', 'bora', 'certo', 'beleza', 'blz', 'perfeito', 'otimo', 'feito', 'entao', 'tudo', 'bem', 'isso', 'x'])
+  return s.split(' ').every((p) => palavras.has(p))
+}
+
 /** O que o Jean escreveu num cartão, sem o texto padrão do botão. Vazio se ele só clicou. Pura. */
 export function complementoDaResposta(opcoes: ReadonlyArray<{ rotulo: string; porque?: string }> | undefined, resposta: string): string {
   let t = String(resposta ?? '').trim()
@@ -7152,9 +7264,20 @@ export function criarFerramentasArquiteta(
     ...optsDaPonte,
     perguntar: async (p) => {
       const r = await optsDaPonte.perguntar(p)
+      // 14/11 (ponto 3, mudança 1): a devolução da conferência é do chat, não do Jean — nem caderno, nem comentário.
+      if (r.porChat) return r
       try {
         const complemento = complementoDaResposta(p.opcoes, r.texto)
-        if (complemento) atividades.anotarNoCaderno('Jean', `No cartão "${String(p.rotulo ?? p.tipo).slice(0, 80)}": ${complemento.slice(0, 1500)}`, { daPlataforma: true })
+        const gate = p.tipo === 'gate-spec' || p.tipo === 'gate-plano' || p.tipo === 'gate-merge' || p.tipo === 'gate-conclusao' ? p.tipo : undefined
+        let comentarioId: string | null = null
+        if (complemento) {
+          atividades.anotarNoCaderno('Jean', `No cartão "${String(p.rotulo ?? p.tipo).slice(0, 80)}": ${complemento.slice(0, 1500)}`, { daPlataforma: true })
+          // 14/11 (ponto 3, mudança 3): o comentário ganha id e estado — só a devolução de um ok guarda o `gate` (fica atendida quando o
+          // Jean aprova o mesmo ok revisto); o comentário de um ok aprovado é para cumprir e fica em aberto até o fechamento dizer como.
+          if (!soConfirmacao(complemento)) comentarioId = atividades.registrarComentarioDoJean(String(p.rotulo ?? p.tipo), complemento, gate && r.aprovado !== true ? gate : undefined)
+        }
+        if (gate && r.aprovado === true) atividades.atenderComentariosDoGate(gate, comentarioId)
+        if (comentarioId) return { ...r, comentarioId }
       } catch {
         // O caderno nunca atrapalha a resposta.
       }
@@ -9391,9 +9514,10 @@ export function criarFerramentasArquiteta(
             .max(3)
             .optional()
             .describe('PENDENCIAS-V2 item 15 — até 3 perguntas que NÃO travam a SPEC (você já decidiu, com recomendação; o Jean confirma ou troca no mesmo clique do gate). Vão em spec.perguntas do cartão; as respostas voltam nesta ferramenta como respostas { id: texto }. O que trava a SPEC é perguntar_ao_jean, antes.'),
+          conferencia: campoConferencia,
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate }) => {
+        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia }) => {
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
           // Item 15: cada pergunta do gate tem id único e a recomendação aponta um rótulo de verdade (a mesma régua de `perguntar_ao_jean`).
@@ -9530,14 +9654,23 @@ export function criarFerramentasArquiteta(
               // só registro: sem ele o medir cai no spec.json, como antes
             }
           }
+          // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+          const conf = preparoDaConferencia(a, 'gate-spec', conferencia, daPO ? 'a PO' : 'a Arquiteta')
+          if (!conf.ok) return erro(conf.mensagem)
           const resposta = await opts.perguntar({
             tipo: 'gate-spec',
             natureza: 'aprovacao',
             rotulo: 'Aprovação · SPEC',
             texto: textoDaSpecNoGate(spec),
             frase: fraseParaOJean,
-            spec
+            spec,
+            ...conf.campos
           })
+          if (resposta.porChat) {
+            atividades.registrarConferenciaDoChat('gate-spec', resposta.texto)
+            return texto(textoDaDevolucaoDoChat('aprovar_spec', resposta.texto))
+          }
+          atividades.registrarConferenciaDoChat('gate-spec', null)
           // Item 15: as respostas às perguntas do gate voltam à PO junto com o ok (ou a devolução), por id. Sem `respostas` (ponte ou web
           // anteriores a isto, ou o Jean não as respondeu) a ferramenta diz quais ficaram sem resposta, em vez de fingir que foram respondidas.
           const respostasDoGate = perguntasDoGate?.length
@@ -9594,10 +9727,11 @@ export function criarFerramentasArquiteta(
               'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
             ),
           contrato: campoContrato,
+          conferencia: campoConferencia,
           fraseParaOJean: campoFraseParaOJean,
           branch: campoRenomearBranch
         },
-        async ({ resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch }) => {
+        async ({ resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch, conferencia }) => {
           // AJ (REIN, 28/10): os problemas do pedido (frase, tetos, contrato) voltam numa recusa só. Cada recusa custa à
           // Arquiteta regerar o pedido inteiro (~10 mil caracteres, ~35 s de Opus), e a primeira atividade real levou três
           // voltas, uma por campo. O estado da atividade continua recusando sozinho: sem ele, o resto não faz sentido.
@@ -9632,7 +9766,7 @@ export function criarFerramentasArquiteta(
           // ele aprovou — ou, na SPEC trivial (D1(b)), com ela junto.
           const fundida = a.exigeOkSpec === true && !a.specAprovadaEm && a.specFundida === true
           if (a.exigeOkSpec && !a.specAprovadaEm && !fundida) {
-            return erro('a SPEC desta atividade está sem o ok do Jean (os critérios mudaram depois do ok, ou o plano não foi gravado com spec_trivial) — chame aprovar_spec e depois aprovar_plano de novo')
+            return erro('a SPEC desta atividade está sem o ok do Jean (o plano não foi gravado com spec_trivial) — chame aprovar_spec e depois aprovar_plano de novo')
           }
           if (fundida && !gateUnico(a) && !ehNada(decisoes_da_spec)) {
             return erro(
@@ -9677,6 +9811,12 @@ export function criarFerramentasArquiteta(
           const specMudou = mudou
             ? `\n\n---\n\n**A SPEC mudou depois do seu ok:**\n\n${mudou.length > LIMITE_SPEC_MUDOU_NO_GATE ? `${mudou.slice(0, LIMITE_SPEC_MUDOU_NO_GATE)}\n\n_(cortado — o resto está no SPEC.md)_` : mudou}`
             : ''
+          // 14/11 (ponto 3, mudança 4): critério revisto depois do ok da SPEC não derruba mais o ok — vai aqui, lado a lado com o aprovado, e o
+          // ok do plano o aprova (o spec.json da QA é regravado nesse ok). Fica antes do "mudou": é o que o Jean não pode deixar de ver.
+          const revistosNoCartao = a.criteriosRevistosEm ? blocoDosCriteriosRevistos(a.criteriosAprovados ?? [], a.criterios) : ''
+          const blocoRevistos = revistosNoCartao
+            ? `\n\n---\n\n**Critérios revistos depois do seu ok da SPEC** — o seu ok neste plano é o ok neles, e o spec.json que a QA lê passa a tê-los:\n${revistosNoCartao}`
+            : ''
           // O contrato no cartão: o que a Arquiteta acabou de declarar, ou (pedindo o ok de novo depois de uma devolução) o que
           // já está gravado desde a chamada anterior — o Jean lê a mesma seção nas duas vezes, nunca sob "mudou".
           const contratoNoCartao = declarado?.contrato ?? (tinhaContrato && a.contrato?.confirmarPelaArquiteta && !a.contrato.pendenteDeConsumidores ? a.contrato : null)
@@ -9699,11 +9839,15 @@ export function criarFerramentasArquiteta(
           const doServidorNoOk = await recusaDosComandosDeAmbienteDoPlano(a.fases)
           if (doServidorNoOk) return erro(`o plano não foi ao Jean — corrija com definir_fases:\n${doServidorNoOk}`)
           const avisoDePublicacao = avisoDePublicacaoNoOk(a.fases, () => lerAmbientes(opts.projeto.pasta))
+          // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+          const conf = preparoDaConferencia(a, 'gate-plano', conferencia, 'a Arquiteta')
+          if (!conf.ok) return erro(conf.mensagem)
           const resposta = await opts.perguntar({
+            ...conf.campos,
             tipo: 'gate-plano',
             natureza: 'aprovacao',
             rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
@@ -9725,12 +9869,17 @@ export function criarFerramentasArquiteta(
                 }
               : {})
           })
+          if (resposta.porChat) {
+            atividades.registrarConferenciaDoChat('gate-plano', resposta.texto)
+            return texto(textoDaDevolucaoDoChat('aprovar_plano', resposta.texto))
+          }
+          atividades.registrarConferenciaDoChat('gate-plano', null)
           if (resposta.aprovado !== true) {
             if (fundida) atividades.devolverSpec(resposta.texto, true)
             const resultado = texto(
               fundida
                 ? `O Jean NÃO aprovou (a SPEC ia junto com o plano). O que ele respondeu (já gravado no SPEC.md):\n\n${resposta.texto}\n\nSe o que ele disse toca o entendimento, volte ao discovery e revise a SPEC (registrar_atividade); depois o plano (definir_fases). Se a SPEC deixou de ser trivial, peça o ok dela com aprovar_spec; senão, definir_fases com spec_trivial e aprovar_plano de novo.`
-                : `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo.`
+                : `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo. Se a revisão muda critério, registre "SPEC — Como saber que ficou certo" com a lista INTEIRA (C1 a Cn): o ok da SPEC não cai, o próximo cartão do plano mostra a diferença ao Jean e o ok dele regrava o spec.json da QA.`
             )
             // Situação `arquiteta:gate-recusa` (item 18): revelada aqui — a
             // recusa acabou de voltar. Uma vez por atividade: se o mesmo
@@ -9770,14 +9919,24 @@ export function criarFerramentasArquiteta(
             }
           }
           const r = atividades.aprovarPlano(resposta.texto)
+          let notaDosRevistos = ''
           if (r.ok) {
             if (!ehNada(decisoes)) atividades.anotarNoCaderno('Arquiteta', `Decidi no plano: ${decisoes.trim().slice(0, 2000)}`, { daPlataforma: true })
             // G.29: o plano em arquivo ganha o carimbo da aprovação (`aprovadoEm`). Atividade sem plano.json: nada a carimbar.
             const aprovada = atividades.obterAtiva()
             if (aprovada && lerPlano(aprovada.pasta).ok) marcarPlanoAprovado(aprovada.pasta)
+            // 14/11 (ponto 3, mudança 4): os critérios revistos que o cartão mostrou entram no spec.json da QA.
+            if (aprovada && revistosNoCartao) {
+              const sj = criteriosRevistosNoSpecJson(aprovada.pasta, aprovada.criterios ?? [])
+              notaDosRevistos = !sj.ok
+                ? `\n\n⚠ spec.json NÃO foi regravado com os critérios revistos: ${sj.erro} A QA leria os velhos — regrave antes de entregar.`
+                : sj.valor
+                  ? `\n\nspec.json regravado com os critérios revistos${sj.valor.novos.length ? ` (novos: ${sj.valor.novos.map((n) => `${n.id} provaPor ${n.provaPor}, inferido pelo texto`).join('; ')})` : ''}${sj.valor.sairam.length ? `; saíram ${sj.valor.sairam.join(', ')}` : ''}.`
+                  : ''
+            }
           }
           return r.ok
-            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}${notaDoContratoCompleto}`)
+            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}${notaDoContratoCompleto}${notaDosRevistos}`)
             : erro(r.mensagem)
         }
       ),
@@ -10737,8 +10896,14 @@ ${saida.value.resultado}`
               (linhasDosAgentes.length ? `${linhasDosAgentes.join('\n')}\n` : '') +
               `Pasta: ${a.pasta} — SPEC.md, PLAN.md e historico.md estão lá, e é a sua memória sobre este trabalho.${resumoRepositorios(opts.projeto)}\n` +
               `Objetivo: ${a.objetivo}${infoAmbiente(opts, a)}\n` +
-              `${linhaCusto}\n\nFases:\n${fases}${agora}${linhaDosGrupos}${espera}${vpnDaAtividade ? `\n\n${vpnDaAtividade}` : ''}\n\n` +
-              `Leia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
+              `${linhaCusto}\n\nFases:\n${fases}${agora}${linhaDosGrupos}${espera}${vpnDaAtividade ? `\n\n${vpnDaAtividade}` : ''}` +
+              // 14/11 (ponto 3, mudança 3): os comentários do Jean em aberto, com id — o fechamento dá destino a cada um.
+              (comentariosEmAberto(a).length
+                ? `\n\nComentários do Jean nos cartões, em aberto (cumpra; o fechamento diz como, em comentarios_atendidos):\n${comentariosEmAberto(a)
+                    .map((c) => `- ${c.id} (${c.cartao}): "${c.texto.replace(/\s+/g, ' ').slice(0, 300)}"`)
+                    .join('\n')}`
+                : '') +
+              `\n\nLeia a pasta antes de agir: o que você decidiu antes está escrito lá, não aqui.`
           )
         }
       ),
@@ -11888,6 +12053,7 @@ ${saida.value.resultado}`
           // Item 5 (26/10): comando de PROVA pré-aprovado pela ficha de um ambiente de teste roda sem cartão. A guarda de sempre
           // já passou acima; a ponte refaz as duas (a ficha pode mudar) e só aceita as formas exatas da lista fechada.
           const proSemCartao = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, ambiente, cmd, branchesDaAtividadeParaProva(atividades))?.semCartao === true
+          let notaDoExecutar = ''
           if (!proSemCartao) {
             // BE (1.30): a partir da terceira escrita solta na mesma fase de ambiente, é plano — não cartão.
             const solta = recusaPorEscritaSolta(ambiente, 'comando')
@@ -11899,22 +12065,27 @@ ${saida.value.resultado}`
             // O ok é por comando e só pelo botão: o texto da resposta de um botão é
             // "<rótulo> — <porquê>" (mikoshi-web, `textoDaPergunta`), então só um
             // clique em "Executar" começa assim. Texto livre nunca vale como ok.
+            const opcoesDoComando = [
+              { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
+              { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
+            ]
             const resposta = await opts.perguntar({
               tipo: 'pergunta',
               natureza: 'permissao',
               rotulo: 'Permissão · comando no servidor',
-              texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez. Qualquer outra resposta não roda nada.`,
+              texto: `Posso rodar este comando de ESCRITA em "${ambiente}" (pasta ${previa.pasta})?\n\n\`\`\`\n${cmd}\n\`\`\`\n\nPor quê: ${porque}\n\nSó o botão "Executar" roda o comando, uma vez, EXATAMENTE como está acima. Qualquer outra resposta não roda nada. Para pedir uma mudança no comando antes de rodar, use "Não executar" com o comentário.`,
               frase: `Tenho um comando de escrita para rodar em ${ambiente}. O comando exato está no cartão.`,
-              opcoes: [
-                { rotulo: ROTULO_EXECUTAR_NO_AMBIENTE, porque: 'Roda exatamente este comando, uma vez, no servidor.' },
-                { rotulo: 'Não executar', porque: 'Nada roda; a Arquiteta segue sem este passo ou propõe outro.' }
-              ]
+              opcoes: opcoesDoComando
             })
             if (!resposta.texto.startsWith(`${ROTULO_EXECUTAR_NO_AMBIENTE} — `)) {
               const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}`
               opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem, erro: false })
               return texto(mensagem)
             }
+            // 14/11 (ponto 3, mudança 3): o texto junto do Executar voltava só ao caderno. Na 7.6a (11/11) veio "antes de rodar, troque o
+            // padrão vecAviso" com o Executar: o script rodou como estava e o C3 saiu FAIL. Agora ele vai na resposta, com o aviso.
+            const comentarioDoExecutar = complementoDaResposta(opcoesDoComando, resposta.texto).replace(new RegExp(`^${ROTULO_EXECUTAR_NO_AMBIENTE} — `), '')
+            if (comentarioDoExecutar && !soConfirmacao(comentarioDoExecutar)) notaDoExecutar = `\n\n**O Jean escreveu junto do Executar${resposta.comentarioId ? ` (${resposta.comentarioId})` : ''}:** "${comentarioDoExecutar.slice(0, 1200)}"\nO comando rodou EXATAMENTE como estava no cartão. Se o texto pedia mudança antes de rodar, ela NÃO foi feita: confira a saída contra o pedido dele e corrija agora (outro comando ou fase). Se era só observação, siga.`
           }
           const r = await mod.comandoEscrita(opts.projeto.pasta, ambiente, cmd)
           registrarEscritaNoIndice(opts, atividades, ambiente, 'escrita', cmd, r.ok)
@@ -11924,7 +12095,7 @@ ${saida.value.resultado}`
           const abertura = proSemCartao
             ? `Rodou sem cartão (comando de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
             : r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'
-          const corpo = `${abertura}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${faseAberta}`
+          const corpo = `${abertura}${notaDoExecutar}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -12614,9 +12785,22 @@ ${saida.value.resultado}`
             .describe(
               `O que a documentação de FUNDO precisa saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e o diff do merge e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo ele decide pelo diff. Não repita o resultado nem a história.`
             ),
+          // 14/11 (ponto 3, mudança 3): o destino de cada comentário que o Jean escreveu nos cartões (estado_da_atividade os lista).
+          comentarios_atendidos: z
+            .array(
+              z.object({
+                comentario: z.string().describe('O id do comentário (cj-N), como estado_da_atividade e a recusa o mostram.'),
+                como: z.string().describe('Como foi atendido: a fase, a prova ou a pendência que o cumpre, ou "era só observação: …" (8 a 400 caracteres).')
+              })
+            )
+            .optional()
+            .describe(
+              'O que foi feito com cada comentário do Jean nos cartões desta atividade (os de devolução de um ok que ele depois aprovou já estão atendidos). Os que ficarem sem destino aparecem no cartão do merge como "em aberto". A plataforma cobra uma vez só.'
+            ),
+          conferencia: campoConferencia,
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar, suite_vermelha_aceita }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar, suite_vermelha_aceita, comentarios_atendidos, conferencia }) => {
           // 26/10 (REIN): antes de cobrar o destino dos achados, dá baixa nos que JÁ foram resolvidos aqui — o de comentário que
           // uma fase `so_comentario` corrigiu (sozinho, pelo que a plataforma mediu no diff) e os que a Arquiteta declara em
           // `achados_resolvidos` com a prova. Só o que sobra pede atividade nova.
@@ -12725,6 +12909,26 @@ ${saida.value.resultado}`
             const semProva = ativaDaProva ? recusaDeConferenciaSemProva({ resultado, nao_confirmado, consolidacao }, ativaDaProva) : null
             if (semProva) return erro(semProva)
           }
+          // 14/11 (ponto 3, mudança 3): os comentários do Jean ganham destino antes do cartão do merge. Cobrança UMA vez: na segunda
+          // chamada o que sobrou vai ao cartão como "em aberto" e o Jean decide (uma recusa em laço no fechamento custaria mais que isso).
+          if (comentarios_atendidos?.length) {
+            const ca = atividades.atenderComentarios(comentarios_atendidos)
+            if (!ca.ok) return erro(ca.mensagem)
+          }
+          {
+            const ativaDosComentarios = atividades.obterAtiva()
+            // A devolução de um ok (com `gate`) se resolve no próximo ok do mesmo gate — a do merge, no cartão que vem logo depois desta
+            // cobrança; cobrá-la aqui travaria o cartão onde o Jean decide de novo. Ela aparece no cartão do merge, na lista.
+            const abertosDoJean = ativaDosComentarios ? comentariosEmAberto(ativaDosComentarios).filter((c) => !c.gate) : []
+            if (abertosDoJean.length && ativaDosComentarios && !ativaDosComentarios.comentariosCobradosEm && !ativaDosComentarios.teste) {
+              atividades.marcarComentariosCobrados()
+              return erro(
+                `O Jean escreveu ${abertosDoJean.length === 1 ? 'um comentário' : `${abertosDoJean.length} comentários`} nos cartões desta atividade que ainda não têm destino:\n` +
+                  abertosDoJean.map((c) => `- ${c.id} (${c.cartao}, ${horaLocal(c.em)}): "${c.texto.replace(/\s+/g, ' ').slice(0, 400)}"`).join('\n') +
+                  '\n\nPara cada um, confira se foi cumprido (a fase, a prova em provas/, a pendência) e chame concluir_atividade de novo com `comentarios_atendidos` [{comentario: "cj-N", como: "…"}]. O que não foi cumprido: cumpra antes (fase, pendência) ou diga por quê. O que ficar sem destino vai ao cartão do merge como "em aberto" — esta cobrança é uma vez só.'
+              )
+            }
+          }
           const naoConfirmadoTrim = (nao_confirmado ?? '').trim()
           const naoConfirmadoVeioVazio = !naoConfirmadoTrim
           const naoConfirmadoFinal = naoConfirmadoVeioVazio ? 'nada' : naoConfirmadoTrim
@@ -12815,7 +13019,7 @@ ${saida.value.resultado}`
           const producaoVerificada = !a
             ? ({ ok: true, bloco: '', linha: undefined } as const)
             : mergeComGate(opts)
-              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita)
+              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita, para_documentar, conferencia)
               : a.teste
                 ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); a branch fica publicada como referência.', linha: 'rodada de teste: sem merge' } as const)
                 : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)

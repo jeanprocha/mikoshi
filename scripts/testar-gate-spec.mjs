@@ -183,23 +183,23 @@ console.log('\n3b) Bloco 5: SPEC sem seção "Objetivo" legível — vale o obje
   }
 }
 
-console.log('\n4b) D5: mudar os critérios depois do ok reabre o gate')
+// 14/11 (ponto 3 da avaliação da semana, mudança 4): critério revisto depois do ok não derruba mais o ok — o cartão do plano mostra a
+// diferença e o ok do plano vale para ela. Antes o ok caía e o aprovar_plano recusava (D5).
+console.log('\n4b) critério revisto depois do ok vai ao cartão do plano, e o ok do plano o aprova')
 {
   const lab = laboratorio()
   try {
-    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Critério muda', objetivo: 'provar que critério novo reabre o ok' })
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Critério muda', objetivo: 'provar que critério novo vai ao cartão do plano' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(4) })
     await lab.chamar('aprovar_spec', SPEC_OK)
     await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2', 'C3', 'C4'])], ...PLANO })
     const mudou = await lab.chamar('registrar_atividade', { secao: 'SPEC revisada', texto: specCom(5) })
-    ok('o ok cai e a ferramenta diz', mudou.includes('o ok caiu') && !lab.estado().specAprovadaEm, mudou)
+    ok('o ok fica e a ferramenta diz que o cartão do plano mostra a revisão', mudou.includes('cartão do plano') && !!lab.estado().specAprovadaEm && !!lab.estado().criteriosRevistosEm, mudou)
     const n = lab.perguntas.length
-    const recusa = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada' })
-    ok('aprovar_plano recusa sem perguntar', recusa.includes('aprovar_spec') && lab.perguntas.length === n, recusa)
-    await lab.chamar('aprovar_spec', SPEC_OK)
-    ok('o gate reabre com os critérios novos', lab.perguntas.at(-1)?.spec?.criterios.length === 5, JSON.stringify(lab.perguntas.at(-1)?.spec))
     await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada' })
-    ok('depois do novo ok, o plano é aprovado', lab.estado().estado === 'executando', JSON.stringify(lab.estado()))
+    const cartao = lab.perguntas.at(-1)
+    ok('o cartão do plano sai, com o critério novo à vista', lab.perguntas.length === n + 1 && cartao?.tipo === 'gate-plano' && cartao.texto.includes('Critérios revistos depois do seu ok da SPEC') && cartao.texto.includes('C5 (novo)'), cartao?.texto?.slice(-600))
+    ok('o ok do plano aprova os critérios revistos', lab.estado().estado === 'executando' && !lab.estado().criteriosRevistosEm && lab.estado().criteriosAprovados?.length === 5, JSON.stringify(lab.estado()))
   } finally {
     lab.limpar()
   }

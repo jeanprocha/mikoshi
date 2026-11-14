@@ -69,6 +69,7 @@
     "test:lote-1111": "node scripts/testar-lote-1111.mjs",
     "test:lote-1211": "node scripts/testar-lote-1211.mjs",
     "test:lote-1411": "node scripts/testar-lote-1411.mjs",
+    "test:lote-ponto3": "node scripts/testar-lote-ponto3.mjs",
     "test:navegador": "node scripts/testar-navegador.mjs",
     "test:boletim": "node scripts/testar-boletim.mjs",
     "test:aviso-direto": "node scripts/testar-aviso-direto.mjs",

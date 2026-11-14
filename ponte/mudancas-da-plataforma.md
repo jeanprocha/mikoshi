@@ -386,3 +386,7 @@ Entrega à QA com ambiente publicado leva a `fumaca`. Repositório sem publicaç
 Triagem "jean" grava as `fases` e `pendencias` junto. Plano só de prova não espera o review; fase de ambiente em curso não prende a revisão. `publicar_codigo` sem commit só faz o push.
 `republicar_no_ambiente` refaz o último plano. Suíte medida pela plataforma dispensa a medição. Kit de prova do legado em `provas/kit-<ambiente>/`.
 Fase que grava no legado cita `arquivo.php:linha`. Achado num arquivo da fase: `ajuste_na_fase`.
+
+## 2026-11-14 12:40
+Ok da SPEC, do plano e do merge: o chat confere antes do Jean; devolvendo, chame de novo com `conferencia` (cada ponto corrigido ou mantido, com motivo). Uma volta só.
+Critério revisto após o ok da SPEC não derruba o ok: o cartão do plano o mostra e o ok regrava o spec.json. Comentário do Jean tem id (cj-N); o fechamento cobra o destino uma vez (`comentarios_atendidos`).

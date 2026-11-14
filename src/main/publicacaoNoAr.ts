@@ -192,6 +192,20 @@ export function enviosSemNovidade(
     .map((x) => x.final)
 }
 
+/**
+ * 14/11 (ponto 3, mudança 2): a última impressão digital de cada destino que a atividade enviou a este ambiente, com a hora. O cartão de
+ * merge dizia "commit não conferido" para o Web (envio de pasta, sem git no destino) mesmo com o md5 conferido no envio — "COMMIT.txt ou
+ * md5 do Web não gravado" apareceu em 11 comentários do chat em 7 atividades.
+ */
+export function digitaisNoAr(entradas: readonly EntradaDoIndice[], ambiente: string): { destino: string; md5: string; em: string }[] {
+  const ultima = new Map<string, { md5: string; em: string }>()
+  for (const e of [...entradas].sort((x, y) => Date.parse(x.em) - Date.parse(y.em))) {
+    if (e.ambiente !== ambiente || !e.ok) continue
+    for (const [destino, md5] of Object.entries(e.digitais ?? {})) ultima.set(destino, { md5, em: e.em })
+  }
+  return [...ultima].map(([destino, v]) => ({ destino, ...v }))
+}
+
 export function contaComoPublicacao(e: Pick<EntradaDoIndice, 'tipo' | 'comando'>): boolean {
   if (e.tipo === 'publicação') return true
   if (e.tipo === 'envio') return !RE_ENVIO_DE_PROVA.test(e.comando)

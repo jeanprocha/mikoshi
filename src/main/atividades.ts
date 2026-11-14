@@ -78,6 +78,39 @@ export type EstadoFase = 'pendente' | 'em-curso' | 'ok'
 export type Criterio = { id: string; texto: string }
 
 /**
+ * 14/11 (ponto 3, mudança 3): um comentário do Jean num cartão. `cartao` é o rótulo do cartão; `gate` só nos três oks (o comentário de uma
+ * devolução fica atendido quando o Jean aprova o mesmo ok revisto). `atendido.como` é quem/como cumpriu, dito pela plataforma ou pela
+ * Arquiteta no fechamento (`comentarios_atendidos`).
+ */
+export type ComentarioDoJean = {
+  id: string
+  em: string
+  cartao: string
+  texto: string
+  gate?: 'gate-spec' | 'gate-plano' | 'gate-merge' | 'gate-conclusao'
+  atendido?: { em: string; como: string }
+}
+
+/** Os comentários do Jean sem destino, para o fechamento e o cartão do merge. */
+export const comentariosEmAberto = (a: Pick<Atividade, 'comentariosDoJean'>): ComentarioDoJean[] => (a.comentariosDoJean ?? []).filter((c) => !c.atendido)
+
+/** A lista do cartão do merge: os atendidos (com o como) e os em aberto. `''` sem comentário nenhum. */
+export function blocoDosComentariosDoJean(lista: readonly ComentarioDoJean[] | undefined): string {
+  const todos = lista ?? []
+  if (!todos.length) return ''
+  const curto = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+  const linha = (c: ComentarioDoJean): string =>
+    `- ${c.id} (${c.cartao}): "${curto(c.texto.replace(/\s+/g, ' ').trim(), 220)}"${c.atendido ? ` → ${curto(c.atendido.como, 200)}` : ''}`
+  const abertos = todos.filter((c) => !c.atendido)
+  const feitos = todos.filter((c) => c.atendido)
+  return (
+    `\n\n**O que você escreveu nos cartões desta atividade** (${feitos.length} atendido${feitos.length === 1 ? '' : 's'}, ${abertos.length} em aberto):` +
+    (abertos.length ? `\n_Em aberto:_\n${abertos.map(linha).join('\n')}` : '') +
+    (feitos.length ? `\n_Atendidos:_\n${feitos.map(linha).join('\n')}` : '')
+  )
+}
+
+/**
  * G.29 melhorias por agente, bloco 1 — o que o harness mediu com os `comandosDeVerificacao` do projeto (lint, typecheck, format…)
  * antes e depois do dev de uma fase. `nova_falha`: algum comando que PASSAVA antes da fase falha depois dela — é o que
  * `julgar_fase` não deixa fechar como ok. `novas` e `antigas` são as duas listas (falha da fase × falha que o projeto já tinha).
@@ -985,10 +1018,28 @@ export type Atividade = {
    * objetivo da própria atividade (`pedidoDoGate`, ponte/ponte-arquiteta.mjs).
    */
   assumidaDeRegistrada?: true
-  /** Quando o Jean aprovou a SPEC. Ausente = ainda não aprovou, ou o ok caiu porque os critérios mudaram (D5). */
+  /** Quando o Jean aprovou a SPEC. Ausente = ainda não aprovou (desde 14/11 o critério revisto depois do ok não derruba mais o ok). */
   specAprovadaEm?: string
-  /** Os critérios (`id: texto`) que o Jean aprovou — mudou isto depois do ok, o ok cai (D5). */
+  /** Os critérios (`id: texto`) que o Jean aprovou. Mudou depois do ok: `criteriosRevistosEm` (14/11), e o ok do plano os aprova. */
   criteriosAprovados?: string[]
+  /**
+   * 14/11 (ponto 3, mudança 4): os critérios mudaram depois do ok da SPEC (a revisão da Arquiteta na devolução do plano). O cartão do plano
+   * mostra a diferença e o ok do plano vale para ela (`aprovarCriteriosRevistos`). Ausente: nada revisto desde o ok.
+   */
+  criteriosRevistosEm?: string
+  /**
+   * 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões desta atividade, cada um com dono e estado. Antes ia só ao caderno, que
+   * dev, QA e revisor não leem, e ninguém conferia no fechamento se foi cumprido (~12 comentários repetidos na semana de 09/11).
+   */
+  comentariosDoJean?: ComentarioDoJean[]
+  /** 14/11: quando `concluir_atividade` recusou por comentário em aberto (uma vez só; na segunda o cartão mostra "em aberto"). */
+  comentariosCobradosEm?: string
+  /**
+   * 14/11 (ponto 3, mudança 1): o chat da atividade conferiu o cartão do ok antes do Jean e o devolveu ao emissor. Enquanto existe, a
+   * próxima chamada do mesmo ok exige a resposta do emissor (`conferencia`) e o cartão vai ao Jean com os pontos e a resposta; respondido
+   * o cartão (pelo Jean), some.
+   */
+  conferenciaDoChat?: { gate: 'gate-spec' | 'gate-plano' | 'gate-merge'; em: string; pontos: string }
   /** Tamanho do `SPEC.md` logo depois do ok: o que vier depois disso é "a SPEC mudou depois do seu ok" no gate do plano (D5). */
   specTamanhoNoOk?: number
   /** D1(b): o plano foi gravado com `spec_trivial` — o gate do plano leva a SPEC junto e aprovar marca os dois. */
@@ -1522,9 +1573,61 @@ function localizarSecaoComoSaber(texto: string): string {
  * atividades seguidas da REIN: a SPEC era gravada com "C1. texto" sem o "- ", só depois vinha o aviso, e o `SPEC.md` ficava
  * com dois blocos "## SPEC"). Quando o NOME da seção já diz "como saber", o texto inteiro É a lista, sem cabeçalho próprio.
  */
+/** Onde a versão anterior de uma seção da SPEC vai quando a seção é registrada de novo (antes do ok). */
+export const ARQUIVO_SPEC_ANTERIORES = 'SPEC-anteriores.md'
+
+/**
+ * 14/11 (ponto 3, mudança 4): tira do `SPEC.md` as versões anteriores da seção `## <secao> (hh:mm)` — cada bloco vai do cabeçalho até o
+ * próximo cabeçalho de seção registrada (`## … (hh:mm)`) ou o fim. Na 7.5 (13/11) o SPEC.md final tinha "Experiência" duas vezes e
+ * "Decidi sozinha" três: o chat apontou a SPEC incoerente no cartão. Pura: devolve o texto que fica e os blocos tirados.
+ */
+export function semAsVersoesAnteriores(conteudo: string, secao: string): { fica: string; tirados: string[] } {
+  const linhas = conteudo.replace(/\r\n/g, '\n').split('\n')
+  const ehCabecalho = (l: string): boolean => /^## .+ \(\d{2}:\d{2}\)\s*$/.test(l)
+  const re = new RegExp(`^## ${secao.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(\\d{2}:\\d{2}\\)\\s*$`)
+  const desta = (l: string): boolean => re.test(l)
+  const fica: string[] = []
+  const tirados: string[] = []
+  for (let i = 0; i < linhas.length; i++) {
+    if (!desta(linhas[i]!)) {
+      fica.push(linhas[i]!)
+      continue
+    }
+    let j = i + 1
+    while (j < linhas.length && !ehCabecalho(linhas[j]!)) j++
+    tirados.push(linhas.slice(i, j).join('\n').trim())
+    i = j - 1
+  }
+  return { fica: fica.join('\n').replace(/\n{3,}/g, '\n\n'), tirados }
+}
+
 export function extrairCriteriosDoRegistro(secao: string, texto: string): Criterio[] {
-  const corpoComoSaber = normalizarSecao(secao).includes('como saber') ? texto : localizarSecaoComoSaber(texto)
+  // 14/11 (ponto 3, mudança 4): "SPEC — criterios" (o nome que a Arquiteta usou na devolução do plano da 7.5) também é a lista inteira.
+  // Antes só "como saber" no nome valia: a seção entrava no SPEC.md, os critérios não mudavam e a QA reprovou C1 pelo texto velho.
+  const nome = normalizarSecao(secao)
+  const corpoComoSaber = nome.includes('como saber') || /\bcriterio/.test(nome) ? texto : localizarSecaoComoSaber(texto)
   return extrairCriterios(corpoComoSaber)
+}
+
+/**
+ * 14/11 (ponto 3, mudança 4): o que mudou entre os critérios aprovados no ok da SPEC (as assinaturas `Cn: texto`) e os de agora — o
+ * bloco do cartão do plano quando a Arquiteta revisou critério depois do ok. `''` quando nada mudou.
+ */
+export function blocoDosCriteriosRevistos(aprovados: readonly string[], atuais: Criterio[] | undefined): string {
+  const antes = new Map(
+    aprovados.map((s) => {
+      const i = s.indexOf(': ')
+      return [i < 0 ? s : s.slice(0, i), i < 0 ? '' : s.slice(i + 2)] as const
+    })
+  )
+  const agora = new Map((atuais ?? []).map((c) => [c.id, c.texto.trim().replace(/\s+/g, ' ')]))
+  const linhas: string[] = []
+  for (const [id, texto] of agora) {
+    if (!antes.has(id)) linhas.push(`- ${id} (novo): ${texto}`)
+    else if (antes.get(id) !== texto) linhas.push(`- ${id} (mudou): ${texto}\n  _antes:_ ${antes.get(id)}`)
+  }
+  for (const [id, texto] of antes) if (!agora.has(id)) linhas.push(`- ~~${id}~~ (saiu): ${texto}`)
+  return linhas.join('\n')
 }
 
 /**
@@ -2267,6 +2370,23 @@ export class AtividadeService {
     // e o SPEC.md ficou com a seção em dobro. A mesma seção com o mesmo texto da última vez não entra de novo.
     const ultima = this.ultimaSecaoIgual(a, arquivo, secao)
     if (ultima !== null && ultima === texto.trim()) return { ok: true, mensagem: `a seção "${secao}" já está no documento com este mesmo texto — nada a acrescentar.` }
+    // 14/11 (ponto 3, mudança 4): antes do ok da SPEC, a seção registrada de novo SUBSTITUI a anterior no SPEC.md (a anterior vai para
+    // SPEC-anteriores.md, para o histórico). Depois do ok, continua acrescentando: o cartão do plano mostra o que entrou depois do ok
+    // pelo tamanho do arquivo no ok (`specDepoisDoOk`).
+    let substituiu = 0
+    if (arquivo === ARQUIVO_SPEC && !a.specAprovadaEm && ultima !== null) {
+      try {
+        const caminho = join(a.pasta, ARQUIVO_SPEC)
+        const r = semAsVersoesAnteriores(readFileSync(caminho, 'utf8'), secao)
+        if (r.tirados.length) {
+          appendFileSync(join(a.pasta, ARQUIVO_SPEC_ANTERIORES), `\n<!-- substituída em ${new Date().toISOString()} -->\n${r.tirados.join('\n\n')}\n`, 'utf8')
+          writeFileSync(caminho, r.fica.endsWith('\n') ? r.fica : `${r.fica}\n`, 'utf8')
+          substituiu = r.tirados.length
+        }
+      } catch {
+        // Sem conseguir reescrever, acrescenta como sempre: duas versões é pior que perder a nova.
+      }
+    }
     this.apendar(a, `\n## ${secao} (${horaAgora()})\n\n${texto.trim()}\n`, arquivo)
     // G.28 §3 E5 — quando a seção é a SPEC (`arquivoDaSecao` já decidiu isso
     // por "spec" no nome), tenta extrair critérios numerados do texto. Só
@@ -2295,26 +2415,22 @@ export class AtividadeService {
         this.salvar(a)
       }
     }
-    // docs/PLANO-GATE-SPEC.md D5: depois do ok, mudar o TEXTO da SPEC não
-    // reabre o gate (o gate do plano mostra o que mudou); mudar os CRITÉRIOS
-    // reabre, porque critério é o contrato que o Jean aprovou.
-    let okCaiu = false
-    if (
-      arquivo === ARQUIVO_SPEC &&
-      a.specAprovadaEm &&
-      (a.estado === 'spec' || a.estado === 'plano' || a.estado === 'aguardando-ok') &&
-      assinaturaDosCriterios(a.criterios).join('\n') !== (a.criteriosAprovados ?? []).join('\n')
-    ) {
-      delete a.specAprovadaEm
-      delete a.criteriosAprovados
-      delete a.specTamanhoNoOk
-      // G.29: sem o ok, a atividade que já tinha ido para `plano` volta para `spec` — é a PO quem reescreve e pede o ok de
-      // novo (`papelAtual`: spec → po). Deixá-la em `plano` entregaria a Arquiteta um plano sobre uma SPEC sem ok.
-      const voltouParaSpec = a.estado === 'plano'
-      if (voltouParaSpec) a.estado = 'spec'
-      this.salvar(a)
-      if (voltouParaSpec) this.avisar(a)
-      okCaiu = true
+    // docs/PLANO-GATE-SPEC.md D5: depois do ok, mudar o TEXTO da SPEC não reabre o gate (o gate do plano mostra o que mudou).
+    // 14/11 (ponto 3, mudança 4): mudar os CRITÉRIOS também não derruba mais o ok. Antes o ok caía, a atividade voltava a `spec` e o
+    // `aprovar_plano` recusava — e a Arquiteta (com PO, sem `aprovar_spec`) gravava "SPEC — criterios" com outro nome para escapar: o
+    // `spec.json` ficava velho e a QA reprovava pelo critério antigo (7.5, 13/11). Agora a revisão fica marcada, o cartão do plano a mostra
+    // lado a lado com o que o Jean aprovou, e o ok do plano vale para ela (como já valia para o contrato): o `spec.json` é regravado ali.
+    let revistos = false
+    if (arquivo === ARQUIVO_SPEC && a.specAprovadaEm && (a.estado === 'spec' || a.estado === 'plano' || a.estado === 'aguardando-ok')) {
+      const mudou = assinaturaDosCriterios(a.criterios).join('\n') !== (a.criteriosAprovados ?? []).join('\n')
+      if (mudou && !a.criteriosRevistosEm) {
+        a.criteriosRevistosEm = new Date().toISOString()
+        this.salvar(a)
+      } else if (!mudou && a.criteriosRevistosEm) {
+        delete a.criteriosRevistosEm
+        this.salvar(a)
+      }
+      revistos = mudou
     }
     if (ehHistoria) {
       a.historiaAtividadeEm = new Date().toISOString()
@@ -2324,8 +2440,9 @@ export class AtividadeService {
       ok: true,
       mensagem:
         `registrado em ${arquivo}` +
-        (okCaiu
-          ? ' — os critérios da SPEC mudaram depois do ok do Jean, então o ok caiu: peça de novo com aprovar_spec antes de definir_fases/aprovar_plano.'
+        (substituiu ? ` — a versão anterior da seção "${secao}" saiu do SPEC.md (foi para ${ARQUIVO_SPEC_ANTERIORES}): o que vale é esta; se era só um acréscimo, registre de novo com o texto inteiro.` : '') +
+        (revistos
+          ? ' — os critérios mudaram depois do ok da SPEC: o cartão do plano os mostra ao Jean lado a lado com os aprovados, e o ok do plano vale para eles (o spec.json é regravado nesse ok). Não há ok da SPEC a pedir de novo.'
           : '')
     }
   }
@@ -3820,6 +3937,13 @@ export class AtividadeService {
     // 06/11 (terceira atividade teste): o ok do plano trocou o texto de um critério (C4) e a SPEC ficou com o velho. O que o
     // Jean diz no ok do plano também vale como SPEC, então fica escrito lá.
     if (dito) this.apendar(a, `\n## Ok do plano (${horaAgora()})\n\n### Decisões do Jean no ok do plano\n\nComentário: ${dito.replace(/\n/g, ' ')}\n`, ARQUIVO_SPEC)
+    // 14/11 (ponto 3, mudança 4): os critérios revistos depois do ok da SPEC estavam no cartão do plano: este ok os aprova.
+    if (a.criteriosRevistosEm) {
+      a.criteriosAprovados = assinaturaDosCriterios(a.criterios)
+      delete a.criteriosRevistosEm
+      this.salvar(a)
+      this.apendar(a, `\n## Critérios revistos aprovados com o plano (${horaAgora()})\n\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}\n`, ARQUIVO_SPEC)
+    }
     this.marcarNoSession(a, true)
     return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
   }
@@ -4033,6 +4157,69 @@ export class AtividadeService {
           ? `entregue à QA (rodada ${rodada + 1}; ${rodadasQueContam(a)} de ${limiteDeRodadasDaQa(a)} rodadas com defeito de código já gastas, teto total ${tetoTotalDeRodadas(a)}): a atividade está em "qa".`
           : `entregue ao fechamento (${motivo}): a atividade está em "revisao" — a Arquiteta faz o review final.`
     }
+  }
+
+  /**
+   * 14/11 (ponto 3, mudança 3): o comentário do Jean num cartão entra na lista da atividade, com id (`cj-N`). O mesmo texto no mesmo
+   * cartão não entra de novo. Devolve o id, ou `null` sem atividade ativa.
+   */
+  registrarComentarioDoJean(cartao: string, texto: string, gate?: ComentarioDoJean['gate']): string | null {
+    const a = this.obterAtiva()
+    const t = texto.trim()
+    if (!a || !t) return null
+    const lista = a.comentariosDoJean ?? []
+    const igual = lista.find((c) => c.cartao === cartao && c.texto === t)
+    if (igual) return igual.id
+    const id = `cj-${lista.length + 1}`
+    a.comentariosDoJean = [...lista, { id, em: new Date().toISOString(), cartao: cartao.slice(0, 80), texto: t.slice(0, 1500), ...(gate ? { gate } : {}) }]
+    this.salvar(a)
+    return id
+  }
+
+  /** O Jean aprovou o ok `gate` revisto: os comentários das devoluções desse ok ficam atendidos (ele viu a versão nova e aprovou). */
+  atenderComentariosDoGate(gate: NonNullable<ComentarioDoJean['gate']>, exceto?: string | null): void {
+    const a = this.obterAtiva()
+    if (!a?.comentariosDoJean?.some((c) => c.gate === gate && !c.atendido && c.id !== exceto)) return
+    const em = new Date().toISOString()
+    const rotulo = gate === 'gate-spec' ? 'a SPEC' : gate === 'gate-plano' ? 'o plano' : gate === 'gate-merge' ? 'o merge' : 'a conclusão'
+    a.comentariosDoJean = a.comentariosDoJean.map((c) => (c.gate === gate && !c.atendido && c.id !== exceto ? { ...c, atendido: { em, como: `você aprovou ${rotulo} revisto depois deste comentário` } } : c))
+    this.salvar(a)
+  }
+
+  /** Dá destino a comentários pelo id (`cj-3`, `3`). Recusa id que não existe; nada é gravado nesse caso. */
+  atenderComentarios(itens: ReadonlyArray<{ comentario: string; como: string }>): { ok: true; atendidos: string[] } | { ok: false; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const lista = a.comentariosDoJean ?? []
+    const id = (x: string): string => (/^\d+$/.test(x.trim()) ? `cj-${x.trim()}` : x.trim().toLowerCase())
+    const faltam = itens.filter((x) => !lista.some((c) => c.id === id(x.comentario))).map((x) => x.comentario)
+    if (faltam.length) return { ok: false, mensagem: `"comentarios_atendidos" cita ${faltam.join(', ')}, que não existe (os comentários são ${lista.map((c) => c.id).join(', ') || 'nenhum'}).` }
+    const curto = itens.find((x) => x.como.trim().length < 8)
+    if (curto) return { ok: false, mensagem: `"comentarios_atendidos": diga como ${curto.comentario} foi atendido (a fase, a prova, a pendência, ou "era só observação: …").` }
+    const em = new Date().toISOString()
+    const porId = new Map(itens.map((x) => [id(x.comentario), x.como.trim().slice(0, 400)]))
+    a.comentariosDoJean = lista.map((c) => (porId.has(c.id) ? { ...c, atendido: { em, como: porId.get(c.id)! } } : c))
+    this.salvar(a)
+    return { ok: true, atendidos: [...porId.keys()] }
+  }
+
+  /** 14/11 (ponto 3, mudança 1): guarda a devolução do chat na conferência do ok `gate` (ou a apaga, com `null`). */
+  registrarConferenciaDoChat(gate: NonNullable<Atividade['conferenciaDoChat']>['gate'], pontos: string | null): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    if (pontos === null) {
+      if (!a.conferenciaDoChat) return
+      delete a.conferenciaDoChat
+    } else a.conferenciaDoChat = { gate, em: new Date().toISOString(), pontos: pontos.trim().slice(0, 4000) }
+    this.salvar(a)
+  }
+
+  /** Marca que o fechamento já cobrou os comentários em aberto (a cobrança é uma vez só). */
+  marcarComentariosCobrados(): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.comentariosCobradosEm = new Date().toISOString()
+    this.salvar(a)
   }
 
   /**

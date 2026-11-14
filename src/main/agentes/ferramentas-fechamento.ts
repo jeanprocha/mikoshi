@@ -1262,3 +1262,18 @@ export function blocoDaDocumentacaoNoCartao(
     .map((d) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${d.arquivos.map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`)
     .join('\n')}`
 }
+
+/** Até onde o `para_documentar` aparece no cartão do merge; o inteiro vai ao documentador de fundo. */
+export const TETO_PARA_DOCUMENTAR_NO_CARTAO = 1500
+
+/**
+ * 14/11 (ponto 3 da avaliação da semana, mudança 2): o que a Arquiteta deixou para o documentador de fundo (`para_documentar`) aparece
+ * no cartão do merge. Na atividade do acento (13/11) o chat recomendou devolver por "falta a armadilha da .IA" — estava no
+ * `para_documentar`, que o cartão não mostrava, e o Jean devolveu por um alarme falso. Sempre presente: sem notas, a linha diz isso.
+ */
+export function blocoParaDocumentarNoCartao(notas: string | undefined): string {
+  const t = (notas ?? '').trim()
+  if (!t) return '\n\n**Para a documentação de fundo** (.IA e CLAUDE.md, depois do merge): sem notas da Arquiteta — o documentador decide pelo diff.'
+  const corpo = t.length > TETO_PARA_DOCUMENTAR_NO_CARTAO ? `${t.slice(0, TETO_PARA_DOCUMENTAR_NO_CARTAO).trimEnd()}… _(cortado; o inteiro vai ao documentador)_` : t
+  return `\n\n**Para a documentação de fundo** (o documentador grava na .IA e no CLAUDE.md DEPOIS do merge, num commit próprio; não está nos commits acima):\n${corpo}`
+}

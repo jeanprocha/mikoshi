@@ -1006,6 +1006,10 @@ try {
   const respostasDoMerge = [{ texto: 'ainda não: confira o rodapé antes', aprovado: false }, { texto: 'pode fechar', aprovado: true }]
   const servidorComGate = criarFerramentasArquiteta(ficha)
   const concluirGate = async (args) => (await servidorComGate.instance._registeredTools.concluir_atividade.handler(args, {})).content[0].text
+  // 14/11 (ponto 3, mudança 3): as respostas livres do Jean às perguntas desta atividade viraram comentários (cj-N); o fechamento os
+  // cobra UMA vez, antes de qualquer cartão. A segunda chamada segue (o que ficou sem destino vai ao cartão do merge como "em aberto").
+  const cobrado = await concluirGate({ resultado: 'versão na tela e na rota', consolidacao: 'nada a commitar neste teste', nao_confirmado: 'nada', roteiro_teste: 'abrir a tela inicial e ver as duas versões' })
+  ok('(14/11) o fechamento cobra uma vez os comentários do Jean sem destino, antes de qualquer cartão', cobrado.includes('ainda não têm destino') && cobrado.includes('cj-1') && cobrado.includes('comentarios_atendidos') && estadosNaPergunta.length === 0 && !!L.ativ().comentariosCobradosEm, cobrado.slice(0, 400))
   const recusado = await concluirGate({ resultado: 'versão na tela e na rota', consolidacao: 'nada a commitar neste teste', nao_confirmado: 'nada', roteiro_teste: 'abrir a tela inicial e ver as duas versões' })
   ok('o gate abre com a atividade em "aguardando-merge" (a vez é do Jean)', estadosNaPergunta[0]?.tipo === 'gate-conclusao' && estadosNaPergunta[0].estado === 'aguardando-merge', JSON.stringify(estadosNaPergunta))
   ok('o Jean recusa: a atividade volta a "revisao" e continua aberta', recusado.includes('NÃO aprovou') && L.ativ().estado === 'revisao' && L.avisos.length === 0, `${L.ativ().estado} ${recusado}`)

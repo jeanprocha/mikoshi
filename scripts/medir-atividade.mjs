@@ -510,6 +510,8 @@ export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
     const fim = fimResp ?? fimMs
     const tipo = tipoDoCartao(ev)
     const duble = resp?.respondidoPor === 'duble'
+    // 14/11 (ponto 3, mudança 1): o cartão que o chat devolveu na conferência o Jean nunca viu — é tempo do chat, não espera dele.
+    const chat = resp?.respondidoPor === 'chat'
     const texto = String(ev.frase ?? ev.texto ?? '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -531,15 +533,16 @@ export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
             ? 'aprovou'
             : 'devolveu'
           : 'respondeu',
-      respondidoPor: duble ? 'duble' : 'jean',
+      respondidoPor: duble ? 'duble' : chat ? 'chat' : 'jean',
       texto: texto.slice(0, 90)
     })
   }
-  const doJean = lista.filter((e) => e.respondidoPor !== 'duble')
+  const doJean = lista.filter((e) => e.respondidoPor === 'jean')
   return {
     lista,
     totalMs: somar(doJean.map((e) => e.ms)),
     dubleMs: somar(lista.filter((e) => e.respondidoPor === 'duble').map((e) => e.ms)),
+    chatMs: somar(lista.filter((e) => e.respondidoPor === 'chat').map((e) => e.ms)),
     previas,
     intervalos: unir(doJean.map((e) => [e.inicio, e.fim]))
   }

@@ -21,7 +21,7 @@ import type { EntradaDoIndice } from '../indiceDoAmbiente'
 import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
-import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 // Só o casamento área × arquivo (item 16); `ferramentas-fechamento.ts` importa daqui só tipos, então não há ciclo em tempo de execução.
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
@@ -812,6 +812,22 @@ export async function rodarFumaca(itens: readonly ItemDaFumaca[], chamar: (item:
   return { ok: true, linhas }
 }
 
+/**
+ * 14/11 (ponto 3, mudança 4): os critérios da atividade que o `spec.json` (o que a QA lê) não tem com o mesmo texto. `[]` quando batem,
+ * ou quando não há spec.json (atividade de antes do G.29). Pura sobre os dois lados, para o teste.
+ */
+export function criteriosForaDoSpecJson(
+  criterios: ReadonlyArray<{ id: string; texto: string }> | undefined,
+  daSpec: ReadonlyArray<{ id: string; texto: string }> | null
+): string[] {
+  if (!daSpec) return []
+  const norm = (s: string): string => s.trim().replace(/\s+/g, ' ')
+  const lidos = new Map(daSpec.map((c) => [c.id.toUpperCase(), norm(c.texto)]))
+  const fora = (criterios ?? []).filter((c) => lidos.get(c.id.toUpperCase()) !== norm(c.texto)).map((c) => (lidos.has(c.id.toUpperCase()) ? `${c.id} (texto mudou)` : `${c.id} (não está no spec.json)`))
+  const ids = new Set((criterios ?? []).map((c) => c.id.toUpperCase()))
+  return [...fora, ...daSpec.filter((c) => !ids.has(c.id.toUpperCase())).map((c) => `${c.id} (saiu da SPEC, ainda no spec.json)`)]
+}
+
 export async function entregarParaQa(
   ctx: ContextoDeAgentes,
   args: { fumaca?: ItemDaFumaca[] } = {},
@@ -826,6 +842,17 @@ export async function entregarParaQa(
     )
   const semClassificar = ctx.atividades.reprovacaoSemClassificar(a)
   if (semClassificar) return recusa(semClassificar)
+  // 14/11 (ponto 3, mudança 4): a QA prova pelo spec.json. Na 7.5 (13/11) a rodada 2 reprovou C1 pelo texto velho — o critério tinha mudado
+  // no SPEC.md e o spec.json não. Só quando a bola vai à QA: o fechamento não lê o spec.json.
+  if (!ctx.atividades.entregaVaiAoFechamento() && a.qa?.exigida) {
+    const sj = lerSpec(a.pasta)
+    const fora = criteriosForaDoSpecJson(a.criterios, sj.ok && sj.valor ? sj.valor.criterios : null)
+    if (fora.length)
+      return recusa(
+        `os critérios da atividade não batem com o spec.json, que é o que a QA lê: ${fora.join(', ')}. A QA provaria o texto velho. ` +
+          'Não entregue assim: chame pedir_triagem com isto no motivo (bloqueia: true) — a Arquiteta leva ao Jean, e a decisão dele regrava o spec.json (criterios_reescritos).'
+      )
+  }
   // 30/10 (REIN, 1.32 / BG): a QA provou em homologação um build das 00:08 depois de a fase 11 corrigir o código — C6 reprovou duas
   // vezes pelo mesmo motivo (54 min). Vale também para a entrega que vai ao fechamento (sem QA): o review final e o merge também
   // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.

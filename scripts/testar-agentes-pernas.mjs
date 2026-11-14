@@ -1985,6 +1985,18 @@ try {
     conferir('pura: techlead executando com todas ok → fases-ok-sem-entrega; com entregar_para_qa já chamada → null', cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'ok') }, null, ['estado_da_atividade'])?.motivo === 'fases-ok-sem-entrega' && cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'ok') }, null, ['entregar_para_qa']) === null)
     conferir('pura: fases prontas e nada chamado → fases-prontas-sem-chamada; com executar_fase chamada → null; só fase que depende de outra não-ok → null', cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'pendente') }, null, ['estado_da_atividade'])?.motivo === 'fases-prontas-sem-chamada' && cutucadaSemEntrega(tl, { estado: 'executando', fases: fases('ok', 'pendente') }, null, ['executar_fase']) === null && cutucadaSemEntrega(tl, { estado: 'executando', fases: [{ numero: 1, estado: 'falhou', depende: [3] }, { numero: 2, estado: 'pendente', depende: [1] }] }, null, []) === null)
     conferir('pura: QA sem provas → null (o texto vira pergunta como antes); QA com prova na perna → qa-sem-veredito; techlead em qa → null; perna legada → null', cutucadaSemEntrega(qa, { estado: 'qa', fases: [] }, null, ['estado_da_atividade']) === null && cutucadaSemEntrega(qa, { estado: 'qa', fases: [] }, null, ['ver_tela'])?.motivo === 'qa-sem-veredito' && cutucadaSemEntrega(tl, { estado: 'qa', fases: fases('ok') }, null, []) === null && cutucadaSemEntrega({ papel: 'arquiteta', legado: true }, { estado: 'executando', fases: fases('ok') }, null, []) === null)
+    // 14/11 (ponto 3, mudança 5): o texto do fim de turno não vira cartão em qa/revisao quando a vez é de outro papel (a 7.5 de 13/11).
+    const { fimDeTurnoSemCartao } = ponte
+    const alvoQa = { papel: 'qa', legado: false, atividade: { estado: 'qa' } }
+    conferir(
+      'pura (14/11): techlead com texto em qa e a vez da QA → sem cartão; a própria QA em qa → cartão; em executando → cartão; perna legada ou sem atividade → cartão',
+      fimDeTurnoSemCartao('qa', tl, alvoQa) === true &&
+        fimDeTurnoSemCartao('revisao', tl, { papel: 'arquiteta', momento: 'fechamento', legado: false, atividade: {} }) === true &&
+        fimDeTurnoSemCartao('qa', qa, alvoQa) === false &&
+        fimDeTurnoSemCartao('executando', tl, alvoQa) === false &&
+        fimDeTurnoSemCartao('qa', { papel: 'arquiteta', legado: true }, alvoQa) === false &&
+        fimDeTurnoSemCartao('qa', tl, { papel: 'qa', legado: false, atividade: null }) === false
+    )
   }
 
   // =========================================================================
