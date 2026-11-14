@@ -1165,7 +1165,12 @@ export type Atividade = {
    * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
    * e houver onde olhar (ficha do navegador ou API conhecida). Gravado por `registrarOlhadaNaExperiencia`.
    */
-  experienciaOlhada?: { verTela: number; chamarApi: number }
+  experienciaOlhada?: { verTela: number; chamarApi: number; lerLegado?: number }
+  /**
+   * 14/11 (ponto 6 da avaliação da semana): as leituras do legado (`ler_legado`, GET assinado na api/v1) desta atividade — o cartão da SPEC
+   * as lista como evidência de que o comportamento de hoje foi olhado. Só as rotas e se deu certo; a resposta fica na sessão.
+   */
+  leiturasDoLegado?: { em: string; rotas: string[]; ok: boolean }[]
   /** G.29: quantas triagens o techlead pediu (só conta; o conteúdo está em `triagem.json`). Medida de "o plano estava bom?". */
   triagens?: number
   /** G.29: espelho de `pendencias.json` (a Arquiteta, no fechamento) — o que ficou para depois. A fonte é o arquivo; o espelho existe para a plataforma ler do `atividade.json`, que ela já lê. */
@@ -1186,6 +1191,8 @@ export type Atividade = {
 
 /** 14/11 (ponto 2): a fase que manda gravar no legado (POST/PUT na api/v1 do Ctrl-e, "grava no legado"). */
 export const RE_GRAVA_NO_LEGADO = /\b(?:POST|PUT|PATCH)\b[^\n]{0,100}(?:api\/v1|\blegado\b|\bctrl-?e(?!7))|\bgrava(?:r|ção|cao)?\s+(?:[^\n]{0,40}\s)?no\s+(?:legado|ctrl-?e(?!7))/i
+/** 14/11 (ponto 6): a fase de ambiente que prova a escrita no legado antes do código (o kit de prova, ou o POST/PUT de prova). */
+export const RE_PROVA_DE_ESCRITA = /escrever-api\.php|prova\s+de\s+escrita|\b(?:POST|PUT)\b[^\n]{0,80}\b(?:de\s+prova|kit)\b/i
 /** O `arquivo.php:linha` (ou `arquivo.php linha N`) do método do legado que a instrução cita. */
 export const RE_ARQUIVO_LINHA_DO_LEGADO = /[\w./-]+\.php(?::\d+|\s+linha\s+\d+)/i
 
@@ -2928,6 +2935,32 @@ export class AtividadeService {
    * Contato obrigatório, cidade pelo nome, CADASTROCNPJ) — e a regra "fase que grava no legado cita o método que valida" só existia em texto.
    * Num projeto com kit de prova do legado na ficha, a fase que manda gravar no legado precisa citar o `arquivo:linha` do método que valida.
    */
+  /**
+   * 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): metade dos fatos do legado que chegaram tarde na semana de 09/11
+   * eram validação de ESCRITA (data DD-MM-AAAA, PUT que exige todos os obrigatórios, IE 9, CPF inválido que só avisa) — nenhum GET as mostra,
+   * só o POST/PUT de prova: 12 fatos, 23 fases e 6 rodadas de QA. Num projeto com kit de prova, o plano em que uma fase de código grava no
+   * legado tem, ANTES da primeira delas, uma fase de ambiente que roda no teste o corpo que a Api vai mandar (o `escrever-api.php` do kit, sem
+   * cartão) — ou a fase de código diz por que não ("sem prova de escrita: <porquê>"). Decisão de 14/11: obrigatória, com essa saída.
+   */
+  private provaDeEscritaFaltando(fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }>): string | null {
+    const primeira = fases.findIndex((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`))
+    if (primeira < 0) return null
+    if (/sem prova de escrita\s*:/i.test(fases[primeira]!.instrucao)) return null
+    const temProva = fases.slice(0, primeira).some((f) => f.tipo === 'ambiente' && RE_PROVA_DE_ESCRITA.test(`${f.nome}\n${f.instrucao}`))
+    if (temProva) return null
+    try {
+      if (!Object.values(lerAmbientes(this.opts.projeto.pasta)).some((amb) => !!amb.kitDeProva)) return null
+    } catch {
+      return null
+    }
+    return (
+      `a fase ${primeira + 1} ("${fases[primeira]!.nome}") grava no legado e o plano não prova a escrita antes dela. Acrescente ANTES uma fase de ambiente de PROVA DE ESCRITA: ` +
+      'rode no ambiente de teste, pelo kit de prova (`escrever-api.php`, sem cartão quando enviado a um subdiretório direto da pasta de prova), o corpo que a Api vai mandar, e anote o que o legado aceita e recusa ' +
+      '(formato de data, obrigatórios, parâmetros, avisos); a fase de código cita o resultado. Na semana de 09/11, 12 regras de escrita do legado só apareceram na fase ou na QA (23 fases, 6 rodadas). ' +
+      'Se a prova não cabe, escreva na instrução da fase de código "sem prova de escrita: <por quê>".'
+    )
+  }
+
   private legadoSemMetodoCitado(f: { nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }): boolean {
     if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario) return false
     if (!RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`) || RE_ARQUIVO_LINHA_DO_LEGADO.test(f.instrucao)) return false
@@ -3123,6 +3156,9 @@ export class AtividadeService {
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
       if (semAutor) return { ok: false, mensagem: semAutor }
     }
+    // 14/11 (ponto 6 da avaliação da semana): a prova de escrita vem ANTES do código que grava no legado.
+    const semProva = this.provaDeEscritaFaltando(fases)
+    if (semProva) return { ok: false, mensagem: semProva }
     // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
     for (const [i, f] of fases.entries()) {
       if (this.legadoSemMetodoCitado(f)) return { ok: false, mensagem: recusaDeLegadoSemMetodo(`fase ${i + 1}`, f.nome) }
@@ -3393,11 +3429,19 @@ export class AtividadeService {
   }
 
   /** Avaliação de 30/10 (C4, PO): uma olhada na experiência (`ver_tela` ou `chamar_api`) que deu certo, na perna da PO. */
-  registrarOlhadaNaExperiencia(qual: 'verTela' | 'chamarApi'): void {
+  registrarOlhadaNaExperiencia(qual: 'verTela' | 'chamarApi' | 'lerLegado'): void {
     const a = this.obterAtiva()
     if (!a) return
     const atual = a.experienciaOlhada ?? { verTela: 0, chamarApi: 0 }
     a.experienciaOlhada = { ...atual, [qual]: (atual[qual] ?? 0) + 1 }
+    this.salvar(a)
+  }
+
+  /** 14/11 (ponto 6): uma leitura do legado pelo `ler_legado` (as rotas e se deu certo), para o cartão da SPEC. */
+  registrarLeituraDoLegado(rotas: string[], ok: boolean): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.leiturasDoLegado = [...(a.leiturasDoLegado ?? []), { em: new Date().toISOString(), rotas: rotas.slice(0, 5), ok }].slice(-30)
     this.salvar(a)
   }
 

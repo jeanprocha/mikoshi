@@ -1084,6 +1084,35 @@ export function fimDeTurnoSemCartao(estado, perna, alvo) {
   return !mesmaPerna(perna, alvo)
 }
 
+/**
+ * 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): o que a PO e a Arquiteta do plano levam do legado na abertura —
+ * os parâmetros lidos quando a atividade nasceu (`legado-na-abertura.md` na pasta dela, gravado por `prepararLegadoDaAtividade`) e as
+ * últimas linhas dos fatos de ambiente que o chat anota (`~/claude/<apelido>/fatos-de-ambiente.md`, com data e fonte). Na semana de 09/11
+ * "cidade pelo nome" estava documentado desde 10/11 e custou 3 fases em 13/11; os fatos do chat só o chat lia. `''` sem nada a mostrar.
+ */
+export function blocoDoLegadoNaAbertura(perna, home, apelido, fs = { existsSync, readFileSync }) {
+  const ehDela = perna?.papel === 'po' || (perna?.papel === 'arquiteta' && perna?.momento === 'plano')
+  if (!ehDela || perna.legado) return ''
+  const partes = []
+  try {
+    const cache = perna.pasta ? join(perna.pasta, 'legado-na-abertura.md') : null
+    if (cache && fs.existsSync(cache)) partes.push(String(fs.readFileSync(cache, 'utf8')).trim())
+    const fatos = home && apelido ? join(home, 'claude', apelido, 'fatos-de-ambiente.md') : null
+    if (fatos && fs.existsSync(fatos)) {
+      const linhas = String(fs.readFileSync(fatos, 'utf8'))
+        .split('\n')
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim() && !l.startsWith('#'))
+        .slice(-25)
+      if (linhas.length)
+        partes.push(`### Fatos de ambiente anotados pelo chat (as últimas ${linhas.length} linhas; cada uma traz data e fonte — confira o que pesar na SPEC)\n\n${linhas.join('\n')}`)
+    }
+  } catch {
+    return ''
+  }
+  return partes.length ? `\n\n---\n\n## O legado hoje, antes da ${perna.papel === 'po' ? 'SPEC' : 'decisão do plano'}\n\n${partes.join('\n\n')}\n\nPara ver o que a api/v1 devolve hoje, use ler_legado (GET assinado, sem cartão).` : ''
+}
+
 export function mesmaPerna(a, b) {
   return !!a && !!b && a.papel === b.papel && (a.momento ?? null) === (b.momento ?? null) && !!a.legado === !!b.legado
 }
@@ -4733,7 +4762,8 @@ export async function main({
       ...extrasDaAberturaDaQa(perna),
       ...extrasDaAberturaDaTriagem(perna)
     })
-    return comOCaderno(comOQueAcompanhou(abertura, { lancamento, literal }), perna)
+    // 14/11 (ponto 6): o legado hoje (parâmetros lidos e fatos de ambiente) na abertura da PO e da Arquiteta do plano.
+    return comOCaderno(comOQueAcompanhou(`${abertura}${blocoDoLegadoNaAbertura(perna, home, projeto?.apelido)}`, { lancamento, literal }), perna)
   }
   /** Avaliação de 30/10 (triagem): a sessão NOVA da triagem leva as decisões do gate do plano (jsonl) e os complementos do Jean nos cartões. */
   const extrasDaAberturaDaTriagem = (perna) => {

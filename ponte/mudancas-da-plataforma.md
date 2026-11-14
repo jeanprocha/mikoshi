@@ -394,3 +394,7 @@ Critério revisto após o ok da SPEC não derruba o ok: o cartão do plano o mos
 ## 2026-11-14 15:56
 Retentativa leva o veredito e a verificação que falhou. Recusas de aprovar_spec e decidir_teste vêm juntas. Fase de correção herda comoProvar e repositório. executar_fase só barra fase do mesmo repositório.
 php do kit de prova sem cartão até 3 níveis de pasta. arquivos_mudados aceita provas/. Envelope: recusa de forma diz como refazer; atribuição, `../` e leitura em grupo passam.
+
+## 2026-11-14 16:35
+`ler_legado` (PO e Arquiteta do plano): GET assinado na api/v1 do legado pelo kit, sem cartão. A abertura traz os parâmetros do legado lidos quando a atividade nasce e os fatos de ambiente.
+Fase de código que grava no legado pede antes uma fase de ambiente de prova de escrita (ou "sem prova de escrita: porquê"). O SQL de leitura recusa o segredo e os tokens da api/v1.

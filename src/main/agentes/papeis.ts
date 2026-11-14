@@ -91,6 +91,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'observar_projeto',
     'ver_tela',
     'chamar_api',
+    // 14/11 (ponto 6): o GET assinado no legado (api/v1) pelo kit de prova, sem cartão — o comportamento de hoje antes da SPEC.
+    'ler_legado',
     'registrar_atividade',
     'perguntar_ao_jean',
     'anotar_no_caderno',
@@ -103,6 +105,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'observar_projeto',
     'procurar_consumidores',
     'consultar_ambiente',
+    // 14/11 (ponto 6): o GET assinado no legado antes do plano (o kit rodava só depois dele, pelo techlead).
+    'ler_legado',
     'simular_guarda',
     'definir_fases',
     // 08/11: corrigir o plano em partes, sobre o rascunho do último definir_fases.

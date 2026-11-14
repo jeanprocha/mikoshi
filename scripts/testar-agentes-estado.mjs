@@ -183,12 +183,12 @@ console.log('\n(a) papelAtual — a tabela do §1, estado por estado')
   igual(
     FERRAMENTAS_POR_PAPEL.po,
     // Bloco 4 (item 16): o discovery da PO é pela experiência — ganhou ver_tela e chamar_api (esta só de leitura: GET/HEAD).
-    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'registrar_atividade', 'perguntar_ao_jean', 'anotar_no_caderno', 'aprovar_spec', 'cancelar_atividade'],
+    ['estado_da_atividade', 'iniciar_atividade', 'observar_projeto', 'ver_tela', 'chamar_api', 'ler_legado', 'registrar_atividade', 'perguntar_ao_jean', 'anotar_no_caderno', 'aprovar_spec', 'cancelar_atividade'],
     'ferramentas da PO'
   )
   igual(
     FERRAMENTAS_POR_PAPEL['arquiteta-plano'],
-    ['estado_da_atividade', 'observar_projeto', 'procurar_consumidores', 'consultar_ambiente', 'simular_guarda', 'definir_fases', 'ajustar_plano', 'aprovar_plano', 'perguntar_ao_jean', 'anotar_no_caderno', 'registrar_atividade', 'cancelar_atividade'],
+    ['estado_da_atividade', 'observar_projeto', 'procurar_consumidores', 'consultar_ambiente', 'ler_legado', 'simular_guarda', 'definir_fases', 'ajustar_plano', 'aprovar_plano', 'perguntar_ao_jean', 'anotar_no_caderno', 'registrar_atividade', 'cancelar_atividade'],
     'ferramentas da Arquiteta no plano'
   )
   igual(

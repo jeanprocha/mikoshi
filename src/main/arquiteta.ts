@@ -1,6 +1,7 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
+import { createHash } from 'crypto'
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
@@ -41,7 +42,7 @@ import {
   type Fase,
   type ProjetoDaArquiteta
 } from './atividades'
-import { lerAmbientes } from './ambientes'
+import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
@@ -3446,6 +3447,44 @@ export function copiarKitsDeProva(pastaDoProjeto: string, pastaDaAtividade: stri
     }
     return { ambiente: k.ambiente, pasta: `provas/kit-${k.ambiente}`, arquivos: k.arquivos, leia: k.leia, ...(k.descricao ? { descricao: k.descricao } : {}) }
   })
+}
+
+/** 14/11 (ponto 6): o arquivo da pasta da atividade com os parâmetros do legado lidos quando ela nasceu (a abertura da PO e do plano o lê). */
+export const ARQUIVO_LEGADO_NA_ABERTURA = 'legado-na-abertura.md'
+
+/**
+ * 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): roda as `leiturasDoLegado` da ficha (SQL de leitura, pela mesma
+ * guarda e com a saída mascarada) e grava o resultado na pasta da atividade, uma vez. Na semana de 09/11, 4 fatos de parâmetro (obrigatórios,
+ * `CADASTROCNPJ`, `INFADIC_CADCLIENTEFIS`, `ipcaptcha`) chegaram na fase: 9 fases e 12 triagens. Falha de rede não grava (a próxima tenta de
+ * novo); nunca derruba quem chamou. `''` sem leitura declarada.
+ */
+async function prepararLegadoDaAtividade(opts: OpcoesArquiteta, pastaDaAtividade: string): Promise<string> {
+  const arquivo = join(pastaDaAtividade, ARQUIVO_LEGADO_NA_ABERTURA)
+  try {
+    if (existsSync(arquivo)) return readFileSync(arquivo, 'utf8')
+    const fichas = lerAmbientes(opts.projeto.pasta)
+    const comLeituras = Object.entries(fichas).filter(([nome, f]) => !/prod/i.test(nome) && (f.leiturasDoLegado?.length ?? 0) > 0)
+    if (!comLeituras.length) return ''
+    const mod = (await import(CAMINHO_AMBIENTE_MJS)) as { sql?: (p: string, a: string, q: string) => Promise<{ ok: boolean; saida: string }> }
+    if (!mod.sql) return ''
+    const partes: string[] = []
+    let algumaLeu = false
+    for (const [amb, f] of comLeituras) {
+      for (const l of f.leiturasDoLegado ?? []) {
+        const r = await mod.sql(opts.projeto.pasta, amb, l.sql)
+        if (r.ok) algumaLeu = true
+        partes.push(`- **${l.rotulo}** (${amb}):${r.ok ? `\n\`\`\`\n${r.saida.trim().slice(0, 1500)}\n\`\`\`` : ` não consegui ler — ${r.saida.trim().slice(0, 200)}`}`)
+      }
+    }
+    const texto =
+      `### O legado hoje: parâmetros que mudam regra (lidos às ${horaLocal(new Date().toISOString())}, no ambiente de teste)\n\n` +
+      'O valor é o do ambiente de TESTE; cada cliente pode ter outro — a SPEC cobre os dois quando o parâmetro muda o comportamento. Para ver o que a api/v1 devolve: ler_legado.\n\n' +
+      partes.join('\n')
+    if (algumaLeu) writeFileSync(arquivo, `${texto}\n`, 'utf8')
+    return texto
+  } catch {
+    return ''
+  }
 }
 
 /** 14/11 (ponto 2): o último plano de publicação que rodou inteiro, por ambiente — o que `republicar_no_ambiente` refaz. */
@@ -8861,7 +8900,10 @@ export function criarFerramentasArquiteta(
               opts.emitir({ event: 'arvore-suja-ao-iniciar', arquivos: sujos })
             }
           }
-          const resultado = texto(mensagem)
+          // 14/11 (ponto 6): os parâmetros do legado que mudam regra, lidos uma vez quando a atividade nasce (e guardados na pasta dela).
+          const ativaNova = atividades.obterAtiva()
+          const legado = ativaNova ? await prepararLegadoDaAtividade(opts, ativaNova.pasta) : ''
+          const resultado = texto(legado ? `${mensagem}\n\n${legado}` : mensagem)
           // Situação `arquiteta:homolog` (item 18): revelada AQUI, na abertura,
           // por dois sinais — `ambiente` preenchido (o sinal certo, ela mesma
           // já declarou) ou o título/objetivo mencionando homolog/produção (o
@@ -9579,7 +9621,9 @@ export function criarFerramentasArquiteta(
           const clones = r.ok ? blocoDosClonesAtualizados(opts, assumida) : ''
           // A sub-atividade veio de uma atividade cuja branch o Jean mergeia: se ela não pediu `partir_de` para isso, lembra — e diz se a branch já está na base.
           const sugestao = r.ok && assumida && !Object.keys(partirDe.mapa).length ? avisoDoPartirDeSugerido(opts, assumida) : ''
-          return r.ok ? texto(`${r.mensagem}${marcaDeTeste}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}${sugestao}`) : erro(r.mensagem)
+          // 14/11 (ponto 6): os parâmetros do legado, lidos uma vez quando a atividade é assumida.
+          const legado = r.ok && assumida ? await prepararLegadoDaAtividade(opts, assumida.pasta) : ''
+          return r.ok ? texto(`${r.mensagem}${marcaDeTeste}\n\nTipo ${tipo}, porte ${porte}: ${gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] }) ? 'SPEC e plano num ok só.' : 'fluxo completo, com o gate da SPEC à parte.'}${clones}${sugestao}${legado ? `\n\n${legado}` : ''}`) : erro(r.mensagem)
         }
       ),
 
@@ -9707,7 +9751,14 @@ export function criarFerramentasArquiteta(
             fora: semNada(fora),
             criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
             decisoes: semNada(decisoes),
-            lido: semNada(discovery_lido),
+            // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
+            // comportamento de hoje foi olhado, sem a PO precisar declarar.
+            lido: [
+              ...semNada(discovery_lido),
+              ...((a.leiturasDoLegado ?? []).filter((l) => l.ok).length
+                ? [`legado lido pela plataforma (ler_legado): ${[...new Set((a.leiturasDoLegado ?? []).filter((l) => l.ok).flatMap((l) => l.rotas))].slice(0, 8).join(', ')}`]
+                : [])
+            ],
             naoVerificado: semNada(discovery_nao_verificado),
             ...(declarado?.ok ? { contrato: declarado.contrato } : {}),
             // Item 15 da PENDENCIAS-V2: a pergunta que não trava a SPEC vai junto no cartão — um clique em vez de dois cartões em série.
@@ -9744,7 +9795,8 @@ export function criarFerramentasArquiteta(
             // Avaliação de 30/10 (C4, PO): 0 `ver_tela`/`chamar_api` em 4 atividades, e a SPEC afirmou coisas do produto que não eram verdade
             // (a página 2 da GET /produtos "dá 422", desatualizado). Com critério de tela/API e nada olhado, recusa dizendo ONDE olhar; sem ficha
             // do navegador nem API conhecida, avisa.
-            if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0))) {
+            // 14/11 (ponto 6): o GET assinado no legado (`ler_legado`) também conta como olhar a experiência de hoje.
+            if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0) + (a.experienciaOlhada?.lerLegado ?? 0))) {
               const onde = ondeAPoOlhaAExperiencia()
               if (onde.urls.length || onde.apis.length) {
                 recusas.push(
@@ -12648,6 +12700,71 @@ ${saida.value.resultado}`
               }
             })
           )
+      ),
+
+      // 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): o GET assinado na api/v1 do legado, pelo kit de prova da
+      // ficha, sem cartão — para a PO e a Arquiteta do plano lerem o que o legado devolve HOJE antes da SPEC e do plano. Na semana de 09/11,
+      // 8 fatos de GET chegaram tarde (formato de lista, código no lugar de texto, entidades HTML): 9 fases e 2 atividades novas.
+      tool(
+        'ler_legado',
+        'GET assinado na api/v1 do legado (Ctrl-e), pelo kit de prova da ficha, no ambiente de TESTE — sem cartão do Jean. Para ver o que o legado devolve HOJE (campos, formato, listas, códigos) antes de escrever a SPEC ou o plano: o comportamento real que só aparecia na fase. Só leitura (GET); cada chamada abre uma sessão de teste na api/v1. Passe as rotas da api/v1 sem a barra inicial (ex.: "clientes/12", "listas/ie"), até 5; só letras, números e / _ . , : % = -. A plataforma envia o kit à pasta de prova do ambiente e roda o ler-api.php com a URL e a raiz da ficha; nunca imprime segredo.',
+        {
+          rotas: z.array(z.string()).min(1).max(5).describe('As rotas da api/v1 a ler (GET), sem a barra inicial: "clientes/12", "clientes?…" não (sem "?" nem "&").'),
+          ambiente: z.string().optional().describe('O ambiente de teste com kit de prova na ficha; omita se só um tem.')
+        },
+        async ({ rotas, ambiente }) => {
+          const ativa = atividades.obterAtiva()
+          if (!ativa) return erro('sem atividade ativa: ler_legado grava o kit na provas/ da atividade.')
+          const malFormadas = rotas.filter((r) => !/^[A-Za-z0-9][A-Za-z0-9/_.,:%=-]{0,200}$/.test(r.trim()) || r.includes('..'))
+          if (malFormadas.length) return erro(`rota inválida: ${malFormadas.map((r) => `"${r}"`).join(', ')} — sem barra inicial, sem "..", sem "?" nem "&" (só letras, números e / _ . , : % = -).`)
+          let fichas: ReturnType<typeof lerAmbientes>
+          try {
+            fichas = lerAmbientes(opts.projeto.pasta)
+          } catch (e) {
+            return erro(`não consegui ler a ficha dos ambientes: ${String((e as Error).message)}`)
+          }
+          const comKit = Object.entries(fichas).filter(([nome, f]) => !/prod/i.test(nome) && f.kitDeProva?.base && f.kitDeProva?.raiz)
+          const escolhido = ambiente ? comKit.find(([nome]) => nome === ambiente) : comKit.length === 1 ? comKit[0] : undefined
+          if (!escolhido) {
+            return erro(
+              comKit.length
+                ? `diga o ambiente: ${comKit.map(([n]) => `"${n}"`).join(', ')}.`
+                : 'nenhum ambiente de teste da ficha tem kit de prova com "base" e "raiz" (a URL da api/v1 e a pasta dela no servidor): peça ao Jean para completar a ficha. Enquanto isso, o legado se lê pelo código (observar_projeto) e pelo banco (consultar_ambiente, se for seu).'
+            )
+          }
+          const [nomeAmb, ficha] = escolhido
+          const mod = (await import(CAMINHO_AMBIENTE_MJS)) as {
+            pastaDeProvaDoAmbiente?: (p: string, a: string) => string | null
+            envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
+            enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string }>
+            comandoDeProvaSemCartao?: (p: string, a: string, c: string, b: string[]) => { semCartao: boolean; motivo?: string }
+            comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
+          }
+          const pastaProva = mod.pastaDeProvaDoAmbiente?.(opts.projeto.pasta, nomeAmb) ?? null
+          if (!pastaProva) return erro(`o ambiente "${nomeAmb}" não tem pasta de prova válida na ficha (provaSemCartao): sem ela o kit não roda sem cartão.`)
+          const kit = copiarKitsDeProva(opts.projeto.pasta, ativa.pasta).find((k) => k.ambiente === nomeAmb)
+          const local = kit ? join(ativa.pasta, kit.pasta) : ''
+          if (!kit || !existsSync(join(local, 'ler-api.php'))) return erro(`o kit de prova de "${nomeAmb}" não tem ler-api.php na pasta da ficha.`)
+          // A pasta no servidor leva a versão do script: kit novo vai a pasta nova (o envio nunca sobrescreve).
+          const versao = createHash('md5').update(readFileSync(join(local, 'ler-api.php'))).digest('hex').slice(0, 8)
+          const destino = `${pastaProva}/kit-leitura-${versao}`
+          const cmd = `php ${destino}/ler-api.php --base=${ficha.kitDeProva!.base} --raiz=${ficha.kitDeProva!.raiz} ${rotas.map((r) => `--rota=${r.trim()}`).join(' ')}`
+          const atalho = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, cmd, [])
+          if (!atalho?.semCartao) return erro(`a leitura não cabe no atalho sem cartão de "${nomeAmb}": ${atalho?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
+          const envio = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, destino)
+          if (!envio?.semCartao) return erro(`o kit não pode ir sem cartão para "${destino}": ${envio?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
+          opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
+          const enviado = await mod.enviarParaAmbiente(opts.projeto.pasta, nomeAmb, local, destino)
+          // Pasta que já existe é o kit desta versão enviado antes: segue para a leitura.
+          if (!enviado.ok && !/j[áa] existe/i.test(enviado.saida)) return erro(`não consegui enviar o kit para a pasta de prova: ${enviado.saida.slice(0, 400)}`)
+          const r = await mod.comandoEscrita(opts.projeto.pasta, nomeAmb, cmd)
+          registrarEscritaNoIndice(opts, atividades, nomeAmb, 'leitura', `ler_legado ${rotas.join(' ')}`, r.ok)
+          if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('lerLegado')
+          atividades.registrarLeituraDoLegado(rotas.map((x) => x.trim()), r.ok)
+          const saida = mascararSegredosNaSaida(r.saida ?? '').slice(-12_000)
+          opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: saida.slice(0, 4000), erro: !r.ok })
+          return r.ok ? texto(`GET assinado em "${nomeAmb}" (${rotas.join(', ')}), sem cartão:\n\n${saida}`) : erro(`a leitura falhou em "${nomeAmb}":\n\n${saida}`)
+        }
       ),
 
       tool(

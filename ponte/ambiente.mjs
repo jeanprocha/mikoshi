@@ -46,7 +46,7 @@ import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { lerAmbientes, guardaSql, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita } from './ambientes.bundle.mjs'
+import { lerAmbientes, guardaSql, mascararSegredosNaSaida, comandoRemotoPermitido, comandoRemotoDeEscrita, caminhosRelativosDeEscrita } from './ambientes.bundle.mjs'
 
 const AQUI = dirname(fileURLToPath(import.meta.url))
 const VPN_SH = process.env.AMBIENTE_VPN_SH || join(AQUI, 'vpn.sh')
@@ -804,6 +804,11 @@ function pastaDeProvaDaFicha(pastaProjeto, nomeAmbiente, amb) {
   const extras = (amb.escritaExtra ?? []).filter((r) => typeof r === 'string' && r.startsWith('/')).map(semBarraFinal)
   const dentro = extras.some((r) => pasta === r || pasta.startsWith(`${r}/`)) || pasta.startsWith(`${semBarraFinal(amb.pasta)}/`)
   return dentro ? pasta : null
+}
+
+/** 14/11 (ponto 6): a pasta de prova válida do ambiente (a mesma régua do atalho sem cartão), ou `null` — o `ler_legado` envia o kit para ela. */
+export function pastaDeProvaDoAmbiente(pastaProjeto, nomeAmbiente) {
+  return provaDoAmbiente(pastaProjeto, nomeAmbiente).pasta ?? null
 }
 
 /** A ficha do ambiente + a pasta de prova válida, ou o motivo de o recurso estar desligado. */
@@ -1627,7 +1632,9 @@ export async function sql(pastaProjeto, nomeAmbiente, query) {
     return { ok: false, saida: `recusado: ${guarda.motivo}`, truncado: false, duracaoMs: agora() - inicio }
   }
 
-  const resultado = await comVpn(pastaProjeto, () => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, limitada.query))
+  const bruto = await comVpn(pastaProjeto, () => sqlSemVpn(pastaProjeto, nomeAmbiente, amb, limitada.query))
+  // 14/11 (ponto 6): a saída passa pela máscara de credencial antes de chegar a qualquer agente (defesa em profundidade da guarda).
+  const resultado = typeof bruto?.saida === 'string' ? { ...bruto, saida: mascararSegredosNaSaida(bruto.saida) } : bruto
   return { ...resultado, ...(limitada.acrescentou ? { saida: `(LIMIT ${LIMITE_ACRESCENTADO} acrescentado no fim — a consulta não tinha limite)\n${resultado.saida ?? ''}` } : {}), duracaoMs: agora() - inicio }
 }
 

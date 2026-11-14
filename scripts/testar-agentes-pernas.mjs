@@ -323,7 +323,7 @@ try {
     // Item D7 (rodada 0 da REIN, forma final): a ferramenta de outro papel FICA em disallowedTools (esquema escondido do modelo); a
     // prevenção é a linha das ferramentas no fecho da abertura (teste 24).
     conferir('as ferramentas dos outros papéis estão negadas (techlead, QA, fechamento)', [...FERRAMENTAS_TECHLEAD, ...FERRAMENTAS_QA, ...prefixo(['definir_fases', 'concluir_atividade', 'registrar_pendencias'])].filter((n) => !FERRAMENTAS_PO.includes(n)).every((n) => p.disallowed.includes(n)))
-    conferir('D7: a abertura da PO termina com a lista das ferramentas dela e cita definir_fases como de outro papel', p.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, iniciar_atividade, observar_projeto, ver_tela, chamar_api, registrar_atividade, perguntar_ao_jean, aprovar_spec, cancelar_atividade.') && p.prompt.includes('o que não está aqui (definir_fases, executar_fase…) é de outro papel e a chamada é negada'), p.prompt.slice(-400))
+    conferir('D7: a abertura da PO termina com a lista das ferramentas dela e cita definir_fases como de outro papel', p.prompt.includes('Suas ferramentas nesta perna: estado_da_atividade, iniciar_atividade, observar_projeto, ver_tela, chamar_api, ler_legado, registrar_atividade, perguntar_ao_jean, aprovar_spec, cancelar_atividade.') && p.prompt.includes('o que não está aqui (definir_fases, executar_fase…) é de outro papel e a chamada é negada'), p.prompt.slice(-400))
     conferir('o contrato é o núcleo + o da PO', p.systemPrompt.startsWith(comporContrato(CONTRATOS, 'po')) && p.systemPrompt.includes('Você é a PO') && p.systemPrompt.includes(CONTRATOS.nucleo.slice(0, 60)))
     conferir('sem a regra de conduzir fase nem o resto do contrato da arquiteta', !p.systemPrompt.includes('Você é a arquiteta') && !p.systemPrompt.includes('### Momento: plano'))
     conferir('o contexto do projeto continua no prompt de sistema', p.systemPrompt.includes('[CONTEXTO DO PROJETO]'))
@@ -1996,6 +1996,22 @@ try {
         fimDeTurnoSemCartao('executando', tl, alvoQa) === false &&
         fimDeTurnoSemCartao('qa', { papel: 'arquiteta', legado: true }, alvoQa) === false &&
         fimDeTurnoSemCartao('qa', tl, { papel: 'qa', legado: false, atividade: null }) === false
+    )
+    // 14/11 (ponto 6): o legado hoje na abertura da PO e da Arquiteta do plano — os parâmetros lidos e os fatos de ambiente do chat.
+    const { blocoDoLegadoNaAbertura } = ponte
+    const arquivos = {
+      '/a/s/legado-na-abertura.md': '### O legado hoje: parâmetros\n\n- **CADASTROCNPJ** (teste05): 1',
+      '/h/claude/rein/fatos-de-ambiente.md': '# fatos\n2026-11-13 — cidade vai pelo nome (fonte: 7.5)\n'
+    }
+    const fsFalso = { existsSync: (p) => String(p).replace(/\\/g, '/') in arquivos, readFileSync: (p) => arquivos[String(p).replace(/\\/g, '/')] }
+    const daPo = blocoDoLegadoNaAbertura({ papel: 'po', legado: false, pasta: '/a/s' }, '/h', 'rein', fsFalso)
+    conferir(
+      'pura (14/11): a abertura da PO leva os parâmetros lidos e os fatos de ambiente (sem o título do arquivo); o techlead não; a Arquiteta só no plano',
+      daPo.includes('CADASTROCNPJ') && daPo.includes('cidade vai pelo nome') && !daPo.includes('# fatos') && daPo.includes('ler_legado') &&
+        blocoDoLegadoNaAbertura({ papel: 'techlead', legado: false, pasta: '/a/s' }, '/h', 'rein', fsFalso) === '' &&
+        blocoDoLegadoNaAbertura({ papel: 'arquiteta', momento: 'plano', legado: false, pasta: '/a/s' }, '/h', 'rein', fsFalso).includes('decisão do plano') &&
+        blocoDoLegadoNaAbertura({ papel: 'arquiteta', momento: 'triagem', legado: false, pasta: '/a/s' }, '/h', 'rein', fsFalso) === '',
+      daPo
     )
   }
 

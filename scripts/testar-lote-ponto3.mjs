@@ -242,5 +242,48 @@ console.log('\n(6) ponto 5: retentativa, fixture, dúvida, correção herdada, p
   ok('o pedido do observador manda procurar pelo nome e traz a provas/', A.pedidoDoObservador('ver', ['ls'], '/r/web', '/r', [], '/home/x/atividades/s/provas').includes('procure UMA vez pelo NOME') && A.pedidoDoObservador('ver', ['ls'], '/r/web', '/r', [], '/home/x/atividades/s/provas').includes('Provas desta atividade'))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Ponto 6 (docs/AVALIACAO-PONTO-6-LEGADO.md): o legado lido antes da SPEC, a trava do segredo e a prova de escrita no plano.
+console.log('\n(7) ponto 6: trava do segredo, ficha do legado, prova de escrita e leituras')
+{
+  const AMB = await empacotar('src/main/ambientes.ts', 'ambientes.mjs')
+  const g = (q) => AMB.guardaSql(q, 'mariadb')
+  ok('SQL: "valor" da configuracao sem filtro fechado é recusado (o segredo da api/v1 mora nela)', !g('SELECT valor FROM configuracao LIMIT 10').ok && !g('SELECT * FROM configuracao LIMIT 5').ok)
+  ok('SQL: a chave do segredo é recusada mesmo com filtro', !g("SELECT valor FROM configuracao WHERE key_id = 'API_CTRLE2_SEGREDO' LIMIT 1").ok)
+  ok('SQL: parâmetro de regra por filtro fechado passa', g("SELECT key_id, valor FROM configuracao WHERE key_id IN ('CADASTROCNPJ', 'INFADIC_CADCLIENTEFIS') LIMIT 5").ok)
+  ok('SQL: OR, LIKE, UNION ou subconsulta abrem o filtro — recusados', !g("SELECT valor FROM configuracao WHERE key_id = 'CADASTROCNPJ' OR 1=1 LIMIT 5").ok && !g("SELECT valor FROM configuracao WHERE key_id LIKE 'API%' LIMIT 5").ok && !g("SELECT valor FROM configuracao WHERE key_id = 'X' UNION SELECT valor FROM configuracao LIMIT 5").ok)
+  ok('SQL: só os nomes das chaves (sem valor) passa', g('SELECT key_id FROM configuracao LIMIT 50').ok)
+  ok('SQL: token de sessão recusado; contar sessões passa', !g('SELECT token FROM api_sessao LIMIT 1').ok && !g('SELECT * FROM api_sessao LIMIT 1').ok && !g('SELECT codigo_hash FROM api_handoff LIMIT 1').ok && g('SELECT COUNT(*) FROM api_sessao LIMIT 1').ok)
+  ok('saída: coluna de credencial e hex longo mascarados; o resto intacto', AMB.mascararSegredosNaSaida('[{"token":"abc","nome":"Ana"}]') === '[{"token":"[mascarado]","nome":"Ana"}]' && AMB.mascararSegredosNaSaida(`x ${'a1'.repeat(32)} y`) === 'x [mascarado] y' && AMB.mascararSegredosNaSaida('md5 d41d8cd98f00b204e9800998ecf8427e') === 'md5 d41d8cd98f00b204e9800998ecf8427e')
+
+  // A ficha: kit com base/raiz e as leituras fixas.
+  const x = atividade('legado', { estado: 'plano' })
+  const proj = join(x.raiz, '..', '..', 'projetos', 'lab')
+  mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+  const ficha = (extra) => writeFileSync(join(proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste05: { host: 'alias', pasta: '/srv/t', branchBase: 'x', escrita: true, ...extra } }))
+  ficha({ kitDeProva: { pasta: 'kit', base: 'http://teste.invalido/api/v1/index.php', raiz: '/srv/t/api/v1' }, leiturasDoLegado: [{ rotulo: 'obrigatórios', sql: 'SELECT 1 LIMIT 1' }] })
+  const lida = AMB.lerAmbientes(proj).teste05
+  ok('ficha: kitDeProva com base e raiz, e leiturasDoLegado', lida.kitDeProva?.base?.startsWith('http://') && lida.kitDeProva?.raiz === '/srv/t/api/v1' && lida.leiturasDoLegado?.[0]?.rotulo === 'obrigatórios', JSON.stringify(lida))
+  ficha({ kitDeProva: { pasta: 'kit', raiz: 'relativa/api' } })
+  let recusou = false
+  try { AMB.lerAmbientes(proj) } catch { recusou = true }
+  ok('ficha: raiz relativa no kit é recusada', recusou)
+
+  // A prova de escrita antes do código que grava no legado.
+  ficha({ kitDeProva: { pasta: 'kit' } })
+  const prova = (fases) => x.svc['provaDeEscritaFaltando'](fases)
+  const codigo = { nome: 'Gravar o cliente', instrucao: 'POST /clientes na api/v1 do legado com o corpo novo' }
+  ok('plano com código que grava no legado e sem prova antes: recusado com a saída', (prova([codigo]) ?? '').includes('PROVA DE ESCRITA') && (prova([codigo]) ?? '').includes('sem prova de escrita'))
+  ok('...com a fase de ambiente que roda o escrever-api.php antes: passa', prova([{ nome: 'Prova de escrita no teste05', instrucao: 'rode o escrever-api.php do kit com o corpo', tipo: 'ambiente' }, codigo]) === null)
+  ok('...a prova DEPOIS do código não vale', prova([codigo, { nome: 'Prova', instrucao: 'escrever-api.php', tipo: 'ambiente' }]) !== null)
+  ok('...e "sem prova de escrita: <porquê>" na fase de código libera', prova([{ ...codigo, instrucao: `${codigo.instrucao}. Sem prova de escrita: rota só repassa o que o legado já grava hoje.` }]) === null)
+  ok('...plano que não grava no legado não é tocado', prova([{ nome: 'Tela', instrucao: 'ajuste o card' }]) === null)
+
+  // As leituras do legado ficam na atividade (o cartão da SPEC as lista).
+  x.svc.registrarLeituraDoLegado(['clientes/12'], true)
+  x.svc.registrarOlhadaNaExperiencia('lerLegado')
+  ok('registrarLeituraDoLegado e a olhada "lerLegado"', x.ler().leiturasDoLegado?.[0]?.rotas?.[0] === 'clientes/12' && x.ler().experienciaOlhada?.lerLegado === 1)
+}
+
 console.log(`\n${total - falhas}/${total} casos passaram`)
 process.exit(falhas ? 1 : 0)

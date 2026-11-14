@@ -117,8 +117,21 @@ export type Ambiente = {
    * escrita assinada na api/v1 do legado, corpos válidos de cliente J e F). `pasta` é relativa à `environment/` da `.IA` do projeto (não
    * versionada). A plataforma copia o kit para `provas/kit-<ambiente>/` da atividade e o anuncia no estado; o `LEIA.md` da pasta diz o uso.
    */
-  kitDeProva?: { pasta: string; descricao?: string }
+  kitDeProva?: KitDeProva
+  /**
+   * 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): consultas de LEITURA fixas dos parâmetros do legado que mudam
+   * regra (obrigatórios, CADASTROCNPJ, INFADIC_…). A plataforma as roda uma vez por atividade e as põe na abertura da PO e da Arquiteta do
+   * plano: na semana de 09/11, 4 fatos de parâmetro chegaram tarde (9 fases, 12 triagens). Cada uma passa pela mesma guarda do SQL.
+   */
+  leiturasDoLegado?: { rotulo: string; sql: string }[]
 }
+
+/**
+ * O kit de prova do ambiente. `base` e `raiz` (14/11, ponto 6) são a URL da `api/v1/index.php` e a pasta da `api/v1` no servidor, que o
+ * `ler-api.php` recebe: com elas a plataforma monta o GET assinado sozinha (`ler_legado`), sem o agente adivinhar o endereço — duas
+ * triagens da 7.5 foram por não achar a URL.
+ */
+export type KitDeProva = { pasta: string; descricao?: string; base?: string; raiz?: string }
 
 export type Ambientes = Record<string, Ambiente>
 
@@ -250,14 +263,36 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     escritaExtra = v.escritaExtra as string[]
   }
 
-  let kitDeProva: { pasta: string; descricao?: string } | undefined
+  let kitDeProva: KitDeProva | undefined
   if (v.kitDeProva !== undefined) {
     const k = v.kitDeProva as Record<string, unknown> | null
     const pastaDoKit = typeof k?.pasta === 'string' ? k.pasta.trim().replace(/\\/g, '/') : ''
     if (!k || typeof k !== 'object' || !pastaDoKit || pastaDoKit.startsWith('/') || /^[a-z]:/i.test(pastaDoKit) || pastaDoKit.split('/').includes('..')) {
       throw new Error(`${caminho}: o ambiente "${nome}".kitDeProva precisa ser { "pasta": "<pasta dentro de environment/>", "descricao"?: "…" }, sem caminho absoluto nem ".."`)
     }
-    kitDeProva = { pasta: pastaDoKit, ...(typeof k.descricao === 'string' && k.descricao.trim() ? { descricao: k.descricao.trim() } : {}) }
+    const base = typeof k.base === 'string' ? k.base.trim() : ''
+    const raiz = typeof k.raiz === 'string' ? k.raiz.trim() : ''
+    if ((base && !/^https?:\/\/\S+$/.test(base)) || (raiz && (!raiz.startsWith('/') || raiz.includes('..')))) {
+      throw new Error(`${caminho}: o ambiente "${nome}".kitDeProva.base precisa ser a URL (http/https) da api/v1/index.php e .raiz a pasta absoluta da api/v1 no servidor, sem ".."`)
+    }
+    kitDeProva = {
+      pasta: pastaDoKit,
+      ...(typeof k.descricao === 'string' && k.descricao.trim() ? { descricao: k.descricao.trim() } : {}),
+      ...(base ? { base } : {}),
+      ...(raiz ? { raiz } : {})
+    }
+  }
+
+  // 14/11 (ponto 6): as leituras fixas dos parâmetros do legado — cada SQL passa pela guarda já aqui (ficha errada falha cedo).
+  let leiturasDoLegado: { rotulo: string; sql: string }[] | undefined
+  if (v.leiturasDoLegado !== undefined) {
+    const lista = v.leiturasDoLegado as unknown
+    const onde = `${caminho}: o ambiente "${nome}".leiturasDoLegado`
+    if (!Array.isArray(lista) || lista.some((x) => !x || typeof x !== 'object' || typeof (x as { rotulo?: unknown }).rotulo !== 'string' || typeof (x as { sql?: unknown }).sql !== 'string')) {
+      throw new Error(`${onde} precisa ser uma lista de { "rotulo": "…", "sql": "SELECT … LIMIT n" }`)
+    }
+    if (/prod/i.test(nome)) throw new Error(`${onde}: leitura na abertura nunca num ambiente de produção`)
+    leiturasDoLegado = (lista as { rotulo: string; sql: string }[]).map((x) => ({ rotulo: x.rotulo.trim(), sql: x.sql.trim() }))
   }
 
   let publicacao: PublicacaoDaFicha | undefined
@@ -310,7 +345,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     // Produção nunca, nem por engano na ficha: a régua é a mesma de `provaSemCartao` (o nome contém "prod").
     ...(v.publicaNoOkDoPlano === true && !/prod/i.test(nome) ? { publicaNoOkDoPlano: true } : {}),
     ...(publicacao ? { publicacao } : {}),
-    ...(kitDeProva ? { kitDeProva } : {})
+    ...(kitDeProva ? { kitDeProva } : {}),
+    ...(leiturasDoLegado ? { leiturasDoLegado } : {})
   }
 }
 
@@ -463,12 +499,56 @@ function indiceSelectFinal(q: string): number {
  * `BENCHMARK`), travar (`GET_LOCK`, `LOCK IN SHARE MODE`). O esquema `mysql`
  * guarda o hash das senhas dos usuários do banco: fica fora.
  */
+/** 14/11 (ponto 6): o que, num `key_id` da `configuracao` do legado, tem cara de segredo. */
+const CHAVE_COM_CARA_DE_SEGREDO = /SEGREDO|SECRET|TOKEN|SENHA|PASS|CHAVE|KEY|AUTH|CREDENC|CERT|PRIVAD/i
+
+/**
+ * 14/11 (ponto 6 da avaliação da semana, docs/AVALIACAO-PONTO-6-LEGADO.md): o segredo que assina a api/v1 do Ctrl-e mora na tabela
+ * `configuracao` do legado (`key_id = API_CTRLE2_SEGREDO`, coluna `valor`), e os tokens de sessão em `api_sessao.token` e
+ * `api_handoff.codigo_hash`. A guarda do SQL de leitura só barrava escrita: um `SELECT valor FROM configuracao` devolvia o segredo. Agora:
+ * - `api_sessao`/`api_handoff`: nada de `token`, `codigo_hash` nem `*` (o `COUNT(*)` vale);
+ * - `configuracao` lendo `valor` ou `*`: só com `key_id = '<literal>'` ou `key_id IN ('<literal>', …)`, nenhum com cara de segredo, e sem
+ *   `UNION`, `OR`, `LIKE`, `REGEXP` nem subconsulta (cada um abriria o filtro).
+ * Pura; `null` quando passa.
+ */
+export function segredoNaConsulta(query: string): string | null {
+  const q = query.replace(/\s+/g, ' ')
+  const semContagem = q.replace(/\bCOUNT\s*\(\s*\*\s*\)/gi, 'COUNT(1)')
+  const temEstrela = /(^|[\s,.(])\*(?=[\s,)]|$)/.test(semContagem)
+  if (/\b(api_sessao|api_handoff)\b/i.test(q) && (/\b(token|codigo_hash)\b/i.test(q) || temEstrela)) {
+    return 'lê token de sessão da api/v1 (api_sessao.token, api_handoff.codigo_hash ou "*" nessas tabelas) — recusado: é credencial. Conte ou filtre sem trazer a coluna do token.'
+  }
+  if (/\bconfiguracao\b/i.test(q) && (/\bvalor\b/i.test(q) || temEstrela)) {
+    const literais = [...q.matchAll(/'([^']*)'/g)].map((m) => m[1] ?? '')
+    const filtroFechado = /\bkey_id\s*(=|IN\s*\()/i.test(q) && literais.length > 0
+    const abre = /\b(UNION|OR|LIKE|REGEXP|RLIKE)\b/i.test(q) || (q.match(/\bSELECT\b/gi) ?? []).length > 1
+    if (!filtroFechado || abre) {
+      return 'lê "valor" (ou "*") da tabela configuracao sem filtro fechado — recusado: o segredo da api/v1 mora nela. Use key_id = \'<CHAVE>\' (ou key_id IN (…)) com as chaves que precisa, sem UNION, OR, LIKE nem subconsulta.'
+    }
+    const secreta = literais.find((l) => CHAVE_COM_CARA_DE_SEGREDO.test(l))
+    if (secreta) return `pede a chave "${secreta}" da configuracao, com cara de segredo — recusado. Parâmetro de regra (CADASTROCNPJ, INFADIC_…) pode; credencial, não.`
+  }
+  return null
+}
+
+/**
+ * 14/11 (ponto 6): defesa em profundidade na SAÍDA do SQL — o valor de coluna com nome de credencial e sequência hexadecimal longa (o token da
+ * api/v1 é hex de 64) viram "[mascarado]". A guarda acima é a trava; isto pega o que escapar dela.
+ */
+export function mascararSegredosNaSaida(saida: string): string {
+  return saida
+    .replace(/("(?:token|segredo|secret|senha|password|passwd|codigo_hash|api_key|apikey)"\s*:\s*)"[^"]*"/gi, '$1"[mascarado]"')
+    .replace(/\b[0-9a-f]{40,}\b/gi, '[mascarado]')
+}
+
 export function guardaSql(
   query: string,
   dialeto: DialetoSql = 'sqlserver'
 ): { ok: true } | { ok: false; motivo: string } {
   const q = query.trim()
   if (!q) return { ok: false, motivo: 'consulta vazia' }
+  const segredo = segredoNaConsulta(q)
+  if (segredo) return { ok: false, motivo: segredo }
   if (q.length > LIMITE_TAMANHO_SQL) {
     return {
       ok: false,
