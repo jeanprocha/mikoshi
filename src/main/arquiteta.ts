@@ -3477,7 +3477,8 @@ async function prepararLegadoDaAtividade(opts: OpcoesArquiteta, pastaDaAtividade
       }
     }
     const texto =
-      `### O legado hoje: parâmetros que mudam regra (lidos às ${horaLocal(new Date().toISOString())}, no ambiente de teste)\n\n` +
+      // Hora de Brasília: o bloco vai ao chat e ao cartão, que o Jean lê (horaLocal é a do processo, UTC na VPS).
+      `### O legado hoje: parâmetros que mudam regra (lidos às ${new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Sao_Paulo' }).format(new Date())}, no ambiente de teste)\n\n` +
       'O valor é o do ambiente de TESTE; cada cliente pode ter outro — a SPEC cobre os dois quando o parâmetro muda o comportamento. Para ver o que a api/v1 devolve: ler_legado.\n\n' +
       partes.join('\n')
     if (algumaLeu) writeFileSync(arquivo, `${texto}\n`, 'utf8')
@@ -12736,7 +12737,7 @@ ${saida.value.resultado}`
           const mod = (await import(CAMINHO_AMBIENTE_MJS)) as {
             pastaDeProvaDoAmbiente?: (p: string, a: string) => string | null
             envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
-            enviarParaAmbiente: (p: string, a: string, o: string, d: string) => Promise<{ ok: boolean; saida: string }>
+            enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string }>
             comandoDeProvaSemCartao?: (p: string, a: string, c: string, b: string[]) => { semCartao: boolean; motivo?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
           }
@@ -12754,7 +12755,8 @@ ${saida.value.resultado}`
           const envio = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, destino)
           if (!envio?.semCartao) return erro(`o kit não pode ir sem cartão para "${destino}": ${envio?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
-          const enviado = await mod.enviarParaAmbiente(opts.projeto.pasta, nomeAmb, local, destino)
+          // O kit vem da provas/ da atividade, fora do projeto: sem a pasta como origem extra o envio recusa (1ª atividade de teste, 14/11).
+          const enviado = await mod.enviarParaAmbiente(opts.projeto.pasta, nomeAmb, local, destino, origensExtrasDoEnvio(atividades))
           // Pasta que já existe é o kit desta versão enviado antes: segue para a leitura.
           if (!enviado.ok && !/j[áa] existe/i.test(enviado.saida)) return erro(`não consegui enviar o kit para a pasta de prova: ${enviado.saida.slice(0, 400)}`)
           const r = await mod.comandoEscrita(opts.projeto.pasta, nomeAmb, cmd)

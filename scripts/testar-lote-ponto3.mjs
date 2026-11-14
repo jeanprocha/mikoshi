@@ -283,6 +283,18 @@ console.log('\n(7) ponto 6: trava do segredo, ficha do legado, prova de escrita 
   x.svc.registrarLeituraDoLegado(['clientes/12'], true)
   x.svc.registrarOlhadaNaExperiencia('lerLegado')
   ok('registrarLeituraDoLegado e a olhada "lerLegado"', x.ler().leiturasDoLegado?.[0]?.rotas?.[0] === 'clientes/12' && x.ler().experienciaOlhada?.lerLegado === 1)
+
+  // ler_legado manda o kit da provas/ da atividade, fora do projeto: o envio só aceita essa origem com a pasta como extra
+  // (na 1ª atividade de teste de 14/11 a chamada sem o extra foi recusada e a leitura não aconteceu).
+  const AMBM = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
+  ficha({})
+  const kitLocal = join(x.raiz, 'provas', 'kit-teste05')
+  mkdirSync(kitLocal, { recursive: true })
+  writeFileSync(join(kitLocal, 'ler-api.php'), '<?php')
+  const semExtra = AMBM.avaliarEnvio(proj, 'teste05', kitLocal, '/srv/t/provas/kit-leitura-x')
+  const comExtra = AMBM.avaliarEnvio(proj, 'teste05', kitLocal, '/srv/t/provas/kit-leitura-x', [join(x.raiz, 'provas')])
+  ok('envio do kit da provas/ da atividade: recusado sem a origem extra, aceito com ela', !semExtra.ok && /fora do projeto/.test(semExtra.motivo) && comExtra.ok, JSON.stringify({ semExtra, comExtra }))
+  ok('ler_legado passa a provas/ da atividade como origem extra do envio', /enviarParaAmbiente\(opts\.projeto\.pasta, nomeAmb, local, destino, origensExtrasDoEnvio\(atividades\)\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
 }
 
 console.log(`\n${total - falhas}/${total} casos passaram`)
