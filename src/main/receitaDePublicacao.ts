@@ -81,15 +81,41 @@ export function revisaoAntesDaPublicacao(fases: readonly Pick<FaseParaAReceita, 
  * é recusada enquanto há fase de código e o review do código não liberou a publicação. Plano só de ambiente (republicar) não tem o
  * que revisar e passa; review final já gravado (atividade antiga, sem `revisaoDoCodigo`) também.
  */
-export function recusaDePublicacaoAntesDoReview(a: {
-  fases: readonly (Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'> & { documentacao?: boolean; medicao?: boolean })[]
-  revisaoDoCodigo?: { liberadaEm?: string }
-  totalReviewsFinais?: number
-}): string | null {
+export function recusaDePublicacaoAntesDoReview(
+  a: {
+    fases: readonly (Pick<FaseParaAReceita, 'nome' | 'instrucao' | 'tipo'> & { documentacao?: boolean; medicao?: boolean })[]
+    revisaoDoCodigo?: { liberadaEm?: string }
+    totalReviewsFinais?: number
+  },
+  passos?: readonly PassoQuePublica[]
+): string | null {
   if (!revisaoAntesDaPublicacao(a.fases) || a.revisaoDoCodigo?.liberadaEm || (a.totalReviewsFinais ?? 0) > 0) return null
+  // 14/11 (ponto 2 da avaliação da semana): o plano que só PROVA (script de provas/ enviado e rodado, sem build, sem checkout, sem troca de
+  // pasta) não publica código — e era recusado: a 7.5 ficou presa na fase 10 (POSTs no teste05) entre esta trava e o teto de cartões.
+  if (passos && !planoPublicaCodigo(passos)) return null
   const deCodigo = a.fases.some((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao)
   if (!deCodigo) return null
   return 'o review do código vem ANTES de publicar (o plano tem fase de publicação): com as fases de código ok, chame entregar_para_revisao. Publicado antes, as correções do review obrigam a publicar de novo. Depois que a Arquiteta liberar a publicação, faça o push e a fase de ambiente.'
+}
+
+/** O passo de um plano de publicação, como esta regra o lê. */
+export type PassoQuePublica = { tipo: string; origem?: string; destino?: string; comando?: string }
+
+/** O envio que leva um script ou corpo de prova (a pasta `provas/` da atividade), e não código. */
+const ORIGEM_DE_PROVA = /(?:^|\/)provas(?:\/|$)/
+
+/**
+ * 14/11: o plano troca o código que o ambiente serve? Build, envio que não sai de `provas/`, checkout/pull/merge/reset no clone, `mv`
+ * (troca de pasta) e cache do artisan, sim. Comando que só roda um script de prova, `rm` de sobra de prova e conferência, não.
+ */
+export function planoPublicaCodigo(passos: readonly PassoQuePublica[]): boolean {
+  return passos.some((p) => {
+    if (p.tipo === 'build') return true
+    if (p.tipo === 'enviar') return !ORIGEM_DE_PROVA.test((p.origem ?? '').replace(/\\/g, '/'))
+    if (p.tipo !== 'comando') return false
+    const c = (p.comando ?? '').trim()
+    return /^(?:git\s+(?:-C\s+\S+\s+)?(?:checkout|switch|pull|merge|reset)|mv)\b/.test(c) || /\bphp\s+(?:\S*\/)?artisan\s+(?:(?:route|config|view|event):(?:cache|clear)|optimize)/.test(c)
+  })
 }
 
 export const PUBLICA = /\b(?:publi(?:car|que|ca[çc][ãa]o)|implant(?:ar|e)|troca(?:r)? (?:de|a) pasta|p[oô]r no ar|subir (?:para|em) homolog)/i
@@ -358,4 +384,19 @@ export function recusaDeCheckoutForaDaPublicacao(
 
 export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string): string {
   return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.`
+}
+
+/**
+ * 14/11 (ponto 2): o plano que `republicar_no_ambiente` refaz. Igual ao último que rodou, com duas trocas: o `mv <pasta> <pasta>.pubNN`
+ * ganha a letra seguinte no sufixo (`.pub07` → `.pub07b` → `.pub07c`), porque o backup de antes já existe e o `mv` jogaria a pasta dentro
+ * dele; e o `rm` de backup antigo sai, porque a limpeza dos `.pubNN` é da plataforma (14/11, task 22462).
+ */
+export function planoParaRepublicar<T extends { tipo: string; comando?: string }>(passos: readonly T[]): T[] {
+  return passos
+    .filter((p) => !(p.tipo === 'comando' && /^rm\s+(?:-[a-zA-Z]+\s+)*\S*\.pub[0-9]+[a-z]?\/?\s*$/.test((p.comando ?? '').trim())))
+    .map((p) => (p.tipo === 'comando' && p.comando ? { ...p, comando: proximoSufixoDoBackup(p.comando.trim()) } : p))
+}
+
+function proximoSufixoDoBackup(comando: string): string {
+  return comando.replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub[0-9]+)([a-y]?)(\/?)$/, (_t, base: string, letra: string, barra: string) => `${base}${letra ? String.fromCharCode(letra.charCodeAt(0) + 1) : 'b'}${barra}`)
 }

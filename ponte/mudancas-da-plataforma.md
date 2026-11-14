@@ -378,6 +378,11 @@ QA: "não provado porque Cn falhou" é recusado; a rodada nova recebe os roteiro
 ## 2026-11-14 04:50
 Publicação: depois de um plano que rodou e passou nas conferências, a plataforma apaga sozinha os `<pasta>.pubNN` antigos de cada pasta trocada. Ficam o backup que o plano acabou de criar e os desta atividade. Não ponha `rm` de backup antigo no plano; o resultado lista o que foi apagado.
 
-## 2026-11-14 16:30
-QA reprovada com "falhou" não abre fase sozinha: o techlead classifica cada falha (`classificar_reprovacao`: codigo, ambiente, massa, criterio, prova) e só "codigo" abre "Corrigir Cn"; "criterio" abre a triagem, e `responder_triagem` com decisão "jean" reescreve o texto do critério (`criterios_reescritos`). Só a rodada com defeito de código conta no teto de duas; teto total de 6; duas rodadas seguidas sem avanço vão ao fechamento. O que o Jean escreve junto com "Liberar rodada" volta ao techlead como condição.
-Entrega à QA num ambiente publicado leva a `fumaca` (1 a 4 chamadas que a plataforma roda antes de passar a bola). A ficha pode dizer, em `publicacao.repositorios`, quem cada ambiente serve: repositório sem publicação própria não herda a de outro. Cache do artisan solto é recusado: vai no plano de publicação. Na QA, `ler_tela_no_codigo` reabre 3 tentativas depois das 5 falhas da rodada (até 2 vezes).
+## 2026-11-14 07:27
+QA com "falhou" não abre fase sozinha: o techlead classifica (`classificar_reprovacao`); só "codigo" abre "Corrigir Cn", "criterio" vai à triagem. Só a rodada com defeito de código conta no teto de duas; teto total 6. O texto do Jean no "Liberar rodada" volta ao techlead como condição.
+Entrega à QA com ambiente publicado leva a `fumaca`. Repositório sem publicação própria não herda a de outro. Cache do artisan solto é recusado.
+
+## 2026-11-14 10:07
+Triagem "jean" grava as `fases` e `pendencias` junto. Plano só de prova não espera o review; fase de ambiente em curso não prende a revisão. `publicar_codigo` sem commit só faz o push.
+`republicar_no_ambiente` refaz o último plano. Suíte medida pela plataforma dispensa a medição. Kit de prova do legado em `provas/kit-<ambiente>/`.
+Fase que grava no legado cita `arquivo.php:linha`. Achado num arquivo da fase: `ajuste_na_fase`.

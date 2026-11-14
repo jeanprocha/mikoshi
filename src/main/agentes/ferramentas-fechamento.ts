@@ -467,8 +467,23 @@ export function medicoesDaSuite(a: Pick<Atividade, 'fases' | 'suiteDoReview'>): 
  * O que impede seguir quando o review disse "Suíte: não rodada" — `null` quando nada impede. `exigir: 'pendente-ou-ok'` (liberar a
  * publicação: a medição pode estar no plano, o techlead a roda antes de publicar) ou `'ok'` (consolidar: a medição já rodou e passou).
  */
+/**
+ * 14/11 (ponto 2 da avaliação da semana): a suíte que a PLATAFORMA mediu (em paralelo ao review final, ou adiantada na entrega à QA) cobre
+ * cada repositório de código com uma medida depois da última fase dele? Na semana de 09/11, 11 fases de medição (só rodar um comando, ~1 h
+ * de ciclo cada) nasceram para medir o que a plataforma já tinha medido. Vale verde ou vermelha: o vermelho é da trava do merge.
+ */
+export function suiteDaPlataformaCobre(a: Pick<Atividade, 'fases' | 'suitesMedidas'>): boolean {
+  const deCodigo = a.fases.filter((f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && (f.arquivosTocados?.length ?? 0) > 0)
+  if (!deCodigo.length || !(a.suitesMedidas ?? []).length) return false
+  const repos = [...new Set(deCodigo.map((f) => f.repositorio ?? ''))]
+  return repos.every((repo) => {
+    const ultima = deCodigo.filter((f) => (f.repositorio ?? '') === repo).map((f) => f.concluidaEmIso ?? '').sort().pop() ?? ''
+    return (a.suitesMedidas ?? []).some((m) => (m.repositorio ?? '') === repo && m.em >= ultima)
+  })
+}
+
 export function suiteDoReviewPendente(
-  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'> & Partial<Pick<Atividade, 'tipo'>>,
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'> & Partial<Pick<Atividade, 'tipo' | 'suitesMedidas'>>,
   exigir: 'pendente-ou-ok' | 'ok',
   comandoDaSuite?: string,
   opcoes: { repositorioSemSuite?: boolean } = {}
@@ -485,6 +500,7 @@ export function suiteDoReviewPendente(
   if (soDocumentacaoAlterada(a)) return null
   // A saída que o próprio texto abaixo oferece ("registre a pendência, título com 'suíte'") não era honrada: agora é.
   if (pendenciaDaSuite(a)) return null
+  if (suiteDaPlataformaCobre({ fases: a.fases, suitesMedidas: a.suitesMedidas ?? [] })) return null
   const m = medicoesDaSuite(a)
   if (m.ok.length) return null
   if (exigir === 'pendente-ou-ok' && m.pendentes.length) return null

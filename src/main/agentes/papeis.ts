@@ -158,6 +158,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'consolidar',
     'corrigir_commit',
     'publicar_no_ambiente',
+    // 14/11 (ponto 2): refaz o último plano de publicação que rodou inteiro (a republicação depois de uma correção, sem fase nova).
+    'republicar_no_ambiente',
     'executar_no_ambiente',
     'consultar_ambiente',
     'perguntar_ao_jean',
@@ -204,6 +206,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     // PENDENCIAS-V3 1.25 (AZ, prova da P2b, 29/10): a fase de ambiente é do techlead e o texto dela manda "monte UM plano em
     // publicar_no_ambiente" — mas a ferramenta só existia no fechamento. Ele publicou passo a passo: 25 cartões, 57 min do Jean.
     'publicar_no_ambiente',
+    // 14/11 (ponto 2): a republicação depois de uma correção, sem triagem nem fase de ambiente nova.
+    'republicar_no_ambiente',
     'subir_preview',
     // PENDENCIAS-V2 item 7 (REIN 27/10: o techlead tentou `testar_na_tela`, que não é dele, antes de entregar à QA): `ver_tela` para
     // conferir que a tela subiu antes de `entregar_para_qa`. A PROVA de critério continua sendo da QA (`testar_na_tela`).

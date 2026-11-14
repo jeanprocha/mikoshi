@@ -68,7 +68,7 @@ console.log('\n(1) Sem publicação: a regra é inerte')
     const pendencias = [{ titulo: 'Publicação fica para depois', motivo: 'decisão da triagem' }]
     const args = { entradasDoIndice: [publ(0, 8)], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG, pendencias }
     ok('sem QA, a pendência de publicação libera a entrega ao fechamento', !publicacaoDefasada({ ...args, para: 'fechamento' }).defasada)
-    ok('sem pendência, a entrega ao fechamento continua recusada e ensina a saída', publicacaoDefasada({ ...args, para: 'fechamento', pendencias: [] }).mensagem.includes('pedir_triagem'))
+    ok('sem pendência, a entrega ao fechamento continua recusada e ensina a saída', publicacaoDefasada({ ...args, para: 'fechamento', pendencias: [] }).mensagem.includes('republicar_no_ambiente'))
     ok('com QA, a pendência não libera: ela provaria código velho', publicacaoDefasada({ ...args, para: 'qa' }).defasada)
   }
   const leitura = publicacaoDefasada({ entradasDoIndice: [publ(0, 8, { tipo: 'leitura' }), publ(0, 9, { tipo: 'escrita' }), publ(0, 10, { tipo: 'sql' })], fases: [fase(1, 'Botão', 0, 30)], slug: SLUG })
@@ -100,7 +100,7 @@ console.log('\n(3) Fase de código ok depois da publicação: defasada (o caso d
   ok('defasada, com a fase 11 (e só ela) em fasesDepois', r.defasada && r.fasesDepois.length === 1 && r.fasesDepois[0].numero === 11, JSON.stringify(r.fasesDepois))
   ok('a mensagem cita o ambiente e a hora da publicação (00:08) e o comando', r.mensagem.includes('"homologacao"') && r.mensagem.includes('publicação das 00:08') && r.mensagem.includes('npm run build'), r.mensagem)
   ok('...a fase, o nome, o repositório e a hora em que ela concluiu (00:31)', r.mensagem.includes('fase 11 (Corrigir botão Criar OS, repositório Ctrle7Web) concluída às 00:31'), r.mensagem)
-  ok('...e a saída: fase de ambiente com publicar_no_ambiente, e o caso que a motivou', r.mensagem.includes('Publique antes') && r.mensagem.includes('publicar_no_ambiente') && r.mensagem.includes('a QA provaria código velho') && r.mensagem.includes('C6'), r.mensagem)
+  ok('...e a saída: fase de ambiente com publicar_no_ambiente, e o caso que a motivou', r.mensagem.includes('Republique antes') && r.mensagem.includes('republicar_no_ambiente') && r.mensagem.includes('a QA provaria código velho') && r.mensagem.includes('C6'), r.mensagem)
   const duas = publicacaoDefasada({ entradasDoIndice: [publ(0, 8)], fases: [fase(11, 'A', 0, 31), fase(14, 'B', 0, 50, { repositorio: 'Ctrle7Api' })], slug: SLUG })
   ok('duas fases depois: a mensagem põe no plural e lista as duas', duas.fasesDepois.length === 2 && duas.mensagem.includes('às fases 11 (A, repositório Ctrle7Web)') && duas.mensagem.includes('14 (B, repositório Ctrle7Api) concluída às 00:50'), duas.mensagem)
   const longo = publicacaoDefasada({ entradasDoIndice: [publ(0, 8, { comando: 'x'.repeat(140) })], fases: [fase(11, 'A', 0, 31)], slug: SLUG })

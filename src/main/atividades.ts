@@ -22,6 +22,7 @@ import { lembrarVermelhosAceitos, vermelhosAceitos } from './vermelhosDaSuite'
 import { ambientesForaDaBase, limparAmbienteForaDaBase, marcarAmbienteForaDaBase, type AmbienteForaDaBase } from './ambientesForaDaBase'
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
+import { lerAmbientes } from './ambientes'
 
 /**
  * PENDENCIAS-V2 item 13 (decisão do Jean, 28/10, "só duas revisões"): UM review final por atividade na atividade conduzida por
@@ -339,6 +340,8 @@ export type Fase = {
   emCursoDesdeIso?: string
   /** 09/11: fase de correção da QA que a triagem substituiu por outras (`fases_da_qa`): não roda; fecha com julgar_fase ja_existia. */
   substituidaPor?: number[]
+  /** 14/11 (ponto 2): quantas vezes a fase reabriu por achado num arquivo dela, sem gastar tentativa (`julgar_fase` com `ajuste_na_fase`). */
+  ajustesNaFase?: number
   /**
    * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
    * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
@@ -446,6 +449,8 @@ export type TesteDecidido = {
    * Com `outros`, o dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso.
    */
   outros?: { arquivo: string; caso: string }[]
+  /** 14/11 (ponto 2): o que o techlead deixou de fora dos casos do plano, e por quê (`casos_fora`) — o review lê em vez de cobrar de novo. */
+  casosFora?: string
   /** Quando foi decidido (ISO) e em que tentativa da fase. */
   em: string
   tentativa: number
@@ -1124,6 +1129,19 @@ export type Atividade = {
    * `atividade.json` depois (a régua, a web). Só `concluirRodadaDeTeste` grava; uma atividade de verdade nunca o tem.
    */
   merge?: 'nao-feito-teste'
+}
+
+/** 14/11 (ponto 2): a fase que manda gravar no legado (POST/PUT na api/v1 do Ctrl-e, "grava no legado"). */
+export const RE_GRAVA_NO_LEGADO = /\b(?:POST|PUT|PATCH)\b[^\n]{0,100}(?:api\/v1|\blegado\b|\bctrl-?e(?!7))|\bgrava(?:r|ção|cao)?\s+(?:[^\n]{0,40}\s)?no\s+(?:legado|ctrl-?e(?!7))/i
+/** O `arquivo.php:linha` (ou `arquivo.php linha N`) do método do legado que a instrução cita. */
+export const RE_ARQUIVO_LINHA_DO_LEGADO = /[\w./-]+\.php(?::\d+|\s+linha\s+\d+)/i
+
+export function recusaDeLegadoSemMetodo(rotulo: string, nome: string): string {
+  return (
+    `${rotulo} ("${nome}") manda gravar no legado e não cita o método que valida os campos. Leia o legado antes (observar_projeto no método de ` +
+    'inclusão/alteração, ou ler-api.php do kit de prova) e cite na instrução o `arquivo.php:linha` de cada validação que a fase precisa respeitar ' +
+    '(data, obrigatórios, parâmetros como CADASTROCNPJ). Na semana de 09/11, 14 fases nasceram de regra do legado descoberta só rodando.'
+  )
 }
 
 /** Quantas rodadas de QA uma atividade tem (G29 §4.5: duas; a terceira só com o Jean). */
@@ -2786,6 +2804,21 @@ export class AtividadeService {
    * a resposta automática "Colunas de `t`"). Só em atividade com ambiente (sem banco não há o que consultar) e fora da fase de
    * documentação. Vazio = pode gravar.
    */
+  /**
+   * 14/11 (ponto 2 da avaliação da semana): 14 fases da semana de 09/11 nasceram de regra do legado descoberta rodando (data DD-MM-AAAA,
+   * Contato obrigatório, cidade pelo nome, CADASTROCNPJ) — e a regra "fase que grava no legado cita o método que valida" só existia em texto.
+   * Num projeto com kit de prova do legado na ficha, a fase que manda gravar no legado precisa citar o `arquivo:linha` do método que valida.
+   */
+  private legadoSemMetodoCitado(f: { nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }): boolean {
+    if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario) return false
+    if (!RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`) || RE_ARQUIVO_LINHA_DO_LEGADO.test(f.instrucao)) return false
+    try {
+      return Object.values(lerAmbientes(this.opts.projeto.pasta)).some((amb) => !!amb.kitDeProva)
+    } catch {
+      return false
+    }
+  }
+
   private sqlSemSchemaNaFase(a: Atividade, f: { instrucao: string; documentacao?: boolean }): string[] | null {
     if (!a.ambiente || f.documentacao) return null
     let consultas = ''
@@ -2973,6 +3006,7 @@ export class AtividadeService {
     }
     // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
     for (const [i, f] of fases.entries()) {
+      if (this.legadoSemMetodoCitado(f)) return { ok: false, mensagem: recusaDeLegadoSemMetodo(`fase ${i + 1}`, f.nome) }
       const semSchema = this.sqlSemSchemaNaFase(a, f)
       if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase ${i + 1}`, f.nome, semSchema) }
     }
@@ -3475,6 +3509,7 @@ export class AtividadeService {
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])
       if (semAutor) return { ok: false, mensagem: semAutor }
       // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.
+      if (this.legadoSemMetodoCitado(f)) return { ok: false, mensagem: recusaDeLegadoSemMetodo(`fase acrescentada ${i + 1}`, f.nome) }
       const semSchema = this.sqlSemSchemaNaFase(a, f)
       if (semSchema) return { ok: false, mensagem: recusaDeSqlSemSchema(`fase acrescentada ${i + 1}`, f.nome, semSchema) }
       // Avaliação de 30/10 (C2): a fase de medição é de executor (roda comandos) e só isso — nada de ambiente, documento ou comentário
@@ -4106,7 +4141,9 @@ export class AtividadeService {
         mensagem: `o review do código desta atividade já aconteceu (entrega às ${a.revisaoDoCodigo.entregueEm.slice(11, 16)} UTC${a.revisaoDoCodigo.liberadaEm ? ', publicação liberada' : ''}) — um review final por atividade. Cumpra as correções e a fase de ambiente e entregue com entregar_para_qa; a correção se confere com conferir_correcao, no fechamento.`
       }
     }
-    const aberta = a.fases.find((f) => f.estado === 'em-curso')
+    // 14/11 (ponto 2): a fase de AMBIENTE em curso (a prova no teste05) não prende a entrega à revisão: ela não muda código, e o review
+    // olha o código. Na 7.11 e na 7.12 a entrega recusava com a fase de prova aberta, e a prova esperava o review — sem saída.
+    const aberta = a.fases.find((f) => f.estado === 'em-curso' && f.tipo !== 'ambiente')
     if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase) antes de entregar` }
     const codigoPendente = a.fases.find((f) => f.estado === 'pendente' && f.tipo !== 'ambiente')
     if (codigoPendente) {
@@ -4413,6 +4450,21 @@ export class AtividadeService {
     this.salvar(a)
     this.avisar(a)
     this.apendar(a, `\n### Critério reescrito (${horaAgora()}) — ${motivo}\n\n${itens.map((x) => `- ${x.id}: ${x.texto}`).join('\n')}\n`)
+  }
+
+  /**
+   * 14/11 (ponto 2): a falha gravada era o ajuste de um achado num arquivo da própria fase — a tentativa que `marcarFase('falhou')` somou volta
+   * (uma vez por fase), e a fase segue pendente para o executar_fase com o complemento.
+   */
+  devolverTentativaDoAjuste(numero: number): void {
+    const a = this.obterAtiva()
+    const f = a?.fases.find((x) => x.numero === numero)
+    if (!a || !f || f.estado === 'ok') return
+    f.tentativa = Math.max(1, f.tentativa - 1)
+    f.ajustesNaFase = (f.ajustesNaFase ?? 0) + 1
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n_Fase ${numero}: ajuste de achado num arquivo dela (${horaAgora()}) — reabre sem gastar tentativa._\n`)
   }
 
   /** O techlead pediu triagem: só conta e passa a bola à Arquiteta. O conteúdo da pergunta é do `triagem.json` (agentes/estado.ts); o estado segue `executando`. */

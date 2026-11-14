@@ -112,6 +112,12 @@ export type Ambiente = {
    * a Arquiteta planeja a publicação como antes (e o Jean dita de novo).
    */
   publicacao?: PublicacaoDaFicha
+  /**
+   * 14/11 (ponto 2 da avaliação da semana): o KIT DE PROVA deste ambiente — os scripts e corpos que toda atividade reescrevia (leitura e
+   * escrita assinada na api/v1 do legado, corpos válidos de cliente J e F). `pasta` é relativa à `environment/` da `.IA` do projeto (não
+   * versionada). A plataforma copia o kit para `provas/kit-<ambiente>/` da atividade e o anuncia no estado; o `LEIA.md` da pasta diz o uso.
+   */
+  kitDeProva?: { pasta: string; descricao?: string }
 }
 
 export type Ambientes = Record<string, Ambiente>
@@ -244,6 +250,16 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     escritaExtra = v.escritaExtra as string[]
   }
 
+  let kitDeProva: { pasta: string; descricao?: string } | undefined
+  if (v.kitDeProva !== undefined) {
+    const k = v.kitDeProva as Record<string, unknown> | null
+    const pastaDoKit = typeof k?.pasta === 'string' ? k.pasta.trim().replace(/\\/g, '/') : ''
+    if (!k || typeof k !== 'object' || !pastaDoKit || pastaDoKit.startsWith('/') || /^[a-z]:/i.test(pastaDoKit) || pastaDoKit.split('/').includes('..')) {
+      throw new Error(`${caminho}: o ambiente "${nome}".kitDeProva precisa ser { "pasta": "<pasta dentro de environment/>", "descricao"?: "…" }, sem caminho absoluto nem ".."`)
+    }
+    kitDeProva = { pasta: pastaDoKit, ...(typeof k.descricao === 'string' && k.descricao.trim() ? { descricao: k.descricao.trim() } : {}) }
+  }
+
   let publicacao: PublicacaoDaFicha | undefined
   if (v.publicacao !== undefined) {
     const p = v.publicacao as Record<string, unknown> | null
@@ -293,7 +309,8 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     ...(escritaExtra ? { escritaExtra } : {}),
     // Produção nunca, nem por engano na ficha: a régua é a mesma de `provaSemCartao` (o nome contém "prod").
     ...(v.publicaNoOkDoPlano === true && !/prod/i.test(nome) ? { publicaNoOkDoPlano: true } : {}),
-    ...(publicacao ? { publicacao } : {})
+    ...(publicacao ? { publicacao } : {}),
+    ...(kitDeProva ? { kitDeProva } : {})
   }
 }
 

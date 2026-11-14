@@ -21,7 +21,7 @@ import type { EntradaDoIndice } from '../indiceDoAmbiente'
 import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
-import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerTriagem, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 // Só o casamento área × arquivo (item 16); `ferramentas-fechamento.ts` importa daqui só tipos, então não há ciclo em tempo de execução.
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
@@ -129,7 +129,15 @@ export const ESQUEMA_JULGAR_FASE = {
     )
     .optional()
     .describe(
-      'O que a evidência revelou ALÉM do plano. Omita quando não houve. `bloqueia` é aceito, mas a resposta manda pedir_triagem agora.'
+      'O que a evidência revelou ALÉM do plano. Omita quando não houve. `bloqueia` é aceito, mas a resposta manda pedir_triagem agora. Achado [corrige]/[bloqueia] num arquivo que ESTA fase tocou não vai para a fila: corrija na fase (ajuste_na_fase).'
+    ),
+  // 14/11 (ponto 2 da avaliação da semana): 22 achados do techlead na semana de 09/11 eram num arquivo da própria fase, foram para a fila e
+  // voltaram como fase do review (18). Corrigir ali custa uma volta do dev; a fila custa uma fase nova inteira depois do review.
+  ajuste_na_fase: z
+    .boolean()
+    .optional()
+    .describe(
+      'Com passou: false: a falha é um achado [corrige]/[bloqueia] num arquivo que esta fase tocou (diga-o em achados). A fase reabre SEM gastar tentativa (uma vez por fase) e o achado fica com destino nesta fase; rode executar_fase com o complemento "corrija: …".'
     ),
   ja_existia: z
     .boolean()
@@ -270,6 +278,7 @@ export function julgarFase(
     padroes_conferidos?: boolean
     diff_lido?: boolean
     testes_extras_justificados?: string
+    ajuste_na_fase?: boolean
     teste_nao_rodou_porque?: string
     arquivos_mudados?: string[]
     conferencia_falha_porque?: string
@@ -301,7 +310,21 @@ export function julgarFase(
   // Terceira falha da mesma fase: o gasto que vira pergunta. A falha É gravada (a fase volta a `pendente`, tentativa somada) e a
   // fase fica marcada `aguardaTriagem` — `executar_fase` a recusa até a Arquiteta responder. Antes a recusa deixava a fase
   // `em-curso`, e depois da decisão "fase" o techlead não tinha como rodá-la de novo (só `marcar_fase`, que ele não tem).
-  const terceiraFalha = !passou && fase.estado === 'em-curso' && fase.tentativa >= 3
+  // 14/11 (ponto 2): o achado [corrige]/[bloqueia] num arquivo que a fase tocou se corrige NA fase. O "passou" com ele é recusado; o ajuste
+  // (passou: false + ajuste_na_fase) reabre a fase sem gastar tentativa, uma vez por fase.
+  const naFase = achadosNosArquivosDaFase(achados, fase.arquivosTocados ?? [])
+  const ajuste = !passou && args.ajuste_na_fase === true
+  if (passou && !ja_existia && naFase.length && fase.estado === 'em-curso') {
+    return recusa(
+      `${naFase.length === 1 ? 'o achado' : 'os achados'} ${naFase.map((x) => `[${x.nivel}] "${x.oQue.slice(0, 120)}" (${x.onde})`).join('; ')} ${naFase.length === 1 ? 'está' : 'estão'} num arquivo que ESTA fase tocou: corrija na própria fase, não na fila (na semana de 09/11, 18 achados assim voltaram como fase do review). ` +
+        'Julgue passou: false com ajuste_na_fase: true — a fase reabre sem gastar tentativa — e rode executar_fase com o complemento "corrija: …". Achado em arquivo de fora da fase vai para a fila, como antes.'
+    )
+  }
+  if (ajuste) {
+    if ((fase.ajustesNaFase ?? 0) >= 1) return recusa(`a fase ${numero} já usou o ajuste na fase; esta falha conta tentativa: julgue passou: false sem ajuste_na_fase.`)
+    if (!naFase.length) return recusa('ajuste_na_fase é para achado [corrige]/[bloqueia] num arquivo que esta fase tocou: diga-o em achados (nível e onde, com o arquivo). Outra falha é passou: false comum.')
+  }
+  const terceiraFalha = !passou && !ajuste && fase.estado === 'em-curso' && fase.tentativa >= 3
   // PENDENCIAS-V3 1.33 (BH): a tentativa terminou em IMPASSE do dev (15 min sem alterar arquivo, ou "IMPASSE: …" no relato). Reprovar uma
   // tentativa assim não abre a seguinte sozinha: a falha é gravada e a fase fica `aguardaTriagem` (como na terceira falha), e a próxima
   // tentativa só roda depois da triagem — e sem subir o modelo (`executar_fase` lê `fase.impasse`). Se o techlead JÁ pediu a triagem
@@ -442,6 +465,17 @@ export function julgarFase(
     // real do teste05 ("TRYB", 975184) num teste versionado que ninguém tinha pedido. Um arquivo de teste tocado além do decidido
     // (medido em `arquivosTocados`, o pacote) só passa com a justificativa em uma linha; `ja_existia` e as fases que dispensam a
     // decisão (ambiente, documentação, só-comentário) ficam fora da régua.
+    // 14/11 (ponto 2): o caso decidido que não aparece no diff da fase não foi escrito — em 11 das 36 atividades da semana de 09/11 o
+    // review final cobrou caso que o plano listava. Medido aqui, a correção é a tentativa seguinte da MESMA fase, e não uma fase do review.
+    if (!ja_existia && faseExigeTesteDecidido(fase)) {
+      const faltando = casosDecididosForaDoDiff(fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
+      if (faltando.length) {
+        return recusa(
+          `a fase ${numero} ("${fase.nome}") decidiu ${faltando.length === 1 ? 'um caso que não aparece' : `${faltando.length} casos que não aparecem`} no diff: ${faltando.map((c) => `"${c}"`).join(', ')}. ` +
+            'O dev não os escreveu (ou trocou o nome). Reprove (passou: false) e rode executar_fase de novo com o complemento "escreva também: …"; se o caso foi juntado a outro de propósito, decida o teste de novo (decidir_teste, com casos_fora dizendo o porquê).'
+        )
+      }
+    }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
       const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido)
       if (extras.length && !testes_extras_justificados?.trim()) {
@@ -472,6 +506,7 @@ export function julgarFase(
   if (!r.ok) return recusa(r.mensagem.replace(/marcar_fase/g, 'julgar_fase'))
   // A falha já está gravada: só agora a fase passa a esperar a triagem (um julgamento recusado não marca nada).
   if (terceiraFalha || aguardarPorImpasse) ctx.atividades.aguardarTriagem(numero)
+  if (ajuste) ctx.atividades.devolverTentativaDoAjuste(numero)
 
   // Os achados só entram na fila DEPOIS de o julgamento valer: um julgamento recusado não deixa linha solta em `achados.jsonl`.
   const registrados = achados.map((x) =>
@@ -484,6 +519,11 @@ export function julgarFase(
     })
   )
   const ids = registrados.filter((x) => x.ok).map((x) => (x.ok ? x.valor.id : ''))
+  // O achado do ajuste é desta fase: sai da fila com destino nela (o review e o fechamento não o cobram de novo).
+  if (ajuste) {
+    const chaves = new Set(naFase.map((x) => x.oQue))
+    for (const x of registrados) if (x.ok && chaves.has(x.valor.oQue)) marcarDestinoDoAchado(a.pasta, x.valor.id, `fase:${numero}`)
+  }
   const falhas = registrados.filter((x) => !x.ok).map((x) => (x.ok ? '' : x.erro))
   const bloqueiam = registrados
     .filter((x) => x.ok && x.valor.nivel === 'bloqueia')
@@ -1013,11 +1053,80 @@ export function casosPedidosNoPlano(teste: string | undefined): string[] {
   // saída):", seguidos de uma lista com "-": o "casos:" colado não casava, a lista de 11 virou zero e a trava não viu nada.
   const m = /\bcasos\b[^:\n]{0,120}:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
   if (!m) return []
+  // 14/11 (ponto 2 da avaliação da semana): no CPF/CNPJ (fase 3) o plano listou 7 casos como "(a) … (b) … (g)" na mesma linha; a régua
+  // via 3 (os pedaços entre ";"), o techlead decidiu 4 e o review final cobrou "4 de 7". Enumeração "(a)"/"(1)" é um caso por marcador.
+  const marcadores = m[1]!.match(/(?:^|[\s;,:])\((?:[a-z]|\d{1,2})\)\s/gi) ?? []
+  if (marcadores.length >= 2) {
+    return m[1]!
+      .split(/(?:^|[\s;,:])\((?:[a-z]|\d{1,2})\)\s+/i)
+      .map((c) => c.trim().replace(/^[-•]\s+/, '').replace(/[.;,\s]+$/, ''))
+      .filter((c) => c.length > 3)
+  }
   return m[1]!
     .replace(/^\s*[-•]\s+/, '')
     .split(/;\s*\n|\n\s*[-•]\s+|;(?!\s*$)/)
     .map((c) => c.trim().replace(/[.;\s]+$/, ''))
     .filter((c) => c.length > 3)
+}
+
+/**
+ * 14/11 (ponto 2): os achados [corrige]/[bloqueia] cujo `onde` cita um arquivo que a fase tocou (pelo caminho ou pelo nome do arquivo, sem
+ * a linha). No multi-repo o pacote grava "Repo/caminho"; o techlead costuma citar só o caminho no repositório.
+ */
+export function achadosNosArquivosDaFase<T extends { nivel: string; oQue: string; onde?: string }>(achados: readonly T[], tocados: readonly string[]): Array<T & { onde: string }> {
+  const norm = (c: string): string => c.replace(/\\/g, '/').replace(/:\d+(?:[-–]\d+)?$/, '').replace(/^\.?\//, '').trim().toLowerCase()
+  const daFase = tocados.map(norm).filter(Boolean)
+  return achados.filter((x): x is T & { onde: string } => {
+    if ((x.nivel !== 'corrige' && x.nivel !== 'bloqueia') || !x.onde?.trim()) return false
+    const citado = norm(x.onde.split(/[\s,;]+/)[0] ?? '')
+    if (!citado || !/\.[a-z0-9]{1,6}$/i.test(citado)) return false
+    return daFase.some((t) => t === citado || t.endsWith(`/${citado}`) || citado.endsWith(`/${t}`))
+  })
+}
+
+/** O diff inteiro da fase (`fases/fase-N.diff`), ou null quando o pacote não o gravou. */
+export function lerDiffDaFaseInteiro(pastaDaAtividade: string, numero: number): string | null {
+  try {
+    const caminho = join(pastaDaAtividade, 'fases', `fase-${numero}.diff`)
+    return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 14/11 (ponto 2): os casos decididos (novo/estendido) que não aparecem nas linhas ACRESCENTADAS do arquivo de teste deles no diff da fase.
+ * O nome do caso é procurado como está (método PHP, `it('…')` do Pest/jest), sem caixa nem espaço repetido. Só se cobra o caso cujo arquivo
+ * de teste está no diff: sem o arquivo no diff (ou sem diff gravado), não há como julgar, e nada é cobrado.
+ */
+export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): string[] {
+  if (!decidido || !diff || (decidido.situacao !== 'novo' && decidido.situacao !== 'estendido')) return []
+  const norm = (t: string): string => t.replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const caminho = (c: string): string => c.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
+  // As linhas acrescentadas de cada arquivo do diff ("+++ b/<caminho>" abre a seção dele).
+  const porArquivo = new Map<string, string[]>()
+  let atual = ''
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('+++ ')) {
+      atual = caminho(l.slice(4).replace(/^b\//, '').trim())
+      if (!porArquivo.has(atual)) porArquivo.set(atual, [])
+    } else if (atual && l.startsWith('+')) porArquivo.get(atual)!.push(l.slice(1))
+  }
+  const doArquivo = (arquivo: string | undefined): string | null => {
+    if (!arquivo) return null
+    const alvo = caminho(arquivo)
+    for (const [c, linhas] of porArquivo) if (c === alvo || c.endsWith(`/${alvo}`)) return norm(linhas.join('\n'))
+    return null
+  }
+  const casos = [
+    { caso: decidido.caso, arquivo: decidido.arquivo },
+    ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo }))
+  ].filter((c) => c.caso?.trim())
+  const faltam = casos.filter((c) => {
+    const texto = doArquivo(c.arquivo)
+    return texto !== null && !texto.includes(norm(c.caso))
+  })
+  return [...new Set(faltam.map((c) => c.caso.trim()))]
 }
 
 /** `casos_fora` que diz que NADA fica de fora ("nenhum", "todos", "o dev escreve todos") — o contrário do que o campo é. */
@@ -1449,7 +1558,8 @@ export function decidirTeste(
     situacao: args.situacao,
     redundancia: args.redundancia.trim(),
     ...(args.comando?.trim() ? { comando: args.comando.trim() } : {}),
-    ...(outros.length ? { outros } : {})
+    ...(outros.length ? { outros } : {}),
+    ...(args.casos_fora?.trim() ? { casosFora: args.casos_fora.trim().slice(0, 600) } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)

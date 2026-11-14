@@ -315,9 +315,9 @@ export function publicacaoDefasada(args: {
   const noAr = `o que está no ar em "${citada.ambiente}"${porRepositorio && fasesDepois[0].repositorio ? ` para o repositório ${fasesDepois[0].repositorio}` : ''} é a ${citada.tipo === 'envio' ? 'última entrega de arquivo' : citada.tipo === 'escrita' ? 'troca de código no clone' : 'publicação'} das ${horaLocal(citada.em)} (${comando}), anterior à${fasesDepois.length > 1 ? 's' : ''} fase${fasesDepois.length > 1 ? 's' : ''} ${quais.join('; ')}`
   const mensagem =
     para === 'qa'
-      ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Publique antes: peça com pedir_triagem uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e entregue depois.`
+      ? `${noAr} — a QA provaria código velho (foi assim que C6 reprovou duas vezes em 30/10). Republique antes: republicar_no_ambiente refaz o último plano aprovado em "${citada.ambiente}" (sem plano anterior, publicar_no_ambiente com o plano da receita) e entregue depois.`
       : para === 'fechamento'
-        ? `${noAr} — o merge partiria de um ambiente com o build anterior. Publique antes: peça com pedir_triagem uma fase de ambiente com o plano de publicação (publicar_no_ambiente). Se a Arquiteta decidir deixar para depois, a pendência dela, com "publicação" no título ou no motivo, libera esta entrega e aparece no fechamento.`
+        ? `${noAr} — o merge partiria de um ambiente com o build anterior. Republique antes: republicar_no_ambiente refaz o último plano aprovado em "${citada.ambiente}" (sem plano anterior, publicar_no_ambiente). Se a Arquiteta decidir deixar para depois, a pendência dela, com "publicação" no título ou no motivo, libera esta entrega e aparece no fechamento.`
         : `${noAr} — concluir agora deixaria o ambiente com o build anterior (foi assim que a homologação ficou velha em 30/10). Publique antes: acrescente uma fase de ambiente com o plano de publicação (publicar_no_ambiente) e conclua depois. ` +
         'Se o Jean decidiu deixar a publicação para depois, registre essa decisão com registrar_pendencias (título ou motivo dizendo "publicação") e chame concluir_atividade de novo.'
   return { defasada: true, mensagem, ultimaPublicacao, fasesDepois, liberadaPor: null, envioDiferente: null }

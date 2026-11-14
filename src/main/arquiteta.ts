@@ -68,7 +68,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { planoParaRepublicar, backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
@@ -3241,6 +3241,117 @@ export function condicaoDaRodadaExtra(resposta: string): string {
   const base = `Liberar rodada — ${PORQUE_DA_RODADA_EXTRA}`.replace(/[.!?…]+$/, '')
   if (t.startsWith(base)) return t.slice(base.length).replace(/^[\s.!?…]+/, '').trim()
   return t.startsWith('Liberar rodada') ? t.slice('Liberar rodada'.length).replace(/^[\s—–:.-]+/, '').trim() : ''
+}
+
+/**
+ * 14/11 (ponto 2 da avaliação da semana): o "Checklist do projeto" da skill de code review de um repositório (`skills/code-review-*` ou
+ * `.agents/skills/code-review-*`), condensado na primeira frase de cada item — o que o review final vai cobrar, para o plano pedir antes.
+ * Na semana de 09/11 ninguém leu o checklist no plano em nenhuma das 36 atividades, e o review gerou 56 fases.
+ */
+export function checklistDoReviewCondensado(pastaDoRepositorio: string, teto = 1600): string[] {
+  const candidatos: string[] = []
+  for (const base of ['skills', join('.agents', 'skills'), join('.claude', 'skills')]) {
+    try {
+      for (const d of readdirSync(join(pastaDoRepositorio, base))) if (/^code-review/.test(d)) candidatos.push(join(pastaDoRepositorio, base, d, 'SKILL.md'))
+    } catch {
+      // sem a pasta: segue para a próxima
+    }
+  }
+  for (const caminho of candidatos) {
+    let texto = ''
+    try {
+      texto = readFileSync(caminho, 'utf8')
+    } catch {
+      continue
+    }
+    const secao = /^##\s+Checklist do projeto\s*$([\s\S]*?)(?=^##\s)/m.exec(texto)?.[1] ?? ''
+    const itens = [...secao.matchAll(/^\s*\d+\.\s+(.+)$/gm)].map((m) => {
+      const frase = m[1]!.split(/\s+(?:—|→)\s+/)[0]!.replace(/\s+/g, ' ').trim()
+      return frase.length > 150 ? `${frase.slice(0, 149)}…` : frase
+    })
+    if (!itens.length) continue
+    const linhas: string[] = []
+    let total = 0
+    for (const [i, item] of itens.entries()) {
+      const linha = `${i + 1}. ${item}`
+      if (total + linha.length > teto) {
+        linhas.push(`… (+${itens.length - i}; o checklist inteiro está em ${relative(pastaDoRepositorio, caminho).replace(/\\/g, '/')})`)
+        break
+      }
+      linhas.push(linha)
+      total += linha.length + 1
+    }
+    return linhas
+  }
+  return []
+}
+
+/** 14/11 (ponto 2): o kit de prova de cada ambiente da ficha (`kitDeProva`), com os arquivos e o LEIA.md. Produção fica de fora. */
+export function kitsDeProvaDoProjeto(pastaDoProjeto: string): Array<{ ambiente: string; origem: string; descricao?: string; arquivos: string[]; leia: string }> {
+  let ambientes: ReturnType<typeof lerAmbientes>
+  try {
+    ambientes = lerAmbientes(pastaDoProjeto)
+  } catch {
+    return []
+  }
+  const out: Array<{ ambiente: string; origem: string; descricao?: string; arquivos: string[]; leia: string }> = []
+  for (const [nome, amb] of Object.entries(ambientes)) {
+    if (!amb.kitDeProva || /prod/i.test(nome)) continue
+    const origem = join(pastaIA(pastaDoProjeto), 'environment', amb.kitDeProva.pasta)
+    let arquivos: string[] = []
+    try {
+      arquivos = readdirSync(origem).filter((n) => statSync(join(origem, n)).isFile()).sort().slice(0, 20)
+    } catch {
+      continue
+    }
+    let leia = ''
+    try {
+      if (arquivos.includes('LEIA.md')) leia = readFileSync(join(origem, 'LEIA.md'), 'utf8').trim()
+    } catch {
+      leia = ''
+    }
+    out.push({ ambiente: nome, origem, ...(amb.kitDeProva.descricao ? { descricao: amb.kitDeProva.descricao } : {}), arquivos, leia })
+  }
+  return out
+}
+
+/**
+ * 14/11 (ponto 2): copia o kit de prova para `provas/kit-<ambiente>/` da atividade — a pasta de provas é de onde o envio já sai sem contar
+ * como publicação (`contaComoPublicacao`). Arquivo que já está lá fica (a atividade pode ter ajustado o corpo). Devolve o que está disponível.
+ */
+export function copiarKitsDeProva(pastaDoProjeto: string, pastaDaAtividade: string): Array<{ ambiente: string; pasta: string; arquivos: string[]; leia: string; descricao?: string }> {
+  return kitsDeProvaDoProjeto(pastaDoProjeto).map((k) => {
+    const destino = join(pastaDaAtividade, 'provas', `kit-${k.ambiente}`)
+    try {
+      mkdirSync(destino, { recursive: true })
+      for (const n of k.arquivos) if (!existsSync(join(destino, n)) && statSync(join(k.origem, n)).size <= 200_000) copyFileSync(join(k.origem, n), join(destino, n))
+    } catch {
+      // sem a cópia, o estado ainda aponta a origem; a atividade segue
+    }
+    return { ambiente: k.ambiente, pasta: `provas/kit-${k.ambiente}`, arquivos: k.arquivos, leia: k.leia, ...(k.descricao ? { descricao: k.descricao } : {}) }
+  })
+}
+
+/** 14/11 (ponto 2): o último plano de publicação que rodou inteiro, por ambiente — o que `republicar_no_ambiente` refaz. */
+type PlanoAprovado = { passos: unknown[]; conferir: unknown[]; porque: string; em: string }
+const arquivoDoPlanoAprovado = (pastaDaAtividade: string, ambiente: string): string => join(pastaDaAtividade, 'observacoes', `plano-aprovado-${ambiente.replace(/[^\w.-]/g, '_')}.json`)
+
+export function guardarPlanoAprovado(pastaDaAtividade: string, ambiente: string, plano: PlanoAprovado): void {
+  try {
+    mkdirSync(join(pastaDaAtividade, 'observacoes'), { recursive: true })
+    writeFileSync(arquivoDoPlanoAprovado(pastaDaAtividade, ambiente), JSON.stringify(plano, null, 2) + '\n', 'utf8')
+  } catch {
+    // sem o arquivo, a republicação pede o plano de novo: nada se perde
+  }
+}
+
+export function lerPlanoAprovado(pastaDaAtividade: string, ambiente: string): PlanoAprovado | null {
+  try {
+    const p = JSON.parse(readFileSync(arquivoDoPlanoAprovado(pastaDaAtividade, ambiente), 'utf8')) as Partial<PlanoAprovado>
+    return Array.isArray(p.passos) && p.passos.length && typeof p.em === 'string' ? { passos: p.passos, conferir: Array.isArray(p.conferir) ? p.conferir : [], porque: String(p.porque ?? ''), em: p.em } : null
+  } catch {
+    return null
+  }
 }
 
 /** 14/11: repositório → os ambientes de teste que a ficha diz servi-lo. Produção fica de fora (atividade não publica lá). */
@@ -6533,7 +6644,18 @@ function publicarCodigoDaAtividade(
   const lista = arquivos?.length ? arquivos.map((c) => relativo(c.trim().replace(/^\.?\//, ''))).filter(Boolean) : pendentesDasFases
   if (!lista.length) {
     const naBranch = git(alvo.pasta, ['log', '-1', '--oneline'])
-    return erro(`${onde}nenhum arquivo das fases de código ok tem mudança pendente — o código já está commitado (${naBranch.ok ? naBranch.saida : 'último commit não lido'}). Se só falta o push, chame de novo depois de commitar algo, ou siga: a branch já no origin é a que a fase de ambiente busca.`)
+    // 14/11 (ponto 2 da avaliação da semana): o dev já tinha commitado (7.6a, 7.5: "a branch não está no origin") e esta ferramenta só
+    // dizia "chame de novo depois de commitar algo" — o Jean empurrou a branch à mão duas vezes. Sem nada a commitar, ela faz só o push.
+    const noOrigin = git(alvo.pasta, ['ls-remote', '--heads', 'origin', alvo.branch])
+    if (noOrigin.ok && noOrigin.saida.trim()) git(alvo.pasta, ['fetch', 'origin', alvo.branch])
+    const naFrente = noOrigin.ok && noOrigin.saida.trim() ? git(alvo.pasta, ['rev-list', '--count', `origin/${alvo.branch}..${alvo.branch}`]) : null
+    const faltaPush = noOrigin.ok && (!noOrigin.saida.trim() || (naFrente?.ok && Number(naFrente.saida.trim()) > 0))
+    if (faltaPush && !a.teste) {
+      const push = git(alvo.pasta, ['push', '-u', 'origin', alvo.branch])
+      if (!push.ok) return erro(`${onde}nada a commitar, e o push da branch FALHOU: \`git push -u origin ${alvo.branch}\`: ${push.saida || '(sem saída)'}. Não repita sem saber a causa: pedir_triagem com esta saída.`)
+      return { ok: true, mensagem: `${onde}nada novo a commitar (${naBranch.ok ? naBranch.saida : 'último commit não lido'}); a branch ${noOrigin.saida.trim() ? `estava ${naFrente?.saida.trim()} commit(s) à frente do origin` : 'não estava no origin'}: \`git push -u origin ${alvo.branch}\` — ok. A fase de ambiente já pode buscar a branch.` }
+    }
+    return erro(`${onde}nenhum arquivo das fases de código ok tem mudança pendente e a branch já está no origin, em dia — o código já está commitado e publicado (${naBranch.ok ? naBranch.saida : 'último commit não lido'}). Siga: a branch no origin é a que a fase de ambiente busca.`)
   }
   const foraDasFases = lista.filter((c) => !dasFases.some((d) => mesmoArquivoDaFase(c, d)))
   if (foraDasFases.length) {
@@ -7346,9 +7468,12 @@ export function criarFerramentasArquiteta(
   }
   /** Cartões de escrita solta (executar/enviar) por fase de ambiente em curso: chave `slug#fase`. Vive o processo da Arquiteta. */
   const escritasSoltas = new Map<string, number>()
+  // 14/11 (ponto 2): com várias fases de ambiente em curso (a 7.5 tinha a 4, a 10 e a 12), a conta ia sempre para a PRIMEIRA, e as fases
+  // novas nasciam com o teto gasto. Vale a que ficou em curso por último — a que a chamada está cumprindo.
   const chaveDaFaseDeAmbienteEmCurso = (): string | null => {
     const a = atividades.obterAtiva()
-    const f = a?.fases.find((x) => x.estado === 'em-curso' && x.tipo === 'ambiente')
+    const emCurso = (a?.fases ?? []).filter((x) => x.estado === 'em-curso' && x.tipo === 'ambiente')
+    const f = emCurso.reduce<(typeof emCurso)[number] | undefined>((ultima, x) => (!ultima || (x.emCursoDesdeIso ?? '') >= (ultima.emCursoDesdeIso ?? '') ? x : ultima), undefined)
     return a && f ? `${a.slug}#${f.numero}` : null
   }
   const recusaPorEscritaSolta = (ambiente: string, oQue: 'comando' | 'envio'): string | null => {
@@ -8178,7 +8303,7 @@ export function criarFerramentasArquiteta(
     if (problemaPorque) return recusa(problemaPorque)
     {
       const ativa = atividades.obterAtiva()
-      const antesDoReview = ativa ? recusaDePublicacaoAntesDoReview(ativa) : null
+      const antesDoReview = ativa ? recusaDePublicacaoAntesDoReview(ativa, lista) : null
       if (antesDoReview) return recusa(`recusado antes de perguntar ao Jean — nada foi enviado: ${antesDoReview}`)
     }
     let mod: ModuloDoPlano
@@ -8276,6 +8401,7 @@ export function criarFerramentasArquiteta(
       // 04/11 (item 12): o "ok" do índice é "os passos rodaram". A conferência que falha não desfaz a troca: a publicação das 00:25 ficou fora do
       // "No ar agora" do cartão de merge porque o grep da conferência saiu com código 1. Quem lê o resultado da conferência é o relato, abaixo.
       const passosRodaram = (r.passos as Array<{ ok?: unknown }>).every((p) => p.ok === true)
+      if (passosRodaram && a) guardarPlanoAprovado(a.pasta, ambiente, { passos: lista, conferir: conferencias, porque, em: new Date().toISOString() })
       const digitais = digitaisDosEnvios(lista.flatMap((p, i) => (p.tipo === 'enviar' ? [{ destino: p.destino ?? '', saida: String((r.passos as Array<{ saida?: unknown }>)[i]?.saida ?? '') }] : [])))
       registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, passosRodaram, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}), ...(Object.keys(digitais).length ? { digitais } : {}) })
       // 04/11 (item 4): trocar código num servidor com opcache sem revalidação não vale até o reload (a QA gastou 2 rodadas contra o código velho).
@@ -10548,6 +10674,23 @@ ${saida.value.resultado}`
             )
           }
           if (a.qa?.condicaoDaExtra) linhasDosAgentes.push(`Rodada extra liberada pelo Jean com a condição: "${a.qa.condicaoDaExtra.slice(0, 600)}"`)
+          // 14/11 (ponto 2): a régua do review final no plano — o que o review vai cobrar, para a Arquiteta pedir na fase e o techlead conferir.
+          if ((papelDaPerna().papel === 'arquiteta' && papelDaPerna().momento === 'plano') || papelDaPerna().papel === 'techlead') {
+            const repos = ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).filter((r) => !r.somenteLeitura).map((r) => ({ nome: r.nome, pasta: r.pasta })) : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta }]
+            const tocados = new Set(a.fases.map((f) => f.repositorio).filter(Boolean))
+            for (const r of repos.filter((x) => !tocados.size || tocados.has(x.nome) || !ehMultiRepo(opts.projeto))) {
+              const itens = checklistDoReviewCondensado(r.pasta)
+              if (itens.length) linhasDosAgentes.push(`Checklist do review final de ${r.nome} (o review cobra isto no fim; o plano já pede o que a mudança toca, como padrão da fase ou caso de teste):\n${itens.join('\n')}`)
+            }
+          }
+          // 14/11 (ponto 2): o kit de prova do legado — cada atividade reescrevia o script de leitura/escrita assinada e os corpos.
+          if (['techlead', 'qa', 'arquiteta'].includes(papelDaPerna().papel)) {
+            for (const k of copiarKitsDeProva(opts.projeto.pasta, a.pasta)) {
+              linhasDosAgentes.push(
+                `Kit de prova de "${k.ambiente}"${k.descricao ? ` (${k.descricao})` : ''}, já copiado em ${k.pasta}/: ${k.arquivos.join(', ')}. Use-o em vez de escrever script novo: envie com enviar_ao_ambiente (ou num plano de publicar_no_ambiente) e rode.${k.leia ? `\n${k.leia.slice(0, 1400)}` : ''}`
+              )
+            }
+          }
           if (papelDaPerna().papel === 'qa' && a.qa?.classificacoes?.length) {
             const daUltima = a.qa.classificacoes.filter((c) => c.rodada === a.qa!.rodada)
             if (daUltima.length) linhasDosAgentes.push(`A reprovação da rodada ${a.qa.rodada}, pela causa que o techlead achou: ${daUltima.map((c) => `${c.id} ${c.causa}${c.fase ? ` (corrigido na fase ${c.fase})` : ''}: ${c.evidencia.slice(0, 240)}`).join(' · ')}`)
@@ -11913,6 +12056,25 @@ ${saida.value.resultado}`
             .describe(`De 1 a ${MAXIMO_DE_CONFERENCIAS_DA_PUBLICACAO} conferências, rodadas só depois de TODOS os passos. Declare sempre: é o que prova que o site publicado responde e mostra a versão.`)
         },
         async ({ ambiente, porque, passos, conferir }) => publicarNoAmbienteComOk({ ambiente, porque, passos, conferir })
+      ),
+
+      // 14/11 (ponto 2 da avaliação da semana): 13 fases da semana de 09/11 só republicaram ou destravaram a entrega — cada uma com triagem,
+      // fase de ambiente e um plano reescrito à mão. A republicação refaz o último plano que rodou inteiro neste ambiente, pelo mesmo caminho
+      // (as mesmas guardas, o build de novo, o cartão quando a ficha pede).
+      tool(
+        'republicar_no_ambiente',
+        'REPUBLICA num ambiente o ÚLTIMO plano de publicação que rodou inteiro nesta atividade (os mesmos passos e conferências, pelo mesmo caminho de publicar_no_ambiente: as guardas, o build de novo, o reload, o cartão quando a ficha pede). Use depois de uma correção, quando a entrega diz que o que está no ar é anterior a uma fase de código — sem triagem e sem fase nova. Sem plano anterior neste ambiente, a resposta manda usar publicar_no_ambiente.',
+        {
+          ambiente: z.string().min(1).describe('O ambiente do plano a refazer (ex.: "homologacao").'),
+          porque: z.string().min(10).max(tetoComFolga(600)).describe('O que mudou desde a última publicação (as fases) — vai no cartão e na prova.')
+        },
+        async ({ ambiente, porque }) => {
+          const a = atividades.obterAtiva()
+          if (!a) return erro('sem atividade ativa')
+          const plano = lerPlanoAprovado(a.pasta, ambiente)
+          if (!plano) return erro(`nenhum plano de publicação rodou inteiro em "${ambiente}" nesta atividade — use publicar_no_ambiente com o plano da receita.`)
+          return publicarNoAmbienteComOk({ ambiente, porque: `Republicação (o plano das ${horaLocal(plano.em)}): ${porque}`, passos: planoParaRepublicar(plano.passos as PassoDoPlano[]), conferir: plano.conferir as ConferenciaDoPlano[] })
+        }
       ),
 
       tool(

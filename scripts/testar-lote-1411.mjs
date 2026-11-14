@@ -15,7 +15,7 @@
  *  (8) a triagem com o Jean reescreve o texto do critério no spec.json.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -234,6 +234,140 @@ console.log('\n(8) a triagem com o Jean reescreve o critério')
   const at = atividade('reescrever', { criterios: [{ id: 'C1', texto: 'velho' }] })
   at.svc.reescreverCriterios([{ id: 'C1', texto: 'a lista mostra os itens ativos' }], 'decisão do Jean na triagem t-2')
   ok('a atividade acompanha e o histórico registra', at.ler().criterios[0].texto === 'a lista mostra os itens ativos' && readFileSync(join(at.raiz, 'historico.md'), 'utf8').includes('Critério reescrito'))
+}
+
+// =====================================================================================================================================
+// Ponto 2 da avaliação da semana (fases que nascem depois do plano): as seis propostas, na ordem em que foram feitas.
+// =====================================================================================================================================
+const R = await empacotar('src/main/receitaDePublicacao.ts', 'receita.mjs')
+const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+const AMB = await empacotar('src/main/ambientes.ts', 'ambientes.mjs')
+
+/** Um projeto temporário com a ficha (`docs/.IA/environment/ambientes.json`) e o que mais o teste pedir. */
+function projetoComFicha(ambientes) {
+  const pasta = mkdtempSync(join(dir, 'projeto-'))
+  mkdirSync(join(pasta, 'docs', '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(pasta, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify(ambientes, null, 2))
+  return pasta
+}
+const teste05 = { host: 'servidor-de-teste', pasta: '/srv/teste05', branchBase: 'base' }
+
+console.log('\n(9) a triagem "jean" grava as fases e as pendências que vêm junto')
+{
+  const preparar = (nome) => {
+    const at = atividade(nome, { qa: { exigida: true, rodada: 0 }, fases: [faseOk(1)] })
+    E.abrirTriagem(at.raiz, { motivo: 'o legado recusa a data no formato ISO', bloqueia: true })
+    at.svc.abrirTriagem()
+    const ctx = { atividades: at.svc, validarTetos: () => null, emitir: () => {}, arquivosCitados: () => [] }
+    return { ...at, ctx }
+  }
+  const deps = { perguntouDepoisDe: () => true }
+  const comFase = preparar('jean-fase')
+  const r = G.responderTriagem(comFase.ctx, { decisao: 'jean', texto: 'O Jean decidiu converter a data para DD-MM-AAAA antes de enviar.', fases: [{ nome: 'Converter a data para o legado', instrucao: 'Converta a data de nascimento para DD-MM-AAAA antes do POST em ClienteCtrle.php.', teste: 'o POST manda 20-05-1990', atende: [] }] }, deps)
+  const a = comFase.ler()
+  ok('"jean" com fases: a fase entra no plano (antes era descartada sem aviso)', !r.erro && a.fases.length === 2 && a.fases[1].origem === 'triagem', JSON.stringify(r).slice(0, 400))
+  const comPend = preparar('jean-pend')
+  const p = G.responderTriagem(comPend.ctx, { decisao: 'jean', texto: 'O Jean adiou a máscara do telefone.', pendencias: [{ titulo: 'Máscara do telefone', motivo: 'o Jean adiou para a próxima', nivel: 'corrige' }] }, deps)
+  ok('"jean" com pendências: a pendência fica gravada', !p.erro && JSON.stringify(p).includes('p-1'), JSON.stringify(p).slice(0, 300))
+}
+
+console.log('\n(10) o plano que só prova não espera o review')
+{
+  const fases = [{ nome: 'Código da API', instrucao: 'x' }, { nome: 'Publicar na homologação', instrucao: 'publicar com a receita', tipo: 'ambiente' }]
+  const prova = [{ tipo: 'enviar', origem: '/home/x/atividades/a/provas/kit-teste05', destino: '/srv/teste05/prova/kit.novo' }, { tipo: 'comando', comando: 'php prova/kit/escrever-api.php --rota=clientes' }, { tipo: 'comando', comando: 'rm -rf prova/kit' }]
+  ok('plano de prova (script de provas/, rodar, apagar): não publica código', !R.planoPublicaCodigo(prova))
+  ok('...e passa pela trava do review antes de publicar', R.recusaDePublicacaoAntesDoReview({ fases }, prova) === null)
+  ok('plano com build: publica, e a trava segue', R.planoPublicaCodigo([{ tipo: 'build', repositorio: 'Web' }]) && !!R.recusaDePublicacaoAntesDoReview({ fases }, [{ tipo: 'build', repositorio: 'Web' }]))
+  ok('checkout no clone e mv de pasta publicam', R.planoPublicaCodigo([{ tipo: 'comando', comando: 'git checkout -B x origin/x' }]) && R.planoPublicaCodigo([{ tipo: 'comando', comando: 'mv v1 v1.pub07' }]))
+  ok('sem os passos (o push): a trava de sempre', !!R.recusaDePublicacaoAntesDoReview({ fases }))
+  const at = atividade('revisao-com-prova', { fases: [faseOk(1), { numero: 2, nome: 'Prova no teste05', instrucao: 'rodar o POST', teste: 'x', depende: [], tentativa: 1, estado: 'em-curso', tipo: 'ambiente' }, { numero: 3, nome: 'Publicar na homologação', instrucao: 'publicar com a receita', teste: 'x', depende: [], tentativa: 1, estado: 'pendente', tipo: 'ambiente' }] })
+  const e = at.svc.entregarParaRevisao()
+  ok('fase de AMBIENTE em curso não prende a entrega à revisão', e.ok && at.ler().estado === 'revisao', e.mensagem)
+}
+
+console.log('\n(11) o kit de prova do legado')
+{
+  const pasta = projetoComFicha({ teste05: { ...teste05, kitDeProva: { pasta: 'kit-prova-teste05', descricao: 'api/v1 assinada' } } })
+  const kit = join(pasta, 'docs', '.IA', 'environment', 'kit-prova-teste05')
+  mkdirSync(kit)
+  writeFileSync(join(kit, 'escrever-api.php'), '<?php // escrita assinada\n')
+  writeFileSync(join(kit, 'LEIA.md'), '# Kit\nUse escrever-api.php para POST e PUT.\n')
+  ok('a ficha aceita kitDeProva', AMB.lerAmbientes(pasta).teste05.kitDeProva?.pasta === 'kit-prova-teste05')
+  const ruim = projetoComFicha({ teste05: { ...teste05, kitDeProva: { pasta: '../fora' } } })
+  let recusou = false
+  try { AMB.lerAmbientes(ruim) } catch { recusou = true }
+  ok('kitDeProva com ".." é recusado', recusou)
+  const at = atividade('kit', {})
+  const copiados = A.copiarKitsDeProva(pasta, at.raiz)
+  ok('o kit vai para provas/kit-<ambiente>/ da atividade, com o LEIA.md', copiados[0]?.pasta === 'provas/kit-teste05' && existsSync(join(at.raiz, 'provas', 'kit-teste05', 'escrever-api.php')) && copiados[0].leia.includes('POST e PUT'), JSON.stringify(copiados))
+  ok('a regra "grava no legado": POST na api/v1 e "gravar no Ctrl-e" casam; Ctrle7Api não', S.RE_GRAVA_NO_LEGADO.test('Faça o POST /clientes na api/v1 com o corpo novo') && S.RE_GRAVA_NO_LEGADO.test('gravar o cliente no Ctrl-e') && !S.RE_GRAVA_NO_LEGADO.test('PUT /clientes no Ctrle7Api'))
+  ok('o arquivo:linha do método do legado é reconhecido', S.RE_ARQUIVO_LINHA_DO_LEGADO.test('valida em includes/classes/ctrle7.class.php:812') && !S.RE_ARQUIVO_LINHA_DO_LEGADO.test('valida no legado'))
+  // acrescentar_fase numa atividade de um projeto com kit: a fase que grava no legado sem o método citado é recusada.
+  const home = mkdtempSync(join(dir, 'home-kit-'))
+  const raiz = join(home, 'atividades', 'lab-2026-11-14-legado')
+  mkdirSync(raiz, { recursive: true })
+  writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug: 'lab-2026-11-14-legado', apelido: 'lab', titulo: 'legado', objetivo: 'x', estado: 'executando', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [faseOk(1)] }))
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta }, aoMudar: () => {} })
+  const sem = svc.acrescentarFases([{ nome: 'Gravar o cliente', instrucao: 'Faça o POST /clientes na api/v1 com a data de nascimento.', teste: 'x', origem: 'techlead' }], 'x')
+  ok('fase que grava no legado sem o método citado: recusada, dizendo o que citar', !sem.ok && sem.mensagem.includes('arquivo.php:linha'), sem.mensagem)
+  const com = svc.acrescentarFases([{ nome: 'Gravar o cliente', instrucao: 'Faça o POST /clientes na api/v1; a data segue a validação de ctrle7.class.php:812 (DD-MM-AAAA).', teste: 'x', origem: 'techlead' }], 'x')
+  ok('...com o arquivo:linha: aceita', com.ok, com.mensagem)
+}
+
+console.log('\n(12) medição e republicação pela plataforma')
+{
+  const fases = [{ numero: 1, nome: 'api', estado: 'ok', repositorio: 'Api', arquivosTocados: ['Api/app/X.php'], concluidaEmIso: '2026-11-14T10:00:00Z' }]
+  ok('suíte da plataforma depois da última fase: cobre', F.suiteDaPlataformaCobre({ fases, suitesMedidas: [{ repositorio: 'Api', em: '2026-11-14T10:20:00Z', comando: 'x', codigo: 1, ms: 1, resumo: '' }] }))
+  ok('suíte medida ANTES da última fase: não cobre', !F.suiteDaPlataformaCobre({ fases, suitesMedidas: [{ repositorio: 'Api', em: '2026-11-14T09:00:00Z', comando: 'x', codigo: 0, ms: 1, resumo: '' }] }))
+  const pendente = F.suiteDoReviewPendente({ fases, suiteDoReview: { estado: 'nao-rodada', texto: 'docker recusado', em: '2026-11-14T10:05:00Z' }, pendencias: [], suitesMedidas: [{ repositorio: 'Api', em: '2026-11-14T10:20:00Z', comando: 'x', codigo: 0, ms: 1, resumo: '' }] }, 'pendente-ou-ok')
+  ok('review sem suíte, mas a plataforma mediu: nada de fase de medição', pendente === null, pendente)
+  const sem = F.suiteDoReviewPendente({ fases, suiteDoReview: { estado: 'nao-rodada', texto: 'docker recusado', em: '2026-11-14T10:05:00Z' }, pendencias: [] }, 'pendente-ou-ok')
+  ok('...sem medida da plataforma: a trava de antes', !!sem && sem.includes('FASE DE MEDIÇÃO'))
+  const plano = [{ tipo: 'build', repositorio: 'Web' }, { tipo: 'comando', comando: 'mv 6.6.0 6.6.0.pub07' }, { tipo: 'comando', comando: 'mv 6.6.0.novo 6.6.0' }, { tipo: 'comando', comando: 'rm -rf 6.6.0.pub06' }]
+  const novo = R.planoParaRepublicar(plano)
+  ok('republicar: o backup ganha a letra seguinte e o rm de backup antigo sai', novo.length === 3 && novo[1].comando === 'mv 6.6.0 6.6.0.pub07b' && novo[2].comando === 'mv 6.6.0.novo 6.6.0', JSON.stringify(novo))
+  ok('...e de novo: pub07b vira pub07c', R.planoParaRepublicar(novo)[1].comando === 'mv 6.6.0 6.6.0.pub07c')
+  const pasta = mkdtempSync(join(dir, 'plano-'))
+  A.guardarPlanoAprovado(pasta, 'homologacao', { passos: plano, conferir: [{ tipo: 'url', url: 'https://x' }], porque: 'publicar', em: '2026-11-14T10:00:00Z' })
+  ok('o plano que rodou fica guardado por ambiente', A.lerPlanoAprovado(pasta, 'homologacao')?.passos.length === 4 && A.lerPlanoAprovado(pasta, 'teste05') === null)
+}
+
+console.log('\n(13) os casos do plano chegam à fase')
+{
+  const casos = T.casosPedidosNoPlano('Casos: (a) CPF válido grava; (b) CPF inválido recusa (c) CNPJ válido grava, (d) CNPJ inválido recusa (e) vazio recusa (f) com máscara grava (g) repetido avisa. Passou: 7 casos')
+  ok('lista "(a) … (g)" vira 7 casos (antes, 3)', casos.length === 7 && casos[0].startsWith('CPF válido') && casos[6].startsWith('repetido'), JSON.stringify(casos))
+  ok('lista com ";" segue igual', T.casosPedidosNoPlano('Casos: grava o CPF; recusa o inválido; avisa o repetido').length === 3)
+  const diff = ['+++ b/tests/ClienteTest.php', "+    public function test_cpf_valido_grava(): void", "+    it('recusa o cpf inválido', function () {"].join('\n')
+  const dec = (situacao, outros) => ({ situacao, arquivo: 'tests/ClienteTest.php', caso: 'test_cpf_valido_grava', outros })
+  ok('caso decidido que está no arquivo dele no diff: nada falta', T.casosDecididosForaDoDiff(dec('novo', [{ arquivo: 'tests/ClienteTest.php', caso: 'recusa o cpf inválido' }]), diff).length === 0)
+  ok('caso decidido que não está no arquivo dele: é cobrado', T.casosDecididosForaDoDiff(dec('estendido', [{ arquivo: 'tests/ClienteTest.php', caso: 'avisa o repetido' }]), diff).join() === 'avisa o repetido')
+  ok('o arquivo do caso fora do diff: nada é cobrado (não há como julgar)', T.casosDecididosForaDoDiff(dec('novo', [{ arquivo: 'tests/OutroTest.php', caso: 'avisa o repetido' }]), diff).length === 0)
+  ok('ja-coberto e sem diff: nada é cobrado', !T.casosDecididosForaDoDiff({ situacao: 'ja-coberto', arquivo: 'tests/ClienteTest.php', caso: 'x' }, diff).length && !T.casosDecididosForaDoDiff(dec('novo', []), null).length)
+}
+
+console.log('\n(14) o achado num arquivo da fase se corrige na fase')
+{
+  const achados = [
+    { nivel: 'corrige', oQue: 'o nome do método não segue o padrão', onde: 'app/Services/Cliente.php:40' },
+    { nivel: 'corrige', oQue: 'arquivo de outra fase', onde: 'app/Outro.php:3' },
+    { nivel: 'nit', oQue: 'vírgula', onde: 'app/Services/Cliente.php:2' }
+  ]
+  const naFase = T.achadosNosArquivosDaFase(achados, ['Ctrle7Api/app/Services/Cliente.php'])
+  ok('só o [corrige] num arquivo que a fase tocou (pelo caminho no repositório)', naFase.length === 1 && naFase[0].oQue.startsWith('o nome do método'), JSON.stringify(naFase))
+  const at = atividade('ajuste', { fases: [{ numero: 1, nome: 'serviço', instrucao: 'x', teste: 'x', depende: [], tentativa: 2, estado: 'pendente' }] })
+  at.svc.devolverTentativaDoAjuste(1)
+  const f = at.ler().fases[0]
+  ok('o ajuste devolve a tentativa e conta o ajuste', f.tentativa === 1 && f.ajustesNaFase === 1, JSON.stringify(f))
+}
+
+console.log('\n(15) a régua do review no plano')
+{
+  const repo = mkdtempSync(join(dir, 'repo-'))
+  mkdirSync(join(repo, 'skills', 'code-review-repo'), { recursive: true })
+  writeFileSync(join(repo, 'skills', 'code-review-repo', 'SKILL.md'), ['# Code review', '', '## Checklist do projeto', '', '1. Rota nova entra no grupo fechado — `grep` → seguranca.md', '2. Tipo mudado atualiza as fixtures → testes.md', '', '## O que ler antes', '', '1. não entra'].join('\n'))
+  const itens = A.checklistDoReviewCondensado(repo)
+  ok('o checklist vem condensado na primeira frase de cada item, só da seção "Checklist do projeto"', itens.length === 2 && itens[0] === '1. Rota nova entra no grupo fechado' && itens[1] === '2. Tipo mudado atualiza as fixtures', JSON.stringify(itens))
+  ok('repositório sem a skill: nada', A.checklistDoReviewCondensado(mkdtempSync(join(dir, 'vazio-'))).length === 0)
 }
 
 console.log(`\n${total - falhas}/${total} passaram`)

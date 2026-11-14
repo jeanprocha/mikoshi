@@ -98,7 +98,7 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .array(FASE_DA_TRIAGEM)
     .optional()
     .describe(
-      'Com decisao "fase": as fases a acrescentar (origem triagem), na ordem em que o techlead as roda.'
+      'Com decisao "fase" — ou "jean", quando a resposta dele pede fase: as fases a acrescentar (origem triagem), na ordem em que o techlead as roda.'
     ),
   pendencias: z
     .array(
@@ -117,7 +117,7 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     )
     .optional()
     .describe(
-      'Com decisao "pendencia": o que fica para o fechamento. Sem atividade nova ainda — o fechamento decide o que vira atividade (registrar_pendencias).'
+      'Com decisao "pendencia" — ou "jean", quando a resposta dele adia algo: o que fica para o fechamento. Sem atividade nova ainda — o fechamento decide o que vira atividade (registrar_pendencias).'
     ),
   texto: z
     .string()
@@ -353,7 +353,12 @@ export function responderTriagem(
         if (d.dispensou) qaDispensada = true
       }
     }
-  } else if (args.decisao === 'fase') {
+  }
+  // 14/11 (ponto 2 da avaliação da semana): a decisão "jean" descartava as `fases` e as `pendencias` que vinham junto, sem avisar — a
+  // resposta do Jean que pedia uma fase custava outra triagem (7.6a t-4, 7.5 t-4). Com "jean", elas são gravadas como numa "fase"/"pendencia".
+  const comFases = args.decisao === 'fase' || (args.decisao === 'jean' && (args.fases?.length ?? 0) > 0)
+  const comPendencias = args.decisao === 'pendencia' || (args.decisao === 'jean' && (args.pendencias?.length ?? 0) > 0)
+  if (comFases) {
     const fases = args.fases ?? []
     if (!fases.length)
       return recusa(
@@ -424,7 +429,8 @@ export function responderTriagem(
     const substituidas = daQa.filter((f) => destinos.get(f.numero) === 'substituida').map((f) => f.numero)
     for (const n of substituidas) ctx.atividades.marcarFaseSubstituida(n, numeros)
     if (substituidas.length) avisoDoPlano = `${avisoDoPlano} Fase(s) da QA ${substituidas.join(', ')} substituída(s) pelas fases ${numeros.join(', ')}: não roda(m); feche-a(s) com julgar_fase ja_existia: true depois delas.`.trim()
-  } else {
+  }
+  if (comPendencias) {
     const pendencias = args.pendencias ?? []
     if (!pendencias.length)
       return recusa(
