@@ -12,6 +12,7 @@
  *  (4) o critério revisto depois do ok da SPEC não derruba o ok: o cartão do plano o mostra e o ok do plano regrava o spec.json; o SPEC.md
  *      fica com uma versão por seção antes do ok; a entrega à QA confere o spec.json.
  *  (A mudança 5, o fim de turno sem cartão em qa/revisao, está em testar-agentes-pernas.mjs, que carrega a ponte.)
+ *  (5) ponto 4 (docs/AVALIACAO-PONTO-4-ROTULOS.md): o motivo da publicação não provada, que vira o evento de alarme da web.
  */
 import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -174,6 +175,20 @@ console.log('\n(4) o critério revisto segue até o spec.json')
   ok('depois do ok, acrescenta (o cartão do plano mostra o que entrou depois do ok pelo tamanho)', w.spec().includes('antes') && w.spec().includes('depois'))
   const v = S.semAsVersoesAnteriores('# SPEC\n\n## A (10:00)\n\num\n## B (10:01)\n\ndois\n## A (10:02)\n\ntrês\n### sub de A\nx\n## C (10:03)\n\nquatro\n', 'A')
   ok('semAsVersoesAnteriores: tira todas as versões da seção, com o subtítulo, e deixa as outras', v.tirados.length === 2 && !v.fica.includes('um') && !v.fica.includes('três') && !v.fica.includes('sub de A') && v.fica.includes('dois') && v.fica.includes('quatro'), JSON.stringify(v))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Ponto 4 (docs/AVALIACAO-PONTO-4-ROTULOS.md): a publicação não provada vira evento, que a web mostra como alarme.
+console.log('\n(5) ponto 4: a publicação não provada tem motivo')
+{
+  const passo = (n, estado, rotulo = `passo ${n}`) => ({ n, estado, rotulo, ok: estado === 'rodou' })
+  ok('tudo rodou e as conferências passaram: provada (null)', A.motivoDaPublicacaoNaoProvada({ passos: [passo(1, 'rodou')], conferencias: [passo(1, 'rodou', 'GET /versao')] }) === null)
+  ok('sem conferência declarada: null (a resposta já manda conferir)', A.motivoDaPublicacaoNaoProvada({ passos: [passo(1, 'rodou')], conferencias: [] }) === null)
+  ok('recusado pela guarda: null (nada rodou)', A.motivoDaPublicacaoNaoProvada({ recusado: true, passos: [], conferencias: [] }) === null)
+  ok('a VPN não subiu', A.motivoDaPublicacaoNaoProvada({ vpn: 'openvpn3 falhou', passos: [passo(1, 'nao-rodou')], conferencias: [] })?.startsWith('a VPN do projeto não subiu'))
+  ok('o passo que falhou, com o rótulo', A.motivoDaPublicacaoNaoProvada({ passos: [passo(1, 'rodou'), passo(2, 'falhou', 'npm run build'), passo(3, 'nao-rodou')], conferencias: [passo(1, 'nao-rodou')] }) === 'o passo 2 falhou (npm run build) e o plano parou')
+  const conf = { n: 2, estado: 'rodou', rotulo: 'GET /versao', ok: false }
+  ok('a conferência que falhou (rodou, mas não bateu)', A.motivoDaPublicacaoNaoProvada({ passos: [passo(1, 'rodou')], conferencias: [passo(1, 'rodou'), conf] }) === 'os passos rodaram, mas a conferência 2 falhou (GET /versao)')
 }
 
 console.log(`\n${total - falhas}/${total} casos passaram`)

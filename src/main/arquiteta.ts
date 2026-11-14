@@ -3596,6 +3596,22 @@ const fimDaSaida = (s: string, max: number): string => (s.length > max ? `…${s
 /** F2: da saída de um build, a CABEÇA (o que rodou, a versão do vite) e a CAUDA (o erro, o resumo do dist) — o meio fica na prova. */
 const cabecaECauda = (s: string, max: number): string => (s.length > max ? `${s.slice(0, Math.floor(max / 3))}\n… (${s.length - max} caracteres omitidos; a saída inteira está na prova) …\n${s.slice(-Math.floor((2 * max) / 3))}` : s)
 
+/**
+ * 14/11 (ponto 4 da avaliação da semana, docs/AVALIACAO-PONTO-4-ROTULOS.md): por que a publicação NÃO está provada — a VPN, o passo que
+ * falhou ou a conferência que falhou —, para o evento `publicacao-nao-provada` que a web mostra como alarme. Na semana de 09/11 foram 12 de
+ * 67 publicações, e nenhuma virou aviso: o resultado ficava só na resposta da ferramenta. `null` quando provada, ou sem conferência
+ * declarada (aí a resposta já manda conferir). Pura.
+ */
+export function motivoDaPublicacaoNaoProvada(r: { recusado?: boolean; vpn?: string; passos: ReadonlyArray<Pick<ResultadoDoItem, 'n' | 'estado' | 'rotulo'>>; conferencias: ReadonlyArray<Pick<ResultadoDoItem, 'n' | 'estado' | 'rotulo' | 'ok'>> }): string | null {
+  if (r.recusado) return null
+  if (r.vpn) return `a VPN do projeto não subiu e nenhum passo rodou (${r.vpn.slice(0, 160)})`
+  const passo = r.passos.find((p) => p.estado === 'falhou')
+  if (passo) return `o passo ${passo.n} falhou (${passo.rotulo.slice(0, 160)}) e o plano parou`
+  const conferencia = r.conferencias.find((c) => c.estado === 'falhou' || (c.estado === 'rodou' && !c.ok))
+  if (conferencia) return `os passos rodaram, mas a conferência ${conferencia.n} falhou (${conferencia.rotulo.slice(0, 160)})`
+  return null
+}
+
 /** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
 function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }): string {
   const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
@@ -8558,6 +8574,9 @@ export function criarFerramentasArquiteta(
       `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}`}\n`
     )
     const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
+    // 14/11 (ponto 4): a publicação não provada vira alarme na web (o resultado da ferramenta não vira linha do chat).
+    const naoProvada = motivoDaPublicacaoNaoProvada(r)
+    if (naoProvada) opts.emitir({ event: 'publicacao-nao-provada', ator: atorDaSessao(), ambiente, motivo: naoProvada })
     opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
     return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
   }
@@ -11848,6 +11867,9 @@ ${saida.value.resultado}`
               ? {
                   antesDeAbrir: (validados) => {
                     const v = avaliarLimiteDeProvas(historicoDaRodada, validados, { provas: TETOS_DOS_AGENTES.provasDeTelaPorRodada, falhasNoMesmoPasso: TETOS_DOS_AGENTES.falhasNoMesmoPassoDeTela, falhasNaRodada: TETOS_DOS_AGENTES.falhasNaRodadaDeTela })
+                    // 14/11 (ponto 4): a pausa do teto de falhas da QA vira evento (era só o texto da recusa) — a web a mostra na Linha de passos
+                    // e a medição a conta (13 vezes em 12 atividades no muro antigo).
+                    if (!v.ok) opts.emitir({ event: 'qa-pausa-de-tela', ator: atorDaSessao(), motivo: v.motivo.slice(0, 300) })
                     return v.ok ? null : v.motivo
                   }
                 }
