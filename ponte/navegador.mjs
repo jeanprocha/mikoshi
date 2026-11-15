@@ -38,6 +38,8 @@ import {
   mascararObjeto,
   mascararTexto,
   entreAspasComEspacosMarcados,
+  formatarCamposLidos,
+  conferePorTextoOuAtributos,
   mascararUrl,
   montarResumo,
   montarTextoPorCamadas,
@@ -446,6 +448,67 @@ async function lerATelaPorCamadas(pagina) {
 const textoDe = async (pagina, alvo) => (await lerDe(pagina, alvo)).texto
 
 /**
+ * Roda NO NAVEGADOR (serializada ao `evaluate`: não usa nada de fora). 15/11 (avaliação de 14/11, itens 4.5 e 4.6): os campos de
+ * formulário dentro de `raiz` com o valor atual (rótulo, valor, tipo) e os textos de `aria-label`/`title` de `raiz` e do que há dentro.
+ * Senha, hidden, file e botões ficam de fora; só o que está visível.
+ */
+function coletarNoNavegador(raiz) {
+  const base = raiz ?? document.body
+  const existe = (el) => {
+    const st = getComputedStyle(el)
+    return st.display !== 'none' && st.visibility !== 'hidden' && (el.offsetWidth > 0 || el.offsetHeight > 0 || el.getClientRects().length > 0)
+  }
+  const limpo = (x) => String(x ?? '').replace(/s+/g, ' ').trim().slice(0, 80)
+  const rotuloDe = (campo) => {
+    const porId = campo.id ? document.querySelector('label[for="' + CSS.escape(campo.id) + '"]') : null
+    const rotulo = porId ?? campo.closest('label')
+    let texto = ''
+    if (rotulo) {
+      const copia = rotulo.cloneNode(true)
+      for (const c of copia.querySelectorAll('input, select, textarea')) c.remove()
+      texto = copia.textContent
+    }
+    return limpo(texto || campo.getAttribute('aria-label') || campo.placeholder || campo.name || campo.id)
+  }
+  const candidatos = base.matches?.('input, select, textarea') ? [base] : []
+  candidatos.push(...base.querySelectorAll('input, select, textarea'))
+  const campos = []
+  for (const c of candidatos) {
+    const tipo = (c.type || '').toLowerCase()
+    if (['password', 'hidden', 'file', 'submit', 'button', 'reset', 'image'].includes(tipo)) continue
+    if (!existe(c)) continue
+    if (c.tagName === 'SELECT') {
+      const opcoes = [...c.selectedOptions].map((o) => o.textContent)
+      campos.push({ rotulo: rotuloDe(c), valor: opcoes.join(', '), tipo: 'select' })
+    } else if (tipo === 'checkbox' || tipo === 'radio') {
+      campos.push({ rotulo: rotuloDe(c), valor: c.checked ? 'marcado' : 'desmarcado', tipo: 'caixa' })
+    } else {
+      campos.push({ rotulo: rotuloDe(c), valor: c.value ?? '', tipo: 'texto' })
+    }
+  }
+  const rotulos = []
+  const marcados = base.matches?.('[aria-label], [title]') ? [base] : []
+  marcados.push(...base.querySelectorAll('[aria-label], [title]'))
+  for (const el of marcados) {
+    for (const nome of ['aria-label', 'title']) {
+      const v = el.getAttribute(nome)
+      if (v && v.trim()) rotulos.push(v.trim())
+    }
+  }
+  return { campos, atributos: rotulos.join('\n') }
+}
+
+/** O que `coletarNoNavegador` achou no alvo (ou na página inteira, sem alvo). Nunca lança: sem coleta, nada é acrescentado. */
+async function coletarDe(pagina, alvo) {
+  try {
+    if (!alvo) return await pagina.evaluate(coletarNoNavegador, null)
+    return await visiveis(pagina, alvo).first().evaluate(coletarNoNavegador)
+  } catch {
+    return { campos: [], atributos: '' }
+  }
+}
+
+/**
  * Roda NO NAVEGADOR (vai serializada ao `evaluate`, por isso não usa nada de fora). `raiz` nula: a página inteira; um elemento: só
  * ele e o que está dentro dele (`medir` com `alvo` e `semRolagem`), e aí a largura da página não conta.
  */
@@ -612,7 +675,12 @@ async function executarPasso(ctx, p) {
       // Espaço colapsado como antes; a quebra entre as camadas ([camada sobreposta] / [principal] / [resto da tela]) fica.
       const lido = mascararTexto(String(bruto).replace(/[ \t\r]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim(), ctx.segredos).slice(0, MAX_TEXTO_LIDO)
       // D3: `camada` só existe na leitura da tela inteira — o resumo diz "camada sobreposta: N caracteres".
-      return { lido: lido || '(vazio)', ...(camada !== undefined ? { camada } : {}) }
+      // 15/11 (4.5): os valores dos campos do alvo vão depois do texto — o texto visível não os traz.
+      const { campos } = await coletarDe(pagina, p.alvo)
+      const doForm = formatarCamposLidos(campos, ctx.segredos)
+      // O resumo corta o texto lido em MAX_TEXTO_LIDO: o texto visível cede o lugar, os campos não.
+      const texto = lido.slice(0, Math.max(500, MAX_TEXTO_LIDO - doForm.length - 1))
+      return { lido: [texto || '(vazio)', doForm].filter(Boolean).join('\n'), ...(camada !== undefined ? { camada } : {}) }
     }
     case 'janela': {
       // 10/11: vale para os passos seguintes, na mesma página (o layout responde ao resize como no navegador de verdade).
@@ -673,14 +741,18 @@ async function executarPasso(ctx, p) {
       const fim = Date.now() + Math.min(p.ms ?? 5000, ctx.restante())
       let visivel = ''
       let ehCampo = false
+      let atributos = ''
       do {
         try {
           ;({ texto: visivel, ehCampo } = await lerDe(ctx.atual(), p.alvo))
+          // 15/11 (4.6): texto que só existe em aria-label/title (botão de ícone) também confere.
+          atributos = ehCampo ? '' : (await coletarDe(ctx.atual(), p.alvo)).atributos
         } catch {
           visivel = ''
           ehCampo = false
+          atributos = ''
         }
-        const confere = textoConfere(visivel, p.texto, { exato: p.exato === true, ehCampo })
+        const confere = conferePorTextoOuAtributos(visivel, atributos, p.texto, { exato: p.exato === true, ehCampo })
         // `ausente`: passa na primeira leitura em que o texto não está (o botão some depois da resposta do servidor).
         if (p.ausente ? !confere : confere) return p.ausente ? { detalhe: `${JSON.stringify(p.texto)} não está na tela` } : {}
         await dormir(250)

@@ -110,6 +110,12 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
           .string()
           .optional()
           .describe('Só em "falhou": o que o critério da SPEC manda aparecer.'),
+        falha_aceita: z
+          .string()
+          .optional()
+          .describe(
+            'Só em "passou" cuja prova tem passo FALHOU no resumo.md: por que o passo que falhou não era o que o critério pede (ex.: "o passo 12 conferia CEP no card inteiro; o formulário não abriu, o que prova o C1"). Sem isso, "passou" com prova que falhou é recusado.'
+          ),
         porque: z
           .string()
           .optional()
@@ -178,6 +184,7 @@ type EntradaDoVeredito = {
     oQueVi?: string
     esperava?: string
     porque?: string
+    falha_aceita?: string
   }>
   notas?: Array<{
     nivel: (typeof NIVEIS_DE_ACHADO)[number]
@@ -236,6 +243,28 @@ export function tiposDaProva(pastaDaAtividade: string, prova: string): Array<'te
   if (tipo !== 'tela') return tipo ? [tipo] : []
   const rel = prova.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
   return existsSync(join(resolve(pastaDaAtividade, rel), 'respostas-api.json')) ? ['tela', 'api'] : ['tela']
+}
+
+/**
+ * 15/11 (avaliação de 14/11, item 3.2): o C1 saiu "passou" citando uma prova cujo resumo.md dizia "passo 12 · conferir … → FALHOU", e
+ * ninguém explicou a falha. As linhas de passo que falharam nas pastas `provas/tela-*` citadas (as de API não têm resumo de passos).
+ */
+export function passosQueFalharamNaProva(pastaDaAtividade: string, prova: string): Array<{ pasta: string; linha: string }> {
+  const achados: Array<{ pasta: string; linha: string }> = []
+  for (const pedaco of pedacosDaProva(prova)) {
+    const rel = pedaco.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+    if (!/^provas\/tela-[\w-]+$/.test(rel)) continue
+    let resumo = ''
+    try {
+      resumo = readFileSync(join(resolve(pastaDaAtividade, rel), 'resumo.md'), 'utf8')
+    } catch {
+      continue
+    }
+    for (const linha of resumo.split(/\r?\n/)) {
+      if (/^\s*(?:passo|login) \d+ · .* → FALHOU\b/.test(linha)) achados.push({ pasta: rel, linha: linha.trim().replace(/\s+/g, ' ').slice(0, 260) })
+    }
+  }
+  return achados
 }
 
 /**
@@ -356,20 +385,42 @@ export function linhasDosCriteriosParaAQa(
 }
 
 /**
- * D5 (rodada 0 da REIN): a nota `[bloqueia]` falsa da rodada 1 ("a doca não renderiza") sobreviveu ao veredito aprovado da rodada 2 e
- * travou o techlead e a conclusão. Com o veredito APROVADO, as notas `[bloqueia]`/`[corrige]` da QA de rodadas anteriores que a nova
- * rodada NÃO repetiu ganham destino `superada:rodada-N` — saem da fila aberta (o techlead e o `concluir_atividade` leem só o que não tem
- * destino). "Repetiu" é por texto normalizado (mesmo `oQue`, sem caixa nem espaço repetido). Devolve os ids fechados.
+ * Os critérios (C1, C2…) que um texto cita, em maiúsculas e sem repetir. A nota da QA não tem campo de critério: quem a escreve cita
+ * o critério no `oQue`/`onde` ("C2: …"), e é por essa citação que a rodada seguinte sabe se o retestou.
  */
-export function fecharNotasSuperadasDaQa(pastaDaAtividade: string, rodada: number, notasDaRodada: ReadonlyArray<{ oQue: string }>, desdeIso: string): string[] {
+export function criteriosCitadosNoTexto(texto: string): string[] {
+  return [...new Set([...texto.matchAll(/(?<![\w-])C(\d{1,3})(?![\w-])/gi)].map((m) => `C${m[1]}`))]
+}
+
+/**
+ * D5 (rodada 0 da REIN): a nota `[bloqueia]` falsa da rodada 1 ("a doca não renderiza") sobreviveu ao veredito aprovado da rodada 2 e
+ * travou o techlead e a conclusão. Com o veredito APROVADO, a nota `[bloqueia]`/`[corrige]` da QA de rodada anterior ganha destino
+ * `superada:rodada-N` (sai da fila aberta) SÓ quando a nova rodada a superou de fato.
+ *
+ * 15/11 (avaliação de 14/11, item 3.2): a nota "GET /clientes/busca devolve 500" foi fechada como superada pela rodada 2, que só retestou
+ * o C2 — e a nota não era do C2; o 500 sumiu sem ninguém ver. Agora a nota só é superada quando (a) cita ao menos um critério e (b) TODOS
+ * os critérios que ela cita foram retestados e passaram NESTA rodada (`criteriosRetestados`: os que vieram na chamada, não os herdados),
+ * e (c) a rodada não a repetiu (mesmo `oQue`, sem caixa nem espaço repetido). Nota sem critério citado continua aberta e vai ao
+ * fechamento, onde o `concluir_atividade` a cobra. Devolve os ids fechados.
+ */
+export function fecharNotasSuperadasDaQa(
+  pastaDaAtividade: string,
+  rodada: number,
+  notasDaRodada: ReadonlyArray<{ oQue: string }>,
+  desdeIso: string,
+  criteriosRetestados: readonly string[] = []
+): string[] {
   const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase()
   const repetidas = new Set(notasDaRodada.map((n) => norm(n.oQue)))
+  const retestados = new Set(criteriosRetestados.map((c) => c.trim().toUpperCase()))
   const fechados: string[] = []
   for (const achado of listarAchados(pastaDaAtividade, { soAbertos: true, origem: 'qa' })) {
     if (achado.nivel !== 'bloqueia' && achado.nivel !== 'corrige') continue
     // Só as de rodadas ANTERIORES: as desta rodada entraram depois de `desdeIso`.
     if (Date.parse(achado.em) >= Date.parse(desdeIso)) continue
     if (repetidas.has(norm(achado.oQue))) continue
+    const citados = criteriosCitadosNoTexto(`${achado.oQue} ${achado.onde}`)
+    if (!citados.length || !citados.every((c) => retestados.has(c))) continue
     const r = marcarDestinoDoAchado(pastaDaAtividade, achado.id, `superada:rodada-${rodada}`)
     if (r.ok) fechados.push(achado.id)
   }
@@ -722,6 +773,19 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
         ': confira os ids — cada critério leva a prova do tipo que o spec.json diz (provaPor), na ordem da SPEC. Nada foi gravado.'
     )
   }
+  // 15/11 (avaliação de 14/11, item 3.2): "passou" com prova que tem passo FALHOU no resumo.md só vale com `falha_aceita` (o porquê).
+  const semExplicacao = args.criterios
+    .filter((c) => c.resultado === 'passou' && c.prova && (c.falha_aceita ?? '').trim().length < 20)
+    .map((c) => ({ c, falhas: passosQueFalharamNaProva(a.pasta, c.prova!) }))
+    .filter((x) => x.falhas.length > 0)
+  if (semExplicacao.length) {
+    return recusa(
+      semExplicacao
+        .map(({ c, falhas }) => `${c.id} "passou" com a prova ${falhas[0].pasta}, mas o resumo.md dela tem passo que FALHOU: "${falhas[0].linha}"${falhas.length > 1 ? ` (e mais ${falhas.length - 1})` : ''}`)
+        .join('; ') +
+        '. Duas saídas: (1) cite outra prova em que o critério passou limpo (rode de novo o que ele pede); ou (2) mantenha esta prova e diga em `falha_aceita` por que o passo que falhou não era o que o critério pede (ex.: "o passo 12 conferia CEP no card inteiro; o formulário não abriu, o que prova o C1"). Nada foi gravado.'
+    )
+  }
   const provaPorDe = (id: string): string | undefined => spec.valor!.criterios.find((x) => x.id.toUpperCase() === id.trim().toUpperCase())?.provaPor
   // Rodada 1 da rein-vendedores (08/11): prova no sistema hospedado não prova a branch. Só quando uma fase de código RODOU (sessionId):
   // numa atividade de verificação, sem código, o hospedado roda o mesmo código e vale.
@@ -814,7 +878,9 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     .filter((x) => x.ok)
     .map((x) => (x.ok ? x.valor.id : ''))
   // D5: o aprovado fecha as notas [bloqueia]/[corrige] das rodadas anteriores que esta rodada não repetiu (`superada:rodada-N`).
-  const superadas = args.veredito === 'aprovado' ? fecharNotasSuperadasDaQa(a.pasta, rodada, notas, em) : []
+  // 15/11: só o que veio NESTA chamada com "passou" é retestado; o herdado da rodada anterior não prova nota nenhuma.
+  const retestados = args.criterios.filter((c) => c.resultado === 'passou').map((c) => c.id)
+  const superadas = args.veredito === 'aprovado' ? fecharNotasSuperadasDaQa(a.pasta, rodada, notas, em, retestados) : []
 
   const idsDeCodigoDaSpec = spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id)
   ctx.emitir({ event: 'qa-veredito', veredito: gravado.valor.veredito, provados, total, rodada, ...(heranca.herdados.length ? { herdados: heranca.herdados.length } : {}), ...(idsDeCodigoDaSpec.length ? { deCodigo: idsDeCodigoDaSpec.length } : {}) })
@@ -822,7 +888,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     `${r.mensagem}\n\nGravado: qa.json e QA.md (${provados} de ${total} critérios de tela/API provados${idsDeCodigoDaSpec.length ? `; os de código — ${idsDeCodigoDaSpec.join(', ')} — ficam com o review e a conferência da publicação e não entram na conta` : ''}). ` +
       (heranca.herdados.length ? `Herdados da rodada ${rodada - 1} (não foram reprovados agora; a prova leva o prefixo "rodada ${rodada - 1}: "): ${heranca.herdados.join(', ')}. ` : '') +
       `${ids.length ? `Notas na fila de achados: ${ids.join(', ')}. ` : ''}` +
-      (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores que esta rodada aprovada não repetiu foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
+      (superadas.length ? `Notas [bloqueia]/[corrige] de rodadas anteriores cujo critério citado esta rodada aprovada retestou foram fechadas como superadas (destino superada:rodada-${rodada}): ${superadas.join(', ')} — o techlead e o concluir_atividade não as veem mais. ` : '') +
       textoDosRoteiros +
       (codigoProvado.length ? `(${codigoProvado.join(', ')} é critério de código: o "passou" pela interface ficou gravado como evidência, fora da conta; o review confere o código.) ` : '') +
       (deCodigoQueVieram.length && !codigoProvado.length ? `(${deCodigoQueVieram.map((c) => c.id).join(', ')} é critério de código e não precisava vir.) ` : '') +

@@ -512,6 +512,40 @@ export function mostrarValorDeCampo(valor: string, segredos: readonly string[] =
   return `valor do campo (${valor.length} caracteres): ${entreAspasComEspacosMarcados(mascararTexto(valor, segredos).slice(0, teto))}`
 }
 
+/** Um campo de formulário como o navegador o coleta (`coletarCamposNoNavegador`, em ponte/navegador.mjs). */
+export type CampoLido = { rotulo: string; valor: string; tipo: 'texto' | 'caixa' | 'select' }
+
+/** O máximo de campos e de caracteres por valor que o `ler` acrescenta ao texto: formulário grande não engole o resto da leitura. */
+export const MAX_CAMPOS_LIDOS = 40
+const MAX_VALOR_DE_CAMPO_LIDO = 120
+
+/**
+ * 15/11 (avaliação de 14/11, item 4.5): o `ler` devolvia só o texto visível, sem o valor dos campos; a QA escreveu "os campos pareciam
+ * vazios" com a foto mostrando-os preenchidos. Agora o `ler` acrescenta, depois do texto, os campos do alvo no molde
+ * `[Logradouro *: Rua da 6.4]`, `[UF: PR]`, `[Endereço principal: desmarcado]`. Campo vazio sai `(vazio)`; senha nunca chega aqui.
+ * O valor passa por `mascararTexto` (segredo conhecido nunca aparece).
+ */
+export function formatarCamposLidos(campos: readonly CampoLido[], segredos: readonly string[] = []): string {
+  const linhas = campos.slice(0, MAX_CAMPOS_LIDOS).map((c) => {
+    const rotulo = mascararTexto(c.rotulo.replace(/\s+/g, ' ').trim() || 'campo sem rótulo', segredos)
+    const valor = c.tipo === 'caixa' ? c.valor : mascararTexto(c.valor.replace(/\s+/g, ' ').trim(), segredos).slice(0, MAX_VALOR_DE_CAMPO_LIDO) || '(vazio)'
+    return `[${rotulo}: ${valor}]`
+  })
+  if (!linhas.length) return ''
+  const mais = campos.length > MAX_CAMPOS_LIDOS ? ` ... e mais ${campos.length - MAX_CAMPOS_LIDOS} campo(s)` : ''
+  return `Campos (valor atual): ${linhas.join(' ')}${mais}`
+}
+
+/**
+ * 15/11 (avaliação de 14/11, item 4.6): duas falhas do `conferir` foram um texto que só existe em `aria-label`/`title` (botão de
+ * ícone). O `conferir` comum olha o texto visível E esses atributos; o de campo (valor de INPUT) segue só no valor.
+ */
+export function conferePorTextoOuAtributos(visivel: string, atributos: string, esperado: string, opcoes: { exato?: boolean; ehCampo?: boolean } = {}): boolean {
+  if (textoConfere(visivel, esperado, opcoes)) return true
+  if (opcoes.ehCampo || !atributos) return false
+  return textoConfere(atributos, esperado, { exato: opcoes.exato, ehCampo: false })
+}
+
 /** O texto entre aspas (JSON: quebra e tab escapados), com cada espaço de uma sequência de dois ou mais trocado por `␠`. */
 export function entreAspasComEspacosMarcados(texto: string): string {
   return JSON.stringify(texto).replace(/ {2,}/g, (m) => '␠'.repeat(m.length))

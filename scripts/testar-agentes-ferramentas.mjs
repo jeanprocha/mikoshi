@@ -793,7 +793,7 @@ try {
   const reprovado = await L.chamar('entregar_veredito_qa', {
     veredito: 'reprovado',
     criterios: [{ id: 'C1', resultado: 'falhou', como: 'abrir a tela inicial', oQueVi: 'a tela mostra só a versão do web', esperava: 'a versão do web e a da api' }, base1, base3],
-    notas: [{ nivel: 'corrige', oQue: 'o rodapé da tela está cortado em tela estreita', onde: 'tela inicial' }],
+    notas: [{ nivel: 'corrige', oQue: 'o rodapé da tela está cortado em tela estreita', onde: 'tela inicial (C1)' }],
     // 30/10 (REIN, quinta atividade): a rodada 1 criou a OS 17 — o id chega como número, como o modelo costuma mandar.
     dados_criados: [{ o_que: 'OS', id: 17, onde: 'homologacao' }]
   })
@@ -828,10 +828,19 @@ try {
   ok('(C) rodada 2: estado_da_atividade traz "Dados que a rodada anterior criou — REUSE, não crie de novo: OS 17 (homologacao, rodada 1)" e a regra de criar uma vez por atividade', estadoRodada2.includes('Dados que a rodada anterior criou — REUSE, não crie de novo: OS 17 (homologacao, rodada 1)') && estadoRodada2.includes('crie dado uma vez por atividade') && estadoRodada2.includes('toda criação vai em `dados_criados`'), estadoRodada2)
   await L.chamar('chamar_api', { metodo: 'GET', url: `http://127.0.0.1:${L.api.porta}/versao` })
   // Item 5: C1 é tela — a prova é a pasta de testar_na_tela (provas/tela-…), não a de chamar_api.
+  // 15/11 (avaliação de 14/11, item 3.2): "passou" citando prova com passo FALHOU no resumo.md é recusado; com falha_aceita (o porquê) é aceito.
+  const provaComFalha = 'provas/tela-20261028-130000'
+  mkdirSync(join(L.pastaAtiva(), provaComFalha), { recursive: true })
+  writeFileSync(join(L.pastaAtiva(), provaComFalha, 'resumo.md'), ['Prova de tela: FALHOU no passo 12 (conferir) — 11 passo(s) ok antes, 4.0 s.', '', 'passo 11 · clicar "Novo" → ok', 'passo 12 · conferir "CEP 80000" → FALHOU — não achei "CEP 80000" na tela', ''].join('\n'), 'utf8')
+  const passouComFalha = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou', prova: provaComFalha, como: 'abrir /inicio: as duas versões aparecem' }, base1, base3] })
+  ok('(D1) "passou" com prova cujo resumo.md tem passo FALHOU: recusa, diz o passo 12 e as duas saídas, e nada é gravado', passouComFalha.erro && passouComFalha.texto.includes('passo 12') && passouComFalha.texto.includes('FALHOU') && passouComFalha.texto.includes('outra prova') && passouComFalha.texto.includes('falha_aceita') && L.ativ().estado === 'qa', passouComFalha.texto)
+  const falhaCurta = await L.chamarCompleto('entregar_veredito_qa', { veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou', prova: provaComFalha, como: 'abrir /inicio', falha_aceita: 'ok' }, base1, base3] })
+  ok('(D1) ...falha_aceita de duas letras não vale (precisa dizer o porquê)', falhaCurta.erro && falhaCurta.texto.includes('falha_aceita'), falhaCurta.texto)
   const aprovadoQa = await L.chamar('entregar_veredito_qa', {
     veredito: 'aprovado',
-    criterios: [{ id: 'C1', resultado: 'passou', prova: 'provas/tela-20261028-120000', como: 'abrir /inicio: as duas versões aparecem' }, base1, base3]
+    criterios: [{ id: 'C1', resultado: 'passou', prova: provaComFalha, como: 'abrir /inicio: as duas versões aparecem', falha_aceita: 'o passo 12 conferia o CEP no card inteiro; o formulário não abriu, o que prova o C1' }, base1, base3]
   })
+  ok('(D1) com falha_aceita o mesmo "passou" é aceito e o porquê fica gravado em qa.json', aprovadoQa.includes('aprovou na rodada 2') && L.json('qa.json').criterios.find((c) => c.id === 'C1')?.falha_aceita?.includes('o formulário não abriu'), aprovadoQa)
   ok('veredito aprovado: a atividade vai ao fechamento ("revisao") com o agente arquiteta', aprovadoQa.includes('aprovou na rodada 2') && L.ativ().estado === 'revisao' && L.ativ().agente === 'arquiteta', aprovadoQa)
   ok('qa.json: rodada 2, aprovado, 2 de 3 provados', L.json('qa.json').rodada === 2 && L.json('qa.json').veredito === 'aprovado' && L.eventos.filter((e) => e.event === 'qa-veredito').at(-1).provados === 2)
   // PENDENCIAS-V2 D5 (rodada 0 da REIN): a nota [corrige] da rodada 1 ("rodapé") não foi repetida na rodada 2 aprovada → fechada como

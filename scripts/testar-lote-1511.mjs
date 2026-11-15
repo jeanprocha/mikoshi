@@ -13,6 +13,7 @@
  *  (8) o bloco "Já decidido" do pedido do dev (comentários do Jean em aberto e a instrução do plano);
  *  (9) o ajuste na fase com o nome do repositório no caminho e a descrição do [corrige].
  *  (10) a verificação da fase roda a área do mapa de testes (vermelho novo volta ao dev), com ms por comando e o aviso no texto do dev.
+ *  (11) D1-D3: "passou" com prova que falhou, nota superada só pelo critério retestado, ler com os campos e conferir por aria-label/title.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -439,6 +440,126 @@ console.log('\n(10) C: a verificação da fase roda a área do mapa de testes (C
   ok('C3: o dev lê que a plataforma roda a área depois dele e o vermelho novo volta para ele, sem perder o "nunca a suíte"', bloco.includes('Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você)'), bloco.slice(0, 400))
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
   ok('a fiação: a verificação serial roda as áreas (foto antes/depois, base prevista, rodarAreasDoMapa)', fonte.includes('rodarAreasDoMapa(pastaDaFase, plano.areas)') && fonte.includes('areasDaFaseParaRodar(mapaDaFase') && fonte.includes('arquivosMudadosEntreFotos(fotoAntes, fotoDepois)') && fonte.includes('rodarAreasDoMapa(pastaDaFase, previstas)'))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(11) D1-D3 (avaliação de 14/11, itens 3.2, 4.5 e 4.6): prova que falhou, nota que não era do critério, ler com campos e conferir por aria-label')
+{
+  const Q = await empacotar('src/main/agentes/ferramentas-qa.ts', 'ferramentas-qa.mjs')
+  const E = await empacotar('src/main/agentes/estado.ts', 'estado.mjs')
+  const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'ferramentas-fechamento.mjs')
+  const N = await empacotar('src/main/navegador.ts', 'navegador.mjs')
+
+  // D1: as linhas de passo FALHOU do resumo.md (o formato é o de `montarResumo`)
+  const ativ = mkdtempSync(join(dir, 'ativ-'))
+  const resumo = (nome, linhas) => {
+    mkdirSync(join(ativ, 'provas', nome), { recursive: true })
+    writeFileSync(join(ativ, 'provas', nome, 'resumo.md'), linhas.join('\n'), 'utf8')
+  }
+  resumo('tela-20261114-222227', ['Prova de tela: FALHOU no passo 12 (conferir) — 11 passo(s) ok antes, 9.0 s.', 'Gravada em: x', '', 'passo 11 · clicar "Novo" → ok', 'passo 12 · conferir "CEP 80000" → FALHOU — não achei "CEP 80000" na tela', 'passo 13 · foto → não executado'])
+  resumo('tela-20261114-223000', ['Prova de tela: OK — 3 passo(s) rodaram, 2.0 s.', '', 'passo 1 · abrir → ok', 'passo 2 · conferir "Novo" → ok'])
+  const f1 = Q.passosQueFalharamNaProva(ativ, 'provas/tela-20261114-222227')
+  ok('(D1) a prova com "passo 12 · … → FALHOU" devolve o passo e a pasta', f1.length === 1 && f1[0].pasta === 'provas/tela-20261114-222227' && f1[0].linha.startsWith('passo 12 · conferir') && f1[0].linha.includes('FALHOU'), JSON.stringify(f1))
+  ok('(D1) a prova limpa não devolve nada', Q.passosQueFalharamNaProva(ativ, 'provas/tela-20261114-223000').length === 0)
+  ok('(D1) várias pastas na prova ("a e b"): acha a que falhou; pasta de API ou inexistente é ignorada', Q.passosQueFalharamNaProva(ativ, 'provas/tela-20261114-223000 e provas/tela-20261114-222227').length === 1 && Q.passosQueFalharamNaProva(ativ, 'provas/qa/3').length === 0 && Q.passosQueFalharamNaProva(ativ, 'provas/tela-20261114-999999').length === 0)
+  ok('(D1) a linha do passo "login 2" que falhou também conta', (() => {
+    resumo('tela-20261114-224000', ['login 2 · digitar → FALHOU — não achei o campo'])
+    return Q.passosQueFalharamNaProva(ativ, 'provas/tela-20261114-224000').length === 1
+  })())
+  ok(
+    '(D1) a fiação: a descrição de entregar_veredito_qa fala de falha_aceita e o qa.json a guarda',
+    D.DESCRICAO_ENTREGAR_VEREDITO_QA.includes('falha_aceita') &&
+      E.validarQa({ rodada: 1, em: new Date().toISOString(), veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou', prova: 'provas/tela-1', falha_aceita: 'o passo 12 não era o do critério' }], notas: [] }).valor?.criterios[0].falha_aceita === 'o passo 12 não era o do critério'
+  )
+
+  // D2: só é superada a nota cujo critério citado foi retestado
+  ok('(D2) criteriosCitadosNoTexto: "C2", "c10" e "C2/C3" contam; "ABC2" e "C2x" não', Q.criteriosCitadosNoTexto('C2: x; (c10) e C2/C3').join() === 'C2,C10,C3' && Q.criteriosCitadosNoTexto('ABC2 e C2x e SC3').length === 0)
+  const fila = mkdtempSync(join(dir, 'fila-'))
+  const nota = (oQue, onde = '') => E.acrescentarAchado(fila, { origem: 'qa', nivel: 'corrige', oQue, onde }).valor.id
+  const n500 = nota('GET /clientes/busca devolve 500 com CPF de 14 dígitos', 'API /clientes/busca')
+  const nC2 = nota('C2: o rodapé do formulário fica cortado', 'tela Novo cliente')
+  const nC3 = nota('o botão Salvar some em tela estreita', 'tela Novo cliente (C3)')
+  const nDois = nota('C2 e C3 mostram a mesma máscara errada', '')
+  const nRepete = nota('C2: o rótulo do CEP está trocado', '')
+  const depois = new Date(Date.now() + 5000).toISOString()
+  const fechadas = Q.fecharNotasSuperadasDaQa(fila, 2, [{ oQue: 'C2: o rótulo do CEP está trocado' }], depois, ['C2'])
+  ok('(D2) a nota do 500 (sem critério citado) NÃO é superada pela rodada que só retestou o C2', !fechadas.includes(n500), JSON.stringify(fechadas))
+  ok('(D2) a nota que cita o C2 (retestado e passou) é superada', fechadas.includes(nC2), JSON.stringify(fechadas))
+  ok('(D2) a nota do C3 (não retestado) segue aberta, e a que cita C2 e C3 também (todos os citados precisam ter sido retestados)', !fechadas.includes(nC3) && !fechadas.includes(nDois), JSON.stringify(fechadas))
+  ok('(D2) a nota que a rodada repetiu com o mesmo texto segue aberta', !fechadas.includes(nRepete))
+  const abertas = E.listarAchados(fila, { soAbertos: true }).map((a) => a.id)
+  ok('(D2) na fila aberta sobram o 500, o C3, o "C2 e C3" e a repetida', [n500, nC3, nDois, nRepete].every((id) => abertas.includes(id)) && !abertas.includes(nC2), abertas.join())
+  ok('(D2) sem critérios retestados (chamada do jeito antigo), nada é superado', Q.fecharNotasSuperadasDaQa(fila, 3, [], depois).length === 0)
+  // ...e o que sobra aberto no fechamento é cobrado pelo concluir_atividade (o molde dos cj abertos)
+  const cobradas = F.achadosDaFilaSemDestino(fila).map((a) => a.id)
+  ok('(D2) o concluir_atividade cobra a nota [corrige] da QA que ficou aberta (achadosDaFilaSemDestino)', cobradas.includes(n500) && cobradas.includes(nC3) && !cobradas.includes(nC2), cobradas.join())
+
+  // D3: ler com os valores dos campos
+  const campos = [
+    { rotulo: 'Logradouro *', valor: 'Rua da 6.4', tipo: 'texto' },
+    { rotulo: 'UF', valor: 'PR', tipo: 'select' },
+    { rotulo: 'Endereço principal', valor: 'desmarcado', tipo: 'caixa' },
+    { rotulo: 'Complemento', valor: '   ', tipo: 'texto' }
+  ]
+  const txt = N.formatarCamposLidos(campos)
+  ok('(D3) ler: os campos saem no molde [Rótulo: valor], marcado/desmarcado e (vazio)', txt.includes('[Logradouro *: Rua da 6.4]') && txt.includes('[UF: PR]') && txt.includes('[Endereço principal: desmarcado]') && txt.includes('[Complemento: (vazio)]'), txt)
+  ok(
+    '(D3) ler: sem campos, nada é acrescentado; segredo conhecido no valor sai mascarado; passam só 40 campos',
+    N.formatarCamposLidos([]) === '' &&
+      !N.formatarCamposLidos([{ rotulo: 'Token', valor: 'abc-segredo-123', tipo: 'texto' }], ['abc-segredo-123']).includes('abc-segredo-123') &&
+      N.formatarCamposLidos(Array.from({ length: 45 }, (_, i) => ({ rotulo: `c${i}`, valor: 'v', tipo: 'texto' }))).includes('e mais 5 campo(s)')
+  )
+  // D3: conferir também olha aria-label e title
+  const conf = N.conferePorTextoOuAtributos
+  ok('(D3) conferir: texto só no aria-label/title confere; o que não está em lugar nenhum não', conf('Salvar Cancelar', 'Fechar janela\nAdicionar endereço', 'adicionar endereço') === true && conf('Salvar', 'Fechar janela', 'Excluir') === false)
+  ok('(D3) conferir: o texto visível segue valendo sem atributos; campo (valor de input) não usa atributos; exato respeita a caixa', conf('Salvar', '', 'salvar') === true && conf('PR', 'Estado', 'Estado', { ehCampo: true }) === false && conf('x', 'Fechar', 'fechar', { exato: true }) === false && conf('x', 'Fechar', 'Fechar', { exato: true }) === true)
+
+  // D3: o coletor que roda no navegador, com um DOM falso mínimo (não há Chromium nesta máquina; o real roda na VPS, testar-navegador.mjs)
+  const fonte = readFileSync(join(process.cwd(), 'ponte', 'navegador.mjs'), 'utf8')
+  const ini = fonte.indexOf('function coletarNoNavegador(raiz)')
+  const fim = fonte.indexOf('/** O que `coletarNoNavegador` achou', ini)
+  ok('(D3) a fiação: ler usa formatarCamposLidos e conferir usa conferePorTextoOuAtributos', ini > 0 && fim > ini && fonte.includes('formatarCamposLidos(campos, ctx.segredos)') && fonte.includes('conferePorTextoOuAtributos(visivel, atributos, p.texto'))
+  if (ini > 0 && fim > ini) {
+    const el = (props) => {
+      const o = { tagName: 'DIV', type: '', id: '', name: '', placeholder: '', value: '', checked: false, offsetWidth: 10, offsetHeight: 10, attrs: {}, filhos: [], selectedOptions: [], ...props }
+      o.getAttribute = (n) => o.attrs[n] ?? null
+      o.getClientRects = () => [1]
+      o.matches = (sel) => sel.split(',').map((x) => x.trim()).some((x) => (x === 'input' || x === 'select' || x === 'textarea' ? o.tagName.toLowerCase() === x : x.startsWith('[') ? o.attrs[x.slice(1, -1)] !== undefined : false))
+      o.querySelectorAll = (sel) => {
+        const achados = []
+        const visitar = (n) => {
+          for (const f of n.filhos) {
+            if (f.matches(sel)) achados.push(f)
+            visitar(f)
+          }
+        }
+        visitar(o)
+        return achados
+      }
+      o.closest = () => o.rotuloPai ?? null
+      return o
+    }
+    const rotulo = (texto, filho) => {
+      const r = el({ tagName: 'LABEL', filhos: filho ? [filho] : [] })
+      r.cloneNode = () => ({ querySelectorAll: () => [], textContent: texto })
+      if (filho) filho.rotuloPai = r
+      return r
+    }
+    const logradouro = el({ tagName: 'INPUT', type: 'text', value: 'Rua da 6.4' })
+    const uf = el({ tagName: 'SELECT', selectedOptions: [{ textContent: 'PR' }] })
+    const principal = el({ tagName: 'INPUT', type: 'checkbox', checked: false })
+    const senha = el({ tagName: 'INPUT', type: 'password', value: 'segredo' })
+    const escondido = el({ tagName: 'INPUT', type: 'text', value: 'x', offsetWidth: 0, offsetHeight: 0 })
+    escondido.getClientRects = () => []
+    const botao = el({ tagName: 'BUTTON', attrs: { 'aria-label': 'Adicionar endereço', title: 'Mais um' } })
+    const form = el({ tagName: 'FORM', filhos: [rotulo('Logradouro *', logradouro), rotulo('UF', uf), rotulo('Endereço principal', principal), senha, escondido, botao] })
+    const doc = { body: form }
+    const coletar = new Function('document', 'getComputedStyle', 'CSS', `${fonte.slice(ini, fim)}; return coletarNoNavegador`)(doc, () => ({ display: 'block', visibility: 'visible' }), { escape: (x) => x })
+    const r = coletar(null)
+    const texto = N.formatarCamposLidos(r.campos)
+    ok('(D3) o coletor: rótulo sem o texto do controle, valor do input, opção escolhida do select, caixa desmarcada; senha e campo escondido ficam de fora', texto === 'Campos (valor atual): [Logradouro *: Rua da 6.4] [UF: PR] [Endereço principal: desmarcado]', texto)
+    ok('(D3) o coletor: aria-label e title do botão vão para os atributos', r.atributos.includes('Adicionar endereço') && r.atributos.includes('Mais um'), r.atributos)
+  }
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

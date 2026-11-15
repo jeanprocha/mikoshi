@@ -703,6 +703,8 @@ export type CriterioDoQa = {
   oQueVi?: string
   esperava?: string
   porque?: string
+  /** 15/11: o porquê de um "passou" citar prova com passo que FALHOU (o passo não era o que o critério pede). */
+  falha_aceita?: string
 }
 export type NotaDoQa = { nivel: NivelDeAchado; oQue: string; onde: string; prova?: string }
 /**
@@ -746,7 +748,7 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     vistos.add(c.id)
     if (!(RESULTADOS_DO_CRITERIO as readonly string[]).includes(c.resultado as string)) return falha(`${a}: ${c.id}: "resultado" precisa ser passou, falhou, nao-provado ou nao-testavel-aqui`)
     const r = c.resultado as ResultadoDoCriterio
-    for (const campo of ['prova', 'como', 'oQueVi', 'esperava', 'porque'] as const) {
+    for (const campo of ['prova', 'como', 'oQueVi', 'esperava', 'porque', 'falha_aceita'] as const) {
       if (c[campo] !== undefined && typeof c[campo] !== 'string') return falha(`${a}: ${c.id}: "${campo}" precisa ser texto`)
     }
     if (r === 'passou' && !ehTexto(c.prova)) return falha(`${a}: ${c.id} "passou" sem "prova" — passou é com prova anexada (provas/qa/…); sem prova, o resultado é nao-testavel-aqui, com o motivo`)
@@ -760,7 +762,8 @@ export function validarQa(x: unknown): Resultado<QaJson> {
       ...(typeof c.como === 'string' ? { como: c.como } : {}),
       ...(typeof c.oQueVi === 'string' ? { oQueVi: c.oQueVi } : {}),
       ...(typeof c.esperava === 'string' ? { esperava: c.esperava } : {}),
-      ...(typeof c.porque === 'string' ? { porque: c.porque } : {})
+      ...(typeof c.porque === 'string' ? { porque: c.porque } : {}),
+      ...(typeof c.falha_aceita === 'string' && c.falha_aceita.trim() ? { falha_aceita: c.falha_aceita } : {})
     })
   }
   const falhados = criterios.filter((c) => c.resultado === 'falhou').length
