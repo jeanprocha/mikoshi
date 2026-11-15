@@ -38,6 +38,11 @@ export type ConfigPreview = {
    * Sem o campo, nada muda: o preview segue sob `subir_preview`, como antes.
    */
   ambienteDaAtividade?: { repositorios: string[] }
+  /**
+   * 15/11 (etapa 2, ensaio de API): onde a Api mora DENTRO do preview (`base`, a partir da raiz dele; padrão `api/v1`) e a rota do handoff que
+   * abre a sessão (`handoff`, relativa à base; padrão `sessao/handoff`). O projeto declara; a plataforma só chama.
+   */
+  apiDoAmbiente?: { base?: string; handoff?: string }
 }
 
 export type RotaDoPreview = { prefixo: string; porta?: number; pasta?: string }
@@ -70,6 +75,9 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
   if (typeof bruto.comando !== 'string' || !bruto.comando.trim()) throw new Error(`${arquivo}: falta "comando"`)
   const cobertos = (bruto as { ambienteDaAtividade?: { repositorios?: unknown } }).ambienteDaAtividade?.repositorios
   const repositoriosDoAmbiente = Array.isArray(cobertos) ? cobertos.filter((r): r is string => typeof r === 'string' && r.trim() !== '').map((r) => r.trim()) : []
+  const apiBruta = (bruto as { apiDoAmbiente?: { base?: unknown; handoff?: unknown } }).apiDoAmbiente
+  const limpa = (v: unknown): string | undefined => (typeof v === 'string' && /^[\w./-]+$/.test(v.trim()) ? v.trim().replace(/^\/+|\/+$/g, '') : undefined)
+  const apiDoAmbiente = apiBruta && typeof apiBruta === 'object' ? { ...(limpa(apiBruta.base) ? { base: limpa(apiBruta.base)! } : {}), ...(limpa(apiBruta.handoff) ? { handoff: limpa(apiBruta.handoff)! } : {}) } : null
   const env = bruto.env && typeof bruto.env === 'object' ? Object.fromEntries(Object.entries(bruto.env).filter((e): e is [string, string] => /^[A-Z][A-Z0-9_]*$/.test(e[0]) && typeof e[1] === 'string')) : {}
   return {
     comando: bruto.comando,
@@ -77,7 +85,8 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
     ...(typeof bruto.ttlMin === 'number' ? { ttlMin: bruto.ttlMin } : {}),
     ...(Object.keys(env).length ? { env } : {}),
     ...(bruto.vpn === true ? { vpn: true } : {}),
-    ...(repositoriosDoAmbiente.length ? { ambienteDaAtividade: { repositorios: repositoriosDoAmbiente } } : {})
+    ...(repositoriosDoAmbiente.length ? { ambienteDaAtividade: { repositorios: repositoriosDoAmbiente } } : {}),
+    ...(apiDoAmbiente && Object.keys(apiDoAmbiente).length ? { apiDoAmbiente } : {})
   }
 }
 

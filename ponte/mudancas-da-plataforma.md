@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 08:38
+Depois de cada fase de código a plataforma roda o ensaio de API no ambiente da atividade (as rotas das linhas `ensaio:` e `depois:` do comoProvar): 5xx ou ambiente que não sobe volta ao dev na mesma fase. A linha opcional `depois: MÉTODO rota → status` fixa o status esperado. A QA tem sessão de Api no preview: `chamar_api` numa URL do preview já vai autenticado.
+
 ## 2026-11-15 08:17
 O ambiente da atividade sobe e reinicia sozinho (a cada fase de código ok e na entrega à QA) nos repositórios que o projeto declara; ninguém precisa chamar `subir_preview`. A prova de tela espera o reinício acabar. O estado fica em `preview-ativo.json`.
 

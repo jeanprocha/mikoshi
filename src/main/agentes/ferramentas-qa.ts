@@ -1258,7 +1258,16 @@ export type DependenciasDaApi = {
   hostsExtras?: readonly string[]
   /** Só o teste troca (o padrão é o `fetch` global). */
   fetchFn?: typeof fetch
+  /**
+   * 15/11 (ambiente por atividade, etapa 2): a sessão da Api do PREVIEW da atividade, que a plataforma abre pelo handoff (`sessaoDaApiDoPreview.ts`).
+   * Com ela, uma chamada a uma URL do preview (`hostsExtras`) sem token nem Authorization próprios vai autenticada, sem a QA ver o valor; a
+   * recusa 401 renova UMA vez. `arquiteta.ts` liga; sem ela nada muda.
+   */
+  sessaoDoPreview?: (renovar: boolean) => Promise<{ ok: true; token: string } | { ok: false; motivo: string }>
 }
+
+/** O que a chamada contou sobre a sessão automática do preview: o invólucro de renovação precisa saber se ela foi usada e o que a Api disse. */
+type MetaDaSessaoDoPreview = { usou?: boolean; status?: number }
 
 /**
  * O corpo da API com o JSON decodificado: o legado devolve "não" como ão, e o `contem` comparado com o texto cru dava falso
@@ -1278,7 +1287,15 @@ export function corpoContemTexto(corpo: string, texto: string): boolean {
   return corpo.toLowerCase().includes(procurado) || corpoDecodificado(corpo).toLowerCase().includes(procurado)
 }
 
-export async function chamarApi(
+export async function chamarApi(ctx: ContextoDeAgentes, args: Parameters<typeof chamarApiUmaVez>[1], deps: DependenciasDaApi = {}): Promise<Resposta> {
+  const meta: MetaDaSessaoDoPreview = {}
+  const r = await chamarApiUmaVez(ctx, args, deps, { renovar: false, meta })
+  // 15/11: a Api recusou (401) a sessão do preview — ela pode ter morrido com o reinício do ambiente. Renova UMA vez e repete (nova pasta provas/qa/<n>).
+  if (meta.usou && meta.status === 401) return chamarApiUmaVez(ctx, args, deps, { renovar: true, meta: {} })
+  return r
+}
+
+async function chamarApiUmaVez(
   ctx: ContextoDeAgentes,
   args: {
     metodo: (typeof METODOS)[number]
@@ -1290,7 +1307,8 @@ export async function chamarApi(
     usar?: string
     credencial?: string
   },
-  deps: DependenciasDaApi = {}
+  deps: DependenciasDaApi,
+  interno: { renovar: boolean; meta: MetaDaSessaoDoPreview }
 ): Promise<Resposta> {
   const a = ctx.atividades.obterAtiva()
   if (!a)
@@ -1334,6 +1352,17 @@ export async function chamarApi(
     const chave = tokenParaUsar.tipo === 'cookie' ? 'Cookie' : 'Authorization'
     for (const k of Object.keys(cabecalhos)) if (k.toLowerCase() === chave.toLowerCase()) delete cabecalhos[k]
     cabecalhos[chave] = tokenParaUsar.tipo === 'cookie' ? tokenParaUsar.valor : `Bearer ${tokenParaUsar.valor}`
+  }
+  // 15/11: URL do preview, sem token guardado, sem Authorization escrito e sem credencial: a plataforma põe a sessão da Api do preview (o valor nunca chega à QA).
+  let notaDaSessaoDoPreview = ''
+  if (deps.sessaoDoPreview && !tokenParaUsar && !nomeParaUsar && !args.credencial?.trim() && !Object.keys(cabecalhos).some((k) => k.toLowerCase() === 'authorization') && hostPermitido(args.url, deps.hostsExtras ?? []).ok) {
+    const s = await deps.sessaoDoPreview(interno.renovar)
+    if (s.ok) {
+      cabecalhos['Authorization'] = `Bearer ${s.token}`
+      segredos.push(s.token)
+      interno.meta.usou = true
+      notaDaSessaoDoPreview = ' (autenticada com a sessão da Api do preview, aberta pela plataforma)'
+    } else notaDaSessaoDoPreview = `\n(sem sessão de Api no preview: ${s.motivo}. A chamada foi sem autenticação.)`
   }
   let corpo: string | undefined
   if (args.corpo !== undefined) {
@@ -1436,6 +1465,7 @@ export async function chamarApi(
     clearTimeout(timer)
   }
   const ms = Date.now() - inicio
+  interno.meta.status = resposta.status
   const todosOsCabecalhos: Record<string, string> = {}
   resposta.headers.forEach((v, k) => (todosOsCabecalhos[k] = v))
   // D4: o token é extraído do que veio CRU e guardado antes de mascarar; o valor entra nos segredos desta resposta.
@@ -1505,9 +1535,9 @@ export async function chamarApi(
       : corpoMascarado
   // 11/11 (7.4 da REIN): duas rodadas deram o C5 como impossível ("chamar_api sem sessão devolve 401"); na terceira a QA entrou pela
   // rota de sessão da Api com credencial + guardar_como e provou. O 401 de uma chamada sem token é o aviso de que falta entrar.
-  const notaDoLogin = resposta.status === 401 && !tokenParaUsar && !args.credencial ? `\n\n${DICA_DE_LOGIN_NA_API}` : ''
+  const notaDoLogin = resposta.status === 401 && !tokenParaUsar && !args.credencial && !interno.meta.usou ? `\n\n${DICA_DE_LOGIN_NA_API}` : ''
   const texto2 =
-    `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
+    `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}${notaDaSessaoDoPreview}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
     `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`${notaDoToken}${notaDoLogin}\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`
   if (conferencias.length)
     return recusa(`CONFERÊNCIA FALHOU: ${conferencias.join('; ')}.\n${texto2}`)

@@ -69,6 +69,8 @@ import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, aval
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
+import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
+import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, hostsDoAmbienteDePe, lerRegistroDoAmbiente, type AmbienteDaAtividade, type ResultadoDaSubida } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
@@ -243,8 +245,9 @@ import {
   
   
   problemasDeComoProvar,
+  problemasDeLinhaDepois,
   problemasDoPlano,
-  
+  rotasDoEnsaioDaFase,
   responderTriagem,
   textoDosGrupos
 } from './agentes/ferramentas-triagem'
@@ -6280,7 +6283,13 @@ const AMBIENTES_DA_SESSAO = new WeakMap<OpcoesArquiteta, AmbienteDaAtividade<Ati
 function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade> {
   let x = AMBIENTES_DA_SESSAO.get(opts)
   if (!x) {
-    x = criarAmbienteDaAtividade<Atividade>({ subir: (a) => subirAmbienteDaAtividade(opts, a), derrubar: (pasta) => derrubarPreview(pasta) })
+    x = criarAmbienteDaAtividade<Atividade>({
+      subir: (a) => subirAmbienteDaAtividade(opts, a),
+      derrubar: (pasta) => {
+        esquecerSessaoDoPreview(pasta)
+        return derrubarPreview(pasta)
+      }
+    })
     AMBIENTES_DA_SESSAO.set(opts, x)
   }
   return x
@@ -6310,6 +6319,12 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Pr
  * Fase de documentação, só de comentário, de ambiente, de medição ou que só mexeu em teste não dispara (`ehFaseDeCodigoOk`).
  */
 function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase): void {
+  // 15/11 (etapa 2): a verificação desta fase já reiniciou o ambiente sobre o código dela (para o ensaio de API); reiniciar de novo
+  // ao julgar "ok" repetiria ~30 s de subida sobre a mesma árvore.
+  if (REINICIO_DA_VERIFICACAO.get(a.pasta) === fase.numero) {
+    REINICIO_DA_VERIFICACAO.delete(a.pasta)
+    return
+  }
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
@@ -6319,6 +6334,57 @@ function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase)
   } catch {
     // o ambiente é conforto: nunca derruba o julgamento da fase
   }
+}
+
+/** Pasta da atividade -> número da fase cuja verificação reiniciou o ambiente (consumido por `dispararAmbienteNaFase`). */
+const REINICIO_DA_VERIFICACAO = new Map<string, number>()
+
+/** A sessão da Api do ambiente de pé desta atividade, no formato que o `chamar_api` da QA espera (o valor nunca sai dali). */
+function sessaoDaApiDoPreviewDe(opts: OpcoesArquiteta, a: { pasta: string }): (renovar: boolean) => Promise<{ ok: true; token: string } | { ok: false; motivo: string }> {
+  return async (renovar) => {
+    let config: ReturnType<typeof lerConfigPreview> = null
+    try {
+      config = lerConfigPreview(opts.projeto.pasta)
+    } catch {
+      config = null
+    }
+    const r = await obterSessaoDoPreview(a.pasta, { renovar, ...(config?.apiDoAmbiente ? { config: config.apiDoAmbiente } : {}) })
+    return r.ok ? { ok: true, token: r.token } : { ok: false, motivo: r.motivo }
+  }
+}
+
+/**
+ * 15/11 (ambiente por atividade, etapa 2): o ensaio de API da verificação da fase. Reinicia o ambiente sobre o código que o dev acabou de
+ * escrever e chama as rotas do plano (`ensaio:` e `depois:` do comoProvar). Nunca lança: o que der errado vira linha, não derruba a fase.
+ */
+function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fase): Promise<ResultadoDoEnsaio> {
+  let config: ReturnType<typeof lerConfigPreview> = null
+  try {
+    config = lerConfigPreview(opts.projeto.pasta)
+  } catch {
+    config = null
+  }
+  const cobertos = config?.ambienteDaAtividade?.repositorios
+  let semEnsaio: string | undefined
+  if (!cobertos?.length) semEnsaio = 'o projeto não declara ambiente da atividade (preview.json): sem ambiente, sem ensaio'
+  else {
+    try {
+      const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
+      if (!faseDisparaAmbiente(cobertos, { ...fase, estado: 'ok' }, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados })) semEnsaio = 'esta fase não é de código num repositório que o ambiente cobre: sem ensaio'
+    } catch (err) {
+      semEnsaio = `não consegui saber se a fase toca repositório coberto (${String(err).slice(0, 120)}): sem ensaio`
+    }
+  }
+  return rodarEnsaioDaFase({
+    pasta: a.pasta,
+    comoProvar: fase.comoProvar,
+    ...(semEnsaio ? { semEnsaio } : {}),
+    reiniciar: () => {
+      REINICIO_DA_VERIFICACAO.set(a.pasta, fase.numero)
+      return ambienteDaSessao(opts).reiniciarDaFase(a)
+    },
+    ...(config?.apiDoAmbiente ? { config: config.apiDoAmbiente } : {})
+  }).catch((err): ResultadoDoEnsaio => ({ resultado: null, linha: `(ensaio de API: erro interno, nada foi conferido: ${String(err).slice(0, 160)})`, rotas: 0, verde: null }))
 }
 
 /** Entrega à QA: o ambiente reinicia no código final (e grava a foto dele) quando o projeto declarou o ambiente e a atividade tocou um repositório coberto. */
@@ -8826,6 +8892,11 @@ export function criarFerramentasArquiteta(
       // 15/11 (C1): as áreas do mapa que casam com os arquivos que ESTA fase tocou (foto de depois × foto de antes), depois dos comandos do projeto.
       let areasDaFase: ResultadoDeVerificacao[] = []
       let linhaDasAreas = ''
+      // 15/11 (ambiente por atividade, etapa 2): o ensaio de API começa AGORA (o dev acabou; o reinício do ambiente anda junto com as áreas e
+      // os comandos abaixo) e é esperado depois deles. Vermelho dele é falha nova, como a dos comandos.
+      const faseDoEnsaio = atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase
+      const temRotasDeEnsaio = rotasDoEnsaioDaFase(faseDoEnsaio.comoProvar).length > 0
+      const ensaioEmCurso = ensaioDaFaseDaVerificacao(opts, atividade, faseDoEnsaio)
       if (mapaDaFase) {
         const fotoDepois = fotoAntes ? fotoDaArvoreDeTrabalho(pastaDaFase) : null
         if (!fotoAntes || !fotoDepois) linhaDasAreas = '(áreas do mapa de testes: sem a foto da árvore de antes ou de depois do dev, não deu para saber o que a fase tocou; nada a rodar.)'
@@ -8835,8 +8906,12 @@ export function criarFerramentasArquiteta(
           if (plano.areas.length) areasDaFase = await rodarAreasDoMapa(pastaDaFase, plano.areas)
         }
       } else if (areasLigadas) linhaDasAreas = '(áreas do mapa de testes: o repositório não tem mapa de testes; nada a rodar.)'
-      if (baseDaVerificacao || areasDaFase.length) {
-        const depois = [...(comandosDeVerificacao.length ? await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao) : []), ...areasDaFase]
+      const comandosEmCurso: Promise<ResultadoDeVerificacao[]> = (baseDaVerificacao || areasDaFase.length) && comandosDeVerificacao.length ? rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao) : Promise.resolve([])
+      const [dosComandos, ensaio] = await Promise.all([comandosEmCurso, ensaioEmCurso])
+      const linhaDoEnsaio = ensaio.resultado || temRotasDeEnsaio ? ensaio.linha : ''
+      if (linhaDoEnsaio) opts.emitir({ event: 'ensaio-da-fase', numero, verde: ensaio.verde, rotas: ensaio.rotas, linha: ensaio.linha.slice(0, 300) })
+      if (baseDaVerificacao || areasDaFase.length || ensaio.resultado) {
+        const depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
         const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
         atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
         opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null, ...(linhaDasAreas ? { areas: linhaDasAreas } : {}) })
@@ -8845,6 +8920,8 @@ export function criarFerramentasArquiteta(
           (antesReaproveitadoDe !== null ? `\n(o "antes" desta fase é o "depois" da fase ${antesReaproveitadoDe}, reaproveitado: nada mudou no repositório desde então.)` : '') +
           (linhaDasAreas ? `\n${linhaDasAreas}` : '')
       } else if (linhaDasAreas && mapaDaFase) blocoVerificacao = `\n\n${linhaDasAreas}`
+      // 15/11 (etapa 2): a linha do ensaio de API (verde, vermelho ou "sem ensaio: motivo") fecha o bloco, no pacote do techlead e no diário.
+      if (linhaDoEnsaio) blocoVerificacao += `${blocoVerificacao ? '\n' : '\n\n'}${linhaDoEnsaio}`
 
       // G.25 §12 item 2 — o aviso vai NO TOPO, antes do relato: é o que
       // muda o julgamento (evidência a favor de "falhou", não "o
@@ -9635,6 +9712,8 @@ export function criarFerramentasArquiteta(
               const temPreview = projetoTemPreview(opts, ativaAntes.pasta)
               const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])], numeroInicial: proximo })
               if (semComoProvar.length) return erro(`fase recusada, nada foi acrescentado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
+              const depoisMalFeito = problemasDeLinhaDepois(fases, proximo)
+              if (depoisMalFeito.length) return erro(`fase recusada, nada foi acrescentado:\n${depoisMalFeito.map((p) => `- ${p}`).join('\n')}`)
               // PENDENCIAS-V2 D1 (rodada 0): a fase de correção de tela que manda o login da ficha numa atividade com preview — aviso.
               avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, specDaAtiva.valor, { temPreview, logins: loginsDaFicha(), numeroInicial: proximo })
             }
@@ -12350,7 +12429,7 @@ ${saida.value.resultado}`
         const ativa = atividades.obterAtiva()
         const comoQa: ContextoDeAgentes = { ...agentes, papelAtual: () => ({ papel: 'qa' }) }
         const r = await entregarParaQaDoTechlead(agentes, args, {
-          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [] })
+          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
         })
         const depois = atividades.obterAtiva()
         if (depois?.estado === 'qa') {
@@ -12508,7 +12587,7 @@ ${saida.value.resultado}`
           // 15/11: o ambiente reinicia sozinho a cada fase; a chamada ao preview espera ele ficar de pé em vez de cair em "host não permitido".
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
-          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [] })
+          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
           // Avaliação de 30/10 (C4): a chamada que deu certo, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('chamarApi')
           return resposta(r)

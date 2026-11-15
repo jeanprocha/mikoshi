@@ -14,7 +14,7 @@ import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
-import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
+import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 
 /**
@@ -197,6 +197,9 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       const loginsDoComoProvar = [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])]
       const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar })
       if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
+      // 15/11 (etapa 2): a linha OPCIONAL "depois: MÉTODO rota → status" só vale bem formada; sem ela o ensaio depois da fase só confere "não quebrou".
+      const depoisMalFeito = problemasDeLinhaDepois(fases)
+      if (depoisMalFeito.length) return erro(`plano recusado, nada foi gravado:\n${depoisMalFeito.map((p) => `- ${p}`).join('\n')}`)
       const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
       if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
       // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
@@ -351,6 +354,8 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       // 15/11 (avaliação de 14/11, foco 1.1): o roteiro de API do plano já foi rodado — a linha "ensaio: MÉTODO rota → status" de cada critério
       // de API precisa bater com uma chamada desta atividade (chamar_api, ou ler_legado). Sem host na ficha não há onde ensaiar: passa com aviso.
       let avisoDoEnsaio = ''
+      // 15/11 (etapa 2): a forma da linha opcional "depois:" também é conferida no ok (o plano pode ter vindo de acrescentar_fase).
+      recusas.push(...problemasDeLinhaDepois(a.fases))
       {
         const specDoEnsaio = lerSpec(a.pasta)
         if (specDoEnsaio.ok && specDoEnsaio.valor?.criterios.some((c) => c.provaPor === 'api')) {

@@ -940,7 +940,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
    * Constante nova de descrição entra aqui com o tamanho dela, e o teste abaixo obriga.
    */
   const TETO = {
-    ACRESCIMO_DEFINIR_FASES: 5508,
+    // 15/11 (ambiente por atividade, etapa 2): +209 para a frase do ensaio depois da fase e da linha opcional "depois:" (5xx volta ao dev; status exato) — regra nova que o plano precisa conhecer.
+    ACRESCIMO_DEFINIR_FASES: 5717,
     DESCRICAO_JULGAR_FASE: 4581,
     ACRESCIMO_EXECUTAR_FASE: 4579,
     ACRESCIMO_ACRESCENTAR_FASE: 3302,

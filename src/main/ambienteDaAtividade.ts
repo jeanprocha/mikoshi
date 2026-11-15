@@ -268,6 +268,13 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
     aoEntregarParaQa(alvo: A): void {
       void disparar(alvo, true)
     },
+    /**
+     * 15/11 (etapa 2): a verificação da fase reinicia o ambiente sobre o código que o dev acabou de escrever, ANTES do julgamento, para o ensaio
+     * de API ter o que chamar; espera terminar e devolve o resultado. Conta como "fase mexeu no código" (a foto da entrega deixa de valer).
+     */
+    reiniciarDaFase(alvo: A): Promise<ResultadoDaSubida> {
+      return disparar(alvo, false, true)
+    },
     /** `subir_preview` (o caso raro): pelo mesmo ciclo, para não haver dois subidores; espera terminar e devolve o resultado. */
     subirAgora(alvo: A): Promise<ResultadoDaSubida> {
       return disparar(alvo, false)

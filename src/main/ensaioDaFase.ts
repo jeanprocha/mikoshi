@@ -1,0 +1,137 @@
+/**
+ * O ensaio de API depois de cada fase de código (ambiente por atividade, etapa 2, 15/11). O dev não roda a aplicação: a plataforma reinicia o
+ * ambiente da atividade sobre o código da fase e chama as rotas do plano. É UM resultado a mais da verificação da fase — vermelho aqui é falha
+ * NOVA (a linha de base nunca o tem) e `julgar_fase passou: true` é recusado como nas outras falhas.
+ *
+ * Decisão do Jean (15/11, o "meio-termo"):
+ *  - SEMPRE, "só não quebrou": o ambiente sobe com o código da fase, e as rotas do ensaio não devolvem 5xx nem falham a conexão. As rotas são
+ *    as das linhas `ensaio:` do comoProvar da fase (o status de ANTES; aqui só importa que não quebrou).
+ *  - OPCIONAL, o status esperado: a linha `depois: MÉTODO rota → status` fixa o status EXATO. Só com a linha. Cobre rota nova, que o `ensaio:` não cita.
+ *  - Só API; sem tela.
+ *
+ * Sem ambiente declarado no projeto (ou fase que não toca repositório coberto) não há ensaio, e a verificação diz isso numa linha. Este módulo
+ * não sabe subir nada: recebe `reiniciar` por injeção (o ciclo de `ambienteDaAtividade.ts`), e o teste liga um ambiente e um servidor falsos.
+ */
+import { lerRegistroDoAmbiente, type ResultadoDaSubida } from './ambienteDaAtividade'
+import { rotasDoEnsaioDaFase, type RotaDoEnsaio } from './agentes/ferramentas-triagem'
+import type { ResultadoDeVerificacao } from './agentes/ferramentas-techlead'
+import { comSessaoDoPreview, obterSessaoDoPreview, urlDaApiDoAmbiente, type ApiDoAmbiente } from './sessaoDaApiDoPreview'
+
+export const COMANDO_DO_ENSAIO = 'ensaio de API no ambiente da atividade'
+/** Quanto a verificação espera o reinício do ambiente (a subida na VPS leva cerca de 32 s com cache). */
+export const ESPERA_DO_REINICIO_MS = 180_000
+const TETO_DA_ROTA_MS = 20_000
+
+export type DepsDoEnsaio = {
+  pasta: string
+  comoProvar?: string
+  /** O motivo de não haver ensaio (projeto sem ambiente declarado, fase que não toca repositório coberto). Presente = nenhum reinício, nenhuma chamada. */
+  semEnsaio?: string
+  /** O reinício do ambiente sobre o código desta fase (o ciclo da plataforma): termina quando ele acabou, de pé ou não. */
+  reiniciar: () => Promise<ResultadoDaSubida>
+  config?: ApiDoAmbiente
+  esperaMs?: number
+  fetchFn?: typeof fetch
+}
+
+export type ResultadoDoEnsaio = {
+  /** `null` = nada rodou (sem ensaio); senão a linha que entra na verificação da fase. */
+  resultado: ResultadoDeVerificacao | null
+  /** Uma linha para o diário e para o pacote do techlead. */
+  linha: string
+  rotas: number
+  verde: boolean | null
+}
+
+const curto = (t: string, n = 300) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
+
+type RespostaDaRota = { status?: number; erro?: string }
+
+async function chamarRota(url: string, metodo: string, token: string | undefined, fetchFn: typeof fetch): Promise<RespostaDaRota> {
+  const controle = new AbortController()
+  const timer = setTimeout(() => controle.abort(), TETO_DA_ROTA_MS)
+  try {
+    const comCorpo = metodo === 'POST' || metodo === 'PUT' || metodo === 'PATCH'
+    const r = await fetchFn(url, {
+      method: metodo,
+      headers: { Accept: 'application/json', ...(comCorpo ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      // Corpo vazio de propósito: o ensaio prova que a rota responde sem quebrar, não que ela grava (escrever dado do preview é da QA).
+      ...(comCorpo ? { body: '{}' } : {}),
+      redirect: 'manual',
+      signal: controle.signal
+    })
+    await r.arrayBuffer().catch(() => undefined)
+    return { status: r.status }
+  } catch (err) {
+    return { erro: (err as Error)?.name === 'AbortError' ? `sem resposta em ${TETO_DA_ROTA_MS / 1000} s` : 'a conexão falhou' }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function vermelhoDe(linhas: string[], ms: number): ResultadoDoEnsaio {
+  return { resultado: { comando: COMANDO_DO_ENSAIO, codigo: 1, linhas: linhas.slice(-40).map((l) => curto(l)), ms }, linha: `ensaio de API: VERMELHO — ${curto(linhas[0] ?? '', 200)}`, rotas: 0, verde: false }
+}
+
+export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDoEnsaio> {
+  const inicio = Date.now()
+  if (deps.semEnsaio) return { resultado: null, linha: `(ensaio de API: ${deps.semEnsaio})`, rotas: 0, verde: null }
+  const rotas: RotaDoEnsaio[] = rotasDoEnsaioDaFase(deps.comoProvar)
+  if (!rotas.length) return { resultado: null, linha: '(ensaio de API: o comoProvar desta fase não traz linha "ensaio:" nem "depois:"; nenhuma rota a chamar.)', rotas: 0, verde: null }
+
+  // O reinício é da plataforma e roda em paralelo com os outros comandos da verificação; aqui só se espera ele acabar, com teto.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const teto = new Promise<'teto'>((ok) => {
+    timer = setTimeout(() => ok('teto'), deps.esperaMs ?? ESPERA_DO_REINICIO_MS)
+  })
+  let subida: ResultadoDaSubida | 'teto'
+  try {
+    subida = await Promise.race([deps.reiniciar().catch((err): ResultadoDaSubida => ({ ok: false, motivo: String(err) })), teto])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+  if (subida === 'teto') return vermelhoDe([`o ambiente não subiu: passou de ${Math.round((deps.esperaMs ?? ESPERA_DO_REINICIO_MS) / 1000)} s e ainda estava montando (log: preview.log da atividade)`], Date.now() - inicio)
+  if (!subida.ok) return vermelhoDe([`o ambiente não subiu: ${curto(subida.motivo, 400)}`, 'O código desta fase não deixou o ambiente de pé; corrija antes do ensaio (log: preview.log da atividade).'], Date.now() - inicio)
+  const registro = lerRegistroDoAmbiente(deps.pasta)
+  if (!registro || registro.estado !== 'de-pe') return vermelhoDe([`o ambiente não subiu: o estado dele é "${registro?.estado ?? 'sem registro'}"${registro?.motivo ? ` (${curto(registro.motivo, 200)})` : ''}`], Date.now() - inicio)
+
+  const fetchFn = deps.fetchFn ?? fetch
+  const opcoes = { config: deps.config, fetchFn }
+  const sessao = await obterSessaoDoPreview(deps.pasta, opcoes)
+  const semSessao = sessao.ok ? null : sessao.motivo
+  const tokens: string[] = sessao.ok ? [sessao.token] : []
+  const linhas: string[] = []
+  const vermelhas: string[] = []
+  for (const r of rotas) {
+    const url = urlDaApiDoAmbiente(registro.url, deps.config, r.rota)
+    const rotulo = `${r.metodo} ${r.rota.replace(/^[a-z]+:\/\/[^/]+/i, '')}`
+    let resp: RespostaDaRota
+    let nota = ''
+    if (semSessao) resp = await chamarRota(url, r.metodo, undefined, fetchFn)
+    else {
+      const c = await comSessaoDoPreview(deps.pasta, opcoes, async (token) => {
+        tokens.push(token)
+        return chamarRota(url, r.metodo, token, fetchFn)
+      })
+      resp = c.resultado ?? { erro: c.ok ? '' : c.motivo }
+      if (!c.ok) nota = ` (${c.motivo})`
+      else if (c.origem === 'renovada') nota = ' (sessão renovada uma vez)'
+    }
+    let problema = ''
+    if (resp.status === undefined) problema = `${rotulo}: ${resp.erro || 'sem resposta'} — o ambiente de pé não respondeu`
+    else if (resp.status >= 500) problema = `${rotulo}: devolveu ${resp.status}`
+    else if (r.esperado !== undefined && resp.status !== r.esperado) problema = `${rotulo}: esperava ${r.esperado}, veio ${resp.status}${semSessao ? ` (sem sessão de Api: ${semSessao})` : ''}`
+    if (problema) vermelhas.push(problema)
+    linhas.push(`${problema ? '✗' : '✓'} ${rotulo} → ${resp.status ?? 'sem resposta'}${r.esperado !== undefined ? ` (esperado ${r.esperado})` : ' (só não quebrou)'}${nota}`)
+  }
+  const cabeca = `${rotas.length} rota${rotas.length === 1 ? '' : 's'} chamada${rotas.length === 1 ? '' : 's'} no ambiente de pé${semSessao ? `; SEM sessão de Api (${semSessao}): as rotas foram chamadas sem autenticação` : ''}`
+  // Defesa em profundidade: nenhum texto sai com o valor de um token, mesmo que um motivo o carregue por engano.
+  const mascarar = (t: string) => tokens.reduce((x, tk) => (tk.length >= 4 ? x.split(tk).join('••••') : x), t)
+  const todas = [...(vermelhas.length ? [`${vermelhas.length} de ${rotas.length} rota${rotas.length === 1 ? '' : 's'} com problema:`, ...vermelhas.map((v) => `  ${v}`)] : []), cabeca, ...linhas].map(mascarar)
+  return {
+    resultado: { comando: COMANDO_DO_ENSAIO, codigo: vermelhas.length ? 1 : 0, linhas: todas.slice(-40).map((l) => curto(l)), ms: Date.now() - inicio },
+    linha: vermelhas.length ? `ensaio de API: VERMELHO — ${mascarar(curto(vermelhas[0]!, 200))}` : `ensaio de API: verde — ${rotas.length} rota${rotas.length === 1 ? '' : 's'}, nenhuma quebrou${rotas.some((x) => x.esperado !== undefined) ? ' e os status esperados bateram' : ''}`,
+    rotas: rotas.length,
+    verde: vermelhas.length === 0
+  }
+}

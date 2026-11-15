@@ -1180,6 +1180,62 @@ export function criteriosDeApiSemLinhaDeEnsaio(
     .map((c) => c.id)
 }
 
+/**
+ * 15/11 (ambiente por atividade, etapa 2; decisão do Jean: o "meio-termo"): a linha OPCIONAL `depois: <MÉTODO> <rota> → <status>` do comoProvar
+ * fixa o status que a rota deve devolver DEPOIS da fase — é o que cobre rota nova (que o `ensaio:`, o status de ANTES, nunca pode citar).
+ * Sem a linha, o ensaio depois da fase só confere "não quebrou" (nada de 5xx, nem conexão que falha, com o ambiente de pé).
+ */
+export const RE_DEPOIS_DO_COMOPROVAR = /^[ \t>*-]*depois\s*:\s*(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(\S+?)\s*(?:→|->|=>)\s*(\d{3})\b/gim
+/** Toda linha que COMEÇA por "depois:" — a forma é conferida contra a regex acima. */
+const RE_LINHA_DEPOIS = /^[ \t>*-]*depois\s*:.*$/gim
+
+export function depoisDoComoProvar(comoProvar: string | undefined): EnsaioDeApi[] {
+  if (!comoProvar) return []
+  return [...comoProvar.matchAll(RE_DEPOIS_DO_COMOPROVAR)].map((m) => ({ metodo: m[1]!.toUpperCase(), rota: m[2]!, status: Number(m[3]) }))
+}
+
+/** `depois:` mal formada, com status que não é de resposta esperada (só 2xx a 4xx) ou dita duas vezes com status diferente. Uma recusa por problema. */
+export function problemasDeLinhaDepois(fases: ReadonlyArray<{ nome?: string; comoProvar?: string }>, numeroInicial = 1): string[] {
+  const problemas: string[] = []
+  for (const [i, f] of fases.entries()) {
+    const rotulo = `fase ${numeroInicial + i}${f.nome ? ` ("${f.nome}")` : ''}`
+    const comoProvar = f.comoProvar ?? ''
+    for (const linha of comoProvar.match(RE_LINHA_DEPOIS) ?? []) {
+      const m = [...linha.matchAll(RE_DEPOIS_DO_COMOPROVAR)][0]
+      if (!m) problemas.push(`${rotulo}: a linha "${linha.trim().slice(0, 120)}" não tem a forma "depois: <MÉTODO> <rota> → <status>" (ex.: "depois: PUT /clientes/623 → 422")`)
+    }
+    const vistos = new Map<string, number>()
+    for (const d of depoisDoComoProvar(comoProvar)) {
+      if (d.status < 200 || d.status > 499) problemas.push(`${rotulo}: "depois: ${d.metodo} ${d.rota} → ${d.status}" — o status esperado depois da fase é 2xx, 3xx ou 4xx; 5xx é o que o ensaio já recusa sozinho`)
+      const chave = `${d.metodo} ${caminhoDaRota(d.rota, d.rota.includes('?'))}`
+      const antes = vistos.get(chave)
+      if (antes !== undefined && antes !== d.status) problemas.push(`${rotulo}: "depois:" diz ${antes} e ${d.status} para ${d.metodo} ${d.rota} — uma rota, um status`)
+      vistos.set(chave, d.status)
+    }
+  }
+  return problemas
+}
+
+export type RotaDoEnsaio = { metodo: string; rota: string; /** O status que a linha `depois:` fixa; ausente = só "não quebrou". */ esperado?: number }
+
+/**
+ * As rotas que o ensaio depois da fase chama: as do `ensaio:` (só "não quebrou") e as do `depois:` (status exato). A mesma rota nas duas
+ * vale uma vez, com o status do `depois:`. `DELETE` só entra pelo `depois:`: o `ensaio:` de DELETE é o status de ANTES e chamá-lo apagaria
+ * o registro do preview que a QA ainda vai usar.
+ */
+export function rotasDoEnsaioDaFase(comoProvar: string | undefined): RotaDoEnsaio[] {
+  const porChave = new Map<string, RotaDoEnsaio>()
+  for (const e of ensaiosDoComoProvar(comoProvar)) {
+    if (e.metodo === 'DELETE') continue
+    const chave = `${e.metodo} ${caminhoDaRota(e.rota, e.rota.includes('?'))}`
+    if (!porChave.has(chave)) porChave.set(chave, { metodo: e.metodo, rota: e.rota })
+  }
+  for (const d of depoisDoComoProvar(comoProvar)) {
+    porChave.set(`${d.metodo} ${caminhoDaRota(d.rota, d.rota.includes('?'))}`, { metodo: d.metodo, rota: d.rota, esperado: d.status })
+  }
+  return [...porChave.values()]
+}
+
 /** D2: o marcador `<…>` ("<id de uma OS>", "<número>") num comoProvar, ou `null`. Tag HTML curta (`<br>`, `<b>`) não conta: o marcador tem espaço ou acento, ou mais de 12 letras. */
 export function marcadorNoComoProvar(comoProvar: string): string | null {
   for (const m of comoProvar.matchAll(/<([^<>\n]{2,80})>/g)) {
