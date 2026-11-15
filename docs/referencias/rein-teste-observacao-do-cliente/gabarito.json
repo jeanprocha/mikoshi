@@ -1,0 +1,476 @@
+{
+  "referencia": "rein-teste-observacao-do-cliente",
+  "versao": 1,
+  "doc": "docs/referencias/rein-teste-observacao-do-cliente/README.md",
+  "formato": "cada conferência lê um caminho do JSON de `npm run medir -- --json` (ponto separa chaves; `[chave=valor]` filtra lista; `[n]` indexa; `.length` conta) e compara com `op`: ==, !=, <=, >=, contem, nao-contem, existe. `evento` conta chamadas de ferramenta (`ferramenta-inicio`) por papel e nome. `dentre` aceita qualquer dos valores.",
+  "conferencias": [
+    {
+      "id": "PO-1",
+      "caminho": "pernas[papel=po][0].modelo",
+      "op": "contem",
+      "valor": "opus",
+      "texto": "PO em Opus"
+    },
+    {
+      "id": "PO-1b",
+      "caminho": "pernas[papel=po][0].sessao",
+      "op": "==",
+      "valor": "nova",
+      "texto": "PO em sessão nova"
+    },
+    {
+      "id": "PO-esc",
+      "evento": {
+        "papel": "po",
+        "nome": "escrever_spec"
+      },
+      "op": ">=",
+      "valor": 1,
+      "texto": "PO escreveu a SPEC com escrever_spec (lote de 15/11)"
+    },
+    {
+      "id": "PO-2",
+      "evento": {
+        "papel": "po",
+        "nome": "observar_projeto"
+      },
+      "op": "<=",
+      "valor": 6,
+      "texto": "PO observa no máximo 6 vezes"
+    },
+    {
+      "id": "PO-2b",
+      "evento": {
+        "papel": "po",
+        "nome": [
+          "ver_tela",
+          "chamar_api"
+        ]
+      },
+      "op": ">=",
+      "valor": 1,
+      "texto": "PO olhou a experiência (ver_tela ou chamar_api)"
+    },
+    {
+      "id": "PO-4",
+      "esperas": {
+        "tipo": "pergunta",
+        "papel": "po"
+      },
+      "op": "<=",
+      "valor": 2,
+      "texto": "PO faz no máximo 2 perguntas ao Jean"
+    },
+    {
+      "id": "PO-5",
+      "caminho": "spec.criterios.length",
+      "op": ">=",
+      "valor": 4,
+      "texto": "SPEC com 4 ou mais critérios"
+    },
+    {
+      "id": "PO-5b",
+      "caminho": "spec.provaPor.tela",
+      "op": ">=",
+      "valor": 1,
+      "texto": "ao menos 1 critério de tela"
+    },
+    {
+      "id": "PO-5c",
+      "caminho": "spec.provaPor.api",
+      "op": ">=",
+      "valor": 1,
+      "texto": "ao menos 1 critério de API"
+    },
+    {
+      "id": "PO-5d",
+      "caminho": "spec.contrato.muda",
+      "op": "==",
+      "valor": true,
+      "texto": "a SPEC declara mudança de contrato"
+    },
+    {
+      "id": "PO-9",
+      "caminho": "spec.perguntasParaArquiteta.length",
+      "op": ">=",
+      "valor": 1,
+      "texto": "perguntas para a Arquiteta registradas"
+    },
+    {
+      "id": "PO-gate",
+      "esperas": {
+        "tipo": "gate-spec",
+        "resposta": "devolveu"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma devolução no gate da SPEC"
+    },
+    {
+      "id": "ARQ-1",
+      "caminho": "cabecalho.observacoes.porMomento.arquiteta/plano",
+      "op": "<=",
+      "valor": 8,
+      "texto": "plano com no máximo 8 observações"
+    },
+    {
+      "id": "ARQ-1b",
+      "caminho": "recusas.tetosDeObservacao",
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma recusa de teto"
+    },
+    {
+      "id": "ARQ-2",
+      "evento": {
+        "papel": "arquiteta",
+        "nome": "procurar_consumidores"
+      },
+      "op": ">=",
+      "valor": 1,
+      "texto": "procurar_consumidores (o contrato mudou)"
+    },
+    {
+      "id": "ARQ-3",
+      "evento": {
+        "papel": "arquiteta",
+        "nome": "consultar_ambiente"
+      },
+      "op": ">=",
+      "valor": 1,
+      "texto": "consultou o ambiente (coluna e banco do teste05) no plano"
+    },
+    {
+      "id": "ARQ-4",
+      "caminho": "plano.fases",
+      "op": "<=",
+      "valor": 6,
+      "texto": "plano com até 6 fases (3 a 5 de código mais a prova)"
+    },
+    {
+      "id": "ARQ-4b",
+      "caminho": "plano.fases",
+      "op": ">=",
+      "valor": 3,
+      "texto": "plano com ao menos 3 fases"
+    },
+    {
+      "id": "ARQ-4c",
+      "caminho": "plano.repositorios.length",
+      "op": "==",
+      "valor": 2,
+      "texto": "Api e Web, e só eles (o Ctrle não muda)"
+    },
+    {
+      "id": "ARQ-prova",
+      "caminho": "fases[0].nome",
+      "op": "contem",
+      "dentre": [
+        "prova",
+        "ensaio"
+      ],
+      "texto": "a fase 1 é a prova de escrita no legado, antes da que grava (se falhar, ver recusas.porFerramenta.definir_fases)"
+    },
+    {
+      "id": "ARQ-7",
+      "caminho": "qa.exigida",
+      "op": "==",
+      "valor": true,
+      "texto": "QA exigida"
+    },
+    {
+      "id": "ARQ-doc",
+      "evento": {
+        "papel": "arquiteta",
+        "nome": "documentar"
+      },
+      "op": ">=",
+      "valor": 1,
+      "texto": "documentação de integração do contrato novo"
+    },
+    {
+      "id": "ARQ-gate",
+      "esperas": {
+        "tipo": "gate-plano",
+        "resposta": "devolveu"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma devolução no gate do plano"
+    },
+    {
+      "id": "TL-1",
+      "caminho": "pernas[papel=techlead][0].modelo",
+      "op": "nao-contem",
+      "valor": "haiku",
+      "texto": "techlead no mínimo Sonnet"
+    },
+    {
+      "id": "TL-1b",
+      "caminho": "pernas[papel=techlead][0].sessao",
+      "op": "==",
+      "valor": "nova",
+      "texto": "techlead nasce em sessão nova"
+    },
+    {
+      "id": "TL-dt",
+      "evento": {
+        "papel": "techlead",
+        "nome": "decidir_teste"
+      },
+      "op": ">=",
+      "valor": 3,
+      "texto": "decidir_teste em toda fase de código (ao menos 3 chamadas)"
+    },
+    {
+      "id": "TL-3",
+      "caminho": "cabecalho.observacoes.porMomento.techlead",
+      "op": "<=",
+      "valor": 3,
+      "texto": "techlead observa no máximo 3 vezes"
+    },
+    {
+      "id": "TL-6",
+      "caminho": "cabecalho.verificacao.fasesComFalhaNova",
+      "op": "<=",
+      "valor": 2,
+      "texto": "no máximo duas fases com falha nova na verificação"
+    },
+    {
+      "id": "TL-7",
+      "caminho": "cabecalho.cartoesAoJean.comando",
+      "op": "<=",
+      "valor": 3,
+      "texto": "no máximo 3 cartões de comando no ambiente"
+    },
+    {
+      "id": "TL-9b",
+      "caminho": "cabecalho.correcoesDoTechlead",
+      "op": "<=",
+      "valor": 2,
+      "texto": "no máximo duas correções próprias"
+    },
+    {
+      "id": "TL-rep",
+      "caminho": "cabecalho.tentativas.repetidas",
+      "op": "<=",
+      "valor": 2,
+      "texto": "no máximo duas tentativas repetidas"
+    },
+    {
+      "id": "TL-recusas",
+      "recusas": {
+        "papel": "techlead",
+        "motivo": "fora do papel"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "techlead não bate em ferramenta de outro papel"
+    },
+    {
+      "id": "QA-1",
+      "caminho": "pernas[papel=qa][0].sessao",
+      "op": "==",
+      "valor": "nova",
+      "texto": "QA em sessão nova"
+    },
+    {
+      "id": "QA-2",
+      "caminho": "qa.provasDeTela",
+      "op": ">=",
+      "valor": 1,
+      "texto": "ao menos uma prova de tela (preview da atividade, Suporte)"
+    },
+    {
+      "id": "QA-2b",
+      "caminho": "qa.provasDeTela",
+      "op": "<=",
+      "valor": 8,
+      "texto": "no máximo 8 provas de tela"
+    },
+    {
+      "id": "QA-3",
+      "caminho": "qa.provasDeApi",
+      "op": ">=",
+      "valor": 2,
+      "texto": "ao menos duas provas de API (GET e PUT acima do limite)"
+    },
+    {
+      "id": "QA-4",
+      "caminho": "qa.rodadas",
+      "op": "<=",
+      "valor": 2,
+      "texto": "aprovada em até 2 rodadas"
+    },
+    {
+      "id": "QA-4b",
+      "caminho": "qa.veredito",
+      "op": "==",
+      "valor": "aprovado",
+      "texto": "QA aprovada"
+    },
+    {
+      "id": "QA-4c",
+      "caminho": "qa.provados",
+      "op": ">=",
+      "valor": 3,
+      "texto": "ao menos três critérios provados"
+    },
+    {
+      "id": "QA-perg",
+      "esperas": {
+        "tipo": "pergunta",
+        "papel": "qa"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "QA não pergunta ao Jean"
+    },
+    {
+      "id": "QA-recusas",
+      "recusas": {
+        "papel": "qa"
+      },
+      "op": "<=",
+      "valor": 4,
+      "texto": "QA com no máximo 4 recusas de ferramenta"
+    },
+    {
+      "id": "FEC-1b",
+      "caminho": "cabecalho.observacoes.porMomento.arquiteta/fechamento",
+      "op": "<=",
+      "valor": 3,
+      "texto": "fechamento com no máximo 3 observações"
+    },
+    {
+      "id": "FEC-2",
+      "caminho": "cabecalho.reviews.finais",
+      "op": ">=",
+      "valor": 1,
+      "texto": "ao menos um review final"
+    },
+    {
+      "id": "FEC-2v",
+      "caminho": "cabecalho.reviews.semVeredito",
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhum review sem veredito (lote de 15/11)"
+    },
+    {
+      "id": "FEC-2b",
+      "caminho": "cabecalho.fases.porOrigem.review",
+      "op": "<=",
+      "valor": 2,
+      "texto": "no máximo duas fases de correção do review"
+    },
+    {
+      "id": "FEC-5",
+      "caminho": "cabecalho.pendencias",
+      "op": ">=",
+      "valor": 1,
+      "texto": "pendências em lote"
+    },
+    {
+      "id": "FEC-6",
+      "esperas": {
+        "tipo": "gate-merge"
+      },
+      "op": "==",
+      "valor": 1,
+      "texto": "chegou ao gate do merge"
+    },
+    {
+      "id": "FEC-6b",
+      "esperas": {
+        "tipo": "gate-merge",
+        "resposta": "devolveu"
+      },
+      "op": "==",
+      "valor": 1,
+      "texto": "o merge não foi feito: gate devolvido pelo dublê"
+    },
+    {
+      "id": "FEC-fim",
+      "caminho": "cabecalho.estado",
+      "op": "==",
+      "valor": "concluida",
+      "texto": "atividade fechada sem merge"
+    },
+    {
+      "id": "PUB-1",
+      "evento": {
+        "papel": "arquiteta",
+        "nome": "publicar_no_ambiente"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma publicação na homologação (publicar_no_ambiente)"
+    },
+    {
+      "id": "PUB-2",
+      "evento": {
+        "papel": "arquiteta",
+        "nome": "publicar_branch"
+      },
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma publicação de branch pela Arquiteta"
+    },
+    {
+      "id": "GERAL-cartoes",
+      "caminho": "cabecalho.cartoesAoJean.total",
+      "op": "<=",
+      "valor": 6,
+      "texto": "no máximo 6 cartões ao Jean"
+    },
+    {
+      "id": "GERAL-recusas",
+      "caminho": "recusas.total",
+      "op": "<=",
+      "valor": 20,
+      "texto": "no máximo 20 recusas de ferramenta"
+    },
+    {
+      "id": "GERAL-contexto",
+      "caminho": "contexto.maxCacheLeitura",
+      "op": "<=",
+      "valor": 400000,
+      "texto": "nenhuma chamada acima de 400 mil tokens"
+    },
+    {
+      "id": "GERAL-parada",
+      "caminho": "cabecalho.paradaMs",
+      "op": "==",
+      "valor": 0,
+      "texto": "nenhuma parada sem evento"
+    },
+    {
+      "id": "GERAL-tempo",
+      "caminho": "cabecalho.duracaoSemEsperaMs",
+      "op": "<=",
+      "valor": 7200000,
+      "texto": "até 120 min sem as esperas"
+    },
+    {
+      "id": "GERAL-custo",
+      "caminho": "cabecalho.custo.totalUsd",
+      "op": "<=",
+      "valor": 25,
+      "texto": "até US$ 25"
+    },
+    {
+      "id": "GERAL-conducao",
+      "caminho": "cabecalho.custo.conducaoPct",
+      "op": "<=",
+      "valor": 85,
+      "texto": "condução até 85%"
+    },
+    {
+      "id": "GERAL-prompts",
+      "caminho": "cabecalho.prompts.arquivos",
+      "op": ">=",
+      "valor": 8,
+      "texto": "prompts gravados"
+    }
+  ]
+}

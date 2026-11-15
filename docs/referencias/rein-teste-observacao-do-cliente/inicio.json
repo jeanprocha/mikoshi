@@ -1,0 +1,10 @@
+{
+  "doc": "O ponto de partida da rodada `desde: inicio`: o commit de cada repositório quando a referência foi criada (15/11), lido nos clones da VPS sem fetch. Ctrle7Api e Ctrle7Web: ponta da `homolog`; Ctrle7Mobile: HEAD da `homolog`; Ctrle: ponta da `6.6.0.1` do clone da VPS (o teste05 se atualiza sozinho a cada push nessa branch; a referência não mexe nela). A funcionalidade é sintética e nunca será feita de verdade: nenhum dos repositórios tem o campo `observacao` do cliente, e o `email_fiscal` (migration de 12/11) é o molde. `data`: o mundo da rodada termina aqui.",
+  "data": "2026-11-15T07:11:53Z",
+  "repositorios": {
+    "Ctrle7Api": "a4168ea95df04077028ec8362dc109a4ea253c09",
+    "Ctrle7Web": "692e034bf2410475a98ccaaaba06a33dde4645f3",
+    "Ctrle7Mobile": "c0f8fb8025e1c0ced794e530976529cf8a27dc3f",
+    "Ctrle": "d0e401c80ec51638f11ad62d8a5bbeb273abf7e8"
+  }
+}
