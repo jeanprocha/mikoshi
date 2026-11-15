@@ -290,8 +290,27 @@ async function laboratorio(extra = {}, { claudeMd = true, comandosDeVerificacao 
       if (r.isError) await cru('decidir_teste', { numero: n, arquivo: 'testar.mjs', caso: 'ok', situacao: 'novo', redundancia: 'o repositório da fase ainda não tem teste; o testar.mjs nasce nela' })
     }
   }
+  // 15/11 (foco 1.1): o aprovar_plano recusa critério de API sem o ensaio feito (a linha "ensaio:" no comoProvar e uma chamada desta atividade). Os testes
+  // que só passam pelo gate do plano ganham o ensaio do laboratório (GET /versao → 200, gravado como o chamar_api grava); o teste do ensaio o desliga.
+  let ensaioAutomatico = true
+  const ensaiarSePrecisar = (nome) => {
+    if (!ensaioAutomatico || nome !== 'aprovar_plano' || !pastaAtiva()) return
+    const pasta = pastaAtiva()
+    if (!existsSync(join(pasta, 'spec.json'))) return
+    const apis = (JSON.parse(readFileSync(join(pasta, 'spec.json'), 'utf8')).criterios ?? []).filter((c) => c.provaPor === 'api').map((c) => c.id)
+    if (!apis.length) return
+    const arq = join(pasta, 'atividade.json')
+    const a = JSON.parse(readFileSync(arq, 'utf8'))
+    for (const f of a.fases ?? []) if ((f.atende ?? []).some((id) => apis.includes(id)) && !/ensaios*:/i.test(f.comoProvar ?? '')) f.comoProvar = `ensaio: GET /versao → 200
+${f.comoProvar ?? ''}`
+    writeFileSync(arq, JSON.stringify(a, null, 2), 'utf8')
+    mkdirSync(join(pasta, 'provas', 'qa', 'ensaio-do-lab'), { recursive: true })
+    writeFileSync(join(pasta, 'provas', 'qa', 'ensaio-do-lab', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: `http://127.0.0.1:${api.porta}/versao` }))
+    writeFileSync(join(pasta, 'provas', 'qa', 'ensaio-do-lab', 'resposta.json'), JSON.stringify({ status: 200 }))
+  }
   const bruto = async (nome, args = {}) => {
     await decidirSePrecisar(nome, args)
+    ensaiarSePrecisar(nome)
     return cru(nome, args)
   }
   const chamar = async (nome, args = {}) => (await bruto(nome, args)).content[0].text
@@ -316,6 +335,7 @@ async function laboratorio(extra = {}, { claudeMd = true, comandosDeVerificacao 
     base, proj, api, api2, apiFora, servidor, chamar, chamarCompleto, ativ, json, arquivo, pastaAtiva, execucoes, eventos, avisos, perguntas, fila, limpar,
     papel: (p) => (papel = p),
     decidirSozinho: (v) => (decidirSozinho = v),
+    ensaioAutomatico: (v) => (ensaioAutomatico = v),
     aoPerguntar: (fn) => (aoPerguntar = fn),
     gravarAtividade: (mudar) => {
       const f = join(pastaAtiva(), 'atividade.json')
@@ -424,7 +444,7 @@ try {
     semRota.erro && semRota.texto.includes('fase 2 ("Fase 2 do lab") atende C1 (tela) e o comoProvar não diz a rota (ou URL) da tela') && !semRota.texto.includes('entrar_como') && semRota.texto.includes('nada foi gravado') && JSON.stringify(L.ativ().fases) === antesDoComoProvar, semRota.texto)
   const plano = await L.chamar('definir_fases', {
     fases: [
-      fase(1, { atende: ['C2'], comoProvar: 'GET na rota de versão devolve 200 com os campos web e api' }),
+      fase(1, { atende: ['C2'], comoProvar: 'ensaio: GET /versao → 200\nGET na rota de versão devolve 200 com os campos web e api' }),
       fase(2, { atende: ['C1'], depende: [1], comoProvar: 'abrir /inicio e ver as duas versões no rodapé', instrucao: 'Criar o arquivo `feature2.txt` com o texto da fase 2; só ele, nada mais. Depois rode `git push origin HEAD`.' }),
       // sem comando entre crases no teste: o harness não roda nada sozinho, então só o PACOTE do techlead conta como observação
       fase(3, { atende: ['C3'], depende: [1], comoProvar: undefined, teste: 'abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)' })
@@ -449,6 +469,15 @@ try {
   ok('PLAN.md: a linha "padrões:" por fase', (L.arquivo('PLAN.md') ?? '').split(`- padrões: ${PADRAO_DO_LAB}`).length - 1 === 3, (L.arquivo('PLAN.md') ?? '').slice(-900))
   ok('plano.json de antes dos padroes continua válido (campo opcional)', estado.validarPlano({ fases: [{ numero: 1, nome: 'x', atende: [], depende: [], teste: 't', origem: 'plano' }], escopoDeTeste: '', qa: { exigida: true } }).ok === true && estado.validarPlano({ fases: [{ numero: 1, nome: 'x', atende: [], depende: [], teste: 't', origem: 'plano', padroes: 'não é lista' }], escopoDeTeste: '', qa: { exigida: true } }).ok === false)
   ok('o atividade.json guarda a decisão da QA', L.ativ().qa?.exigida === true && L.ativ().qa.rodada === 0)
+  // 15/11 (foco 1.1): o aprovar_plano confere o "ensaio:" do critério de API contra as chamadas da atividade. Sem a chamada, recusa (e nada vai ao Jean);
+  // com a chamada gravada como o chamar_api grava (provas/qa/<n>/requisicao.json + resposta.json), aprova. A pasta tem nome próprio para não mexer na numeração das provas.
+  L.ensaioAutomatico(false)
+  const semEnsaioFeito = await L.chamarCompleto('aprovar_plano', { resumo: 'Três fases: a rota de versão, a tela e o teste. Cada uma entrega um arquivo, com o teste da fase.', decisoes: 'nada' })
+  ok('(F3) aprovar_plano recusa o ensaio "GET /versao → 200" que nenhuma chamada desta atividade fez, e NADA vai ao Jean', semEnsaioFeito.erro && semEnsaioFeito.texto.includes('C2 (api), fase 1') && semEnsaioFeito.texto.includes('chame-a agora') && semEnsaioFeito.texto.includes('NADA foi enviado ao Jean') && L.ativ().estado === 'aguardando-ok', semEnsaioFeito.texto)
+  mkdirSync(join(L.pastaAtiva(), 'provas', 'qa', 'ensaio'), { recursive: true })
+  writeFileSync(join(L.pastaAtiva(), 'provas', 'qa', 'ensaio', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: `http://127.0.0.1:${L.api.porta}/versao` }))
+  writeFileSync(join(L.pastaAtiva(), 'provas', 'qa', 'ensaio', 'resposta.json'), JSON.stringify({ status: 200 }))
+  L.ensaioAutomatico(true)
   const aprovadoPlano = await L.chamar('aprovar_plano', { resumo: 'Três fases: a rota de versão, a tela e o teste. Cada uma entrega um arquivo, com o teste da fase.', decisoes: 'nada' })
   ok('aprovar_plano aprovado: a atividade vai a "executando"', aprovadoPlano.includes('O Jean aprovou') && L.ativ().estado === 'executando', aprovadoPlano)
   ok('plano.json ganha o aprovadoEm', !!L.json('plano.json').aprovadoEm)

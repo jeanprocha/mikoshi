@@ -276,7 +276,7 @@ console.log('\n(7) ponto 6: trava do segredo, ficha do legado, prova de escrita 
   ok('plano com código que grava no legado e sem prova antes: recusado com a saída', (prova([codigo]) ?? '').includes('PROVA DE ESCRITA') && (prova([codigo]) ?? '').includes('sem prova de escrita'))
   ok('...com a fase de ambiente que roda o escrever-api.php antes: passa', prova([{ nome: 'Prova de escrita no teste05', instrucao: 'rode o escrever-api.php do kit com o corpo', tipo: 'ambiente' }, codigo]) === null)
   ok('...a prova DEPOIS do código não vale', prova([codigo, { nome: 'Prova', instrucao: 'escrever-api.php', tipo: 'ambiente' }]) !== null)
-  ok('...e "sem prova de escrita: <porquê>" na fase de código libera', prova([{ ...codigo, instrucao: `${codigo.instrucao}. Sem prova de escrita: rota só repassa o que o legado já grava hoje.` }]) === null)
+  ok('...e "sem prova de escrita: <porquê>" na fase de código libera', prova([{ ...codigo, instrucao: `${codigo.instrucao}. Sem prova de escrita: não grava coluna nova: PUT /clientes/{id} só repete o que já é gravado hoje.` }]) === null)
   ok('...plano que não grava no legado não é tocado', prova([{ nome: 'Tela', instrucao: 'ajuste o card' }]) === null)
 
   // As leituras do legado ficam na atividade (o cartão da SPEC as lista).

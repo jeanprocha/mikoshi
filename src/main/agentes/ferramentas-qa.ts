@@ -1215,9 +1215,11 @@ export async function chamarApi(
   }
   // G.29 melhorias por agente, bloco 4 (item 16): a PO usa esta ferramenta para saber como o produto se comporta HOJE, antes de escrever o que
   // muda — só leitura. POST/PUT/PATCH/DELETE (e qualquer corpo) escrevem no sistema: fora da perna dela, antes de qualquer conexão.
-  if (ctx.papelAtual().papel === 'po' && args.metodo !== 'GET' && args.metodo !== 'HEAD') {
+  // 15/11: a Arquiteta do plano também (ensaio do roteiro de API antes do ok, foco 1.1 da avaliação de 14/11) — só leitura, como a PO.
+  const quemSoConsulta = ctx.papelAtual().papel
+  if ((quemSoConsulta === 'po' || quemSoConsulta === 'arquiteta') && args.metodo !== 'GET' && args.metodo !== 'HEAD') {
     return recusa(
-      `Recusado, nada foi enviado: a PO só consulta — ${args.metodo} escreve no sistema. Para ela chamar_api é GET ou HEAD (ver como o produto responde hoje); o que precisa ser provado com escrita é da QA, depois do plano.`
+      `Recusado, nada foi enviado: ${quemSoConsulta === 'po' ? 'a PO' : 'a Arquiteta'} só consulta — ${args.metodo} escreve no sistema. Para ela chamar_api é GET ou HEAD (ver como o produto responde hoje); o que precisa ser provado com escrita é da QA, depois do plano.`
     )
   }
   // D4: o valor do token em uso entra na lista de segredos desta chamada — nada que o contenha sai em texto.

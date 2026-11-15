@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 23:55
+"Sem prova de escrita: <porquê>" só passa com evidência: arquivo em provas/ que exista, commit ou atividade que provou, ou "não grava coluna nova: <chamada> só repete o que já é gravado hoje" (esta não vale se o comoProvar relê o campo gravado).
+Critério de API leva no comoProvar "ensaio: <MÉTODO> <rota> → <status>", a primeira chamada já feita; o aprovar_plano a confere (chamar_api, só GET/HEAD no plano, ou ler_legado).
+
 ## 2026-11-15 23:40
 A verificação da fase roda a área do mapa de testes: depois do dev, as áreas que casam com os arquivos que a fase tocou. Teste vermelho novo na área ("Vermelho novo na área X: nomes") volta ao dev na mesma fase; o que já estava vermelho na linha de base não conta. Cada comando da verificação passa a mostrar `ms`.
 

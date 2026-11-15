@@ -6,6 +6,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
@@ -1198,6 +1199,59 @@ export const RE_GRAVA_NO_LEGADO = /\b(?:POST|PUT|PATCH)\b[^\n]{0,100}(?:api\/v1|
 export const RE_PROVA_DE_ESCRITA = /escrever-api\.php|prova\s+de\s+escrita|\b(?:POST|PUT)\b[^\n]{0,80}\b(?:de\s+prova|kit)\b/i
 /** O `arquivo.php:linha` (ou `arquivo.php linha N`) do método do legado que a instrução cita. */
 export const RE_ARQUIVO_LINHA_DO_LEGADO = /[\w./-]+\.php(?::\d+|\s+linha\s+\d+)/i
+
+/**
+ * 15/11 (avaliação de 14/11, foco 1.2): a saída "Sem prova de escrita: <porquê>" aceitou uma suposição ("o legado grava texto como vem") e era
+ * falso — o legado troca `obs` por `obsfiscal` ao salvar; a QA reprovou o C2 e custou uma rodada. O porquê agora cita EVIDÊNCIA, numa de três formas.
+ */
+export const RE_SEM_PROVA_DE_ESCRITA = /sem prova de escrita\s*:\s*([\s\S]{0,600})/i
+
+/** As três formas que a saída aceita, para a recusa e para a descrição de `definir_fases` dizerem a mesma coisa. */
+export const FORMAS_DA_SAIDA_SEM_PROVA =
+  '(a) o arquivo de uma prova que JÁ gravou e releu aquela coluna ou campo (caminho em provas/ desta ou de outra atividade, ex.: "provas/escrita-obs/saida.txt" ou "<slug>/provas/…"; o caminho precisa existir); ' +
+  '(b) o commit ou a atividade anterior que provou a escrita ("commit a1b2c3d" ou "atividade <slug>"); ' +
+  '(c) "não grava coluna nova: <qual chamada> só repete o que já é gravado hoje"'
+
+/**
+ * Confere o PORQUÊ da saída. `existeProva` e `existeAtividade` são do chamador (disco). Devolve a forma que valeu, ou `forma: null` com o que
+ * faltou. Só a forma (a) é conferida no disco; (b) e (c) são conferidas pela forma do texto.
+ */
+export function avaliarSaidaSemProvaDeEscrita(
+  porque: string,
+  confere: { existeProva: (caminho: string) => boolean; existeAtividade?: (slug: string) => boolean }
+): { forma: 'a' | 'b' | 'c' | null; problema?: string } {
+  const caminhos = [...porque.matchAll(/((?:[\w.-]+\/)*provas\/[\w./-]*\w)/g)].map((m) => m[1]!)
+  const existentes = caminhos.filter((c) => confere.existeProva(c))
+  if (existentes.length) return { forma: 'a' }
+  const commit = /\b(?:commit|sha)\s*[:\s]?\s*`?((?=[0-9a-f]*\d)[0-9a-f]{7,40})\b/i.exec(porque)
+  if (commit) return { forma: 'b' }
+  const atividade = /\batividade\s+[`"']?((?=[a-z0-9._]*[-\d])[a-z0-9][a-z0-9._-]{3,})/i.exec(porque)
+  if (atividade && (!confere.existeAtividade || confere.existeAtividade(atividade[1]!))) return { forma: 'b' }
+  const naoGrava = /n[ãa]o\s+grava\s+coluna\s+nova\s*:\s*([^\n]+)/i.exec(porque)
+  if (naoGrava && /\b(?:POST|PUT|PATCH|DELETE)\b|\//.test(naoGrava[1]!) && /\bj[áa]\s+(?:[eé]\s+)?grava|\brepet/i.test(naoGrava[1]!)) return { forma: 'c' }
+  if (naoGrava) return { forma: null, problema: 'a forma (c) precisa dizer QUAL chamada (método e rota) e que ela só repete o que já é gravado hoje' }
+  if (caminhos.length) return { forma: null, problema: `o arquivo citado não existe: ${caminhos.map((c) => `"${c}"`).join(', ')}` }
+  if (atividade) return { forma: null, problema: `a atividade citada ("${atividade[1]}") não existe nesta máquina` }
+  return { forma: null, problema: 'o porquê não cita evidência (é uma suposição)' }
+}
+
+const NAO_E_CAMPO = new Set(['POST', 'PUT', 'PATCH', 'GET', 'HEAD', 'DELETE', 'true', 'false', 'null', 'json', 'body', 'corpo', 'string', 'number', 'status', 'http', 'https', 'api', 'legado'])
+const RE_RELE_O_CAMPO = /\bGET\b|\bSELECT\b|rel[eê]|releia|volt\w*\s+a\s+ler|devolv|retorn|consult|aparec|mostr/i
+
+/**
+ * 15/11 (foco 1.2, F2): os campos/colunas que a fase de gravação cita (entre crases, ou depois de "campo/coluna/propriedade") E que o
+ * `comoProvar` de algum critério relê (GET, SELECT, "relê", "devolve", "aparece"…). Heurística simples: o nome aparece nos dois textos.
+ */
+export function camposQueAQaReleDoQueAFaseGrava(instrucao: string, comoProvares: ReadonlyArray<string | undefined>): string[] {
+  const candidatos = new Set<string>()
+  const guarda = (t: string): void => {
+    if (/^[A-Za-z_][A-Za-z0-9_]{2,40}$/.test(t) && !NAO_E_CAMPO.has(t)) candidatos.add(t)
+  }
+  for (const m of instrucao.matchAll(/`([^`\n]{1,60})`/g)) guarda(m[1]!.trim())
+  for (const m of instrucao.matchAll(/\b(?:campo|coluna|propriedade|atributo)s?\s+[`"'“]?([A-Za-z_][A-Za-z0-9_]{2,40})/gi)) guarda(m[1]!)
+  const lidos = comoProvares.filter((c): c is string => !!c?.trim() && RE_RELE_O_CAMPO.test(c))
+  return [...candidatos].filter((nome) => lidos.some((c) => new RegExp(`(^|[^\\w])${nome}([^\\w]|$)`).test(c)))
+}
 
 export function recusaDeLegadoSemMetodo(rotulo: string, nome: string): string {
   return (
@@ -2984,23 +3038,65 @@ export class AtividadeService {
    * legado tem, ANTES da primeira delas, uma fase de ambiente que roda no teste o corpo que a Api vai mandar (o `escrever-api.php` do kit, sem
    * cartão) — ou a fase de código diz por que não ("sem prova de escrita: <porquê>"). Decisão de 14/11: obrigatória, com essa saída.
    */
-  private provaDeEscritaFaltando(fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }>): string | null {
+  private provaDeEscritaFaltando(
+    fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; comoProvar?: string }>,
+    ativa: Atividade | null = this.obterAtiva()
+  ): string | null {
     const primeira = fases.findIndex((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`))
     if (primeira < 0) return null
-    if (/sem prova de escrita\s*:/i.test(fases[primeira]!.instrucao)) return null
-    const temProva = fases.slice(0, primeira).some((f) => f.tipo === 'ambiente' && RE_PROVA_DE_ESCRITA.test(`${f.nome}\n${f.instrucao}`))
-    if (temProva) return null
     try {
       if (!Object.values(lerAmbientes(this.opts.projeto.pasta)).some((amb) => !!amb.kitDeProva)) return null
     } catch {
       return null
     }
+    const ehProva = (f: { nome: string; instrucao: string; tipo?: 'ambiente' }): boolean => f.tipo === 'ambiente' && RE_PROVA_DE_ESCRITA.test(`${f.nome}\n${f.instrucao}`)
+    // 15/11 (avaliação de 14/11, foco 1.2): a saída "sem prova de escrita" de QUALQUER fase de código que grava (e não tem a prova antes dela) cita evidência
+    // e, quando a QA relê o campo que a fase grava, só vale com evidência de escrita real ((a) ou (b)) — senão o plano pede a fase de prova do kit.
+    for (const [i, f] of fases.entries()) {
+      if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario || !RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`)) continue
+      const saida = RE_SEM_PROVA_DE_ESCRITA.exec(f.instrucao)
+      if (!saida || fases.slice(0, i).some(ehProva)) continue
+      const veredito = avaliarSaidaSemProvaDeEscrita(saida[1]!, {
+        existeProva: (c) => this.existeProvaCitada(c, ativa),
+        existeAtividade: (slug) => existsSync(join(this.raizAtividades, slug))
+      })
+      const campos = camposQueAQaReleDoQueAFaseGrava(f.instrucao, fases.map((x) => x.comoProvar))
+      const rotulo = `a fase ${i + 1} ("${f.nome}")`
+      if (!veredito.forma) {
+        return (
+          `${rotulo} dispensa a prova de escrita ("sem prova de escrita: …"), mas ${veredito.problema}. Suposição não vale: o legado troca valor ao salvar (a obs virou obsfiscal e a QA reprovou o C2 depois do ok). ` +
+          `O porquê cita UMA de três evidências: ${FORMAS_DA_SAIDA_SEM_PROVA}. Sem nenhuma, acrescente ANTES a fase de ambiente de prova de escrita pelo kit.`
+        )
+      }
+      if (campos.length && veredito.forma === 'c') {
+        const nomes = campos.map((c) => `\`${c}\``).join(', ')
+        return (
+          `${rotulo} dispensa a prova de escrita pela forma (c) ("não grava coluna nova"), mas o comoProvar de um critério relê ${nomes}, que a fase grava: a QA vai conferir o valor que o legado devolve. ` +
+          `Com campo relido só valem as formas (a) e (b) (uma prova que já gravou e releu o campo). Sem ela, acrescente ANTES uma fase de ambiente de prova de escrita pelo kit (\`escrever-api.php\`) para ${nomes}.`
+        )
+      }
+    }
+    if (/sem prova de escrita\s*:/i.test(fases[primeira]!.instrucao)) return null
+    if (fases.slice(0, primeira).some(ehProva)) return null
     return (
       `a fase ${primeira + 1} ("${fases[primeira]!.nome}") grava no legado e o plano não prova a escrita antes dela. Acrescente ANTES uma fase de ambiente de PROVA DE ESCRITA: ` +
       'rode no ambiente de teste, pelo kit de prova (`escrever-api.php`, sem cartão quando enviado a um subdiretório direto da pasta de prova), o corpo que a Api vai mandar, e anote o que o legado aceita e recusa ' +
       '(formato de data, obrigatórios, parâmetros, avisos); a fase de código cita o resultado. Na semana de 09/11, 12 regras de escrita do legado só apareceram na fase ou na QA (23 fases, 6 rodadas). ' +
-      'Se a prova não cabe, escreva na instrução da fase de código "sem prova de escrita: <por quê>".'
+      `Se a prova não cabe, escreva na instrução da fase de código "sem prova de escrita: <porquê>", e o porquê cita evidência: ${FORMAS_DA_SAIDA_SEM_PROVA}.`
     )
+  }
+
+  /** O caminho de prova citado existe? `provas/…` é desta atividade; `<slug>/provas/…` (ou `atividades/<slug>/provas/…`) é de outra. Nada com `..` nem absoluto. */
+  private existeProvaCitada(caminho: string, ativa: Atividade | null): boolean {
+    if (/\.\.|^[/\\]|^[A-Za-z]:/.test(caminho)) return false
+    const candidato = caminho.startsWith('provas/') ? (ativa ? join(ativa.pasta, caminho) : '') : join(this.raizAtividades, caminho.replace(/^atividades\//, ''))
+    if (!candidato) return false
+    try {
+      if (!existsSync(candidato)) return false
+      return statSync(candidato).isDirectory() ? readdirSync(candidato).length > 0 : true
+    } catch {
+      return false
+    }
   }
 
   private legadoSemMetodoCitado(f: { nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean }): boolean {
@@ -3199,7 +3295,7 @@ export class AtividadeService {
       if (semAutor) return { ok: false, mensagem: semAutor }
     }
     // 14/11 (ponto 6 da avaliação da semana): a prova de escrita vem ANTES do código que grava no legado.
-    const semProva = this.provaDeEscritaFaltando(fases)
+    const semProva = this.provaDeEscritaFaltando(fases, a)
     if (semProva) return { ok: false, mensagem: semProva }
     // PENDENCIAS-V3 1.29 (BD): fase que manda escrever SQL numa tabela cujo schema ninguém consultou nesta atividade é recusada.
     for (const [i, f] of fases.entries()) {

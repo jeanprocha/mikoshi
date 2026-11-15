@@ -6,6 +6,8 @@
  * Por que o plano junto da triagem: é a mesma Arquiteta, e `responder_triagem` com decisão "fase" É um `acrescentar_fase`
  * (origem triagem) que também grava `plano.json` — duas ferramentas, um caminho só para acrescentar, sem copiar a regra.
  */
+import { readdirSync, readFileSync } from 'fs'
+import { join } from 'path'
 import { z } from 'zod'
 import type { Atividade } from '../atividades'
 import {
@@ -1024,6 +1026,158 @@ export function problemasDeComoProvar(
       )
   }
   return problemas
+}
+
+/**
+ * 15/11 (avaliação de 14/11, foco 1.1): o roteiro da QA nunca foi rodado antes do ok. Na atividade 2 ele usava o código do legado (31623) onde a
+ * rota recebe o id local (594) e citava `GET /clientes/busca`, que não existe: a QA gastou o tempo descobrindo isso. Agora cada critério de API
+ * leva no `comoProvar` a linha `ensaio: <MÉTODO> <rota> → <status>` (a primeira chamada do roteiro, já feita), e o `aprovar_plano` confere que
+ * ela foi feita nesta atividade (`chamar_api`, ou `ler_legado` para GET).
+ */
+export const RE_ENSAIO_DO_COMOPROVAR = /^[ \t>*-]*ensaio\s*:\s*(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(\S+?)\s*(?:→|->|=>)\s*(\d{3})\b/gim
+
+export type EnsaioDeApi = { metodo: string; rota: string; status: number }
+/** `falhouPorRede`: a chamada não teve resposta (timeout, conexão que caiu) — é o que torna "ensaio: indisponível" admissível. */
+export type ChamadaDeApiFeita = { metodo: string; url: string; status?: number; falhouPorRede?: boolean }
+
+/**
+ * 15/11 (coordenação): o ensaio não pode virar trava sem saída — com a VPN caída ou o serviço fora a Arquiteta nunca o conseguiria. A linha
+ * "ensaio: indisponível — <motivo concreto>" vale SÓ se houver, nesta atividade, uma chamada (chamar_api ou ler_legado) que falhou por rede ou timeout.
+ */
+export const RE_ENSAIO_INDISPONIVEL = /^[ \t>*-]*ensaio\s*:\s*indispon[ií]vel\s*(?:—|–|-|:)\s*(\S[^\n]*)$/gim
+
+export function motivosDeEnsaioIndisponivel(comoProvar: string | undefined): string[] {
+  if (!comoProvar) return []
+  return [...comoProvar.matchAll(RE_ENSAIO_INDISPONIVEL)].map((m) => m[1]!.trim())
+}
+
+/** Os motivos de "ensaio: indisponível" do plano (sem repetir), para o cartão do plano mostrar em destaque. */
+export function ensaiosNaoFeitosDoPlano(fases: ReadonlyArray<{ comoProvar?: string }>): string[] {
+  return [...new Set(fases.flatMap((f) => motivosDeEnsaioIndisponivel(f.comoProvar)))]
+}
+
+export function ensaiosDoComoProvar(comoProvar: string | undefined): EnsaioDeApi[] {
+  if (!comoProvar) return []
+  return [...comoProvar.matchAll(RE_ENSAIO_DO_COMOPROVAR)].map((m) => ({ metodo: m[1]!.toUpperCase(), rota: m[2]!, status: Number(m[3]) }))
+}
+
+/** `https://h/api/v1/clientes/594?x=1` e `/clientes/594` → o caminho (sem host, sem barra final; a query só se o ensaio a cita). */
+function caminhoDaRota(rota: string, comQuery: boolean): string {
+  let t = rota.trim().replace(/^[a-z]+:\/\/[^/]+/i, '')
+  if (!comQuery) t = t.replace(/\?.*$/, '')
+  t = t.replace(/\/+$/, '')
+  return t.startsWith('/') ? t : `/${t}`
+}
+
+/** Uma chamada feita cobre o ensaio? Mesmo método, mesmo status, e o caminho da chamada termina no da rota do ensaio (a api pode ter prefixo: /api/v1). */
+export function chamadaCobreOEnsaio(e: EnsaioDeApi, c: ChamadaDeApiFeita): boolean {
+  if (c.metodo.toUpperCase() !== e.metodo || c.status !== e.status) return false
+  const comQuery = e.rota.includes('?')
+  const alvo = caminhoDaRota(e.rota, comQuery)
+  const feito = caminhoDaRota(c.url, comQuery)
+  return feito === alvo || feito.endsWith(alvo)
+}
+
+/**
+ * As chamadas de API que a atividade fez: `provas/qa/<n>/requisicao.json` (método e URL) com o `resposta.json` (status). Sem resposta (conexão
+ * que falhou) a chamada fica sem status e não cobre ensaio nenhum.
+ */
+export function chamadasDeApiDaAtividade(pastaDaAtividade: string): ChamadaDeApiFeita[] {
+  const raiz = join(pastaDaAtividade, 'provas', 'qa')
+  let pastas: string[] = []
+  try {
+    pastas = readdirSync(raiz, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+  } catch {
+    return []
+  }
+  const feitas: ChamadaDeApiFeita[] = []
+  for (const nome of pastas) {
+    try {
+      const req = JSON.parse(readFileSync(join(raiz, nome, 'requisicao.json'), 'utf8')) as { metodo?: string; url?: string }
+      if (!req.metodo || !req.url) continue
+      let status: number | undefined
+      let semResposta = false
+      try {
+        const resp = JSON.parse(readFileSync(join(raiz, nome, 'resposta.json'), 'utf8')) as { status?: number; erro?: string }
+        if (typeof resp.status === 'number') status = resp.status
+        else if (resp.erro) semResposta = true
+      } catch {
+        // sem resposta: a tentativa existe, o status não
+      }
+      feitas.push({ metodo: req.metodo, url: req.url, ...(status !== undefined ? { status } : {}), ...(semResposta ? { falhouPorRede: true } : {}) })
+    } catch {
+      // pasta de prova que não é de chamada (dados-*, tela): fora
+    }
+  }
+  return feitas
+}
+
+/**
+ * Confere o ensaio de cada critério de API. `leituras` são as do `ler_legado` (GET assinado: o status do legado não é gravado, então só
+ * cobre ensaio GET com status 2xx e leitura que deu certo). Devolve as recusas; sem ficha de host o chamador não chama isto (passa com aviso).
+ */
+export function problemasDeEnsaioDeApi(
+  fases: ReadonlyArray<{ numero?: number; atende?: readonly string[] | string; comoProvar?: string }>,
+  spec: Pick<SpecJson, 'criterios'> | null,
+  chamadas: ReadonlyArray<ChamadaDeApiFeita>,
+  leituras: ReadonlyArray<{ rotas: readonly string[]; ok: boolean }> = []
+): string[] {
+  if (!spec) return []
+  const problemas: string[] = []
+  for (const c of spec.criterios.filter((x) => x.provaPor === 'api')) {
+    const deste = fases
+      .map((f, i) => ({ f, numero: f.numero ?? i + 1 }))
+      .filter(({ f }) => (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : []).some((x) => x.trim().toUpperCase() === c.id.toUpperCase()))
+    if (!deste.length) continue
+    const ensaios = deste.flatMap(({ f, numero }) => ensaiosDoComoProvar(f.comoProvar).map((e) => ({ ...e, numero })))
+    const indisponiveis = deste.flatMap(({ f }) => motivosDeEnsaioIndisponivel(f.comoProvar))
+    if (!ensaios.length && indisponiveis.length) {
+      const falhou = chamadas.some((x) => x.falhouPorRede) || leituras.some((l) => !l.ok)
+      if (!falhou) {
+        problemas.push(
+          `${c.id} (api): "ensaio: indisponível — ${indisponiveis[0]}" não vale, porque nenhuma chamada desta atividade falhou por rede ou timeout. Tente a primeira chamada do roteiro agora (chamar_api, ou ler_legado para GET): se ela cair, a linha passa; se responder, cole o status no ensaio`
+        )
+      }
+      continue
+    }
+    if (!ensaios.length) {
+      problemas.push(
+        `${c.id} (api) sem ensaio: o comoProvar da fase ${deste.map((d) => d.numero).join(' ou ')} precisa de uma linha "ensaio: <MÉTODO> <rota com o id que o roteiro usa> → <status>", a primeira chamada do roteiro JÁ FEITA agora (chamar_api, ou ler_legado para GET); com o ambiente fora do ar, "ensaio: indisponível — <motivo concreto>" depois de uma chamada que falhou. ` +
+          'Na atividade de 14/11 o roteiro usava o código do legado onde a rota recebe o id local, e citava uma rota que não existe: a QA gastou o tempo descobrindo isso'
+      )
+      continue
+    }
+    for (const e of ensaios) {
+      const feita = chamadas.some((x) => chamadaCobreOEnsaio(e, x))
+      const lida =
+        e.metodo === 'GET' &&
+        e.status >= 200 &&
+        e.status < 300 &&
+        leituras.some((l) => l.ok && l.rotas.some((r) => caminhoDaRota(e.rota, false).endsWith(caminhoDaRota(r, false))))
+      if (feita || lida) continue
+      const mesmaRota = chamadas.filter((x) => x.metodo.toUpperCase() === e.metodo && caminhoDaRota(x.url, false).endsWith(caminhoDaRota(e.rota, false)))
+      problemas.push(
+        `${c.id} (api), fase ${e.numero}: o ensaio "${e.metodo} ${e.rota} → ${e.status}" não bate com nenhuma chamada desta atividade` +
+          (mesmaRota.length ? ` (a rota foi chamada e deu ${mesmaRota.map((x) => x.status ?? 'sem resposta').join(' / ')}: corrija a rota, o id ou o status do roteiro)` : ': chame-a agora com chamar_api (ou ler_legado, se for GET do legado) e copie o status que voltou. Rota que dá 404 é rota que o roteiro não pode citar')
+      )
+    }
+  }
+  return problemas
+}
+
+/** Os critérios de API cujas fases ainda não trazem a linha "ensaio:" — o aviso do definir_fases (a recusa é do aprovar_plano, que também confere as chamadas). */
+export function criteriosDeApiSemLinhaDeEnsaio(
+  fases: ReadonlyArray<{ atende?: readonly string[] | string; comoProvar?: string }>,
+  spec: Pick<SpecJson, 'criterios'> | null
+): string[] {
+  if (!spec) return []
+  return spec.criterios
+    .filter((c) => c.provaPor === 'api')
+    .filter((c) => {
+      const deste = fases.filter((f) => (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;]/) : []).some((x) => x.trim().toUpperCase() === c.id.toUpperCase()))
+      return deste.length > 0 && !deste.some((f) => ensaiosDoComoProvar(f.comoProvar).length || motivosDeEnsaioIndisponivel(f.comoProvar).length)
+    })
+    .map((c) => c.id)
 }
 
 /** D2: o marcador `<…>` ("<id de uma OS>", "<número>") num comoProvar, ou `null`. Tag HTML curta (`<br>`, `<b>`) não conta: o marcador tem espaço ou acento, ou mais de 12 letras. */

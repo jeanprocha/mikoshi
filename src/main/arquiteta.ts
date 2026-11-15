@@ -240,6 +240,10 @@ import {
   ajustarAvisoDeCriteriosSemFase,
   avisosDeLoginDaFichaNoPreview,
   criteriosDeDocumentacao,
+  chamadasDeApiDaAtividade,
+  ensaiosNaoFeitosDoPlano,
+  criteriosDeApiSemLinhaDeEnsaio,
+  problemasDeEnsaioDeApi,
   fasesComMassaConcreta,
   problemasDeComoProvar,
   problemasDoPlano,
@@ -9344,6 +9348,9 @@ export function criarFerramentasArquiteta(
           const gravada = atividades.obterAtiva()
           const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
           const avisosDePlano = avisosDoPlano(fases)
+          // 15/11 (foco 1.1): o ensaio é cobrado no aprovar_plano; aqui só o aviso antecipado, para ela rodar a chamada antes de pedir o ok.
+          const semEnsaio = criteriosDeApiSemLinhaDeEnsaio(fases, spec.valor)
+          if (semEnsaio.length) avisosDePlano.push(`${semEnsaio.join(', ')} (api) sem a linha "ensaio: <MÉTODO> <rota> → <status>" no comoProvar: rode a primeira chamada do roteiro (chamar_api, ou ler_legado) e cole o status; o aprovar_plano recusa sem ela.`)
           // REIN 27/10: o contrato que a PO deixou a confirmar ainda é da Arquiteta — AVISA aqui (o plano pode ser gravado antes de procurar), a trava é aprovar_plano.
           const avisoDoContratoPendente =
             ativaAgora.contrato?.pendenteDeConsumidores === true && exigeContrato(opts, ativaAgora)
@@ -10005,7 +10012,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'aprovar_plano',
-        'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato. Se a SPEC veio da PO com o contrato a confirmar (projeto com vários repositórios), rode procurar_consumidores e declare o campo `contrato` completo AQUI: sem ele a chamada é recusada.',
+        'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato. Se a SPEC veio da PO com o contrato a confirmar (projeto com vários repositórios), rode procurar_consumidores e declare o campo `contrato` completo AQUI: sem ele a chamada é recusada. Recusa também o critério de API cuja linha "ensaio: <MÉTODO> <rota> → <status>" do comoProvar não bate com uma chamada (chamar_api ou ler_legado) feita nesta atividade.',
         {
           // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
           // piso de verdade é checado no topo do handler.
@@ -10083,6 +10090,23 @@ export function criarFerramentasArquiteta(
           // numa chamada recusada e o gate seguinte a mostraria como "a SPEC mudou".
           const validado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? validarContrato(contrato, opts.projeto.repositorios ?? [], a.procurasDeConsumidores ?? [], { pendente: pendenteDeConsumidores }) : null
           if (validado && !validado.ok) recusas.push(...(validado.problemas ?? [validado.mensagem]))
+          // 15/11 (avaliação de 14/11, foco 1.1): o roteiro de API do plano já foi rodado — a linha "ensaio: MÉTODO rota → status" de cada critério
+          // de API precisa bater com uma chamada desta atividade (chamar_api, ou ler_legado). Sem host na ficha não há onde ensaiar: passa com aviso.
+          let avisoDoEnsaio = ''
+          {
+            const specDoEnsaio = lerSpec(a.pasta)
+            if (specDoEnsaio.ok && specDoEnsaio.valor?.criterios.some((c) => c.provaPor === 'api')) {
+              if (hostsDeProvaDoProjeto(opts.projeto.pasta, hostsDoPreviewVivo(a.pasta)).length === 0) {
+                avisoDoEnsaio = `\n\n⚠ o roteiro de API não foi ensaiado: o projeto não declara host de prova (navegador.json/ambientes.json), então não há onde rodar a primeira chamada.`
+              } else {
+                recusas.push(...problemasDeEnsaioDeApi(a.fases, specDoEnsaio.valor, chamadasDeApiDaAtividade(a.pasta), a.leiturasDoLegado ?? []))
+                // "ensaio: indisponível" aceito (ambiente fora): o plano passa e o Jean vê em destaque que o ensaio não foi feito.
+                for (const motivo of ensaiosNaoFeitosDoPlano(a.fases)) avisoDoEnsaio += `
+
+**⚠ ensaio de API não feito: ${motivo}**`
+              }
+            }
+          }
           if (recusas.length > 0) {
             const mensagem = juntarProblemas('neste pedido', recusas)
             return erro(mensagem.includes('NADA foi enviado ao Jean') ? mensagem : `${mensagem} NADA foi enviado ao Jean.`)
@@ -10146,7 +10170,7 @@ export function criarFerramentasArquiteta(
             tipo: 'gate-plano',
             natureza: 'aprovacao',
             rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
+            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
             frase: fraseParaOJean,
             // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
             // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir

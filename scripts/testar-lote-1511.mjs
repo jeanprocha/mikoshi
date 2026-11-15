@@ -14,6 +14,7 @@
  *  (9) o ajuste na fase com o nome do repositório no caminho e a descrição do [corrige].
  *  (10) a verificação da fase roda a área do mapa de testes (vermelho novo volta ao dev), com ms por comando e o aviso no texto do dev.
  *  (11) D1-D3: "passou" com prova que falhou, nota superada só pelo critério retestado, ler com os campos e conferir por aria-label/title.
+ *  (12) F1-F3: a saída "sem prova de escrita" cita evidência (arquivo que existe, commit/atividade, ou "não grava coluna nova"), vale só em (a)/(b) quando a QA relê o campo gravado, e o ensaio do roteiro de API é conferido no aprovar_plano.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -560,6 +561,132 @@ console.log('\n(11) D1-D3 (avaliação de 14/11, itens 3.2, 4.5 e 4.6): prova qu
     ok('(D3) o coletor: rótulo sem o texto do controle, valor do input, opção escolhida do select, caixa desmarcada; senha e campo escondido ficam de fora', texto === 'Campos (valor atual): [Logradouro *: Rua da 6.4] [UF: PR] [Endereço principal: desmarcado]', texto)
     ok('(D3) o coletor: aria-label e title do botão vão para os atributos', r.atributos.includes('Adicionar endereço') && r.atributos.includes('Mais um'), r.atributos)
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(12) F1-F3 (avaliação de 14/11, focos 1.1 e 1.2): a saída "sem prova de escrita" cita evidência, e o roteiro de API é ensaiado antes do ok')
+{
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'ferramentas-triagem.mjs')
+  const QA = await empacotar('src/main/agentes/ferramentas-qa.ts', 'ferramentas-qa.mjs')
+  const PAP = await empacotar('src/main/agentes/papeis.ts', 'papeis.mjs')
+
+  // --- o serviço com ficha que tem kit de prova, duas atividades (esta e uma anterior com prova gravada) ---
+  const home = mkdtempSync(join(dir, 'home-f-'))
+  const proj = join(home, 'projetos', 'lab')
+  mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste05: { host: 'alias', pasta: '/srv/t', branchBase: 'x', escrita: true, kitDeProva: { pasta: 'kit' } } }))
+  const criar = (slug, extra = {}) => {
+    const raiz = join(home, 'atividades', slug)
+    mkdirSync(join(raiz, 'provas'), { recursive: true })
+    writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug, apelido: 'lab', titulo: slug, objetivo: slug, estado: 'aguardando-ok', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [], ...extra }))
+    return raiz
+  }
+  const anterior = criar('lab-2026-11-10-antes', { estado: 'concluida' })
+  mkdirSync(join(anterior, 'provas', 'escrita-obs'), { recursive: true })
+  writeFileSync(join(anterior, 'provas', 'escrita-obs', 'saida.txt'), 'PUT obs=x -> GET obsfiscal=x')
+  const raiz = criar('lab-2026-11-15-atual', { criadaEm: new Date(Date.now() + 5000).toISOString() })
+  mkdirSync(join(raiz, 'provas', 'escrita-cep'), { recursive: true })
+  writeFileSync(join(raiz, 'provas', 'escrita-cep', 'saida.txt'), 'PUT cep -> GET cep')
+  mkdirSync(join(raiz, 'provas', 'vazia'), { recursive: true })
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: proj }, aoMudar: () => {} })
+  const ativa = svc.obterAtiva()
+  ok('(setup) a atividade de teste está ativa', ativa?.slug === 'lab-2026-11-15-atual', ativa?.slug)
+  const faltando = (fases) => svc['provaDeEscritaFaltando'](fases, ativa)
+  const grava = (extra, comoProvar) => ({ nome: 'Gravar o cliente', instrucao: `PUT /clientes/{id} na api/v1 do legado com o campo \`obs\`. ${extra}`, ...(comoProvar ? { comoProvar } : {}) })
+
+  // F1: o porquê cita evidência
+  const suposicao = faltando([grava('Sem prova de escrita: o legado grava texto como vem.')])
+  ok('F1: o porquê sem evidência ("o legado grava texto como vem") é recusado com as três formas', !!suposicao && suposicao.includes('(a)') && suposicao.includes('(b)') && suposicao.includes('(c)') && suposicao.includes('não cita evidência'), suposicao ?? 'passou')
+  ok('F1 (a): arquivo de prova desta atividade que existe passa', faltando([grava('Sem prova de escrita: ver provas/escrita-cep/saida.txt, que gravou e releu o cep.')]) === null)
+  ok('F1 (a): arquivo de OUTRA atividade (<slug>/provas/…) que existe passa', faltando([grava('Sem prova de escrita: lab-2026-11-10-antes/provas/escrita-obs/saida.txt gravou e releu a obs.')]) === null)
+  const sumiu = faltando([grava('Sem prova de escrita: provas/escrita-nao-feita/saida.txt gravou e releu.')])
+  ok('F1 (a): arquivo citado que NÃO existe é recusado, dizendo qual', !!sumiu && sumiu.includes('não existe') && sumiu.includes('provas/escrita-nao-feita/saida.txt'), sumiu ?? 'passou')
+  ok('F1 (a): pasta de prova vazia não vale', faltando([grava('Sem prova de escrita: provas/vazia gravou e releu.')]) !== null)
+  ok('F1 (a): caminho com ".." é recusado', faltando([grava('Sem prova de escrita: provas/../atividade.json gravou.')]) !== null)
+  ok('F1 (b): commit anterior que provou a escrita passa', faltando([grava('Sem prova de escrita: o commit a1b2c3d provou a escrita da obs.')]) === null)
+  ok('F1 (b): atividade anterior que existe passa; a que não existe é recusada', faltando([grava('Sem prova de escrita: a atividade lab-2026-11-10-antes provou.')]) === null && (faltando([grava('Sem prova de escrita: a atividade lab-2026-01-01-fantasma provou.')]) ?? '').includes('não existe'))
+  ok('F1 (b): "atividade anterior" sem dizer qual não é evidência', faltando([grava('Sem prova de escrita: a atividade anterior provou isso.')]) !== null)
+  ok('F1 (c): "não grava coluna nova: <chamada> só repete o que já é gravado hoje" passa', faltando([grava('Sem prova de escrita: não grava coluna nova: PUT /clientes/{id} só repete o que já é gravado hoje pela tela.')]) === null)
+  const vago = faltando([grava('Sem prova de escrita: não grava coluna nova: é só um ajuste.')])
+  ok('F1 (c): sem a chamada e sem "já é gravado hoje" é recusado', !!vago && vago.includes('QUAL chamada'), vago ?? 'passou')
+  ok('F1: a recusa de plano sem prova nem saída agora também diz as três formas', (faltando([grava('')]) ?? '').includes('(c)'))
+  ok('F1: com a fase de prova de escrita do kit antes, a saída nem é lida', faltando([{ nome: 'Prova de escrita', instrucao: 'rode o escrever-api.php do kit', tipo: 'ambiente' }, grava('Sem prova de escrita: o legado grava texto como vem.')]) === null)
+  ok('F1: vale para a saída em qualquer fase de código que grava (a 2ª aqui)', faltando([grava('Sem prova de escrita: commit a1b2c3d provou.'), grava('Sem prova de escrita: confio.')]) !== null)
+  ok('F1: plano sem kit na ficha não é tocado', (() => {
+    const outro = join(home, 'projetos', 'sem-kit')
+    mkdirSync(join(outro, '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(outro, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste05: { host: 'alias', pasta: '/srv/t', branchBase: 'x', escrita: true } }))
+    const s2 = new S.AtividadeService({ home, projeto: { apelido: 'sem-kit', pasta: outro }, aoMudar: () => {} })
+    return s2['provaDeEscritaFaltando']([grava('Sem prova de escrita: confio.')], ativa) === null
+  })())
+
+  // F2: a QA relê o campo que a fase grava
+  const reler = 'GET /clientes/594 e confira que a obs voltou igual ao que foi gravado'
+  const naoGravaObs = 'Sem prova de escrita: não grava coluna nova: PUT /clientes/{id} só repete o que já é gravado hoje.'
+  const f2 = faltando([grava(naoGravaObs, reler)])
+  ok('F2: a forma (c) não vale quando o comoProvar relê o campo gravado (obs) — o plano pede a fase de prova do kit', !!f2 && f2.includes('`obs`') && f2.includes('escrever-api.php') && f2.includes('(a) e (b)'), f2 ?? 'passou')
+  ok('F2: a mesma saída (c) passa quando o comoProvar não relê campo nenhum que a fase grava', faltando([grava(naoGravaObs, 'GET /clientes/594 e confira o status 200')]) === null)
+  ok('F2: com campo relido, a forma (a) vale', faltando([grava('Sem prova de escrita: lab-2026-11-10-antes/provas/escrita-obs/saida.txt gravou e releu a obs.', reler)]) === null)
+  ok('F2: com campo relido, a forma (b) vale', faltando([grava('Sem prova de escrita: o commit a1b2c3d provou a escrita da obs.', reler)]) === null)
+  ok('F2: com a fase de prova do kit antes, vale mesmo relendo o campo', faltando([{ nome: 'Prova de escrita da obs', instrucao: 'escrever-api.php com a obs', tipo: 'ambiente' }, grava(naoGravaObs, reler)]) === null)
+  const campos = S.camposQueAQaReleDoQueAFaseGrava('Grava o campo `obsfiscal` e a coluna cep; use `POST` e `true`', ['GET /clientes/1 e veja o obsfiscal', 'abra a tela e clique em salvar (cep)'])
+  ok('F2: campos relidos = citados na instrução (crases, "campo/coluna") E no comoProvar com verbo de leitura; verbo HTTP e o que não é relido ficam fora', JSON.stringify(campos) === JSON.stringify(['obsfiscal']), JSON.stringify(campos))
+
+  // F3: o ensaio do roteiro de API
+  const spec = { criterios: [{ id: 'C1', texto: 'a tela salva', provaPor: 'tela' }, { id: 'C2', texto: 'a rota devolve', provaPor: 'api' }] }
+  const fase = (comoProvar, atende = ['C2']) => [{ numero: 1, nome: 'Rota', atende, comoProvar }]
+  const url = 'https://teste05.exemplo.net/api/v1/clientes/594'
+  ok('F3: critério de API sem a linha "ensaio:" é recusado, dizendo o formato', (() => { const p = TR.problemasDeEnsaioDeApi(fase('GET /clientes/594 e confira o nome'), spec, []); return p.length === 1 && p[0].includes('C2 (api) sem ensaio') && p[0].includes('<MÉTODO> <rota') })())
+  ok('F3: ensaio que bate (método, rota com o id, status) com uma chamada desta atividade passa', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/594 → 200\nconfira o nome'), spec, [{ metodo: 'GET', url, status: 200 }]).length === 0)
+  const idErrado = TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/31623 → 200'), spec, [{ metodo: 'GET', url, status: 200 }])
+  ok('F3: o roteiro com o código do legado (31623) onde a rota recebe o id local (594) não bate', idErrado.length === 1 && idErrado[0].includes('31623') && idErrado[0].includes('chame-a agora'), idErrado.join('|'))
+  const rotaMorta = TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/busca → 200'), spec, [{ metodo: 'GET', url: 'https://teste05.exemplo.net/api/v1/clientes/busca', status: 404 }])
+  ok('F3: a rota que existe só como 404 não vale como ensaio 200, e a recusa diz o que deu', rotaMorta.length === 1 && rotaMorta[0].includes('deu 404'), rotaMorta.join('|'))
+  ok('F3: método diferente não bate', TR.problemasDeEnsaioDeApi(fase('ensaio: PUT /clientes/594 → 200'), spec, [{ metodo: 'GET', url, status: 200 }]).length === 1)
+  ok('F3: a chamada sem resposta (conexão que falhou) não cobre ensaio', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/594 → 200'), spec, [{ metodo: 'GET', url }]).length === 1)
+  ok('F3: ensaio com URL completa e seta ASCII (->) também vale', TR.problemasDeEnsaioDeApi(fase(`ensaio: GET ${url} -> 200`), spec, [{ metodo: 'GET', url, status: 200 }]).length === 0)
+  ok('F3: ler_legado (GET 2xx que deu certo) cobre o ensaio GET; leitura que falhou não', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/594 → 200'), spec, [], [{ rotas: ['clientes/594'], ok: true }]).length === 0 && TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/594 → 200'), spec, [], [{ rotas: ['clientes/594'], ok: false }]).length === 1)
+  ok('F3: só critério provaPor "api" é cobrado (tela e código não); fase que não atende o critério não conta', TR.problemasDeEnsaioDeApi(fase('abra /clientes', ['C1']), spec, []).length === 0)
+  ok('F3: sem spec.json nada é cobrado', TR.problemasDeEnsaioDeApi(fase('x'), null, []).length === 0)
+  ok('F3: o aviso do definir_fases lista só os critérios de API sem a linha', JSON.stringify(TR.criteriosDeApiSemLinhaDeEnsaio(fase('GET /x'), spec)) === '["C2"]' && TR.criteriosDeApiSemLinhaDeEnsaio(fase('ensaio: GET /x → 200'), spec).length === 0)
+  // as chamadas lidas do disco (requisicao.json + resposta.json do chamar_api)
+  const qa = join(raiz, 'provas', 'qa')
+  mkdirSync(join(qa, '1'), { recursive: true })
+  writeFileSync(join(qa, '1', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url }))
+  writeFileSync(join(qa, '1', 'resposta.json'), JSON.stringify({ status: 200 }))
+  mkdirSync(join(qa, '2'), { recursive: true })
+  writeFileSync(join(qa, '2', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: `${url}x` }))
+  writeFileSync(join(qa, '2', 'resposta.json'), JSON.stringify({ erro: 'sem resposta em 30 s' }))
+  writeFileSync(join(qa, 'tokens.json'), '{}')
+  const feitas = TR.chamadasDeApiDaAtividade(raiz)
+  ok('F3: as chamadas vêm de provas/qa/<n> (método, url, status; sem resposta fica sem status; tokens.json é ignorado)', feitas.length === 2 && feitas.some((c) => c.url === url && c.status === 200) && feitas.some((c) => c.url.endsWith('594x') && c.status === undefined), JSON.stringify(feitas))
+  ok('F3: ensaio que bate com a chamada gravada no disco passa', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/594 → 200'), spec, feitas).length === 0)
+  ok('F3: sem pasta provas/qa, nenhuma chamada', TR.chamadasDeApiDaAtividade(join(home, 'nao-existe')).length === 0)
+
+  // F3, a saída: ambiente fora do ar não prende o plano — "ensaio: indisponível — <motivo>" vale SÓ com uma chamada que falhou por rede/timeout
+  const indisp = fase('ensaio: indisponível — o GET /versao deu timeout às 23:41 (VPN caída)\nGET /versao devolve 200')
+  const semFalha = TR.problemasDeEnsaioDeApi(indisp, spec, [{ metodo: 'GET', url, status: 200 }], [{ rotas: ['clientes/1'], ok: true }])
+  ok('F3 indisponível: sem nenhuma chamada que falhou, a linha é RECUSADA (e diz como destravar)', semFalha.length === 1 && semFalha[0].includes('nenhuma chamada desta atividade falhou') && semFalha[0].includes('timeout às 23:41'), semFalha.join('|'))
+  ok('F3 indisponível: sem chamada nenhuma também é recusada', TR.problemasDeEnsaioDeApi(indisp, spec, []).length === 1)
+  ok('F3 indisponível: com um chamar_api que caiu (sem resposta, timeout) a linha vale e o plano passa', TR.problemasDeEnsaioDeApi(indisp, spec, [{ metodo: 'GET', url, falhouPorRede: true }]).length === 0)
+  ok('F3 indisponível: com um ler_legado que falhou também vale', TR.problemasDeEnsaioDeApi(indisp, spec, [], [{ rotas: ['clientes/1'], ok: false }]).length === 0)
+  const qaFalha = join(raiz, 'provas', 'qa')
+  mkdirSync(join(qaFalha, '3'), { recursive: true })
+  writeFileSync(join(qaFalha, '3', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: 'https://teste05.exemplo.net/api/v1/versao' }))
+  writeFileSync(join(qaFalha, '3', 'resposta.json'), JSON.stringify({ erro: 'sem resposta em 30 s', ms: 30000 }))
+  ok('F3 indisponível: o resposta.json com "erro" (timeout/conexão) é lido do disco como falha de rede; 404 não é', TR.chamadasDeApiDaAtividade(raiz).some((c) => c.falhouPorRede === true && c.url.endsWith('/versao')) && !TR.chamadasDeApiDaAtividade(raiz).some((c) => c.status === 200 && c.falhouPorRede))
+  ok('F3 indisponível: o motivo vai ao cartão ("ensaio de API não feito: <motivo>") e o aviso do definir_fases não cobra a linha de novo', JSON.stringify(TR.ensaiosNaoFeitosDoPlano(indisp)) === JSON.stringify(['o GET /versao deu timeout às 23:41 (VPN caída)']) && TR.criteriosDeApiSemLinhaDeEnsaio(indisp, spec).length === 0 && readFileSync('src/main/arquiteta.ts', 'utf8').includes('ensaio de API não feito: ${motivo}'))
+  ok('F3 indisponível: com a linha normal junto, o ensaio normal segue sendo conferido', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/31623 → 200\nensaio: indisponível — timeout'), spec, [{ metodo: 'GET', url, falhouPorRede: true }]).length === 1)
+
+  // a fiação: aprovar_plano confere, definir_fases avisa, a Arquiteta do plano ganhou o chamar_api (só leitura) para ensaiar
+  const arquiteta = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('fiação: o aprovar_plano junta as recusas do ensaio (com as chamadas da atividade e as leituras do legado) e passa com aviso sem host', /problemasDeEnsaioDeApi\(a\.fases, specDoEnsaio\.valor, chamadasDeApiDaAtividade\(a\.pasta\), a\.leiturasDoLegado/.test(arquiteta) && /o roteiro de API não foi ensaiado/.test(arquiteta))
+  ok('fiação: o definir_fases avisa o critério de API sem a linha de ensaio', /criteriosDeApiSemLinhaDeEnsaio\(fases, spec\.valor\)/.test(arquiteta))
+  ok('papeis: chamar_api é da Arquiteta do plano (ensaio) e não da triagem', PAP.FERRAMENTAS_POR_PAPEL['arquiteta-plano'].includes('chamar_api') && !PAP.FERRAMENTAS_POR_PAPEL['arquiteta-triagem'].includes('chamar_api'))
+  const ctxArquiteta = { atividades: { obterAtiva: () => ({ pasta: raiz }) }, papelAtual: () => ({ papel: 'arquiteta' }), home, apelido: 'lab', pastaDoProjeto: proj, emitir: () => {} }
+  const postDaArquiteta = await QA.chamarApi(ctxArquiteta, { metodo: 'POST', url: 'https://x.invalido/a', corpo: '{}' })
+  ok('chamar_api: a Arquiteta só consulta (POST recusado antes de qualquer conexão)', JSON.stringify(postDaArquiteta).includes('a Arquiteta só consulta'), JSON.stringify(postDaArquiteta).slice(0, 300))
+  ok('descrições: definir_fases e aprovar_plano dizem a regra', D.ACRESCIMO_DEFINIR_FASES.includes('"ensaio: <MÉTODO> <rota> → <status>"') && D.ACRESCIMO_DEFINIR_FASES.includes('sem prova de escrita: <porquê>') && /Recusa também o critério de API cuja linha "ensaio:/.test(arquiteta))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

@@ -107,6 +107,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'consultar_ambiente',
     // 14/11 (ponto 6): o GET assinado no legado antes do plano (o kit rodava só depois dele, pelo techlead).
     'ler_legado',
+    // 15/11 (avaliação de 14/11, foco 1.1): o ensaio do roteiro de API (só GET/HEAD) antes do ok do plano; o aprovar_plano confere a chamada.
+    'chamar_api',
     'simular_guarda',
     'definir_fases',
     // 08/11: corrigir o plano em partes, sobre o rascunho do último definir_fases.
