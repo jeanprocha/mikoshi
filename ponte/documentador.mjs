@@ -55,7 +55,7 @@ import { tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
-import { TETOS, conferirMudancas, contarLinhas, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -762,12 +762,16 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       // na pasta-mãe do repositório (os irmãos: caminho que começa pelo nome de outro repositório do projeto). No modo `jean` a sessão roda
       // numa worktree que nasce do HEAD, sem arquivo ignorado/local nem irmão: procurar só nela dava "quebrado" onde o `autonomo` passava.
       // O que aponta para fora (absoluto, `~/`, `../`) não dá para conferir daqui e passa.
+      // Por último, o índice do git (uma vez por repositório): caminho que o próprio repositório ou um irmão rastreia, igual ou terminando
+      // em `/<citado>` (citado a partir de subpasta de código, ou sem o nome do repositório irmão onde mora).
       const raizesDaBusca = [...new Set([cwd, repo.pasta])]
+      const indiceDeCaminhos = criarIndiceDeCaminhos({ repositorio: repo.pasta, irmaos: acharIrmaos(repo.pasta) })
       const existe = (c) =>
         isAbsolute(c) ||
         c.startsWith('~') ||
         c.startsWith('..') ||
-        [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c)]), join(dirname(repo.pasta), c)].some((p) => existsSync(p))
+        [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c)]), join(dirname(repo.pasta), c)].some((p) => existsSync(p)) ||
+        indiceDeCaminhos.tem(c)
       const conferir = (lista) => conferirMudancas({ raiz: cwd, prefixoIA, mudados: [...new Set([...lista, ...locaisMudados()])], lerAntes, lerDepois, existe })
 
       // O que a sessão escreveu e a plataforma recusa não se perde em silêncio: vai para `documentacao-pendente.md` (o diff do versionado e,

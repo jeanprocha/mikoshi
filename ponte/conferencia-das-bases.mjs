@@ -9,8 +9,9 @@
  * Só `fs`/`path` e funções puras: o arquivo roda solto na VPS (nunca importa de `src/`). Quem lê o git e o disco é quem chama
  * (`lerAntes`, `lerDepois` e `existe` são injetados).
  */
-import { existsSync } from 'fs'
-import { join } from 'path'
+import { execFileSync } from 'child_process'
+import { existsSync, readdirSync } from 'fs'
+import { dirname, join, resolve } from 'path'
 
 /** Os tetos de linhas por tipo de arquivo da base de conhecimento (decisão do dono do projeto, 15/11). */
 export const TETOS = { armadilhas: 250, claude: 120, readmeDaIA: 40 }
@@ -113,6 +114,47 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
     }
   }
   return problemas
+}
+
+/**
+ * O índice dos caminhos rastreados pelo git do repositório e dos irmãos (`git ls-files`, UMA vez por pasta). Um caminho citado
+ * existe quando é igual a um arquivo rastreado ou TERMINA em `/<citado>` (o documento cita a partir de uma subpasta de código, ou
+ * sem o nome do repositório irmão). Citação sem `/` não usa o índice. Falha do git numa pasta (não é repositório, erro) só deixa
+ * a pasta de fora: nunca lança.
+ */
+export function criarIndiceDeCaminhos({ repositorio, irmaos = [] }) {
+  const conhecidos = new Set()
+  for (const pasta of [repositorio, ...irmaos].filter(Boolean)) {
+    let saida = ''
+    try {
+      saida = execFileSync('git', ['-c', 'core.quotepath=off', 'ls-files'], { cwd: pasta, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    } catch {
+      continue
+    }
+    for (const linha of saida.split('\n')) {
+      const partes = norm(linha).split('/').filter(Boolean)
+      // Todos os sufixos com 2 partes ou mais: a busca vira um `Set.has`.
+      for (let i = 0; i < partes.length - 1; i++) conhecidos.add(partes.slice(i).join('/'))
+    }
+  }
+  return {
+    tem(caminho) {
+      const c = norm(caminho)
+      return c.includes('/') && conhecidos.has(c)
+    }
+  }
+}
+
+/** As pastas irmãs de `repositorio` (subpastas da pasta-mãe com `.git`), sem ele mesmo. Falha de leitura = nenhuma. */
+export function acharIrmaos(repositorio) {
+  const mae = dirname(resolve(repositorio))
+  try {
+    return readdirSync(mae, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && join(mae, d.name) !== resolve(repositorio) && existsSync(join(mae, d.name, '.git')))
+      .map((d) => join(mae, d.name))
+  } catch {
+    return []
+  }
 }
 
 /** Onde a `.IA` de um repositório mora, relativo à raiz (`docs/.IA`, ou `.IA` quando só a antiga existe), ou `null`. Para o CLI. */

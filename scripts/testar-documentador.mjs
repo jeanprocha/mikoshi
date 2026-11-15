@@ -784,5 +784,27 @@ for (const modo of ['autonomo', 'jean']) {
   })
 }
 
+for (const modo of ['autonomo', 'jean']) {
+  await verificar(`(22) 15/11: item novo cita \`docs/produto/y.md\`, que só existe (rastreado) no repositório irmão, sem o nome dele: a conferência passa e o resultado normal acontece no modo ${modo}`, async () => {
+    const c = montarCenario()
+    try {
+      const irmao = join(c.raiz, 'Irmao')
+      mkdirSync(join(irmao, 'docs', 'produto'), { recursive: true })
+      g(irmao, ['init', '-q', '-b', 'main'])
+      writeFileSync(join(irmao, 'docs', 'produto', 'y.md'), '# y\n', 'utf8')
+      g(irmao, ['add', '.'])
+      g(irmao, ['commit', '-q', '-m', 'base'])
+      const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `docs/produto/y.md`.\n' })
+      const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: modo })
+      await d.aoConcluir({ slug: c.slug })
+      assert(chamadas.length === 1 && !c.eventos.some((e) => e.event === 'documentador-erro'), `a conferência não recusa: ${JSON.stringify(c.eventos)}`)
+      assert(c.eventos.some((e) => e.event === (modo === 'jean' ? 'documentador-pendente' : 'documentacao')), `o resultado normal do modo: ${JSON.stringify(c.eventos)}`)
+      if (modo === 'autonomo') assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'o commit aconteceu')
+    } finally {
+      c.limpar()
+    }
+  })
+}
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

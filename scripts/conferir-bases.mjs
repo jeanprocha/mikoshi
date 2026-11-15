@@ -10,7 +10,7 @@ import { isAbsolute, join, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
 const aqui = fileURLToPath(new URL('.', import.meta.url))
-const { TETOS, acharPastaIA, caminhosCitados, contarLinhas } = await import(pathToFileURL(resolve(aqui, '..', 'ponte', 'conferencia-das-bases.mjs')).href)
+const { TETOS, acharIrmaos, acharPastaIA, caminhosCitados, contarLinhas, criarIndiceDeCaminhos } = await import(pathToFileURL(resolve(aqui, '..', 'ponte', 'conferencia-das-bases.mjs')).href)
 
 const pasta = process.argv[2] ? resolve(process.argv[2]) : null
 if (!pasta || !existsSync(pasta)) {
@@ -24,7 +24,9 @@ const arquivos = [
   { rotulo: 'README da .IA', rel: `${prefixoIA}/README.md`, teto: TETOS.readmeDaIA }
 ]
 // O caminho citado é procurado na raiz do repositório, na pasta da .IA e em docs/ (como os documentos costumam citar).
-const existe = (c) => (isAbsolute(c) ? [c] : [join(pasta, c), join(pasta, prefixoIA, c), join(pasta, 'docs', c)]).some((p) => existsSync(p))
+// Depois, o índice do git do repositório e dos irmãos (caminho igual ou terminando em `/<citado>`).
+const indiceDeCaminhos = criarIndiceDeCaminhos({ repositorio: pasta, irmaos: acharIrmaos(pasta) })
+const existe = (c) => (isAbsolute(c) ? [c] : [join(pasta, c), join(pasta, prefixoIA, c), join(pasta, 'docs', c)]).some((p) => existsSync(p)) || indiceDeCaminhos.tem(c)
 
 let passou = false
 for (const a of arquivos) {

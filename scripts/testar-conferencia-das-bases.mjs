@@ -5,11 +5,14 @@
  *
  * Rode com `node scripts/testar-conferencia-das-bases.mjs`.
  */
+import { execFileSync } from 'child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { TETOS, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas } = await import(url('ponte/conferencia-das-bases.mjs'))
+const { TETOS, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos } = await import(url('ponte/conferencia-das-bases.mjs'))
 
 let falhou = 0
 function verificar(nome, fn) {
@@ -108,6 +111,40 @@ verificar('conferirMudancas: teto, ADR e ponteiro juntos; apagado e arquivo livr
   assert(r.some((p) => p.startsWith('CLAUDE.md')), 'claude novo acima do teto')
   const ok = conferirMudancas({ raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/ARMADILHAS.md'], lerAntes: () => linhas(300), lerDepois: () => linhas(280), existe: () => true })
   assert(ok.length === 0, `300 para 280 passa: ${JSON.stringify(ok)}`)
+})
+
+verificar('criarIndiceDeCaminhos: igual, sufixo no próprio repositório, só no irmão, inexistente, pasta que não é repositório, acento, sem barra', () => {
+  const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+  const raiz = mkdtempSync(join(tmpdir(), 'indice-teste-'))
+  try {
+    const mk = (pasta, arquivos) => {
+      mkdirSync(pasta, { recursive: true })
+      g(pasta, ['init', '-q'])
+      for (const [rel, t] of Object.entries(arquivos)) {
+        mkdirSync(join(pasta, rel, '..'), { recursive: true })
+        writeFileSync(join(pasta, rel), t, 'utf8')
+      }
+      g(pasta, ['add', '.'])
+      g(pasta, ['commit', '-q', '-m', 'x'])
+    }
+    mk(join(raiz, 'Web'), { 'src/util/x.ts': 'a', 'docs/lá/ação.md': 'a', 'solto.md': 'a' })
+    mk(join(raiz, 'Api'), { 'docs/produto/y.md': 'a' })
+    mkdirSync(join(raiz, 'NaoERepo'), { recursive: true })
+    writeFileSync(join(raiz, 'NaoERepo', 'z.md'), 'a', 'utf8')
+    assert(acharIrmaos(join(raiz, 'Web')).map((p) => p.replace(/\\/g, '/').split('/').pop()).join() === 'Api', 'irmãos: só as subpastas com .git, sem o próprio')
+    const sem = criarIndiceDeCaminhos({ repositorio: join(raiz, 'Web'), irmaos: [] })
+    const com = criarIndiceDeCaminhos({ repositorio: join(raiz, 'Web'), irmaos: [join(raiz, 'Api'), join(raiz, 'NaoERepo'), join(raiz, 'nao-existe')] })
+    assert(com.tem('src/util/x.ts') && com.tem('./src/util/x.ts') && com.tem('src\\util\\x.ts'), 'caminho igual (com ./ e \\)')
+    assert(com.tem('util/x.ts') && sem.tem('util/x.ts'), 'sufixo no próprio repositório')
+    assert(!com.tem('til/x.ts'), 'sufixo só vale por pasta inteira')
+    assert(com.tem('docs/produto/y.md') && !sem.tem('docs/produto/y.md'), 'só existe no irmão')
+    assert(!com.tem('docs/produto/nada.md') && !com.tem('NaoERepo/z.md') && !com.tem('z.md'), 'não existe em lugar nenhum / pasta que não é repositório')
+    assert(com.tem('lá/ação.md') && com.tem('docs/lá/ação.md'), 'nome com acento')
+    assert(!com.tem('solto.md') && !com.tem(''), 'sem barra não usa o índice')
+    assert(!criarIndiceDeCaminhos({ repositorio: join(raiz, 'NaoERepo') }).tem('a/b.ts'), 'repositório que não é git não derruba')
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
 })
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima só diminui), ponteiros novos quebrados e ADR reescrita')
