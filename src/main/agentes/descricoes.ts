@@ -514,3 +514,14 @@ export const ACRESCIMO_PERGUNTAR_AO_JEAN = `\n\nUma decisão por pergunta (texto
 export const ACRESCIMO_REABRIR_FASE = `\n\nPara o techlead: a MESMA fase volta a pendente (nunca uma fase nova para corrigir a concluída) e o review final que já tinha rodado deixa de valer. Só vale com a atividade em "executando" (a sua perna); depois de entregar para a QA ou para o fechamento, quem corrige é a fase de correção que o veredito abre.`
 
 export const ACRESCIMO_MARCAR_FASE = `\n\nModo antigo: \`marcar_fase\` continua valendo para a Arquiteta que conduz tudo (atividade sem agentes, /exec-spec e /exec-plan). O techlead usa \`julgar_fase\`, que já traz a evidência no pacote de \`executar_fase\`.`
+
+/**
+ * `escrever_spec` (15/11, avaliação de 14/11, foco 1.1): a SPEC em texto livre, em várias chamadas de `registrar_atividade`, voltou do
+ * `aprovar_spec` com erro de forma em 61 de 108 chamadas, e o `spec.json` ficou atrás do `SPEC.md` (a QA usou critério velho duas vezes).
+ * Por isso o caminho preferido da PO é uma chamada estruturada que grava o `spec.json` e gera o `SPEC.md`; a lógica mora em `ferramentas-spec.ts`.
+ */
+export const DESCRICAO_ESCREVER_SPEC =
+  'Grava a SPEC INTEIRA numa chamada, estruturada: é o caminho preferido; registrar_atividade continua para notas. Valida tudo de uma vez e recusa em lote, sem gravar nada; passando, grava a proposta estruturada (spec-proposta.json, a fonte; o spec.json nasce no ok do Jean) e GERA o SPEC.md dele. ' +
+  'Campos: objetivo; contexto; dentro e fora; experiencia { fluxo (passos), textos (o que a pessoa lê), muda (por tela) }; criterios [{ id C1…Cn em ordem, texto "quando X, Y", provaPor tela|api|codigo, cenario "quando …, então …" }]; decidiSozinha ("escolhi X em vez de Y, porque Z"); perguntasParaArquiteta (o como); contrato { muda, oQue }. ' +
+  'Critério de tela ou api exige o cenario e a experiência completa; regressão ("continua funcionando") é provaPor codigo. Para revisar antes do ok, chame de novo com a SPEC inteira (a devolução do Jean fica); depois do ok ela recusa e vale registrar_atividade. ' +
+  'Em seguida, aprovar_spec: ele confere pela proposta. Não edite o SPEC.md à mão.'

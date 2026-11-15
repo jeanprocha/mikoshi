@@ -2528,6 +2528,47 @@ export class AtividadeService {
   }
 
   /**
+   * `escrever_spec` (15/11, avaliação de 14/11, foco 1.1): a SPEC inteira nasce do `spec.json`, e o `SPEC.md` é GERADO dele. Aqui o
+   * texto gerado SUBSTITUI o arquivo (a versão anterior vai para `SPEC-anteriores.md`) e os critérios do estado vêm do que a PO
+   * mandou, sem regex. Os blocos "Devolução do Jean" são do código e voltam ao fim: o comentário dele é literal e não se perde na
+   * reescrita. Só antes do ok: depois dele o `SPEC.md` leva o que o Jean decidiu, e mudar critério tem o caminho de `registrar()`.
+   */
+  gravarSpecEstruturada(markdown: string, criterios: Criterio[]): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.specAprovadaEm) {
+      return { ok: false, mensagem: 'a SPEC já tem o ok do Jean: o SPEC.md agora leva o que ele decidiu. Para revisar o texto ou os critérios, use registrar_atividade (secao "SPEC — <seção>"); o cartão do plano mostra a revisão.' }
+    }
+    const caminho = join(a.pasta, ARQUIVO_SPEC)
+    let antigo = ''
+    try {
+      antigo = readFileSync(caminho, 'utf8')
+    } catch {
+      antigo = ''
+    }
+    const devolucoes: string[] = []
+    let dentro = false
+    for (const linha of antigo.replace(/\r\n/g, '\n').split('\n')) {
+      const cab = /^##\s+(.+?)\s*$/.exec(linha)
+      if (cab) dentro = normalizarSecao(cab[1]).startsWith('devolucao do jean')
+      if (dentro) devolucoes.push(linha)
+    }
+    const corpo = markdown.endsWith('\n') ? markdown : `${markdown}\n`
+    try {
+      mkdirSync(a.pasta, { recursive: true })
+      if (antigo.trim() && antigo.trim() !== corpo.trim()) {
+        appendFileSync(join(a.pasta, ARQUIVO_SPEC_ANTERIORES), `\n<!-- substituída por escrever_spec em ${new Date().toISOString()} -->\n${antigo.trim()}\n`, 'utf8')
+      }
+      writeFileSync(caminho, devolucoes.length ? `${corpo}\n${devolucoes.join('\n').trim()}\n` : corpo, 'utf8')
+    } catch (err) {
+      return { ok: false, mensagem: `não consegui gravar o SPEC.md: ${String(err)}` }
+    }
+    a.criterios = criterios
+    this.salvar(a)
+    return { ok: true, mensagem: `SPEC.md gerado do spec.json (${criterios.length} critério(s)).` }
+  }
+
+  /**
    * Grava o veredito de um review no `REVIEW.md` da atividade (G.13 §13) —
    * único lugar que ESCREVE o arquivo: a ferramenta `revisar_mudanca`
    * (arquiteta.ts) nunca toca nele direto, mesma régua de `registrar` para

@@ -18,6 +18,7 @@
  *  (13) I1/I2: observar_projeto com cru: true — a lista roda direto, sem observador, só leitura e dentro do projeto; o envelope e o teto da perna valem; saída cortada em 12 mil.
  *  (14) G1-G7: a hora de Brasília (G2), o ok herdado do plano (G3), o kit pronto na fase de ambiente (G4), a saída sem cartão em provas/ (G5), o contem decodificado e a procura de consumidores sozinha (G6), as dúvidas do dev na medição (G7).
  *  (15) L1-L3: as descrições das ferramentas (descricoes.ts) sem histórico, com teto por descrição (catraca) e sem data DD/MM nem AAAA-MM-DD; a régua por papel (contar-instrucoes.mjs --descricoes).
+ *  (16) M1: escrever_spec — a SPEC inteira estruturada numa chamada: recusa em lote, spec.json como fonte, SPEC.md gerado que os leitores de hoje leem, aprovar_spec pelo spec.json e o aviso da edição manual.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -949,6 +950,7 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_CONCLUIR_ATIVIDADE: 1962,
     DESCRICAO_DOCUMENTAR: 1920,
     DESCRICAO_VER_TELA: 1850,
+    DESCRICAO_ESCREVER_SPEC: 973,
     ACRESCIMO_TESTAR_NA_TELA: 1737,
     DESCRICAO_ENTREGAR_PARA_QA: 1575,
     ACRESCIMO_EXECUTAR_FASES: 1459,
@@ -995,6 +997,123 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
   ok('L1: o histórico saiu da descrição e foi para comentário: nenhuma descrição cita "avaliação de", "rodada 0" nem "quinta atividade"', constantes.every(([, v]) => !/avaliação de|rodada 0|quinta atividade/i.test(v)))
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'descricoes.ts'), 'utf8')
   ok('L1: o comentário acima de julgar_fase guarda o que saiu (P2b, 10/11, 07/11)', /\/\*[^]*TESTE QUE NÃO INICIOU[^]*P2b[^]*\*\/\s*export const DESCRICAO_JULGAR_FASE/.test(fonte))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(16) M1 (avaliação de 14/11, foco 1.1): escrever_spec — a SPEC inteira numa chamada, o spec.json como fonte e o SPEC.md gerado')
+{
+  const FS = await empacotar('src/main/agentes/ferramentas-spec.ts', 'ferramentas-spec.mjs')
+  const PO = await empacotar('src/main/agentes/ferramentas-po.ts', 'ferramentas-po.mjs')
+  const PAPEIS = await empacotar('src/main/agentes/papeis.ts', 'papeis.mjs')
+  const ENTRADA = {
+    objetivo: 'Quem usa a lista de tarefas arquiva a que já acabou e a lista principal fica só com o que está em andamento, sem perder o histórico.',
+    contexto: 'Hoje a lista mostra tudo e cresce sem parar.',
+    dentro: ['o botão Arquivar na tarefa e o filtro Arquivadas'],
+    fora: ['apagar tarefa: não foi pedido'],
+    experiencia: {
+      fluxo: ['A pessoa abre a lista de tarefas', 'Clica em Arquivar na tarefa', 'A tarefa some da lista e aparece a mensagem'],
+      textos: ['Arquivar', 'Tarefa arquivada'],
+      muda: ['Lista de tarefas — ganha o botão Arquivar e o filtro Arquivadas']
+    },
+    criterios: [
+      { id: 'C1', texto: 'quando a Maria arquiva uma tarefa, ela some da lista principal', provaPor: 'tela', cenario: 'quando Maria arquiva uma tarefa, então ela some da lista e aparece "Tarefa arquivada"' },
+      { id: 'C2', texto: 'quando a tarefa arquivada é aberta pelo filtro, ela não pode ser concluída', provaPor: 'codigo' }
+    ],
+    decidiSozinha: ['escolhi esconder a arquivada da lista em vez de riscá-la, porque a lista fica curta'],
+    perguntasParaArquiteta: ['arquivada é um estado novo ou um marcador?'],
+    contrato: { muda: false }
+  }
+  /** Um servidor da Arquiteta na perna da PO, com o gate respondendo em fila. */
+  const lab = (respostas = []) => {
+    const base = mkdtempSync(join(dir, 'm1-'))
+    mkdirSync(join(base, '.IA'), { recursive: true })
+    writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
+    const perguntas = []
+    const fila = [...respostas]
+    const servidor = A.criarFerramentasArquiteta({
+      home: base, base, projeto: { apelido: 'lab-m1', pasta: base, host: 'local' }, contratoExecutor: '', contratoRevisor: '', emitir: () => {},
+      perguntar: async (p) => { perguntas.push(p); return fila.shift() ?? { texto: 'pode ir', aprovado: true } },
+      avisar: () => {}, papelAtual: () => ({ papel: 'po' })
+    })
+    const chamar = async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+    const pasta = () => { const d = join(base, 'atividades'); return join(d, readdirSync(d)[0]) }
+    const estado = () => JSON.parse(readFileSync(join(pasta(), 'atividade.json'), 'utf8'))
+    const lerSpecJson = () => JSON.parse(readFileSync(join(pasta(), 'spec.json'), 'utf8'))
+    // Antes do ok só existe a proposta (spec-proposta.json); o spec.json nasce no ok do Jean.
+    const lerProposta = () => JSON.parse(readFileSync(join(pasta(), 'spec-proposta.json'), 'utf8'))
+    const specMd = () => readFileSync(join(pasta(), 'SPEC.md'), 'utf8')
+    return { base, chamar, pasta, estado, lerSpecJson, lerProposta, specMd, perguntas, ferramentas: Object.keys(servidor.instance._registeredTools) }
+  }
+  const GATE = { dentro: ['o botão Arquivar e o filtro Arquivadas'], fora: ['nada'], decisoes: ['escolhi esconder a arquivada, porque a lista fica curta'], discovery_lido: ['README do projeto'], discovery_nao_verificado: ['nada'] }
+  const abrir = (l) => l.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Arquivar tarefas', objetivo: 'arquivar tarefas concluídas' })
+
+  // M1a — grava o spec.json e gera o SPEC.md, que os leitores de hoje leem igual.
+  const l1 = lab()
+  await abrir(l1)
+  const r1 = await l1.chamar('escrever_spec', ENTRADA)
+  const sj = l1.lerProposta()
+  const md = l1.specMd()
+  ok('M1a: antes do ok NÃO existe spec.json (ele afirmaria uma aprovação que não houve): a proposta estruturada fica em spec-proposta.json', !existsSync(join(l1.pasta(), 'spec.json')) && existsSync(join(l1.pasta(), 'spec-proposta.json')))
+  ok('M1a: escrever_spec grava a proposta (spec-proposta.json, com origem) e o SPEC.md', r1.includes('SPEC gravada') && sj.origem === 'escrever_spec' && sj.specMd?.chars > 100 && md.startsWith('# Arquivar tarefas') && sj.criterios.map((c) => c.id + ':' + c.provaPor).join() === 'C1:tela,C2:codigo', r1)
+  const lidos = S.extrairCriteriosDoRegistro('SPEC', md)
+  ok('M1a: os critérios do SPEC.md gerado saem iguais pelo leitor de hoje (extrairCriterios) e pelo estado da atividade', JSON.stringify(lidos) === JSON.stringify(sj.criterios.map((c) => ({ id: c.id, texto: c.texto }))) && JSON.stringify(l1.estado().criterios) === JSON.stringify(lidos), JSON.stringify({ lidos, estado: l1.estado().criterios }))
+  ok('M1a: Experiência, "Decidi sozinha", perguntas e objetivo saem iguais pelos leitores de hoje', PO.avaliarExperiencia(md, ['C1']).ok && PO.decisoesDaSecaoDecidiSozinha(md).length === 1 && PO.perguntasParaArquitetaDaSpec(md).join() === ENTRADA.perguntasParaArquiteta.join() && S.extrairObjetivoDaSpec(md) === ENTRADA.objetivo && sj.experiencia === PO.experienciaDaSpec(md) && sj.decidiSozinha[0].decisao.startsWith('escolhi esconder'), md)
+  ok('M1a: o SPEC.md gerado traz o fluxo numerado, os textos entre aspas e um cenário por critério de tela', /1\. A pessoa abre/.test(md) && md.includes('"Arquivar"; "Tarefa arquivada"') && md.includes('- C1: quando Maria arquiva uma tarefa, então'), md)
+
+  // M1a — as recusas em lote: tudo de uma vez, e nada é gravado.
+  const l2 = lab()
+  await abrir(l2)
+  await l2.chamar('escrever_spec', ENTRADA)
+  const antesMd = l2.specMd()
+  const antesJson = readFileSync(join(l2.pasta(), 'spec-proposta.json'), 'utf8')
+  const r2 = await l2.chamar('escrever_spec', {
+    objetivo: 'curto',
+    dentro: [],
+    experiencia: { fluxo: ['um só passo'] },
+    criterios: [
+      { id: 'C1', texto: 'a tela funciona direito', provaPor: 'tela' },
+      { id: 'C3', texto: 'quando algo acontece, algo muda', provaPor: 'visual' },
+      { id: 'C4', texto: 'quando o filtro abre, então tudo continua funcionando como antes', provaPor: 'api', cenario: 'quando abre, então vê' }
+    ],
+    decidiSozinha: ['guardei em src/tarefas.js um campo novo, porque é simples']
+  })
+  const problemas = ['objetivo:', 'dentro:', 'escreva "quando X, Y"', 'criterios[1]', 'provaPor "visual"', 'precisa do cenario', 'regressão', 'decidiSozinha[0] fala de estrutura', 'a experiência é obrigatória']
+  ok('M1a: a recusa traz todos os problemas de uma vez (objetivo, dentro, id fora de ordem, "quando X, Y", provaPor, cenário, regressão, estrutura, experiência)', problemas.every((x) => r2.includes(x)) && r2.includes('nada mudou'), problemas.filter((x) => !r2.includes(x)).join(' | ') + '\n' + r2)
+  ok('M1a: a recusa em lote não mexe no SPEC.md nem no spec.json', l2.specMd() === antesMd && readFileSync(join(l2.pasta(), 'spec-proposta.json'), 'utf8') === antesJson)
+
+  // M1b — o aprovar_spec confere pelo spec.json (sem criterios_prova: vêm do JSON) e guarda a origem.
+  const aprovou = await l1.chamar('aprovar_spec', GATE)
+  const card = l1.perguntas[0]
+  const depois = l1.lerSpecJson()
+  ok('M1b: o aprovar_spec passa pelo spec.json: cartão com os critérios do JSON, provaPor do JSON, sem aviso de edição', aprovou.includes('O Jean aprovou a SPEC') && card?.spec?.criterios.map((c) => c.id + ':' + c.provaPor).join() === 'C1:tela,C2:codigo' && !aprovou.includes('mudou depois do escrever_spec'), aprovou)
+  ok('M1b: só o ok grava o spec.json, e ele guarda a origem, a experiência, as perguntas e a data do ok', depois.origem === 'escrever_spec' && depois.experiencia === sj.experiencia && depois.perguntasParaArquiteta.length === 1 && depois.aprovadaEm === l1.estado().specAprovadaEm && depois.decidiSozinha[0].decisao.startsWith('escolhi esconder'), JSON.stringify(depois).slice(0, 500))
+  const depoisDoOk = await l1.chamar('escrever_spec', ENTRADA)
+  ok('M1a: depois do ok do Jean o escrever_spec recusa e manda para o registrar_atividade', depoisDoOk.includes('já tem o ok do Jean') && depoisDoOk.includes('registrar_atividade'), depoisDoOk)
+
+  // M1b — edição manual do SPEC.md: o gate segue pelo spec.json (a edição não vale) e avisa.
+  const l3 = lab()
+  await abrir(l3)
+  await l3.chamar('escrever_spec', ENTRADA)
+  writeFileSync(join(l3.pasta(), 'SPEC.md'), l3.specMd().replace(/## Experiência[^]*?(?=\n## |$)/, '').replace('Hoje a lista mostra tudo', 'Editado à mão'), 'utf8')
+  const r3 = await l3.chamar('aprovar_spec', GATE)
+  ok('M1b: SPEC.md editado à mão depois do escrever_spec: o aprovar_spec avisa para chamar escrever_spec de novo', r3.includes('O SPEC.md mudou depois do escrever_spec') && r3.includes('chame escrever_spec de novo'), r3)
+  ok('M1b: e segue pelo spec.json — a Experiência apagada do SPEC.md não recusa o gate (a regex do SPEC.md não é relida), e o JSON guarda a experiência', r3.includes('O Jean aprovou a SPEC') && !!l3.lerProposta().experiencia && !!l3.lerSpecJson().experiencia, r3)
+
+  // M1a — revisar antes do ok: o escrever_spec de novo substitui o SPEC.md, e a devolução do Jean não se perde.
+  const l4 = lab([{ texto: 'tire o filtro Arquivadas por ora', aprovado: false }])
+  await abrir(l4)
+  await l4.chamar('escrever_spec', ENTRADA)
+  const devolvida = await l4.chamar('aprovar_spec', GATE)
+  await l4.chamar('escrever_spec', { ...ENTRADA, objetivo: 'Quem usa a lista de tarefas arquiva a que acabou, e a lista principal fica só com o que está andando.' })
+  ok('M1a: revisar com escrever_spec de novo troca o texto, guarda o anterior e mantém a devolução do Jean no SPEC.md', devolvida.includes('NÃO aprovou') && l4.specMd().includes('fica só com o que está andando') && !l4.specMd().includes('sem perder o histórico') && l4.specMd().includes('## Devolução do Jean') && l4.specMd().includes('tire o filtro Arquivadas') && existsSync(join(l4.pasta(), 'SPEC-anteriores.md')) && l4.lerProposta().objetivo.includes('andando') && !existsSync(join(l4.pasta(), 'spec.json')), l4.specMd().slice(-500))
+  const r4 = await l4.chamar('aprovar_spec', GATE)
+  ok('M1b: depois da revisão o gate segue sem aviso (o SPEC.md regerado bate com o spec.json novo)', r4.includes('O Jean aprovou a SPEC') && !r4.includes('mudou depois do escrever_spec'), r4)
+
+  // M1c — a ferramenta existe e é da PO; a descrição é curta e diz que é o caminho preferido.
+  ok('M1c: escrever_spec está na lista da PO (papeis.ts) e registrada no servidor', PAPEIS.FERRAMENTAS_POR_PAPEL.po.includes('escrever_spec') && l1.ferramentas.includes('escrever_spec') && !PAPEIS.FERRAMENTAS_POR_PAPEL.techlead.includes('escrever_spec'))
+  ok('M1c: a descrição diz que é o caminho preferido e que registrar_atividade fica para notas', D.DESCRICAO_ESCREVER_SPEC.includes('caminho preferido') && D.DESCRICAO_ESCREVER_SPEC.includes('registrar_atividade continua para notas') && D.DESCRICAO_ESCREVER_SPEC.length < 1000)
+  ok('M1c: o contrato da PO (metodologia.md) manda escrever a SPEC por escrever_spec', readFileSync(join(process.cwd(), 'ponte', 'metodologia.md'), 'utf8').includes('`escrever_spec`'))
+  ok('M1c: o gerador de SPEC.md é puro (mesma entrada, mesmo texto)', FS.gerarSpecMd('X', ENTRADA) === FS.gerarSpecMd('X', ENTRADA))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

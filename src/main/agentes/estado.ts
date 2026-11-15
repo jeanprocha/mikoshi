@@ -148,6 +148,13 @@ export type SpecJson = {
   experiencia?: string
   /** Item 14: o "como" que a PO deixou para a Arquiteta decidir (seção "Perguntas para a Arquiteta" do `SPEC.md`), em vez de decidi-lo. */
   perguntasParaArquiteta?: string[]
+  /**
+   * 15/11 (avaliação de 14/11, foco 1.1): `escrever_spec` grava o spec.json ANTES do ok e gera o SPEC.md dele. `origem` marca isso, e o
+   * `aprovar_spec` passa a conferir pelo JSON em vez de reler o SPEC.md por regex. `specMd` guarda o tamanho e o hash do texto gerado: uma
+   * edição manual do SPEC.md depois muda o prefixo, e a ferramenta avisa. Antes do ok, `aprovadaEm` é só a hora da escrita.
+   */
+  origem?: 'escrever_spec'
+  specMd?: { sha256: string; chars: number }
   aprovadaEm: string
 }
 
@@ -239,6 +246,12 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
   // Campos opcionais do bloco 4: spec.json gravado antes deles continua válido; presente com o tipo errado é erro.
   if (x.experiencia !== undefined && typeof x.experiencia !== 'string') return falha(`${a}: "experiencia" precisa ser o texto da seção Experiência`)
   if (x.perguntasParaArquiteta !== undefined && !ehListaDeTexto(x.perguntasParaArquiteta)) return falha(`${a}: "perguntasParaArquiteta" precisa ser uma lista de textos`)
+  let specMd: SpecJson['specMd']
+  if (x.origem !== undefined) {
+    if (x.origem !== 'escrever_spec') return falha(`${a}: "origem" só pode ser "escrever_spec"`)
+    if (!ehObjeto(x.specMd) || typeof x.specMd.sha256 !== 'string' || typeof x.specMd.chars !== 'number') return falha(`${a}: "specMd" precisa ser { sha256, chars } quando há origem`)
+    specMd = { sha256: x.specMd.sha256, chars: x.specMd.chars }
+  }
   return sucesso({
     tipo: x.tipo as SpecJson['tipo'],
     porte: x.porte as SpecJson['porte'],
@@ -250,6 +263,7 @@ export function validarSpec(x: unknown): Resultado<SpecJson> {
     decidiSozinha: decidi,
     ...(typeof x.experiencia === 'string' && x.experiencia.trim() ? { experiencia: x.experiencia } : {}),
     ...(Array.isArray(x.perguntasParaArquiteta) && x.perguntasParaArquiteta.length ? { perguntasParaArquiteta: x.perguntasParaArquiteta as string[] } : {}),
+    ...(specMd ? { origem: 'escrever_spec' as const, specMd } : {}),
     aprovadaEm: x.aprovadaEm
   })
 }

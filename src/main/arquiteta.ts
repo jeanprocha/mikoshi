@@ -222,6 +222,8 @@ import {
   SUGESTAO_DE_REGRAVAR_UMA_SECAO,
   textoDoAvisoDeCriterios
 } from './agentes/ferramentas-po'
+// 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada estruturada (escrever_spec) e a conferência do aprovar_spec pelo spec.json.
+import { DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, specEscritaPelaFerramenta } from './agentes/ferramentas-spec'
 import {
   acrescentarAoPlanoJson,
   avisoDoCorteDoPlano,
@@ -9837,6 +9839,8 @@ export function criarFerramentasArquiteta(
         }
       ),
 
+      tool('escrever_spec', DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, async (args) => resposta(escreverSpecEstruturada(agentes, args))),
+
       tool(
         'aprovar_spec',
         'Leva a SPEC ao Jean e ESPERA — o ok dele no entendimento ANTES de existir plano (docs/PLANO-GATE-SPEC.md). A chamada fica parada até ele responder. Aprovada, definir_fases passa a aceitar; devolvida, o comentário dele vai literal para o SPEC.md e você volta ao discovery, revisa a SPEC (registrar_atividade) e pede de novo — quantas vezes precisar. O objetivo e os critérios C1…Cn saem do disco (a SPEC precisa ter critérios numerados); você preenche o escopo, as decisões e o resumo do discovery. Não existe em /exec-spec nem /exec-plan (a SPEC é do Jean). Item 1 do seu contrato.' + ACRESCIMO_APROVAR_SPEC + ACRESCIMO_APROVAR_SPEC_DA_PO,
@@ -9936,6 +9940,10 @@ export function criarFerramentasArquiteta(
           // Por quê (item da lista; a PO de 27/10 em "Arquivar tarefas" decidiu "arquivada vira um quarto estado da tarefa" depois de ler
           // `src/` por grep): decisão da PO é de comportamento; estrutura é da Arquiteta.
           const daPO = papelDaPerna().papel === 'po'
+          // 15/11 (foco 1.1, M1b): spec.json vindo do `escrever_spec` é a FONTE — o gate confere por ele e não relê o SPEC.md por regex.
+          // `aviso` não vazio = o SPEC.md (ou os critérios do estado) mudaram depois dele; o gate segue pelo JSON e avisa.
+          const doEscrever = specEscritaPelaFerramenta(a.pasta, a.criterios ?? [])
+          const criteriosDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, texto: c.texto })) : (a.criterios ?? [])
           let specMd = ''
           if (daPO) {
             try {
@@ -9945,7 +9953,7 @@ export function criarFerramentasArquiteta(
             }
             const estrutura =
               problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
-              problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`)
+              (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`))
             if (estrutura) recusas.push(estrutura)
           }
           // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
@@ -9956,10 +9964,10 @@ export function criarFerramentasArquiteta(
           const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
           if (declarado && !declarado.ok) recusas.push(declarado.mensagem)
           const spec: SpecDoGate = {
-            objetivo: objetivoParaOCartao(a),
+            objetivo: doEscrever?.spec.objetivo ?? objetivoParaOCartao(a),
             dentro: semNada(dentro),
             fora: semNada(fora),
-            criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
+            criterios: criteriosDaSpec,
             decisoes: semNada(decisoes),
             // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
             // comportamento de hoje foi olhado, sem a PO precisar declarar.
@@ -9976,28 +9984,36 @@ export function criarFerramentasArquiteta(
           }
           // G.29: o `spec.json` é montado ANTES de acordar o Jean — `provaPor` faltando (com PO) ou critério inventado é recusa
           // barata; depois do ok só falta carimbar a data e gravar. Atividade de antes do G.29 (sem tipo/porte) não tem spec.json.
+          const criteriosProvaDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, provaPor: c.provaPor })) : criterios_prova
           const specJson = a.tipo && a.porte
-            ? montarSpecJson(a, {
+            ? montarSpecJson({ ...a, criterios: criteriosDaSpec }, {
                 objetivo: spec.objetivo,
                 dentro: spec.dentro,
                 fora: spec.fora,
                 decisoes: spec.decisoes,
-                contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : null,
-                criteriosProva: criterios_prova,
+                contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : (doEscrever?.spec.contrato ?? null),
+                criteriosProva: criteriosProvaDaSpec,
                 aprovadaEm: new Date().toISOString()
               })
             : null
           if (specJson && !specJson.ok) recusas.push(specJson.erro)
+          // M1b: do que o `escrever_spec` gravou entram as decisões estruturadas, a origem e o hash do SPEC.md gerado (o ok regrava o spec.json com eles).
+          if (doEscrever && specJson?.ok) {
+            if (doEscrever.spec.decidiSozinha.length) specJson.valor.spec.decidiSozinha = doEscrever.spec.decidiSozinha
+            specJson.valor.spec.origem = 'escrever_spec'
+            if (doEscrever.spec.specMd) specJson.valor.spec.specMd = doEscrever.spec.specMd
+          }
           // Itens 15 e 17 (perna da PO): a seção "Experiência" quando algum critério é tela/api (a QA prova o que ela descreve e o Jean a
           // reconhece no gate); as "Perguntas para a Arquiteta" que a PO deixou em vez de decidir; e o AVISO (não recusa) de critério técnico.
-          let avisoDosCriterios = ''
+          let avisoDosCriterios = doEscrever?.aviso ?? ''
           if (daPO && specJson?.ok) {
             const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
             // 11/11 (7.3): regressão é da suíte — recusa antes de acordar o Jean (criteriosDeRegressaoNaTela).
             const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)
             if (regressao.length) recusas.push(textoDaRecusaDeRegressao(regressao))
-            let experiencia: string | null = experienciaDaSpec(specMd)
-            if (idsDeTelaOuApi.length) {
+            let experiencia: string | null = doEscrever ? (doEscrever.spec.experiencia ?? null) : experienciaDaSpec(specMd)
+            // Com spec.json do escrever_spec a experiência já foi conferida na escrita (a mesma régua): não se relê o SPEC.md.
+            if (idsDeTelaOuApi.length && !doEscrever) {
               const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
               if (!exp.ok) recusas.push(exp.mensagem)
               else experiencia = exp.texto
@@ -10019,19 +10035,19 @@ export function criarFerramentasArquiteta(
                 avisoDosCriterios += `\n\n⚠ ${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você não olhou a experiência (ver_tela/chamar_api): esta atividade não tem ficha do navegador nem API conhecida, então o gate seguiu — diga em discovery_nao_verificado o que a SPEC afirma do produto sem ter visto.`
             }
             if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
-            const perguntas = perguntasParaArquitetaDaSpec(specMd)
+            const perguntas = doEscrever ? (doEscrever.spec.perguntasParaArquiteta ?? []) : perguntasParaArquitetaDaSpec(specMd)
             if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
             // 15/11 (avaliação de 14/11, item H1): era `=` e apagava o aviso da experiência acima; os dois avisos seguem juntos.
-            avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(a.criterios ?? []))
+            avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(criteriosDaSpec))
           }
           if (recusas.length) {
             const mensagem = juntarProblemas('neste pedido', recusas)
-            return erro(/NADA foi enviado ao Jean/i.test(mensagem) ? mensagem : `${mensagem} Nada foi enviado ao Jean.`)
+            return erro(`${/NADA foi enviado ao Jean/i.test(mensagem) ? mensagem : `${mensagem} Nada foi enviado ao Jean.`}${doEscrever?.aviso ?? ''}`)
           }
           // G.29: o cartão leva o `provaPor` de cada critério (selo "tela | API | código" na plataforma) — o Jean aprova a SPEC
           // sabendo por onde cada critério será provado. Só o que a Arquiteta DECLAROU entra: o "codigo" que `montarSpecJson` assume
           // sem PO é premissa da ferramenta, não decisão, e um selo diria o contrário. (Já validado por `montarSpecJson` acima.)
-          const provaDeclarada = new Map((criterios_prova ?? []).map((p) => [p.id.trim().toUpperCase(), p.provaPor]))
+          const provaDeclarada = new Map((criteriosProvaDaSpec ?? []).map((p) => [p.id.trim().toUpperCase(), p.provaPor]))
           spec.criterios = spec.criterios.map((c) => {
             const provaPor = provaDeclarada.get(c.id.toUpperCase())
             return provaPor ? { ...c, provaPor } : c

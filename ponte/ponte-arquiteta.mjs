@@ -225,7 +225,7 @@ export function moldeDaSpecParaAPo() {
   const secao = Number.isFinite(T.secaoDoRegistro) ? ` (até ${T.secaoDoRegistro} caracteres cada)` : ''
   const discovery = Number.isFinite(T.secaoDeDiscovery) ? ` (até ${T.secaoDeDiscovery})` : ''
   return (
-    `Molde da SPEC — grave por seção desde a primeira chamada: \`secao: "SPEC — Escopo"\` (uma seção por \`registrar_atividade\`; o SPEC.md acumula e a última versão de cada seção vale)${secao}: ` +
+    `Molde da SPEC — prefira escrever_spec (a SPEC inteira, estruturada, numa chamada); para gravar por seção: \`secao: "SPEC — Escopo"\` (uma seção por \`registrar_atividade\`; o SPEC.md acumula e a última versão de cada seção vale)${secao}: ` +
     '"SPEC — Objetivo" (o que muda para quem usa); "SPEC — Escopo" (dentro / fora); "SPEC — Decidi sozinha" (só produto — nada de estado, campo, coluna, tabela, arquivo ou função); ' +
     '"SPEC — Como saber que ficou certo" (C1, C2… uma por linha, "quando X, Y deve acontecer"); "SPEC — Experiência" (fluxo numerado, os textos que a pessoa lê entre aspas, o que muda em cada tela e um cenário "Cn: quando … então …" por critério de tela/API); ' +
     `"SPEC — Perguntas para a Arquiteta" (um item por linha: o como, que é dela). O discovery (o que existe hoje, medidas, caminhos) NÃO vai na SPEC: seção à parte "Discovery — o que existe hoje"${discovery}. ` +
@@ -840,6 +840,8 @@ export function criarOuvinteDoIndice(db) {
 const FERRAMENTAS_DO_CICLO = [
   'iniciar_atividade',
   'registrar_atividade',
+  // 15/11 (avaliação de 14/11, foco 1.1): a PO grava a SPEC inteira, estruturada (src/main/agentes/ferramentas-spec.ts).
+  'escrever_spec',
   'definir_fases',
   'ajustar_plano',
   'acrescentar_fase',

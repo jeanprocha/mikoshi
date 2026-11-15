@@ -93,6 +93,8 @@ export const FERRAMENTAS_POR_PAPEL = {
     'chamar_api',
     // 14/11 (ponto 6): o GET assinado no legado (api/v1) pelo kit de prova, sem cartão — o comportamento de hoje antes da SPEC.
     'ler_legado',
+    // 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada, estruturada; registrar_atividade fica para notas.
+    'escrever_spec',
     'registrar_atividade',
     'perguntar_ao_jean',
     'anotar_no_caderno',
