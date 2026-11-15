@@ -1,0 +1,680 @@
+/**
+ * 15/11 (decisão do Jean): a base da VERDADE (`docs/` fora de `docs/.IA`, e o README) deixa de ser decidida pela Arquiteta. Quem decide
+ * o que muda nela é o AGENTE DE DOCUMENTAÇÃO, que a PLATAFORMA roda dentro de `concluir_atividade`, ANTES de montar o cartão do merge:
+ *
+ *   A. a DECISÃO: uma sessão Sonnet só de leitura lê o que a atividade fez e devolve, num bloco json, o que muda (a resposta normal é "nada");
+ *   B. a ESCRITA: o mesmo caminho do `documentar` (subagente com o envelope de documentação) escreve os itens aceitos;
+ *   C. o COMMIT: a plataforma commita só os documentos, na branch da atividade, para o cartão do merge os listar e o ok do Jean os aprovar.
+ *
+ * A Arquiteta deixa de decidir documentação: ela só deixa notas (`para_documentar`, `documentacao`). `documentar` fica como exceção para
+ * corrigir um documento depois que o Jean devolveu o merge apontando erro nele.
+ *
+ * Aqui moram as funções PURAS (a leitura da decisão, o filtro de caminhos, o repositório-dono, a chave de reaproveitamento, os textos) e a
+ * orquestração, que recebe tudo o que toca o mundo (sessão, git, evento, escrita) por parâmetro: `arquiteta.ts` só monta as dependências e
+ * chama. Assim a suíte (`scripts/testar-documentacao-da-verdade.mjs`) prova o fluxo inteiro sem modelo.
+ *
+ * Falha nunca bloqueia o merge: a sessão é só leitura (abandoná-la é seguro) e o que sobra vai ao cartão como aviso e à atividade como
+ * pendência. Bloquear o fechamento por causa de documento custaria mais do que a lacuna que ele cobre.
+ */
+
+import { createHash } from 'crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from 'fs'
+import { dirname, join } from 'path'
+import { ehCaminhoRelativoSeguro, ehDaBaseDeConhecimento, ehDocumentacao } from './documentacao'
+import { acrescentarPendencias, lerPendencias } from './estado'
+
+/**
+ * Quanto a sessão de DECISÃO pode durar antes de ser abandonada. 15/11: valor PROVISÓRIO. Não há medida de uma decisão de verdade ainda
+ * (a sessão lê o diff e confere fatos no código, como um review curto); 10 min é o palpite. Ajustar na primeira atividade real, olhando o
+ * `ms` do evento `documentacao-da-verdade`.
+ */
+export const TETO_DA_DECISAO_DE_DOCUMENTACAO_MS = 10 * 60_000
+
+/** Quantos itens a decisão pode trazer. Mais que isso é inventário, não decisão: a leitura recusa e a atividade segue com o aviso. */
+export const MAXIMO_DE_ITENS_DA_DECISAO = 6
+
+/** O arquivo, na pasta da atividade, que guarda o resultado do passo (e permite não repeti-lo quando o código não mudou). */
+export const ARQUIVO_DA_DOCUMENTACAO_DA_VERDADE = join('observacoes', 'documentacao-da-verdade.json')
+
+/** A primeira linha do pedido da sessão de decisão: o dublê da simulação reconhece a sessão por ela. */
+export const TITULO_DO_PEDIDO_DA_DECISAO = '# Decisão de documentação da base da verdade'
+
+/** O título da pendência registrada quando o passo falha (a atividade a mostra no boletim). */
+export const TITULO_DA_PENDENCIA_DE_DOCUMENTACAO = 'Documentação da base da verdade pendente'
+
+/** A mensagem do commit que a plataforma faz com os documentos. */
+export function mensagemDoCommitDaVerdade(titulo: string): string {
+  return `docs: base da verdade — ${titulo.trim().replace(/\s+/g, ' ')}`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A decisão: ler o bloco json e filtrar os caminhos
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type ItemDeDocumentacao = { arquivo: string; instrucao: string; motivo: string }
+
+export type DecisaoLida = { ok: true; itens: ItemDeDocumentacao[]; nada: string } | { ok: false; motivo: string }
+
+/**
+ * O ÚLTIMO bloco ```json do texto, validado. A sessão pode ter pensado em voz alta e citado outros blocos antes: vale o último.
+ * `itens` vazio é a resposta normal e pede `nada` (o porquê); sem o porquê a leitura aceita mesmo assim, e o registro diz "sem motivo".
+ */
+export function lerDecisaoDaDocumentacao(texto: string): DecisaoLida {
+  const blocos = [...String(texto ?? '').matchAll(/```json[^\S\r\n]*\r?\n([\s\S]*?)```/gi)]
+  const ultimo = blocos[blocos.length - 1]
+  if (!ultimo) return { ok: false, motivo: 'a resposta não trouxe o bloco ```json final' }
+  let bruto: unknown
+  try {
+    bruto = JSON.parse(ultimo[1]!)
+  } catch (err) {
+    return { ok: false, motivo: `o bloco json não é json válido (${String((err as Error)?.message ?? err).slice(0, 120)})` }
+  }
+  if (!bruto || typeof bruto !== 'object' || Array.isArray(bruto)) return { ok: false, motivo: 'o bloco json não é um objeto { itens, nada }' }
+  const o = bruto as Record<string, unknown>
+  if (!Array.isArray(o.itens)) return { ok: false, motivo: 'o bloco json não tem "itens" (uma lista, vazia quando nada muda)' }
+  if (o.itens.length > MAXIMO_DE_ITENS_DA_DECISAO) {
+    return { ok: false, motivo: `a decisão trouxe ${o.itens.length} itens e o teto é ${MAXIMO_DE_ITENS_DA_DECISAO}: isso é inventário, não decisão` }
+  }
+  const itens: ItemDeDocumentacao[] = []
+  for (const [i, x] of o.itens.entries()) {
+    const it = x as Record<string, unknown> | null
+    if (!it || typeof it !== 'object') return { ok: false, motivo: `itens[${i}] não é um objeto` }
+    for (const campo of ['arquivo', 'instrucao', 'motivo'] as const) {
+      if (typeof it[campo] !== 'string' || !(it[campo] as string).trim()) return { ok: false, motivo: `itens[${i}].${campo} precisa ser um texto não vazio` }
+    }
+    itens.push({ arquivo: (it.arquivo as string).trim(), instrucao: (it.instrucao as string).trim(), motivo: (it.motivo as string).trim() })
+  }
+  const nada = typeof o.nada === 'string' ? o.nada.trim() : ''
+  return { ok: true, itens, nada: nada || (itens.length ? '' : '(a decisão não disse o porquê)') }
+}
+
+const EXTENSAO_DE_DOCUMENTO = /\.(md|markdown|txt|rst)$/i
+
+/** Um caminho que a base da verdade aceita: `docs/` fora da `.IA`, ou um README da raiz. `null` = aceito; texto = por que não. */
+export function problemaDoCaminhoDaVerdade(arquivo: string): string | null {
+  const c = String(arquivo ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!c) return 'caminho vazio'
+  if (!ehCaminhoRelativoSeguro(c)) return 'não é caminho relativo ao repositório (sem "..", sem raiz absoluta)'
+  if (ehDaBaseDeConhecimento(c)) return 'é da base de conhecimento (docs/.IA, CLAUDE.md, AGENTS.md): do documentador de depois do merge, não daqui'
+  if (!EXTENSAO_DE_DOCUMENTO.test(c)) return 'não é documento (.md, .markdown, .txt, .rst)'
+  // A caixa é exata: no Linux (a VPS) `Docs/x.md` seria uma pasta paralela a `docs/`, e `readme.md` um segundo README.
+  if (c === 'README.md') return null
+  if (c.startsWith('docs/') && ehDocumentacao(c)) return null
+  if (/^docs\//i.test(c)) return 'a pasta é `docs/` em minúsculas (outra caixa criaria uma pasta paralela no Linux)'
+  if (/^readme\.md$/i.test(c)) return 'o README da raiz é `README.md` exato (outra caixa criaria um segundo arquivo no Linux)'
+  return 'fora da base da verdade (só docs/ e o README.md da raiz)'
+}
+
+/** Separa os itens da decisão em aceitos e recusados (com o porquê). Caminho repetido: vale o primeiro. */
+export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[]): { aceitos: ItemDeDocumentacao[]; recusados: Array<{ arquivo: string; motivo: string }> } {
+  const aceitos: ItemDeDocumentacao[] = []
+  const recusados: Array<{ arquivo: string; motivo: string }> = []
+  const vistos = new Set<string>()
+  for (const it of itens) {
+    const arquivo = String(it.arquivo ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
+    const problema = problemaDoCaminhoDaVerdade(arquivo)
+    if (problema) {
+      recusados.push({ arquivo: it.arquivo, motivo: problema })
+      continue
+    }
+    if (vistos.has(arquivo.toLowerCase())) {
+      recusados.push({ arquivo: it.arquivo, motivo: 'repetido na decisão' })
+      continue
+    }
+    vistos.add(arquivo.toLowerCase())
+    aceitos.push({ ...it, arquivo })
+  }
+  return { aceitos, recusados }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Qual repositório é o dono da base da verdade
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type RepositorioParaAVerdade = {
+  nome: string
+  pasta: string
+  somenteLeitura?: boolean
+  /** Repositório de outra equipe, em que só se escreve em certas pastas (o Ctrle): não tem as nossas duas bases. */
+  escritaSoEm?: readonly string[]
+  /** Declarado na ficha como o dono da base da verdade: vence a heurística. */
+  baseDaVerdade?: boolean
+  /** Tem `docs/README.md`, o índice que o padrão das duas bases exige. */
+  temIndice: boolean
+  /** A atividade tocou este repositório (fase com ele). */
+  tocado?: boolean
+}
+
+export const MOTIVO_SEM_BASE_DA_VERDADE = 'o projeto não tem base da verdade (docs/README.md)'
+
+/**
+ * O repositório que guarda a base da verdade do projeto. Pasta única: ela mesma, se tiver `docs/README.md`. Vários repositórios: entre os que
+ * podem commitar e são nossos, o declarado com `baseDaVerdade`, senão o que tem o índice (o que a atividade tocou, se houver mais de um).
+ */
+export function repositorioDaVerdade(repositorios: readonly RepositorioParaAVerdade[]): { ok: true; repo: RepositorioParaAVerdade } | { ok: false; motivo: string } {
+  const candidatos = repositorios.filter((r) => !r.somenteLeitura && !(r.escritaSoEm?.length ?? 0))
+  const escolher = (lista: RepositorioParaAVerdade[]): RepositorioParaAVerdade | undefined => lista.find((r) => r.tocado) ?? lista[0]
+  const declarado = escolher(candidatos.filter((r) => r.baseDaVerdade))
+  if (declarado) return { ok: true, repo: declarado }
+  const comIndice = escolher(candidatos.filter((r) => r.temIndice))
+  if (comIndice) return { ok: true, repo: comIndice }
+  return { ok: false, motivo: MOTIVO_SEM_BASE_DA_VERDADE }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Não repetir à toa: a chave é o HEAD de cada branch da atividade
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A chave estável de "o código desta atividade está assim": `nome=sha` de cada repositório, em ordem. */
+export function chaveDosHeads(heads: Readonly<Record<string, string>>): string {
+  return Object.keys(heads)
+    .sort()
+    .map((n) => `${n}=${heads[n]}`)
+    .join('|')
+}
+
+/**
+ * Um hash curto das notas da Arquiteta (`para_documentar` + `documentacao`). Entra na chave: a Arquiteta pode chamar `concluir_atividade`
+ * de novo com a MESMA base de código e notas diferentes (um achado novo de documento, uma correção do que o Jean ditou), e a decisão
+ * lê essas notas: reaproveitar só pelos HEADs responderia à pergunta antiga.
+ */
+export function hashDasNotas(paraDocumentar?: string, documentacao?: string): string {
+  return createHash('sha1').update(`${(paraDocumentar ?? '').trim()}\u0000${(documentacao ?? '').trim()}`).digest('hex').slice(0, 10)
+}
+
+/** A chave completa de reaproveitamento: os HEADs e, quando há, o hash das notas. */
+export function chaveDaDocumentacao(heads: Readonly<Record<string, string>>, notas = ''): string {
+  return notas ? `${chaveDosHeads(heads)}#${notas}` : chaveDosHeads(heads)
+}
+
+/** O resultado gravado vale para a chamada de agora? Só o que terminou sem falha, e só com os mesmos HEADs e as mesmas notas. */
+export function podeReaproveitar(gravado: unknown, headsAgora: Readonly<Record<string, string>>, notas = ''): boolean {
+  const g = gravado as { falha?: unknown; chave?: unknown } | null
+  if (!g || typeof g !== 'object' || g.falha) return false
+  return typeof g.chave === 'string' && !!g.chave && g.chave === chaveDaDocumentacao(headsAgora, notas)
+}
+
+/** Os caminhos de um `git status --porcelain` (o `git()` da casa corta a 1ª linha: o espaço inicial pode faltar). Renomeado: vale o destino. */
+export function caminhosDoStatus(saida: string): string[] {
+  const caminhos: string[] = []
+  for (const linha of String(saida ?? '').split(/\r?\n/)) {
+    const m = /^\s*(?:[MADRCUT?!]{1,2})\s+(.+)$/.exec(linha)
+    if (!m) continue
+    let c = m[1]!.trim()
+    const seta = c.lastIndexOf(' -> ')
+    if (seta >= 0) c = c.slice(seta + 4)
+    c = c.replace(/^"(.*)"$/, '$1').replace(/\\/g, '/')
+    if (c) caminhos.push(c)
+  }
+  return caminhos
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Os textos da sessão de decisão
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O system prompt da sessão de decisão. Sem travessão no meio de frase, de propósito: é texto de prompt. */
+export const SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO = [
+  'Você é o AGENTE DE DOCUMENTAÇÃO da Mikoshi, no primeiro momento da documentação: antes do merge.',
+  'Sua tarefa é decidir o que MUDA na base da verdade (docs/ fora de docs/.IA, e o README) por causa desta atividade. Você NÃO escreve arquivo nesta sessão, só lê e decide; outro subagente escreve o que você mandar.',
+  'A resposta normal é "nada". A maior parte das atividades não muda contrato, regra de negócio, arquitetura, infraestrutura nem decisão, e documento a mais é dívida: ninguém o atualiza e ele passa a mentir.',
+  'A base da verdade guarda: contrato com outro sistema (rota, campo, evento, o que o provedor garante), regra de negócio, arquitetura, infraestrutura e decisão (ADR). Nunca guarda inventário do código, diário da atividade, plano nem relatório de review.',
+  'Armadilha de código, comando, ambiente, massa de teste e lição de processo NÃO são daqui: vão para a base de conhecimento, que um documentador escreve depois do merge. Não proponha nada em docs/.IA, CLAUDE.md nem AGENTS.md.',
+  'Regras de ofício:',
+  '- Atualize a frase que já existia em vez de acrescentar outra. Cada fato mora num lugar só. Leia o índice (docs/README.md) e o documento que já cobre o assunto antes de propor um arquivo novo.',
+  '- Confira cada fato no código com Read e Grep antes de propor. O que não conseguir confirmar, não proponha.',
+  '- Em integração com sistema externo, leia antes o contrato do provedor (o README ou a documentação da rota que o código chama, inclusive os avisos para quem chama) e não prometa "sempre", "nunca" ou "só" que ele não garanta.',
+  '- Decisão aceita (uma ADR que já está na base) não se edita: crie outra e, na antiga, só se acrescenta a linha de status "superada por".',
+  '- O que o Jean ditou no pedido da atividade vale como está: se o código de hoje o desmente, diga isso em vez de propor a frase.',
+  'Termine com UM bloco ```json, o último da resposta, neste formato exato:',
+  '```json',
+  '{"itens":[{"arquivo":"docs/integracoes/x.md","instrucao":"o que escrever e de onde tirar o fato (arquivo:linha)","motivo":"por que precisa estar escrito"}],"nada":"o porquê, quando itens está vazio"}',
+  '```',
+  `No máximo ${MAXIMO_DE_ITENS_DA_DECISAO} itens. Cada "arquivo" é um caminho relativo ao repositório da base da verdade, dentro de docs/ (fora de docs/.IA) ou um README da raiz. "instrucao" diz o que escrever e de onde tirar cada fato, porque quem escreve não vê o seu raciocínio.`
+].join('\n')
+
+export type EntradaDaDocumentacaoDaVerdade = {
+  slug: string
+  titulo: string
+  objetivo: string
+  /** A pasta da atividade: onde ficam `observacoes/documentacao-da-verdade.json` e as pendências. */
+  pastaDaAtividade: string
+  /** Os critérios da SPEC (vazio sem PO). */
+  criterios: ReadonlyArray<{ id: string; texto: string }>
+  /** Os arquivos que as fases tocaram, por repositório (a pasta única usa o apelido do projeto). */
+  tocados: Readonly<Record<string, readonly string[]>>
+  /** As notas da Arquiteta (`para_documentar` e `documentacao` de concluir_atividade). */
+  paraDocumentar?: string
+  documentacao?: string
+  /** O trecho "Documentação" que o Jean ditou no pedido. */
+  ditado?: string | null
+  /** Os achados do review final que são sobre documento (texto pronto, `arquivo:linha: o que`). */
+  achadosDeDocumento: readonly string[]
+  repositorios: readonly RepositorioParaAVerdade[]
+  /** A branch da atividade em cada repositório que a tem (nome do repositório -> branch). */
+  branches: Readonly<Record<string, string>>
+}
+
+/** O pedido da sessão de decisão: tudo o que ela precisa para decidir sem perguntar nada. */
+export function pedidoDaDecisaoDeDocumentacao(e: EntradaDaDocumentacaoDaVerdade, repo: RepositorioParaAVerdade): string {
+  const tocados = Object.entries(e.tocados).filter(([, l]) => l.length)
+  return [
+    TITULO_DO_PEDIDO_DA_DECISAO,
+    '',
+    `**Atividade:** ${e.titulo.trim()}`,
+    `**Objetivo:** ${e.objetivo.trim()}`,
+    `**Repositório da base da verdade:** \`${repo.nome}\` (\`${repo.pasta}\`). O índice dela é \`docs/README.md\`; leia-o primeiro.`,
+    '',
+    '## Critérios da SPEC',
+    '',
+    e.criterios.length ? e.criterios.map((c) => `- ${c.id}: ${c.texto.trim()}`).join('\n') : '(a atividade não tem SPEC com critérios)',
+    '',
+    '## Arquivos que as fases tocaram',
+    '',
+    tocados.length ? tocados.map(([nome, l]) => `- ${nome}: ${l.map((x) => `\`${x}\``).join(', ')}`).join('\n') : '(nenhuma fase registrou arquivo tocado; use `git diff` contra a base)',
+    '',
+    '## Notas da Arquiteta',
+    '',
+    e.paraDocumentar?.trim() ? `Para a documentação:\n${e.paraDocumentar.trim()}` : '(sem notas para a documentação)',
+    ...(e.documentacao?.trim() ? ['', `A decisão que ela registrou sobre documentar:\n${e.documentacao.trim()}`] : []),
+    ...(e.ditado
+      ? [
+          '',
+          '## O que o Jean ditou no pedido da atividade',
+          '',
+          'Onde este trecho fala de um documento, ele vale como está: use a frase dele, sem resumir nem trocar o sentido.',
+          '',
+          e.ditado.split('\n').map((l) => `> ${l}`).join('\n')
+        ]
+      : []),
+    ...(e.achadosDeDocumento.length ? ['', '## Achados do review final sobre documento', '', ...e.achadosDeDocumento.map((x) => `- ${x}`)] : []),
+    '',
+    '## O que fazer',
+    '',
+    'Decida o que muda na base da verdade por causa desta atividade. A resposta normal é "nada". Termine com o bloco ```json do formato combinado.'
+  ].join('\n')
+}
+
+/** A instrução única que vai ao subagente de escrita: o que cada documento recebe e de onde tirar o fato. */
+export function instrucaoDaEscrita(itens: readonly ItemDeDocumentacao[]): string {
+  return itens.map((i) => `### ${i.arquivo}\n${i.instrucao.trim()}`).join('\n\n')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A orquestração
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type ResultadoDaEscrita = { ok: true; custoUsd: number; relato: string } | { ok: false; mensagem: string }
+
+export type DependenciasDaDocumentacaoDaVerdade = {
+  /** A sessão de decisão (só leitura). `sinal` aborta quando o teto de tempo estoura. */
+  decidir(pedido: string, systemPrompt: string, sinal: AbortSignal): Promise<{ resultado: string; custoUsd: number }>
+  /** O mesmo caminho do `documentar`: branch garantida, subagente com o envelope de documentação, snapshot, registro. */
+  escrever(args: { repo: RepositorioParaAVerdade; itens: ItemDeDocumentacao[]; arquivos: string[]; instrucao: string; motivo: string }): Promise<ResultadoDaEscrita>
+  git(pasta: string, args: string[]): { ok: boolean; saida: string }
+  /** A branch da atividade no repositório, lida de novo (a escrita pode ter criado a branch). */
+  branchDaAtividade(nome: string): string | undefined
+  emitir(evento: Record<string, unknown>): void
+  /** Padrão: `TETO_DA_DECISAO_DE_DOCUMENTACAO_MS`. A suíte encurta. */
+  tetoMs?: number
+  agora?: () => number
+}
+
+export type ResultadoDaDocumentacaoDaVerdade = {
+  estado: 'pulado' | 'nada' | 'escrito' | 'falhou'
+  reaproveitado: boolean
+  repositorio: string | null
+  itens: ItemDeDocumentacao[]
+  escritos: string[]
+  commit: string | null
+  nada: string
+  custoUsd: number
+  ms: number
+  falha: string | null
+  /** O subagente mudou isto e não era documento da base da verdade: não foi commitado. */
+  foraDoDocumento: string[]
+  /** O que o subagente sujou e NÃO foi commitado: desfeito pela plataforma (caminhos). */
+  descartados: string[]
+  /** Onde o que foi desfeito ficou guardado (`fases/doc-verdade-descartado-<n>.diff`), ou null quando nada foi desfeito. */
+  descartadoEm: string | null
+  /** O porquê de o passo ter sido pulado. */
+  motivoDoPulo?: string
+}
+
+const STATUS_COMPLETO = ['-c', 'core.quotepath=off', 'status', '--porcelain', '--untracked-files=all']
+
+type Descarte = { arquivos: string[]; guardadoEm: string | null; aviso: string }
+
+/**
+ * Desfaz o que o passo deixou sujo e não foi commitado: tudo o que o `git status` mostra AGORA e não estava sujo ANTES (`sujosAntes`).
+ * Antes de restaurar, guarda o que ia se perder em `<atividade>/fases/doc-verdade-descartado-<n>.diff` (o patch, para arquivo rastreado;
+ * o conteúdo, para arquivo novo). Rastreado: `git checkout HEAD -- <caminho>` (índice e árvore); novo: sai do índice e é apagado.
+ * Nunca toca no que já estava sujo antes: é trabalho de outra pessoa, e um clone sujo é o que trava o documentador de depois do merge.
+ */
+function desfazerSujeiraDoPasso(deps: DependenciasDaDocumentacaoDaVerdade, pastaDoClone: string, pastaDaAtividade: string, sujosAntes: ReadonlySet<string>): Descarte {
+  const agora = deps.git(pastaDoClone, STATUS_COMPLETO)
+  if (!agora.ok) return { arquivos: [], guardadoEm: null, aviso: '. Não consegui ler o git status para desfazer o que o subagente sujou: confira o clone à mão.' }
+  const caminhos = caminhosDoStatus(agora.saida).filter((c) => !sujosAntes.has(c))
+  if (!caminhos.length) return { arquivos: [], guardadoEm: null, aviso: '' }
+  const partes: string[] = []
+  const rastreado = new Map<string, boolean>()
+  for (const c of caminhos) {
+    const noHead = deps.git(pastaDoClone, ['cat-file', '-e', `HEAD:${c}`]).ok
+    rastreado.set(c, noHead)
+    if (noHead) {
+      const patch = deps.git(pastaDoClone, ['diff', 'HEAD', '--', c])
+      partes.push(`# ${c} (rastreado: patch contra HEAD)\n${patch.saida}\n`)
+    } else {
+      let conteudo = ''
+      try {
+        conteudo = readFileSync(join(pastaDoClone, c), 'utf8').slice(0, 200_000)
+      } catch {
+        conteudo = '(não consegui ler o arquivo)'
+      }
+      partes.push(`# ${c} (arquivo novo: conteúdo)\n${conteudo}\n`)
+    }
+  }
+  let guardadoEm: string | null = null
+  try {
+    const pasta = join(pastaDaAtividade, 'fases')
+    mkdirSync(pasta, { recursive: true })
+    let n = 1
+    while (existsSync(join(pasta, `doc-verdade-descartado-${n}.diff`))) n++
+    const arquivo = join(pasta, `doc-verdade-descartado-${n}.diff`)
+    writeFileSync(arquivo, partes.join('\n'), 'utf8')
+    guardadoEm = arquivo
+  } catch {
+    // restaurar vale mais do que guardar: o aviso diz que não ficou cópia
+  }
+  const desfeitos: string[] = []
+  for (const c of caminhos) {
+    if (rastreado.get(c)) {
+      if (deps.git(pastaDoClone, ['checkout', 'HEAD', '--', c]).ok) desfeitos.push(c)
+    } else {
+      deps.git(pastaDoClone, ['rm', '-f', '-q', '--cached', '--ignore-unmatch', '--', c])
+      try {
+        unlinkSync(join(pastaDoClone, c))
+      } catch {
+        // já não existe (ou não deu para apagar): a conferência abaixo diz qual dos dois
+      }
+      if (!existsSync(join(pastaDoClone, c))) desfeitos.push(c)
+      // A pasta que o subagente criou para o arquivo (docs/.IA/, src/) sai se ficou vazia: o git não a vê, mas o clone não é para ter lixo.
+      try {
+        for (let p = dirname(join(pastaDoClone, c)); p.length > pastaDoClone.length && !readdirSync(p).length; p = dirname(p)) rmdirSync(p)
+      } catch {
+        // pasta com conteúdo ou em uso: fica
+      }
+    }
+  }
+  const lista = desfeitos.map((c) => `\`${c}\``).join(', ')
+  const naoDesfeitos = caminhos.length - desfeitos.length
+  const onde = guardadoEm ? `guardado(s) em ${guardadoEm}` : 'sem cópia guardada (não consegui gravar)'
+  return {
+    arquivos: desfeitos,
+    guardadoEm,
+    aviso: `. Desfeito pela plataforma: ${desfeitos.length} arquivo(s) (${lista || 'nenhum'}), ${onde}${naoDesfeitos ? `; NÃO consegui desfazer ${naoDesfeitos}: confira o clone à mão` : ''}`
+  }
+}
+
+function headsDe(e: EntradaDaDocumentacaoDaVerdade, deps: DependenciasDaDocumentacaoDaVerdade): Record<string, string> {
+  const heads: Record<string, string> = {}
+  for (const r of e.repositorios) {
+    const branch = deps.branchDaAtividade(r.nome) ?? e.branches[r.nome]
+    if (!branch) continue
+    const h = deps.git(r.pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`])
+    if (h.ok && h.saida) heads[r.nome] = h.saida.split('\n')[0]!.trim()
+  }
+  return heads
+}
+
+function lerGravado(pasta: string): Record<string, unknown> | null {
+  try {
+    const c = join(pasta, ARQUIVO_DA_DOCUMENTACAO_DA_VERDADE)
+    return existsSync(c) ? (JSON.parse(readFileSync(c, 'utf8')) as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+function gravar(pasta: string, r: ResultadoDaDocumentacaoDaVerdade, chave: string, quando: string): void {
+  try {
+    const c = join(pasta, ARQUIVO_DA_DOCUMENTACAO_DA_VERDADE)
+    mkdirSync(dirname(c), { recursive: true })
+    writeFileSync(c, `${JSON.stringify({ em: quando, chave, ...r }, null, 2)}\n`, 'utf8')
+  } catch {
+    // sem o registro o passo roda de novo na próxima chamada: custa uma sessão, não um erro
+  }
+}
+
+/**
+ * O passo inteiro. NUNCA lança e nunca bloqueia: o que der errado volta em `falha` (e em `estado: 'falhou'`), para o chamador pôr o aviso
+ * no cartão e a pendência na atividade.
+ */
+export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerdade, deps: DependenciasDaDocumentacaoDaVerdade): Promise<ResultadoDaDocumentacaoDaVerdade> {
+  const agora = deps.agora ?? Date.now
+  const inicio = agora()
+  const vazio: ResultadoDaDocumentacaoDaVerdade = { estado: 'nada', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha: null, foraDoDocumento: [], descartados: [], descartadoEm: null }
+  // O que o passo sujou e ainda não foi commitado (definido quando a escrita começa): o `catch` de baixo também o desfaz.
+  let desfazerDoPasso: (() => Descarte) | null = null
+  const encerrar = (r: Partial<ResultadoDaDocumentacaoDaVerdade>, chave?: string): ResultadoDaDocumentacaoDaVerdade => {
+    const final: ResultadoDaDocumentacaoDaVerdade = { ...vazio, ...r, ms: agora() - inicio }
+    if (final.estado !== 'pulado') {
+      let c = chave ?? ''
+      if (chave === undefined) {
+        // `deps` pode ser justamente o que lançou: sem chave o resultado fica gravado e simplesmente não é reaproveitado.
+        try {
+          c = chaveDaDocumentacao(headsDe(e, deps), hashDasNotas(e.paraDocumentar, e.documentacao))
+        } catch {
+          c = ''
+        }
+      }
+      gravar(e.pastaDaAtividade, final, c, new Date(agora()).toISOString())
+      deps.emitir({
+        event: 'documentacao-da-verdade',
+        slug: e.slug,
+        itens: final.itens.map((i) => i.arquivo),
+        escritos: final.escritos,
+        commit: final.commit,
+        nada: final.nada,
+        custoUsd: final.custoUsd,
+        ms: final.ms,
+        reaproveitado: final.reaproveitado,
+        falha: final.falha
+      })
+    }
+    return final
+  }
+
+  try {
+    const alvo = repositorioDaVerdade(e.repositorios)
+    if (!alvo.ok) return { ...vazio, estado: 'pulado', motivoDoPulo: alvo.motivo, ms: agora() - inicio }
+    const repo = alvo.repo
+
+    // Reaproveita o que já terminou sem falha para estes mesmos HEADs: a Arquiteta chama concluir_atividade de novo depois de cada recusa.
+    const headsAntes = headsDe(e, deps)
+    const notas = hashDasNotas(e.paraDocumentar, e.documentacao)
+    const gravado = lerGravado(e.pastaDaAtividade)
+    if (gravado && podeReaproveitar(gravado, headsAntes, notas)) {
+      const resto: Record<string, unknown> = { ...gravado }
+      delete resto.em
+      delete resto.chave
+      const reaproveitado = { ...vazio, ...(resto as Partial<ResultadoDaDocumentacaoDaVerdade>), reaproveitado: true, ms: agora() - inicio, custoUsd: 0 } as ResultadoDaDocumentacaoDaVerdade
+      deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha })
+      return reaproveitado
+    }
+
+    // A: a decisão, com teto de tempo. Sessão só de leitura: abandoná-la é seguro.
+    const controle = new AbortController()
+    const teto = deps.tetoMs ?? TETO_DA_DECISAO_DE_DOCUMENTACAO_MS
+    let custoUsd = 0
+    let dita: { resultado: string; custoUsd: number }
+    let relogio: NodeJS.Timeout | undefined
+    try {
+      const sessao = deps.decidir(pedidoDaDecisaoDeDocumentacao(e, repo), SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO, controle.signal)
+      sessao.catch(() => {})
+      const estouro = new Promise<never>((_ok, nao) => {
+        relogio = setTimeout(() => {
+          controle.abort()
+          nao(new Error(`a sessão de decisão passou do teto de ${Math.round(teto / 1000)} s e foi abandonada`))
+        }, teto)
+      })
+      dita = await Promise.race([sessao, estouro])
+    } catch (err) {
+      return encerrar({ estado: 'falhou', repositorio: repo.nome, falha: `a decisão não saiu: ${String((err as Error)?.message ?? err).slice(0, 300)}` })
+    } finally {
+      if (relogio) clearTimeout(relogio)
+    }
+    custoUsd += dita.custoUsd
+
+    const lida = lerDecisaoDaDocumentacao(dita.resultado)
+    if (!lida.ok) return encerrar({ estado: 'falhou', repositorio: repo.nome, custoUsd, falha: `a decisão veio inválida: ${lida.motivo}` })
+    const { aceitos, recusados } = filtrarItensDaVerdade(lida.itens)
+    const notaDasRecusas = recusados.length ? ` (recusados: ${recusados.map((r) => `${r.arquivo}: ${r.motivo}`).join('; ')})` : ''
+    if (!aceitos.length) {
+      return encerrar({ estado: 'nada', repositorio: repo.nome, custoUsd, nada: `${lida.nada || 'a decisão só trouxe itens fora da base da verdade'}${notaDasRecusas}` })
+    }
+
+    // B: a escrita. Antes, a foto do que já estava sujo (o que o subagente muda é a diferença) e a conferência da branch.
+    const branchAntes = deps.branchDaAtividade(repo.nome)
+    if (branchAntes) {
+      const atual = deps.git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+      if (!atual.ok || atual.saida.trim() !== branchAntes) {
+        return encerrar({ estado: 'falhou', repositorio: repo.nome, itens: aceitos, custoUsd, falha: `o clone de ${repo.nome} está em "${atual.saida.trim() || '?'}", não na branch da atividade (${branchAntes}): não escrevi nem commitei nada` })
+      }
+    }
+    const statusAntes = deps.git(repo.pasta, STATUS_COMPLETO)
+    const sujosAntes = new Set(statusAntes.ok ? caminhosDoStatus(statusAntes.saida) : [])
+    // Daqui em diante o subagente pode ter sujado a árvore: toda saída que não commita (e o `catch` de baixo) desfaz o que é do passo.
+    desfazerDoPasso = () => desfazerSujeiraDoPasso(deps, repo.pasta, e.pastaDaAtividade, sujosAntes)
+    let escrita: ResultadoDaEscrita
+    try {
+      escrita = await deps.escrever({
+        repo,
+        itens: aceitos,
+        arquivos: aceitos.map((i) => i.arquivo),
+        instrucao: instrucaoDaEscrita(aceitos),
+        motivo: aceitos.map((i) => i.motivo).join(' | ').slice(0, 300)
+      })
+    } catch (err) {
+      escrita = { ok: false, mensagem: String((err as Error)?.message ?? err) }
+    }
+    // Falha com limpeza: o motivo, e o que o passo deixou sujo desfeito (e guardado) antes de devolver.
+    const falharLimpando = (motivo: string, extra: Partial<ResultadoDaDocumentacaoDaVerdade> = {}): ResultadoDaDocumentacaoDaVerdade => {
+      const d = desfazerDoPasso!()
+      desfazerDoPasso = null
+      return encerrar({ estado: 'falhou', repositorio: repo.nome, itens: aceitos, custoUsd, ...extra, descartados: d.arquivos, descartadoEm: d.guardadoEm, falha: `${motivo}${d.aviso}` })
+    }
+    if (!escrita.ok) return falharLimpando(`a escrita não terminou: ${escrita.mensagem.slice(0, 400)}`)
+    custoUsd += escrita.custoUsd
+
+    // O guarda de branch roda SEMPRE depois da escrita, com a branch lida de novo (a escrita pode ter criado a branch no multi-repo, e o
+    // clone pode ter saído dela): sem branch conhecida ou com o HEAD em outra, nada é commitado e tudo o que o passo sujou é desfeito.
+    const branch = deps.branchDaAtividade(repo.nome)
+    if (!branch) return falharLimpando(`${repo.nome} não tem branch da atividade: nada foi commitado`)
+    const atual = deps.git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    if (!atual.ok || atual.saida.trim() !== branch) {
+      return falharLimpando(`o clone de ${repo.nome} está em "${atual.saida.trim() || '?'}", não na branch da atividade (${branch}): nada foi commitado`)
+    }
+
+    // C: o commit, só dos documentos que o subagente mudou, na branch da atividade.
+    const statusDepois = deps.git(repo.pasta, STATUS_COMPLETO)
+    const sujosDepois = statusDepois.ok ? caminhosDoStatus(statusDepois.saida) : []
+    const pedidos = new Set(aceitos.map((i) => i.arquivo))
+    const mudados = sujosDepois.filter((c) => !sujosAntes.has(c) || pedidos.has(c))
+    const paraCommitar = mudados.filter((c) => !problemaDoCaminhoDaVerdade(c))
+    const foraDoDocumento = mudados.filter((c) => !!problemaDoCaminhoDaVerdade(c))
+    const avisoDoFora = foraDoDocumento.length ? `o subagente mudou ${foraDoDocumento.map((c) => `\`${c}\``).join(', ')}, que não é documento da base da verdade: não foi commitado` : null
+    if (!paraCommitar.length) {
+      if (!avisoDoFora) return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, nada: 'a escrita não mudou nenhum arquivo: o documento já dizia isso' })
+      return falharLimpando(avisoDoFora, { foraDoDocumento })
+    }
+    const add = deps.git(repo.pasta, ['add', '--', ...paraCommitar])
+    if (!add.ok) return falharLimpando(`git add falhou: ${add.saida.slice(0, 300)}`, { foraDoDocumento })
+    const commit = deps.git(repo.pasta, ['commit', '-m', mensagemDoCommitDaVerdade(e.titulo), '--', ...paraCommitar])
+    if (!commit.ok) return falharLimpando(`git commit falhou: ${commit.saida.slice(0, 300)}`, { foraDoDocumento })
+    const sha = deps.git(repo.pasta, ['rev-parse', 'HEAD'])
+    // Os documentos estão commitados; o que sobrou sujo POR CAUSA do passo (código, docs/.IA) é desfeito e guardado, não deixado no clone.
+    const resto = (desfazerDoPasso as unknown as () => Descarte)()
+    desfazerDoPasso = null
+    return encerrar({
+      estado: 'escrito',
+      repositorio: repo.nome,
+      itens: aceitos,
+      escritos: paraCommitar,
+      commit: sha.ok ? sha.saida.trim() : null,
+      custoUsd,
+      foraDoDocumento,
+      descartados: resto.arquivos,
+      descartadoEm: resto.guardadoEm,
+      falha: avisoDoFora ? `${avisoDoFora}${resto.aviso}` : null,
+      nada: notaDasRecusas.trim()
+    })
+  } catch (err) {
+    // O passo não bloqueia o fechamento: erro inesperado também vira aviso (e o que a escrita sujou é desfeito antes).
+    let d: Descarte | null = null
+    try {
+      d = desfazerDoPasso ? (desfazerDoPasso as () => Descarte)() : null
+    } catch {
+      d = null
+    }
+    return encerrar({ estado: 'falhou', falha: `erro inesperado: ${String((err as Error)?.message ?? err).slice(0, 300)}${d?.aviso ?? ''}`, descartados: d?.arquivos ?? [], descartadoEm: d?.guardadoEm ?? null })
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O que o cartão do merge e a atividade mostram quando o passo falha
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * O bloco do cartão do merge quando o passo falhou (lido do arquivo gravado, para o cartão não precisar de parâmetro novo). Vazio sem
+ * falha. O Jean precisa saber que a base da verdade pode estar atrasada em relação ao código que ele vai aprovar.
+ */
+export function blocoDoAvisoDaDocumentacaoDaVerdade(pastaDaAtividade: string): string {
+  const g = lerGravado(pastaDaAtividade)
+  const falha = typeof g?.falha === 'string' ? g.falha.trim() : ''
+  return falha ? `\n\n**⚠ Documentação da base da verdade pendente:** ${falha}` : ''
+}
+
+/** Registra a pendência da atividade (uma só, mesmo que o passo falhe de novo). `false` quando já havia ou não foi possível gravar. */
+export function registrarPendenciaDaDocumentacao(pastaDaAtividade: string, motivo: string): boolean {
+  const atuais = lerPendencias(pastaDaAtividade)
+  if (atuais.ok && atuais.valor.some((p) => p.titulo.startsWith(TITULO_DA_PENDENCIA_DE_DOCUMENTACAO))) return false
+  const r = acrescentarPendencias(pastaDaAtividade, [
+    { titulo: TITULO_DA_PENDENCIA_DE_DOCUMENTACAO, motivo: `${motivo.trim().slice(0, 450)} Documentar à mão (documentar, base verdade) ou numa atividade própria.`, nivel: 'corrige' }
+  ])
+  return r.ok
+}
+
+/**
+ * O passo inteiro SEM lançar, para o chamador (`concluir_atividade`): qualquer exceção do `corpo` (ler a SPEC, mapear os achados, gravar
+ * a pendência...) vira o mesmo resultado de falha (aviso no cartão e pendência), nunca erro da ferramenta. `aoFalhar` (o registro na
+ * atividade) também é protegido: o que ele lançar é engolido.
+ */
+export async function executarSemLancar(pastaDaAtividade: string, corpo: () => Promise<string>, aoFalhar?: (falha: string) => void): Promise<string> {
+  try {
+    return await corpo()
+  } catch (err) {
+    const falha = `erro inesperado no passo: ${String((err as Error)?.message ?? err).slice(0, 300)}`
+    const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null }
+    gravar(pastaDaAtividade, r, '', new Date().toISOString())
+    for (const acao of [() => registrarPendenciaDaDocumentacao(pastaDaAtividade, falha), () => aoFalhar?.(falha)]) {
+      try {
+        acao()
+      } catch {
+        // o aviso do cartão já está gravado; o resto é registro
+      }
+    }
+    return linhaDaDocumentacaoDaVerdade(r)
+  }
+}
+
+/** A linha que o resultado de `concluir_atividade` leva à Arquiteta sobre o passo (vazia quando foi pulado). */
+export function linhaDaDocumentacaoDaVerdade(r: ResultadoDaDocumentacaoDaVerdade): string {
+  if (r.estado === 'pulado') return ''
+  const reuso = r.reaproveitado ? ' (resultado já gravado para estes mesmos commits)' : ''
+  if (r.estado === 'falhou') return `\n\n**Documentação da base da verdade:** ⚠ ${r.falha}. Não bloqueei o fechamento: o cartão do merge leva o aviso e a atividade ganhou uma pendência.${reuso}`
+  if (r.estado === 'escrito') {
+    return `\n\n**Documentação da base da verdade:** o agente de documentação escreveu ${r.escritos.map((x) => `\`${x}\``).join(', ')} e a plataforma commitou (${r.commit?.slice(0, 9) ?? '?'}); o cartão do merge os lista para o ok do Jean.${r.falha ? ` ⚠ ${r.falha}.` : ''}${reuso}`
+  }
+  return `\n\n**Documentação da base da verdade:** nada a mudar (${r.nada || 'sem motivo dito'}).${reuso}`
+}

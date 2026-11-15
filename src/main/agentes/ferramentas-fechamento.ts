@@ -736,7 +736,9 @@ export function textoDasPendencias(pendencias: readonly Pendencia[]): string {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Documentação é exclusiva da Arquiteta: README, `docs/`, `.IA`, ADR nunca geram fase para techlead e dev. Na atividade
+ * Documentação não é de techlead nem de dev: README, `docs/`, `.IA`, ADR nunca geram fase. A base da verdade é do agente de documentação
+ * que roda no `concluir_atividade` (`documentacaoDaVerdade.ts`); `documentar` ficou como exceção, para corrigir um documento depois
+ * que o Jean devolveu o merge apontando erro nele. Na atividade
  * "Arquivar tarefas" (27/10) a fase 12 "README" ficou presa — a guarda recusou prosa numa fase `so_comentario`, duas triagens e 15
  * minutos depois ninguém fechava — por um problema que uma sessão de documentação resolve em segundos, sem fase. `documentar` é essa
  * sessão: um subagente próprio da Arquiteta, com o envelope só de documentação (`envelope.ts`, `papel: 'documentacao'`), que

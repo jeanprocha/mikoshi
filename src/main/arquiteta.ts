@@ -35,6 +35,7 @@ import {
   tetoTotalDeRodadas,
   limiteDeReviewsFinais,
   listaDosAchadosAbertos,
+  ondeDoAchado,
   pareceCheckpointDeFases,
   OPCOES_CHECKPOINT_FASES,
   branchPadraoDaAtividade,
@@ -124,7 +125,8 @@ import {
   DESCRICAO_RESPONDER_TRIAGEM,
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
-import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao } from './agentes/documentacao'
+import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao, type BaseDaDocumentacao } from './agentes/documentacao'
+import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaDaDocumentacao, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
   criarVigiaDeImpasse,
@@ -989,8 +991,8 @@ function notaDoFluxoComAgentes(a: Pick<Atividade, 'agente'>): string {
   return (
     '\n\n[Fluxo com agentes (G.29) — vale ESTE parágrafo, não a pergunta "Atacar agora / Deixar para depois" acima: o que está no ESCOPO da SPEC e o review apontou vira ' +
     'fase de correção (acrescentar_fase com origem review; o techlead corrige e entrega de novo, a QA não volta, e você roda o review final outra vez); o que está FORA do escopo ' +
-    'vira PENDÊNCIA (registrar_pendencias, em lote, com o motivo; registrar: true só quando vale uma atividade própria). Achado de DOCUMENTAÇÃO (README, docs/, .IA) é seu: ' +
-    '`documentar`, sem fase e sem novo review. Pergunte ao Jean só se uma pendência de nível bloqueia pede a decisão dele, e então faça UMA pergunta.]'
+    'vira PENDÊNCIA (registrar_pendencias, em lote, com o motivo; registrar: true só quando vale uma atividade própria). Achado de DOCUMENTAÇÃO (README, docs/, .IA) vira nota em `para_documentar`: ' +
+    'o agente de documentação o trata no `concluir_atividade`, sem fase e sem novo review. Pergunte ao Jean só se uma pendência de nível bloqueia pede a decisão dele, e então faça UMA pergunta.]'
   )
 }
 
@@ -1670,6 +1672,12 @@ function rodarExecutor(
     /** Fase de documentação: a `.IA` fica liberada (docs/PLANO-IA-ENXUTA.md). */
     liberarIA?: boolean
     /**
+     * Com `liberarIA`: a base da verdade (`docs/`) fica liberada, mas a base de conhecimento (`docs/.IA`, `.IA`, `CLAUDE.md`, `AGENTS.md`) fica
+     * PROTEGIDA. É o caminho do agente de documentação da verdade (concluir_atividade). Não dá para soltar `liberarIA`: onde o repositório
+     * tem as duas bases, `caminhosDaIA` protege o `docs/` inteiro, e a escrita da própria verdade seria recusada.
+     */
+    protegerSoAIA?: boolean
+    /**
      * G.29 melhorias por agente, bloco 1b (decisão 9 do Jean): a sessão do `documentar` da Arquiteta. Vai à ponte como `papel:
      * 'documentacao'` (o envelope só deixa escrever documento e recusa commit/push), os eventos saem marcados `documentacao: true` e o
      * fim dela NÃO vira `fase-fim` — sem `fase`, seria lido como o fim do review final, como o do observador. Sempre junto de `liberarIA`.
@@ -1704,6 +1712,8 @@ function rodarExecutor(
      * `pastaDaAtividade`; `ponte-trabalho.mjs` a repassa ao `ctx` de `decidir` (envelope.ts, `pastaDaAtividade`/`pastaDasAtividades`).
      */
     pastaDaAtividade?: string
+    /** 15/11: aborta a sessão (mata o filho e rejeita) — o teto de tempo da decisão de documentação da base da verdade. */
+    sinal?: AbortSignal
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -1785,6 +1795,21 @@ function rodarExecutor(
       if (forcarFimDoImpasse) clearTimeout(forcarFimDoImpasse)
       if (sentinelaDoImpasse) rmSync(sentinelaDoImpasse, { force: true })
       fn()
+    }
+
+    if (extra.sinal) {
+      // Limite conhecido (teto de tempo da decisão de documentação): o `kill` alcança o `ponte-trabalho`; o filho do SDK pode sobreviver,
+      // como no kill do impasse. E o custo da sessão abortada se perde (a promessa rejeita sem `custoUsd`): a atividade não o soma.
+      const abortar = (): void => {
+        finalizar(() => rejectPromise(new Error('a sessão foi abortada (teto de tempo)')))
+        try {
+          proc.kill()
+        } catch {
+          // já saiu
+        }
+      }
+      if (extra.sinal.aborted) abortar()
+      else extra.sinal.addEventListener('abort', abortar, { once: true })
     }
 
     // As etiquetas que todo evento ecoado do executor carrega, calculadas
@@ -1995,7 +2020,7 @@ function rodarExecutor(
         // docs/PLANO-MULTI-REPO.md, fase 6: as regras dos repositórios vão ao envelope do executor.
         ...(ehMultiRepo(opts.projeto) ? { regrasDosRepositorios: regrasDosRepositorios(opts) } : {}),
         // docs/PLANO-IA-ENXUTA.md: a .IA é base de conhecimento — fase comum não escreve nela.
-        ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : {}),
+        ...(!somenteLeitura && !extra.liberarIA ? { protegerIA: caminhosDaIA(opts) } : !somenteLeitura && extra.protegerSoAIA ? { protegerIA: caminhosSoDaIA(opts) } : {}),
         // Na fase de documentação, as ADRs que já existem: aceita não se edita, só se supera.
         // 2026-10-26: e a base de cada pasta, que decide quais dessas ADRs já estão na base e quais são só da branch (ponte-trabalho.mjs).
         ...(extra.liberarIA ? { adrsExistentes: adrsExistentes(opts), ...(extra.basesDasAdrs ? { basesDasAdrs: extra.basesDasAdrs } : {}) } : {})
@@ -4258,6 +4283,176 @@ function diffDoProjeto(opts: OpcoesArquiteta, a: Atividade | null): string {
     .join('\n')
 }
 
+/**
+ * O miolo de uma documentação feita por subagente (sem fase): branch garantida, subagente com o envelope de documentação, snapshot
+ * `fases/doc-N.diff`, `registrarDocumentacao` e o evento `documentacao-feita`. Extraído de `documentar` em 15/11 para o agente de
+ * documentação da base da verdade (`concluir_atividade`, documentacaoDaVerdade.ts) usar o MESMO caminho. O commit NÃO é daqui: `documentar`
+ * deixa-o para `consolidar`, e o agente da base da verdade commita pela plataforma.
+ */
+async function executarDocumentacao(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade,
+  args: { repoDoc: RepositorioDoProjeto | null; lista: string[]; instrucao: string; motivo: string; base: BaseDaDocumentacao; repositorio?: string; semIA?: boolean }
+): Promise<
+  | { tipo: 'erro'; mensagem: string }
+  | { tipo: 'nada'; custoUsd: number; relato: string }
+  | { tipo: 'feita'; feito: NonNullable<ReturnType<AtividadeService['registrarDocumentacao']>>; mudados: string[]; numero: number; snapshot: string; r: Awaited<ReturnType<typeof rodarExecutor>>; modeloDoc: ReturnType<typeof modeloDaDocumentacao> }
+> {
+  const { repoDoc, lista, instrucao, motivo, base, repositorio, semIA } = args
+  // 07/11 (REIN, 6.3): a nota de produto ia para o Ctrle7Api, repositório-dono da base da verdade, onde a atividade não tinha
+  // branch. O subagente escreveu no clone, que estava na base: o diff da atividade não o viu ("não mudou nenhum arquivo"), o
+  // consolidar recusou commitar na `homolog` e a nota virou outra atividade. Como a fase que entra num repositório depois do
+  // ok (`executar_fase`), a documentação ganha a branch da atividade nele ANTES de escrever — e entra no ok do merge do Jean.
+  if (repoDoc && !a.branches?.[repoDoc.nome]) {
+    const nova = criarBranchesPorRepositorio(opts, atividades, a, [repoDoc])
+    if (!nova.ok) return { tipo: 'erro', mensagem: `não consegui criar a branch da atividade em ${repoDoc.nome} para documentar: ${nova.mensagem}` }
+  }
+  const cwd = repoDoc?.pasta ?? opts.projeto.pasta
+  const modeloDoc = modeloDaDocumentacao(instrucao, lista)
+  const numero = atividades.proximoNumeroDeDocumentacao()
+  // O diff de ANTES: o snapshot da documentação é só o que o subagente mudou (o acumulado da atividade não diria o que ele escreveu).
+  let diffAntes = ''
+  try {
+    // A atividade relida: a branch que acabou de nascer (acima) já conta no diff de antes.
+    diffAntes = diffDoProjeto(opts, atividades.obterAtiva() ?? a)
+  } catch {
+    diffAntes = ''
+  }
+  const systemPrompt =
+    `${opts.contratoExecutor}\n\n---\n\nEste pedido é uma **documentação** pedida pela arquiteta (decisão 9 do Jean): NÃO é uma fase de código. Nesta sessão ${semIA ? 'os documentos da base da verdade (a \`.IA\` e o \`CLAUDE.md\` seguem PROTEGIDOS)' : 'a \`.IA\`, o \`CLAUDE.md\` e os documentos da base da verdade'} estão LIBERADOS para você, e só eles: o envelope recusa qualquer arquivo que não seja documentação e qualquer commit ou push (o commit é da arquiteta). ` +
+    `Escreva só o que o pedido manda, confira cada fato no código, e termine com o resumo arquivo por arquivo.${repoDoc ? ` Você trabalha no repositório **${repoDoc.nome}** (\`${repoDoc.pasta}\`).` : ''}`
+  const inicio = Date.now()
+  let r: Awaited<ReturnType<typeof rodarExecutor>>
+  try {
+    r = await rodarExecutor(
+      opts,
+      pedidoDaDocumentacao({ arquivos: lista, instrucao, motivo, base, repositorio }, base, documentacaoDitada(a.pasta)),
+      systemPrompt,
+      modeloDoc.modelo,
+      null,
+      false,
+      { cwd, documentacao: true, liberarIA: true, ...(semIA ? { protegerSoAIA: true } : {}), basesDasAdrs: basesDasAdrs(opts, a) },
+      repoDoc ? baseDoRepositorio(a, repoDoc) : branchBaseDaAtividade(opts, a)
+    )
+  } catch (err) {
+    return { tipo: 'erro', mensagem: `Não consegui rodar a documentação: ${String((err as Error)?.message ?? err)}` }
+  }
+  // O custo é da atividade, como o de toda sessão-filha (`custoFasesUsd`).
+  atividades.somarCusto(r.custoUsd)
+  let diffDepois = ''
+  try {
+    diffDepois = diffDoProjeto(opts, atividades.obterAtiva())
+  } catch {
+    diffDepois = ''
+  }
+  const mudados = arquivosTocadosNaFase(diffAntes, diffDepois)
+  if (!mudados.length) return { tipo: 'nada', custoUsd: r.custoUsd, relato: r.resultado }
+  const pastaFases = join(a.pasta, PASTA_FASES)
+  const snapshot = blocosTocadosEntreSnapshots(diffAntes, diffDepois)
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(join(pastaFases, `doc-${numero}.diff`), snapshot, 'utf8')
+  } catch (err) {
+    return { tipo: 'erro', mensagem: `A documentação foi escrita (${mudados.join(', ')}), mas não consegui gravar o snapshot fases/doc-${numero}.diff: ${String((err as Error)?.message ?? err)} — nada foi registrado; confira com observar_projeto e repita se preciso.` }
+  }
+  const feito = atividades.registrarDocumentacao({ numero, em: new Date().toISOString(), arquivos: lista, mudados, instrucao: instrucao.trim(), motivo: motivo.trim(), base, resumo: r.resultado, custoUsd: r.custoUsd, modelo: modeloDoc.modelo })
+  if (!feito) return { tipo: 'erro', mensagem: 'sem atividade ativa' }
+  opts.emitir({ event: 'documentacao-feita', id: feito.registro.id, arquivos: lista, mudados, modelo: modeloDoc.modelo, custoUsd: r.custoUsd, ms: Date.now() - inicio })
+  return { tipo: 'feita', feito, mudados, numero, snapshot, r, modeloDoc }
+}
+
+/**
+ * 15/11: o AGENTE DE DOCUMENTAÇÃO da base da verdade, dentro de `concluir_atividade` (antes do cartão do merge). Toda a lógica é de
+ * `documentacaoDaVerdade.ts`; aqui só se montam as dependências (a sessão de decisão só de leitura, a escrita por `executarDocumentacao`,
+ * o git, o evento). Devolve a linha que a resposta da ferramenta leva. Nunca lança nem bloqueia: a falha vira pendência da atividade e
+ * bloco do cartão do merge.
+ */
+async function passoDaDocumentacaoDaVerdade(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string }): Promise<string> {
+  // O corpo inteiro (ler a SPEC, mapear os achados, gravar a pendência, registrar na atividade) fica sob o mesmo try: exceção em qualquer
+  // ponto vira aviso no cartão e pendência, nunca erro de `concluir_atividade`.
+  return executarSemLancar(a.pasta, () => passoDaDocumentacaoDaVerdadeInterno(opts, atividades, a, notas), (falha) => {
+    atividades.registrar('Documentação da base da verdade', `Falhou, sem bloquear: ${falha}`)
+  })
+}
+
+async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string }): Promise<string> {
+  const fresca = (): Atividade => atividades.obterAtiva() ?? a
+  const multi = ehMultiRepo(opts.projeto)
+  const tocadosPorRepo = (x: Atividade): Record<string, string[]> => {
+    const mapa: Record<string, string[]> = {}
+    for (const f of x.fases) {
+      const nome = multi ? (f.repositorio ?? '') : opts.projeto.apelido
+      if (!nome || !f.arquivosTocados?.length) continue
+      mapa[nome] = [...new Set([...(mapa[nome] ?? []), ...f.arquivosTocados])]
+    }
+    return mapa
+  }
+  const tocados = tocadosPorRepo(a)
+  const repositorios: RepositorioParaAVerdade[] = multi
+    ? (opts.projeto.repositorios ?? []).map((r) => ({
+        nome: r.nome,
+        pasta: r.pasta,
+        ...(r.somenteLeitura ? { somenteLeitura: true } : {}),
+        ...(r.escritaSoEm?.length ? { escritaSoEm: r.escritaSoEm } : {}),
+        ...(r.baseDaVerdade ? { baseDaVerdade: true } : {}),
+        temIndice: existsSync(join(r.pasta, 'docs', 'README.md')),
+        tocado: !!tocados[r.nome]?.length
+      }))
+    : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, temIndice: existsSync(join(opts.projeto.pasta, 'docs', 'README.md')), tocado: true }]
+  const branchDe = (x: Atividade, nome: string): string | undefined => (multi ? x.branches?.[nome] : x.branch)
+  const spec = lerSpec(a.pasta)
+  const resultado = await rodarDocumentacaoDaVerdade(
+    {
+      slug: a.slug,
+      titulo: a.titulo,
+      objetivo: a.objetivo,
+      pastaDaAtividade: a.pasta,
+      criterios: spec.ok && spec.valor ? spec.valor.criterios.map((c) => ({ id: c.id, texto: c.texto })) : [],
+      tocados,
+      paraDocumentar: notas.paraDocumentar,
+      documentacao: notas.documentacao,
+      ditado: documentacaoDitada(a.pasta),
+      achadosDeDocumento: (a.achadosDoFinal ?? []).filter((x) => !x.resolvido && !!x.arquivo && ehDocumentacaoDoAgente(x.arquivo)).map((x) => `${ondeDoAchado(x)}: ${x.texto.replace(/\s+/g, ' ').slice(0, 300)}`),
+      repositorios,
+      branches: Object.fromEntries(repositorios.flatMap((r) => (branchDe(a, r.nome) ? [[r.nome, branchDe(a, r.nome)!]] : [])))
+    },
+    {
+      decidir: async (pedido, systemPrompt, sinal) => {
+        // Sessão de OBSERVAÇÃO (só lê, eventos etiquetados, o fim não vira `fase-fim`), com Sonnet: a decisão confere fatos no código.
+        const r = await rodarExecutor(opts, pedido, systemPrompt, 'claude-sonnet-5-5', null, true, { cwd: opts.projeto.pasta, observador: true, limiteDeFerramentas: 60, sinal })
+        atividades.somarCusto(r.custoUsd)
+        return { resultado: r.resultado, custoUsd: r.custoUsd }
+      },
+      escrever: async ({ repo, arquivos, instrucao, motivo }) => {
+        const f = await executarDocumentacao(opts, atividades, fresca(), {
+          repoDoc: multi ? (repositorioPorNome(opts.projeto, repo.nome) ?? null) : null,
+          lista: arquivos,
+          instrucao,
+          motivo,
+          base: 'verdade',
+          // A `.IA` não é da verdade: o passo não a escreve (o documentador de depois do merge é quem a escreve).
+          semIA: true,
+          ...(multi ? { repositorio: repo.nome } : {})
+        })
+        if (f.tipo === 'erro') return { ok: false, mensagem: f.mensagem }
+        return f.tipo === 'nada' ? { ok: true, custoUsd: f.custoUsd, relato: f.relato } : { ok: true, custoUsd: f.r.custoUsd, relato: f.r.resultado }
+      },
+      git: (pasta, args) => git(pasta, args),
+      branchDaAtividade: (nome) => branchDe(fresca(), nome),
+      emitir: (e) => opts.emitir(e)
+    }
+  )
+  // `a` é a foto de antes: a branch que a escrita criou (multi-repo) e o commit novo têm de estar nela quando o cartão do merge a ler.
+  const nova = atividades.obterAtiva()
+  if (nova) Object.assign(a, nova)
+  if (resultado.estado === 'falhou' && resultado.falha) registrarPendenciaDaDocumentacao(a.pasta, resultado.falha)
+  if (resultado.estado !== 'pulado' && !resultado.reaproveitado) {
+    atividades.registrar('Documentação da base da verdade', resultado.estado === 'falhou' ? `Falhou, sem bloquear: ${resultado.falha}` : resultado.estado === 'escrito' ? `O agente de documentação escreveu ${resultado.escritos.join(', ')} (commit ${resultado.commit?.slice(0, 9) ?? '?'}).` : `Nada a mudar: ${resultado.nada}`)
+  }
+  return linhaDaDocumentacaoDaVerdade(resultado)
+}
+
 /** Os números de fase que já têm um snapshot `fases/fase-<N>.diff` gravado, em ordem crescente. */
 function numerosComSnapshot(pastaFases: string): number[] {
   if (!existsSync(pastaFases)) return []
@@ -4717,7 +4912,7 @@ export function agruparAchadosPorNivel(
   achados: AchadoDeFundo[],
   profundidade = 0
 ): { instrucao: string; nits: string[]; endurecimentos: string[] } {
-  // Decisão 9 do Jean (G29, 27/10): achado cujo arquivo é DOCUMENTAÇÃO volta para a Arquiteta, que o resolve por `documentar` — não vira fase
+  // Decisão 9 do Jean (G29, 27/10): achado cujo arquivo é DOCUMENTAÇÃO vira nota em `para_documentar` (agente de documentação, no concluir_atividade) — não vira fase
   // (techlead e dev não documentam), não vira pendência nem pergunta ao Jean e não pede segunda rodada de review. O achado sem arquivo
   // (`onde` vazio) segue como código: sem saber onde está, a máquina não decide por ela.
   const ehDeDocumentacao = (a: AchadoDeFundo): boolean => !!a.arquivo && ehDocumentacaoDoAgente(a.arquivo)
@@ -4749,7 +4944,7 @@ export function agruparAchadosPorNivel(
   }
   if (deDocumentacao.length) {
     blocos.push(
-      `**[bloqueia]/[corrige] de DOCUMENTAÇÃO (${deDocumentacao.length})** — destino: documentação, \`documentar\` (decisão 9 do Jean): é SEU, não do techlead. NÃO vira fase, NÃO vira pendência nem pergunta ao Jean e NÃO pede novo review — chame \`documentar\` (arquivos, instrução, motivo) e a plataforma dá baixa nos achados dos arquivos que ele mudou:`,
+      `**[bloqueia]/[corrige] de DOCUMENTAÇÃO (${deDocumentacao.length})** — destino: documentação (decisão 9 do Jean): não é do techlead. NÃO vira fase, pendência nem pergunta ao Jean e NÃO pede novo review — ponha em \`para_documentar\` do \`concluir_atividade\`, onde o agente de documentação o trata (\`documentar\` só depois que o Jean devolver o merge apontando erro no documento):`,
       ...deDocumentacao.map((a) => `- ${a.texto}`)
     )
   }
@@ -4803,9 +4998,9 @@ export function textoDaPerguntaDosAchados(profundidade: number, haBloqueia?: boo
   // Arquiteta sobre "é só comentário" não é o que segura; se ela errar, a fase não fecha e a regra de baixo vale.
   const excecaoSoComentario =
     '**Exceção — achado só de comentário:** se TODOS os achados [corrige] forem só de comentário em CÓDIGO, em arquivos que a própria atividade mudou, ' +
-    'corrija com UMA fase `so_comentario` por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review (achado de DOCUMENTAÇÃO não entra aqui: é seu, por `documentar`, sem fase). ' +
+    'corrija com UMA fase `so_comentario` por `acrescentar_fase`, ANTES de concluir, sem perguntar ao Jean e sem novo review (achado de DOCUMENTAÇÃO não entra aqui: vira nota em `para_documentar`, sem fase). ' +
     'A plataforma confere no fechamento que só comentário mudou e dá baixa SOZINHA nos achados de comentário dos arquivos que a fase mudou (nada de sub-atividade para eles); ' +
-    'o que não for só comentário segue a regra abaixo (atividade nova). Achado de outro tipo que você JÁ resolveu aqui (documentação por `documentar`, ou medição registrada em `provas/`) ' +
+    'o que não for só comentário segue a regra abaixo (atividade nova). Achado de outro tipo que você JÁ resolveu aqui (medição registrada em `provas/`, por exemplo) ' +
     'vai em `achados_resolvidos` do `concluir_atividade`, com o `como` — sem atividade nova.\n\n'
   if (profundidade >= 1) {
     return (
@@ -5346,6 +5541,12 @@ function adrsExistentes(opts: OpcoesArquiteta): string[] {
  */
 function temDuasBases(pasta: string): boolean {
   return existsSync(join(pasta, '.claude', 'hooks', 'docs-protegidos.sh'))
+}
+
+/** Só a base de conhecimento (sem o `docs/` da verdade), para a documentação que escreve a verdade e não pode tocar a `.IA`. */
+function caminhosSoDaIA(opts: OpcoesArquiteta): string[] {
+  const pastas = [opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta)]
+  return [...new Set(pastas)].flatMap((p) => [join(p, 'docs', '.IA'), join(p, '.IA'), join(p, 'CLAUDE.md'), join(p, 'AGENTS.md')])
 }
 
 function caminhosDaIA(opts: OpcoesArquiteta): string[] {
@@ -6936,7 +7137,8 @@ async function mergeComOkDoJean(
     : ''
   // G29, decisão 9: a documentação que a Arquiteta escreveu por `documentar` (sem fase) também aparece no cartão — o commit dela leva os
   // arquivos, e o que é da base da verdade já está listado acima; aqui o Jean vê QUEM escreveu o quê, e por quê.
-  const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? []) + blocoParaDocumentarNoCartao(paraDocumentar)
+  // 15/11: a documentação da base da verdade que o agente da plataforma escreveu aparece na mesma lista (`a.documentacoes`); se o passo falhou, o aviso destacado vem junto.
+  const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? []) + blocoParaDocumentarNoCartao(paraDocumentar) + blocoDoAvisoDaDocumentacaoDaVerdade(a.pasta)
   // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
   const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
   // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
@@ -9667,7 +9869,7 @@ export function criarFerramentasArquiteta(
                     'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. Aqui os numeros sao os do PLANO (nao a posicao nesta lista): uma fase existente (ex.: 12) OU uma fase NOVA desta mesma chamada que vem ANTES desta na lista — as novas recebem o proximo numero livre do plano, em ordem (se o plano vai ate a 13, a 1a da lista e a 14, a 2a e a 15…). Nao vale depender de si mesma nem de uma posterior da lista (seria ciclo).'
                   ),
                 repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
-                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é da arquiteta, no fechamento (`documentar`, decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
+                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é do agente de documentação, no `concluir_atividade` (decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
                 so_comentario: z.boolean().optional().describe('Ajuste só de comentário em código que esta atividade já mudou, para achado do review final; não muda lógica. A plataforma confere no diff, ao fechar a fase, que só linhas de comentário mudaram — com qualquer outra, a fase não fecha como ok.'),
                 tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
                 atende: z
@@ -9757,7 +9959,7 @@ export function criarFerramentasArquiteta(
           if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou) {
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
-                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação é seu, por documentar; comentário em código, fase so_comentario.'
+                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.'
             )
           }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
@@ -11140,7 +11342,7 @@ ${saida.value.resultado}`
               atividades.validarFinalAnterior()
               return texto(
                 'O review final anterior vale: só documentação mudou desde ele (ou nada mudou). Não abri revisor nem síntese — um novo final só roda quando código mudou depois do último. ' +
-                  'O que ele apontou e você já deu destino fica no registro; siga para concluir_atividade (a documentação que mudou é sua, por documentar, e o Jean a confere no gate do merge).' +
+                  'O que ele apontou e você já deu destino fica no registro; siga para concluir_atividade (a documentação é do agente de documentação, no concluir_atividade, e o Jean a confere no gate do merge).' +
                   notaDoFluxoComAgentes(a)
               )
             }
@@ -11634,14 +11836,14 @@ ${saida.value.resultado}`
               ms: Date.now() - inicioHandler
             })
             // Decisão 9 do Jean (G29): se os únicos [bloqueia]/[corrige] são de DOCUMENTAÇÃO, o fecho padrão ("uma atividade nova, depois de UMA
-            // pergunta ao Jean") não vale — eles são da Arquiteta, por `documentar`, sem pergunta e sem novo review.
+            // pergunta ao Jean") não vale — eles vão em `para_documentar` ao agente de documentação, sem pergunta e sem novo review.
             const deCodigo = achadosDoVeredito.filter((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && !(x.arquivo && ehDocumentacaoDoAgente(x.arquivo)))
             const soDeDocumentacao = !deCodigo.length && achadosDoVeredito.some((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && x.arquivo && ehDocumentacaoDoAgente(x.arquivo))
             if (soDeDocumentacao) {
               return texto(
                 `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n${instrucao}\n\n` +
-                  `(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Todos os achados [bloqueia]/[corrige] são de documentação: são seus, por \`documentar\`, ` +
-                  `sem fase, sem pergunta ao Jean e sem novo review — a plataforma dá baixa neles quando a documentação muda o arquivo do achado.${notaPolimento} ` +
+                  `(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Todos os achados [bloqueia]/[corrige] são de documentação: viram nota em \`para_documentar\`, ` +
+                  `sem fase, sem pergunta ao Jean e sem novo review — o agente de documentação os trata no concluir_atividade.${notaPolimento} ` +
                   'O que ele disse não ter conseguido verificar não conta como aprovado.)' +
                   notaDoFluxoComAgentes(a)
               )
@@ -12805,69 +13007,16 @@ ${saida.value.resultado}`
           if (!repoOk.ok) return erro(repoOk.erro)
           const repoDoc = ehMultiRepo(opts.projeto) && repositorio && repositorio !== RAIZ_DO_PROJETO ? repositorioPorNome(opts.projeto, repositorio) : null
           if (repoDoc?.somenteLeitura) return erro(`${repoDoc.nome} é só leitura — nada se documenta nele.`)
-          // 07/11 (REIN, 6.3): a nota de produto ia para o Ctrle7Api, repositório-dono da base da verdade, onde a atividade não tinha
-          // branch. O subagente escreveu no clone, que estava na base: o diff da atividade não o viu ("não mudou nenhum arquivo"), o
-          // consolidar recusou commitar na `homolog` e a nota virou outra atividade. Como a fase que entra num repositório depois do
-          // ok (`executar_fase`), a documentação ganha a branch da atividade nele ANTES de escrever — e entra no ok do merge do Jean.
-          if (repoDoc && !a.branches?.[repoDoc.nome]) {
-            const nova = criarBranchesPorRepositorio(opts, atividades, a, [repoDoc])
-            if (!nova.ok) return erro(`não consegui criar a branch da atividade em ${repoDoc.nome} para documentar: ${nova.mensagem}`)
-          }
-          const cwd = repoDoc?.pasta ?? opts.projeto.pasta
-          const modeloDoc = modeloDaDocumentacao(instrucao, lista)
-          const numero = atividades.proximoNumeroDeDocumentacao()
-          // O diff de ANTES: o snapshot da documentação é só o que o subagente mudou (o acumulado da atividade não diria o que ele escreveu).
-          let diffAntes = ''
-          try {
-            // A atividade relida: a branch que acabou de nascer (acima) já conta no diff de antes.
-            diffAntes = diffDoProjeto(opts, atividades.obterAtiva() ?? a)
-          } catch {
-            diffAntes = ''
-          }
-          const systemPrompt =
-            `${opts.contratoExecutor}\n\n---\n\nEste pedido é uma **documentação** pedida pela arquiteta (decisão 9 do Jean): NÃO é uma fase de código. Nesta sessão a \`.IA\`, o \`CLAUDE.md\` e os documentos da base da verdade estão LIBERADOS para você, e só eles: o envelope recusa qualquer arquivo que não seja documentação e qualquer commit ou push (o commit é da arquiteta). ` +
-            `Escreva só o que o pedido manda, confira cada fato no código, e termine com o resumo arquivo por arquivo.${repoDoc ? ` Você trabalha no repositório **${repoDoc.nome}** (\`${repoDoc.pasta}\`).` : ''}`
-          const inicio = Date.now()
-          let r: Awaited<ReturnType<typeof rodarExecutor>>
-          try {
-            r = await rodarExecutor(
-              opts,
-              pedidoDaDocumentacao({ arquivos: lista, instrucao, motivo, base: v.base, repositorio }, v.base, documentacaoDitada(a.pasta)),
-              systemPrompt,
-              modeloDoc.modelo,
-              null,
-              false,
-              { cwd, documentacao: true, liberarIA: true, basesDasAdrs: basesDasAdrs(opts, a) },
-              repoDoc ? baseDoRepositorio(a, repoDoc) : branchBaseDaAtividade(opts, a)
-            )
-          } catch (err) {
-            return erro(`Não consegui rodar a documentação: ${String((err as Error)?.message ?? err)}`)
-          }
-          // O custo é da atividade, como o de toda sessão-filha (`custoFasesUsd`).
-          atividades.somarCusto(r.custoUsd)
-          let diffDepois = ''
-          try {
-            diffDepois = diffDoProjeto(opts, atividades.obterAtiva())
-          } catch {
-            diffDepois = ''
-          }
-          const mudados = arquivosTocadosNaFase(diffAntes, diffDepois)
-          if (!mudados.length) {
+          // 15/11: o miolo (branch, subagente, snapshot, registro) é `executarDocumentacao`, o mesmo caminho que o agente de documentação da
+          // base da verdade usa em `concluir_atividade` (documentacaoDaVerdade.ts). A resposta à Arquiteta continua a daqui.
+          const feita = await executarDocumentacao(opts, atividades, a, { repoDoc, lista, instrucao, motivo, base: v.base, repositorio })
+          if (feita.tipo === 'erro') return erro(feita.mensagem)
+          if (feita.tipo === 'nada') {
             return texto(
-              `A documentação NÃO mudou nenhum arquivo (o diff é o mesmo de antes): o documento já dizia isso, ou o subagente foi barrado pelo envelope antes de escrever. Nada foi registrado em documentacoes (o custo, US$ ${r.custoUsd.toFixed(4)}, foi somado).\n\nRelato do subagente:\n${r.resultado}`
+              `A documentação NÃO mudou nenhum arquivo (o diff é o mesmo de antes): o documento já dizia isso, ou o subagente foi barrado pelo envelope antes de escrever. Nada foi registrado em documentacoes (o custo, US$ ${feita.custoUsd.toFixed(4)}, foi somado).\n\nRelato do subagente:\n${feita.relato}`
             )
           }
-          const pastaFases = join(a.pasta, PASTA_FASES)
-          const snapshot = blocosTocadosEntreSnapshots(diffAntes, diffDepois)
-          try {
-            mkdirSync(pastaFases, { recursive: true })
-            writeFileSync(join(pastaFases, `doc-${numero}.diff`), snapshot, 'utf8')
-          } catch (err) {
-            return erro(`A documentação foi escrita (${mudados.join(', ')}), mas não consegui gravar o snapshot fases/doc-${numero}.diff: ${String((err as Error)?.message ?? err)} — nada foi registrado; confira com observar_projeto e repita se preciso.`)
-          }
-          const feito = atividades.registrarDocumentacao({ numero, em: new Date().toISOString(), arquivos: lista, mudados, instrucao: instrucao.trim(), motivo: motivo.trim(), base: v.base, resumo: r.resultado, custoUsd: r.custoUsd, modelo: modeloDoc.modelo })
-          if (!feito) return erro('sem atividade ativa')
-          opts.emitir({ event: 'documentacao-feita', id: feito.registro.id, arquivos: lista, mudados, modelo: modeloDoc.modelo, custoUsd: r.custoUsd, ms: Date.now() - inicio })
+          const { feito, mudados, numero, snapshot, r, modeloDoc } = feita
           const foraDoPedido = mudados.filter((m) => !lista.some((l) => m === l || m.endsWith(`/${l}`) || l.endsWith(`/${m}`)))
           return texto(
             `Documentação ${feito.registro.id} feita (${modeloDoc.modelo}, ${v.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}) — sem fase, sem techlead. Mudou: ${mudados.map((m) => `\`${m}\``).join(', ')}. Snapshot em fases/doc-${numero}.diff; custo US$ ${r.custoUsd.toFixed(4)} somado à atividade.\n\n` +
@@ -12965,7 +13114,7 @@ ${saida.value.resultado}`
             .string()
             .optional()
             .describe(
-              'A decisão da etapa DOCUMENTAR (item 5 da metodologia): "nada — porque X" (a resposta padrão) ou o que virou conhecimento e onde (ADR, REGRAS-NEGOCIO, ARMADILHAS, CLAUDE.md). Vai para o histórico. A .IA em si quem escreve é o documentador de fundo, a partir de `para_documentar`.'
+              'NOTA para o agente de documentação (15/11: a Arquiteta não decide documentação): "nada — porque X" (a resposta padrão) ou o que você viu que vira documento e onde (ADR, regra de negócio, contrato). Vai para o histórico e para o agente que a plataforma roda NESTA chamada, antes do cartão do merge, para a base da verdade. A .IA em si quem escreve é o documentador de fundo, depois do merge, a partir de `para_documentar`.'
             ),
           sem_producao_motivo: z
             .string()
@@ -12986,7 +13135,7 @@ ${saida.value.resultado}`
             .string()
             .optional()
             .describe(
-              `O que a documentação de FUNDO precisa saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e o diff do merge e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo ele decide pelo diff. Não repita o resultado nem a história.`
+              `NOTAS para os agentes de documentação (a Arquiteta não decide documentação): o agente da base da verdade, que a plataforma roda NESTA chamada antes do cartão do merge, e o documentador de FUNDO (base de conhecimento), depois do merge. O que eles precisam saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, o que o review achou sobre documento, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e o diff do merge e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo ele decide pelo diff. Não repita o resultado nem a história.`
             ),
           // 14/11 (ponto 3, mudança 3): o destino de cada comentário que o Jean escreveu nos cartões (estado_da_atividade os lista).
           comentarios_atendidos: z
@@ -13191,6 +13340,13 @@ ${saida.value.resultado}`
           if (a && mergeComGate(opts)) {
             const impedimento = atividades.impedimentoParaConcluir(consolidacao)
             if (impedimento) return erro(impedimento)
+          }
+          // 15/11 (decisão do Jean): a base da VERDADE deixa de ser decidida pela Arquiteta. A plataforma roda o agente de documentação aqui,
+          // depois das travas e antes de publicar e de montar o cartão: o commit dele entra no push das branches e na lista do merge. A resposta
+          // normal é "nada". Só em atividade conduzida por agentes e com cartão de merge; nunca bloqueia (a falha vira aviso no cartão e pendência).
+          let blocoDaDocumentacaoDaVerdade = ''
+          if (a && a.agente && mergeComGate(opts)) {
+            blocoDaDocumentacaoDaVerdade = await passoDaDocumentacaoDaVerdade(opts, atividades, a, { paraDocumentar: para_documentar, documentacao })
           }
           let publicacao = ''
           if (a && ehMultiRepo(opts.projeto)) {
@@ -13399,7 +13555,7 @@ ${saida.value.resultado}`
           }
           // O resumo termina com ambiente/branch/base (quando há) e o roteiro
           // de deploy — sempre TEXTO, nunca executado (Fase 6 do G.8.8a).
-          const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
+          const extra = `${a ? infoAmbiente(opts, a) : ''}${publicacao}${blocoDaDocumentacaoDaVerdade}\n\n${lerRoteiroDeploy(opts.projeto.pasta)}`
           // G.25 §8 alavanca 5: aceito-com-aviso — "nao_confirmado" veio
           // vazio e a ferramenta gravou "nada" sozinha; dito aqui, não
           // escondido, para não virar um "tudo confirmado" que ninguém

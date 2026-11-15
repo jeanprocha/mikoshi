@@ -33,6 +33,8 @@ export type RepositorioDoProjeto = {
   escritaSoEm?: string[]
   /** O merge na base é do Jean, por PR: a atividade publica a branch e para aí (a Mikoshi não mergeia). */
   mergeDoJean?: boolean
+  /** 15/11: este repositório guarda a base da verdade (docs/) do projeto; vence a heurística do agente de documentação (documentacaoDaVerdade.ts). */
+  baseDaVerdade?: boolean
 }
 
 export type ResultadoRepositorios = { ok: true; repositorios: RepositorioDoProjeto[] } | { ok: false; motivo: string }
@@ -94,6 +96,10 @@ export function validarRepositorios(pastaProjeto: string, bruto: unknown): Resul
     if (r.mergeDoJean !== undefined) {
       if (typeof r.mergeDoJean !== 'boolean') return { ok: false, motivo: `${nome}: mergeDoJean precisa ser verdadeiro ou falso` }
       if (r.mergeDoJean) repo.mergeDoJean = true
+    }
+    if (r.baseDaVerdade !== undefined) {
+      if (typeof r.baseDaVerdade !== 'boolean') return { ok: false, motivo: `${nome}: baseDaVerdade precisa ser verdadeiro ou falso` }
+      if (r.baseDaVerdade) repo.baseDaVerdade = true
     }
     nomes.add(nome)
     pastas.add(pasta)

@@ -39,6 +39,8 @@
     "test:persona-migrador": "node scripts/testar-persona-migrador.mjs",
     "test:ambientes": "node scripts/testar-ambientes.mjs",
     "test:pasta-ia": "node scripts/testar-pasta-ia.mjs",
+    "test:conferencia-das-bases": "node scripts/testar-conferencia-das-bases.mjs",
+    "test:documentacao-da-verdade": "node scripts/testar-documentacao-da-verdade.mjs",
     "test:multi-repo": "node scripts/testar-multi-repo.mjs",
     "test:custo": "node scripts/testar-custo.mjs",
     "test:custo-por-atividade": "node scripts/testar-custo-por-atividade.mjs",

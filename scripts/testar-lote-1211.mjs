@@ -97,7 +97,8 @@ console.log('\n(P4) a documentação ditada no pedido chega ao subagente')
   const sem = F.pedidoDaDocumentacao(args, 'verdade', null)
   ok('sem trecho, o pedido fica como antes', !sem.includes('O que o Jean ditou'))
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
-  ok('o documentar da Arquiteta passa o trecho lido do historico.md', fonte.includes('v.base, documentacaoDitada(a.pasta))'))
+  // 15/11: a chamada mora em `executarDocumentacao`, o miolo que o `documentar` e o agente da base da verdade usam; o `documentar` chega nele.
+  ok('o documentar da Arquiteta passa o trecho lido do historico.md', fonte.includes('base, repositorio }, base, documentacaoDitada(a.pasta))') && fonte.includes('executarDocumentacao(opts, atividades, a, { repoDoc, lista, instrucao, motivo, base: v.base'))
 }
 
 console.log('\n(F4b) os vermelhos já aceitos contam por caso, não por linha do Pest')

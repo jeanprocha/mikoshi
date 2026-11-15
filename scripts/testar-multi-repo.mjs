@@ -1128,6 +1128,112 @@ try {
         }
       }
 
+      // (a3) 15/11: o AGENTE DE DOCUMENTAÇÃO da base da verdade roda dentro de concluir_atividade, antes do cartão do merge
+      // (src/main/agentes/documentacaoDaVerdade.ts). As funções puras e a orquestração estão em testar-documentacao-da-verdade.mjs;
+      // aqui se prova o fio: atividade conduzida por agentes, cartão com a lista, commit na branch, aviso e pendência quando falha.
+      console.log('(10a3) agente de documentação da base da verdade: roda antes do cartão do merge e commita na branch da atividade')
+      {
+        const FAKE = [
+          "import { mkdirSync, appendFileSync } from 'node:fs'",
+          "import { dirname, join } from 'node:path'",
+          "let d = ''",
+          "process.stdin.on('data', (c) => (d += c)).on('end', () => {",
+          "  const m = JSON.parse(d.split('\\n')[0])",
+          "  const p = Buffer.from(m.pedidoBase64 ?? '', 'base64').toString('utf8')",
+          "  let resultado = 'sem achados'",
+          "  if (m.papel === 'observador' && p.startsWith('# Decisão de documentação da base da verdade')) resultado = process.env.DOC_DECISAO ?? 'sem json nenhum'",
+          "  else if (m.papel === 'documentacao') {",
+          "    const linha = p.split('\\n').find((l) => l.startsWith('**Arquivos')) ?? ''",
+          "    for (const [, a] of linha.matchAll(/`([^`]+)`/g)) { mkdirSync(dirname(join(process.cwd(), a)), { recursive: true }); appendFileSync(join(process.cwd(), a), '# Vencidas\\n\\nA tarefa vence quando a data é anterior a hoje.\\n') }",
+          "    if (process.env.DOC_CODIGO) { mkdirSync(dirname(join(process.cwd(), process.env.DOC_CODIGO)), { recursive: true }); appendFileSync(join(process.cwd(), process.env.DOC_CODIGO), 'export const x = 1\\n') }",
+          "    resultado = 'documentei'",
+          "  }",
+          "  console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado, custoUsd: 0.01 }))",
+          "})"
+        ].join('\n')
+        const bloco = (o) => `Li o diff.\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
+        const cenario = async (decisao) => {
+          const eventos = []
+          const L = montar({}, { ...AUTONOMO, emitir: (e) => eventos.push(e) })
+          process.env.DOC_DECISAO = decisao
+          writeFileSync(join(L.lab, 'base', 'ponte-trabalho.mjs'), FAKE, 'utf8')
+          mkdirSync(join(L.proj, 'api', 'docs'), { recursive: true })
+          writeFileSync(join(L.proj, 'api', 'docs', 'README.md'), '# Índice da base da verdade\n')
+          L.g(['add', 'docs/README.md'], join(L.proj, 'api'))
+          L.g(['commit', '-q', '-m', 'o índice da base da verdade'], join(L.proj, 'api'))
+          L.g(['push', '-q', 'origin', 'homolog'], join(L.proj, 'api'))
+          await preparar(L)
+          await fasesOk(L)
+          // `agente` é o que a plataforma grava quando a atividade passa pelas pernas dos agentes; o passo só roda nelas.
+          const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+          const ativ = JSON.parse(readFileSync(arquivo, 'utf8'))
+          writeFileSync(arquivo, JSON.stringify({ ...ativ, agente: 'arquiteta', estado: 'revisao' }, null, 2))
+          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
+          return { L, eventos, r, gate }
+        }
+        try {
+          {
+            const { L, eventos, r, gate } = await cenario(bloco({ itens: [], nada: 'a atividade não muda contrato' }))
+            try {
+              const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
+              ok('agente de documentação, "nada": evento com o porquê e sem escrita', ev?.nada === 'a atividade não muda contrato' && ev.escritos.length === 0 && ev.commit === null && ev.falha === null, JSON.stringify(ev))
+              ok('agente de documentação, "nada": o cartão do merge sai como antes (sem aviso)', !!gate && !gate.texto.includes('Documentação da base da verdade pendente') && !gate.texto.includes('**Base da verdade:**'), gate?.texto.slice(0, 600))
+              ok('agente de documentação, "nada": a resposta diz que não há o que mudar, e nenhum commit de docs na branch', r.includes('nada a mudar') && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), r.slice(0, 500))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            const { L, eventos, r, gate } = await cenario(bloco({ itens: [{ arquivo: 'docs/produto/vencidas.md', instrucao: 'Documente a regra de vencimento (README.md:1).', motivo: 'a regra nova precisa estar escrita' }], nada: '' }))
+            try {
+              const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
+              ok('agente de documentação, com item: evento com o escrito e o commit', ev?.escritos?.join() === 'docs/produto/vencidas.md' && !!ev.commit && ev.falha === null, JSON.stringify(ev))
+              const msgs = L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api'))
+              ok('agente de documentação, com item: commit "docs: base da verdade — <título>" na branch da atividade, só do documento', msgs.includes('docs: base da verdade — Merge') && L.g(['show', '--name-only', '--format=', ev?.commit ?? 'HEAD'], join(L.proj, 'api')) === 'docs/produto/vencidas.md', msgs)
+              ok('agente de documentação, com item: o documento aparece no bloco "Base da verdade" do cartão', !!gate?.texto.includes('**Base da verdade:** este merge muda um documento') && gate.texto.includes('`api/docs/produto/vencidas.md`'), gate?.texto.slice(0, 900))
+              ok('agente de documentação, com item: o commit entrou no merge (a homolog do remoto é a ponta da branch)', naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api')) && r.includes('o agente de documentação escreveu'), r.slice(0, 600))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            const { L, eventos, r, gate } = await cenario('Pensei bastante e não devolvi o json.')
+            try {
+              const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
+              ok('agente de documentação, decisão inválida: não bloqueia, evento com a falha', !!ev?.falha && /inválida/.test(ev.falha) && !!gate, JSON.stringify(ev))
+              ok('agente de documentação, decisão inválida: o cartão leva o bloco destacado', !!gate?.texto.includes('**⚠ Documentação da base da verdade pendente:**'), gate?.texto.slice(0, 900))
+              const backlog = readdirSync(join(L.lab, 'backlog'))[0]
+              const pend = JSON.parse(readFileSync(join(L.lab, 'backlog', backlog, 'pendencias.json'), 'utf8')).pendencias
+              ok('agente de documentação, decisão inválida: a atividade ganha a pendência "Documentação …" e o merge segue', pend.some((p) => /Documentação da base da verdade pendente/.test(p.titulo)) && r.includes('Não bloqueei o fechamento'), JSON.stringify(pend).slice(0, 400))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // O subagente escreve o documento E código: o documento é commitado, o código é desfeito e guardado, e o cartão avisa.
+            process.env.DOC_CODIGO = 'src/extra.ts'
+            const { L, eventos, gate } = await cenario(bloco({ itens: [{ arquivo: 'docs/produto/vencidas.md', instrucao: 'Documente a regra de vencimento (README.md:1).', motivo: 'a regra nova precisa estar escrita' }], nada: '' }))
+            try {
+              const api = join(L.proj, 'api')
+              const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
+              ok('agente de documentação, subagente mexeu em código: só o documento é commitado', ev?.escritos?.join() === 'docs/produto/vencidas.md' && L.g(['show', '--name-only', '--format=', ev?.commit ?? 'HEAD'], api) === 'docs/produto/vencidas.md', JSON.stringify(ev))
+              ok('agente de documentação, subagente mexeu em código: o código foi desfeito e a árvore do clone está limpa', !existsSync(join(api, 'src', 'extra.ts')) && L.g(['status', '--porcelain', '--untracked-files=all'], api) === '', L.g(['status', '--porcelain', '--untracked-files=all'], api))
+              // Depois do concluir a pasta da atividade pode estar em `atividades/` ou já no `backlog/` (a cena da decisão inválida lê de lá).
+              const pastasPossiveis = ['atividades', 'backlog'].flatMap((d) => (existsSync(join(L.lab, d)) ? readdirSync(join(L.lab, d)).map((n) => join(L.lab, d, n, 'fases')) : []))
+              const pastaAtiv = pastasPossiveis.find((p) => existsSync(p) && readdirSync(p).some((n) => n.startsWith('doc-verdade-descartado'))) ?? pastasPossiveis[0] ?? ''
+              const guardados = existsSync(pastaAtiv) ? readdirSync(pastaAtiv).filter((n) => /^doc-verdade-descartado-\d+\.diff$/.test(n)) : []
+              ok('agente de documentação, subagente mexeu em código: o descartado ficou guardado em fases/ e o cartão avisa', guardados.length === 1 && !!gate?.texto.includes('Desfeito pela plataforma') && gate.texto.includes('src/extra.ts'), `${guardados.join()} ${gate?.texto.slice(0, 900)}`)
+            } finally {
+              L.limpar()
+            }
+          }
+        } finally {
+          delete process.env.DOC_DECISAO
+          delete process.env.DOC_CODIGO
+        }
+      }
+
       // (b) a base andou num repositório: recusa antes de perguntar
       {
         const L = montar({}, AUTONOMO)

@@ -1,0 +1,534 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do AGENTE DE DOCUMENTAÇÃO DA BASE DA VERDADE (15/11) — `src/main/agentes/documentacaoDaVerdade.ts`.
+ *
+ * Sem modelo e sem rede: as funções puras (a leitura da decisão, o filtro de caminhos, o repositório-dono, a chave de reaproveitamento,
+ * o status do git) e a orquestração com GIT DE VERDADE (repositório temporário) e dublês só para a sessão de decisão e para a escrita
+ * (o dublê da escrita grava arquivos no clone, como o subagente de documentação faria). O fio com `concluir_atividade` e o cartão do
+ * merge está em `scripts/testar-multi-repo.mjs` (seção 10a3), onde há remotos e gate de verdade.
+ *
+ * O que prova:
+ *  (1) `lerDecisaoDaDocumentacao`: json válido, vazio com "nada", inválido, sem bloco, dois blocos (vale o último), itens demais.
+ *  (2) `filtrarItensDaVerdade`: docs/x.md e README entram; docs/.IA, código, "..", imagem e repetido saem, com o porquê.
+ *  (3) `repositorioDaVerdade`: pasta única, multi com índice, só leitura e repositório de outra equipe fora, declarado vence, nenhum.
+ *  (4) `chaveDosHeads`, `podeReaproveitar`, `caminhosDoStatus` (a primeira linha sem o espaço que o git() da casa corta).
+ *  (5) a orquestração: "nada", item escrito e COMMITADO só com o documento, não repete com os mesmos HEADs, falha não bloqueia (json
+ *      inválido, teto de tempo com o sinal abortado, escrita que falha), código mudado pelo subagente não é commitado, clone fora da
+ *      branch da atividade não recebe nada, projeto sem base da verdade é pulado, e o aviso do cartão e a pendência.
+ *
+ *  (6) a ÁRVORE (5d): clone já sujo antes (fica igual), documento + código (código desfeito e guardado em `fases/doc-verdade-descartado-<n>.diff`),
+ *      docs/.IA e CLAUDE.md (desfeitos), clone fora da branch depois da escrita, sem branch, git add/commit que falham, escrita que lança.
+ *  (7) caixa exata de docs/ e README.md (5e/filtro), o passo que nunca lança (dependência e `executarSemLancar`) e a chave com o hash das notas (5f).
+ *
+ * Rode com `node scripts/testar-documentacao-da-verdade.mjs`.
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { buildSync } from 'esbuild'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+
+let falhas = 0
+function ok(nome, condicao, detalhe = '') {
+  if (condicao) console.log(`OK   - ${nome}`)
+  else {
+    falhas++
+    console.log(`FALHA - ${nome}${detalhe ? `\n      ${String(detalhe).slice(0, 700).replace(/\n/g, '\n      ')}` : ''}`)
+  }
+}
+
+const dirBundle = mkdtempSync(join(tmpdir(), 'mikoshi-docverdade-bundle-'))
+const outfile = join(dirBundle, 'documentacaoDaVerdade.mjs')
+buildSync({ entryPoints: ['src/main/agentes/documentacaoDaVerdade.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile, logLevel: 'error' })
+const M = await import(pathToFileURL(outfile).href)
+
+const bloco = (o) => `\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
+function item(arquivo = 'docs/integracoes/x.md') {
+  return { arquivo, instrucao: 'Escreva o contrato (src/a.ts:10).', motivo: 'o contrato mudou' }
+}
+
+// (1) a leitura da decisão
+{
+  const v = M.lerDecisaoDaDocumentacao(`Conferi o diff.\n\n${bloco({ itens: [item()], nada: '' })}`)
+  ok('decisão válida: um item, com arquivo, instrução e motivo', v.ok && v.itens.length === 1 && v.itens[0].arquivo === 'docs/integracoes/x.md' && v.itens[0].motivo === 'o contrato mudou', JSON.stringify(v))
+  const vazio = M.lerDecisaoDaDocumentacao(bloco({ itens: [], nada: 'nenhum contrato mudou' }))
+  ok('decisão "nada": itens vazios e o porquê', vazio.ok && vazio.itens.length === 0 && vazio.nada === 'nenhum contrato mudou', JSON.stringify(vazio))
+  const semPorque = M.lerDecisaoDaDocumentacao(bloco({ itens: [] }))
+  ok('decisão "nada" sem o porquê: aceita e marca que não disse', semPorque.ok && /não disse o porquê/.test(semPorque.nada), JSON.stringify(semPorque))
+  ok('json inválido: recusa com o motivo', M.lerDecisaoDaDocumentacao('```json\n{itens: [\n```').ok === false)
+  ok('sem bloco json: recusa', M.lerDecisaoDaDocumentacao('nada a documentar, tudo certo').ok === false)
+  const dois = M.lerDecisaoDaDocumentacao(`${bloco({ itens: [item('docs/a.md')], nada: '' })}\n\nrevisando...\n\n${bloco({ itens: [], nada: 'mudei de ideia' })}`)
+  ok('dois blocos: vale o ÚLTIMO', dois.ok && dois.itens.length === 0 && dois.nada === 'mudei de ideia', JSON.stringify(dois))
+  const demais = M.lerDecisaoDaDocumentacao(bloco({ itens: Array.from({ length: 7 }, (_, i) => item(`docs/d${i}.md`)), nada: '' }))
+  ok('itens demais (7, teto 6): recusa dizendo o teto', demais.ok === false && /teto é 6/.test(demais.motivo), JSON.stringify(demais))
+  ok('item sem "instrucao": recusa apontando o campo', M.lerDecisaoDaDocumentacao(bloco({ itens: [{ arquivo: 'docs/a.md', motivo: 'x' }], nada: '' })).ok === false)
+  ok('sem "itens": recusa', M.lerDecisaoDaDocumentacao(bloco({ nada: 'x' })).ok === false)
+}
+
+// (2) o filtro de caminhos
+{
+  const { aceitos, recusados } = M.filtrarItensDaVerdade([
+    item('docs/x.md'),
+    item('docs/.IA/x.md'),
+    item('src/a.ts'),
+    item('../x.md'),
+    item('README.md'),
+    item('docs/imagem.png'),
+    item('docs/../src/b.md'),
+    item('docs/x.md'),
+    item('CLAUDE.md'),
+    item('/etc/passwd.md')
+  ])
+  ok('aceitos: docs/x.md e README.md (o repetido não entra duas vezes)', aceitos.map((i) => i.arquivo).join() === 'docs/x.md,README.md', aceitos.map((i) => i.arquivo).join())
+  const motivoDe = (a) => recusados.find((r) => r.arquivo === a)?.motivo ?? ''
+  ok('docs/.IA/x.md recusado: é da base de conhecimento', /base de conhecimento/.test(motivoDe('docs/.IA/x.md')), motivoDe('docs/.IA/x.md'))
+  ok('src/a.ts recusado: não é documento', /não é documento/.test(motivoDe('src/a.ts')), motivoDe('src/a.ts'))
+  ok('../x.md e /etc/passwd.md recusados: caminho inseguro', /relativo/.test(motivoDe('../x.md')) && /relativo/.test(motivoDe('/etc/passwd.md')))
+  ok('docs/../src/b.md recusado: ".." no caminho', /relativo/.test(motivoDe('docs/../src/b.md')))
+  ok('docs/imagem.png recusado: não é documento', /não é documento/.test(motivoDe('docs/imagem.png')))
+  ok('CLAUDE.md recusado: base de conhecimento', /base de conhecimento/.test(motivoDe('CLAUDE.md')))
+  // A caixa é exata (no Linux, `Docs/` seria uma pasta paralela a `docs/`).
+  {
+    const caixa = M.filtrarItensDaVerdade([item('Docs/x.md'), item('DOCS/x.md'), item('readme.md'), item('Readme.md'), item('README.MD'), item('docs/.IA/x.md'), item('Docs/.IA/x.md'), item('DOCS/.ia/x.md'), item('docs/ok.md'), item('README.md')])
+    ok('caixa errada: Docs/x.md, DOCS/x.md, readme.md, Readme.md e README.MD são recusados; docs/ok.md e README.md entram', caixa.aceitos.map((i) => i.arquivo).join() === 'docs/ok.md,README.md' && caixa.recusados.length === 8, JSON.stringify(caixa))
+    const m = (a) => caixa.recusados.find((r) => r.arquivo === a)?.motivo ?? ''
+    ok('...com o porquê (minúsculas / README.md exato) e a .IA em qualquer caixa continua sendo da base de conhecimento', /minúsculas/.test(m('Docs/x.md')) && /minúsculas/.test(m('DOCS/x.md')) && /README.md/.test(m('readme.md')) && /base de conhecimento/.test(m('Docs/.IA/x.md')) && /base de conhecimento/.test(m('DOCS/.ia/x.md')), JSON.stringify(caixa.recusados))
+    ok('problemaDoCaminhoDaVerdade: README.pt.md (README com outro nome) fica fora; só README.md', M.problemaDoCaminhoDaVerdade('README.pt.md') !== null && M.problemaDoCaminhoDaVerdade('README.md') === null)
+  }
+  ok('o repetido é recusado como repetido', /repetido/.test(motivoDe('docs/x.md')), JSON.stringify(recusados))
+}
+
+// (3) o repositório-dono
+{
+  const R = (nome, extra = {}) => ({ nome, pasta: `/p/${nome}`, temIndice: false, ...extra })
+  ok('pasta única com docs/README.md: ela mesma', M.repositorioDaVerdade([R('app', { temIndice: true })]).repo?.nome === 'app')
+  const sem = M.repositorioDaVerdade([R('app')])
+  ok('pasta única sem índice: pulado com o motivo', !sem.ok && sem.motivo === 'o projeto não tem base da verdade (docs/README.md)', JSON.stringify(sem))
+  ok('multi: o único com índice', M.repositorioDaVerdade([R('api', { temIndice: true }), R('web')]).repo?.nome === 'api')
+  ok('multi: só leitura não conta, mesmo com índice', M.repositorioDaVerdade([R('ref', { temIndice: true, somenteLeitura: true }), R('web', { temIndice: true })]).repo?.nome === 'web')
+  ok('multi: repositório de outra equipe (escritaSoEm) não conta', M.repositorioDaVerdade([R('ctrle', { temIndice: true, escritaSoEm: ['api/v1'] }), R('api', { temIndice: true })]).repo?.nome === 'api')
+  ok('multi: dois com índice, vale o que a atividade tocou', M.repositorioDaVerdade([R('api', { temIndice: true }), R('web', { temIndice: true, tocado: true })]).repo?.nome === 'web')
+  ok('multi: dois com índice e nenhum tocado, o primeiro', M.repositorioDaVerdade([R('api', { temIndice: true }), R('web', { temIndice: true })]).repo?.nome === 'api')
+  ok('multi: o declarado (baseDaVerdade) vence a heurística', M.repositorioDaVerdade([R('api', { temIndice: true, tocado: true }), R('web', { baseDaVerdade: true })]).repo?.nome === 'web')
+  ok('multi: nenhum com índice, pulado', !M.repositorioDaVerdade([R('api'), R('web')]).ok)
+}
+
+// (4) a chave, o reaproveitamento, o status
+{
+  const h1 = { web: 'bbb', api: 'aaa' }
+  ok('chaveDosHeads: ordem estável', M.chaveDosHeads(h1) === 'api=aaa|web=bbb' && M.chaveDosHeads({ api: 'aaa', web: 'bbb' }) === M.chaveDosHeads(h1))
+  const gravado = { chave: M.chaveDosHeads(h1), estado: 'nada' }
+  ok('podeReaproveitar: mesmos HEADs', M.podeReaproveitar(gravado, { api: 'aaa', web: 'bbb' }))
+  ok('podeReaproveitar: um HEAD mudou', !M.podeReaproveitar(gravado, { api: 'aaa', web: 'ccc' }))
+  ok('podeReaproveitar: resultado com falha não é reaproveitado', !M.podeReaproveitar({ ...gravado, falha: 'deu erro' }, h1))
+  ok('podeReaproveitar: sem gravado', !M.podeReaproveitar(null, h1))
+  const c = M.caminhosDoStatus('M docs/a.md\n?? docs/novo.md\nR  velho.md -> docs/renomeado.md\n M "docs/com espaço.md"')
+  ok('caminhosDoStatus: a primeira linha sem espaço, novo, renomeado, aspas', c.join('|') === 'docs/a.md|docs/novo.md|docs/renomeado.md|docs/com espaço.md', c.join('|'))
+  ok('mensagem do commit', M.mensagemDoCommitDaVerdade('  Tarefas  vencidas ') === 'docs: base da verdade — Tarefas vencidas')
+  ok('o pedido da decisão abre com o título que o dublê reconhece', M.pedidoDaDecisaoDeDocumentacao(entradaBase(), { nome: 'app', pasta: '/x', temIndice: true }).startsWith(M.TITULO_DO_PEDIDO_DA_DECISAO))
+}
+
+function entradaBase(sobre = {}) {
+  return {
+    slug: 'vencidas',
+    titulo: 'Tarefas vencidas',
+    objetivo: 'marcar as tarefas vencidas',
+    pastaDaAtividade: '/nao-existe',
+    criterios: [{ id: 'C1', texto: 'a listagem marca a vencida' }],
+    tocados: { app: ['src/a.ts'] },
+    paraDocumentar: 'a regra de vencimento é data < hoje',
+    achadosDeDocumento: [],
+    repositorios: [],
+    branches: {},
+    ...sobre
+  }
+}
+
+// (5) a orquestração, com git de verdade
+const git = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+function montar({ comIndice = true, naBranch = true } = {}) {
+  const raiz = mkdtempSync(join(tmpdir(), 'mikoshi-docverdade-'))
+  const repo = join(raiz, 'app')
+  const atividade = join(raiz, 'atividade')
+  mkdirSync(join(repo, 'docs'), { recursive: true })
+  mkdirSync(atividade, { recursive: true })
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: repo })
+  if (comIndice) writeFileSync(join(repo, 'docs', 'README.md'), '# Índice\n')
+  writeFileSync(join(repo, 'src.ts'), 'export {}\n')
+  git(repo, ['add', '.'])
+  git(repo, ['commit', '-q', '-m', 'base'])
+  git(repo, ['checkout', '-q', '-b', 'feat/vencidas'])
+  if (!naBranch) git(repo, ['checkout', '-q', 'main'])
+  const eventos = []
+  const chamadas = { decidir: 0, escrever: 0 }
+  const ctx = {
+    raiz,
+    repo,
+    atividade,
+    eventos,
+    chamadas,
+    entrada: (sobre = {}) =>
+      entradaBase({
+        pastaDaAtividade: atividade,
+        repositorios: [{ nome: 'app', pasta: repo, temIndice: comIndice, tocado: true }],
+        branches: { app: 'feat/vencidas' },
+        ...sobre
+      }),
+    deps: (decisao, escrita, extra = {}) => ({
+      decidir: async (_pedido, _system, sinal) => {
+        chamadas.decidir++
+        ctx.ultimoSinal = sinal
+        return typeof decisao === 'function' ? decisao(sinal) : { resultado: decisao, custoUsd: 0.1 }
+      },
+      escrever: async (args) => {
+        chamadas.escrever++
+        return escrita ? escrita(args) : { ok: true, custoUsd: 0.2, relato: 'escrevi' }
+      },
+      git: (pasta, args) => {
+        try {
+          return { ok: true, saida: execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: pasta, stdio: 'pipe' }).toString().trim() }
+        } catch (err) {
+          return { ok: false, saida: `${err.stdout ?? ''}${err.stderr ?? ''}`.trim() }
+        }
+      },
+      branchDaAtividade: () => 'feat/vencidas',
+      emitir: (e) => eventos.push(e),
+      ...extra
+    }),
+    limpar: () => rmSync(raiz, { recursive: true, force: true })
+  }
+  return ctx
+}
+const escreve = (c, arquivos) => async () => {
+  for (const [caminho, texto] of Object.entries(arquivos)) {
+    mkdirSync(join(c.repo, caminho, '..'), { recursive: true })
+    writeFileSync(join(c.repo, caminho), texto)
+  }
+  return { ok: true, custoUsd: 0.2, relato: 'escrevi' }
+}
+
+// (5a) "nada": sem commit, evento, registro; a segunda chamada reaproveita
+{
+  const c = montar()
+  try {
+    const antes = git(c.repo, ['rev-parse', 'HEAD'])
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(`Li tudo.\n${bloco({ itens: [], nada: 'nenhum contrato mudou' })}`))
+    ok('"nada": estado nada, sem commit, sem escrita', r.estado === 'nada' && r.commit === null && c.chamadas.escrever === 0 && git(c.repo, ['rev-parse', 'HEAD']) === antes, JSON.stringify(r))
+    const ev = c.eventos.find((e) => e.event === 'documentacao-da-verdade')
+    ok('"nada": evento documentacao-da-verdade com slug, nada, custo e reaproveitado false', ev?.slug === 'vencidas' && ev.nada === 'nenhum contrato mudou' && ev.custoUsd === 0.1 && ev.reaproveitado === false && Array.isArray(ev.itens) && ev.falha === null, JSON.stringify(ev))
+    ok('"nada": o resultado fica gravado em observacoes/documentacao-da-verdade.json com a chave dos HEADs', JSON.parse(readFileSync(join(c.atividade, 'observacoes', 'documentacao-da-verdade.json'), 'utf8')).chave === `app=${antes}#${M.hashDasNotas('a regra de vencimento é data < hoje', undefined)}`)
+    const de_novo = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('(não deveria ser chamada)'))
+    ok('mesmos HEADs: reaproveita o resultado, sem chamar a decisão de novo', de_novo.reaproveitado === true && de_novo.estado === 'nada' && c.chamadas.decidir === 1 && c.eventos.at(-1)?.reaproveitado === true, JSON.stringify(de_novo))
+    ok('reaproveitado: o aviso do cartão continua vazio', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade) === '')
+    git(c.repo, ['commit', '-q', '--allow-empty', '-m', 'mais um commit da atividade'])
+    const nova = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'de novo nada' })))
+    ok('HEAD mudou: a decisão roda de novo', nova.reaproveitado === false && c.chamadas.decidir === 2 && nova.nada === 'de novo nada', JSON.stringify(nova))
+  } finally {
+    c.limpar()
+  }
+}
+
+// (5b) um item: escrito e commitado só com o documento, na branch da atividade
+{
+  const c = montar()
+  try {
+    const base = git(c.repo, ['rev-parse', 'main'])
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/vencidas.md'), item('docs/.IA/ARMADILHAS.md')], nada: '' })}`, escreve(c, { 'docs/integracoes/vencidas.md': '# Vencidas\n\nA tarefa vence quando data < hoje.\n' }))
+    )
+    ok('um item: estado escrito, escritos = o documento, o .IA recusado não vai à escrita', r.estado === 'escrito' && r.escritos.join() === 'docs/integracoes/vencidas.md' && r.itens.length === 1 && /base de conhecimento/.test(r.nada), JSON.stringify(r))
+    ok('commit na branch da atividade, com a mensagem combinada', git(c.repo, ['log', '-1', '--format=%s', 'feat/vencidas']) === 'docs: base da verdade — Tarefas vencidas' && git(c.repo, ['rev-parse', 'main']) === base)
+    ok('o commit leva só o documento', git(c.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/integracoes/vencidas.md', git(c.repo, ['show', '--name-only', '--format=', 'HEAD']))
+    ok('a árvore ficou limpa', git(c.repo, ['status', '--porcelain']) === '')
+    ok('o resultado devolve o sha do commit e o custo da decisão + escrita', r.commit === git(c.repo, ['rev-parse', 'HEAD']) && Math.abs(r.custoUsd - 0.3) < 1e-9, JSON.stringify(r))
+    const ev = c.eventos.find((e) => e.event === 'documentacao-da-verdade')
+    ok('evento: escritos e commit', ev?.escritos?.join() === 'docs/integracoes/vencidas.md' && ev.commit === r.commit && ev.falha === null, JSON.stringify(ev))
+    const de_novo = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('(não deveria ser chamada)'))
+    ok('depois do commit, a mesma chamada reaproveita (a chave é o HEAD de DEPOIS do passo)', de_novo.reaproveitado === true && de_novo.estado === 'escrito' && c.chamadas.escrever === 1 && c.chamadas.decidir === 1, JSON.stringify(de_novo))
+    ok('linha da resposta cita o documento e o commit', M.linhaDaDocumentacaoDaVerdade(r).includes('docs/integracoes/vencidas.md') && M.linhaDaDocumentacaoDaVerdade(r).includes(r.commit.slice(0, 9)))
+  } finally {
+    c.limpar()
+  }
+}
+
+// (5c) falhas: nunca bloqueiam, voltam como aviso
+{
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('Pensei muito e não fechei o json.'))
+    ok('json ausente: falhou, com o motivo, sem escrita', r.estado === 'falhou' && /inválida/.test(r.falha) && c.chamadas.escrever === 0, JSON.stringify(r))
+    ok('o aviso do cartão: bloco destacado com o motivo', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).startsWith('\n\n**⚠ Documentação da base da verdade pendente:**') && M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('inválida'))
+    ok('a pendência é registrada com "documentação" no título (uma só, mesmo repetindo)', M.registrarPendenciaDaDocumentacao(c.atividade, r.falha) === true && M.registrarPendenciaDaDocumentacao(c.atividade, r.falha) === false)
+    const pend = JSON.parse(readFileSync(join(c.atividade, 'pendencias.json'), 'utf8')).pendencias
+    ok('pendencias.json: uma, com "Documentação" no título', pend.length === 1 && /Documentação/.test(pend[0].titulo), JSON.stringify(pend))
+    const outra = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'agora saiu' })))
+    ok('falha não é reaproveitada: a chamada seguinte tenta de novo e o aviso some', outra.estado === 'nada' && !outra.reaproveitado && c.chamadas.decidir === 2 && M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade) === '', JSON.stringify(outra))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar()
+  try {
+    const t0 = Date.now()
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(() => new Promise(() => {}), null, { tetoMs: 80 }))
+    ok('teto de tempo: falhou, sinal abortado, sem travar', r.estado === 'falhou' && /teto/.test(r.falha) && c.ultimoSinal?.aborted === true && Date.now() - t0 < 5000, JSON.stringify(r))
+    ok('o teto provisório está documentado na constante (10 min)', M.TETO_DA_DECISAO_DE_DOCUMENTACAO_MS === 10 * 60_000)
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(`${bloco({ itens: [item('docs/x.md')], nada: '' })}`, async () => ({ ok: false, mensagem: 'o subagente caiu' })))
+    ok('escrita que falha: falhou, sem commit', r.estado === 'falhou' && /o subagente caiu/.test(r.falha) && r.commit === null, JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar()
+  try {
+    const antes = git(c.repo, ['rev-parse', 'HEAD'])
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n', 'src/novo.ts': 'export const a = 1\n' })))
+    ok('o subagente mudou código junto: o documento é commitado, o código NÃO', r.estado === 'escrito' && r.escritos.join() === 'docs/x.md' && r.foraDoDocumento.join() === 'src/novo.ts' && git(c.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/x.md', JSON.stringify(r))
+    ok('...e o problema volta em falha (aviso no cartão), com o arquivo, dizendo que foi desfeito', /src\/novo\.ts/.test(r.falha ?? '') && /Desfeito/.test(r.falha ?? ''), JSON.stringify(r))
+    ok('...e o código NÃO fica sujo no clone (desfeito): a árvore volta limpa', git(c.repo, ['status', '--porcelain', '--untracked-files=all']) === '' && !existsSync(join(c.repo, 'src', 'novo.ts')), git(c.repo, ['status', '--porcelain', '--untracked-files=all']))
+    ok('...e HEAD andou (commit feito mesmo assim)', git(c.repo, ['rev-parse', 'HEAD']) !== antes)
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar({ naBranch: false })
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n' })))
+    ok('clone fora da branch da atividade: não escreve nem commita, diz onde está', r.estado === 'falhou' && c.chamadas.escrever === 0 && /não na branch da atividade/.test(r.falha) && !existsSync(join(c.repo, 'docs', 'x.md')), JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), async () => ({ ok: true, custoUsd: 0.1, relato: 'o documento já dizia isso' })))
+    ok('escrita sem mudança: estado nada, sem commit', r.estado === 'nada' && r.commit === null && /já dizia/.test(r.nada), JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar({ comIndice: false })
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('nem é chamada'))
+    ok('projeto sem docs/README.md: passo pulado com o motivo, sem sessão e sem evento', r.estado === 'pulado' && r.motivoDoPulo === 'o projeto não tem base da verdade (docs/README.md)' && c.chamadas.decidir === 0 && c.eventos.length === 0 && M.linhaDaDocumentacaoDaVerdade(r) === '', JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+}
+// (5d) a árvore: o passo nunca deixa o clone sujo (um clone sujo trava o documentador de depois do merge e a atividade seguinte)
+const statusCompleto = (c) => git(c.repo, ['status', '--porcelain', '--untracked-files=all'])
+const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync(join(c.atividade, 'fases')).filter((n) => /^doc-verdade-descartado-\d+\.diff$/.test(n)) : [])
+{
+  // árvore JÁ suja antes do passo: o que estava sujo continua igual, o documento é commitado, o código do subagente é desfeito
+  const c = montar()
+  try {
+    writeFileSync(join(c.repo, 'src.ts'), 'export {} // trabalho do Jean\n')
+    writeFileSync(join(c.repo, 'rascunho.txt'), 'meu rascunho\n')
+    const sujoAntes = statusCompleto(c)
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n', 'src/novo.ts': 'export const a = 1\n' }))
+    )
+    ok('árvore já suja: o documento é commitado e só ele', r.estado === 'escrito' && r.escritos.join() === 'docs/x.md' && git(c.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/x.md', JSON.stringify(r))
+    ok('árvore já suja: o que estava sujo continua IGUAL (mesmo status, mesmo conteúdo) e nada mais mudou', statusCompleto(c) === sujoAntes && readFileSync(join(c.repo, 'src.ts'), 'utf8') === 'export {} // trabalho do Jean\n' && readFileSync(join(c.repo, 'rascunho.txt'), 'utf8') === 'meu rascunho\n' && !existsSync(join(c.repo, 'src', 'novo.ts')), `${sujoAntes}\n---\n${statusCompleto(c)}`)
+    ok('árvore já suja: o descartado guardado não leva o que já era sujo', descartados(c).length === 1 && !readFileSync(join(c.atividade, 'fases', descartados(c)[0]), 'utf8').includes('rascunho'))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  // o subagente escreve documento, código rastreado e código novo: documento commitado, código desfeito, e o diff do descartado guardado
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n', 'src/novo.ts': 'export const novo = 1\n', 'src.ts': 'export const mexido = 2\n' }))
+    )
+    ok('documento + código: o documento é commitado, o código não', r.estado === 'escrito' && r.escritos.join() === 'docs/x.md' && git(c.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/x.md', JSON.stringify(r))
+    ok('...a árvore volta como antes (rastreado restaurado, arquivo novo apagado)', statusCompleto(c) === '' && readFileSync(join(c.repo, 'src.ts'), 'utf8').replaceAll(String.fromCharCode(13), '') === 'export {}\n' && !existsSync(join(c.repo, 'src', 'novo.ts')), statusCompleto(c))
+    const guardado = descartados(c)
+    const texto = guardado.length ? readFileSync(join(c.atividade, 'fases', guardado[0]), 'utf8') : ''
+    ok('...o arquivo doc-verdade-descartado-<n>.diff guarda o patch do rastreado e o conteúdo do novo', guardado.length === 1 && texto.includes('+export const mexido = 2') && texto.includes('export const novo = 1') && texto.includes('src/novo.ts'), texto)
+    ok('...o aviso do cartão diz quantos arquivos e onde ficaram guardados', r.descartados.length === 2 && r.descartadoEm === join(c.atividade, 'fases', guardado[0]) && /2 arquivo\(s\)/.test(r.falha) && r.falha.includes('doc-verdade-descartado-1.diff'), r.falha)
+    ok('...e o aviso gravado no cartão carrega o mesmo texto', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('Desfeito pela plataforma'))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  // docs/.IA: nunca é commitado e é desfeito (com o documento da verdade, e sozinho)
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n', 'docs/.IA/ARMADILHAS.md': '# armadilha\n', 'CLAUDE.md': '# c\n' }))
+    )
+    ok('subagente escreve docs/.IA e CLAUDE.md: não são commitados e são desfeitos', r.estado === 'escrito' && git(c.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/x.md' && statusCompleto(c) === '' && !existsSync(join(c.repo, 'docs', '.IA')), `${JSON.stringify(r)}\n${statusCompleto(c)}`)
+    ok('...e a falha cita os dois', /docs\/\.IA\/ARMADILHAS\.md/.test(r.falha) && /CLAUDE\.md/.test(r.falha))
+  } finally {
+    c.limpar()
+  }
+  const so = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(so.entrada(), so.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(so, { 'docs/.IA/ARMADILHAS.md': '# armadilha\n' })))
+    ok('só docs/.IA escrito: falhou, sem commit, árvore limpa', r.estado === 'falhou' && r.commit === null && statusCompleto(so) === '' && /Desfeito/.test(r.falha), `${JSON.stringify(r)}\n${statusCompleto(so)}`)
+  } finally {
+    so.limpar()
+  }
+}
+{
+  // clone fora da branch da atividade DEPOIS da escrita: nada commitado, tudo desfeito, falha com o motivo
+  const c = montar()
+  try {
+    const main = git(c.repo, ['rev-parse', 'main'])
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), async () => {
+        git(c.repo, ['checkout', '-q', 'main'])
+        return escreve(c, { 'docs/x.md': '# x\n', 'src.ts': 'export const mexido = 2\n' })()
+      })
+    )
+    ok('clone saiu da branch durante a escrita: falhou, diz onde está e que nada foi commitado', r.estado === 'falhou' && /"main"/.test(r.falha) && /nada foi commitado/.test(r.falha) && git(c.repo, ['rev-parse', 'main']) === main, JSON.stringify(r))
+    ok('...e tudo o que o passo sujou foi desfeito e guardado', statusCompleto(c) === '' && !existsSync(join(c.repo, 'docs', 'x.md')) && readFileSync(join(c.repo, 'src.ts'), 'utf8').replaceAll(String.fromCharCode(13), '') === 'export {}\n' && descartados(c).length === 1 && r.descartados.length === 2, `${statusCompleto(c)}\n${r.falha}`)
+  } finally {
+    c.limpar()
+  }
+}
+{
+  // sem branch conhecida DEPOIS da escrita (releitura da atividade): o guarda roda mesmo com a branch de antes indefinida
+  const c = montar()
+  try {
+    let escreveu = false
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), async () => {
+        escreveu = true
+        return escreve(c, { 'docs/x.md': '# x\n' })()
+      }, { branchDaAtividade: () => undefined })
+    )
+    ok('sem branch da atividade (nem antes nem depois): falhou, nada commitado, o documento desfeito', escreveu && r.estado === 'falhou' && /não tem branch da atividade/.test(r.falha) && r.commit === null && statusCompleto(c) === '' && !existsSync(join(c.repo, 'docs', 'x.md')), `${JSON.stringify(r)}\n${statusCompleto(c)}`)
+  } finally {
+    c.limpar()
+  }
+}
+{
+  // git add / git commit que falham: o documento não commitado também é desfeito (e guardado)
+  for (const quebra of ['add', 'commit']) {
+    const c = montar()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(
+        c.entrada(),
+        c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), escreve(c, { 'docs/x.md': '# x\n', 'src/novo.ts': 'export const a = 1\n' }), {
+          git: (pasta, args) => {
+            if (args[0] === quebra) return { ok: false, saida: `${quebra} quebrou de propósito` }
+            try {
+              return { ok: true, saida: execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: pasta, stdio: 'pipe' }).toString().trim() }
+            } catch (err) {
+              return { ok: false, saida: `${err.stdout ?? ''}${err.stderr ?? ''}`.trim() }
+            }
+          }
+        })
+      )
+      ok(`git ${quebra} falha: falhou, árvore limpa, o documento e o código guardados no .diff`, r.estado === 'falhou' && r.commit === null && new RegExp(`git ${quebra} falhou`).test(r.falha) && statusCompleto(c) === '' && descartados(c).length === 1 && readFileSync(join(c.atividade, 'fases', descartados(c)[0]), 'utf8').includes('# x'), `${JSON.stringify(r)}\n${statusCompleto(c)}`)
+    } finally {
+      c.limpar()
+    }
+  }
+}
+{
+  // a escrita que lança (em vez de devolver { ok: false }): falha, e o que ela sujou é desfeito
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(
+      c.entrada(),
+      c.deps(bloco({ itens: [item('docs/x.md')], nada: '' }), async () => {
+        await escreve(c, { 'docs/x.md': '# x\n' })()
+        throw new Error('o subagente explodiu')
+      })
+    )
+    ok('escrita que lança: falhou com o motivo, árvore limpa', r.estado === 'falhou' && /o subagente explodiu/.test(r.falha) && statusCompleto(c) === '', `${JSON.stringify(r)}\n${statusCompleto(c)}`)
+  } finally {
+    c.limpar()
+  }
+}
+
+// (5e) nunca lança: uma dependência que lança vira falha; o passo inteiro (executarSemLancar) também
+{
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'x' }), null, { branchDaAtividade: () => { throw new Error('a atividade sumiu') } }))
+    ok('dependência que lança (branchDaAtividade): o passo devolve falha em vez de lançar', r.estado === 'falhou' && /a atividade sumiu/.test(r.falha), JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+  const d = montar()
+  try {
+    let aoFalhar = null
+    const linha = await M.executarSemLancar(d.atividade, async () => { throw new Error('lerSpec lançou') }, (f) => { aoFalhar = f; throw new Error('registrar também lançou') })
+    ok('executarSemLancar: o corpo lança e a função devolve a linha de falha, sem lançar', /⚠/.test(linha) && /lerSpec lançou/.test(linha), linha)
+    ok('...grava o aviso do cartão, registra a pendência e chama o registro na atividade (que pode lançar)', M.blocoDoAvisoDaDocumentacaoDaVerdade(d.atividade).includes('lerSpec lançou') && JSON.parse(readFileSync(join(d.atividade, 'pendencias.json'), 'utf8')).pendencias.length === 1 && /lerSpec lançou/.test(aoFalhar ?? ''))
+    const ok2 = await M.executarSemLancar(d.atividade, async () => 'linha normal')
+    ok('executarSemLancar: sem exceção devolve o que o corpo devolveu', ok2 === 'linha normal')
+  } finally {
+    d.limpar()
+  }
+}
+
+// (5f) a chave de reaproveitamento inclui as notas da Arquiteta
+{
+  const c = montar()
+  try {
+    const nada = bloco({ itens: [], nada: 'nenhum contrato mudou' })
+    await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota A' }), c.deps(nada))
+    const igual = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota A' }), c.deps('(não deveria ser chamada)'))
+    ok('mesmos HEADs e mesmas notas: reaproveita', igual.reaproveitado === true && c.chamadas.decidir === 1, JSON.stringify(igual))
+    const outra = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B, diferente' }), c.deps(bloco({ itens: [], nada: 'nova decisão' })))
+    ok('mesmos HEADs e notas DIFERENTES (para_documentar): roda de novo', outra.reaproveitado === false && c.chamadas.decidir === 2 && outra.nada === 'nova decisão', JSON.stringify(outra))
+    const terceira = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B, diferente', documentacao: 'decisão nova sobre documentar' }), c.deps(nada))
+    ok('...e a nota `documentacao` também entra na chave', terceira.reaproveitado === false && c.chamadas.decidir === 3, JSON.stringify(terceira))
+    ok('hashDasNotas: estável para o mesmo texto, diferente para outro, e o espaço nas pontas não conta', M.hashDasNotas('a', 'b') === M.hashDasNotas(' a ', 'b\n') && M.hashDasNotas('a', 'b') !== M.hashDasNotas('a', 'c') && M.hashDasNotas('ab', '') !== M.hashDasNotas('a', 'b'))
+  } finally {
+    c.limpar()
+  }
+}
+
+// (6) o dublê da simulação (scripts/lib/simulacao-dev-falso.mjs) responde à sessão de decisão: "nada" por padrão, um item por variável de ambiente
+{
+  const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-docverdade-falso-'))
+  try {
+    const falso = join(pasta, 'ponte-trabalho.mjs')
+    writeFileSync(falso, readFileSync(join('scripts', 'lib', 'simulacao-dev-falso.mjs'), 'utf8'))
+    const rodar = (env) => {
+      const pedido = M.pedidoDaDecisaoDeDocumentacao(entradaBase(), { nome: 'app', pasta: '/x', temIndice: true })
+      const msg = { cmd: 'iniciar', pedidoBase64: Buffer.from(pedido).toString('base64'), systemPromptBase64: Buffer.from(M.SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO).toString('base64'), papel: 'observador', somenteLeitura: true }
+      const r = spawnSync(process.execPath, [falso], { cwd: pasta, input: `${JSON.stringify(msg)}\n`, encoding: 'utf8', env: { ...process.env, SIM_RITMO: '0', ...env } })
+      const fim = r.stdout.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l)).find((e) => e.event === 'turno-fim')
+      return M.lerDecisaoDaDocumentacao(fim?.resultado ?? '')
+    }
+    const padrao = rodar({ SIM_DOC_VERDADE_ITEM: '' })
+    ok('dublê da simulação: sem pedido de item devolve "nada"', padrao.ok && padrao.itens.length === 0 && padrao.nada === 'a simulação não muda contrato', JSON.stringify(padrao))
+    const comItem = rodar({ SIM_DOC_VERDADE_ITEM: 'docs/produto/vencidas.md' })
+    ok('dublê da simulação: SIM_DOC_VERDADE_ITEM pede um item em docs/', comItem.ok && comItem.itens.length === 1 && comItem.itens[0].arquivo === 'docs/produto/vencidas.md' && M.filtrarItensDaVerdade(comItem.itens).aceitos.length === 1, JSON.stringify(comItem))
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+  }
+}
+rmSync(dirBundle, { recursive: true, force: true })
+
+console.log(falhas ? `\nFALHOU: ${falhas} caso(s)` : '\nOK: o agente de documentação da base da verdade decide, escreve, commita só o documento na branch da atividade, não repete com os mesmos HEADs e nunca bloqueia o fechamento')
+process.exit(falhas ? 1 : 0)

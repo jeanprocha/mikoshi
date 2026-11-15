@@ -440,6 +440,20 @@ process.stdin.on('end', async () => {
         custoUsd: 0,
         sessionId: 'observador-po-falso'
       })
+    } else if (msg.papel === 'observador' && pedido.startsWith('# Decisão de documentação da base da verdade')) {
+      // 15/11: a sessão de DECISÃO do agente de documentação da base da verdade (src/main/agentes/documentacaoDaVerdade.ts). Padrão: "nada".
+      // O cenário pede um item pela variável SIM_DOC_VERDADE_ITEM (o caminho do documento, ex.: docs/produto/vencidas.md), e o dublê da
+      // escrita (`rodarDocumentacao`) o escreve. SIM_DOC_VERDADE_RESPOSTA troca a resposta inteira (para provar json inválido).
+      const item = process.env.SIM_DOC_VERDADE_ITEM
+      const bloco = item
+        ? { itens: [{ arquivo: item, instrucao: 'Documente as tarefas vencidas (src/vencidas.js:6): a listagem as marca e agrupa.', motivo: 'o comportamento novo precisa estar escrito na base da verdade' }], nada: '' }
+        : { itens: [], nada: 'a simulação não muda contrato' }
+      emitir({
+        event: 'turno-fim',
+        resultado: process.env.SIM_DOC_VERDADE_RESPOSTA ?? `Li o pedido e conferi o diff.\n\n\`\`\`json\n${JSON.stringify(bloco)}\n\`\`\``,
+        custoUsd: 0.02,
+        sessionId: 'decisao-doc-falsa'
+      })
     } else if (msg.papel === 'observador') {
       emitir({
         event: 'turno-fim',
