@@ -27,6 +27,7 @@ import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDuvidaDoDev } from './impasse'
+import { vermelhosDaSaida } from '../vermelhosDaSuite'
 import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
 /** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
@@ -1611,8 +1612,8 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo. Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
-      : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo. Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
     // 15/11 (avaliação de 14/11, 4.1): o plano citava outro arquivo; o dev lê o porquê em vez de parar em dúvida.
@@ -2332,7 +2333,57 @@ export function problemaDosPadroes(
 }
 
 /** O que a verificação do projeto mediu num comando: o código de saída e as últimas linhas (para o techlead ver o que falhou). */
-export type ResultadoDeVerificacao = { comando: string; codigo: number; linhas: string[]; tentativa?: number }
+export type ResultadoDeVerificacao = {
+  comando: string
+  codigo: number
+  linhas: string[]
+  tentativa?: number
+  /** 15/11 (avaliação de 14/11, 4.2 / C2): quanto o comando levou. Ausente nos JSONs gravados antes. */
+  ms?: number
+  /** 15/11 (C1): quando o comando é a ÁREA do mapa de testes, o nome dela; `vermelhos` são os testes que falharam (lidos da saída inteira, não só das últimas linhas). */
+  area?: string
+  vermelhos?: string[]
+}
+
+/** 15/11 (C1): os nomes dos testes vermelhos, pelo leitor que a suíte final já usa (`vermelhosDaSuite`); teto de 30. Sem formato reconhecido, `[]`: a comparação cai no código de saída. */
+export const vermelhosDoTeste = (saida: string): string[] => vermelhosDaSaida(saida).slice(0, 30)
+
+/**
+ * 15/11 (C1): uma "foto" da árvore de trabalho — cada arquivo sujo (alterado ou novo) com o hash do conteúdo. A diferença entre a foto
+ * de antes e a de depois do dev são os arquivos que ESTA fase tocou (a árvore pode já ter as fases anteriores, ainda sem commit).
+ */
+export type FotoDaArvore = Record<string, string>
+export function arquivosMudadosEntreFotos(antes: FotoDaArvore, depois: FotoDaArvore): string[] {
+  const nomes = new Set([...Object.keys(antes), ...Object.keys(depois)])
+  return [...nomes].filter((n) => antes[n] !== depois[n]).sort()
+}
+
+export type AreaParaRodar = { area: string; comando: string; argumentos: string; porque: string[] }
+
+/**
+ * 15/11 (C1; avaliação de 14/11, 4.2): as áreas do `mapaDeTestes` que casam com os arquivos que a fase tocou — a MESMA regra do review
+ * (`areasDoMapaParaArquivos`) — e o comando de cada uma: o comando de teste declarado do repositório com os argumentos da área no fim
+ * (é como o revisor as roda). `linha` diz por que nada roda quando não há mapa, arquivo tocado, área casada ou comando de teste.
+ */
+export function areasDaFaseParaRodar(
+  mapa: Readonly<Record<string, string>> | null,
+  arquivos: readonly string[],
+  comandosDeTeste: readonly string[],
+  pasta?: string
+): { areas: AreaParaRodar[]; linha: string } {
+  if (!mapa || !Object.keys(mapa).length) return { areas: [], linha: '(áreas do mapa de testes: o repositório não tem mapa de testes; nada a rodar.)' }
+  if (!arquivos.length) return { areas: [], linha: '(áreas do mapa de testes: a fase não tocou arquivo; nada a rodar.)' }
+  const casadas = areasDoMapaParaArquivos(mapa, arquivos)
+  if (!casadas.length) return { areas: [], linha: `(áreas do mapa de testes: nenhuma casa com ${arquivos.slice(0, 4).map((a) => `\`${a}\``).join(', ')}; nada a rodar.)` }
+  const base = comandosDeTeste[0]
+  if (!base) return { areas: [], linha: '(áreas do mapa de testes: o ambiente não declara comando de teste; nada a rodar.)' }
+  const areas: AreaParaRodar[] = []
+  for (const a of casadas) {
+    const comando = comandoDeTesteParaRodar(`${base} ${a.argumentos}`.trim(), comandosDeTeste, pasta)
+    if (comando) areas.push({ area: a.area, comando, argumentos: a.argumentos, porque: a.porque })
+  }
+  return areas.length ? { areas, linha: '' } : { areas: [], linha: '(áreas do mapa de testes: o comando da área não é um comando de teste reconhecido; nada a rodar.)' }
+}
 
 /** O bloco que vai no PEDIDO do dev: os padrões da fase (os `nenhum: …` ficam de fora) e a verificação que o harness repetirá depois dele. Vazio sem nenhum dos dois. */
 export function blocoDePadroesEVerificacaoParaODev(
@@ -2520,11 +2571,16 @@ export async function rodarVerificacoes(
 ): Promise<ResultadoDeVerificacao[]> {
   const saida: ResultadoDeVerificacao[] = []
   for (const comando of comandos) {
+    const inicio = Date.now()
     const r = await rodar(comando)
+    const ms = Date.now() - inicio
+    const vermelhos = r.codigo !== 0 ? vermelhosDoTeste(r.saida) : []
     saida.push({
       comando,
       codigo: r.codigo,
-      linhas: r.saida.split('\n').slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).map((l) => l.slice(0, 300))
+      linhas: r.saida.split('\n').slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).map((l) => l.slice(0, 300)),
+      ms,
+      ...(vermelhos.length ? { vermelhos } : {})
     })
   }
   return saida
@@ -2644,14 +2700,39 @@ export function fecharVerificacao(
   depois: ResultadoDeVerificacao[],
   arvore: string | null = null
 ): {
-  resultados: { comando: string; codigo: number; antes: number | null }[]
+  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string }[]
   verificacao: VerificacaoDaFase
   bloco: string
 } {
   const daBase = new Map(base.map((r) => [r.comando, r]))
-  const resultados = depois.map((r) => ({ comando: r.comando, codigo: r.codigo, antes: daBase.get(r.comando)?.codigo ?? null }))
-  const nova = (r: { codigo: number; antes: number | null }): boolean => r.codigo !== 0 && (r.antes === null || r.antes === 0)
-  const antiga = (r: { codigo: number; antes: number | null }): boolean => r.codigo !== 0 && r.antes !== null && r.antes !== 0
+  const resultados = depois.map((r) => ({
+    comando: r.comando,
+    codigo: r.codigo,
+    antes: daBase.get(r.comando)?.codigo ?? null,
+    ...(r.ms !== undefined ? { ms: r.ms } : {}),
+    ...(r.area ? { area: r.area } : {})
+  }))
+  /**
+   * 15/11 (C1): numa ÁREA do mapa o vermelho é por NOME — a área que já tinha o teste A vermelho na base e agora tem A e B só traz o B como
+   * novo. Sem nome em um dos lados (formato que não reconheço) vale o código de saída: base vermelha = já falhava.
+   */
+  const vermelhosNovosDaArea = (comando: string): string[] | null => {
+    const d = depois.find((x) => x.comando === comando)
+    const b = daBase.get(comando)
+    if (!d?.area || !b || b.codigo === 0 || !d.vermelhos?.length || !b.vermelhos?.length) return null
+    return d.vermelhos.filter((v) => !b.vermelhos!.includes(v))
+  }
+  const areaDe = (comando: string): string | undefined => depois.find((x) => x.comando === comando)?.area
+  const nova = (r: { comando: string; codigo: number; antes: number | null }): boolean => {
+    if (r.codigo === 0) return false
+    // 15/11 (C1): área SEM linha de base não bloqueia — a Api da REIN tem vermelhos antigos conhecidos; vira aviso (`semBase`).
+    if (r.antes === null && areaDe(r.comando)) return false
+    if (r.antes === null || r.antes === 0) return true
+    const novosNomes = vermelhosNovosDaArea(r.comando)
+    return novosNomes !== null && novosNomes.length > 0
+  }
+  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && r.antes !== null && r.antes !== 0 && !nova(r)
+  const semBase = resultados.filter((r) => r.codigo !== 0 && r.antes === null && areaDe(r.comando))
   const novas = resultados.filter(nova).map(({ comando, codigo }) => ({ comando, codigo }))
   const antigas = resultados.filter(antiga).map(({ comando, codigo }) => ({ comando, codigo }))
   const resumo = resultados
@@ -2667,6 +2748,10 @@ export function fecharVerificacao(
     comandos
       .map((c) => {
         const r = depois.find((x) => x.comando === c.comando)
+        if (r?.area) {
+          const nomes = vermelhosNovosDaArea(c.comando) ?? r.vermelhos ?? []
+          return `Vermelho novo na área ${r.area}: ${nomes.length ? nomes.join('; ') : '(sem nome reconhecido na saída)'} — \`${c.comando}\`, últimas linhas:\n\`\`\`\n${r.linhas.join('\n') || '(sem saída)'}\n\`\`\``
+        }
         return `${titulo} \`${c.comando}\` — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).join('\n') || '(sem saída)'}\n\`\`\``
       })
       .join('\n')
@@ -2675,7 +2760,14 @@ export function fecharVerificacao(
     (novas.length
       ? `\n${linhasDaFalha(novas, 'Falha NOVA:')}\n⚠ passava antes da fase e falha agora: julgar_fase não aceita passou: true. Mande o dev corrigir (passou: false e executar_fase de novo com um complemento na instrução) ou marque falhou.`
       : '') +
-    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\``).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia.)` : '')
+    semBase
+      .map((r) => {
+        const d = depois.find((x) => x.comando === r.comando)!
+        const nomes = d.vermelhos ?? []
+        return `\n⚠ área ${d.area} sem linha de base: ${nomes.length || '?'} vermelhos (${nomes.join('; ') || 'sem nome reconhecido na saída'}) — não sei se são desta fase; confira antes de julgar.`
+      })
+      .join('') +
+    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\``).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia; vermelho que já estava na linha de base não volta ao dev.)` : '')
   return {
     resultados,
     verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },

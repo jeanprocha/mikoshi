@@ -189,10 +189,14 @@ import {
   problemaDosPadroes,
   registrarAchado,
   rodarVerificacoes,
+  areasDaFaseParaRodar,
+  arquivosMudadosEntreFotos,
   resumirRelatoDoDev,
   statDoDiff,
   statusParaODev,
   type ContextoDeAgentes,
+  type AreaParaRodar,
+  type FotoDaArvore,
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
@@ -2053,6 +2057,55 @@ function rodarVerificacoesDoProjeto(pasta: string, comandos: readonly string[]):
     const r = await executarBruto(pasta, comando, TETOS_DOS_AGENTES.tempoDaVerificacaoMs, true)
     return r.estourou ? { ...r, saida: `${r.saida}\n(o comando excedeu ${TETOS_DOS_AGENTES.tempoDaVerificacaoMs / 1000} s e foi interrompido)` } : r
   })
+}
+
+/**
+ * 15/11 (C1; avaliação de 14/11, 4.2): roda as ÁREAS do mapa de testes que casam com os arquivos da fase, pelo mesmo mecanismo e
+ * com o mesmo teto por comando da verificação do projeto. O resultado leva `area` (e `vermelhos`, por nome) para a comparação com a base.
+ */
+async function rodarAreasDoMapa(pasta: string, areas: readonly AreaParaRodar[]): Promise<ResultadoDeVerificacao[]> {
+  const medidas = await rodarVerificacoesDoProjeto(pasta, areas.map((a) => a.comando))
+  return medidas.map((m, i) => ({ ...m, area: areas[i].area }))
+}
+
+/**
+ * 15/11 (C1): a foto da árvore de trabalho — cada arquivo alterado ou novo (fora do .gitignore) com o hash do conteúdo. Não toca índice
+ * nem árvore. A diferença entre a foto de antes e a de depois do dev são os arquivos que ESTA fase tocou (`arquivosMudadosEntreFotos`).
+ * `null` quando não dá para medir (pasta sem git): sem foto, as áreas não rodam e a linha do resultado diz isso.
+ */
+function fotoDaArvoreDeTrabalho(pasta: string): FotoDaArvore | null {
+  const mudados = git(pasta, ['-c', 'core.quotepath=off', 'diff', 'HEAD', '--name-only'])
+  const novos = git(pasta, ['-c', 'core.quotepath=off', 'ls-files', '--others', '--exclude-standard'])
+  if (!mudados.ok || !novos.ok) return null
+  const nomes = [...new Set([...mudados.saida.split('\n'), ...novos.saida.split('\n')].map((n) => n.trim()).filter(Boolean))]
+  const foto: FotoDaArvore = {}
+  const existentes = nomes.filter((n) => existsSync(resolve(pasta, n)))
+  for (const n of nomes) if (!existentes.includes(n)) foto[n] = 'apagado'
+  if (existentes.length) {
+    const hashes = git(pasta, ['hash-object', '--stdin-paths'], { entrada: `${existentes.join('\n')}\n` })
+    const linhas = hashes.saida.split('\n').map((l) => l.trim()).filter(Boolean)
+    if (!hashes.ok || linhas.length !== existentes.length) return null
+    existentes.forEach((n, i) => (foto[n] = linhas[i]))
+  }
+  return foto
+}
+
+const caminhoDaFoto = (pastaFases: string, numero: number): string => join(pastaFases, `arvore-fase-${numero}.antes.json`)
+function lerFotoDaFase(pastaFases: string, numero: number): FotoDaArvore | null {
+  try {
+    const c = caminhoDaFoto(pastaFases, numero)
+    return existsSync(c) ? (JSON.parse(readFileSync(c, 'utf8')) as { arquivos: FotoDaArvore }).arquivos : null
+  } catch {
+    return null
+  }
+}
+function gravarFotoDaFase(pastaFases: string, numero: number, foto: FotoDaArvore): void {
+  try {
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(caminhoDaFoto(pastaFases, numero), JSON.stringify({ numero, arquivos: foto }, null, 2) + '\n', 'utf8')
+  } catch {
+    // é evidência: sem gravar, a foto vale na memória desta chamada
+  }
 }
 
 /**
@@ -8448,6 +8501,31 @@ export function criarFerramentasArquiteta(
         ? gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, reaproveitada, antesReaproveitadoDe)
         : gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao))
     }
+    // 15/11 (C1; avaliação de 14/11, 4.2): a verificação da fase também roda as ÁREAS do mapa de testes que casam com o que a fase tocou
+    // (a mesma regra do review: `areasDoMapaParaArquivos`). A foto da árvore de antes diz o que é desta fase; a linha de base das áreas
+    // é medida agora para as áreas previstas pelos arquivos que o plano e o teste decidido citam (a tentativa seguinte e a retomada
+    // herdam a da primeira: com o defeito do dev já dentro, medir de novo faria "já falhava" de uma falha que a fase criou).
+    const areasLigadas = !(repoDaFase?.somenteLeitura || fase.documentacao || faseSemTeste)
+    const mapaDaFase = areasLigadas ? mapaDeTestesDe(pastaDaFase) : null
+    let fotoAntes: FotoDaArvore | null = null
+    if (mapaDaFase) {
+      fotoAntes = lerFotoDaFase(pastaDosArquivosDaFase, numero)
+      if (!fotoAntes) {
+        fotoAntes = fotoDaArvoreDeTrabalho(pastaDaFase)
+        if (fotoAntes) gravarFotoDaFase(pastaDosArquivosDaFase, numero, fotoAntes)
+      }
+      const baseDeAreasAnterior = (baseDaVerificacao ?? lerBaseDaVerificacao(pastaDosArquivosDaFase, numero) ?? []).filter((r) => r.area)
+      if (baseDeAreasAnterior.length) baseDaVerificacao = [...(baseDaVerificacao ?? []).filter((r) => !r.area), ...baseDeAreasAnterior]
+      else if (!retomada && fase.tentativa <= 1) {
+        const prefixo = repoDaFase ? `${repoDaFase.nome}/` : ''
+        const previstos = [...arquivosCitados(instrucaoFinal), ...(decidido ? [decidido.arquivo, ...(decidido.outros ?? []).map((o) => o.arquivo)] : [])].map((c) => (prefixo && c.startsWith(prefixo) ? c.slice(prefixo.length) : c))
+        const previstas = areasDaFaseParaRodar(mapaDaFase, previstos, extrasDoAmbiente, pastaDaFase).areas
+        if (previstas.length) {
+          const medidas = await rodarAreasDoMapa(pastaDaFase, previstas)
+          baseDaVerificacao = gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, [...(baseDaVerificacao ?? []), ...medidas])
+        }
+      }
+    }
     try {
       const r = await rodarExecutor(
         opts,
@@ -8535,13 +8613,28 @@ export function criarFerramentasArquiteta(
       // Arquiteta que conduz tudo) e a fase guarda `verificacao`: `julgar_fase` recusa `passou: true` com falha NOVA.
       // Item 1: a assinatura da árvore vai junto no `.depois.json` — é o que a fase seguinte compara para reaproveitar.
       let blocoVerificacao = ''
-      if (baseDaVerificacao) {
-        const depois = await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao)
-        const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao, depois, hashDaArvoreDeTrabalho(pastaDaFase))
+      // 15/11 (C1): as áreas do mapa que casam com os arquivos que ESTA fase tocou (foto de depois × foto de antes), depois dos comandos do projeto.
+      let areasDaFase: ResultadoDeVerificacao[] = []
+      let linhaDasAreas = ''
+      if (mapaDaFase) {
+        const fotoDepois = fotoAntes ? fotoDaArvoreDeTrabalho(pastaDaFase) : null
+        if (!fotoAntes || !fotoDepois) linhaDasAreas = '(áreas do mapa de testes: sem a foto da árvore de antes ou de depois do dev, não deu para saber o que a fase tocou; nada a rodar.)'
+        else {
+          const plano = areasDaFaseParaRodar(mapaDaFase, arquivosMudadosEntreFotos(fotoAntes, fotoDepois), extrasDoAmbiente, pastaDaFase)
+          linhaDasAreas = plano.linha
+          if (plano.areas.length) areasDaFase = await rodarAreasDoMapa(pastaDaFase, plano.areas)
+        }
+      } else if (areasLigadas) linhaDasAreas = '(áreas do mapa de testes: o repositório não tem mapa de testes; nada a rodar.)'
+      if (baseDaVerificacao || areasDaFase.length) {
+        const depois = [...(comandosDeVerificacao.length ? await rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao) : []), ...areasDaFase]
+        const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
         atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
-        opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null })
-        blocoVerificacao = comparada.bloco + (antesReaproveitadoDe !== null ? `\n(o "antes" desta fase é o "depois" da fase ${antesReaproveitadoDe}, reaproveitado: nada mudou no repositório desde então.)` : '')
-      }
+        opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null, ...(linhaDasAreas ? { areas: linhaDasAreas } : {}) })
+        blocoVerificacao =
+          comparada.bloco +
+          (antesReaproveitadoDe !== null ? `\n(o "antes" desta fase é o "depois" da fase ${antesReaproveitadoDe}, reaproveitado: nada mudou no repositório desde então.)` : '') +
+          (linhaDasAreas ? `\n${linhaDasAreas}` : '')
+      } else if (linhaDasAreas && mapaDaFase) blocoVerificacao = `\n\n${linhaDasAreas}`
 
       // G.25 §12 item 2 — o aviso vai NO TOPO, antes do relato: é o que
       // muda o julgamento (evidência a favor de "falhou", não "o

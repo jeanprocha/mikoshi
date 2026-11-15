@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 23:40
+A verificação da fase roda a área do mapa de testes: depois do dev, as áreas que casam com os arquivos que a fase tocou. Teste vermelho novo na área ("Vermelho novo na área X: nomes") volta ao dev na mesma fase; o que já estava vermelho na linha de base não conta. Cada comando da verificação passa a mostrar `ms`.
+
 ## 2026-11-07 18:19
 Pergunta de plano com "Publicar…" ou "Subir…" vai ao Jean: publicar e subir preview são da atividade. A recusa de forma não autoriza decidir o contrário da sua recomendação: reescreva a opção e pergunte de novo.
 Fase sem arquivo tocado não pede fase de medição da suíte.

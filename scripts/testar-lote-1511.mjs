@@ -12,6 +12,7 @@
  *  (7) o nome do caso no Pest (it/test) e a correção só dos nomes (so_nomes);
  *  (8) o bloco "Já decidido" do pedido do dev (comentários do Jean em aberto e a instrução do plano);
  *  (9) o ajuste na fase com o nome do repositório no caminho e a descrição do [corrige].
+ *  (10) a verificação da fase roda a área do mapa de testes (vermelho novo volta ao dev), com ms por comando e o aviso no texto do dev.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -369,6 +370,75 @@ console.log('\n(9) 4.3 e 4.4: o ajuste na fase com o repositório no caminho, e 
   ok('a descrição de registrar_achado diz em uma frase que o que a fase quebrou é [corrige] e se resolve na fase', /PRÓPRIA fase passou a quebrar é `corrige`[^.]*mesma fase[^.]*`endurece`/.test(D.DESCRICAO_REGISTRAR_ACHADO), D.DESCRICAO_REGISTRAR_ACHADO.slice(0, 600))
   ok('a descrição de decidir_teste conta fora_do_plano e so_nomes', D.DESCRICAO_DECIDIR_TESTE.includes('fora_do_plano') && D.DESCRICAO_DECIDIR_TESTE.includes('so_nomes'))
   ok('o esquema de decidir_teste tem os dois campos', 'fora_do_plano' in T.ESQUEMA_DECIDIR_TESTE && 'so_nomes' in T.ESQUEMA_DECIDIR_TESTE)
+}
+
+console.log('\n(10) C: a verificação da fase roda a área do mapa de testes (C1), com ms por comando (C2) e o aviso ao dev (C3)')
+{
+  const mapa = { cliente: '--filter=Cliente', os: '--filter=Os' }
+  const extras = ['php artisan test']
+  // sem mapa / sem arquivo / sem área casada: nada roda e a linha diz por quê
+  const semMapa = T.areasDaFaseParaRodar(null, ['app/Services/Cliente.php'], extras)
+  ok('sem mapa de testes: nada roda e uma linha diz isso', semMapa.areas.length === 0 && /não tem mapa/.test(semMapa.linha), semMapa.linha)
+  const semCasar = T.areasDaFaseParaRodar(mapa, ['app/Services/Pagamento.php'], extras)
+  ok('sem área casada: nada roda e a linha cita o arquivo', semCasar.areas.length === 0 && /nenhuma casa/.test(semCasar.linha) && semCasar.linha.includes('Pagamento.php'), semCasar.linha)
+  ok('sem arquivo tocado: nada roda', T.areasDaFaseParaRodar(mapa, [], extras).areas.length === 0)
+  const casou = T.areasDaFaseParaRodar(mapa, ['app/Services/Cliente/Buscar.php', 'app/Http/ClienteController.php'], extras)
+  ok('área casada: a MESMA regra do review, comando = comando de teste do ambiente + argumentos da área', casou.areas.length === 1 && casou.areas[0].area === 'cliente' && casou.areas[0].comando === 'php artisan test --filter=Cliente', JSON.stringify(casou))
+
+  // a foto da árvore: só o que MUDOU entre antes e depois é da fase
+  const tocados = T.arquivosMudadosEntreFotos({ 'a.php': 'h1', 'b.php': 'h2' }, { 'a.php': 'h1', 'b.php': 'h9', 'c.php': 'h3' })
+  ok('arquivosMudadosEntreFotos: o que a fase anterior deixou sujo e não mudou não é desta fase', JSON.stringify(tocados) === JSON.stringify(['b.php', 'c.php']), JSON.stringify(tocados))
+
+  // o leitor de vermelhos (Pest) e o ms por comando
+  const saidaPest = ['  PASS  Tests\\Feature\\ClienteTest', '  FAILED  Tests\\Feature\\ClienteTest > busca por cpf', '  FAILED  Tests\\Feature\\ClienteOutroTest > lista vazia', 'Tests:    2 failed'].join('\n')
+  const nomes = T.vermelhosDoTeste(saidaPest)
+  ok('vermelhosDoTeste lê os nomes do Pest', nomes.length === 2 && nomes[0].includes('busca por cpf'), JSON.stringify(nomes))
+  const dormir = (ms) => new Promise((r) => setTimeout(r, ms))
+  const medidos = await T.rodarVerificacoes(['ok', 'vermelho'], async (c) => {
+    await dormir(15)
+    return c === 'ok' ? { saida: 'bom', codigo: 0 } : { saida: saidaPest, codigo: 1 }
+  })
+  ok('C2: rodarVerificacoes grava ms por comando (e os vermelhos só de quem falhou)', medidos.every((m) => typeof m.ms === 'number' && m.ms >= 10) && !medidos[0].vermelhos && medidos[1].vermelhos?.length === 2, JSON.stringify(medidos))
+
+  // a comparação: área com vermelho novo volta ao dev; vermelho antigo da base não
+  const pastaFases = mkdtempSync(join(dir, 'fases-'))
+  const cmdArea = 'php artisan test --filter=Cliente'
+  const base = [
+    { comando: 'npm run lint', codigo: 0, linhas: [], ms: 5 },
+    { comando: cmdArea, codigo: 1, linhas: ['antigo'], area: 'cliente', vermelhos: ['Tests\\Feature\\ClienteTest > busca por cpf'] }
+  ]
+  const comNovo = T.fecharVerificacao(pastaFases, 1, base, [
+    { comando: 'npm run lint', codigo: 0, linhas: [], ms: 7 },
+    { comando: cmdArea, codigo: 1, linhas: ['x'], area: 'cliente', ms: 900, vermelhos: ['Tests\\Feature\\ClienteTest > busca por cpf', 'Tests\\Feature\\ClienteOutroTest > lista vazia'] }
+  ])
+  ok('área casada com vermelho NOVO (outra classe da mesma área): nova_falha e o bloco diz "Vermelho novo na área cliente: <nome novo>"', comNovo.verificacao.nova_falha === true && comNovo.bloco.includes('Vermelho novo na área cliente: Tests\\Feature\\ClienteOutroTest > lista vazia') && comNovo.bloco.includes('julgar_fase não aceita passou: true'), comNovo.bloco)
+  ok('...e só o nome novo é citado, não o que já estava na base', !/Vermelho novo na área cliente:[^\n]*busca por cpf/.test(comNovo.bloco), comNovo.bloco)
+  const soAntigo = T.fecharVerificacao(pastaFases, 2, base, [
+    { comando: 'npm run lint', codigo: 0, linhas: [], ms: 7 },
+    { comando: cmdArea, codigo: 1, linhas: ['x'], area: 'cliente', ms: 900, vermelhos: ['Tests\\Feature\\ClienteTest > busca por cpf'] }
+  ])
+  ok('vermelho que já estava na linha de base: não volta ao dev (e o bloco diz isso)', soAntigo.verificacao.nova_falha === false && soAntigo.verificacao.antigas?.length === 1 && /já estava na linha de base/.test(soAntigo.bloco), soAntigo.bloco)
+  const baseVerde = [{ comando: cmdArea, codigo: 0, linhas: [], area: 'cliente' }]
+  const quebrou = T.fecharVerificacao(pastaFases, 3, baseVerde, [{ comando: cmdArea, codigo: 1, linhas: ['x'], area: 'cliente', vermelhos: ['A > b'] }])
+  ok('área verde na base e vermelha agora: vermelho novo', quebrou.verificacao.nova_falha === true && quebrou.bloco.includes('Vermelho novo na área cliente: A > b'))
+  ok('C2: ms aparece no resultado (o evento)', comNovo.resultados.every((r) => typeof r.ms === 'number') && comNovo.resultados.find((r) => r.area).ms === 900, JSON.stringify(comNovo.resultados))
+  ok('sem mapa, sem área: fecharVerificacao de antes continua igual (sem ms, sem texto de área)', (() => {
+    const c = T.fecharVerificacao(pastaFases, 4, [{ comando: 'a', codigo: 0, linhas: [] }], [{ comando: 'a', codigo: 0, linhas: [] }])
+    return c.verificacao.resumo === '`a` → 0 (antes 0)' && !c.bloco.includes('área')
+  })())
+
+  const semBaseR = T.fecharVerificacao(pastaFases, 5, [{ comando: 'npm run lint', codigo: 0, linhas: [] }], [
+    { comando: 'npm run lint', codigo: 0, linhas: [] },
+    { comando: cmdArea, codigo: 1, linhas: ['x'], area: 'cliente', vermelhos: ['A > b', 'C > d'] }
+  ])
+  ok('área SEM linha de base: o vermelho vira aviso ("sem linha de base: 2 vermelhos") e NÃO bloqueia (nova_falha false, sem novas)', semBaseR.verificacao.nova_falha === false && !semBaseR.verificacao.novas && /área cliente sem linha de base: 2 vermelhos \(A > b; C > d\) — não sei se são desta fase; confira antes de julgar/.test(semBaseR.bloco) && !semBaseR.bloco.includes('julgar_fase não aceita'), semBaseR.bloco)
+
+  // C3 e a fiação
+  const dec = { arquivo: 'tests/Feature/ClienteTest.php', caso: 'busca', situacao: 'estendido', redundancia: 'x' }
+  const bloco = T.blocoDoTesteDecididoParaODev(dec, null, '/tmp/provas')
+  ok('C3: o dev lê que a plataforma roda a área depois dele e o vermelho novo volta para ele, sem perder o "nunca a suíte"', bloco.includes('Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você)'), bloco.slice(0, 400))
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('a fiação: a verificação serial roda as áreas (foto antes/depois, base prevista, rodarAreasDoMapa)', fonte.includes('rodarAreasDoMapa(pastaDaFase, plano.areas)') && fonte.includes('areasDaFaseParaRodar(mapaDaFase') && fonte.includes('arquivosMudadosEntreFotos(fotoAntes, fotoDepois)') && fonte.includes('rodarAreasDoMapa(pastaDaFase, previstas)'))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
