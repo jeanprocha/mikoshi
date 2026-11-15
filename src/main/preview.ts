@@ -36,6 +36,8 @@ export type PreviewVivo = {
   rotas: RotaDoPreview[]
   entrada?: string
   refs: Record<string, string>
+  /** 15/11: repositório -> pasta da árvore de trabalho de onde o preview foi fotografado (só o preview por fase). Sem isto não dá para saber se ele envelheceu. */
+  arvores?: Record<string, string>
   subiuEm: string
   ttlMin: number
   log: string
@@ -160,6 +162,8 @@ export async function subirPreview(args: {
   pastaAtividade: string
   slug: string
   refs: Record<string, string>
+  /** Repositório -> pasta fotografada (ver `PreviewVivo.arvores`). */
+  arvores?: Record<string, string>
   origem?: string
   prazoMs?: number
   /** Variáveis a mais para o comando (ex.: `PREVIEW_MODO`). Vêm antes das do contrato, que nunca são trocadas por elas. */
@@ -212,6 +216,7 @@ export async function subirPreview(args: {
           rotas: pronto.rotas,
           ...(pronto.entrada ? { entrada: pronto.entrada } : {}),
           refs: args.refs,
+          ...(args.arvores && Object.keys(args.arvores).length ? { arvores: args.arvores } : {}),
           subiuEm: new Date().toISOString(),
           ttlMin,
           log
@@ -303,6 +308,29 @@ export function previewDePe(pastaAtividade: string): PreviewVivo | null {
   return p && vivo(p.pid) ? p : null
 }
 
+/**
+ * 15/11 (avaliação das rodadas de teste, defeito 5): a QA da rodada 2 testou às 08:51 num preview subido às 08:40, e a fase
+ * que corrigiu o C8 saiu às 08:44 — viu o defeito antigo. O preview é uma fotografia da árvore de trabalho, e só `subir_preview`
+ * a refaz. Aqui se compara a árvore de agora com a fotografia do preview (por ÁRVORE git, não por commit: a foto é um commit
+ * novo a cada vez). Devolve os repositórios que mudaram desde então; vazio = em dia. Sem registro de pastas (preview do
+ * merge, ou antigo) ou com git falhando: vazio — não travar a QA por dúvida.
+ */
+export function repositoriosDefasadosNoPreview(pastaAtividade: string, fotografar: (pasta: string) => FotoDaArvore = fotografarArvore): string[] {
+  const p = previewDePe(pastaAtividade)
+  if (!p?.arvores) return []
+  const defasados: string[] = []
+  for (const [nome, pasta] of Object.entries(p.arvores)) {
+    const sha = p.refs?.[nome]
+    if (!sha || !existsSync(pasta)) continue
+    const foto = fotografar(pasta)
+    if (!foto.ok) continue
+    const daFoto = gitDaArvore(pasta, ['rev-parse', `${sha}^{tree}`])
+    const deAgora = gitDaArvore(pasta, ['rev-parse', `${foto.sha}^{tree}`])
+    if (daFoto.ok && deAgora.ok && daFoto.saida !== deAgora.saida) defasados.push(nome)
+  }
+  return defasados
+}
+
 export type RepoParaOPreview =
   /** Repositório da atividade: o preview sai da árvore de trabalho dele, não da branch. */
   | { nome: string; pasta: string }
@@ -340,6 +368,7 @@ export async function subirPreviewDaArvore(args: {
     const refs: Record<string, string> = {}
     const origens: string[] = []
     const envExtra: Record<string, string> = { PREVIEW_MODO: 'arvore' }
+    const arvores: Record<string, string> = {}
     for (const r of args.repos) {
       if ('ref' in r) {
         refs[r.nome] = r.ref
@@ -349,6 +378,7 @@ export async function subirPreviewDaArvore(args: {
       const foto = fotografar(r.pasta)
       if (!foto.ok) return { ok: false, motivo: `${r.nome}: ${foto.motivo}` }
       refs[r.nome] = foto.sha
+      arvores[r.nome] = r.pasta
       // Para o comando que preferir ler a pasta a ler o commit.
       envExtra[variavelDaBranch(r.nome).replace('PREVIEW_BRANCH_', 'PREVIEW_ARVORE_')] = r.pasta
       origens.push(`${r.nome} @ ${foto.sha.slice(0, 9)} (${foto.limpa ? 'árvore de trabalho igual ao HEAD' : `árvore de trabalho, ${foto.arquivos} arquivo(s) além do HEAD`})`)
@@ -359,6 +389,7 @@ export async function subirPreviewDaArvore(args: {
       pastaAtividade: args.pastaAtividade,
       slug: args.slug,
       refs,
+      arvores,
       ...(args.origem ? { origem: args.origem } : {}),
       prazoMs: args.prazoMs ?? PRAZO_PREVIEW_DA_ARVORE_MS,
       envExtra,

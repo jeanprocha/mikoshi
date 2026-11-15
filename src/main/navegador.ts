@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from 'os'
 import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
+import { repositoriosDefasadosNoPreview } from './preview'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
 export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir'] as const
@@ -1396,6 +1397,16 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
     if (!h.ok) return recusa(`passo ${i + 1} (abrir): ${h.motivo}`)
   }
   if (!login && passos[0].acao !== 'abrir') return recusa('sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)')
+  // 15/11 (defeito 5): prova de tela no preview que ficou para trás do código testa o defeito antigo. Recusa ANTES do limite de provas,
+  // para a recusa não gastar tentativa da QA.
+  if (c.hostsExtras?.length && passos.some((p) => p.acao === 'abrir' && hostPermitido(p.url ?? '', c.hostsExtras ?? []).ok)) {
+    const velhos = repositoriosDefasadosNoPreview(c.pastaDaAtividade)
+    if (velhos.length) {
+      return recusa(
+        `o preview desta atividade foi subido ANTES da última mudança no código (${velhos.join(', ')}); provar nele testaria o código velho. Chame subir_preview (reinicia sobre o código de agora) e repita a prova — esta recusa não conta nas tentativas da rodada.`
+      )
+    }
+  }
   const limite = c.antesDeAbrir?.(passos) ?? null
   if (limite) return recusa(limite)
 

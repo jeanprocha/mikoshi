@@ -437,3 +437,12 @@ Arquiteta: o aprovado da QA só supera nota [bloqueia]/[corrige] que cita o crit
 
 ## 2026-11-15 05:52
 O veredito da QA aceita `nao-testavel-aqui` para critério de API sem sessão quando houve uma tentativa de entrar que falhou (POST em sessão/login com credencial, 4xx, gravada em `provas/qa/N`) e o "porque" cita essa pasta. Sem tentativa a recusa segue. A 3ª recusa igual lista as saídas.
+
+## 2026-11-15 07:40
+definir_fases AVISA (não recusa) quando o arquivo de teste citado no "teste" da fase exercita um componente que a instrução não cita (ex.: SecaoCliente.test.ts com instrução só em ComercialOs.vue): inclua o componente na instrução ou mova o teste. Teste de feature/integração/tela não avisa.
+
+## 2026-11-15 07:41
+Rodada de teste (campo teste na atividade): registrar_pendencias grava em pendencias.json e na régua da rodada (pendencias.json lá), mas NÃO cria atividade registrada na fila do projeto, nem com registrar: true. A resposta diz: "rodada de teste: a pendência fica na régua, não na fila do projeto".
+
+## 2026-11-15 07:43
+`testar_na_tela` e `ver_tela` num preview que ficou para trás do código (a árvore de trabalho mudou depois do `subir_preview`) agora são RECUSADAS, sem gastar tentativa da rodada: a recusa manda chamar `subir_preview` (reinicia sobre o código de agora) e repetir. Antes a QA provava a correção contra o código velho.
