@@ -25,6 +25,7 @@
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { join, resolve, sep } from 'path'
+import { garantirMemoria, linhasDoIndice, pastaDaMemoria, registrarHistorico, TETO_DO_INDICE } from './memoria-do-projeto.mjs'
 
 export const PREFIXO = 'cp-'
 export const MODELOS = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5' }
@@ -278,11 +279,23 @@ const BLOCO_DE_DECIDIR = [
   // 15/11 (E5): este é o ÚNICO limite de tamanho; a abertura da atividade não diz outro.
   '- Recomende uma coisa só, com o custo de errar. Até 160 palavras ACIMA do `## Como conferi` (ele não conta); o detalhe vai para um arquivo seu, e você diz onde está.',
   // 12/11 (7.6b): o teste05 com CADASTROCNPJ=1 foi achado no chat da 7.6a e o da 7.6b aprovou uma SPEC que dependia do contrário.
-  '- Antes de avaliar um cartão, leia `~/claude/<apelido>/fatos-de-ambiente.md` se existir; o fato de ambiente que você MEDIU e outra atividade vai precisar, acrescente lá (uma linha, data e fonte).',
+  // 15/11: os fatos de ambiente moram na memória do projeto (`pasta/memoria`), onde o `MEMORY.md` já entra no contexto; o bloco maior (`blocoDeMemoria`) é só do projeto e do principal, por falta de espaço na atividade.
+  '- Memória do projeto em `~/claude/<apelido>/memoria/` (o `MEMORY.md` já está no contexto): antes de avaliar um cartão, leia `task.md` e `pendencia.md` e atualize-os quando a conversa os mudar; o fato que você MEDIU e outra atividade vai precisar vira nota lá, com data e fonte.',
   // 12/11: cartões de SPEC e plano sem risco custaram ~US$ 1,2 em turnos que só disseram "aprovar sem comentário".
   // 15/11 (E5): a regra de leitura da abertura da atividade veio para cá.
   '- Cartão de SPEC ou de plano: leia a SPEC/o plano e só o que um ponto dele pede conferir, cada arquivo uma vez e inteiro (o que entra na conversa é relido); no máximo 6 leituras. Sem ponto que mude a decisão: "Aprovar sem comentário", em duas linhas.'
 ].join('\n')
+
+/**
+ * 15/11: a memória do projeto (`ponte/memoria-do-projeto.mjs`). O chat cuida do conteúdo, a plataforma dá a forma (nomes fixos, sementes, histórico em git).
+ * Só o chat do projeto e o principal recebem este bloco (têm folga no teto do acréscimo); o da atividade, que divide a mesma pasta de memória, recebe apenas a linha do `BLOCO_DE_DECIDIR`. O principal só recebe a regra de onde ela fica.
+ */
+function blocoDeMemoria({ tipo, apelido, home }) {
+  if (tipo === 'principal') {
+    return `A memória de cada projeto fica em \`${home}/claude/<apelido do projeto>/memoria/\`. Quando o Jean puxar o assunto de um projeto, leia de lá o \`MEMORY.md\`, o \`task.md\` e o \`pendencia.md\`; quando a conversa mudar tarefa ou pendência daquele projeto, escreva lá.`
+  }
+  return `Memória do projeto: \`${home}/claude/${apelido}/memoria/\` (o \`MEMORY.md\` dela já está no seu contexto). Antes de planejar ou avaliar um cartão, leia \`task.md\` (o que o Jean priorizou) e \`pendencia.md\` (achados sem decisão). Mantenha os dois vivos na mesma resposta em que a conversa os muda: tarefa nova, subtarefa, alteração; pendência priorizada vira tarefa; o que fechou vai para \`feitas.md\`. Fato que você MEDIU, decisão do Jean e recomendação que deu errado: nota curta (um assunto por arquivo, com data e fonte) e uma linha no \`MEMORY.md\` (teto de ${TETO_DO_INDICE} linhas); atualize a nota que existe. Andamento de atividade não é memória.`
+}
 
 const ORIGEM_DA_PASSAGEM = 'renovacao-da-sessao'
 
@@ -321,8 +334,10 @@ function minhaCasa(eu, home) {
 }
 
 /** O pedido da passagem e o aviso à sessão nova. Puros. */
-export function pedidoDaPassagem(arquivo) {
-  return `Esta sessão passou de ${TETO_DE_CONTEXTO_DA_CONVERSA / 1000} mil tokens e será renovada para não encarecer cada turno. Grave agora em \`${arquivo}\` (sobrescreva; até 6 KB) o que a sessão seguinte precisa: o que o Jean pediu e ainda não foi feito, o que está em andamento, as decisões e os fatos medidos com a fonte, e onde estão suas notas. Depois responda só "ok".`
+export function pedidoDaPassagem(arquivo, tipo = 'projeto') {
+  // 15/11: a renovação é a hora de arrumar a memória do projeto, que a sessão nova lê no começo. O principal não tem memória de projeto.
+  const consolidar = tipo === 'principal' ? '' : 'Antes, consolide a memória do projeto: junte notas repetidas, tire as vencidas e confira que `task.md` e `pendencia.md` refletem a conversa. '
+  return `Esta sessão passou de ${TETO_DE_CONTEXTO_DA_CONVERSA / 1000} mil tokens e será renovada para não encarecer cada turno. ${consolidar}Grave agora em \`${arquivo}\` (sobrescreva; até 6 KB) o que a sessão seguinte precisa: o que o Jean pediu e ainda não foi feito, o que está em andamento, as decisões e os fatos medidos com a fonte, e onde estão suas notas. Depois responda só "ok".`
 }
 /**
  * O que o Jean respondeu num cartão, para o Claude: o rótulo da opção, mais o que ele escreveu junto. Pura.
@@ -341,8 +356,9 @@ export function respostaDoCartao(opcoes, texto) {
   return texto
 }
 
-export function blocoDaSessaoRenovada(arquivo) {
-  return `\n\nEsta conversa continua uma sessão anterior, renovada por tamanho. Antes de responder à primeira mensagem, leia \`${arquivo}\`. O transcrito inteiro segue na tela do Jean: se ele citar algo que não está ali, pergunte.`
+export function blocoDaSessaoRenovada(arquivo, tipo = 'projeto') {
+  const memoria = tipo === 'principal' ? '' : ' A memória do projeto já está no seu contexto: leia também `task.md` e `pendencia.md` antes de continuar.'
+  return `\n\nEsta conversa continua uma sessão anterior, renovada por tamanho. Antes de responder à primeira mensagem, leia \`${arquivo}\`.${memoria} O transcrito inteiro segue na tela do Jean: se ele citar algo que não está ali, pergunte.`
 }
 
 /**
@@ -366,8 +382,8 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
   const linhas = [
     abertura,
     tipo === 'principal'
-      ? `Duas casas: \`${minhaNoTexto}/\` é sua (memória, notas, roteiros, rascunhos — ninguém mais escreve ali); a \`docs/\` de cada pasta de projeto é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi.`
-      : `Duas casas: \`${minhaNoTexto}/\` é sua (memória, notas, roteiros, rascunhos); \`${join(pasta, 'docs')}/\` é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi: proponha por atividade.`,
+      ? `Duas casas: \`${minhaNoTexto}/\` é sua (notas, roteiros, rascunhos — ninguém mais escreve ali); a \`docs/\` de cada pasta de projeto é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi.`
+      : `Duas casas: \`${minhaNoTexto}/\` é sua (notas, roteiros, rascunhos); \`${join(pasta, 'docs')}/\` é do projeto. Dentro de um repositório, \`docs/\` e \`docs/.IA\` só mudam pela Arquiteta da Mikoshi: proponha por atividade.`,
     tipo === 'principal'
       ? `As atividades da Mikoshi moram em \`${join(home, 'atividades')}\` (em curso) e \`${join(home, 'backlog')}\` (fechadas); a régua em \`${join(home, 'regua')}\`. O critério do Jean para mexer em código: o que é TRABALHO DE ENTREGA (uma funcionalidade, uma correção que precisa de SPEC, prova e merge) vira atividade — você redige o pedido e ele o entrega pela "Nova atividade" da web; o que é AJUSTE ou MELHORIA que vocês estão discutindo você faz direto, numa branch \`conversa/<assunto>\`. Diga qual dos dois é antes de mexer. Nunca mexa na branch de uma atividade em curso.`
       : tipo === 'atividade'
@@ -395,6 +411,7 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
     // 04/11 (docs/AVALIACAO-SERVICO-REIN.md, frente 2): estas regras estavam no checklist de uma atividade da REIN, e o chat só as seguia
     // enquanto relia o arquivo; em outro projeto não existiam. Os fatos de cada projeto continuam nas notas dele.
     ...(atividade?.viva === false ? [] : [BLOCO_DE_AVALIAR_CARTAO, BLOCO_DE_DECIDIR]),
+    ...(tipo === 'atividade' ? [] : [blocoDeMemoria({ tipo, apelido, home })]),
     `Use caminhos absolutos (\`${home}/...\`), nunca \`~\`: a guarda de permissão lê o texto literal. Não há aqui painel de navegador, artefatos nem o PC do Jean: prova de tela é pela cabine da VPS (\`~/mikoshi-ponte/navegador.mjs\`). Ninguém olha um terminal: ${
       // 07/11: no chat da atividade a "pergunta curta, com opções" virou um cartão que repetia o da dock — lá a decisão é recomendação na fala.
       tipo === 'atividade' ? 'o que precisa de decisão do Jean vira recomendação curta na fala; ele responde no cartão da dock ou aqui.' : 'o que precisa de decisão vira pergunta curta, com opções.'
@@ -483,6 +500,9 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
   const SESSOES = join(home, 'mikoshi-ponte', 'sessoes')
   const BASE = join(home, 'mikoshi-ponte', 'conversas', apelido)
   const MINHA = eu.minha
+  // 15/11: a memória do projeto é uma só para o chat do projeto e o das atividades dele (mesmo cwd, mesma memória automática do Claude Code); a casa do histórico é a do PROJETO, também na atividade. O principal não tem.
+  const CASA_DO_PROJETO = eu.tipo === 'principal' ? null : join(home, 'claude', eu.apelidoDoProjeto)
+  const PASTA_DA_MEMORIA = CASA_DO_PROJETO ? pastaDaMemoria(home, pasta) : null
   const chave = `${PREFIXO}${apelido}`
   const ARQ_PERGUNTA = join(SESSOES, `${chave}.pergunta.json`)
   const ARQ_RESPOSTA = join(SESSOES, `${chave}.resposta.json`)
@@ -681,10 +701,43 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     })
   }
 
+  // ----- a memória do projeto --------------------------------------------------------------------------------------------
+  let avisouTeto = false
+  let avisouGit = false
+  /** Na subida: sementes, ponteiros e o atalho. Só vira evento quando algo foi criado ou movido; nunca derruba a conversa. */
+  function prepararMemoria() {
+    if (!PASTA_DA_MEMORIA) return
+    try {
+      const r = garantirMemoria({ home, cwd: pasta, casa: CASA_DO_PROJETO, nome: eu.nome })
+      if (r.criados.length || r.ponteiros.length || r.movido || r.link || r.erro) emitir({ event: 'memoria', pasta: r.pasta, criados: r.criados, ponteiros: r.ponteiros.length, movido: r.movido, link: r.link, ...(r.erro ? { erro: r.erro } : {}) })
+    } catch {
+      // a memória nunca derruba a conversa
+    }
+  }
+  /** Depois de um turno (e no acerto da conta): um commit do que o chat mexeu na memória, e o aviso do índice acima do teto. Cada aviso sai uma vez por processo. */
+  function guardarMemoria() {
+    if (!PASTA_DA_MEMORIA) return
+    try {
+      const h = registrarHistorico({ pasta: PASTA_DA_MEMORIA, casa: CASA_DO_PROJETO, mensagem: `${eu.tipo} ${apelido}: turno` })
+      if (h.commit) emitir({ event: 'memoria-historico', commit: h.commit, arquivos: h.arquivos })
+      else if (h.erro && !avisouGit) {
+        avisouGit = true
+        emitir({ event: 'memoria-sem-historico', erro: h.erro })
+      }
+      const linhas = linhasDoIndice(PASTA_DA_MEMORIA)
+      if (linhas > TETO_DO_INDICE && !avisouTeto) {
+        avisouTeto = true
+        emitir({ event: 'memoria-acima-do-teto', linhas })
+      }
+    } catch {
+      // idem
+    }
+  }
+
   // ----- a renovação da sessão -------------------------------------------------------------------------------------------
   function pedirPassagemSePreciso() {
     if (renovacao || fechando || contextoAtual < TETO_DE_CONTEXTO_DA_CONVERSA) return
-    fila.unshift({ texto: pedidoDaPassagem(arquivoDaPassagem), em: new Date(agora()).toISOString(), origem: ORIGEM_DA_PASSAGEM, anexos: [] })
+    fila.unshift({ texto: pedidoDaPassagem(arquivoDaPassagem, eu.tipo), em: new Date(agora()).toISOString(), origem: ORIGEM_DA_PASSAGEM, anexos: [] })
     if (acordar) {
       const a = acordar
       acordar = null
@@ -701,6 +754,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     relogioDaConta = setTimeout(() => {
       relogioDaConta = null
       emitir({ event: 'conta-de-mensagens-acertada', enviadas, respondidas })
+      guardarMemoria()
       respondidas = enviadas
       // A passagem sem resposta contada prenderia a fila: a interrupção produz o `result` que faz a troca.
       if (renovacao === 'escrevendo') q?.interrupt?.().catch?.(() => {})
@@ -834,6 +888,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
       interrompido = false
       respondidas++
       emitir({ event: 'turno-fim', subtype: msg.subtype, custoUsd: msg.total_cost_usd ?? null, duracaoMs: msg.duration_ms ?? null, turnos: msg.num_turns ?? null, interrompido: foiInterrompido, erro: msg.is_error && !foiInterrompido ? String(msg.result ?? msg.subtype) : null })
+      guardarMemoria()
     }
   }
 
@@ -887,6 +942,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     observarInterrupcao()
     relogios.push(cancelarAcertoDaConta)
     lerEntrada()
+    prepararMemoria()
     emitir({ event: 'conversa-aberta', apelido, tipo: eu.tipo, pasta, modelo: model, permissoes: MODO_DE_PERMISSAO, retomada: !!sessionId, lembradas: lembradas.size, ...(eu.atividade ? { slug: eu.atividade.slug, titulo: eu.atividade.titulo } : {}) })
     try {
       for (;;) {
@@ -895,7 +951,7 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
           options: {
             cwd: pasta,
             model,
-            systemPrompt: { type: 'preset', preset: 'claude_code', append: `${acrescimoDoPrompt({ ...eu, home })}${renovada ? blocoDaSessaoRenovada(arquivoDaPassagem) : ''}` },
+            systemPrompt: { type: 'preset', preset: 'claude_code', append: `${acrescimoDoPrompt({ ...eu, home })}${renovada ? blocoDaSessaoRenovada(arquivoDaPassagem, eu.tipo) : ''}` },
             settingSources: ['user', 'project'],
             permissionMode: MODO_DE_PERMISSAO,
             canUseTool,

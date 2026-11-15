@@ -51,7 +51,7 @@
  */
 import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { homedir, tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
@@ -484,6 +484,85 @@ export function apelidoDaAtividade(cabecalho, slug) {
   return String(campo ?? doSlug ?? 'geral').trim().replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'geral'
 }
 
+/** 15/11: o teto da mensagem que vai ao chat do projeto — uma sessão de memória não precisa de mais, e a fila não é lugar de relatório. */
+export const TETO_DO_RECADO_AO_PROJETO = 6000
+
+/** `observacoes/recado-ao-chat.md` (uma seção `### <repositório>` com `- item` por repositório, marcadores `<!-- … -->`) vira `[{ repositorio, itens }]`. Pura. */
+export function recadosDoArquivo(texto) {
+  const secoes = []
+  let atual = null
+  for (const linha of String(texto ?? '').split(/\r?\n/)) {
+    const titulo = /^###\s+(.+?)\s*$/.exec(linha)
+    if (titulo) {
+      atual = { repositorio: titulo[1], itens: [] }
+      secoes.push(atual)
+      continue
+    }
+    const item = /^\s*-\s+(.+?)\s*$/.exec(linha)
+    if (item && atual) atual.itens.push(item[1])
+  }
+  return secoes.filter((s) => s.itens.length)
+}
+
+/** `pendencias.json` da atividade: `{ "pendencias": [...] }` (o que `estado.ts` grava) ou a lista na raiz; só o que tem título. Pura. */
+export function pendenciasDoArquivo(texto) {
+  try {
+    const j = JSON.parse(String(texto ?? ''))
+    const lista = Array.isArray(j) ? j : Array.isArray(j?.pendencias) ? j.pendencias : []
+    return lista.filter((p) => p && typeof p.titulo === 'string' && p.titulo.trim()).map((p) => ({ titulo: p.titulo.trim(), motivo: typeof p.motivo === 'string' ? p.motivo.trim() : '' }))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 15/11: a mensagem que a Mikoshi põe na fila do chat do PROJETO quando uma atividade conclui. A origem `acompanhamento` já faz a
+ * ponte do chat tratá-la como "não é o Jean"; a primeira linha repete isso em palavras porque o modelo lê o texto, não o campo.
+ * Passou de `TETO_DO_RECADO_AO_PROJETO`: corta os itens do fim (recado primeiro, sobras depois) e diz quantos ficaram de fora. Pura.
+ */
+export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias = [], pastaDaAtividade = '', teto = TETO_DO_RECADO_AO_PROJETO }) {
+  const itens = []
+  for (const s of recado) for (const i of s.itens) itens.push({ bloco: 'recado', repositorio: s.repositorio, linha: `- ${i}` })
+  for (const p of pendencias) itens.push({ bloco: 'sobras', linha: `- ${p.titulo}${p.motivo ? ` — ${p.motivo.replace(/\s+/g, ' ').slice(0, 200)}` : ''}` })
+  const montar = (quantos) => {
+    const mostrados = itens.slice(0, quantos)
+    const partes = [`Aviso do acompanhamento: a atividade "${titulo || slug}" concluiu. Esta mensagem vem da Mikoshi, não do Jean.`]
+    const doRecado = mostrados.filter((i) => i.bloco === 'recado')
+    if (doRecado.length) {
+      const linhas = []
+      let repo = null
+      for (const i of doRecado) {
+        if (i.repositorio !== repo) {
+          repo = i.repositorio
+          linhas.push(`Repositório ${repo}:`)
+        }
+        linhas.push(i.linha)
+      }
+      partes.push(`Recado da atividade\n${linhas.join('\n')}`)
+    }
+    const sobras = mostrados.filter((i) => i.bloco === 'sobras')
+    if (sobras.length) partes.push(`Sobras da atividade\n${sobras.map((i) => i.linha).join('\n')}`)
+    if (quantos < itens.length) partes.push(`(${itens.length - quantos} item(ns) ficaram de fora por tamanho; o detalhe está na pasta da atividade.)`)
+    partes.push(
+      [
+        'O que fazer: guarde na memória do projeto só o que vale para as próximas atividades e ainda não está lá. Fato de ambiente ou de massa de teste vira nota com data e fonte; sobra sem decisão vai para `pendencia.md`. Não repita o que já está registrado, não abra cartão e não peça decisão ao Jean por causa deste aviso.',
+        'Responda com UMA linha dizendo o que guardou.',
+        pastaDaAtividade ? `Detalhe, se quiser: ${pastaDaAtividade} (observacoes/recado-ao-chat.md e pendencias.json).` : ''
+      ]
+        .filter(Boolean)
+        .join('\n')
+    )
+    return partes.join('\n\n')
+  }
+  let quantos = itens.length
+  let texto = montar(quantos)
+  while (texto.length > teto && quantos > 0) {
+    quantos--
+    texto = montar(quantos)
+  }
+  return texto.length > teto ? texto.slice(0, teto) : texto
+}
+
 /**
  * A sessão de verdade: `query()` do SDK com `cwd` no repositório (ou na worktree), só leitura + Edit/Write, Bash negado, e o
  * `canUseTool` que decide cada escrita pelo caminho. `permissionMode: 'default'` e Edit/Write FORA de `allowedTools` de
@@ -530,6 +609,12 @@ async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscre
   return { resultado: resultado.trim(), custoUsd }
 }
 
+/** 15/11: sobe a unidade do chat do projeto (`systemctl --user`), teto de 10 s. Lança quando não consegue; quem chama trata como "ficou na fila". */
+function subirChatPeloSystemd(apelido) {
+  execFileSync('systemctl', ['--user', 'start', `mikoshi-conversa@${apelido}.service`], { stdio: 'pipe', timeout: 10_000 })
+  return true
+}
+
 /** O marcador já está no historico.md? `false` em qualquer falha de leitura (mesma régua do historiador). */
 function jaTemMarcador(caminho, marcador) {
   try {
@@ -545,7 +630,7 @@ function jaTemMarcador(caminho, marcador) {
  * `deploy` é o `ModoDeDeploy` da ficha de acessos (`src/main/acessos.ts`: 'jean' | 'autonomo'); sem ficha vale 'jean', o degrau
  * seguro (nada é commitado na base de um projeto cujo merge é do Jean).
  */
-export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = null }) {
+export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = null, pastaDasConversas = null, agora = () => new Date(), subirChat = subirChatPeloSystemd }) {
   let fila = Promise.resolve()
   let pendentes = 0
 
@@ -992,11 +1077,85 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     }
   }
 
+  /**
+   * 15/11: o recado e as sobras da atividade chegam ao chat do PROJETO (quem guarda a memória e a lista de pendências) por uma
+   * linha na fila dele, `conversas/<apelido>/entrada.jsonl`, com a origem `acompanhamento`. Roda DEPOIS de todos os repositórios,
+   * inclusive os pulados ou com erro: o recado existe mesmo sem documentação escrita. Nunca lança; o resultado vira o evento
+   * `recado-ao-projeto`. Não cria o chat de um projeto que nunca teve um, e entrega uma vez só (`observacoes/recado-entregue.json`).
+   */
+  function entregarRecadoAoProjeto(dados) {
+    let evento = { event: 'recado-ao-projeto', slug: dados?.slug ?? null, apelido: null, recado: 0, pendencias: 0, enfileirado: false, subiu: null }
+    try {
+      const pasta = pastaDaAtividade(dados)
+      if (!pasta) return emitir?.({ ...evento, motivo: 'sem pasta da atividade' })
+      const lerJson = (nome) => {
+        try {
+          return JSON.parse(readFileSync(join(pasta, nome), 'utf8'))
+        } catch {
+          return null
+        }
+      }
+      const lerTexto = (rel) => {
+        try {
+          return readFileSync(join(pasta, rel), 'utf8')
+        } catch {
+          return ''
+        }
+      }
+      const ativ = lerJson('atividade.json') ?? {}
+      let cabecalho = null
+      try {
+        cabecalho = lerParaDocumentar(lerTexto(join('observacoes', ARQUIVO_PARA_DOCUMENTAR)))
+      } catch {
+        /* sem cabeçalho: vale o atividade.json */
+      }
+      const apelido = apelidoDaAtividade({ ...ativ, ...(cabecalho ?? {}) }, dados?.slug ?? cabecalho?.slug ?? ativ.slug)
+      const recado = recadosDoArquivo(lerTexto(join('observacoes', 'recado-ao-chat.md')))
+      const pendencias = pendenciasDoArquivo(lerTexto('pendencias.json'))
+      const nRecado = recado.reduce((n, s) => n + s.itens.length, 0)
+      evento = { ...evento, apelido, recado: nRecado, pendencias: pendencias.length }
+      if (!nRecado && !pendencias.length) return // nada a dizer: nada é entregue e nem evento sai
+      if (ativ.teste) return emitir?.({ ...evento, motivo: 'rodada de teste' }) // rodada de teste não mexe na memória de verdade do projeto
+      const marca = join(pasta, 'observacoes', 'recado-entregue.json')
+      if (existsSync(marca)) return emitir?.({ ...evento, motivo: 'já entregue' })
+      const pastaConversas = pastaDasConversas ?? [join(home, 'mikoshi-ponte', 'conversas'), join(homedir(), 'mikoshi-ponte', 'conversas')].find((p) => existsSync(p)) ?? join(home, 'mikoshi-ponte', 'conversas')
+      if (!existsSync(join(pastaConversas, apelido))) return emitir?.({ ...evento, motivo: `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um` })
+      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta })
+      appendFileSync(join(pastaConversas, apelido, 'entrada.jsonl'), `${JSON.stringify({ em: agora().toISOString(), texto, origem: 'acompanhamento' })}\n`, 'utf8')
+      mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+      writeFileSync(marca, `${JSON.stringify({ em: agora().toISOString(), tamanho: texto.length })}\n`, 'utf8')
+      evento = { ...evento, enfileirado: true }
+      // Subir o chat é conveniência: sem systemd, sem permissão ou no Windows dos testes a linha espera na fila até ele subir.
+      try {
+        evento.subiu = subirChat(apelido) !== false
+      } catch (err) {
+        evento.subiu = false
+        evento.motivo = `a mensagem está na fila, mas não subi o chat: ${String(err?.message || err).slice(0, 160)}`
+      }
+      emitir?.(evento)
+    } catch (err) {
+      try {
+        emitir?.({ ...evento, motivo: `não entreguei o recado: ${String(err?.message || err).slice(0, 200)}` })
+      } catch {
+        /* o emitir nunca derruba o fechamento */
+      }
+    }
+  }
+
+  async function concluir(dados) {
+    try {
+      await processarUmaConclusao(dados)
+    } catch (err) {
+      falhou({ slug: dados?.slug ?? null, mensagem: String(err?.message || err).slice(0, 300) })
+    }
+    entregarRecadoAoProjeto(dados)
+  }
+
   /** Fire-and-forget de propósito — quem chama nunca dá `await`; a fila serializa, e o retorno só existe para o teste seco. */
   function aoConcluir(dados) {
     pendentes++
     const vez = fila
-      .then(() => processarUmaConclusao(dados))
+      .then(() => concluir(dados))
       .catch((err) => {
         falhou({ slug: dados?.slug ?? null, mensagem: String(err?.message || err).slice(0, 300) })
       })

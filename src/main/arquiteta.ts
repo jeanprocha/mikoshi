@@ -127,7 +127,7 @@ import {
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao, type BaseDaDocumentacao } from './agentes/documentacao'
-import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaDaDocumentacao, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
+import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
   criarVigiaDeImpasse,
@@ -4460,7 +4460,8 @@ async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, ativid
   // `a` é a foto de antes: a branch que a escrita criou (multi-repo) e o commit novo têm de estar nela quando o cartão do merge a ler.
   const nova = atividades.obterAtiva()
   if (nova) Object.assign(a, nova)
-  if (resultado.estado === 'falhou' && resultado.falha) registrarPendenciaDaDocumentacao(a.pasta, resultado.falha)
+  // 15/11: a pendência da falha NÃO nasce aqui (a repetição de `concluir_atividade` poderia dar certo e deixá-la falsa); ver o registro
+  // perto de `lerPendencias` em `concluir_atividade`.
   if (resultado.estado !== 'pulado' && !resultado.reaproveitado) {
     atividades.registrar('Documentação da base da verdade', resultado.estado === 'falhou' ? `Falhou, sem bloquear: ${resultado.falha}` : resultado.estado === 'escrito' ? `O agente de documentação escreveu ${resultado.escritos.join(', ')} (commit ${resultado.commit?.slice(0, 9) ?? '?'}).` : `Nada a mudar: ${resultado.nada}`)
   }
@@ -13535,6 +13536,9 @@ ${saida.value.resultado}`
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.
           const blocoDocumentar = `\n\n**Documentar:** ${documentacao?.trim() || '_não declarada pela Arquiteta_'}${roteiro_teste?.trim() ? `\n\n**Roteiro de teste para o Jean:**\n\n${roteiro_teste.trim()}` : ''}`
           // G.29: o boletim lista as pendências (pendencias.json), lidas ANTES de fechar — `concluir` move a pasta para o backlog.
+          // 15/11: o merge já foi feito (ou a rodada de teste fechou sem ele): a conclusão não volta mais. Só agora a falha da documentação
+          // da base da verdade vira pendência, lida do estado da ÚLTIMA passada; uma só, e antes da leitura abaixo para entrar no boletim.
+          if (a) registrarPendenciaSeAUltimaPassadaFalhou(a.pasta)
           const pendenciasLidas = a ? lerPendencias(a.pasta) : null
           const pendenciasDaAtividade = pendenciasLidas?.ok ? pendenciasLidas.valor : (a?.pendencias ?? [])
           const blocoPendencias = textoDasPendencias(pendenciasDaAtividade)

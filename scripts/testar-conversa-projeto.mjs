@@ -28,6 +28,7 @@ import { pathToFileURL } from 'url'
 process.env.MIKOSHI_CONVERSA_SEM_MAIN = '1'
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
 const M = await import(url('ponte/conversa-projeto.mjs'))
+const MEM = await import(url('ponte/memoria-do-projeto.mjs'))
 let falhou = 0
 let passou = 0
 function ok(nome, cond, detalhe) {
@@ -289,7 +290,8 @@ console.log('\n(1e) 05/11: duas mensagens juntas numa resposta não travam a ren
   c.mandar('segunda')
   await ate(() => ev('turno-inicio').length === 2)
   liberarPrimeira()
-  await ate(() => ev('sessao-renovada').length === 1, 1500)
+  // 15/11: cada turno agora roda o git da memória (no Windows dos testes, ~1,5 s no primeiro e ~0,4 s nos seguintes), então a espera é larga.
+  await ate(() => ev('sessao-renovada').length === 1, 8000)
   ok('(1e) a conta se acerta e a passagem é pedida', ev('conta-de-mensagens-acertada').length === 1 && ev('sessao-renovada').length === 1, JSON.stringify(ev('conta-de-mensagens-acertada')))
   const parado = conv.parar()
   await Promise.race([parado.then(() => rodando), esperar(500)])
@@ -579,6 +581,33 @@ console.log('\n(7) puras')
   }
   ok('(7) 05/11: as regras de decidir chegam inteiras no maior prompt', maior.includes('Como decidir com o Jean') && maior.includes('o detalhe vai para um arquivo seu') && maior.includes('releia estas regras'), String(maior.length))
   ok('(7) o PT-BR vale também para a frase antes da ferramenta, nos três tipos', [a, b, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: [] })].every((t) => t.includes('SEMPRE em português do Brasil') && t.includes('antes de usar uma ferramenta')))
+  // 15/11: a memória do projeto. O projeto e a atividade levam a pasta da memória e os três arquivos; o principal, só a regra de onde a memória de cada projeto fica.
+  {
+    const slug = 'r'.repeat(M.TETO_DO_SLUG)
+    const projeto = M.acrescimoDoPrompt({ tipo: 'projeto', apelido: 'rein', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean' })
+    const atividade = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: `ca-${slug}`, nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean', minha: `/home/jean/claude/rein/atividades/${slug}`, atividade: { titulo: 'T'.repeat(120), slug, pasta: `/home/jean/atividades/${slug}`, viva: true } })
+    const fechada = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean', atividade: { titulo: 'X', slug: 'x', pasta: '/home/jean/backlog/x', viva: false } })
+    const principal = M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: [{ nome: 'REIN', pasta: '/home/jean/projetos/rein' }] })
+    const memoria = posix(MEM.pastaDaMemoria('/home/jean', '/home/jean/projetos/rein'))
+    ok('(7) memória: a pasta é a da memória automática do Claude Code (cwd com "-" no lugar dos símbolos)', memoria === '/home/jean/.claude/projects/-home-jean-projetos-rein/memory', memoria)
+    // O bloco maior (manter task.md e pendencia.md vivos, feitas.md, notas com data e fonte, o teto do índice) é só do projeto e do principal: a atividade, no teto, leva só a linha do BLOCO_DE_DECIDIR.
+    ok('(7) memória: o prompt do chat de projeto traz a pasta (pelo link da casa), task.md, pendencia.md e feitas.md', posix(projeto).includes('/home/jean/claude/rein/memoria/') && !projeto.includes('.claude/projects') && ['task.md', 'pendencia.md', 'feitas.md'].every((a) => projeto.includes('`' + a + '`')) && projeto.includes('Andamento de atividade não é memória') && projeto.includes('200 linhas'))
+    for (const [rotulo, t] of [['atividade', atividade], ['atividade fechada', fechada]]) {
+      ok('(7) memória: o prompt do chat de ' + rotulo + ' não leva o bloco maior da memória', !t.includes('Andamento de atividade não é memória') && !t.includes('feitas.md') && !t.includes('Memória do projeto: '))
+    }
+    const linhaDaMemoria = '- Memória do projeto em `~/claude/<apelido>/memoria/` (o `MEMORY.md` já está no contexto): antes de avaliar um cartão, leia `task.md` e `pendencia.md`'
+    ok('(7) memória: a atividade viva e o projeto levam a linha do BLOCO_DE_DECIDIR (pasta pelo link da casa, task.md e pendencia.md)', atividade.includes(linhaDaMemoria) && projeto.includes(linhaDaMemoria))
+    ok('(7) memória: nenhum tipo manda mais o caminho antigo dos fatos de ambiente na casa', [projeto, atividade, fechada, principal].every((t) => !t.includes('fatos-de-ambiente')))
+    ok('(7) memória: as regras do cartão chegam sem mudança no prompt da atividade (texto calibrado por incidente: não encurtar para dar lugar à memória)', ['Recomende texto só onde o cartão aceita texto', 'Sem ela o review não valeu: devolva', 'fato de ambiente precisa de fonte (ficha ou comando)'].every((f) => atividade.includes(f)), String(atividade.length))
+    ok('(7) memória: a frase das duas casas só perdeu "memória, " (a casa é de notas, roteiros, rascunhos)', projeto.includes('é sua (notas, roteiros, rascunhos); ') && atividade.includes('é sua (notas, roteiros, rascunhos); ') && principal.includes('é sua (notas, roteiros, rascunhos — ninguém mais escreve ali)') && !/\(memória, notas/.test(projeto + atividade + principal))
+    ok('(7) memória: o principal traz a regra de onde fica a memória de cada projeto e não traz a de um projeto', principal.includes('/home/jean/claude/<apelido do projeto>/memoria/') && principal.includes('`MEMORY.md`') && principal.includes('`task.md`') && principal.includes('`pendencia.md`') && !principal.includes('Memória do projeto: '))
+    const tamanhos = { principal: principal.length, projeto: projeto.length, atividade: atividade.length, 'atividade fechada': fechada.length }
+    console.log(`  tamanho do acréscimo (slug de ${M.TETO_DO_SLUG}, título de 120; teto ${M.TETO_DO_ACRESCIMO}): ${Object.entries(tamanhos).map(([k, v]) => `${k}=${v}`).join(' ')}`)
+    ok('(7) memória: os quatro continuam dentro do teto', Object.values(tamanhos).every((n) => n <= M.TETO_DO_ACRESCIMO), JSON.stringify(tamanhos))
+    const passagemProjeto = M.pedidoDaPassagem('/p/passagem.md', 'projeto')
+    ok('(7) memória: a passagem do projeto e da atividade pede a consolidação da memória antes de gravar; a do principal não', passagemProjeto.includes('consolide a memória do projeto') && passagemProjeto.includes('`task.md` e `pendencia.md`') && passagemProjeto.indexOf('consolide') < passagemProjeto.indexOf('Grave agora') && M.pedidoDaPassagem('/p/passagem.md', 'atividade').includes('consolide a memória do projeto') && !M.pedidoDaPassagem('/p/passagem.md', 'principal').includes('memória'))
+    ok('(7) memória: a sessão renovada diz que a memória já está no contexto e manda ler task.md e pendencia.md; a do principal não', M.blocoDaSessaoRenovada('/p/passagem.md', 'projeto').includes('já está no seu contexto') && M.blocoDaSessaoRenovada('/p/passagem.md', 'projeto').includes('`task.md` e `pendencia.md`') && !M.blocoDaSessaoRenovada('/p/passagem.md', 'principal').includes('memória'))
+  }
   ok('(7) chaveDeLembranca: arquivo pela pasta, comando pelas duas palavras, resto pelo nome', M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p') === 'Edit:src/a' && M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p') === 'Edit:src' && M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p') === 'Edit:.' && M.chaveDeLembranca('Bash', { command: 'git commit -m "x"' }, '/p') === 'Bash:git commit' && M.chaveDeLembranca('WebFetch', { url: 'x' }, '/p') === 'WebFetch', [M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p')].join(' | '))
   ok('(7) a camada da Mikoshi saiu: sem decidirPermissao nem lerAutonomia', M.decidirPermissao === undefined && M.lerAutonomia === undefined)
   ok('(7) lerRespostaDoCartao: lembrar, permitir (texto ou aprovado), negar', M.lerRespostaDoCartao({ texto: 'Permitir e lembrar nesta conversa — x' }) === 'lembrar' && M.lerRespostaDoCartao({ texto: 'Permitir — só esta' }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'ok', aprovado: true }) === 'permitir' && M.lerRespostaDoCartao({ texto: 'Negar' }) === 'negar' && M.lerRespostaDoCartao({ texto: '' }) === 'negar')
@@ -728,6 +757,54 @@ console.log('\n(11) o cartão que sobrou de um processo anterior é descartado a
   ok('(11) o cartão velho e a resposta velha saem de sessoes/; o cartão vai para a lixeira; o transcrito avisa', !c.temPergunta() && !existsSync(join(c.sessoes, 'cp-lab.resposta.json')) && lixo.some((n) => n.startsWith('cp-lab.pergunta.json.')) && c.eventos.some((e) => e.event === 'erro' && /descartado/.test(e.mensagem)), JSON.stringify(lixo))
   await conv.parar()
   await rodando
+  c.limpar()
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(12) a memória do projeto na subida e a cada turno (15/11)')
+{
+  const c = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1' })
+  const pastaMem = MEM.pastaDaMemoria(c.home, c.pasta)
+  const casaDoProjeto = join(c.home, 'claude', 'lab')
+  const d = dubleDoSdk(() => [{ texto: 'oi' }])
+  const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  await ate(() => ev('conversa-aberta').length === 1)
+  ok('(12) a atividade, na subida, prepara a memória do PROJETO (a casa é ~/claude/lab, não a da atividade) e avisa uma vez', existsSync(join(pastaMem, 'task.md')) && existsSync(join(pastaMem, 'MEMORY.md')) && ev('memoria').length === 1 && ev('memoria')[0].criados.includes('task.md') && c.eventos.findIndex((e) => e.event === 'memoria') < c.eventos.findIndex((e) => e.event === 'conversa-aberta'), JSON.stringify(ev('memoria')))
+  c.mandar('oi')
+  await ate(() => ev('turno-fim').length === 1)
+  await ate(() => ev('memoria-historico').length === 1)
+  ok('(12) o fim do turno registra o histórico FORA da pasta de memória e avisa com o commit e os arquivos', ev('memoria-historico')[0]?.commit && ev('memoria-historico')[0].arquivos.includes('task.md') && existsSync(join(casaDoProjeto, '.memoria.git', 'HEAD')) && !existsSync(join(pastaMem, '.git')) && ev('memoria-sem-historico').length === 0, JSON.stringify(ev('memoria-historico')))
+  writeFileSync(join(pastaMem, 'task.md'), `${readFileSync(join(pastaMem, 'task.md'), 'utf8')}- T1 uma tarefa\n`, 'utf8')
+  c.mandar('oi de novo')
+  await ate(() => ev('turno-fim').length === 2)
+  await ate(() => ev('memoria-historico').length === 2)
+  ok('(12) o turno seguinte commita o que o chat mexeu; turno sem mudança não dá evento', ev('memoria-historico')[1]?.arquivos?.join() === 'task.md')
+  c.mandar('mais um')
+  await ate(() => ev('turno-fim').length === 3)
+  await esperar(300)
+  ok('(12) sem mudança na memória, o terceiro turno não gera evento de histórico', ev('memoria-historico').length === 2)
+  writeFileSync(join(pastaMem, 'MEMORY.md'), '- linha\n'.repeat(MEM.TETO_DO_INDICE + 3), 'utf8')
+  c.mandar('quarto')
+  await ate(() => ev('turno-fim').length === 4)
+  c.mandar('quinto')
+  await ate(() => ev('turno-fim').length === 5)
+  ok('(12) índice acima de 200 linhas: o aviso sai uma vez só por processo', ev('memoria-acima-do-teto').length === 1 && ev('memoria-acima-do-teto')[0].linhas === MEM.TETO_DO_INDICE + 3, JSON.stringify(ev('memoria-acima-do-teto')))
+  await conv.parar()
+  await rodando
+  // o principal não ganha memória de projeto
+  const p = cenario({ apelido: 'principal' })
+  const dp = dubleDoSdk(() => [{ texto: 'oi' }])
+  const convP = M.criarConversa({ home: p.home, apelido: 'principal', query: dp.query, emitir: p.emitir, ...base })
+  const rodandoP = convP.iniciar()
+  p.mandar('oi')
+  await ate(() => p.eventos.some((e) => e.event === 'turno-fim'))
+  await esperar(200)
+  ok('(12) o principal não cria memória de projeto nem registra histórico', !existsSync(join(p.home, '.claude')) && !p.eventos.some((e) => /^memoria/.test(e.event)) && !existsSync(join(p.home, 'claude', 'principal', '.memoria.git')))
+  await convP.parar()
+  await rodandoP
+  p.limpar()
   c.limpar()
 }
 

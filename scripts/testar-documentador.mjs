@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -805,6 +805,134 @@ for (const modo of ['autonomo', 'jean']) {
     }
   })
 }
+
+// ---- 15/11: o recado e as sobras da atividade chegam ao chat do projeto pela fila dele ------------------------------------------
+/** Prepara a atividade do cenário com `atividade.json`, `recado-ao-chat.md` e/ou `pendencias.json`, e a pasta de conversas do projeto `lab`. */
+function prepararRecado(c, { recado = true, pendencias = true, conversa = true, teste = false, comando = 'ok' } = {}) {
+  writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify({ slug: c.slug, titulo: 'Busca de peça', projeto: 'lab', ...(teste ? { teste: true } : {}) }), 'utf8')
+  if (recado) writeFileSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md'), '\n### Repo\n\n<!-- recado: Repo -->\n\n- teste05 só abre com a VPN ligada\n- o cliente 123 serve de massa\n', 'utf8')
+  if (pendencias) writeFileSync(join(c.pasta, 'pendencias.json'), JSON.stringify({ pendencias: [{ id: 'p-1', titulo: 'Doc do CEP', motivo: 'x'.repeat(300), achados: [], nivel: 'medio', subAtividade: null }] }), 'utf8')
+  const conversas = join(c.raiz, 'conversas')
+  if (conversa) mkdirSync(join(conversas, 'lab'), { recursive: true })
+  const subidas = []
+  const subirChat = (apelido) => {
+    subidas.push(apelido)
+    if (comando === 'falha') throw new Error('Failed to connect to bus')
+    return true
+  }
+  const fila = () => (existsSync(join(conversas, 'lab', 'entrada.jsonl')) ? readFileSync(join(conversas, 'lab', 'entrada.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+  const abrir = () => iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: sessaoQueEscreve({}).rodarSessao, deploy: 'jean', pastaDasConversas: conversas, subirChat, agora: () => new Date('2026-11-15T12:00:00Z') })
+  return { conversas, subidas, fila, abrir }
+}
+
+await verificar('(23) 15/11: com recado e sobras, UMA linha vai à fila do chat do projeto, com origem, título, os dois blocos e a instrução; a unidade sobe', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c)
+    await p.abrir().aoConcluir({ slug: c.slug })
+    const fila = p.fila()
+    assert(fila.length === 1 && fila[0].origem === 'acompanhamento' && fila[0].em === '2026-11-15T12:00:00.000Z', `uma linha com a origem: ${JSON.stringify(fila)}`)
+    const t = fila[0].texto
+    assert(t.startsWith('Aviso do acompanhamento: a atividade "Busca de peça" concluiu. Esta mensagem vem da Mikoshi, não do Jean.'), `primeira linha: ${t}`)
+    assert(t.includes('Recado da atividade') && t.includes('teste05 só abre com a VPN ligada') && t.includes('Sobras da atividade') && t.includes('- Doc do CEP — xxx'), `os blocos: ${t}`)
+    assert(!t.includes('x'.repeat(201)) && t.includes('pendencia.md') && t.includes('UMA linha') && t.includes(c.pasta), `motivo cortado, instrução e pasta: ${t}`)
+    const marca = JSON.parse(readFileSync(join(c.pasta, 'observacoes', 'recado-entregue.json'), 'utf8'))
+    assert(marca.tamanho === t.length && marca.em, `marca de entrega: ${JSON.stringify(marca)}`)
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(ev && ev.apelido === 'lab' && ev.recado === 2 && ev.pendencias === 1 && ev.enfileirado === true && ev.subiu === true && p.subidas[0] === 'lab', `evento: ${JSON.stringify(ev)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(24) 15/11: a segunda chamada de aoConcluir para a mesma atividade não entrega de novo', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c)
+    const d = p.abrir()
+    await d.aoConcluir({ slug: c.slug })
+    await d.aoConcluir({ slug: c.slug })
+    assert(p.fila().length === 1 && p.subidas.length === 1, `uma só linha: ${p.fila().length}`)
+    assert(c.eventos.some((e) => e.event === 'recado-ao-projeto' && e.motivo === 'já entregue'), 'a segunda diz que já entregou')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(25) 15/11: sem recado e sem sobras, nada na fila', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { recado: false, pendencias: false })
+    await p.abrir().aoConcluir({ slug: c.slug })
+    assert(p.fila().length === 0 && !existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')) && !c.eventos.some((e) => e.event === 'recado-ao-projeto'), 'nada entregue')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(26) 15/11: só sobras, com a passada pulada e sem sessão, também entrega (pendencias.json como lista na raiz)', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { recado: false, pendencias: false })
+    writeFileSync(join(c.pasta, 'pendencias.json'), JSON.stringify([{ titulo: 'Falta teste do 404', motivo: 'sem massa' }]), 'utf8')
+    rmSync(join(c.pasta, 'observacoes', 'para-documentar.md'))
+    const { rodarSessao, chamadas } = sessaoQueEscreve({})
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'jean', pastaDasConversas: p.conversas, subirChat: () => true })
+    await d.aoConcluir({ slug: c.slug })
+    const fila = p.fila()
+    assert(chamadas.length === 0 && c.eventos.some((e) => e.event === 'documentador-pulou'), 'a passada foi pulada')
+    assert(fila.length === 1 && fila[0].texto.includes('- Falta teste do 404 — sem massa') && !fila[0].texto.includes('Recado da atividade'), `entregou só as sobras: ${JSON.stringify(fila)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(27) 15/11: projeto que nunca teve chat não ganha um: a pasta não é criada e o evento diz por quê', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { conversa: false })
+    await p.abrir().aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(!existsSync(join(p.conversas, 'lab')) && ev && ev.enfileirado === false && ev.motivo.includes('nunca teve chat') && p.subidas.length === 0, `evento: ${JSON.stringify(ev)}`)
+    assert(!existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')), 'sem marca: se o chat nascer, a próxima volta entrega')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(28) 15/11: rodada de teste não mexe na memória do projeto', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { teste: true })
+    await p.abrir().aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(p.fila().length === 0 && ev && ev.enfileirado === false && ev.motivo === 'rodada de teste' && ev.recado === 2, `evento: ${JSON.stringify(ev)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(29) 15/11: texto acima do teto é cortado pelo fim, com a contagem do que ficou de fora', () => {
+  const recado = [{ repositorio: 'Repo', itens: Array.from({ length: 40 }, (_, i) => `item ${i} ${'y'.repeat(200)}`) }]
+  const t = textoDoRecadoAoProjeto({ slug: 's', titulo: 'T', recado, pendencias: [{ titulo: 'Sobra final', motivo: 'm' }], pastaDaAtividade: '/p' })
+  const m = /\((\d+) item\(ns\) ficaram de fora/.exec(t)
+  assert(t.length <= 6000 && m && Number(m[1]) > 0 && t.includes('item 0 ') && !t.includes('Sobra final') && t.includes('UMA linha'), `cortou: ${t.length} / ${m?.[0]}`)
+  const curto = textoDoRecadoAoProjeto({ slug: 's', titulo: 'T', recado: [], pendencias: [{ titulo: 'A', motivo: 'b' }] })
+  assert(!curto.includes('ficaram de fora') && !curto.includes('Recado da atividade'), 'o curto não é cortado')
+})
+
+await verificar('(30) 15/11: o comando de subir o chat falhando não é erro: a linha fica na fila e o evento diz subiu: false', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { comando: 'falha' })
+    await p.abrir().aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(p.fila().length === 1 && ev && ev.enfileirado === true && ev.subiu === false && ev.motivo.includes('Failed to connect'), `evento: ${JSON.stringify(ev)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentador-erro'), 'nenhum erro')
+  } finally {
+    c.limpar()
+  }
+})
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)

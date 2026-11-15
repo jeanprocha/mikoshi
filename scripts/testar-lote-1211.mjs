@@ -224,7 +224,8 @@ console.log('\n(G5) chat web: estado sem medir, divergência, acao obrigatório,
   ok('estado de servidor sem medir leva "segundo <fonte>, não medido"', conv.includes('"segundo <fonte>, não medido"'))
   ok('divergir do cartão: diga e comente cada botão', conv.toLowerCase().includes('comente cada botão em meia linha'))
   ok('bloco acao obrigatório em toda recomendação de botão', conv.includes('inclusive "Aprovar" sem comentário'))
-  ok('fatos de ambiente do projeto num arquivo lido antes do cartão', conv.includes('fatos-de-ambiente.md'))
+  // 15/11: os fatos de ambiente moram na memória do projeto (`~/claude/<apelido>/memoria/`, com o MEMORY.md no contexto), não mais num arquivo na casa; a linha vale para os três tipos.
+  ok('fatos de ambiente do projeto na memória, lida antes de avaliar um cartão', conv.includes('- Memória do projeto em `~/claude/<apelido>/memoria/`') && conv.includes('o fato que você MEDIU e outra atividade vai precisar vira nota lá, com data e fonte') && !conv.includes('~/claude/<apelido>/fatos-de-ambiente.md'))
   ok('cartão de SPEC/plano com teto de leituras', conv.includes('no máximo 6 leituras'))
   ok('160 palavras acima do Como conferi', conv.includes('Até 160 palavras ACIMA'))
 }

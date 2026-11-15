@@ -24,11 +24,12 @@ import { ehCaminhoRelativoSeguro, ehDaBaseDeConhecimento, ehDocumentacao } from 
 import { acrescentarPendencias, lerPendencias } from './estado'
 
 /**
- * Quanto a sessão de DECISÃO pode durar antes de ser abandonada. 15/11: valor PROVISÓRIO. Não há medida de uma decisão de verdade ainda
- * (a sessão lê o diff e confere fatos no código, como um review curto); 10 min é o palpite. Ajustar na primeira atividade real, olhando o
- * `ms` do evento `documentacao-da-verdade`.
+ * Quanto a sessão de DECISÃO pode durar antes de ser abandonada. 15/11: o palpite inicial era 10 min; a primeira medição com modelo de
+ * verdade (rodada 4 do teste da REIN, 15/11) levou 64 s para decisão e escrita JUNTAS. 3 min é cerca de três vezes o medido: sobra
+ * folga para um diff maior sem deixar uma sessão pendurada por 10 min. Estourar continua não bloqueando o merge (a sessão é só leitura,
+ * abandoná-la é seguro; vira aviso no cartão). Reajustar olhando o `ms` do evento `documentacao-da-verdade` das próximas atividades.
  */
-export const TETO_DA_DECISAO_DE_DOCUMENTACAO_MS = 10 * 60_000
+export const TETO_DA_DECISAO_DE_DOCUMENTACAO_MS = 3 * 60_000
 
 /** Quantos itens a decisão pode trazer. Mais que isso é inventário, não decisão: a leitura recusa e a atividade segue com o aviso. */
 export const MAXIMO_DE_ITENS_DA_DECISAO = 6
@@ -635,7 +636,21 @@ export function blocoDoAvisoDaDocumentacaoDaVerdade(pastaDaAtividade: string): s
   return falha ? `\n\n**⚠ Documentação da base da verdade pendente:** ${falha}` : ''
 }
 
-/** Registra a pendência da atividade (uma só, mesmo que o passo falhe de novo). `false` quando já havia ou não foi possível gravar. */
+/**
+ * 15/11: a pendência NÃO nasce na falha. Não existe remoção de pendência (triagem e sub-atividades referenciam os ids), e a Arquiteta
+ * chama `concluir_atividade` de novo depois de cada recusa: uma pendência registrada na primeira falha ficaria falsa no boletim se a
+ * repetição desse certo. Por isso a falha só grava o estado (`observacoes/documentacao-da-verdade.json`, que também alimenta o aviso do
+ * cartão); esta função roda UMA vez, no ponto em que a conclusão não volta mais, e olha o estado da ÚLTIMA passada. `true` só quando
+ * registrou agora (sem falha gravada, ou pendência já existente, devolve `false`).
+ */
+export function registrarPendenciaSeAUltimaPassadaFalhou(pastaDaAtividade: string): boolean {
+  const g = lerGravado(pastaDaAtividade)
+  const falha = typeof g?.falha === 'string' ? g.falha.trim() : ''
+  if (!falha) return false
+  return registrarPendenciaDaDocumentacao(pastaDaAtividade, falha)
+}
+
+/** Registra a pendência da atividade (uma só, mesmo que seja chamada de novo). `false` quando já havia ou não foi possível gravar. */
 export function registrarPendenciaDaDocumentacao(pastaDaAtividade: string, motivo: string): boolean {
   const atuais = lerPendencias(pastaDaAtividade)
   if (atuais.ok && atuais.valor.some((p) => p.titulo.startsWith(TITULO_DA_PENDENCIA_DE_DOCUMENTACAO))) return false
@@ -657,12 +672,11 @@ export async function executarSemLancar(pastaDaAtividade: string, corpo: () => P
     const falha = `erro inesperado no passo: ${String((err as Error)?.message ?? err).slice(0, 300)}`
     const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null }
     gravar(pastaDaAtividade, r, '', new Date().toISOString())
-    for (const acao of [() => registrarPendenciaDaDocumentacao(pastaDaAtividade, falha), () => aoFalhar?.(falha)]) {
-      try {
-        acao()
-      } catch {
-        // o aviso do cartão já está gravado; o resto é registro
-      }
+    // 15/11: sem pendência aqui (ver `registrarPendenciaSeAUltimaPassadaFalhou`): ela nasce na conclusão, lendo o estado gravado acima.
+    try {
+      aoFalhar?.(falha)
+    } catch {
+      // o aviso do cartão já está gravado; o resto é registro
     }
     return linhaDaDocumentacaoDaVerdade(r)
   }
@@ -672,7 +686,7 @@ export async function executarSemLancar(pastaDaAtividade: string, corpo: () => P
 export function linhaDaDocumentacaoDaVerdade(r: ResultadoDaDocumentacaoDaVerdade): string {
   if (r.estado === 'pulado') return ''
   const reuso = r.reaproveitado ? ' (resultado já gravado para estes mesmos commits)' : ''
-  if (r.estado === 'falhou') return `\n\n**Documentação da base da verdade:** ⚠ ${r.falha}. Não bloqueei o fechamento: o cartão do merge leva o aviso e a atividade ganhou uma pendência.${reuso}`
+  if (r.estado === 'falhou') return `\n\n**Documentação da base da verdade:** ⚠ ${r.falha}. Não bloqueei o fechamento: o cartão do merge leva o aviso e, se a atividade concluir com a documentação ainda assim, a pendência é registrada.${reuso}`
   if (r.estado === 'escrito') {
     return `\n\n**Documentação da base da verdade:** o agente de documentação escreveu ${r.escritos.map((x) => `\`${x}\``).join(', ')} e a plataforma commitou (${r.commit?.slice(0, 9) ?? '?'}); o cartão do merge os lista para o ok do Jean.${r.falha ? ` ⚠ ${r.falha}.` : ''}${reuso}`
   }

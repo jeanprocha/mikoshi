@@ -1152,9 +1152,10 @@ try {
           "})"
         ].join('\n')
         const bloco = (o) => `Li o diff.\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
-        const cenario = async (decisao) => {
+        // `ajustar` muda a lista de repositórios como a ponte a recebe; `antesDeConcluir(L)` arruma o cenário (ex.: o Jean devolver o merge).
+        const cenario = async (decisao, ajustar = undefined, antesDeConcluir = undefined) => {
           const eventos = []
-          const L = montar({}, { ...AUTONOMO, emitir: (e) => eventos.push(e) })
+          const L = montar({}, { ...AUTONOMO, emitir: (e) => eventos.push(e) }, ajustar)
           process.env.DOC_DECISAO = decisao
           writeFileSync(join(L.lab, 'base', 'ponte-trabalho.mjs'), FAKE, 'utf8')
           mkdirSync(join(L.proj, 'api', 'docs'), { recursive: true })
@@ -1168,6 +1169,7 @@ try {
           const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
           const ativ = JSON.parse(readFileSync(arquivo, 'utf8'))
           writeFileSync(arquivo, JSON.stringify({ ...ativ, agente: 'arquiteta', estado: 'revisao' }, null, 2))
+          antesDeConcluir?.(L)
           const r = await L.chamar('concluir_atividade', CONCLUIR)
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
           return { L, eventos, r, gate }
@@ -1224,6 +1226,56 @@ try {
               const pastaAtiv = pastasPossiveis.find((p) => existsSync(p) && readdirSync(p).some((n) => n.startsWith('doc-verdade-descartado'))) ?? pastasPossiveis[0] ?? ''
               const guardados = existsSync(pastaAtiv) ? readdirSync(pastaAtiv).filter((n) => /^doc-verdade-descartado-\d+\.diff$/.test(n)) : []
               ok('agente de documentação, subagente mexeu em código: o descartado ficou guardado em fases/ e o cartão avisa', guardados.length === 1 && !!gate?.texto.includes('Desfeito pela plataforma') && gate.texto.includes('src/extra.ts'), `${guardados.join()} ${gate?.texto.slice(0, 900)}`)
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // 15/11: a pendência da falha nasce só na conclusão. O Jean devolve o merge na 1ª chamada (a decisão falhou), a repetição dá certo:
+            // nenhuma pendência no meio, nenhuma no fim, e o cartão da 2ª chamada não leva o aviso da 1ª.
+            delete process.env.DOC_CODIGO
+            const devolve = (L) => { L.R.responder = (p) => (p.tipo === 'gate-merge' ? { texto: 'espere, quero ver antes', aprovado: false } : { texto: 'pode ir', aprovado: true }) }
+            const { L, eventos, gate } = await cenario('Pensei bastante e não devolvi o json.', undefined, devolve)
+            try {
+              const ativa = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'pendencias.json')
+              const dasPendencias = (arq) => (existsSync(arq) ? JSON.parse(readFileSync(arq, 'utf8')).pendencias : []).filter((p) => /Documentação da base da verdade pendente/.test(p.titulo))
+              ok('falha + merge devolvido: o cartão da 1ª chamada leva o aviso, e ainda não há pendência', !!gate?.texto.includes('**⚠ Documentação da base da verdade pendente:**') && dasPendencias(ativa).length === 0 && L.atividade().estado !== 'concluida', gate?.texto.slice(0, 500))
+              process.env.DOC_DECISAO = bloco({ itens: [], nada: 'agora saiu' })
+              L.R.responder = () => ({ texto: 'pode ir', aprovado: true })
+              const r2 = await L.chamar('concluir_atividade', CONCLUIR)
+              const gates = L.perguntas.filter((p) => p.tipo === 'gate-merge')
+              ok('falha, repetição com sucesso: o cartão da 2ª chamada sai sem o aviso', gates.length === 2 && !gates[1].texto.includes('Documentação da base da verdade pendente'), gates[1]?.texto.slice(0, 500))
+              const backlog = join(L.lab, 'backlog', readdirSync(join(L.lab, 'backlog'))[0], 'pendencias.json')
+              ok('falha, repetição com sucesso, conclusão: nenhuma pendência de documentação', dasPendencias(backlog).length === 0 && !r2.includes('Não bloqueei o fechamento'), r2.slice(0, 400))
+              ok('...e o evento da repetição não traz falha', eventos.filter((e) => e.event === 'documentacao-da-verdade').at(-1)?.falha === null)
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // A falha que persiste até a conclusão: exatamente UMA pendência (a 1ª chamada devolvida e a 2ª concluída falham as duas).
+            const devolve = (L) => { L.R.responder = (p) => (p.tipo === 'gate-merge' ? { texto: 'espere', aprovado: false } : { texto: 'pode ir', aprovado: true }) }
+            const { L } = await cenario('Pensei bastante e não devolvi o json.', undefined, devolve)
+            try {
+              L.R.responder = () => ({ texto: 'pode ir', aprovado: true })
+              await L.chamar('concluir_atividade', CONCLUIR)
+              const backlog = join(L.lab, 'backlog', readdirSync(join(L.lab, 'backlog'))[0], 'pendencias.json')
+              const pend = JSON.parse(readFileSync(backlog, 'utf8')).pendencias.filter((p) => /Documentação/.test(p.titulo))
+              ok('falha que persiste até a conclusão: exatamente uma pendência, com "Documentação" no título', pend.length === 1, JSON.stringify(pend).slice(0, 400))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // Item 3 (15/11): o `baseDaVerdade` declarado na ficha chega até a escolha do repositório. A lista passa por `validarRepositorios`
+            // como na ponte (ponte-arquiteta.mjs); a api tem docs/README.md (a heurística a escolheria), o web não, mas é o declarado.
+            const declarar = (l) => validarRepositorios(join(l[0].pasta, '..'), l.map((r) => (r.nome === 'web' ? { ...r, baseDaVerdade: true } : r))).repositorios
+            process.env.DOC_DECISAO = bloco({ itens: [{ arquivo: 'docs/produto/vencidas.md', instrucao: 'Documente a regra de vencimento (README.md:1).', motivo: 'a regra nova precisa estar escrita' }], nada: '' })
+            const { L, eventos } = await cenario(process.env.DOC_DECISAO, declarar)
+            try {
+              const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
+              const web = join(L.proj, 'web')
+              ok('baseDaVerdade na declaração: o repositório sem docs/README.md é o escolhido, e o commit do documento fica nele', !!ev?.commit && L.g(['show', '--name-only', '--format=', ev.commit], web) === 'docs/produto/vencidas.md' && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), JSON.stringify(ev))
             } finally {
               L.limpar()
             }
