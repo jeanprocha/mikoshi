@@ -957,11 +957,52 @@ export function dadosCriadosPelaQa(pasta: string): Array<DadoCriadoPelaQa & { ro
  */
 export function blocoDosDadosCriados(pasta: string): string {
   const dados = dadosCriadosPelaQa(pasta)
-  if (!dados.length) return ''
-  return (
-    `Dados que a rodada anterior criou — REUSE, não crie de novo: ${dados.map((d) => `${d.o_que} ${d.id} (${d.onde}, rodada ${d.rodada})`).join('; ')}. ` +
-    'Em ambiente hospedado, crie dado uma vez por atividade; a segunda criação do mesmo tipo só se o critério for "criar", com o motivo na nota; toda criação vai em `dados_criados` do veredito.'
-  )
+  const massa = lerMassaDoTechlead(pasta)
+  const partes: string[] = []
+  if (dados.length) {
+    partes.push(
+      `Dados que a rodada anterior criou — REUSE, não crie de novo: ${dados.map((d) => `${d.o_que} ${d.id} (${d.onde}, rodada ${d.rodada})`).join('; ')}. ` +
+        'Em ambiente hospedado, crie dado uma vez por atividade; a segunda criação do mesmo tipo só se o critério for "criar", com o motivo na nota; toda criação vai em `dados_criados` do veredito.'
+    )
+  }
+  if (massa?.massa.length) {
+    partes.push(
+      `Massa que o techlead criou ou achou — USE, não crie de novo: ${massa.massa.map((m) => `${m.o_que} ${m.id} (${m.onde}; critérios ${m.criterios.join(', ')})`).join('; ')}. ` +
+        'Prove escrita só em dado próprio do critério: se precisar mexer na massa de outro critério, restaure-a e diga na nota.'
+    )
+  }
+  if (massa?.impossivel) {
+    partes.push(
+      `O techlead declarou impossível criar a massa de ${massa.impossivel.criterios.join(', ')}: ${massa.impossivel.motivo} Não gaste a rodada procurando: marque-os nao-testavel-aqui com este motivo.`
+    )
+  }
+  return partes.join(' ')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// massa-do-techlead.json — 15/11 (rodada 2 de teste da REIN): a QA voltou duas vezes sem a OS que faltava porque o techlead classificou
+// "massa" e entregou de novo sem criá-la. `entregar_para_qa` passou a exigir `massa` (o que criou ou achou) ou `massa_impossivel` depois de
+// uma reprovação por massa; a lista mora aqui para a abertura da QA (`blocoDosDadosCriados`) mostrá-la ao lado dos dados das rodadas.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const ARQUIVO_MASSA_DO_TECHLEAD = 'massa-do-techlead.json'
+export type MassaDoTechlead = {
+  rodada: number
+  em: string
+  massa: Array<{ criterios: string[]; o_que: string; id: string; onde: string }>
+  impossivel?: { criterios: string[]; motivo: string }
+}
+
+export function gravarMassaDoTechlead(pasta: string, m: MassaDoTechlead): void {
+  escreverAtomico(join(pasta, ARQUIVO_MASSA_DO_TECHLEAD), JSON.stringify(m, null, 2) + '\n')
+}
+
+/** Lê com tolerância (é auxílio de prompt, nunca motivo de derrubar a perna): arquivo ausente ou torto = null. */
+export function lerMassaDoTechlead(pasta: string): MassaDoTechlead | null {
+  const j = lerJson(pasta, ARQUIVO_MASSA_DO_TECHLEAD)
+  if (!j.ok || !ehObjeto(j.valor) || typeof j.valor.rodada !== 'number' || !Array.isArray(j.valor.massa)) return null
+  const v = j.valor as unknown as MassaDoTechlead
+  return { rodada: v.rodada, em: String(v.em ?? ''), massa: v.massa.filter((m) => m && Array.isArray(m.criterios)), ...(v.impossivel && Array.isArray(v.impossivel.criterios) ? { impossivel: v.impossivel } : {}) }
 }
 
 export function lerQa(pasta: string): Resultado<QaJson | null> {

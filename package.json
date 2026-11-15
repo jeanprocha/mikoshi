@@ -76,6 +76,7 @@
     "test:ambiente-etapa3": "node scripts/testar-ambiente-etapa3.mjs",
     "test:ensaio-da-fase": "node scripts/testar-ensaio-da-fase.mjs",
     "test:lote-1511": "node scripts/testar-lote-1511.mjs",
+    "test:massa-da-qa": "node scripts/testar-massa-da-qa.mjs",
     "test:lote-ponto3": "node scripts/testar-lote-ponto3.mjs",
     "test:simulacao": "node scripts/testar-simulacao.mjs",
     "test:navegador": "node scripts/testar-navegador.mjs",

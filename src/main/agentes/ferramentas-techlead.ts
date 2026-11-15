@@ -22,7 +22,7 @@ import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNo
 import { fasesForaDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
-import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, gravarMassaDoTechlead, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
 // Só o casamento área × arquivo (item 16); `ferramentas-fechamento.ts` importa daqui só tipos, então não há ciclo em tempo de execução.
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
@@ -792,7 +792,26 @@ export const ESQUEMA_ENTREGAR_PARA_QA = {
     .optional()
     .describe(
       'Obrigatória quando a QA vai provar num ambiente publicado: de 1 a 4 chamadas que mostram que o ambiente serve o código NOVO e que a massa existe — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página publicada com esperar.contem = o nome do bundle do build (assets/index-<hash>.js). Login antes, se a rota pede: POST com credencial e guardar_como, e usar nas seguintes.'
+    ),
+  massa: z
+    .array(
+      z.object({
+        criterios: z.array(z.string()).min(1).describe('Os critérios (Cn) que usam este dado.'),
+        o_que: z.string().describe('O dado, pelo tipo ("OS", "cliente com observação longa").'),
+        id: z.union([z.string(), z.number()]).describe('O identificador do dado no ambiente (o número da OS, o código do cliente).'),
+        onde: z.string().describe('Onde ele está: "ambiente da atividade", "teste05".')
+      })
     )
+    .max(12)
+    .optional()
+    .describe('Obrigatória na entrega depois de reprovação com causa "massa": o que você criou (chamar_api no ambiente da atividade) ou achou, para a QA usar sem procurar. A QA recebe a lista na abertura.'),
+  massa_impossivel: z
+    .object({
+      criterios: z.array(z.string()).min(1).describe('Os critérios cuja massa não dá para criar nem achar.'),
+      motivo: z.string().describe('Por que não dá: o que você tentou e a resposta do ambiente (30 a 600 caracteres).')
+    })
+    .optional()
+    .describe('Alternativa a "massa" quando a massa de verdade não existe nem se cria: a QA marca esses critérios nao-testavel-aqui com o motivo, e eles seguem para pendência ou para o Jean.')
 }
 
 export type ItemDaFumaca = {
@@ -849,9 +868,38 @@ export function criteriosForaDoSpecJson(
   return [...fora, ...daSpec.filter((c) => !ids.has(c.id.toUpperCase())).map((c) => `${c.id} (saiu da SPEC, ainda no spec.json)`)]
 }
 
+type MassaEntregue = { criterios: string[]; o_que: string; id: string | number; onde: string }
+
+/**
+ * 15/11: os critérios da reprovação em curso classificados como "massa" que a entrega ainda não cobriu com `massa` ou `massa_impossivel`.
+ * Devolve a recusa pronta, ou null. Só vale para a entrega que vai à QA e só para a classificação da rodada atual (a de uma rodada antiga já
+ * foi atendida pela entrega que a seguiu).
+ */
+export function massaQueFalta(
+  a: Atividade,
+  ctx: ContextoDeAgentes,
+  args: { massa?: readonly MassaEntregue[]; massa_impossivel?: { criterios: string[]; motivo: string } }
+): string | null {
+  if (ctx.atividades.entregaVaiAoFechamento()) return null
+  const rodada = a.qa?.rodada ?? 0
+  const deMassa = (a.qa?.classificacoes ?? []).filter((c) => c.rodada === rodada && c.causa === 'massa').map((c) => c.id.toUpperCase())
+  if (!deMassa.length) return null
+  const cobertos = new Set([...(args.massa ?? []).flatMap((m) => m.criterios), ...(args.massa_impossivel?.criterios ?? [])].map((c) => c.trim().toUpperCase()))
+  const faltam = deMassa.filter((id) => !cobertos.has(id))
+  if (faltam.length && !args.massa?.length && !args.massa_impossivel) {
+    return (
+      `a QA voltaria sem a massa de ${faltam.join(', ')} (classificada como massa na rodada ${rodada}): crie-a pela API ou pela tela do ambiente da atividade (chamar_api) ou ache-a, e diga em "massa" ({ criterios, o_que, id, onde }). ` +
+      'Só se não dá para criar nem achar, use "massa_impossivel" ({ criterios, motivo }): esses critérios seguem para pendência ou para o Jean. O ambiente da atividade tem cópia própria do banco, então criar dado lá é seguro; a observação não é necessária para criar.'
+    )
+  }
+  if (faltam.length) return `${faltam.join(', ')} está classificado como massa e não aparece em "massa" nem em "massa_impossivel": diga o dado de cada um (ou por que não dá).`
+  if (args.massa_impossivel && args.massa_impossivel.motivo.trim().length < 30) return '"massa_impossivel" precisa do motivo: o que você tentou e o que o ambiente respondeu (30 caracteres ou mais).'
+  return null
+}
+
 export async function entregarParaQa(
   ctx: ContextoDeAgentes,
-  args: { fumaca?: ItemDaFumaca[] } = {},
+  args: { fumaca?: ItemDaFumaca[]; massa?: MassaEntregue[]; massa_impossivel?: { criterios: string[]; motivo: string } } = {},
   deps: { chamar?: (item: ItemDaFumaca) => Promise<Resposta> } = {}
 ): Promise<Resposta> {
   const a = ctx.atividades.obterAtiva()
@@ -863,6 +911,10 @@ export async function entregarParaQa(
     )
   const semClassificar = ctx.atividades.reprovacaoSemClassificar(a)
   if (semClassificar) return recusa(semClassificar)
+  // 15/11 (rodada 2 de teste da REIN): a reprovação por massa só se resolve com a massa. O techlead classificou "massa" (certo) e entregou de
+  // novo sem criá-la: a QA voltou idêntica, e a rodada foi perdida. Depois de causa "massa" a entrega diz o que criou ou achou, ou por que não dá.
+  const aMassa = massaQueFalta(a, ctx, args)
+  if (aMassa) return recusa(aMassa)
   // 14/11 (ponto 3, mudança 4): a QA prova pelo spec.json. Na 7.5 (13/11) a rodada 2 reprovou C1 pelo texto velho — o critério tinha mudado
   // no SPEC.md e o spec.json não. Só quando a bola vai à QA: o fechamento não lê o spec.json.
   if (!ctx.atividades.entregaVaiAoFechamento() && a.qa?.exigida) {
@@ -930,6 +982,15 @@ export async function entregarParaQa(
   }
   const r = ctx.atividades.entregarParaQa(linhasDaFumaca.length ? { fumaca: linhasDaFumaca } : {})
   if (!r.ok) return recusa(r.mensagem)
+  // A lista entra na abertura da QA (blocoDosDadosCriados); a entrega que não vai à QA não a carrega.
+  if (r.destino === 'qa' && (args.massa?.length || args.massa_impossivel)) {
+    gravarMassaDoTechlead(a.pasta, {
+      rodada: a.qa?.rodada ?? 0,
+      em: new Date().toISOString(),
+      massa: (args.massa ?? []).map((m) => ({ criterios: m.criterios.map((c) => c.trim().toUpperCase()), o_que: m.o_que.trim(), id: String(m.id).trim(), onde: m.onde.trim() })),
+      ...(args.massa_impossivel ? { impossivel: { criterios: args.massa_impossivel.criterios.map((c) => c.trim().toUpperCase()), motivo: args.massa_impossivel.motivo.trim() } } : {})
+    })
+  }
   return sucesso(
     `${r.mensagem}${linhasDaFumaca.length ? `\n\nFumaça ok:\n${linhasDaFumaca.map((l) => `- ${l}`).join('\n')}` : ''}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
   )

@@ -946,7 +946,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_JULGAR_FASE: 4581,
     ACRESCIMO_EXECUTAR_FASE: 4579,
     ACRESCIMO_ACRESCENTAR_FASE: 3302,
-    DESCRICAO_ENTREGAR_VEREDITO_QA: 3125,
+    // 15/11 (massa de teste): +165 para a frase da massa que falta (a QA cria o dado no ambiente da atividade antes do nao-provado; sem tentativa, recusa uma vez) — regra nova que a QA precisa conhecer.
+    DESCRICAO_ENTREGAR_VEREDITO_QA: 3290,
     ACRESCIMO_REVISAR_MUDANCA: 2808,
     DESCRICAO_DECIDIR_TESTE: 2385,
     ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
@@ -957,7 +958,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_ESCREVER_SPEC: 973,
     ACRESCIMO_TESTAR_NA_TELA: 1737,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
-    DESCRICAO_ENTREGAR_PARA_QA: 1723,
+    // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
+    DESCRICAO_ENTREGAR_PARA_QA: 1972,
     ACRESCIMO_EXECUTAR_FASES: 1459,
     DESCRICAO_CONFERIR_CORRECAO: 1427,
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,

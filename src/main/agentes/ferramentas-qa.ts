@@ -53,6 +53,7 @@ import { pastaIA } from '../pastaIA'
 import {
   acrescentarAchado,
   escreverQa,
+  lerMassaDoTechlead,
   lerSpec,
   listarAchados,
   marcarDestinoDoAchado,
@@ -91,7 +92,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
         resultado: z
           .enum(RESULTADOS_DO_CRITERIO)
           .describe(
-            'passou (com prova) | falhou (com oQueVi e esperava: um defeito que você VIU) | nao-provado (com porque: você não conseguiu provar nesta rodada — o teto de tentativas, a massa que não achou; reprova SEM abrir fase de código, e a rodada seguinte prova de novo) | nao-testavel-aqui (com porque: a interface não prova isto).'
+            'passou (com prova) | falhou (com oQueVi e esperava: um defeito que você VIU) | nao-provado (com porque: você não conseguiu provar nesta rodada — o teto de tentativas; reprova SEM abrir fase de código, e a rodada seguinte prova de novo. Falta de massa NÃO é motivo para parar: crie o dado no ambiente da atividade antes) | nao-testavel-aqui (com porque: a interface não prova isto).'
           ),
         prova: z
           .string()
@@ -121,7 +122,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
           .string()
           .optional()
           .describe(
-            'Em "nao-testavel-aqui": por que a interface não prova isto (login que não entra, CAPTCHA, host fora da ficha, só por código…). Em "nao-provado": o que faltou nesta rodada e, se já achou, a massa que a próxima usa (o cliente, a OS).'
+            'Em "nao-testavel-aqui": por que a interface não prova isto (login que não entra, CAPTCHA, host fora da ficha, só por código…). Em "nao-provado": o que faltou nesta rodada e, se já achou, a massa que a próxima usa (o cliente, a OS); "não achei a OS" sem tentativa de criar é recusado uma vez.'
           )
       })
     )
@@ -830,6 +831,18 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
         'Prove no preview. Se o preview não consegue mostrar o critério (dados de demonstração, por exemplo), o resultado é nao-provado, com o porquê: quem decide o que fazer é a Arquiteta, com o Jean. Nada foi gravado.'
     )
   }
+  // 15/11 (rodada 2 de teste da REIN): a QA marcou 10 critérios "nao-provado: não achei a OS… Massa: criar OS em /os/nova" e não criou a OS —
+  // o ambiente da atividade tem cópia própria do banco, criar dado ali é seguro. Recusado UMA vez com a instrução; na segunda, aceita.
+  const semMassa = criteriosNoAmbiente ? naoProvadosPorMassaSemTentativa(a, args, criteriosNoAmbiente) : []
+  if (semMassa.length) {
+    const vezes = contarRecusaIgual(`massa|${a.pasta}|${rodada}|${semMassa.map((c) => c.id).join(',')}`)
+    if (vezes < 2) {
+      return recusa(
+        `${semMassa.map((c) => c.id).join(', ')} ficou "nao-provado" por falta de massa, e você não criou nada nesta rodada. O ambiente da atividade tem cópia própria do banco: criar o dado que falta (a OS, o cliente) pela tela ou por chamar_api (POST) é seguro, e a escrita no legado vai ao Ctrl-e do teste05, que é de teste. ` +
+          'Crie a massa, prove com ela e declare em "dados_criados" (o_que, id, onde). Se criar não é possível (a API recusa, a tela não deixa), repita o veredito com o que o ambiente respondeu no "porque" — na segunda vez ele é aceito. Nada foi gravado.'
+      )
+    }
+  }
   const codigoProvado = args.criterios.filter((c) => c.resultado === 'passou' && provaPorDe(c.id) === 'codigo').map((c) => c.id)
   // B3: os roteiros são conferidos ANTES de gravar qualquer arquivo — roteiro recusado recusa o veredito inteiro, com o que fazer em vez.
   const roteiros = args.roteiros?.length ? validarRoteirosDaQa(a.pasta, args.roteiros) : null
@@ -1043,6 +1056,56 @@ export function tokensGuardados(pastaDaAtividade: string): string[] {
  * por marcador (credencial), e resposta 4xx/5xx ou sem resposta. Chamada recusada antes de sair (ex.: credencial no preview) não grava
  * pasta e não conta.
  */
+/** 15/11: o "porque" de um nao-provado que é falta de massa ("não achei a OS", "Massa: criar OS…", "falta cliente"). */
+export const RE_FALTA_DE_MASSA = /\bmassa\b|n[ãa]o (achei|encontrei|localizei|existe)|sem (a |o |uma |um )?(os|cliente|registro|dado)\b|falta(m)?\s+(d[aeo]s?\s+)?(os|cliente|registro|dado|massa)\b/i
+
+/**
+ * Houve tentativa de CRIAR dado desde que a rodada abriu: uma chamada de API de escrita (POST/PUT/PATCH que não é login) em provas/qa.
+ * A tela não deixa rastro que dê para ler aqui; quem criou por ela declara em `dados_criados`.
+ */
+export function tentouCriarMassa(pastaDaAtividade: string, abertaEm: string | undefined): boolean {
+  const desde = abertaEm ? Date.parse(abertaEm) : NaN
+  const raiz = join(pastaDaAtividade, 'provas', 'qa')
+  let nomes: string[] = []
+  try {
+    nomes = readdirSync(raiz)
+  } catch {
+    return false
+  }
+  for (const nome of nomes) {
+    try {
+      if (!Number.isNaN(desde) && statSync(join(raiz, nome)).mtimeMs < desde) continue
+      const req = JSON.parse(readFileSync(join(raiz, nome, 'requisicao.json'), 'utf8')) as { metodo?: string; url?: string }
+      if (!req.metodo || !/^(POST|PUT|PATCH)$/i.test(req.metodo)) continue
+      if (/\/(sess[ãa]o|session|login|signin|auth|entrar|token)(\/|\?|$)/i.test(req.url ?? '')) continue
+      return true
+    } catch {
+      // pasta que não é de chamada
+    }
+  }
+  return false
+}
+
+/**
+ * Os critérios do ambiente da atividade que o veredito deixa "nao-provado" por falta de massa, numa rodada sem `dados_criados` e sem tentativa
+ * de criar. O techlead que declarou `massa_impossivel` para o critério (massa-do-techlead.json) já disse que não dá: aí não há o que recusar.
+ */
+export function naoProvadosPorMassaSemTentativa(
+  a: { pasta: string; qa?: { rodadaAbertaEm?: string } },
+  args: { criterios: ReadonlyArray<{ id: string; resultado: string; porque?: string }>; dados_criados?: readonly unknown[] },
+  criteriosDoAmbiente: ReadonlySet<string> | readonly string[]
+): Array<{ id: string }> {
+  if (args.dados_criados?.length) return []
+  const doAmbiente = new Set([...criteriosDoAmbiente].map((x) => x.toUpperCase()))
+  const impossiveis = new Set((lerMassaDoTechlead(a.pasta)?.impossivel?.criterios ?? []).map((x) => x.toUpperCase()))
+  const candidatos = args.criterios.filter((c) => {
+    const id = c.id.trim().toUpperCase()
+    return c.resultado === 'nao-provado' && RE_FALTA_DE_MASSA.test(c.porque ?? '') && doAmbiente.has(id) && !impossiveis.has(id)
+  })
+  if (!candidatos.length || tentouCriarMassa(a.pasta, a.qa?.rodadaAbertaEm)) return []
+  return candidatos
+}
+
 export function tentativasDeSessaoQueFalharam(pastaDaAtividade: string): string[] {
   const raiz = join(pastaDaAtividade, 'provas', 'qa')
   let nomes: string[] = []
