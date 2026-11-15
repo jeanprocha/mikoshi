@@ -9,7 +9,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 
-export type AmbienteForaDaBase = { ambiente: string; base: string; em: string; atividade: string; saida: string }
+/** `tipo: 'publicacao'` (15/11, etapa 3b): a publicação da homologação depois do merge falhou — o ambiente tem o build de ANTES do merge. Ausente: a volta do git à base. */
+export type AmbienteForaDaBase = { ambiente: string; base: string; em: string; atividade: string; saida: string; tipo?: 'publicacao' }
 
 /** O arquivo da lista, oculto na raiz das atividades (os laços `for d in *` de lá não o veem). */
 export function arquivoDosAmbientesForaDaBase(home: string): string {
@@ -65,9 +66,10 @@ export function limparAmbienteForaDaBase(home: string, apelido: string, ambiente
 export function avisoDosAmbientesForaDaBase(registros: readonly AmbienteForaDaBase[]): string {
   if (!registros.length) return ''
   return registros
-    .map(
-      (r) =>
-        `⚠ **${r.ambiente} fora da \`${r.base}\`** desde ${r.em.slice(0, 16).replace('T', ' ')}Z (atividade ${r.atividade}): a volta à base falhou e o git do servidor não está no merge. O que está no ar pode não ser o que a base tem — confira com \`consultar_ambiente\` (\`git status\`, \`git log -1\`) antes de contar com ele, e acerte com \`git checkout -f -B ${r.base} origin/${r.base}\` num plano de publicação.`
+    .map((r) =>
+      r.tipo === 'publicacao'
+        ? `⚠ **${r.ambiente} fora da \`${r.base}\`** desde ${r.em.slice(0, 16).replace('T', ' ')}Z (atividade ${r.atividade}): o merge entrou na base, mas a publicação depois dele não foi concluída, e o ambiente ficou com o build de antes (ou parcial, se a volta pelo backup falhou). O defeito vira atividade nova — o merge já foi feito. Confira com \`consultar_ambiente\` o que está no ar antes de provar contra ele: ${r.saida.slice(0, 300)}`
+        : `⚠ **${r.ambiente} fora da \`${r.base}\`** desde ${r.em.slice(0, 16).replace('T', ' ')}Z (atividade ${r.atividade}): a volta à base falhou e o git do servidor não está no merge. O que está no ar pode não ser o que a base tem — confira com \`consultar_ambiente\` (\`git status\`, \`git log -1\`) antes de contar com ele, e acerte com \`git checkout -f -B ${r.base} origin/${r.base}\` num plano de publicação.`
     )
     .join('\n')
 }

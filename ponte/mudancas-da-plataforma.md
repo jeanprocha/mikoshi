@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 10:03
+Nos repositórios cobertos pelo ambiente da atividade, o ok do merge também publica a homologação, depois do merge e a partir da base (build, envio, troca por pasta, conferência), sem cartão; o cartão do merge lista o que será publicado. Falhou: a homologação volta pelo backup, fica fora da base, com alerta no boletim, e o defeito vira atividade nova. A volta do teste05 segue com o cartão de hoje; "prod" sempre com cartão.
+
 ## 2026-11-15 08:38
 Depois de cada fase de código a plataforma roda o ensaio de API no ambiente da atividade (as rotas das linhas `ensaio:` e `depois:` do comoProvar): 5xx ou ambiente que não sobe volta ao dev na mesma fase. A linha opcional `depois: MÉTODO rota → status` fixa o status esperado. A QA tem sessão de Api no preview: `chamar_api` numa URL do preview já vai autenticado.
 

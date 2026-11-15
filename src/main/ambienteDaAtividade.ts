@@ -311,6 +311,177 @@ export async function esperarAmbiente(
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// Etapa 3b (15/11): a publicação na homologação DEPOIS do merge, a partir da base mergeada, num clique só. O ok do merge cobre a publicação
+// (o cartão a lista); a volta do teste05 à base segue com a autorização de hoje; ambiente com "prod" no nome pede cartão sempre. Regras puras:
+// quem executa é `concluir_atividade` (arquiteta.ts), pelo mesmo `publicarNoAmbienteComOk` de sempre.
+
+/** O que autoriza uma publicação sem cartão: o ok do plano (04/11), o ok do merge (3b) ou nada (pergunta ao Jean). */
+export type OrigemDaAutorizacao = 'plano' | 'merge'
+
+const ESTADOS_ANTES_DO_OK_DO_PLANO = ['recebida', 'spec', 'plano', 'aguardando-ok']
+
+/**
+ * A publicação dispensa o cartão? Só em ambiente de teste marcado na ficha (`publicaNoOkDoPlano`), nunca com "prod" no nome (a ficha já o
+ * ignora; aqui a régua é repetida de propósito). `aposOMerge` só o `concluir_atividade` passa, para a publicação da homologação: a volta do
+ * teste05 NÃO passa e fica com a regra de hoje (ok do plano, ou cartão próprio quando a ficha não marca).
+ */
+export function origemDaAutorizacaoDaPublicacao(args: { publicaNoOkDoPlano: boolean; ambiente: string; temAtividade: boolean; estado?: string; aposOMerge?: boolean }): OrigemDaAutorizacao | null {
+  if (!args.publicaNoOkDoPlano || !args.temAtividade || /prod/i.test(args.ambiente)) return null
+  if (args.aposOMerge) return 'merge'
+  return ESTADOS_ANTES_DO_OK_DO_PLANO.includes(args.estado ?? '') ? null : 'plano'
+}
+
+export type RepositorioMergeado = { repositorio: string; base: string; sha: string }
+export type PublicacaoDaHomologacao = { ambiente: string; repositorios: RepositorioMergeado[] }
+
+type PassoDaFicha = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
+type ConferenciaDaFicha = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
+export type FichaDaPublicacaoPosMerge = {
+  publicaNoOkDoPlano?: boolean
+  publicacao?: { repositorios?: readonly string[]; build?: Readonly<Record<string, string>>; aposMerge?: { passos: PassoDaFicha[]; conferir: ConferenciaDaFicha[]; voltar?: PassoDaFicha[] } }
+}
+
+/**
+ * Os ambientes (fora os de produção) que a publicação depois do merge atinge: os que a ficha liga a um repositório coberto que entrou no merge.
+ * Cada ambiente leva só os repositórios mergeados que ele serve.
+ */
+export function publicacoesDepoisDoMerge(mergeados: readonly RepositorioMergeado[], cobertos: readonly string[], ambientes: Readonly<Record<string, FichaDaPublicacaoPosMerge | undefined>>): PublicacaoDaHomologacao[] {
+  const dosCobertos = mergeados.filter((m) => cobertos.includes(m.repositorio))
+  if (!dosCobertos.length) return []
+  const saida: PublicacaoDaHomologacao[] = []
+  for (const [ambiente, ficha] of Object.entries(ambientes)) {
+    if (/prod/i.test(ambiente)) continue
+    const servidos = ficha?.publicacao?.repositorios ?? []
+    const dele = dosCobertos.filter((m) => servidos.includes(m.repositorio))
+    if (dele.length) saida.push({ ambiente, repositorios: dele })
+  }
+  return saida
+}
+
+/** Troca `{sha7:Repo}`, `{sha:Repo}`, `{sha7}`, `{sha}` e `{base}`; devolve o que ficou sem resolver (para recusar, não publicar um texto torto). */
+export function preencherDoMerge(texto: string, repositorios: readonly RepositorioMergeado[]): { texto: string; faltou: string[] } {
+  const faltou: string[] = []
+  const unico = repositorios.length === 1 ? repositorios[0]! : null
+  const saida = texto.replace(/\{(sha7|sha|base)(?::([^}]+))?\}/g, (inteiro, campo: string, repo?: string) => {
+    const r = repo ? repositorios.find((x) => x.repositorio === repo) : unico
+    if (!r) {
+      faltou.push(inteiro)
+      return inteiro
+    }
+    return campo === 'base' ? r.base : campo === 'sha' ? r.sha : r.sha.slice(0, 7)
+  })
+  return { texto: saida, faltou }
+}
+
+type PassoDaPublicacaoPosMerge = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
+export type PlanoDaPublicacaoPosMerge = {
+  ambiente: string
+  porque: string
+  passos: Array<PassoDaPublicacaoPosMerge | { tipo: 'build'; repositorio: string; comando: string }>
+  conferir: ConferenciaDaFicha[]
+  /** O plano que desfaz a troca (os `mv` do backup), quando a ficha o declara. */
+  voltar?: PassoDaPublicacaoPosMerge[]
+}
+
+/**
+ * O plano da publicação depois do merge: o build de cada repositório mergeado (o comando EXATO da ficha), depois os passos e a conferência
+ * que a ficha declara em `publicacao.aposMerge`. Sem a declaração a plataforma não inventa passo: `ok: false` com o que falta.
+ */
+export function planoDePublicarDepoisDoMerge(p: PublicacaoDaHomologacao, ficha: FichaDaPublicacaoPosMerge | undefined): { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string } {
+  const decl = ficha?.publicacao?.aposMerge
+  if (!decl) return { ok: false, motivo: `a ficha de "${p.ambiente}" não declara \`publicacao.aposMerge\` (os passos de envio, troca por pasta e conferência para depois do merge); a plataforma não inventa passo de publicação` }
+  const problemas: string[] = []
+  const trocar = (t: string): string => {
+    const r = preencherDoMerge(t, p.repositorios)
+    problemas.push(...r.faltou)
+    return r.texto
+  }
+  const builds = p.repositorios.flatMap((r) => {
+    const comando = ficha?.publicacao?.build?.[r.repositorio]
+    return comando ? [{ tipo: 'build' as const, repositorio: r.repositorio, comando }] : []
+  })
+  const passo = (x: PassoDaFicha): PassoDaPublicacaoPosMerge => (x.tipo === 'comando' ? { tipo: 'comando', comando: trocar(x.comando) } : { tipo: 'enviar', origem: trocar(x.origem), destino: trocar(x.destino) })
+  const passos = [...builds, ...decl.passos.map(passo)]
+  const conferir = decl.conferir.map((c) => ({ ...c, ...(c.comando ? { comando: trocar(c.comando) } : {}), ...(c.url ? { url: trocar(c.url) } : {}), ...(c.esperado_texto ? { esperado_texto: trocar(c.esperado_texto) } : {}) }))
+  const voltar = decl.voltar?.map(passo)
+  if (problemas.length) return { ok: false, motivo: `a ficha de "${p.ambiente}" usa ${[...new Set(problemas)].join(', ')} em \`publicacao.aposMerge\`, e o merge não tem esse repositório (ou há mais de um e o texto não diz qual: use \`{sha7:Repo}\`)` }
+  const lista = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` (${r.sha.slice(0, 7)})`).join(', ')
+  const porque = `Ok do merge: publico em ${p.ambiente} a partir da base mergeada — ${lista}. Build, envio, troca por pasta e conferência da ficha; falhando, o ambiente volta pelo backup da troca e fica registrado fora da base.`
+  return { ok: true, plano: { ambiente: p.ambiente, porque: porque.slice(0, 600), passos, conferir, ...(voltar?.length ? { voltar } : {}) } }
+}
+
+export type DepsDaPublicacaoPosMerge = {
+  ficha: (ambiente: string) => FichaDaPublicacaoPosMerge | undefined
+  /** O commit em que o clone do repositório está agora (`git rev-parse HEAD`); `null` se não dá para ler. */
+  cabecaDoClone: (repositorio: string) => string | null
+  /** Roda o plano pelo `publicarNoAmbienteComOk` (com o ok do merge como autorização); `erro` = a ferramenta recusou ou o plano falhou/foi negado. */
+  publicar: (plano: { ambiente: string; porque: string; passos: PlanoDaPublicacaoPosMerge['passos']; conferir: ConferenciaDaFicha[] }) => Promise<{ saida: string; erro: boolean }>
+  registrarForaDaBase: (ambiente: string, base: string, saida: string) => void
+  registrarNaBase: (ambiente: string) => void
+  truncar: (texto: string, limite: number) => string
+}
+
+/** A saída que diz que o plano não terminou provado, mesmo quando a ferramenta não marcou erro (passo que falhou, conferência vermelha, Jean que negou). */
+export const SAIDA_DE_PUBLICACAO_QUE_FALHOU = /\bFALHOU\b|NÃO RODOU|NÃO aprovou|NÃO está provada/
+
+/**
+ * A publicação da homologação depois do merge, do começo ao boletim. Qualquer coisa que não termine provada — ficha sem `aposMerge`, clone fora do
+ * commit do merge, plano recusado, passo ou conferência que falha, Jean que não aprova — registra o ambiente fora da base (alerta no topo do boletim)
+ * e, se a ficha declara `voltar`, devolve a homologação pelo backup da troca por pasta. O merge já foi feito: o defeito vira atividade nova.
+ */
+export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: DepsDaPublicacaoPosMerge): Promise<string> {
+  const base = p.repositorios[0]?.base ?? ''
+  const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.sha.slice(0, 7)}\``).join(', ')
+  const fora = (porque: string): string => {
+    deps.registrarForaDaBase(p.ambiente, base, deps.truncar(porque, 400))
+    return `\n\n**⚠ ${p.ambiente} NÃO foi publicado a partir da \`${base}\`** (${quem}) — o merge já entrou, e o ambiente continua com o build de antes. O defeito vira atividade nova.\n${deps.truncar(porque, 1500)}`
+  }
+  const montado = planoDePublicarDepoisDoMerge(p, deps.ficha(p.ambiente))
+  if (!montado.ok) return fora(montado.motivo)
+  // "A partir da base mergeada": o clone onde o build roda tem de estar no commit que entrou na base (no fast-forward é o tip da branch da atividade).
+  for (const r of p.repositorios) {
+    const cabeca = deps.cabecaDoClone(r.repositorio)
+    if (cabeca !== r.sha) return fora(`o clone de ${r.repositorio} não está no commit do merge (${r.sha.slice(0, 7)}; está em ${cabeca ? cabeca.slice(0, 7) : 'lugar nenhum que eu consiga ler'}), então não construí o build dele. Nada foi enviado ao ${p.ambiente}.`)
+  }
+  const { plano } = montado
+  const r = await deps.publicar({ ambiente: plano.ambiente, porque: plano.porque, passos: plano.passos, conferir: plano.conferir })
+  if (!(r.erro || SAIDA_DE_PUBLICACAO_QUE_FALHOU.test(r.saida))) {
+    deps.registrarNaBase(p.ambiente)
+    return `\n\n**${p.ambiente} igual à \`${base}\`** (${quem}) — publicado a partir da base mergeada, pelo ok do merge: ${deps.truncar(r.saida, 1500)}`
+  }
+  let volta: string
+  if (plano.voltar?.length) {
+    const v = await deps.publicar({ ambiente: plano.ambiente, porque: `Volto o ${plano.ambiente} pelo backup da troca por pasta: a publicação depois do merge de ${quem} falhou.`, passos: plano.voltar, conferir: [] })
+    volta = v.erro || SAIDA_DE_PUBLICACAO_QUE_FALHOU.test(v.saida) ? `\n\nA volta pelo backup da troca por pasta TAMBÉM falhou — o ${p.ambiente} pode estar parcial: ${deps.truncar(v.saida, 600)}` : `\n\nA volta pelo backup da troca por pasta rodou: o ${p.ambiente} ficou no build de antes do merge.`
+  } else {
+    volta = '\n\nA ficha não declara `publicacao.aposMerge.voltar`: nada foi desfeito sozinho; o backup da troca por pasta está no servidor.'
+  }
+  return fora(`${deps.truncar(r.saida, 700)}${volta}`)
+}
+
+/** O cartão do merge lista o que será publicado com o ok dele: repositório, ambiente, build e conferência. Vazio sem publicação. */
+export function blocoDoCartaoDoMergeComAPublicacao(
+  publicacoes: ReadonlyArray<{ publicacao: PublicacaoDaHomologacao; plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }; autorizada: boolean }>
+): string {
+  if (!publicacoes.length) return ''
+  const linhas = publicacoes.map(({ publicacao: p, plano, autorizada }) => {
+    const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` ← \`${r.sha.slice(0, 7)}\``).join(', ')
+    if (!plano.ok) return `- ${quem} → \`${p.ambiente}\`: **não publico** — ${plano.motivo}.`
+    const pl = plano.plano
+    const builds = pl.passos.filter((x): x is { tipo: 'build'; repositorio: string; comando: string } => x.tipo === 'build')
+    const envios = pl.passos.filter((x) => x.tipo === 'enviar').length
+    const outros = pl.passos.filter((x) => x.tipo === 'comando').length
+    const partes = [
+      builds.length ? `build (${builds.map((b) => `${b.repositorio}: \`${b.comando}\``).join('; ')})` : 'sem build',
+      `${envios} envio(s), ${outros} comando(s) de troca`,
+      pl.conferir.length ? `${pl.conferir.length} conferência(s) (${pl.conferir.map((c) => `\`${(c.comando ?? c.url ?? '').slice(0, 70)}\``).join(', ')})` : 'sem conferência'
+    ]
+    return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}`
+  })
+  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só; a volta do teste05 à base segue com o cartão próprio):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 // O controlador do ciclo
 
 export type ResultadoDaSubida = { ok: true; preview: PreviewVivo; origens: string[]; reiniciado: boolean; repositorio?: string } | { ok: false; motivo: string }

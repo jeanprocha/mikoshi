@@ -31,7 +31,20 @@ export type PublicacaoDaFicha = {
    * publicação própria não passa à QA (`publicacaoDefasada`).
    */
   repositorios?: string[]
+  /**
+   * 15/11 (etapa 3b do ambiente por atividade): o plano que a PLATAFORMA roda depois do ok do merge, a partir da base mergeada, nos
+   * repositórios cobertos pelo ambiente da atividade. O build vem de `build` (um passo por repositório mergeado); aqui o projeto declara o
+   * resto — envio, troca por pasta, conferência — como dado, porque a receita em prosa não se executa. Os textos aceitam `{sha7:Repo}`,
+   * `{sha:Repo}` (o commit do merge de cada repositório), `{sha7}`/`{sha}` (quando só um repositório entrou no merge) e `{base}`.
+   * `voltar`: os passos que devolvem o ambiente ao estado de antes (os `mv` do backup da troca por pasta) se a publicação falhar.
+   * Ausente: a plataforma NÃO publica depois do merge (diz que a ficha não declara o plano), como antes da 3b.
+   */
+  aposMerge?: PlanoDaFichaAposOMerge
 }
+
+export type PassoDaFichaAposOMerge = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
+export type ConferenciaDaFichaAposOMerge = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
+export type PlanoDaFichaAposOMerge = { passos: PassoDaFichaAposOMerge[]; conferir: ConferenciaDaFichaAposOMerge[]; voltar?: PassoDaFichaAposOMerge[] }
 
 /** Pasta de backup de publicação: `.pub30a`, `.anterior`, `.anterior-2026…`, `.bak`, `.backup-x`, `.old`. */
 export const BACKUP_DE_PUBLICACAO = /\.(?:pub[\w-]*|anterior[\w.-]*|bak|backup[\w.-]*|old)\/?$/i

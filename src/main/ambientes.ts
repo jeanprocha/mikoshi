@@ -25,7 +25,7 @@ import { join } from 'path'
 import { tokenizar } from './comando'
 import { decidir, type Decisao } from './envelope'
 import { pastaIA } from './pastaIA'
-import type { PublicacaoDaFicha } from './receitaDePublicacao'
+import type { PassoDaFichaAposOMerge, PlanoDaFichaAposOMerge, ConferenciaDaFichaAposOMerge, PublicacaoDaFicha } from './receitaDePublicacao'
 export type { PublicacaoDaFicha } from './receitaDePublicacao'
 
 export type Ambiente = {
@@ -316,8 +316,30 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
     if (p.repositorios !== undefined && (!Array.isArray(p.repositorios) || p.repositorios.some((x) => typeof x !== 'string' || !x.trim()))) {
       throw new Error(`${onde}.repositorios precisa ser a lista dos repositórios do projeto que este ambiente serve (nomes, texto)`)
     }
+    // 15/11 (etapa 3b): o plano depois do merge, como dado. Passo é `comando` ou `enviar`; o build vem de `build` (a plataforma o acrescenta).
+    let aposMerge: PlanoDaFichaAposOMerge | undefined
+    if (p.aposMerge !== undefined) {
+      const m = p.aposMerge as Record<string, unknown> | null
+      const onde2 = `${onde}.aposMerge`
+      if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Error(`${onde2} precisa ser um objeto com "passos" e "conferir"`)
+      const passosDe = (lista: unknown, campo: string): PassoDaFichaAposOMerge[] => {
+        if (!Array.isArray(lista) || !lista.length) throw new Error(`${onde2}.${campo} precisa ser uma lista de passos (ao menos um)`)
+        return lista.map((x, i) => {
+          const o = x as Record<string, unknown> | null
+          if (o && o.tipo === 'comando' && typeof o.comando === 'string' && o.comando.trim()) return { tipo: 'comando' as const, comando: o.comando }
+          if (o && o.tipo === 'enviar' && typeof o.origem === 'string' && o.origem.trim() && typeof o.destino === 'string' && o.destino.trim()) return { tipo: 'enviar' as const, origem: o.origem, destino: o.destino }
+          throw new Error(`${onde2}.${campo}[${i}] precisa ser {tipo:'comando', comando} ou {tipo:'enviar', origem, destino}`)
+        })
+      }
+      const conferir = m.conferir === undefined ? [] : m.conferir
+      if (!Array.isArray(conferir) || conferir.some((c) => !c || typeof c !== 'object' || (typeof (c as Record<string, unknown>).comando !== 'string' && typeof (c as Record<string, unknown>).url !== 'string'))) {
+        throw new Error(`${onde2}.conferir precisa ser uma lista de conferências, cada uma com "comando" ou "url"`)
+      }
+      aposMerge = { passos: passosDe(m.passos, 'passos'), conferir: conferir as ConferenciaDaFichaAposOMerge[], ...(m.voltar !== undefined ? { voltar: passosDe(m.voltar, 'voltar') } : {}) }
+    }
     publicacao = {
       receita: p.receita as string[],
+      ...(aposMerge ? { aposMerge } : {}),
       ...(p.build ? { build: p.build as Record<string, string> } : {}),
       ...(p.naoTocar ? { naoTocar: p.naoTocar as string[] } : {}),
       ...(p.git === 'nunca' ? { git: 'nunca' as const } : {}),

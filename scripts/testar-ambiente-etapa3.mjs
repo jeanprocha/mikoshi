@@ -12,6 +12,8 @@
  *  (5) o veredito grava a foto do ambiente; código que muda depois invalida a prova dos critérios afetados, e a conclusão os cobra;
  *  (6) a atividade mista: o legado é publicado primeiro, o ambiente cobre o resto;
  *  (7) a fiação (arquiteta.ts: os três pontos do plano, o concluir, o ctx) e o projeto sem o campo, que não muda.
+ *  (8) etapa 3b: a publicação na homologação DEPOIS do merge, pelo ok do merge (sem cartão; "prod" sempre com cartão; a volta do teste05 segue com a regra de hoje;
+ *      o cartão do merge a lista; a falha registra o ambiente fora da base, com a volta pelo backup; repositório não coberto não muda).
  * Nada aqui sobe preview: o registro do ambiente é escrito à mão e o subidor nunca roda.
  */
 import { buildSync } from 'esbuild'
@@ -342,10 +344,143 @@ console.log('\n(7) a fiação e o projeto sem o campo')
   ok('a entrega à QA e o aviso por fase leem a regra do que está no ar sem as fases cobertas', (tec.match(/fasesForaDoAmbiente\(/g) ?? []).length === 2)
   ok('o veredito da QA grava a foto e filtra os critérios do ambiente', qaSrc.includes('fotoDaProva(lerRegistroDoAmbiente(a.pasta))') && qaSrc.includes('criteriosDoAmbiente('))
   ok('as descrições de definir_fases e entregar_para_qa dizem a regra em uma frase', /COBERTO pelo ambiente da atividade: o plano não leva fase de publicação na homologação nem de build/.test(desc) && /Em repositório COBERTO pelo ambiente da atividade a entrega exige o ambiente de pé/.test(desc))
-  ok('NÃO há publicação depois do merge nesta etapa (é a 3b): o concluir não publica na homologação', !/publicarNaHomologacaoDepoisDoMerge|publicarDepoisDoMerge/.test(arq))
+  ok('a publicação depois do merge é a 3b (seção 8): o plano da 3a continua sem fase de publicação na homologação', arq.includes('publicarHomologacaoDepoisDoMerge') && arq.includes('recusaDePublicacaoDeRepositorioCoberto(fases'))
   ok('NÃO mexe no banco do preview (3c)', !/bancoDoPreview|copiaDoBanco/i.test(readFileSync(join(process.cwd(), 'src', 'main', 'ambienteDaAtividade.ts'), 'utf8')))
   const semCampo = M.fasesForaDoAmbiente([{ numero: 1, repositorio: 'x' }], null)
   ok('projeto sem o campo: nenhuma das regras novas age (cobertura nula)', semCampo.length === 1 && M.recusaDePublicacaoDeRepositorioCoberto([faseDePublicar(1, 'Publicar na homologação', 'Publicar na homologação.')], FICHA, []) === '')
+}
+
+console.log('\n(8) etapa 3b: a publicação na homologação depois do merge, pelo ok do merge')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const F = await empacotar('src/main/ambientesForaDaBase.ts', 'fora.mjs')
+  const AM = await empacotar('src/main/ambientes.ts', 'ambientes.mjs')
+  const SHA_API = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
+  const SHA_WEB = '9f8e7d6c5b4a39281706f5e4d3c2b1a098765432'
+  const mergeados = [
+    { repositorio: 'Ctrle7Api', base: '6.6.0.1', sha: SHA_API },
+    { repositorio: 'Ctrle7Web', base: '6.6.0.1', sha: SHA_WEB },
+    { repositorio: 'Ctrle', base: '6.6.0.1', sha: 'ffffffffffffffffffffffffffffffffffffffff' }
+  ]
+  const aposMerge = {
+    passos: [
+      { tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/srv/api/app.novo' },
+      { tipo: 'comando', comando: 'mv /srv/api/app /srv/api/app.pub31' },
+      { tipo: 'comando', comando: 'mv /srv/api/app.novo /srv/api/app' }
+    ],
+    conferir: [{ comando: 'cat /srv/api/COMMIT.txt', esperado_texto: '{sha7:Ctrle7Api}' }],
+    voltar: [{ tipo: 'comando', comando: 'mv /srv/api/app.pub31 /srv/api/app' }]
+  }
+  const ambientes = {
+    homologacao: { publicaNoOkDoPlano: true, publicacao: { receita: ['x'], repositorios: ['Ctrle7Api', 'Ctrle7Web'], build: { Ctrle7Web: 'npm run build' }, aposMerge } },
+    teste05: { publicaNoOkDoPlano: true, publicacao: { receita: ['y'], repositorios: ['Ctrle'] } },
+    producao: { publicaNoOkDoPlano: true, publicacao: { receita: ['z'], repositorios: ['Ctrle7Api'], aposMerge } }
+  }
+
+  // --- o que o ok do merge publica, e a autorização
+  const pubs = M.publicacoesDepoisDoMerge(mergeados, COBERTOS, ambientes)
+  ok('o merge dos cobertos publica na homologação (só ela: o legado é do teste05; "prod" fica de fora)', pubs.length === 1 && pubs[0].ambiente === 'homologacao' && pubs[0].repositorios.map((r) => r.repositorio).join() === 'Ctrle7Api,Ctrle7Web', JSON.stringify(pubs))
+  ok('repositório não coberto (o legado): nada a publicar pelo ok do merge — comportamento de hoje', M.publicacoesDepoisDoMerge([mergeados[2]], COBERTOS, ambientes).length === 0 && M.publicacoesDepoisDoMerge(mergeados, [], ambientes).length === 0)
+  const aut = (extra) => M.origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: true, ambiente: 'homologacao', temAtividade: true, estado: 'aguardando-merge', ...extra })
+  ok('o ok do merge publica a homologação sem cartão', aut({ aposOMerge: true }) === 'merge')
+  ok('a volta do teste05 (sem o ok do merge) segue com a regra de hoje: ok do plano se a ficha marca, cartão se não', aut({ ambiente: 'teste05' }) === 'plano' && M.origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: false, ambiente: 'teste05', temAtividade: true, estado: 'aguardando-merge' }) === null)
+  ok('o ok do merge sem a marca da ficha pede cartão próprio', M.origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: false, ambiente: 'homologacao', temAtividade: true, aposOMerge: true }) === null)
+  ok('"prod" pede cartão sempre, com o ok do merge ou do plano', aut({ ambiente: 'producao', aposOMerge: true }) === null && aut({ ambiente: 'api-prod' }) === null && aut({ ambiente: 'Producao-PROD', aposOMerge: true }) === null)
+  ok('antes do ok do plano, sem o ok do merge: cartão (como era)', aut({ estado: 'plano' }) === null && aut({ estado: 'aguardando-ok' }) === null)
+  ok('sem atividade ativa: cartão', aut({ aposOMerge: true, temAtividade: false }) === null)
+  ok('o registro diz "Ok do merge" (e continua "Ok herdado do plano" / "Resposta do Jean")', A.tituloDaRespostaDaPublicacao(false, true) === 'Ok do merge' && A.tituloDaRespostaDaPublicacao(true) === 'Ok herdado do plano' && A.tituloDaRespostaDaPublicacao(false) === 'Resposta do Jean')
+  const rodou = { ok: true, passos: [{ n: 1, tipo: 'comando', rotulo: 'x', estado: 'rodou', ok: true, saida: '', duracaoMs: 10 }], conferencias: [] }
+  ok('o resultado diz "pelo ok do merge"', /pelo ok do merge/.test(A.textoDoResultadoDaPublicacao('homologacao', rodou, 'merge')) && /pelo ok do plano/.test(A.textoDoResultadoDaPublicacao('homologacao', rodou, true)))
+
+  // --- o plano montado: build a partir da ficha, passos e conferência com o commit do merge
+  const plano = M.planoDePublicarDepoisDoMerge(pubs[0], ambientes.homologacao)
+  ok('o plano: build do Web (comando exato da ficha) antes do envio, da troca por pasta e da conferência', plano.ok && plano.plano.passos[0].tipo === 'build' && plano.plano.passos[0].repositorio === 'Ctrle7Web' && plano.plano.passos[0].comando === 'npm run build' && plano.plano.passos.length === 4 && plano.plano.passos[1].tipo === 'enviar', JSON.stringify(plano))
+  ok('a conferência leva o commit do merge de cada repositório (`{sha7:Repo}`)', plano.ok && plano.plano.conferir[0].esperado_texto === SHA_API.slice(0, 7))
+  ok('o plano diz o porquê com "Ok do merge" e cabe no teto do porquê (600)', plano.ok && plano.plano.porque.startsWith('Ok do merge') && plano.plano.porque.length <= 600 && plano.plano.porque.length >= 10)
+  ok('a ficha declara a volta pelo backup, e ela vai no plano', plano.ok && plano.plano.voltar?.length === 1)
+  ok('sem `aposMerge` na ficha: a plataforma não inventa passo', M.planoDePublicarDepoisDoMerge(pubs[0], { publicacao: { build: { Ctrle7Web: 'npm run build' } } }).ok === false)
+  const torta = M.planoDePublicarDepoisDoMerge(pubs[0], { publicacao: { aposMerge: { passos: [{ tipo: 'comando', comando: 'echo {sha7}' }], conferir: [] } } })
+  ok('`{sha7}` sem repositório com dois repositórios no merge: recusa em vez de publicar texto torto', torta.ok === false && /sha7/.test(torta.motivo), JSON.stringify(torta))
+  const umSo = M.planoDePublicarDepoisDoMerge({ ambiente: 'homologacao', repositorios: [mergeados[0]] }, { publicacao: { aposMerge: { passos: [{ tipo: 'comando', comando: 'echo {sha7} {base}' }], conferir: [] } } })
+  ok('`{sha7}` e `{base}` valem quando só um repositório entrou no merge', umSo.ok && umSo.plano.passos[0].comando === `echo ${SHA_API.slice(0, 7)} 6.6.0.1`)
+
+  // --- o cartão do merge lista o que será publicado
+  const bloco = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: true }])
+  ok('o cartão do merge lista repositório, ambiente, build e conferência', bloco.includes('Ctrle7Api') && bloco.includes('Ctrle7Web') && bloco.includes('`homologacao`') && bloco.includes('npm run build') && bloco.includes('cat /srv/api/COMMIT.txt') && bloco.includes(SHA_API.slice(0, 7)), bloco)
+  ok('...diz que é um clique só, que a volta do teste05 segue com o cartão próprio e o que acontece se falhar', /um clique só/.test(bloco) && /volta do teste05 à base segue com o cartão próprio/.test(bloco) && /fora da base/.test(bloco))
+  ok('...e avisa quando uma publicação pedirá cartão à parte (ficha sem a marca)', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: false }]).includes('cartão à parte'))
+  ok('...e sem publicação não acrescenta nada ao cartão', M.blocoDoCartaoDoMergeComAPublicacao([]) === '')
+  ok('...e a ficha sem o plano aparece no cartão como "não publico", com o motivo', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano: M.planoDePublicarDepoisDoMerge(pubs[0], {}), autorizada: true }]).includes('não publico'))
+  const avisoPlano = A.avisoDePublicacaoNoOk([{ tipo: 'ambiente' }], () => ambientes, COBERTOS)
+  ok('o aviso "sem novo cartão" sai do cartão do plano para o ambiente que só serve repositório coberto, e fica para o legado', !avisoPlano.includes('homologacao') && avisoPlano.includes('teste05'), avisoPlano)
+
+  // --- a publicação ponta a ponta, com o ambiente e a publicação falsos
+  const roda = async (opcoes = {}) => {
+    const reg = { fora: [], na: [], publicadas: [] }
+    const deps = {
+      ficha: (amb) => ambientes[amb],
+      cabecaDoClone: (repo) => opcoes.cabeca?.(repo) ?? mergeados.find((m) => m.repositorio === repo)?.sha ?? null,
+      publicar: async (p) => {
+        reg.publicadas.push(p)
+        return p.passos.some((x) => x.comando?.startsWith('mv /srv/api/app.pub31')) ? (opcoes.voltar ?? { saida: 'Os 1 passos rodaram, pelo ok do merge.', erro: false }) : (opcoes.publicar ?? { saida: 'Os 4 passos rodaram, pelo ok do merge.\nTodas as conferências passaram: a publicação está provada.', erro: false })
+      },
+      registrarForaDaBase: (amb, base, saida) => reg.fora.push({ amb, base, saida }),
+      registrarNaBase: (amb) => reg.na.push(amb),
+      truncar: (t, n) => (t.length > n ? t.slice(0, n) : t)
+    }
+    return { texto: await M.publicarDepoisDoMerge(pubs[0], deps), reg }
+  }
+  const bom = await roda()
+  ok('o ok do merge publica na homologação a partir da base: um plano, o build dentro, e o ambiente sai da lista de fora da base', bom.reg.publicadas.length === 1 && bom.reg.publicadas[0].ambiente === 'homologacao' && bom.reg.publicadas[0].passos[0].tipo === 'build' && bom.reg.na.join() === 'homologacao' && bom.reg.fora.length === 0, JSON.stringify(bom.reg))
+  ok('...e o fechamento mostra a homologação igual à base, com o commit', /homologacao igual à `6\.6\.0\.1`/.test(bom.texto) && bom.texto.includes(SHA_API.slice(0, 7)), bom.texto)
+  const ruim = await roda({ publicar: { saida: 'O plano PAROU no passo 3. Rodaram 2 de 4, o passo 3 FALHOU e 1 não rodaram.', erro: true } })
+  ok('a falha da publicação registra o ambiente fora da base, com a homologação no backup (a volta da ficha roda)', ruim.reg.fora.length === 1 && ruim.reg.fora[0].amb === 'homologacao' && ruim.reg.fora[0].base === '6.6.0.1' && ruim.reg.publicadas.length === 2 && ruim.reg.publicadas[1].passos[0].comando === 'mv /srv/api/app.pub31 /srv/api/app' && ruim.reg.na.length === 0, JSON.stringify(ruim.reg))
+  ok('...e o boletim diz que não foi publicado, que a volta rodou e que o defeito vira atividade nova', /NÃO foi publicado/.test(ruim.texto) && /volta pelo backup da troca por pasta rodou/.test(ruim.texto) && /atividade nova/.test(ruim.texto), ruim.texto)
+  const semErro = await roda({ publicar: { saida: 'Os passos rodaram, MAS alguma conferência FALHOU: a publicação NÃO está provada.', erro: false } })
+  ok('conferência vermelha sem erro da ferramenta também é falha (o ambiente fica fora da base)', semErro.reg.fora.length === 1 && semErro.reg.na.length === 0)
+  const negou = await roda({ publicar: { saida: 'O Jean NÃO aprovou; nada rodou.', erro: false } })
+  ok('cartão negado (ficha sem a marca): nada publicado, ambiente fora da base', negou.reg.fora.length === 1 && negou.reg.na.length === 0)
+  const voltaFalha = await roda({ publicar: { saida: 'O plano PAROU no passo 2 ... FALHOU', erro: true }, voltar: { saida: 'passo 1 FALHOU', erro: true } })
+  ok('a volta que também falha vira alerta de ambiente parcial', /TAMBÉM falhou/.test(voltaFalha.texto) && voltaFalha.reg.fora.length === 1)
+  const clone = await roda({ cabeca: () => 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' })
+  ok('clone fora do commit do merge: não publica (nada enviado), registra fora da base', clone.reg.publicadas.length === 0 && clone.reg.fora.length === 1 && /não está no commit do merge/.test(clone.texto))
+  const semFicha = await M.publicarDepoisDoMerge(pubs[0], { ficha: () => ({ publicacao: {} }), cabecaDoClone: () => SHA_API, publicar: async () => ({ saida: '', erro: false }), registrarForaDaBase: () => {}, registrarNaBase: () => {}, truncar: (t) => t })
+  ok('ficha sem `aposMerge`: não publica e diz por quê', /aposMerge/.test(semFicha) && /NÃO foi publicado/.test(semFicha))
+  const semVoltar = await M.publicarDepoisDoMerge(pubs[0], { ficha: () => ({ publicacao: { repositorios: ['Ctrle7Api'], aposMerge: { passos: [{ tipo: 'comando', comando: 'x' }], conferir: [] } } }), cabecaDoClone: (r) => mergeados.find((m) => m.repositorio === r).sha, publicar: async () => ({ saida: 'FALHOU', erro: true }), registrarForaDaBase: () => {}, registrarNaBase: () => {}, truncar: (t) => t })
+  ok('falha sem `voltar` na ficha: diz que nada foi desfeito sozinho', /não declara `publicacao\.aposMerge\.voltar`/.test(semVoltar))
+
+  // --- o alerta no topo do boletim (a lista de ambientes fora da base)
+  const home = mkdtempSync(join(dir, 'home-'))
+  F.marcarAmbienteForaDaBase(home, 'rein', { ambiente: 'homologacao', base: '6.6.0.1', em: '2026-11-15T14:00:00Z', atividade: '7-8', saida: 'passo 3 FALHOU', tipo: 'publicacao' })
+  const alerta = F.avisoDosAmbientesForaDaBase(F.ambientesForaDaBase(home, 'rein'))
+  ok('o registro de publicação que falhou vira alerta próprio (não o texto da volta do git)', alerta.includes('homologacao fora da `6.6.0.1`') && /publicação depois dele não foi concluída/.test(alerta) && !/checkout -f/.test(alerta) && alerta.includes('passo 3 FALHOU'), alerta)
+  F.marcarAmbienteForaDaBase(home, 'rein', { ambiente: 'teste05', base: '6.6.0.1', em: '2026-11-15T14:00:00Z', atividade: '7-8', saida: 'x' })
+  ok('o registro da volta do teste05 segue com o alerta de sempre', /checkout -f -B 6\.6\.0\.1/.test(F.avisoDosAmbientesForaDaBase(F.ambientesForaDaBase(home, 'rein').filter((r) => r.ambiente === 'teste05'))))
+
+  // --- a ficha: `aposMerge` validada como dado
+  const projeto = mkdtempSync(join(dir, 'proj-'))
+  mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  const fichaJson = (aposMergeDaFicha) => ({ homologacao: { host: 'h', pasta: '/srv', branchBase: '6.6.0.1', publicacao: { receita: ['a'], repositorios: ['Ctrle7Api'], ...(aposMergeDaFicha === undefined ? {} : { aposMerge: aposMergeDaFicha }) } } })
+  const gravaFicha = (obj) => writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify(obj))
+  gravaFicha(fichaJson(aposMerge))
+  const lida = AM.lerAmbientes(projeto)
+  ok('a ficha com `aposMerge` é lida e o plano sai dela', lida.homologacao.publicacao.aposMerge.passos.length === 3 && lida.homologacao.publicacao.aposMerge.voltar.length === 1)
+  gravaFicha(fichaJson({ passos: [{ tipo: 'sudo', comando: 'x' }], conferir: [] }))
+  let recusou = ''
+  try {
+    AM.lerAmbientes(projeto)
+  } catch (e) {
+    recusou = String(e.message)
+  }
+  ok('passo mal formado na ficha: erro claro, nada de plano torto', /aposMerge\.passos\[0\]/.test(recusou), recusou)
+
+  // --- a fiação em arquiteta.ts
+  const arq = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('o concluir publica a homologação depois do merge e depois da volta do teste05', arq.includes('publicarNaHomologacao?: PublicacaoDaHomologacao[]') && arq.indexOf('planoDeVoltarParaABase(p)') < arq.indexOf('publicarHomologacaoDepoisDoMerge(p)', arq.indexOf('planoDeVoltarParaABase(p)')))
+  ok('só a publicação da homologação leva `aposOMerge`; a volta do teste05 NÃO (cartão próprio como hoje)', /aposOMerge: true/.test(arq) && /publicarNoAmbienteComOk\(planoDeVoltarParaABase\(p\)\)/.test(arq))
+  ok('a falha registra o ambiente fora da base com o tipo "publicacao"', arq.includes("atividades.registrarAmbienteForaDaBase(ambiente, base, saida, 'publicacao')"))
+  ok('o cartão do merge leva o bloco da publicação e o aviso do ok do plano sai do cartão do plano dos cobertos', arq.includes('${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}') && arq.includes('avisoDePublicacaoNoOk(fases, ler, coberturaDoAmbienteDe(opts)?.cobertos ?? [])'))
+  ok('"No ar agora" do cartão conhece o que será publicado depois do merge', arq.includes('aPublicarNaHomologacao.map((p) => p.ambiente)'))
 }
 
 console.log(`\n${total - falhas}/${total} ok`)

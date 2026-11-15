@@ -72,7 +72,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, provasInvalidadasPelaMudanca, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -3912,12 +3912,14 @@ export function motivoDaPublicacaoNaoProvada(r: { recusado?: boolean; vpn?: stri
  * G3 (15/11, avaliação de 14/11): o título da seção da resposta no publicacao.md. Publicação pelo ok do plano da atividade (sem cartão) não é
  * uma "Resposta do Jean": o texto "aprovado no ok do plano" é da plataforma, e o registro dizia o contrário do que aconteceu.
  */
-export function tituloDaRespostaDaPublicacao(aprovadoNoPlano: boolean): string {
+export function tituloDaRespostaDaPublicacao(aprovadoNoPlano: boolean, aprovadoNoMerge = false): string {
+  // 15/11 (etapa 3b): a publicação da homologação depois do merge vale pelo ok do MERGE — o registro diz isso, não "herdado do plano".
+  if (aprovadoNoMerge) return 'Ok do merge'
   return aprovadoNoPlano ? 'Ok herdado do plano' : 'Resposta do Jean'
 }
 
 /** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
-export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }, pelOkDoPlano = false): string {
+export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }, pelOkDoPlano: boolean | 'merge' = false): string {
   const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
   const linha = (it: ResultadoDoItem): string =>
     `${it.n}. ${rotuloDoEstado(it)}${it.estado === 'nao-rodou' ? '' : ` (${segundos(it.duracaoMs)})`} — ${it.rotulo}` +
@@ -3929,7 +3931,7 @@ export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean;
     ? `A VPN do projeto não subiu e NENHUM passo rodou: ${r.vpn}`
     : falhou
       ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.${falhou.tipo === 'build' && rodaram.every((p) => p.tipo === 'build') ? ' O build falhou NESTA VPS: nada foi enviado nem rodado no servidor.' : ''}`
-      : `Os ${r.passos.length} passos rodaram, ${pelOkDoPlano ? 'pelo ok do plano' : 'com o ok do Jean'}.`
+      : `Os ${r.passos.length} passos rodaram, ${pelOkDoPlano === 'merge' ? 'pelo ok do merge' : pelOkDoPlano ? 'pelo ok do plano' : 'com o ok do Jean'}.`
   const estadoFinal = falhou || r.vpn
     ? `Nada foi desfeito sozinho. Ficou FEITO no servidor: ${rodaram.length ? rodaram.map((p) => `passo ${p.n}`).join(', ') : 'nada'}. Ficou por fazer: ${[falhou, ...naoRodaram].filter(Boolean).map((p) => `passo ${p!.n}`).join(', ') || 'nada'}. Veja o que cada passo deixou (consultar_ambiente) antes de decidir o que fazer — o plano que já rodou NÃO vale de novo: um plano novo pede um ok novo.`
     : ''
@@ -6767,7 +6769,7 @@ async function mergeComOkDoJean(
   suiteVermelhaAceita?: string,
   paraDocumentar?: string,
   conferencia?: string
-): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[] } | { ok: false; mensagem: string }> {
+): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[]; publicarNaHomologacao?: PublicacaoDaHomologacao[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {
@@ -6906,7 +6908,15 @@ async function mergeComOkDoJean(
   // 01/11 (REIN): o roteiro da Arquiteta disse "teste05 em 860a1dfef" quando a 2ª publicação já tinha posto e48b75911. O que está no
   // ar vem do registro (índice do ambiente), não da prosa: a última publicação desta atividade em cada ambiente de teste da base.
   // 02/11: também os repositórios da casa (a Ctrle7Api, publicada na homologação por troca de pasta), não só os de outra equipe.
-  const blocoNoAr = noArNosAmbientesDeTeste(opts, atividades, a, plano.alvos.map((m) => m.base))
+  // 15/11 (etapa 3b): nos repositórios cobertos pelo ambiente da atividade a homologação é publicada DEPOIS do merge, pelo ok deste cartão.
+  const aPublicarNaHomologacao = publicacoesDaHomologacaoDoMerge(opts, plano.alvos)
+  const blocoPublicacaoDoMerge = blocoDoCartaoDoMergeComAPublicacao(
+    aPublicarNaHomologacao.map((p) => {
+      const ficha = fichaDoAmbiente(opts, p.ambiente)
+      return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
+    })
+  )
+  const blocoNoAr = noArNosAmbientesDeTeste(opts, atividades, a, plano.alvos.map((m) => m.base), aPublicarNaHomologacao.map((p) => p.ambiente))
   // 11/11 (F4): a suíte vermelha aceita sozinha (os vermelhos que o Jean já tinha aceitado) aparece no cartão, para ele ver o que passou.
   const aceitasSozinhas = (atividades.obterAtiva() ?? a).suitesMedidas?.filter((s) => s.aceitaPeloJean?.startsWith('vermelhos que o Jean já aceitou antes')) ?? []
   const blocoVermelhos = aceitasSozinhas.length
@@ -6940,7 +6950,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -7002,14 +7012,35 @@ async function mergeComOkDoJean(
   }
   return {
     ok: true,
-    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\nA publicação a partir da base (deploy) não é feita pela ponte — é do Jean.${semAmbiente.join('')}`,
+    bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\n${aPublicarNaHomologacao.length ? 'A publicação na homologação a partir da base é feita pela plataforma logo depois do merge (o resultado vem abaixo).' : 'A publicação a partir da base (deploy) não é feita pela ponte — é do Jean.'}${semAmbiente.join('')}`,
     linha: `merge em ${Object.keys(merge.feitos).join(', ')}`,
-    ...(publicarDepois.length ? { publicarDepois } : {})
+    ...(publicarDepois.length ? { publicarDepois } : {}),
+    ...(aPublicarNaHomologacao.length ? { publicarNaHomologacao: aPublicarNaHomologacao } : {})
+  }
+}
+
+/** A ficha do ambiente, como a publicação depois do merge a lê (`undefined` sem ficha legível). */
+function fichaDoAmbiente(opts: OpcoesArquiteta, ambiente: string): ReturnType<typeof lerAmbientes>[string] | undefined {
+  try {
+    return lerAmbientes(opts.projeto.pasta)[ambiente]
+  } catch {
+    return undefined
+  }
+}
+
+/** 15/11 (etapa 3b): os ambientes onde o merge dos repositórios COBERTOS se publica depois do ok (a ficha liga o ambiente ao repositório). */
+function publicacoesDaHomologacaoDoMerge(opts: OpcoesArquiteta, alvos: readonly AlvoDoMerge[]): PublicacaoDaHomologacao[] {
+  const cobertura = coberturaDoAmbienteDe(opts)
+  if (!cobertura) return []
+  try {
+    return publicacoesDepoisDoMerge(alvos.map((m) => ({ repositorio: m.nome, base: m.base, sha: m.sha })), cobertura.cobertos, lerAmbientes(opts.projeto.pasta))
+  } catch {
+    return []
   }
 }
 
 /** "No ar agora", do índice do ambiente: a última publicação (ou troca de código no clone) desta atividade em cada ambiente de teste. */
-function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, bases: readonly string[]): string {
+function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, bases: readonly string[], depoisDoMerge: readonly string[] = []): string {
   if (!opts.base) return ''
   let entradas: EntradaDoIndice[] = []
   try {
@@ -7021,13 +7052,14 @@ function noArNosAmbientesDeTeste(opts: OpcoesArquiteta, atividades: AtividadeSer
   // do C7 não declara branchBase (publica por troca de pasta) e ficava fora do bloco (B1 da REIN, 02/11).
   const daFicha = bases.flatMap((b) => ambientesDeTesteDaBase(opts, b))
   const ondePublicou = entradas.filter((e) => e.ok && contaComoPublicacao(e)).map((e) => e.ambiente)
-  const ambientes = [...new Set([...daFicha, ...ondePublicou])]
+  const ambientes = [...new Set([...daFicha, ...ondePublicou, ...depoisDoMerge])]
   // 12/11: o ambiente que ficou fora da base num merge anterior aparece aqui também — o Jean não aprova contando com ele.
   const fora = avisoDosAmbientesForaDaBase(atividades.ambientesForaDaBase())
   if (!ambientes.length) return fora ? `\n\n${fora}` : ''
   const linhas = ambientes.map((amb) => {
     const ultima = entradas.filter((e) => e.ambiente === amb && e.ok && contaComoPublicacao(e)).sort((x, y) => Date.parse(y.em) - Date.parse(x.em))[0]
-    if (!ultima) return `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
+    // 15/11 (etapa 3b): nos cobertos a atividade não publica antes do merge; o ambiente sai da base mergeada, com o ok deste cartão.
+    if (!ultima) return depoisDoMerge.includes(amb) ? `- \`${amb}\`: ainda na base de antes; a atividade só publica depois do merge, a partir da base (lista abaixo).` : `- \`${amb}\`: nenhuma publicação desta atividade registrada.`
     const quando = horaLocal(ultima.em)
     // 14/11 (ponto 3, mudança 2): o envio de pasta (o Web) não tem commit no destino; a impressão digital conferida no envio é a prova.
     const digitais = digitaisNoAr(entradas, amb)
@@ -7585,11 +7617,17 @@ function lerValorDoEnv(caminho: string, chave: string): string {
 }
 
 /** O que o ok do plano passa a autorizar: o Jean precisa ler isto no cartão, porque não verá outro cartão de publicação. Pura. */
-export function avisoDePublicacaoNoOk(fases: ReadonlyArray<{ tipo?: string }>, ler: () => Record<string, { publicaNoOkDoPlano?: boolean }>): string {
+export function avisoDePublicacaoNoOk(
+  fases: ReadonlyArray<{ tipo?: string }>,
+  ler: () => Record<string, { publicaNoOkDoPlano?: boolean; publicacao?: { repositorios?: readonly string[] } }>,
+  cobertos: readonly string[] = []
+): string {
   if (!fases.some((f) => f.tipo === 'ambiente')) return ''
   let nomes: string[] = []
   try {
-    nomes = Object.entries(ler()).filter(([, amb]) => amb.publicaNoOkDoPlano === true).map(([nome]) => nome)
+    // 15/11 (etapa 3b): o ambiente que serve SÓ repositório coberto não publica no ok do plano — publica no ok do merge (o cartão do merge diz).
+    const soCobertos = (amb: { publicacao?: { repositorios?: readonly string[] } }): boolean => !!amb.publicacao?.repositorios?.length && amb.publicacao.repositorios.every((r) => cobertos.includes(r))
+    nomes = Object.entries(ler()).filter(([, amb]) => amb.publicaNoOkDoPlano === true && !soCobertos(amb)).map(([nome]) => nome)
   } catch {
     return ''
   }
@@ -8625,7 +8663,7 @@ export function criarFerramentasArquiteta(
     completarContratoNoSpecJson,
     semASecaoDoContrato,
     arvoresSujasAntesDoPlano,
-    avisoDePublicacaoNoOk,
+    avisoDePublicacaoNoOk: (fases, ler) => avisoDePublicacaoNoOk(fases, ler, coberturaDoAmbienteDe(opts)?.cobertos ?? []),
     criarBranchDaAtividade
   }
   const ganchosDaDecisaoDeTeste = {
@@ -9022,12 +9060,15 @@ export function criarFerramentasArquiteta(
     ambiente,
     porque,
     passos,
-    conferir
+    conferir,
+    aposOMerge
   }: {
     ambiente: string
     porque: string
     passos?: PassoDoPlano[]
     conferir?: ConferenciaDoPlano[]
+    /** 15/11 (etapa 3b): só o `concluir_atividade` passa, para a publicação da homologação feita DEPOIS do merge — o ok do merge é a autorização. */
+    aposOMerge?: boolean
   }) => {
     const lista = (passos ?? []) as PassoDoPlano[]
     const conferencias = (conferir ?? []) as ConferenciaDoPlano[]
@@ -9107,10 +9148,14 @@ export function criarFerramentasArquiteta(
     // `textoDaPergunta`), então só um clique em "Executar o plano" começa assim. Texto livre nunca vale como ok, e o
     // "Executar" de um comando avulso não casa (o prefixo inclui " — " logo depois do rótulo).
     // 04/11 (decisão do Jean): nos ambientes de teste marcados na ficha, o ok do plano da atividade já vale para as publicações. O resto segue com cartão.
-    const aprovadoNoPlano = avaliado.publicaNoOkDoPlano === true && !!a && !['recebida', 'spec', 'plano', 'aguardando-ok'].includes(a.estado)
+    // 15/11 (etapa 3b): a mesma ficha (`publicaNoOkDoPlano`) autoriza pelo ok do plano OU, depois do merge, pelo ok do merge; "prod" nunca.
+    const autorizacao = origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: avaliado.publicaNoOkDoPlano === true, ambiente, temAtividade: !!a, estado: a?.estado, aposOMerge })
+    const aprovadoNoMerge = autorizacao === 'merge'
+    const aprovadoNoPlano = autorizacao === 'plano'
     if (aprovadoNoPlano) opts.emitir({ event: 'publicacao-aprovada-no-plano', ator: atorDaSessao(), ambiente, passos: avaliado.itens.length, porque: porque.slice(0, 400) })
-    const resposta = aprovadoNoPlano
-      ? { texto: `${ROTULO_EXECUTAR_O_PLANO} — aprovado no ok do plano da atividade.` }
+    if (aprovadoNoMerge) opts.emitir({ event: 'publicacao-aprovada-no-merge', ator: atorDaSessao(), ambiente, passos: avaliado.itens.length, porque: porque.slice(0, 400) })
+    const resposta = aprovadoNoPlano || aprovadoNoMerge
+      ? { texto: `${ROTULO_EXECUTAR_O_PLANO} — aprovado no ok ${aprovadoNoMerge ? 'do merge' : 'do plano'} da atividade.` }
       : await opts.perguntar({
           tipo: 'pergunta',
           natureza: 'permissao',
@@ -9123,7 +9168,7 @@ export function criarFerramentasArquiteta(
           ]
         })
     const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
-    const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## ${tituloDaRespostaDaPublicacao(aprovadoNoPlano)}\n\n>${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
+    const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## ${tituloDaRespostaDaPublicacao(aprovadoNoPlano, aprovadoNoMerge)}\n\n>${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
     if (!aprovado) {
       const gravada = gravarProvaDaPublicacao(pastaDaProva, cabecalho)
       const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}${gravada ? '' : '\n\n(a prova não foi gravada na pasta da atividade)'}`
@@ -9171,7 +9216,7 @@ export function criarFerramentasArquiteta(
         : r.limpeza.apagados.length
           ? `\n\nBackups antigos apagados pela plataforma (fica um por publicação): ${r.limpeza.apagados.map((b) => `\`${b}\``).join(', ')}.`
           : ''
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoMerge ? 'merge' : aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
     const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
@@ -9184,6 +9229,29 @@ export function criarFerramentasArquiteta(
     opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
     return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
   }
+
+  /**
+   * 15/11 (etapa 3b do ambiente por atividade): a publicação da homologação DEPOIS do merge, a partir da base mergeada, pelo ok do merge (sem
+   * cartão). Devolve o bloco do boletim. Qualquer coisa que não termine provada — ficha sem `aposMerge`, clone fora do commit do merge, plano
+   * recusado, passo ou conferência que falha, Jean que não aprova — registra o ambiente fora da base (alerta no topo do boletim) e, se a ficha
+   * declara `voltar`, devolve a homologação pelo backup da troca por pasta. O merge já foi feito: o defeito vira atividade nova.
+   */
+  const publicarHomologacaoDepoisDoMerge = (p: PublicacaoDaHomologacao): Promise<string> =>
+    publicarDepoisDoMerge(p, {
+      ficha: (ambiente) => fichaDoAmbiente(opts, ambiente),
+      cabecaDoClone: (repositorio) => {
+        const pasta = repositorioPorNome(opts.projeto, repositorio)?.pasta
+        const r = pasta ? git(pasta, ['rev-parse', 'HEAD']) : null
+        return r?.ok ? r.saida : null
+      },
+      publicar: async (plano) => {
+        const r = await publicarNoAmbienteComOk({ ambiente: plano.ambiente, porque: plano.porque, passos: plano.passos as PassoDoPlano[], conferir: plano.conferir, aposOMerge: true })
+        return { saida: r.content.map((c) => ('text' in c ? c.text : '')).join('\n').trim(), erro: !!(r as { isError?: boolean }).isError }
+      },
+      registrarForaDaBase: (ambiente, base, saida) => atividades.registrarAmbienteForaDaBase(ambiente, base, saida, 'publicacao'),
+      registrarNaBase: (ambiente) => atividades.registrarAmbienteNaBase(ambiente),
+      truncar: truncarNaFrase
+    })
 
   // 08/11 (6.4 da REIN): o núcleo do `definir_fases` — o `ajustar_plano` chama o mesmo caminho (todas as recusas, a gravação).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -13191,6 +13259,8 @@ ${saida.value.resultado}`
                 : `\n\n**${p.ambiente} de volta para a \`${p.base}\`:** ${truncarNaFrase(saida, 1500)}`
             }
           }
+          // 15/11 (etapa 3b): a homologação dos repositórios cobertos sai da base mergeada, pelo ok do merge. Depois da volta do teste05 (cartão próprio).
+          for (const p of (producaoVerificada as { publicarNaHomologacao?: PublicacaoDaHomologacao[] }).publicarNaHomologacao ?? []) blocoDepoisDoMerge += await publicarHomologacaoDepoisDoMerge(p)
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
           if (a) await ambienteDaSessao(opts).fechar(a.pasta)

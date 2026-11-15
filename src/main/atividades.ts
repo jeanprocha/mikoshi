@@ -3682,13 +3682,14 @@ export class AtividadeService {
   }
 
   /** 12/11: a volta à base do ambiente falhou depois do merge (ver `ambientesForaDaBase.ts`). */
-  registrarAmbienteForaDaBase(ambiente: string, base: string, saida: string): void {
+  registrarAmbienteForaDaBase(ambiente: string, base: string, saida: string, tipo?: 'publicacao'): void {
     marcarAmbienteForaDaBase(this.opts.home, this.opts.projeto.apelido, {
       ambiente,
       base,
       em: new Date().toISOString(),
       atividade: this.obterAtiva()?.slug ?? '',
-      saida: saida.slice(0, 400)
+      saida: saida.slice(0, 400),
+      ...(tipo ? { tipo } : {})
     })
   }
 
