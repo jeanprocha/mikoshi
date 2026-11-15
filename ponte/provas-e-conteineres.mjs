@@ -172,3 +172,37 @@ export function criarGuardaDeConteineres({ imagens = [], docker = dockerDeVerdad
     }
   }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 15/11 (avaliação de 14/11, item A2): o veredito do revisor que o texto final da sessão engoliu.
+// O hook de parada do repositório bloqueou o fim da sessão (contêiner de OUTRA sessão vivo) e o último texto do assistente virou
+// "Não consegui cumprir o hook de parada": o `result` do SDK é o ÚLTIMO texto, e o veredito estava num texto anterior.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * O texto tem a forma de um veredito de revisor ou de uma resposta de observador? Largo de propósito (o contrato do revisor
+ * pede achados com marcador de nível e a linha "Suíte:", não a palavra "Veredito"): "Veredito" no início de linha ou em negrito,
+ * um marcador `[bloqueia|corrige|endurece|nit]`, a linha "Suíte:", "sem achados", ou "Resposta:" (observador).
+ */
+export function temFormaDeVeredito(texto) {
+  if (typeof texto !== 'string' || !texto.trim()) return false
+  return (
+    /^[\s#>*_-]*veredito\b/im.test(texto) ||
+    /\*\*[^*\n]*veredito[^*\n]*\*\*/i.test(texto) ||
+    /^[\s#>*_-]*resposta\s*:/im.test(texto) ||
+    /\*\*\s*resposta\s*:?\s*\*\*/i.test(texto) ||
+    /\[(?:bloqueia|corrige|endurece|nit)\]/i.test(texto) ||
+    /^[\s#>*_-]*su[ií]te\s*:/im.test(texto) ||
+    /\b(?:sem|nenhum)\s+achados?\b/i.test(texto)
+  )
+}
+
+/**
+ * Que texto vai no `resultado` do `turno-fim`. Só a sessão de leitura (revisor, observador) e só no fim normal (`success`) troca:
+ * se o texto final não tem forma de veredito e um anterior tem, o anterior vale e o começo do descartado vai junto, para a
+ * Mikoshi ver o que a sessão disse no fim. Sessão de escrita, ou fim com problema, devolve o texto final como veio.
+ */
+export function escolherTextoFinalDoTurno({ textoFinal, ultimoComForma, somenteLeitura, subtype }) {
+  if (!somenteLeitura || subtype !== 'success' || !ultimoComForma || temFormaDeVeredito(textoFinal)) return { resultado: textoFinal }
+  return { resultado: ultimoComForma, resultadoFinalDescartado: String(textoFinal ?? '').slice(0, 300) }
+}

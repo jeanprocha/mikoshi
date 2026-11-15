@@ -1050,7 +1050,9 @@ export function analisar({
   const dosPlano = fases.filter((f) => f.origem === 'plano')
   const acrescentadas = fases.filter((f) => f.origem !== 'plano')
   const porOrigem = contar(acrescentadas.map((f) => f.origem))
-  const reviewsFinais = eventos.filter((e) => e.event === 'review-veredito' && e.tipo === 'final')
+  // 15/11 (avaliação de 14/11, item A4): o review final SEM veredito (`semVeredito: true`) não é review: conta à parte, fora dos achados.
+  const reviewsFinaisTodos = eventos.filter((e) => e.event === 'review-veredito' && e.tipo === 'final')
+  const reviewsFinais = reviewsFinaisTodos.filter((e) => !e.semVeredito)
   const duracao = inicioMs !== null && fimMs !== null ? Math.max(0, fimMs - inicioMs) : null
   const cartoes = contar(eventos.filter((e) => e.event === 'pergunta').map(tipoDoCartao))
   const permissoesPedidas = eventos.filter((e) => e.event === 'permissao-pedido').length
@@ -1150,7 +1152,8 @@ export function analisar({
       finais: a.totalReviewsFinais ?? reviewsFinais.length,
       sinteses: reviewsFinais.filter((e) => e.sintese).length,
       parciais: eventos.filter((e) => e.event === 'review-veredito' && e.tipo !== 'final').length,
-      achados: reviewsFinais.map((e) => e.achados ?? null)
+      achados: reviewsFinais.map((e) => e.achados ?? null),
+      semVeredito: reviewsFinaisTodos.length - reviewsFinais.length
     },
     qa: {
       rodadas: qaRelatorio.rodadas,
@@ -1544,10 +1547,10 @@ export function formatarTexto(r, gabarito = null) {
         ? ' · achados ' +
           c.reviews.achados
             .filter(Boolean)
-            .map((x) => `b${x.bloqueia ?? 0}/c${x.corrige ?? 0}/n${x.nit ?? 0}`)
+            .map((x) => `b${x.bloqueia ?? 0}/c${x.corrige ?? 0}/e${x.endurece ?? 0}/n${x.nit ?? 0}`)
             .join(' → ')
         : ''
-    }`
+    }${c.reviews.semVeredito ? ` · sem veredito: ${c.reviews.semVeredito}` : ''}`
   )
   kv(
     'QA',

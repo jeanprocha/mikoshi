@@ -5,6 +5,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync
 } from 'fs'
 import { dirname, join } from 'path'
@@ -1395,6 +1396,9 @@ const ARQUIVO_REVIEW = 'REVIEW.md'
  * fora dele.
  */
 const MARCADOR_REVIEW_FINAL = 'review-final'
+// 15/11 (avaliação de 14/11, item A3): o review final em que o revisor NÃO entregou o veredito. Bloco à parte, com outro marcador: não é review
+// final (não conta em `totalReviewsFinais`, `temReviewFinal` fica falso) e o próximo `revisar_mudanca` final é aceito.
+const MARCADOR_REVIEW_FINAL_SEM_VEREDITO = 'review-final-sem-veredito'
 /**
  * O estado vivo, DENTRO da pasta da atividade (etapa 8.4b).
  *
@@ -2001,7 +2005,21 @@ export class AtividadeService {
 
   private salvar(a: Atividade): void {
     mkdirSync(a.pasta, { recursive: true })
-    writeFileSync(join(a.pasta, ARQUIVO_ESTADO), JSON.stringify(a, null, 2), 'utf8')
+    // 15/11 (avaliação de 14/11, item H2): a web e o Chat leem o atividade.json enquanto ele é gravado — temporário + rename,
+    // para ninguém ver o arquivo pela metade. Cópia mínima de `escreverAtomico` (agentes/estado.ts) para não criar ciclo de módulos.
+    const destino = join(a.pasta, ARQUIVO_ESTADO)
+    const temporario = `${destino}.${process.pid}.${Date.now()}.tmp`
+    try {
+      writeFileSync(temporario, JSON.stringify(a, null, 2), 'utf8')
+      renameSync(temporario, destino)
+    } catch (err) {
+      try {
+        rmSync(temporario, { force: true })
+      } catch {
+        /* o erro que importa é o da escrita */
+      }
+      throw err
+    }
   }
 
   /** Acrescenta narrativa no arquivo certo da pasta da atividade. */
@@ -2480,11 +2498,17 @@ export class AtividadeService {
   registrarReview(
     tipo: 'fase' | 'final',
     fase: number | undefined,
-    conteudo: string
+    conteudo: string,
+    opcoes?: { semVeredito?: boolean }
   ): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const caminho = join(a.pasta, ARQUIVO_REVIEW)
+    if (tipo === 'final' && opcoes?.semVeredito) {
+      const bloco = `# Review final SEM VEREDITO — ${a.titulo} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
+      this.trocarBlocoNoFim(caminho, MARCADOR_REVIEW_FINAL_SEM_VEREDITO, bloco)
+      return { ok: true, mensagem: `registrado em ${ARQUIVO_REVIEW} (review final SEM veredito: não conta como review final)` }
+    }
     if (tipo === 'fase') {
       const secao = `## Review da fase ${fase ?? '?'} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
       this.inserirAcimaDoReviewFinal(caminho, secao)
@@ -2494,6 +2518,7 @@ export class AtividadeService {
       }
     }
     const bloco = `# Review final — ${a.titulo} (${hojeISO()} ${horaAgora()})\n\n${conteudo.trim()}\n`
+    this.tirarBlocoSemVeredito(caminho)
     this.trocarBlocoNoFim(caminho, MARCADOR_REVIEW_FINAL, bloco)
     // G.27 §1 — conta TODO review final (real em Opus OU síntese dos
     // parciais: as duas chamam esta função do mesmo jeito) e grava quando foi
@@ -2899,6 +2924,21 @@ export class AtividadeService {
     const antes = atual.slice(0, idx).trimEnd()
     const resto = atual.slice(idx)
     writeFileSync(caminho, `${antes ? `${antes}\n\n` : ''}${secao.trim()}\n\n${resto}`, 'utf8')
+  }
+
+  /** Um review final com veredito de verdade substitui o registro do "sem veredito" (15/11, item A3): o arquivo conta o review que vale. */
+  private tirarBlocoSemVeredito(caminho: string): void {
+    try {
+      if (!existsSync(caminho)) return
+      const atual = readFileSync(caminho, 'utf8')
+      const abre = `<!-- ${MARCADOR_REVIEW_FINAL_SEM_VEREDITO} -->`
+      const fecha = `<!-- /${MARCADOR_REVIEW_FINAL_SEM_VEREDITO} -->`
+      if (!atual.includes(abre)) return
+      const semBloco = atual.replace(new RegExp(`\\n*${abre}[\\s\\S]*?${fecha}\\n*`, 'g'), '\n')
+      writeFileSync(caminho, `${semBloco.trimEnd()}\n`, 'utf8')
+    } catch {
+      /* o registro velho fica; o review novo é gravado em seguida */
+    }
   }
 
   /**

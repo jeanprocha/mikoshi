@@ -4384,6 +4384,25 @@ const RE_BULLET_DE_ACHADO = /^(?:[-*•+–]\s+|\d{1,3}[.)]\s+|\(\d{1,3}\)\s+)/
 const RE_LINHA_DE_CRITERIO = /^[*_`\s]*C\d+\b[^\n]{0,60}?\b(ATENDIDO|PARCIAL|N[ÃA]O\s+ATENDIDO|N[ÃA]O\s+VERIFICADO|FALHOU)\b/i
 
 /**
+ * 15/11 (avaliação de 14/11, item A3): o resultado do revisor TEM a forma de um veredito? Na atividade 2 de 14/11 o hook de parada do
+ * repositório bloqueou o fim da sessão e o texto final virou "Não consegui cumprir o hook de parada": gravado como veredito, contou
+ * zero achados e a web mostrou "Review final aprovou". Largo de propósito (o contrato pede achados com marcador de nível e a linha
+ * "Suíte:", não a palavra "Veredito"): "Veredito" no início de linha ou em negrito, marcador `[bloqueia|corrige|endurece|nit]`, a linha
+ * "Suíte:", uma linha de critério ("C3 ATENDIDO") ou "sem/nenhum achado". Gêmea de `temFormaDeVeredito` em ponte/provas-e-conteineres.mjs.
+ */
+export function temFormaDeVeredito(resultado: string): boolean {
+  if (!resultado.trim()) return false
+  return (
+    /^[\s#>*_-]*veredito\b/im.test(resultado) ||
+    /\*\*[^*\n]*veredito[^*\n]*\*\*/i.test(resultado) ||
+    /\[(?:bloqueia|corrige|endurece|nit)\]/i.test(resultado) ||
+    /^[\s#>*_-]*su[ií]te\s*:/im.test(resultado) ||
+    /\b(?:sem|nenhum)\s+achados?\b/i.test(resultado) ||
+    resultado.split('\n').some((l) => RE_LINHA_DE_CRITERIO.test(l.replace(/^\s*(?:[-*•+]\s+|\d{1,3}[.)]\s+)/, '')))
+  )
+}
+
+/**
  * O corpo de uma linha do veredito SE ela é um item de lista (ou uma linha solta que já começa pelo marcador), sem o
  * bullet; `null` quando é prosa. Vazio (`''`) é bullet sem texto — quem chama pula, como sempre.
  */
@@ -9812,7 +9831,8 @@ export function criarFerramentasArquiteta(
             if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
             const perguntas = perguntasParaArquitetaDaSpec(specMd)
             if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
-            avisoDosCriterios = textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(a.criterios ?? []))
+            // 15/11 (avaliação de 14/11, item H1): era `=` e apagava o aviso da experiência acima; os dois avisos seguem juntos.
+            avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(a.criterios ?? []))
           }
           if (recusas.length) {
             const mensagem = juntarProblemas('neste pedido', recusas)
@@ -11642,6 +11662,9 @@ ${saida.value.resultado}`
             const coberturaDoc = cegos.length
               ? `O git NÃO mostra: ${cegos.map((c) => `\`${c}\``).join(', ')} — medido antes do review. O revisor NÃO teve diff desses caminhos, tenha dito isso ou não; leu o arquivo como está hoje, sem o "antes".`
               : 'O git enxerga todos os caminhos declarados — o revisor partiu do diff de verdade.'
+            // 15/11 (avaliação de 14/11, item A3): sem veredito o review NÃO valeu — não conta como zero achados, não conta como review final
+            // (o próximo `revisar_mudanca` final é aceito) e a web não mostra "Review final aprovou".
+            const semVeredito = !temFormaDeVeredito(r.resultado)
             const corpoReview = [
               `**Modelo do revisor:** ${modeloEfetivo}`,
               `**Tipo:** ${tipo === 'final' ? 'final — a atividade inteira, antes de propor commit (item 5 do contrato)' : `fase — fase ${fase}`}`,
@@ -11661,13 +11684,13 @@ ${saida.value.resultado}`
               ...(testesPorArea ? ['', '## Testes pedidos ao revisor (áreas do mapa de testes)', '', ...testesPorArea.lista.map((l) => `- ${l}`)] : []),
               ...(verificacoesDaCasa.comandos.length ? ['', '## Verificações da casa pedidas (CLAUDE.md)', '', ...verificacoesDaCasa.comandos.map((c) => `- \`${c}\``)] : []),
               '',
-              '## Veredito do revisor',
-              '',
-              r.resultado.trim()
+              ...(semVeredito
+                ? ['## Sem veredito', '', `Sem veredito: o revisor não entregou o veredito (texto final: ${r.resultado.trim().slice(0, 600) || '(vazio)'})`]
+                : ['## Veredito do revisor', '', r.resultado.trim()])
             ].join('\n')
-            const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview)
+            const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview, { semVeredito })
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
-            const suiteDoFinal = tipo === 'final' ? suiteDoVeredito(r.resultado) : null
+            const suiteDoFinal = tipo === 'final' && !semVeredito ? suiteDoVeredito(r.resultado) : null
             if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
             const medidasInteiras = await Promise.all(suitesInteiras)
             for (const m of medidasInteiras) {
@@ -11675,6 +11698,30 @@ ${saida.value.resultado}`
               opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true })
             }
             const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
+            if (semVeredito) {
+              opts.emitir({
+                event: 'review-veredito',
+                tipo,
+                final: tipo === 'final',
+                fase: tipo === 'fase' ? fase : undefined,
+                sintese: false,
+                semVeredito: true,
+                bloqueia: 0,
+                corrige: 0,
+                endurece: 0,
+                nit: 0,
+                achados: { bloqueia: 0, corrige: 0, endurece: 0, nit: 0 },
+                ms: Date.now() - inicioHandler
+              })
+              return texto(
+                `⚠ REVIEW SEM VEREDITO — este review NÃO valeu. O revisor não entregou o veredito: o texto final da sessão dele foi "${r.resultado.trim().slice(0, 400) || '(vazio)'}". ` +
+                  'Não conte isto como "zero achados" nem como review aprovado: nada foi julgado, e não vale como o review final da atividade (não gastou a rodada: nada foi marcado como review final).' +
+                  `${gravado.ok ? ` [Registrado em REVIEW.md como "sem veredito".]` : ` [NÃO consegui gravar em REVIEW.md: ${gravado.mensagem}.]`}${notaDasInteiras}${avisoModeloIgnorado}\n\n` +
+                  `O que fazer: chame ${tipo === 'final' ? 'revisar_mudanca (tipo final)' : `revisar_mudanca (tipo fase, fase ${fase ?? '?'})`} DE NOVO com os mesmos argumentos. Esta nova chamada é aceita (não é "segundo review final"). ` +
+                  'Se o texto acima aponta uma causa que se repete (um hook de parada do repositório, falta de acesso), conte-a ao Jean em vez de repetir a chamada às cegas.' +
+                  notaDoFluxoComAgentes(a)
+              )
+            }
             // 09/11 (REIN, levar o 9d42579 ao homolog): numa verificação sem arquivo tocado a trava já libera (`semCodigoAlterado`), mas
             // este aviso dizia "ficam recusados" mesmo assim — a Arquiteta acreditou, perguntou ao Jean e abriu duas fases à toa.
             // O aviso agora segue a trava: só aparece quando ela de fato vai recusar.

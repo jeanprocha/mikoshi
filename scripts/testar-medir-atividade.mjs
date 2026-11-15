@@ -2063,6 +2063,27 @@ console.log('(14) --juiz, --diff-contra e a linha da régua')
   confere('linhaDaRegua sobre o analisar() de verdade: 60 min, US$ 3,00, 33% de condução', linhaMini.startsWith('| 2026-10-28 | 7 | abc1234 | 60,0 | US$ 3,00 | 33% | 0 |'), linhaMini)
 }
 
+console.log('(15) review sem veredito e contagem de endurece (avaliação de 14/11, item A4)')
+{
+  const base = { atividade: { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-14T10:00:00Z', concluidaEm: '2026-11-14T11:00:00Z', custoFasesUsd: 2, custoConducaoUsd: 1, custoTotalUsd: 3 } }
+  const ev = (lista) => lista.map((x, i) => ({ seq: i, em: `2026-11-14T10:0${i}:00Z`, ...x }))
+  const semVeredito = analisar({
+    ...base,
+    eventos: ev([
+      { event: 'review-veredito', tipo: 'final', sintese: false, semVeredito: true, achados: { bloqueia: 0, corrige: 0, endurece: 0, nit: 0 } },
+      { event: 'review-veredito', tipo: 'final', sintese: false, achados: { bloqueia: 1, corrige: 2, endurece: 3, nit: 4 } }
+    ])
+  })
+  const linha = formatarTexto(semVeredito).split('\n').find((l) => l.startsWith('reviews')) ?? ''
+  confere('a linha "reviews" mostra "sem veredito: 1"', linha.includes('sem veredito: 1'), linha)
+  confere('a contagem de achados inclui o endurece (b/c/e/n)', linha.includes('b1/c2/e3/n4'), linha)
+  confere('o review sem veredito não entra na lista de achados (nada de "b0/c0/e0/n0")', !linha.includes('b0/c0/e0/n0'), linha)
+  igual('o relatório guarda semVeredito e conta só o review com veredito como achados', [semVeredito.cabecalho.reviews.semVeredito, semVeredito.cabecalho.reviews.achados.length], [1, 1])
+  const limpo = analisar({ ...base, eventos: ev([{ event: 'review-veredito', tipo: 'final', sintese: false, achados: { bloqueia: 0, corrige: 0, nit: 0 } }]) })
+  const linhaLimpa = formatarTexto(limpo).split('\n').find((l) => l.startsWith('reviews')) ?? ''
+  confere('sem review sem veredito, a linha não fala em "sem veredito"; achados sem endurece valem 0', !linhaLimpa.includes('sem veredito') && linhaLimpa.includes('b0/c0/e0/n0'), linhaLimpa)
+}
+
 console.log(
   falhas === 0
     ? `\nOK: ${total}/${total} casos passaram.`

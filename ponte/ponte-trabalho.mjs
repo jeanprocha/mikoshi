@@ -45,7 +45,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 // 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
 // removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
-import { comandoCasaComDeclarado, criarGuardaDeConteineres, gravarProvaDeTeste } from './provas-e-conteineres.mjs'
+import { comandoCasaComDeclarado, criarGuardaDeConteineres, escolherTextoFinalDoTurno, gravarProvaDeTeste, temFormaDeVeredito } from './provas-e-conteineres.mjs'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
@@ -778,7 +778,14 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       // esta é uma sessão da Mikoshi, governada pelo envelope desta ponte: o
       // `docs-protegidos.sh` deixa passar a fase de documentação, e o
       // `parar-sem-review.sh` não cobra review do executor (quem revisa é o revisor da ponte).
-      env: { ...process.env, MIKOSHI_SESSAO: papel === 'observador' || papel === 'observador-po' ? 'observador' : somenteLeitura ? 'revisor' : 'executor' },
+      // 15/11 (avaliação de 14/11, item A1): a sessão só de leitura (revisor, observador) não sobe contêiner, então o contêiner vivo que o hook
+      // de parada do repositório (`nada-rodando.sh`) vê é sempre de OUTRA sessão — a suíte inteira roda em paralelo ao review final. Sem isto o
+      // hook bloqueava o fim do revisor e o veredito se perdia. O executor (dev) continua sem a variável: o contêiner dele é dele.
+      env: {
+        ...process.env,
+        MIKOSHI_SESSAO: papel === 'observador' || papel === 'observador-po' ? 'observador' : somenteLeitura ? 'revisor' : 'executor',
+        ...(somenteLeitura || papel === 'observador' || papel === 'observador-po' ? { NADA_RODANDO_SEM_DOCKER: '1' } : {})
+      },
       permissionMode: 'default',
       canUseTool,
       // G.25 §12 item 1 (rodada 4f) — o executor (e o revisor, que roda por
@@ -803,6 +810,10 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   let sessionId = sessaoArg || null
   let custoUsd = 0
   let resultadoTexto = ''
+  let resultadoFinalDescartado
+  // 15/11 (item A2): o último texto do assistente com forma de veredito/resposta (só sessão de leitura) — ver `escolherTextoFinalDoTurno`.
+  let ultimoComFormaDeVeredito = ''
+  const sessaoDeLeitura = somenteLeitura || papel === 'observador' || papel === 'observador-po'
   let subtype = 'success'
 
   // G.25 §12 item 1 (rodada 4f) — o nome de cada ferramenta pelo
@@ -848,6 +859,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         if (bloco.type === 'text' && bloco.text) {
           ultimaNarracao = bloco.text
           ultimaFalaDoDev = bloco.text
+          if (sessaoDeLeitura && temFormaDeVeredito(bloco.text)) ultimoComFormaDeVeredito = bloco.text
           enviar({ event: 'texto', texto: bloco.text })
         } else if (bloco.type === 'tool_use') {
           nomePorToolUseId.set(bloco.id, bloco.name)
@@ -933,11 +945,14 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
       custoUsd = msg.total_cost_usd ?? 0
       sessionId = msg.session_id ?? sessionId
+      const escolhido = escolherTextoFinalDoTurno({ textoFinal: resultadoTexto, ultimoComForma: ultimoComFormaDeVeredito, somenteLeitura: sessaoDeLeitura, subtype })
+      resultadoTexto = escolhido.resultado
+      resultadoFinalDescartado = escolhido.resultadoFinalDescartado
     }
   }
 
   // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele.
   encerrarProvas()
-  enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
+  enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
   process.exit(0)
 }

@@ -62,7 +62,7 @@ const specCom = (n) =>
   `## Objetivo\n\nmostrar as versões\n\n### Como saber que ficou certo\n\n${Array.from({ length: n }, (_, i) => `- C${i + 1}: quando abro a tela, vejo a coisa ${i + 1}`).join('\n')}\n`
 
 /** HOME temporário, projeto com `.IA`, e um `perguntar` que responde em fila (e anota cada pergunta). */
-function laboratorio({ respostas = [], modo } = {}) {
+function laboratorio({ respostas = [], modo, comPapelDaPO = false } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'mikoshi-gate-spec-'))
   mkdirSync(join(base, '.IA'), { recursive: true })
   writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
@@ -80,6 +80,8 @@ function laboratorio({ respostas = [], modo } = {}) {
       return fila.shift() ?? { texto: 'pode ir', aprovado: true }
     },
     avisar: () => {},
+    // 15/11: a perna da PO (o aviso da experiência e o de critério técnico só existem para ela)
+    ...(comPapelDaPO ? { papelAtual: () => ({ papel: 'po' }) } : {}),
     ...(modo ? { modo, documento: null } : {})
   })
   // G.29: com PO (desenvolvimento médio), `aprovar_spec` exige `criterios_prova` — o assunto deste teste é o gate, não o provaPor
@@ -512,6 +514,25 @@ console.log('\nNíveis de atividade (2026-10-23): o tipo e o porte decidem o cam
     ok('desenvolvimento sem escopo de teste recusa', semEscopo.includes('escopo_de_teste'), semEscopo)
     await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...PLANO, spec_trivial: true })
     ok('desenvolvimento pequeno: um ok só e o escopo gravado', lab.estado().specFundida === true && lab.estado().escopoDeTeste === PLANO.escopo_de_teste, JSON.stringify(lab.estado()).slice(0, 300))
+  } finally {
+    lab.limpar()
+  }
+}
+
+// 15/11 (avaliação de 14/11, item H1): o aviso "você não olhou a experiência" era sobrescrito pelo aviso de critério técnico.
+console.log('\n7) aprovar_spec: critério de tela sem ficha e sem ver_tela leva o aviso da experiência (junto com o de critério técnico)')
+{
+  const lab = laboratorio({ comPapelDaPO: true })
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Versão na tela', objetivo: 'mostrar a versão do web e da api nas configurações' })
+    const specMd =
+      '## Objetivo\n\nmostrar as versões\n\n### Como saber que ficou certo\n\n- C1: quando abro a tela, vejo a versão\n- C2: o comando sai com exit 0 e grava o arquivo versao.json\n\n' +
+      '## Experiência\n\n1. Abro "Configurações". 2. Vejo "Versão do web" no rodapé.\nTela Configurações — muda o rodapé.\n- C1: quando abro a tela, então vejo "Versão do web".\n'
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specMd })
+    const r = await lab.chamar('aprovar_spec', { ...SPEC_OK, criterios_prova: [{ id: 'C1', provaPor: 'tela' }, { id: 'C2', provaPor: 'codigo' }] })
+    ok('o aprovar_spec seguiu (sem ficha nem API conhecida, só avisa)', r.includes('O Jean aprovou a SPEC') && lab.perguntas.length === 1, r)
+    ok('o retorno traz o aviso de que a experiência não foi olhada', r.includes('você não olhou a experiência') && r.includes('C1'), r)
+    ok('...e também o aviso do critério em língua técnica (os dois juntos)', r.includes('Critério na língua do desenvolvedor'), r)
   } finally {
     lab.limpar()
   }

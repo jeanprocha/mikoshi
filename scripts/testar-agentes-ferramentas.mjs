@@ -1703,6 +1703,44 @@ console.log('\n(17) Item 22: trechos citados no plano, já lidos pelo harness no
   }
 }
 
+console.log('\n(A3) 15/11, avaliação de 14/11: review final SEM veredito não vale — nem zero achados, nem "segundo review final"')
+{
+  const LS3 = await laboratorio()
+  try {
+    LS3.papel({ papel: 'arquiteta' })
+    await LS3.chamar('iniciar_atividade', { titulo: 'Review sem veredito', objetivo: 'provar que o revisor sem veredito não conta como review', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LS3.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o revisor sem veredito não conta como review\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n' })
+    LS3.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LS3.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
+    await LS3.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar o review sem veredito. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LS3.papel({ papel: 'techlead' })
+    await LS3.chamar('executar_fase', { numero: 1 })
+    await LS3.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    await LS3.chamar('entregar_para_qa')
+    LS3.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    const rodar = (veredito) => {
+      writeFileSync(join(LS3.base, 'veredito.txt'), veredito, 'utf8')
+      return LS3.chamarCompleto('revisar_mudanca', { foco: 'o arquivo da fase existe e segue o padrão', caminhos: ['feature1.txt'], tipo: 'final' })
+    }
+    const ultimoEvento = () => LS3.eventos.filter((e) => e.event === 'review-veredito').at(-1)
+    const sem = await rodar('Não consegui cumprir o hook de parada: há um contêiner vivo de outra sessão.')
+    ok('(A3) o texto sem forma de veredito volta como "REVIEW SEM VEREDITO ... NÃO valeu", dizendo o que fazer (chamar de novo, aceito)',
+      sem.texto.includes('REVIEW SEM VEREDITO') && sem.texto.includes('NÃO valeu') && sem.texto.includes('DE NOVO') && sem.texto.includes('não é "segundo review final"'), sem.texto)
+    ok('(A3) ...o evento review-veredito sai com semVeredito: true e zero achados (a web não mostra "aprovou")', ultimoEvento()?.semVeredito === true && ultimoEvento()?.bloqueia === 0 && ultimoEvento()?.final === true, JSON.stringify(ultimoEvento()))
+    const reviewSem = LS3.arquivo('REVIEW.md') ?? ''
+    ok('(A3) ...o REVIEW.md diz "Sem veredito: o revisor não entregou o veredito (texto final: …)" e não tem o bloco de review final',
+      reviewSem.includes('Sem veredito: o revisor não entregou o veredito (texto final: Não consegui cumprir o hook de parada') && !reviewSem.includes('## Veredito do revisor') && !reviewSem.includes('<!-- review-final -->'), reviewSem)
+    ok('(A3) ...não conta como review final (totalReviewsFinais), nem grava suíte, nem achados', !(LS3.ativ().totalReviewsFinais ?? 0) && !LS3.ativ().achadosDoFinal?.length, JSON.stringify({ t: LS3.ativ().totalReviewsFinais, a: LS3.ativ().achadosDoFinal }))
+    const real = await rodar('- [nit] feature1.txt:1 o cabeçalho poderia ser mais claro\nComo olhei: git diff.\nSuíte: rodada (1 teste, 0 vermelhos, node testar.mjs)')
+    ok('(A3) a chamada seguinte é ACEITA e roda um revisor de verdade (não é recusada como "segundo review final")', !real.erro && !real.texto.includes('REVIEW SEM VEREDITO') && !real.texto.includes('um review final por atividade') && LS3.execucoes().filter((e) => e.somenteLeitura).length === 2, real.texto)
+    const reviewReal = LS3.arquivo('REVIEW.md') ?? ''
+    ok('(A3) ...agora sim vale: totalReviewsFinais 1, evento sem semVeredito, REVIEW.md com o veredito e sem o registro do "sem veredito"',
+      LS3.ativ().totalReviewsFinais === 1 && ultimoEvento()?.semVeredito === undefined && reviewReal.includes('## Veredito do revisor') && !reviewReal.includes('Sem veredito:'), reviewReal)
+  } finally {
+    LS3.limpar()
+  }
+}
+
 console.log('\n(18) Itens 13 e 23: uma rodada de correção por review (o anterior vale; 3º recusado; origem review recusada) e a baixa dos achados por arquivo:linha e por índice')
 {
   const LF = await laboratorio()

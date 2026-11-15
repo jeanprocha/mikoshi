@@ -398,3 +398,7 @@ php do kit de prova sem cartão até 3 níveis de pasta. arquivos_mudados aceita
 ## 2026-11-14 16:35
 `ler_legado` (PO e Arquiteta do plano): GET assinado na api/v1 do legado pelo kit, sem cartão. A abertura traz os parâmetros do legado lidos quando a atividade nasce e os fatos de ambiente.
 Fase de código que grava no legado pede antes uma fase de ambiente de prova de escrita (ou "sem prova de escrita: porquê"). O SQL de leitura recusa o segredo e os tokens da api/v1.
+
+## 2026-11-15 00:20
+revisar_mudanca sem veredito do revisor (o texto final dele não é um veredito) NÃO vale: avisa "REVIEW SEM VEREDITO", grava no REVIEW.md, não conta como final nem como zero achados; chame de novo (aceito). Se um hook de parada engole o final, o veredito anterior vale.
+aprovar_spec da PO devolve os dois avisos juntos (experiência não olhada e critério técnico).
