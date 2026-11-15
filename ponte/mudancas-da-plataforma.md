@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 03:55
+`ler_legado` não falha mais na 2ª leitura da mesma versão do kit: ele confere por `ls -d` se a pasta `kit-leitura-<versão>` já está no servidor e segue direto para a leitura; a resposta do `mkdir` ("File exists" ou "já existe") também vale. Antes, a 2ª e a 3ª leitura davam "não consegui enviar o kit".
+
 ## 2026-11-15 02:26
 A PO ganhou `escrever_spec`: a SPEC inteira numa chamada, estruturada (objetivo, critérios com provaPor e cenário, experiência, decisões, perguntas, contrato). Recusa tudo de uma vez, grava a proposta (spec-proposta.json) e GERA o SPEC.md; o aprovar_spec confere por ela, grava o spec.json só no ok e avisa se o SPEC.md foi editado à mão. registrar_atividade segue para notas.
 

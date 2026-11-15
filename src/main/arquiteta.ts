@@ -3508,6 +3508,38 @@ export async function blocoDoKitNaFaseDeAmbiente(pastaDoProjeto: string, pastaDa
 }
 
 /**
+ * Envia o kit de leitura para a pasta da versão SEM depender do idioma do servidor (avaliação de 14/11, atividade de 15/11: a 2ª e a 3ª
+ * leitura da PO falharam porque o `mkdir` do envio responde "File exists" em inglês e o código só reconhecia "já existe"). A pasta leva o
+ * md5 do script, então pasta existente = o mesmo kit enviado antes. Primeiro um `ls -d` de leitura (mesmo ambiente, mesmo caminho do envio)
+ * confere se ela existe; se a leitura não responde, o envio roda e a saída do `mkdir` ainda é aceita em português ou em inglês.
+ */
+export async function enviarKitDeLeitura(
+  mod: {
+    enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string }>
+    comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string }>
+  },
+  pastaDoProjeto: string,
+  ambiente: string,
+  origemLocal: string,
+  destino: string,
+  origensExtras: string[]
+): Promise<{ ok: boolean; saida: string; jaExistia?: boolean }> {
+  if (mod.comando) {
+    try {
+      const semBarra = destino.replace(/'/g, '').replace(/\/+$/, '')
+      const existe = await mod.comando(pastaDoProjeto, ambiente, `ls -d '${semBarra}'`)
+      // `ls -d` imprime o próprio caminho quando ele existe: a igualdade distingue de um eco qualquer.
+      if (existe.ok && existe.saida.trim().replace(/\/+$/, '') === semBarra) return { ok: true, saida: 'o kit desta versão já estava no servidor', jaExistia: true }
+    } catch {
+      // a leitura não respondeu: o envio decide
+    }
+  }
+  const enviado = await mod.enviarParaAmbiente(pastaDoProjeto, ambiente, origemLocal, destino, origensExtras)
+  if (!enviado.ok && /j[áa] existe|file exists/i.test(enviado.saida)) return { ok: true, saida: enviado.saida, jaExistia: true }
+  return enviado
+}
+
+/**
  * G5 (15/11, avaliação de 14/11, 5.5): o comando de prova que roda SEM cartão (o kit) deixava a saída só no evento. Grava em
  * `provas/ambiente-<data>-<n>.txt` da atividade, com o comando e a saída, para a evidência da fase e a QA citarem. A `comandoEscrita` da
  * ponte NÃO mascara a saída (só o `sql` mascara), então a máscara de segredos passa aqui antes de gravar. Devolve o caminho relativo, ou null.
@@ -12367,6 +12399,7 @@ ${saida.value.resultado}`
             pastaDeProvaDoAmbiente?: (p: string, a: string) => string | null
             envioDeProvaSemCartao?: (p: string, a: string, d: string) => { semCartao: boolean; motivo?: string }
             enviarParaAmbiente: (p: string, a: string, o: string, d: string, extras?: string[]) => Promise<{ ok: boolean; saida: string }>
+            comando?: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string }>
             comandoDeProvaSemCartao?: (p: string, a: string, c: string, b: string[]) => { semCartao: boolean; motivo?: string }
             comandoEscrita: (p: string, a: string, c: string) => Promise<{ ok: boolean; saida: string; truncado?: boolean }>
           }
@@ -12383,9 +12416,8 @@ ${saida.value.resultado}`
           if (!envio?.semCartao) return erro(`o kit não pode ir sem cartão para "${destino}": ${envio?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
           // O kit vem da provas/ da atividade, fora do projeto: sem a pasta como origem extra o envio recusa (1ª atividade de teste, 14/11).
-          const enviado = await mod.enviarParaAmbiente(opts.projeto.pasta, nomeAmb, local, destino, origensExtrasDoEnvio(atividades))
-          // Pasta que já existe é o kit desta versão enviado antes: segue para a leitura.
-          if (!enviado.ok && !/j[áa] existe/i.test(enviado.saida)) return erro(`não consegui enviar o kit para a pasta de prova: ${enviado.saida.slice(0, 400)}`)
+          const enviado = await enviarKitDeLeitura(mod, opts.projeto.pasta, nomeAmb, local, destino, origensExtrasDoEnvio(atividades))
+          if (!enviado.ok) return erro(`não consegui enviar o kit para a pasta de prova: ${enviado.saida.slice(0, 400)}`)
           const r = await mod.comandoEscrita(opts.projeto.pasta, nomeAmb, cmd)
           registrarEscritaNoIndice(opts, atividades, nomeAmb, 'leitura', `ler_legado ${rotas.join(' ')}`, r.ok)
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('lerLegado')

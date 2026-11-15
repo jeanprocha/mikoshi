@@ -19,6 +19,7 @@
  *  (14) G1-G7: a hora de Brasília (G2), o ok herdado do plano (G3), o kit pronto na fase de ambiente (G4), a saída sem cartão em provas/ (G5), o contem decodificado e a procura de consumidores sozinha (G6), as dúvidas do dev na medição (G7).
  *  (15) L1-L3: as descrições das ferramentas (descricoes.ts) sem histórico, com teto por descrição (catraca) e sem data DD/MM nem AAAA-MM-DD; a régua por papel (contar-instrucoes.mjs --descricoes).
  *  (16) M1: escrever_spec — a SPEC inteira estruturada numa chamada: recusa em lote, spec.json como fonte, SPEC.md gerado que os leitores de hoje leem, aprovar_spec pelo spec.json e o aviso da edição manual.
+ *  (17) N1: enviarKitDeLeitura — o kit já enviado (ls -d, ou "File exists"/"já existe" do mkdir) não derruba a 2ª leitura do ler_legado.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -1115,6 +1116,56 @@ console.log('\n(16) M1 (avaliação de 14/11, foco 1.1): escrever_spec — a SPE
   ok('M1c: a descrição diz que é o caminho preferido e que registrar_atividade fica para notas', D.DESCRICAO_ESCREVER_SPEC.includes('caminho preferido') && D.DESCRICAO_ESCREVER_SPEC.includes('registrar_atividade continua para notas') && D.DESCRICAO_ESCREVER_SPEC.length < 1000)
   ok('M1c: o contrato da PO (metodologia.md) manda escrever a SPEC por escrever_spec', readFileSync(join(process.cwd(), 'ponte', 'metodologia.md'), 'utf8').includes('`escrever_spec`'))
   ok('M1c: o gerador de SPEC.md é puro (mesma entrada, mesmo texto)', FS.gerarSpecMd('X', ENTRADA) === FS.gerarSpecMd('X', ENTRADA))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// (17) N1 (15/11, avaliação de 14/11): o kit de leitura já enviado não pode derrubar a 2ª leitura, qualquer que seja o idioma do servidor.
+console.log('\n(17) N1: enviarKitDeLeitura — a pasta da versão que já existe segue para a leitura')
+{
+  const DEST = '/srv/t/provas/kit-leitura-abcd1234'
+  const montar = ({ lsSaida, lsOk = true, semComando = false, envioOk, envioSaida }) => {
+    const chamadas = { ls: [], envio: 0 }
+    const mod = {
+      enviarParaAmbiente: async () => {
+        chamadas.envio++
+        return { ok: envioOk, saida: envioSaida }
+      }
+    }
+    if (!semComando) {
+      mod.comando = async (_p, _a, c) => {
+        chamadas.ls.push(c)
+        return { ok: lsOk, saida: lsSaida }
+      }
+    }
+    return { mod, chamadas }
+  }
+  const rodar = (m) => A.enviarKitDeLeitura(m.mod, '/p', 'teste05', '/local/kit', DEST, [])
+
+  // Caminho principal: o `ls -d` acha a pasta, o envio nem roda (a saída do mkdir, em qualquer idioma, não importa).
+  const a = montar({ lsSaida: `${DEST}\n`, envioOk: false, envioSaida: "mkdir: cannot create directory '" + DEST + "': File exists" })
+  const ra = await rodar(a)
+  ok('N1: o ls -d acha a pasta: segue sem enviar de novo', ra.ok && ra.jaExistia === true && a.chamadas.envio === 0 && a.chamadas.ls[0] === `ls -d '${DEST}'`, JSON.stringify({ ra, c: a.chamadas }))
+
+  // Sem o `ls -d` respondendo, a saída do mkdir em INGLÊS (o que o servidor da REIN devolveu) e em PORTUGUÊS valem igual.
+  const en = montar({ lsSaida: 'ls: cannot access', lsOk: false, envioOk: false, envioSaida: "mkdir: cannot create directory '" + DEST + "': File exists" })
+  const ren = await rodar(en)
+  ok('N1: 2ª chamada, mkdir em inglês ("File exists"): a leitura segue', ren.ok && ren.jaExistia === true && en.chamadas.envio === 1, JSON.stringify(ren))
+  const pt = montar({ lsSaida: '', lsOk: false, envioOk: false, envioSaida: "mkdir: não foi possível criar o diretório '" + DEST + "': O arquivo já existe" })
+  const rpt = await rodar(pt)
+  ok('N1: 2ª chamada, mkdir em português ("já existe"): a leitura segue', rpt.ok && rpt.jaExistia === true && pt.chamadas.envio === 1, JSON.stringify(rpt))
+  const semLs = montar({ semComando: true, envioOk: false, envioSaida: 'mkdir: cannot create directory: File exists' })
+  ok('N1: ponte sem o comando de leitura: ainda reconhece o inglês', (await rodar(semLs)).ok === true)
+
+  // Primeira vez: a pasta não existe, o envio roda e vale o que ele disser; falha de verdade continua falha.
+  const nova = montar({ lsSaida: "ls: cannot access '" + DEST + "': No such file or directory", lsOk: false, envioOk: true, envioSaida: 'enviado' })
+  const rn = await rodar(nova)
+  ok('N1: pasta nova: o envio roda uma vez e o resultado é o dele', rn.ok && !rn.jaExistia && nova.chamadas.envio === 1)
+  const falha = montar({ lsSaida: '', lsOk: false, envioOk: false, envioSaida: 'ssh: connect to host x port 22: Connection timed out' })
+  const rf = await rodar(falha)
+  ok('N1: falha de verdade (rede) continua falha', !rf.ok && /timed out/.test(rf.saida))
+  const eco = montar({ lsSaida: 'outra coisa', envioOk: false, envioSaida: 'Permission denied' })
+  ok('N1: um eco qualquer do ls não vale como "existe"', !(await rodar(eco)).ok && eco.chamadas.envio === 1)
+  ok('N1: o ler_legado usa o helper (não o teste de texto solto)', /enviarKitDeLeitura\(mod, opts\.projeto\.pasta, nomeAmb, local, destino/.test(readFileSync('src/main/arquiteta.ts', 'utf8')) && !/!\/j\[áa\] existe\/i\.test\(enviado\.saida\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

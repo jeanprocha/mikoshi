@@ -294,7 +294,7 @@ console.log('\n(7) ponto 6: trava do segredo, ficha do legado, prova de escrita 
   const semExtra = AMBM.avaliarEnvio(proj, 'teste05', kitLocal, '/srv/t/provas/kit-leitura-x')
   const comExtra = AMBM.avaliarEnvio(proj, 'teste05', kitLocal, '/srv/t/provas/kit-leitura-x', [join(x.raiz, 'provas')])
   ok('envio do kit da provas/ da atividade: recusado sem a origem extra, aceito com ela', !semExtra.ok && /fora do projeto/.test(semExtra.motivo) && comExtra.ok, JSON.stringify({ semExtra, comExtra }))
-  ok('ler_legado passa a provas/ da atividade como origem extra do envio', /enviarParaAmbiente\(opts\.projeto\.pasta, nomeAmb, local, destino, origensExtrasDoEnvio\(atividades\)\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
+  ok('ler_legado passa a provas/ da atividade como origem extra do envio', /enviarKitDeLeitura\(mod, opts\.projeto\.pasta, nomeAmb, local, destino, origensExtrasDoEnvio\(atividades\)\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
 }
 
 console.log(`\n${total - falhas}/${total} casos passaram`)
