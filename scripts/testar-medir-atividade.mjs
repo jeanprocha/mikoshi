@@ -2106,6 +2106,101 @@ console.log('(16) dúvidas do dev (avaliação de 14/11, item 6.4)')
   confere('sem dúvida, a linha existe e diz 0', linhaSem.trim().endsWith('0') && sem.cabecalho.duvidasDoDev.total === 0, linhaSem)
 }
 
+console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de documentação da verdade (15/11)')
+{
+  const base = { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T10:00:00Z', concluidaEm: '2026-11-15T12:00:00Z', custoFasesUsd: 0, custoConducaoUsd: 0, custoTotalUsd: 0 }
+  const hh = (m) => `2026-11-15T10:${String(m).padStart(2, '0')}:00Z`
+  const lista = (xs) => xs.map(([min, x], i) => ({ seq: i, em: hh(min), ...x }))
+  const cartao = (extra) =>
+    `**Merge na base** — a atividade "T" está pronta.\n\n- repo${extra}\n\n**Para a documentação de fundo** (.IA): sem notas.`
+  const publicacao = '\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só):\n- Web `main` ← `abc1234` → `teste05`: sem build.'
+  const docNoCartao = '\n\n**Documentação escrita pela arquiteta (documentar):**\n- d-1 (base da verdade): `docs/a.md` — porque sim'
+
+  // --- (a) atividade com tudo: dois ensaios (um verde, um vermelho), review antes da QA, QA com foto, documentação escrita, cartão com os dois blocos
+  const completa = analisar({
+    atividade: base,
+    ambiente: { url: 'u', entrada: 'e', login: 'preview', subidoEm: hh(1), estado: 'encerrado', foto: { Api: 'a1', Web: 'w1' }, entrega: { em: hh(30), foto: { Api: 'a2', Web: 'w2', Extra: 'e2' } } },
+    qa: { rodada: 2, veredito: 'aprovado', criterios: [], ambiente: { foto: { Api: 'a2' }, em: hh(31) } },
+    qasArquivadas: [{ rodada: 1, veredito: 'reprovado', criterios: [], ambiente: { foto: { Api: 'a1' }, em: hh(20) } }, { rodada: 0, criterios: [] }],
+    documentacaoDaVerdade: { em: hh(50), chave: 'k', estado: 'escrito', escritos: ['docs/a.md'], commit: 'c0ffee1', custoUsd: 0.4, ms: 5000, falha: null },
+    eventos: lista([
+      [2, { event: 'agente', ator: 'techlead', papel: 'techlead', motivo: 'troca', sessao: 'nova' }],
+      [5, { event: 'ensaio-da-fase', numero: 1, verde: false, rotas: 2, linha: 'vermelho' }],
+      [8, { event: 'ensaio-da-fase', numero: 1, verde: true, rotas: 2, linha: 'verde' }],
+      [10, { event: 'ensaio-da-fase', numero: 2, verde: false, rotas: 3, linha: 'vermelho' }],
+      [15, { event: 'review-veredito', tipo: 'final', ator: 'revisor' }],
+      [20, { event: 'agente', ator: 'qa', papel: 'qa', motivo: 'troca', sessao: 'nova' }],
+      [40, { event: 'documentacao-da-verdade', slug: 'x', itens: ['docs/a.md'], escritos: ['docs/a.md'], commit: 'c0ffee1', nada: '', custoUsd: 0.4, ms: 5000, reaproveitado: false, falha: null }],
+      [45, { event: 'pergunta', id: 'm1', tipo: 'gate-merge', ator: 'arquiteta', texto: cartao(publicacao + docNoCartao) }]
+    ])
+  })
+  igual('ambiente: declarado, estado final, entrega com foto e os repositórios da foto da entrega', completa.ambiente, { declarado: true, registro: true, estadoFinal: 'encerrado', entregaComFoto: true, repositoriosNaFoto: ['Api', 'Extra', 'Web'] })
+  igual('ensaio: vale o último de cada fase (fase 1 vermelho->verde, fase 2 vermelho), rotas somadas das finais', completa.ensaio, { fases: 2, verdes: 1, vermelhos: 1, rotas: 5, eventos: 3 })
+  igual('ordem: o review final veio antes da primeira perna da QA', completa.ordem, { reviewAntesDaQa: true })
+  igual('QA: duas das três rodadas (qa.json + arquivadas) têm a foto do ambiente', completa.qa.provasComFotoDoAmbiente, 2)
+  igual('documentação da verdade: escrito, lista, commit, ms, custo e fonte do evento', completa.documentacaoDaVerdade, { rodou: true, estado: 'escrito', escritos: ['docs/a.md'], commit: 'c0ffee1', ms: 5000, custoUsd: 0.4, falha: null, reaproveitado: false, fonte: 'evento' })
+  igual('cartão do merge: traz a lista da publicação e o bloco da documentação', completa.cartaoDoMerge, { cartoes: 1, listaPublicacao: true, blocoDaDocumentacao: true })
+  const linha = formatarTexto(completa).split('\n').find((l) => l.startsWith('ambiente e docs')) ?? ''
+  confere('o texto tem a linha curta com ensaio, review antes da QA e documentação', /ensaio 2 fase\(s\) \(1 verde, 1 vermelho, 5 rota/.test(linha) && /review antes da QA sim/.test(linha) && /escrito \(1 arquivo/.test(linha), linha)
+  confere('o custo da documentação da verdade não entra no total (já está nele): total e fases seguem os do atividade.json', completa.cabecalho.custo.totalUsd === 0 && completa.cabecalho.custo.fundoUsd === null)
+
+  // --- (b) atividade de antes: nada disso, sem erro, zeros e null
+  const antiga = analisar({
+    atividade: { ...base, primeiroReviewFinalEm: hh(40) },
+    qa: { rodada: 1, veredito: 'aprovado', criterios: [] },
+    eventos: lista([
+      [1, { event: 'agente', ator: 'qa', papel: 'qa', motivo: 'troca', sessao: 'nova' }],
+      [30, { event: 'pergunta', id: 'm1', tipo: 'gate-merge', ator: 'arquiteta' }]
+    ])
+  })
+  igual('antiga: ambiente sem registro', antiga.ambiente, { declarado: false, registro: false, estadoFinal: null, entregaComFoto: false, repositoriosNaFoto: [] })
+  igual('antiga: ensaio zerado', antiga.ensaio, { fases: 0, verdes: 0, vermelhos: 0, rotas: 0, eventos: 0 })
+  igual('antiga: o review (só o primeiroReviewFinalEm do atividade.json) veio depois da QA', antiga.ordem, { reviewAntesDaQa: false })
+  igual('antiga: QA sem foto', antiga.qa.provasComFotoDoAmbiente, 0)
+  igual('antiga: documentação da verdade não rodou', antiga.documentacaoDaVerdade, { rodou: false, estado: null, escritos: [], commit: null, ms: null, custoUsd: 0, falha: null, reaproveitado: false, fonte: null })
+  igual('antiga: cartão sem texto no evento fica null (não chuta)', antiga.cartaoDoMerge, { cartoes: 1, listaPublicacao: null, blocoDaDocumentacao: null })
+  const vazia = analisar({ atividade: base, eventos: [] })
+  igual('sem nada (nem QA nem review): a ordem é null e nada lança', [vazia.ordem, vazia.cartaoDoMerge.cartoes, vazia.ambiente.registro], [{ reviewAntesDaQa: null }, 0, false])
+  confere('o texto da antiga sai sem NaN nem undefined', !/NaN|undefined/.test(formatarTexto(antiga)))
+
+  // --- (c) documentação que falhou: o evento não traz estado, a falha o define; o cartão leva o aviso
+  const falhou = analisar({
+    atividade: base,
+    eventos: lista([
+      [30, { event: 'documentacao-da-verdade', slug: 'x', itens: [], escritos: [], commit: null, nada: '', custoUsd: 0.2, ms: 700, reaproveitado: false, falha: 'a sessão de decisão passou do teto' }],
+      [31, { event: 'documentacao-da-verdade', slug: 'x', itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 3, reaproveitado: true, falha: 'a sessão de decisão passou do teto' }],
+      [35, { event: 'pergunta', id: 'm1', tipo: 'gate-merge', ator: 'arquiteta', texto: cartao('\n\n**⚠ Documentação da base da verdade pendente:** a sessão de decisão passou do teto') }]
+    ])
+  })
+  igual('falhou: estado falhou, a falha e o custo somado (o reaproveitado vem com 0); o efetivo é o que rodou de fato', [falhou.documentacaoDaVerdade.estado, falhou.documentacaoDaVerdade.falha, falhou.documentacaoDaVerdade.custoUsd, falhou.documentacaoDaVerdade.ms, falhou.documentacaoDaVerdade.reaproveitado], ['falhou', 'a sessão de decisão passou do teto', 0.2, 700, false])
+  igual('falhou: o cartão traz o aviso da base da verdade e não a lista da publicação', falhou.cartaoDoMerge, { cartoes: 1, listaPublicacao: false, blocoDaDocumentacao: true })
+
+  // --- (d) só o arquivo (sem evento): vale o estado gravado, inclusive "nada"
+  const soArquivo = analisar({ atividade: base, eventos: [], documentacaoDaVerdade: { em: hh(1), chave: 'k', estado: 'nada', escritos: [], commit: null, nada: 'só refatoração', custoUsd: 0.1, ms: 900, falha: null } })
+  igual('só o arquivo: rodou, estado nada, custo e ms do arquivo', [soArquivo.documentacaoDaVerdade.rodou, soArquivo.documentacaoDaVerdade.estado, soArquivo.documentacaoDaVerdade.custoUsd, soArquivo.documentacaoDaVerdade.ms, soArquivo.documentacaoDaVerdade.fonte], [true, 'nada', 0.1, 900, 'arquivo'])
+  igual('ensaio que não concluiu (verde null) conta em fases, mas nem verde nem vermelho', analisar({ atividade: base, eventos: lista([[1, { event: 'ensaio-da-fase', numero: 4, verde: null, rotas: 0 }]]) }).ensaio, { fases: 1, verdes: 0, vermelhos: 0, rotas: 0, eventos: 1 })
+}
+
+console.log('(17b) do disco: preview-ativo.json, qa.rodada-N.json e observacoes/documentacao-da-verdade.json')
+{
+  const pasta = mkdtempSync(join(tmpdir(), 'medir-amb-'))
+  try {
+    const slug = 'amb-1'
+    writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ apelido: 'x', slug, titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T10:00:00Z' }))
+    writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: 'u', entrada: 'e', login: 'preview', subidoEm: '2026-11-15T10:01:00Z', estado: 'de-pe', foto: { Web: 'w1' } }))
+    writeFileSync(join(pasta, 'qa.json'), JSON.stringify({ rodada: 2, veredito: 'aprovado', criterios: [], ambiente: { foto: { Web: 'w1' }, em: '2026-11-15T10:20:00Z' } }))
+    writeFileSync(join(pasta, 'qa.rodada-1.json'), JSON.stringify({ rodada: 1, veredito: 'reprovado', criterios: [], ambiente: { foto: { Web: 'w0' }, em: '2026-11-15T10:10:00Z' } }))
+    mkdirSync(join(pasta, 'observacoes'))
+    writeFileSync(join(pasta, 'observacoes', 'documentacao-da-verdade.json'), JSON.stringify({ em: '2026-11-15T10:30:00Z', chave: 'k', estado: 'escrito', escritos: ['docs/b.md'], commit: 'abc', custoUsd: 0.3, ms: 100, falha: null }))
+    const r = analisar(carregarAtividade(pasta, { raiz: join(pasta, 'nao-existe') }))
+    igual('lido do disco: ambiente de pé com foto da Web, QA com foto nas duas rodadas, documentação escrita pelo arquivo', [r.ambiente.estadoFinal, r.ambiente.repositoriosNaFoto, r.qa.provasComFotoDoAmbiente, r.documentacaoDaVerdade.estado, r.documentacaoDaVerdade.escritos], ['de-pe', ['Web'], 2, 'escrito', ['docs/b.md']])
+    writeFileSync(join(pasta, 'preview-ativo.json'), '{ quebrado')
+    igual('registro do ambiente ilegível não lança: vira sem registro', analisar(carregarAtividade(pasta, { raiz: join(pasta, 'nao-existe') })).ambiente.registro, false)
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+  }
+}
+
 console.log(
   falhas === 0
     ? `\nOK: ${total}/${total} casos passaram.`

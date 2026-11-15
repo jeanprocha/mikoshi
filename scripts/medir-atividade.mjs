@@ -271,6 +271,16 @@ export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {
     specProposta: !existsSync(join(pasta, 'spec.json')) && existsSync(join(pasta, 'spec-proposta.json')),
     plano: lerJson(join(pasta, 'plano.json')),
     qa: lerJson(join(pasta, 'qa.json')),
+    // 15/11: as rodadas anteriores da QA ficam em qa.rodada-N.json (o qa.json só guarda a última); a foto do ambiente está em cada uma.
+    qasArquivadas: listarArquivos(pasta)
+      .map((x) => x.nome)
+      .filter((n) => /^qa\.rodada-\d+\.json$/.test(n))
+      .sort()
+      .map((n) => lerJson(join(pasta, n)))
+      .filter(Boolean),
+    // 15/11: o registro do ambiente da atividade e o resultado do agente de documentação da base da verdade (ambos opcionais).
+    ambiente: lerJson(join(pasta, 'preview-ativo.json')),
+    documentacaoDaVerdade: lerJson(join(pasta, 'observacoes', 'documentacao-da-verdade.json')),
     pendencias: lerJson(join(pasta, 'pendencias.json')),
     triagem: lerJson(join(pasta, 'triagem.json')),
     prompts,
@@ -592,8 +602,119 @@ export function duvidasDoDev(fasesFim) {
   return { total: duvidas.length, fases: [...new Set(duvidas.map((e) => e.fase).filter((f) => f !== undefined && f !== null))] }
 }
 
+/**
+ * 15/11 (ambiente por atividade, ensaio, ordem review x QA, agente de documentação da verdade): os blocos novos da medição. Todos leem o
+ * que existir e dão zeros/`null` quando a atividade é de antes — nunca lançam. Puras.
+ */
+
+/**
+ * O ambiente da atividade (`preview-ativo.json`). `declarado`: o projeto declara `ambienteDaAtividade` no preview.json, que mora na .IA do
+ * PROJETO e não na pasta da atividade; a medição só tem a pasta da atividade, então infere pelo registro: só o ambiente novo grava `foto`.
+ * (Ressalva: o `subir_preview` manual também grava `foto`, então `declarado` é "o ambiente novo subiu", não prova da declaração.)
+ */
+export function blocoDoAmbiente(registro) {
+  const r = registro && typeof registro === 'object' ? registro : null
+  const nomes = (foto) => (foto && typeof foto === 'object' ? Object.keys(foto).sort() : [])
+  const daEntrega = nomes(r?.entrega?.foto)
+  const daFoto = nomes(r?.foto)
+  return {
+    declarado: daFoto.length > 0 || daEntrega.length > 0,
+    registro: !!r,
+    estadoFinal: typeof r?.estado === 'string' ? r.estado : null,
+    entregaComFoto: daEntrega.length > 0,
+    // a foto do reinício da entrega é o código final que a QA prova; sem ela, a foto de agora
+    repositoriosNaFoto: daEntrega.length ? daEntrega : daFoto
+  }
+}
+
+/**
+ * O ensaio de API depois de cada fase (evento `ensaio-da-fase` {numero, verde, rotas}). Uma fase pode ter mais de um (volta do dev):
+ * vale o ÚLTIMO de cada `numero`. `verde: null` é ensaio que não concluiu: conta em `fases`, mas nem verde nem vermelho.
+ */
+export function blocoDoEnsaio(eventos) {
+  const doEnsaio = eventos.filter((e) => e.event === 'ensaio-da-fase')
+  const ultimoPorFase = new Map()
+  for (const e of doEnsaio) ultimoPorFase.set(e.numero ?? `sem-numero-${ultimoPorFase.size}`, e)
+  const finais = [...ultimoPorFase.values()]
+  return {
+    fases: finais.length,
+    verdes: finais.filter((e) => e.verde === true).length,
+    vermelhos: finais.filter((e) => e.verde === false).length,
+    rotas: somar(finais.map((e) => Number(e.rotas) || 0)),
+    eventos: doEnsaio.length
+  }
+}
+
+/**
+ * O review final veio antes da QA? Compara o veredito do primeiro review final (o instante mais cedo que a medição tem; o review termina
+ * antes do veredito, então "veredito antes da QA" é conservador) com o início da primeira perna da QA. `null` sem um dos dois.
+ */
+export function ordemDoReviewEDaQa(reviewsFinaisTodos, pernas, atividade) {
+  const doEvento = reviewsFinaisTodos.map(tempoDe).filter((t) => t !== null)
+  const gravado = Date.parse(atividade?.primeiroReviewFinalEm)
+  const review = doEvento.length ? Math.min(...doEvento) : Number.isFinite(gravado) ? gravado : null
+  const qa = pernas.filter((p) => p.papel === 'qa').map((p) => p.inicio)
+  const inicioDaQa = qa.length ? Math.min(...qa) : null
+  return { reviewAntesDaQa: review !== null && inicioDaQa !== null ? review < inicioDaQa : null }
+}
+
+/** Quantas rodadas da QA (o qa.json e os qa.rodada-N.json) trazem a foto do ambiente em que provaram (campo `ambiente.foto`). */
+export function provasComFotoDoAmbiente(qa, arquivadas = []) {
+  return [qa, ...arquivadas].filter((q) => q && typeof q === 'object' && q.ambiente && q.ambiente.foto && typeof q.ambiente.foto === 'object' && Object.keys(q.ambiente.foto).length > 0).length
+}
+
+/**
+ * O agente de documentação da base da verdade. Lê o evento `documentacao-da-verdade` (que não traz `estado`: deriva por falha/escritos) e,
+ * sem evento, o `observacoes/documentacao-da-verdade.json`; quando o arquivo existe, o `estado` dele (que distingue nada de escrito) vale.
+ * O passo "pulado" não grava arquivo nem emite evento: some como `rodou: false`. `custoUsd` soma os eventos (o reaproveitado vem com 0).
+ * O custo JÁ está no custoTotalUsd/custoFasesUsd da atividade (`somarCusto` na decisão e na escrita): não se soma a nenhum total aqui.
+ */
+export function blocoDaDocumentacaoDaVerdade(eventos, gravado) {
+  const doEvento = eventos.filter((e) => e.event === 'documentacao-da-verdade')
+  const efetivo = [...doEvento].reverse().find((e) => !e.reaproveitado) ?? doEvento[doEvento.length - 1] ?? null
+  const g = gravado && typeof gravado === 'object' ? gravado : null
+  const fonte = efetivo ?? g
+  if (!fonte) return { rodou: false, estado: null, escritos: [], commit: null, ms: null, custoUsd: 0, falha: null, reaproveitado: false, fonte: null }
+  const escritos = Array.isArray(fonte.escritos) ? fonte.escritos.map(String) : []
+  const falha = typeof fonte.falha === 'string' && fonte.falha ? fonte.falha : null
+  const derivado = falha ? 'falhou' : escritos.length ? 'escrito' : 'nada'
+  const custo = doEvento.length ? somar(doEvento.map((e) => e.custoUsd)) : Number(g?.custoUsd) || 0
+  return {
+    rodou: true,
+    estado: ['pulado', 'nada', 'escrito', 'falhou'].includes(g?.estado) ? g.estado : derivado,
+    escritos,
+    commit: typeof fonte.commit === 'string' && fonte.commit ? fonte.commit : null,
+    ms: Number.isFinite(fonte.ms) ? fonte.ms : null,
+    custoUsd: arredonda(custo),
+    falha,
+    reaproveitado: !!efetivo?.reaproveitado,
+    fonte: efetivo ? 'evento' : 'arquivo'
+  }
+}
+
+/**
+ * O que o cartão do gate do merge trouxe. O texto vem inteiro no evento `pergunta` (tipo gate-merge); vale o ÚLTIMO cartão (o que o Jean
+ * viu por último). `null` quando não houve cartão de merge ou o evento não traz o texto — nunca chuta.
+ */
+export function blocoDoCartaoDoMerge(eventos) {
+  const cartoes = eventos.filter((e) => e.event === 'pergunta' && e.tipo === 'gate-merge')
+  const ultimo = cartoes[cartoes.length - 1]
+  if (!ultimo || typeof ultimo.texto !== 'string' || !ultimo.texto) return { cartoes: cartoes.length, listaPublicacao: null, blocoDaDocumentacao: null }
+  const t = ultimo.texto
+  return {
+    cartoes: cartoes.length,
+    // blocoDoCartaoDoMergeComAPublicacao (src/main/ambienteDaAtividade.ts)
+    listaPublicacao: /a plataforma publica depois do merge/.test(t),
+    // blocoDaDocumentacaoNoCartao (documentar, base da verdade) ou blocoDoAvisoDaDocumentacaoDaVerdade (passo falhou)
+    blocoDaDocumentacao: /Documentação escrita pela arquiteta[^\n]*\n(?:[^\n]*\n)*?- [^\n]*\(base da verdade\)/.test(t) || /Documentação da base da verdade pendente/.test(t)
+  }
+}
+
 export function analisar({
   chat = null,
+  ambiente = null,
+  documentacaoDaVerdade = null,
+  qasArquivadas = [],
   atividade: a,
   eventos: todos,
   spec = null,
@@ -1014,6 +1135,8 @@ export function analisar({
       semProva: c.resultado === 'passou' && !c.prova
     })),
     provados: criteriosDaQa.filter((c) => c.resultado === 'passou').length,
+    // 15/11: rodadas cujo veredito ficou amarrado à foto do ambiente da atividade (qa.json + qa.rodada-N.json)
+    provasComFotoDoAmbiente: provasComFotoDoAmbiente(qa, qasArquivadas),
     total: criteriosDaQa.length || criteriosDaSpec.size || (a.criterios ?? []).length,
     notas: Array.isArray(qa?.notas) ? qa.notas.length : 0,
     provasDeTela: eventosDeTela.filter(doAtorQa).length,
@@ -1405,6 +1528,11 @@ export function analisar({
     contexto,
     recusas,
     qa: qaRelatorio,
+    ambiente: blocoDoAmbiente(ambiente),
+    ensaio: blocoDoEnsaio(eventos),
+    ordem: ordemDoReviewEDaQa(reviewsFinaisTodos, pernas, a),
+    documentacaoDaVerdade: blocoDaDocumentacaoDaVerdade(eventos, documentacaoDaVerdade),
+    cartaoDoMerge: blocoDoCartaoDoMerge(eventos),
     triagem: triagem
       ? {
           id: triagem.id ?? null,
@@ -1575,6 +1703,11 @@ export function formatarTexto(r, gabarito = null) {
     'documentações',
     `${c.documentacoes} · pendências ${c.pendencias}${c.pendenciasComAtividade ? ` (${c.pendenciasComAtividade} viraram atividade)` : ''}`
   )
+  if (r.ambiente.registro || r.ensaio.fases || r.documentacaoDaVerdade.rodou || r.ordem.reviewAntesDaQa !== null || r.qa.provasComFotoDoAmbiente)
+    kv(
+      'ambiente e docs',
+      `ambiente ${r.ambiente.registro ? `${ou(r.ambiente.estadoFinal)}${r.ambiente.entregaComFoto ? ' com foto da entrega' : ''} (${r.ambiente.repositoriosNaFoto.join(', ') || 'sem foto'})` : 'sem registro'} · ensaio ${r.ensaio.fases} fase(s) (${r.ensaio.verdes} verde, ${r.ensaio.vermelhos} vermelho, ${r.ensaio.rotas} rota(s)) · review antes da QA ${r.ordem.reviewAntesDaQa === null ? ND : r.ordem.reviewAntesDaQa ? 'sim' : 'não'} · QA com foto ${r.qa.provasComFotoDoAmbiente} rodada(s) · doc. da verdade ${r.documentacaoDaVerdade.rodou ? `${r.documentacaoDaVerdade.estado} (${r.documentacaoDaVerdade.escritos.length} arquivo(s), US$ ${r.documentacaoDaVerdade.custoUsd})` : 'não rodou'}${r.cartaoDoMerge.listaPublicacao === null ? '' : ` · cartão do merge: publicação ${r.cartaoDoMerge.listaPublicacao ? 'sim' : 'não'}, documentação ${r.cartaoDoMerge.blocoDaDocumentacao ? 'sim' : 'não'}`}`
+    )
   kv(
     'cartões ao Jean',
     `${c.cartoesAoJean.total}${Object.keys(c.cartoesAoJean.porTipo).length ? ` (${pares(c.cartoesAoJean.porTipo)})` : ''}${c.cartoesAoJean.respostasPrevias ? ` · ${c.cartoesAoJean.respostasPrevias} gate(s) já respondido(s) no pedido` : ''}`
