@@ -537,6 +537,46 @@ console.log('\n(7) puras')
   // 04/11: o corte é silencioso (`slice`). A regra do fim do bloco precisa chegar inteira, e no maior prompt.
   const maior = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'mikoshi', nome: 'Mikoshi', pasta: '/home/jean/projetos/mikoshi', home: '/home/jean', ehMikoshi: true, atividade: { titulo: 'T', slug: 's', pasta: '/home/jean/atividades/s', viva: true } })
   ok('(7) as regras de avaliar cartão chegam inteiras nos três tipos, dentro do teto', [a, b, maior, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'x', nome: 'x', pasta: '/x', home: '/home/jean', projetos: [] })].every((p) => p.includes('releia estas regras')) && maior.length < M.TETO_DO_ACRESCIMO, String(maior.length))
+  // 15/11 (E4): o acréscimo não é mais cortado em silêncio. Mede os três tipos de conversa, com e sem o bloco da Mikoshi, com o slug e o título nos tamanhos reais da REIN
+  // (slug de 160 caracteres, o máximo da web; título de 120): passou do teto, o teste falha — a regra nova se paga enxugando, não apagando a última.
+  {
+    const slug = 'r'.repeat(M.TETO_DO_SLUG)
+    const titulo = 'T'.repeat(120)
+    const projetos = ['Laboratório', 'REIN', 'Mikoshi', 'Outro'].map((n) => ({ nome: n, pasta: `/home/jean/projetos/${n.toLowerCase()}` }))
+    const medidas = []
+    for (const ehMikoshi of [false, true]) {
+      const base = { home: '/home/jean', ehMikoshi, nome: 'REIN — Ctrl-e, Api e Web', pasta: '/home/jean/projetos/rein' }
+      const casos = {
+        principal: { ...base, tipo: 'principal', apelido: 'principal', pasta: '/home/jean', nome: 'Mikoshi', projetos },
+        projeto: { ...base, tipo: 'projeto', apelido: 'rein' },
+        atividade: { ...base, tipo: 'atividade', apelido: `ca-${slug}`, minha: `/home/jean/claude/rein/atividades/${slug}`, atividade: { titulo, slug, pasta: `/home/jean/atividades/${slug}`, viva: true } }
+      }
+      for (const [tipo, args] of Object.entries(casos)) {
+        let n = null
+        let erro = null
+        try { n = M.acrescimoDoPrompt(args).length } catch (e) { erro = e.message }
+        medidas.push(`${tipo}${ehMikoshi ? '+mikoshi' : ''}=${n ?? erro}`)
+      }
+    }
+    ok('(7) E4: o prompt cabe no teto com slug de 160 e título de 120, nos três tipos (com e sem o bloco da Mikoshi)', medidas.every((m) => /=\d+$/.test(m) && Number(m.split('=')[1]) <= M.TETO_DO_ACRESCIMO), medidas.join(' '))
+    ok('(7) E4: o teto não subiu de 8.000', M.TETO_DO_ACRESCIMO === 8_000)
+    // O que passa do teto falha alto, nunca corta: a pasta enorme faz o texto estourar.
+    let falhou = ''
+    try { M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: `/home/jean/${'p'.repeat(3000)}`, home: '/home/jean', atividade: { titulo: 'X', slug: 'x', pasta: `/home/jean/atividades/${'q'.repeat(3000)}`, viva: true } }) } catch (e) { falhou = e.message }
+    ok('(7) E4: acréscimo acima do teto lança erro (não corta em silêncio)', /teto é 8000/.test(falhou) && /não corte nem suba o teto/.test(falhou), falhou.slice(0, 120))
+    const titulos = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/p', home: '/home/jean', atividade: { titulo: 'Y'.repeat(500), slug: 'x', pasta: '/home/jean/atividades/x', viva: true } })
+    ok('(7) E4: título acima de 120 caracteres entra cortado no título, não no prompt', titulos.includes('Y'.repeat(120)) && !titulos.includes('Y'.repeat(121)) && titulos.includes('releia estas regras'))
+    // E1, E3, E5: as regras do cartão do merge, de "mudança é devolução" e o formato da resposta moram neste prompt; a atividade fechada não os traz.
+    const viva = casos_viva()
+    ok('(7) E1: o ok do merge manda conferir os quatro pontos (Veredito, nota superada, passou × FALHOU, pendências)', viva.includes('Ok do merge') && viva.includes('linha "Veredito"') && viva.includes('fases/achados.jsonl') && viva.includes('passou') && viva.includes('passo "FALHOU"') && viva.includes('pendências cobrem as notas abertas') && viva.includes('Para conferir'))
+    ok('(7) E3: pedir mudança de desenho/comportamento é Devolver, nunca Aprovar com comentário; achado em SPEC vai completo; o comentário não fixa massa/coluna/id', viva.includes('nunca "Aprovar com comentário"') && viva.includes('lista COMPLETA') && viva.includes('não fixa massa de teste, coluna de prova nem id'))
+    ok('(7) E5: uma regra só — sem "cite o id e a hora do cartão", com "não cite o id nem a hora", um limite de tamanho (160 palavras) e os títulos que a web lê', !viva.includes('Cite o id e a hora') && viva.includes('não cite o id nem a hora do cartão') && (viva.match(/160 palavras/g) ?? []).length === 1 && ['`Ação recomendada`', '`Mensagem pronta`', '`Por quê`', '`Como conferi`'].every((t) => viva.includes(t)))
+    const fechada = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/p', home: '/home/jean', atividade: { titulo: 'X', slug: 'x', pasta: '/home/jean/backlog/x', viva: false } })
+    ok('(7) E1/E3: a atividade fechada não leva as regras do cartão', !fechada.includes('Ok do merge') && !fechada.includes('Aprovar × devolver'))
+  }
+  function casos_viva() {
+    return M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-x', nome: 'Lab', pasta: '/p', home: '/home/jean', atividade: { titulo: 'X', slug: 'x', pasta: '/home/jean/atividades/x', viva: true } })
+  }
   ok('(7) 05/11: as regras de decidir chegam inteiras no maior prompt', maior.includes('Como decidir com o Jean') && maior.includes('o detalhe vai para um arquivo seu') && maior.includes('releia estas regras'), String(maior.length))
   ok('(7) o PT-BR vale também para a frase antes da ferramenta, nos três tipos', [a, b, M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: [] })].every((t) => t.includes('SEMPRE em português do Brasil') && t.includes('antes de usar uma ferramenta')))
   ok('(7) chaveDeLembranca: arquivo pela pasta, comando pelas duas palavras, resto pelo nome', M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p') === 'Edit:src/a' && M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p') === 'Edit:src' && M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p') === 'Edit:.' && M.chaveDeLembranca('Bash', { command: 'git commit -m "x"' }, '/p') === 'Bash:git commit' && M.chaveDeLembranca('WebFetch', { url: 'x' }, '/p') === 'WebFetch', [M.chaveDeLembranca('Edit', { file_path: '/p/src/a/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/src/b.ts' }, '/p'), M.chaveDeLembranca('Edit', { file_path: '/p/x.ts' }, '/p')].join(' | '))

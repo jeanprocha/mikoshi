@@ -221,7 +221,7 @@ console.log('\n(G5) chat web: estado sem medir, divergência, acao obrigatório,
 {
   const conv = readFileSync('ponte/conversa-projeto.mjs', 'utf8')
   ok('estado de servidor sem medir leva "segundo <fonte>, não medido"', conv.includes('"segundo <fonte>, não medido"'))
-  ok('divergir do cartão: diga e comente cada botão', conv.includes('Comente cada botão em meia linha'))
+  ok('divergir do cartão: diga e comente cada botão', conv.toLowerCase().includes('comente cada botão em meia linha'))
   ok('bloco acao obrigatório em toda recomendação de botão', conv.includes('inclusive "Aprovar" sem comentário'))
   ok('fatos de ambiente do projeto num arquivo lido antes do cartão', conv.includes('fatos-de-ambiente.md'))
   ok('cartão de SPEC/plano com teto de leituras', conv.includes('no máximo 6 leituras'))
