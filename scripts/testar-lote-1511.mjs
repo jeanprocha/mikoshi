@@ -1339,5 +1339,38 @@ console.log('\n(21) Custo: o total é sempre fases + condução, mesmo com a ses
   ok('21: cancelar também fecha em fases + soma por papel', Math.abs(cj.custoTotalUsd - 3) < 1e-9 && Math.abs(cj.custoConducaoUsd - 2) < 1e-9, JSON.stringify([cj.custoFasesUsd, cj.custoConducaoUsd, cj.custoTotalUsd]))
 }
 
+// 22. etapa 3c (15/11): o `testar-tudo` apaga, no começo, as pastas soltas do `dist-teste` com mais de 1 h; `suites/`, os tempos e o recente ficam
+{
+  const { limparDistTesteAvulso } = await import(pathToFileURL(join(process.cwd(), 'scripts', 'lib', 'limpar-dist-teste.mjs')).href)
+  const { utimesSync } = await import('node:fs')
+  const raiz = mkdtempSync(join(dir, 'dist-limpeza-'))
+  const agora = Date.now()
+  const criar = (nome, idadeMin, arquivo = false) => {
+    const caminho = join(raiz, nome)
+    if (arquivo) writeFileSync(caminho, '{}')
+    else {
+      mkdirSync(join(caminho, 'dentro'), { recursive: true })
+      writeFileSync(join(caminho, 'dentro', 'x.mjs'), 'x')
+    }
+    const t = new Date(agora - idadeMin * 60_000)
+    utimesSync(caminho, t, t)
+  }
+  criar('ambiente-etapa3-aaa', 90)
+  criar('lote-1511-bbb', 61)
+  criar('suites', 600)
+  criar('tempos-das-suites.json', 600, true)
+  criar('lote-1511-recente', 5)
+  criar('agentes-ferramentas-ccc', 59)
+  criar('solto.json', 300, true)
+  const apagadas = limparDistTesteAvulso(raiz, { agora })
+  ok('22: apaga as pastas e os arquivos soltos de nível superior com mais de 1 h', ['ambiente-etapa3-aaa', 'lote-1511-bbb', 'solto.json'].every((n) => apagadas.includes(n) && !existsSync(join(raiz, n))), JSON.stringify(apagadas))
+  ok('22: fica o que é de menos de 1 h (uma execução em curso)', existsSync(join(raiz, 'lote-1511-recente')) && existsSync(join(raiz, 'agentes-ferramentas-ccc')))
+  ok('22: `suites/` e `tempos-das-suites.json` ficam, mesmo velhos', existsSync(join(raiz, 'suites', 'dentro', 'x.mjs')) && existsSync(join(raiz, 'tempos-das-suites.json')) && !apagadas.includes('suites') && !apagadas.includes('tempos-das-suites.json'))
+  ok('22: pasta que não existe: devolve vazio, sem lançar', limparDistTesteAvulso(join(raiz, 'nao-existe')).length === 0)
+  ok('22: a segunda passada não apaga mais nada', limparDistTesteAvulso(raiz, { agora }).length === 0)
+  const tudo = readFileSync(join(process.cwd(), 'scripts', 'testar-tudo.mjs'), 'utf8')
+  ok('22: o testar-tudo chama a limpeza no começo, antes de montar a lista de suítes', tudo.includes("limparDistTesteAvulso(fileURLToPath(new URL('../dist-teste'") && tudo.indexOf('limparDistTesteAvulso(fileURLToPath') < tudo.indexOf("let nomes = Object.keys(pkg.scripts)"))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

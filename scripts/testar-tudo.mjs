@@ -38,6 +38,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { limparDistTesteAvulso } from './lib/limpar-dist-teste.mjs'
 import { argumentosDoTeste, entradasDosBundles, montarMapa, scriptDoTeste, suitesAlcancadas } from './lib/mapa-dos-testes.mjs'
 
 const DEPENDEM_DA_VPS = [
@@ -105,6 +106,12 @@ function formatarDuracaoTotal(ms) {
 }
 
 const opcoes = analisarArgv(process.argv.slice(2))
+
+// 15/11 (etapa 3c): as pastas soltas de execuções avulsas (205 delas, 327 MB, triplicaram o tempo da `agentes-ferramentas`) saem no começo.
+{
+  const apagadas = limparDistTesteAvulso(fileURLToPath(new URL('../dist-teste', import.meta.url)))
+  if (apagadas.length) console.log(`dist-teste: ${apagadas.length} pasta(s) solta(s) com mais de 1 h apagada(s).`)
+}
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 let nomes = Object.keys(pkg.scripts)

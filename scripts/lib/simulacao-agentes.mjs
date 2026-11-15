@@ -147,7 +147,7 @@ async function* chamar(
       const d =
         fase.origem === 'techlead'
           ? { arquivo: 'testes/fase-3.mjs', caso: 'a tarefa em dia sai com a classe em-dia', situacao: 'estendido', redundancia: 'o teste da fase 3 só cobre a vencida; nenhum teste de testes/ prova a tarefa em dia' }
-          : { arquivo: `testes/fase-${numero}.mjs`, caso: CASO_DECIDIDO[numero] ?? `fase ${numero}`, situacao: 'novo', redundancia: `nenhum teste em testes/ prova "${fase.nome}"; um arquivo por fase, como o plano manda` }
+          : { arquivo: `testes/fase-${numero}.mjs`, caso: CASO_DECIDIDO[fase.origem === 'qa' ? 6 : fase.origem === 'review' ? 7 : numero] ?? `fase ${numero}`, situacao: 'novo', redundancia: `nenhum teste em testes/ prova "${fase.nome}"; um arquivo por fase, como o plano manda` }
       // 14/11 (commit e16d960): o decidir_teste segue os arquivos que o plano cita; outro arquivo sem `fora_do_plano` é recusado. Uma vez, na fase 2.
       if (numero === 2 && (!fase.origem || fase.origem === 'plano') && !sim.ensaiouForaDoPlano) {
         sim.ensaiouForaDoPlano = true
@@ -474,6 +474,10 @@ const INSTRUCAO_FASE_1 =
 async function* roteiroTechlead(sim, perna) {
   const c = (...a) => chamar(sim, perna, ...a)
   const leg = ++sim.contadores.techlead
+  // 15/11 (3c, roteiro do ambiente da atividade): o review vem antes da QA. A perna 3 é a da correção do review (depois de
+  // `liberar_publicacao`) e a 4 a da correção da QA; sem `--ambiente` o mapa é o de sempre (3 = QA, 4 em diante = review).
+  const daQa = sim.ambiente ? leg === 4 : leg === 3
+  const doReview = sim.ambiente ? leg === 3 : leg >= 4
   yield* c(
     'estado_da_atividade',
     {},
@@ -677,6 +681,22 @@ async function* roteiroTechlead(sim, perna) {
         'O caso novo entrou no teste e passa: aprovo a correção.'
       )
     }
+    // 15/11 (3c): código em repositório coberto pelo ambiente da atividade — o review final vem ANTES da QA (a correção dele depois
+    // da prova a invalidaria). `entregar_para_qa` seria recusada aqui: a entrega é para a revisão.
+    if (sim.ambiente) {
+      yield* c(
+        'entregar_para_qa',
+        {},
+        'Tento entregar à QA, por reflexo: o código é de repositório coberto pelo ambiente da atividade.',
+        { recusaEsperada: 'em repositório coberto o review do código vem ANTES da QA: entregar_para_revisao' }
+      )
+      yield* c(
+        'entregar_para_revisao',
+        {},
+        'Todas as fases de código estão ok. Entrego à revisão: a Arquiteta faz o review final antes da QA.'
+      )
+      return
+    }
     yield* c(
       'entregar_para_qa',
       {},
@@ -685,7 +705,7 @@ async function* roteiroTechlead(sim, perna) {
     return
   }
 
-  if (leg === 3) {
+  if (daQa) {
     // 14/11 (ponto 1 da avaliação da semana): a reprovação da QA só abre fase de correção depois de classificada; `entregar_para_qa`
     // recusa a volta sem isso. Causa "codigo": a tela não agrupa as vencidas na posição escolhida pelo Jean.
     yield* c(
@@ -723,10 +743,11 @@ async function* roteiroTechlead(sim, perna) {
         'A correção cumpre o que a QA viu faltar: aprovo.'
       )
     }
-    yield* c('entregar_para_qa', {}, 'Correção feita. Volto à QA para a segunda rodada.')
+    yield* c('entregar_para_qa', fumacaDoAmbiente(sim), 'Correção feita. Volto à QA para a segunda rodada.')
     return
   }
 
+  if (!doReview) return
   const f = lerAtividade(sim)
     .fases.filter((x) => x.origem === 'review' && x.estado !== 'ok')
     .map((x) => x.numero)
@@ -746,8 +767,10 @@ async function* roteiroTechlead(sim, perna) {
   }
   yield* c(
     'entregar_para_qa',
-    {},
-    'A QA já aprovou; esta correção não volta a ela. Entrego ao fechamento.'
+    fumacaDoAmbiente(sim),
+    sim.ambiente
+      ? 'A correção do review está feita e o ambiente da atividade já a tem: entrego à QA, que prova sobre o código revisado.'
+      : 'A QA já aprovou; esta correção não volta a ela. Entrego ao fechamento.'
   )
 }
 
@@ -781,6 +804,24 @@ async function* roteiroTriagem(sim, perna) {
   )
 }
 
+/** A fumaça da entrega à QA no roteiro do ambiente da atividade: a página e a rota, pela URL COMPLETA do ambiente (sem `--ambiente`, nada). */
+function fumacaDoAmbiente(sim) {
+  if (!sim.ambiente) return {}
+  const raiz = urlDoAmbiente(sim)
+  return {
+    fumaca: [
+      { metodo: 'GET', url: raiz, esperar: { status: 200, contem: 'Tarefas' } },
+      { metodo: 'GET', url: `${raiz}api/tarefas?vencidas=1`, esperar: { status: 200, contem: '"id":3' } }
+    ]
+  }
+}
+
+/** A raiz do ambiente da atividade de pé (`preview-ativo.json`, com a `/` no fim). */
+function urlDoAmbiente(sim) {
+  const p = pastaViva(sim)
+  return JSON.parse(readFileSync(join(p, 'preview-ativo.json'), 'utf8')).url
+}
+
 async function* roteiroQa(sim, perna) {
   const c = (...a) => chamar(sim, perna, ...a)
   const rodada = ++sim.contadores.qa
@@ -789,7 +830,9 @@ async function* roteiroQa(sim, perna) {
     {},
     `Sou a QA, rodada ${rodada}: leio os critérios da SPEC e o "como provar" de cada fase.`
   )
-  const url = sim.urlApi
+  // 15/11 (3c): no roteiro do ambiente da atividade a QA prova SEMPRE no ambiente (o preview de pé, o do `preview-ativo.json`); a prova no
+  // servidor do laboratório seria recusada. O subidor falso repassa tudo ao mesmo servidor, então o que ela vê é o código da atividade.
+  const url = sim.ambiente ? urlDoAmbiente(sim).replace(/\/$/, '') : sim.urlApi
   // C2 (api): a rota das vencidas.
   const api = yield* c(
     'chamar_api',
@@ -873,7 +916,9 @@ async function* roteiroQa(sim, perna) {
 
 async function* roteiroFechamento(sim, perna) {
   const c = (...a) => chamar(sim, perna, ...a)
-  const leg = ++sim.contadores.fechamento
+  // 15/11 (3c): no roteiro do ambiente da atividade o review final é uma perna própria (momento `revisao`, ANTES da QA) e o
+  // fechamento só confere a correção e conclui; sem `--ambiente` é a perna única de sempre, em duas voltas.
+  const leg = sim.ambiente ? (perna.momento === 'revisao' ? 1 : 2) : ++sim.contadores.fechamento
   const veredito = join(sim.base, 'veredito.txt')
   yield* c(
     'estado_da_atividade',
@@ -882,6 +927,20 @@ async function* roteiroFechamento(sim, perna) {
       ? 'Sou a Arquiteta no fechamento: leio a SPEC, o plano, a QA e o que ficou na fila de achados.'
       : 'Voltei ao fechamento depois da correção do review: leio o estado de novo.'
   )
+  // O [corrige] do README: `documentar` só existe no fechamento (no momento de revisão a ferramenta é recusada por papel), então no
+  // roteiro do ambiente da atividade ele vem na perna do fechamento, depois da QA.
+  const documentarReadme = async function* () {
+    yield* c(
+        'documentar',
+        {
+          arquivos: ['README.md'],
+          instrucao:
+            'Acrescentar ao README.md a seção "Tarefas vencidas": a listagem marca cada vencida com "[VENCIDA]" e as agrupa na posição escolhida; a consulta ?vencidas=1 da API devolve só as vencidas, da mais antiga à mais nova. Confira cada fato nos testes das fases.',
+          motivo: 'o review final achou o README sem o recurso novo (README.md:3)'
+        },
+        'O [corrige] do README é documentação: é meu, por documentar, e não vira fase. Escrevo agora, antes de devolver o código ao techlead.'
+      )
+  }
   if (leg === 1) {
     // 15/11 (avaliação de 14/11, item A3): um review que volta SEM veredito não vale — não conta como review final nem como zero
     // achados. O revisor falso responde sem a forma de veredito; a Arquiteta pede de novo e a segunda chamada é a que vale.
@@ -916,16 +975,7 @@ async function* roteiroFechamento(sim, perna) {
     )
     // Achado de DOCUMENTO é meu (decisão 9): `documentar`, sem fase, sem pergunta ao Jean e sem novo review. Só no fechamento ("revisao"),
     // então vem antes da fase de correção do código (que devolve a bola ao techlead).
-    yield* c(
-      'documentar',
-      {
-        arquivos: ['README.md'],
-        instrucao:
-          'Acrescentar ao README.md a seção "Tarefas vencidas": a listagem marca cada vencida com "[VENCIDA]" e as agrupa na posição escolhida; a consulta ?vencidas=1 da API devolve só as vencidas, da mais antiga à mais nova. Confira cada fato nos testes das fases.',
-        motivo: 'o review final achou o README sem o recurso novo (README.md:3)'
-      },
-      'O [corrige] do README é documentação: é meu, por documentar, e não vira fase. Escrevo agora, antes de devolver o código ao techlead.'
-    )
+    if (!sim.ambiente) yield* documentarReadme()
     // O [corrige] de CÓDIGO cabe numa fase pequena dentro do escopo (origem review): sem gate, o techlead roda.
     const numeroDaFase = lerAtividade(sim).fases.length + 1
     yield* c(
@@ -947,11 +997,19 @@ async function* roteiroFechamento(sim, perna) {
       },
       'O [corrige] de código cabe numa fase pequena dentro do escopo: não precisa de gate. O nit fica na fila.'
     )
+    // O review já rodou e a correção está no plano: libera a QA (a bola volta ao techlead, que cumpre a correção e entrega à QA).
+    if (sim.ambiente) yield* c('liberar_publicacao', {}, 'O review final rodou e as correções estão no plano. Libero: o techlead cumpre a correção do review e entrega à QA.')
     return
   }
   // PENDENCIAS-V2 item 13 (28/10): UM review final por atividade. A correção de código (fase origem review) não vai a um 2º revisor:
   // a própria Arquiteta a confere com conferir_correcao (lê o diff da fase e a verificação mecânica, dá baixa nos achados).
+  if (sim.ambiente) yield* documentarReadme()
   const correcao = lerAtividade(sim).fases.find((f) => f.origem === 'review')?.numero
+  // No roteiro do ambiente a correção da QA veio DEPOIS do review final (que agora vem antes da QA): o que mudou código depois dele são as
+  // duas fases (a do review e a da QA), e a conferência tem de cobrir as duas para liberar o fechamento.
+  const fasesDaCorrecao = sim.ambiente
+    ? [correcao, lerAtividade(sim).fases.find((f) => f.origem === 'qa')?.numero].filter(Boolean).sort((a, b) => a - b)
+    : [correcao]
   yield* c(
     'revisar_mudanca',
     {
@@ -964,13 +1022,13 @@ async function* roteiroFechamento(sim, perna) {
   )
   yield* c(
     'conferir_correcao',
-    { fases: [correcao] },
+    { fases: fasesDaCorrecao },
     'Leio o diff da fase de correção e a verificação mecânica dela antes de dizer o que conferi.'
   )
   yield* c(
     'conferir_correcao',
     {
-      fases: [correcao],
+      fases: fasesDaCorrecao,
       conferido: `a fase ${correcao} terminou src/vencidas.js com a linha de fim e criou o teste que confere isso; nada além dos dois arquivos; a verificação do projeto não trouxe falha nova`,
       achados_resolvidos: ['src/vencidas.js:6']
     },
@@ -1010,7 +1068,7 @@ async function* roteiroFechamento(sim, perna) {
   // …e a conferência não se repete.
   yield* c(
     'conferir_correcao',
-    { fases: [correcao], conferido: 'conferindo de novo a mesma fase, por reflexo', achados_resolvidos: [] },
+    { fases: fasesDaCorrecao, conferido: 'conferindo de novo a mesma fase, por reflexo', achados_resolvidos: [] },
     'Tento conferir a mesma correção outra vez.',
     { recusaEsperada: 'a correção já foi conferida: uma rodada por review' }
   )
@@ -1126,7 +1184,7 @@ export function criarQueryFn(sim) {
                 ? roteiroQa
                 : ap.momento === 'triagem'
                   ? roteiroTriagem
-                  : ap.momento === 'fechamento'
+                  : ap.momento === 'fechamento' || ap.momento === 'revisao'
                     ? roteiroFechamento
                     : roteiroPlano
         try {

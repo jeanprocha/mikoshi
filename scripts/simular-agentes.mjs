@@ -32,10 +32,15 @@
  *
  *   npm run simular:agentes -- [--raiz <pasta>] [--modo automatico|com-jean] [--ritmo <ms>] [--limpar]
  *                              [--porta-api 4780] [--porta-web 47845] [--limite <segundos>] [--sem-build]
+ *                              [--ambiente [--porta-preview <porta>]]
  *
  *   --raiz    padrão %USERPROFILE%\Mikoshi\simulacao-g29 (só apaga pasta que tenha a marca .simulacao-g29)
  *   --limpar  apaga a raiz e recria tudo; sem ele a rodada mantém o backlog/ das simulações anteriores
  *   --ritmo   ms entre uma chamada de ferramenta e outra (padrão 1500): é o que dá frequência à tela ao vivo
+ *   --ambiente  o SEGUNDO ROTEIRO (15/11, etapa 3c do "Ambiente por atividade"): o laboratório com `ambienteDaAtividade` no preview.json
+ *               e o subidor de preview FALSO (um proxy para o servidor do laboratório). A plataforma sobe o ambiente na 1ª fase de código
+ *               ok, roda o ensaio de API a cada fase, o review final vem ANTES da QA (entregar_para_revisao → liberar_publicacao), a
+ *               entrega à QA não tem publicação, a QA prova no ambiente e a conclusão derruba o ambiente e apaga o cache dele.
  *   --modo automatico (padrão)  um dublê do Jean responde sozinho, depois de --ritmo ms: gates aprovados, pergunta com a
  *                               primeira opção
  *   --modo com-jean             NÃO responde nada: imprime onde responder e espera o .resposta.json que a web grava
@@ -64,6 +69,7 @@
  * review recusado e o custo da condução batendo com o custo por papel.
  */
 import { buildSync } from 'esbuild'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -104,7 +110,10 @@ function lerArgs(argv) {
     portaApi: 4780,
     portaWeb: 47845,
     limite: null,
-    semBuild: false
+    semBuild: false,
+    ambiente: false,
+    portaPreview: 0,
+    soBuild: false
   }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
@@ -120,6 +129,9 @@ function lerArgs(argv) {
     else if (k === '--porta-web') a.portaWeb = Number(v())
     else if (k === '--limite') a.limite = Number(v())
     else if (k === '--sem-build') a.semBuild = true
+    else if (k === '--ambiente') a.ambiente = true
+    else if (k === '--so-build') a.soBuild = true
+    else if (k === '--porta-preview') a.portaPreview = Number(v())
     else if (k === '--ajuda' || k === '-h') {
       imprimir(readFileSync(fileURLToPath(import.meta.url), 'utf8').split('*/')[0])
       process.exit(0)
@@ -162,13 +174,17 @@ if (!args.semBuild) {
   }
 }
 
+// `--so-build`: só refaz os bundles e sai (o portão `testar-simulacao.mjs` roda os dois roteiros em paralelo e não deixa os dois
+// reescreverem os mesmos arquivos ao mesmo tempo).
+if (args.soBuild) process.exit(0)
+
 // O node tem de estar no PATH dos filhos (o dev falso é `node ponte-trabalho.mjs`, e a fumaça roda `node testar.mjs`).
 process.env.PATH = `${dirname(process.execPath)}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`
 
 // ---------------------------------------------------------------------------------------------------------------------
 // A raiz, o repositório do laboratório e o servidor que faz de ambiente de teste
 // ---------------------------------------------------------------------------------------------------------------------
-const lab = prepararRaiz({ raiz: args.raiz, limpar: args.limpar, portaApi: args.portaApi })
+const lab = prepararRaiz({ raiz: args.raiz, limpar: args.limpar, portaApi: args.portaApi, ambiente: args.ambiente })
 const api = await iniciarServidorDoLab({ pasta: lab.pasta, porta: args.portaApi })
 if (api.porta !== args.portaApi) {
   ajustarPorta({ pasta: lab.pasta, porta: api.porta })
@@ -179,6 +195,23 @@ if (api.porta !== args.portaApi) {
 process.env.HOME = lab.raiz
 process.env.USERPROFILE = lab.raiz
 process.env.MIKOSHI_SEM_FUNDO = '1'
+if (args.ambiente) {
+  // O ambiente da atividade (subidor falso): a origem que o navegador veria, a porta dela e o servidor do laboratório atrás.
+  if (!args.portaPreview) {
+    const { createServer } = await import('node:net')
+    args.portaPreview = await new Promise((ok, falha) => {
+      const t = createServer()
+      t.once('error', falha)
+      t.listen(0, '127.0.0.1', () => {
+        const { port } = t.address()
+        t.close(() => ok(port))
+      })
+    })
+  }
+  process.env.MIKOSHI_PREVIEW_ORIGEM = `http://127.0.0.1:${args.portaPreview}`
+  process.env.SIM_LAB_URL = `http://127.0.0.1:${api.porta}`
+  process.env.SIM_AMBIENTE = '1'
+}
 delete process.env.MIKOSHI_ARQUITETA_MODELO_EXECUCAO
 process.env.SIM_RITMO = String(Math.round(args.ritmo / 2))
 process.chdir(lab.raiz)
@@ -301,7 +334,8 @@ const sim = {
   estimar: ferr.estimarCustoUsd,
   servidor: null,
   ferramentasOpts: null,
-  abortou: false
+  abortou: false,
+  ambiente: args.ambiente
 }
 const ferramentas = {
   // As de verdade; só `criar` é embrulhada, para a simulação guardar o servidor MCP e as opções (`papelAtual`).
@@ -424,6 +458,25 @@ function arvore(pasta, prefixo = '') {
     else itens.push(`${prefixo}${nome}`)
   }
   return itens
+}
+
+/** O subidor falso que sobrou de pé (a atividade não chegou ao fechamento, ou o limite estourou) não pode prender a pasta da simulação. */
+function matarPreviewsSobrando() {
+  if (!args.ambiente) return
+  for (const sub of ['atividades', 'backlog']) {
+    const dir = join(lab.raiz, sub)
+    if (!existsSync(dir)) continue
+    for (const nome of readdirSync(dir)) {
+      try {
+        const { pid } = JSON.parse(readFileSync(join(dir, nome, 'preview.json'), 'utf8'))
+        if (!pid) continue
+        if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' })
+        else process.kill(-pid, 'SIGKILL')
+      } catch {
+        // sem preview.json ou já caiu
+      }
+    }
+  }
 }
 
 function resumirEPararSePreciso(estourou) {
@@ -666,7 +719,7 @@ function resumirEPararSePreciso(estourou) {
       !conferencias[2].ok &&
       conferencias[2].esperadaRecusa &&
       Array.isArray(ativ?.conferenciaDaCorrecao?.fases) &&
-      ativ.conferenciaDaCorrecao.fases.join() === String(fase7) &&
+      ativ.conferenciaDaCorrecao.fases.join() === (args.ambiente ? [fase7, ativ.fases.find((f) => f.origem === 'qa')?.numero].sort((a, b) => a - b).join() : String(fase7)) &&
       existsSync(join(ativ.pasta, 'REVIEW.md')) &&
       readFileSync(join(ativ.pasta, 'REVIEW.md'), 'utf8').includes('## Conferência da correção pela arquiteta'),
     conferencias.map((c) => `${c.ok ? 'ok' : 'recusou'}: ${c.texto.slice(0, 60)}`).join(' | ')
@@ -706,7 +759,7 @@ function resumirEPararSePreciso(estourou) {
   const recusasEsperadas = sim.chamadas.filter((c) => !c.ok && c.esperadaRecusa).map((c) => c.nome)
   ok(
     'as 6 recusas esperadas aconteceram: julgar_fase com falha nova, decidir_teste fora do plano, correção do techlead fora do limite, 2º review final, fase de review depois da conferência e a conferência repetida',
-    recusasEsperadas.join() === 'julgar_fase,decidir_teste,acrescentar_fase,revisar_mudanca,acrescentar_fase,conferir_correcao',
+    recusasEsperadas.join() === (args.ambiente ? 'julgar_fase,decidir_teste,acrescentar_fase,entregar_para_qa,revisar_mudanca,acrescentar_fase,conferir_correcao' : 'julgar_fase,decidir_teste,acrescentar_fase,revisar_mudanca,acrescentar_fase,conferir_correcao'),
     recusasEsperadas.join()
   )
   ok(
@@ -714,6 +767,50 @@ function resumirEPararSePreciso(estourou) {
     sim.problemas.length === 0,
     sim.problemas.join(' | ')
   )
+  // ---- 15/11 (etapa 3c): o roteiro do ambiente da atividade (`--ambiente`) — o que o fluxo novo tem de diferente
+  if (args.ambiente) {
+    const reg = pasta ? lerJson('preview-ativo.json') : null
+    const planoDoFim = pasta ? lerJson('plano.json') : null
+    const ensaios = eventos.filter((e) => e.event === 'ensaio-da-fase')
+    const chamadasDaQa = sim.chamadas.filter((c) => c.papel === 'qa' && c.nome === 'chamar_api')
+    const log = pasta && existsSync(join(pasta, 'preview.log')) ? readFileSync(join(pasta, 'preview.log'), 'utf8') : ''
+    ok(
+      'o ambiente da atividade: subiu pela plataforma (preview.log do subidor falso), caiu no fechamento (estado "encerrado", sem preview.json) e o cache dele sumiu',
+      log.includes('MIKOSHI-PREVIEW') && reg?.estado === 'encerrado' && !existsSync(join(pasta ?? '', 'preview.json')) && !existsSync(join(pasta ?? '', 'preview-cache')),
+      JSON.stringify({ estado: reg?.estado, cache: existsSync(join(pasta ?? '', 'preview-cache')), preview: existsSync(join(pasta ?? '', 'preview.json')) })
+    )
+    ok(
+      'o cache do preview é da atividade: o comando recebeu a pasta própria (nota do preview.log)',
+      log.includes('cache do preview próprio da atividade'),
+      log.slice(0, 400)
+    )
+    ok(
+      'o plano não tem fase de publicação (repositório coberto): nenhuma fase `tipo: ambiente`',
+      (planoDoFim?.fases ?? []).length >= 6 && !(planoDoFim?.fases ?? []).some((f) => f.tipo === 'ambiente') && !fases.some((f) => f.tipo === 'ambiente'),
+      JSON.stringify((planoDoFim?.fases ?? []).map((f) => [f.numero, f.tipo ?? 'codigo']))
+    )
+    ok(
+      'o ensaio de API rodou verde no ambiente depois da fase da rota (evento ensaio-da-fase)',
+      ensaios.length >= 1 && ensaios.every((e) => e.verde === true),
+      JSON.stringify(ensaios.map((e) => [e.numero, e.verde, e.linha]))
+    )
+    const entregas = sim.chamadas.filter((c) => c.nome === 'entregar_para_qa' || c.nome === 'entregar_para_revisao')
+    ok(
+      'a entrega: à QA recusada antes do review (cobertura), à revisão aceita; depois do review a entrega à QA vai com a fumaça rodada no ambiente',
+      entregas[0]?.nome === 'entregar_para_qa' && !entregas[0].ok && entregas[1]?.nome === 'entregar_para_revisao' && entregas[1].ok && entregas.slice(2).every((e) => e.ok && /fuma[cç]a/i.test(e.texto)),
+      entregas.map((e) => `${e.nome}:${e.ok ? 'ok' : 'recusou'}`).join(' ')
+    )
+    ok(
+      'o review final veio ANTES da QA (revisaoDoCodigo liberada, review anterior ao veredito) e o fechamento não pediu outro',
+      !!ativ?.revisaoDoCodigo?.liberadaEm && !!ativ?.ultimoReviewFinalEm && !!qa?.em && ativ.ultimoReviewFinalEm < qa.em,
+      JSON.stringify({ revisao: ativ?.revisaoDoCodigo, review: ativ?.ultimoReviewFinalEm, qa: qa?.em })
+    )
+    ok(
+      'a QA provou no ambiente (chamar_api no /preview/ da atividade) e o veredito carrega a foto dele, a mesma do ambiente de pé na entrega',
+      chamadasDaQa.length >= 2 && sim.chamadas.some((c) => c.papel === 'qa' && c.ok && /preview\//.test(c.texto)) && JSON.stringify(qa?.ambiente?.foto) === JSON.stringify(reg?.entrega?.foto),
+      JSON.stringify({ chamadas: chamadasDaQa.length, foto: qa?.ambiente?.foto, entrega: reg?.entrega?.foto })
+    )
+  }
   ok(
     'a ponte terminou sem erro',
     !erroDaPonte && !estourou,
@@ -733,5 +830,6 @@ function resumirEPararSePreciso(estourou) {
     `Para ver: ${urlWeb}/p/${APELIDO}  (web com MIKOSHI_RAIZ=${lab.raiz} MIKOSHI_CHECAR_SESSAO=0)`
   )
   api.servidor.close()
+  matarPreviewsSobrando()
   process.exit(tudo ? 0 : 1)
 }

@@ -14,10 +14,12 @@
  *  (7) a fiação (arquiteta.ts: os três pontos do plano, o concluir, o ctx) e o projeto sem o campo, que não muda.
  *  (8) etapa 3b: a publicação na homologação DEPOIS do merge, pelo ok do merge (sem cartão; "prod" sempre com cartão; a volta do teste05 segue com a regra de hoje;
  *      o cartão do merge a lista; a falha registra o ambiente fora da base, com a volta pelo backup; repositório não coberto não muda).
+ *  (9) etapa 3c: o cache do preview por atividade (a cópia do banco é da atividade, o build segue compartilhado por um elo) e a limpeza no fechamento.
+ * (10) etapa 3c: o texto do cartão do merge sobre a volta do teste05 segue a ficha (ok do plano ou "Executar").
  * Nada aqui sobe preview: o registro do ambiente é escrito à mão e o subidor nunca roda.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -47,6 +49,7 @@ const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead.
 const Q = await empacotar('src/main/agentes/ferramentas-qa.ts', 'qa.mjs')
 const E = await empacotar('src/main/agentes/estado.ts', 'estado.mjs')
 const P = await empacotar('src/main/publicacaoNoAr.ts', 'publicacao.mjs')
+const PV = await empacotar('src/main/preview.ts', 'preview.mjs')
 
 const COBERTOS = ['Ctrle7Api', 'Ctrle7Web']
 const COBERTURA = { cobertos: COBERTOS, multi: true, nomeDaPasta: 'rein' }
@@ -407,7 +410,7 @@ console.log('\n(8) etapa 3b: a publicação na homologação depois do merge, pe
   // --- o cartão do merge lista o que será publicado
   const bloco = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: true }])
   ok('o cartão do merge lista repositório, ambiente, build e conferência', bloco.includes('Ctrle7Api') && bloco.includes('Ctrle7Web') && bloco.includes('`homologacao`') && bloco.includes('npm run build') && bloco.includes('cat /srv/api/COMMIT.txt') && bloco.includes(SHA_API.slice(0, 7)), bloco)
-  ok('...diz que é um clique só, que a volta do teste05 segue com o cartão próprio e o que acontece se falhar', /um clique só/.test(bloco) && /volta do teste05 à base segue com o cartão próprio/.test(bloco) && /fora da base/.test(bloco))
+  ok('...diz que é um clique só, que a volta do teste05 segue com o cartão próprio e o que acontece se falhar', /um clique só/.test(bloco) && /volta do teste05 à base segue a regra da ficha dele/.test(bloco) && /fora da base/.test(bloco))
   ok('...e avisa quando uma publicação pedirá cartão à parte (ficha sem a marca)', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: false }]).includes('cartão à parte'))
   ok('...e sem publicação não acrescenta nada ao cartão', M.blocoDoCartaoDoMergeComAPublicacao([]) === '')
   ok('...e a ficha sem o plano aparece no cartão como "não publico", com o motivo', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano: M.planoDePublicarDepoisDoMerge(pubs[0], {}), autorizada: true }]).includes('não publico'))
@@ -481,6 +484,107 @@ console.log('\n(8) etapa 3b: a publicação na homologação depois do merge, pe
   ok('a falha registra o ambiente fora da base com o tipo "publicacao"', arq.includes("atividades.registrarAmbienteForaDaBase(ambiente, base, saida, 'publicacao')"))
   ok('o cartão do merge leva o bloco da publicação e o aviso do ok do plano sai do cartão do plano dos cobertos', arq.includes('${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}') && arq.includes('avisoDePublicacaoNoOk(fases, ler, coberturaDoAmbienteDe(opts)?.cobertos ?? [])'))
   ok('"No ar agora" do cartão conhece o que será publicado depois do merge', arq.includes('aPublicarNaHomologacao.map((p) => p.ambiente)'))
+}
+
+console.log('\n(9) etapa 3c: o cache do preview é da atividade; a limpeza é no fechamento')
+{
+  const lab = mkdtempSync(join(dir, 'cache-'))
+  const comum = join(lab, 'cache-comum')
+  mkdirSync(join(comum, 'build', 'abc'), { recursive: true })
+  writeFileSync(join(comum, 'build', 'abc', 'index.html'), 'build compartilhado\n')
+  const config = { comando: 'falso', ambienteDaAtividade: { repositorios: ['web'] }, env: { PREVIEW_CACHE_DIR: comum } }
+  const pastaA = join(lab, 'atividades', 'rein-a')
+  const pastaB = join(lab, 'atividades', 'rein-b')
+  mkdirSync(pastaA, { recursive: true })
+  mkdirSync(pastaB, { recursive: true })
+
+  // o elo do build: com o build comum, liga; sem ele ou se o elo falhar, não lança e diz que o build vai a frio
+  const ligacoes = []
+  const a1 = PV.prepararCacheDaAtividade(pastaA, config, (alvo, elo) => ligacoes.push([alvo, elo]))
+  ok('o cache da atividade é uma pasta dentro dela e o `build` dela é ligado ao build da pasta comum', a1.dir === join(pastaA, 'preview-cache') && a1.buildCompartilhado === true && ligacoes.length === 1 && ligacoes[0][0] === join(comum, 'build') && ligacoes[0][1] === join(pastaA, 'preview-cache', 'build'), JSON.stringify([a1, ligacoes]))
+  const a2 = PV.prepararCacheDaAtividade(pastaB, { ...config, env: { PREVIEW_CACHE_DIR: join(lab, 'nao-existe') } }, () => ligacoes.push(['x', 'x']))
+  ok('sem build comum: o cache é próprio, o build vai a frio e nada é ligado', a2.dir === join(pastaB, 'preview-cache') && a2.buildCompartilhado === false && ligacoes.length === 1, JSON.stringify(a2))
+  const a3 = PV.prepararCacheDaAtividade(pastaB, config, () => {
+    throw new Error('EPERM: symlink sem privilégio')
+  })
+  ok('elo que falha (symlink sem privilégio no Windows): não lança e o build vai a frio', a3.buildCompartilhado === false)
+
+  // o que a plataforma passa ao comando
+  const chamadas = []
+  const subirFalso = async (a) => (chamadas.push(a), { ok: true, preview: { pid: 0, base: `/preview/${a.slug}/`, url: 'u', rotas: [], refs: a.refs, subiuEm: new Date().toISOString(), ttlMin: 1, log: join(a.pastaAtividade, 'preview.log') } })
+  const fotografar = () => ({ ok: true, sha: 'a'.repeat(40), limpa: true, arquivos: 0 })
+  const sobe = (pastaAtividade, cfg, extra = {}) => PV.subirPreviewDaArvore({ config: cfg, cwd: '/x/web', pastaAtividade, slug: 's', repos: [{ nome: 'web', pasta: '/x/web' }], fotografar, subir: subirFalso, prepararCache: (p) => ({ dir: join(p, 'preview-cache'), buildCompartilhado: true }), ...extra })
+  await sobe(pastaA, config)
+  await sobe(pastaB, config)
+  ok('o comando recebe PREVIEW_CACHE_DIR próprio de cada atividade (a cópia do banco não é mais compartilhada)', chamadas[0].envExtra.PREVIEW_CACHE_DIR === join(pastaA, 'preview-cache') && chamadas[1].envExtra.PREVIEW_CACHE_DIR === join(pastaB, 'preview-cache') && chamadas[0].envExtra.PREVIEW_CACHE_DIR !== chamadas[1].envExtra.PREVIEW_CACHE_DIR, JSON.stringify(chamadas.map((c) => c.envExtra)))
+  ok('a cópia vale a atividade toda (o prazo padrão de 60 min refaria o dado da QA no meio): 1440 min', chamadas[0].envExtra.PREVIEW_COPIA_PRAZO_MIN === '1440')
+  await sobe(pastaA, { ...config, env: { ...config.env, PREVIEW_COPIA_PRAZO_MIN: '30' } })
+  ok('o prazo que o projeto fixa no preview.json (env) não é trocado', chamadas[2].envExtra.PREVIEW_COPIA_PRAZO_MIN === undefined && chamadas[2].config.env.PREVIEW_COPIA_PRAZO_MIN === '30')
+  await sobe(pastaA, { comando: 'falso' })
+  ok('projeto sem ambienteDaAtividade: nada muda (sem cache próprio, sem prazo)', chamadas[3].envExtra.PREVIEW_CACHE_DIR === undefined && chamadas[3].envExtra.PREVIEW_COPIA_PRAZO_MIN === undefined)
+  const quebrou = await sobe(pastaA, config, {
+    prepararCache: () => {
+      throw new Error('disco cheio')
+    }
+  })
+  ok('cache que não se prepara: o preview sobe como antes, sem derrubar a subida', quebrou.ok === true && chamadas[4].envExtra.PREVIEW_CACHE_DIR === undefined)
+
+  // a limpeza: o cache da atividade sai, o build comum fica (o elo sai antes do rm)
+  let elo = false
+  try {
+    mkdirSync(join(pastaA, 'preview-cache'), { recursive: true })
+    symlinkSync(join(comum, 'build'), join(pastaA, 'preview-cache', 'build'), 'dir')
+    elo = true
+  } catch {
+    console.log('  (sem symlink neste Windows: a prova do elo de verdade fica para o Linux)')
+  }
+  mkdirSync(join(pastaA, 'preview-cache'), { recursive: true })
+  writeFileSync(join(pastaA, 'preview-cache', 'copia.json'), '{}')
+  ok('apagarCacheDaAtividade apaga o cache e devolve true; sem cache devolve false', PV.apagarCacheDaAtividade(pastaA) === true && !existsSync(join(pastaA, 'preview-cache')) && PV.apagarCacheDaAtividade(pastaA) === false)
+  ok('...e o build comum, que o elo apontava, continua inteiro', readFileSync(join(comum, 'build', 'abc', 'index.html'), 'utf8').includes('build compartilhado'))
+  if (elo) ok('...(com o elo de verdade: symlink)', existsSync(join(comum, 'build')) && !existsSync(join(pastaA, 'preview-cache', 'build')))
+
+  // o fechamento (merge, conclusão, cancelamento) derruba e depois limpa; a falha de um não impede o outro
+  const ordem = []
+  const ctrl = M.criarAmbienteDaAtividade({ subir: async () => ({ ok: false, motivo: 'x' }), derrubar: async (p) => ordem.push(['derrubar', p]), limparCache: (p) => ordem.push(['limpar', p]) })
+  await ctrl.fechar(pastaB)
+  ok('fechar derruba o ambiente e depois apaga o cache, da mesma atividade', JSON.stringify(ordem) === JSON.stringify([['derrubar', pastaB], ['limpar', pastaB]]), JSON.stringify(ordem))
+  const ctrl2 = M.criarAmbienteDaAtividade({
+    subir: async () => ({ ok: false, motivo: 'x' }),
+    derrubar: async () => {
+      throw new Error('não caiu')
+    },
+    limparCache: (p) => ordem.push(['limpar2', p])
+  })
+  await ctrl2.fechar(pastaB)
+  ok('o derrubar que falha não impede a limpeza do cache', ordem.at(-1)?.[0] === 'limpar2')
+  const ctrl3 = M.criarAmbienteDaAtividade({
+    subir: async () => ({ ok: false, motivo: 'x' }),
+    derrubar: async () => {},
+    limparCache: () => {
+      throw new Error('presa')
+    }
+  })
+  let lancou = false
+  try {
+    await ctrl3.fechar(pastaB)
+  } catch {
+    lancou = true
+  }
+  ok('a limpeza que falha não segura o fechamento', !lancou)
+  const arq9 = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('a fiação: o controlador da sessão liga a limpeza (apagarCacheDaAtividade)', /limparCache: apagarCacheDaAtividade/.test(arq9))
+}
+
+console.log('\n(10) etapa 3c: o texto do cartão do merge sobre a volta do teste05 segue a ficha')
+{
+  const comOkDoPlano = M.textoDaVoltaDoTeste({ nome: 'Ctrle', base: '6.6.0.1', ambiente: 'teste05', publicaNoOkDoPlano: true })
+  const comExecutar = M.textoDaVoltaDoTeste({ nome: 'Ctrle', base: '6.6.0.1', ambiente: 'teste05', publicaNoOkDoPlano: false })
+  ok('com publicaNoOkDoPlano na ficha: a volta roda pelo ok do plano, sem novo cartão, e não promete "Executar"', /roda pelo ok do plano, sem novo cartão/.test(comOkDoPlano) && !/Executar/.test(comOkDoPlano) && comOkDoPlano.includes('`teste05`') && comOkDoPlano.includes('git checkout -B 6.6.0.1 origin/6.6.0.1'), comOkDoPlano)
+  ok('sem a marca na ficha: "peço o seu Executar", como antes', /peço o seu "Executar"/.test(comExecutar) && !/ok do plano/.test(comExecutar) && comExecutar.includes('`teste05`'), comExecutar)
+  ok('ambiente com "prod" no nome pede o Executar mesmo com a marca (prod nunca é automático)', /peço o seu "Executar"/.test(M.textoDaVoltaDoTeste({ nome: 'Ctrle', base: 'main', ambiente: 'producao', publicaNoOkDoPlano: true })))
+  const arq10 = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('a fiação: o cartão do merge usa textoDaVoltaDoTeste com a ficha de cada ambiente, e a frase fixa "peço o seu Executar" saiu de lá', arq10.includes('textoDaVoltaDoTeste({ nome: m.nome, base: m.base, ambiente: x, publicaNoOkDoPlano: fichaDoAmbiente(opts, x)?.publicaNoOkDoPlano === true })') && !arq10.includes('Depois do merge de ${m.nome}, peço o seu'))
 }
 
 console.log(`\n${total - falhas}/${total} ok`)

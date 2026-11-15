@@ -331,7 +331,20 @@ export function origemDaAutorizacaoDaPublicacao(args: { publicaNoOkDoPlano: bool
   return ESTADOS_ANTES_DO_OK_DO_PLANO.includes(args.estado ?? '') ? null : 'plano'
 }
 
-export type RepositorioMergeado = { repositorio: string; base: string; sha: string }
+/**
+ * 15/11 (avaliação de 14/11, etapa 3c): o que o cartão do merge diz sobre a VOLTA do ambiente de teste à base. Desde a 3b o cartão dizia
+ * sempre "peço o seu Executar", mas com `publicaNoOkDoPlano` na ficha a volta roda sem cartão, pelo ok do plano (decisão do Jean: a volta
+ * fica fora do clique do merge). A regra é a de `origemDaAutorizacaoDaPublicacao` sem `aposOMerge`. Pura.
+ */
+export function textoDaVoltaDoTeste(args: { nome: string; base: string; publicaNoOkDoPlano: boolean; ambiente: string }): string {
+  const cmd = `(\`git fetch\` e \`git checkout -B ${args.base} origin/${args.base}\`)`
+  const pelaFicha = origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: args.publicaNoOkDoPlano, ambiente: args.ambiente, temAtividade: true, estado: 'executando' }) === 'plano'
+  return pelaFicha
+    ? `Depois do merge de ${args.nome}, a volta do \`${args.ambiente}\` para a \`${args.base}\` ${cmd} roda pelo ok do plano, sem novo cartão, e confiro o commit lá.`
+    : `Depois do merge de ${args.nome}, peço o seu "Executar" para voltar o \`${args.ambiente}\` para a \`${args.base}\` ${cmd} e confiro o commit lá.`
+}
+
+export type RepositorioMergeado ={ repositorio: string; base: string; sha: string }
 export type PublicacaoDaHomologacao = { ambiente: string; repositorios: RepositorioMergeado[] }
 
 type PassoDaFicha = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
@@ -478,7 +491,7 @@ export function blocoDoCartaoDoMergeComAPublicacao(
     ]
     return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}`
   })
-  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só; a volta do teste05 à base segue com o cartão próprio):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
+  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -492,6 +505,8 @@ export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
   /** Sobe (ou reinicia) sobre a árvore de trabalho — nunca lança (o controlador também aguenta se lançar). */
   subir: (alvo: A) => Promise<ResultadoDaSubida>
   derrubar: (pasta: string) => Promise<unknown>
+  /** 15/11 (3c): derrubado de vez (merge, conclusão, cancelamento) — apaga o cache da atividade (a cópia do banco do preview). Nunca lança. */
+  limparCache?: (pasta: string) => unknown
   agora?: () => Date
 }
 
@@ -615,6 +630,11 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
         await deps.derrubar(pasta)
       } catch {
         // cai no vigia da ponte
+      }
+      try {
+        deps.limparCache?.(pasta)
+      } catch {
+        // sobra de cache vai junto com a pasta ao backlog; não segura o fechamento
       }
       if (tinha) {
         try {

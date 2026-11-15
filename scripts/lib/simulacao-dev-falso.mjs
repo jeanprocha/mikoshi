@@ -143,7 +143,10 @@ const TESTE_FIM_DE_LINHA =
  * techlead mandou (a instrução, com o complemento da reexecução, se houve).
  */
 function obra(n, tentativa, cwd, pedido) {
-  switch (n) {
+  // 15/11 (3c): no roteiro do ambiente da atividade o review vem ANTES da QA, então a correção do review nasce como fase 6 e a da QA
+  // como fase 7; o conteúdo de cada uma não muda, só o número (e o nome do arquivo de teste, que segue o número).
+  const k = process.env.SIM_AMBIENTE === '1' && (n === 6 || n === 7) ? 13 - n : n
+  switch (k) {
     case 1: {
       // Tentativa 1: o dev diz "pronto" com o typecheck do projeto quebrado por causa dele (o marcador). Nas seguintes, o complemento
       // do techlead nomeia o marcador, e o dev o remove.
@@ -196,9 +199,9 @@ function obra(n, tentativa, cwd, pedido) {
       return {
         arquivos: {
           'src/ordenacao.json': `${JSON.stringify({ vencidas: POSICAO }, null, 2)}\n`,
-          'testes/fase-6.mjs': TESTE_ORDENACAO(POSICAO)
+          [`testes/fase-${n}.mjs`]: TESTE_ORDENACAO(POSICAO)
         },
-        teste: 'testes/fase-6.mjs',
+        teste: `testes/fase-${n}.mjs`,
         fala: `Correção da QA: a página não agrupava as vencidas. Gravo a ordenação "${POSICAO}" que o Jean escolheu.`
       }
     case 7: {
@@ -208,9 +211,9 @@ function obra(n, tentativa, cwd, pedido) {
       return {
         arquivos: {
           'src/vencidas.js': atual.endsWith('\n') ? atual : `${atual}\n`,
-          'testes/fase-7.mjs': TESTE_FIM_DE_LINHA
+          [`testes/fase-${n}.mjs`]: TESTE_FIM_DE_LINHA
         },
-        teste: 'testes/fase-7.mjs',
+        teste: `testes/fase-${n}.mjs`,
         fala: 'Correção do review final: terminar src/vencidas.js com a linha de fim padrão.'
       }
     }

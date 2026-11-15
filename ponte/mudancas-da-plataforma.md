@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 10:20
+No ambiente da atividade a cópia do banco do preview (modo ctrle) é DA ATIVIDADE, com prazo de 24 h (era 60 min, compartilhada): o dado que a QA cria vale entre os reinícios e some no fechamento; outra atividade não o vê.
+No cartão do merge, a volta do teste05 diz "roda pelo ok do plano, sem novo cartão" (ficha com publicaNoOkDoPlano) ou "peço o seu Executar".
+
 ## 2026-11-15 10:03
 Nos repositórios cobertos pelo ambiente da atividade, o ok do merge também publica a homologação, depois do merge e a partir da base (build, envio, troca por pasta, conferência), sem cartão; o cartão do merge lista o que será publicado. Falhou: a homologação volta pelo backup, fica fora da base, com alerta no boletim, e o defeito vira atividade nova. A volta do teste05 segue com o cartão de hoje; "prod" sempre com cartão.
 
