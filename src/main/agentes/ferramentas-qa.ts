@@ -729,7 +729,30 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     return provaPor === 'api' && RE_SEM_SESSAO.test(c.porque ?? '')
   })
   if (semSessao.length && tokensGuardados(a.pasta).length === 0) {
-    return recusa(`${semSessao.map((c) => c.id).join(', ')} ficou sem prova por falta de sessão, e nenhuma sessão foi aberta nesta atividade. ${DICA_DE_LOGIN_NA_API} Nada foi gravado.`)
+    // 15/11 (rodada de teste, C5 do preview): a QA tentou o login (POST em /sessao com credencial, 404) e a guarda seguia dizendo "nenhuma
+    // sessão foi aberta" — seis recusas em laço. Tentativa que falhou, citada no porquê, vale como `nao-testavel-aqui`.
+    const tentativas = tentativasDeSessaoQueFalharam(a.pasta)
+    const aceitaPelaTentativa = (c: (typeof semSessao)[number]): boolean =>
+      c.resultado === 'nao-testavel-aqui' && tentativas.some((t) => new RegExp(`${t.replace(/\//g, '\\/')}(?!\\d)`).test(c.porque ?? ''))
+    const pendentes = semSessao.filter((c) => !aceitaPelaTentativa(c))
+    if (pendentes.length) {
+      const ids = pendentes.map((c) => c.id).join(', ')
+      const vezes = contarRecusaIgual(`${a.pasta}|${rodada}|${ids}|${tentativas.join(',')}`)
+      if (vezes >= 3) {
+        return recusa(
+          `${ids}: esta é a ${vezes}ª recusa igual — pare de repetir o mesmo veredito. As saídas são: ` +
+            (tentativas.length
+              ? `(1) a tentativa de entrar já existe (${tentativas.join(', ')}): mande o critério como "nao-testavel-aqui" e cite essa pasta no "porque" (ex.: "POST …/sessao com a credencial da ficha devolveu 404, ${tentativas[0]}"); `
+              : '(1) tente entrar de verdade: `chamar_api` POST na rota de sessão/login da Api com `credencial` (host da ficha, nunca o preview) e `guardar_como`, e cite a pasta provas/qa/<n> no porquê; ') +
+            '(2) se a sessão abriu, repita a chamada de API com `usar` e mande "passou" com a prova; (3) se o ambiente não deixa nem tentar (preview sem login direto, credencial recusada antes de sair), diga isso no porquê e peça à Arquiteta que decida com o Jean. Nada foi gravado.'
+        )
+      }
+      return recusa(
+        tentativas.length
+          ? `${ids} ficou sem prova por falta de sessão, mas a tentativa de entrar existe (${tentativas.join(', ')}): o resultado é "nao-testavel-aqui" e o "porque" cita a pasta da tentativa (ex.: ${tentativas[0]}). Nada foi gravado.`
+          : `${ids} ficou sem prova por falta de sessão, e nenhuma sessão foi aberta nesta atividade. ${DICA_DE_LOGIN_NA_API} Nada foi gravado.`
+      )
+    }
   }
   // 12/11 (7.6b da REIN): C2 e C3 saíram "nao-provado: como C1 falhou…" em duas rodadas; o C3 (pessoa F) não dependia do C1 (pessoa J)
   // e, provado na rodada 1, teria achado a razão social nula duas rodadas antes. Só o critério que USA o resultado do outro espera.
@@ -1004,6 +1027,58 @@ const RE_NOME_DE_TOKEN = /^[a-z0-9][\w-]{0,40}$/i
 /** Os nomes dos tokens guardados nesta atividade (para a resposta e para o teste). */
 export function tokensGuardados(pastaDaAtividade: string): string[] {
   return [...(PORTA_TOKENS.get(pastaDaAtividade)?.keys() ?? [])]
+}
+/**
+ * 15/11: as tentativas de abrir sessão que FALHARAM nesta atividade — `provas/qa/<n>` de um POST numa rota de sessão/login, com a senha
+ * por marcador (credencial), e resposta 4xx/5xx ou sem resposta. Chamada recusada antes de sair (ex.: credencial no preview) não grava
+ * pasta e não conta.
+ */
+export function tentativasDeSessaoQueFalharam(pastaDaAtividade: string): string[] {
+  const raiz = join(pastaDaAtividade, 'provas', 'qa')
+  let nomes: string[] = []
+  try {
+    nomes = readdirSync(raiz).filter((n) => /^\d+$/.test(n)).sort((x, y) => Number(x) - Number(y))
+  } catch {
+    return []
+  }
+  const achadas: string[] = []
+  for (const nome of nomes) {
+    try {
+      const req = JSON.parse(readFileSync(join(raiz, nome, 'requisicao.json'), 'utf8')) as { metodo?: string; url?: string; corpo?: unknown }
+      if (req.metodo !== 'POST' || !req.url) continue
+      let caminho = ''
+      try {
+        caminho = new URL(req.url).pathname
+      } catch {
+        continue
+      }
+      if (!/\/(sess[ãa]o|session|login|signin|auth|entrar|token)(\/|$)/i.test(caminho)) continue
+      if (!/senha|password/i.test(typeof req.corpo === 'string' ? req.corpo : JSON.stringify(req.corpo ?? ''))) continue
+      let falhou = true
+      try {
+        const resp = JSON.parse(readFileSync(join(raiz, nome, 'resposta.json'), 'utf8')) as { status?: number }
+        if (typeof resp.status === 'number') falhou = resp.status >= 400
+      } catch {
+        // sem resposta (conexão que caiu): a tentativa falhou
+      }
+      if (falhou) achadas.push(`provas/qa/${nome}`)
+    } catch {
+      // pasta que não é de chamada
+    }
+  }
+  return achadas
+}
+
+/** Recusas idênticas do veredito (mesma atividade, rodada e critérios): a 3ª muda de texto. Só em memória. */
+const RECUSAS_IGUAIS = new Map<string, number>()
+function contarRecusaIgual(chave: string): number {
+  const n = (RECUSAS_IGUAIS.get(chave) ?? 0) + 1
+  RECUSAS_IGUAIS.set(chave, n)
+  return n
+}
+/** Só o teste: zera o contador de recusas iguais. */
+export function esquecerRecusasIguais(): void {
+  RECUSAS_IGUAIS.clear()
 }
 /** Só o teste: esvazia o porta-tokens de uma atividade. */
 export function esquecerTokens(pastaDaAtividade: string): void {

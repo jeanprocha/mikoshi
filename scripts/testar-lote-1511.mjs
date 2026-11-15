@@ -1224,5 +1224,52 @@ else { proc.on('exit', () => { const t = setTimeout(decidir, 5000); t.unref(); p
   if (!process.env.MANTER) rmSync(dir, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(19) veredito da QA sem sessão: tentativa de login que falhou vale; a 3ª recusa igual traz as saídas')
+{
+  const Q = await empacotar('src/main/agentes/ferramentas-qa.ts', 'ferramentas-qa.mjs')
+  const pasta = mkdtempSync(join(dir, 'ativ-'))
+  writeFileSync(join(pasta, 'spec.json'), JSON.stringify({ tipo: 'desenvolvimento', porte: 'medio', objetivo: 'provar a rota da api', dentro: ['x'], fora: [], criterios: [{ id: 'C5', texto: 'quando chama a rota, então devolve', provaPor: 'api' }], contrato: { muda: false }, decidiSozinha: [], aprovadaEm: new Date().toISOString() }))
+  const ctx = { atividades: { obterAtiva: () => ({ estado: 'qa', pasta, qa: { rodada: 0 }, fases: [] }) } }
+  const chamar = async (resultado, porque) => {
+    try {
+      return await Q.entregarVereditoQa(ctx, { veredito: 'reprovado', criterios: [{ id: 'C5', resultado, porque }] })
+    } catch (e) {
+      return { ok: false, texto: '(seguiu além da guarda: ' + e.message + ')' }
+    }
+  }
+  const SEM = 'a API pediu sessão (401) e não consegui entrar'
+  const r1 = await chamar('nao-testavel-aqui', SEM)
+  ok('19: sem nenhuma tentativa: recusa com o caminho de entrar', !r1.ok && /nenhuma sessão foi aberta/.test(r1.texto), r1.texto)
+  const grava = (n, url, status) => {
+    mkdirSync(join(pasta, 'provas', 'qa', String(n)), { recursive: true })
+    writeFileSync(join(pasta, 'provas', 'qa', String(n), 'requisicao.json'), JSON.stringify({ metodo: 'POST', url, corpo: '{"usuario":"{{usuario}}","senha":"{{senha}}"}' }))
+    if (status) writeFileSync(join(pasta, 'provas', 'qa', String(n), 'resposta.json'), JSON.stringify({ status }))
+  }
+  grava(1, 'https://c5.rein.net.br/ctrle7/bridge/6.6.0/api/v1/sessao', 404)
+  ok('19: tentativa que deu 404 é achada', Q.tentativasDeSessaoQueFalharam(pasta).join() === 'provas/qa/1')
+  const r2 = await chamar('nao-testavel-aqui', SEM)
+  ok('19: com tentativa mas sem citar a pasta: recusa dizendo para citar provas/qa/1', !r2.ok && r2.texto.includes('provas/qa/1') && /cita a pasta/.test(r2.texto), r2.texto)
+  const r3 = await chamar('nao-testavel-aqui', SEM + '; POST …/sessao com a credencial devolveu 404, provas/qa/1')
+  ok('19: com tentativa citada: nao-testavel-aqui passa pela guarda de sessão', !/falta de sessão|nenhuma sessão|cita a pasta/.test(r3.texto), r3.texto)
+  const r3b = await chamar('nao-testavel-aqui', SEM + '; provas/qa/12')
+  ok('19: citar outra pasta (provas/qa/12) não vale como provas/qa/1', !r3b.ok && /cita a pasta/.test(r3b.texto), r3b.texto)
+  grava(2, 'https://c5.rein.net.br/api/v1/login', 422)
+  ok('19: tentativa em /login com 422 também vale', Q.tentativasDeSessaoQueFalharam(pasta).join() === 'provas/qa/1,provas/qa/2')
+  grava(3, 'https://c5.rein.net.br/api/v1/sessao', 200)
+  ok('19: login que deu 200 não é tentativa que falhou', !Q.tentativasDeSessaoQueFalharam(pasta).includes('provas/qa/3'))
+  const r4 = await chamar('nao-provado', SEM)
+  ok('19: nao-provado segue recusado mesmo com tentativa, e a recusa aponta o nao-testavel-aqui', !r4.ok && /nao-testavel-aqui/.test(r4.texto), r4.texto)
+  Q.esquecerRecusasIguais()
+  const a = await chamar('nao-provado', SEM)
+  const b = await chamar('nao-provado', SEM)
+  const c = await chamar('nao-provado', SEM)
+  ok('19: 1ª e 2ª recusas iguais têm o texto de sempre; a 3ª diz "3ª recusa igual" e lista as saídas', !/recusa igual/.test(a.texto) && !/recusa igual/.test(b.texto) && /3ª recusa igual/.test(c.texto) && /\(1\)/.test(c.texto) && /\(2\)/.test(c.texto) && /\(3\)/.test(c.texto) && c.texto.includes('nao-testavel-aqui'), c.texto)
+  rmSync(join(pasta, 'provas'), { recursive: true, force: true })
+  Q.esquecerRecusasIguais()
+  const d = [await chamar('nao-provado', SEM), await chamar('nao-provado', SEM), await chamar('nao-provado', SEM)]
+  ok('19: sem tentativa a 3ª recusa igual manda tentar entrar com a credencial (chamar_api, guardar_como)', /3ª recusa igual/.test(d[2].texto) && /tente entrar de verdade/.test(d[2].texto) && /guardar_como/.test(d[2].texto), d[2].texto)
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

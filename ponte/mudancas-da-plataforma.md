@@ -434,3 +434,6 @@ O pedido do dev ganha "Já decidido": os cj abertos que citam a fase ou são do 
 ## 2026-11-15 01:05
 QA: "passou" com prova que tem passo FALHOU no resumo.md é recusado, a menos que o critério traga `falha_aceita` com o porquê; `ler` mostra o valor dos campos do alvo e `conferir` também procura em aria-label/title.
 Arquiteta: o aprovado da QA só supera nota [bloqueia]/[corrige] que cita o critério (C2…) retestado nesta rodada; as outras ficam abertas e o `concluir_atividade` as cobra.
+
+## 2026-11-15 05:52
+O veredito da QA aceita `nao-testavel-aqui` para critério de API sem sessão quando houve uma tentativa de entrar que falhou (POST em sessão/login com credencial, 4xx, gravada em `provas/qa/N`) e o "porque" cita essa pasta. Sem tentativa a recusa segue. A 3ª recusa igual lista as saídas.
