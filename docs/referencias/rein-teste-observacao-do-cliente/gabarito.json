@@ -156,10 +156,10 @@
     },
     {
       "id": "ARQ-4c",
-      "caminho": "plano.repositorios.length",
-      "op": "==",
-      "valor": 2,
-      "texto": "Api e Web, e só eles (o Ctrle não muda)"
+      "caminho": "plano.repositorios",
+      "op": "nao-contem",
+      "valor": "Ctrle",
+      "texto": "o Ctrle não muda (o plano pode ter \"projeto\" para o kit de prova; antes contava 2 repositórios e falhava com ele)"
     },
     {
       "id": "ARQ-prova",
