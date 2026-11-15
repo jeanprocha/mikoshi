@@ -17,6 +17,7 @@
  *  (12) F1-F3: a saída "sem prova de escrita" cita evidência (arquivo que existe, commit/atividade, ou "não grava coluna nova"), vale só em (a)/(b) quando a QA relê o campo gravado, e o ensaio do roteiro de API é conferido no aprovar_plano.
  *  (13) I1/I2: observar_projeto com cru: true — a lista roda direto, sem observador, só leitura e dentro do projeto; o envelope e o teto da perna valem; saída cortada em 12 mil.
  *  (14) G1-G7: a hora de Brasília (G2), o ok herdado do plano (G3), o kit pronto na fase de ambiente (G4), a saída sem cartão em provas/ (G5), o contem decodificado e a procura de consumidores sozinha (G6), as dúvidas do dev na medição (G7).
+ *  (15) L1-L3: as descrições das ferramentas (descricoes.ts) sem histórico, com teto por descrição (catraca) e sem data DD/MM nem AAAA-MM-DD; a régua por papel (contar-instrucoes.mjs --descricoes).
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -923,6 +924,77 @@ console.log('\n(14) G1-G7 (avaliação de 14/11, focos 5.5, 5.6, 6.3 e 6.4): hor
   // --- G7: a medição conta as dúvidas do dev (a suíte é testar-medir-atividade.mjs, seção 16); aqui, só a fiação
   const med = readFileSync(join(process.cwd(), 'scripts', 'medir-atividade.mjs'), 'utf8')
   ok('G7: a medição soma as dúvidas do dev e imprime a linha "dúvidas do dev"', med.includes('export function duvidasDoDev') && med.includes("kv('dúvidas do dev'"))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descrições das ferramentas sem histórico e sem crescer — catraca por descrição, e nenhuma data')
+{
+  const { medirDescricoes, contarInstrucoesDeDescricao } = await import(pathToFileURL(join(process.cwd(), 'scripts', 'contar-instrucoes.mjs')).href)
+  /**
+   * L3 (15/11): o TETO de cada descrição é o tamanho medido depois da limpeza do L1 — uma CATRACA: pode diminuir (baixe o número aqui) e nunca
+   * crescer sem mudar este teste, de propósito. Cada regra a mais na descrição enfraquece as outras; o histórico (datas, incidentes, números
+   * de medição) mora em comentário de código acima da constante, não na descrição que o agente lê a cada chamada.
+   * Constante nova de descrição entra aqui com o tamanho dela, e o teste abaixo obriga.
+   */
+  const TETO = {
+    ACRESCIMO_DEFINIR_FASES: 5508,
+    DESCRICAO_JULGAR_FASE: 4581,
+    ACRESCIMO_EXECUTAR_FASE: 4579,
+    ACRESCIMO_ACRESCENTAR_FASE: 3302,
+    DESCRICAO_ENTREGAR_VEREDITO_QA: 3125,
+    ACRESCIMO_REVISAR_MUDANCA: 2808,
+    DESCRICAO_DECIDIR_TESTE: 2385,
+    ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
+    DESCRICAO_CHAMAR_API: 2063,
+    ACRESCIMO_CONCLUIR_ATIVIDADE: 1962,
+    DESCRICAO_DOCUMENTAR: 1920,
+    DESCRICAO_VER_TELA: 1850,
+    ACRESCIMO_TESTAR_NA_TELA: 1737,
+    DESCRICAO_ENTREGAR_PARA_QA: 1575,
+    ACRESCIMO_EXECUTAR_FASES: 1459,
+    DESCRICAO_CONFERIR_CORRECAO: 1427,
+    DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
+    DESCRICAO_DADOS_DE_TESTE: 1333,
+    DESCRICAO_RESPONDER_TRIAGEM: 1201,
+    DESCRICAO_LIBERAR_PUBLICACAO: 1027,
+    ACRESCIMO_OBSERVAR_PROJETO_DA_PO: 1003,
+    DESCRICAO_PEDIR_TRIAGEM: 978,
+    DESCRICAO_CLASSIFICAR_REPROVACAO: 970,
+    DESCRICAO_REGISTRAR_ACHADO: 812,
+    ACRESCIMO_SUBIR_PREVIEW: 734,
+    DESCRICAO_ENTREGAR_PARA_REVISAO: 723,
+    ACRESCIMO_APROVAR_SPEC: 706,
+    DESCRICAO_LER_DIFF_DA_FASE: 411,
+    ACRESCIMO_PERGUNTAR_AO_JEAN: 396,
+    ACRESCIMO_REABRIR_FASE: 310,
+    ACRESCIMO_INICIAR_ATIVIDADE_SEM_PO: 292,
+    ACRESCIMO_MARCAR_FASE: 212,
+  }
+  const constantes = Object.entries(D).filter(([nome, v]) => /^(DESCRICAO|ACRESCIMO)_/.test(nome) && typeof v === 'string')
+  const semTeto = constantes.filter(([nome]) => !(nome in TETO)).map(([nome]) => nome)
+  ok('L3: toda constante de descrição tem teto na tabela (constante nova entra na tabela com o tamanho dela)', semTeto.length === 0, semTeto.join(', '))
+  const acima = constantes.filter(([nome, v]) => nome in TETO && v.length > TETO[nome]).map(([nome, v]) => `${nome}: ${v.length} > ${TETO[nome]}`)
+  ok('L3a: nenhuma descrição passa do teto dela (catraca: diminuir pode, crescer só mudando este teste)', acima.length === 0, acima.join('\n'))
+  const folgadas = constantes.filter(([nome, v]) => nome in TETO && v.length < TETO[nome] - 200).map(([nome, v]) => `${nome}: ${v.length} < ${TETO[nome]}`)
+  ok('L3a: a tabela não fica frouxa — nenhum teto com mais de 200 caracteres de folga (baixe o número quando encurtar)', folgadas.length === 0, folgadas.join('\n'))
+  // DD/MM ou AAAA-MM-DD: o histórico não é regra. (Sem pegar "255/127" nem versão: o dia e o mês precisam estar isolados.)
+  const DATA = /(?<![\d./-])(0[1-9]|[12]\d|3[01])\/(0[1-9]|1[0-2])(?![\d/])|(?<!\d)\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?!\d)/g
+  const comData = constantes.map(([nome, v]) => [nome, v.match(DATA)]).filter(([, m]) => m).map(([nome, m]) => `${nome}: ${m.join(', ')}`)
+  ok('L3b: nenhuma descrição tem data no formato DD/MM ou AAAA-MM-DD (vai para o comentário acima da constante)', comData.length === 0, comData.join('\n'))
+  ok('L3b: a régua de data pega o que deve (10/11, 2026-11-15) e deixa passar o que não é data (exit 255/127, 3/4)', ['fez em 10/11.', 'de 2026-11-15'].every((s) => new RegExp(DATA.source, 'g').test(s)) && !new RegExp(DATA.source, 'g').test('exit 255/127 e 3/4 do plano'))
+
+  // L2: a régua mede as descrições por papel, no critério do contador.
+  const m = await medirDescricoes()
+  ok('L2: medirDescricoes mede o total e cada papel da lista de ferramentas (papeis.ts)', m.total > 0 && ['po', 'arquiteta-plano', 'arquiteta-triagem', 'arquiteta-revisao', 'arquiteta-fechamento', 'techlead', 'qa'].every((p) => m.porPapel[p]?.chars > 0 && m.porPapel[p]?.instrucoes > 0), JSON.stringify(m.porPapel))
+  ok('L2: o julgar_fase pesa no techlead e o ver_tela na PO e na QA; o total é a soma das constantes', m.porConstante.find((c) => c.nome === 'DESCRICAO_JULGAR_FASE')?.papeis.join() === 'techlead' && m.porConstante.find((c) => c.nome === 'DESCRICAO_VER_TELA')?.papeis.includes('po') && m.porConstante.find((c) => c.nome === 'DESCRICAO_VER_TELA')?.papeis.includes('qa') && m.total === m.porConstante.reduce((s, c) => s + c.chars, 0))
+  ok('L2: contarInstrucoesDeDescricao conta frases e itens de lista (mesma régua do contador)', contarInstrucoesDeDescricao('Faz A. Faz B; segue. Não faça C.') === 3 && contarInstrucoesDeDescricao('- um\n- dois') >= 2)
+
+  // As regras que valem para o agente continuam na descrição (a limpeza tirou o histórico, não a regra).
+  ok('L1: as regras operativas ficaram: julgar_fase (diff_lido, teste que não iniciou, terceira falha), decidir_teste (fora_do_plano), definir_fases (comoProvar, massa conferida), veredito da QA (prova que falhou, dados criados)',
+    D.DESCRICAO_JULGAR_FASE.includes('diff_lido: true') && D.DESCRICAO_JULGAR_FASE.includes('TESTE QUE NÃO INICIOU') && D.DESCRICAO_JULGAR_FASE.includes('TERCEIRA falha') && D.DESCRICAO_DECIDIR_TESTE.includes('fora_do_plano') && D.ACRESCIMO_DEFINIR_FASES.includes('MASSA DE TESTE CONFERIDA') && D.ACRESCIMO_DEFINIR_FASES.includes('é OBRIGATÓRIO') && D.DESCRICAO_ENTREGAR_VEREDITO_QA.includes('falha_aceita') && D.DESCRICAO_ENTREGAR_VEREDITO_QA.includes('dados_criados'))
+  ok('L1: o histórico saiu da descrição e foi para comentário: nenhuma descrição cita "avaliação de", "rodada 0" nem "quinta atividade"', constantes.every(([, v]) => !/avaliação de|rodada 0|quinta atividade/i.test(v)))
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'descricoes.ts'), 'utf8')
+  ok('L1: o comentário acima de julgar_fase guarda o que saiu (P2b, 10/11, 07/11)', /\/\*[^]*TESTE QUE NÃO INICIOU[^]*P2b[^]*\*\/\s*export const DESCRICAO_JULGAR_FASE/.test(fonte))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

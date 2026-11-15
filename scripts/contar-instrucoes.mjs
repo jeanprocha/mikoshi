@@ -31,7 +31,7 @@
  * que vale é a DIFERENÇA entre duas versões do mesmo arquivo. Uma régua torta
  * mas fixa mede evolução; uma régua "certa" que muda de critério não mede nada.
  *
- * Uso:
+ * Uso (descrições das ferramentas: `--descricoes`, ver `medirDescricoes` abaixo):
  *   node scripts/contar-instrucoes.mjs                  a semente do repositório
  *   node scripts/contar-instrucoes.mjs --vps            o arquivo VIVO, na VPS
  *   node scripts/contar-instrucoes.mjs --diff-vps       só o diff, nada mais (ver abaixo)
@@ -269,6 +269,79 @@ function mostrarDiffVps() {
   }
 }
 
+/**
+ * AS DESCRIÇÕES DAS FERRAMENTAS, POR PAPEL (15/11, avaliação de 14/11, focos 3.1 e 5.1).
+ *
+ * Por que está aqui: o contador acima só mede o `metodologia.md`, mas o agente lê também a `description` de TODA ferramenta do papel
+ * dele a cada chamada (o techlead abria a perna com ~59 mil tokens, ~86 mil caracteres só de descrições em `descricoes.ts`). Cada
+ * regra a mais enfraquece as outras — vale para a descrição como vale para o contrato — e esta medida faltava.
+ *
+ * O critério é o MESMO do `contarBloco` (item de lista e negrito contam 1) mais um acréscimo, porque descrição é prosa corrida sem
+ * markdown e `contarBloco` daria ~0: cada FRASE (corte em ". ", "; " fica de fora) conta 1. Como o resto da régua, o número
+ * absoluto vale pouco; vale a diferença entre duas versões.
+ *
+ * A constante entra no papel que tem a ferramenta (`FERRAMENTAS_POR_PAPEL`). `ACRESCIMO_*` é o parágrafo que se soma a uma descrição que
+ * mora em `arquiteta.ts`: entra na conta (é o que o agente lê), mas o texto-base inline NÃO — esse a conta só lista (`inlineGrandes`).
+ * Uma constante em dois papéis conta nos dois: cada papel lê a sua cópia.
+ */
+export function contarInstrucoesDeDescricao(texto) {
+  const frases = texto.split(/(?<=[.!?:])\s+(?=\S)/).filter((f) => f.trim().length > 3).length
+  return contarBloco(texto.split('\n')) + frases
+}
+
+/** `DESCRICAO_JULGAR_FASE` → { tool: 'julgar_fase', so: null }; as três `*_PO`/`SEM_PO` valem só para um papel. */
+export function ferramentaDaConstante(nome) {
+  const ESPECIAIS = {
+    ACRESCIMO_APROVAR_SPEC_DA_PO: { tool: 'aprovar_spec', so: ['po'] },
+    ACRESCIMO_OBSERVAR_PROJETO_DA_PO: { tool: 'observar_projeto', so: ['po'] },
+    ACRESCIMO_INICIAR_ATIVIDADE_SEM_PO: { tool: 'iniciar_atividade', so: ['po'] },
+    ACRESCIMO_APROVAR_SPEC: { tool: 'aprovar_spec', so: ['po'] }
+  }
+  if (ESPECIAIS[nome]) return ESPECIAIS[nome]
+  const m = nome.match(/^(?:DESCRICAO|ACRESCIMO)_(.+)$/)
+  return m ? { tool: m[1].toLowerCase(), so: null } : null
+}
+
+/**
+ * Mede `src/main/agentes/descricoes.ts` por constante e por papel. Empacota o arquivo e `papeis.ts` com o esbuild num diretório
+ * temporário (os dois são módulos puros). Devolve { total, porConstante: [{nome, tool, chars, instrucoes, papeis}], porPapel: {papel:{chars,instrucoes,constantes}} }.
+ */
+export async function medirDescricoes() {
+  const { buildSync } = await import('esbuild')
+  const dir = mkdtempSync(join(tmpdir(), 'descricoes-'))
+  try {
+    const carregar = (entrada, nome) => {
+      const o = join(dir, nome)
+      buildSync({ entryPoints: [join(RAIZ, entrada)], bundle: true, format: 'esm', platform: 'node', outfile: o, logLevel: 'error' })
+      return import(pathToFileURL(o).href)
+    }
+    const D = await carregar('src/main/agentes/descricoes.ts', 'descricoes.mjs')
+    const P = await carregar('src/main/agentes/papeis.ts', 'papeis.mjs')
+    const porConstante = []
+    for (const [nome, valor] of Object.entries(D)) {
+      if (typeof valor !== 'string' || !/^(DESCRICAO|ACRESCIMO)_/.test(nome)) continue
+      const f = ferramentaDaConstante(nome)
+      if (!f) continue
+      const papeis = Object.entries(P.FERRAMENTAS_POR_PAPEL)
+        .filter(([papel, lista]) => lista.includes(f.tool) && (!f.so || f.so.includes(papel)))
+        .map(([papel]) => papel)
+      porConstante.push({ nome, tool: f.tool, chars: valor.length, instrucoes: contarInstrucoesDeDescricao(valor), papeis })
+    }
+    const porPapel = {}
+    for (const c of porConstante) {
+      for (const papel of c.papeis.length ? c.papeis : ['(fora dos papéis)']) {
+        const p = (porPapel[papel] ??= { chars: 0, instrucoes: 0, constantes: 0 })
+        p.chars += c.chars
+        p.instrucoes += c.instrucoes
+        p.constantes++
+      }
+    }
+    return { total: porConstante.reduce((s, c) => s + c.chars, 0), porConstante, porPapel }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 const cinza = (t) => `\x1b[90m${t}\x1b[0m`
 const forte = (t) => `\x1b[1m${t}\x1b[0m`
 const amarelo = (t) => `\x1b[33m${t}\x1b[0m`
@@ -357,7 +430,15 @@ async function main() {
 // Só roda o CLI quando este arquivo É o ponto de entrada (`node
 // scripts/contar-instrucoes.mjs`), nunca quando é importado por outro módulo.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  if (process.argv.includes('--diff-vps')) {
+  if (process.argv.includes('--descricoes')) {
+    const m = await medirDescricoes()
+    console.log(forte('\ndescrições das ferramentas (src/main/agentes/descricoes.ts), por papel'))
+    console.log(cinza(`  total do arquivo (constantes de descrição): ${m.total} caracteres\n`))
+    for (const [papel, p] of Object.entries(m.porPapel)) console.log(`  ${papel.padEnd(22)} ${String(p.chars).padStart(6)} caracteres · ${String(p.instrucoes).padStart(4)} instrucoes · ${p.constantes} constantes`)
+    console.log('')
+    for (const c of [...m.porConstante].sort((a, b) => b.chars - a.chars)) console.log(cinza(`  ${String(c.chars).padStart(6)}  ${c.nome}`))
+    console.log('')
+  } else if (process.argv.includes('--diff-vps')) {
     mostrarDiffVps()
   } else {
     await main()

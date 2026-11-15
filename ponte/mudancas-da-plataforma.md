@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 02:10
+As descrições das ferramentas ficaram mais curtas: saíram datas, nomes de atividade e incidentes; as regras são as mesmas (recusas, tetos, campos, quando chamar e quando não). O que era história foi para comentário no código. Nada mudou no que cada ferramenta aceita ou recusa.
+
 ## 2026-11-15 02:05
 Horas em Brasília (PLAN, histórico, cartões). Publicação pelo ok do plano grava "Ok herdado do plano", não "Resposta do Jean". A fase de ambiente com kit já traz o comando de leitura montado (base/raiz da ficha). Prova sem cartão vai para provas/ambiente-<data>-<n>.txt.
 `chamar_api` `contem` aceita o texto decodificado ("não" bate mesmo vindo escapado no JSON). `aprovar_plano` roda `procurar_consumidores` sozinho com o `o_que` da PO.
