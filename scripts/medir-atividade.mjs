@@ -1034,7 +1034,8 @@ export function analisar({
   // ----- cabeçalho -----
   const conducaoPorPapel = a.custoPorPapelUsd ?? null
   const somaDaConducao = conducaoPorPapel ? somar(Object.values(conducaoPorPapel)) : null
-  const conducao = somaDaConducao ?? a.custoConducaoUsd ?? null
+  // 15/11: a mesma regra da plataforma (`conducaoDaAtividade`): o maior entre a soma por papel e o `custoConducaoUsd` gravado.
+  const conducao = somaDaConducao !== null || Number.isFinite(a.custoConducaoUsd) ? Math.max(somaDaConducao ?? 0, a.custoConducaoUsd ?? 0) : null
   // Atividade gravada antes do G.25 §11 (rodada 4e) só tem `custoTotalUsd`, que então era SÓ o das fases (`lerEstado` do app migra do mesmo jeito):
   // o total de verdade é esse valor mais a condução. Conferido contra a soma dos fase-fim da fixture laboratorio-2026-09-14.
   const antigo = !Number.isFinite(a.custoFasesUsd) && Number.isFinite(a.custoTotalUsd)

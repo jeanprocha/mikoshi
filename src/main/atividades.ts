@@ -681,6 +681,18 @@ export type AchadoDoFinal = {
 export const ondeDoAchado = (x: Pick<AchadoDoFinal, 'arquivo' | 'linha'>): string => (x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''}` : '(sem arquivo)')
 
 /**
+ * A condução da atividade: o maior entre `custoConducaoUsd` e a soma de `custoPorPapelUsd`. 15/11 (rodada 1 do observacao-do-cliente):
+ * `custoConducaoUsd` vem do contador da PERNA/processo corrente da ponte (recomeça do zero a cada relançamento do vigia) e só era
+ * gravado em concluir/cancelar; o fim da rodada de teste lia o valor velho (US$ 1,39) e o total saiu 4,19 contra fases 2,80 + condução
+ * 5,73. A soma por papel só cresce (`somarCustoDoPapel` incrementa, nunca atribui), então vale como piso.
+ */
+export function conducaoDaAtividade(a: Pick<Atividade, 'custoConducaoUsd' | 'custoPorPapelUsd'>): number {
+  const porPapel = a.custoPorPapelUsd
+  const soma = porPapel ? Object.values(porPapel).reduce<number>((t, v) => t + (typeof v === 'number' && Number.isFinite(v) ? v : 0), 0) : 0
+  return Math.max(a.custoConducaoUsd ?? 0, soma)
+}
+
+/**
  * Item 23 (G29 melhorias por agente): a lista dos achados do review final em aberto COM índice e `onde` — a mesma nas recusas de
  * `concluir_atividade`, de `achados_resolvidos` e de `registrar_pendencias`. Na atividade de 27/10 o `achados_resolvidos` recusou na
  * primeira porque o texto que a Arquiteta citou não bateu; o índice e o `arquivo:linha` desta lista são o que ela aponta.
@@ -1973,7 +1985,7 @@ export class AtividadeService {
       // aqui, na hora (a atividade ainda está em curso — `a.custoTotalUsd`
       // só fica confiável depois de `concluir()`/`cancelar()`, ver o
       // comentário do campo).
-      custoTotalUsd: a.custoFasesUsd + (a.custoConducaoUsd ?? 0)
+      custoTotalUsd: a.custoFasesUsd + conducaoDaAtividade(a)
     }
   }
 
@@ -4272,8 +4284,9 @@ export class AtividadeService {
     }
     a.estado = 'concluida'
     a.concluidaEm = new Date().toISOString()
-    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const conducaoUsd = conducaoDaAtividade(a)
     const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoConducaoUsd = conducaoUsd
     a.custoTotalUsd = totalUsd
     this.salvar(a)
     this.avisar(null)
@@ -6041,8 +6054,9 @@ export class AtividadeService {
     // (atividade antiga, ou condução nunca registrada) conta como 0 e
     // aparece como tal — visível, não escondido atrás de um total que
     // parece completo.
-    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const conducaoUsd = conducaoDaAtividade(a)
     const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoConducaoUsd = conducaoUsd
     a.custoTotalUsd = totalUsd
     this.salvar(a)
     this.avisar(null)
@@ -6215,7 +6229,7 @@ export class AtividadeService {
     // chamar este método) — usar `a.custoTotalUsd` aqui de novo SOMARIA a
     // condução duas vezes. `custoFasesUsd` é a fonte para a parcela de
     // fases; o total volta a ser calculado igual, não lido de `a.custoTotalUsd`.
-    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const conducaoUsd = conducaoDaAtividade(a)
     const totalUsd = a.custoFasesUsd + conducaoUsd
     return {
       pronto: resultado.trim(),
@@ -6265,8 +6279,9 @@ export class AtividadeService {
     // `concluir` já fazia. G.25 §11: `a.custoTotalUsd` é atribuído ANTES do
     // `this.salvar(a)` (mesma correção de `concluir()`) — sem isto o total
     // nunca chegava a ser gravado no arquivo.
-    const conducaoUsd = a.custoConducaoUsd ?? 0
+    const conducaoUsd = conducaoDaAtividade(a)
     const totalUsd = a.custoFasesUsd + conducaoUsd
+    a.custoConducaoUsd = conducaoUsd
     a.custoTotalUsd = totalUsd
     this.salvar(a)
     this.avisar(null)

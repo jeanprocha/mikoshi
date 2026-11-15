@@ -1271,5 +1271,70 @@ console.log('\n(19) veredito da QA sem sessão: tentativa de login que falhou va
   ok('19: sem tentativa a 3ª recusa igual manda tentar entrar com a credencial (chamar_api, guardar_como)', /3ª recusa igual/.test(d[2].texto) && /tente entrar de verdade/.test(d[2].texto) && /guardar_como/.test(d[2].texto), d[2].texto)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(20) Rodada de teste: registrar_pendencias não cria atividade registrada na fila real (rodadas 0 e 1 da REIN, 15/11)')
+{
+  const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'ferramentas-fechamento.mjs')
+  const pendencia = (registrar) => ({ titulo: 'Observação do cliente some no card', motivo: 'ficou fora do escopo da SPEC', nivel: 'corrige', registrar })
+  const rodar = async (comTeste) => {
+    const home = mkdtempSync(join(dir, 'home-'))
+    const svc = servico(home)
+    const aberta = svc.iniciar('Pendência em teste', 'provar que a rodada de teste não cria fila real')
+    const a = svc.obterAtiva()
+    if (comTeste) {
+      a.teste = { referencia: 'ref-lab', rodada: 1, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 20000, regua: join(home, 'regua', 'ref-lab', 'rodada-1') }
+      svc.salvar(a)
+    }
+    const ctx = { atividades: svc, validarTetos: () => null, emitir: () => {} }
+    const r = await F.registrarPendencias(ctx, { pendencias: [pendencia(true), pendencia(false)] }, { partirDeSugerido: () => ({}) })
+    const registradas = readdirSync(join(home, 'atividades')).filter((n) => n !== aberta.atividade.slug)
+    return { home, a, r, registradas }
+  }
+  const t = await rodar(true)
+  ok('20: com teste a ferramenta aceita', t.r.ok, t.r.texto)
+  ok('20: com teste nenhuma pasta registrada é criada', t.registradas.length === 0, t.registradas.join())
+  ok('20: a resposta diz que a pendência fica na régua', t.r.texto.includes('rodada de teste: a pendência fica na régua, não na fila do projeto'), t.r.texto)
+  const pend = JSON.parse(readFileSync(join(t.a.pasta, 'pendencias.json'), 'utf8'))
+  ok('20: o pendencias.json da atividade tem as 2 pendências', Array.isArray(pend) ? pend.length === 2 : (pend.pendencias ?? []).length === 2, JSON.stringify(pend).slice(0, 300))
+  const naRegua = JSON.parse(readFileSync(join(t.a.teste.regua, 'pendencias.json'), 'utf8'))
+  ok('20: a pasta da rodada na régua recebeu as 2 pendências', naRegua.length === 2 && naRegua[0].titulo.startsWith('Observação'), JSON.stringify(naRegua).slice(0, 300))
+  const n = await rodar(false)
+  ok('20: sem teste a pendência registrar:true continua virando atividade registrada', n.r.ok && n.registradas.length === 1 && !n.r.texto.includes('rodada de teste'), `${n.registradas.join()} | ${n.r.texto}`)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(21) Custo: o total é sempre fases + condução, mesmo com a sessão relançada (rodada 1 da REIN: 4,19 contra 2,80 + 5,73)')
+{
+  const home = mkdtempSync(join(dir, 'home-'))
+  const svc = servico(home)
+  svc.iniciar('Custo com relançamento', 'provar fases + condução')
+  // duas sessões da MESMA perna (a QA): a 2ª é a relançada pelo vigia, com contador de processo novo
+  svc.somarCustoDoPapel('qa', 1.2)
+  svc.somarCustoDoPapel('qa', 0.8)
+  svc.somarCustoDoPapel('techlead', 1.5)
+  svc.somarCustoDoPapel('po', 0.4)
+  svc.somarCusto(2.8)
+  svc.registrarCustoConducao(0.9) // o contador do processo novo só conhece a perna corrente
+  const a = svc.obterAtiva()
+  ok('21: a condução da atividade é a soma por papel (piso), não o contador do processo', Math.abs(S.conducaoDaAtividade(a) - 3.9) < 1e-9, String(S.conducaoDaAtividade(a)))
+  a.teste = { referencia: 'ref-lab', rodada: 1, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 20000, regua: join(home, 'regua', 'ref-lab', 'rodada-1') }
+  svc.salvar(a)
+  const f = svc.concluirRodadaDeTeste(a.slug, 'qa')
+  const depois = JSON.parse(readFileSync(join(f.pasta, 'atividade.json'), 'utf8'))
+  ok('21: o fim da rodada grava custoConducaoUsd = soma por papel', Math.abs(depois.custoConducaoUsd - 3.9) < 1e-9, JSON.stringify(depois.custoConducaoUsd))
+  ok('21: custoTotalUsd = fases + condução', Math.abs(depois.custoTotalUsd - (depois.custoFasesUsd + depois.custoConducaoUsd)) < 1e-9 && Math.abs(depois.custoTotalUsd - 6.7) < 1e-9, JSON.stringify([depois.custoFasesUsd, depois.custoConducaoUsd, depois.custoTotalUsd]))
+  ok('21: sem custoPorPapelUsd (fluxo antigo) vale o custoConducaoUsd', S.conducaoDaAtividade({ custoConducaoUsd: 1.5 }) === 1.5 && S.conducaoDaAtividade({}) === 0)
+  // concluir() e cancelar() leem a mesma regra
+  const home2 = mkdtempSync(join(dir, 'home-'))
+  const svc2 = servico(home2)
+  svc2.iniciar('Custo cancelada', 'provar o cancelar')
+  svc2.somarCusto(1)
+  svc2.somarCustoDoPapel('qa', 2)
+  svc2.registrarCustoConducao(0.3)
+  const c = svc2.cancelar('teste do custo')
+  const cj = c
+  ok('21: cancelar também fecha em fases + soma por papel', Math.abs(cj.custoTotalUsd - 3) < 1e-9 && Math.abs(cj.custoConducaoUsd - 2) < 1e-9, JSON.stringify([cj.custoFasesUsd, cj.custoConducaoUsd, cj.custoTotalUsd]))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

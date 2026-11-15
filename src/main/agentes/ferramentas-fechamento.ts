@@ -8,7 +8,7 @@
  * Parar aqui" seguida de `registrar_sub_atividade`: a decisão de escopo já foi tomada (fase de correção, ou pendência), e o
  * Jean só entra se uma pendência de nível `bloqueia` precisa dele.
  */
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { indiceDoAchadoAberto, listaDosAchadosAbertos, type Atividade, type AtividadeService } from '../atividades'
@@ -178,13 +178,38 @@ export async function registrarPendencias(
   // (ele os "encaminhou" todos): por isso a lista que sobra é regravada depois, só com os que NENHUMA pendência levou.
   const restantes = abertosDoFinal.filter((_x, j) => !levados.has(j))
   const sugerido = deps.partirDeSugerido()
+  // 15/11 (rodada de teste da REIN): a funcionalidade da rodada é sintética e nunca vai ao merge, mas as pendências com `registrar: true`
+  // viraram atividades REGISTRADAS reais na fila do projeto. Em modo teste elas ficam em pendencias.json e na pasta da rodada na régua.
+  const emTeste = !!a.teste
+  if (emTeste) {
+    try {
+      mkdirSync(a.teste!.regua, { recursive: true })
+      const arquivo = join(a.teste!.regua, 'pendencias.json')
+      let antes: unknown[] = []
+      try {
+        const lido = JSON.parse(readFileSync(arquivo, 'utf8'))
+        if (Array.isArray(lido)) antes = lido
+      } catch {
+        // sem arquivo ainda
+      }
+      const agora = new Date().toISOString()
+      writeFileSync(
+        arquivo,
+        `${JSON.stringify([...antes, ...args.pendencias.map((p, i) => ({ id: novas[i].id, titulo: p.titulo, motivo: p.motivo, nivel: p.nivel, achados: p.achados ?? [], registrarPedido: p.registrar, em: agora }))], null, 2)}\n`,
+        'utf8'
+      )
+    } catch {
+      // a régua é cópia: o pendencias.json da atividade já tem as pendências
+    }
+  }
   const linhas: string[] = []
   const registradas: string[] = []
   const falhas: string[] = []
   for (const [i, p] of args.pendencias.entries()) {
     const id = novas[i].id
     let destino = 'só anotada'
-    if (p.registrar) {
+    if (p.registrar && emTeste) destino = 'na régua da rodada (teste: não vira atividade registrada)'
+    else if (p.registrar) {
       const doFila = (p.achados ?? [])
         .map((x) => naFila.get(x))
         .filter((x): x is NonNullable<typeof x> => !!x)
@@ -262,6 +287,7 @@ export async function registrarPendencias(
         ? `\n\nBaixa em ${levados.size} achado(s) do review final${restantes.length ? `; ainda em aberto: ${restantes.length} (concluir_atividade os cobra — dê destino a eles também)` : ' — o concluir_atividade não recusa mais por eles'}.`
         : '') +
       (falhas.length ? `\n\n⚠ ${falhas.join(' | ')}` : '') +
+      (emTeste ? '\n\nrodada de teste: a pendência fica na régua, não na fila do projeto' : '') +
       '\n\nO boletim da conclusão lista estas pendências. Próximo: consolidar/documentar e concluir_atividade.'
   )
 }
