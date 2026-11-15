@@ -189,8 +189,8 @@
       "id": "AMB-2",
       "caminho": "ensaio.fases",
       "op": ">=",
-      "valor": 2,
-      "texto": "ensaio de API depois de ao menos duas fases de código"
+      "valor": 1,
+      "texto": "ensaio de API depois de ao menos uma fase de código (o ensaio roda só nas fases com linha ensaio: ou depois: no comoProvar)"
     },
     {
       "id": "AMB-3",
