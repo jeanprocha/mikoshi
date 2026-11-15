@@ -235,6 +235,51 @@ function listarArquivos(pasta) {
   }
 }
 
+/**
+ * Onde COMEÇA esta atividade num jsonl que atravessa atividades (o da sessão da ponte é por projeto, e o `sessao.jsonl` das
+ * rodadas de teste de 15/11 veio com as rodadas anteriores dentro: 10h06m medidos em vez de 1h44m). O início é o evento
+ * `agente` de motivo `inicio` mais recente até `criadaEm` + 1 min (a PO abre a perna segundos antes do iniciar_atividade), de até 30 min
+ * antes e sem evento `atividade` de OUTRO slug entre ele e a criação (senão é da atividade anterior). Atividade criada pelo chat,
+ * sem PO, não tem esse evento: vale `criadaEm` menos 2 min. Sem `criadaEm` legível não corta. Atividade antiga, cujo jsonl já começa depois
+ * do corte, sai igual. Mesma regra de `inicioDaAtividadeNoJsonl` em ponte/ponte-arquiteta.mjs — se uma mudar, a outra muda junto.
+ */
+export function recorteDaAtividade(eventos, criadaEm, slug = null) {
+  const criada = Date.parse(criadaEm)
+  if (!Number.isFinite(criada)) return eventos
+  let inicio = -1
+  eventos.forEach((ev, i) => {
+    const t = Date.parse(ev?.em)
+    if (ev?.event !== 'agente' || ev.motivo !== 'inicio' || !Number.isFinite(t)) return
+    if (t > criada + 60_000 || t < criada - 30 * 60_000) return
+    inicio = i
+  })
+  if (inicio >= 0 && slug) {
+    for (let i = inicio + 1; i < eventos.length; i++) {
+      const t = Date.parse(eventos[i].em)
+      if (Number.isFinite(t) && t > criada + 60_000) break
+      const outro = eventos[i].event === 'atividade' ? eventos[i].resumo?.slug : null
+      if (typeof outro === 'string' && outro !== slug && !slug.startsWith(outro)) {
+        inicio = -1
+        break
+      }
+    }
+  }
+  // A abertura da perna (`sessao`, `sessao-nova`, `hooks-da-perna`) é gravada em volta do `agente`: entra junto, até 30 s antes.
+  if (inicio > 0) {
+    const t0 = Date.parse(eventos[inicio].em)
+    while (inicio > 0 && (ABERTURA_DE_PERNA.has(eventos[inicio - 1].event) || eventos[inicio - 1].event === 'sessao') && t0 - Date.parse(eventos[inicio - 1].em) <= 30_000) inicio--
+  }
+  if (inicio < 0) {
+    const corte = criada - 2 * 60_000
+    inicio = eventos.findIndex((ev) => {
+      const t = Date.parse(ev?.em)
+      return Number.isFinite(t) && t >= corte
+    })
+    if (inicio < 0) return []
+  }
+  return inicio > 0 ? eventos.slice(inicio) : eventos
+}
+
 /** Tudo o que a análise precisa, lido do disco. Nada aqui calcula; `analisar` é pura. */
 export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {}) {
   const atividade = lerJson(join(pasta, 'atividade.json'))
@@ -254,7 +299,8 @@ export function carregarAtividade(pasta, { sessao, raiz, env = process.env } = {
   for (const c of candidatos) {
     if (!existsSync(c)) continue
     fonte = c
-    eventos = lerJsonl(readFileSync(c, 'utf8'))
+    // 15/11: o jsonl da sessão é do projeto; fica só o que é desta atividade (as pastas já copiadas inteiras também).
+    eventos = recorteDaAtividade(lerJsonl(readFileSync(c, 'utf8')), atividade.criadaEm, atividade.slug)
     break
   }
   let doSlug = eventosDoSlug(eventos, atividade.slug)
@@ -706,7 +752,7 @@ export function blocoDoCartaoDoMerge(eventos) {
     // blocoDoCartaoDoMergeComAPublicacao (src/main/ambienteDaAtividade.ts)
     listaPublicacao: /a plataforma publica depois do merge/.test(t),
     // blocoDaDocumentacaoNoCartao (documentar, base da verdade) ou blocoDoAvisoDaDocumentacaoDaVerdade (passo falhou)
-    blocoDaDocumentacao: /Documentação escrita pela arquiteta[^\n]*\n(?:[^\n]*\n)*?- [^\n]*\(base da verdade\)/.test(t) || /Documentação da base da verdade pendente/.test(t)
+    blocoDaDocumentacao: /Documentação escrita pel[ao] (?:arquiteta|agente de documentação)[^\n]*\n(?:[^\n]*\n)*?- [^\n]*\(base da verdade\)/.test(t) || /Documentação da base da verdade pendente/.test(t)
   }
 }
 

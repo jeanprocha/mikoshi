@@ -3581,6 +3581,7 @@ function recadoPendente() {
  * menos, não motivo para a atividade deixar de fechar.
  */
 export function copiarSessaoParaAtividade(pastaAtividade) {
+  // (a regra do recorte está em `inicioDaAtividadeNoJsonl`, logo abaixo desta função)
   const origem = join(SESSOES, `${chaveArg}.jsonl`)
   try {
     if (!existsSync(origem)) return
@@ -3596,7 +3597,18 @@ export function copiarSessaoParaAtividade(pastaAtividade) {
     // espelho escrevem) — a quebra só falta se uma cópia anterior, por
     // algum motivo, não tiver terminado com ela.
     const precisaDeQuebra = existente.length > 0 && !existente.endsWith('\n')
-    appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${bufferOrigem.toString('utf8')}`, 'utf8')
+    // 15/11: só a partir do início DESTA atividade — o arquivo é do projeto e trazia as anteriores. O offset da cauda
+    // (abaixo) continua sendo o do arquivo de origem inteiro, não o do recorte.
+    let texto = bufferOrigem.toString('utf8')
+    try {
+      const a = JSON.parse(readFileSync(join(pastaAtividade, 'atividade.json'), 'utf8'))
+      const linhas = texto.split('\n')
+      const desde = inicioDaAtividadeNoJsonl(linhas, a?.criadaEm, typeof a?.slug === 'string' ? a.slug : null)
+      if (desde > 0) texto = linhas.slice(desde).join('\n')
+    } catch {
+      // sem atividade.json legível não há como cortar: copia tudo, como antes
+    }
+    if (texto) appendFileSync(destino, `${precisaDeQuebra ? '\n' : ''}${texto}`, 'utf8')
     // G.25 §9 (R4d): esta cópia acontece em `antesDeArquivar`, ANTES do
     // `aviso`/`turno-fim` que este mesmo processo ainda vai escrever, e
     // ANTES do `processo-fim` que `rodar-arquiteta.sh` escreve DEPOIS deste
@@ -3615,6 +3627,54 @@ export function copiarSessaoParaAtividade(pastaAtividade) {
 
 /** Preenchido por `copiarSessaoParaAtividade`; consumido (e zerado) por `acrescentarCaudaDaSessao`. */
 let ultimaCopiaDeSessao = null
+
+/**
+ * Onde COMEÇA esta atividade dentro do jsonl da sessão (que é por projeto e atravessa atividades). Regra de 15/11 (rodada 2
+ * da REIN: o sessao.jsonl veio com 2.800 linhas das rodadas 0 e 1 e a medição deu 10h06m em vez de 1h44m). O início é o
+ * evento `agente` de motivo `inicio` mais recente até `criadaEm` + 1 min (a PO abre a perna uns segundos antes do
+ * `iniciar_atividade`), desde que seja de até 30 min antes e que nenhum evento `atividade` de OUTRO slug apareça entre ele e a
+ * criação (senão ele é da atividade anterior). Sem ele — atividade criada pelo chat, sem PO —, `criadaEm` menos 2 min.
+ * Mesma regra de `inicioDaAtividade` em scripts/medir-atividade.mjs: se uma mudar, a outra muda junto.
+ * Devolve o índice da primeira linha a copiar (0 sem `criadaEm` legível: copia tudo, como sempre foi).
+ */
+export function inicioDaAtividadeNoJsonl(linhas, criadaEm, slug = null) {
+  const criada = Date.parse(criadaEm)
+  if (!Number.isFinite(criada)) return 0
+  const lidas = linhas.map((l) => {
+    try {
+      const ev = JSON.parse(l)
+      return { ev, t: Date.parse(ev?.em) }
+    } catch {
+      return { ev: null, t: NaN }
+    }
+  })
+  let inicio = -1
+  for (let i = 0; i < lidas.length; i++) {
+    const { ev, t } = lidas[i]
+    if (ev?.event !== 'agente' || ev.motivo !== 'inicio' || !Number.isFinite(t)) continue
+    if (t > criada + 60_000 || t < criada - 30 * 60_000) continue
+    inicio = i // o mais recente até o limite (as linhas vêm em ordem de gravação)
+  }
+  if (inicio >= 0 && slug) {
+    for (let i = inicio + 1; i < lidas.length; i++) {
+      if (Number.isFinite(lidas[i].t) && lidas[i].t > criada + 60_000) break
+      const outro = lidas[i].ev?.event === 'atividade' ? lidas[i].ev.resumo?.slug : null
+      if (typeof outro === 'string' && outro !== slug && !slug.startsWith(outro)) {
+        inicio = -1
+        break
+      }
+    }
+  }
+  // A abertura da perna (`sessao`, `sessao-nova`, `hooks-da-perna`) é gravada em volta do `agente`: entra junto, até 30 s antes.
+  if (inicio > 0) {
+    const t0 = lidas[inicio].t
+    while (inicio > 0 && ['agente', 'hooks-da-perna', 'sessao-nova', 'sessao'].includes(lidas[inicio - 1].ev?.event) && t0 - lidas[inicio - 1].t <= 30_000) inicio--
+  }
+  if (inicio >= 0) return inicio
+  const corte = criada - 2 * 60_000
+  const primeira = lidas.findIndex(({ t }) => Number.isFinite(t) && t >= corte)
+  return primeira < 0 ? lidas.length : primeira
+}
 
 /**
  * Resolve a pasta de UMA atividade a partir do caminho que ela tinha no

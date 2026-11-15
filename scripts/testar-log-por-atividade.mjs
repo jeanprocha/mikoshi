@@ -21,7 +21,7 @@
  *
  * Rode com `npm run test:log-por-atividade`.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -239,6 +239,32 @@ console.log('\n8) Sem cópia nenhuma nesta sessão de processo: acrescentarCauda
   }
   ok('acrescentarCaudaDaSessao() sem cópia pendente não lança', !lancou)
 }
+
+console.log('\n9) Sessão do projeto com a atividade anterior dentro: a cópia leva só a partir do início desta (15/11)')
+{
+  const origem = join(SESSOES, `${CHAVE}.jsonl`)
+  const l = (em, extra) => `${JSON.stringify({ em, ...extra })}\n`
+  const anterior = l('2026-11-15T06:49:00.000Z', { event: 'agente', motivo: 'inicio' }) + l('2026-11-15T06:49:10.000Z', { event: 'atividade', resumo: { slug: 'x-teste-1' } }) + l('2026-11-15T07:30:00.000Z', { event: 'turno-fim', custoUsd: 9 })
+  const desta =
+    l('2026-11-15T15:39:30.000Z', { event: 'sessao', sessionId: 'po2' }) +
+    l('2026-11-15T15:39:38.000Z', { event: 'agente', motivo: 'inicio' }) +
+    l('2026-11-15T15:39:49.000Z', { event: 'atividade', resumo: { slug: 'x-teste-2' } }) +
+    l('2026-11-15T16:00:00.000Z', { event: 'turno-fim', custoUsd: 1 })
+  writeFileSync(origem, anterior + desta, 'utf8')
+  const pasta = novaPastaDeAtividade('atividade-recorte')
+  writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ slug: 'x-teste-2', criadaEm: '2026-11-15T15:39:49.000Z' }), 'utf8')
+  copiarSessaoParaAtividade(pasta)
+  const conteudo = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  ok('o sessao.jsonl começa na abertura da perna desta atividade (sessao + agente) e traz o resto', conteudo === desta, conteudo)
+  ok('nada da atividade anterior foi copiado', !conteudo.includes('x-teste-1') && !conteudo.includes('06:49'))
+  ok('o original continua inteiro', readFileSync(origem, 'utf8') === anterior + desta)
+  // a cauda continua contando em bytes do ORIGINAL inteiro: o que chega depois da cópia entra, e só ele
+  appendFileSync(origem, l('2026-11-15T16:00:05.000Z', { event: 'aviso' }), 'utf8')
+  acrescentarCaudaDaSessao()
+  const depois = readFileSync(join(pasta, 'sessao.jsonl'), 'utf8')
+  ok('a cauda acrescenta só o que veio depois da cópia, sem repetir nem trazer a anterior', depois === desta + l('2026-11-15T16:00:05.000Z', { event: 'aviso' }), depois)
+}
+
 
 console.log(`\n${total - falhou}/${total} casos passaram`)
 rmSync(HOME, { recursive: true, force: true })

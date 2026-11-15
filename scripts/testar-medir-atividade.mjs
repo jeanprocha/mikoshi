@@ -47,6 +47,7 @@ import {
   linhaDaRegua,
   localizarAtividade,
   montarPernas,
+  recorteDaAtividade,
   tipoDoCartao
 } from './medir-atividade.mjs'
 
@@ -2179,6 +2180,65 @@ console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de 
   const soArquivo = analisar({ atividade: base, eventos: [], documentacaoDaVerdade: { em: hh(1), chave: 'k', estado: 'nada', escritos: [], commit: null, nada: 'só refatoração', custoUsd: 0.1, ms: 900, falha: null } })
   igual('só o arquivo: rodou, estado nada, custo e ms do arquivo', [soArquivo.documentacaoDaVerdade.rodou, soArquivo.documentacaoDaVerdade.estado, soArquivo.documentacaoDaVerdade.custoUsd, soArquivo.documentacaoDaVerdade.ms, soArquivo.documentacaoDaVerdade.fonte], [true, 'nada', 0.1, 900, 'arquivo'])
   igual('ensaio que não concluiu (verde null) conta em fases, mas nem verde nem vermelho', analisar({ atividade: base, eventos: lista([[1, { event: 'ensaio-da-fase', numero: 4, verde: null, rotas: 0 }]]) }).ensaio, { fases: 1, verdes: 0, vermelhos: 0, rotas: 0, eventos: 1 })
+}
+
+console.log('(17c) cartão do merge: os dois títulos do bloco da documentação (15/11)')
+{
+  const base = { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T10:00:00Z' }
+  const comTexto = (texto) => analisar({ atividade: base, eventos: [{ seq: 0, em: '2026-11-15T10:35:00Z', event: 'pergunta', id: 'm', tipo: 'gate-merge', ator: 'arquiteta', texto }] }).cartaoDoMerge.blocoDaDocumentacao
+  const corpo = '- d-1 (base da verdade): `docs/a.md` — porque sim'
+  igual('título antigo (escrita pela arquiteta)', comTexto(`**Merge**\n\n**Documentação escrita pela arquiteta (documentar):**\n${corpo}`), true)
+  igual('título novo (escrita pelo agente de documentação)', comTexto(`**Merge**\n\n**Documentação escrita pelo agente de documentação (base da verdade):**\n${corpo}\n`), true)
+  igual('sem o item da base da verdade não é o bloco', comTexto('**Merge**\n\n**Documentação escrita pelo agente de documentação (base da verdade):**\n- nada'), false)
+}
+
+console.log('(17d) sessão que atravessa atividades: o recorte começa nesta (15/11, rodada 2 da REIN)')
+{
+  const ev = (em, extra) => JSON.stringify({ em, ...extra })
+  const ini = (em) => ev(em, { event: 'agente', ator: 'po', motivo: 'inicio' })
+  const ativ = (em, slug) => ev(em, { event: 'atividade', resumo: { slug } })
+  const ferr = (em, ms) => ev(em, { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__executar_fase', ok: true, ms })
+  const uso = (em, custo) => ev(em, { event: 'uso', ator: 'arquiteta', custoUsd: custo })
+  const recusa = (em) => ev(em, { event: 'ferramenta-resultado', nome: 'mcp__arquiteta__x', ok: false, resumo: 'recusada' })
+  // rodada 1 (slug -teste-1) de 06:49 a 08:00, parada de 5 h dentro dela; rodada 2 (slug -teste-2) começa 15:39:38 (criada 15:39:49)
+  const antes = [
+    ini('2026-11-15T06:49:00Z'), ativ('2026-11-15T06:49:10Z', 'base-teste-1'), uso('2026-11-15T06:50:00Z', 9), recusa('2026-11-15T06:51:00Z'),
+    ferr('2026-11-15T07:00:00Z', 60000), uso('2026-11-15T12:30:00Z', 9), recusa('2026-11-15T12:31:00Z')
+  ]
+  const desta = [
+    ini('2026-11-15T15:39:38Z'), ativ('2026-11-15T15:39:49Z', 'base-teste-2'), uso('2026-11-15T15:45:00Z', 1.5), ferr('2026-11-15T15:50:00Z', 120000), recusa('2026-11-15T15:55:00Z'), uso('2026-11-15T16:30:00Z', 0.5)
+  ]
+  const atividade = { apelido: 'x', slug: 'base-teste-2', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T15:39:49Z', concluidaEm: '2026-11-15T16:30:00Z' }
+  const pasta = mkdtempSync(join(tmpdir(), 'medir-recorte-'))
+  try {
+    writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(atividade))
+    const mede = (linhas) => {
+      writeFileSync(join(pasta, 'sessao.jsonl'), `${linhas.join('\n')}\n`)
+      return analisar(carregarAtividade(pasta, { raiz: join(pasta, 'nao-existe') }))
+    }
+    const so = mede(desta)
+    const dois = mede([...antes, ...desta])
+    igual('duas atividades seguidas: a medição da segunda é idêntica à do arquivo só com ela (JSON inteiro)', JSON.stringify(dois), JSON.stringify(so))
+    confere('nenhum evento de antes das 15:39 sobrou', !JSON.stringify(dois).includes('06:49') && !JSON.stringify(dois).includes('T12:3'))
+  } finally {
+    rmSync(pasta, { recursive: true, force: true })
+  }
+  // chat sem PO: não há `agente` de início; vale criadaEm - 2 min (a atividade anterior termina antes)
+  const semPo = recorteDaAtividade(
+    [JSON.parse(uso('2026-11-15T15:30:00Z', 9)), JSON.parse(uso('2026-11-15T15:37:00Z', 9)), JSON.parse(ativ('2026-11-15T15:39:49Z', 'base-teste-2')), JSON.parse(uso('2026-11-15T15:45:00Z', 1))],
+    '2026-11-15T15:39:49Z', 'base-teste-2'
+  )
+  igual('sem PO (criada pelo chat): corta em criadaEm menos 2 min (15:37:49)', semPo.map((e) => e.em), ['2026-11-15T15:39:49Z', '2026-11-15T15:45:00Z'])
+  // o `agente` de início da atividade ANTERIOR (sem PO na nova) não vale: há um `atividade` de outro slug entre ele e a criação
+  const ancoraErrada = recorteDaAtividade(
+    [JSON.parse(ini('2026-11-15T15:20:00Z')), JSON.parse(ativ('2026-11-15T15:20:10Z', 'outra')), JSON.parse(uso('2026-11-15T15:36:00Z', 9)), JSON.parse(ativ('2026-11-15T15:39:49Z', 'base-teste-2'))],
+    '2026-11-15T15:39:49Z', 'base-teste-2'
+  )
+  igual('o início de outra atividade não é tomado como o desta', ancoraErrada.map((e) => e.em), ['2026-11-15T15:39:49Z'])
+  // atividade antiga: o jsonl já começa depois do corte → fica igual (mesma referência, nada cortado)
+  const antigo = [JSON.parse(ativ('2026-11-15T15:39:50Z', 'base-teste-2')), JSON.parse(uso('2026-11-15T15:45:00Z', 1))]
+  igual('jsonl que começa depois de criadaEm fica igual', recorteDaAtividade(antigo, '2026-11-15T15:39:49Z', 'base-teste-2'), antigo)
+  igual('sem criadaEm legível não corta', recorteDaAtividade(antigo, undefined, 'x'), antigo)
 }
 
 console.log('(17b) do disco: preview-ativo.json, qa.rodada-N.json e observacoes/documentacao-da-verdade.json')
