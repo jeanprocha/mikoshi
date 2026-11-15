@@ -42,8 +42,12 @@ export type PublicacaoDaFicha = {
   aposMerge?: PlanoDaFichaAposOMerge
 }
 
-export type PassoDaFichaAposOMerge = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
-export type ConferenciaDaFichaAposOMerge = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
+/**
+ * 15/11 (avaliação de 14/11, ajuste final da 3b): `repositorio` opcional em cada passo e conferência. O item só entra no plano se esse
+ * repositório estiver entre os mergeados (atividade só do Web não envia as pastas da Api); sem o campo, vale sempre.
+ */
+export type PassoDaFichaAposOMerge = ({ tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }) & { repositorio?: string }
+export type ConferenciaDaFichaAposOMerge = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean; repositorio?: string }
 export type PlanoDaFichaAposOMerge = { passos: PassoDaFichaAposOMerge[]; conferir: ConferenciaDaFichaAposOMerge[]; voltar?: PassoDaFichaAposOMerge[] }
 
 /** Pasta de backup de publicação: `.pub30a`, `.anterior`, `.anterior-2026…`, `.bak`, `.backup-x`, `.old`. */

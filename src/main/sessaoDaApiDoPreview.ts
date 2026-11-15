@@ -64,6 +64,41 @@ export function entradaDoHandoff(entrada: string): { cliente: string; codigo: st
   }
 }
 
+/**
+ * 15/11 (avaliação de 14/11, modo ctrle): GET na entrada do preview SEM seguir o redirecionamento; o `Location` traz `cliente` e `codigo`
+ * (uso único, 60 s). Nada do que voltou é impresso: o motivo leva só o status e a etapa. Captcha não se contorna: o login é o do preview.
+ */
+export async function entradaPelaEntradaDoPreview(entrada: string, fetchFn: typeof fetch): Promise<{ ok: true; entrada: { cliente: string; codigo: string } } | { ok: false; motivo: string }> {
+  let url: URL
+  try {
+    url = new URL(entrada)
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocolo')
+  } catch {
+    return { ok: false, motivo: 'a entrada do ambiente não é uma URL http(s) e não traz cliente e codigo: não há handoff a fazer' }
+  }
+  const controle = new AbortController()
+  const timer = setTimeout(() => controle.abort(), TETO_DO_HANDOFF_MS)
+  try {
+    const r = await fetchFn(url.toString(), { method: 'GET', redirect: 'manual', headers: { Accept: 'text/html' }, signal: controle.signal })
+    await r.arrayBuffer().catch(() => undefined)
+    const destino = r.headers.get('location')
+    if (r.status < 300 || r.status >= 400 || !destino) return { ok: false, motivo: `a entrada do preview (login do suporte no modo ctrle) respondeu ${r.status} em vez de redirecionar com o handoff — veja o preview.log da atividade` }
+    try {
+      const q = new URL(destino, url).searchParams
+      const cliente = q.get('cliente')
+      const codigo = q.get('codigo')
+      if (cliente && codigo) return { ok: true, entrada: { cliente, codigo } }
+    } catch {
+      // Location torto: cai no motivo abaixo
+    }
+    return { ok: false, motivo: 'a entrada do preview redirecionou, mas o destino não traz cliente e codigo (o login do suporte não abriu sessão?)' }
+  } catch (err) {
+    return { ok: false, motivo: `a entrada do preview não respondeu (${(err as Error)?.name === 'AbortError' ? `sem resposta em ${TETO_DO_HANDOFF_MS / 1000} s` : 'a conexão falhou'})` }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function lerGuardada(pasta: string): Guardada | null {
   try {
     const g = JSON.parse(readFileSync(join(pasta, ARQUIVO), 'utf8')) as Guardada
@@ -134,8 +169,14 @@ export async function obterSessaoDoPreview(pasta: string, opcoes: OpcoesDaSessao
   if (guardada && guardada.doAmbienteDe === doAmbienteDe && guardada.raiz === registro.url && Date.parse(guardada.expiraEm) - FOLGA_MS > agora.getTime()) {
     return { ok: true, token: guardada.token, origem: 'reusada' }
   }
-  const entrada = entradaDoHandoff(registro.entrada)
-  if (!entrada) return { ok: false, motivo: 'a entrada de demonstração do ambiente não traz cliente e codigo: não há handoff a fazer' }
+  // Fonte demo: a entrada já traz cliente e codigo. Fonte ctrle (REIN): a entrada é um servidor do preview que faz o login do suporte e responde 302
+  // com o handoff; pedimos a ele pelo MESMO caminho da tela. A credencial é dele (fica no preview), não passa por aqui.
+  let entrada = entradaDoHandoff(registro.entrada)
+  if (!entrada) {
+    const pedida = await entradaPelaEntradaDoPreview(registro.entrada, opcoes.fetchFn ?? fetch)
+    if (!pedida.ok) return { ok: false, motivo: pedida.motivo }
+    entrada = pedida.entrada
+  }
   const rota = limpar(opcoes.config?.handoff ?? 'sessao/handoff')
   const url = urlDaApiDoAmbiente(registro.url, opcoes.config, rota)
   const controle = new AbortController()

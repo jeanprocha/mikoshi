@@ -108,7 +108,10 @@ const estadoDoServidor = {
   validos: new Set(),
   chamadas: [],
   respostas: new Map(), // "GET /clientes/623" -> status
-  semAutenticacao: new Set() // rotas que respondem sem exigir Bearer
+  semAutenticacao: new Set(), // rotas que respondem sem exigir Bearer
+  entradas: 0,
+  modoDaEntrada: 'ok', // ok | 502 | semcodigo (a entrada do modo ctrle: faz o login do suporte e redireciona com o handoff)
+  codigosCtrle: new Set()
 }
 const SEGREDO_DO_CODIGO = 'demo:marcela'
 const servidor = createServer((req, res) => {
@@ -120,6 +123,17 @@ const servidor = createServer((req, res) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(obj))
     }
+    if (req.method === 'GET' && new URL(req.url, 'http://x').pathname === '/preview/ativ/entrada/') {
+      estadoDoServidor.entradas++
+      if (estadoDoServidor.modoDaEntrada === '502') {
+        res.writeHead(502, { 'content-type': 'text/plain' })
+        return res.end('entrada do preview ctrle: login falhou')
+      }
+      const codigo = `cod-${estadoDoServidor.entradas}-uso-unico`
+      estadoDoServidor.codigosCtrle.add(codigo)
+      res.writeHead(302, { Location: estadoDoServidor.modoDaEntrada === 'semcodigo' ? '/preview/ativ/entrar' : `/preview/ativ/entrar?cliente=rein&codigo=${codigo}` })
+      return res.end()
+    }
     if (req.method === 'POST' && caminho === '/sessao/handoff') {
       estadoDoServidor.handoffs++
       if (estadoDoServidor.modoDoHandoff === '404') return json(404, { message: 'nao existe' })
@@ -130,7 +144,8 @@ const servidor = createServer((req, res) => {
       } catch {
         // corpo ruim
       }
-      if (b.cliente !== 'demo' || b.codigo !== SEGREDO_DO_CODIGO) return json(422, { message: 'cliente/codigo' })
+      const doCtrle = b.cliente === 'rein' && estadoDoServidor.codigosCtrle.delete(b.codigo) // uso único, como o código real
+      if (!doCtrle && (b.cliente !== 'demo' || b.codigo !== SEGREDO_DO_CODIGO)) return json(422, { message: 'cliente/codigo' })
       if (estadoDoServidor.modoDoHandoff === 'semtoken') return json(201, { sessao: 'abc', usuario: { id: 1 } })
       const token = `tok-${estadoDoServidor.handoffs}-abcdefghij`
       estadoDoServidor.validos.add(token)
@@ -149,7 +164,8 @@ const RAIZ = `http://127.0.0.1:${PORTA}/preview/ativ/`
 const registrar = (pasta, estado = 'de-pe', extra = {}) =>
   writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: RAIZ, entrada: `${RAIZ}entrar?cliente=demo&codigo=${SEGREDO_DO_CODIGO}`, login: 'preview', subidoEm: '2026-11-15T11:00:00.000Z', estado, em: 'x', ...extra }), 'utf8')
 const zerar = () => {
-  Object.assign(estadoDoServidor, { handoffs: 0, modoDoHandoff: 'ok', chamadas: [] })
+  Object.assign(estadoDoServidor, { handoffs: 0, modoDoHandoff: 'ok', chamadas: [], entradas: 0, modoDaEntrada: 'ok' })
+  estadoDoServidor.codigosCtrle.clear()
   estadoDoServidor.validos.clear()
   estadoDoServidor.respostas.clear()
   estadoDoServidor.semAutenticacao.clear()
@@ -317,10 +333,56 @@ const texto = (r) => (r.resultado?.linhas ?? []).join('\n')
   const semSessao = await rodar(pSem, 'ensaio: GET /clientes/623 → 200')
   ok('handoff que não existe: o ensaio chama sem autenticação e AVISA (401 não é 5xx, não fica vermelho)', semSessao.verde === true && texto(semSessao).includes('SEM sessão de Api') && texto(semSessao).includes('→ 401'), texto(semSessao))
   const semSessaoDepois = await rodar(pSem, 'depois: PUT /clientes/623 → 422')
-  ok('...mas com depois: o status exato não dá para provar sem sessão: vermelho, dizendo que faltou a sessão', semSessaoDepois.verde === false && texto(semSessaoDepois).includes('esperava 422, veio 401') && texto(semSessaoDepois).includes('sem sessão de Api'), texto(semSessaoDepois))
+  ok('...e com depois: o status exato não dá para provar sem sessão: AVISO "não verificável sem sessão: <motivo>", não vermelho (401 não é defeito do código)', semSessaoDepois.verde === true && semSessaoDepois.resultado.codigo === 0 && texto(semSessaoDepois).includes('não verificável sem sessão: o handoff') && texto(semSessaoDepois).includes('veio 401, esperava 422') && !texto(semSessaoDepois).includes('esperava 422, veio 401') && semSessaoDepois.linha.includes('1 aviso'), texto(semSessaoDepois))
+  estadoDoServidor.semAutenticacao.add('PUT /clientes/623')
+  estadoDoServidor.respostas.set('PUT /clientes/623', 503)
+  const semSessao5xx = await rodar(pSem, 'depois: PUT /clientes/623 → 422')
+  ok('...mas 5xx sem sessão continua vermelho', semSessao5xx.verde === false && texto(semSessao5xx).includes('devolveu 503'), texto(semSessao5xx))
+  estadoDoServidor.semAutenticacao.add('PUT /clientes/623')
+  estadoDoServidor.respostas.set('PUT /clientes/623', 200)
+  const semSessaoErrado = await rodar(pSem, 'depois: PUT /clientes/623 → 422')
+  ok('...e status diferente de 401/403 sem sessão (200 em vez de 422) continua vermelho', semSessaoErrado.verde === false && texto(semSessaoErrado).includes('esperava 422, veio 200'), texto(semSessaoErrado))
+  estadoDoServidor.respostas.set('PUT /clientes/623', 403)
+  const semSessao403 = await rodar(pSem, 'depois: PUT /clientes/623 → 422')
+  ok('...403 sem sessão também é aviso', semSessao403.verde === true && texto(semSessao403).includes('veio 403'), texto(semSessao403))
+  estadoDoServidor.semAutenticacao.clear()
+  estadoDoServidor.respostas.clear()
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+
+console.log('\n(4b) a sessão no modo ctrle: a entrada do preview faz o login e redireciona com o handoff')
+{
+  zerar()
+  const pasta = pastaNova('sessao-ctrle')
+  registrar(pasta, 'de-pe', { entrada: `${RAIZ}entrada/` })
+  estadoDoServidor.respostas.set('PUT /clientes/623', 422)
+  const r1 = await S.obterSessaoDoPreview(pasta)
+  ok('entrada sem cliente/codigo: GET na entrada (sem seguir o 302) e handoff com o que o Location trouxe', r1.ok && r1.origem === 'nova' && estadoDoServidor.entradas === 1 && estadoDoServidor.handoffs === 1, JSON.stringify(r1))
+  const r2 = await S.obterSessaoDoPreview(pasta)
+  ok('...reusada: nem a entrada nem o handoff de novo', r2.ok && r2.origem === 'reusada' && estadoDoServidor.entradas === 1 && estadoDoServidor.handoffs === 1)
+  const r3 = await S.obterSessaoDoPreview(pasta, { renovar: true })
+  ok('...renovar pede um código novo (uso único) e funciona', r3.ok && r3.origem === 'renovada' && estadoDoServidor.entradas === 2 && r3.token !== r1.token)
+  const ens = await rodar(pasta, 'depois: PUT /clientes/623 → 422')
+  ok('o ensaio no modo ctrle autentica: 422 de verdade, verde, sem aviso de sessão', ens.verde === true && !texto(ens).includes('SEM sessão') && estadoDoServidor.chamadas.some((c) => c.rotulo === 'PUT /clientes/623' && c.auth?.startsWith('Bearer ')), texto(ens))
+  ok('o código do handoff e o token nunca aparecem no texto do ensaio nem nos arquivos além do cofre', !texto(ens).includes('cod-') && !texto(ens).includes('tok-') && Object.entries(lerTudo(pasta)).filter(([, t]) => /cod-\d|tok-\d/.test(t)).map(([n]) => n).join() === '.sessao-api-preview.json')
+
+  zerar()
+  const pFalha = pastaNova('sessao-ctrle-502')
+  registrar(pFalha, 'de-pe', { entrada: `${RAIZ}entrada/` })
+  estadoDoServidor.modoDaEntrada = '502'
+  const f1 = await S.obterSessaoDoPreview(pFalha)
+  ok('login do suporte que falha na entrada (502): sem sessão, com o status no motivo e sem corpo nem segredo', !f1.ok && f1.motivo.includes('502') && !f1.motivo.includes('login falhou') && estadoDoServidor.handoffs === 0, JSON.stringify(f1))
+  estadoDoServidor.modoDaEntrada = 'semcodigo'
+  const f2 = await S.obterSessaoDoPreview(pFalha)
+  ok('entrada que redireciona sem cliente/codigo (login recusado, captcha): sem sessão, e motivo claro', !f2.ok && /não traz cliente e codigo/.test(f2.motivo) && estadoDoServidor.handoffs === 0, JSON.stringify(f2))
+  const f3 = await rodar(pFalha, 'depois: PUT /clientes/623 → 422')
+  ok('...e o ensaio vira AVISO com esse motivo, não vermelho', f3.verde === true && texto(f3).includes('não verificável sem sessão: a entrada do preview redirecionou'), texto(f3))
+  registrar(pFalha, 'de-pe', { entrada: 'ftp://x/entrada/' })
+  const f4 = await S.obterSessaoDoPreview(pFalha)
+  ok('entrada que não é http(s): recusada sem chamada', !f4.ok && /http\(s\)/.test(f4.motivo))
+}
+
 console.log('\n(5) o vermelho do ensaio entra na verificação como falha NOVA')
 {
   const pastaFases = pastaNova('verificacao')

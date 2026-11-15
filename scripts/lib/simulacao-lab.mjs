@@ -60,7 +60,7 @@ const escrever = (arquivo, texto) => {
  * anteriores continuam na Visão geral) e refaz o resto — o projeto, as sessões e as atividades vivas. Só apaga pasta que
  * tenha a marca da simulação: um `--raiz` apontado para um lugar de verdade não é tocado.
  */
-export function prepararRaiz({ raiz, limpar, portaApi }) {
+export function prepararRaiz({ raiz, limpar, portaApi, ambiente = false }) {
   raiz = resolve(raiz)
   if (existsSync(raiz) && readdirSync(raiz).length && !existsSync(join(raiz, MARCA))) {
     throw new Error(
@@ -155,6 +155,17 @@ export function prepararRaiz({ raiz, limpar, portaApi }) {
     join(pasta, 'docs', '.IA', 'environment', 'navegador.json'),
     `${JSON.stringify({ hosts: [`127.0.0.1:${portaApi}`], logins: {} }, null, 2)}\n`
   )
+  // 15/11 (etapa 3c): o segundo roteiro da simulação (`--ambiente`) usa o laboratório COM o ambiente da atividade — o preview.json
+  // declara o repositório coberto e o comando de subida é o subidor FALSO (um proxy para o servidor do laboratório, no molde do que
+  // a plataforma faz com o preview de verdade). Sem a opção nada disto existe e o fluxo é o de sempre.
+  if (ambiente) {
+    escrever(join(base, 'preview-falso.mjs'), PREVIEW_FALSO)
+    escrever(
+      join(pasta, 'docs', '.IA', 'environment', 'preview.json'),
+      `${JSON.stringify({ comando: `node "${join(base, 'preview-falso.mjs')}"`, ambienteDaAtividade: { repositorios: [APELIDO] }, apiDoAmbiente: { base: '' } }, null, 2)}
+`
+    )
+  }
   git(pasta, 'init', '-q', '-b', 'main')
   git(pasta, 'config', 'user.email', 'simulacao@mikoshi.local')
   git(pasta, 'config', 'user.name', 'Simulação G.29')
@@ -191,6 +202,37 @@ export function prepararRaiz({ raiz, limpar, portaApi }) {
 
   return { raiz, base, sessoes, pasta }
 }
+
+
+/**
+ * O subidor FALSO do preview (segundo roteiro da simulação, 15/11, etapa 3c): sobe na porta de `PREVIEW_ORIGEM`, atende só o caminho de
+ * `PREVIEW_BASE` e repassa tudo ao servidor do laboratório (`SIM_LAB_URL`), como a plataforma faz com o preview de verdade. Imprime a linha
+ * `MIKOSHI-PREVIEW` e segue de pé até o SIGTERM da plataforma.
+ */
+const PREVIEW_FALSO = `import http from 'node:http'
+const base = process.env.PREVIEW_BASE ?? '/'
+const origem = new URL(process.env.PREVIEW_ORIGEM)
+const lab = process.env.SIM_LAB_URL
+const servidor = http.createServer((req, res) => {
+  if (!req.url.startsWith(base)) {
+    res.writeHead(404)
+    return res.end('fora da base do preview')
+  }
+  http
+    .get(lab + '/' + req.url.slice(base.length), (r) => {
+      res.writeHead(r.statusCode, r.headers)
+      r.pipe(res)
+    })
+    .on('error', () => {
+      res.writeHead(502)
+      res.end('o servidor do laboratório não respondeu')
+    })
+})
+servidor.listen(Number(origem.port), '127.0.0.1', () => {
+  console.log('MIKOSHI-PREVIEW ' + JSON.stringify({ rotas: [{ prefixo: '/', porta: Number(origem.port) }] }))
+})
+process.on('SIGTERM', () => process.exit(0))
+`
 
 function appendFileLinhas(arquivo, linhas) {
   const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''

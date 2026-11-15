@@ -12,8 +12,8 @@
  * o `preview.json` da pasta da atividade — a plataforma lê dele as rotas.
  */
 import { spawn, execFileSync } from 'child_process'
-import { closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
-import { tmpdir } from 'os'
+import { closeSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
+import { homedir, tmpdir } from 'os'
 import { join, resolve } from 'path'
 import { pastaIA } from './pastaIA'
 
@@ -367,7 +367,62 @@ export type RepoParaOPreview =
   /** Repositório que a atividade não tocou: vai na ref dele (a base), como no preview do merge. */
   | { nome: string; ref: string }
 
-export type ResultadoPreviewDaArvore = { ok: true; preview: PreviewVivo; reiniciado: boolean; origens: string[] } | { ok: false; motivo: string }
+// ---------------------------------------------------------------------------
+// Cache por atividade (desenho "Ambiente por atividade", etapa 3c, 15/11)
+//
+// O script da REIN guarda o build (`<cache>/build/`) e a cópia do banco (`copia.json`, `copia.segredo`) na MESMA pasta
+// (`PREVIEW_CACHE_DIR`), e a cópia vale 60 min para todos. Para a QA criar dado à vontade, cada atividade precisa da sua cópia.
+// Código da REIN só muda por atividade da Mikoshi, então a plataforma resolve pela variável que o script já aceita: uma pasta de cache
+// por atividade, com `build` ligado por symlink ao build da pasta comum (a economia de ~30 s por subida fica). Sem a pasta comum ou sem
+// symlink (Windows sem privilégio), o build vai a frio na primeira subida da atividade. O contêiner da cópia tem nome FIXO no script
+// (`ctrle7-copia-preview`): pendência da REIN, ver o relatório da 3c.
+// ---------------------------------------------------------------------------
+
+const PASTA_CACHE_DA_ATIVIDADE = 'preview-cache'
+/** A cópia do banco vale a atividade toda (o script padrão é 60 min); a atividade fechada leva a cópia junto. */
+const PRAZO_DA_COPIA_DA_ATIVIDADE_MIN = '1440'
+
+export type CacheDaAtividade = { dir: string; buildCompartilhado: boolean }
+
+/** A pasta de cache comum: a do projeto (`env` do preview.json), a da plataforma, ou o padrão do script da REIN. */
+function cacheComumDoPreview(config: ConfigPreview): string {
+  return config.env?.PREVIEW_CACHE_DIR || process.env.PREVIEW_CACHE_DIR || join(homedir(), '.cache', 'ctrle7-preview')
+}
+
+/** Cria (se faltar) a pasta de cache da atividade e liga o `build` dela ao da pasta comum. Nunca lança. */
+export function prepararCacheDaAtividade(pastaAtividade: string, config: ConfigPreview, ligar: (alvo: string, elo: string) => void = (alvo, elo) => symlinkSync(alvo, elo, 'dir')): CacheDaAtividade {
+  const dir = join(pastaAtividade, PASTA_CACHE_DA_ATIVIDADE)
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const elo = join(dir, 'build')
+  const comum = join(cacheComumDoPreview(config), 'build')
+  let ligado = false
+  try {
+    ligado = !!lstatSync(elo, { throwIfNoEntry: false })?.isSymbolicLink()
+    if (!ligado && !existsSync(elo) && existsSync(comum)) {
+      ligar(comum, elo)
+      ligado = true
+    }
+  } catch {
+    ligado = false
+  }
+  return { dir, buildCompartilhado: ligado }
+}
+
+/** Apaga o cache da atividade (a cópia do banco e o elo do build) quando o ambiente cai de vez. O build comum nunca é tocado: o elo sai antes. */
+export function apagarCacheDaAtividade(pastaAtividade: string): boolean {
+  const dir = join(pastaAtividade, PASTA_CACHE_DA_ATIVIDADE)
+  if (!existsSync(dir)) return false
+  try {
+    const elo = join(dir, 'build')
+    if (lstatSync(elo, { throwIfNoEntry: false })?.isSymbolicLink()) unlinkSync(elo)
+  } catch {
+    // o rmSync recursivo também não segue symlink
+  }
+  rmSync(dir, { recursive: true, force: true })
+  return true
+}
+
+export type ResultadoPreviewDaArvore ={ ok: true; preview: PreviewVivo; reiniciado: boolean; origens: string[] } | { ok: false; motivo: string }
 
 /**
  * Sobe (ou reinicia) o preview da atividade sobre a árvore de trabalho dos
@@ -388,6 +443,8 @@ export async function subirPreviewDaArvore(args: {
   prazoMs?: number
   fotografar?: (pasta: string) => FotoDaArvore
   subir?: typeof subirPreview
+  /** Falso do teste: prepara o cache da atividade sem tocar em disco. */
+  prepararCache?: typeof prepararCacheDaAtividade
 }): Promise<ResultadoPreviewDaArvore> {
   const fotografar = args.fotografar ?? fotografarArvore
   const subir = args.subir ?? subirPreview
@@ -398,6 +455,18 @@ export async function subirPreviewDaArvore(args: {
     const refs: Record<string, string> = {}
     const origens: string[] = []
     const envExtra: Record<string, string> = { PREVIEW_MODO: 'arvore' }
+    // 15/11 (3c): projeto com ambiente da atividade tem cache (cópia do banco) próprio; o `env` do preview.json só vale se já fixar o prazo.
+    let notaDoCache = ''
+    if (args.config.ambienteDaAtividade) {
+      try {
+        const cache = (args.prepararCache ?? prepararCacheDaAtividade)(args.pastaAtividade, args.config)
+        envExtra.PREVIEW_CACHE_DIR = cache.dir
+        if (!args.config.env?.PREVIEW_COPIA_PRAZO_MIN && !process.env.PREVIEW_COPIA_PRAZO_MIN) envExtra.PREVIEW_COPIA_PRAZO_MIN = PRAZO_DA_COPIA_DA_ATIVIDADE_MIN
+        notaDoCache = `\n[ponte] cache do preview próprio da atividade (${cache.buildCompartilhado ? 'build compartilhado' : 'build a frio na primeira subida'})`
+      } catch {
+        // sem cache próprio o preview sobe como antes (cache comum)
+      }
+    }
     const arvores: Record<string, string> = {}
     for (const r of args.repos) {
       if ('ref' in r) {
@@ -423,7 +492,7 @@ export async function subirPreviewDaArvore(args: {
       ...(args.origem ? { origem: args.origem } : {}),
       prazoMs: args.prazoMs ?? PRAZO_PREVIEW_DA_ARVORE_MS,
       envExtra,
-      notaDoLog: `[ponte] preview sobre a árvore de trabalho${reiniciado ? ' (reinício)' : ''}:\n${origens.map((o) => `[ponte]   ${o}`).join('\n')}`
+      notaDoLog: `[ponte] preview sobre a árvore de trabalho${reiniciado ? ' (reinício)' : ''}:\n${origens.map((o) => `[ponte]   ${o}`).join('\n')}${notaDoCache}`
     })
     if (!r.ok) return { ok: false, motivo: r.motivo }
     return { ok: true, preview: r.preview, reiniciado, origens }

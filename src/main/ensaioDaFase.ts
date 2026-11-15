@@ -102,11 +102,13 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
   const tokens: string[] = sessao.ok ? [sessao.token] : []
   const linhas: string[] = []
   const vermelhas: string[] = []
+  const avisos: string[] = []
   for (const r of rotas) {
     const url = urlDaApiDoAmbiente(registro.url, deps.config, r.rota)
     const rotulo = `${r.metodo} ${r.rota.replace(/^[a-z]+:\/\/[^/]+/i, '')}`
     let resp: RespostaDaRota
     let nota = ''
+    let aviso = ''
     if (semSessao) resp = await chamarRota(url, r.metodo, undefined, fetchFn)
     else {
       const c = await comSessaoDoPreview(deps.pasta, opcoes, async (token) => {
@@ -120,17 +122,23 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
     let problema = ''
     if (resp.status === undefined) problema = `${rotulo}: ${resp.erro || 'sem resposta'} — o ambiente de pé não respondeu`
     else if (resp.status >= 500) problema = `${rotulo}: devolveu ${resp.status}`
-    else if (r.esperado !== undefined && resp.status !== r.esperado) problema = `${rotulo}: esperava ${r.esperado}, veio ${resp.status}${semSessao ? ` (sem sessão de Api: ${semSessao})` : ''}`
+    else if (r.esperado !== undefined && resp.status !== r.esperado) {
+      // 15/11 (avaliação de 14/11, sessão no modo ctrle): sem sessão a Api responde 401/403 a tudo; "esperava 422, veio 401" não é defeito do código
+      // da fase, é prova que não deu para fazer. Vira AVISO, não vermelho; 5xx e conexão que cai seguem vermelhos (já saíram acima).
+      if (semSessao && (resp.status === 401 || resp.status === 403)) aviso = `${rotulo}: não verificável sem sessão: ${semSessao} (veio ${resp.status}, esperava ${r.esperado})`
+      else problema = `${rotulo}: esperava ${r.esperado}, veio ${resp.status}${semSessao ? ` (sem sessão de Api: ${semSessao})` : ''}`
+    }
     if (problema) vermelhas.push(problema)
-    linhas.push(`${problema ? '✗' : '✓'} ${rotulo} → ${resp.status ?? 'sem resposta'}${r.esperado !== undefined ? ` (esperado ${r.esperado})` : ' (só não quebrou)'}${nota}`)
+    if (aviso) avisos.push(aviso)
+    linhas.push(`${problema ? '✗' : aviso ? '⚠' : '✓'} ${rotulo} → ${resp.status ?? 'sem resposta'}${r.esperado !== undefined ? ` (esperado ${r.esperado})` : ' (só não quebrou)'}${nota}`)
   }
   const cabeca = `${rotas.length} rota${rotas.length === 1 ? '' : 's'} chamada${rotas.length === 1 ? '' : 's'} no ambiente de pé${semSessao ? `; SEM sessão de Api (${semSessao}): as rotas foram chamadas sem autenticação` : ''}`
   // Defesa em profundidade: nenhum texto sai com o valor de um token, mesmo que um motivo o carregue por engano.
   const mascarar = (t: string) => tokens.reduce((x, tk) => (tk.length >= 4 ? x.split(tk).join('••••') : x), t)
-  const todas = [...(vermelhas.length ? [`${vermelhas.length} de ${rotas.length} rota${rotas.length === 1 ? '' : 's'} com problema:`, ...vermelhas.map((v) => `  ${v}`)] : []), cabeca, ...linhas].map(mascarar)
+  const todas = [...(avisos.length ? [`${avisos.length} rota${avisos.length === 1 ? '' : 's'} NÃO verificável${avisos.length === 1 ? '' : 'is'} (AVISO, não vermelho):`, ...avisos.map((v) => `  ${v}`)] : []), ...(vermelhas.length ? [`${vermelhas.length} de ${rotas.length} rota${rotas.length === 1 ? '' : 's'} com problema:`, ...vermelhas.map((v) => `  ${v}`)] : []), cabeca, ...linhas].map(mascarar)
   return {
     resultado: { comando: COMANDO_DO_ENSAIO, codigo: vermelhas.length ? 1 : 0, linhas: todas.slice(-40).map((l) => curto(l)), ms: Date.now() - inicio },
-    linha: vermelhas.length ? `ensaio de API: VERMELHO — ${mascarar(curto(vermelhas[0]!, 200))}` : `ensaio de API: verde — ${rotas.length} rota${rotas.length === 1 ? '' : 's'}, nenhuma quebrou${rotas.some((x) => x.esperado !== undefined) ? ' e os status esperados bateram' : ''}`,
+    linha: vermelhas.length ? `ensaio de API: VERMELHO — ${mascarar(curto(vermelhas[0]!, 200))}` : `ensaio de API: verde — ${rotas.length} rota${rotas.length === 1 ? '' : 's'}, nenhuma quebrou${rotas.some((x) => x.esperado !== undefined) ? ' e os status esperados bateram' : ''}${avisos.length ? `; ${avisos.length} aviso${avisos.length === 1 ? '' : 's'} (não verificável sem sessão)` : ''}`,
     rotas: rotas.length,
     verde: vermelhas.length === 0
   }
