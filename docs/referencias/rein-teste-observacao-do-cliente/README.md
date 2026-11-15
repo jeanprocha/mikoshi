@@ -11,6 +11,18 @@ sem tocar no Ctrle; critérios de tela (preview, Suporte), de API e de banco (te
 respostas e no cliente aninhado da OS), que obriga a Arquiteta a procurar consumidores e a documentar a integração. O gabarito
 confere também o lote de 15/11: `escrever_spec`, `decidir_teste` por fase, review com veredito, QA com tela e API, sem publicar.
 
+Desde a rodada 2 (15/11 à tarde), confere também o ambiente por atividade e o agente de documentação:
+- o plano sem publicação na homologação;
+- o ensaio de API depois de cada fase de código;
+- o review antes da QA;
+- a QA provando no ambiente da atividade, com a sessão da Api pela entrada do preview e o veredito amarrado à foto;
+- a cópia do banco própria da atividade;
+- o agente de documentação decidindo e escrevendo o contrato na base da verdade da Ctrle7Api antes do cartão do merge;
+- o cartão do merge listando a publicação depois do merge.
+
+A rodada nunca mergeia. Por isso duas coisas ficam de fora e só se provam numa atividade real: a publicação da homologação a partir
+da base mergeada e o documentador de depois do merge (a base de conhecimento).
+
 ## A armadilha (o pedido não a entrega)
 O Ctrl-e troca `obs` por `obsfiscal` ao salvar o cadastro: `cadgeral::prepararDadosCadgeral` (`Ctrle/includes/classes/cadgeral.php:2619-2627`)
 grava em `obs` o valor de `obsfiscal` (antes do `htmlentities`) e depois codifica o `obs` já codificado para dentro de `obsfiscal`.
