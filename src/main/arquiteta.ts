@@ -43,6 +43,7 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
+import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
@@ -3465,6 +3466,79 @@ export function checklistDoReviewCondensado(pastaDoRepositorio: string, teto = 1
   return []
 }
 
+/**
+ * G6b (15/11): roda `procurar_consumidores` pela plataforma, com o termo que a PO deixou no contrato pendente, e registra a procura na atividade.
+ * Devolve o texto do resultado, ou '' quando não há o que procurar (projeto de uma pasta, termo ausente ou recusado pelo `validarTermos`).
+ */
+export async function procurarConsumidoresPelaPlataforma(opts: Pick<OpcoesArquiteta, 'projeto' | 'emitir'>, atividades: Pick<AtividadeService, 'registrarProcuraDeConsumidores'>, termo: string | undefined): Promise<string> {
+  if (!ehMultiRepo(opts.projeto) || !termo) return ''
+  const validos = validarTermos([termo.trim()])
+  if (!validos.ok) return ''
+  const resultados = await procurarConsumidores(
+    (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta, somenteLeitura: r.somenteLeitura, protegidos: r.protegidos })),
+    validos.termos
+  )
+  atividades.registrarProcuraDeConsumidores(validos.termos)
+  return textoDaProcura(resultados, validos.termos)
+}
+
+/**
+ * G4 (15/11, avaliação de 14/11): o comando do kit de leitura da api/v1 montado com a base e a raiz da ficha (`kitDeProva`). O `ler_legado`
+ * e a fase de ambiente usam a MESMA função: na atividade 1 o techlead gastou observações para descobrir esses dois valores. A pasta no
+ * servidor leva o md5 do script (kit novo vai a pasta nova: o envio nunca sobrescreve). Os valores vêm só da ficha, nunca de arquivo versionado.
+ */
+export function comandoDoKitDeLeitura(ficha: { kitDeProva?: { base?: string; raiz?: string } }, pastaDeProva: string, scriptDoKit: string | Buffer, rotas: readonly string[]): { destino: string; comando: string } {
+  const versao = createHash('md5').update(scriptDoKit).digest('hex').slice(0, 8)
+  const destino = `${pastaDeProva}/kit-leitura-${versao}`
+  return { destino, comando: `php ${destino}/ler-api.php --base=${ficha.kitDeProva?.base ?? ''} --raiz=${ficha.kitDeProva?.raiz ?? ''} ${rotas.map((r) => `--rota=${r.trim()}`).join(' ')}` }
+}
+
+/**
+ * G4: o bloco que a resposta do `executar_fase` de uma fase de AMBIENTE traz quando a ficha tem kit de prova: o comando de leitura já montado
+ * (base e raiz da ficha), por ambiente de teste com kit. '' sem kit, sem pasta de prova ou sem o ler-api.php. Nunca derruba quem chama.
+ */
+export async function blocoDoKitNaFaseDeAmbiente(pastaDoProjeto: string, pastaDaAtividade: string, caminhoDoAmbienteMjs: string): Promise<string> {
+  try {
+    const fichas = lerAmbientes(pastaDoProjeto)
+    const comKit = Object.entries(fichas).filter(([nome, f]) => !/prod/i.test(nome) && f.kitDeProva?.base && f.kitDeProva?.raiz)
+    if (!comKit.length) return ''
+    const mod = (await import(caminhoDoAmbienteMjs)) as { pastaDeProvaDoAmbiente?: (p: string, a: string) => string | null }
+    const kits = copiarKitsDeProva(pastaDoProjeto, pastaDaAtividade)
+    const linhas: string[] = []
+    for (const [nome, ficha] of comKit) {
+      const pastaProva = mod.pastaDeProvaDoAmbiente?.(pastaDoProjeto, nome) ?? null
+      const kit = kits.find((k) => k.ambiente === nome)
+      const script = kit ? join(pastaDaAtividade, kit.pasta, 'ler-api.php') : ''
+      if (!pastaProva || !kit || !existsSync(script)) continue
+      const { destino, comando } = comandoDoKitDeLeitura(ficha, pastaProva, readFileSync(script), ['<rota>'])
+      linhas.push(`- "${nome}": \`${comando}\` — troque \`<rota>\` pela da api/v1 (\`--rota=\` repete até 5 vezes). O \`ler_legado\` envia o kit e roda isto numa chamada só, sem cartão; à mão, o kit é \`${kit.pasta}\` (enviar_ao_ambiente para \`${destino}\`, sem cartão) e o comando roda por executar_no_ambiente, também sem cartão.`)
+    }
+    return linhas.length ? `\n\n**Kit de prova pronto (a base e a raiz já vêm da ficha: não gaste observação para achá-las):**\n${linhas.join('\n')}` : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * G5 (15/11, avaliação de 14/11, 5.5): o comando de prova que roda SEM cartão (o kit) deixava a saída só no evento. Grava em
+ * `provas/ambiente-<data>-<n>.txt` da atividade, com o comando e a saída, para a evidência da fase e a QA citarem. A `comandoEscrita` da
+ * ponte NÃO mascara a saída (só o `sql` mascara), então a máscara de segredos passa aqui antes de gravar. Devolve o caminho relativo, ou null.
+ */
+export function gravarSaidaDaProvaSemCartao(pastaDaAtividade: string, ambiente: string, comando: string, saida: string, quando: Date = new Date()): string | null {
+  try {
+    const pasta = join(pastaDaAtividade, 'provas')
+    mkdirSync(pasta, { recursive: true })
+    const data = dataBrasilia(quando)
+    let n = 1
+    while (existsSync(join(pasta, `ambiente-${data}-${n}.txt`))) n++
+    const nome = `ambiente-${data}-${n}.txt`
+    writeFileSync(join(pasta, nome), `# ${ambiente} · ${horaBrasilia(quando)} (Brasília) · prova sem cartão\n# ${mascararSegredosNaSaida(comando)}\n\n${mascararSegredosNaSaida(saida)}\n`, 'utf8')
+    return `provas/${nome}`
+  } catch {
+    return null
+  }
+}
+
 /** 14/11 (ponto 2): o kit de prova de cada ambiente da ficha (`kitDeProva`), com os arquivos e o LEIA.md. Produção fica de fora. */
 export function kitsDeProvaDoProjeto(pastaDoProjeto: string): Array<{ ambiente: string; origem: string; descricao?: string; arquivos: string[]; leia: string }> {
   let ambientes: ReturnType<typeof lerAmbientes>
@@ -3801,8 +3875,16 @@ export function motivoDaPublicacaoNaoProvada(r: { recusado?: boolean; vpn?: stri
   return null
 }
 
+/**
+ * G3 (15/11, avaliação de 14/11): o título da seção da resposta no publicacao.md. Publicação pelo ok do plano da atividade (sem cartão) não é
+ * uma "Resposta do Jean": o texto "aprovado no ok do plano" é da plataforma, e o registro dizia o contrário do que aconteceu.
+ */
+export function tituloDaRespostaDaPublicacao(aprovadoNoPlano: boolean): string {
+  return aprovadoNoPlano ? 'Ok herdado do plano' : 'Resposta do Jean'
+}
+
 /** O que a Arquiteta lê depois que o plano rodou: por passo, rodou/falhou/não rodou, a saída (o fim dela) e a duração; depois, as conferências. */
-function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }): string {
+export function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: string; passos: ResultadoDoItem[]; conferencias: ResultadoDoItem[] }, pelOkDoPlano = false): string {
   const rotuloDoEstado = (it: ResultadoDoItem): string => (it.estado === 'rodou' ? 'rodou' : it.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU')
   const linha = (it: ResultadoDoItem): string =>
     `${it.n}. ${rotuloDoEstado(it)}${it.estado === 'nao-rodou' ? '' : ` (${segundos(it.duracaoMs)})`} — ${it.rotulo}` +
@@ -3814,7 +3896,7 @@ function textoDoResultadoDaPublicacao(ambiente: string, r: { ok: boolean; vpn?: 
     ? `A VPN do projeto não subiu e NENHUM passo rodou: ${r.vpn}`
     : falhou
       ? `O plano PAROU no passo ${falhou.n}. Rodaram ${rodaram.length} de ${r.passos.length}, o passo ${falhou.n} FALHOU e ${naoRodaram.length} não rodaram.${falhou.tipo === 'build' && rodaram.every((p) => p.tipo === 'build') ? ' O build falhou NESTA VPS: nada foi enviado nem rodado no servidor.' : ''}`
-      : `Os ${r.passos.length} passos rodaram, com o ok do Jean.`
+      : `Os ${r.passos.length} passos rodaram, ${pelOkDoPlano ? 'pelo ok do plano' : 'com o ok do Jean'}.`
   const estadoFinal = falhou || r.vpn
     ? `Nada foi desfeito sozinho. Ficou FEITO no servidor: ${rodaram.length ? rodaram.map((p) => `passo ${p.n}`).join(', ') : 'nada'}. Ficou por fazer: ${[falhou, ...naoRodaram].filter(Boolean).map((p) => `passo ${p!.n}`).join(', ') || 'nada'}. Veja o que cada passo deixou (consultar_ambiente) antes de decidir o que fazer — o plano que já rodou NÃO vale de novo: um plano novo pede um ok novo.`
     : ''
@@ -8780,7 +8862,7 @@ export function criarFerramentasArquiteta(
           ]
         })
     const aprovado = resposta.texto.startsWith(`${ROTULO_EXECUTAR_O_PLANO} — `)
-    const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## Resposta do Jean\n\n> ${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
+    const cabecalho = `# Publicação em ${ambiente} — ${new Date().toISOString()}\n\n${cartao}\n\n## ${tituloDaRespostaDaPublicacao(aprovadoNoPlano)}\n\n>${resposta.texto.replace(/\n/g, '\n> ')}\n\n**${aprovado ? 'Aprovado: o plano rodou.' : 'NÃO aprovado: nada rodou.'}**\n`
     if (!aprovado) {
       const gravada = gravarProvaDaPublicacao(pastaDaProva, cabecalho)
       const mensagem = `O Jean NÃO aprovou; nada rodou. O que ele disse: ${resposta.texto}${gravada ? '' : '\n\n(a prova não foi gravada na pasta da atividade)'}`
@@ -8828,7 +8910,7 @@ export function criarFerramentasArquiteta(
         : r.limpeza.apagados.length
           ? `\n\nBackups antigos apagados pela plataforma (fica um por publicação): ${r.limpeza.apagados.map((b) => `\`${b}\``).join(', ')}.`
           : ''
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
     const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
@@ -10089,10 +10171,18 @@ export function criarFerramentasArquiteta(
           // `procurar_consumidores` rodado e o campo `contrato` completo. Sem ele o plano não vai ao Jean; completo, o pendente some e o
           // `spec.json` ganha os consumidores. (Pedir o ok de novo depois de uma recusa do Jean não exige de novo: o contrato já foi gravado.)
           const pendenteDeConsumidores = a.contrato?.pendenteDeConsumidores === true
+          // 15/11 (avaliação de 14/11, 5.6; G6b): contrato a confirmar e `procurar_consumidores` nunca rodou — a recusa só mandava a Arquiteta rodar a
+          // ferramenta e voltar. Agora a plataforma roda a procura com o nome que a PO deixou (`o_que`), mostra o resultado e segue a MESMA checagem:
+          // a Arquiteta ainda declara os consumidores a partir dele. Sem `o_que` válido (ou projeto de uma pasta), a recusa de sempre traz o comando pronto.
+          let procuraAutomatica = ''
+          if (pendenteDeConsumidores && !(a.procurasDeConsumidores?.length) && exigeContrato(opts, a)) {
+            procuraAutomatica = await procurarConsumidoresPelaPlataforma(opts, atividades, a.contrato?.oQue)
+          }
           // Validar sem gravar (AJ): o contrato só entra no SPEC.md quando o pedido inteiro passa — senão a seção entraria
           // numa chamada recusada e o gate seguinte a mostraria como "a SPEC mudou".
-          const validado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? validarContrato(contrato, opts.projeto.repositorios ?? [], a.procurasDeConsumidores ?? [], { pendente: pendenteDeConsumidores }) : null
+          const validado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? validarContrato(contrato, opts.projeto.repositorios ?? [], atividades.obterAtiva()?.procurasDeConsumidores ?? a.procurasDeConsumidores ?? [], { pendente: pendenteDeConsumidores }) : null
           if (validado && !validado.ok) recusas.push(...(validado.problemas ?? [validado.mensagem]))
+          if (procuraAutomatica && recusas.length) recusas.push(`a plataforma rodou procurar_consumidores por você (o contrato estava a confirmar e a procura não tinha rodado). Declare o \`contrato\` completo a partir do resultado e chame aprovar_plano de novo:\n\n${procuraAutomatica}`)
           // 15/11 (avaliação de 14/11, foco 1.1): o roteiro de API do plano já foi rodado — a linha "ensaio: MÉTODO rota → status" de cada critério
           // de API precisa bater com uma chamada desta atividade (chamar_api, ou ler_legado). Sem host na ficha não há onde ensaiar: passa com aviso.
           let avisoDoEnsaio = ''
@@ -10116,7 +10206,9 @@ export function criarFerramentasArquiteta(
           }
           const declarado = validado?.ok ? validado : null
           if (declarado) atividades.gravarContratoDaSpec(declarado.contrato)
-          const notaDoContratoCompleto = pendenteDeConsumidores && declarado ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : ''
+          const notaDoContratoCompleto = (pendenteDeConsumidores && declarado ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : '') + (procuraAutomatica ? `
+
+(a plataforma rodou procurar_consumidores antes do ok)` : '')
           // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
           let nomeDaBranch = ''
           if (branch !== undefined) {
@@ -10510,8 +10602,10 @@ export function criarFerramentasArquiteta(
             // BF (1.31): a receita da ficha vai no pacote da fase; BE (1.30): a publicação é UM plano — soltos valem para dois passos.
             const receita = publicacaoDaFicha(check.atividade.ambiente)
             const blocoDaReceita = receita && check.atividade.ambiente ? `\n\n${textoDaReceita(check.atividade.ambiente, receita)}` : ''
+            // G4 (15/11): o comando do kit de prova já montado, com a base e a raiz da ficha.
+            const blocoDoKit = await blocoDoKitNaFaseDeAmbiente(opts.projeto.pasta, check.atividade.pasta, CAMINHO_AMBIENTE_MJS)
             return texto(
-              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}${blocoDaReceita}\n\n` +
+              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}${blocoDaReceita}${blocoDoKit}\n\n` +
                 `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação INTEIRA num plano e num ok só: o passo \`build\` do plano roda o build nesta VPS, na pasta do repositório, ANTES do envio — quando a receita tem build, ele é passo do plano, não fase; depois envios, \`mv\`, \`rm\` de sobras, migrate, caches, conferências), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). Comando ou envio SOLTO (um cartão cada) vale para no máximo ${MAX_ESCRITAS_SOLTAS_POR_FASE} nesta fase — do terceiro em diante a ferramenta recusa e manda para o plano. O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
@@ -12491,7 +12585,9 @@ ${saida.value.resultado}`
           const abertura = proSemCartao
             ? `Rodou sem cartão (comando de prova pré-aprovado pela ficha de "${ambiente}").${r.ok ? '' : ' E FALHOU.'}`
             : r.ok ? 'Rodou, com o ok do Jean.' : 'Rodou, com o ok do Jean, e FALHOU.'
-          const corpo = `${abertura}${notaDoExecutar}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${faseAberta}`
+          // G5 (15/11): a prova sem cartão fica também em provas/ da atividade, com o comando e a saída (mascarada).
+          const gravadaEm = proSemCartao && atividades.obterAtiva() ? gravarSaidaDaProvaSemCartao(atividades.obterAtiva()!.pasta, ambiente, cmd, r.saida ?? '') : null
+          const corpo = `${abertura}${notaDoExecutar}\n\n${guardarSaidaGrandeDoAmbiente(atividades.obterAtiva(), ambiente, cmd, r.saida)}${cauda}${gravadaEm ? `\n\n(saída gravada em ${gravadaEm}, evidência citável)` : ''}${faseAberta}`
           opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
           return r.ok ? texto(corpo) : erro(corpo)
         }
@@ -12952,9 +13048,7 @@ ${saida.value.resultado}`
           const local = kit ? join(ativa.pasta, kit.pasta) : ''
           if (!kit || !existsSync(join(local, 'ler-api.php'))) return erro(`o kit de prova de "${nomeAmb}" não tem ler-api.php na pasta da ficha.`)
           // A pasta no servidor leva a versão do script: kit novo vai a pasta nova (o envio nunca sobrescreve).
-          const versao = createHash('md5').update(readFileSync(join(local, 'ler-api.php'))).digest('hex').slice(0, 8)
-          const destino = `${pastaProva}/kit-leitura-${versao}`
-          const cmd = `php ${destino}/ler-api.php --base=${ficha.kitDeProva!.base} --raiz=${ficha.kitDeProva!.raiz} ${rotas.map((r) => `--rota=${r.trim()}`).join(' ')}`
+          const { destino, comando: cmd } = comandoDoKitDeLeitura(ficha, pastaProva, readFileSync(join(local, 'ler-api.php')), rotas)
           const atalho = mod.comandoDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, cmd, [])
           if (!atalho?.semCartao) return erro(`a leitura não cabe no atalho sem cartão de "${nomeAmb}": ${atalho?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
           const envio = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, destino)

@@ -2556,10 +2556,13 @@ writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
     const semContrato = await LM.chamarCompleto('aprovar_plano', APROVAR_MULTI)
     ok('(P5) aprovar_plano SEM `contrato` com o pendente: recusa dizendo que o contrato veio a confirmar pela Arquiteta; o Jean não é acordado',
       semContrato.erro && semContrato.texto.includes('CONFIRMAR PELA ARQUITETA') && semContrato.texto.includes('Falta o campo "contrato"') && LM.perguntas.length === antes && LM.ativ().contrato.pendenteDeConsumidores === true, semContrato.texto)
-    const semProcura = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: CONTRATO_COMPLETO })
-    ok('(P5) ...com o contrato mas sem procurar_consumidores ter rodado: recusa (a declaração é de quem procurou)', semProcura.erro && semProcura.texto.includes('procurar_consumidores NÃO rodou') && LM.perguntas.length === antes, semProcura.texto)
-    const falsoDaArquiteta = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { muda: false } })
-    ok('(P5) ...nem `{ muda: false }` passa sem a procura: o "não muda" sem olhar é o que a PO fez na REIN', falsoDaArquiteta.erro && falsoDaArquiteta.texto.includes('nem para declarar muda: false') && LM.perguntas.length === antes && LM.ativ().contrato.pendenteDeConsumidores === true, falsoDaArquiteta.texto)
+    // 15/11 (G6b): a recusa acima já rodou o procurar_consumidores pela plataforma, com o `o_que` da PO, e mostrou o resultado. Antes a recusa
+    // só mandava a Arquiteta rodar a ferramenta e voltar; agora a procura já está feita e a checagem seguinte é a de sempre.
+    ok('(P5) ...a recusa trouxe a procura que a plataforma rodou sozinha (o contrato estava a confirmar e nenhuma procura tinha rodado)', semContrato.texto.includes('a plataforma rodou procurar_consumidores por você') && semContrato.texto.includes('Procurei') && semContrato.texto.includes('codcadgeral'), semContrato.texto.slice(-600))
+    const procuraRegistrada = LM.ativ().procurasDeConsumidores ?? []
+    ok('(P5) ...e a procura ficou registrada na atividade, uma só e com o nome que a PO deixou (o gate a reconhece)', procuraRegistrada.length === 1 && procuraRegistrada[0].termos.length === 1 && procuraRegistrada[0].termos[0] === O_QUE, JSON.stringify(procuraRegistrada))
+    const semCobrir = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { ...CONTRATO_COMPLETO, consumidores: [] } })
+    ok('(P5) ...com a procura feita pela plataforma, o contrato que não cobre o web continua recusado, e a procura não roda de novo', semCobrir.erro && semCobrir.texto.includes('não cobre o repositório web') && !semCobrir.texto.includes('a plataforma rodou procurar_consumidores') && (LM.ativ().procurasDeConsumidores ?? []).length === 1 && LM.perguntas.length === antes, semCobrir.texto.slice(0, 300))
 
     await LM.chamar('procurar_consumidores', { termos: ['codcadgeral'], repositorio: 'api' })
     const parcial = await LM.chamarCompleto('aprovar_plano', { ...APROVAR_MULTI, contrato: { ...CONTRATO_COMPLETO, consumidores: [] } })

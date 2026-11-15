@@ -583,6 +583,15 @@ function ciclosDasFases(eventos) {
 // A análise (pura: recebe o que `carregarAtividade` leu)
 // ---------------------------------------------------------------------------
 
+/**
+ * 15/11 (avaliação de 14/11, 6.4): as dúvidas do dev. O `fase-fim` do dev que parou perguntando leva `impasse: true` e `impasseMotivo: 'duvida'`
+ * (src/main/arquiteta.ts, o relato de dúvida); só o dev conta (revisor e observador não têm fase de dev). `fases` traz cada fase uma vez.
+ */
+export function duvidasDoDev(fasesFim) {
+  const duvidas = fasesFim.filter((e) => e.impasse === true && e.impasseMotivo === 'duvida' && e.ator !== 'revisor' && e.ator !== 'observador')
+  return { total: duvidas.length, fases: [...new Set(duvidas.map((e) => e.fase).filter((f) => f !== undefined && f !== null))] }
+}
+
 export function analisar({
   chat = null,
   atividade: a,
@@ -1148,6 +1157,8 @@ export function analisar({
     triagens: a.triagens ?? eventos.filter((e) => e.event === 'triagem-pedida').length,
     correcoesDoTechlead:
       a.correcoesDoTechlead ?? eventos.filter((e) => e.event === 'correcao-do-techlead').length,
+    // 15/11 (avaliação de 14/11, 6.4): as dúvidas do dev (fase-fim com impasse de motivo 'duvida') eram invisíveis: 4 na atividade 2.
+    duvidasDoDev: duvidasDoDev(fasesFim),
     reviews: {
       finais: a.totalReviewsFinais ?? reviewsFinais.length,
       sinteses: reviewsFinais.filter((e) => e.sintese).length,
@@ -1552,6 +1563,7 @@ export function formatarTexto(r, gabarito = null) {
         : ''
     }${c.reviews.semVeredito ? ` · sem veredito: ${c.reviews.semVeredito}` : ''}`
   )
+  kv('dúvidas do dev', c.duvidasDoDev.total ? `${c.duvidasDoDev.total} (fases ${c.duvidasDoDev.fases.length ? c.duvidasDoDev.fases.join(', ') : ND})` : '0')
   kv(
     'QA',
     r.qa.existe

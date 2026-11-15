@@ -25,6 +25,7 @@ import { ambientesForaDaBase, limparAmbienteForaDaBase, marcarAmbienteForaDaBase
 import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 import { lerAmbientes } from './ambientes'
+import { dataBrasilia, diaMesBrasilia, horaBrasilia } from './horaBrasilia'
 
 /**
  * PENDENCIAS-V2 item 13 (decisão do Jean, 28/10, "só duas revisões"): UM review final por atividade na atividade conduzida por
@@ -1468,7 +1469,7 @@ const MARCADOR_REVIEW_FINAL_SEM_VEREDITO = 'review-final-sem-veredito'
 const ARQUIVO_ESTADO = 'atividade.json'
 
 /**
- * Data de HOJE no fuso local da máquina, não em UTC.
+ * Data de HOJE em Brasília, não em UTC nem no fuso do processo (a VPS é UTC; G2 de 15/11).
  *
  * `toISOString()` é UTC: das 21h em diante (BRT = UTC-3) ele já devolve o dia
  * seguinte, e a pasta da atividade nascia com data de amanhã — a própria
@@ -1476,15 +1477,11 @@ const ARQUIVO_ESTADO = 'atividade.json'
  * pedra que o `logger.ts` já tinha pisado com o nome do arquivo de log.
  */
 function hojeISO(): string {
-  const d = new Date()
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  return dataBrasilia()
 }
 
 function horaAgora(): string {
-  const d = new Date()
-  const pad = (n: number): string => String(n).padStart(2, '0')
-  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  return horaBrasilia()
 }
 
 /**
@@ -4430,9 +4427,7 @@ export class AtividadeService {
         return { ok: false, mensagem: `o caderno passaria de ${TETO_DO_CADERNO} caracteres (tem ${atual.length}): reescreva-o com substituir_tudo: true, tirando o que já foi superado e mantendo as respostas do Jean, e anote de novo` }
       }
     }
-    const d = new Date()
-    const dois = (n: number): string => String(n).padStart(2, '0')
-    const entrada = `## ${quem} · ${dois(d.getDate())}/${dois(d.getMonth() + 1)} ${horaAgora()}\n\n${limpo}\n`
+    const entrada = `## ${quem} · ${diaMesBrasilia()} ${horaAgora()}\n\n${limpo}\n`
     writeFileSync(caminho, atual ? `${atual.replace(/\s+$/, '')}\n\n${entrada}` : `# Caderno da atividade\n\n${entrada}`, 'utf8')
     return { ok: true, mensagem: `anotado: o caderno tem ${atual.length + entrada.length} de ${TETO_DO_CADERNO} caracteres` }
   }

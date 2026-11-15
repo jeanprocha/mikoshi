@@ -49,8 +49,8 @@ function bundlar(entrada, nome) {
 const { publicacaoDefasada, ultimaPublicacaoDaAtividade, ultimaPublicacaoDoRepositorio, envioComImpressaoDiferente, ehFaseDeCodigoOk, horaLocal, contaComoPublicacao } = await import(bundlar('src/main/publicacaoNoAr.ts', 'regra'))
 const { entradasDaAtividade, registrarNoIndiceDoAmbiente } = await import(bundlar('src/main/indiceDoAmbiente.ts', 'indice'))
 
-// As horas são montadas no relógio LOCAL (é o que `horaLocal`/`horaAgora()` mostram), para o teste valer em qualquer fuso.
-const em = (h, m) => new Date(2026, 9, 30, h, m, 0).toISOString()
+// As horas são montadas em Brasília (UTC-3), que é o que `horaLocal`/`horaAgora()` mostram, para o teste valer em qualquer fuso do processo.
+const em = (h, m) => new Date(Date.UTC(2026, 9, 30, h + 3, m, 0)).toISOString() // Brasília = UTC-3 (G2 de 15/11)
 const SLUG = 'rein-2026-10-29-faca-a-busca-de-peca'
 const publ = (h, m, extra = {}) => ({ em: em(h, m), atividade: SLUG, ambiente: 'homologacao', tipo: 'publicação', comando: '2 passo(s), começando por: cd /srv/web && npm run build', ok: true, ...extra })
 const fase = (numero, nome, h, m, extra = {}) => ({ numero, nome, estado: 'ok', repositorio: 'Ctrle7Web', concluidaEmIso: em(h, m), ...extra })

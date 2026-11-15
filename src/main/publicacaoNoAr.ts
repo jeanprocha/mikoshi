@@ -20,6 +20,7 @@
  * se compara à última publicação do repositório dela, e o envio diferente sem envio/publicação ok depois recusa a entrega e o concluir.
  */
 import type { EntradaDoIndice } from './indiceDoAmbiente'
+import { horaBrasilia } from './horaBrasilia'
 
 /** O que a regra lê de uma fase — `Fase` de `atividades.ts` satisfaz isto sem conversão. */
 export type FaseParaPublicacao = {
@@ -82,11 +83,9 @@ export const RE_PENDENCIA_DE_PUBLICACAO = /publica/i
 
 const LIMITE_DO_COMANDO = 80
 
-/** HH:MM no relógio do processo — o mesmo de `horaAgora()` (atividades.ts), que é o que o histórico.md e o checklist mostram ao techlead. */
+/** HH:MM em Brasília — o mesmo de `horaAgora()` (atividades.ts), que é o que o histórico.md e o checklist mostram ao techlead (a VPS está em UTC; avaliação de 14/11, G2). */
 export function horaLocal(iso: string): string {
-  const d = new Date(iso)
-  const p = (n: number): string => String(n).padStart(2, '0')
-  return `${p(d.getHours())}:${p(d.getMinutes())}`
+  return horaBrasilia(new Date(iso))
 }
 
 /**

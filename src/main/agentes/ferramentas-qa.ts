@@ -1185,6 +1185,24 @@ export type DependenciasDaApi = {
   fetchFn?: typeof fetch
 }
 
+/**
+ * O corpo da API com o JSON decodificado: o legado devolve "não" como ão, e o `contem` comparado com o texto cru dava falso
+ * "CONFERÊNCIA FALHOU" (avaliação de 14/11, 5.6; G6a de 15/11). Corpo que não é JSON volta como veio.
+ */
+export function corpoDecodificado(corpo: string): string {
+  try {
+    return JSON.stringify(JSON.parse(corpo))
+  } catch {
+    return corpo
+  }
+}
+
+/** O corpo contém o texto (sem diferença de caixa), no texto cru OU no corpo decodificado. */
+export function corpoContemTexto(corpo: string, texto: string): boolean {
+  const procurado = texto.toLowerCase()
+  return corpo.toLowerCase().includes(procurado) || corpoDecodificado(corpo).toLowerCase().includes(procurado)
+}
+
 export async function chamarApi(
   ctx: ContextoDeAgentes,
   args: {
@@ -1397,15 +1415,9 @@ export async function chamarApi(
   const conferencias: string[] = []
   if (args.esperar?.status !== undefined && resposta.status !== args.esperar.status)
     conferencias.push(`esperava status ${args.esperar.status}, veio ${resposta.status}`)
-  if (
-    args.esperar?.contem !== undefined &&
-    !corpoMascarado.toLowerCase().includes(args.esperar.contem.toLowerCase())
-  )
+  if (args.esperar?.contem !== undefined && !corpoContemTexto(corpoMascarado, args.esperar.contem))
     conferencias.push(`o corpo não contém "${args.esperar.contem}"`)
-  if (
-    args.esperar?.nao_contem !== undefined &&
-    corpoMascarado.toLowerCase().includes(args.esperar.nao_contem.toLowerCase())
-  )
+  if (args.esperar?.nao_contem !== undefined && corpoContemTexto(corpoMascarado, args.esperar.nao_contem))
     conferencias.push(`o corpo contém "${args.esperar.nao_contem}", que não devia estar lá`)
   const cabeca =
     `${args.metodo} ${requisicaoMascarada.url} → ${resposta.status} ${resposta.statusText} (${ms} ms)` +

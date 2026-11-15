@@ -25,6 +25,7 @@ const itens = [
 const p = promptDoLote(itens)
 const { INSTRUCOES } = await import('../ponte/redator.mjs')
 ok('as instruções proíbem caminho, linha e hash, e dizem quem é o sujeito', /caminho de arquivo/.test(INSTRUCOES) && /número de linha/.test(INSTRUCOES) && /hash/.test(INSTRUCOES) && /QUEM fez/.test(INSTRUCOES))
+ok('as instruções trazem a regra de gravidade: nomes de nível, "não provado" não é "não funciona", diga a decisão da Arquiteta', /\[bloqueia\]/.test(INSTRUCOES) && /\[nit\]/.test(INSTRUCOES) && /não provado/.test(INSTRUCOES) && /decisão da Arquiteta/.test(INSTRUCOES) && /gravidade/.test(INSTRUCOES))
 ok('o prompt leva cada item com id e tipo', p.includes('"id":"triagem:t-1"') && p.includes('"tipo":"fase"'))
 let opcoesVistas = null
 await redigir([itens[0]], (q) => ((opcoesVistas = q.options), (async function* () {})()))

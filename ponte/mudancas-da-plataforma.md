@@ -15,15 +15,19 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
-## 2026-11-15 01:40
+## 2026-11-15 02:05
+Horas em Brasília (PLAN, histórico, cartões). Publicação pelo ok do plano grava "Ok herdado do plano", não "Resposta do Jean". A fase de ambiente com kit já traz o comando de leitura montado (base/raiz da ficha). Prova sem cartão vai para provas/ambiente-<data>-<n>.txt.
+`chamar_api` `contem` aceita o texto decodificado ("não" bate mesmo vindo escapado no JSON). `aprovar_plano` roda `procurar_consumidores` sozinho com o `o_que` da PO.
+
+## 2026-11-15 01:43
 `observar_projeto` ganhou `cru: true`, para ler trecho que você já sabe onde está (o observador leva 23 a 44 s): os comandos rodam direto, sem modelo, e a saída volta crua, cortada em 12 mil caracteres. Só grep/rg, sed -n, cat, head, tail, ls, wc e git log/show/diff/status, em caminho do projeto.
 Recusado sem rodar nada: escrita, `$(…)`, `&`, pipe para shell, teste, caminho fora do projeto e segredo. Conta no teto de observações.
 
-## 2026-11-15 23:55
+## 2026-11-15 01:31
 "Sem prova de escrita: <porquê>" só passa com evidência: arquivo em provas/ que exista, commit ou atividade que provou, ou "não grava coluna nova: <chamada> só repete o que já é gravado hoje" (esta não vale se o comoProvar relê o campo gravado).
 Critério de API leva no comoProvar "ensaio: <MÉTODO> <rota> → <status>", a primeira chamada já feita; o aprovar_plano a confere (chamar_api, só GET/HEAD no plano, ou ler_legado).
 
-## 2026-11-15 23:40
+## 2026-11-15 01:00
 A verificação da fase roda a área do mapa de testes: depois do dev, as áreas que casam com os arquivos que a fase tocou. Teste vermelho novo na área ("Vermelho novo na área X: nomes") volta ao dev na mesma fase; o que já estava vermelho na linha de base não conta. Cada comando da verificação passa a mostrar `ms`.
 
 ## 2026-11-07 18:19

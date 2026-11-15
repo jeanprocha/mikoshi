@@ -114,7 +114,7 @@ console.log('\n(3) a QA confere a ausência no corpo inteiro')
 {
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-qa.ts'), 'utf8')
   ok('o esquema do chamar_api tem esperar.nao_contem', /nao_contem: z\.string\(\)\.optional\(\)/.test(fonte))
-  ok('a conferência recusa quando o corpo (inteiro, mascarado) contém o texto', fonte.includes('corpoMascarado.toLowerCase().includes(args.esperar.nao_contem.toLowerCase())'))
+  ok('a conferência recusa quando o corpo (inteiro, mascarado) contém o texto', fonte.includes('corpoContemTexto(corpoMascarado, args.esperar.nao_contem)') && fonte.includes('.toLowerCase().includes(procurado)'))
   ok('o aviso do corte manda usar esperar.contem/nao_contem', fonte.includes('chame de novo com esperar.contem ou esperar.nao_contem'))
 }
 

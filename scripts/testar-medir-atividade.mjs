@@ -2084,6 +2084,28 @@ console.log('(15) review sem veredito e contagem de endurece (avaliação de 14/
   confere('sem review sem veredito, a linha não fala em "sem veredito"; achados sem endurece valem 0', !linhaLimpa.includes('sem veredito') && linhaLimpa.includes('b0/c0/e0/n0'), linhaLimpa)
 }
 
+console.log('(16) dúvidas do dev (avaliação de 14/11, item 6.4)')
+{
+  const base = { atividade: { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-14T10:00:00Z', concluidaEm: '2026-11-14T11:00:00Z', custoFasesUsd: 0, custoConducaoUsd: 0, custoTotalUsd: 0 } }
+  const ev = (lista) => lista.map((x, i) => ({ seq: i, em: `2026-11-14T10:0${i}:00Z`, ...x }))
+  const r = analisar({
+    ...base,
+    eventos: ev([
+      { event: 'fase-fim', ator: 'executor', fase: 2, subtype: 'impasse', impasse: true, impasseMotivo: 'duvida', custoUsd: 0, ms: 1000 },
+      { event: 'fase-fim', ator: 'executor', fase: 2, subtype: 'impasse', impasse: true, impasseMotivo: 'duvida', custoUsd: 0, ms: 1000 },
+      { event: 'fase-fim', ator: 'executor', fase: 3, subtype: 'impasse', impasse: true, impasseMotivo: 'duvida', custoUsd: 0, ms: 1000 },
+      { event: 'fase-fim', ator: 'executor', fase: 4, subtype: 'impasse', impasse: true, impasseMotivo: 'tempo', custoUsd: 0, ms: 1000 },
+      { event: 'fase-fim', ator: 'executor', fase: 5, subtype: 'success', custoUsd: 0, ms: 1000 }
+    ])
+  })
+  const linha = formatarTexto(r).split('\n').find((l) => l.startsWith('dúvidas do dev')) ?? ''
+  igual('o cabeçalho conta 3 dúvidas (impasse de motivo duvida) nas fases 2 e 3; impasse de tempo e fase sem impasse não contam', [r.cabecalho.duvidasDoDev.total, r.cabecalho.duvidasDoDev.fases], [3, [2, 3]])
+  confere('a linha "dúvidas do dev: 3 (fases 2, 3)" aparece no texto', linha.includes('3 (fases 2, 3)'), linha)
+  const sem = analisar({ ...base, eventos: ev([{ event: 'fase-fim', ator: 'executor', fase: 1, subtype: 'success', custoUsd: 0, ms: 1000 }]) })
+  const linhaSem = formatarTexto(sem).split('\n').find((l) => l.startsWith('dúvidas do dev')) ?? ''
+  confere('sem dúvida, a linha existe e diz 0', linhaSem.trim().endsWith('0') && sem.cabecalho.duvidasDoDev.total === 0, linhaSem)
+}
+
 console.log(
   falhas === 0
     ? `\nOK: ${total}/${total} casos passaram.`

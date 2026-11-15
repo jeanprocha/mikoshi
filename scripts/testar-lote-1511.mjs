@@ -16,6 +16,7 @@
  *  (11) D1-D3: "passou" com prova que falhou, nota superada só pelo critério retestado, ler com os campos e conferir por aria-label/title.
  *  (12) F1-F3: a saída "sem prova de escrita" cita evidência (arquivo que existe, commit/atividade, ou "não grava coluna nova"), vale só em (a)/(b) quando a QA relê o campo gravado, e o ensaio do roteiro de API é conferido no aprovar_plano.
  *  (13) I1/I2: observar_projeto com cru: true — a lista roda direto, sem observador, só leitura e dentro do projeto; o envelope e o teto da perna valem; saída cortada em 12 mil.
+ *  (14) G1-G7: a hora de Brasília (G2), o ok herdado do plano (G3), o kit pronto na fase de ambiente (G4), a saída sem cartão em provas/ (G5), o contem decodificado e a procura de consumidores sozinha (G6), as dúvidas do dev na medição (G7).
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -813,6 +814,115 @@ console.log('\n(13) I1/I2 (avaliação de 14/11, 5.2): observar_projeto com cru:
   const ferramenta = servidor.instance._registeredTools.observar_projeto
   ok('I2: a descrição diz, numa frase, quando usar o cru', ferramenta.description.startsWith('Para ler trechos que você já sabe onde estão, use `cru: true`') && ferramenta.description.includes('o modo normal é para perguntas que pedem investigar'))
   rmSync(home, { recursive: true, force: true })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(14) G1-G7 (avaliação de 14/11, focos 5.5, 5.6, 6.3 e 6.4): hora de Brasília, ok herdado, kit pronto, saída em provas/, contem decodificado, procura sozinha')
+{
+  const HB = await empacotar('src/main/horaBrasilia.ts', 'hora-brasilia.mjs')
+  const PA = await empacotar('src/main/publicacaoNoAr.ts', 'publicacao-no-ar-g2.mjs')
+  const QA = await empacotar('src/main/agentes/ferramentas-qa.ts', 'ferramentas-qa-g6.mjs')
+
+  // --- G2: Brasília (UTC-3), seja qual for o fuso do processo
+  const utc = new Date('2026-11-15T01:30:00Z')
+  ok('G2: 01:30 UTC é 22:30 em Brasília, e a data ainda é a do dia anterior', HB.horaBrasilia(utc) === '22:30' && HB.dataBrasilia(utc) === '2026-11-14' && HB.diaMesBrasilia(utc) === '14/11', `${HB.horaBrasilia(utc)} ${HB.dataBrasilia(utc)}`)
+  ok('G2: 03:05 UTC é meia-noite e cinco em Brasília (nunca "24:05")', HB.horaBrasilia(new Date('2026-11-15T03:05:00Z')) === '00:05' && HB.dataBrasilia(new Date('2026-11-15T03:05:00Z')) === '2026-11-15')
+  ok('G2: horaLocal (publicacaoNoAr) usa o mesmo relógio: 17:14 UTC → 14:14', PA.horaLocal('2026-11-15T17:14:00Z') === '14:14')
+  const noFuso = (tz) =>
+    execFileSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(join(dir, 'hora-brasilia.mjs')).href)}); console.log(m.horaBrasilia(new Date('2026-11-15T20:20:00Z')))`], { env: { ...process.env, TZ: tz }, encoding: 'utf8' }).trim()
+  const fusos = ['UTC', 'Asia/Tokyo', 'America/Los_Angeles']
+  ok('G2: o resultado não muda com o fuso do processo (UTC, Tóquio, Los Angeles: sempre 17:20)', fusos.every((tz) => noFuso(tz) === '17:20'), fusos.map(noFuso).join(' '))
+
+  // --- G3: o registro da publicação pelo ok do plano
+  ok('G3: o título da seção é "Ok herdado do plano" quando a publicação rodou pelo ok do plano, e "Resposta do Jean" com cartão', A.tituloDaRespostaDaPublicacao(true) === 'Ok herdado do plano' && A.tituloDaRespostaDaPublicacao(false) === 'Resposta do Jean')
+  const rOk = { ok: true, passos: [{ n: 1, estado: 'rodou', rotulo: 'a', saida: '', duracaoMs: 10 }, { n: 2, estado: 'rodou', rotulo: 'b', saida: '', duracaoMs: 10 }], conferencias: [] }
+  const herdado = A.textoDoResultadoDaPublicacao('teste05', rOk, true)
+  const comCartao = A.textoDoResultadoDaPublicacao('teste05', rOk, false)
+  const semArg = A.textoDoResultadoDaPublicacao('teste05', rOk)
+  ok('G3: a saída curta diz "pelo ok do plano" sem cartão, e não "com o ok do Jean"', herdado.includes('Os 2 passos rodaram, pelo ok do plano.') && !herdado.includes('com o ok do Jean'), herdado.slice(0, 200))
+  ok('G3: com cartão de verdade nada muda ("com o ok do Jean"), e sem o argumento também', comCartao.includes('Os 2 passos rodaram, com o ok do Jean.') && semArg.includes('com o ok do Jean.'))
+
+  // --- G4: o comando do kit pronto na fase de ambiente (a ficha é a do teste: nada disto é um valor real)
+  const FICHA = { kitDeProva: { pasta: 'kit', base: 'https://legado.exemplo.test/api/v1/index.php', raiz: '/srv/exemplo/api/v1' } }
+  const k1 = A.comandoDoKitDeLeitura(FICHA, '/srv/prova', 'conteudo-do-script', ['clientes/12', ' pecas/3 '])
+  ok('G4: o comando traz a base e a raiz da ficha, as rotas aparadas e a pasta com a versão do script', k1.comando === `php ${k1.destino}/ler-api.php --base=https://legado.exemplo.test/api/v1/index.php --raiz=/srv/exemplo/api/v1 --rota=clientes/12 --rota=pecas/3` && /^\/srv\/prova\/kit-leitura-[0-9a-f]{8}$/.test(k1.destino), k1.comando)
+  ok('G4: script diferente, pasta diferente (o envio nunca sobrescreve)', A.comandoDoKitDeLeitura(FICHA, '/srv/prova', 'outro-script', ['x']).destino !== k1.destino)
+  {
+    const projeto = mkdtempSync(join(dir, 'proj-kit-'))
+    const atividade = mkdtempSync(join(dir, 'ativ-kit-'))
+    mkdirSync(join(projeto, 'docs', '.IA', 'environment', 'kit'), { recursive: true })
+    writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'kit', 'ler-api.php'), '<?php // kit de teste\n')
+    const PROVA = '/home/atualizador/mikoshi-prova'
+    const ficha = (extra = {}) => ({ host: 'escrita-teste', pasta: '/var/www/html/teste05', branchBase: 'main', escrita: true, leituraExtra: [PROVA], escritaExtra: [PROVA], provaSemCartao: { pasta: PROVA }, kitDeProva: FICHA.kitDeProva, ...extra })
+    const gravar = (obj) => writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify(obj))
+    const MJS = pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href
+    gravar({ teste05: ficha() })
+    const bloco = await A.blocoDoKitNaFaseDeAmbiente(projeto, atividade, MJS)
+    ok('G4: a fase de ambiente com kit traz o comando montado (base, raiz e a pasta de prova da ficha)', bloco.includes('Kit de prova pronto') && bloco.includes('--base=https://legado.exemplo.test/api/v1/index.php') && bloco.includes('--raiz=/srv/exemplo/api/v1') && bloco.includes(`${PROVA}/kit-leitura-`) && bloco.includes('ler_legado'), bloco)
+    gravar({ teste05: ficha({ kitDeProva: { pasta: 'kit' } }) })
+    ok('G4: kit sem base e raiz na ficha não gera bloco (nada a montar)', (await A.blocoDoKitNaFaseDeAmbiente(projeto, atividade, MJS)) === '')
+    gravar({ teste05: ficha({ kitDeProva: undefined }) })
+    ok('G4: ficha sem kit não gera bloco', (await A.blocoDoKitNaFaseDeAmbiente(projeto, atividade, MJS)) === '')
+    gravar({ producao: ficha() })
+    ok('G4: ambiente de produção fica de fora', (await A.blocoDoKitNaFaseDeAmbiente(projeto, atividade, MJS)) === '')
+    ok('G4: sem a ficha o bloco é vazio e não derruba quem chama', (await A.blocoDoKitNaFaseDeAmbiente(join(dir, 'nao-existe'), atividade, MJS)) === '')
+  }
+  {
+    const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+    ok('G4: a montagem do comando mora numa função só (o ler_legado e a fase usam a mesma)', (fonte.match(/php \$\{destino\}\/ler-api\.php/g) ?? []).length === 1)
+  }
+
+  // --- G5: a saída do comando de prova sem cartão vai para provas/ da atividade
+  {
+    const atividade = mkdtempSync(join(dir, 'ativ-prova-'))
+    const quando = new Date('2026-11-15T20:20:00Z')
+    const um = A.gravarSaidaDaProvaSemCartao(atividade, 'teste05', 'php kit/ler-api.php --rota=clientes/1', '{"nome":"Joao"}', quando)
+    const dois = A.gravarSaidaDaProvaSemCartao(atividade, 'teste05', 'php kit/ler-api.php --rota=clientes/2', 'segunda', quando)
+    ok('G5: grava provas/ambiente-<data>-<n>.txt, com a data de Brasília e n crescente', um === 'provas/ambiente-2026-11-15-1.txt' && dois === 'provas/ambiente-2026-11-15-2.txt', `${um} ${dois}`)
+    const conteudo = readFileSync(join(atividade, um), 'utf8')
+    ok('G5: o arquivo traz o ambiente, a hora, o comando e a saída', conteudo.includes('# teste05 · 17:20 (Brasília)') && conteudo.includes('# php kit/ler-api.php --rota=clientes/1') && conteudo.includes('"nome":"Joao"'), conteudo)
+    const segredo = A.gravarSaidaDaProvaSemCartao(atividade, 'teste05', 'php x', `{"token":"valor-secreto"} ${'a'.repeat(64)}`, quando)
+    const mascarado = readFileSync(join(atividade, segredo), 'utf8')
+    ok('G5: o segredo sai mascarado do arquivo (token e hexadecimal longo)', !mascarado.includes('valor-secreto') && !mascarado.includes('a'.repeat(64)) && mascarado.includes('[mascarado]'), mascarado)
+    writeFileSync(join(atividade, 'arquivo'), 'x')
+    ok('G5: pasta impossível não derruba: devolve null', A.gravarSaidaDaProvaSemCartao(join(atividade, 'arquivo'), 'a', 'b', 'c') === null)
+  }
+
+  // --- G6a: o contem do chamar_api compara também com o JSON decodificado
+  {
+    const crua = '{"mensagem":"N\\u00e3o encontrado","itens":[]}'
+    ok('G6a: "não" bate com o corpo que veio como \\u00e3 (e sem diferença de caixa)', QA.corpoContemTexto(crua, 'Não encontrado') && QA.corpoContemTexto(crua, 'não encontrado'))
+    ok('G6a: o texto cru continua valendo (o próprio escape, e um trecho comum)', QA.corpoContemTexto(crua, 'itens') && QA.corpoContemTexto(crua, '\\u00e3'))
+    ok('G6a: o que não está lá continua não estando; corpo que não é JSON vale como veio', !QA.corpoContemTexto(crua, 'sucesso') && QA.corpoContemTexto('<html>Não</html>', 'não') && !QA.corpoContemTexto('<html>Não</html>', 'sim'))
+    ok('G6a: corpoDecodificado devolve o texto sem o escape', QA.corpoDecodificado(crua).includes('Não encontrado'))
+  }
+
+  // --- G6b: o aprovar_plano roda o procurar_consumidores sozinho
+  {
+    const raiz = mkdtempSync(join(dir, 'multi-'))
+    const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=a@b.c', '-c', 'user.name=t', ...args], { cwd })
+    const repos = []
+    for (const [nome, arquivo, texto] of [['Api', 'a.php', '<?php // campo totalDoPedido aqui\n'], ['Web', 'b.ts', 'export const x = 1\n']]) {
+      const p = join(raiz, nome)
+      mkdirSync(p, { recursive: true })
+      writeFileSync(join(p, arquivo), texto)
+      git(p, 'init', '-q', '-b', 'main')
+      git(p, 'add', '-A')
+      git(p, 'commit', '-q', '-m', 'inicio')
+      repos.push({ nome, pasta: p })
+    }
+    const registradas = []
+    const atividades = { registrarProcuraDeConsumidores: (termos) => (registradas.push(termos), true) }
+    const projeto = { apelido: 'multi', pasta: raiz, repositorios: repos }
+    const t = await A.procurarConsumidoresPelaPlataforma({ projeto, emitir: () => {} }, atividades, 'totalDoPedido')
+    ok('G6b: roda a procura com o nome do contrato, mostra o resultado e registra a procura na atividade', t.includes('totalDoPedido') && t.includes('a.php') && registradas.length === 1 && registradas[0][0] === 'totalDoPedido', t.slice(0, 300))
+    ok('G6b: sem o nome do contrato, ou com um termo curto demais, não procura nada (a recusa de sempre fica)', (await A.procurarConsumidoresPelaPlataforma({ projeto, emitir: () => {} }, atividades, undefined)) === '' && (await A.procurarConsumidoresPelaPlataforma({ projeto, emitir: () => {} }, atividades, 'ab')) === '' && registradas.length === 1)
+    ok('G6b: projeto de uma pasta só não procura', (await A.procurarConsumidoresPelaPlataforma({ projeto: { apelido: 'um', pasta: raiz, repositorios: [repos[0]] }, emitir: () => {} }, atividades, 'totalDoPedido')) === '' && registradas.length === 1)
+  }
+
+  // --- G7: a medição conta as dúvidas do dev (a suíte é testar-medir-atividade.mjs, seção 16); aqui, só a fiação
+  const med = readFileSync(join(process.cwd(), 'scripts', 'medir-atividade.mjs'), 'utf8')
+  ok('G7: a medição soma as dúvidas do dev e imprime a linha "dúvidas do dev"', med.includes('export function duvidasDoDev') && med.includes("kv('dúvidas do dev'"))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

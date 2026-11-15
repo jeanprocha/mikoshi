@@ -32,6 +32,8 @@ export const INSTRUCOES = [
   '- o texto do fato começa por QUEM fez, entre colchetes ("[Techlead]", "[Arquiteta]", "[Chat]", "[Você]"): a frase fala de quem fez, na terceira pessoa ("O techlead parou…"), sem repetir o colchete; "você" é só o Jean, quando é ele quem fez ou quando a ação é dele;',
   '- frase com nome de arquivo, método, classe, caminho ou hash é DESCARTADA: troque por o que aquilo é para quem usa o sistema ("a tela de endereço", "o cadastro do cliente", "os testes");',
   '- item do tipo "fase" é uma fase de um plano e a resposta dele é um OBJETO com três frases: "faz" (o que a fase ENTREGA, começando por um verbo: "Cria…", "Corrige…", "Publica…", com no máximo 100 caracteres),"exemplo" (um caso real tirado do teste da fase: o que a pessoa faz e o que aparece; aqui pode citar o comando que a pessoa digita ou o texto que aparece na tela, entre aspas, mas nunca arquivo, função ou caminho) e "como" (a solução escolhida, em palavras de quem usa o sistema, sem nome de arquivo); se o texto não dá um exemplo, "exemplo" fica vazio.',
+  // Regra de gravidade, a mesma de mikoshi-web/servidor/redator.ts (b083f24; avaliação de 14/11, 6.3): o redator exagerou "a publicação não funciona".
+  '- não julgue gravidade nem consequência que o texto não diz: [bloqueia], [corrige], [endurece] e [nit] são nomes de nível, não alarme; "não provado" não é "não funciona"; se o texto traz a decisão da Arquiteta, diga a decisão;',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois: {"<id de fato>": "<frase>", "<id de fase>": {"faz": "…", "exemplo": "…", "como": "…"}, ...}, com os mesmos ids que recebeu.'
 ].join('\n')
 
