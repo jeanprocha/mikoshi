@@ -19,12 +19,15 @@ import { join } from 'path'
 import { z } from 'zod'
 import { ARQUIVO_SPEC, ehNada } from '../atividades'
 import type { Criterio } from '../criterios'
-import { DESCRICAO_ESCREVER_SPEC } from './descricoes'
+import type { SpecDoGate } from '../arquiteta'
+import { juntarProblemas } from '../consumidores'
+import { DESCRICAO_ESCREVER_SPEC, TETOS_DOS_AGENTES } from './descricoes'
+import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 import { PROVAS_POR, validarSpec, type SpecJson } from './estado'
-import { avisosDeCriteriosTecnicos, avaliarExperiencia, criteriosDeRegressaoNaTela, motivosDeEstrutura, TETO_DAS_PERGUNTAS_PARA_ARQUITETA, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA, textoDoAvisoDeCriterios } from './ferramentas-po'
+import { avisosDeCriteriosTecnicos, avaliarExperiencia, criteriosDeRegressaoNaTela, decisoesDaSecaoDecidiSozinha, experienciaDaSpec, motivosDeEstrutura, perguntasParaArquitetaDaSpec, problemaDeEstruturaNasDecisoes, TETO_DA_EXPERIENCIA_NO_SPEC_JSON, textoDaRecusaDeRegressao, TETO_DAS_PERGUNTAS_PARA_ARQUITETA, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA, textoDoAvisoDeCriterios } from './ferramentas-po'
 import { mascararSegredosConhecidos, segredosDoProjeto } from './ferramentas-qa'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
-import { montarSpecJson } from './ferramentas-triagem'
+import { gravarSpecJson, montarSpecJson } from './ferramentas-triagem'
 
 export { DESCRICAO_ESCREVER_SPEC }
 
@@ -333,3 +336,283 @@ export function specEscritaPelaFerramenta(pasta: string, criteriosDoEstado: Read
   return { spec: l, aviso }
 }
 
+
+/** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
+export const MAXIMO_ITENS_DISCOVERY = 10
+/** `aprovar_spec`: o teto de um item de qualquer lista do cartão. */
+export const LIMITE_ITEM_SPEC_DO_GATE = TETOS_DOS_AGENTES.itemDaSpecNoGate
+
+/** O esquema de `aprovar_spec` (movido de arquiteta.ts em 15/11, avaliação de 14/11, foco 7.1); os campos repartidos com outras ferramentas vêm de fora. */
+export function esquemaAprovarSpec(c: CamposDosGates) {
+  return {
+          dentro: z
+            .array(z.string())
+            .describe('O escopo: o que a atividade vai mudar, um item por linha, curto.'),
+          fora: z
+            .array(z.string())
+            .describe('O que fica de fora DE PROPÓSITO, um item por linha. Tirar algo do escopo por conta própria também é decisão: diga aqui e em "decisoes". ["nada"] se nada fica de fora.'),
+          decisoes: z
+            .array(z.string())
+            .describe(
+              'O campo mais importante deste gate: cada gap que você resolveu SEM perguntar, um por item, na forma "escolhi X em vez de Y, porque Z" — sobretudo os de escopo (rota pública ou autenticada, manter ou tirar algo que existe, uma fase de review a mais). É aqui que ele confirma ou troca antes de o plano nascer em cima disso. ["nada"] só quando a SPEC é literalmente o que ele pediu.'
+            ),
+          discovery_lido: z
+            .array(z.string())
+            .describe(`O que você leu para chegar à SPEC, AGRUPADO (pastas, arquivos-chave, a .IA) — até ${MAXIMO_ITENS_DISCOVERY} itens, não a lista de cada leitura.`),
+          discovery_nao_verificado: z
+            .array(z.string())
+            .describe('O que você NÃO conseguiu confirmar e está tomando como premissa, um por item. ["nada"] se tudo foi verificado — mas o campo é sempre preenchido.'),
+          contrato: c.contrato,
+          criterios_prova: z
+            .array(
+              z.object({
+                id: z.string().describe('O critério da SPEC: C1, C2…'),
+                provaPor: z.enum(['tela', 'api', 'codigo']).describe('tela: a QA abre o sistema e confere; api: a QA chama o endpoint; codigo: só se prova lendo o código (fica para o review final).')
+              })
+            )
+            .optional()
+            .describe('G.29 — por onde se prova CADA critério (por alguém que não leu o código). Obrigatório quando a atividade tem PO (tipo e porte que não dispensam a PO): um item por critério. Sem PO é opcional (assume "codigo" e avisa). É o que decide se a QA existe.'),
+          perguntas: z
+            .array(
+              z.object({
+                id: z.string().min(1).max(20).describe('Um identificador curto e único ("p1", "filtro"): a resposta do Jean volta por ele.'),
+                texto: z.string().min(10).max(TETOS_DOS_AGENTES.perguntaDaSpec).describe('A pergunta, em prosa curta, com o contexto mínimo para ele responder no cartão.'),
+                opcoes: z
+                  .array(
+                    z.object({
+                      rotulo: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).describe('O texto do botão.'),
+                      porque: z.string().min(10).max(TETOS_DOS_AGENTES.porqueDaOpcao).describe('Por que esta é uma opção razoável — a legenda do botão.')
+                    })
+                  )
+                  .min(2)
+                  .max(5)
+                  .describe('De 2 a 5 caminhos, como em perguntar_ao_jean.'),
+                recomendacao: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).optional().describe('O "rotulo" (idêntico) da opção que você recomenda — a que você já tomou na SPEC.')
+              })
+            )
+            .max(3)
+            .optional()
+            .describe('PENDENCIAS-V2 item 15 — até 3 perguntas que NÃO travam a SPEC (você já decidiu, com recomendação; o Jean confirma ou troca no mesmo clique do gate). Vão em spec.perguntas do cartão; as respostas voltam nesta ferramenta como respostas { id: texto }. O que trava a SPEC é perguntar_ao_jean, antes.'),
+          conferencia: c.conferencia,
+          fraseParaOJean: c.fraseParaOJean
+  }
+}
+export type ArgsAprovarSpec = z.infer<z.ZodObject<ReturnType<typeof esquemaAprovarSpec>>>
+
+/** O handler de `aprovar_spec` (movido de arquiteta.ts sem mudar o comportamento; o fecho entra por `g`). */
+export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Promise<BlocoDeResposta> {
+  const { opts, atividades, texto, erro, papelDaPerna, ondeAPoOlhaAExperiencia, loginsDaFicha, primeiraVez, comSituacional } = g
+  const { tetoComFolga, avisarTamanho, problemaFraseParaOJean, exigeContrato, declararContrato, objetivoParaOCartao, contratoParaOSpecJson, preparoDaConferencia, textoDaSpecNoGate, textoDaDevolucaoDoChat } = g
+  const { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia } = args
+      // 14/11 (ponto 5 da avaliação da semana): os problemas do pedido voltam juntos, numa recusa só. Na semana de 09/11, 15 de 27
+      // atividades tiveram duas ou mais recusas seguidas do aprovar_spec, cada uma dizendo um problema.
+      const recusas: string[] = []
+      const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
+      if (problemaFrase) recusas.push(problemaFrase)
+      // Item 15: cada pergunta do gate tem id único e a recomendação aponta um rótulo de verdade (a mesma régua de `perguntar_ao_jean`).
+      if (perguntasDoGate?.length) {
+        const ids = new Set<string>()
+        for (const p of perguntasDoGate) {
+          const id = p.id.trim()
+          if (ids.has(id)) recusas.push(`perguntas: o id "${id}" se repete — cada pergunta do gate tem um id único (é por ele que a resposta volta).`)
+          ids.add(id)
+          if (p.recomendacao && !p.opcoes.some((o) => o.rotulo === p.recomendacao)) {
+            recusas.push(`perguntas["${id}"]: a recomendacao "${p.recomendacao}" não é o rótulo de nenhuma opção (${p.opcoes.map((o) => `"${o.rotulo}"`).join(', ')}) — copie o rótulo letra por letra.`)
+          }
+        }
+      }
+      const listas = { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado }
+      for (const [campo, lista] of Object.entries(listas)) {
+        const itens = (Array.isArray(lista) ? lista : []).map((s) => String(s).trim()).filter(Boolean)
+        if (itens.length === 0) {
+          recusas.push(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
+        }
+        for (const s of itens) if (s.length > LIMITE_ITEM_SPEC_DO_GATE && s.length <= tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE)) avisarTamanho(`${campo}[]`, s.length, LIMITE_ITEM_SPEC_DO_GATE)
+        const longo = itens.findIndex((s) => s.length > tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE))
+        if (longo >= 0) {
+          recusas.push(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
+        }
+      }
+      const semNada = (lista: string[]) => lista.map((s) => String(s).trim()).filter((s) => s && !ehNada(s))
+      if (semNada(dentro).length === 0 && (Array.isArray(dentro) ? dentro : []).some((x) => String(x).trim())) recusas.push('"dentro" não pode ser "nada" — se a atividade não muda nada, ela não é uma atividade.')
+      if (semNada(discovery_lido).length > MAXIMO_ITENS_DISCOVERY) {
+        recusas.push(`"discovery_lido" com ${semNada(discovery_lido).length} itens; o limite é ${MAXIMO_ITENS_DISCOVERY} — agrupe por pasta ou assunto.`)
+      }
+      const impedimento = atividades.impedimentoParaOkSpec()
+      if (impedimento) recusas.push(impedimento)
+      const a = atividades.obterAtiva()
+      if (!a) return erro('sem atividade ativa')
+      // G.29 melhorias por agente, bloco 4 (itens 14, 15 e 17), SÓ na perna da PO — a Arquiteta sem PO escreve a própria SPEC e o plano
+      // junto, e não passa por estas travas. Todas ANTES de acordar o Jean: a correção custa uma volta da PO, não um cartão dele.
+      // Por quê (item da lista; a PO de 27/10 em "Arquivar tarefas" decidiu "arquivada vira um quarto estado da tarefa" depois de ler
+      // `src/` por grep): decisão da PO é de comportamento; estrutura é da Arquiteta.
+      const daPO = papelDaPerna().papel === 'po'
+      // 15/11 (foco 1.1, M1b): spec.json vindo do `escrever_spec` é a FONTE — o gate confere por ele e não relê o SPEC.md por regex.
+      // `aviso` não vazio = o SPEC.md (ou os critérios do estado) mudaram depois dele; o gate segue pelo JSON e avisa.
+      const doEscrever = specEscritaPelaFerramenta(a.pasta, a.criterios ?? [])
+      const criteriosDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, texto: c.texto })) : (a.criterios ?? [])
+      let specMd = ''
+      if (daPO) {
+        try {
+          specMd = readFileSync(join(a.pasta, ARQUIVO_SPEC), 'utf8')
+        } catch {
+          specMd = ''
+        }
+        const estrutura =
+          problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
+          (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`))
+        if (estrutura) recusas.push(estrutura)
+      }
+      // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
+      // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
+      // aqui, para o tamanho dele no ok (D5) incluí-la.
+      // REIN 27/10 23:57: a PO não tem procurar_consumidores — na perna dela o gate pede só `muda`, `o_que` e `confirmar_pela_arquiteta`,
+      // e grava o contrato PENDENTE para a Arquiteta completar em `aprovar_plano`. A Arquiteta sem PO segue com a regra de sempre.
+      const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
+      if (declarado && !declarado.ok) recusas.push(declarado.mensagem)
+      const spec: SpecDoGate = {
+        objetivo: doEscrever?.spec.objetivo ?? objetivoParaOCartao(a),
+        dentro: semNada(dentro),
+        fora: semNada(fora),
+        criterios: criteriosDaSpec,
+        decisoes: semNada(decisoes),
+        // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
+        // comportamento de hoje foi olhado, sem a PO precisar declarar.
+        lido: [
+          ...semNada(discovery_lido),
+          ...((a.leiturasDoLegado ?? []).filter((l) => l.ok).length
+            ? [`legado lido pela plataforma (ler_legado): ${[...new Set((a.leiturasDoLegado ?? []).filter((l) => l.ok).flatMap((l) => l.rotas))].slice(0, 8).join(', ')}`]
+            : [])
+        ],
+        naoVerificado: semNada(discovery_nao_verificado),
+        ...(declarado?.ok ? { contrato: declarado.contrato } : {}),
+        // Item 15 da PENDENCIAS-V2: a pergunta que não trava a SPEC vai junto no cartão — um clique em vez de dois cartões em série.
+        ...(perguntasDoGate?.length ? { perguntas: perguntasDoGate.map((p) => ({ id: p.id.trim(), texto: p.texto.trim(), opcoes: p.opcoes.map((o) => ({ rotulo: o.rotulo, porque: o.porque })), ...(p.recomendacao ? { recomendacao: p.recomendacao } : {}) })) } : {})
+      }
+      // G.29: o `spec.json` é montado ANTES de acordar o Jean — `provaPor` faltando (com PO) ou critério inventado é recusa
+      // barata; depois do ok só falta carimbar a data e gravar. Atividade de antes do G.29 (sem tipo/porte) não tem spec.json.
+      const criteriosProvaDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, provaPor: c.provaPor })) : criterios_prova
+      const specJson = a.tipo && a.porte
+        ? montarSpecJson({ ...a, criterios: criteriosDaSpec }, {
+            objetivo: spec.objetivo,
+            dentro: spec.dentro,
+            fora: spec.fora,
+            decisoes: spec.decisoes,
+            contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : (doEscrever?.spec.contrato ?? null),
+            criteriosProva: criteriosProvaDaSpec,
+            aprovadaEm: new Date().toISOString()
+          })
+        : null
+      if (specJson && !specJson.ok) recusas.push(specJson.erro)
+      // M1b: do que o `escrever_spec` gravou entram as decisões estruturadas, a origem e o hash do SPEC.md gerado (o ok regrava o spec.json com eles).
+      if (doEscrever && specJson?.ok) {
+        if (doEscrever.spec.decidiSozinha.length) specJson.valor.spec.decidiSozinha = doEscrever.spec.decidiSozinha
+        specJson.valor.spec.origem = 'escrever_spec'
+        if (doEscrever.spec.specMd) specJson.valor.spec.specMd = doEscrever.spec.specMd
+      }
+      // Itens 15 e 17 (perna da PO): a seção "Experiência" quando algum critério é tela/api (a QA prova o que ela descreve e o Jean a
+      // reconhece no gate); as "Perguntas para a Arquiteta" que a PO deixou em vez de decidir; e o AVISO (não recusa) de critério técnico.
+      let avisoDosCriterios = doEscrever?.aviso ?? ''
+      if (daPO && specJson?.ok) {
+        const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
+        // 11/11 (7.3): regressão é da suíte — recusa antes de acordar o Jean (criteriosDeRegressaoNaTela).
+        const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)
+        if (regressao.length) recusas.push(textoDaRecusaDeRegressao(regressao))
+        let experiencia: string | null = doEscrever ? (doEscrever.spec.experiencia ?? null) : experienciaDaSpec(specMd)
+        // Com spec.json do escrever_spec a experiência já foi conferida na escrita (a mesma régua): não se relê o SPEC.md.
+        if (idsDeTelaOuApi.length && !doEscrever) {
+          const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
+          if (!exp.ok) recusas.push(exp.mensagem)
+          else experiencia = exp.texto
+        }
+        // Avaliação de 30/10 (C4, PO): 0 `ver_tela`/`chamar_api` em 4 atividades, e a SPEC afirmou coisas do produto que não eram verdade
+        // (a página 2 da GET /produtos "dá 422", desatualizado). Com critério de tela/API e nada olhado, recusa dizendo ONDE olhar; sem ficha
+        // do navegador nem API conhecida, avisa.
+        // 14/11 (ponto 6): o GET assinado no legado (`ler_legado`) também conta como olhar a experiência de hoje.
+        if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0) + (a.experienciaOlhada?.lerLegado ?? 0))) {
+          const onde = ondeAPoOlhaAExperiencia()
+          if (onde.urls.length || onde.apis.length) {
+            recusas.push(
+              `${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você ainda não olhou a experiência nesta atividade (nenhum ver_tela nem chamar_api que deu certo). O discovery da PO é da experiência (avaliação de 30/10, C4): ` +
+                `${onde.urls.length ? `abra a tela com ver_tela em ${onde.urls.map((u) => `\`${u}\``).join(' ou ')}${loginsDaFicha().length ? ` (entrar_como: ${loginsDaFicha().join(' | ')})` : ''}` : ''}` +
+                `${onde.urls.length && onde.apis.length ? '; ' : ''}${onde.apis.length ? `serve um chamar_api GET em ${onde.apis.map((u) => `\`${u}\``).join(' ou ')}` : ''}. ` +
+                'Confira o que a SPEC afirma sobre o produto de hoje e chame aprovar_spec de novo.'
+            )
+          } else
+            avisoDosCriterios += `\n\n⚠ ${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você não olhou a experiência (ver_tela/chamar_api): esta atividade não tem ficha do navegador nem API conhecida, então o gate seguiu — diga em discovery_nao_verificado o que a SPEC afirma do produto sem ter visto.`
+        }
+        if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
+        const perguntas = doEscrever ? (doEscrever.spec.perguntasParaArquiteta ?? []) : perguntasParaArquitetaDaSpec(specMd)
+        if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
+        // 15/11 (avaliação de 14/11, item H1): era `=` e apagava o aviso da experiência acima; os dois avisos seguem juntos.
+        avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(criteriosDaSpec))
+      }
+      if (recusas.length) {
+        const mensagem = juntarProblemas('neste pedido', recusas)
+        return erro(`${/NADA foi enviado ao Jean/i.test(mensagem) ? mensagem : `${mensagem} Nada foi enviado ao Jean.`}${doEscrever?.aviso ?? ''}`)
+      }
+      // G.29: o cartão leva o `provaPor` de cada critério (selo "tela | API | código" na plataforma) — o Jean aprova a SPEC
+      // sabendo por onde cada critério será provado. Só o que a Arquiteta DECLAROU entra: o "codigo" que `montarSpecJson` assume
+      // sem PO é premissa da ferramenta, não decisão, e um selo diria o contrário. (Já validado por `montarSpecJson` acima.)
+      const provaDeclarada = new Map((criteriosProvaDaSpec ?? []).map((p) => [p.id.trim().toUpperCase(), p.provaPor]))
+      spec.criterios = spec.criterios.map((c) => {
+        const provaPor = provaDeclarada.get(c.id.toUpperCase())
+        return provaPor ? { ...c, provaPor } : c
+      })
+      // 02/11 (testes por etapa): a SPEC como foi PROPOSTA ao Jean, gravada antes do cartão. O `spec.json` só nasce no ok — e uma
+      // rodada de teste que para na SPEC (`ate: spec`) fecha com o cartão aberto, sem ok: o `medir` lê esta para conferir a SPEC.
+      if (specJson?.ok) {
+        try {
+          writeFileSync(join(a.pasta, 'spec-proposta.json'), `${JSON.stringify(specJson.valor.spec, null, 2)}\n`, 'utf8')
+        } catch {
+          // só registro: sem ele o medir cai no spec.json, como antes
+        }
+      }
+      // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+      const conf = preparoDaConferencia(a, 'gate-spec', conferencia, daPO ? 'a PO' : 'a Arquiteta')
+      if (!conf.ok) return erro(conf.mensagem)
+      const resposta = await opts.perguntar({
+        tipo: 'gate-spec',
+        natureza: 'aprovacao',
+        rotulo: 'Aprovação · SPEC',
+        texto: textoDaSpecNoGate(spec),
+        frase: fraseParaOJean,
+        spec,
+        ...conf.campos
+      })
+      if (resposta.porChat) {
+        atividades.registrarConferenciaDoChat('gate-spec', resposta.texto)
+        return texto(textoDaDevolucaoDoChat('aprovar_spec', resposta.texto))
+      }
+      atividades.registrarConferenciaDoChat('gate-spec', null)
+      // Item 15: as respostas às perguntas do gate voltam à PO junto com o ok (ou a devolução), por id. Sem `respostas` (ponte ou web
+      // anteriores a isto, ou o Jean não as respondeu) a ferramenta diz quais ficaram sem resposta, em vez de fingir que foram respondidas.
+      const respostasDoGate = perguntasDoGate?.length
+        ? `\n\n**Respostas às perguntas do gate:**\n${perguntasDoGate.map((p) => `- ${p.id.trim()}: ${resposta.respostas?.[p.id.trim()]?.trim() || '(sem resposta — vale a sua recomendação; se era decisão dele, perguntar_ao_jean)'}`).join('\n')}`
+        : ''
+      if (resposta.aprovado !== true) {
+        const r = atividades.devolverSpec(resposta.texto)
+        if (!r.ok) return erro(r.mensagem)
+        const resultado = texto(
+          `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}${respostasDoGate}\n\n` +
+            'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso. ' +
+            'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.' + avisoDosCriterios
+        )
+        return primeiraVez('arquiteta:gate-recusa', a.slug)
+          ? comSituacional(resultado, 'arquiteta:gate-recusa')
+          : resultado
+      }
+      const r = atividades.aprovarSpec(
+        resposta.texto,
+        false,
+        (perguntasDoGate ?? []).map((p) => ({ pergunta: p.texto.trim(), resposta: resposta.respostas?.[p.id.trim()]?.trim() ?? '' }))
+      )
+      if (!r.ok) return erro(r.mensagem)
+      // G.29: a SPEC aprovada vira `spec.json` — a passagem para quem planeja (Arquiteta), prova (QA) e executa (techlead).
+      const aprovadaAgora = atividades.obterAtiva()
+      const notaDoSpecJson = specJson?.ok && aprovadaAgora ? gravarSpecJson(aprovadaAgora, { ...specJson.valor.spec, aprovadaEm: aprovadaAgora.specAprovadaEm ?? specJson.valor.spec.aprovadaEm }, specJson.valor.avisos) : ''
+      return texto(
+        `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}${respostasDoGate}\n\n${r.mensagem} ` +
+          `As respostas e o comentário dele estão escritos no SPEC.md (seção "Decisões do Jean no ok") e valem como parte da SPEC aprovada: o plano os cumpre. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
+      )
+}

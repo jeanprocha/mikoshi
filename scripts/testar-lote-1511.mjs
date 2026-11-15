@@ -679,11 +679,12 @@ console.log('\n(12) F1-F3 (avaliação de 14/11, focos 1.1 e 1.2): a saída "sem
   writeFileSync(join(qaFalha, '3', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: 'https://teste05.exemplo.net/api/v1/versao' }))
   writeFileSync(join(qaFalha, '3', 'resposta.json'), JSON.stringify({ erro: 'sem resposta em 30 s', ms: 30000 }))
   ok('F3 indisponível: o resposta.json com "erro" (timeout/conexão) é lido do disco como falha de rede; 404 não é', TR.chamadasDeApiDaAtividade(raiz).some((c) => c.falhouPorRede === true && c.url.endsWith('/versao')) && !TR.chamadasDeApiDaAtividade(raiz).some((c) => c.status === 200 && c.falhouPorRede))
-  ok('F3 indisponível: o motivo vai ao cartão ("ensaio de API não feito: <motivo>") e o aviso do definir_fases não cobra a linha de novo', JSON.stringify(TR.ensaiosNaoFeitosDoPlano(indisp)) === JSON.stringify(['o GET /versao deu timeout às 23:41 (VPN caída)']) && TR.criteriosDeApiSemLinhaDeEnsaio(indisp, spec).length === 0 && readFileSync('src/main/arquiteta.ts', 'utf8').includes('ensaio de API não feito: ${motivo}'))
+  ok('F3 indisponível: o motivo vai ao cartão ("ensaio de API não feito: <motivo>") e o aviso do definir_fases não cobra a linha de novo', JSON.stringify(TR.ensaiosNaoFeitosDoPlano(indisp)) === JSON.stringify(['o GET /versao deu timeout às 23:41 (VPN caída)']) && TR.criteriosDeApiSemLinhaDeEnsaio(indisp, spec).length === 0 && (readFileSync('src/main/arquiteta.ts', 'utf8') + readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')).includes('ensaio de API não feito: ${motivo}'))
   ok('F3 indisponível: com a linha normal junto, o ensaio normal segue sendo conferido', TR.problemasDeEnsaioDeApi(fase('ensaio: GET /clientes/31623 → 200\nensaio: indisponível — timeout'), spec, [{ metodo: 'GET', url, falhouPorRede: true }]).length === 1)
 
   // a fiação: aprovar_plano confere, definir_fases avisa, a Arquiteta do plano ganhou o chamar_api (só leitura) para ensaiar
-  const arquiteta = readFileSync('src/main/arquiteta.ts', 'utf8')
+  // 15/11 (foco 7.1): definir_fases e aprovar_plano moram em agentes/ferramentas-plano.ts; a fiação se confere nos dois arquivos.
+  const arquiteta = readFileSync('src/main/arquiteta.ts', 'utf8') + readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
   ok('fiação: o aprovar_plano junta as recusas do ensaio (com as chamadas da atividade e as leituras do legado) e passa com aviso sem host', /problemasDeEnsaioDeApi\(a\.fases, specDoEnsaio\.valor, chamadasDeApiDaAtividade\(a\.pasta\), a\.leiturasDoLegado/.test(arquiteta) && /o roteiro de API não foi ensaiado/.test(arquiteta))
   ok('fiação: o definir_fases avisa o critério de API sem a linha de ensaio', /criteriosDeApiSemLinhaDeEnsaio\(fases, spec\.valor\)/.test(arquiteta))
   ok('papeis: chamar_api é da Arquiteta do plano (ensaio) e não da triagem', PAP.FERRAMENTAS_POR_PAPEL['arquiteta-plano'].includes('chamar_api') && !PAP.FERRAMENTAS_POR_PAPEL['arquiteta-triagem'].includes('chamar_api'))

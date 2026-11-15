@@ -13,16 +13,16 @@ import {
   ARQUIVO_SPEC,
   AtividadeService,
   blocoDosComentariosDoJean,
-  blocoDosCriteriosRevistos,
+  
   comentariosEmAberto,
   ehMarcadorDeIndefinicao,
   ehSecaoDeDiscovery,
   ehSecaoHistoriaDaAtividade,
   ehSecaoSpec,
-  ehNada,
+  
   extrairCriteriosDoRegistro,
   extrairObjetivoDaSpec,
-  MAXIMO_CRITERIOS_SPEC_TRIVIAL,
+  
   TIPOS_ATIVIDADE,
   PORTES_ATIVIDADE,
   gateUnico,
@@ -55,7 +55,7 @@ import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
   MAXIMO_TERMOS_DA_PROCURA,
   MINIMO_CARACTERES_DO_TERMO,
-  juntarProblemas,
+  
   procurarConsumidores,
   textoDaProcura,
   textoDoContrato,
@@ -84,7 +84,7 @@ import { REGRA_DE_IDIOMA } from './metodologia'
 // G.29 (PLANO-G29 §0.4): o código novo dos agentes nasce em módulos próprios e entra aqui por fiação mínima — handlers
 // (`ferramentas-*.ts`), descrições (`descricoes.ts`) e o estado em arquivos (`estado.ts`). Nada deles importa este arquivo.
 import type { Momento, Papel } from './agentes/papeis'
-import { blocoDosDadosCriados, escreverSpec, lerPendencias, lerPlano, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, marcarPlanoAprovado, triagemAberta, type TesteJson } from './agentes/estado'
+import { blocoDosDadosCriados, escreverSpec, lerPendencias, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, triagemAberta, type TesteJson } from './agentes/estado'
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
@@ -204,39 +204,31 @@ import {
 } from './agentes/ferramentas-techlead'
 import { quantosFalharam, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
-import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, hostsDeProvaDoProjeto, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
-  avaliarExperiencia,
-  avisosDeCriteriosTecnicos,
-  criteriosDeRegressaoNaTela,
-  textoDaRecusaDeRegressao,
-  decisoesDaSecaoDecidiSozinha,
-  experienciaDaSpec,
-  TETO_DA_EXPERIENCIA_NO_SPEC_JSON,
-  perguntasParaArquitetaDaSpec,
   primeiroComandoQueLeCodigo,
-  problemaDeEstruturaNasDecisoes,
   // PENDENCIAS-V2 H (rodada 0): regravar UMA seção da SPEC por vez.
   secaoDaSpecNomeada,
-  SUGESTAO_DE_REGRAVAR_UMA_SECAO,
-  textoDoAvisoDeCriterios
+  SUGESTAO_DE_REGRAVAR_UMA_SECAO
 } from './agentes/ferramentas-po'
 // 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada estruturada (escrever_spec) e a conferência do aprovar_spec pelo spec.json.
-import { DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, specEscritaPelaFerramenta } from './agentes/ferramentas-spec'
+import { aprovarPlano, definirFases, esquemaAprovarPlano, esquemaDefinirFases } from './agentes/ferramentas-plano'
+import { aprovarSpec, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
+import type { CamposDosGates, GanchosDosGates } from './agentes/contexto-dos-gates'
 import {
   acrescentarAoPlanoJson,
-  avisoDoCorteDoPlano,
-  faseSoDePontosDeProva,
-  recusaDeFaseSoDePontosDeProva,
-  recusaDoCorteDoPlano,
-  avisosDoPlano,
-  decidirQa,
-  jeanFoiPerguntadoSobreAQa,
+  
+  
+  
+  
+  
+  
+  
   ESQUEMA_RESPONDER_TRIAGEM,
-  gravarPlanoJson,
-  gravarSpecJson,
-  criteriosRevistosNoSpecJson,
+  
+  
+  
   montarSpecJson,
   paralelizavelDoPlano,
   avisosDePadroesExigidosPeloClaudeMd,
@@ -244,14 +236,14 @@ import {
   ajustarAvisoDeCriteriosSemFase,
   avisosDeLoginDaFichaNoPreview,
   criteriosDeDocumentacao,
-  chamadasDeApiDaAtividade,
-  ensaiosNaoFeitosDoPlano,
-  criteriosDeApiSemLinhaDeEnsaio,
-  problemasDeEnsaioDeApi,
-  fasesComMassaConcreta,
+  
+  
+  
+  
+  
   problemasDeComoProvar,
   problemasDoPlano,
-  recusaDeMassaSemConsulta,
+  
   responderTriagem,
   textoDosGrupos
 } from './agentes/ferramentas-triagem'
@@ -752,7 +744,7 @@ const LIMITE_SPEC_EXEC_PRONTA = 6000
 // contra 1.600), cada uma regerando o texto inteiro. A folga sobe para 20% (e 30% na segunda tentativa): metade delas teria passado.
 const FOLGA_DE_TAMANHO = 0.2
 /** O maior tamanho aceito para um teto: o teto + 20%, arredondado para baixo. */
-const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_DE_TAMANHO))
+export const tetoComFolga = (limite: number): number => Math.floor(limite * (1 + FOLGA_DE_TAMANHO))
 
 /**
  * BT (AVALIACAO-FECHAMENTO-REIN, 30/10): a SEGUNDA tentativa do mesmo campo, logo depois de uma recusa por tamanho, ganha folga de
@@ -776,7 +768,7 @@ function lembrarRecusaDeTamanho(campo: string): void {
  * lembrar de repassar o aviso, e uma chamada recusada por OUTRO motivo descarta o aviso (não gravou nada, nada a avisar).
  */
 let avisosDeTamanhoPendentes: string[] = []
-function avisarTamanho(campo: string, n: number, limite: number): void {
+export function avisarTamanho(campo: string, n: number, limite: number): void {
   avisosDeTamanhoPendentes.push(
     `"${campo}" passou ${n - limite} caracteres do teto de ${limite} (veio com ${n}) — aceito desta vez, dentro da folga de 10%; da próxima vez mire em ${Math.floor(limite * 0.85)}.`
   )
@@ -852,7 +844,7 @@ function recusaDeMinimo(
  * mensagem que `recusaDeLimite`/`recusaDeMinimo` já formatam — só que como
  * texto normal, não como erro de schema.
  */
-function validarTetos(
+export function validarTetos(
   input: Record<string, unknown>,
   tetos: Record<string, readonly [minimo: number, maximo: number, comoConsertarMin?: string, comoConsertarMax?: string]>
 ): string | null {
@@ -957,7 +949,7 @@ const campoContrato = z
   )
 
 /** Esta atividade precisa da declaração de contrato? Desenvolvimento, num projeto com vários repositórios (`ehMultiRepo`). */
-function exigeContrato(opts: { projeto: Parameters<typeof ehMultiRepo>[0] }, a: Pick<Atividade, 'tipo'>): boolean {
+export function exigeContrato(opts: { projeto: Parameters<typeof ehMultiRepo>[0] }, a: Pick<Atividade, 'tipo'>): boolean {
   return a.tipo === 'desenvolvimento' && ehMultiRepo(opts.projeto)
 }
 
@@ -1001,7 +993,7 @@ function notaDoFluxoComAgentes(a: Pick<Atividade, 'agente'>): string {
  * O gate da declaração: valida o `contrato` contra a ficha (`validarContrato`), contra as procuras que rodaram NESTA atividade,
  * e — passando — grava no estado e no `SPEC.md`. Recusado, nada é gravado.
  */
-function declararContrato(
+export function declararContrato(
   opts: { projeto: { repositorios?: RepositorioDoProjeto[] } },
   atividades: AtividadeService,
   bruto: unknown,
@@ -1016,7 +1008,7 @@ function declararContrato(
  * O contrato como vai ao `spec.json`. Só o que nasceu na PO e ficou a confirmar (`confirmarPelaArquiteta`) leva as marcas, `nasceEm` e os
  * consumidores: o fluxo sem PO continua gravando `{ muda, oQue }` como sempre.
  */
-function contratoParaOSpecJson(c: ContratoDaSpec): NonNullable<Parameters<typeof montarSpecJson>[1]['contrato']> {
+export function contratoParaOSpecJson(c: ContratoDaSpec): NonNullable<Parameters<typeof montarSpecJson>[1]['contrato']> {
   return {
     muda: c.muda,
     ...(c.oQue ? { oQue: c.oQue } : {}),
@@ -1035,7 +1027,7 @@ function contratoParaOSpecJson(c: ContratoDaSpec): NonNullable<Parameters<typeof
  * A Arquiteta completou o contrato que a PO deixou a confirmar: o `spec.json` (a passagem para o techlead e a QA) deixa de dizer
  * `pendenteDeConsumidores` e ganha `nasceEm` e `consumidores`. Atividade sem `spec.json` (anterior ao G.29): nada a atualizar.
  */
-function completarContratoNoSpecJson(pasta: string, c: ContratoDaSpec): string {
+export function completarContratoNoSpecJson(pasta: string, c: ContratoDaSpec): string {
   const atual = lerSpec(pasta)
   if (!atual.ok) return ''
   const r = escreverSpec(pasta, { ...atual.valor, contrato: contratoParaOSpecJson(c) })
@@ -1061,7 +1053,7 @@ const partirDeSchema = z
  * na mensagem (a mesma razão de `DESCRICAO_FRASE_PARA_O_JEAN` ser um texto
  * único).
  */
-function problemaFraseParaOJean(fraseParaOJean: string): string | null {
+export function problemaFraseParaOJean(fraseParaOJean: string): string | null {
   return validarTetos(
     { fraseParaOJean },
     {
@@ -1079,7 +1071,7 @@ function problemaFraseParaOJean(fraseParaOJean: string): string | null {
  * AK: o que entrou no `SPEC.md` depois do ok, sem a seção do contrato (`## <TITULO_DA_SECAO_DO_CONTRATO> (hh:mm)`), que o
  * gate do plano mostra à parte. `tinhaContrato` diz se havia uma; `resto` é o que sobra para o bloco "a SPEC mudou".
  */
-function semASecaoDoContrato(mudou: string): { resto: string; tinhaContrato: boolean } {
+export function semASecaoDoContrato(mudou: string): { resto: string; tinhaContrato: boolean } {
   const titulo = `## ${TITULO_DA_SECAO_DO_CONTRATO}`
   if (!mudou.includes(titulo)) return { resto: mudou, tinhaContrato: false }
   const blocos = mudou.split(/^(?=## )/m)
@@ -1110,12 +1102,6 @@ export type SpecDoGate = {
   perguntas?: PerguntaDaSpecNoGate[]
 }
 
-/** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
-const MAXIMO_ITENS_DISCOVERY = 10
-/** `aprovar_spec`: o teto de um item de qualquer lista do cartão. */
-const LIMITE_ITEM_SPEC_DO_GATE = TETOS_DOS_AGENTES.itemDaSpecNoGate
-/** `aprovar_plano` (D5): quanto do "a SPEC mudou depois do seu ok" vai no gate; o resto fica no SPEC.md. */
-const LIMITE_SPEC_MUDOU_NO_GATE = 4000
 
 /**
  * A SPEC do gate em prosa — o `texto` da pergunta, para quem lê por outro
@@ -2723,7 +2709,7 @@ function pastaWorktree(home: string, numero: number): string {
  * bastante para `feat/<slug-longo>` e curto o bastante para não ser um jeito
  * de esconder outra coisa dentro do nome.
  */
-function validarNomeDeBranch(branch: string): string | null {
+export function validarNomeDeBranch(branch: string): string | null {
   const b = branch.trim()
   if (!b) return 'nome vazio'
   if (b.length > 200) return `nome longo demais (${b.length} caracteres, limite 200)`
@@ -3694,7 +3680,7 @@ export function repositoriosDaOrigem(projeto: ProjetoDaArquiteta, origens: reado
  * atividade só como reserva (SPEC sem a seção, ou ilegível). Decisão do Jean (2026-10-26, bloco 5): depois de uma
  * devolução a SPEC revisada pode ter um objetivo novo, e o cartão lia `a.objetivo` — ele aprovaria o velho.
  */
-function objetivoParaOCartao(a: Atividade): string {
+export function objetivoParaOCartao(a: Atividade): string {
   try {
     const doDisco = extrairObjetivoDaSpec(readFileSync(join(a.pasta, ARQUIVO_SPEC), 'utf8'))
     if (doDisco) return doDisco
@@ -3984,7 +3970,7 @@ function gravarProvaDaPublicacao(pastaDaProva: string | null, bloco: string): bo
  * `navegador.json` é o PREVIEW VIVO desta atividade — e só a pasta dele, não a porta inteira (a 47840 da VPS é a plataforma).
  * Entrada no formato de `hostPermitido`: `host:porta/prefixo/`. Sem preview de pé, nada.
  */
-function hostsDoPreviewVivo(pastaDaAtividade: string): string[] {
+export function hostsDoPreviewVivo(pastaDaAtividade: string): string[] {
   try {
     const p = previewDePe(pastaDaAtividade)
     if (!p) return []
@@ -6270,7 +6256,7 @@ function previewAtivoDaAtividade(pastaDaAtividade: string): PreviewAtivo | null 
 }
 
 /** D1: a atividade "tem preview" para o aviso do plano — o projeto declara `preview.json`, ou já há `preview-ativo.json` na pasta. */
-function projetoTemPreview(opts: OpcoesArquiteta, pastaDaAtividade: string): boolean {
+export function projetoTemPreview(opts: OpcoesArquiteta, pastaDaAtividade: string): boolean {
   try {
     if (lerConfigPreview(opts.projeto.pasta)) return true
   } catch {
@@ -6412,7 +6398,7 @@ const TETO_DA_PROVA = 8000
  * Os repositórios onde a branch da atividade vai nascer e que estão com mudança não commitada — conferidos ANTES do cartão do plano
  * (02/11). `null` = todos limpos (ou a atividade não cria branch: sem ambiente, numa pasta só).
  */
-function arvoresSujasAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): string | null {
+export function arvoresSujasAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): string | null {
   const alvos: { nome: string; pasta: string }[] = ehMultiRepo(opts.projeto)
     ? [...new Set(a.fases.map((f) => f.repositorio).filter((r): r is string => !!r))]
         .map((nome) => repositorioPorNome(opts.projeto, nome))
@@ -8380,6 +8366,46 @@ export function criarFerramentasArquiteta(
       return null
     }
   }
+  // 15/11 (foco 7.1): o que `aprovar_spec`, `definir_fases` e `aprovar_plano` usam do fecho, passado a `agentes/ferramentas-*.ts`.
+  const camposDosGates: CamposDosGates = { contrato: campoContrato, conferencia: campoConferencia, fraseParaOJean: campoFraseParaOJean, renomearBranch: campoRenomearBranch }
+  const ganchosDosGates: GanchosDosGates = {
+    opts,
+    atividades,
+    texto,
+    erro,
+    papelDaPerna,
+    ondeAPoOlhaAExperiencia,
+    loginsDaFicha,
+    primeiraVez,
+    comSituacional,
+    tetoComFolga,
+    avisarTamanho,
+    problemaFraseParaOJean,
+    exigeContrato,
+    declararContrato,
+    objetivoParaOCartao,
+    contratoParaOSpecJson,
+    preparoDaConferencia,
+    textoDaSpecNoGate,
+    textoDaDevolucaoDoChat,
+    fluxoComAgentes,
+    lerClaudeMdDoRepositorio,
+    recusaDosComandosDeAmbienteDoPlano,
+    arquivosCitados,
+    consultasAoAmbienteQueChegaram,
+    fasesQueFiltramPorBancoSemMedida,
+    projetoTemPreview,
+    renomearBranchDaAtividade,
+    validarNomeDeBranch,
+    validarTetos,
+    procurarConsumidoresPelaPlataforma,
+    hostsDoPreviewVivo,
+    completarContratoNoSpecJson,
+    semASecaoDoContrato,
+    arvoresSujasAntesDoPlano,
+    avisoDePublicacaoNoOk,
+    criarBranchDaAtividade
+  }
   const ganchosDaDecisaoDeTeste = {
     pastaDaFase: pastaDaFaseDe,
     extras: (pasta: string) => comandosDeTesteDaAtividade(opts, atividades, pasta),
@@ -9262,202 +9288,8 @@ export function criarFerramentasArquiteta(
       tool(
         'definir_fases',
         'Grava o PLANO da atividade ativa, substituindo o que houver. Para corrigir poucos campos depois (uma recusa de forma, um texto), use ajustar_plano, que manda só o que muda. Recusa antes do ok do Jean na SPEC (aprovar_spec) — salvo SPEC trivial, com spec_trivial. Recusa depois do plano aprovado — para acrescentar a um plano em execução é acrescentar_fase. Deixa a atividade em "aguardando-ok", de onde só se sai por aprovar_plano. Como cortar as fases e o que preencher em cada campo: item 2 do seu contrato. Quando a SPEC desta atividade tem critérios numerados (G.28 §3 E5), toda fase precisa de "atende" — recusa fase sem o campo, e recusa citar um "Cn" que não existe na SPEC; critério que nenhuma fase atende não recusa, só avisa no retorno, para você reler antes do gate.' + ACRESCIMO_DEFINIR_FASES,
-        {
-          fases: z
-            .array(
-              z.object({
-                nome: z
-                  .string()
-                  .min(2)
-                  .describe('Nome curto da fase, ex.: "Criar o componente de formulário".'),
-                instrucao: z
-                  .string()
-                  .min(10)
-                  .describe(
-                    'Instrução completa e atômica para o executor — o QUE fazer e COMO entregar, não o porquê.'
-                  ),
-                teste: z
-                  .string()
-                  .min(10)
-                  .describe(
-                    'COMO saber que esta fase passou: o comando ou a observação concreta, e o que na saída significa passou versus falhou. Nada de "verificar se funcionou" — algo que você mesma consiga julgar com observar_projeto. Liste os CASOS (entrada → o que sai), não só "a suíte passa": é o que o techlead confere no diff.'
-                  ),
-                depende: z
-                  .array(z.number().int().min(1))
-                  .describe(
-                    'Numeros das fases que precisam estar OK antes desta comecar. Lista VAZIA significa que ela nao depende de nada e pode rodar EM PARALELO — o que e uma afirmacao sua sobre o trabalho, e verificavel: se duas fases declaradas independentes colidirem no merge, o plano estava errado. Na duvida, declare a dependencia; serializar demais custa tempo, paralelizar de menos nao custa nada. Duas fases que mexem no mesmo arquivo NUNCA sao independentes. No plano inicial, o numero da fase e a posicao dela nesta lista.'
-                  ),
-                repositorio: z.string().optional().describe('Em qual REPOSITÓRIO a fase trabalha — obrigatório quando o projeto tem vários (ver "Repositórios deste projeto" no seu contrato), recusado quando tem uma pasta só. O executor roda dentro dele, o teste da fase roda nele e os comandos de teste aceitos são os do ambientes.json dele. Uma fase, um repositório: trabalho que cruza dois vira duas fases. "projeto" é a PASTA-RAIZ do projeto (que não é repositório): sem branch nem commit ali. Use para a .IA e o CLAUDE.md da raiz (com documentacao: true) e para prova ou consulta que não muda repositório nenhum — script descartável na pasta da atividade (`~/atividades/<slug>/`; o executor não escreve em /tmp).'),
-                documentacao: z.boolean().optional().describe('Fase de DOCUMENTAÇÃO: a única que pode escrever em `docs/.IA` e no `CLAUDE.md`/`AGENTS.md` (o envelope recusa nas outras). SÓ em atividade de tipo `documentacao` (cujo objetivo É a `.IA`: onboarding, destilar). Em qualquer outra a documentação NÃO é fase: é da arquiteta, no fechamento (`documentar`, decisão 9 do Jean), e a ferramenta recusa a fase. Fase de código nunca leva isto.'),
-                medicao: z.boolean().optional().describe('Fase de MEDIÇÃO: o dev SÓ roda o comando do campo teste e relata os números, sem tocar em arquivo (ex.: a linha de base da suíte que o Jean pediu).'),
-                tipo: z.enum(['ambiente']).optional().describe('"ambiente": fase SEM executor. O trabalho é seu, nas ferramentas de ambiente (consultar_ambiente, publicar_no_ambiente, executar_no_ambiente, enviar_ao_ambiente), ou do Jean com você (uma prova no navegador, com o roteiro e a resposta dele por perguntar_ao_jean). executar_fase só a marca em curso e devolve a instrução para você cumprir; marcar_fase fecha com a evidência que você colheu (a observação conta por essas ferramentas e pela resposta do Jean). Sem repositório, sem review de fase. Use quando o trabalho é publicar, conferir ou provar em homologação — nunca invente fase de executor só para ter fase.'),
-                atende: z
-                  .union([z.array(z.string()), z.string()])
-                  .optional()
-                  .describe(
-                    'G.28 §3 E5 — quais critérios (os `Cn` de "Como saber que ficou certo" da SPEC desta atividade) esta fase deixa OBSERVÁVEL, ex.: ["C1", "C3"]. [] é "nada" (o texto "nada" também vale) — só para fase de infraestrutura, cujo porquê vai na `instrucao`. Obrigatório quando a SPEC desta atividade tem critérios numerados, EXCETO em fase de documentação ou de AMBIENTE (sem executor), que podem omitir o campo (vale []). Recusa citar um que não existe; critério sem fase nenhuma só AVISA, não recusa. Sem critério nenhum na SPEC, o campo é ignorado.'
-                  ),
-                comoProvar: z
-                  .string()
-                  .optional()
-                  .describe('G.29 — como a QA prova o que esta fase entrega, em passos que não dependem de ler o código ("abrir /sobre e ver a versão"; "GET /api/versao devolve 200 com o campo web"). Escreva quando a fase deixa observável um critério de tela ou API. Vai para o plano.json e para a fase.'),
-                padroes: z
-                  .array(z.string())
-                  .optional()
-                  .describe(`G.29 melhorias por agente, bloco 1 — as convenções do projeto que ESTA fase segue, cada uma com a fonte: "CLAUDE.md: todo comando novo entra na linha de uso de bin/tarefa.js", "docs/.IA/decisoes/0003-camadas.md: domínio sem I/O", "como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs". Até ${TETOS_DOS_AGENTES.padroesPorFase} itens de ${TETOS_DOS_AGENTES.padrao} caracteres. OBRIGATÓRIO (não vazio) em fase de atividade de desenvolvimento quando o repositório da fase tem CLAUDE.md ou uma .IA com conteúdo, salvo fase de ambiente ou de documentação; "nenhum: <porquê>" é aceito e fica registrado. É o que o dev lê ("confira antes de dizer pronto") e o techlead cobra (julgar_fase, padroes_conferidos). Vai para o PLAN.md e para o plano.json.`)
-              })
-            )
-            .min(1),
-          qa: z
-            .object({
-              exigida: z.boolean().optional().describe('true: a QA prova os critérios de tela/API depois das fases; false: o review final é o único veredito (exige "motivo"). Omitido: a ferramenta calcula.'),
-              motivo: z.string().optional().describe('Obrigatório com exigida: false (ex.: "só código, sem tela nem API alcançável").'),
-              // 08/11 (decisão do Jean): a QA no desenho do dev — Haiku 5.5 executa o roteiro e relata; Sonnet 5.5 só com motivo.
-              // 11/11 (7.3): o Sonnet passa a valer com qualquer motivo e é o padrão a partir de 6 critérios de tela (decidirModeloDaQa).
-              modelo: z.enum(['claude-haiku-5-5', 'claude-sonnet-5-5']).optional().describe('O modelo da QA. Sem este campo: Sonnet 5.5 quando a SPEC tem 6 ou mais critérios de tela, Haiku 5.5 abaixo disso. claude-sonnet-5-5 pedido aqui vale com motivo_do_modelo (uma frase com o que torna a prova difícil: roteiro longo, várias telas, massa a criar, relatório a ler) — em dúvida, peça o Sonnet: o que importa é o tempo, e o Haiku errando em série custa rodadas e cartões ao Jean (7.3, 11/11). Vai no plano.json (qa.modelo), que a ponte lê.'),
-              motivo_do_modelo: z.string().optional().describe('Obrigatório com modelo claude-sonnet-5-5: uma frase com o que torna esta prova difícil (roteiro longo em várias telas, massa a criar e apagar, recarga, relatório/PDF/log a ler, cálculo). Fica registrado.')
-            })
-            .optional()
-            .describe('G.29 — a decisão sobre a QA. Sem este campo a ferramenta CALCULA: exigida se algum critério da SPEC tem provaPor tela ou api e a ficha declara onde a QA prova, e o modelo é o Sonnet 5.5 com 6 ou mais critérios de tela (Haiku 5.5 abaixo). Informe para FORÇAR `exigida: false` com o motivo, ou para pedir o Sonnet 5.5 com motivo_do_modelo num roteiro curto que ainda assim é difícil.'),
-          teste_final: z
-            .string()
-            .min(10)
-            .refine(
-              (s) => !ehMarcadorDeIndefinicao(s),
-              'não é "como saber que a atividade terminou" — é o campo em branco fingindo de preenchido. Se você ainda não sabe dizer, o corte do trabalho não acabou; leve a dúvida para o gate, não deixe o campo assim.'
-            )
-            .describe(
-              'COMO saber que a ATIVIDADE INTEIRA terminou — não a soma dos testes das fases, e sim a verificação de ponta a ponta que confirma que o objetivo da SPEC foi entregue. É o que você roda ou observa depois da última fase para dizer "pronto". "_a definir_", "a combinar" e equivalentes são recusados: se você não sabe responder, o corte não acabou.'
-            ),
-          criterios_aceite: z
-            .string()
-            .min(10)
-            .refine(
-              (s) => !ehMarcadorDeIndefinicao(s),
-              'não é um critério de aceite — é o campo em branco fingindo de preenchido. Se você ainda não sabe dizer, o corte do trabalho não acabou; leve a dúvida para o gate, não deixe o campo assim.'
-            )
-            .describe(
-              'O que o Jean está aprovando quando aprova este plano: o resultado que precisa ser verdade para a atividade valer como entregue — não repita os testes das fases, diga o que ele vai cobrar depois. "_a definir_", "a combinar" e equivalentes são recusados pelo mesmo motivo do `teste_final`.'
-            ),
-          escopo_de_teste: z
-            .string()
-            .optional()
-            .describe(
-              'O que a fase de teste (o review final) vai rodar, e POR QUÊ — obrigatório em desenvolvimento. Os testes da área do produto que a atividade muda (arquivos ou --filter, e o mapa de testes do projeto, se houver) mais a suíte de arquitetura; a suíte inteira só quando a mudança atravessa o sistema, dizendo por quê. O Jean aprova isto junto com o plano, e o review final roda exatamente isto.'
-            ),
-          spec_trivial: z
-            .boolean()
-            .optional()
-            .describe(
-              `SPEC e plano num ok só: em atividade de investigação, verificação, documentação ou desenvolvimento pequeno (o tipo declarado em iniciar_atividade), sempre que a SPEC já tem critérios; nas outras, só com até ${MAXIMO_CRITERIOS_SPEC_TRIVIAL} critérios e nenhuma decisão sua sobre a SPEC. O plano é gravado sem aprovar_spec e a SPEC vai junto no gate do plano.`
-            ),
-          branch: campoRenomearBranch
-        },
-        (definirFasesCore = async ({ fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch, qa }) => {
-          // Bloco 6: o nome é conferido antes de gravar o plano (inválido não deixa efeito); a troca vem depois, com o plano gravado.
-          if (branch !== undefined) {
-            const invalido = validarNomeDeBranch(branch)
-            if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
-          }
-          // G.29 melhorias por agente, bloco 1: os tetos dos `padroes` de cada fase (6 itens de 200 caracteres), com a recusa
-          // reparadora; a obrigatoriedade do campo (repositório com CLAUDE.md/.IA) é do serviço, que conhece a pasta da fase.
-          for (const [i, f] of fases.entries()) {
-            const dosPadroes = problemaDosPadroes(validarTetos, f.padroes, `fases[${i}]`)
-            if (dosPadroes) return erro(dosPadroes)
-          }
-          // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
-          const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
-          if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
-          // 07/11 (REIN, aceite da 6.2): comando de servidor que a guarda barraria é recusado aqui, não na execução.
-          const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases)
-          if (doServidor) return erro(`plano recusado, nada foi gravado:\n${doServidor}`)
-          // PENDENCIAS-V3 1.6 (rodada 1, 28/10): fase que filtra por campo e valor de banco sem o banco ter sido medido nesta atividade —
-          // o plano mandou `versao = 3` e as 36 pendências reais do teste05 eram `versao = 1`; nem a QA nem o review pegariam.
-          const semMedidaDoBanco = fasesQueFiltramPorBancoSemMedida(fases, atividades.obterAtiva())
-          if (semMedidaDoBanco) return erro(`plano recusado, nada foi gravado:\n${semMedidaDoBanco}`)
-          // Avaliação de 30/10 (C8, Arquiteta do plano): `comoProvar` que cita um registro concreto ("OS 17", "id 123") sem nenhum
-          // consultar_ambiente que chegou ao servidor nesta atividade — a OS 17 da sexta atividade não tinha temp_osn. Só com ambiente declarado
-          // (é lá que a massa mora e é por lá que se confere), como a regra 1.6 do banco medido.
-          {
-            const ativaParaMassa = atividades.obterAtiva()
-            if (ativaParaMassa?.ambiente && consultasAoAmbienteQueChegaram(ativaParaMassa.pasta) === 0) {
-              const comMassa = fasesComMassaConcreta(fases)
-              if (comMassa.length) return erro(recusaDeMassaSemConsulta(comMassa, ativaParaMassa.ambiente))
-            }
-          }
-          // Decisão 9 do Jean (G29, 27/10): documentação NÃO é fase — a Arquiteta a faz no fechamento, por `documentar`. Exceção: a atividade
-          // cujo objetivo É a documentação (tipo `documentacao`, onboarding), que segue com fases `documentacao: true`. Na atividade de 27/10 a
-          // fase 12 "README" prendeu a execução (duas triagens, 15 minutos) por um problema que uma sessão de documentação resolve em segundos.
-          if (fluxoComAgentes() && atividades.obterAtiva()?.tipo !== 'documentacao') {
-            const soDoc = recusaDeFasesSoDeDocumentacao(fases, arquivosCitados)
-            if (soDoc) return erro(`plano recusado, nada foi gravado:\n${soDoc}`)
-          }
-          // G.29: a QA. Calculada do `spec.json` (o `provaPor` de cada critério) e da ficha (há onde provar?); a recusa vem antes de gravar.
-          const ativaAgora = atividades.obterAtiva()
-          if (!ativaAgora) return erro('sem atividade ativa')
-          const spec = lerSpec(ativaAgora.pasta)
-          if (!spec.ok) return erro(spec.erro)
-          // G29 melhorias por agente, item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): fase que deixa observável critério de tela ou API
-          // precisa dizer COMO a QA o prova. Na atividade de 27/10 o `comoProvar` ficou vazio e a QA teria improvisado o roteiro. Sem PO (tudo
-          // `codigo`) nada muda. Recusa reparadora ANTES de gravar.
-          // PENDENCIAS-V2 item 5: em critério de TELA o `comoProvar` traz a rota (ou URL) e, com mais de um login na ficha, o login.
-          // D1: numa atividade com preview, "preview" é login válido no comoProvar (o item 5 exige citar um login quando a ficha tem mais de um).
-          const temPreview = projetoTemPreview(opts, ativaAgora.pasta)
-          const loginsDoComoProvar = [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])]
-          const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar })
-          if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
-          const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
-          if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
-          // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
-          const avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, spec.valor, { temPreview, logins: loginsDaFicha() })
-          // PENDENCIAS-V2 item 6 (REIN 27/10: o CLAUDE.md do Web exigia `conferir:telas` para .vue, o plano não o tinha nos padroes e o
-          // revisor o cobrou em vez de rodar): AVISO, não recusa — a linha do CLAUDE.md vai na resposta para ela corrigir antes do gate.
-          const avisosDoClaudeMd = avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados)
-          // Itens 11 e 12: o aviso do corte (fase por entrega, não por camada) e os grupos que podem rodar juntos. PENDENCIAS-V2 item 14 (28/10):
-          // com vários repositórios o grupo é "repositórios distintos e sem dependência" (cada fase roda na pasta do seu repositório, sem worktree).
-          // FLUXO-V3 §3 (30/10): o corte por entrega é RECUSA (teto de fases de código por porte: 2/3/5), e a fase só de pontos de
-          // prova não existe à parte. O aviso de 27/10 (`avisoDoCorteDoPlano`) ficou para a atividade antiga, sem porte declarado.
-          const recusaDoCorte = recusaDoCorteDoPlano(fases, ativaAgora.porte)
-          if (recusaDoCorte) return erro(recusaDoCorte)
-          const soPontosDeProva = faseSoDePontosDeProva(fases)
-          if (soPontosDeProva) return erro(recusaDeFaseSoDePontosDeProva(soPontosDeProva))
-          const avisoDoCorte = ativaAgora.porte ? null : avisoDoCorteDoPlano(fases.length, ativaAgora.porte)
-          const paralelo = ehMultiRepo(opts.projeto)
-            ? { grupos: gruposEntreRepositorios(fases.map((f, i) => ({ numero: i + 1, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio }))), avisos: [] as string[] }
-            : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
-          // BF (1.31) exigia aqui uma FASE de build; desde o FLUXO-V3 F2 (30/10) o build é um PASSO do plano de publicar_no_ambiente
-          // (roda nesta VPS, na pasta do repositório) — a guarda mora no handler de publicar_no_ambiente, e o plano não ganha fase para isso.
-          const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
-          if (!r.ok) return erro(r.mensagem)
-          // PENDENCIAS-V2 K (rodada 0): o critério de documentação (C6) não é fase por desenho — sai do "sem fase" e ganha a linha do `documentar`.
-          const mensagemDoPlano = ajustarAvisoDeCriteriosSemFase(r.mensagem, criteriosDeDocumentacao(spec.valor))
-          // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
-          const gravada = atividades.obterAtiva()
-          const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
-          const avisosDePlano = avisosDoPlano(fases)
-          // 15/11 (foco 1.1): o ensaio é cobrado no aprovar_plano; aqui só o aviso antecipado, para ela rodar a chamada antes de pedir o ok.
-          const semEnsaio = criteriosDeApiSemLinhaDeEnsaio(fases, spec.valor)
-          if (semEnsaio.length) avisosDePlano.push(`${semEnsaio.join(', ')} (api) sem a linha "ensaio: <MÉTODO> <rota> → <status>" no comoProvar: rode a primeira chamada do roteiro (chamar_api, ou ler_legado) e cole o status; o aprovar_plano recusa sem ela.`)
-          // REIN 27/10: o contrato que a PO deixou a confirmar ainda é da Arquiteta — AVISA aqui (o plano pode ser gravado antes de procurar), a trava é aprovar_plano.
-          const avisoDoContratoPendente =
-            ativaAgora.contrato?.pendenteDeConsumidores === true && exigeContrato(opts, ativaAgora)
-              ? '\n⚠ o contrato da SPEC está pendente: a PO não procura consumidores. Rode `procurar_consumidores` com o nome inteiro do que muda' + (ativaAgora.contrato.oQue ? ` ("${ativaAgora.contrato.oQue}")` : '') + ' e declare o `contrato` completo em `aprovar_plano` — sem ele o plano não vai ao Jean.'
-              : ''
-          const notaDoPlano =
-            `\n\nQA: ${decisaoDeQa.qa.exigida ? 'EXIGIDA' : 'não exigida'} — ${decisaoDeQa.qa.motivo ?? ''}.` +
-            (decisaoDeQa.qa.exigida ? ` Modelo da QA: ${decisaoDeQa.qa.modelo ?? 'claude-haiku-5-5'}${decisaoDeQa.qa.motivoDoModelo ? ` (${decisaoDeQa.qa.motivoDoModelo})` : ' (padrão)'}.` : '') +
-            avisoDoContratoPendente +
-            (plano && !plano.ok ? `\n⚠ plano.json NÃO foi gravado: ${plano.erro}` : '') +
-            (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
-            (avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : '') +
-            (avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : '') +
-            (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
-            (paralelo.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(paralelo.grupos)} (sem arquivo citado em comum e sem dependência entre si; o techlead os roda com executar_fases).` : '') +
-            (paralelo.avisos.length ? `\n${paralelo.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')
-          if (branch === undefined) return texto(`${mensagemDoPlano}${notaDoPlano}`)
-          const troca = renomearBranchDaAtividade(opts, atividades, branch)
-          return troca.ok ? texto(`${mensagemDoPlano}${notaDoPlano}\n\n${troca.mensagem}`) : erro(`O plano foi gravado, mas o nome da branch não mudou: ${troca.mensagem}\n\n${mensagemDoPlano}${notaDoPlano}`)
-        }) && comRascunho
+        esquemaDefinirFases(camposDosGates),
+        (definirFasesCore = (args) => definirFases(ganchosDosGates, args)) && comRascunho
       ),
 
       tool(
@@ -9844,535 +9676,15 @@ export function criarFerramentasArquiteta(
       tool(
         'aprovar_spec',
         'Leva a SPEC ao Jean e ESPERA — o ok dele no entendimento ANTES de existir plano (docs/PLANO-GATE-SPEC.md). A chamada fica parada até ele responder. Aprovada, definir_fases passa a aceitar; devolvida, o comentário dele vai literal para o SPEC.md e você volta ao discovery, revisa a SPEC (registrar_atividade) e pede de novo — quantas vezes precisar. O objetivo e os critérios C1…Cn saem do disco (a SPEC precisa ter critérios numerados); você preenche o escopo, as decisões e o resumo do discovery. Não existe em /exec-spec nem /exec-plan (a SPEC é do Jean). Item 1 do seu contrato.' + ACRESCIMO_APROVAR_SPEC + ACRESCIMO_APROVAR_SPEC_DA_PO,
-        {
-          dentro: z
-            .array(z.string())
-            .describe('O escopo: o que a atividade vai mudar, um item por linha, curto.'),
-          fora: z
-            .array(z.string())
-            .describe('O que fica de fora DE PROPÓSITO, um item por linha. Tirar algo do escopo por conta própria também é decisão: diga aqui e em "decisoes". ["nada"] se nada fica de fora.'),
-          decisoes: z
-            .array(z.string())
-            .describe(
-              'O campo mais importante deste gate: cada gap que você resolveu SEM perguntar, um por item, na forma "escolhi X em vez de Y, porque Z" — sobretudo os de escopo (rota pública ou autenticada, manter ou tirar algo que existe, uma fase de review a mais). É aqui que ele confirma ou troca antes de o plano nascer em cima disso. ["nada"] só quando a SPEC é literalmente o que ele pediu.'
-            ),
-          discovery_lido: z
-            .array(z.string())
-            .describe(`O que você leu para chegar à SPEC, AGRUPADO (pastas, arquivos-chave, a .IA) — até ${MAXIMO_ITENS_DISCOVERY} itens, não a lista de cada leitura.`),
-          discovery_nao_verificado: z
-            .array(z.string())
-            .describe('O que você NÃO conseguiu confirmar e está tomando como premissa, um por item. ["nada"] se tudo foi verificado — mas o campo é sempre preenchido.'),
-          contrato: campoContrato,
-          criterios_prova: z
-            .array(
-              z.object({
-                id: z.string().describe('O critério da SPEC: C1, C2…'),
-                provaPor: z.enum(['tela', 'api', 'codigo']).describe('tela: a QA abre o sistema e confere; api: a QA chama o endpoint; codigo: só se prova lendo o código (fica para o review final).')
-              })
-            )
-            .optional()
-            .describe('G.29 — por onde se prova CADA critério (por alguém que não leu o código). Obrigatório quando a atividade tem PO (tipo e porte que não dispensam a PO): um item por critério. Sem PO é opcional (assume "codigo" e avisa). É o que decide se a QA existe.'),
-          perguntas: z
-            .array(
-              z.object({
-                id: z.string().min(1).max(20).describe('Um identificador curto e único ("p1", "filtro"): a resposta do Jean volta por ele.'),
-                texto: z.string().min(10).max(TETOS_DOS_AGENTES.perguntaDaSpec).describe('A pergunta, em prosa curta, com o contexto mínimo para ele responder no cartão.'),
-                opcoes: z
-                  .array(
-                    z.object({
-                      rotulo: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).describe('O texto do botão.'),
-                      porque: z.string().min(10).max(TETOS_DOS_AGENTES.porqueDaOpcao).describe('Por que esta é uma opção razoável — a legenda do botão.')
-                    })
-                  )
-                  .min(2)
-                  .max(5)
-                  .describe('De 2 a 5 caminhos, como em perguntar_ao_jean.'),
-                recomendacao: z.string().min(2).max(TETOS_DOS_AGENTES.rotuloDaOpcao).optional().describe('O "rotulo" (idêntico) da opção que você recomenda — a que você já tomou na SPEC.')
-              })
-            )
-            .max(3)
-            .optional()
-            .describe('PENDENCIAS-V2 item 15 — até 3 perguntas que NÃO travam a SPEC (você já decidiu, com recomendação; o Jean confirma ou troca no mesmo clique do gate). Vão em spec.perguntas do cartão; as respostas voltam nesta ferramenta como respostas { id: texto }. O que trava a SPEC é perguntar_ao_jean, antes.'),
-          conferencia: campoConferencia,
-          fraseParaOJean: campoFraseParaOJean
-        },
-        async ({ dentro, fora, decisoes, discovery_lido, discovery_nao_verificado, contrato, fraseParaOJean, criterios_prova, perguntas: perguntasDoGate, conferencia }) => {
-          // 14/11 (ponto 5 da avaliação da semana): os problemas do pedido voltam juntos, numa recusa só. Na semana de 09/11, 15 de 27
-          // atividades tiveram duas ou mais recusas seguidas do aprovar_spec, cada uma dizendo um problema.
-          const recusas: string[] = []
-          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
-          if (problemaFrase) recusas.push(problemaFrase)
-          // Item 15: cada pergunta do gate tem id único e a recomendação aponta um rótulo de verdade (a mesma régua de `perguntar_ao_jean`).
-          if (perguntasDoGate?.length) {
-            const ids = new Set<string>()
-            for (const p of perguntasDoGate) {
-              const id = p.id.trim()
-              if (ids.has(id)) recusas.push(`perguntas: o id "${id}" se repete — cada pergunta do gate tem um id único (é por ele que a resposta volta).`)
-              ids.add(id)
-              if (p.recomendacao && !p.opcoes.some((o) => o.rotulo === p.recomendacao)) {
-                recusas.push(`perguntas["${id}"]: a recomendacao "${p.recomendacao}" não é o rótulo de nenhuma opção (${p.opcoes.map((o) => `"${o.rotulo}"`).join(', ')}) — copie o rótulo letra por letra.`)
-              }
-            }
-          }
-          const listas = { dentro, fora, decisoes, discovery_lido, discovery_nao_verificado }
-          for (const [campo, lista] of Object.entries(listas)) {
-            const itens = (Array.isArray(lista) ? lista : []).map((s) => String(s).trim()).filter(Boolean)
-            if (itens.length === 0) {
-              recusas.push(`"${campo}" veio vazio — escreva ao menos um item (["nada"] por extenso, quando for o caso).`)
-            }
-            for (const s of itens) if (s.length > LIMITE_ITEM_SPEC_DO_GATE && s.length <= tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE)) avisarTamanho(`${campo}[]`, s.length, LIMITE_ITEM_SPEC_DO_GATE)
-            const longo = itens.findIndex((s) => s.length > tetoComFolga(LIMITE_ITEM_SPEC_DO_GATE))
-            if (longo >= 0) {
-              recusas.push(`"${campo}[${longo}]" tem ${itens[longo].length} caracteres; o limite de um item é ${LIMITE_ITEM_SPEC_DO_GATE} — é um cartão, não a SPEC: o detalhe já está no SPEC.md.`)
-            }
-          }
-          const semNada = (lista: string[]) => lista.map((s) => String(s).trim()).filter((s) => s && !ehNada(s))
-          if (semNada(dentro).length === 0 && (Array.isArray(dentro) ? dentro : []).some((x) => String(x).trim())) recusas.push('"dentro" não pode ser "nada" — se a atividade não muda nada, ela não é uma atividade.')
-          if (semNada(discovery_lido).length > MAXIMO_ITENS_DISCOVERY) {
-            recusas.push(`"discovery_lido" com ${semNada(discovery_lido).length} itens; o limite é ${MAXIMO_ITENS_DISCOVERY} — agrupe por pasta ou assunto.`)
-          }
-          const impedimento = atividades.impedimentoParaOkSpec()
-          if (impedimento) recusas.push(impedimento)
-          const a = atividades.obterAtiva()
-          if (!a) return erro('sem atividade ativa')
-          // G.29 melhorias por agente, bloco 4 (itens 14, 15 e 17), SÓ na perna da PO — a Arquiteta sem PO escreve a própria SPEC e o plano
-          // junto, e não passa por estas travas. Todas ANTES de acordar o Jean: a correção custa uma volta da PO, não um cartão dele.
-          // Por quê (item da lista; a PO de 27/10 em "Arquivar tarefas" decidiu "arquivada vira um quarto estado da tarefa" depois de ler
-          // `src/` por grep): decisão da PO é de comportamento; estrutura é da Arquiteta.
-          const daPO = papelDaPerna().papel === 'po'
-          // 15/11 (foco 1.1, M1b): spec.json vindo do `escrever_spec` é a FONTE — o gate confere por ele e não relê o SPEC.md por regex.
-          // `aviso` não vazio = o SPEC.md (ou os critérios do estado) mudaram depois dele; o gate segue pelo JSON e avisa.
-          const doEscrever = specEscritaPelaFerramenta(a.pasta, a.criterios ?? [])
-          const criteriosDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, texto: c.texto })) : (a.criterios ?? [])
-          let specMd = ''
-          if (daPO) {
-            try {
-              specMd = readFileSync(join(a.pasta, ARQUIVO_SPEC), 'utf8')
-            } catch {
-              specMd = ''
-            }
-            const estrutura =
-              problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
-              (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`))
-            if (estrutura) recusas.push(estrutura)
-          }
-          // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
-          // com a declaração de contrato. Conferida ANTES de acordá-lo, como as outras recusas; a seção entra no SPEC.md já
-          // aqui, para o tamanho dele no ok (D5) incluí-la.
-          // REIN 27/10 23:57: a PO não tem procurar_consumidores — na perna dela o gate pede só `muda`, `o_que` e `confirmar_pela_arquiteta`,
-          // e grava o contrato PENDENTE para a Arquiteta completar em `aprovar_plano`. A Arquiteta sem PO segue com a regra de sempre.
-          const declarado = exigeContrato(opts, a) ? declararContrato(opts, atividades, contrato, { daPO }) : null
-          if (declarado && !declarado.ok) recusas.push(declarado.mensagem)
-          const spec: SpecDoGate = {
-            objetivo: doEscrever?.spec.objetivo ?? objetivoParaOCartao(a),
-            dentro: semNada(dentro),
-            fora: semNada(fora),
-            criterios: criteriosDaSpec,
-            decisoes: semNada(decisoes),
-            // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
-            // comportamento de hoje foi olhado, sem a PO precisar declarar.
-            lido: [
-              ...semNada(discovery_lido),
-              ...((a.leiturasDoLegado ?? []).filter((l) => l.ok).length
-                ? [`legado lido pela plataforma (ler_legado): ${[...new Set((a.leiturasDoLegado ?? []).filter((l) => l.ok).flatMap((l) => l.rotas))].slice(0, 8).join(', ')}`]
-                : [])
-            ],
-            naoVerificado: semNada(discovery_nao_verificado),
-            ...(declarado?.ok ? { contrato: declarado.contrato } : {}),
-            // Item 15 da PENDENCIAS-V2: a pergunta que não trava a SPEC vai junto no cartão — um clique em vez de dois cartões em série.
-            ...(perguntasDoGate?.length ? { perguntas: perguntasDoGate.map((p) => ({ id: p.id.trim(), texto: p.texto.trim(), opcoes: p.opcoes.map((o) => ({ rotulo: o.rotulo, porque: o.porque })), ...(p.recomendacao ? { recomendacao: p.recomendacao } : {}) })) } : {})
-          }
-          // G.29: o `spec.json` é montado ANTES de acordar o Jean — `provaPor` faltando (com PO) ou critério inventado é recusa
-          // barata; depois do ok só falta carimbar a data e gravar. Atividade de antes do G.29 (sem tipo/porte) não tem spec.json.
-          const criteriosProvaDaSpec = doEscrever ? doEscrever.spec.criterios.map((c) => ({ id: c.id, provaPor: c.provaPor })) : criterios_prova
-          const specJson = a.tipo && a.porte
-            ? montarSpecJson({ ...a, criterios: criteriosDaSpec }, {
-                objetivo: spec.objetivo,
-                dentro: spec.dentro,
-                fora: spec.fora,
-                decisoes: spec.decisoes,
-                contrato: declarado?.ok ? contratoParaOSpecJson(declarado.contrato) : a.contrato ? contratoParaOSpecJson(a.contrato) : (doEscrever?.spec.contrato ?? null),
-                criteriosProva: criteriosProvaDaSpec,
-                aprovadaEm: new Date().toISOString()
-              })
-            : null
-          if (specJson && !specJson.ok) recusas.push(specJson.erro)
-          // M1b: do que o `escrever_spec` gravou entram as decisões estruturadas, a origem e o hash do SPEC.md gerado (o ok regrava o spec.json com eles).
-          if (doEscrever && specJson?.ok) {
-            if (doEscrever.spec.decidiSozinha.length) specJson.valor.spec.decidiSozinha = doEscrever.spec.decidiSozinha
-            specJson.valor.spec.origem = 'escrever_spec'
-            if (doEscrever.spec.specMd) specJson.valor.spec.specMd = doEscrever.spec.specMd
-          }
-          // Itens 15 e 17 (perna da PO): a seção "Experiência" quando algum critério é tela/api (a QA prova o que ela descreve e o Jean a
-          // reconhece no gate); as "Perguntas para a Arquiteta" que a PO deixou em vez de decidir; e o AVISO (não recusa) de critério técnico.
-          let avisoDosCriterios = doEscrever?.aviso ?? ''
-          if (daPO && specJson?.ok) {
-            const idsDeTelaOuApi = specJson.valor.spec.criterios.filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
-            // 11/11 (7.3): regressão é da suíte — recusa antes de acordar o Jean (criteriosDeRegressaoNaTela).
-            const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)
-            if (regressao.length) recusas.push(textoDaRecusaDeRegressao(regressao))
-            let experiencia: string | null = doEscrever ? (doEscrever.spec.experiencia ?? null) : experienciaDaSpec(specMd)
-            // Com spec.json do escrever_spec a experiência já foi conferida na escrita (a mesma régua): não se relê o SPEC.md.
-            if (idsDeTelaOuApi.length && !doEscrever) {
-              const exp = avaliarExperiencia(specMd, idsDeTelaOuApi)
-              if (!exp.ok) recusas.push(exp.mensagem)
-              else experiencia = exp.texto
-            }
-            // Avaliação de 30/10 (C4, PO): 0 `ver_tela`/`chamar_api` em 4 atividades, e a SPEC afirmou coisas do produto que não eram verdade
-            // (a página 2 da GET /produtos "dá 422", desatualizado). Com critério de tela/API e nada olhado, recusa dizendo ONDE olhar; sem ficha
-            // do navegador nem API conhecida, avisa.
-            // 14/11 (ponto 6): o GET assinado no legado (`ler_legado`) também conta como olhar a experiência de hoje.
-            if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0) + (a.experienciaOlhada?.lerLegado ?? 0))) {
-              const onde = ondeAPoOlhaAExperiencia()
-              if (onde.urls.length || onde.apis.length) {
-                recusas.push(
-                  `${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você ainda não olhou a experiência nesta atividade (nenhum ver_tela nem chamar_api que deu certo). O discovery da PO é da experiência (avaliação de 30/10, C4): ` +
-                    `${onde.urls.length ? `abra a tela com ver_tela em ${onde.urls.map((u) => `\`${u}\``).join(' ou ')}${loginsDaFicha().length ? ` (entrar_como: ${loginsDaFicha().join(' | ')})` : ''}` : ''}` +
-                    `${onde.urls.length && onde.apis.length ? '; ' : ''}${onde.apis.length ? `serve um chamar_api GET em ${onde.apis.map((u) => `\`${u}\``).join(' ou ')}` : ''}. ` +
-                    'Confira o que a SPEC afirma sobre o produto de hoje e chame aprovar_spec de novo.'
-                )
-              } else
-                avisoDosCriterios += `\n\n⚠ ${idsDeTelaOuApi.join(', ')} se prova por tela ou API e você não olhou a experiência (ver_tela/chamar_api): esta atividade não tem ficha do navegador nem API conhecida, então o gate seguiu — diga em discovery_nao_verificado o que a SPEC afirma do produto sem ter visto.`
-            }
-            if (experiencia?.trim()) specJson.valor.spec.experiencia = experiencia.slice(0, TETO_DA_EXPERIENCIA_NO_SPEC_JSON)
-            const perguntas = doEscrever ? (doEscrever.spec.perguntasParaArquiteta ?? []) : perguntasParaArquitetaDaSpec(specMd)
-            if (perguntas.length) specJson.valor.spec.perguntasParaArquiteta = perguntas
-            // 15/11 (avaliação de 14/11, item H1): era `=` e apagava o aviso da experiência acima; os dois avisos seguem juntos.
-            avisoDosCriterios += textoDoAvisoDeCriterios(avisosDeCriteriosTecnicos(criteriosDaSpec))
-          }
-          if (recusas.length) {
-            const mensagem = juntarProblemas('neste pedido', recusas)
-            return erro(`${/NADA foi enviado ao Jean/i.test(mensagem) ? mensagem : `${mensagem} Nada foi enviado ao Jean.`}${doEscrever?.aviso ?? ''}`)
-          }
-          // G.29: o cartão leva o `provaPor` de cada critério (selo "tela | API | código" na plataforma) — o Jean aprova a SPEC
-          // sabendo por onde cada critério será provado. Só o que a Arquiteta DECLAROU entra: o "codigo" que `montarSpecJson` assume
-          // sem PO é premissa da ferramenta, não decisão, e um selo diria o contrário. (Já validado por `montarSpecJson` acima.)
-          const provaDeclarada = new Map((criteriosProvaDaSpec ?? []).map((p) => [p.id.trim().toUpperCase(), p.provaPor]))
-          spec.criterios = spec.criterios.map((c) => {
-            const provaPor = provaDeclarada.get(c.id.toUpperCase())
-            return provaPor ? { ...c, provaPor } : c
-          })
-          // 02/11 (testes por etapa): a SPEC como foi PROPOSTA ao Jean, gravada antes do cartão. O `spec.json` só nasce no ok — e uma
-          // rodada de teste que para na SPEC (`ate: spec`) fecha com o cartão aberto, sem ok: o `medir` lê esta para conferir a SPEC.
-          if (specJson?.ok) {
-            try {
-              writeFileSync(join(a.pasta, 'spec-proposta.json'), `${JSON.stringify(specJson.valor.spec, null, 2)}\n`, 'utf8')
-            } catch {
-              // só registro: sem ele o medir cai no spec.json, como antes
-            }
-          }
-          // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
-          const conf = preparoDaConferencia(a, 'gate-spec', conferencia, daPO ? 'a PO' : 'a Arquiteta')
-          if (!conf.ok) return erro(conf.mensagem)
-          const resposta = await opts.perguntar({
-            tipo: 'gate-spec',
-            natureza: 'aprovacao',
-            rotulo: 'Aprovação · SPEC',
-            texto: textoDaSpecNoGate(spec),
-            frase: fraseParaOJean,
-            spec,
-            ...conf.campos
-          })
-          if (resposta.porChat) {
-            atividades.registrarConferenciaDoChat('gate-spec', resposta.texto)
-            return texto(textoDaDevolucaoDoChat('aprovar_spec', resposta.texto))
-          }
-          atividades.registrarConferenciaDoChat('gate-spec', null)
-          // Item 15: as respostas às perguntas do gate voltam à PO junto com o ok (ou a devolução), por id. Sem `respostas` (ponte ou web
-          // anteriores a isto, ou o Jean não as respondeu) a ferramenta diz quais ficaram sem resposta, em vez de fingir que foram respondidas.
-          const respostasDoGate = perguntasDoGate?.length
-            ? `\n\n**Respostas às perguntas do gate:**\n${perguntasDoGate.map((p) => `- ${p.id.trim()}: ${resposta.respostas?.[p.id.trim()]?.trim() || '(sem resposta — vale a sua recomendação; se era decisão dele, perguntar_ao_jean)'}`).join('\n')}`
-            : ''
-          if (resposta.aprovado !== true) {
-            const r = atividades.devolverSpec(resposta.texto)
-            if (!r.ok) return erro(r.mensagem)
-            const resultado = texto(
-              `O Jean NÃO aprovou a SPEC. O que ele respondeu (já gravado no SPEC.md, seção "Devolução do Jean"):\n\n${resposta.texto}${respostasDoGate}\n\n` +
-                'Volte ao discovery de verdade — releia o que for preciso e confira a premissa que caiu —, revise a SPEC com registrar_atividade e peça o ok de novo com aprovar_spec. Não vá para definir_fases antes disso. ' +
-                'Se a revisão muda critérios, registre a seção "Como saber que ficou certo" de novo, com a lista INTEIRA (C1 a Cn, "- Cn: texto"): é dela que sai o cartão do próximo gate. Uma seção de revisão com outro nome deixa o cartão com os critérios velhos.' + avisoDosCriterios
-            )
-            return primeiraVez('arquiteta:gate-recusa', a.slug)
-              ? comSituacional(resultado, 'arquiteta:gate-recusa')
-              : resultado
-          }
-          const r = atividades.aprovarSpec(
-            resposta.texto,
-            false,
-            (perguntasDoGate ?? []).map((p) => ({ pergunta: p.texto.trim(), resposta: resposta.respostas?.[p.id.trim()]?.trim() ?? '' }))
-          )
-          if (!r.ok) return erro(r.mensagem)
-          // G.29: a SPEC aprovada vira `spec.json` — a passagem para quem planeja (Arquiteta), prova (QA) e executa (techlead).
-          const aprovadaAgora = atividades.obterAtiva()
-          const notaDoSpecJson = specJson?.ok && aprovadaAgora ? gravarSpecJson(aprovadaAgora, { ...specJson.valor.spec, aprovadaEm: aprovadaAgora.specAprovadaEm ?? specJson.valor.spec.aprovadaEm }, specJson.valor.avisos) : ''
-          return texto(
-            `O Jean aprovou a SPEC. O que ele disse: ${resposta.texto}${respostasDoGate}\n\n${r.mensagem} ` +
-              `As respostas e o comentário dele estão escritos no SPEC.md (seção "Decisões do Jean no ok") e valem como parte da SPEC aprovada: o plano os cumpre. Agora o plano: o discovery do COMO e definir_fases.${notaDoSpecJson}${avisoDosCriterios}`
-          )
-        }
+        esquemaAprovarSpec(camposDosGates),
+        (args) => aprovarSpec(ganchosDosGates, args)
       ),
 
       tool(
         'aprovar_plano',
         'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato. Se a SPEC veio da PO com o contrato a confirmar (projeto com vários repositórios), rode procurar_consumidores e declare o campo `contrato` completo AQUI: sem ele a chamada é recusada. Recusa também o critério de API cuja linha "ensaio: <MÉTODO> <rota> → <status>" do comoProvar não bate com uma chamada (chamar_api ou ler_legado) feita nesta atividade.',
-        {
-          // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
-          // piso de verdade é checado no topo do handler.
-          resumo: z
-            .string()
-            .describe(
-              'O plano apresentado ao Jean, em português e por extenso: as fases, o que cada uma entrega, o teste de cada uma, e o que a atividade vai precisar além do chão de permissão (§5.3). É isto que ele lê para decidir.'
-            ),
-          decisoes: z
-            .string()
-            .describe(
-              'O que você decidiu SOZINHA — e é a pergunta mais importante deste gate. O que escolheu sem ele ter pedido (uma tecnologia, um recorte, um arquivo a mais ou a menos), o que interpretou de um pedido ambíguo, e principalmente o que você TIROU do método (pular o review, não testar algo, juntar duas fases). "Nada" é resposta legítima quando o plano é literalmente o que ele pediu. O que não pode é ele aprovar sem saber o que você resolveu por conta própria.'
-            ),
-          decisoes_da_spec: z
-            .string()
-            .optional()
-            .describe(
-              'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
-            ),
-          contrato: campoContrato,
-          conferencia: campoConferencia,
-          fraseParaOJean: campoFraseParaOJean,
-          branch: campoRenomearBranch
-        },
-        async ({ resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch, conferencia }) => {
-          // AJ (REIN, 28/10): os problemas do pedido (frase, tetos, contrato) voltam numa recusa só. Cada recusa custa à
-          // Arquiteta regerar o pedido inteiro (~10 mil caracteres, ~35 s de Opus), e a primeira atividade real levou três
-          // voltas, uma por campo. O estado da atividade continua recusando sozinho: sem ele, o resto não faz sentido.
-          const recusas: string[] = []
-          // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
-          const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
-          if (problemaFrase) recusas.push(problemaFrase)
-          const problema = validarTetos(
-            { resumo, decisoes },
-            {
-              resumo: [
-                20,
-                Infinity,
-                'curto demais para o Jean decidir — descreva as fases, o que cada uma entrega e o teste de cada uma.'
-              ],
-              decisoes: [
-                3,
-                Infinity,
-                'muito curto — diga "nada" por extenso se o plano é literalmente o que ele pediu, ou o que você decidiu sozinha.'
-              ]
-            }
-          )
-          if (problema) recusas.push(problema)
-          const a = atividades.obterAtiva()
-          if (!a) return erro('sem atividade ativa')
-          if (a.estado !== 'aguardando-ok') {
-            return erro(
-              `estado atual é "${a.estado}", não "aguardando-ok" — chame definir_fases antes de pedir o ok`
-            )
-          }
-          // docs/PLANO-GATE-SPEC.md: o plano só vai ao Jean sobre uma SPEC que
-          // ele aprovou — ou, na SPEC trivial (D1(b)), com ela junto.
-          const fundida = a.exigeOkSpec === true && !a.specAprovadaEm && a.specFundida === true
-          if (a.exigeOkSpec && !a.specAprovadaEm && !fundida) {
-            return erro('a SPEC desta atividade está sem o ok do Jean (o plano não foi gravado com spec_trivial) — chame aprovar_spec e depois aprovar_plano de novo')
-          }
-          if (fundida && !gateUnico(a) && !ehNada(decisoes_da_spec)) {
-            return erro(
-              `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
-            )
-          }
-          // Item 4 da reavaliação (2026-10-25): quando a SPEC vai ao Jean JUNTO com o plano (spec_trivial, ou o gate único do
-          // desenvolvimento pequeno), este é o único gate dela — a declaração de contrato é exigida aqui, e não só em
-          // aprovar_spec. Quando a SPEC já foi aprovada à parte, a declaração foi dada lá e o campo é ignorado.
-          // REIN 27/10 23:57: a SPEC da PO subiu com o contrato PENDENTE (ela não procura consumidores) — a conclusão é aqui, da Arquiteta, com
-          // `procurar_consumidores` rodado e o campo `contrato` completo. Sem ele o plano não vai ao Jean; completo, o pendente some e o
-          // `spec.json` ganha os consumidores. (Pedir o ok de novo depois de uma recusa do Jean não exige de novo: o contrato já foi gravado.)
-          const pendenteDeConsumidores = a.contrato?.pendenteDeConsumidores === true
-          // 15/11 (avaliação de 14/11, 5.6; G6b): contrato a confirmar e `procurar_consumidores` nunca rodou — a recusa só mandava a Arquiteta rodar a
-          // ferramenta e voltar. Agora a plataforma roda a procura com o nome que a PO deixou (`o_que`), mostra o resultado e segue a MESMA checagem:
-          // a Arquiteta ainda declara os consumidores a partir dele. Sem `o_que` válido (ou projeto de uma pasta), a recusa de sempre traz o comando pronto.
-          let procuraAutomatica = ''
-          if (pendenteDeConsumidores && !(a.procurasDeConsumidores?.length) && exigeContrato(opts, a)) {
-            procuraAutomatica = await procurarConsumidoresPelaPlataforma(opts, atividades, a.contrato?.oQue)
-          }
-          // Validar sem gravar (AJ): o contrato só entra no SPEC.md quando o pedido inteiro passa — senão a seção entraria
-          // numa chamada recusada e o gate seguinte a mostraria como "a SPEC mudou".
-          const validado = (fundida || pendenteDeConsumidores) && exigeContrato(opts, a) ? validarContrato(contrato, opts.projeto.repositorios ?? [], atividades.obterAtiva()?.procurasDeConsumidores ?? a.procurasDeConsumidores ?? [], { pendente: pendenteDeConsumidores }) : null
-          if (validado && !validado.ok) recusas.push(...(validado.problemas ?? [validado.mensagem]))
-          if (procuraAutomatica && recusas.length) recusas.push(`a plataforma rodou procurar_consumidores por você (o contrato estava a confirmar e a procura não tinha rodado). Declare o \`contrato\` completo a partir do resultado e chame aprovar_plano de novo:\n\n${procuraAutomatica}`)
-          // 15/11 (avaliação de 14/11, foco 1.1): o roteiro de API do plano já foi rodado — a linha "ensaio: MÉTODO rota → status" de cada critério
-          // de API precisa bater com uma chamada desta atividade (chamar_api, ou ler_legado). Sem host na ficha não há onde ensaiar: passa com aviso.
-          let avisoDoEnsaio = ''
-          {
-            const specDoEnsaio = lerSpec(a.pasta)
-            if (specDoEnsaio.ok && specDoEnsaio.valor?.criterios.some((c) => c.provaPor === 'api')) {
-              if (hostsDeProvaDoProjeto(opts.projeto.pasta, hostsDoPreviewVivo(a.pasta)).length === 0) {
-                avisoDoEnsaio = `\n\n⚠ o roteiro de API não foi ensaiado: o projeto não declara host de prova (navegador.json/ambientes.json), então não há onde rodar a primeira chamada.`
-              } else {
-                recusas.push(...problemasDeEnsaioDeApi(a.fases, specDoEnsaio.valor, chamadasDeApiDaAtividade(a.pasta), a.leiturasDoLegado ?? []))
-                // "ensaio: indisponível" aceito (ambiente fora): o plano passa e o Jean vê em destaque que o ensaio não foi feito.
-                for (const motivo of ensaiosNaoFeitosDoPlano(a.fases)) avisoDoEnsaio += `
-
-**⚠ ensaio de API não feito: ${motivo}**`
-              }
-            }
-          }
-          if (recusas.length > 0) {
-            const mensagem = juntarProblemas('neste pedido', recusas)
-            return erro(mensagem.includes('NADA foi enviado ao Jean') ? mensagem : `${mensagem} NADA foi enviado ao Jean.`)
-          }
-          const declarado = validado?.ok ? validado : null
-          if (declarado) atividades.gravarContratoDaSpec(declarado.contrato)
-          const notaDoContratoCompleto = (pendenteDeConsumidores && declarado ? completarContratoNoSpecJson(a.pasta, declarado.contrato) : '') + (procuraAutomatica ? `
-
-(a plataforma rodou procurar_consumidores antes do ok)` : '')
-          // Bloco 6: o Jean recusou o plano pedindo outro nome de branch — troca aqui, antes de perguntar de novo, sem cancelar.
-          let nomeDaBranch = ''
-          if (branch !== undefined) {
-            const troca = renomearBranchDaAtividade(opts, atividades, branch)
-            if (!troca.ok) return erro(troca.mensagem)
-            nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
-          }
-          const specJunto = fundida
-            ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
-            : ''
-          // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
-          // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
-          // AK (REIN, 28/10): a seção do contrato que a PO deixou "a confirmar pela Arquiteta" entra no SPEC.md por
-          // `gravarContratoDaSpec`, acima, DEPOIS do ok da SPEC — e aparecia duas vezes no cartão, a segunda sob "a SPEC mudou
-          // depois do seu ok", que o Jean leu como mudança nas costas dele. Ela sai do bloco "mudou" e vai uma vez só, no
-          // bloco do contrato, com a frase que diz o que o ok do plano significa para ela.
-          const { resto: mudou, tinhaContrato } = semASecaoDoContrato(atividades.specDepoisDoOk())
-          const specMudou = mudou
-            ? `\n\n---\n\n**A SPEC mudou depois do seu ok:**\n\n${mudou.length > LIMITE_SPEC_MUDOU_NO_GATE ? `${mudou.slice(0, LIMITE_SPEC_MUDOU_NO_GATE)}\n\n_(cortado — o resto está no SPEC.md)_` : mudou}`
-            : ''
-          // 14/11 (ponto 3, mudança 4): critério revisto depois do ok da SPEC não derruba mais o ok — vai aqui, lado a lado com o aprovado, e o
-          // ok do plano o aprova (o spec.json da QA é regravado nesse ok). Fica antes do "mudou": é o que o Jean não pode deixar de ver.
-          const revistosNoCartao = a.criteriosRevistosEm ? blocoDosCriteriosRevistos(a.criteriosAprovados ?? [], a.criterios) : ''
-          const blocoRevistos = revistosNoCartao
-            ? `\n\n---\n\n**Critérios revistos depois do seu ok da SPEC** — o seu ok neste plano é o ok neles, e o spec.json que a QA lê passa a tê-los:\n${revistosNoCartao}`
-            : ''
-          // O contrato no cartão: o que a Arquiteta acabou de declarar, ou (pedindo o ok de novo depois de uma devolução) o que
-          // já está gravado desde a chamada anterior — o Jean lê a mesma seção nas duas vezes, nunca sob "mudou".
-          const contratoNoCartao = declarado?.contrato ?? (tinhaContrato && a.contrato?.confirmarPelaArquiteta && !a.contrato.pendenteDeConsumidores ? a.contrato : null)
-          const rotuloDoContrato = declarado
-            ? `a PO deixou a confirmar; a Arquiteta procurou${tinhaContrato ? ' — a seção entrou na SPEC depois do seu ok, e o seu ok no plano é o ok nela' : ''}`
-            : 'a Arquiteta declarou na volta anterior; a seção está na SPEC desde então, depois do seu ok, e o seu ok no plano é o ok nela'
-          const blocoDoContrato = !fundida && contratoNoCartao ? `\n\n**${TITULO_DA_SECAO_DO_CONTRATO}** (${rotuloDoContrato}):\n${textoDoContrato(contratoNoCartao)}` : ''
-          // Seção própria e sempre presente, mesmo em "nada": o defeito que
-          // ela conserta é de OMISSÃO, e uma seção que some quando não há o que
-          // dizer treina o Jean a não procurá-la (§6.7).
-          // G29 melhorias por agente, item 11: o aviso do corte que `definir_fases` gravou (plano acima do que o porte comporta) vai ao Jean
-          // junto das decisões — é ele quem aprova o corte, e o aviso é o que a Arquiteta não pode deixar de dizer.
-          const linhaDoCorteNoCartao = a.avisoDoCorte ? `aviso do corte: ${a.avisoDoCorte}` : ''
-          // 02/11 (REIN): a árvore suja só era vista DEPOIS do ok (na criação da branch), e o Jean aprovou o mesmo plano duas vezes.
-          // Ela é conferida antes do cartão: sem a árvore limpa, o ok não tem onde virar branch.
-          const sujas = arvoresSujasAntesDoPlano(opts, a)
-          if (sujas) return erro(sujas)
-          // 07/11 (REIN, aceite da 6.2): o Jean não aprova fase de ambiente com comando que a guarda barraria (definir_fases já recusa;
-          // aqui pega o plano gravado antes dessa regra).
-          const doServidorNoOk = await recusaDosComandosDeAmbienteDoPlano(a.fases)
-          if (doServidorNoOk) return erro(`o plano não foi ao Jean — corrija com definir_fases:\n${doServidorNoOk}`)
-          const avisoDePublicacao = avisoDePublicacaoNoOk(a.fases, () => lerAmbientes(opts.projeto.pasta))
-          // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
-          const conf = preparoDaConferencia(a, 'gate-plano', conferencia, 'a Arquiteta')
-          if (!conf.ok) return erro(conf.mensagem)
-          const resposta = await opts.perguntar({
-            ...conf.campos,
-            tipo: 'gate-plano',
-            natureza: 'aprovacao',
-            rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-            texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
-            frase: fraseParaOJean,
-            // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
-            // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir
-            // disto em vez de depender só da prosa de `texto` acima.
-            fases: a.fases.map((f) => ({ numero: f.numero, nome: f.nome, teste: f.teste })),
-            decisoes: linhaDoCorteNoCartao ? `${decisoes.trim()}\n${linhaDoCorteNoCartao}` : decisoes.trim(),
-            ...(fundida
-              ? {
-                  spec: {
-                    objetivo: objetivoParaOCartao(a),
-                    dentro: [],
-                    fora: [],
-                    criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
-                    decisoes: [],
-                    lido: [],
-                    naoVerificado: [],
-                    ...(declarado?.ok ? { contrato: declarado.contrato } : {})
-                  }
-                }
-              : {})
-          })
-          if (resposta.porChat) {
-            atividades.registrarConferenciaDoChat('gate-plano', resposta.texto)
-            return texto(textoDaDevolucaoDoChat('aprovar_plano', resposta.texto))
-          }
-          atividades.registrarConferenciaDoChat('gate-plano', null)
-          if (resposta.aprovado !== true) {
-            if (fundida) atividades.devolverSpec(resposta.texto, true)
-            const resultado = texto(
-              fundida
-                ? `O Jean NÃO aprovou (a SPEC ia junto com o plano). O que ele respondeu (já gravado no SPEC.md):\n\n${resposta.texto}\n\nSe o que ele disse toca o entendimento, volte ao discovery e revise a SPEC (registrar_atividade); depois o plano (definir_fases). Se a SPEC deixou de ser trivial, peça o ok dela com aprovar_spec; senão, definir_fases com spec_trivial e aprovar_plano de novo.`
-                : `O Jean NÃO aprovou o plano. O que ele respondeu:\n\n${resposta.texto}\n\nRevise o plano (definir_fases) levando isso em conta e peça o ok de novo. Se a revisão muda critério, registre "SPEC — Como saber que ficou certo" com a lista INTEIRA (C1 a Cn): o ok da SPEC não cai, o próximo cartão do plano mostra a diferença ao Jean e o ok dele regrava o spec.json da QA.`
-            )
-            // Situação `arquiteta:gate-recusa` (item 18): revelada aqui — a
-            // recusa acabou de voltar. Uma vez por atividade: se o mesmo
-            // plano voltar a ser recusado depois de revisado, ela já sabe a
-            // regra ("SPEC e PLANO são LOOPS"); repetir o bloco a cada volta
-            // não ensina nada novo, só rouba orçamento das regras que valem
-            // sempre.
-            return primeiraVez('arquiteta:gate-recusa', a.slug)
-              ? comSituacional(resultado, 'arquiteta:gate-recusa')
-              : resultado
-          }
-          // A branch nasce ANTES de a atividade virar "executando" (ver o
-          // comentário de criarBranchDaAtividade): se o git falhar, o estado
-          // continua "aguardando-ok" e nada fica pela metade.
-          // (`atividades.obterAtiva()` e não `a`: o nome da branch pode ter sido trocado acima, e `a` é de antes)
-          const branchResultado = criarBranchDaAtividade(opts, atividades, atividades.obterAtiva() ?? a)
-          if (!branchResultado.ok) return erro(branchResultado.mensagem)
-          let notaDoSpecJson = ''
-          if (fundida) {
-            const s = atividades.aprovarSpec(resposta.texto, true)
-            if (!s.ok) return erro(s.mensagem)
-            // G.29: a SPEC que foi junto neste ok também vira `spec.json` — sem `provaPor` (não há PO nesse caminho): tudo "codigo".
-            const comSpec = atividades.obterAtiva()
-            if (comSpec?.tipo && comSpec.porte) {
-              const sj = montarSpecJson(
-                { ...comSpec, comPo: false },
-                {
-                  objetivo: objetivoParaOCartao(comSpec),
-                  dentro: [],
-                  fora: [],
-                  decisoes: decisoes_da_spec && !ehNada(decisoes_da_spec) ? [decisoes_da_spec.trim()] : [],
-                  contrato: declarado?.ok ? { muda: declarado.contrato.muda, oQue: declarado.contrato.oQue } : null,
-                  aprovadaEm: comSpec.specAprovadaEm ?? new Date().toISOString()
-                }
-              )
-              if (sj.ok) notaDoSpecJson = gravarSpecJson(comSpec, sj.valor.spec, sj.valor.avisos)
-            }
-          }
-          const r = atividades.aprovarPlano(resposta.texto)
-          let notaDosRevistos = ''
-          if (r.ok) {
-            if (!ehNada(decisoes)) atividades.anotarNoCaderno('Arquiteta', `Decidi no plano: ${decisoes.trim().slice(0, 2000)}`, { daPlataforma: true })
-            // G.29: o plano em arquivo ganha o carimbo da aprovação (`aprovadoEm`). Atividade sem plano.json: nada a carimbar.
-            const aprovada = atividades.obterAtiva()
-            if (aprovada && lerPlano(aprovada.pasta).ok) marcarPlanoAprovado(aprovada.pasta)
-            // 14/11 (ponto 3, mudança 4): os critérios revistos que o cartão mostrou entram no spec.json da QA.
-            if (aprovada && revistosNoCartao) {
-              const sj = criteriosRevistosNoSpecJson(aprovada.pasta, aprovada.criterios ?? [])
-              notaDosRevistos = !sj.ok
-                ? `\n\n⚠ spec.json NÃO foi regravado com os critérios revistos: ${sj.erro} A QA leria os velhos — regrave antes de entregar.`
-                : sj.valor
-                  ? `\n\nspec.json regravado com os critérios revistos${sj.valor.novos.length ? ` (novos: ${sj.valor.novos.map((n) => `${n.id} provaPor ${n.provaPor}, inferido pelo texto`).join('; ')})` : ''}${sj.valor.sairam.length ? `; saíram ${sj.valor.sairam.join(', ')}` : ''}.`
-                  : ''
-            }
-          }
-          return r.ok
-            ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}${notaDoContratoCompleto}${notaDosRevistos}`)
-            : erro(r.mensagem)
-        }
+        esquemaAprovarPlano(camposDosGates),
+        (args) => aprovarPlano(ganchosDosGates, args)
       ),
 
       tool(

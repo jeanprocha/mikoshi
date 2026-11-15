@@ -625,7 +625,8 @@ async function parteCobertura() {
   const chavesReais = chavesReaisDeSituacionais()
   ok('as chaves de hoje foram lidas do bundle (pelo menos as 6 conhecidas)', chavesReais.length >= 6, chavesReais.join(', '))
 
-  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  // 15/11 (foco 7.1): aprovar_spec e aprovar_plano moram em agentes/ferramentas-*.ts; o consumidor se procura nos três arquivos.
+  const fonte = ['src/main/arquiteta.ts', 'src/main/agentes/ferramentas-spec.ts', 'src/main/agentes/ferramentas-plano.ts'].map((f) => readFileSync(join(process.cwd(), f), 'utf8')).join('\n')
   const re = /\b(?:anexarSituacional|comSituacional)\(\s*[^,]+,\s*'([^']+)'/g
   const consumidas = new Set()
   let m

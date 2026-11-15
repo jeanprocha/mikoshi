@@ -150,7 +150,7 @@ console.log('\n(C) regressão é da suíte')
   ok('o C12 da 7.3 (tela) e um "continua igual" de API são recusados; o de código e o critério novo passam', JSON.stringify(r) === '["C12","C14"]', JSON.stringify(r))
   const t = PO.textoDaRecusaDeRegressao(['C12'])
   ok('a recusa manda provaPor "codigo" e diz que nada foi ao Jean', t.includes('provaPor "codigo"') && t.includes('Nada foi enviado ao Jean'), t)
-  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-spec.ts'), 'utf8') // 15/11 (foco 7.1): o handler do aprovar_spec mora aqui
   ok('o aprovar_spec da PO chama a recusa antes do cartão', fonte.includes('const regressao = criteriosDeRegressaoNaTela(specJson.valor.spec.criterios)'))
 }
 
