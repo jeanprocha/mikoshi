@@ -12,10 +12,37 @@ import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
-import { fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
+import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
 import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
+
+/**
+ * 15/11 (rodada de teste de 15/11, observação do cliente, fase 4 do Web): o `teste` da fase decidia um caso em `SecaoCliente.test.ts` e a
+ * instrução só mandava mexer em `ComercialOs.vue` — o teste exercitava outro componente e o caso não tinha onde passar. Desde 15/11 o
+ * `decidir_teste` segue os arquivos do plano, então a incoerência passava direto ao dev. AVISA (não recusa): cada arquivo de teste do `teste`
+ * precisa ter o "arquivo testado" na instrução (o nome sem o sufixo de teste, como palavra inteira). Teste de feature/integração/tela
+ * (`tests/Feature`, `tests/Integration`, `*.spec.*`, `e2e/`) não tem par direto e não avisa. Só fase de código (não ambiente, doc ou medição).
+ * Regra de camada do projeto ("Repository não decide") NÃO entra: não há fonte estruturada dessas regras na ficha nem no CLAUDE.md.
+ */
+export function avisosDeTesteSemOComponente(
+  fases: ReadonlyArray<{ instrucao: string; teste: string; tipo?: string; documentacao?: boolean; medicao?: boolean }>,
+  numeroInicial = 1
+): string[] {
+  const avisos: string[] = []
+  for (const [i, f] of fases.entries()) {
+    if (f.tipo === 'ambiente' || f.documentacao || f.medicao) continue
+    for (const arquivo of arquivosDeTesteDoPlano(f.teste)) {
+      if (/(^|\/)(tests?|testes)\/(feature|integration|integracao|e2e)\//i.test(arquivo) || /\.spec\.[a-z0-9]+$/i.test(arquivo) || /(^|\/)e2e\//i.test(arquivo)) continue
+      const nome = arquivo.split('/').pop() ?? arquivo
+      const base = nome.replace(/\.(?:test|spec)\.[a-z0-9]+$/i, '').replace(/Test\.php$/, '').replace(/\.[a-z0-9]+$/i, '')
+      if (!base || /^tests?$/i.test(base)) continue
+      const achou = new RegExp(`(?<!\\w)${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!\\w)`).test(f.instrucao)
+      if (!achou) avisos.push(`o teste \`${nome}\` da fase ${numeroInicial + i} exercita \`${base}\`, que a instrução não cita: ou a instrução inclui o componente, ou o teste vai para o arquivo do componente que muda`)
+    }
+  }
+  return avisos
+}
 
 /** O esquema de `definir_fases` (movido de arquiteta.ts em 15/11, avaliação de 14/11, foco 7.1); a `branch` é campo repartido com `aprovar_plano`. */
 export function esquemaDefinirFases(c: CamposDosGates) {
@@ -198,7 +225,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
       const gravada = atividades.obterAtiva()
       const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
-      const avisosDePlano = avisosDoPlano(fases)
+      const avisosDePlano = [...avisosDoPlano(fases), ...avisosDeTesteSemOComponente(fases)]
       // 15/11 (foco 1.1): o ensaio é cobrado no aprovar_plano; aqui só o aviso antecipado, para ela rodar a chamada antes de pedir o ok.
       const semEnsaio = criteriosDeApiSemLinhaDeEnsaio(fases, spec.valor)
       if (semEnsaio.length) avisosDePlano.push(`${semEnsaio.join(', ')} (api) sem a linha "ensaio: <MÉTODO> <rota> → <status>" no comoProvar: rode a primeira chamada do roteiro (chamar_api, ou ler_legado) e cole o status; o aprovar_plano recusa sem ela.`)
