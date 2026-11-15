@@ -25,7 +25,20 @@ import { pastaIA } from './pastaIA'
  * `true`, a plataforma liga a VPN da atividade antes do comando (decisão do Jean, 09/11: os agentes ligam a VPN sozinhos e
  * ela cai no fim da atividade). Sem o campo, nada de VPN: a demonstração não precisa dela.
  */
-export type ConfigPreview = { repositorio?: string; comando: string; ttlMin?: number; env?: Record<string, string>; vpn?: boolean }
+export type ConfigPreview = {
+  repositorio?: string
+  comando: string
+  ttlMin?: number
+  env?: Record<string, string>
+  vpn?: boolean
+  /**
+   * 15/11 (desenho "Ambiente por atividade", etapa 1): os repositórios que o ambiente cobre. Com o campo, a PLATAFORMA sobe o preview
+   * na primeira fase de código que toca um deles, reinicia a cada fase ok e na entrega à QA, e derruba no fechamento — o projeto declara,
+   * a plataforma monta e derruba, os agentes só usam. Ex.: `"ambienteDaAtividade": { "repositorios": ["Ctrle7Api", "Ctrle7Web"] }`.
+   * Sem o campo, nada muda: o preview segue sob `subir_preview`, como antes.
+   */
+  ambienteDaAtividade?: { repositorios: string[] }
+}
 
 export type RotaDoPreview = { prefixo: string; porta?: number; pasta?: string }
 
@@ -55,14 +68,22 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
   if (!existsSync(arquivo)) return null
   const bruto = JSON.parse(readFileSync(arquivo, 'utf8')) as Partial<ConfigPreview>
   if (typeof bruto.comando !== 'string' || !bruto.comando.trim()) throw new Error(`${arquivo}: falta "comando"`)
+  const cobertos = (bruto as { ambienteDaAtividade?: { repositorios?: unknown } }).ambienteDaAtividade?.repositorios
+  const repositoriosDoAmbiente = Array.isArray(cobertos) ? cobertos.filter((r): r is string => typeof r === 'string' && r.trim() !== '').map((r) => r.trim()) : []
   const env = bruto.env && typeof bruto.env === 'object' ? Object.fromEntries(Object.entries(bruto.env).filter((e): e is [string, string] => /^[A-Z][A-Z0-9_]*$/.test(e[0]) && typeof e[1] === 'string')) : {}
   return {
     comando: bruto.comando,
     ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}),
     ...(typeof bruto.ttlMin === 'number' ? { ttlMin: bruto.ttlMin } : {}),
     ...(Object.keys(env).length ? { env } : {}),
-    ...(bruto.vpn === true ? { vpn: true } : {})
+    ...(bruto.vpn === true ? { vpn: true } : {}),
+    ...(repositoriosDoAmbiente.length ? { ambienteDaAtividade: { repositorios: repositoriosDoAmbiente } } : {})
   }
+}
+
+/** A raiz do preview de uma atividade como o navegador do Jean a vê (origem da plataforma + `/preview/<slug>/`). */
+export function raizDoPreview(slug: string, origem?: string): string {
+  return `${(origem ?? process.env.MIKOSHI_PREVIEW_ORIGEM ?? ORIGEM_PADRAO).replace(/\/$/, '')}/preview/${slug}/`
 }
 
 /** `PREVIEW_BRANCH_CTRLE7WEB` para o repositório `Ctrle7Web`. */

@@ -2147,7 +2147,13 @@ function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosC
   const qaAnterior = lerJsonSeguro(join(pasta, 'qa.json'))
   const listaDaRodadaParcial = listaDaRodadaParcialDaQa(qaAnterior)
   // `PreviewAtivo` (navegador.ts): `entrada` é a URL de demonstração COMPLETA (por onde se entra), `url` a raiz do preview.
-  const textoDoPreview = preview
+  // 15/11 (ambiente por atividade): o ambiente é da plataforma e reinicia sozinho; `estado` ausente é o registro antigo (de pé).
+  const montando = preview && (preview.estado === 'subindo' || preview.estado === 'reiniciando')
+  const textoDoPreview = montando
+    ? `O ambiente da atividade está ${preview.estado} agora (a plataforma o sobe e reinicia sozinha, a cada fase e na entrega). testar_na_tela, ver_tela e chamar_api no preview ESPERAM ele ficar de pé; a entrada, quando estiver, é ${preview.entrada || preview.url}.`
+    : preview && preview.estado === 'caiu'
+      ? `O ambiente da atividade CAIU${preview.motivo ? ` (${preview.motivo})` : ''}: chame subir_preview para levantá-lo antes de provar a tela.`
+      : preview
     ? `De pé — entre por: ${preview.entrada || preview.url} (raiz do preview: ${preview.url})${preview.login ? ` — login "${preview.login}"` : ''}${preview.repositorio ? ` · repositório ${preview.repositorio}` : ''}${preview.subidoEm ? ` · subiu em ${preview.subidoEm}` : ''}.\n` +
       'No preview, entre por esta URL, não pelo login da ficha: o preview tem dados de demonstração e a entrada já vem aberta.'
     : 'Sem preview de pé agora. Critério de tela: prove nos hosts da ficha (abaixo) ou, se o projeto declara preview, suba com `subir_preview` e entre pela URL que ele devolver (não pelo login da ficha).'

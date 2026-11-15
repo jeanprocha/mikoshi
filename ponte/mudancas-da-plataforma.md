@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 08:17
+O ambiente da atividade sobe e reinicia sozinho (a cada fase de código ok e na entrega à QA) nos repositórios que o projeto declara; ninguém precisa chamar `subir_preview`. A prova de tela espera o reinício acabar. O estado fica em `preview-ativo.json`.
+
 ## 2026-11-15 03:55
 `ler_legado` não falha mais na 2ª leitura da mesma versão do kit: ele confere por `ls -d` se a pasta `kit-leitura-<versão>` já está no servidor e segue direto para a leitura; a resposta do `mkdir` ("File exists" ou "já existe") também vale. Antes, a 2ª e a 3ª leitura davam "não consegui enviar o kit".
 

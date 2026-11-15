@@ -21,6 +21,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { homedir } from 'os'
 import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
+import { ambienteEmMontagem, esperarAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente } from './ambienteDaAtividade'
 import { repositoriosDefasadosNoPreview } from './preview'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
@@ -1050,6 +1051,29 @@ export function ehUrlDoPreview(url: string, p: Pick<PreviewAtivo, 'url'> | null)
 }
 
 /**
+ * 15/11 (ambiente por atividade, etapa 1): o ambiente reinicia sozinho a cada fase, e a prova de tela que cai no meio disso era
+ * recusada como "preview velho". Se alguma das URLs é do ambiente e ele está subindo ou reiniciando, espera até ficar de pé (teto de
+ * 150 s). Devolve `null` quando não havia o que esperar; senão, o que a espera achou. Só espera por URL do ambiente: prova em
+ * teste05/homologação não pára por causa do preview.
+ */
+export async function aguardarAmbienteDaUrl(
+  pastaDaAtividade: string,
+  urls: readonly (string | undefined)[],
+  opcoes: { tetoMs?: number; dormir?: (ms: number) => Promise<void> } = {}
+): Promise<{ esgotou: boolean; estado: string | null; motivo?: string } | null> {
+  const emMontagem = ambienteEmMontagem(pastaDaAtividade)
+  if (!emMontagem) {
+    // Sem montagem, mas caído: avisa só se a URL é dele (a prova ia falhar com "host não permitido", sem dizer por quê).
+    const r = lerRegistroDoAmbiente(pastaDaAtividade)
+    if (r?.estado === 'caiu' && urls.some((u) => !!u && ehUrlDoPreview(u, { url: r.url }))) return { esgotou: false, estado: 'caiu', ...(r.motivo ? { motivo: r.motivo } : {}) }
+    return null
+  }
+  if (!urls.some((u) => !!u && ehUrlDoPreview(u, { url: emMontagem.url }))) return null
+  const e = await esperarAmbiente(pastaDaAtividade, opcoes)
+  return { esgotou: e.esgotou, estado: e.estado }
+}
+
+/**
  * D1: o login `preview` da atividade, sintético — "abrir <entrada>; esperar 'Início'", sem usuário nem senha. Na rodada 0 o
  * `comoProvar` mandou "entrar com o login da ficha (Suporte)", que é o login do Ctrl-e no teste05, e o preview local só abre pela
  * entrada de demonstração: a QA foi parar na tela "Entrar" duas vezes. Com este login a prova começa já dentro do preview.
@@ -1348,6 +1372,8 @@ export type ChamadaDeTela = {
    * da recusa, ou `null` para seguir. Roda depois das recusas de forma e de host e ANTES de criar a pasta e abrir o navegador.
    */
   antesDeAbrir?: (passos: readonly PassoDeTela[]) => string | null
+  /** Só o teste troca: o teto e o relógio da espera do ambiente que está subindo ou reiniciando. */
+  esperaDoAmbiente?: { tetoMs?: number; dormir?: (ms: number) => Promise<void> }
 }
 
 export type RespostaDaTela = {
@@ -1388,7 +1414,16 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
       )
     }
   }
-  const hosts = hostsDaChamada(c.config, login, c.hostsExtras)
+  // 15/11: o ambiente que a plataforma reinicia sozinha — espera ficar de pé antes de decidir hosts e conferir se o preview é velho.
+  let hostsExtras = c.hostsExtras
+  const urlsDaChamada = passos.filter((p) => p.acao === 'abrir').map((p) => p.url)
+  const espera = await aguardarAmbienteDaUrl(c.pastaDaAtividade, urlsDaChamada, c.esperaDoAmbiente)
+  if (espera) {
+    if (espera.esgotou) return recusa(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de ${Math.round((c.esperaDoAmbiente?.tetoMs ?? 150_000) / 1000)} s de espera; repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.`)
+    if (espera.estado === 'caiu') return recusa(`o ambiente da atividade caiu${espera.motivo ? ` (${espera.motivo})` : ''}; chame subir_preview para levantá-lo de novo e repita a prova — esta recusa não conta nas tentativas da rodada.`)
+    hostsExtras = hostsDoAmbienteDePe(c.pastaDaAtividade)
+  }
+  const hosts = hostsDaChamada(c.config, login, hostsExtras)
   if (!hosts.length) return recusa(`nenhum host declarado para o projeto — o ${ARQUIVO_NAVEGADOR} (hosts/logins) ou um preview vivo da atividade dá a lista`)
   // `abrir` precisa começar por um endereço permitido, e sem `entrar_como` nada abre a página antes dele.
   for (const [i, p] of passos.entries()) {
@@ -1399,7 +1434,7 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   if (!login && passos[0].acao !== 'abrir') return recusa('sem `entrar_como`, o primeiro passo precisa ser `abrir` (ou use `url_inicial`)')
   // 15/11 (defeito 5): prova de tela no preview que ficou para trás do código testa o defeito antigo. Recusa ANTES do limite de provas,
   // para a recusa não gastar tentativa da QA.
-  if (c.hostsExtras?.length && passos.some((p) => p.acao === 'abrir' && hostPermitido(p.url ?? '', c.hostsExtras ?? []).ok)) {
+  if (hostsExtras?.length && passos.some((p) => p.acao === 'abrir' && hostPermitido(p.url ?? '', hostsExtras ?? []).ok)) {
     const velhos = repositoriosDefasadosNoPreview(c.pastaDaAtividade)
     if (velhos.length) {
       return recusa(

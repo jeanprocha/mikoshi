@@ -65,10 +65,11 @@ import {
   type ContratoDaSpec,
   type ModoDaDeclaracao
 } from './consumidores'
-import { apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
+import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
+import { criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, hostsDoAmbienteDePe, lerRegistroDoAmbiente, type AmbienteDaAtividade, type ResultadoDaSubida } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -4011,15 +4012,7 @@ function gravarProvaDaPublicacao(pastaDaProva: string | null, bloco: string): bo
  * Entrada no formato de `hostPermitido`: `host:porta/prefixo/`. Sem preview de pé, nada.
  */
 export function hostsDoPreviewVivo(pastaDaAtividade: string): string[] {
-  try {
-    const p = previewDePe(pastaDaAtividade)
-    if (!p) return []
-    const u = new URL(p.url)
-    const porta = u.port || (u.protocol === 'https:' ? '443' : '80')
-    return [`${u.hostname}:${porta}${p.base.startsWith('/') ? p.base : `/${p.base}`}`]
-  } catch {
-    return []
-  }
+  return hostsDoAmbienteDePe(pastaDaAtividade)
 }
 
 /** O que a `testar_na_tela` conta para o log da ponte: números, nunca texto da tela, rede crua nem nada que a máscara não tenha visto. */
@@ -6209,6 +6202,12 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
     const emDia = ambienteDeTesteEmDia({ entradasDoIndice: entradas, fases: a.fases, slug: a.slug, ambientesDosRepositorios: ambientesDosRepositoriosDaFicha(opts.projeto.pasta) })
     if (emDia) return `\n\n**Preview:** não subi — \`${emDia.ambiente}\` já tem o código final desta atividade (publicação das ${horaLocal(emDia.em)}); teste lá.`
   }
+  // 15/11 (ambiente por atividade): com o ambiente da atividade de pé, o cartão do merge usa ELE — varrer e subir de novo derrubaria o que a QA provou.
+  if (config.ambienteDaAtividade?.repositorios.length) {
+    await esperarAmbiente(a.pasta)
+    const noAr = previewDePe(a.pasta)
+    if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') return `\n\n**Preview:** [abrir o sistema desta branch](${noAr.url}) — pelo túnel da plataforma; cai quando você responder.`
+  }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return `\n\n**Preview:** não subiu — o repositório "${config.repositorio}" do preview.json não existe neste projeto`
   // Cada repositório na branch da atividade; o que ela não tocou, na base dele.
@@ -6249,18 +6248,16 @@ async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): 
   if (!config) return { ok: false, texto: 'Preview: este projeto não declarou como sobe o sistema (`<.IA>/environment/preview.json`). Sem isso não há preview — prove a mudança pelos testes e diga ao Jean que a tela não foi vista.' }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
-  // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
-  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
-  const semVpn = await garantirVpnDoPreview(opts, config)
-  if (semVpn) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(semVpn, 300)}\nLog: \`${log}\`` }
-  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
+  // 15/11: passa pelo mesmo ciclo do ambiente automático (um subidor só por atividade): se um reinício da plataforma está em curso, este espera por ele.
+  const r = await ambienteDaSessao(opts).subirAgora(a)
   if (!r.ok) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(r.motivo, 300)}\nLog: \`${log}\`` }
   const horas = Math.round(r.preview.ttlMin / 60)
   // PENDENCIAS-V2 D1 (rodada 0 da REIN, 28/10): a QA foi parar na tela "Entrar" do Ctrl-e porque o comoProvar mandava o login da ficha e o
   // preview só abre pela entrada de demonstração. O registro vai em `preview-ativo.json` da pasta da atividade (a ponte lê o mesmo nome):
   // `url` é a raiz do preview, `entrada` a URL de demonstração completa, e o login `preview` ("abrir <entrada>; esperar 'Início'") passa a
   // existir na ficha DA ATIVIDADE para testar_na_tela/ver_tela. Rastro, não condição: falhar aqui não derruba o preview.
-  const previewAtivo = gravarPreviewAtivo(a.pasta, r.preview, config.repositorio)
+  // 15/11: quem grava agora é o ciclo (`ambienteDaAtividade.ts`), com o estado `de-pe` e a foto das árvores.
+  const previewAtivo = lerRegistroDoAmbiente(a.pasta) ? { entrada: r.preview.url } : null
   return {
     ok: true,
     texto:
@@ -6274,16 +6271,66 @@ async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): 
   }
 }
 
-/** D1: grava `preview-ativo.json` na pasta da atividade a partir do preview vivo. Devolve o registro, ou `null` se não deu para gravar. */
-function gravarPreviewAtivo(pastaDaAtividade: string, preview: { url: string; base: string; entrada?: string }, repositorio?: string): PreviewAtivo | null {
+/**
+ * 15/11 (ambiente por atividade, etapa 1): o ambiente da atividade é da plataforma. Um controlador por sessão da Arquiteta (uma por projeto,
+ * então um ambiente por projeto): sobe na primeira fase de código ok em repositório coberto, reinicia a cada fase ok e na entrega à QA,
+ * e cai no fechamento. O estado vai no `preview-ativo.json` (subindo, de-pe, reiniciando, caiu, encerrado), que a web e a prova de tela leem.
+ */
+const AMBIENTES_DA_SESSAO = new WeakMap<OpcoesArquiteta, AmbienteDaAtividade<Atividade>>()
+function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade> {
+  let x = AMBIENTES_DA_SESSAO.get(opts)
+  if (!x) {
+    x = criarAmbienteDaAtividade<Atividade>({ subir: (a) => subirAmbienteDaAtividade(opts, a), derrubar: (pasta) => derrubarPreview(pasta) })
+    AMBIENTES_DA_SESSAO.set(opts, x)
+  }
+  return x
+}
+
+/** O subidor de verdade do ambiente: derruba o de outra atividade, liga a VPN do projeto e sobe sobre a árvore de trabalho. Nunca lança. */
+async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Promise<ResultadoDaSubida> {
+  let config: ReturnType<typeof lerConfigPreview>
   try {
-    const u = new URL(preview.url)
-    const raiz = `${u.origin}${preview.base.startsWith('/') ? preview.base : `/${preview.base}`}`
-    const registro: PreviewAtivo = { url: raiz, entrada: preview.url, login: LOGIN_DO_PREVIEW, subidoEm: new Date().toISOString(), ...(repositorio ? { repositorio } : {}) }
-    writeFileSync(join(pastaDaAtividade, ARQUIVO_PREVIEW_ATIVO), JSON.stringify(registro, null, 2) + '\n', 'utf8')
-    return registro
+    config = lerConfigPreview(opts.projeto.pasta)
+  } catch (err) {
+    return { ok: false, motivo: String(err) }
+  }
+  if (!config) return { ok: false, motivo: 'o projeto não declarou como sobe o sistema (preview.json)' }
+  const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
+  if (config.repositorio && !repo) return { ok: false, motivo: `o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
+  // Um preview por projeto (2 CPUs não aguentam dois): o de outra atividade ou sessão cai antes.
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
+  const semVpn = await garantirVpnDoPreview(opts, config)
+  if (semVpn) return { ok: false, motivo: semVpn }
+  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
+  return r.ok ? { ok: true, preview: r.preview, origens: r.origens, reiniciado: r.reiniciado, ...(config.repositorio ? { repositorio: config.repositorio } : {}) } : { ok: false, motivo: r.motivo }
+}
+
+/**
+ * Fase de código ok: dispara o ambiente (em segundo plano) se o projeto declarou `ambienteDaAtividade` e a fase tocou um repositório coberto.
+ * Fase de documentação, só de comentário, de ambiente, de medição ou que só mexeu em teste não dispara (`ehFaseDeCodigoOk`).
+ */
+function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase): void {
+  try {
+    const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
+    if (!cobertos?.length) return
+    const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
+    if (!faseDisparaAmbiente(cobertos, fase, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados })) return
+    ambienteDaSessao(opts).aoFaseDeCodigoOk(a)
   } catch {
-    return null
+    // o ambiente é conforto: nunca derruba o julgamento da fase
+  }
+}
+
+/** Entrega à QA: o ambiente reinicia no código final (e grava a foto dele) quando o projeto declarou o ambiente e a atividade tocou um repositório coberto. */
+function reiniciarAmbienteNaEntregaAQa(opts: OpcoesArquiteta, a: Atividade): void {
+  try {
+    const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
+    if (!cobertos?.length) return
+    const tocados = ehMultiRepo(opts.projeto) ? repositoriosDoDiff(opts, a).map((r) => r.nome) : [basename(opts.projeto.pasta)]
+    if (!faseTocaRepositorioCoberto(cobertos, undefined, tocados)) return
+    ambienteDaSessao(opts).aoEntregarParaQa(a)
+  } catch {
+    // idem
   }
 }
 
@@ -6318,6 +6365,8 @@ function lembreteDoPreviewNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase
     return ''
   }
   if (!faseTocaInterface(config, fase, arquivosDaAtividade(opts, a) ?? [])) return ''
+  // 15/11: repositório coberto pelo ambiente da atividade — a plataforma sobe e reinicia sozinha; ninguém precisa lembrar de subir_preview.
+  if (config?.ambienteDaAtividade && faseTocaRepositorioCoberto(config.ambienteDaAtividade.repositorios, fase.repositorio, [])) return ''
   const emPe = previewDePe(a.pasta)
   if (momento === 'fechando') {
     if (emPe) return ''
@@ -6779,8 +6828,8 @@ async function mergeComOkDoJean(
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
   } finally {
-    // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai.
-    await derrubarPreview(a.pasta)
+    // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai. 15/11: pelo controlador, que também marca o ambiente `encerrado`.
+    await ambienteDaSessao(opts).fechar(a.pasta)
   }
   // G30 §3, a GUARDA DURA: rodada de teste nunca mergeia — nem com "aprovado" no cartão (o dublê devolve, mas um clique do
   // Jean ou uma resposta prévia relançada chegaria aqui aprovado). O cartão existiu de propósito (é um marco medido e a web o
@@ -8369,7 +8418,11 @@ export function criarFerramentasArquiteta(
       if (!jaExistia) {
         const ativaAgora = atividades.obterAtiva()
         const faseFechada = ativaAgora?.fases.find((f) => f.numero === numero)
-        if (ativaAgora && faseFechada) nota += lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
+        if (ativaAgora && faseFechada) {
+          nota += lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
+          // 15/11 (ambiente por atividade): a plataforma sobe ou reinicia o ambiente sozinha, em segundo plano — sem segurar a perna.
+          dispararAmbienteNaFase(opts, ativaAgora, faseFechada)
+        }
       }
       return nota
     }
@@ -11672,6 +11725,9 @@ ${saida.value.resultado}`
           }
           const a = atividades.obterAtiva()
           if (!a) return fim('sem atividade ativa — a prova de tela é gravada na pasta da atividade (provas/tela-<hora>)', true)
+          // 15/11 (ambiente por atividade): antes de decidir o login pelo preview de pé, espera o ambiente que a plataforma está subindo ou reiniciando.
+          const esperaDoAmbiente = await aguardarAmbienteDaUrl(a.pasta, [url_inicial, ...(passos ?? []).filter((p) => p.acao === 'abrir').map((p) => p.url)])
+          if (esperaDoAmbiente?.esgotou) return fim(`Recusado, nada foi aberto: o ambiente da atividade ainda está ${esperaDoAmbiente.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.`, true)
           let config: ConfigNavegador | null
           try {
             config = lerConfigNavegador(opts.projeto.pasta)
@@ -12110,7 +12166,7 @@ ${saida.value.resultado}`
 
       tool(
         'subir_preview',
-        'Sobe o sistema desta atividade (Web + Api com dados de demonstração) SOBRE A ÁRVORE DE TRABALHO de agora — inclusive o que a fase ainda não commitou — e devolve a URL e o estado ("de pé" ou "falhou: motivo curto"). Use depois do ok do plano, a qualquer momento: ao fim de uma fase que mexe em interface, para provar a tela com `testar_na_tela` antes de marcar a fase, e de novo sempre que o código mudar (se já houver preview da atividade de pé, ele reinicia sobre o código atual). Só dados de demonstração e portas locais da VPS; nada do banco do cliente. Cai sozinho no prazo, no merge, na conclusão e no cancelamento. Pode levar alguns minutos. O projeto precisa declarar o preview (`preview.json`); sem isso a ferramenta diz que não há.' + ACRESCIMO_SUBIR_PREVIEW,
+        'Caso raro: nos repositórios que o projeto declara como ambiente da atividade, a plataforma sobe e reinicia o ambiente sozinha (fase ok, entrega à QA) e ninguém precisa chamar esta ferramenta; use-a só onde isso não vale ou se o ambiente caiu. Sobe o sistema desta atividade (Web + Api com dados de demonstração) SOBRE A ÁRVORE DE TRABALHO de agora — inclusive o que a fase ainda não commitou — e devolve a URL e o estado ("de pé" ou "falhou: motivo curto"). Use depois do ok do plano, a qualquer momento: ao fim de uma fase que mexe em interface, para provar a tela com `testar_na_tela` antes de marcar a fase, e de novo sempre que o código mudar (se já houver preview da atividade de pé, ele reinicia sobre o código atual). Só dados de demonstração e portas locais da VPS; nada do banco do cliente. Cai sozinho no prazo, no merge, na conclusão e no cancelamento. Pode levar alguns minutos. O projeto precisa declarar o preview (`preview.json`); sem isso a ferramenta diz que não há.' + ACRESCIMO_SUBIR_PREVIEW,
         {},
         async () => {
           const a = atividades.obterAtiva()
@@ -12231,7 +12287,10 @@ ${saida.value.resultado}`
           if (r.ok && resultado === 'ok' && !r.jaEstavaOk && !ja_existia) {
             const ativaAgora = atividades.obterAtiva()
             const faseFechada = ativaAgora?.fases.find((f) => f.numero === numero)
-            if (ativaAgora && faseFechada) lembretePreview = lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
+            if (ativaAgora && faseFechada) {
+              lembretePreview = lembreteDoPreviewNaFase(opts, ativaAgora, faseFechada, 'fechando')
+              dispararAmbienteNaFase(opts, ativaAgora, faseFechada)
+            }
           }
           return r.ok ? texto(`${r.mensagem}${avisoAchadosDeComentario}${lembretePreview}`) : erro(r.mensagem)
         }
@@ -12294,7 +12353,11 @@ ${saida.value.resultado}`
           chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [] })
         })
         const depois = atividades.obterAtiva()
-        if (depois?.estado === 'qa') adiantarSuitesVelhas(opts, atividades, depois)
+        if (depois?.estado === 'qa') {
+          adiantarSuitesVelhas(opts, atividades, depois)
+          // 15/11 (ambiente por atividade): a QA prova no código final — o ambiente reinicia nele e grava a foto (a prova de tela espera ele ficar de pé).
+          reiniciarAmbienteNaEntregaAQa(opts, depois)
+        }
         return resposta(r)
       }),
 
@@ -12442,6 +12505,9 @@ ${saida.value.resultado}`
         ESQUEMA_CHAMAR_API,
         async (args) => {
           const ativa = atividades.obterAtiva()
+          // 15/11: o ambiente reinicia sozinho a cada fase; a chamada ao preview espera ele ficar de pé em vez de cair em "host não permitido".
+          const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
+          if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
           const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [] })
           // Avaliação de 30/10 (C4): a chamada que deu certo, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('chamarApi')
@@ -12457,6 +12523,8 @@ ${saida.value.resultado}`
         ESQUEMA_VER_TELA,
         async (args) => {
           const ativa = atividades.obterAtiva()
+          const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
+          if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
           const r = await verTela(agentes, args, {
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [],
@@ -12970,7 +13038,7 @@ ${saida.value.resultado}`
           }
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
-          if (a) await derrubarPreview(a.pasta)
+          if (a) await ambienteDaSessao(opts).fechar(a.pasta)
 
           // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO, gravado ANTES de
           // `atividades.concluir` mover a pasta ao backlog (o documentador resolve a pasta na hora, como o historiador, e acha o
@@ -13193,7 +13261,7 @@ ${saida.value.resultado}`
             atividades.registrarCustoConducao(conducaoRegistravel(a, conducaoUsd))
           }
           // Cancelar também derruba o preview de `subir_preview`, antes de a pasta mudar de lugar (o pid mora nela).
-          if (a) await derrubarPreview(a.pasta)
+          if (a) await ambienteDaSessao(opts).fechar(a.pasta)
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           await derrubarVpnDaAtividade(opts)
