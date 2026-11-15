@@ -954,5 +954,9 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele.
   encerrarProvas()
   enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
-  process.exit(0)
+  // 15/11: process.exit corta o que ainda está no pipe do stdout quando a máquina engasga; espera o esvaziamento (sem espera fixa,
+  // com um teto curto para um pai que não lê não prender a saída).
+  const sair = () => process.exit(0)
+  setTimeout(sair, 3000).unref()
+  process.stdout.write('', sair)
 }

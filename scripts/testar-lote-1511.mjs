@@ -1168,5 +1168,61 @@ console.log('\n(17) N1: enviarKitDeLeitura — a pasta da versão que já existe
   ok('N1: o ler_legado usa o helper (não o teste de texto solto)', /enviarKitDeLeitura\(mod, opts\.projeto\.pasta, nomeAmb, local, destino/.test(readFileSync('src/main/arquiteta.ts', 'utf8')) && !/!\/j\[áa\] existe\/i\.test\(enviado\.saida\)/.test(readFileSync('src/main/arquiteta.ts', 'utf8')))
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(18) turno-fim perdido: o pai espera o `close`, não o `exit` (arquiteta.ts), e o filho esvazia o stdout antes de sair')
+{
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('18: arquiteta.ts decide "sem resultado" no `close` (o `exit` só arma o teto de 5 s)', /proc\.on\('close', \(code\) => semResultado\(code\)\)/.test(fonte) && /proc\.once\('close', \(\) => clearTimeout\(teto\)\)/.test(fonte))
+  ok('18: a ponte filha espera o stdout esvaziar antes do process.exit(0) do turno-fim', /process\.stdout\.write\('', sair\)/.test(readFileSync('ponte/ponte-trabalho.mjs', 'utf8')))
+
+  const dir = mkdtempSync(join(process.env.TEMP || '/tmp', 'lote1511-'))
+  // Filho falso: despeja ~200 KB e o turno-fim, e sai assim que o stdout esvazia (sem o esvaziamento, no Windows o process.exit chega a perder TUDO) — o `exit` do pai chega antes de a leitura acabar.
+  const filho = join(dir, 'filho.mjs')
+  writeFileSync(filho, `const lixo = JSON.stringify({ event: 'texto', t: 'x'.repeat(2000) }) + '\\n'
+for (let i = 0; i < 100; i++) process.stdout.write(lixo)
+process.stdout.write(JSON.stringify({ event: 'turno-fim', resultado: 'ok' }) + '\\n')
+process.stdout.write('', () => process.exit(0)) // a mesma saída da ponte-trabalho.mjs
+`)
+  // Pai: o MESMO padrão de arquiteta.ts (leitor de linha + finalizar), parametrizado pelo evento que decide "sem resultado".
+  const pai = join(dir, 'pai.mjs')
+  writeFileSync(pai, `import { spawn } from 'node:child_process'
+import { createInterface } from 'node:readline'
+const modo = process.argv[2]
+const proc = spawn(process.execPath, [${JSON.stringify(filho)}], { stdio: ['pipe', 'pipe', 'pipe'] })
+let fim = false
+// O pai engasgado: bloqueia o laço 40 ms, para o exit do filho e a leitura do pipe ficarem pendentes juntos (o leitor já está anexado, como em arquiteta.ts).
+createInterface({ input: proc.stdout }).on('line', (l) => { try { if (JSON.parse(l).event === 'turno-fim') fim = true } catch {} })
+const bloqueio = Date.now() + 40
+while (Date.now() < bloqueio) {}
+proc.stderr.resume()
+const decidir = () => { setTimeout(() => { console.log(fim ? 'RESULTADO' : 'SEM_RESULTADO'); process.exit(0) }, 0) }
+if (modo === 'exit') proc.on('exit', decidir)
+else { proc.on('exit', () => { const t = setTimeout(decidir, 5000); t.unref(); proc.once('close', () => clearTimeout(t)) }); proc.on('close', decidir) }
+`)
+  const um = (modo) => new Promise((res) => {
+    const p = spawn(process.execPath, [pai, modo], { stdio: ['ignore', 'pipe', 'ignore'] })
+    let o = ''
+    p.stdout.on('data', (d) => (o += d))
+    p.on('close', () => res(o.trim()))
+  })
+  const rodadas = async (modo, n, paralelo) => {
+    const r = []
+    for (let i = 0; i < n; i += paralelo) r.push(...(await Promise.all(Array.from({ length: Math.min(paralelo, n - i) }, () => um(modo)))))
+    return r
+  }
+  // Carga: núcleos ocupados enquanto as rodadas correm.
+  const carga = Array.from({ length: 4 }, () => spawn(process.execPath, ['-e', 'for(;;){}'], { stdio: 'ignore' }))
+  const antigo = await rodadas('exit', 40, 8)
+  const novo = await rodadas('close', 200, 8)
+  for (const c of carga) c.kill()
+  const perdeuAntigo = antigo.filter((x) => x !== 'RESULTADO').length
+  const perdeuNovo = novo.filter((x) => x !== 'RESULTADO').length
+  console.log(`      (padrão antigo em \`exit\`: ${perdeuAntigo}/40 sem resultado; padrão novo em \`close\`: ${perdeuNovo}/200)`)
+  ok('18: 200 rodadas com carga e pai engasgado, padrão em `close`: nenhuma dá "sem resultado"', perdeuNovo === 0 && novo.length === 200, `${perdeuNovo} perdidas`)
+  // Informativo: a ordem exit x leitura do pipe depende do SO (no Windows o exit costuma vir depois dos dados); não há como forçá-la, então só o padrão novo é afirmado.
+  if (!process.env.MANTER) rmSync(dir, { recursive: true, force: true })
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

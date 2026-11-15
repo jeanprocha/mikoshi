@@ -1998,11 +1998,19 @@ function rodarExecutor(
     )
 
     proc.on('error', (err) => finalizar(() => rejectPromise(err)))
-    proc.on('exit', (code) =>
-      finalizar(() =>
-        rejectPromise(new Error(`a sessão do executor encerrou sem resultado (código ${code})`))
-      )
-    )
+    // 15/11 (avaliação de 14/11, simulação): `exit` pode vir ANTES de o stdout terminar de ser lido — o filho escreve o `turno-fim` e
+    // faz process.exit(0), e com a máquina engasgada o pai dava "sem resultado" por um evento que ainda estava no pipe (5-10% das
+    // rodadas em paralelo). `close` só vem depois de stdout e stderr fecharem, então o `turno-fim` já passou pelo leitor.
+    // Teto de segurança: um neto que herdou o pipe e não o solta impediria o `close` para sempre; após o `exit`, 5 s bastam para
+    // drenar o que o filho deixou escrito.
+    const semResultado = (code: number | null): void =>
+      finalizar(() => rejectPromise(new Error(`a sessão do executor encerrou sem resultado (código ${code})`)))
+    proc.on('exit', (code) => {
+      const teto = setTimeout(() => semResultado(code), 5_000)
+      teto.unref?.()
+      proc.once('close', () => clearTimeout(teto))
+    })
+    proc.on('close', (code) => semResultado(code))
   })
 }
 

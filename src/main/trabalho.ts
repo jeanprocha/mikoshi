@@ -2674,12 +2674,20 @@ export class TrabalhoService {
       })
 
       proc.on('error', (err) => finalizarUmaVez(() => rejectPromise(err)))
-      proc.on('exit', (code) => {
+      // 15/11 (avaliação de 14/11): `exit` pode chegar antes de o stdout ser lido (o filho escreve o turno-fim e sai); `close` vem
+      // depois da leitura. O teto de 5 s evita prender a promessa se um neto segurar o pipe. Mesmo padrão de arquiteta.ts.
+      const encerrou = (code: number | null): void => {
         this.opts.log.write('trabalho-encerrado', { apelido: projeto.apelido, code })
         finalizarUmaVez(() =>
           rejectPromise(new Error(`a ponte encerrou sem responder (código ${code})`))
         )
+      }
+      proc.on('exit', (code) => {
+        const teto = setTimeout(() => encerrou(code), 5_000)
+        teto.unref?.()
+        proc.once('close', () => clearTimeout(teto))
       })
+      proc.on('close', (code) => encerrou(code))
     })
   }
 
