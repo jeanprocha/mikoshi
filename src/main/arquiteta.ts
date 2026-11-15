@@ -75,6 +75,7 @@ import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaCo
 import { planoParaRepublicar, backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
+import { juntarSaidaCrua, motivoDeRecusaDoCru } from './agentes/observar-cru'
 import { comandoDeTesteParaRodar, comandosDeclarados, comandosDoRevisor, ehComandoDeTeste, linhaDoComandoDaMaquina, paragrafoDasVerificacoes } from './comandosDeTeste'
 import { dockerfilesParaImagem, imagensDockerDoTexto, imagensFaltando } from './dockerImagens'
 import { estimarCustoUsd, PRECOS_USD_POR_MILHAO } from './custos'
@@ -1434,6 +1435,8 @@ export type OpcoesArquiteta = {
    * Sonnet de verdade (`observadorPadrao`); os testes passam um falso.
    */
   observador?: ObservadorFn
+  /** Só os testes: quem roda cada comando do modo `cru` do `observar_projeto` (no Windows não há `/bin/sh`). Sem isto, `executarBruto`. */
+  executorCru?: (pasta: string, comando: string) => Promise<{ saida: string; codigo: number }>
   /**
    * Quem lê o servidor do ambiente para a evidência do review final (2026-10-25). Sem isto, a mesma ponte do
    * `consultar_ambiente` (`ambiente.mjs`: SSH só leitura, com a VPN do projeto); os testes passam um falso.
@@ -11936,7 +11939,7 @@ ${saida.value.resultado}`
 
       tool(
         'observar_projeto',
-        'Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Leituras podem se encadear (`|`, `&&`, `;`), desde que cada pedaço seja leitura; `bash -c` e escrita, não.' + ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
+        'Para ler trechos que você já sabe onde estão, use `cru: true` (os comandos rodam direto, sem observador); o modo normal é para perguntas que pedem investigar. Lê o projeto por você, por um OBSERVADOR (subagente Sonnet, só leitura) que volta só o que você precisa saber. Você diz o OBJETIVO (o que precisa saber) e manda de 1 a 10 comandos de leitura (ou o comando de TESTE do projeto, G23 §2) como ponto de partida; o observador roda a lista, segue a pista com até 10 leituras a mais e devolve a resposta com trechos LITERAIS (`arquivo:linha`) e o resultado de cada teste. O cru de tudo o que ele rodou fica em `observacoes/` na pasta da atividade. Junte numa chamada o que serve ao mesmo objetivo — cada chamada é uma sessão. Comando que altera algo é recusado — para isso, use uma fase. O teste À MÃO de uma fase (arquivo temporário, sequência de comandos do CLI) é do EXECUTOR. Leituras podem se encadear (`|`, `&&`, `;`), desde que cada pedaço seja leitura; `bash -c` e escrita, não.' + ACRESCIMO_OBSERVAR_PROJETO_DA_PO,
         {
           objetivo: z
             .string()
@@ -11952,9 +11955,15 @@ ${saida.value.resultado}`
             .optional()
             .describe(
               'Num projeto com vários repositórios: em qual deles os comandos rodam (git, testes e leitura relativos a ele). Sem isto, rodam na pasta do projeto, que NÃO é repositório. Projeto de uma pasta só: não informe.'
+            ),
+          cru: z
+            .boolean()
+            .optional()
+            .describe(
+              'true = os comandos rodam DIRETO, sem observador (segundos, não dezenas de segundos) e a saída volta crua, cortada em 12 mil caracteres no total (com aviso do corte). Só a lista curta de leitura: grep/egrep/rg, sed -n "a,bp", cat, head, tail, ls, wc e git log/show/diff/status/ls-files/blame, sem pipe para shell, escrita, $(…) nem caminho fora dos repositórios do projeto; teste não roda aqui. Conta no mesmo teto de observações da perna. O `objetivo` fica no rastro.'
             )
         },
-        async ({ objetivo, comandos, repositorio }) => {
+        async ({ objetivo, comandos, repositorio, cru }) => {
           // Item A (rodada 0 da REIN, 28/10): a terceira barreira do teto por perna — ver `OpcoesArquiteta.tetoDeObservacao`. Vem ANTES
           // de qualquer outra checagem: a chamada conta mesmo que seja recusada depois por outro motivo (o gancho, quando chamado, já contou).
           const guardaDoTeto = opts.tetoDeObservacao?.() ?? null
@@ -11997,7 +12006,20 @@ ${saida.value.resultado}`
           // conteúdo entre aspas neutralizado (`sed -n '1,15p;55,66p'` não é
           // encadeamento); o que roda é sempre o original.
           const extrasDoAmbiente = comandosDeTesteDaAtividade(opts, atividades, pastaAlvo)
-          for (const comando of comandos) {
+          // 15/11 (avaliação de 14/11, 5.2/I1): o modo cru roda os comandos sem modelo, então o filtro é mais estreito que o do modo normal
+          // (lista curta de programas, sem encadeamento para shell, sem teste) e o envelope do observador decide por cima — segredo e
+          // arquivo protegido continuam barrados. Tudo isto ANTES de rodar qualquer comando da lista: um recusado não deixa os outros rodarem.
+          if (cru) {
+            const raizesDoCru = [pastaAlvo, opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta), join(opts.home, 'atividades'), join(opts.home, 'backlog')]
+            for (const [i, comando] of comandos.entries()) {
+              const motivo = motivoDeRecusaDoCru(comando, pastaAlvo, raizesDoCru)
+              if (motivo) return erro(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): ${motivo}. Nada da lista rodou. Para o que o cru não cobre, chame sem \`cru\` (o observador, só leitura).`)
+              const { ctx } = contextoDoEnvelopeParaOPapel(opts, atividades, 'observador', repo, comando)
+              const decisao = decidir('Bash', { command: comando }, daPO ? { ...ctx, papel: 'observador-po', cwd: pastaAlvo } : ctx)
+              if (decisao.acao === 'estacionar') return erro(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): o envelope barra — ${decisao.motivo}. Nada da lista rodou.`)
+            }
+          }
+          for (const comando of cru ? [] : comandos) {
             const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
             if (risco.classe !== 'livre' && !ehComandoDeTeste(comando, extrasDoAmbiente)) {
               return erro(
@@ -12011,11 +12033,19 @@ ${saida.value.resultado}`
           // ignora `detalhe`, o índice só grava o que tem toolUseId, o juiz só conta o nome com prefixo mcp__, e a Frequência
           // mostra a ferramenta SÓ a partir do eco (o do stream só troca o ator). Tirar um deles apaga uma dessas telas; o
           // `ferramenta-fim` com a saída só existe na versão `detalhe`. Os testes do índice e do juiz seguram essa convivência.
-          opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}) } })
+          opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}), ...(cru ? { cru: true } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
+          let corteDoCru = false
           try {
             const provasDaAtiva = atividades.obterAtiva()?.pasta
-            r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: daPO ? [] : extrasDoAmbiente, ...(daPO ? { daPO: true } : {}), ...(provasDaAtiva ? { provas: join(provasDaAtiva, 'provas') } : {}) })
+            if (cru) {
+              const rodar = opts.executorCru ?? ((pasta: string, comando: string) => executarBruto(pasta, comando, OBSERVAR_TIMEOUT_MS))
+              const feitos: { comando: string; saida: string; codigo: number }[] = []
+              for (const comando of comandos) feitos.push({ comando, ...(await rodar(pastaAlvo, comando)) })
+              const junto = juntarSaidaCrua(feitos)
+              corteDoCru = junto.cortou
+              r = { resultado: junto.texto, custoUsd: 0, leituras: feitos.map((f) => ({ ferramenta: 'Bash', entrada: f.comando, saida: f.saida, erro: f.codigo !== 0 })) }
+            } else r = await (opts.observador ?? observadorPadrao(opts))({ objetivo, comandos, cwd: pastaAlvo, limite: comandos.length + LEITURAS_DE_PISTA, comandosDeTeste: daPO ? [] : extrasDoAmbiente, ...(daPO ? { daPO: true } : {}), ...(provasDaAtiva ? { provas: join(provasDaAtiva, 'provas') } : {}) })
           } catch (err) {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: String(err).slice(0, 400), erro: true })
             return erro(`O observador não respondeu: ${String(err)}. Tente de novo; se repetir, relate ao Jean.`)
@@ -12035,8 +12065,12 @@ ${saida.value.resultado}`
             r.leituras,
             r.custoUsd
           )
-          opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: r.resultado.slice(0, 4000), erro: false })
-          const resultado = texto(`${r.resultado.trim() || '(o observador não respondeu nada)'}\n\n_(observador ${MODELO_DO_OBSERVADOR}: ${r.leituras.length} leitura(s), US$ ${r.custoUsd.toFixed(2)}${rastro ? `; o cru está em \`${rastro}\`` : ''})_`)
+          opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: r.resultado.slice(0, 4000), erro: false, ...(cru ? { cru: true } : {}) })
+          const resultado = texto(
+            cru
+              ? `${r.resultado.trim() || '(sem saída)'}\n\n_(leitura crua, sem modelo: ${r.leituras.length} comando(s)${corteDoCru ? ', saída cortada' : ''}${rastro ? `; o cru está em \`${rastro}\`` : ''})_`
+              : `${r.resultado.trim() || '(o observador não respondeu nada)'}\n\n_(observador ${MODELO_DO_OBSERVADOR}: ${r.leituras.length} leitura(s), US$ ${r.custoUsd.toFixed(2)}${rastro ? `; o cru está em \`${rastro}\`` : ''})_`
+          )
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): revelada
           // quando a própria arquiteta checa o git e ele NÃO mostra o que ela

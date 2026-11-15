@@ -15,6 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 01:40
+`observar_projeto` ganhou `cru: true`, para ler trecho que você já sabe onde está (o observador leva 23 a 44 s): os comandos rodam direto, sem modelo, e a saída volta crua, cortada em 12 mil caracteres. Só grep/rg, sed -n, cat, head, tail, ls, wc e git log/show/diff/status, em caminho do projeto.
+Recusado sem rodar nada: escrita, `$(…)`, `&`, pipe para shell, teste, caminho fora do projeto e segredo. Conta no teto de observações.
+
 ## 2026-11-15 23:55
 "Sem prova de escrita: <porquê>" só passa com evidência: arquivo em provas/ que exista, commit ou atividade que provou, ou "não grava coluna nova: <chamada> só repete o que já é gravado hoje" (esta não vale se o comoProvar relê o campo gravado).
 Critério de API leva no comoProvar "ensaio: <MÉTODO> <rota> → <status>", a primeira chamada já feita; o aprovar_plano a confere (chamar_api, só GET/HEAD no plano, ou ler_legado).

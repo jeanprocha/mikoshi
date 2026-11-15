@@ -1,0 +1,157 @@
+/**
+ * O modo `cru` do `observar_projeto` (15/11, avaliação de 14/11, item 5.2/I1): a leitura de trecho que quem chama já sabe onde está
+ * roda DIRETO, sem o observador (modelo), e volta a saída crua. Medido em 14/11: cada observação com modelo leva de 23 a 44 s; na
+ * atividade 1, 4 observações somaram 2m01 dos 4 min de máquina da perna do plano, e o techlead escreveu "Sem o conteúdo útil. Leio o cru.".
+ *
+ * Segurança (o principal): sem modelo no meio, ninguém "decide" por quem lê — então o filtro é MAIS estreito que o do modo normal.
+ * Só passa o que (1) o tokenizador da casa (`comando.ts`) lê inteiro, sem substituição, `bash -c`, atribuição de ambiente nem escrita;
+ * (2) começa por um programa da lista curta abaixo, com as opções que executam ou gravam fora; (3) o classificador de risco da casa
+ * (`risco.ts`) diz que é leitura; (4) só cita caminho dentro dos repositórios do projeto. O envelope (`envelope.ts`, o mesmo do
+ * observador) ainda decide por cima, no handler — segredo (`.env`, `~/acessos`, arquivos protegidos) continua barrado por ele.
+ * Nada aqui afrouxa `risco.ts`, `comando.ts` ou `envelope.ts`.
+ */
+import { isAbsolute, relative, resolve } from 'path'
+import { caminhosDoSegmento, tokenizar } from '../comando'
+import { classificar } from '../risco'
+
+/** Teto da saída crua devolvida (todos os comandos juntos), em caracteres. */
+export const TETO_DA_SAIDA_CRUA = 12_000
+
+/** Programas de leitura aceitos no cru. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
+const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'git'])
+
+/** Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando. */
+const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref'])
+
+/** Uma parte do script do `sed -n`: endereço (número, `$` ou /regex/), opcionalmente `,endereço`, e só o comando `p`. */
+const PARTE_DE_SED = /^\s*(?:\d+|\$|\/[^/]+\/)(?:\s*,\s*(?:\d+|\$|\/[^/]+\/))?\s*p\s*$/
+
+/** O comando tem um `&` sozinho (segundo plano)? `&&` e os descritores `2>&1`/`>&2` não contam. */
+function temSegundoPlano(neutralizado: string): boolean {
+  const semDescritor = neutralizado.replace(/\d*>&\d*-?|&>>?/g, '').replace(/&&/g, '')
+  return /&/.test(semDescritor)
+}
+
+/** O caminho tem cara de caminho que sai de onde a sessão roda (absoluto, `~`, `..` como pasta, unidade do Windows)? */
+function pareceCaminhoQueSai(p: string): boolean {
+  if (p.startsWith('/') || p.startsWith('\\') || p.startsWith('~')) return true
+  if (/^[A-Za-z]:[\\/]/.test(p)) return true
+  return p.split(/[\\/]/).includes('..')
+}
+
+function dentroDe(raiz: string, alvo: string): boolean {
+  const r = relative(raiz, alvo)
+  return r === '' || (!r.startsWith('..') && !isAbsolute(r))
+}
+
+/** Os argumentos de um segmento do git depois das opções globais: o subcomando e o resto. */
+function subcomandoDoGit(argumentos: string[]): { sub: string | null; resto: string[]; globais: string[]; erro?: string } {
+  const globais: string[] = []
+  let i = 0
+  while (i < argumentos.length) {
+    const a = argumentos[i]
+    if (a === '--no-pager' || a === '-P') {
+      i++
+      continue
+    }
+    if (a === '-C' && i + 1 < argumentos.length) {
+      globais.push(argumentos[i + 1])
+      i += 2
+      continue
+    }
+    if (a.startsWith('-')) return { sub: null, resto: [], globais, erro: `a opção global "${a}" do git não vale no modo cru` }
+    break
+  }
+  return { sub: argumentos[i] ?? null, resto: argumentos.slice(i + 1), globais }
+}
+
+/**
+ * Por que este comando NÃO pode rodar no modo cru — ou `null` se pode. `raizes` são as pastas onde o comando pode citar caminho
+ * (os repositórios do projeto, mais as pastas da atividade e do backlog que o observador também lê); `cwd` é onde roda.
+ */
+export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readonly string[]): string | null {
+  const texto = comando.trim()
+  if (!texto) return 'comando vazio'
+  if (/[\r\n]/.test(texto)) return 'uma linha só por comando (sem quebra de linha)'
+  // O classificador da casa lê o comando com o conteúdo entre aspas neutralizado (`sed -n '1,15p;55,66p'` não é encadeamento).
+  const neutralizado = texto.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"/g, (b: string, s?: string, d?: string) => `${b[0]}${'x'.repeat((s ?? d ?? '').length)}${b[0]}`)
+  // O tokenizador lê como o `sh` (barra invertida escapa): `C:\x` viraria `C:x` e o caminho sumiria da conferência. O cru roda no Linux da VPS.
+  if (/(?:^|[\s"'=])[A-Za-z]:\\/.test(texto)) return 'caminho do Windows (C:\\…) fora dos repositórios do projeto'
+  if (temSegundoPlano(neutralizado)) return 'sem `&` (segundo plano)'
+  const risco = classificar('Bash', { command: neutralizado })
+  if (risco.classe !== 'livre') return `não é leitura pura (${risco.motivo})`
+
+  const segmentos = tokenizar(texto)
+  if (!segmentos.length) return 'não consegui ler o comando'
+  for (const seg of segmentos) {
+    if (!seg.nome) continue
+    if (seg.derivado || seg.deSubstituicao || seg.comSubstituicao) return 'sem `$(…)`, crase nem `bash -c`: cada comando é escrito por inteiro'
+    if (seg.atribuicoes.length) return 'sem variável de ambiente no começo do comando'
+    for (const r of seg.redirecionamentos) {
+      if (r.especie === 'descritor') continue
+      if (r.especie === 'escrita' && r.alvo === '/dev/null') continue
+      return `sem redirecionamento ("${r.operador} ${r.alvo}")`
+    }
+    if (!PROGRAMAS_DO_CRU.has(seg.nome)) return `"${seg.nome}" não está na lista do cru (${[...PROGRAMAS_DO_CRU].join(', ')}); use o modo normal`
+    const args = seg.argumentos
+
+    if (seg.nome === 'sed') {
+      if (!args.includes('-n')) return 'sed só com -n e o comando p (sed -n \'10,40p\' arquivo)'
+      // Só `-n` sozinho: qualquer outra opção curta junta (`-ni`, `-ne`) ou longa (`--in-place`, `--file`) pode gravar ou ler script de fora.
+      if (args.some((a) => (/^-[a-zA-Z]+$/.test(a) && a !== '-n') || /^--(?:in-place|file|expression|separate|null-data)/.test(a))) return 'sed só com -n, sozinho (sem -i, -f, -e, -s)'
+      const naoOpcoes = args.filter((a) => !a.startsWith('-'))
+      const script = naoOpcoes[0] ?? ''
+      if (!script.split(';').every((p) => PARTE_DE_SED.test(p))) return 'o script do sed só pode ser endereço + p (ex.: \'10,40p\' ou \'/padrão/p\')'
+    }
+    if (seg.nome === 'rg' && args.some((a) => /^--(?:pre|pre-glob|hostname-bin)\b/.test(a))) return 'rg sem --pre (executa programa)'
+    if (seg.nome === 'git') {
+      const g = subcomandoDoGit(args)
+      if (g.erro) return g.erro
+      if (!g.sub || !GIT_DE_LEITURA.has(g.sub)) return `git ${g.sub ?? ''} não está na lista do cru (${[...GIT_DE_LEITURA].join(', ')})`
+      if (g.resto.some((a) => /^--output\b|^--ext-diff\b|^--open-files-in-pager\b|^-O/.test(a))) return 'git sem --output, --ext-diff nem -O (gravam ou executam)'
+    }
+  }
+
+  // Caminho só dentro dos repositórios do projeto (relativo sem `..` já está em `cwd`, que é um deles).
+  for (const seg of segmentos) {
+    const extras = seg.nome === 'git' ? subcomandoDoGit(seg.argumentos).globais : []
+    for (const p of [...caminhosDoSegmento(seg), ...extras]) {
+      if (p === '/dev/null' || !pareceCaminhoQueSai(p)) continue
+      if (p.startsWith('~')) return `o caminho "${p}" sai dos repositórios do projeto`
+      const alvo = resolve(cwd, p)
+      if (!raizes.some((r) => dentroDe(r, alvo))) return `o caminho "${p}" sai dos repositórios do projeto`
+    }
+  }
+  return null
+}
+
+/**
+ * Junta a saída crua de cada comando e corta no teto, com o aviso. Com mais de um comando cada trecho vem sob `$ <comando>`.
+ * O corte é do conjunto, na ordem: o que sobra de teto vai ao próximo comando; quem não coube é dito pelo nome.
+ */
+export function juntarSaidaCrua(itens: readonly { comando: string; saida: string; codigo: number }[], teto = TETO_DA_SAIDA_CRUA): { texto: string; cortou: boolean } {
+  const varios = itens.length > 1
+  const partes: string[] = []
+  let usado = 0
+  let cortou = false
+  const naoCaberam: string[] = []
+  for (const it of itens) {
+    const cabeca = varios ? `$ ${it.comando}${it.codigo !== 0 ? ` (saiu ${it.codigo})` : ''}\n` : it.codigo !== 0 ? `(saiu ${it.codigo})\n` : ''
+    const sobra = teto - usado - cabeca.length
+    if (sobra <= 0) {
+      cortou = true
+      naoCaberam.push(it.comando)
+      continue
+    }
+    if (it.saida.length > sobra) {
+      cortou = true
+      partes.push(`${cabeca}${it.saida.slice(0, sobra)}\n[… saída cortada: ${sobra} de ${it.saida.length} caracteres; peça um trecho menor (sed -n 'a,bp', grep -n com caminho, git diff -- arquivo)]`)
+      usado = teto
+    } else {
+      partes.push(`${cabeca}${it.saida}`)
+      usado += cabeca.length + it.saida.length + 2
+    }
+  }
+  if (naoCaberam.length) partes.push(`[… sem espaço no teto de ${teto} caracteres para: ${naoCaberam.map((c) => `\`${c}\``).join(', ')}; rode-os em outra chamada]`)
+  return { texto: partes.join('\n\n'), cortou }
+}

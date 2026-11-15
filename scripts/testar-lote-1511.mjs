@@ -15,13 +15,14 @@
  *  (10) a verificação da fase roda a área do mapa de testes (vermelho novo volta ao dev), com ms por comando e o aviso no texto do dev.
  *  (11) D1-D3: "passou" com prova que falhou, nota superada só pelo critério retestado, ler com os campos e conferir por aria-label/title.
  *  (12) F1-F3: a saída "sem prova de escrita" cita evidência (arquivo que existe, commit/atividade, ou "não grava coluna nova"), vale só em (a)/(b) quando a QA relê o campo gravado, e o ensaio do roteiro de API é conferido no aprovar_plano.
+ *  (13) I1/I2: observar_projeto com cru: true — a lista roda direto, sem observador, só leitura e dentro do projeto; o envelope e o teto da perna valem; saída cortada em 12 mil.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
 import { buildSync } from 'esbuild'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
@@ -687,6 +688,131 @@ console.log('\n(12) F1-F3 (avaliação de 14/11, focos 1.1 e 1.2): a saída "sem
   const postDaArquiteta = await QA.chamarApi(ctxArquiteta, { metodo: 'POST', url: 'https://x.invalido/a', corpo: '{}' })
   ok('chamar_api: a Arquiteta só consulta (POST recusado antes de qualquer conexão)', JSON.stringify(postDaArquiteta).includes('a Arquiteta só consulta'), JSON.stringify(postDaArquiteta).slice(0, 300))
   ok('descrições: definir_fases e aprovar_plano dizem a regra', D.ACRESCIMO_DEFINIR_FASES.includes('"ensaio: <MÉTODO> <rota> → <status>"') && D.ACRESCIMO_DEFINIR_FASES.includes('sem prova de escrita: <porquê>') && /Recusa também o critério de API cuja linha "ensaio:/.test(arquiteta))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(13) I1/I2 (avaliação de 14/11, 5.2): observar_projeto com cru: true roda a lista direto, sem observador, só com leitura e dentro do projeto')
+{
+  const { execFile } = await import('node:child_process')
+  const OC = await empacotar('src/main/agentes/observar-cru.ts', 'observar-cru.mjs')
+  const home = mkdtempSync(join(dir, 'home-cru-'))
+  const proj = join(home, 'projetos', 'lab')
+  mkdirSync(join(proj, 'src'), { recursive: true })
+  writeFileSync(join(proj, 'src', 'a.txt'), 'um\ndois alvo\ntres\nquatro alvo\ncinco\n')
+  writeFileSync(join(proj, 'src', 'x.js'), 'export const x = 1\n')
+  writeFileSync(join(proj, 'grande.txt'), 'x'.repeat(30_000))
+  writeFileSync(join(proj, 'README.md'), '# lab\nalvo no readme\n')
+  writeFileSync(join(proj, '.env'), 'SEGREDO=nao-pode-sair\n')
+  writeFileSync(join(home, 'fora.txt'), 'fora do projeto\n')
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: proj })
+  execFileSync('git', ['-c', 'user.email=a@b.c', '-c', 'user.name=t', 'add', '-A', '--', 'src', 'README.md'], { cwd: proj })
+  execFileSync('git', ['-c', 'user.email=a@b.c', '-c', 'user.name=t', 'commit', '-q', '-m', 'inicio do lab'], { cwd: proj })
+
+  const rodados = []
+  const observadorFalso = []
+  // No Windows não há /bin/sh: os comandos rodam no bash do Git. O que o teste mede é o filtro e a fiação, não o shell.
+  const executorCru = (pasta, comando) =>
+    new Promise((res) => {
+      rodados.push(comando)
+      execFile('bash', ['-c', comando], { cwd: pasta, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }, (err, so, se) => res({ saida: `${so}${se}`.trim() || '(sem saída)', codigo: err ? (typeof err.code === 'number' ? err.code : 1) : 0 }))
+    })
+  const eventos = []
+  let papel = { papel: 'arquiteta', momento: 'plano' }
+  let teto = null
+  const servidor = A.criarFerramentasArquiteta({
+    home, base: home, projeto: { apelido: 'lab', pasta: proj, host: 'local' }, contratoExecutor: '', contratoRevisor: '',
+    emitir: (e) => eventos.push(e), perguntar: async () => ({ texto: 'ok', aprovado: true }), avisar: () => {},
+    papelAtual: () => papel, tetoDeObservacao: () => teto,
+    observador: async (a) => (observadorFalso.push(a), { resultado: '**Resposta:** resumo do modelo', custoUsd: 0.5, leituras: [] }),
+    executorCru
+  })
+  const obs = async (args) => {
+    const r = await servidor.instance._registeredTools.observar_projeto.handler({ objetivo: 'ler o trecho', ...args }, {})
+    return { texto: r.content[0].text, erro: r.isError === true }
+  }
+
+  // --- conta na mesma régua das observações sem atividade aberta (3 passam, a 4ª é recusada), como o modo normal
+  const sem = []
+  for (let k = 0; k < 4; k++) sem.push(await obs({ comandos: ['cat README.md'], cru: true }))
+  ok('o cru entra na conta de observações sem atividade aberta: 3 passam e a 4ª é recusada, como no modo normal', !sem[0].erro && !sem[1].erro && !sem[2].erro && sem[3].erro && sem[3].texto.includes('observações sem atividade'), sem.map((x) => x.texto.slice(0, 90)).join(' | '))
+  const rodadosAteAqui = rodados.length
+  // com a atividade aberta o cru volta a rodar
+  mkdirSync(join(proj, 'docs', '.IA'), { recursive: true })
+  const aberta = await servidor.instance._registeredTools.iniciar_atividade.handler({ titulo: 'Ler trechos', objetivo: 'provar o cru', tipo: 'desenvolvimento', porte: 'pequeno' }, {})
+  ok('(setup) a atividade abriu', !aberta.isError, aberta.content[0].text.slice(0, 300))
+  ok('(setup) o cru segue rodando com atividade aberta', !(await obs({ comandos: ['cat README.md'], cru: true })).erro && rodados.length === rodadosAteAqui + 1)
+
+  // --- a saída crua volta, sem observador e sem custo
+  const g = await obs({ comandos: ['grep -n alvo src/a.txt', "sed -n '2,3p' src/a.txt"], cru: true })
+  ok('cru: grep -n e sed -n devolvem a saída crua, cada uma sob "$ comando"', !g.erro && g.texto.includes('$ grep -n alvo src/a.txt\n2:dois alvo\n4:quatro alvo') && g.texto.includes("$ sed -n '2,3p' src/a.txt\ndois alvo\ntres"), g.texto)
+  ok('cru: nenhum observador abriu, custo zero, e o rodapé diz "leitura crua, sem modelo"', observadorFalso.length === 0 && g.texto.includes('leitura crua, sem modelo: 2 comando(s)') && !g.texto.includes('resumo do modelo'), g.texto)
+  const ini = eventos.filter((e) => e.event === 'ferramenta-inicio' && e.nome === 'observar_projeto').at(-1)
+  const fim = eventos.filter((e) => e.event === 'ferramenta-fim' && e.cru).at(-1)
+  ok('cru: o evento de início traz input.cru e o de fim traz cru, para a tela mostrar que foi cru', ini?.input?.cru === true && fim?.cru === true && fim.saida.includes('dois alvo'), JSON.stringify(ini))
+  const normal = await obs({ comandos: ['cat src/a.txt'] })
+  ok('sem cru, o modo normal segue igual (o observador roda, o rodapé é o do observador)', !normal.erro && observadorFalso.length === 1 && normal.texto.includes('resumo do modelo') && normal.texto.includes('observador claude-'), normal.texto)
+  const encadeado = await obs({ comandos: ['grep -n alvo src/a.txt | head -1', 'cat README.md && wc -l README.md', 'git log --oneline -1', 'ls src'], cru: true })
+  ok('cru: pipe entre programas de leitura e && entre leituras passam; git log e ls também', !encadeado.erro && encadeado.texto.includes('2:dois alvo') && encadeado.texto.includes('inicio do lab') && encadeado.texto.includes('a.txt'), encadeado.texto)
+
+  // --- o que NÃO passa: nada da lista roda (nem o comando bom que vem antes)
+  const antes = rodados.length
+  const recusas = [
+    ['rm src/a.txt'], ['echo oi > src/novo.txt'], ['cat src/a.txt | sh'], ['cat src/a.txt | bash'],
+    ['grep alvo src/a.txt; rm src/a.txt'], ['cat $(echo src/a.txt)'], ['cat `echo src/a.txt`'],
+    ["sed -i 's/um/dois/' src/a.txt"], ["sed -n 's/um/dois/e' src/a.txt"], ['sed -ni 1p src/a.txt'], ['sed -n 1w/tmp/x src/a.txt'],
+    ['cat ../../fora.txt'], ['cat /etc/passwd'], [`cat ${join(home, 'fora.txt').replaceAll(sep, '/')}`], [`cat ${join(home, 'fora.txt')}`], ['cat ~/x'],
+    ['git push origin main'], ['git -c core.pager=sh log'], ['git diff --output=x.txt'], ['git log -O sh'],
+    ['npm test'], ['find . -delete'], ['ls & rm src/a.txt'], ['FOO=1 cat src/a.txt'], ['rg --pre sh x src'],
+    ['cat src/a.txt\nrm src/a.txt']
+  ]
+  const respostas = []
+  for (const [c] of recusas) respostas.push([c, await obs({ comandos: ['cat README.md', c], cru: true })])
+  const furos = respostas.filter(([, r]) => !(r.erro && r.texto.startsWith('Recusado no modo cru') && r.texto.includes('Nada da lista rodou')))
+  ok(`cru recusa escrita, pipe para shell, ;/& com escrita, $(…), sed que grava, caminho fora do projeto, git que muda, teste e find (${recusas.length} casos)`, furos.length === 0, furos.map(([c, r]) => `${c} → ${r.texto.slice(0, 160)}`).join('\n'))
+  ok('cru recusado: nenhum comando rodou, nem o "cat README.md" que vinha antes na lista', rodados.length === antes, rodados.slice(antes).join(' | '))
+  ok('a recusa diz o motivo e manda o modo normal para o que o cru não cobre', respostas[0][1].texto.includes('não é leitura pura') && respostas[0][1].texto.includes('chame sem `cru`'), respostas[0][1].texto)
+  ok('a recusa de caminho diz qual caminho saiu', (respostas.find(([c]) => c === 'cat ../../fora.txt')?.[1].texto ?? '').includes('"../../fora.txt"'))
+  // o segredo: o envelope barra mesmo com o programa e o caminho dentro do projeto
+  const segredo = await obs({ comandos: ['cat .env'], cru: true })
+  ok('cru: o .env (segredo que o envelope barra) é recusado e nada rodou', segredo.erro && rodados.length === antes && !segredo.texto.includes('nao-pode-sair'), segredo.texto)
+  const acessos = await obs({ comandos: [`cat ${join(home, 'acessos', 'lab', 'segredos.env').replaceAll(sep, '/')}`], cru: true })
+  ok('cru: ~/acessos (segredo, fora do projeto) é recusado e nada rodou', acessos.erro && rodados.length === antes, acessos.texto)
+  writeFileSync(join(proj, '.env.example'), 'X=\n')
+  const modelo = await obs({ comandos: ['cat .env.example'], cru: true })
+  ok('cru: .env.example (modelo sem valor) segue liberado pelo envelope — nada novo foi barrado', !modelo.erro && modelo.texto.includes('X='), modelo.texto)
+
+  // --- conta no teto da perna, como o modo normal
+  teto = { teto: 2, n: 3, mensagem: 'o teto de observações desta perna acabou (2)' }
+  const rodadosAntesDoTeto = rodados.length
+  const noTeto = await obs({ comandos: ['cat README.md'], cru: true })
+  const recusaDoTeto = eventos.filter((e) => e.event === 'observacao-recusada').at(-1)
+  ok('o cru passa pelo mesmo teto da perna: acima dele é recusado como o normal, com o evento observacao-recusada, e nada rodou', noTeto.erro && noTeto.texto.includes('o teto de observações desta perna acabou') && recusaDoTeto?.n === 3 && rodados.length === rodadosAntesDoTeto, noTeto.texto)
+  teto = { teto: 2, n: 2, mensagem: 'x' }
+  const noLimite = await obs({ comandos: ['cat README.md'], cru: true })
+  ok('...e a chamada que ainda cabe no teto (n = teto) roda', !noLimite.erro && noLimite.texto.includes('alvo no readme'), noLimite.texto)
+  teto = null
+  // --- o corte por tamanho
+  const grande = await obs({ comandos: ['cat grande.txt'], cru: true })
+  ok('cru: saída acima de 12 mil caracteres é cortada, com o aviso do corte e o rodapé "saída cortada"', !grande.erro && grande.texto.includes('saída cortada: ') && grande.texto.includes('de 30000 caracteres') && grande.texto.length < OC.TETO_DA_SAIDA_CRUA + 700 && grande.texto.includes(', saída cortada'), `${aberta.isError ? aberta.content[0].text : ''} ${grande.texto.length} chars: ${grande.texto.slice(0, 120)}`)
+  const dois = OC.juntarSaidaCrua([{ comando: 'cat a', saida: 'a'.repeat(9000), codigo: 0 }, { comando: 'cat b', saida: 'b'.repeat(9000), codigo: 0 }])
+  ok('cru: o teto é do conjunto — o 2º comando pega só o que sobrou e o aviso diz o tamanho', dois.cortou && dois.texto.length < OC.TETO_DA_SAIDA_CRUA + 500 && dois.texto.includes('$ cat b') && /de 9000 caracteres/.test(dois.texto))
+  const semEspaco = OC.juntarSaidaCrua([{ comando: 'cat a', saida: 'a'.repeat(20000), codigo: 0 }, { comando: 'cat b', saida: 'b', codigo: 0 }])
+  ok('cru: comando que não coube no teto é dito pelo nome, para rodar em outra chamada', semEspaco.cortou && semEspaco.texto.includes('sem espaço no teto') && semEspaco.texto.includes('`cat b`'))
+  const curta = OC.juntarSaidaCrua([{ comando: 'grep x y', saida: 'nada', codigo: 2 }, { comando: 'ls', saida: 'ok', codigo: 0 }])
+  ok('cru: saída curta não é cortada e comando com erro mostra o código de saída', !curta.cortou && curta.texto.includes('$ grep x y (saiu 2)'))
+
+  // --- a PO: o cru não abre brecha na trava dela
+  papel = { papel: 'po' }
+  const poCodigo = await obs({ comandos: ['cat src/x.js'], cru: true })
+  ok('a PO com cru continua sem ler código: a trava dela vem antes e nada rodou', poCodigo.erro && poCodigo.texto.includes('a PO olha o produto') && !rodados.includes('cat src/x.js'), poCodigo.texto)
+  const poReadme = await obs({ comandos: ['cat README.md'], cru: true })
+  ok('a PO lê o README no cru (o envelope da PO decide por cima)', !poReadme.erro && poReadme.texto.includes('alvo no readme'), poReadme.texto)
+  papel = { papel: 'techlead' }
+
+  // --- a descrição (I2)
+  const ferramenta = servidor.instance._registeredTools.observar_projeto
+  ok('I2: a descrição diz, numa frase, quando usar o cru', ferramenta.description.startsWith('Para ler trechos que você já sabe onde estão, use `cru: true`') && ferramenta.description.includes('o modo normal é para perguntas que pedem investigar'))
+  rmSync(home, { recursive: true, force: true })
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
