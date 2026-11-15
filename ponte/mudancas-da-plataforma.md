@@ -462,3 +462,7 @@ Rodada de teste (campo teste na atividade): registrar_pendencias grava em penden
 
 ## 2026-11-15 09:07
 Nos repositórios cobertos pelo ambiente da atividade, o plano não tem publicação na homologação nem build (definir_fases, aprovar_plano e acrescentar_fase recusam); a QA prova sempre no ambiente, e a entrega exige o ambiente de pé e roda a fumaça nele. O veredito grava a foto; código novo depois dele invalida a prova dos critérios afetados. A publicação é depois do merge. O legado segue no teste05.
+
+## 2026-11-15 12:15
+A documentação mudou de mãos. Ao chamar `concluir_atividade`, a plataforma roda o agente de documentação ANTES do cartão do merge: ele decide o que muda na base da verdade (`docs/` fora da `.IA`), escreve e commita só os documentos na branch. Você não decide mais documentação: deixe em `para_documentar` o que ele precisa saber (decisões e o porquê, contrato que mudou, achado de documento do review). `documentar` virou exceção, só para corrigir um documento depois que o Jean devolver o merge apontando erro nele. Se o agente falhar, o cartão sai com o aviso "Documentação da base da verdade pendente" e uma pendência; o merge não trava.
+Depois do merge, o documentador de fundo só grava armadilha do código do próprio repositório, com teto conferido por máquina (ARMADILHAS.md 250 linhas, CLAUDE.md 120, README da .IA 40; acima do teto só pode diminuir). Ambiente, massa de teste e defeito saem pelo recado ao chat; lição sobre o processo vai para a fila da régua.
