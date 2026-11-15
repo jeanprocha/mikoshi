@@ -261,11 +261,26 @@ const escreve = (c, arquivos) => async () => {
     const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('Pensei muito e não fechei o json.'))
     ok('json ausente: falhou, com o motivo, sem escrita', r.estado === 'falhou' && /inválida/.test(r.falha) && c.chamadas.escrever === 0, JSON.stringify(r))
     ok('o aviso do cartão: bloco destacado com o motivo', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).startsWith('\n\n**⚠ Documentação da base da verdade pendente:**') && M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('inválida'))
-    ok('a pendência é registrada com "documentação" no título (uma só, mesmo repetindo)', M.registrarPendenciaDaDocumentacao(c.atividade, r.falha) === true && M.registrarPendenciaDaDocumentacao(c.atividade, r.falha) === false)
-    const pend = JSON.parse(readFileSync(join(c.atividade, 'pendencias.json'), 'utf8')).pendencias
-    ok('pendencias.json: uma, com "Documentação" no título', pend.length === 1 && /Documentação/.test(pend[0].titulo), JSON.stringify(pend))
+    // 15/11: a falha só grava o estado; a pendência nasce na conclusão (registrarPendenciaSeAUltimaPassadaFalhou), nunca na falha.
+    ok('a falha NÃO registra pendência (fica só o estado gravado e o aviso)', !existsSync(join(c.atividade, 'pendencias.json')))
     const outra = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'agora saiu' })))
     ok('falha não é reaproveitada: a chamada seguinte tenta de novo e o aviso some', outra.estado === 'nada' && !outra.reaproveitado && c.chamadas.decidir === 2 && M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade) === '', JSON.stringify(outra))
+    ok('falha, repetição com sucesso, conclusão: nenhuma pendência de documentação', M.registrarPendenciaSeAUltimaPassadaFalhou(c.atividade) === false && !existsSync(join(c.atividade, 'pendencias.json')))
+  } finally {
+    c.limpar()
+  }
+}
+{
+  const c = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('Pensei muito e não fechei o json.'))
+    ok('falha + chamada que termina em erro antes da conclusão (nada chama o registro): nenhuma pendência ainda', r.estado === 'falhou' && !existsSync(join(c.atividade, 'pendencias.json')))
+    const repetiu = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('De novo sem json.'))
+    ok('a repetição também falha: o estado da ÚLTIMA passada vale (aviso presente, ainda sem pendência)', repetiu.estado === 'falhou' && M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('inválida') && !existsSync(join(c.atividade, 'pendencias.json')))
+    ok('falha que persiste até a conclusão: a pendência nasce uma vez só, mesmo se o registro roda de novo', M.registrarPendenciaSeAUltimaPassadaFalhou(c.atividade) === true && M.registrarPendenciaSeAUltimaPassadaFalhou(c.atividade) === false)
+    const pend = JSON.parse(readFileSync(join(c.atividade, 'pendencias.json'), 'utf8')).pendencias
+    ok('pendencias.json: exatamente uma, com "documentação" no título', pend.length === 1 && /documentação/i.test(pend[0].titulo), JSON.stringify(pend))
+    ok('registrarPendenciaDaDocumentacao direto continua com uma só', M.registrarPendenciaDaDocumentacao(c.atividade, 'x') === false)
   } finally {
     c.limpar()
   }
@@ -276,7 +291,7 @@ const escreve = (c, arquivos) => async () => {
     const t0 = Date.now()
     const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(() => new Promise(() => {}), null, { tetoMs: 80 }))
     ok('teto de tempo: falhou, sinal abortado, sem travar', r.estado === 'falhou' && /teto/.test(r.falha) && c.ultimoSinal?.aborted === true && Date.now() - t0 < 5000, JSON.stringify(r))
-    ok('o teto provisório está documentado na constante (10 min)', M.TETO_DA_DECISAO_DE_DOCUMENTACAO_MS === 10 * 60_000)
+    ok('o teto padrão é 3 minutos (a suíte encurta por tetoMs)', M.TETO_DA_DECISAO_DE_DOCUMENTACAO_MS === 3 * 60_000)
   } finally {
     c.limpar()
   }
@@ -481,7 +496,8 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
     let aoFalhar = null
     const linha = await M.executarSemLancar(d.atividade, async () => { throw new Error('lerSpec lançou') }, (f) => { aoFalhar = f; throw new Error('registrar também lançou') })
     ok('executarSemLancar: o corpo lança e a função devolve a linha de falha, sem lançar', /⚠/.test(linha) && /lerSpec lançou/.test(linha), linha)
-    ok('...grava o aviso do cartão, registra a pendência e chama o registro na atividade (que pode lançar)', M.blocoDoAvisoDaDocumentacaoDaVerdade(d.atividade).includes('lerSpec lançou') && JSON.parse(readFileSync(join(d.atividade, 'pendencias.json'), 'utf8')).pendencias.length === 1 && /lerSpec lançou/.test(aoFalhar ?? ''))
+    ok('...grava o aviso do cartão e chama o registro na atividade (que pode lançar), SEM pendência: ela nasce na conclusão', M.blocoDoAvisoDaDocumentacaoDaVerdade(d.atividade).includes('lerSpec lançou') && !existsSync(join(d.atividade, 'pendencias.json')) && /lerSpec lançou/.test(aoFalhar ?? ''))
+    ok('...e a conclusão com essa falha como última passada registra uma pendência só', M.registrarPendenciaSeAUltimaPassadaFalhou(d.atividade) === true && JSON.parse(readFileSync(join(d.atividade, 'pendencias.json'), 'utf8')).pendencias.length === 1)
     const ok2 = await M.executarSemLancar(d.atividade, async () => 'linha normal')
     ok('executarSemLancar: sem exceção devolve o que o corpo devolveu', ok2 === 'linha normal')
   } finally {
