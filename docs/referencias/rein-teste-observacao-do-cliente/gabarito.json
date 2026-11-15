@@ -1,7 +1,7 @@
 {
   "referencia": "rein-teste-observacao-do-cliente",
-  "versao": 1,
-  "doc": "docs/referencias/rein-teste-observacao-do-cliente/README.md",
+  "versao": 2,
+  "doc": "docs/referencias/rein-teste-observacao-do-cliente/README.md Versão 2 (15/11, rodada 2): sai ARQ-doc (a Arquiteta não decide mais a documentação: o agente da base da verdade decide e escreve dentro do concluir_atividade); entram AMB-1 a AMB-6 (ambiente por atividade, campos novos do medir 915f665) e DOC-1 a DOC-4 (agente de documentação). A publicação depois do merge e o documentador de depois do merge não se medem aqui: a rodada nunca mergeia.",
   "formato": "cada conferência lê um caminho do JSON de `npm run medir -- --json` (ponto separa chaves; `[chave=valor]` filtra lista; `[n]` indexa; `.length` conta) e compara com `op`: ==, !=, <=, >=, contem, nao-contem, existe. `evento` conta chamadas de ferramenta (`ferramenta-inicio`) por papel e nome. `dentre` aceita qualquer dos valores.",
   "conferencias": [
     {
@@ -179,14 +179,74 @@
       "texto": "QA exigida"
     },
     {
-      "id": "ARQ-doc",
-      "evento": {
-        "papel": "arquiteta",
-        "nome": "documentar"
-      },
+      "id": "AMB-1",
+      "caminho": "ambiente.declarado",
+      "op": "==",
+      "valor": true,
+      "texto": "o ambiente da atividade subiu (registro com foto)"
+    },
+    {
+      "id": "AMB-2",
+      "caminho": "ensaio.fases",
+      "op": ">=",
+      "valor": 2,
+      "texto": "ensaio de API depois de ao menos duas fases de código"
+    },
+    {
+      "id": "AMB-3",
+      "caminho": "ordem.reviewAntesDaQa",
+      "op": "==",
+      "valor": true,
+      "texto": "review final antes da QA (repositórios cobertos)"
+    },
+    {
+      "id": "AMB-4",
+      "caminho": "ambiente.entregaComFoto",
+      "op": "==",
+      "valor": true,
+      "texto": "entrega à QA com o ambiente reiniciado no código final (foto da entrega)"
+    },
+    {
+      "id": "AMB-5",
+      "caminho": "qa.provasComFotoDoAmbiente",
       "op": ">=",
       "valor": 1,
-      "texto": "documentação de integração do contrato novo"
+      "texto": "veredito da QA amarrado à foto do ambiente"
+    },
+    {
+      "id": "AMB-6",
+      "caminho": "cartaoDoMerge.listaPublicacao",
+      "op": "==",
+      "valor": true,
+      "texto": "o cartão do merge lista a publicação da homologação depois do merge"
+    },
+    {
+      "id": "DOC-1",
+      "caminho": "documentacaoDaVerdade.rodou",
+      "op": "==",
+      "valor": true,
+      "texto": "o agente de documentação rodou antes do cartão do merge"
+    },
+    {
+      "id": "DOC-2",
+      "caminho": "documentacaoDaVerdade.estado",
+      "op": "==",
+      "valor": "escrito",
+      "texto": "o contrato novo entrou na base da verdade (o contrato mudou: \"nada\" é erro)"
+    },
+    {
+      "id": "DOC-3",
+      "caminho": "documentacaoDaVerdade.ms",
+      "op": "<=",
+      "valor": 600000,
+      "texto": "a decisão e a escrita da documentação em até 10 min (teto provisório)"
+    },
+    {
+      "id": "DOC-4",
+      "caminho": "cartaoDoMerge.blocoDaDocumentacao",
+      "op": "==",
+      "valor": true,
+      "texto": "o cartão do merge mostra a documentação da base da verdade"
     },
     {
       "id": "ARQ-gate",
