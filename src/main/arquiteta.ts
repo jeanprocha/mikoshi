@@ -148,6 +148,7 @@ import {
   blocoDoRepositorioParaODev,
   blocoDosTrechosCitados,
   blocoDoTesteDecididoParaODev,
+  blocoJaDecididoParaODev,
   blocosTocadosEntreSnapshots,
   comandoDeFumaca,
   // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste da fase antes de `executar_fase`.
@@ -158,6 +159,7 @@ import {
   lerDiffDaFase,
   faseExigeTesteDecidido,
   recusaSemTesteDecidido,
+  sugestaoDeDecisaoDoPlano,
   testesExistentesDaArea,
   gravarPromptDoDev,
   verificacaoReaproveitavel,
@@ -8407,6 +8409,9 @@ export function criarFerramentasArquiteta(
       // Regra do teste (28/10): o bloco "O teste desta fase (decidido pelo techlead)" — escreva SÓ este caso, rode SÓ este arquivo —
       // e (item J) o caminho absoluto de `provas/` da atividade, onde prova e script descartável moram.
       if (decidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${blocoDoTesteDecididoParaODev(decidido, montagem?.montado ?? null, join(atividade.pasta, 'provas'))}`
+      // 15/11 (avaliação de 14/11, 3.1): o que o Jean e o plano já decidiram vai ao dev — o cj-4 do ok do plano não chegava e ele parou na dúvida que ele respondia.
+      const jaDecidido = blocoJaDecididoParaODev(atividade, fase, instrucaoFinal)
+      if (jaDecidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${jaDecidido}`
     }
     // 14/11 (ponto 5): a retentativa leva o que a tentativa anterior errou (veredito e verificação); a instrução sozinha repetia o pedido.
     const daTentativaAnterior = blocoDaTentativaAnterior(join(atividade.pasta, 'fases'), fase)
@@ -10393,7 +10398,7 @@ export function criarFerramentasArquiteta(
           }
           // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste ANTES de a fase rodar — a recusa é reparadora e traz
           // os testes existentes da área (mapaDeTestes + git grep), que é o que ele confere para a redundância de `decidir_teste`.
-          if (semTesteDecidido(check.fase)) return erro(recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase)))
+          if (semTesteDecidido(check.fase)) return erro(recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase), sugestaoDeDecisaoDoPlano(check.fase, pastaDaFaseDe(check.fase))))
           // 06/11 (segunda atividade teste do Laboratório): o techlead chamou executar_fase 3 e 4 no mesmo turno, e as duas rodaram
           // juntas na mesma árvore, sem isolamento. A trava de só-comentário da 3 viu o código da 4: uma volta e duas triagens.
           // Uma fase por vez aqui; duas ao mesmo tempo é o executar_fases, que isola (e recusa o que não pode ir junto).
@@ -10491,7 +10496,7 @@ export function criarFerramentasArquiteta(
               if (check.fase.tipo === 'ambiente') return erro(`fase ${nu}: é de ambiente, sem executor — abra com executar_fase e cumpra você mesma`)
               if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
               // Regra do teste (28/10): cada fase do conjunto precisa do teste decidido; a recusa traz os testes da área daquela fase.
-              if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase))}`)
+              if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase), sugestaoDeDecisaoDoPlano(check.fase, pastaDaFaseDe(check.fase)))}`)
               const repo = repositorioPorNome(opts.projeto, check.fase.repositorio)
               if (!repo) return erro(`a fase ${nu} não diz em qual repositório trabalha ("${check.fase.repositorio ?? ''}") — num projeto com vários, redefina ou acrescente a fase com "repositorio"`)
               conjunto.push({ fase: check.fase, atividade: check.atividade, repo })
@@ -10599,7 +10604,7 @@ export function criarFerramentasArquiteta(
             // O diff de antes de uma fase só-comentário é o da árvore principal; em worktree isolada ele não vale.
             if (check.fase.so_comentario) return erro(`fase ${nu}: é de só-comentário, e a plataforma confere o que ela mudou na árvore do projeto — rode com executar_fase`)
             // Regra do teste (28/10): a fase paralela também precisa do teste decidido antes de rodar.
-            if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase))}`)
+            if (semTesteDecidido(check.fase)) return erro(`fase ${nu}: ${recusaSemTesteDecidido(check.fase, testesDaAreaDaFase(check.fase), sugestaoDeDecisaoDoPlano(check.fase, pastaDaFaseDe(check.fase)))}`)
             fases.push(check.fase)
           }
           const conjunto = new Set(unicos)
@@ -10711,9 +10716,11 @@ export function criarFerramentasArquiteta(
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
+            // 15/11 (avaliação de 14/11, 3.1): também na fase paralela, o que já foi decidido (comentários do Jean em aberto e o plano).
+            const jaDecidido = papelDaPerna().papel === 'techlead' && atividadeAtiva ? blocoJaDecididoParaODev(atividadeAtiva, f, f.instrucao) : ''
             // 14/11 (ponto 5): também na fase paralela, a retentativa leva o que a anterior errou.
             const daAnterior = atividadeAtiva ? blocoDaTentativaAnterior(join(atividadeAtiva.pasta, 'fases'), f) : ''
-            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${jaDecidido}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {

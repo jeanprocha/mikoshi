@@ -2825,7 +2825,7 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     writeFileSync(join(LR.proj, 'tests', 'UnitLab.php'), "<?php\n\nclass UnitLab extends TestCase\n{\n    public function test_passa(): void\n    {\n    }\n}\n", 'utf8')
     git(LR.proj, 'add', '-A')
     git(LR.proj, 'commit', '-q', '-m', 'testes php do lab')
-    const pestComDescricao = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/PestLab.php', caso: 'passa por toda rota da API no roteiro', situacao: 'ja-coberto', redundancia: 'o caso já confere o roteiro inteiro' })
+    const pestComDescricao = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/PestLab.php', caso: 'passa por toda rota da API no roteiro', situacao: 'ja-coberto', redundancia: 'o caso já confere o roteiro inteiro', fora_do_plano: 'o lab não tem arquivo de Pest no plano; a regra do nome é o que se prova aqui' })
     ok('(AX) Pest: a descrição do it(…) é aceita como caso e casa com o ja-coberto', !pestComDescricao.erro && LR.ativ().fases[0].testeDecidido?.caso === 'passa por toda rota da API no roteiro', pestComDescricao.texto)
     const pestNovo = await LR.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'tests/OutroPestLab.php', caso: 'descrição livre de caso novo', situacao: 'novo', redundancia: 'não há caso para isto' })
     ok('(AX) ...arquivo Pest que ainda não existe, sem tests/Pest.php: a regra do nome de método continua (recusa)', pestNovo.erro && pestNovo.texto.includes('NOME do método'), pestNovo.texto)
@@ -2865,8 +2865,25 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     ok('(R) o plano.json continua válido para o validador (o campo é ignorado por ele)', estado.validarPlano(LR.json('plano.json')).ok === true, JSON.stringify(estado.validarPlano(LR.json('plano.json'))))
 
     // ---- executar_fase com a decisão: o dev recebe o bloco, o harness roda o comando decidido, o status leva o teste -------------------
+    // 15/11 (avaliação de 14/11, 3.1): o comentário do Jean no ok do plano que cita a fase chega ao pedido do dev ("Já decidido").
+    const caminhoDaAtividade = join(LR.pastaAtiva(), 'atividade.json')
+    const comAtividade = (muda) => {
+      const j = JSON.parse(readFileSync(caminhoDaAtividade, 'utf8'))
+      muda(j)
+      writeFileSync(caminhoDaAtividade, JSON.stringify(j))
+    }
+    comAtividade((j) => {
+      j.comentariosDoJean = [
+        { id: 'cj-4', em: new Date().toISOString(), cartao: 'Aprovação · plano', texto: 'Na fase 1 leia sempre o cabeçalho do arquivo, nunca o cache.' },
+        { id: 'cj-5', em: new Date().toISOString(), cartao: 'Aprovação · plano', texto: 'Só na fase 7 use o prefixo antigo.' }
+      ]
+    })
     const f1 = await LR.chamar('executar_fase', { numero: 1 })
     const pedido1 = LR.execucoes().at(-1).pedido
+    ok('(R)(3.1) o pedido do dev da fase 1 leva o cj do ok do plano que cita a fase, em "Já decidido (não pergunte de novo)", e não o de outra fase', pedido1.includes('**Já decidido (não pergunte de novo)**') && pedido1.includes('cj-4') && pedido1.includes('leia sempre o cabeçalho') && !pedido1.includes('cj-5'), pedido1.slice(-900))
+    comAtividade((j) => {
+      delete j.comentariosDoJean
+    })
     const sistema1 = LR.execucoes().at(-1).sistema
     ok('(R) executar_fase aceita a fase decidida e o harness roda o comando do arquivo/caso (não o filtro largo)', f1.includes('Pacote da fase 1') && f1.includes(`**Teste da fase:** \`${COMANDO_1}\``) && LR.eventos.some((e) => e.event === 'teste-da-fase' && e.numero === 1 && e.comando === COMANDO_1), f1.slice(0, 900))
     ok('(R) o pedido do dev leva "O teste desta fase (decidido pelo techlead)": arquivo, caso, situação, por que não é redundante, "escreva SÓ este caso", "rode SÓ este arquivo, uma vez" com o comando',

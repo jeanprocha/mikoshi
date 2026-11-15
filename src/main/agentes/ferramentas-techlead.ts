@@ -320,7 +320,7 @@ export function julgarFase(
   // `em-curso`, e depois da decisão "fase" o techlead não tinha como rodá-la de novo (só `marcar_fase`, que ele não tem).
   // 14/11 (ponto 2): o achado [corrige]/[bloqueia] num arquivo que a fase tocou se corrige NA fase. O "passou" com ele é recusado; o ajuste
   // (passou: false + ajuste_na_fase) reabre a fase sem gastar tentativa, uma vez por fase.
-  const naFase = achadosNosArquivosDaFase(achados, fase.arquivosTocados ?? [])
+  const naFase = achadosNosArquivosDaFase(achados, fase.arquivosTocados ?? [], ctx.repositorios?.map((r) => r.nome))
   const ajuste = !passou && args.ajuste_na_fase === true
   if (passou && !ja_existia && naFase.length && fase.estado === 'em-curso') {
     return recusa(
@@ -1049,6 +1049,53 @@ export function lerDiffDaFase(pastaAtividade: string, args: { numero: number; de
   return { ok: true, texto: `Diff da fase ${args.numero}${aviso}, caracteres ${de}–${ate} de ${tudo.length}:\n\`\`\`diff\n${tudo.slice(de, ate).replace(/```/g, "'''")}\n\`\`\`${resto}` }
 }
 
+/**
+ * 15/11 (avaliação de 14/11, 4.1): os arquivos de TESTE que o campo `teste` do plano cita (caminho ou só o nome do arquivo), na ordem, sem
+ * repetir. Vazio quando o plano não cita nenhum — aí a decisão é livre. Só o campo `teste`: a instrução cita arquivo de teste como molde.
+ */
+export function arquivosDeTesteDoPlano(teste: string | undefined): string[] {
+  const achados: string[] = []
+  for (const m of (teste ?? '').matchAll(/[\w@.\-/\\]+\.(?:php|tsx?|jsx?|mjs|cjs|py|go|rs|rb|cs)\b/gi)) {
+    const arquivo = m[0].replace(/\\/g, '/').replace(/^\.\//, '')
+    if (ehArquivoDeTeste(arquivo) && !achados.some((x) => caminhoNormal(x) === caminhoNormal(arquivo))) achados.push(arquivo)
+  }
+  return achados
+}
+
+/** O arquivo decidido é um dos do plano? Igual, ou um é o fim do caminho do outro (o plano cita só o nome do arquivo). */
+export function arquivoEstaNoPlano(arquivo: string, doPlano: readonly string[]): boolean {
+  const a = caminhoNormal(arquivo)
+  return doPlano.some((p) => {
+    const q = caminhoNormal(p)
+    return a === q || a.endsWith(`/${q}`) || q.endsWith(`/${a}`)
+  })
+}
+
+/**
+ * 15/11 (avaliação de 14/11, 4.1): a decisão de teste que o plano da fase já traz (arquivo e casos), pronta para copiar — o que a recusa de
+ * `executar_fase` sem `decidir_teste` mostra. `''` quando o plano não cita arquivo de teste nem casos. O nome dos casos é o texto do plano:
+ * o techlead o ajusta ao nome real (método PHP, `it('…')`).
+ */
+export function sugestaoDeDecisaoDoPlano(fase: Pick<Fase, 'numero' | 'teste'>, pastaDaFase: string | null): string {
+  const arquivos = arquivosDeTesteDoPlano(fase.teste)
+  const casos = casosPedidosNoPlano(fase.teste).map((c) => c.replace(/\s+/g, ' ').slice(0, 120))
+  if (!arquivos.length && !casos.length) return ''
+  const arquivo = arquivos[0] ?? '<arquivo de teste>'
+  const decisao: Record<string, unknown> = {
+    numero: fase.numero,
+    arquivo,
+    caso: casos[0] ?? '<nome do caso>',
+    situacao: pastaDaFase && arquivos[0] && existsSync(join(pastaDaFase, arquivos[0])) ? 'estendido' : 'novo',
+    redundancia: '<o teste existente mais próximo que você conferiu e o que este caso prova a mais>',
+    ...(casos.length > 1 ? { outros_casos: casos.slice(1, 1 + MAX_OUTROS_CASOS).map((caso) => ({ caso })) } : {})
+  }
+  return (
+    `O plano da fase ${fase.numero} já diz o arquivo e os casos; copie esta decisão, ajuste o nome dos casos ao do arquivo e preencha a redundancia` +
+    `${arquivos.length > 1 ? ` (o plano cita mais de um arquivo: ${arquivos.map((a) => `\`${a}\``).join(', ')}; um caso noutro arquivo vai em outros_casos com o seu "arquivo")` : ''}:\n` +
+    `decidir_teste ${JSON.stringify(decisao)}`
+  )
+}
+
 export const ESQUEMA_DECIDIR_TESTE = {
   numero: z.number().int().min(1).describe('Número da fase cujo teste você decide (pendente; antes de executar_fase).'),
   arquivo: z
@@ -1079,6 +1126,18 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .optional()
     .describe(
       'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), diga aqui quais ficam de fora e por quê (já cobertos por outro teste, juntados num caso só). Sem isto a ferramenta recusa a decisão menor que o plano.'
+    ),
+  fora_do_plano: z
+    .string()
+    .optional()
+    .describe(
+      'Opcional: quando o campo "teste" do plano cita os arquivos de teste e você decide OUTRO, diga por quê (o plano mandava X e Y mudou…). Sem isto a ferramenta recusa o arquivo que o plano não cita. O motivo vai ao diário e ao dev.'
+    ),
+  so_nomes: z
+    .boolean()
+    .optional()
+    .describe(
+      'true: corrige SÓ o nome dos casos já decididos (mesmo arquivo, mesma quantidade de casos, na mesma ordem) numa fase em curso ou em julgamento, sem reprovar a fase — o nome decidido não bate com o do arquivo (ex.: `test_foo` num arquivo Pest, que usa `it(\'foo\')`). Nada mais da decisão muda.'
     )
 }
 
@@ -1112,12 +1171,19 @@ export function casosPedidosNoPlano(teste: string | undefined): string[] {
  * 14/11 (ponto 2): os achados [corrige]/[bloqueia] cujo `onde` cita um arquivo que a fase tocou (pelo caminho ou pelo nome do arquivo, sem
  * a linha). No multi-repo o pacote grava "Repo/caminho"; o techlead costuma citar só o caminho no repositório.
  */
-export function achadosNosArquivosDaFase<T extends { nivel: string; oQue: string; onde?: string }>(achados: readonly T[], tocados: readonly string[]): Array<T & { onde: string }> {
-  const norm = (c: string): string => c.replace(/\\/g, '/').replace(/:\d+(?:[-–]\d+)?$/, '').replace(/^\.?\//, '').trim().toLowerCase()
-  const daFase = tocados.map(norm).filter(Boolean)
+export function achadosNosArquivosDaFase<T extends { nivel: string; oQue: string; onde?: string }>(achados: readonly T[], tocados: readonly string[], repositorios: readonly string[] = []): Array<T & { onde: string }> {
+  // 15/11 (avaliação de 14/11, 4.3): o `onde` que começa com o nome do repositório ("Ctrle7Api/app/Services/X.php") vale como o caminho dentro
+  // dele, e o texto depois do arquivo (`::método`, `#L12`) não conta; o ajuste_na_fase era recusado por isso.
+  const nomesDeRepo = repositorios.map((r) => r.trim().toLowerCase()).filter(Boolean)
+  const norm = (c: string): string => c.replace(/\\/g, '/').replace(/(?:::|#).*$/, '').replace(/:\d+(?:[-–]\d+)?$/, '').replace(/^\.?\//, '').trim().toLowerCase()
+  const semRepo = (c: string): string => {
+    const [primeiro, ...resto] = c.split('/')
+    return resto.length && nomesDeRepo.includes(primeiro!) ? resto.join('/') : c
+  }
+  const daFase = tocados.map((t) => semRepo(norm(t))).filter(Boolean)
   return achados.filter((x): x is T & { onde: string } => {
     if ((x.nivel !== 'corrige' && x.nivel !== 'bloqueia') || !x.onde?.trim()) return false
-    const citado = norm(x.onde.split(/[\s,;]+/)[0] ?? '')
+    const citado = semRepo(norm(x.onde.split(/[\s,;]+/)[0] ?? ''))
     if (!citado || !/\.[a-z0-9]{1,6}$/i.test(citado)) return false
     return daFase.some((t) => t === citado || t.endsWith(`/${citado}`) || citado.endsWith(`/${t}`))
   })
@@ -1134,8 +1200,44 @@ export function lerDiffDaFaseInteiro(pastaDaAtividade: string, numero: number): 
 }
 
 /**
+ * 15/11 (avaliação de 14/11, 4.3): a chave de comparação do nome de um caso — sem acento nem caixa, o camelCase aberto e tudo que não é
+ * letra ou número vira espaço. `test_foo_bar_baz`, `testFooBarBaz` e `it('Foo bar, baz')` dão a mesma chave (menos o prefixo "test").
+ */
+export function chaveDoCaso(texto: string): string {
+  return texto
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+}
+
+/** Os títulos de caso numa porção de código: `it('…')`/`test('…')`/`describe('…')` (Pest, Jest, Vitest) e os nomes `function testX`, `def test_x`, `func TestX`. */
+export function titulosDeCasosNoTexto(codigo: string): string[] {
+  const titulos: string[] = []
+  for (const m of codigo.matchAll(/\b(?:it|test|describe)(?:\.(?:only|skip|each|todo|concurrent))?\s*\(\s*(['"`])((?:(?!\1)[^\\]|\\.)+)\1/g)) titulos.push(m[2]!)
+  for (const m of codigo.matchAll(/\bfunction\s+(test\w*)\s*\(/g)) titulos.push(m[1]!)
+  for (const m of codigo.matchAll(/\bdef\s+(test_\w+)/g)) titulos.push(m[1]!)
+  for (const m of codigo.matchAll(/\bfunc\s+(Test\w+)/g)) titulos.push(m[1]!)
+  return titulos
+}
+
+/** O caso decidido casa com um dos títulos (já em chave)? Igual, com ou sem o prefixo "test", ou um contido no outro. */
+function casoCasaComTitulo(caso: string, titulos: readonly string[]): boolean {
+  const k = chaveDoCaso(caso.replace(/^["'`]|["'`]$/g, ''))
+  if (!k) return true
+  const candidatas = [k, k.replace(/^test /, '')].filter(Boolean)
+  return titulos.some((t) => {
+    const semTest = t.replace(/^test /, '')
+    return candidatas.some((c) => c === t || c === semTest || t.includes(c) || (semTest.length >= 8 && c.includes(semTest)))
+  })
+}
+
+/**
  * 14/11 (ponto 2): os casos decididos (novo/estendido) que não aparecem nas linhas ACRESCENTADAS do arquivo de teste deles no diff da fase.
- * O nome do caso é procurado como está (método PHP, `it('…')` do Pest/jest), sem caixa nem espaço repetido. Só se cobra o caso cujo arquivo
+ * O nome do caso é procurado como está (método PHP, `it('…')` do Pest/jest), sem caixa nem espaço repetido; e, desde 15/11 (4.3), pelo texto do
+ * `it('…')`/`test('…')` com acento, caixa e `_` normalizados (`test_foo_bar_baz` casa com `it('foo bar baz')`). Só se cobra o caso cujo arquivo
  * de teste está no diff: sem o arquivo no diff (ou sem diff gravado), não há como julgar, e nada é cobrado.
  */
 export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): string[] {
@@ -1151,10 +1253,15 @@ export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situaca
       if (!porArquivo.has(atual)) porArquivo.set(atual, [])
     } else if (atual && l.startsWith('+')) porArquivo.get(atual)!.push(l.slice(1))
   }
-  const doArquivo = (arquivo: string | undefined): string | null => {
+  const doArquivo = (arquivo: string | undefined): { texto: string; titulos: string[] } | null => {
     if (!arquivo) return null
     const alvo = caminho(arquivo)
-    for (const [c, linhas] of porArquivo) if (c === alvo || c.endsWith(`/${alvo}`)) return norm(linhas.join('\n'))
+    for (const [c, linhas] of porArquivo) {
+      if (c === alvo || c.endsWith(`/${alvo}`)) {
+        const bruto = linhas.join('\n')
+        return { texto: norm(bruto), titulos: titulosDeCasosNoTexto(bruto).map(chaveDoCaso) }
+      }
+    }
     return null
   }
   const casos = [
@@ -1162,8 +1269,8 @@ export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situaca
     ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo }))
   ].filter((c) => c.caso?.trim())
   const faltam = casos.filter((c) => {
-    const texto = doArquivo(c.arquivo)
-    return texto !== null && !texto.includes(norm(c.caso))
+    const lido = doArquivo(c.arquivo)
+    return lido !== null && !lido.texto.includes(norm(c.caso)) && !casoCasaComTitulo(c.caso, lido.titulos)
   })
   return [...new Set(faltam.map((c) => c.caso.trim()))]
 }
@@ -1382,11 +1489,12 @@ export function testesExistentesDaArea(
 }
 
 /** O texto da recusa de `executar_fase`/`executar_fases` para a fase sem teste decidido — reparadora: traz os testes da área. */
-export function recusaSemTesteDecidido(fase: Pick<Fase, 'numero' | 'nome' | 'teste'>, testesDaArea: readonly string[]): string {
+export function recusaSemTesteDecidido(fase: Pick<Fase, 'numero' | 'nome' | 'teste'>, testesDaArea: readonly string[], sugestaoDoPlano = ''): string {
   return (
     `a fase ${fase.numero} ("${fase.nome}") ainda não tem o teste decidido: decida o teste desta fase com decidir_teste (arquivo, caso, situação novo | estendido | ja-coberto, e por que não é redundante) e chame executar_fase de novo. ` +
     `O teste é seu antes de ser do dev (regra do Jean, 28/10: na rodada 0 o filtro largo do plano virou 673 testes, 20 min, US$ 5,29). O que o plano pede provar: ${fase.teste.trim().slice(0, 300)}\n\n` +
-    `Aqui estão os testes existentes da área:\n${testesDaArea.join('\n')}`
+    // 15/11 (avaliação de 14/11, 4.1): o que o plano já diz (arquivo e casos) vem pronto para copiar, em vez de o techlead decidir do zero.
+    `${sugestaoDoPlano ? `${sugestaoDoPlano}\n\n` : ''}Aqui estão os testes existentes da área:\n${testesDaArea.join('\n')}`
   )
 }
 
@@ -1507,7 +1615,58 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo. Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
+    // 15/11 (avaliação de 14/11, 4.1): o plano citava outro arquivo; o dev lê o porquê em vez de parar em dúvida.
+    (decidido.foraDoPlano?.trim() ? `O plano cita outro arquivo de teste; o techlead decidiu este porque: ${decidido.foraDoPlano.trim()}\n` : '') +
     `Prova, log de comando (\`| tee\`, \`> arquivo\`) e script descartável vão em \`${pastaDeProvas}\` (caminho absoluto) — nunca em outra pasta de ~/atividades nem em /tmp; o envelope recusa o comando inteiro.`
+  )
+}
+
+/** Os números de fase que um texto cita: "fase 2", "fases 1 e 3", "fases 2 a 4", "fase 2-3". */
+export function fasesCitadasNoTexto(texto: string): number[] {
+  const numeros = new Set<number>()
+  for (const m of texto.matchAll(/\bfases?\s+(\d+(?:\s*(?:,|;|e|ou|a|até|-|–)\s*\d+)*)/gi)) {
+    const grupo = m[1]!
+    for (const r of grupo.matchAll(/(\d+)\s*(?:a|até|-|–)\s*(\d+)/gi)) {
+      const de = Number(r[1])
+      const ate = Number(r[2])
+      for (let n = de; n <= ate && n - de <= 20; n++) numeros.add(n)
+    }
+    for (const n of grupo.match(/\d+/g) ?? []) numeros.add(Number(n))
+  }
+  return [...numeros]
+}
+
+/**
+ * 15/11 (avaliação de 14/11, 3.1 e 4.1): o que já foi decidido e o dev não deve perguntar de novo, no pedido dele. (a) Os comentários do Jean
+ * ainda em aberto (`cj-N`) que citam a fase, ou que são do ok do plano e não citam outra fase; o comentário do ok do plano chegava ao
+ * techlead e à QA mas não ao dev (A2: ele parou com exatamente a dúvida que o cj-4 respondia). (b) A instrução da fase no plano, quando o
+ * pedido não a leva (o techlead reexecutou com um complemento em \`instrucao\`, que a substitui): o mecanismo que o plano define.
+ * \`''\` quando não há nada a dizer — o pedido sai como antes.
+ */
+export function blocoJaDecididoParaODev(
+  atividade: Pick<Atividade, 'comentariosDoJean'>,
+  fase: Pick<Fase, 'numero' | 'instrucao' | 'instrucaoDoPlano'>,
+  instrucaoEnviada: string
+): string {
+  const linhas: string[] = []
+  for (const c of (atividade.comentariosDoJean ?? []).filter((x) => !x.atendido)) {
+    const citadas = fasesCitadasNoTexto(c.texto)
+    const doOkDoPlano = c.gate === 'gate-plano' || /\bplano\b/i.test(c.cartao)
+    if (citadas.length ? !citadas.includes(fase.numero) : !doOkDoPlano) continue
+    linhas.push(`- ${c.id} (Jean, ${c.cartao.slice(0, 60)}): "${c.texto.replace(/\s+/g, ' ').trim().slice(0, 500)}"`)
+    if (linhas.length >= 6) break
+  }
+  const plano = (fase.instrucaoDoPlano ?? fase.instrucao ?? '').trim()
+  const compacta = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  // Só o COMPLEMENTO ("corrija: …", "escreva também: …", o que julgar_fase manda) tira o plano do pedido sem querer. A instrução inteira nova (depois de
+  // uma triagem, por exemplo) é decisão posterior ao plano: repetir o plano ao lado dela a contradiria.
+  const ehComplemento = /^\s*(corrija|corrigir|escreva também|ajuste|complemento)\b/i.test(instrucaoEnviada)
+  const levaOPlano = !plano || !ehComplemento || compacta(instrucaoEnviada).includes(compacta(plano).slice(0, 160))
+  if (!linhas.length && levaOPlano) return ''
+  return (
+    '\n\n**Já decidido (não pergunte de novo)**\n' +
+    (linhas.length ? `Decisões do Jean nos cartões, ainda em aberto — cumpra:\n${linhas.join('\n')}\n` : '') +
+    (levaOPlano ? '' : `O que o plano aprovado define para esta fase (o pedido acima o complementa, não o troca):\n${plano.slice(0, 1500)}${plano.length > 1500 ? ' […]' : ''}\n`)
   )
 }
 
@@ -1534,9 +1693,71 @@ function recusaDaDecisao(problemas: readonly string[], ultimo?: string): Respost
   return recusa(`${todos.length} problemas nesta decisão, de uma vez — corrija todos e chame de novo:\n${todos.map((p, i) => `${i + 1}. ${p}`).join('\n')}`)
 }
 
+/**
+ * 15/11 (avaliação de 14/11, 4.3): `decidir_teste` com `so_nomes: true` — troca SÓ o nome dos casos de um teste já decidido (mesmo arquivo, mesma
+ * quantidade, mesma ordem), com a fase em curso ou em julgamento. Na atividade 2 o techlead decidiu nomes `test_*` num arquivo Pest (`it('…')`);
+ * o julgar_fase recusou, o decidir_teste recusou por "em curso" e a saída foi reprovar uma fase certa e rodar uma tentativa só para trocar o nome.
+ */
+function corrigirSoOsNomes(
+  ctx: ContextoDeAgentes,
+  a: Atividade,
+  fase: Fase,
+  args: { numero: number; arquivo: string; caso: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[] },
+  ganchos: GanchosDaDecisaoDeTeste
+): Resposta {
+  const atual = fase.testeDecidido
+  if (!atual) return recusa(`so_nomes corrige o nome dos casos de um teste JÁ decidido, e a fase ${args.numero} não tem: decida o teste inteiro (sem so_nomes).`)
+  if (fase.estado === 'ok') return recusa(`a fase ${args.numero} ("${fase.nome}") já está concluída — não há nome a corrigir.`)
+  if (ehSituacaoSemCorredor(atual.situacao)) return recusa(`so_nomes é para os casos de um teste (novo | estendido | ja-coberto); a fase ${args.numero} está como "${atual.situacao}".`)
+  const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (caminhoNormal(arquivo) !== caminhoNormal(atual.arquivo)) {
+    return recusa(`so_nomes não troca de arquivo: a fase ${args.numero} decidiu \`${atual.arquivo}\` e veio "${arquivo}". Para trocar o arquivo, decida de novo (a fase precisa estar pendente).`)
+  }
+  const novosOutros = args.outros_casos ?? []
+  const antigosOutros = atual.outros ?? []
+  if (novosOutros.length !== antigosOutros.length) {
+    return recusa(`so_nomes mantém a quantidade de casos: a decisão tem ${antigosOutros.length + 1} e vieram ${novosOutros.length + 1}. Liste os ${antigosOutros.length} de "outros_casos" na mesma ordem, só com o nome corrigido.`)
+  }
+  const problemas: string[] = []
+  const pasta = ganchos.pastaDaFase(fase)
+  const nomes = [{ arquivo: atual.arquivo, caso: args.caso.trim() }, ...novosOutros.map((o, i) => ({ arquivo: antigosOutros[i]!.arquivo, caso: o.caso.trim() }))]
+  nomes.forEach((n, i) => {
+    const rotulo = i === 0 ? 'caso' : `outros_casos[${i - 1}]`
+    const p = ctx.validarTetos({ caso: n.caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
+    if (p) {
+      problemas.push(`${rotulo}: ${p}`)
+      return
+    }
+    const dito = i > 0 ? novosOutros[i - 1]!.arquivo?.trim() : ''
+    if (dito && caminhoNormal(dito) !== caminhoNormal(n.arquivo)) problemas.push(`${rotulo}: so_nomes não troca o arquivo do caso (era \`${n.arquivo}\`).`)
+    const limpo = n.caso.replace(/^["']|["']$/g, '')
+    if (pasta && /\.(php|py|go)$/i.test(n.arquivo) && !/^[A-Za-z_][\w:]*$/.test(limpo) && !ehArquivoPest(pasta, n.arquivo)) {
+      problemas.push(`${rotulo}: em ${n.arquivo.split('.').pop()} o caso é o NOME do método/função de teste, sem espaços nem parênteses (veio "${limpo.slice(0, 80)}"). No Pest (tests/Pest.php ou it(…) no arquivo), a descrição vale.`)
+    }
+  })
+  if (problemas.length) return recusaDaDecisao(problemas)
+  const { em: _em, tentativa: _tentativa, ...base } = atual
+  void _em
+  void _tentativa
+  const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
+    ...base,
+    caso: nomes[0]!.caso,
+    ...(antigosOutros.length ? { outros: antigosOutros.map((o, i) => ({ arquivo: o.arquivo, caso: nomes[i + 1]!.caso })) } : {}),
+    ...(args.comando?.trim() ? { comando: args.comando.trim() } : {})
+  }
+  const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido, { soNomes: true })
+  if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
+  const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
+  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo: atual.arquivo, caso: decidido.caso, situacao: atual.situacao, soNomes: true, ...(antigosOutros.length ? { outros: antigosOutros.length } : {}) })
+  return sucesso(
+    `Nomes dos casos da fase ${args.numero} corrigidos (${nomes.map((n) => `"${n.caso}"`).join(', ')}) em \`${atual.arquivo}\`; arquivo, quantidade, situação e redundância ficam como estavam${noPlano.ok ? '' : ` (plano.json não: ${noPlano.erro})`}. ` +
+      `A fase não foi reprovada: ${fase.estado === 'em-curso' ? `julgar_fase ${args.numero} confere o diff contra os nomes novos.` : `executar_fase ${args.numero}.`}`
+  )
+}
+
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[]; casos_fora?: string },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -1545,6 +1766,8 @@ export function decidirTeste(
   const fase = a.fases.find((f) => f.numero === args.numero)
   if (!fase) return recusa(`não existe a fase ${args.numero} (a atividade tem ${a.fases.length})`)
   if (!faseExigeTesteDecidido(fase)) return recusa(`a fase ${args.numero} ("${fase.nome}") é de ${fase.tipo === 'ambiente' ? 'ambiente' : fase.documentacao ? 'documentação' : 'só-comentário'}: não tem teste a decidir — rode executar_fase direto.`)
+  // 15/11 (avaliação de 14/11, 4.3): corrigir SÓ os nomes dos casos já decididos, sem reprovar a fase.
+  if (args.so_nomes === true) return corrigirSoOsNomes(ctx, a, fase, args, ganchos)
   // 14/11 (ponto 5 da avaliação da semana): os problemas da decisão voltam juntos, numa recusa só. Na semana de 09/11 foram 81 recusas
   // do decidir_teste em 254 chamadas, 18 sequências de duas ou mais, cada uma dizendo um problema.
   const problemas: string[] = []
@@ -1634,6 +1857,18 @@ export function decidirTeste(
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso })
   }
+  // 15/11 (avaliação de 14/11, 4.1): o plano cita os arquivos de teste da fase e o techlead decidiu outro (A2: ClienteLegadoCtrleTest.php contra os
+  // dois do plano; A3: useEnderecoDoCliente.test.ts contra useEdicaoComercial.test.ts) — dúvida do dev, teste com contador simulado, [corrige] e
+  // uma fase a mais. Arquivo fora do plano só passa com o porquê (`fora_do_plano`), que vai ao diário e ao dev.
+  const doPlano = ehSituacaoSemCorredor(args.situacao) ? [] : arquivosDeTesteDoPlano(fase.teste)
+  const foraDoPlano = doPlano.length ? [...new Set([arquivo, ...outros.map((o) => o.arquivo)])].filter((f) => !arquivoEstaNoPlano(f, doPlano)) : []
+  const motivoForaDoPlano = args.fora_do_plano?.trim() ?? ''
+  if (foraDoPlano.length && motivoForaDoPlano.length < 12) {
+    problemas.push(
+      `o plano da fase ${args.numero} cita ${doPlano.length === 1 ? 'o arquivo de teste' : 'os arquivos de teste'} ${doPlano.map((f) => `\`${f}\``).join(', ')} e a decisão traz ${foraDoPlano.map((f) => `\`${f}\``).join(', ')}. ` +
+        'Decida o arquivo do plano; se há motivo para outro (o plano apontou um arquivo que não serve, o caso já mora noutro), diga-o em "fora_do_plano" — vai ao diário e ao dev.'
+    )
+  }
   if (problemas.length) return recusaDaDecisao(problemas)
   const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
     arquivo,
@@ -1642,13 +1877,14 @@ export function decidirTeste(
     redundancia: args.redundancia.trim(),
     ...(args.comando?.trim() ? { comando: args.comando.trim() } : {}),
     ...(outros.length ? { outros } : {}),
-    ...(args.casos_fora?.trim() ? { casosFora: args.casos_fora.trim().slice(0, 600) } : {})
+    ...(args.casos_fora?.trim() ? { casosFora: args.casos_fora.trim().slice(0, 600) } : {}),
+    ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 600) } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
   const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
   const montado = comandoDoTesteDecidido(fase.teste, r.fase.testeDecidido, extras, pasta)
-  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado, ...(outros.length ? { outros: outros.length } : {}) })
+  ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado, ...(outros.length ? { outros: outros.length } : {}), ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 300) } : {}) })
   const partes = [
     `${r.mensagem}. Gravado em fases[${args.numero}].testeDecidido${noPlano.ok ? ' (atividade.json e plano.json)' : ` (atividade.json; plano.json não: ${noPlano.erro})`}.`,
     args.situacao === 'sem-teste'
@@ -1657,6 +1893,7 @@ export function decidirTeste(
         ? `O comando da fase passa a ser \`${montado.montado}\`${montado.comando !== montado.montado ? ` (roda como \`${montado.comando}\`)` : ''} — o harness o roda ao fim e o dev o recebe; o campo "teste" do plano fica só como o que provar.`
         : `Não reconheci um comando de teste para montar (o plano diz: ${fase.teste.trim().slice(0, 200)}): o harness não vai rodar teste ao fim desta fase — passe \`comando\` em decidir_teste se houver um.`,
     montado.aviso,
+    foraDoPlano.length ? `Arquivo fora do que o plano cita (${foraDoPlano.map((f) => `\`${f}\``).join(', ')}): "${motivoForaDoPlano.slice(0, 200)}" — o motivo vai ao dev e ao diário.` : '',
     args.situacao === 'ja-coberto'
       ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".'
       : args.situacao === 'sem-suite'

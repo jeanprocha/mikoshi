@@ -487,6 +487,8 @@ export type TesteDecidido = {
   outros?: { arquivo: string; caso: string }[]
   /** 14/11 (ponto 2): o que o techlead deixou de fora dos casos do plano, e por quê (`casos_fora`) — o review lê em vez de cobrar de novo. */
   casosFora?: string
+  /** 15/11 (avaliação de 14/11, 4.1): o porquê de o arquivo decidido não ser um dos que o plano cita (`fora_do_plano`); vai ao diário e ao dev. */
+  foraDoPlano?: string
   /** Quando foi decidido (ISO) e em que tentativa da fase. */
   em: string
   tentativa: number
@@ -3562,7 +3564,7 @@ export class AtividadeService {
    * redecide, e fase em curso já levou o comando ao dev. Decidir de novo substitui (a tentativa seguinte pode mudar o caso). O
    * `plano.json` é gravado por quem chama (`ferramentas-techlead.ts`): o serviço só conhece o `atividade.json`.
    */
-  gravarTesteDecidido(numero: number, decidido: Omit<TesteDecidido, 'em' | 'tentativa'>): { ok: boolean; mensagem: string; fase?: Fase } {
+  gravarTesteDecidido(numero: number, decidido: Omit<TesteDecidido, 'em' | 'tentativa'>, opcoes?: { soNomes?: boolean }): { ok: boolean; mensagem: string; fase?: Fase } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const fase = a.fases.find((f) => f.numero === numero)
@@ -3572,7 +3574,9 @@ export class AtividadeService {
     // 11 casos) e a recusa daqui mandou a correção para a triagem. Parado em dúvida, o dev não está rodando: a decisão nova vale
     // para a volta seguinte (`resposta_ao_dev`), que já leva o pacote com o teste de novo.
     const paradoEmDuvida = fase.estado === 'em-curso' && ehDuvidaDoDev(fase.impasse)
-    if (fase.estado === 'em-curso' && !paradoEmDuvida) return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") está em curso (tentativa ${fase.tentativa}): o dev já recebeu o comando; decida o teste da próxima tentativa depois de julgar esta` }
+    // 15/11 (avaliação de 14/11, 4.3): corrigir SÓ os nomes dos casos (`so_nomes`) vale também com a fase em curso ou em julgamento: o dev
+    // já escreveu e o nome decidido não bate com o do arquivo; reprovar a fase certa só para trocar o nome custou 1m32 na atividade 2.
+    if (fase.estado === 'em-curso' && !paradoEmDuvida && !opcoes?.soNomes) return { ok: false, mensagem: `a fase ${numero} ("${fase.nome}") está em curso (tentativa ${fase.tentativa}): o dev já recebeu o comando; decida o teste da próxima tentativa depois de julgar esta` }
     fase.testeDecidido = { ...decidido, em: new Date().toISOString(), tentativa: fase.tentativa }
     this.salvar(a)
     return { ok: true, mensagem: `teste da fase ${numero} decidido: ${decidido.arquivo} · ${decidido.caso} (${decidido.situacao})`, fase }

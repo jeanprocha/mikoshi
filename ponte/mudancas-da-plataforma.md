@@ -402,3 +402,7 @@ Fase de código que grava no legado pede antes uma fase de ambiente de prova de 
 ## 2026-11-15 00:20
 revisar_mudanca sem veredito do revisor (o texto final dele não é um veredito) NÃO vale: avisa "REVIEW SEM VEREDITO", grava no REVIEW.md, não conta como final nem como zero achados; chame de novo (aceito). Se um hook de parada engole o final, o veredito anterior vale.
 aprovar_spec da PO devolve os dois avisos juntos (experiência não olhada e critério técnico).
+
+## 2026-11-15 00:36
+decidir_teste: arquivo fora do que o campo "teste" do plano cita é recusado sem `fora_do_plano` (o porquê vai ao dev); a recusa de executar_fase sem decisão traz arquivo e casos do plano. `so_nomes: true` corrige só os nomes dos casos com a fase em curso; julgar_fase casa `test_x_y` com it('x y').
+O pedido do dev ganha "Já decidido": os cj abertos que citam a fase ou são do ok do plano.

@@ -8,12 +8,16 @@
  *  (2) A2: o texto final do turno da sessão só de leitura — o veredito que o hook de parada engoliu fica no `resultado`;
  *  (3) A3: o texto do revisor sem forma de veredito (`temFormaDeVeredito`) e o REVIEW.md "sem veredito" que não conta como review final;
  *  (4) A1/A2: a fiação da ponte (a variável do hook só nas sessões de leitura; a escolha do texto no `result`).
+ *  (6) a passagem do plano ao techlead e ao dev: o teste decidido segue o plano (fora_do_plano), a sugestão pronta na recusa de executar_fase;
+ *  (7) o nome do caso no Pest (it/test) e a correção só dos nomes (so_nomes);
+ *  (8) o bloco "Já decidido" do pedido do dev (comentários do Jean em aberto e a instrução do plano);
+ *  (9) o ajuste na fase com o nome do repositório no caminho e a descrição do [corrige].
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
 import { buildSync } from 'esbuild'
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -39,6 +43,8 @@ const empacotar = (entrada, nome) => {
 }
 const S = await empacotar('src/main/atividades.ts', 'atividades.mjs')
 const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'ferramentas-techlead.mjs')
+const D = await empacotar('src/main/agentes/descricoes.ts', 'descricoes.mjs')
 const PONTE = await import(pathToFileURL(join(process.cwd(), 'ponte', 'provas-e-conteineres.mjs')).href)
 
 /** Um serviço de atividades numa casa temporária; o projeto precisa de docs/.IA para abrir atividade. */
@@ -189,6 +195,181 @@ export function query({ options }) {
   ok('A2: o executor não tem o texto trocado: o `resultado` é o final como veio, sem `resultadoFinalDescartado`', fimDev?.resultado?.startsWith('Não consegui cumprir o hook de parada') && !('resultadoFinalDescartado' in fimDev), JSON.stringify(fimDev))
 }
 
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Passagem do plano ao techlead e ao dev (avaliação de 14/11, focos 3.1, 4.1, 4.3 e 4.4)
+
+/** Uma atividade numa casa temporária (o serviço real por cima) e um repositório com testes, para decidir_teste. */
+function atividadeComRepo(nome, fases, extra = {}) {
+  const home = mkdtempSync(join(dir, 'home-'))
+  const slug = `lab-2026-11-15-${nome}`
+  const raiz = join(home, 'atividades', slug)
+  mkdirSync(raiz, { recursive: true })
+  const repo = join(home, 'projetos', 'lab')
+  mkdirSync(join(repo, 'src'), { recursive: true })
+  mkdirSync(join(repo, 'tests'), { recursive: true })
+  writeFileSync(join(repo, 'src', 'useEdicao.test.ts'), "it('um caso antigo', () => {})\n")
+  writeFileSync(join(repo, 'src', 'useEndereco.test.ts'), "it('outro caso antigo', () => {})\n")
+  writeFileSync(join(repo, 'tests', 'Pest.php'), '<?php\n')
+  writeFileSync(join(repo, 'tests', 'ClienteTest.php'), "<?php\nit('um caso do pest', function () {});\n")
+  const caminho = join(raiz, 'atividade.json')
+  writeFileSync(caminho, JSON.stringify({ slug, apelido: 'lab', titulo: nome, objetivo: nome, estado: 'executando', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases, ...extra }))
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: repo }, aoMudar: () => {} })
+  const eventos = []
+  const ctx = {
+    atividades: svc,
+    emitir: (e) => eventos.push(e),
+    papelAtual: () => ({ papel: 'techlead' }),
+    validarTetos: () => null,
+    pastaDoProjeto: repo,
+    home,
+    apelido: 'lab'
+  }
+  const ganchos = { pastaDaFase: () => repo, extras: () => [], mapa: () => null }
+  return { svc, ctx, ganchos, eventos, repo, raiz, ler: () => JSON.parse(readFileSync(caminho, 'utf8')) }
+}
+const fasePendente = (numero, teste, extra = {}) => ({ numero, nome: `fase ${numero}`, instrucao: 'faça', teste, depende: [], tentativa: 1, estado: 'pendente', ...extra })
+const decidir = (at, args) => T.decidirTeste(at.ctx, args, at.ganchos)
+
+console.log('\n(6) 4.1: o teste decidido segue o plano, e a recusa de executar_fase traz a decisão pronta')
+{
+  const plano = 'Rode `npm test -- src/useEdicao.test.ts`. Casos: o composable guarda o valor. Passou: verde'
+  const at = atividadeComRepo('segue-o-plano', [fasePendente(1, plano)])
+  ok('o plano cita o arquivo de teste (só o campo "teste")', JSON.stringify(T.arquivosDeTesteDoPlano(plano)) === '["src/useEdicao.test.ts"]', JSON.stringify(T.arquivosDeTesteDoPlano(plano)))
+  ok('o plano sem arquivo de teste não restringe nada', T.arquivosDeTesteDoPlano('npm test passa').length === 0)
+  const fora = decidir(at, { numero: 1, arquivo: 'src/useEndereco.test.ts', caso: 'guarda o valor', situacao: 'estendido', redundancia: 'o useEdicao.test.ts não cobre o endereço' })
+  ok('arquivo que o plano não cita é recusado, com o arquivo do plano e o campo fora_do_plano', !fora.ok && fora.texto.includes('src/useEdicao.test.ts') && fora.texto.includes('fora_do_plano') && !at.ler().fases[0].testeDecidido, fora.texto)
+  const curto = decidir(at, { numero: 1, arquivo: 'src/useEndereco.test.ts', caso: 'guarda o valor', situacao: 'estendido', redundancia: 'o useEdicao.test.ts não cobre o endereço', fora_do_plano: 'x' })
+  ok('fora_do_plano de uma palavra não vale', !curto.ok, curto.texto)
+  const com = decidir(at, { numero: 1, arquivo: 'src/useEndereco.test.ts', caso: 'guarda o valor', situacao: 'estendido', redundancia: 'o useEdicao.test.ts não cobre o endereço', fora_do_plano: 'o composable do plano não tem o endereço: o caso mora no useEndereco' })
+  const gravado = at.ler().fases[0].testeDecidido
+  ok('com fora_do_plano a decisão é aceita e o motivo fica gravado', com.ok && gravado?.arquivo === 'src/useEndereco.test.ts' && gravado.foraDoPlano?.includes('composable do plano'), com.texto)
+  ok('o motivo vai ao diário (evento teste-decidido) e à resposta', at.eventos.some((e) => e.event === 'teste-decidido' && String(e.foraDoPlano ?? '').includes('composable do plano')) && com.texto.includes('fora do que o plano cita'))
+  const bloco = T.blocoDoTesteDecididoParaODev(gravado, null, '/x/provas')
+  ok('o dev lê o porquê do arquivo fora do plano', bloco.includes('O plano cita outro arquivo de teste') && bloco.includes('composable do plano'), bloco)
+  const doPlano = decidir(atividadeComRepo('no-plano', [fasePendente(1, plano)]), { numero: 1, arquivo: 'src/useEdicao.test.ts', caso: 'guarda o valor', situacao: 'estendido', redundancia: 'o caso antigo não cobre o valor' })
+  ok('o arquivo do plano passa sem motivo', doPlano.ok, doPlano.texto)
+  const soNome = decidir(atividadeComRepo('so-o-nome', [fasePendente(1, 'Rode `npm test -- useEdicao.test.ts`. Casos: x. Passou: verde')]), { numero: 1, arquivo: 'src/useEdicao.test.ts', caso: 'guarda o valor', situacao: 'estendido', redundancia: 'o caso antigo não cobre o valor' })
+  ok('o plano que cita só o nome do arquivo casa com o caminho completo', soNome.ok, soNome.texto)
+
+  // a sugestão pronta
+  const doisCasos = 'Rode `npm test -- src/useEdicao.test.ts`. Casos: (a) guarda o valor (b) limpa ao trocar de cliente. Passou: verde'
+  const f2 = { numero: 2, nome: 'dois casos', teste: doisCasos }
+  const sug = T.sugestaoDeDecisaoDoPlano(f2, at.repo)
+  ok('a sugestão traz o arquivo, o primeiro caso, o resto em outros_casos e a situação (estendido: o arquivo existe)', sug.includes('decidir_teste {') && sug.includes('"arquivo":"src/useEdicao.test.ts"') && sug.includes('"caso":"guarda o valor"') && sug.includes('"outros_casos":[{"caso":"limpa ao trocar de cliente"}]') && sug.includes('"situacao":"estendido"'), sug)
+  ok('arquivo que ainda não existe: situação novo', T.sugestaoDeDecisaoDoPlano({ numero: 3, teste: 'Rode `npm test -- src/novo.test.ts`. Casos: a. Passou: verde' }, at.repo).includes('"situacao":"novo"'))
+  ok('plano sem arquivo de teste nem casos: nenhuma sugestão', T.sugestaoDeDecisaoDoPlano({ numero: 4, teste: 'npm test passa' }, at.repo) === '')
+  const recusa = T.recusaSemTesteDecidido(f2, ['- `src/useEdicao.test.ts`: um caso antigo'], sug)
+  ok('a recusa de executar_fase sem decidir_teste traz a decisão do plano antes dos testes da área', recusa.indexOf('decidir_teste {') > 0 && recusa.indexOf('decidir_teste {') < recusa.indexOf('Aqui estão os testes existentes da área'), recusa)
+  ok('sem sugestão a recusa é a de sempre', !T.recusaSemTesteDecidido(f2, ['x']).includes('decidir_teste {'))
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('as três recusas de executar_fase/executar_fases passam a sugestão', (fonte.match(/sugestaoDeDecisaoDoPlano\(check\.fase, pastaDaFaseDe\(check\.fase\)\)/g) ?? []).length === 3)
+}
+
+console.log('\n(7) 4.3: o nome do caso casa com o it()/test() e a correção só dos nomes não reprova a fase')
+{
+  const diffDe = (arquivo, linhas) => `diff --git a/${arquivo} b/${arquivo}\n--- a/${arquivo}\n+++ b/${arquivo}\n@@ -1,0 +1,${linhas.length} @@\n${linhas.map((l) => `+${l}`).join('\n')}\n`
+  const caso = (c, arquivo = 'tests/ClienteTest.php') => ({ situacao: 'novo', caso: c, arquivo })
+  ok('Pest: test_foo_bar_baz casa com it(\'foo bar baz\')', T.casosDecididosForaDoDiff(caso('test_foo_bar_baz'), diffDe('tests/ClienteTest.php', ["it('foo bar baz', function () {", '});'])).length === 0)
+  ok('...sem acento e sem caixa', T.casosDecididosForaDoDiff(caso('test_endereço_É_gravado'), diffDe('tests/ClienteTest.php', ["it('Endereco e gravado', function () {"])).length === 0)
+  ok('Jest/Vitest: test(\'…\') pelo texto', T.casosDecididosForaDoDiff(caso('guarda_o_valor', 'src/a.test.ts'), diffDe('src/a.test.ts', ["test('Guarda o valor', () => {"])).length === 0)
+  ok('camelCase do PHPUnit: testFooBarBaz casa com it(\'foo bar baz\')', T.casosDecididosForaDoDiff(caso('testFooBarBaz'), diffDe('tests/ClienteTest.php', ["it('foo bar baz', function () {"])).length === 0)
+  ok('caso que não está no arquivo continua faltando', T.casosDecididosForaDoDiff(caso('test_foo_bar_baz'), diffDe('tests/ClienteTest.php', ["it('outra coisa', function () {"])).join() === 'test_foo_bar_baz')
+  ok('o casamento de antes (texto como está) segue valendo', T.casosDecididosForaDoDiff(caso('public function test_x'), diffDe('tests/ClienteTest.php', ['    public function test_x() {'])).length === 0)
+  ok('arquivo de teste fora do diff: nada cobrado, como antes', T.casosDecididosForaDoDiff(caso('test_foo_bar_baz'), diffDe('outro/arquivo.php', ['x'])).length === 0)
+
+  // decidir_teste so_nomes
+  const testeDecidido = (extra = {}) => ({ arquivo: 'tests/ClienteTest.php', caso: 'test_foo_bar_baz', situacao: 'estendido', redundancia: 'o caso antigo não cobre', em: new Date().toISOString(), tentativa: 1, ...extra })
+  const argsNomes = (extra = {}) => ({ numero: 1, arquivo: 'tests/ClienteTest.php', caso: 'foo bar baz', situacao: 'estendido', redundancia: 'o caso antigo não cobre', so_nomes: true, ...extra })
+  const emCurso = (nome, decidido = testeDecidido()) => atividadeComRepo(nome, [fasePendente(1, 'Rode `php artisan test`', { estado: 'em-curso', testeDecidido: decidido })])
+
+  const semNomes = emCurso('em-curso-sem-so-nomes')
+  const recusado = decidir(semNomes, { ...argsNomes(), so_nomes: undefined })
+  ok('sem so_nomes, decidir de novo com a fase em curso continua recusado', !recusado.ok && recusado.texto.includes('está em curso'), recusado.texto)
+
+  const at = emCurso('em-curso')
+  const r = decidir(at, argsNomes())
+  const depois = at.ler().fases[0]
+  ok('so_nomes corrige o nome com a fase em curso, sem reprovar', r.ok && depois.estado === 'em-curso' && depois.tentativa === 1 && depois.testeDecidido.caso === 'foo bar baz', r.texto)
+  ok('...arquivo, situação e redundância ficam como estavam', depois.testeDecidido.arquivo === 'tests/ClienteTest.php' && depois.testeDecidido.situacao === 'estendido' && depois.testeDecidido.redundancia === 'o caso antigo não cobre')
+  ok('...e o plano.json não é exigido (a resposta diz) mas o evento sai com soNomes', at.eventos.some((e) => e.event === 'teste-decidido' && e.soNomes === true))
+  const julgar = T.casosDecididosForaDoDiff(depois.testeDecidido, diffDe('tests/ClienteTest.php', ["it('foo bar baz', function () {"]))
+  ok('com o nome corrigido o julgar_fase não cobra mais o caso', julgar.length === 0)
+
+  const outroArquivo = decidir(emCurso('outro-arquivo'), argsNomes({ arquivo: 'tests/OutroTest.php' }))
+  ok('so_nomes não troca de arquivo', !outroArquivo.ok && outroArquivo.texto.includes('não troca de arquivo'), outroArquivo.texto)
+  const comMais = decidir(emCurso('quantidade'), argsNomes({ outros_casos: [{ caso: 'mais um' }] }))
+  ok('so_nomes não muda a quantidade de casos', !comMais.ok && comMais.texto.includes('quantidade'), comMais.texto)
+  const semDecisao = decidir(atividadeComRepo('sem-decisao', [fasePendente(1, 'x', { estado: 'em-curso' })]), argsNomes())
+  ok('so_nomes sem teste decidido é recusado', !semDecisao.ok && semDecisao.texto.includes('JÁ decidido'), semDecisao.texto)
+  const concluida = decidir(atividadeComRepo('concluida', [fasePendente(1, 'x', { estado: 'ok', testeDecidido: testeDecidido() })]), argsNomes())
+  ok('fase concluída não tem nome a corrigir', !concluida.ok && concluida.texto.includes('concluída'), concluida.texto)
+
+  // vários casos: troca por posição, no mesmo arquivo de cada um
+  const varios = emCurso('varios', testeDecidido({ outros: [{ arquivo: 'tests/ClienteTest.php', caso: 'test_dois' }, { arquivo: 'tests/OutroTest.php', caso: 'test_tres' }] }))
+  const rv = decidir(varios, argsNomes({ outros_casos: [{ caso: 'dois' }, { caso: 'tres' }] }))
+  const ov = varios.ler().fases[0].testeDecidido.outros
+  ok('com outros casos: os nomes trocam por posição e cada um mantém o seu arquivo', rv.ok && ov[0].caso === 'dois' && ov[0].arquivo === 'tests/ClienteTest.php' && ov[1].caso === 'tres' && ov[1].arquivo === 'tests/OutroTest.php', rv.texto)
+
+  // PHPUnit (sem Pest): o nome precisa ser identificador
+  const sempest = atividadeComRepo('phpunit', [fasePendente(1, 'x', { estado: 'em-curso', testeDecidido: testeDecidido({ arquivo: 'tests/FooTest.php' }) })])
+  writeFileSync(join(sempest.repo, 'tests', 'FooTest.php'), '<?php\nclass FooTest { public function test_a() {} }\n')
+  rmSync(join(sempest.repo, 'tests', 'Pest.php'))
+  const rp = decidir(sempest, argsNomes({ arquivo: 'tests/FooTest.php' }))
+  ok('arquivo PHPUnit: nome com espaços continua recusado (só no Pest a descrição vale)', !rp.ok && rp.texto.includes('NOME do método'), rp.texto)
+}
+
+console.log('\n(8) 3.1: o que já foi decidido vai no pedido do dev')
+{
+  const cj = (id, cartao, texto, extra = {}) => ({ id, em: '2026-11-14T20:00:00Z', cartao, texto, ...extra })
+  const ativ = {
+    comentariosDoJean: [
+      cj('cj-4', 'Aprovação · plano', 'Na fase 2 leia sempre o dados-gerais, nunca o cache.'),
+      cj('cj-5', 'Aprovação · plano', 'Só na fase 3: use o prefixo /v1.'),
+      cj('cj-6', 'Aprovação · plano', 'Todo texto novo em português, sem anglicismo.'),
+      cj('cj-7', 'Aprovação · SPEC', 'Cite o critério C2 no commit.'),
+      cj('cj-8', 'Aprovação · plano', 'Já cumprido na fase 2.', { atendido: { em: '2026-11-14T21:00:00Z', como: 'feito' } }),
+      cj('cj-9', 'Merge', 'Sobre as fases 1 e 2: confira o log.'),
+      cj('cj-10', 'Aprovação · plano', 'Fases 1 a 3 usam o mesmo gateway.')
+    ]
+  }
+  const plano = 'Use o GatewayClientes::buscar($cod) e devolva o JSON no formato do contrato; não crie rota nova.'
+  const fase2 = { numero: 2, instrucao: plano }
+  const bloco = T.blocoJaDecididoParaODev(ativ, fase2, plano)
+  ok('o cj do ok do plano que cita a fase 2 entra', bloco.includes('cj-4') && bloco.includes('dados-gerais'), bloco)
+  ok('o cj do ok do plano que não cita fase nenhuma entra', bloco.includes('cj-6'))
+  ok('o cj que cita um intervalo que inclui a fase (1 a 3) entra', bloco.includes('cj-10'))
+  ok('o cj de outra fase, o atendido e o da SPEC sem citar a fase não entram', !bloco.includes('cj-5') && !bloco.includes('cj-8') && !bloco.includes('cj-7'))
+  ok('o cj de outro cartão que cita a fase entra (o Jean disse a fase)', bloco.includes('cj-9'))
+  ok('o cabeçalho diz que é decidido e não se pergunta de novo', bloco.includes('Já decidido (não pergunte de novo)'))
+  ok('o pedido que já leva a instrução do plano não a repete', !bloco.includes('GatewayClientes'))
+  const complemento = T.blocoJaDecididoParaODev({}, fase2, 'corrija: o campo cep vem vazio')
+  ok('o pedido que trocou a instrução (complemento) leva o que o plano define', complemento.includes('GatewayClientes::buscar') && complemento.includes('Já decidido'), complemento)
+  ok('a instrução NOVA inteira (depois de uma triagem) não ganha o plano velho ao lado', T.blocoJaDecididoParaODev({}, fase2, 'Criar o arquivo feature1.txt, usando o total da meta; só ele.') === '')
+  ok('sem cj aberto e com a instrução do plano: nada a acrescentar', T.blocoJaDecididoParaODev({}, fase2, plano) === '')
+  const trocada = T.blocoJaDecididoParaODev({}, { numero: 2, instrucao: 'corrija: x', instrucaoDoPlano: plano }, 'corrija: x')
+  ok('a instrução do plano (instrucaoDoPlano) vale mais que a gravada na fase', trocada.includes('GatewayClientes::buscar'))
+  ok('fasesCitadasNoTexto: "fases 1 e 3", "fase 2-4", "fase 5"', JSON.stringify(T.fasesCitadasNoTexto('fases 1 e 3; fase 2-4; na fase 5').sort()) === JSON.stringify([1, 2, 3, 4, 5]))
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('a fiação: o pedido do dev em série e o da fase paralela chamam blocoJaDecididoParaODev', (fonte.match(/blocoJaDecididoParaODev\(/g) ?? []).length === 2 && fonte.includes('${blocoDecidido}${jaDecidido}${daAnterior}'))
+}
+
+console.log('\n(9) 4.3 e 4.4: o ajuste na fase com o repositório no caminho, e a descrição do [corrige]')
+{
+  const achados = [
+    { nivel: 'corrige', oQue: 'o método não trata o CEP vazio', onde: 'Ctrle7Api/app/Services/Cliente.php::buscar' },
+    { nivel: 'corrige', oQue: 'outro arquivo', onde: 'Ctrle7Api/app/Outro.php:3' }
+  ]
+  const tocados = ['app/Services/Cliente.php']
+  const comRepo = T.achadosNosArquivosDaFase(achados, tocados, ['Ctrle7Api', 'Ctrle7Web'])
+  ok('o onde com o nome do repositório (e ::método) casa com o arquivo que a fase tocou', comRepo.length === 1 && comRepo[0].oQue.startsWith('o método'), JSON.stringify(comRepo))
+  const pacoteComPrefixo = T.achadosNosArquivosDaFase(achados, ['Ctrle7Api/app/Services/Cliente.php'], ['Ctrle7Api'])
+  ok('o pacote que grava o prefixo também casa', pacoteComPrefixo.length === 1, JSON.stringify(pacoteComPrefixo))
+  ok('sem a lista de repositórios, o que já funcionava segue (caminho dentro do repositório)', T.achadosNosArquivosDaFase([{ nivel: 'corrige', oQue: 'x', onde: 'app/Services/Cliente.php:2' }], ['Ctrle7Api/app/Services/Cliente.php']).length === 1)
+  ok('a descrição de registrar_achado diz em uma frase que o que a fase quebrou é [corrige] e se resolve na fase', /PRÓPRIA fase passou a quebrar é `corrige`[^.]*mesma fase[^.]*`endurece`/.test(D.DESCRICAO_REGISTRAR_ACHADO), D.DESCRICAO_REGISTRAR_ACHADO.slice(0, 600))
+  ok('a descrição de decidir_teste conta fora_do_plano e so_nomes', D.DESCRICAO_DECIDIR_TESTE.includes('fora_do_plano') && D.DESCRICAO_DECIDIR_TESTE.includes('so_nomes'))
+  ok('o esquema de decidir_teste tem os dois campos', 'fora_do_plano' in T.ESQUEMA_DECIDIR_TESTE && 'so_nomes' in T.ESQUEMA_DECIDIR_TESTE)
+}
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)
