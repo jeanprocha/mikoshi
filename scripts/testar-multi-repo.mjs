@@ -1357,8 +1357,11 @@ try {
           }
           const r = await L.chamar('concluir_atividade', { ...CONCLUIR, roteiro_teste: '1. Abra o link.' })
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
-          const url = `http://127.0.0.1:47840/preview/${slug}/entrar?cliente=demo`
-          ok('preview: o cartão do merge traz o link, antes do roteiro', !!gate?.texto.includes(`**Preview:** [abrir o sistema desta branch](${url})`) && gate.texto.indexOf('**Preview:**') < gate.texto.indexOf('**Roteiro para você testar:**'), gate?.texto.slice(0, 900))
+          // 15/11 (rodada 2 da REIN): sem MIKOSHI_PREVIEW_ORIGEM o link do CARTÃO sai relativo (o Jean abre pela web, no domínio público);
+          // com a origem definida (a bateria em paralelo a define), absoluto. As duas formas valem.
+          const caminho = `/preview/${slug}/entrar?cliente=demo`
+          const linkOk = (t) => [`http://127.0.0.1:47840${caminho}`, caminho, ...(process.env.MIKOSHI_PREVIEW_ORIGEM ? [`${process.env.MIKOSHI_PREVIEW_ORIGEM.replace(/\/$/, '')}${caminho}`] : [])].some((u) => t.includes(`**Preview:** [abrir o sistema desta branch](${u})`))
+          ok('preview: o cartão do merge traz o link, antes do roteiro', !!gate && linkOk(gate.texto) && gate.texto.indexOf('**Preview:**') < gate.texto.indexOf('**Roteiro para você testar:**'), gate?.texto.slice(0, 900))
           ok('preview: enquanto o Jean decide, está de pé e registrado', !!noGate?.vivo && noGate.reg.base === `/preview/${slug}/` && noGate.reg.rotas.length === 2, JSON.stringify(noGate))
           const env = JSON.parse(readFileSync(ambiente, 'utf8'))
           ok('preview: o comando roda no repositório do preview.json, com base, origem e prazo', env.cwd === join(L.proj, 'web') && env.base === `/preview/${slug}/` && env.origem === 'http://127.0.0.1:47840' && env.ttl === '1440', JSON.stringify(env))
