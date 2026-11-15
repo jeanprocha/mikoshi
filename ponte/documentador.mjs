@@ -37,8 +37,13 @@
  *      Frequência da atividade concluída) e escreve no `historico.md` da atividade a seção
  *      `#### Documentação de fundo — <repo> (HH:MM)` com marcador `<!-- documentador: <repo> -->` para não duplicar.
  *
- * Regras para não sair do trilho (FLUXO-V3 §4): a `.IA` enxuta de `docs/PLANO-IA-ENXUTA.md` continua valendo (teto por
- * arquivo; atualiza, não acumula); o que precisa de ok humano (ADR, base da verdade) nunca vai por aqui — o documentador
+ * 15/11: o documentador virou acumulador (ARMADILHAS.md de 249 para 629 linhas em 25 dias). Agora cada fato tem um destino só
+ * (o que não é do repositório sai pelo relato: `## Lições para a Mikoshi` vai para `<home>/regua/licoes/<apelido>.md` e
+ * `## Recado ao chat` para `observacoes/recado-ao-chat.md` + evento `recado-ao-chat`), e antes do commit a máquina confere os tetos,
+ * ADR reescrita e ponteiro novo quebrado (`ponte/conferencia-das-bases.mjs`): problema → uma segunda sessão corrige; se persistir,
+ * sai como a sessão fora do envelope (patch em `documentacao-pendente.md`, `documentador-erro`, sem commit).
+ *
+ * Regras para não sair do trilho (FLUXO-V3 §4): teto por arquivo, atualiza e não acumula; o que precisa de ok humano (ADR, base da verdade) nunca vai por aqui — o documentador
  * lista como pendência no relato; o commit fica restrito à base de conhecimento por guarda dupla (o `canUseTool` na hora
  * de escrever e o `git status` antes de commitar).
  *
@@ -50,6 +55,7 @@ import { tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
+import { TETOS, conferirMudancas, contarLinhas, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -99,10 +105,14 @@ function horaAgora() {
   return `${dois(d.getHours())}:${dois(d.getMinutes())}`
 }
 
-/** `git -C <pasta> ...` sem prompt de senha e com teto de tempo; `{ ok, saida }` como o `git()` de `arquiteta.ts`. */
+/**
+ * `git -C <pasta> ...` sem prompt de senha e com teto de tempo; `{ ok, saida }` como o `git()` de `arquiteta.ts`.
+ * `core.quotepath=off` em TODA chamada: sem ele o git devolve nome com acento entre aspas e com escapes octais
+ * (`"docs/.IA/armadilhas-integra\303\247\303\243o.md"`), o caminho não bate com o arquivo e a conferência pulava em silêncio.
+ */
 function git(pasta, args, { timeoutMs = 60_000 } = {}) {
   try {
-    const saida = execFileSync('git', ['-C', pasta, ...args], {
+    const saida = execFileSync('git', ['-c', 'core.quotepath=off', '-C', pasta, ...args], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: timeoutMs,
@@ -114,6 +124,44 @@ function git(pasta, args, { timeoutMs = 60_000 } = {}) {
   } catch (err) {
     const texto = String(err?.stderr || err?.stdout || err?.message || err).trim()
     return { ok: false, saida: texto }
+  }
+}
+
+/** A leitura do HEAD falhou por um motivo que NÃO é "o arquivo não existia lá": a passada do repositório aborta (não vira `null`). */
+export class ErroDeLeituraDoGit extends Error {}
+
+/**
+ * O conteúdo de `<caminho>` no HEAD de `pasta`, byte a byte: sem `trim` (a contagem de linhas em branco no fim tem de ser a mesma do
+ * "depois") e com buffer de 64 MB (o padrão de 1 MB estourava em arquivo grande). `null` SÓ quando o git confirma que o caminho não
+ * existe no HEAD (`cat-file -e` falha e `ls-tree` responde vazio); qualquer outra falha lança `ErroDeLeituraDoGit` — antes ela virava
+ * `null`, o arquivo passava por "novo" e as regras de "acima do teto só diminui" e de ADR imutável deixavam de valer.
+ */
+export function lerDoHead(pasta, caminho) {
+  const exec = (args) =>
+    execFileSync('git', ['-c', 'core.quotepath=off', '-C', pasta, ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60_000,
+      maxBuffer: 64 * 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }
+    })
+  const motivo = (err) => String(err?.stderr || err?.message || err).trim().split('\n')[0].slice(0, 200)
+  try {
+    exec(['cat-file', '-e', `HEAD:${caminho}`])
+  } catch (err) {
+    let listagem
+    try {
+      listagem = exec(['ls-tree', '-z', '--name-only', 'HEAD', '--', caminho])
+    } catch (err2) {
+      throw new ErroDeLeituraDoGit(`não consegui ler ${caminho} no HEAD: ${motivo(err2)}`)
+    }
+    if (listagem === '') return null
+    throw new ErroDeLeituraDoGit(`não consegui ler ${caminho} no HEAD: ${motivo(err)}`)
+  }
+  try {
+    return exec(['show', `HEAD:${caminho}`])
+  } catch (err) {
+    throw new ErroDeLeituraDoGit(`não consegui ler ${caminho} no HEAD: ${motivo(err)}`)
   }
 }
 
@@ -247,44 +295,116 @@ export function caminhosDoPorcelain(saida) {
     let caminho = (m ? m[1] : linha.slice(3)).trim()
     const seta = caminho.indexOf(' -> ')
     if (seta !== -1) caminho = caminho.slice(seta + 4)
-    caminho = caminho.replace(/^"|"$/g, '')
+    caminho = tirarAspasDoGit(caminho)
     if (caminho) caminhos.push(caminho)
   }
   return caminhos
 }
 
-/** O pedido ao modelo: o system prompt (as regras de casa) e o prompt do usuário (o que esta atividade deixou). Puras, exportadas para o teste. */
+/**
+ * Nome entre aspas do git (espaço, aspa, acento sem `core.quotepath=off`): tira as aspas e desfaz os escapes de string C (`\"`, `\\`,
+ * `\t`, `\n` e `\ooo` octal, que são bytes UTF-8). Nome sem aspas passa intacto. Pura.
+ */
+function tirarAspasDoGit(nome) {
+  if (!(nome.length >= 2 && nome.startsWith('"') && nome.endsWith('"'))) return nome
+  const corpo = nome.slice(1, -1)
+  const bytes = []
+  for (let i = 0; i < corpo.length; i++) {
+    const ch = corpo[i]
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'))
+      continue
+    }
+    const oct = /^[0-7]{3}/.exec(corpo.slice(i + 1))
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8))
+      i += 3
+      continue
+    }
+    const seguinte = corpo[++i]
+    bytes.push(...Buffer.from(seguinte === 't' ? '\t' : seguinte === 'n' ? '\n' : (seguinte ?? ''), 'utf8'))
+  }
+  return Buffer.from(bytes).toString('utf8')
+}
+
+/**
+ * O pedido ao modelo: o system prompt (as regras de casa) e o prompt do usuário (o que esta atividade deixou). Puras, exportadas para o teste.
+ *
+ * 15/11: o documentador virou acumulador (o ARMADILHAS.md de um repositório foi de 249 para 629 linhas em 25 dias) porque era a única
+ * porta dele e tudo o que é verdadeiro acabava ali. O prompt agora dá UM destino por fato (o resto sai do repositório pelo relato),
+ * três perguntas para entrar e regras de saída; os tetos são conferidos por máquina (`conferencia-das-bases.mjs`) antes do commit.
+ */
 export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
   return [
     REGRA_DE_IDIOMA,
     '',
-    `Você é o DOCUMENTADOR DE FUNDO da Mikoshi. Você atualiza a base de conhecimento dos agentes do repositório **${repositorio}** a partir do que uma atividade que acabou de ser mergeada deixou. Ninguém está esperando por você: trabalhe com calma, mas escreva pouco.`,
+    `Você é o AGENTE DE DOCUMENTAÇÃO da Mikoshi, no segundo momento: depois do merge de uma atividade. Você mantém a base de conhecimento do repositório **${repositorio}**, que os agentes leem antes de trabalhar. Ninguém espera por você. A resposta normal é não escrever nada: só escreva o que passa nas três perguntas abaixo.`,
     '',
     '## O que você pode escrever',
     '',
     `- Só \`${prefixoIA}/**\` (fora de \`environment/\`, \`state/\` e \`rascunho/\`, que são locais), o \`CLAUDE.md\` e o \`AGENTS.md\` da raiz. Qualquer outro arquivo é recusado pela plataforma — código, \`docs/\` fora da \`.IA\`, README.`,
     '- Sem Bash, sem commit, sem push: o commit é da plataforma, só com os arquivos acima.',
     '',
-    '## Como escrever (docs/PLANO-IA-ENXUTA.md e a skill padrao-ia)',
+    '## Para onde vai cada fato (um destino só por fato)',
     '',
-    `- Leia primeiro o \`${prefixoIA}/README.md\` (o índice) e o \`docs/PLANO-IA-ENXUTA.md\` do repositório, se existirem: lá está o teto de tamanho por arquivo (CLAUDE.md ≤ 120 linhas; o README da .IA ≤ 40; a .IA inteira em algumas centenas de linhas). Respeite o teto: se não cabe, tire o que ficou velho.`,
-    '- ATUALIZE, não acumule: cada fato num lugar só. Se a atividade mudou um contrato, corrija a frase que o descrevia — não acrescente uma segunda versão ao lado.',
-    '- Nunca diário da atividade, inventário do código nem relatório de review. O que entra é o que um agente precisaria saber na PRÓXIMA sessão: armadilha, regra de negócio, mapa de onde mora o quê, comando novo, decisão com o porquê.',
-    '- Confira cada fato no código antes de escrever (Read/Grep). O que não conseguir confirmar, não escreva: diga no relato.',
-    '- O que precisa de ok humano NÃO escreva: uma decisão que mereceria ADR, uma regra que mudaria a base da verdade (`docs/produto`, `docs/arquitetura`, `docs/decisoes`) — liste como pendência no seu relato final, com o arquivo onde ela deveria entrar.',
+    `- Armadilha do código DESTE repositório: \`${prefixoIA}/ARMADILHAS.md\`.`,
+    '- Comando novo ou mudado: `CLAUDE.md`.',
+    '- Contrato com outro sistema, regra de negócio, infra, decisão de produto ou de arquitetura: você NÃO escreve. É da base da verdade, que só entra com ok no merge. Liste no "Recado ao chat" como pendência de base da verdade, com o documento onde deveria entrar.',
+    '- Máquina, rede, estado do ambiente de teste, massa de teste (qual cliente ou registro serve de prova): você NÃO escreve no repositório. Vai no "Recado ao chat".',
+    '- Defeito ou lacuna conhecida que ficou: "Recado ao chat", como pendência.',
+    '- Lição sobre o processo ou as ferramentas da Mikoshi (o que a QA consegue ler, como provar, cartão, plano): "Lições para a Mikoshi".',
+    '- Fato de outro repositório que não tem base própria: nunca neste ARMADILHAS. Se é contrato, pendência de base da verdade no "Recado ao chat". Se é detalhe do código de lá, pendência de comentário no código, também no "Recado ao chat".',
+    '- O resto: nada.',
+    '',
+    '## Entra só o que passa nas três perguntas',
+    '',
+    '1. É sobre o código deste repositório?',
+    '2. O código, um comentário ou um teste ainda NÃO diz isso? Confira com Read/Grep.',
+    '3. Sem isso, quem monta a SPEC ou o plano erraria?',
+    '',
+    'Uma resposta "não" e o fato não entra.',
+    '',
+    '## Sai, a cada passada, nos itens ligados aos arquivos que a atividade tocou',
+    '',
+    '- Um teste passou a pegar o problema: o item vira uma linha, o título e "(Teste que pega: <caminho>)".',
+    '- O comentário com o porquê já está no código: apague o item.',
+    '- O fato já está na base da verdade (`docs/` fora da `.IA`): apague, ou deixe uma linha de ponteiro.',
+    '- Item repetido: junte.',
+    '',
+    '## Tetos (a plataforma confere antes de gravar e recusa)',
+    '',
+    `- \`${prefixoIA}/ARMADILHAS.md\` até ${TETOS.armadilhas} linhas, \`CLAUDE.md\` até ${TETOS.claude}, README da .IA até ${TETOS.readmeDaIA}.`,
+    '- Arquivo que já está acima do teto só pode diminuir: para pôr um item, tire outro pelas regras de saída.',
+    '',
+    '## Como escrever',
+    '',
+    '- ATUALIZE, não acumule: cada fato num lugar só. Se a atividade mudou um contrato, corrija a frase que o descrevia, não acrescente uma segunda versão ao lado.',
+    '- As leitoras do ARMADILHAS são a PO e a Arquiteta ao montar a SPEC e o plano. Cada item diz o que quebra ao mexer em tal área, de um jeito que vire critério de aceite ou instrução de fase. Formato: título em uma linha, depois "Sintoma: … Causa: … Como evitar: …".',
+    '- Confira cada fato no código antes de escrever (Read/Grep). O que não conseguir confirmar, não escreva.',
+    '- Nunca diário, inventário do código, relatório de review, data de incidente, hash de commit nem nome de atividade.',
     '- Decisão já aceita (ADR existente) não se edita.',
-    '- Se nada do que a atividade fez merece entrar na base de conhecimento, não escreva nada e diga por quê.',
     '',
     '## Como terminar',
     '',
-    'Termine com o resumo arquivo por arquivo: o que mudou em cada um (uma linha), e as pendências que precisam de ok humano (ADR, base da verdade), se houver.',
+    'O relato final tem estas seções, nesta ordem e com estes títulos exatos:',
+    '',
+    '## Arquivos',
+    '(uma linha por arquivo mudado: o que entrou e o que saiu; ou "nada")',
+    '',
+    '## Lições para a Mikoshi',
+    '(uma por linha, começando com "- "; ou "nada")',
+    '',
+    '## Recado ao chat',
+    '(uma por linha, começando com "- ", cada uma com a fonte: arquivo ou comando; ou "nada")',
+    '',
     // Avaliação de 30/10 (documentador): as notas 4–7 da Api não foram escritas em lugar nenhum e ninguém soube — o que fica de fora é dito.
     'A ÚLTIMA linha do relato é sempre "Não documentei: …" — o que das notas você decidiu deixar de fora e por quê (já estava na base da verdade, não confirmou no código, não é conhecimento de agente); se não deixou nada de fora, "Não documentei: nada". Essa linha vai para o historico.md da atividade.'
   ].join('\n')
 }
 
-export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [] }) {
+export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [], tamanhos = {} }) {
   const tocados = arquivosTocados.length ? arquivosTocados.map((a) => `- \`${a}\``).join('\n') : '- (nenhum arquivo medido nas fases)'
+  const linhaDoTamanho = (rotulo, linhas, teto) => `- ${rotulo}: ${linhas == null ? 'não existe' : `${linhas} linhas`} (teto ${teto}${linhas != null && linhas > teto ? '; acima do teto, só pode diminuir' : ''})`
   return [
     `# Documentar a atividade \`${slug}\` — ${titulo}`,
     '',
@@ -294,7 +414,14 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     '',
     tocados,
     '',
-    ...(semBase.length ? [`## Repositórios sem base própria`, '', `${semBase.join(', ')} só aceita(m) escrita na pasta do código, sem \`.IA\`. As armadilhas e os mapas dele(s) que estiverem nas notas entram aqui, em \`${prefixoIA}/ARMADILHAS.md\`, com o nome do repositório no item.`, ''] : []),
+    // 15/11: os fatos de repositório sem base própria seguem a regra do system prompt; o pedido não manda mais gravá-los no ARMADILHAS.
+    ...(semBase.length ? [`## Repositórios sem base própria`, '', `${semBase.join(', ')} não tem(têm) base própria. Os fatos dele(s) seguem a regra "Para onde vai cada fato" do system prompt.`, ''] : []),
+    '## Tamanho hoje',
+    '',
+    linhaDoTamanho(`\`${prefixoIA}/ARMADILHAS.md\``, tamanhos.armadilhas, TETOS.armadilhas),
+    linhaDoTamanho('`CLAUDE.md`', tamanhos.claude, TETOS.claude),
+    linhaDoTamanho('README da .IA', tamanhos.readmeDaIA, TETOS.readmeDaIA),
+    '',
     '## O que a Arquiteta deixou para você',
     '',
     (notas || '(a Arquiteta não deixou notas — decida pelo diff: leia os arquivos tocados e compare com o que a .IA diz deles)').slice(0, JANELA_DAS_NOTAS),
@@ -302,11 +429,59 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     `## Índice atual da base de conhecimento (\`${prefixoIA}/README.md\`)`,
     '',
     '```',
-    (indice || '(não existe ainda — crie o README.md da .IA com o mapa mínimo, ≤ 40 linhas)').slice(0, JANELA_DO_INDICE),
+    (indice || `(não existe ainda — crie o README.md da .IA com o mapa mínimo, até ${TETOS.readmeDaIA} linhas)`).slice(0, JANELA_DO_INDICE),
     '```',
     '',
-    'Atualize só o que a atividade mudou de verdade. Termine com o resumo arquivo por arquivo.'
+    'Atualize só o que a atividade mudou de verdade, se passar nas três perguntas. Termine com o relato nas três seções (## Arquivos, ## Lições para a Mikoshi, ## Recado ao chat) e a última linha "Não documentei: …".'
   ].join('\n')
+}
+
+/** Quantas linhas os três arquivos da base têm hoje em `raiz` (`null` = não existe): o "Tamanho hoje" do pedido. Pura de leitura. */
+export function tamanhosDaBase(raiz, prefixoIA) {
+  const linhas = (rel) => {
+    try {
+      const alvo = join(raiz, rel)
+      return existsSync(alvo) ? contarLinhas(readFileSync(alvo, 'utf8')) : null
+    } catch {
+      return null
+    }
+  }
+  return { armadilhas: linhas(`${prefixoIA}/ARMADILHAS.md`), claude: linhas('CLAUDE.md'), readmeDaIA: linhas(`${prefixoIA}/README.md`) }
+}
+
+/**
+ * 15/11: os itens (sem o "- ") de uma seção `## <título>` do relato. Seção ausente ou "nada" dá lista vazia; cada item é cortado em
+ * 600 caracteres e a lista em 20 (o relato do modelo não tem formato garantido: o limite protege o arquivo da fila). Pura.
+ */
+function itensDaSecao(relato, titulo) {
+  const linhas = String(relato ?? '').replace(/\r\n/g, '\n').split('\n')
+  const alvo = titulo.toLowerCase()
+  const inicio = linhas.findIndex((l) => /^#{2,3}\s+/.test(l) && l.replace(/^#{2,3}\s+/, '').trim().toLowerCase() === alvo)
+  if (inicio === -1) return []
+  const itens = []
+  for (const linha of linhas.slice(inicio + 1)) {
+    if (/^#{1,6}\s/.test(linha)) break
+    const m = /^\s*[-*]\s+(.*\S)\s*$/.exec(linha)
+    if (!m) continue
+    const texto = m[1].replace(/\s+/g, ' ').trim()
+    if (/^nada\.?$/i.test(texto)) continue
+    itens.push(texto.slice(0, 600))
+    if (itens.length >= 20) break
+  }
+  return itens
+}
+export function licoesDoRelato(relato) {
+  return itensDaSecao(relato, 'Lições para a Mikoshi')
+}
+export function recadoDoRelato(relato) {
+  return itensDaSecao(relato, 'Recado ao chat')
+}
+
+/** O apelido do projeto da atividade: o campo do cabeçalho se houver, senão o prefixo do slug antes de `-AAAA-MM-DD`; `geral` sem nenhum dos dois. Pura. */
+export function apelidoDaAtividade(cabecalho, slug) {
+  const campo = [cabecalho?.projeto, cabecalho?.apelido].find((x) => typeof x === 'string' && x.trim())
+  const doSlug = /^(.+?)-\d{4}-\d{2}-\d{2}/.exec(String(slug ?? ''))?.[1]
+  return String(campo ?? doSlug ?? 'geral').trim().replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'geral'
 }
 
 /**
@@ -398,6 +573,49 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     emitir?.({ event: 'documentador-pulou', slug: dados?.slug ?? null, repositorio, motivo: String(motivo).slice(0, 300), ...extra })
   }
 
+  /**
+   * 15/11: as lições do relato (o que a Mikoshi aprendeu sobre o próprio processo) vão para a fila da régua, um arquivo por projeto:
+   * `<home>/regua/licoes/<apelido>.md`, uma linha por lição. Nunca derruba a documentação: devolve a mensagem de erro (que vai no
+   * evento) ou `null`. Não repete a linha se a mesma passada rodar duas vezes no mesmo dia.
+   */
+  function gravarLicoes(cabecalho, slug, repositorio, itens) {
+    try {
+      const pasta = join(home, 'regua', 'licoes')
+      mkdirSync(pasta, { recursive: true })
+      const arquivo = join(pasta, `${apelidoDaAtividade(cabecalho, slug)}.md`)
+      const d = new Date()
+      const dois = (n) => String(n).padStart(2, '0')
+      const hoje = `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`
+      const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
+      const novas = itens.map((t) => `- ${hoje} · ${slug} · ${repositorio}: ${t}`).filter((l) => !atual.includes(l))
+      if (novas.length) appendFileSync(arquivo, `${atual && !atual.endsWith('\n') ? '\n' : ''}${novas.join('\n')}\n`, 'utf8')
+      return null
+    } catch (err) {
+      return `não gravei as lições: ${String(err?.message || err).slice(0, 160)}`
+    }
+  }
+
+  /**
+   * 15/11: o recado ao chat (pendências de base da verdade, ambiente, defeitos que ficaram) vai para `observacoes/recado-ao-chat.md`
+   * da atividade, uma seção por repositório com marcador para não duplicar, e sai o evento `recado-ao-chat` para o chat avisar.
+   * Devolve a mensagem de erro ou `null`; nunca lança.
+   */
+  function gravarRecado(dados, slug, repositorio, itens) {
+    try {
+      const pasta = pastaDaAtividade(dados)
+      if (!pasta) return 'não gravei o recado: sem pasta da atividade'
+      mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+      const caminho = join(pasta, 'observacoes', 'recado-ao-chat.md')
+      const marcador = `<!-- recado: ${repositorio} -->`
+      if (jaTemMarcador(caminho, marcador)) return null
+      appendFileSync(caminho, `\n### ${repositorio}\n\n${marcador}\n\n${itens.map((i) => `- ${i}`).join('\n')}\n`, 'utf8')
+      emitir?.({ event: 'recado-ao-chat', slug, repositorio, itens })
+      return null
+    } catch (err) {
+      return `não gravei o recado: ${String(err?.message || err).slice(0, 160)}`
+    }
+  }
+
   /** (a) o clone está limpo e na base? Devolve `null` quando pode, ou o motivo para pular. */
   function motivoParaPular(repo) {
     if (!existsSync(repo.pasta)) return `a pasta ${repo.pasta} não existe nesta máquina`
@@ -419,7 +637,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
    * que está modificado agora é dela: vai como patch para `observacoes/documentacao-pendente.md` e é desfeito no clone, caminho
    * por caminho — nada além do que a sessão mudou.
    */
-  function guardarEDesfazer(dados, repo, cwd, mudados, motivo) {
+  function guardarEDesfazer(dados, repo, cwd, mudados, motivo, problemas = []) {
     if (!mudados.length) return 'nenhum arquivo ficou modificado'
     const add = git(cwd, ['add', '-A', '--', ...mudados])
     const diff = add.ok ? git(cwd, ['diff', '--cached']) : { ok: false, saida: '' }
@@ -427,7 +645,9 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
     if (pasta && diff.ok && diff.saida) {
       mkdirSync(join(pasta, 'observacoes'), { recursive: true })
       const lista = mudados.map((m) => `\`${m}\``).join(', ')
-      appendFileSync(join(pasta, 'observacoes', ARQUIVO_PENDENTE), `\n## ${repo.nome} — ${motivo} (${new Date().toISOString()})\n\nArquivos: ${lista}\n\n\`\`\`diff\n${diff.saida}\n\`\`\`\n`, 'utf8')
+      // Recusa pela conferência: o cabeçalho diz que foi recusado e por quê, para o patch não parecer um pendente aplicável.
+      const recusa = problemas.length ? `RECUSADO — nada foi commitado. Problemas:\n\n${problemas.map((p) => `- ${p}`).join('\n')}\n\n` : ''
+      appendFileSync(join(pasta, 'observacoes', ARQUIVO_PENDENTE), `\n## ${repo.nome} — ${motivo} (${new Date().toISOString()})\n\n${recusa}Arquivos: ${lista}\n\n\`\`\`diff\n${diff.saida}\n\`\`\`\n`, 'utf8')
     }
     git(cwd, ['reset', '-q', '--', ...mudados])
     const rastreados = mudados.filter((m) => git(cwd, ['cat-file', '-e', `HEAD:${m}`]).ok)
@@ -479,23 +699,27 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
       const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA })
       const semBase = (cabecalho.repositorios ?? []).filter((r) => r?.nome && r.nome !== repo.nome && r.escritaSoEm?.length).map((r) => r.nome)
-      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [] })
+      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA) })
       const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notas)
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
-      const abortController = new AbortController()
-      let temporizador = null
-      // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
-      const teto = new Promise((resolve) => {
-        temporizador = setTimeout(() => resolve(ESTOUROU_O_TETO), tetoMs)
-      })
-      let r
-      try {
-        r = await Promise.race([rodarSessao({ cwd, systemPrompt, prompt, modelo, podeEscrever, repositorio: repo.nome, slug, abortController }), teto])
-      } finally {
-        clearTimeout(temporizador)
+      // 15/11: a segunda sessão (a da correção da conferência) corre sob o mesmo teto, com o próprio cronômetro.
+      const rodarComTeto = async (promptDaVez) => {
+        const abortController = new AbortController()
+        let temporizador = null
+        // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
+        const teto = new Promise((resolve) => {
+          temporizador = setTimeout(() => resolve(ESTOUROU_O_TETO), tetoMs)
+        })
+        try {
+          const resposta = await Promise.race([rodarSessao({ cwd, systemPrompt, prompt: promptDaVez, modelo, podeEscrever, repositorio: repo.nome, slug, abortController }), teto])
+          if (resposta === ESTOUROU_O_TETO) abortController.abort()
+          return resposta
+        } finally {
+          clearTimeout(temporizador)
+        }
       }
+      const r = await rodarComTeto(prompt)
       if (r === ESTOUROU_O_TETO) {
-        abortController.abort()
         const status = git(cwd, ['status', '--porcelain', '-uall'])
         const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
         const segundos = Math.round(tetoMs / 1000)
@@ -506,32 +730,148 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         anotarNoHistorico(dados, repo.nome, [`A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado — ${destino}.`])
         return
       }
-      const custoUsd = Number(r?.custoUsd ?? 0) || 0
+      let custoUsd = Number(r?.custoUsd ?? 0) || 0
       const relato = String(r?.resultado ?? '').trim()
-      // (c') Avaliação de 30/10: o que o modelo decidiu NÃO documentar vai para o historico.md (e para o evento), em vez de sumir no relato.
-      const naoDocumentei = naoDocumenteiDoRelato(relato)
-      const linhaDoNaoDocumentei = naoDocumentei ? `Não documentei: ${naoDocumentei}` : 'Não documentei: (o relato não disse o que ficou de fora)'
+      let mudados = []
+      let fora = []
 
       // (c) a guarda dupla: o que a sessão mudou de verdade, medido pelo git — não pelo que ela disse.
-      const status = git(cwd, ['status', '--porcelain', '-uall'])
-      if (!status.ok) throw new Error(`não consegui medir o que a sessão mudou: ${status.saida.split('\n')[0]}`)
-      const mudados = caminhosDoPorcelain(status.saida)
-      const fora = mudados.filter((c) => !caminhoPermitido(cwd, prefixoIA, c))
+      const medir = () => {
+        const status = git(cwd, ['status', '--porcelain', '-uall'])
+        if (!status.ok) throw new Error(`não consegui medir o que a sessão mudou: ${status.saida.split('\n')[0]}`)
+        const lista = caminhosDoPorcelain(status.saida)
+        return { mudados: lista, fora: lista.filter((c) => !caminhoPermitido(cwd, prefixoIA, c)) }
+      }
+      // 15/11: a conferência por máquina (tetos, ADR reescrita, ponteiro novo quebrado) roda DEPOIS da checagem de caminhos. A `.IA` fora
+      // do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e entra na conferência junto.
+      const locaisMudados = () => (iaLocal ? Object.entries(arquivosDaIA(cwd, prefixoIA)).filter(([rel, t]) => iaAntes[rel] !== t).map(([rel]) => `${prefixoIA}/${rel}`) : [])
+      const lerAntes = (c) => {
+        if (iaLocal && c.startsWith(`${prefixoIA}/`)) return iaAntes[c.slice(prefixoIA.length + 1)] ?? null
+        // Leitor próprio (sem trim, buffer grande): `null` só quando o git confirma que o arquivo não existia; falha de leitura lança
+        // `ErroDeLeituraDoGit` e aborta a passada deste repositório (capturado no fim da passada).
+        return lerDoHead(cwd, c)
+      }
+      const lerDepois = (c) => {
+        try {
+          return existsSync(join(cwd, c)) ? readFileSync(join(cwd, c), 'utf8') : null
+        } catch {
+          return null
+        }
+      }
+      // O caminho citado é procurado, nesta ordem, na pasta em que a sessão rodou, no clone REAL, na pasta da `.IA` e em `docs/` dos dois e
+      // na pasta-mãe do repositório (os irmãos: caminho que começa pelo nome de outro repositório do projeto). No modo `jean` a sessão roda
+      // numa worktree que nasce do HEAD, sem arquivo ignorado/local nem irmão: procurar só nela dava "quebrado" onde o `autonomo` passava.
+      // O que aponta para fora (absoluto, `~/`, `../`) não dá para conferir daqui e passa.
+      const raizesDaBusca = [...new Set([cwd, repo.pasta])]
+      const existe = (c) =>
+        isAbsolute(c) ||
+        c.startsWith('~') ||
+        c.startsWith('..') ||
+        [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c)]), join(dirname(repo.pasta), c)].some((p) => existsSync(p))
+      const conferir = (lista) => conferirMudancas({ raiz: cwd, prefixoIA, mudados: [...new Set([...lista, ...locaisMudados()])], lerAntes, lerDepois, existe })
+
+      // O que a sessão escreveu e a plataforma recusa não se perde em silêncio: vai para `documentacao-pendente.md` (o diff do versionado e,
+      // arquivo por arquivo, o conteúdo da `.IA` fora do git, que o git não enxerga) e só depois o clone volta ao que era. Com worktree
+      // (modo `jean`) o clone nunca foi tocado: o guardado é o da worktree, que depois é descartada. Devolve a frase do destino.
+      const guardarRecusado = (motivoDoPatch, problemasDaRecusa) => {
+        const locais = locaisMudados()
+        const pasta = pastaDaAtividade(dados)
+        if (locais.length && pasta) {
+          mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+          const blocos = locais.map((c) => `### \`${c}\` (a \`${prefixoIA}\` deste repositório não é versionada)\n\n\`\`\`\`markdown\n${lerDepois(c) ?? ''}\n\`\`\`\`\n`).join('\n')
+          const lista = problemasDaRecusa.length ? `Problemas:\n\n${problemasDaRecusa.map((p) => `- ${p}`).join('\n')}\n\n` : ''
+          appendFileSync(join(pasta, 'observacoes', ARQUIVO_PENDENTE), `\n## ${repo.nome} — ${motivoDoPatch}: conteúdo recusado da \`${prefixoIA}\` fora do git (${new Date().toISOString()})\n\nRECUSADO — nada foi gravado no clone.\n\n${lista}${blocos}`, 'utf8')
+        }
+        const destinoGit = guardarEDesfazer(dados, repo, cwd, mudados, motivoDoPatch, problemasDaRecusa)
+        if (worktree) return locais.length || mudados.length ? `o que ela escreveu está em observacoes/${ARQUIVO_PENDENTE} e o clone não foi tocado (a worktree temporária foi descartada)` : destinoGit
+        // A `.IA` fora do git não passa pelo git: volta ao que era pela foto de antes.
+        for (const c of locais) {
+          const rel = c.slice(prefixoIA.length + 1)
+          if (iaAntes[rel] == null) rmSync(join(cwd, c), { force: true })
+          else writeFileSync(join(cwd, c), iaAntes[rel], 'utf8')
+        }
+        return locais.length && !mudados.length ? `o conteúdo recusado está em observacoes/${ARQUIVO_PENDENTE} e os arquivos da ${prefixoIA} voltaram ao que eram` : destinoGit
+      }
+
+      // Falha de LEITURA do git (não é "o arquivo não existia"): aborta a passada deste repositório como erro e desfaz pelo mesmo caminho.
+      try {
+      ;({ mudados, fora } = medir())
+      let problemas = []
+      let relato2 = ''
+      if (!fora.length) {
+        problemas = conferir(mudados)
+        if (problemas.length) {
+          // Uma segunda chance, no mesmo cwd e com o mesmo system prompt: corrigir só o que a máquina apontou.
+          const promptDeCorrecao = [
+            '# Corrija só o que a conferência recusou',
+            '',
+            'A plataforma conferiu o que você acabou de escrever e recusou:',
+            '',
+            ...problemas.map((p) => `- ${p}`),
+            '',
+            'Corrija somente isso, nos arquivos que você já mudou. Para baixar o tamanho, tire itens pelas regras de saída; não ponha nada novo. Termine com o relato nas três seções e a última linha "Não documentei: …".'
+          ].join('\n')
+          const r2 = await rodarComTeto(promptDeCorrecao)
+          const estourou2 = r2 === ESTOUROU_O_TETO
+          if (!estourou2) {
+            custoUsd += Number(r2?.custoUsd ?? 0) || 0
+            relato2 = String(r2?.resultado ?? '').trim()
+          }
+          ;({ mudados, fora } = medir())
+          if (!fora.length) problemas = conferir(mudados)
+          if (estourou2) problemas = [`a segunda sessão (a da correção) estourou o teto de ${Math.round(tetoMs / 1000)} s e foi abortada`, ...problemas]
+        }
+      }
+
+      // (c') Avaliação de 30/10: o que o modelo decidiu NÃO documentar vai para o historico.md (e para o evento), em vez de sumir no relato.
+      const naoDocumentei = naoDocumenteiDoRelato(relato2) || naoDocumenteiDoRelato(relato)
+      const linhaDoNaoDocumentei = naoDocumentei ? `Não documentei: ${naoDocumentei}` : 'Não documentei: (o relato não disse o que ficou de fora)'
+
+      // 15/11: lição e recado valem mesmo quando a sessão não mudou arquivo (ou foi recusada): gravam antes de qualquer saída.
+      const unicos = (a, b) => [...new Set([...a, ...b])].slice(0, 20)
+      const licoes = unicos(licoesDoRelato(relato), licoesDoRelato(relato2))
+      const recado = unicos(recadoDoRelato(relato), recadoDoRelato(relato2))
+      const erroDeRegistro = []
+      if (licoes.length) {
+        const e = gravarLicoes(cabecalho, slug, repo.nome, licoes)
+        if (e) erroDeRegistro.push(e)
+      }
+      if (recado.length) {
+        const e = gravarRecado(dados, slug, repo.nome, recado)
+        if (e) erroDeRegistro.push(e)
+      }
+      // As linhas dos três arquivos que contam para o teto (antes `null` = não existia), para a web mostrar o tamanho da base.
+      const linhasDosTres = {}
+      for (const c of [...new Set([...mudados, ...locaisMudados()])]) {
+        if (!tipoDoArquivo(c, prefixoIA)) continue
+        const antes = lerAntes(c)
+        const depois = lerDepois(c)
+        linhasDosTres[c] = { antes: antes == null ? null : contarLinhas(antes), depois: depois == null ? null : contarLinhas(depois) }
+      }
+      const extras = { linhas: linhasDosTres, nada: false, licoes: licoes.length, recado: recado.length, ...(erroDeRegistro.length ? { erroDeRegistro: erroDeRegistro.join(' | ') } : {}) }
+
       if (fora.length) {
-        const destino = worktree ? 'os arquivos ficaram na worktree temporária, que foi descartada' : guardarEDesfazer(dados, repo, cwd, mudados, 'mudou arquivo fora da base de conhecimento')
+        const destino = guardarRecusado('mudou arquivo fora da base de conhecimento', [`mudou arquivo fora da base de conhecimento: ${fora.join(', ')}`])
         falhou({ slug, repositorio: repo.nome, mensagem: `a sessão mudou arquivo fora da base de conhecimento — nada foi commitado: ${fora.join(', ')}; ${destino}`.slice(0, 600), fora, custoUsd })
         anotarNoHistorico(dados, repo.nome, [`A sessão de documentação mudou arquivo FORA da base de conhecimento (${fora.map((f) => `\`${f}\``).join(', ')}) — nada foi commitado; ${destino}.`, '', `Custo: US$ ${custoUsd.toFixed(4)}.`])
+        return
+      }
+      if (problemas.length) {
+        // Mesma saída da sessão fora do envelope: o patch do que ela escreveu vai para observacoes/, o clone volta ao que era, sem commit.
+        const destino = guardarRecusado('recusado pela conferência das bases', problemas)
+        falhou({ slug, repositorio: repo.nome, mensagem: `a conferência das bases recusou o que a sessão escreveu, mesmo depois de uma segunda sessão — nada foi commitado: ${problemas.join(' | ')}; ${destino}`.slice(0, 600), problemas, custoUsd })
+        anotarNoHistorico(dados, repo.nome, ['A conferência das bases recusou o que a sessão de documentação escreveu, mesmo depois de uma segunda sessão; nada foi commitado:', '', ...problemas.map((p) => `- ${p}`), '', `${destino}. Custo: US$ ${custoUsd.toFixed(4)}.`])
         return
       }
       // A `.IA` fora do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e vai para o clone (sem commit).
       const iaGravada = iaLocal ? copiarIAMudada(iaAntes, arquivosDaIA(cwd, prefixoIA), repo.pasta, prefixoIA) : []
       if (iaGravada.length) {
-        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: iaGravada, commit: null, push: false, local: true, custoUsd: mudados.length ? 0 : custoUsd, naoDocumentei })
+        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: iaGravada, commit: null, push: false, local: true, custoUsd: mudados.length ? 0 : custoUsd, naoDocumentei, ...extras })
         anotarNoHistorico(dados, repo.nome, [`${iaGravada.length} arquivo(s) da \`${prefixoIA}\` gravados direto no clone (a \`${prefixoIA}\` deste repositório não é versionada, então não há commit): ${iaGravada.map((m) => `\`${m}\``).join(', ')}.`])
         if (!mudados.length) return
       }
       if (!mudados.length) {
-        pulou(dados, repo.nome, 'a sessão não mudou nenhum arquivo da base de conhecimento', { custoUsd, naoDocumentei })
+        pulou(dados, repo.nome, 'a sessão não mudou nenhum arquivo da base de conhecimento', { custoUsd, naoDocumentei, ...extras, nada: true })
         anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não mudou nenhum arquivo em \`${prefixoIA}\` (custo US$ ${custoUsd.toFixed(4)}).`, '', linhaDoNaoDocumentei, '', relato ? `Relato:\n${relato.slice(0, 1500)}` : ''])
         return
       }
@@ -551,7 +891,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
           )
         }
         emitir?.({ event: 'documentador-pendente', slug, repositorio: repo.nome, arquivos: mudados, base, custoUsd })
-        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: null, push: false, pendente: true, custoUsd, naoDocumentei })
+        emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: null, push: false, pendente: true, custoUsd, naoDocumentei, ...extras })
         anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Sem commit: o merge deste projeto é do Jean — o diff está em \`observacoes/${ARQUIVO_PENDENTE}\`. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei])
         return
       }
@@ -569,7 +909,7 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
       }
       const sha = git(cwd, ['rev-parse', '--short', 'HEAD']).saida
       const push = git(cwd, ['push', 'origin', base], { timeoutMs: 120_000 })
-      emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: push.ok, ...(push.ok ? {} : { erroPush: push.saida.split('\n')[0].slice(0, 200) }), custoUsd, naoDocumentei })
+      emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: push.ok, ...(push.ok ? {} : { erroPush: push.saida.split('\n')[0].slice(0, 200) }), custoUsd, naoDocumentei, ...extras })
       anotarNoHistorico(dados, repo.nome, [
         `${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`,
         '',
@@ -577,6 +917,12 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
         '',
         linhaDoNaoDocumentei
       ])
+      } catch (err) {
+        if (!(err instanceof ErroDeLeituraDoGit)) throw err
+        const destino = guardarRecusado('leitura do git falhou', [err.message])
+        falhou({ slug, repositorio: repo.nome, mensagem: `${err.message} — a passada deste repositório foi abortada e nada foi commitado; ${destino}`.slice(0, 600), custoUsd })
+        anotarNoHistorico(dados, repo.nome, [`A passada de documentação foi abortada: ${err.message}. Nada foi commitado; ${destino}. Custo: US$ ${custoUsd.toFixed(4)}.`])
+      }
     } finally {
       if (worktree) {
         git(repo.pasta, ['worktree', 'remove', '--force', worktree])

@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -171,7 +171,8 @@ await verificar('(1) deploy autônomo: commit só com docs/.IA/ARMADILHAS.md na 
     assert(chamadas.length === 1 && chamadas[0].cwd === c.repo && chamadas[0].repositorio === 'Repo', `uma sessão, na pasta do repositório: ${JSON.stringify(chamadas.map((x) => x.cwd))}`)
     assert(chamadas[0].abortController instanceof AbortController && !chamadas[0].abortController.signal.aborted, 'a sessão recebe o AbortController do teto por repositório (não abortado quando coube)')
     assert(chamadas[0].prompt.includes('o seeder exige APP_KEY') && chamadas[0].prompt.includes('`src/a.ts`') && chamadas[0].prompt.includes('ARMADILHAS.md — o que já quebrou'), 'o pedido leva as notas da Arquiteta, os arquivos tocados e o índice da .IA')
-    assert(chamadas[0].systemPrompt.includes('docs/.IA/**') && chamadas[0].systemPrompt.includes('PLANO-IA-ENXUTA') && chamadas[0].systemPrompt.includes('ATUALIZE, não acumule') && chamadas[0].systemPrompt.includes('português do Brasil'), 'o system prompt tem o envelope, o teto da .IA enxuta e a regra de idioma')
+    assert(chamadas[0].systemPrompt.includes('docs/.IA/**') && chamadas[0].systemPrompt.includes('três perguntas') && chamadas[0].systemPrompt.includes('ATUALIZE, não acumule') && chamadas[0].systemPrompt.includes('português do Brasil'), 'o system prompt tem o envelope, as três perguntas e a regra de idioma')
+    assert(chamadas[0].prompt.includes('## Tamanho hoje') && chamadas[0].prompt.includes('ARMADILHAS.md`: não existe (teto 250)') && chamadas[0].prompt.includes('`CLAUDE.md`: 3 linhas (teto 120)') && chamadas[0].prompt.includes('README da .IA: 3 linhas (teto 40)'), `o pedido traz o tamanho de hoje:\n${chamadas[0].prompt}`)
     assert(chamadas[0].podeEscrever(join(c.repo, 'docs', '.IA', 'MAPA.md')) && !chamadas[0].podeEscrever(join(c.repo, 'src', 'a.ts')), 'a sessão recebe o juiz de escrita (docs/.IA sim, src não)')
     const ev = c.eventos.find((e) => e.event === 'documentacao')
     assert(ev && ev.slug === c.slug && ev.repositorio === 'Repo' && ev.arquivos.join() === 'docs/.IA/ARMADILHAS.md' && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.push === true && ev.custoUsd === 0.07, `esperava o evento documentacao completo: ${JSON.stringify(c.eventos)}`)
@@ -365,7 +366,22 @@ await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocume
   }
 
   const sp = systemPromptDoDocumentador({ repositorio: 'Ctrle7Api', prefixoIA: 'docs/.IA' })
-  assert(sp.includes('Ctrle7Api') && sp.includes('Sem Bash, sem commit, sem push') && sp.includes('ok humano NÃO escreva') && sp.includes('resumo arquivo por arquivo') && sp.includes('diário'), 'o system prompt: envelope, pendência para ok humano, resumo, sem diário')
+  assert(sp.includes('Ctrle7Api') && sp.includes('Sem Bash, sem commit, sem push') && sp.includes('só entra com ok') && sp.includes('## Arquivos') && sp.includes('## Lições para a Mikoshi') && sp.includes('## Recado ao chat') && sp.includes('diário'), 'o system prompt: envelope, pendência de base da verdade, as três seções do relato, sem diário')
+  // 15/11: as três perguntas, os tetos (dos números exportados) e o fim do acumulador.
+  assert(sp.includes('1. É sobre o código deste repositório?') && sp.includes('2. O código, um comentário ou um teste ainda NÃO diz isso?') && sp.includes('3. Sem isso, quem monta a SPEC ou o plano erraria?'), 'as três perguntas')
+  assert(sp.includes('até 250 linhas') && sp.includes('até 120') && sp.includes('até 40') && sp.includes('só pode diminuir'), 'os tetos e a regra de quem já está acima')
+  assert(sp.includes('(Teste que pega: <caminho>)') && sp.includes('Sintoma: … Causa: … Como evitar: …') && sp.includes('Para onde vai cada fato'), 'regras de saída, formato do item e destinos')
+  assert(!sp.includes('PLANO-IA-ENXUTA') && !sp.includes('mapa de onde mora') && !/entra é o que um agente precisaria/.test(sp), 'sem a lista antiga do que entra')
+  assert(/NÃO escreve\. É da base da verdade/.test(sp) && sp.indexOf('regra de negócio') > sp.indexOf('Para onde vai cada fato'), '"regra de negócio" só aparece como coisa que NÃO se escreve')
+  assert(!promptDoDocumentador({ slug: 's', titulo: 'T', repositorio: 'R', prefixoIA: 'docs/.IA', notas: '', arquivosTocados: [], indice: '', semBase: ['L'] }).includes('entram aqui, em'), 'o pedido não manda mais gravar fato de outro repositório no ARMADILHAS')
+  // 15/11: relato -> lições e recado.
+  const relatoModelo = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1, saiu 2\n\n## Lições para a Mikoshi\n- a QA não lê o log do seeder\n- prova por tela precisa do preview de pé\n\n## Recado ao chat\n- pendência de base da verdade: contrato do 409 em docs/integracoes/x.md (fonte: src/a.ts)\n\nNão documentei: nada'
+  assert(licoesDoRelato(relatoModelo).join('|') === 'a QA não lê o log do seeder|prova por tela precisa do preview de pé', `lições: ${JSON.stringify(licoesDoRelato(relatoModelo))}`)
+  assert(recadoDoRelato(relatoModelo).length === 1 && recadoDoRelato(relatoModelo)[0].startsWith('pendência de base da verdade'), 'recado')
+  assert(licoesDoRelato('## Lições para a Mikoshi\nnada\n').length === 0 && licoesDoRelato('## Lições para a Mikoshi\n- nada\n').length === 0 && recadoDoRelato('sem seção').length === 0 && licoesDoRelato(undefined).length === 0, 'nada ou ausente: vazio')
+  assert(licoesDoRelato(`## Lições para a Mikoshi\n- ${'x'.repeat(900)}\n`)[0].length === 600, 'item cortado em 600')
+  assert(recadoDoRelato(`## Recado ao chat\n${Array.from({ length: 30 }, (_, i) => `- item ${i}`).join('\n')}\n`).length === 20, 'até 20 itens')
+  assert(apelidoDaAtividade({}, 'rein-2026-11-14-resumo') === 'rein' && apelidoDaAtividade({ projeto: 'dkt' }, 'x-2026-11-14') === 'dkt' && apelidoDaAtividade({}, 'sem-data') === 'geral', 'apelido do projeto')
   assert(sp.includes('"Não documentei: …"') && sp.includes('"Não documentei: nada"'), 'avaliação de 30/10: o prompt pede a última linha "Não documentei: …"')
   const p = promptDoDocumentador({ slug: 's', titulo: 'T', repositorio: 'R', prefixoIA: 'docs/.IA', notas: '', arquivosTocados: [], indice: '' })
   assert(p.includes('não deixou notas') && p.includes('nenhum arquivo medido') && p.includes('não existe ainda'), 'sem notas, sem arquivos, sem índice: o pedido diz')
@@ -444,6 +460,155 @@ await verificar('(9) avaliação de 30/10: as notas citam outro repositório pel
   }
 })
 
+const nLinhas = (n, p = 'linha') => Array.from({ length: n }, (_, i) => `${p} ${i + 1}`).join('\n') + '\n'
+
+await verificar('(10) 15/11: arquivo novo acima do teto → segunda sessão chamada com os problemas → ainda acima: nenhum commit, patch guardado, clone limpo, documentador-erro citando o teto', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300) })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 2, `duas sessões (a original e a da correção): ${chamadas.length}`)
+    assert(chamadas[1].cwd === chamadas[0].cwd && chamadas[1].systemPrompt === chamadas[0].systemPrompt, 'a segunda roda no mesmo cwd e com o mesmo system prompt')
+    assert(chamadas[1].prompt.includes('ARMADILHAS.md') && chamadas[1].prompt.includes('300') && chamadas[1].prompt.includes('250') && chamadas[1].prompt.length < chamadas[0].prompt.length, `a segunda leva os problemas num prompt curto:\n${chamadas[1].prompt}`)
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.mensagem.includes('teto 250') && erro.mensagem.includes('ARMADILHAS.md') && erro.problemas?.length === 1, `documentador-erro cita o teto: ${JSON.stringify(c.eventos)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentacao'), 'sem evento documentacao')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '' && !existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'nenhum commit e o clone voltou limpo')
+    const pendente = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pendente.includes('ARMADILHAS.md') && pendente.includes('linha 300') && pendente.includes('conferência das bases'), 'o patch do que ela escreveu ficou guardado')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(11) 15/11: a segunda sessão corrige o que a conferência recusou → commit normal (com o custo das duas sessões)', async () => {
+  const c = montarCenario()
+  try {
+    let vez = 0
+    const prompts = []
+    const rodarSessao = async (args) => {
+      vez++
+      prompts.push(args.prompt)
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), nLinhas(vez === 1 ? 300 : 200), 'utf8')
+      return { resultado: 'ok\n\nNão documentei: nada', custoUsd: 0.05 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(vez === 2 && prompts[1].includes('Corrija só'), 'a segunda sessão rodou com o pedido de correção')
+    const ev = c.eventos.find((e) => e.event === 'documentacao')
+    assert(ev && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.push === true && Math.abs(ev.custoUsd - 0.1) < 1e-9, `commit normal depois da correção: ${JSON.stringify(c.eventos)}`)
+    assert(ev.linhas['docs/.IA/ARMADILHAS.md'].antes === null && ev.linhas['docs/.IA/ARMADILHAS.md'].depois === 200, `linhas do evento: ${JSON.stringify(ev.linhas)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentador-erro') && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'sem erro, um commit de documentação')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(12) 15/11: ARMADILHAS.md que já tinha 300 linhas e a sessão deixa com 280 → commit; deixa com 310 → recusado', async () => {
+  const c = montarCenario()
+  try {
+    writeFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), nLinhas(300), 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'armadilhas grande'])
+    g(c.repo, ['push', '-q', 'origin', c.base])
+    // 310: cresceu estando acima do teto, a segunda sessão (que repete o 310) não resolve → recusado, clone volta aos 300.
+    const cresce = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(310) })
+    const d1 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: cresce.rodarSessao, deploy: 'autonomo' })
+    await d1.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.mensagem.includes('só pode diminuir') && cresce.chamadas.length === 2, `310 recusado: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2' && g(c.repo, ['status', '--porcelain']) === '' && readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').replace(/\r\n/g, '\n') === nLinhas(300), 'nada commitado e o arquivo voltou aos 300')
+    // 280: acima do teto, mas menor que antes → passa de primeira.
+    c.eventos.length = 0
+    const diminui = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(280) })
+    const d2 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: diminui.rodarSessao, deploy: 'autonomo' })
+    await d2.aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'documentacao')
+    assert(diminui.chamadas.length === 1 && ev && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.linhas['docs/.IA/ARMADILHAS.md'].antes === 300 && ev.linhas['docs/.IA/ARMADILHAS.md'].depois === 280, `280 passa: ${JSON.stringify(c.eventos)}`)
+    assert(diminui.chamadas[0].prompt.includes('300 linhas (teto 250; acima do teto, só pode diminuir)'), 'o pedido avisa que o arquivo já está acima do teto')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(12b) 15/11: ADR aceita reescrita e ponteiro novo quebrado são recusados; ponteiro que existe e só o Status mudando passam', async () => {
+  const c = montarCenario()
+  try {
+    mkdirSync(join(c.repo, 'docs', '.IA', 'decisoes'), { recursive: true })
+    writeFileSync(join(c.repo, 'docs', '.IA', 'decisoes', '001.md'), 'Status: proposta\n\nCorpo.\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'adr'])
+    const ruim = sessaoQueEscreve({ 'docs/.IA/decisoes/001.md': 'Status: aceita\n\nCorpo reescrito.\n', 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `src/nao-existe.ts`.\n' })
+    const d1 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: ruim.rodarSessao, deploy: 'autonomo' })
+    await d1.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.problemas.length === 2 && erro.problemas.some((p) => p.includes('decisoes/001.md')) && erro.problemas.some((p) => p.includes('src/nao-existe.ts')), `dois problemas: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['status', '--porcelain']) === '', 'clone limpo')
+    c.eventos.length = 0
+    const boa = sessaoQueEscreve({ 'docs/.IA/decisoes/001.md': 'Status: aceita\n\nCorpo.\n', 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `src/a.ts`.\n' })
+    const d2 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: boa.rodarSessao, deploy: 'autonomo' })
+    await d2.aoConcluir({ slug: c.slug })
+    assert(boa.chamadas.length === 1 && c.eventos.some((e) => e.event === 'documentacao' && e.commit), `passa: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(13) 15/11: relato com lições e recado → linha no arquivo da régua, recado-ao-chat.md com a seção, evento recado-ao-chat e documentacao com licoes/recado/linhas/nada; rodar de novo não duplica', async () => {
+  const c = montarCenario()
+  try {
+    const relato = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1\n\n## Lições para a Mikoshi\n- a QA não lê o log do seeder\n- prova por tela precisa do preview de pé\n\n## Recado ao chat\n- pendência de base da verdade: contrato do 409 deveria entrar em docs/integracoes/x.md (fonte: src/a.ts)\n\nNão documentei: nada'
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' }, { relato })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const fila = readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8').trim().split('\n')
+    assert(fila.length === 2 && /^- \d{4}-\d{2}-\d{2} · busca-de-peca · Repo: a QA não lê o log do seeder$/.test(fila[0]) && fila[1].endsWith('Repo: prova por tela precisa do preview de pé'), `linhas das lições:\n${fila.join('\n')}`)
+    const recado = readFileSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md'), 'utf8')
+    assert(recado.includes('### Repo') && recado.includes('<!-- recado: Repo -->') && recado.includes('- pendência de base da verdade: contrato do 409'), `recado-ao-chat.md:\n${recado}`)
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-chat')
+    assert(ev && ev.slug === c.slug && ev.repositorio === 'Repo' && ev.itens.length === 1, `evento recado-ao-chat: ${JSON.stringify(c.eventos)}`)
+    const doc = c.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.licoes === 2 && doc.recado === 1 && doc.nada === false && doc.linhas['docs/.IA/ARMADILHAS.md'].depois === 3 && doc.arquivos.join() === 'docs/.IA/ARMADILHAS.md' && doc.naoDocumentei === 'nada', `documentacao com os campos novos: ${JSON.stringify(doc)}`)
+    // De novo: a sessão não muda nada (pulou), as lições e o recado não duplicam.
+    await d.aoConcluir({ slug: c.slug })
+    assert(readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8').trim().split('\n').length === 2, 'a lição não duplica no mesmo dia')
+    assert((readFileSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md'), 'utf8').match(/<!-- recado: Repo -->/g) ?? []).length === 1 && c.eventos.filter((e) => e.event === 'recado-ao-chat').length === 1, 'o recado não duplica')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(14) 15/11: sessão que não muda arquivo mas traz lição → lição gravada e o evento é documentador-pulou, como hoje (com nada: true)', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({}, { relato: '## Arquivos\nnada\n\n## Lições para a Mikoshi\n- o gancho de dúvida força pergunta mesmo com plano claro\n\n## Recado ao chat\nnada\n\nNão documentei: nada a registrar' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8').includes('Repo: o gancho de dúvida força pergunta'), 'a lição foi gravada')
+    const pulou = c.eventos.find((e) => e.event === 'documentador-pulou' && e.repositorio === 'Repo')
+    assert(pulou && pulou.motivo.includes('não mudou') && pulou.nada === true && pulou.licoes === 1 && pulou.recado === 0, `o evento continua pulou: ${JSON.stringify(c.eventos)}`)
+    assert(!existsSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md')) && !c.eventos.some((e) => e.event === 'recado-ao-chat'), 'recado "nada" não grava arquivo nem evento')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(14b) 15/11: erro ao gravar a lição não derruba a documentação (vai no evento)', async () => {
+  const c = montarCenario()
+  try {
+    // `regua` é um arquivo: criar a pasta regua/licoes falha.
+    writeFileSync(join(c.home, 'regua'), 'estou no caminho', 'utf8')
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\n- x\n' }, { relato: '## Lições para a Mikoshi\n- uma lição\n\nNão documentei: nada' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const doc = c.eventos.find((e) => e.event === 'documacao' || e.event === 'documentacao')
+    assert(doc && doc.commit && doc.erroDeRegistro && doc.erroDeRegistro.includes('lições') && !c.eventos.some((e) => e.event === 'documentador-erro'), `commit segue e o erro vai no evento: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
 await verificar('(7) criarOuvinteDoDocumentador: dispara só no ferramenta-resultado de concluir_atividade com ok, com o slug do evento atividade', async () => {
   const { criarOuvinteDoDocumentador } = await import(`${url('ponte/ponte-arquiteta.mjs')}?documentador=1`)
   const chamadas = []
@@ -459,6 +624,165 @@ await verificar('(7) criarOuvinteDoDocumentador: dispara só no ferramenta-resul
   ouvinte({ event: 'ferramenta-resultado', nome: 'mcp__arquiteta__concluir_atividade', ok: true })
   assert(chamadas.length === 1 && chamadas[0].slug === 'minha-atividade' && chamadas[0].home === '/home/teste', `dispara com home e slug: ${JSON.stringify(chamadas)}`)
 })
+
+/** Tira a `.IA` do git (exclude), como o projeto antigo do Laboratório: o README continua no disco, o git não o enxerga. */
+function tirarIADoGit(c) {
+  g(c.repo, ['rm', '-q', '-r', '--cached', 'docs/.IA'])
+  g(c.repo, ['commit', '-q', '-m', 'tira a .IA do git'])
+  writeFileSync(join(c.repo, '.git', 'info', 'exclude'), 'docs/.IA/\n', 'utf8')
+}
+
+await verificar('(15) 15/11: nome de arquivo com acento — o git não escapa mais (core.quotepath=off): commit com o nome certo, e a conferência VÊ o arquivo (ponteiro quebrado é recusado)', async () => {
+  assert(caminhosDoPorcelain('?? "docs/.IA/armadilhas-integra\\303\\247\\303\\243o.md"\n?? "docs/.IA/a \\"q\\".md"\n').join('|') === 'docs/.IA/armadilhas-integração.md|docs/.IA/a "q".md', 'o porcelain com escapes octais e aspas vira o nome real')
+  assert(caminhosDoPorcelain('?? docs/.IA/armadilhas-integração.md').join() === 'docs/.IA/armadilhas-integração.md', 'o nome acentuado sem aspas passa intacto')
+  const nome = 'docs/.IA/armadilhas-integração.md'
+  const bom = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ [nome]: '# Integração\n\n- ok\n' })
+    const d = iniciarDocumentador({ home: bom.home, emitir: bom.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: bom.slug })
+    const ev = bom.eventos.find((e) => e.event === 'documentacao')
+    assert(ev && ev.arquivos.join() === nome && /^[0-9a-f]{7,}$/.test(ev.commit), `o commit leva o arquivo acentuado: ${JSON.stringify(bom.eventos)}`)
+    assert(g(bom.repo, ['-c', 'core.quotepath=off', 'show', '--stat', '--pretty=', 'HEAD']).includes('integração'), 'o arquivo está no commit')
+  } finally {
+    bom.limpar()
+  }
+  const ruim = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ [nome]: '# Integração\n\nVeja `src/nao-existe.ts`.\n' })
+    const d = iniciarDocumentador({ home: ruim.home, emitir: ruim.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: ruim.slug })
+    const erro = ruim.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.problemas?.length === 1 && erro.problemas[0].includes('integração') && g(ruim.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(ruim.repo, ['status', '--porcelain']) === '', `a conferência não pulou o arquivo acentuado: ${JSON.stringify(ruim.eventos)}`)
+  } finally {
+    ruim.limpar()
+  }
+})
+
+await verificar('(16) 15/11: lerDoHead — sem trim (linhas em branco no fim contam), null só quando o arquivo não existe no HEAD, falha do git lança', async () => {
+  const c = montarCenario()
+  try {
+    writeFileSync(join(c.repo, 'CLAUDE.md'), '# Repo\n\nfim\n\n\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'com brancas'])
+    assert(lerDoHead(c.repo, 'CLAUDE.md').replace(/\r\n/g, '\n') === '# Repo\n\nfim\n\n\n', 'o texto vem inteiro, com as linhas em branco do fim')
+    assert(lerDoHead(c.repo, 'docs/.IA/nao-existe.md') === null, 'caminho que não está no HEAD: null')
+    let erro = null
+    try {
+      lerDoHead(join(c.raiz, 'nao-e-repositorio'), 'CLAUDE.md')
+    } catch (e) {
+      erro = e
+    }
+    assert(erro instanceof ErroDeLeituraDoGit, `falha do git NÃO vira null: ${erro}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(17) 15/11: o git falha ao ler o "antes" (blob ilegível): a passada vira documentador-erro, sem commit e sem tratar o arquivo como novo', async () => {
+  const c = montarCenario()
+  try {
+    const sha = g(c.repo, ['rev-parse', 'HEAD:docs/.IA/README.md'])
+    rmSync(join(c.repo, '.git', 'objects', sha.slice(0, 2), sha.slice(2)), { force: true })
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/README.md': '# .IA\n\nmudou\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro' && e.repositorio === 'Repo')
+    assert(erro && erro.mensagem.includes('não consegui ler docs/.IA/README.md no HEAD'), `documentador-erro com o motivo: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas.length === 1 && !c.eventos.some((e) => e.event === 'documentacao') && g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'sem segunda sessão, sem evento documentacao e sem commit')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(18) 15/11: modo jean com problema de teto ou caminho fora: o patch é GUARDADO (cabeçalho "RECUSADO" com os problemas), o clone fica intocado e a worktree some', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300) })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'jean' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 2 && chamadas[0].cwd !== c.repo, 'duas sessões, na worktree')
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.problemas?.length === 1 && !c.eventos.some((e) => e.event === 'documentador-pendente' || e.event === 'documentacao'), `erro, sem pendente: ${JSON.stringify(c.eventos)}`)
+    const pend = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pend.includes('RECUSADO') && pend.includes('passou do teto') && pend.includes('linha 300') && pend.includes('```diff'), `o patch recusado ficou guardado:\n${pend.slice(0, 500)}`)
+    assert(g(c.repo, ['status', '--porcelain']) === '' && !existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')) && g(c.repo, ['rev-list', '--count', 'HEAD']) === '1', 'o clone real segue intocado')
+    assert(!existsSync(chamadas[0].cwd) && g(c.repo, ['worktree', 'list']).split('\n').length === 1, 'a worktree temporária foi descartada')
+  } finally {
+    c.limpar()
+  }
+  const f = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\n- x\n', 'src/x.ts': 'export const x = 2\n' })
+    const d = iniciarDocumentador({ home: f.home, emitir: f.emitir, rodarSessao, deploy: 'jean' })
+    await d.aoConcluir({ slug: f.slug })
+    const pend = readFileSync(join(f.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(f.eventos.some((e) => e.event === 'documentador-erro' && e.fora?.join() === 'src/x.ts') && pend.includes('RECUSADO') && pend.includes('src/x.ts') && g(f.repo, ['status', '--porcelain']) === '', `fora do permitido no jean também guarda o patch:\n${pend.slice(0, 400)}`)
+  } finally {
+    f.limpar()
+  }
+})
+
+await verificar('(19) 15/11: .IA fora do git recusada pela conferência (autonomo): o conteúdo recusado é guardado arquivo por arquivo e os arquivos voltam ao que eram', async () => {
+  const c = montarCenario()
+  try {
+    tirarIADoGit(c)
+    const antes = readFileSync(join(c.repo, 'docs', '.IA', 'README.md'), 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300), 'docs/.IA/README.md': '# .IA\n\nreescrito pela sessão\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 2 && c.eventos.some((e) => e.event === 'documentador-erro' && e.problemas?.length === 1), `recusada depois da segunda sessão: ${JSON.stringify(c.eventos)}`)
+    const pend = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pend.includes('RECUSADO') && pend.includes('passou do teto') && pend.includes('docs/.IA/ARMADILHAS.md') && pend.includes('linha 300') && pend.includes('docs/.IA/README.md') && pend.includes('reescrito pela sessão'), `o conteúdo recusado ficou guardado:\n${pend.slice(0, 600)}`)
+    assert(!existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')) && readFileSync(join(c.repo, 'docs', '.IA', 'README.md'), 'utf8') === antes, 'os arquivos da .IA foram restaurados pela foto de antes')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(20) 15/11: a segunda sessão (a da correção) estoura o teto → vira documentador-erro com o motivo, sem commit e com o clone limpo', async () => {
+  const c = montarCenario()
+  try {
+    const chamadas = []
+    const rodarSessao = async (args) => {
+      chamadas.push(args)
+      if (chamadas.length === 1) {
+        writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), nLinhas(300), 'utf8')
+        return { resultado: 'ok', custoUsd: 0.01 }
+      }
+      await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+      return { resultado: 'tarde demais', custoUsd: 1 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', tetoPorRepositorioMs: 400 })
+    await d.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(chamadas.length === 2 && chamadas[1].abortController.signal.aborted, 'a segunda sessão foi abortada pelo teto')
+    assert(erro && erro.mensagem.includes('segunda sessão') && erro.mensagem.includes('estourou o teto') && !c.eventos.some((e) => e.event === 'documentacao'), `erro cita a segunda sessão: ${JSON.stringify(c.eventos)}`)
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '' && !existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'sem commit e clone limpo')
+  } finally {
+    c.limpar()
+  }
+})
+
+for (const modo of ['autonomo', 'jean']) {
+  await verificar(`(21) 15/11: ponteiro para arquivo local (fora do git) e para repositório irmão passa no modo ${modo}, como no outro`, async () => {
+    const c = montarCenario()
+    try {
+      mkdirSync(join(c.repo, 'docs', '.IA', 'environment'), { recursive: true })
+      writeFileSync(join(c.repo, 'docs', '.IA', 'environment', 'ambientes.md'), '# local\n', 'utf8')
+      writeFileSync(join(c.repo, '.git', 'info', 'exclude'), 'docs/.IA/environment/\n', 'utf8')
+      mkdirSync(join(c.raiz, 'Repo2', 'src'), { recursive: true })
+      writeFileSync(join(c.raiz, 'Repo2', 'src', 'b.ts'), 'export const b = 1\n', 'utf8')
+      const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `docs/.IA/environment/ambientes.md` e `Repo2/src/b.ts`.\n' })
+      const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: modo })
+      await d.aoConcluir({ slug: c.slug })
+      assert(chamadas.length === 1 && !c.eventos.some((e) => e.event === 'documentador-erro'), `nenhum problema de ponteiro: ${JSON.stringify(c.eventos)}`)
+      assert(c.eventos.some((e) => e.event === (modo === 'jean' ? 'documentador-pendente' : 'documentacao')), `o resultado normal do modo: ${JSON.stringify(c.eventos)}`)
+    } finally {
+      c.limpar()
+    }
+  })
+}
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)
