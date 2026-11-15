@@ -33,6 +33,19 @@ const RITMO = Number(process.env.SIM_RITMO ?? 0)
 const POSICAO = process.env.SIM_POSICAO === 'fim' ? 'fim' : 'topo'
 const dormir = (ms) => new Promise((ok) => setTimeout(ok, ms))
 const emitir = (e) => process.stdout.write(`${JSON.stringify(e)}\n`)
+/**
+ * Sai só depois de o último evento sair do pipe e de o pai ter tempo de lê-lo (15/11, simulação intermitente): o pai
+ * (src/main/arquiteta.ts, `proc.on('exit')`) rejeita com "encerrou sem resultado (código 0)" se o 'exit' chegar antes da última
+ * linha do stdout, e o `process.exit(0)` logo após o `turno-fim` perdia essa corrida de vez em quando (a `documentar`, 2 em 20
+ * rodadas, quase sempre em duas rodadas simultâneas: um engasgo da máquina atrasa o pai, e o 'exit' passa na frente do stdout). 150 e 400 ms
+ * não bastaram; o pai não espera o filho sair (resolve no turno-fim), então 2 s de folga não custam tempo à rodada. O defeito do lado do
+ * pai (devia esperar o 'close') está no relatório, não corrigido aqui.
+ */
+async function sairDepoisDeEscoar(codigo) {
+  await new Promise((ok) => process.stdout.write('', ok))
+  await dormir(2000)
+  process.exit(codigo)
+}
 const de64 = (b) => (b ? Buffer.from(b, 'base64').toString('utf8') : '')
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -437,7 +450,7 @@ process.stdin.on('end', async () => {
     } else if (msg.papel === 'documentacao') await rodarDocumentacao(pedido)
     else if (msg.somenteLeitura) await rodarRevisor()
     else await rodarFase(msg, pedido, sistema)
-    process.exit(0)
+    await sairDepoisDeEscoar(0)
   } catch (err) {
     emitir({ event: 'erro', mensagem: String(err?.stack || err) })
     process.exit(1)
