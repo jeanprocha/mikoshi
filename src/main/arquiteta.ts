@@ -71,7 +71,7 @@ import {
 import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type RepoParaOPreview } from './preview'
+import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type RepoParaOPreview } from './preview'
 import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
@@ -153,6 +153,7 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
+  blocoDaEvidenciaDaProvaParaODev,
   blocoDaTentativaAnterior,
   blocoDoRepositorioParaODev,
   blocoDosTrechosCitados,
@@ -251,6 +252,7 @@ import {
   problemasDeComoProvar,
   problemasDeLinhaDepois,
   problemasDoPlano,
+  recusaDeFaseSoDeSuite,
   rotasDoEnsaioDaFase,
   responderTriagem,
   textoDosGrupos
@@ -283,6 +285,7 @@ import {
   PEDIDO_DA_LINHA_DA_SUITE,
   recusaDeConferenciaSemProva,
   suiteDoReviewPendente,
+  suiteDaPlataformaCobre,
   suiteVelhaNoMerge,
   reposComSuiteVelha,
   suiteJaMedida,
@@ -6507,7 +6510,8 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
         esquecerSessaoDoPreview(pasta)
         return derrubarPreview(pasta)
       },
-      limparCache: apagarCacheDaAtividade
+      limparCache: apagarCacheDaAtividade,
+      emDia: (a) => previewEmDiaComAArvore(a.pasta)
     })
     AMBIENTES_DA_SESSAO.set(opts, x)
   }
@@ -9099,6 +9103,9 @@ export function criarFerramentasArquiteta(
       // 15/11 (avaliação de 14/11, 3.1): o que o Jean e o plano já decidiram vai ao dev — o cj-4 do ok do plano não chegava e ele parou na dúvida que ele respondia.
       const jaDecidido = blocoJaDecididoParaODev(atividade, fase, instrucaoFinal)
       if (jaDecidido) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${jaDecidido}`
+      // 15/11 (rodada 4 da REIN, item 2): o que a prova de ambiente anterior já mostrou (o envelope do PUT) vai ao dev da fase de código.
+      const daProva = blocoDaEvidenciaDaProvaParaODev(atividade, fase)
+      if (daProva) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${daProva}`
     }
     // 14/11 (ponto 5): a retentativa leva o que a tentativa anterior errou (veredito e verificação); a instrução sozinha repetia o pedido.
     const daTentativaAnterior = blocoDaTentativaAnterior(join(atividade.pasta, 'fases'), fase)
@@ -10062,6 +10069,9 @@ export function criarFerramentasArquiteta(
           if (problemaMotivo) return erro(problemaMotivo)
           const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
           if (proibidas.length) return erro(`fase recusada, nada foi acrescentado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
+          // 15/11 (rodada 4 da REIN, item 3): fase que só roda a suíte inteira é recusada — a plataforma já a mede (`suite-medida`).
+          const soSuite = recusaDeFaseSoDeSuite(fases, ativaAntes ? suiteDaPlataformaCobre({ fases: ativaAntes.fases, suitesMedidas: ativaAntes.suitesMedidas ?? [] }) : false)
+          if (soSuite) return erro(soSuite)
           // Decisão 9 do Jean (G29): fase cujo alvo é só documentação não existe — nem a do techlead, nem a da triagem, nem a do review. A
           // Arquiteta a faz no fechamento com `documentar`. (O techlead passa pelos limites (a)-(e) abaixo, que já recusam documento. `so_comentario`, comentário em CÓDIGO, continua fase; a atividade de tipo
           // `documentacao` também.) Antes desta regra a etapa "documentar" era uma fase `documentacao: true` depois do review final.
@@ -10829,7 +10839,8 @@ export function criarFerramentasArquiteta(
             const jaDecidido = papelDaPerna().papel === 'techlead' && atividadeAtiva ? blocoJaDecididoParaODev(atividadeAtiva, f, f.instrucao) : ''
             // 14/11 (ponto 5): também na fase paralela, a retentativa leva o que a anterior errou.
             const daAnterior = atividadeAtiva ? blocoDaTentativaAnterior(join(atividadeAtiva.pasta, 'fases'), f) : ''
-            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${jaDecidido}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
+            const daProva = papelDaPerna().papel === 'techlead' && atividadeAtiva ? blocoDaEvidenciaDaProvaParaODev(atividadeAtiva, f) : ''
+            return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${jaDecidido}${daProva}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {
@@ -12207,7 +12218,8 @@ ${saida.value.resultado}`
           const a = atividades.obterAtiva()
           if (!a) return fim('sem atividade ativa — a prova de tela é gravada na pasta da atividade (provas/tela-<hora>)', true)
           // 15/11 (ambiente por atividade): antes de decidir o login pelo preview de pé, espera o ambiente que a plataforma está subindo ou reiniciando.
-          const esperaDoAmbiente = await aguardarAmbienteDaUrl(a.pasta, [url_inicial, ...(passos ?? []).filter((p) => p.acao === 'abrir').map((p) => p.url)])
+          // Rodada 4 da REIN (item 6a): entrar_como "preview" também é uma URL do ambiente, mesmo sem passo de abrir.
+          const esperaDoAmbiente = await aguardarAmbienteDaUrl(a.pasta, [url_inicial, ...(passos ?? []).filter((p) => p.acao === 'abrir').map((p) => p.url), ...(entrar_como === LOGIN_DO_PREVIEW ? [lerRegistroDoAmbiente(a.pasta)?.url] : [])])
           if (esperaDoAmbiente?.esgotou) return fim(`Recusado, nada foi aberto: o ambiente da atividade ainda está ${esperaDoAmbiente.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.`, true)
           let config: ConfigNavegador | null
           try {

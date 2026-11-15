@@ -58,6 +58,8 @@ import {
   listarAchados,
   marcarDestinoDoAchado,
   NIVEIS_DE_ACHADO,
+  RE_FALTA_DE_MASSA,
+  RE_TELA_NAO_FAZ,
   RESULTADOS_DO_CRITERIO,
   validarQa,
   type QaJson
@@ -843,6 +845,15 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
       )
     }
   }
+  // 15/11 (rodada 4 da REIN, item 5): o C6 saiu "nao-testavel-aqui" porque "o Salvar não disparou POST nem mostrou erro". Num critério de tela da
+  // própria atividade isso é o defeito, não limite da interface: recusado sempre (não só uma vez), com a saída certa.
+  const telaQueNaoFaz = criteriosNoAmbiente ? naoTestavelPorTelaQueNaoFaz(args.criterios, criteriosNoAmbiente) : []
+  if (telaQueNaoFaz.length) {
+    return recusa(
+      `${telaQueNaoFaz.map((c) => c.id).join(', ')}: "nao-testavel-aqui" porque a tela ou a rota da própria atividade não faz o que o critério promete ("não salvou", "não disparou POST", sem erro). ` +
+        'Isso não é limite da interface: é defeito provável, e o resultado é "falhou" (com como, oQueVi e esperava), para o techlead classificar. Se foi o seu roteiro que errou (campo, passo), corrija o roteiro e prove de novo. Nada foi gravado.'
+    )
+  }
   const codigoProvado = args.criterios.filter((c) => c.resultado === 'passou' && provaPorDe(c.id) === 'codigo').map((c) => c.id)
   // B3: os roteiros são conferidos ANTES de gravar qualquer arquivo — roteiro recusado recusa o veredito inteiro, com o que fazer em vez.
   const roteiros = args.roteiros?.length ? validarRoteirosDaQa(a.pasta, args.roteiros) : null
@@ -1056,8 +1067,7 @@ export function tokensGuardados(pastaDaAtividade: string): string[] {
  * por marcador (credencial), e resposta 4xx/5xx ou sem resposta. Chamada recusada antes de sair (ex.: credencial no preview) não grava
  * pasta e não conta.
  */
-/** 15/11: o "porque" de um nao-provado que é falta de massa ("não achei a OS", "Massa: criar OS…", "falta cliente"). */
-export const RE_FALTA_DE_MASSA = /\bmassa\b|n[ãa]o (achei|encontrei|localizei|existe)|sem (a |o |uma |um )?(os|cliente|registro|dado)\b|falta(m)?\s+(d[aeo]s?\s+)?(os|cliente|registro|dado|massa)\b/i
+export { RE_FALTA_DE_MASSA }
 
 /**
  * Houve tentativa de CRIAR dado desde que a rodada abriu: uma chamada de API de escrita (POST/PUT/PATCH que não é login) em provas/qa.
@@ -1104,6 +1114,15 @@ export function naoProvadosPorMassaSemTentativa(
   })
   if (!candidatos.length || tentouCriarMassa(a.pasta, a.qa?.rodadaAbertaEm)) return []
   return candidatos
+}
+
+/** 15/11 (rodada 4, item 5): `nao-testavel-aqui` de critério do ambiente da atividade cujo "porque" diz que a tela/rota não faz o que o critério promete. */
+export function naoTestavelPorTelaQueNaoFaz(
+  criterios: ReadonlyArray<{ id: string; resultado: string; porque?: string }>,
+  criteriosDoAmbiente: ReadonlySet<string> | readonly string[]
+): Array<{ id: string }> {
+  const doAmbiente = new Set([...criteriosDoAmbiente].map((x) => x.toUpperCase()))
+  return criterios.filter((c) => c.resultado === 'nao-testavel-aqui' && doAmbiente.has(c.id.trim().toUpperCase()) && RE_TELA_NAO_FAZ.test(c.porque ?? ''))
 }
 
 export function tentativasDeSessaoQueFalharam(pastaDaAtividade: string): string[] {

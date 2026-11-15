@@ -9,6 +9,7 @@
  *  (3) o ciclo com subidor falso: a primeira sobe, a seguinte reinicia, o reinício em curso não empilha, a entrega à QA grava a foto,
  *      a falha vira `caiu` com o motivo, o fechamento derruba e marca `encerrado`;
  *  (4) a prova de tela espera o ambiente subindo/reiniciando (com teto) e só então confere se o preview é velho;
+ *  (4b) rodada 4 da REIN (15/11): a espera com login do preview, a entrega à QA que só reinicia com a árvore mudada e o ERR_NETWORK_CHANGED repetido uma vez;
  *  (5) a fiação em `arquiteta.ts` (os pontos de disparo e de derrubada) e a descrição de `subir_preview`.
  * Nada aqui sobe preview de verdade: o subidor é falso e o tempo da espera é injetado.
  */
@@ -271,6 +272,94 @@ console.log('\n(4) a prova de tela espera o ambiente subindo/reiniciando, com te
   ok('esperarAmbiente devolve esperou=true e o estado final', e7.esperou && !e7.esgotou && e7.estado === 'de-pe', JSON.stringify(e7))
   const e8 = await M.esperarAmbiente(pasta)
   ok('de pé: não espera nada', !e8.esperou && !e8.esgotou)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(4b) rodada 4 da REIN (15/11), item 6: a prova com login do preview espera o ambiente montando; a entrega à QA só reinicia se a árvore mudou')
+{
+  // 6a: `entrar_como: preview` cujos passos não abrem URL nenhuma: a URL do login é do ambiente e conta para a espera.
+  const pasta = pastaNova('ativ-espera-login')
+  const raiz = 'http://127.0.0.1:47840/preview/ativ/'
+  const registro = (estado, extra = {}) => writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: raiz, entrada: `${raiz}entrada/`, login: 'preview', subidoEm: 'x', estado, em: 'x', dono: process.pid, ...extra }), 'utf8')
+  writeFileSync(join(pasta, 'preview.json'), JSON.stringify({ pid: process.pid, base: '/preview/ativ/', url: `${raiz}entrada/`, rotas: [], refs: {}, subiuEm: 'x', ttlMin: 60, log: '' }), 'utf8')
+  const config = { logins: { preview: { descricao: 'preview', url: `${raiz}entrada/`, passos: [{ acao: 'esperar', alvo: 'Início', ms: 1000 }], entrouQuando: { texto: 'Início' }, hosts: ['127.0.0.1:47840'], semSegredos: true } } }
+  registro('reiniciando')
+  let dormidas = 0
+  const r = await N.executarNaTela({
+    navegadorMjs: 'x',
+    pastaDaAtividade: pasta,
+    apelido: 'a',
+    passos: [{ acao: 'esperar', ms: 100 }],
+    entrarComo: 'preview',
+    config,
+    hostsExtras: [],
+    antesDeAbrir: () => 'PAROU AQUI (passou da espera)',
+    esperaDoAmbiente: { dormir: async () => { if (++dormidas === 2) registro('de-pe') } }
+  })
+  ok('6a: login "preview" sem passo de abrir, ambiente reiniciando: espera (2 voltas) e só então segue', dormidas === 2 && r.recusada && r.texto.includes('PAROU AQUI'), r.texto)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('6a: o wrapper de testar_na_tela também conta o `entrar_como: preview` como URL do ambiente', /aguardarAmbienteDaUrl\(a\.pasta, \[url_inicial,[^\n]*entrar_como === LOGIN_DO_PREVIEW/.test(fonte))
+
+  // 6b: a entrega à QA com o ambiente de pé sobre a árvore de agora não reinicia; com a árvore mudada, reinicia.
+  const f = subidorFalso()
+  const pasta2 = pastaNova('ativ-entrega-em-dia')
+  let emDia = true
+  const amb = M.criarAmbienteDaAtividade({ subir: f.subir, derrubar: async () => {}, emDia: () => emDia })
+  const alvo = { pasta: pasta2, slug: 'ativ' }
+  amb.aoFaseDeCodigoOk(alvo)
+  await soltar()
+  f.termina(subiu('aaa'))
+  await soltar()
+  ok('6b (premissa): ambiente de pé na foto aaa, uma subida', lerEstado(pasta2).estado === 'de-pe' && f.chamadas.length === 1)
+  amb.aoEntregarParaQa(alvo)
+  await soltar()
+  const e = lerEstado(pasta2)
+  ok('6b: entrega à QA com a árvore igual à da foto: NÃO reinicia (continua de pé, sem subida nova) e grava a foto da entrega', e.estado === 'de-pe' && f.chamadas.length === 1 && f.abertas() === 0 && e.entrega?.foto?.Ctrle7Api === 'aaa' && typeof e.entrega.em === 'string', JSON.stringify(e))
+  emDia = false
+  amb.aoEntregarParaQa(alvo)
+  await soltar()
+  ok('6b: com a árvore mudada desde a foto, reinicia como sempre', lerEstado(pasta2).estado === 'reiniciando' && f.chamadas.length === 2)
+  f.termina(subiu('bbb'))
+  await soltar()
+  ok('6b: ...e a foto da entrega é a da volta nova', lerEstado(pasta2).entrega?.foto?.Ctrle7Api === 'bbb')
+  // emDia que lança ou ambiente que não está de pé: reinicia (na dúvida, reinicia)
+  const pasta3 = pastaNova('ativ-entrega-duvida')
+  const f3 = subidorFalso()
+  const amb3 = M.criarAmbienteDaAtividade({ subir: f3.subir, derrubar: async () => {}, emDia: () => true })
+  amb3.aoEntregarParaQa({ pasta: pasta3, slug: 'ativ' })
+  await soltar()
+  ok('6b: sem ambiente de pé (nunca subiu), a entrega sobe como sempre mesmo com emDia verdadeiro', f3.chamadas.length === 1 && lerEstado(pasta3).estado === 'subindo')
+  // a comparação de verdade: previewEmDiaComAArvore compara a ÁRVORE git, não o commit, e na dúvida diz que NÃO está em dia
+  const pasta4 = pastaNova('ativ-arvore')
+  writeFileSync(join(pasta4, 'preview.json'), JSON.stringify({ pid: process.pid, base: '/preview/ativ/', url: `${raiz}x`, rotas: [], refs: { Api: 'sha-da-foto' }, arvores: { Api: pasta4 }, subiuEm: 'x', ttlMin: 60, log: '' }), 'utf8')
+  ok('6b: árvore que não se consegue fotografar = não está em dia (reinicia)', P.previewEmDiaComAArvore(pasta4, () => ({ ok: false, motivo: 'sem git' })) === false)
+  ok('6b: preview sem registro de árvores (preview do merge, antigo) = não está em dia', P.previewEmDiaComAArvore(pastaNova('ativ-sem-registro')) === false)
+  const fonteAmb = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('6b: o ambiente da sessão da Arquiteta injeta previewEmDiaComAArvore como `emDia`', /emDia: \(a\) => previewEmDiaComAArvore\(a\.pasta\)/.test(fonteAmb))
+
+  // 6c: o navegador repete UMA vez o passo que cair em ERR_NETWORK_CHANGED (ponte/navegador.mjs; precisa do build da ponte)
+  const { comNovaTentativaDeRede } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'navegador.mjs')).href)
+  const pausas = []
+  const dormirFalso = async (ms) => void pausas.push(ms)
+  let tentativas = 0
+  const unica = await comNovaTentativaDeRede(async () => { if (++tentativas === 1) throw new Error('page.goto: net::ERR_NETWORK_CHANGED at http://x/'); return { detalhe: 'ok' } }, { pausaMs: 7, dormir: dormirFalso })
+  ok('6c: o passo que cai em ERR_NETWORK_CHANGED é repetido uma vez, depois de uma pausa, e a segunda vale', tentativas === 2 && unica.detalhe === 'ok' && pausas.join() === '7')
+  tentativas = 0
+  let erroFinal = null
+  try {
+    await comNovaTentativaDeRede(async () => { tentativas++; throw new Error('net::ERR_NETWORK_CHANGED') }, { pausaMs: 1, dormir: dormirFalso })
+  } catch (err) {
+    erroFinal = err
+  }
+  ok('6c: o segundo ERR_NETWORK_CHANGED passa como erro (só UMA repetição)', tentativas === 2 && /ERR_NETWORK_CHANGED/.test(String(erroFinal?.message)))
+  tentativas = 0
+  let outro = null
+  try {
+    await comNovaTentativaDeRede(async () => { tentativas++; throw new Error('Timeout 5000ms exceeded') }, { pausaMs: 1, dormir: dormirFalso })
+  } catch (err) {
+    outro = err
+  }
+  ok('6c: outro erro (timeout) não é repetido', tentativas === 1 && /Timeout/.test(String(outro?.message)))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

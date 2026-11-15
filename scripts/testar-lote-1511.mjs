@@ -21,7 +21,9 @@
  *  (16) M1: escrever_spec — a SPEC inteira estruturada numa chamada: recusa em lote, spec.json como fonte, SPEC.md gerado que os leitores de hoje leem, aprovar_spec pelo spec.json e o aviso da edição manual.
  *  (17) N1: enviarKitDeLeitura — o kit já enviado (ls -d, ou "File exists"/"já existe" do mkdir) não derruba a 2ª leitura do ler_legado.
  *  (23) rodada de teste nunca faz push (publicarPorRepositorio, publicar_branch, cartão); (24) o corte da sessão esconde as registradas antes de a atividade existir;
- *  (25) o motivo do "sem ensaio"; (26) `fecharRodadaDeTesteTravada` (o `npm run teste -- fechar`), com pasta e ambiente falsos.
+ *  (25) o motivo do "sem ensaio"; (26) `fecharRodadaDeTesteTravada` (o `npm run teste -- fechar`), com pasta e ambiente falsos;
+ *  (27) rodada 4 da REIN: aviso da prova de escrita no legado sem o envelope, evidência da prova no pedido do dev e a recusa da fase que só roda a suíte
+ *       (os itens 4 a 6 estão em testar-massa-da-qa.mjs e testar-ambiente-da-atividade.mjs).
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -361,7 +363,7 @@ console.log('\n(8) 3.1: o que já foi decidido vai no pedido do dev')
   ok('a instrução do plano (instrucaoDoPlano) vale mais que a gravada na fase', trocada.includes('GatewayClientes::buscar'))
   ok('fasesCitadasNoTexto: "fases 1 e 3", "fase 2-4", "fase 5"', JSON.stringify(T.fasesCitadasNoTexto('fases 1 e 3; fase 2-4; na fase 5').sort()) === JSON.stringify([1, 2, 3, 4, 5]))
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
-  ok('a fiação: o pedido do dev em série e o da fase paralela chamam blocoJaDecididoParaODev', (fonte.match(/blocoJaDecididoParaODev\(/g) ?? []).length === 2 && fonte.includes('${blocoDecidido}${jaDecidido}${daAnterior}'))
+  ok('a fiação: o pedido do dev em série e o da fase paralela chamam blocoJaDecididoParaODev', (fonte.match(/blocoJaDecididoParaODev\(/g) ?? []).length === 2 && fonte.includes('${blocoDecidido}${jaDecidido}${daProva}${daAnterior}'))
 }
 
 console.log('\n(9) 4.3 e 4.4: o ajuste na fase com o repositório no caminho, e a descrição do [corrige]')
@@ -944,12 +946,15 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
   const TETO = {
     // 15/11 (ambiente por atividade, etapa 2): +209 para a frase do ensaio depois da fase e da linha opcional "depois:" (5xx volta ao dev; status exato) — regra nova que o plano precisa conhecer.
     // 15/11 (ambiente por atividade, etapa 3a): +204 para a frase do repositório coberto (sem fase de publicação na homologação nem de build; a ferramenta recusa) — regra nova que o plano precisa conhecer.
-    ACRESCIMO_DEFINIR_FASES: 5921,
+    // 15/11 (rodada 4 da REIN): +144 para a frase da prova de ESCRITA no legado (o envelope inteiro, senão avisa) — regra nova que o plano precisa conhecer.
+    ACRESCIMO_DEFINIR_FASES: 6065,
     DESCRICAO_JULGAR_FASE: 4581,
     ACRESCIMO_EXECUTAR_FASE: 4579,
-    ACRESCIMO_ACRESCENTAR_FASE: 3302,
+    // 15/11 (rodada 4 da REIN): +80 para a frase da fase que só roda a suíte (recusada: a plataforma mede) — regra nova que a Arquiteta do review precisa conhecer.
+    ACRESCIMO_ACRESCENTAR_FASE: 3382,
     // 15/11 (massa de teste): +165 para a frase da massa que falta (a QA cria o dado no ambiente da atividade antes do nao-provado; sem tentativa, recusa uma vez) — regra nova que a QA precisa conhecer.
-    DESCRICAO_ENTREGAR_VEREDITO_QA: 3290,
+    // 15/11 (rodada 4 da REIN): +99 para "a tela não salva" ser falhou, não nao-testavel-aqui (recusado) — regra nova que a QA precisa conhecer.
+    DESCRICAO_ENTREGAR_VEREDITO_QA: 3389,
     ACRESCIMO_REVISAR_MUDANCA: 2808,
     DESCRICAO_DECIDIR_TESTE: 2385,
     ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
@@ -961,7 +966,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_TESTAR_NA_TELA: 1737,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
     // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
-    DESCRICAO_ENTREGAR_PARA_QA: 1972,
+    // 15/11 (rodada 4 da REIN): +171 para a massa valer também com só nao-provado, e massa_impossivel não valer para o dado que o critério cria pela tela — duas recusas novas que o techlead precisa conhecer.
+    DESCRICAO_ENTREGAR_PARA_QA: 2143,
     ACRESCIMO_EXECUTAR_FASES: 1459,
     DESCRICAO_CONFERIR_CORRECAO: 1427,
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
@@ -1582,6 +1588,49 @@ console.log('\n(26) Rodada 3 da REIN (15/11): fecharRodadaDeTesteTravada — o q
     const r = await P.fecharRodadaDeTesteTravada(x.parametros)
     ok('26: atividade que não é de teste: recusa e não toca em nada', !r.ok && /não é uma rodada de teste/.test(r.erro) && x.chamadas.derrubou.length === 0 && existsSync(join(x.home, 'atividades', x.a.slug, 'atividade.json')), r.erro)
   }
+}
+
+console.log('\n(27) Rodada 4 da REIN (15/11), itens 1 a 3: a prova de escrita no legado, a evidência da prova no pedido do dev e a fase que só roda a suíte')
+{
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'ferramentas-triagem.mjs')
+  // Item 1: o plano com prova de ESCRITA no legado sem a origem do envelope recebe o aviso; com a origem, passa.
+  const prova = { nome: 'Provar o PUT /clientes/{cod} no teste05', tipo: 'ambiente', instrucao: 'Chame PUT /clientes/{cod} no teste05 com { observacao } e confira que o legado aceita.', teste: 'o PUT devolve 200' }
+  const sem = TR.avisosDeProvaDeEscritaSemEnvelope([prova])
+  ok('27.1: prova de escrita no legado sem a origem do envelope: aviso, citando a fase e o que dizer (linha lida antes, obrigatórios)', sem.length === 1 && /fase 1 /.test(sem[0]) && /consultar_ambiente\/ler_legado/.test(sem[0]) && /obrigat/.test(sem[0]), sem.join('\n'))
+  const com = TR.avisosDeProvaDeEscritaSemEnvelope([{ ...prova, instrucao: `Leia a linha inteira do cliente por consultar_ambiente (SELECT) e chame PUT /clientes/{cod} no teste05 com o corpo inteiro.` }])
+  ok('27.1: com a leitura da linha inteira na própria fase: sem aviso', com.length === 0, com.join('\n'))
+  const leitura = { nome: 'Ler a linha do cliente', tipo: 'ambiente', instrucao: 'SELECT * do cliente 31625 por consultar_ambiente e anotar os obrigatórios do legado.', teste: 'a linha existe' }
+  ok('27.1: com a leitura numa fase ANTERIOR do plano: sem aviso', TR.avisosDeProvaDeEscritaSemEnvelope([leitura, prova]).length === 0)
+  ok('27.1: fase de código que cita PUT, e prova de LEITURA (GET) no legado: sem aviso', TR.avisosDeProvaDeEscritaSemEnvelope([{ nome: 'Rota PUT', instrucao: 'Implemente PUT /clientes/{cod} no controller', teste: 'x' }, { nome: 'Ler', tipo: 'ambiente', instrucao: 'GET /clientes/{cod} no teste05 e conferir o campo', teste: 'x' }]).length === 0)
+  const fontePlano = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  ok('27.1: o definir_fases soma o aviso aos outros avisos do plano', /avisosDeProvaDeEscritaSemEnvelope\(fases\)/.test(fontePlano))
+  const metodologia = readFileSync('ponte/metodologia.md', 'utf8')
+  ok('27.1: a metodologia da Arquiteta manda o envelope inteiro na prova de escrita, e na triagem completar inteira', /Prova de ESCRITA no legado manda o envelope inteiro/.test(metodologia))
+
+  // Item 2: a evidência da prova de ambiente chega ao pedido do dev da fase de código seguinte.
+  const pastaDaAtividade = mkdtempSync(join(dir, 'prova-dev-'))
+  const fasePrimeira = { numero: 1, tipo: 'ambiente', estado: 'ok', evidencia: 'PUT /clientes/31625 só com observacao: 422 (obrigatórios: flfj, codpais, tipocadgeral, indicadorie, inscest, nomecadgeral); com a linha inteira lida por SELECT: 200 e a observação gravada.' }
+  const ativ = { pasta: pastaDaAtividade, fases: [fasePrimeira, { numero: 2, estado: 'pendente' }] }
+  const bloco = T.blocoDaEvidenciaDaProvaParaODev(ativ, { numero: 2 })
+  ok('27.2: a fase de código depois da prova recebe "Evidência da prova (fase 1)" com o texto dela', /Evidência da prova \(fase 1\): PUT \/clientes\/31625 só com observacao: 422/.test(bloco) && /flfj/.test(bloco), bloco)
+  ok('27.2: a fase de ambiente, de documentação e a de código ANTERIOR à prova não recebem o bloco', T.blocoDaEvidenciaDaProvaParaODev(ativ, { numero: 3, tipo: 'ambiente' }) === '' && T.blocoDaEvidenciaDaProvaParaODev(ativ, { numero: 3, documentacao: true }) === '' && T.blocoDaEvidenciaDaProvaParaODev({ pasta: pastaDaAtividade, fases: [{ numero: 2, tipo: 'ambiente', estado: 'ok', evidencia: fasePrimeira.evidencia }] }, { numero: 1 }) === '')
+  ok('27.2: prova que não fechou ok, ou sem evidência, não entra', T.blocoDaEvidenciaDaProvaParaODev({ pasta: pastaDaAtividade, fases: [{ ...fasePrimeira, estado: 'em-curso' }, { numero: 2, estado: 'pendente' }] }, { numero: 3 }) === '' && T.blocoDaEvidenciaDaProvaParaODev({ pasta: pastaDaAtividade, fases: [{ ...fasePrimeira, evidencia: '' }, { numero: 3, estado: 'pendente' }] }, { numero: 3 }) === '')
+  writeFileSync(join(pastaDaAtividade, 'evidencia-fase1.txt'), 'SAIDA CRUA do registrar_evidencia: o corpo que o legado aceitou tinha 31 campos, incluindo flfj=F e codpais=1058.\n')
+  const comArquivo = T.blocoDaEvidenciaDaProvaParaODev(ativ, { numero: 2 })
+  ok('27.2: o evidencia-fase<N>.txt de registrar_evidencia entra também', /31 campos/.test(comArquivo), comArquivo)
+  const longa = T.blocoDaEvidenciaDaProvaParaODev({ pasta: pastaDaAtividade, fases: [{ ...fasePrimeira, evidencia: 'x'.repeat(5000) }, { numero: 2, tipo: 'ambiente', estado: 'ok', evidencia: 'y'.repeat(5000) }, { numero: 3, estado: 'pendente' }] }, { numero: 3 })
+  ok('27.2: tem teto de tamanho (as duas provas mais recentes, cada uma cortada)', longa.length < T.TETO_DA_EVIDENCIA_DA_PROVA + 400 && /\[…\]/.test(longa), String(longa.length))
+  const fonteA = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('27.2: a fiação: o pedido do dev em série e o da fase paralela do techlead levam o bloco', (fonteA.match(/blocoDaEvidenciaDaProvaParaODev\(/g) ?? []).length === 2)
+
+  // Item 3: acrescentar_fase recusa a fase que só roda ou mede a suíte.
+  const medir = { nome: 'Medir a suíte inteira da Api e do Web', instrucao: 'Rode a suíte inteira da Api e do Web e relate a contagem; não altere arquivo.', teste: '`php artisan test`' }
+  const r3 = TR.recusaDeFaseSoDeSuite([medir], false)
+  ok('27.3: "Medir a suíte inteira" (sem medicao): recusada, com o porquê ("a plataforma mede a suíte inteira; o veredito usa essa medida")', !!r3 && /a plataforma mede a suíte inteira; o veredito usa essa medida/.test(r3) && /Nada|nada foi acrescentado/.test(r3), String(r3))
+  ok('27.3: fase com correção e teste passa', TR.recusaDeFaseSoDeSuite([{ nome: 'Corrigir o envelope do PUT', instrucao: 'Corrija o PUT /clientes para mandar o envelope inteiro e acrescente o caso no teste; rode a suíte do arquivo.', teste: '`php artisan test --filter=ClientePut`' }], false) === null)
+  ok('27.3: a fase de medição (medicao: true) segue aceita quando a plataforma ainda não mediu, e cai quando já mediu', TR.recusaDeFaseSoDeSuite([{ ...medir, medicao: true }], false) === null && /plataforma mede/.test(String(TR.recusaDeFaseSoDeSuite([{ ...medir, medicao: true }], true))))
+  ok('27.3: fase de ambiente e de documentação que mencionam a suíte não são tocadas', TR.recusaDeFaseSoDeSuite([{ ...medir, tipo: 'ambiente' }, { ...medir, documentacao: true }], false) === null)
+  ok('27.3: a fiação em acrescentar_fase usa a medida da plataforma (suiteDaPlataformaCobre)', /recusaDeFaseSoDeSuite\(fases, ativaAntes \? suiteDaPlataformaCobre\(/.test(fonteA))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

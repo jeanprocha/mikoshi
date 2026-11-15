@@ -157,5 +157,63 @@ console.log('\n(2) a QA que dá nao-provado por falta de massa sem criar nada')
   ok('sem ambiente da atividade cobrindo o critério (legado): a guarda não age', !/falta de massa/.test(r7.texto), r7.texto)
 }
 
+console.log('\n(3) rodada 4 da REIN (15/11), item 4: a exigência da massa vale também com só nao-provado por falta de massa')
+{
+  /** A QA deu só `nao-provado` (nenhum `falhou`): o qa.json fica na pasta, e não há reprovação a classificar. */
+  const soNaoProvado = (nome, porqueC1, porqueC2 = 'o teto de tentativas da tela') => {
+    const at = atividade(nome, { estado: 'qa', qa: { exigida: true, rodada: 0 }, criterios, fases: [faseOk(1, { atende: ['C1', 'C2'] })] })
+    const criteriosDoVeredito = [{ id: 'C1', resultado: 'nao-provado', porque: porqueC1 }, { id: 'C2', resultado: 'nao-provado', porque: porqueC2 }]
+    at.svc.registrarVereditoQa({ veredito: 'reprovado', criterios: criteriosDoVeredito })
+    writeFileSync(join(at.raiz, 'qa.json'), JSON.stringify({ rodada: at.ler().qa.rodada, em: new Date().toISOString(), veredito: 'reprovado', criterios: criteriosDoVeredito, notas: [] }))
+    return at
+  }
+  const MASSA = 'não achei a OS do cliente 31625 no preview; Massa: criar OS em /os/nova'
+  const a = soNaoProvado('so-nao-provado', MASSA)
+  ok('premissa: a plataforma não deixa classificar um veredito sem `falhou` (por isso a exigência nunca disparava)', a.svc.classificarReprovacao([{ id: 'C1', causa: 'massa', evidencia: 'SELECT no ambiente: a OS não existe' }]).ok === false)
+  const r = await T.entregarParaQa(ctxDe(a), {}, {})
+  ok('veredito só com nao-provado por massa: a entrega sem `massa` é recusada, nomeando só o C1', !r.ok && /a QA voltaria sem a massa de C1\b/.test(r.texto) && !/C2/.test(r.texto), r.texto)
+  const boa = await T.entregarParaQa(ctxDe(a), { massa: [{ criterios: ['C1'], o_que: 'OS', id: 36, onde: 'ambiente da atividade' }] }, {})
+  ok('com `massa` cobrindo o C1: a regra deixa passar (a recusa que sobra, se houver, é de outra guarda)', !/voltaria sem a massa/.test(boa.texto), boa.texto)
+  const outro = soNaoProvado('so-nao-provado-teto', 'o teto de tentativas da tela acabou antes de eu provar')
+  const ro = await T.entregarParaQa(ctxDe(outro), {}, {})
+  ok('nao-provado por outro motivo (teto de tentativas): sem exigência de massa', !/voltaria sem a massa/.test(ro.texto), ro.texto)
+  const antigo = soNaoProvado('so-nao-provado-antigo', MASSA)
+  writeFileSync(join(antigo.raiz, 'qa.json'), JSON.stringify({ rodada: antigo.ler().qa.rodada - 1, em: new Date().toISOString(), veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: MASSA }], notas: [] }))
+  ok('o qa.json de uma rodada ANTIGA não exige massa (só o último veredito)', !/voltaria sem a massa/.test((await T.entregarParaQa(ctxDe(antigo), {}, {})).texto))
+}
+
+console.log('\n(4) rodada 4 da REIN (15/11), item 5: massa_impossivel não vale quando o critério é criar aquele dado, e a QA não dá "a tela não salva" como não testável')
+{
+  const crit = [{ id: 'C1', texto: 'a lista aparece' }, { id: 'C6', texto: 'quando o atendente cria um cliente no Novo cliente já com observação, o cliente nasce com ela' }]
+  const cenario = (nome) => {
+    const x = atividade(nome, { estado: 'qa', qa: { exigida: true, rodada: 0 }, criterios: crit, fases: [faseOk(1, { atende: ['C1', 'C6'] })] })
+    x.svc.registrarVereditoQa({ veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'falhou', como: 'GET', oQueVi: 'v', esperava: 'e' }, { id: 'C6', resultado: 'falhou', como: 'GET', oQueVi: 'v', esperava: 'e' }] })
+    const c = x.svc.classificarReprovacao([{ id: 'C1', causa: 'massa', evidencia: 'SELECT no ambiente: a OS do cliente não existe' }, { id: 'C6', causa: 'massa', evidencia: 'o Salvar do Novo cliente não disparou POST, a prova mostra' }])
+    if (!c.ok) throw new Error('classificação: ' + c.mensagem)
+    return x
+  }
+  const impossivel = (motivo, criterios2) => ({ massa_impossivel: { criterios: criterios2, motivo } })
+  const x1 = cenario('imp-salvar')
+  const r1 = await T.entregarParaQa(ctxDe(x1), impossivel('o Salvar do Novo cliente não disparou POST nem mostrou erro: não há evidência de defeito', ['C1', 'C6']), {})
+  ok('motivo "o Salvar não disparou POST nem mostrou erro": recusado, dizendo que é defeito (falhou), não massa', !r1.ok && /não vale para C1, C6/.test(r1.texto) && /defeito provável/.test(r1.texto) && x1.ler().estado === 'executando', r1.texto)
+  const x2 = cenario('imp-criterio-cria')
+  const r2 = await T.entregarParaQa(ctxDe(x2), impossivel('o ambiente não deixou preparar o cliente e eu não consegui seguir adiante com isso', ['C1', 'C6']), {})
+  ok('critério que é criar o dado pela tela (C6): recusado mesmo com motivo neutro, nomeando só o C6', !r2.ok && /não vale para C6:/.test(r2.texto) && /criar ou editar esse dado/.test(r2.texto), r2.texto)
+  const x3 = cenario('imp-legitimo')
+  const r3 = await T.entregarParaQa(ctxDe(x3), { massa: [{ criterios: ['C6'], o_que: 'cliente', id: 7, onde: 'ambiente' }], ...impossivel('a OS do sistema de nota fiscal do cliente 31625 vive em outro banco que o ambiente da atividade não copia: não há como criá-la aqui', ['C1']) }, {})
+  ok('massa_impossivel legítimo (dado externo que o ambiente não deixa criar, critério que não cria dado): continua aceito', r3.ok && x3.ler().estado === 'qa', r3.texto)
+  ok('massaImpossivelIndevida é pura: sem massa_impossivel devolve null', T.massaImpossivelIndevida({ criterios: crit }, undefined) === null)
+  // O C9 da rodada 2: "salva outra coisa" não é criar o dado; a observação antiga acima de 500 só existe no legado (a Api recusa criá-la).
+  const c9 = { criterios: [{ id: 'C9', texto: 'quando o cliente tem uma observação antiga acima de 500 caracteres e o atendente salva outra coisa no lápis sem mexer nela, o salvar funciona' }] }
+  ok('critério que só "salva" outra coisa (C9, massa externa acima de 500): massa_impossivel aceito', T.massaImpossivelIndevida(c9, { criterios: ['C9'], motivo: 'a observação acima de 500 caracteres só existe no legado: a Api recusa criá-la e o ambiente não tem outra porta' }) === null)
+
+  // A QA: nao-testavel-aqui por "a tela não salva" num critério do ambiente da atividade
+  const dosAmbiente = new Set(['C6'])
+  const lista = [{ id: 'C6', resultado: 'nao-testavel-aqui', porque: 'o Salvar do Novo cliente não disparou POST nem mostrou erro' }, { id: 'C1', resultado: 'nao-testavel-aqui', porque: 'CAPTCHA no login do legado' }]
+  ok('QA: nao-testavel-aqui por "o Salvar não disparou POST" num critério do ambiente: pego', QA.naoTestavelPorTelaQueNaoFaz(lista, dosAmbiente).map((c) => c.id).join() === 'C6')
+  ok('QA: nao-testavel-aqui legítimo (CAPTCHA) e critério fora do ambiente da atividade: não pego', QA.naoTestavelPorTelaQueNaoFaz([lista[1]], new Set(['C1'])).length === 0 && QA.naoTestavelPorTelaQueNaoFaz([lista[0]], new Set(['C9'])).length === 0)
+  ok('QA: o mesmo texto em falhou não é pego (só o "não testável" disfarça defeito)', QA.naoTestavelPorTelaQueNaoFaz([{ id: 'C6', resultado: 'falhou', porque: 'o Salvar não disparou POST' }], dosAmbiente).length === 0)
+}
+
 console.log(`\n${total - falhas}/${total} passaram`)
 process.exit(falhas ? 1 : 0)

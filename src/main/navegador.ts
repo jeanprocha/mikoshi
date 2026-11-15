@@ -1416,7 +1416,9 @@ export async function executarNaTela(c: ChamadaDeTela): Promise<RespostaDaTela> 
   }
   // 15/11: o ambiente que a plataforma reinicia sozinha — espera ficar de pé antes de decidir hosts e conferir se o preview é velho.
   let hostsExtras = c.hostsExtras
-  const urlsDaChamada = passos.filter((p) => p.acao === 'abrir').map((p) => p.url)
+  // 15/11 (rodada 4 da REIN, item 6a): a URL do login conta também — uma chamada com `entrar_como: preview` cujos passos não abrem URL nenhuma
+  // (ou só a abrem depois do login) provava com o ambiente ainda montando, porque nenhuma URL da lista era a dele.
+  const urlsDaChamada = [...(login?.url ? [login.url] : []), ...passos.filter((p) => p.acao === 'abrir').map((p) => p.url)]
   const espera = await aguardarAmbienteDaUrl(c.pastaDaAtividade, urlsDaChamada, c.esperaDoAmbiente)
   if (espera) {
     if (espera.esgotou) return recusa(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de ${Math.round((c.esperaDoAmbiente?.tetoMs ?? 150_000) / 1000)} s de espera; repita a prova daqui a pouco — esta recusa não conta nas tentativas da rodada.`)

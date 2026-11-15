@@ -838,6 +838,33 @@ export function recusaDoCorteDoPlano(fases: readonly FaseParaOCorte[], porte: st
   )
 }
 
+/**
+ * 15/11 (rodada 4 da REIN, item 3): o review aprovou e acrescentou a fase 12, "Medir a suíte inteira da Api e do Web" — 10 min de dev rodando
+ * suíte, e a plataforma já mede as suítes inteiras sozinha (`suite-medida`, `suiteDaArvore.ts`) e o veredito usa essa medida. Fase cuja
+ * instrução é SÓ rodar/medir a suíte (sem mudança de código, de teste ou de documento) é recusada. A fase `medicao: true` continua valendo
+ * quando a plataforma ainda NÃO cobre os repositórios (a trava "Suíte: não rodada" do review a exige); com a medida da plataforma feita, também cai.
+ */
+const RE_RODAR_OU_MEDIR_SUITE = /\b(?:medir|medi[çc][ãa]o|rodar|rode|roda|executar|execute|conferir|confira)\b[^.\n]{0,70}\bsu[íi]tes?\b|\bsu[íi]tes? (?:inteira|completa|toda)\b/i
+const RE_MUDA_CODIGO = /\b(?:corrij\w*|corrigir|ajust\w+|implement\w+|acrescent\w+|adicion\w+|cri[ea]r?|escrev\w+|troque|trocar|atualiz\w+|remov\w+|renome\w+|refator\w+|mude|mudar|altere|alterar|edite|editar|fa[çc]a)\b/i
+
+export function faseSoDeRodarSuite(f: FaseParaOCorte & { teste?: string }): boolean {
+  if (f.tipo === 'ambiente' || f.documentacao === true || f.so_comentario === true) return false
+  const instrucao = (f.instrucao ?? '').replace(/n[ãa]o (?:altere|mude|toque|modifique|edite|escreva|crie)[^.\n]*/gi, '')
+  if (!RE_RODAR_OU_MEDIR_SUITE.test(`${f.nome}\n${instrucao}`)) return false
+  return !RE_MUDA_CODIGO.test(instrucao)
+}
+
+/** A recusa de `acrescentar_fase` para a fase que só roda a suíte; `null` quando não é o caso. `plataformaCobre`: `suiteDaPlataformaCobre` já é verdade. */
+export function recusaDeFaseSoDeSuite(fases: ReadonlyArray<FaseParaOCorte & { teste?: string }>, plataformaCobre: boolean): string | null {
+  const so = fases.filter((f) => faseSoDeRodarSuite(f) && (f.medicao !== true || plataformaCobre))
+  if (!so.length) return null
+  return (
+    `fase recusada, nada foi acrescentado: ${so.map((f) => `"${f.nome}"`).join(', ')} só roda ou mede a suíte, sem mudar código — a plataforma mede a suíte inteira; o veredito usa essa medida (rodada 4 da REIN: 10 min de dev para repetir o que ela já tinha medido). ` +
+    'Uma fase é uma mudança com o teste dela. ' +
+    (plataformaCobre ? '' : 'Só se o review disse "Suíte: não rodada" e a plataforma ainda não mediu, a fase de medição (medicao: true) é aceita.')
+  )
+}
+
 /** FLUXO-V3 §3: a fase "só de pontos de prova" (data-testid, seletores para a QA) não existe à parte — entra na fase da tela. */
 const SO_PONTOS_DE_PROVA = /\b(?:pontos? de prova|data-testid|testids?|seletores (?:de|para) (?:a )?(?:qa|prova|teste))\b/i
 export function faseSoDePontosDeProva(fases: readonly FaseParaOCorte[]): { numero: number; nome: string } | null {
@@ -1499,6 +1526,29 @@ export function caminhosForaDoChao(texto: string): string[] {
     achados.add(c)
   }
   return [...achados]
+}
+
+/**
+ * 15/11 (rodada 4 da REIN, item 1): a prova de ESCRITA no legado (fase de ambiente que chama PUT/POST/PATCH do Ctrl-e no teste05) com corpo
+ * parcial: o legado recusou um campo por vez (obrigatórios, depois flfj/codpais/tipocadgeral, depois indicadorie/inscest, depois nomecadgeral)
+ * — 4 triagens e 4 fases (5 a 8). A prova tem de dizer de onde vem o envelope completo: a linha inteira lida antes
+ * (consultar_ambiente/ler_legado, SELECT) e/ou a lista de obrigatórios do legado (ficha ou kit). A origem pode estar na própria fase ou numa anterior.
+ */
+const RE_ESCRITA_NO_LEGADO = /\b(?:PUT|POST|PATCH)\b[^\n]{0,120}(?:\/[a-z{]|teste05|legado|ctrl-?e)|(?:teste05|legado|ctrl-?e)[^\n]{0,120}\b(?:PUT|POST|PATCH)\b/i
+const RE_ORIGEM_DO_ENVELOPE = /consultar_ambiente|ler_legado|\bSELECT\b|linha inteira|envelope|obrigat[óo]rios?|campos? obrigat/i
+
+export function avisosDeProvaDeEscritaSemEnvelope(fases: ReadonlyArray<{ nome: string; instrucao?: string; teste?: string; tipo?: string }>, numeroInicial = 1): string[] {
+  const avisos: string[] = []
+  const texto = (f: { nome: string; instrucao?: string; teste?: string }): string => `${f.nome}\n${f.instrucao ?? ''}\n${f.teste ?? ''}`
+  for (const [i, f] of fases.entries()) {
+    if (f.tipo !== 'ambiente' || !RE_ESCRITA_NO_LEGADO.test(texto(f))) continue
+    if (fases.slice(0, i + 1).some((x) => RE_ORIGEM_DO_ENVELOPE.test(texto(x)))) continue
+    avisos.push(
+      `a fase ${numeroInicial + i} ("${f.nome}") prova uma ESCRITA no legado sem dizer de onde vem o envelope completo: o legado recusa um campo obrigatório por vez, e na rodada 4 da REIN um corpo parcial virou 4 triagens e 4 fases. ` +
+        'Diga na fase (ou numa anterior) de onde sai o corpo inteiro: a linha lida antes por consultar_ambiente/ler_legado (SELECT da linha inteira) e a lista de obrigatórios do legado, se a ficha ou o kit tiver.'
+    )
+  }
+  return avisos
 }
 
 /** Avisos (não recusas) sobre o que o envelope vai recusar no meio da fase: `git push` e escrita na `.IA` numa fase comum. */

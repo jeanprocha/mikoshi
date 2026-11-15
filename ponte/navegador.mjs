@@ -166,6 +166,21 @@ function escolherCandidato(camadas) {
 }
 
 /**
+ * 15/11 (rodada 4 da REIN, item 6c): o preview reinicia (docker sobe um contêiner, a rede da máquina muda) no meio de uma prova de tela, e o
+ * Chromium devolve `net::ERR_NETWORK_CHANGED` em dezenas de assets — a QA perdeu a prova e a rodada. É falha de rede transitória, não da tela:
+ * o passo que a levanta é repetido UMA vez, depois de uma pausa curta. Qualquer outro erro, e o segundo ERR_NETWORK_CHANGED, passa como sempre.
+ */
+export async function comNovaTentativaDeRede(executar, { pausaMs = 2000, dormir: pausa = dormir } = {}) {
+  try {
+    return await executar()
+  } catch (e) {
+    if (!/ERR_NETWORK_CHANGED/.test(String(e?.message ?? e))) throw e
+    await pausa(pausaMs)
+    return await executar()
+  }
+}
+
+/**
  * Roda a lista de passos (já com os placeholders trocados) até o primeiro que falhar. `registrar(i, patch)` atualiza o
  * resultado do passo `i`. Devolve `true` se todos deram certo.
  */
@@ -181,7 +196,7 @@ async function rodarOsPassos(ctx, lista) {
     try {
       if (passo.acao !== 'abrir') await exigirHostPermitido(ctx)
       await ctx.antesDoPasso?.(item)
-      const extra = await executarPasso(ctx, passo)
+      const extra = await comNovaTentativaDeRede(() => executarPasso(ctx, passo), { pausaMs: ctx.pausaDaRedeMs })
       await exigirHostPermitido(ctx)
       ctx.registrar(indice, { estado: 'ok', ...extra, ms: Date.now() - inicio })
       await ctx.depoisDoPasso?.(item)

@@ -22,7 +22,7 @@ import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNo
 import { fasesForaDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
-import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, gravarMassaDoTechlead, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
+import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, gravarMassaDoTechlead, lerQa, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, RE_CRITERIO_CRIA_O_DADO, RE_FALTA_DE_MASSA, RE_TELA_NAO_FAZ, triagemAberta } from './estado'
 // Só o casamento área × arquivo (item 16); `ferramentas-fechamento.ts` importa daqui só tipos, então não há ciclo em tempo de execução.
 import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
@@ -883,6 +883,15 @@ export function massaQueFalta(
   if (ctx.atividades.entregaVaiAoFechamento()) return null
   const rodada = a.qa?.rodada ?? 0
   const deMassa = (a.qa?.classificacoes ?? []).filter((c) => c.rodada === rodada && c.causa === 'massa').map((c) => c.id.toUpperCase())
+  // 15/11 (rodada 4 da REIN, item 4): veredito só com nao-provado não tem "falhou", então não há classificação (a plataforma recusa classificar)
+  // e a exigência nunca disparava — o techlead reentregou sem massa. O nao-provado do último veredito cujo "porque" é falta de massa conta igual.
+  const q = lerQa(a.pasta)
+  if (q.ok && q.valor && q.valor.rodada === rodada) {
+    for (const c of q.valor.criterios) {
+      const id = c.id.toUpperCase()
+      if (c.resultado === 'nao-provado' && RE_FALTA_DE_MASSA.test(c.porque ?? '') && !deMassa.includes(id)) deMassa.push(id)
+    }
+  }
   if (!deMassa.length) return null
   const cobertos = new Set([...(args.massa ?? []).flatMap((m) => m.criterios), ...(args.massa_impossivel?.criterios ?? [])].map((c) => c.trim().toUpperCase()))
   const faltam = deMassa.filter((id) => !cobertos.has(id))
@@ -894,7 +903,28 @@ export function massaQueFalta(
   }
   if (faltam.length) return `${faltam.join(', ')} está classificado como massa e não aparece em "massa" nem em "massa_impossivel": diga o dado de cada um (ou por que não dá).`
   if (args.massa_impossivel && args.massa_impossivel.motivo.trim().length < 30) return '"massa_impossivel" precisa do motivo: o que você tentou e o que o ambiente respondeu (30 caracteres ou mais).'
-  return null
+  return massaImpossivelIndevida(a, args.massa_impossivel)
+}
+
+/**
+ * 15/11 (rodada 4 da REIN, item 5): "massa_impossivel" não vale quando a "massa" É a funcionalidade sob prova. O C6 ("o cliente nasce com a
+ * observação") saiu não testável porque "o Salvar não disparou POST nem mostrou erro" — um Salvar que não faz nada é defeito, não falta de dado.
+ * Recusa se o motivo descreve a tela/rota da atividade não fazendo o que promete, ou se o critério da SPEC é criar/editar aquele dado pela tela.
+ * O legítimo (dado externo que o ambiente não deixa criar) segue aceito.
+ */
+export function massaImpossivelIndevida(a: Atividade, imp: { criterios: string[]; motivo: string } | undefined): string | null {
+  if (!imp) return null
+  const ids = imp.criterios.map((c) => c.trim().toUpperCase())
+  const texto = (id: string): string => (a.criterios ?? []).find((c) => c.id.toUpperCase() === id)?.texto ?? ''
+  const motivoDeDefeito = RE_TELA_NAO_FAZ.test(imp.motivo)
+  const criam = ids.filter((id) => RE_CRITERIO_CRIA_O_DADO.test(texto(id)))
+  if (!motivoDeDefeito && !criam.length) return null
+  const quais = motivoDeDefeito ? ids : criam
+  return (
+    `"massa_impossivel" não vale para ${quais.join(', ')}: ` +
+    (motivoDeDefeito ? 'o motivo descreve a tela ou a rota da atividade não fazendo o que o critério promete (não salvou, não disparou POST, sem erro), e isso é defeito provável, não falta de dado. ' : 'o critério é justamente criar ou editar esse dado pela tela, então a "massa" é a funcionalidade sob prova. ') +
+    'Isso é "falhou" da QA ou triagem (defeito ou roteiro errado), não massa: se a QA o deu como não testável, devolva com pedir_triagem; se você viu o defeito, abra a correção. "massa_impossivel" é só para dado externo que o ambiente não deixa criar.'
+  )
 }
 
 export async function entregarParaQa(
@@ -1751,6 +1781,53 @@ export function blocoJaDecididoParaODev(
     (linhas.length ? `Decisões do Jean nos cartões, ainda em aberto — cumpra:\n${linhas.join('\n')}\n` : '') +
     (levaOPlano ? '' : `O que o plano aprovado define para esta fase (o pedido acima o complementa, não o troca):\n${plano.slice(0, 1500)}${plano.length > 1500 ? ' […]' : ''}\n`)
   )
+}
+
+/** Teto do bloco da evidência de prova no pedido do dev: o que a prova achou, não o relato inteiro dela. */
+export const TETO_DA_EVIDENCIA_DA_PROVA = 1800
+const TETO_POR_EVIDENCIA_DA_PROVA = 900
+
+/**
+ * 15/11 (rodada 4 da REIN, item 2): a fase 2 (Api) escreveu o PUT com só `observacao`, sem o envelope que as fases de prova (ambiente) tinham
+ * acabado de provar; o defeito só apareceu na conferência no teste05 e virou a fase 10. A evidência registrada por fase de ambiente já fechada
+ * e ANTERIOR (a linha da fase e, se houver, o `evidencia-fase<N>.txt` de registrar_evidencia) entra no pedido do dev das fases de código que vêm
+ * depois: "Evidência da prova (fase N): …". As duas mais recentes, com teto. `''` quando não há nada.
+ */
+export function blocoDaEvidenciaDaProvaParaODev(
+  atividade: Pick<Atividade, 'fases' | 'pasta'>,
+  fase: Pick<Fase, 'numero' | 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>
+): string {
+  if (fase.tipo === 'ambiente' || fase.documentacao || fase.so_comentario || fase.medicao) return ''
+  const compacta = (t: string): string => t.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+  const provas = atividade.fases
+    .filter((f) => f.tipo === 'ambiente' && f.estado === 'ok' && f.numero < fase.numero)
+    .sort((x, y) => x.numero - y.numero)
+    .map((f) => {
+      let texto = (f.evidencia ?? '').trim()
+      try {
+        const arq = join(atividade.pasta, `evidencia-fase${f.numero}.txt`)
+        if (existsSync(arq)) {
+          const doArquivo = compacta(readFileSync(arq, 'utf8'))
+          if (doArquivo && !texto.includes(doArquivo.slice(0, 80))) texto = `${texto}${texto ? '\n' : ''}${doArquivo}`
+        }
+      } catch {
+        // arquivo ilegível: fica a linha da fase
+      }
+      return { numero: f.numero, texto: compacta(texto) }
+    })
+    .filter((x) => x.texto.length >= 20)
+    .slice(-2)
+  if (!provas.length) return ''
+  let sobra = TETO_DA_EVIDENCIA_DA_PROVA
+  const linhas: string[] = []
+  for (const x of provas) {
+    const t = x.texto.slice(0, Math.min(TETO_POR_EVIDENCIA_DA_PROVA, sobra))
+    if (t.length < 20) break
+    sobra -= t.length
+    linhas.push(`Evidência da prova (fase ${x.numero}): ${t}${x.texto.length > t.length ? ' […]' : ''}`)
+  }
+  if (!linhas.length) return ''
+  return `\n\n**O que a prova já mostrou (fases de ambiente anteriores)** — escreva o código para o que ela provou, não para um corpo ou rota mais simples:\n${linhas.join('\n')}\n`
 }
 
 /** Grava `fases[N].testeDecidido` no `plano.json` sem passar pelo validador (que não conhece o campo): leitura crua, escrita atômica. */

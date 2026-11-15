@@ -480,3 +480,12 @@ Rodada de teste: atividade criada depois do fim do mundo da referência (`teste.
 
 ## 2026-11-15 16:54
 Rodada de teste nunca faz push: `concluir_atividade` só commita local e vai ao cartão do merge (que diz "sem push"); `publicar_branch` recusa. Branch de teste fica só nos clones da VPS; nenhuma fase pode buscá-la no origin. Antes da atividade existir, a registrada de depois do corte também some (`estado_da_atividade`, `observar_projeto`, assumir). O "sem ensaio" agora diz se a volta só mexeu em teste ou se o repositório não é coberto.
+
+## 2026-11-15 19:35
+Plano: a fase de ambiente que prova ESCRITA no legado sem dizer de onde vem o envelope completo (linha lida antes por consultar_ambiente/ler_legado, obrigatórios do legado) sai com aviso; o legado recusa um campo por vez. O pedido do dev das fases de código traz "Evidência da prova (fase N)" das fases de ambiente anteriores. `acrescentar_fase` recusa fase que só roda ou mede a suíte (a plataforma já mede).
+
+## 2026-11-15 19:35
+Massa: a exigência de `massa`/`massa_impossivel` na entrega vale também quando a QA só deu `nao-provado` por falta de massa. `massa_impossivel` é recusado se o motivo diz que a tela/rota não fez o que o critério promete (não salvou, sem POST) ou se o critério é criar/editar aquele dado pela tela: isso é `falhou`. A QA também não pode dar `nao-testavel-aqui` por "a tela não salva".
+
+## 2026-11-15 19:35
+Ambiente: a entrega à QA não reinicia o ambiente de pé quando a árvore de trabalho é a da foto do registro (só grava a foto da entrega). A prova de tela com `entrar_como: preview` espera o ambiente montando mesmo sem passo de abrir, e o navegador repete uma vez o passo que cair em ERR_NETWORK_CHANGED.

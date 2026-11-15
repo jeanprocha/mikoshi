@@ -14,7 +14,7 @@ import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
-import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
+import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 
 /**
@@ -228,7 +228,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
       const gravada = atividades.obterAtiva()
       const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
-      const avisosDePlano = [...avisosDoPlano(fases), ...avisosDeTesteSemOComponente(fases)]
+      const avisosDePlano = [...avisosDoPlano(fases), ...avisosDeTesteSemOComponente(fases), ...avisosDeProvaDeEscritaSemEnvelope(fases)]
       // 15/11 (foco 1.1): o ensaio é cobrado no aprovar_plano; aqui só o aviso antecipado, para ela rodar a chamada antes de pedir o ok.
       const semEnsaio = criteriosDeApiSemLinhaDeEnsaio(fases, spec.valor)
       if (semEnsaio.length) avisosDePlano.push(`${semEnsaio.join(', ')} (api) sem a linha "ensaio: <MÉTODO> <rota> → <status>" no comoProvar: rode a primeira chamada do roteiro (chamar_api, ou ler_legado) e cole o status; o aprovar_plano recusa sem ela.`)

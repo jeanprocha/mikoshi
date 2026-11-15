@@ -529,6 +529,12 @@ export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
   derrubar: (pasta: string) => Promise<unknown>
   /** 15/11 (3c): derrubado de vez (merge, conclusão, cancelamento) — apaga o cache da atividade (a cópia do banco do preview). Nunca lança. */
   limparCache?: (pasta: string) => unknown
+  /**
+   * 15/11 (rodada 4 da REIN, item 6b): o ambiente de pé já está sobre a árvore de trabalho de agora (as árvores git batem com a foto do registro)?
+   * Na dúvida, `false`. A entrega à QA só reinicia quando isto é falso: o reinício da reentrega do techlead, sem código novo, derrubou uma prova
+   * de tela da QA e custou uma rodada.
+   */
+  emDia?: (alvo: A) => boolean
   agora?: () => Date
 }
 
@@ -622,6 +628,16 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
     },
     /** Entrega à QA: reinicia no código final e grava a foto dele em `entrega`. */
     aoEntregarParaQa(alvo: A): void {
+      // Já de pé, sem ciclo em andamento e sobre a árvore de agora: não reinicia — só grava a foto da entrega (o código que a QA prova).
+      const r = lerRegistroDoAmbiente(alvo.pasta)
+      if (!ciclos.has(alvo.pasta) && r?.estado === 'de-pe' && r.foto && deps.emDia?.(alvo)) {
+        try {
+          gravarRegistroDoAmbiente(alvo.pasta, base(alvo), { entrega: { em: agora(), foto: r.foto } })
+          return
+        } catch {
+          // sem gravar a foto, reinicia como sempre
+        }
+      }
       void disparar(alvo, true)
     },
     /**

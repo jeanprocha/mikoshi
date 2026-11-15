@@ -985,7 +985,23 @@ export function blocoDosDadosCriados(pasta: string): string {
 // uma reprovação por massa; a lista mora aqui para a abertura da QA (`blocoDosDadosCriados`) mostrá-la ao lado dos dados das rodadas.
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const ARQUIVO_MASSA_DO_TECHLEAD = 'massa-do-techlead.json'
+/** 15/11: o "porque" de um nao-provado que é falta de massa ("não achei a OS", "Massa: criar OS…", "falta cliente"). Mora aqui porque o techlead e a QA a usam. */
+export const RE_FALTA_DE_MASSA = /\bmassa\b|n[ãa]o (achei|encontrei|localizei|existe)|sem (a |o |uma |um )?(os|cliente|registro|dado)\b|falta(m)?\s+(d[aeo]s?\s+)?(os|cliente|registro|dado|massa)\b/i
+
+/**
+ * 15/11 (rodada 4 da REIN, item 5): o motivo que descreve a tela ou a rota da própria atividade NÃO fazendo o que o critério promete
+ * ("o Salvar não disparou POST", "não salvou", "sem erro"). Isso é defeito provável (falhou da QA ou triagem), nunca massa nem "não testável".
+ */
+export const RE_TELA_NAO_FAZ = /n[ãa]o (salv|grav|dispar|envi|cri|persist|post)|salvar n[ãa]o|sem (nenhum )?(erro|mensagem|aviso|resposta)|nada (acontece|aconteceu)|n[ãa]o (houve|fez) (a |o )?(post|requisi)/i
+
+/**
+ * 15/11 (rodada 4, item 5): o critério da SPEC é CRIAR o registro pela tela ("cria um cliente no Novo cliente… o cliente nasce com ela").
+ * Só criação: "salva", "grava", "edita" e "atualiza" aparecem em quase todo critério e barrariam a massa externa legítima (o C9 da
+ * rodada 2, observação antiga acima de 500 que a Api não deixa criar). A tela que não salva já cai em `RE_TELA_NAO_FAZ`.
+ */
+export const RE_CRITERIO_CRIA_O_DADO = /\b(cria(r|m|do)?|cadastra(r|m)?|nasce(r|m)?)\b/i
+
+export const ARQUIVO_MASSA_DO_TECHLEAD ='massa-do-techlead.json'
 export type MassaDoTechlead = {
   rodada: number
   em: string

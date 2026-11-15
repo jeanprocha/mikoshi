@@ -370,6 +370,28 @@ export function repositoriosDefasadosNoPreview(pastaAtividade: string, fotografa
   return defasados
 }
 
+/**
+ * 15/11 (rodada 4 da REIN, item 6b): o preview de pé JÁ está sobre a árvore de trabalho de agora? Diferente de `repositoriosDefasadosNoPreview`
+ * (que na dúvida diz "em dia" para não travar a QA), aqui a dúvida é "não": quem pergunta quer PULAR um reinício, e reiniciar de mais só custa
+ * ~30 s. Verdadeiro só com o preview vivo, a pasta de cada repositório tocado conhecida e as árvores git iguais às da foto.
+ */
+export function previewEmDiaComAArvore(pastaAtividade: string, fotografar: (pasta: string) => FotoDaArvore = fotografarArvore): boolean {
+  const p = previewDePe(pastaAtividade)
+  if (!p?.arvores || !p.refs) return false
+  const repos = Object.entries(p.arvores)
+  if (!repos.length) return false
+  for (const [nome, pasta] of repos) {
+    const sha = p.refs[nome]
+    if (!sha || !existsSync(pasta)) return false
+    const foto = fotografar(pasta)
+    if (!foto.ok) return false
+    const daFoto = gitDaArvore(pasta, ['rev-parse', `${sha}^{tree}`])
+    const deAgora = gitDaArvore(pasta, ['rev-parse', `${foto.sha}^{tree}`])
+    if (!daFoto.ok || !deAgora.ok || daFoto.saida !== deAgora.saida) return false
+  }
+  return true
+}
+
 export type RepoParaOPreview =
   /** Repositório da atividade: o preview sai da árvore de trabalho dele, não da branch. */
   | { nome: string; pasta: string }
