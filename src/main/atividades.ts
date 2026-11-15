@@ -592,6 +592,7 @@ export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|caçã
 // BF (1.31): `MEXE_NO_SERVIDOR` e `recusaDeFaseQueMexeNoServidor` moram em `receitaDePublicacao.ts` (puro, testável sem esta classe).
 export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
 import { MEXE_NO_SERVIDOR, recusaDeFaseDeAmbienteSemAutor, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
+import { faseEhDeRepositorioCoberto, type CoberturaDoAmbiente } from './ambienteDaAtividade'
 
 /**
  * Um ciclo entre as fases que ainda não estão ok (A depende de B, B depende de A): devolve os números em ordem, ou `null`. Fase ok
@@ -1124,6 +1125,8 @@ export type Atividade = {
     rodadasExtras?: number
     /** 11/11 (D da 7.3): quantos critérios cada rodada reprovada provou, em ordem — decide a rodada extra automática. */
     provadosPorRodada?: number[]
+    /** 15/11 (etapa 3a): os critérios cuja prova a rodada atual refaz, porque o código coberto mudou depois do veredito (os outros herdam). */
+    aProvarDeNovo?: string[]
     /** 11/11: quantas das `rodadasExtras` a própria plataforma liberou, porque a QA vinha avançando (sem cartão ao Jean). */
     rodadasAutomaticas?: number
     /**
@@ -1565,6 +1568,17 @@ export type OpcoesAtividade = {
    * sempre moveu.
    */
   antesDeArquivar?: (pastaAtividade: string) => void
+  /**
+   * 15/11 (ambiente por atividade, etapa 3a): os repositórios que o ambiente da atividade cobre. Com eles, o review final vem ANTES da entrega à
+   * QA (o mesmo caminho do FLUXO-V3: entregar_para_revisao → review → liberar_publicacao), porque correção do review depois da QA invalidaria a prova.
+   * Ausente = o projeto não declarou o ambiente: nada muda.
+   */
+  cobertura?: () => CoberturaDoAmbiente | null
+  /**
+   * 15/11 (etapa 3a): os critérios cuja prova da QA deixou de valer porque o código de repositório coberto mudou depois do veredito. Com eles, a entrega
+   * seguinte do techlead abre uma rodada normal da QA, sem cartão ao Jean. Ausente = nenhum.
+   */
+  provasInvalidadas?: (a: Atividade) => string[]
 }
 
 /**
@@ -1950,6 +1964,18 @@ function mensagemDaDecisaoDoCheckpoint(decisao: 'parar' | 'replanejar'): string 
  */
 export class AtividadeService {
   constructor(private opts: OpcoesAtividade) {}
+
+  /**
+   * O review final vem antes da entrega à QA? Com fase de publicação no plano (FLUXO-V3), ou — etapa 3a — com QA exigida e código em repositório
+   * coberto pelo ambiente da atividade: não há publicação a esperar, mas o review depois da QA invalidaria a prova (e custaria cartões).
+   */
+  private reviewAntesDaEntrega(a: Atividade): boolean {
+    if (revisaoAntesDaPublicacao(a.fases)) return true
+    const c = this.opts.cobertura?.()
+    // Só antes da primeira QA: depois dela (atividade que já passou por ali, ou rodada nova) o caminho é o de sempre.
+    if (!c?.cobertos.length || a.qa?.exigida !== true || (a.qa.rodada ?? 0) > 0) return false
+    return a.fases.some((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !f.so_comentario && f.repositorio !== 'projeto' && faseEhDeRepositorioCoberto(f, c))
+  }
 
   private get raizAtividades(): string {
     return join(this.opts.home, 'atividades')
@@ -4310,9 +4336,17 @@ export class AtividadeService {
   /** A entrega desta atividade pula a QA? O mesmo critério de `entregarParaQa`, para a regra do que está no ar saber quem vai olhar o resultado. */
   entregaVaiAoFechamento(): boolean {
     const a = this.obterAtiva()
-    if (!a || a.qa?.exigida !== true || a.qa?.ultimoVeredito === 'aprovado') return true
+    if (!a || a.qa?.exigida !== true) return true
+    // 15/11 (etapa 3a): código coberto mudou depois da QA aprovar — a prova dos critérios afetados é uma rodada normal, sem cartão.
+    if (a.qa?.ultimoVeredito === 'aprovado') return this.aProvarDeNovo(a).length === 0
     // 11/11 (D): a extra automática vai à QA, não ao fechamento. 14/11: a regra inteira mora em `proximaRodadaDaQa`.
     return !proximaRodadaDaQa(a).abre
+  }
+
+  /** Aprovada a QA, o código coberto mudou: a prova de quais critérios deixou de valer (vazio = nada). Só vale se a rodada ainda abre. */
+  private aProvarDeNovo(a: Atividade): string[] {
+    if (a.qa?.ultimoVeredito !== 'aprovado' || !proximaRodadaDaQa(a).abre) return []
+    return this.opts.provasInvalidadas?.(a) ?? []
   }
 
   /** 14/11: a reprovação da QA que o techlead ainda não classificou — a recusa pronta, ou null. */
@@ -4331,8 +4365,11 @@ export class AtividadeService {
     if (a.fases.length === 0) return { ok: false, mensagem: 'a atividade não tem fases — não há o que entregar' }
     // FLUXO-V3: com fase de publicação no plano, o review do código vem ANTES de publicar — e esta entrega só vale depois dele.
     // (Sem exigir `agente`: esta ferramenta só existe na perna do techlead; no lab o agente não é gravado.)
-    if (revisaoAntesDaPublicacao(a.fases) && !a.revisaoDoCodigo?.liberadaEm) {
+    if (this.reviewAntesDaEntrega(a) && !a.revisaoDoCodigo?.liberadaEm) {
       const publica = a.fases.filter((f) => f.tipo === 'ambiente' && f.estado !== 'ok').map((f) => f.numero)
+      if (!revisaoAntesDaPublicacao(a.fases)) {
+        return { ok: false, mensagem: 'o código está em repositório coberto pelo ambiente da atividade, e nele o review do código vem ANTES da QA (a correção do review depois da QA invalidaria a prova): com as fases de código ok, chame entregar_para_revisao. A QA prova no ambiente, sobre o código revisado.' }
+      }
       return {
         ok: false,
         mensagem: `este plano tem fase de publicação (${publica.join(', ') || 'ambiente'}), e nela o review do código vem ANTES de publicar: com as fases de código ok, chame entregar_para_revisao (a fase de ambiente fica para depois do review). A QA prova depois da publicação, sobre o build final.`
@@ -4353,6 +4390,13 @@ export class AtividadeService {
     if (!exigida) {
       destino = 'revisao'
       motivo = a.qa?.motivo ? `sem QA: ${a.qa.motivo}` : 'sem QA nesta atividade'
+    } else if (a.qa?.ultimoVeredito === 'aprovado' && this.aProvarDeNovo(a).length) {
+      // 15/11 (etapa 3a): o código de repositório coberto mudou depois do veredito. A prova dos critérios afetados é uma rodada NORMAL da QA, aberta
+      // pela plataforma (sem cartão ao Jean; o pedir_rodada_extra_da_qa fica para o teto de rodadas).
+      const ids = this.aProvarDeNovo(a)
+      a.qa = { ...a.qa!, aProvarDeNovo: ids }
+      delete a.qa.ultimoVeredito
+      this.apendar(a, `\n_O código mudou depois do veredito da QA: a prova de ${ids.join(', ')} deixou de valer, e a rodada ${rodada + 1} a refaz no ambiente (os outros critérios herdam a prova). Sem cartão ao Jean (${horaAgora()})._\n`)
     } else if (a.qa?.ultimoVeredito === 'aprovado') {
       destino = 'revisao'
       // Item E da rodada 0 (28/10): dizia "que o review seguinte confere" — não há review seguinte (item 13: um final por atividade); a
@@ -4554,8 +4598,8 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a revisão com a atividade em "executando"` }
-    if (!revisaoAntesDaPublicacao(a.fases)) {
-      return { ok: false, mensagem: 'este plano não tem fase de publicação: a entrega é direta, com entregar_para_qa (a QA prova no preview, e o review final fica no fechamento)' }
+    if (!this.reviewAntesDaEntrega(a)) {
+      return { ok: false, mensagem: 'este plano não tem fase de publicação nem código em repositório coberto pelo ambiente da atividade: a entrega é direta, com entregar_para_qa (a QA prova no preview, e o review final fica no fechamento)' }
     }
     if (a.revisaoDoCodigo) {
       return {
@@ -4608,7 +4652,7 @@ export class AtividadeService {
     this.apendar(a, `\n### Publicação liberada pela revisão (${horaAgora()})\n\n${correcoes.length ? `Correções do review: fases ${correcoes.join(', ')}. ` : 'Sem correção do review. '}Fase de ambiente ${ambiente.join(', ') || '(nenhuma)'} com o techlead.\n`)
     return {
       ok: true,
-      mensagem: `publicação liberada: a atividade volta a "executando", com o techlead — ${correcoes.length ? `primeiro as correções do review (fases ${correcoes.join(', ')}), depois ` : ''}a fase de ambiente ${ambiente.join(', ')}; ao fim, entregar_para_qa.`
+      mensagem: `publicação liberada: a atividade volta a "executando", com o techlead — ${correcoes.length ? `primeiro as correções do review (fases ${correcoes.join(', ')}), depois ` : ''}${ambiente.length ? `a fase de ambiente ${ambiente.join(', ')}; ao fim, ` : ''}entregar_para_qa.`
     }
   }
 
@@ -4664,7 +4708,7 @@ export class AtividadeService {
     if (veredito.veredito === 'reprovado' && falhados.length === 0 && naoProvados.length === 0) {
       return { ok: false, mensagem: 'veredito "reprovado" sem nenhum critério "falhou" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em notas' }
     }
-    const base = a.qa ?? { exigida: true, rodada: 0 }
+    const { aProvarDeNovo: _refeitos, ...base } = a.qa ?? { exigida: true, rodada: 0 } // a prova refeita foi entregue: a marca sai
     const provados = veredito.criterios.filter((c) => c.resultado === 'passou').length
 
     if (veredito.veredito === 'aprovado') {
@@ -5932,7 +5976,7 @@ export class AtividadeService {
     if (a.agente && (a.estado === 'executando' || a.estado === 'qa')) {
       return a.estado === 'qa'
         ? 'a QA ainda não deu o veredito — quem conclui é a Arquiteta do fechamento, depois de entregar_veredito_qa'
-        : `a atividade ainda está em "executando": o techlead entrega com ${revisaoAntesDaPublicacao(a.fases) && !a.revisaoDoCodigo?.liberadaEm ? 'entregar_para_revisao (fases de código ok; o review vem antes da publicação)' : 'entregar_para_qa (todas as fases ok)'}, e quem conclui é a Arquiteta do fechamento, no estado "revisao"`
+        : `a atividade ainda está em "executando": o techlead entrega com ${this.reviewAntesDaEntrega(a) && !a.revisaoDoCodigo?.liberadaEm ? 'entregar_para_revisao (fases de código ok; o review vem antes da publicação ou da QA)' : 'entregar_para_qa (todas as fases ok)'}, e quem conclui é a Arquiteta do fechamento, no estado "revisao"`
     }
     // PENDENCIAS-V2 item 13: na atividade com agentes há UM review final; o código que mudou depois dele (fase de correção do review,
     // ou fase reaberta) é conferido pela própria Arquiteta, por `conferir_correcao` — que apaga a marca `reviewFinalInvalidado`.

@@ -48,6 +48,7 @@ import {
   type ResultadoDeTela,
   type RoteiroDeTela
 } from '../navegador'
+import { criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import {
   acrescentarAchado,
@@ -813,8 +814,15 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // Rodada 1 da rein-vendedores (08/11): prova no sistema hospedado não prova a branch. Só quando uma fase de código RODOU (sessionId):
   // numa atividade de verificação, sem código, o hospedado roda o mesmo código e vale.
   const previewDePe = lerPreviewAtivo(a.pasta)
-  const mudouCodigo = a.fases.some((f) => f.estado === 'ok' && !!f.sessionId && !f.documentacao && !f.so_comentario && f.tipo !== 'ambiente' && !f.medicao)
-  const foraDoPreview = previewDePe && mudouCodigo ? criteriosProvadosForaDoPreview(a.pasta, args.criterios, previewDePe, provaPorDe) : []
+  // 15/11 (ambiente por atividade, etapa 3a): nos repositórios cobertos o ambiente está SEMPRE de pé, então a prova fora dele é sempre recusada
+  // — e só nos critérios deles: o do legado (teste05) prova no teste05, como antes, mesmo numa atividade que tem o ambiente.
+  const cobertura = ctx.coberturaDoAmbiente?.() ?? null
+  const mudouCodigo = a.fases.some(
+    (f) => f.estado === 'ok' && !!f.sessionId && !f.documentacao && !f.so_comentario && f.tipo !== 'ambiente' && !f.medicao && (!cobertura || faseEhDeRepositorioCoberto(f, cobertura))
+  )
+  const criteriosNoAmbiente = cobertura ? criteriosDoAmbiente(a.fases, spec.valor.criterios.map((c) => c.id), cobertura) : null
+  const doAmbiente = criteriosNoAmbiente ? args.criterios.filter((c) => [...criteriosNoAmbiente].some((id) => id.toUpperCase() === c.id.trim().toUpperCase())) : args.criterios
+  const foraDoPreview = previewDePe && mudouCodigo ? criteriosProvadosForaDoPreview(a.pasta, doAmbiente, previewDePe, provaPorDe) : []
   if (foraDoPreview.length) {
     return recusa(
       `${foraDoPreview.map((x) => `${x.id} (prova em ${x.hosts.join(', ')})`).join('; ')}: a prova foi feita fora do preview desta atividade (${previewDePe!.url}). ` +
@@ -845,6 +853,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   const total = daQa.length
 
   const em = new Date().toISOString()
+  // 15/11 (etapa 3a): o veredito amarra à foto do ambiente em que a QA provou; código que muda depois invalida a prova dos critérios afetados.
+  const fotoDaAmbiente = cobertura && mudouCodigo ? fotoDaProva(lerRegistroDoAmbiente(a.pasta)) : null
   const notas = (args.notas ?? []).map((n) => ({
     nivel: n.nivel,
     oQue: n.oQue,
@@ -853,7 +863,7 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   }))
   const gravado = escreverQa(
     a.pasta,
-    { rodada, em, veredito: args.veredito, criterios: criteriosDoVeredito, notas, ...(args.dados_criados?.length ? { dados_criados: args.dados_criados } : {}) },
+    { rodada, em, veredito: args.veredito, criterios: criteriosDoVeredito, notas, ...(args.dados_criados?.length ? { dados_criados: args.dados_criados } : {}), ...(fotoDaAmbiente ? { ambiente: fotoDaAmbiente } : {}) },
     spec.valor
   )
   if (!gravado.ok) return recusa(gravado.erro)

@@ -19,6 +19,7 @@ import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFas
 import { comandoDeTesteParaRodar } from '../comandosDeTeste'
 import type { EntradaDoIndice } from '../indiceDoAmbiente'
 import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
+import { fasesForaDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
 import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, triagemAberta } from './estado'
@@ -78,6 +79,13 @@ export type ContextoDeAgentes = {
   arvoresForaDoCommit?: (a: Atividade) => string | null
   /** 14/11: repositório → os ambientes que a ficha diz servi-lo (`publicacao.repositorios`). Ausente = a regra do que está no ar como antes. */
   ambientesDosRepositorios?: () => Record<string, string[]>
+  /**
+   * 15/11 (ambiente por atividade, etapa 3a): os repositórios que o ambiente da atividade cobre (`ambienteDaAtividade` do preview.json).
+   * Neles a QA prova no ambiente e a regra "o que está no ar" não vigia o código. Ausente ou sem repositório = o projeto não declarou.
+   */
+  coberturaDoAmbiente?: () => CoberturaDoAmbiente | null
+  /** 15/11 (3a): a entrega à QA exige o ambiente de pé nas atividades que tocam repositório coberto; espera a montagem em curso. */
+  situacaoDoAmbiente?: (a: Atividade) => Promise<SituacaoDoAmbienteNaEntrega>
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -546,7 +554,7 @@ export function julgarFase(
       const agoraAtiva = ctx.atividades.obterAtiva()
       const fechada = agoraAtiva?.fases.find((x) => x.numero === numero)
       if (agoraAtiva && fechada && ehFaseDeCodigoOk(fechada)) {
-        const d = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(agoraAtiva.slug) ?? [], fases: agoraAtiva.fases, slug: agoraAtiva.slug, ambientesDosRepositorios: ctx.ambientesDosRepositorios?.() ?? {} })
+        const d = publicacaoDefasada({ entradasDoIndice: ctx.entradasDoIndice?.(agoraAtiva.slug) ?? [], fases: fasesForaDoAmbiente(agoraAtiva.fases, ctx.coberturaDoAmbiente?.()), slug: agoraAtiva.slug, ambientesDosRepositorios: ctx.ambientesDosRepositorios?.() ?? {} })
         if (d.ultimaPublicacao && d.fasesDepois.some((x) => x.numero === numero)) {
           partes.push(
             `Atenção: esta fase mudou código depois da publicação das ${horaLocal(d.ultimaPublicacao.em)} em "${d.ultimaPublicacao.ambiente}": antes da QA/conclusão vai precisar republicar (fase de ambiente com publicar_no_ambiente) — entregar_para_qa e concluir_atividade recusam enquanto o que está no ar for anterior a ela.`
@@ -870,9 +878,11 @@ export async function entregarParaQa(
   // vezes pelo mesmo motivo (54 min). Vale também para a entrega que vai ao fechamento (sem QA): o review final e o merge também
   // acontecem sobre o que está no ar. Só vale onde a atividade já publicou; sem publicação a regra é inerte.
   const vaiAoFechamento = ctx.atividades.entregaVaiAoFechamento()
+  // 15/11 (ambiente por atividade, etapa 3a): o código de repositório coberto é provado no ambiente da atividade, não numa publicação —
+  // a regra do que está no ar só vigia o legado (teste05), que numa atividade mista é publicado primeiro.
   const defasagem = publicacaoDefasada({
     entradasDoIndice: ctx.entradasDoIndice?.(a.slug) ?? [],
-    fases: a.fases,
+    fases: fasesForaDoAmbiente(a.fases, ctx.coberturaDoAmbiente?.()),
     slug: a.slug,
     para: vaiAoFechamento ? 'fechamento' : 'qa',
     pendencias: a.pendencias ?? [],
@@ -886,9 +896,20 @@ export async function entregarParaQa(
   }
   const foraDoCommit = defasagem.ultimaPublicacao ? (ctx.arvoresForaDoCommit?.(a) ?? null) : null
   if (foraDoCommit) return recusa(foraDoCommit)
-  // 14/11: a fumaça — obrigatória quando a bola vai à QA e a QA prova num ambiente publicado (sem publicação, ela prova no preview).
+  // 15/11 (etapa 3a): nos repositórios cobertos a QA prova SEMPRE no ambiente da atividade. Sem publicação a exigir, a entrega que vai à QA exige o
+  // ambiente de pé (a plataforma o reinicia no código final depois da entrega e grava a foto), e a fumaça roda nele.
+  const doAmbiente = !vaiAoFechamento && ctx.situacaoDoAmbiente ? await ctx.situacaoDoAmbiente(a) : ({ coberta: false } as const)
+  if (doAmbiente.coberta && !doAmbiente.dePe) return recusa(doAmbiente.motivo)
+  // 14/11: a fumaça — obrigatória quando a bola vai à QA e a QA prova num ambiente (o publicado do legado, ou o da atividade nos cobertos).
   const itens = args.fumaca ?? []
   let linhasDaFumaca: string[] = []
+  if (!vaiAoFechamento && a.qa?.exigida && doAmbiente.coberta && doAmbiente.dePe && !itens.length) {
+    return recusa(
+      `falta a fumaça: a QA vai provar no ambiente da atividade (${doAmbiente.url}), e antes de passar a bola a plataforma confere que ele serve o código novo e que a massa existe. ` +
+        'Chame entregar_para_qa com "fumaca": de 1 a 4 chamadas com a URL COMPLETA do ambiente (comece por ela) — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página com esperar.contem = um texto novo da tela; login antes, se a rota pede (POST com credencial e guardar_como). ' +
+        'O ambiente é o da atividade, não a homologação.'
+    )
+  }
   if (!vaiAoFechamento && a.qa?.exigida && defasagem.ultimaPublicacao && !itens.length) {
     return recusa(
       `falta a fumaça: a QA vai provar em "${defasagem.ultimaPublicacao.ambiente}", e antes de passar a bola a plataforma confere que o ambiente serve o código novo e que a massa existe. ` +

@@ -71,6 +71,7 @@
     "test:lote-1211": "node scripts/testar-lote-1211.mjs",
     "test:lote-1411": "node scripts/testar-lote-1411.mjs",
     "test:ambiente-da-atividade": "node scripts/testar-ambiente-da-atividade.mjs",
+    "test:ambiente-etapa3": "node scripts/testar-ambiente-etapa3.mjs",
     "test:ensaio-da-fase": "node scripts/testar-ensaio-da-fase.mjs",
     "test:lote-1511": "node scripts/testar-lote-1511.mjs",
     "test:lote-ponto3": "node scripts/testar-lote-ponto3.mjs",

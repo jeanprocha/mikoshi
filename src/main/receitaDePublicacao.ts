@@ -150,7 +150,7 @@ export function recusaDeBuildQueFalta(falta: NonNullable<ReturnType<typeof faseD
 /** Comando comparável: espaços em sequência viram um, sem as pontas. */
 const comandoNormalizado = (c: string): string => String(c ?? '').replace(/\s+/g, ' ').trim()
 const semAcento = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
-const citaOAmbiente = (texto: string, nome: string): boolean =>
+export const citaOAmbiente = (texto: string, nome: string): boolean =>
   new RegExp('(^|[^\\w-])' + semAcento(nome).replace(/[.*+?^$()|[\]\\{}]/g, '\\$&') + '([^\\w-]|$)').test(semAcento(texto))
 
 type FaseDoPlanoParaOBuild = { numero?: number; nome?: string; tipo?: string; instrucao?: string; repositorio?: string | null }

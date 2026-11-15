@@ -941,7 +941,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
    */
   const TETO = {
     // 15/11 (ambiente por atividade, etapa 2): +209 para a frase do ensaio depois da fase e da linha opcional "depois:" (5xx volta ao dev; status exato) — regra nova que o plano precisa conhecer.
-    ACRESCIMO_DEFINIR_FASES: 5717,
+    // 15/11 (ambiente por atividade, etapa 3a): +204 para a frase do repositório coberto (sem fase de publicação na homologação nem de build; a ferramenta recusa) — regra nova que o plano precisa conhecer.
+    ACRESCIMO_DEFINIR_FASES: 5921,
     DESCRICAO_JULGAR_FASE: 4581,
     ACRESCIMO_EXECUTAR_FASE: 4579,
     ACRESCIMO_ACRESCENTAR_FASE: 3302,
@@ -955,7 +956,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_VER_TELA: 1850,
     DESCRICAO_ESCREVER_SPEC: 973,
     ACRESCIMO_TESTAR_NA_TELA: 1737,
-    DESCRICAO_ENTREGAR_PARA_QA: 1575,
+    // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
+    DESCRICAO_ENTREGAR_PARA_QA: 1723,
     ACRESCIMO_EXECUTAR_FASES: 1459,
     DESCRICAO_CONFERIR_CORRECAO: 1427,
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,

@@ -30,6 +30,7 @@ import {
   TETO_DA_NOTA_DO_CADERNO,
   TETO_DO_CADERNO,
   limiteDeRodadasDaQa,
+  proximaRodadaDaQa,
   rodadasQueContam,
   tetoTotalDeRodadas,
   limiteDeReviewsFinais,
@@ -71,7 +72,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
 import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, hostsDoAmbienteDePe, lerRegistroDoAmbiente, type AmbienteDaAtividade, type ResultadoDaSubida } from './ambienteDaAtividade'
+import { criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, provasInvalidadasPelaMudanca, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -6401,6 +6402,56 @@ function reiniciarAmbienteNaEntregaAQa(opts: OpcoesArquiteta, a: Atividade): voi
 }
 
 /**
+ * 15/11 (ambiente por atividade, etapa 3a): quais repositórios o ambiente da atividade cobre, e como a fase diz o repositório. `null` quando o
+ * projeto não declarou `ambienteDaAtividade` (a simulação e os projetos de antes): nada muda para eles.
+ */
+function coberturaDoAmbienteDe(opts: OpcoesArquiteta): CoberturaDoAmbiente | null {
+  try {
+    const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
+    return cobertos?.length ? { cobertos, multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta) } : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 15/11 (etapa 3a): as provas da QA que deixaram de valer porque o código de repositório coberto mudou depois do veredito (`provasInvalidadasPelaMudanca`).
+ * Vazio sem cobertura, sem veredito legível ou sem fase nova.
+ */
+function provasInvalidadasDaAtividade(opts: OpcoesArquiteta, a: Atividade): { ids: string[]; fases: number[] } {
+  const cobertura = coberturaDoAmbienteDe(opts)
+  if (!cobertura) return { ids: [], fases: [] }
+  const qa = lerQa(a.pasta)
+  const spec = lerSpec(a.pasta)
+  return provasInvalidadasPelaMudanca({
+    qa: qa.ok ? qa.valor : null,
+    fases: a.fases,
+    cobertura,
+    idsDeCodigo: spec.ok && spec.valor ? spec.valor.criterios.filter((c) => c.provaPor === 'codigo').map((c) => c.id) : [],
+    registro: lerRegistroDoAmbiente(a.pasta)
+  })
+}
+
+/**
+ * 15/11 (etapa 3a): a entrega à QA numa atividade que TOCA repositório coberto exige o ambiente da atividade de pé. Espera a montagem em curso
+ * (um reinício da fase que acabou de fechar) antes de olhar o registro e o processo.
+ */
+async function situacaoDoAmbienteDaEntrega(opts: OpcoesArquiteta, a: Atividade): Promise<SituacaoDoAmbienteNaEntrega> {
+  const cobertura = coberturaDoAmbienteDe(opts)
+  if (!cobertura) return { coberta: false }
+  let tocados: string[]
+  try {
+    tocados = ehMultiRepo(opts.projeto) ? repositoriosDoDiff(opts, a).map((r) => r.nome) : [basename(opts.projeto.pasta)]
+  } catch {
+    tocados = a.fases.map((f) => f.repositorio ?? '').filter(Boolean)
+  }
+  const coberta = faseTocaRepositorioCoberto(cobertura.cobertos, undefined, tocados)
+  if (!coberta) return { coberta: false }
+  await esperarAmbiente(a.pasta)
+  return situacaoDoAmbienteNaEntrega(lerRegistroDoAmbiente(a.pasta), previewDePe(a.pasta) !== null, true)
+}
+
+/**
  * D1: o preview de pé desta atividade como a QA/Arquiteta o veem na ficha — só quando o processo está vivo (`previewDePe`) E o
  * `preview-ativo.json` existe; preview caído não dá login nenhum.
  */
@@ -7435,7 +7486,11 @@ function receitasDaFichaParaOPlano(opts: OpcoesArquiteta, a: Atividade): string 
   return (
     cabecalho +
     comReceita.map(([nome, amb]) => `\n${textoDaReceita(nome, amb.publicacao!)}`).join('') +
-    '\nNo plano: NÃO crie fase de build para o dev — o build é um passo `build` do plano de publicar_no_ambiente, com o comando da ficha, e a instrução da fase de publicação o traz literal.'
+    '\nNo plano: NÃO crie fase de build para o dev — o build é um passo `build` do plano de publicar_no_ambiente, com o comando da ficha, e a instrução da fase de publicação o traz literal.' +
+    // 15/11 (ambiente por atividade, etapa 3a): o que o plano de repositório coberto NÃO leva.
+    (coberturaDoAmbienteDe(opts)
+      ? `\nRepositórios cobertos pelo ambiente da atividade (${coberturaDoAmbienteDe(opts)!.cobertos.join(', ')}): o plano NÃO tem fase de publicação na homologação nem de build para eles — a QA prova no ambiente da atividade e a publicação é depois do merge, pela plataforma. O legado (fora do ambiente) segue com a publicação no teste05 antes da QA.`
+      : '')
   )
 }
 
@@ -7747,7 +7802,10 @@ export function criarFerramentasArquiteta(
     // G.24 A5: ver o comentário de `copiarSessaoParaAtividade` em
     // `OpcoesArquiteta` — repassado tal e qual, `arquivarPasta` chama isto
     // com a pasta ANTES de mover para o backlog.
-    antesDeArquivar: opts.copiarSessaoParaAtividade
+    antesDeArquivar: opts.copiarSessaoParaAtividade,
+    // 15/11 (ambiente por atividade, etapa 3a): review antes da QA nos cobertos, e rodada nova da QA sem cartão quando o código coberto muda depois do veredito.
+    cobertura: () => coberturaDoAmbienteDe(opts),
+    provasInvalidadas: (a) => provasInvalidadasDaAtividade(opts, a).ids
   })
 
   // G.29: o papel desta perna. Ausente (ponte antiga, relançamento sem papéis) = a Arquiteta de sempre; é o `ator` de todo evento
@@ -7781,7 +7839,10 @@ export function criarFerramentasArquiteta(
     conferirDiffDaFase: (a, numero) => conferirDiffDaFase(opts, a, numero),
     arvoresForaDoCommit: (a) => arvoresForaDoCommit(opts, a),
     // 14/11: que ambiente serve cada repositório (ficha) — a fase de um repositório sem publicação própria não vai à QA.
-    ambientesDosRepositorios: () => ambientesDosRepositoriosDaFicha(opts.projeto.pasta)
+    ambientesDosRepositorios: () => ambientesDosRepositoriosDaFicha(opts.projeto.pasta),
+    // 15/11 (ambiente por atividade, etapa 3a): nos repositórios cobertos a QA prova no ambiente e a regra do que está no ar não os vigia.
+    coberturaDoAmbiente: () => coberturaDoAmbienteDe(opts),
+    situacaoDoAmbiente: (a) => situacaoDoAmbienteDaEntrega(opts, a)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge
@@ -8001,6 +8062,8 @@ export function criarFerramentasArquiteta(
     }
     const nomes = Object.keys(ambientesDaFicha)
     if (!nomes.length) return ''
+    // 15/11 (ambiente por atividade, etapa 3a): nos repositórios cobertos o plano não tem fase de publicação na homologação (é depois do merge, pela plataforma).
+    const doCoberto = recusaDePublicacaoDeRepositorioCoberto(fases, ambientesDaFicha, coberturaDoAmbienteDe(opts)?.cobertos ?? [], primeiroNumero)
     // 07/11 (REIN, 6.3): a fase que publica traz o build EXATO da ficha — ver `buildDaFichaQueFaltaNaPublicacao`.
     const doBuild = recusaDoBuildDaFichaNaPublicacao(
       buildDaFichaQueFaltaNaPublicacao(
@@ -8012,7 +8075,7 @@ export function criarFerramentasArquiteta(
       )
     )
     const doServidor = await recusaDosComandosDeServidor(fases, nomes, primeiroNumero)
-    return [doBuild, doServidor].filter(Boolean).join('\n\n')
+    return [doCoberto, doBuild, doServidor].filter(Boolean).join('\n\n')
   }
   const recusaDosComandosDeServidor = async (
     fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[] }>,
@@ -10760,6 +10823,7 @@ ${saida.value.resultado}`
               `REPROVAÇÃO A CLASSIFICAR (rodada ${a.qa.aClassificar.rodada}): ${a.qa.aClassificar.criterios.map((c) => `${c.id} — a QA viu: ${(c.oQueVi ?? c.porque ?? '?').slice(0, 200)}`).join(' · ')}. Nada roda antes de classificar_reprovacao: investigue (qa.json, provas/, ler_diff_da_fase, consultar_ambiente) e diga a causa de cada um.`
             )
           }
+          if (a.qa?.aProvarDeNovo?.length) linhasDosAgentes.push(`PROVE DE NOVO só ${a.qa.aProvarDeNovo.join(', ')}: o código mudou depois do veredito anterior. Os outros critérios herdam a prova; mande só estes no veredito.`)
           if (a.qa?.condicaoDaExtra) linhasDosAgentes.push(`Rodada extra liberada pelo Jean com a condição: "${a.qa.condicaoDaExtra.slice(0, 600)}"`)
           // 14/11 (ponto 2): a régua do review final no plano — o que o review vai cobrar, para a Arquiteta pedir na fase e o techlead conferir.
           if ((papelDaPerna().papel === 'arquiteta' && papelDaPerna().momento === 'plano') || papelDaPerna().papel === 'techlead') {
@@ -13013,13 +13077,25 @@ ${saida.value.resultado}`
           if (a) {
             const defasagem = publicacaoDefasada({
               entradasDoIndice: agentes.entradasDoIndice?.(a.slug) ?? [],
-              fases: a.fases,
+              fases: fasesForaDoAmbiente(a.fases, coberturaDoAmbienteDe(opts)),
               slug: a.slug,
               para: 'concluir',
               pendencias: a.pendencias ?? [],
               ambientesDosRepositorios: ambientesDosRepositoriosDaFicha(opts.projeto.pasta)
             })
             if (defasagem.defasada) return erro(defasagem.mensagem)
+            // 15/11 (ambiente por atividade, etapa 3a): o veredito da QA vale para a foto do ambiente em que ela provou. Fase de código de repositório
+            // coberto ok DEPOIS dele invalida a prova dos critérios que ela atende — a conclusão cobra a prova nova só deles.
+            const refazer = a.qa?.exigida && a.qa.ultimoVeredito === 'aprovado' ? provasInvalidadasDaAtividade(opts, a) : null
+            if (refazer?.ids.length) {
+              // A rodada de QA é da PLATAFORMA: a entrega seguinte do techlead a abre sem cartão. Aqui só chega o que ela não abre (teto de rodadas).
+              return erro(
+                `o código mudou depois do veredito da QA (fase${refazer.fases.length > 1 ? 's' : ''} ${refazer.fases.join(', ')}, em repositório coberto pelo ambiente da atividade): a prova de ${refazer.ids.join(', ')} deixou de valer. ` +
+                  (proximaRodadaDaQa(a).abre
+                    ? 'A rodada nova da QA abre na entrega do techlead (entregar_para_qa), sem cartão ao Jean: devolva a bola a ele (uma fase acrescentada, ou a correção que falta) e conclua depois do veredito novo.'
+                    : 'As rodadas da QA chegaram ao teto: só com o ok do Jean (pedir_rodada_extra_da_qa) a QA prova de novo esses critérios; ou registre a decisão dele de concluir sem a prova nova.')
+              )
+            }
           }
           // A condução entra no registro ANTES de fechar, para o historico.md
           // fechar com o número certo (ver custos.ts) — é a última estimativa

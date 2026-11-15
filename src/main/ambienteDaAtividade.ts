@@ -11,6 +11,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { ehFaseDeCodigoOk } from './publicacaoNoAr'
+import { citaOAmbiente, ehFaseDePublicacao } from './receitaDePublicacao'
 import { previewDePe, raizDoPreview, type PreviewVivo } from './preview'
 
 /** O mesmo nome que `navegador.ts` exporta como `ARQUIVO_PREVIEW_ATIVO` (a web e a ponte leem por ele). */
@@ -106,6 +107,153 @@ export function faseDisparaAmbiente(
   const daFase = fase.repositorio ?? (contexto.multi ? undefined : contexto.nomeDaPasta)
   return faseTocaRepositorioCoberto(cobertos, daFase, contexto.tocadosPelaAtividade)
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Etapa 3a (15/11): nos repositórios COBERTOS o ambiente da atividade é o lugar da prova. O plano não tem publicação na homologação
+// nem build, a entrega à QA exige o ambiente de pé, a QA prova sempre nele e o veredito fica amarrado à foto. A publicação na
+// homologação é DEPOIS do merge (etapa 3b); o legado (repositório não coberto, como o Ctrle) segue no teste05 antes da QA.
+
+/** O que decide se um repositório é coberto: a lista do preview.json e como a fase diz o repositório (projeto de pasta só não grava o campo). */
+export type CoberturaDoAmbiente = { cobertos: readonly string[]; multi: boolean; nomeDaPasta: string }
+
+/** A fase (de código ou não) é de um repositório coberto? Fase sem `repositorio` num projeto de vários não se adivinha: não é coberta. */
+export function faseEhDeRepositorioCoberto(fase: { repositorio?: string | null }, c: CoberturaDoAmbiente): boolean {
+  const daFase = fase.repositorio ?? (c.multi ? undefined : c.nomeDaPasta)
+  return !!daFase && c.cobertos.includes(daFase)
+}
+
+/**
+ * As fases que a regra "o que está no ar" ainda vigia: tira as de repositório coberto (o código delas é provado no ambiente da atividade,
+ * não numa publicação — `publicacaoDefasada` só enxerga o legado). A fase de ambiente nunca é tirada.
+ */
+export function fasesForaDoAmbiente<F extends { repositorio?: string | null; tipo?: string }>(fases: readonly F[], c: CoberturaDoAmbiente | null | undefined): F[] {
+  if (!c?.cobertos.length) return [...fases]
+  return fases.filter((f) => f.tipo === 'ambiente' || !faseEhDeRepositorioCoberto(f, c))
+}
+
+type AmbienteDaFicha = { publicacao?: { repositorios?: readonly string[] } }
+
+/**
+ * A recusa do plano: fase de PUBLICAÇÃO que cita um ambiente da ficha que serve repositório coberto. Nos cobertos a publicação na
+ * homologação é depois do merge, pela plataforma, e a QA prova no ambiente da atividade — a fase (e o build dela) não existe no plano.
+ * A publicação no teste05 (o legado) continua valendo: o ambiente citado só conta se `publicacao.repositorios` o liga a um coberto.
+ * Devolve '' quando nada a recusar.
+ */
+export function recusaDePublicacaoDeRepositorioCoberto(
+  fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string }>,
+  ambientes: Readonly<Record<string, AmbienteDaFicha | undefined>>,
+  cobertos: readonly string[],
+  primeiroNumero = 1
+): string {
+  if (!cobertos.length) return ''
+  const linhas: string[] = []
+  fases.forEach((f, i) => {
+    if (!ehFaseDePublicacao({ nome: f.nome ?? '', instrucao: f.instrucao ?? '', tipo: f.tipo === 'ambiente' ? 'ambiente' : undefined })) return
+    const texto = `${f.nome ?? ''}\n${f.instrucao ?? ''}`
+    for (const [nome, amb] of Object.entries(ambientes)) {
+      const servidos = (amb?.publicacao?.repositorios ?? []).filter((r) => cobertos.includes(r))
+      if (!servidos.length || !citaOAmbiente(texto, nome)) continue
+      linhas.push(`- fase ${f.numero ?? primeiroNumero + i} ("${f.nome ?? ''}") publica em "${nome}", que serve ${servidos.join(', ')}`)
+    }
+  })
+  if (!linhas.length) return ''
+  return (
+    `a publicação na homologação é depois do merge, pela plataforma; a QA prova no ambiente da atividade. ${linhas.length === 1 ? 'Esta fase de publicação' : 'Estas fases de publicação'} (e o build delas) não existem no plano de repositório coberto pelo ambiente da atividade (${cobertos.join(', ')}):\n${linhas.join('\n')}\n` +
+    'Tire a fase de publicação e a de build. O legado (repositório fora do ambiente, como o Ctrle) segue com a fase de publicação no teste05 antes da QA.'
+  )
+}
+
+export type SituacaoDoAmbienteNaEntrega = { coberta: false } | { coberta: true; dePe: true; url: string } | { coberta: true; dePe: false; motivo: string }
+
+/**
+ * A entrega à QA numa atividade que toca repositório coberto exige o ambiente de pé no código final (a etapa 1 reinicia na entrega e grava a
+ * foto). Pura sobre o registro, o processo e o "ainda montando" (quem chama já esperou a montagem acabar).
+ */
+export function situacaoDoAmbienteNaEntrega(registro: RegistroDoAmbiente | null, processoVivo: boolean, coberta: boolean): SituacaoDoAmbienteNaEntrega {
+  if (!coberta) return { coberta: false }
+  const como = 'a plataforma o sobe na primeira fase de código ok e o reinicia a cada fase; se ele caiu, chame subir_preview (reinicia sobre o código atual) e entregue de novo'
+  if (!registro || !registro.estado) return { coberta: true, dePe: false, motivo: `o ambiente da atividade nunca subiu (nenhuma fase de código ok subiu o ambiente): ${como}.` }
+  if (registro.estado !== 'de-pe') {
+    const por = registro.estado === 'caiu' ? `caiu${registro.motivo ? ` (${registro.motivo})` : ''}` : registro.estado === 'encerrado' ? 'foi encerrado' : `está "${registro.estado}"`
+    return { coberta: true, dePe: false, motivo: `o ambiente da atividade ${por}, e a QA prova nele: ${como}.` }
+  }
+  if (!processoVivo) return { coberta: true, dePe: false, motivo: `o registro diz que o ambiente da atividade está de pé, mas o processo não responde: ${como}.` }
+  return { coberta: true, dePe: true, url: registro.url }
+}
+
+/**
+ * Quais critérios provam no ambiente. Critério atendido por fase de código de repositório coberto (e por nenhuma de repositório do legado)
+ * prova no ambiente; o do legado prova no teste05, como sempre; o atendido pelos dois não é recusado (cada lado prova onde está).
+ * Sem fase que o atenda, vale o que a atividade inteira é: só código coberto = ambiente.
+ */
+export function criteriosDoAmbiente(
+  fases: ReadonlyArray<{ atende?: readonly string[]; repositorio?: string | null; tipo?: string; documentacao?: boolean; medicao?: boolean; so_comentario?: boolean }>,
+  ids: readonly string[],
+  c: CoberturaDoAmbiente
+): Set<string> {
+  const deCodigo = fases.filter((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !f.so_comentario && f.repositorio !== 'projeto')
+  const cobertas = deCodigo.filter((f) => faseEhDeRepositorioCoberto(f, c))
+  const doLegado = deCodigo.filter((f) => !faseEhDeRepositorioCoberto(f, c))
+  const saida = new Set<string>()
+  for (const id of ids) {
+    const chave = id.trim().toUpperCase()
+    const atendem = (lista: typeof deCodigo): boolean => lista.some((f) => (f.atende ?? []).some((x) => x.trim().toUpperCase() === chave))
+    const porCoberta = atendem(cobertas)
+    const porLegado = atendem(doLegado)
+    if (porCoberta && !porLegado) saida.add(id)
+    else if (!porCoberta && !porLegado && cobertas.length > 0 && doLegado.length === 0) saida.add(id)
+  }
+  return saida
+}
+
+/** A foto do ambiente em que a prova da QA foi feita: o reinício da entrega (o código final) ou, sem ele, a foto de agora. */
+export function fotoDaProva(registro: RegistroDoAmbiente | null): { foto: Record<string, string>; em: string } | null {
+  const foto = registro?.entrega?.foto ?? registro?.foto
+  if (!registro || !foto || !Object.keys(foto).length) return null
+  return { foto, em: registro.entrega?.em ?? registro.em ?? registro.subidoEm }
+}
+
+/** A foto de agora é a da prova, nos repositórios cobertos? (`null` quando falta um dos lados: não dá para dizer.) */
+export function fotoIgualNosCobertos(daProva: Record<string, string>, deAgora: Record<string, string> | undefined, cobertos: readonly string[]): boolean | null {
+  if (!deAgora) return null
+  const chaves = cobertos.filter((r) => r in daProva || r in deAgora)
+  if (!chaves.length) return null
+  return chaves.every((r) => daProva[r] !== undefined && daProva[r] === deAgora[r])
+}
+
+/**
+ * O veredito da QA aprovou, e depois dele uma fase de código de repositório coberto ficou ok: as provas dos critérios que ela atende deixam de
+ * valer (a prova foi feita no código de antes). Fase com `atende` ausente vale para todos os critérios de tela/API do veredito. Devolve os ids a
+ * provar de novo, na ordem do veredito; vazio = nada a cobrar. Se a foto do ambiente de agora é igual à da prova, o código não mudou de fato
+ * (fase "ok" sem diff no repositório coberto) e nada é cobrado.
+ */
+export function provasInvalidadasPelaMudanca(args: {
+  qa: { em: string; criterios: ReadonlyArray<{ id: string; resultado: string }>; ambiente?: { foto: Record<string, string> } } | null
+  fases: ReadonlyArray<FaseDoCiclo>
+  cobertura: CoberturaDoAmbiente
+  /** Os critérios que se provam por código (o veredito não os tem como prova de tela/API). */
+  idsDeCodigo?: readonly string[]
+  registro: RegistroDoAmbiente | null
+}): { ids: string[]; fases: number[] } {
+  const { qa, fases, cobertura, registro } = args
+  if (!qa) return { ids: [], fases: [] }
+  const t = Date.parse(qa.em)
+  if (Number.isNaN(t)) return { ids: [], fases: [] }
+  const depois = fases.filter((f) => ehFaseDeCodigoOk(f) && faseEhDeRepositorioCoberto(f, cobertura) && !!f.concluidaEmIso && Date.parse(f.concluidaEmIso) > t)
+  if (!depois.length) return { ids: [], fases: [] }
+  if (qa.ambiente?.foto && registro?.estado === 'de-pe' && registro.foto && fotoIgualNosCobertos(qa.ambiente.foto, registro.foto, cobertura.cobertos) === true) return { ids: [], fases: [] }
+  const deCodigo = new Set((args.idsDeCodigo ?? []).map((x) => x.toUpperCase()))
+  const provados = qa.criterios.filter((c) => c.resultado === 'passou' && !deCodigo.has(c.id.toUpperCase())).map((c) => c.id)
+  const atingidos = new Set<string>()
+  for (const f of depois) {
+    // `atende` ausente = a fase não disse o que atinge (a de correção do review, por exemplo): vale para todos; `[]` é "nada" (infraestrutura).
+    if (f.atende === undefined) for (const id of provados) atingidos.add(id.toUpperCase())
+    else for (const id of f.atende) atingidos.add(id.trim().toUpperCase())
+  }
+  return { ids: provados.filter((id) => atingidos.has(id.toUpperCase())), fases: depois.map((f) => f.numero) }
+}
+
+type FaseDoCiclo = Parameters<typeof ehFaseDeCodigoOk>[0] & { atende?: readonly string[] }
 
 /** `host:porta/prefixo/` do ambiente de pé, no formato de `hostPermitido` — nunca a porta inteira da plataforma. Sem preview de pé, nada. */
 export function hostsDoAmbienteDePe(pastaDaAtividade: string): string[] {

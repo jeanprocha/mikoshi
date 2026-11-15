@@ -452,3 +452,6 @@ Rodada de teste (campo teste na atividade): registrar_pendencias grava em penden
 
 ## 2026-11-15 07:43
 `testar_na_tela` e `ver_tela` num preview que ficou para trás do código (a árvore de trabalho mudou depois do `subir_preview`) agora são RECUSADAS, sem gastar tentativa da rodada: a recusa manda chamar `subir_preview` (reinicia sobre o código de agora) e repetir. Antes a QA provava a correção contra o código velho.
+
+## 2026-11-15 09:07
+Nos repositórios cobertos pelo ambiente da atividade, o plano não tem publicação na homologação nem build (definir_fases, aprovar_plano e acrescentar_fase recusam); a QA prova sempre no ambiente, e a entrega exige o ambiente de pé e roda a fumaça nele. O veredito grava a foto; código novo depois dele invalida a prova dos critérios afetados. A publicação é depois do merge. O legado segue no teste05.

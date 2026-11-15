@@ -735,6 +735,11 @@ export type QaJson = {
   notas: NotaDoQa[]
   /** Opcional: o que esta rodada criou em ambiente hospedado. */
   dados_criados?: DadoCriadoPelaQa[]
+  /**
+   * 15/11 (ambiente por atividade, etapa 3a): a foto do ambiente da atividade em que a prova foi feita (repositório -> sha). Código que muda
+   * depois dela invalida a prova dos critérios que a fase atende (`provasInvalidadasPelaMudanca`). Ausente = veredito sem ambiente.
+   */
+  ambiente?: { foto: Record<string, string>; em: string }
 }
 
 /** Quantos dados uma rodada pode declarar: passar disso é a QA criando em série, e o veredito deve dizer por quê. */
@@ -802,7 +807,12 @@ export function validarQa(x: unknown): Resultado<QaJson> {
     if (!ehObjeto(d) || !ehTexto(d.o_que) || !ehTexto(id) || !ehTexto(d.onde)) return falha(`${a}: dados_criados[${i}] precisa ter o_que ("OS"), id ("17") e onde ("homologacao")`)
     dados.push({ o_que: aparar(d.o_que, 120), id: aparar(id, 120), onde: aparar(d.onde, 120) })
   }
-  return sucesso({ rodada: x.rodada, em: x.em, veredito: x.veredito, criterios, notas, ...(dados.length ? { dados_criados: dados } : {}) })
+  let ambiente: QaJson['ambiente']
+  if (ehObjeto(x.ambiente) && ehObjeto(x.ambiente.foto) && ehTexto(x.ambiente.em)) {
+    const foto = Object.fromEntries(Object.entries(x.ambiente.foto).filter((par): par is [string, string] => typeof par[1] === 'string'))
+    if (Object.keys(foto).length) ambiente = { foto, em: x.ambiente.em }
+  }
+  return sucesso({ rodada: x.rodada, em: x.em, veredito: x.veredito, criterios, notas, ...(dados.length ? { dados_criados: dados } : {}), ...(ambiente ? { ambiente } : {}) })
 }
 
 /**
@@ -836,6 +846,7 @@ export function gerarQaMd(qa: QaJson, spec?: SpecJson | null): string {
   linhas.push(`# QA — rodada ${qa.rodada}: ${qa.veredito}`)
   linhas.push('')
   linhas.push(`${qa.em} · critérios de tela/API provados: **${passaram} de ${daQa.length}**${deCodigo.size ? ` · critérios de código (${[...deCodigo].join(', ')}): com o review e a conferência da publicação` : ''}`)
+  if (qa.ambiente) linhas.push('', `Ambiente da prova (foto): ${Object.entries(qa.ambiente.foto).map(([r, sha]) => `${r} ${sha.slice(0, 10)}`).join(', ')}`)
   linhas.push('')
   linhas.push('| Critério | Resultado | Prova | O que a QA fez e viu |')
   linhas.push('|---|---|---|---|')
