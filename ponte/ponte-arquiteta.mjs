@@ -2716,9 +2716,15 @@ export function ehComandoDeLeitura(comando) {
   return leitura.some((re) => re.test(c))
 }
 
-/** O alvo do cartão de comando: o nome entre aspas depois de `em "` (executar_no_ambiente, enviar_para_ambiente, publicar_no_ambiente). */
+/**
+ * O alvo do cartão de comando, pelo cabeçalho exato de cada um dos três (montados em src/main/arquiteta.ts):
+ *  - executar_no_ambiente: `Posso rodar este comando de ESCRITA em "X"`;
+ *  - publicar_no_ambiente: `Posso rodar este PLANO DE PUBLICAÇÃO em "X"`;
+ *  - enviar_para_ambiente: `Posso ENVIAR esta pasta para "X"` (avaliação de 15/11: lendo só `em "X"`, o envio ao teste05 voltava sem alvo e o dublê negava).
+ * Ancorado no começo do texto: um "X" citado no Por quê não pode virar o alvo. Forma desconhecida → null (o dublê nega).
+ */
 export function alvoDoCartao(texto) {
-  const m = /\bem "([^"]+)"/.exec(String(texto ?? ''))
+  const m = /^\s*Posso (?:ENVIAR esta pasta para|rodar este (?:comando de ESCRITA|PLANO DE PUBLICAÇÃO) em) "([^"]+)"/.exec(String(texto ?? ''))
   return m ? m[1] : null
 }
 
