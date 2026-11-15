@@ -408,9 +408,12 @@ console.log('\n(8) etapa 3b: a publicação na homologação depois do merge, pe
   ok('`{sha7}` e `{base}` valem quando só um repositório entrou no merge', umSo.ok && umSo.plano.passos[0].comando === `echo ${SHA_API.slice(0, 7)} 6.6.0.1`)
 
   // --- o cartão do merge lista o que será publicado
-  const bloco = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: true }])
+  const bloco = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: true }], true)
   ok('o cartão do merge lista repositório, ambiente, build e conferência', bloco.includes('Ctrle7Api') && bloco.includes('Ctrle7Web') && bloco.includes('`homologacao`') && bloco.includes('npm run build') && bloco.includes('cat /srv/api/COMMIT.txt') && bloco.includes(SHA_API.slice(0, 7)), bloco)
   ok('...diz que é um clique só, que a volta do teste05 segue com o cartão próprio e o que acontece se falhar', /um clique só/.test(bloco) && /volta do teste05 à base segue a regra da ficha dele/.test(bloco) && /fora da base/.test(bloco))
+  // 15/11 (rodada 2, item 4c): "dita acima" só quando o cartão de fato traz o bloco da volta do teste05
+  const semVolta = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: true }])
+  ok('...sem o bloco da volta do teste05 no cartão: não diz "dita acima" nem fala do teste05', !semVolta.includes('dita acima') && !semVolta.includes('teste05') && /um clique só\)/.test(semVolta), semVolta)
   ok('...e avisa quando uma publicação pedirá cartão à parte (ficha sem a marca)', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano, autorizada: false }]).includes('cartão à parte'))
   ok('...e sem publicação não acrescenta nada ao cartão', M.blocoDoCartaoDoMergeComAPublicacao([]) === '')
   ok('...e a ficha sem o plano aparece no cartão como "não publico", com o motivo', M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubs[0], plano: M.planoDePublicarDepoisDoMerge(pubs[0], {}), autorizada: true }]).includes('não publico'))
@@ -637,6 +640,80 @@ console.log('\n(10) etapa 3c: o texto do cartão do merge sobre a volta do teste
   ok('ambiente com "prod" no nome pede o Executar mesmo com a marca (prod nunca é automático)', /peço o seu "Executar"/.test(M.textoDaVoltaDoTeste({ nome: 'Ctrle', base: 'main', ambiente: 'producao', publicaNoOkDoPlano: true })))
   const arq10 = readFileSync('src/main/arquiteta.ts', 'utf8')
   ok('a fiação: o cartão do merge usa textoDaVoltaDoTeste com a ficha de cada ambiente, e a frase fixa "peço o seu Executar" saiu de lá', arq10.includes('textoDaVoltaDoTeste({ nome: m.nome, base: m.base, ambiente: x, publicaNoOkDoPlano: fichaDoAmbiente(opts, x)?.publicaNoOkDoPlano === true })') && !arq10.includes('Depois do merge de ${m.nome}, peço o seu'))
+}
+
+console.log('\n(11) rodada 2 da REIN (15/11): pré-aquecer no ok do plano, suíte sem duplicar, textos do cartão, isolamento')
+{
+  const arq = readFileSync('src/main/arquiteta.ts', 'utf8')
+  // item 2: pré-aquecer o ambiente no ok do plano
+  ok('o ok do plano sobe o ambiente em segundo plano (pelo ciclo da etapa 1), só se o plano acabou de ser aprovado, e não bloqueia', arq.includes('preAquecerAmbienteNoOkDoPlano(opts, depois)') && arq.includes("antes === 'aguardando-ok' && depois?.estado === 'executando'") && arq.includes('.subirAgora(a)') && arq.includes('.catch(() => {})'))
+  ok('o pré-aquecimento só vale com ambienteDaAtividade declarado (projeto sem o campo não muda)', /function preAquecerAmbienteNoOkDoPlano[\s\S]{0,400}if \(!cobertos\?\.length\) return/.test(arq))
+  const pasta2 = mkdtempSync(join(dir, 'preaquecer-'))
+  const chamadas = []
+  const ctrl = M.criarAmbienteDaAtividade({
+    subir: async () => {
+      chamadas.push('subir')
+      await new Promise((r) => setTimeout(r, 30))
+      return { ok: true, preview: { url: 'http://x/', refs: {}, ttlMin: 60 }, origens: [], reiniciado: chamadas.length > 1 }
+    },
+    derrubar: async () => {}
+  })
+  const pre = ctrl.subirAgora({ pasta: pasta2, slug: 'x-1' })
+  const fase = ctrl.reiniciarDaFase({ pasta: pasta2, slug: 'x-1' })
+  const [r1, r2] = await Promise.all([pre, fase])
+  ok('fase de código ok com o pré-aquecimento ainda rodando: não empilha, roda UMA volta a mais (reinício), nunca duas subidas ao mesmo tempo', r1.ok && r2.ok && chamadas.length === 2 && ctrl.emAndamento(pasta2) === false, JSON.stringify(chamadas))
+
+  // item 3: a suíte inteira não roda duas vezes na mesma árvore
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-da-arvore.mjs')
+  let rodou = 0
+  let arvore = 'h1'
+  const suite = SA.criarSuiteDaArvore({
+    hash: () => arvore,
+    executar: async () => {
+      rodou++
+      await new Promise((r) => setTimeout(r, 40))
+      return { saida: 'ok', codigo: 0 }
+    }
+  })
+  const tres = await Promise.all([suite.rodar('a-1', '/r/api', 'composer test'), suite.rodar('a-1', '/r/api', 'composer test'), suite.rodar('a-1', '/r/api', 'composer test')])
+  ok('três pedidos em paralelo na mesma árvore: a suíte roda UMA vez e os três recebem a mesma medida (a mesma hora de início)', rodou === 1 && tres.every((m) => m.iniciadaEm === tres[0].iniciadaEm) && tres.filter((m) => m.compartilhada).length === 2 && suite.emAndamento() === 0, JSON.stringify(tres))
+  const depois = await suite.rodar('a-1', '/r/api', 'composer test')
+  ok('depois de terminar, na mesma árvore: reaproveita a medida já feita (não roda de novo)', rodou === 1 && depois.compartilhada === true)
+  arvore = 'h2'
+  const nova = await suite.rodar('a-1', '/r/api', 'composer test')
+  ok('árvore que mudou: roda de novo', rodou === 2 && nova.compartilhada === false)
+  const [x1, x2] = await Promise.all([suite.rodar('a-1', '/r/web', 'npm test'), suite.rodar('a-1', '/r/api', 'composer test')])
+  ok('repositório diferente na mesma árvore não se junta (o Web roda a sua; a Api reaproveita a dela)', rodou === 3 && !x1.compartilhada && x2.compartilhada, `rodou=${rodou}`)
+  const outra = await suite.rodar('a-2', '/r/api', 'composer test')
+  ok('outra atividade (mesmo caminho e hash) não herda a medida', outra.compartilhada === false && rodou === 4)
+  arvore = null
+  await Promise.all([suite.rodar('a-1', '/r/api', 'composer test'), suite.rodar('a-1', '/r/api', 'composer test')])
+  ok('árvore que não dá para medir (hash nulo): sem prova de igualdade, cada pedido roda', rodou === 6)
+  let falhou = false
+  const quebra = SA.criarSuiteDaArvore({ hash: () => 'h', executar: async () => { throw new Error('boom') } })
+  await quebra.rodar('a', '/r', 'x').catch(() => { falhou = true })
+  ok('execução que lança não deixa a suíte presa como "em curso"', falhou && quebra.emAndamento() === 0)
+  ok('a fiação: adiantar na QA, o review em paralelo e o fechamento passam todos por rodarSuiteDaArvore', (arq.match(/rodarSuiteDaArvore\(/g) ?? []).length >= 3 && /iniciarSuitesInteiras[\s\S]{0,1500}rodarSuiteDaArvore\(/.test(arq) && /adiantarSuitesVelhas[\s\S]{0,1500}rodarSuiteDaArvore\(/.test(arq) && /const \{ saida, codigo, ms \} = await rodarSuiteDaArvore\(/.test(arq))
+
+  // item 4a: o link do preview no cartão sai relativo quando a origem é a padrão local
+  ok('link do cartão com a origem padrão local: relativo (/preview/<slug>/entrada/)', PV.urlDoPreviewParaOCartao('http://127.0.0.1:47840/preview/rein-x/entrada/') === '/preview/rein-x/entrada/' && PV.urlDoPreviewParaOCartao('http://127.0.0.1:47840/preview/rein-x/') === '/preview/rein-x/')
+  ok('...e com origem configurada (domínio público) fica como está', PV.urlDoPreviewParaOCartao('https://mikoshi-vps.dev/preview/rein-x/') === 'https://mikoshi-vps.dev/preview/rein-x/')
+  ok('a fiação: os dois links do cartão usam urlDoPreviewParaOCartao e a URL que a Arquiteta e os agentes recebem segue absoluta', (arq.match(/\[abrir o sistema desta branch\]\(\$\{urlDoPreviewParaOCartao\(/g) ?? []).length === 2 && arq.includes('URL: ${r.preview.url}'))
+
+  // item 4b: quem escreveu a documentação
+  const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+  const doc = (id, origem) => ({ id, base: 'verdade', arquivos: ['docs/a.md'], motivo: 'm', ...(origem ? { origem } : {}) })
+  const blocoAgente = F.blocoDaDocumentacaoNoCartao([doc('d-1', 'agente')])
+  ok('a escrita do agente de documentação tem o título próprio e não o da arquiteta', blocoAgente.includes('**Documentação escrita pelo agente de documentação (base da verdade):**') && !blocoAgente.includes('pela arquiteta'), blocoAgente)
+  const blocoArq = F.blocoDaDocumentacaoNoCartao([doc('d-1')])
+  ok('o documentar da Arquiteta mantém o título de hoje', blocoArq.includes('**Documentação escrita pela arquiteta (documentar):**') && !blocoArq.includes('pelo agente'), blocoArq)
+  const misto = F.blocoDaDocumentacaoNoCartao([doc('d-1'), doc('d-2', 'agente')])
+  ok('as duas juntas: cada entrada sob o título certo', misto.indexOf('pela arquiteta') < misto.indexOf('d-1') && misto.indexOf('d-1') < misto.indexOf('pelo agente de documentação') && misto.indexOf('pelo agente de documentação') < misto.indexOf('d-2'), misto)
+  ok('a documentação da base da verdade grava origem "agente" (registrarDocumentacao) e o tipo aceita', arq.includes("origem: 'agente'") && /origem\?: 'agente'/.test(readFileSync('src/main/atividades.ts', 'utf8')))
+  ok('a fiação: o cartão do merge só passa true à volta do teste05 quando há texto dela (depoisDoMerge.length > 0)', arq.includes('depoisDoMerge.length > 0'))
+
+  // item 5: isolamento da rodada de teste (o comportamento está em scripts/testar-contexto-projeto.mjs)
+  ok('a fiação: observar_projeto recusa o comando que cita atividade de depois do mundo, antes de rodar, e a registrada posterior some do estado_da_atividade', arq.includes('recusaDoMundoDaRodada(comandos, rodadasEscondidasDaSessao(opts))') && arq.includes('atividades.listarRegistradas().filter((r) => !posterioresDoMundo.has(r.slug))'))
 }
 
 console.log(`\n${total - falhas}/${total} ok`)

@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
-const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, resultadoDoHistorico, rodadasEscondidas, ultimasAtividades } = await import(
+const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, recusaDoMundoDaRodada, resultadoDoHistorico, rodadasEscondidas, ultimasAtividades } = await import(
   pathToFileURL(resolve(process.env.ARQUITETA_BUNDLE ?? 'ponte/arquiteta.bundle.mjs')).href
 )
 
@@ -261,6 +261,27 @@ try {
       const bloco2 = blocoContextoDoProjeto({ apelido: 'rein', pasta: pastaProj }, home2, fs, { agora: Date.parse('2026-10-28T18:30:00Z') })
       conferir('bloco em modo teste: a atividade normal entra; a rodada 0 e a rodada 1 (fechada há 1 h, com discovery) não aparecem em lugar nenhum', bloco2.includes('**Normal**') && !bloco2.includes('Rodada 0') && !bloco2.includes('Rodada 1') && !bloco2.includes('medido na rodada 1'), bloco2)
       conferir('fora do modo teste (sem viva com a marca): rodadasEscondidas é null', rodadasEscondidas(home, 'rein', fs) === null)
+      // ---- item 5 da rodada 2 da REIN (15/11): o mundo da rodada termina em `teste.corte`; o que nasceu depois some, e comando que o cita é recusado ----
+      gravar('atividades', 'rein-2026-11-15-viva-teste-3', { apelido: 'rein', titulo: 'Rodada 3', estado: 'plano', criadaEm: '2026-11-15T15:00:00Z', teste: { referencia: 'rein-obs', rodada: 3, corte: '2026-11-14T00:00:00Z' } })
+      gravar('backlog', 'rein-2026-11-13-antes-do-corte', { apelido: 'rein', titulo: 'Antes', estado: 'concluida', criadaEm: '2026-11-13T10:00:00Z', concluidaEm: '2026-11-13T12:00:00Z' }, '## Resultado (12:00)\n\nAntes.\n')
+      gravar('backlog', 'rein-2026-11-15-ctrl-e-prepararcad', { apelido: 'rein', titulo: 'Depois do corte', estado: 'concluida', criadaEm: '2026-11-15T09:00:00Z', concluidaEm: '2026-11-15T11:00:00Z' }, '## Resultado (11:00)\n\nDepois.\n')
+      gravar('backlog', 'rein-2026-11-15-obs-teste-1', { apelido: 'rein', titulo: 'Outra rodada', estado: 'concluida', criadaEm: '2026-11-15T12:00:00Z', concluidaEm: '2026-11-15T13:00:00Z' })
+      gravar('atividades', 'rein-2026-11-15-registrada', { apelido: 'rein', titulo: 'Registrada depois', estado: 'registrada', criadaEm: '2026-11-15T10:00:00Z' })
+      gravar('atividades', 'rein-2026-11-15-filha', { apelido: 'rein', titulo: 'Filha desta rodada', estado: 'registrada', criadaEm: '2026-11-15T16:00:00Z', origem: { slug: 'rein-2026-11-15-viva-teste-3', titulo: 'x', motivo: 'y', em: '2026-11-15T16:00:00Z' } })
+      // com a viva nova a primeira (rodada 2 de 28/10) ainda está em vivas: sai do mundo para não misturar
+      rmSync(join(home2, 'atividades', 'rein-2026-10-28-x-teste-2'), { recursive: true, force: true })
+      const m = rodadasEscondidas(home2, 'rein', fs)
+      conferir('mundo: lê o corte da viva e separa as POSTERIORES (criadas depois do corte, fora as filhas desta e a própria)', m && m.corte === '2026-11-14T00:00:00Z' && m.posteriores.join() === 'rein-2026-11-15-ctrl-e-prepararcad,rein-2026-11-15-obs-teste-1,rein-2026-11-15-registrada', JSON.stringify(m))
+      conferir('mundo: a anterior ao corte e a filha desta atividade passam (não escondidas)', m && !m.slugs.includes('rein-2026-11-13-antes-do-corte') && !m.slugs.includes('rein-2026-11-15-filha') && !m.slugs.includes('rein-2026-11-15-viva-teste-3'), JSON.stringify(m?.slugs))
+      conferir('mundo: as pastas das posteriores (backlog e vivas) vão ao envelope', m && m.pastas.includes(join(home2, 'backlog', 'rein-2026-11-15-ctrl-e-prepararcad')) && m.pastas.includes(join(home2, 'atividades', 'rein-2026-11-15-registrada')))
+      const recusa = recusaDoMundoDaRodada(['cat ~/backlog/rein-2026-11-15-obs-teste-1/historico.md'], m)
+      conferir('recusa: comando que cita a pasta de atividade de depois do corte diz "o mundo termina em <data>; esta atividade é de depois"', !!recusa && recusa.startsWith('rodada de teste: o mundo termina em 2026-11-14T00:00:00Z; esta atividade é de depois'), recusa)
+      conferir('recusa: também pelo caminho absoluto, por $HOME e por ~/atividades', !!recusaDoMundoDaRodada([`ls ${join(home2, 'backlog', 'rein-2026-11-15-ctrl-e-prepararcad')}`], m) && !!recusaDoMundoDaRodada(['cat $HOME/atividades/rein-2026-11-15-registrada/SPEC.md'], m))
+      conferir('passa: listar ~/backlog sem citar pasta, a própria atividade, a anterior ao corte e a filha', recusaDoMundoDaRodada(['ls ~/backlog | grep observac'], m) === null && recusaDoMundoDaRodada(['cat ~/atividades/rein-2026-11-15-viva-teste-3/SPEC.md', 'cat ~/backlog/rein-2026-11-13-antes-do-corte/historico.md', 'cat ~/atividades/rein-2026-11-15-filha/SPEC.md'], m) === null)
+      conferir('passa: slug que só é prefixo de outro escondido não casa (rein-2026-11-15-obs-teste-10 não é a -teste-1)', recusaDoMundoDaRodada(['cat ~/backlog/rein-2026-11-15-obs-teste-10/x'], m) === null)
+      const bloco3 = blocoContextoDoProjeto({ apelido: 'rein', pasta: pastaProj }, home2, fs, { agora: Date.parse('2026-11-15T17:00:00Z') })
+      conferir('o bloco do contexto não lista as posteriores ao corte; a anterior aparece', !bloco3.includes('Depois do corte') && !bloco3.includes('Outra rodada') && bloco3.includes('**Antes**'), bloco3)
+      conferir('fora de rodada de teste: recusaDoMundoDaRodada(null) é null', recusaDoMundoDaRodada(['cat ~/backlog/x'], null) === null)
     } finally {
       rmSync(home2, { recursive: true, force: true })
     }

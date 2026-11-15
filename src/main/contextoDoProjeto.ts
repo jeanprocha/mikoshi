@@ -106,7 +106,7 @@ type AtividadeArquivada = { titulo: string; estado: string; quando: string; past
  * "últimas atividades" e do discovery da fechada recente, e as pastas delas (`~/regua/<referencia>`, `~/backlog/<slug>`,
  * `~/atividades/<slug>`) vão ao envelope dos subprocessos (`pastasEscondidas`), que recusa lê-las. Fora do modo teste: `null`.
  */
-export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[] } | null {
+export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[]; corte?: string; posteriores: string[] } | null {
   const vivas = join(home, 'atividades')
   if (!fs.existsSync(vivas)) return null
   const lerJson = (p: string): Record<string, unknown> | null => {
@@ -121,6 +121,7 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
     return typeof t?.referencia === 'string' && /^[\w.-]+$/.test(t.referencia) ? t.referencia : null
   }
   let referencia: string | null = null
+  let corte: string | undefined
   let slugAtual = ''
   for (const nome of fs.readdirSync(vivas)) {
     if (!nome.startsWith(`${apelido}-`)) continue
@@ -130,6 +131,8 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
     if (ref) {
       referencia = ref
       slugAtual = nome
+      const c = (a?.teste as { corte?: unknown } | undefined)?.corte
+      if (typeof c === 'string' && Number.isFinite(Date.parse(c))) corte = c
       break
     }
   }
@@ -140,6 +143,26 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
     for (const nome of fs.readdirSync(raiz)) {
       if (nome === slugAtual || !nome.startsWith(`${apelido}-`)) continue
       if (referenciaDe(lerJson(join(raiz, nome, 'atividade.json'))) === referencia) slugs.add(nome)
+    }
+  }
+  // 15/11 (rodada 2 da REIN, item 5): o mundo da rodada termina em `teste.corte` (a data da referência). Atividade do projeto criada DEPOIS dele
+  // (a registrada da rodada 0, a `-teste-N` de outra rodada, trabalho real) também não existe para a sessão — a PO da rodada 2 leu o historico.md
+  // da rodada anterior e escreveu "terceira rodada" na SPEC. As filhas desta própria atividade (origem.slug) e as anteriores ao corte passam.
+  const posteriores = new Set<string>()
+  const corteMs = corte ? Date.parse(corte) : Number.NaN
+  if (Number.isFinite(corteMs)) {
+    for (const raiz of [join(home, 'backlog'), vivas]) {
+      if (!fs.existsSync(raiz)) continue
+      for (const nome of fs.readdirSync(raiz)) {
+        if (nome === slugAtual || !nome.startsWith(`${apelido}-`)) continue
+        const a = lerJson(join(raiz, nome, 'atividade.json'))
+        if (!a || (a.apelido !== undefined && a.apelido !== apelido)) continue
+        const criada = Date.parse(String(a.criadaEm ?? ''))
+        if (!Number.isFinite(criada) || criada <= corteMs) continue
+        if ((a.origem as { slug?: unknown } | undefined)?.slug === slugAtual) continue
+        posteriores.add(nome)
+        slugs.add(nome)
+      }
     }
   }
   const regua = join(home, 'regua', referencia)
@@ -160,6 +183,8 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
     referencia,
     slugAtual,
     slugs: lista,
+    ...(corte ? { corte } : {}),
+    posteriores: [...posteriores].sort(),
     pastas: [regua, ...lista.flatMap((s) => [join(home, 'backlog', s), join(vivas, s)])]
   }
 }
@@ -527,4 +552,24 @@ function mapasDeTeste(projeto: { pasta?: string; repositorios?: { nome: string; 
     }
   }
   return linhas
+}
+
+/**
+ * 15/11 (rodada 2 da REIN, item 5): o comando (de `observar_projeto`, inclusive o modo cru, que não passa pelo envelope) cita a pasta de uma
+ * atividade que a rodada de teste não pode ver? Devolve a recusa ou `null`. Cita = `backlog/<slug>` ou `atividades/<slug>` (com `~`, `$HOME` ou
+ * caminho absoluto), ou o slug inteiro. Listar `~/backlog` sem citar uma pasta passa: o que se esconde é o conteúdo, não a existência da pasta.
+ * Fora de rodada de teste, `null`.
+ */
+export function recusaDoMundoDaRodada(comandos: readonly string[], esc: ReturnType<typeof rodadasEscondidas>): string | null {
+  if (!esc || !esc.slugs.length) return null
+  const posteriores = new Set(esc.posteriores)
+  for (const slug of esc.slugs) {
+    const escapado = slug.replace(/[.]/g, '\\.')
+    const re = new RegExp(`(?<![A-Za-z0-9_.-])${escapado}(?![A-Za-z0-9_.-])`)
+    if (!comandos.some((c) => re.test(c))) continue
+    return posteriores.has(slug)
+      ? `rodada de teste: o mundo termina em ${esc.corte}; esta atividade é de depois (${slug}). Meça e decida com o que ESTA atividade levantou.`
+      : `rodada de teste: ${slug} é outra rodada desta referência e fica escondida; meça e decida com o que ESTA atividade levantou.`
+  }
+  return null
 }

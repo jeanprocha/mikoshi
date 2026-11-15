@@ -41,6 +41,8 @@ export type ResultadoDoEnsaio = {
   linha: string
   rotas: number
   verde: boolean | null
+  /** 15/11 (rodada 2, item 1): o ambiente ainda estava montando no teto. Não é resultado, não é falha nova e não recusa `julgar_fase`. */
+  adiado?: boolean
 }
 
 const curto = (t: string, n = 300) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -90,9 +92,17 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
   } finally {
     if (timer) clearTimeout(timer)
   }
+  // 15/11 (rodada 2, item 1): a 1ª subida levou 308 s (dump do banco + build) e o teto de 180 s virava "vermelho" que o dev não consegue consertar.
+  // Ainda `subindo`/`reiniciando` no teto = ADIADO (sem resultado na verificação); `caiu` ou subida que terminou com erro seguem vermelhos.
+  const emMontagem = (e: string | undefined) => e === 'subindo' || e === 'reiniciando'
+  if (subida === 'teto' && emMontagem(lerRegistroDoAmbiente(deps.pasta)?.estado)) {
+    const s = Math.round((Date.now() - inicio) / 1000)
+    return { resultado: null, linha: `ensaio adiado: o ambiente ainda estava montando (${s} s); roda na próxima verificação, e a entrega à QA exige o ambiente de pé`, rotas: 0, verde: null, adiado: true }
+  }
   if (subida === 'teto') return vermelhoDe([`o ambiente não subiu: passou de ${Math.round((deps.esperaMs ?? ESPERA_DO_REINICIO_MS) / 1000)} s e ainda estava montando (log: preview.log da atividade)`], Date.now() - inicio)
   if (!subida.ok) return vermelhoDe([`o ambiente não subiu: ${curto(subida.motivo, 400)}`, 'O código desta fase não deixou o ambiente de pé; corrija antes do ensaio (log: preview.log da atividade).'], Date.now() - inicio)
   const registro = lerRegistroDoAmbiente(deps.pasta)
+  if (registro && emMontagem(registro.estado)) return { resultado: null, linha: `ensaio adiado: o ambiente ainda estava montando (${Math.round((Date.now() - inicio) / 1000)} s); roda na próxima verificação, e a entrega à QA exige o ambiente de pé`, rotas: 0, verde: null, adiado: true }
   if (!registro || registro.estado !== 'de-pe') return vermelhoDe([`o ambiente não subiu: o estado dele é "${registro?.estado ?? 'sem registro'}"${registro?.motivo ? ` (${curto(registro.motivo, 200)})` : ''}`], Date.now() - inicio)
 
   const fetchFn = deps.fetchFn ?? fetch

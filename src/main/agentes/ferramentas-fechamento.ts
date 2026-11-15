@@ -1283,12 +1283,17 @@ export function conferirCorrecao(
  * por quê — sem isto, uma documentação sem fase não deixaria rastro nenhum no cartão. `''` quando não houve nenhuma.
  */
 export function blocoDaDocumentacaoNoCartao(
-  feitas: ReadonlyArray<{ id: string; base: 'verdade' | 'conhecimento'; arquivos: string[]; motivo: string }>
+  feitas: ReadonlyArray<{ id: string; base: 'verdade' | 'conhecimento'; arquivos: string[]; motivo: string; origem?: 'agente' }>
 ): string {
   if (!feitas.length) return ''
-  return `\n\n**Documentação escrita pela arquiteta (documentar):**\n${feitas
-    .map((d) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${d.arquivos.map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`)
-    .join('\n')}`
+  // 15/11 (rodada 2 da REIN, item 4b): a escrita do agente de documentação da base da verdade tem título próprio; o `documentar` da Arquiteta mantém o de sempre.
+  const linha = (d: (typeof feitas)[number]) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${d.arquivos.map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`
+  const doAgente = feitas.filter((d) => d.origem === 'agente')
+  const daArquiteta = feitas.filter((d) => d.origem !== 'agente')
+  return (
+    (daArquiteta.length ? `\n\n**Documentação escrita pela arquiteta (documentar):**\n${daArquiteta.map(linha).join('\n')}` : '') +
+    (doAgente.length ? `\n\n**Documentação escrita pelo agente de documentação (base da verdade):**\n${doAgente.map(linha).join('\n')}` : '')
+  )
 }
 
 /** Até onde o `para_documentar` aparece no cartão do merge; o inteiro vai ao documentador de fundo. */

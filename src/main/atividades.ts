@@ -157,6 +157,8 @@ export type DocumentacaoFeita = {
   /** `fases/doc-N.diff`, relativo à pasta da atividade. */
   diff: string
   modelo?: string
+  /** 15/11 (rodada 2 da REIN): `agente` = escrita pelo agente de documentação da base da verdade (concluir_atividade); ausente = `documentar` da Arquiteta. */
+  origem?: 'agente'
 }
 
 export type Fase = {

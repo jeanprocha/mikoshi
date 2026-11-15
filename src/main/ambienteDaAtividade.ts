@@ -476,7 +476,9 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
 
 /** O cartão do merge lista o que será publicado com o ok dele: repositório, ambiente, build e conferência. Vazio sem publicação. */
 export function blocoDoCartaoDoMergeComAPublicacao(
-  publicacoes: ReadonlyArray<{ publicacao: PublicacaoDaHomologacao; plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }; autorizada: boolean }>
+  publicacoes: ReadonlyArray<{ publicacao: PublicacaoDaHomologacao; plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }; autorizada: boolean }>,
+  /** 15/11 (rodada 2 da REIN, item 4c): só remete à "regra da ficha, dita acima" quando o cartão de fato traz o bloco da volta do teste05. */
+  comVoltaDoTesteNoCartao = false
 ): string {
   if (!publicacoes.length) return ''
   const linhas = publicacoes.map(({ publicacao: p, plano, autorizada }) => {
@@ -493,7 +495,7 @@ export function blocoDoCartaoDoMergeComAPublicacao(
     ]
     return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}`
   })
-  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
+  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

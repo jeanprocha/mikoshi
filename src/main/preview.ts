@@ -95,6 +95,15 @@ export function raizDoPreview(slug: string, origem?: string): string {
   return `${(origem ?? process.env.MIKOSHI_PREVIEW_ORIGEM ?? ORIGEM_PADRAO).replace(/\/$/, '')}/preview/${slug}/`
 }
 
+/**
+ * O link do preview para o CARTÃO que o Jean abre pela web (rodada 2 da REIN, 15/11, item 4a): sem `MIKOSHI_PREVIEW_ORIGEM` a URL sai com a origem
+ * local (127.0.0.1:47840), que não abre no navegador dele. Com a origem padrão o link vai relativo (`/preview/<slug>/...`), e o domínio público
+ * da web o completa. As URLs que os agentes usam (`chamar_api`, navegador) continuam absolutas: quem chama esta função é só o texto do cartão.
+ */
+export function urlDoPreviewParaOCartao(url: string): string {
+  return url.startsWith(`${ORIGEM_PADRAO}/`) ? url.slice(ORIGEM_PADRAO.length) : url
+}
+
 /** `PREVIEW_BRANCH_CTRLE7WEB` para o repositório `Ctrle7Web`. */
 export function variavelDaBranch(repo: string): string {
   return `PREVIEW_BRANCH_${repo.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}`

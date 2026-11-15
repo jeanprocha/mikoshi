@@ -48,7 +48,8 @@ import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
 import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
-import { ambientesComOrigem, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
+import { criarSuiteDaArvore } from './suiteDaArvore'
+import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
 import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
@@ -70,7 +71,7 @@ import {
 import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, varrerPreviews, type RepoParaOPreview } from './preview'
+import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type RepoParaOPreview } from './preview'
 import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
@@ -4001,6 +4002,14 @@ function branchesDaAtividadeParaProva(atividades: AtividadeService): string[] {
  * de todo subprocesso (observador, dev, revisor, documentação) recusar — a PO e a Arquiteta leram a rodada 0 e passaram a citá-la.
  * Fora do modo teste, vazio. Lê o disco a cada chamada (barato: a pasta das atividades vivas e a régua da referência).
  */
+function rodadasEscondidasDaSessao(opts: OpcoesArquiteta): ReturnType<typeof rodadasEscondidas> {
+  try {
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync })
+  } catch {
+    return null
+  }
+}
+
 function pastasEscondidasNoTeste(opts: OpcoesArquiteta): string[] {
   try {
     return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync })?.pastas ?? []
@@ -4293,13 +4302,13 @@ async function executarDocumentacao(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade,
-  args: { repoDoc: RepositorioDoProjeto | null; lista: string[]; instrucao: string; motivo: string; base: BaseDaDocumentacao; repositorio?: string; semIA?: boolean }
+  args: { repoDoc: RepositorioDoProjeto | null; lista: string[]; instrucao: string; motivo: string; base: BaseDaDocumentacao; repositorio?: string; semIA?: boolean; origem?: 'agente' }
 ): Promise<
   | { tipo: 'erro'; mensagem: string }
   | { tipo: 'nada'; custoUsd: number; relato: string }
   | { tipo: 'feita'; feito: NonNullable<ReturnType<AtividadeService['registrarDocumentacao']>>; mudados: string[]; numero: number; snapshot: string; r: Awaited<ReturnType<typeof rodarExecutor>>; modeloDoc: ReturnType<typeof modeloDaDocumentacao> }
 > {
-  const { repoDoc, lista, instrucao, motivo, base, repositorio, semIA } = args
+  const { repoDoc, lista, instrucao, motivo, base, repositorio, semIA, origem } = args
   // 07/11 (REIN, 6.3): a nota de produto ia para o Ctrle7Api, repositório-dono da base da verdade, onde a atividade não tinha
   // branch. O subagente escreveu no clone, que estava na base: o diff da atividade não o viu ("não mudou nenhum arquivo"), o
   // consolidar recusou commitar na `homolog` e a nota virou outra atividade. Como a fase que entra num repositório depois do
@@ -4356,7 +4365,7 @@ async function executarDocumentacao(
   } catch (err) {
     return { tipo: 'erro', mensagem: `A documentação foi escrita (${mudados.join(', ')}), mas não consegui gravar o snapshot fases/doc-${numero}.diff: ${String((err as Error)?.message ?? err)} — nada foi registrado; confira com observar_projeto e repita se preciso.` }
   }
-  const feito = atividades.registrarDocumentacao({ numero, em: new Date().toISOString(), arquivos: lista, mudados, instrucao: instrucao.trim(), motivo: motivo.trim(), base, resumo: r.resultado, custoUsd: r.custoUsd, modelo: modeloDoc.modelo })
+  const feito = atividades.registrarDocumentacao({ numero, em: new Date().toISOString(), arquivos: lista, mudados, instrucao: instrucao.trim(), motivo: motivo.trim(), base, resumo: r.resultado, custoUsd: r.custoUsd, modelo: modeloDoc.modelo, ...(origem ? { origem } : {}) })
   if (!feito) return { tipo: 'erro', mensagem: 'sem atividade ativa' }
   opts.emitir({ event: 'documentacao-feita', id: feito.registro.id, arquivos: lista, mudados, modelo: modeloDoc.modelo, custoUsd: r.custoUsd, ms: Date.now() - inicio })
   return { tipo: 'feita', feito, mudados, numero, snapshot, r, modeloDoc }
@@ -4433,6 +4442,8 @@ async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, ativid
           base: 'verdade',
           // A `.IA` não é da verdade: o passo não a escreve (o documentador de depois do merge é quem a escreve).
           semIA: true,
+          // 15/11 (rodada 2 da REIN, item 4b): o cartão do merge diz QUEM escreveu (o agente da plataforma, não a Arquiteta por `documentar`).
+          origem: 'agente',
           ...(multi ? { repositorio: repo.nome } : {})
         })
         if (f.tipo === 'erro') return { ok: false, mensagem: f.mensagem }
@@ -6413,7 +6424,7 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
   if (config.ambienteDaAtividade?.repositorios.length) {
     await esperarAmbiente(a.pasta)
     const noAr = previewDePe(a.pasta)
-    if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') return `\n\n**Preview:** [abrir o sistema desta branch](${noAr.url}) — pelo túnel da plataforma; cai quando você responder.`
+    if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') return `\n\n**Preview:** [abrir o sistema desta branch](${urlDoPreviewParaOCartao(noAr.url)}) — pelo túnel da plataforma; cai quando você responder.`
   }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return `\n\n**Preview:** não subiu — o repositório "${config.repositorio}" do preview.json não existe neste projeto`
@@ -6428,7 +6439,7 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
   const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
   if (!r.ok) return `\n\n**Preview:** não subiu — ${r.motivo} (log: \`${join(a.pasta, 'preview.log')}\`)`
   const horas = Math.round(r.preview.ttlMin / 60)
-  return `\n\n**Preview:** [abrir o sistema desta branch](${r.preview.url}) — pelo túnel da plataforma; cai quando você responder (ou em ${horas} h).`
+  return `\n\n**Preview:** [abrir o sistema desta branch](${urlDoPreviewParaOCartao(r.preview.url)}) — pelo túnel da plataforma; cai quando você responder (ou em ${horas} h).`
 }
 
 /**
@@ -6590,6 +6601,24 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
     },
     ...(config?.apiDoAmbiente ? { config: config.apiDoAmbiente } : {})
   }).catch((err): ResultadoDoEnsaio => ({ resultado: null, linha: `(ensaio de API: erro interno, nada foi conferido: ${String(err).slice(0, 160)})`, rotas: 0, verde: null }))
+}
+
+/**
+ * 15/11 (rodada 2 da REIN, item 2): no ok do plano o ambiente sobe em segundo plano com a árvore de agora (a base). A 1ª subida levou 308 s
+ * (dump do banco + build) contra 35 s do reinício com a cópia reaproveitada; assim a fase de código ok depois disso faz reinício, não subida do
+ * zero. Não bloqueia nada: falha vira só o registro `caiu` (com o motivo) e um evento no diário. Projeto sem `ambienteDaAtividade` não faz nada.
+ */
+function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade): void {
+  try {
+    const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
+    if (!cobertos?.length) return
+    void ambienteDaSessao(opts)
+      .subirAgora(a)
+      .then((r) => opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(r.ok ? {} : { motivo: r.motivo.slice(0, 200) }) }))
+      .catch(() => {})
+  } catch {
+    // o ambiente é conforto: nunca derruba o ok do plano
+  }
 }
 
 /** Entrega à QA: o ambiente reinicia no código final (e grava a foto dele) quando o projeto declarou o ambiente e a atividade tocou um repositório coberto. */
@@ -6901,6 +6930,10 @@ function temSuiteNoRepositorio(opts: OpcoesArquiteta, atividades: AtividadeServi
   return comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta).length > 0
 }
 
+/** 15/11 (rodada 2 da REIN, item 3): a suíte inteira não roda duas vezes na mesma árvore da mesma atividade (ver `suiteDaArvore.ts`). */
+const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS) })
+const rodarSuiteDaArvore = (slug: string, pasta: string, comando: string) => SUITE_DA_ARVORE.rodar(slug, pasta, comando)
+
 /** As suítes adiantadas na entrega à QA, por atividade: o merge espera por elas antes de decidir se precisa rodar de novo. */
 const SUITES_ADIANTADAS = new Map<string, Promise<void>[]>()
 
@@ -6917,15 +6950,15 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
     const pasta = repo?.pasta ?? opts.projeto.pasta
     const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
     if (!comando) continue
-    const iniciadaEm = new Date().toISOString()
-    const inicio = Date.now()
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true })
-    const p = executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
-      .then(({ saida, codigo }) => {
-        const ms = Date.now() - inicio
+    const p = rodarSuiteDaArvore(a.slug, pasta, comando)
+      .then(({ saida, codigo, ms, iniciadaEm, compartilhada }) => {
         if (atividades.obterAtiva()?.slug !== a.slug) return
+        // Medida compartilhada: quem a rodou já a registrou (a mesma hora de início); registrar de novo só duplicaria.
+        const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
+        if (compartilhada && jaRegistrada) return
         atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
-        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...(compartilhada ? { compartilhada: true } : {}) })
       })
       .catch(() => undefined)
     SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
@@ -6946,13 +6979,12 @@ function iniciarSuitesInteiras(
     const comando = comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta)[0]
     if (!comando) return []
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
-    const inicio = Date.now()
     return [
-      executarBruto(repo?.pasta ?? opts.projeto.pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS).then(({ saida, codigo }) => ({
+      rodarSuiteDaArvore(a.slug, repo?.pasta ?? opts.projeto.pasta, comando).then(({ saida, codigo, ms }) => ({
         repositorio: nome,
         comando,
         codigo,
-        ms: Date.now() - inicio,
+        ms,
         resumo: saida.split('\n').slice(-20).join('\n'),
         vermelhos: vermelhosDaSaida(saida),
         falharam: quantosFalharam(saida)
@@ -7012,10 +7044,8 @@ async function mergeComOkDoJean(
     let medida = suiteJaMedida(atividades.obterAtiva() ?? a, nome, velha.ultimas[nome] ?? '')
     const reaproveitada = !!medida
     if (!medida) {
-      const inicio = Date.now()
       opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
-      const { saida, codigo } = await executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS)
-      const ms = Date.now() - inicio
+      const { saida, codigo, ms } = await rodarSuiteDaArvore(a.slug, pasta, comando)
       const resumo = saida.split('\n').slice(-20).join('\n')
       atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
       opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
@@ -7117,7 +7147,8 @@ async function mergeComOkDoJean(
     aPublicarNaHomologacao.map((p) => {
       const ficha = fichaDoAmbiente(opts, p.ambiente)
       return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
-    })
+    }),
+    depoisDoMerge.length > 0
   )
   const blocoNoAr = noArNosAmbientesDeTeste(opts, atividades, a, plano.alvos.map((m) => m.base), aPublicarNaHomologacao.map((p) => p.ambiente))
   // 11/11 (F4): a suíte vermelha aceita sozinha (os vermelhos que o Jean já tinha aceitado) aparece no cartão, para ele ver o que passou.
@@ -9214,7 +9245,7 @@ export function criarFerramentasArquiteta(
       const comandosEmCurso: Promise<ResultadoDeVerificacao[]> = (baseDaVerificacao || areasDaFase.length) && comandosDeVerificacao.length ? rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao) : Promise.resolve([])
       const [dosComandos, ensaio] = await Promise.all([comandosEmCurso, ensaioEmCurso])
       const linhaDoEnsaio = ensaio.resultado || temRotasDeEnsaio ? ensaio.linha : ''
-      if (linhaDoEnsaio) opts.emitir({ event: 'ensaio-da-fase', numero, verde: ensaio.verde, rotas: ensaio.rotas, linha: ensaio.linha.slice(0, 300) })
+      if (linhaDoEnsaio) opts.emitir({ event: 'ensaio-da-fase', numero, verde: ensaio.verde, ...(ensaio.adiado ? { adiado: true } : {}), rotas: ensaio.rotas, linha: ensaio.linha.slice(0, 300) })
       if (baseDaVerificacao || areasDaFase.length || ensaio.resultado) {
         const depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
         const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
@@ -10191,7 +10222,14 @@ export function criarFerramentasArquiteta(
         'aprovar_plano',
         'Leva o plano ao Jean e ESPERA — a chamada fica parada até ele responder, quanto tempo for preciso (pode ser horas). É a única forma de sair de "aguardando-ok". A resposta dele volta aqui: aprovada, a atividade passa a "executando"; recusada, você revisa com definir_fases e chama de novo. O que declarar no campo `decisoes`, e por que a recusa pode significar voltar ao discovery: item 3 do seu contrato. Se a SPEC veio da PO com o contrato a confirmar (projeto com vários repositórios), rode procurar_consumidores e declare o campo `contrato` completo AQUI: sem ele a chamada é recusada. Recusa também o critério de API cuja linha "ensaio: <MÉTODO> <rota> → <status>" do comoProvar não bate com uma chamada (chamar_api ou ler_legado) feita nesta atividade.',
         esquemaAprovarPlano(camposDosGates),
-        (args) => aprovarPlano(ganchosDosGates, args)
+        async (args) => {
+          const antes = atividades.obterAtiva()?.estado
+          const r = await aprovarPlano(ganchosDosGates, args)
+          // 15/11 (rodada 2 da REIN, item 2): plano aprovado = o ambiente começa a subir já, para o dump do banco e o build existirem na 1ª fase de código.
+          const depois = atividades.obterAtiva()
+          if (antes === 'aguardando-ok' && depois?.estado === 'executando' && !r.isError) preAquecerAmbienteNoOkDoPlano(opts, depois)
+          return r
+        }
       ),
 
       tool(
@@ -10987,7 +11025,9 @@ ${saida.value.resultado}`
         {},
         async () => {
           const a = atividades.obterAtiva()
-          const registradas = atividades.listarRegistradas()
+          // 15/11 (rodada 2 da REIN, item 5): numa rodada de teste, a registrada nascida depois do fim do mundo não existe para a sessão.
+          const posterioresDoMundo = new Set(rodadasEscondidasDaSessao(opts)?.posteriores ?? [])
+          const registradas = atividades.listarRegistradas().filter((r) => !posterioresDoMundo.has(r.slug))
           // A mesma separação da conclusão, e aqui ela pesa ainda mais: esta é a
           // ferramenta pela qual toda sessão começa, inclusive a que o vigia
           // retomou. Uma sessão que nasce depois de a anterior ter fechado o
@@ -11939,6 +11979,10 @@ ${saida.value.resultado}`
           // 15/11 (avaliação de 14/11, 5.2/I1): o modo cru roda os comandos sem modelo, então o filtro é mais estreito que o do modo normal
           // (lista curta de programas, sem encadeamento para shell, sem teste) e o envelope do observador decide por cima — segredo e
           // arquivo protegido continuam barrados. Tudo isto ANTES de rodar qualquer comando da lista: um recusado não deixa os outros rodarem.
+          // 15/11 (rodada 2 da REIN, item 5): numa rodada de teste, comando que cita a pasta de atividade de depois do fim do mundo (ou de outra
+          // rodada da referência) é recusado antes de rodar, no modo cru e no do observador.
+          const recusaDoMundo = recusaDoMundoDaRodada(comandos, rodadasEscondidasDaSessao(opts))
+          if (recusaDoMundo) return erro(`Recusado: ${recusaDoMundo} Nada da lista rodou.`)
           if (cru) {
             const raizesDoCru = [pastaAlvo, opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta), join(opts.home, 'atividades'), join(opts.home, 'backlog')]
             for (const [i, comando] of comandos.entries()) {
