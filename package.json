@@ -100,6 +100,7 @@
     "test:historiador": "node scripts/testar-historiador.mjs",
     "test:documentador": "node scripts/testar-documentador.mjs",
     "test:conversa-projeto": "node scripts/testar-conversa-projeto.mjs",
+    "test:memoria-do-projeto": "node scripts/testar-memoria-do-projeto.mjs",
     "test:indice": "node scripts/testar-indice.mjs",
     "test:juiz": "node scripts/testar-juiz.mjs",
     "test:sessao-por-atividade": "node scripts/testar-sessao-por-atividade.mjs",
