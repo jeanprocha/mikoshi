@@ -322,12 +322,20 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
       const m = p.aposMerge as Record<string, unknown> | null
       const onde2 = `${onde}.aposMerge`
       if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Error(`${onde2} precisa ser um objeto com "passos" e "conferir"`)
+      // 15/11 (ajuste final da 3b): `repositorio` do item tem de ser um dos que o ambiente serve; senão o filtro por mergeado nunca o pegaria (erro de digitação some em silêncio).
+      const servidos = Array.isArray(p.repositorios) ? (p.repositorios as unknown[]).filter((x): x is string => typeof x === 'string').map((x) => x.trim()) : []
+      const repoDe = (o: Record<string, unknown>, rotulo: string): { repositorio?: string } => {
+        if (o.repositorio === undefined) return {}
+        const r = typeof o.repositorio === 'string' ? o.repositorio.trim() : ''
+        if (!r || !servidos.includes(r)) throw new Error(`${rotulo}.repositorio "${String(o.repositorio)}" não é um dos \`publicacao.repositorios\` (${servidos.join(', ') || 'nenhum declarado'})`)
+        return { repositorio: r }
+      }
       const passosDe = (lista: unknown, campo: string): PassoDaFichaAposOMerge[] => {
         if (!Array.isArray(lista) || !lista.length) throw new Error(`${onde2}.${campo} precisa ser uma lista de passos (ao menos um)`)
         return lista.map((x, i) => {
           const o = x as Record<string, unknown> | null
-          if (o && o.tipo === 'comando' && typeof o.comando === 'string' && o.comando.trim()) return { tipo: 'comando' as const, comando: o.comando }
-          if (o && o.tipo === 'enviar' && typeof o.origem === 'string' && o.origem.trim() && typeof o.destino === 'string' && o.destino.trim()) return { tipo: 'enviar' as const, origem: o.origem, destino: o.destino }
+          if (o && o.tipo === 'comando' && typeof o.comando === 'string' && o.comando.trim()) return { tipo: 'comando' as const, comando: o.comando, ...repoDe(o, `${onde2}.${campo}[${i}]`) }
+          if (o && o.tipo === 'enviar' && typeof o.origem === 'string' && o.origem.trim() && typeof o.destino === 'string' && o.destino.trim()) return { tipo: 'enviar' as const, origem: o.origem, destino: o.destino, ...repoDe(o, `${onde2}.${campo}[${i}]`) }
           throw new Error(`${onde2}.${campo}[${i}] precisa ser {tipo:'comando', comando} ou {tipo:'enviar', origem, destino}`)
         })
       }
@@ -335,6 +343,7 @@ function validarAmbiente(caminho: string, nome: string, valor: unknown): Ambient
       if (!Array.isArray(conferir) || conferir.some((c) => !c || typeof c !== 'object' || (typeof (c as Record<string, unknown>).comando !== 'string' && typeof (c as Record<string, unknown>).url !== 'string'))) {
         throw new Error(`${onde2}.conferir precisa ser uma lista de conferências, cada uma com "comando" ou "url"`)
       }
+      ;(conferir as Record<string, unknown>[]).forEach((c, i) => repoDe(c, `${onde2}.conferir[${i}]`))
       aposMerge = { passos: passosDe(m.passos, 'passos'), conferir: conferir as ConferenciaDaFichaAposOMerge[], ...(m.voltar !== undefined ? { voltar: passosDe(m.voltar, 'voltar') } : {}) }
     }
     publicacao = {

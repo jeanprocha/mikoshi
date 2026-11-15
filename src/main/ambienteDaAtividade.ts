@@ -347,8 +347,8 @@ export function textoDaVoltaDoTeste(args: { nome: string; base: string; publicaN
 export type RepositorioMergeado ={ repositorio: string; base: string; sha: string }
 export type PublicacaoDaHomologacao = { ambiente: string; repositorios: RepositorioMergeado[] }
 
-type PassoDaFicha = { tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }
-type ConferenciaDaFicha = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean }
+type PassoDaFicha = ({ tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }) & { repositorio?: string }
+type ConferenciaDaFicha = { comando?: string; url?: string; esperado_texto?: string; esperado_status?: number; esperado_vazio?: boolean; repositorio?: string }
 export type FichaDaPublicacaoPosMerge = {
   publicaNoOkDoPlano?: boolean
   publicacao?: { repositorios?: readonly string[]; build?: Readonly<Record<string, string>>; aposMerge?: { passos: PassoDaFicha[]; conferir: ConferenciaDaFicha[]; voltar?: PassoDaFicha[] } }
@@ -413,10 +413,12 @@ export function planoDePublicarDepoisDoMerge(p: PublicacaoDaHomologacao, ficha: 
     const comando = ficha?.publicacao?.build?.[r.repositorio]
     return comando ? [{ tipo: 'build' as const, repositorio: r.repositorio, comando }] : []
   })
+  // 15/11 (ajuste final da 3b): item com `repositorio` só entra se esse repositório está no merge (o `repositorio` não segue para o plano); sem o campo vale sempre.
+  const vale = (x: { repositorio?: string }): boolean => !x.repositorio || p.repositorios.some((r) => r.repositorio === x.repositorio)
   const passo = (x: PassoDaFicha): PassoDaPublicacaoPosMerge => (x.tipo === 'comando' ? { tipo: 'comando', comando: trocar(x.comando) } : { tipo: 'enviar', origem: trocar(x.origem), destino: trocar(x.destino) })
-  const passos = [...builds, ...decl.passos.map(passo)]
-  const conferir = decl.conferir.map((c) => ({ ...c, ...(c.comando ? { comando: trocar(c.comando) } : {}), ...(c.url ? { url: trocar(c.url) } : {}), ...(c.esperado_texto ? { esperado_texto: trocar(c.esperado_texto) } : {}) }))
-  const voltar = decl.voltar?.map(passo)
+  const passos = [...builds, ...decl.passos.filter(vale).map(passo)]
+  const conferir = decl.conferir.filter(vale).map(({ repositorio: _r, ...c }) => ({ ...c, ...(c.comando ? { comando: trocar(c.comando) } : {}), ...(c.url ? { url: trocar(c.url) } : {}), ...(c.esperado_texto ? { esperado_texto: trocar(c.esperado_texto) } : {}) }))
+  const voltar = decl.voltar?.filter(vale).map(passo)
   if (problemas.length) return { ok: false, motivo: `a ficha de "${p.ambiente}" usa ${[...new Set(problemas)].join(', ')} em \`publicacao.aposMerge\`, e o merge não tem esse repositório (ou há mais de um e o texto não diz qual: use \`{sha7:Repo}\`)` }
   const lista = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` (${r.sha.slice(0, 7)})`).join(', ')
   const porque = `Ok do merge: publico em ${p.ambiente} a partir da base mergeada — ${lista}. Build, envio, troca por pasta e conferência da ficha; falhando, o ambiente volta pelo backup da troca e fica registrado fora da base.`

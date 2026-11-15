@@ -477,6 +477,58 @@ console.log('\n(8) etapa 3b: a publicação na homologação depois do merge, pe
   }
   ok('passo mal formado na ficha: erro claro, nada de plano torto', /aposMerge\.passos\[0\]/.test(recusou), recusou)
 
+  // --- 15/11 (ajuste final da 3b): `repositorio` por item — atividade só do Web não envia as pastas da Api
+  const porRepo = {
+    passos: [
+      { tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/srv/api/app.novo', repositorio: 'Ctrle7Api' },
+      { tipo: 'comando', comando: 'mv /srv/api/app.novo /srv/api/app', repositorio: 'Ctrle7Api' },
+      { tipo: 'enviar', origem: 'Ctrle7Web/dist', destino: '/srv/web/6.6.0.novo', repositorio: 'Ctrle7Web' },
+      { tipo: 'comando', comando: 'echo sempre' }
+    ],
+    conferir: [
+      { comando: 'cat /srv/api/COMMIT.txt', esperado_texto: '{sha7:Ctrle7Api}', repositorio: 'Ctrle7Api' },
+      { comando: 'test -f /srv/web/6.6.0/index.html', repositorio: 'Ctrle7Web' },
+      { url: 'https://h/versao', esperado_status: 200 }
+    ],
+    voltar: [{ tipo: 'comando', comando: 'mv /srv/api/app.pub /srv/api/app', repositorio: 'Ctrle7Api' }]
+  }
+  const fichaRepo = { publicacao: { repositorios: ['Ctrle7Api', 'Ctrle7Web'], build: { Ctrle7Web: 'npm run build' }, aposMerge: porRepo } }
+  const soWeb = M.planoDePublicarDepoisDoMerge({ ambiente: 'homologacao', repositorios: [mergeados[1]] }, fichaRepo)
+  ok('só o Web mergeado: só os passos do Web e os sem `repositorio` (build + envio do Web + echo)', soWeb.ok && soWeb.plano.passos.length === 3 && soWeb.plano.passos[0].tipo === 'build' && soWeb.plano.passos[1].origem === 'Ctrle7Web/dist' && soWeb.plano.passos[2].comando === 'echo sempre', JSON.stringify(soWeb))
+  ok('...as conferências do Api saem, e `{sha7:Ctrle7Api}` não recusa o plano; a do Web e a sem campo ficam', soWeb.ok && soWeb.plano.conferir.length === 2 && soWeb.plano.conferir[0].comando.includes('index.html') && soWeb.plano.conferir[1].url === 'https://h/versao')
+  ok('...o `voltar` do Api também sai (nenhum `mv` da Api num merge só do Web)', soWeb.ok && soWeb.plano.voltar === undefined)
+  ok('...e o campo `repositorio` não vai para o plano', soWeb.ok && soWeb.plano.passos.filter((x) => x.tipo !== 'build').every((x) => !('repositorio' in x)) && soWeb.plano.conferir.every((x) => !('repositorio' in x)))
+  const osDois = M.planoDePublicarDepoisDoMerge({ ambiente: 'homologacao', repositorios: [mergeados[0], mergeados[1]] }, fichaRepo)
+  ok('os dois mergeados: todos os passos (build + 4), as 3 conferências e a volta', osDois.ok && osDois.plano.passos.length === 5 && osDois.plano.conferir.length === 3 && osDois.plano.conferir[0].esperado_texto === SHA_API.slice(0, 7) && osDois.plano.voltar?.length === 1, JSON.stringify(osDois))
+  const soApi = M.planoDePublicarDepoisDoMerge({ ambiente: 'homologacao', repositorios: [mergeados[0]] }, fichaRepo)
+  ok('só a Api mergeada: sem build e sem passo do Web', soApi.ok && soApi.plano.passos.every((x) => x.tipo !== 'build' && !String(x.origem ?? '').startsWith('Ctrle7Web')) && soApi.plano.passos.length === 3)
+  const fichaDeRepo = (aposMergeDaFicha, repositorios = ['Ctrle7Api', 'Ctrle7Web']) => ({ homologacao: { host: 'h', pasta: '/srv', branchBase: '6.6.0.1', publicacao: { receita: ['a'], repositorios, aposMerge: aposMergeDaFicha } } })
+  gravaFicha(fichaDeRepo(porRepo))
+  const lidaRepo = AM.lerAmbientes(projeto)
+  ok('a ficha com `repositorio` nos itens é lida e o campo se mantém', lidaRepo.homologacao.publicacao.aposMerge.passos[2].repositorio === 'Ctrle7Web' && lidaRepo.homologacao.publicacao.aposMerge.conferir[0].repositorio === 'Ctrle7Api' && lidaRepo.homologacao.publicacao.aposMerge.voltar[0].repositorio === 'Ctrle7Api')
+  for (const [onde3, ficha] of [
+    ['passos[0]', { ...porRepo, passos: [{ tipo: 'comando', comando: 'x', repositorio: 'Outro' }] }],
+    ['conferir[0]', { passos: porRepo.passos, conferir: [{ comando: 'x', repositorio: 'Outro' }] }],
+    ['voltar[0]', { ...porRepo, voltar: [{ tipo: 'comando', comando: 'x', repositorio: 'Outro' }] }]
+  ]) {
+    gravaFicha(fichaDeRepo(ficha))
+    let erro = ''
+    try {
+      AM.lerAmbientes(projeto)
+    } catch (e) {
+      erro = String(e.message)
+    }
+    ok(`\`repositorio\` desconhecido em ${onde3}: recusado na leitura, com o nome do campo`, erro.includes(`aposMerge.${onde3}.repositorio`) && erro.includes('Outro'), erro)
+  }
+  gravaFicha(fichaDeRepo(porRepo, ['Ctrle7Web']))
+  let semLista = ''
+  try {
+    AM.lerAmbientes(projeto)
+  } catch (e) {
+    semLista = String(e.message)
+  }
+  ok('`repositorio` fora de `publicacao.repositorios` (a lista do ambiente não o inclui): recusado', /Ctrle7Api/.test(semLista), semLista)
+
   // --- a fiação em arquiteta.ts
   const arq = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   ok('o concluir publica a homologação depois do merge e depois da volta do teste05', arq.includes('publicarNaHomologacao?: PublicacaoDaHomologacao[]') && arq.indexOf('planoDeVoltarParaABase(p)') < arq.indexOf('publicarHomologacaoDepoisDoMerge(p)', arq.indexOf('planoDeVoltarParaABase(p)')))
