@@ -16,6 +16,8 @@
  *  (3) `etapa` com `sha` (rodada com commit): a branch nasce no commit, sem diff por cima.
  *  (4) árvore suja num clone: recusa e desfaz o que já tinha feito (pasta e branch do outro clone).
  *  (5) `diffDoRepositorio` (puro) e `gravarInstantaneo`/`repositoriosDoInstantaneo` da ponte sobre os clones reais.
+ *  (7) `fechar` (rodada 3 da REIN, 15/11): recusa sem --slug, atividade que não é de teste, sessão tmux de pé e slug inexistente; --seco e o fechamento
+ *      chamam a função da ponte com o projeto, o motivo, o jsonl e o cartão da chave certa (o fechamento em si: testar-lote-1511.mjs, caso 26).
  *  (6) `listar` e `comparar` (o `medir --contra` quando as pastas existem; os medicao.json lado a lado quando não).
  */
 import { execFileSync } from 'node:child_process'
@@ -288,6 +290,48 @@ try {
     conferir('comparar sem a pasta de uma das rodadas (a 0 reconstruída, uma atividade apagada): os medicao.json lado a lado, com o placar', c2.codigo === 0 && c2.saida.startsWith('rodada 1 × rodada 2') && c2.saida.includes('custo total') && /US\$ 3[.,]00/.test(c2.saida) && /US\$ 6[.,]00/.test(c2.saida) && c2.saida.includes('placar do gabarito') && c2.saida.includes('1 de 1'), `${c2.erro ?? ''}\n${c2.saida.slice(0, 800)}`)
     conferir('comparar com rodada inexistente recusa; listar sem --referencia recusa', (await rodarCli(['comparar', '--referencia', 'ref-lab', '--a', '1', '--b', '7'])).erro?.includes('rodada 7 não existe') && (await rodarCli(['listar'])).erro?.includes('--referencia'))
     conferir('ajuda: sem comando sai 2 com a ajuda; "ajuda" sai 0', (await rodarCli([])).codigo === 2 && (await rodarCli(['ajuda'])).codigo === 0 && saida.includes('npm run teste --'))
+  }
+
+  // =========================================================================
+  console.log('\n(7) fechar: a rodada travada fecha na VPS (ambiente e dependências falsos; o fechamento de verdade está em testar-lote-1511.mjs, caso 26)')
+  // =========================================================================
+  {
+    const chamadas = []
+    const fecharFalso = async (params) => {
+      chamadas.push(params)
+      return { ok: true, linhas: [params.seco ? '[seco] faria tudo' : '- fechou'], pasta: join(home, 'backlog', params.slug) }
+    }
+    const rodar = async (argv, { tmux = false } = {}) => {
+      saida = ''
+      try {
+        const codigo = await cli.executar(argv, { ...ctx, tmuxVivo: (nome) => (tmux ? nome === 'mikoshi-arq-lab' : false), carregarParaFechar: async () => ({ fecharRodada: fecharFalso, svc: {}, ferramentas: {}, derrubarAmbiente: null }) })
+        return { codigo, saida, erro: null }
+      } catch (err) {
+        return { codigo: 2, saida, erro: String(err?.message || err) }
+      }
+    }
+    const criar = (slug, extra = {}) => {
+      const pasta = join(home, 'atividades', slug)
+      mkdirSync(pasta, { recursive: true })
+      writeFileSync(join(pasta, 'atividade.json'), JSON.stringify({ apelido: 'lab', slug, estado: 'revisao', ...extra }), 'utf8')
+    }
+    writeFileSync(join(base, 'sessoes', 'arq-lab.pedido.json'), `${JSON.stringify({ cmd: 'iniciar', pedidoBase64: 'eA==', projeto: PROJETO, home })}\n`, 'utf8')
+    criar('lab-travada-teste-3', { teste: { referencia: 'ref-lab', rodada: 3, regua: join(home, 'regua', 'ref-lab', 'rodada-3') } })
+    criar('lab-de-verdade')
+
+    conferir('sem --slug: recusa', (await rodar(['fechar'])).erro?.includes('--slug'))
+    const naoTeste = await rodar(['fechar', '--slug', 'lab-de-verdade'])
+    conferir('atividade que não é de teste: recusa, sem tocar em nada', naoTeste.erro?.includes('não é uma atividade de teste') && chamadas.length === 0, naoTeste.erro)
+    const comTmux = await rodar(['fechar', '--slug', 'lab-travada-teste-3'], { tmux: true })
+    conferir('sessão tmux da ponte (mikoshi-arq-lab) de pé: recusa e diz como parar, sem tocar em nada', comTmux.erro?.includes('mikoshi-arq-lab') && comTmux.erro.includes('está de pé') && chamadas.length === 0, comTmux.erro)
+    const inexistente = await rodar(['fechar', '--slug', 'lab-nao-existe'])
+    conferir('slug que não existe em atividades/ nem em backlog/: recusa', inexistente.erro?.includes('não achei'), inexistente.erro)
+    const seco = await rodar(['fechar', '--slug', 'lab-travada-teste-3', '--motivo', 'travou no push', '--seco'])
+    conferir('--seco passa seco: true e o motivo à função de fechar; a saída diz "(seco)"', seco.codigo === 0 && chamadas.length === 1 && chamadas[0].seco === true && chamadas[0].motivo === 'travou no push' && seco.saida.includes('Fechar (seco)') && !seco.saida.includes('Rodada fechada'), `${seco.erro ?? ''}\n${seco.saida}`)
+    const real = await rodar(['fechar', '--slug', 'lab-travada-teste-3'])
+    conferir('sem --seco: fecha com o projeto do pedido da sessão, o jsonl e o cartão da chave arq-lab, motivo padrão, e avisa que as branches ficam locais', real.codigo === 0 && chamadas.length === 2 && chamadas[1].seco === false && chamadas[1].projeto.pasta === projRaiz && chamadas[1].motivo === 'rodada travada' && chamadas[1].jsonlDaSessao.endsWith('arq-lab.jsonl') && chamadas[1].arquivoDaPergunta.endsWith('arq-lab.pergunta.json') && real.saida.includes('sem push'), `${real.erro ?? ''}\n${real.saida}`)
+    conferir('a ajuda lista o fechar', (await rodarCli(['ajuda'])).codigo === 0 && saida.includes('fechar   --slug'))
+    apagarVivas()
   }
 } finally {
   try {

@@ -108,6 +108,24 @@ export function faseDisparaAmbiente(
   return faseTocaRepositorioCoberto(cobertos, daFase, contexto.tocadosPelaAtividade)
 }
 
+/**
+ * 15/11 (rodada 3 da REIN, item 3): por que a fase NÃO dispara o ambiente, ou `null` se dispara. São dois motivos, e o texto único antigo
+ * ("não é de código num repositório que o ambiente cobre") saiu para a fase 3 da Api, coberta, numa volta em que o dev só escreveu o teste:
+ * o repositório era coberto, o que faltava era código.
+ */
+export function motivoDeNaoDispararAmbiente(
+  cobertos: readonly string[] | undefined,
+  fase: Parameters<typeof ehFaseDeCodigoOk>[0] & { repositorio?: string },
+  contexto: { multi: boolean; nomeDaPasta: string; tocadosPelaAtividade: readonly string[] }
+): string | null {
+  if (faseDisparaAmbiente(cobertos, fase, contexto)) return null
+  const daFase = fase.repositorio ?? (contexto.multi ? undefined : contexto.nomeDaPasta)
+  if (cobertos?.length && faseTocaRepositorioCoberto(cobertos, daFase, contexto.tocadosPelaAtividade)) {
+    return 'esta volta só mexeu em teste (ou não mudou código): sem ensaio'
+  }
+  return 'fase de repositório que o ambiente não cobre: sem ensaio'
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------------
 // Etapa 3a (15/11): nos repositórios COBERTOS o ambiente da atividade é o lugar da prova. O plano não tem publicação na homologação
 // nem build, a entrega à QA exige o ambiente de pé, a QA prova sempre nele e o veredito fica amarrado à foto. A publicação na

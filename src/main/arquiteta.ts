@@ -74,7 +74,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type RepoParaOPreview } from './preview'
 import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -4004,7 +4004,7 @@ function branchesDaAtividadeParaProva(atividades: AtividadeService): string[] {
  */
 function rodadasEscondidasDaSessao(opts: OpcoesArquiteta): ReturnType<typeof rodadasEscondidas> {
   try {
-    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync })
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste)
   } catch {
     return null
   }
@@ -4012,7 +4012,7 @@ function rodadasEscondidasDaSessao(opts: OpcoesArquiteta): ReturnType<typeof rod
 
 function pastasEscondidasNoTeste(opts: OpcoesArquiteta): string[] {
   try {
-    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync })?.pastas ?? []
+    return rodadasEscondidas(opts.home, opts.projeto.apelido, { existsSync, readFileSync, readdirSync }, opts.teste)?.pastas ?? []
   } catch {
     return []
   }
@@ -5737,9 +5737,12 @@ function remotoAzure(pasta: string): boolean {
  * publicação que falha bloqueia a conclusão (aqui o silêncio custaria um
  * repositório sem a metade do trabalho).
  */
-function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: boolean; texto: string } {
+export function publicarPorRepositorio(opts: OpcoesArquiteta, a: Atividade): { ok: boolean; texto: string } {
   const itens = repositoriosComBranch(opts, a)
   if (!itens.length) return { ok: true, texto: '' }
+  // 15/11 (rodada 3 da REIN): rodada de teste nunca publica. Os `git push` do concluir_atividade foram recusados (non-fast-forward) porque as
+  // rodadas 0 e 1 já tinham deixado a branch no Azure da REIN, e a Arquiteta entrou num laço de cartões. A branch fica só no clone da VPS.
+  if (a.teste) return { ok: true, texto: itens.map(({ repo, branch }) => `- ${repo.nome}: \`${branch}\` — rodada de teste, só no clone da VPS (sem push)`).join('\n') }
   const linhas: string[] = []
   let ok = true
   for (const { repo, branch } of itens) {
@@ -6511,6 +6514,22 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
   return x
 }
 
+/**
+ * 15/11 (rodada 3 da REIN): derruba o ambiente de uma atividade SEM sessão da Arquiteta (o `npm run teste -- fechar` de uma rodada travada,
+ * na VPS): o mesmo caminho do fim de qualquer atividade — para o preview, apaga a cópia do banco e a `preview-cache` e marca `encerrado`.
+ */
+export async function derrubarAmbienteDaAtividade(pastaDaAtividade: string): Promise<void> {
+  const ambiente = criarAmbienteDaAtividade<{ pasta: string; slug: string }>({
+    subir: async () => ({ ok: false, motivo: 'só derruba' }),
+    derrubar: (pasta) => {
+      esquecerSessaoDoPreview(pasta)
+      return derrubarPreview(pasta)
+    },
+    limparCache: apagarCacheDaAtividade
+  })
+  await ambiente.fechar(pastaDaAtividade)
+}
+
 /** O subidor de verdade do ambiente: derruba o de outra atividade, liga a VPN do projeto e sobe sobre a árvore de trabalho. Nunca lança. */
 async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Promise<ResultadoDaSubida> {
   let config: ReturnType<typeof lerConfigPreview>
@@ -6586,7 +6605,7 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
   else {
     try {
       const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
-      if (!faseDisparaAmbiente(cobertos, { ...fase, estado: 'ok' }, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados })) semEnsaio = 'esta fase não é de código num repositório que o ambiente cobre: sem ensaio'
+      semEnsaio = motivoDeNaoDispararAmbiente(cobertos, { ...fase, estado: 'ok' }, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados }) ?? undefined
     } catch (err) {
       semEnsaio = `não consegui saber se a fase toca repositório coberto (${String(err).slice(0, 120)}): sem ensaio`
     }
@@ -6792,7 +6811,7 @@ async function okDaConclusaoSemMerge(
 export const MENSAGEM_SEM_MERGE_NO_TESTE =
   'rodada de teste: sem merge (G30 §3 — teste nunca mergeia, mesmo com "aprovado" no cartão). A PONTE fecha a rodada agora: ' +
   'mede com `medir --gabarito`, grava MEDICAO.md e a régua, marca a atividade concluída com merge "nao-feito-teste" e a arquiva; ' +
-  'as branches ficam publicadas como referência. NÃO chame concluir_atividade de novo nem cancele: encerre o turno.'
+  'as branches ficam só nos clones da VPS, sem push. NÃO chame concluir_atividade de novo nem cancele: encerre o turno.'
 
 /**
  * G30 §3: a marca de teste entra na atividade logo depois de `iniciar`/`assumir`, quando a sessão nasceu com `opts.teste`.
@@ -7185,7 +7204,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -7512,7 +7531,7 @@ function publicarCodigoDaAtividade(
   if (!commit.ok) return erro(`${onde}"git commit" falhou: ${commit.saida}`)
   const hash = git(alvo.pasta, ['rev-parse', '--short=9', 'HEAD'])
   const commitado = `${onde}commit ${hash.ok ? hash.saida : '?'} na branch \`${alvo.branch}\` (${lista.map((c) => `\`${c}\``).join(', ')})`
-  if (a.teste) return { ok: true, mensagem: `${commitado}. Rodada de teste: a branch fica LOCAL, nada vai ao remoto.` }
+  if (a.teste) return { ok: true, mensagem: `${commitado}. Rodada de teste: a branch fica LOCAL, nada vai ao remoto (nenhuma fase pode buscá-la no origin; a prova usa o clone e o ambiente da atividade).` }
   const push = git(alvo.pasta, ['push', '-u', 'origin', alvo.branch])
   if (!push.ok) return erro(`${commitado} — mas o push FALHOU: \`git push -u origin ${alvo.branch}\`: ${push.saida || '(sem saída)'}. Não repita sem saber a causa: pedir_triagem com esta saída.`)
   const sobra = arquivosModificados(alvo.pasta).filter((c) => dasFases.some((d) => mesmoArquivoDaFase(c, d)))
@@ -8078,7 +8097,9 @@ export function criarFerramentasArquiteta(
     antesDeArquivar: opts.copiarSessaoParaAtividade,
     // 15/11 (ambiente por atividade, etapa 3a): review antes da QA nos cobertos, e rodada nova da QA sem cartão quando o código coberto muda depois do veredito.
     cobertura: () => coberturaDoAmbienteDe(opts),
-    provasInvalidadas: (a) => provasInvalidadasDaAtividade(opts, a).ids
+    provasInvalidadas: (a) => provasInvalidadasDaAtividade(opts, a).ids,
+    // 15/11 (rodada 3 da REIN): as registradas de depois do corte não existem para a sessão de teste, nem antes de a atividade existir.
+    registradasEscondidas: () => new Set(rodadasEscondidasDaSessao(opts)?.posteriores ?? [])
   })
 
   // G.29: o papel desta perna. Ausente (ponte antiga, relançamento sem papéis) = a Arquiteta de sempre; é o `ator` de todo evento
@@ -8763,7 +8784,8 @@ export function criarFerramentasArquiteta(
             // PENDENCIAS-V3 1.1 (decisão AI, 28/10): rodada de teste não publica — a rodada 1 empurrou `…-teste-1` para o Azure da
             // Rein nos três repositórios. A branch fica local, como referência da rodada.
             if (a.teste) {
-              return texto(`rodada de teste: a branch \`${a.branch ?? branchPadraoDaAtividade(a.slug)}\` fica LOCAL, como referência da rodada — nada vai ao remoto. Siga para o fechamento.`)
+              // 15/11 (rodada 3 da REIN): agora RECUSA (antes era texto): a ferramenta só serve para publicar, e rodada de teste nunca faz push.
+              return erro(`rodada de teste: a branch \`${a.branch ?? branchPadraoDaAtividade(a.slug)}\` fica só no clone da VPS — teste não é evolução real e não deixa branch no remoto do cliente. Esta ferramenta só serve para publicar: não a chame; siga para o fechamento (concluir_atividade).`)
             }
             if (ehMultiRepo(opts.projeto)) {
               const p = publicarPorRepositorio(opts, a)
@@ -13409,6 +13431,9 @@ ${saida.value.resultado}`
             publicacao = `\n\n**Onde ficou:** branch \`${a.branch}\`, local no clone do projeto (sem ambiente, nada é publicado). Na sua fala de fechamento, diga isso ao Jean em palavras simples; não há merge nem ok a pedir.`
           } else if (a?.branch && semCommitAlemDaBase(opts.projeto.pasta, a.branch, branchBaseDaAtividade(opts, a))) {
             publicacao = `\n\n**Publicação:** \`${a.branch}\` sem commit além da base — não publicada.`
+          } else if (a?.branch && a.teste) {
+            // 15/11 (rodada 3 da REIN): rodada de teste não faz push (ver `publicarPorRepositorio`).
+            publicacao = `\n\n**Publicação:** rodada de teste — \`${a.branch}\` fica só no clone da VPS, sem push.`
           } else if (a?.branch) {
             const push = git(opts.projeto.pasta, ['push', '-u', 'origin', a.branch])
             publicacao = push.ok
@@ -13438,7 +13463,7 @@ ${saida.value.resultado}`
             : mergeComGate(opts)
               ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita, para_documentar, conferencia)
               : a.teste
-                ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); a branch fica publicada como referência.', linha: 'rodada de teste: sem merge' } as const)
+                ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); as branches ficam só nos clones da VPS, sem push.', linha: 'rodada de teste: sem merge' } as const)
                 : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
           if (!producaoVerificada.ok) {
             if (comGateDeMerge) atividades.voltarDoMerge()

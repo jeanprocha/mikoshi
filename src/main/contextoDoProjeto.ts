@@ -106,7 +106,17 @@ type AtividadeArquivada = { titulo: string; estado: string; quando: string; past
  * "últimas atividades" e do discovery da fechada recente, e as pastas delas (`~/regua/<referencia>`, `~/backlog/<slug>`,
  * `~/atividades/<slug>`) vão ao envelope dos subprocessos (`pastasEscondidas`), que recusa lê-las. Fora do modo teste: `null`.
  */
-export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[]; corte?: string; posteriores: string[] } | null {
+export function rodadasEscondidas(
+  home: string,
+  apelido: string,
+  fs: Fs,
+  /**
+   * 15/11 (rodada 3 da REIN): a marca de teste da SESSÃO (`pedido.json` → `teste`). Antes de a atividade existir não há `teste.corte` gravado nela, e a PO
+   * chamou `estado_da_atividade` às 18:24 e leu os títulos das registradas das rodadas 0 e 1 (a armadilha do gabarito). Sem atividade viva com marca,
+   * vale a da sessão — só se não há atividade de verdade em curso (a casca `recebida` do pedido não conta: é a que a PO vai transformar na atividade).
+   */
+  sessao?: { referencia?: string; corte?: string } | null
+): { referencia: string; slugAtual: string; slugs: string[]; pastas: string[]; corte?: string; posteriores: string[] } | null {
   const vivas = join(home, 'atividades')
   if (!fs.existsSync(vivas)) return null
   const lerJson = (p: string): Record<string, unknown> | null => {
@@ -123,11 +133,13 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
   let referencia: string | null = null
   let corte: string | undefined
   let slugAtual = ''
+  let haVivaSemMarca = false
   for (const nome of fs.readdirSync(vivas)) {
     if (!nome.startsWith(`${apelido}-`)) continue
     const a = lerJson(join(vivas, nome, 'atividade.json'))
     if (!a || (a.apelido !== undefined && a.apelido !== apelido) || a.estado === 'concluida' || a.estado === 'cancelada') continue
     const ref = referenciaDe(a)
+    if (!ref && a.estado !== 'recebida' && a.estado !== 'registrada') haVivaSemMarca = true
     if (ref) {
       referencia = ref
       slugAtual = nome
@@ -135,6 +147,10 @@ export function rodadasEscondidas(home: string, apelido: string, fs: Fs): { refe
       if (typeof c === 'string' && Number.isFinite(Date.parse(c))) corte = c
       break
     }
+  }
+  if (!referencia && sessao && !haVivaSemMarca && typeof sessao.referencia === 'string' && /^[\w.-]+$/.test(sessao.referencia)) {
+    referencia = sessao.referencia
+    if (typeof sessao.corte === 'string' && Number.isFinite(Date.parse(sessao.corte))) corte = sessao.corte
   }
   if (!referencia) return null
   const slugs = new Set<string>()

@@ -939,6 +939,15 @@ export function iniciarDocumentador({ home, emitir, modelo = MODELO_PADRAO, roda
   async function processarUmaConclusao(dados) {
     const pasta = pastaDaAtividade(dados)
     if (!pasta) throw new Error(`sem pasta para a atividade ${dados?.slug ?? '?'} (nem em atividades/ nem em backlog/)`)
+    // 15/11 (rodada 3 da REIN): rodada de teste não mergeia nem faz push — o documentador commitaria e empurraria na base do cliente.
+    try {
+      if (JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))?.teste) {
+        pulou(dados, null, 'rodada de teste: sem merge e sem push, nada se documenta na base')
+        return
+      }
+    } catch {
+      /* sem atividade.json legível: segue como antes */
+    }
     const caminho = join(pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR)
     if (!existsSync(caminho)) {
       pulou(dados, null, `sem observacoes/${ARQUIVO_PARA_DOCUMENTAR} na pasta da atividade`)

@@ -10,6 +10,7 @@
  *   npm run teste -- etapa --referencia <ref> --rodada <N> --desde <etapa> [--ate <etapa>] [--ritmo <ms>]
  *   npm run teste -- listar --referencia <ref>
  *   npm run teste -- comparar --referencia <ref> --a <N> --b <M>
+ *   npm run teste -- fechar --slug <slug> [--motivo <texto>] [--seco]
  *
  * `iniciar` grava `~/mikoshi-ponte/sessoes/arq-<apelido>.pedido.json` no MESMO formato que a web grava (`cmd`, `pedidoBase64`,
  * `mensagemJeanBase64`, `projeto`, `home`) mais `teste: { referencia, desde, ate, ritmoDoDubleMs }` — a ponte completa `rodada`
@@ -23,6 +24,11 @@
  * das fases aplicados por cima (num projeto com vários repositórios o diff traz os três com o prefixo do repositório: só os
  * blocos daquele repositório entram, com `-p2`; diff vazio para um repositório não é erro) — faz checkout dela e lança a
  * ponte, que decide a perna pelo estado em disco (G30 §7: "qualquer pasta num estado é um ponto de partida").
+ *
+ * `fechar` (15/11, rodada 3 da REIN) roda NA VPS e fecha uma rodada de teste travada do jeito que o fim da rodada da ponte fecharia
+ * (`fecharRodadaDeTesteTravada`, ponte/ponte-arquiteta.mjs): derruba o ambiente, marca `concluida` com `merge: 'nao-feito-teste'` e arquiva,
+ * devolve os clones à base (branches locais ficam), mede, grava MEDICAO.md/medicao.json e a linha da régua ("fechada à mão: <motivo>").
+ * Recusa se a sessão tmux da ponte do projeto está de pé ou se a atividade não é de teste; `--seco` só mostra o que faria.
  *
  * Teste seco: `npm run test:teste-regua` (HOME temporário, clones de laboratório, lançador falso).
  */
@@ -109,6 +115,8 @@ const AJUDA = `npm run teste -- <comando> [opções]
            (~/atividades/<slug>-teste-M), recria as branches nos clones e lança a ponte.
   listar   --referencia <ref>          as rodadas da régua, com o placar.
   comparar --referencia <ref> --a <N> --b <M>   o "medir --contra" entre duas rodadas.
+  fechar   --slug <slug> [--motivo <texto>] [--seco]
+           na VPS: fecha uma rodada de teste travada (ambiente, estado, clones, medição e régua). Recusa com a sessão da ponte de pé.
 
   --ate: ${ETAPAS_ATE.join(' | ')} (padrão merge = a rodada inteira). --ritmo: ms por cartão do dublê (padrão ${RITMO_PADRAO_DO_DUBLE_MS}).
 `
@@ -382,6 +390,82 @@ export async function etapa(op, ctx) {
   return 0
 }
 
+function tmuxVivo(nome) {
+  try {
+    execFileSync('tmux', ['has-session', '-t', nome], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * As dependências do `fechar` na VPS: a pasta da ponte (onde moram `ponte-arquiteta.mjs` e os bundles; no repositório, `ponte/`). O
+ * `ponte-arquiteta.mjs` liga o stdin ao importar (é um processo de sessão): o CLI o solta logo depois, para não ficar pendurado.
+ */
+async function carregarParaFechar(base, { home, projeto }) {
+  const dir = [base, resolve(AQUI, '..', 'ponte'), AQUI].find((d) => existsSync(join(d, 'ponte-arquiteta.mjs')))
+  if (!dir) throw new Error(`não achei ponte-arquiteta.mjs em ${base} nem em ponte/ — o fechar roda na VPS (ou com a ponte construída: npm run build:ponte)`)
+  const importar = (arquivo) => import(pathToFileURL(join(dir, arquivo)).href)
+  const ponte = await importar('ponte-arquiteta.mjs')
+  try {
+    process.stdin.destroy()
+  } catch {
+    // sem stdin para soltar
+  }
+  const arquiteta = await importar('arquiteta.bundle.mjs')
+  const agentes = await importar('agentes.bundle.mjs')
+  if (typeof agentes.AtividadeService !== 'function') throw new Error('agentes.bundle.mjs sem AtividadeService')
+  return {
+    fecharRodada: ponte.fecharRodadaDeTesteTravada,
+    svc: new agentes.AtividadeService({ home, projeto: { apelido: projeto.apelido, pasta: projeto.pasta }, aoMudar: () => {} }),
+    ferramentas: { devolverClonesABase: arquiteta.devolverClonesABase },
+    derrubarAmbiente: typeof arquiteta.derrubarAmbienteDaAtividade === 'function' ? arquiteta.derrubarAmbienteDaAtividade : null
+  }
+}
+
+export async function fechar(op, ctx) {
+  const { home, base, escrever } = ctx
+  const slug = op.slug
+  if (!slug || slug === true || !/^[\w.-]+$/.test(slug)) throw new Error('--slug <slug> é obrigatório (o slug da atividade de teste, em ~/atividades ou ~/backlog)')
+  const pasta = [join(home, 'atividades', slug), join(home, 'backlog', slug)].find((p) => existsSync(join(p, 'atividade.json')))
+  if (!pasta) throw new Error(`não achei ${slug} em ${join(home, 'atividades')} nem em ${join(home, 'backlog')}`)
+  const atividade = lerJson(join(pasta, 'atividade.json'))
+  // Recusa 1: só rodada de teste. Atividade de verdade fecha por concluir_atividade (com o merge do Jean), nunca por aqui.
+  if (!atividade?.teste) throw new Error(`${slug} não é uma atividade de teste (sem a marca teste no atividade.json) — este comando só fecha rodada de teste`)
+  const apelido = atividade.apelido
+  if (!apelido) throw new Error(`o atividade.json de ${slug} não tem apelido do projeto`)
+  const chave = chaveArquiteta(apelido)
+  // Recusa 2: a ponte do projeto ainda de pé — fechar por fora enquanto ela anda faria as duas escreverem na mesma pasta.
+  const sessaoTmux = `mikoshi-${chave}`
+  if ((ctx.tmuxVivo ?? tmuxVivo)(sessaoTmux)) {
+    throw new Error(`a sessão da ponte "${sessaoTmux}" está de pé: pare-a antes (tmux kill-session -t ${sessaoTmux}) ou deixe a rodada terminar sozinha. Nada foi feito.`)
+  }
+  const anterior = lerJson(join(base, 'sessoes', `${chave}.pedido.json`))
+  const projeto = anterior?.projeto
+  if (!projeto?.pasta) throw new Error(`não sei onde o projeto "${apelido}" mora: não há ${chave}.pedido.json em ${join(base, 'sessoes')}`)
+  const motivo = typeof op.motivo === 'string' && op.motivo.trim() ? op.motivo.trim() : 'rodada travada'
+  const seco = !!op.seco
+  const deps = await (ctx.carregarParaFechar ?? carregarParaFechar)(base, { home, projeto })
+  const r = await deps.fecharRodada({
+    home,
+    base,
+    projeto,
+    slug,
+    motivo,
+    seco,
+    svc: deps.svc,
+    ferramentas: deps.ferramentas,
+    derrubarAmbiente: deps.derrubarAmbiente,
+    jsonlDaSessao: join(base, 'sessoes', `${chave}.jsonl`),
+    arquivoDaPergunta: join(base, 'sessoes', `${chave}.pergunta.json`)
+  })
+  escrever(`${seco ? 'Fechar (seco)' : 'Fechar'} ${slug}\n${r.linhas.join('\n')}\n`)
+  if (!r.ok) throw new Error(r.erro ?? 'não consegui fechar a rodada')
+  if (!seco) escrever(`Rodada fechada: ${r.pasta}. As branches da rodada ficam só nos clones (sem push).\n`)
+  return 0
+}
+
 /** As rodadas da régua de uma referência: número, pasta, `medicao.json` (se houver) e as etapas com instantâneo. */
 export function rodadasDaReferencia(home, referencia) {
   const raiz = pastaDaReferencia(home, referencia)
@@ -471,11 +555,11 @@ export async function comparar(op, { home, base, escrever, cwd, env }) {
   return 0
 }
 
-/** O ponto de entrada, injetável para o teste seco: `home`, `base` (a pasta da ponte), `lancar(chave, opções)`, `escrever`. */
-export async function executar(argv, { home = process.env.HOME || homedir(), base = null, cwd = process.cwd(), env = process.env, escrever = (t) => process.stdout.write(t), lancar = null } = {}) {
+/** O ponto de entrada, injetável para o teste seco: `home`, `base` (a pasta da ponte), `lancar(chave, opções)`, `escrever`; no `fechar`, `tmuxVivo(nome)` e `carregarParaFechar(base, { home, projeto })`. */
+export async function executar(argv, { home = process.env.HOME || homedir(), base = null, cwd = process.cwd(), env = process.env, escrever = (t) => process.stdout.write(t), lancar = null, tmuxVivo: tmuxVivoInjetado = null, carregarParaFechar: carregarInjetado = null } = {}) {
   const { comando, opcoes } = lerArgumentos(argv)
   const baseDaPonte = base ?? join(home, 'mikoshi-ponte')
-  const ctx = { home, base: baseDaPonte, cwd, env, escrever, lancar: lancar ?? lancadorPadrao(baseDaPonte) }
+  const ctx = { home, base: baseDaPonte, cwd, env, escrever, lancar: lancar ?? lancadorPadrao(baseDaPonte), tmuxVivo: tmuxVivoInjetado, carregarParaFechar: carregarInjetado }
   if (!comando || comando === 'ajuda' || opcoes.ajuda || opcoes.help) {
     escrever(AJUDA)
     return comando ? 0 : 2
@@ -484,6 +568,7 @@ export async function executar(argv, { home = process.env.HOME || homedir(), bas
   if (comando === 'etapa') return etapa(opcoes, ctx)
   if (comando === 'listar') return listar(opcoes, ctx)
   if (comando === 'comparar') return comparar(opcoes, ctx)
+  if (comando === 'fechar') return fechar(opcoes, ctx)
   throw new Error(`comando desconhecido: ${comando}\n${AJUDA}`)
 }
 

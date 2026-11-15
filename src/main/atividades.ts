@@ -1576,6 +1576,8 @@ export type OpcoesAtividade = {
    * Ausente = o projeto não declarou o ambiente: nada muda.
    */
   cobertura?: () => CoberturaDoAmbiente | null
+  /** 15/11 (rodada 3 da REIN): slugs que `listarRegistradas` não mostra (as registradas de depois do corte da rodada de teste). Ausente = nenhum. */
+  registradasEscondidas?: () => ReadonlySet<string>
   /**
    * 15/11 (etapa 3a): os critérios cuja prova da QA deixou de valer porque o código de repositório coberto mudou depois do veredito. Com eles, a entrega
    * seguinte do techlead abre uma rodada normal da QA, sem cartão ao Jean. Ausente = nenhum.
@@ -2063,7 +2065,14 @@ export class AtividadeService {
       return []
     }
     const achadas: Atividade[] = []
+    let escondidas: ReadonlySet<string> = new Set()
+    try {
+      escondidas = this.opts.registradasEscondidas?.() ?? escondidas
+    } catch {
+      /* o filtro nunca derruba a listagem */
+    }
     for (const nome of pastas.sort()) {
+      if (escondidas.has(nome)) continue
       const a = this.lerEstado(join(this.raizAtividades, nome))
       if (!a) continue
       if (a.apelido !== this.opts.projeto.apelido) continue

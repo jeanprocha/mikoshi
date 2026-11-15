@@ -32,7 +32,7 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, watch, writeFileSync } from 'fs'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { dirname, join, resolve as resolverCaminho, sep } from 'path'
 import { fileURLToPath } from 'url'
@@ -3079,6 +3079,124 @@ export function medirRodada({ pasta, teste, home, base, cwd = process.cwd(), env
 }
 
 /**
+ * Os dois textos da medição de uma rodada de teste (`medicao.json` e `MEDICAO.md`). Pura. Saiu do `fimDaRodada` em 15/11 para o
+ * `npm run teste -- fechar` (rodada travada) gravar EXATAMENTE o mesmo que o fim normal grava.
+ */
+export function documentosDaMedicao({ teste, paradoEm, slug, m, em }) {
+  const cabecalhoDaRodada = { referencia: teste.referencia, rodada: teste.rodada, desde: teste.desde, ate: teste.ate, paradoEm, slug, em, gabarito: m.gabarito, ...(m.erro ? { erro: m.erro } : {}) }
+  const medicaoJson = m.medicao ? { ...m.medicao, rodadaDeTeste: cabecalhoDaRodada } : { rodadaDeTeste: cabecalhoDaRodada }
+  const medicaoMd =
+    `# Medição — ${teste.referencia}, rodada ${teste.rodada}\n\n` +
+    `- atividade: \`${slug}\`\n- desde: ${teste.desde} · até: ${teste.ate} · parou em: **${paradoEm}**\n- gabarito: ${m.gabarito ?? 'não encontrado (sem placar)'}\n- medido em: ${em}\n` +
+    (m.erro ? `- ⚠ a medição falhou: ${m.erro}\n` : '') +
+    `\n## O que o medir disse\n\n\`\`\`\n${m.texto ?? '(sem saída)'}\n\`\`\`\n`
+  return { medicaoJson, medicaoMd }
+}
+
+/** Grava `medicao.json` e `MEDICAO.md` em cada pasta (a da atividade e a da régua). Devolve o texto do erro, ou `null`. Nunca lança. */
+export function gravarMedicaoDaRodada({ pastas, medicaoJson, medicaoMd }) {
+  try {
+    for (const dir of pastas) {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(join(dir, 'medicao.json'), `${JSON.stringify(medicaoJson, null, 2)}\n`, 'utf8')
+      writeFileSync(join(dir, 'MEDICAO.md'), medicaoMd, 'utf8')
+    }
+    return null
+  } catch (err) {
+    return String(err?.message || err)
+  }
+}
+
+/**
+ * 15/11 (rodada 3 da REIN): FECHA À MÃO uma rodada de teste travada (a Arquiteta num laço de cartões, a sessão da ponte morta), do jeito que
+ * o fim da rodada da ponte (`fimDaRodada`) fecharia: derruba o ambiente, copia a sessão, marca `concluida` com `merge: 'nao-feito-teste'` e arquiva
+ * (`concluirRodadaDeTeste`), devolve os clones à base (as branches ficam LOCAIS), mede (`medirRodada`), grava MEDICAO.md/medicao.json na pasta e na
+ * régua e acrescenta a linha do REGUA.md com "fechada à mão: <motivo>". Chamada por `npm run teste -- fechar` (scripts/teste-regua.mjs), que recusa
+ * antes se a sessão tmux da ponte está de pé. Tudo injetável (`svc`, `ferramentas`, `derrubarAmbiente`) para o teste seco; com `seco`, só diz o que faria.
+ * @returns {Promise<{ ok: boolean, linhas: string[], pasta?: string, erro?: string }>}
+ */
+export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, motivo = 'rodada travada', seco = false, svc, ferramentas = {}, derrubarAmbiente = null, jsonlDaSessao = null, arquivoDaPergunta = null, agora = () => new Date() }) {
+  const linhas = []
+  const viva = join(home, 'atividades', slug)
+  const arquivada = join(home, 'backlog', slug)
+  const pastaAntes = existsSync(join(viva, 'atividade.json')) ? viva : existsSync(join(arquivada, 'atividade.json')) ? arquivada : null
+  if (!pastaAntes) return { ok: false, linhas, erro: `não achei ${slug} em ${join(home, 'atividades')} nem em ${join(home, 'backlog')}` }
+  const atividade = lerJsonSeguro(join(pastaAntes, 'atividade.json'))
+  const teste = atividade?.teste
+  if (!teste || typeof teste.referencia !== 'string' || !Number.isInteger(teste.rodada) || typeof teste.regua !== 'string') return { ok: false, linhas, erro: `${slug} não é uma rodada de teste (sem a marca teste no atividade.json)` }
+  if (atividade.merge === 'nao-feito-teste' && pastaAntes === arquivada) return { ok: false, linhas, erro: `${slug} já está fechada (merge: nao-feito-teste, em ${arquivada})` }
+  const paradoEm = typeof atividade.estado === 'string' && atividade.estado ? atividade.estado : 'travada'
+  const nota = `fechada à mão: ${motivo}`
+  const jaTemSessao = (() => {
+    try {
+      return statSync(join(pastaAntes, 'sessao.jsonl')).size > 0
+    } catch {
+      return false
+    }
+  })()
+  const temJsonl = !!jsonlDaSessao && existsSync(jsonlDaSessao)
+  if (seco) {
+    linhas.push(`[seco] atividade ${slug} (estado ${atividade.estado}), referência ${teste.referencia}, rodada ${teste.rodada}, parada em "${paradoEm}"`)
+    linhas.push(`[seco] derrubaria o ambiente da atividade (preview, cópia do banco e preview-cache de ${pastaAntes})`)
+    linhas.push(jaTemSessao ? '[seco] a sessao.jsonl já está na pasta: não copiaria de novo' : temJsonl ? `[seco] copiaria a sessão de ${jsonlDaSessao} para ${join(pastaAntes, 'sessao.jsonl')} (cortada no início da atividade)` : '[seco] sem jsonl da sessão para copiar')
+    linhas.push(pastaAntes === viva ? `[seco] marcaria ${slug} como concluida com merge: nao-feito-teste e a arquivaria em ${arquivada}` : '[seco] a atividade já está no backlog: só marcaria merge: nao-feito-teste')
+    linhas.push('[seco] devolveria os clones à base (as branches da rodada ficam locais, sem push)')
+    linhas.push(`[seco] mediria (medir --json --gabarito), gravaria MEDICAO.md e medicao.json na pasta e em ${teste.regua}`)
+    linhas.push(`[seco] acrescentaria a linha da régua em ${join(home, 'regua', teste.referencia, 'REGUA.md')} com a observação "${nota}"`)
+    return { ok: true, linhas, pasta: pastaAntes }
+  }
+  // 1. o ambiente cai ANTES de arquivar (o preview é achado pela pasta viva da atividade).
+  if (derrubarAmbiente) {
+    try {
+      await derrubarAmbiente(pastaAntes)
+      linhas.push('- ambiente da atividade derrubado (preview parado, cópia do banco e preview-cache apagados)')
+    } catch (err) {
+      linhas.push(`- ⚠ não consegui derrubar o ambiente: ${String(err?.message || err)}`)
+    }
+  } else linhas.push('- ⚠ sem a função de derrubar o ambiente (bundle antigo): o ambiente não foi tocado')
+  // 2. a sessão vai para a pasta (se ainda não foi), depois o estado: concluida sem merge, arquivada.
+  if (!jaTemSessao && temJsonl) {
+    copiarSessaoParaAtividade(pastaAntes, jsonlDaSessao)
+    linhas.push('- sessão da ponte copiada para sessao.jsonl da atividade')
+  }
+  const fecho = svc.concluirRodadaDeTeste(slug, paradoEm)
+  if (!fecho?.ok) return { ok: false, linhas, erro: `não consegui marcar a rodada como concluída: ${fecho?.mensagem ?? 'serviço de atividades indisponível'}` }
+  linhas.push(`- ${fecho.mensagem}`)
+  const pasta = fecho.pasta ?? arquivada
+  // O cartão aberto da sessão morta vai junto com a atividade (como no fim normal), senão a web o mostra como pergunta sem atividade.
+  try {
+    if (arquivoDaPergunta && existsSync(arquivoDaPergunta) && existsSync(pasta)) {
+      renameSync(arquivoDaPergunta, join(pasta, 'cartao-aberto-no-fim.json'))
+      linhas.push('- cartão aberto guardado em cartao-aberto-no-fim.json')
+    }
+  } catch (err) {
+    linhas.push(`- ⚠ não consegui tirar o cartão aberto de sessoes/: ${String(err?.message || err)}`)
+  }
+  // 3. os clones voltam à base; as branches ficam (locais).
+  if (typeof ferramentas.devolverClonesABase === 'function') {
+    try {
+      const feitas = ferramentas.devolverClonesABase({ projeto, home, base }, atividade)
+      linhas.push(...(feitas.length ? ['- clones depois do fechamento:', ...feitas.map((l) => `  ${l}`)] : ['- clones já na base']))
+    } catch (err) {
+      linhas.push(`- ⚠ não consegui devolver os clones à base: ${String(err?.message || err)}`)
+    }
+  } else linhas.push('- ⚠ sem devolverClonesABase (bundle antigo): os clones ficaram onde estão')
+  // 4. medir e gravar, na atividade e na régua; a linha do REGUA.md.
+  const m = medirRodada({ pasta, teste, home, base })
+  const em = agora().toISOString()
+  const { medicaoJson, medicaoMd } = documentosDaMedicao({ teste, paradoEm, slug, m, em })
+  const falha = gravarMedicaoDaRodada({ pastas: [pasta, teste.regua], medicaoJson, medicaoMd })
+  linhas.push(falha ? `- ⚠ não consegui gravar a medição: ${falha}` : `- medição gravada em ${pasta} e em ${teste.regua}${m.erro ? ` (⚠ a medição falhou: ${m.erro.slice(0, 120)})` : ''}`)
+  try {
+    const arquivoRegua = acrescentarNaRegua(home, teste.referencia, linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm, commit: commitDaPlataforma(), juiz: juizGravadoNaRegua(teste.regua, home), nota }))
+    linhas.push(`- linha da régua em ${arquivoRegua} (placar: ${m.medicao?.gabarito?.placar?.texto ?? 'sem gabarito'})`)
+  } catch (err) {
+    linhas.push(`- ⚠ não consegui escrever a linha da régua: ${String(err?.message || err)}`)
+  }
+  return { ok: true, linhas, pasta }
+}
+
+/**
  * O estado do modo teste desta sessão (ver `prepararModoTeste`, dentro de `main()`): `null` fora dele. `perguntar()` o consulta
  * em toda pergunta — a marca vale pelo DISCO (`atividade.json.teste` da viva) e, antes de a atividade existir (a PO na recebida),
  * pela marca do pedido.
@@ -3580,9 +3698,10 @@ function recadoPendente() {
  * que copiar, e uma falha aqui — permissão, disco cheio — é auditoria a
  * menos, não motivo para a atividade deixar de fechar.
  */
-export function copiarSessaoParaAtividade(pastaAtividade) {
+export function copiarSessaoParaAtividade(pastaAtividade, origemDoJsonl = null) {
   // (a regra do recorte está em `inicioDaAtividadeNoJsonl`, logo abaixo desta função)
-  const origem = join(SESSOES, `${chaveArg}.jsonl`)
+  // `origemDoJsonl`: o `npm run teste -- fechar` (15/11) copia o jsonl da sessão de OUTRA ponte (a que travou), não o desta.
+  const origem = origemDoJsonl ?? join(SESSOES, `${chaveArg}.jsonl`)
   try {
     if (!existsSync(origem)) return
     // Buffer, não `'utf8'`: o offset guardado para a CAUDA (`acrescentarCaudaDaSessao`,
@@ -4100,7 +4219,7 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
       } catch (err) {
         enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui tirar o cartão aberto de sessoes/: ${String(err?.message || err)}` })
       }
-      // Decisão 2 do Jean: as branches FICAM (locais e remotas) como referência da rodada; só os clones voltam à base.
+      // Decisão 2 do Jean: as branches FICAM só locais (15/11: rodada de teste nunca faz push) como referência da rodada; só os clones voltam à base.
       if (atividadeAntes && typeof ferramentas.devolverClonesABase === 'function') {
         try {
           const linhas = ferramentas.devolverClonesABase({ projeto, home, base: BASE }, atividadeAntes)
@@ -4112,22 +4231,9 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
       // §5 itens 1 e 2: a medição, na atividade e na régua.
       const m = medirRodada({ pasta, teste, home, base: BASE })
       const em = new Date().toISOString()
-      const cabecalhoDaRodada = { referencia: teste.referencia, rodada: teste.rodada, desde: teste.desde, ate: teste.ate, paradoEm, slug, em, gabarito: m.gabarito, ...(m.erro ? { erro: m.erro } : {}) }
-      const medicaoJson = m.medicao ? { ...m.medicao, rodadaDeTeste: cabecalhoDaRodada } : { rodadaDeTeste: cabecalhoDaRodada }
-      const medicaoMd =
-        `# Medição — ${teste.referencia}, rodada ${teste.rodada}\n\n` +
-        `- atividade: \`${slug}\`\n- desde: ${teste.desde} · até: ${teste.ate} · parou em: **${paradoEm}**\n- gabarito: ${m.gabarito ?? 'não encontrado (sem placar)'}\n- medido em: ${em}\n` +
-        (m.erro ? `- ⚠ a medição falhou: ${m.erro}\n` : '') +
-        `\n## O que o medir disse\n\n\`\`\`\n${m.texto ?? '(sem saída)'}\n\`\`\`\n`
-      try {
-        mkdirSync(teste.regua, { recursive: true })
-        for (const dir of [pasta, teste.regua]) {
-          writeFileSync(join(dir, 'medicao.json'), `${JSON.stringify(medicaoJson, null, 2)}\n`, 'utf8')
-          writeFileSync(join(dir, 'MEDICAO.md'), medicaoMd, 'utf8')
-        }
-      } catch (err) {
-        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui gravar a medição: ${String(err?.message || err)}` })
-      }
+      const { medicaoJson, medicaoMd } = documentosDaMedicao({ teste, paradoEm, slug, m, em })
+      const falhaAoGravar = gravarMedicaoDaRodada({ pastas: [pasta, teste.regua], medicaoJson, medicaoMd })
+      if (falhaAoGravar) enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `não consegui gravar a medição: ${falhaAoGravar}` })
       // §5 item 5: a linha da régua. `MIKOSHI_COMMIT` é o commit da plataforma (na VPS não há git da ponte); sem ele, "n/d".
       const placar = m.medicao?.gabarito?.placar ?? null
       let arquivoRegua = null

@@ -469,11 +469,14 @@ Ao chamar `concluir_atividade`, a plataforma roda o agente de documentação ANT
 ## 2026-11-15 12:16
 Depois do merge, o documentador de fundo só grava armadilha do código do próprio repositório, com teto conferido por máquina (ARMADILHAS.md 250 linhas, CLAUDE.md 120, README da .IA 40; acima do teto só pode diminuir). Ambiente, massa de teste e defeito saem pelo recado ao chat; lição de processo vai para a fila da régua.
 
-## 2026-11-15 17:40
+## 2026-11-15 14:40
 Depois de reprovação com causa `massa`, `entregar_para_qa` exige `massa` (o que você criou por `chamar_api` no ambiente da atividade ou achou: criterios, o_que, id, onde) ou `massa_impossivel` (criterios, motivo); a lista vai à abertura da QA. A QA recusa uma vez o `nao-provado` por falta de massa sem tentativa de criar, e não escreve em dado de outro critério.
 
-## 2026-11-15 17:49
+## 2026-11-15 14:49
 O ambiente da atividade sobe já no ok do plano; fase de código ok depois disso reinicia (cerca de 35 s), não sobe do zero. Ensaio de API que estoura o teto com o ambiente ainda montando sai ADIADO: não é falha nova, e a entrega à QA exige o ambiente de pé. A suíte inteira não roda duas vezes na mesma árvore.
 
-## 2026-11-15 17:49
+## 2026-11-15 14:49
 Rodada de teste: atividade criada depois do fim do mundo da referência (`teste.corte`) não existe para você. `observar_projeto` recusa comando que cite a pasta dela, e a registrada de depois some do `estado_da_atividade`. Use só o que esta atividade levantou.
+
+## 2026-11-15 16:54
+Rodada de teste nunca faz push: `concluir_atividade` só commita local e vai ao cartão do merge (que diz "sem push"); `publicar_branch` recusa. Branch de teste fica só nos clones da VPS; nenhuma fase pode buscá-la no origin. Antes da atividade existir, a registrada de depois do corte também some (`estado_da_atividade`, `observar_projeto`, assumir). O "sem ensaio" agora diz se a volta só mexeu em teste ou se o repositório não é coberto.

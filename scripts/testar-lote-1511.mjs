@@ -20,6 +20,8 @@
  *  (15) L1-L3: as descrições das ferramentas (descricoes.ts) sem histórico, com teto por descrição (catraca) e sem data DD/MM nem AAAA-MM-DD; a régua por papel (contar-instrucoes.mjs --descricoes).
  *  (16) M1: escrever_spec — a SPEC inteira estruturada numa chamada: recusa em lote, spec.json como fonte, SPEC.md gerado que os leitores de hoje leem, aprovar_spec pelo spec.json e o aviso da edição manual.
  *  (17) N1: enviarKitDeLeitura — o kit já enviado (ls -d, ou "File exists"/"já existe" do mkdir) não derruba a 2ª leitura do ler_legado.
+ *  (23) rodada de teste nunca faz push (publicarPorRepositorio, publicar_branch, cartão); (24) o corte da sessão esconde as registradas antes de a atividade existir;
+ *  (25) o motivo do "sem ensaio"; (26) `fecharRodadaDeTesteTravada` (o `npm run teste -- fechar`), com pasta e ambiente falsos.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -1372,6 +1374,214 @@ console.log('\n(21) Custo: o total é sempre fases + condução, mesmo com a ses
   ok('22: a segunda passada não apaga mais nada', limparDistTesteAvulso(raiz, { agora }).length === 0)
   const tudo = readFileSync(join(process.cwd(), 'scripts', 'testar-tudo.mjs'), 'utf8')
   ok('22: o testar-tudo chama a limpeza no começo, antes de montar a lista de suítes', tudo.includes("limparDistTesteAvulso(fileURLToPath(new URL('../dist-teste'") && tudo.indexOf('limparDistTesteAvulso(fileURLToPath') < tudo.indexOf("let nomes = Object.keys(pkg.scripts)"))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(23) Rodada 3 da REIN (15/11): rodada de teste nunca faz push — publicarPorRepositorio, publicar_branch e o texto do cartão')
+{
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim()
+  /** Um repositório com remoto bare e uma branch da atividade com um commit além da base. */
+  const montar = (raiz, nome) => {
+    const bare = join(raiz, `${nome}.git`)
+    const clone = join(raiz, nome)
+    mkdirSync(bare, { recursive: true })
+    git(bare, 'init', '-q', '--bare', '-b', 'main')
+    execFileSync('git', ['clone', '-q', bare, clone], { stdio: 'pipe' })
+    git(clone, 'config', 'user.email', 'lab@teste.local')
+    git(clone, 'config', 'user.name', 'Lab')
+    git(clone, 'checkout', '-q', '-b', 'main')
+    writeFileSync(join(clone, 'a.txt'), 'base\n')
+    git(clone, 'add', '.')
+    git(clone, 'commit', '-q', '-m', 'base')
+    git(clone, 'push', '-q', '-u', 'origin', 'main')
+    git(clone, 'checkout', '-q', '-b', 'feat/x')
+    writeFileSync(join(clone, 'b.txt'), 'da atividade\n')
+    git(clone, 'add', '.')
+    git(clone, 'commit', '-q', '-m', 'da atividade')
+    return { bare, clone }
+  }
+  const noRemoto = (bare) => git(bare, 'branch', '--list', 'feat/x')
+  for (const [rotulo, teste] of [['rodada de teste', { referencia: 'ref-lab', rodada: 3 }], ['atividade real', undefined]]) {
+    const raiz = mkdtempSync(join(dir, 'push-'))
+    const api = montar(raiz, 'api')
+    const web = montar(raiz, 'web')
+    const opts = { home: raiz, projeto: { apelido: 'lab', pasta: raiz, repositorios: [{ nome: 'api', pasta: api.clone, base: 'main' }, { nome: 'web', pasta: web.clone, base: 'main' }] } }
+    const a = { slug: 'lab-x', branches: { api: 'feat/x', web: 'feat/x' }, ...(teste ? { teste } : {}) }
+    const r = A.publicarPorRepositorio(opts, a)
+    if (teste) {
+      ok(`23: ${rotulo}: publicarPorRepositorio devolve ok sem empurrar nada`, r.ok && !noRemoto(api.bare) && !noRemoto(web.bare), `${r.texto} | ${noRemoto(api.bare)}`)
+      ok(`23: ${rotulo}: o texto diz "sem push" nos dois repositórios`, /api.*sem push/.test(r.texto) && /web.*sem push/.test(r.texto), r.texto)
+      ok(`23: ${rotulo}: a branch segue no clone`, git(api.clone, 'branch', '--list', 'feat/x').includes('feat/x'))
+    } else {
+      ok(`23: ${rotulo}: faz o push como hoje (a branch chega nos dois remotos)`, r.ok && noRemoto(api.bare).includes('feat/x') && noRemoto(web.bare).includes('feat/x'), r.texto)
+    }
+  }
+  // publicar_branch (projeto de uma pasta): RECUSA na rodada de teste, publica na atividade real
+  for (const comTeste of [true, false]) {
+    const base = mkdtempSync(join(dir, 'pb-'))
+    const bare = join(base, 'origem.git')
+    mkdirSync(bare)
+    git(bare, 'init', '-q', '--bare', '-b', 'main')
+    const pasta = join(base, 'proj')
+    execFileSync('git', ['clone', '-q', bare, pasta], { stdio: 'pipe' })
+    git(pasta, 'config', 'user.email', 'lab@teste.local')
+    git(pasta, 'config', 'user.name', 'Lab')
+    git(pasta, 'checkout', '-q', '-b', 'main')
+    mkdirSync(join(pasta, 'docs', '.IA'), { recursive: true })
+    writeFileSync(join(pasta, 'docs', '.IA', 'x.md'), 'x\n')
+    git(pasta, 'add', '.')
+    git(pasta, 'commit', '-q', '-m', 'base')
+    git(pasta, 'push', '-q', '-u', 'origin', 'main')
+    writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
+    const servidor = A.criarFerramentasArquiteta({
+      home: base, base, projeto: { apelido: 'lab-pb', pasta, host: 'local' }, contratoExecutor: '', contratoRevisor: '', emitir: () => {},
+      perguntar: async () => ({ texto: 'ok', aprovado: true }), avisar: () => {}, papelAtual: () => ({ papel: 'arquiteta' }),
+      integracoes: { politica: { deploy: 'autonomo', integracoes: { vercel: {} } }, ferramentasVercel: [], publicarBranch: true, caminhoContaEnv: join(base, 'conta.env') },
+      ...(comTeste ? { teste: { referencia: 'ref-lab', rodada: 3, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 0, regua: join(base, 'regua', 'ref-lab', 'rodada-3') } } : {})
+    })
+    const chamar = async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {}))
+    await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Publicar branch', objetivo: 'provar que o teste não publica' })
+    const d = join(base, 'atividades')
+    const pastaDaAtividade = join(d, readdirSync(d)[0])
+    const at = JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8'))
+    // a branch da atividade com um commit (a ferramenta publica a `a.branch`)
+    const branch = at.branch ?? 'feat/lab'
+    if (!at.branch) {
+      at.branch = branch
+      writeFileSync(join(pastaDaAtividade, 'atividade.json'), JSON.stringify(at, null, 2))
+    }
+    git(pasta, 'checkout', '-q', '-b', branch)
+    writeFileSync(join(pasta, 'novo.txt'), 'n\n')
+    git(pasta, 'add', '.')
+    git(pasta, 'commit', '-q', '-m', 'da atividade')
+    const r = await chamar('publicar_branch')
+    const texto = r.content[0].text
+    const remoto = git(bare, 'branch', '--list', branch)
+    if (comTeste) {
+      ok('23: publicar_branch na rodada de teste RECUSA, com o porquê, e nada vai ao remoto', r.isError === true && /rodada de teste/.test(texto) && /só serve para publicar/.test(texto) && !remoto, `${r.isError} | ${texto} | ${remoto}`)
+    } else {
+      ok('23: publicar_branch na atividade real publica como hoje', !r.isError && remoto.includes(branch), `${r.isError} | ${texto} | ${remoto}`)
+    }
+  }
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('23: o cartão do merge diz, numa linha, que a rodada de teste fica só nos clones, sem push', fonte.includes("rodada de teste: as branches ficam só nos clones da VPS, sem push."))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(24) Rodada 3 da REIN (15/11): antes de a atividade existir, o corte da SESSÃO esconde as registradas de depois dele')
+{
+  const C = await empacotar('src/main/contextoDoProjeto.ts', 'contexto-do-projeto.mjs')
+  const fsReal = { existsSync, readFileSync, readdirSync }
+  const home = mkdtempSync(join(dir, 'corte-'))
+  const corte = '2026-10-30T12:00:00.000Z'
+  const registrada = (slug, criadaEm, titulo) => {
+    const p = join(home, 'atividades', slug)
+    mkdirSync(p, { recursive: true })
+    writeFileSync(join(p, 'atividade.json'), JSON.stringify({ slug, apelido: 'lab', titulo, estado: 'registrada', criadaEm, fases: [] }))
+  }
+  registrada('lab-depois', '2026-11-14T10:00:00.000Z', 'grava a obs com a obsfiscal')
+  registrada('lab-antes', '2026-10-01T10:00:00.000Z', 'registrada antiga')
+  const esc = C.rodadasEscondidas(home, 'lab', fsReal, { referencia: 'ref-lab', corte })
+  ok('24: sem atividade, a marca da sessão esconde a registrada de depois do corte', !!esc && esc.posteriores.includes('lab-depois') && !esc.posteriores.includes('lab-antes'), JSON.stringify(esc))
+  ok('24: sem a marca da sessão, nada é escondido (como antes)', C.rodadasEscondidas(home, 'lab', fsReal) === null)
+  ok('24: a recusa do observar_projeto vale para a pasta da escondida', /o mundo termina em/.test(C.recusaDoMundoDaRodada(['cat ~/atividades/lab-depois/atividade.json'], esc) ?? ''))
+  // atividade de verdade em curso (sem marca): a marca da sessão não vale
+  const real = join(home, 'atividades', 'lab-real')
+  mkdirSync(real, { recursive: true })
+  writeFileSync(join(real, 'atividade.json'), JSON.stringify({ slug: 'lab-real', apelido: 'lab', titulo: 'real', estado: 'executando', criadaEm: '2026-11-15T10:00:00.000Z', fases: [] }))
+  ok('24: com atividade de verdade em curso (sem marca) a marca da sessão não esconde nada', C.rodadasEscondidas(home, 'lab', fsReal, { referencia: 'ref-lab', corte }) === null)
+  rmSync(real, { recursive: true, force: true })
+  // o serviço: a lista "registradas hoje" do assumir e o listarRegistradas respeitam o filtro
+  const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {}, registradasEscondidas: () => new Set(esc.posteriores) })
+  const lista = svc.listarRegistradas().map((r) => r.slug)
+  ok('24: listarRegistradas não mostra a de depois do corte', lista.includes('lab-antes') && !lista.includes('lab-depois'), lista.join())
+  const r = svc.assumir('lab-inexistente')
+  ok('24: o "registradas hoje" do assumir_atividade não cita a de depois do corte', !r.ok && r.mensagem.includes('lab-antes') && !r.mensagem.includes('lab-depois') && !r.mensagem.includes('obsfiscal'), r.mensagem)
+  // a ferramenta estado_da_atividade, antes de a atividade existir, numa sessão de teste
+  const base = mkdtempSync(join(dir, 'estado-'))
+  mkdirSync(join(base, '.IA'), { recursive: true })
+  writeFileSync(join(base, 'ponte-trabalho.mjs'), 'process.exit(0)\n', 'utf8')
+  for (const dado of [['lab-e2', '2026-11-14T10:00:00.000Z', 'grava a obs com a obsfiscal'], ['lab-e1', '2026-10-01T10:00:00.000Z', 'registrada antiga']]) {
+    const p = join(base, 'atividades', dado[0])
+    mkdirSync(p, { recursive: true })
+    writeFileSync(join(p, 'atividade.json'), JSON.stringify({ slug: dado[0], apelido: 'lab', titulo: dado[2], estado: 'registrada', criadaEm: dado[1], fases: [] }))
+  }
+  const servidor = A.criarFerramentasArquiteta({
+    home: base, base, projeto: { apelido: 'lab', pasta: base, host: 'local' }, contratoExecutor: '', contratoRevisor: '', emitir: () => {},
+    perguntar: async () => ({ texto: 'ok', aprovado: true }), avisar: () => {}, papelAtual: () => ({ papel: 'po' }),
+    teste: { referencia: 'ref-lab', rodada: 3, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 0, regua: join(base, 'regua', 'ref-lab', 'rodada-3'), corte }
+  })
+  const estado = (await servidor.instance._registeredTools.estado_da_atividade.handler({}, {})).content[0].text
+  ok('24: estado_da_atividade (sem atividade, sessão de teste) não lista a registrada de depois do corte', !estado.includes('obsfiscal') && !estado.includes('lab-e2') && estado.includes('registrada antiga'), estado.slice(0, 600))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(25) Rodada 3 da REIN (15/11): o motivo do "sem ensaio" — volta que só mexeu em teste × repositório que o ambiente não cobre')
+{
+  const AM = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente-da-atividade-25.mjs')
+  const ctx = { multi: true, nomeDaPasta: 'proj', tocadosPelaAtividade: ['Ctrle7Api'] }
+  const codigo = { estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['app/Http/Foo.php'] }
+  const soTeste = { estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['tests/Feature/FooTest.php'] }
+  const nadaMudou = { estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: [] }
+  const semCobertura = { estado: 'ok', repositorio: 'Ctrle7', arquivosTocados: ['app/x.php'] }
+  ok('25: fase de código num repositório coberto dispara (motivo null)', AM.motivoDeNaoDispararAmbiente(['Ctrle7Api'], codigo, ctx) === null)
+  ok('25: a volta que só escreveu teste, em repositório coberto, diz "só mexeu em teste (ou não mudou código)"', AM.motivoDeNaoDispararAmbiente(['Ctrle7Api'], soTeste, ctx) === 'esta volta só mexeu em teste (ou não mudou código): sem ensaio', String(AM.motivoDeNaoDispararAmbiente(['Ctrle7Api'], soTeste, ctx)))
+  ok('25: a que não mudou nada diz o mesmo', AM.motivoDeNaoDispararAmbiente(['Ctrle7Api'], nadaMudou, ctx) === 'esta volta só mexeu em teste (ou não mudou código): sem ensaio')
+  ok('25: repositório que o ambiente não cobre diz "fase de repositório que o ambiente não cobre"', AM.motivoDeNaoDispararAmbiente(['Ctrle7Api'], semCobertura, ctx) === 'fase de repositório que o ambiente não cobre: sem ensaio')
+  ok('25: a ensaioDaFaseDaVerificacao usa o motivo (e o texto antigo, único, saiu)', (() => { const f = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8'); return f.includes('motivoDeNaoDispararAmbiente(cobertos') && !f.includes('esta fase não é de código num repositório que o ambiente cobre') })())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(26) Rodada 3 da REIN (15/11): fecharRodadaDeTesteTravada — o que `npm run teste -- fechar` faz na VPS (pasta e ambiente falsos)')
+{
+  const P = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const novo = (comTeste = true) => {
+    const home = mkdtempSync(join(dir, 'fechar-'))
+    const base = join(home, 'mikoshi-ponte')
+    mkdirSync(join(base, 'sessoes'), { recursive: true })
+    const svc = servico(home)
+    svc.iniciar('Rodada travada', 'provar o fechar à mão')
+    const a = svc.obterAtiva()
+    if (comTeste) a.teste = { referencia: 'ref-lab', rodada: 3, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 0, regua: join(home, 'regua', 'ref-lab', 'rodada-3') }
+    a.estado = 'revisao'
+    svc.salvar(a)
+    const jsonl = join(base, 'sessoes', 'arq-lab.jsonl')
+    writeFileSync(jsonl, `${JSON.stringify({ event: 'turno-fim', em: '2099-01-01T10:00:00Z' })}\n`)
+    const pergunta = join(base, 'sessoes', 'arq-lab.pergunta.json')
+    writeFileSync(pergunta, '{"tipo":"gate-merge"}\n')
+    const chamadas = { derrubou: [], clones: [] }
+    const parametros = {
+      home, base, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, slug: a.slug, motivo: 'a rodada travou no push', svc,
+      ferramentas: { devolverClonesABase: (o, at) => { chamadas.clones.push(at.slug); return ['- api: de volta à `main`'] } },
+      derrubarAmbiente: async (pasta) => { chamadas.derrubou.push(pasta) },
+      jsonlDaSessao: jsonl, arquivoDaPergunta: pergunta
+    }
+    return { home, a, parametros, chamadas, pergunta }
+  }
+  {
+    const x = novo()
+    const seco = await P.fecharRodadaDeTesteTravada({ ...x.parametros, seco: true })
+    ok('26: --seco diz o que faria e não faz nada (ambiente, estado, régua, cartão)', seco.ok && seco.linhas.every((l) => l.startsWith('[seco]')) && x.chamadas.derrubou.length === 0 && existsSync(join(x.home, 'atividades', x.a.slug, 'atividade.json')) && !existsSync(join(x.home, 'regua', 'ref-lab', 'REGUA.md')) && existsSync(x.pergunta), seco.linhas.join('\n'))
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    const arquivada = join(x.home, 'backlog', x.a.slug)
+    const depois = existsSync(join(arquivada, 'atividade.json')) ? JSON.parse(readFileSync(join(arquivada, 'atividade.json'), 'utf8')) : {}
+    ok('26: fecha: concluida, merge nao-feito-teste, parou em "revisao", arquivada no backlog', r.ok && depois.estado === 'concluida' && depois.merge === 'nao-feito-teste' && depois.teste?.paradoEm === 'revisao' && !existsSync(join(x.home, 'atividades', x.a.slug)), r.erro ?? r.linhas.join('\n'))
+    ok('26: derruba o ambiente pela pasta VIVA da atividade (antes de arquivar)', x.chamadas.derrubou.length === 1 && x.chamadas.derrubou[0] === join(x.home, 'atividades', x.a.slug), JSON.stringify(x.chamadas.derrubou))
+    ok('26: devolve os clones à base (as branches ficam)', x.chamadas.clones.length === 1 && r.linhas.some((l) => l.includes('de volta à `main`')), r.linhas.join('\n'))
+    ok('26: copia a sessão da ponte para a pasta e guarda o cartão aberto', existsSync(join(arquivada, 'sessao.jsonl')) && existsSync(join(arquivada, 'cartao-aberto-no-fim.json')) && !existsSync(x.pergunta))
+    ok('26: grava MEDICAO.md e medicao.json na pasta e na régua', ['MEDICAO.md', 'medicao.json'].every((n) => existsSync(join(arquivada, n)) && existsSync(join(x.home, 'regua', 'ref-lab', 'rodada-3', n))))
+    const regua = existsSync(join(x.home, 'regua', 'ref-lab', 'REGUA.md')) ? readFileSync(join(x.home, 'regua', 'ref-lab', 'REGUA.md'), 'utf8') : ''
+    ok('26: a linha da régua traz "fechada à mão: <motivo>" e a rodada 3', /\| 3 \|/.test(regua) && regua.includes('fechada à mão: a rodada travou no push'), regua)
+    const de = JSON.parse(readFileSync(join(arquivada, 'medicao.json'), 'utf8'))
+    ok('26: o medicao.json leva o cabeçalho da rodada (parou em, slug)', de.rodadaDeTeste?.slug === x.a.slug && de.rodadaDeTeste?.paradoEm === 'revisao')
+    const outra = await P.fecharRodadaDeTesteTravada(x.parametros)
+    ok('26: de novo, recusa: já está fechada', !outra.ok && /já está fechada/.test(outra.erro), outra.erro)
+  }
+  {
+    const x = novo(false)
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    ok('26: atividade que não é de teste: recusa e não toca em nada', !r.ok && /não é uma rodada de teste/.test(r.erro) && x.chamadas.derrubou.length === 0 && existsSync(join(x.home, 'atividades', x.a.slug, 'atividade.json')), r.erro)
+  }
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
