@@ -641,14 +641,17 @@ function resumirEPararSePreciso(estourou) {
   )
   const reviews = sim.chamadas.filter((c) => c.nome === 'revisar_mudanca')
   ok(
-    'um review final por atividade: o 2º foi RECUSADO ("um review final por atividade"), o 3º devolveu "o anterior vale"; totalReviewsFinais 1',
-    reviews.length === 3 &&
+    'review final: o 1º veio SEM veredito e não valeu, o 2º (refeito) valeu, o 3º foi RECUSADO ("um review final por atividade"), o 4º devolveu "o anterior vale"; totalReviewsFinais 1',
+    reviews.length === 4 &&
       reviews[0].ok &&
-      !reviews[1].ok &&
-      reviews[1].esperadaRecusa &&
-      reviews[1].texto.includes('um review final por atividade') &&
-      reviews[2].ok &&
-      reviews[2].texto.includes('anterior vale') &&
+      reviews[0].texto.includes('REVIEW SEM VEREDITO') &&
+      reviews[1].ok &&
+      !reviews[1].texto.includes('REVIEW SEM VEREDITO') &&
+      !reviews[2].ok &&
+      reviews[2].esperadaRecusa &&
+      reviews[2].texto.includes('um review final por atividade') &&
+      reviews[3].ok &&
+      reviews[3].texto.includes('anterior vale') &&
       ativ?.totalReviewsFinais === 1,
     reviews.map((c) => `${c.ok ? 'ok' : 'recusou'}: ${c.texto.slice(0, 60)}`).join(' | ')
   )
@@ -689,13 +692,21 @@ function resumirEPararSePreciso(estourou) {
   const decisoes = sim.chamadas.filter((c) => c.nome === 'decidir_teste')
   ok(
     'regra do teste: decidir_teste aceito uma vez por fase antes de executar_fase, e toda fase ok tem testeDecidido',
-    decisoes.length >= 1 && decisoes.every((c) => c.ok) && (ativ?.fases ?? []).filter((f) => f.estado === 'ok' && !f.tipo && !f.documentacao && !f.so_comentario).every((f) => f.testeDecidido?.arquivo),
+    decisoes.length >= 1 && decisoes.every((c) => c.ok || c.esperadaRecusa) && decisoes.filter((c) => !c.ok).length === 1 && (ativ?.fases ?? []).filter((f) => f.estado === 'ok' && !f.tipo && !f.documentacao && !f.so_comentario).every((f) => f.testeDecidido?.arquivo),
     `decisões ${decisoes.length} (${decisoes.filter((c) => !c.ok).length} recusadas) · fases sem teste: ${(ativ?.fases ?? []).filter((f) => f.estado === 'ok' && !f.testeDecidido).map((f) => f.numero).join(',') || 'nenhuma'}`
+  )
+  const classificacoes = sim.chamadas.filter((c) => c.nome === 'classificar_reprovacao')
+  ok(
+    'classificar_reprovacao: a reprovação da QA (C1) foi classificada como código antes da fase de correção, e a volta à QA só veio depois',
+    classificacoes.length === 1 &&
+      classificacoes[0].ok &&
+      (ativ?.fases ?? []).some((f) => f.origem === 'qa' && f.estado === 'ok'),
+    classificacoes.map((c) => c.texto.slice(0, 120)).join(' | ')
   )
   const recusasEsperadas = sim.chamadas.filter((c) => !c.ok && c.esperadaRecusa).map((c) => c.nome)
   ok(
-    'as 5 recusas esperadas aconteceram: julgar_fase com falha nova, correção do techlead fora do limite, 2º review final, fase de review depois da conferência e a conferência repetida',
-    recusasEsperadas.join() === 'julgar_fase,acrescentar_fase,revisar_mudanca,acrescentar_fase,conferir_correcao',
+    'as 6 recusas esperadas aconteceram: julgar_fase com falha nova, decidir_teste fora do plano, correção do techlead fora do limite, 2º review final, fase de review depois da conferência e a conferência repetida',
+    recusasEsperadas.join() === 'julgar_fase,decidir_teste,acrescentar_fase,revisar_mudanca,acrescentar_fase,conferir_correcao',
     recusasEsperadas.join()
   )
   ok(

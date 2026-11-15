@@ -117,6 +117,17 @@ function mensagemDoModelo(perna, texto, id, nome, args) {
  * viu); `recusaEsperada`: a ferramenta DEVE recusar (o `julgar_fase passou:true` com a verificação vermelha, por exemplo) e não recusar é o defeito.
  * Qualquer outra recusa aborta o roteiro e entra em `sim.problemas`.
  */
+// O caso decidido tem de aparecer no diff da fase (julgar_fase passou:true confere, commit e16d960/ponto 2 de 14/11): cada um é um trecho
+// do que o dev falso escreve em testes/fase-N.mjs (scripts/lib/simulacao-dev-falso.mjs).
+const CASO_DECIDIDO = {
+  1: 'separarVencidas separa e ordena da mais antiga',
+  2: 'rotaVencidas devolve só as vencidas',
+  3: 'a tela marca as vencidas',
+  4: 'lerTarefas lê as quatro tarefas',
+  6: 'a ordenação pedida pelo Jean',
+  7: 'termina com a linha de fim padrão'
+}
+
 async function* chamar(
   sim,
   perna,
@@ -136,7 +147,19 @@ async function* chamar(
       const d =
         fase.origem === 'techlead'
           ? { arquivo: 'testes/fase-3.mjs', caso: 'a tarefa em dia sai com a classe em-dia', situacao: 'estendido', redundancia: 'o teste da fase 3 só cobre a vencida; nenhum teste de testes/ prova a tarefa em dia' }
-          : { arquivo: `testes/fase-${numero}.mjs`, caso: `fase ${numero}`, situacao: 'novo', redundancia: `nenhum teste em testes/ prova "${fase.nome}"; um arquivo por fase, como o plano manda` }
+          : { arquivo: `testes/fase-${numero}.mjs`, caso: CASO_DECIDIDO[numero] ?? `fase ${numero}`, situacao: 'novo', redundancia: `nenhum teste em testes/ prova "${fase.nome}"; um arquivo por fase, como o plano manda` }
+      // 14/11 (commit e16d960): o decidir_teste segue os arquivos que o plano cita; outro arquivo sem `fora_do_plano` é recusado. Uma vez, na fase 2.
+      if (numero === 2 && (!fase.origem || fase.origem === 'plano') && !sim.ensaiouForaDoPlano) {
+        sim.ensaiouForaDoPlano = true
+        yield* chamar(
+          sim,
+          perna,
+          'decidir_teste',
+          { numero, ...d, arquivo: 'testes/rota.mjs' },
+          'Tento um arquivo de teste que o plano não cita, sem dizer por quê.',
+          { recusaEsperada: 'o plano cita testes/fase-2.mjs e a decisão foi outro arquivo sem fora_do_plano' }
+        )
+      }
       yield* chamar(sim, perna, 'decidir_teste', { numero, ...d }, `Decido o teste da fase ${numero}: ${d.arquivo} (${d.situacao}); conferi os testes da área.`)
     }
   }
@@ -398,7 +421,8 @@ async function* roteiroPlano(sim, perna) {
           atende: ['C2'],
           padroes: [PADRAO_COMENTARIO, PADRAO_TESTE, PADRAO_HOJE],
           comoProvar:
-            'GET /api/tarefas?vencidas=1 devolve 200 só com as vencidas (ids 3 e 1), da mais antiga à mais nova'
+            // Ensaio de API (15/11, commit 05f1df6): o aprovar_plano exige a primeira chamada JÁ FEITA — a da PO (GET /api/tarefas → 200).
+            'GET /api/tarefas?vencidas=1 devolve 200 só com as vencidas (ids 3 e 1), da mais antiga à mais nova\nensaio: GET /api/tarefas → 200'
         },
         {
           nome: 'Tela com as vencidas marcadas',
@@ -662,6 +686,22 @@ async function* roteiroTechlead(sim, perna) {
   }
 
   if (leg === 3) {
+    // 14/11 (ponto 1 da avaliação da semana): a reprovação da QA só abre fase de correção depois de classificada; `entregar_para_qa`
+    // recusa a volta sem isso. Causa "codigo": a tela não agrupa as vencidas na posição escolhida pelo Jean.
+    yield* c(
+      'classificar_reprovacao',
+      {
+        criterios: [
+          {
+            id: 'C1',
+            causa: 'codigo',
+            evidencia:
+              'provas/qa/1: GET / devolveu o <main data-ordem="cadastro">, as vencidas na ordem do cadastro e não no topo; src/tela.js:6 só marca a classe e não agrupa. É defeito do código da atividade, não do ambiente nem da massa.'
+          }
+        ]
+      },
+      'Li a prova da QA e o src/tela.js: o defeito é do código (a tela não agrupa), então a correção é fase de código.'
+    )
     const f = lerAtividade(sim)
       .fases.filter((x) => x.origem === 'qa' && x.estado !== 'ok')
       .map((x) => x.numero)
@@ -843,6 +883,14 @@ async function* roteiroFechamento(sim, perna) {
       : 'Voltei ao fechamento depois da correção do review: leio o estado de novo.'
   )
   if (leg === 1) {
+    // 15/11 (avaliação de 14/11, item A3): um review que volta SEM veredito não vale — não conta como review final nem como zero
+    // achados. O revisor falso responde sem a forma de veredito; a Arquiteta pede de novo e a segunda chamada é a que vale.
+    writeFileSync(veredito, 'Li o diff da atividade e conferi com a SPEC.\n', 'utf8')
+    yield* c(
+      'revisar_mudanca',
+      { foco: 'as tarefas vencidas aparecem marcadas e agrupadas na tela e na API', caminhos: ['src/tela.js'], tipo: 'final' },
+      'Abro o review final.'
+    )
     writeFileSync(
       veredito,
       '- [corrige] src/vencidas.js:6 o arquivo não termina com a linha de fim padrão. Risco: todo editor e todo `git diff` acusam "no newline"; dano pequeno; sem janela.\n' +
@@ -1015,6 +1063,11 @@ async function* roteiroFechamento(sim, perna) {
         ' da lista; depois abra /api/tarefas?vencidas=1 e veja só essas duas, a mais antiga primeiro.',
       documentacao:
         'README.md atualizado por documentar d-1 (seção "Tarefas vencidas", pedida pelo review final); nada na base da verdade além disso, porque a atividade não muda regra de negócio nem arquitetura.',
+      // O Jean simulado deixa um comentário em cada ok de gate; o fechamento cobra o destino de cada um (comentarios_atendidos, 15/11).
+      comentarios_atendidos: [
+        { comentario: 'cj-1', como: 'era só observação: aprovação automática da SPEC pelo Jean simulado, sem pedido novo.' },
+        { comentario: 'cj-2', como: 'era só observação: aprovação automática do plano pelo Jean simulado, sem pedido novo.' }
+      ],
       // Nenhum achado do review final ficou em aberto: o do README recebeu baixa automática em documentar (d-1, o diff tocou o
       // arquivo) e o de src/vencidas.js:6 recebeu baixa em conferir_correcao.
       fraseParaOJean: FRASE(

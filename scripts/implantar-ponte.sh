@@ -36,6 +36,19 @@ for (const [k, v] of Object.entries(p)) if (k.startsWith("build:ponte:")) consol
   npx esbuild $args >/dev/null 2>&1 || { echo "esbuild falhou: $args" >&2; exit 1; }
 done
 
+# PORTÃO (15/11, avaliação de 14/11, foco 6.1): antes de copiar QUALQUER coisa para a ponte viva (inclusive o COMMIT do atalho "nada
+# difere"), o fluxo inteiro roda na simulação — pedido, SPEC, plano, dev, QA, review, fechamento — com os bundles recém-gerados acima.
+# Desde 08/11 mais de 25 commits foram implantados sem um ensaio do fluxo; se a simulação falha, a ponte viva não muda. Só o implantar
+# a roda (o conferir não escreve nada). MIKOSHI_SEM_SIMULACAO=1 é a saída consciente de quem sabe por que ela não pode rodar aqui.
+if [ "$ACAO" = "implantar" ]; then
+  if [ "${MIKOSHI_SEM_SIMULACAO:-}" = "1" ]; then
+    echo "!! simulação PULADA por MIKOSHI_SEM_SIMULACAO=1" >&2
+  else
+    echo "== simulação do fluxo inteiro (portão: nada vai para a ponte se ela falhar)"
+    MIKOSHI_BUNDLES_PRONTOS=1 node scripts/testar-simulacao.mjs || { echo "!! a simulação falhou: NADA foi copiado para a ponte viva" >&2; exit 1; }
+  fi
+fi
+
 md5de() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
 
 # origem relativa ao repositório → destino relativo à ponte

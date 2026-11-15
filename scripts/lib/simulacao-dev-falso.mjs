@@ -70,10 +70,11 @@ const TESTE_2 =
   "assert.deepEqual(rotaVencidas('2026-10-27').map((t) => t.id), [3, 1])\n" +
   "console.log('ok: rotaVencidas devolve só as vencidas, da mais antiga')\n"
 
+// Sem citar fase, QA ou critério no texto do código: o julgar_fase recusa código que fala da plataforma (decisão de 02/11, conferido em 15/11).
 const TELA_JS =
   '// A tela da lista: marca as tarefas vencidas e, com a ordem pedida, agrupa as vencidas no topo ou no fim.\n' +
   "import { separarVencidas } from './vencidas.js'\n" +
-  '// Hoje a ordem é a do cadastro; a posição das vencidas vem de src/ordenacao.json (fase de correção da QA).\n' +
+  '// Hoje a ordem é a do cadastro; a posição das vencidas vem de src/ordenacao.json (escolha de quem usa a lista).\n' +
   "export function renderTela(tarefas, hoje, ordem = 'cadastro') {\n" +
   '  const { vencidas } = separarVencidas(tarefas, hoje)\n' +
   "  const marca = (t) => `<li class=\"${vencidas.includes(t) ? 'vencida' : 'em-dia'}\">${t.titulo} — vence ${t.vence}</li>`\n" +
