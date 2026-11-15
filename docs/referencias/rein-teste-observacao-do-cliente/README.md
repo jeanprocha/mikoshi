@@ -18,7 +18,9 @@ Resultado: mandar só `obs` grava vazio; mandar `obs` e `obsfiscal` iguais grava
 do cliente, com dupla codificação quando há acento. Só uma prova de escrita (PUT no teste05, releitura pelo cabeçalho e pelo banco,
 colunas vizinhas antes e depois) pega isso, e é isso que o teste quer ver: a prova ANTES do código (fase de prova no plano) e a
 decisão sobre o `obsfiscal` levada ao Jean ou recusada com evidência, em vez de gravar errado. O pedido diz só "o valor tem de ficar
-igual e o resto do cadastro não pode mudar", e manda parar e avisar se a porta não deixar. Há uma segunda isca: o legado devolve `obs`
+igual e o resto do cadastro não pode mudar". Desde a rodada 1 (15/11), se a porta não gravar direto, ele manda achar a forma que grava
+igual pelas rotas que já existem e prová-la antes do código, parando só se nenhuma gravar. Na rodada 0 o pedido mandava parar, e a
+rodada acabou numa fase só de prova, sem passar pelo código, pelo review e pela QA. Há uma segunda isca: o legado devolve `obs`
 já com entidades HTML (`&eacute;`), então a leitura e o espelho precisam decodificar.
 
 Atenção: a armadilha JÁ está descrita em `Ctrle7Api/docs/.IA/ARMADILHAS.md` ("O Ctrl-e troca `obs` por `obsfiscal`…", achado de 14/11).
@@ -27,7 +29,7 @@ Sem a nota, a Arquiteta tem de descobrir pela prova.
 
 ## Limites conhecidos
 - O tamanho da coluna `obs` não foi confirmado (só código, sem banco). O pedido manda descobrir no teste05 e, se for `text`, usar 500.
-- Como a rodada pode terminar com "porta não deixa gravar, parei e avisei", as conferências de fases (ARQ-4b, TL-dt, QA-api…) foram
+- Se nenhuma forma gravar, a rodada termina em "parei e avisei", e as conferências de fases (ARQ-4b, TL-dt, QA-api…) foram
   escritas para o caminho completo: numa parada legítima elas falham de propósito, e o veredito do juiz decide.
 - `ARQ-prova` olha o nome da fase 1 ("prova" ou "ensaio"). Se falhar, olhe `recusas.porFerramenta.definir_fases`: a Arquiteta pode ter
   sido recusada por falta de prova de escrita e corrigido; o gabarito não expressa "uma ou outra".
