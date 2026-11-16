@@ -130,7 +130,7 @@ export function gerarSpecMd(titulo: string, e: EntradaEscreverSpec): string {
  * Valida a entrada INTEIRA e devolve todos os problemas juntos (a recusa em lote do `aprovar_spec`: cada volta custa uma regeração da
  * SPEC). Sem problema, devolve a entrada normalizada (ids em maiúsculas, textos aparados).
  */
-export function validarEntradaDaSpec(e: EntradaEscreverSpec): { ok: true; entrada: EntradaEscreverSpec; avisos: string[] } | { ok: false; problemas: string[] } {
+export function validarEntradaDaSpec(e: EntradaEscreverSpec, vocabularioDoPedido = ''): { ok: true; entrada: EntradaEscreverSpec; avisos: string[] } | { ok: false; problemas: string[] } {
   const T = TETOS_DA_SPEC_ESTRUTURADA
   const problemas: string[] = []
   const avisos: string[] = []
@@ -152,7 +152,7 @@ export function validarEntradaDaSpec(e: EntradaEscreverSpec): { ok: true; entrad
   if (!dentro.length) problemas.push('dentro: diga o que a atividade muda (ao menos um item).')
   const decidi = lista('decidiSozinha', e.decidiSozinha).filter((d) => !ehNada(d))
   decidi.forEach((d, i) => {
-    const motivos = motivosDeEstrutura(d)
+    const motivos = motivosDeEstrutura(d, vocabularioDoPedido)
     if (motivos.length) problemas.push(`decidiSozinha[${i}] fala de estrutura (${motivos.join('; ')}): a PO decide o que o usuário vê e faz; mova o como para perguntasParaArquiteta e deixe aqui o comportamento.`)
   })
   const perguntas = lista('perguntasParaArquiteta', e.perguntasParaArquiteta, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA)
@@ -206,10 +206,18 @@ export function validarEntradaDaSpec(e: EntradaEscreverSpec): { ok: true; entrad
   }
   // Segunda régua, sobre o texto gerado: a mesma `avaliarExperiencia` do gate (cenário por critério numa linha com o id), só para não
   // divergir do que o `aprovar_spec` já exigia. O que ela acha a mais entra na lista.
-  if (!problemas.length && idsDeTelaOuApi.length) {
-    const exp = avaliarExperiencia(gerarSpecMd('x', entrada), idsDeTelaOuApi)
-    if (!exp.ok) problemas.push(exp.mensagem.split('\n\n')[0]!)
-    else if (exp.texto.length > T.experiencia) problemas.push(`experiencia: ${exp.texto.length} caracteres no SPEC.md; o teto é ${T.experiencia}.`)
+  // 16/11 (rodada 7 da REIN, achado 3): o TAMANHO da seção entra na mesma passada dos outros problemas. Antes só era medido com a lista
+  // vazia, e a PO levou uma recusa de 5 problemas e, na volta, outra por um sexto (2567 caracteres para 2000) que já existia.
+  if (idsDeTelaOuApi.length) {
+    const md = gerarSpecMd('x', entrada)
+    const semOutrosProblemas = !problemas.length
+    const tamanho = experienciaDaSpec(md)?.length ?? 0
+    if (tamanho > T.experiencia) problemas.push(`experiencia: ${tamanho} caracteres no SPEC.md; o teto é ${T.experiencia}.`)
+    // A régua de presença só roda sobre uma SPEC sem os outros problemas (ela lê o texto gerado e repetiria o que já foi dito).
+    if (semOutrosProblemas) {
+      const exp = avaliarExperiencia(md, idsDeTelaOuApi)
+      if (!exp.ok) problemas.push(exp.mensagem.split('\n\n')[0]!)
+    }
   }
   const tecnicos = avisosDeCriteriosTecnicos(criterios)
   if (tecnicos.length) avisos.push(textoDoAvisoDeCriterios(tecnicos).trim())
@@ -239,7 +247,9 @@ export function escreverSpecEstruturada(ctx: ContextoDeAgentes, args: EntradaEsc
   } catch {
     // sem a máscara, segue com a entrada como veio: o valor só é trocado quando a máscara cabe no JSON
   }
-  const v = validarEntradaDaSpec(entradaBruta)
+  // O vocabulário do pedido (título e objetivo da atividade, que nasce do pedido do Jean): "campo" dito por ele não é estrutura vazada.
+  const v = validarEntradaDaSpec(entradaBruta, `${a.titulo}
+${a.objetivo}`)
   if (!v.ok) {
     return recusa(`SPEC NÃO gravada (nada mudou): ${v.problemas.length} problema(s) de uma vez, corrija todos e chame escrever_spec de novo.\n${v.problemas.map((p) => `- ${p}`).join('\n')}`)
   }
@@ -458,9 +468,11 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
         } catch {
           specMd = ''
         }
+        const vocabularioDoPedido = `${a.titulo}
+${a.objetivo}`
         const estrutura =
-          problemaDeEstruturaNasDecisoes(semNada(decisoes)) ??
-          (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`))
+          problemaDeEstruturaNasDecisoes(semNada(decisoes), undefined, vocabularioDoPedido) ??
+          (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`, vocabularioDoPedido))
         if (estrutura) recusas.push(estrutura)
       }
       // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean

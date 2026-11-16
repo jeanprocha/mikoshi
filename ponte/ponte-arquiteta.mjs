@@ -4706,6 +4706,8 @@ export async function main({
     // Item A (rodada 0 da REIN): o teto de observações por perna, consultado pelo handler de `observar_projeto` (ver `tetoDeObservacao`,
     // definida mais abaixo, junto do gancho — a seta adia a leitura para a hora da chamada).
     tetoDeObservacao: () => tetoDeObservacao(),
+    // 16/11 (rodada 7 da REIN, achado 1): a observação que a própria ferramenta recusa antes de rodar não gasta o teto.
+    devolverObservacao: () => devolverObservacao(),
     projeto,
     contratoExecutor: contratos.executor,
     contratoRevisor: contratos.revisor,
@@ -4831,6 +4833,18 @@ export async function main({
     if (n > observacoesNaPerna) observacoesNaPerna = n
     if (doGancho === null) enviar({ event: 'hook-observacao', tool: FERRAMENTA_OBSERVAR, toolUseId: null, n, teto, onde: 'ferramenta', chamadasAoHandler })
     return { teto, n, mensagem: mensagemDoTeto(pernaCorrente) }
+  }
+
+  /**
+   * 16/11 (rodada 7 da REIN, achado 1): na rodada, um `observar_projeto` cru foi recusado INTEIRO pela ferramenta (`cut` fora da lista)
+   * e mesmo assim comeu uma das 6 do plano — a 7ª chamada, com só 5 leituras úteis, bateu no teto e a varredura dos testes ficou de
+   * fora. O gancho conta ANTES de a ferramenta validar; quando o handler recusa sem ter rodado nada (`ok: false`), ele chama isto e a
+   * contagem desce. Só desce o que foi contado: a que o teto recusou nunca chega aqui, e a que rodou e falhou (saída ≠ 0) continua contando.
+   */
+  const devolverObservacao = () => {
+    if (!pernaTemTetoDeObservacao(pernaCorrente)) return
+    if (observacoesNaPerna > 0) observacoesNaPerna--
+    if (chamadasAoHandler > 0) chamadasAoHandler--
   }
 
   const canUseTool = async (toolName, input, opcoes) => {

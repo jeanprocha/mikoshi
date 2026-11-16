@@ -2023,6 +2023,113 @@ console.log('\n(32) Rodada 6 da REIN, entrega e QA (16/11): fumaça gravada com 
   ok('32.4: "$repetir" com campos a mais ou vezes fora da faixa é recusado', Q32.expandirRepetirDoCorpo({ x: { $repetir: { texto: 'a', vezes: 0 } } }).ok === false && Q32.expandirRepetirDoCorpo({ $repetir: { texto: 'a', vezes: 2 }, y: 1 }).ok === false)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(33) Rodada 7 da REIN (16/11): a observação recusada sem rodar não gasta o teto; o cru aceita cut/sort/uniq; escrever_spec recusa tudo de uma vez')
+{
+  const { execFile } = await import('node:child_process')
+  const OC33 = await empacotar('src/main/agentes/observar-cru.ts', 'observar-cru-33.mjs')
+  const FS33 = await empacotar('src/main/agentes/ferramentas-spec.ts', 'ferramentas-spec-33.mjs')
+  const PO33 = await empacotar('src/main/agentes/ferramentas-po.ts', 'ferramentas-po-33.mjs')
+
+  // --- 33.2: o cru
+  const raiz33 = mkdtempSync(join(dir, 'cru33-'))
+  mkdirSync(join(raiz33, 'tests'), { recursive: true })
+  const cru = (c) => OC33.motivoDeRecusaDoCru(c, raiz33, [raiz33])
+  ok('33.2: grep -n x tests -r | cut -d: -f1 | sort | uniq -c passa no cru', cru('grep -n x tests -r | cut -d: -f1 | sort | uniq -c') === null, String(cru('grep -n x tests -r | cut -d: -f1 | sort | uniq -c')))
+  ok('33.2: sort -rn e wc -l também passam', cru('grep -rn x tests | sort -rn | head -3') === null && cru('grep -rn x tests | wc -l') === null)
+  const barradas = ['sort -o saida.txt entrada.txt', 'sort --output=saida.txt entrada.txt', 'grep -rn x tests | sort -o saida.txt', 'grep -rn x tests | sort > saida.txt', 'grep -rn x tests | uniq -c >> saida.txt', 'grep -rn x tests | tee saida.txt', 'sort entrada.txt saida.txt -T /tmp', 'uniq entrada.txt saida.txt', 'grep -rn x tests | cut -d: -f1 > saida.txt']
+  const furos33 = barradas.filter((c) => cru(c) === null)
+  ok(`33.2: sort -o, --output, redireção, tee e o arquivo de saída do uniq seguem barrados (${barradas.length} casos)`, furos33.length === 0, furos33.join(' | '))
+
+  // --- 33.1: o handler devolve a conta ao teto quando recusa sem rodar; a chamada que rodou e falhou continua contando
+  const home = mkdtempSync(join(dir, 'home-r7-'))
+  const proj = join(home, 'projetos', 'lab')
+  mkdirSync(join(proj, 'src'), { recursive: true })
+  writeFileSync(join(proj, 'README.md'), '# lab\nalvo\n')
+  mkdirSync(join(proj, 'docs', '.IA'), { recursive: true })
+  const executorCru = (pasta, comando) =>
+    new Promise((res) => execFile('bash', ['-c', comando], { cwd: pasta, encoding: 'utf8' }, (err, so, se) => res({ saida: `${so}${se}`.trim() || '(sem saída)', codigo: err ? (typeof err.code === 'number' ? err.code : 1) : 0 })))
+  // O contador da ponte, em miniatura: cada chamada soma 1, `devolverObservacao` tira 1 — o que `ponte-arquiteta.mjs` faz com o gancho.
+  let contadas = 0
+  const TETO = 6
+  const servidor = A.criarFerramentasArquiteta({
+    home, base: home, projeto: { apelido: 'lab', pasta: proj, host: 'local' }, contratoExecutor: '', contratoRevisor: '',
+    emitir: () => {}, perguntar: async () => ({ texto: 'ok', aprovado: true }), avisar: () => {},
+    papelAtual: () => ({ papel: 'arquiteta', momento: 'plano' }),
+    tetoDeObservacao: () => ({ teto: TETO, n: ++contadas, mensagem: 'o teto de observações desta perna acabou (6)' }),
+    devolverObservacao: () => { contadas = Math.max(0, contadas - 1) },
+    observador: async () => ({ resultado: 'x', custoUsd: 0, leituras: [] }),
+    executorCru
+  })
+  const obs = async (args) => {
+    const r = await servidor.instance._registeredTools.observar_projeto.handler({ objetivo: 'ler', ...args }, {})
+    return { texto: r.content[0].text, erro: r.isError === true }
+  }
+  const aberta = await servidor.instance._registeredTools.iniciar_atividade.handler({ titulo: 'Ler trechos', objetivo: 'provar o teto', tipo: 'desenvolvimento', porte: 'pequeno' }, {})
+  ok('(setup) a atividade abriu', !aberta.isError, aberta.content[0].text.slice(0, 200))
+  const recusada = await obs({ comandos: ['cat README.md', 'rm README.md'], cru: true })
+  ok('33.1: o cru recusado inteiro pela ferramenta volta com erro, sem rodar nada', recusada.erro && recusada.texto.includes('Nada da lista rodou'), recusada.texto)
+  ok('33.1: ...e a conta do teto desceu (0 observações gastas)', contadas === 0, String(contadas))
+  const uteis = []
+  for (let k = 0; k < 6; k++) uteis.push(await obs({ comandos: ['cat README.md'], cru: true }))
+  ok('33.1: uma recusada + 6 úteis com teto 6: as 6 úteis passam (a 7ª chamada ao todo)', uteis.every((x) => !x.erro), uteis.map((x) => x.texto.slice(0, 40)).join(' | '))
+  const setima = await obs({ comandos: ['cat README.md'], cru: true })
+  ok('33.1: a 7ª útil (8ª chamada) é recusada pelo teto, e essa NÃO é devolvida (o contador segue acima do teto)', setima.erro && setima.texto.includes('o teto de observações desta perna acabou') && contadas === 7, `${contadas} ${setima.texto.slice(0, 80)}`)
+  // a que RODOU e falhou (saída ≠ 0) continua contando
+  contadas = 0
+  const falhou = await obs({ comandos: ['grep -n nao-existe-xyz README.md'], cru: true })
+  ok('33.1: o cru que rodou e saiu com código 1 NÃO é devolvido: continua contando', !falhou.erro && falhou.texto.includes('saiu 1') && contadas === 1, `${contadas} ${falhou.texto.slice(0, 80)}`)
+  contadas = 0
+  const normalRecusado = await obs({ comandos: ['rm README.md'] })
+  ok('33.1: o modo normal recusado antes de rodar (não é leitura) também devolve a conta', normalRecusado.erro && contadas === 0, `${contadas} ${normalRecusado.texto.slice(0, 80)}`)
+
+  // --- 33.3: escrever_spec
+  const BASE = () => ({
+    objetivo: 'Quem usa a lista de clientes anota uma observação no cliente e a vê de volta ao abrir a ficha, sem perder o que já escreveu.',
+    dentro: ['a Observação na ficha do cliente'],
+    fora: ['histórico de observações'],
+    experiencia: {
+      fluxo: ['A pessoa abre a ficha do cliente', 'Escreve na Observação e clica em Salvar', 'A ficha mostra a observação salva'],
+      textos: ['Observação', 'Salvar'],
+      muda: ['Ficha do cliente — ganha a Observação']
+    },
+    criterios: [{ id: 'C1', texto: 'quando a Maria salva uma observação, ela a vê ao reabrir a ficha', provaPor: 'tela', cenario: 'quando Maria salva "Ligar amanhã" na Observação, então ela vê "Ligar amanhã" ao reabrir a ficha' }],
+    decidiSozinha: ['escolhi mostrar a observação na ficha em vez da lista, porque a lista fica curta'],
+    perguntasParaArquiteta: [],
+    contrato: { muda: false }
+  })
+  const ok0 = FS33.validarEntradaDaSpec(BASE())
+  ok('(setup) a SPEC base passa sem problema', ok0.ok === true, JSON.stringify(ok0.problemas))
+  // 5 problemas + a seção de experiência grande: UMA recusa com os 6
+  const ruim = BASE()
+  ruim.objetivo = 'curto'
+  ruim.dentro = []
+  ruim.criterios = [{ id: 'C2', texto: 'sem o formato', provaPor: 'tela' }]
+  ruim.decidiSozinha = ['a tabela cadgeral ganha uma coluna nova']
+  ruim.experiencia.muda = Array.from({ length: 6 }, (_, k) => 'Tela ' + k + ' — ' + 'x'.repeat(380))
+  const rr = FS33.validarEntradaDaSpec(ruim)
+  const lista = rr.ok ? [] : rr.problemas
+  ok('33.3: problemas de vários tipos + experiência de mais de 2000 caracteres: UMA recusa com todos, o tamanho junto', !rr.ok && lista.some((p) => p.startsWith('objetivo:')) && lista.some((p) => p.startsWith('dentro:')) && lista.some((p) => p.includes('"quando X, Y"')) && lista.some((p) => p.startsWith('decidiSozinha[0]')) && lista.some((p) => /^experiencia: \d+ caracteres no SPEC\.md; o teto é 2000/.test(p)), lista.join('\n'))
+  const soTamanho = BASE()
+  soTamanho.experiencia.muda = Array.from({ length: 6 }, (_, k) => 'Tela ' + k + ' — ' + 'x'.repeat(380))
+  const rt = FS33.validarEntradaDaSpec(soTamanho)
+  ok('33.3: só o tamanho grande também é recusado (como antes), com o número', !rt.ok && rt.problemas.length === 1 && rt.problemas[0].startsWith('experiencia: '), JSON.stringify(rt.problemas))
+  // léxico: "campo" no pedido não barra; "tabela" ausente do pedido barra
+  const comCampo = BASE()
+  comCampo.decidiSozinha = ['o campo Observação aceita até 500 caracteres, porque cabe numa linha da ficha']
+  const sem = FS33.validarEntradaDaSpec(comCampo)
+  ok('33.3: sem o vocabulário do pedido, "campo" na decisão é barrado (a regra de sempre)', !sem.ok && sem.problemas.some((p) => p.startsWith('decidiSozinha[0]') && p.includes('"campo"')), JSON.stringify(sem.problemas))
+  const com = FS33.validarEntradaDaSpec(comCampo, 'Observação do cliente no lápis e no novo cliente\nGravar o campo Observação no cliente')
+  ok('33.3: "campo" presente no pedido do Jean não barra', com.ok === true, JSON.stringify(com.problemas))
+  const comPlural = FS33.validarEntradaDaSpec(comCampo, 'os campos da ficha')
+  ok('33.3: "campos" no pedido cobre "campo" na decisão', comPlural.ok === true, JSON.stringify(comPlural.problemas))
+  const tabela = BASE()
+  tabela.decidiSozinha = ['a tabela cadgeral ganha o dado, porque é onde o cliente mora']
+  const rtab = FS33.validarEntradaDaSpec(tabela, 'Gravar o campo Observação no cliente')
+  ok('33.3: "tabela" que o pedido não citou segue barrada, mesmo com "campo" no pedido', !rtab.ok && rtab.problemas.some((p) => p.includes('"tabela"')), JSON.stringify(rtab.problemas))
+  ok('33.3: a exceção é só das palavras do modelo de dados: arquivo e função seguem barrados mesmo citados no pedido', PO33.motivosDeEstrutura('mexer em src/lib/x.ts e chamar salvar()', 'src/lib/x.ts salvar()').length >= 2)
+}
+
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

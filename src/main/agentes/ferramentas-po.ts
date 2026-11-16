@@ -83,9 +83,13 @@ const RE_FUNCAO_CAMEL = /\b([a-z]+[A-Z][\w$]*)\(/
 const RE_PASCAL = /\b([A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)[.(]/
 const RE_SNAKE = /\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/
 const RE_PALAVRA_DE_ESTRUTURA = /\b(estados?|campos?|colunas?|tabelas?|enum|schema)\b/i
+const RE_PALAVRA_DE_ESTRUTURA_TODAS = new RegExp(RE_PALAVRA_DE_ESTRUTURA.source, 'gi')
+
+/** A palavra sem plural simples e sem caixa, para comparar "campos" do pedido com "campo" da decisão. */
+const raizDaPalavra = (p: string): string => p.toLowerCase().replace(/s$/, '')
 
 /** O que, num texto de decisão ou de critério, é estrutura do sistema: arquivo, pasta de código, função/classe, `snake_case` e as palavras do modelo de dados. */
-export function motivosDeEstrutura(texto: string): string[] {
+export function motivosDeEstrutura(texto: string, vocabularioDoPedido = ''): string[] {
   const motivos: string[] = []
   const acha = (re: RegExp, rotulo: (g: string) => string): void => {
     const m = re.exec(texto)
@@ -97,7 +101,12 @@ export function motivosDeEstrutura(texto: string): string[] {
   acha(RE_FUNCAO_CAMEL, (g) => `função "${g}()"`)
   acha(RE_PASCAL, (g) => `classe ou função "${g}"`)
   acha(RE_SNAKE, (g) => `nome interno "${g}"`)
-  acha(RE_PALAVRA_DE_ESTRUTURA, (g) => `a palavra "${g.toLowerCase()}"`)
+  // 16/11 (rodada 7 da REIN, achado 3): a palavra que o PRÓPRIO pedido usa como termo de produto ("o campo Observação") não é estrutura
+  // vazada: sem esta exceção `decidiSozinha` foi barrada por "campo" numa atividade cujo assunto é um campo. Só estas palavras ganham a
+  // exceção; arquivo, função, snake_case e a "tabela" que o pedido não citou seguem barrados.
+  const doPedido = new Set((vocabularioDoPedido.match(RE_PALAVRA_DE_ESTRUTURA_TODAS) ?? []).map(raizDaPalavra))
+  const palavra = (texto.match(RE_PALAVRA_DE_ESTRUTURA_TODAS) ?? []).find((g) => !doPedido.has(raizDaPalavra(g)))
+  if (palavra) motivos.push(`a palavra "${palavra.toLowerCase()}"`)
   return motivos.slice(0, 4)
 }
 
@@ -105,10 +114,10 @@ export function motivosDeEstrutura(texto: string): string[] {
  * Recusa reparadora das decisões que a PO tomou "sozinha": cada uma é decisão de PRODUTO (o que o usuário vê e faz). `null` quando todas
  * servem. "nada" por extenso é aceito (`ehNada` já tirou o resto). `rotulo` diz de qual lista veio, para a PO achar o que corrigir.
  */
-export function problemaDeEstruturaNasDecisoes(decisoes: readonly string[], rotulo: (numero: number) => string = (n) => `decisão ${n}`): string | null {
+export function problemaDeEstruturaNasDecisoes(decisoes: readonly string[], rotulo: (numero: number) => string = (n) => `decisão ${n}`, vocabularioDoPedido = ''): string | null {
   const linhas: string[] = []
   decisoes.forEach((d, i) => {
-    const motivos = motivosDeEstrutura(d)
+    const motivos = motivosDeEstrutura(d, vocabularioDoPedido)
     if (motivos.length) linhas.push(`${rotulo(i + 1)} fala de estrutura (${motivos.join('; ')}): a PO decide o que o usuário vê e faz; mova o como para a seção '${NOME_SECAO_PERGUNTAS_PARA_ARQUITETA}' da SPEC (registrar_atividade, secao "SPEC — ${NOME_SECAO_PERGUNTAS_PARA_ARQUITETA}") e deixe aqui o comportamento.`)
   })
   if (!linhas.length) return null

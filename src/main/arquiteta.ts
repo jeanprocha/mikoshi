@@ -1504,6 +1504,8 @@ export type OpcoesArquiteta = {
    * uma chamada que não passou pelo gancho entra na contagem aqui. `null` = a perna não tem teto (ou ponte antiga, sem a função).
    */
   tetoDeObservacao?: () => { teto: number | null; n: number; mensagem: string } | null
+  /** 16/11 (rodada 7 da REIN, achado 1): o handler chama quando recusa a observação SEM rodar nada — a ponte desce a contagem da perna. */
+  devolverObservacao?: () => void
   /**
    * G30 (docs/G30-MODO-TESTE.md §3): a MARCA DE TESTE desta sessão, quando o `pedido.json` trouxe `teste` — a ponte a completa
    * (`rodada` = o próximo número livre em `~/regua/<referencia>/`, `regua` = a pasta da rodada) e a entrega aqui para
@@ -12208,12 +12210,12 @@ ${resp.resultado}`
             .boolean()
             .optional()
             .describe(
-              'true = os comandos rodam DIRETO, sem observador (segundos, não dezenas de segundos) e a saída volta crua, cortada em 12 mil caracteres no total (com aviso do corte). Só a lista curta de leitura: grep/egrep/rg, sed -n "a,bp", cat, head, tail, ls, wc e git log/show/diff/status/ls-files/blame, sem pipe para shell, escrita, $(…) nem caminho fora dos repositórios do projeto; teste não roda aqui. Conta no mesmo teto de observações da perna. O `objetivo` fica no rastro.'
+              'true = os comandos rodam DIRETO, sem observador (segundos, não dezenas de segundos) e a saída volta crua, cortada em 12 mil caracteres no total (com aviso do corte). Só a lista curta de leitura: grep/egrep/rg, sed -n "a,bp", cat, head, tail, ls, wc, cut, sort, uniq e git log/show/diff/status/ls-files/blame, sem pipe para shell, escrita, $(…) nem caminho fora dos repositórios do projeto; teste não roda aqui. Conta no mesmo teto de observações da perna. O `objetivo` fica no rastro.'
             )
         },
         async ({ objetivo, comandos, repositorio, cru }) => {
           // Item A (rodada 0 da REIN, 28/10): a terceira barreira do teto por perna — ver `OpcoesArquiteta.tetoDeObservacao`. Vem ANTES
-          // de qualquer outra checagem: a chamada conta mesmo que seja recusada depois por outro motivo (o gancho, quando chamado, já contou).
+          // de qualquer outra checagem: a chamada conta, mas a recusa de antes de rodar (`recusarSemRodar`, abaixo) devolve a conta ao teto (16/11, rodada 7).
           const guardaDoTeto = opts.tetoDeObservacao?.() ?? null
           // Rodada 1 (28/10): diagnóstico — se a ponte não entregou a função, o jsonl diz, em vez de o teto sumir em silêncio.
           if (!opts.tetoDeObservacao) opts.emitir({ event: 'observar-sem-teto', papel: papelDaPerna().papel })
@@ -12222,16 +12224,22 @@ ${resp.resultado}`
             opts.emitir({ event: 'observacao-recusada', papel: p.papel, ...(p.momento ? { momento: p.momento } : {}), n: guardaDoTeto.n, onde: 'ferramenta' })
             return erro(`Recusado: ${guardaDoTeto.mensagem}`)
           }
+          // 16/11 (rodada 7 da REIN, achado 1): daqui até rodar, toda recusa devolve a observação ao teto da perna (ela já foi contada
+          // pelo gancho/`tetoDeObservacao`, mas não rodou nada). A que rodou e falhou (saída ≠ 0) segue contando.
+          const recusarSemRodar = (mensagem: string) => {
+            opts.devolverObservacao?.()
+            return erro(mensagem)
+          }
           // "projeto" é a pasta-raiz, como em definir_fases: o observador roda nela.
           const naRaiz = repositorio === RAIZ_DO_PROJETO
           const repo = repositorio && !naRaiz ? repositorioPorNome(opts.projeto, repositorio) : null
           if (repositorio && !naRaiz && !repo) {
             const nomes = (opts.projeto.repositorios ?? []).map((r) => r.nome)
-            return erro(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
+            return recusarSemRodar(nomes.length ? `o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')})` : 'este projeto tem uma pasta só — não informe "repositorio"')
           }
           const pastaAlvo = repo?.pasta ?? opts.projeto.pasta
           if (!comandos.length || comandos.length > COMANDOS_POR_OBSERVACAO) {
-            return erro(`Recusado: mande de 1 a ${COMANDOS_POR_OBSERVACAO} comandos por chamada (vieram ${comandos.length}). O que serve a outro objetivo vai em outra chamada.`)
+            return recusarSemRodar(`Recusado: mande de 1 a ${COMANDOS_POR_OBSERVACAO} comandos por chamada (vieram ${comandos.length}). O que serve a outro objetivo vai em outra chamada.`)
           }
           // G.29 melhorias por agente, bloco 4 (item 16): a PO olha o produto, não o código. A recusa vem ANTES da contagem de observações sem
           // atividade (recusa barata não gasta a conta) e antes de abrir o observador; o envelope `observador-po` segura as leituras de pista.
@@ -12239,12 +12247,12 @@ ${resp.resultado}`
           if (daPO) {
             const leCodigo = primeiroComandoQueLeCodigo(comandos, pastaAlvo)
             if (leCodigo) {
-              return erro(`Recusado: ${leCodigo}. Nada da lista rodou. O que só o código responde vai para a seção "Perguntas para a Arquiteta" da SPEC (registrar_atividade, secao "SPEC — Perguntas para a Arquiteta"); para saber como o produto se comporta hoje, use ver_tela (a tela atual) e chamar_api (GET/HEAD).`)
+              return recusarSemRodar(`Recusado: ${leCodigo}. Nada da lista rodou. O que só o código responde vai para a seção "Perguntas para a Arquiteta" da SPEC (registrar_atividade, secao "SPEC — Perguntas para a Arquiteta"); para saber como o produto se comporta hoje, use ver_tela (a tela atual) e chamar_api (GET/HEAD).`)
             }
           }
           if (atividades.obterAtiva()) observacoesSemAtividade = 0
           else if (++observacoesSemAtividade > LIMITE_OBSERVACOES_SEM_ATIVIDADE) {
-            return erro(
+            return recusarSemRodar(
               `Recusado: já foram ${LIMITE_OBSERVACOES_SEM_ATIVIDADE} observações sem atividade aberta. Abra a atividade agora com iniciar_atividade — título e objetivo bastam, a SPEC vem depois — e continue o discovery dentro dela: é o que deixa o Jean ver na tela o que você está lendo. Se o Jean só fez uma pergunta, sem trabalho a fazer, responda com o que já leu.`
             )
           }
@@ -12260,21 +12268,21 @@ ${resp.resultado}`
           // 15/11 (rodada 2 da REIN, item 5): numa rodada de teste, comando que cita a pasta de atividade de depois do fim do mundo (ou de outra
           // rodada da referência) é recusado antes de rodar, no modo cru e no do observador.
           const recusaDoMundo = recusaDoMundoDaRodada(comandos, rodadasEscondidasDaSessao(opts))
-          if (recusaDoMundo) return erro(`Recusado: ${recusaDoMundo} Nada da lista rodou.`)
+          if (recusaDoMundo) return recusarSemRodar(`Recusado: ${recusaDoMundo} Nada da lista rodou.`)
           if (cru) {
             const raizesDoCru = [pastaAlvo, opts.projeto.pasta, ...(opts.projeto.repositorios ?? []).map((r) => r.pasta), join(opts.home, 'atividades'), join(opts.home, 'backlog')]
             for (const [i, comando] of comandos.entries()) {
               const motivo = motivoDeRecusaDoCru(comando, pastaAlvo, raizesDoCru)
-              if (motivo) return erro(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): ${motivo}. Nada da lista rodou. Para o que o cru não cobre, chame sem \`cru\` (o observador, só leitura).`)
+              if (motivo) return recusarSemRodar(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): ${motivo}. Nada da lista rodou. Para o que o cru não cobre, chame sem \`cru\` (o observador, só leitura).`)
               const { ctx } = contextoDoEnvelopeParaOPapel(opts, atividades, 'observador', repo, comando)
               const decisao = decidir('Bash', { command: comando }, daPO ? { ...ctx, papel: 'observador-po', cwd: pastaAlvo } : ctx)
-              if (decisao.acao === 'estacionar') return erro(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): o envelope barra — ${decisao.motivo}. Nada da lista rodou.`)
+              if (decisao.acao === 'estacionar') return recusarSemRodar(`Recusado no modo cru: comando ${i + 1} da lista (\`${comando}\`): o envelope barra — ${decisao.motivo}. Nada da lista rodou.`)
             }
           }
           for (const comando of cru ? [] : comandos) {
             const risco = classificar('Bash', { command: neutralizarConteudoEntreAspas(comando) })
             if (risco.classe !== 'livre' && !ehComandoDeTeste(comando, extrasDoAmbiente)) {
-              return erro(
+              return recusarSemRodar(
                 `Recusado: "${comando}" não é um comando de leitura pura OU o comando de teste do projeto (${risco.motivo}). observar_projeto é só para colher evidência, não para agir. Nada da lista rodou.`
               )
             }

@@ -17,8 +17,8 @@ import { classificar } from '../risco'
 /** Teto da saída crua devolvida (todos os comandos juntos), em caracteres. */
 export const TETO_DA_SAIDA_CRUA = 12_000
 
-/** Programas de leitura aceitos no cru. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
-const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'git'])
+/** Programas de leitura aceitos no cru. 16/11 (rodada 7 da REIN, achado 2): `cut`, `sort` e `uniq` entram — a contagem de ocorrências (`grep … | cut -d: -f1 | sort | uniq -c`) os usa; escrita por `-o`/`>`/`tee`/arquivo de saída do `uniq` segue barrada abaixo. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
+const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'git'])
 
 /** Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando. */
 const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref'])
@@ -103,6 +103,9 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
       const script = naoOpcoes[0] ?? ''
       if (!script.split(';').every((p) => PARTE_DE_SED.test(p))) return 'o script do sed só pode ser endereço + p (ex.: \'10,40p\' ou \'/padrão/p\')'
     }
+    // `sort -o arq` / `--output` grava; `--compress-program`/`-T` executam ou escrevem fora; `uniq entrada saida` grava no 2º argumento.
+    if (seg.nome === 'sort' && args.some((a) => /^--(?:output|compress-program|temporary-directory)/.test(a) || /^-[a-zA-Z]*[oT]/.test(a) && !a.startsWith('--'))) return 'sort sem -o/--output, -T nem --compress-program (gravam ou executam)'
+    if (seg.nome === 'uniq' && args.filter((a) => !a.startsWith('-')).length > 1) return 'uniq com um arquivo só (o segundo argumento seria o arquivo de saída, que ele grava)'
     if (seg.nome === 'rg' && args.some((a) => /^--(?:pre|pre-glob|hostname-bin)\b/.test(a))) return 'rg sem --pre (executa programa)'
     if (seg.nome === 'git') {
       const g = subcomandoDoGit(args)

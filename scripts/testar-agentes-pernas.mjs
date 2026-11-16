@@ -1757,6 +1757,30 @@ try {
       conferir('com o gancho: 1..6 contadas uma vez só (gancho + handler); a 7ª, sem gancho, é 7 > 6; a 8ª o gancho recusa e a 9ª o canUseTool', saidas.join() === '1,2,3,4,5,6,7,deny,deny', saidas.join())
       conferir('...o hook-observacao com onde: "ferramenta" só saiu para a que o gancho não viu (n = 7)', r.eventos.filter((e) => e.event === 'hook-observacao' && e.onde === 'ferramenta').map((e) => e.n).join() === '7')
     }
+    // (b2) 16/11, rodada 7 da REIN (achado 1): a observação que a ferramenta recusa sem rodar devolve a conta; 1 recusada + 6 úteis cabem no teto de 6
+    limpar()
+    {
+      ate('plano')
+      const saidas = []
+      await rodar(ponte, {
+        roteiro: [
+          {
+            antes: async (perna) => {
+              const h = perna.options.hooks.PreToolUse.find((x) => x.matcher === OBSERVAR).hooks[0]
+              await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: 'r0' })
+              perna.capt.criarOpts.tetoDeObservacao() // o handler a viu e recusou sem rodar...
+              perna.capt.criarOpts.devolverObservacao() // ...e devolve a conta
+              for (let k = 1; k <= 6; k++) {
+                const dec = await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: `r${k}` })
+                saidas.push(dec?.hookSpecificOutput?.permissionDecision ?? 'passa', perna.capt.criarOpts.tetoDeObservacao().n)
+              }
+              saidas.push((await h({ tool_name: OBSERVAR, tool_input: {}, tool_use_id: 'r7' }))?.hookSpecificOutput?.permissionDecision)
+            }
+          }
+        ]
+      })
+      conferir('devolverObservacao: 1 recusada pela ferramenta + 6 úteis (n = 1..6, todas passam) e a 7ª útil o gancho recusa pelo teto', saidas.join() === 'passa,1,passa,2,passa,3,passa,4,passa,5,passa,6,deny', saidas.join())
+    }
     // (c) o techlead tem teto 3 (rodada 0): a ferramenta vê { teto: 3 } e a 4ª passa do teto; a QA (sem teto) vê null
     limpar()
     {

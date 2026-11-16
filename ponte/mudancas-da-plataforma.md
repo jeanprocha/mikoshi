@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 04:27
+Arquiteta (todo papel com teto de observações): `observar_projeto` recusado pela própria ferramenta, sem ter rodado nada (comando fora da lista, caminho que sai, PO lendo código), NÃO gasta o teto da perna; a que rodou e falhou continua contando. No modo `cru` entram `cut`, `sort` e `uniq` (`grep -n x tests -r | cut -d: -f1 | sort | uniq -c`); `sort -o`, `>` e `tee` seguem barrados.
+
+## 2026-11-16 04:27
+PO: `escrever_spec` devolve numa recusa só TODOS os problemas, inclusive o tamanho da Experiência (teto 2000), que antes vinha só na volta seguinte. "campo", "tabela", "estado"... em `decidiSozinha` não são barrados quando o título ou objetivo da atividade (o pedido do Jean) usam a palavra; o que o pedido não disse segue barrado.
+
 ## 2026-11-16 00:38
 Techlead: a fumaça da entrega fica gravada com o hash da árvore e vale enquanto a árvore não mudar: `entregar_para_qa` sem `fumaca` aceita a gravada. Onde o review vem antes da QA, `julgar_fase` (última fase) e `liberar_publicacao` dizem o passo real: `entregar_para_revisao` primeiro; `entregar_para_qa` com `fumaca` já feita grava e manda para o review.
 
