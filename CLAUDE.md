@@ -1,0 +1,41 @@
+# mikoshi
+
+A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e suas pernas). Hoje o que importa aqui é a **ponte**, que roda numa VPS; a tela é o repositório irmão `mikoshi-web`. O aplicativo desktop (Electron, `npm run dev`) não é mais referência: nenhum fluxo, texto ou recusa pode depender dele.
+
+## Comandos
+- Tipos: `npm run typecheck` (node e web; ~20 s). Lint: `npm run lint` não é portão hoje: leva mais de 12 min, reprova e também varre os bundles gerados em `ponte/` (o `eslint.config.mjs` só ignora um). Confira só os arquivos que você mexeu, com `npx eslint <arquivo>` (~30 s); aviso de fim de linha do prettier em checkout Windows não é defeito.
+- Todas as suítes: `npm test` (`scripts/testar-tudo.mjs`; roda em paralelo todo `test:*` do `package.json`). Só uma: `npm test -- --so <parte-do-nome>` ou `npm run test:<nome>` direto.
+- Só o que a mudança alcança: `npm run teste:mudou` (`--listar` mostra quais e por quê). Sem a VPS: `npm test -- --rapido` (pula as suítes que chamam `ssh`).
+- Bundles da ponte: `npm run build:ponte` (um `build:ponte:*` por bundle). `npm test` já os refaz antes de rodar.
+- Simulação do fluxo inteiro (pedido, SPEC, plano, dev, QA, review, fechamento): `npm run test:simulacao`.
+- Antes de commitar: `npm run typecheck` e `npm run teste:mudou`.
+- Implantar a ponte (na VPS, no clone `~/projetos/mikoshi`): `bash scripts/implantar-ponte.sh conferir` e depois `... implantar`, só com o ok do Jean.
+
+## Regras de ouro
+- `src/main/*.ts` entra na ponte empacotado por esbuild em `ponte/*.bundle.mjs`. Os bundles são derivados e não vão para o git (`.gitignore`). Os `ponte/*.mjs` soltos só importam vizinhos, Node e o SDK. Mudou `src/main/`? Gere os bundles antes de testar, senão a suíte mede o bundle velho (`npm test` já gera).
+- A ponte viva é `~/mikoshi-ponte` na VPS. Implantar é sempre por `scripts/implantar-ponte.sh`, nunca copiando arquivo à mão: ele faz backup, `node --check`, import real com restauração, confere md5 e roda a simulação como portão (`test:simulacao`; nada vai se ela falhar).
+- O prompt dos agentes mora em `ponte/metodologia.md` (a semente). O que a Arquiteta lê é o vivo `/home/jean/metodologia.md`, e o implantador atualiza os dois. As regras operacionais ficam nas descrições das ferramentas em `src/main/agentes/descricoes.ts`.
+- Mudou o que a Arquiteta vê ou pode fazer? No mesmo commit, uma entrada `## AAAA-MM-DD HH:MM` (Brasília) em `ponte/mudancas-da-plataforma.md`, escrita do ponto de vista dela, de 1 a 3 linhas e até 450 caracteres — garantido por `npm run test:contexto-arquiteta` (confere as 8 mais recentes).
+- Regra de permissão de sessão do SDK precisa valer no hook `PreToolUse` (`hookDoEnvelope`, em `ponte/ponte-trabalho.mjs`), não só no `canUseTool`: comando que o Claude Code vê como leitura (`cat`, `ls`, `Read`) nunca chega no `canUseTool`. Suítes: `npm run test:envelope`, `npm run test:permitidas`.
+- Projeto REIN só roda em modo teste (sem merge). Atividade de verdade, merge e chat de verdade só no projeto Laboratório. Nunca proponha atividade real na REIN.
+- Este arquivo segue `docs/PADRAO-IA.md`: até 120 linhas, só o que o código não diz e faria um agente errar. Relatório de review nunca fica no repositório.
+
+## Armadilhas que mais pegam
+- Windows: o shell herda um PATH velho; prefixe o node (`$env:Path = "C:\Program Files\nodejs;" + $env:Path`, no Bash `export PATH="/c/Program Files/nodejs:$PATH"`).
+- Heredoc grande quebra no Bash do Windows, e crase dentro de `node -e "..."` vira substituição de comando. Escreva o arquivo com a ferramenta de edição.
+- Arquivos chegam em CRLF (`core.autocrlf=true`). `*.sh` é forçado a LF por `.gitattributes` (CRLF no `/bin/sh` da VPS é erro de sintaxe); o implantador compara md5 sem `\r`.
+- `npm run build:ponte` já travou sob `execSync` aqui; alternativa: rodar `npx esbuild <args>` de cada `build:ponte:*` do `package.json` um por vez.
+- `npm run dev` nunca em agente: abre o Electron no desktop do Jean. Não mate processo `electron` sem ver a linha de comando (matar à força já quebrou o áudio até reiniciar o Windows).
+- `git stash`, `checkout`, `restore` e `reset` não servem para saber se um erro é antigo, com outra sessão editando o mesmo repositório. Use `git show HEAD:<arquivo> | npx eslint --stdin --stdin-filename <arquivo>`.
+- Antes de `git add <arquivo>`, leia o `git diff <arquivo>` inteiro: o add leva os trechos de outra sessão junto.
+- Script mandado do PowerShell para a VPS leva BOM e pode imprimir segredo no erro. Nunca atribua segredo numa linha solta; leia `~/acessos` com `set -a; . arquivo; set +a` dentro de subshell.
+- `ssh mikoshi 'tmux ls'` devolve 1 sem sessão e derruba um `&&`; não encadeie a implantação atrás dele.
+- `ponte/conversa.mjs`, `conversa.bundle.mjs`, `conversa.sh` e `mesa.bundle.mjs` (a persona) e `persona.md`/`LEIA-ME-MESA.md` ficam fora do implantador: têm instalador próprio ou são vivos da VPS.
+- Algumas suítes de `scripts/` não têm entrada no `package.json` e nunca rodam (`testar-lote-0711*.mjs`, `testar-lote-0811.mjs`, `testar-modelo.mjs`, `testar-preview-arvore.mjs`, `testar-valores-do-teste.mjs`, `testar-abertura-na-branch-padrao.mjs`).
+- `ponte/metodologia.md` tem contrato v1 da Arquiteta ainda no arquivo (texto morto, o regex não captura); confira antes de editar ali.
+
+## Onde está o conhecimento
+- Não existem hoje `docs/README.md` nem `docs/.IA`: a `docs/` é, em grande parte, diário e avaliações (`AVALIACAO-*`, `G*-*`, `PLANO-*`, `PENDENCIAS-*`), e nenhuma das duas bases foi montada aqui. Não trate nada dela como verdade sem conferir o código.
+- Referências que valem: `docs/PADRAO-IA.md` (o padrão das duas bases), `docs/PADRAO-SPEC-E-PLAN.md` (SPEC e PLAN de atividade), `docs/CONVERSA-NA-WEB.md` (como a ponte, o chat e a web se ligam e a receita de implantação), `docs/PLANO-IA-ENXUTA.md` (o porquê da base enxuta).
+- Ponte e web só conversam por arquivo (`sessoes/<chave>.jsonl`, `.pergunta.json`, `.resposta.json`, `.recado.json`); não há WebSocket.
+- Comente o PORQUÊ no código (regra, decisão, armadilha), não o "o quê".
