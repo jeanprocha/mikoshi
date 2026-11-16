@@ -1,0 +1,16 @@
+{
+ "decisao": "jean",
+ "fase": {
+  "nome": "Api: observacao só leitura",
+  "repositorio": "Ctrle7Api",
+  "atende": [
+   "C5",
+   "C6",
+   "C8",
+   "C9"
+  ],
+  "comoProvar": "No preview, sessão do login preview: GET /api/v1/clientes/{id do cliente QA OBSERVACAO TESTE, codcadgeral 31639}/cabecalho → 200 com observacao 'Atenção: portão \"azul\" d'água' legível; depois GET /api/v1/clientes/{id} e GET /api/v1/os/{uma OS dele} trazem a mesma; o cliente de codcadgeral 31625 traz observacao null; PUT /api/v1/clientes/{id do 31639} com {\"observacao\": \"x\"} → 422 com errors.observacao e o cabeçalho segue igual.",
+  "teste": "`php artisan test --filter=Cliente`, `--filter=Os` e `--testsuite=Contrato` verdes. Casos: obs em entidades → observacao decodificada no cabeçalho, cliente, PUT e OS; '' → null; PUT/POST com observacao → 422 sem Http ao legado; PUT de email_fiscal sem obs/obsfiscal; outros com OBS → 422.",
+  "instrucao": "Branch feat/observacao-do-cliente. Observação SÓ LEITURA (o legado não grava obs sem estragar obsfiscal, cadgeral.php:2619-2628). 1) CamposDoCliente.php:28-41: observacao lida de 'obs', nunca escrita. 2) html_entity_decode(ENT_QUOTES|ENT_HTML5,'UTF-8'), '' vira null, em EspelhoDoCabecalhoDoCliente.php:36, EspelhoDoClienteIncluido.php:39 e MostrarCabecalhoDoCliente, que também atualiza a observacao da sombra; obs e obsfiscal saem de outros. 3) RegrasDoCliente.php:33: observacao 'prohibited', mensagem 'A observação ainda não pode ser alterada pelo C7.'; outros recusa obs/obsfiscal em qualquer caixa. 4) Migration os3_cliente.observacao text nullable; Cliente.php:20. 5) ClienteResource:34, CabecalhoDoClienteResource:35, OsResource:104; sonda-contrato.json como no commit do email_fiscal."
+ }
+}

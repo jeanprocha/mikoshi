@@ -69,6 +69,11 @@ export function proximoPassoDaEntrega(ctx: ContextoDaFumaca, a: Atividade): stri
   if (!exigeFumaca) return 'chame entregar_para_qa (o estado e o plano dizem se a bola vai à QA ou ao fechamento).'
   const { vale, gravada } = fumacaQueVale(ctx, a)
   if (vale && gravada) return `a fumaça de ${horaLocal(gravada.em)} vale (a árvore não mudou): chame entregar_para_qa, sem "fumaca".`
+  // 16/11 (rodada 8, item 1): a árvore mudou na última fase e o texto mandava "chame entregar_para_qa" sem dizer da fumaça; a recusa veio 25 s depois.
+  // Com o ambiente da atividade no registro, a fumaça é certa: o texto já diz a URL.
+  if (url) {
+    return `chame entregar_para_qa com "fumaca" (1 a 4 chamadas com a URL COMPLETA do ambiente da atividade, ${url}): ${gravada ? `a fumaça de ${horaLocal(gravada.em)} é de uma árvore que mudou depois e não vale mais` : 'não há fumaça gravada para a árvore de agora'}. Sem ela a entrega recusa.`
+  }
   return (
     'chame entregar_para_qa (o estado e o plano dizem se a bola vai à QA ou ao fechamento)' +
     (gravada ? `; a fumaça de ${horaLocal(gravada.em)} é de uma árvore que mudou depois, então ela precisa de "fumaca" nova` : '') +

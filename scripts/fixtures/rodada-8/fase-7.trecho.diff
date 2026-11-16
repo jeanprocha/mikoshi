@@ -1,0 +1,199 @@
+diff --git a/Ctrle7Api/tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php b/Ctrle7Api/tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php
+index 8375c64..1e4bbf4 100644
+--- a/Ctrle7Api/tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php
++++ b/Ctrle7Api/tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php
+@@ -412,7 +412,7 @@ function criarOsComUmaAtividadeCaracterizacao(?TipoOs $tipoOs = null): array
+     expect(array_keys($perguntaJson))->toEqualCanonicalizing(CHAVES_PERGUNTA_CARACTERIZACAO);
+     expect(array_keys($perguntaJson['opcoes'][0]))->toEqualCanonicalizing(CHAVES_OPCAO_CARACTERIZACAO);
+     expect(array_keys($json['os']['cliente']))->toEqualCanonicalizing([
+-        'id', 'nome', 'documento', 'fone', 'whatsapp', 'email', 'email_fiscal', 'created_at', 'updated_at', 'codcadgeral', 'vendedor_codusuario',
++        'id', 'nome', 'documento', 'fone', 'whatsapp', 'email', 'email_fiscal', 'observacao', 'created_at', 'updated_at', 'codcadgeral', 'vendedor_codusuario',
+     ]);
+     expect(array_keys($json['os']['etiquetas'][0]))->toEqualCanonicalizing(['id', 'nome', 'cor', 'created_at', 'updated_at', 'ativo', 'pivot']);
+     expect($json['os']['etiquetas'][0]['pivot'])->toBe(['os_id' => $osId, 'etiqueta_id' => $etiqueta->id]);
+diff --git a/Ctrle7Api/tests/Feature/CadastroDoClientePelaApiV1Test.php b/Ctrle7Api/tests/Feature/CadastroDoClientePelaApiV1Test.php
+index 54dc1d8..c18c2aa 100644
+--- a/Ctrle7Api/tests/Feature/CadastroDoClientePelaApiV1Test.php
++++ b/Ctrle7Api/tests/Feature/CadastroDoClientePelaApiV1Test.php
+@@ -1,6 +1,11 @@
+ <?php
+ 
++use App\Http\Resources\OsResource;
+ use App\Models\Cliente;
++use App\Models\Endereco;
++use App\Models\Loja;
++use App\Models\Os;
++use App\Models\TipoOs;
+ use App\Services\Cliente\CamposDoCliente;
+ use Illuminate\Http\Client\Request;
+ use Illuminate\Support\Facades\Http;
+@@ -1204,3 +1209,169 @@ function legadoComListaIeDoCliente(array $listaIE): array
+             && ($enviado['beneficiofiscal'] ?? null) === '1';
+     });
+ });
++
++// a observação do Ctrl-e vem com entidades HTML: a leitura devolve o texto desfeito, e a sombra guarda o mesmo texto
++it('obs em entidades vira observacao decodificada no cabeçalho, cliente, PUT e OS', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77]);
++    $decodificada = 'Retirar na loja & levar "caixa"';
++
++    Http::fake([
++        '*rota=/clientes/77/cabecalho' => Http::response(['ok' => true, 'dados' => cabecalhoDoClienteNoLegado(['obs' => 'Retirar na loja &amp; levar &quot;caixa&quot;'])], 200),
++        '*rota=/clientes/dados-gerais' => Http::response(['ok' => true, 'dados' => ['dadosObrigatorios' => ['J' => []]]], 200),
++    ]);
++
++    $cabecalho = $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->getJson("/api/v1/clientes/{$cliente->id}/cabecalho");
++
++    $cabecalho->assertOk();
++    expect($cabecalho->json('data.observacao'))->toBe($decodificada)
++        ->and($cliente->fresh()->observacao)->toBe($decodificada);
++
++    // o cliente local (a sombra que a OS e o cliente leem) já traz a observação decodificada
++    $os = Os::create([
++        'cliente_id' => $cliente->id, 'endereco_id' => Endereco::create(['cliente_id' => $cliente->id, 'logradouro' => 'Rua Teste'])->id,
++        'tipo_os_id' => TipoOs::create(['nome' => 'Instalação', 'duracao_min' => 60])->id,
++        'loja_id' => Loja::create(['nome' => 'Loja Centro', 'codestoque' => 3])->id,
++        'numero' => '2002', 'status' => 'aberta', 'numtemp' => 1235,
++    ]);
++    $json = (new OsResource($os->load('cliente')))->resolve(request());
++    expect($json['cliente']['observacao'])->toBe($decodificada);
++
++    // o PUT devolve o cabeçalho relido do legado, com a observação decodificada também
++    Http::fake(legadoDoClienteAlterado(Http::response(['ok' => true, 'dados' => [
++        'codcliente' => 77, 'cabecalho' => cabecalhoDoClienteNoLegado(['obs' => 'Retirar na loja &amp; levar &quot;caixa&quot;', 'emailcadgeral' => 'novo@teste.invalid']),
++    ]], 200)));
++
++    $put = $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->putJson("/api/v1/clientes/{$cliente->id}", ['email' => 'novo@teste.invalid']);
++
++    $put->assertOk();
++    expect($put->json('data.observacao'))->toBe($decodificada);
++});
++
++it('obs vazia vira observacao nula', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77, 'observacao' => 'texto antigo']);
++
++    Http::fake([
++        '*rota=/clientes/77/cabecalho' => Http::response(['ok' => true, 'dados' => cabecalhoDoClienteNoLegado(['obs' => ''])], 200),
++        '*rota=/clientes/dados-gerais' => Http::response(['ok' => true, 'dados' => ['dadosObrigatorios' => ['J' => []]]], 200),
++    ]);
++
++    $resposta = $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->getJson("/api/v1/clientes/{$cliente->id}/cabecalho");
++
++    $resposta->assertOk();
++    expect($resposta->json('data.observacao'))->toBeNull()
++        ->and($cliente->fresh()->observacao)->toBeNull();
++});
++
++it('PUT e POST com observacao respondem 422 sem Http ao legado', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77]);
++    Http::fake();
++
++    $put = $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->putJson("/api/v1/clientes/{$cliente->id}", ['observacao' => 'nova observação']);
++    $put->assertUnprocessable()->assertJsonValidationErrors(['observacao']);
++    expect($put->json('errors.observacao.0'))->toBe('A observação ainda não pode ser alterada pelo C7.');
++
++    $post = $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->postJson('/api/v1/clientes', ['nome' => 'Cliente Novo', 'observacao' => 'nova observação']);
++    $post->assertUnprocessable()->assertJsonValidationErrors(['observacao']);
++
++    Http::assertNothingSent();
++});
++
++it('PUT com observacao null → 422 sem chamar o Ctrl-e', function () {
++    // o prohibited deixava passar null: a chave presente, mesmo nula, já é recusa, porque o legado não grava obs
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77, 'email_fiscal' => 'antigo@exemplo.com']);
++    Http::fake();
++
++    $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->putJson("/api/v1/clientes/{$cliente->id}", ['email_fiscal' => 'x@exemplo.com', 'observacao' => null])
++        ->assertStatus(422)
++        ->assertJsonValidationErrors(['observacao']);
++
++    expect($cliente->fresh()->email_fiscal)->toBe('antigo@exemplo.com');
++    Http::assertNothingSent();
++});
++
++it('PUT com observacao vazia → 422', function () {
++    // "" também passava pelo prohibited; o legado não recebe obs nem vazia
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77]);
++    Http::fake();
++
++    $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->putJson("/api/v1/clientes/{$cliente->id}", ['observacao' => ''])
++        ->assertStatus(422)
++        ->assertJsonValidationErrors(['observacao']);
++
++    Http::assertNothingSent();
++});
++
++it('POST com observacao null → 422', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    Http::fake();
++
++    $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->postJson('/api/v1/clientes', ['nome' => 'Cliente Novo', 'observacao' => null])
++        ->assertStatus(422)
++        ->assertJsonValidationErrors(['observacao']);
++
++    Http::assertNothingSent();
++});
++
++it('POST com observacao vazia → 422 e nada enviado ao Ctrl-e', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    Http::fake();
++
++    $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->postJson('/api/v1/clientes', ['nome' => 'Cliente Novo', 'observacao' => ''])
++        ->assertStatus(422)
++        ->assertJsonValidationErrors(['observacao']);
++
++    Http::assertNothingSent();
++});
++
++it('PUT de email_fiscal não manda obs nem obsfiscal', function () {
++    $token = autenticarComSessaoDoLegado('teste04', 'tokenlegado');
++    clienteLegadoCtrle();
++    $cliente = Cliente::create(['nome' => 'Cliente Vinte e Quatro', 'codcadgeral' => 77]);
++
++    // obs e obsfiscal estão no cabeçalho com valor, mas não são obrigatórios no legado: a cópia de obrigatórios não
++    // pode levá-los ao PUT, então o corpo sai só com o e-mail fiscal e o que o cadastro já tinha de obrigatório
++    $dadosGerais = ['dadosObrigatorios' => ['J' => [
++        ['campo' => 'nomecadgeral', 'nome' => 'Nome', 'criterio' => 'obrigatorio', 'valor' => ''],
++        ['campo' => 'bairrocadgeral', 'nome' => 'Bairro', 'criterio' => 'obrigatorio', 'valor' => ''],
++    ]]];
++    Http::fake([
++        '*rota=/clientes/77/cabecalho' => Http::response(['ok' => true, 'dados' => cabecalhoDoClienteNoLegado(['obs' => 'obs atual', 'obsfiscal' => 'fiscal atual'])], 200),
++        '*rota=/clientes/dados-gerais' => Http::response(['ok' => true, 'dados' => $dadosGerais], 200),
++        '*rota=/clientes/77' => Http::response(['ok' => true, 'dados' => ['codcliente' => 77, 'cabecalho' => cabecalhoDoClienteNoLegado(['obs' => 'obs atual', 'obsfiscal' => 'fiscal atual', 'emailnfe' => 'novo@teste.invalid'])]], 200),
++    ]);
++
++    $this->withHeaders(['Authorization' => "Bearer {$token}"])
++        ->putJson("/api/v1/clientes/{$cliente->id}", ['email_fiscal' => 'novo@teste.invalid'])
++        ->assertOk();
++
++    Http::assertSent(function (Request $r): bool {
++        if ($r->method() !== 'PUT' || ! str_ends_with($r->url(), 'rota=/clientes/77')) {
++            return false;
++        }
++        $corpo = json_decode($r->body(), true);
++
++        return ($corpo['emailnfe'] ?? null) === 'novo@teste.invalid'
++            && ! array_key_exists('obs', $corpo) && ! array_key_exists('obsfiscal', $corpo);
++    });
++});

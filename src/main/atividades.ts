@@ -511,7 +511,7 @@ export type TesteDecidido = {
    * caso só o dev lia "escreva SÓ este caso", escrevia um e a tentativa 2 completava os outros (~US$ 1,60 e 6 min por fase).
    * Com `outros`, o dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso.
    */
-  outros?: { arquivo: string; caso: string }[]
+  outros?: { arquivo: string; caso: string; emCasoExistente?: boolean }[]
   /** 14/11 (ponto 2): o que o techlead deixou de fora dos casos do plano, e por quê (`casos_fora`) — o review lê em vez de cobrar de novo. */
   casosFora?: string
   /** 15/11 (avaliação de 14/11, 4.1): o porquê de o arquivo decidido não ser um dos que o plano cita (`fora_do_plano`); vai ao diário e ao dev. */

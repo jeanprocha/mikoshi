@@ -219,7 +219,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { quantosFalharam, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
+import { quantosFalharam, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
@@ -262,6 +262,7 @@ import {
   problemasDeLinhaDepois,
   problemasDoPlano,
   recusaDeFaseSoDeSuite,
+  fasesNovasDeApiSemEnsaio,
   rotasDoEnsaioDaFase,
   responderTriagem,
   textoDosGrupos
@@ -6763,21 +6764,25 @@ function provasInvalidadasDaAtividade(opts: OpcoesArquiteta, a: Atividade): { id
   })
 }
 
-/**
- * 15/11 (etapa 3a): a entrega à QA numa atividade que TOCA repositório coberto exige o ambiente da atividade de pé. Espera a montagem em curso
- * (um reinício da fase que acabou de fechar) antes de olhar o registro e o processo.
- */
-async function situacaoDoAmbienteDaEntrega(opts: OpcoesArquiteta, a: Atividade): Promise<SituacaoDoAmbienteNaEntrega> {
+/** 16/11 (rodada 8, item 1): a entrega toca repositório coberto? Síncrono, para as recusas baratas saberem antes da espera do ambiente. */
+function entregaTocaRepositorioCoberto(opts: OpcoesArquiteta, a: Atividade): boolean {
   const cobertura = coberturaDoAmbienteDe(opts)
-  if (!cobertura) return { coberta: false }
+  if (!cobertura) return false
   let tocados: string[]
   try {
     tocados = ehMultiRepo(opts.projeto) ? repositoriosDoDiff(opts, a).map((r) => r.nome) : [basename(opts.projeto.pasta)]
   } catch {
     tocados = a.fases.map((f) => f.repositorio ?? '').filter(Boolean)
   }
-  const coberta = faseTocaRepositorioCoberto(cobertura.cobertos, undefined, tocados)
-  if (!coberta) return { coberta: false }
+  return faseTocaRepositorioCoberto(cobertura.cobertos, undefined, tocados)
+}
+
+/**
+ * 15/11 (etapa 3a): a entrega à QA numa atividade que TOCA repositório coberto exige o ambiente da atividade de pé. Espera a montagem em curso
+ * (um reinício da fase que acabou de fechar) antes de olhar o registro e o processo.
+ */
+async function situacaoDoAmbienteDaEntrega(opts: OpcoesArquiteta, a: Atividade): Promise<SituacaoDoAmbienteNaEntrega> {
+  if (!entregaTocaRepositorioCoberto(opts, a)) return { coberta: false }
   await esperarAmbiente(a.pasta)
   return situacaoDoAmbienteNaEntrega(lerRegistroDoAmbiente(a.pasta), previewDePe(a.pasta) !== null, true)
 }
@@ -8258,6 +8263,7 @@ export function criarFerramentasArquiteta(
     // 15/11 (ambiente por atividade, etapa 3a): nos repositórios cobertos a QA prova no ambiente e a regra do que está no ar não os vigia.
     coberturaDoAmbiente: () => coberturaDoAmbienteDe(opts),
     situacaoDoAmbiente: (a) => situacaoDoAmbienteDaEntrega(opts, a),
+    entregaTocaAmbiente: (a) => entregaTocaRepositorioCoberto(opts, a),
     // 16/11 (rodada 6, item 1): a fumaça da entrega vale enquanto a árvore dos repositórios da atividade não mudar.
     assinaturaDaArvore: (a) => assinaturaDaArvoreDaAtividade(opts, a),
     // 16/11 (rodada 7): "encerrar sem código" só vale com zero commit à frente da base — medido no git, sem rede.
@@ -9119,7 +9125,7 @@ export function criarFerramentasArquiteta(
         return area ? { ...m, area } : m
       })
       depois = depois.map((d) => refeitos.find((x) => x.comando === d.comando) ?? d)
-      comparada = fecharVerificacao(p.pastaFases, p.numero, p.base, depois, p.arvore ? p.arvore() : undefined)
+      comparada = fecharVerificacao(p.pastaFases, p.numero, p.base, depois, p.arvore ? p.arvore() : undefined, vermelhosAceitos(opts.home, opts.projeto.apelido, p.repositorio ?? ''))
       lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, p.repositorio ?? '', refeitos, atividades.obterAtiva()?.slug)
       atividades.gravarVerificacaoDaFase(p.numero, comparada.verificacao)
       opts.emitir({ event: 'verificacao-da-fase', numero: p.numero, resultados: comparada.resultados, antesReaproveitado: p.antesReaproveitado, volta: voltas, ...(p.linhaDasAreas ? { areas: p.linhaDasAreas } : {}) })
@@ -9492,7 +9498,7 @@ export function criarFerramentasArquiteta(
       if (linhaDoEnsaio) opts.emitir({ event: 'ensaio-da-fase', numero, verde: ensaio.verde, ...(ensaio.adiado ? { adiado: true } : {}), rotas: ensaio.rotas, linha: ensaio.linha.slice(0, 300) })
       if (baseDaVerificacao || areasDaFase.length || ensaio.resultado) {
         let depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
-        let comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
+        let comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase), vermelhosAceitos(opts.home, opts.projeto.apelido, repoDaFase?.nome ?? ''))
         lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, repoDaFase?.nome ?? '', depois, atividade.slug)
         atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
         opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null, ...(linhaDasAreas ? { areas: linhaDasAreas } : {}) })
@@ -10308,6 +10314,12 @@ export function criarFerramentasArquiteta(
           // 15/11 (rodada 4 da REIN, item 3): fase que só roda a suíte inteira é recusada — a plataforma já a mede (`suite-medida`).
           const soSuite = recusaDeFaseSoDeSuite(fases, ativaAntes ? suiteDaPlataformaCobre({ fases: ativaAntes.fases, suitesMedidas: ativaAntes.suitesMedidas ?? [] }) : false)
           if (soSuite) return erro(soSuite)
+          // 16/11 (rodada 8 da REIN, item 4): a fase de código de API que o review ou a triagem acrescenta leva a linha `ensaio:`/`depois:`, como a do plano.
+          if (origemEfetiva === 'review' || origemEfetiva === 'triagem') {
+            const specDoEnsaio = lerSpec(ativaAntes?.pasta ?? '')
+            const semEnsaio = fasesNovasDeApiSemEnsaio(fases, specDoEnsaio.ok ? specDoEnsaio.valor : null, coberturaDoAmbienteDe(opts), Math.max(0, ...(ativaAntes?.fases ?? []).map((f) => f.numero)) + 1)
+            if (semEnsaio.length) return erro(`fase recusada, nada foi acrescentado:\n${semEnsaio.map((p) => `- ${p}`).join('\n')}`)
+          }
           // Decisão 9 do Jean (G29): fase cujo alvo é só documentação não existe — nem a do techlead, nem a da triagem, nem a do review. A
           // Arquiteta a faz no fechamento com `documentar`. (O techlead passa pelos limites (a)-(e) abaixo, que já recusam documento. `so_comentario`, comentário em CÓDIGO, continua fase; a atividade de tipo
           // `documentacao` também.) Antes desta regra a etapa "documentar" era uma fase `documentacao: true` depois do review final.
@@ -11136,7 +11148,7 @@ export function criarFerramentasArquiteta(
               if (saida.status === 'rejected' || !base || !atividadeAtiva) return null
               const pastaFases = join(atividadeAtiva.pasta, 'fases')
               const depois0 = await rodarVerificacoesDoProjeto(p.pasta, comandosDaParalela(p.fase))
-              const comparada0 = fecharVerificacao(pastaFases, p.fase.numero, base, depois0)
+              const comparada0 = fecharVerificacao(pastaFases, p.fase.numero, base, depois0, null, vermelhosAceitos(opts.home, opts.projeto.apelido, p.fase.repositorio ?? ''))
               lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, p.fase.repositorio ?? '', depois0, atividadeAtiva.slug)
               atividades.gravarVerificacaoDaFase(p.fase.numero, comparada0.verificacao)
               // Item 1: em paralelo (worktree, checkout limpo) a base continua medida — nunca reaproveitada.

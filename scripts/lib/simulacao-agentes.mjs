@@ -794,7 +794,8 @@ async function* roteiroTriagem(sim, perna) {
           atende: ['C2'],
           depende: [1],
           padroes: [PADRAO_COMENTARIO, PADRAO_TESTE],
-          comoProvar: 'o teste da camada de dados; a rota das vencidas passa a ter de onde ler'
+          // 16/11 (rodada 8, item 4): a fase de API acrescentada pela triagem leva a linha do ensaio, como a do plano (a rota de C2 é a que o plano ensaia).
+          comoProvar: 'ensaio: GET /api/tarefas → 200\no teste da camada de dados; a rota das vencidas passa a ter de onde ler'
         }
       ],
       texto:

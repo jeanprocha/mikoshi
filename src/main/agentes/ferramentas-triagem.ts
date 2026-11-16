@@ -516,6 +516,12 @@ export function responderTriagem(
     )
     const tetos = validarTetosDasFases(ctx, fases, motivo)
     if (tetos) return recusa(tetos)
+    // 16/11 (rodada 8, item 4): a fase de código de API que a triagem acrescenta leva a linha do ensaio, como a do plano (a criada na triagem da rodada 8 não levou).
+    {
+      const spec = lerSpec(a.pasta)
+      const semEnsaio = fasesNovasDeApiSemEnsaio(fases, spec.ok ? spec.valor : null, ctx.coberturaDoAmbiente?.() ?? null, Math.max(0, ...a.fases.map((f) => f.numero)) + 1)
+      if (semEnsaio.length) return recusa(`${semEnsaio.join('\n')}\nNada foi gravado; a triagem ${t.id} continua aberta.`)
+    }
     // A fase de correção da QA pendente para um critério que as fases novas também atendem: a triagem diz o destino dela.
     // A fase de QA que a própria resposta dispensa por `substitui` não pede destino em `fases_da_qa`: já tem o dela.
     const daQa = fasesDaQaCobertas(a.fases, fases).filter((f) => !substitui.includes(f.numero))
@@ -1361,6 +1367,46 @@ export function criteriosDeApiSemLinhaDeEnsaio(
       return deste.length > 0 && !deste.some((f) => ensaiosDoComoProvar(f.comoProvar).length || motivosDeEnsaioIndisponivel(f.comoProvar).length)
     })
     .map((c) => c.id)
+}
+
+/**
+ * 16/11 (rodada 8 da REIN, item 4; AMB-2 falhou com 0 ensaios): a fase de código que a triagem ou o review ACRESCENTA ao plano já aprovado segue a mesma
+ * regra da fase do plano (o `aprovar_plano` recusa o critério de API sem linha `ensaio:`). A fase 5 nasceu na triagem com o comoProvar em prosa
+ * ("GET /api/v1/clientes/{id}/cabecalho → 200 …"), a 7 nasceu no review herdando o da Web, e o ensaio de API (que só roda com linha `ensaio:` ou `depois:`) não rodou
+ * nenhuma vez. O detector é o do plano: a fase atende critério `provaPor: api`; aqui só se acrescenta que ela seja de repositório COBERTO pelo ambiente da atividade
+ * (é lá que o ensaio roda) e de código. `indisponível` vale como no plano (a conferência da chamada que falhou fica com o aprovar_plano). Devolve uma recusa por fase.
+ */
+export function fasesNovasDeApiSemEnsaio(
+  fases: ReadonlyArray<{ nome?: string; repositorio?: string | null; atende?: readonly string[] | string; comoProvar?: string; tipo?: string; documentacao?: boolean; so_comentario?: boolean; medicao?: boolean }>,
+  spec: Pick<SpecJson, 'criterios'> | null,
+  cobertura: { cobertos: readonly string[]; multi: boolean; nomeDaPasta: string } | null,
+  numeroInicial?: number
+): string[] {
+  if (!spec || !cobertura) return []
+  const idsDeApi = new Set(spec.criterios.filter((c) => c.provaPor === 'api').map((c) => c.id.toUpperCase()))
+  if (!idsDeApi.size) return []
+  const problemas: string[] = []
+  fases.forEach((f, i) => {
+    if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario || f.medicao) return
+    const daFase = f.repositorio ?? (cobertura.multi ? undefined : cobertura.nomeDaPasta)
+    if (!daFase || !cobertura.cobertos.includes(daFase)) return
+    const atende = (Array.isArray(f.atende) ? f.atende : typeof f.atende === 'string' ? f.atende.split(/[,;\s]+/) : []).map((x) => x.trim().toUpperCase())
+    const deApi = atende.filter((x) => idsDeApi.has(x))
+    if (!deApi.length) return
+    if (ensaiosDoComoProvar(f.comoProvar).length || depoisDoComoProvar(f.comoProvar).length || motivosDeEnsaioIndisponivel(f.comoProvar).length) return
+    // O exemplo vem do próprio comoProvar: a primeira "MÉTODO /rota … → status" em prosa vira a linha no formato certo.
+    // A rota em prosa traz o placeholder com explicação ("{id do cliente QA, codcadgeral 31639}"): vira o número que ele cita, ou "<id>".
+    const prosa = (f.comoProvar ?? '').match(/\b(GET|HEAD|POST|PUT|PATCH|DELETE)\s+(\/(?:[^\s{,;)]|\{[^}]*\})+)[^\n→]{0,160}?(?:→|->|=>)\s*(\d{3})\b/)
+    const rotaDoExemplo = prosa ? prosa[2]!.replace(/\{[^}]*\}/g, (m) => /\b(\d{2,})\b/.exec(m)?.[1] ?? '<id>') : ''
+    const exemplo = prosa ? `ensaio: ${prosa[1]} ${rotaDoExemplo} → ${prosa[3]}` : 'ensaio: GET /api/v1/<rota que o critério prova> → 200'
+    const numero = numeroInicial !== undefined ? numeroInicial + i : undefined
+    problemas.push(
+      `a fase ${numero !== undefined ? `${numero} ` : ''}("${f.nome ?? ''}") mexe em ${daFase} (coberto pelo ambiente da atividade) e atende ${deApi.join(', ')}, critério de API, mas o comoProvar dela não traz linha "ensaio:" nem "depois:": ` +
+        `sem elas o ensaio de API depois da fase não roda (na rodada 8 da REIN foram 0 ensaios). Acrescente, em linha própria no começo do comoProvar, no formato \`MÉTODO rota → status\` (a rota com o id real que o roteiro usa, sem {id}): \`${exemplo}\` ` +
+        '(o status de ANTES da fase; para a rota nova, `depois: MÉTODO rota → status` com o status esperado). Se o ambiente está fora, "ensaio: indisponível — <motivo concreto>".'
+    )
+  })
+  return problemas
 }
 
 /**

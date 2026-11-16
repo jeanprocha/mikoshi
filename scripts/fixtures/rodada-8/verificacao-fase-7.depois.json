@@ -1,0 +1,51 @@
+{
+ "numero": 7,
+ "resultados": [
+  {
+   "comando": "docker ... vendor/bin/pint --test",
+   "codigo": 0,
+   "ms": 21030,
+   "linhas": [
+    "",
+    "  ──────────────────────────────────────────────────────────────────── Laravel  ",
+    "    PASS   ......................................................... 697 files"
+   ]
+  },
+  {
+   "comando": "docker ... php artisan test --testsuite=Arquitetura --exclude-group=plantas",
+   "codigo": 0,
+   "ms": 7862,
+   "linhas": [
+    "",
+    "  \u001b[90mTests:\u001b[39m    \u001b[32;1m213 passed\u001b[39;22m\u001b[90m (234 assertions)\u001b[39m",
+    "  \u001b[90mDuration:\u001b[39m \u001b[39m7.16s\u001b[39m"
+   ]
+  },
+  {
+   "comando": "docker ... php artisan test --filter=Cliente",
+   "codigo": 0,
+   "ms": 25944,
+   "area": "cliente",
+   "linhas": [
+    "",
+    "  \u001b[90mTests:\u001b[39m    \u001b[32;1m346 passed\u001b[39;22m\u001b[90m (1535 assertions)\u001b[39m",
+    "  \u001b[90mDuration:\u001b[39m \u001b[39m25.17s\u001b[39m"
+   ]
+  },
+  {
+   "comando": "docker ... php artisan test --filter=Atividade",
+   "codigo": 1,
+   "ms": 55080,
+   "area": "atividade",
+   "vermelhos": [
+    "Tests\\Feature\\OsFiltroPorAtividadeTest",
+    "Tests\\Feature\\OsFiltroPorAtividadeTest > it recorta como o relató"
+   ],
+   "linhas": [
+    "",
+    "  \u001b[90mTests:\u001b[39m    \u001b[31;1m1 failed\u001b[39;22m\u001b[90m,\u001b[39m\u001b[39m \u001b[39m\u001b[32;1m193 passed\u001b[39;22m\u001b[90m (1099 assertions)\u001b[39m",
+    "  \u001b[90mDuration:\u001b[39m \u001b[39m54.32s\u001b[39m"
+   ]
+  }
+ ]
+}

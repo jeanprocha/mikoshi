@@ -13,7 +13,8 @@
  *  (4) conflito de merge: evento ok:false, a publicação e o documentador não rodam, o fim segue;
  *  (5) o documentador que lança, que não responde (teto) e que estoura o teto não derrubam o ensaio;
  *  (6) sem plano (ficha sem aposMerge, projeto sem ambiente) e passo que falha (volta pelo backup, tudo registrado);
- *  (7) teto total do ensaio.
+ *  (7) teto total do ensaio;
+ *  (10) o relatório prova o build (cauda da saída) e o envio (arquivos e bytes), origem vazia falha, e `&& echo` no fim de uma conferência de arquivo roda na falsa.
  */
 import { execFileSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
@@ -452,6 +453,60 @@ console.log('\n(9) o diff do documentador sobrevive à limpeza (documentador-ens
   // commit que a cópia não conhece: vira linha em erros, sem derrubar
   const ruim = await rodarEnsaio({ documentador: async (d) => ({ ensaio: true, slug: d.slug, tetoEstourado: false, repositorios: [{ nome: 'Ctrle7Api', estado: 'escrito', commit: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' }] }) })
   ok('falha ao ler o diff vira linha em `erros`, sem diff e sem derrubar o ensaio', ruim.relatorio.erros.some((e) => e.includes('diff do documentador')) && ruim.relatorio.documentador.repositorios[0].diff === undefined && ruim.relatorio.limpeza.apagado === true && existsSync(join(ruim.regua, 'ensaio.json')))
+}
+
+console.log('\n(10) o relatório prova o que o build e o envio fizeram (rodada 8 da REIN, 16/11, item 6), e `&& echo` no fim da conferência de arquivo')
+{
+  const falsa = join(T, 'falsa-r8')
+  const copias = join(T, 'copias-r8')
+  mkdirSync(falsa, { recursive: true })
+  mkdirSync(join(copias, 'R', 'dist', 'assets'), { recursive: true })
+  writeFileSync(join(copias, 'R', 'dist', 'index.html'), '<html>12345</html>') // 18 bytes
+  writeFileSync(join(copias, 'R', 'dist', 'assets', 'a.js'), 'abc') // 3
+  writeFileSync(join(copias, 'R', 'dist', 'assets', 'b.css'), 'de') // 2
+  mkdirSync(join(copias, 'R', 'vazio', 'sub'), { recursive: true })
+  const saidaDoBuild = Array.from({ length: 60 }, (_, i) => `vite: linha ${i + 1} ${'x'.repeat(100)}`).join('\n') + '\n✓ built in 3.58s\n'
+  const mk = (rodarShell) => E.criarExecutorDeEnsaio({ falsa, copias: { R: join(copias, 'R') }, clones: {}, raizDasCopias: copias, tetoDoPassoMs: 5000, restanteMs: () => 1e9, ...(rodarShell ? { rodarShell } : {}) })
+
+  // build falso que imprime linhas: a cauda fica no passo
+  const exB = mk(async () => ({ ok: true, saida: saidaDoBuild }))
+  await exB.publicar({ ambiente: 'h', passos: [{ tipo: 'build', repositorio: 'R', comando: 'make dist' }], conferir: [] })
+  const pb = exB.passos[0]
+  const linhasDaCauda = (pb.saida ?? '').split('\n')
+  ok('build: o passo rodou e guarda a cauda da saída (as últimas 12 linhas, até 1200 caracteres), terminando na última linha útil', pb.estado === 'rodou' && linhasDaCauda.length <= 12 && (pb.saida ?? '').length <= 1200 && linhasDaCauda[linhasDaCauda.length - 1] === '✓ built in 3.58s', JSON.stringify(pb).slice(0, 400))
+  ok('build: a cauda ignora as linhas vazias e as primeiras linhas ficam de fora', !(pb.saida ?? '').includes('linha 1 ') && (pb.saida ?? '').includes('linha 60'))
+  const exF = mk(async () => ({ ok: false, saida: 'erro: vite quebrou\n(exit code 1)' }))
+  await exF.publicar({ ambiente: 'h', passos: [{ tipo: 'build', repositorio: 'R', comando: 'make dist' }], conferir: [] })
+  ok('build que falha: estado falhou, o motivo é a saída e a cauda também fica no passo', exF.passos[0].estado === 'falhou' && exF.passos[0].saida?.includes('exit code 1'), JSON.stringify(exF.passos[0]))
+
+  // envio: quantos arquivos e bytes
+  const exE = mk()
+  await exE.publicar({ ambiente: 'h', passos: [{ tipo: 'enviar', origem: 'R/dist', destino: '/var/www/html/ctrle7/web/6.6.0' }], conferir: [{ comando: 'test -f /var/www/html/ctrle7/web/6.6.0/index.html && echo web-ok', esperado_texto: 'web-ok' }, { comando: 'test -f /var/www/html/ctrle7/web/6.6.0/nao-existe.html && echo ok' }, { comando: 'test -f /var/www/html/ctrle7/web/6.6.0/index.html && echo web-ok && echo mais' }, { comando: 'test -f /var/www/html/ctrle7/web/6.6.0/index.html && curl http://x' }, { comando: 'test -f /var/www/html/ctrle7/web/6.6.0/index.html && echo "web-ok"' }, { comando: 'test -f /var/www/html/ctrle7/web/6.6.0/index.html && echo $HOME' }] })
+  ok('envio de pasta com 3 arquivos: rodou, e o passo guarda 3 arquivos e 23 bytes', exE.passos[0].estado === 'rodou' && exE.passos[0].enviados?.arquivos === 3 && exE.passos[0].enviados?.bytes === 23, JSON.stringify(exE.passos[0]))
+  const [c1, c2, c3, c4, c5, c6] = exE.conferencias
+  ok('`test -f <absoluto> && echo web-ok` roda na falsa: verde quando o arquivo existe (e o texto esperado do echo vale)', c1.estado === 'rodou', JSON.stringify(c1))
+  ok('...e FALHOU quando o arquivo não existe (o echo não rescreve a falha)', c2.estado === 'falhou', JSON.stringify(c2))
+  ok('só a forma exata: dois echo, outro comando depois do && (curl), aspas e expansão continuam SIMULADOS', c3.estado === 'simulado' && c4.estado === 'simulado' && c5.estado === 'simulado' && c6.estado === 'simulado', JSON.stringify([c3, c4, c5, c6].map((c) => c.estado)))
+  const dec = E.interpretarComandoDeArquivo('test -f /a && echo web-ok')
+  ok('interpretarComandoDeArquivo: o echo final sai das operações e vai em `eco`; echo sozinho não é operação', dec.ok && dec.subs.length === 1 && dec.eco === 'web-ok' && !E.interpretarComandoDeArquivo('echo oi').ok)
+
+  // pasta vazia (e pasta com só subpastas vazias) é falha
+  const exV = mk()
+  const rv = await exV.publicar({ ambiente: 'h', passos: [{ tipo: 'enviar', origem: 'R/vazio', destino: '/var/www/html/ctrle7/web/vazio' }], conferir: [] })
+  ok('envio de origem vazia: falhou, dizendo que está vazia, e a publicação para', exV.passos[0].estado === 'falhou' && exV.passos[0].motivo.includes('vazia') && rv.erro === true && !existsSync(join(falsa, 'var', 'www', 'html', 'ctrle7', 'web', 'vazio')), JSON.stringify(exV.passos[0]))
+  const exI = mk()
+  await exI.publicar({ ambiente: 'h', passos: [{ tipo: 'enviar', origem: 'R/nao-existe', destino: '/var/www/html/ctrle7/web/x' }], conferir: [] })
+  ok('envio de origem inexistente segue falhando', exI.passos[0].estado === 'falhou' && exI.passos[0].motivo.includes('não existe'))
+
+  // o ENSAIO.md mostra a última linha útil do build e o que o envio copiou
+  const rel = {
+    slug: 'x', em: '2026-11-16T08:00:00Z', ms: 1000, rodou: true, tetoEstourado: false, limpeza: { apagado: true }, erros: [], regua: null,
+    merge: { repositorios: [] }, documentador: { rodou: false, motivo: 'teste', repositorios: [] },
+    publicacoes: [{ ambiente: 'h', semPlano: false, ok: true, passos: [...exB.passos, ...exE.passos], conferencias: [], rodaram: 2, simulados: 0, falharam: 0, boletim: '', anotacoes: [], ms: 10 }]
+  }
+  const md = E.textoDoEnsaio(rel)
+  ok('ENSAIO.md: o passo de build mostra a última linha útil da saída', md.includes('saída do build (última linha): ✓ built in 3.58s'), md)
+  ok('ENSAIO.md: o passo de envio mostra quantos arquivos e bytes copiou', md.includes('enviado: 3 arquivo(s), 23 bytes'), md)
 }
 
 rmSync(T, { recursive: true, force: true })

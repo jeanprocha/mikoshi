@@ -59,6 +59,9 @@ if (!NA_VPS && !AQUI) {
 // do Windows mata sem aviso), sobra — e a próxima rodada varre as que têm o prefixo da bateria e mais de 30 min.
 const PREFIXOS_DESTA_BATERIA = ['mikoshi-multi-', 'mikoshi-um-repo-', 'mikoshi-merge-azure-', 'mikoshi-descricao-', 'mikoshi-paralela-brief-', 'mikoshi-uma-pasta-']
 const pastasCriadas = new Set()
+// 16/11: `atividades/` ganhou o registro oculto `.medidas-da-verificacao.json` (como já tinha o `.vermelhos-aceitos.json`); a "primeira entrada" da pasta
+// deixou de ser a atividade, e o `readdirSync(...)[0]` abria `atividade.json` dentro de um arquivo. Só pasta de atividade conta.
+const semOculto = (nome) => !nome.startsWith('.')
 const mkdtempSync = (prefixo) => {
   const p = mkdtempSyncDoNode(prefixo)
   pastasCriadas.add(p)
@@ -232,7 +235,7 @@ try {
     const projMulti = { apelido: 'rein', pasta: proj, repositorios: lista }
     const servidor = criarFerramentasArquiteta({ home: lab, base, projeto: projMulti, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async () => ({ texto: 'pode ir', aprovado: true }), avisar: () => {} })
     const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text)
-    const atividadeEm = (estado) => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8')).estado === estado
+    const atividadeEm = (estado) => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades')).filter(semOculto)[0], 'atividade.json'), 'utf8')).estado === estado
     // Os comandos de teste rodam por /bin/sh (como na VPS): no Windows, só o que não depende disso.
     const temSh = process.platform !== 'win32'
     const PRONTO = { escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'as duas fases rodaram cada uma no seu repositório', criterios_aceite: 'nada de comando git na pasta do projeto' }
@@ -245,7 +248,7 @@ try {
       ok('definir_fases: repositório inexistente é recusado, com a lista', repoErrado.includes('"mobile" não existe') && repoErrado.includes('api, web'), repoErrado)
       // Item 14 do PENDENCIAS-V2: a terceira fase, também na api, é a que prova a recusa de executar_fases no MESMO repositório.
       await chamar('definir_fases', { fases: [fase('na api', 'api', 'roda `node conferir.mjs --so-da-api`'), fase('no web', 'web'), fase('na api de novo', 'api')], ...PRONTO })
-      const plano = readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
+      const plano = readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades')).filter(semOculto)[0], 'PLAN.md'), 'utf8')
       ok('PLAN.md mostra o repositório de cada fase', plano.includes('repositório `api`') && plano.includes('repositório `web`'), plano.slice(0, 400))
       const aprov = await chamar('aprovar_plano', { resumo: 'duas fases de teste seco, uma em cada repositório', decisoes: 'nenhuma decisão: é teste seco' })
       ok('aprovar_plano: aprova sem rodar git na pasta do projeto (a branch nasce em cada repositório)', !atividadeEm('aguardando-ok') && aprov.includes('api (de origin/homolog)'), aprov.slice(0, 300))
@@ -381,7 +384,7 @@ try {
       const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
       const branch = (nome) => g(['rev-parse', '--abbrev-ref', 'HEAD'], join(proj, nome))
       const temBranch = (nome, b) => { try { g(['rev-parse', '--verify', '--quiet', `refs/heads/${b}`], join(proj, nome)); return true } catch { return false } }
-      const atividade = () => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades'))[0], 'atividade.json'), 'utf8'))
+      const atividade = () => JSON.parse(readFileSync(join(lab, 'atividades', readdirSync(join(lab, 'atividades')).filter(semOculto)[0], 'atividade.json'), 'utf8'))
       /** Cada execução do executor/revisor falso: a pasta onde rodou e o pedido (stdin) que recebeu. */
       const execucoes = () =>
         existsSync(log)
@@ -492,7 +495,7 @@ try {
         await L.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
         await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README da api mudou, visto no git status da api', achados: 'nada' })
-        const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'fases')
+        const pastaFases = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'fases')
         const snap = existsSync(join(pastaFases, 'fase-1.diff')) ? readFileSync(join(pastaFases, 'fase-1.diff'), 'utf8') : ''
         // 2026-10-22 (decisão do Jean): não há review de fase — marcar_fase ok não grava snapshot nem abre o revisor de fundo.
         ok('sem review de fase: marcar_fase ok não grava snapshot', snap === '', snap.slice(0, 200))
@@ -503,7 +506,7 @@ try {
         void espera
         // Item 4 da reavaliação (2026-10-25): a SPEC declarou `muda: true` — o pedido do final traz os consumidores e manda conferir cada
         // um. Gravado antes do PRIMEIRO final: o segundo final desta atividade seria a síntese dos parciais, sem sessão nova de revisor.
-        const arqContrato = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+        const arqContrato = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
         writeFileSync(arqContrato, JSON.stringify({ ...JSON.parse(readFileSync(arqContrato, 'utf8')), contrato: { muda: true, oQue: 'a lista de clientes deixa de devolver id e devolve codcadgeral', nasceEm: 'api', consumidores: [{ repositorio: 'web', onde: 'src/Cliente.vue:12', comoProcurei: 'procurar_consumidores com "codcadgeral": uma ocorrência' }, { repositorio: 'ref', onde: 'nenhum', comoProcurei: 'procurar_consumidores: nenhuma ocorrência' }] } }, null, 2))
         await L.chamar('revisar_mudanca', { foco: 'a atividade inteira: os dois READMEs', caminhos: ['api/README.md', 'web/README.md', 'mobile/x.ts'], tipo: 'final', leituras_do_ambiente: [{ tipo: 'comando', texto: 'cat versao.txt' }] })
         const revFinal = L.execucoes().filter((e) => e.pedido.includes('Revise a mudança que uma fase')).at(-1)
@@ -513,7 +516,7 @@ try {
         ok('revisar_mudanca final: caminho fora de qualquer repositório é "git cego"', !!revFinal?.pedido.includes('`mobile/x.ts`') && !!revFinal?.pedido.includes('O git NÃO mostra'))
         ok('revisar_mudanca final: com código na atividade (api/novo.ts), roda o escopo de teste aprovado no plano', !!revFinal?.pedido.includes('ESCOPO DE TESTE aprovado') && !!revFinal?.pedido.includes('os testes da área que muda') && !revFinal?.pedido.includes('NÃO rode a suíte'))
         // Decisão do Jean (2026-10-24): o revisor do final recebe os caminhos da SPEC e do PLAN (ficam na pasta da atividade, fora do repositório) e lê a pasta.
-        const pastaDaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const pastaDaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
         ok('revisar_mudanca final: o pedido traz o caminho absoluto da SPEC e do PLAN', !!revFinal?.pedido.includes(join(pastaDaAtividade, 'SPEC.md')) && !!revFinal?.pedido.includes(join(pastaDaAtividade, 'PLAN.md')), revFinal?.pedido.slice(0, 300))
         ok('revisar_mudanca final: a pasta da atividade entra como raiz extra de leitura', Array.isArray(revFinal?.json?.raizesExtras) && revFinal.json.raizesExtras.includes(pastaDaAtividade) && revFinal.json.somenteLeitura === true, JSON.stringify(revFinal?.json?.raizesExtras))
         // 26/10 (REIN): `caminhos` vazio só vale em atividade SEM diff; com código tocado (api/novo.ts), a lista segue obrigatória.
@@ -570,7 +573,7 @@ try {
         writeFileSync(arquivoNovo, 'export const novo = 1\n// fase 1 desta atividade, corrigido\n')
         const aceitaComentario = await L.chamar('marcar_fase', { numero: numCom, resultado: 'ok', evidencia: 'git status da api: só o comentário de novo.ts mudou', achados: 'nada' })
         ok('so_comentario: desfeito o código, só o comentário mudou e a fase fecha ok', !aceitaComentario.includes('só-comentário') && JSON.parse(readFileSync(join(pastaDaAtividade, 'atividade.json'), 'utf8')).fases.find((f) => f.numero === numCom).estado === 'ok', aceitaComentario.slice(0, 300))
-        const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
         const arqAtiv = join(pastaAtiv, 'atividade.json')
         const comAchados = JSON.parse(readFileSync(arqAtiv, 'utf8'))
         writeFileSync(arqAtiv, JSON.stringify({ ...comAchados, achadosDoFinalAbertos: 2 }, null, 2))
@@ -809,7 +812,7 @@ try {
       try {
         await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Documentar', objetivo: 'a .IA só muda na fase de documentação', branch: 'feat/doc' })
         await L.chamar('definir_fases', { fases: [fase('código na api', 'api'), { ...fase('registrar a armadilha', 'web'), documentacao: true }], ...PRONTO })
-        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
+        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'PLAN.md'), 'utf8')
         ok('PLAN.md: a fase de documentação aparece marcada', /registrar a armadilha\*\* · repositório `web` · documentação/.test(plano), plano.slice(0, 600))
         await L.chamar('aprovar_plano', APROVAR)
         const adrWeb = join(L.proj, 'web', 'docs', '.IA', 'decisoes', '2026-01-01-algo.md')
@@ -858,7 +861,7 @@ try {
         await L.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'], repositorio: 'api' })
         const longa = 'saída longa do teste: ' + 'linha de saída com detalhe; '.repeat(20) + 'FIM-DA-EVIDENCIA'
         const r = await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: longa, achados: 'nada' })
-        const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
         const f1 = L.atividade().fases[0]
         ok('evidência longa: a fase passa, sem recusa', f1.estado === 'ok', r.slice(0, 300))
         ok('evidência longa: o veredito fica curto e cita o arquivo', f1.evidencia.length <= 200 && f1.evidencia.endsWith('— ver evidencia-fase1.txt'), f1.evidencia)
@@ -927,7 +930,7 @@ try {
         ok('observador: teto de ferramentas = a lista + 10 de pista', s?.json?.limiteDeFerramentas === 13, String(s?.json?.limiteDeFerramentas))
         ok('observador: declara o papel, para a recusa falar de observação', s?.json?.papel === 'observador', String(s?.json?.papel))
         ok('observador: o pedido traz o objetivo e a lista, na ordem', s?.pedido.includes('onde está o README e o que ele diz') && /1\. `git status --short`\n2\. `cat README\.md`\n3\. `git log --oneline -3`/.test(s?.pedido ?? ''), s?.pedido)
-        const pastaObs = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes')
+        const pastaObs = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'observacoes')
         const rastros = existsSync(pastaObs) ? readdirSync(pastaObs) : []
         ok('observador: a Arquiteta recebe o destilado e o caminho do cru', r.includes('sem achados') && r.includes('observador claude-haiku-5-5') && r.includes(join(pastaObs, rastros[rastros.length - 1] ?? '?')), r.slice(0, 400))
         ok('observador: o rastro da atividade tem uma observação por chamada', rastros.length === 7 && readFileSync(join(pastaObs, '007.md'), 'utf8').includes('**Objetivo:** onde está o README'), rastros.join(','))
@@ -971,7 +974,7 @@ try {
         const semRepo = await L.chamar('definir_fases', { fases: [fase('sem repo', undefined)], ...PRONTO })
         ok('raiz: a recusa de fase sem repositório ensina o "projeto"', semRepo.includes('"projeto" para a pasta-raiz'), semRepo.slice(0, 260))
         await L.chamar('definir_fases', { fases: [{ ...fase('adr na raiz', 'projeto'), documentacao: true }, fase('readme da api', 'api')], ...PRONTO })
-        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'PLAN.md'), 'utf8')
+        const plano = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'PLAN.md'), 'utf8')
         ok('raiz: o PLAN.md diz "pasta-raiz do projeto"', /adr na raiz\*\* · pasta-raiz do projeto · documentação/.test(plano), plano.slice(0, 500))
         await L.chamar('aprovar_plano', APROVAR)
         ok('raiz: a branch nasce só no repositório de verdade', !!L.atividade().branches?.api && !L.atividade().branches?.projeto, JSON.stringify(L.atividade().branches))
@@ -1166,7 +1169,7 @@ try {
           await preparar(L)
           await fasesOk(L)
           // `agente` é o que a plataforma grava quando a atividade passa pelas pernas dos agentes; o passo só roda nelas.
-          const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+          const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
           const ativ = JSON.parse(readFileSync(arquivo, 'utf8'))
           writeFileSync(arquivo, JSON.stringify({ ...ativ, agente: 'arquiteta', estado: 'revisao' }, null, 2))
           antesDeConcluir?.(L)
@@ -1237,7 +1240,7 @@ try {
             const devolve = (L) => { L.R.responder = (p) => (p.tipo === 'gate-merge' ? { texto: 'espere, quero ver antes', aprovado: false } : { texto: 'pode ir', aprovado: true }) }
             const { L, eventos, gate } = await cenario('Pensei bastante e não devolvi o json.', undefined, devolve)
             try {
-              const ativa = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'pendencias.json')
+              const ativa = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'pendencias.json')
               const dasPendencias = (arq) => (existsSync(arq) ? JSON.parse(readFileSync(arq, 'utf8')).pendencias : []).filter((p) => /Documentação da base da verdade pendente/.test(p.titulo))
               ok('falha + merge devolvido: o cartão da 1ª chamada leva o aviso, e ainda não há pendência', !!gate?.texto.includes('**⚠ Documentação da base da verdade pendente:**') && dasPendencias(ativa).length === 0 && L.atividade().estado !== 'concluida', gate?.texto.slice(0, 500))
               process.env.DOC_DECISAO = bloco({ itens: [], nada: 'agora saiu' })
@@ -1345,7 +1348,7 @@ try {
           writeFileSync(join(velha, 'preview.json'), JSON.stringify({ pid: orfao.pid, base: '/preview/rein-atividade-velha/', rotas: [] }))
 
           const slug = L.atividade().slug
-          const pastaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).find((n) => n !== 'rein-atividade-velha'))
+          const pastaAtividade = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto).find((n) => n !== 'rein-atividade-velha'))
           let noGate = null
           L.R.responder = (p) => {
             if (p.tipo === 'gate-merge') {
@@ -1404,7 +1407,7 @@ try {
           }
         }
         const lerJson = (arq) => (existsSync(arq) ? JSON.parse(readFileSync(arq, 'utf8')) : null)
-        const pastaDaAtividade = (L) => join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+        const pastaDaAtividade = (L) => join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
         /** Liga o preview do projeto com um comando falso: grava as refs e as pastas que recebeu e fica de pé. */
         const ligarPreview = (L, comando) => {
           const falso = join(L.lab, 'preview-falso.mjs')
@@ -1680,7 +1683,7 @@ try {
           mkdirSync(join(web, 'api', 'v1'), { recursive: true })
           writeFileSync(join(web, 'api', 'v1', 'clientes.php'), '<?php // rota pelos métodos\n')
           writeFileSync(join(web, 'README.md'), '# doc que o documentar escreveria\n')
-          const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'atividade.json')
+          const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
           const gravar = (fn) => { const a = JSON.parse(readFileSync(arq, 'utf8')); fn(a); writeFileSync(arq, JSON.stringify(a, null, 2)) }
           gravar((a) => { a.fases[0].estado = 'em-curso' })
           const emCurso = await L.chamar('publicar_codigo', { mensagem: 'api/v1: rota de clientes', repositorio: 'web' })
@@ -1930,12 +1933,12 @@ try {
           ok('final com ambiente: a saída de cada leitura está no pedido, numerada', !!final?.pedido.includes('1. comando `cat versao.txt` — rodou:') && !!final.pedido.includes('versao 6.6.0.1 publicada') && !!final.pedido.includes('2. SQL `SELECT COUNT(*) FROM os LIMIT 1` — rodou:') && !!final.pedido.includes('42'))
           ok('final com ambiente: a leitura recusada pela guarda entra como tal, e não como evidência do critério', !!final?.pedido.includes('3. comando `rm -rf x` — RECUSADA ou com erro') && !!final.pedido.includes('recusado: escreve no servidor'))
           ok('final com ambiente: o pedido diz que o servidor não é alcançável pelo revisor e o que fazer com o que faltou', !!final?.pedido.includes('Você não alcança o servidor') && !!final.pedido.includes('não consegui verificar'))
-          const arquivoDasConsultas = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'observacoes', 'consultas-ao-ambiente.md')
+          const arquivoDasConsultas = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'observacoes', 'consultas-ao-ambiente.md')
           ok('final com ambiente: as leituras ficam em observacoes/consultas-ao-ambiente.md e o pedido aponta o arquivo', existsSync(arquivoDasConsultas) && readFileSync(arquivoDasConsultas, 'utf8').includes('versao 6.6.0.1 publicada') && !!final?.pedido.includes(arquivoDasConsultas), final?.pedido.slice(-1200))
           ok('final com ambiente: nenhum comando de verificação do repositório vai no brief de uma atividade sem diff', !final?.pedido.includes('Verificações declaradas'))
           ok('final sem diff: o revisor recebe o pedido de conferir a evidência contra os critérios', !!final?.pedido.includes('SEM diff versionado') && final.pedido.includes('critério por critério'), final?.pedido.slice(0, 400))
           ok('final sem diff e caminhos vazio: o pedido diz que não há caminho e manda revisar as evidências (provas/, observações, publicação)', !!final?.pedido.includes('nenhum — a atividade não tem commits nem arquivos tocados') && final.pedido.includes('`provas/`') && final.pedido.includes('consultas-ao-ambiente.md'), final?.pedido.slice(0, 700))
-          const reviewMd = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'REVIEW.md'), 'utf8')
+          const reviewMd = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'REVIEW.md'), 'utf8')
           ok('final sem diff e caminhos vazio: o REVIEW.md registra que não houve caminho, e não uma lista vazia', reviewMd.includes('## Caminhos declarados como tocados') && reviewMd.includes('nenhum — a atividade não tem commits'), reviewMd.slice(0, 500))
           ok('final sem diff: nada de suíte, e nada da regra do git cego', !final?.pedido.includes('rode a suíte completa') && !final?.pedido.includes('O git NÃO mostra'), final?.pedido.slice(0, 400))
           const antes2 = L.execucoes().length
@@ -1970,7 +1973,7 @@ try {
           await L.chamar('executar_fase', { numero: 1 })
           await L.chamar('perguntar_ao_jean', { pergunta: 'Você viu o endereço na tela?', fraseParaOJean: 'Viu o endereço?' })
           await L.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o Jean viu o endereço na tela', achados: 'nada' })
-          const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0])
+          const pastaAtiv = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
           const prova = join(pastaAtiv, 'provas', 'tela-20261025-143012')
           mkdirSync(prova, { recursive: true })
           writeFileSync(join(prova, 'resultado.json'), JSON.stringify({ ok: true, geradoEm: '2026-10-25T17:30:12.000Z' }))
@@ -2436,7 +2439,7 @@ try {
           ok('repositório só leitura: recusa', soLeitura.includes('ref é só leitura'), soLeitura)
           const opcao = await L.chamar('iniciar_atividade', { ...ABRIR, partir_de: { web: '--upload-pack=touch-x' } })
           ok('nome que parece opção do git: recusa antes de buscar', opcao.includes('não é um nome de branch aceitável'), opcao)
-          const listaAtividades = existsSync(join(L.lab, 'atividades')) ? readdirSync(join(L.lab, 'atividades')) : []
+          const listaAtividades = existsSync(join(L.lab, 'atividades')) ? readdirSync(join(L.lab, 'atividades')).filter(semOculto) : []
           ok('nenhuma recusa deixou atividade aberta nem clone fora da base', listaAtividades.length === 0 && L.branch('web') === 'homolog' && L.branch('api') === 'homolog')
           const normal = await L.chamar('iniciar_atividade', ABRIR)
           ok('depois das recusas a atividade abre normalmente, sem partir_de', L.atividade().estado === 'spec' && L.atividade().partirDe === undefined, normal)
@@ -2562,7 +2565,7 @@ try {
           ok('renomear em definir_fases: o atividade.json e o resultado têm o nome novo', L.atividade().branchPedida === 'feat/nome-novo' && r.includes('`feat/nome-antigo` → `feat/nome-novo`') && L.atividade().estado === 'aguardando-ok', r)
           const estado = await L.chamar('estado_da_atividade')
           ok('renomear: o estado mostra o nome novo e a atividade não foi cancelada', estado.includes('Branch prevista: `feat/nome-novo`') && !estado.includes('cancelada'), estado)
-          const hist = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades'))[0], 'historico.md'), 'utf8')
+          const hist = readFileSync(join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'historico.md'), 'utf8')
           ok('renomear: o histórico registra a troca', hist.includes('`feat/nome-antigo` → `feat/nome-novo`'), hist.slice(-300))
           // O Jean recusa o plano pedindo outro nome: a troca vem junto da nova pergunta.
           let rodada = 0
@@ -2628,7 +2631,7 @@ try {
         const M = montar()
         try {
           await M.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'pequeno', titulo: 'Trabalho de verdade', objetivo: 'uma atividade em curso que não é casca' })
-          const ativa = readdirSync(join(M.lab, 'atividades'))[0]
+          const ativa = readdirSync(join(M.lab, 'atividades')).filter(semOculto)[0]
           const registro = await M.chamar('registrar_sub_atividade', { titulo: 'Fila', objetivo: 'uma sub-atividade esperando a vez', motivo: 'apareceu no caminho', entrega_o_pedido: false })
           const slug = registro.match(/assumir_atividade\("([^"]+)"\)/)?.[1]
           const r = await M.chamar('assumir_atividade', { slug, tipo: 'investigacao', porte: 'pequeno' })

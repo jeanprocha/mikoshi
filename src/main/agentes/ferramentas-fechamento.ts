@@ -994,8 +994,25 @@ function filtrosDaArea(argumentos: string): string[] {
  * contra os segmentos e o nome do arquivo sem extensão (`cliente` ↔ `ClienteController`), e o caminho do argumento casa por prefixo
  * ou pedaço (`src/telas` ↔ `src/telas/Sobre.vue`). Área que não casa com nada fica de fora. `porque` diz por qual regra cada arquivo casou.
  */
+/**
+ * 16/11 (rodada 8 da REIN, item 9): os PEDAÇOS do nome do arquivo, sem extensão, em camelCase ou separados por `-`, `_` ou `.` (`OsResource.php` → os, resource;
+ * `osDaSemana.php` → os, da, semana; `custos.php` → custos). A área `os` (`--filter=Os`) nunca casava com `OsResource.php`: o nome da área só casava com pasta, e o
+ * filtro só com o nome inteiro de 3 letras ou mais.
+ */
+export function pedacosDoNomeDoArquivo(caminho: string): string[] {
+  const base = (caminho.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? '').replace(/\.[^.]+$/, '')
+  return base
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[\s\-_.]+/)
+    .map(semAcento)
+    .filter(Boolean)
+}
+
 export function areasDoMapaParaArquivos(mapa: Readonly<Record<string, string>>, arquivos: readonly string[]): AreaDoMapa[] {
   const normalizados = arquivos.map(normalizarCaminho).filter(Boolean)
+  // os pedaços saem do nome ORIGINAL (a caixa é o que separa o camelCase); a chave é o caminho normalizado
+  const pedacosPorArquivo = new Map(arquivos.map((a) => [normalizarCaminho(a), pedacosDoNomeDoArquivo(a)] as const))
   const saida: AreaDoMapa[] = []
   for (const [area, argumentos] of Object.entries(mapa)) {
     if (typeof argumentos !== 'string') continue
@@ -1008,11 +1025,13 @@ export function areasDoMapaParaArquivos(mapa: Readonly<Record<string, string>>, 
       const segmentos = arq.split('/').filter(Boolean)
       const pasta = segmentos.slice(0, -1)
       const nomeDoArquivo = (segmentos.at(-1) ?? '').replace(/\.[^.]+$/, '')
-      // 1) o nome da área contra cada segmento de PASTA (não o nome do arquivo: `os` dentro de `osDaSemana.php` seria acidente).
-      if (nome.length >= 2 && pasta.includes(nome)) marcar(arq)
+      const pedacos = pedacosPorArquivo.get(arq) ?? []
+      // 1) o nome da área contra cada segmento de PASTA ou contra um PEDAÇO do nome do arquivo (16/11, rodada 8, item 9: `OsResource.php` casa com `os`;
+      // só por igualdade de pedaço, nunca por substring: `custos.php` não casa).
+      if (nome.length >= 2 && (pasta.includes(nome) || pedacos.includes(nome))) marcar(arq)
       // 2) o valor do filtro contra os segmentos e o nome do arquivo sem extensão (`cliente` ↔ `clientecontroller`).
       for (const filtro of filtrosDaArea(argumentos)) {
-        if (pasta.includes(filtro) || (filtro.length >= 3 && nomeDoArquivo.includes(filtro))) marcar(arq)
+        if (pasta.includes(filtro) || pedacos.includes(filtro) || (filtro.length >= 3 && nomeDoArquivo.includes(filtro))) marcar(arq)
       }
       // 3) o caminho do argumento, por prefixo ou pedaço.
       for (const caminho of caminhosDaArea(argumentos)) {

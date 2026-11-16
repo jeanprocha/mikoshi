@@ -15,6 +15,18 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 06:04
+Techlead: `entregar_para_qa` sem `fumaca` recusa "falta a fumaça" ANTES de esperar o ambiente, e o texto do `julgar_fase` que manda entregar já diz "com `fumaca`" e a URL do ambiente quando nenhuma fumaça gravada vale para a árvore de agora.
+
+## 2026-11-16 06:04
+Techlead: em `decidir_teste`, um item de `outros_casos` com `em_caso_existente: "<arquivo>"` é asserção a mais num teste que já existe: `julgar_fase` confere o arquivo no diff com linha mudada, não um nome novo. A recusa "caso que não aparece no diff" agora oferece `julgar_fase` com `passou: true` e `casos_em_teste_existente: ["<caso>: <arquivo>"]`, sem reprovar. Problema repetido na recusa de `decidir_teste` sai uma vez só.
+
+## 2026-11-16 06:04
+Arquiteta: fase de código de API (atende critério `api`, repositório coberto pelo ambiente) acrescentada por `responder_triagem` ou `acrescentar_fase` (review) precisa de linha `ensaio: MÉTODO rota → status` no `comoProvar`, como no plano: sem ela é recusada, com exemplo tirado do seu texto. Sem a linha o ensaio de API não roda.
+
+## 2026-11-16 06:04
+Techlead: a verificação do projeto mostra "antigo: <NomeDoTeste>" no comando cujos vermelhos já estão na lista aceita (ou já falhavam na base), no resumo e no bloco do pacote; esse comando não é falha nova e não bloqueia `julgar_fase`. Área do mapa de testes também casa com pedaço do nome do arquivo (`OsResource.php` → `os`).
+
 ## 2026-11-16 05:18
 Triagem: `responder_triagem` aceita `substitui: [n]` com fases novas ("fase" ou "jean"): a plataforma fecha na hora a fase PENDENTE e sem código tocado como dispensada (não é `ja_existia`; não é mais dona de arquivo no `naoTocar`) e diz o que ela entregava e o critério que ficou sem fase. A recusa da entrega por fase pendente aponta esse caminho.
 

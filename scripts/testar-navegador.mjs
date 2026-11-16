@@ -125,7 +125,7 @@ if (!NA_VPS) {
     ok('limite: histórico vazio passa', N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
     h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-1')
     h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-2')
-    ok('limite: duas falhas no mesmo passo ainda passam (a 3ª tentativa é permitida)', h.chamadas === 2 && h.falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 2 && N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
+    ok('limite: duas falhas de roteiro no mesmo passo ainda passam (a 3ª tentativa é permitida) e não gastam o teto de provas', h.chamadas === 0 && h.falhasDeRoteiro === 2 && h.falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 2 && N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
     h = N.somarProvaAoHistorico(h, [{ acao: 'abrir', url: 'http://x/' }, clicar('NOVA   os')], resultadoQueFalhaNoPasso(2, 'clicar em "NOVA   os"'), '/atv/provas/tela-3')
     const recusado = N.avaliarLimiteDeProvas(h, passosDaChamada, tetos)
     ok('limite: depois da 3ª falha o MESMO passo (outra caixa/espaço) é recusado com o passo, o caminho alternativo e a pasta da última prova', recusado.ok === false && recusado.motivo.includes('já falhou 3 vezes nesta rodada') && recusado.motivo.includes('clicar em "NOVA   os"') && recusado.motivo.includes('`escolher`') && recusado.motivo.includes('nao-testavel-aqui') && recusado.motivo.includes('/atv/provas/tela-3'), JSON.stringify(recusado))
@@ -161,7 +161,7 @@ if (!NA_VPS) {
       ok('limite (disco): sem arquivo é rodada vazia', N.lerHistoricoDeProvas(atv, 1).chamadas === 0)
       N.gravarHistoricoDeProvas(atv, 1, h)
       N.gravarHistoricoDeProvas(atv, 2, N.historicoVazioDeTela())
-      ok('limite (disco): cada rodada tem o seu histórico — a 2ª começa zerada e a 1ª continua lá', N.lerHistoricoDeProvas(atv, 1).chamadas === 3 && N.lerHistoricoDeProvas(atv, 1).falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 3 && N.lerHistoricoDeProvas(atv, 2).chamadas === 0)
+      ok('limite (disco): cada rodada tem o seu histórico — a 2ª começa zerada e a 1ª continua lá', N.lerHistoricoDeProvas(atv, 1).chamadas === 0 && N.lerHistoricoDeProvas(atv, 1).falhasDeRoteiro === 3 && N.lerHistoricoDeProvas(atv, 1).falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 3 && N.lerHistoricoDeProvas(atv, 2).chamadas === 0)
       writeFileSync(join(atv, 'provas', 'limites-de-tela.json'), '{ torto')
       ok('limite (disco): arquivo torto vale como rodada vazia (nunca derruba a prova)', N.lerHistoricoDeProvas(atv, 1).chamadas === 0)
       // executarNaTela: o limite recusa ANTES de criar pasta e abrir navegador

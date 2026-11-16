@@ -1,0 +1,25 @@
+{
+ "input": {
+  "numero": 7,
+  "arquivo": "tests/Feature/CadastroDoClientePelaApiV1Test.php",
+  "caso": "PUT com observacao null → 422 sem chamar o Ctrl-e",
+  "situacao": "estendido",
+  "redundancia": "Os casos atuais de observacao (fase 5) mandam só texto não vazio; null e \"\" passavam pelo prohibited e não têm caso.",
+  "outros_casos": [
+   {
+    "caso": "PUT com observacao vazia → 422"
+   },
+   {
+    "caso": "POST com observacao null → 422"
+   },
+   {
+    "caso": "POST com observacao vazia → 422 e nada enviado ao Ctrl-e"
+   },
+   {
+    "caso": "lista de chaves do cliente da OS inclui observacao",
+    "arquivo": "tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php"
+   }
+  ]
+ },
+ "recusa_julgar": "a fase 7 (\"Api: recusar observacao null/vazia e lista de chaves do teste\") decidiu um caso que não aparece no diff: \"lista de chaves do cliente da OS inclui observacao\". O dev não os escreveu (ou trocou o nome). Reprove (passou: false) e rode executar_fase de novo com o complemento \"escreva também: "
+}

@@ -19,7 +19,7 @@ import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFas
 import { comandoDeTesteParaRodar } from '../comandosDeTeste'
 import type { EntradaDoIndice } from '../indiceDoAmbiente'
 import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
-import { fasesForaDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
+import { fasesForaDoAmbiente, lerRegistroDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { classificar } from '../risco'
 import { abrirTriagem, acrescentarAchado, ARQUIVO_PLANO_JSON, escreverAtomico, gravarMassaDoTechlead, lerQa, lerSpec, lerTriagem, marcarDestinoDoAchado, NIVEIS_DE_ACHADO, padroesDeFato, RE_CRITERIO_CRIA_O_DADO, RE_FALTA_DE_MASSA, RE_TELA_NAO_FAZ, triagemAberta } from './estado'
@@ -88,6 +88,8 @@ export type ContextoDeAgentes = {
   coberturaDoAmbiente?: () => CoberturaDoAmbiente | null
   /** 15/11 (3a): a entrega à QA exige o ambiente de pé nas atividades que tocam repositório coberto; espera a montagem em curso. */
   situacaoDoAmbiente?: (a: Atividade) => Promise<SituacaoDoAmbienteNaEntrega>
+  /** 16/11 (rodada 8, item 1): a mesma pergunta, síncrona e sem esperar o ambiente (a recusa "falta a fumaça" sai antes da espera). Ausente = só a espera diz. */
+  entregaTocaAmbiente?: (a: Atividade) => boolean
   /**
    * 16/11 (rodada 6 da REIN, item 1): a assinatura da árvore de trabalho da atividade (o hash dos repositórios que ela toca), ou `null` quando não
    * dá para medir. A fumaça da entrega é gravada com ela e vale enquanto ela não mudar. Ausente = a fumaça nunca é herdada.
@@ -187,6 +189,14 @@ export const ESQUEMA_JULGAR_FASE = {
     .optional()
     .describe(
       'Só quando o diff da fase tocou um arquivo de teste ALÉM do decidido em decidir_teste: UMA linha dizendo por que (contrato mudado e o teste de quem o usa; molde compartilhado). Sem isto, passou: true é recusado com a lista dos testes extras — reprove (passou: false) e mande o dev tirá-los.'
+    ),
+  // 16/11 (rodada 8 da REIN, item 2): o caso decidido que é uma asserção num teste que já existia não tem nome novo no diff.
+  casos_em_teste_existente: z
+    .array(z.string())
+    .max(15)
+    .optional()
+    .describe(
+      'Só quando a recusa disse "decidiu um caso que não aparece no diff" e o caso é uma asserção a mais num teste que JÁ existia (uma chave numa lista, um valor esperado): "<caso>: <arquivo>" por item. A plataforma confere que o arquivo está no diff com linha mudada e aceita, sem reprovar a fase.'
     ),
   // 09/11 (documentação da VPN da REIN): a fase mudou arquivo e o diff veio vazio — o arquivo está fora do git (a `.IA` da raiz) ou o
   // dev já commitou. Duas triagens só para a Arquiteta aceitar a leitura.
@@ -332,6 +342,7 @@ export function julgarFase(
     padroes_conferidos?: boolean
     diff_lido?: boolean
     testes_extras_justificados?: string
+    casos_em_teste_existente?: string[]
     ajuste_na_fase?: boolean
     teste_nao_rodou_porque?: string
     arquivos_mudados?: string[]
@@ -537,11 +548,16 @@ export function julgarFase(
       }
     }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
-      const faltando = casosDecididosForaDoDiff(fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
+      const diffDaFase = lerDiffDaFaseInteiro(a.pasta, numero)
+      const { faltando, avisoDeExistente } = casosFaltandoDepoisDosDeTesteExistente(casosDecididosForaDoDiff(fase.testeDecidido, diffDaFase), args.casos_em_teste_existente, diffDaFase)
       if (faltando.length) {
+        // 16/11 (rodada 8, item 2): o arquivo do caso ESTÁ no diff (senão o caso nem seria cobrado). A saída que não gasta tentativa vem primeiro:
+        // na fase 7 da rodada 8 a asserção a mais num teste existente custou 8 min de reprovação para um conserto de 2m37.
         return recusa(
           `a fase ${numero} ("${fase.nome}") decidiu ${faltando.length === 1 ? 'um caso que não aparece' : `${faltando.length} casos que não aparecem`} no diff: ${faltando.map((c) => `"${c}"`).join(', ')}. ` +
-            'O dev não os escreveu (ou trocou o nome). Reprove (passou: false) e rode executar_fase de novo com o complemento "escreva também: …"; se o caso foi juntado a outro de propósito, decida o teste de novo (decidir_teste, com casos_fora dizendo o porquê).'
+            'Se é uma asserção a mais num teste que JÁ existia (uma chave numa lista, um valor esperado), não reprove: chame julgar_fase de novo com passou: true e casos_em_teste_existente: ["<caso>: <arquivo>"] — a plataforma confere que o arquivo está no diff com linha mudada e aceita. ' +
+            'Só se o diff do arquivo do caso não traz o que ele pede é que o dev não o escreveu: aí reprove (passou: false) com "escreva também: …"; se o caso foi juntado a outro de propósito, decida o teste de novo (decidir_teste, com casos_fora dizendo o porquê; ou em_caso_existente no item de outros_casos, se for asserção).' +
+            (avisoDeExistente ? ` ${avisoDeExistente}` : '')
         )
       }
     }
@@ -1047,8 +1063,6 @@ export async function entregarParaQa(
   if (foraDoCommit) return recusa(foraDoCommit)
   // 15/11 (etapa 3a): nos repositórios cobertos a QA prova SEMPRE no ambiente da atividade. Sem publicação a exigir, a entrega que vai à QA exige o
   // ambiente de pé (a plataforma o reinicia no código final depois da entrega e grava a foto), e a fumaça roda nele.
-  const doAmbiente = !vaiAoFechamento && ctx.situacaoDoAmbiente ? await ctx.situacaoDoAmbiente(a) : ({ coberta: false } as const)
-  if (doAmbiente.coberta && !doAmbiente.dePe) return recusa(doAmbiente.motivo)
   // 14/11: a fumaça — obrigatória quando a bola vai à QA e a QA prova num ambiente (o publicado do legado, ou o da atividade nos cobertos).
   const itens = args.fumaca ?? []
   let linhasDaFumaca: string[] = []
@@ -1064,6 +1078,19 @@ export async function entregarParaQa(
       herdada = h.gravada
     } else if (h.gravada) avisoDaGravada = ` A fumaça gravada às ${horaLocal(h.gravada.em)} é de uma árvore que mudou depois (fase de correção), e não vale mais.`
   }
+  // 16/11 (rodada 8, item 1): saber que a fumaça falta não depende do ambiente de pé (a assinatura da árvore é local): a recusa sai ANTES da espera
+  // dele (a chamada esperou 25 s para recusar). A URL vem do registro do ambiente; sem registro a recusa diz como subir.
+  if (!vaiAoFechamento && a.qa?.exigida && !itens.length && !herdada && !reviewPrimeiro && ctx.entregaTocaAmbiente?.(a)) {
+    const url = lerRegistroDoAmbiente(a.pasta)?.url
+    return recusa(
+      `falta a fumaça: a QA vai provar no ambiente da atividade${url ? ` (${url})` : ''}, e antes de passar a bola a plataforma confere que ele serve o código novo e que a massa existe. ` +
+        'Chame entregar_para_qa com "fumaca": de 1 a 4 chamadas com a URL COMPLETA do ambiente (comece por ela) — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página com esperar.contem = um texto novo da tela; login antes, se a rota pede (POST com credencial e guardar_como). ' +
+        'O ambiente é o da atividade, não a homologação.' +
+        avisoDaGravada
+    )
+  }
+  const doAmbiente = !vaiAoFechamento && ctx.situacaoDoAmbiente ? await ctx.situacaoDoAmbiente(a) : ({ coberta: false } as const)
+  if (doAmbiente.coberta && !doAmbiente.dePe) return recusa(doAmbiente.motivo)
   if (!vaiAoFechamento && a.qa?.exigida && doAmbiente.coberta && doAmbiente.dePe && !itens.length && !herdada && !reviewPrimeiro) {
     return recusa(
       `falta a fumaça: a QA vai provar no ambiente da atividade (${doAmbiente.url}), e antes de passar a bola a plataforma confere que ele serve o código novo e que a massa existe. ` +
@@ -1316,7 +1343,16 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .optional()
     .describe('Opcional: o comando exato de teste, quando o que a ferramenta monta (corredor + arquivo + caso) não serve. Precisa ser um comando de teste aceito pelo repositório (corredor comum ou declarado no ambientes.json). Em sem-teste: um comando de LEITURA (cat, grep, ls, md5sum, php -l) que o harness roda ao fim e anexa.'),
   outros_casos: z
-    .array(z.object({ arquivo: z.string().optional(), caso: z.string() }))
+    .array(
+      z.object({
+        arquivo: z.string().optional(),
+        caso: z.string(),
+        em_caso_existente: z
+          .string()
+          .optional()
+          .describe('O caso é uma ASSERÇÃO a mais num teste que já existe (ex.: uma chave a mais numa lista), não um caso novo: o arquivo desse teste. A conferência passa a ser "o arquivo aparece no diff com linha mudada", não "o nome do caso aparece".')
+      })
+    )
     .max(MAX_OUTROS_CASOS)
     .optional()
     .describe(
@@ -1445,6 +1481,40 @@ export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situaca
   return analisarCasosDecididos(decidido, diff).faltam
 }
 
+/** O arquivo aparece no diff com linha acrescentada ou removida? O caminho casa pelo fim, como o do diff multi-repositório (`Ctrle7Api/tests/…`). */
+export function arquivoComLinhaMudadaNoDiff(arquivo: string, diff: string | null): boolean {
+  if (!diff) return false
+  const norma = (c: string): string => c.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
+  const alvo = norma(arquivo)
+  let atual = ''
+  for (const l of diff.split('\n')) {
+    if (l.startsWith('+++ ')) atual = norma(l.slice(4).replace(/^b\//, '').trim())
+    else if (atual && (atual === alvo || atual.endsWith(`/${alvo}`)) && ((l.startsWith('+') && !l.startsWith('+++')) || (l.startsWith('-') && !l.startsWith('--- ')))) return true
+  }
+  return false
+}
+
+/**
+ * 16/11 (rodada 8, item 2): tira dos casos que faltam os que o techlead declarou como asserção em teste existente ("<caso>: <arquivo>") e cujo arquivo
+ * está no diff com linha mudada. Entrada cujo arquivo não está no diff não vale (e diz qual); entrada que não casa com caso nenhum é ignorada.
+ */
+export function casosFaltandoDepoisDosDeTesteExistente(faltam: string[], declarados: string[] | undefined, diff: string | null): { faltando: string[]; avisoDeExistente: string } {
+  if (!faltam.length || !declarados?.length) return { faltando: faltam, avisoDeExistente: '' }
+  const norm = (t: string): string => t.replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const aceitos = new Set<string>()
+  const recusados: string[] = []
+  for (const d of declarados) {
+    const i = d.lastIndexOf(': ')
+    const caso = norm(i > 0 ? d.slice(0, i) : d)
+    const arquivo = i > 0 ? d.slice(i + 2).trim() : ''
+    const alvo = faltam.find((f) => norm(f) === caso || norm(f).includes(caso) || caso.includes(norm(f)))
+    if (!alvo) continue
+    if (arquivo && arquivoComLinhaMudadaNoDiff(arquivo, diff)) aceitos.add(alvo)
+    else recusados.push(arquivo ? `\`${arquivo}\` não aparece no diff com linha mudada` : `"${alvo}": falta o arquivo (formato "<caso>: <arquivo>")`)
+  }
+  return { faltando: faltam.filter((f) => !aceitos.has(f)), avisoDeExistente: recusados.length ? `Sua declaração em casos_em_teste_existente não valeu: ${recusados.join('; ')}.` : '' }
+}
+
 /** 15/11 (avaliação das rodadas da REIN, 1.4): o caso decidido que o dev escreveu em OUTRO arquivo de teste do mesmo diff — aviso, não reprovação. */
 export type CasoEmOutroArquivo = { caso: string; de: string; para: string }
 
@@ -1462,6 +1532,7 @@ function analisarCasosDecididos(
   const caminho = (c: string): string => c.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
   // As linhas acrescentadas de cada arquivo do diff ("+++ b/<caminho>" abre a seção dele).
   const porArquivo = new Map<string, string[]>()
+  const mudados = new Set<string>() // os arquivos com linha acrescentada OU removida (a asserção que muda uma linha existente)
   const originais = new Map<string, string>() // o caminho com a caixa do diff (a chave de cima vai em minúsculas)
   let atual = ''
   for (const l of diff.split('\n')) {
@@ -1470,7 +1541,10 @@ function analisarCasosDecididos(
       atual = caminho(cru)
       originais.set(atual, cru)
       if (!porArquivo.has(atual)) porArquivo.set(atual, [])
-    } else if (atual && l.startsWith('+')) porArquivo.get(atual)!.push(l.slice(1))
+    } else if (atual && l.startsWith('+')) {
+      porArquivo.get(atual)!.push(l.slice(1))
+      mudados.add(atual)
+    } else if (atual && l.startsWith('-') && !l.startsWith('--- ')) mudados.add(atual)
   }
   const doArquivo = (arquivo: string | undefined): { texto: string; titulos: string[] } | null => {
     if (!arquivo) return null
@@ -1484,10 +1558,17 @@ function analisarCasosDecididos(
     return null
   }
   const casos = [
-    { caso: decidido.caso, arquivo: decidido.arquivo },
-    ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo }))
+    { caso: decidido.caso, arquivo: decidido.arquivo, existente: false },
+    ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo, existente: o.emCasoExistente === true }))
   ].filter((c) => c.caso?.trim())
+  // 16/11 (rodada 8, item 2): o caso que é asserção num teste que já existe não tem nome novo no diff; vale o arquivo citado aparecer com linha mudada.
+  const comLinhaMudada = (arquivo: string | undefined): boolean => {
+    if (!arquivo) return false
+    const alvo = caminho(arquivo)
+    return [...mudados].some((c) => c === alvo || c.endsWith(`/${alvo}`))
+  }
   const faltaNoArquivo = casos.filter((c) => {
+    if (c.existente) return !comLinhaMudada(c.arquivo)
     const lido = doArquivo(c.arquivo)
     return lido !== null && !lido.texto.includes(norm(c.caso)) && !casoCasaComTitulo(c.caso, lido.titulos)
   })
@@ -1497,6 +1578,10 @@ function analisarCasosDecididos(
   const movidos: CasoEmOutroArquivo[] = []
   const faltam: typeof faltaNoArquivo = []
   for (const c of faltaNoArquivo) {
+    if (c.existente) {
+      faltam.push(c)
+      continue
+    }
     let achado: string | null = null
     for (const [caminhoDoDiff, linhas] of porArquivo) {
       if (!ehArquivoDeTeste(caminhoDoDiff) || (c.arquivo && (caminhoDoDiff === caminho(c.arquivo) || caminhoDoDiff.endsWith(`/${caminho(c.arquivo)}`)))) continue
@@ -1848,7 +1933,7 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\``).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
@@ -2029,7 +2114,8 @@ export function gravarTesteDecididoNoPlano(pastaDaAtividade: string, numero: num
 
 /** 14/11 (ponto 5): os problemas da decisão de teste numa recusa só — um vira a frase de sempre; mais de um, lista numerada. */
 function recusaDaDecisao(problemas: readonly string[], ultimo?: string): Resposta {
-  const todos = ultimo ? [...problemas, ultimo] : [...problemas]
+  // 16/11 (rodada 8, item 3): a mesma frase por item de `outros_casos` virava "3 problemas"; a repetição sai antes de numerar.
+  const todos = [...new Set(ultimo ? [...problemas, ultimo] : [...problemas])]
   if (todos.length === 1) return recusa(todos[0]!)
   return recusa(`${todos.length} problemas nesta decisão, de uma vez — corrija todos e chame de novo:\n${todos.map((p, i) => `${i + 1}. ${p}`).join('\n')}`)
 }
@@ -2083,7 +2169,7 @@ function corrigirSoOsNomes(
   const decidido: Omit<TesteDecidido, 'em' | 'tentativa'> = {
     ...base,
     caso: nomes[0]!.caso,
-    ...(antigosOutros.length ? { outros: antigosOutros.map((o, i) => ({ arquivo: o.arquivo, caso: nomes[i + 1]!.caso })) } : {}),
+    ...(antigosOutros.length ? { outros: antigosOutros.map((o, i) => ({ ...o, caso: nomes[i + 1]!.caso })) } : {}),
     ...(args.comando?.trim() ? { comando: args.comando.trim() } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido, { soNomes: true })
@@ -2098,7 +2184,7 @@ function corrigirSoOsNomes(
 
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string; em_caso_existente?: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -2185,18 +2271,24 @@ export function decidirTeste(
   }
   // BM: os outros casos da mesma fase. Só caso a ESCREVER (novo/estendido): "ja-coberto" já roda o que existe, e sem corredor
   // não há caso. Arquivo de cada um passa pelas mesmas regras do principal (relativo, de teste, existente quando não é o principal).
-  const outros: { arquivo: string; caso: string }[] = []
+  const outros: { arquivo: string; caso: string; emCasoExistente?: boolean }[] = []
   for (const [i, o] of (args.outros_casos ?? []).entries()) {
     if (args.situacao !== 'novo' && args.situacao !== 'estendido') { problemas.push(`"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`); continue }
     const caso = o.caso.trim()
     const problemaDoCaso = ctx.validarTetos({ caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
     if (problemaDoCaso) { problemas.push(`outros_casos[${i}]: ${problemaDoCaso}`); continue }
-    const arq = (o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
+    // 16/11 (rodada 8, item 2): `em_caso_existente` é o arquivo do teste que já existe e ganha a asserção; vale como o "arquivo" do caso.
+    const emExistente = o.em_caso_existente?.trim().replace(/\\/g, '/').replace(/^\.\//, '') || undefined
+    if (emExistente && o.arquivo?.trim() && o.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '') !== emExistente) {
+      problemas.push(`outros_casos[${i}]: "arquivo" (\`${o.arquivo.trim()}\`) e "em_caso_existente" (\`${emExistente}\`) divergem: com em_caso_existente o arquivo é ele; tire o "arquivo".`)
+      continue
+    }
+    const arq = (emExistente || o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
     if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) { problemas.push(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`); continue }
     if (!ehArquivoDeTeste(arq)) { problemas.push(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`); continue }
     if (arq !== arquivo && !existsSync(join(pasta, arq))) { problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`); continue }
     if (caso === casoLimpo && arq === arquivo) continue
-    outros.push({ arquivo: arq, caso })
+    outros.push({ arquivo: arq, caso, ...(emExistente ? { emCasoExistente: true } : {}) })
   }
   // 15/11 (avaliação de 14/11, 4.1): o plano cita os arquivos de teste da fase e o techlead decidiu outro (A2: ClienteLegadoCtrleTest.php contra os
   // dois do plano; A3: useEnderecoDoCliente.test.ts contra useEdicaoComercial.test.ts) — dúvida do dev, teste com contador simulado, [corrige] e
@@ -3223,6 +3315,28 @@ export function verificacaoReaproveitavel(
 }
 
 /**
+ * 16/11 (rodada 8 da REIN, item 8): os nomes CURTOS (a classe de teste) dos vermelhos de um comando, quando TODOS já eram conhecidos: estão na lista que o Jean aceitou
+ * no projeto (`.vermelhos-aceitos.json`) ou já estavam vermelhos na base do mesmo comando. `null` quando o comando passou, não traz nome de teste, ou tem algum vermelho
+ * que não é conhecido (esse é da fase).
+ */
+export function antigosDoVermelho(
+  depois: Pick<ResultadoDeVerificacao, 'codigo' | 'vermelhos'> | undefined,
+  base: Pick<ResultadoDeVerificacao, 'codigo' | 'vermelhos'> | undefined,
+  aceitos?: ReadonlySet<string>
+): string[] | null {
+  if (!depois || depois.codigo === 0 || !depois.vermelhos?.length) return null
+  const conhecidos = new Set<string>([...(aceitos ?? []), ...(base && base.codigo !== 0 ? (base.vermelhos ?? []) : [])])
+  if (!depois.vermelhos.every((v) => conhecidos.has(v))) return null
+  const curtos = depois.vermelhos.map((v) => ((v.split(/\s*>\s*/)[0] ?? v).trim().split(/[\\/]/).pop() ?? v).trim())
+  return [...new Set(curtos.filter(Boolean))]
+}
+
+/** Até dois nomes curtos de vermelho antigo para a linha ("OsFiltroPorAtividadeTest, RotasFechadasTest (+1)"). */
+export function nomesDosAntigos(antigos: readonly string[]): string {
+  return `${antigos.slice(0, 2).join(', ')}${antigos.length > 2 ? ` (+${antigos.length - 2})` : ''}`
+}
+
+/**
  * Depois do dev: compara com a base, grava `fases/verificacao-fase-N.depois.json` e monta o bloco que `executar_fase` devolve e
  * o `verificacao` que a fase guarda. NOVO = passava antes e falha agora (ou não havia base: sem prova de que já falhava, vale como
  * da fase); "já falhava" = a base também falhava, e isso é dito mas não bloqueia. `arvore` (item 1) é a assinatura da árvore de
@@ -3233,20 +3347,26 @@ export function fecharVerificacao(
   numero: number,
   base: ResultadoDeVerificacao[],
   depois: ResultadoDeVerificacao[],
-  arvore: string | null = null
+  arvore: string | null = null,
+  aceitos?: ReadonlySet<string>
 ): {
-  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string }[]
+  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string; antigos?: string[] }[]
   verificacao: VerificacaoDaFase
   bloco: string
 } {
   const daBase = new Map(base.map((r) => [r.comando, r]))
-  const resultados = depois.map((r) => ({
-    comando: r.comando,
-    codigo: r.codigo,
-    antes: daBase.get(r.comando)?.codigo ?? null,
-    ...(r.ms !== undefined ? { ms: r.ms } : {}),
-    ...(r.area ? { area: r.area } : {})
-  }))
+  const antigosDe = (comando: string): string[] | null => antigosDoVermelho(depois.find((x) => x.comando === comando), daBase.get(comando), aceitos)
+  const resultados = depois.map((r) => {
+    const antigos = antigosDe(r.comando)
+    return {
+      comando: r.comando,
+      codigo: r.codigo,
+      antes: daBase.get(r.comando)?.codigo ?? null,
+      ...(r.ms !== undefined ? { ms: r.ms } : {}),
+      ...(r.area ? { area: r.area } : {}),
+      ...(antigos ? { antigos } : {})
+    }
+  })
   /**
    * 15/11 (C1): numa ÁREA do mapa o vermelho é por NOME — a área que já tinha o teste A vermelho na base e agora tem A e B só traz o B como
    * novo. Sem nome em um dos lados (formato que não reconheço) vale o código de saída: base vermelha = já falhava.
@@ -3266,12 +3386,14 @@ export function fecharVerificacao(
     const novosNomes = vermelhosNovosDaArea(r.comando)
     return novosNomes !== null && novosNomes.length > 0
   }
-  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && r.antes !== null && r.antes !== 0 && !nova(r)
-  const semBase = resultados.filter((r) => r.codigo !== 0 && r.antes === null && areaDe(r.comando))
+  // 16/11 (rodada 8, item 8): o comando cujos testes vermelhos são TODOS antigos (já na lista que o Jean aceitou, ou vermelhos na base) é antigo mesmo sem linha de
+  // base do comando; a linha dizia só "1" e duas sessões leram o vermelho aceito (OsFiltroPorAtividadeTest) como falha da fase.
+  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && !nova(r) && ((r.antes !== null && r.antes !== 0) || antigosDe(r.comando) !== null)
+  const semBase = resultados.filter((r) => r.codigo !== 0 && r.antes === null && areaDe(r.comando) && antigosDe(r.comando) === null)
   const novas = resultados.filter(nova).map(({ comando, codigo }) => ({ comando, codigo }))
   const antigas = resultados.filter(antiga).map(({ comando, codigo }) => ({ comando, codigo }))
   const resumo = resultados
-    .map((r) => `\`${r.comando}\` → ${r.codigo} (antes ${r.antes ?? '?'}${nova(r) ? ', NOVO' : antiga(r) ? ', já falhava' : ''})`)
+    .map((r) => `\`${r.comando}\` → ${r.codigo} (antes ${r.antes ?? '?'}${nova(r) ? ', NOVO' : antiga(r) ? (r.antigos?.length ? `, antigo: ${nomesDosAntigos(r.antigos)}` : ', já falhava') : ''})`)
     .join(' · ')
   try {
     mkdirSync(pastaFases, { recursive: true })
@@ -3302,7 +3424,7 @@ export function fecharVerificacao(
         return `\n⚠ área ${d.area} sem linha de base: ${nomes.length || '?'} vermelhos (${nomes.join('; ') || 'sem nome reconhecido na saída'}) — não sei se são desta fase; confira antes de julgar.`
       })
       .join('') +
-    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\``).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia; vermelho que já estava na linha de base não volta ao dev.)` : '')
+    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\`${antigosDe(a.comando)?.length ? ` (antigo: ${nomesDosAntigos(antigosDe(a.comando)!)})` : ''}`).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia; vermelho que já estava na linha de base não volta ao dev.)` : '')
   return {
     resultados,
     verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },

@@ -29,7 +29,19 @@ export const TETO_DE_UM_PASSO_MS = 5 * 60_000
 
 export type RepoParaEnsaio = { nome: string; pasta: string; branch: string; base: string | null | undefined }
 export type EstadoDoPasso = 'rodou' | 'simulado' | 'falhou'
-export type PassoDoEnsaio = { grupo: 'publicar' | 'voltar'; n: number; tipo: 'build' | 'enviar' | 'comando'; descricao: string; estado: EstadoDoPasso; motivo?: string; ms: number }
+export type PassoDoEnsaio = {
+  grupo: 'publicar' | 'voltar'
+  n: number
+  tipo: 'build' | 'enviar' | 'comando'
+  descricao: string
+  estado: EstadoDoPasso
+  motivo?: string
+  ms: number
+  /** 16/11 (rodada 8, item 6): só no `build` — a cauda da saída (últimas ~12 linhas, até 1200 caracteres): "rodou em 3,6 s" sem ela não provava nada. */
+  saida?: string
+  /** 16/11 (rodada 8, item 6): só no `enviar` — quantos arquivos e bytes foram copiados para a falsa. */
+  enviados?: { arquivos: number; bytes: number }
+}
 export type ConferenciaDoEnsaio = { n: number; descricao: string; estado: EstadoDoPasso; motivo?: string; ms: number }
 export type MergeadoDoEnsaio = { nome: string; base: string | null; branch: string; sha: string | null; ok: boolean; modo?: 'fast-forward' | 'merge'; motivo?: string; ms: number }
 export type PublicacaoDoEnsaio = {
@@ -106,12 +118,22 @@ type SubComando = { cmd: string; flags: string[]; caminhos: string[] }
  * O comando é só operação de arquivo (`mv`, `cp`, `test`, `ls`, `mkdir`, unidas por `&&`) com caminho ABSOLUTO? Então devolve as partes;
  * senão o motivo de ficar "simulado". Sem aspas, sem expansão, sem pipe: o que não for exatamente isso nunca roda aqui. Pura.
  */
-export function interpretarComandoDeArquivo(comando: string): { ok: true; subs: SubComando[] } | { ok: false; motivo: string } {
+export function interpretarComandoDeArquivo(comando: string): { ok: true; subs: SubComando[]; eco?: string } | { ok: false; motivo: string } {
   const texto = String(comando ?? '').trim()
   if (!texto) return { ok: false, motivo: 'comando vazio' }
   if (/[;|<>`$()*?\\"'\n{}]/.test(texto)) return { ok: false, motivo: 'tem aspas, pipe, redirecionamento ou expansão: só o servidor sabe rodar' }
   const subs: SubComando[] = []
-  for (const parte of texto.split('&&')) {
+  // 16/11 (rodada 8, item 6): `<operação de arquivo> && echo <texto>` no fim é inofensivo (só imprime depois de a operação dar certo). SÓ essa forma exata:
+  // um `echo` de palavras simples como ÚLTIMA parte, depois de ao menos uma operação; qualquer outra coisa depois do `&&` continua simulada.
+  const partes = texto.split('&&')
+  let eco: string | undefined
+  const ultima = partes[partes.length - 1]!.trim()
+  const mEco = partes.length > 1 ? /^echo((?:\s+[\w.:-]+)+)$/.exec(ultima) : null
+  if (mEco) {
+    eco = mEco[1]!.trim()
+    partes.pop()
+  }
+  for (const parte of partes) {
     const tokens = parte.trim().split(/\s+/).filter(Boolean)
     const cmd = tokens[0] ?? ''
     if (!OPERACOES_DE_ARQUIVO.has(cmd)) return { ok: false, motivo: `\`${cmd || '?'}\` não é operação de arquivo (mv, cp, test, ls, mkdir): rodaria no servidor` }
@@ -123,7 +145,7 @@ export function interpretarComandoDeArquivo(comando: string): { ok: true; subs: 
     if ((cmd === 'mv' || cmd === 'cp') && caminhos.length < 2) return { ok: false, motivo: `\`${cmd}\` precisa de origem e destino` }
     subs.push({ cmd, flags, caminhos })
   }
-  return { ok: true, subs }
+  return { ok: true, subs, ...(eco ? { eco } : {}) }
 }
 
 class CaminhoRecusado extends Error {}
@@ -329,6 +351,39 @@ export function soltarNodeModules(copia: string): void {
   }
 }
 
+/** A cauda da saída de um comando: as últimas ~12 linhas, até 1200 caracteres (o fim, onde o build diz se acabou e o que gerou). */
+export function caudaDaSaida(saida: string): string {
+  const linhas = String(saida ?? '').split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim() !== '')
+  return linhas.slice(-12).join('\n').slice(-1200)
+}
+
+/** Quantos arquivos (e bytes) há numa origem de envio: o arquivo em si, ou a pasta inteira. Nunca lança. */
+export function contarArquivos(origem: string): { arquivos: number; bytes: number } {
+  const total = { arquivos: 0, bytes: 0 }
+  const ande = (caminho: string): void => {
+    const st = lstatSync(caminho, { throwIfNoEntry: false })
+    if (!st) return
+    if (st.isDirectory()) {
+      for (const nome of readdirSync(caminho)) ande(join(caminho, nome))
+      return
+    }
+    total.arquivos += 1
+    total.bytes += st.size
+  }
+  try {
+    ande(origem)
+  } catch {
+    /* o que não deu para ler não conta */
+  }
+  return total
+}
+
+/** A última linha com conteúdo da saída (a que o ENSAIO.md mostra do build). */
+function ultimaLinhaUtil(saida: string | undefined): string {
+  const linhas = String(saida ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  return linhas[linhas.length - 1] ?? ''
+}
+
 export type DepsDoExecutor = {
   falsa: string
   /** repositório → pasta da cópia mergeada. */
@@ -370,25 +425,30 @@ export function criarExecutorDeEnsaio(deps: DepsDoExecutor): ExecutorDeEnsaio {
     } catch (err) {
       return { estado: 'falhou', motivo: String((err as Error)?.message ?? err), saida, codigo: 1 }
     }
+    // o `echo` do fim só imprimiria porque a operação deu certo: a saída o leva, para um `esperado_texto` que o cite valer como no servidor.
+    if (it.eco) saida = [saida, it.eco].filter(Boolean).join('\n')
     return { estado: 'rodou', saida, codigo: 0 }
   }
 
-  const executarEnvio = (origem: string, destino: string): { estado: EstadoDoPasso; motivo?: string } => {
+  const executarEnvio = (origem: string, destino: string): { estado: EstadoDoPasso; motivo?: string; enviados?: { arquivos: number; bytes: number } } => {
     try {
       const o = resolve(deps.raizDasCopias, origem)
       if (isAbsolute(origem) || !dentroDe(deps.raizDasCopias, o)) throw new CaminhoRecusado(`recusado: a origem \`${origem}\` não está dentro das cópias mergeadas`)
       const d = mapear(deps.falsa, destino)
       if (!existsSync(o)) return { estado: 'falhou', motivo: `a origem \`${origem}\` não existe na cópia mergeada` }
+      // 16/11 (rodada 8, item 6): "rodou em 10 ms" não provava que algo foi enviado. Origem vazia é falha (um build que não gerou o dist), e o relatório diz o que foi copiado.
+      const contado = contarArquivos(o)
+      if (contado.arquivos === 0) return { estado: 'falhou', motivo: `a origem \`${origem}\` está vazia (nenhum arquivo para enviar): o build não gerou nada?` }
       if (existsSync(d)) return { estado: 'falhou', motivo: `o destino \`${destino}\` já existe (o envio nunca sobrescreve)` }
       if (!existsSync(dirname(d))) return { estado: 'falhou', motivo: `a pasta mãe de \`${destino}\` não existe na homologação falsa` }
       cpSync(o, d, { recursive: true })
-      return { estado: 'rodou' }
+      return { estado: 'rodou', enviados: contado }
     } catch (err) {
       return { estado: 'falhou', motivo: String((err as Error)?.message ?? err) }
     }
   }
 
-  const executarBuild = async (repositorio: string, comando: string): Promise<{ estado: EstadoDoPasso; motivo?: string }> => {
+  const executarBuild = async (repositorio: string, comando: string): Promise<{ estado: EstadoDoPasso; motivo?: string; saida?: string }> => {
     const copia = deps.copias[repositorio]
     if (!copia || !existsSync(copia)) return { estado: 'falhou', motivo: `o repositório "${repositorio}" não tem cópia mergeada` }
     if (USA_NODE.test(comando)) {
@@ -397,7 +457,7 @@ export function criarExecutorDeEnsaio(deps: DepsDoExecutor): ExecutorDeEnsaio {
     }
     const teto = Math.min(deps.tetoDoPassoMs, Math.max(1000, deps.restanteMs()))
     const r = await rodarShell(comando, copia, teto)
-    return r.ok ? { estado: 'rodou' } : { estado: 'falhou', motivo: r.saida || 'o build saiu com erro' }
+    return r.ok ? { estado: 'rodou', saida: caudaDaSaida(r.saida) } : { estado: 'falhou', motivo: r.saida || 'o build saiu com erro', saida: caudaDaSaida(r.saida) }
   }
 
   const publicar = async (plano: PlanoParaOEnsaio): Promise<{ saida: string; erro: boolean }> => {
@@ -417,7 +477,18 @@ export function criarExecutorDeEnsaio(deps: DepsDoExecutor): ExecutorDeEnsaio {
       const t0 = agora()
       const descricao = p.tipo === 'build' ? `build ${p.repositorio}: ${p.comando}` : p.tipo === 'enviar' ? `enviar ${p.origem} → ${p.destino}` : p.comando
       const r = p.tipo === 'build' ? await executarBuild(p.repositorio, p.comando) : p.tipo === 'enviar' ? executarEnvio(p.origem, p.destino) : executarOperacao(p.comando)
-      const registro: PassoDoEnsaio = { grupo, n, tipo: p.tipo, descricao, estado: r.estado, ...(r.motivo ? { motivo: r.motivo.slice(0, 600) } : {}), ms: agora() - t0 }
+      const extra = r as { saida?: string; enviados?: { arquivos: number; bytes: number } }
+      const registro: PassoDoEnsaio = {
+        grupo,
+        n,
+        tipo: p.tipo,
+        descricao,
+        estado: r.estado,
+        ...(r.motivo ? { motivo: r.motivo.slice(0, 600) } : {}),
+        ms: agora() - t0,
+        ...(p.tipo === 'build' && extra.saida ? { saida: extra.saida } : {}),
+        ...(p.tipo === 'enviar' && extra.enviados ? { enviados: extra.enviados } : {})
+      }
       passos.push(registro)
       linhas.push(`passo ${n} (${descricao}): ${r.estado === 'falhou' ? 'FALHOU' : r.estado}${r.motivo ? ` — ${r.motivo.slice(0, 300)}` : ''}`)
       if (r.estado === 'falhou') {
@@ -874,7 +945,12 @@ export function textoDoEnsaio(r: RelatorioDoEnsaio): string {
       continue
     }
     L.push(`- \`${p.ambiente}\`: ${p.ok ? 'publicada na falsa' : '**NÃO publicou**'} — ${p.rodaram} rodou, ${p.simulados} simulado, ${p.falharam} falhou (${seg(p.ms)})`)
-    for (const x of p.passos) L.push(`  - passo ${x.n}${x.grupo === 'voltar' ? ' (volta)' : ''} ${x.estado}: ${x.descricao.slice(0, 120)}${x.motivo ? ` — ${x.motivo.slice(0, 160)}` : ''}`)
+    for (const x of p.passos) {
+      L.push(`  - passo ${x.n}${x.grupo === 'voltar' ? ' (volta)' : ''} ${x.estado}: ${x.descricao.slice(0, 120)}${x.motivo ? ` — ${x.motivo.slice(0, 160)}` : ''}`)
+      // 16/11 (rodada 8, item 6): a prova de que o build gerou algo e de que o envio copiou algo.
+      if (x.tipo === 'build' && x.saida) L.push(`    - saída do build (última linha): ${ultimaLinhaUtil(x.saida).slice(0, 160)}`)
+      if (x.tipo === 'enviar' && x.enviados) L.push(`    - enviado: ${x.enviados.arquivos} arquivo(s), ${x.enviados.bytes} bytes`)
+    }
     for (const c of p.conferencias) L.push(`  - conferência ${c.n} ${c.estado}: ${c.descricao.slice(0, 120)}${c.motivo ? ` — ${c.motivo.slice(0, 160)}` : ''}`)
   }
   L.push('', '## O documentador', '')
