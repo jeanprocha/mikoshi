@@ -196,6 +196,18 @@ export function lerParaDocumentar(texto) {
   }
 }
 
+/**
+ * Rodada 10 da REIN (16/11): sem `para-documentar.md` (ou sem o bloco json) o ensaio rodava às cegas, sem lista de arquivos, e custou
+ * US$ 0,92 numa sessão que precisou redescobrir o diff. Rede de segurança: as fases vêm do `atividade.json`, na MESMA forma de
+ * `textoParaDocumentar` (só as `ok`, `{ numero, nome, repositorio?, arquivosTocados }`, caminhos como estão). Pura; sem fases devolve [].
+ */
+export function fasesPeloAtividadeJson(ativ) {
+  const fases = Array.isArray(ativ?.fases) ? ativ.fases : []
+  return fases
+    .filter((f) => f && f.estado === 'ok')
+    .map((f) => ({ numero: f.numero, nome: f.nome, ...(f.repositorio ? { repositorio: f.repositorio } : {}), arquivosTocados: Array.isArray(f.arquivosTocados) ? [...f.arquivosTocados] : [] }))
+}
+
 /** As notas da Arquiteta (a seção "## Notas da Arquiteta" até o bloco json), para o pedido. */
 function notasDoParaDocumentar(texto) {
   const normalizado = String(texto ?? '').replace(/\r\n/g, '\n')
@@ -1337,7 +1349,14 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           const c = doCabecalho(r.nome)
           return { nome: r.nome, pasta: r.pasta, base: r.base, ...(c.somenteLeitura ? { somenteLeitura: true } : {}), ...(c.escritaSoEm?.length ? { escritaSoEm: c.escritaSoEm } : {}) }
         })
-        const cabecalho = { ...(doArquivo ?? {}), slug: doArquivo?.slug ?? slug, titulo: doArquivo?.titulo ?? ativ.titulo ?? slug, repositorios, fases: doArquivo?.fases ?? [] }
+        // Sem o cabeçalho do arquivo, as fases vêm do atividade.json; o evento deixa a régua ver que as notas da Arquiteta faltaram.
+        const fasesDoArquivo = Array.isArray(doArquivo?.fases)
+        const fases = fasesDoArquivo ? doArquivo.fases : fasesPeloAtividadeJson(ativ)
+        if (!fasesDoArquivo) {
+          emitir?.({ event: 'documentador-sem-cabecalho', slug, motivo: texto ? 'para-documentar.md sem bloco json' : 'sem para-documentar.md', fasesDoAtividadeJson: fases.length })
+          resultado.semParaDocumentar = true
+        }
+        const cabecalho = { ...(doArquivo ?? {}), slug: doArquivo?.slug ?? slug, titulo: doArquivo?.titulo ?? ativ.titulo ?? slug, repositorios, fases }
         const citados = repositoriosCitadosNasNotas(notas, repositorios.map((r) => r.nome))
         const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
         const candidatos = repositorios.filter((r) => !r.somenteLeitura && !r.escritaSoEm?.length)

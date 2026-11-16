@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -1405,6 +1405,59 @@ await verificar('(45) 16/11: atividade comum, ou com encerradaSemCodigo vazio/in
     } finally {
       c.limpar()
     }
+  }
+})
+
+const FASES_DO_ATIVIDADE_JSON = [
+  { numero: 1, nome: 'Rota', estado: 'ok', repositorio: 'RepoA', arquivosTocados: ['src/rota.ts', 'RepoA/src/prefixado.ts'] },
+  { numero: 2, nome: 'Tela', estado: 'ok', repositorio: 'RepoB', arquivosTocados: ['src/tela.vue'] },
+  { numero: 3, nome: 'Falhou', estado: 'falhou', repositorio: 'RepoA', arquivosTocados: ['src/nao-entra.ts'] }
+]
+
+await verificar('(46) 16/11 (rodada 10): fasesPeloAtividadeJson tem a forma de textoParaDocumentar — só fases ok, repositorio opcional, caminhos como estão', async () => {
+  const f = fasesPeloAtividadeJson({ fases: [...FASES_DO_ATIVIDADE_JSON, { numero: 4, nome: 'Sem repo', estado: 'ok' }] })
+  assert(f.length === 3 && f[0].numero === 1 && f[0].repositorio === 'RepoA' && f[0].arquivosTocados.join() === 'src/rota.ts,RepoA/src/prefixado.ts', `fases: ${JSON.stringify(f)}`)
+  assert(!('repositorio' in f[2]) && Array.isArray(f[2].arquivosTocados) && f[2].arquivosTocados.length === 0 && !('estado' in f[0]), `sem repositorio e sem arquivos: ${JSON.stringify(f[2])}`)
+  assert(fasesPeloAtividadeJson(null).length === 0 && fasesPeloAtividadeJson({}).length === 0 && fasesPeloAtividadeJson({ fases: 'x' }).length === 0, 'sem fases: []')
+})
+
+await verificar('(47) 16/11 (rodada 10): ensaio sem para-documentar.md (ou sem o bloco json) usa as fases do atividade.json: os arquivos chegam ao pedido de cada repositório, e o evento avisa', async () => {
+  for (const modo of ['sem arquivo', 'sem bloco json']) {
+    const c = montarCenario()
+    try {
+      const e = montarEnsaio(c)
+      const arq = join(c.pasta, 'observacoes', 'para-documentar.md')
+      if (modo === 'sem arquivo') rmSync(arq)
+      else writeFileSync(arq, '# Para documentar\n\n## Notas da Arquiteta\n\nsó prosa\n', 'utf8')
+      writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify({ slug: c.slug, titulo: 'Busca de peça', fases: FASES_DO_ATIVIDADE_JSON }), 'utf8')
+      const { rodarSessao, chamadas } = sessaoPorRepositorio({})
+      const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+      const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+      const pedido = (nome) => chamadas.find((x) => x.repositorio === nome)?.prompt ?? ''
+      const a = pedido('RepoA')
+      const b = pedido('RepoB')
+      assert(a.includes('`src/rota.ts`') && a.includes('`RepoA/src/prefixado.ts`') && !a.includes('src/tela.vue') && !a.includes('nao-entra') && !a.includes('nenhum arquivo medido'), `pedido da RepoA (${modo}):\n${a}`)
+      assert(b.includes('`src/tela.vue`') && !b.includes('src/rota.ts') && !b.includes('nenhum arquivo medido'), `pedido da RepoB (${modo}):\n${b}`)
+      const ev = c.eventos.find((x) => x.event === 'documentador-sem-cabecalho')
+      assert(ev && ev.ensaio === true && ev.fasesDoAtividadeJson === 2 && r.semParaDocumentar === true, `evento/resultado (${modo}): ${JSON.stringify(ev)} ${JSON.stringify(r)}`)
+    } finally {
+      c.limpar()
+    }
+  }
+})
+
+await verificar('(48) 16/11 (rodada 10): com o para-documentar.md presente nada muda — vale a lista dele, não a do atividade.json, e sem evento de aviso', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c, { nomes: ['Repo'] })
+    writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify({ slug: c.slug, fases: [{ numero: 9, nome: 'Outra', estado: 'ok', repositorio: 'Repo', arquivosTocados: ['src/do-json.ts'] }] }), 'utf8')
+    const { rodarSessao, chamadas } = sessaoPorRepositorio({})
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    assert(chamadas.length === 1 && chamadas[0].prompt.includes('`src/a.ts`') && !chamadas[0].prompt.includes('do-json.ts'), `pedido:\n${chamadas[0]?.prompt}`)
+    assert(!c.eventos.some((x) => x.event === 'documentador-sem-cabecalho') && !('semParaDocumentar' in r), 'sem aviso nem campo no resultado')
+  } finally {
+    c.limpar()
   }
 })
 

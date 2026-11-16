@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 19:18
+Documentação da base da verdade: dois itens da decisão para o mesmo arquivo não são mais recusados como "repetido": viram um item só, com as duas instruções e os dois motivos. Mesmo assim, escreva um item por arquivo, com as duas mudanças na mesma `instrucao`.
+
 ## 2026-11-16 06:04
 Techlead: `entregar_para_qa` sem `fumaca` recusa "falta a fumaça" ANTES de esperar o ambiente, e o texto do `julgar_fase` que manda entregar já diz "com `fumaca`" e a URL do ambiente quando nenhuma fumaça gravada vale para a árvore de agora.
 

@@ -106,11 +106,18 @@ export function problemaDoCaminhoDaVerdade(arquivo: string): string | null {
   return 'fora da base da verdade (só docs/ e o README.md da raiz)'
 }
 
-/** Separa os itens da decisão em aceitos e recusados (com o porquê). Caminho repetido: vale o primeiro. */
+/** Entre duas mudanças do mesmo arquivo: o executor lê cada uma como uma mudança, não como a continuação da anterior. */
+export const SEPARADOR_DE_MUDANCAS_NO_MESMO_ARQUIVO = '\n\n--- Outra mudança no MESMO arquivo (faça as duas) ---\n'
+
+/**
+ * Separa os itens da decisão em aceitos e recusados (com o porquê). Caminho repetido (sem diferença de caixa): os itens se JUNTAM no
+ * primeiro, com a `instrucao` e o `motivo` de cada um — rodada 10 da REIN (16/11): a decisão trouxe duas regras legítimas para o mesmo
+ * documento de integração e a segunda, recusada como "repetido", ficou fora da base da verdade. Instrução ou motivo idêntico não duplica.
+ */
 export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[]): { aceitos: ItemDeDocumentacao[]; recusados: Array<{ arquivo: string; motivo: string }> } {
   const aceitos: ItemDeDocumentacao[] = []
   const recusados: Array<{ arquivo: string; motivo: string }> = []
-  const vistos = new Set<string>()
+  const posicao = new Map<string, number>()
   for (const it of itens) {
     const arquivo = String(it.arquivo ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')
     const problema = problemaDoCaminhoDaVerdade(arquivo)
@@ -118,12 +125,21 @@ export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[]): { a
       recusados.push({ arquivo: it.arquivo, motivo: problema })
       continue
     }
-    if (vistos.has(arquivo.toLowerCase())) {
-      recusados.push({ arquivo: it.arquivo, motivo: 'repetido na decisão' })
+    const chave = arquivo.toLowerCase()
+    const i = posicao.get(chave)
+    if (i === undefined) {
+      posicao.set(chave, aceitos.length)
+      aceitos.push({ ...it, arquivo })
       continue
     }
-    vistos.add(arquivo.toLowerCase())
-    aceitos.push({ ...it, arquivo })
+    const antes = aceitos[i]!
+    const instrucao = it.instrucao.trim()
+    const motivo = it.motivo.trim()
+    aceitos[i] = {
+      ...antes,
+      instrucao: antes.instrucao.includes(instrucao) ? antes.instrucao : `${antes.instrucao.trimEnd()}${SEPARADOR_DE_MUDANCAS_NO_MESMO_ARQUIVO}${instrucao}`,
+      motivo: antes.motivo.includes(motivo) ? antes.motivo : `${antes.motivo} | ${motivo}`
+    }
   }
   return { aceitos, recusados }
 }
@@ -231,7 +247,7 @@ export const SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO = [
   '```json',
   '{"itens":[{"arquivo":"docs/integracoes/x.md","instrucao":"o que escrever e de onde tirar o fato (arquivo:linha)","motivo":"por que precisa estar escrito"}],"nada":"o porquê, quando itens está vazio"}',
   '```',
-  `No máximo ${MAXIMO_DE_ITENS_DA_DECISAO} itens. Cada "arquivo" é um caminho relativo ao repositório da base da verdade, dentro de docs/ (fora de docs/.IA) ou um README da raiz. "instrucao" diz o que escrever e de onde tirar cada fato, porque quem escreve não vê o seu raciocínio.`
+  `No máximo ${MAXIMO_DE_ITENS_DA_DECISAO} itens. Cada "arquivo" é um caminho relativo ao repositório da base da verdade, dentro de docs/ (fora de docs/.IA) ou um README da raiz. Um item por arquivo: duas mudanças no mesmo arquivo vão na mesma "instrucao". "instrucao" diz o que escrever e de onde tirar cada fato, porque quem escreve não vê o seu raciocínio.`
 ].join('\n')
 
 export type EntradaDaDocumentacaoDaVerdade = {

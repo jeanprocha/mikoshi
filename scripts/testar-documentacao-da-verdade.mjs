@@ -9,7 +9,7 @@
  *
  * O que prova:
  *  (1) `lerDecisaoDaDocumentacao`: json válido, vazio com "nada", inválido, sem bloco, dois blocos (vale o último), itens demais.
- *  (2) `filtrarItensDaVerdade`: docs/x.md e README entram; docs/.IA, código, "..", imagem e repetido saem, com o porquê.
+ *  (2) `filtrarItensDaVerdade`: docs/x.md e README entram; docs/.IA, código, ".." e imagem saem, com o porquê; o repetido se junta no primeiro item.
  *  (3) `repositorioDaVerdade`: pasta única, multi com índice, só leitura e repositório de outra equipe fora, declarado vence, nenhum.
  *  (4) `chaveDosHeads`, `podeReaproveitar`, `caminhosDoStatus` (a primeira linha sem o espaço que o git() da casa corta).
  *  (5) a orquestração: "nada", item escrito e COMMITADO só com o documento, não repete com os mesmos HEADs, falha não bloqueia (json
@@ -81,7 +81,7 @@ function item(arquivo = 'docs/integracoes/x.md') {
     item('CLAUDE.md'),
     item('/etc/passwd.md')
   ])
-  ok('aceitos: docs/x.md e README.md (o repetido não entra duas vezes)', aceitos.map((i) => i.arquivo).join() === 'docs/x.md,README.md', aceitos.map((i) => i.arquivo).join())
+  ok('aceitos: docs/x.md e README.md (o repetido idêntico não entra duas vezes)', aceitos.map((i) => i.arquivo).join() === 'docs/x.md,README.md', aceitos.map((i) => i.arquivo).join())
   const motivoDe = (a) => recusados.find((r) => r.arquivo === a)?.motivo ?? ''
   ok('docs/.IA/x.md recusado: é da base de conhecimento', /base de conhecimento/.test(motivoDe('docs/.IA/x.md')), motivoDe('docs/.IA/x.md'))
   ok('src/a.ts recusado: não é documento', /não é documento/.test(motivoDe('src/a.ts')), motivoDe('src/a.ts'))
@@ -97,7 +97,22 @@ function item(arquivo = 'docs/integracoes/x.md') {
     ok('...com o porquê (minúsculas / README.md exato) e a .IA em qualquer caixa continua sendo da base de conhecimento', /minúsculas/.test(m('Docs/x.md')) && /minúsculas/.test(m('DOCS/x.md')) && /README.md/.test(m('readme.md')) && /base de conhecimento/.test(m('Docs/.IA/x.md')) && /base de conhecimento/.test(m('DOCS/.ia/x.md')), JSON.stringify(caixa.recusados))
     ok('problemaDoCaminhoDaVerdade: README.pt.md (README com outro nome) fica fora; só README.md', M.problemaDoCaminhoDaVerdade('README.pt.md') !== null && M.problemaDoCaminhoDaVerdade('README.md') === null)
   }
-  ok('o repetido é recusado como repetido', /repetido/.test(motivoDe('docs/x.md')), JSON.stringify(recusados))
+  ok('o repetido idêntico não é recusado nem duplica o texto', !recusados.some((r) => r.arquivo === 'docs/x.md') && aceitos[0].instrucao === 'Escreva o contrato (src/a.ts:10).' && aceitos[0].motivo === 'o contrato mudou', JSON.stringify({ recusados, primeiro: aceitos[0] }))
+  // 16/11 (rodada 10): duas mudanças legítimas no mesmo documento se juntam no primeiro item, em vez de a segunda ser recusada.
+  {
+    const dois = M.filtrarItensDaVerdade([
+      { arquivo: 'docs/integracoes/api.md', instrucao: 'Regra A (src/a.ts:1).', motivo: 'motivo A' },
+      item('docs/outro.md'),
+      { arquivo: './Docs/../x.md', instrucao: 'fora', motivo: 'fora' },
+      { arquivo: 'docs/integracoes/API.md', instrucao: 'Regra B (src/b.ts:2).', motivo: 'motivo B' },
+      { arquivo: 'docs/integracoes/api.md', instrucao: 'Regra A (src/a.ts:1).', motivo: 'motivo A' }
+    ])
+    const m = dois.aceitos.find((i) => i.arquivo === 'docs/integracoes/api.md')
+    ok('mesmo arquivo (até com outra caixa): UM aceito, na posição do primeiro, com as duas instruções e os dois motivos', dois.aceitos.map((i) => i.arquivo).join() === 'docs/integracoes/api.md,docs/outro.md' && m && m.instrucao.includes('Regra A') && m.instrucao.includes('Regra B') && m.instrucao.includes(M.SEPARADOR_DE_MUDANCAS_NO_MESMO_ARQUIVO) && m.motivo === 'motivo A | motivo B', JSON.stringify(dois))
+    ok('...a instrução idêntica depois não entra de novo e só o caminho inválido é recusado', (m.instrucao.match(/Regra A/g) ?? []).length === 1 && dois.recusados.length === 1 && !dois.recusados.some((r) => /repetido/.test(r.motivo)), JSON.stringify(dois.recusados))
+    ok('...e a instrução da escrita mostra as duas mudanças sob um cabeçalho só', (M.instrucaoDaEscrita(dois.aceitos).match(/### docs\/integracoes\/api\.md/g) ?? []).length === 1 && M.instrucaoDaEscrita(dois.aceitos).includes('Regra B'))
+    ok('o pedido da decisão diz: um item por arquivo, duas mudanças na mesma instrução', M.SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO.includes('Um item por arquivo: duas mudanças no mesmo arquivo vão na mesma "instrucao"'))
+  }
 }
 
 // (3) o repositório-dono
