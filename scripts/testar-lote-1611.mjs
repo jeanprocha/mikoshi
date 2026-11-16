@@ -110,8 +110,10 @@ console.log('\n(3) uma suíte inteira por vez, e a repetição única do tempo e
 {
   const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-da-arvore.mjs')
   const V = await empacotar('src/main/vermelhosDaSuite.ts', 'vermelhos.mjs')
-  const log1 = readFileSync(join(FIX, 'medicao-web-1.saida.txt'), 'utf8')
-  const logRepeticao = readFileSync(join(FIX, 'medicao-web-repeticao.saida.txt'), 'utf8')
+  // A saída real vem do docker na VPS, em LF; num checkout antigo no Windows a fixture pode estar em CRLF (o .gitattributes só vale para checkout novo).
+  const semCR = (t) => t.replace(/\r\n/g, '\n')
+  const log1 = semCR(readFileSync(join(FIX, 'medicao-web-1.saida.txt'), 'utf8'))
+  const logRepeticao = semCR(readFileSync(join(FIX, 'medicao-web-repeticao.saida.txt'), 'utf8'))
   const r10 = lerJson('atividade-r10.json')
   const resumoApi = r10.suitesMedidas.find((s) => s.repositorio === 'Ctrle7Api').resumo
   const dorme = (ms) => new Promise((r) => setTimeout(r, ms))

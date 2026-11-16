@@ -3,3 +3,6 @@
 # no Windows — que é como esta máquina está — um clone novo traria o arquivo
 # quebrado sem ninguém ver, porque o arquivo daqui está certo.
 *.sh text eol=lf
+# Saída real de suíte guardada como fixture: os testes a leem byte a byte, e com CRLF (checkout novo no Windows) o nome do
+# teste vermelho deixa de casar.
+*.saida.txt text eol=lf

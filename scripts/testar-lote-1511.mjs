@@ -2790,7 +2790,8 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
   const FIX = join(process.cwd(), 'scripts', 'fixtures', 'rodada-9')
   const lerFix = (n) => readFileSync(join(FIX, n), 'utf8')
   const FE37 = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-37.mjs')
-  const fonteArquiteta37 = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  // Checkout novo no Windows traz o fonte em CRLF, e os casos 37.7 e 37.7b procuram um trecho de duas linhas.
+  const fonteArquiteta37 = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8').replace(/\r\n/g, '\n')
 
   // --- 37.1 (item 1): o pedido ao revisor com a suíte inteira medida pela plataforma
   const plano9 = JSON.parse(lerFix('plano.json'))

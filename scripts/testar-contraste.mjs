@@ -23,7 +23,8 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), '..')
-const designMd = readFileSync(join(raiz, 'DESIGN.md'), 'utf8')
+// Checkout novo no Windows traz o DESIGN.md em CRLF, e o parser do frontmatter separa por \n.
+const designMd = readFileSync(join(raiz, 'DESIGN.md'), 'utf8').replace(/\r\n/g, '\n')
 
 // --- Um parser mínimo, só para o bloco `colors:` do frontmatter ----------
 // Não puxamos `js-yaml` (dependência transitiva de outra ferramenta, nunca
