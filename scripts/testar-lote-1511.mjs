@@ -24,6 +24,7 @@
  *  (25) o motivo do "sem ensaio"; (26) `fecharRodadaDeTesteTravada` (o `npm run teste -- fechar`), com pasta e ambiente falsos;
  *  (27) rodada 4 da REIN: aviso da prova de escrita no legado sem o envelope, evidência da prova no pedido do dev e a recusa da fase que só roda a suíte
  *       (os itens 4 a 6 estão em testar-massa-da-qa.mjs e testar-ambiente-da-atividade.mjs).
+ *  (34) rodada 7 da REIN: a triagem "encerrar" (parar sem código), o fechamento sem merge nem QA e a recusa barata da entrega antes da espera do ambiente.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -67,6 +68,159 @@ function servico(home) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(34) Rodada 7 da REIN (16/11): triagem "encerrar" (parar sem código) e a entrega que recusa o barato antes de esperar o ambiente')
+{
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'ferramentas-triagem-28.mjs')
+  const E = await empacotar('src/main/agentes/estado.ts', 'estado-28.mjs')
+  const ME = await empacotar('src/main/mergeDeEnsaio.ts', 'merge-de-ensaio-28.mjs')
+  const fases = () => [
+    { numero: 1, nome: 'Kit de prova', instrucao: 'escreve o kit em provas/porta', teste: 'json.tool', depende: [], estado: 'ok', tentativa: 1, atende: [], arquivosTocados: ['provas/porta/incluir-obs.json'] },
+    { numero: 2, nome: 'Prova no teste05', instrucao: 'prova', teste: 'cat', depende: [1], estado: 'ok', tentativa: 1, tipo: 'ambiente', atende: [], arquivosTocados: [] },
+    { numero: 3, nome: 'Api', instrucao: 'codigo', teste: 'php', depende: [2], estado: 'pendente', tentativa: 1, atende: ['C1'] },
+    { numero: 4, nome: 'Web', instrucao: 'codigo', teste: 'npm', depende: [3], estado: 'pendente', tentativa: 1, atende: ['C2'] }
+  ]
+  /** Uma atividade em "executando", com a triagem t-1 aberta; `ajustar` muda a atividade antes (código já escrito, por exemplo). */
+  const montar = (ajustar) => {
+    const home = mkdtempSync(join(dir, 'home-'))
+    const svc = servico(home)
+    svc.iniciar('Encerrar sem código', 'provar o desfecho da triagem')
+    const a = svc.obterAtiva()
+    a.estado = 'executando'
+    a.agente = 'techlead'
+    a.fases = fases()
+    a.qa = { exigida: true, motivo: 'tela e API', rodada: 0 }
+    if (ajustar) ajustar(a)
+    svc.salvar(a)
+    const t = E.abrirTriagem(a.pasta, { motivo: 'a prova mostrou que nenhuma forma grava como o plano exigia', fase: 2, bloqueia: true })
+    svc.abrirTriagem()
+    const eventos = []
+    const ctx = { atividades: svc, validarTetos: () => null, emitir: (e) => eventos.push(e), papelAtual: () => ({ papel: 'arquiteta', momento: 'triagem' }) }
+    return { home, svc, a, ctx, eventos, t }
+  }
+  const comPergunta = { perguntouDepoisDe: () => true }
+  const semPergunta = { perguntouDepoisDe: () => false }
+  const pedido = (extra = {}) => ({ decisao: 'encerrar', texto: 'Jean decidiu parar sem código e levar o defeito ao Ctrl-e', evidencia: 'provas/ambiente-2..4.txt: nenhuma forma grava obs igual (cadgeral.php:2619)', fases_que_nao_rodam: [3, 4], ...extra })
+
+  // 1. o caminho feliz
+  const m = montar()
+  const r = TR.responderTriagem(m.ctx, pedido({ pendencias: [{ titulo: 'Ctrl-e grava a obs trocada', motivo: 'prepararDadosCadgeral', nivel: 'corrige' }] }), comPergunta)
+  ok('34.1: encerrar com tudo certo é aceito', r.ok, r.texto)
+  const a1 = m.svc.obterAtiva()
+  ok('34.1: as fases 3 e 4 ficam ok com `dispensada` (motivo e triagem) e SEM origem "ja-existia"', [3, 4].every((n) => { const f = a1.fases.find((x) => x.numero === n); return f.estado === 'ok' && f.dispensada?.triagem === 't-1' && f.dispensada.motivo.includes('Jean decidiu') && f.origem !== 'ja-existia' && f.arquivosTocados.length === 0 }), JSON.stringify(a1.fases.map((f) => [f.numero, f.estado, f.dispensada?.triagem])))
+  ok('34.1: as fases que rodaram (1 e 2) não ganham `dispensada`', !a1.fases[0].dispensada && !a1.fases[1].dispensada)
+  ok('34.1: a atividade vai direto ao fechamento: estado revisao, bola da Arquiteta, sem revisaoDoCodigo', a1.estado === 'revisao' && a1.agente === 'arquiteta' && !a1.revisaoDoCodigo, `${a1.estado}/${a1.agente}`)
+  ok('34.1: a QA deixa de ser exigida, com o motivo "não provados"', a1.qa.exigida === false && a1.qa.motivo.includes('não provados'), JSON.stringify(a1.qa))
+  ok('34.1: encerradaSemCodigo guarda triagem, motivo, evidência e fases', a1.encerradaSemCodigo?.triagem === 't-1' && a1.encerradaSemCodigo.fases.join() === '3,4' && a1.encerradaSemCodigo.evidencia.includes('cadgeral'), JSON.stringify(a1.encerradaSemCodigo))
+  const tj = E.lerTriagem(a1.pasta).valor
+  ok('34.1: triagem.json ganha a resposta "encerrar" com as fases', tj.resposta?.decisao === 'encerrar' && tj.resposta.fases.join() === '3,4' && tj.resposta.pendencias?.length === 1, JSON.stringify(tj.resposta))
+  ok('34.1: o texto diz o próximo passo real (não chame executar_fase nem entregar_*; o fechamento é da Arquiteta)', r.texto.includes('NÃO chama executar_fase nem entregar_*') && r.texto.includes('fechamento é da Arquiteta'), r.texto)
+  ok('34.1: o evento triagem-respondida sai com decisao encerrar e as fases', m.eventos.some((e) => e.event === 'triagem-respondida' && e.decisao === 'encerrar' && e.fases?.join() === '3,4'), JSON.stringify(m.eventos))
+
+  // 2. a papelAtual troca a perna sozinha
+  const PAP = await empacotar('src/main/agentes/papeis.ts', 'papeis-28.mjs')
+  const perna = PAP.papelAtual({ estado: a1.estado, triagemAberta: false, revisaoDoCodigoAberta: false })
+  ok('34.2: a perna seguinte é a Arquiteta do FECHAMENTO, sem depender do techlead', perna.papel === 'arquiteta' && perna.momento === 'fechamento', JSON.stringify(perna))
+
+  // 3. o techlead que insiste recebe o texto certo, não a recusa de fase pendente
+  const q = m.svc.entregarParaQa()
+  const rv = m.svc.entregarParaRevisao()
+  const ex = m.svc.podeExecutarFase(3)
+  ok('34.3: entregar_para_qa, entregar_para_revisao e executar_fase dão o texto do desfecho', [q.mensagem, rv.mensagem, ex.mensagem].every((t) => t.includes('ENCERRADA SEM CÓDIGO') && t.includes('não chame executar_fase nem entregar_*')) && !q.ok && !rv.ok && !ex.ok, JSON.stringify([q, rv, ex]))
+  ok('34.3: nenhum deles diz "ainda não passou" (a recusa de fase pendente do laço de cartões)', ![q.mensagem, rv.mensagem, ex.mensagem].some((t) => t.includes('ainda não passou')))
+
+  // 4. fechamento: concluir sem merge e sem QA
+  ok('34.4: nenhum impedimento para concluir (todas as fases ok, sem QA exigida)', m.svc.impedimentoParaConcluir('nada a commitar: a atividade parou na prova') === null, m.svc.impedimentoParaConcluir('nada a commitar'))
+  const c = m.svc.concluir('parou na prova: a porta do Ctrl-e não grava a observação', 'nada a commitar: zero commit', 'critérios C1 e C2 não provados')
+  const fim = JSON.parse(readFileSync(join(m.home, 'backlog', m.a.slug, 'atividade.json'), 'utf8'))
+  ok('34.4: concluir fecha a atividade (concluida) e a pasta vai ao backlog', c.ok !== false && fim.estado === 'concluida', JSON.stringify(c).slice(0, 300))
+  ok('34.4: o boletim conta as 2 dispensadas à parte (e não como "aprovadas")', JSON.stringify(c).includes('2 dispensada(s) pela triagem') && JSON.stringify(c).includes('2 fase(s) aprovada(s)'), JSON.stringify(c).slice(0, 600))
+
+  // 5. recusas: nada é gravado e a triagem segue aberta
+  const intacta = (x, msg) => {
+    const aa = x.svc.obterAtiva()
+    return aa.estado === 'executando' && !aa.encerradaSemCodigo && aa.fases.filter((f) => f.estado === 'pendente').length === 2 && !!E.triagemAberta(aa.pasta) && msg !== undefined
+  }
+  const comCodigo = montar((a) => { a.fases[0].arquivosTocados = ['src/Cliente.php', 'provas/porta/x.json'] })
+  const rc = TR.responderTriagem(comCodigo.ctx, pedido(), comPergunta)
+  ok('34.5: com arquivo de código já tocado, recusa e diz o caminho de hoje (cancelar com o registro, ou seguir)', !rc.ok && rc.texto.includes('src/Cliente.php') && rc.texto.includes('cancelar') && intacta(comCodigo, rc.texto), rc.texto)
+  const comCommit = montar()
+  comCommit.ctx.commitsAlemDaBase = () => [{ nome: 'Ctrle7Api', commits: 2 }]
+  const rm = TR.responderTriagem(comCommit.ctx, pedido(), comPergunta)
+  ok('34.5: com commit à frente da base (medido no git), recusa citando o repositório e o caminho de hoje', !rm.ok && rm.texto.includes('Ctrle7Api: 2') && rm.texto.includes('cancelar') && intacta(comCommit, rm.texto), rm.texto)
+  const naoMediu = montar()
+  naoMediu.ctx.commitsAlemDaBase = () => null
+  const rn = TR.responderTriagem(naoMediu.ctx, pedido(), comPergunta)
+  ok('34.5: git que não mede também recusa (não se afirma zero commit sem medir)', !rn.ok && rn.texto.includes('não consegui medir') && intacta(naoMediu, rn.texto), rn.texto)
+  const zero = montar()
+  zero.ctx.commitsAlemDaBase = () => [{ nome: 'Ctrle7Api', commits: 0 }, { nome: 'Ctrle7Web', commits: 0 }]
+  ok('34.5: com zero commit medido nos dois repositórios, aceita', TR.responderTriagem(zero.ctx, pedido(), comPergunta).ok)
+  const semJean = montar()
+  const rs = TR.responderTriagem(semJean.ctx, pedido(), semPergunta)
+  ok('34.5: sem perguntar_ao_jean nesta perna, recusa (é decisão de escopo)', !rs.ok && rs.texto.includes('perguntar_ao_jean') && intacta(semJean, rs.texto), rs.texto)
+  const faltaUma = montar()
+  const rf = TR.responderTriagem(faltaUma.ctx, pedido({ fases_que_nao_rodam: [3] }), comPergunta)
+  ok('34.5: fase pendente fora da lista (a 4) recusa: ela travaria o fechamento', !rf.ok && rf.texto.includes('4') && rf.texto.includes('pendente') && intacta(faltaUma, rf.texto), rf.texto)
+  const jaOk = montar()
+  const rj = TR.responderTriagem(jaOk.ctx, pedido({ fases_que_nao_rodam: [2, 3, 4] }), comPergunta)
+  ok('34.5: fase que já passou na lista recusa', !rj.ok && rj.texto.includes('já passou'), rj.texto)
+  const semEvidencia = montar()
+  const re = TR.responderTriagem(semEvidencia.ctx, pedido({ evidencia: '' }), comPergunta)
+  ok('34.5: sem evidência recusa', !re.ok && re.texto.includes('evidencia'), re.texto)
+  const emCurso = montar((a) => { a.fases[2].estado = 'em-curso' })
+  const rcu = TR.responderTriagem(emCurso.ctx, pedido(), comPergunta)
+  ok('34.5: fase em curso recusa', !rcu.ok && rcu.texto.includes('em curso'), rcu.texto)
+
+  // 6. a QA exigida pelo plano não trava e o histórico registra
+  const hist = readFileSync(join(m.home, 'backlog', m.a.slug, 'historico.md'), 'utf8')
+  ok('34.6: o historico.md registra "Encerrada sem código" e os critérios "não provados"', hist.includes('Encerrada sem código') && hist.includes('não provados'), hist.slice(-500))
+
+  // 7. merge de ensaio: não roda, com o motivo
+  const raiz = join(mkdtempSync(join(dir, 'ens-')), 'ensaio')
+  const relat = mkdtempSync(join(dir, 'rel-'))
+  const evs = []
+  const rel = await ME.rodarMergeDeEnsaio({ slug: 'x', raiz, repositorios: [{ nome: 'A', pasta: relat, branch: 'feat/x', base: 'main' }], publicacoes: () => [], ficha: () => undefined, documentador: () => { throw new Error('não deveria rodar') }, pastaDaAtividade: relat, pastasDoRelatorio: [relat], emitir: (e) => evs.push(e), semCodigo: 'encerrada sem código' })
+  ok('34.7: o ensaio devolve rodou: false, sem erros, sem criar a pasta de trabalho', rel.rodou === false && rel.erros.length === 0 && !existsSync(raiz), JSON.stringify(rel).slice(0, 300))
+  ok('34.7: o evento merge-de-ensaio sai com rodou false e o motivo', evs.some((e) => e.event === 'merge-de-ensaio' && e.rodou === false && e.motivo === 'encerrada sem código'), JSON.stringify(evs))
+  ok('34.7: ensaio.json e ENSAIO.md dizem que não rodou por falta de código', existsSync(join(relat, 'ensaio.json')) && readFileSync(join(relat, 'ENSAIO.md'), 'utf8').includes('encerrada sem código'), '')
+
+  // 8. a medição da atividade encerrada sem código não quebra
+  const MED = await import(pathToFileURL(join(process.cwd(), 'scripts', 'medir-atividade.mjs')).href)
+  let med = null
+  let erroMed = ''
+  try {
+    med = MED.analisar(MED.carregarAtividade(join(m.home, 'backlog', m.a.slug), { raiz: join(m.home, 'nao-existe') }))
+  } catch (err) {
+    erroMed = String(err?.stack ?? err)
+  }
+  ok('34.8: medir-atividade lê a atividade encerrada sem código (fases dispensadas, sem QA) sem lançar', !!med && !erroMed, erroMed)
+
+  // 9. item 7: a recusa barata vem ANTES da espera do ambiente
+  const fecharTriagem = (x) => E.responderTriagem(x.a.pasta, { decisao: 'pendencia', pendencias: ['p-1'], texto: 'segue' })
+  const barata = montar()
+  fecharTriagem(barata)
+  let esperas = 0
+  barata.ctx.situacaoDoAmbiente = async () => { esperas++; return { coberta: true, dePe: true, url: 'http://x' } }
+  const rb = await T.entregarParaQa(barata.ctx, {}, {})
+  ok('34.9: entregar_para_qa com fase pendente e o ambiente ainda subindo recusa na hora, SEM chamar a espera', !rb.ok && rb.texto.includes('ainda não passou') && esperas === 0, `${rb.texto} | esperas=${esperas}`)
+  const prontas = montar((a) => { for (const f of a.fases) f.estado = 'ok' })
+  fecharTriagem(prontas)
+  let esperasProntas = 0
+  prontas.ctx.situacaoDoAmbiente = async () => { esperasProntas++; return { coberta: true, dePe: false, motivo: 'o ambiente da atividade ainda está subindo' } }
+  const rp = await T.entregarParaQa(prontas.ctx, {}, {})
+  ok('34.9: contraprova — com tudo ok a espera RODA (o contador mede de verdade) e a recusa do ambiente aparece', esperasProntas === 1 && !rp.ok && rp.texto.includes('subindo'), `${rp.texto} | esperas=${esperasProntas}`)
+  const encer = montar()
+  TR.responderTriagem(encer.ctx, pedido(), comPergunta)
+  let esperas2 = 0
+  encer.ctx.situacaoDoAmbiente = async () => { esperas2++; return { coberta: true, dePe: true, url: 'http://x' } }
+  const rt = await T.entregarParaQa(encer.ctx, {}, {})
+  ok('34.9: depois do desfecho, entregar_para_qa devolve o texto novo, sem esperar o ambiente', !rt.ok && rt.texto.includes('ENCERRADA SEM CÓDIGO') && esperas2 === 0, `${rt.texto} | ${esperas2}`)
+
+  // 10. a descrição da ferramenta e o esquema conhecem o desfecho
+  ok('34.10: a descrição de responder_triagem fala de `encerrar` e o esquema aceita a decisão', D.DESCRICAO_RESPONDER_TRIAGEM.includes('encerrar') && TR.ESQUEMA_RESPONDER_TRIAGEM.decisao.safeParse('encerrar').success && TR.ESQUEMA_RESPONDER_TRIAGEM.fases_que_nao_rodam !== undefined)
+}
+
+
 console.log('\n(1) H2: o atividade.json é gravado de forma atômica')
 {
   const home = mkdtempSync(join(dir, 'home-'))
@@ -977,7 +1131,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_CONFERIR_CORRECAO: 1427,
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
     DESCRICAO_DADOS_DE_TESTE: 1333,
-    DESCRICAO_RESPONDER_TRIAGEM: 1201,
+    // 16/11 (rodada 7 da REIN): +200 para a quarta saída "encerrar" (parar sem código) — regra nova que a Arquiteta da triagem precisa conhecer.
+    DESCRICAO_RESPONDER_TRIAGEM: 1401,
     DESCRICAO_LIBERAR_PUBLICACAO: 1027,
     ACRESCIMO_OBSERVAR_PROJETO_DA_PO: 1003,
     DESCRICAO_PEDIR_TRIAGEM: 978,
@@ -1667,38 +1822,38 @@ console.log('\n(28) Onda 1-A (15/11, avaliação de 14/11, 1.1, 1.6 e 1.7): a fa
     { numero: 3, nome: 'Web: campo no Lápis', estado: estados[2], depende: [] }
   ]
   const aviso1 = PL.avisoDaFaseDeAmbienteQueAbreCaminho(1, r5())
-  ok('28.1: a resposta do executar_fase de ambiente diz "CUMPRA AGORA" e quem espera por ela', /CUMPRA AGORA, antes de abrir fase de código: a fase 2 espera por esta/.test(aviso1) && /bloqueado até o dev terminar/.test(aviso1), aviso1)
-  ok('28.1: fase de ambiente de que ninguém depende: sem o aviso', PL.avisoDaFaseDeAmbienteQueAbreCaminho(1, [{ numero: 1, tipo: 'ambiente', estado: 'em-curso', depende: [] }, { numero: 3, estado: 'pendente', depende: [] }]) === '')
+  ok('34.1: a resposta do executar_fase de ambiente diz "CUMPRA AGORA" e quem espera por ela', /CUMPRA AGORA, antes de abrir fase de código: a fase 2 espera por esta/.test(aviso1) && /bloqueado até o dev terminar/.test(aviso1), aviso1)
+  ok('34.1: fase de ambiente de que ninguém depende: sem o aviso', PL.avisoDaFaseDeAmbienteQueAbreCaminho(1, [{ numero: 1, tipo: 'ambiente', estado: 'em-curso', depende: [] }, { numero: 3, estado: 'pendente', depende: [] }]) === '')
   const agora = PL.linhaDeAgoraComAmbienteEmCurso(r5(), [{ numero: 3 }])
-  ok('28.1: a linha "pode rodar agora" põe a fase de ambiente primeiro e as de código como "depois dela, ou enquanto ela espera um cartão"', agora !== null && /Vem primeiro: a fase 1 \(ambiente, em curso/.test(agora) && /a fase 2 depende dela/.test(agora) && agora.indexOf('Vem primeiro') < agora.indexOf('Depois dela, ou enquanto ela espera um cartão') && /podem rodar as de código independentes: 3/.test(agora), String(agora))
-  ok('28.1: sem fase de ambiente em curso de que outra dependa, vale o texto de sempre (null)', PL.linhaDeAgoraComAmbienteEmCurso(r5(['pendente', 'pendente', 'pendente']), [{ numero: 1 }, { numero: 3 }]) === null && PL.linhaDeAgoraComAmbienteEmCurso(r5(['ok', 'pendente', 'pendente']), [{ numero: 2 }, { numero: 3 }]) === null)
+  ok('34.1: a linha "pode rodar agora" põe a fase de ambiente primeiro e as de código como "depois dela, ou enquanto ela espera um cartão"', agora !== null && /Vem primeiro: a fase 1 \(ambiente, em curso/.test(agora) && /a fase 2 depende dela/.test(agora) && agora.indexOf('Vem primeiro') < agora.indexOf('Depois dela, ou enquanto ela espera um cartão') && /podem rodar as de código independentes: 3/.test(agora), String(agora))
+  ok('34.1: sem fase de ambiente em curso de que outra dependa, vale o texto de sempre (null)', PL.linhaDeAgoraComAmbienteEmCurso(r5(['pendente', 'pendente', 'pendente']), [{ numero: 1 }, { numero: 3 }]) === null && PL.linhaDeAgoraComAmbienteEmCurso(r5(['ok', 'pendente', 'pendente']), [{ numero: 2 }, { numero: 3 }]) === null)
   const barreira = PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5(), 3, false)
-  ok('28.1: a barreira recusa a fase de CÓDIGO com o ambiente em curso, explicando (a 2 espera a 1; bloqueia até o dev)', !!barreira && /fase 1 \(ambiente/.test(barreira.mensagem) && /fase 2 depende dela/.test(barreira.mensagem) && /bloqueado/.test(barreira.mensagem) && /de novo: desta vez a chamada passa/.test(barreira.mensagem), JSON.stringify(barreira))
-  ok('28.1: na segunda chamada (já avisou) a barreira aceita — pode haver espera legítima por cartão', PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5(), 3, true) === null)
-  ok('28.1: a barreira não vale para a fase de ambiente, nem com a de ambiente esperando triagem, nem quando ninguém depende dela', PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5(), 1, false) === null && PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5().map((f) => (f.numero === 1 ? { ...f, aguardaTriagem: true } : f)), 3, false) === null && PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5().map((f) => (f.numero === 2 ? { ...f, depende: [] } : f)), 3, false) === null)
-  ok('28.1: a fiação em executar_fase: a barreira só na perna do techlead e fora da resposta a uma dúvida do dev; o aviso vai na resposta da fase de ambiente; a linha de agora usa o helper',
+  ok('34.1: a barreira recusa a fase de CÓDIGO com o ambiente em curso, explicando (a 2 espera a 1; bloqueia até o dev)', !!barreira && /fase 1 \(ambiente/.test(barreira.mensagem) && /fase 2 depende dela/.test(barreira.mensagem) && /bloqueado/.test(barreira.mensagem) && /de novo: desta vez a chamada passa/.test(barreira.mensagem), JSON.stringify(barreira))
+  ok('34.1: na segunda chamada (já avisou) a barreira aceita — pode haver espera legítima por cartão', PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5(), 3, true) === null)
+  ok('34.1: a barreira não vale para a fase de ambiente, nem com a de ambiente esperando triagem, nem quando ninguém depende dela', PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5(), 1, false) === null && PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5().map((f) => (f.numero === 1 ? { ...f, aguardaTriagem: true } : f)), 3, false) === null && PL.recusaDeFaseDeCodigoComAmbienteEmCurso(r5().map((f) => (f.numero === 2 ? { ...f, depende: [] } : f)), 3, false) === null)
+  ok('34.1: a fiação em executar_fase: a barreira só na perna do techlead e fora da resposta a uma dúvida do dev; o aviso vai na resposta da fase de ambiente; a linha de agora usa o helper',
     /!daDuvida && check\.fase\.tipo !== 'ambiente' && papelDaPerna\(\)\.papel === 'techlead'/.test(fonteA) && /avisoDaFaseDeAmbienteQueAbreCaminho\(numero, check\.atividade\.fases\)/.test(fonteA) && /linhaDeAgoraComAmbienteEmCurso\(a\.fases, prontas\)/.test(fonteA))
-  ok('28.1: o comentário velho "o trabalho volta para a Arquiteta" saiu: a fase de ambiente é do techlead', !/trabalho volta para a Arquiteta/.test(fonteA) && /Dono: o TECHLEAD/.test(fonteA))
+  ok('34.1: o comentário velho "o trabalho volta para a Arquiteta" saiu: a fase de ambiente é do techlead', !/trabalho volta para a Arquiteta/.test(fonteA) && /Dono: o TECHLEAD/.test(fonteA))
   const metodo = readFileSync('ponte/metodologia.md', 'utf8')
-  ok('28.1: o contrato do techlead diz que a fase de ambiente de que outra depende vem antes da de código', /Fase de ambiente de que outra depende vem ANTES de abrir fase de código, que bloqueia você até o dev terminar/.test(metodo))
-  ok('28.6: o contrato da Arquiteta diz que a fase de ambiente é do techlead (instrução com as ferramentas dele) e que os arquivos de provas/ vêm de fase de dev antes', /fase de ambiente \(do techlead; instrução com as ferramentas dele\)/.test(metodo) && /arquivos de `provas\/` \(corpos, scripts\) vêm de fase de dev em `projeto` ANTES dela/.test(metodo))
+  ok('34.1: o contrato do techlead diz que a fase de ambiente de que outra depende vem antes da de código', /Fase de ambiente de que outra depende vem ANTES de abrir fase de código, que bloqueia você até o dev terminar/.test(metodo))
+  ok('34.6: o contrato da Arquiteta diz que a fase de ambiente é do techlead (instrução com as ferramentas dele) e que os arquivos de provas/ vêm de fase de dev antes', /fase de ambiente \(do techlead; instrução com as ferramentas dele\)/.test(metodo) && /arquivos de `provas\/` \(corpos, scripts\) vêm de fase de dev em `projeto` ANTES dela/.test(metodo))
 
   // 1.6: o kit no plano e a origem do envelope.
   const prova = { nome: 'Provar a forma de gravar o obs', tipo: 'ambiente', instrucao: 'Escreva com PUT clientes/31623 no teste05, corpos em provas/corpo-t1.json (--corpo-arquivo), e reler o banco.', teste: 'obs igual ao esperado' }
   const semKit = TR.avisosDeKitDeProvaSemFaseDeDev([prova])
-  ok('28.6: fase de ambiente que usa corpos em provas/ sem fase anterior que os crie: aviso (não recusa), citando a fase e a fase de dev em `projeto`', semKit.length === 1 && /fase 1 /.test(semKit[0]) && /provas\//.test(semKit[0]) && /repositório `projeto`/.test(semKit[0]), semKit.join('\n'))
+  ok('34.6: fase de ambiente que usa corpos em provas/ sem fase anterior que os crie: aviso (não recusa), citando a fase e a fase de dev em `projeto`', semKit.length === 1 && /fase 1 /.test(semKit[0]) && /provas\//.test(semKit[0]) && /repositório `projeto`/.test(semKit[0]), semKit.join('\n'))
   const kit = { nome: 'Corpos e série da prova da porta', instrucao: 'Crie em provas/ os corpos JSON e o script da série.', teste: 'node provas/serie.mjs --seco', repositorio: 'projeto' }
-  ok('28.6: com a fase de dev que cria os arquivos ANTES: sem aviso; DEPOIS da de ambiente, aviso', TR.avisosDeKitDeProvaSemFaseDeDev([kit, prova]).length === 0 && TR.avisosDeKitDeProvaSemFaseDeDev([prova, kit]).length === 1)
-  ok('28.6: o kit da própria plataforma (provas/kit-teste05/escrever-api.php) não conta como arquivo a criar', TR.avisosDeKitDeProvaSemFaseDeDev([{ nome: 'Provar', tipo: 'ambiente', instrucao: 'Use o kit provas/kit-teste05/escrever-api.php para o PUT e a releitura.', teste: 'ok' }]).length === 0)
-  ok('28.6: fase de ambiente sem arquivo de provas/ (só comandos): sem aviso', TR.avisosDeKitDeProvaSemFaseDeDev([{ nome: 'Conferir', tipo: 'ambiente', instrucao: 'consultar_ambiente: SELECT do cliente.', teste: 'x' }]).length === 0)
+  ok('34.6: com a fase de dev que cria os arquivos ANTES: sem aviso; DEPOIS da de ambiente, aviso', TR.avisosDeKitDeProvaSemFaseDeDev([kit, prova]).length === 0 && TR.avisosDeKitDeProvaSemFaseDeDev([prova, kit]).length === 1)
+  ok('34.6: o kit da própria plataforma (provas/kit-teste05/escrever-api.php) não conta como arquivo a criar', TR.avisosDeKitDeProvaSemFaseDeDev([{ nome: 'Provar', tipo: 'ambiente', instrucao: 'Use o kit provas/kit-teste05/escrever-api.php para o PUT e a releitura.', teste: 'ok' }]).length === 0)
+  ok('34.6: fase de ambiente sem arquivo de provas/ (só comandos): sem aviso', TR.avisosDeKitDeProvaSemFaseDeDev([{ nome: 'Conferir', tipo: 'ambiente', instrucao: 'consultar_ambiente: SELECT do cliente.', teste: 'x' }]).length === 0)
   const fontePlano = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
-  ok('28.6: o definir_fases soma o aviso do kit aos outros avisos', /avisosDeKitDeProvaSemFaseDeDev\(fases\)/.test(fontePlano))
+  ok('34.6: o definir_fases soma o aviso do kit aos outros avisos', /avisosDeKitDeProvaSemFaseDeDev\(fases\)/.test(fontePlano))
   const escrita = { nome: 'Provar o PUT /clientes/{cod} no teste05', tipo: 'ambiente', instrucao: 'Chame PUT /clientes/{cod} no teste05 com { observacao }; os obrigatórios do legado são só nomecadgeral.', teste: 'o PUT devolve 200' }
   const soObrigatorios = TR.avisosDeProvaDeEscritaSemEnvelope([escrita])
-  ok('28.6: prova de escrita só com a lista de obrigatórios (a R5): aviso de dedução, pedindo a chamada que funciona ou a linha do banco', soObrigatorios.length === 1 && /só com a lista de obrigatórios/.test(soObrigatorios[0]) && /chamada que já funciona/.test(soObrigatorios[0]), soObrigatorios.join('\n'))
-  ok('28.6: com o corpo de uma chamada que já funciona (a Api ou a tela atual), ou dizendo que é dedução: sem aviso', TR.avisosDeProvaDeEscritaSemEnvelope([{ ...escrita, instrucao: `${escrita.instrucao} Parta do corpo que a tela atual manda nessa rota (chamada que já funciona), mudando só observacao.` }]).length === 0 && TR.avisosDeProvaDeEscritaSemEnvelope([{ ...escrita, instrucao: `${escrita.instrucao} (lista deduzida do código do legado, dedução)` }]).length === 0)
+  ok('34.6: prova de escrita só com a lista de obrigatórios (a R5): aviso de dedução, pedindo a chamada que funciona ou a linha do banco', soObrigatorios.length === 1 && /só com a lista de obrigatórios/.test(soObrigatorios[0]) && /chamada que já funciona/.test(soObrigatorios[0]), soObrigatorios.join('\n'))
+  ok('34.6: com o corpo de uma chamada que já funciona (a Api ou a tela atual), ou dizendo que é dedução: sem aviso', TR.avisosDeProvaDeEscritaSemEnvelope([{ ...escrita, instrucao: `${escrita.instrucao} Parta do corpo que a tela atual manda nessa rota (chamada que já funciona), mudando só observacao.` }]).length === 0 && TR.avisosDeProvaDeEscritaSemEnvelope([{ ...escrita, instrucao: `${escrita.instrucao} (lista deduzida do código do legado, dedução)` }]).length === 0)
   const semNada = TR.avisosDeProvaDeEscritaSemEnvelope([{ ...escrita, instrucao: 'Chame PUT /clientes/{cod} no teste05 com { observacao }.' }])
-  ok('28.6: sem fonte nenhuma, o aviso diz a fonte certa (chamada que JÁ funciona, linha inteira) e que obrigatórios deduzidos são o último recurso', semNada.length === 1 && /chamada que JÁ funciona/.test(semNada[0]) && /último recurso/.test(semNada[0]) && /consultar_ambiente\/ler_legado/.test(semNada[0]), semNada.join('\n'))
+  ok('34.6: sem fonte nenhuma, o aviso diz a fonte certa (chamada que JÁ funciona, linha inteira) e que obrigatórios deduzidos são o último recurso', semNada.length === 1 && /chamada que JÁ funciona/.test(semNada[0]) && /último recurso/.test(semNada[0]) && /consultar_ambiente\/ler_legado/.test(semNada[0]), semNada.join('\n'))
 
   // 1.7: a evidência da prova vira caso do teste decidido.
   const pasta = mkdtempSync(join(dir, 'onda1-evid-'))
@@ -1706,16 +1861,16 @@ console.log('\n(28) Onda 1-A (15/11, avaliação de 14/11, 1.1, 1.6 e 1.7): a fa
   const ativ = { pasta, fases: [prov, { numero: 2, estado: 'pendente' }] }
   const fase2 = { numero: 2 }
   const semCaso = T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'test_put_grava_observacao', redundancia: 'nenhum teste da área grava a observação', situacao: 'novo' })
-  ok('28.7: com evidência e caso que não a cita: o aviso sai, mostra o que a prova mostrou e pede o caso (ou o porquê em redundancia)', /A prova da fase 1 mostrou isto/.test(semCaso) && /flfj, codpais/.test(semCaso) && /Inclua um caso que trave isso/.test(semCaso) && /redundancia/.test(semCaso), semCaso)
+  ok('34.7: com evidência e caso que não a cita: o aviso sai, mostra o que a prova mostrou e pede o caso (ou o porquê em redundancia)', /A prova da fase 1 mostrou isto/.test(semCaso) && /flfj, codpais/.test(semCaso) && /Inclua um caso que trave isso/.test(semCaso) && /redundancia/.test(semCaso), semCaso)
   const citando = T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'test_put_ao_legado_leva_flfj_codpais_indicadorie_tipocadgeral_nomecadgeral', redundancia: 'nenhum teste da área trava o corpo do PUT', situacao: 'novo' })
-  ok('28.7: com caso que a cita (o nome do caso com os campos): sem aviso', citando === '', citando)
+  ok('34.7: com caso que a cita (o nome do caso com os campos): sem aviso', citando === '', citando)
   const outros = T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'test_put_grava_observacao', outros: [{ caso: 'test_corpo_leva_flfj_codpais_indicadorie' }], redundancia: 'nenhum teste da área grava a observação', situacao: 'estendido' })
-  ok('28.7: o caso que a cita pode estar em outros_casos', outros === '', outros)
+  ok('34.7: o caso que a cita pode estar em outros_casos', outros === '', outros)
   const porRedundancia = T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'test_put_grava_observacao', redundancia: 'a evidência da fase 1 já provou o envelope no teste05; o teste cobre só a rota', situacao: 'novo' })
-  ok('28.7: com a redundancia remetendo à prova ("evidência da fase 1"): sem aviso', porRedundancia === '', porRedundancia)
-  ok('28.7: sem evidência (nenhuma fase de ambiente ok antes, ou evidência vazia): sem aviso', T.avisoDaEvidenciaSemCasoNoTesteDecidido({ pasta, fases: [{ numero: 2, estado: 'pendente' }] }, fase2, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '' && T.avisoDaEvidenciaSemCasoNoTesteDecidido({ pasta, fases: [{ ...prov, evidencia: '' }, { numero: 2, estado: 'pendente' }] }, fase2, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '')
-  ok('28.7: fase sem teste (sem-teste, sem-suite) e fase de ambiente: sem aviso', T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'cat', redundancia: 'xxxxx', situacao: 'sem-teste' }) === '' && T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, { numero: 3, tipo: 'ambiente' }, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '')
-  ok('28.7: a fiação: decidir_teste põe o aviso nas partes da resposta; o pedido do dev segue levando o bloco (2 usos) e a descrição conta a regra', /avisoDaEvidenciaSemCasoNoTesteDecidido\(a, fase, \{ caso: args\.caso, outros, redundancia: args\.redundancia, situacao: args\.situacao \}\)/.test(readFileSync('src/main/agentes/ferramentas-techlead.ts', 'utf8')) && (fonteA.match(/blocoDaEvidenciaDaProvaParaODev\(/g) ?? []).length === 2 && /Com evidência de fase de ambiente anterior, a resposta avisa/.test(D.DESCRICAO_DECIDIR_TESTE))
+  ok('34.7: com a redundancia remetendo à prova ("evidência da fase 1"): sem aviso', porRedundancia === '', porRedundancia)
+  ok('34.7: sem evidência (nenhuma fase de ambiente ok antes, ou evidência vazia): sem aviso', T.avisoDaEvidenciaSemCasoNoTesteDecidido({ pasta, fases: [{ numero: 2, estado: 'pendente' }] }, fase2, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '' && T.avisoDaEvidenciaSemCasoNoTesteDecidido({ pasta, fases: [{ ...prov, evidencia: '' }, { numero: 2, estado: 'pendente' }] }, fase2, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '')
+  ok('34.7: fase sem teste (sem-teste, sem-suite) e fase de ambiente: sem aviso', T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, fase2, { caso: 'cat', redundancia: 'xxxxx', situacao: 'sem-teste' }) === '' && T.avisoDaEvidenciaSemCasoNoTesteDecidido(ativ, { numero: 3, tipo: 'ambiente' }, { caso: 'test_x', redundancia: 'nenhum cobre', situacao: 'novo' }) === '')
+  ok('34.7: a fiação: decidir_teste põe o aviso nas partes da resposta; o pedido do dev segue levando o bloco (2 usos) e a descrição conta a regra', /avisoDaEvidenciaSemCasoNoTesteDecidido\(a, fase, \{ caso: args\.caso, outros, redundancia: args\.redundancia, situacao: args\.situacao \}\)/.test(readFileSync('src/main/agentes/ferramentas-techlead.ts', 'utf8')) && (fonteA.match(/blocoDaEvidenciaDaProvaParaODev\(/g) ?? []).length === 2 && /Com evidência de fase de ambiente anterior, a resposta avisa/.test(D.DESCRICAO_DECIDIR_TESTE))
 }
 
 console.log('\n(29) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 a 1.5): a falha da verificação e o ajuste de um ponto voltam à sessão do dev; checagens estáticas no pacote; caso em outro arquivo é aviso')

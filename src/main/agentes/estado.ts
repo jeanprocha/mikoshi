@@ -569,7 +569,8 @@ export function marcarDestinoDoAchado(pasta: string, id: string, destino: string
 // triagem.json — o techlead pergunta, a Arquiteta responde, no mesmo arquivo; uma por vez
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const DECISOES_DA_TRIAGEM = ['fase', 'pendencia', 'jean'] as const
+// 16/11 (rodada 7 da REIN): "encerrar" = a atividade termina SEM código (as fases pendentes são dispensadas e a bola vai ao fechamento).
+export const DECISOES_DA_TRIAGEM = ['fase', 'pendencia', 'jean', 'encerrar'] as const
 export type DecisaoDaTriagem = (typeof DECISOES_DA_TRIAGEM)[number]
 
 export type RespostaDaTriagem = {
@@ -681,6 +682,7 @@ export function responderTriagem(
   if (!atual.valor) return falha('não há triagem.json — nada para responder')
   if (atual.valor.resposta) return falha(`a triagem ${atual.valor.id} já foi respondida (${atual.valor.resposta.decisao}) — o techlead precisa pedir outra se houver uma dúvida nova`)
   if (resposta.decisao === 'fase' && !(resposta.fases?.length)) return falha('decisao "fase" precisa dizer quais fases nasceram (os números que responder_triagem gravou)')
+  if (resposta.decisao === 'encerrar' && !(resposta.fases?.length)) return falha('decisao "encerrar" precisa dizer as fases dispensadas')
   if (resposta.decisao === 'pendencia' && !(resposta.pendencias?.length)) return falha('decisao "pendencia" precisa dizer os ids p-N gravados em pendencias.json')
   const v = validarTriagem({
     ...atual.valor,

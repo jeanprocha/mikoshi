@@ -1502,11 +1502,12 @@ function fasesDaPasta(pasta, atividade) {
     tentativa: f.tentativa ?? 1,
     origem: f.origem ?? doPlano.get(f.numero)?.origem ?? 'plano',
     atende: Array.isArray(f.atende) ? f.atende : Array.isArray(doPlano.get(f.numero)?.atende) ? doPlano.get(f.numero).atende : [],
-    instrucao: f.instrucao ?? ''
+    instrucao: f.instrucao ?? '',
+    dispensada: !!f.dispensada
   }))
 }
 const cabecalhoDaFase = (f) =>
-  `Fase ${f.numero} «${f.nome}» — ${f.estado}, tentativa ${f.tentativa}, origem ${f.origem}${f.atende.length ? `, atende ${f.atende.join(', ')}` : ''}`
+  `Fase ${f.numero} «${f.nome}» — ${f.dispensada ? 'DISPENSADA pela triagem (não rodou)' : f.estado}, tentativa ${f.tentativa}, origem ${f.origem}${f.atende.length ? `, atende ${f.atende.join(', ')}` : ''}`
 
 function lerAchadosDaPasta(pasta) {
   return lerTextoSeguro(join(pasta, 'fases', 'achados.jsonl'))
@@ -1724,6 +1725,7 @@ function ultimoReviewFinal(pasta, max) {
 /** O resumo de `qa.json`: veredito, rodada, cada critério com o resultado (e o que a QA viu, se falhou) e as notas. */
 function resumoDaQa(pasta) {
   const qa = lerJsonSeguro(join(pasta, 'qa.json'))
+  if (lerJsonSeguro(join(pasta, 'atividade.json'))?.encerradaSemCodigo) return '(QA dispensada: a atividade foi encerrada sem código; os critérios ficam não provados porque ela parou antes do código)'
   if (!qa) return '(qa.json não existe: a QA não rodou nesta atividade)'
   const criterios = (Array.isArray(qa.criterios) ? qa.criterios : []).map(
     (c) => `- ${c.id}: ${c.resultado}${c.resultado === 'falhou' ? ` — viu: ${emUmaLinha(c.oQueVi, 200)}; esperava: ${emUmaLinha(c.esperava, 160)}` : ''}${c.resultado === 'nao-testavel-aqui' ? ` — ${emUmaLinha(c.porque, 200)}` : ''}`
@@ -1780,9 +1782,13 @@ function aberturaInlineDoFechamento(pasta, { retomada = false, ferramentas = [] 
   const review = ultimoReviewFinal(pasta, 4000)
   // FLUXO-V3: com o review feito na revisão (antes da publicação), o fechamento é enxuto — conferir, pendências, consolidar, concluir.
   const reviewNaRevisao = !!atividade?.revisaoDoCodigo?.liberadaEm
-  const oQueFazer = reviewNaRevisao
-    ? 'O review final JÁ FOI FEITO na revisão, antes da publicação: aqui é o fechamento ENXUTO — conferir (conferir_correcao se houve correção; o veredito da QA contra os achados), pendências em lote, consolidar e concluir (com `para_documentar`: a .IA é do documentador de fundo, depois do merge). Não rode revisar_mudanca de novo.'
-    : 'O review final, a consolidação, a documentação e a conclusão são seus.'
+  // 16/11 (rodada 7 da REIN): atividade encerrada sem código pela triagem — não há diff, QA nem merge; o fechamento só conclui, com o resultado honesto.
+  const semCodigo = atividade?.encerradaSemCodigo
+  const oQueFazer = semCodigo
+    ? `Esta atividade foi ENCERRADA SEM CÓDIGO pela triagem ${semCodigo.triagem} (decisão do Jean): ${emUmaLinha(semCodigo.motivo, 400)} Evidência: ${emUmaLinha(semCodigo.evidencia, 400)} As fases ${(semCodigo.fases ?? []).join(', ')} foram dispensadas, a QA NÃO roda (os critérios ficam "não provados: a atividade parou antes do código") e não há commit, review final nem merge. Não rode revisar_mudanca e não acrescente fase. Registre o que ficou (registrar_pendencias, se não estiver em pendencias.json) e conclua com concluir_atividade: "resultado" honesto ("parou na prova: …"), "consolidacao" dizendo que não havia o que commitar, e "nao_confirmado" com os critérios não provados.`
+    : reviewNaRevisao
+      ? 'O review final JÁ FOI FEITO na revisão, antes da publicação: aqui é o fechamento ENXUTO — conferir (conferir_correcao se houve correção; o veredito da QA contra os achados), pendências em lote, consolidar e concluir (com `para_documentar`: a .IA é do documentador de fundo, depois do merge). Não rode revisar_mudanca de novo.'
+      : 'O review final, a consolidação, a documentação e a conclusão são seus.'
   const pendencias = lerJsonSeguro(join(pasta, 'pendencias.json'))?.pendencias
   const itensDePendencia = (Array.isArray(pendencias) ? pendencias : []).map(
     (p) => `- ${p.id} [${p.nivel}] ${emUmaLinha(p.titulo, 160)} — motivo: ${emUmaLinha(p.motivo, 200)}${p.achados?.length ? ` — achados ${p.achados.join(', ')}` : ''}${p.subAtividade ? ` — sub-atividade ${p.subAtividade}` : ''}`

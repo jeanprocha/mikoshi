@@ -5825,6 +5825,8 @@ export async function mergeDeEnsaioDaAtividade(
   }
   return rodarMergeDeEnsaio({
     ...extras,
+    // 16/11 (rodada 7 da REIN): encerrada sem código não tem commit; o ensaio não roda e diz por quê (`rodou: false`).
+    ...(a.encerradaSemCodigo ? { semCodigo: `encerrada sem código pela triagem ${a.encerradaSemCodigo.triagem}: não há branch com commit a mergear` } : {}),
     slug: a.slug,
     repositorios,
     publicacoes: (mergeados) => {
@@ -6975,6 +6977,27 @@ function assinaturaDaArvoreDaAtividade(opts: OpcoesArquiteta, a: Atividade): str
     partes.push(`${r.nome}:${h}`)
   }
   return createHash('sha1').update(partes.join('|')).digest('hex')
+}
+
+/**
+ * 16/11 (rodada 7): os commits que cada branch da atividade tem além da base (`origin/<base>`, ou a base local se não há remoto), por repositório.
+ * `null` quando algum não dá para medir: o desfecho "encerrar sem código" então não vale (não se afirma zero commit sem medir). Sem branch: lista vazia.
+ */
+export function commitsAlemDaBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): Array<{ nome: string; commits: number }> | null {
+  const alvos = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
+    : a.branch
+      ? [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
+      : []
+  const saida: Array<{ nome: string; commits: number }> = []
+  for (const r of alvos) {
+    if (!r.base) continue // sem base declarada (branch local): vale o que as fases tocaram
+    let n = git(r.pasta, ['rev-list', '--count', `origin/${r.base}..${r.branch}`])
+    if (!n.ok) n = git(r.pasta, ['rev-list', '--count', `${r.base}..${r.branch}`])
+    if (!n.ok) return null
+    saida.push({ nome: r.nome, commits: Number(n.saida.trim()) || 0 })
+  }
+  return saida
 }
 
 function arvoresForaDoCommit(opts: OpcoesArquiteta, a: Atividade): string | null {
@@ -8236,7 +8259,9 @@ export function criarFerramentasArquiteta(
     coberturaDoAmbiente: () => coberturaDoAmbienteDe(opts),
     situacaoDoAmbiente: (a) => situacaoDoAmbienteDaEntrega(opts, a),
     // 16/11 (rodada 6, item 1): a fumaça da entrega vale enquanto a árvore dos repositórios da atividade não mudar.
-    assinaturaDaArvore: (a) => assinaturaDaArvoreDaAtividade(opts, a)
+    assinaturaDaArvore: (a) => assinaturaDaArvoreDaAtividade(opts, a),
+    // 16/11 (rodada 7): "encerrar sem código" só vale com zero commit à frente da base — medido no git, sem rede.
+    commitsAlemDaBase: (a) => commitsAlemDaBaseDaAtividade(opts, a)
   }
 
   // Preview que sobrou de uma sessão anterior (a ponte caiu com o gate do merge

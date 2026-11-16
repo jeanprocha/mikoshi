@@ -378,6 +378,12 @@ export type Fase = {
   emCursoDesdeIso?: string
   /** 09/11: fase de correção da QA que a triagem substituiu por outras (`fases_da_qa`): não roda; fecha com julgar_fase ja_existia. */
   substituidaPor?: number[]
+  /**
+   * 16/11 (rodada 7 da REIN): a fase que a triagem "encerrar sem código" DISPENSOU — não rodou e não vai rodar. O estado fica `ok` (e não um estado novo) de
+   * propósito: o grafo, o "pode rodar agora", a entrega, a medição e a web só conhecem pendente/em-curso/ok, e um quarto estado quebraria quem lê. `ja_existia`
+   * significa outra coisa (o que a fase pedia já estava pronto) e mentiria aqui. Quem precisa distinguir lê este campo.
+   */
+  dispensada?: { motivo: string; triagem: string; em: string }
   /** 14/11 (ponto 2): quantas vezes a fase reabriu por achado num arquivo dela, sem gastar tentativa (`julgar_fase` com `ajuste_na_fase`). */
   ajustesNaFase?: number
   /**
@@ -1176,6 +1182,12 @@ export type Atividade = {
    * achados tarde, 1h34 de republicação e re-prova. Ausente = fluxo de sempre (QA, depois o review no fechamento).
    */
   revisaoDoCodigo?: { entregueEm: string; liberadaEm?: string }
+  /**
+   * 16/11 (rodada 7 da REIN): a triagem decidiu ENCERRAR SEM CÓDIGO (`responder_triagem` decisão "encerrar"): a prova mostrou que o objetivo não se cumpre pelo
+   * caminho do plano, e nenhuma fase de código rodou. As fases pendentes foram dispensadas (`Fase.dispensada`), a QA deixou de ser exigida e a atividade foi
+   * direto ao fechamento da Arquiteta (`revisao`), que conclui com o resultado honesto e SEM merge (zero commit não tem cartão). Ausente = atividade normal.
+   */
+  encerradaSemCodigo?: { triagem: string; motivo: string; evidencia: string; fases: number[]; em: string }
   /**
    * Avaliação de 30/10 (C1, revisor): a linha "Suíte: …" que o veredito do review final traz — `rodada` (N testes, M vermelhos,
    * comando), `nao-rodada` (o motivo) ou `nao-declarada` (o revisor não escreveu a linha). Na P2b o revisor disse "não consegui rodar
@@ -4409,33 +4421,41 @@ export class AtividadeService {
     return `a QA reprovou ${p.criterios.map((c) => c.id).join(', ')} na rodada ${p.rodada}, e a reprovação ainda não foi classificada — chame classificar_reprovacao antes (código, ambiente, massa, critério ou prova, com a evidência de cada um): só "código" abre fase de correção.`
   }
 
-  entregarParaQa(opcoes: { fumaca?: readonly string[] } = {}): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
+  /**
+   * 16/11 (rodada 7 da REIN, item 7): as recusas de `entregarParaQa` que NÃO dependem do ambiente de pé, numa função só — a ferramenta as roda ANTES de esperar
+   * o ambiente (134 s esperando para recusar por fase pendente). `semReview: true` deixa passar a recusa "o review vem antes" (a fumaça que o techlead pediu
+   * para gravar ainda roda; quem a recusa em seguida é o próprio `entregarParaQa`). Devolve a mensagem pronta, ou null.
+   */
+  recusaBarataDaEntrega(opcoes: { semReview?: boolean } = {}): string | null {
     const a = this.obterAtiva()
-    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (!a) return 'sem atividade ativa'
+    if (a.encerradaSemCodigo) return textoDaAtividadeEncerradaSemCodigo(a)
     if (a.estado !== 'executando') {
-      return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a QA (ou para o fechamento) com a atividade em "executando"` }
+      return `estado atual é "${a.estado}" — só se entrega para a QA (ou para o fechamento) com a atividade em "executando"`
     }
-    if (a.fases.length === 0) return { ok: false, mensagem: 'a atividade não tem fases — não há o que entregar' }
+    if (a.fases.length === 0) return 'a atividade não tem fases — não há o que entregar'
     // FLUXO-V3: com fase de publicação no plano, o review do código vem ANTES de publicar — e esta entrega só vale depois dele.
     // (Sem exigir `agente`: esta ferramenta só existe na perna do techlead; no lab o agente não é gravado.)
-    if (this.reviewAntesDaEntrega(a) && !a.revisaoDoCodigo?.liberadaEm) {
-      const publica = a.fases.filter((f) => f.tipo === 'ambiente' && f.estado !== 'ok').map((f) => f.numero)
-      if (!revisaoAntesDaPublicacao(a.fases)) {
-        return { ok: false, mensagem: 'o código está em repositório coberto pelo ambiente da atividade, e nele o review do código vem ANTES da QA (a correção do review depois da QA invalidaria a prova): com as fases de código ok, chame entregar_para_revisao. A QA prova no ambiente, sobre o código revisado.' }
-      }
-      return {
-        ok: false,
-        mensagem: `este plano tem fase de publicação (${publica.join(', ') || 'ambiente'}), e nela o review do código vem ANTES de publicar: com as fases de código ok, chame entregar_para_revisao (a fase de ambiente fica para depois do review). A QA prova depois da publicação, sobre o build final.`
-      }
-    }
+    if (!opcoes.semReview && this.reviewAntesDaEntrega(a) && !a.revisaoDoCodigo?.liberadaEm) return this.recusaDoReviewAntes(a)
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
-    if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase/marcar_fase) antes de entregar` }
+    if (aberta) return `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase/marcar_fase) antes de entregar`
     const pendente = a.fases.find((f) => f.estado === 'pendente')
-    if (pendente) {
-      return { ok: false, mensagem: `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes` }
+    if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes`
+    return this.reprovacaoSemClassificar(a)
+  }
+
+  private recusaDoReviewAntes(a: Atividade): string {
+    const publica = a.fases.filter((f) => f.tipo === 'ambiente' && f.estado !== 'ok').map((f) => f.numero)
+    if (!revisaoAntesDaPublicacao(a.fases)) {
+      return 'o código está em repositório coberto pelo ambiente da atividade, e nele o review do código vem ANTES da QA (a correção do review depois da QA invalidaria a prova): com as fases de código ok, chame entregar_para_revisao. A QA prova no ambiente, sobre o código revisado.'
     }
-    const semClassificar = this.reprovacaoSemClassificar(a)
-    if (semClassificar) return { ok: false, mensagem: semClassificar }
+    return `este plano tem fase de publicação (${publica.join(', ') || 'ambiente'}), e nela o review do código vem ANTES de publicar: com as fases de código ok, chame entregar_para_revisao (a fase de ambiente fica para depois do review). A QA prova depois da publicação, sobre o build final.`
+  }
+
+  entregarParaQa(opcoes: { fumaca?: readonly string[] } = {}): { ok: boolean; mensagem: string; destino?: 'qa' | 'revisao'; rodada?: number } {
+    const barata = this.recusaBarataDaEntrega()
+    if (barata) return { ok: false, mensagem: barata }
+    const a = this.obterAtiva()!
     const exigida = a.qa?.exigida === true
     const rodada = a.qa?.rodada ?? 0
     let destino: 'qa' | 'revisao' = 'qa'
@@ -4650,6 +4670,7 @@ export class AtividadeService {
   entregarParaRevisao(): { ok: boolean; mensagem: string } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.encerradaSemCodigo) return { ok: false, mensagem: textoDaAtividadeEncerradaSemCodigo(a) }
     if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — só se entrega para a revisão com a atividade em "executando"` }
     if (!this.reviewAntesDaEntrega(a)) {
       return { ok: false, mensagem: 'este plano não tem fase de publicação nem código em repositório coberto pelo ambiente da atividade: a entrega é direta, com entregar_para_qa (a QA prova no preview, e o review final fica no fechamento)' }
@@ -5013,6 +5034,45 @@ export class AtividadeService {
   }
 
   /**
+   * 16/11 (rodada 7 da REIN): o desfecho "encerrar sem código" da triagem. A prova mostrou que o objetivo não se cumpre pelo plano e nenhuma fase de código
+   * rodou; o techlead não tinha como fechar as fases pendentes (entregar_* recusa fase pendente, e ninguém dispensa fase), e a atividade só saía por
+   * cancelamento à mão. Aqui a plataforma cumpre sozinha: as fases pendentes ficam `ok` com `dispensada` (motivo e triagem), a QA deixa de ser exigida e a
+   * bola vai direto ao fechamento da Arquiteta — sem review e sem QA, porque não há o que revisar nem provar. Quem chama já mediu que não há código.
+   */
+  encerrarSemCodigo(entrada: { triagem: string; motivo: string; evidencia: string; fases: number[] }): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — encerrar sem código é uma decisão da triagem, com a atividade em "executando"` }
+    const em = new Date().toISOString()
+    for (const n of entrada.fases) {
+      const f = a.fases.find((x) => x.numero === n)
+      if (!f) return { ok: false, mensagem: `não existe a fase ${n}` }
+      f.estado = 'ok'
+      f.dispensada = { motivo: entrada.motivo.slice(0, 600), triagem: entrada.triagem, em }
+      f.evidencia = `Dispensada pela triagem ${entrada.triagem} (encerrada sem código): ${entrada.motivo}`.slice(0, 2000)
+      f.concluidaEm = horaAgora()
+      f.concluidaEmIso = em
+      f.arquivosTocados = []
+      delete f.aguardaTriagem
+      delete f.aguardaTriagemDesde
+      delete f.impasse
+    }
+    for (const f of a.fases) if (f.aguardaTriagem) f.aguardaTriagem = false
+    a.encerradaSemCodigo = { triagem: entrada.triagem, motivo: entrada.motivo.slice(0, 800), evidencia: entrada.evidencia.slice(0, 1500), fases: [...entrada.fases], em }
+    // A QA exigida pelo plano não trava: os critérios ficam "não provados: a atividade parou antes do código" (dito no fechamento e no histórico).
+    if (a.qa) a.qa = { ...a.qa, exigida: false, motivo: 'a atividade foi encerrada sem código pela triagem ' + entrada.triagem + ': critérios não provados' }
+    a.estado = 'revisao'
+    a.agente = 'arquiteta'
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(
+      a,
+      `\n### Encerrada sem código (triagem ${entrada.triagem}, ${horaAgora()})\n\n${entrada.motivo}\n\n**Evidência:** ${entrada.evidencia}\n\nFases dispensadas (não rodam): ${entrada.fases.join(', ')}. A QA não roda: os critérios ficam "não provados: a atividade parou antes do código". Vai direto ao fechamento, sem review e sem merge.\n`
+    )
+    return { ok: true, mensagem: `atividade encerrada sem código: fases ${entrada.fases.join(', ')} dispensadas, QA dispensada, a bola foi ao fechamento da Arquiteta` }
+  }
+
+  /**
    * 7.2 da REIN (11/11): o Jean passou TODOS os critérios para prova pelo código na triagem, mas `qa.exigida` seguiu true
    * (só o plano a grava) e `entregaVaiAoFechamento` mandava de volta à QA — 2h30 de trava, saída por edição à mão. Sem
    * critério de tela ou API não há o que a QA testar: a decisão do Jean que tirou o último deles dispensa a QA, com o motivo.
@@ -5121,6 +5181,7 @@ export class AtividadeService {
   } {
     const a = this.obterAtiva()
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    if (a.encerradaSemCodigo) return { ok: false, mensagem: textoDaAtividadeEncerradaSemCodigo(a) }
     if (a.estado !== 'executando') {
       return {
         ok: false,
@@ -6292,6 +6353,7 @@ export class AtividadeService {
     retrabalho: number
     filhas: number
     jaExistiam: number
+    dispensadas: number
   } {
     const acrescentadas = a.fases.filter((f) => f.acrescentadaEm).length
     const originais = a.fases.length - acrescentadas
@@ -6302,7 +6364,9 @@ export class AtividadeService {
     // boletim não dizer "N aprovadas" como se as N tivessem sido ENTREGUES
     // nesta atividade, quando na verdade já estavam prontas antes dela.
     const jaExistiam = a.fases.filter((f) => f.origem === 'ja-existia').length
-    return { originais, acrescentadas, retrabalho, filhas, jaExistiam }
+    // 16/11: as dispensadas pela triagem "encerrar sem código" também ficam `ok`, mas não foram entregues nem existiam: contam à parte.
+    const dispensadas = a.fases.filter((f) => f.dispensada).length
+    return { originais, acrescentadas, retrabalho, filhas, jaExistiam, dispensadas }
   }
 
   /**
@@ -6356,7 +6420,7 @@ export class AtividadeService {
    * declara os fatos.
    */
   private boletim(a: Atividade, resultado: string, naoConfirmado: string): Boletim {
-    const { originais, acrescentadas, retrabalho, jaExistiam } = this.contagemDeriva(a)
+    const { originais, acrescentadas, retrabalho, jaExistiam, dispensadas } = this.contagemDeriva(a)
     // G.25 §11 (rodada 4e, achado 2) — a essa altura `concluir()` já
     // atribuiu `a.custoTotalUsd = custoFasesUsd + conducaoUsd` (ANTES de
     // chamar este método) — usar `a.custoTotalUsd` aqui de novo SOMARIA a
@@ -6370,7 +6434,7 @@ export class AtividadeService {
       // de `nits`/`producao`/`criterios`, abaixo: campo aditivo, nunca "0 já
       // existiam" poluindo o caso comum). Sem isto, "3 fase(s) aprovada(s)"
       // lia como "3 entregues" mesmo quando o executor não fez nada nas três.
-      doPlano: `${originais} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)${jaExistiam ? `, ${jaExistiam} já existia(m)` : ''}`,
+      doPlano: `${Math.max(0, originais - dispensadas)} fase(s) aprovada(s), ${acrescentadas} acrescentada(s) pelo review, ${retrabalho} refeita(s)${jaExistiam ? `, ${jaExistiam} já existia(m)` : ''}${dispensadas ? `, ${dispensadas} dispensada(s) pela triagem (não rodaram)` : ''}`,
       naoConfirmado: naoConfirmado.trim(),
       custoTempo: `US$ ${totalUsd.toFixed(4)} (fases US$ ${a.custoFasesUsd.toFixed(4)} + condução US$ ${conducaoUsd.toFixed(4)}) em ${this.duracaoHM(a)}`,
       // G.27 §3 — a linha OPCIONAL: só existe quando `registrarPolimento`
@@ -6433,4 +6497,13 @@ export class AtividadeService {
       custoTotalUsd: totalUsd
     }
   }
+}
+
+/**
+ * 16/11 (rodada 7): o que o techlead (ou qualquer chamada de execução/entrega) lê depois do desfecho "encerrar sem código". Sem isto ele leria a recusa de fase
+ * pendente e entraria em laço de cartões (a sessão da rodada 7 foi parada à mão).
+ */
+export function textoDaAtividadeEncerradaSemCodigo(a: Pick<Atividade, 'encerradaSemCodigo'>): string {
+  const e = a.encerradaSemCodigo
+  return `a atividade foi ENCERRADA SEM CÓDIGO pela triagem ${e?.triagem ?? '?'}${e ? ` (fases ${e.fases.join(', ')} dispensadas)` : ''}: não chame executar_fase nem entregar_*; o fechamento é da Arquiteta, e a plataforma já passou a bola a ela. Encerre o seu trabalho nesta sessão.`
 }

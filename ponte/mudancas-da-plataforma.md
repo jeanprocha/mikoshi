@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 04:43
+Triagem: `responder_triagem` aceita `encerrar` (depois de `perguntar_ao_jean`, com `evidencia` e `fases_que_nao_rodam`) quando NENHUM código rodou (zero commit, zero arquivo de código). As fases pendentes ficam dispensadas, a QA não roda e a atividade vai ao fechamento, sem review e sem merge: conclua "parou na prova". O techlead não executa nem entrega. `entregar_para_qa` recusa o barato (fase pendente, review antes) antes de esperar o ambiente.
+
 ## 2026-11-16 04:27
 Arquiteta (todo papel com teto de observações): `observar_projeto` recusado pela própria ferramenta, sem ter rodado nada (comando fora da lista, caminho que sai, PO lendo código), NÃO gasta o teto da perna; a que rodou e falhou continua contando. No modo `cru` entram `cut`, `sort` e `uniq` (`grep -n x tests -r | cut -d: -f1 | sort | uniq -c`); `sort -o`, `>` e `tee` seguem barrados.
 

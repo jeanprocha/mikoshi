@@ -92,6 +92,11 @@ export type ContextoDeAgentes = {
    * dá para medir. A fumaça da entrega é gravada com ela e vale enquanto ela não mudar. Ausente = a fumaça nunca é herdada.
    */
   assinaturaDaArvore?: (a: Atividade) => string | null
+  /**
+   * 16/11 (rodada 7, "encerrar sem código"): quantos commits cada repositório da atividade tem além da base (git, sem rede). `null` = não deu para medir
+   * (o desfecho é recusado); ausente = a ponte sem git (lab, testes): vale só o que as fases dizem ter tocado.
+   */
+  commitsAlemDaBase?: (a: Atividade) => Array<{ nome: string; commits: number }> | null
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -994,6 +999,12 @@ export async function entregarParaQa(
     return recusa(
       `há uma triagem aberta (${aberta.id}) — a Arquiteta ainda não respondeu; entregar agora passaria por cima da decisão dela.`
     )
+  // 16/11 (rodada 7 da REIN): TODA recusa que não depende do ambiente de pé vem antes da espera dele (`situacaoDoAmbiente`, mais abaixo): a chamada
+  // esperou 134 s para recusar por fase pendente e review antes da QA. Ordem: triagem aberta; encerrada sem código, estado, fases em curso ou pendentes,
+  // review antes da QA (salvo com "fumaca": ela roda para ficar gravada) e reprovação sem classificar (tudo em `recusaBarataDaEntrega`); massa;
+  // spec.json; o que está no ar; reload; árvore fora do commit; SÓ ENTÃO a espera do ambiente e a fumaça.
+  const barata = ctx.atividades.recusaBarataDaEntrega({ semReview: (args.fumaca?.length ?? 0) > 0 })
+  if (barata) return recusa(barata)
   const semClassificar = ctx.atividades.reprovacaoSemClassificar(a)
   if (semClassificar) return recusa(semClassificar)
   // 15/11 (rodada 2 de teste da REIN): a reprovação por massa só se resolve com a massa. O techlead classificou "massa" (certo) e entregou de

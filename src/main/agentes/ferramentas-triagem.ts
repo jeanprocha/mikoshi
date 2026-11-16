@@ -93,9 +93,9 @@ const FASE_DA_TRIAGEM = z.object({
 
 export const ESQUEMA_RESPONDER_TRIAGEM = {
   decisao: z
-    .enum(['fase', 'pendencia', 'jean'])
+    .enum(['fase', 'pendencia', 'jean', 'encerrar'])
     .describe(
-      'fase (correção no escopo, agora; republicar é fase tipo "ambiente") | pendencia (fica para o fechamento; publicação adiada precisa dizer "publicação" no título ou no motivo, e só libera a entrega quando ela não vai à QA) | jean (muda escopo ou risco de produção: só depois de perguntar_ao_jean nesta perna).'
+      'fase (correção no escopo, agora; republicar é fase tipo "ambiente") | pendencia (fica para o fechamento; publicação adiada precisa dizer "publicação" no título ou no motivo, e só libera a entrega quando ela não vai à QA) | jean (muda escopo ou risco de produção: só depois de perguntar_ao_jean nesta perna) | encerrar (a prova mostrou que o plano não se cumpre e NENHUM código foi escrito: a plataforma dispensa as fases pendentes e leva a atividade ao fechamento, sem QA e sem merge; só depois de perguntar_ao_jean nesta perna; exige "evidencia" e "fases_que_nao_rodam").'
     ),
   fases: z
     .array(FASE_DA_TRIAGEM)
@@ -127,6 +127,15 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .describe(
       `A decisão em palavras e o porquê (até ${TETOS_DOS_AGENTES.textoDaTriagem} caracteres): é o que o techlead lê no lugar do seu raciocínio. Com decisao "jean", a resposta dele entra aqui.`
     ),
+  // 16/11 (rodada 7 da REIN): o desfecho "parar sem código" não tinha como ser cumprido (fase pendente trava toda entrega e ninguém dispensa fase).
+  evidencia: z
+    .string()
+    .optional()
+    .describe('Só com decisao "encerrar": a prova que sustenta parar (o arquivo em provas/, a saída medida), até 1500 caracteres. O motivo é o "texto".'),
+  fases_que_nao_rodam: z
+    .array(z.number().int().min(1))
+    .optional()
+    .describe('Só com decisao "encerrar": TODAS as fases ainda pendentes (nenhuma pode ter rodado nem tocado arquivo de código). Elas ficam dispensadas, não "já existia".'),
   // 09/11 (prova do preview ctrle): a QA abriu a fase 2 "Corrigir C1"; a triagem resolveu o C1 com as fases 3 a 5 e a fase 2 ficou
   // pendente, rodou no fim com a instrução velha e o dev perguntou o que fazer. A triagem dá destino a ela.
   fases_da_qa: z
@@ -310,6 +319,50 @@ export function acrescentarAoPlanoJson(
   return avisos.length ? `(plano.json: ${avisos.join('; ')})` : ''
 }
 
+/** Arquivos que NÃO são código do repositório: a prova e o registro da própria atividade (a fase de kit/prova escreve em provas/). */
+const RE_ARQUIVO_DA_ATIVIDADE = /^(\.\/)?(provas|observacoes|fases)\//
+
+/**
+ * 16/11 (rodada 7 da REIN): confere o desfecho "encerrar sem código". Devolve os números das fases a dispensar (as pendentes, todas) ou a recusa pronta.
+ * Recusa: sem pergunta ao Jean nesta perna (é decisão de escopo, como "jean"); sem evidência ou fase listada; fase em curso; fase pendente que ficou fora da
+ * lista (ela travaria o fechamento); fase que já tocou arquivo de código; commit à frente da base (a medida do git, quando a ponte a dá).
+ */
+function conferirEncerrarSemCodigo(
+  ctx: ContextoDeAgentes,
+  a: Atividade,
+  triagemEm: string,
+  args: { evidencia?: string; fases_que_nao_rodam?: number[] },
+  deps: DependenciasDaTriagem
+): string | number[] {
+  const caminhoDeHoje = 'Com código escrito, o caminho é o de hoje: cancelar a atividade com o registro (cancelar_atividade, pelo Jean na plataforma), ou seguir com "fase"/"pendencia".'
+  if (!deps.perguntouDepoisDe(triagemEm)) {
+    return 'decisao "encerrar" muda o escopo (a atividade termina sem entregar): só vale depois de perguntar_ao_jean NESTA perna, depois que a triagem abriu — a resposta dele é o motivo em "texto". Faça UMA perguntar_ao_jean (encerrar sem código, com a prova e a recomendação) e chame responder_triagem de novo.'
+  }
+  const evidencia = (args.evidencia ?? '').trim()
+  if (evidencia.length < 20) return '"evidencia" é obrigatória com decisao "encerrar": a prova que sustenta parar (o arquivo em provas/ e o que ele mostra), em pelo menos uma frase.'
+  if (evidencia.length > 1800) return `"evidencia" tem ${evidencia.length} caracteres; o limite é 1500 — diga o essencial e aponte o arquivo da prova.`
+  const lista = [...new Set(args.fases_que_nao_rodam ?? [])].sort((x, y) => x - y)
+  if (!lista.length) return '"fases_que_nao_rodam" é obrigatório com decisao "encerrar": TODAS as fases ainda pendentes (elas ficam dispensadas).'
+  const emCurso = a.fases.filter((f) => f.estado === 'em-curso')
+  if (emCurso.length) return `a fase ${emCurso[0].numero} ("${emCurso[0].nome}") ainda está em curso — feche-a antes (julgar_fase), ou espere o techlead. ${caminhoDeHoje}`
+  const pendentes = a.fases.filter((f) => f.estado === 'pendente').map((f) => f.numero)
+  const inexistentes = lista.filter((n) => !a.fases.some((f) => f.numero === n))
+  if (inexistentes.length) return `"fases_que_nao_rodam" cita ${inexistentes.join(', ')}, que o plano não tem (ele tem ${a.fases.map((f) => f.numero).join(', ')}).`
+  const jaOk = lista.filter((n) => !pendentes.includes(n))
+  if (jaOk.length) return `"fases_que_nao_rodam" cita ${jaOk.join(', ')}, que já passou(aram): só se dispensa fase pendente.`
+  const faltam = pendentes.filter((n) => !lista.includes(n))
+  if (faltam.length) return `a(s) fase(s) ${faltam.join(', ')} está(ão) pendente(s) e fora de "fases_que_nao_rodam": ela(s) travaria(m) o fechamento. Liste TODAS as pendentes (${pendentes.join(', ')}), ou rode as que faltam.`
+  const comCodigo = a.fases.filter((f) => (f.arquivosTocados ?? []).some((x) => !RE_ARQUIVO_DA_ATIVIDADE.test(x)))
+  if (comCodigo.length) {
+    return `${comCodigo.length === 1 ? 'a fase' : 'as fases'} ${comCodigo.map((f) => f.numero).join(', ')} já tocou(aram) arquivo de código (${(comCodigo[0].arquivosTocados ?? []).filter((x) => !RE_ARQUIVO_DA_ATIVIDADE.test(x)).slice(0, 3).join(', ')}): "encerrar" só vale com NENHUM código escrito. ${caminhoDeHoje}`
+  }
+  const commits = ctx.commitsAlemDaBase?.(a)
+  if (commits === null) return 'não consegui medir se a branch tem commit além da base: "encerrar" só vale com zero commit. Tente de novo; se persistir, o caminho é o de hoje (cancelar com o registro).'
+  const comCommit = (commits ?? []).filter((c) => c.commits > 0)
+  if (comCommit.length) return `a branch tem commit além da base (${comCommit.map((c) => `${c.nome}: ${c.commits}`).join('; ')}): "encerrar" só vale com zero commit. ${caminhoDeHoje}`
+  return lista
+}
+
 export type DependenciasDaTriagem = {
   /** `perguntar_ao_jean` respondeu DEPOIS deste instante (ISO)? É a memória do servidor desta sessão. */
   perguntouDepoisDe: (iso: string) => boolean
@@ -318,8 +371,10 @@ export type DependenciasDaTriagem = {
 export function responderTriagem(
   ctx: ContextoDeAgentes,
   args: {
-    decisao: 'fase' | 'pendencia' | 'jean'
+    decisao: 'fase' | 'pendencia' | 'jean' | 'encerrar'
     fases?: FaseDaTriagem[]
+    evidencia?: string
+    fases_que_nao_rodam?: number[]
     pendencias?: Array<{
       titulo: string
       motivo: string
@@ -365,6 +420,14 @@ export function responderTriagem(
     return recusa('"criterios_reescritos" muda o critério que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
   let reescritos: Array<{ id: string; texto: string }> = []
 
+  // 16/11 (rodada 7): o desfecho "encerrar sem código". Só vale com NENHUM código escrito (nenhum commit, nenhum arquivo de código tocado); com código,
+  // a saída é a de hoje. Tudo é conferido ANTES de gravar qualquer coisa: a recusa deixa a triagem aberta.
+  let dispensar: number[] = []
+  if (args.decisao === 'encerrar') {
+    const recusaDoDesfecho = conferirEncerrarSemCodigo(ctx, a, t.em, args, deps)
+    if (typeof recusaDoDesfecho === 'string') return recusa(recusaDoDesfecho)
+    dispensar = recusaDoDesfecho
+  }
   if (args.decisao === 'jean') {
     if (!deps.perguntouDepoisDe(t.em)) {
       return recusa(
@@ -395,7 +458,7 @@ export function responderTriagem(
   // 14/11 (ponto 2 da avaliação da semana): a decisão "jean" descartava as `fases` e as `pendencias` que vinham junto, sem avisar — a
   // resposta do Jean que pedia uma fase custava outra triagem (7.6a t-4, 7.5 t-4). Com "jean", elas são gravadas como numa "fase"/"pendencia".
   const comFases = args.decisao === 'fase' || (args.decisao === 'jean' && (args.fases?.length ?? 0) > 0)
-  const comPendencias = args.decisao === 'pendencia' || (args.decisao === 'jean' && (args.pendencias?.length ?? 0) > 0)
+  const comPendencias = args.decisao === 'pendencia' || ((args.decisao === 'jean' || args.decisao === 'encerrar') && (args.pendencias?.length ?? 0) > 0)
   if (comFases) {
     const fases = args.fases ?? []
     if (!fases.length)
@@ -489,6 +552,7 @@ export function responderTriagem(
     if (todas.ok) ctx.atividades.gravarPendencias(todas.valor)
   }
 
+  if (args.decisao === 'encerrar') numeros = dispensar
   const gravada = gravarRespostaDaTriagem(a.pasta, {
     decisao: args.decisao,
     ...(numeros.length ? { fases: numeros } : {}),
@@ -504,6 +568,17 @@ export function responderTriagem(
     if (m.ok) marcados.push(`${id}→${destino}`)
   }
   if (args.decisao === 'fase') for (const id of t.achados) marcar(id, `fase:${numeros[0]}`)
+  // Achado citado pela triagem que encerra: não vira fase (não há código) — fica dito que a atividade encerrou, e o que for pendência tem a dela.
+  if (args.decisao === 'encerrar') {
+    const dasPendencias = new Set<string>()
+    for (const [i, p] of (args.pendencias ?? []).entries()) {
+      for (const id of p.achados ?? []) {
+        dasPendencias.add(id)
+        marcar(id, `pendencia:${idsDePendencias[i]}`)
+      }
+    }
+    for (const id of t.achados) if (!dasPendencias.has(id)) marcar(id, `encerrada:${t.id}`)
+  }
   if (args.decisao === 'pendencia') {
     const dasPendencias = new Set<string>()
     for (const [i, p] of (args.pendencias ?? []).entries()) {
@@ -516,6 +591,16 @@ export function responderTriagem(
       if (!dasPendencias.has(id)) marcar(id, `pendencia:${idsDePendencias[0]}`)
   }
 
+  if (args.decisao === 'encerrar') {
+    const e = ctx.atividades.encerrarSemCodigo({ triagem: t.id, motivo: args.texto.replace(/\s+/g, ' ').trim(), evidencia: (args.evidencia ?? '').trim(), fases: dispensar })
+    if (!e.ok) return recusa(`a resposta foi gravada em triagem.json, mas a atividade não encerrou: ${e.mensagem}`)
+    ctx.emitir({ event: 'triagem-respondida', id: t.id, decisao: 'encerrar', fases: dispensar, ...(idsDePendencias.length ? { pendencias: idsDePendencias } : {}) })
+    return sucesso(
+      `Triagem ${t.id} respondida (encerrar): fase(s) ${dispensar.join(', ')} dispensada(s) (não rodam), QA dispensada, a atividade foi ao FECHAMENTO da Arquiteta — sem review, sem QA e sem merge.` +
+        `${idsDePendencias.length ? ` Pendência(s) ${idsDePendencias.join(', ')} em pendencias.json.` : ''}${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}\n\n` +
+        'A atividade encerra sem código: o techlead NÃO chama executar_fase nem entregar_*, e o fechamento é da Arquiteta (a ponte troca a perna sozinha). Encerre o seu trabalho nesta sessão: o fechamento conclui com o resultado honesto ("parou na prova: …") e as pendências.'
+    )
+  }
   const fechou = ctx.atividades.fecharTriagem()
   if (!fechou.ok)
     return recusa(

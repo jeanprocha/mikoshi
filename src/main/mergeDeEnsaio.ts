@@ -548,6 +548,11 @@ export type EntradaDoEnsaio = {
   agora?: () => number
   /** Só para o teste: o que o ensaio faz entre a publicação e o documentador. */
   aoMeio?: () => void
+  /**
+   * 16/11 (rodada 7 da REIN): a atividade encerrada sem código (`encerradaSemCodigo`) não tem commit nem branch para mergear. O motivo aqui faz o ensaio
+   * NÃO rodar: sem cópia, sem publicação falsa, sem documentador (não há diff a documentar). O evento e o relatório dizem `rodou: false` e por quê.
+   */
+  semCodigo?: string
 }
 
 /**
@@ -583,6 +588,15 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
   }
   const erro = (texto: string): void => {
     relatorio.erros.push(texto.slice(0, 400))
+  }
+  if (entrada.semCodigo) {
+    relatorio.rodou = false
+    relatorio.documentador.motivo = 'a atividade foi encerrada sem código: não há diff a documentar'
+    relatorio.limpeza = { apagado: false, motivo: 'nada foi criado: o ensaio não rodou' }
+    relatorio.ms = agora() - inicio
+    emitir({ event: 'merge-de-ensaio', rodou: false, motivo: entrada.semCodigo, repositorios: [], ok: false, ms: 0 })
+    gravarRelatorioDoEnsaio(entrada.pastasDoRelatorio, relatorio, erro, emitir)
+    return relatorio
   }
   const mapaDeCopias: Record<string, string> = {}
   const mapaDeClones: Record<string, string> = {}
@@ -850,7 +864,8 @@ const seg = (ms: number): string => `${Math.round(ms / 100) / 10} s`
 export function textoDoEnsaio(r: RelatorioDoEnsaio): string {
   const L: string[] = [`# Merge de ensaio — ${r.slug}`, '', `Rodou em ${r.em} e levou ${seg(r.ms)}${r.tetoEstourado ? ' (**teto total estourado**)' : ''}. Nada foi enviado a servidor, nada foi empurrado e nada do cliente mudou: as cópias e a homologação falsa foram apagadas${r.limpeza.apagado ? '' : ` (**NÃO**: ${r.limpeza.motivo ?? '?'})`}.`, '']
   L.push('## O que mergeou', '')
-  if (!r.merge.repositorios.length) L.push('- nenhum repositório com branch')
+  if (!r.rodou && !r.merge.repositorios.length && !r.erros.length) L.push('- o ensaio não rodou: a atividade foi encerrada sem código (nada a mergear)')
+  else if (!r.merge.repositorios.length) L.push('- nenhum repositório com branch')
   for (const m of r.merge.repositorios) L.push(`- ${m.ok ? 'ok' : '**FALHOU**'} ${m.nome}: \`${m.branch}\` em \`${m.base ?? '?'}\`${m.sha ? ` → \`${m.sha.slice(0, 7)}\` (${m.modo})` : ''}${m.motivo ? ` — ${m.motivo}` : ''}`)
   L.push('', '## A publicação (homologação falsa)', '')
   for (const p of r.publicacoes) {
