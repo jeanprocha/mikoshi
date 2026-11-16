@@ -61,7 +61,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
-import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -954,7 +954,10 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         c.startsWith('..') ||
         [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c)]), join(pastaMae, c)].some((p) => existsSync(p)) ||
         indiceDeCaminhos.tem(c)
-      const conferir = (lista) => conferirMudancas({ raiz: cwd, prefixoIA, mudados: [...new Set([...lista, ...locaisMudados()])], lerAntes, lerDepois, existe })
+      // 16/11 (tarefa 22549 da REIN): título que o agente removeu e que outro arquivo do repositório cita (o ponteiro de `publicacao.md`
+      // para o título fundido do ARMADILHAS) é problema da conferência. Só o repositório do agente, na pasta em que a sessão rodou.
+      const lerArquivosDoRepositorio = () => lerArquivosRastreados(cwd)
+      const conferir = (lista) => conferirMudancas({ raiz: cwd, prefixoIA, mudados: [...new Set([...lista, ...locaisMudados()])], lerAntes, lerDepois, existe, lerArquivosDoRepositorio })
 
       // O que a sessão escreveu e a plataforma recusa não se perde em silêncio: vai para `documentacao-pendente.md` (o diff do versionado e,
       // arquivo por arquivo, o conteúdo da `.IA` fora do git, que o git não enxerga) e só depois o clone volta ao que era. Com worktree

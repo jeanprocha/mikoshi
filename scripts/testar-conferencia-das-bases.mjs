@@ -12,7 +12,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { TETOS, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos } = await import(url('ponte/conferencia-das-bases.mjs'))
+const { TETOS, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos, titulosQueSumiram, titulosSumidosCitados, lerArquivosRastreados } = await import(url('ponte/conferencia-das-bases.mjs'))
 
 let falhou = 0
 function verificar(nome, fn) {
@@ -142,6 +142,70 @@ verificar('criarIndiceDeCaminhos: igual, sufixo no próprio repositório, só no
     assert(com.tem('lá/ação.md') && com.tem('docs/lá/ação.md'), 'nome com acento')
     assert(!com.tem('solto.md') && !com.tem(''), 'sem barra não usa o índice')
     assert(!criarIndiceDeCaminhos({ repositorio: join(raiz, 'NaoERepo') }).tem('a/b.ts'), 'repositório que não é git não derruba')
+  } finally {
+    rmSync(raiz, { recursive: true, force: true })
+  }
+})
+
+// 16/11 (tarefa 22549 da REIN): o título fundido que `docs/infra/publicacao.md` citava entre aspas.
+const TITULO_REAL = 'API dá 500 em tudo depois de mexer em pasta ou link do servidor'
+const ARM_ANTES = `# Armadilhas\n\n## ${TITULO_REAL}\n\nCorpo.\n\n### Outra coisa longa o bastante\n\nx\n`
+const ARM_DEPOIS = '# Armadilhas\n\n## Servidor fundido\n\nCorpo.\n\n### Outra coisa longa o bastante\n\nx\n'
+const PUBLICACAO = `# Publicação\n\nAntes.\n\nveja a armadilha "${TITULO_REAL}" em docs/.IA/ARMADILHAS.md\n`
+
+verificar('titulosQueSumiram: removido e renomeado contam; só caixa/espaço duplicado não; #, #### e texto solto não são títulos', () => {
+  assert(titulosQueSumiram({ antes: ARM_ANTES, depois: ARM_DEPOIS }).join('|') === TITULO_REAL, titulosQueSumiram({ antes: ARM_ANTES, depois: ARM_DEPOIS }).join('|'))
+  assert(titulosQueSumiram({ antes: '## Um título\n', depois: '## Outro título\n' }).join() === 'Um título', 'renomeado')
+  assert(titulosQueSumiram({ antes: '## Título   Longo Aqui  \n', depois: '### título longo AQUI\n' }).length === 0, 'caixa, espaço e nível não mudam o título')
+  assert(titulosQueSumiram({ antes: '# Só h1\n#### h4 fundo\nnão ## título\n', depois: '' }).length === 0, 'só ## e ### contam')
+  assert(titulosQueSumiram({ antes: '## A\r\n## B\r\n', depois: '## A\r\n' }).join() === 'B' && titulosQueSumiram({ antes: null, depois: '## A' }).length === 0, 'CRLF e arquivo novo')
+})
+
+verificar('titulosSumidosCitados: citado em .md e em comentário de .php, com arquivo e linha; só no próprio arquivo não conta; título curto ignorado', () => {
+  const arquivos = [
+    { caminho: 'docs/.IA/ARMADILHAS.md', texto: `## ${TITULO_REAL}\n` },
+    { caminho: 'docs/infra/publicacao.md', texto: PUBLICACAO.replace('Antes.', 'Antes.\r') },
+    { caminho: 'app/Http/X.php', texto: `<?php\n// ver ARMADILHA   "${TITULO_REAL.toUpperCase()}"\n` }
+  ]
+  const ler = () => arquivos
+  const r = titulosSumidosCitados({ titulos: [TITULO_REAL], arquivoMudado: 'docs/.IA/ARMADILHAS.md', lerArquivosDoRepositorio: ler })
+  assert(r.length === 1 && r[0].caminho === 'docs/infra/publicacao.md' && r[0].linha === 5 && r[0].titulo === TITULO_REAL, JSON.stringify(r))
+  const soPhp = titulosSumidosCitados({ titulos: [TITULO_REAL], arquivoMudado: 'docs/.IA/ARMADILHAS.md', lerArquivosDoRepositorio: () => [arquivos[0], arquivos[2]] })
+  assert(soPhp.length === 1 && soPhp[0].caminho === 'app/Http/X.php' && soPhp[0].linha === 2, `php: ${JSON.stringify(soPhp)}`)
+  assert(titulosSumidosCitados({ titulos: [TITULO_REAL], arquivoMudado: 'docs\\.IA\\ARMADILHAS.md', lerArquivosDoRepositorio: () => [arquivos[0]] }).length === 0, 'só no próprio arquivo')
+  let leu = false
+  assert(titulosSumidosCitados({ titulos: ['Curto'], arquivoMudado: 'a.md', lerArquivosDoRepositorio: () => ((leu = true), [{ caminho: 'b.md', texto: 'Curto' }]) }).length === 0 && !leu, 'título curto nem dispara a leitura')
+  assert(titulosSumidosCitados({ titulos: [TITULO_REAL], arquivoMudado: 'a.md', lerArquivosDoRepositorio: () => [{ caminho: 'b.md', texto: 'nada a ver' }] }).length === 0, 'não citado')
+})
+
+verificar('conferirMudancas: o título citado por outro arquivo vira problema; sem o parâmetro novo a checagem não roda; título mantido passa', () => {
+  const base = { raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/ARMADILHAS.md'], lerAntes: () => ARM_ANTES, existe: () => true }
+  const lerArquivosDoRepositorio = () => [{ caminho: 'docs/infra/publicacao.md', texto: PUBLICACAO }]
+  const r = conferirMudancas({ ...base, lerDepois: () => ARM_DEPOIS, lerArquivosDoRepositorio })
+  assert(r.length === 1 && r[0].includes(`o título "${TITULO_REAL}" de docs/.IA/ARMADILHAS.md é citado em docs/infra/publicacao.md:5 e deixou de existir`) && r[0].includes('mantenha esse título'), JSON.stringify(r))
+  assert(conferirMudancas({ ...base, lerDepois: () => ARM_DEPOIS }).length === 0, 'sem o parâmetro não roda')
+  assert(conferirMudancas({ ...base, lerDepois: () => ARM_ANTES + '\nmais\n', lerArquivosDoRepositorio }).length === 0, 'título mantido')
+  let leu = false
+  assert(conferirMudancas({ ...base, lerDepois: () => ARM_ANTES + 'mais\n', lerArquivosDoRepositorio: () => ((leu = true), []) }).length === 0 && !leu, 'sem título sumido o repositório nem é lido')
+  assert(conferirMudancas({ ...base, lerAntes: () => null, lerDepois: () => ARM_DEPOIS, lerArquivosDoRepositorio }).length === 0, 'arquivo novo não tem título que sumiu')
+})
+
+verificar('lerArquivosRastreados: só extensões de texto rastreadas, pula arquivo grande, pasta que não é git devolve vazio', () => {
+  const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' })
+  const raiz = mkdtempSync(join(tmpdir(), 'titulos-teste-'))
+  try {
+    mkdirSync(join(raiz, 'app'), { recursive: true })
+    g(raiz, ['init', '-q'])
+    writeFileSync(join(raiz, 'a.md'), 'um\n', 'utf8')
+    writeFileSync(join(raiz, 'app', 'b.php'), 'dois\n', 'utf8')
+    writeFileSync(join(raiz, 'c.png'), 'x', 'utf8')
+    writeFileSync(join(raiz, 'grande.md'), 'x'.repeat(401 * 1024), 'utf8')
+    writeFileSync(join(raiz, 'solto.md'), 'não rastreado\n', 'utf8')
+    g(raiz, ['add', 'a.md', 'app/b.php', 'c.png', 'grande.md'])
+    g(raiz, ['commit', '-q', '-m', 'x'])
+    const r = lerArquivosRastreados(raiz)
+    assert(r.map((f) => f.caminho).sort().join() === 'a.md,app/b.php', r.map((f) => f.caminho).join())
+    assert(lerArquivosRastreados(join(raiz, 'nao-existe')).length === 0, 'pasta inexistente')
   } finally {
     rmSync(raiz, { recursive: true, force: true })
   }

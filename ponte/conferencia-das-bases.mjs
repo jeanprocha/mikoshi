@@ -10,7 +10,7 @@
  * (`lerAntes`, `lerDepois` e `existe` são injetados).
  */
 import { execFileSync } from 'child_process'
-import { existsSync, readdirSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 
 /** Os tetos de linhas por tipo de arquivo da base de conhecimento (decisão do dono do projeto, 15/11). */
@@ -86,14 +86,102 @@ export function corpoDaAdrMudou({ antes, depois }) {
   return semStatus(antes) !== semStatus(depois)
 }
 
+/** Título de seção comparável: sem `#`, espaços duplicados juntos, sem caixa. Pura. */
+const chaveDeTitulo = (t) => String(t ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/** Os títulos `##` e `###` do texto, sem os `#` e sem espaço nas pontas (na ordem, sem repetir pela chave). Pura. */
+function titulosDeSecao(texto) {
+  const achados = new Map()
+  for (const linha of String(texto ?? '').replace(/\r\n/g, '\n').split('\n')) {
+    const m = /^#{2,3}[ \t]+(.+?)\s*$/.exec(linha)
+    if (!m) continue
+    const chave = chaveDeTitulo(m[1])
+    if (chave && !achados.has(chave)) achados.set(chave, m[1].trim())
+  }
+  return achados
+}
+
+/**
+ * 16/11 (tarefa 22549 da REIN): o agente fundiu três itens do ARMADILHAS.md e o título "API dá 500 em tudo depois de mexer em pasta ou
+ * link do servidor" deixou de existir, mas `docs/infra/publicacao.md` (base da verdade, que ele não escreve) o citava entre aspas: ponteiro
+ * quebrado fora do alcance dele. Esta devolve os títulos `##`/`###` que havia em `antes` e não há em `depois`; só caixa ou espaço
+ * duplicado diferente é o mesmo título. Pura.
+ */
+export function titulosQueSumiram({ antes, depois }) {
+  const ficou = titulosDeSecao(depois)
+  return [...titulosDeSecao(antes)].filter(([chave]) => !ficou.has(chave)).map(([, titulo]) => titulo)
+}
+
+/** Títulos menores que isto dariam falso positivo na busca no repositório inteiro ("Uso", "Testes"). */
+export const TITULO_MINIMO_PARA_BUSCA = 12
+/** Arquivo maior que isto é pulado na busca (bundle, dump): o custo da conferência não pode crescer com ele. */
+export const TAMANHO_MAXIMO_DO_ARQUIVO_BUSCADO = 400 * 1024
+/** Onde uma armadilha pode ser citada: documento ou comentário de código. */
+export const EXTENSOES_BUSCADAS = ['.md', '.php', '.ts', '.js', '.mjs', '.vue']
+
+/**
+ * Dos `titulos` que sumiram, os que OUTRO arquivo do repositório cita (o texto exato, sem diferenciar caixa nem espaço duplicado):
+ * `[{ titulo, caminho, linha }]`, uma entrada por título (a primeira citação). `lerArquivosDoRepositorio()` devolve `[{ caminho, texto }]`
+ * e só é chamada se sobrar título que valha a busca. `arquivoMudado` fica de fora (a citação ali é do próprio agente). Pura.
+ */
+export function titulosSumidosCitados({ titulos, arquivoMudado, lerArquivosDoRepositorio }) {
+  const buscados = (titulos ?? []).map((t) => ({ titulo: t, chave: chaveDeTitulo(t) })).filter((t) => t.chave.length >= TITULO_MINIMO_PARA_BUSCA)
+  if (!buscados.length) return []
+  const proprio = norm(arquivoMudado).toLowerCase()
+  const citados = new Map()
+  for (const { caminho, texto } of lerArquivosDoRepositorio() ?? []) {
+    const rel = norm(caminho)
+    if (rel.toLowerCase() === proprio) continue
+    const linhas = String(texto ?? '').split(/\r?\n/)
+    for (const t of buscados) {
+      if (citados.has(t.chave)) continue
+      const i = linhas.findIndex((l) => chaveDeTitulo(l).includes(t.chave))
+      if (i >= 0) citados.set(t.chave, { titulo: t.titulo, caminho: rel, linha: i + 1 })
+    }
+    if (citados.size === buscados.length) break
+  }
+  return buscados.filter((t) => citados.has(t.chave)).map((t) => citados.get(t.chave))
+}
+
+/**
+ * Lê os arquivos de texto rastreados por `pasta` (`git ls-files`, como o índice de caminhos), só os das `EXTENSOES_BUSCADAS` e de até
+ * `TAMANHO_MAXIMO_DO_ARQUIVO_BUSCADO`. Falha do git ou de leitura de um arquivo só o deixa de fora: nunca lança. Devolve `[{ caminho, texto }]`.
+ */
+export function lerArquivosRastreados(pasta) {
+  let saida = ''
+  try {
+    saida = execFileSync('git', ['-c', 'core.quotepath=off', 'ls-files'], { cwd: pasta, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  } catch {
+    return []
+  }
+  const lidos = []
+  for (const linha of saida.split('\n')) {
+    const rel = norm(linha)
+    if (!rel || !EXTENSOES_BUSCADAS.some((e) => rel.toLowerCase().endsWith(e))) continue
+    try {
+      const abs = join(pasta, rel)
+      if (statSync(abs).size > TAMANHO_MAXIMO_DO_ARQUIVO_BUSCADO) continue
+      lidos.push({ caminho: rel, texto: readFileSync(abs, 'utf8') })
+    } catch {
+      /* apagado na árvore ou ilegível: fica de fora */
+    }
+  }
+  return lidos
+}
+
 /**
  * Junta tudo para a lista de caminhos mudados e devolve os problemas (vazio = ok). `lerAntes(caminho)` devolve o texto anterior
  * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado)` recebe o caminho como veio no
  * texto: quem chama decide onde procurar. `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
+ * `lerArquivosDoRepositorio` (opcional, `() => [{ caminho, texto }]`) liga a checagem dos títulos removidos que outro arquivo cita;
+ * sem ele essa checagem não roda.
  */
-export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe }) {
+export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois, existe, lerArquivosDoRepositorio }) {
   void raiz
   const problemas = []
+  // Lê o repositório no máximo uma vez por conferência, e só se algum título sumiu de fato.
+  let lidos = null
+  const lerTudoUmaVez = () => (lidos ??= lerArquivosDoRepositorio())
   const prefixo = norm(prefixoIA).replace(/\/+$/, '')
   for (const caminho of mudados ?? []) {
     const rel = norm(caminho)
@@ -111,6 +199,13 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
     const quebrados = ponteirosNovosQuebrados({ antes, depois, existe })
     if (quebrados.length) {
       problemas.push(`${rel} cita caminho que não existe: ${quebrados.map((q) => `\`${q}\``).join(', ')}. Confira com Glob/Grep e corrija ou tire a citação.`)
+    }
+    // 16/11: título removido ou renomeado que outro arquivo cita (ponteiro quebrado na base da verdade, que o agente não escreve).
+    if (lerArquivosDoRepositorio && antes != null && rel.toLowerCase().endsWith('.md')) {
+      const citados = titulosSumidosCitados({ titulos: titulosQueSumiram({ antes, depois }), arquivoMudado: rel, lerArquivosDoRepositorio: lerTudoUmaVez })
+      for (const c of citados) {
+        problemas.push(`o título "${c.titulo}" de ${rel} é citado em ${c.caminho}:${c.linha} e deixou de existir: mantenha esse título (você pode juntar o conteúdo nele) ou não remova o item.`)
+      }
     }
   }
   return problemas

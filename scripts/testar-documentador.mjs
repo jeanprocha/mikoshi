@@ -532,6 +532,62 @@ await verificar('(12) 15/11: ARMADILHAS.md que já tinha 300 linhas e a sessão 
   }
 })
 
+// 16/11 (tarefa 22549 da REIN): o título fundido que `docs/infra/publicacao.md` citava. O repositório do cenário passa a ter o título
+// no ARMADILHAS e a citação num documento que o agente não escreve.
+const TITULO_CITADO = 'API dá 500 em tudo depois de mexer em pasta ou link do servidor'
+const ARMADILHAS_COM_TITULO = `# Armadilhas\n\n## ${TITULO_CITADO}\n\nLimpe o cache.\n`
+function cenarioComTituloCitado() {
+  const c = montarCenario()
+  writeFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), ARMADILHAS_COM_TITULO, 'utf8')
+  mkdirSync(join(c.repo, 'docs', 'infra'), { recursive: true })
+  writeFileSync(join(c.repo, 'docs', 'infra', 'publicacao.md'), `# Publicação\n\nveja a armadilha "${TITULO_CITADO}" em docs/.IA/ARMADILHAS.md\n`, 'utf8')
+  g(c.repo, ['add', '.'])
+  g(c.repo, ['commit', '-q', '-m', 'armadilha e citação'])
+  g(c.repo, ['push', '-q', 'origin', c.base])
+  return c
+}
+
+await verificar('(13) 16/11: a sessão remove um título que outro arquivo cita → a conferência recusa → a segunda sessão restaura o título → commit', async () => {
+  const c = cenarioComTituloCitado()
+  try {
+    let vez = 0
+    const prompts = []
+    const rodarSessao = async (args) => {
+      vez++
+      prompts.push(args.prompt)
+      const texto = vez === 1 ? '# Armadilhas\n\n## Cache fundido\n\nLimpe o cache.\n' : `# Armadilhas\n\n## ${TITULO_CITADO}\n\nLimpe o cache. Fundido aqui.\n`
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), texto, 'utf8')
+      return { resultado: 'ok\n\nNão documentei: nada', custoUsd: 0.05 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(vez === 2 && prompts[1].includes(`o título "${TITULO_CITADO}"`) && prompts[1].includes('docs/infra/publicacao.md:3') && prompts[1].includes('deixou de existir'), `a segunda sessão recebe o problema:\n${prompts[1]}`)
+    const ev = c.eventos.find((e) => e.event === 'documentacao')
+    assert(ev && /^[0-9a-f]{7,}$/.test(ev.commit) && !c.eventos.some((e) => e.event === 'documentador-erro') && g(c.repo, ['rev-list', '--count', 'HEAD']) === '3', `commit depois da correção: ${JSON.stringify(c.eventos)}`)
+    assert(readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').includes(`## ${TITULO_CITADO}`), 'o título voltou')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(14) 16/11: a segunda sessão também deixa o título citado de fora → nada commitado, tudo desfeito e guardado como pendente', async () => {
+  const c = cenarioComTituloCitado()
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n## Cache fundido\n\nLimpe o cache.\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 2, `duas sessões: ${chamadas.length}`)
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && erro.mensagem.includes(TITULO_CITADO) && erro.mensagem.includes('docs/infra/publicacao.md:3') && erro.problemas?.length === 1, `documentador-erro cita o título: ${JSON.stringify(c.eventos)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentacao'), 'sem evento documentacao')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2' && g(c.repo, ['status', '--porcelain']) === '' && readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').replace(/\r\n/g, '\n') === ARMADILHAS_COM_TITULO, 'nenhum commit e o arquivo voltou ao que era')
+    const pendente = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pendente.includes('Cache fundido') && pendente.includes('conferência das bases'), 'o que ela escreveu ficou guardado')
+  } finally {
+    c.limpar()
+  }
+})
+
 await verificar('(12b) 15/11: ADR aceita reescrita e ponteiro novo quebrado são recusados; ponteiro que existe e só o Status mudando passam', async () => {
   const c = montarCenario()
   try {
