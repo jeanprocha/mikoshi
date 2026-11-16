@@ -500,6 +500,18 @@ export function apelidoDaAtividade(cabecalho, slug) {
 /** 15/11: o teto da mensagem que vai ao chat do projeto — uma sessão de memória não precisa de mais, e a fila não é lugar de relatório. */
 export const TETO_DO_RECADO_AO_PROJETO = 6000
 
+/**
+ * 16/11: `encerradaSemCodigo` do `atividade.json` (a prova derrubou o plano; não há merge nem diff) normalizado, ou `null` se não vale:
+ * só conta objeto com `motivo` não vazio — um campo vazio ou de outro tipo não pode calar a documentação de uma atividade comum. Pura.
+ */
+export function encerradaSemCodigoDe(ativ) {
+  const e = ativ?.encerradaSemCodigo
+  if (!e || typeof e !== 'object' || Array.isArray(e)) return null
+  const motivo = typeof e.motivo === 'string' ? e.motivo.trim() : ''
+  if (!motivo) return null
+  return { triagem: typeof e.triagem === 'string' ? e.triagem : '', motivo, evidencia: typeof e.evidencia === 'string' ? e.evidencia.trim() : '', fases: Array.isArray(e.fases) ? e.fases : [], em: typeof e.em === 'string' ? e.em : '' }
+}
+
 /** `observacoes/recado-ao-chat.md` (uma seção `### <repositório>` com `- item` por repositório, marcadores `<!-- … -->`) vira `[{ repositorio, itens }]`. Pura. */
 export function recadosDoArquivo(texto) {
   const secoes = []
@@ -533,13 +545,17 @@ export function pendenciasDoArquivo(texto) {
  * ponte do chat tratá-la como "não é o Jean"; a primeira linha repete isso em palavras porque o modelo lê o texto, não o campo.
  * Passou de `TETO_DO_RECADO_AO_PROJETO`: corta os itens do fim (recado primeiro, sobras depois) e diz quantos ficaram de fora. Pura.
  */
-export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias = [], pastaDaAtividade = '', teto = TETO_DO_RECADO_AO_PROJETO }) {
+export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias = [], pastaDaAtividade = '', teto = TETO_DO_RECADO_AO_PROJETO, encerradaSemCodigo = null }) {
+  // 16/11: o bloco do encerramento (o que a prova descobriu) é o recado principal e nunca é cortado por tamanho — o motivo e a evidência já vêm
+  // limitados pela plataforma (800 e 1500); quem cede ao teto são as pendências e o recado, item a item.
+  const bloco = encerradaSemCodigo ? `Encerrada sem código\nMotivo: ${encerradaSemCodigo.motivo}${encerradaSemCodigo.evidencia ? `\nEvidência: ${encerradaSemCodigo.evidencia}` : ''}` : ''
   const itens = []
   for (const s of recado) for (const i of s.itens) itens.push({ bloco: 'recado', repositorio: s.repositorio, linha: `- ${i}` })
   for (const p of pendencias) itens.push({ bloco: 'sobras', linha: `- ${p.titulo}${p.motivo ? ` — ${p.motivo.replace(/\s+/g, ' ').slice(0, 200)}` : ''}` })
   const montar = (quantos) => {
     const mostrados = itens.slice(0, quantos)
-    const partes = [`Aviso do acompanhamento: a atividade "${titulo || slug}" concluiu. Esta mensagem vem da Mikoshi, não do Jean.`]
+    const partes = [`Aviso do acompanhamento: a atividade "${titulo || slug}" ${encerradaSemCodigo ? 'foi encerrada sem código' : 'concluiu'}. Esta mensagem vem da Mikoshi, não do Jean.`]
+    if (bloco) partes.push(bloco)
     const doRecado = mostrados.filter((i) => i.bloco === 'recado')
     if (doRecado.length) {
       const linhas = []
@@ -691,6 +707,25 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
   /** O arquivo onde vai o patch do que foi recusado/abortado: o de sempre, ou o do ensaio (ver `ARQUIVO_RECUSADO_DO_ENSAIO`). */
   function arquivoDoPatch() {
     return ensaioAtual ? ARQUIVO_RECUSADO_DO_ENSAIO : ARQUIVO_PENDENTE
+  }
+
+  /** 16/11: a atividade encerrada sem código da pasta (ver `encerradaSemCodigoDe`), ou `null` — também sem atividade.json legível. */
+  function semCodigoDaPasta(pasta) {
+    try {
+      return encerradaSemCodigoDe(JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')))
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * 16/11: sem merge não há diff nem nota para documentar — uma sessão de modelo aqui gastaria dinheiro para não achar nada, e commitar
+   * "documentação" de código que não existe contaminaria a base. Fica só o rastro no histórico e o evento; o recado ao chat (o que a prova
+   * descobriu) sai à parte, em `entregarRecadoAoProjeto`.
+   */
+  function registrarSemCodigo(dados, e) {
+    anotarNoHistorico(dados, 'sem código', ['A atividade foi encerrada sem código (a prova derrubou o plano), por isso não houve passada de documentação.', '', `Motivo: ${e.motivo}`])
+    emitir?.({ event: 'documentador-sem-codigo', slug: dados?.slug ?? null, triagem: e.triagem })
   }
 
   function pulou(dados, repositorio, motivo, extra = {}) {
@@ -1103,6 +1138,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
   async function processarUmaConclusao(dados) {
     const pasta = pastaDaAtividade(dados)
     if (!pasta) throw new Error(`sem pasta para a atividade ${dados?.slug ?? '?'} (nem em atividades/ nem em backlog/)`)
+    const semCodigo = semCodigoDaPasta(pasta)
+    if (semCodigo) return registrarSemCodigo(dados, semCodigo)
     // 15/11 (rodada 3 da REIN): rodada de teste não mergeia nem faz push — o documentador commitaria e empurraria na base do cliente.
     try {
       if (JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))?.teste) {
@@ -1192,25 +1229,27 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       const recado = recadosDoArquivo(lerTexto(join('observacoes', 'recado-ao-chat.md')))
       const pendencias = pendenciasDoArquivo(lerTexto('pendencias.json'))
       const nRecado = recado.reduce((n, s) => n + s.itens.length, 0)
+      // 16/11: encerrada sem código não tem `recado-ao-chat.md`, mas o que a prova descobriu é justamente o que o chat precisa guardar.
+      const semCodigo = encerradaSemCodigoDe(ativ)
       evento = { ...evento, apelido, recado: nRecado, pendencias: pendencias.length }
       // 15/11 (ensaio): nada vai à fila do chat do projeto. O texto que SERIA entregue é montado (mesmo numa rodada de teste, que hoje sai sem
       // montar) e guardado em `observacoes/recado-ensaio.md`, para quem avalia o ensaio ver a mensagem que o chat receberia. Sem recado e sem
       // sobras não há arquivo, mas o evento sai com as contagens em zero.
       if (ensaioAtual) {
-        if (nRecado || pendencias.length) {
-          const textoDoEnsaio = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta })
+        if (nRecado || pendencias.length || semCodigo) {
+          const textoDoEnsaio = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo })
           mkdirSync(join(pasta, 'observacoes'), { recursive: true })
           writeFileSync(join(pasta, 'observacoes', 'recado-ensaio.md'), textoDoEnsaio, 'utf8')
         }
         return emitir?.({ ...evento, motivo: 'ensaio' })
       }
-      if (!nRecado && !pendencias.length) return // nada a dizer: nada é entregue e nem evento sai
+      if (!nRecado && !pendencias.length && !semCodigo) return // nada a dizer: nada é entregue e nem evento sai
       if (ativ.teste) return emitir?.({ ...evento, motivo: 'rodada de teste' }) // rodada de teste não mexe na memória de verdade do projeto
       const marca = join(pasta, 'observacoes', 'recado-entregue.json')
       if (existsSync(marca)) return emitir?.({ ...evento, motivo: 'já entregue' })
       const pastaConversas = pastaDasConversas ?? [join(home, 'mikoshi-ponte', 'conversas'), join(homedir(), 'mikoshi-ponte', 'conversas')].find((p) => existsSync(p)) ?? join(home, 'mikoshi-ponte', 'conversas')
       if (!existsSync(join(pastaConversas, apelido))) return emitir?.({ ...evento, motivo: `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um` })
-      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta })
+      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo })
       appendFileSync(join(pastaConversas, apelido, 'entrada.jsonl'), `${JSON.stringify({ em: agora().toISOString(), texto, origem: 'acompanhamento' })}\n`, 'utf8')
       mkdirSync(join(pasta, 'observacoes'), { recursive: true })
       writeFileSync(marca, `${JSON.stringify({ em: agora().toISOString(), tamanho: texto.length })}\n`, 'utf8')
@@ -1276,6 +1315,14 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           ativ = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')) ?? {}
         } catch {
           /* sem atividade.json legível: vale o slug */
+        }
+        // 16/11: encerrada sem código também não tem passada em ensaio (não há o que mergear na cópia); o resultado diz por quê.
+        const semCodigo = encerradaSemCodigoDe(ativ)
+        if (semCodigo) {
+          registrarSemCodigo(dados, semCodigo)
+          for (const r of lista) anotar(r.nome, { estado: 'nada', motivo: 'encerrada sem código: não há passada de documentação' })
+          entregarRecadoAoProjeto(dados)
+          return resultado
         }
         const caminho = join(pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR)
         const texto = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''

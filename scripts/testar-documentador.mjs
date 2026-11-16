@@ -1222,5 +1222,135 @@ await verificar('(39) 15/11 sem `ensaio` nada muda: a promessa resolve undefined
   }
 })
 
+// ---- 16/11: atividade encerrada sem código (a prova derrubou o plano): sem passada, com recado ao chat ------------------------------
+const SEM_CODIGO = { triagem: 'triagem-1', motivo: 'o campo já existe no legado; o plano parte de uma premissa falsa', evidencia: 'provas/legado-campo.md: a coluna obsfiscal existe desde 2021', fases: [1, 2], em: '2026-11-16T10:00:00.000Z' }
+/** Marca a atividade do cenário (já preparada por `prepararRecado`) como encerrada sem código. */
+function encerrarSemCodigo(c, extra = {}) {
+  const caminho = join(c.pasta, 'atividade.json')
+  writeFileSync(caminho, JSON.stringify({ ...JSON.parse(readFileSync(caminho, 'utf8')), encerradaSemCodigo: { ...SEM_CODIGO, ...extra } }), 'utf8')
+}
+
+await verificar('(40) 16/11: encerrada sem código não abre sessão nem commita: a linha entra no histórico e sai o evento documentador-sem-codigo', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c)
+    encerrarSemCodigo(c)
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- algo\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: () => true })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 0, 'nenhuma sessão de modelo')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.remoto, ['rev-list', '--count', 'develop']) === '1', 'nenhum commit nem push')
+    const historico = readFileSync(join(c.pasta, 'historico.md'), 'utf8')
+    assert(historico.includes('encerrada sem código') && historico.includes('não houve passada de documentação'), `histórico:\n${historico}`)
+    const ev = c.eventos.find((e) => e.event === 'documentador-sem-codigo')
+    assert(ev && ev.slug === c.slug && ev.triagem === 'triagem-1', `evento: ${JSON.stringify(ev)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentacao' || e.event === 'documentador-erro'), `sem documentação nem erro: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(41) 16/11: o recado leva o bloco "Encerrada sem código" (motivo e evidência) e as pendências, mesmo sem recado-ao-chat.md; a segunda chamada não entrega de novo', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { recado: false })
+    encerrarSemCodigo(c)
+    const d = p.abrir()
+    await d.aoConcluir({ slug: c.slug })
+    const fila = p.fila()
+    assert(fila.length === 1 && fila[0].origem === 'acompanhamento', `uma linha: ${JSON.stringify(fila)}`)
+    const t = fila[0].texto
+    assert(t.includes('foi encerrada sem código') && t.includes('Encerrada sem código') && t.includes(`Motivo: ${SEM_CODIGO.motivo}`) && t.includes(`Evidência: ${SEM_CODIGO.evidencia}`), `bloco: ${t}`)
+    assert(t.includes('Sobras da atividade') && t.includes('- Doc do CEP — xxx') && !t.includes('Recado da atividade'), `pendências: ${t}`)
+    assert(existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')) && p.subidas.length === 1, 'marca gravada e chat subido')
+    await d.aoConcluir({ slug: c.slug })
+    assert(p.fila().length === 1 && p.subidas.length === 1, 'segunda chamada não entrega de novo')
+    assert(c.eventos.some((e) => e.event === 'recado-ao-projeto' && e.motivo === 'já entregue'), 'a segunda diz que já entregou')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(42) 16/11: encerrada sem código sem pendências nem recado também entrega (o motivo é o recado); em rodada de teste ou sem chat nada vai à fila', async () => {
+  const c1 = montarCenario()
+  try {
+    const p = prepararRecado(c1, { recado: false, pendencias: false })
+    encerrarSemCodigo(c1)
+    await p.abrir().aoConcluir({ slug: c1.slug })
+    assert(p.fila().length === 1 && p.fila()[0].texto.includes(SEM_CODIGO.motivo), 'só o bloco do encerramento entrega')
+  } finally {
+    c1.limpar()
+  }
+  const c2 = montarCenario()
+  try {
+    const p = prepararRecado(c2, { teste: true })
+    encerrarSemCodigo(c2)
+    await p.abrir().aoConcluir({ slug: c2.slug })
+    assert(p.fila().length === 0 && !existsSync(join(c2.pasta, 'observacoes', 'recado-entregue.json')), 'rodada de teste: nada na fila')
+    assert(c2.eventos.some((e) => e.event === 'recado-ao-projeto' && e.motivo === 'rodada de teste'), `motivo: ${JSON.stringify(c2.eventos)}`)
+  } finally {
+    c2.limpar()
+  }
+  const c3 = montarCenario()
+  try {
+    const p = prepararRecado(c3, { conversa: false })
+    encerrarSemCodigo(c3)
+    await p.abrir().aoConcluir({ slug: c3.slug })
+    assert(!existsSync(join(p.conversas, 'lab')) && p.subidas.length === 0 && c3.eventos.some((e) => e.event === 'recado-ao-projeto' && String(e.motivo).includes('nunca teve chat')), 'sem chat: nada na fila')
+  } finally {
+    c3.limpar()
+  }
+})
+
+await verificar('(43) 16/11: textoDoRecadoAoProjeto sem o parâmetro novo devolve o texto de sempre; com ele o bloco vem antes e o teto corta as pendências, não o bloco', () => {
+  const base = { slug: 's', titulo: 'T', recado: [{ repositorio: 'R', itens: ['um'] }], pendencias: [{ titulo: 'P', motivo: 'm' }], pastaDaAtividade: '/p' }
+  const antigo = [
+    'Aviso do acompanhamento: a atividade "T" concluiu. Esta mensagem vem da Mikoshi, não do Jean.',
+    'Recado da atividade\nRepositório R:\n- um',
+    'Sobras da atividade\n- P — m',
+    ['O que fazer: guarde na memória do projeto só o que vale para as próximas atividades e ainda não está lá. Fato de ambiente ou de massa de teste vira nota com data e fonte; sobra sem decisão vai para `pendencia.md`. Não repita o que já está registrado, não abra cartão e não peça decisão ao Jean por causa deste aviso.', 'Responda com UMA linha dizendo o que guardou.', 'Detalhe, se quiser: /p (observacoes/recado-ao-chat.md e pendencias.json).'].join('\n')
+  ].join('\n\n')
+  assert(textoDoRecadoAoProjeto(base) === antigo, `texto mudou:\n${textoDoRecadoAoProjeto(base)}`)
+  assert(textoDoRecadoAoProjeto({ ...base, encerradaSemCodigo: null }) === antigo, 'null é o mesmo que ausente')
+  const com = textoDoRecadoAoProjeto({ ...base, encerradaSemCodigo: SEM_CODIGO })
+  assert(com.indexOf('Encerrada sem código') < com.indexOf('Recado da atividade') && com.includes('foi encerrada sem código'), `ordem: ${com}`)
+  const muitas = Array.from({ length: 40 }, (_, i) => ({ titulo: `Pendência ${i}`, motivo: 'y'.repeat(190) }))
+  const cortado = textoDoRecadoAoProjeto({ ...base, pendencias: muitas, encerradaSemCodigo: SEM_CODIGO })
+  assert(cortado.length <= 6000 && cortado.includes(SEM_CODIGO.motivo) && cortado.includes(SEM_CODIGO.evidencia) && cortado.includes('ficaram de fora por tamanho'), `teto: ${cortado.length}`)
+})
+
+await verificar('(44) 16/11: em ensaio a encerrada sem código não roda a passada: repositórios em "nada" com motivo, e o texto do recado vai para recado-ensaio.md', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c)
+    encerrarSemCodigo(c)
+    const e = montarEnsaio(c)
+    const { rodarSessao, chamadas } = sessaoPorRepositorio({})
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'jean', pastaDasConversas: p.conversas, subirChat: () => true })
+    const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    assert(chamadas.length === 0 && r.repositorios.length === 2 && r.repositorios.every((x) => x.estado === 'nada' && x.motivo.includes('encerrada sem código')), `resultado: ${JSON.stringify(r)}`)
+    assert(p.fila().length === 0 && readFileSync(join(c.pasta, 'observacoes', 'recado-ensaio.md'), 'utf8').includes(SEM_CODIGO.motivo), 'recado só no arquivo do ensaio')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(45) 16/11: atividade comum, ou com encerradaSemCodigo vazio/inválido, continua rodando a passada', async () => {
+  for (const extra of [null, { motivo: '   ' }, { motivo: 7 }]) {
+    const c = montarCenario()
+    try {
+      const p = prepararRecado(c)
+      if (extra) encerrarSemCodigo(c, extra)
+      const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- algo\n' })
+      const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: () => true })
+      await d.aoConcluir({ slug: c.slug })
+      assert(chamadas.length === 1 && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2' && !c.eventos.some((e) => e.event === 'documentador-sem-codigo'), `passada normal (${JSON.stringify(extra)})`)
+      if (extra) assert(!p.fila()[0].texto.includes('Encerrada sem código'), 'sem bloco')
+    } finally {
+      c.limpar()
+    }
+  }
+})
+
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
 process.exit(falhou ? 1 : 0)
