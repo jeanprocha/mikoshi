@@ -407,6 +407,53 @@ console.log('\n(8) a guarda da raiz: o rmSync da limpeza nunca atinge outra cois
   ok('o marcador existe durante o ensaio (a falsa e as cópias nascem dentro de uma raiz marcada)', true)
 }
 
+console.log('\n(9) o diff do documentador sobrevive à limpeza (documentador-ensaio-<Repo>.diff)')
+{
+  const r = await rodarEnsaio()
+  const pastas = [r.atividade, r.regua]
+  const nomes = ['documentador-ensaio-Ctrle7Api.diff', 'documentador-ensaio-Ctrle7Web.diff']
+  const commitApi = r.relatorio.documentador.repositorios.find((d) => d.nome === 'Ctrle7Api').commit
+  ok('o documentador commitou na cópia: o .diff de cada repositório aparece NAS DUAS pastas, com o conteúdo do commit (stat + patch)', pastas.every((p) => nomes.every((n) => existsSync(join(p, n)))) && readFileSync(join(r.regua, nomes[0]), 'utf8').includes('docs/.IA/README.md') && readFileSync(join(r.regua, nomes[0]), 'utf8').includes(commitApi) && readFileSync(join(r.atividade, nomes[1]), 'utf8').includes('+ensaio'))
+  const json = JSON.parse(readFileSync(join(r.regua, 'ensaio.json'), 'utf8'))
+  ok('o ensaio.json ganha documentador.repositorios[].diff com o nome do arquivo, e o ENSAIO.md o cita', json.documentador.repositorios.map((d) => d.diff).join() === nomes.join() && readFileSync(join(r.regua, 'ENSAIO.md'), 'utf8').includes(nomes[0]))
+  ok('a cópia já foi apagada (o diff é o que sobrou) e nada deu erro', !existsSync(r.raiz) && r.relatorio.erros.length === 0)
+
+  const nada = await rodarEnsaio({ documentador: async (d) => ({ ensaio: true, slug: d.slug, tetoEstourado: false, repositorios: d.ensaio.repositorios.map((x) => ({ nome: x.nome, estado: 'nada' })) }) })
+  ok('documentador devolve "nada": nenhum .diff e nenhum campo diff', !readdirSync(nada.regua).some((n) => n.endsWith('.diff')) && !readdirSync(nada.atividade).some((n) => n.endsWith('.diff')) && nada.relatorio.documentador.repositorios.every((d) => d.diff === undefined))
+
+  // sem commit na resposta, mas com arquivos e o HEAD da cópia à frente do merge: git diff <merge>..HEAD
+  const semCommit = await rodarEnsaio({
+    documentador: async (d) => {
+      const repos = []
+      for (const x of d.ensaio.repositorios) {
+        escrever(x.pasta, { 'docs/.IA/novo.md': 'sem commit na resposta\n' })
+        git(x.pasta, 'add', '-A')
+        git(x.pasta, '-c', 'user.name=D', '-c', 'user.email=d@d.invalid', 'commit', '-q', '-m', 'docs')
+        repos.push({ nome: x.nome, estado: 'escrito', arquivos: ['docs/.IA/novo.md'] })
+      }
+      return { ensaio: true, slug: d.slug, tetoEstourado: false, repositorios: repos }
+    }
+  })
+  ok('sem `commit` mas com arquivos e HEAD à frente: usa git diff <sha do merge>..HEAD', existsSync(join(semCommit.regua, nomes[0])) && readFileSync(join(semCommit.regua, nomes[0]), 'utf8').includes('+sem commit na resposta') && semCommit.relatorio.documentador.repositorios[0].diff === nomes[0])
+
+  // diff gigante: cortado em 400 KB com a linha dizendo
+  const grande = await rodarEnsaio({
+    documentador: async (d) => {
+      const x = d.ensaio.repositorios[0]
+      escrever(x.pasta, { 'docs/.IA/enorme.md': `${'linha de texto longa para encher o diff\n'.repeat(15000)}` })
+      git(x.pasta, 'add', '-A')
+      git(x.pasta, '-c', 'user.name=D', '-c', 'user.email=d@d.invalid', 'commit', '-q', '-m', 'docs enorme')
+      return { ensaio: true, slug: d.slug, tetoEstourado: false, repositorios: [{ nome: x.nome, estado: 'escrito', commit: git(x.pasta, 'rev-parse', 'HEAD') }] }
+    }
+  })
+  const enorme = readFileSync(join(grande.regua, nomes[0]), 'utf8')
+  ok('diff acima de 400 KB: cortado, com uma linha dizendo que cortou', Buffer.byteLength(enorme) < 400 * 1024 + 300 && enorme.includes('diff cortado em 400 KB'))
+
+  // commit que a cópia não conhece: vira linha em erros, sem derrubar
+  const ruim = await rodarEnsaio({ documentador: async (d) => ({ ensaio: true, slug: d.slug, tetoEstourado: false, repositorios: [{ nome: 'Ctrle7Api', estado: 'escrito', commit: 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef' }] }) })
+  ok('falha ao ler o diff vira linha em `erros`, sem diff e sem derrubar o ensaio', ruim.relatorio.erros.some((e) => e.includes('diff do documentador')) && ruim.relatorio.documentador.repositorios[0].diff === undefined && ruim.relatorio.limpeza.apagado === true && existsSync(join(ruim.regua, 'ensaio.json')))
+}
+
 rmSync(T, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} casos passaram`)
 process.exit(falhas ? 1 : 0)

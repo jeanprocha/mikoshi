@@ -54,7 +54,7 @@ export type RelatorioDoEnsaio = {
   em: string
   merge: { ok: boolean; repositorios: MergeadoDoEnsaio[]; ms: number }
   publicacoes: PublicacaoDoEnsaio[]
-  documentador: { rodou: boolean; motivo?: string; tetoEstourado: boolean; repositorios: Array<{ nome: string; estado: string; commit?: string | null; arquivos?: string[]; custoUsd?: number; motivo?: string }>; ms: number }
+  documentador: { rodou: boolean; motivo?: string; tetoEstourado: boolean; repositorios: Array<{ nome: string; estado: string; commit?: string | null; arquivos?: string[]; custoUsd?: number; motivo?: string; diff?: string }>; ms: number }
   limpeza: { apagado: boolean; motivo?: string }
   tetoEstourado: boolean
   erros: string[]
@@ -764,6 +764,13 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
           if (guarda) clearTimeout(guarda)
         }
       }
+      // O commit do documentador na cópia morre com a limpeza e o diff dele é o único lugar para ler o que o agente escreveria na base de
+      // conhecimento: guarda-se ANTES de apagar (15/11, pedido da sessão do documentador). Falha vira linha em `erros`.
+      try {
+        guardarDiffsDoDocumentador({ relatorio, copias: mapaDeCopias, git, pastas: entrada.pastasDoRelatorio, erro })
+      } catch (err) {
+        erro(`não consegui guardar o diff do documentador: ${String((err as Error)?.message ?? err)}`)
+      }
       emitir({ event: 'documentador-de-ensaio', repositorios: relatorio.documentador.repositorios.map(({ nome, estado }) => ({ nome, estado })), tetoEstourado: relatorio.documentador.tetoEstourado, rodou: relatorio.documentador.rodou, ...(relatorio.documentador.motivo ? { motivo: relatorio.documentador.motivo } : {}), ms: relatorio.documentador.ms })
     } else if (!relatorio.merge.ok) {
       relatorio.documentador = { rodou: false, motivo: 'o merge de ensaio não entrou: o ensaio parou antes da publicação e do documentador', tetoEstourado: false, repositorios: [], ms: 0 }
@@ -784,6 +791,53 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
     gravarRelatorioDoEnsaio(entrada.pastasDoRelatorio, relatorio, erro, emitir)
   }
   return relatorio
+}
+
+export const TETO_DO_DIFF_BYTES = 400 * 1024
+
+/**
+ * Para cada repositório que o documentador ESCREVEU na cópia (`commit` ou `arquivos`), lê o diff (`git show --stat --patch <commit>`; sem commit mas com
+ * o HEAD à frente do merge, `git diff <sha do merge>..HEAD`) e grava `documentador-ensaio-<Repo>.diff` em cada pasta do relatório, cortado em 400 KB.
+ * Põe o nome do arquivo em `documentador.repositorios[].diff`. Nunca lança: cada falha vira linha em `erros`.
+ */
+export function guardarDiffsDoDocumentador(a: { relatorio: RelatorioDoEnsaio; copias: Readonly<Record<string, string>>; git: Git; pastas: readonly string[]; erro: (t: string) => void }): void {
+  for (const r of a.relatorio.documentador.repositorios) {
+    const copia = a.copias[r.nome]
+    if (!copia || !(r.commit || r.arquivos?.length)) continue
+    try {
+      const shaDoMerge = a.relatorio.merge.repositorios.find((m) => m.nome === r.nome)?.sha
+      let saida: { ok: boolean; saida: string } | null = null
+      if (r.commit) saida = a.git(copia, ['show', '--stat', '--patch', r.commit])
+      else {
+        const cabeca = a.git(copia, ['rev-parse', 'HEAD'])
+        if (shaDoMerge && cabeca.ok && cabeca.saida.split('\n')[0] !== shaDoMerge) saida = a.git(copia, ['diff', `${shaDoMerge}..HEAD`])
+      }
+      if (!saida) continue
+      if (!saida.ok || !saida.saida.trim()) {
+        a.erro(`não consegui ler o diff do documentador em ${r.nome}: ${saida.saida.split('\n')[0] || 'saída vazia'}`)
+        continue
+      }
+      let texto = saida.saida
+      if (Buffer.byteLength(texto) > TETO_DO_DIFF_BYTES) texto = `${Buffer.from(texto).subarray(0, TETO_DO_DIFF_BYTES).toString('utf8')}
+
+[... diff cortado em ${TETO_DO_DIFF_BYTES / 1024} KB pelo ensaio ...]`
+      const nome = `documentador-ensaio-${r.nome.replace(/[^\w.-]/g, '_')}.diff`
+      let gravou = 0
+      for (const pasta of a.pastas) {
+        try {
+          mkdirSync(pasta, { recursive: true })
+          writeFileSync(join(pasta, nome), `${texto}
+`, 'utf8')
+          gravou += 1
+        } catch (err) {
+          a.erro(`não consegui gravar ${nome} em ${pasta}: ${String((err as Error)?.message ?? err)}`)
+        }
+      }
+      if (gravou) r.diff = nome
+    } catch (err) {
+      a.erro(`diff do documentador em ${r.nome}: ${String((err as Error)?.message ?? err)}`)
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -810,7 +864,7 @@ export function textoDoEnsaio(r: RelatorioDoEnsaio): string {
   }
   L.push('', '## O documentador', '')
   if (!r.documentador.rodou) L.push(`- não rodou — ${r.documentador.motivo ?? '?'}`)
-  for (const d of r.documentador.repositorios) L.push(`- ${d.nome}: ${d.estado}${d.commit ? ` (commit \`${String(d.commit).slice(0, 7)}\`)` : ''}${d.arquivos?.length ? `, ${d.arquivos.length} arquivo(s)` : ''}${d.motivo ? ` — ${d.motivo}` : ''}`)
+  for (const d of r.documentador.repositorios) L.push(`- ${d.nome}: ${d.estado}${d.commit ? ` (commit \`${String(d.commit).slice(0, 7)}\`)` : ''}${d.arquivos?.length ? `, ${d.arquivos.length} arquivo(s)` : ''}${d.motivo ? ` — ${d.motivo}` : ''}${d.diff ? ` — diff em \`${d.diff}\`` : ''}`)
   if (r.documentador.tetoEstourado) L.push('- teto estourado')
   if (r.erros.length) L.push('', '## Erros', '', ...r.erros.map((e) => `- ${e}`))
   return `${L.join('\n')}\n`
