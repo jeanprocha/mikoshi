@@ -74,7 +74,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
 import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -137,6 +137,7 @@ import {
   relatoDeDuvida,
   ehDuvidaDoDev,
   textoDaRespostaAoDev,
+  respostaDispensaOTeste,
   tetoDeImpasseMs,
   textoDoImpasse,
   type ImpassePersistido
@@ -153,6 +154,8 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   checagensEstaticasRapidas,
   medidasDaUltimaVerificacao,
+  medidasDeAreaDaUltimaVerificacao,
+  testesDeAreaRapidos,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
   blocoDaEvidenciaDaProvaParaODev,
@@ -1723,6 +1726,8 @@ function rodarExecutor(
     pastaDaAtividade?: string
     /** 15/11: aborta a sessão (mata o filho e rejeita) — o teto de tempo da decisão de documentação da base da verdade. */
     sinal?: AbortSignal
+    /** 15/11 (rodada 6, achado 7): a volta da verificação com 2+ vermelhos ganha os tetos maiores do impasse por teste vermelho. */
+    folgaDoVermelho?: boolean
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -1844,7 +1849,7 @@ function rodarExecutor(
     // dizendo que não tem saída (`avaliarImpasse`, agentes/impasse.ts), a sessão é interrompida (sentinela) e a fase volta ao techlead com
     // `impasse` — o `fase-fim` leva `impasse: true`. O dev que PARA sozinho escrevendo "IMPASSE: …" (bloco do pedido) é marcado igual,
     // no `turno-fim`. A rede de segurança: se o `turno-fim` não vem em 30 s depois da sentinela, o filho é morto e o custo é o estimado.
-    const vigiaDeImpasse = comVigiaDeImpasse ? criarVigiaDeImpasse({ inicio: inicioDaExecucao, teto: tetoDeImpasseMs(process.env) }) : null
+    const vigiaDeImpasse = comVigiaDeImpasse ? criarVigiaDeImpasse({ inicio: inicioDaExecucao, teto: tetoDeImpasseMs(process.env), folga: extra.folgaDoVermelho === true }) : null
     const fecharPorImpasseForcado = (): void => {
       if (finalizado || !impasse) return
       const custo = estimarCustoUsd(modelo, usoDaExecucao)
@@ -1864,7 +1869,7 @@ function rodarExecutor(
         if (finalizado || impasse) return
         const d = vigiaDeImpasse.avaliar()
         if (!d.impasse || !d.motivo) return
-        impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round(d.semEscritaMs / 60_000)), motivo: d.motivo, narracao: vigiaDeImpasse.narracao() }
+        impasse = { em: new Date().toISOString(), minutos: Math.max(1, Math.round(d.semEscritaMs / 60_000)), motivo: d.motivo, narracao: vigiaDeImpasse.narracao(), ...(d.vermelho ? { vermelho: d.vermelho } : {}) }
         opts.emitir({ event: 'impasse', ator, modelo, ...extrasEco, motivo: d.motivo, minutos: impasse.minutos, narracao: impasse.narracao.slice(0, 300) })
         try {
           writeFileSync(sentinelaDoImpasse, '', 'utf8')
@@ -8991,7 +8996,7 @@ export function criarFerramentasArquiteta(
     comparada: ReturnType<typeof fecharVerificacao>
     r: RespostaDoDev
     podeVoltar: boolean
-    chamarODev: (pedido: string, sessao: string) => Promise<RespostaDoDev>
+    chamarODev: (pedido: string, sessao: string, folga?: boolean) => Promise<RespostaDoDev>
     modelo: string
     motivo: string
     antesReaproveitado: boolean
@@ -9006,7 +9011,9 @@ export function criarFerramentasArquiteta(
       voltas += 1
       opts.emitir({ event: 'verificacao-devolvida-ao-dev', numero: p.numero, volta: voltas, comandos: alvos.map((a) => a.comando) })
       atividades.registrarVerificacaoDevolvida(p.numero, voltas, alvos.map((a) => a.comando))
-      const daVolta = await p.chamarODev(pedidoDaVoltaDaVerificacao(alvos, depois, voltas), r.sessionId)
+      // 15/11 (rodada 6, achado 7): 2+ comandos ou 2+ testes vermelhos para consertar: o impasse por vermelho ganha os tetos maiores.
+      const nVermelhos = alvos.reduce((t, a) => t + Math.max(1, depois.find((d) => d.comando === a.comando)?.vermelhos?.length ?? 0), 0)
+      const daVolta = await p.chamarODev(pedidoDaVoltaDaVerificacao(alvos, depois, voltas), r.sessionId, alvos.length > 1 || nVermelhos > 1)
       atividades.somarCusto(daVolta.custoUsd)
       atividades.gravarSessaoExecutor(daVolta.sessionId)
       atividades.gravarSessionIdDaFase(p.numero, daVolta.sessionId, p.modelo, p.motivo)
@@ -9171,7 +9178,9 @@ export function criarFerramentasArquiteta(
     const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
     // 15/11 (1.3): tipos, lint e format rápidos (até 30 s na última verificação, ou sem medida) são do dev também; suíte e build seguem do harness.
     const checagensDoDev = checagensEstaticasRapidas(comandosDeVerificacao, medidasDaUltimaVerificacao(join(atividade.pasta, 'fases')))
-    const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev)
+    // 15/11 (rodada 6, achado 4): o teste da área medido em até 30 s na última verificação também entra na lista do dev.
+    const areasDoDev = comandosDeVerificacao.length ? testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividade.pasta, 'fases'))) : []
+    const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev, areasDoDev)
     const pedidoComPadroes = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
     // PENDENCIAS-V3 1.33 (BH): o bloco "Impasse" — parar em 10 min com o fato e as alternativas, em vez de provar a impossibilidade por horas.
     const pedidoBase = repoDaFase?.somenteLeitura === true ? pedidoComPadroes : `${pedidoComPadroes.trimEnd()}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
@@ -9209,7 +9218,7 @@ export function criarFerramentasArquiteta(
     const daTentativaAnterior = blocoDaTentativaAnterior(join(atividade.pasta, 'fases'), fase)
     if (daTentativaAnterior) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${daTentativaAnterior}`
     // 08/11: na retomada o dev já tem o pacote no histórico; o pedido é só a resposta do techlead.
-    if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta, retomada.daReprovacao === true)
+    if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta, retomada.daReprovacao === true, faseSemTeste ? undefined : (montagem?.montado ?? fase.teste))
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
     gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor }, retomada ? 'resposta' : undefined)
 
@@ -9268,7 +9277,7 @@ export function criarFerramentasArquiteta(
     try {
       // 15/11 (1.2): a chamada do dev vira função — a volta da verificação retoma a MESMA sessão com outro pedido, e o resto (cwd, envelope,
       // provas) tem de ser idêntico ao da primeira.
-      const chamarODev = (pedido: string, sessao: string | null) => rodarExecutor(
+      const chamarODev = (pedido: string, sessao: string | null, folga = false) => rodarExecutor(
         opts,
         pedido,
         systemPrompt,
@@ -9294,7 +9303,8 @@ export function criarFerramentasArquiteta(
           }),
           // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
           pastaDaAtividade: atividade.pasta,
-          valoresDoTeste: valoresParaConferir(fase)
+          valoresDoTeste: valoresParaConferir(fase),
+          ...(folga ? { folgaDoVermelho: true } : {})
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -9367,11 +9377,14 @@ export function criarFerramentasArquiteta(
       let linhaDasAreas = ''
       // 15/11 (ambiente por atividade, etapa 2): o ensaio de API começa AGORA (o dev acabou; o reinício do ambiente anda junto com as áreas e
       // os comandos abaixo) e é esperado depois deles. Vermelho dele é falha nova, como a dos comandos.
-      const faseDoEnsaio = atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase
+      // 15/11 (rodada 6, achado 9): "a fase mexeu em código?" sai do que a árvore mudou DESDE O INÍCIO DA FASE (foto de antes, gravada na primeira
+      // volta, × a de agora), e não só da lista `arquivosTocados` gravada: ela só é gravada depois do pacote, e uma volta anterior em DÚVIDA, sem
+      // editar nada, a deixou `[]`; a volta que alterou 12 arquivos de código da Api ouviu "só mexeu em teste". Sem foto, vale a lista gravada.
+      const fotoDepois = mapaDaFase && fotoAntes ? fotoDaArvoreDeTrabalho(pastaDaFase) : null
+      const faseDoEnsaio = faseComOsArquivosDaFaseInteira(atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase, fotoAntes && fotoDepois ? arquivosMudadosEntreFotos(fotoAntes, fotoDepois) : null)
       const temRotasDeEnsaio = rotasDoEnsaioDaFase(faseDoEnsaio.comoProvar).length > 0
       const ensaioEmCurso = ensaioDaFaseDaVerificacao(opts, atividade, faseDoEnsaio)
       if (mapaDaFase) {
-        const fotoDepois = fotoAntes ? fotoDaArvoreDeTrabalho(pastaDaFase) : null
         if (!fotoAntes || !fotoDepois) linhaDasAreas = '(áreas do mapa de testes: sem a foto da árvore de antes ou de depois do dev, não deu para saber o que a fase tocou; nada a rodar.)'
         else {
           const plano = areasDaFaseParaRodar(mapaDaFase, arquivosMudadosEntreFotos(fotoAntes, fotoDepois), extrasDoAmbiente, pastaDaFase)
@@ -10716,7 +10729,7 @@ export function criarFerramentasArquiteta(
           // Avaliação de 30/10 (C5): para o techlead o relato do dev volta resumido (o inteiro está em fases/fase-N.resumo.md).
           const relatoDoDev = doTechlead ? resumirRelatoDoDev(r.resultado, numero) : r.resultado
           return texto(
-            `${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse && ehDuvidaDoDev(r.impasse) ? `(Fase ${numero} parada com DÚVIDA do dev: responda com executar_fase ${numero} e \`resposta_ao_dev\` — não julgue esta volta; se a resposta é decisão de desenho fora do plano, pedir_triagem.)` : r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+            `${resposta_ao_dev && respostaDispensaOTeste(resposta_ao_dev) ? 'Atenção: a resposta dispensa o teste da fase; o dev vai entregar sem rodar. O teste continua obrigatório: a linha fixa do pacote diz isso ao dev.\n\n' : ''}${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse && ehDuvidaDoDev(r.impasse) ? `(Fase ${numero} parada com DÚVIDA do dev: responda com executar_fase ${numero} e \`resposta_ao_dev\` — não julgue esta volta; se a resposta é decisão de desenho fora do plano, pedir_triagem.)` : r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
               'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
           )
         }
@@ -10971,7 +10984,7 @@ export function criarFerramentasArquiteta(
             const linha = linhaDoComandoDaMaquina(extrasParalela, montagemParalela?.montado ? `\`${montagemParalela.montado}\`` : f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             // 15/11 (1.3): as mesmas checagens estáticas rápidas do pacote do dev em série.
-            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()))
+            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()), atividadeAtiva && comandosDaParalela(f).length ? testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases'))) : [])
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
@@ -10983,7 +10996,7 @@ export function criarFerramentasArquiteta(
             return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${jaDecidido}${daProva}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
           // 15/11 (1.2): a chamada do dev da fase paralela vira função — a volta da verificação retoma a MESMA sessão (resume) pelo mesmo caminho.
-          const chamarODevDaParalela = (i: number, pedido: string, systemPrompt: string, sessao: string | null): Promise<RespostaDoDev> => {
+          const chamarODevDaParalela = (i: number, pedido: string, systemPrompt: string, sessao: string | null, folga = false): Promise<RespostaDoDev> => {
             const p = preparadas[i]
             return rodarExecutor(
               opts,
@@ -10993,7 +11006,7 @@ export function criarFerramentasArquiteta(
               sessao,
               false,
               // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase) },
+              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase), ...(folga ? { folgaDoVermelho: true } : {}) },
               branchBase
             )
           }
@@ -11041,7 +11054,7 @@ export function criarFerramentasArquiteta(
                 comparada: comparada0,
                 r: saida.value,
                 podeVoltar: !p.fase.medicao && !p.fase.so_comentario && !saida.value.impasse && !!saida.value.sessionId,
-                chamarODev: (pedido, sessao) => chamarODevDaParalela(i, pedido, sistemasParalelos[i], sessao),
+                chamarODev: (pedido, sessao, folga) => chamarODevDaParalela(i, pedido, sistemasParalelos[i], sessao, folga),
                 modelo: resolvidos[i].modelo,
                 motivo: resolvidos[i].motivo,
                 antesReaproveitado: false

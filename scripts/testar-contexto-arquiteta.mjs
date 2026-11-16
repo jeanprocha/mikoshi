@@ -131,8 +131,9 @@ console.log('\n1) O que a plataforma mudou desde a última atividade do projeto'
   const recentes = [...reais].sort((x, y) => y.quando - x.quando).slice(0, 8)
   const rotulosLidos = new Set(recentes.map((e) => e.rotulo))
   const bruto = readFileSync(join(process.cwd(), 'ponte', 'mudancas-da-plataforma.md'), 'utf8').replace(/<!--[\s\S]*?-->/g, '')
+  // 16/11: entradas com a MESMA hora (três agentes gravaram às 22:20 de 15/11) casam pelo rótulo e passam de 8 quando o corte cai no meio do empate: vale 8 ou mais.
   const linhasPorEntrada = [...bruto.matchAll(/^## (\S+ \S+)\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)].filter((m) => rotulosLidos.has(m[1])).map((m) => [m[1], m[2].trim().split('\n').length])
-  ok('as 8 entradas mais recentes (as que a Arquiteta recebe) têm de 1 a 3 linhas', linhasPorEntrada.length === 8 && linhasPorEntrada.every(([, n]) => n >= 1 && n <= 3), JSON.stringify(linhasPorEntrada))
+  ok('as 8 entradas mais recentes (as que a Arquiteta recebe) têm de 1 a 3 linhas', linhasPorEntrada.length >= 8 && linhasPorEntrada.every(([, n]) => n >= 1 && n <= 3), JSON.stringify(linhasPorEntrada))
   ok('...e nenhuma passa de 450 caracteres (o bloco cortaria a frase no meio)', recentes.every((e) => e.texto.length <= 450 && !e.texto.endsWith('…')), JSON.stringify(recentes.map((e) => [e.rotulo, e.texto.length])))
   ok('entrada longa demais é cortada (o bloco é lido em toda sessão)', (() => {
     writeFileSync(join(base, 'mudancas-da-plataforma.md'), entrada('2026-10-21 13:20', 'x'.repeat(2000)))

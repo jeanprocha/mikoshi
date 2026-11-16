@@ -45,7 +45,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 // 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
 // removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
-import { comandoCasaComDeclarado, criarGuardaDeConteineres, escolherTextoFinalDoTurno, gravarProvaDeTeste, temFormaDeVeredito } from './provas-e-conteineres.mjs'
+import { comandoCasaComDeclarado, comandoRodaTesteDeclarado, criarGuardaDeConteineres, escolherTextoDaParadaDoDev, escolherTextoFinalDoTurno, gravarProvaDeTeste, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } from './provas-e-conteineres.mjs'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
@@ -598,7 +598,8 @@ function hookDoEnvelope() {
  * casos — a resposta final virou "Continuo parado na DÚVIDA anterior…", e a plataforma tratou a volta como fase entregue.
  */
 let ultimaFalaDoDev = ''
-const RE_PARADA_DE_PROPOSITO = /^\s*[*_`]*\s*(?:D[ÚU]VIDA|IMPASSE)\b/
+// A regra (`RE_PARADA_DE_PROPOSITO`) mora em `provas-e-conteineres.mjs`: a mesma serve à escolha do texto final do turno do dev.
+let ultimaParadaDeProposito = ''
 
 function hookDoRastro() {
   let vezes = 0
@@ -780,11 +781,15 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       // `parar-sem-review.sh` não cobra review do executor (quem revisa é o revisor da ponte).
       // 15/11 (avaliação de 14/11, item A1): a sessão só de leitura (revisor, observador) não sobe contêiner, então o contêiner vivo que o hook
       // de parada do repositório (`nada-rodando.sh`) vê é sempre de OUTRA sessão — a suíte inteira roda em paralelo ao review final. Sem isto o
-      // hook bloqueava o fim do revisor e o veredito se perdia. O executor (dev) continua sem a variável: o contêiner dele é dele.
+      // hook bloqueava o fim do revisor e o veredito se perdia.
+      // 15/11 (rodada 6 da REIN, noite): o executor TAMBÉM leva a variável. Com o ambiente por atividade, a Api do preview (`mikoshi-preview-<pid>-<ts>`,
+      // imagem php85 do projeto) fica de pé durante as fases de código, e o `nada-rodando.sh` casa pelo prefixo da imagem: todo dev esbarrava no
+      // bloqueio, e a mensagem ("docker rm -f <nome>") o empurrava a derrubar o ambiente da atividade (o Haiku da fase 3 recusou; outro poderia obedecer).
+      // O contêiner que a SESSÃO do dev cria segue limpo pelo `guardaDeConteineres` (só os da janela das chamadas dele; nunca `mikoshi-preview-*` / `ctrle7-copia-*`).
       env: {
         ...process.env,
         MIKOSHI_SESSAO: papel === 'observador' || papel === 'observador-po' ? 'observador' : somenteLeitura ? 'revisor' : 'executor',
-        ...(somenteLeitura || papel === 'observador' || papel === 'observador-po' ? { NADA_RODANDO_SEM_DOCKER: '1' } : {})
+        NADA_RODANDO_SEM_DOCKER: '1'
       },
       permissionMode: 'default',
       canUseTool,
@@ -859,6 +864,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
         if (bloco.type === 'text' && bloco.text) {
           ultimaNarracao = bloco.text
           ultimaFalaDoDev = bloco.text
+          if (RE_PARADA_DE_PROPOSITO.test(bloco.text)) ultimaParadaDeProposito = bloco.text
           if (sessaoDeLeitura && temFormaDeVeredito(bloco.text)) ultimoComFormaDeVeredito = bloco.text
           enviar({ event: 'texto', texto: bloco.text })
         } else if (bloco.type === 'tool_use') {
@@ -866,7 +872,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
           inicioPorToolUseId.set(bloco.id, Date.now())
           if (provas && bloco.name === 'Bash' && typeof bloco.input?.command === 'string') {
             const comando = bloco.input.command
-            const ehTeste = comandoCasaComDeclarado(comando, provas.comandos)
+            const ehTeste = comandoRodaTesteDeclarado(comando, provas.comandos)
             if (ehTeste) testePorToolUseId.set(bloco.id, comando)
             // A janela de hora de um possível contêiner: qualquer Bash com docker, e o teste declarado mesmo sem a palavra.
             if (ehTeste || /\bdocker\b/.test(comando)) guardaDeConteineres?.abrirChamada(bloco.id)
@@ -948,6 +954,12 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       const escolhido = escolherTextoFinalDoTurno({ textoFinal: resultadoTexto, ultimoComForma: ultimoComFormaDeVeredito, somenteLeitura: sessaoDeLeitura, subtype })
       resultadoTexto = escolhido.resultado
       resultadoFinalDescartado = escolhido.resultadoFinalDescartado
+      // 15/11 (rodada 6, achado 3): a DÚVIDA/IMPASSE do dev não é trocada pela resposta ao gancho de parada.
+      const daParada = escolherTextoDaParadaDoDev({ textoFinal: resultadoTexto, ultimaParada: ultimaParadaDeProposito, somenteLeitura: sessaoDeLeitura, subtype })
+      if (daParada.resultadoFinalDescartado !== undefined) {
+        resultadoTexto = daParada.resultado
+        resultadoFinalDescartado = daParada.resultadoFinalDescartado
+      }
     }
   }
 

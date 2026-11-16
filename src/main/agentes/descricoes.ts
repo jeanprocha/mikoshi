@@ -125,10 +125,17 @@ export const TETOS_DOS_AGENTES = {
   intervaloDoImpasseMs: 30_000,
   /**
    * 08/11 (6.4 da REIN, fase 7): o teste da fase ficou vermelho no minuto 4 e o dev passou 12 min e ~70 chamadas investigando o porquê
-   * (código de biblioteca em node_modules, script de prova, console.log) em vez de devolver a dúvida ao techlead. Depois de um teste
-   * vermelho, este tanto de chamadas sem um verde interrompe a sessão como DÚVIDA. Uma fase inteira normal usa 15 a 30.
+   * (código de biblioteca em node_modules, script de prova, console.log) em vez de devolver a dúvida ao techlead.
+   * 15/11 (rodada 6 da REIN, achado 7): o contador de 12 chamadas, que só zerava num verde, cortou o dev da fase 3 a 59 s do primeiro teste,
+   * no meio do conserto de 4 suítes vermelhas. Agora o corte é por execuções vermelhas seguidas sem a contagem de falhas cair, ou por
+   * chamadas sem rodar teste depois de um vermelho; rodar o teste zera as chamadas. Na volta da verificação com 2+ vermelhos, os tetos maiores.
    */
-  chamadasDoDevAposVermelho: 12,
+  vermelhosSeguidosDoDev: 4,
+  /** Quando a saída do teste não deixa ler a contagem de falhas, vale um a mais. */
+  vermelhosSeguidosSemContagem: 5,
+  chamadasSemTesteAposVermelho: 25,
+  vermelhosSeguidosNaVolta: 6,
+  chamadasSemTesteNaVolta: 40,
   /** 08/11: a resposta do techlead à dúvida do dev (`executar_fase.resposta_ao_dev`): uma decisão, não uma instrução nova. */
   respostaAoDev: 1200,
   /**

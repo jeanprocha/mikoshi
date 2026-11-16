@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 00:08
+Techlead: `resposta_ao_dev` que dispensa o teste ("não rode", "não precisa executar o teste") volta com aviso; o pacote do dev repete o comando do teste e proíbe tocar `mikoshi-preview-*`/`ctrle7-copia-*`. DÚVIDA/IMPASSE do dev não é trocada pela resposta ao gancho de parada. Dev: teste de ÁREA medido em até 30 s entra nas checagens que ele roda uma vez.
+
+## 2026-11-15 23:51
+Dev: o gancho de parada do repositório (`nada-rodando.sh`) não bloqueia mais o fim da sessão por contêiner de OUTRO dono (a Api do ambiente da atividade fica de pé); nunca derrube `mikoshi-preview-*` nem `ctrle7-copia-*`. Techlead: `julgar_fase` ok numa prova que teve correção e tem fase de código pendente dependendo dela avisa para conferir a `instrucao` dessas fases antes de rodar.
+
 ## 2026-11-15 22:52
 Falha NOVA da verificação (tipos, lint, format, `excecoes:contar`, área do mapa) volta ao dev na MESMA sessão antes do pacote chegar ao techlead: até 2 voltas por tentativa, sem tentativa nova; depois segue como antes. O ensaio de API, o dev parado em dúvida/impasse e a falha que já existia não voltam. O pacote já vem com a verificação refeita.
 
@@ -513,3 +519,6 @@ Fase de ambiente em curso de que outra depende: `executar_fase` dela diz "CUMPRA
 
 ## 2026-11-15 22:19
 Ensaio de API: com o ambiente na primeira subida da atividade (banco montando, nunca ficou de pé) a linha sai na hora, sem a espera de 180 s: "ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação". A primeira subida tem teto de 12 min (reinício, 6), dito no motivo do caiu. Fechar o ambiente mata também o que ainda sobe e só diz derrubado depois de conferir.
+
+## 2026-11-16 00:17
+Dev cortado por teste vermelho: agora só depois de 4 execuções vermelhas seguidas sem a contagem de falhas cair (5 sem contagem) ou 25 chamadas sem rodar teste; rodar o teste zera a conta. Na volta da verificação com 2+ vermelhos, 6 e 40. O executar_fase traz o motivo e a cauda do último teste vermelho, não a fala do dev. O ensaio decide "mexeu em código?" pelo que a fase mudou até agora.

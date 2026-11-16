@@ -186,7 +186,7 @@ console.log('\n6. a costura com ponte-trabalho.mjs (SDK falso + docker falso)')
     join(ponte, 'provas-e-conteineres.mjs'),
     `import { readFileSync, writeFileSync, appendFileSync } from 'node:fs'
 import * as real from ${JSON.stringify(real)}
-export const { comandoCasaComDeclarado, gravarProvaDeTeste, escolherTextoFinalDoTurno, temFormaDeVeredito } = real
+export const { comandoCasaComDeclarado, comandoRodaTesteDeclarado, gravarProvaDeTeste, escolherTextoFinalDoTurno, escolherTextoDaParadaDoDev, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } = real
 const ESTADO = ${JSON.stringify(join(dir, 'docker-estado.json'))}
 const LOG = ${JSON.stringify(join(dir, 'docker-log.txt'))}
 const utc = (ms) => { const d = new Date(ms); const p = (n) => String(n).padStart(2, '0'); return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' + p(d.getUTCHours()) + ':' + p(d.getUTCMinutes()) + ':' + p(d.getUTCSeconds()) + ' +0000 UTC' }

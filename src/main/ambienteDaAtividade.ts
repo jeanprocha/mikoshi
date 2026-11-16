@@ -120,6 +120,15 @@ export function faseDisparaAmbiente(
 }
 
 /**
+ * 15/11 (rodada 6, achado 9): a fase com a lista de arquivos que ELA mudou desde que começou (foto de antes × a de agora) somada à gravada nas
+ * voltas anteriores. `mudados` `null` (sem foto): a fase como está. Lista vazia nos dois lados continua sendo "não mexeu".
+ */
+export function faseComOsArquivosDaFaseInteira<F extends { arquivosTocados?: string[] }>(fase: F, mudados: readonly string[] | null): F {
+  if (!mudados) return fase
+  return { ...fase, arquivosTocados: [...new Set([...(fase.arquivosTocados ?? []), ...mudados])] }
+}
+
+/**
  * 15/11 (rodada 3 da REIN, item 3): por que a fase NÃO dispara o ambiente, ou `null` se dispara. São dois motivos, e o texto único antigo
  * ("não é de código num repositório que o ambiente cobre") saiu para a fase 3 da Api, coberta, numa volta em que o dev só escreveu o teste:
  * o repositório era coberto, o que faltava era código.

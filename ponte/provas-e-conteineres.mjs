@@ -24,8 +24,13 @@ import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { join } from 'path'
 
-/** Contêineres que a Mikoshi mantém parados de propósito — nunca removidos, qualquer que seja a hora. */
-const PADRAO_DO_QUE_FICA = /^mikoshi-manter-/
+/**
+ * Contêineres que a Mikoshi mantém de propósito — nunca removidos, qualquer que seja a hora.
+ * 15/11 (rodada 6 da REIN): `mikoshi-preview-*` e `ctrle7-copia-*` (inclui a cópia guardada, de nome fixo) são o AMBIENTE DA ATIVIDADE: nascem da
+ * plataforma (`preview.ts`), usam a mesma imagem php85 do teste e podem subir ou reiniciar dentro da janela de uma chamada do dev. Só a derrubada
+ * da plataforma (`derrubarPreview`) os remove; o guarda de sessão jamais.
+ */
+const PADRAO_DO_QUE_FICA = /^(?:mikoshi-manter-|mikoshi-preview-|ctrle7-copia-)/
 
 /** O docker só informa a criação em segundos: a folga cobre o arredondamento para baixo e o relógio do daemon. */
 const FOLGA_ANTES_MS = 1500
@@ -205,4 +210,44 @@ export function temFormaDeVeredito(texto) {
 export function escolherTextoFinalDoTurno({ textoFinal, ultimoComForma, somenteLeitura, subtype }) {
   if (!somenteLeitura || subtype !== 'success' || !ultimoComForma || temFormaDeVeredito(textoFinal)) return { resultado: textoFinal }
   return { resultado: ultimoComForma, resultadoFinalDescartado: String(textoFinal ?? '').slice(0, 300) }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 15/11 (rodada 6 da REIN, achado 3): a DÚVIDA do dev que a resposta ao gancho de parada engoliu.
+// O dev escreveu a DÚVIDA de verdade (qual corpo o segundo PUT leva, opções A, B e C); o hook de parada do repositório o segurou, e o turno FINAL
+// foi a resposta ao gancho ("Não encerrei o contêiner…"). O `result` do SDK é o ÚLTIMO texto: o `fase-fim` levou essa frase como se fosse a dúvida
+// e o techlead recebeu a pergunta errada. Mesmo mecanismo do veredito do revisor (`escolherTextoFinalDoTurno`), para a sessão de escrita.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O texto começa por "DÚVIDA" ou "IMPASSE" (o dev parou de propósito, sem entregar). Mesma regra do gancho de rastro da ponte. */
+export const RE_PARADA_DE_PROPOSITO = /^\s*[*_`]*\s*(?:D[ÚU]VIDA|IMPASSE)\b/
+
+/**
+ * Que texto vai no `resultado` do `turno-fim` da sessão de ESCRITA (dev): se o texto final não tem a forma de DÚVIDA/IMPASSE e uma mensagem
+ * anterior da sessão tem, vale a anterior, com uma linha do texto final. Só no fim normal (`success`); sessão de leitura não passa por aqui.
+ */
+export function escolherTextoDaParadaDoDev({ textoFinal, ultimaParada, somenteLeitura, subtype }) {
+  if (somenteLeitura || subtype !== 'success' || !ultimaParada || RE_PARADA_DE_PROPOSITO.test(String(textoFinal ?? ''))) return { resultado: textoFinal }
+  const resumo = String(textoFinal ?? '').replace(/\s+/g, ' ').trim().slice(0, 300)
+  return { resultado: `${ultimaParada}\n\n(Texto final do turno, resposta ao gancho de parada: ${resumo})`, resultadoFinalDescartado: String(textoFinal ?? '').slice(0, 300) }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 15/11 (rodada 6 da REIN, achado 5): o evento `prova-de-teste` gravou como prova um `grep -rln` e dois `python3 - <<EOF` de edição.
+// Casar "contém o comando declarado" deixa passar o comando que só CITA o teste (texto de busca, corpo de heredoc de edição). A prova é a saída de
+// quem RODA o teste: o primeiro comando da linha (depois de `cd x &&`, variável de ambiente, `time`) não pode ser de leitura/edição, e heredoc não é prova.
+// ---------------------------------------------------------------------------------------------------------------------
+
+const NAO_RODA_TESTE = new Set(['grep', 'egrep', 'fgrep', 'rg', 'python', 'python3', 'cat', 'sed', 'awk', 'echo', 'printf', 'ls', 'find', 'head', 'tail', 'wc', 'git', 'cp', 'mv', 'rm', 'mkdir', 'touch', 'tee', 'diff', 'sort', 'jq', 'node -e'])
+
+/** O comando RODA um teste declarado (e não só o cita)? `comandoCasaComDeclarado` + o primeiro comando não é de leitura/edição + sem heredoc. */
+export function comandoRodaTesteDeclarado(comando, declarados) {
+  if (!comandoCasaComDeclarado(comando, declarados)) return false
+  const c = normalizar(comando)
+  if (/<<-?\s*['"]?\w+/.test(c)) return false
+  const semPrefixos = c.replace(/^(?:cd\s+\S+\s*(?:&&|;)\s*)+/, '').replace(/^(?:[A-Za-z_]\w*=\S*\s+)+/, '').replace(/^time\s+/, '')
+  const primeiro = semPrefixos.split(/\s+/)[0] ?? ''
+  const base = primeiro.split('/').pop() ?? ''
+  if (semPrefixos.startsWith('node -e')) return false
+  return !NAO_RODA_TESTE.has(base)
 }

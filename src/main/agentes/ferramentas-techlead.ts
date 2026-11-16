@@ -284,6 +284,31 @@ export type GanchosDoJulgamento = {
   testesDaArea?: (fase: Fase) => string[]
 }
 
+/**
+ * 15/11 (rodada 6 da REIN, achado 2): a prova (fase de ambiente) que fecha `ok` DEPOIS de uma fase de correção (origem techlead ou triagem, criada depois
+ * do plano) mudou em relação ao plano: o legado devolveu 422, a correção trocou o corpo da prova, e a instrução da fase de código que depende dela seguiu
+ * dizendo o corpo velho. A evidência que o dev recebe (o envelope completo) contradiz a instrução e ele para em DÚVIDA (fase 3 da rodada 6, aos 80 s).
+ * Só texto: não recusa nada. Devolve '' quando não há o que avisar.
+ *
+ * "Ligada": a própria fase é a correção, ou a correção depende dela, ou ela depende da correção. "Dependem": fases de código ainda não `ok`
+ * que dependem da prova ou de uma correção ligada (a correção ligada e as fases de ambiente ficam de fora).
+ */
+export function avisoDaProvaQueMudou(fases: ReadonlyArray<Pick<Fase, 'numero' | 'tipo' | 'origem' | 'depende' | 'estado' | 'documentacao'>>, numero: number): string {
+  const prova = fases.find((f) => f.numero === numero)
+  if (!prova || prova.tipo !== 'ambiente') return ''
+  const ehCorrecao = (f: Pick<Fase, 'origem'>): boolean => f.origem === 'techlead' || f.origem === 'triagem'
+  const ligadas = fases.filter((f) => f.numero !== numero && ehCorrecao(f) && ((f.depende ?? []).includes(numero) || (prova.depende ?? []).includes(f.numero)))
+  if (!ehCorrecao(prova) && !ligadas.length) return ''
+  const origens = new Set([numero, ...ligadas.map((f) => f.numero)])
+  // A prova corrigida pelo techlead (fase 5) tem a prova original (fase 2) como dependência: quem dependia da original depende, no fundo, desta.
+  if (ehCorrecao(prova)) for (const d of prova.depende ?? []) if (fases.find((f) => f.numero === d)?.tipo === 'ambiente') origens.add(d)
+  const dependentes = fases.filter((f) => f.estado !== 'ok' && f.tipo !== 'ambiente' && f.documentacao !== true && !origens.has(f.numero) && (f.depende ?? []).some((d) => origens.has(d)))
+  if (!dependentes.length) return ''
+  const lista = dependentes.map((f) => f.numero)
+  const quem = lista.length === 1 ? `a fase ${lista[0]} depende dela` : `as fases ${lista.slice(0, -1).join(', ')} e ${lista[lista.length - 1]} dependem dela`
+  return `Atenção: a prova mudou em relação ao plano (fase ${numero}): ${quem}. Antes de rodar, confira a instrução delas contra a evidência e passe a instrução corrigida em executar_fase (\`instrucao\`), ou a evidência vai contradizer o plano e o dev para em DÚVIDA.`
+}
+
 export function julgarFase(
   ctx: ContextoDeAgentes,
   args: {
@@ -581,6 +606,10 @@ export function julgarFase(
     if (depois) partes.push(depois.trim())
     if (avisoDaVerificacao) partes.push(avisoDaVerificacao)
     if (avisoDoCasoMovido) partes.push(avisoDoCasoMovido)
+    {
+      const aviso = avisoDaProvaQueMudou(ctx.atividades.obterAtiva()?.fases ?? [], numero)
+      if (aviso) partes.push(aviso)
+    }
     const agora = ctx.atividades.obterAtiva()
     if (agora?.fases.every((f) => f.estado === 'ok')) {
       partes.push(
@@ -2679,6 +2708,36 @@ export function checagensEstaticasRapidas(comandos: readonly string[], medidasMs
   })
 }
 
+/**
+ * 15/11 (rodada 6 da REIN, achado 4): o teste da ÁREA (o comando que a verificação roda pelo mapa de testes, `resultados[].area`), quando a última medida
+ * foi de até 30 s, também é do dev: na rodada 6 o teste da área do Web (19 s) falhou DEPOIS da entrega e custou uma volta de 57 s. Sem medida, não entra
+ * (a área muda com os arquivos tocados; sem número não há como saber se é rápida). Suíte inteira e build nunca são "área", então nunca entram por aqui.
+ */
+export function testesDeAreaRapidos(medidasDeArea: ReadonlyMap<string, number>): string[] {
+  return [...medidasDeArea].filter(([, ms]) => ms <= TETO_DA_CHECAGEM_DO_DEV_MS).map(([comando]) => comando)
+}
+
+/** O `ms` dos comandos de ÁREA da verificação mais recente que mediu algum (`resultados[].area` preenchido). Sem pasta/arquivo, vazio. */
+export function medidasDeAreaDaUltimaVerificacao(pastaFases: string): Map<string, number> {
+  const medidas = new Map<string, number>()
+  try {
+    const arquivos = readdirSync(pastaFases)
+      .filter((n) => /^verificacao-fase-\d+\.depois\.json$/.test(n))
+      .map((n) => ({ n, em: statSync(join(pastaFases, n)).mtimeMs }))
+      .sort((a, b) => b.em - a.em)
+    for (const { n } of arquivos) {
+      const lido = JSON.parse(readFileSync(join(pastaFases, n), 'utf8')) as { resultados?: { comando?: string; ms?: number; area?: string }[] }
+      const daArea = (lido.resultados ?? []).filter((r) => r.comando && r.area && typeof r.ms === 'number')
+      if (!daArea.length) continue
+      for (const r of daArea) if (!medidas.has(r.comando as string)) medidas.set(r.comando as string, r.ms as number)
+      break
+    }
+  } catch {
+    // sem medida: nenhuma área entra
+  }
+  return medidas
+}
+
 /** O `ms` de cada comando na verificação mais recente que o mediu (`fases/verificacao-fase-N.depois.json`, o arquivo mais novo primeiro). Sem pasta/arquivo, vazio. */
 export function medidasDaUltimaVerificacao(pastaFases: string): Map<string, number> {
   const medidas = new Map<string, number>()
@@ -2702,8 +2761,11 @@ export function blocoDePadroesEVerificacaoParaODev(
   padroes: readonly string[] | undefined,
   comandosDeVerificacao: readonly string[],
   /** 15/11 (1.3): as checagens estáticas rápidas (`checagensEstaticasRapidas`) que o dev roda uma vez antes de dizer pronto. */
-  checagensDoDev: readonly string[] = []
+  checagensDoDev: readonly string[] = [],
+  /** 15/11 (rodada 6, achado 4): o teste da ÁREA rápido (`testesDeAreaRapidos`) também é do dev. */
+  areasDoDev: readonly string[] = []
 ): string {
+  const doDev = [...checagensDoDev, ...areasDoDev]
   const partes: string[] = []
   const reais = padroesDeFato(padroes)
   if (reais.length)
@@ -2717,10 +2779,11 @@ export function blocoDePadroesEVerificacaoParaODev(
   // (R4: vue-tsc 3 vezes). A suíte, o build e os testes de área continuam do harness.
   if (comandosDeVerificacao.length)
     partes.push(
-      (checagensDoDev.length
-        ? `Antes de dizer pronto, rode UMA vez cada checagem do projeto (rápidas) e corrija o que ela apontar:\n${checagensDoDev.map((c) => `- \`${c}\``).join('\n')}\nlint e format também podem ir SÓ nos arquivos que você tocou (ex.: \`npx eslint <arquivos>\`). `
+      (doDev.length
+        ? `Antes de dizer pronto, rode UMA vez cada checagem do projeto (rápidas) e corrija o que ela apontar:\n${doDev.map((c) => `- \`${c}\``).join('\n')}\nlint e format também podem ir SÓ nos arquivos que você tocou (ex.: \`npx eslint <arquivos>\`). `
         : 'Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou (ex.: `npx eslint <arquivos>`, `npx prettier --check <arquivos>`, `./vendor/bin/pint --test <arquivos>`). ') +
-        'Suíte, build e testes de área são do harness e rodam depois de você — não os rode; uma verificação que passava e passa a falhar volta a você na mesma sessão (até 2 vezes) e depois ao techlead.'
+        (areasDoDev.length ? 'Suíte, build e os demais testes de área são do harness' : 'Suíte, build e testes de área são do harness') +
+        ' e rodam depois de você — não os rode; uma verificação que passava e passa a falhar volta a você na mesma sessão (até 2 vezes) e depois ao techlead.'
     )
   return partes.length ? `\n\n${partes.join('\n\n')}` : ''
 }

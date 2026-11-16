@@ -113,51 +113,115 @@ ok(m.intervaloDoImpasseMs(15 * MIN) === 30_000 && m.intervaloDoImpasseMs(400) ==
   ok(m.textoDoImpasse({ minutos: 15, motivo: 'sem-escrita', narracao: 'x'.repeat(2000) }).length < 1000, 'narração enorme é cortada (o texto cabe numa resposta de ferramenta)')
 }
 ok(m.relatoDeImpasse('IMPASSE: a fórmula não fecha; A) ... B) ...') && m.relatoDeImpasse('  **IMPASSE:** x') && m.relatoDeImpasse('impasse: x') && !m.relatoDeImpasse('Fiz a fase 3. Sem impasse.') && !m.relatoDeImpasse('(terminou com problema: interrompido)'), 'relatoDeImpasse: só quando o relato COMEÇA por "IMPASSE:"')
-ok(/PARE NA HORA/.test(m.BLOCO_DE_IMPASSE_DO_DEV) && m.BLOCO_DE_IMPASSE_DO_DEV.includes("'DÚVIDA: <o fato medido>; <a pergunta>; <2–3 opções, cada uma com o que muda>'") && m.BLOCO_DE_IMPASSE_DO_DEV.includes('nesta mesma sessão') && m.BLOCO_DE_IMPASSE_DO_DEV.includes('12 chamadas') && m.BLOCO_DE_IMPASSE_DO_DEV.includes('15 minutos'), 'o bloco do dev (08/11): dúvida na hora, o formato "DÚVIDA: <fato>; <pergunta>; <opções>", e os dois tetos lidos das constantes')
+ok(/PARE NA HORA/.test(m.BLOCO_DE_IMPASSE_DO_DEV) && m.BLOCO_DE_IMPASSE_DO_DEV.includes("'DÚVIDA: <o fato medido>; <a pergunta>; <2–3 opções, cada uma com o que muda>'") && m.BLOCO_DE_IMPASSE_DO_DEV.includes('nesta mesma sessão') && m.BLOCO_DE_IMPASSE_DO_DEV.includes('4 execuções do teste vermelhas seguidas') && m.BLOCO_DE_IMPASSE_DO_DEV.includes('25 chamadas sem rodar teste') && m.BLOCO_DE_IMPASSE_DO_DEV.includes('15 minutos'), 'o bloco do dev (08/11): dúvida na hora, o formato "DÚVIDA: <fato>; <pergunta>; <opções>", e os dois tetos lidos das constantes')
 
 console.log('\n(5) 08/11 — o dev executa: teste vermelho conta chamadas, dúvida volta ao techlead, a resposta retoma a sessão')
 {
   const T = descricoes.TETOS_DOS_AGENTES
-  ok(T.chamadasDoDevAposVermelho === 12 && T.esforcoDoDev === 'low' && T.respostaAoDev === 1200, 'os tetos novos: 12 chamadas depois do vermelho, esforço baixo do dev, 1200 caracteres na resposta')
+  ok(T.vermelhosSeguidosDoDev === 4 && T.vermelhosSeguidosSemContagem === 5 && T.chamadasSemTesteAposVermelho === 25 && T.vermelhosSeguidosNaVolta === 6 && T.chamadasSemTesteNaVolta === 40 && T.esforcoDoDev === 'low' && T.respostaAoDev === 1200, 'os tetos (15/11): 4 vermelhos seguidos (5 sem contagem), 25 chamadas sem teste, folga 6 e 40, esforço baixo do dev, 1200 caracteres na resposta')
   ok(m.veredictoDoTeste('\u001b[2m Tests \u001b[22m \u001b[1m\u001b[31m1 failed\u001b[39m | 38 passed') === 'vermelho', 'vitest com 1 failed (com cores) é vermelho')
   ok(m.veredictoDoTeste(' Tests  39 passed (39)') === 'verde', 'vitest só com passed é verde')
   ok(m.veredictoDoTeste('FAILURES!\nTests: 10, Assertions: 20, Failures: 1.') === 'vermelho' && m.veredictoDoTeste('OK (12 tests, 30 assertions)') === 'verde', 'phpunit: FAILURES! é vermelho, OK (n tests) é verde')
   ok(m.veredictoDoTeste('Tests:    2 failed, 5 passed, 7 total') === 'vermelho' && m.veredictoDoTeste('npm ERR! missing script') === null && m.veredictoDoTeste('', true) === 'vermelho', 'jest com failed é vermelho; saída sem resumo é null; exit diferente de 0 sem resumo é vermelho')
   ok(m.RE_COMANDO_DE_TESTE.test('npm test -- src/paginas/OsNova.test.ts 2>&1 | tail -60') && m.RE_COMANDO_DE_TESTE.test('npx vitest run src/x.test.ts -t "caso"') && m.RE_COMANDO_DE_TESTE.test('docker run --rm img php artisan test --filter=X') && !m.RE_COMANDO_DE_TESTE.test('npx eslint src/a.ts') && !m.RE_COMANDO_DE_TESTE.test('grep -n test src/a.ts'), 'o que é comando de teste: npm test, vitest, artisan test; eslint e grep não')
 
-  // A fase 7 da 6.4: o teste vermelho no minuto 4 e ~70 chamadas de investigação, escrevendo console.log (o relógio sem escrita não pegava).
-  let t0 = 1_000_000
-  const v = m.criarVigiaDeImpasse({ inicio: t0, teto: 15 * 60_000 })
-  let id = 0
-  const ferr = (nome, input) => v.aoEvento({ event: 'ferramenta-inicio', toolUseId: `t${++id}`, nome, input }, (t0 += 5000))
-  const fim = (saida, extra = {}) => v.aoEvento({ event: 'ferramenta-fim', toolUseId: `t${id}`, saida, ...extra }, (t0 += 1000))
-  ferr('Read', { file_path: 'a.vue' }); fim('...')
-  ferr('Edit', { file_path: 'a.vue' }); fim('ok')
-  ferr('Bash', { command: 'npm test -- src/paginas/OsNova.test.ts 2>&1 | tail -100' }); fim('x'.repeat(4000), { cauda: ' Tests  1 failed | 38 passed (39)' })
-  ok(!v.avaliar(t0).impasse, 'logo depois do vermelho, ainda não é impasse')
-  for (let i = 0; i < 11; i++) { ferr(i % 2 ? 'Edit' : 'Bash', i % 2 ? { file_path: 'a.test.ts' } : { command: 'grep -n disabled node_modules/@vue/test-utils/dist/x.js' }); fim('...') }
-  ok(!v.avaliar(t0).impasse, '11 chamadas depois do vermelho (mesmo escrevendo arquivo) ainda seguem')
-  ferr('Bash', { command: 'sed -n 7355,7400p node_modules/@vue/test-utils/dist/vue-test-utils.cjs.js' }); fim('...')
-  const d = v.avaliar(t0)
-  ok(d.impasse && d.motivo === 'vermelho', 'a 12ª chamada sem verde para o dev: motivo "vermelho" (a cauda da saída cortada é que trouxe o "1 failed")')
+  // 15/11 (rodada 6, achado 7): o vigia do teste vermelho. Ferramentas para montar o roteiro de um dev.
+  const montar = (opcoes = {}) => {
+    let t0 = 1_000_000
+    let id = 0
+    const v = m.criarVigiaDeImpasse({ inicio: t0, teto: 15 * 60_000, ...opcoes })
+    const ferr = (nome, input) => v.aoEvento({ event: 'ferramenta-inicio', toolUseId: `t${++id}`, nome, input }, (t0 += 5000))
+    const fim = (saida, extra = {}) => v.aoEvento({ event: 'ferramenta-fim', toolUseId: `t${id}`, saida, ...extra }, (t0 += 1000))
+    const teste = (saida) => { ferr('Bash', { command: 'npm test -- src/x.test.ts 2>&1 | tail -80' }); fim(saida) }
+    return { v, ferr, fim, teste, agora: () => t0 }
+  }
 
-  const v2 = m.criarVigiaDeImpasse({ inicio: 0, teto: 15 * 60_000, chamadasAposVermelho: 3 })
-  v2.aoEvento({ event: 'ferramenta-inicio', toolUseId: 'a', nome: 'Bash', input: { command: 'npm test -- x.test.ts' } })
-  v2.aoEvento({ event: 'ferramenta-fim', toolUseId: 'a', saida: ' Tests  2 failed (2)' })
-  v2.aoEvento({ event: 'ferramenta-inicio', toolUseId: 'b', nome: 'Edit', input: { file_path: 'x.ts' } })
-  v2.aoEvento({ event: 'ferramenta-inicio', toolUseId: 'c', nome: 'Bash', input: { command: 'npm test -- x.test.ts' } })
-  v2.aoEvento({ event: 'ferramenta-fim', toolUseId: 'c', saida: ' Tests  2 passed (2)' })
-  v2.aoEvento({ event: 'ferramenta-inicio', toolUseId: 'd', nome: 'Bash', input: { command: 'npx eslint x.ts' } })
-  v2.aoEvento({ event: 'ferramenta-fim', toolUseId: 'd', saida: '3 problems (3 errors)' })
-  v2.aoEvento({ event: 'ferramenta-inicio', toolUseId: 'e', nome: 'Bash', input: { command: 'npx prettier --write x.ts' } })
-  ok(!v2.avaliar(10_000).impasse, 'o verde zera o contador; lint vermelho não liga o contador (só teste liga)')
+  {
+    // O caso da fase 3: primeiro teste vermelho e logo 4 suítes para consertar; ler e editar não pode cortar.
+    const { v, ferr, fim, teste, agora } = montar()
+    teste(' Tests  12 failed | 38 passed (50)')
+    for (let i = 0; i < 20; i++) { ferr(i % 2 ? 'Edit' : 'Read', { file_path: 'a.ts' }); fim('ok') }
+    ok(!v.avaliar(agora()).impasse, '(item 7) 20 leituras e edições depois do primeiro vermelho (antes: corte na 12ª) seguem')
+  }
+  {
+    // O dev que edita e testa 8 vezes com a contagem caindo não é cortado.
+    const { v, ferr, fim, teste, agora } = montar()
+    for (const n of [12, 10, 9, 7, 6, 4, 3, 1]) {
+      ferr('Edit', { file_path: 'a.ts' }); fim('ok')
+      teste(` Tests  ${n} failed | 38 passed`)
+    }
+    ok(!v.avaliar(agora()).impasse, '(item 7) 8 ciclos editar-e-testar com a contagem de falhas caindo não cortam')
+    teste(' Tests  38 passed (38)')
+    ok(!v.avaliar(agora()).impasse, 'o verde zera tudo')
+  }
+  {
+    // 4 vermelhos seguidos sem a contagem cair: impasse, com a cauda.
+    const { v, teste, agora } = montar()
+    teste(' Tests  3 failed | 38 passed')
+    teste(' Tests  3 failed | 38 passed')
+    teste(' Tests  4 failed | 37 passed')
+    ok(!v.avaliar(agora()).impasse, '3 vermelhos seguidos sem a contagem cair ainda seguem')
+    teste(' Tests  3 failed | 38 passed\nFAIL src/x.test.ts > caso')
+    const d = v.avaliar(agora())
+    ok(d.impasse && d.motivo === 'vermelho' && d.vermelho?.causa === 'vermelhos-seguidos' && d.vermelho.n === 4, '4 vermelhos seguidos sem a contagem cair: impasse por vermelho')
+    ok(d.vermelho.comando.includes('npm test') && d.vermelho.cauda.includes('FAIL src/x.test.ts'), '...com o comando e a cauda do último teste vermelho')
+  }
+  {
+    // Sem contagem legível na saída: 5, não 4.
+    const { v, teste, agora } = montar()
+    for (let i = 0; i < 4; i++) teste('FAIL src/x.test.ts')
+    ok(!v.avaliar(agora()).impasse, 'sem contagem legível, 4 vermelhos seguidos ainda seguem')
+    teste('FAIL src/x.test.ts')
+    ok(v.avaliar(agora()).impasse, 'sem contagem legível, o quinto vermelho seguido corta')
+    ok(m.contagemDeFalhas('Tests: 2 failed, 5 passed') === 2 && m.contagemDeFalhas('FAILURES!\nTests: 10, Assertions: 20, Failures: 3.') === 3 && m.contagemDeFalhas('FAIL x') === null, 'contagemDeFalhas: jest, phpunit, e null quando a saída não diz')
+  }
+  {
+    // 25 chamadas sem teste depois de um vermelho: o dev que só investiga.
+    const { v, ferr, fim, teste, agora } = montar()
+    teste(' Tests  1 failed | 38 passed')
+    for (let i = 0; i < 24; i++) { ferr(i % 2 ? 'Edit' : 'Grep', { file_path: 'a.ts' }); fim('...') }
+    ok(!v.avaliar(agora()).impasse, '24 chamadas sem teste depois de um vermelho ainda seguem')
+    ferr('Read', { file_path: 'b.ts' }); fim('...')
+    const d = v.avaliar(agora())
+    ok(d.impasse && d.motivo === 'vermelho' && d.vermelho?.causa === 'sem-teste' && d.vermelho.n === 25, '25 chamadas sem rodar teste depois de um vermelho: impasse')
+  }
+  {
+    // Sem vermelho nenhum, chamadas sem teste não contam (o relógio sem escrita é outro motivo).
+    const { v, ferr, fim, agora } = montar()
+    for (let i = 0; i < 60; i++) { ferr('Read', { file_path: 'a.ts' }); fim('...') }
+    ok(!v.avaliar(agora()).impasse, 'sem teste vermelho antes, 60 leituras não são impasse por vermelho')
+  }
+  {
+    // Volta da verificação com 2+ vermelhos: folga de 6 e 40.
+    const { v, teste, agora } = montar({ folga: true })
+    for (let i = 0; i < 5; i++) teste(' Tests  4 failed | 38 passed')
+    ok(!v.avaliar(agora()).impasse, 'com folga, 5 vermelhos seguidos ainda seguem')
+    teste(' Tests  4 failed | 38 passed')
+    ok(v.avaliar(agora()).impasse, 'com folga, o sexto vermelho seguido corta')
+    const w = montar({ folga: true })
+    w.teste(' Tests  4 failed')
+    for (let i = 0; i < 39; i++) { w.ferr('Read', { file_path: 'a.ts' }); w.fim('...') }
+    ok(!w.v.avaliar(w.agora()).impasse, 'com folga, 39 chamadas sem teste ainda seguem')
+    w.ferr('Read', { file_path: 'a.ts' }); w.fim('...')
+    ok(w.v.avaliar(w.agora()).impasse, 'com folga, a 40ª chamada sem teste corta')
+  }
+  {
+    // Teste de lint não conta; teste sem veredito (null) não liga o contador.
+    const { v, ferr, fim, agora } = montar()
+    ferr('Bash', { command: 'npx eslint x.ts' }); fim('3 problems (3 errors)')
+    for (let i = 0; i < 40; i++) { ferr('Read', { file_path: 'a.ts' }); fim('...') }
+    ok(!v.avaliar(agora()).impasse, 'lint vermelho não liga o contador (só teste liga)')
+  }
 
   ok(m.relatoDeDuvida('DÚVIDA: exigir enderecoSelecionadoId desabilita o botão; aplico só a guarda?; A) só a guarda B) ...') && m.relatoDeDuvida('**DUVIDA:** x') && !m.relatoDeDuvida('Fiz. Nenhuma dúvida: tudo verde.') && !m.relatoDeDuvida('IMPASSE: x'), 'relatoDeDuvida: só quando o relato COMEÇA por "DÚVIDA:"')
   ok(m.ehDuvidaDoDev({ motivo: 'duvida' }) && m.ehDuvidaDoDev({ motivo: 'vermelho' }) && !m.ehDuvidaDoDev({ motivo: 'declarado' }) && !m.ehDuvidaDoDev({ motivo: 'sem-escrita' }) && !m.ehDuvidaDoDev(undefined), 'dúvida e vermelho voltam ao techlead; impasse (declarado, sem escrita) continua indo à triagem')
   const td = m.textoDoImpasse({ minutos: 4, motivo: 'duvida', narracao: 'DÚVIDA: o botão fica desabilitado; aplico só a guarda?' })
   ok(td.startsWith('DÚVIDA do dev (depois de 4 min): DÚVIDA: o botão') && td.includes('resposta_ao_dev') && td.includes('o MESMO dev continua') && td.includes('pedir_triagem') && !td.includes('Não abra tentativa 2'), 'o texto da dúvida manda o techlead responder com resposta_ao_dev (a triagem só para desenho fora do plano)')
-  const tv = m.textoDoImpasse({ minutos: 6, motivo: 'vermelho', narracao: 'vou ler o test-utils' })
-  ok(tv.includes('o teste da fase ficou vermelho e ele passou 12 chamadas') && tv.includes('resposta_ao_dev'), 'o texto do vermelho diz o que aconteceu e manda responder do mesmo jeito')
+  const tv = m.textoDoImpasse({ minutos: 6, motivo: 'vermelho', narracao: 'O hook continua bloqueando por causa do contêiner', vermelho: { causa: 'vermelhos-seguidos', n: 4, comando: 'npm test -- x', cauda: 'Tests 3 failed' } })
+  ok(tv.includes('cortado por impasse: 4 testes vermelhos seguidos') && tv.includes('npm test -- x') && tv.includes('Tests 3 failed') && tv.includes('resposta_ao_dev') && !tv.includes('hook'), '(item 8) o texto do vermelho traz o motivo e a cauda do teste, e NÃO a fala do dev')
+  const ts = m.textoDoImpasse({ minutos: 6, motivo: 'vermelho', narracao: 'x', vermelho: { causa: 'sem-teste', n: 25, comando: 'npm test', cauda: '' } })
+  ok(ts.includes('25 chamadas sem rodar teste depois de um vermelho') && ts.includes('(sem saída)'), 'o corte por chamadas sem teste diz o motivo')
+  ok(m.caudaDoTeste('a\n'.repeat(100) + 'fim').split('\n').length === 25 && m.caudaDoTeste('x'.repeat(5000)).length <= 1500, 'a cauda tem teto de linhas e de caracteres')
   const r = m.textoDaRespostaAoDev('  Aplique só a guarda (OsNova.vue:183); não exija enderecoSelecionadoId.  ')
   ok(r.startsWith('Resposta do techlead à sua dúvida:\n\nAplique só a guarda (OsNova.vue:183); não exija enderecoSelecionadoId.\n\n') && r.includes('nova DÚVIDA'), 'o pedido da retomada: a resposta e o resto da fase no mesmo ritmo')
 }

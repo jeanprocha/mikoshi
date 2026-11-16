@@ -138,8 +138,8 @@ console.log('\n(4) A1 e A2: a fiação na ponte de trabalho')
 {
   const fonte = readFileSync(join(process.cwd(), 'ponte', 'ponte-trabalho.mjs'), 'utf8')
   const env = /env: \{[\s\S]*?NADA_RODANDO_SEM_DOCKER: '1'[\s\S]*?\},\s*\n\s*permissionMode/.exec(fonte)?.[0] ?? ''
-  ok('A1: NADA_RODANDO_SEM_DOCKER vai só quando a sessão é de leitura (somenteLeitura ou observador), nunca para o executor',
-    /\.\.\.\(somenteLeitura \|\| papel === 'observador' \|\| papel === 'observador-po' \? \{ NADA_RODANDO_SEM_DOCKER: '1' \} : \{\}\)/.test(env), env)
+  ok('A1 (rodada 6, 15/11): NADA_RODANDO_SEM_DOCKER vai para TODA sessão da ponte (revisor, observador e executor): o ambiente da atividade fica de pé nas fases de código',
+    /MIKOSHI_SESSAO:[^\n]*\n\s*NADA_RODANDO_SEM_DOCKER: '1'\s*\n\s*\},\s*\n\s*permissionMode/.test(env), env)
   ok('A2: o `result` passa pelo escolherTextoFinalDoTurno e o turno-fim leva o resultadoFinalDescartado',
     /escolherTextoFinalDoTurno\(\{ textoFinal: resultadoTexto/.test(fonte) && /event: 'turno-fim'[^\n]*resultadoFinalDescartado/.test(fonte))
   ok('A2: o laço guarda o último texto do assistente com forma de veredito, só na sessão de leitura', /if \(sessaoDeLeitura && temFormaDeVeredito\(bloco\.text\)\) ultimoComFormaDeVeredito = bloco\.text/.test(fonte))
@@ -203,7 +203,7 @@ export function query({ options }) {
   const dev = await rodar({})
   const envDev = JSON.parse(readFileSync(registro, 'utf8'))
   const fimDev = dev.find((e) => e.event === 'turno-fim')
-  ok('A1: o executor (dev) NÃO recebe a variável (o contêiner dele é dele) e é MIKOSHI_SESSAO=executor', envDev.sem === null && envDev.sessao === 'executor', JSON.stringify(envDev))
+  ok('A1 (rodada 6): o executor (dev) TAMBÉM recebe NADA_RODANDO_SEM_DOCKER=1 e segue MIKOSHI_SESSAO=executor', envDev.sem === '1' && envDev.sessao === 'executor', JSON.stringify(envDev))
   ok('A2: o executor não tem o texto trocado: o `resultado` é o final como veio, sem `resultadoFinalDescartado`', fimDev?.resultado?.startsWith('Não consegui cumprir o hook de parada') && !('resultadoFinalDescartado' in fimDev), JSON.stringify(fimDev))
 }
 
@@ -1730,7 +1730,7 @@ console.log('\n(29) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 a 1.5)
   const resultados = [{ comando: 'npx vue-tsc --noEmit', codigo: 1, linhas: ['src/a.vue(3,1): error TS2322: tipo errado', 'Found 1 error'], ms: 15000 }, { comando: 'npm run lint', codigo: 0, linhas: ['ok'], ms: 4000 }]
   const pedido = T.pedidoDaVoltaDaVerificacao([alvos[0]], resultados, 1)
   ok('29.1.2: o pedido da volta traz o comando, a saída, "corrija só isto", rodar e relatar, e a volta 1 de 2', pedido.includes('`npx vue-tsc --noEmit` saiu 1') && pedido.includes('TS2322') && /Corrija SÓ isto/.test(pedido) && /Rode o comando/.test(pedido) && /volta 1 de 2/.test(pedido) && T.TETO_DE_VOLTAS_DA_VERIFICACAO === 2, pedido)
-  ok('29.1.2: a fiação em arquiteta.ts: o evento verificacao-devolvida-ao-dev { numero, volta, comandos }, a mesma sessão (resume), o teto, o teste da fase rodado de novo na fase em série, o registro da atividade, e a MESMA função nas fases paralelas (3 usos da função, 1 definição)', fonteArq.includes("event: 'verificacao-devolvida-ao-dev', numero: p.numero, volta: voltas, comandos:") && fonteArq.includes('p.chamarODev(pedidoDaVoltaDaVerificacao(alvos, depois, voltas), r.sessionId)') && fonteArq.includes('voltas < TETO_DE_VOLTAS_DA_VERIFICACAO') && fonteArq.includes('if (voltasDaVerificacao) blocoTeste = await rodarOTesteDaFase()') && fonteArq.includes('registrarVerificacaoDevolvida(p.numero, voltas') && fonteArq.split('voltasDaVerificacaoAoDev({').length - 1 === 2)
+  ok('29.1.2: a fiação em arquiteta.ts: o evento verificacao-devolvida-ao-dev { numero, volta, comandos }, a mesma sessão (resume), o teto, o teste da fase rodado de novo na fase em série, o registro da atividade, e a MESMA função nas fases paralelas (3 usos da função, 1 definição)', fonteArq.includes("event: 'verificacao-devolvida-ao-dev', numero: p.numero, volta: voltas, comandos:") && fonteArq.includes('p.chamarODev(pedidoDaVoltaDaVerificacao(alvos, depois, voltas), r.sessionId, alvos.length > 1 || nVermelhos > 1)') && fonteArq.includes('voltas < TETO_DE_VOLTAS_DA_VERIFICACAO') && fonteArq.includes('if (voltasDaVerificacao) blocoTeste = await rodarOTesteDaFase()') && fonteArq.includes('registrarVerificacaoDevolvida(p.numero, voltas') && fonteArq.split('voltasDaVerificacaoAoDev({').length - 1 === 2)
   ok('29.1.2: a volta não vale para medição, só-comentário nem teste que não iniciou, e o dev parado em dúvida/impasse sai antes dela (a fiação)', /const podeVoltarAoDev = !fase\.medicao && !fase\.so_comentario && !testeNaoIniciou && !!r\.sessionId/.test(fonteArq) && /if \(r\.impasse\) \{\s*atividades\.gravarImpasseDaFase\(numero, r\.impasse\)\s*return/.test(fonteArq))
 
   // ---- 1.3: as checagens estáticas rápidas no pacote do dev
@@ -1746,7 +1746,7 @@ console.log('\n(29) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 a 1.5)
   writeFileSync(join(pastaMedidas, 'verificacao-fase-1.depois.json'), JSON.stringify({ resultados: [{ comando: 'npm run lint', codigo: 0, linhas: [], ms: 70000 }, { comando: 'npx vue-tsc', codigo: 0, linhas: [], ms: 15000 }, { comando: 'npm test', codigo: 0, linhas: [], ms: 5000, area: 'x' }] }))
   const lidas = T.medidasDaUltimaVerificacao(pastaMedidas)
   ok('29.1.3: as medidas vêm do .depois.json mais recente (sem as áreas); sem pasta, vazio', lidas.get('npm run lint') === 70000 && lidas.get('npx vue-tsc') === 15000 && !lidas.has('npm test') && T.medidasDaUltimaVerificacao(join(pastaMedidas, 'nao-existe')).size === 0)
-  ok('29.1.3: o contrato do dev manda rodar o que o pacote listar, e o pedido usa as checagens (fiação)', /rode UMA vez cada checagem que o pacote listar/.test(readFileSync('ponte/metodologia.md', 'utf8')) && /blocoDePadroesEVerificacaoParaODev\(fase\.padroes, comandosDeVerificacao, checagensDoDev\)/.test(fonteArq))
+  ok('29.1.3: o contrato do dev manda rodar o que o pacote listar, e o pedido usa as checagens (fiação)', /rode UMA vez cada checagem que o pacote listar/.test(readFileSync('ponte/metodologia.md', 'utf8')) && /blocoDePadroesEVerificacaoParaODev\(fase\.padroes, comandosDeVerificacao, checagensDoDev(?:, areasDoDev)?\)/.test(fonteArq))
 
   // ---- 1.4: o caso decidido em outro arquivo do mesmo diff
   const diff2 = ['+++ b/tests/ClienteTest.php', '+    public function test_outro(): void', '+++ b/tests/Feature/EnderecoTest.php', '+    public function test_cpf_valido_grava(): void', "+    it('avisa o repetido', function () {"].join('\n')
@@ -1793,8 +1793,137 @@ console.log('\n(29) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 a 1.5)
   ok('29.1.5: tentativa nova (instrucao) zera a marca e a contagem das voltas', ler15()[0].voltasNaSessao === undefined && ler15()[0].voltaNaSessao === undefined)
   ok('29.1.5: a resposta do julgar_fase reprovado por ajuste diz os dois caminhos (resposta_ao_dev × instrucao) e o evento reprovacao-na-mesma-sessao { numero, volta } sai na retomada (fiação)', fonteTL.includes('Ajuste pequeno: executar_fase ${numero} com \\`resposta_ao_dev\\`') && fonteTL.includes('refazer: executar_fase ${numero} com \\`instrucao\\`') && /event: 'reprovacao-na-mesma-sessao', numero, volta:/.test(fonteArq) && /atividades\.reabrirNaMesmaSessao\(numero\)/.test(fonteArq))
   const impasseTxt = readFileSync('src/main/agentes/impasse.ts', 'utf8')
-  ok('29.1.5: o pedido da volta do ajuste não finge ser resposta a dúvida (texto próprio)', /UM ajuste, na mesma fase/.test(impasseTxt) && /textoDaRespostaAoDev\(retomada\.resposta, retomada\.daReprovacao === true\)/.test(fonteArq))
+  ok('29.1.5: o pedido da volta do ajuste não finge ser resposta a dúvida (texto próprio)', /UM ajuste, na mesma fase/.test(impasseTxt) && /textoDaRespostaAoDev\(retomada\.resposta, retomada\.daReprovacao === true[^\n]*\)/.test(fonteArq))
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(30) Rodada 6 da REIN (15/11, noite): o dev não vê o bloqueio do contêiner do ambiente; o guarda não toca o ambiente da atividade; a prova que mudou avisa o techlead')
+{
+  // 30.1 O guarda: contêiner do ambiente da atividade criado DENTRO da janela de uma chamada do dev não é removido; o órfão do teste, sim.
+  let agora = Date.parse('2026-11-15T22:00:00Z')
+  const IMG = 'ctrle7-php85:latest'
+  const estado = []
+  const removidos = []
+  const docker = (args) => {
+    if (args[0] === 'ps') return estado.filter((c) => c.imagem === IMG).map((c) => [c.id, c.nome, new Date(c.criado).toISOString().replace('T', ' ').replace('Z', ' +0000 UTC')].join(String.fromCharCode(9))).join(String.fromCharCode(10))
+    if (args[0] === 'rm') { removidos.push(args[2]); return '' }
+    return ''
+  }
+  const guarda = PONTE.criarGuardaDeConteineres({ imagens: [IMG], docker, agora: () => agora })
+  guarda.iniciar()
+  guarda.abrirChamada('t1')
+  agora += 4000
+  for (const [id, nome] of [['p1', 'mikoshi-preview-3884910-1763244000'], ['p2', 'ctrle7-copia-3884910-1763244000'], ['p3', 'ctrle7-copia-preview'], ['o1', 'orfao-do-teste']]) estado.push({ id, nome, imagem: IMG, criado: agora - 1000 })
+  guarda.fecharChamada('t1')
+  agora += 1000
+  const r = guarda.encerrar()
+  ok('30.1: o guarda remove só o órfão do teste; mikoshi-preview-*, ctrle7-copia-* e a cópia guardada ficam, mesmo criados na janela da chamada', removidos.join(',') === 'o1' && r.removidos.length === 1, removidos.join(','))
+
+  // 30.2 O aviso da prova que mudou.
+  const f = (numero, extra = {}) => ({ numero, nome: 'f' + numero, instrucao: 'x', teste: 'x', depende: [], estado: 'pendente', tentativa: 0, ...extra })
+  const decorrer = [
+    f(1, { estado: 'ok' }),
+    f(2, { tipo: 'ambiente', estado: 'ok', depende: [1] }),
+    f(3, { depende: [2] }),
+    f(4, { depende: [2, 3] }),
+    f(5, { tipo: 'ambiente', origem: 'techlead', depende: [2] })
+  ]
+  const aviso = T.avisoDaProvaQueMudou(decorrer, 5)
+  ok('30.2: prova que é a própria correção do techlead, com fases de código pendentes que dependem da prova original: avisa e cita as fases', /a prova mudou em relação ao plano \(fase 5\)/.test(aviso) && /fases 3 e 4 dependem dela/.test(aviso) && /executar_fase \(`instrucao`\)/.test(aviso) && /DÚVIDA/.test(aviso), aviso)
+  const aviso2 = T.avisoDaProvaQueMudou(decorrer, 2)
+  ok('30.2: a prova original fechada com correção ligada (depende dela) e dependentes pendentes: avisa', /\(fase 2\)/.test(aviso2) && /fases 3 e 4/.test(aviso2), aviso2)
+  ok('30.2: prova sem correção ligada: não avisa', T.avisoDaProvaQueMudou([f(1, { tipo: 'ambiente', estado: 'ok' }), f(2, { depende: [1] })], 1) === '')
+  ok('30.2: prova com correção, mas sem fase pendente que dependa dela: não avisa', T.avisoDaProvaQueMudou([f(1, { tipo: 'ambiente', estado: 'ok' }), f(2, { tipo: 'ambiente', origem: 'techlead', depende: [1] }), f(3, { estado: 'ok', depende: [1] })], 2) === '')
+  ok('30.2: fase de código não gera o aviso', T.avisoDaProvaQueMudou(decorrer, 3) === '' && T.avisoDaProvaQueMudou(decorrer, 4) === '')
+  ok('30.2: correção de origem qa ou plano não conta (só techlead e triagem)', T.avisoDaProvaQueMudou([f(1, { tipo: 'ambiente', estado: 'ok' }), f(2, { origem: 'qa', depende: [1] }), f(3, { depende: [1] })], 1) === '')
+  const um = T.avisoDaProvaQueMudou([f(1, { tipo: 'ambiente', estado: 'ok' }), f(2, { origem: 'triagem', depende: [1] }), f(3, { depende: [1] })], 1)
+  ok('30.2: um dependente só: "a fase 3 depende dela"; correção de triagem conta', /a fase 3 depende dela/.test(um), um)
+  const fonteTL30 = readFileSync('src/main/agentes/ferramentas-techlead.ts', 'utf8')
+  ok('30.2: a fiação: o aviso entra nas partes da resposta do julgar_fase quando a fase passa', /avisoDaProvaQueMudou\(ctx\.atividades\.obterAtiva\(\)\?\.fases \?\? \[\], numero\)[\s\S]{0,60}partes\.push\(aviso\)/.test(fonteTL30))
+  // 30.3 (achado 3) a DÚVIDA do dev não é trocada pela resposta ao gancho de parada.
+  const duvida = 'DÚVIDA: qual corpo o segundo PUT leva? A) completo B) só obsfiscal C) outro'
+  const gancho = 'Não encerrei o contêiner mikoshi-preview-3884910: quem derruba o preview é o dono dele.'
+  const t1 = PONTE.escolherTextoDaParadaDoDev({ textoFinal: gancho, ultimaParada: duvida, somenteLeitura: false, subtype: 'success' })
+  ok('30.3: sessão do dev com DÚVIDA e depois turno de gancho: o resultado é a DÚVIDA, com uma linha do texto final', t1.resultado.startsWith('DÚVIDA: qual corpo') && t1.resultado.includes('Não encerrei o contêiner') && t1.resultadoFinalDescartado.startsWith('Não encerrei'), JSON.stringify(t1))
+  ok('30.3: texto final que já é DÚVIDA/IMPASSE, sem dúvida anterior, fim com problema ou sessão de leitura: o texto final como veio', PONTE.escolherTextoDaParadaDoDev({ textoFinal: '**IMPASSE:** x', ultimaParada: duvida, somenteLeitura: false, subtype: 'success' }).resultado === '**IMPASSE:** x' && PONTE.escolherTextoDaParadaDoDev({ textoFinal: gancho, ultimaParada: '', somenteLeitura: false, subtype: 'success' }).resultado === gancho && PONTE.escolherTextoDaParadaDoDev({ textoFinal: gancho, ultimaParada: duvida, somenteLeitura: false, subtype: 'error_max_turns' }).resultado === gancho && PONTE.escolherTextoDaParadaDoDev({ textoFinal: gancho, ultimaParada: duvida, somenteLeitura: true, subtype: 'success' }).resultado === gancho)
+  const fonteP30 = readFileSync('ponte/ponte-trabalho.mjs', 'utf8')
+  ok('30.3: a fiação na ponte: guarda a última fala com forma de DÚVIDA/IMPASSE e passa o resultado por escolherTextoDaParadaDoDev', fonteP30.includes('if (RE_PARADA_DE_PROPOSITO.test(bloco.text)) ultimaParadaDeProposito = bloco.text') && fonteP30.includes('escolherTextoDaParadaDoDev({ textoFinal: resultadoTexto, ultimaParada: ultimaParadaDeProposito'))
+
+  // 30.4 (achado 4) o teste da ÁREA rápido entra na lista do dev.
+  ok('30.4: área de 19 s entra; área de 90 s não; a medida de 30 s entra', JSON.stringify(T.testesDeAreaRapidos(new Map([['npm test -- src/composables/os', 19000], ['npm test -- src/lento', 90000], ['npm test -- src/limite', 30000]]))) === JSON.stringify(['npm test -- src/composables/os', 'npm test -- src/limite']))
+  const pastaA = mkdtempSync(join(dir, 'areas-'))
+  writeFileSync(join(pastaA, 'verificacao-fase-1.depois.json'), JSON.stringify({ resultados: [{ comando: 'npm run test:unit', codigo: 0, linhas: [], ms: 8000 }, { comando: 'npm test -- src/composables/os', codigo: 0, linhas: [], ms: 19000, area: 'os' }, { comando: 'npm run build', codigo: 0, linhas: [], ms: 5000 }] }))
+  const medA = T.medidasDeAreaDaUltimaVerificacao(pastaA)
+  ok('30.4: só o resultado com "area" conta (a suíte inteira e o build nunca entram), sem pasta: vazio', medA.size === 1 && medA.get('npm test -- src/composables/os') === 19000 && T.medidasDeAreaDaUltimaVerificacao(join(pastaA, 'nao-existe')).size === 0 && T.testesDeAreaRapidos(medA).length === 1)
+  const blocoA = T.blocoDePadroesEVerificacaoParaODev([], ['npx vue-tsc --noEmit'], ['npx vue-tsc --noEmit'], ['npm test -- src/composables/os'])
+  ok('30.4: o pacote do dev lista a área rápida junto das checagens, e o texto passa a dizer "os demais testes de área"', blocoA.includes('- ' + String.fromCharCode(96) + 'npm test -- src/composables/os' + String.fromCharCode(96)) && /Suíte, build e os demais testes de área são do harness/.test(blocoA) && /UMA vez cada checagem/.test(blocoA), blocoA)
+  ok('30.4: sem área rápida, o texto de antes', /Suíte, build e testes de área são do harness/.test(T.blocoDePadroesEVerificacaoParaODev([], ['npx vue-tsc --noEmit'], ['npx vue-tsc --noEmit'], [])))
+  const fonteA30 = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('30.4: a fiação em arquiteta.ts: o pedido serial e o paralelo passam as áreas rápidas ao bloco do dev', fonteA30.includes('blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev, areasDoDev)') && fonteA30.includes('testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividadeAtiva.pasta'))
+
+  // 30.5 (achado 5) o evento prova-de-teste só grava comando que RODA teste.
+  const DECL = ['npm test', 'php artisan test', 'node scripts/testar-lote-1511.mjs']
+  ok('30.5: npm test -- x e as famílias de teste viram prova', PONTE.comandoRodaTesteDeclarado('npm test -- src/composables/os', DECL) && PONTE.comandoRodaTesteDeclarado('cd /app && php artisan test --filter=Os', DECL) && PONTE.comandoRodaTesteDeclarado('node scripts/testar-lote-1511.mjs', DECL) && PONTE.comandoRodaTesteDeclarado('CI=1 npm test', DECL))
+  const NL = String.fromCharCode(10)
+  ok('30.5: grep e python3 (heredoc de edição) que só CITAM o teste não viram prova', !PONTE.comandoRodaTesteDeclarado("grep -rln 'npm test' src", DECL) && !PONTE.comandoRodaTesteDeclarado(["python3 - <<'EOF'", "open('a').write('npm test')", 'EOF'].join(NL), DECL) && !PONTE.comandoRodaTesteDeclarado(['cat <<EOF > x.sh', 'npm test', 'EOF'].join(NL), DECL) && !PONTE.comandoRodaTesteDeclarado("sed -i 's/a/npm test/' x", DECL))
+  ok('30.5: comando que nem casa com o declarado continua fora', !PONTE.comandoRodaTesteDeclarado('ls -la', DECL))
+  ok('30.5: a fiação: a ponte usa comandoRodaTesteDeclarado ao decidir guardar a saída', fonteP30.includes('const ehTeste = comandoRodaTesteDeclarado(comando, provas.comandos)'))
+
+  // 30.6 (achado 6) a resposta_ao_dev não dispensa o teste da fase.
+  const I = await empacotar('src/main/agentes/impasse.ts', 'impasse.mjs')
+  const CMD = 'docker run --rm -u 1000:1000 -v /x:/x ctrle7-php85 php artisan test --filter=Os'
+  const retomada = I.textoDaRespostaAoDev('Use o corpo completo.', false, CMD)
+  ok('30.6: a retomada da dúvida leva a linha fixa com o comando do teste e o aviso dos contêineres do ambiente', retomada.includes('O teste da fase continua obrigatório antes de dizer pronto: `' + CMD + '`') && retomada.includes('`mikoshi-preview-*`') && retomada.includes('`ctrle7-copia-*`') && retomada.includes('é outro contêiner e pode rodar') && retomada.includes('Use o corpo completo.'), retomada)
+  ok('30.6: a volta do ajuste (reprovação) também leva a linha; sem comando (fase sem teste) o texto é o de antes', I.textoDaRespostaAoDev('Ajuste X', true, CMD).includes('O teste da fase continua obrigatório') && !I.textoDaRespostaAoDev('Use o corpo.', false).includes('continua obrigatório') && !I.textoDaRespostaAoDev('Use o corpo.', false, '   ').includes('continua obrigatório'))
+  ok('30.6: "não precisa executar o teste", "não rode docker", "sem rodar teste" e "não execute" geram o aviso', ['só edite arquivos; não precisa executar o teste', 'Não rode docker.', 'siga sem rodar o teste', 'Não execute nada'].every((t) => I.respostaDispensaOTeste(t)))
+  ok('30.6: a resposta comum não gera o aviso', !I.respostaDispensaOTeste('Use o corpo completo (opção A) e rode o teste da fase.') && !I.respostaDispensaOTeste('Opção B: só obsfiscal; o teste de sempre.'))
+  ok('30.6: a fiação: o pedido de retomada leva o comando da fase e o executar_fase põe o aviso na resposta da ferramenta (sem recusar)', fonteA30.includes('textoDaRespostaAoDev(retomada.resposta, retomada.daReprovacao === true, faseSemTeste ? undefined : (montagem?.montado ?? fase.teste))') && fonteA30.includes('resposta_ao_dev && respostaDispensaOTeste(resposta_ao_dev)') && fonteA30.includes('a resposta dispensa o teste da fase; o dev vai entregar sem rodar'))
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(31) Rodada 6 da REIN, achados 7 a 9 (15/11): impasse por vermelho, texto do corte e o ensaio pulado com o motivo errado')
+{
+  const I31 = await empacotar('src/main/agentes/impasse.ts', 'impasse-31.mjs')
+  const AM31 = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente-da-atividade-31.mjs')
+  const fonte31 = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+
+  // Achado 8: o turno cortado por impasse de vermelho leva o motivo e a cauda do teste, e NÃO a fala do dev.
+  let id = 0
+  const v = I31.criarVigiaDeImpasse({ inicio: 0, teto: 15 * 60_000 })
+  const teste = (saida, cauda) => {
+    v.aoEvento({ event: 'texto', texto: 'O hook continua bloqueando por causa do contêiner' })
+    v.aoEvento({ event: 'ferramenta-inicio', toolUseId: `t${++id}`, nome: 'Bash', input: { command: 'docker run --rm img php artisan test --filter=Cliente' } })
+    v.aoEvento({ event: 'ferramenta-fim', toolUseId: `t${id}`, saida, ...(cauda ? { cauda } : {}) })
+  }
+  for (let i = 0; i < 4; i++) teste('x'.repeat(2000), `FAIL Tests\\Feature\\ClienteTest\n  Tests:  3 failed, 40 passed`)
+  const d = v.avaliar(60_000)
+  const persistido = { em: '2026-11-16T03:05:07Z', minutos: 1, motivo: d.motivo, narracao: v.narracao(), vermelho: d.vermelho }
+  const texto = I31.textoDoImpasse(persistido)
+  ok('31.8: o turno cortado por vermelho diz o motivo ("cortado por impasse: 4 testes vermelhos seguidos")', d.impasse && texto.includes('cortado por impasse: 4 testes vermelhos seguidos'), texto.slice(0, 200))
+  ok('31.8: ...traz o comando e a cauda do último teste vermelho', texto.includes('php artisan test --filter=Cliente') && texto.includes('3 failed, 40 passed'))
+  ok('31.8: ...e a fala do dev (a do turno anterior) não entra como se fosse a conclusão', !texto.includes('O hook continua') && texto.includes('resposta_ao_dev'))
+  ok('31.8: a fiação: o impasse persistido leva o detalhe do vigia', fonte31.includes('...(d.vermelho ? { vermelho: d.vermelho } : {})'))
+
+  // Achado 7: a volta da verificação com 2+ vermelhos ganha os tetos maiores; a fiação leva a folga até o vigia.
+  ok('31.7: a fiação: a volta com 2+ comandos/testes vermelhos chama o dev com a folga, e o vigia a recebe', fonte31.includes('alvos.length > 1 || nVermelhos > 1') && fonte31.includes('folga: extra.folgaDoVermelho === true') && fonte31.includes('...(folga ? { folgaDoVermelho: true } : {})'))
+
+  // Achado 9: a decisão "mexeu em código?" vem da fase inteira (foto de antes × a de agora), não só da lista gravada numa volta anterior.
+  const ctx = { multi: true, nomeDaPasta: 'proj', tocadosPelaAtividade: ['Ctrle7Api'] }
+  const doze = Array.from({ length: 12 }, (_, i) => `app/Services/Cliente/Coisa${i}.php`)
+  const gravadaVazia = { estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: [] }
+  ok('31.9: antes (lista gravada vazia de uma volta em DÚVIDA) o ensaio era pulado: o defeito', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], gravadaVazia, ctx) !== null)
+  const comOsDozeAgora = AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, doze)
+  ok('31.9: com 12 arquivos de código mudados agora, a fase de lista gravada vazia ENSAIA', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], comOsDozeAgora, ctx) === null && AM31.faseDisparaAmbiente(['Ctrle7Api'], comOsDozeAgora, ctx))
+  const soTesteAgora = AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, ['tests/Feature/ClienteTest.php'])
+  ok('31.9: a fase que só mexeu em teste não ensaia, com o motivo certo', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], soTesteAgora, ctx) === 'esta volta só mexeu em teste (ou não mudou código): sem ensaio')
+  const codigoAntes = { estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['app/Services/Cliente/Alterar.php'] }
+  const soTesteNestaVolta = AM31.faseComOsArquivosDaFaseInteira(codigoAntes, ['tests/Feature/ClienteTest.php'])
+  ok('31.9: o risco inverso: só teste NESTA volta, mas código numa volta anterior, ensaia', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], soTesteNestaVolta, ctx) === null)
+  ok('31.9: nada mudou nos dois lados continua "não mexeu"; sem foto (null) a fase fica como está', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, []), ctx) !== null && AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, null) === gravadaVazia)
+  ok('31.9: a fiação: o ensaio da verificação recebe a fase com os arquivos da foto de antes × agora', fonte31.includes('faseComOsArquivosDaFaseInteira(atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase, fotoAntes && fotoDepois ? arquivosMudadosEntreFotos(fotoAntes, fotoDepois) : null)'))
+}
+
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)
