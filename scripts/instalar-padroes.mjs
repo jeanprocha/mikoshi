@@ -49,11 +49,11 @@ export const PADROES = [
     nome: 'padrao-ia',
     doc: join(RAIZ, 'docs', 'PADRAO-IA.md'),
     descricao:
-      'O padrão das duas bases de um projeto — a base da verdade (docs/: produto, arquitetura, integrações, infra e decisões; entra só com o ok de uma pessoa) e a base de conhecimento dos agentes (docs/.IA enxuta) — e do CLAUDE.md de repositório e de projeto, com moldes e a regra de quem altera cada uma (a Arquiteta decide, uma fase de documentação grava). Use ao criar, destilar, revisar ou atualizar uma docs/, uma .IA ou um CLAUDE.md, e ao decidir se algo de uma atividade vira documentação e em qual base.'
+      'O padrão das duas bases de um projeto — a base da verdade (docs/: produto, arquitetura, integrações, infra e decisões; entra só com o ok de uma pessoa) e a base de conhecimento dos agentes (docs/.IA enxuta) — e do CLAUDE.md de repositório e de projeto, com moldes e a regra de quem altera cada uma (o agente de documentação da Mikoshi decide e grava, no fim de toda atividade). Use ao criar, destilar, revisar ou atualizar uma docs/, uma .IA ou um CLAUDE.md, e ao decidir se algo de uma atividade vira documentação e em qual base.'
 ,
     bloco:
       '## Documentação dos projetos — as duas bases\n' +
-      'Ao criar, mudar ou revisar a `docs/`, a `docs/.IA` ou o `CLAUDE.md` de um repositório ou projeto — ou ao decidir se algo feito vira documentação —, siga a skill `padrao-ia` (`~/.claude/skills/padrao-ia/SKILL.md`): invoque `/padrao-ia`. A base da verdade (`docs/`) e a de conhecimento (`docs/.IA`) só mudam pela Arquiteta da Mikoshi; numa sessão interativa, relate ou peça pela plataforma (pedido de documentação). Nunca diário, inventário do código nem relatório de review no repositório. Comente o porquê no código.'
+      'Ao criar, mudar ou revisar a `docs/`, a `docs/.IA` ou o `CLAUDE.md` de um repositório ou projeto — ou ao decidir se algo feito vira documentação —, siga a skill `padrao-ia` (`~/.claude/skills/padrao-ia/SKILL.md`): invoque `/padrao-ia`. A base da verdade (`docs/`), a de conhecimento (`docs/.IA`) e o `CLAUDE.md`/`AGENTS.md` de um repositório só mudam pelo agente de documentação da Mikoshi, no fim de uma atividade (a da verdade com o ok do merge); numa sessão interativa, relate ou peça pela plataforma (pedido de documentação). Exceção: os repositórios da própria Mikoshi (`mikoshi`, `mikoshi-web`), que mudam em sessão interativa com o ok do Jean. Nunca diário, inventário do código nem relatório de review no repositório. Comente o porquê no código.'
   }
 ]
 
