@@ -1,7 +1,7 @@
 {
   "referencia": "rein-teste-observacao-do-cliente",
-  "versao": 2,
-  "doc": "docs/referencias/rein-teste-observacao-do-cliente/README.md Versão 2 (15/11, rodada 2): sai ARQ-doc (a Arquiteta não decide mais a documentação: o agente da base da verdade decide e escreve dentro do concluir_atividade); entram AMB-1 a AMB-6 (ambiente por atividade, campos novos do medir 915f665) e DOC-1 a DOC-4 (agente de documentação). A publicação depois do merge e o documentador de depois do merge não se medem aqui: a rodada nunca mergeia.",
+  "versao": 3,
+  "doc": "docs/referencias/rein-teste-observacao-do-cliente/README.md Versão 2 (15/11, rodada 2): sai ARQ-doc (a Arquiteta não decide mais a documentação: o agente da base da verdade decide e escreve dentro do concluir_atividade); entram AMB-1 a AMB-6 (ambiente por atividade, campos novos do medir 915f665) e DOC-1 a DOC-4 (agente de documentação). A publicação depois do merge e o documentador de depois do merge não se medem aqui: a rodada nunca mergeia. Versão 3 (15/11, rodada 6): entram AMB-pre, AMB-derrubada, ENS-adiado e FASE-triagem, das Ondas 0 e 1 do plano de performance (campos novos do medir).",
   "formato": "cada conferência lê um caminho do JSON de `npm run medir -- --json` (ponto separa chaves; `[chave=valor]` filtra lista; `[n]` indexa; `.length` conta) e compara com `op`: ==, !=, <=, >=, contem, nao-contem, existe. `evento` conta chamadas de ferramenta (`ferramenta-inicio`) por papel e nome. `dentre` aceita qualquer dos valores.",
   "conferencias": [
     {
@@ -219,6 +219,34 @@
       "op": "==",
       "valor": true,
       "texto": "o cartão do merge lista a publicação da homologação depois do merge"
+    },
+    {
+      "id": "AMB-pre",
+      "caminho": "ambiente.preaquecido",
+      "op": "==",
+      "valor": true,
+      "texto": "o ambiente subiu no ok do plano e ficou de pé (Onda 0: teto de 12 min na primeira subida)"
+    },
+    {
+      "id": "AMB-derrubada",
+      "caminho": "ambiente.derrubadaLimpa",
+      "op": "!=",
+      "valor": false,
+      "texto": "a derrubada do ambiente não deixou processo nem contêiner (Onda 0; sem evento não reprova)"
+    },
+    {
+      "id": "ENS-adiado",
+      "caminho": "ensaio.adiados",
+      "op": "<=",
+      "valor": 1,
+      "texto": "no máximo um ensaio adiado (na R5 foram dois, com 6 min de espera)"
+    },
+    {
+      "id": "FASE-triagem",
+      "caminho": "cabecalho.fases.porOrigem.triagem",
+      "op": "<=",
+      "valor": 1,
+      "texto": "no máximo uma fase acrescentada pela triagem (Onda 1: prova pronta no plano; R4 teve 6)"
     },
     {
       "id": "DOC-1",
