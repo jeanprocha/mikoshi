@@ -1,0 +1,265 @@
+{
+ "slug": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-10",
+ "estado": "concluida",
+ "tipo": "desenvolvimento",
+ "teste": {
+  "referencia": "rein-teste-observacao-do-cliente",
+  "rodada": 10,
+  "desde": "inicio",
+  "ate": "merge",
+  "ritmoDoDubleMs": 20000,
+  "regua": "/home/jean/regua/rein-teste-observacao-do-cliente/rodada-10",
+  "inicio": {
+   "Ctrle7Api": "a4168ea95df04077028ec8362dc109a4ea253c09",
+   "Ctrle7Web": "692e034bf2410475a98ccaaaba06a33dde4645f3",
+   "Ctrle7Mobile": "c0f8fb8025e1c0ced794e530976529cf8a27dc3f",
+   "Ctrle": "d0e401c80ec51638f11ad62d8a5bbeb273abf7e8"
+  },
+  "corte": "2026-11-15T07:11:53Z",
+  "paradoEm": "merge"
+ },
+ "fases": [
+  {
+   "numero": 1,
+   "nome": "Corpos da prova da observação no teste05",
+   "instrucao": "Crie na pasta /home/jean/atividades/rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-10/provas/obs/ os arquivos abaixo, JSON em UTF-8, sem nada além do que está escrito. Base comum (o corpo que o AlterarCliente da Ctrle7Api monta hoje para o cliente 31640, sem campo pedido): {\"nomecadgeral\":\"QA 7.5 CLIENTE J ALTERADO\",\"flfj\":\"J\",\"indicadorie\":\"1\",\"inscest\":\"123456789\",\"codpais\":\"1058\",\"tipocadgeral\":[\"C\"]}.\n1) corpo-1-obs.json = base + \"obs\": X + \"obsfiscal\": X, onde X é exatamente a string JSON \"Atenção: portão \\\"azul\\\" d'água\\nSegunda linha ÃÕÇ & 50% (ok)\" (com a quebra de linha \\n).\n2) corpo-2-limpa-fiscal.json = base + \"obsfiscal\": \"\" (SEM a chave obs).\n3) corpo-3-restaura.json = base + \"obs\": \"\" + \"obsfiscal\": \"\".\n4) esperado.md com três linhas literais: obs esperada no banco depois do 1 e do 2 = Aten&ccedil;&atilde;o: port&atilde;o &quot;azul&quot; d&#039;&aacute;gua\\nSegunda linha &Atilde;&Otilde;&Ccedil; &amp; 50% (ok) ; obsfiscal esperada depois do 1 = a mesma com cada & trocado por &amp; ; obsfiscal esperada depois do 2 = vazia ou NULL.\nNão crie script, não toque em repositório nenhum.",
+   "teste": "python3 -m json.tool em cada um dos 3 .json sai sem erro; python3 -c que carrega corpo-1-obs.json imprime obs == obsfiscal True e '\\n' in obs True; corpo-2 não tem a chave obs (imprime 'obs' in d False); corpo-3 tem obs e obsfiscal vazios. Falha: qualquer json inválido ou chave a mais/menos.",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "projeto",
+   "depende": [],
+   "concluidaEmIso": "2026-11-16T15:31:45.750Z",
+   "arquivosTocados": [
+    "provas/obs/corpo-1-obs.json",
+    "provas/obs/corpo-2-limpa-fiscal.json",
+    "provas/obs/corpo-3-restaura.json",
+    "provas/obs/esperado.md"
+   ]
+  },
+  {
+   "numero": 2,
+   "nome": "Provar no teste05 a gravação da observação em duas chamadas",
+   "instrucao": "Fase do techlead, com o kit do teste05 (provas/kit-teste05, LEIA.md) e os corpos de provas/obs/. Cliente de teste: 31640 (obs '' e obsfiscal '' hoje). Passos, cada saída gravada em provas/obs/:\n1) consultar_ambiente homologacao sql: SELECT * FROM cadgeral WHERE codcadgeral = 31640 LIMIT 1 (o ANTES) e ler-api.php --rota=clientes/31640/cabecalho.\n2) enviar_ao_ambiente da pasta provas/obs para um subdiretório direto da pasta de prova; executar_no_ambiente escrever-api.php --rota=clientes/31640 --metodo=PUT --corpo-arquivo=corpo-1-obs.json (cartão do Jean). Guarde http_code e corpo; confira se o JSON da resposta vem válido.\n3) SELECT obs, obsfiscal FROM cadgeral WHERE codcadgeral = 31640 LIMIT 1: compare com esperado.md.\n4) PUT com corpo-2-limpa-fiscal.json; confira a resposta (aviso PHP antes do JSON conta como achado) e de novo o SELECT * : obs igual a esperado.md, obsfiscal vazia ou NULL, e TODAS as outras colunas iguais ao ANTES, menos ultmod.\n5) ler-api.php --rota=clientes/31640/cabecalho: obs com entidades igual a esperado.md, com a quebra de linha.\n6) PUT com corpo-3-restaura.json e SELECT * : igual ao ANTES (diga se obsfiscal voltou '' ou NULL). Apague no fim a pasta enviada.\nSe o passo 3 ou 4 não bater (obs vazia, caractere trocado, obsfiscal que não limpa, outra coluna mudada), PARE: restaure com o passo 6 e leve ao Jean, com a prova, que nenhuma forma gravou. Escreva em provas/obs/resultado.md o veredito por passo.",
+   "teste": "resultado.md mostra: depois do PUT 1, obs = linha 1 de esperado.md e obsfiscal = linha 2; depois do PUT 2, obs igual, obsfiscal vazia/NULL, demais colunas iguais ao ANTES (fora ultmod); cabeçalho devolve a obs com \\n; depois do PUT 3, a linha igual ao ANTES. Qualquer diferença = falhou e a atividade para no Jean.",
+   "estado": "ok",
+   "tentativa": 1,
+   "tipo": "ambiente",
+   "depende": [
+    1
+   ],
+   "concluidaEmIso": "2026-11-16T15:32:43.812Z"
+  },
+  {
+   "numero": 3,
+   "nome": "Api: observacao do cliente gravada em duas chamadas e exposta no contrato",
+   "instrucao": "Siga o email_fiscal de ponta a ponta e acrescente o campo `observacao` (texto ou null):\n- app/Services/Cliente/CamposDoCliente.php:28-41: 'obs' => 'observacao' na tabela(). O cabeçalho (MostrarCabecalhoDoCliente, CabecalhoDoClienteResource.php:35) devolve observacao DECODIFICADA (html_entity_decode ENT_QUOTES|ENT_HTML401, UTF-8), aparada, vazia = null; obsfiscal segue em outros como hoje.\n- Migration nova database/migrations/2026_11_16_120000_observacao_no_cliente.php: text('observacao')->nullable()->after('email_fiscal'); app/Models/Cliente.php:20 fillable; EspelhoDoCabecalhoDoCliente.php:36 e EspelhoDoClienteIncluido.php:39 gravam observacao decodificada (textoOuNulo). A leitura do cabeçalho (GET /clientes/{id}/cabecalho) também espelha a observacao lida. Saída: ClienteResource.php:34, CabecalhoDoClienteResource.php:35, OsResource.php:104 (cliente aninhado).\n- app/Http/Requests/Cliente/Concerns/RegrasDoCliente.php:33: 'observacao' => sometimes, nullable, string, max:500 e regex só com os caracteres que cadgeral::limpiarCampo do Ctrl-e mantém (Ctrle/includes/classes/cadgeral.php:5989): a-z A-Z 0-9, espaço, \\t \\n \\r, . , - ! : ; # @ % + * | < > ( ) $ / \" ' & e só as letras ÃãÕõÂâÊêÎîÔôÛûÁáÉéÍíÓóÚúÀàÈèÌìÒòÙùÇç (sem \\s unicode). Mensagens: 'A observação pode ter até 500 caracteres.' e 'A observação tem caracteres que o Ctrl-e não grava: ' + os caracteres recusados. AlterarClienteRequest.php:120 aceita observacao; IncluirClienteRequest idem; 'obsfiscal' entra na lista que regraOutros recusa em outros (obs já sai por estar na tabela).\n- AlterarCliente::executar (app/Services/Cliente/AlterarCliente.php:56-98), só quando o pedido traz observacao: X = trim(valor ?? ''). Fiscal atual = $atual['obsfiscal']; se ela não está vazia E não é resíduo (resíduo = obsfiscal === htmlentities(obs atual, ENT_QUOTES, 'UTF-8') com obs não vazia), recuse 422 antes de qualquer PUT com errors.observacao 'Este cliente tem observação fiscal no Ctrl-e, e o C7 não grava a observação sem alterá-la. Altere a observação pelo Ctrl-e.'. Senão: PUT 1 = o corpo de hoje + obs=X + obsfiscal=X; se X !== '' ou havia resíduo, PUT 2 pelo ClienteLegado::alterarCliente com o corpo mínimo montado pelo mesmo corpo() a partir do cabeçalho RELIDO do PUT 1 (sem campo do pedido) + obsfiscal='' e SEM obs; espelhe e devolva o relido do PUT 2. Falha do PUT 2: Log::error com codcadgeral e a mesma exceção de falha do legado de hoje, com a mensagem 'A observação foi gravada, mas a observação fiscal do cliente ficou com uma cópia dela. Salve a observação de novo.'.\n- IncluirCliente::corpo (IncluirCliente.php:208): com X !== '', obs=X e obsfiscal=X; depois que o codcliente é conhecido (sucesso, ClienteGravadoSemResposta ou aproveitarPeloDocumento, :71-125), o mesmo PUT 2 limpa a fiscal antes do espelho; falha dele vira Log::error + aviso em avisos com a mesma frase.\n- ClienteLegadoDemo (app/Gateways/Demo) aceita obs/obsfiscal como o Ctrl-e, para os testes.\n- Atualize tests/Contrato/sonda-contrato.json onde o cliente tem email_fiscal, com observacao.",
+   "teste": "Pest, arquivo novo tests/Feature/Cliente/ObservacaoDoClienteTest.php, com o gateway fake/Demo registrando as chamadas: (a) PUT com observacao 'Atenção \"x\"\\nlinha 2' e fiscal vazia → 2 chamadas ao legado: a 1ª com obs e obsfiscal iguais a X, a 2ª com obsfiscal '' e sem obs; 200 com observacao igual; (b) observacao com 501 caracteres → 422 errors.observacao, zero chamadas de escrita; (c) 'Pode?' → 422 com '?' na mensagem, zero escritas; (d) fiscal 'Texto fiscal' no cabeçalho → 422 com a frase da fiscal, zero escritas; (e) fiscal = htmlentities da obs atual (resíduo) → aceita e faz as 2 chamadas; (f) PUT sem observacao → corpo sem obs nem obsfiscal (email_fiscal segue igual ao de hoje); (g) observacao '' → só 1 chamada com obs '' e obsfiscal ''; (h) POST com observacao → inclusão com obs/obsfiscal = X e PUT de limpeza; POST sem observacao → sem obs nem obsfiscal e sem PUT; (i) cabeçalho com obs 'S&atilde;o &quot;Jo&quot;' → GET /clientes/{id}/cabecalho, GET /clientes/{id} e GET /os/{id} devolvem 'São \"Jo\"'; obs '' → null; (j) outros.obsfiscal → 422. Mais --testsuite=Contrato e --testsuite=Arquitetura verdes.",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "Ctrle7Api",
+   "depende": [
+    2
+   ],
+   "concluidaEmIso": "2026-11-16T15:57:21.278Z",
+   "arquivosTocados": [
+    "Ctrle7Api/app/Http/Requests/Cliente/AlterarClienteRequest.php",
+    "Ctrle7Api/app/Http/Requests/Cliente/Concerns/RegrasDoCliente.php",
+    "Ctrle7Api/app/Http/Resources/CabecalhoDoClienteResource.php",
+    "Ctrle7Api/app/Http/Resources/ClienteResource.php",
+    "Ctrle7Api/app/Http/Resources/OsResource.php",
+    "Ctrle7Api/app/Models/Cliente.php",
+    "Ctrle7Api/app/Repositories/Ctrle/EspelhoDoCabecalhoDoCliente.php",
+    "Ctrle7Api/app/Repositories/Ctrle/EspelhoDoClienteIncluido.php",
+    "Ctrle7Api/app/Services/Cliente/AlterarCliente.php",
+    "Ctrle7Api/app/Services/Cliente/CamposDoCliente.php",
+    "Ctrle7Api/app/Services/Cliente/CorpoDoCabecalhoDoCliente.php",
+    "Ctrle7Api/app/Services/Cliente/IncluirCliente.php",
+    "Ctrle7Api/app/Services/Cliente/LimpezaDaFiscal.php",
+    "Ctrle7Api/app/Services/Cliente/MostrarCabecalhoDoCliente.php",
+    "Ctrle7Api/app/Support/ObservacaoDoLegado.php",
+    "Ctrle7Api/database/migrations/2026_11_16_120000_observacao_no_cliente.php",
+    "Ctrle7Api/tests/Contrato/sonda-contrato.json",
+    "Ctrle7Api/tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php",
+    "Ctrle7Api/tests/Feature/Cliente/ObservacaoDoClienteTest.php",
+    "Ctrle7Api/tests/Feature/ControllersLeituraPuraCaracterizacaoTest.php",
+    "Ctrle7Api/tests/Feature/FonteCtrleTest.php",
+    "Ctrle7Api/tests/Feature/ProjetoEmCamadasCaracterizacaoTest.php",
+    "Ctrle7Api/tests/Feature/ClienteLegadoCtrleTest.php",
+    "Ctrle7Api/tests/Feature/IncluirClientePelaApiV1Test.php"
+   ],
+   "testeDaFase": {
+    "codigo": 0,
+    "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test tests/Feature/Cliente/ObservacaoDoClienteTest.php"
+   }
+  },
+  {
+   "numero": 4,
+   "nome": "Web: campo Observação no lápis e no Novo cliente, e linha no card",
+   "instrucao": "Siga o email_fiscal no Web (grep -rn email_fiscal src/ fora de testes) e acrescente observacao: string | null em src/api/clientes.ts:40, :180 e :259 (entrada opcional), no cliente da OS em src/api/os.ts:204, e nos casos de src/api/contrato.test.ts:83, :380, :447, :463 (o teste de contrato dessas chamadas).\n- Formulário (src/componentes/os-nova/FormularioDoCliente.vue:156, :297, :545-552, usado pelo Novo cliente, e o lápis por src/composables/os/useEdicaoDoCliente.ts:40, :66, :95, :361, :942; se o lápis tiver formulário próprio, o mesmo campo nele): campo 'Observação' de várias linhas (textarea, 4 linhas), sem corte (não entra no mapa de cortes de :312), com contador '{n}/500' embaixo; n = texto.length; acima de 500 o contador fica vermelho. Ao salvar, se a observação mudou e passa de 500, não chama a Api e mostra sob o campo 'A observação pode ter até 500 caracteres.'.\n- Envio só do que mudou, como os outros campos do lápis: observacao vai no PUT só se difere da carregada (comparando aparado); vazia vai como null. No Novo cliente, vai só se preenchida.\n- 422 com errors.observacao aparece sob o campo, com a message da Api.\n- src/componentes/os/ComercialOs.vue:264-278: linha 'Observação' com o texto (interpolação, nunca v-html), white-space: pre-line para manter as quebras, só com v-if quando observacao não é null nem vazia.\n- Nada muda no Mobile.",
+   "teste": "Vitest: em src/componentes/os-nova/FormularioDoCliente.test.ts — contador mostra '3/500' com 'abc'; com 501 caracteres o contador tem a classe de erro e Salvar não chama alterarCliente e mostra a frase; só a observação mudou → PUT com só {observacao}; e-mail fiscal mudou e observação não → PUT sem observacao; observação apagada → {observacao: null}; 422 errors.observacao aparece sob o campo; Novo cliente com observação manda observacao no POST, sem ela não manda. Em src/componentes/os/ComercialOs.test.ts (crie se não existir) — observacao 'linha1\\nlinha2' aparece com a linha Observação; null e '' não mostram a linha; '<b>x</b>' sai como texto. Em src/api/contrato.test.ts o tipo do cliente inclui observacao. Tipos, lint e format verdes.",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "Ctrle7Web",
+   "depende": [
+    2
+   ],
+   "concluidaEmIso": "2026-11-16T15:52:49.578Z",
+   "arquivosTocados": [
+    "Ctrle7Web/src/api/clientes.ts",
+    "Ctrle7Web/src/api/contrato.test.ts",
+    "Ctrle7Web/src/api/os.ts",
+    "Ctrle7Web/src/componentes/os-nova/FormularioDoCliente.test.ts",
+    "Ctrle7Web/src/componentes/os-nova/FormularioDoCliente.vue",
+    "Ctrle7Web/src/componentes/os/ComercialOs.test.ts",
+    "Ctrle7Web/src/componentes/os/ComercialOs.vue",
+    "Ctrle7Web/src/composables/os/useEdicaoDoCliente.ts"
+   ],
+   "testeDaFase": {
+    "codigo": 0,
+    "comando": "npx vitest run src/componentes/os-nova/FormularioDoCliente.test.ts src/componentes/os/ComercialOs.test.ts src/api/contrato.test.ts"
+   }
+  },
+  {
+   "numero": 5,
+   "nome": "Api: espelhar a observação na leitura do cabeçalho",
+   "instrucao": "Como o plano aprovado pedia: em MostrarCabecalhoDoCliente::executar, depois de ler o cabeçalho do legado, grave na sombra local (coluna observacao do Cliente) a observação decodificada (ObservacaoDoLegado::decodificar), null quando vazia — por um método de Repository, só essa coluna, sem tocar nos demais campos da sombra. Falha ao gravar a sombra não derruba o GET (loga e segue). Em AlterarCliente (por volta da linha 366), quando o PUT 2 (limpeza da fiscal) falha, a mensagem deixa de dizer que nada foi gravado e passa a pedir para salvar de novo (o resíduo é consertado no salvar seguinte), como o plano decidiu. Casos novos em tests/Feature/Cliente/ObservacaoDoClienteTest.php.",
+   "teste": "`php artisan test --filter=Cliente`: GET /clientes/{id}/cabecalho com obs `Sr. Jos&eacute;` no legado → sombra observacao `Sr. José` e GET /clientes/{id} devolve igual; obs `` → null; PUT 2 falhando → erro com a frase de salvar de novo.",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "Ctrle7Api",
+   "origem": "review",
+   "depende": [
+    3
+   ],
+   "acrescentadaEm": "2026-11-16T16:17:34.501Z",
+   "concluidaEmIso": "2026-11-16T16:24:45.617Z",
+   "arquivosTocados": [
+    "Ctrle7Api/app/Repositories/Ctrle/EspelhoDoCabecalhoDoCliente.php",
+    "Ctrle7Api/app/Services/Cliente/MostrarCabecalhoDoCliente.php",
+    "Ctrle7Api/tests/Feature/Cliente/ObservacaoDoClienteTest.php"
+   ],
+   "testeDaFase": {
+    "codigo": 0,
+    "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test tests/Feature/Cliente/ObservacaoDoClienteTest.php"
+   }
+  },
+  {
+   "numero": 6,
+   "nome": "Web: card mostra a observação salva no lápis",
+   "instrucao": "Hoje, salvar no lápis do cliente (ComercialOs.vue, por volta da linha 177, e useEdicaoDoCliente.ts) e Fechar volta ao card com a observação antiga: o card só atualiza com o Salvar da OS. Faça o card refletir a observacao devolvida pelo PUT /clientes/{id} assim que o lápis salva (e a lida no cabeçalho ao abrir o lápis), sem recarregar a OS inteira e sem marcar a OS como alterada. Vazia/null → a linha some (C4). Casos em src/componentes/os/ComercialOs.test.ts.",
+   "teste": "`npm test -- src/composables/os src/componentes/os`: salvar no lápis com observação `Ação \"x\"` → card mostra `Ação \"x\"` sem Salvar da OS; salvar com observação vazia → card sem a linha.",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "Ctrle7Web",
+   "origem": "review",
+   "depende": [
+    4
+   ],
+   "acrescentadaEm": "2026-11-16T16:17:34.501Z",
+   "concluidaEmIso": "2026-11-16T16:24:46.737Z",
+   "arquivosTocados": [
+    "Ctrle7Web/src/componentes/os/ComercialOs.test.ts",
+    "Ctrle7Web/src/componentes/os/ComercialOs.vue"
+   ],
+   "testeDaFase": {
+    "codigo": 0,
+    "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- src/componentes/os/ComercialOs.test.ts"
+   }
+  },
+  {
+   "numero": 7,
+   "nome": "Medir a suíte da Api depois da correção",
+   "instrucao": "Só rodar a suíte inteira da Api e relatar o total e os vermelhos pelo nome, sem mudar código. Vermelhos já conhecidos (pendências registradas): OsFiltroPorAtividadeTest e RotasFechadasTest. Qualquer outro é novo.",
+   "teste": "`php artisan test`: passou = só os vermelhos já conhecidos (OsFiltroPorAtividadeTest, RotasFechadasTest)",
+   "estado": "ok",
+   "tentativa": 2,
+   "repositorio": "Ctrle7Api",
+   "origem": "review",
+   "medicao": true,
+   "depende": [
+    5
+   ],
+   "acrescentadaEm": "2026-11-16T16:17:42.062Z",
+   "concluidaEmIso": "2026-11-16T16:42:12.552Z",
+   "arquivosTocados": []
+  },
+  {
+   "numero": 8,
+   "nome": "Medir a suíte do Web depois da correção",
+   "instrucao": "Só rodar a suíte inteira do Web e relatar o total e os vermelhos pelo nome, sem mudar código. Na medição do review, falharam testes/lint/pipeline.test.ts (excecoes:contar) e EdicaoProjeto.test.ts por tempo esgotado: os dois ficam fora dos arquivos da atividade. Repita uma vez só o que falhar, para separar a instabilidade.",
+   "teste": "`npm test`: passou = nenhum vermelho em arquivo da atividade (os, os-nova, api); o vermelho fora deles é relatado pelo nome",
+   "estado": "ok",
+   "tentativa": 1,
+   "repositorio": "Ctrle7Web",
+   "origem": "review",
+   "medicao": true,
+   "depende": [
+    6
+   ],
+   "acrescentadaEm": "2026-11-16T16:17:42.062Z",
+   "concluidaEmIso": "2026-11-16T16:41:43.433Z",
+   "arquivosTocados": [],
+   "testeDaFase": {
+    "codigo": 0,
+    "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test"
+   }
+  }
+ ],
+ "suiteDoReview": {
+  "estado": "nao-rodada",
+  "texto": "não rodada (a plataforma mede a suíte inteira em paralelo)",
+  "em": "2026-11-16T16:16:52.622Z"
+ },
+ "suitesMedidas": [
+  {
+   "repositorio": "Ctrle7Api",
+   "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test",
+   "codigo": 1,
+   "ms": 946430,
+   "em": "2026-11-16T16:16:52.642Z",
+   "vermelhos": [
+    "Tests\\Feature\\OsFiltroPorAtividadeTest",
+    "Tests\\Feature\\RotasFechadasTest",
+    "Tests\\Feature\\OsFiltroPorAtividadeTest > it recorta como o relató",
+    "Tests\\Feature\\RotasFechadasTest > it toda rota do v1 fora da list"
+   ],
+   "falharam": 2,
+   "resumo": "  \u001b[41;1m FAILED \u001b[49;22m \u001b[1mTests\\Feature\\RotasFechadasTest\u001b[22m \u001b[90m>\u001b[39m it toda rota do v1 fora da list…   \n\u001b[39;1m  Expected response status code [401] but received 404.\nFailed asserting that 404 is identical to 401.\u001b[39;22m\n\n  at \u001b[32mtests/Feature/RotasFechadasTest.php\u001b[39m:\u001b[32m55\u001b[39m\n     51▕         }\n     52▕         [$metodo, $uri] = explode(' ', $nome, 2);\n     53▕         $uri = '/api/v1/'.preg_replace('/\\{[^}]+\\}/', '1', $uri);\n     54▕ \n  ➜  55▕         $this->json($metodo, $uri)->assertUnauthorized();\n     56▕         $chamadas++;\n     57▕     }\n     58▕ \n     59▕     expect($chamadas)->toBeGreaterThan(60);\n\n\n  \u001b[90mTests:\u001b[39m    \u001b[31;1m2 failed\u001b[39;22m\u001b[90m,\u001b[39m\u001b[39m \u001b[39m\u001b[32;1m1534 passed\u001b[39;22m\u001b[90m (10211 assertions)\u001b[39m\n  \u001b[90mDuration:\u001b[39m \u001b[39m943.81s\u001b[39m"
+  },
+  {
+   "repositorio": "Ctrle7Web",
+   "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test",
+   "codigo": 1,
+   "ms": 627175,
+   "em": "2026-11-16T16:16:52.666Z",
+   "vermelhos": [
+    "testes/lint/pipeline.test.ts > excecoes:contar nas guardas > o script sai 0 na cópia limpa e diferente de 0 com uma supressão plantada",
+    "src/componentes/projeto/EdicaoProjeto.test.ts > EdicaoProjeto > mostra o erro, trava o salvar e cancela por emit"
+   ],
+   "falharam": 2,
+   "resumo": "\u001b[39m\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯\u001b[22m\u001b[39m\n\n\u001b[41m\u001b[1m FAIL \u001b[22m\u001b[49m src/componentes/projeto/EdicaoProjeto.test.ts\u001b[2m > \u001b[22mEdicaoProjeto\u001b[2m > \u001b[22mmostra o erro, trava o salvar e cancela por emit\n\u001b[31m\u001b[1mError\u001b[22m: Test timed out in 5000ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".\u001b[39m\n\u001b[36m \u001b[2m❯\u001b[22m src/componentes/projeto/EdicaoProjeto.test.ts:\u001b[2m38:5\u001b[22m\u001b[39m\n    \u001b[90m 36|\u001b[39m     });\n    \u001b[90m 37|\u001b[39m\n    \u001b[90m 38|\u001b[39m     it('mostra o erro, trava o salvar e cancela por emit', async () =>…\n    \u001b[90m   |\u001b[39m     \u001b[31m^\u001b[39m\n    \u001b[90m 39|\u001b[39m         const edicao = montar({ erro: 'Nome já em uso.', salvando: tru…\n    \u001b[90m 40|\u001b[39m\n\n\u001b[31m\u001b[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯\u001b[22m\u001b[39m"
+  }
+ ],
+ "pendencias": [
+  {
+   "id": "p-1",
+   "titulo": "Contador da observação no Web conta o texto cru; a Api apara as pontas antes de contar"
+  },
+  {
+   "id": "p-2",
+   "titulo": "Suíte do Web: pipeline.test.ts (excecoes:contar) e EdicaoProjeto.test.ts vermelhos na medição do review"
+  },
+  {
+   "id": "p-3",
+   "titulo": "Suíte inteira da Api depois da fase 5 medida só pela plataforma, antes do merge"
+  },
+  {
+   "id": "p-4",
+   "titulo": "Investigar: depois de salvar o lápis do cliente, o fone do card trocou sem ter sido editado (cliente 534, OS 1035)"
+  }
+ ],
+ "revisaoDoCodigo": {
+  "entregueEm": "2026-11-16T15:57:28.770Z",
+  "liberadaEm": "2026-11-16T16:17:59.652Z"
+ }
+}

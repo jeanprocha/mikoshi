@@ -105,6 +105,17 @@ export function tetoDeImpasseMs(env: Record<string, string | undefined> = {}): n
   return Number.isFinite(n) && n > 0 ? n : TETOS_DOS_AGENTES.impasseDoExecutorMs
 }
 
+/**
+ * O teto da FASE: a de medição (`medicao: true`) só roda comandos e nunca escreve, então o relógio sem escrita de 15 min a cortava sempre que o comando
+ * passava disso (rodada 10 da REIN, 16/11: a suíte da Api na fase 7). Ela usa `impasseDaMedicaoMs`. O `MIKOSHI_IMPASSE_DO_EXECUTOR_MS` do ambiente
+ * (o teste seco) vale para as duas, como antes.
+ */
+export function tetoDeImpasseDaFaseMs(env: Record<string, string | undefined> = {}, medicao = false): number {
+  const n = Number(env.MIKOSHI_IMPASSE_DO_EXECUTOR_MS)
+  if (Number.isFinite(n) && n > 0) return n
+  return medicao ? TETOS_DOS_AGENTES.impasseDaMedicaoMs : TETOS_DOS_AGENTES.impasseDoExecutorMs
+}
+
 /** De quanto em quanto tempo o harness reavalia (o dev pode ficar minutos sem emitir evento nenhum): a quarta parte do teto, entre 20 ms e 30 s. */
 export function intervaloDoImpasseMs(teto: number): number {
   return Math.min(TETOS_DOS_AGENTES.intervaloDoImpasseMs, Math.max(20, Math.floor(teto / 4)))

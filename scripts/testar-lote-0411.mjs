@@ -112,7 +112,12 @@ console.log('\n(4) Suíte velha no merge')
   ok('fase de código depois da suíte: recusa e diz o caminho', /fases 2/.test(velha ?? '') && /medicao: true/.test(velha ?? ''), velha)
   ok(
     'medição do mesmo repositório depois dela libera',
-    F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Api' }), fase(3, { concluidaEmIso: '2026-11-03T12:00:00.000Z', repositorio: 'Api', medicao: true })] }, comSuite) === null
+    F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Api' }), fase(3, { concluidaEmIso: '2026-11-03T12:00:00.000Z', repositorio: 'Api', medicao: true, testeDaFase: { codigo: 0 } })] }, comSuite) === null
+  )
+  // 16/11 (rodada 10 da REIN): a medição fechada sem teste gravado (pela triagem) não mediu nada e não cobre.
+  ok(
+    'medição do mesmo repositório SEM teste gravado não libera',
+    F.suiteVelhaNoMerge({ suiteDoReview: suite, fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z', repositorio: 'Api' }), fase(3, { concluidaEmIso: '2026-11-03T12:00:00.000Z', repositorio: 'Api', medicao: true })] }, comSuite) !== null
   )
   ok(
     'medição de OUTRO repositório não libera',
@@ -128,7 +133,7 @@ console.log('\n(4) Suíte velha no merge')
     suiteDoReview: { estado: 'rodada', texto: 'rodada', em: '2026-11-05T23:20:06.475Z' },
     fases: [
       fase(9, { concluidaEmIso: '2026-11-06T01:11:52.779Z', repositorio: 'Ctrle7Api', acrescentadaEm: '2026-11-06T01:02:11.578Z' }),
-      fase(10, { repositorio: 'Ctrle7Api', medicao: true, acrescentadaEm: '2026-11-06T01:28:02.951Z' })
+      fase(10, { repositorio: 'Ctrle7Api', medicao: true, acrescentadaEm: '2026-11-06T01:28:02.951Z', testeDaFase: { codigo: 0 } })
     ]
   }
   ok('medição antiga, sem carimbo, nascida depois da última fase: libera', F.suiteVelhaNoMerge(real, comSuite) === null, F.suiteVelhaNoMerge(real, comSuite))

@@ -8,7 +8,7 @@
  *
  * Onde mora: `<home>/atividades/.medidas-da-verificacao.json` (oculto: os laços `for d in *` de lá não o veem), o mesmo lugar e o mesmo molde da lista dos vermelhos
  * aceitos (`vermelhosDaSuite.ts`). Nada dentro dos repositórios do cliente. Formato:
- *   { "<apelido>/<repositório|(projeto)>": { "<comando>": { "ms": 7000, "area"?: "ctrle", "em": "<ISO>", "atividade"?: "<slug>", "estourou"?: true, "menorEm"?: "<ISO>" } } }
+ *   { "<apelido>/<repositório|(projeto)>": { "<comando>": { "ms": 7000, "area"?: "ctrle", "em": "<ISO>", "atividade"?: "<slug>", "estourou"?: true, "menorEm"?: "<ISO>", "cortes"?: 1, "cortadaEm"?: "<ISO>" } } }
  * Todos os comandos de UMA verificação levam o mesmo `em`: o maior `em` entre os de área é "a última verificação do repositório".
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
@@ -24,6 +24,10 @@ export type MedidaDeComando = {
   estourou?: boolean
   /** 16/11 (rodada 9, registro de medidas): quando a `ms` guardada (a MENOR conhecida) foi medida. Sem o campo (arquivo antigo), vale `em`. */
   menorEm?: string
+  /** 16/11 (rodada 10): quantos cortes SEGUIDOS a máquina ocupada deu sobre uma medida boa, que seguiu valendo. Um só: o segundo é corte de verdade. */
+  cortes?: number
+  /** 16/11 (rodada 10): a hora do corte perdoado (o `em` e o `ms` seguem sendo os da medida boa). */
+  cortadaEm?: string
 }
 
 /** Depois deste tempo sem medida nova, a área cortada tenta de novo uma vez. */
@@ -92,8 +96,24 @@ export function lembrarMedidasDaVerificacao(
       const antes = doRepo[comando]
       let ms = nova
       let menorEm: string | undefined
-      const estourou = r.estourou === true
-      if (!estourou) {
+      let estourou = r.estourou === true
+      let cortes: number | undefined
+      let cortadaEm: string | undefined
+      if (estourou && antes && typeof antes.ms === 'number' && !medidaCortada(antes) && !((antes.cortes ?? 0) >= 1)) {
+        // Rodada 10 da REIN (16/11): `--filter=Cliente` mediu 25,9 s e foi cortado aos 120 s com a máquina em carga 6,5 (duas linhas de base e a cópia do banco ao
+        // mesmo tempo); o corte baniu a área por 7 dias e a fase 5, que mexia em Cliente, fechou verde sem rodá-la. Corte sobre uma medida boa, recente e de
+        // até metade do teto é máquina ocupada: a boa segue valendo e o corte fica só marcado. O segundo seguido é corte de verdade.
+        const quando = Date.parse(antes.menorEm ?? antes.em)
+        const recente = Number.isFinite(quando) && Date.now() - quando < DIAS_ATE_TENTAR_A_AREA_CORTADA * 86_400_000
+        if (recente && antes.ms <= TETOS_DOS_AGENTES.tempoDaVerificacaoMs / 2) {
+          ms = antes.ms
+          menorEm = antes.menorEm ?? antes.em
+          estourou = false
+          cortes = (antes.cortes ?? 0) + 1
+          cortadaEm = em
+        }
+      }
+      if (!estourou && cortes === undefined) {
         menorEm = em
         // Vale a MENOR medida conhecida: sob carga a máquina mede um teste rápido como lento, e a última medida o tirava da lista do dev justo quando ela
         // está ocupada (Web 20,8 s → 30,2 s e Api `--filter=Cliente` 25,9 s → 44,3 s na rodada 9). Corte guardado não é medida: a nova, boa, vale e o limpa.
@@ -107,7 +127,7 @@ export function lembrarMedidasDaVerificacao(
           }
         }
       }
-      doRepo[comando] = { ms, ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}), ...(estourou ? { estourou: true } : {}), ...(menorEm ? { menorEm } : {}) }
+      doRepo[comando] = { ms, ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}), ...(estourou ? { estourou: true } : {}), ...(menorEm ? { menorEm } : {}), ...(cortes ? { cortes, cortadaEm } : {}) }
     }
     const mantidos = Object.entries(doRepo)
       .sort((a, b) => (b[1].em < a[1].em ? -1 : b[1].em > a[1].em ? 1 : 0))

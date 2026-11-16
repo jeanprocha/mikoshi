@@ -1,0 +1,90 @@
+{
+  "rein/Ctrle7Api": {
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest vendor/bin/pint --test": {
+      "ms": 25716,
+      "em": "2026-11-16T12:08:24.136Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --testsuite=Arquitetura --exclude-group=plantas": {
+      "ms": 6838,
+      "em": "2026-11-16T12:08:24.136Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Cliente": {
+      "ms": 44297,
+      "area": "cliente",
+      "em": "2026-11-16T12:08:24.136Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "ensaio de API no ambiente da atividade": {
+      "ms": 73354,
+      "em": "2026-11-16T12:08:24.136Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Atividade": {
+      "ms": 67515,
+      "area": "atividade",
+      "em": "2026-11-16T12:08:24.136Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Ctrle": {
+      "ms": 18668,
+      "area": "ctrle-legado",
+      "em": "2026-11-16T11:28:47.613Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --testsuite=Contrato": {
+      "ms": 8940,
+      "area": "contrato",
+      "em": "2026-11-16T11:28:47.613Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Os": {
+      "ms": 120007,
+      "area": "os",
+      "em": "2026-11-16T11:28:47.613Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Projeto": {
+      "ms": 53595,
+      "area": "projeto",
+      "em": "2026-11-16T11:28:47.613Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    }
+  },
+  "rein/Ctrle7Web": {
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npx vue-tsc --noEmit --incremental --tsBuildInfoFile /home/jean/.docker-home-ctrle7/.cache/verificacao/Ctrle7Web/tsbuildinfo": {
+      "ms": 14443,
+      "em": "2026-11-16T12:11:18.174Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npx eslint . --cache --cache-location /home/jean/.docker-home-ctrle7/.cache/verificacao/Ctrle7Web/eslintcache": {
+      "ms": 14689,
+      "em": "2026-11-16T12:11:18.174Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm run --silent excecoes:contar": {
+      "ms": 9076,
+      "em": "2026-11-16T12:11:18.174Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- src/composables/os src/componentes/os": {
+      "ms": 30221,
+      "area": "os",
+      "em": "2026-11-16T12:11:18.174Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- Cliente useBuscaRemota": {
+      "ms": 16076,
+      "area": "cliente",
+      "em": "2026-11-16T12:11:18.174Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    },
+    "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- src/api": {
+      "ms": 4064,
+      "area": "chamadas-da-api",
+      "em": "2026-11-16T11:17:13.431Z",
+      "atividade": "rein-2026-11-16-observacao-do-cliente-no-lapis-e-no-novo-cliente-teste-9"
+    }
+  }
+}

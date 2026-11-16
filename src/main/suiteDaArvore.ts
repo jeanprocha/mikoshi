@@ -4,13 +4,28 @@
  * 6-7, 348 s viraram 721 s e a do Web saiu vermelha falsa por carga. Quem chega com uma em curso na mesma árvore espera a MESMA promessa; quem
  * chega depois dela terminar recebe a medida pronta. Árvore que não dá para medir (hash nulo) não compartilha: sem prova de igualdade, roda.
  * Módulo à parte (e com `hash`/`executar` injetados) para o teste seco provar o comportamento sem git nem suíte de verdade.
+ *
+ * 16/11 (rodada 10 da REIN, item 3): neste processo roda UMA suíte inteira por vez, na ordem de chegada. A Api e o Web juntos, numa máquina
+ * de 2 processadores, deram 946 s (sozinha, 392 s) e cinco "Test timed out in 5000ms" falsos. `iniciadaEm` e `ms` contam de quando a suíte
+ * começa a rodar de verdade, não de quando entrou na fila. A suíte que sai diferente de 0 SÓ por tempo esgotado roda mais uma vez, ainda
+ * sozinha na fila, e vale a segunda; a medida diz que repetiu e quais testes tinham estourado.
  */
-export type MedidaBruta = { saida: string; codigo: number; ms: number; iniciadaEm: string; compartilhada: boolean }
+export type MedidaBruta = {
+  saida: string
+  codigo: number
+  ms: number
+  iniciadaEm: string
+  compartilhada: boolean
+  /** Os testes que estouraram o tempo na primeira rodada, quando a suíte foi repetida uma vez por isso. */
+  repetidaPorTempoEsgotado?: string[]
+}
 type Medida = Omit<MedidaBruta, 'compartilhada'>
 
 export type DepsDaSuiteDaArvore = {
   hash: (pasta: string) => string | null
   executar: (pasta: string, comando: string) => Promise<{ saida: string; codigo: number }>
+  /** Função pura sobre a saída: os testes que falharam, se TODOS falharam por tempo esgotado; `null` nos demais casos. Sem ela, nunca repete. */
+  soTempoEsgotado?: (saida: string) => string[] | null
 }
 
 const LIMITE_DE_PRONTAS = 24
@@ -18,6 +33,26 @@ const LIMITE_DE_PRONTAS = 24
 export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
   const emCurso = new Map<string, Promise<Medida>>()
   const prontas = new Map<string, Medida>()
+  // A fila: cada suíte espera a anterior terminar (com sucesso ou não) antes de começar.
+  let cauda: Promise<unknown> = Promise.resolve()
+  const naFila = <T>(trabalho: () => Promise<T>): Promise<T> => {
+    const rodando = cauda.then(trabalho, trabalho)
+    cauda = rodando.catch(() => undefined)
+    return rodando
+  }
+  const rodarDeVerdade = async (pasta: string, comando: string): Promise<Medida> => {
+    const iniciadaEm = new Date().toISOString()
+    const inicio = Date.now()
+    let r = await deps.executar(pasta, comando)
+    let estouraram: string[] | null = null
+    if (r.codigo !== 0 && deps.soTempoEsgotado) {
+      estouraram = deps.soTempoEsgotado(r.saida)
+      // Repete UMA vez, ainda sozinha na fila (nada entra no meio); o vermelho da segunda vale.
+      if (estouraram?.length) r = await deps.executar(pasta, comando)
+      else estouraram = null
+    }
+    return { saida: r.saida, codigo: r.codigo, ms: Date.now() - inicio, iniciadaEm, ...(estouraram ? { repetidaPorTempoEsgotado: estouraram } : {}) }
+  }
   return {
     rodar(slug: string, pasta: string, comando: string): Promise<MedidaBruta> {
       const hash = deps.hash(pasta)
@@ -28,9 +63,7 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
         const andando = emCurso.get(chave)
         if (andando) return andando.then((m) => ({ ...m, compartilhada: true }))
       }
-      const iniciadaEm = new Date().toISOString()
-      const inicio = Date.now()
-      const p: Promise<Medida> = deps.executar(pasta, comando).then(({ saida, codigo }) => ({ saida, codigo, ms: Date.now() - inicio, iniciadaEm }))
+      const p: Promise<Medida> = naFila(() => rodarDeVerdade(pasta, comando))
       if (chave) {
         emCurso.set(chave, p)
         const largar = () => {

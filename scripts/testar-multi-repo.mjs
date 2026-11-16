@@ -1101,6 +1101,29 @@ try {
         }
       }
 
+      // (a1) rodada de teste com gate: o cartão sai, a guarda dura recusa (nunca mergeia) — e o `para-documentar.md` já foi gravado, com as
+      // notas do `para_documentar`. Antes (rodada 10 da REIN, 16/11) a recusa vinha antes da gravação e o agente de documentação do merge de
+      // ensaio rodava sem a lista de arquivos e sem as notas da Arquiteta.
+      console.log('(10a1) rodada de teste com gate: o para-documentar.md é gravado antes da recusa')
+      {
+        const marca = { referencia: 'ref-lab', rodada: 3, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 10, regua: join(tmpdir(), 'regua-lab-multi', 'ref-lab', 'rodada-3') }
+        const L = montar({}, { ...AUTONOMO, teste: marca })
+        try {
+          await preparar(L)
+          await fasesOk(L)
+          L.R.responder = () => ({ texto: 'pode ir', aprovado: true })
+          const antesDosRepos = { api: naBase(L.lab, 'api'), web: naBase(L.lab, 'web') }
+          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, para_documentar: 'Para a .IA da api: a regra da observação do cliente (nota da rodada 10).' })
+          const a = L.atividade()
+          const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'observacoes', 'para-documentar.md')
+          const texto = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
+          ok('rodada de teste: o cartão do merge saiu e a guarda dura recusou (texto fixo), sem mergear', L.perguntas.some((p) => p.tipo === 'gate-merge') && r.includes('rodada de teste: sem merge') && naBase(L.lab, 'api') === antesDosRepos.api && naBase(L.lab, 'web') === antesDosRepos.web && !!a.teste, r.slice(0, 300))
+          ok('rodada de teste: observacoes/para-documentar.md existe depois do concluir_atividade, com as notas do argumento e os repositórios', texto.includes('a regra da observação do cliente (nota da rodada 10)') && texto.includes('"nome": "api"') && texto.includes('"nome": "web"'), texto.slice(0, 600))
+        } finally {
+          L.limpar()
+        }
+      }
+
       // (a2) duas bases (padrao-ia, 2026-10-19): o cartão destaca a base da verdade,
       // e o envelope de uma fase comum protege docs/ inteiro só no repositório que tem o hook.
       console.log('(10a2) duas bases: base da verdade no cartão do merge e docs/ protegido onde há o hook')

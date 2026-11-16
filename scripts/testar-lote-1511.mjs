@@ -1863,7 +1863,7 @@ console.log('\n(27) Rodada 4 da REIN (15/11), itens 1 a 3: a prova de escrita no
   ok('27.3: fase com correção e teste passa', TR.recusaDeFaseSoDeSuite([{ nome: 'Corrigir o envelope do PUT', instrucao: 'Corrija o PUT /clientes para mandar o envelope inteiro e acrescente o caso no teste; rode a suíte do arquivo.', teste: '`php artisan test --filter=ClientePut`' }], false) === null)
   ok('27.3: a fase de medição (medicao: true) segue aceita quando a plataforma ainda não mediu, e cai quando já mediu', TR.recusaDeFaseSoDeSuite([{ ...medir, medicao: true }], false) === null && /plataforma mede/.test(String(TR.recusaDeFaseSoDeSuite([{ ...medir, medicao: true }], true))))
   ok('27.3: fase de ambiente e de documentação que mencionam a suíte não são tocadas', TR.recusaDeFaseSoDeSuite([{ ...medir, tipo: 'ambiente' }, { ...medir, documentacao: true }], false) === null)
-  ok('27.3: a fiação em acrescentar_fase usa a medida da plataforma (suiteDaPlataformaCobre)', /recusaDeFaseSoDeSuite\(fases, ativaAntes \? suiteDaPlataformaCobre\(/.test(fonteA))
+  ok('27.3: a fiação em acrescentar_fase usa a medida da plataforma (suiteDaPlataformaCobre)', /recusaDeFaseSoDeSuite\(\s*fases,\s*ativaAntes \? suiteDaPlataformaCobre\(/.test(fonteA))
 }
 
 console.log('\n(28) Onda 1-A (15/11, avaliação de 14/11, 1.1, 1.6 e 1.7): a fase de ambiente vem antes da de código, o kit e o envelope saem do plano, a evidência da prova vira caso')
@@ -2807,12 +2807,13 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
   const iOQue = comParalelo.paragrafo.indexOf('**O que rodar')
   ok('37.1: com a suíte em paralelo, o aviso "JÁ está rodando… NÃO a rode" vem ANTES do "O que rodar" e cita os dois repositórios', iAviso >= 0 && iOQue > iAviso && comParalelo.paragrafo.slice(0, iOQue).includes('Ctrle7Web, Ctrle7Api') && comParalelo.paragrafo.includes('NÃO a rode') && comParalelo.paragrafo.includes('os vermelhos pelo nome e os antigos aceitos à parte'), comParalelo.paragrafo.slice(0, 700))
   ok('37.1: a frase do plano ("Suíte inteira da Ctrle7Api…", "porque o Jean pediu as duas inteiras") NÃO aparece como ordem; o aviso diz que o plano a pede e a plataforma a mede', !comParalelo.paragrafo.includes('Suíte inteira da Ctrle7Api') && !comParalelo.paragrafo.includes('o Jean pediu as duas inteiras') && comParalelo.paragrafo.includes('o plano pede a suíte inteira: a plataforma a está medindo'), comParalelo.paragrafo)
-  ok('37.1: as áreas do "O que rodar" continuam (Web os/cliente, Api os/contrato, e o Ctrle sem mapa segue pedindo a suíte dele) e o resto do escopo (as áreas do plano) é repassado', comParalelo.paragrafo.includes('área **os** → `--filter=Os`') && comParalelo.paragrafo.includes('área **contrato** → `--testsuite=Contrato`') && comParalelo.paragrafo.includes('área **cliente** → `-- Cliente useBuscaRemota`') && comParalelo.paragrafo.includes('As áreas que a mudança toca são cliente, os e contrato'), comParalelo.paragrafo)
+  // 16/11 (rodada 10, item 4): nos repositórios que a plataforma mede, o pedido não lista área do mapa nem filtro do plano (a rodada 9 ainda os listava).
+  ok('37.1: nos repositórios medidos NÃO há mais área do "O que rodar" (Web os/cliente, Api os/contrato); o Ctrle sem mapa, que a plataforma não mede, segue pedindo a suíte dele', !comParalelo.paragrafo.includes('área **os**') && !comParalelo.paragrafo.includes('área **contrato**') && !comParalelo.paragrafo.includes('**Ctrle7Web**: área') && !comParalelo.paragrafo.includes('**Ctrle7Api**: área') && comParalelo.paragrafo.includes('**Ctrle**: sem mapa de testes') && comParalelo.paragrafo.includes('não há área do mapa nem filtro do plano a rodar'), comParalelo.paragrafo)
   ok('37.1: sem suíte em paralelo o pedido segue como hoje (sem aviso e com a frase do plano no "entra também")', !semParalelo.paragrafo.includes('JÁ está rodando') && semParalelo.paragrafo.includes('Suíte inteira da Ctrle7Api'))
-  ok('37.1: a lista do REVIEW.md não muda com a suíte em paralelo', JSON.stringify(comParalelo.lista) === JSON.stringify(semParalelo.lista))
+  ok('37.1: a lista do REVIEW.md ganha uma linha por repositório medido (sem área) e o resto fica igual', comParalelo.lista.filter((l) => !l.startsWith('Ctrle7')).join('|') === semParalelo.lista.filter((l) => !l.startsWith('Ctrle7')).join('|') && comParalelo.lista.some((l) => l.startsWith('Ctrle7Web: suíte inteira medida pela plataforma')) && comParalelo.lista.some((l) => l.startsWith('Ctrle7Api: suíte inteira medida pela plataforma')), comParalelo.lista.join('\n'))
   const planoComMotivo = 'A suíte inteira, porque a mudança atravessa o sistema'
   const so1 = FE37.pedidoDeTestesPorArea([{ nome: 'api', areas: [{ area: 'cliente', argumentos: '--filter=Cliente', porque: ['app/x.php'] }], semMapa: false, arquivos: ['app/x.php'] }], planoComMotivo, ['api'])
-  ok('37.1: plano que pede a suíte inteira COM motivo, e a plataforma a mede: vira aviso, não "a SUÍTE INTEIRA" como ordem', so1.paragrafo.includes('NÃO a rode') && !so1.paragrafo.includes('**O que rodar:** a SUÍTE INTEIRA') && so1.paragrafo.includes('área **cliente**'), so1.paragrafo)
+  ok('37.1: plano que pede a suíte inteira COM motivo, e a plataforma a mede: vira aviso, não "a SUÍTE INTEIRA" como ordem, e sem área (só a Api, toda medida: nenhum "O que rodar")', so1.paragrafo.includes('NÃO a rode') && !so1.paragrafo.includes('**O que rodar') && !so1.paragrafo.includes('área **cliente**') && so1.rodaAlgo === false, so1.paragrafo)
   const mista = FE37.pedidoDeTestesPorArea([{ nome: 'api', areas: [], semMapa: false, arquivos: ['a'] }, { nome: 'web', areas: [], semMapa: false, arquivos: ['b'] }], planoComMotivo, ['api'])
   ok('37.1: só a Api em paralelo: o aviso cita a Api e a Web continua com a suíte inteira pedida', mista.paragrafo.includes('Em api a plataforma') && mista.paragrafo.includes('**web**: a SUÍTE INTEIRA') && mista.lista.some((l) => l.startsWith('web: suíte inteira')), mista.paragrafo)
   ok('37.1: a frase do escopo some só quando é afirmativa (a negada fica)', FE37.escopoSemASuiteInteira('Suíte inteira da Api, porque sim. Áreas: --filter=Os. Sem rodar a suíte inteira do Web.') === 'Áreas: --filter=Os. Sem rodar a suíte inteira do Web.')
@@ -2925,8 +2926,10 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
     ok('37.3b: sem menorEm, a idade da menor vem de `em` (8 dias: vale a nova 25.000)', le(CMD_WEB).ms === 25_000)
     // corte
     grava(CMD_WEB, 20_000)
+    // 16/11 (rodada 10): o PRIMEIRO corte sobre uma boa recente e de até metade do teto é máquina ocupada (seção 38); o corte de verdade é o segundo seguido.
     grava(CMD_WEB, 120_000, { estourou: true, codigo: 1 })
-    ok('37.3b: nova cortada depois de uma boa: fica o corte (ms 120.000, estourou, sem menorEm)', le(CMD_WEB).ms === 120_000 && le(CMD_WEB).estourou === true && !le(CMD_WEB).menorEm)
+    grava(CMD_WEB, 120_000, { estourou: true, codigo: 1 })
+    ok('37.3b: nova cortada depois de uma boa (segundo corte seguido): fica o corte (ms 120.000, estourou, sem menorEm)', le(CMD_WEB).ms === 120_000 && le(CMD_WEB).estourou === true && !le(CMD_WEB).menorEm)
     grava(CMD_WEB, 40_000)
     ok('37.3b: nova boa depois de um corte: limpa o corte e vale (40.000, sem estourou)', le(CMD_WEB).ms === 40_000 && !le(CMD_WEB).estourou)
     // entrada antiga sem o campo
@@ -3236,6 +3239,91 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
   const semArquivo = CUSTO.criarMedidorDeCusto({ acumulado: true })
   semArquivo.custoDaChamada('x', 0.2, 'success')
   ok('37.9b: sem arquivo vale a memória do processo, como antes', perto37(semArquivo.custoDaChamada('x', 0.5, 'success').custo, 0.3))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(38) Rodada 10 da REIN (16/11): corte por disputa de máquina não bane a área (registro de medidas, dados reais da rodada)')
+{
+  const FIX = join(process.cwd(), 'scripts', 'fixtures', 'rodada-10')
+  const REG38 = await empacotar('src/main/medidasDaVerificacao.ts', 'medidas-38.mjs')
+  const DIA = 86_400_000
+  const MIN_ = 60_000
+  // O registro real tem as datas da rodada (16/11). A regra olha "recente" contra o relógio de hoje, então as datas andam juntas até a mais nova cair 3 h atrás:
+  // as distâncias entre elas (e o que é recente) ficam as da rodada, e a suíte não envelhece.
+  const deslocado = (nome) => {
+    const texto = readFileSync(join(FIX, nome), 'utf8')
+    const todas = [...texto.matchAll(/"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g)].map((m) => Date.parse(m[1]))
+    const delta = Date.now() - 3 * 60 * MIN_ - Math.max(...todas)
+    return JSON.parse(texto.replace(/"(\d{4}-\d\d-\d\dT[\d:.]+Z)"/g, (_, iso) => `"${new Date(Date.parse(iso) + delta).toISOString()}"`))
+  }
+  const abrir = (fixture) => {
+    const home = mkdtempSync(join(dir, 'home38-'))
+    mkdirSync(join(home, 'atividades'), { recursive: true })
+    writeFileSync(REG38.arquivoDasMedidasDaVerificacao(home), JSON.stringify(deslocado(fixture)))
+    return home
+  }
+  const le = (home, repo, cmd) => REG38.medidasDoProjeto(home, 'rein', repo).get(cmd)
+  const CMD = (repo, fim, fixture = 'medidas-antes-da-r10.json') => Object.keys(deslocado(fixture)[`rein/${repo}`]).find((c) => c.endsWith(fim))
+  const CLIENTE = CMD('Ctrle7Api', 'php artisan test --filter=Cliente')
+  const OS = CMD('Ctrle7Api', 'php artisan test --filter=Os')
+  const registrar = (home, repo, resultados, atividade = 'rein-teste-10') => REG38.lembrarMedidasDaVerificacao(home, 'rein', repo, resultados, atividade)
+
+  // a verificação real em que o corte aconteceu (fase 3, 12:37, carga 6,5 em 2 processadores)
+  const resultadosDaFase3 = JSON.parse(readFileSync(join(FIX, 'verificacao-fase-3.antes.json'), 'utf8')).resultados
+  const cliente3 = resultadosDaFase3.find((r) => r.comando === CLIENTE)
+  const boaAntes = deslocado('medidas-antes-da-r10.json')['rein/Ctrle7Api'][CLIENTE]
+  ok('38.0: a fixture real: Cliente guardado como medida boa (sem estourou) e a verificação da fase 3 o traz cortado em 120.025 ms', !!cliente3 && cliente3.estourou === true && cliente3.ms === 120_025 && !!boaAntes && !boaAntes.estourou && boaAntes.ms <= 60_000, JSON.stringify([cliente3?.ms, boaAntes]))
+
+  // 38.1: o primeiro corte sobre a medida boa
+  const home = abrir('medidas-antes-da-r10.json')
+  registrar(home, 'Ctrle7Api', resultadosDaFase3)
+  const c1 = le(home, 'Ctrle7Api', CLIENTE)
+  ok(`38.1: o corte de Cliente na fase 3 NÃO vira corte: continua com os ${boaAntes.ms} ms bons, sem estourou, com cortes 1 e a hora do corte`, c1.ms === boaAntes.ms && !c1.estourou && c1.cortes === 1 && typeof c1.cortadaEm === 'string' && Math.abs(Date.parse(c1.menorEm) - Date.parse(boaAntes.menorEm ?? boaAntes.em)) < 5000, JSON.stringify(c1))
+  ok('38.1: `areaCortadaNoRegistro` devolve falso: a fase 5 (que mexe em Cliente) roda a área', REG38.areaCortadaNoRegistro(c1) === false)
+  ok('38.1: o resto da verificação real (pint, Arquitetura, Ctrle, Contrato) é gravado como sempre, e o `--filter=Os` pulado não renova nada', le(home, 'Ctrle7Api', CMD('Ctrle7Api', 'vendor/bin/pint --test')).ms === 25_716 && le(home, 'Ctrle7Api', CMD('Ctrle7Api', 'php artisan test --filter=Ctrle')).ms === 18_668 && le(home, 'Ctrle7Api', OS).atividade === deslocado('medidas-antes-da-r10.json')['rein/Ctrle7Api'][OS].atividade)
+  ok('38.1: `--filter=Os` (já cortado no registro, sem medida boa) segue cortado', REG38.areaCortadaNoRegistro(le(home, 'Ctrle7Api', OS)) === true)
+
+  // 38.2: o segundo corte seguido é corte de verdade
+  registrar(home, 'Ctrle7Api', [{ comando: CLIENTE, ms: 120_030, codigo: 1, estourou: true, area: 'cliente' }])
+  const c2 = le(home, 'Ctrle7Api', CLIENTE)
+  ok('38.2: o segundo corte seguido grava estourou, o ms do corte, e a área fica banida', c2.estourou === true && c2.ms === 120_030 && REG38.areaCortadaNoRegistro(c2) === true && !c2.cortes, JSON.stringify(c2))
+
+  // 38.3: medida boa depois do primeiro corte limpa `cortes`
+  const home3 = abrir('medidas-antes-da-r10.json')
+  registrar(home3, 'Ctrle7Api', resultadosDaFase3)
+  registrar(home3, 'Ctrle7Api', [{ comando: CLIENTE, ms: 30_000, codigo: 0, area: 'cliente' }])
+  const c3 = le(home3, 'Ctrle7Api', CLIENTE)
+  ok('38.3: medida boa depois do primeiro corte: `cortes` e `cortadaEm` somem e vale a menor (30.000)', c3.ms === 30_000 && c3.cortes === undefined && c3.cortadaEm === undefined && !c3.estourou, JSON.stringify(c3))
+  registrar(home3, 'Ctrle7Api', [{ comando: CLIENTE, ms: 120_025, codigo: 1, estourou: true, area: 'cliente' }])
+  ok('38.3: depois de limpar, um corte novo volta a ser só o primeiro (cortes 1, sem estourou)', le(home3, 'Ctrle7Api', CLIENTE).cortes === 1 && !le(home3, 'Ctrle7Api', CLIENTE).estourou)
+
+  // 38.4: sem medida anterior, o corte bane como sempre (o `npm test -- testes/lint` do Web)
+  const LINT = CMD('Ctrle7Web', 'npm test -- testes/lint', 'medidas-depois-da-r10.json')
+  const lintDepois = deslocado('medidas-depois-da-r10.json')['rein/Ctrle7Web'][LINT]
+  const home4 = abrir('medidas-antes-da-r10.json')
+  ok('38.4: o comando do Web não existe no registro de antes da rodada', le(home4, 'Ctrle7Web', LINT) === undefined)
+  registrar(home4, 'Ctrle7Web', [{ comando: LINT, ms: lintDepois.ms, codigo: 1, estourou: true, area: 'regras-de-lint-proprias' }])
+  const l4 = le(home4, 'Ctrle7Web', LINT)
+  ok('38.4: sem medida boa guardada, o corte bane (estourou, sem cortes), como hoje', l4.estourou === true && !l4.cortes && REG38.areaCortadaNoRegistro(l4) === true, JSON.stringify(l4))
+  ok('38.4: o registro como a rodada o deixou traz esse corte e o do Cliente (o defeito real) e é lido sem erro', lintDepois.estourou === true && deslocado('medidas-depois-da-r10.json')['rein/Ctrle7Api'][CLIENTE].estourou === true)
+
+  // 38.5: medida boa acima de metade do teto (a Atividade, 78.219 ms) e corte novo: bane
+  const home5 = abrir('medidas-depois-da-r10.json')
+  const ATIV = CMD('Ctrle7Api', 'php artisan test --filter=Atividade')
+  ok('38.5: a Atividade guardada vale 78.219 ms (acima de metade do teto) e é boa', le(home5, 'Ctrle7Api', ATIV).ms === 78_219 && !le(home5, 'Ctrle7Api', ATIV).estourou)
+  registrar(home5, 'Ctrle7Api', [{ comando: ATIV, ms: 120_010, codigo: 1, estourou: true, area: 'atividade' }])
+  const a5 = le(home5, 'Ctrle7Api', ATIV)
+  ok('38.5: corte novo sobre medida boa acima de metade do teto: bane como hoje (estourou, ms do corte, sem cortes)', a5.estourou === true && a5.ms === 120_010 && !a5.cortes && REG38.areaCortadaNoRegistro(a5) === true, JSON.stringify(a5))
+
+  // 38.6: medida boa velha (7 dias ou mais) não perdoa o corte
+  const home6 = abrir('medidas-antes-da-r10.json')
+  const arq6 = REG38.arquivoDasMedidasDaVerificacao(home6)
+  const reg6 = JSON.parse(readFileSync(arq6, 'utf8'))
+  const velho = new Date(Date.now() - 8 * DIA).toISOString()
+  reg6['rein/Ctrle7Api'][CLIENTE] = { ...reg6['rein/Ctrle7Api'][CLIENTE], em: velho, menorEm: velho }
+  writeFileSync(arq6, JSON.stringify(reg6))
+  registrar(home6, 'Ctrle7Api', [cliente3])
+  ok('38.6: medida boa de 8 dias atrás não vale como "máquina ocupada": o corte bane', le(home6, 'Ctrle7Api', CLIENTE).estourou === true && !le(home6, 'Ctrle7Api', CLIENTE).cortes)
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

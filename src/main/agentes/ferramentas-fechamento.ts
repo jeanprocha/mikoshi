@@ -25,6 +25,7 @@ import {
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDaBaseDeConhecimento, ehDocumentacaoDeFase, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
+import { comandoDeDentroDoEmbrulho } from '../comandoDeDentro'
 import { proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { exigenciasDoClaudeMd, exigenciasQueCasam, type ExigenciaDoClaudeMd } from './ferramentas-triagem'
 
@@ -325,7 +326,7 @@ export function suiteDoVeredito(veredito: string): SuiteDoVeredito {
 
 /** A frase fixa que o pedido ao revisor leva (C1). */
 export const PEDIDO_DA_LINHA_DA_SUITE =
-  'Termine o veredito com UMA linha fixa, obrigatória: "Suíte: rodada (<N> testes, <M> vermelhos, <comando>)" ou "Suíte: não rodada (<motivo>)". A plataforma lê essa linha: sem suíte rodada a publicação e o commit ficam presos até uma fase de medição rodá-la.'
+  'Termine o veredito com UMA linha fixa, obrigatória: "Suíte: rodada (<N> testes, <M> vermelhos, <comando>)" ou "Suíte: não rodada (<motivo>)". A plataforma lê essa linha. Quando o pedido diz que ela mede a suíte inteira, "não rodada" é o esperado: ela mede de novo depois das correções, sem fase de medição.'
 
 /**
  * A suíte do review envelheceu: uma fase de código fechou depois dela e nenhuma medição cobre esse repositório depois da última mudança.
@@ -354,7 +355,10 @@ export function reposComSuiteVelha(
   temSuite: (repositorio: string | undefined) => boolean
 ): { fases: number[]; faltam: string[]; ultimas: Record<string, string> } {
   const nada = { fases: [], faltam: [], ultimas: {} }
-  const desde = a.suiteDoReview?.estado === 'rodada' ? a.suiteDoReview.em : ''
+  // 16/11 (rodada 10 da REIN): com "Suíte: não rodada" porque a plataforma mede em paralelo (há `suitesMedidas`), o review também é o marco:
+  // sem isso as fases de correção fechavam depois da medida e o cartão do merge saía com a suíte antiga, sem nada medir depois delas.
+  const medidaPelaPlataforma = a.suiteDoReview?.estado === 'nao-rodada' && (a.suitesMedidas ?? []).length > 0
+  const desde = a.suiteDoReview?.estado === 'rodada' || medidaPelaPlataforma ? a.suiteDoReview?.em ?? '' : ''
   if (!desde) return nada
   // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
   // Fase que não tocou arquivo não envelhece a suíte.
@@ -376,7 +380,9 @@ export function reposComSuiteVelha(
     // vermelho que já existia passa pelo ok do Jean (`aceitaPeloJean`), não por uma fase que fecha ok com exit 1.
     const porFase = a.fases.some((m) => {
       const hora = m.concluidaEmIso ?? m.acrescentadaEm
-      const vermelha = !!m.testeDaFase && !m.testeDaFase.semTeste && m.testeDaFase.codigo !== 0
+      // 16/11 (rodada 10): a medição sem teste gravado (fechada pela triagem) não mediu nada; só o teste gravado com saída 0 cobre,
+      // como em `medicoesDaSuite`.
+      const vermelha = !m.testeDaFase || m.testeDaFase.semTeste || m.testeDaFase.codigo !== 0
       return m.medicao === true && m.estado === 'ok' && !vermelha && !medicaoRecortada(m) && (m.repositorio ?? '') === repo && !!hora && hora >= ultima
     })
     const pelaPlataforma = (a.suitesMedidas ?? []).some((s) => s.repositorio === repo && (s.codigo === 0 || !!s.aceitaPeloJean) && s.em >= ultima)
@@ -426,16 +432,19 @@ export function contratoNovoNoDiff(diff: string): string[] {
 }
 
 /** A nota que acompanha o veredito do review final com a suíte inteira medida em paralelo. */
-export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[] }>): string {
+export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[]; repetidaPorTempoEsgotado?: readonly string[] }>): string {
   if (!medidas.length) return ''
+  // 16/11 (rodada 10, item 3): a suíte repetida uma vez por tempo esgotado diz isso, com os nomes: a Arquiteta não a trata como vermelho de código.
+  const repetida = (m: { repetidaPorTempoEsgotado?: readonly string[] }): string =>
+    m.repetidaPorTempoEsgotado?.length ? ` — repetida uma vez por tempo esgotado (na primeira estouraram: ${m.repetidaPorTempoEsgotado.slice(0, 8).map((v) => `\`${v}\``).join(', ')}); vale a segunda rodada` : ''
   const linhas = medidas.map((m) =>
     m.codigo === 0
-      ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s).`
-      : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''}:\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
+      ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}.`
+      : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}${m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''}:\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
   )
   const vermelha = medidas.some((m) => m.codigo !== 0)
   return (
-    `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (vale tenha o revisor rodado a suíte ou não: não depende da linha "Suíte: …" dele):\n${linhas.join('\n')}` +
+    `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (vale tenha o revisor rodado a suíte ou não: não depende da linha "Suíte: …" dele; "Suíte: não rodada" é o esperado, não abra fase de medição — a plataforma mede de novo depois das fases de correção):\n${linhas.join('\n')}` +
     (vermelha
       ? '\n\nCompare com a linha de base e com as pendências: falha NOVA que o review não citou entra NESTA rodada de correção, como um achado [corrige]; o vermelho que já existia (pendência registrada) não pede fase — no merge ele vai ao Jean como sempre.'
       : '')
@@ -528,6 +537,10 @@ export function suiteDoReviewPendente(
   // A saída que o próprio texto abaixo oferece ("registre a pendência, título com 'suíte'") não era honrada: agora é.
   if (pendenciaDaSuite(a)) return null
   if (suiteDaPlataformaCobre({ fases: a.fases, suitesMedidas: a.suitesMedidas ?? [] })) return null
+  // 16/11 (rodada 10 da REIN): o revisor diz "não rodada" porque a plataforma mede a suíte em paralelo; a suíte que envelhece depois das
+  // correções a plataforma mede de novo antes do cartão do merge (`reposComSuiteVelha`). Pedir fase de medição aqui contradiria a recusa
+  // dessa fase em `acrescentar_fase` (as duas fases da rodada 10 foram 17 min sem informação nova).
+  if ((a.suitesMedidas ?? []).length > 0) return null
   const m = medicoesDaSuite(a)
   if (m.ok.length) return null
   if (exigir === 'pendente-ou-ok' && m.pendentes.length) return null
@@ -1128,7 +1141,7 @@ export function pedidoDeTestesPorArea(
   escopoDoPlano: string | undefined,
   /** Nomes dos repositórios (`''` = o projeto) cuja suíte inteira a plataforma já roda e mede em paralelo ao review. */
   suiteEmParalelo: readonly string[] = []
-): { paragrafo: string; lista: string[] } {
+): { paragrafo: string; lista: string[]; rodaAlgo: boolean } {
   const paralelo = new Set(suiteEmParalelo)
   const medePelaPlataforma = (r: AreasPorRepositorio): boolean => paralelo.has(r.nome ?? '')
   const haParalelo = porRepositorio.some(medePelaPlataforma)
@@ -1142,6 +1155,12 @@ export function pedidoDeTestesPorArea(
   for (const r of porRepositorio) {
     const prefixo = r.nome ? `${r.nome}: ` : ''
     const rotulo = r.nome ? `**${r.nome}**: ` : ''
+    // 16/11 (rodada 10 da REIN, item 4): o repositório cuja suíte inteira a plataforma mede não recebe área do mapa nem filtro do plano:
+    // o revisor leu os nove comandos do "O que rodar" e gastou 15 min repetindo o que a plataforma já tinha medido (só `--filter=Os` levou 493 s).
+    if (medePelaPlataforma(r)) {
+      lista.push(`${prefixo}suíte inteira medida pela plataforma em paralelo [regra: sem área do mapa nem filtro do plano; só o teste pontual de um trecho do diff]`)
+      continue
+    }
     if (suiteInteira && !medePelaPlataforma(r)) {
       lista.push(`${prefixo}suíte inteira [regra: o plano pediu a suíte inteira com motivo: ${(escopoDoPlano ?? '').slice(0, 120)}]`)
       if (haParalelo) partes.push(`${rotulo}a SUÍTE INTEIRA, porque o plano pediu no escopo de teste`)
@@ -1169,12 +1188,67 @@ export function pedidoDeTestesPorArea(
   }
   // O aviso vai ANTES do "O que rodar": o revisor lê de cima para baixo, e a ordem de rodar a suíte vinha do foco e do escopo.
   const aviso = haParalelo
-    ? `**A suíte inteira JÁ está rodando pela plataforma — NÃO a rode.** Em ${porRepositorio.filter(medePelaPlataforma).map((r) => r.nome || 'o projeto').join(', ')} a plataforma mede a suíte inteira em paralelo a este review${planoPediuSuite ? ' (o plano pede a suíte inteira: a plataforma a está medindo, mesmo que o foco ou o plano a citem)' : ''}; o resultado, com os vermelhos pelo nome e os antigos aceitos à parte, entra no veredito quando ela terminar. Fica com você só o teste pontual do que você duvidar do diff, nas áreas abaixo. Na linha "Suíte: …" do fim, escreva "Suíte: não rodada (a plataforma mede a suíte inteira em paralelo)".\n\n`
+    ? `**A suíte inteira JÁ está rodando pela plataforma — NÃO a rode.** Em ${porRepositorio.filter(medePelaPlataforma).map((r) => r.nome || 'o projeto').join(', ')} a plataforma mede a suíte inteira em paralelo a este review${planoPediuSuite ? ' (o plano pede a suíte inteira: a plataforma a está medindo, mesmo que o foco ou o plano a citem)' : ''}; o resultado, com os vermelhos pelo nome e os antigos aceitos à parte, entra no veredito quando ela terminar. Nesses repositórios não há área do mapa nem filtro do plano a rodar: fica com você só o teste pontual de um trecho do diff de que duvidar (um arquivo, um teste). Na linha "Suíte: …" do fim, escreva "Suíte: não rodada (a plataforma mede a suíte inteira em paralelo)".\n\n`
     : ''
-  const paragrafo = aviso + (suiteInteira && !haParalelo
+  const rodaAlgo = !(haParalelo && !partes.length)
+  const paragrafo = aviso + (!rodaAlgo ? '' : suiteInteira && !haParalelo
     ? `**O que rodar:** a SUÍTE INTEIRA, porque o plano pediu no escopo de teste ("${(escopoDoPlano ?? '').slice(0, 200)}") — uma vez, em modo compacto se o corredor tiver.`
     : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada ou filtro do plano — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`)
-  return { paragrafo, lista }
+  return { paragrafo: paragrafo.trimEnd(), lista, rodaAlgo }
+}
+
+/** O que a verificação da última fase de um repositório rodou (`fases/verificacao-fase-N.depois.json`), sobre a árvore que o review lê. */
+export type VerificacaoJaRodada = {
+  nome: string
+  numero: number
+  /** A hora em que o arquivo foi gravado (ISO). */
+  em: string
+  resultados: ReadonlyArray<{ comando: string; codigo: number; ms?: number; linhas?: readonly string[]; area?: string; estourou?: boolean; pulada?: boolean }>
+}
+
+const ANSI_DA_VERIFICACAO = /\u001b\[[0-9;]*[A-Za-z]/g
+
+/** O comando rodou de fato nesta verificação (não foi cortado nem pulado)? Só o que rodou cobre a checagem declarada. */
+const rodouDeFato = (r: { estourou?: boolean; pulada?: boolean }): boolean => !r.estourou && !r.pulada
+
+/**
+ * 16/11 (rodada 10 da REIN, item 4): as verificações declaradas do repositório que a verificação da última fase NÃO rodou — as que o
+ * revisor ainda precisa rodar. Compara pelo comando de dentro do embrulho docker. Sem verificação, vale a lista inteira (o pedido de hoje).
+ */
+export function verificacoesQueFaltam(declaradas: readonly string[], v: VerificacaoJaRodada | undefined): string[] {
+  if (!v) return [...declaradas]
+  const rodados = new Set(v.resultados.filter(rodouDeFato).map((r) => comandoDeDentroDoEmbrulho(r.comando).trim()))
+  return declaradas.filter((c) => !rodados.has(comandoDeDentroDoEmbrulho(c).trim()))
+}
+
+/**
+ * O parágrafo do pedido ao revisor com o resultado da verificação que a plataforma já rodou nesta árvore: o comando sem o embrulho
+ * docker, o código, o tempo, as últimas linhas da saída e o que foi pulado ou cortado. Vazio sem nenhuma. O revisor lê aqui em vez de
+ * rodar de novo (rodada 10: as estáticas rodaram às 12:57:04 e o revisor as repetiu às 13:00).
+ */
+export function paragrafoDaVerificacaoJaRodada(verificacoes: readonly VerificacaoJaRodada[]): string {
+  const validas = verificacoes.filter((v) => v.resultados.length)
+  if (!validas.length) return ''
+  const corpo = validas.map((v) => {
+    const hora = v.em.slice(11, 16)
+    const linhas = v.resultados.slice(0, 12).map((r) => {
+      const cmd = `\`${comandoDeDentroDoEmbrulho(r.comando).slice(0, 140)}\``
+      if (!rodouDeFato(r)) return `  - ${cmd}: não rodou (${(r.linhas ?? []).join(' ').replace(ANSI_DA_VERIFICACAO, '').trim().slice(0, 180) || (r.estourou ? 'cortado no tempo' : 'pulado')})`
+      const saida = (r.linhas ?? [])
+        .map((l) => l.replace(ANSI_DA_VERIFICACAO, '').trim())
+        .filter(Boolean)
+        .slice(-(r.codigo === 0 ? 1 : 4))
+        .join(' | ')
+        .slice(0, r.codigo === 0 ? 160 : 400)
+      return `  - ${cmd} → ${r.codigo}${typeof r.ms === 'number' ? ` (${Math.round(r.ms / 1000)} s)` : ''}${saida ? `: ${saida}` : ''}`
+    })
+    return `- ${v.nome || 'o projeto'}, fase ${v.numero}, às ${hora}Z:\n${linhas.join('\n')}`
+  })
+  return (
+    '**Verificação já rodada pela plataforma nesta mesma árvore** (a da última fase de cada repositório, antes deste review): não rode de novo o que está aqui; ' +
+    'fica com você só o teste pontual de um trecho do diff de que duvidar (um arquivo, um teste), e o que ficou como "não rodou" vai em "não consegui verificar" se você não o rodar.\n' +
+    corpo.join('\n')
+  )
 }
 
 /**

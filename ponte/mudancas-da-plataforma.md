@@ -573,3 +573,9 @@ Arquiteta: atividade só de documentação não sobe nem reinicia o ambiente, e 
 
 ## 2026-11-16 11:42
 Arquiteta: o plano da publicação depois do merge passa, ANTES do ok, pela mesma guarda da publicação de verdade (a conferência `test -f … && echo …` é recusada: use `ls <arquivo>`). O cartão do merge diz "a publicação depois do merge NÃO vai rodar: <motivo>", o merge de ensaio marca `falhou` e a publicação passa a emitir o evento `publicacao-depois-do-merge` com ok e motivo.
+
+## 2026-11-16 16:05
+Arquiteta: a plataforma mede a suíte inteira sozinha, uma por vez: em paralelo ao review final e de novo depois das fases de correção, antes do cartão do merge. "Suíte: não rodada" do revisor é o esperado; fase que só roda a suíte é recusada, e liberar_publicacao e consolidar não a pedem. A suíte que falha só por tempo esgotado repete uma vez, e a nota diz quais testes.
+
+## 2026-11-16 16:05
+Revisor: onde a plataforma mede a suíte, o pedido não lista áreas nem as checagens estáticas já rodadas; traz o resultado da verificação da última fase. Techlead: com fase de publicação ou repositório coberto pelo ambiente, a entrega é entregar_para_revisao; corte de verificação com a máquina ocupada não tira mais a área da fase, e a fase de medição aguenta 25 min sem escrita.

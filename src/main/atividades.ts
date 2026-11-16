@@ -1210,7 +1210,7 @@ export type Atividade = {
    * depois dele). Antes era uma fase de medição — perna de techlead e dev para um `npm test`: ~9,5 min por uma medida de 2,6.
    * `aceitaPeloJean`: a medida vermelha que o Jean aceitou numa pergunta respondida depois dela (o vermelho que já existia na base).
    */
-  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string; aceitaPeloJean?: string; vermelhos?: string[]; falharam?: number | null }>
+  suitesMedidas?: Array<{ repositorio: string; em: string; comando: string; codigo: number; ms: number; resumo: string; aceitaPeloJean?: string; vermelhos?: string[]; falharam?: number | null; repetidaPorTempoEsgotado?: string[] }>
   /**
    * Avaliação de 30/10 (C4, PO): quantas vezes a PO OLHOU a experiência (`ver_tela`, `chamar_api`) nesta atividade — 0 em 4 atividades
    * da REIN, e a SPEC afirmou coisas do produto que não eram verdade. `aprovar_spec` recusa, com critério de tela/API, enquanto for zero
@@ -3758,7 +3758,7 @@ export class AtividadeService {
   }
 
   /** 08/11: a suíte que a plataforma rodou no fechamento (ver `Atividade.suitesMedidas`). */
-  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; iniciadaEm?: string; vermelhos?: string[]; falharam?: number | null }): void {
+  registrarSuiteMedida(m: { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; iniciadaEm?: string; vermelhos?: string[]; falharam?: number | null; repetidaPorTempoEsgotado?: string[] }): void {
     const a = this.obterAtiva()
     if (!a) return
     // `iniciadaEm` (10/11): a suíte adiantada na QA pode terminar DEPOIS de uma fase de correção que começou no meio dela — a medida

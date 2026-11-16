@@ -39,6 +39,35 @@ export function quantosFalharam(saida: string): number | null {
   return m ? Number(m[1]) : null
 }
 
+/**
+ * 16/11 (rodada 10 da REIN, item 3): os testes que falharam, SE todos falharam por tempo esgotado do Vitest ("Error: Test timed out in
+ * 5000ms." ou "Hook timed out in 10000ms."); `null` com qualquer falha de outro tipo (asserção, erro de código), sem nenhum bloco
+ * "FAIL" reconhecido (Pest/PHPUnit, saída vazia) ou com erro não tratado. Com a máquina disputada o tempo esgota sem culpa do código:
+ * a suíte inteira roda mais uma vez antes de virar vermelho. Um bloco é a linha " FAIL  <arquivo> > <caso>" e a primeira linha
+ * "Error: …" depois dela.
+ */
+export function soTempoEsgotado(saida: string): string[] | null {
+  const linhas = saida.replace(ANSI, '').split('\n')
+  if (linhas.some((l) => /^\s*Unhandled (?:Errors?|Rejections?)\b|\bUnhandled (?:Errors?|Rejections?)\s+⎯/.test(l))) return null
+  const nomes: string[] = []
+  for (let i = 0; i < linhas.length; i++) {
+    const m = /^\s*FAIL\s+(\S.*)$/.exec(linhas[i]!)
+    if (!m) continue
+    let erro = ''
+    for (let j = i + 1; j < linhas.length; j++) {
+      if (/^\s*FAIL\s/.test(linhas[j]!) || /^\s*⎯{3,}/.test(linhas[j]!)) break
+      const e = /^\s*(?:[A-Za-z]*Error|Error)\s*:\s*(.*)$/.exec(linhas[j]!)
+      if (e) {
+        erro = e[1]!
+        break
+      }
+    }
+    if (!/\b(?:Test|Hook) timed out in \d+\s*ms\b/i.test(erro)) return null
+    nomes.push(normalizar(m[1]!))
+  }
+  return nomes.length ? [...new Set(nomes)] : null
+}
+
 /** O arquivo de um vermelho: "Tests\Feature\XTest > …" → "tests/Feature/XTest.php"; "testes/lint/x.test.ts > …" → o caminho. */
 export function arquivoDoVermelho(nome: string): string {
   const antes = nome.split(/\s*>\s*/)[0]!.trim()

@@ -70,7 +70,9 @@ const TETO_MS = 5 * 60 * 1000
 /** As suítes que passam do teto comum sem defeito. */
 // 08/11: o navegador real na VPS ganhou casos (diagnóstico da falha, sessão guardada) e passou de 5 min; o juiz chama o modelo de verdade.
 // 10/11: o multi-repo saiu daqui — ~9.900 processos git levavam 6 a 9 min no Windows e estouravam os 10 min; agora roda na VPS (~2 min).
-const TETO_POR_SUITE = { navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000 }
+// 16/11: as três maiores suítes secas levam cerca de 2 min sozinhas (agentes-ferramentas 115 s, documentador 121 s) e, com 8 em paralelo, 2,4 a 2,6 vezes
+// isso: fecharam em 272 s, 285 s e mais de 300 s numa bateria de 130 suítes com a máquina parada. Estouravam o teto comum sem asserção vermelha.
+const TETO_POR_SUITE = { navegador: 9 * 60 * 1000, juiz: 9 * 60 * 1000, 'agentes-ferramentas': 9 * 60 * 1000, 'agentes-pernas': 9 * 60 * 1000, documentador: 9 * 60 * 1000 }
 
 function analisarArgv(argv) {
   const opcoes = { so: null, pular: [], rapido: false, mudou: false, desde: null, listar: false, serie: false, paralelo: null }

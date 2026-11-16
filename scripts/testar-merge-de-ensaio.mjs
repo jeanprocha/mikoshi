@@ -509,6 +509,38 @@ console.log('\n(10) o relatório prova o que o build e o envio fizeram (rodada 8
   ok('ENSAIO.md: o passo de envio mostra quantos arquivos e bytes copiou', md.includes('enviado: 3 arquivo(s), 23 bytes'), md)
 }
 
+console.log('\n(11) `ls` de arquivo imprime o caminho COMO FOI PASSADO, como o de verdade (rodada 10 da REIN, 16/11: ENSAIO-3 do gabarito)')
+{
+  const falsa = join(T, 'falsa-r10')
+  const copias = join(T, 'copias-r10')
+  mkdirSync(falsa, { recursive: true })
+  mkdirSync(join(copias, 'Api', 'routes'), { recursive: true })
+  mkdirSync(join(copias, 'Web'), { recursive: true })
+  writeFileSync(join(copias, 'Api', 'routes', 'api.php'), '<?php // rotas')
+  writeFileSync(join(copias, 'Api', 'artisan'), '#!/usr/bin/env php')
+  writeFileSync(join(copias, 'Web', 'index.html'), '<html></html>')
+  const ex = E.criarExecutorDeEnsaio({ falsa, copias: {}, clones: {}, raizDasCopias: copias, tetoDoPassoMs: 5000, restanteMs: () => 1e9 })
+  await ex.publicar({
+    ambiente: 'h',
+    passos: [
+      { tipo: 'enviar', origem: 'Api', destino: '/var/www/html/ctrle7/api/6.6.0' },
+      { tipo: 'enviar', origem: 'Web', destino: '/var/www/html/ctrle7/web/6.6.0' }
+    ],
+    conferir: [
+      { comando: 'ls /var/www/html/ctrle7/api/6.6.0/routes/api.php', esperado_texto: 'routes/api.php' },
+      { comando: 'ls /var/www/html/ctrle7/web/6.6.0/index.html', esperado_texto: 'index.html' },
+      { comando: 'ls /var/www/html/ctrle7/api/6.6.0/routes/nao-existe.php', esperado_texto: 'nao-existe.php' },
+      { comando: 'ls /var/www/html/ctrle7/api/6.6.0/routes', esperado_texto: 'api.php' },
+      { comando: 'ls /var/www/html/ctrle7/api/6.6.0', esperado_texto: 'artisan' }
+    ]
+  })
+  const [c1, c2, c3, c4, c5] = ex.conferencias
+  ok('`ls .../routes/api.php` esperando `routes/api.php` passa (era a falha falsa do ensaio)', c1.estado === 'rodou', JSON.stringify(c1))
+  ok('`ls .../web/6.6.0/index.html` esperando `index.html` segue passando', c2.estado === 'rodou', JSON.stringify(c2))
+  ok('`ls` de arquivo que não existe segue falhando com "No such file or directory"', c3.estado === 'falhou' && /No such file or directory/.test(JSON.stringify(c3)), JSON.stringify(c3))
+  ok('`ls` de diretório segue listando as entradas (api.php dentro de routes; artisan na raiz)', c4.estado === 'rodou' && c5.estado === 'rodou', JSON.stringify([c4, c5]))
+}
+
 console.log('\n(10) a publicação depois do merge passa pela guarda de verdade (a da ponte de ambientes) ANTES: no ensaio, sem executar nada')
 {
   const A10 = await empacotar('src/main/arquiteta.ts', 'arquiteta-10.mjs')

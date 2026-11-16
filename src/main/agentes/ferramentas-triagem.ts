@@ -952,7 +952,7 @@ export const LIMITE_DE_FASES_POR_PORTE = { pequeno: 3, medio: 6, grande: 10 } as
  */
 export const TETO_DE_FASES_DE_CODIGO_POR_PORTE = { pequeno: 2, medio: 3, grande: 5 } as const
 
-export type FaseParaOCorte = { nome: string; instrucao?: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; medicao?: boolean }
+export type FaseParaOCorte = { nome: string; instrucao?: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; medicao?: boolean; repositorio?: string }
 
 // Avaliação de 30/10 (C2): a fase de medição não é fase de código — não conta no teto do porte.
 export const ehFaseDeCodigoDoPlano = (f: FaseParaOCorte): boolean => f.tipo !== 'ambiente' && f.documentacao !== true && f.so_comentario !== true && f.medicao !== true
@@ -1009,21 +1009,42 @@ export function recusaDoCorteDoPlano(fases: readonly FaseParaOCorte[], porte: st
 const RE_RODAR_OU_MEDIR_SUITE = /\b(?:medir|medi[çc][ãa]o|rodar|rode|roda|executar|execute|conferir|confira)\b[^.\n]{0,70}\bsu[íi]tes?\b|\bsu[íi]tes? (?:inteira|completa|toda)\b/i
 const RE_MUDA_CODIGO = /\b(?:corrij\w*|corrigir|ajust\w+|implement\w+|acrescent\w+|adicion\w+|cri[ea]r?|escrev\w+|troque|trocar|atualiz\w+|remov\w+|renome\w+|refator\w+|mude|mudar|altere|alterar|edite|editar|fa[çc]a)\b/i
 
+/**
+ * 16/11 (rodada 10 da REIN): o comando de teste do campo `teste` é o da suíte INTEIRA (sem filtro, arquivo nem área): `php artisan test`,
+ * `npm test`, `npx vitest run`… A fase de medição da rodada 10 trazia "sem mudar código" e a limpeza de negação só tirava "não …".
+ */
+const RE_COMANDO_DE_SUITE_INTEIRA = /^(?:php artisan test|npm (?:run )?test|composer (?:run )?test|npx vitest(?: run)?|vendor\/bin\/(?:pest|phpunit)|pytest|go test \.\/\.\.\.|cargo test)$/i
+const testeEhSuiteInteira = (teste: string | undefined): boolean => {
+  const comando = /`([^`]+)`/.exec(teste ?? '')?.[1] ?? (teste ?? '').split(/:\s/)[0] ?? ''
+  // O embrulho docker (`docker run … <imagem> php artisan test`) não muda qual é o comando.
+  return RE_COMANDO_DE_SUITE_INTEIRA.test(comando.trim().replace(/^docker run\b.*?\s(?=(?:php artisan|npm|vendor\/|npx|composer|pytest))/i, ''))
+}
+
 export function faseSoDeRodarSuite(f: FaseParaOCorte & { teste?: string }): boolean {
   if (f.tipo === 'ambiente' || f.documentacao === true || f.so_comentario === true) return false
-  const instrucao = (f.instrucao ?? '').replace(/n[ãa]o (?:altere|mude|toque|modifique|edite|escreva|crie)[^.\n]*/gi, '')
+  // A marca `medicao: true` com a suíte inteira no nome, na instrução ou no teste basta: não depende de verbo na instrução.
+  if (f.medicao === true && (RE_RODAR_OU_MEDIR_SUITE.test(`${f.nome}\n${f.instrucao ?? ''}`) || testeEhSuiteInteira(f.teste))) return true
+  const instrucao = (f.instrucao ?? '').replace(/(?:n[ãa]o|sem) (?:altere|alterar|mude|mudar|toque|tocar|modifique|modificar|edite|editar|escreva|escrever|crie|criar)[^.\n]*/gi, '')
   if (!RE_RODAR_OU_MEDIR_SUITE.test(`${f.nome}\n${instrucao}`)) return false
   return !RE_MUDA_CODIGO.test(instrucao)
 }
 
-/** A recusa de `acrescentar_fase` para a fase que só roda a suíte; `null` quando não é o caso. `plataformaCobre`: `suiteDaPlataformaCobre` já é verdade. */
-export function recusaDeFaseSoDeSuite(fases: ReadonlyArray<FaseParaOCorte & { teste?: string }>, plataformaCobre: boolean): string | null {
-  const so = fases.filter((f) => faseSoDeRodarSuite(f) && (f.medicao !== true || plataformaCobre))
+/**
+ * A recusa de `acrescentar_fase` para a fase que só roda a suíte; `null` quando não é o caso. `plataformaCobre`: `suiteDaPlataformaCobre` já é
+ * verdade. `plataformaMedira`: o repositório da fase tem comando de suíte declarado — a plataforma o mede de novo, sozinha, depois das
+ * fases de correção (16/11, rodada 10: as duas fases de medição foram 17 min sem informação nova e a medida certa nunca veio).
+ */
+export function recusaDeFaseSoDeSuite(
+  fases: ReadonlyArray<FaseParaOCorte & { teste?: string }>,
+  plataformaCobre: boolean,
+  plataformaMedira: (repositorio: string | undefined) => boolean = () => false
+): string | null {
+  const so = fases.filter((f) => faseSoDeRodarSuite(f) && (f.medicao !== true || plataformaCobre || plataformaMedira(f.repositorio)))
   if (!so.length) return null
   return (
-    `fase recusada, nada foi acrescentado: ${so.map((f) => `"${f.nome}"`).join(', ')} só roda ou mede a suíte, sem mudar código — a plataforma mede a suíte inteira; o veredito usa essa medida (rodada 4 da REIN: 10 min de dev para repetir o que ela já tinha medido). ` +
+    `fase recusada, nada foi acrescentado: ${so.map((f) => `"${f.nome}"`).join(', ')} só roda ou mede a suíte, sem mudar código — a plataforma mede a suíte inteira; o veredito usa essa medida. Ela mediu em paralelo ao review e mede de novo, sozinha, depois das fases de correção e antes do cartão do merge ("Suíte: não rodada" do revisor é o esperado). ` +
     'Uma fase é uma mudança com o teste dela. ' +
-    (plataformaCobre ? '' : 'Só se o review disse "Suíte: não rodada" e a plataforma ainda não mediu, a fase de medição (medicao: true) é aceita.')
+    (plataformaCobre ? '' : 'A fase de medição (medicao: true) só vale onde a plataforma não tem como medir (repositório sem comando de suíte) ou para medida que não é a suíte.')
   )
 }
 

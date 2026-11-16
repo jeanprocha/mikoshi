@@ -19,7 +19,7 @@
  *      do techlead, a frase do revisor, o relato "IMPASSE:" que o próprio dev escreve).
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -102,6 +102,21 @@ console.log('\n(3) criarVigiaDeImpasse — o estado em volta da decisão')
 console.log('\n(4) o teto, os textos e o relato do próprio dev')
 ok(descricoes.TETOS_DOS_AGENTES.impasseDoExecutorMs === 15 * MIN && m.tetoDeImpasseMs({}) === 15 * MIN, 'o teto padrão é 15 min (TETOS_DOS_AGENTES.impasseDoExecutorMs)')
 ok(m.tetoDeImpasseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: '300' }) === 300 && m.tetoDeImpasseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: 'abc' }) === 15 * MIN && m.tetoDeImpasseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: '-5' }) === 15 * MIN, 'a variável MIKOSHI_IMPASSE_DO_EXECUTOR_MS baixa o teto (teste seco); inválida volta ao padrão')
+// 16/11 (rodada 10 da REIN): a fase 7 era de MEDIÇÃO (só roda a suíte inteira da Api, nunca escreve) e o vigia a cortou aos 15 min com a suíte rodando.
+{
+  const MEDICAO = descricoes.TETOS_DOS_AGENTES.impasseDaMedicaoMs
+  ok(MEDICAO === 25 * MIN && m.tetoDeImpasseDaFaseMs({}, true) === 25 * MIN, 'fase de medição: o teto do relógio sem escrita é 25 min (TETOS_DOS_AGENTES.impasseDaMedicaoMs)')
+  ok(m.tetoDeImpasseDaFaseMs({}, false) === 15 * MIN && m.tetoDeImpasseDaFaseMs({}) === 15 * MIN, 'fase comum: segue 15 min (com ou sem o argumento)')
+  ok(m.tetoDeImpasseDaFaseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: '300' }, true) === 300 && m.tetoDeImpasseDaFaseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: '300' }, false) === 300, 'a variável MIKOSHI_IMPASSE_DO_EXECUTOR_MS vale para as duas (teste seco)')
+  ok(m.tetoDeImpasseDaFaseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: 'abc' }, true) === 25 * MIN && m.tetoDeImpasseDaFaseMs({ MIKOSHI_IMPASSE_DO_EXECUTOR_MS: '-5' }, false) === 15 * MIN, 'variável inválida volta ao padrão de cada tipo de fase')
+  const decide = (medicao, minutos) => m.avaliarImpasse({ inicio: T0, ultimaEscrita: null, narracao: '', teto: m.tetoDeImpasseDaFaseMs({}, medicao), agora: T0 + minutos * MIN })
+  ok(decide(true, 15).impasse === false, 'fase de medição com 15 min sem escrita: NÃO é impasse (a suíte da Api levou 15m46 com a máquina disputada)')
+  ok(decide(true, 24).impasse === false && decide(true, 25).impasse === true && decide(true, 25).motivo === 'sem-escrita', 'fase de medição: 24 min segue, 25 min é impasse (sem-escrita)')
+  ok(decide(false, 15).impasse === true && decide(false, 14).impasse === false, 'fase comum: 15 min sem escrita continua sendo impasse')
+  const arq = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok(/teto: tetoDeImpasseDaFaseMs\(process\.env, extra\.faseDeMedicao === true\)/.test(arq) && !/tetoDeImpasseMs\(/.test(arq), 'a fiação: o vigia e o relógio nascem com o teto da fase (extra.faseDeMedicao), não com o teto único')
+  ok(arq.split('faseDeMedicao: true').length - 1 === 2 && /\.\.\.\(fase\.medicao \? \{ faseDeMedicao: true \} : \{\}\)/.test(arq) && /\.\.\.\(p\.fase\.medicao \? \{ faseDeMedicao: true \} : \{\}\)/.test(arq), 'a fiação: os dois pontos que disparam o dev da fase (o primeiro e a volta) passam a marca da fase de medição')
+}
 ok(m.intervaloDoImpasseMs(15 * MIN) === 30_000 && m.intervaloDoImpasseMs(400) === 100 && m.intervaloDoImpasseMs(10) === 20, 'o intervalo de reavaliação: 30 s no padrão, a quarta parte do teto quando ele é baixo, nunca abaixo de 20 ms')
 {
   const t = m.textoDoImpasse({ minutos: 53, motivo: 'sem-escrita', narracao: 'A fórmula não tem correção sem estado.' })

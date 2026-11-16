@@ -174,7 +174,9 @@ function executarSubComando(falsa: string, s: SubComando): { codigo: number; sai
       const linhas: string[] = []
       for (const [i, alvo] of abs.entries()) {
         if (!existsSync(alvo)) return { codigo: 2, saida: `ls: cannot access '${s.caminhos[i]}': No such file or directory` }
-        linhas.push(...(statSync(alvo).isDirectory() ? readdirSync(alvo).sort() : [basename(alvo)]))
+        // Arquivo: o `ls` de verdade imprime o caminho COMO FOI PASSADO (não o nome-base). A conferência `ls .../routes/api.php` esperando `routes/api.php`
+        // falhou falso no ensaio da rodada 10 da REIN (16/11); no servidor passa. Diretório continua listando as entradas.
+        linhas.push(...(statSync(alvo).isDirectory() ? readdirSync(alvo).sort() : [s.caminhos[i]!]))
       }
       return { codigo: 0, saida: linhas.join('\n') }
     }

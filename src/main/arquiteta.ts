@@ -140,7 +140,7 @@ import {
   ehDuvidaDoDev,
   textoDaRespostaAoDev,
   respostaDispensaOTeste,
-  tetoDeImpasseMs,
+  tetoDeImpasseDaFaseMs,
   textoDoImpasse,
   type ImpassePersistido
 } from './agentes/impasse'
@@ -219,7 +219,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { quantosFalharam, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
+import { quantosFalharam, soTempoEsgotado, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
@@ -301,6 +301,9 @@ import {
   suiteJaMedida,
   contratoNovoNoDiff,
   notaDasSuitesInteiras,
+  paragrafoDaVerificacaoJaRodada,
+  verificacoesQueFaltam,
+  type VerificacaoJaRodada,
   respostaQueAceitaVermelho,
   suiteDoVeredito,
   type RepositorioParaDocumentar
@@ -1732,6 +1735,8 @@ function rodarExecutor(
     sinal?: AbortSignal
     /** 15/11 (rodada 6, achado 7): a volta da verificação com 2+ vermelhos ganha os tetos maiores do impasse por teste vermelho. */
     folgaDoVermelho?: boolean
+    /** 16/11 (rodada 10): fase de MEDIÇÃO — nunca escreve, então o relógio sem escrita usa o teto próprio (`impasseDaMedicaoMs`). */
+    faseDeMedicao?: boolean
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -1853,7 +1858,7 @@ function rodarExecutor(
     // dizendo que não tem saída (`avaliarImpasse`, agentes/impasse.ts), a sessão é interrompida (sentinela) e a fase volta ao techlead com
     // `impasse` — o `fase-fim` leva `impasse: true`. O dev que PARA sozinho escrevendo "IMPASSE: …" (bloco do pedido) é marcado igual,
     // no `turno-fim`. A rede de segurança: se o `turno-fim` não vem em 30 s depois da sentinela, o filho é morto e o custo é o estimado.
-    const vigiaDeImpasse = comVigiaDeImpasse ? criarVigiaDeImpasse({ inicio: inicioDaExecucao, teto: tetoDeImpasseMs(process.env), folga: extra.folgaDoVermelho === true }) : null
+    const vigiaDeImpasse = comVigiaDeImpasse ? criarVigiaDeImpasse({ inicio: inicioDaExecucao, teto: tetoDeImpasseDaFaseMs(process.env, extra.faseDeMedicao === true), folga: extra.folgaDoVermelho === true }) : null
     const fecharPorImpasseForcado = (): void => {
       if (finalizado || !impasse) return
       const custo = estimarCustoUsd(modelo, usoDaExecucao)
@@ -1868,7 +1873,7 @@ function rodarExecutor(
       }
     }
     if (vigiaDeImpasse) {
-      const teto = tetoDeImpasseMs(process.env)
+      const teto = tetoDeImpasseDaFaseMs(process.env, extra.faseDeMedicao === true)
       relogioDoImpasse = setInterval(() => {
         if (finalizado || impasse) return
         const d = vigiaDeImpasse.avaliar()
@@ -7195,7 +7200,8 @@ function temSuiteNoRepositorio(opts: OpcoesArquiteta, atividades: AtividadeServi
 }
 
 /** 15/11 (rodada 2 da REIN, item 3): a suíte inteira não roda duas vezes na mesma árvore da mesma atividade (ver `suiteDaArvore.ts`). */
-const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS) })
+// 16/11 (rodada 10, item 3): uma suíte inteira por vez neste processo, e a que falha só por tempo esgotado roda mais uma vez.
+const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), soTempoEsgotado })
 const rodarSuiteDaArvore = (slug: string, pasta: string, comando: string) => SUITE_DA_ARVORE.rodar(slug, pasta, comando)
 
 /** As suítes adiantadas na entrega à QA, por atividade: o merge espera por elas antes de decidir se precisa rodar de novo. */
@@ -7216,13 +7222,13 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
     if (!comando) continue
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true })
     const p = rodarSuiteDaArvore(a.slug, pasta, comando)
-      .then(({ saida, codigo, ms, iniciadaEm, compartilhada }) => {
+      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado }) => {
         if (atividades.obterAtiva()?.slug !== a.slug) return
         // Medida compartilhada: quem a rodou já a registrou (a mesma hora de início); registrar de novo só duplicaria.
         const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
         if (compartilhada && jaRegistrada) return
-        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
-        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...(compartilhada ? { compartilhada: true } : {}) })
+        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       })
       .catch(() => undefined)
     SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
@@ -7251,21 +7257,53 @@ function iniciarSuitesInteiras(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade
-): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null }>> {
+): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[] }>> {
   return reposDaSuiteEmParaleloAoReview(opts, atividades, a).flatMap(({ nome, comando, pasta }) => {
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
     return [
-      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms }) => ({
+      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms, repetidaPorTempoEsgotado }) => ({
         repositorio: nome,
         comando,
         codigo,
         ms,
         resumo: saida.split('\n').slice(-20).join('\n'),
         vermelhos: vermelhosDaSaida(saida),
-        falharam: quantosFalharam(saida)
+        falharam: quantosFalharam(saida),
+        ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {})
       }))
     ]
   })
+}
+
+/**
+ * FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO (`observacoes/para-documentar.md`), gravado ANTES
+ * de `atividades.concluir` mover a pasta ao backlog. Os repositórios tocados: num projeto com vários, os que têm branch da atividade ou fase ok
+ * com arquivo medido neles (`somenteLeitura` vai marcado — o documentador não escreve lá); numa pasta só, a própria pasta do projeto com a base
+ * do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou notas)": o documentador decide pelo diff.
+ * Falha ao gravar NÃO segura a conclusão (o merge já aconteceu): vira aviso.
+ *
+ * 16/11 (rodada 10 da REIN, item 5): também na rodada de teste. A conclusão dela é recusada no cartão do merge ("rodada de teste: sem merge") antes
+ * de chegar aqui pelo caminho normal, e o agente de documentação do merge de ensaio rodava sem a lista de arquivos e sem as notas da Arquiteta.
+ */
+function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumentar: string | undefined): void {
+  const tocouNaFase = (nome: string): boolean => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
+  const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
+    ? (opts.projeto.repositorios ?? [])
+        .filter((r) => !!a.branches?.[r.nome] || tocouNaFase(r.nome))
+        .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r), ...(r.somenteLeitura ? { somenteLeitura: true } : {}), ...(r.escritaSoEm?.length ? { escritaSoEm: r.escritaSoEm } : {}) }))
+    : [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
+  const notas = (paraDocumentar ?? '').trim()
+  try {
+    mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
+    writeFileSync(
+      join(a.pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR),
+      textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas }),
+      'utf8'
+    )
+    opts.emitir({ event: 'para-documentar', slug: a.slug, repositorios: reposParaDocumentar.filter((r) => !r.somenteLeitura).map((r) => r.nome), caracteres: notas.length })
+  } catch (err) {
+    opts.emitir({ event: 'aviso', tipo: 'para-documentar', texto: `não consegui gravar observacoes/${ARQUIVO_PARA_DOCUMENTAR}: ${String((err as Error)?.message ?? err)} — a documentação de fundo desta atividade não vai rodar.` })
+  }
 }
 
 async function mergeComOkDoJean(
@@ -7320,10 +7358,10 @@ async function mergeComOkDoJean(
     const reaproveitada = !!medida
     if (!medida) {
       opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
-      const { saida, codigo, ms } = await rodarSuiteDaArvore(a.slug, pasta, comando)
+      const { saida, codigo, ms, repetidaPorTempoEsgotado } = await rodarSuiteDaArvore(a.slug, pasta, comando)
       const resumo = saida.split('\n').slice(-20).join('\n')
-      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida) })
-      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms })
+      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
     }
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
@@ -7352,7 +7390,7 @@ async function mergeComOkDoJean(
     return {
       ok: false,
       mensagem:
-        `Antes do cartão de merge: ${reaproveitada ? `a suíte de ${nome || 'o projeto'} medida pela plataforma às ${hora}Z (nada mudou no código depois; não rodei de novo)` : `a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(medida.ms / 1000)} s) e ela`} saiu ${medida.codigo}:\n\n\`\`\`\n${medida.resumo.slice(-1200)}\n\`\`\`\n\n` +
+        `Antes do cartão de merge: ${reaproveitada ? `a suíte de ${nome || 'o projeto'} medida pela plataforma às ${hora}Z (nada mudou no código depois; não rodei de novo)` : `a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(medida.ms / 1000)} s) e ela`} saiu ${medida.codigo}${medida.repetidaPorTempoEsgotado?.length ? ` (repetida uma vez por tempo esgotado, e o que vale é a segunda rodada; na primeira estouraram: ${medida.repetidaPorTempoEsgotado.slice(0, 8).join('; ')})` : ''}:\n\n\`\`\`\n${medida.resumo.slice(-1200)}\n\`\`\`\n\n` +
         'Compare com a linha de base do review. Falha nova é correção (acrescentar_fase). Falha que já existia vai ao Jean (perguntar_ao_jean); com o ok dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele — a plataforma confere a resposta e não roda a suíte de novo. Não acrescente fase de medição para isso. A atividade continua aberta.'
     }
   }
@@ -7477,6 +7515,7 @@ async function mergeComOkDoJean(
   // mostra); daqui em diante quem fecha é a PONTE (fim da rodada da §5: mede, grava a régua, arquiva sem merge), não esta
   // ferramenta — por isso a mensagem manda não chamar de novo.
   if (a.teste) {
+    gravarParaDocumentar(opts, atividades.obterAtiva() ?? a, paraDocumentar)
     return { ok: false, mensagem: MENSAGEM_SEM_MERGE_NO_TESTE }
   }
   if (resposta.porChat) {
@@ -8819,6 +8858,16 @@ export function criarFerramentasArquiteta(
    */
   function arquivosTocadosPorRepositorio(a: Atividade): Array<{ nome?: string; pasta: string; arquivos: string[] }> {
     const tocados = arquivosTocadosPelaAtividade(a.pasta, a.fases, arquivosCitados)
+    const todos = repartidosPorRepositorio(a, tocados)
+    if (!ehMultiRepo(opts.projeto)) return todos
+    // 16/11 (rodada 10 da REIN, item 4): o pedido ao revisor listou "**Ctrle**: a SUÍTE INTEIRA" porque a instrução de uma fase da Api CITAVA
+    // um arquivo do Ctrle (cadgeral.php:2619) — repositório de outra equipe, que a atividade não tocou nem tem fase. O arquivo só CITADO
+    // não faz o repositório entrar: precisa de arquivo realmente tocado (snapshot ou `arquivosTocados`) ou de uma fase dele.
+    const reais = repartidosPorRepositorio(a, arquivosTocadosPelaAtividade(a.pasta, a.fases, () => []))
+    return todos.filter((r) => reais.some((x) => x.nome === r.nome && x.arquivos.length) || a.fases.some((f) => f.repositorio === r.nome))
+  }
+
+  function repartidosPorRepositorio(a: Atividade, tocados: string[]): Array<{ nome?: string; pasta: string; arquivos: string[] }> {
     if (!ehMultiRepo(opts.projeto)) return [{ pasta: opts.projeto.pasta, arquivos: tocados }]
     return (opts.projeto.repositorios ?? [])
       .filter((r) => !r.somenteLeitura)
@@ -8857,6 +8906,28 @@ export function criarFerramentasArquiteta(
         .filter((r) => r.arquivos.length)
         .map((r) => ({ nome: r.nome, claudeMd: lerClaudeMdDoRepositorio(r.nome), arquivos: r.arquivos }))
     )
+  }
+
+  /**
+   * 16/11 (rodada 10 da REIN, item 4): o que a verificação da ÚLTIMA fase de código do repositório rodou, quando a árvore de hoje é a mesma
+   * em que ela rodou (o hash gravado no `.depois.json`). Árvore diferente, hash que não dá para medir ou arquivo ausente: `undefined`, e o
+   * revisor segue pedido a rodar as estáticas como antes — sem prova de igualdade, nada vale como já rodado.
+   */
+  function verificacaoJaRodadaDoRepositorio(a: Atividade, nome: string, pasta: string): VerificacaoJaRodada | undefined {
+    const ultima = a.fases
+      .filter((f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && (f.repositorio ?? '') === nome && (f.arquivosTocados?.length ?? 0) > 0)
+      .sort((x, y) => y.numero - x.numero)[0]
+    if (!ultima) return undefined
+    try {
+      const arquivo = join(a.pasta, 'fases', `verificacao-fase-${ultima.numero}.depois.json`)
+      if (!existsSync(arquivo)) return undefined
+      const lido = JSON.parse(readFileSync(arquivo, 'utf8')) as { arvore?: string; resultados?: VerificacaoJaRodada['resultados'] }
+      const agora = hashDaArvoreDeTrabalho(pasta)
+      if (!lido.arvore || !agora || lido.arvore !== agora || !lido.resultados?.length) return undefined
+      return { nome, numero: ultima.numero, em: statSync(arquivo).mtime.toISOString(), resultados: lido.resultados }
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -9574,7 +9645,8 @@ export function criarFerramentasArquiteta(
           // Item J (28/10): o envelope do dev recusa escrita em qualquer outra pasta de `~/atividades` que não a desta atividade.
           pastaDaAtividade: atividade.pasta,
           valoresDoTeste: valoresParaConferir(fase),
-          ...(folga ? { folgaDoVermelho: true } : {})
+          ...(folga ? { folgaDoVermelho: true } : {}),
+          ...(fase.medicao ? { faseDeMedicao: true } : {})
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
@@ -10483,7 +10555,11 @@ export function criarFerramentasArquiteta(
           const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
           if (proibidas.length) return erro(`fase recusada, nada foi acrescentado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
           // 15/11 (rodada 4 da REIN, item 3): fase que só roda a suíte inteira é recusada — a plataforma já a mede (`suite-medida`).
-          const soSuite = recusaDeFaseSoDeSuite(fases, ativaAntes ? suiteDaPlataformaCobre({ fases: ativaAntes.fases, suitesMedidas: ativaAntes.suitesMedidas ?? [] }) : false)
+          const soSuite = recusaDeFaseSoDeSuite(
+            fases,
+            ativaAntes ? suiteDaPlataformaCobre({ fases: ativaAntes.fases, suitesMedidas: ativaAntes.suitesMedidas ?? [] }) : false,
+            (repositorio) => temSuiteNoRepositorio(opts, atividades, repositorio)
+          )
           if (soSuite) return erro(soSuite)
           // 16/11 (rodada 8 da REIN, item 4): a fase de código de API que o review ou a triagem acrescenta leva a linha `ensaio:`/`depois:`, como a do plano.
           if (origemEfetiva === 'review' || origemEfetiva === 'triagem') {
@@ -11284,7 +11360,7 @@ export function criarFerramentasArquiteta(
               sessao,
               false,
               // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase), ...(folga ? { folgaDoVermelho: true } : {}) },
+              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase), ...(folga ? { folgaDoVermelho: true } : {}), ...(p.fase.medicao ? { faseDeMedicao: true } : {}) },
               branchBase
             )
           }
@@ -12018,7 +12094,9 @@ ${resp.resultado}`
               testesPorArea = soDocs ? null : testesPorAreaDoMapa(a)
               const testes = soDocs
                 ? `NÃO rode a suíte nem a conferência visual: a atividade só mudou documentação (${mudou!.map((c) => `\`${c}\``).join(', ')}), e nenhum teste muda de resultado — no veredito, diga "suíte e conferência visual não se aplicam: só documentação"`
-                : testesPorArea
+                : testesPorArea && !testesPorArea.rodaAlgo
+                  ? 'a suíte inteira e as verificações já foram medidas pela plataforma (ver abaixo): rode só o teste pontual de um trecho do diff de que duvidar (um arquivo, um teste); e, se o repositório tiver conferência visual e o diff mudou tela, rode-a uma vez'
+                  : testesPorArea
                   ? `rode SÓ as áreas do mapa de testes listadas abaixo em "O que rodar" (mais o escopo de teste do plano); e, se o repositório tiver conferência visual e o diff mudou tela, rode-a uma vez`
                   : a.escopoDeTeste
                     ? `rode o ESCOPO DE TESTE aprovado pelo Jean no plano, e só ele (em modo compacto, se o corredor tiver): ${a.escopoDeTeste} — se ele não cobrir algo que o diff mudou, isso é achado, não motivo para rodar a suíte inteira; e, se o repositório tiver conferência visual e o escopo a incluir, rode-a uma vez`
@@ -12107,8 +12185,25 @@ ${resp.resultado}`
                   : multi
                     ? [...new Set(verificacoesPorRepo.flatMap((x) => x.comandos))]
                     : comandosDeTesteDaAtividade(opts, atividades, opts.projeto.pasta, 'comandosDeVerificacao')
-            const paragrafoDeVerificacoes = paragrafoDasVerificacoes(verificacoesPorRepo, comandosDeVerificacao)
+            // 16/11 (rodada 10 da REIN, item 4): no repositório cuja suíte a plataforma mede, a verificação da última fase (tipos, lint, format)
+            // já rodou sobre esta mesma árvore: o pedido traz o resultado dela e só pede a checagem estática que ela NÃO rodou. O envelope
+            // (`comandosDeVerificacao`, abaixo) segue permitindo todas: o revisor pode repetir uma que duvidar, só não é mandado.
+            const reposJaMedidos = tipo === 'final' && !semDiffNoFinal ? reposDaSuiteEmParaleloAoReview(opts, atividades, a) : []
+            const verificacoesJaRodadas = reposJaMedidos.flatMap((r) => {
+              const v = verificacaoJaRodadaDoRepositorio(a, r.nome, r.pasta)
+              return v ? [v] : []
+            })
+            const jaRodadaDe = (nome?: string): VerificacaoJaRodada | undefined => verificacoesJaRodadas.find((v) => v.nome === (nome ?? ''))
+            const verificacoesPorRepoPedidas = verificacoesPorRepo.map((x) => ({ ...x, comandos: verificacoesQueFaltam(x.comandos, jaRodadaDe(x.nome)) })).filter((x) => x.comandos.length)
+            const comandosDeVerificacaoPedidos = repoAlvo
+              ? verificacoesQueFaltam(comandosDeVerificacao, jaRodadaDe(repoAlvo.nome))
+              : multi
+                ? [...new Set(verificacoesPorRepoPedidas.flatMap((x) => x.comandos))]
+                : verificacoesQueFaltam(comandosDeVerificacao, jaRodadaDe(''))
+            const paragrafoDeVerificacoes = paragrafoDasVerificacoes(verificacoesPorRepoPedidas, comandosDeVerificacaoPedidos)
             if (paragrafoDeVerificacoes) partes.push('', paragrafoDeVerificacoes)
+            const paragrafoDaVerificacaoRodada = paragrafoDaVerificacaoJaRodada(verificacoesJaRodadas)
+            if (paragrafoDaVerificacaoRodada) partes.push('', paragrafoDaVerificacaoRodada)
             // 2026-10-25: um review final rodou a suíte 3× porque a saída da rodada anterior se perdia com o contêiner. A
             // plataforma agora grava a saída de cada rodada (ponte/provas-e-conteineres.mjs); o revisor é mandado ler antes de rodar.
             const paragrafoDasProvas = paragrafoDasProvasDeTeste(a.pasta, tipo === 'fase' ? rotuloDaFase(fase ?? 0) : undefined)
@@ -12279,7 +12374,17 @@ ${resp.resultado}`
               '',
               coberturaDoc,
               // Item 16: o REVIEW.md grava a lista do que foi pedido ao revisor (áreas do mapa por repositório, ou "sem mapa de testes: suíte inteira").
-              ...(testesPorArea ? ['', '## Testes pedidos ao revisor (áreas do mapa de testes)', '', ...testesPorArea.lista.map((l) => `- ${l}`)] : []),
+              ...(testesPorArea || verificacoesJaRodadas.length
+                ? [
+                    '',
+                    '## Testes pedidos ao revisor (áreas do mapa de testes)',
+                    '',
+                    ...[
+                      ...(testesPorArea?.lista ?? []),
+                      ...verificacoesJaRodadas.map((v) => `${v.nome || 'o projeto'}: verificação da fase ${v.numero} (${v.resultados.length} comandos, às ${v.em.slice(11, 16)}Z) já rodada sobre esta árvore, com o resultado no pedido; só pedida a checagem estática que ela não rodou`)
+                    ].map((l) => `- ${l}`)
+                  ]
+                : []),
               ...(verificacoesDaCasa.comandos.length ? ['', '## Verificações da casa pedidas (CLAUDE.md)', '', ...verificacoesDaCasa.comandos.map((c) => `- \`${c}\``)] : []),
               '',
               ...(semVeredito
@@ -12293,7 +12398,7 @@ ${resp.resultado}`
             const medidasInteiras = await Promise.all(suitesInteiras)
             for (const m of medidasInteiras) {
               atividades.registrarSuiteMedida(m)
-              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true })
+              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
             }
             const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
             if (semVeredito) {
@@ -12597,7 +12702,7 @@ ${resp.resultado}`
             .string()
             .min(1)
             .describe(
-              'O comando de leitura (ex.: "tail -n 100 storage/logs/laravel.log") ou a consulta SQL (SELECT/WITH, uma instrução só, sem ";", com TOP no SQL Server ou LIMIT no fim no MariaDB/MySQL).'
+              'O comando de leitura (ex.: "tail -n 100 storage/logs/laravel.log") ou a consulta SQL (SELECT/WITH, com TOP no SQL Server ou LIMIT no fim no MariaDB/MySQL). UMA instrução por consulta, sem ";" em posição nenhuma (nem entre comandos, nem no fim do SQL, nem dentro de aspas).'
             )
         },
         async ({ ambiente, tipo, texto: consultaTexto }) => {
@@ -13982,32 +14087,8 @@ ${resp.resultado}`
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
           if (a) await fecharAmbienteDaAtividade(opts, a.pasta)
 
-          // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO, gravado ANTES de
-          // `atividades.concluir` mover a pasta ao backlog (o documentador resolve a pasta na hora, como o historiador, e acha o
-          // arquivo nos dois lugares). Os repositórios tocados: num projeto com vários, os que têm branch da atividade ou fase ok com
-          // arquivo medido neles (`somenteLeitura` vai marcado — o documentador não escreve lá); numa pasta só, a própria pasta do
-          // projeto com a base do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou
-          // notas)": o documentador decide pelo diff. Falha ao gravar NÃO segura a conclusão (o merge já aconteceu): vira aviso.
-          if (a) {
-            const tocouNaFase = (nome: string): boolean => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
-            const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
-              ? (opts.projeto.repositorios ?? [])
-                  .filter((r) => !!a.branches?.[r.nome] || tocouNaFase(r.nome))
-                  .map((r) => ({ nome: r.nome, pasta: r.pasta, base: baseDoRepositorio(a, r), ...(r.somenteLeitura ? { somenteLeitura: true } : {}), ...(r.escritaSoEm?.length ? { escritaSoEm: r.escritaSoEm } : {}) }))
-              : [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a) }]
-            const notas = (para_documentar ?? '').trim()
-            try {
-              mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
-              writeFileSync(
-                join(a.pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR),
-                textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas }),
-                'utf8'
-              )
-              opts.emitir({ event: 'para-documentar', slug: a.slug, repositorios: reposParaDocumentar.filter((r) => !r.somenteLeitura).map((r) => r.nome), caracteres: notas.length })
-            } catch (err) {
-              opts.emitir({ event: 'aviso', tipo: 'para-documentar', texto: `não consegui gravar observacoes/${ARQUIVO_PARA_DOCUMENTAR}: ${String((err as Error)?.message ?? err)} — a documentação de fundo desta atividade não vai rodar.` })
-            }
-          }
+          // O que o fechamento deixa para o documentador de fundo (a mesma gravação da rodada de teste, que recusa antes de chegar aqui).
+          if (a) gravarParaDocumentar(opts, a, para_documentar)
 
           // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.
