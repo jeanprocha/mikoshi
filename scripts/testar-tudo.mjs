@@ -205,7 +205,10 @@ function rodarSuite(nome) {
     const dist = join(RAIZ, 'dist-teste', 'suites', nome)
     rmSync(dist, { recursive: true, force: true })
     mkdirSync(dist, { recursive: true })
-    const env = { ...ambiente, MIKOSHI_DIST_TESTE: dist }
+    // 16/11: a pasta de teste fica DENTRO do repositório, e o git chamado numa pasta de projeto de mentira (sem `.git`) subia até o repositório
+    // de verdade: com a árvore limpa, a suíte lote-1511 fez `fetch` e `checkout main` no worktree de quem a rodava. O teto faz a busca do git
+    // parar em `dist-teste`; o repositório que o próprio teste cria (`git init`) continua valendo, e o git na raiz também.
+    const env = { ...ambiente, MIKOSHI_DIST_TESTE: dist, GIT_CEILING_DIRECTORIES: join(RAIZ, 'dist-teste').replace(/\\/g, '/') }
     // stdin FECHADO, como o spawnSync de antes: suíte que importa a ponte (que escuta o stdin) esperaria entrada para sempre.
     const stdio = ['ignore', 'pipe', 'pipe']
     const filho = script

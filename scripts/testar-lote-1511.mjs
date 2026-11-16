@@ -50,7 +50,29 @@ function ok(nome, condicao, detalhe = '') {
 
 const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
 mkdirSync(DIST_TESTE, { recursive: true })
+// 16/11: as pastas desta suíte ficam DENTRO do repositório (dist-teste/). Sem um teto, o git chamado numa pasta de projeto de mentira (sem `.git`)
+// sobe até o repositório de verdade: com a árvore limpa, `atualizarClonesDoProjeto` fez `fetch` e `checkout main` no worktree de quem rodava a
+// suíte, duas vezes, e o resto dela passou a ler os fontes da main. No checkout principal não aparecia porque ele vive com um arquivo modificado.
+// O teto faz a busca do git parar em dist-teste; vale também rodando a suíte sozinha (a bateria já o passa a todas).
+process.env.GIT_CEILING_DIRECTORIES = join(process.cwd(), 'dist-teste').replace(/\\/g, '/')
 const dir = mkdtempSync(join(DIST_TESTE, 'lote-1511-'))
+{
+  const sonda = mkdtempSync(join(dir, 'sonda-git-'))
+  let viu = ''
+  try {
+    viu = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: sonda, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  } catch {
+    viu = ''
+  }
+  ok('0: a pasta de teste dentro de dist-teste não enxerga o repositório de verdade (teto de busca do git)', viu === '', viu)
+  let raiz = ''
+  try {
+    raiz = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  } catch {
+    raiz = ''
+  }
+  ok('0: o git na raiz do repositório continua funcionando com o teto', raiz !== '', raiz)
+}
 const empacotar = (entrada, nome) => {
   const o = join(dir, nome)
   buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' })
