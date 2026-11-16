@@ -249,6 +249,16 @@ async function rodarFase(msg, pedido, sistema) {
   const n = Number(/fase (\d+)/.exec(sistema)?.[1] ?? /fase (\d+)/i.exec(pedido)?.[1] ?? 0)
   const estado = join(AQUI, '.dev-falso.json')
   const contagem = existsSync(estado) ? JSON.parse(readFileSync(estado, 'utf8')) : {}
+  // 15/11 (1.2): o harness devolve a falha NOVA da verificação à MESMA sessão do dev (resume) antes do pacote chegar ao techlead. O dev falso
+  // não a conserta de propósito: o roteiro da simulação quer a falha chegando ao techlead (a recusa do passou:true e a reexecução com
+  // complemento). A volta não conta como tentativa do roteiro (a contagem só anda nas fases de verdade).
+  if (/rodada pelo harness/.test(pedido)) {
+    emitir({ event: 'sessao', sessionId: `dev-f${n}-t${contagem[n] ?? 1}`, modelo })
+    usoFalso(modelo, 120)
+    emitir({ event: 'texto', texto: 'Recebi a falha da verificação; não consigo corrigi-la nesta volta.' })
+    emitir({ event: 'turno-fim', resultado: 'Volta da verificação: a falha segue; relato sem mudar arquivo.', custoUsd: 0.004, sessionId: `dev-f${n}-t${contagem[n] ?? 1}` })
+    return
+  }
   const tentativa = (contagem[n] = (contagem[n] ?? 0) + 1)
   writeFileSync(estado, JSON.stringify(contagem), 'utf8')
   const cwd = process.cwd()

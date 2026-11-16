@@ -175,7 +175,14 @@ export function relatoDeDuvida(resultado: string): boolean {
 }
 
 /** O pedido da retomada: a resposta do techlead, e o resto da fase no mesmo ritmo do contrato. */
-export function textoDaRespostaAoDev(resposta: string): string {
+export function textoDaRespostaAoDev(resposta: string, daReprovacao = false): string {
+  // 15/11 (1.5): o ajuste de um ponto só depois de uma reprovação não é resposta a dúvida: o dev já entregou e foi julgado.
+  if (daReprovacao) {
+    return (
+      `O techlead revisou a sua entrega e pede UM ajuste, na mesma fase:\n\n${resposta.trim()}\n\n` +
+      'Faça só isto — sem refazer o resto. Depois rode o teste da fase uma vez, os comandos de checagem do pacote, lint e format só do que tocou, e atualize o resumo. Se o ajuste não cabe na fase, nova DÚVIDA — não investigue.'
+    )
+  }
   return (
     `Resposta do techlead à sua dúvida:\n\n${resposta.trim()}\n\n` +
     'Continue a fase de onde parou, no mesmo ritmo: o que falta da instrução, o teste da fase uma vez, lint e format só do que você tocou, e o resumo. Se a resposta não resolver, nova DÚVIDA — não investigue.'

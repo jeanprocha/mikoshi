@@ -50,7 +50,7 @@ console.log('\n(P1) heredoc que só grava arquivo é dado')
 console.log('\n(P2) gravação nova no legado tem chamada real antes da publicação')
 {
   const met = readFileSync('ponte/metodologia.md', 'utf8')
-  ok('a metodologia do plano pede a fase de ambiente com o corpo do código, por variante', met.includes('Gravação nova no legado: antes de publicar, fase de ambiente que chama a rota real com o corpo do código, por variante da SPEC.'))
+  ok('a metodologia do plano pede a fase de ambiente com o corpo do código, por variante', /Gravação nova no legado: antes de publicar, fase de ambiente[^.]*que chama a rota real com o corpo do código, por variante da SPEC/.test(met))
 }
 
 console.log('\n(P3) erro de validação fora da vista')

@@ -71,10 +71,10 @@ import {
 import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type RepoParaOPreview } from './preview'
-import { rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
+import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
+import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -151,6 +151,8 @@ import {
 import {
   arquivosTocadosNaFase,
   blocoDePadroesEVerificacaoParaODev,
+  checagensEstaticasRapidas,
+  medidasDaUltimaVerificacao,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
   blocoDaEvidenciaDaProvaParaODev,
@@ -183,6 +185,9 @@ import {
   ESQUEMA_PEDIR_TRIAGEM,
   ESQUEMA_REGISTRAR_ACHADO,
   fecharVerificacao,
+  falhasQueVoltamAoDev,
+  pedidoDaVoltaDaVerificacao,
+  TETO_DE_VOLTAS_DA_VERIFICACAO,
   gravarBaseDaVerificacao,
   lerBaseDaVerificacao,
   conferirRespostaAoDev,
@@ -221,7 +226,7 @@ import {
   SUGESTAO_DE_REGRAVAR_UMA_SECAO
 } from './agentes/ferramentas-po'
 // 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada estruturada (escrever_spec) e a conferência do aprovar_spec pelo spec.json.
-import { aprovarPlano, definirFases, esquemaAprovarPlano, esquemaDefinirFases } from './agentes/ferramentas-plano'
+import { aprovarPlano, avisoDaFaseDeAmbienteQueAbreCaminho, definirFases, esquemaAprovarPlano, esquemaDefinirFases, linhaDeAgoraComAmbienteEmCurso, recusaDeFaseDeCodigoComAmbienteEmCurso } from './agentes/ferramentas-plano'
 import { aprovarSpec, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
 import type { CamposDosGates, GanchosDosGates } from './agentes/contexto-dos-gates'
 import {
@@ -6507,9 +6512,9 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
   if (!x) {
     x = criarAmbienteDaAtividade<Atividade>({
       subir: (a) => subirAmbienteDaAtividade(opts, a),
-      derrubar: (pasta) => {
+      derrubar: (pasta, o) => {
         esquecerSessaoDoPreview(pasta)
-        return derrubarPreview(pasta)
+        return derrubarPreview(pasta, opcoesDaDerrubada(opts, o))
       },
       limparCache: apagarCacheDaAtividade,
       emDia: (a) => previewEmDiaComAArvore(a.pasta)
@@ -6523,16 +6528,40 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
  * 15/11 (rodada 3 da REIN): derruba o ambiente de uma atividade SEM sessão da Arquiteta (o `npm run teste -- fechar` de uma rodada travada,
  * na VPS): o mesmo caminho do fim de qualquer atividade — para o preview, apaga a cópia do banco e a `preview-cache` e marca `encerrado`.
  */
-export async function derrubarAmbienteDaAtividade(pastaDaAtividade: string): Promise<void> {
+export async function derrubarAmbienteDaAtividade(pastaDaAtividade: string, opcoes: OpcoesDaDerrubada = {}): Promise<RelatoDoFechamento> {
   const ambiente = criarAmbienteDaAtividade<{ pasta: string; slug: string }>({
     subir: async () => ({ ok: false, motivo: 'só derruba' }),
-    derrubar: (pasta) => {
+    derrubar: (pasta, o) => {
       esquecerSessaoDoPreview(pasta)
-      return derrubarPreview(pasta)
+      return derrubarPreview(pasta, { ...opcoes, ...(o?.final ? { final: true } : {}) })
     },
     limparCache: apagarCacheDaAtividade
   })
-  await ambiente.fechar(pastaDaAtividade)
+  return ambiente.fechar(pastaDaAtividade)
+}
+
+/** Os prefixos de contêiner que o projeto declara (`conteineres` do preview.json) para a derrubada conferir o que o script do preview deixou. */
+function opcoesDaDerrubada(opts: OpcoesArquiteta, o?: { final?: boolean }): OpcoesDaDerrubada {
+  let prefixos: string[] | undefined
+  try {
+    prefixos = lerConfigPreview(opts.projeto.pasta)?.conteineres?.prefixos
+  } catch {
+    prefixos = undefined
+  }
+  return { ...(o?.final ? { final: true } : {}), ...(prefixos?.length ? { prefixos } : {}) }
+}
+
+/**
+ * Fechamento do ambiente (merge, conclusão, cancelamento): pelo controlador, que derruba, confere e marca `encerrado`. O que sobrou vai ao diário
+ * (`ambiente-derrubado`, com `limpo: false`): "derrubado" só se diz com a conferência feita. Nunca lança.
+ */
+async function fecharAmbienteDaAtividade(opts: OpcoesArquiteta, pasta: string): Promise<void> {
+  try {
+    const r = await ambienteDaSessao(opts).fechar(pasta)
+    if (!r.limpo || r.resumo.includes('derrubado e conferido')) opts.emitir({ event: 'ambiente-derrubado', limpo: r.limpo, resumo: r.resumo.slice(0, 400) })
+  } catch {
+    // o fechamento do ambiente nunca derruba a conclusão
+  }
 }
 
 /** O subidor de verdade do ambiente: derruba o de outra atividade, liga a VPN do projeto e sobe sobre a árvore de trabalho. Nunca lança. */
@@ -6550,7 +6579,9 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Pr
   await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
   const semVpn = await garantirVpnDoPreview(opts, config)
   if (semVpn) return { ok: false, motivo: semVpn }
-  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a) })
+  // 15/11 (Onda 0, item 0.2): a atividade que ainda não teve ambiente de pé monta o banco do zero (~5 min): teto de 12 min, não os 6 do reinício.
+  const primeiraSubida = !ambienteJaFicouDePe(lerRegistroDoAmbiente(a.pasta))
+  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a), primeiraSubida })
   return r.ok ? { ok: true, preview: r.preview, origens: r.origens, reiniciado: r.reiniciado, ...(config.repositorio ? { repositorio: config.repositorio } : {}) } : { ok: false, motivo: r.motivo }
 }
 
@@ -7215,7 +7246,7 @@ async function mergeComOkDoJean(
     })
   } finally {
     // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai. 15/11: pelo controlador, que também marca o ambiente `encerrado`.
-    await ambienteDaSessao(opts).fechar(a.pasta)
+    await fecharAmbienteDaAtividade(opts, a.pasta)
   }
   // G30 §3, a GUARDA DURA: rodada de teste nunca mergeia — nem com "aprovado" no cartão (o dublê devolve, mas um clique do
   // Jean ou uma resposta prévia relançada chegaria aqui aprovado). O cartão existiu de propósito (é um marco medido e a web o
@@ -8407,6 +8438,8 @@ export function criarFerramentasArquiteta(
   }
   /** Cartões de escrita solta (executar/enviar) por fase de ambiente em curso: chave `slug#fase`. Vive o processo da Arquiteta. */
   const escritasSoltas = new Map<string, number>()
+  /** 15/11 (avaliação de 14/11, 1.1): a barreira de `executar_fase` de código com ambiente em curso recusa UMA vez por conjunto de fases de ambiente (`slug#números`). */
+  const barreiraDoAmbienteJaAvisou = new Set<string>()
   // 14/11 (ponto 2): com várias fases de ambiente em curso (a 7.5 tinha a 4, a 10 e a 12), a conta ia sempre para a PRIMEIRA, e as fases
   // novas nasciam com o teto gasto. Vale a que ficou em curso por último — a que a chamada está cumprindo.
   const chaveDaFaseDeAmbienteEmCurso = (): string | null => {
@@ -8942,6 +8975,64 @@ export function criarFerramentasArquiteta(
   /** A fase do TECHLEAD que ainda não tem o teste decidido (ambiente, documentação e só-comentário dispensam; o modo antigo não decide). */
   const semTesteDecidido = (fase: Fase): boolean => papelDaPerna().papel === 'techlead' && faseExigeTesteDecidido(fase) && !fase.testeDecidido
 
+  /**
+   * 15/11 (1.2, avaliação das rodadas da REIN): a falha NOVA da verificação volta ao dev na MESMA sessão (resume), até
+   * TETO_DE_VOLTAS_DA_VERIFICACAO vezes, antes de o pacote ir ao techlead e sem tentativa nova. Comum à fase em série e às paralelas (worktree).
+   * Cada volta roda de novo só os comandos que falharam. Fora: o ensaio de API (`falhasQueVoltamAoDev`) e quem `podeVoltar` nega (medição,
+   * só-comentário, teste que não iniciou, sem sessão). Devolve `impasse` quando o dev parou em dúvida na volta (quem chama devolve o pacote assim).
+   */
+  type RespostaDoDev = { resultado: string; custoUsd: number; sessionId: string | null; impasse?: ImpassePersistido }
+  const voltasDaVerificacaoAoDev = async (p: {
+    numero: number
+    pastaDaFase: string
+    pastaFases: string
+    base: ResultadoDeVerificacao[]
+    depois: ResultadoDeVerificacao[]
+    comparada: ReturnType<typeof fecharVerificacao>
+    r: RespostaDoDev
+    podeVoltar: boolean
+    chamarODev: (pedido: string, sessao: string) => Promise<RespostaDoDev>
+    modelo: string
+    motivo: string
+    antesReaproveitado: boolean
+    linhaDasAreas?: string
+    arvore?: () => string | null
+  }): Promise<{ r: RespostaDoDev; depois: ResultadoDeVerificacao[]; comparada: ReturnType<typeof fecharVerificacao>; voltas: number }> => {
+    let { r, depois, comparada } = p
+    let voltas = 0
+    while (p.podeVoltar && voltas < TETO_DE_VOLTAS_DA_VERIFICACAO && r.sessionId) {
+      const alvos = falhasQueVoltamAoDev(comparada.verificacao, COMANDO_DO_ENSAIO)
+      if (!alvos.length) break
+      voltas += 1
+      opts.emitir({ event: 'verificacao-devolvida-ao-dev', numero: p.numero, volta: voltas, comandos: alvos.map((a) => a.comando) })
+      atividades.registrarVerificacaoDevolvida(p.numero, voltas, alvos.map((a) => a.comando))
+      const daVolta = await p.chamarODev(pedidoDaVoltaDaVerificacao(alvos, depois, voltas), r.sessionId)
+      atividades.somarCusto(daVolta.custoUsd)
+      atividades.gravarSessaoExecutor(daVolta.sessionId)
+      atividades.gravarSessionIdDaFase(p.numero, daVolta.sessionId, p.modelo, p.motivo)
+      r = {
+        resultado: `${r.resultado}\n\n(Volta ${voltas} da verificação ao dev, na mesma sessão: ${alvos.map((a) => `\`${a.comando}\``).join(', ')}.)\n${daVolta.resultado}`,
+        custoUsd: r.custoUsd + daVolta.custoUsd,
+        sessionId: daVolta.sessionId ?? r.sessionId,
+        ...(daVolta.impasse ? { impasse: daVolta.impasse } : {})
+      }
+      if (daVolta.impasse) {
+        atividades.gravarImpasseDaFase(p.numero, daVolta.impasse)
+        break
+      }
+      // Só o que falhou roda de novo (a verificação inteira, com build, custava minutos); o resto fica como estava.
+      const refeitos = (await rodarVerificacoesDoProjeto(p.pastaDaFase, alvos.map((a) => a.comando))).map((m) => {
+        const area = depois.find((d) => d.comando === m.comando)?.area
+        return area ? { ...m, area } : m
+      })
+      depois = depois.map((d) => refeitos.find((x) => x.comando === d.comando) ?? d)
+      comparada = fecharVerificacao(p.pastaFases, p.numero, p.base, depois, p.arvore ? p.arvore() : undefined)
+      atividades.gravarVerificacaoDaFase(p.numero, comparada.verificacao)
+      opts.emitir({ event: 'verificacao-da-fase', numero: p.numero, resultados: comparada.resultados, antesReaproveitado: p.antesReaproveitado, volta: voltas, ...(p.linhaDasAreas ? { areas: p.linhaDasAreas } : {}) })
+    }
+    return { r, depois, comparada, voltas }
+  }
+
   type FaseRodada = {
     r: { resultado: string; custoUsd: number; sessionId: string | null; impasse?: ImpassePersistido }
     resolvido: ReturnType<typeof resolverModeloDaFase>
@@ -8965,7 +9056,7 @@ export function criarFerramentasArquiteta(
      * 08/11 (6.4 da REIN): a RESPOSTA do techlead à dúvida do dev. A mesma sessão do dev continua (resume), com o modelo dela e com tudo o
      * que ela já leu — sem tentativa nova, sem reler o pacote. A base da verificação é a de antes da primeira volta (o dev já mexeu na árvore).
      */
-    retomada?: { sessionId: string; modelo: string; resposta: string }
+    retomada?: { sessionId: string; modelo: string; resposta: string; daReprovacao?: boolean }
   ): Promise<FaseRodada | { erro: string }> => {
     const { fase, atividade } = check
     const numero = fase.numero
@@ -9034,7 +9125,11 @@ export function criarFerramentasArquiteta(
       const base = guardarInicioDaFaseSoComentario(opts, atividade, numero)
       if (!base.ok) return { erro: base.mensagem }
     }
-    if (retomada) atividades.limparImpasseDaFase(numero)
+    if (retomada?.daReprovacao) {
+      // 15/11 (1.5): o ajuste de um ponto só volta à sessão guardada do dev: a fase reabre SEM tentativa nova (a que o ajuste devolveu segue a mesma).
+      atividades.reabrirNaMesmaSessao(numero)
+      opts.emitir({ event: 'reprovacao-na-mesma-sessao', numero, volta: atividades.obterAtiva()?.fases.find((f) => f.numero === numero)?.voltasNaSessao ?? 1 })
+    } else if (retomada) atividades.limparImpasseDaFase(numero)
     else atividades.marcarFaseEmCurso(numero, instrucaoFinal)
 
     const avisoSoComentario = fase.so_comentario
@@ -9074,7 +9169,9 @@ export function criarFerramentasArquiteta(
     // documentação não rodam a verificação do código. Sem padrões de fato e sem verificação, o pedido sai byte a byte como
     // antes. Vale nos dois caminhos (Arquiteta única e techlead).
     const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
-    const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao)
+    // 15/11 (1.3): tipos, lint e format rápidos (até 30 s na última verificação, ou sem medida) são do dev também; suíte e build seguem do harness.
+    const checagensDoDev = checagensEstaticasRapidas(comandosDeVerificacao, medidasDaUltimaVerificacao(join(atividade.pasta, 'fases')))
+    const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev)
     const pedidoComPadroes = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
     // PENDENCIAS-V3 1.33 (BH): o bloco "Impasse" — parar em 10 min com o fato e as alternativas, em vez de provar a impossibilidade por horas.
     const pedidoBase = repoDaFase?.somenteLeitura === true ? pedidoComPadroes : `${pedidoComPadroes.trimEnd()}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
@@ -9112,7 +9209,7 @@ export function criarFerramentasArquiteta(
     const daTentativaAnterior = blocoDaTentativaAnterior(join(atividade.pasta, 'fases'), fase)
     if (daTentativaAnterior) pedidoDoExecutor = `${pedidoDoExecutor.trimEnd()}${daTentativaAnterior}`
     // 08/11: na retomada o dev já tem o pacote no histórico; o pedido é só a resposta do techlead.
-    if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta)
+    if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta, retomada.daReprovacao === true)
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
     gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor }, retomada ? 'resposta' : undefined)
 
@@ -9169,12 +9266,14 @@ export function criarFerramentasArquiteta(
       }
     }
     try {
-      const r = await rodarExecutor(
+      // 15/11 (1.2): a chamada do dev vira função — a volta da verificação retoma a MESMA sessão com outro pedido, e o resto (cwd, envelope,
+      // provas) tem de ser idêntico ao da primeira.
+      const chamarODev = (pedido: string, sessao: string | null) => rodarExecutor(
         opts,
-        pedidoDoExecutor,
+        pedido,
         systemPrompt,
         modeloEfetivo,
-        sessaoAnterior,
+        sessao,
         // Fase 6 do plano multi-repo: fase num repositório só leitura só lê.
         repoDaFase?.somenteLeitura === true,
         // ETIQUETAR TAMBÉM A FASE SERIAL (2026-09-04). Só o paralelo
@@ -9199,6 +9298,7 @@ export function criarFerramentasArquiteta(
         },
         repoDaFase ? baseDoRepositorio(atividade, repoDaFase) : branchBaseDaAtividade(opts, atividade)
       )
+      let r = await chamarODev(pedidoDoExecutor, sessaoAnterior)
       atividades.somarCusto(r.custoUsd)
       atividades.gravarSessaoExecutor(r.sessionId)
       atividades.gravarSessionIdDaFase(numero, r.sessionId, modeloEfetivo, resolvido.motivo)
@@ -9219,6 +9319,9 @@ export function criarFerramentasArquiteta(
       // BA (1.26): numa fase `sem-teste` o corredor NÃO roda — só a leitura que o techlead declarou, se declarou (na prova da P2b o
       // harness montou `php artisan test provas/api/assinatura.txt --filter=…`, exit 2, quatro vezes, e o techlead julgou por cima).
       const comandoDeTeste = faseSemTeste ? (montagem?.comando ?? null) : extrairComandoDeTeste(testeParaRodar, extrasDoAmbiente, pastaDaFase)
+      // 15/11 (1.2): o teste da fase vira função — depois de uma volta da verificação ao dev o código mudou e ele roda de novo (uma vez).
+      let testeNaoIniciou = false
+      const rodarOTesteDaFase = async (): Promise<string> => {
       let blocoTeste: string
       if (comandoDeTeste) {
         const inicioTeste = Date.now()
@@ -9235,6 +9338,7 @@ export function criarFerramentasArquiteta(
         // Avaliação de 30/10 (C3): o teste que NÃO INICIOU — exit 255 (PHP sem subir) ou 127 (comando inexistente), ou falha em menos de
         // 1 s — fica gravado como `semTeste`; `julgar_fase` recusa "passou" sem outra evidência. Na P2b foram 7 fases assim, todas "ok".
         const semTeste = !faseSemTeste && (codigo === 255 || codigo === 127 || (codigo !== 0 && msTeste < 1000))
+        testeNaoIniciou = semTeste
         atividades.gravarTesteDaFase(numero, { comando: comandoDeTeste, codigo, ms: msTeste, saida: ultimasLinhas.slice(-600) }, semTeste)
         atividades.registrarObservacao()
         opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste, ...(faseSemTeste ? { leitura: true } : {}), ...(semTeste ? { semTeste: true } : {}) })
@@ -9250,6 +9354,9 @@ export function criarFerramentasArquiteta(
           ? '\n\n(Fase SEM teste automatizado (sem-teste): nenhum corredor rodou. Julgue pelo que o campo "teste" da fase pede e pelo relato em provas/.)'
           : '\n\n(Sem comando de teste reconhecido entre crases no campo "teste" desta fase — rode observar_projeto você mesma antes de marcar_fase.)'
       }
+      return blocoTeste
+      }
+      let blocoTeste = await rodarOTesteDaFase()
 
       // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, comparada com a base. O bloco volta ao techlead (ou à
       // Arquiteta que conduz tudo) e a fase guarda `verificacao`: `julgar_fase` recusa `passou: true` com falha NOVA.
@@ -9277,10 +9384,30 @@ export function criarFerramentasArquiteta(
       const linhaDoEnsaio = ensaio.resultado || temRotasDeEnsaio ? ensaio.linha : ''
       if (linhaDoEnsaio) opts.emitir({ event: 'ensaio-da-fase', numero, verde: ensaio.verde, ...(ensaio.adiado ? { adiado: true } : {}), rotas: ensaio.rotas, linha: ensaio.linha.slice(0, 300) })
       if (baseDaVerificacao || areasDaFase.length || ensaio.resultado) {
-        const depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
-        const comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
+        let depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
+        let comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
         atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
         opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null, ...(linhaDasAreas ? { areas: linhaDasAreas } : {}) })
+        // 15/11 (avaliação das rodadas da REIN, 1.2): a falha NOVA de comando do projeto (tipos, lint, format, excecoes:contar) ou de área volta ao
+        // dev na MESMA sessão (resume, como a resposta à dúvida), antes de o pacote ir ao techlead e sem tentativa nova — na R4 o vue-tsc falhou
+        // 3 vezes e cada uma abriu uma tentativa fria (batendo o teto); na R5, 1 vez (~5 min). A verificação fica aqui, num lugar só: o harness
+        // devolve o bloco da falha, o dev corrige, e os comandos que falharam rodam de novo. No máximo TETO_DE_VOLTAS_DA_VERIFICACAO por tentativa.
+        // Não vale: ensaio de API (não é do dev), dev parado em dúvida/impasse (já saiu acima), teste da fase que não iniciou, fase de medição ou
+        // só-comentário (o dev não pode mexer) e falha que já existia (`nova_falha` só traz as novas).
+        const podeVoltarAoDev = !fase.medicao && !fase.so_comentario && !testeNaoIniciou && !!r.sessionId
+        const volta = await voltasDaVerificacaoAoDev({
+          numero, pastaDaFase, pastaFases: pastaDosArquivosDaFase, base: baseDaVerificacao ?? [], depois, comparada, r, podeVoltar: podeVoltarAoDev, chamarODev,
+          modelo: modeloEfetivo, motivo: resolvido.motivo, antesReaproveitado: antesReaproveitadoDe !== null, linhaDasAreas, arvore: () => hashDaArvoreDeTrabalho(pastaDaFase)
+        })
+        r = volta.r
+        depois = volta.depois
+        comparada = volta.comparada
+        const voltasDaVerificacao = volta.voltas
+        if (r.impasse) {
+          return { r, resolvido, pastaDaFase, repoDaFase, blocoTeste: '\n\n(Nenhum teste rodou: a volta da verificação ao dev terminou em impasse.)', blocoVerificacao: comparada.bloco, avisoBarrado: '', avisoDoTeste: '' }
+        }
+        // O código mudou depois do teste da fase: ele roda de novo, uma vez, e o bloco novo substitui o velho.
+        if (voltasDaVerificacao) blocoTeste = await rodarOTesteDaFase()
         blocoVerificacao =
           comparada.bloco +
           (antesReaproveitadoDe !== null ? `\n(o "antes" desta fase é o "depois" da fase ${antesReaproveitadoDe}, reaproveitado: nada mudou no repositório desde então.)` : '') +
@@ -10490,7 +10617,7 @@ export function criarFerramentasArquiteta(
             .max(TETOS_DOS_AGENTES.respostaAoDev)
             .optional()
             .describe(
-              'Só quando a última volta desta fase foi DÚVIDA do dev (ou ele parou com o teste vermelho): a sua decisão, em poucas linhas, com arquivo:linha quando houver. A MESMA sessão do dev continua com ela — sem tentativa nova, sem reler o pacote. Decisão de desenho que o plano não fechou não se responde aqui: pedir_triagem.'
+              'Só quando a última volta desta fase foi DÚVIDA do dev (ou ele parou com o teste vermelho), ou depois de julgar_fase passou: false com ajuste_na_fase: a sua decisão ou o ajuste, em poucas linhas, com arquivo:linha quando houver. A MESMA sessão do dev continua com ela — sem tentativa nova, sem reler o pacote. Decisão de desenho que o plano não fechou não se responde aqui: pedir_triagem.'
             )
         },
         async ({ numero, instrucao, modelo, resposta_ao_dev }) => {
@@ -10499,9 +10626,20 @@ export function criarFerramentasArquiteta(
           if (daDuvida && !daDuvida.ok) return erro(daDuvida.mensagem)
           const check = daDuvida?.ok ? { ok: true, mensagem: '', fase: daDuvida.fase, atividade: daDuvida.atividade } : atividades.podeExecutarFase(numero)
           if (!check.ok || !check.fase || !check.atividade) return erro(check.mensagem)
-          const retomada = daDuvida?.ok && resposta_ao_dev ? { sessionId: daDuvida.sessionId, modelo: daDuvida.modelo, resposta: resposta_ao_dev } : undefined
-          // Fase de ambiente (2026-10-22): sem executor. Fica em curso para as observações contarem nela, e o
-          // trabalho volta para a Arquiteta — antes ela abria um executor que só respondia "isto é seu".
+          const retomada = daDuvida?.ok && resposta_ao_dev ? { sessionId: daDuvida.sessionId, modelo: daDuvida.modelo, resposta: resposta_ao_dev, daReprovacao: daDuvida.daReprovacao } : undefined
+          // 15/11 (avaliação de 14/11, 1.1): fase de CÓDIGO com fase de ambiente em curso de que outra depende — recusa uma vez, com a explicação
+          // (R5 da REIN: a prova no teste05, caminho crítico, ficou 17 min parada enquanto o `executar_fase` da Web bloqueava até o dev terminar).
+          // Na segunda chamada passa: pode haver espera legítima por cartão do Jean. Só na perna do techlead e fora da resposta a uma dúvida do dev.
+          if (!daDuvida && check.fase.tipo !== 'ambiente' && papelDaPerna().papel === 'techlead') {
+            const chaveDaBarreira = recusaDeFaseDeCodigoComAmbienteEmCurso(check.atividade.fases, numero, false)?.chave
+            const barreira = chaveDaBarreira === undefined ? null : recusaDeFaseDeCodigoComAmbienteEmCurso(check.atividade.fases, numero, barreiraDoAmbienteJaAvisou.has(`${check.atividade.slug}#${chaveDaBarreira}`))
+            if (barreira) {
+              barreiraDoAmbienteJaAvisou.add(`${check.atividade.slug}#${barreira.chave}`)
+              return erro(barreira.mensagem)
+            }
+          }
+          // Fase de ambiente (2026-10-22): sem executor. Fica em curso para as observações contarem nela. Dono: o TECHLEAD (a fase de ambiente é dele
+          // desde o G.29; o comentário antigo dizia "volta para a Arquiteta", de antes de existir o techlead — 15/11, avaliação de 14/11, 1.6).
           if (check.fase.tipo === 'ambiente') {
             const instrucaoAmbiente = instrucao ?? check.fase.instrucao
             atividades.marcarFaseEmCurso(numero, instrucaoAmbiente)
@@ -10511,7 +10649,7 @@ export function criarFerramentasArquiteta(
             // G4 (15/11): o comando do kit de prova já montado, com a base e a raiz da ficha.
             const blocoDoKit = await blocoDoKitNaFaseDeAmbiente(opts.projeto.pasta, check.atividade.pasta, CAMINHO_AMBIENTE_MJS)
             return texto(
-              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${instrucaoAmbiente.trim()}${blocoDaReceita}${blocoDoKit}\n\n` +
+              `A fase ${numero} ("${check.fase.nome}") é de AMBIENTE: não abro executor. Ela está em curso e é sua:\n\n${avisoDaFaseDeAmbienteQueAbreCaminho(numero, check.atividade.fases)}${instrucaoAmbiente.trim()}${blocoDaReceita}${blocoDoKit}\n\n` +
                 `Cumpra com consultar_ambiente, publicar_no_ambiente (a publicação INTEIRA num plano e num ok só: o passo \`build\` do plano roda o build nesta VPS, na pasta do repositório, ANTES do envio — quando a receita tem build, ele é passo do plano, não fase; depois envios, \`mv\`, \`rm\` de sobras, migrate, caches, conferências), executar_no_ambiente, enviar_ao_ambiente ou testar_na_tela (a prova de tela, no navegador). Comando ou envio SOLTO (um cartão cada) vale para no máximo ${MAX_ESCRITAS_SOLTAS_POR_FASE} nesta fase — do terceiro em diante a ferramenta recusa e manda para o plano. O passo que é do Jean (sudo, systemctl, o reload do php-fpm) vai por executar_no_ambiente com o comando exato: vira o cartão "faça você" (Rodei / Ainda não), e você mede o efeito em seguida com consultar_ambiente. ` +
                 `Cada uma dessas chamadas conta como observação desta fase. Depois, marcar_fase com a evidência e o teste da fase: ${check.fase.teste.trim()}`
             )
@@ -10832,7 +10970,8 @@ export function criarFerramentasArquiteta(
             const montagemParalela = f.testeDecidido ? comandoDoTesteDecidido(f.teste, f.testeDecidido, extrasParalela, opts.projeto.pasta) : null
             const linha = linhaDoComandoDaMaquina(extrasParalela, montagemParalela?.montado ? `\`${montagemParalela.montado}\`` : f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
-            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f))
+            // 15/11 (1.3): as mesmas checagens estáticas rápidas do pacote do dev em série.
+            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()))
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
@@ -10843,6 +10982,23 @@ export function criarFerramentasArquiteta(
             const daProva = papelDaPerna().papel === 'techlead' && atividadeAtiva ? blocoDaEvidenciaDaProvaParaODev(atividadeAtiva, f) : ''
             return `${extra ? `${base.trimEnd()}${extra}` : base}${trechos}${blocoDecidido}${jaDecidido}${daProva}${daAnterior}\n\n${BLOCO_DE_IMPASSE_DO_DEV}`
           }
+          // 15/11 (1.2): a chamada do dev da fase paralela vira função — a volta da verificação retoma a MESMA sessão (resume) pelo mesmo caminho.
+          const chamarODevDaParalela = (i: number, pedido: string, systemPrompt: string, sessao: string | null): Promise<RespostaDoDev> => {
+            const p = preparadas[i]
+            return rodarExecutor(
+              opts,
+              pedido,
+              systemPrompt,
+              resolvidos[i].modelo,
+              sessao,
+              false,
+              // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
+              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase) },
+              branchBase
+            )
+          }
+
+          const sistemasParalelos: string[] = []
           const saidas = await Promise.allSettled(
             preparadas.map((p, i) => {
               // 25/10, sobras ("o executor usou o Docker do CLAUDE.md"): a linha do comando de teste da máquina também vale
@@ -10852,17 +11008,9 @@ export function criarFerramentasArquiteta(
               const systemPrompt = contratoDaFase(p.fase.numero, p)
               // Item 19 (a parte do dev): o pacote inteiro de cada fase paralela gravado em `prompts/dev-fase-N-tT.md` antes de o dev começar.
               if (atividadeAtiva) gravarPromptDoDev(atividadeAtiva.pasta, p.fase, { modelo: resolvidos[i].modelo, pasta: p.pasta, systemPrompt, pedido })
-              return rodarExecutor(
-                opts,
-                pedido,
-                systemPrompt,
-                resolvidos[i].modelo,
-                null,
-                false,
-                // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-                { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase) },
-                branchBase
-              )
+
+              sistemasParalelos[i] = systemPrompt
+              return chamarODevDaParalela(i, pedido, systemPrompt, null)
             })
           )
 
@@ -10870,6 +11018,36 @@ export function criarFerramentasArquiteta(
           // sem instrução, e merge precisa de commit. Quem commita aqui é a
           // ferramenta, não ele — a consolidação de verdade continua sendo da
           // arquiteta, no fim do ciclo.
+          // 15/11 (1.2): a verificação DEPOIS do dev roda aqui, na worktree de cada fase e AO MESMO TEMPO (a volta ao dev de uma fase não segura as outras
+          // além do que o grupo já esperaria); a falha NOVA de comando do projeto volta à MESMA sessão do dev daquela fase (até 2 voltas, só os comandos
+          // que falharam), antes do commit e do merge. As exclusões são as da fase em série. O teste da fase não é rodado pelo harness neste caminho.
+          const verificadas = await Promise.all(
+            preparadas.map(async (p, i) => {
+              const saida = saidas[i]
+              const base = basesDasParalelas.get(p.fase.numero)
+              if (saida.status === 'rejected' || !base || !atividadeAtiva) return null
+              const pastaFases = join(atividadeAtiva.pasta, 'fases')
+              const depois0 = await rodarVerificacoesDoProjeto(p.pasta, comandosDaParalela(p.fase))
+              const comparada0 = fecharVerificacao(pastaFases, p.fase.numero, base, depois0)
+              atividades.gravarVerificacaoDaFase(p.fase.numero, comparada0.verificacao)
+              // Item 1: em paralelo (worktree, checkout limpo) a base continua medida — nunca reaproveitada.
+              opts.emitir({ event: 'verificacao-da-fase', numero: p.fase.numero, resultados: comparada0.resultados, antesReaproveitado: false })
+              return voltasDaVerificacaoAoDev({
+                numero: p.fase.numero,
+                pastaDaFase: p.pasta,
+                pastaFases,
+                base,
+                depois: depois0,
+                comparada: comparada0,
+                r: saida.value,
+                podeVoltar: !p.fase.medicao && !p.fase.so_comentario && !saida.value.impasse && !!saida.value.sessionId,
+                chamarODev: (pedido, sessao) => chamarODevDaParalela(i, pedido, sistemasParalelos[i], sessao),
+                modelo: resolvidos[i].modelo,
+                motivo: resolvidos[i].motivo,
+                antesReaproveitado: false
+              })
+            })
+          )
           const relato: string[] = []
           const conflitos: number[] = []
           const doTechlead = papelDaPerna().papel === 'techlead'
@@ -10885,20 +11063,13 @@ export function criarFerramentasArquiteta(
               relato.push(`**Fase ${fase.numero}** — a sessão falhou: ${String(saida.reason)}`)
               continue
             }
+            // `resp` é o relato final do dev: o da primeira rodada, mais as voltas da verificação (custo e sessão já gravados pelas voltas).
+            const resp = verificadas[i]?.r ?? saida.value
             atividades.somarCusto(saida.value.custoUsd)
-            atividades.gravarSessionIdDaFase(fase.numero, saida.value.sessionId, resolvidos[i].modelo, resolvidos[i].motivo)
+            atividades.gravarSessionIdDaFase(fase.numero, resp.sessionId, resolvidos[i].modelo, resolvidos[i].motivo)
             if (saida.value.impasse) atividades.gravarImpasseDaFase(fase.numero, saida.value.impasse)
-            // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev, ainda na worktree (antes do commit e do merge).
-            let blocoVerificacaoParalela = ''
-            const baseDaParalela = basesDasParalelas.get(fase.numero)
-            if (baseDaParalela && atividadeAtiva) {
-              const depois = await rodarVerificacoesDoProjeto(pasta, comandosDaParalela(fase))
-              const comparada = fecharVerificacao(join(atividadeAtiva.pasta, 'fases'), fase.numero, baseDaParalela, depois)
-              atividades.gravarVerificacaoDaFase(fase.numero, comparada.verificacao)
-              // Item 1: em paralelo (worktree, checkout limpo) a base continua medida — nunca reaproveitada.
-              opts.emitir({ event: 'verificacao-da-fase', numero: fase.numero, resultados: comparada.resultados, antesReaproveitado: false })
-              blocoVerificacaoParalela = comparada.bloco
-            }
+            // G.29 melhorias por agente, bloco 1: a verificação DEPOIS do dev (feita acima, ainda na worktree, antes do commit e do merge).
+            const blocoVerificacaoParalela = verificadas[i]?.comparada.bloco ?? ''
             git(pasta, ['add', '-A'])
             // Commit vazio = a fase nao mudou NADA. Sem dizer isso, o merge
             // seguinte funde o nada com sucesso e o relatorio fica idêntico ao
@@ -10920,7 +11091,7 @@ export function criarFerramentasArquiteta(
               relato.push(
                 `**Fase ${fase.numero}** — NAO MUDOU NADA no projeto (o commit da worktree saiu vazio). O merge dela nao traz nada; trate como fase que nao entregou e leia o relato abaixo antes de marcar.
 
-${saida.value.resultado}`
+${resp.resultado}`
               )
               continue
             }
@@ -10936,7 +11107,7 @@ ${saida.value.resultado}`
               git(opts.projeto.pasta, ['merge', '--abort'])
               conflitos.push(fase.numero)
               relato.push(
-                `**Fase ${fase.numero}** — rodou, mas o merge COLIDIU e foi desfeito. Arquivos em conflito: ${colididos.saida || '(não identificados)'}. O trabalho dela está preservado na branch ${branch}.\n\n${saida.value.resultado}`
+                `**Fase ${fase.numero}** — rodou, mas o merge COLIDIU e foi desfeito. Arquivos em conflito: ${colididos.saida || '(não identificados)'}. O trabalho dela está preservado na branch ${branch}.\n\n${resp.resultado}`
               )
               continue
             }
@@ -10947,13 +11118,13 @@ ${saida.value.resultado}`
               const ativaAgora = atividades.obterAtiva()
               const faseAgora = ativaAgora?.fases.find((f) => f.numero === fase.numero)
               if (d.ok && ativaAgora && faseAgora) {
-                const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, d.saida, saida.value.resultado, { tetoDoDiffInline: tetoDoDiffInlineParalelo })
+                const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, d.saida, resp.resultado, { tetoDoDiffInline: tetoDoDiffInlineParalelo })
                 if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(fase.numero, pacote.tocados)
                 pacoteParalelo = `\n\n${pacote.texto}`
                 pacotesGravados++
               }
             }
-            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${doTechlead ? resumirRelatoDoDev(saida.value.resultado, fase.numero, tetoDoRelatoParalelo) : saida.value.resultado}${blocoVerificacaoParalela}${pacoteParalelo}${doTechlead ? blocoDePadroesParaOTechlead(fase.numero, fase.padroes) : ''}${resolvidos[i].aviso}`)
+            relato.push(`**Fase ${fase.numero}** — fundida.\n\n${doTechlead ? resumirRelatoDoDev(resp.resultado, fase.numero, tetoDoRelatoParalelo) : resp.resultado}${blocoVerificacaoParalela}${pacoteParalelo}${doTechlead ? blocoDePadroesParaOTechlead(fase.numero, fase.padroes) : ''}${resolvidos[i].aviso}`)
           }
           // Uma vez por conjunto: `registrarObservacao` credita TODAS as fases em curso (é a decisão do paralelo, ver o método).
           if (pacotesGravados) contarPacoteComoObservacao(agentes)
@@ -11117,8 +11288,11 @@ ${saida.value.resultado}`
           const linhaDosGrupos = gruposAbertos.length
             ? `\n\nGrupos que podem rodar juntos (${porqueDoGrupo}): ${textoDosGrupos(gruposAbertos)} — um grupo por chamada de executar_fases, quando todas as fases dele estiverem prontas. Grupo pronto roda junto; em série só o que o plano não agrupou.`
             : ''
+          const agoraComAmbiente = linhaDeAgoraComAmbienteEmCurso(a.fases, prontas)
           const agora =
-            prontas.length > 1
+            agoraComAmbiente !== null
+              ? agoraComAmbiente
+              : prontas.length > 1
               ? ehMultiRepo(opts.projeto)
                 ? `\n\nPodem começar agora: ${prontas.map((f) => f.numero).join(', ')} — as de repositórios distintos AO MESMO TEMPO (executar_fases); duas do mesmo repositório, uma de cada vez (executar_fase).`
                 : `\n\nPodem rodar AO MESMO TEMPO agora: ${prontas.map((f) => f.numero).join(', ')} — uma chamada de executar_fases.`
@@ -13503,7 +13677,7 @@ ${saida.value.resultado}`
           for (const p of (producaoVerificada as { publicarNaHomologacao?: PublicacaoDaHomologacao[] }).publicarNaHomologacao ?? []) blocoDepoisDoMerge += await publicarHomologacaoDepoisDoMerge(p)
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
-          if (a) await ambienteDaSessao(opts).fechar(a.pasta)
+          if (a) await fecharAmbienteDaAtividade(opts, a.pasta)
 
           // FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO, gravado ANTES de
           // `atividades.concluir` mover a pasta ao backlog (o documentador resolve a pasta na hora, como o historiador, e acha o
@@ -13729,7 +13903,7 @@ ${saida.value.resultado}`
             atividades.registrarCustoConducao(conducaoRegistravel(a, conducaoUsd))
           }
           // Cancelar também derruba o preview de `subir_preview`, antes de a pasta mudar de lugar (o pid mora nela).
-          if (a) await ambienteDaSessao(opts).fechar(a.pasta)
+          if (a) await fecharAmbienteDaAtividade(opts, a.pasta)
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           await derrubarVpnDaAtividade(opts)

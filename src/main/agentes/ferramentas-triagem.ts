@@ -1536,16 +1536,54 @@ export function caminhosForaDoChao(texto: string): string[] {
  */
 const RE_ESCRITA_NO_LEGADO = /\b(?:PUT|POST|PATCH)\b[^\n]{0,120}(?:\/[a-z{]|teste05|legado|ctrl-?e)|(?:teste05|legado|ctrl-?e)[^\n]{0,120}\b(?:PUT|POST|PATCH)\b/i
 const RE_ORIGEM_DO_ENVELOPE = /consultar_ambiente|ler_legado|\bSELECT\b|linha inteira|envelope|obrigat[óo]rios?|campos? obrigat/i
+// 15/11 (avaliação de 14/11, 1.6): a fonte que vale é o corpo de uma chamada que JÁ funciona ou a linha lida do banco. "Obrigatórios" sozinho é
+// dedução do código do legado: a R5 deduziu `nomecadgeral` e o legado pediu mais 4 campos (4 tentativas); na R4 só funcionou repetir o envelope real.
+const RE_ORIGEM_FORTE_DO_ENVELOPE = /consultar_ambiente|ler_legado|\bSELECT\b|linha inteira|envelope|(?:chamada|corpo)[^\n]{0,40}(?:j[áa] )?funciona|\bApi (?:j[áa] )?(?:manda|envia)|tela atual|dedu[çc][ãa]o|deduzid/i
 
 export function avisosDeProvaDeEscritaSemEnvelope(fases: ReadonlyArray<{ nome: string; instrucao?: string; teste?: string; tipo?: string }>, numeroInicial = 1): string[] {
   const avisos: string[] = []
   const texto = (f: { nome: string; instrucao?: string; teste?: string }): string => `${f.nome}\n${f.instrucao ?? ''}\n${f.teste ?? ''}`
   for (const [i, f] of fases.entries()) {
     if (f.tipo !== 'ambiente' || !RE_ESCRITA_NO_LEGADO.test(texto(f))) continue
-    if (fases.slice(0, i + 1).some((x) => RE_ORIGEM_DO_ENVELOPE.test(texto(x)))) continue
+    const ate = fases.slice(0, i + 1)
+    if (!ate.some((x) => RE_ORIGEM_DO_ENVELOPE.test(texto(x)))) {
+      avisos.push(
+        `a fase ${numeroInicial + i} ("${f.nome}") prova uma ESCRITA no legado sem dizer de onde vem o envelope completo: o legado recusa um campo obrigatório por vez, e na rodada 4 da REIN um corpo parcial virou 4 triagens e 4 fases. ` +
+          'O envelope parte do corpo de uma chamada que JÁ funciona hoje, mudando só o campo novo: o que a Api ou a tela atual mandam nessa rota (lido no código que chama ou numa prova anterior) e/ou a linha inteira lida por consultar_ambiente/ler_legado (SELECT). ' +
+          'Lista de obrigatórios deduzida do código do legado é o último recurso, e o plano diz que é dedução.'
+      )
+      continue
+    }
+    // Só "obrigatórios" (sem chamada que funciona, linha lida nem a palavra dedução): é dedução do código disfarçada de fonte.
+    if (!ate.some((x) => RE_ORIGEM_FORTE_DO_ENVELOPE.test(texto(x)))) {
+      avisos.push(
+        `a fase ${numeroInicial + i} ("${f.nome}") prova uma ESCRITA no legado só com a lista de obrigatórios: se ela saiu do código do legado, é dedução (na rodada 5 o plano disse só nomecadgeral e o legado pediu mais 4 campos). ` +
+          'Parta do corpo de uma chamada que já funciona (o que a Api ou a tela atual mandam nessa rota) ou da linha inteira lida do banco; se a lista é dedução, diga que é.'
+      )
+    }
+  }
+  return avisos
+}
+
+/**
+ * 15/11 (avaliação de 14/11, 1.6): a fase de AMBIENTE cuja instrução ou teste cita arquivo de `provas/` (corpo JSON, script de série) precisa de uma
+ * fase ANTERIOR que o crie — o techlead não escreve arquivo (R4: fases 5 a 8 abertas por triagem só para um dev gravar os JSON; R5: a fase 4; a R2 trouxe
+ * a fase de kit no plano e não teve triagem). Os scripts do kit que a plataforma já monta (`provas/kit-*`) não contam. AVISO, não recusa.
+ */
+const RE_ARQUIVO_DE_PROVA = /provas\/(?!kit-)[\w./-]+\.(?:json|php|mjs|cjs|js|sh|py|sql|txt)\b|--corpo-arquivo|corpos? (?:vão |ficam |em )?(?:em )?arquivos?\b/i
+
+export function avisosDeKitDeProvaSemFaseDeDev(
+  fases: ReadonlyArray<{ nome: string; instrucao?: string; teste?: string; tipo?: string; documentacao?: boolean }>,
+  numeroInicial = 1
+): string[] {
+  const avisos: string[] = []
+  for (const [i, f] of fases.entries()) {
+    if (f.tipo !== 'ambiente' || !RE_ARQUIVO_DE_PROVA.test(`${f.instrucao ?? ''}\n${f.teste ?? ''}`)) continue
+    const criador = fases.slice(0, i).some((x) => x.tipo !== 'ambiente' && !x.documentacao && /\bprovas\//i.test(`${x.nome}\n${x.instrucao ?? ''}\n${x.teste ?? ''}`))
+    if (criador) continue
     avisos.push(
-      `a fase ${numeroInicial + i} ("${f.nome}") prova uma ESCRITA no legado sem dizer de onde vem o envelope completo: o legado recusa um campo obrigatório por vez, e na rodada 4 da REIN um corpo parcial virou 4 triagens e 4 fases. ` +
-        'Diga na fase (ou numa anterior) de onde sai o corpo inteiro: a linha lida antes por consultar_ambiente/ler_legado (SELECT da linha inteira) e a lista de obrigatórios do legado, se a ficha ou o kit tiver.'
+      `a fase ${numeroInicial + i} ("${f.nome}") usa arquivos de provas/ (corpos JSON, scripts) que nenhuma fase ANTERIOR cria: o techlead não escreve arquivo, e sem a fase o plano volta por triagem só para um dev gravá-los (R4 e R5 da REIN). ` +
+        'Ponha antes dela uma fase de dev, no repositório `projeto`, que cria esses arquivos em provas/ (como a "Corpos e série da prova da porta" da R2), e faça a fase de ambiente depender dela.'
     )
   }
   return avisos

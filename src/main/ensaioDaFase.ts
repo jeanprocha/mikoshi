@@ -12,7 +12,7 @@
  * Sem ambiente declarado no projeto (ou fase que não toca repositório coberto) não há ensaio, e a verificação diz isso numa linha. Este módulo
  * não sabe subir nada: recebe `reiniciar` por injeção (o ciclo de `ambienteDaAtividade.ts`), e o teste liga um ambiente e um servidor falsos.
  */
-import { lerRegistroDoAmbiente, type ResultadoDaSubida } from './ambienteDaAtividade'
+import { ambienteJaFicouDePe, lerRegistroDoAmbiente, type ResultadoDaSubida } from './ambienteDaAtividade'
 import { rotasDoEnsaioDaFase, type RotaDoEnsaio } from './agentes/ferramentas-triagem'
 import type { ResultadoDeVerificacao } from './agentes/ferramentas-techlead'
 import { comSessaoDoPreview, obterSessaoDoPreview, urlDaApiDoAmbiente, type ApiDoAmbiente } from './sessaoDaApiDoPreview'
@@ -80,6 +80,16 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
   if (deps.semEnsaio) return { resultado: null, linha: `(ensaio de API: ${deps.semEnsaio})`, rotas: 0, verde: null }
   const rotas: RotaDoEnsaio[] = rotasDoEnsaioDaFase(deps.comoProvar)
   if (!rotas.length) return { resultado: null, linha: '(ensaio de API: o comoProvar desta fase não traz linha "ensaio:" nem "depois:"; nenhuma rota a chamar.)', rotas: 0, verde: null }
+
+  // 15/11 (Onda 0, item 0.3): a espera de 180 s é para o REINÍCIO RÁPIDO de um ambiente que já esteve de pé (~35 s com a cópia do banco). Na primeira subida
+  // da atividade (nunca ficou de pé) ou depois de cair do zero, o banco leva ~5 min: esperar 3 min só para adiar (rodada 5: dois ensaios, 6 min) é tempo perdido.
+  // O ensaio adia NA HORA. Se nada está montando, ele ainda pede a subida (em segundo plano) para o ambiente nascer sobre o código desta fase.
+  const registroAntes = lerRegistroDoAmbiente(deps.pasta)
+  if (!ambienteJaFicouDePe(registroAntes)) {
+    const montando = registroAntes?.estado === 'subindo' || registroAntes?.estado === 'reiniciando'
+    if (!montando) void deps.reiniciar().catch(() => {})
+    return { resultado: null, linha: 'ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação', rotas: 0, verde: null, adiado: true }
+  }
 
   // O reinício é da plataforma e roda em paralelo com os outros comandos da verificação; aqui só se espera ele acabar, com teto.
   let timer: ReturnType<typeof setTimeout> | undefined

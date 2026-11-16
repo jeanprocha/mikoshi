@@ -507,7 +507,7 @@ export function listar(op, { home, escrever }) {
     const t = r.medicao?.rodadaDeTeste ?? null
     const placar = r.medicao?.gabarito?.placar?.texto ?? (r.medicao ? 'sem gabarito' : 'sem medição')
     escrever(
-      `${String(r.rodada).padEnd(7)} ${String(t?.paradoEm ?? '—').padEnd(18)} ${placar.padEnd(11)} ${n(c?.custo?.totalUsd, (v) => `US$ ${v.toFixed(2)}`).padEnd(10)} ${n(c?.duracaoSemEsperaMs, (v) => String(Math.round(v / 60000))).padEnd(14)} ${n(c?.cartoesAoJean?.total).padEnd(8)} ${String(t?.desde ?? '—').padEnd(16)} ${r.instantaneos.join(', ') || '—'}\n`
+      `${String(r.rodada).padEnd(7)} ${`${t?.paradoEm ?? '—'}${t?.fechadaAMao ? ' (à mão)' : ''}`.padEnd(18)} ${placar.padEnd(11)} ${n(c?.custo?.totalUsd, (v) => `US$ ${v.toFixed(2)}`).padEnd(10)} ${n(c?.duracaoSemEsperaMs, (v) => String(Math.round(v / 60000))).padEnd(14)} ${n(c?.cartoesAoJean?.total).padEnd(8)} ${String(t?.desde ?? '—').padEnd(16)} ${r.instantaneos.join(', ') || '—'}\n`
     )
   }
   const regua = join(pastaDaReferencia(home, op.referencia), 'REGUA.md')

@@ -271,21 +271,44 @@ const texto = (r) => (r.resultado?.linhas ?? []).join('\n')
   const comoProvarTeto = 'ensaio: GET /clientes/623 → 200'
   const chamadasAntesDoAdiado = estadoDoServidor.chamadas.length
   for (const estadoMontando of ['subindo', 'reiniciando']) {
-    registrar(pasta, estadoMontando)
+    registrar(pasta, estadoMontando, { jaFicouDePe: true })
     const adiado = await rodar(pasta, comoProvarTeto, { reiniciar: () => new Promise(() => {}), esperaMs: 60 })
     ok(`teto com o ambiente "${estadoMontando}": ADIADO (sem resultado, verde null, adiado true, nenhuma rota chamada)`, adiado.adiado === true && adiado.resultado === null && adiado.verde === null && adiado.rotas === 0 && estadoDoServidor.chamadas.length === chamadasAntesDoAdiado, JSON.stringify(adiado))
     ok(`...e a linha diz "ensaio adiado: o ambiente ainda estava montando" e que a entrega à QA exige o ambiente de pé`, adiado.linha.includes('ensaio adiado: o ambiente ainda estava montando') && adiado.linha.includes('a entrega à QA exige o ambiente de pé'), adiado.linha)
   }
-  registrar(pasta, 'reiniciando')
+  registrar(pasta, 'reiniciando', { jaFicouDePe: true })
   const subidaAcabouMasOutraVoltaCome = await rodar(pasta, comoProvarTeto)
   ok('subida que terminou ok mas o registro já voltou a "reiniciando" (outra volta): também adiado, não vermelho', subidaAcabouMasOutraVoltaCome.adiado === true && subidaAcabouMasOutraVoltaCome.resultado === null)
-  registrar(pasta, 'caiu', { motivo: 'o contêiner morreu' })
+  registrar(pasta, 'caiu', { motivo: 'o contêiner morreu', jaFicouDePe: true })
   const tetoCaiu = await rodar(pasta, comoProvarTeto, { reiniciar: () => new Promise(() => {}), esperaMs: 60 })
   ok('teto com o ambiente "caiu": segue VERMELHO', tetoCaiu.verde === false && !tetoCaiu.adiado && tetoCaiu.resultado?.codigo === 1)
   registrar(pasta)
-  registrar(pasta, 'caiu', { motivo: 'o contêiner morreu' })
+  registrar(pasta, 'caiu', { motivo: 'o contêiner morreu', jaFicouDePe: true })
   const caiu = await rodar(pasta, 'ensaio: GET /clientes/623 → 200')
   ok('subida "ok" mas o registro diz que caiu: vermelho com o estado e o motivo', caiu.verde === false && texto(caiu).includes('"caiu"') && texto(caiu).includes('o contêiner morreu'))
+  registrar(pasta)
+
+  // 15/11 (Onda 0, item 0.3): na PRIMEIRA subida da atividade (nunca ficou de pé) o ensaio adia NA HORA, sem esperar os 180 s do reinício rápido.
+  const comoProvarPrimeira = 'ensaio: GET /clientes/623 → 200'
+  const antesDaPrimeira = estadoDoServidor.chamadas.length
+  for (const [rotulo, estado, extra] of [['subindo', 'subindo', {}], ['reiniciando sem nunca ter ficado de pé', 'reiniciando', {}], ['caiu do zero', 'caiu', { motivo: 'não ficou pronto em 12 min' }]]) {
+    registrar(pasta, estado, extra)
+    let pedidos = 0
+    const t0 = Date.now()
+    const primeira = await rodar(pasta, comoProvarPrimeira, { reiniciar: () => { pedidos++; return new Promise(() => {}) }, esperaMs: 5_000 })
+    ok(`primeira subida (${rotulo}): adiado NA HORA, sem esperar o teto (${Date.now() - t0} ms de ${5_000})`, primeira.adiado === true && primeira.resultado === null && primeira.verde === null && primeira.rotas === 0 && Date.now() - t0 < 1_000 && estadoDoServidor.chamadas.length === antesDaPrimeira, JSON.stringify(primeira))
+    ok(`...a linha diz o porquê: "ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação"`, primeira.linha === 'ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação', primeira.linha)
+    ok(`...${estado === 'subindo' || estado === 'reiniciando' ? 'a subida que já anda não é pedida de novo' : 'e o ensaio pede a subida do zero em segundo plano'}`, pedidos === (estado === 'caiu' ? 1 : 0), `pedidos: ${pedidos}`)
+  }
+  // sem registro nenhum (o ensaio é o primeiro a mexer no ambiente): adia e pede a subida, para o ambiente nascer sobre o código da fase
+  const pastaSem = pastaNova('ensaio-sem-registro')
+  let pediu = 0
+  const semRegistro = await rodar(pastaSem, comoProvarPrimeira, { reiniciar: () => { pediu++; return new Promise(() => {}) }, esperaMs: 5_000 })
+  ok('sem registro (a primeira de todas): adiado na hora e a subida é pedida uma vez', semRegistro.adiado === true && pediu === 1)
+  // o registro de antes do campo (de-pe sem jaFicouDePe) conta como "já esteve de pé": segue o caminho normal, com a espera do reinício
+  registrar(pasta, 'de-pe')
+  const antigo = await rodar(pasta, comoProvarPrimeira)
+  ok('ambiente que já esteve de pé (inclusive o registro de antes do campo): NÃO adia na hora — segue o reinício e o ensaio roda', antigo.adiado !== true && antigo.verde === true && estadoDoServidor.chamadas.length > antesDaPrimeira, JSON.stringify(antigo))
   registrar(pasta)
 
   const r500 = await rodar(pasta, 'ensaio: GET /clientes/9 → 200')

@@ -2135,8 +2135,8 @@ console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de 
       [45, { event: 'pergunta', id: 'm1', tipo: 'gate-merge', ator: 'arquiteta', texto: cartao(publicacao + docNoCartao) }]
     ])
   })
-  igual('ambiente: declarado, estado final, entrega com foto e os repositórios da foto da entrega', completa.ambiente, { declarado: true, registro: true, estadoFinal: 'encerrado', entregaComFoto: true, repositoriosNaFoto: ['Api', 'Extra', 'Web'] })
-  igual('ensaio: vale o último de cada fase (fase 1 vermelho->verde, fase 2 vermelho), rotas somadas das finais', completa.ensaio, { fases: 2, verdes: 1, vermelhos: 1, rotas: 5, eventos: 3 })
+  igual('ambiente: declarado, estado final, entrega com foto e os repositórios da foto da entrega', completa.ambiente, { declarado: true, registro: true, estadoFinal: 'encerrado', entregaComFoto: true, repositoriosNaFoto: ['Api', 'Extra', 'Web'], preaquecido: null, motivoDoPreaquecimento: null, derrubadaLimpa: null })
+  igual('ensaio: vale o último de cada fase (fase 1 vermelho->verde, fase 2 vermelho), rotas somadas das finais', completa.ensaio, { adiados: 0, msDeEspera: 0, msNasVerificacoes: 0, msNosAdiados: 0, comoMediu: completa.ensaio.comoMediu, fases: 2, verdes: 1, vermelhos: 1, rotas: 5, eventos: 3 })
   igual('ordem: o review final veio antes da primeira perna da QA', completa.ordem, { reviewAntesDaQa: true })
   igual('QA: duas das três rodadas (qa.json + arquivadas) têm a foto do ambiente', completa.qa.provasComFotoDoAmbiente, 2)
   igual('documentação da verdade: escrito, lista, commit, ms, custo e fonte do evento', completa.documentacaoDaVerdade, { rodou: true, estado: 'escrito', escritos: ['docs/a.md'], commit: 'c0ffee1', ms: 5000, custoUsd: 0.4, falha: null, reaproveitado: false, fonte: 'evento' })
@@ -2154,8 +2154,9 @@ console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de 
       [30, { event: 'pergunta', id: 'm1', tipo: 'gate-merge', ator: 'arquiteta' }]
     ])
   })
-  igual('antiga: ambiente sem registro', antiga.ambiente, { declarado: false, registro: false, estadoFinal: null, entregaComFoto: false, repositoriosNaFoto: [] })
-  igual('antiga: ensaio zerado', antiga.ensaio, { fases: 0, verdes: 0, vermelhos: 0, rotas: 0, eventos: 0 })
+  igual('antiga: ambiente sem registro', antiga.ambiente, { declarado: false, registro: false, estadoFinal: null, entregaComFoto: false, repositoriosNaFoto: [], preaquecido: null, motivoDoPreaquecimento: null, derrubadaLimpa: null })
+  igual('antiga: ensaio zerado', antiga.ensaio, { adiados: 0, msDeEspera: 0, msNasVerificacoes: 0, msNosAdiados: 0, comoMediu: antiga.ensaio.comoMediu, fases: 0, verdes: 0, vermelhos: 0, rotas: 0, eventos: 0 })
+  igual('antiga: voltas zeradas', antiga.voltas, { verificacaoNaMesmaSessao: 0, fasesComVoltaDaVerificacao: 0, reprovacaoNaMesmaSessao: 0 })
   igual('antiga: o review (só o primeiroReviewFinalEm do atividade.json) veio depois da QA', antiga.ordem, { reviewAntesDaQa: false })
   igual('antiga: QA sem foto', antiga.qa.provasComFotoDoAmbiente, 0)
   igual('antiga: documentação da verdade não rodou', antiga.documentacaoDaVerdade, { rodou: false, estado: null, escritos: [], commit: null, ms: null, custoUsd: 0, falha: null, reaproveitado: false, fonte: null })
@@ -2179,7 +2180,43 @@ console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de 
   // --- (d) só o arquivo (sem evento): vale o estado gravado, inclusive "nada"
   const soArquivo = analisar({ atividade: base, eventos: [], documentacaoDaVerdade: { em: hh(1), chave: 'k', estado: 'nada', escritos: [], commit: null, nada: 'só refatoração', custoUsd: 0.1, ms: 900, falha: null } })
   igual('só o arquivo: rodou, estado nada, custo e ms do arquivo', [soArquivo.documentacaoDaVerdade.rodou, soArquivo.documentacaoDaVerdade.estado, soArquivo.documentacaoDaVerdade.custoUsd, soArquivo.documentacaoDaVerdade.ms, soArquivo.documentacaoDaVerdade.fonte], [true, 'nada', 0.1, 900, 'arquivo'])
-  igual('ensaio que não concluiu (verde null) conta em fases, mas nem verde nem vermelho', analisar({ atividade: base, eventos: lista([[1, { event: 'ensaio-da-fase', numero: 4, verde: null, rotas: 0 }]]) }).ensaio, { fases: 1, verdes: 0, vermelhos: 0, rotas: 0, eventos: 1 })
+  igual('ensaio que não concluiu (verde null) conta em fases, mas nem verde nem vermelho', analisar({ atividade: base, eventos: lista([[1, { event: 'ensaio-da-fase', numero: 4, verde: null, rotas: 0 }]]) }).ensaio.eventos, 1)
+}
+
+console.log('(17e) Ondas 0 e 1 do plano de performance: pré-aquecimento, derrubada, ensaio adiado e voltas na mesma sessão (15/11)')
+{
+  const base = { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T10:00:00Z', concluidaEm: '2026-11-15T12:00:00Z', custoFasesUsd: 0, custoConducaoUsd: 0, custoTotalUsd: 0 }
+  const hh = (m) => `2026-11-15T10:${String(m).padStart(2, '0')}:00Z`
+  const lista = (xs) => xs.map(([min, x], i) => ({ seq: i, em: hh(min), ...x }))
+  const comando = 'ensaio de API no ambiente da atividade'
+  const nova = analisar({
+    atividade: base,
+    eventos: lista([
+      [1, { event: 'ambiente-preaquecido', ok: false, motivo: 'não ficou pronto em 6 min' }],
+      [5, { event: 'ensaio-da-fase', numero: 1, verde: null, adiado: true, rotas: 0, linha: 'ensaio adiado: o ambiente ainda estava montando (180 s); roda na próxima verificação' }],
+      [6, { event: 'ensaio-da-fase', numero: 1, verde: null, adiado: true, rotas: 0, linha: 'ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação' }],
+      [8, { event: 'verificacao-da-fase', numero: 1, resultados: [{ comando: 'npm test', codigo: 0, antes: 0, ms: 9000 }, { comando, codigo: 0, ms: 4000 }] }],
+      [9, { event: 'verificacao-da-fase', numero: 2, resultados: [{ comando, codigo: 0, ms: 1500 }] }],
+      [10, { event: 'verificacao-devolvida-ao-dev', numero: 1, volta: 1, comandos: ['npm test'] }],
+      [11, { event: 'verificacao-devolvida-ao-dev', numero: 1, volta: 2, comandos: ['npm test'] }],
+      [12, { event: 'verificacao-devolvida-ao-dev', numero: 3, volta: 1, comandos: ['x'] }],
+      [13, { event: 'reprovacao-na-mesma-sessao', numero: 2, volta: 1 }],
+      [14, { event: 'ambiente-derrubado', limpo: true, resumo: 'derrubado e conferido' }]
+    ])
+  })
+  igual('ambiente: não pré-aquecido, com o motivo, e a derrubada limpa', [nova.ambiente.preaquecido, nova.ambiente.motivoDoPreaquecimento, nova.ambiente.derrubadaLimpa], [false, 'não ficou pronto em 6 min', true])
+  igual('ensaio: 2 adiados; espera = 4000 + 1500 dos itens + 180 s lidos da linha do adiado (o outro não traz tempo)', [nova.ensaio.adiados, nova.ensaio.msNasVerificacoes, nova.ensaio.msNosAdiados, nova.ensaio.msDeEspera], [2, 5500, 180000, 185500])
+  confere('ensaio: o JSON diz como mediu', /ensaio de API no ambiente da atividade/.test(nova.ensaio.comoMediu) && /adiado/.test(nova.ensaio.comoMediu))
+  igual('voltas: 3 da verificação em 2 fases, 1 reprovação', nova.voltas, { verificacaoNaMesmaSessao: 3, fasesComVoltaDaVerificacao: 2, reprovacaoNaMesmaSessao: 1 })
+  const linha = formatarTexto(nova).split(String.fromCharCode(10)).find((l) => l.startsWith('ambiente e docs')) ?? ''
+  confere('o texto traz pré-aquecimento, derrubada, adiados e voltas', linha.includes('pré-aquecido não (não ficou pronto em 6 min)') && linha.includes('derrubada limpa') && linha.includes('2 adiado(s); espera 186 s') && linha.includes('verificação 3 (2 fase(s)), reprovação 1'), linha)
+  const ok = analisar({ atividade: base, eventos: lista([[1, { event: 'ambiente-preaquecido', ok: true }], [2, { event: 'ambiente-derrubado', limpo: false, resumo: 'sobrou o preview' }]]) })
+  igual('pré-aquecido ok: true, sem motivo; derrubada suja: false', [ok.ambiente.preaquecido, ok.ambiente.motivoDoPreaquecimento, ok.ambiente.derrubadaLimpa], [true, null, false])
+  const antiga = analisar({ atividade: base, eventos: [] })
+  igual('atividade antiga: null e zeros, sem erro', [antiga.ambiente.preaquecido, antiga.ambiente.derrubadaLimpa, antiga.ensaio.adiados, antiga.ensaio.msDeEspera, antiga.voltas], [null, null, 0, 0, { verificacaoNaMesmaSessao: 0, fasesComVoltaDaVerificacao: 0, reprovacaoNaMesmaSessao: 0 }])
+  confere('o texto da antiga não tem NaN nem undefined', !/NaN|undefined/.test(formatarTexto(antiga)))
+  const comOrigens = analisar({ atividade: { ...base, fases: [{ numero: 1, origem: 'plano', repositorio: 'W' }, { numero: 2, origem: 'triagem', repositorio: 'W', acrescentadaEm: hh(5) }, { numero: 3, origem: 'review', repositorio: 'W', acrescentadaEm: hh(6) }] }, eventos: [] })
+  igual('fases acrescentadas por origem: triagem e review certos', comOrigens.cabecalho.fases.acrescentadasPorOrigem, { triagem: 1, review: 1 })
 }
 
 console.log('(17c) cartão do merge: os dois títulos do bloco da documentação (15/11)')

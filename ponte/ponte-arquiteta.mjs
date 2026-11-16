@@ -3082,12 +3082,13 @@ export function medirRodada({ pasta, teste, home, base, cwd = process.cwd(), env
  * Os dois textos da medição de uma rodada de teste (`medicao.json` e `MEDICAO.md`). Pura. Saiu do `fimDaRodada` em 15/11 para o
  * `npm run teste -- fechar` (rodada travada) gravar EXATAMENTE o mesmo que o fim normal grava.
  */
-export function documentosDaMedicao({ teste, paradoEm, slug, m, em }) {
-  const cabecalhoDaRodada = { referencia: teste.referencia, rodada: teste.rodada, desde: teste.desde, ate: teste.ate, paradoEm, slug, em, gabarito: m.gabarito, ...(m.erro ? { erro: m.erro } : {}) }
+export function documentosDaMedicao({ teste, paradoEm, slug, m, em, fechadaAMao = false }) {
+  // 15/11 (rodada 5): `fechadaAMao` separa, no medicao.json, a rodada fechada por `npm run teste -- fechar` (placar baixo por travar, não por fluxo ruim) das completas.
+  const cabecalhoDaRodada = { referencia: teste.referencia, rodada: teste.rodada, desde: teste.desde, ate: teste.ate, paradoEm, slug, em, gabarito: m.gabarito, ...(fechadaAMao ? { fechadaAMao: true } : {}), ...(m.erro ? { erro: m.erro } : {}) }
   const medicaoJson = m.medicao ? { ...m.medicao, rodadaDeTeste: cabecalhoDaRodada } : { rodadaDeTeste: cabecalhoDaRodada }
   const medicaoMd =
     `# Medição — ${teste.referencia}, rodada ${teste.rodada}\n\n` +
-    `- atividade: \`${slug}\`\n- desde: ${teste.desde} · até: ${teste.ate} · parou em: **${paradoEm}**\n- gabarito: ${m.gabarito ?? 'não encontrado (sem placar)'}\n- medido em: ${em}\n` +
+    `- atividade: \`${slug}\`\n- desde: ${teste.desde} · até: ${teste.ate} · parou em: **${paradoEm}${fechadaAMao ? ' (fechada à mão)' : ''}**\n- gabarito: ${m.gabarito ?? 'não encontrado (sem placar)'}\n- medido em: ${em}\n` +
     (m.erro ? `- ⚠ a medição falhou: ${m.erro}\n` : '') +
     `\n## O que o medir disse\n\n\`\`\`\n${m.texto ?? '(sem saída)'}\n\`\`\`\n`
   return { medicaoJson, medicaoMd }
@@ -3148,8 +3149,12 @@ export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, mo
   // 1. o ambiente cai ANTES de arquivar (o preview é achado pela pasta viva da atividade).
   if (derrubarAmbiente) {
     try {
-      await derrubarAmbiente(pastaAntes)
-      linhas.push('- ambiente da atividade derrubado (preview parado, cópia do banco e preview-cache apagados)')
+      const relato = await derrubarAmbiente(pastaAntes)
+      // 15/11 (Onda 0): "derrubado" só com a conferência feita (processo e contêineres do preview). Na rodada 5 o `fechar` disse "derrubado" com
+      // o `preview.js` e duas cópias do banco ainda de pé. Sem relato (bundle antigo) a linha não afirma nada além do que o bundle fazia.
+      if (relato && typeof relato.limpo === 'boolean') {
+        linhas.push(relato.limpo ? `- ambiente da atividade derrubado e conferido (cópia do banco e preview-cache apagados): ${relato.resumo}` : `- ⚠ ambiente da atividade NÃO foi derrubado por inteiro — ${relato.resumo}. Rode o fechar de novo ou derrube à mão o que sobrou antes de abrir a próxima rodada`)
+      } else linhas.push('- ambiente da atividade derrubado (sem conferência: o bundle não devolveu o relato)')
     } catch (err) {
       linhas.push(`- ⚠ não consegui derrubar o ambiente: ${String(err?.message || err)}`)
     }
@@ -3184,11 +3189,11 @@ export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, mo
   // 4. medir e gravar, na atividade e na régua; a linha do REGUA.md.
   const m = medirRodada({ pasta, teste, home, base })
   const em = agora().toISOString()
-  const { medicaoJson, medicaoMd } = documentosDaMedicao({ teste, paradoEm, slug, m, em })
+  const { medicaoJson, medicaoMd } = documentosDaMedicao({ teste, paradoEm, slug, m, em, fechadaAMao: true })
   const falha = gravarMedicaoDaRodada({ pastas: [pasta, teste.regua], medicaoJson, medicaoMd })
   linhas.push(falha ? `- ⚠ não consegui gravar a medição: ${falha}` : `- medição gravada em ${pasta} e em ${teste.regua}${m.erro ? ` (⚠ a medição falhou: ${m.erro.slice(0, 120)})` : ''}`)
   try {
-    const arquivoRegua = acrescentarNaRegua(home, teste.referencia, linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm, commit: commitDaPlataforma(), juiz: juizGravadoNaRegua(teste.regua, home), nota }))
+    const arquivoRegua = acrescentarNaRegua(home, teste.referencia, linhaDaRegua({ medicao: m.medicao, rodada: teste.rodada, paradoEm: `${paradoEm} (fechada à mão)`, commit: commitDaPlataforma(), juiz: juizGravadoNaRegua(teste.regua, home), nota }))
     linhas.push(`- linha da régua em ${arquivoRegua} (placar: ${m.medicao?.gabarito?.placar?.texto ?? 'sem gabarito'})`)
   } catch (err) {
     linhas.push(`- ⚠ não consegui escrever a linha da régua: ${String(err?.message || err)}`)

@@ -118,7 +118,7 @@ process.stdin.on('end', () => {
   // G.29 melhorias por agente, bloco 1b: o papel (documentacao), o modelo (argv[2]) e se a .IA estava protegida ficam registrados.
   // Item 10 do PENDENCIAS-V2: o system prompt inteiro também fica registrado (o prefixo do repositório é o que se confere).
   // Item J (28/10): a pasta da atividade que a ponte recebe para o envelope também fica registrada.
-  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, sistema, somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, modelo: process.argv[2], protegerIA: !!msg.protegerIA, serveAPo: sistema.includes('Você serve à PO'), pastaDaAtividade: msg.pastaDaAtividade ?? null, pastaDasAtividades: msg.pastaDasAtividades ?? null }) + '\\n')
+  appendFileSync(join(process.env.HOME_DO_LAB, 'execucoes.jsonl'), JSON.stringify({ cwd: process.cwd(), n, pedido, sistema, somenteLeitura: !!msg.somenteLeitura, papel: msg.papel ?? null, modelo: process.argv[2], resume: process.argv[3] || '', protegerIA: !!msg.protegerIA, serveAPo: sistema.includes('Você serve à PO'), pastaDaAtividade: msg.pastaDaAtividade ?? null, pastaDasAtividades: msg.pastaDasAtividades ?? null }) + '\\n')
   // PENDENCIAS-V3 1.33 (BH): o dev que NÃO escreve nada, para provar o teto de impasse. SIMULAR-IMPASSE-SEM-ESCRITA lê e narra "impossível" e
   // espera a SENTINELA que o harness cria (argv[5], como a ponte de verdade): ao vê-la emite 'interrompido' + turno-fim e sai.
   // SIMULAR-IMPASSE-SEM-FIM ignora a sentinela depois de 'interrompido' (a rede de segurança do kill); SIMULAR-IMPASSE-DECLARADO termina sozinho
@@ -128,6 +128,11 @@ process.stdin.on('end', () => {
     const emitir = (o) => console.log(JSON.stringify(o))
     appendFileSync(join(process.env.HOME_DO_LAB, 'sentinelas.jsonl'), JSON.stringify({ n, sentinela: !!sentinela }) + String.fromCharCode(10))
     emitir({ event: 'sessao', sessionId: 'sess-' + n })
+    // 15/11 (1.2): a DÚVIDA declarada — o harness a trata como impasse (relatoDeDuvida) e NÃO devolve a verificação ao dev.
+    if (pedido.includes('SIMULAR-DUVIDA-DECLARADA')) {
+      emitir({ event: 'turno-fim', resultado: 'DÚVIDA: a rota x não existe; qual usar?; A) /a; B) /b', custoUsd: 0.01, sessionId: 'sess-' + n })
+      process.exit(0)
+    }
     if (pedido.includes('SIMULAR-IMPASSE-DECLARADO')) {
       emitir({ event: 'texto', texto: 'Medi a formula: ela nao fecha sem o total.' })
       emitir({ event: 'turno-fim', resultado: 'IMPASSE: tem_mais precisa do total; A) usar meta.total no front; B) guardar estado no servidor', custoUsd: 0.5, sessionId: 'sess-' + n })
@@ -178,6 +183,11 @@ process.stdin.on('end', () => {
     // laboratório sai 1 quando o marcador do nome existe.
     for (const m of pedido.matchAll(/CRIAR-MARCADOR:(\\w+)/g)) writeFileSync(join(process.cwd(), 'falha-' + m[1] + '.marker'), 'x\\n')
     for (const m of pedido.matchAll(/REMOVER-MARCADOR:(\\w+)/g)) rmSync(join(process.cwd(), 'falha-' + m[1] + '.marker'), { force: true })
+    // 15/11 (1.2): a VOLTA da verificação ao dev (o harness retoma a mesma sessão com o bloco da falha): o dev falso só conserta quando o teste
+    // liga volta-conserta.txt, e conserta tirando o marcador que a saída do comando nomeia.
+    if (pedido.includes('rodada pelo harness') && existsSync(join(process.env.HOME_DO_LAB, 'volta-conserta.txt'))) {
+      for (const m of pedido.matchAll(/falha-(\\w+)\\.marker/g)) rmSync(join(process.cwd(), 'falha-' + m[1] + '.marker'), { force: true })
+    }
     // Regra do teste (28/10): CRIAR-ARQUIVO:<caminho> grava um arquivo qualquer (um teste extra, para o julgar_fase cobrar).
     for (const m of pedido.matchAll(/CRIAR-ARQUIVO:([\\w./-]+)/g)) {
       mkdirSync(dirname(join(process.cwd(), m[1])), { recursive: true })
@@ -1229,10 +1239,11 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     // ---- fase 1: a verificação quebra POR CAUSA da fase (falha NOVA) ----------------------------------------------------
     LV.papel({ papel: 'techlead' })
     const f1 = await LV.chamar('executar_fase', { numero: 1 })
-    const pedido1 = LV.execucoes().at(-1).pedido
+    // 15/11 (1.2): a falha nova da verificação volta ao dev na mesma sessão (duas vezes aqui, o dev falso não conserta): o pedido da fase é o PRIMEIRO da fase 1.
+    const pedido1 = LV.execucoes().find((e) => Number(e.n) === 1).pedido
     // Item 9 do PENDENCIAS-V2 (REIN 27/10, fase 2: o dev rodou sozinho os seis comandos do `npm run verificar` porque o pacote mandava): o
     // pedido diz "lint e format SÓ nos arquivos que você tocou; a verificação do projeto inteiro é do harness" e NÃO lista os comandos.
-    ok('(9) o pedido do dev lista os DOIS padrões da fase e a regra da verificação: lint e format só no que tocou; a do projeto inteiro é do harness, depois dele — sem listar os comandos', pedido1.includes('Padrões do projeto que esta fase segue (confira antes de dizer pronto):') && pedido1.includes(`- ${PADRAO_DO_LAB}`) && pedido1.includes('- como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs') && pedido1.includes('Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou') && pedido1.includes('A verificação do projeto inteiro é do harness e roda depois de você — não a rode') && !pedido1.includes(CMD_LINT) && !pedido1.includes('Verificação do projeto (rode antes'), pedido1)
+    ok('(9) o pedido do dev lista os DOIS padrões da fase e a regra da verificação: lint e format só no que tocou; a do projeto inteiro é do harness, depois dele — sem listar os comandos', pedido1.includes('Padrões do projeto que esta fase segue (confira antes de dizer pronto):') && pedido1.includes(`- ${PADRAO_DO_LAB}`) && pedido1.includes('- como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs') && pedido1.includes('Antes de dizer pronto, rode UMA vez cada checagem do projeto (rápidas)') && pedido1.includes('- `' + CMD_LINT + '`') && !pedido1.includes(CMD_TIPOS) && pedido1.includes('Suíte, build e testes de área são do harness') && !pedido1.includes('Verificação do projeto (rode antes'), pedido1)
     const base1 = LV.json('fases/verificacao-fase-1.antes.json')
     ok('a LINHA DE BASE foi gravada ANTES do dev (fases/verificacao-fase-1.antes.json: comando, código, últimas linhas)', base1.resultados.length === 2 && base1.resultados.every((r) => r.codigo === 0 && r.linhas.length >= 1) && base1.resultados[0].comando === CMD_LINT && base1.resultados[1].linhas.join('').includes('tipos: ok'), JSON.stringify(base1))
     // Item 1: a primeira fase do repositório MEDE a base (não há "depois" anterior); o "depois" grava a assinatura da árvore (`arvore`).
@@ -1265,7 +1276,7 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     writeFileSync(join(LV.proj, 'falha-lint.marker'), 'o lint já falhava antes de qualquer fase\n', 'utf8')
     const f2 = await LV.chamar('executar_fase', { numero: 2 })
     const pedido2 = LV.execucoes().at(-1).pedido
-    ok('fase com "nenhum: <porquê>": o pedido NÃO traz o bloco de padrões (só a regra da verificação)', !pedido2.includes('Padrões do projeto que esta fase segue') && pedido2.includes('Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou'), pedido2.slice(0, 600))
+    ok('fase com "nenhum: <porquê>": o pedido NÃO traz o bloco de padrões (só a regra da verificação)', !pedido2.includes('Padrões do projeto que esta fase segue') && pedido2.includes('Antes de dizer pronto, rode UMA vez cada checagem do projeto'), pedido2.slice(0, 600))
     // Item 1: o marcador foi escrito FORA da fase depois do "depois" da fase 1 — a árvore mudou, então a base da fase 2 é MEDIDA de novo.
     const base2 = LV.json('fases/verificacao-fase-2.antes.json')
     ok('(1) algo mudou no repositório fora da fase (o marcador): a fase 2 mede a base de novo (sem "reaproveitado de"; o lint já sai 1 na base; antesReaproveitado: false)', base2['reaproveitado de'] === undefined && base2.resultados.find((r) => r.comando === CMD_LINT).codigo === 1 && LV.eventos.find((e) => e.event === 'verificacao-da-fase' && e.numero === 2)?.antesReaproveitado === false, JSON.stringify(base2))
@@ -1280,7 +1291,7 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     LV.papel({ papel: 'arquiteta' })
     const f3 = await LV.chamar('executar_fase', { numero: 3 })
     const pedido3 = LV.execucoes().at(-1).pedido
-    ok('modo antigo (Arquiteta única): o pedido do dev também leva os padrões e a regra da verificação', pedido3.includes('Padrões do projeto que esta fase segue') && pedido3.includes('- docs/.IA/decisoes/0003-camadas.md: domínio sem I/O') && pedido3.includes('Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou') && !pedido3.includes('Status da atividade'), pedido3)
+    ok('modo antigo (Arquiteta única): o pedido do dev também leva os padrões e a regra da verificação', pedido3.includes('Padrões do projeto que esta fase segue') && pedido3.includes('- docs/.IA/decisoes/0003-camadas.md: domínio sem I/O') && pedido3.includes('Antes de dizer pronto, rode UMA vez cada checagem do projeto') && !pedido3.includes('Status da atividade'), pedido3)
     ok('...e a verificação roda e volta no resultado, sem o bloco de padrões do techlead', f3.includes('**Verificação do projeto**') && f3.includes(`\`${CMD_TIPOS}\` → 0 (antes 0)`) && !f3.includes('Padrões desta fase') && f3.includes('marcar_fase'), f3.slice(-900))
     const base3 = LV.json('fases/verificacao-fase-3.antes.json')
     const evV3 = LV.eventos.find((e) => e.event === 'verificacao-da-fase' && e.numero === 3)
@@ -1313,7 +1324,8 @@ console.log('\n(11) Fases em paralelo: padrões no pedido e verificação na wor
     await LP.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra a verificação.', decisoes: 'nada', decisoes_da_spec: 'nada' })
     LP.papel({ papel: 'techlead' })
     const juntas = await LP.chamar('executar_fases', { numeros: [1, 2] })
-    const pedidosDasFases = LP.execucoes().slice(-2)
+    // 15/11 (1.2): a falha nova da fase 2 volta ao dev dela (resume) — os pedidos das fases são os das PRIMEIRAS execuções
+    const pedidosDasFases = LP.execucoes().filter((e) => e.resume === '').slice(-2)
     const pedidoPar1 = pedidosDasFases.find((e) => e.n === '1')?.pedido ?? ''
     const pedidoPar2 = pedidosDasFases.find((e) => e.n === '2')?.pedido ?? ''
     ok('fase paralela: o pedido de cada dev leva os padrões (a que tem) e a regra da verificação (item 9)', pedidoPar1.includes('Padrões do projeto que esta fase segue') && pedidoPar1.includes('Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou') && !pedidoPar2.includes('Padrões do projeto que esta fase segue') && pedidoPar2.includes('Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou'), `${pedidoPar1}\n----\n${pedidoPar2}`)
@@ -1321,7 +1333,7 @@ console.log('\n(11) Fases em paralelo: padrões no pedido e verificação na wor
     ok('(10)(19) a fase paralela também leva o prefixo do repositório no system prompt e grava prompts/dev-fase-N-t1.md', pedidosDasFases.every((e) => e.sistema.includes('## Padrões deste repositório (CLAUDE.md)')) && (LP.arquivo('prompts/dev-fase-1-t1.md') ?? '').includes('## Pedido') && (LP.arquivo('prompts/dev-fase-2-t1.md') ?? '').includes('CRIAR-MARCADOR:tipos'), JSON.stringify(pedidosDasFases.map((e) => e.sistema.slice(0, 200))))
     ok('a verificação roda NA WORKTREE de cada fase: bases e "depois" gravados por fase', existsSync(join(LP.pastaAtiva(), 'fases', 'verificacao-fase-1.antes.json')) && existsSync(join(LP.pastaAtiva(), 'fases', 'verificacao-fase-2.depois.json')) && LP.json('fases/verificacao-fase-2.depois.json').resultados[0].codigo === 1 && LP.json('fases/verificacao-fase-1.depois.json').resultados[0].codigo === 0, juntas)
     ok('...o relato de cada fase traz o bloco: a 2 tem a falha NOVA, a 1 está verde', juntas.includes(`\`${CMD_TIPOS}\` → 1 (antes 0, NOVO)`) && juntas.includes(`\`${CMD_TIPOS}\` → 0 (antes 0)`), juntas)
-    ok('...as fases guardam verificacao e os eventos saem por fase', LP.ativ().fases[0].verificacao?.nova_falha === false && LP.ativ().fases[1].verificacao?.nova_falha === true && LP.eventos.filter((e) => e.event === 'verificacao-da-fase').map((e) => e.numero).sort().join() === '1,2')
+    ok('...as fases guardam verificacao e os eventos saem por fase', LP.ativ().fases[0].verificacao?.nova_falha === false && LP.ativ().fases[1].verificacao?.nova_falha === true && [...new Set(LP.eventos.filter((e) => e.event === 'verificacao-da-fase').map((e) => e.numero))].sort().join() === '1,2')
     ok('o pacote paralelo do techlead lista os padrões da fase 1 (a 2 é "nenhum")', juntas.includes('Padrões desta fase') && juntas.includes('padroes_conferidos'))
     const par2 = await LP.chamarCompleto('julgar_fase', { numero: 2, passou: true, diff_lido: true, veredito: 'node testar.mjs saiu 0; feature2.txt fundido' })
     ok('julgar_fase passou:true da fase paralela com falha NOVA: recusa', par2.erro && par2.texto.includes('que passava antes da fase 2 falha agora'), par2.texto)
@@ -4145,6 +4157,116 @@ console.log('\n(F6/F7) Rodada 2 da QA só com o que falhou (herança) e ler_tela
     ok('(C1/C2) as descrições: liberar_publicacao (REVIEW SEM SUÍTE NÃO LIBERA), acrescentar_fase (FASE DE MEDIÇÃO), revisar_mudanca (SUÍTE DECLARADA), conferir_correcao (SUÍTE)', LS.servidor.instance._registeredTools.liberar_publicacao.description.includes('REVIEW SEM SUÍTE NÃO LIBERA') && LS.servidor.instance._registeredTools.acrescentar_fase.description.includes('FASE DE MEDIÇÃO') && LS.servidor.instance._registeredTools.revisar_mudanca.description.includes('SUÍTE DECLARADA') && LS.servidor.instance._registeredTools.conferir_correcao.description.includes('SUÍTE: a conferência não roda a suíte'), '')
   } finally {
     LS.limpar()
+  }
+}
+
+console.log('\n(V1) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 e 1.5): a falha nova da verificação e o ajuste de um ponto voltam à MESMA sessão do dev, sem tentativa nova')
+{
+  const CMD_LINT = 'node verificar.mjs lint'
+  const CMD_TIPOS = 'node verificar.mjs tipos'
+  const LV = await laboratorio({}, { comandosDeVerificacao: [CMD_LINT, CMD_TIPOS] })
+  try {
+    LV.papel({ papel: 'arquiteta' })
+    await LV.chamar('iniciar_atividade', { titulo: 'Volta da verificação', objetivo: 'provar a volta da verificação ao dev na mesma sessão', tipo: 'desenvolvimento', porte: 'grande' })
+    await LV.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a volta da verificação ao dev na mesma sessão\n\n### Como saber que ficou certo\n\n- C1: a falha nova da verificação volta ao dev antes do techlead\n- C2: a reprovação por um ponto volta à sessão do dev\n' })
+    await LV.chamar('definir_fases', {
+      fases: [
+        fase(1, { atende: ['C1'], instrucao: 'Criar o arquivo `feature1.txt` com o texto da fase 1 e o marcador CRIAR-MARCADOR:tipos; só eles.' }),
+        fase(2, { atende: ['C1'], instrucao: 'Criar o arquivo `feature2.txt` com o texto da fase 2 e o marcador CRIAR-MARCADOR:tipos; só eles.' }),
+        fase(3, { atende: ['C1'], instrucao: 'SIMULAR-DUVIDA-DECLARADA: criar `feature3.txt` com o texto da fase 3; só ele.' }),
+        fase(4, { atende: ['C2'] })
+      ],
+      ...PLANO_BASE,
+      spec_trivial: true
+    })
+    await LV.chamar('aprovar_plano', { resumo: 'Quatro fases que provam a volta da verificação ao dev e o ajuste de um ponto na mesma sessão.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LV.papel({ papel: 'techlead' })
+    const fasesDe = (n) => LV.execucoes().filter((e) => Number(e.n) === n)
+    const faseAtiva = (n) => LV.ativ().fases.find((f) => f.numero === n)
+    const eventosDe = (nome, n) => LV.eventos.filter((e) => e.event === nome && e.numero === n)
+
+    // ---- 1.2: uma volta que conserta ----------------------------------------------------------------------------------
+    writeFileSync(join(LV.base, 'volta-conserta.txt'), 'sim\n', 'utf8')
+    const f1 = await LV.chamar('executar_fase', { numero: 1 })
+    const e1 = fasesDe(1)
+    ok('(1.2) uma volta que conserta: o dev roda 2 vezes, a 2ª retomando a MESMA sessão (resume) com o bloco da falha, e a fase continua na tentativa 1', e1.length === 2 && e1[0].resume === '' && e1[1].resume === 'sess-1' && e1[1].pedido.includes('rodada pelo harness') && e1[1].pedido.includes(`\`${CMD_TIPOS}\` saiu 1`) && e1[1].pedido.includes('tipos: FALHOU') && faseAtiva(1).tentativa === 1, JSON.stringify(e1.map((e) => ({ resume: e.resume, pedido: e.pedido.slice(0, 120) }))))
+    ok('(1.2) ...o evento verificacao-devolvida-ao-dev { numero, volta, comandos } sai uma vez, e a linha entra no registro da atividade (historico.md)', eventosDe('verificacao-devolvida-ao-dev', 1).length === 1 && eventosDe('verificacao-devolvida-ao-dev', 1)[0].volta === 1 && JSON.stringify(eventosDe('verificacao-devolvida-ao-dev', 1)[0].comandos) === JSON.stringify([CMD_TIPOS]) && (LV.arquivo('historico.md') ?? '').includes('a verificação do projeto voltou ao dev na mesma sessão (volta 1'), JSON.stringify(eventosDe('verificacao-devolvida-ao-dev', 1)))
+    ok('(1.2) ...o pacote do techlead já chega verde (tipos 0, sem NOVO) e a fase guarda verificacao sem falha nova', f1.includes(`\`${CMD_TIPOS}\` → 0 (antes 0)`) && !f1.includes('NOVO') && faseAtiva(1).verificacao?.nova_falha === false, f1.slice(-900))
+    const ev1 = eventosDe('verificacao-da-fase', 1)
+    ok('(1.2) ...o evento verificacao-da-fase sai na medição e de novo depois da volta (volta: 1, tipos 0)', ev1.length === 2 && ev1[1].volta === 1 && ev1[1].resultados.find((r) => r.comando === CMD_TIPOS).codigo === 0, JSON.stringify(ev1.map((e) => e.volta)))
+    const fecha1 = await LV.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; lint e tipos verdes; diff segue o padrão' })
+    ok('(1.2) ...e a fase fecha na tentativa 1, sem triagem nem reprovação', fecha1.includes('fase concluída') && faseAtiva(1).tentativa === 1 && faseAtiva(1).estado === 'ok', fecha1)
+
+    // ---- 1.2: duas voltas que não consertam, e a terceira vai ao techlead ---------------------------------------------
+    rmSync(join(LV.base, 'volta-conserta.txt'), { force: true })
+    rmSync(join(LV.proj, 'falha-tipos.marker'), { force: true })
+    const f2 = await LV.chamar('executar_fase', { numero: 2 })
+    const e2 = fasesDe(2)
+    ok('(1.2) duas voltas que não consertam: o dev roda 3 vezes (a original e duas voltas, as duas pela mesma sessão), e não há terceira volta', e2.length === 3 && e2[1].resume === 'sess-2' && e2[2].resume === 'sess-2' && e2[2].pedido.includes('volta 2 de 2') && eventosDe('verificacao-devolvida-ao-dev', 2).map((e) => e.volta).join() === '1,2' && faseAtiva(2).tentativa === 1, JSON.stringify(e2.map((e) => e.resume)))
+    ok('(1.2) ...a falha NOVA segue ao techlead como hoje (bloco com NOVO, nova_falha true) e julgar_fase passou:true continua recusando', f2.includes(`\`${CMD_TIPOS}\` → 1 (antes 0, NOVO)`) && faseAtiva(2).verificacao?.nova_falha === true, f2.slice(-900))
+    const recusa2 = await LV.chamarCompleto('julgar_fase', { numero: 2, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0' })
+    ok('(1.2) ...recusa do passou:true com a falha nova da verificação', recusa2.erro && recusa2.texto.includes('que passava antes da fase 2 falha agora'), recusa2.texto)
+    await LV.chamar('julgar_fase', { numero: 2, passou: false, veredito: 'o typecheck do projeto passou a falhar nesta fase' })
+    rmSync(join(LV.proj, 'falha-tipos.marker'), { force: true })
+
+    // ---- 1.2: a DÚVIDA do dev não devolve a verificação ---------------------------------------------------------------
+    const f3 = await LV.chamar('executar_fase', { numero: 3 })
+    ok('(1.2) o dev parado em DÚVIDA não recebe a verificação de volta: uma execução só, nenhum evento verificacao-devolvida-ao-dev, e o pacote manda responder com resposta_ao_dev', fasesDe(3).length === 1 && eventosDe('verificacao-devolvida-ao-dev', 3).length === 0 && f3.includes('resposta_ao_dev'), f3.slice(-500))
+    await LV.chamar('julgar_fase', { numero: 3, passou: false, veredito: 'a dúvida do dev é decisão de desenho; reexecuto depois' })
+
+    // ---- 1.2: a falha que JÁ EXISTIA não volta; 1.5: a reprovação por um ponto volta à sessão guardada ----------------------
+    writeFileSync(join(LV.proj, 'falha-lint.marker'), 'o lint já falhava antes de qualquer fase\n', 'utf8')
+    await LV.chamar('executar_fase', { numero: 4 })
+    ok('(1.2) a falha que já existia antes da fase (lint, antes 1) não volta ao dev: uma execução só da fase 4', fasesDe(4).length === 1 && eventosDe('verificacao-devolvida-ao-dev', 4).length === 0, JSON.stringify(fasesDe(4).length))
+    const ajuste = await LV.chamarCompleto('julgar_fase', { numero: 4, passou: false, ajuste_na_fase: true, veredito: 'o texto do arquivo está errado', achados: [{ nivel: 'corrige', oQue: 'o texto da fase está errado', onde: 'feature4.txt:1' }] })
+    ok('(1.5) julgar_fase reprovado com ajuste_na_fase: a resposta diz os dois caminhos (resposta_ao_dev para um ponto, instrucao para refazer), sem gastar tentativa', !ajuste.erro && ajuste.texto.includes('Ajuste pequeno: executar_fase 4 com `resposta_ao_dev`') && ajuste.texto.includes('refazer: executar_fase 4 com `instrucao`') && faseAtiva(4).tentativa === 1 && faseAtiva(4).voltaNaSessao === true, ajuste.texto)
+    const volta = await LV.chamarCompleto('executar_fase', { numero: 4, resposta_ao_dev: 'troque o texto de feature4.txt por "texto certo"' })
+    const e4 = fasesDe(4)
+    ok('(1.5) executar_fase com resposta_ao_dev depois do ajuste: retoma a mesma sessão (resume sess-4), sem tentativa nova, e o pedido é o do ajuste (não o de dúvida)', !volta.erro && e4.length === 2 && e4[1].resume === 'sess-4' && e4[1].pedido.includes('pede UM ajuste') && e4[1].pedido.includes('texto certo') && faseAtiva(4).tentativa === 1 && faseAtiva(4).estado === 'em-curso' && faseAtiva(4).voltasNaSessao === 1, volta.texto.slice(0, 400))
+    ok('(1.5) ...o evento reprovacao-na-mesma-sessao { numero: 4, volta: 1 } e a linha no registro', eventosDe('reprovacao-na-mesma-sessao', 4).length === 1 && eventosDe('reprovacao-na-mesma-sessao', 4)[0].volta === 1 && (LV.arquivo('historico.md') ?? '').includes('o recado do techlead voltou à sessão do dev (volta 1'), JSON.stringify(eventosDe('reprovacao-na-mesma-sessao', 4)))
+    // O ajuste é de uma vez por fase: a segunda reprovação é a comum (tentativa 2) e o recado já não volta à sessão guardada.
+    const segundoAjuste = await LV.chamarCompleto('julgar_fase', { numero: 4, passou: false, ajuste_na_fase: true, veredito: 'ainda errado', achados: [{ nivel: 'corrige', oQue: 'ainda errado', onde: 'feature4.txt:1' }] })
+    ok('(1.5) o ajuste é uma vez por fase: o segundo é recusado, e a reprovação comum abre a tentativa 2', segundoAjuste.erro && segundoAjuste.texto.includes('já usou o ajuste na fase'))
+    const comum = await LV.chamar('julgar_fase', { numero: 4, passou: false, veredito: 'ainda errado' })
+    const semVolta = await LV.chamarCompleto('executar_fase', { numero: 4, resposta_ao_dev: 'troque o texto de feature4.txt por "texto certo"' })
+    ok('(1.5) depois da reprovação comum (tentativa 2) a resposta_ao_dev é recusada e manda por instrucao: o caminho de hoje, com tentativa nova', comum.includes('tentativa 2') && semVolta.erro && semVolta.texto.includes('instrucao') && faseAtiva(4).tentativa === 2, semVolta.texto)
+    rmSync(join(LV.proj, 'falha-lint.marker'), { force: true })
+  } finally {
+    LV.limpar()
+  }
+}
+
+console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases juntas, uma com falha nova de tipos que conserta na volta à mesma sessão, a outra passa direto')
+{
+  const CMD_LINT = 'node verificar.mjs lint'
+  const CMD_TIPOS = 'node verificar.mjs tipos'
+  const LV = await laboratorio({}, { comandosDeVerificacao: [CMD_LINT, CMD_TIPOS] })
+  try {
+    LV.papel({ papel: 'arquiteta' })
+    await LV.chamar('iniciar_atividade', { titulo: 'Volta em paralelo', objetivo: 'duas fases juntas, a falha de tipos de uma volta ao dev da fase', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LV.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nduas fases juntas, a falha de tipos de uma volta ao dev da fase\n\n### Como saber que ficou certo\n\n- C1: a falha nova da verificação de uma fase paralela volta ao dev dela antes do grupo voltar ao techlead\n' })
+    await LV.chamar('definir_fases', {
+      fases: [
+        fase(1, { atende: ['C1'] }),
+        fase(2, { atende: ['C1'], instrucao: 'Criar o arquivo `feature2.txt` com o texto da fase 2 e o marcador CRIAR-MARCADOR:tipos; só eles.', padroes: ['nenhum: prova da volta na worktree'] })
+      ],
+      teste_final: 'os dois arquivos existem na árvore do projeto', criterios_aceite: 'as duas fases juntas entregam os dois arquivos', escopo_de_teste: 'node testar.mjs, só', spec_trivial: true
+    })
+    await LV.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra os tipos e conserta na volta.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LV.papel({ papel: 'techlead' })
+    writeFileSync(join(LV.base, 'volta-conserta.txt'), 'sim\n', 'utf8')
+    const juntas = await LV.chamar('executar_fases', { numeros: [1, 2] })
+    const de = (n) => LV.execucoes().filter((e) => Number(e.n) === n)
+    const faseN = (n) => LV.ativ().fases.find((f) => f.numero === n)
+    ok('(1.3) o pacote do dev da fase paralela lista a checagem rápida (o lint) e manda rodar uma vez', de(1)[0].pedido.includes('rode UMA vez cada checagem do projeto (rápidas)') && de(1)[0].pedido.includes('- `' + CMD_LINT + '`'), de(1)[0].pedido.slice(-600))
+    ok('(1.2) a fase 2 roda 2 vezes: a original e uma volta retomando a MESMA sessão (resume sess-2) com a falha de tipos; a fase 1 roda uma vez', de(2).length === 2 && de(2)[1].resume === 'sess-2' && de(2)[1].pedido.includes('rodada pelo harness') && de(2)[1].pedido.includes('tipos: FALHOU') && de(1).length === 1, JSON.stringify(de(2).map((e) => e.resume)))
+    ok('(1.2) o evento verificacao-devolvida-ao-dev sai só para a fase 2, com o número dela e o comando de tipos', LV.eventos.filter((e) => e.event === 'verificacao-devolvida-ao-dev').length === 1 && LV.eventos.find((e) => e.event === 'verificacao-devolvida-ao-dev').numero === 2 && LV.eventos.find((e) => e.event === 'verificacao-devolvida-ao-dev').comandos.join() === CMD_TIPOS)
+    ok('(1.2) o relato do grupo chega com as duas fases fundidas e verdes (sem NOVO), e cada uma segue na tentativa 1', juntas.includes('**Fase 1** — fundida') && juntas.includes('**Fase 2** — fundida') && !juntas.includes('NOVO') && faseN(1).tentativa === 1 && faseN(2).tentativa === 1 && faseN(2).verificacao?.nova_falha === false, juntas.slice(0, 1200))
+    const f1 = await LV.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt fundido' })
+    const f2 = await LV.chamar('julgar_fase', { numero: 2, passou: true, diff_lido: true, veredito: 'node testar.mjs saiu 0; feature2.txt fundido; tipos verdes depois da volta' })
+    ok('(1.2) o grupo fecha com as duas fases ok, uma tentativa cada', f1.includes('fase concluída') && f2.includes('fase concluída') && faseN(1).estado === 'ok' && faseN(2).estado === 'ok', f2)
+  } finally {
+    LV.limpar()
   }
 }
 

@@ -658,7 +658,11 @@ export function duvidasDoDev(fasesFim) {
  * PROJETO e não na pasta da atividade; a medição só tem a pasta da atividade, então infere pelo registro: só o ambiente novo grava `foto`.
  * (Ressalva: o `subir_preview` manual também grava `foto`, então `declarado` é "o ambiente novo subiu", não prova da declaração.)
  */
-export function blocoDoAmbiente(registro) {
+export function blocoDoAmbiente(registro, eventos = []) {
+  // 15/11 (Ondas 0 e 1 do plano de performance): o último evento de cada tipo vale; sem evento, `null` (atividade de antes não é "falso").
+  const ultimo = (tipo) => [...eventos].reverse().find((e) => e.event === tipo) ?? null
+  const preaquecido = ultimo('ambiente-preaquecido')
+  const derrubado = ultimo('ambiente-derrubado')
   const r = registro && typeof registro === 'object' ? registro : null
   const nomes = (foto) => (foto && typeof foto === 'object' ? Object.keys(foto).sort() : [])
   const daEntrega = nomes(r?.entrega?.foto)
@@ -669,7 +673,10 @@ export function blocoDoAmbiente(registro) {
     estadoFinal: typeof r?.estado === 'string' ? r.estado : null,
     entregaComFoto: daEntrega.length > 0,
     // a foto do reinício da entrega é o código final que a QA prova; sem ela, a foto de agora
-    repositoriosNaFoto: daEntrega.length ? daEntrega : daFoto
+    repositoriosNaFoto: daEntrega.length ? daEntrega : daFoto,
+    preaquecido: preaquecido ? preaquecido.ok === true : null,
+    motivoDoPreaquecimento: typeof preaquecido?.motivo === 'string' ? preaquecido.motivo : null,
+    derrubadaLimpa: derrubado && typeof derrubado.limpo === 'boolean' ? derrubado.limpo : null
   }
 }
 
@@ -682,12 +689,45 @@ export function blocoDoEnsaio(eventos) {
   const ultimoPorFase = new Map()
   for (const e of doEnsaio) ultimoPorFase.set(e.numero ?? `sem-numero-${ultimoPorFase.size}`, e)
   const finais = [...ultimoPorFase.values()]
+  // 15/11 (Onda 1): ensaio ADIADO (`adiado: true`, `verde: null`) = o ambiente ainda montava; roda na verificação seguinte. A espera é a soma dos `ms`
+  // do item "ensaio de API no ambiente da atividade" nas verificações; o adiado não tem item, então o que dá para medir é o "(N s)" que a linha do
+  // evento traz (quanto o ensaio esperou o ambiente antes de desistir). `comoMediu` diz isso no JSON.
+  const adiados = doEnsaio.filter((e) => e.adiado === true)
+  const msDasVerificacoes = somar(
+    eventos
+      .filter((e) => e.event === 'verificacao-da-fase')
+      .flatMap((e) => (Array.isArray(e.resultados) ? e.resultados : []))
+      .filter((r) => r?.comando === 'ensaio de API no ambiente da atividade')
+      .map((r) => Number(r.ms))
+  )
+  const msDosAdiados = somar(adiados.map((e) => {
+    const m = /\((\d+) s\)/.exec(String(e.linha ?? ''))
+    return m ? Number(m[1]) * 1000 : 0
+  }))
   return {
+    adiados: adiados.length,
+    msDeEspera: msDasVerificacoes + msDosAdiados,
+    msNasVerificacoes: msDasVerificacoes,
+    msNosAdiados: msDosAdiados,
+    comoMediu: 'msNasVerificacoes: soma do ms do item "ensaio de API no ambiente da atividade" em verificacao-da-fase; msNosAdiados: o "(N s)" da linha de cada ensaio-da-fase adiado (espera pelo ambiente antes de adiar)',
     fases: finais.length,
     verdes: finais.filter((e) => e.verde === true).length,
     vermelhos: finais.filter((e) => e.verde === false).length,
     rotas: somar(finais.map((e) => Number(e.rotas) || 0)),
     eventos: doEnsaio.length
+  }
+}
+
+/**
+ * 15/11 (Onda 1): as voltas na MESMA sessão do dev (não é sessão nova). `verificacaoNaMesmaSessao`: eventos `verificacao-devolvida-ao-dev` (a falha
+ * nova da verificação voltou ao dev); `fasesComVoltaDaVerificacao`: fases distintas; `reprovacaoNaMesmaSessao`: eventos `reprovacao-na-mesma-sessao`.
+ */
+export function blocoDasVoltas(eventos) {
+  const daVerificacao = eventos.filter((e) => e.event === 'verificacao-devolvida-ao-dev')
+  return {
+    verificacaoNaMesmaSessao: daVerificacao.length,
+    fasesComVoltaDaVerificacao: new Set(daVerificacao.map((e) => e.numero).filter((n) => n !== undefined && n !== null)).size,
+    reprovacaoNaMesmaSessao: eventos.filter((e) => e.event === 'reprovacao-na-mesma-sessao').length
   }
 }
 
@@ -1574,8 +1614,9 @@ export function analisar({
     contexto,
     recusas,
     qa: qaRelatorio,
-    ambiente: blocoDoAmbiente(ambiente),
+    ambiente: blocoDoAmbiente(ambiente, eventos),
     ensaio: blocoDoEnsaio(eventos),
+    voltas: blocoDasVoltas(eventos),
     ordem: ordemDoReviewEDaQa(reviewsFinaisTodos, pernas, a),
     documentacaoDaVerdade: blocoDaDocumentacaoDaVerdade(eventos, documentacaoDaVerdade),
     cartaoDoMerge: blocoDoCartaoDoMerge(eventos),
@@ -1749,10 +1790,10 @@ export function formatarTexto(r, gabarito = null) {
     'documentações',
     `${c.documentacoes} · pendências ${c.pendencias}${c.pendenciasComAtividade ? ` (${c.pendenciasComAtividade} viraram atividade)` : ''}`
   )
-  if (r.ambiente.registro || r.ensaio.fases || r.documentacaoDaVerdade.rodou || r.ordem.reviewAntesDaQa !== null || r.qa.provasComFotoDoAmbiente)
+  if (r.ambiente.registro || r.ambiente.preaquecido !== null || r.ensaio.fases || r.ensaio.adiados || r.voltas?.verificacaoNaMesmaSessao || r.voltas?.reprovacaoNaMesmaSessao || r.documentacaoDaVerdade.rodou || r.ordem.reviewAntesDaQa !== null || r.qa.provasComFotoDoAmbiente)
     kv(
       'ambiente e docs',
-      `ambiente ${r.ambiente.registro ? `${ou(r.ambiente.estadoFinal)}${r.ambiente.entregaComFoto ? ' com foto da entrega' : ''} (${r.ambiente.repositoriosNaFoto.join(', ') || 'sem foto'})` : 'sem registro'} · ensaio ${r.ensaio.fases} fase(s) (${r.ensaio.verdes} verde, ${r.ensaio.vermelhos} vermelho, ${r.ensaio.rotas} rota(s)) · review antes da QA ${r.ordem.reviewAntesDaQa === null ? ND : r.ordem.reviewAntesDaQa ? 'sim' : 'não'} · QA com foto ${r.qa.provasComFotoDoAmbiente} rodada(s) · doc. da verdade ${r.documentacaoDaVerdade.rodou ? `${r.documentacaoDaVerdade.estado} (${r.documentacaoDaVerdade.escritos.length} arquivo(s), US$ ${r.documentacaoDaVerdade.custoUsd})` : 'não rodou'}${r.cartaoDoMerge.listaPublicacao === null ? '' : ` · cartão do merge: publicação ${r.cartaoDoMerge.listaPublicacao ? 'sim' : 'não'}, documentação ${r.cartaoDoMerge.blocoDaDocumentacao ? 'sim' : 'não'}`}`
+      `ambiente ${r.ambiente.registro ? `${ou(r.ambiente.estadoFinal)}${r.ambiente.entregaComFoto ? ' com foto da entrega' : ''} (${r.ambiente.repositoriosNaFoto.join(', ') || 'sem foto'})` : 'sem registro'} · pré-aquecido ${r.ambiente.preaquecido === null ? ND : r.ambiente.preaquecido ? 'sim' : `não (${r.ambiente.motivoDoPreaquecimento ?? ND})`} · derrubada ${r.ambiente.derrubadaLimpa === null ? ND : r.ambiente.derrubadaLimpa ? 'limpa' : 'suja'} · ensaio ${r.ensaio.fases} fase(s) (${r.ensaio.verdes} verde, ${r.ensaio.vermelhos} vermelho, ${r.ensaio.rotas} rota(s); ${r.ensaio.adiados} adiado(s); espera ${Math.round(r.ensaio.msDeEspera / 1000)} s) · voltas na mesma sessão: verificação ${r.voltas.verificacaoNaMesmaSessao} (${r.voltas.fasesComVoltaDaVerificacao} fase(s)), reprovação ${r.voltas.reprovacaoNaMesmaSessao} · review antes da QA ${r.ordem.reviewAntesDaQa === null ? ND : r.ordem.reviewAntesDaQa ? 'sim' : 'não'} · QA com foto ${r.qa.provasComFotoDoAmbiente} rodada(s) · doc. da verdade ${r.documentacaoDaVerdade.rodou ? `${r.documentacaoDaVerdade.estado} (${r.documentacaoDaVerdade.escritos.length} arquivo(s), US$ ${r.documentacaoDaVerdade.custoUsd})` : 'não rodou'}${r.cartaoDoMerge.listaPublicacao === null ? '' : ` · cartão do merge: publicação ${r.cartaoDoMerge.listaPublicacao ? 'sim' : 'não'}, documentação ${r.cartaoDoMerge.blocoDaDocumentacao ? 'sim' : 'não'}`}`
     )
   kv(
     'cartões ao Jean',

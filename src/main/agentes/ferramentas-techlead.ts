@@ -146,7 +146,7 @@ export const ESQUEMA_JULGAR_FASE = {
     .boolean()
     .optional()
     .describe(
-      'Com passou: false: a falha é um achado [corrige]/[bloqueia] num arquivo que esta fase tocou (diga-o em achados). A fase reabre SEM gastar tentativa (uma vez por fase) e o achado fica com destino nesta fase; rode executar_fase com o complemento "corrija: …".'
+      'Com passou: false: a falha é um achado [corrige]/[bloqueia] num arquivo que esta fase tocou (diga-o em achados). A fase reabre SEM gastar tentativa (uma vez por fase) e o achado fica com destino nesta fase; rode executar_fase com resposta_ao_dev (mesma sessão do dev) ou, para refazer, com o complemento "corrija: …" em instrucao.'
     ),
   ja_existia: z
     .boolean()
@@ -460,6 +460,7 @@ export function julgarFase(
   // cada um). Reprovar (`passou: false`) continua livre: é o caminho de "mande o dev corrigir". Fechamento pela triagem não passa
   // por aqui — a evidência dele é a decisão da Arquiteta, não uma tentativa do dev.
   let avisoDaVerificacao = ''
+  let avisoDoCasoMovido = ''
   if (passou && fase.estado === 'em-curso' && !fechaPelaTriagem) {
     const v = fase.verificacao
     if (v?.nova_falha) {
@@ -484,6 +485,20 @@ export function julgarFase(
     // decisão (ambiente, documentação, só-comentário) ficam fora da régua.
     // 14/11 (ponto 2): o caso decidido que não aparece no diff da fase não foi escrito — em 11 das 36 atividades da semana de 09/11 o
     // review final cobrou caso que o plano listava. Medido aqui, a correção é a tentativa seguinte da MESMA fase, e não uma fase do review.
+    // 15/11 (1.4): o caso decidido que o dev escreveu em OUTRO arquivo de teste do mesmo diff é aviso e o registro se corrige aqui, sem devolver a fase
+    // (R5 da REIN: a fase 3 voltou só porque "o teste decidido aponta o arquivo errado", com o código e os testes prontos). O comando de teste da
+    // fase passa a incluir o arquivo certo porque `comandoDoTesteDecidido` o monta do registro. Só o caso que não está em NENHUM arquivo recusa.
+    if (!ja_existia && faseExigeTesteDecidido(fase)) {
+      const movidos = casosDecididosEmOutroArquivo(fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
+      if (movidos.length) {
+        const corrigido = ctx.atividades.corrigirArquivoDosCasosDecididos(numero, movidos)
+        if (corrigido) {
+          fase.testeDecidido = corrigido
+          gravarTesteDecididoNoPlano(a.pasta, numero, corrigido)
+          avisoDoCasoMovido = `Aviso: ${movidos.map((m) => `o caso "${m.caso}" está em \`${m.para}\`, não em \`${m.de}\``).join('; ')} — o teste decidido da fase foi corrigido para o arquivo onde o caso está (e o comando de teste passa a incluí-lo); não é motivo para reprovar.`
+        }
+      }
+    }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
       const faltando = casosDecididosForaDoDiff(fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
       if (faltando.length) {
@@ -565,6 +580,7 @@ export function julgarFase(
     const depois = ganchos.depoisDoOk?.(numero, arquivosDeComentario) ?? ''
     if (depois) partes.push(depois.trim())
     if (avisoDaVerificacao) partes.push(avisoDaVerificacao)
+    if (avisoDoCasoMovido) partes.push(avisoDoCasoMovido)
     const agora = ctx.atividades.obterAtiva()
     if (agora?.fases.every((f) => f.estado === 'ok')) {
       partes.push(
@@ -605,8 +621,12 @@ export function julgarFase(
   } else {
     const agora = ctx.atividades.obterAtiva()
     const f = agora?.fases.find((x) => x.numero === numero)
+    // 15/11 (1.5): o ajuste de um ponto só tem dois caminhos, e a mesma sessão do dev é o barato (a tentativa nova começa fria, de 2 a 5 min).
+    const volta = ajuste && f?.voltaNaSessao
     partes.push(
-      `A fase ${numero} voltou a pendente (tentativa ${f?.tentativa ?? '?'}): rode executar_fase ${numero} de novo — a segunda tentativa sobe o modelo um degrau sozinha e o dev recebe o que falhou na instrução.` +
+      (volta
+        ? `A fase ${numero} voltou a pendente (tentativa ${f?.tentativa ?? '?'}, sem gastar tentativa). Ajuste pequeno: executar_fase ${numero} com \`resposta_ao_dev\` (o recado do que ajustar; a MESMA sessão do dev continua, até ${TETO_DE_VOLTAS_NA_SESSAO} voltas); refazer: executar_fase ${numero} com \`instrucao\` (sessão nova, a segunda tentativa sobe o modelo).`
+        : `A fase ${numero} voltou a pendente (tentativa ${f?.tentativa ?? '?'}): rode executar_fase ${numero} de novo — a segunda tentativa sobe o modelo um degrau sozinha e o dev recebe o que falhou na instrução.`) +
         (f && f.tentativa >= 3
           ? ' Esta é a ÚLTIMA tentativa por conta própria: se falhar de novo, o próximo passo é pedir_triagem.'
           : '')
@@ -1354,15 +1374,33 @@ function casoCasaComTitulo(caso: string, titulos: readonly string[]): boolean {
  * de teste está no diff: sem o arquivo no diff (ou sem diff gravado), não há como julgar, e nada é cobrado.
  */
 export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): string[] {
-  if (!decidido || !diff || (decidido.situacao !== 'novo' && decidido.situacao !== 'estendido')) return []
+  return analisarCasosDecididos(decidido, diff).faltam
+}
+
+/** 15/11 (avaliação das rodadas da REIN, 1.4): o caso decidido que o dev escreveu em OUTRO arquivo de teste do mesmo diff — aviso, não reprovação. */
+export type CasoEmOutroArquivo = { caso: string; de: string; para: string }
+
+export function casosDecididosEmOutroArquivo(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): CasoEmOutroArquivo[] {
+  return analisarCasosDecididos(decidido, diff).movidos
+}
+
+function analisarCasosDecididos(
+  decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined,
+  diff: string | null
+): { faltam: string[]; movidos: CasoEmOutroArquivo[] } {
+  const vazio = { faltam: [] as string[], movidos: [] as CasoEmOutroArquivo[] }
+  if (!decidido || !diff || (decidido.situacao !== 'novo' && decidido.situacao !== 'estendido')) return vazio
   const norm = (t: string): string => t.replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
   const caminho = (c: string): string => c.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
   // As linhas acrescentadas de cada arquivo do diff ("+++ b/<caminho>" abre a seção dele).
   const porArquivo = new Map<string, string[]>()
+  const originais = new Map<string, string>() // o caminho com a caixa do diff (a chave de cima vai em minúsculas)
   let atual = ''
   for (const l of diff.split('\n')) {
     if (l.startsWith('+++ ')) {
-      atual = caminho(l.slice(4).replace(/^b\//, '').trim())
+      const cru = l.slice(4).replace(/^b\//, '').trim()
+      atual = caminho(cru)
+      originais.set(atual, cru)
       if (!porArquivo.has(atual)) porArquivo.set(atual, [])
     } else if (atual && l.startsWith('+')) porArquivo.get(atual)!.push(l.slice(1))
   }
@@ -1381,11 +1419,29 @@ export function casosDecididosForaDoDiff(decidido: (Pick<TesteDecidido, 'situaca
     { caso: decidido.caso, arquivo: decidido.arquivo },
     ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo }))
   ].filter((c) => c.caso?.trim())
-  const faltam = casos.filter((c) => {
+  const faltaNoArquivo = casos.filter((c) => {
     const lido = doArquivo(c.arquivo)
     return lido !== null && !lido.texto.includes(norm(c.caso)) && !casoCasaComTitulo(c.caso, lido.titulos)
   })
-  return [...new Set(faltam.map((c) => c.caso.trim()))]
+  // 15/11 (1.4): o caso que falta no arquivo decidido mas está em OUTRO arquivo de teste do mesmo diff não foi esquecido — o dev o pôs noutro
+  // lugar (R5 da REIN: "o teste decidido aponta o arquivo errado" devolveu uma fase com o código e os testes prontos). Só o que não está em
+  // NENHUM arquivo do diff continua faltando.
+  const movidos: CasoEmOutroArquivo[] = []
+  const faltam: typeof faltaNoArquivo = []
+  for (const c of faltaNoArquivo) {
+    let achado: string | null = null
+    for (const [caminhoDoDiff, linhas] of porArquivo) {
+      if (!ehArquivoDeTeste(caminhoDoDiff) || (c.arquivo && (caminhoDoDiff === caminho(c.arquivo) || caminhoDoDiff.endsWith(`/${caminho(c.arquivo)}`)))) continue
+      const bruto = linhas.join('\n')
+      if (norm(bruto).includes(norm(c.caso)) || casoCasaComTitulo(c.caso, titulosDeCasosNoTexto(bruto).map(chaveDoCaso))) {
+        achado = caminhoDoDiff
+        break
+      }
+    }
+    if (achado) movidos.push({ caso: c.caso.trim(), de: c.arquivo ?? '', para: originais.get(achado) ?? achado })
+    else faltam.push(c)
+  }
+  return { faltam: [...new Set(faltam.map((c) => c.caso.trim()))], movidos }
 }
 
 /** `casos_fora` que diz que NADA fica de fora ("nenhum", "todos", "o dev escreve todos") — o contrário do que o campo é. */
@@ -1797,7 +1853,29 @@ export function blocoDaEvidenciaDaProvaParaODev(
   atividade: Pick<Atividade, 'fases' | 'pasta'>,
   fase: Pick<Fase, 'numero' | 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>
 ): string {
-  if (fase.tipo === 'ambiente' || fase.documentacao || fase.so_comentario || fase.medicao) return ''
+  const provas = evidenciasDaProvaDeFasesAnteriores(atividade, fase)
+  if (!provas.length) return ''
+  let sobra = TETO_DA_EVIDENCIA_DA_PROVA
+  const linhas: string[] = []
+  for (const x of provas) {
+    const t = x.texto.slice(0, Math.min(TETO_POR_EVIDENCIA_DA_PROVA, sobra))
+    if (t.length < 20) break
+    sobra -= t.length
+    linhas.push(`Evidência da prova (fase ${x.numero}): ${t}${x.texto.length > t.length ? ' […]' : ''}`)
+  }
+  if (!linhas.length) return ''
+  return `\n\n**O que a prova já mostrou (fases de ambiente anteriores)** — escreva o código para o que ela provou, não para um corpo ou rota mais simples:\n${linhas.join('\n')}\n`
+}
+
+/**
+ * As (até duas) evidências de fases de ambiente JÁ fechadas e ANTERIORES à fase de código: a linha da fase e o `evidencia-fase<N>.txt`.
+ * `[]` para a fase de ambiente, de documentação, só-comentário ou medição. Usada pelo pedido do dev e pelo aviso de `decidir_teste` (1.7).
+ */
+export function evidenciasDaProvaDeFasesAnteriores(
+  atividade: Pick<Atividade, 'fases' | 'pasta'>,
+  fase: Pick<Fase, 'numero' | 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>
+): Array<{ numero: number; texto: string }> {
+  if (fase.tipo === 'ambiente' || fase.documentacao || fase.so_comentario || fase.medicao) return []
   const compacta = (t: string): string => t.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
   const provas = atividade.fases
     .filter((f) => f.tipo === 'ambiente' && f.estado === 'ok' && f.numero < fase.numero)
@@ -1817,17 +1895,52 @@ export function blocoDaEvidenciaDaProvaParaODev(
     })
     .filter((x) => x.texto.length >= 20)
     .slice(-2)
+  return provas
+}
+
+/**
+ * 15/11 (avaliação de 14/11, 1.7): `decidir_teste` de uma fase de código com evidência de prova de fase de ambiente anterior. Na R5 o pedido do dev
+ * trouxe "envelope do legado exige flfj, codpais…" e mesmo assim o PUT saiu sem todos os campos: o teste decidido não os cobria, ele passou, e quem pegou
+ * foi o techlead lendo o diff. Aviso forte (não recusa) quando nenhum caso decidido nem a `redundancia` cita o que a prova mostrou. `''` sem evidência
+ * ou quando o texto da decisão a cita (ao menos 2 termos próprios da evidência) ou remete à prova ("prova da fase N", "evidência").
+ */
+const PALAVRAS_COMUNS_DA_EVIDENCIA = new Set(
+  ('com sem que para por uma uns mais como esta este essa esse isso aqui onde quando depois antes entre sobre ainda todo toda todos todas fase fases prova provas ' +
+    'legado corpo campo campos linha lida inteira envelope obrigatorio obrigatorios exige exigiu aceitou aceita recusou recusa gravada gravou grava chamada ' +
+    'resposta retorno status teste testes passou falhou igual mesmo mesma depois ficou fica foram sendo tinha tinham cliente clientes json valor valores ' +
+    'select resultado saida erro erros rota rotas post put patch delete get http').split(' ')
+)
+
+function termosDaEvidencia(texto: string): string[] {
+  const sem = texto.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  const termos = sem.match(/[a-z][a-z0-9_]{3,}/g) ?? []
+  return [...new Set(termos.filter((t) => !PALAVRAS_COMUNS_DA_EVIDENCIA.has(t)))]
+}
+
+export function avisoDaEvidenciaSemCasoNoTesteDecidido(
+  atividade: Pick<Atividade, 'fases' | 'pasta'>,
+  fase: Pick<Fase, 'numero' | 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>,
+  decisao: { caso: string; outros?: ReadonlyArray<{ caso: string }>; redundancia: string; situacao: string }
+): string {
+  if (decisao.situacao === 'sem-teste' || decisao.situacao === 'sem-suite') return ''
+  const provas = evidenciasDaProvaDeFasesAnteriores(atividade, fase)
   if (!provas.length) return ''
-  let sobra = TETO_DA_EVIDENCIA_DA_PROVA
-  const linhas: string[] = []
-  for (const x of provas) {
-    const t = x.texto.slice(0, Math.min(TETO_POR_EVIDENCIA_DA_PROVA, sobra))
-    if (t.length < 20) break
-    sobra -= t.length
-    linhas.push(`Evidência da prova (fase ${x.numero}): ${t}${x.texto.length > t.length ? ' […]' : ''}`)
+  if (/evid[êe]ncia|prova da fase|prova da \d|fase \d+ (?:provou|mostrou)/i.test(decisao.redundancia)) return ''
+  const doTexto = new Set(termosDaEvidencia(`${decisao.caso} ${(decisao.outros ?? []).map((o) => o.caso).join(' ')} ${decisao.redundancia}`))
+  const faltando: Array<{ numero: number; texto: string }> = []
+  for (const p of provas) {
+    const termos = termosDaEvidencia(p.texto)
+    if (!termos.length) continue
+    const citados = termos.filter((t) => doTexto.has(t)).length
+    if (citados < Math.min(2, termos.length)) faltando.push(p)
   }
-  if (!linhas.length) return ''
-  return `\n\n**O que a prova já mostrou (fases de ambiente anteriores)** — escreva o código para o que ela provou, não para um corpo ou rota mais simples:\n${linhas.join('\n')}\n`
+  if (!faltando.length) return ''
+  const resumo = (t: string): string => (t.length > 450 ? `${t.slice(0, 450)} […]` : t)
+  return (
+    `⚠ A prova ${faltando.length > 1 ? 'das fases' : 'da fase'} ${faltando.map((p) => p.numero).join(' e ')} mostrou isto, e nenhum caso decidido nem a "redundancia" o cita:\n` +
+    `${faltando.map((p) => `- fase ${p.numero}: ${resumo(p.texto)}`).join('\n')}\n` +
+    'Inclua um caso que trave isso (em "outros_casos", por exemplo: o corpo da chamada leva os campos que a prova mostrou) e chame decidir_teste de novo, ou diga em "redundancia" por que não precisa (cite a prova). Na rodada 5 da REIN o dev recebeu essa evidência no pedido, mandou o PUT sem os campos, o teste passou e só a leitura do diff pegou.'
+  )
 }
 
 /** Grava `fases[N].testeDecidido` no `plano.json` sem passar pelo validador (que não conhece o campo): leitura crua, escrita atômica. */
@@ -2053,6 +2166,8 @@ export function decidirTeste(
         ? `O comando da fase passa a ser \`${montado.montado}\`${montado.comando !== montado.montado ? ` (roda como \`${montado.comando}\`)` : ''} — o harness o roda ao fim e o dev o recebe; o campo "teste" do plano fica só como o que provar.`
         : `Não reconheci um comando de teste para montar (o plano diz: ${fase.teste.trim().slice(0, 200)}): o harness não vai rodar teste ao fim desta fase — passe \`comando\` em decidir_teste se houver um.`,
     montado.aviso,
+    // 15/11 (1.7): a evidência da prova de fase de ambiente anterior sem caso que a cubra — aviso forte, a decisão já está gravada.
+    avisoDaEvidenciaSemCasoNoTesteDecidido(a, fase, { caso: args.caso, outros, redundancia: args.redundancia, situacao: args.situacao }),
     foraDoPlano.length ? `Arquivo fora do que o plano cita (${foraDoPlano.map((f) => `\`${f}\``).join(', ')}): "${motivoForaDoPlano.slice(0, 200)}" — o motivo vai ao dev e ao diário.` : '',
     args.situacao === 'ja-coberto'
       ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".'
@@ -2544,10 +2659,50 @@ export function areasDaFaseParaRodar(
   return areas.length ? { areas, linha: '' } : { areas: [], linha: '(áreas do mapa de testes: o comando da área não é um comando de teste reconhecido; nada a rodar.)' }
 }
 
+/**
+ * 15/11 (avaliação das rodadas da REIN, 1.3): as checagens ESTÁTICAS da verificação do projeto que o dev roda UMA vez antes de dizer pronto —
+ * tipos, lint e format (`vue-tsc --noEmit --incremental`, `eslint .`, `prettier --check`, `pint --test`, `phpstan`…). Fora: teste, build e o
+ * que não reconheço como checagem (um `npm run verificar` que embrulha tudo): continuam do harness. Critério de velocidade: mediu até
+ * `TETO_DA_CHECAGEM_DO_DEV_MS` na última verificação, ou ainda não tem medida (a medida vem de `medidasDaUltimaVerificacao`). Na R4 o `vue-tsc`
+ * falhou 3 vezes DEPOIS do dev, cada uma uma tentativa fria; ele custa 15 s e o dev o proibia por contrato.
+ */
+export const TETO_DA_CHECAGEM_DO_DEV_MS = 30_000
+
+export function checagensEstaticasRapidas(comandos: readonly string[], medidasMs: ReadonlyMap<string, number> = new Map()): string[] {
+  const ehTesteOuBuild = (c: string): boolean => /(^|[\s:/_-])(test|tests|jest|vitest|phpunit|pest|build|compile|e2e|playwright|cypress)($|[\s:._/-])/i.test(c)
+  const ehChecagem = (c: string): boolean => /\b(vue-tsc|tsc|eslint|prettier|pint|phpstan|phpcs|stylelint|ruff|mypy|flake8|rubocop)\b|(^|[\s:/])(lint|format|typecheck|type-check|check-types)($|[\s:/.-])/i.test(c)
+  return comandos.filter((c) => {
+    const comando = c.trim()
+    if (!comando || ehTesteOuBuild(comando) || !ehChecagem(comando)) return false
+    const ms = medidasMs.get(comando)
+    return ms === undefined || ms <= TETO_DA_CHECAGEM_DO_DEV_MS
+  })
+}
+
+/** O `ms` de cada comando na verificação mais recente que o mediu (`fases/verificacao-fase-N.depois.json`, o arquivo mais novo primeiro). Sem pasta/arquivo, vazio. */
+export function medidasDaUltimaVerificacao(pastaFases: string): Map<string, number> {
+  const medidas = new Map<string, number>()
+  try {
+    const arquivos = readdirSync(pastaFases)
+      .filter((n) => /^verificacao-fase-\d+\.depois\.json$/.test(n))
+      .map((n) => ({ n, em: statSync(join(pastaFases, n)).mtimeMs }))
+      .sort((a, b) => b.em - a.em)
+    for (const { n } of arquivos) {
+      const lido = JSON.parse(readFileSync(join(pastaFases, n), 'utf8')) as { resultados?: { comando?: string; ms?: number; area?: string }[] }
+      for (const r of lido.resultados ?? []) if (r.comando && !r.area && typeof r.ms === 'number' && !medidas.has(r.comando)) medidas.set(r.comando, r.ms)
+    }
+  } catch {
+    // sem medida: a checagem entra (a regra é "até 30 s ou ainda sem medida")
+  }
+  return medidas
+}
+
 /** O bloco que vai no PEDIDO do dev: os padrões da fase (os `nenhum: …` ficam de fora) e a verificação que o harness repetirá depois dele. Vazio sem nenhum dos dois. */
 export function blocoDePadroesEVerificacaoParaODev(
   padroes: readonly string[] | undefined,
-  comandosDeVerificacao: readonly string[]
+  comandosDeVerificacao: readonly string[],
+  /** 15/11 (1.3): as checagens estáticas rápidas (`checagensEstaticasRapidas`) que o dev roda uma vez antes de dizer pronto. */
+  checagensDoDev: readonly string[] = []
 ): string {
   const partes: string[] = []
   const reais = padroesDeFato(padroes)
@@ -2558,9 +2713,14 @@ export function blocoDePadroesEVerificacaoParaODev(
   // Item 9 do PENDENCIAS-V2 (REIN 27/10, fase 2): o pacote mandava "rode a verificação antes de dizer pronto" e o dev rodou sozinho o
   // `npm run verificar` inteiro (seis comandos, com build) — o mesmo bloco que o harness roda depois, duplicado. Agora o dev só
   // passa lint e format nos arquivos que tocou; a lista dos comandos do projeto fica fora do pedido de propósito (listada, ele roda).
+  // 15/11 (1.3): as checagens estáticas RÁPIDAS (tipos, lint, format) passam a ser do dev também: a falha delas custava uma tentativa fria
+  // (R4: vue-tsc 3 vezes). A suíte, o build e os testes de área continuam do harness.
   if (comandosDeVerificacao.length)
     partes.push(
-      'Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou (ex.: `npx eslint <arquivos>`, `npx prettier --check <arquivos>`, `./vendor/bin/pint --test <arquivos>`). A verificação do projeto inteiro é do harness e roda depois de você — não a rode; uma verificação que passava e passa a falhar não deixa a fase fechar.'
+      (checagensDoDev.length
+        ? `Antes de dizer pronto, rode UMA vez cada checagem do projeto (rápidas) e corrija o que ela apontar:\n${checagensDoDev.map((c) => `- \`${c}\``).join('\n')}\nlint e format também podem ir SÓ nos arquivos que você tocou (ex.: \`npx eslint <arquivos>\`). `
+        : 'Antes de dizer pronto: lint e format SÓ nos arquivos que você tocou (ex.: `npx eslint <arquivos>`, `npx prettier --check <arquivos>`, `./vendor/bin/pint --test <arquivos>`). ') +
+        'Suíte, build e testes de área são do harness e rodam depois de você — não os rode; uma verificação que passava e passa a falhar volta a você na mesma sessão (até 2 vezes) e depois ao techlead.'
     )
   return partes.length ? `\n\n${partes.join('\n\n')}` : ''
 }
@@ -2806,24 +2966,38 @@ export function lerBaseDaVerificacao(pastaFases: string, numero: number): Result
  * 08/11 (6.4 da REIN): `executar_fase` com `resposta_ao_dev` só vale para a fase cuja última volta foi DÚVIDA do dev (ou o teste vermelho
  * que o parou), com a sessão dele guardada. É o que deixa o techlead responder sem abrir tentativa nem triagem — a dúvida é dele.
  */
+/** 15/11 (avaliação das rodadas da REIN, 1.5): quantas vezes o recado volta à sessão guardada do dev na mesma tentativa; depois, tentativa nova como sempre. */
+export const TETO_DE_VOLTAS_NA_SESSAO = 2
+
 export function conferirRespostaAoDev(
   a: Atividade | null | undefined,
   numero: number
-): { ok: true; fase: Fase; atividade: Atividade; sessionId: string; modelo: string } | { ok: false; mensagem: string } {
+): { ok: true; fase: Fase; atividade: Atividade; sessionId: string; modelo: string; daReprovacao: boolean } | { ok: false; mensagem: string } {
   if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
   if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a atividade precisa estar "executando" para responder ao dev` }
   const fase = a.fases.find((f) => f.numero === numero)
   if (!fase) return { ok: false, mensagem: `não existe a fase ${numero} (a atividade tem ${a.fases.length})` }
+  // 15/11 (1.5): a reprovação por UM ponto (julgar_fase passou: false + ajuste_na_fase) deixa a fase pendente com a marca `voltaNaSessao`;
+  // o recado volta à sessão guardada do dev, sem tentativa nova, até `TETO_DE_VOLTAS_NA_SESSAO` por tentativa.
+  if (fase.estado === 'pendente' && fase.voltaNaSessao && !fase.aguardaTriagem) {
+    if ((fase.voltasNaSessao ?? 0) >= TETO_DE_VOLTAS_NA_SESSAO) {
+      return { ok: false, mensagem: `a fase ${numero} já teve ${TETO_DE_VOLTAS_NA_SESSAO} voltas na sessão do dev nesta tentativa: o recado vai por \`instrucao\` (tentativa nova).` }
+    }
+    if (!fase.sessionId || !fase.modelo) {
+      return { ok: false, mensagem: `a sessão do dev da fase ${numero} não foi guardada: rode executar_fase com \`instrucao\` levando o recado (tentativa nova).` }
+    }
+    return { ok: true, fase, atividade: a, sessionId: fase.sessionId, modelo: fase.modelo, daReprovacao: true }
+  }
   if (fase.estado !== 'em-curso' || !ehDuvidaDoDev(fase.impasse)) {
     return {
       ok: false,
-      mensagem: `resposta_ao_dev só vale para a fase cuja última volta foi DÚVIDA do dev (ou o teste vermelho que o parou); a fase ${numero} ("${fase.nome}") está "${fase.estado}"${fase.impasse ? ` com impasse "${fase.impasse.motivo}" (esse vai à triagem)` : ', sem dúvida pendente'}. Para reexecutar com um complemento, julgue a tentativa e use \`instrucao\`.`
+      mensagem: `resposta_ao_dev só vale para a fase cuja última volta foi DÚVIDA do dev (ou o teste vermelho que o parou) ou que você reprovou com ajuste_na_fase (um ponto só, num arquivo da fase); a fase ${numero} ("${fase.nome}") está "${fase.estado}"${fase.impasse ? ` com impasse "${fase.impasse.motivo}" (esse vai à triagem)` : ', sem dúvida pendente'}. Para refazer com um complemento, julgue a tentativa e use \`instrucao\`.`
     }
   }
   if (!fase.sessionId || !fase.modelo) {
     return { ok: false, mensagem: `a sessão do dev da fase ${numero} não foi guardada: julgue passou: false e reexecute com \`instrucao\` levando a sua resposta.` }
   }
-  return { ok: true, fase, atividade: a, sessionId: fase.sessionId, modelo: fase.modelo }
+  return { ok: true, fase, atividade: a, sessionId: fase.sessionId, modelo: fase.modelo, daReprovacao: false }
 }
 
 export function verificacaoReaproveitavel(
@@ -2932,6 +3106,33 @@ export function fecharVerificacao(
     verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },
     bloco
   }
+}
+
+/** 15/11 (avaliação das rodadas da REIN, 1.2): quantas vezes a falha NOVA da verificação volta à sessão do dev antes de ir ao techlead, por tentativa. */
+export const TETO_DE_VOLTAS_DA_VERIFICACAO = 2
+
+/**
+ * 15/11 (1.2): as falhas NOVAS da verificação que o dev conserta na mesma sessão — comando do projeto (tipos, lint, format, `excecoes:contar`)
+ * e área do mapa de testes. Fora: o ensaio de API (falha ou adiamento não são do dev) e a falha que já existia (`nova_falha` só lista as novas,
+ * `antes` diferente de 0 nunca entra). Vazio = nada a devolver.
+ */
+export function falhasQueVoltamAoDev(verificacao: Pick<VerificacaoDaFase, 'novas'> | undefined, comandoDoEnsaio: string): { comando: string; codigo: number }[] {
+  return (verificacao?.novas ?? []).filter((n) => n.comando !== comandoDoEnsaio)
+}
+
+/** O pedido da volta ao dev (a MESMA sessão): o comando e as últimas linhas de cada falha nova, e "corrija só isto, rode e relate". */
+export function pedidoDaVoltaDaVerificacao(falhas: readonly { comando: string; codigo: number }[], resultados: readonly ResultadoDeVerificacao[], volta: number): string {
+  const corpo = falhas
+    .map((f) => {
+      const r = resultados.find((x) => x.comando === f.comando)
+      const nomes = r?.area && r.vermelhos?.length ? ` (testes vermelhos: ${r.vermelhos.slice(0, 8).join('; ')})` : ''
+      return `\`${f.comando}\` saiu ${f.codigo}${nomes} — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).join('\n') || '(sem saída)'}\n\`\`\``
+    })
+    .join('\n\n')
+  return (
+    `A verificação do projeto, rodada pelo harness depois da sua entrega, achou ${falhas.length === 1 ? 'uma falha NOVA' : `${falhas.length} falhas NOVAS`} (passava antes da fase; volta ${volta} de ${TETO_DE_VOLTAS_DA_VERIFICACAO}):\n\n${corpo}\n\n` +
+    'Corrija SÓ isto, sem mexer no que não é desta falha. Rode o comando acima uma vez, até sair 0, e relate em uma linha o que mudou e o que ele deu. Se a falha não é da sua fase ou não cabe nela, nova DÚVIDA — não investigue.'
+  )
 }
 
 /**

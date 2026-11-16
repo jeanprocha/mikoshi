@@ -381,6 +381,13 @@ export type Fase = {
   /** 14/11 (ponto 2): quantas vezes a fase reabriu por achado num arquivo dela, sem gastar tentativa (`julgar_fase` com `ajuste_na_fase`). */
   ajustesNaFase?: number
   /**
+   * 15/11 (avaliação das rodadas da REIN, 1.5): a reprovação por ajuste (`julgar_fase` passou: false + ajuste_na_fase) deixa o recado voltar à
+   * sessão GUARDADA do dev (`executar_fase` com `resposta_ao_dev`), sem tentativa nova. A marca vale até a volta usá-la ou uma tentativa nova abrir.
+   */
+  voltaNaSessao?: boolean
+  /** Quantas voltas na sessão guardada a tentativa já teve (teto 2, `conferirVoltaNaSessao`); zerado quando uma tentativa nova abre. */
+  voltasNaSessao?: number
+  /**
    * G.25 §10 item 9 (rodada 4d) — `'ja-existia'` quando o executor relatou
    * (e a arquiteta confirmou com evidência) que esta fase já estava pronta
    * ANTES de começar — código de outra atividade, ou fora do ciclo. Gravado
@@ -3767,6 +3774,34 @@ export class AtividadeService {
   }
 
   /**
+   * 15/11 (1.4): o caso decidido que o dev escreveu em OUTRO arquivo de teste do mesmo diff — o registro passa a apontar o arquivo onde ele está.
+   * O caso principal troca o `arquivo` (e os `outros` sem arquivo próprio ficam no antigo, explícitos); um de `outros` troca o dele; o `comando`
+   * dado à mão troca o caminho velho pelo novo. Devolve o teste corrigido (o `plano.json` é de quem chama), ou null sem o que corrigir.
+   */
+  corrigirArquivoDosCasosDecididos(numero: number, movidos: readonly { caso: string; de: string; para: string }[]): TesteDecidido | null {
+    const a = this.obterAtiva()
+    const fase = a?.fases.find((f) => f.numero === numero)
+    const dec = fase?.testeDecidido
+    if (!a || !fase || !dec || !movidos.length) return null
+    const antigo = dec.arquivo
+    let novo: TesteDecidido = { ...dec, ...(dec.outros ? { outros: dec.outros.map((o) => ({ ...o })) } : {}) }
+    for (const m of movidos) {
+      if (novo.caso.trim() === m.caso) {
+        const sobra = novo.outros?.some((o) => !o.arquivo || o.arquivo === antigo)
+        novo = { ...novo, arquivo: m.para, ...(novo.outros && sobra ? { outros: novo.outros.map((o) => (o.arquivo ? o : { ...o, arquivo: antigo })) } : {}) }
+      } else {
+        const o = novo.outros?.find((x) => x.caso.trim() === m.caso)
+        if (o) o.arquivo = m.para
+      }
+    }
+    if (novo.comando?.trim() && novo.arquivo !== antigo) novo.comando = novo.comando.split(antigo).join(novo.arquivo)
+    fase.testeDecidido = novo
+    this.salvar(a)
+    this.apendar(a, `\n_Fase ${numero}: teste decidido corrigido — ${movidos.map((m) => `"${m.caso}" está em \`${m.para}\`, não em \`${m.de}\``).join('; ')} (${horaAgora()})._\n`)
+    return novo
+  }
+
+  /**
    * Item 12: grava os grupos paralelizáveis RECALCULADOS depois de um `acrescentar_fase` (as fases novas entram na conta). `[]` apaga.
    * Só o `atividade.json`; quem chama leva o `plano.json` junto (`acrescentarAoPlanoJson`). Uma linha no PLAN.md quando os grupos mudam.
    */
@@ -4940,6 +4975,8 @@ export class AtividadeService {
     if (!a || !f || f.estado === 'ok') return
     f.tentativa = Math.max(1, f.tentativa - 1)
     f.ajustesNaFase = (f.ajustesNaFase ?? 0) + 1
+    // 15/11 (1.5): o ajuste de um ponto só volta à sessão do dev, se ela foi guardada.
+    if (f.sessionId) f.voltaNaSessao = true
     this.salvar(a)
     this.avisar(a)
     this.apendar(a, `\n_Fase ${numero}: ajuste de achado num arquivo dela (${horaAgora()}) — reabre sem gastar tentativa._\n`)
@@ -5181,6 +5218,9 @@ export class AtividadeService {
     if (fase.instrucaoDoPlano === undefined) fase.instrucaoDoPlano = instrucaoAprovada
     fase.estado = 'em-curso'
     fase.instrucao = instrucao
+    // 15/11 (1.5): tentativa nova = sessão nova do dev; a marca e a contagem das voltas na sessão guardada eram da anterior.
+    delete fase.voltaNaSessao
+    delete fase.voltasNaSessao
     // G.29 melhorias por agente, bloco 1: a verificação mecânica é DA TENTATIVA — a da anterior já foi julgada, e deixá-la aqui
     // faria `julgar_fase` recusar (ou aceitar) a tentativa nova com a medida velha. `executar_fase` grava a nova depois do dev.
     delete fase.verificacao
@@ -5327,6 +5367,37 @@ export class AtividadeService {
       fase.tentativa,
       `\n**Impasse do dev (${impasse.motivo}, ${impasse.minutos} min):** ${impasse.narracao.replace(/\s+/g, ' ').trim().slice(0, 500)}\n`
     )
+  }
+
+  /**
+   * 15/11 (1.5): o recado do techlead depois de uma reprovação por ajuste volta à MESMA sessão do dev. A fase reabre em curso SEM tentativa nova
+   * (a que o ajuste devolveu segue a mesma) e sem trocar a instrução; verificação, teste e observações são da volta, como numa tentativa.
+   */
+  reabrirNaMesmaSessao(numero: number): void {
+    const a = this.obterAtiva()
+    const fase = a?.fases.find((f) => f.numero === numero)
+    if (!a || !fase) return
+    fase.estado = 'em-curso'
+    delete fase.voltaNaSessao
+    fase.voltasNaSessao = (fase.voltasNaSessao ?? 0) + 1
+    delete fase.verificacao
+    delete fase.testeDaFase
+    fase.observacoesNaTentativa = 0
+    fase.emCursoDesde = horaAgora()
+    fase.emCursoDesdeIso = new Date().toISOString()
+    delete fase.aguardaTriagem
+    delete fase.aguardaTriagemDesde
+    delete fase.impasse
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n_Fase ${numero}: o recado do techlead voltou à sessão do dev (volta ${fase.voltasNaSessao}, ${horaAgora()}) — mesma tentativa ${fase.tentativa}._\n`)
+  }
+
+  /** 15/11 (1.2): a linha no registro da atividade quando a falha nova da verificação volta ao dev na mesma sessão (sem tentativa nova). */
+  registrarVerificacaoDevolvida(numero: number, volta: number, comandos: readonly string[]): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    this.apendar(a, `\n_Fase ${numero}: a verificação do projeto voltou ao dev na mesma sessão (volta ${volta}, ${horaAgora()}): ${comandos.map((c) => `\`${c}\``).join(', ')}._\n`)
   }
 
   /** 08/11: a resposta do techlead à dúvida do dev retoma a fase sem `marcarFaseEmCurso` (não é tentativa nova): só a marca da dúvida sai. */

@@ -38,6 +38,16 @@ export type RegistroDoAmbiente = {
   entrega?: { em: string; foto: Record<string, string> }
   /** O pid da ponte que escreveu `subindo`/`reiniciando`: sem ele vivo, o estado é lixo de uma sessão que morreu no meio. */
   dono?: number
+  /**
+   * 15/11 (Onda 0): a atividade já teve um ambiente de pé (com o banco montado). Sem isto a subida é a PRIMEIRA — teto de 12 min em vez de 6, e o
+   * ensaio da fase adia na hora em vez de esperar 180 s por um banco que leva 5 min. Some quando o ambiente é derrubado de vez (a cópia do banco vai junto).
+   */
+  jaFicouDePe?: boolean
+}
+
+/** O ambiente já esteve de pé nesta atividade? O registro de antes do campo (`de-pe` sem ele) conta como sim. */
+export function ambienteJaFicouDePe(r: RegistroDoAmbiente | null | undefined): boolean {
+  return r?.jaFicouDePe === true || r?.estado === 'de-pe'
 }
 
 export function lerRegistroDoAmbiente(pasta: string): RegistroDoAmbiente | null {
@@ -74,7 +84,8 @@ function registroDePe(preview: PreviewVivo, repositorio: string | undefined, ago
     motivo: undefined,
     em: agora,
     foto: preview.refs,
-    dono: undefined
+    dono: undefined,
+    jaFicouDePe: true
   }
 }
 
@@ -526,7 +537,11 @@ export type AlvoDoAmbiente = { pasta: string; slug: string }
 export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
   /** Sobe (ou reinicia) sobre a árvore de trabalho — nunca lança (o controlador também aguenta se lançar). */
   subir: (alvo: A) => Promise<ResultadoDaSubida>
-  derrubar: (pasta: string) => Promise<unknown>
+  /**
+   * Derruba o que está de pé ou subindo. `final` = derrubada de vez (a cópia guardada do banco também sai). Pode devolver o relato da
+   * derrubada (`{ limpo, resumo }`): o fechamento só diz "derrubado" com a conferência feita.
+   */
+  derrubar: (pasta: string, opcoes?: { final?: boolean }) => Promise<unknown>
   /** 15/11 (3c): derrubado de vez (merge, conclusão, cancelamento) — apaga o cache da atividade (a cópia do banco do preview). Nunca lança. */
   limparCache?: (pasta: string) => unknown
   /**
@@ -537,6 +552,11 @@ export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
   emDia?: (alvo: A) => boolean
   agora?: () => Date
 }
+
+/** O que o fechamento sabe dizer sobre a derrubada: `limpo` só com a conferência feita (nada de processo nem contêiner do preview ficou). */
+export type RelatoDoFechamento = { limpo: boolean; resumo: string }
+
+const ehRelatoDoFechamento = (r: unknown): r is RelatoDoFechamento => !!r && typeof r === 'object' && typeof (r as RelatoDoFechamento).limpo === 'boolean' && typeof (r as RelatoDoFechamento).resumo === 'string'
 
 type Ciclo<A> = { alvo: A; andamento: Promise<ResultadoDaSubida>; denovo: boolean; entrega: boolean; daFase: boolean; fechado: boolean }
 
@@ -655,19 +675,29 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       return ciclos.has(pasta)
     },
     /** Merge, conclusão, cancelamento: o que está subindo termina e cai junto (a pasta vai para o backlog em seguida). */
-    async fechar(pasta: string): Promise<void> {
+    async fechar(pasta: string): Promise<RelatoDoFechamento> {
       const c = ciclos.get(pasta)
       if (c) {
         c.fechado = true
         c.denovo = false
+        // 15/11 (Onda 0): o que ainda está SUBINDO cai já — esperar a subida terminar (até 12 min) para só então derrubar era o fechamento mais lento
+        // do fluxo, e o pid agora está no disco. A volta que estava rodando vê o processo sair, volta com falha e (por `fechado`) não grava nada.
+        try {
+          await deps.derrubar(pasta)
+        } catch {
+          // a derrubada de verdade vem logo abaixo
+        }
         await c.andamento.catch(() => {})
       }
       // Só marca `encerrado` onde houve ambiente com estado (projeto sem o campo e sem `subir_preview` fica como sempre foi).
       const tinha = lerRegistroDoAmbiente(pasta)?.estado !== undefined
+      let relato: RelatoDoFechamento = { limpo: true, resumo: 'sem derrubada que conferir' }
       try {
-        await deps.derrubar(pasta)
-      } catch {
+        const r = await deps.derrubar(pasta, { final: true })
+        if (ehRelatoDoFechamento(r)) relato = { limpo: r.limpo, resumo: r.resumo }
+      } catch (err) {
         // cai no vigia da ponte
+        relato = { limpo: false, resumo: `ambiente NÃO foi derrubado: ${curto(String(err), 200)}` }
       }
       try {
         deps.limparCache?.(pasta)
@@ -676,11 +706,13 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       }
       if (tinha) {
         try {
-          gravarRegistroDoAmbiente(pasta, { url: '', entrada: '', login: LOGIN, subidoEm: agora() }, { estado: 'encerrado', em: agora(), motivo: undefined, dono: undefined })
+          // `jaFicouDePe` sai junto com a cópia do banco: se a atividade voltar (merge devolvido), a próxima subida é de novo a primeira.
+          gravarRegistroDoAmbiente(pasta, { url: '', entrada: '', login: LOGIN, subidoEm: agora() }, { estado: 'encerrado', em: agora(), motivo: undefined, dono: undefined, jaFicouDePe: undefined })
         } catch {
           // rastro
         }
       }
+      return relato
     }
   }
 }

@@ -111,7 +111,8 @@ const subiu = (sha) => ({ ok: true, preview: preview(sha), origens: [], reinicia
   const pasta = pastaNova('ativ-ciclo')
   const f = subidorFalso()
   const derrubadas = []
-  const amb = M.criarAmbienteDaAtividade({ subir: f.subir, derrubar: async (p) => void derrubadas.push(p) })
+  const finais = []
+  const amb = M.criarAmbienteDaAtividade({ subir: f.subir, derrubar: async (p, o) => void (derrubadas.push(p), finais.push(!!o?.final)) })
   const alvo = { pasta, slug: 'ativ' }
 
   amb.aoFaseDeCodigoOk(alvo)
@@ -181,11 +182,12 @@ const subiu = (sha) => ({ ok: true, preview: preview(sha), origens: [], reinicia
   await soltar()
   const fechando = amb.fechar(pasta)
   await soltar()
-  ok('fechar com subida em curso espera ela terminar antes de derrubar', derrubadas.length === 0)
+  // 15/11 (Onda 0): o que está SUBINDO cai já (o pid está no disco) — esperar a subida de até 12 min para só então derrubar era o fechamento mais lento.
+  ok('fechar com subida em curso derruba JÁ o que está subindo (derrubada comum, não final) e espera a volta acabar', derrubadas.length === 1 && finais[0] === false)
   f.termina(subiu('iii'))
   await fechando
   e = lerEstado(pasta)
-  ok('depois: derrubou, marcou "encerrado", e o resultado da volta que acabou não ressuscita o ambiente', derrubadas.length === 1 && derrubadas[0] === pasta && e.estado === 'encerrado' && !amb.emAndamento(pasta), JSON.stringify(e))
+  ok('depois: derrubou DE VEZ (final), marcou "encerrado" e tirou jaFicouDePe, e o resultado da volta que acabou não ressuscita o ambiente', derrubadas.length === 2 && derrubadas[1] === pasta && finais[1] === true && e.jaFicouDePe === undefined && e.estado === 'encerrado' && !amb.emAndamento(pasta), JSON.stringify(e))
   amb.aoFaseDeCodigoOk(alvo)
   await soltar()
   ok('uma atividade encerrada que volta ao trabalho (merge devolvido) sobe de novo como "subindo"', lerEstado(pasta).estado === 'subindo')
@@ -369,8 +371,8 @@ console.log('\n(5) a fiação em arquiteta.ts: onde dispara, onde derruba, e a d
   const conta = (re) => (fonte.match(re) ?? []).length
   ok('as duas portas do julgamento (julgar_fase e marcar_fase) disparam o ambiente', conta(/dispararAmbienteNaFase\(opts, ativaAgora, faseFechada\)/g) === 2)
   ok('a entrega à QA reinicia o ambiente só quando a atividade foi para a QA', /if \(depois\?\.estado === 'qa'\) \{[^}]*reiniciarAmbienteNaEntregaAQa\(opts, depois\)/s.test(fonte))
-  ok('gate do merge, conclusão e cancelamento derrubam pelo controlador', conta(/await ambienteDaSessao\(opts\)\.fechar\(a\.pasta\)/g) === 3)
-  ok('nenhuma derrubada direta sobrou fora do subidor (derrubarPreview só no controlador)', conta(/await derrubarPreview\(a\.pasta\)/g) === 0 && /return derrubarPreview\(pasta\)/.test(fonte))
+  ok('gate do merge, conclusão e cancelamento derrubam pelo controlador (e o que sobrar vai ao diário)', conta(/await fecharAmbienteDaAtividade\(opts, a\.pasta\)/g) === 3 && /const r = await ambienteDaSessao\(opts\)\.fechar\(pasta\)/.test(fonte))
+  ok('nenhuma derrubada direta sobrou fora do subidor (derrubarPreview só no controlador)', conta(/await derrubarPreview\(a\.pasta\)/g) === 0 && /return derrubarPreview\(pasta, opcoesDaDerrubada\(opts, o\)\)/.test(fonte) && /return derrubarPreview\(pasta, \{ \.\.\.opcoes,/.test(fonte))
   ok('o cartão do merge reusa o ambiente de pé em vez de varrer e subir outro', /ambienteDaAtividade\?\.repositorios\.length\) \{\n\s+await esperarAmbiente\(a\.pasta\)/.test(fonte))
   ok('a prova de tela, ver_tela e chamar_api esperam o ambiente antes de decidir login e hosts', conta(/aguardarAmbienteDaUrl\(/g) === 3)
   ok('subir_preview diz, numa frase, que é o caso raro', /Caso raro: nos repositórios que o projeto declara como ambiente da atividade/.test(fonte))

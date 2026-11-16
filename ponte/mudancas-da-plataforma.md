@@ -15,6 +15,18 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-15 22:52
+Falha NOVA da verificação (tipos, lint, format, `excecoes:contar`, área do mapa) volta ao dev na MESMA sessão antes do pacote chegar ao techlead: até 2 voltas por tentativa, sem tentativa nova; depois segue como antes. O ensaio de API, o dev parado em dúvida/impasse e a falha que já existia não voltam. O pacote já vem com a verificação refeita.
+
+## 2026-11-15 22:52
+O pacote do dev lista as checagens estáticas rápidas da verificação (tipos, lint, format: até 30 s na última medição, ou ainda sem medida) e o dev as roda UMA vez antes de dizer pronto. Suíte, build e testes de área seguem do harness.
+
+## 2026-11-15 22:52
+`julgar_fase`: caso decidido que o dev escreveu em OUTRO arquivo de teste do mesmo diff vira aviso ("o caso está em X, não em Y"); o teste decidido da fase e o comando de teste são corrigidos para o arquivo certo, sem devolver a fase. Caso que não está em nenhum arquivo do diff continua recusando.
+
+## 2026-11-15 22:52
+Reprovação por um ponto só (`julgar_fase` passou: false + `ajuste_na_fase`): `executar_fase` com `resposta_ao_dev` retoma a mesma sessão do dev, sem tentativa nova (até 2 voltas); refazer continua sendo `executar_fase` com `instrucao`, tentativa nova. A resposta do `julgar_fase` diz os dois caminhos.
+
 ## 2026-11-15 10:20
 No ambiente da atividade a cópia do banco do preview (modo ctrle) é DA ATIVIDADE, com prazo de 24 h (era 60 min, compartilhada): o dado que a QA cria vale entre os reinícios e some no fechamento; outra atividade não o vê.
 No cartão do merge, a volta do teste05 diz "roda pelo ok do plano, sem novo cartão" (ficha com publicaNoOkDoPlano) ou "peço o seu Executar".
@@ -489,3 +501,15 @@ Massa: a exigência de `massa`/`massa_impossivel` na entrega vale também quando
 
 ## 2026-11-15 19:35
 Ambiente: a entrega à QA não reinicia o ambiente de pé quando a árvore de trabalho é a da foto do registro (só grava a foto da entrega). A prova de tela com `entrar_como: preview` espera o ambiente montando mesmo sem passo de abrir, e o navegador repete uma vez o passo que cair em ERR_NETWORK_CHANGED.
+
+## 2026-11-15 22:20
+Fase de ambiente em curso de que outra depende: `executar_fase` dela diz "CUMPRA AGORA", `estado_da_atividade` a põe primeiro, e o techlead que chama `executar_fase` de código nessa hora é recusado uma vez (a de código bloqueia até o dev terminar); a segunda chamada passa. A fase de ambiente é cumprida pelo techlead, não pela Arquiteta.
+
+## 2026-11-15 22:20
+`definir_fases` avisa: (a) fase de ambiente que usa arquivos de `provas/` sem fase de dev anterior que os crie; (b) prova de escrita no legado só com "obrigatórios" (dedução). O envelope parte do corpo de uma chamada que JÁ funciona (Api, tela atual) ou da linha inteira lida do banco.
+
+## 2026-11-15 22:20
+`decidir_teste` de fase de código, com evidência de prova de fase de ambiente anterior: se nenhum caso decidido nem a `redundancia` cita o que a prova mostrou, a resposta avisa e mostra a evidência. Inclua um caso que a trave, ou diga em `redundancia` por que não precisa.
+
+## 2026-11-15 22:19
+Ensaio de API: com o ambiente na primeira subida da atividade (banco montando, nunca ficou de pé) a linha sai na hora, sem a espera de 180 s: "ensaio adiado: o ambiente ainda está na primeira subida (banco); roda na próxima verificação". A primeira subida tem teto de 12 min (reinício, 6), dito no motivo do caiu. Fechar o ambiente mata também o que ainda sobe e só diz derrubado depois de conferir.

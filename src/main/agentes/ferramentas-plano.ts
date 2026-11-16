@@ -14,7 +14,7 @@ import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
-import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
+import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, avisosDeKitDeProvaSemFaseDeDev, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 
 /**
@@ -228,7 +228,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // O plano em arquivo: o que o techlead, a QA e o fechamento leem (PLANO-G29 §3). O `atividade.json` continua a verdade das fases.
       const gravada = atividades.obterAtiva()
       const plano = gravada ? gravarPlanoJson(gravada, decisaoDeQa.qa) : null
-      const avisosDePlano = [...avisosDoPlano(fases), ...avisosDeTesteSemOComponente(fases), ...avisosDeProvaDeEscritaSemEnvelope(fases)]
+      const avisosDePlano = [...avisosDoPlano(fases), ...avisosDeTesteSemOComponente(fases), ...avisosDeProvaDeEscritaSemEnvelope(fases), ...avisosDeKitDeProvaSemFaseDeDev(fases)]
       // 15/11 (foco 1.1): o ensaio é cobrado no aprovar_plano; aqui só o aviso antecipado, para ela rodar a chamada antes de pedir o ok.
       const semEnsaio = criteriosDeApiSemLinhaDeEnsaio(fases, spec.valor)
       if (semEnsaio.length) avisosDePlano.push(`${semEnsaio.join(', ')} (api) sem a linha "ensaio: <MÉTODO> <rota> → <status>" no comoProvar: rode a primeira chamada do roteiro (chamar_api, ou ler_legado) e cole o status; o aprovar_plano recusa sem ela.`)
@@ -526,4 +526,68 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       return r.ok
         ? texto(`O Jean aprovou. O que ele disse: ${resposta.texto}\n\n${r.mensagem}${branchResultado.mensagem}${notaDoSpecJson}${notaDoContratoCompleto}${notaDosRevistos}`)
         : erro(r.mensagem)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A fase de ambiente de que outra depende vem antes da fase de código (15/11, avaliação de 14/11, item 1.1)
+// ---------------------------------------------------------------------------------------------------------------------
+
+type FaseDoGrafo = { numero: number; nome?: string; tipo?: string; estado: string; depende?: number[]; aguardaTriagem?: boolean }
+
+/**
+ * Rodada 5 da REIN: o techlead chamou `executar_fase` na fase de ambiente (que só abre a fase, sem executor) e em seguida `executar_fase` numa
+ * fase de CÓDIGO independente, que BLOQUEIA até o dev, o teste e a verificação terminarem — a prova no teste05, o caminho crítico (a fase 2 dependia
+ * dela), ficou 17 minutos parada. Aqui: as fases de ambiente EM CURSO de que alguma fase PENDENTE depende. A que espera triagem não conta
+ * (está esperando uma resposta, não é caminho a cumprir).
+ */
+export function ambientesEmCursoQueOutrasEsperam(fases: ReadonlyArray<FaseDoGrafo>): Array<{ numero: number; nome: string; esperam: number[] }> {
+  const achadas: Array<{ numero: number; nome: string; esperam: number[] }> = []
+  for (const f of fases) {
+    if (f.tipo !== 'ambiente' || f.estado !== 'em-curso' || f.aguardaTriagem) continue
+    const esperam = fases.filter((x) => x.estado === 'pendente' && (x.depende ?? []).includes(f.numero)).map((x) => x.numero)
+    if (esperam.length) achadas.push({ numero: f.numero, nome: f.nome ?? '', esperam })
+  }
+  return achadas
+}
+
+/** O que a resposta de `executar_fase` de uma fase de ambiente diz a mais quando outra fase espera por ela; `''` quando nenhuma espera. */
+export function avisoDaFaseDeAmbienteQueAbreCaminho(numero: number, fases: ReadonlyArray<FaseDoGrafo>): string {
+  const esperam = fases.filter((x) => x.estado === 'pendente' && (x.depende ?? []).includes(numero)).map((x) => x.numero)
+  if (!esperam.length) return ''
+  return `CUMPRA AGORA, antes de abrir fase de código: a fase ${esperam.join(', ')} espera${esperam.length > 1 ? 'm' : ''} por esta, e \`executar_fase\` de código deixa você bloqueado até o dev terminar.\n\n`
+}
+
+/**
+ * A linha "pode rodar agora" de `estado_da_atividade` quando há fase de ambiente em curso de que outra depende: ela vem primeiro, e as de código
+ * independentes aparecem como "depois dela, ou enquanto ela espera um cartão". `null` quando não há: vale o texto de sempre.
+ */
+export function linhaDeAgoraComAmbienteEmCurso(fases: ReadonlyArray<FaseDoGrafo>, prontas: ReadonlyArray<{ numero: number }>): string | null {
+  const ambientes = ambientesEmCursoQueOutrasEsperam(fases)
+  if (!ambientes.length) return null
+  const primeiro = `\n\nVem primeiro: ${ambientes.map((a) => `a fase ${a.numero} (ambiente, em curso${a.nome ? `: ${a.nome}` : ''}) — a fase ${a.esperam.join(', ')} depende dela`).join('; ')}. Cumpra-a ANTES de abrir fase de código: \`executar_fase\` de código bloqueia você até o dev terminar.`
+  const depois = prontas.length
+    ? `\nDepois dela, ou enquanto ela espera um cartão, podem rodar as de código independentes: ${prontas.map((f) => f.numero).join(', ')}.`
+    : ''
+  return `${primeiro}${depois}`
+}
+
+/**
+ * A barreira: `executar_fase` de CÓDIGO com fase de ambiente em curso de que outra pendente depende — recusa UMA vez (`jaAvisou`), com a explicação;
+ * na segunda chamada passa, porque pode haver espera legítima por cartão. `null` quando passa. Não vale para a própria fase de ambiente nem
+ * para a fase que o ambiente espera (ela não pode estar pendente de uma fase que depende dela).
+ */
+export function recusaDeFaseDeCodigoComAmbienteEmCurso(fases: ReadonlyArray<FaseDoGrafo>, numeroChamado: number, jaAvisou: boolean): { chave: string; mensagem: string } | null {
+  const chamada = fases.find((f) => f.numero === numeroChamado)
+  if (!chamada || chamada.tipo === 'ambiente') return null
+  const ambientes = ambientesEmCursoQueOutrasEsperam(fases)
+  if (!ambientes.length) return null
+  const chave = ambientes.map((a) => a.numero).join(',')
+  if (jaAvisou) return null
+  const a = ambientes[0]!
+  return {
+    chave,
+    mensagem:
+      `a fase ${a.numero} (ambiente${a.nome ? `, "${a.nome}"` : ''}) está em curso e a fase ${a.esperam.join(', ')} depende dela: \`executar_fase\` de código deixa você bloqueado até o dev, o teste e a verificação terminarem, e a prova no ambiente (o caminho crítico) ficaria parada esse tempo todo. ` +
+      `Cumpra a fase ${a.numero} primeiro. Se ela está esperando um cartão do Jean, chame executar_fase ${numeroChamado} de novo: desta vez a chamada passa.`
+  }
 }
