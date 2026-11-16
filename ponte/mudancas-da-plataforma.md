@@ -570,3 +570,6 @@ Techlead: `julgar_fase` e `liberar_publicacao` terminam na linha do próximo pas
 
 ## 2026-11-16 11:00
 Arquiteta: atividade só de documentação não sobe nem reinicia o ambiente, e o cartão do merge sai na hora sem preview; com código e o ambiente ainda montando, sai sem o link e diz o motivo. A publicação depois do merge leva só o repositório cujo diff toca o que a receita envia (ou o build); só documentação: "nada a publicar".
+
+## 2026-11-16 11:42
+Arquiteta: o plano da publicação depois do merge passa, ANTES do ok, pela mesma guarda da publicação de verdade (a conferência `test -f … && echo …` é recusada: use `ls <arquivo>`). O cartão do merge diz "a publicação depois do merge NÃO vai rodar: <motivo>", o merge de ensaio marca `falhou` e a publicação passa a emitir o evento `publicacao-depois-do-merge` com ok e motivo.

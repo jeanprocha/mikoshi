@@ -554,6 +554,8 @@ export type DepsDaPublicacaoPosMerge = {
   publicar: (plano: { ambiente: string; porque: string; passos: PlanoDaPublicacaoPosMerge['passos']; conferir: ConferenciaDaFicha[] }) => Promise<{ saida: string; erro: boolean }>
   registrarForaDaBase: (ambiente: string, base: string, saida: string) => void
   registrarNaBase: (ambiente: string) => void
+  /** 16/11 (rodada 10, item 10): o evento `publicacao-depois-do-merge`, emitido nos dois desfechos (o resultado só existia dentro do texto do aviso de conclusão). Ausente = não emite. */
+  emitir?: (evento: Record<string, unknown>) => void
   truncar: (texto: string, limite: number) => string
 }
 
@@ -568,7 +570,18 @@ export const SAIDA_DE_PUBLICACAO_QUE_FALHOU = /\bFALHOU\b|NÃO RODOU|NÃO aprovo
 export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: DepsDaPublicacaoPosMerge): Promise<string> {
   const base = p.repositorios[0]?.base ?? ''
   const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.sha.slice(0, 7)}\``).join(', ')
+  const inicio = Date.now()
+  let passos = 0
+  let conferencias = 0
+  const evento = (ok: boolean, motivo?: string): void => {
+    try {
+      deps.emitir?.({ event: 'publicacao-depois-do-merge', ambiente: p.ambiente, ok, repositorios: p.repositorios.map((r) => r.repositorio), passos, conferencias, ...(motivo ? { motivo: motivo.slice(0, 600) } : {}), ms: Date.now() - inicio })
+    } catch {
+      // o evento é rastro: nunca muda o desfecho da publicação
+    }
+  }
   const fora = (porque: string): string => {
+    evento(false, porque)
     deps.registrarForaDaBase(p.ambiente, base, deps.truncar(porque, 400))
     return `\n\n**⚠ ${p.ambiente} NÃO foi publicado a partir da \`${base}\`** (${quem}) — o merge já entrou, e o ambiente continua com o build de antes. O defeito vira atividade nova.\n${deps.truncar(porque, 1500)}`
   }
@@ -580,8 +593,11 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
     if (cabeca !== r.sha) return fora(`o clone de ${r.repositorio} não está no commit do merge (${r.sha.slice(0, 7)}; está em ${cabeca ? cabeca.slice(0, 7) : 'lugar nenhum que eu consiga ler'}), então não construí o build dele. Nada foi enviado ao ${p.ambiente}.`)
   }
   const { plano } = montado
+  passos = plano.passos.length
+  conferencias = plano.conferir.length
   const r = await deps.publicar({ ambiente: plano.ambiente, porque: plano.porque, passos: plano.passos, conferir: plano.conferir })
   if (!(r.erro || SAIDA_DE_PUBLICACAO_QUE_FALHOU.test(r.saida))) {
+    evento(true)
     deps.registrarNaBase(p.ambiente)
     return `\n\n**${p.ambiente} igual à \`${base}\`** (${quem}) — publicado a partir da base mergeada, pelo ok do merge: ${deps.truncar(r.saida, 1500)}`
   }
@@ -597,7 +613,13 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
 
 /** O cartão do merge lista o que será publicado com o ok dele: repositório, ambiente, build e conferência. Vazio sem publicação. */
 export function blocoDoCartaoDoMergeComAPublicacao(
-  publicacoes: ReadonlyArray<{ publicacao: PublicacaoDaHomologacao; plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }; autorizada: boolean }>,
+  publicacoes: ReadonlyArray<{
+    publicacao: PublicacaoDaHomologacao
+    plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }
+    autorizada: boolean
+    /** 16/11 (rodada 10, item 10): a guarda de verdade da ponte recusaria este plano DEPOIS do merge; o cartão diz antes do ok. */
+    guarda?: { motivo: string; correcao: string }
+  }>,
   /** 15/11 (rodada 2 da REIN, item 4c): só remete à "regra da ficha, dita acima" quando o cartão de fato traz o bloco da volta do teste05. */
   comVoltaDoTesteNoCartao = false,
   /** 16/11 (rodada 9, item 8): o que a receita NÃO publica neste merge (`publicacoesDispensadasDoMerge`). */
@@ -611,9 +633,10 @@ export function blocoDoCartaoDoMergeComAPublicacao(
       : `\n\n**Publicação na homologação:** nada a publicar: ${dispensadas.map((d) => `${d.repositorio}: ${d.porque}`).join('; ')}.`
   }
   const deFora = dispensadas.length ? `\nFica de fora da publicação: ${dispensadas.map((d) => `${d.repositorio} (${d.porque})`).join('; ')}.` : ''
-  const linhas = publicacoes.map(({ publicacao: p, plano, autorizada }) => {
+  const linhas = publicacoes.map(({ publicacao: p, plano, autorizada, guarda }) => {
     const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` ← \`${r.sha.slice(0, 7)}\``).join(', ')
     if (!plano.ok) return `- ${quem} → \`${p.ambiente}\`: **não publico** — ${plano.motivo}.`
+    if (guarda) return `- ${quem} → \`${p.ambiente}\`: **a publicação depois do merge NÃO vai rodar:** ${guarda.motivo} ${guarda.correcao}`
     const pl = plano.plano
     const builds = pl.passos.filter((x): x is { tipo: 'build'; repositorio: string; comando: string } => x.tipo === 'build')
     const envios = pl.passos.filter((x) => x.tipo === 'enviar').length

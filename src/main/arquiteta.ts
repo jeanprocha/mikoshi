@@ -3885,6 +3885,57 @@ function conferenciasParaAPonte(conferir: ConferenciaDoPlano[]): unknown[] {
   return conferir.map((c) => ({ comando: c.comando, url: c.url, esperadoTexto: c.esperado_texto, esperadoStatus: c.esperado_status, esperadoVazio: c.esperado_vazio }))
 }
 
+/** O que a avaliação SEM execução da guarda da ponte (`avaliarPlano`, em `ambiente.mjs`) precisa do módulo. */
+type ModuloDeAvaliacaoDoPlano = { avaliarPlano: (pasta: string, ambiente: string, passos: unknown[], conferencias: unknown[], origensExtras: string[], opcoes: { repositorios: Record<string, string> }) => { ok: boolean; problemas: string[] } }
+
+export type AvaliacaoDaGuarda = { ok: true } | { ok: false; motivo: string; correcao: string; porPasso: Record<number, string>; porConferencia: Record<number, string> }
+
+/**
+ * 16/11 (rodada 10, item 10): o plano da publicação depois do merge passa pela MESMA guarda que a publicação de verdade (`avaliarPlano` da ponte de
+ * ambientes), só que SEM executar nada, para o cartão do merge e o merge de ensaio dizerem antes do ok o que a guarda diria depois do merge. Na
+ * primeira publicação real o plano inteiro foi recusado por uma conferência `test -f … && echo …` (a guarda só aceita comando de leitura, como `ls`), e
+ * isso só apareceu depois do merge. `ok: true` também quando não há plano a avaliar (outra recusa o diz) ou a ponte de ambientes não carrega.
+ */
+export async function avaliarPlanoDaPublicacaoPosMerge(
+  opts: OpcoesArquiteta,
+  p: PublicacaoDaHomologacao,
+  ficha: Parameters<typeof planoDePublicarDepoisDoMerge>[1],
+  modulo?: ModuloDeAvaliacaoDoPlano
+): Promise<AvaliacaoDaGuarda> {
+  const montado = planoDePublicarDepoisDoMerge(p, ficha)
+  if (!montado.ok) return { ok: true }
+  let mod: ModuloDeAvaliacaoDoPlano
+  try {
+    mod = modulo ?? ((await import(CAMINHO_AMBIENTE_MJS)) as ModuloDeAvaliacaoDoPlano)
+    if (typeof mod.avaliarPlano !== 'function') return { ok: true }
+  } catch {
+    return { ok: true }
+  }
+  let avaliado: { ok: boolean; problemas: string[] }
+  try {
+    avaliado = mod.avaliarPlano(opts.projeto.pasta, p.ambiente, montado.plano.passos, conferenciasParaAPonte(montado.plano.conferir as ConferenciaDoPlano[]), [], { repositorios: repositoriosParaOPlano(opts.projeto) })
+  } catch {
+    return { ok: true }
+  }
+  if (avaliado.ok) return { ok: true }
+  const porPasso: Record<number, string> = {}
+  const porConferencia: Record<number, string> = {}
+  for (const problema of avaliado.problemas) {
+    const m = /^(passo|conferência) (\d+)\b/.exec(problema)
+    if (m) (m[1] === 'passo' ? porPasso : porConferencia)[Number(m[2])] = problema
+  }
+  const daConferencia = Object.keys(porConferencia).length > 0
+  return {
+    ok: false,
+    motivo: avaliado.problemas.join('; ').slice(0, 900),
+    correcao: daConferencia
+      ? 'Correção: a conferência precisa ser um comando de LEITURA que a guarda reconhece, por exemplo `ls <arquivo>` no lugar de `test -f <arquivo> && echo <texto>`; é a ficha do ambiente que muda, não a guarda.'
+      : 'Correção: ajuste o passo da receita (`publicacao.aposMerge` da ficha do ambiente) ao que a guarda aceita; a guarda não muda.',
+    porPasso,
+    porConferencia
+  }
+}
+
 /** O que há de errado no FORMATO do plano, antes de a guarda da ponte olhar o conteúdo. Lista vazia = formato bom. */
 function problemasDoFormatoDoPlano(passos: PassoDoPlano[], conferir: ConferenciaDoPlano[]): string[] {
   const problemas: string[] = []
@@ -5862,7 +5913,12 @@ export async function mergeDeEnsaioDaAtividade(
       const cobertura = coberturaDoAmbienteDe(opts)
       return cobertura ? publicacoesDepoisDoMerge(mergeados, cobertura.cobertos, lerAmbientes(opts.projeto.pasta)) : []
     },
-    ficha: (ambiente) => fichaDoAmbiente(opts, ambiente)
+    ficha: (ambiente) => fichaDoAmbiente(opts, ambiente),
+    // 16/11 (rodada 10, item 10): o ensaio nunca é mais permissivo que a publicação de verdade: o plano passa pela mesma guarda antes de qualquer passo.
+    guarda: async (alvo) => {
+      const g = await avaliarPlanoDaPublicacaoPosMerge(opts, alvo, fichaDoAmbiente(opts, alvo.ambiente))
+      return g.ok ? { ok: true } : { ok: false, motivo: g.motivo, correcao: g.correcao, porPasso: g.porPasso, porConferencia: g.porConferencia }
+    }
   })
 }
 
@@ -6527,8 +6583,10 @@ export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, espe
   const refs: Record<string, string> = ehMultiRepo(opts.projeto)
     ? Object.fromEntries((opts.projeto.repositorios ?? []).map((r) => [r.nome, a.branches?.[r.nome] ?? baseDoRepositorio(a, r) ?? 'HEAD']))
     : { [basename(opts.projeto.pasta)]: a.branch ?? 'HEAD' }
-  // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes (a desta atividade fica: é do ciclo do ambiente dela).
-  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
+  // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes, INCLUSIVE o preview manual (`subir_preview`) desta atividade (rodada 9, 7b: a
+  // pasta dela NÃO é poupada aqui, senão o processo vaza depois da conclusão). O ambiente do ciclo que ainda monta não chega até esta linha: o ramo do
+  // `ambienteDaAtividade` acima já devolveu o cartão (de pé, ou sem o link se ainda monta) sem varrer nada.
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)
   const semVpn = await garantirVpnDoPreview(opts, config)
   if (semVpn) return `\n\n**Preview:** não subiu — ${semVpn}`
   const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
@@ -7360,10 +7418,13 @@ async function mergeComOkDoJean(
   // 02/11: também os repositórios da casa (a Ctrle7Api, publicada na homologação por troca de pasta), não só os de outra equipe.
   // 15/11 (etapa 3b): nos repositórios cobertos pelo ambiente da atividade a homologação é publicada DEPOIS do merge, pelo ok deste cartão.
   const aPublicarNaHomologacao = publicacoesDaHomologacaoDoMerge(opts, plano.alvos)
+  // 16/11 (rodada 10, item 10): a guarda de verdade avalia o plano ANTES do ok (sem executar): recusa dela só aparecia depois do merge.
+  const guardas = await Promise.all(aPublicarNaHomologacao.map((p) => avaliarPlanoDaPublicacaoPosMerge(opts, p, fichaDoAmbiente(opts, p.ambiente))))
   const blocoPublicacaoDoMerge = blocoDoCartaoDoMergeComAPublicacao(
-    aPublicarNaHomologacao.map((p) => {
+    aPublicarNaHomologacao.map((p, i) => {
       const ficha = fichaDoAmbiente(opts, p.ambiente)
-      return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
+      const g = guardas[i]
+      return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), ...(g && !g.ok ? { guarda: { motivo: g.motivo, correcao: g.correcao } } : {}), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
     }),
     depoisDoMerge.length > 0,
     publicacoesDispensadasDoCartao(opts, plano.alvos)
@@ -9865,6 +9926,7 @@ export function criarFerramentasArquiteta(
       },
       registrarForaDaBase: (ambiente, base, saida) => atividades.registrarAmbienteForaDaBase(ambiente, base, saida, 'publicacao'),
       registrarNaBase: (ambiente) => atividades.registrarAmbienteNaBase(ambiente),
+      emitir: (e) => opts.emitir(e as Parameters<typeof opts.emitir>[0]),
       truncar: truncarNaFrase
     })
 

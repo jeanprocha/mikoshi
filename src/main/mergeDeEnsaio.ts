@@ -602,6 +602,12 @@ export type EntradaDoEnsaio = {
   /** Os ambientes que a publicação depois do merge atinge, dado o que foi mergeado. Vazio = sem plano. */
   publicacoes: (mergeados: RepositorioMergeado[]) => PublicacaoDaHomologacao[]
   ficha: (ambiente: string) => FichaDaPublicacaoPosMerge | undefined
+  /**
+   * 16/11 (rodada 10, item 10): a guarda de verdade da publicação (`avaliarPlano` da ponte de ambientes) avaliando o plano SEM executar. Com recusa dela nada
+   * roda na homologação falsa: cada passo ou conferência recusado sai `falhou` com o motivo da guarda, e a publicação de ensaio fica com `ok: false`. O ensaio
+   * nunca é mais permissivo que a publicação de verdade (a conferência `test -f … && echo …` passava aqui e a guarda a recusou depois do merge). Ausente = sem guarda.
+   */
+  guarda?: (alvo: PublicacaoDaHomologacao) => Promise<{ ok: true } | { ok: false; motivo: string; correcao?: string; porPasso?: Record<number, string>; porConferencia?: Record<number, string> }>
   /** `aoConcluir` do documentador (ou `null`). Chamado com `{ slug, pasta, ensaio }` e esperado. */
   documentador: ((dados: unknown) => unknown) | null
   /** A pasta da atividade (o documentador grava em `observacoes/`). */
@@ -770,6 +776,52 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
         const anotacoes: string[] = []
         let naBase = false
         const montado = planoDePublicarDepoisDoMerge(alvo, entrada.ficha(alvo.ambiente))
+        // 16/11 (rodada 10, item 10): o plano passa pela guarda de verdade ANTES de qualquer passo; recusa dela = nada roda, `falhou` com o motivo dela, `ok: false`.
+        if (montado.ok && entrada.guarda) {
+          let g: Awaited<ReturnType<NonNullable<EntradaDoEnsaio['guarda']>>> = { ok: true }
+          try {
+            g = await entrada.guarda(alvo)
+          } catch {
+            g = { ok: true }
+          }
+          if (!g.ok) {
+            const geral = 'não rodou: a guarda da publicação recusou o plano inteiro'
+            const passosG: PassoDoEnsaio[] = montado.plano.passos.map((p, i) => ({
+              grupo: 'publicar',
+              n: i + 1,
+              tipo: p.tipo,
+              descricao: p.tipo === 'build' ? `build ${p.repositorio}: ${p.comando}` : p.tipo === 'enviar' ? `enviar ${p.origem} → ${p.destino}` : p.comando,
+              estado: g.porPasso?.[i + 1] ? 'falhou' : 'simulado',
+              motivo: g.porPasso?.[i + 1] ?? geral,
+              ms: 0
+            }))
+            const confsG: ConferenciaDoEnsaio[] = montado.plano.conferir.map((c, i) => ({
+              n: i + 1,
+              descricao: c.comando ?? c.url ?? '',
+              estado: g.porConferencia?.[i + 1] ? 'falhou' : 'simulado',
+              motivo: g.porConferencia?.[i + 1] ?? geral,
+              ms: 0
+            }))
+            const todosG = [...passosG, ...confsG]
+            const pubG: PublicacaoDoEnsaio = {
+              ambiente: alvo.ambiente,
+              semPlano: false,
+              ok: false,
+              passos: passosG,
+              conferencias: confsG,
+              rodaram: 0,
+              simulados: todosG.filter((x) => x.estado === 'simulado').length,
+              falharam: todosG.filter((x) => x.estado === 'falhou').length,
+              boletim: `a guarda da publicação RECUSARIA este plano depois do merge: ${g.motivo}${g.correcao ? ` ${g.correcao}` : ''}`.slice(0, 3000),
+              anotacoes: [],
+              motivo: g.motivo.slice(0, 400),
+              ms: agora() - t1
+            }
+            relatorio.publicacoes.push(pubG)
+            emitir({ event: 'publicacao-de-ensaio', ambiente: pubG.ambiente, passos: passosG.length, rodaram: 0, simulados: pubG.simulados, falharam: pubG.falharam, conferencias: confsG.length, ok: false, guardaRecusou: true, ms: pubG.ms })
+            continue
+          }
+        }
         let boletim = ''
         try {
           boletim = await publicarDepoisDoMerge(alvo, {

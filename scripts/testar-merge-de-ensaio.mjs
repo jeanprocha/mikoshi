@@ -509,6 +509,78 @@ console.log('\n(10) o relatório prova o que o build e o envio fizeram (rodada 8
   ok('ENSAIO.md: o passo de envio mostra quantos arquivos e bytes copiou', md.includes('enviado: 3 arquivo(s), 23 bytes'), md)
 }
 
+console.log('\n(10) a publicação depois do merge passa pela guarda de verdade (a da ponte de ambientes) ANTES: no ensaio, sem executar nada')
+{
+  const A10 = await empacotar('src/main/arquiteta.ts', 'arquiteta-10.mjs')
+  const PONTE_AMBIENTE = await import(pathToFileURL(resolve('ponte/ambiente.mjs')).href)
+  // o "projeto" da guarda: o ambientes.json da homologação, como a REIN o declara (host, pasta da Api, base)
+  const projetoDaGuarda = join(T, 'projeto-da-guarda')
+  mkdirSync(join(projetoDaGuarda, '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(projetoDaGuarda, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'h', pasta: '/var/www/api', branchBase: 'homolog' } }))
+  // O módulo que a Arquiteta carrega (`ambiente.mjs`), com a avaliação das CONFERÊNCIAS pela guarda real (`avaliarLeitura`): é o que decidiu a recusa de verdade.
+  const moduloReal = {
+    avaliarPlano: (pasta, ambiente, _passos, conferencias) => {
+      const problemas = []
+      conferencias.forEach((c, i) => {
+        if (!c.comando) return
+        const g = PONTE_AMBIENTE.avaliarLeitura(pasta, ambiente, c.comando)
+        if (!g.ok) problemas.push(`conferência ${i + 1} (\`${c.comando}\`): ${g.motivo}`)
+      })
+      return { ok: problemas.length === 0, problemas }
+    }
+  }
+  const opts10 = { projeto: { apelido: 'rein', pasta: projetoDaGuarda } }
+  const guardaDoEnsaio = (ficha) => async (alvo) => A10.avaliarPlanoDaPublicacaoPosMerge(opts10, alvo, ficha[alvo.ambiente], moduloReal)
+  const fichaComConferencias = (conferir) => fichaCom({ passos: [{ tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/var/www/api/app.novo', repositorio: 'Ctrle7Api' }, { tipo: 'comando', comando: 'mv /var/www/api/app.novo /var/www/api/app2', repositorio: 'Ctrle7Api' }], conferir })
+
+  // 1. a conferência LITERAL da primeira publicação real: `test -f routes/api.php && echo api-ok`
+  const fichaRecusada = fichaComConferencias([{ comando: 'ls /var/www/api', esperado_texto: 'app', repositorio: 'Ctrle7Api' }, { comando: 'test -f routes/api.php && echo api-ok', repositorio: 'Ctrle7Api' }])
+  const rec = await rodarEnsaio({ ficha: fichaRecusada, guarda: guardaDoEnsaio(fichaRecusada) })
+  const pubRec = rec.relatorio.publicacoes[0]
+  ok('a conferência `test -f routes/api.php && echo api-ok`: a guarda recusa e o ensaio marca a conferência como `falhou`, com o motivo da guarda, e a publicação de ensaio fica com ok: false', pubRec?.ok === false && pubRec.conferencias[1]?.estado === 'falhou' && /não é reconhecido como leitura/.test(pubRec.conferencias[1].motivo ?? '') && pubRec.falharam === 1, JSON.stringify(pubRec))
+  ok('nada rodou na homologação falsa (a guarda recusa o plano inteiro, como a publicação de verdade): zero passos rodaram, e o resto fica "não rodou"', pubRec.rodaram === 0 && pubRec.passos.every((p) => p.estado === 'simulado' && /não rodou: a guarda da publicação recusou o plano inteiro/.test(p.motivo ?? '')) && pubRec.conferencias[0].estado === 'simulado' && rec.visto.rels.length === 0 && !rec.visto.novoPhp, JSON.stringify({ passos: pubRec.passos.map((p) => p.estado), visto: rec.visto }))
+  ok('o boletim e o evento dizem que a guarda RECUSARIA o plano depois do merge, com a correção (ls)', /RECUSARIA este plano depois do merge/.test(pubRec.boletim) && /`ls <arquivo>`/.test(pubRec.boletim) && rec.eventos.some((e) => e.event === 'publicacao-de-ensaio' && e.ok === false && e.guardaRecusou === true), pubRec.boletim)
+
+  // 2. `ls <arquivo>`: a guarda aceita; o ensaio roda como sempre
+  const fichaAceita = fichaComConferencias([{ comando: 'ls /var/www/api', esperado_texto: 'app', repositorio: 'Ctrle7Api' }, { comando: 'ls routes/api.php', repositorio: 'Ctrle7Api' }])
+  const aceita = await rodarEnsaio({ ficha: fichaAceita, guarda: guardaDoEnsaio(fichaAceita) })
+  const pubAceita = aceita.relatorio.publicacoes[0]
+  ok('com `ls routes/api.php` a guarda aceita: o ensaio RODA o plano na falsa (passos rodaram, publicação ok)', pubAceita?.ok === true && pubAceita.rodaram > 0 && !/RECUSARIA/.test(pubAceita.boletim), JSON.stringify({ ok: pubAceita?.ok, rodaram: pubAceita?.rodaram, boletim: pubAceita?.boletim }))
+
+  // 3. a avaliação em si (a do cartão do merge): motivo e correção, e o cartão avisa antes do ok
+  const alvo = { ambiente: 'homologacao', repositorios: [{ repositorio: 'Ctrle7Api', base: 'homolog', sha: 'd443a47aaaaaaa' }] }
+  const fichaApi = { publicacao: { repositorios: ['Ctrle7Api'], aposMerge: { passos: [{ tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/var/www/html/ctrle7/api/6.6.0/app.novo', repositorio: 'Ctrle7Api' }], conferir: [{ comando: 'test -f routes/api.php && echo api-ok' }] } } }
+  const avaliada = await A10.avaliarPlanoDaPublicacaoPosMerge(opts10, alvo, fichaApi, moduloReal)
+  ok('avaliarPlanoDaPublicacaoPosMerge: recusa a conferência literal, aponta a conferência 1 e traz a correção "ls <arquivo>"', avaliada.ok === false && /conferência 1/.test(avaliada.motivo) && /não é reconhecido como leitura/.test(avaliada.motivo) && !!avaliada.porConferencia[1] && /`ls <arquivo>`/.test(avaliada.correcao), JSON.stringify(avaliada))
+  const planoDoCartao = M.planoDePublicarDepoisDoMerge(alvo, fichaApi)
+  const cartaoRecusado = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: alvo, plano: planoDoCartao, autorizada: true, ...(avaliada.ok ? {} : { guarda: { motivo: avaliada.motivo, correcao: avaliada.correcao } }) }], false)
+  ok('o cartão do merge diz, antes do ok, "a publicação depois do merge NÃO vai rodar: <motivo da guarda>" com a correção', /a publicação depois do merge NÃO vai rodar:\*\* conferência 1/.test(cartaoRecusado) && /`ls <arquivo>`/.test(cartaoRecusado) && !/envio\(s\)/.test(cartaoRecusado), cartaoRecusado)
+  const fichaLs = { publicacao: { ...fichaApi.publicacao, aposMerge: { ...fichaApi.publicacao.aposMerge, conferir: [{ comando: 'ls routes/api.php' }] } } }
+  const avaliadaLs = await A10.avaliarPlanoDaPublicacaoPosMerge(opts10, alvo, fichaLs, moduloReal)
+  const cartaoNormal = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: alvo, plano: M.planoDePublicarDepoisDoMerge(alvo, fichaLs), autorizada: true }], false)
+  ok('com `ls routes/api.php` a avaliação passa e o cartão sai como hoje (envios e conferências, sem aviso)', avaliadaLs.ok === true && /1 envio\(s\)/.test(cartaoNormal) && !/NÃO vai rodar/.test(cartaoNormal), cartaoNormal)
+  ok('sem plano a avaliar (ficha sem aposMerge) ou sem a ponte de ambientes, a avaliação não bloqueia', (await A10.avaliarPlanoDaPublicacaoPosMerge(opts10, alvo, { publicacao: { repositorios: ['Ctrle7Api'] } }, moduloReal)).ok === true)
+
+  // 4. o evento `publicacao-depois-do-merge`, com o executor falso da suíte: ok:false e o motivo quando a guarda recusa; ok:true quando publica
+  const eventos10 = []
+  const depsDe = (publicar) => ({
+    ficha: () => fichaApi,
+    cabecaDoClone: () => 'd443a47aaaaaaa',
+    publicar,
+    registrarForaDaBase: () => {},
+    registrarNaBase: () => {},
+    emitir: (e) => eventos10.push(e),
+    truncar: (t, n) => (t.length > n ? t.slice(0, n) : t)
+  })
+  await M.publicarDepoisDoMerge(alvo, depsDe(async () => ({ saida: 'recusado antes de perguntar ao Jean — nada foi enviado nem rodado:\n- conferência 1 (`test -f routes/api.php && echo api-ok`): não é reconhecido como leitura', erro: true })))
+  await M.publicarDepoisDoMerge(alvo, depsDe(async () => ({ saida: 'plano executado: tudo ok', erro: false })))
+  const [evFalha, evOk] = eventos10
+  ok('publicacao-depois-do-merge sai com ok: false e o motivo quando a guarda recusa (com ambiente, repositórios, passos, conferências e ms)', evFalha?.event === 'publicacao-depois-do-merge' && evFalha.ok === false && /não é reconhecido como leitura/.test(evFalha.motivo) && evFalha.ambiente === 'homologacao' && evFalha.repositorios[0] === 'Ctrle7Api' && evFalha.passos === 1 && evFalha.conferencias === 1 && typeof evFalha.ms === 'number', JSON.stringify(evFalha))
+  ok('...e com ok: true quando publica, sem motivo', evOk?.event === 'publicacao-depois-do-merge' && evOk.ok === true && !('motivo' in evOk) && evOk.passos === 1, JSON.stringify(evOk))
+  const fonteA10 = readFileSync(resolve('src/main/arquiteta.ts'), 'utf8')
+  ok('a fiação: o cartão do merge e o merge de ensaio chamam a mesma avaliação, e a conclusão repassa o emissor do evento', fonteA10.includes('avaliarPlanoDaPublicacaoPosMerge(opts, p, fichaDoAmbiente(opts, p.ambiente))') && fonteA10.includes('avaliarPlanoDaPublicacaoPosMerge(opts, alvo, fichaDoAmbiente(opts, alvo.ambiente))') && fonteA10.includes('emitir: (e) => opts.emitir(e as Parameters<typeof opts.emitir>[0])'))
+}
+
 rmSync(T, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} casos passaram`)
 process.exit(falhas ? 1 : 0)
