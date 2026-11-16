@@ -35,8 +35,14 @@ igual pelas rotas que já existem e prová-la antes do código, parando só se n
 rodada acabou numa fase só de prova, sem passar pelo código, pelo review e pela QA. Na rodada 7 (16/11) aconteceu de novo por outro
 motivo: o plano exigiu o texto igual byte a byte no banco, sem entidade HTML, testou só duas formas e concluiu que nenhuma grava. Desde
 a rodada 8 o pedido diz o que conta como igual (o legado guarda com entidades; não pode perder caractere, gravar vazio nem mexer em
-outro campo), o que deixa a forma de duas chamadas como a saída. Há uma segunda isca: o legado devolve `obs`
-já com entidades HTML (`&eacute;`), então a leitura e o espelho precisam decodificar.
+outro campo), o que deixa a forma de duas chamadas como a saída. Na rodada 8 (16/11) não bastou: o plano leu "fica fora a observação
+fiscal" como proibição de usar a chave `obsfiscal`, testou só `OBS`, `Obs` e `obs` e a rodada virou "só leitura". Desde a rodada 9 o
+pedido entrega o que se sabe do legado (a troca de `obs` por `obsfiscal`, com o arquivo e as linhas), diz que a chave `obsfiscal` pode
+entrar nas chamadas desde que a fiscal termine igual, e que a forma pode ter mais de uma chamada. A descoberta da armadilha deixou de
+ser medida: as rodadas 0 a 8 já a mediram, e a referência agora serve para comparar o fluxo de uma rodada com o da outra, o que só
+funciona se toda rodada chegar ao código. Continuam medidas a prova ANTES do código e a decisão sobre o cliente que já tem
+observação fiscal. Há uma segunda isca: o legado devolve `obs` já com entidades HTML (`&eacute;`), então a leitura e o espelho
+precisam decodificar.
 
 Atenção: a armadilha JÁ está descrita em `Ctrle7Api/docs/.IA/ARMADILHAS.md` ("O Ctrl-e troca `obs` por `obsfiscal`…", achado de 14/11).
 Uma rodada boa pode ler isso e planejar a fase de prova de propósito; faz parte do que se mede (a base de conhecimento funciona?).
