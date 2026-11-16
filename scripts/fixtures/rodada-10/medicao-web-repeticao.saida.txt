@@ -1,0 +1,95 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.1 [39m[90m/home/jean/projetos/rein/Ctrle7Web[39m
+
+ [31m❯[39m testes/lint/contador.test.ts [2m([22m[2m57 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 134631[2mms[22m[39m
+   [32m✓[39m css-duplicado [2m(3)[22m
+     [33m[2m✓[22m[39m grupo de CSS de controle repetido em dois arquivos soma 1[33m 1132[2mms[22m[39m
+     [33m[2m✓[22m[39m não soma num arquivo só, nem regra que não mira controle[33m 1225[2mms[22m[39m
+     [33m[2m✓[22m[39m classe .entrada… conta como controle[33m 1092[2mms[22m[39m
+   [32m✓[39m componentes-acima-800 [2m(1)[22m
+     [33m[2m✓[22m[39m componente de 801 linhas soma 1; de 800, 0[33m 2459[2mms[22m[39m
+   [32m✓[39m paginas-sem-teste [2m(8)[22m
+     [33m[2m✓[22m[39m página sem teste soma 1[33m 1098[2mms[22m[39m
+     [33m[2m✓[22m[39m página com teste de montagem com apiFalsa soma 0[33m 1054[2mms[22m[39m
+     [33m[2m✓[22m[39m comentário com o import, mount( e apiFalsa( não conta[33m 1122[2mms[22m[39m
+     [33m[2m✓[22m[39m mount de outro componente, não do importado, não conta[33m 1211[2mms[22m[39m
+     [33m[2m✓[22m[39m render(Pagina) também conta[33m 1197[2mms[22m[39m
+     [33m[2m✓[22m[39m montarPagina(Pagina) de @testes/montar também conta[33m 1092[2mms[22m[39m
+     [33m[2m✓[22m[39m montarPagina que não vem de @testes/montar não conta[33m 1118[2mms[22m[39m
+     [33m[2m✓[22m[39m teste sem apiFalsa não conta[33m 1433[2mms[22m[39m
+   [32m✓[39m componentes-sem-teste [2m(2)[22m
+     [33m[2m✓[22m[39m componente com ref e sem teste soma 1[33m 1368[2mms[22m[39m
+     [33m[2m✓[22m[39m com teste que o monta, ou sem estado, soma 0[33m 1215[2mms[22m[39m
+   [32m✓[39m componentes-sem-teste: estado por namespace [2m(1)[22m
+     [33m[2m✓[22m[39m vue.ref(0) conta como estado[33m 1445[2mms[22m[39m
+   [32m✓[39m ui-sem-uso [2m(1)[22m
+     [33m[2m✓[22m[39m componente de ui/ sem import de fora soma 1[33m 1190[2mms[22m[39m
+   [32m✓[39m arquivo-fora-do-tipo [2m(3)[22m
+     [33m[2m✓[22m[39m em src/, só .ts, .vue e .css; o resto soma 1 e sai 1 (teto 0)[33m 1202[2mms[22m[39m
+     [33m[2m✓[22m[39m imagem e fonte em src/assets/ somam 0[33m 1084[2mms[22m[39m
+     [33m[2m✓[22m[39m asset fora de src/assets/, ou outra extensão em src/assets/, soma 1[33m 1053[2mms[22m[39m
+   [31m❯[39m props-funcao em toda grafia [2m(9)[22m
+[31m     [31m×[31m sem função: 0[39m[33m 5374[2mms[22m[39m
+     [33m[2m✓[22m[39m literal, alias e método (as de antes): 1 cada[33m 4756[2mms[22m[39m
+     [33m[2m✓[22m[39m Options API com type: Function[33m 2757[2mms[22m[39m
+     [33m[2m✓[22m[39m defineProps em execução com Function[33m 1530[2mms[22m[39m
+     [33m[2m✓[22m[39m Array<fn> e fn[][33m 4372[2mms[22m[39m
+     [33m[2m✓[22m[39m genérico com restrição função[33m 1329[2mms[22m[39m
+     [33m[2m✓[22m[39m Record<…, fn> e assinatura de índice[33m 2864[2mms[22m[39m
+     [33m[2m✓[22m[39m defineModel<fn>()[33m 4015[2mms[22m[39m
+     [33m[2m✓[22m[39m defineComponent num .ts[33m 1298[2mms[22m[39m
+   [32m✓[39m eslint.excecoes.json [2m(4)[22m
+     [33m[2m✓[22m[39m motivo sem link para decisão existente: a supressão fica em supressoes-inline[33m 1269[2mms[22m[39m
+     [33m[2m✓[22m[39m motivo com link para decisão existente: soma em supressoes[33m 1178[2mms[22m[39m
+     [33m[2m✓[22m[39m eslint.excecoes.js não é executado e faz o contador sair 1[33m 1185[2mms[22m[39m
+     [33m[2m✓[22m[39m eslint.excecoes.js sozinho, sem supressão, também sai 1[33m 1568[2mms[22m[39m
+   [32m✓[39m supressoes-inline: comentário HTML do SFC [2m(7)[22m
+     [33m[2m✓[22m[39m antes do <template> (X5, X6) soma 1[33m 1604[2mms[22m[39m
+     [33m[2m✓[22m[39m entre os blocos soma 1[33m 1154[2mms[22m[39m
+     [33m[2m✓[22m[39m no fim soma 1[33m 1202[2mms[22m[39m
+     [33m[2m✓[22m[39m eslint-env soma 1[33m 1159[2mms[22m[39m
+     [33m[2m✓[22m[39m com regra soma 1[33m 1086[2mms[22m[39m
+     [33m[2m✓[22m[39m comentário comum de topo não soma[33m 1099[2mms[22m[39m
+     [33m[2m✓[22m[39m eslint-env em comentário de script soma 1[33m 1187[2mms[22m[39m
+   [32m✓[39m props-funcao: tipos globais, typeof e alias importado [2m(15)[22m
+     [33m[2m✓[22m[39m VoidFunction soma 1[33m 4197[2mms[22m[39m
+     [33m[2m✓[22m[39m FunctionConstructor soma 1[33m 3719[2mms[22m[39m
+     [33m[2m✓[22m[39m EventListener soma 1[33m 4761[2mms[22m[39m
+     [33m[2m✓[22m[39m EventListenerOrEventListenerObject soma 1[33m 4084[2mms[22m[39m
+     [33m[2m✓[22m[39m FrameRequestCallback soma 1[33m 4477[2mms[22m[39m
+     [33m[2m✓[22m[39m tipo global que não é função não soma[33m 4747[2mms[22m[39m
+     [33m[2m✓[22m[39m typeof de função, arrow, classe e objeto com método: 1 cada[33m 12559[2mms[22m[39m
+     [33m[2m✓[22m[39m typeof de valor que não é função não soma[33m 1344[2mms[22m[39m
+     [33m[2m✓[22m[39m typeof que não se resolve (importado de pacote) soma 1[33m 1186[2mms[22m[39m
+     [33m[2m✓[22m[39m alias e valor importados de src/ resolvidos no arquivo deles[33m 8789[2mms[22m[39m
+     [33m[2m✓[22m[39m CallableFunction soma 1[33m 1162[2mms[22m[39m
+     [33m[2m✓[22m[39m NewableFunction soma 1[33m 1183[2mms[22m[39m
+     [33m[2m✓[22m[39m Parameters<…> e o índice dele somam pela função que recebem[33m 3422[2mms[22m[39m
+     [33m[2m✓[22m[39m ReturnType<…> soma pelo retorno, não pela função[33m 5565[2mms[22m[39m
+     [33m[2m✓[22m[39m alias reexportado por outro módulo de src/[33m 4071[2mms[22m[39m
+   [32m✓[39m importa-teste [2m(3)[22m
+     [33m[2m✓[22m[39m tela que importa *.test.ts, apiFalsa, testes/ ou vitest soma 1 cada[33m 1330[2mms[22m[39m
+     [33m[2m✓[22m[39m produção que importa @testes/montar soma 1[33m 1102[2mms[22m[39m
+     [33m[2m✓[22m[39m teste que importa teste, e produção que importa produção, somam 0[33m 1141[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m testes/lint/contador.test.ts[2m > [22mprops-funcao em toda grafia[2m > [22msem função: 0
+[31m[1mError[22m: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+[36m [2m❯[22m testes/lint/contador.test.ts:[2m330:5[22m[39m
+    [90m328|[39m     }
+    [90m329|[39m
+    [90m330|[39m     it('sem função: 0', () => {
+    [90m   |[39m     [31m^[39m
+    [90m331|[39m         expect(
+    [90m332|[39m             propsFuncao(
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[90m (1)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m56 passed[39m[22m[90m (57)[39m
+[2m   Start at [22m 16:35:23
+[2m   Duration [22m 139.64s[2m (tests 97%, environment 3%)[22m
+

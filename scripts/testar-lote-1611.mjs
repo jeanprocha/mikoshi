@@ -110,15 +110,15 @@ console.log('\n(3) uma suíte inteira por vez, e a repetição única do tempo e
 {
   const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-da-arvore.mjs')
   const V = await empacotar('src/main/vermelhosDaSuite.ts', 'vermelhos.mjs')
-  const log1 = readFileSync(join(FIX, 'medicao-web-1.log'), 'utf8')
-  const logRepeticao = readFileSync(join(FIX, 'medicao-web-repeticao.log'), 'utf8')
+  const log1 = readFileSync(join(FIX, 'medicao-web-1.saida.txt'), 'utf8')
+  const logRepeticao = readFileSync(join(FIX, 'medicao-web-repeticao.saida.txt'), 'utf8')
   const r10 = lerJson('atividade-r10.json')
   const resumoApi = r10.suitesMedidas.find((s) => s.repositorio === 'Ctrle7Api').resumo
   const dorme = (ms) => new Promise((r) => setTimeout(r, ms))
 
   const nomes1 = V.soTempoEsgotado(log1)
-  ok('3.1: medicao-web-1.log (3 testes, todos "Test timed out in 5000ms") é reconhecido como só tempo esgotado, com os 3 nomes', Array.isArray(nomes1) && nomes1.length === 3 && nomes1.every((n) => /^testes\/lint\/contador\.test\.ts > props-funcao em toda grafia > /.test(n)), JSON.stringify(nomes1))
-  ok('3.2: medicao-web-repeticao.log (1 teste, tempo esgotado) idem', (V.soTempoEsgotado(logRepeticao) ?? []).length === 1)
+  ok('3.1: medicao-web-1.saida.txt (3 testes, todos "Test timed out in 5000ms") é reconhecido como só tempo esgotado, com os 3 nomes', Array.isArray(nomes1) && nomes1.length === 3 && nomes1.every((n) => /^testes\/lint\/contador\.test\.ts > props-funcao em toda grafia > /.test(n)), JSON.stringify(nomes1))
+  ok('3.2: medicao-web-repeticao.saida.txt (1 teste, tempo esgotado) idem', (V.soTempoEsgotado(logRepeticao) ?? []).length === 1)
   ok('3.3: a saída da Api da rodada (falha de asserção do Pest, campo `resumo`) não é só tempo esgotado', V.soTempoEsgotado(resumoApi) === null)
   // O log real traz a cor do terminal entre "Error" e ":"; troca só o primeiro tempo esgotado por uma falha de asserção.
   const mista = log1.replace(/Error(\u001b\[\d+m)?: Test timed out in 5000ms\./, 'AssertionError$1: expected 1 to be 2')
