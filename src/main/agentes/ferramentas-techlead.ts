@@ -28,6 +28,7 @@ import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDuvidaDoDev } from './impasse'
+import { fumacaQueVale, gravarFumacaDaEntrega, proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { vermelhosDaSaida } from '../vermelhosDaSuite'
 import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
@@ -86,6 +87,11 @@ export type ContextoDeAgentes = {
   coberturaDoAmbiente?: () => CoberturaDoAmbiente | null
   /** 15/11 (3a): a entrega à QA exige o ambiente de pé nas atividades que tocam repositório coberto; espera a montagem em curso. */
   situacaoDoAmbiente?: (a: Atividade) => Promise<SituacaoDoAmbienteNaEntrega>
+  /**
+   * 16/11 (rodada 6 da REIN, item 1): a assinatura da árvore de trabalho da atividade (o hash dos repositórios que ela toca), ou `null` quando não
+   * dá para medir. A fumaça da entrega é gravada com ela e vale enquanto ela não mudar. Ausente = a fumaça nunca é herdada.
+   */
+  assinaturaDaArvore?: (a: Atividade) => string | null
 }
 
 const NIVEL = z.enum(NIVEIS_DE_ACHADO)
@@ -612,9 +618,9 @@ export function julgarFase(
     }
     const agora = ctx.atividades.obterAtiva()
     if (agora?.fases.every((f) => f.estado === 'ok')) {
-      partes.push(
-        'Todas as fases estão ok: chame entregar_para_qa (o estado e o plano dizem se a bola vai à QA ou ao fechamento).'
-      )
+      // 16/11 (rodada 6, item 1): o texto diz o passo REAL (review antes da QA onde a regra vale; fumaça gravada que vale) e não manda
+      // chamar o que a plataforma recusa em seguida (duas recusas em 11 s na última fase).
+      partes.push(`Todas as fases estão ok: ${agora ? proximoPassoDaEntrega(ctx, agora) : 'chame entregar_para_qa.'}`)
     } else {
       const { prontas, motivoDeQuemNao } = ctx.atividades.fasesProntas()
       partes.push(
@@ -1034,24 +1040,41 @@ export async function entregarParaQa(
   // 14/11: a fumaça — obrigatória quando a bola vai à QA e a QA prova num ambiente (o publicado do legado, ou o da atividade nos cobertos).
   const itens = args.fumaca ?? []
   let linhasDaFumaca: string[] = []
-  if (!vaiAoFechamento && a.qa?.exigida && doAmbiente.coberta && doAmbiente.dePe && !itens.length) {
+  // 16/11 (rodada 6, item 1): a fumaça gravada da MESMA árvore vale (o techlead a fez antes do review, ou a sessão nova não sabia dela).
+  // Com o review ainda à frente a recusa certa é a dele (atividades.ts), não "falta a fumaça".
+  const reviewPrimeiro = !vaiAoFechamento && (ctx.atividades.reviewPendenteNaEntrega?.() ?? false)
+  let herdada: { em: string } | null = null
+  let avisoDaGravada = ''
+  if (!vaiAoFechamento && a.qa?.exigida && !itens.length && !reviewPrimeiro) {
+    const h = fumacaQueVale(ctx, a)
+    if (h.vale && h.gravada) {
+      linhasDaFumaca = h.gravada.linhas
+      herdada = h.gravada
+    } else if (h.gravada) avisoDaGravada = ` A fumaça gravada às ${horaLocal(h.gravada.em)} é de uma árvore que mudou depois (fase de correção), e não vale mais.`
+  }
+  if (!vaiAoFechamento && a.qa?.exigida && doAmbiente.coberta && doAmbiente.dePe && !itens.length && !herdada && !reviewPrimeiro) {
     return recusa(
       `falta a fumaça: a QA vai provar no ambiente da atividade (${doAmbiente.url}), e antes de passar a bola a plataforma confere que ele serve o código novo e que a massa existe. ` +
         'Chame entregar_para_qa com "fumaca": de 1 a 4 chamadas com a URL COMPLETA do ambiente (comece por ela) — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página com esperar.contem = um texto novo da tela; login antes, se a rota pede (POST com credencial e guardar_como). ' +
-        'O ambiente é o da atividade, não a homologação.'
+        'O ambiente é o da atividade, não a homologação.' +
+        avisoDaGravada
     )
   }
-  if (!vaiAoFechamento && a.qa?.exigida && defasagem.ultimaPublicacao && !itens.length) {
+  if (!vaiAoFechamento && a.qa?.exigida && defasagem.ultimaPublicacao && !itens.length && !herdada && !reviewPrimeiro) {
     return recusa(
       `falta a fumaça: a QA vai provar em "${defasagem.ultimaPublicacao.ambiente}", e antes de passar a bola a plataforma confere que o ambiente serve o código novo e que a massa existe. ` +
         'Chame entregar_para_qa com "fumaca": de 1 a 4 chamadas — o GET da rota nova ou mudada com a massa dos critérios (esperar.contem: o campo ou o dado novo); no Web, o GET da página publicada com esperar.contem = o nome do bundle do build; login antes, se a rota pede (POST com credencial e guardar_como). ' +
-        'Na semana de 09/11, 6 rodadas reprovaram com 500, 503 ou bundle velho no ar.'
+        'Na semana de 09/11, 6 rodadas reprovaram com 500, 503 ou bundle velho no ar.' +
+        avisoDaGravada
     )
   }
   if (!vaiAoFechamento && itens.length) {
     if (!deps.chamar) return recusa('a fumaça não tem como rodar nesta ponte (sem chamar_api): entregue sem "fumaca" e diga isso no relato.')
     const f = await rodarFumaca(itens, deps.chamar)
     linhasDaFumaca = f.linhas
+    // Grava só a fumaça que passou, com a assinatura da árvore de agora: se o review recusar em seguida, ela não se perde.
+    const assinatura = f.ok ? (ctx.assinaturaDaArvore?.(a) ?? null) : null
+    if (assinatura) gravarFumacaDaEntrega(a.pasta, { arvore: assinatura, em: new Date().toISOString(), linhas: f.linhas })
     if (!f.ok) {
       return recusa(
         `a fumaça falhou, e a bola NÃO passou à QA:\n${f.linhas.map((l) => `- ${l}`).join('\n')}\n\n` +
@@ -1060,7 +1083,11 @@ export async function entregarParaQa(
     }
   }
   const r = ctx.atividades.entregarParaQa(linhasDaFumaca.length ? { fumaca: linhasDaFumaca } : {})
-  if (!r.ok) return recusa(r.mensagem)
+  if (!r.ok) {
+    // A fumaça que acabou de passar fica dita na recusa do review: o próximo passo é entregar_para_revisao, sem refazê-la.
+    const gravou = reviewPrimeiro && itens.length > 0 && !!ctx.assinaturaDaArvore?.(a)
+    return recusa(gravou ? `${r.mensagem}\n\nA fumaça passou e ficou gravada: ela vale enquanto a árvore não mudar, então depois do review entregar_para_qa vai sem "fumaca".` : r.mensagem)
+  }
   // A lista entra na abertura da QA (blocoDosDadosCriados); a entrega que não vai à QA não a carrega.
   if (r.destino === 'qa' && (args.massa?.length || args.massa_impossivel)) {
     gravarMassaDoTechlead(a.pasta, {
@@ -1071,7 +1098,7 @@ export async function entregarParaQa(
     })
   }
   return sucesso(
-    `${r.mensagem}${linhasDaFumaca.length ? `\n\nFumaça ok:\n${linhasDaFumaca.map((l) => `- ${l}`).join('\n')}` : ''}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
+    `${r.mensagem}${linhasDaFumaca.length ? `\n\nFumaça ${herdada ? `de ${horaLocal(herdada.em)} (a árvore não mudou)` : 'ok'}:\n${linhasDaFumaca.map((l) => `- ${l}`).join('\n')}` : ''}\n\nA bola passou: a sessão agora é de outro papel — não rode mais nada por aqui.`
   )
 }
 

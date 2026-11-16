@@ -154,6 +154,8 @@ const PLACEHOLDERS = ['usuario', 'senha', 'url'] as const
 const RE_PLACEHOLDER = /\{\{\s*(usuario|senha|url)\s*\}\}/g
 const RE_NOME_FOTO = /^[a-z0-9][a-z0-9_-]{0,60}$/i
 const RE_TECLA = /^[A-Za-z0-9+_ -]{1,40}$/
+/** `digitar` com `repetir`: o teto de `vezes` e do texto montado (16/11, rodada 6 da REIN). */
+export const TETO_DO_REPETIR_DE_TELA = 20000
 const RE_PROPRIEDADE_CSS = /^-{0,2}[a-zA-Z][a-zA-Z-]{1,40}$/
 
 /** O que o `medir` lê de um elemento quando a QA não diz as propriedades: o que um critério de "mesmo estilo" costuma cobrar. */
@@ -251,6 +253,19 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
       case 'digitar': {
         const alvo = texto('alvo', 300)
         if (!alvo) return falta('alvo')
+        // 16/11 (rodada 6 da REIN): o modelo não produz texto de tamanho exato à mão (pediu 501 e saíram 511 e 577), e o critério "acima do
+        // limite" ficou sem prova em 3 provas. `repetir` monta o texto aqui, do tamanho exato; o passo grava "N caracteres" como sempre.
+        if (p.repetir !== undefined) {
+          if (p.texto !== undefined) return { ok: false, motivo: `passo ${n} (digitar): \`repetir\` e \`texto\` não vêm juntos — um monta o texto, o outro o traz pronto` }
+          const r = p.repetir as { texto?: unknown; vezes?: unknown } | null
+          const vezes = r && typeof r === 'object' ? r.vezes : undefined
+          if (!r || typeof r !== 'object' || typeof r.texto !== 'string' || r.texto.length < 1 || r.texto.length > 200) return { ok: false, motivo: `passo ${n} (digitar): \`repetir.texto\` precisa ter de 1 a 200 caracteres` }
+          if (typeof vezes !== 'number' || !Number.isInteger(vezes) || vezes < 1 || vezes > TETO_DO_REPETIR_DE_TELA) return { ok: false, motivo: `passo ${n} (digitar): \`repetir.vezes\` precisa ser um inteiro de 1 a ${TETO_DO_REPETIR_DE_TELA}` }
+          if (r.texto.length * vezes > TETO_DO_REPETIR_DE_TELA) return { ok: false, motivo: `passo ${n} (digitar): o texto montado por \`repetir\` passa de ${TETO_DO_REPETIR_DE_TELA} caracteres` }
+          limpo.alvo = alvo
+          limpo.texto = r.texto.repeat(vezes)
+          break
+        }
         if (typeof p.texto !== 'string' || p.texto.length > 2000) return falta('texto')
         limpo.alvo = alvo
         limpo.texto = p.texto
@@ -853,6 +868,24 @@ export type HistoricoDeProvasDeTela = {
   falhas: Record<string, { n: number; passo: string; pasta?: string }>
   /** 14/11: quantas vezes a leitura da tela no código (`ler_tela_no_codigo`) reabriu a rodada depois do teto de falhas. */
   liberacoes?: number
+  /** 16/11 (rodada 6): quantas leituras da tela no código a QA fez nesta rodada (a primeira prova de tela sem nenhuma é recusada uma vez). */
+  leituras?: number
+  /** 16/11: a recusa "leia os seletores primeiro" já foi dada nesta rodada (só vale uma vez). */
+  semLeituraAvisada?: boolean
+  /** 16/11: provas que falharam por SELETOR ou LEITURA (não achou o elemento, espera estourada, `ler`): têm teto próprio e não gastam o das provas. */
+  falhasDeRoteiro?: number
+}
+
+/** 16/11 (rodada 6): as ações cuja falha é de roteiro (seletor errado, espera estourada, leitura), não de conferência do critério. */
+const ACOES_DE_ROTEIRO: readonly string[] = ['clicar', 'digitar', 'escolher', 'esperar', 'ler']
+
+/**
+ * A prova falhou por erro de roteiro? Na rodada 6 da REIN 5 das 15 provas de tela se perderam em seletor e leitura (e o C2 ficou nao-provado porque o teto
+ * fechou antes do Salvar). Só a prova que rodou o roteiro até o fim, passando ou falhando na conferência, gasta o teto de provas.
+ */
+export function falhouNoRoteiro(resultado: ResultadoDeTela | undefined): boolean {
+  const f = resultado?.passos.find((r) => r.fase === 'prova' && r.estado === 'falhou')
+  return !!f && ACOES_DE_ROTEIRO.includes(f.acao)
 }
 
 /**
@@ -900,8 +933,15 @@ export function chaveDoPassoDeTela(p: PassoDeTela): string {
 export function avaliarLimiteDeProvas(
   historico: HistoricoDeProvasDeTela,
   passos: readonly PassoDeTela[],
-  tetos: { provas: number; falhasNoMesmoPasso: number; falhasNaRodada?: number }
-): { ok: true } | { ok: false; motivo: string } {
+  tetos: { provas: number; falhasNoMesmoPasso: number; falhasNaRodada?: number; falhasDeRoteiro?: number; exigirLeitura?: boolean }
+): { ok: true } | { ok: false; motivo: string; semLeitura?: true } {
+  // 16/11 (rodada 6): a primeira prova de tela da rodada sem nenhuma leitura da tela no código é recusada UMA vez (a QA acertou de primeira depois de ler).
+  if (tetos.exigirLeitura && !historico.leituras && !historico.semLeituraAvisada && historico.chamadas === 0) {
+    return { ok: false, semLeitura: true, motivo: 'leia os seletores primeiro: chame ler_tela_no_codigo com o componente da tela (o data-testid, o rótulo e a rota exatos) e escreva o roteiro com o que ele mostrou. Esta recusa vale só uma vez e nada foi aberto; a próxima chamada passa.' }
+  }
+  if (tetos.falhasDeRoteiro !== undefined && (historico.falhasDeRoteiro ?? 0) >= tetos.falhasDeRoteiro) {
+    return { ok: false, motivo: `${historico.falhasDeRoteiro} provas desta rodada falharam por seletor ou leitura (teto de ${tetos.falhasDeRoteiro}, à parte das provas): leia a tela no código e acerte o roteiro, ou registre o critério como nao-testavel-aqui com o motivo.` }
+  }
   if (historico.chamadas >= tetos.provas) {
     return { ok: false, motivo: `${tetos.provas} provas nesta rodada: feche o veredito com o que tem (entregar_veredito_qa) — o critério que não deu para provar é nao-testavel-aqui, com o motivo.` }
   }
@@ -937,7 +977,15 @@ export function avaliarLimiteDeProvas(
  * login da ficha ou bloqueio (captcha, teto) não é "passo da QA": não entra nas falhas, só na contagem de chamadas.
  */
 export function somarProvaAoHistorico(historico: HistoricoDeProvasDeTela, passos: readonly PassoDeTela[], resultado: ResultadoDeTela | undefined, pasta: string | undefined): HistoricoDeProvasDeTela {
-  const novo: HistoricoDeProvasDeTela = { chamadas: historico.chamadas + 1, falhas: { ...historico.falhas }, ...(historico.liberacoes ? { liberacoes: historico.liberacoes } : {}) }
+  const deRoteiro = falhouNoRoteiro(resultado)
+  const novo: HistoricoDeProvasDeTela = {
+    chamadas: historico.chamadas + (deRoteiro ? 0 : 1),
+    falhas: { ...historico.falhas },
+    ...(historico.liberacoes ? { liberacoes: historico.liberacoes } : {}),
+    ...(historico.leituras ? { leituras: historico.leituras } : {}),
+    ...(historico.semLeituraAvisada ? { semLeituraAvisada: true } : {}),
+    ...(deRoteiro || historico.falhasDeRoteiro ? { falhasDeRoteiro: (historico.falhasDeRoteiro ?? 0) + (deRoteiro ? 1 : 0) } : {})
+  }
   const falhou = resultado?.passos.find((r) => r.fase === 'prova' && r.estado === 'falhou')
   const passo = falhou ? passos[falhou.n - 1] : undefined
   if (falhou && passo) {
@@ -953,7 +1001,14 @@ export function lerHistoricoDeProvas(pastaDaAtividade: string, rodada: number): 
     const todos = JSON.parse(readFileSync(join(pastaDaAtividade, ARQUIVO_LIMITES_DE_TELA), 'utf8')) as Record<string, Partial<HistoricoDeProvasDeTela>>
     const h = todos[String(rodada)]
     if (!h || typeof h.chamadas !== 'number' || typeof h.falhas !== 'object' || h.falhas === null) return historicoVazioDeTela()
-    return { chamadas: h.chamadas, falhas: h.falhas as HistoricoDeProvasDeTela['falhas'], ...(typeof h.liberacoes === 'number' && h.liberacoes > 0 ? { liberacoes: h.liberacoes } : {}) }
+    return {
+      chamadas: h.chamadas,
+      falhas: h.falhas as HistoricoDeProvasDeTela['falhas'],
+      ...(typeof h.liberacoes === 'number' && h.liberacoes > 0 ? { liberacoes: h.liberacoes } : {}),
+      ...(typeof h.leituras === 'number' && h.leituras > 0 ? { leituras: h.leituras } : {}),
+      ...(h.semLeituraAvisada === true ? { semLeituraAvisada: true } : {}),
+      ...(typeof h.falhasDeRoteiro === 'number' && h.falhasDeRoteiro > 0 ? { falhasDeRoteiro: h.falhasDeRoteiro } : {})
+    }
   } catch {
     return historicoVazioDeTela()
   }

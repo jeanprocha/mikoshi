@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 00:38
+Techlead: a fumaça da entrega fica gravada com o hash da árvore e vale enquanto a árvore não mudar: `entregar_para_qa` sem `fumaca` aceita a gravada. Onde o review vem antes da QA, `julgar_fase` (última fase) e `liberar_publicacao` dizem o passo real: `entregar_para_revisao` primeiro; `entregar_para_qa` com `fumaca` já feita grava e manda para o review.
+
+## 2026-11-16 00:38
+QA: a 1ª prova de `testar_na_tela` da rodada sem `ler_tela_no_codigo` antes é recusada uma vez (rodada 2 em diante e ficha com roteiros dispensam). Falha de seletor ou leitura (clicar, digitar, escolher, esperar, ler) não gasta as 15 provas: tem teto próprio de 8. Critério com "apaga/remove/exclui/limpa/cancela" vem marcado "destrutivo: prove por último".
+
+## 2026-11-16 00:38
+QA: `digitar` SUBSTITUI o campo; para tamanho exato use `repetir: { texto: "a", vezes: 501 }` (1 a 20000) em vez de escrever o texto à mão; no corpo de `chamar_api`, `{ "$repetir": { "texto": "a", "vezes": 501 } }`. Em critério "acima do limite" basta o contador passar do limite (`contem "/ 500"`).
+
 ## 2026-11-16 00:08
 Techlead: `resposta_ao_dev` que dispensa o teste ("não rode", "não precisa executar o teste") volta com aviso; o pacote do dev repete o comando do teste e proíbe tocar `mikoshi-preview-*`/`ctrle7-copia-*`. DÚVIDA/IMPASSE do dev não é trocada pela resposta ao gancho de parada. Dev: teste de ÁREA medido em até 30 s entra nas checagens que ele roda uma vez.
 

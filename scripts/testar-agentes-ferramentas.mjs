@@ -3588,6 +3588,9 @@ console.log('\n(B1–B4) QA e entrega: critérios de código fora da QA, entrega
     // ---- B4: os tetos são da FERRAMENTA, pelo handler real de testar_na_tela (o navegador.mjs não existe no lab: cada chamada passa pelo limite, tenta abrir, falha e CONTA)
     const abrir = { passos: [{ acao: 'abrir', url: `http://127.0.0.1:${LB.api.porta}/` }] }
     let ultima = null
+    // 16/11 (rodada 6): a 1ª prova da rodada sem ler_tela_no_codigo antes é recusada uma vez, sem abrir o navegador e sem contar nas 15.
+    const semLeitura = await LB.chamarCompleto('testar_na_tela', abrir)
+    ok('(B4) a 1ª prova da rodada sem leitura da tela no código é recusada uma vez ("leia os seletores primeiro")', semLeitura.erro && semLeitura.texto.includes('Recusado, nada foi aberto') && semLeitura.texto.includes('leia os seletores primeiro'), semLeitura.texto)
     for (let i = 0; i < 15; i++) ultima = await LB.chamarCompleto('testar_na_tela', abrir)
     ok('(B4) 15 chamadas de testar_na_tela na rodada passaram pelo limite (a 15ª tentou abrir o navegador: falhou por ele não existir no lab, não por recusa)', ultima.erro && ultima.texto.includes('saiu sem resultado') && !ultima.texto.includes('Recusado'), ultima.texto)
     const dezesseis = await LB.chamarCompleto('testar_na_tela', abrir)

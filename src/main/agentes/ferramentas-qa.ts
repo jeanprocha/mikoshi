@@ -28,6 +28,7 @@ import {
   lerHistoricoDeProvas,
   liberarRodadaPelaLeitura,
   TETO_DE_LIBERACOES_POR_LEITURA,
+  TETO_DO_REPETIR_DE_TELA,
   fichaComPreview,
   hostDe,
   hostPermitido,
@@ -381,7 +382,8 @@ export function linhasDosCriteriosParaAQa(
       rota ? `rota: ${(rota[2] ?? rota[3] ?? '').replace(/[.,;:)]+$/, '')}` : '',
       noPreview ? `no preview: abra ${preview.entrada} (login: ${LOGIN_DO_PREVIEW}; o login da ficha${login ? ` "${login}"` : ''} é do sistema hospedado e NÃO entra no preview)` : login ? `login: ${login}` : logins.length === 1 ? `login: ${logins[0]}` : ''
     ].filter(Boolean).join(' · ')
-    return `- ${c.id} (${c.provaPor}): ${c.texto} — ${comoProvar.length ? `como provar: ${texto}${pistas ? ` (${pistas})` : ''}` : 'sem comoProvar no plano: diga isso no relato e não invente a rota'}`
+    // 16/11 (rodada 6 da REIN): o C4 (apagar) rodou antes do C6 (ler o texto no banco) e o SELECT veio vazio — a rodada 2 inteira por causa da ordem.
+    return `- ${c.id} (${c.provaPor})${RE_CRITERIO_DESTRUTIVO.test(c.texto) ? ' (destrutivo: prove por último)' : ''}: ${c.texto} — ${comoProvar.length ? `como provar: ${texto}${pistas ? ` (${pistas})` : ''}` : 'sem comoProvar no plano: diga isso no relato e não invente a rota'}`
   })
   if (deCodigo.length) linhas.push(linhaDosCriteriosDeCodigo(deCodigo))
   if (!linhas.length) return ''
@@ -978,7 +980,7 @@ export const ESQUEMA_CHAMAR_API = {
     .union([z.string(), z.record(z.string(), z.unknown())])
     .optional()
     .describe(
-      'O corpo: texto, ou um objeto que vira JSON (Content-Type application/json se você não disser outro).'
+      'O corpo: texto, ou um objeto que vira JSON (Content-Type application/json se você não disser outro). Texto de tamanho exato num campo: { "$repetir": { "texto": "a", "vezes": 501 } } (vezes de 1 a 20000; não escreva à mão).'
     ),
   esperar: z
     .object({
@@ -1460,6 +1462,10 @@ async function chamarApiUmaVez(
   if (args.corpo !== undefined) {
     if (typeof args.corpo === 'string') corpo = args.corpo
     else {
+      // 16/11 (rodada 6): `{ "$repetir": { texto, vezes } }` num campo do corpo vira o texto do tamanho exato (o modelo não o escreve à mão).
+      const expandido = expandirRepetirDoCorpo(args.corpo)
+      if (!expandido.ok) return recusa(expandido.motivo)
+      args = { ...args, corpo: expandido.valor as Record<string, unknown> }
       corpo = JSON.stringify(args.corpo)
       if (!Object.keys(cabecalhos).some((k) => k.toLowerCase() === 'content-type'))
         cabecalhos['Content-Type'] = 'application/json'
@@ -1994,8 +2000,14 @@ export function lerTelaNoCodigo(ctx: ContextoDeAgentes, args: EntradaLerTelaNoCo
   const a = (ctx.atividades as Partial<typeof ctx.atividades> | undefined)?.obterAtiva?.() ?? null
   if (!r.ok || !a || a.estado !== 'qa' || ctx.papelAtual().papel !== 'qa') return r
   const rodada = (a.qa?.rodada ?? 0) + 1
-  const liberado = liberarRodadaPelaLeitura(lerHistoricoDeProvas(a.pasta, rodada), TETOS_DOS_AGENTES.falhasNaRodadaDeTela)
-  if (!liberado) return r
+  // 16/11 (rodada 6): a leitura feita conta — a primeira prova de tela da rodada só passa depois de uma (ver `avaliarLimiteDeProvas`).
+  const lido = lerHistoricoDeProvas(a.pasta, rodada)
+  const comLeitura = { ...lido, leituras: (lido.leituras ?? 0) + 1 }
+  const liberado = liberarRodadaPelaLeitura(comLeitura, TETOS_DOS_AGENTES.falhasNaRodadaDeTela)
+  if (!liberado) {
+    gravarHistoricoDeProvas(a.pasta, rodada, comLeitura)
+    return r
+  }
   gravarHistoricoDeProvas(a.pasta, rodada, liberado)
   return {
     ok: true,
@@ -2217,4 +2229,42 @@ export function linhaDaFichaDeQa(config: ConfigNavegador | null, preview: Previe
     )
   }
   return `Ficha de QA: ${partes.join(' · ')}`
+}
+
+/** 16/11 (rodada 6): o texto do critério apaga, remove, exclui, limpa ou cancela dado — a abertura da QA o marca para ser provado por último. */
+export const RE_CRITERIO_DESTRUTIVO = /\b(?:apag|remov|exclu|limp|cancel)\w*/i
+
+/**
+ * 16/11 (rodada 6 da REIN): num corpo de `chamar_api`, `{ "$repetir": { "texto": "a", "vezes": 501 } }` no lugar de um valor vira o texto de tamanho
+ * exato (o modelo escreve "501 caracteres" à mão e saem 511). Mesma régua do passo `digitar` de `testar_na_tela`: vezes de 1 a 20000, texto de 1 a 200.
+ */
+export function expandirRepetirDoCorpo(valor: unknown): { ok: true; valor: unknown } | { ok: false; motivo: string } {
+  if (Array.isArray(valor)) {
+    const saida: unknown[] = []
+    for (const v of valor) {
+      const r = expandirRepetirDoCorpo(v)
+      if (!r.ok) return r
+      saida.push(r.valor)
+    }
+    return { ok: true, valor: saida }
+  }
+  if (valor && typeof valor === 'object') {
+    const o = valor as Record<string, unknown>
+    if ('$repetir' in o) {
+      const r = o.$repetir as { texto?: unknown; vezes?: unknown } | null
+      if (Object.keys(o).length > 1) return { ok: false, motivo: '"$repetir" ocupa o lugar do valor inteiro: não pode vir com outros campos no mesmo objeto.' }
+      if (!r || typeof r !== 'object' || typeof r.texto !== 'string' || r.texto.length < 1 || r.texto.length > 200) return { ok: false, motivo: '"$repetir.texto" precisa ter de 1 a 200 caracteres.' }
+      if (typeof r.vezes !== 'number' || !Number.isInteger(r.vezes) || r.vezes < 1 || r.vezes > TETO_DO_REPETIR_DE_TELA) return { ok: false, motivo: `"$repetir.vezes" precisa ser um inteiro de 1 a ${TETO_DO_REPETIR_DE_TELA}.` }
+      if (r.texto.length * r.vezes > TETO_DO_REPETIR_DE_TELA) return { ok: false, motivo: `o texto montado por "$repetir" passa de ${TETO_DO_REPETIR_DE_TELA} caracteres.` }
+      return { ok: true, valor: r.texto.repeat(r.vezes) }
+    }
+    const saida: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(o)) {
+      const r = expandirRepetirDoCorpo(v)
+      if (!r.ok) return r
+      saida[k] = r.valor
+    }
+    return { ok: true, valor: saida }
+  }
+  return { ok: true, valor }
 }

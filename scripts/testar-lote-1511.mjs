@@ -966,11 +966,13 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_DOCUMENTAR: 1920,
     DESCRICAO_VER_TELA: 1850,
     DESCRICAO_ESCREVER_SPEC: 973,
-    ACRESCIMO_TESTAR_NA_TELA: 1737,
+    // 16/11 (rodada 6 da REIN): +266 para a leitura antes da 1ª prova (recusada uma vez), o teto próprio das falhas de seletor/leitura, o `repetir` do `digitar` e a conferência por faixa — regras novas que a QA precisa conhecer.
+    ACRESCIMO_TESTAR_NA_TELA: 2003,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
     // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
     // 15/11 (rodada 4 da REIN): +171 para a massa valer também com só nao-provado, e massa_impossivel não valer para o dado que o critério cria pela tela — duas recusas novas que o techlead precisa conhecer.
-    DESCRICAO_ENTREGAR_PARA_QA: 2143,
+    // 16/11 (rodada 6 da REIN): +101 para a fumaça gravada com a árvore (vale depois do review, sem `fumaca`) — regra nova que o techlead precisa conhecer.
+    DESCRICAO_ENTREGAR_PARA_QA: 2244,
     ACRESCIMO_EXECUTAR_FASES: 1459,
     DESCRICAO_CONFERIR_CORRECAO: 1427,
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
@@ -1922,6 +1924,103 @@ console.log('\n(31) Rodada 6 da REIN, achados 7 a 9 (15/11): impasse por vermelh
   ok('31.9: o risco inverso: só teste NESTA volta, mas código numa volta anterior, ensaia', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], soTesteNestaVolta, ctx) === null)
   ok('31.9: nada mudou nos dois lados continua "não mexeu"; sem foto (null) a fase fica como está', AM31.motivoDeNaoDispararAmbiente(['Ctrle7Api'], AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, []), ctx) !== null && AM31.faseComOsArquivosDaFaseInteira(gravadaVazia, null) === gravadaVazia)
   ok('31.9: a fiação: o ensaio da verificação recebe a fase com os arquivos da foto de antes × agora', fonte31.includes('faseComOsArquivosDaFaseInteira(atividades.obterAtiva()?.fases.find((f) => f.numero === numero) ?? fase, fotoAntes && fotoDepois ? arquivosMudadosEntreFotos(fotoAntes, fotoDepois) : null)'))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(32) Rodada 6 da REIN, entrega e QA (16/11): fumaça gravada com a árvore, leitura antes da prova, teto de roteiro, destrutivo por último, `repetir`')
+{
+  const S32 = await empacotar('src/main/atividades.ts', 'atividades-32.mjs')
+  const T32 = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead-32.mjs')
+  const F32 = await empacotar('src/main/agentes/fumaca-da-entrega.ts', 'fumaca-32.mjs')
+  const AM32 = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente-32.mjs')
+  const Q32 = await empacotar('src/main/agentes/ferramentas-qa.ts', 'qa-32.mjs')
+  const N32 = await empacotar('src/main/navegador.ts', 'navegador-32.mjs')
+  const COBERTURA32 = { cobertos: ['Ctrle7Api'], multi: true, nomeDaPasta: 'rein' }
+
+  // Item 1: a fumaça da entrega, gravada com a árvore.
+  const nova = (nome) => {
+    const home = mkdtempSync(join(dir, 'home32-'))
+    const slug = `lab-2026-11-16-${nome}`
+    const raiz = join(home, 'atividades', slug)
+    mkdirSync(raiz, { recursive: true })
+    const fase = { numero: 1, nome: 'f1', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok', repositorio: 'Ctrle7Api', atende: ['C1'], concluidaEmIso: new Date().toISOString() }
+    writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug, apelido: 'lab', titulo: nome, objetivo: nome, estado: 'executando', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [fase], qa: { exigida: true, rodada: 0 } }))
+    const svc = new S32.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {}, cobertura: () => COBERTURA32 })
+    AM32.gravarRegistroDoAmbiente(raiz, { url: 'http://127.0.0.1:47840/preview/x/', entrada: 'http://127.0.0.1:47840/preview/x/entrar', login: 'preview', subidoEm: new Date().toISOString() }, {})
+    return { svc, raiz, ler: () => JSON.parse(readFileSync(join(raiz, 'atividade.json'), 'utf8')) }
+  }
+  const dePe = { coberta: true, dePe: true, url: 'http://127.0.0.1:47840/preview/x/' }
+  let arvore = 'arvore-A'
+  const ctxDe = (at) => ({ atividades: at.svc, emitir: () => {}, papelAtual: () => ({ papel: 'techlead' }), entradasDoIndice: () => [], ambientesDosRepositorios: () => ({}), coberturaDoAmbiente: () => COBERTURA32, situacaoDoAmbiente: async () => dePe, assinaturaDaArvore: () => arvore })
+  const chamar = async () => ({ ok: true, texto: 'GET http://127.0.0.1:47840/preview/x/api/itens → 200 OK (40 ms)\nCorpo…' })
+  const fumaca = [{ metodo: 'GET', url: `${dePe.url}api/itens` }]
+  const liberar = (at) => {
+    at.svc.entregarParaRevisao()
+    writeFileSync(join(at.raiz, 'atividade.json'), JSON.stringify({ ...at.ler(), ultimoReviewFinalEm: new Date(Date.now() + 1000).toISOString() }))
+    return at.svc.liberarPublicacao()
+  }
+
+  const at = nova('fumaca')
+  const semNada = await T32.entregarParaQa(ctxDe(at), {}, { chamar })
+  ok('32.1: com o review à frente e sem fumaça, a recusa é a do review (não "falta a fumaça")', !semNada.ok && /entregar_para_revisao/.test(semNada.texto) && !/falta a fumaça/.test(semNada.texto), semNada.texto)
+  const passo = F32.proximoPassoDaEntrega(ctxDe(at), at.ler())
+  ok('32.1: o texto da última fase manda o review primeiro, com a URL do ambiente e a fumaça', /entregar_para_revisao/.test(passo) && passo.includes(dePe.url) && /fumaca/.test(passo), passo)
+  const comFumaca = await T32.entregarParaQa(ctxDe(at), { fumaca }, { chamar })
+  ok('32.1: a fumaça roda, o review recusa e a fumaça fica gravada com a árvore', !comFumaca.ok && /ficou gravada/.test(comFumaca.texto) && existsSync(join(at.raiz, 'fumaca-da-entrega.json')) && JSON.parse(readFileSync(join(at.raiz, 'fumaca-da-entrega.json'), 'utf8')).arvore === 'arvore-A', comFumaca.texto)
+  ok('32.1: entrega à revisão e liberação do review valem', liberar(at).ok === true)
+  const depois = F32.proximoPassoDaEntrega(ctxDe(at), at.ler())
+  ok('32.1: o texto do liberar_publicacao diz "a fumaça de HH:MM vale (a árvore não mudou)"', /a fumaça de \d\d:\d\d vale \(a árvore não mudou\)/.test(depois), depois)
+  const herdou = await T32.entregarParaQa(ctxDe(at), {}, { chamar: async () => { throw new Error('não devia rodar de novo') } })
+  ok('32.1: entregar_para_qa sem `fumaca`, com a árvore igual, aceita a gravada e abre a QA', herdou.ok && at.ler().estado === 'qa' && /árvore não mudou/.test(herdou.texto), herdou.texto)
+
+  const at2 = nova('fumaca-mudou')
+  arvore = 'arvore-A'
+  await T32.entregarParaQa(ctxDe(at2), { fumaca }, { chamar })
+  liberar(at2)
+  arvore = 'arvore-B'
+  const mudou = await T32.entregarParaQa(ctxDe(at2), {}, { chamar })
+  ok('32.1: com a árvore mudada depois da fumaça, a entrega pede a fumaça de novo e diz por quê', !mudou.ok && /falta a fumaça/.test(mudou.texto) && /árvore que mudou/.test(mudou.texto) && at2.ler().estado === 'executando', mudou.texto)
+  arvore = 'arvore-A'
+
+  // Item 2: a primeira prova sem leitura, o teto de roteiro e a 16ª prova.
+  const TETO = { provas: 15, falhasNoMesmoPasso: 3, falhasNaRodada: 5, falhasDeRoteiro: 8, exigirLeitura: true }
+  const passos = [{ acao: 'abrir', url: 'http://x/' }, { acao: 'clicar', alvo: 'Salvar' }]
+  const vazio = N32.historicoVazioDeTela()
+  const primeira = N32.avaliarLimiteDeProvas(vazio, passos, TETO)
+  ok('32.2a: a primeira prova sem leitura é recusada, com "leia os seletores primeiro" e ler_tela_no_codigo', !primeira.ok && primeira.semLeitura === true && /leia os seletores primeiro/.test(primeira.motivo) && /ler_tela_no_codigo/.test(primeira.motivo))
+  ok('32.2a: depois da recusa (semLeituraAvisada) a segunda passa', N32.avaliarLimiteDeProvas({ ...vazio, semLeituraAvisada: true }, passos, TETO).ok === true)
+  ok('32.2a: com uma leitura feita antes, a primeira passa', N32.avaliarLimiteDeProvas({ ...vazio, leituras: 1 }, passos, TETO).ok === true)
+  ok('32.2a: rodada que herda seletores (exigirLeitura falso) não é recusada', N32.avaliarLimiteDeProvas(vazio, passos, { ...TETO, exigirLeitura: false }).ok === true)
+  const resultado = (acao, estado = 'falhou') => ({ ok: false, geradoEm: '', pasta: 'p', ms: 1, passos: [{ fase: 'prova', n: 2, acao, descricao: acao, estado, ms: 1 }], fotos: [], rede: {}, console: {}, navegacoesBloqueadas: [] })
+  const h1 = N32.somarProvaAoHistorico({ ...vazio, leituras: 1 }, passos, resultado('clicar'), 'p')
+  ok('32.2b: a falha de seletor (clicar) não consome as 15 e vai ao teto de roteiro', h1.chamadas === 0 && h1.falhasDeRoteiro === 1, JSON.stringify(h1))
+  const h2 = N32.somarProvaAoHistorico({ ...vazio, leituras: 1 }, passos, resultado('conferir'), 'p')
+  ok('32.2b: a falha de conferência (o roteiro rodou até o fim) consome uma das 15', h2.chamadas === 1 && !h2.falhasDeRoteiro)
+  ok('32.2b: ler que falha é de roteiro; abrir que falha conta como prova', N32.falhouNoRoteiro(resultado('ler')) && !N32.falhouNoRoteiro(resultado('abrir')))
+  const oito = N32.avaliarLimiteDeProvas({ ...vazio, leituras: 1, falhasDeRoteiro: 8 }, passos, TETO)
+  ok('32.2b: com 8 falhas de roteiro a próxima é recusada pelo teto próprio', !oito.ok && /seletor ou leitura/.test(oito.motivo), oito.motivo)
+  const dezesseis = N32.avaliarLimiteDeProvas({ ...vazio, leituras: 1, chamadas: 15 }, passos, TETO)
+  ok('32.2c: a 16ª prova boa é recusada, como hoje', !dezesseis.ok && /15 provas/.test(dezesseis.motivo), dezesseis.motivo)
+  ok('32.2c: 7 falhas de roteiro não encostam nas 15 (14 provas boas ainda deixam a 15ª)', N32.avaliarLimiteDeProvas({ ...vazio, leituras: 1, chamadas: 14, falhasDeRoteiro: 7 }, passos, TETO).ok === true)
+
+  // Item 3: critério destrutivo.
+  const spec = { criterios: [{ id: 'C4', texto: 'Apaga a observação e ela some da lista', provaPor: 'tela' }, { id: 'C6', texto: 'O texto aparece no banco do legado', provaPor: 'api' }, { id: 'C7', texto: 'O limite de 500 caracteres avisa', provaPor: 'tela' }] }
+  const linhas = Q32.linhasDosCriteriosParaAQa(spec, [], [])
+  const linha = (id) => linhas.split('\n').find((l) => l.startsWith(`- ${id} `)) ?? ''
+  ok('32.3: o critério com "apaga" leva a marca "(destrutivo: prove por último)"', linha('C4').includes('(destrutivo: prove por último)'), linha('C4'))
+  ok('32.3: os outros (inclusive "limite", que não é "limpa") não levam', !linha('C6').includes('destrutivo') && !linha('C7').includes('destrutivo'), `${linha('C6')}\n${linha('C7')}`)
+
+  // Item 4: `repetir`.
+  const v = (p) => N32.validarPassos([p])
+  const r501 = v({ acao: 'digitar', alvo: 'rotulo=Observação', repetir: { texto: 'a', vezes: 501 } })
+  ok('32.4: repetir gera EXATAMENTE 501 caracteres', r501.ok && r501.passos[0].texto.length === 501 && /^a+$/.test(r501.passos[0].texto), JSON.stringify(r501).slice(0, 200))
+  ok('32.4: repetir de mais de um caractere multiplica (3 x "ab" = 6)', v({ acao: 'digitar', alvo: 'x', repetir: { texto: 'ab', vezes: 3 } }).passos?.[0].texto === 'ababab')
+  ok('32.4: repetir junto com texto é recusado', v({ acao: 'digitar', alvo: 'x', texto: 'b', repetir: { texto: 'a', vezes: 5 } }).ok === false)
+  ok('32.4: vezes 0, 20001 e fracionário são recusados; 20000 passa', [0, 20001, 2.5].every((n) => v({ acao: 'digitar', alvo: 'x', repetir: { texto: 'a', vezes: n } }).ok === false) && v({ acao: 'digitar', alvo: 'x', repetir: { texto: 'a', vezes: 20000 } }).ok === true)
+  ok('32.4: repetir.texto vazio é recusado', v({ acao: 'digitar', alvo: 'x', repetir: { texto: '', vezes: 5 } }).ok === false)
+  const c = Q32.expandirRepetirDoCorpo({ descricao: { $repetir: { texto: 'a', vezes: 501 } }, outro: [1, { $repetir: { texto: 'b', vezes: 2 } }] })
+  ok('32.4: no corpo do chamar_api, "$repetir" vira o texto exato, também aninhado', c.ok && c.valor.descricao.length === 501 && c.valor.outro[1] === 'bb', JSON.stringify(c).slice(0, 120))
+  ok('32.4: "$repetir" com campos a mais ou vezes fora da faixa é recusado', Q32.expandirRepetirDoCorpo({ x: { $repetir: { texto: 'a', vezes: 0 } } }).ok === false && Q32.expandirRepetirDoCorpo({ $repetir: { texto: 'a', vezes: 2 }, y: 1 }).ok === false)
 }
 
 

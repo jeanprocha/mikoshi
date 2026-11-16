@@ -1988,6 +1988,12 @@ export class AtividadeService {
     return a.fases.some((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !f.so_comentario && f.repositorio !== 'projeto' && faseEhDeRepositorioCoberto(f, c))
   }
 
+  /** 16/11 (rodada 6, item 1): o review do código ainda vem antes da entrega à QA desta atividade? (as mensagens do techlead dizem o passo real) */
+  reviewPendenteNaEntrega(): boolean {
+    const a = this.obterAtiva()
+    return !!a && a.estado === 'executando' && this.reviewAntesDaEntrega(a) && !a.revisaoDoCodigo?.liberadaEm
+  }
+
   private get raizAtividades(): string {
     return join(this.opts.home, 'atividades')
   }

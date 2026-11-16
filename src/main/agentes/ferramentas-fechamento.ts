@@ -25,6 +25,7 @@ import {
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDaBaseDeConhecimento, ehDocumentacaoDeFase, problemaDosArquivosDeDocumentacao, TETOS_DA_DOCUMENTACAO, type BaseDaDocumentacao } from './documentacao'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
+import { proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { exigenciasDoClaudeMd, exigenciasQueCasam, type ExigenciaDoClaudeMd } from './ferramentas-triagem'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
@@ -577,7 +578,9 @@ export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
   const r = ctx.atividades.liberarPublicacao()
   if (!r.ok) return recusa(r.mensagem)
   const avisoDaSuite = a.suiteDoReview?.estado === 'nao-declarada' ? '\n\n⚠ O veredito do review não trouxe a linha "Suíte: …" (não declarada): a liberação seguiu, mas o fechamento não tem prova de que a suíte rodou — se o revisor não a rodou, acrescente uma fase de medição.' : ''
-  return sucesso(`${r.mensagem}${avisoDaSuite}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
+  // 16/11 (rodada 6, item 1): a mensagem diz o próximo passo REAL — a fumaça gravada da mesma árvore vale, e a sessão nova do techlead a conhece.
+  const proximo = a.qa?.exigida === true ? `\n\nPróximo passo do techlead: ${proximoPassoDaEntrega(ctx, ctx.atividades.obterAtiva() ?? a)}` : ''
+  return sucesso(`${r.mensagem}${proximo}${avisoDaSuite}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
