@@ -27,7 +27,7 @@
  * Rode com `node scripts/testar-documentador.mjs`.
  */
 import { execFileSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
@@ -929,6 +929,294 @@ await verificar('(30) 15/11: o comando de subir o chat falhando não é erro: a 
     const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
     assert(p.fila().length === 1 && ev && ev.enfileirado === true && ev.subiu === false && ev.motivo.includes('Failed to connect'), `evento: ${JSON.stringify(ev)}`)
     assert(!c.eventos.some((e) => e.event === 'documentador-erro'), 'nenhum erro')
+  } finally {
+    c.limpar()
+  }
+})
+
+// ---- 15/11: o MODO ENSAIO — a passada sobre cópias mergeadas de uma atividade de teste (sem push, sem tocar nas filas de verdade) ------
+/**
+ * As cópias de um ensaio: `<c.raiz>/ens/<nome>` (ou `<c.raiz>/ens/<subpasta>/<nome>`), cada uma um repositório na base `develop` com o
+ * seu `origin` bare — para provar que NADA chega lá. O clone `Repo` do cenário (o do projeto de verdade) fica à parte, para provar que
+ * o ensaio não o toca.
+ */
+function montarEnsaio(c, { nomes = ['RepoA', 'RepoB'], subpasta = '' } = {}) {
+  const raiz = join(c.raiz, 'ens')
+  const dasCopias = subpasta ? join(raiz, subpasta) : raiz
+  const pastas = {}
+  const remotos = {}
+  const cabecasDoRemoto = {}
+  for (const nome of nomes) {
+    const pasta = join(dasCopias, nome)
+    mkdirSync(join(pasta, 'docs', '.IA'), { recursive: true })
+    g(pasta, ['init', '-q', '-b', 'develop'])
+    g(pasta, ['config', 'user.name', 'teste'])
+    g(pasta, ['config', 'user.email', 'teste@mikoshi.local'])
+    writeFileSync(join(pasta, 'docs', '.IA', 'README.md'), '# .IA\n\n- ARMADILHAS.md — o que já quebrou\n', 'utf8')
+    writeFileSync(join(pasta, 'CLAUDE.md'), '# Copia\n\nRegras.\n', 'utf8')
+    mkdirSync(join(pasta, 'src'))
+    writeFileSync(join(pasta, 'src', 'a.ts'), 'export const a = 1\n', 'utf8')
+    g(pasta, ['add', '.'])
+    g(pasta, ['commit', '-q', '-m', 'base'])
+    const remoto = join(c.raiz, `origin-${nome}.git`)
+    mkdirSync(remoto)
+    g(remoto, ['init', '-q', '--bare'])
+    g(pasta, ['remote', 'add', 'origin', remoto])
+    g(pasta, ['push', '-q', '-u', 'origin', 'develop'])
+    pastas[nome] = pasta
+    remotos[nome] = remoto
+    cabecasDoRemoto[nome] = g(remoto, ['rev-parse', 'develop'])
+  }
+  const ensaio = { raiz, repositorios: nomes.map((nome) => ({ nome, pasta: pastas[nome], base: 'develop' })), tetoMs: 600000 }
+  return { raiz, pastas, remotos, cabecasDoRemoto, ensaio }
+}
+
+/** Dublê de sessão que escreve, por repositório (`args.repositorio`), os arquivos de `porRepo[nome]` na cwd que recebe. */
+function sessaoPorRepositorio(porRepo, { custoUsd = 0.05, relato = 'Atualizei ARMADILHAS.md.\n\nNão documentei: nada' } = {}) {
+  const chamadas = []
+  const rodarSessao = async (args) => {
+    chamadas.push(args)
+    for (const [rel, conteudo] of Object.entries(porRepo[args.repositorio] ?? {})) {
+      const alvo = join(args.cwd, rel)
+      mkdirSync(join(alvo, '..'), { recursive: true })
+      writeFileSync(alvo, conteudo, 'utf8')
+    }
+    return { resultado: relato, custoUsd }
+  }
+  return { rodarSessao, chamadas }
+}
+
+const soEnsaio = (eventos) => eventos.length > 0 && eventos.every((e) => e.ensaio === true)
+
+for (const modo of ['autonomo', 'jean']) {
+  await verificar(`(31) 15/11 ensaio, deploy ${modo}: sessão em cada cópia, commit LOCAL na que escreveu, NENHUM push, promessa com os estados e todo evento com ensaio: true`, async () => {
+    const c = montarCenario()
+    try {
+      const e = montarEnsaio(c)
+      const { rodarSessao, chamadas } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' } })
+      const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: modo })
+      const fim = d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+      assert(fim && typeof fim.then === 'function', 'aoConcluir devolve uma promessa')
+      const r = await fim
+      assert(chamadas.map((x) => x.cwd).join() === [e.pastas.RepoA, e.pastas.RepoB].join(), `uma sessão em cada cópia, e não no clone do projeto: ${chamadas.map((x) => x.cwd)}`)
+      assert(!chamadas.some((x) => x.cwd.includes('worktree') || x.cwd.includes('mikoshi-documentador-')), 'ensaio nunca usa worktree temporária')
+      assert(r.ensaio === true && r.slug === c.slug && r.tetoEstourado === false && r.repositorios.length === 2, `resultado: ${JSON.stringify(r)}`)
+      const [a, b] = r.repositorios
+      assert(a.nome === 'RepoA' && a.estado === 'escrito' && a.commit === g(e.pastas.RepoA, ['rev-parse', '--short', 'HEAD']) && a.arquivos.join() === 'docs/.IA/ARMADILHAS.md' && a.custoUsd === 0.05, `RepoA: ${JSON.stringify(a)}`)
+      assert(b.nome === 'RepoB' && b.estado === 'nada' && b.commit === null && b.arquivos.length === 0, `RepoB: ${JSON.stringify(b)}`)
+      assert(g(e.pastas.RepoA, ['rev-list', '--count', 'HEAD']) === '2' && g(e.pastas.RepoA, ['status', '--porcelain']) === '', 'commit local na cópia que escreveu, cópia limpa')
+      assert(g(e.remotos.RepoA, ['rev-parse', 'develop']) === e.cabecasDoRemoto.RepoA && g(e.remotos.RepoB, ['rev-parse', 'develop']) === e.cabecasDoRemoto.RepoB, 'NENHUM push: os origins não receberam nada')
+      assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '', 'o clone do projeto de verdade não foi tocado')
+      assert(!existsSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md')), 'ensaio não grava documentacao-pendente.md')
+      const doc = c.eventos.find((x) => x.event === 'documentacao')
+      assert(doc && doc.repositorio === 'RepoA' && doc.push === false && doc.commit === a.commit, `evento documentacao sem push: ${JSON.stringify(doc)}`)
+      assert(c.eventos.some((x) => x.event === 'documentador-pulou' && x.repositorio === 'RepoB' && x.nada === true) && c.eventos.some((x) => x.event === 'recado-ao-projeto' || x.event === 'documentacao'), `eventos: ${JSON.stringify(c.eventos)}`)
+      assert(soEnsaio(c.eventos), `todo evento leva ensaio: true: ${JSON.stringify(c.eventos.filter((x) => x.ensaio !== true))}`)
+      const historico = readFileSync(join(c.pasta, 'historico.md'), 'utf8')
+      assert(historico.includes('#### Documentação de fundo (ensaio) — RepoA (') && historico.includes('<!-- documentador-ensaio: RepoA -->') && !historico.includes('<!-- documentador: RepoA -->') && !historico.includes('publicado'), `a seção do historico.md diz ensaio:\n${historico}`)
+    } finally {
+      c.limpar()
+    }
+  })
+}
+
+await verificar('(32) 15/11 ensaio: as lições vão para observacoes/licoes-ensaio.md; a fila real em <home>/regua/licoes não é criada nem mexida', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c, { nomes: ['RepoA'] })
+    const relato = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1\n\n## Lições para a Mikoshi\n- a QA não lê o log do seeder\n- prova por tela precisa do preview de pé\n\n## Recado ao chat\nnada\n\nNão documentei: nada'
+    const { rodarSessao } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# A\n\n- x\n' } }, { relato })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    const linhas = readFileSync(join(c.pasta, 'observacoes', 'licoes-ensaio.md'), 'utf8').trim().split('\n')
+    assert(linhas.length === 2 && /^- \d{4}-\d{2}-\d{2} · busca-de-peca · RepoA: a QA não lê o log do seeder$/.test(linhas[0]) && linhas[1].endsWith('RepoA: prova por tela precisa do preview de pé'), `linhas:\n${linhas.join('\n')}`)
+    assert(!existsSync(join(c.home, 'regua')), 'a fila real da régua não foi criada')
+    // Com uma fila real já existente: segue idêntica.
+    mkdirSync(join(c.home, 'regua', 'licoes'), { recursive: true })
+    writeFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), '- antiga\n', 'utf8')
+    await d.aoConcluir({ slug: c.slug, ensaio: montarEnsaio(c, { nomes: ['RepoC'] }).ensaio })
+    assert(readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8') === '- antiga\n' && readdirSync(join(c.home, 'regua', 'licoes')).join() === 'geral.md', 'a fila real não foi mexida')
+    assert(soEnsaio(c.eventos), 'todo evento leva ensaio: true')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(33) 15/11 ensaio: o recado vira observacoes/recado-ensaio.md (texto exato do chat), nada entra na fila do chat do projeto, evento recado-ao-projeto com motivo ensaio — até em rodada de teste', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c, { nomes: ['RepoA'] })
+    const p = prepararRecado(c, { recado: false, teste: true })
+    const relato = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1\n\n## Lições para a Mikoshi\nnada\n\n## Recado ao chat\n- teste05 só abre com a VPN ligada (fonte: ambientes.md)\n\nNão documentei: nada'
+    const { rodarSessao, chamadas } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# A\n\n- x\n' } }, { relato })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: (a) => p.subidas.push(a) })
+    await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    assert(chamadas.length === 1, 'a rodada de teste NÃO é pulada em ensaio: a sessão rodou')
+    const esperado = textoDoRecadoAoProjeto({ slug: c.slug, titulo: 'Busca de peça', recado: [{ repositorio: 'RepoA', itens: ['teste05 só abre com a VPN ligada (fonte: ambientes.md)'] }], pendencias: [{ titulo: 'Doc do CEP', motivo: 'x'.repeat(300) }], pastaDaAtividade: c.pasta })
+    assert(readFileSync(join(c.pasta, 'observacoes', 'recado-ensaio.md'), 'utf8') === esperado, `recado-ensaio.md:\n${readFileSync(join(c.pasta, 'observacoes', 'recado-ensaio.md'), 'utf8')}`)
+    assert(readFileSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md'), 'utf8').includes('<!-- recado: RepoA -->'), 'o recado-ao-chat.md é gravado como hoje')
+    assert(p.fila().length === 0 && p.subidas.length === 0 && !existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')), 'nada na fila do chat, nenhuma unidade subida, nenhuma marca de entrega')
+    const ev = c.eventos.find((x) => x.event === 'recado-ao-projeto')
+    assert(ev && ev.motivo === 'ensaio' && ev.enfileirado === false && ev.recado === 1 && ev.pendencias === 1 && ev.apelido === 'lab' && ev.ensaio === true, `evento: ${JSON.stringify(ev)}`)
+    assert(c.eventos.some((x) => x.event === 'recado-ao-chat' && x.ensaio === true) && soEnsaio(c.eventos), 'todo evento leva ensaio: true')
+  } finally {
+    c.limpar()
+  }
+  // Sem recado e sem sobras: nenhum arquivo, mas o evento sai com as contagens em zero.
+  const z = montarCenario()
+  try {
+    const e = montarEnsaio(z)
+    const p = prepararRecado(z, { recado: false, pendencias: false })
+    const d = iniciarDocumentador({ home: z.home, emitir: z.emitir, rodarSessao: sessaoPorRepositorio({}).rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: () => true })
+    await d.aoConcluir({ slug: z.slug, ensaio: e.ensaio })
+    const ev = z.eventos.find((x) => x.event === 'recado-ao-projeto')
+    assert(!existsSync(join(z.pasta, 'observacoes', 'recado-ensaio.md')) && ev && ev.recado === 0 && ev.pendencias === 0 && ev.motivo === 'ensaio' && ev.enfileirado === false && ev.ensaio === true, `evento zerado: ${JSON.stringify(ev)}`)
+  } finally {
+    z.limpar()
+  }
+})
+
+await verificar('(34) 15/11 ensaio: cópia em outra branch ou suja vira "pulou" com o motivo, sem sessão, e a promessa resolve mesmo assim', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c)
+    g(e.pastas.RepoA, ['checkout', '-q', '-b', 'feat/outra'])
+    writeFileSync(join(e.pastas.RepoB, 'src', 'a.ts'), 'export const a = 2\n', 'utf8')
+    const { rodarSessao, chamadas } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# x\n' } })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    const [a, b] = r.repositorios
+    assert(chamadas.length === 0, 'nenhuma sessão em cópia suja ou fora da base')
+    assert(a.estado === 'pulou' && a.motivo.includes('feat/outra') && a.motivo.includes('develop'), `RepoA: ${JSON.stringify(a)}`)
+    assert(b.estado === 'pulou' && b.motivo.includes('sujo'), `RepoB: ${JSON.stringify(b)}`)
+    assert(r.tetoEstourado === false && soEnsaio(c.eventos) && c.eventos.filter((x) => x.event === 'documentador-pulou').length === 2, `eventos: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(35) 15/11 ensaio: a conferência recusa duas vezes → "erro", cópia limpa e sem commit, patch no arquivo do ensaio (não no documentacao-pendente.md), promessa resolve', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c)
+    const { rodarSessao, chamadas } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': nLinhas(300) } })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    assert(chamadas.filter((x) => x.repositorio === 'RepoA').length === 2, 'a segunda sessão (a da correção) rodou')
+    const a = r.repositorios[0]
+    assert(a.estado === 'erro' && a.motivo.includes('teto 250') && r.repositorios[1].estado === 'nada', `estados: ${JSON.stringify(r.repositorios)}`)
+    assert(g(e.pastas.RepoA, ['rev-list', '--count', 'HEAD']) === '1' && g(e.pastas.RepoA, ['status', '--porcelain']) === '' && !existsSync(join(e.pastas.RepoA, 'docs', '.IA', 'ARMADILHAS.md')), 'cópia limpa e sem commit')
+    const erro = c.eventos.find((x) => x.event === 'documentador-erro')
+    assert(erro && erro.ensaio === true && erro.problemas?.length === 1 && soEnsaio(c.eventos), `documentador-erro com ensaio: ${JSON.stringify(c.eventos)}`)
+    assert(readFileSync(join(c.pasta, 'observacoes', 'documentacao-recusada-ensaio.md'), 'utf8').includes('linha 300') && !existsSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md')), 'o patch recusado fica no arquivo do ensaio')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(36) 15/11 ensaio: teto TOTAL estourado com uma sessão que nunca termina → aborta, "teto" no primeiro e "nao-rodou" no segundo, tetoEstourado, a promessa resolve logo depois do teto', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c)
+    e.ensaio.tetoMs = 400
+    const chamadas = []
+    const rodarSessao = (args) => {
+      chamadas.push(args)
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# meio escrito\n', 'utf8')
+      return new Promise(() => {}) // nunca termina, nem com o abort
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    const t0 = Date.now()
+    const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    const gasto = Date.now() - t0
+    assert(gasto >= 350 && gasto < 400 + 1500, `resolveu dentro do teto mais uma folga curta: ${gasto} ms`)
+    assert(chamadas.length === 1 && chamadas[0].abortController.signal.aborted === true, 'só a primeira sessão rodou, e foi abortada')
+    assert(r.tetoEstourado === true && r.repositorios[0].estado === 'teto' && r.repositorios[1].estado === 'nao-rodou', `estados: ${JSON.stringify(r.repositorios)}`)
+    const erro = c.eventos.find((x) => x.event === 'documentador-erro')
+    assert(erro && erro.teto === true && erro.ensaio === true && erro.repositorio === 'RepoA' && soEnsaio(c.eventos), `documentador-erro do teto: ${JSON.stringify(c.eventos)}`)
+    assert(g(e.pastas.RepoA, ['status', '--porcelain']) === '' && g(e.pastas.RepoA, ['rev-list', '--count', 'HEAD']) === '1', 'o que a sessão escreveu foi desfeito, sem commit')
+    await d.fechar() // a fila esvaziou: fechar() devolve na hora
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(37) 15/11 ensaio: ponteiro que só existe no repositório irmão DENTRO de ensaio.raiz passa; o de uma pasta fora da raiz (a pasta-mãe da cópia) NÃO é consultado', async () => {
+  const montar = () => {
+    const c = montarCenario()
+    // As cópias moram em `ens/copias/<nome>`; o irmão da raiz em `ens/Irmao`; a pasta-mãe da cópia (`ens/copias`) tem um `Decoy`.
+    const e = montarEnsaio(c, { nomes: ['RepoA'], subpasta: 'copias' })
+    const irmao = join(e.raiz, 'Irmao')
+    mkdirSync(join(irmao, 'docs', 'produto'), { recursive: true })
+    g(irmao, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(irmao, 'docs', 'produto', 'y.md'), '# y\n', 'utf8')
+    g(irmao, ['add', '.'])
+    g(irmao, ['commit', '-q', '-m', 'base'])
+    mkdirSync(join(e.raiz, 'copias', 'Decoy', 'lib'), { recursive: true })
+    writeFileSync(join(e.raiz, 'copias', 'Decoy', 'lib', 'z.ts'), 'export const z = 1\n', 'utf8')
+    return { c, e }
+  }
+  const bom = montar()
+  try {
+    const { rodarSessao } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `Irmao/docs/produto/y.md`.\n' } })
+    const d = iniciarDocumentador({ home: bom.c.home, emitir: bom.c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: bom.c.slug, ensaio: bom.e.ensaio })
+    assert(r.repositorios[0].estado === 'escrito' && !bom.c.eventos.some((x) => x.event === 'documentador-erro'), `o irmão da raiz é consultado: ${JSON.stringify(r)} ${JSON.stringify(bom.c.eventos)}`)
+  } finally {
+    bom.c.limpar()
+  }
+  const ruim = montar()
+  try {
+    const { rodarSessao } = sessaoPorRepositorio({ RepoA: { 'docs/.IA/ARMADILHAS.md': '# A\n\nVeja `Irmao/docs/produto/y.md` e `Decoy/lib/z.ts`.\n' } })
+    const d = iniciarDocumentador({ home: ruim.c.home, emitir: ruim.c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: ruim.c.slug, ensaio: ruim.e.ensaio })
+    const erro = ruim.c.eventos.find((x) => x.event === 'documentador-erro')
+    assert(r.repositorios[0].estado === 'erro' && erro && erro.problemas.length === 1 && erro.problemas[0].includes('Decoy/lib/z.ts') && !erro.problemas[0].includes('Irmao'), `só o Decoy (fora da raiz) é recusado: ${JSON.stringify(r)} ${JSON.stringify(ruim.c.eventos)}`)
+  } finally {
+    ruim.c.limpar()
+  }
+})
+
+await verificar('(38) 15/11 ensaio: sem para-documentar.md a passada roda mesmo assim (pelo caminho "sem notas"); a mesma fila de um por vez; fechar() espera o ensaio', async () => {
+  const c = montarCenario()
+  try {
+    const e = montarEnsaio(c, { nomes: ['RepoA'] })
+    rmSync(join(c.pasta, 'observacoes', 'para-documentar.md'))
+    const ordem = []
+    const rodarSessao = async (args) => {
+      ordem.push(`inicio ${args.repositorio ?? args.cwd}`)
+      await esperar(150)
+      if (args.cwd === e.pastas.RepoA) writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# A\n\n- x\n', 'utf8')
+      ordem.push(`fim ${args.repositorio ?? args.cwd}`)
+      return { resultado: 'ok\n\nNão documentei: nada', custoUsd: 0.01 }
+    }
+    const chamadas = []
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: (a) => (chamadas.push(a), rodarSessao(a)), deploy: 'autonomo' })
+    // Uma conclusão normal (que pula por falta de notas) na frente, e o ensaio logo atrás, SEM await.
+    const primeira = d.aoConcluir({ slug: c.slug })
+    const fim = d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
+    assert(g(e.pastas.RepoA, ['rev-list', '--count', 'HEAD']) === '1', 'ainda não rodou — a fila é assíncrona')
+    await d.fechar()
+    assert(g(e.pastas.RepoA, ['rev-list', '--count', 'HEAD']) === '2', 'depois de fechar(), o ensaio já commitou')
+    const r = await fim
+    assert((await primeira) === undefined, 'a conclusão normal segue devolvendo undefined')
+    assert(chamadas.length === 1 && chamadas[0].prompt.includes('não deixou notas') && r.repositorios[0].estado === 'escrito', `roda sem notas: ${JSON.stringify(r)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(39) 15/11 sem `ensaio` nada muda: a promessa resolve undefined e nenhum evento leva o campo ensaio', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' }, { relato: '## Lições para a Mikoshi\n- uma lição\n\n## Recado ao chat\n- um recado\n\nNão documentei: nada' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    const r = await d.aoConcluir({ slug: c.slug })
+    assert(r === undefined, `retorno de hoje: ${JSON.stringify(r)}`)
+    assert(c.eventos.length > 0 && c.eventos.every((x) => !('ensaio' in x)), `nenhum evento com o campo ensaio: ${JSON.stringify(c.eventos)}`)
+    const ev = c.eventos.find((x) => x.event === 'documentacao')
+    assert(ev && ev.push === true && existsSync(join(c.home, 'regua', 'licoes', 'geral.md')) && !existsSync(join(c.pasta, 'observacoes', 'licoes-ensaio.md')), 'push de verdade e fila real de lições, como hoje')
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('#### Documentação de fundo — Repo (') && !readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('(ensaio)'), 'o historico.md sem "(ensaio)"')
   } finally {
     c.limpar()
   }
