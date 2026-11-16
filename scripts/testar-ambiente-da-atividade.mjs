@@ -373,7 +373,7 @@ console.log('\n(5) a fiação em arquiteta.ts: onde dispara, onde derruba, e a d
   ok('a entrega à QA reinicia o ambiente só quando a atividade foi para a QA', /if \(depois\?\.estado === 'qa'\) \{[^}]*reiniciarAmbienteNaEntregaAQa\(opts, depois\)/s.test(fonte))
   ok('gate do merge, conclusão e cancelamento derrubam pelo controlador (e o que sobrar vai ao diário)', conta(/await fecharAmbienteDaAtividade\(opts, a\.pasta\)/g) === 3 && /const r = await ambienteDaSessao\(opts\)\.fechar\(pasta\)/.test(fonte))
   ok('nenhuma derrubada direta sobrou fora do subidor (derrubarPreview só no controlador)', conta(/await derrubarPreview\(a\.pasta\)/g) === 0 && /return derrubarPreview\(pasta, opcoesDaDerrubada\(opts, o\)\)/.test(fonte) && /return derrubarPreview\(pasta, \{ \.\.\.opcoes,/.test(fonte))
-  ok('o cartão do merge reusa o ambiente de pé em vez de varrer e subir outro', /ambienteDaAtividade\?\.repositorios\.length\) \{\n\s+await esperarAmbiente\(a\.pasta\)/.test(fonte))
+  ok('o cartão do merge reusa o ambiente de pé em vez de varrer e subir outro', /ambienteDaAtividade\?\.repositorios\.length\) \{\n\s+const espera = await esperarAmbiente\(a\.pasta/.test(fonte))
   ok('a prova de tela, ver_tela e chamar_api esperam o ambiente antes de decidir login e hosts', conta(/aguardarAmbienteDaUrl\(/g) === 3)
   ok('subir_preview diz, numa frase, que é o caso raro', /Caso raro: nos repositórios que o projeto declara como ambiente da atividade/.test(fonte))
   const ponte = readFileSync('ponte/mudancas-da-plataforma.md', 'utf8').replace(/\r\n/g, '\n')

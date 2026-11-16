@@ -33,6 +33,7 @@ import {
   hostDe,
   hostPermitido,
   lerConfigNavegador,
+  diagnosticoDaApiFora,
   lerPreviewAtivo,
   lerSegredosEnv,
   LOGIN_DO_PREVIEW,
@@ -1750,7 +1751,8 @@ export async function verTela(
   if (r.recusada) return recusa(r.texto)
   const lido = r.resultado?.passos.find((p) => p.fase === 'prova' && p.acao === 'ler' && p.estado === 'ok')?.lido
   if (!r.ok || lido === undefined) {
-    const bloqueio = r.resultado?.bloqueio ?? r.resultado?.passos.find((p) => p.estado === 'falhou')?.detalhe ?? 'a tela não foi lida'
+    const bloqueioBruto = r.resultado?.bloqueio === 'login' ? (diagnosticoDaApiFora(r.resultado.rede, r.resultado.urlFinal) ?? 'login') : r.resultado?.bloqueio
+    const bloqueio = bloqueioBruto ?? r.resultado?.passos.find((p) => p.estado === 'falhou')?.detalhe ?? 'a tela não foi lida'
     return recusa(
       `${r.texto}\nbloqueio: ${bloqueio} — se a causa não é óbvia, relate este bloqueio literal; abrir a mesma tela de novo dá o mesmo resultado. Nada foi gravado em provas/qa/.`
     )

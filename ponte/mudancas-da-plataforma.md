@@ -558,3 +558,15 @@ Ensaio de API: com o ambiente na primeira subida da atividade (banco montando, n
 
 ## 2026-11-16 00:17
 Dev cortado por teste vermelho: agora só depois de 4 execuções vermelhas seguidas sem a contagem de falhas cair (5 sem contagem) ou 25 chamadas sem rodar teste; rodar o teste zera a conta. Na volta da verificação com 2+ vermelhos, 6 e 40. O executar_fase traz o motivo e a cauda do último teste vermelho, não a fala do dev. O ensaio decide "mexeu em código?" pelo que a fase mudou até agora.
+
+## 2026-11-16 11:00
+Review final: com a suíte inteira medida pela plataforma em paralelo, o revisor é avisado de que NÃO a rode (a frase do plano que a pede não vai como ordem) e fica só com o teste pontual; o resultado, com os vermelhos pelo nome, entra no veredito quando a suíte termina.
+
+## 2026-11-16 11:00
+Techlead: tipos, lint e format entram sempre na lista do dev, sem corte de tempo; os testes rápidos valem pela MENOR medida; o comando é classificado pelo de dentro do `docker run`. Comando cortado nos 120 s sai "não terminou em 120 s: sem veredito"; área cortada não roda por 7 dias e fica para a suíte do review.
+
+## 2026-11-16 11:00
+Techlead: `julgar_fase` e `liberar_publicacao` terminam na linha do próximo passo, com os comandos sem o `docker run`. `entregar_para_qa` com código coberto e sem commit recusa pelo review antes de cobrar commit. `arquivos_mudados` relativo vale no repositório da fase, na pasta da atividade e com o nome do repositório; o ok do plano diz que fase de documentação não tem `decidir_teste`.
+
+## 2026-11-16 11:00
+Arquiteta: atividade só de documentação não sobe nem reinicia o ambiente, e o cartão do merge sai na hora sem preview; com código e o ambiente ainda montando, sai sem o link e diz o motivo. A publicação depois do merge leva só o repositório cujo diff toca o que a receita envia (ou o build); só documentação: "nada a publicar".

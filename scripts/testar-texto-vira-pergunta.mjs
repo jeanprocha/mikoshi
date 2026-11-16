@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+let sessoesDoDuble = 0 // 16/11 (rodada 9, item 9): cada rodada é uma sessão nova; a mesma id com o mesmo total custaria 0 (total acumulado da sessão)
 const home = mkdtempSync(join(tmpdir(), 'texto-vira-pergunta-'))
 process.env.HOME = home
 process.argv[4] = 'arq-teste'
@@ -45,7 +46,7 @@ function queryFalsa(pernas) {
     return {
       async *[Symbol.asyncIterator]() {
         perna.antes?.()
-        yield { type: 'result', subtype: 'success', result: perna.texto, total_cost_usd: 0.01, session_id: 's1' }
+        yield { type: 'result', subtype: 'success', result: perna.texto, total_cost_usd: 0.01, session_id: `s${++sessoesDoDuble}` }
       },
       interrupt: async () => {}
     }

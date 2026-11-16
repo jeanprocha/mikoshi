@@ -1,0 +1,46 @@
+{
+  "total": 45,
+  "falhas": [
+    {
+      "metodo": "GET",
+      "status": 401,
+      "url": "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/pat/a5b5f6417b8b1cf5/1794826512549/c9d9b3f072dfb17201014f7b9321e513b9838eedc4dd31c789eb76534ed3240e/CqohqdMSjfwW5lPfQpRwc9K5Czb2S9m7UNu8MFQq5ODKByGvL5VaPkyQIxly6Fu3wgUu8711kwP5VF8j11lk7ISjL7xU_4E6kiIIKqGHCKWdqud4LlsamApBThoI53tmIKCz16c"
+    },
+    {
+      "metodo": "POST",
+      "status": 500,
+      "url": "https://cdn.rein.net.br/ctrle7/bridge/6.6.0/api/v1/sessao/handoff"
+    },
+    {
+      "metodo": "POST",
+      "status": 500,
+      "url": "https://cdn.rein.net.br/ctrle7/bridge/6.6.0/api/v1/sessao/handoff"
+    }
+  ],
+  "api": [
+    {
+      "metodo": "GET",
+      "status": 302,
+      "url": "https://c5.rein.net.br/teste05/api/v1/handoff.php"
+    },
+    {
+      "metodo": "POST",
+      "status": 500,
+      "url": "https://cdn.rein.net.br/ctrle7/bridge/6.6.0/api/v1/sessao/handoff"
+    },
+    {
+      "metodo": "GET",
+      "status": 302,
+      "url": "https://c5.rein.net.br/teste05/api/v1/handoff.php"
+    },
+    {
+      "metodo": "POST",
+      "status": 500,
+      "url": "https://cdn.rein.net.br/ctrle7/bridge/6.6.0/api/v1/sessao/handoff"
+    }
+  ],
+  "cortadas": {
+    "falhas": 0,
+    "api": 0
+  }
+}

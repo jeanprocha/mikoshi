@@ -426,16 +426,16 @@ export function contratoNovoNoDiff(diff: string): string[] {
 }
 
 /** A nota que acompanha o veredito do review final com a suíte inteira medida em paralelo. */
-export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string }>): string {
+export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[] }>): string {
   if (!medidas.length) return ''
   const linhas = medidas.map((m) =>
     m.codigo === 0
       ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s).`
-      : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s):\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
+      : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''}:\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
   )
   const vermelha = medidas.some((m) => m.codigo !== 0)
   return (
-    `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (o revisor rodou só as áreas do mapa):\n${linhas.join('\n')}` +
+    `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (vale tenha o revisor rodado a suíte ou não: não depende da linha "Suíte: …" dele):\n${linhas.join('\n')}` +
     (vermelha
       ? '\n\nCompare com a linha de base e com as pendências: falha NOVA que o review não citou entra NESTA rodada de correção, como um achado [corrige]; o vermelho que já existia (pendência registrada) não pede fase — no merge ele vai ao Jean como sempre.'
       : '')
@@ -580,7 +580,8 @@ export function liberarPublicacao(ctx: ContextoDeAgentes): Resposta {
   const avisoDaSuite = a.suiteDoReview?.estado === 'nao-declarada' ? '\n\n⚠ O veredito do review não trouxe a linha "Suíte: …" (não declarada): a liberação seguiu, mas o fechamento não tem prova de que a suíte rodou — se o revisor não a rodou, acrescente uma fase de medição.' : ''
   // 16/11 (rodada 6, item 1): a mensagem diz o próximo passo REAL — a fumaça gravada da mesma árvore vale, e a sessão nova do techlead a conhece.
   const proximo = a.qa?.exigida === true ? `\n\nPróximo passo do techlead: ${proximoPassoDaEntrega(ctx, ctx.atividades.obterAtiva() ?? a)}` : ''
-  return sucesso(`${r.mensagem}${proximo}${avisoDaSuite}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.`)
+  // 16/11 (rodada 9, item 4): o próximo passo é a ÚLTIMA linha do texto.
+  return sucesso(`${r.mensagem}${avisoDaSuite}\n\nA bola passou: a sessão agora é do techlead — não rode mais nada por aqui.${proximo}`)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1092,6 +1093,27 @@ export function filtrosDoEscopoDeTeste(escopoDeTeste: string | undefined, reposi
   return [...filtros]
 }
 
+/** O escopo de teste cita a suíte inteira de forma afirmativa (sem exigir motivo, ao contrário de `planoPedeSuiteInteira`)? */
+export const mencionaSuiteInteira = (escopo: string | undefined): boolean => {
+  const texto = escopo ?? ''
+  for (const m of texto.matchAll(/\bsu[ií]te\s+(?:inteira|completa|toda)\b|\btoda\s+a\s+su[ií]te\b/gi)) {
+    const antes = texto.slice(Math.max(0, m.index! - 40), m.index!)
+    if (/\b(n[aã]o|sem|nunca|nada\s+de|em\s+vez\s+d[aeo]|s[oó]\s+(?:quando|se)|exceto)\b[^.;]*$/i.test(antes)) continue
+    return true
+  }
+  return false
+}
+
+/**
+ * O escopo de teste do plano SEM as frases que pedem a suíte inteira (16/11, rodada 9, item 1): quando a plataforma a mede em paralelo, o
+ * revisor não a recebe como ordem; o resto (as áreas, os filtros) segue. Quebra por frase (ponto ou ponto e vírgula seguido de espaço).
+ */
+export function escopoSemASuiteInteira(escopo: string | undefined): string | undefined {
+  if (!escopo) return escopo
+  const sobra = escopo.split(/(?<=[.;])\s+/).filter((f) => !mencionaSuiteInteira(f))
+  return sobra.join(' ').trim() || undefined
+}
+
 export type AreasPorRepositorio = { nome?: string; pasta?: string; areas: AreaDoMapa[]; semMapa: boolean; arquivos: string[] }
 
 /**
@@ -1103,16 +1125,26 @@ export type AreasPorRepositorio = { nome?: string; pasta?: string; areas: AreaDo
  */
 export function pedidoDeTestesPorArea(
   porRepositorio: readonly AreasPorRepositorio[],
-  escopoDeTeste: string | undefined
+  escopoDoPlano: string | undefined,
+  /** Nomes dos repositórios (`''` = o projeto) cuja suíte inteira a plataforma já roda e mede em paralelo ao review. */
+  suiteEmParalelo: readonly string[] = []
 ): { paragrafo: string; lista: string[] } {
-  const suiteInteira = planoPedeSuiteInteira(escopoDeTeste)
+  const paralelo = new Set(suiteEmParalelo)
+  const medePelaPlataforma = (r: AreasPorRepositorio): boolean => paralelo.has(r.nome ?? '')
+  const haParalelo = porRepositorio.some(medePelaPlataforma)
+  // 16/11 (rodada 9 da REIN, item 1): com a suíte inteira medida pela plataforma, a frase do plano que a pede NÃO vai ao revisor como
+  // ordem (ele a rodou por conta própria: 4 suítes em 2 processadores, review de 28 min). O resto do escopo (as áreas) segue.
+  const escopoDeTeste = haParalelo ? escopoSemASuiteInteira(escopoDoPlano) : escopoDoPlano
+  const planoPediuSuite = haParalelo && (planoPedeSuiteInteira(escopoDoPlano) || mencionaSuiteInteira(escopoDoPlano))
+  const suiteInteira = planoPedeSuiteInteira(escopoDoPlano)
   const lista: string[] = []
   const partes: string[] = []
   for (const r of porRepositorio) {
     const prefixo = r.nome ? `${r.nome}: ` : ''
     const rotulo = r.nome ? `**${r.nome}**: ` : ''
-    if (suiteInteira) {
-      lista.push(`${prefixo}suíte inteira [regra: o plano pediu a suíte inteira com motivo: ${(escopoDeTeste ?? '').slice(0, 120)}]`)
+    if (suiteInteira && !medePelaPlataforma(r)) {
+      lista.push(`${prefixo}suíte inteira [regra: o plano pediu a suíte inteira com motivo: ${(escopoDoPlano ?? '').slice(0, 120)}]`)
+      if (haParalelo) partes.push(`${rotulo}a SUÍTE INTEIRA, porque o plano pediu no escopo de teste`)
       continue
     }
     if (r.areas.length) {
@@ -1135,9 +1167,13 @@ export function pedidoDeTestesPorArea(
     lista.push(`${prefixo}nenhuma área do mapa casou com os arquivos tocados (${r.arquivos.slice(0, 6).join(', ') || 'nenhum arquivo medido'}) e o plano não cita filtro: só o escopo_de_teste [regra: escopo do plano em prosa]`)
     partes.push(`${rotulo}nenhuma área do mapa de testes casa com os arquivos tocados (${r.arquivos.slice(0, 6).map((a) => `\`${a}\``).join(', ') || 'nenhum'}) — rode só o que o escopo de teste do plano pede; se o diff pede mais, isso é achado, não motivo para a suíte inteira`)
   }
-  const paragrafo = suiteInteira
-    ? `**O que rodar:** a SUÍTE INTEIRA, porque o plano pediu no escopo de teste ("${(escopoDeTeste ?? '').slice(0, 200)}") — uma vez, em modo compacto se o corredor tiver.`
-    : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada ou filtro do plano — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`
+  // O aviso vai ANTES do "O que rodar": o revisor lê de cima para baixo, e a ordem de rodar a suíte vinha do foco e do escopo.
+  const aviso = haParalelo
+    ? `**A suíte inteira JÁ está rodando pela plataforma — NÃO a rode.** Em ${porRepositorio.filter(medePelaPlataforma).map((r) => r.nome || 'o projeto').join(', ')} a plataforma mede a suíte inteira em paralelo a este review${planoPediuSuite ? ' (o plano pede a suíte inteira: a plataforma a está medindo, mesmo que o foco ou o plano a citem)' : ''}; o resultado, com os vermelhos pelo nome e os antigos aceitos à parte, entra no veredito quando ela terminar. Fica com você só o teste pontual do que você duvidar do diff, nas áreas abaixo. Na linha "Suíte: …" do fim, escreva "Suíte: não rodada (a plataforma mede a suíte inteira em paralelo)".\n\n`
+    : ''
+  const paragrafo = aviso + (suiteInteira && !haParalelo
+    ? `**O que rodar:** a SUÍTE INTEIRA, porque o plano pediu no escopo de teste ("${(escopoDoPlano ?? '').slice(0, 200)}") — uma vez, em modo compacto se o corredor tiver.`
+    : `**O que rodar (só isto):** ${partes.join('. ')}. Acrescente os argumentos no FIM do comando de teste declarado (\`--filter=…\`, \`--testsuite=…\`, ou o caminho), uma área por rodada; NÃO rode a suíte inteira onde há área casada ou filtro do plano — o mapa de testes do projeto é o escopo, e o que o escopo de teste do plano pediu explicitamente${escopoDeTeste ? ` ("${escopoDeTeste.slice(0, 200)}")` : ''} entra também.`)
   return { paragrafo, lista }
 }
 

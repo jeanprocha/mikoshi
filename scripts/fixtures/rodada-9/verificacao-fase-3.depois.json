@@ -1,0 +1,195 @@
+{
+  "numero": 3,
+  "arvore": "67ea2da56d66725c81fa0fdd388a3fd2ab5cd39e",
+  "resultados": [
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest vendor/bin/pint --test",
+      "codigo": 0,
+      "linhas": [
+        "............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ............................................................................",
+        "  ..................",
+        "",
+        "  ──────────────────────────────────────────────────────────────────── Laravel  ",
+        "    PASS   ......................................................... 702 files"
+      ],
+      "ms": 34303
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --testsuite=Arquitetura --exclude-group=plantas",
+      "codigo": 0,
+      "linhas": [
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"sem docblock\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"sem frase\"\u001b[39m\u001b[90m   \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"@param falta\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"sem @return\"\u001b[39m\u001b[90m \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"@return sem\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega o método com docblock incompleto with dataset \"método de in\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita o docblock completo e ignora o que não é método documentá\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita o docblock completo e ignora o que não é método documentá\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita o docblock completo e ignora o que não é método documentá\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita o docblock completo e ignora o que não é método documentá\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit vê o método público quando existe e não devolve lista vazia por\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pega a classe sem docblock e aceita a anônima\u001b[39m\u001b[90m                    \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Arquitetura\\TravasEloquentTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit liga as duas travas fora de produção\u001b[39m\u001b[90m                             \u001b[39m \u001b[90m0.21s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit recusa carregar relação preguiçosa\u001b[39m\u001b[90m                               \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit recusa ler atributo que o select não trouxe\u001b[39m\u001b[90m                      \u001b[39m \u001b[90m0.01s\u001b[39m  ",
+        "",
+        "  \u001b[90mTests:\u001b[39m    \u001b[32;1m213 passed\u001b[39;22m\u001b[90m (234 assertions)\u001b[39m",
+        "  \u001b[90mDuration:\u001b[39m \u001b[39m5.85s\u001b[39m"
+      ],
+      "ms": 6549
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Os",
+      "codigo": 1,
+      "linhas": [
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit projeto não conclui quando a última OS é faturada pelo endpoint\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.05s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit projeto concluido não volta atrás mesmo que uma OS nova entre no\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.02s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\ProjetoPrefixoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit prefixo é caixa alta, só letras e números, até 8; vazio vira nul\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.27s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit OS criada no projeto com prefixo nasce PREFIXO-n; sem prefixo se\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.30s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\ProjetoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit lista projetos com os agregadas\u001b[39m\u001b[90m                                  \u001b[39m \u001b[90m0.27s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit a lista de projetos traz o cliente_id de cada projeto, para o We\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.23s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit mostra o detalhe de um projeto com as OS e os totais\u001b[39m\u001b[90m             \u001b[39m \u001b[90m0.32s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\PublicoEmCamadasCaracterizacaoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit relatorio não tem os cabeçalhos de cabecalhos-seguranca (middlew\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.34s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit relatorioPdf devolve application/pdf com o mesmo Content-Disposi\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.49s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\RecusaDeNegocioNaoEhErroTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit não reporta a exceção de domínio que responde 4xx with dataset \"\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.02s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit não reporta a exceção de domínio que responde 4xx with dataset \"\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.04s\u001b[39m",
+        "(o comando excedeu 120 s e foi interrompido)"
+      ],
+      "ms": 120007,
+      "vermelhos": [
+        "Tests\\Feature\\OsFiltroPorAtividadeTest"
+      ],
+      "area": "os"
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Cliente",
+      "codigo": 0,
+      "linhas": [
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\SeedEscalaTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit na escala cliente-piloto o seeder chega aos números do cliente-p\u001b[39m\u001b[90m…\u001b[39m \u001b[90m4.18s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit na escala cliente-piloto com um técnico só, todo tipo tem quem f\u001b[39m\u001b[90m…\u001b[39m \u001b[90m4.19s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\SessaoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit cliente que não é o da conexão é recusado antes de chamar o lega\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.04s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit a fonte demo só aceita o cliente fixo da demonstração, no login\u001b[39m\u001b[90m… \u001b[39m \u001b[90m0.61s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\TemplateTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit mostra a múltipla escolha por extenso no relatório do cliente\u001b[39m\u001b[90m    \u001b[39m \u001b[90m0.69s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\VinculoCtrleTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit marca o primeiro endereço do cliente como principal, como boolPr\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.65s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Contrato\\SondaContratoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit roteiro com GET /clientes/nomes-parecidos?nome=Cliente%20Sonda\u001b[39m\u001b[90m   \u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit roteiro com GET /clientes/documento-usado\u001b[39m\u001b[90m                        \u001b[39m \u001b[90m0.02s\u001b[39m  ",
+        "",
+        "  \u001b[90mTests:\u001b[39m    \u001b[32;1m345 passed\u001b[39;22m\u001b[90m (1530 assertions)\u001b[39m",
+        "  \u001b[90mDuration:\u001b[39m \u001b[39m62.94s\u001b[39m"
+      ],
+      "ms": 64743,
+      "area": "cliente"
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Ctrle",
+      "codigo": 0,
+      "linhas": [
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit recusa cadastrar peça quando a fonte é ctrle, com a mesma mensag\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit deixa cadastrar serviço e peça normalmente quando a fonte é demo\u001b[39m\u001b[90m \u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\SessaoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit GET /sessao/demo/tecnicos é 404 fora da demonstração with datase\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.57s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\TecnicoEmCamadasCaracterizacaoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[37mfonte ctrle\u001b[39m\u001b[90m → it [ctrle] tecnicos index lista quem tem a letra T em\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.05s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[37mfonte ctrle\u001b[39m\u001b[90m → it [ctrle] tecnicos posicoes usa o mesmo espelhamento\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.05s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[37mfonte ctrle\u001b[39m\u001b[90m → it [ctrle] tecnicos posicoes lista o técnico da fonte\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.08s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\VinculoCtrleTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit guarda numtemp e numdoc na OS — a fronteira pendência → venda\u001b[39m\u001b[90m    \u001b[39m \u001b[90m0.62s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit guarda no pagamento a forma do ERP, o PIX do Core e o título ger\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.61s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit marca o primeiro endereço do cliente como principal, como boolPr\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.69s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita técnico só com codusuario, antes de existir usuário local\u001b[39m\u001b[90m \u001b[39m \u001b[90m1.09s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit aceita as chaves do ERP em loja, endereço, serviço e peça\u001b[39m\u001b[90m        \u001b[39m \u001b[90m1.96s\u001b[39m  ",
+        "",
+        "  \u001b[90mTests:\u001b[39m    \u001b[32;1m153 passed\u001b[39;22m\u001b[90m (1543 assertions)\u001b[39m",
+        "  \u001b[90mDuration:\u001b[39m \u001b[39m16.83s\u001b[39m"
+      ],
+      "ms": 18668,
+      "area": "ctrle-legado"
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --filter=Projeto",
+      "codigo": 0,
+      "linhas": [
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\ProjetoPrefixoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit prefixo é caixa alta, só letras e números, até 8; vazio vira nul\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.70s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit OS criada no projeto com prefixo nasce PREFIXO-n; sem prefixo se\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.80s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\ProjetoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit lista projetos com os agregadas\u001b[39m\u001b[90m                                  \u001b[39m \u001b[90m0.71s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit a lista de projetos traz o cliente_id de cada projeto, para o We\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.56s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit mostra o detalhe de um projeto com as OS e os totais\u001b[39m\u001b[90m             \u001b[39m \u001b[90m0.61s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit cria um projeto novo pra um cliente existente\u001b[39m\u001b[90m                    \u001b[39m \u001b[90m0.56s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\RecusaDeNegocioNaoEhErroTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit não reporta a exceção de domínio que responde 4xx with dataset \"\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit não reporta a exceção de domínio que responde 4xx with dataset \"\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.02s\u001b[39m  ",
+        "",
+        "  \u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Feature\\RelatoriosTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit pendentes é a fila de atividades sem técnico (OS sem atividade n\u001b[39m\u001b[90m…\u001b[39m \u001b[90m0.60s\u001b[39m  ",
+        "",
+        "  \u001b[90mTests:\u001b[39m    \u001b[32;1m141 passed\u001b[39;22m\u001b[90m (566 assertions)\u001b[39m",
+        "  \u001b[90mDuration:\u001b[39m \u001b[39m51.96s\u001b[39m"
+      ],
+      "ms": 53595,
+      "area": "projeto"
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Api:/home/jean/projetos/rein/Ctrle7Api -w /home/jean/projetos/rein/Ctrle7Api ctrle7-php85-test:latest php artisan test --testsuite=Contrato",
+      "codigo": 0,
+      "linhas": [
+        "\u001b[30;42;1m PASS \u001b[39;49;22m\u001b[39m Tests\\Contrato\\SondaContratoTest\u001b[39m",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit passa por toda rota da API no roteiro\u001b[39m\u001b[90m                            \u001b[39m \u001b[90m0.64s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit roteiro contém a rota de pendência da OS\u001b[39m\u001b[90m                         \u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit roteiro com GET /clientes/nomes-parecidos?nome=Cliente%20Sonda\u001b[39m\u001b[90m   \u001b[39m \u001b[90m0.03s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit roteiro com GET /clientes/documento-usado\u001b[39m\u001b[90m                        \u001b[39m \u001b[90m0.02s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit devolve em toda rota da API a mesma resposta gravada na fase 2 w\u001b[39m\u001b[90m…\u001b[39m \u001b[90m4.41s\u001b[39m  ",
+        "  \u001b[32;1m✓\u001b[39;22m\u001b[90m \u001b[39m\u001b[90mit devolve em toda rota da API a mesma resposta gravada na fase 2 w\u001b[39m\u001b[90m…\u001b[39m \u001b[90m2.02s\u001b[39m  ",
+        "",
+        "  \u001b[90mTests:\u001b[39m    \u001b[32;1m6 passed\u001b[39;22m\u001b[90m (10 assertions)\u001b[39m",
+        "  \u001b[90mDuration:\u001b[39m \u001b[39m7.32s\u001b[39m"
+      ],
+      "ms": 8940,
+      "area": "contrato"
+    },
+    {
+      "comando": "ensaio de API no ambiente da atividade",
+      "codigo": 0,
+      "linhas": [
+        "1 rota chamada no ambiente de pé",
+        "✓ GET clientes/31625/cabecalho → 404 (só não quebrou)"
+      ],
+      "ms": 77365
+    }
+  ]
+}

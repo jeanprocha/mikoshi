@@ -14,7 +14,24 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 
-export type MedidaDeComando = { ms: number; area?: string; em: string; atividade?: string }
+export type MedidaDeComando = {
+  ms: number
+  area?: string
+  em: string
+  atividade?: string
+  /** 16/11 (rodada 9, item 3): a medida foi CORTADA no teto de tempo da verificação — o número é o teto, não o tempo do comando. */
+  estourou?: boolean
+}
+
+/** Depois deste tempo sem medida nova, a área cortada tenta de novo uma vez. */
+export const DIAS_ATE_TENTAR_A_AREA_CORTADA = 7
+
+/** A última medida conhecida do comando foi cortada no teto, e é recente: a área não roda na verificação da fase. */
+export function areaCortadaNoRegistro(medida: MedidaDeComando | undefined, agoraMs: number = Date.now()): boolean {
+  if (!medida?.estourou) return false
+  const quando = Date.parse(medida.em)
+  return Number.isFinite(quando) && agoraMs - quando < DIAS_ATE_TENTAR_A_AREA_CORTADA * 86_400_000
+}
 
 /** O arquivo, na raiz das atividades. */
 export function arquivoDasMedidasDaVerificacao(home: string): string {
@@ -47,10 +64,11 @@ export function lembrarMedidasDaVerificacao(
   home: string,
   apelido: string,
   repositorio: string,
-  resultados: ReadonlyArray<{ comando?: string; ms?: number; area?: string; codigo?: number }>,
+  resultados: ReadonlyArray<{ comando?: string; ms?: number; area?: string; codigo?: number; estourou?: boolean; pulada?: boolean }>,
   atividade?: string
 ): void {
-  const medidos = resultados.filter((r) => r.comando && typeof r.ms === 'number' && Number.isFinite(r.ms) && !naoIniciou(r))
+  // A área que nem rodou (`pulada`) não renova a medida: o registro segue dizendo "cortada" com a data antiga, e os 7 dias contam dela.
+  const medidos = resultados.filter((r) => r.comando && typeof r.ms === 'number' && Number.isFinite(r.ms) && !naoIniciou(r) && !r.pulada)
   if (!medidos.length) return
   try {
     const tudo = ler(home)
@@ -58,7 +76,7 @@ export function lembrarMedidasDaVerificacao(
     const doRepo = { ...(tudo[k] ?? {}) }
     const em = new Date().toISOString()
     for (const r of medidos) {
-      doRepo[r.comando as string] = { ms: Math.round(r.ms as number), ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}) }
+      doRepo[r.comando as string] = { ms: Math.round(r.ms as number), ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}), ...(r.estourou ? { estourou: true } : {}) }
     }
     const mantidos = Object.entries(doRepo)
       .sort((a, b) => (b[1].em < a[1].em ? -1 : b[1].em > a[1].em ? 1 : 0))

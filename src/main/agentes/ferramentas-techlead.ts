@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import type { Atividade, AtividadeService, Fase, TesteDecidido, VerificacaoDaFase } from '../atividades'
 import { comandoDeTesteParaRodar } from '../comandosDeTeste'
+import { comandoDeDentroDoEmbrulho } from '../comandoDeDentro'
 import type { EntradaDoIndice } from '../indiceDoAmbiente'
 import { ehFaseDeCodigoOk, horaLocal, publicacaoDefasada } from '../publicacaoNoAr'
 import { fasesForaDoAmbiente, lerRegistroDoAmbiente, type CoberturaDoAmbiente, type SituacaoDoAmbienteNaEntrega } from '../ambienteDaAtividade'
@@ -228,20 +229,63 @@ export const ESQUEMA_JULGAR_FASE = {
  * projeto e ter sido modificado depois do início da tentativa (`emCursoDesdeIso`). Sem a referência (fase de antes deste campo),
  * só existir não basta: recusa, para não aprovar pela palavra.
  */
+/** Onde procurar o caminho RELATIVO de `arquivos_mudados` além da pasta do projeto (16/11, rodada 9, itens 6 e 6b). */
+export type PastasParaArquivosMudados = {
+  /** O repositório da fase: o caminho relativo vale contra a raiz dele primeiro (a fase da Ctrle7Api escreveu `docs/infra/x.md`). */
+  repositorioDaFase?: { nome: string; pasta: string }
+  /** Todos os repositórios do projeto: `Ctrle7Api/docs/x.md` (o nome na frente) vale contra a pasta de cada um. */
+  repositorios?: ReadonlyArray<{ nome: string; pasta: string }>
+  /** A pasta da atividade, para a fase `projeto` (escreve no registro da atividade: `provas/porta-obs/LEIA.md`). */
+  pastaDaAtividade?: string
+  faseDoProjeto?: boolean
+}
+
 export function conferirArquivosMudados(
   pastaDoProjeto: string,
   arquivos: string[],
   desdeIso: string | undefined,
-  pastaDeProvas?: string
+  pastaDeProvas?: string,
+  onde: PastasParaArquivosMudados = {}
 ): { ok: true; arquivos: string[] } | { ok: false; mensagem: string } {
   if (!desdeIso) return { ok: false, mensagem: 'esta tentativa não guardou a hora de início (fase de antes de 09/11): "arquivos_mudados" não tem com o que comparar. Peça triagem com a evidência por leitura.' }
   const desde = Date.parse(desdeIso)
   const raiz = resolve(pastaDoProjeto)
   const problemas: string[] = []
   const conferidos: string[] = []
+  const existe = (c: string): boolean => {
+    try {
+      statSync(c)
+      return true
+    } catch {
+      return false
+    }
+  }
+  // Relativo: procurado, NESTA ordem, no repositório da fase, na pasta da atividade (fase `projeto`), na pasta do projeto e com o nome do repositório na frente.
+  // As 12 recusas da semana de 09/11 e as da rodada 9 ("provas/porta-obs/LEIA.md não existe", três docs de uma fase da Ctrle7Api) eram o caminho certo procurado no lugar errado.
+  const candidatos = (bruto: string): Array<{ caminho: string; raiz: string }> => {
+    const lista: Array<{ caminho: string; raiz: string }> = []
+    const poe = (r: string | undefined, rel: string): void => {
+      if (r) lista.push({ caminho: resolve(r, rel), raiz: resolve(r) })
+    }
+    poe(onde.repositorioDaFase?.pasta, bruto)
+    if (onde.faseDoProjeto) poe(onde.pastaDaAtividade, bruto)
+    poe(pastaDoProjeto, bruto)
+    for (const r of onde.repositorios ?? []) if (bruto.replace(/\\/g, '/').startsWith(`${r.nome}/`)) poe(r.pasta, bruto.replace(/\\/g, '/').slice(r.nome.length + 1))
+    return lista
+  }
   for (const bruto of arquivos) {
-    const caminho = isAbsolute(bruto) ? resolve(bruto) : resolve(raiz, bruto)
-    const rel = relative(raiz, caminho)
+    let caminho: string
+    let raizAchada = raiz
+    let procurei: string[] = []
+    if (isAbsolute(bruto)) caminho = resolve(bruto)
+    else {
+      const todos = candidatos(bruto)
+      const achado = todos.find((c) => existe(c.caminho))
+      caminho = achado?.caminho ?? resolve(raiz, bruto)
+      raizAchada = achado?.raiz ?? raiz
+      procurei = [...new Set(todos.map((c) => c.raiz))]
+    }
+    const rel = relative(raizAchada, caminho)
     // 14/11 (ponto 5 da avaliação da semana): a `provas/` da atividade também vale — é o produto da fase sem teste (o script descartável,
     // a medição). As 12 recusas "arquivos_mudados não confere" da semana de 09/11 eram todas arquivos de lá.
     const relProvas = pastaDeProvas ? relative(resolve(pastaDeProvas), caminho) : '..'
@@ -255,7 +299,7 @@ export function conferirArquivosMudados(
     try {
       mtime = statSync(caminho).mtimeMs
     } catch {
-      problemas.push(`"${bruto}" não existe`)
+      problemas.push(`"${bruto}" não existe${procurei.length ? ` (procurei em: ${procurei.join(', ')})` : ''}`)
       continue
     }
     // 2 s de folga: a hora de início é gravada um instante antes de o dev começar.
@@ -304,6 +348,8 @@ export type GanchosDoJulgamento = {
   depoisDoOk?: (numero: number, arquivos?: string[]) => string
   /** 14/11 (ponto 5): os testes existentes da área de uma fase — vão na resposta quando a próxima fase ainda não tem teste decidido. */
   testesDaArea?: (fase: Fase) => string[]
+  /** 16/11 (rodada 9, itens 6 e 6b): onde procurar o caminho relativo de `arquivos_mudados` da fase. */
+  pastasParaArquivosMudados?: (fase: Fase) => PastasParaArquivosMudados
 }
 
 /**
@@ -430,7 +476,7 @@ export function julgarFase(
   // 09/11: diff vazio com arquivo de fato mudado (fora do git, ou já commitado) — conferido pela data de modificação.
   let mudadosConferidos: string[] = []
   if (passou && args.arquivos_mudados?.length && !(fase.arquivosTocados?.length ?? 0)) {
-    const c = conferirArquivosMudados(ctx.pastaDoProjeto, args.arquivos_mudados, fase.emCursoDesdeIso, join(a.pasta, 'provas'))
+    const c = conferirArquivosMudados(ctx.pastaDoProjeto, args.arquivos_mudados, fase.emCursoDesdeIso, join(a.pasta, 'provas'), ganchos.pastasParaArquivosMudados?.(fase) ?? {})
     if (!c.ok) return recusa(c.mensagem)
     mudadosConferidos = c.arquivos
     ctx.atividades.gravarArquivosTocadosDaFase(numero, mudadosConferidos)
@@ -512,14 +558,14 @@ export function julgarFase(
   if (passou && fase.estado === 'em-curso' && !fechaPelaTriagem) {
     const v = fase.verificacao
     if (v?.nova_falha) {
-      const novas = v.novas?.length ? v.novas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ') : v.resumo
+      const novas = v.novas?.length ? v.novas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ') : v.resumo
       return recusa(
         `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ${saidasDoTechleadQuandoFalha(a.correcoesDoTechlead ?? 0)} ` +
           `As últimas linhas da falha vêm no bloco "Verificação do projeto" do pacote, e o JSON está em fases/verificacao-fase-${numero}.depois.json.`
       )
     }
     if (v?.antigas?.length)
-      avisoDaVerificacao = `Verificação do projeto: ${v.antigas.map((n) => `\`${n.comando}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
+      avisoDaVerificacao = `Verificação do projeto: ${v.antigas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
     // 04/11: fase de medição não muda código, então não há padrão a conferir no diff (4 recusas nas linhas de base do serviço).
     const aConferir = fase.medicao ? [] : padroesDeFato(fase.padroes)
     if (aConferir.length && !ja_existia && padroes_conferidos !== true) {
@@ -615,6 +661,7 @@ export function julgarFase(
     .map((x) => (x.ok ? x.valor.id : ''))
 
   const partes: string[] = [r.mensagem]
+  let proximoPasso = ''
   if (passou) {
     // 30/10 (1.32 / BG): só aviso, não recusa — o techlead pode ter mais fases de código antes de republicar uma vez só. Mas a hora
     // fica dita aqui, no momento em que a fase fecha, e não só quando a entrega é recusada 20 minutos depois.
@@ -642,7 +689,9 @@ export function julgarFase(
     if (agora?.fases.every((f) => f.estado === 'ok')) {
       // 16/11 (rodada 6, item 1): o texto diz o passo REAL (review antes da QA onde a regra vale; fumaça gravada que vale) e não manda
       // chamar o que a plataforma recusa em seguida (duas recusas em 11 s na última fase).
-      partes.push(`Todas as fases estão ok: ${agora ? proximoPassoDaEntrega(ctx, agora) : 'chame entregar_para_qa.'}`)
+      // 16/11 (rodada 9, item 4): a frase fica para o FIM do texto (`proximoPasso`, abaixo): depois da verificação e dos achados ela se perdia, e o techlead
+      // chamou entregar_para_qa onde o review vinha antes.
+      proximoPasso = `Todas as fases estão ok: ${agora ? proximoPassoDaEntrega(ctx, agora) : 'chame entregar_para_qa.'}`
     } else {
       const { prontas, motivoDeQuemNao } = ctx.atividades.fasesProntas()
       partes.push(
@@ -702,6 +751,8 @@ export function julgarFase(
       `⚠ ${bloqueiam.join(', ')} BLOQUEIA(M) um critério da SPEC: chame pedir_triagem AGORA (bloqueia: true, achados: [${bloqueiam.map((i) => `"${i}"`).join(', ')}]) — a decisão é da Arquiteta, e a execução não segue sem ela.`
     )
   }
+  // O próximo passo da entrega é a ÚLTIMA linha, curta, depois de qualquer listagem (rodada 9, item 4).
+  if (proximoPasso) partes.push(proximoPasso)
   return sucesso(partes.filter(Boolean).join('\n\n'))
 }
 
@@ -1059,7 +1110,11 @@ export async function entregarParaQa(
   if (reloads.length) {
     return recusa(`falta o reload do servidor depois da publicação: ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}. Peça ao Jean por executar_no_ambiente, meça com uma conferência funcional que o servidor serve o código novo, e entregue depois. A QA não prova código velho.`)
   }
-  const foraDoCommit = defasagem.ultimaPublicacao ? (ctx.arvoresForaDoCommit?.(a) ?? null) : null
+  // 16/11 (rodada 9, item 4): com o review ainda à frente, a recusa certa é a dele. O `reviewAntesDaEntrega` NÃO deu falso na rodada 9: a chamada levou `fumaca`, que
+  // deixa passar a recusa barata do review (a fumaça roda para ficar gravada), e a árvore sem commit recusou ANTES de `entregarParaQa` chegar ao review: o techlead
+  // commitou (15 s na Api, 148 s no Web) para só então ouvir "o review vem antes". O commit é do que vem DEPOIS do review.
+  const reviewPendente = !vaiAoFechamento && (ctx.atividades.reviewPendenteNaEntrega?.() ?? false)
+  const foraDoCommit = defasagem.ultimaPublicacao && !reviewPendente ? (ctx.arvoresForaDoCommit?.(a) ?? null) : null
   if (foraDoCommit) return recusa(foraDoCommit)
   // 15/11 (etapa 3a): nos repositórios cobertos a QA prova SEMPRE no ambiente da atividade. Sem publicação a exigir, a entrega que vai à QA exige o
   // ambiente de pé (a plataforma o reinicia no código final depois da entrega e grava a foto), e a fumaça roda nele.
@@ -2777,7 +2832,18 @@ export type ResultadoDeVerificacao = {
   /** 15/11 (C1): quando o comando é a ÁREA do mapa de testes, o nome dela; `vermelhos` são os testes que falharam (lidos da saída inteira, não só das últimas linhas). */
   area?: string
   vermelhos?: string[]
+  /**
+   * 16/11 (rodada 9, item 3): o comando passou do teto de tempo (`tempoDaVerificacaoMs`, 120 s) e foi cortado. NÃO é vermelho novo nem antigo: "sem
+   * veredito". O que ele imprimiu até o corte não vira `vermelhos` e a comparação com a base o ignora (o `os` da Api foi cortado antes e depois da fase,
+   * 240 s por fase para uma comparação cega).
+   */
+  estourou?: boolean
+  /** 16/11 (rodada 9, item 3): a área nem rodou — o registro do projeto diz que a última medida dela foi cortada (`estourou` junto). */
+  pulada?: boolean
 }
+
+/** O texto do comando cortado, no arquivo, no evento e ao techlead. */
+export const textoDoComandoCortado = (tetoMs: number): string => `não terminou em ${Math.round(tetoMs / 1000)} s: sem veredito`
 
 /** 15/11 (C1): os nomes dos testes vermelhos, pelo leitor que a suíte final já usa (`vermelhosDaSuite`); teto de 30. Sem formato reconhecido, `[]`: a comparação cai no código de saída. */
 export const vermelhosDoTeste = (saida: string): string[] => vermelhosDaSaida(saida).slice(0, 30)
@@ -2822,22 +2888,25 @@ export function areasDaFaseParaRodar(
 /**
  * 15/11 (avaliação das rodadas da REIN, 1.3): as checagens ESTÁTICAS da verificação do projeto que o dev roda UMA vez antes de dizer pronto —
  * tipos, lint e format (`vue-tsc --noEmit --incremental`, `eslint .`, `prettier --check`, `pint --test`, `phpstan`…). Fora: teste, build e o
- * que não reconheço como checagem (um `npm run verificar` que embrulha tudo): continuam do harness. Critério de velocidade: mediu até
- * `TETO_DA_CHECAGEM_DO_DEV_MS` na última verificação, ou ainda não tem medida (a medida vem de `medidasDaUltimaVerificacao`). Na R4 o `vue-tsc`
- * falhou 3 vezes DEPOIS do dev, cada uma uma tentativa fria; ele custa 15 s e o dev o proibia por contrato.
+ * que não reconheço como checagem (um `npm run verificar` que embrulha tudo): continuam do harness. Sem critério de velocidade desde 16/11
+ * (rodada 9, item 2). Na R4 o `vue-tsc` falhou 3 vezes DEPOIS do dev, cada uma uma tentativa fria; ele custa 15 s e o dev o proibia por contrato.
  */
 export const TETO_DA_CHECAGEM_DO_DEV_MS = 30_000
 
-export function checagensEstaticasRapidas(comandos: readonly string[], medidasMs: ReadonlyMap<string, number> = new Map()): string[] {
-  const ehTesteOuBuild = (c: string): boolean => /(^|[\s:/_-])(test|tests|jest|vitest|phpunit|pest|build|compile|e2e|playwright|cypress)($|[\s:._/-])/i.test(c)
+export function checagensEstaticasRapidas(comandos: readonly string[]): string[] {
+  // 16/11 (rodada 9, item 2): a classificação é pelo comando de DENTRO do embrulho de contêiner (a imagem `ctrle7-node24-test:latest` casava "test" e a
+  // lista saía vazia na REIN desde sempre). `--test` do pint é só o modo "confira" da checagem, não um teste. Tipos, lint e format entram SEMPRE, sem
+  // corte de tempo: a linha de base mediu vue-tsc em 73,9 s e eslint em 34,2 s a frio, e um corte de 30 s os tirava de novo.
+  const ehTesteOuBuild = (c: string): boolean => /(^|[\s:/_-])(test|tests|jest|vitest|phpunit|pest|build|compile|e2e|playwright|cypress)($|[\s:._/-])/i.test(semModoConfira(c))
   const ehChecagem = (c: string): boolean => /\b(vue-tsc|tsc|eslint|prettier|pint|phpstan|phpcs|stylelint|ruff|mypy|flake8|rubocop)\b|(^|[\s:/])(lint|format|typecheck|type-check|check-types)($|[\s:/.-])/i.test(c)
   return comandos.filter((c) => {
-    const comando = c.trim()
-    if (!comando || ehTesteOuBuild(comando) || !ehChecagem(comando)) return false
-    const ms = medidasMs.get(comando)
-    return ms === undefined || ms <= TETO_DA_CHECAGEM_DO_DEV_MS
+    const dentro = comandoDeDentroDoEmbrulho(c)
+    return !!dentro && !ehTesteOuBuild(dentro) && ehChecagem(dentro)
   })
 }
+
+/** `vendor/bin/pint --test` e afins: o `--test` é o modo que só confere; sem ele o resto do comando diz o que é. */
+const semModoConfira = (c: string): string => c.replace(/(^|\s)--test(?=\s|$)/g, ' ')
 
 /**
  * 15/11 (rodada 6 da REIN, achado 4): o teste da ÁREA (o comando que a verificação roda pelo mapa de testes, `resultados[].area`), quando a última medida
@@ -2901,7 +2970,11 @@ export function medidasDaAtividade(pastaFases: string): Map<string, MedidaDeComa
     for (const { n, em } of arquivos) {
       const lido = JSON.parse(readFileSync(join(pastaFases, n), 'utf8')) as { resultados?: { comando?: string; ms?: number; area?: string }[] }
       for (const r of lido.resultados ?? []) {
-        if (r.comando && typeof r.ms === 'number' && !medidas.has(r.comando)) medidas.set(r.comando, { ms: r.ms, ...(r.area ? { area: r.area } : {}), em: new Date(em).toISOString() })
+        if (!r.comando || typeof r.ms !== 'number') continue
+        const antes = medidas.get(r.comando)
+        // Os arquivos vêm do mais novo ao mais velho: o `em` e a área ficam os do mais novo, o `ms` é o MENOR de todos (rodada 9, item 2).
+        if (!antes) medidas.set(r.comando, { ms: r.ms, ...(r.area ? { area: r.area } : {}), em: new Date(em).toISOString() })
+        else if (r.ms < antes.ms) medidas.set(r.comando, { ...antes, ms: r.ms })
       }
     }
   } catch {
@@ -2929,7 +3002,14 @@ export function testesRapidosDoDev(a: {
   areasAlcancadas: readonly string[] | null
   areasDaUltima: readonly string[]
 }): string[] {
-  const medida = (c: string): MedidaDeComando | undefined => a.daAtividade.get(c) ?? a.doProjeto.get(c)
+  // 16/11 (rodada 9, item 2): vale a MENOR medida conhecida (desta atividade e do registro do projeto), não a última: a medida fria de uma rodada ruim (máquina
+  // ocupada, cache vazio) não pode tirar da lista um teste que em geral leva segundos.
+  const medida = (c: string): MedidaDeComando | undefined => {
+    const x = a.daAtividade.get(c)
+    const y = a.doProjeto.get(c)
+    if (x && y) return { ...(x.ms <= y.ms ? x : y), ...(x.area || y.area ? { area: x.area ?? y.area } : {}) }
+    return x ?? y
+  }
   const rapido = (c: string): boolean => {
     const m = medida(c)
     return !!m && m.ms <= TETO_DA_CHECAGEM_DO_DEV_MS
@@ -2940,8 +3020,10 @@ export function testesRapidosDoDev(a: {
   }
   for (const bruto of a.comandosDeVerificacao) {
     const c = bruto.trim()
-    if (!c || EH_BUILD.test(c)) continue
-    if (EH_CORREDOR_DE_TESTE.test(c) && !ESTREITA_O_TESTE.test(c)) continue
+    // A classificação é pelo comando de dentro do embrulho (rodada 9, item 2); a medida e a lista levam o comando inteiro, que é o que se roda.
+    const dentro = semModoConfira(comandoDeDentroDoEmbrulho(c))
+    if (!c || EH_BUILD.test(dentro)) continue
+    if (EH_CORREDOR_DE_TESTE.test(dentro) && !ESTREITA_O_TESTE.test(dentro)) continue
     if (medida(c)?.area) continue
     if (rapido(c)) poe(c)
   }
@@ -2996,7 +3078,8 @@ export function blocoDePadroesEVerificacaoParaODev(
   /** 15/11 (rodada 6, achado 4): o teste da ÁREA rápido (`testesDeAreaRapidos`) também é do dev. */
   areasDoDev: readonly string[] = []
 ): string {
-  const doDev = [...checagensDoDev, ...areasDoDev]
+  // As checagens também são medidas rápidas (`testesRapidosDoDev`): sem repetir o comando na lista.
+  const doDev = [...new Set([...checagensDoDev, ...areasDoDev])]
   const partes: string[] = []
   const reais = padroesDeFato(padroes)
   if (reais.length)
@@ -3180,20 +3263,22 @@ const caminhoDaVerificacao = (pastaFases: string, numero: number, quando: 'antes
  */
 export async function rodarVerificacoes(
   comandos: readonly string[],
-  rodar: (comando: string) => Promise<{ saida: string; codigo: number }>
+  rodar: (comando: string) => Promise<{ saida: string; codigo: number; estourou?: boolean }>
 ): Promise<ResultadoDeVerificacao[]> {
   const saida: ResultadoDeVerificacao[] = []
   for (const comando of comandos) {
     const inicio = Date.now()
     const r = await rodar(comando)
     const ms = Date.now() - inicio
-    const vermelhos = r.codigo !== 0 ? vermelhosDoTeste(r.saida) : []
+    // Saída cortada: o que veio antes do corte não diz quem passa e quem falha (rodada 9, item 3).
+    const vermelhos = r.codigo !== 0 && !r.estourou ? vermelhosDoTeste(r.saida) : []
     saida.push({
       comando,
       codigo: r.codigo,
       linhas: r.saida.split('\n').slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).map((l) => l.slice(0, 300)),
       ms,
-      ...(vermelhos.length ? { vermelhos } : {})
+      ...(vermelhos.length ? { vermelhos } : {}),
+      ...(r.estourou ? { estourou: true } : {})
     })
   }
   return saida
@@ -3226,7 +3311,7 @@ export function gravarBaseDaVerificacao(
   }
   const vale = agora.map((r) => {
     const antes = anterior.get(r.comando)
-    return antes && antes.codigo === 0 && r.codigo !== 0 ? antes : { ...r, tentativa }
+    return antes && antes.codigo === 0 && r.codigo !== 0 && !r.estourou ? antes : { ...r, tentativa }
   })
   try {
     mkdirSync(pastaFases, { recursive: true })
@@ -3350,10 +3435,12 @@ export function fecharVerificacao(
   arvore: string | null = null,
   aceitos?: ReadonlySet<string>
 ): {
-  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string; antigos?: string[] }[]
+  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string; antigos?: string[]; estourou?: boolean; pulada?: boolean }[]
   verificacao: VerificacaoDaFase
   bloco: string
 } {
+  // 16/11 (rodada 9, item 4): o agente lê o comando de DENTRO do embrulho (o `docker run` de ~300 caracteres escondia o fim do resumo, de 1000 caracteres).
+  const rot = (c: string): string => comandoDeDentroDoEmbrulho(c)
   const daBase = new Map(base.map((r) => [r.comando, r]))
   const antigosDe = (comando: string): string[] | null => antigosDoVermelho(depois.find((x) => x.comando === comando), daBase.get(comando), aceitos)
   const resultados = depois.map((r) => {
@@ -3364,9 +3451,12 @@ export function fecharVerificacao(
       antes: daBase.get(r.comando)?.codigo ?? null,
       ...(r.ms !== undefined ? { ms: r.ms } : {}),
       ...(r.area ? { area: r.area } : {}),
-      ...(antigos ? { antigos } : {})
+      ...(antigos ? { antigos } : {}),
+      ...(r.estourou ? { estourou: true } : {}),
+      ...(r.pulada ? { pulada: true } : {})
     }
   })
+  const semVeredito = (comando: string): boolean => !!depois.find((x) => x.comando === comando)?.estourou
   /**
    * 15/11 (C1): numa ÁREA do mapa o vermelho é por NOME — a área que já tinha o teste A vermelho na base e agora tem A e B só traz o B como
    * novo. Sem nome em um dos lados (formato que não reconheço) vale o código de saída: base vermelha = já falhava.
@@ -3379,7 +3469,7 @@ export function fecharVerificacao(
   }
   const areaDe = (comando: string): string | undefined => depois.find((x) => x.comando === comando)?.area
   const nova = (r: { comando: string; codigo: number; antes: number | null }): boolean => {
-    if (r.codigo === 0) return false
+    if (r.codigo === 0 || semVeredito(r.comando)) return false
     // 15/11 (C1): área SEM linha de base não bloqueia — a Api da REIN tem vermelhos antigos conhecidos; vira aviso (`semBase`).
     if (r.antes === null && areaDe(r.comando)) return false
     if (r.antes === null || r.antes === 0) return true
@@ -3388,12 +3478,13 @@ export function fecharVerificacao(
   }
   // 16/11 (rodada 8, item 8): o comando cujos testes vermelhos são TODOS antigos (já na lista que o Jean aceitou, ou vermelhos na base) é antigo mesmo sem linha de
   // base do comando; a linha dizia só "1" e duas sessões leram o vermelho aceito (OsFiltroPorAtividadeTest) como falha da fase.
-  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && !nova(r) && ((r.antes !== null && r.antes !== 0) || antigosDe(r.comando) !== null)
-  const semBase = resultados.filter((r) => r.codigo !== 0 && r.antes === null && areaDe(r.comando) && antigosDe(r.comando) === null)
+  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && !semVeredito(r.comando) && !nova(r) && ((r.antes !== null && r.antes !== 0) || antigosDe(r.comando) !== null)
+  const semBase = resultados.filter((r) => r.codigo !== 0 && !r.estourou && r.antes === null && areaDe(r.comando) && antigosDe(r.comando) === null)
+  const cortados = depois.filter((r) => r.estourou)
   const novas = resultados.filter(nova).map(({ comando, codigo }) => ({ comando, codigo }))
   const antigas = resultados.filter(antiga).map(({ comando, codigo }) => ({ comando, codigo }))
   const resumo = resultados
-    .map((r) => `\`${r.comando}\` → ${r.codigo} (antes ${r.antes ?? '?'}${nova(r) ? ', NOVO' : antiga(r) ? (r.antigos?.length ? `, antigo: ${nomesDosAntigos(r.antigos)}` : ', já falhava') : ''})`)
+    .map((r) => `\`${rot(r.comando)}\` → ${r.codigo} (antes ${r.antes ?? '?'}${r.estourou ? `, ${r.pulada ? 'não rodou' : textoDoComandoCortado(TETOS_DOS_AGENTES.tempoDaVerificacaoMs)}` : nova(r) ? ', NOVO' : antiga(r) ? (r.antigos?.length ? `, antigo: ${nomesDosAntigos(r.antigos)}` : ', já falhava') : ''})`)
     .join(' · ')
   try {
     mkdirSync(pastaFases, { recursive: true })
@@ -3407,9 +3498,9 @@ export function fecharVerificacao(
         const r = depois.find((x) => x.comando === c.comando)
         if (r?.area) {
           const nomes = vermelhosNovosDaArea(c.comando) ?? r.vermelhos ?? []
-          return `Vermelho novo na área ${r.area}: ${nomes.length ? nomes.join('; ') : '(sem nome reconhecido na saída)'} — \`${c.comando}\`, últimas linhas:\n\`\`\`\n${r.linhas.join('\n') || '(sem saída)'}\n\`\`\``
+          return `Vermelho novo na área ${r.area}: ${nomes.length ? nomes.join('; ') : '(sem nome reconhecido na saída)'} — \`${rot(c.comando)}\`, últimas linhas:\n\`\`\`\n${r.linhas.join('\n') || '(sem saída)'}\n\`\`\``
         }
-        return `${titulo} \`${c.comando}\` — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).join('\n') || '(sem saída)'}\n\`\`\``
+        return `${titulo} \`${rot(c.comando)}\` — últimas linhas:\n\`\`\`\n${(r?.linhas ?? []).join('\n') || '(sem saída)'}\n\`\`\``
       })
       .join('\n')
   const bloco =
@@ -3424,7 +3515,15 @@ export function fecharVerificacao(
         return `\n⚠ área ${d.area} sem linha de base: ${nomes.length || '?'} vermelhos (${nomes.join('; ') || 'sem nome reconhecido na saída'}) — não sei se são desta fase; confira antes de julgar.`
       })
       .join('') +
-    (antigas.length ? `\n(${antigas.map((a) => `\`${a.comando}\`${antigosDe(a.comando)?.length ? ` (antigo: ${nomesDosAntigos(antigosDe(a.comando)!)})` : ''}`).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia; vermelho que já estava na linha de base não volta ao dev.)` : '')
+    (antigas.length ? `\n(${antigas.map((a) => `\`${rot(a.comando)}\`${antigosDe(a.comando)?.length ? ` (antigo: ${nomesDosAntigos(antigosDe(a.comando)!)})` : ''}`).join(', ')} já falhava antes da fase: não é desta fase e não bloqueia; vermelho que já estava na linha de base não volta ao dev.)` : '') +
+    // 16/11 (rodada 9, item 3): o comando cortado nos 120 s não diz nada: nem vermelho novo, nem antigo. O texto diz o que fazer com ele.
+    cortados
+      .map((r) =>
+        r.pulada
+          ? `\n⚠ ${r.linhas.join(' ')}`
+          : `\n⚠ \`${rot(r.comando)}\` ${textoDoComandoCortado(TETOS_DOS_AGENTES.tempoDaVerificacaoMs)}: não é vermelho novo nem antigo, e o que ele imprimiu antes do corte não entrou na comparação. A suíte inteira do review é quem o cobre.`
+      )
+      .join('')
   return {
     resultados,
     verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },

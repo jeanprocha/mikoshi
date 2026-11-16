@@ -43,6 +43,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-arquiteta.mjs` (ver o comentário do módulo).
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
+import { medidorDaPonte } from './custo-da-sessao.mjs'
 // 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
 // removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
 import { comandoCasaComDeclarado, comandoRodaTesteDeclarado, criarGuardaDeConteineres, escolherTextoDaParadaDoDev, escolherTextoFinalDoTurno, gravarProvaDeTeste, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } from './provas-e-conteineres.mjs'
@@ -83,6 +84,7 @@ const POLL_DE_RESERVA_MS = 5000
 const [, , modeloArg, sessaoArg, raizArg, sentinelaArg, branchBaseArg] = process.argv
 
 /** Modo destacado: quem manda o `raiz` do envelope é a Mikoshi, e é o único jeito de ele existir. */
+const medidorDeCusto = medidorDaPonte(sentinelaArg ? dirname(sentinelaArg) : undefined)
 const raizEnvelope = raizArg || ''
 const modoDestacado = Boolean(raizEnvelope)
 
@@ -814,6 +816,8 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
 
   let sessionId = sessaoArg || null
   let custoUsd = 0
+  /** 16/11 (rodada 9, item 9): o `total_cost_usd` BRUTO desta chamada (a medição o confere contra o custo da chamada). */
+  let custoAcumuladoDaSessao = 0
   let resultadoTexto = ''
   let resultadoFinalDescartado
   // 15/11 (item A2): o último texto do assistente com forma de veredito/resposta (só sessão de leitura) — ver `escolherTextoFinalDoTurno`.
@@ -949,7 +953,12 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       subtype = msg.subtype
       resultadoTexto =
         msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
-      custoUsd = msg.total_cost_usd ?? 0
+      // 16/11 (rodada 9, item 9): o dev que volta na MESMA sessão (dúvida respondida, volta da verificação, ajuste) recebe o total acumulado da sessão; o custo
+      // desta chamada é o total menos o último total que a sessão tinha (guardado ao lado da sentinela, para valer em outro processo).
+      const daChamada = medidorDeCusto.custoDaChamada(msg.session_id ?? sessionId, msg.total_cost_usd, msg.subtype)
+      custoUsd = daChamada.custo
+      custoAcumuladoDaSessao = daChamada.bruto
+      if (daChamada.aviso) enviar({ event: 'custo-da-sessao', aviso: daChamada.aviso, sessionId: msg.session_id ?? sessionId, custoAcumuladoDaSessao: daChamada.bruto })
       sessionId = msg.session_id ?? sessionId
       const escolhido = escolherTextoFinalDoTurno({ textoFinal: resultadoTexto, ultimoComForma: ultimoComFormaDeVeredito, somenteLeitura: sessaoDeLeitura, subtype })
       resultadoTexto = escolhido.resultado
@@ -965,7 +974,7 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
 
   // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele.
   encerrarProvas()
-  enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
+  enviar({ event: 'turno-fim', sessionId, custoUsd, custoAcumuladoDaSessao, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
   // 15/11: process.exit corta o que ainda está no pipe do stdout quando a máquina engasga; espera o esvaziamento (sem espera fixa,
   // com um teto curto para um pai que não lê não prender a saída).
   const sair = () => process.exit(0)

@@ -11,6 +11,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { ehFaseDeCodigoOk } from './publicacaoNoAr'
+import { ehDocumentacao } from './agentes/documentacao'
 import { citaOAmbiente, ehFaseDePublicacao } from './receitaDePublicacao'
 import { previewDePe, raizDoPreview, type PreviewVivo } from './preview'
 
@@ -159,6 +160,32 @@ export function faseEhDeRepositorioCoberto(fase: { repositorio?: string | null }
   const daFase = fase.repositorio ?? (c.multi ? undefined : c.nomeDaPasta)
   return !!daFase && c.cobertos.includes(daFase)
 }
+/**
+ * 16/11 (rodada 9, item 7): o ambiente da atividade só vale a pena quando alguém o USA. Numa atividade de documentação da REIN (uma fase
+ * `documentacao: true` na Ctrle7Api, sem QA) o pré-aquecimento do ok do plano montou a cópia do banco (6 min de dump numa VPS de 2 CPUs), a
+ * montagem do cartão do merge o derrubou e o refez do zero (mais 7 min), e o cartão só saiu 10 min depois do merge pronto. Quem usa: uma fase de
+ * repositório coberto que não seja documentação nem só comentário; uma fase de ambiente; ou QA exigida com critério provado por tela ou API.
+ * Sem nenhuma fase também não há quem use.
+ */
+export function ambienteTemQuemUse(args: {
+  fases: ReadonlyArray<{ tipo?: string; documentacao?: boolean; so_comentario?: boolean; repositorio?: string | null }>
+  cobertura: CoberturaDoAmbiente | null
+  qaExigida: boolean
+  provaPorDosCriterios: readonly string[]
+}): { usa: true } | { usa: false; motivo: string } {
+  if (args.fases.some((f) => f.tipo === 'ambiente')) return { usa: true }
+  if (args.qaExigida && args.provaPorDosCriterios.some((p) => p === 'tela' || p === 'api')) return { usa: true }
+  if (args.cobertura && args.fases.some((f) => !f.documentacao && !f.so_comentario && faseEhDeRepositorioCoberto(f, args.cobertura!))) return { usa: true }
+  const soTexto = args.fases.length === 0 || args.fases.every((f) => f.documentacao === true || f.so_comentario === true)
+  return { usa: false, motivo: soTexto ? 'sem ambiente: a atividade só muda documentação' : 'sem ambiente: nenhuma fase, ensaio nem prova de tela da atividade o usa' }
+}
+
+/** A parada que a PRÓPRIA plataforma pediu (reinício, fechamento) não é falha do ambiente: o motivo diz isso, em vez de "o comando saiu (código -1)". */
+export function motivoDaQueda(motivo: string): { motivo: string; paradaPelaPlataforma: boolean } {
+  const parada = /pedido de parar/i.test(motivo)
+  return parada ? { motivo: `parada pedida pela plataforma (não é falha do ambiente): ${motivo}`, paradaPelaPlataforma: true } : { motivo, paradaPelaPlataforma: false }
+}
+
 
 /**
  * As fases que a regra "o que está no ar" ainda vigia: tira as de repositório coberto (o código delas é provado no ambiente da atividade,
@@ -382,7 +409,13 @@ export function textoDaVoltaDoTeste(args: { nome: string; base: string; publicaN
     : `Depois do merge de ${args.nome}, peço o seu "Executar" para voltar o \`${args.ambiente}\` para a \`${args.base}\` ${cmd} e confiro o commit lá.`
 }
 
-export type RepositorioMergeado ={ repositorio: string; base: string; sha: string }
+export type RepositorioMergeado = {
+  repositorio: string
+  base: string
+  sha: string
+  /** 16/11 (rodada 9, item 8): os arquivos que o merge muda neste repositório (o diff da branch contra a base). Ausente = não sei: o repositório é publicado como antes. */
+  arquivos?: readonly string[]
+}
 export type PublicacaoDaHomologacao = { ambiente: string; repositorios: RepositorioMergeado[] }
 
 type PassoDaFicha = ({ tipo: 'comando'; comando: string } | { tipo: 'enviar'; origem: string; destino: string }) & { repositorio?: string }
@@ -390,6 +423,55 @@ type ConferenciaDaFicha = { comando?: string; url?: string; esperado_texto?: str
 export type FichaDaPublicacaoPosMerge = {
   publicaNoOkDoPlano?: boolean
   publicacao?: { repositorios?: readonly string[]; build?: Readonly<Record<string, string>>; aposMerge?: { passos: PassoDaFicha[]; conferir: ConferenciaDaFicha[]; voltar?: PassoDaFicha[] } }
+}
+
+/**
+ * 16/11 (rodada 9, item 8): o merge deste repositório precisa de publicação? O cartão de uma atividade só de documentação (3 arquivos em `docs/`) prometia
+ * "4 envio(s), 11 comando(s) de troca" na homologação da Api: nenhum desses caminhos é origem de um passo `enviar` da receita (`app`, `routes`, `config`,
+ * `database`). A regra é pelo CAMINHO, sem lista de extensões: com passo de build, qualquer arquivo fora de documentação (`ehDocumentacao`) publica, porque
+ * o build depende do código todo; sem build, só o arquivo dentro de uma origem enviada publica. Devolve o porquê de NÃO publicar, ou `null` (publica).
+ * Sem a lista de arquivos (não sei o que o merge muda) ou sem receita `aposMerge`, publica como antes: a plataforma não adivinha para menos.
+ */
+export function motivoDeNaoPublicarORepositorio(m: RepositorioMergeado, ficha: FichaDaPublicacaoPosMerge | undefined): { porque: string; soDocumentacao: boolean } | null {
+  const arquivos = m.arquivos?.map((a) => a.replace(/\\/g, '/').replace(/^\.\//, ''))
+  const decl = ficha?.publicacao?.aposMerge
+  if (!arquivos?.length || !decl) return null
+  const origens = decl.passos
+    .filter((x): x is Extract<PassoDaFicha, { tipo: 'enviar' }> => x.tipo === 'enviar' && (!x.repositorio || x.repositorio === m.repositorio))
+    .map((x) => x.origem.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '').replace(new RegExp(`^${m.repositorio}/`), ''))
+  const temBuild = !!ficha?.publicacao?.build?.[m.repositorio]
+  const publica = temBuild
+    ? arquivos.some((f) => !ehDocumentacao(f))
+    : arquivos.some((f) => origens.some((o) => f === o || f.startsWith(`${o}/`)))
+  if (publica) return null
+  const soDocumentacao = arquivos.every((f) => ehDocumentacao(f))
+  const lista = arquivos.slice(0, 3).join(', ') + (arquivos.length > 3 ? ` e mais ${arquivos.length - 3}` : '')
+  return {
+    soDocumentacao,
+    porque: soDocumentacao
+      ? `o merge só muda documentação (${lista})`
+      : temBuild
+        ? `o merge só muda documentação (${lista}) e o build dele não dispararia`
+        : `o merge não toca nada que a receita envia (${origens.join(', ') || 'sem passo de envio'}): ${lista}`
+  }
+}
+
+/** Os repositórios que a receita NÃO publica neste merge, com o porquê (o cartão diz "nada a publicar" ou qual ficou de fora). */
+export function publicacoesDispensadasDoMerge(
+  mergeados: readonly RepositorioMergeado[],
+  cobertos: readonly string[],
+  ambientes: Readonly<Record<string, FichaDaPublicacaoPosMerge | undefined>>
+): Array<{ repositorio: string; ambiente: string; porque: string; soDocumentacao: boolean }> {
+  const saida: Array<{ repositorio: string; ambiente: string; porque: string; soDocumentacao: boolean }> = []
+  for (const [ambiente, ficha] of Object.entries(ambientes)) {
+    if (/prod/i.test(ambiente)) continue
+    const servidos = ficha?.publicacao?.repositorios ?? []
+    for (const m of mergeados.filter((x) => cobertos.includes(x.repositorio) && servidos.includes(x.repositorio))) {
+      const d = motivoDeNaoPublicarORepositorio(m, ficha)
+      if (d) saida.push({ repositorio: m.repositorio, ambiente, ...d })
+    }
+  }
+  return saida
 }
 
 /**
@@ -403,7 +485,8 @@ export function publicacoesDepoisDoMerge(mergeados: readonly RepositorioMergeado
   for (const [ambiente, ficha] of Object.entries(ambientes)) {
     if (/prod/i.test(ambiente)) continue
     const servidos = ficha?.publicacao?.repositorios ?? []
-    const dele = dosCobertos.filter((m) => servidos.includes(m.repositorio))
+    // 16/11 (rodada 9, item 8): o repositório cujo merge não toca nada que a receita envia (nem dispara build) não é publicado.
+    const dele = dosCobertos.filter((m) => servidos.includes(m.repositorio) && !motivoDeNaoPublicarORepositorio(m, ficha))
     if (dele.length) saida.push({ ambiente, repositorios: dele })
   }
   return saida
@@ -516,9 +599,18 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
 export function blocoDoCartaoDoMergeComAPublicacao(
   publicacoes: ReadonlyArray<{ publicacao: PublicacaoDaHomologacao; plano: { ok: true; plano: PlanoDaPublicacaoPosMerge } | { ok: false; motivo: string }; autorizada: boolean }>,
   /** 15/11 (rodada 2 da REIN, item 4c): só remete à "regra da ficha, dita acima" quando o cartão de fato traz o bloco da volta do teste05. */
-  comVoltaDoTesteNoCartao = false
+  comVoltaDoTesteNoCartao = false,
+  /** 16/11 (rodada 9, item 8): o que a receita NÃO publica neste merge (`publicacoesDispensadasDoMerge`). */
+  dispensadas: ReadonlyArray<{ repositorio: string; ambiente: string; porque: string; soDocumentacao: boolean }> = []
 ): string {
-  if (!publicacoes.length) return ''
+  if (!publicacoes.length) {
+    if (!dispensadas.length) return ''
+    const quais = [...new Set(dispensadas.map((d) => d.repositorio))].join(', ')
+    return dispensadas.every((d) => d.soDocumentacao)
+      ? `\n\n**Publicação na homologação:** nada a publicar: ${dispensadas[0]!.porque}. Com o seu ok só o merge acontece (${quais}).`
+      : `\n\n**Publicação na homologação:** nada a publicar: ${dispensadas.map((d) => `${d.repositorio}: ${d.porque}`).join('; ')}.`
+  }
+  const deFora = dispensadas.length ? `\nFica de fora da publicação: ${dispensadas.map((d) => `${d.repositorio} (${d.porque})`).join('; ')}.` : ''
   const linhas = publicacoes.map(({ publicacao: p, plano, autorizada }) => {
     const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` ← \`${r.sha.slice(0, 7)}\``).join(', ')
     if (!plano.ok) return `- ${quem} → \`${p.ambiente}\`: **não publico** — ${plano.motivo}.`
@@ -533,7 +625,7 @@ export function blocoDoCartaoDoMergeComAPublicacao(
     ]
     return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}`
   })
-  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
+  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}${deFora}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -619,7 +711,7 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
             ...(daEntrega ? { entrega: { em: t, foto: ultimo.preview.refs } } : daFase ? { entrega: undefined } : {})
           })
         } else {
-          gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), { estado: 'caiu', motivo: curto(ultimo.motivo), em: agora(), dono: undefined })
+          gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), { estado: 'caiu', motivo: curto(motivoDaQueda(ultimo.motivo).motivo), em: agora(), dono: undefined })
         }
       } catch {
         // o registro é rastro: não derruba o ciclo

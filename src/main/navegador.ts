@@ -819,6 +819,47 @@ export type ResultadoDeTela = {
   urlFinal?: string
 }
 
+/**
+ * 16/11 (rodada 9, item 5): o login falhou e a rede da prova tem resposta 5xx do MESMO host da tela — a Api do ambiente está fora, não é o login. Na
+ * rodada 9 a tela chamou `POST …/sessao/handoff` e levou 500; o resultado dizia só "bloqueio: login", e a PO gastou 32 s e uma volta procurando a senha.
+ * Só a rede da própria prova diz isto (não invento URL de saúde: a ficha do navegador não declara nenhuma). `null` = nada a dizer.
+ */
+export function diagnosticoDaApiFora(rede: Pick<ResumoDeRede, 'falhas' | 'api'> | undefined, urlFinal?: string): string | null {
+  if (!rede) return null
+  const hostDe = (u?: string): string => {
+    try {
+      return new URL(u ?? '').host
+    } catch {
+      return ''
+    }
+  }
+  const hostDaTela = hostDe(urlFinal)
+  const cincoXX = [...rede.falhas, ...rede.api].filter((e) => (e.status ?? 0) >= 500 && (!hostDaTela || hostDe(e.url) === hostDaTela))
+  if (!cincoXX.length) return null
+  // As mesmas requisições aparecem nas duas listas (`falhas` e `api`): conta cada uma uma vez.
+  const unicas = new Map<string, { metodo: string; status?: number; url: string }>()
+  const contagem = new Map<string, number>()
+  for (const [i, lista] of [rede.falhas, rede.api].entries()) {
+    const contadas = new Map<string, number>()
+    for (const e of lista.filter((x) => (x.status ?? 0) >= 500 && (!hostDaTela || hostDe(x.url) === hostDaTela))) {
+      const k = `${e.metodo} ${e.status} ${e.url}`
+      unicas.set(k, e)
+      contadas.set(k, (contadas.get(k) ?? 0) + 1)
+    }
+    for (const [k, n] of contadas) contagem.set(k, Math.max(contagem.get(k) ?? 0, n))
+    void i
+  }
+  const total = [...contagem.values()].reduce((s, n) => s + n, 0)
+  const [primeira] = [...unicas.values()]
+  let caminho = primeira!.url
+  try {
+    caminho = new URL(primeira!.url).pathname
+  } catch {
+    // fica a URL como veio
+  }
+  return `a Api do ambiente respondeu ${primeira!.status} em ${caminho}${total > 1 ? ` (${total} respostas 5xx do mesmo servidor da tela)` : ''}: o ambiente está fora, não é o login`
+}
+
 const rotuloFase = (p: ResultadoDePasso) => (p.fase === 'login' ? `login ${p.n}` : `passo ${p.n}`)
 
 /** O texto que volta à Arquiteta (e vai para `resumo.md`): o que cada passo deu, a rede, o console, as fotos. Sem dado sensível. */
@@ -828,7 +869,7 @@ export function montarResumo(r: ResultadoDeTela): string {
   const feitos = r.passos.filter((p) => p.estado === 'ok').length
   const cabeca = r.ok
     ? `Prova de tela: OK — ${feitos} passo(s) rodaram, ${(r.ms / 1000).toFixed(1)} s.`
-    : `Prova de tela: FALHOU${falhou ? ` no ${rotuloFase(falhou)} (${falhou.acao})` : ''}${r.bloqueio ? ` — bloqueio: ${r.bloqueio}` : ''} — ${feitos} passo(s) ok antes, ${(r.ms / 1000).toFixed(1)} s.`
+    : `Prova de tela: FALHOU${falhou ? ` no ${rotuloFase(falhou)} (${falhou.acao})` : ''}${r.bloqueio ? ` — bloqueio: ${r.bloqueio === 'login' ? (diagnosticoDaApiFora(r.rede, r.urlFinal) ?? r.bloqueio) : r.bloqueio}` : ''} — ${feitos} passo(s) ok antes, ${(r.ms / 1000).toFixed(1)} s.`
   linhas.push(cabeca, `Gravada em: ${r.pasta}`, '')
   for (const p of r.passos) {
     const marca = p.estado === 'ok' ? 'ok' : p.estado === 'falhou' ? 'FALHOU' : 'não executado'

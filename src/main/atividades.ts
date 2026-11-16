@@ -4334,7 +4334,13 @@ export class AtividadeService {
       this.apendar(a, `\n## Critérios revistos aprovados com o plano (${horaAgora()})\n\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}\n`, ARQUIVO_SPEC)
     }
     this.marcarNoSession(a, true)
-    return { ok: true, mensagem: 'plano aprovado — pode chamar executar_fase a partir da fase 1' }
+    // 16/11 (rodada 9, item 6c): a regra "fase de documentação não tem decidir_teste" chegava só pela recusa (13:31:26Z, uma chamada perdida); agora vai
+    // junto do ok, com os números das fases.
+    const semTeste = a.fases.filter((f) => f.documentacao === true || f.so_comentario === true).map((f) => f.numero)
+    const avisoDeDocumentacao = semTeste.length
+      ? ` — ${semTeste.length === 1 ? 'a fase' : 'as fases'} ${semTeste.join(', ')} ${semTeste.length === 1 ? 'é de documentação ou de comentário' : 'são de documentação ou de comentário'}: fase de documentação não tem decidir_teste, rode executar_fase direto`
+      : ''
+    return { ok: true, mensagem: `plano aprovado — pode chamar executar_fase a partir da fase 1${avisoDeDocumentacao}` }
   }
 
   // ===================================================================================================================

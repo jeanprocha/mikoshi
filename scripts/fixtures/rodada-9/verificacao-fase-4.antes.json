@@ -1,0 +1,139 @@
+{
+  "numero": 4,
+  "tentativa": 1,
+  "resultados": [
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npx vue-tsc --noEmit --incremental --tsBuildInfoFile /home/jean/.docker-home-ctrle7/.cache/verificacao/Ctrle7Web/tsbuildinfo",
+      "codigo": 0,
+      "linhas": [
+        "(sem saída)"
+      ],
+      "ms": 73937,
+      "tentativa": 1
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npx eslint . --cache --cache-location /home/jean/.docker-home-ctrle7/.cache/verificacao/Ctrle7Web/eslintcache",
+      "codigo": 0,
+      "linhas": [
+        "(sem saída)"
+      ],
+      "ms": 34218,
+      "tentativa": 1
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm run --silent excecoes:contar",
+      "codigo": 0,
+      "linhas": [
+        "nativos: 0",
+        "dialog: 0",
+        "supressoes: 0",
+        "supressoes-inline: 0",
+        "sem-motivo: 0",
+        "js-em-src: 0",
+        "arquivo-fora-do-tipo: 0",
+        "paginas-acima-800: 0",
+        "componentes-acima-800: 0",
+        "paginas-sem-teste: 0",
+        "componentes-sem-teste: 0",
+        "ui-sem-uso: 0",
+        "css-duplicado: 0",
+        "props-funcao: 0",
+        "response-fora-http: 0",
+        "importa-teste: 0",
+        "so-leitor: 1",
+        "botao-ocupado: 0",
+        "botao-link: 0",
+        "aviso-p: 0"
+      ],
+      "ms": 16364,
+      "tentativa": 1
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- src/composables/os src/componentes/os",
+      "codigo": 0,
+      "linhas": [
+        "",
+        "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m37 passed\u001b[39m\u001b[22m\u001b[90m (37)\u001b[39m",
+        "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m425 passed\u001b[39m\u001b[22m\u001b[90m (425)\u001b[39m",
+        "\u001b[2m   Start at \u001b[22m 11:09:32",
+        "\u001b[2m   Duration \u001b[22m 36.20s\u001b[2m (tests 46%, environment 23%, import 18%, worker 10%, transform 3%)\u001b[22m",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/componentes/os/TabelaItensOs.test.ts\u001b[2m > \u001b[22m\u001b[2mTabelaItensOs\u001b[2m > \u001b[22m\u001b[2mdata-testid: os-nova-cliente-busca, os-nova-cliente-sugestao, os-nova-loja, os-nova-criar, os-peca-busca, os-peca-sugestao aparecem no DOM renderizado",
+        "\u001b[22m\u001b[39m[Vue warn]: Extraneous non-props attributes (clienteNovo) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes. ",
+        "  at <SecaoCliente modoCliente=\"existente\" onUpdate:modoCliente=fn<onUpdate:modoCliente> usarEnderecoNovo=false  ... > ",
+        "  at <VTUROOT>",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/componentes/os/TabelaItensOs.test.ts\u001b[2m > \u001b[22m\u001b[2mTabelaItensOs\u001b[2m > \u001b[22m\u001b[2mdata-testid: os-nova-cliente-busca, os-nova-cliente-sugestao, os-nova-loja, os-nova-criar, os-peca-busca, os-peca-sugestao aparecem no DOM renderizado",
+        "\u001b[22m\u001b[39m[Vue warn]: Extraneous non-props attributes (clienteNovo) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes. ",
+        "  at <SecaoCliente modoCliente=\"existente\" onUpdate:modoCliente=fn<onUpdate:modoCliente> usarEnderecoNovo=false  ... > ",
+        "  at <VTUROOT>",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/componentes/os/TabelaItensOs.test.ts\u001b[2m > \u001b[22m\u001b[2mTabelaItensOs\u001b[2m > \u001b[22m\u001b[2mao editar uma OS existente, não aparece a marca \"Principal\" e a seleção não muda",
+        "\u001b[22m\u001b[39m[Vue warn]: Extraneous non-props attributes (clienteNovo) were passed to component but could not be automatically inherited because component renders fragment or text or teleport root nodes. ",
+        "  at <SecaoCliente modoCliente=\"existente\" onUpdate:modoCliente=fn<onUpdate:modoCliente> usarEnderecoNovo=false  ... > ",
+        "  at <VTUROOT>"
+      ],
+      "ms": 41938,
+      "area": "os",
+      "tentativa": 1
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- Cliente useBuscaRemota",
+      "codigo": 0,
+      "linhas": [
+        " \u001b[32m✓\u001b[39m src/composables/os/useEdicaoDoCliente.test.ts \u001b[2m(\u001b[22m\u001b[2m14 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 100\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/composables/os/useClienteDaOs.test.ts \u001b[2m(\u001b[22m\u001b[2m37 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 375\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/composables/os/useEnderecoDoCliente.test.ts \u001b[2m(\u001b[22m\u001b[2m16 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 73\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/componentes/ClienteResumo.test.ts \u001b[2m(\u001b[22m\u001b[2m6 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 110\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/util/projetosDoCliente.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 16\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/composables/useBuscaRemota.test.ts \u001b[2m(\u001b[22m\u001b[2m3 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 31\u001b[2mms\u001b[22m\u001b[39m",
+        "",
+        "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m9 passed\u001b[39m\u001b[22m\u001b[90m (9)\u001b[39m",
+        "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m208 passed\u001b[39m\u001b[22m\u001b[90m (208)\u001b[39m",
+        "\u001b[2m   Start at \u001b[22m 11:10:12",
+        "\u001b[2m   Duration \u001b[22m 23.76s\u001b[2m (tests 61%, environment 22%, worker 8%, import 7%, transform 2%)\u001b[22m",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/composables/useBuscaRemota.test.ts\u001b[2m > \u001b[22m\u001b[2museBuscaRemota\u001b[2m > \u001b[22m\u001b[2msó a última busca escreve o resultado",
+        "\u001b[22m\u001b[39m[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/composables/useBuscaRemota.test.ts\u001b[2m > \u001b[22m\u001b[2museBuscaRemota\u001b[2m > \u001b[22m\u001b[2mfalha é distinta de \"sem resultados\"",
+        "\u001b[22m\u001b[39m[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with.",
+        "",
+        "\u001b[90mstderr\u001b[2m | src/composables/useBuscaRemota.test.ts\u001b[2m > \u001b[22m\u001b[2museBuscaRemota\u001b[2m > \u001b[22m\u001b[2mfalha é distinta de \"sem resultados\"",
+        "\u001b[22m\u001b[39m[Vue warn] onScopeDispose() is called when there is no active effect scope to be associated with."
+      ],
+      "ms": 27482,
+      "area": "cliente",
+      "tentativa": 1
+    },
+    {
+      "comando": "docker run --rm -u 1000:1000 -e HOME=/home/jean/.docker-home-ctrle7 -v /home/jean/.docker-home-ctrle7:/home/jean/.docker-home-ctrle7 -v /home/jean/projetos/rein/Ctrle7Web:/home/jean/projetos/rein/Ctrle7Web -w /home/jean/projetos/rein/Ctrle7Web ctrle7-node24-test:latest npm test -- src/api",
+      "codigo": 0,
+      "linhas": [
+        "> vitest run src/api",
+        "",
+        "",
+        "\u001b[1m\u001b[30m\u001b[46m RUN \u001b[49m\u001b[39m\u001b[22m \u001b[36mv5.0.1 \u001b[39m\u001b[90m/home/jean/projetos/rein/Ctrle7Web\u001b[39m",
+        "",
+        " \u001b[32m✓\u001b[39m src/api/tiposOs.test.ts \u001b[2m(\u001b[22m\u001b[2m5 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[33m 312\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/os.test.ts \u001b[2m(\u001b[22m\u001b[2m1 test\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 72\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/contrato.test.ts \u001b[2m(\u001b[22m\u001b[2m60 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 144\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/http.test.ts \u001b[2m(\u001b[22m\u001b[2m20 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 236\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/ctrleMenu.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 39\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/catalogo.busca.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 35\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/atividades.test.ts \u001b[2m(\u001b[22m\u001b[2m4 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 48\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/publico.test.ts \u001b[2m(\u001b[22m\u001b[2m6 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 65\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/anexos.test.ts \u001b[2m(\u001b[22m\u001b[2m3 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 75\u001b[2mms\u001b[22m\u001b[39m",
+        " \u001b[32m✓\u001b[39m src/api/versao.test.ts \u001b[2m(\u001b[22m\u001b[2m3 tests\u001b[22m\u001b[2m)\u001b[22m\u001b[32m 85\u001b[2mms\u001b[22m\u001b[39m",
+        "",
+        "\u001b[2m Test Files \u001b[22m \u001b[1m\u001b[32m10 passed\u001b[39m\u001b[22m\u001b[90m (10)\u001b[39m",
+        "\u001b[2m      Tests \u001b[22m \u001b[1m\u001b[32m110 passed\u001b[39m\u001b[22m\u001b[90m (110)\u001b[39m",
+        "\u001b[2m   Start at \u001b[22m 11:10:40",
+        "\u001b[2m   Duration \u001b[22m 8.10s\u001b[2m (environment 46%, worker 20%, import 18%, tests 15%, transform 1%)\u001b[22m"
+      ],
+      "ms": 11718,
+      "area": "chamadas-da-api",
+      "tentativa": 1
+    }
+  ]
+}

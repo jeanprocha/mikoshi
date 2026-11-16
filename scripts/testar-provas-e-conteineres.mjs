@@ -179,7 +179,7 @@ console.log('\n6. a costura com ponte-trabalho.mjs (SDK falso + docker falso)')
 {
   const ponte = join(dir, 'ponte')
   mkdirSync(join(ponte, 'node_modules', '@anthropic-ai', 'claude-agent-sdk'), { recursive: true })
-  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs']) copyFileSync(join(raiz, 'ponte', f), join(ponte, f))
+  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs', 'custo-da-sessao.mjs']) copyFileSync(join(raiz, 'ponte', f), join(ponte, f))
   // O módulo da ponte, com o `docker` trocado pelo falso (lido de um arquivo de estado). Tudo mais é o código de verdade.
   const real = pathToFileURL(resolve('ponte/provas-e-conteineres.mjs')).href
   writeFileSync(

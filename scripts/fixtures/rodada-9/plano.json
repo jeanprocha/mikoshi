@@ -1,0 +1,272 @@
+{
+  "fases": [
+    {
+      "numero": 1,
+      "nome": "Corpos da prova da porta no teste05",
+      "atende": [],
+      "depende": [],
+      "teste": "ls provas/porta-obs mostra os 5 .json e o LEIA.md; para cada .json, php -r 'var_dump(json_decode(file_get_contents($argv[1]),true)!==null);' <arquivo> imprime bool(true); put2-*.json não têm a chave obs (grep -c '\"obs\"' dá 0); os demais campos são idênticos ao corpo-put-cliente-J.json do kit (diff mostra só as linhas de obs/obsfiscal).",
+      "origem": "plano",
+      "padroes": [
+        "nenhum: só arquivos de prova na pasta da atividade, sem código de repositório"
+      ],
+      "testeDecidido": {
+        "arquivo": "provas/porta-obs",
+        "caso": "5 corpos json válidos e LEIA.md; put2 sem a chave obs",
+        "situacao": "sem-teste",
+        "redundancia": "Fase só cria arquivos de prova na pasta da atividade; não há teste de repositório a escrever nem repetir.",
+        "comando": "ls provas/porta-obs",
+        "em": "2026-11-16T11:05:07.587Z",
+        "tentativa": 1
+      }
+    },
+    {
+      "numero": 2,
+      "nome": "Provar no teste05 a forma de gravar a observação",
+      "atende": [
+        "C7"
+      ],
+      "depende": [
+        1
+      ],
+      "teste": "Passou: depois do passo 3 (ou 4), o SELECT mostra obs com o texto codificado igual ao esperado, obsfiscal igual à do ANTES (NULL) ou '' com isso registrado, e todas as outras colunas do SELECT idênticas ao ANTES; depois do passo 6, a linha inteira igual à do ANTES. Falhou: obs vazio, obsfiscal com texto depois do put2, ou qualquer coluna vizinha diferente.",
+      "origem": "plano"
+    },
+    {
+      "numero": 3,
+      "nome": "Api: observacao lida, validada e gravada no Ctrl-e",
+      "atende": [
+        "C5",
+        "C6",
+        "C7",
+        "C8"
+      ],
+      "depende": [
+        2
+      ],
+      "teste": "php artisan test --filter=Cliente e --testsuite=Contrato verdes, com os casos novos: PUT {observacao: 'Atenção: portão \"azul\"'} → dois PUTs ao legado, o 1º com obs e obsfiscal iguais ao texto, o 2º sem obs e com obsfiscal da variante; resposta 200 com observacao decodificada. PUT com 501 caracteres → 422 errors.observacao 'passa do limite de 500', nenhuma chamada ao legado (Http::assertNothingSent no PUT). PUT com '?' → 422 errors.observacao, nada enviado. Cliente com obsfiscal 'X' no cabeçalho → 422 com a mensagem da fiscal, nenhum PUT. PUT só com email_fiscal → um PUT só, sem obs nem obsfiscal no corpo. outros com 'obs' ou 'OBSFISCAL' → 422. 2º PUT falha → 502 com a mensagem. POST com observacao → POST com obs/obsfiscal + PUT de limpeza; POST sem observacao → nenhum PUT. Cabeçalho com obs 'S&atilde;o Jos&eacute;' → observacao 'São José'; obs '' → null. GET /clientes/{id} e a OS trazem observacao do espelho.",
+      "origem": "plano",
+      "comoProvar": "No preview da atividade, entre pelo login preview (a sessão do Suporte, id 1). Cliente de teste QA SOBRAS 7.5 J (codcadgeral 31625, sem observação fiscal); o id do C7 sai da busca de cliente.\nensaio: GET clientes/31625/cabecalho → 200\n1. PUT /api/v1/clientes/{id} com {\"observacao\":\"Atenção: portão \\\"azul\\\" d'água\"} → 200 e data.observacao igual ao texto; GET /api/v1/clientes/{id} e GET /api/v1/clientes/{id}/cabecalho trazem observacao igual.\n2. PUT com observacao de 501 letras → 422 com errors.observacao 'A observação passa do limite de 500 caracteres.'; o GET do cabeçalho segue com o texto do passo 1.\n3. Cliente QA OBS C7 20261115D (31626, com observação fiscal): PUT com observacao 'x' → 422 com a mensagem da observação fiscal; nada muda.\n4. No banco do teste05 (consultar_ambiente, homologacao): SELECT obs, obsfiscal FROM cadgeral WHERE codcadgeral = 31625 → obs com o texto em entidades e obsfiscal NULL.\n5. PUT com observacao null → GET devolve observacao null e o SELECT volta a obs '' e obsfiscal NULL (como estava).",
+      "padroes": [
+        "CamposDoCliente.php:24: tabela() é a única fonte da tradução de campo C7 ↔ legado",
+        "docs/.IA/ARMADILHAS.md:615: o Ctrl-e troca obs por obsfiscal ao salvar; nunca mande obs sem obsfiscal",
+        "docs/.IA/ARMADILHAS.md:527: campo do cliente chega à sombra só por inclusão e alteração (como email_fiscal)",
+        "docs/arquitetura/contrato-da-api.md:18: campo novo só sai pelo Resource; sonda-contrato.json acompanha",
+        "checklist review Api item 8: texto novo sem nome de cliente, pessoa, URL ou segredo",
+        "checklist review Api item 13: a regra da fiscal e do limite aparece no caso de uso, não só na doc"
+      ],
+      "testeDecidido": {
+        "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+        "caso": "PUT com observacao grava obs e obsfiscal e depois limpa a fiscal em segundo PUT",
+        "situacao": "novo",
+        "redundancia": "Os testes de cliente (CadastroDoClientePelaApiV1Test, ClienteLegadoCtrleTest, ClienteDetalhePelaApiV1Test) não citam obs/observacao nem fazem dois PUTs; este arquivo novo cobre só o campo novo.",
+        "comando": "php artisan test tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+        "outros": [
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "PUT com 501 caracteres devolve 422 errors.observacao e nada é enviado ao legado"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "PUT com ponto de interrogação devolve 422 errors.observacao e nada é enviado"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "cliente com obsfiscal preenchida devolve 422 com a mensagem da fiscal e nenhum PUT"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "PUT só com email_fiscal faz um PUT sem obs nem obsfiscal"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "outros com obs ou OBSFISCAL devolve 422"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "falha do segundo PUT devolve 502 com a mensagem"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "POST com observacao faz POST com obs e obsfiscal mais PUT de limpeza"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "POST sem observacao não faz PUT de limpeza"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "cabecalho com obs codificada devolve observacao decodificada e obs vazia vira null"
+          },
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "GET do cliente e da OS trazem observacao do espelho"
+          }
+        ],
+        "em": "2026-11-16T11:07:16.860Z",
+        "tentativa": 1
+      }
+    },
+    {
+      "numero": 4,
+      "nome": "Web: campo Observação no formulário do cliente e no card",
+      "atende": [
+        "C1",
+        "C2",
+        "C3",
+        "C4",
+        "C8"
+      ],
+      "depende": [
+        2
+      ],
+      "teste": "npm test -- Cliente src/componentes/os src/api verde, com os casos: digitar 3 letras → contador '3/500'; 501 → contador com a classe de alerta e o texto continua com 501 (sem corte); Salvar com 501 → mensagem do limite no campo e nenhuma chamada a alterarCliente; só a observação mudou → PUT leva só {observacao}; só o e-mail fiscal mudou → PUT sem observacao; apagar a observação → PUT {observacao: null}; 422 com errors.observacao → mensagem no campo; Novo cliente com observação → POST leva observacao; sem observação → POST sem a chave ou null; card com observacao 'a\\nb' → linha Observação mostra as duas linhas; null ou '' → sem a linha.",
+      "origem": "plano",
+      "comoProvar": "No preview da atividade, entre pelo login preview (a sessão do Suporte).\n1. Abrir a OS 24 (rota /os/24) ou outra OS de cliente QA sem observação fiscal: o card Cliente não tem a linha Observação.\n2. Lápis do cliente: depois de E-mail fiscal vem Observação com contador 0/500. Digitar Atenção: portão \"azul\" e salvar: o card mostra o texto igual; reabrir o lápis traz o texto.\n3. No lápis, colar 501 caracteres: contador 501/500 em alerta; Salvar: 'A observação passa do limite de 500 caracteres.' embaixo do campo; fechar sem salvar: o card segue com o texto do passo 2.\n4. Apagar a observação e salvar: a linha some do card (cliente volta como estava).\n5. Nova OS (rota /os/nova) → Novo cliente com nome QA OBS e Observação 'Cliente novo, prédio B': salvar e ver a observação no card.\n6. Lápis: mudar só o E-mail fiscal e salvar: salva como antes.",
+      "padroes": [
+        "FormularioDoCliente.vue:545-552: o campo segue o molde do email_fiscal (erros, obrigatorio, digitar)",
+        "checklist review Web item 11: 422 mostra a message da API no campo",
+        "FormularioDoCliente.test.ts:514: o PUT do lápis leva só o que mudou",
+        "docs/.IA/ARMADILHAS.md:492: campo apagado no formulário não volta ao valor da prop",
+        "ComercialOs.vue:273-278: linha do card com v-if, molde da linha nova"
+      ],
+      "testeDecidido": {
+        "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+        "caso": "digitar 3 letras na Observação mostra o contador 3/500",
+        "situacao": "estendido",
+        "redundancia": "FormularioDoCliente.test.ts cobre e-mail fiscal e o PUT do lápis (:514) mas nenhum caso de observação nem contador; os casos novos são só do campo novo.",
+        "comando": "npm test -- src/componentes/os-nova/FormularioDoCliente.test.ts src/componentes/os/ComercialOs.test.ts",
+        "outros": [
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "501 caracteres põe o contador em alerta e o texto segue com 501"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "Salvar com 501 mostra a mensagem do limite e não chama alterarCliente"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "só a observação mudou: o PUT leva só observacao"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "só o e-mail fiscal mudou: o PUT não leva observacao"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "apagar a observação manda observacao null"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "422 com errors.observacao mostra a mensagem no campo"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "Novo cliente com observação leva observacao no POST"
+          },
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "Novo cliente sem observação não manda observacao com texto"
+          },
+          {
+            "arquivo": "src/componentes/os/ComercialOs.test.ts",
+            "caso": "card com observacao multilinha mostra as duas linhas"
+          },
+          {
+            "arquivo": "src/componentes/os/ComercialOs.test.ts",
+            "caso": "card com observacao null ou vazia não mostra a linha"
+          }
+        ],
+        "em": "2026-11-16T11:07:20.121Z",
+        "tentativa": 1
+      }
+    },
+    {
+      "numero": 5,
+      "nome": "Api: caracterização da OS e espaço não separável",
+      "atende": [
+        "C7"
+      ],
+      "depende": [
+        3
+      ],
+      "teste": "`php artisan test --filter=\"AtividadeEmCamadasCaracterizacao|ObservacaoDoCliente\"` verde, com os casos: NBSP → 422 sem chamada ao legado; texto com \\n → 200 com dois PUTs ao legado.",
+      "origem": "review",
+      "comoProvar": "No preview da atividade, entre pelo login preview (a sessão do Suporte, id 1). Cliente de teste QA SOBRAS 7.5 J (codcadgeral 31625, sem observação fiscal); o id do C7 sai da busca de cliente.\nensaio: GET clientes/31625/cabecalho → 200\n1. PUT /api/v1/clientes/{id} com {\"observacao\":\"Atenção: portão \\\"azul\\\" d'água\"} → 200 e data.observacao igual ao texto; GET /api/v1/clientes/{id} e GET /api/v1/clientes/{id}/cabecalho trazem observacao igual.\n2. PUT com observacao de 501 letras → 422 com errors.observacao 'A observação passa do limite de 500 caracteres.'; o GET do cabeçalho segue com o texto do passo 1.\n3. Cliente QA OBS C7 20261115D (31626, com observação fiscal): PUT com observacao 'x' → 422 com a mensagem da observação fiscal; nada muda.\n4. No banco do teste05 (consultar_ambiente, homologacao): SELECT obs, obsfiscal FROM cadgeral WHERE codcadgeral = 31625 → obs com o texto em entidades e obsfiscal NULL.\n5. PUT com observacao null → GET devolve observacao null e o SELECT volta a obs '' e obsfiscal NULL (como estava).",
+      "padroes": [
+        "docs/.IA/ARMADILHAS.md:615: o Ctrl-e troca obs por obsfiscal e o limpiarCampo apaga o que não está na lista",
+        "como ObservacaoDoClientePelaApiV1Test.php já faz: Http::fake do legado e assertNothingSent na recusa"
+      ],
+      "testeDecidido": {
+        "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+        "caso": "PUT com espaço não separável na observação devolve 422 e nada é enviado",
+        "situacao": "estendido",
+        "redundancia": "O arquivo cobre '?' e 501 caracteres, mas nenhum caso com NBSP nem texto com \\n; o ajuste da chave em AtividadeEmCamadasCaracterizacaoTest.php:414 é asserção a mais num teste existente.",
+        "comando": "php artisan test tests/Feature/ObservacaoDoClientePelaApiV1Test.php tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php",
+        "outros": [
+          {
+            "arquivo": "tests/Feature/ObservacaoDoClientePelaApiV1Test.php",
+            "caso": "PUT com observacao com quebra de linha devolve 200 e dois PUTs ao legado"
+          },
+          {
+            "arquivo": "tests/Feature/AtividadeEmCamadasCaracterizacaoTest.php",
+            "caso": "lista de chaves do cliente da OS inclui observacao",
+            "emCasoExistente": true
+          }
+        ],
+        "em": "2026-11-16T12:01:46.471Z",
+        "tentativa": 1
+      }
+    },
+    {
+      "numero": 6,
+      "nome": "Web: token do contador e mensagem do 502",
+      "atende": [
+        "C3",
+        "C8"
+      ],
+      "depende": [
+        4
+      ],
+      "teste": "`npm test -- src/estilo/tokens.test.ts src/composables/os src/componentes/os-nova` verde, com os casos: 502 com message 'X' → a tela mostra 'X', sem 'Nada foi gravado'; 502 na inclusão → nenhum segundo POST no novo Salvar.",
+      "origem": "review",
+      "comoProvar": "No preview da atividade, entre pelo login preview (a sessão do Suporte).\n1. Abrir a OS 24 (rota /os/24) ou outra OS de cliente QA sem observação fiscal: o card Cliente não tem a linha Observação.\n2. Lápis do cliente: depois de E-mail fiscal vem Observação com contador 0/500. Digitar Atenção: portão \"azul\" e salvar: o card mostra o texto igual; reabrir o lápis traz o texto.\n3. No lápis, colar 501 caracteres: contador 501/500 em alerta; Salvar: 'A observação passa do limite de 500 caracteres.' embaixo do campo; fechar sem salvar: o card segue com o texto do passo 2.\n4. Apagar a observação e salvar: a linha some do card (cliente volta como estava).\n5. Nova OS (rota /os/nova) → Novo cliente com nome QA OBS e Observação 'Cliente novo, prédio B': salvar e ver a observação no card.\n6. Lápis: mudar só o E-mail fiscal e salvar: salva como antes.",
+      "padroes": [
+        "src/estilo/tokens.test.ts:399: todo var(--x) aponta para um token que existe",
+        "checklist review Web item 7: POST com resposta perdida reconcilia antes de nova tentativa",
+        "checklist review Web item 11: a tela mostra a message da API"
+      ],
+      "testeDecidido": {
+        "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+        "caso": "502 no PUT mostra a message da Api e não mostra Nada foi gravado",
+        "situacao": "estendido",
+        "redundancia": "FormularioDoCliente.test.ts tem 422 da observação mas nenhum 502. tokens.test.ts já existe e só precisa ficar verde com o token trocado; roda junto no comando.",
+        "comando": "npm test -- src/estilo/tokens.test.ts src/componentes/os-nova/FormularioDoCliente.test.ts",
+        "outros": [
+          {
+            "arquivo": "src/componentes/os-nova/FormularioDoCliente.test.ts",
+            "caso": "502 na inclusão mostra a message da Api e não deixa novo envio duplicar o cliente"
+          }
+        ],
+        "foraDoPlano": "O plano cita tokens.test.ts, que já existe e só fica verde; o caso novo do 502 mora no teste do formulário, e o comando roda os dois arquivos.",
+        "em": "2026-11-16T12:01:56.243Z",
+        "tentativa": 1
+      }
+    }
+  ],
+  "escopoDeTeste": "Suíte inteira da Ctrle7Api (php artisan test, inclui Contrato e Arquitetura) e do Ctrle7Web (npm test), porque o Jean pediu as duas inteiras com os vermelhos antigos listados. As áreas que a mudança toca são cliente, os e contrato (Api: --filter=Cliente, --filter=Os, --testsuite=Contrato; Web: -- Cliente useBuscaRemota, -- src/componentes/os src/composables/os, -- src/api).",
+  "qa": {
+    "exigida": true,
+    "motivo": "C1, C2, C3, C4, C5, C6 se provam por tela ou API",
+    "modelo": "claude-sonnet-5-5",
+    "motivoDoModelo": "Roteiro em três telas (OS, lápis, Nova OS), massa a criar e devolver, chamadas de API e conferência no banco do teste05 com entidades HTML."
+  },
+  "aprovadoEm": "2026-11-16T11:04:59.731Z",
+  "paralelizavel": [
+    [
+      5,
+      6
+    ]
+  ]
+}

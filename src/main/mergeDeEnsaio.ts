@@ -717,6 +717,8 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
     mkdirSync(copias, { recursive: true })
     mkdirSync(falsa, { recursive: true })
     if (!entrada.repositorios.length) erro('a atividade não tem repositório com branch: nada a mergear')
+    const arquivosDoMerge: Record<string, string[]> = {}
+    const NOVA_LINHA = String.fromCharCode(10)
     for (const repo of entrada.repositorios) {
       if (restante() <= 0) {
         relatorio.tetoEstourado = true
@@ -729,6 +731,10 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
         if (m.ok) {
           mapaDeCopias[repo.nome] = pastaDaCopia
           mapaDeClones[repo.nome] = repo.pasta
+          // 16/11 (rodada 9, item 8): o que o merge muda, para o ensaio publicar só o que o merge de verdade publicaria (a mesma regra do cartão).
+          const daBase = git(repo.pasta, ['diff', '--name-only', `refs/heads/${m.base}...refs/heads/${m.branch}`])
+          const d = daBase.ok ? daBase : git(repo.pasta, ['diff', '--name-only', `refs/remotes/origin/${m.base}...refs/heads/${m.branch}`])
+          if (d.ok) arquivosDoMerge[repo.nome] = d.saida.split(NOVA_LINHA).map((l) => l.trim()).filter(Boolean)
         }
       } catch (err) {
         relatorio.merge.repositorios.push({ nome: repo.nome, base: repo.base ?? null, branch: repo.branch, sha: null, ok: false, motivo: String((err as Error)?.message ?? err).slice(0, 400), ms: 0 })
@@ -740,7 +746,7 @@ export async function rodarMergeDeEnsaio(entrada: EntradaDoEnsaio): Promise<Rela
 
     if (relatorio.merge.ok && !relatorio.tetoEstourado) {
       // 2. a publicação de ensaio, contra a homologação falsa
-      const mergeados: RepositorioMergeado[] = relatorio.merge.repositorios.map((r) => ({ repositorio: r.nome, base: r.base ?? '', sha: r.sha ?? '' }))
+      const mergeados: RepositorioMergeado[] = relatorio.merge.repositorios.map((r) => ({ repositorio: r.nome, base: r.base ?? '', sha: r.sha ?? '', ...(arquivosDoMerge[r.nome]?.length ? { arquivos: arquivosDoMerge[r.nome] } : {}) }))
       let alvos: PublicacaoDaHomologacao[] = []
       try {
         alvos = entrada.publicacoes(mergeados)

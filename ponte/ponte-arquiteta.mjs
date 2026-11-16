@@ -45,6 +45,7 @@ import { iniciarDocumentador } from './documentador.mjs'
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
 import { abrirIndice, projetarEvento } from './indice.mjs'
+import { medidorDaPonte } from './custo-da-sessao.mjs'
 import { criarOuvinteDoJuiz, expandirHome as expandirHomeDaRegua, iniciarJuiz, textoDoJuizParaRegua } from './juiz.mjs'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-trabalho.mjs` (ver o comentário do módulo).
@@ -3218,6 +3219,8 @@ const [, , modeloArg, sessaoArg, chaveArg] = process.argv
 
 const BASE = join(process.env.HOME || '', 'mikoshi-ponte')
 const SESSOES = join(BASE, 'sessoes')
+// 16/11 (rodada 9, item 9): `total_cost_usd` de sessão retomada já traz o gasto de antes; o custo de cada perna é o total MENOS o último total da sessão.
+const medidorDeCusto = medidorDaPonte(SESSOES)
 const ARQUIVO_INTERROMPER = join(SESSOES, `${chaveArg}.interromper`)
 const ARQUIVO_PERGUNTA = join(SESSOES, `${chaveArg}.pergunta.json`)
 const ARQUIVO_RESPOSTA = join(SESSOES, `${chaveArg}.resposta.json`)
@@ -5226,6 +5229,8 @@ ${lancado}` : abertura
   // de a segunda sobrescrever. Sem isto, `turno-fim` mentiria pra baixo toda
   // vez que a troca acontecesse.
   let custoUsd = 0
+  /** 16/11 (rodada 9, item 9): o `total_cost_usd` BRUTO da última perna (a medição confere o custo da chamada contra ele). */
+  let custoAcumuladoDaSessao = 0
   let resultadoTexto = ''
   let subtype = 'success'
   let textosViraramPergunta = 0
@@ -5321,6 +5326,8 @@ ${lancado}` : abertura
       }
     })
 
+    const resumeDaChamada = resumeCorrente
+    const eraFork = forkCorrente
     forkCorrente = false
     let trocouNestaPerna = false
     let abrindoSessaoNova = false
@@ -5512,7 +5519,12 @@ ${lancado}` : abertura
           subtype = msg.subtype
           resultadoTexto =
             msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
-          custoUsd += msg.total_cost_usd ?? 0
+          // O fork nasce com o gasto da Arquiteta, que não é custo do techlead; o resto é total menos o último visto da mesma sessão.
+          if (eraFork && resumeDaChamada && msg.session_id) medidorDeCusto.herdar(resumeDaChamada, msg.session_id)
+          const daChamada = medidorDeCusto.custoDaChamada(msg.session_id ?? sessionId, msg.total_cost_usd, msg.subtype)
+          custoUsd += daChamada.custo
+          custoAcumuladoDaSessao = daChamada.bruto
+          if (daChamada.aviso) enviar({ event: 'custo-da-sessao', aviso: daChamada.aviso, sessionId: msg.session_id ?? sessionId, custoAcumuladoDaSessao: daChamada.bruto })
           sessionId = msg.session_id ?? sessionId
         }
 
@@ -5774,7 +5786,7 @@ ${lancado}` : abertura
   // custos.ts). A divergência é informação para calibrar a tabela, não
   // defeito para caçar aqui.
   descarregarPrompts() // item 19: a perna que abriu sem atividade (e a abriu depois) ainda tem o prompt em memória
-  enviar({ event: 'turno-fim', sessionId, custoUsd, resultado: resultadoTexto, subtype })
+  enviar({ event: 'turno-fim', sessionId, custoUsd, custoAcumuladoDaSessao, resultado: resultadoTexto, subtype })
   // 02/11 (testes por etapa): a rodada que termina SEM ter aberto a atividade (a PO concluiu que o pedido já estava feito) não chegava
   // ao fim da rodada — nada na régua, e quem esperava a medição esperava para sempre. Fica o registro do desfecho, com a fala final.
   if (testeDaSessao?.regua) {

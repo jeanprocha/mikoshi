@@ -50,7 +50,7 @@ import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { criarSuiteDaArvore } from './suiteDaArvore'
-import { lembrarMedidasDaVerificacao } from './medidasDaVerificacao'
+import { areaCortadaNoRegistro, lembrarMedidasDaVerificacao, medidasDoProjeto } from './medidasDaVerificacao'
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
@@ -76,7 +76,7 @@ import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaS
 import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
 import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
-import { faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { publicacoesDispensadasDoMerge, type RepositorioMergeado, ambienteTemQuemUse, ESPERA_DO_AMBIENTE_MS, motivoDaQueda, faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -155,7 +155,6 @@ import {
   arquivosTocadosNaFase,
   blocoDePadroesEVerificacaoParaODev,
   checagensEstaticasRapidas,
-  medidasDaUltimaVerificacao,
   testesRapidosDaFase,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
@@ -208,6 +207,7 @@ import {
   problemaDosPadroes,
   registrarAchado,
   rodarVerificacoes,
+  textoDoComandoCortado,
   areasDaFaseParaRodar,
   arquivosMudadosEntreFotos,
   resumirRelatoDoDev,
@@ -2107,7 +2107,8 @@ function executarBruto(
 function rodarVerificacoesDoProjeto(pasta: string, comandos: readonly string[]): Promise<ResultadoDeVerificacao[]> {
   return rodarVerificacoes(comandos, async (comando) => {
     const r = await executarBruto(pasta, comando, TETOS_DOS_AGENTES.tempoDaVerificacaoMs, true)
-    return r.estourou ? { ...r, saida: `${r.saida}\n(o comando excedeu ${TETOS_DOS_AGENTES.tempoDaVerificacaoMs / 1000} s e foi interrompido)` } : r
+    // 16/11 (rodada 9, item 3): cortado nos 120 s = SEM VEREDITO (`estourou`), não vermelho: o que veio antes do corte não entra na comparação.
+    return r.estourou ? { ...r, saida: `${r.saida}\n(${textoDoComandoCortado(TETOS_DOS_AGENTES.tempoDaVerificacaoMs)}; o comando foi interrompido)` } : r
   })
 }
 
@@ -2115,9 +2116,36 @@ function rodarVerificacoesDoProjeto(pasta: string, comandos: readonly string[]):
  * 15/11 (C1; avaliação de 14/11, 4.2): roda as ÁREAS do mapa de testes que casam com os arquivos da fase, pelo mesmo mecanismo e
  * com o mesmo teto por comando da verificação do projeto. O resultado leva `area` (e `vermelhos`, por nome) para a comparação com a base.
  */
-async function rodarAreasDoMapa(pasta: string, areas: readonly AreaParaRodar[]): Promise<ResultadoDeVerificacao[]> {
-  const medidas = await rodarVerificacoesDoProjeto(pasta, areas.map((a) => a.comando))
-  return medidas.map((m, i) => ({ ...m, area: areas[i].area }))
+export async function rodarAreasDoMapa(
+  pasta: string,
+  areas: readonly AreaParaRodar[],
+  /** 16/11 (rodada 9, item 3): o registro do projeto; sem ele, toda área roda (o que os testes antigos esperam). */
+  registro?: { home: string; apelido: string; repositorio: string; atividade?: string }
+): Promise<ResultadoDeVerificacao[]> {
+  const conhecidas = registro ? medidasDoProjeto(registro.home, registro.apelido, registro.repositorio) : new Map()
+  // Área cuja última medida foi cortada no teto NÃO roda na verificação da fase (240 s por fase por uma comparação cega: o `os` da Api na rodada 9);
+  // fica para a suíte inteira do review. Depois de 7 dias sem medida nova ela tenta uma vez.
+  const pulada = (a: AreaParaRodar): boolean => areaCortadaNoRegistro(conhecidas.get(a.comando))
+  const aRodar = areas.filter((a) => !pulada(a))
+  const medidas = await rodarVerificacoesDoProjeto(pasta, aRodar.map((a) => a.comando))
+  const medidaDe = new Map(aRodar.map((a, i) => [a.comando, { ...medidas[i], area: a.area }]))
+  // Cortou agora: o registro lembra JÁ (e não só no fim da verificação), para o "depois" da mesma fase pular a área em vez de gastar mais 120 s.
+  if (registro) {
+    const cortadas = [...medidaDe.values()].filter((m) => m.estourou)
+    if (cortadas.length) lembrarMedidasDaVerificacao(registro.home, registro.apelido, registro.repositorio, cortadas, registro.atividade)
+  }
+  return areas.map((a) =>
+    pulada(a)
+      ? {
+          comando: a.comando,
+          codigo: 0,
+          linhas: [`área ${a.area}: leva mais que o teto (${TETOS_DOS_AGENTES.tempoDaVerificacaoMs / 1000} s); fica para a suíte inteira do review`],
+          area: a.area,
+          estourou: true,
+          pulada: true
+        }
+      : (medidaDe.get(a.comando) as ResultadoDeVerificacao)
+  )
 }
 
 /**
@@ -6457,7 +6485,7 @@ async function derrubarVpnDaAtividade(opts: OpcoesArquiteta): Promise<void> {
  * e devolve a linha do cartão — o link, ou por que não subiu. Sem
  * `preview.json` no projeto, nada (a linha some). Nunca impede o merge.
  */
-async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<string> {
+export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, esperaDoAmbienteMs?: number): Promise<string> {
   let config: ReturnType<typeof lerConfigPreview>
   try {
     config = lerConfigPreview(opts.projeto.pasta)
@@ -6465,6 +6493,12 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
     return `\n\n**Preview:** não subiu — ${String(err)}`
   }
   if (!config) return ''
+  // 16/11 (rodada 9, item 7a): atividade sem quem use o ambiente (só documentação) tira o cartão do merge SEM subir nem esperar nada: o cartão da atividade real
+  // de documentação esperou 10 min (a subida do cartão derrubou o pré-aquecimento e refez o banco do zero) por um preview de texto.
+  if (config.ambienteDaAtividade?.repositorios.length) {
+    const semUso = ambienteDaAtividadeTemQuemUse(opts, a)
+    if (!semUso.usa) return `\n\n**Preview:** ${semUso.motivo}.`
+  }
   // 10/11: com a homologação já no código final desta atividade, o preview (341 s a cada cartão) não mostra nada que ela não mostre.
   if (opts.base) {
     let entradas: EntradaDoIndice[] = []
@@ -6478,9 +6512,14 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
   }
   // 15/11 (ambiente por atividade): com o ambiente da atividade de pé, o cartão do merge usa ELE — varrer e subir de novo derrubaria o que a QA provou.
   if (config.ambienteDaAtividade?.repositorios.length) {
-    await esperarAmbiente(a.pasta)
+    const espera = await esperarAmbiente(a.pasta, esperaDoAmbienteMs ? { tetoMs: esperaDoAmbienteMs } : {})
     const noAr = previewDePe(a.pasta)
     if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') return `\n\n**Preview:** [abrir o sistema desta branch](${urlDoPreviewParaOCartao(noAr.url)}) — pelo túnel da plataforma; cai quando você responder.`
+    // 16/11 (rodada 9, itens 7a e 7b): o ambiente ainda MONTA (a primeira subida, com a cópia do banco, passa dos 150 s de espera): o cartão sai sem o link e diz o
+    // motivo. NÃO varre nem sobe outro: foi o que derrubou o pré-aquecimento a 6 min de dump e refez tudo do zero (13:37:30Z), com o cartão preso 10 min.
+    if (espera.esgotou) {
+      return `\n\n**Preview:** o ambiente da atividade ainda está sendo montado (${lerRegistroDoAmbiente(a.pasta)?.estado ?? 'subindo'}; a primeira subida monta a cópia do banco e passa dos ${Math.round(ESPERA_DO_AMBIENTE_MS / 1000)} s que o cartão espera) — sem o link por ora; a plataforma não o derruba nem sobe outro.`
+    }
   }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return `\n\n**Preview:** não subiu — o repositório "${config.repositorio}" do preview.json não existe neste projeto`
@@ -6488,8 +6527,8 @@ async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade): Promise<st
   const refs: Record<string, string> = ehMultiRepo(opts.projeto)
     ? Object.fromEntries((opts.projeto.repositorios ?? []).map((r) => [r.nome, a.branches?.[r.nome] ?? baseDoRepositorio(a, r) ?? 'HEAD']))
     : { [basename(opts.projeto.pasta)]: a.branch ?? 'HEAD' }
-  // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes.
-  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido)
+  // Um preview por projeto: o que sobrou de outra atividade ou sessão cai antes (a desta atividade fica: é do ciclo do ambiente dela).
+  await varrerPreviews(join(opts.home, 'atividades'), opts.projeto.apelido, basename(a.pasta))
   const semVpn = await garantirVpnDoPreview(opts, config)
   if (semVpn) return `\n\n**Preview:** não subiu — ${semVpn}`
   const r = await subirPreview({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, refs })
@@ -6703,17 +6742,38 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
 }
 
 /**
+ * 16/11 (rodada 9, item 7): o plano desta atividade tem quem use o ambiente (fase de repositório coberto que não é só texto, fase de ambiente, ou QA com
+ * critério de tela ou API)? Vale para os três pontos que o sobem: o pré-aquecimento do ok do plano, o reinício da entrega à QA e o preview do cartão do merge.
+ */
+export function ambienteDaAtividadeTemQuemUse(opts: OpcoesArquiteta, a: Atividade): ReturnType<typeof ambienteTemQuemUse> {
+  let provaPor: string[] = []
+  try {
+    const sj = lerSpec(a.pasta)
+    if (sj.ok && sj.valor) provaPor = sj.valor.criterios.map((c) => c.provaPor)
+  } catch {
+    provaPor = []
+  }
+  return ambienteTemQuemUse({ fases: a.fases, cobertura: coberturaDoAmbienteDe(opts), qaExigida: a.qa?.exigida === true, provaPorDosCriterios: provaPor })
+}
+
+/**
  * 15/11 (rodada 2 da REIN, item 2): no ok do plano o ambiente sobe em segundo plano com a árvore de agora (a base). A 1ª subida levou 308 s
  * (dump do banco + build) contra 35 s do reinício com a cópia reaproveitada; assim a fase de código ok depois disso faz reinício, não subida do
  * zero. Não bloqueia nada: falha vira só o registro `caiu` (com o motivo) e um evento no diário. Projeto sem `ambienteDaAtividade` não faz nada.
  */
-function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade): void {
+export function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade): void {
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
+    // 16/11 (rodada 9, item 7): plano sem quem use o ambiente não o pré-aquece (a atividade de documentação gastou 6 min de dump à toa).
+    if (!ambienteDaAtividadeTemQuemUse(opts, a).usa) return
     void ambienteDaSessao(opts)
       .subirAgora(a)
-      .then((r) => opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(r.ok ? {} : { motivo: r.motivo.slice(0, 200) }) }))
+      .then((r) => {
+        // A parada que a própria plataforma pediu não é falha do ambiente: o motivo diz isso.
+        const queda = r.ok ? null : motivoDaQueda(r.motivo)
+        opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(queda ? { motivo: queda.motivo.slice(0, 260), ...(queda.paradaPelaPlataforma ? { paradaPelaPlataforma: true } : {}) } : {}) })
+      })
       .catch(() => {})
   } catch {
     // o ambiente é conforto: nunca derruba o ok do plano
@@ -6721,12 +6781,13 @@ function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade): voi
 }
 
 /** Entrega à QA: o ambiente reinicia no código final (e grava a foto dele) quando o projeto declarou o ambiente e a atividade tocou um repositório coberto. */
-function reiniciarAmbienteNaEntregaAQa(opts: OpcoesArquiteta, a: Atividade): void {
+export function reiniciarAmbienteNaEntregaAQa(opts: OpcoesArquiteta, a: Atividade): void {
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
     const tocados = ehMultiRepo(opts.projeto) ? repositoriosDoDiff(opts, a).map((r) => r.nome) : [basename(opts.projeto.pasta)]
     if (!faseTocaRepositorioCoberto(cobertos, undefined, tocados)) return
+    if (!ambienteDaAtividadeTemQuemUse(opts, a).usa) return
     ambienteDaSessao(opts).aoEntregarParaQa(a)
   } catch {
     // idem
@@ -7110,22 +7171,33 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
   }
 }
 
-function iniciarSuitesInteiras(
-  opts: OpcoesArquiteta,
-  atividades: AtividadeService,
-  a: Atividade
-): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null }>> {
+/**
+ * Os repositórios cuja suíte inteira a plataforma roda (e mede) em paralelo ao review final: os de fase com código e comando de suíte
+ * declarado. 16/11 (rodada 9 da REIN, item 1): o pedido ao revisor precisa saber isto ANTES de a suíte começar, para dizer a ele que não
+ * a rode; por isso a decisão mora aqui e serve aos dois.
+ */
+export function reposDaSuiteEmParaleloAoReview(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade): Array<{ nome: string; comando: string; pasta: string }> {
   const comCodigo = a.fases.filter(
     (f) => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && (f.arquivosTocados?.length ?? 0) > 0 && !(f.arquivosTocados ?? []).every(ehDocumentacaoDeFase)
   )
   const repos = [...new Set(comCodigo.map((f) => f.repositorio ?? ''))]
   return repos.flatMap((nome) => {
     const repo = nome ? repositorioPorNome(opts.projeto, nome) : null
-    const comando = comandosDeTesteDaAtividade(opts, atividades, repo?.pasta ?? opts.projeto.pasta)[0]
-    if (!comando) return []
+    const pasta = repo?.pasta ?? opts.projeto.pasta
+    const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
+    return comando ? [{ nome, comando, pasta }] : []
+  })
+}
+
+function iniciarSuitesInteiras(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade
+): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null }>> {
+  return reposDaSuiteEmParaleloAoReview(opts, atividades, a).flatMap(({ nome, comando, pasta }) => {
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
     return [
-      rodarSuiteDaArvore(a.slug, repo?.pasta ?? opts.projeto.pasta, comando).then(({ saida, codigo, ms }) => ({
+      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms }) => ({
         repositorio: nome,
         comando,
         codigo,
@@ -7293,7 +7365,8 @@ async function mergeComOkDoJean(
       const ficha = fichaDoAmbiente(opts, p.ambiente)
       return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
     }),
-    depoisDoMerge.length > 0
+    depoisDoMerge.length > 0,
+    publicacoesDispensadasDoCartao(opts, plano.alvos)
   )
   const blocoNoAr = noArNosAmbientesDeTeste(opts, atividades, a, plano.alvos.map((m) => m.base), aPublicarNaHomologacao.map((p) => p.ambiente))
   // 11/11 (F4): a suíte vermelha aceita sozinha (os vermelhos que o Jean já tinha aceitado) aparece no cartão, para ele ver o que passou.
@@ -7413,7 +7486,34 @@ function publicacoesDaHomologacaoDoMerge(opts: OpcoesArquiteta, alvos: readonly 
   const cobertura = coberturaDoAmbienteDe(opts)
   if (!cobertura) return []
   try {
-    return publicacoesDepoisDoMerge(alvos.map((m) => ({ repositorio: m.nome, base: m.base, sha: m.sha })), cobertura.cobertos, lerAmbientes(opts.projeto.pasta))
+    return publicacoesDepoisDoMerge(mergeadosDosAlvos(alvos), cobertura.cobertos, lerAmbientes(opts.projeto.pasta))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 16/11 (rodada 9, item 8): o que o merge de cada alvo muda (o diff da branch contra a base), para a publicação saber que repositório precisa dela. O merge que a
+ * plataforma faz já traz a lista; no do Jean (PR), vem do git. Sem como ler, o alvo vai sem a lista e é publicado como antes.
+ */
+const NOVA_LINHA = String.fromCharCode(10)
+function mergeadosDosAlvos(alvos: readonly AlvoDoMerge[]): RepositorioMergeado[] {
+  return alvos.map((m) => {
+    let arquivos: string[] | undefined = m.pelaPlataforma?.arquivos
+    if (!arquivos?.length) {
+      const r = git(m.pasta, ['diff', '--name-only', `origin/${m.base}...${m.sha}`])
+      arquivos = r.ok ? r.saida.split(NOVA_LINHA).map((l) => l.trim()).filter(Boolean) : undefined
+    }
+    return { repositorio: m.nome, base: m.base, sha: m.sha, ...(arquivos?.length ? { arquivos } : {}) }
+  })
+}
+
+/** 16/11 (rodada 9, item 8): o que a receita NÃO publica neste merge, com o porquê (o cartão diz "nada a publicar" ou qual ficou de fora). */
+function publicacoesDispensadasDoCartao(opts: OpcoesArquiteta, alvos: readonly AlvoDoMerge[]): ReturnType<typeof publicacoesDispensadasDoMerge> {
+  const cobertura = coberturaDoAmbienteDe(opts)
+  if (!cobertura) return []
+  try {
+    return publicacoesDispensadasDoMerge(mergeadosDosAlvos(alvos), cobertura.cobertos, lerAmbientes(opts.projeto.pasta))
   } catch {
     return []
   }
@@ -8684,7 +8784,9 @@ export function criarFerramentasArquiteta(
       const semMapa = !Object.keys(mapa).length
       return { nome: r.nome, pasta: r.pasta, arquivos: r.arquivos, semMapa, areas: semMapa ? [] : areasDoMapaParaArquivos(mapa, r.arquivos) }
     })
-    return pedidoDeTestesPorArea(entradas, a.escopoDeTeste)
+    // 16/11 (rodada 9, item 1): a suíte inteira que a plataforma mede em paralelo ao review final NÃO é pedida ao revisor.
+    const emParalelo = reposDaSuiteEmParaleloAoReview(opts, atividades, a).map((r) => r.nome)
+    return pedidoDeTestesPorArea(entradas, a.escopoDeTeste, emParalelo)
   }
 
   /** Item 6: as verificações que o `CLAUDE.md` de cada repositório exige para os tipos de arquivo que o diff da atividade mudou. */
@@ -8959,6 +9061,13 @@ export function criarFerramentasArquiteta(
   const ganchosDeJulgamento = (jaExistia: boolean | undefined): GanchosDoJulgamento => ({
     // 14/11 (ponto 5): os testes da área da próxima fase vão na resposta do julgamento (`testesDaAreaDaFase` é definida logo abaixo).
     testesDaArea: (fase) => testesDaAreaDaFase(fase),
+    // 16/11 (rodada 9, itens 6 e 6b): onde procurar o caminho relativo de `arquivos_mudados` (repositório da fase, pasta da atividade, nome do repositório na frente).
+    pastasParaArquivosMudados: (fase) => ({
+      ...(fase.repositorio && fase.repositorio !== RAIZ_DO_PROJETO && repositorioPorNome(opts.projeto, fase.repositorio) ? { repositorioDaFase: { nome: fase.repositorio, pasta: repositorioPorNome(opts.projeto, fase.repositorio)!.pasta } } : {}),
+      repositorios: (opts.projeto.repositorios ?? []).map((r) => ({ nome: r.nome, pasta: r.pasta })),
+      pastaDaAtividade: atividades.obterAtiva()?.pasta,
+      faseDoProjeto: fase.repositorio === RAIZ_DO_PROJETO
+    }),
     antesDoOk: (numero) => {
       const ativa = atividades.obterAtiva()
       const faseAlvo = ativa?.fases.find((f) => f.numero === numero)
@@ -9271,7 +9380,7 @@ export function criarFerramentasArquiteta(
     const areasLigadasDoPedido = !(repoDaFase?.somenteLeitura || fase.documentacao || faseSemTeste)
     const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
     // 15/11 (1.3): tipos, lint e format rápidos (até 30 s na última verificação, ou sem medida) são do dev também; suíte e build seguem do harness.
-    const checagensDoDev = checagensEstaticasRapidas(comandosDeVerificacao, medidasDaUltimaVerificacao(join(atividade.pasta, 'fases')))
+    const checagensDoDev = checagensEstaticasRapidas(comandosDeVerificacao)
     // 15/11 (rodada 6, achado 4): o teste medido em até 30 s também entra na lista do dev. 16/11 (rodada 8, item H): a medida vem desta atividade e, na falta, do
     // registro do projeto — na primeira fase de código de um repositório não há medida da atividade, e é nela que a volta acontecia. Os de área: só os que os arquivos
     // declarados da fase alcançam pelo mapa; sem arquivo declarado, os da última verificação do repositório.
@@ -9369,7 +9478,7 @@ export function criarFerramentasArquiteta(
         const previstos = [...arquivosCitados(instrucaoFinal), ...(decidido ? [decidido.arquivo, ...(decidido.outros ?? []).map((o) => o.arquivo)] : [])].map((c) => (prefixo && c.startsWith(prefixo) ? c.slice(prefixo.length) : c))
         const previstas = areasDaFaseParaRodar(mapaDaFase, previstos, extrasDoAmbiente, pastaDaFase).areas
         if (previstas.length) {
-          const medidas = await rodarAreasDoMapa(pastaDaFase, previstas)
+          const medidas = await rodarAreasDoMapa(pastaDaFase, previstas, { home: opts.home, apelido: opts.projeto.apelido, repositorio: repoDaFase?.nome ?? '', atividade: atividade.slug })
           baseDaVerificacao = gravarBaseDaVerificacao(pastaDosArquivosDaFase, numero, fase.tentativa, [...(baseDaVerificacao ?? []), ...medidas])
         }
       }
@@ -9489,7 +9598,7 @@ export function criarFerramentasArquiteta(
         else {
           const plano = areasDaFaseParaRodar(mapaDaFase, arquivosMudadosEntreFotos(fotoAntes, fotoDepois), extrasDoAmbiente, pastaDaFase)
           linhaDasAreas = plano.linha
-          if (plano.areas.length) areasDaFase = await rodarAreasDoMapa(pastaDaFase, plano.areas)
+          if (plano.areas.length) areasDaFase = await rodarAreasDoMapa(pastaDaFase, plano.areas, { home: opts.home, apelido: opts.projeto.apelido, repositorio: repoDaFase?.nome ?? '', atividade: atividade.slug })
         }
       } else if (areasLigadas) linhaDasAreas = '(áreas do mapa de testes: o repositório não tem mapa de testes; nada a rodar.)'
       const comandosEmCurso: Promise<ResultadoDeVerificacao[]> = (baseDaVerificacao || areasDaFase.length) && comandosDeVerificacao.length ? rodarVerificacoesDoProjeto(pastaDaFase, comandosDeVerificacao) : Promise.resolve([])
@@ -11091,7 +11200,7 @@ export function criarFerramentasArquiteta(
             const linha = linhaDoComandoDaMaquina(extrasParalela, montagemParalela?.montado ? `\`${montagemParalela.montado}\`` : f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             // 15/11 (1.3): as mesmas checagens estáticas rápidas do pacote do dev em série.
-            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()), atividadeAtiva && comandosDaParalela(f).length ? testesRapidosDaFase({ home: opts.home, apelido: opts.projeto.apelido, repositorio: f.repositorio ?? '', pastaFases: join(atividadeAtiva.pasta, 'fases'), comandosDeVerificacao: comandosDaParalela(f), arquivosDeclarados: arquivosCitados(f.instrucao), mapa: mapaDeTestesDe(pastaDaWorktree), comandosDeTeste: extrasParalela, pastaDaFase: pastaDaWorktree }) : [])
+            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f)), atividadeAtiva && comandosDaParalela(f).length ? testesRapidosDaFase({ home: opts.home, apelido: opts.projeto.apelido, repositorio: f.repositorio ?? '', pastaFases: join(atividadeAtiva.pasta, 'fases'), comandosDeVerificacao: comandosDaParalela(f), arquivosDeclarados: arquivosCitados(f.instrucao), mapa: mapaDeTestesDe(pastaDaWorktree), comandosDeTeste: extrasParalela, pastaDaFase: pastaDaWorktree }) : [])
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''

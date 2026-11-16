@@ -1511,6 +1511,30 @@ export function analisar({
           ? 'resíduo = diferença entre a estimativa dos eventos uso das observações e o custo que o SDK cobrou (o observar_projeto não emite fase-fim)'
           : 'resíduo que a composição não explica'
     })
+    // 16/11 (rodada 9, item 9): o `total_cost_usd` de sessão RETOMADA é acumulado (SDK >= 0.3.277); a ponte antiga somava e o dev que voltava na mesma sessão
+    // entrava duas vezes. Nos `fase-fim` ANTIGOS (sem `custoAcumuladoDaSessao`) o custo real de uma sessão é o MAIOR `custoUsd` dela; a diferença é o excesso.
+    // Evento novo (a ponte já guarda custo por chamada) não entra: o maior valor dele não é o total da sessão.
+    const antigosDosDevs = dosDevs.filter((e) => e.sessionId && Number.isFinite(e.custoUsd) && e.custoAcumuladoDaSessao === undefined)
+    const maiorPorSessao = new Map()
+    for (const e of antigosDosDevs) maiorPorSessao.set(e.sessionId, Math.max(maiorPorSessao.get(e.sessionId) ?? 0, e.custoUsd))
+    const comRepeticao = antigosDosDevs.filter((e) => antigosDosDevs.filter((x) => x.sessionId === e.sessionId).length > 1)
+    if (comRepeticao.length) {
+      const somaAntiga = somar(antigosDosDevs.map((e) => e.custoUsd))
+      const certa = [...maiorPorSessao.values()].reduce((s, n) => s + n, 0)
+      const excesso = somaAntiga - certa
+      if (excesso > 0.005)
+        conferencia.push({
+          item: 'custo dos devs: soma dos fase-fim × maior custo de cada sessão',
+          eventos: arredonda(somaAntiga),
+          atividade: arredonda(certa),
+          diferenca: arredonda(excesso),
+          ok: false,
+          estado: 'diverge',
+          composicao: [{ rotulo: 'devs pelo maior de cada sessão', usd: arredonda(certa), n: maiorPorSessao.size, fonte: 'fase-fim' }],
+          residuo: arredonda(excesso),
+          nota: `custo de sessão retomada contado em dobro: US$ ${arredonda(excesso).toFixed(2)} a mais (o total do SDK de uma sessão retomada já traz o gasto de antes; a soma deveria ser US$ ${arredonda(certa).toFixed(2)})`
+        })
+    }
   }
   if (somaDaConducao !== null && a.custoConducaoUsd !== undefined) {
     const d = somaDaConducao - a.custoConducaoUsd

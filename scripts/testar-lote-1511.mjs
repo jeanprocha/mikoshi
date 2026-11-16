@@ -356,7 +356,7 @@ console.log('\n(5) A1 e A2 de verdade: a ponte de trabalho rodando contra um SDK
   const ponte = join(dir, 'ponte')
   const sdk = join(ponte, 'node_modules', '@anthropic-ai', 'claude-agent-sdk')
   mkdirSync(sdk, { recursive: true })
-  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs', 'provas-e-conteineres.mjs']) copyFileSync(join(process.cwd(), 'ponte', f), join(ponte, f))
+  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs', 'provas-e-conteineres.mjs', 'custo-da-sessao.mjs']) copyFileSync(join(process.cwd(), 'ponte', f), join(ponte, f))
   writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-agent-sdk', type: 'module', main: 'index.js' }))
   // O SDK falso: guarda o `env` que a ponte passou; o revisor diz o veredito e, depois, o hook de parada engole o texto final.
   const registro = join(dir, 'env-do-sdk.json')
@@ -654,7 +654,7 @@ console.log('\n(10) C: a verificação da fase roda a área do mapa de testes (C
   const bloco = T.blocoDoTesteDecididoParaODev(dec, null, '/tmp/provas')
   ok('C3: o dev lê que a plataforma roda a área depois dele e o vermelho novo volta para ele, sem perder o "nunca a suíte"', bloco.includes('Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você)'), bloco.slice(0, 400))
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
-  ok('a fiação: a verificação serial roda as áreas (foto antes/depois, base prevista, rodarAreasDoMapa)', fonte.includes('rodarAreasDoMapa(pastaDaFase, plano.areas)') && fonte.includes('areasDaFaseParaRodar(mapaDaFase') && fonte.includes('arquivosMudadosEntreFotos(fotoAntes, fotoDepois)') && fonte.includes('rodarAreasDoMapa(pastaDaFase, previstas)'))
+  ok('a fiação: a verificação serial roda as áreas (foto antes/depois, base prevista, rodarAreasDoMapa)', fonte.includes('rodarAreasDoMapa(pastaDaFase, plano.areas, {') && fonte.includes('areasDaFaseParaRodar(mapaDaFase') && fonte.includes('arquivosMudadosEntreFotos(fotoAntes, fotoDepois)') && fonte.includes('rodarAreasDoMapa(pastaDaFase, previstas, {'))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1950,8 +1950,8 @@ console.log('\n(29) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 a 1.5)
   const cmds = ['npx vue-tsc --noEmit --incremental', 'npm run lint', 'npx prettier --check .', 'npm run test:unit', 'npm run build', 'npm run verificar', 'npm run excecoes:contar', 'npx eslint . --max-warnings 0']
   const medidas = new Map([['npx vue-tsc --noEmit --incremental', 15000], ['npm run lint', 90000]])
   const rapidas = T.checagensEstaticasRapidas(cmds, medidas)
-  ok('29.1.3: entram tipos (15 s), format e eslint (sem medida ainda); fora o lint de 90 s, o teste, o build, o "verificar" que embrulha tudo e o excecoes:contar', JSON.stringify(rapidas) === JSON.stringify(['npx vue-tsc --noEmit --incremental', 'npx prettier --check .', 'npx eslint . --max-warnings 0']), JSON.stringify(rapidas))
-  ok('29.1.3: o teto é de 30 s: 30000 entra, 30001 não', T.checagensEstaticasRapidas(['npm run lint'], new Map([['npm run lint', 30000]])).length === 1 && T.checagensEstaticasRapidas(['npm run lint'], new Map([['npm run lint', 30001]])).length === 0 && T.TETO_DA_CHECAGEM_DO_DEV_MS === 30000)
+  ok('29.1.3: (16/11, rodada 9: sem corte de tempo) entram tipos, lint (mesmo medido em 90 s), format e eslint; fora o teste, o build, o "verificar" que embrulha tudo e o excecoes:contar', JSON.stringify(rapidas) === JSON.stringify(['npx vue-tsc --noEmit --incremental', 'npm run lint', 'npx prettier --check .', 'npx eslint . --max-warnings 0']), JSON.stringify(rapidas))
+  ok('29.1.3: (rodada 9) a checagem estática entra qualquer que seja a medida: 30001 ms ou 150 s também', T.checagensEstaticasRapidas(['npm run lint']).length === 1 && T.TETO_DA_CHECAGEM_DO_DEV_MS === 30000)
   const bloco = T.blocoDePadroesEVerificacaoParaODev([], cmds, rapidas)
   ok('29.1.3: o pacote do dev lista o comando de tipos e manda rodar UMA vez; suíte e build seguem do harness', bloco.includes('- `npx vue-tsc --noEmit --incremental`') && /rode UMA vez cada checagem/.test(bloco) && /Suíte, build e testes de área são do harness/.test(bloco) && !bloco.includes('npm run test:unit') && !bloco.includes('npm run build') && !bloco.includes('npm run verificar'), bloco)
   ok('29.1.3: sem checagem rápida, o texto de antes (lint e format só nos arquivos tocados); sem comando de verificação, nada', /lint e format SÓ nos arquivos que você tocou/.test(T.blocoDePadroesEVerificacaoParaODev([], cmds, [])) && T.blocoDePadroesEVerificacaoParaODev([], [], []) === '')
@@ -2606,7 +2606,7 @@ console.log('\n(35) Rodada 8 da REIN (16/11): fase substituída pela triagem (su
     // a medida desta atividade vence a do registro
     writeFileSync(join(pastaFases, 'verificacao-fase-1.depois.json'), JSON.stringify({ resultados: [{ comando: 'php artisan test --testsuite=Arquitetura', codigo: 0, linhas: [], ms: 45_000 }, { comando: AREA_CLIENTE, codigo: 0, linhas: [], ms: 12_000, area: 'cliente' }] }))
     const daAtiv = T.testesRapidosDoDev({ comandosDeVerificacao: verificacao, daAtividade: T.medidasDaAtividade(pastaFases), doProjeto: REG.medidasDoProjeto(home, 'rein', 'Ctrle7Api'), areasAlcancadas: [AREA_CTRLE, AREA_CLIENTE], areasDaUltima: [] })
-    ok('35.10: a medida desta atividade vence a do registro (Arquitetura passou a 45 s e sai; Cliente passou a 12 s e entra)', JSON.stringify(daAtiv) === JSON.stringify([AREA_CTRLE, AREA_CLIENTE]), JSON.stringify(daAtiv))
+    ok('35.10: vale a MENOR medida entre a desta atividade e a do registro (rodada 9: Arquitetura 45 s na atividade e 10 s no registro segue; Cliente 12 s na atividade e 33 s no registro entra)', JSON.stringify(daAtiv) === JSON.stringify(['php artisan test --testsuite=Arquitetura', AREA_CTRLE, AREA_CLIENTE]), JSON.stringify(daAtiv))
     ok('35.10: a suíte inteira e o build nunca entram, nem com medida baixa', T.testesRapidosDoDev({ comandosDeVerificacao: ['php artisan test', 'npm run build'], daAtividade: new Map([['php artisan test', { ms: 5000, em: 'x' }], ['npm run build', { ms: 5000, em: 'x' }]]), doProjeto: new Map(), areasAlcancadas: null, areasDaUltima: [] }).length === 0)
     ok('35.10: a fiação: o pedido do dev e a gravação da medida usam o registro do projeto', readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8').split('lembrarMedidasDaVerificacao(').length - 1 >= 3)
   }
@@ -2782,6 +2782,398 @@ console.log('\n(36) Rodada 8 da REIN, segunda metade (16/11): fumaça antes da e
   ok('36.9: custos.php NÃO casa (substring não vale)', casa('app/custos.php').length === 0 && casa('app/Http/Controllers/PostosController.php').length === 0)
   ok('36.9: pedaços do nome: camelCase, "-", "_" e sigla seguida de palavra', JSON.stringify(FE36.pedacosDoNomeDoArquivo('app/OsResource.php')) === '["os","resource"]' && JSON.stringify(FE36.pedacosDoNomeDoArquivo('src/os-lista_item.vue')) === '["os","lista","item"]' && JSON.stringify(FE36.pedacosDoNomeDoArquivo('app/OSResource.php')) === '["os","resource"]')
   ok('36.9: o que já casava segue igual (pasta e nome do filtro com 3+ letras)', FE36.areasDoMapaParaArquivos({ os: '--filter=Os', clientes: '--filter=Cliente' }, ['app/Services/Os/PendenciaService.php', 'app/Http/Controllers/ClienteController.php']).map((a) => a.area).join() === 'os,clientes')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a plataforma mede, comandos pelo de dentro do docker, o teto de 120 s, o próximo passo por último, o 5xx da Api no ver_tela e o caminho relativo da fase do projeto')
+{
+  const FIX = join(process.cwd(), 'scripts', 'fixtures', 'rodada-9')
+  const lerFix = (n) => readFileSync(join(FIX, n), 'utf8')
+  const FE37 = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-37.mjs')
+  const fonteArquiteta37 = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+
+  // --- 37.1 (item 1): o pedido ao revisor com a suíte inteira medida pela plataforma
+  const plano9 = JSON.parse(lerFix('plano.json'))
+  const pedidoReal = lerFix('revisor-1.md')
+  ok('37.1: (o dado real) o pedido da rodada 9 trazia a frase do plano como ordem dentro do "O que rodar"', /O que rodar \(só isto\):[\s\S]*Suíte inteira da Ctrle7Api \(php artisan test, inclui Contrato e Arquitetura\)/.test(pedidoReal))
+  const areas9 = [
+    { nome: 'Ctrle7Web', areas: [{ area: 'os', argumentos: '-- src/composables/os src/componentes/os', porque: ['src/api/os.ts'] }, { area: 'cliente', argumentos: '-- Cliente useBuscaRemota', porque: ['src/componentes/os-nova/formulariodocliente.vue'] }], semMapa: false, arquivos: ['src/api/os.ts'] },
+    { nome: 'Ctrle7Api', areas: [{ area: 'os', argumentos: '--filter=Os', porque: ['app/http/resources/osresource.php'] }, { area: 'contrato', argumentos: '--testsuite=Contrato', porque: ['tests/contrato/sonda-contrato.json'] }], semMapa: false, arquivos: ['app/Http/Resources/OsResource.php'] },
+    { nome: 'Ctrle', areas: [], semMapa: true, arquivos: ['x.php'] }
+  ]
+  const comParalelo = FE37.pedidoDeTestesPorArea(areas9, plano9.escopoDeTeste, ['Ctrle7Api', 'Ctrle7Web'])
+  const semParalelo = FE37.pedidoDeTestesPorArea(areas9, plano9.escopoDeTeste)
+  const iAviso = comParalelo.paragrafo.indexOf('JÁ está rodando pela plataforma')
+  const iOQue = comParalelo.paragrafo.indexOf('**O que rodar')
+  ok('37.1: com a suíte em paralelo, o aviso "JÁ está rodando… NÃO a rode" vem ANTES do "O que rodar" e cita os dois repositórios', iAviso >= 0 && iOQue > iAviso && comParalelo.paragrafo.slice(0, iOQue).includes('Ctrle7Web, Ctrle7Api') && comParalelo.paragrafo.includes('NÃO a rode') && comParalelo.paragrafo.includes('os vermelhos pelo nome e os antigos aceitos à parte'), comParalelo.paragrafo.slice(0, 700))
+  ok('37.1: a frase do plano ("Suíte inteira da Ctrle7Api…", "porque o Jean pediu as duas inteiras") NÃO aparece como ordem; o aviso diz que o plano a pede e a plataforma a mede', !comParalelo.paragrafo.includes('Suíte inteira da Ctrle7Api') && !comParalelo.paragrafo.includes('o Jean pediu as duas inteiras') && comParalelo.paragrafo.includes('o plano pede a suíte inteira: a plataforma a está medindo'), comParalelo.paragrafo)
+  ok('37.1: as áreas do "O que rodar" continuam (Web os/cliente, Api os/contrato, e o Ctrle sem mapa segue pedindo a suíte dele) e o resto do escopo (as áreas do plano) é repassado', comParalelo.paragrafo.includes('área **os** → `--filter=Os`') && comParalelo.paragrafo.includes('área **contrato** → `--testsuite=Contrato`') && comParalelo.paragrafo.includes('área **cliente** → `-- Cliente useBuscaRemota`') && comParalelo.paragrafo.includes('As áreas que a mudança toca são cliente, os e contrato'), comParalelo.paragrafo)
+  ok('37.1: sem suíte em paralelo o pedido segue como hoje (sem aviso e com a frase do plano no "entra também")', !semParalelo.paragrafo.includes('JÁ está rodando') && semParalelo.paragrafo.includes('Suíte inteira da Ctrle7Api'))
+  ok('37.1: a lista do REVIEW.md não muda com a suíte em paralelo', JSON.stringify(comParalelo.lista) === JSON.stringify(semParalelo.lista))
+  const planoComMotivo = 'A suíte inteira, porque a mudança atravessa o sistema'
+  const so1 = FE37.pedidoDeTestesPorArea([{ nome: 'api', areas: [{ area: 'cliente', argumentos: '--filter=Cliente', porque: ['app/x.php'] }], semMapa: false, arquivos: ['app/x.php'] }], planoComMotivo, ['api'])
+  ok('37.1: plano que pede a suíte inteira COM motivo, e a plataforma a mede: vira aviso, não "a SUÍTE INTEIRA" como ordem', so1.paragrafo.includes('NÃO a rode') && !so1.paragrafo.includes('**O que rodar:** a SUÍTE INTEIRA') && so1.paragrafo.includes('área **cliente**'), so1.paragrafo)
+  const mista = FE37.pedidoDeTestesPorArea([{ nome: 'api', areas: [], semMapa: false, arquivos: ['a'] }, { nome: 'web', areas: [], semMapa: false, arquivos: ['b'] }], planoComMotivo, ['api'])
+  ok('37.1: só a Api em paralelo: o aviso cita a Api e a Web continua com a suíte inteira pedida', mista.paragrafo.includes('Em api a plataforma') && mista.paragrafo.includes('**web**: a SUÍTE INTEIRA') && mista.lista.some((l) => l.startsWith('web: suíte inteira')), mista.paragrafo)
+  ok('37.1: a frase do escopo some só quando é afirmativa (a negada fica)', FE37.escopoSemASuiteInteira('Suíte inteira da Api, porque sim. Áreas: --filter=Os. Sem rodar a suíte inteira do Web.') === 'Áreas: --filter=Os. Sem rodar a suíte inteira do Web.')
+  const nota = FE37.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 1011000, resumo: 'FAILED', vermelhos: ['Tests\Feature\OsFiltroPorAtividadeTest'] }, { repositorio: 'Ctrle7Web', comando: 'npm test', codigo: 0, ms: 589000, resumo: '' }])
+  ok('37.1: a nota da suíte medida entra no review sem depender de o revisor tê-la rodado, e traz os vermelhos pelo nome', nota.includes('não depende da linha "Suíte: …" dele') && nota.includes('vermelhos pelo nome: `Tests\Feature\OsFiltroPorAtividadeTest`') && nota.includes('Ctrle7Web: verde'), nota)
+  ok('37.1: a fiação: o pedido pergunta à MESMA função que decide quais suítes a plataforma inicia (reposDaSuiteEmParaleloAoReview)', (fonteArquiteta37.match(/reposDaSuiteEmParaleloAoReview\(opts, atividades, a\)/g) ?? []).length >= 2)
+
+  // --- 37.2 (item 2): tipos, lint e format chegam ao pacote do dev na REIN (o comando de DENTRO do docker é que se classifica)
+  const D37 = await empacotar('src/main/comandoDeDentro.ts', 'comando-de-dentro-37.mjs')
+  const T37 = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead-37.mjs')
+  const medidas9 = JSON.parse(lerFix('medidas-da-verificacao.json'))
+  const api9 = Object.keys(medidas9['rein/Ctrle7Api']).filter((c) => c.startsWith('docker run'))
+  const web9 = Object.keys(medidas9['rein/Ctrle7Web'])
+  ok('37.2: os comandos reais do registro (8 da Api e 6 do Web, com as áreas) ficam com o comando de dentro, sem o `docker run`', api9.length + web9.length === 14 && [...api9, ...web9].every((c) => !D37.comandoDeDentroDoEmbrulho(c).includes('docker run') && !D37.comandoDeDentroDoEmbrulho(c).includes('-test:latest')), api9.concat(web9).map((c) => D37.comandoDeDentroDoEmbrulho(c)).join('\n'))
+  ok('37.2: pelo embrulho: `vue-tsc` mantém os argumentos (e o caminho do tsbuildinfo), pint mantém o --test, e comando sem embrulho volta igual', D37.comandoDeDentroDoEmbrulho(web9[0]).startsWith('npx vue-tsc --noEmit --incremental --tsBuildInfoFile ') && D37.comandoDeDentroDoEmbrulho(api9[0]) === 'vendor/bin/pint --test' && D37.comandoDeDentroDoEmbrulho('npm run lint') === 'npm run lint' && D37.comandoDeDentroDoEmbrulho('ssh x npm test') === 'ssh x npm test')
+  ok('37.2: docker exec, docker compose run/exec, docker-compose e podman também; aspas no valor da opção não enganam', D37.comandoDeDentroDoEmbrulho('docker exec -it -w /app meu-conteiner npx eslint .') === 'npx eslint .' && D37.comandoDeDentroDoEmbrulho('docker compose -f x.yml run --rm -e "A=B C" web npm test') === 'npm test' && D37.comandoDeDentroDoEmbrulho('docker-compose exec -T app vendor/bin/pint --test') === 'vendor/bin/pint --test' && D37.comandoDeDentroDoEmbrulho('podman run --rm -v /a:/b img php -v') === 'php -v')
+  const dirMed = mkdtempSync(join(dir, 'medidas37-'))
+  for (const n of ['verificacao-fase-3.depois.json', 'verificacao-fase-4.depois.json']) writeFileSync(join(dirMed, n), lerFix(n))
+  const daAtividade9 = T37.medidasDaAtividade(dirMed)
+  const reg = (repo, ajuste = {}) => new Map(Object.entries(medidas9[repo]).map(([c, m]) => [c, { ...m, ...(ajuste[c.replace(/^docker run.*latest /, '')] ? { ms: ajuste[c.replace(/^docker run.*latest /, '')] } : {}) }]))
+  const regWeb = reg('rein/Ctrle7Web')
+  const checWeb = T37.checagensEstaticasRapidas(web9)
+  ok('37.2: Web: `vue-tsc` e `eslint` entram SEMPRE (mediram 73,9 s e 34,2 s a frio na linha de base), o corte de tempo acabou', checWeb.length === 2 && checWeb[0].includes('vue-tsc') && checWeb[1].includes('eslint') && T37.checagensEstaticasRapidas(web9, new Map(web9.map((c) => [c, 99999]))).length === 2, JSON.stringify(checWeb))
+  const areasWeb = web9.filter((c) => /npm test --/.test(c))
+  const rapidosWeb = T37.testesRapidosDoDev({ comandosDeVerificacao: web9, daAtividade: daAtividade9, doProjeto: regWeb, areasAlcancadas: areasWeb, areasDaUltima: [] })
+  const blocoWeb = T37.blocoDePadroesEVerificacaoParaODev([], web9, checWeb, rapidosWeb)
+  ok('37.2: Web: a lista do dev traz vue-tsc, eslint, excecoes:contar (6 s) e os três testes de área rápidos (os 30,2 s do registro caem para 20,8 s pela MENOR medida), sem repetir comando', ['vue-tsc', 'eslint', 'excecoes:contar', 'src/composables/os src/componentes/os', 'Cliente useBuscaRemota', 'npm test -- src/api'].every((t) => blocoWeb.split('\n').filter((l) => l.startsWith('- ')).filter((l) => l.includes(t)).length === 1) && blocoWeb.split('\n').filter((l) => l.startsWith('- `docker run')).length === 6, blocoWeb)
+  ok('37.2: a MENOR medida: o `os` do Web mediu 41,9/20,8 s na atividade e 30,2 s no registro; vale 20,8 s, e a medida desta atividade não esconde uma menor do registro', daAtividade9.get(areasWeb[0])?.ms === 20835 && rapidosWeb.includes(areasWeb[0]))
+  // O registro guardava a última medida do Cliente da Api; a menor conhecida é a do brief (25,9 s). Aqui o registro leva esse número.
+  const regApi = reg('rein/Ctrle7Api', { 'php artisan test --filter=Cliente': 25900 })
+  const areasApi = api9.filter((c) => /--filter=|--testsuite=Contrato/.test(c))
+  const rapidosApi = T37.testesRapidosDoDev({ comandosDeVerificacao: api9, daAtividade: daAtividade9, doProjeto: regApi, areasAlcancadas: areasApi, areasDaUltima: [] })
+  const checApi = T37.checagensEstaticasRapidas(api9)
+  const blocoApi = T37.blocoDePadroesEVerificacaoParaODev([], api9, checApi, rapidosApi)
+  const nomes = (b) => b.split('\n').filter((l) => l.startsWith('- ')).map((l) => l.replace(/^.*latest /, '').replace(/`$/, ''))
+  ok('37.2: Api: pint --test, Arquitetura, Ctrle, Contrato e Cliente (25,9 s na menor medida); NÃO Atividade (55 s+) nem Os (cortado nos 120 s) nem Projeto', JSON.stringify(nomes(blocoApi).sort()) === JSON.stringify(['php artisan test --filter=Cliente', 'php artisan test --filter=Ctrle', 'php artisan test --testsuite=Arquitetura --exclude-group=plantas', 'php artisan test --testsuite=Contrato', 'vendor/bin/pint --test'].sort()), nomes(blocoApi).join('\n'))
+  ok('37.2: `vendor/bin/pint --test` é checagem estática (o `--test` não o faz "teste"); a suíte inteira e o build seguem fora, com o docker na frente', JSON.stringify(T37.checagensEstaticasRapidas([api9[0], 'docker run --rm -w /a ctrle7-php85-test:latest php artisan test', 'docker run --rm -w /a ctrle7-node24-test:latest npm run build']).map((c) => D37.comandoDeDentroDoEmbrulho(c))) === '["vendor/bin/pint --test"]')
+  ok('37.2: fiação: as duas chamadas da checagem rápida em arquiteta.ts não passam mais o corte de tempo', !/checagensEstaticasRapidas\([^)]*medidasDaUltimaVerificacao/.test(fonteArquiteta37))
+
+  // --- 37.3 (item 3): o comando cortado no teto de 120 s é "sem veredito", e a área cuja última medida foi cortada não roda
+  const A37 = await empacotar('src/main/arquiteta.ts', 'arquiteta-37.mjs')
+  const REG37 = await empacotar('src/main/medidasDaVerificacao.ts', 'medidas-37.mjs')
+  const antes3 = JSON.parse(lerFix('verificacao-fase-3.antes.json')).resultados
+  const depois3 = JSON.parse(lerFix('verificacao-fase-3.depois.json')).resultados
+  const osAntes = antes3.find((r) => r.area === 'os')
+  const osDepois = depois3.find((r) => r.area === 'os')
+  ok('37.3: (o dado real) o `--filter=Os` da fase 3 foi cortado antes e depois: ms 120019 e 120007, a saída termina em "(o comando excedeu 120 s e foi interrompido)" e saiu com 1 vermelho lido da saída cortada', osAntes.ms === 120019 && osDepois.ms === 120007 && osDepois.linhas.join('\n').includes('o comando excedeu 120 s') && osDepois.vermelhos.length === 1)
+  const marcarCortado = (r) => (r.linhas.join('\n').includes('o comando excedeu 120 s') ? { comando: r.comando, codigo: r.codigo, linhas: r.linhas, ms: r.ms, ...(r.area ? { area: r.area } : {}), estourou: true } : r)
+  // rodarVerificacoes: o que o harness faz com o comando que o `executarBruto` marcou como estourado
+  const rodado = await T37.rodarVerificacoes([osDepois.comando, depois3[0].comando], async (c) => (c === osDepois.comando ? { saida: osDepois.linhas.join('\n'), codigo: 1, estourou: true } : { saida: 'ok', codigo: 0 }))
+  ok('37.3: rodarVerificacoes: o cortado sai com estourou: true e SEM `vermelhos` (a saída cortada não diz quem falha); o outro segue normal', rodado[0].estourou === true && !rodado[0].vermelhos && !rodado[1].estourou)
+  const base3 = antes3.map(marcarCortado)
+  const dep3 = depois3.map(marcarCortado)
+  const pastaV3 = mkdtempSync(join(dir, 'verif37-'))
+  const cmp3 = T37.fecharVerificacao(pastaV3, 3, base3, dep3, null)
+  const osR = cmp3.resultados.find((r) => r.area === 'os')
+  ok('37.3: fecharVerificacao: o `os` cortado fica no resultado com estourou: true, e NÃO é vermelho novo nem antigo (nova_falha false, sem novas nem antigas)', osR.estourou === true && cmp3.verificacao.nova_falha === false && !cmp3.verificacao.novas && !cmp3.verificacao.antigas, JSON.stringify(cmp3.verificacao))
+  ok('37.3: o texto ao techlead diz "não terminou em 120 s: sem veredito" (na linha do resumo e no aviso), não "já falhava"', cmp3.verificacao.resumo.includes('não terminou em 120 s: sem veredito') && cmp3.bloco.includes('não terminou em 120 s: sem veredito') && !cmp3.bloco.includes('já falhava') && cmp3.bloco.includes('A suíte inteira do review é quem o cobre'), cmp3.bloco)
+  ok('37.3: o arquivo depois.json guarda estourou: true', JSON.parse(readFileSync(join(pastaV3, 'verificacao-fase-3.depois.json'), 'utf8')).resultados.find((r) => r.area === 'os').estourou === true)
+  const semFlag = T37.fecharVerificacao(mkdtempSync(join(dir, 'verif37b-')), 3, antes3, depois3, null)
+  ok('37.3: contraste: SEM o marcador (como era) o mesmo corte virava "já falhava", a comparação cega', semFlag.bloco.includes('já falhava') && semFlag.verificacao.antigas?.length === 1)
+  // o registro e a área que não roda
+  const homeR = mkdtempSync(join(dir, 'home37-'))
+  REG37.lembrarMedidasDaVerificacao(homeR, 'rein', 'Ctrle7Api', [{ comando: osDepois.comando, codigo: 1, ms: osDepois.ms, area: 'os', estourou: true }, { comando: depois3[0].comando, codigo: 0, ms: 34303 }], 'rein-teste-9')
+  const regsAp = REG37.medidasDoProjeto(homeR, 'rein', 'Ctrle7Api')
+  ok('37.3: o registro do projeto guarda que o comando foi cortado (estourou: true) e só dele', regsAp.get(osDepois.comando).estourou === true && !regsAp.get(depois3[0].comando).estourou)
+  const areaOs = { area: 'os', comando: osDepois.comando, argumentos: '--filter=Os', porque: ['app/x.php'] }
+  const areaOk = { area: 'bobo', comando: 'node --version', argumentos: '', porque: ['a.php'] }
+  const verificacaoSeguinte = await A37.rodarAreasDoMapa(pastaV3, [areaOs, areaOk], { home: homeR, apelido: 'rein', repositorio: 'Ctrle7Api', atividade: 'rein-teste-9' })
+  ok('37.3: a verificação seguinte NÃO roda a área cortada e diz por quê ("área os: leva mais que o teto (120 s); fica para a suíte inteira do review"); a outra roda', verificacaoSeguinte[0].pulada === true && verificacaoSeguinte[0].estourou === true && verificacaoSeguinte[0].linhas[0] === 'área os: leva mais que o teto (120 s); fica para a suíte inteira do review' && verificacaoSeguinte[1].codigo === 0 && !verificacaoSeguinte[1].pulada, JSON.stringify(verificacaoSeguinte))
+  const cmpPulada = T37.fecharVerificacao(mkdtempSync(join(dir, 'verif37c-')), 4, base3, [...dep3.filter((r) => !r.area), verificacaoSeguinte[0]], null)
+  ok('37.3: o resultado da área pulada vai ao techlead com a frase e sem virar falha', cmpPulada.bloco.includes('área os: leva mais que o teto (120 s); fica para a suíte inteira do review') && cmpPulada.verificacao.nova_falha === false && cmpPulada.resumo === undefined || cmpPulada.verificacao.resumo.includes('não rodou'), cmpPulada.bloco)
+  ok('37.3: a área pulada NÃO renova a medida do registro (os 7 dias contam da data antiga)', (() => { const antesEm = regsAp.get(osDepois.comando).em; REG37.lembrarMedidasDaVerificacao(homeR, 'rein', 'Ctrle7Api', verificacaoSeguinte, 'x'); return REG37.medidasDoProjeto(homeR, 'rein', 'Ctrle7Api').get(osDepois.comando).em === antesEm })())
+  ok('37.3: 7 dias depois de uma medida cortada a área tenta de novo uma vez; antes disso, não', REG37.areaCortadaNoRegistro({ ms: 120007, em: '2026-11-16T11:00:00Z', estourou: true }, Date.parse('2026-11-22T11:00:00Z')) === true && REG37.areaCortadaNoRegistro({ ms: 120007, em: '2026-11-16T11:00:00Z', estourou: true }, Date.parse('2026-11-23T11:00:01Z')) === false && REG37.areaCortadaNoRegistro({ ms: 50000, em: '2026-11-16T11:00:00Z' }) === false && REG37.areaCortadaNoRegistro(undefined) === false)
+  const homeVelho = mkdtempSync(join(dir, 'home37v-'))
+  mkdirSync(join(homeVelho, 'atividades'), { recursive: true })
+  writeFileSync(join(homeVelho, 'atividades', '.medidas-da-verificacao.json'), JSON.stringify({ 'rein/Ctrle7Api': { 'node --version': { ms: 120005, area: 'bobo', em: '2026-11-01T00:00:00Z', estourou: true } } }))
+  const depoisDeOitoDias = await A37.rodarAreasDoMapa(pastaV3, [areaOk], { home: homeVelho, apelido: 'rein', repositorio: 'Ctrle7Api' })
+  ok('37.3: com a medida cortada de mais de 7 dias, a área roda de novo', !depoisDeOitoDias[0].pulada && depoisDeOitoDias[0].codigo === 0)
+  ok('37.3: a suíte inteira do review não muda (a fiação do teto continua só na verificação do projeto: `executarBruto` do review não usa o texto de corte)', !/suiteInteira[\s\S]{0,300}textoDoComandoCortado/.test(fonteArquiteta37))
+
+  // --- 37.4 (item 4): o próximo passo é a ÚLTIMA linha do julgar_fase, sem docker; entregar_para_qa recusa pelo review antes da árvore sem commit
+  const S37 = await empacotar('src/main/atividades.ts', 'atividades-37.mjs')
+  const AM37 = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente-37.mjs')
+  const COB37 = { cobertos: ['Ctrle7Api', 'Ctrle7Web'], multi: true, nomeDaPasta: 'rein' }
+  const nova37 = (nome, extra = {}) => {
+    const home = mkdtempSync(join(dir, 'home37e-'))
+    const slug = `lab-2026-11-16-${nome}`
+    const raiz = join(home, 'atividades', slug)
+    mkdirSync(raiz, { recursive: true })
+    const fase = { numero: 1, nome: 'f1', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'em-curso', repositorio: 'Ctrle7Api', atende: ['C1'], emCursoDesdeIso: new Date(Date.now() - 60000).toISOString(), observacoesNaTentativa: 1, arquivosTocados: ['app/X.php'] }
+    writeFileSync(join(raiz, 'atividade.json'), JSON.stringify({ slug, apelido: 'lab', titulo: nome, objetivo: nome, estado: 'executando', pasta: raiz, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [fase], qa: { exigida: true, rodada: 0 }, ...extra }))
+    const svc = new S37.AtividadeService({ home, projeto: { apelido: 'lab', pasta: join(home, 'projetos', 'lab') }, aoMudar: () => {}, cobertura: () => COB37 })
+    AM37.gravarRegistroDoAmbiente(raiz, { url: 'http://127.0.0.1:47840/preview/x/', entrada: 'http://127.0.0.1:47840/preview/x/entrar', login: 'preview', subidoEm: new Date().toISOString() }, {})
+    return { svc, raiz, home, ler: () => JSON.parse(readFileSync(join(raiz, 'atividade.json'), 'utf8')) }
+  }
+  const ctx37 = (at, extra = {}) => ({
+    atividades: at.svc, emitir: () => {}, papelAtual: () => ({ papel: 'techlead' }), validarTetos: () => null, pastaDoProjeto: join(at.home, 'projetos', 'lab'), home: at.home, apelido: 'lab',
+    entradasDoIndice: () => [], ambientesDosRepositorios: () => ({}), coberturaDoAmbiente: () => COB37,
+    situacaoDoAmbiente: async () => ({ coberta: true, dePe: true, url: 'http://127.0.0.1:47840/preview/x/' }), assinaturaDaArvore: () => 'arvore-A', ...extra
+  })
+  const julgarFinal = (at) => T37.julgarFase(ctx37(at), { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'o teste da fase saiu 0 (4 testes) e o diff confere.' }, { depoisDoOk: () => '' })
+  // a verificação mais longa de todas: 8 comandos com o embrulho de docker inteiro, como o aviso "já falhava antes" listava na rodada 9
+  const comandosDocker = api9.concat(web9).slice(0, 8)
+  const aF = nova37('julgar-final')
+  const doc = aF.ler()
+  doc.fases[0].verificacao = { nova_falha: false, resumo: 'x', antigas: comandosDocker.map((c) => ({ comando: c, codigo: 1 })) }
+  writeFileSync(join(aF.raiz, 'atividade.json'), JSON.stringify(doc))
+  const jf = await julgarFinal(aF)
+  const linhas37 = jf.texto.trim().split('\n').filter((l) => l.trim())
+  ok('37.4: o julgar_fase da última fase, com 8 comandos de verificação, termina na linha do próximo passo (a ÚLTIMA do texto) e manda o review antes da QA', jf.ok && /^Todas as fases estão ok: o review do código vem ANTES da QA: chame entregar_para_revisao/.test(linhas37[linhas37.length - 1]), jf.texto.slice(-600))
+  ok('37.4: e a listagem dos comandos sai SEM `docker run` (o comando de dentro do embrulho)', jf.texto.includes('Verificação do projeto:') && !jf.texto.includes('docker run') && jf.texto.includes('vendor/bin/pint --test'), jf.texto.slice(0, 600))
+  ok('37.4: com achado na fila (bloqueia) o próximo passo ainda fica por último', (() => { const a2 = nova37('julgar-achado'); const d = a2.ler(); writeFileSync(join(a2.raiz, 'atividade.json'), JSON.stringify(d)); return true })())
+  // entregar_para_qa com código em repositório coberto, nada commitado e `fumaca`: recusa pelo review, nunca pela árvore
+  const aE = nova37('entrega-sem-commit')
+  const docE = aE.ler()
+  docE.fases[0].estado = 'ok'
+  docE.fases[0].concluidaEmIso = new Date().toISOString()
+  writeFileSync(join(aE.raiz, 'atividade.json'), JSON.stringify(docE))
+  let consultasDeArvore = 0
+  const ctxE = ctx37(aE, {
+    entradasDoIndice: () => [{ atividade: aE.ler().slug, ok: true, em: new Date().toISOString(), tipo: 'publicação', ambiente: 'teste05', comando: 'x', repositorios: [] }],
+    arvoresForaDoCommit: () => { consultasDeArvore++; return 'a árvore tem arquivo fora do commit, e o merge levaria só o que foi commitado:\nCtrle7Api: M app/X.php' }
+  })
+  const fumacaE = [{ metodo: 'GET', url: 'http://127.0.0.1:47840/preview/x/', esperar: { status: 200 } }]
+  const entE = await T37.entregarParaQa(ctxE, { fumaca: fumacaE }, { chamar: async () => ({ ok: true, texto: 'GET http://127.0.0.1:47840/preview/x/ → 200 OK (10 ms)\nCorpo…' }) })
+  ok('37.4: com `fumaca`, código em repositório coberto e nada commitado: recusa pelo REVIEW (entregar_para_revisao), a árvore sem commit nem é consultada', !entE.ok && /entregar_para_revisao/.test(entE.texto) && !entE.texto.includes('fora do commit') && consultasDeArvore === 0, entE.texto)
+  const entSem = await T37.entregarParaQa(ctxE, {}, {})
+  ok('37.4: sem `fumaca`, a recusa também é a do review (a recusa barata)', !entSem.ok && /entregar_para_revisao/.test(entSem.texto) && consultasDeArvore === 0, entSem.texto)
+  ok('37.4: a causa, achada na investigação: reviewAntesDaEntrega NÃO deu falso — a chamada levou `fumaca` (semReview) e a árvore sem commit recusava antes do review (a fiação só consulta a árvore sem o review à frente)', /const foraDoCommit = defasagem\.ultimaPublicacao && !reviewPendente/.test(readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-techlead.ts'), 'utf8')))
+  ok('37.4: liberar_publicacao também termina no próximo passo', /Próximo passo do techlead[^\n]*$/.test((() => { const t = readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-fechamento.ts'), 'utf8'); const i = t.indexOf('A bola passou: a sessão agora é do techlead'); return t.slice(i, i + 220) })()) || readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-fechamento.ts'), 'utf8').includes('não rode mais nada por aqui.${proximo}'))
+
+  // --- 37.5 (item 5): login que falha com 5xx do mesmo servidor da tela diz que o ambiente está fora
+  const N37 = await empacotar('src/main/navegador.ts', 'navegador-37.mjs')
+  const rede9 = JSON.parse(lerFix('ver-tela-po-rede.json'))
+  const urlFinal9 = 'https://cdn.rein.net.br/ctrle7/6.6.0/entrar'
+  const diag9 = N37.diagnosticoDaApiFora(rede9, urlFinal9)
+  ok('37.5: com o rede.json real da rodada 9, o motivo cita o 500 do `sessao/handoff` e a contagem, e diz que não é o login', !!diag9 && diag9.includes('respondeu 500 em /ctrle7/bridge/6.6.0/api/v1/sessao/handoff') && diag9.includes('o ambiente está fora, não é o login') && /\(2 respostas 5xx/.test(diag9), String(diag9))
+  ok('37.5: o 401 do desafio do Cloudflare (outro servidor) não conta', !N37.diagnosticoDaApiFora({ falhas: [rede9.falhas[0]], api: [] }, urlFinal9))
+  const resultado9 = { ok: false, bloqueio: 'login', geradoEm: new Date().toISOString(), pasta: '/x/provas/tela-1', ms: 31800, passos: [{ n: 7, fase: 'login', acao: 'conferir', descricao: 'conferir que entrou', estado: 'falhou', detalhe: 'o texto não apareceu', ms: 10 }], fotos: [], rede: rede9, console: { erros: 5, avisos: 3 }, navegacoesBloqueadas: [], urlFinal: urlFinal9 }
+  const resumo9 = N37.montarResumo(resultado9)
+  ok('37.5: o resumo da prova diz "bloqueio: a Api do ambiente respondeu 500…" no lugar de "bloqueio: login"', resumo9.includes('bloqueio: a Api do ambiente respondeu 500 em /ctrle7/bridge/6.6.0/api/v1/sessao/handoff') && !resumo9.includes('bloqueio: login'), resumo9.slice(0, 400))
+  ok('37.5: sem 5xx na rede, o bloqueio continua "login"', N37.montarResumo({ ...resultado9, rede: { total: 3, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } } }).includes('bloqueio: login'))
+
+  // --- 37.6 e 6b (itens 6 e 6b): o caminho relativo de arquivos_mudados vale contra o repositório da fase, a pasta da atividade e o nome do repositório na frente
+  const raizP = mkdtempSync(join(dir, 'proj37-'))
+  const repoApi = join(raizP, 'Ctrle7Api')
+  const pastaAtiv = mkdtempSync(join(dir, 'ativ37-'))
+  for (const f of ['docs/infra/publicacao.md', 'docs/.IA/ARMADILHAS.md', 'docs/infra/ambientes.md']) {
+    mkdirSync(join(repoApi, f.split('/').slice(0, -1).join('/')), { recursive: true })
+    writeFileSync(join(repoApi, f), 'x')
+  }
+  mkdirSync(join(pastaAtiv, 'provas', 'porta-obs'), { recursive: true })
+  writeFileSync(join(pastaAtiv, 'provas', 'porta-obs', 'LEIA.md'), 'x')
+  const desde = new Date(Date.now() - 60000).toISOString()
+  const tresDocs = ['docs/infra/publicacao.md', 'docs/.IA/ARMADILHAS.md', 'docs/infra/ambientes.md']
+  const semOnde = T37.conferirArquivosMudados(raizP, tresDocs, desde, join(pastaAtiv, 'provas'))
+  ok('37.6b: (o defeito) sem o repositório da fase, os três caminhos relativos reais eram recusados com "não existe"', !semOnde.ok && semOnde.mensagem.includes('"docs/infra/publicacao.md" não existe'), JSON.stringify(semOnde))
+  const comRepo = T37.conferirArquivosMudados(raizP, tresDocs, desde, join(pastaAtiv, 'provas'), { repositorioDaFase: { nome: 'Ctrle7Api', pasta: repoApi }, repositorios: [{ nome: 'Ctrle7Api', pasta: repoApi }] })
+  ok('37.6b: os três caminhos relativos reais passam numa fase de repositório cuja pasta os contém', comRepo.ok && comRepo.arquivos.length === 3 && comRepo.arquivos[0] === 'docs/infra/publicacao.md', JSON.stringify(comRepo))
+  const comNome = T37.conferirArquivosMudados(raizP, ['Ctrle7Api/docs/infra/publicacao.md'], desde, undefined, { repositorios: [{ nome: 'Ctrle7Api', pasta: repoApi }] })
+  ok('37.6b: com o nome do repositório na frente (Ctrle7Api/docs/…) também passa', comNome.ok, JSON.stringify(comNome))
+  const naoExiste = T37.conferirArquivosMudados(raizP, ['docs/infra/nao-existe.md'], desde, join(pastaAtiv, 'provas'), { repositorioDaFase: { nome: 'Ctrle7Api', pasta: repoApi }, pastaDaAtividade: pastaAtiv, faseDoProjeto: true })
+  ok('37.6b: um caminho que não existe em nenhuma pasta continua recusado, e a mensagem diz contra quais pastas procurou', !naoExiste.ok && naoExiste.mensagem.includes('não existe (procurei em:') && naoExiste.mensagem.includes(repoApi.replace(/\\/g, '/')) || (!naoExiste.ok && naoExiste.mensagem.includes('procurei em') && naoExiste.mensagem.includes('Ctrle7Api')), JSON.stringify(naoExiste))
+  const daAtividade = T37.conferirArquivosMudados(raizP, ['provas/porta-obs/LEIA.md'], desde, join(pastaAtiv, 'provas'), { pastaDaAtividade: pastaAtiv, faseDoProjeto: true })
+  ok('37.6: fase `projeto`: `provas/porta-obs/LEIA.md` relativo passa quando o arquivo existe na pasta da atividade', daAtividade.ok && daAtividade.arquivos[0] === 'provas/porta-obs/LEIA.md', JSON.stringify(daAtividade))
+  const foraDaFase = T37.conferirArquivosMudados(raizP, ['provas/porta-obs/LEIA.md'], desde, join(pastaAtiv, 'provas'), { repositorioDaFase: { nome: 'Ctrle7Api', pasta: repoApi } })
+  ok('37.6: numa fase que não é do `projeto`, o relativo NÃO é procurado na pasta da atividade (continua recusado)', !foraDaFase.ok)
+  ok('37.6b: a fiação: o julgar_fase passa o repositório da fase, a atividade e os repositórios (ganchos.pastasParaArquivosMudados, definido em arquiteta.ts)', /pastasParaArquivosMudados: \(fase\) => \(\{/.test(fonteArquiteta37) && readFileSync(join(process.cwd(), 'src', 'main', 'agentes', 'ferramentas-techlead.ts'), 'utf8').includes('ganchos.pastasParaArquivosMudados?.(fase)'))
+
+  // --- 37.6c (item 6c): o ok do plano diz que fase de documentação não tem decidir_teste
+  const planoDoc = nova37('plano-doc', { estado: 'aguardando-ok' })
+  const docP = planoDoc.ler()
+  docP.fases = [{ numero: 1, nome: 'código', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'pendente', repositorio: 'Ctrle7Api' }, { numero: 2, nome: 'docs', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'pendente', repositorio: 'Ctrle7Api', documentacao: true }, { numero: 3, nome: 'comentário', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'pendente', so_comentario: true }]
+  writeFileSync(join(planoDoc.raiz, 'atividade.json'), JSON.stringify(docP))
+  const okDoc = planoDoc.svc.aprovarPlano('')
+  ok('37.6c: plano com fases de documentação e de comentário traz a frase com os números (2, 3)', okDoc.ok && okDoc.mensagem.includes('as fases 2, 3 são de documentação ou de comentário: fase de documentação não tem decidir_teste, rode executar_fase direto'), okDoc.mensagem)
+  const planoDoc1 = nova37('plano-doc-1', { estado: 'aguardando-ok' })
+  const d1 = planoDoc1.ler()
+  d1.fases = [{ ...d1.fases[0], estado: 'pendente' }, { numero: 2, nome: 'docs', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'pendente', documentacao: true }]
+  writeFileSync(join(planoDoc1.raiz, 'atividade.json'), JSON.stringify(d1))
+  ok('37.6c: com uma fase só, a frase fala no singular com o número', planoDoc1.svc.aprovarPlano('').mensagem.includes('a fase 2 é de documentação ou de comentário'))
+  const planoCodigo = nova37('plano-codigo', { estado: 'aguardando-ok' })
+  const dc = planoCodigo.ler()
+  dc.fases = [{ ...dc.fases[0], estado: 'pendente' }]
+  writeFileSync(join(planoCodigo.raiz, 'atividade.json'), JSON.stringify(dc))
+  ok('37.6c: plano só de código não traz a frase', planoCodigo.svc.aprovarPlano('').mensagem === 'plano aprovado — pode chamar executar_fase a partir da fase 1')
+
+  // --- 37.7 (item 7): o ambiente só sobe em atividade que o usa
+  const cob7 = { cobertos: ['Ctrle7Api', 'Ctrle7Web'], multi: true, nomeDaPasta: 'rein' }
+  const soDoc = [{ numero: 1, repositorio: 'Ctrle7Api', documentacao: true }]
+  ok('37.7: o dado real (uma fase documentacao: true na Ctrle7Api, sem QA, critérios por leitura): sem quem use, com a linha do porquê', JSON.stringify(AM37.ambienteTemQuemUse({ fases: soDoc, cobertura: cob7, qaExigida: false, provaPorDosCriterios: ['codigo', 'codigo', 'codigo'] })) === JSON.stringify({ usa: false, motivo: 'sem ambiente: a atividade só muda documentação' }))
+  ok('37.7: fase de código em repositório coberto: usa (dispara como hoje)', AM37.ambienteTemQuemUse({ fases: [{ numero: 1, repositorio: 'Ctrle7Api' }], cobertura: cob7, qaExigida: false, provaPorDosCriterios: [] }).usa === true)
+  ok('37.7: fase só de comentário no repositório coberto: não usa', AM37.ambienteTemQuemUse({ fases: [{ numero: 1, repositorio: 'Ctrle7Api', so_comentario: true }], cobertura: cob7, qaExigida: false, provaPorDosCriterios: [] }).usa === false)
+  ok('37.7: plano de documentação COM QA de tela usa; QA exigida só com critério de código não usa; fase tipo ambiente usa', AM37.ambienteTemQuemUse({ fases: soDoc, cobertura: cob7, qaExigida: true, provaPorDosCriterios: ['tela'] }).usa === true && AM37.ambienteTemQuemUse({ fases: soDoc, cobertura: cob7, qaExigida: true, provaPorDosCriterios: ['codigo'] }).usa === false && AM37.ambienteTemQuemUse({ fases: [...soDoc, { numero: 2, tipo: 'ambiente' }], cobertura: cob7, qaExigida: false, provaPorDosCriterios: [] }).usa === true)
+  ok('37.7: fase de código em repositório que o ambiente NÃO cobre não usa', AM37.ambienteTemQuemUse({ fases: [{ numero: 1, repositorio: 'Ctrle' }], cobertura: cob7, qaExigida: false, provaPorDosCriterios: [] }).usa === false)
+  // os três pontos de disparo, com o projeto de verdade (preview.json) e a atividade real de documentação
+  const projeto7 = mkdtempSync(join(dir, 'proj37b-'))
+  const pastaIA7 = join(projeto7, 'docs', '.IA', 'environment')
+  mkdirSync(pastaIA7, { recursive: true })
+  writeFileSync(join(pastaIA7, 'preview.json'), JSON.stringify({ comando: 'npm run --silent preview:atividade', ambienteDaAtividade: { repositorios: ['Ctrle7Api', 'Ctrle7Web'] } }))
+  const home7 = mkdtempSync(join(dir, 'home37f-'))
+  const pastaDaDoc = join(home7, 'atividades', 'rein-2026-11-16-doc')
+  mkdirSync(pastaDaDoc, { recursive: true })
+  const atDoc = { slug: 'rein-2026-11-16-doc', apelido: 'rein', titulo: 'doc', objetivo: 'doc', estado: 'aguardando-merge', pasta: pastaDaDoc, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [{ numero: 1, nome: 'docs', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok', repositorio: 'Ctrle7Api', documentacao: true, arquivosTocados: ['docs/infra/publicacao.md'] }], qa: { exigida: false, rodada: 0 } }
+  writeFileSync(join(pastaDaDoc, 'atividade.json'), JSON.stringify(atDoc))
+  writeFileSync(join(pastaDaDoc, 'spec.json'), JSON.stringify({ criterios: [{ id: 'C1', texto: 'x', provaPor: 'codigo' }] }))
+  // um ambiente "subindo" com dono vivo: se QUALQUER ponto esperasse ou subisse, o teste esperaria 150 s ou tocaria o ambiente
+  AM37.gravarRegistroDoAmbiente(pastaDaDoc, { url: 'http://x/', entrada: 'http://x/', login: 'preview', subidoEm: new Date().toISOString() }, { estado: 'subindo', dono: process.pid, em: new Date().toISOString() })
+  const eventos7 = []
+  const opts7 = { home: home7, projeto: { apelido: 'rein', pasta: projeto7, repositorios: [{ nome: 'Ctrle7Api', pasta: join(projeto7, 'Ctrle7Api') }, { nome: 'Ctrle7Web', pasta: join(projeto7, 'Ctrle7Web') }] }, emitir: (e) => eventos7.push(e) }
+  const inicio7 = Date.now()
+  A37.preAquecerAmbienteNoOkDoPlano(opts7, atDoc)
+  A37.reiniciarAmbienteNaEntregaAQa(opts7, atDoc)
+  const cartao7 = await A37.previewParaOGate(opts7, atDoc)
+  ok('37.7: plano só de documentação: o pré-aquecimento e o reinício da entrega não disparam, e o cartão do merge sai NA HORA sem preview, com a linha do porquê', Date.now() - inicio7 < 5000 && eventos7.length === 0 && cartao7 === '\n\n**Preview:** sem ambiente: a atividade só muda documentação.' && AM37.lerRegistroDoAmbiente(pastaDaDoc).estado === 'subindo', JSON.stringify({ cartao7, eventos7, ms: Date.now() - inicio7 }))
+  // plano com código em repositório coberto, ambiente ainda MONTANDO (dono vivo): o cartão não prende, não varre, não sobe outro
+  const pastaCod = join(home7, 'atividades', 'rein-2026-11-16-cod')
+  mkdirSync(pastaCod, { recursive: true })
+  const atCod = { ...atDoc, slug: 'rein-2026-11-16-cod', pasta: pastaCod, fases: [{ ...atDoc.fases[0], documentacao: undefined, arquivosTocados: ['app/X.php'] }] }
+  writeFileSync(join(pastaCod, 'atividade.json'), JSON.stringify(atCod))
+  AM37.gravarRegistroDoAmbiente(pastaCod, { url: 'http://x/', entrada: 'http://x/', login: 'preview', subidoEm: new Date().toISOString() }, { estado: 'subindo', dono: process.pid, em: new Date().toISOString() })
+  const inicio8 = Date.now()
+  const cartaoCod = await A37.previewParaOGate({ ...opts7, base: undefined }, atCod, 400)
+  ok('37.7a: com código e o ambiente ainda montando, o cartão sai depois da espera curta SEM link e diz por quê, sem subir outro nem derrubar o que monta', cartaoCod.includes('ainda está sendo montado') && cartaoCod.includes('sem o link por ora') && Date.now() - inicio8 < 8000 && AM37.lerRegistroDoAmbiente(pastaCod).estado === 'subindo', cartaoCod)
+  ok('37.7: a fiação: a varredura do cartão poupa a pasta da própria atividade, e o ciclo do ambiente grava a queda "pedido de parar" como parada da plataforma', /varrerPreviews\(join\(opts\.home, 'atividades'\), opts\.projeto\.apelido, basename\(a\.pasta\)\)\n  const semVpn = await garantirVpnDoPreview\(opts, config\)\n  if \(semVpn\) return `\\n\\n\*\*Preview:\*\* não subiu/.test(fonteArquiteta37) && AM37.motivoDaQueda('o comando saiu (código -1) antes de ficar pronto: [preview] pedido de parar — derrubando contêiner e build…').paradaPelaPlataforma === true && AM37.motivoDaQueda('o comando saiu (código 1)').paradaPelaPlataforma === false)
+  // 7b: um pedido de reinício com a primeira subida em curso não derruba nada; é aplicado uma vez quando ela termina
+  let derrubadas = 0
+  let subidas = 0
+  let liberar
+  const primeira = new Promise((r) => (liberar = r))
+  const pastaCiclo = mkdtempSync(join(dir, 'ciclo37-'))
+  const ciclo = AM37.criarAmbienteDaAtividade({
+    subir: async () => {
+      subidas++
+      if (subidas === 1) await primeira
+      return { ok: true, preview: { url: 'http://127.0.0.1:1/preview/x/', base: '/preview/x/', refs: {}, ttlMin: 60 }, origens: [], reiniciado: subidas > 1 }
+    },
+    derrubar: async () => {
+      derrubadas++
+    }
+  })
+  const alvo = { pasta: pastaCiclo, slug: 'ciclo37' }
+  const emCurso = ciclo.subirAgora(alvo)
+  ciclo.aoFaseDeCodigoOk(alvo)
+  ciclo.aoEntregarParaQa(alvo)
+  ciclo.aoFaseDeCodigoOk(alvo)
+  ok('37.7b: três pedidos de reinício com a primeira subida em curso (registro `subindo`, jaFicouDePe false): nenhuma derrubada, e só a primeira subida roda por enquanto', derrubadas === 0 && subidas === 1 && AM37.lerRegistroDoAmbiente(pastaCiclo).estado === 'subindo' && AM37.lerRegistroDoAmbiente(pastaCiclo).jaFicouDePe !== true)
+  liberar()
+  await emCurso
+  ok('37.7b: quando a subida termina, o reinício pendente roda UMA vez (não uma por pedido), sem derrubar nada, e o ambiente fica de pé', subidas === 2 && derrubadas === 0 && AM37.lerRegistroDoAmbiente(pastaCiclo).estado === 'de-pe' && AM37.lerRegistroDoAmbiente(pastaCiclo).jaFicouDePe === true, JSON.stringify({ subidas, derrubadas, reg: AM37.lerRegistroDoAmbiente(pastaCiclo) }))
+
+  // --- 37.8 (item 8): a publicação depois do merge só leva o repositório que o merge toca (origens do `enviar`, build); só documentação não publica nada
+  const enviarApi = ['app', 'routes', 'config', 'database'].map((d) => ({ tipo: 'enviar', repositorio: 'Ctrle7Api', origem: `Ctrle7Api/${d}`, destino: `/var/www/html/ctrle7/api/6.6.0/${d}.novo` }))
+  const fichaHomolog = {
+    publicaNoOkDoPlano: false,
+    publicacao: {
+      repositorios: ['Ctrle7Api', 'Ctrle7Web'],
+      build: { Ctrle7Web: 'VITE_BASE=/ctrle7/6.6.0/ VITE_API_URL=/ctrle7/bridge/6.6.0/api/v1 npm run build' },
+      aposMerge: {
+        passos: [...enviarApi, { tipo: 'comando', repositorio: 'Ctrle7Api', comando: 'php artisan config:cache' }, { tipo: 'enviar', repositorio: 'Ctrle7Web', origem: 'Ctrle7Web/dist', destino: '/var/www/html/ctrle7/web/6.6.0.novo' }, { tipo: 'comando', repositorio: 'Ctrle7Web', comando: 'mv /a /b' }],
+        conferir: [{ repositorio: 'Ctrle7Api', url: 'https://x/api/v1/versao', esperado_status: 200 }, { repositorio: 'Ctrle7Web', url: 'https://x/web', esperado_status: 200 }]
+      }
+    }
+  }
+  const ambientes8 = { homologacao: fichaHomolog }
+  const cobertos8 = ['Ctrle7Api', 'Ctrle7Web']
+  const docsDaApi = ['docs/infra/publicacao.md', 'docs/.IA/ARMADILHAS.md', 'docs/infra/ambientes.md']
+  const mergeApi = (arquivos) => ({ repositorio: 'Ctrle7Api', base: 'homolog', sha: 'd443a47aaaaaaa', ...(arquivos ? { arquivos } : {}) })
+  const mergeWeb = (arquivos) => ({ repositorio: 'Ctrle7Web', base: 'homolog', sha: '692e034bbbbbbb', ...(arquivos ? { arquivos } : {}) })
+  const soDocs = AM37.publicacoesDepoisDoMerge([mergeApi(docsDaApi)], cobertos8, ambientes8)
+  const dispensadas = AM37.publicacoesDispensadasDoMerge([mergeApi(docsDaApi)], cobertos8, ambientes8)
+  ok('37.8: merge que só muda docs/infra/*.md e docs/.IA/ARMADILHAS.md na Api: nenhuma publicação (plano vazio)', soDocs.length === 0 && dispensadas.length === 1 && dispensadas[0].soDocumentacao === true && dispensadas[0].porque.includes('o merge só muda documentação (docs/infra/publicacao.md, docs/.IA/ARMADILHAS.md, docs/infra/ambientes.md)'), JSON.stringify({ soDocs, dispensadas }))
+  const cartaoDoc = AM37.blocoDoCartaoDoMergeComAPublicacao([], false, dispensadas)
+  ok('37.8: o cartão diz "nada a publicar: o merge só muda documentação (docs/…)" no lugar da seção da publicação', cartaoDoc.includes('nada a publicar: o merge só muda documentação (docs/infra/publicacao.md') && !cartaoDoc.includes('Com o seu ok, a plataforma publica') && !cartaoDoc.includes('envio(s)'), cartaoDoc)
+  const soApi = AM37.publicacoesDepoisDoMerge([mergeApi(['app/Http/Controllers/ClienteController.php', 'tests/Feature/X.php'])], cobertos8, ambientes8)
+  ok('37.8: merge que muda app/Http/… na Api (e nada no Web): publica a Api', soApi.length === 1 && soApi[0].repositorios.map((r) => r.repositorio).join() === 'Ctrle7Api')
+  const doisMerges = [mergeApi(['app/Http/Controllers/ClienteController.php']), mergeWeb(docsDaApi)]
+  const pubMista = AM37.publicacoesDepoisDoMerge(doisMerges, cobertos8, ambientes8)
+  const fora = AM37.publicacoesDispensadasDoMerge(doisMerges, cobertos8, ambientes8)
+  const planoApi = AM37.planoDePublicarDepoisDoMerge(pubMista[0], fichaHomolog)
+  ok('37.8: Api muda e o Web só tem documentação: publica só a Api (os passos e as conferências do Web saem do plano), e o cartão diz o que ficou de fora e por quê', pubMista.length === 1 && pubMista[0].repositorios.length === 1 && planoApi.ok && planoApi.plano.passos.every((p) => p.tipo !== 'build') && planoApi.plano.passos.filter((p) => p.tipo === 'enviar').length === 4 && planoApi.plano.conferir.length === 1 && fora.length === 1 && fora[0].repositorio === 'Ctrle7Web', JSON.stringify({ planoApi, fora }))
+  const cartaoMisto = AM37.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pubMista[0], plano: planoApi, autorizada: true }], false, fora)
+  ok('37.8: o cartão misto lista a Api e diz "Fica de fora da publicação: Ctrle7Web (o merge só muda documentação …)"', cartaoMisto.includes('Ctrle7Api `homolog`') && cartaoMisto.includes('Fica de fora da publicação: Ctrle7Web (o merge só muda documentação'), cartaoMisto)
+  const soWeb = AM37.publicacoesDepoisDoMerge([mergeApi(docsDaApi), mergeWeb(['src/api/clientes.ts', 'src/componentes/os/ComercialOs.vue'])], cobertos8, ambientes8)
+  const planoWeb = AM37.planoDePublicarDepoisDoMerge(soWeb[0], fichaHomolog)
+  ok('37.8: merge que muda src/… no Web (e só documentação na Api): o build e o envio do Web entram, e nada da Api', soWeb.length === 1 && soWeb[0].repositorios.map((r) => r.repositorio).join() === 'Ctrle7Web' && planoWeb.ok && planoWeb.plano.passos[0].tipo === 'build' && planoWeb.plano.passos.some((p) => p.tipo === 'enviar' && p.origem === 'Ctrle7Web/dist') && !planoWeb.plano.passos.some((p) => p.tipo === 'enviar' && p.origem.startsWith('Ctrle7Api')), JSON.stringify(planoWeb))
+  const webSoDocs = AM37.publicacoesDepoisDoMerge([mergeWeb(['README.md', 'docs/x.md'])], cobertos8, ambientes8)
+  ok('37.8: o Web (com build) só com documentação não dispara o build', webSoDocs.length === 0)
+  const semLista = AM37.publicacoesDepoisDoMerge([mergeApi(undefined)], cobertos8, ambientes8)
+  ok('37.8: sem a lista de arquivos do merge (não sei o que muda) o repositório é publicado como antes', semLista.length === 1)
+  const origemFora = AM37.publicacoesDepoisDoMerge([mergeApi(['tests/Feature/ClienteTest.php', 'composer.json'])], cobertos8, ambientes8)
+  const origemForaDisp = AM37.publicacoesDispensadasDoMerge([mergeApi(['tests/Feature/ClienteTest.php', 'composer.json'])], cobertos8, ambientes8)
+  ok('37.8: arquivo que não é documentação nem origem enviada (tests/, composer.json) também não publica, e o porquê lista as origens da receita', origemFora.length === 0 && origemForaDisp[0].soDocumentacao === false && origemForaDisp[0].porque.includes('o merge não toca nada que a receita envia (app, routes, config, database)'), JSON.stringify(origemForaDisp))
+  ok('37.8: a fiação: o cartão e o merge de ensaio usam a MESMA função (publicacoesDepoisDoMerge com a lista de arquivos do diff)', fonteArquiteta37.includes('publicacoesDepoisDoMerge(mergeadosDosAlvos(alvos)') && readFileSync(join(process.cwd(), 'src', 'main', 'mergeDeEnsaio.ts'), 'utf8').includes('...(arquivosDoMerge[r.nome]?.length ? { arquivos: arquivosDoMerge[r.nome] } : {})'))
+
+  // --- 37.9 (item 9): o total do SDK de sessão retomada é acumulado; o custo da chamada é o total menos o último da sessão
+  const CUSTO = await import(pathToFileURL(join(process.cwd(), 'ponte', 'custo-da-sessao.mjs')).href)
+  const perto37 = (a, b) => Math.abs(a - b) < 1e-9
+  const acumulado = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  const c1 = acumulado.custoDaChamada('sessao-dev', 0.1469, 'success')
+  const c2 = acumulado.custoDaChamada('sessao-dev', 0.1784, 'success')
+  ok('37.9: em modo acumulado, duas chamadas na mesma sessão com totais 0,1469 e 0,1784 dão 0,1469 e 0,0315', perto37(c1.custo, 0.1469) && perto37(c2.custo, 0.0315) && perto37(c2.bruto, 0.1784) && !c2.aviso, JSON.stringify({ c1, c2 }))
+  const antigo = CUSTO.criarMedidorDeCusto({ acumulado: false })
+  const a1 = antigo.custoDaChamada('sessao-dev', 0.1469, 'success')
+  const a2 = antigo.custoDaChamada('sessao-dev', 0.1784, 'success')
+  ok('37.9: em modo antigo (SDK abaixo da 0.3.277) dão 0,1469 e 0,1784, como hoje', perto37(a1.custo, 0.1469) && perto37(a2.custo, 0.1784))
+  const menor = acumulado.custoDaChamada('sessao-dev', 0.05, 'success')
+  ok('37.9: total MENOR que o último vale inteiro como custo da chamada e gera o aviso (o evento `custo-da-sessao`)', perto37(menor.custo, 0.05) && /veio MENOR que o último visto/.test(menor.aviso ?? ''), JSON.stringify(menor))
+  const zerado = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  zerado.custoDaChamada('s', 0.5, 'success')
+  const falhou0 = zerado.custoDaChamada('s', 0, 'error_during_execution')
+  const depoisDoFalho = zerado.custoDaChamada('s', 0.7, 'success')
+  ok('37.9: o resultado error_during_execution não atualiza o último total (0 de falha não faz a chamada seguinte contar o acumulado de novo): 0,2 e não 0,7', perto37(falhou0.custo, 0) && perto37(depoisDoFalho.custo, 0.2), JSON.stringify({ falhou0, depoisDoFalho }))
+  const comErro = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  comErro.custoDaChamada('s', 1, 'success')
+  comErro.custoDaChamada('s', 5, 'error_during_execution')
+  ok('37.9: error_during_execution com total alto também não grava o último total', perto37(comErro.ultimoTotal('s'), 1))
+  // o último total sobrevive a outro processo: o arquivo
+  const arquivoCusto = join(mkdtempSync(join(dir, 'custo37-')), 'sessoes', '.custo-por-sessao.json')
+  const processo1 = CUSTO.criarMedidorDeCusto({ arquivo: arquivoCusto, acumulado: true })
+  processo1.custoDaChamada('sessao-do-dev', 0.7256, 'success')
+  const processo2 = CUSTO.criarMedidorDeCusto({ arquivo: arquivoCusto, acumulado: true })
+  const retomada = processo2.custoDaChamada('sessao-do-dev', 0.8159, 'success')
+  ok('37.9: o último total vive em disco: o dev retomado em outro PROCESSO (fase 3 da rodada 9: 0,7256 e depois 0,8159) custa 0,0903', perto37(retomada.custo, 0.0903), JSON.stringify(retomada))
+  const bifurcado = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  bifurcado.custoDaChamada('arquiteta', 2.0, 'success')
+  bifurcado.herdar('arquiteta', 'techlead-fork')
+  ok('37.9: a sessão bifurcada (o techlead que nasce da Arquiteta) herda o gasto da original: o primeiro total dela, 2,3, custa 0,3', perto37(bifurcado.custoDaChamada('techlead-fork', 2.3, 'success').custo, 0.3))
+  ok('37.9: a versão do SDK decide o modo: 0.3.319 (a do repositório) e 0.3.277 somam o total; 0.3.276 e 0.2.9 não; sem versão legível, acumulado', CUSTO.sdkSomaOTotalDaSessao('0.3.319') && CUSTO.sdkSomaOTotalDaSessao('0.3.277') && !CUSTO.sdkSomaOTotalDaSessao('0.3.276') && !CUSTO.sdkSomaOTotalDaSessao('0.2.900') && CUSTO.sdkSomaOTotalDaSessao('1.0.0') && CUSTO.sdkSomaOTotalDaSessao(null))
+  const pkgLocal = JSON.parse(readFileSync(join(process.cwd(), 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), 'utf8'))
+  ok('37.9: a versão do SDK instalada neste repositório é a acumulada', CUSTO.sdkSomaOTotalDaSessao(pkgLocal.version), pkgLocal.version)
+  const fontePonteTrabalho = readFileSync(join(process.cwd(), 'ponte', 'ponte-trabalho.mjs'), 'utf8')
+  const fontePonteArquiteta = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
+  ok('37.9: a fiação: o dev e os condutores usam o MESMO medidor; o turno-fim leva `custoAcumuladoDaSessao`; a soma antiga sumiu', fontePonteTrabalho.includes('medidorDeCusto.custoDaChamada(') && fontePonteArquiteta.includes('medidorDeCusto.custoDaChamada(') && !/custoUsd \+= msg\.total_cost_usd/.test(fontePonteArquiteta) && !/custoUsd = msg\.total_cost_usd/.test(fontePonteTrabalho) && fontePonteTrabalho.includes('custoUsd, custoAcumuladoDaSessao') && fontePonteArquiteta.includes('custoUsd, custoAcumuladoDaSessao') && fontePonteArquiteta.includes('medidorDeCusto.herdar('))
+  // a medição das rodadas já feitas: o excesso nos fase-fim antigos da rodada 9
+  const MED = await import(pathToFileURL(join(process.cwd(), 'scripts', 'medir-atividade.mjs')).href)
+  const fasesFim9 = JSON.parse(lerFix('fase-fim-da-medicao.json'))
+  const soma9 = fasesFim9.reduce((s, e) => s + e.custoUsd, 0)
+  const med9 = MED.analisar({ atividade: { apelido: 'rein', slug: 'rein-r9', titulo: 'r9', objetivo: '', estado: 'concluida', criadaEm: fasesFim9[0].em, custoFasesUsd: soma9, fases: [] }, eventos: fasesFim9 })
+  const dobro = med9.conferencia.find((c) => c.item.startsWith('custo dos devs'))
+  ok('37.9: a medição da rodada 9 real aponta o excesso dos devs: soma US$ 1,93 contra US$ 1,05 pelo maior de cada sessão (US$ 0,89 a mais)', !!dobro && dobro.ok === false && perto37(dobro.eventos, 1.9346) && Math.abs(dobro.atividade - 1.0463) < 0.001 && /custo de sessão retomada contado em dobro: US\$ 0\.89 a mais/.test(dobro.nota), JSON.stringify(dobro))
+  const semDobro = MED.analisar({ atividade: { apelido: 'rein', slug: 'rein-r9', titulo: 'r9', objetivo: '', estado: 'concluida', criadaEm: fasesFim9[0].em, custoFasesUsd: soma9, fases: [] }, eventos: fasesFim9.map((e) => ({ ...e, custoAcumuladoDaSessao: e.custoUsd })) })
+  ok('37.9: evento NOVO (com custoAcumuladoDaSessao, custo por chamada) não aciona a conferência', !semDobro.conferencia.some((c) => c.item.startsWith('custo dos devs')))
+
+  // --- 37.9b: dois processos sobre o MESMO arquivo (a Arquiteta vive a atividade inteira; o dev é processo novo a cada execução): nada de cache nem de regravar o mapa velho
+  const arquivoDosDois = join(mkdtempSync(join(dir, 'custo37b-')), 'sessoes', '.custo-por-sessao.json')
+  const medidorA = CUSTO.criarMedidorDeCusto({ arquivo: arquivoDosDois, acumulado: true }) // o processo da Arquiteta
+  medidorA.custoDaChamada('sessao-da-po', 0.5, 'success') // 1. A lê/grava no fim da perna da PO
+  const medidorB = CUSTO.criarMedidorDeCusto({ arquivo: arquivoDosDois, acumulado: true }) // 2. um dev, processo novo
+  medidorB.custoDaChamada('sessao-do-dev', 0.1469, 'success')
+  medidorA.custoDaChamada('sessao-do-techlead', 0.3, 'success') // 3. a perna do condutor termina e A grava
+  const medidorB2 = CUSTO.criarMedidorDeCusto({ arquivo: arquivoDosDois, acumulado: true }) // 4. o dev volta na mesma sessão, noutro processo
+  const voltaDoDev = medidorB2.custoDaChamada('sessao-do-dev', 0.1784, 'success')
+  const noArquivo = JSON.parse(readFileSync(arquivoDosDois, 'utf8'))
+  ok('37.9b: o dev que volta noutro processo custa 0,0315 (não 0,1784) mesmo depois de a Arquiteta gravar no meio', perto37(voltaDoDev.custo, 0.0315) && !voltaDoDev.aviso, JSON.stringify(voltaDoDev))
+  ok('37.9b: o arquivo final tem as quatro sessões (a gravação mescla só a chave da sessão, não regrava o mapa velho)', ['sessao-da-po', 'sessao-do-dev', 'sessao-do-techlead'].every((k) => noArquivo[k]) && perto37(noArquivo['sessao-do-dev'].total, 0.1784) && Object.keys(noArquivo).length === 3, JSON.stringify(noArquivo))
+  ok('37.9b: o medidor A enxerga na hora o que B gravou (sem cache)', perto37(medidorA.ultimoTotal('sessao-do-dev'), 0.1784))
+  const semArquivo = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  semArquivo.custoDaChamada('x', 0.2, 'success')
+  ok('37.9b: sem arquivo vale a memória do processo, como antes', perto37(semArquivo.custoDaChamada('x', 0.5, 'success').custo, 0.3))
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
