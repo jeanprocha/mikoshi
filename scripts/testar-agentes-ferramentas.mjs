@@ -331,7 +331,7 @@ ${f.comoProvar ?? ''}`
   const pastaAtiva = () => {
     const raiz = join(base, 'atividades')
     if (!existsSync(raiz)) return null
-    return readdirSync(raiz).map((s) => join(raiz, s)).find((p) => !['concluida', 'cancelada', 'registrada'].includes(JSON.parse(readFileSync(join(p, 'atividade.json'), 'utf8')).estado)) ?? null
+    return readdirSync(raiz).filter((s) => !s.startsWith('.')).map((s) => join(raiz, s)).find((p) => !['concluida', 'cancelada', 'registrada'].includes(JSON.parse(readFileSync(join(p, 'atividade.json'), 'utf8')).estado)) ?? null
   }
   const ativ = () => JSON.parse(readFileSync(join(pastaAtiva(), 'atividade.json'), 'utf8'))
   const json = (arq) => JSON.parse(readFileSync(join(pastaAtiva(), arq), 'utf8'))

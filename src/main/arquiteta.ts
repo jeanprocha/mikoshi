@@ -50,6 +50,7 @@ import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { criarSuiteDaArvore } from './suiteDaArvore'
+import { lembrarMedidasDaVerificacao } from './medidasDaVerificacao'
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
@@ -155,8 +156,7 @@ import {
   blocoDePadroesEVerificacaoParaODev,
   checagensEstaticasRapidas,
   medidasDaUltimaVerificacao,
-  medidasDeAreaDaUltimaVerificacao,
-  testesDeAreaRapidos,
+  testesRapidosDaFase,
   blocoDePadroesParaOTechlead,
   blocoDoPacoteDoDev,
   blocoDaEvidenciaDaProvaParaODev,
@@ -9074,6 +9074,8 @@ export function criarFerramentasArquiteta(
   const voltasDaVerificacaoAoDev = async (p: {
     numero: number
     pastaDaFase: string
+    /** 16/11 (item H): o repositório da fase, para o registro das medidas do projeto. */
+    repositorio?: string
     pastaFases: string
     base: ResultadoDeVerificacao[]
     depois: ResultadoDeVerificacao[]
@@ -9118,6 +9120,7 @@ export function criarFerramentasArquiteta(
       })
       depois = depois.map((d) => refeitos.find((x) => x.comando === d.comando) ?? d)
       comparada = fecharVerificacao(p.pastaFases, p.numero, p.base, depois, p.arvore ? p.arvore() : undefined)
+      lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, p.repositorio ?? '', refeitos, atividades.obterAtiva()?.slug)
       atividades.gravarVerificacaoDaFase(p.numero, comparada.verificacao)
       opts.emitir({ event: 'verificacao-da-fase', numero: p.numero, resultados: comparada.resultados, antesReaproveitado: p.antesReaproveitado, volta: voltas, ...(p.linhaDasAreas ? { areas: p.linhaDasAreas } : {}) })
     }
@@ -9259,11 +9262,18 @@ export function criarFerramentasArquiteta(
     // no que tocou; a verificação inteira é do harness, que a roda antes e depois dele, abaixo). Fase só-leitura e fase de
     // documentação não rodam a verificação do código. Sem padrões de fato e sem verificação, o pedido sai byte a byte como
     // antes. Vale nos dois caminhos (Arquiteta única e techlead).
+    const areasLigadasDoPedido = !(repoDaFase?.somenteLeitura || fase.documentacao || faseSemTeste)
     const comandosDeVerificacao: readonly string[] = repoDaFase?.somenteLeitura || fase.documentacao ? [] : comandosDeTesteDaAtividade(opts, atividades, pastaDaFase, 'comandosDeVerificacao')
     // 15/11 (1.3): tipos, lint e format rápidos (até 30 s na última verificação, ou sem medida) são do dev também; suíte e build seguem do harness.
     const checagensDoDev = checagensEstaticasRapidas(comandosDeVerificacao, medidasDaUltimaVerificacao(join(atividade.pasta, 'fases')))
-    // 15/11 (rodada 6, achado 4): o teste da área medido em até 30 s na última verificação também entra na lista do dev.
-    const areasDoDev = comandosDeVerificacao.length ? testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividade.pasta, 'fases'))) : []
+    // 15/11 (rodada 6, achado 4): o teste medido em até 30 s também entra na lista do dev. 16/11 (rodada 8, item H): a medida vem desta atividade e, na falta, do
+    // registro do projeto — na primeira fase de código de um repositório não há medida da atividade, e é nela que a volta acontecia. Os de área: só os que os arquivos
+    // declarados da fase alcançam pelo mapa; sem arquivo declarado, os da última verificação do repositório.
+    const prefixoDoRepo = repoDaFase ? `${repoDaFase.nome}/` : ''
+    const declaradosDaFase = [...arquivosCitados(instrucaoFinal), ...(decidido ? [decidido.arquivo, ...(decidido.outros ?? []).map((o) => o.arquivo)] : [])].map((c) => (prefixoDoRepo && c.startsWith(prefixoDoRepo) ? c.slice(prefixoDoRepo.length) : c))
+    const areasDoDev = comandosDeVerificacao.length
+      ? testesRapidosDaFase({ home: opts.home, apelido: opts.projeto.apelido, repositorio: repoDaFase?.nome ?? '', pastaFases: join(atividade.pasta, 'fases'), comandosDeVerificacao, arquivosDeclarados: declaradosDaFase, mapa: areasLigadasDoPedido ? mapaDeTestesDe(pastaDaFase) : null, comandosDeTeste: extrasDoAmbiente, pastaDaFase })
+      : []
     const blocoDePadroesDoDev = blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev, areasDoDev)
     const pedidoComPadroes = blocoDePadroesDoDev ? `${pedidoComComando.trimEnd()}${blocoDePadroesDoDev}` : pedidoComComando
     // PENDENCIAS-V3 1.33 (BH): o bloco "Impasse" — parar em 10 min com o fato e as alternativas, em vez de provar a impossibilidade por horas.
@@ -9483,6 +9493,7 @@ export function criarFerramentasArquiteta(
       if (baseDaVerificacao || areasDaFase.length || ensaio.resultado) {
         let depois = [...dosComandos, ...areasDaFase, ...(ensaio.resultado ? [ensaio.resultado] : [])]
         let comparada = fecharVerificacao(pastaDosArquivosDaFase, numero, baseDaVerificacao ?? [], depois, hashDaArvoreDeTrabalho(pastaDaFase))
+        lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, repoDaFase?.nome ?? '', depois, atividade.slug)
         atividades.gravarVerificacaoDaFase(numero, comparada.verificacao)
         opts.emitir({ event: 'verificacao-da-fase', numero, resultados: comparada.resultados, antesReaproveitado: antesReaproveitadoDe !== null, ...(linhaDasAreas ? { areas: linhaDasAreas } : {}) })
         // 15/11 (avaliação das rodadas da REIN, 1.2): a falha NOVA de comando do projeto (tipos, lint, format, excecoes:contar) ou de área volta ao
@@ -9493,7 +9504,7 @@ export function criarFerramentasArquiteta(
         // só-comentário (o dev não pode mexer) e falha que já existia (`nova_falha` só traz as novas).
         const podeVoltarAoDev = !fase.medicao && !fase.so_comentario && !testeNaoIniciou && !!r.sessionId
         const volta = await voltasDaVerificacaoAoDev({
-          numero, pastaDaFase, pastaFases: pastaDosArquivosDaFase, base: baseDaVerificacao ?? [], depois, comparada, r, podeVoltar: podeVoltarAoDev, chamarODev,
+          numero, pastaDaFase, repositorio: repoDaFase?.nome ?? '', pastaFases: pastaDosArquivosDaFase, base: baseDaVerificacao ?? [], depois, comparada, r, podeVoltar: podeVoltarAoDev, chamarODev,
           modelo: modeloEfetivo, motivo: resolvido.motivo, antesReaproveitado: antesReaproveitadoDe !== null, linhaDasAreas, arvore: () => hashDaArvoreDeTrabalho(pastaDaFase)
         })
         r = volta.r
@@ -11068,7 +11079,7 @@ export function criarFerramentasArquiteta(
             const linha = linhaDoComandoDaMaquina(extrasParalela, montagemParalela?.montado ? `\`${montagemParalela.montado}\`` : f.teste, opts.projeto.pasta)
             const base = linha ? `${f.instrucao.trimEnd()}\n\n${linha}` : f.instrucao
             // 15/11 (1.3): as mesmas checagens estáticas rápidas do pacote do dev em série.
-            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()), atividadeAtiva && comandosDaParalela(f).length ? testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases'))) : [])
+            const extra = blocoDePadroesEVerificacaoParaODev(f.padroes, comandosDaParalela(f), checagensEstaticasRapidas(comandosDaParalela(f), atividadeAtiva ? medidasDaUltimaVerificacao(join(atividadeAtiva.pasta, 'fases')) : new Map()), atividadeAtiva && comandosDaParalela(f).length ? testesRapidosDaFase({ home: opts.home, apelido: opts.projeto.apelido, repositorio: f.repositorio ?? '', pastaFases: join(atividadeAtiva.pasta, 'fases'), comandosDeVerificacao: comandosDaParalela(f), arquivosDeclarados: arquivosCitados(f.instrucao), mapa: mapaDeTestesDe(pastaDaWorktree), comandosDeTeste: extrasParalela, pastaDaFase: pastaDaWorktree }) : [])
             // Item 22: os trechos citados também no pedido da fase paralela do techlead (a worktree é um checkout do mesmo projeto).
             const trechos = papelDaPerna().papel === 'techlead' ? blocoDosTrechosCitados(f.instrucao, [pastaDaWorktree, opts.projeto.pasta], arquivosCitados) : ''
             const blocoDecidido = f.testeDecidido && atividadeAtiva ? blocoDoTesteDecididoParaODev(f.testeDecidido, montagemParalela?.montado ?? null, join(atividadeAtiva.pasta, 'provas')) : ''
@@ -11126,12 +11137,14 @@ export function criarFerramentasArquiteta(
               const pastaFases = join(atividadeAtiva.pasta, 'fases')
               const depois0 = await rodarVerificacoesDoProjeto(p.pasta, comandosDaParalela(p.fase))
               const comparada0 = fecharVerificacao(pastaFases, p.fase.numero, base, depois0)
+              lembrarMedidasDaVerificacao(opts.home, opts.projeto.apelido, p.fase.repositorio ?? '', depois0, atividadeAtiva.slug)
               atividades.gravarVerificacaoDaFase(p.fase.numero, comparada0.verificacao)
               // Item 1: em paralelo (worktree, checkout limpo) a base continua medida — nunca reaproveitada.
               opts.emitir({ event: 'verificacao-da-fase', numero: p.fase.numero, resultados: comparada0.resultados, antesReaproveitado: false })
               return voltasDaVerificacaoAoDev({
                 numero: p.fase.numero,
                 pastaDaFase: p.pasta,
+                repositorio: p.fase.repositorio ?? '',
                 pastaFases,
                 base,
                 depois: depois0,

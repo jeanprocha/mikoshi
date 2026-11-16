@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 05:18
+Triagem: `responder_triagem` aceita `substitui: [n]` com fases novas ("fase" ou "jean"): a plataforma fecha na hora a fase PENDENTE e sem código tocado como dispensada (não é `ja_existia`; não é mais dona de arquivo no `naoTocar`) e diz o que ela entregava e o critério que ficou sem fase. A recusa da entrega por fase pendente aponta esse caminho.
+
+## 2026-11-16 05:19
+Plano e SPEC: a recusa por "manda publicar" e "grava no legado" cita o trecho da instrução; fase do repositório `projeto` que só escreve em `provas/` e a fase de que a prova de escrita depende não são cobradas. A seção da SPEC passa até 10% do teto, com aviso; acima, a recusa aponta os dois trechos mais longos. O pacote do dev lista os testes rápidos já na 1ª fase.
+
 ## 2026-11-16 04:43
 Triagem: `responder_triagem` aceita `encerrar` (depois de `perguntar_ao_jean`, com `evidencia` e `fases_que_nao_rodam`) quando NENHUM código rodou (zero commit, zero arquivo de código). As fases pendentes ficam dispensadas, a QA não roda e a atividade vai ao fechamento, sem review e sem merge: conclua "parou na prova". O techlead não executa nem entrega. `entregar_para_qa` recusa o barato (fase pendente, review antes) antes de esperar o ambiente.
 

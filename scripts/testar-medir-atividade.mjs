@@ -1685,6 +1685,11 @@ console.log('(13) a rodada 0 em miniatura')
       [3, 4, 'explicado', true]
     )
     confere('a nota diz a fase e a limitação', cp.nota.includes('fase(s) 4') && cp.nota.includes('limitação conhecida'), cp.nota)
+    // 16/11 (rodada 8 da REIN, item C): a fase dispensada pela triagem fica `ok`, mas não foi entregue: a medição a conta à parte.
+    const comDispensada = montar({ ...ATIV2, fases: ATIV2.fases.map((f, i) => (i === 1 ? { ...f, dispensada: { motivo: 'substituída pela fase 5 da triagem t-1', triagem: 't-1', em: '2026-10-28T10:30:00Z' } } : f)) })
+    igual('a fase dispensada pela triagem é contada à parte: total, dispensadas e entregues', [comDispensada.cabecalho.fases.total, comDispensada.cabecalho.fases.dispensadas, comDispensada.cabecalho.fases.entregues], [r2.cabecalho.fases.total, 1, r2.cabecalho.fases.total - 1])
+    confere('o texto diz quantas foram dispensadas e quantas entregues', formatarTexto(comDispensada).includes('1 dispensada(s) pela triagem'))
+    igual('sem fase dispensada, o campo é zero e o texto não muda', [r2.cabecalho.fases.dispensadas, formatarTexto(r2).includes('dispensada(s)')], [0, false])
     const qaPura = montar({ ...ATIV2, fases: [...ATIV2.fases.slice(0, 3), fase(4, 'qa', { acrescentadaEm: ATIV2.fases[3].acrescentadaEm })] })
     igual('origem qa também é a limitação conhecida', qaPura.conferencia.find((v) => v.item.startsWith('fases do plano.json')).estado, 'explicado')
     const outra = montar({ ...ATIV2, fases: [...ATIV2.fases, fase(5, 'triagem', { acrescentadaEm: ATIV2.fases[3].acrescentadaEm })] })

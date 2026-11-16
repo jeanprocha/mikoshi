@@ -9,7 +9,7 @@
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
-import type { Atividade } from '../atividades'
+import { RE_ARQUIVO_DA_ATIVIDADE, type Atividade } from '../atividades'
 import {
   acrescentarFaseNoPlano,
   acrescentarPendencias,
@@ -136,6 +136,14 @@ export const ESQUEMA_RESPONDER_TRIAGEM = {
     .array(z.number().int().min(1))
     .optional()
     .describe('Só com decisao "encerrar": TODAS as fases ainda pendentes (nenhuma pode ter rodado nem tocado arquivo de código). Elas ficam dispensadas, não "já existia".'),
+  // 16/11 (rodada 8 da REIN): a triagem acrescentou as fases 5 e 6 no lugar das 3 e 4, e nada fechou as velhas: o dev da 5 parou em `naoTocar` (a 3 pendente era dona
+  // dos mesmos arquivos) e o techlead fechou a 3 com `ja_existia`, que é falso.
+  substitui: z
+    .array(z.number().int().min(1))
+    .optional()
+    .describe(
+      'Com decisao "fase" ou "jean" que acrescenta fases: as fases PENDENTES do plano que as novas substituem (sem código tocado). A plataforma as fecha na hora como dispensadas (não rodam, não são "já existia") e elas deixam de ser donas de arquivo. Em curso, já ok ou com código: recusa.'
+    ),
   // 09/11 (prova do preview ctrle): a QA abriu a fase 2 "Corrigir C1"; a triagem resolveu o C1 com as fases 3 a 5 e a fase 2 ficou
   // pendente, rodou no fim com a instrução velha e o dev perguntou o que fazer. A triagem dá destino a ela.
   fases_da_qa: z
@@ -319,9 +327,6 @@ export function acrescentarAoPlanoJson(
   return avisos.length ? `(plano.json: ${avisos.join('; ')})` : ''
 }
 
-/** Arquivos que NÃO são código do repositório: a prova e o registro da própria atividade (a fase de kit/prova escreve em provas/). */
-const RE_ARQUIVO_DA_ATIVIDADE = /^(\.\/)?(provas|observacoes|fases)\//
-
 /**
  * 16/11 (rodada 7 da REIN): confere o desfecho "encerrar sem código". Devolve os números das fases a dispensar (as pendentes, todas) ou a recusa pronta.
  * Recusa: sem pergunta ao Jean nesta perna (é decisão de escopo, como "jean"); sem evidência ou fase listada; fase em curso; fase pendente que ficou fora da
@@ -363,6 +368,36 @@ function conferirEncerrarSemCodigo(
   return lista
 }
 
+/** A primeira fase que ainda roda (pendente com as dependências ok), para o techlead não procurar entre as dispensadas. */
+function proximaFaseReal(ctx: ContextoDeAgentes): string {
+  const { prontas } = ctx.atividades.fasesProntas()
+  return prontas.length ? `${prontas[0].numero} ("${prontas[0].nome}")` : '(nenhuma pronta agora: veja as dependências)'
+}
+
+/**
+ * 16/11 (rodada 8, item A): sem `substitui`, uma fase nova que declara arquivo que uma fase AINDA PENDENTE do plano também declara vai esbarrar em `naoTocar` (o dev da
+ * nova não pode tocar o que a pendente é dona). Só olha os arquivos que as instruções citam (o mesmo `arquivosCitados` do `naoTocar`), nunca palavra solta.
+ */
+export function sobreposicaoComFaseDoPlano(
+  fases: ReadonlyArray<{ numero: number; estado: string; instrucao: string }>,
+  novas: readonly number[],
+  arquivosCitados: (instrucao: string) => string[]
+): Array<{ nova: number; pendente: number; arquivos: string[] }> {
+  const saida: Array<{ nova: number; pendente: number; arquivos: string[] }> = []
+  for (const n of novas) {
+    const nova = fases.find((f) => f.numero === n)
+    if (!nova) continue
+    const meus = new Set(arquivosCitados(nova.instrucao))
+    if (!meus.size) continue
+    for (const p of fases) {
+      if (p.estado !== 'pendente' || novas.includes(p.numero)) continue
+      const comuns = arquivosCitados(p.instrucao).filter((c) => meus.has(c))
+      if (comuns.length) saida.push({ nova: n, pendente: p.numero, arquivos: [...new Set(comuns)].slice(0, 4) })
+    }
+  }
+  return saida
+}
+
 export type DependenciasDaTriagem = {
   /** `perguntar_ao_jean` respondeu DEPOIS deste instante (ISO)? É a memória do servidor desta sessão. */
   perguntouDepoisDe: (iso: string) => boolean
@@ -385,6 +420,7 @@ export function responderTriagem(
     criterios_por_codigo?: string[]
     criterios_reescritos?: Array<{ id: string; texto: string }>
     fases_da_qa?: Array<{ numero: number; destino: 'substituida' | 'mantida' }>
+    substitui?: number[]
   },
   deps: DependenciasDaTriagem
 ): Resposta {
@@ -413,6 +449,7 @@ export function responderTriagem(
   let avisoDoPlano = ''
   let porCodigo: string[] = []
   let qaDispensada = false
+  let dispensadasPorSubstituicao: number[] = []
 
   if (args.criterios_por_codigo?.length && args.decisao !== 'jean')
     return recusa('"criterios_por_codigo" muda a prova que o Jean aprovou na SPEC: só com decisao "jean", depois de perguntar a ele.')
@@ -427,6 +464,14 @@ export function responderTriagem(
     const recusaDoDesfecho = conferirEncerrarSemCodigo(ctx, a, t.em, args, deps)
     if (typeof recusaDoDesfecho === 'string') return recusa(recusaDoDesfecho)
     dispensar = recusaDoDesfecho
+  }
+  // 16/11 (rodada 8, item A): `substitui` só vale junto de fases novas, e cada fase citada tem de estar pendente e sem código. Tudo ANTES de gravar.
+  const substitui = [...new Set(args.substitui ?? [])].sort((x, y) => x - y)
+  if (substitui.length) {
+    if (!(args.decisao === 'fase' || (args.decisao === 'jean' && (args.fases?.length ?? 0) > 0)))
+      return recusa('"substitui" dispensa fases pendentes porque fases NOVAS tomam o lugar delas: só com decisao "fase" (ou "jean" que acrescenta fases) e "fases" preenchido. Sem fase nova, o caminho para parar sem código é decisao "encerrar".')
+    const recusaDaSubstituicao = ctx.atividades.conferirFasesSubstituidas(substitui)
+    if (recusaDaSubstituicao) return recusa(recusaDaSubstituicao)
   }
   if (args.decisao === 'jean') {
     if (!deps.perguntouDepoisDe(t.em)) {
@@ -472,7 +517,8 @@ export function responderTriagem(
     const tetos = validarTetosDasFases(ctx, fases, motivo)
     if (tetos) return recusa(tetos)
     // A fase de correção da QA pendente para um critério que as fases novas também atendem: a triagem diz o destino dela.
-    const daQa = fasesDaQaCobertas(a.fases, fases)
+    // A fase de QA que a própria resposta dispensa por `substitui` não pede destino em `fases_da_qa`: já tem o dela.
+    const daQa = fasesDaQaCobertas(a.fases, fases).filter((f) => !substitui.includes(f.numero))
     const destinos = new Map((args.fases_da_qa ?? []).map((d) => [d.numero, d.destino]))
     const semDestino = daQa.filter((f) => !destinos.has(f.numero))
     if (semDestino.length) {
@@ -529,6 +575,31 @@ export function responderTriagem(
     if (reaproveitadas.length) avisoDoPlano = `${avisoDoPlano} fase(s) ${reaproveitadas.join(', ')} já estava(m) no plano (acrescentada(s) nesta triagem): reaproveitada(s), nada em dobro.`.trim()
     const substituidas = daQa.filter((f) => destinos.get(f.numero) === 'substituida').map((f) => f.numero)
     for (const n of substituidas) ctx.atividades.marcarFaseSubstituida(n, numeros)
+    // 16/11 (rodada 8, item A): fecha as citadas em `substitui` agora que os números das novas existem; o aviso estrutural só vale sem `substitui`.
+    if (substitui.length) {
+      // Acréscimo da rodada 8: a fase nova (Web só leitura) supôs o campo que a substituída criaria, e o dev perguntou aos 21 s. O resultado diz o que cada substituída
+      // entregava e ninguém mais entrega, e avisa (sem recusar) o critério que ficou sem fase.
+      const antesDasSubstituidas = (ctx.atividades.obterAtiva()?.fases ?? []).filter((f) => substitui.includes(f.numero))
+      const d = ctx.atividades.dispensarFasesSubstituidas({ triagem: t.id, fases: substitui, por: numeros })
+      if (!d.ok) return recusa(`as fases novas foram gravadas, mas ${d.mensagem}. Chame responder_triagem de novo ou avise o Jean.`)
+      dispensadasPorSubstituicao = substitui
+      const atendeDe = (f: { atende?: string | string[] }): string[] => (typeof f.atende === 'string' ? f.atende.split(/[,\s]+/) : f.atende ?? []).map((x) => x.trim().toUpperCase()).filter((x) => /^C\d+$/.test(x))
+      const vivas = (ctx.atividades.obterAtiva()?.fases ?? []).filter((f) => !substitui.includes(f.numero) && !f.dispensada)
+      const cobertos = new Set([...vivas.flatMap((f) => atendeDe(f)), ...fases.flatMap((f) => atendeDe(f)), ...(args.criterios_reescritos ?? []).map((c) => c.id.trim().toUpperCase())])
+      const textoDasPendencias = (args.pendencias ?? []).map((x) => `${x.titulo} ${x.motivo}`).join(' ').toUpperCase()
+      const semFase = [...new Set(antesDasSubstituidas.flatMap((f) => atendeDe(f)))].filter((c) => !cobertos.has(c) && !new RegExp(`\\b${c}\\b`).test(textoDasPendencias))
+      const entregavam = antesDasSubstituidas.map((f) => {
+        const arqs = ctx.arquivosCitados ? ctx.arquivosCitados(f.instrucao).slice(0, 6) : []
+        return `- fase ${f.numero} ("${f.nome}")${atendeDe(f).length ? `, atendia ${atendeDe(f).join(', ')}` : ''}${arqs.length ? `, declarava ${arqs.join(', ')}` : ''}`
+      })
+      const bloco = `O que as substituídas entregavam e ninguém mais entrega, se as novas não cobrirem:` + String.fromCharCode(10) + entregavam.join(String.fromCharCode(10)) + String.fromCharCode(10) + `Confira se as fases novas cobrem isso; o que não cobrirem, diga na instrução delas ou em pendência.${semFase.length ? ` AVISO: ${semFase.join(', ')} ficou(aram) sem fase (nenhuma fase nova nem viva atende, e não foi reescrito nem virou pendência nesta resposta).` : ''}`
+      avisoDoPlano = `${avisoDoPlano} Fase(s) ${substitui.join(', ')} DISPENSADA(S) (substituída(s) pela(s) fase(s) ${numeros.join(', ')}): estão fechadas, não rodam e não são "já existia"; não chame julgar_fase nem executar_fase nelas.`.trim()
+      avisoDoPlano = `${avisoDoPlano}` + String.fromCharCode(10) + bloco
+    } else {
+      const sobrepostas = ctx.arquivosCitados ? sobreposicaoComFaseDoPlano(ctx.atividades.obterAtiva()?.fases ?? [], numeros, ctx.arquivosCitados) : []
+      for (const s of sobrepostas)
+        avisoDoPlano = `${avisoDoPlano} Aviso: a fase ${s.pendente} pendente é dona de ${s.arquivos.join(', ')}, que a fase ${s.nova} nova também edita: se a ${s.nova} substitui a ${s.pendente}, responda de novo com "substitui": [${s.pendente}]; senão o dev da ${s.nova} encontra ${s.arquivos.length > 1 ? 'esses arquivos' : s.arquivos[0]} em naoTocar.`.trim()
+    }
     if (substituidas.length) avisoDoPlano = `${avisoDoPlano} Fase(s) da QA ${substituidas.join(', ')} substituída(s) pelas fases ${numeros.join(', ')}: não roda(m); feche-a(s) com julgar_fase ja_existia: true depois delas.`.trim()
   }
   if (comPendencias) {
@@ -615,7 +686,7 @@ export function responderTriagem(
     ...(idsDePendencias.length ? { pendencias: idsDePendencias } : {})
   })
   return sucesso(
-    `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
+    `Triagem ${t.id} respondida (${args.decisao})${numeros.length ? `: fase(s) ${numeros.join(', ')} acrescentada(s) ao plano, origem triagem` : ''}${dispensadasPorSubstituicao.length ? `; fase(s) ${dispensadasPorSubstituicao.join(', ')} dispensada(s) (substituída(s)), a próxima fase real é a ${proximaFaseReal(ctx)}` : ''}${idsDePendencias.length ? `: pendência(s) ${idsDePendencias.join(', ')} em pendencias.json` : ''}.` +
       `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
       `${reescritos.length ? ` Critério(s) reescrito(s) no spec.json, como o Jean decidiu: ${reescritos.map((c) => c.id).join(', ')} — a QA prova o texto novo.` : ''}` +
       `${qaDispensada ? ' Nenhum critério ficou com tela ou API: a QA foi DISPENSADA (qa.exigida: false), e o entregar_para_qa vai direto ao fechamento.' : ''}` +

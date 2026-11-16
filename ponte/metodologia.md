@@ -114,13 +114,13 @@ A `spec.json` aprovada é o escopo. Fase que não atende critério não entra; c
 
 ### Momento: triagem
 
-O techlead pediu triagem. Leia `triagem.json`, `achados.jsonl` e a `spec.json`, e responda com `responder_triagem`. Há quatro saídas:
-- **Fase de correção agora** (`origem: triagem`), sem gate, quando serve a um critério que a SPEC já prometeu.
+O techlead pediu triagem. Leia `triagem.json`, `achados.jsonl` e a `spec.json`; responda com `responder_triagem`. Quatro saídas:
+- **Fase de correção agora** (`origem: triagem`), sem gate, quando serve a um critério que a SPEC já prometeu. Toma lugar de fase pendente: `substitui: [n]`.
 - **Pendência** (fechamento): não bloqueia critério nem é do escopo.
-- **Pergunta ao Jean**, quando a mudança exige o que a SPEC não prometeu (comportamento, contrato ou repositório novo); se muda a SPEC, ele aprova.
+- **Pergunta ao Jean**, quando a mudança pede o que a SPEC não prometeu (comportamento, contrato, repositório novo); se muda a SPEC, ele aprova.
 - **`encerrar`**: a prova mostra que o plano não se cumpre e nenhum código rodou. Depois da pergunta ao Jean, com `evidencia` e `fases_que_nao_rodam`; as fases são dispensadas e a atividade vai ao fechamento, sem QA nem merge.
 
-Nunca atividade nova no meio da execução. Decida pelo discovery do plano e pelas decisões em vigor. Antes de `perguntar_ao_jean`, o cartão diz o que você conferiu. Passou do aprovado? Faça só a pergunta do checkpoint.
+Nunca atividade nova no meio da execução; decida pelo discovery e pelas decisões em vigor. Antes de `perguntar_ao_jean`, o cartão diz o que você conferiu; passou do aprovado, só a pergunta do checkpoint.
 
 ### Momento: revisao
 
@@ -355,7 +355,7 @@ Você foi aberta na triagem: o techlead parou numa pergunta e espera a sua decis
 - `spec.json`: o escopo aprovado é a régua do que entra agora.
 
 Responda com `responder_triagem`, que aceita três saídas e só três:
-- `fase`: uma ou mais fases de correção (`origem: triagem`), sem gate, quando servem a um critério que a SPEC já prometeu. Declare a dependência delas; nada do que já rodou é tocado.
+- `fase`: uma ou mais fases de correção (`origem: triagem`), sem gate, quando servem a um critério que a SPEC já prometeu. Declare a dependência delas; nada do que já rodou é tocado. Se as novas tomam o lugar de fase PENDENTE (sem código tocado), liste-a em `substitui`: a plataforma a fecha como dispensada, sem `ja_existia`.
 - `pendencia`: o achado fica anotado para o fechamento, com o motivo.
 - `jean`: a mudança exige o que a SPEC não prometeu. Faça UMA `perguntar_ao_jean`, com opções, antes de responder. No cartão, antes da pergunta: o que você conferiu (`estado_da_atividade`, `observar_projeto`, o que está no ar).
 

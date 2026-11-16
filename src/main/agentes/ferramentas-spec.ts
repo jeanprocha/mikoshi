@@ -49,6 +49,28 @@ export const TETOS_DA_SPEC_ESTRUTURADA = {
   experiencia: 2000
 } as const
 
+/**
+ * 16/11 (rodada 8 da REIN, item E): o modelo não conta caracteres, e a SPEC saiu na quarta tentativa por 5% (2114 para um teto de 2000; cada volta reescreve a SPEC
+ * inteira, ~30 s em Opus). Até 10% acima do teto passa, com aviso; acima disso a recusa aponta os dois trechos mais longos da seção e quanto falta cortar.
+ */
+export const TOLERANCIA_DO_TETO_DA_SPEC = 0.1
+
+export function conferirTetoDaSecao(
+  secao: string,
+  tamanho: number,
+  teto: number,
+  trechos: ReadonlyArray<{ rotulo: string; tamanho: number }>,
+  noSpecMd = false
+): { problema?: string; aviso?: string } {
+  if (tamanho <= teto) return {}
+  if (tamanho <= Math.floor(teto * (1 + TOLERANCIA_DO_TETO_DA_SPEC))) {
+    return { aviso: `a seção ${secao} tem ${tamanho} de ${teto}: passou na tolerância; não cresça.` }
+  }
+  const maiores = [...trechos].sort((x, y) => y.tamanho - x.tamanho).slice(0, 2)
+  const onde = maiores.length ? ` Os mais longos: ${maiores.map((m) => `${m.rotulo} (${m.tamanho})`).join(' e ')}.` : ''
+  return { problema: `${secao}: ${tamanho} caracteres${noSpecMd ? " no SPEC.md" : ""}; o teto é ${teto} (passa até ${Math.floor(teto * (1 + TOLERANCIA_DO_TETO_DA_SPEC))}). Faltam cortar ${tamanho - teto}.${onde}` }
+}
+
 export const ESQUEMA_ESCREVER_SPEC = {
   objetivo: z.string().describe('O resultado que se busca e por quê, não o como: duas a cinco frases.'),
   contexto: z.string().optional().describe('O que existe hoje e importa para entender o pedido (curto). Detalhe de discovery não entra.'),
@@ -136,9 +158,17 @@ export function validarEntradaDaSpec(e: EntradaEscreverSpec, vocabularioDoPedido
   const avisos: string[] = []
   const objetivo = (e.objetivo ?? '').trim()
   if (objetivo.length < 20) problemas.push('objetivo: escreva o resultado que se busca e por quê, em duas a cinco frases.')
-  else if (objetivo.length > T.objetivo) problemas.push(`objetivo: ${objetivo.length} caracteres; o teto é ${T.objetivo}.`)
+  else {
+    const t = conferirTetoDaSecao('objetivo', objetivo.length, T.objetivo, objetivo.split(/(?<=[.!?])\s+/).map((x, i) => ({ rotulo: `a frase ${i + 1}`, tamanho: x.length })))
+    if (t.problema) problemas.push(t.problema)
+    if (t.aviso) avisos.push(t.aviso)
+  }
   const contexto = (e.contexto ?? '').trim()
-  if (contexto.length > T.contexto) problemas.push(`contexto: ${contexto.length} caracteres; o teto é ${T.contexto} — detalhe de discovery não entra na SPEC.`)
+  {
+    const t = conferirTetoDaSecao('contexto', contexto.length, T.contexto, contexto.split(/\n+|(?<=[.!?])\s+/).map((x, i) => ({ rotulo: `o trecho ${i + 1}`, tamanho: x.length })))
+    if (t.problema) problemas.push(`${t.problema} Detalhe de discovery não entra na SPEC.`)
+    if (t.aviso) avisos.push(t.aviso)
+  }
 
   const lista = (campo: string, itens: string[] | undefined, teto: number = T.item): string[] => {
     const l = limpar(itens)
@@ -212,7 +242,15 @@ export function validarEntradaDaSpec(e: EntradaEscreverSpec, vocabularioDoPedido
     const md = gerarSpecMd('x', entrada)
     const semOutrosProblemas = !problemas.length
     const tamanho = experienciaDaSpec(md)?.length ?? 0
-    if (tamanho > T.experiencia) problemas.push(`experiencia: ${tamanho} caracteres no SPEC.md; o teto é ${T.experiencia}.`)
+    const trechos = [
+      ...experiencia.fluxo.map((x, i) => ({ rotulo: `fluxo, passo ${i + 1}`, tamanho: x.length })),
+      ...experiencia.textos.map((x, i) => ({ rotulo: `textos, item ${i + 1}`, tamanho: x.length })),
+      ...experiencia.muda.map((x, i) => ({ rotulo: `muda, item ${i + 1}`, tamanho: x.length })),
+      ...criterios.filter((c) => c.cenario).map((c) => ({ rotulo: `o cenário de ${c.id}`, tamanho: c.cenario!.length }))
+    ]
+    const t = conferirTetoDaSecao('experiencia', tamanho, T.experiencia, trechos, true)
+    if (t.problema) problemas.push(t.problema)
+    if (t.aviso) avisos.push(t.aviso)
     // A régua de presença só roda sobre uma SPEC sem os outros problemas (ela lê o texto gerado e repetiria o que já foi dito).
     if (semOutrosProblemas) {
       const exp = avaliarExperiencia(md, idsDeTelaOuApi)

@@ -161,6 +161,16 @@ export type DocumentacaoFeita = {
   origem?: 'agente'
 }
 
+/** Arquivos que NÃO são código do repositório: a prova e o registro da própria atividade (a fase de kit/prova escreve em provas/). */
+export const RE_ARQUIVO_DA_ATIVIDADE = /^(\.\/)?(provas|observacoes|fases)\//
+
+/**
+ * 16/11 (rodada 8, item C): na rodada 7 o techlead pediu triagem dizendo "não tenho ferramenta para dispensar fase". A recusa por fase pendente aponta o caminho:
+ * fase que não vai rodar por decisão da triagem é dispensada pela Arquiteta; `ja_existia` é só para o que já estava pronto antes da atividade.
+ */
+const CAMINHO_DA_FASE_QUE_NAO_VAI_RODAR =
+  'Se a fase NÃO vai rodar por decisão da triagem, quem a dispensa é a Arquiteta (responder_triagem com "substitui", ou "encerrar" quando nenhum código rodou); ja_existia é só para o que já estava pronto antes da atividade.'
+
 export type Fase = {
   /**
    * IDENTIDADE, não posição — e isso é a trava da etapa 8.5.
@@ -1234,6 +1244,52 @@ export type Atividade = {
 export const RE_GRAVA_NO_LEGADO = /\b(?:POST|PUT|PATCH)\b[^\n]{0,100}(?:api\/v1|\blegado\b|\bctrl-?e(?!7))|\bgrava(?:r|ção|cao)?\s+(?:[^\n]{0,40}\s)?no\s+(?:legado|ctrl-?e(?!7))/i
 /** 14/11 (ponto 6): a fase de ambiente que prova a escrita no legado antes do código (o kit de prova, ou o POST/PUT de prova). */
 export const RE_PROVA_DE_ESCRITA = /escrever-api\.php|prova\s+de\s+escrita|\b(?:POST|PUT)\b[^\n]{0,80}\b(?:de\s+prova|kit)\b/i
+/**
+ * 16/11 (rodada 8, item D): o trecho da instrução que acionou uma regra de palavra (até 120 caracteres em volta do casamento), para a Arquiteta corrigir o
+ * trecho em vez de adivinhar. Na rodada 8 a fase que só escrevia JSON local em provas/ foi recusada três vezes sem dizer qual frase pesou.
+ */
+export function trechoDoCasamento(texto: string, re: RegExp): string {
+  const m = new RegExp(re.source, re.flags.replace(/[gy]/g, '')).exec(texto)
+  if (!m) return ''
+  const meio = m.index + Math.floor(m[0].length / 2)
+  const ini = Math.max(0, Math.min(m.index, meio - 60))
+  const fim = Math.min(texto.length, Math.max(m.index + m[0].length, ini + 120))
+  return texto.slice(ini, Math.min(fim, ini + Math.max(120, m[0].length))).replace(/\s+/g, ' ').trim()
+}
+const dizOTrecho = (texto: string, re: RegExp): string => {
+  const t = trechoDoCasamento(texto, re)
+  return t ? ` Trecho que acionou a regra: "${t}".` : ''
+}
+
+/**
+ * 16/11 (rodada 8, item D): a fase do repositório `projeto` (a pasta fora dos clones: nada dela vai ao servidor nem grava no legado) cujos alvos declarados são só
+ * caminhos da pasta da atividade (`provas/…`, `observacoes/…`) não aciona os detectores de palavra ("manda publicar", "grava no legado"): a rodada 8 teve a fase que
+ * só escrevia corpos JSON em provas/porta/ recusada três vezes porque a instrução CITAVA "PUT /clientes/{cod}" e "escrever-api.php". O alvo estrutural é o caminho com
+ * pasta e extensão; nome solto (`escrever-api.php`) é citação, não alvo.
+ */
+/**
+ * 16/11 (rodada 8, item D): a fase do repositório `projeto` de que uma fase `tipo: 'ambiente'` DEPENDE diretamente é o preparo dela (o kit, os corpos de prova) e não
+ * aciona os detectores de palavra ("manda publicar no servidor", "grava no legado"): ela escreve na pasta da atividade, e quem fala com o servidor é a de ambiente.
+ * Índices de 0, na lista que veio. Exige `repositorio: 'projeto'`: fase de código de um clone nunca é isentada por aqui.
+ */
+export function fasesDePreparoDoAmbiente(fases: ReadonlyArray<{ tipo?: string; repositorio?: string; depende?: number[] }>): Set<number> {
+  const preparo = new Set<number>()
+  for (const f of fases) {
+    if (f.tipo !== 'ambiente') continue
+    for (const d of f.depende ?? []) if (fases[d - 1]?.repositorio === 'projeto') preparo.add(d - 1)
+  }
+  return preparo
+}
+
+export function fasePoeSoNaPastaDaAtividade(f: { repositorio?: string; instrucao: string }): boolean {
+  if (f.repositorio !== 'projeto') return false
+  // Alvo = caminho com pasta e extensão, ou pasta terminada em "/". A rota "/clientes/{cod}" não é alvo (a barra inicial a tira do casamento) e o nome solto
+  // ("escrever-api.php", "a-OBS.json") também não: é citação. Caminho absoluto de servidor ("/var/www/…") reprova de saída.
+  if (/(?<![\w.])\/(?:var|srv|opt|etc|usr)\//.test(f.instrucao)) return false
+  const alvos = (f.instrucao.match(/(?<![\w./{}-])(?:\.\/)?(?:[\w.{}-]+\/)+(?:[\w.{}-]+\.[A-Za-z]{1,5}\b)?(?![\w])/g) ?? []).filter((c) => !/^https?:/i.test(c))
+  return alvos.length > 0 && alvos.every((c) => RE_ARQUIVO_DA_ATIVIDADE.test(c))
+}
+
 /** O `arquivo.php:linha` (ou `arquivo.php linha N`) do método do legado que a instrução cita. */
 export const RE_ARQUIVO_LINHA_DO_LEGADO = /[\w./-]+\.php(?::\d+|\s+linha\s+\d+)/i
 
@@ -3151,10 +3207,15 @@ export class AtividadeService {
    * cartão) — ou a fase de código diz por que não ("sem prova de escrita: <porquê>"). Decisão de 14/11: obrigatória, com essa saída.
    */
   private provaDeEscritaFaltando(
-    fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; comoProvar?: string }>,
+    fases: ReadonlyArray<{ nome: string; instrucao: string; tipo?: 'ambiente'; documentacao?: boolean; so_comentario?: boolean; comoProvar?: string; repositorio?: string; depende?: number[] }>,
     ativa: Atividade | null = this.obterAtiva()
   ): string | null {
-    const primeira = fases.findIndex((f) => f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`))
+    // 16/11 (rodada 8, item D): quem escreve só na pasta da atividade não grava no legado; e a fase de que a prova de escrita DEPENDE (o kit de prova) é o que a prova usa,
+    // nunca "código que grava antes da prova" (a regra pedia uma prova ANTES da fase que prepara a prova).
+    const doKit = fasesDePreparoDoAmbiente(fases)
+    const gravaNoLegado = (f: (typeof fases)[number], i: number): boolean =>
+      f.tipo !== 'ambiente' && !f.documentacao && !f.so_comentario && !fasePoeSoNaPastaDaAtividade(f) && !doKit.has(i) && RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`)
+    const primeira = fases.findIndex((f, i) => gravaNoLegado(f, i))
     if (primeira < 0) return null
     try {
       if (!Object.values(lerAmbientes(this.opts.projeto.pasta)).some((amb) => !!amb.kitDeProva)) return null
@@ -3165,7 +3226,7 @@ export class AtividadeService {
     // 15/11 (avaliação de 14/11, foco 1.2): a saída "sem prova de escrita" de QUALQUER fase de código que grava (e não tem a prova antes dela) cita evidência
     // e, quando a QA relê o campo que a fase grava, só vale com evidência de escrita real ((a) ou (b)) — senão o plano pede a fase de prova do kit.
     for (const [i, f] of fases.entries()) {
-      if (f.tipo === 'ambiente' || f.documentacao || f.so_comentario || !RE_GRAVA_NO_LEGADO.test(`${f.nome}\n${f.instrucao}`)) continue
+      if (!gravaNoLegado(f, i)) continue
       const saida = RE_SEM_PROVA_DE_ESCRITA.exec(f.instrucao)
       if (!saida || fases.slice(0, i).some(ehProva)) continue
       const veredito = avaliarSaidaSemProvaDeEscrita(saida[1]!, {
@@ -3191,7 +3252,7 @@ export class AtividadeService {
     if (/sem prova de escrita\s*:/i.test(fases[primeira]!.instrucao)) return null
     if (fases.slice(0, primeira).some(ehProva)) return null
     return (
-      `a fase ${primeira + 1} ("${fases[primeira]!.nome}") grava no legado e o plano não prova a escrita antes dela. Acrescente ANTES uma fase de ambiente de PROVA DE ESCRITA: ` +
+      `a fase ${primeira + 1} ("${fases[primeira]!.nome}") grava no legado e o plano não prova a escrita antes dela.${dizOTrecho(`${fases[primeira]!.nome}\n${fases[primeira]!.instrucao}`, RE_GRAVA_NO_LEGADO)} Acrescente ANTES uma fase de ambiente de PROVA DE ESCRITA: ` +
       'rode no ambiente de teste, pelo kit de prova (`escrever-api.php`, sem cartão quando enviado a um subdiretório direto da pasta de prova), o corpo que a Api vai mandar, e anote o que o legado aceita e recusa ' +
       '(formato de data, obrigatórios, parâmetros, avisos); a fase de código cita o resultado. Na semana de 09/11, 12 regras de escrita do legado só apareceram na fase ou na QA (23 fases, 6 rodadas). ' +
       `Se a prova não cabe, escreva na instrução da fase de código "sem prova de escrita: <porquê>", e o porquê cita evidência: ${FORMAS_DA_SAIDA_SEM_PROVA}.`
@@ -3387,6 +3448,7 @@ export class AtividadeService {
     }
 
     // Fase 2 do plano multi-repo: cada fase diz em que repositório trabalha.
+    const preparoDoAmbiente = fasesDePreparoDoAmbiente(fases)
     for (const [i, f] of fases.entries()) {
       // A fase de ambiente roda no servidor (ou com o Jean), não num clone: não tem repositório.
       if (f.tipo === 'ambiente') {
@@ -3397,11 +3459,11 @@ export class AtividadeService {
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
       // AU (1.20) e BF (1.31) também no plano: publicar, git na pasta publicada ou caminho de servidor sem `tipo: 'ambiente'` não vai ao dev.
-      if (!f.documentacao && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
-        return { ok: false, mensagem: `fase ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente. Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem publicar.` }
+      if (!f.documentacao && !preparoDoAmbiente.has(i) && !fasePoeSoNaPastaDaAtividade(f) && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+        return { ok: false, mensagem: `fase ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente. Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem publicar.${dizOTrecho(`${f.nome}\n${f.instrucao}`, MANDA_PUBLICAR_NO_SERVIDOR)}` }
       }
       if (!f.documentacao && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
-        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome) }
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
       if (semAutor) return { ok: false, mensagem: semAutor }
@@ -3940,15 +4002,15 @@ export class AtividadeService {
       const c = conferirRepositorioDaFase(this.opts.projeto, f.repositorio, `fase acrescentada ${i + 1}`, f.documentacao === true)
       if (!c.ok) return { ok: false, mensagem: c.erro }
       // PENDENCIAS-V3 1.20 (AU): fase de publicação sem `tipo: 'ambiente'` não vai ao dev (ver `MANDA_PUBLICAR_NO_SERVIDOR`).
-      if (!f.tipo && !f.documentacao && !f.so_comentario && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+      if (!f.tipo && !f.documentacao && !f.so_comentario && !fasePoeSoNaPastaDaAtividade(f) && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
         return {
           ok: false,
-          mensagem: `fase acrescentada ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente (a fase 20 da P2b perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com enviar_ao_ambiente/executar_no_ambiente, sem executor) ou reescreva a instrução sem publicar.`
+          mensagem: `fase acrescentada ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente (a fase 20 da P2b perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com enviar_ao_ambiente/executar_no_ambiente, sem executor) ou reescreva a instrução sem publicar.${dizOTrecho(`${f.nome}\n${f.instrucao}`, MANDA_PUBLICAR_NO_SERVIDOR)}`
         }
       }
       // BF (1.31): git na pasta publicada ou caminho de servidor na instrução → também é fase de ambiente (a fase 9 de 30/10).
       if (!f.tipo && !f.documentacao && !f.so_comentario && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
-        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome) }
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])
       if (semAutor) return { ok: false, mensagem: semAutor }
@@ -4440,7 +4502,7 @@ export class AtividadeService {
     const aberta = a.fases.find((f) => f.estado === 'em-curso')
     if (aberta) return `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase/marcar_fase) antes de entregar`
     const pendente = a.fases.find((f) => f.estado === 'pendente')
-    if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes`
+    if (pendente) return `a fase ${pendente.numero} ("${pendente.nome}") ainda não passou — entregar_para_qa é com TODAS as fases ok; execute-a (ou reabra e corrija) antes. ${CAMINHO_DA_FASE_QUE_NAO_VAI_RODAR}`
     return this.reprovacaoSemClassificar(a)
   }
 
@@ -4687,7 +4749,7 @@ export class AtividadeService {
     if (aberta) return { ok: false, mensagem: `a fase ${aberta.numero} ("${aberta.nome}") ainda está em curso — feche-a (julgar_fase) antes de entregar` }
     const codigoPendente = a.fases.find((f) => f.estado === 'pendente' && f.tipo !== 'ambiente')
     if (codigoPendente) {
-      return { ok: false, mensagem: `a fase ${codigoPendente.numero} ("${codigoPendente.nome}") ainda não passou — entregar_para_revisao é com TODAS as fases de código ok; só a fase de ambiente fica para depois do review` }
+      return { ok: false, mensagem: `a fase ${codigoPendente.numero} ("${codigoPendente.nome}") ainda não passou — entregar_para_revisao é com TODAS as fases de código ok; só a fase de ambiente fica para depois do review. ${CAMINHO_DA_FASE_QUE_NAO_VAI_RODAR}` }
     }
     const ambiente = a.fases.filter((f) => f.estado === 'pendente' && f.tipo === 'ambiente').map((f) => f.numero)
     a.revisaoDoCodigo = { entregueEm: new Date().toISOString() }
@@ -5034,6 +5096,63 @@ export class AtividadeService {
   }
 
   /**
+   * 16/11: o fechamento de uma fase dispensada pela triagem, comum a "encerrar sem código" e a `substitui` (rodada 8). Fica `ok` com `dispensada`: o grafo, o
+   * "pode rodar agora", a entrega e a medição só conhecem pendente/em-curso/ok. Lista de arquivos vazia: a dispensada não é dona de arquivo de ninguém.
+   */
+  private fecharComoDispensada(f: Fase, motivo: string, triagem: string, em: string, quando: string): void {
+    f.estado = 'ok'
+    f.dispensada = { motivo: motivo.slice(0, 600), triagem, em }
+    f.evidencia = `Dispensada pela triagem ${triagem} (${quando}): ${motivo}`.slice(0, 2000)
+    f.concluidaEm = horaAgora()
+    f.concluidaEmIso = em
+    f.arquivosTocados = []
+    delete f.aguardaTriagem
+    delete f.aguardaTriagemDesde
+    delete f.impasse
+  }
+
+  /**
+   * 16/11 (rodada 8 da REIN, item A): `responder_triagem` com `substitui` — a triagem acrescentou fases que tomam o lugar de fases PENDENTES do plano. Antes, nada as
+   * fechava: seguiam `pendente`, eram donas dos mesmos arquivos (o dev da fase nova parou em `naoTocar`), e o techlead as fechava com `ja_existia`, que mentia. Quem
+   * chama já conferiu (`conferirSubstitui`) que cada uma está pendente e sem código; aqui só se grava.
+   */
+  dispensarFasesSubstituidas(entrada: { triagem: string; fases: number[]; por: number[] }): { ok: boolean; mensagem: string } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
+    const em = new Date().toISOString()
+    const porTexto = entrada.por.length ? `fase${entrada.por.length > 1 ? 's' : ''} ${entrada.por.join(', ')}` : 'fases novas'
+    const motivo = `substituída pela(s) ${porTexto} da triagem ${entrada.triagem}`
+    for (const n of entrada.fases) {
+      const f = a.fases.find((x) => x.numero === n)
+      if (!f) return { ok: false, mensagem: `não existe a fase ${n}` }
+      this.fecharComoDispensada(f, motivo, entrada.triagem, em, 'substituída')
+      f.substituidaPor = [...entrada.por]
+    }
+    this.salvar(a)
+    this.avisar(a)
+    this.apendar(a, `\n_Fase(s) ${entrada.fases.join(', ')} dispensada(s) pela triagem ${entrada.triagem}: ${motivo}; não rodam (${horaAgora()})._\n`)
+    return { ok: true, mensagem: `fase(s) ${entrada.fases.join(', ')} dispensada(s)` }
+  }
+
+  /**
+   * 16/11 (rodada 8 da REIN, item A): `substitui` só vale para fase PENDENTE e sem arquivo de código tocado. Devolve a recusa pronta (qual fase e por quê) ou null.
+   * Roda ANTES de gravar qualquer coisa: a triagem segue aberta.
+   */
+  conferirFasesSubstituidas(numeros: readonly number[]): string | null {
+    const a = this.obterAtiva()
+    if (!a) return 'sem atividade ativa'
+    for (const n of [...new Set(numeros)].sort((x, y) => x - y)) {
+      const f = a.fases.find((x) => x.numero === n)
+      if (!f) return `"substitui" cita a fase ${n}, que o plano não tem (ele tem ${a.fases.map((x) => x.numero).join(', ')}). Nada foi gravado; a triagem continua aberta.`
+      if (f.estado === 'em-curso') return `"substitui" cita a fase ${n} ("${f.nome}"), que está em curso: feche-a (julgar_fase) antes, ou não a substitua. Nada foi gravado; a triagem continua aberta.`
+      if (f.estado === 'ok') return `"substitui" cita a fase ${n} ("${f.nome}"), que já passou${f.dispensada ? ' (dispensada antes)' : ''}: só se substitui fase pendente. Nada foi gravado; a triagem continua aberta.`
+      const codigo = (f.arquivosTocados ?? []).filter((x) => !RE_ARQUIVO_DA_ATIVIDADE.test(x))
+      if (codigo.length) return `"substitui" cita a fase ${n} ("${f.nome}"), que já tocou arquivo de código (${codigo.slice(0, 3).join(', ')}): com código escrito ela não some, só se corrige com fase nova. Nada foi gravado; a triagem continua aberta.`
+    }
+    return null
+  }
+
+  /**
    * 16/11 (rodada 7 da REIN): o desfecho "encerrar sem código" da triagem. A prova mostrou que o objetivo não se cumpre pelo plano e nenhuma fase de código
    * rodou; o techlead não tinha como fechar as fases pendentes (entregar_* recusa fase pendente, e ninguém dispensa fase), e a atividade só saía por
    * cancelamento à mão. Aqui a plataforma cumpre sozinha: as fases pendentes ficam `ok` com `dispensada` (motivo e triagem), a QA deixa de ser exigida e a
@@ -5047,15 +5166,7 @@ export class AtividadeService {
     for (const n of entrada.fases) {
       const f = a.fases.find((x) => x.numero === n)
       if (!f) return { ok: false, mensagem: `não existe a fase ${n}` }
-      f.estado = 'ok'
-      f.dispensada = { motivo: entrada.motivo.slice(0, 600), triagem: entrada.triagem, em }
-      f.evidencia = `Dispensada pela triagem ${entrada.triagem} (encerrada sem código): ${entrada.motivo}`.slice(0, 2000)
-      f.concluidaEm = horaAgora()
-      f.concluidaEmIso = em
-      f.arquivosTocados = []
-      delete f.aguardaTriagem
-      delete f.aguardaTriagemDesde
-      delete f.impasse
+      this.fecharComoDispensada(f, entrada.motivo, entrada.triagem, em, `encerrada sem código`)
     }
     for (const f of a.fases) if (f.aguardaTriagem) f.aguardaTriagem = false
     a.encerradaSemCodigo = { triagem: entrada.triagem, motivo: entrada.motivo.slice(0, 800), evidencia: entrada.evidencia.slice(0, 1500), fases: [...entrada.fases], em }

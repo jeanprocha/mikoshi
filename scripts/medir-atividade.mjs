@@ -1067,6 +1067,8 @@ export function analisar({
               ? 'so_comentario'
               : null,
       estado: f.estado,
+      // 16/11 (rodada 8, item C): fase dispensada pela triagem fica `ok` sem ter rodado; sem esta marca, "fases ok" a contava como entregue.
+      dispensada: !!f.dispensada,
       tentativas: f.tentativa ?? (devs.length || null),
       devMs: comMs.length ? somar(comMs.map((e) => e.ms)) : null,
       devCustoUsd: devs.length ? arredonda(somar(devs.map((e) => e.custoUsd))) : null,
@@ -1364,6 +1366,8 @@ export function analisar({
     },
     fases: {
       total: fases.length,
+      dispensadas: fases.filter((f) => f.dispensada).length,
+      entregues: fases.filter((f) => !f.dispensada).length,
       noPlano: dosPlano.length,
       noPlanoAprovado: Array.isArray(plano?.fases) ? plano.fases.length : null,
       acrescentadas: acrescentadas.length,
@@ -1790,7 +1794,7 @@ export function formatarTexto(r, gabarito = null) {
   const f = c.fases
   kv(
     'fases',
-    `${f.total} (plano ${f.noPlano}${f.noPlanoAprovado !== null ? `, aprovado com ${f.noPlanoAprovado}` : ''}; acrescentadas ${f.acrescentadas}${f.acrescentadas ? ` [${pares(f.acrescentadasPorOrigem)}]` : ''}; doc/comentário ${f.documentacaoOuComentario}; em paralelo ${f.emParalelo})${f.gruposParalelos?.length ? ` grupos ${JSON.stringify(f.gruposParalelos)}` : ''}`
+    `${f.total}${f.dispensadas ? ` (${f.dispensadas} dispensada(s) pela triagem, ${f.entregues} entregue(s))` : ''} (plano ${f.noPlano}${f.noPlanoAprovado !== null ? `, aprovado com ${f.noPlanoAprovado}` : ''}; acrescentadas ${f.acrescentadas}${f.acrescentadas ? ` [${pares(f.acrescentadasPorOrigem)}]` : ''}; doc/comentário ${f.documentacaoOuComentario}; em paralelo ${f.emParalelo})${f.gruposParalelos?.length ? ` grupos ${JSON.stringify(f.gruposParalelos)}` : ''}`
   )
   kv(
     'tentativas',
@@ -2749,6 +2753,7 @@ export function numerosDoCabecalho(r) {
     ['  techlead', pr('techlead'), fmtUsd],
     ['  QA', pr('qa'), fmtUsd],
     ['fases (total)', c.fases.total, String],
+    ['  dispensadas pela triagem', c.fases.dispensadas, String],
     ['  do plano', c.fases.noPlano, String],
     ['  acrescentadas', c.fases.acrescentadas, String],
     ['  em paralelo', c.fases.emParalelo, String],

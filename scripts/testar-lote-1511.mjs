@@ -25,6 +25,7 @@
  *  (27) rodada 4 da REIN: aviso da prova de escrita no legado sem o envelope, evidência da prova no pedido do dev e a recusa da fase que só roda a suíte
  *       (os itens 4 a 6 estão em testar-massa-da-qa.mjs e testar-ambiente-da-atividade.mjs).
  *  (34) rodada 7 da REIN: a triagem "encerrar" (parar sem código), o fechamento sem merge nem QA e a recusa barata da entrega antes da espera do ambiente.
+ *  (35) rodada 8 da REIN: `substitui` na triagem (fase dispensada, naoTocar, próxima fase), a recusa da entrega que diz o caminho, falsos positivos do plano (trecho citado), tolerância de 10% do teto da SPEC e o texto da consulta antes da conexão.
  *  (O H1, o aviso da experiência do `aprovar_spec`, está em testar-gate-spec.mjs; o fluxo completo do A3 em testar-agentes-ferramentas.mjs;
  *   o A4, a linha "reviews" da medição, em testar-medir-atividade.mjs.)
  */
@@ -1132,7 +1133,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
     DESCRICAO_DADOS_DE_TESTE: 1333,
     // 16/11 (rodada 7 da REIN): +200 para a quarta saída "encerrar" (parar sem código) — regra nova que a Arquiteta da triagem precisa conhecer.
-    DESCRICAO_RESPONDER_TRIAGEM: 1401,
+    // 16/11 (rodada 8 da REIN): +146 para o `substitui` (fase pendente que as fases novas substituem) — regra nova que a Arquiteta da triagem precisa conhecer.
+    DESCRICAO_RESPONDER_TRIAGEM: 1547,
     DESCRICAO_LIBERAR_PUBLICACAO: 1027,
     ACRESCIMO_OBSERVAR_PROJETO_DA_PO: 1003,
     DESCRICAO_PEDIR_TRIAGEM: 978,
@@ -2016,7 +2018,7 @@ console.log('\n(30) Rodada 6 da REIN (15/11, noite): o dev não vê o bloqueio d
   ok('30.4: o pacote do dev lista a área rápida junto das checagens, e o texto passa a dizer "os demais testes de área"', blocoA.includes('- ' + String.fromCharCode(96) + 'npm test -- src/composables/os' + String.fromCharCode(96)) && /Suíte, build e os demais testes de área são do harness/.test(blocoA) && /UMA vez cada checagem/.test(blocoA), blocoA)
   ok('30.4: sem área rápida, o texto de antes', /Suíte, build e testes de área são do harness/.test(T.blocoDePadroesEVerificacaoParaODev([], ['npx vue-tsc --noEmit'], ['npx vue-tsc --noEmit'], [])))
   const fonteA30 = readFileSync('src/main/arquiteta.ts', 'utf8')
-  ok('30.4: a fiação em arquiteta.ts: o pedido serial e o paralelo passam as áreas rápidas ao bloco do dev', fonteA30.includes('blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev, areasDoDev)') && fonteA30.includes('testesDeAreaRapidos(medidasDeAreaDaUltimaVerificacao(join(atividadeAtiva.pasta'))
+  ok('30.4: a fiação em arquiteta.ts: o pedido serial e o paralelo passam as áreas rápidas ao bloco do dev', fonteA30.includes('blocoDePadroesEVerificacaoParaODev(fase.padroes, comandosDeVerificacao, checagensDoDev, areasDoDev)') && fonteA30.includes('testesRapidosDaFase({ home: opts.home, apelido: opts.projeto.apelido, repositorio: f.repositorio'))
 
   // 30.5 (achado 5) o evento prova-de-teste só grava comando que RODA teste.
   const DECL = ['npm test', 'php artisan test', 'node scripts/testar-lote-1511.mjs']
@@ -2286,5 +2288,274 @@ console.log('\n(33) Rodada 7 da REIN (16/11): a observação recusada sem rodar 
 }
 
 
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(35) Rodada 8 da REIN (16/11): fase substituída pela triagem (substitui), recusa da entrega, falsos positivos do plano, teto da SPEC, texto antes da conexão')
+{
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'ferramentas-triagem-35.mjs')
+  const E = await empacotar('src/main/agentes/estado.ts', 'estado-35.mjs')
+  const FS = await empacotar('src/main/agentes/ferramentas-spec.ts', 'ferramentas-spec-35.mjs')
+  const PO = await empacotar('src/main/agentes/ferramentas-po.ts', 'ferramentas-po-35.mjs')
+  const fasesDoPlano = () => [
+    { numero: 1, nome: 'Kit', instrucao: 'escreve o kit em provas/porta', teste: 'json.tool', depende: [], estado: 'ok', tentativa: 1, atende: [], arquivosTocados: ['provas/porta/a.json'] },
+    { numero: 2, nome: 'Prova', instrucao: 'prova no teste05', teste: 'cat', depende: [1], estado: 'ok', tentativa: 1, tipo: 'ambiente', atende: [], arquivosTocados: [] },
+    { numero: 3, nome: 'Api antiga', instrucao: 'Edite `app/Http/Clientes.php` para gravar a observação.', teste: 'php', depende: [2], estado: 'pendente', tentativa: 1, atende: [] },
+    { numero: 4, nome: 'Web antiga', instrucao: 'Edite `src/api/clientes.ts` para mandar a observação.', teste: 'npm', depende: [3], estado: 'pendente', tentativa: 1, atende: [] }
+  ]
+  const montar = (ajustar) => {
+    const home = mkdtempSync(join(dir, 'home-'))
+    const svc = servico(home)
+    svc.iniciar('Substituir fases', 'provar o substitui')
+    const a = svc.obterAtiva()
+    a.estado = 'executando'
+    a.agente = 'techlead'
+    a.fases = fasesDoPlano()
+    a.qa = { exigida: true, motivo: 'tela e API', rodada: 0 }
+    if (ajustar) ajustar(a)
+    svc.salvar(a)
+    E.abrirTriagem(a.pasta, { motivo: 'a prova mostrou outro caminho', fase: 2, bloqueia: true })
+    svc.abrirTriagem()
+    const eventos = []
+    const ctx = { atividades: svc, validarTetos: () => null, emitir: (e) => eventos.push(e), arquivosCitados: A.arquivosCitados, papelAtual: () => ({ papel: 'arquiteta', momento: 'triagem' }) }
+    return { home, svc, a, ctx, eventos }
+  }
+  const comPergunta = { perguntouDepoisDe: () => true }
+  const novas = () => [
+    { nome: 'Api só leitura', instrucao: 'Edite `app/Http/Clientes.php` só para ler a observação.', teste: '`php artisan test` passa', atende: [], depende: [2] },
+    { nome: 'Web só leitura', instrucao: 'Edite `src/api/clientes.ts` só para ler a observação.', teste: '`npm test` passa', atende: [], depende: [5] }
+  ]
+  const pedido = (extra = {}) => ({ decisao: 'jean', texto: 'O Jean decidiu leitura só; as fases 3 e 4 ficam superadas', fases: novas(), ...extra })
+
+  // A. o caminho feliz
+  const m = montar()
+  const r = TR.responderTriagem(m.ctx, pedido({ substitui: [3, 4] }), comPergunta)
+  ok('35.1: substitui [3,4] com fases novas é aceito', r.ok, r.texto)
+  const a1 = m.svc.obterAtiva()
+  const f3 = a1.fases.find((f) => f.numero === 3)
+  const f4 = a1.fases.find((f) => f.numero === 4)
+  ok('35.1: 3 e 4 ficam ok, dispensadas ("substituída pela(s) fase(s) 5, 6 da triagem t-1"), sem origem ja-existia, sem arquivo tocado', [f3, f4].every((f) => f.estado === 'ok' && f.dispensada?.triagem === 't-1' && f.dispensada.motivo.includes('substituída') && f.dispensada.motivo.includes('5, 6') && f.origem !== 'ja-existia' && f.arquivosTocados.length === 0 && f.substituidaPor.join() === '5,6'), JSON.stringify([f3, f4].map((f) => f.dispensada)))
+  ok('35.1: as fases novas (5 e 6) seguem pendentes', a1.fases.filter((f) => f.numero >= 5).length === 2 && a1.fases.filter((f) => f.numero >= 5).every((f) => f.estado === 'pendente'))
+  ok('35.1: o resultado diz o que foi dispensado e a próxima fase real (a 5, não a 3 nem a 4)', r.texto.includes('DISPENSADA') && r.texto.includes('dispensada(s) (substituída(s)), a próxima fase real é a 5'), r.texto)
+
+  // B. nada sugere a fase dispensada como próxima
+  const { prontas } = m.svc.fasesProntas()
+  ok('35.2: fasesProntas devolve só a 5 (a dispensada não é "próxima")', prontas.map((f) => f.numero).join() === '5', JSON.stringify(prontas.map((f) => f.numero)))
+  ok('35.2: executar_fase na dispensada recusa como já concluída, e a 6 espera a 5', !m.svc.podeExecutarFase(3).ok && m.svc.podeExecutarFase(3).mensagem.includes('já está concluída') && !m.svc.podeExecutarFase(6).ok)
+  const st = T.statusParaODev(a1, 5, A.arquivosCitados)
+  ok('35.3: o naoTocar do dev da fase 5 não traz a fase 3 dispensada nem a 4', st.naoTocar.every((x) => x.fase !== 3 && x.fase !== 4) && st.pendentes.every((x) => x.numero !== 3 && x.numero !== 4), JSON.stringify(st.naoTocar))
+  const kc0 = montar()
+  const antes = TR.responderTriagem(kc0.ctx, pedido(), comPergunta)
+  const stAntes = T.statusParaODev(kc0.svc.obterAtiva(), 5, A.arquivosCitados)
+  ok('35.3: (controle) sem substitui, as fases 3 e 4 pendentes seguem na lista do dev da 5', antes.ok && [3, 4].every((n) => stAntes.pendentes.some((x) => x.numero === n)) && stAntes.naoTocar.some((x) => x.fase === 4), JSON.stringify(stAntes.naoTocar))
+
+  // o que a substituída entregava e ninguém mais entrega
+  const kq = montar((a) => { a.fases[3].atende = ['C1', 'C2'] })
+  const rq = TR.responderTriagem(kq.ctx, pedido({ substitui: [4], fases: [{ nome: 'Web só leitura', instrucao: 'Edite `src/outro/Leitura.ts` só para ler.', teste: '`npm test` passa', atende: ['C1'], depende: [3] }] }), comPergunta)
+  ok('35.3b: substitui [4]: o resultado cita a fase 4 com o nome, o que atendia e os arquivos, e pede para conferir a cobertura', rq.ok && rq.texto.includes('fase 4 ("Web antiga")') && rq.texto.includes('atendia C1, C2') && rq.texto.includes('src/api/clientes.ts') && rq.texto.includes('Confira se as fases novas cobrem isso'), rq.texto)
+  ok('35.3b: o C2, que nenhuma fase nova nem viva atende, sai como AVISO (não recusa) e o C1 não', rq.texto.includes('AVISO: C2 ficou(aram) sem fase') && !/AVISO: C1/.test(rq.texto), rq.texto)
+  const kq2 = montar((a) => { a.fases[3].atende = ['C1', 'C2'] })
+  const rq2 = TR.responderTriagem(kq2.ctx, pedido({ substitui: [4], fases: [{ nome: 'Web só leitura', instrucao: 'Edite `src/outro/Leitura.ts` só para ler.', teste: '`npm test` passa', atende: ['C1'], depende: [3] }], pendencias: [{ titulo: 'C2 vira pendência', motivo: 'o C2 fica para o fechamento', nivel: 'corrige' }] }), comPergunta)
+  ok('35.3b: o critério que virou pendência na mesma resposta não gera aviso', rq2.ok && !rq2.texto.includes('AVISO: C2'), rq2.texto)
+
+  // as recusas, todas ANTES de gravar
+  const recusaSem = (nome, ajustar, extra, texto) => {
+    const k = montar(ajustar)
+    const rr = TR.responderTriagem(k.ctx, pedido(extra), comPergunta)
+    const depois = k.svc.obterAtiva()
+    ok(`35.4: ${nome}`, !rr.ok && rr.texto.includes(texto) && depois.fases.length === 4 && depois.fases.every((f) => !f.dispensada) && !E.lerTriagem(depois.pasta).valor.resposta, rr.texto)
+  }
+  recusaSem('fase já ok é recusada, dizendo qual', null, { substitui: [2] }, 'fase 2')
+  recusaSem('fase em curso é recusada', (a) => { a.fases[2].estado = 'em-curso' }, { substitui: [3] }, 'em curso')
+  recusaSem('fase com código tocado é recusada', (a) => { a.fases[2].arquivosTocados = ['app/Http/Clientes.php'] }, { substitui: [3] }, 'já tocou arquivo de código')
+  recusaSem('fase inexistente é recusada', null, { substitui: [9] }, 'fase 9')
+  const kp = montar()
+  const rp = TR.responderTriagem(kp.ctx, { decisao: 'pendencia', texto: 'fica para depois', pendencias: [{ titulo: 'x', motivo: 'y', nivel: 'nit' }], substitui: [3] }, comPergunta)
+  ok('35.4: substitui sem fase nova (decisao pendencia) é recusado', !rp.ok && rp.texto.includes('fases NOVAS'), rp.texto)
+  const kz = montar((a) => { a.fases[2].arquivosTocados = ['provas/porta/b.json', 'observacoes/x.md'] })
+  ok('35.4: arquivo só da pasta da atividade (provas/, observacoes/) não conta como código', TR.responderTriagem(kz.ctx, pedido({ substitui: [3] }), comPergunta).ok)
+
+  // aviso estrutural sem substitui
+  const ka = montar()
+  const ra = TR.responderTriagem(ka.ctx, pedido(), comPergunta)
+  ok('35.5: sem substitui, fases que editam o mesmo arquivo da fase pendente ganham o aviso (não é recusa)', ra.ok && ra.texto.includes('a fase 3 pendente é dona de app/Http/Clientes.php') && ra.texto.includes('"substitui": [3]') && ra.texto.includes('a fase 4 pendente'), ra.texto)
+  const kb = montar()
+  const rb = TR.responderTriagem(kb.ctx, pedido({ fases: [{ nome: 'Doc', instrucao: 'Edite `src/outro/Coisa.ts` para mostrar o rótulo.', teste: '`npm test` passa', atende: [] }] }), comPergunta)
+  ok('35.5: sem arquivo em comum não há aviso', rb.ok && !rb.texto.includes('substitui'), rb.texto)
+  const fn = TR.sobreposicaoComFaseDoPlano([{ numero: 1, estado: 'pendente', instrucao: 'faça o que for preciso' }, { numero: 2, estado: 'pendente', instrucao: 'outra coisa solta' }], [2], A.arquivosCitados)
+  ok('35.5: sem arquivo declarado nas fases não há detector por palavra', fn.length === 0)
+
+  // C. a recusa da entrega diz o caminho
+  const kc = montar()
+  const q = kc.svc.recusaBarataDaEntrega()
+  ok('35.6: a recusa da entrega por fase pendente aponta a dispensa pela Arquiteta (substitui / encerrar) e limita o ja_existia', q.includes('ainda não passou') && q.includes('responder_triagem') && q.includes('"substitui"') && q.includes('"encerrar"') && q.includes('ja_existia é só para o que já estava pronto'), q)
+  const fonteAt = readFileSync(join(process.cwd(), 'src', 'main', 'atividades.ts'), 'utf8')
+  ok('35.6: entregar_para_revisao usa o mesmo caminho', /entregar_para_revisao é com TODAS as fases de código ok[^`]*\$\{CAMINHO_DA_FASE_QUE_NAO_VAI_RODAR\}/.test(fonteAt))
+
+  // D. detectores de palavra do plano — com o texto LITERAL da rodada 8 (scripts/fixtures/r8-fase1-instrucoes.json: o definir_fases de 07:47:39Z e os
+  // ajustar_plano de 07:47:46Z e 07:47:53Z, recusados pelos dois detectores)
+  {
+    const R8 = JSON.parse(readFileSync(join(process.cwd(), 'scripts', 'fixtures', 'r8-fase1-instrucoes.json'), 'utf8'))
+    const FASE1 = R8.fases[0]
+    const FASE2 = R8.fases[1]
+    const AJUSTE_1 = R8.ajusteDe0747_46
+    const AJUSTE_2 = R8.ajusteDe0747_53
+    ok('(setup) o texto literal é o da rodada 8 (cita /home/jean/projetos, "16/11" e "chave/valor")', FASE1.instrucao.includes('/home/jean/projetos/rein/Ctrle7Api/app/Services/Cliente/AlterarCliente.php') && FASE1.instrucao.includes('16/11') && FASE1.instrucao.includes('chave/valor') && FASE1.repositorio === 'projeto' && FASE2.tipo === 'ambiente' && FASE2.depende.join() === '1')
+
+    // regra 1, isolada (sem depende): só pelos alvos declarados
+    ok('35.7: a fase 1 REAL (07:47:39Z) só pelos alvos: tudo em provas/, o caminho em /home/jean/projetos é leitura e não reprova', S.fasePoeSoNaPastaDaAtividade(FASE1) === true)
+    ok('35.7: o ajuste de 07:47:46Z só pelos alvos também passa', S.fasePoeSoNaPastaDaAtividade({ repositorio: 'projeto', instrucao: AJUSTE_1 }) === true)
+    ok('35.7: "16/11" e "chave/valor" numa instrução não viram alvo', S.fasePoeSoNaPastaDaAtividade({ repositorio: 'projeto', instrucao: 'Escreva em provas/porta/ os valores lidos em 16/11, com a mesma chave/valor.' }) === true && S.fasePoeSoNaPastaDaAtividade({ repositorio: 'projeto', instrucao: 'valores de 16/11 e chave/valor' }) === false)
+    ok('35.7: /var/www/… reprova a regra dos alvos; /home/jean/projetos não', S.fasePoeSoNaPastaDaAtividade({ repositorio: 'projeto', instrucao: 'Escreva em provas/porta/ e copie para /var/www/html/ctrle7/x.json.' }) === false)
+    ok('35.7: alvo fora da pasta da atividade ou repositório de clone: a regra dos alvos não vale', S.fasePoeSoNaPastaDaAtividade({ ...FASE1, instrucao: FASE1.instrucao + ' Edite também src/app/x.php.' }) === false && S.fasePoeSoNaPastaDaAtividade({ ...FASE1, repositorio: 'Ctrle7Api' }) === false)
+
+    // regra 2, isolada (com depende): mesmo trocando os alvos, o preparo da fase de ambiente passa
+    const trocada = { ...FASE1, instrucao: 'Escreva src/app/x.php e depois publique no servidor de teste; o PUT /clientes/{cod} grava no legado.' }
+    ok('35.7: (controle) com esses alvos a regra dos alvos NÃO vale', S.fasePoeSoNaPastaDaAtividade(trocada) === false)
+    ok('35.7: a fase de projeto de que a fase de ambiente depende é o preparo dela (regra estrutural)', S.fasesDePreparoDoAmbiente([trocada, FASE2]).has(0))
+    ok('35.7: sem depender dela (ou com repositório de clone), não é preparo', !S.fasesDePreparoDoAmbiente([trocada, { ...FASE2, depende: [] }]).has(0) && !S.fasesDePreparoDoAmbiente([{ ...trocada, repositorio: 'Ctrle7Api' }, FASE2]).has(0))
+    const tp = S.trechoDoCasamento(FASE1.instrucao + ' publique o kit no servidor de teste', S.MANDA_PUBLICAR_NO_SERVIDOR)
+    ok('35.7: o trecho que acionou a regra tem até ~160 caracteres e traz o casamento', tp.includes('publique o kit no servidor') && tp.length <= 160, tp)
+
+    // o plano de verdade, num projeto multi-repo com kit de prova
+    const home = mkdtempSync(join(dir, 'home-'))
+    const pastaProjeto = join(home, 'projetos', 'lab')
+    mkdirSync(join(pastaProjeto, 'docs', '.IA', 'environment', 'kit'), { recursive: true })
+    for (const r of ['Ctrle7Api', 'Ctrle7Web']) mkdirSync(join(pastaProjeto, r), { recursive: true })
+    writeFileSync(join(pastaProjeto, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste05: { host: 'alias', pasta: '/srv/t', branchBase: 'x', escrita: true, kitDeProva: { pasta: 'kit' } } }))
+    const svc = new S.AtividadeService({ home, projeto: { apelido: 'lab', pasta: pastaProjeto, repositorios: [{ nome: 'Ctrle7Api', pasta: join(pastaProjeto, 'Ctrle7Api') }, { nome: 'Ctrle7Web', pasta: join(pastaProjeto, 'Ctrle7Web') }] }, aoMudar: () => {} })
+    svc.iniciar('Plano da rodada 8', 'provar o plano com o texto literal')
+    const at = svc.obterAtiva()
+    at.exigeOkSpec = false
+    svc.salvar(at)
+    const comoFase = (f) => ({ nome: f.nome, instrucao: f.instrucao, teste: f.teste, depende: f.depende, ...(f.tipo ? { tipo: f.tipo } : {}), ...(f.repositorio ? { repositorio: f.repositorio } : {}) })
+    const api = { nome: 'Api: observacao', instrucao: 'Edite app/Services/Cliente/AlterarCliente.php para gravar a observação.', teste: '`php artisan test --filter=Cliente` passa', depende: [2], repositorio: 'Ctrle7Api' }
+    const definir = (fases) => svc.definirFases(fases, 'rodar os testes da área', 'a observação é gravada', true, 'testes da área')
+    const real = definir([comoFase(FASE1), comoFase(FASE2), api])
+    ok('35.7: o definir_fases REAL de 07:47:39Z não é recusado por "manda publicar" nem por "grava no legado"', !/manda publicar no servidor|grava no legado|dispensa a prova de escrita/.test(real.mensagem), real.mensagem)
+    const aj1 = definir([comoFase({ ...FASE1, instrucao: AJUSTE_1 }), comoFase(FASE2), api])
+    const aj2 = definir([comoFase({ ...FASE1, instrucao: AJUSTE_2 }), comoFase(FASE2), api])
+    ok('35.7: os ajustar_plano de 07:47:46Z e 07:47:53Z, aplicados à fase 1, passam pelos dois detectores', [aj1, aj2].every((r) => !/manda publicar no servidor|grava no legado|dispensa a prova de escrita/.test(r.mensagem)), aj1.mensagem + '\n' + aj2.mensagem)
+    ok('35.7: a fase 1 real passa também só pela regra estrutural (alvos trocados, depende mantido)', !/manda publicar no servidor|grava no legado/.test(definir([comoFase({ ...FASE1, instrucao: trocada.instrucao }), comoFase(FASE2), api]).mensagem))
+    const semDepende = definir([comoFase({ ...trocada }), comoFase({ ...FASE2, depende: [] }), api])
+    ok('35.7: sem depende e com alvos fora da pasta, a recusa volta, com o trecho', !semDepende.ok && /manda publicar no servidor sem tipo/.test(semDepende.mensagem) && semDepende.mensagem.includes('Trecho que acionou a regra: "'), semDepende.mensagem)
+    const publica = definir([{ nome: 'Api: publicar', instrucao: 'Edite app/x.php e depois publique o build no servidor de homologação.', teste: '`php -l app/x.php` passa', depende: [], repositorio: 'Ctrle7Api' }])
+    ok('35.7: fase de código (repositório de um clone) que manda publicar sem tipo ambiente continua recusada, com o trecho', !publica.ok && publica.mensagem.includes('manda publicar no servidor sem tipo') && publica.mensagem.includes('Trecho que acionou a regra: "') && publica.mensagem.includes('publique o build no servidor'), publica.mensagem)
+    const emServidor = definir([{ nome: 'Corpos', instrucao: 'Escreva o corpo em /var/www/html/ctrle7/api/provas/a.json e não mexa em mais nada.', teste: '`cat a.json` mostra o corpo', depende: [], repositorio: 'projeto' }])
+    ok('35.7: a fase projeto que manda escrever em /var/www/… continua recusada, com o trecho', !emServidor.ok && emServidor.mensagem.includes('manda mexer no servidor') && emServidor.mensagem.includes('Trecho que acionou a regra: "') && emServidor.mensagem.includes('/var/www/html'), emServidor.mensagem)
+    const semKit = svc.provaDeEscritaFaltando([{ nome: 'Gravar', instrucao: 'Edite app/Cliente.php para o PUT /clientes/{cod} gravar no legado a observação. sem prova de escrita: nao tem', depende: [] }])
+    ok('35.7: a saída "sem prova de escrita" sem evidência segue recusada', typeof semKit === 'string' && semKit.includes('dispensa a prova de escrita'), String(semKit))
+    const cobrada = svc.provaDeEscritaFaltando([{ ...comoFase(FASE1), depende: [] }, { nome: 'Gravar a observação', instrucao: 'Edite app/Cliente.php para o PUT /clientes/{cod} gravar no legado a observação.', depende: [1], repositorio: 'Ctrle7Api' }])
+    ok('35.7: o código de um clone que grava no legado sem prova antes continua recusado, com o trecho', typeof cobrada === 'string' && cobrada.includes('a fase 2') && cobrada.includes('Trecho que acionou a regra: "'), String(cobrada))
+  }
+
+  // E. teto das seções da SPEC
+  {
+    const mudaDe = (total) => { const itens = []; for (let r = total; r > 0; r -= 350) itens.push('Lista — ' + 'y'.repeat(Math.min(r, 350))); return itens }
+    const BASEs = (pad) => ({
+      objetivo: 'Quem usa a lista de clientes anota uma observação no cliente e a vê de volta ao abrir a ficha, sem perder o que já escreveu.',
+      dentro: ['a Observação na ficha do cliente'],
+      fora: ['histórico de observações'],
+      experiencia: {
+        fluxo: ['A pessoa abre a ficha do cliente', 'Escreve na Observação e clica em Salvar', 'A ficha mostra a observação salva'],
+        textos: ['Observação', 'Salvar'],
+        muda: ['Ficha do cliente — ganha a Observação', ...mudaDe(pad)]
+      },
+      criterios: [{ id: 'C1', texto: 'quando a Maria salva uma observação, ela a vê ao reabrir a ficha', provaPor: 'tela', cenario: 'quando Maria salva "Ligar amanhã" na Observação, então ela vê "Ligar amanhã" ao reabrir' }],
+      decidiSozinha: ['escolhi mostrar a observação na ficha em vez da lista, porque a lista fica curta'],
+      perguntasParaArquiteta: [],
+      contrato: { muda: false }
+    })
+    const tamanhoDaExperiencia = (pad) => PO.experienciaDaSpec(FS.gerarSpecMd('x', BASEs(pad))).length
+    const paraTamanho = (alvo) => { let pad = 100; for (let i = 0; i < 12; i++) pad += alvo - tamanhoDaExperiencia(pad); return pad }
+    const p2114 = paraTamanho(2114)
+    ok('(setup) 2114 caracteres de experiência', tamanhoDaExperiencia(p2114) === 2114, String(tamanhoDaExperiencia(p2114)))
+    const v1 = FS.validarEntradaDaSpec(BASEs(p2114))
+    ok('35.8: 2114 de 2000 passa, com o aviso "passou na tolerância; não cresça"', v1.ok === true && v1.avisos.some((x) => x.includes('2114 de 2000') && x.includes('passou na tolerância') && x.includes('não cresça')), JSON.stringify(v1.problemas ?? v1.avisos))
+    const v2 = FS.validarEntradaDaSpec(BASEs(paraTamanho(2201)))
+    ok('35.8: 2201 recusa (acima de 10%), com o que falta cortar', !v2.ok && v2.problemas.some((x) => x.startsWith('experiencia: 2201') && x.includes('Faltam cortar 201')), JSON.stringify(v2.problemas))
+    const grande = BASEs(100)
+    grande.experiencia.muda = ['Tela A — ' + 'a'.repeat(390), 'Tela B — ' + 'b'.repeat(380), 'Tela C — ' + 'c'.repeat(100), ...mudaDe(2100)]
+    const v3 = FS.validarEntradaDaSpec(grande)
+    ok('35.8: mais de 10% acima recusa citando os dois trechos mais longos, com o tamanho de cada um', !v3.ok && v3.problemas.some((x) => /Os mais longos: muda, item \d+ \(\d+\) e (muda, item|o cenário)/.test(x) && x.includes('Faltam cortar')), JSON.stringify(v3.problemas))
+    const r5 = BASEs(paraTamanho(2500))
+    r5.objetivo = 'curto'
+    const v5 = FS.validarEntradaDaSpec(r5)
+    ok('35.8: o tamanho segue saindo junto com os outros problemas, numa recusa só', !v5.ok && v5.problemas.length === 2, JSON.stringify(v5.problemas))
+    const o = FS.conferirTetoDaSecao('contexto', 1600, 1500, [{ rotulo: 'o trecho 1', tamanho: 900 }, { rotulo: 'o trecho 2', tamanho: 700 }])
+    ok('35.8: a tolerância vale para toda seção com teto (contexto 1600 de 1500 passa; 1700 recusa)', !!o.aviso && !o.problema && !!FS.conferirTetoDaSecao('contexto', 1700, 1500, []).problema)
+  }
+
+  // F. o texto da consulta é conferido antes de qualquer conexão
+  {
+    const acessos = mkdtempSync(join(dir, 'acessos-'))
+    const proj = mkdtempSync(join(dir, 'proj-f-'))
+    const apelido = proj.split(sep).pop()
+    mkdirSync(join(proj, 'docs', '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(proj, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ teste05: { host: 'alias', pasta: '/srv/t', branchBase: 'x', escrita: true, bancoDaFicha: 'HML_' } }))
+    mkdirSync(join(acessos, apelido, 'vpn'), { recursive: true })
+    // a ficha de VPN é inválida: quem chega a "abrir a conexão" volta com "VPN não subiu"; quem é recusado pelo texto, não
+    writeFileSync(join(acessos, apelido, 'vpn', 'config.json'), JSON.stringify({ tipo: 'inventado' }))
+    writeFileSync(join(acessos, apelido, 'segredos.env'), 'HML_DB_HOST=127.0.0.1\nHML_DB_BASE=x\nHML_DB_USUARIO=u\nHML_DB_SENHA=s\n')
+    process.env.AMBIENTE_ACESSOS_DIR = acessos
+    const AMB = await import(`${pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href}?lote-35`)
+    const s1 = await AMB.sql(proj, 'teste05', 'SELECT 1; SELECT 2 LIMIT 1')
+    ok('35.9: consultar_ambiente sql com ";" é recusado pelo texto, sem abrir conexão', !s1.ok && s1.saida.includes('recusado') && s1.saida.includes('só uma instrução') && !s1.saida.includes('VPN não subiu'), s1.saida)
+    const s2 = await AMB.sql(proj, 'teste05', 'SELECT 1 LIMIT 1')
+    ok('35.9: (controle) a consulta válida chega a abrir a conexão (e a ficha de VPN inválida a barra)', !s2.ok && s2.saida.includes('VPN não subiu'), s2.saida)
+    const c1 = await AMB.comando(proj, 'teste05', 'rm -rf /srv/t')
+    ok('35.9: comando que não é leitura é recusado antes da conexão', !c1.ok && c1.saida.includes('recusado') && !c1.saida.includes('VPN não subiu'), c1.saida)
+    const c2 = await AMB.comandoEscrita(proj, 'teste05', 'rm -rf /')
+    ok('35.9: executar_no_ambiente com forma proibida é recusado antes da conexão', !c2.ok && c2.saida.includes('recusado') && !c2.saida.includes('VPN não subiu'), c2.saida)
+    delete process.env.AMBIENTE_ACESSOS_DIR
+  }
+
+  // H. a medida do projeto chega ao pacote da primeira fase de código de um repositório
+  {
+    const REG = await empacotar('src/main/medidasDaVerificacao.ts', 'medidas-35.mjs')
+    const home = mkdtempSync(join(dir, 'home-h-'))
+    const pastaFases = join(mkdtempSync(join(dir, 'ativ-h-')), 'fases')
+    mkdirSync(pastaFases, { recursive: true })
+    const verificacao = ['php artisan test --testsuite=Arquitetura', 'composer lint', 'php artisan test']
+    const AREA_CTRLE = 'php artisan test --filter=Ctrle'
+    const AREA_CLIENTE = 'php artisan test --filter=Cliente'
+    const mapa = { ctrle: '--filter=Ctrle', cliente: '--filter=Cliente' }
+    const base = { home, apelido: 'rein', repositorio: 'Ctrle7Api', pastaFases, comandosDeVerificacao: verificacao, arquivosDeclarados: [], mapa, comandosDeTeste: ['php artisan test'], pastaDaFase: dir }
+    const lista = (extra = {}) => T.testesRapidosDaFase({ ...base, ...extra })
+
+    // sem registro nem medida da atividade (projeto novo): nada entra, e a frase é a antiga
+    ok('35.10: sem medida nenhuma, a lista é vazia', lista().length === 0)
+    ok('35.10: lista vazia: a frase antiga ("Suíte, build e testes de área são do harness")', /Suíte, build e testes de área são do harness/.test(T.blocoDePadroesEVerificacaoParaODev([], verificacao, [], lista())))
+
+    // o registro do projeto traz a verificação da atividade anterior
+    REG.lembrarMedidasDaVerificacao(home, 'rein', 'Ctrle7Api', [
+      { comando: 'php artisan test --testsuite=Arquitetura', codigo: 0, ms: 10_000 },
+      { comando: 'php artisan test', codigo: 0, ms: 348_000 },
+      { comando: AREA_CTRLE, codigo: 1, ms: 7_000, area: 'ctrle' },
+      { comando: AREA_CLIENTE, codigo: 0, ms: 33_000, area: 'cliente' },
+      { comando: 'php nao-existe', codigo: 127, ms: 20 }
+    ], 'rein-atividade-anterior')
+    const arq = JSON.parse(readFileSync(REG.arquivoDasMedidasDaVerificacao(home), 'utf8'))
+    ok('35.10: o registro mora em <home>/atividades/.medidas-da-verificacao.json, por projeto/repositório e comando', REG.arquivoDasMedidasDaVerificacao(home).endsWith(join('atividades', '.medidas-da-verificacao.json')) && arq['rein/Ctrle7Api'][AREA_CTRLE].ms === 7000 && arq['rein/Ctrle7Api'][AREA_CTRLE].area === 'ctrle' && typeof arq['rein/Ctrle7Api'][AREA_CTRLE].em === 'string' && arq['rein/Ctrle7Api']['php artisan test --testsuite=Arquitetura'].atividade === 'rein-atividade-anterior', JSON.stringify(arq))
+    ok('35.10: o comando que nem iniciou (127 em 20 ms) não vira medida', !arq['rein/Ctrle7Api']['php nao-existe'])
+    ok('35.10: o registro é por repositório (outro repositório não herda)', REG.medidasDoProjeto(home, 'rein', 'Ctrle7Web').size === 0)
+
+    const porMapa = T.testesRapidosDoDev({ comandosDeVerificacao: verificacao, daAtividade: new Map(), doProjeto: REG.medidasDoProjeto(home, 'rein', 'Ctrle7Api'), areasAlcancadas: [AREA_CTRLE, AREA_CLIENTE], areasDaUltima: [] })
+    ok('35.10: a primeira fase lista Arquitetura (10 s, sem área) e Ctrle (7 s), e NÃO lista Cliente (33 s) nem a suíte inteira (348 s)', JSON.stringify(porMapa) === JSON.stringify(['php artisan test --testsuite=Arquitetura', AREA_CTRLE]), JSON.stringify(porMapa))
+    const semArquivo = lista()
+    ok('35.10: a fase que não declara arquivos usa os de área da última verificação do mesmo repositório', JSON.stringify(semArquivo) === JSON.stringify(['php artisan test --testsuite=Arquitetura', AREA_CTRLE]), JSON.stringify(semArquivo))
+    const soCliente = T.testesRapidosDoDev({ comandosDeVerificacao: verificacao, daAtividade: new Map(), doProjeto: REG.medidasDoProjeto(home, 'rein', 'Ctrle7Api'), areasAlcancadas: [AREA_CLIENTE], areasDaUltima: [AREA_CTRLE] })
+    ok('35.10: área que os arquivos da fase NÃO alcançam fica de fora (só Arquitetura entra)', JSON.stringify(soCliente) === JSON.stringify(['php artisan test --testsuite=Arquitetura']), JSON.stringify(soCliente))
+    const bloco = T.blocoDePadroesEVerificacaoParaODev([], verificacao, [], porMapa)
+    ok('35.10: o pacote diz quais são do dev e que "os demais" são do harness', bloco.includes('--testsuite=Arquitetura') && bloco.includes('--filter=Ctrle') && !bloco.includes('--filter=Cliente') && /Suíte, build e os demais testes de área são do harness/.test(bloco), bloco)
+
+    // a medida desta atividade vence a do registro
+    writeFileSync(join(pastaFases, 'verificacao-fase-1.depois.json'), JSON.stringify({ resultados: [{ comando: 'php artisan test --testsuite=Arquitetura', codigo: 0, linhas: [], ms: 45_000 }, { comando: AREA_CLIENTE, codigo: 0, linhas: [], ms: 12_000, area: 'cliente' }] }))
+    const daAtiv = T.testesRapidosDoDev({ comandosDeVerificacao: verificacao, daAtividade: T.medidasDaAtividade(pastaFases), doProjeto: REG.medidasDoProjeto(home, 'rein', 'Ctrle7Api'), areasAlcancadas: [AREA_CTRLE, AREA_CLIENTE], areasDaUltima: [] })
+    ok('35.10: a medida desta atividade vence a do registro (Arquitetura passou a 45 s e sai; Cliente passou a 12 s e entra)', JSON.stringify(daAtiv) === JSON.stringify([AREA_CTRLE, AREA_CLIENTE]), JSON.stringify(daAtiv))
+    ok('35.10: a suíte inteira e o build nunca entram, nem com medida baixa', T.testesRapidosDoDev({ comandosDeVerificacao: ['php artisan test', 'npm run build'], daAtividade: new Map([['php artisan test', { ms: 5000, em: 'x' }], ['npm run build', { ms: 5000, em: 'x' }]]), doProjeto: new Map(), areasAlcancadas: null, areasDaUltima: [] }).length === 0)
+    ok('35.10: a fiação: o pedido do dev e a gravação da medida usam o registro do projeto', readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8').split('lembrarMedidasDaVerificacao(').length - 1 >= 3)
+  }
+}
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

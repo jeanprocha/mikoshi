@@ -28,6 +28,7 @@ import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDuvidaDoDev } from './impasse'
+import { medidasDoProjeto, type MedidaDeComando } from '../medidasDaVerificacao'
 import { fumacaQueVale, gravarFumacaDaEntrega, proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { vermelhosDaSaida } from '../vermelhosDaSuite'
 import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
@@ -2792,6 +2793,106 @@ export function medidasDaUltimaVerificacao(pastaFases: string): Map<string, numb
     // sem medida: a checagem entra (a regra é "até 30 s ou ainda sem medida")
   }
   return medidas
+}
+
+/**
+ * 16/11 (rodada 8 da REIN, item H): TODOS os comandos medidos das verificações desta atividade (com e sem `area`), o mais recente de cada um (comando → medida).
+ * Mesmo molde de `medidasDaUltimaVerificacao`, mas guarda a área junto: é com ela que o pacote do dev decide entre "teste fixo rápido" e "teste de área".
+ */
+export function medidasDaAtividade(pastaFases: string): Map<string, MedidaDeComando> {
+  const medidas = new Map<string, MedidaDeComando>()
+  try {
+    const arquivos = readdirSync(pastaFases)
+      .filter((n) => /^verificacao-fase-\d+\.depois\.json$/.test(n))
+      .map((n) => ({ n, em: statSync(join(pastaFases, n)).mtimeMs }))
+      .sort((a, b) => b.em - a.em)
+    for (const { n, em } of arquivos) {
+      const lido = JSON.parse(readFileSync(join(pastaFases, n), 'utf8')) as { resultados?: { comando?: string; ms?: number; area?: string }[] }
+      for (const r of lido.resultados ?? []) {
+        if (r.comando && typeof r.ms === 'number' && !medidas.has(r.comando)) medidas.set(r.comando, { ms: r.ms, ...(r.area ? { area: r.area } : {}), em: new Date(em).toISOString() })
+      }
+    }
+  } catch {
+    // sem medida desta atividade: vale a do projeto
+  }
+  return medidas
+}
+
+const EH_BUILD = /(^|[\s:/_-])(build|compile)($|[\s:._/-])/i
+const EH_CORREDOR_DE_TESTE = /\b(phpunit|pest|jest|vitest|playwright|cypress)\b|(^|[\s:/_-])(test|tests|e2e)($|[\s:._/-])/i
+/** Um argumento que ESTREITA o corredor: o filtro, a suíte nomeada, o grupo, o caminho de um arquivo ou pasta de teste. Sem ele o comando é a suíte inteira. */
+const ESTREITA_O_TESTE = /--(?:filter|testsuite|group|testdox-filter)\b|\s-t\s|\s--(?:grep|run|reporter=)\b|(?:^|\s)(?:\.\/)?(?:tests?|testes|src|app|resources)\/\S+|\.(?:test|spec)\.[cm]?[jt]sx?\b|Test\.php\b/i
+
+/**
+ * 16/11 (rodada 8, item H): os testes que o dev roda antes de dizer pronto, ALÉM das checagens estáticas (`checagensEstaticasRapidas`). Entra todo comando da
+ * verificação que não é o build nem a suíte inteira e cuja última medida foi de até `TETO_DA_CHECAGEM_DO_DEV_MS`, com ou sem `area`. A medida vem DESTA atividade
+ * e, na falta, do registro do projeto (`medidasDaVerificacao.ts`): é isso que põe os rápidos no pacote da PRIMEIRA fase de código de um repositório.
+ * Os de área: só os das áreas que os arquivos declarados da fase alcançam pelo mapa de testes (`areasAlcancadas`); sem arquivo declarado (`null`), os de área
+ * que a última verificação do mesmo repositório rodou (`areasDaUltima`). Sem nenhuma medida (projeto novo), nada entra, como antes.
+ */
+export function testesRapidosDoDev(a: {
+  comandosDeVerificacao: readonly string[]
+  daAtividade: ReadonlyMap<string, MedidaDeComando>
+  doProjeto: ReadonlyMap<string, MedidaDeComando>
+  areasAlcancadas: readonly string[] | null
+  areasDaUltima: readonly string[]
+}): string[] {
+  const medida = (c: string): MedidaDeComando | undefined => a.daAtividade.get(c) ?? a.doProjeto.get(c)
+  const rapido = (c: string): boolean => {
+    const m = medida(c)
+    return !!m && m.ms <= TETO_DA_CHECAGEM_DO_DEV_MS
+  }
+  const saida: string[] = []
+  const poe = (c: string): void => {
+    if (!saida.includes(c)) saida.push(c)
+  }
+  for (const bruto of a.comandosDeVerificacao) {
+    const c = bruto.trim()
+    if (!c || EH_BUILD.test(c)) continue
+    if (EH_CORREDOR_DE_TESTE.test(c) && !ESTREITA_O_TESTE.test(c)) continue
+    if (medida(c)?.area) continue
+    if (rapido(c)) poe(c)
+  }
+  for (const c of a.areasAlcancadas ?? a.areasDaUltima) if (rapido(c)) poe(c)
+  return saida
+}
+
+/** Os comandos de ÁREA da última verificação lembrada do repositório (todos os de área que levam o `em` mais recente). */
+export function areasDaUltimaVerificacao(doProjeto: ReadonlyMap<string, MedidaDeComando>): string[] {
+  const deArea = [...doProjeto].filter(([, m]) => m.area)
+  const ultimo = deArea.reduce((mx, [, m]) => (m.em > mx ? m.em : mx), '')
+  return deArea.filter(([, m]) => m.em === ultimo).map(([c]) => c)
+}
+
+/**
+ * O que o pacote do dev precisa de uma vez: lê a medida desta atividade e a do projeto, descobre as áreas que os arquivos declarados alcançam e devolve os testes
+ * rápidos. `arquivosDeclarados` vazio = a fase não declara arquivos (vale a última verificação do repositório). Sem mapa de testes com arquivos declarados, nenhuma
+ * área é alcançada.
+ */
+export function testesRapidosDaFase(a: {
+  home: string
+  apelido: string
+  repositorio: string
+  pastaFases: string
+  comandosDeVerificacao: readonly string[]
+  arquivosDeclarados: readonly string[]
+  mapa: Readonly<Record<string, string>> | null
+  comandosDeTeste: readonly string[]
+  pastaDaFase: string
+}): string[] {
+  const doProjeto = medidasDoProjeto(a.home, a.apelido, a.repositorio)
+  const alcancadas = a.arquivosDeclarados.length
+    ? a.mapa
+      ? areasDaFaseParaRodar(a.mapa, a.arquivosDeclarados, a.comandosDeTeste, a.pastaDaFase).areas.map((x) => x.comando)
+      : []
+    : null
+  return testesRapidosDoDev({
+    comandosDeVerificacao: a.comandosDeVerificacao,
+    daAtividade: medidasDaAtividade(a.pastaFases),
+    doProjeto,
+    areasAlcancadas: alcancadas,
+    areasDaUltima: areasDaUltimaVerificacao(doProjeto)
+  })
 }
 
 /** O bloco que vai no PEDIDO do dev: os padrões da fase (os `nenhum: …` ficam de fora) e a verificação que o harness repetirá depois dele. Vazio sem nenhum dos dois. */
