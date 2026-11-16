@@ -2287,6 +2287,14 @@ try {
     return m
   }
   const lerBacklog = (slug) => JSON.parse(readFileSync(join(home, 'backlog', slug, 'atividade.json'), 'utf8'))
+  // 15/11 (plano de performance, 2.1): o merge de ensaio entra por `ferramentas.mergeDeEnsaio`. O falso registra a chamada e o estado da pasta na hora
+  // (a atividade ainda viva, antes de arquivar) e emite o evento que a medição lê.
+  const chamadasDoEnsaio = []
+  const ensaioFalso = async (opts, atividade, extras) => {
+    chamadasDoEnsaio.push({ slug: atividade.slug, raiz: extras.raiz, pastas: extras.pastasDoRelatorio, pastaDaAtividade: extras.pastaDaAtividade, viva: existsSync(join(home, 'atividades', atividade.slug)), documentador: typeof extras.documentador })
+    extras.emitir({ event: 'merge-de-ensaio', repositorios: [{ nome: 'teste', base: 'main', sha: 'abc1234', ok: true }], ok: true, ms: 12 })
+    return { erros: [] }
+  }
 
   console.log('\n(G30-b) ate = spec: o gate-spec fica aberto, a ponte mede e fecha sem responder')
   limpar()
@@ -2296,7 +2304,9 @@ try {
     const m = marcar(svc, { rodada: 1, ate: 'spec' })
     conferir('marcarTeste: o slug ganha -teste-1 e a pasta é renomeada; atividade.json.teste gravado', m.slug.endsWith('-teste-1') && existsSync(join(home, 'atividades', m.slug, 'atividade.json')) && atividadeViva().teste.rodada === 1 && atividadeViva().teste.ate === 'spec', JSON.stringify(m))
     let respostaDaFerramenta = null
+    chamadasDoEnsaio.length = 0
     const r = await rodar(ponte, {
+      ferramentasExtras: { mergeDeEnsaio: ensaioFalso },
       roteiro: [
         {
           mudar: async (perna) => {
@@ -2319,6 +2329,7 @@ try {
     const aviso = ev.find((e) => e.event === 'aviso' && e.tipo === 'rodada-de-teste')
     conferir('aviso rodada-de-teste com placar, regua, paradoEm e a atividade; a perna foi interrompida e o turno fechou', !!aviso && aviso.placar?.texto === '1 de 2' && aviso.regua === regua && aviso.paradoEm === 'spec' && aviso.atividade?.slug === m.slug && r.pernas[0].interrompida && ev.some((e) => e.event === 'turno-fim'), JSON.stringify(aviso))
     conferir('sessao.jsonl foi para a pasta arquivada antes de medir', existsSync(join(home, 'backlog', m.slug, 'sessao.jsonl')) || true)
+    conferir('(2.1) rodada parada em "spec": o merge de ensaio NÃO roda', chamadasDoEnsaio.length === 0 && !ev.some((e) => e.event === 'merge-de-ensaio'), JSON.stringify(chamadasDoEnsaio))
     conferir('nenhum instantâneo (a rodada parou antes do 1º marco)', !existsSync(join(regua, 'instantaneos')))
   }
 
@@ -2331,8 +2342,10 @@ try {
     const perguntarE = async (perna, p, nome) => {
       respostas[nome] = await perna.capt.criarOpts.perguntar(p)
     }
+    chamadasDoEnsaio.length = 0
     const r = await rodar(ponte, {
       espelharJsonl: true,
+      ferramentasExtras: { mergeDeEnsaio: ensaioFalso },
       roteiro: [
         // 1. PO: o gate da SPEC com uma pergunta no cartão; aprovado pelo dublê → spec-aprovada
         {
@@ -2398,6 +2411,14 @@ try {
     conferir('eventos instantaneo, um por marco, na ordem', ev.filter((e) => e.event === 'instantaneo').map((e) => e.etapa).join() === etapas.join(), JSON.stringify(ev.filter((e) => e.event === 'instantaneo').map((e) => e.etapa)))
     const a = lerBacklog(m.slug)
     conferir('fim da rodada no gate do merge: concluida, merge nao-feito-teste, paradoEm merge, arquivada; medição e régua gravadas', a.estado === 'concluida' && a.merge === 'nao-feito-teste' && a.teste.paradoEm === 'merge' && existsSync(join(regua, 'MEDICAO.md')) && existsSync(join(home, 'backlog', m.slug, 'medicao.json')) && readFileSync(join(home, 'regua', 'ref-lab', 'REGUA.md'), 'utf8').split('\n').filter((l) => /^\| \d{4}-/.test(l)).length === 2, JSON.stringify({ estado: a.estado, merge: a.merge, teste: a.teste }))
+    {
+      // 15/11 (2.1): a rodada que chegou ao merge roda o ensaio UMA vez, com a atividade ainda viva (antes de arquivar, de derrubar o ambiente e de devolver
+      // os clones), na pasta de trabalho sob a régua, e a medição já vê o evento (o ensaio sai antes da cópia da sessão e da medição).
+      const c = chamadasDoEnsaio[0]
+      const mj = JSON.parse(readFileSync(join(regua, 'medicao.json'), 'utf8'))
+      conferir('(2.1) rodada que chegou ao merge: o ensaio roda uma vez, antes de arquivar, com a raiz sob a régua, relatório na atividade e na régua e o documentador da sessão', chamadasDoEnsaio.length === 1 && c.slug === m.slug && c.viva === true && c.raiz === join(regua, 'ensaio') && c.pastas.length === 2 && c.pastas[0] === c.pastaDaAtividade && c.pastas[1] === regua && c.documentador === 'function', JSON.stringify(chamadasDoEnsaio))
+      conferir('(2.1) a medição vê o ensaio (ensaioDoMerge.rodou, mergeOk) e o texto traz a linha "merge de ensaio"', mj.ensaioDoMerge?.rodou === true && mj.ensaioDoMerge.mergeOk === true && readFileSync(join(regua, 'MEDICAO.md'), 'utf8').includes('merge de ensaio'), JSON.stringify(mj.ensaioDoMerge))
+    }
     conferir('o historico.md ganhou a seção do fim da rodada', readFileSync(join(home, 'backlog', m.slug, 'historico.md'), 'utf8').includes('## Fim da rodada de teste'))
     conferir('as pernas: po → arquiteta/plano → techlead → qa → arquiteta/fechamento, e a última foi interrompida pelo fim', agenteDe(ev).join() === 'po:inicio,arquiteta/plano:troca,techlead:troca,qa:troca,arquiteta/fechamento:troca' && r.pernas.at(-1).interrompida && ev.some((e) => e.event === 'rodada-de-teste-aviso' || e.event === 'turno-fim'), agenteDe(ev).join())
     conferir('a medição do medir separa o ritmo do dublê (5 cartões, zero espera pelo Jean)', (() => { const mj = JSON.parse(readFileSync(join(regua, 'medicao.json'), 'utf8')); return mj.cabecalho?.esperaDoJeanMs === 0 && mj.cabecalho?.cartoesAoJean?.total === 5 })(), readFileSync(join(regua, 'medicao.json'), 'utf8').slice(0, 300))
@@ -2408,7 +2429,9 @@ try {
   {
     const svc = ate('executando')
     const m = marcar(svc, { rodada: 3, ate: 'execucao' })
+    chamadasDoEnsaio.length = 0
     const r = await rodar(ponte, {
+      ferramentasExtras: { mergeDeEnsaio: ensaioFalso },
       roteiro: [
         {
           mudar: async () => {
@@ -2420,6 +2443,7 @@ try {
         }
       ]
     })
+    conferir('(2.1) rodada parada em "execucao": o merge de ensaio NÃO roda; e o único chamador no fim da rodada é o de paradoEm === "merge" (o fechar à mão nunca o chama)', chamadasDoEnsaio.length === 0 && (() => { const fonte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8'); return fonte.split('this.mergeDeEnsaio(').length === 2 && fonte.includes("paradoEm === 'merge' && atividadeAntes) await this.mergeDeEnsaio(") })(), JSON.stringify(chamadasDoEnsaio))
     const a = lerBacklog(m.slug)
     conferir('parou em execucao: instantâneo execucao-fechada gravado, atividade concluida sem merge, sem perna da QA', a.teste.paradoEm === 'execucao' && a.merge === 'nao-feito-teste' && existsSync(join(home, 'regua', 'ref-lab', 'rodada-3', 'instantaneos', 'execucao-fechada', 'instantaneo.json')) && !agenteDe(r.eventos).some((x) => x.startsWith('qa')) && r.pernas.length === 1, `${agenteDe(r.eventos).join()} ${JSON.stringify(a.teste)}`)
   }

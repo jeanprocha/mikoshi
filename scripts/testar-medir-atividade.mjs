@@ -2298,6 +2298,30 @@ console.log('(17b) do disco: preview-ativo.json, qa.rodada-N.json e observacoes/
   }
 }
 
+console.log('(17d) o merge de ensaio do fim da rodada de teste (15/11, plano de performance 2.1)')
+{
+  const base = { apelido: 'x', slug: 'x', titulo: 'T', objetivo: '', estado: 'concluida', fases: [], criadaEm: '2026-11-15T10:00:00Z' }
+  const lista = (eventos) => eventos.map((e, i) => ({ seq: i, em: '2026-11-15T10:35:00Z', ...e }))
+  const sem = analisar({ atividade: base, eventos: [] })
+  igual('atividade sem ensaio: rodou false e o resto null, sem linha no texto', [sem.ensaioDoMerge.rodou, sem.ensaioDoMerge.mergeOk, sem.ensaioDoMerge.publicacao, sem.ensaioDoMerge.documentador, formatarTexto(sem).includes('merge de ensaio')], [false, null, null, null, false])
+  const com = analisar({
+    atividade: base,
+    eventos: lista([
+      { event: 'merge-de-ensaio', repositorios: [{ nome: 'A', base: 'develop', sha: 'abc', ok: true }], ok: true, ms: 1000 },
+      { event: 'publicacao-de-ensaio', ambiente: 'homologacao', passos: 8, rodaram: 9, simulados: 2, falharam: 0, conferencias: 3, ok: true, ms: 2000 },
+      { event: 'documentador-de-ensaio', repositorios: [{ nome: 'A', estado: 'escrito' }, { nome: 'B', estado: 'nada' }], tetoEstourado: false, ms: 3000 }
+    ])
+  })
+  igual('ensaio completo: merge ok, publicação somada, estados do documentador por repositório, ms somados', com.ensaioDoMerge, { rodou: true, mergeOk: true, publicacao: { ok: true, passos: 8, rodaram: 9, simulados: 2, falharam: 0 }, documentador: { estados: { A: 'escrito', B: 'nada' }, tetoEstourado: false }, ms: 6000 })
+  const linha = formatarTexto(com).split(String.fromCharCode(10)).find((l) => l.startsWith('merge de ensaio')) ?? ''
+  confere('o texto traz a linha "merge de ensaio" com merge, publicação e documentador', linha.includes('merge ok') && linha.includes('9 rodou, 2 simulado, 0 falhou') && linha.includes('A: escrito') && linha.includes('6 s'), linha)
+  const semPlano = analisar({ atividade: base, eventos: lista([{ event: 'merge-de-ensaio', repositorios: [], ok: true, ms: 5 }, { event: 'publicacao-de-ensaio', ambiente: null, semPlano: true, passos: 0, rodaram: 0, simulados: 0, falharam: 0, conferencias: 0, ok: null, ms: 0 }, { event: 'documentador-de-ensaio', repositorios: [], tetoEstourado: true, ms: 1 }]) })
+  igual('sem plano: publicação.ok null (não é falha); documentador com teto estourado aparece', [semPlano.ensaioDoMerge.publicacao.ok, semPlano.ensaioDoMerge.documentador.tetoEstourado], [null, true])
+  const conflito = analisar({ atividade: base, eventos: lista([{ event: 'merge-de-ensaio', repositorios: [{ nome: 'A', base: 'develop', sha: null, ok: false }], ok: false, ms: 9 }]) })
+  igual('merge em conflito: mergeOk false, sem publicação nem documentador', [conflito.ensaioDoMerge.rodou, conflito.ensaioDoMerge.mergeOk, conflito.ensaioDoMerge.publicacao, conflito.ensaioDoMerge.documentador], [true, false, null, null])
+  confere('o texto do conflito não tem NaN nem undefined', !/NaN|undefined/.test(formatarTexto(conflito)))
+}
+
 console.log(
   falhas === 0
     ? `\nOK: ${total}/${total} casos passaram.`

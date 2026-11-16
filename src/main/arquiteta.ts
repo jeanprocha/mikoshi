@@ -45,6 +45,7 @@ import {
   type ProjetoDaArquiteta
 } from './atividades'
 import { lerAmbientes, mascararSegredosNaSaida } from './ambientes'
+import { rodarMergeDeEnsaio, type EntradaDoEnsaio, type RelatorioDoEnsaio, type RepoParaEnsaio } from './mergeDeEnsaio'
 import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
@@ -5797,6 +5798,39 @@ function irParaABase(pasta: string, base: string): { ok: boolean; saida: string 
   const co = git(pasta, ['checkout', '-q', base])
   const agora = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
   return agora.ok && agora.saida === base ? { ok: true, saida: '' } : { ok: false, saida: co.saida }
+}
+
+/**
+ * 15/11 (plano de performance, item 2.1): o MERGE DE ENSAIO de uma rodada de teste que chegou ao cartão do merge. Monta, do projeto e da
+ * atividade, o que `rodarMergeDeEnsaio` (`mergeDeEnsaio.ts`) precisa — os repositórios com branch e a base de cada um (os mesmos do `planoDeMerge`),
+ * os ambientes que a ficha publica depois do merge e a ficha deles — e o roda sobre cópias locais. Não toca no clone do projeto nem no registro
+ * de ambientes. Quem chama é `fimDaRodada` (ponte), ANTES de derrubar o ambiente e de devolver os clones à base. Nunca lança.
+ */
+export async function mergeDeEnsaioDaAtividade(
+  opts: OpcoesArquiteta,
+  a: Atividade,
+  extras: Pick<EntradaDoEnsaio, 'raiz' | 'documentador' | 'pastaDaAtividade' | 'pastasDoRelatorio' | 'emitir'> & Partial<Pick<EntradaDoEnsaio, 'tetoMs' | 'git' | 'rodarShell'>>
+): Promise<RelatorioDoEnsaio> {
+  let repositorios: RepoParaEnsaio[] = []
+  try {
+    repositorios = ehMultiRepo(opts.projeto)
+      ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
+      : a.branch
+        ? [{ nome: basename(opts.projeto.pasta), pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
+        : []
+  } catch {
+    repositorios = []
+  }
+  return rodarMergeDeEnsaio({
+    ...extras,
+    slug: a.slug,
+    repositorios,
+    publicacoes: (mergeados) => {
+      const cobertura = coberturaDoAmbienteDe(opts)
+      return cobertura ? publicacoesDepoisDoMerge(mergeados, cobertura.cobertos, lerAmbientes(opts.projeto.pasta)) : []
+    },
+    ficha: (ambiente) => fichaDoAmbiente(opts, ambiente)
+  })
 }
 
 /**

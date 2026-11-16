@@ -3988,7 +3988,9 @@ async function carregarFerramentas() {
       // Mesmo import, mesma regra: ausentes num bundle antigo, o instantâneo sai sem sha e os clones ficam onde estão.
       baseDoRepositorio: mod.baseDoRepositorio ?? null,
       branchBaseDaAtividade: mod.branchBaseDaAtividade ?? null,
-      devolverClonesABase: mod.devolverClonesABase ?? null
+      devolverClonesABase: mod.devolverClonesABase ?? null,
+      // 15/11 (plano de performance, 2.1): o merge de ensaio do fim da rodada de teste. Ausente num bundle antigo: a rodada fecha como sempre.
+      mergeDeEnsaio: mod.mergeDeEnsaioDaAtividade ?? null
     }
   } catch (err) {
     enviar({
@@ -4119,7 +4121,7 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
  *    `paradoEm`, arquivo), clones à base (branches ficam), `medir --json --gabarito` + texto em `medicao.json`/`MEDICAO.md` (na
  *    atividade e na régua), a linha do `REGUA.md` e o aviso `rodada-de-teste`. Idempotente: a segunda chamada não faz nada.
  */
-function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd = null, fecharContaDaConducao = null }) {
+function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd = null, fecharContaDaConducao = null, documentador = null }) {
   const apelido = projeto.apelido
   // A base de cada repositório, pelo bundle: multi-repo por `baseDoRepositorio` (ambientes.json do repositório, senão a ficha);
   // uma pasta só por `branchBaseDaAtividade` (o ambiente declarado). Sem as funções (bundle antigo), base e sha ficam `null`.
@@ -4205,6 +4207,9 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
       }
       this.slug = slug
       const atividadeAntes = atividadeViva_ ?? lerJsonSeguro(join(home, 'backlog', slug, 'atividade.json'))
+      // 15/11 (plano de performance, 2.1): a rodada que chegou ao cartão do merge faz o MERGE DE ENSAIO antes de qualquer coisa ser fechada —
+      // ANTES de copiar a sessão (os eventos entram na medição), de derrubar o ambiente e de devolver os clones. Nunca derruba o fim da rodada.
+      if (paradoEm === 'merge' && atividadeAntes) await this.mergeDeEnsaio({ teste, slug, atividade: atividadeAntes, pastaDaAtividade: viva?.pasta ?? join(home, 'backlog', slug) })
       // O que a condução gastou até aqui é desta rodada (mesmo recorte de `concluir_atividade`).
       if (viva && custoDaConducaoUsd) registrar((svc) => svc?.registrarCustoConducao(custoDaConducaoUsd()))
       // A sessão vai para a pasta ANTES de arquivar — é o que `antesDeArquivar` faria no serviço das ferramentas.
@@ -4262,6 +4267,28 @@ function prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registra
         referencia: teste.referencia,
         rodada: teste.rodada
       })
+    },
+    /**
+     * 15/11 (plano de performance, 2.1): roda o merge de ensaio (`src/main/mergeDeEnsaio.ts`, pelo bundle) numa pasta de trabalho sob a pasta da
+     * régua da rodada, e grava `ensaio.json` + `ENSAIO.md` na atividade e na régua. Só a rodada de teste que chegou ao merge chama; a fechada
+     * à mão e a atividade de verdade não. O teto de 20 min é do módulo; aqui há só o cinto (a promessa dele nunca rejeita, e o erro vira aviso).
+     */
+    async mergeDeEnsaio({ teste, slug, atividade, pastaDaAtividade }) {
+      if (typeof ferramentas.mergeDeEnsaio !== 'function') return null
+      try {
+        const relatorio = await ferramentas.mergeDeEnsaio({ projeto, home, base: BASE }, atividade, {
+          raiz: join(teste.regua, 'ensaio'),
+          documentador: documentador && typeof documentador.aoConcluir === 'function' ? (dados) => documentador.aoConcluir(dados) : null,
+          pastaDaAtividade,
+          pastasDoRelatorio: [pastaDaAtividade, teste.regua],
+          emitir: enviar
+        })
+        if (relatorio?.erros?.length) enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `O merge de ensaio terminou com erro: ${relatorio.erros.slice(0, 3).join(' | ')}` })
+        return relatorio
+      } catch (err) {
+        enviar({ event: 'aviso', tipo: 'rodada-de-teste', texto: `O merge de ensaio caiu e a rodada segue: ${String(err?.message || err)}` })
+        return null
+      }
     },
     /** O que o juiz precisa quando a rodada parou antes de `concluir_atividade` (ver o fim de `main()`). */
     encerramentoParaOJuiz() {
@@ -4666,7 +4693,7 @@ export async function main({
     } else enviar({ event: 'aviso', tipo: 'teste-invalido', texto: `A marca de teste do pedido veio inválida (${c.erro}) — seguindo como atividade de verdade, com o Jean nos cartões.` })
   }
   if (!modo && projeto?.apelido && atividadesSvc) {
-    modoTeste = prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd, fecharContaDaConducao })
+    modoTeste = prepararModoTeste({ testeDaSessao, home, projeto, ferramentas, registrar, custoDaConducaoUsd, fecharContaDaConducao, documentador })
     if (testeDaSessao) enviar({ event: 'modo-teste', referencia: testeDaSessao.referencia, rodada: testeDaSessao.rodada, desde: testeDaSessao.desde, ate: testeDaSessao.ate, ritmoDoDubleMs: testeDaSessao.ritmoDoDubleMs, regua: testeDaSessao.regua })
   }
 

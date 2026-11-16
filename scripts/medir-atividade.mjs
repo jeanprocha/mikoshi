@@ -779,6 +779,34 @@ export function blocoDaDocumentacaoDaVerdade(eventos, gravado) {
 }
 
 /**
+ * 15/11 (plano de performance, 2.1): o MERGE DE ENSAIO do fim da rodada de teste (`src/main/mergeDeEnsaio.ts`). Lê os três eventos que ele emite
+ * (`merge-de-ensaio`, `publicacao-de-ensaio`, `documentador-de-ensaio`); sem nenhum, `rodou: false` (atividade de verdade, rodada parada antes do
+ * merge ou de antes do ensaio) — nunca chuta. `publicacao.ok` é `null` quando a ficha não tem plano (não é falha). Pura.
+ */
+export function blocoDoEnsaioDoMerge(eventos) {
+  const doTipo = (tipo) => eventos.filter((e) => e.event === tipo)
+  const merges = doTipo('merge-de-ensaio')
+  const pubs = doTipo('publicacao-de-ensaio')
+  const docs = doTipo('documentador-de-ensaio')
+  if (!merges.length && !pubs.length && !docs.length) return { rodou: false, mergeOk: null, publicacao: null, documentador: null, ms: null }
+  const merge = merges[merges.length - 1] ?? null
+  const doc = docs[docs.length - 1] ?? null
+  const n = (k) => somar(pubs.map((p) => p[k]))
+  const comPlano = pubs.filter((p) => p.ok !== null && p.ok !== undefined)
+  const estados = {}
+  for (const r of Array.isArray(doc?.repositorios) ? doc.repositorios : []) estados[String(r.nome)] = String(r.estado)
+  return {
+    rodou: true,
+    mergeOk: merge ? merge.ok === true : null,
+    publicacao: pubs.length
+      ? { ok: comPlano.length ? comPlano.every((p) => p.ok === true) : null, passos: n('passos'), rodaram: n('rodaram'), simulados: n('simulados'), falharam: n('falharam') }
+      : null,
+    documentador: doc ? { estados, tetoEstourado: doc.tetoEstourado === true } : null,
+    ms: somar([merge?.ms, ...pubs.map((p) => p.ms), doc?.ms])
+  }
+}
+
+/**
  * O que o cartão do gate do merge trouxe. O texto vem inteiro no evento `pergunta` (tipo gate-merge); vale o ÚLTIMO cartão (o que o Jean
  * viu por último). `null` quando não houve cartão de merge ou o evento não traz o texto — nunca chuta.
  */
@@ -1616,6 +1644,7 @@ export function analisar({
     qa: qaRelatorio,
     ambiente: blocoDoAmbiente(ambiente, eventos),
     ensaio: blocoDoEnsaio(eventos),
+    ensaioDoMerge: blocoDoEnsaioDoMerge(eventos),
     voltas: blocoDasVoltas(eventos),
     ordem: ordemDoReviewEDaQa(reviewsFinaisTodos, pernas, a),
     documentacaoDaVerdade: blocoDaDocumentacaoDaVerdade(eventos, documentacaoDaVerdade),
@@ -1795,6 +1824,12 @@ export function formatarTexto(r, gabarito = null) {
       'ambiente e docs',
       `ambiente ${r.ambiente.registro ? `${ou(r.ambiente.estadoFinal)}${r.ambiente.entregaComFoto ? ' com foto da entrega' : ''} (${r.ambiente.repositoriosNaFoto.join(', ') || 'sem foto'})` : 'sem registro'} · pré-aquecido ${r.ambiente.preaquecido === null ? ND : r.ambiente.preaquecido ? 'sim' : `não (${r.ambiente.motivoDoPreaquecimento ?? ND})`} · derrubada ${r.ambiente.derrubadaLimpa === null ? ND : r.ambiente.derrubadaLimpa ? 'limpa' : 'suja'} · ensaio ${r.ensaio.fases} fase(s) (${r.ensaio.verdes} verde, ${r.ensaio.vermelhos} vermelho, ${r.ensaio.rotas} rota(s); ${r.ensaio.adiados} adiado(s); espera ${Math.round(r.ensaio.msDeEspera / 1000)} s) · voltas na mesma sessão: verificação ${r.voltas.verificacaoNaMesmaSessao} (${r.voltas.fasesComVoltaDaVerificacao} fase(s)), reprovação ${r.voltas.reprovacaoNaMesmaSessao} · review antes da QA ${r.ordem.reviewAntesDaQa === null ? ND : r.ordem.reviewAntesDaQa ? 'sim' : 'não'} · QA com foto ${r.qa.provasComFotoDoAmbiente} rodada(s) · doc. da verdade ${r.documentacaoDaVerdade.rodou ? `${r.documentacaoDaVerdade.estado} (${r.documentacaoDaVerdade.escritos.length} arquivo(s), US$ ${r.documentacaoDaVerdade.custoUsd})` : 'não rodou'}${r.cartaoDoMerge.listaPublicacao === null ? '' : ` · cartão do merge: publicação ${r.cartaoDoMerge.listaPublicacao ? 'sim' : 'não'}, documentação ${r.cartaoDoMerge.blocoDaDocumentacao ? 'sim' : 'não'}`}`
     )
+  if (r.ensaioDoMerge?.rodou) {
+    const e = r.ensaioDoMerge
+    const pub = e.publicacao ? `publicação de ensaio ${e.publicacao.ok === null ? 'sem plano' : e.publicacao.ok ? 'ok' : 'FALHOU'} (${e.publicacao.rodaram} rodou, ${e.publicacao.simulados} simulado, ${e.publicacao.falharam} falhou)` : 'sem publicação de ensaio'
+    const docu = e.documentador ? `documentador ${Object.entries(e.documentador.estados).map(([k, v]) => `${k}: ${v}`).join(', ') || 'sem repositório'}${e.documentador.tetoEstourado ? ' (teto estourado)' : ''}` : 'documentador não rodou'
+    kv('merge de ensaio', `merge ${e.mergeOk === null ? ND : e.mergeOk ? 'ok' : 'FALHOU'} · ${pub} · ${docu} · ${Math.round((e.ms ?? 0) / 1000)} s`)
+  }
   kv(
     'cartões ao Jean',
     `${c.cartoesAoJean.total}${Object.keys(c.cartoesAoJean.porTipo).length ? ` (${pares(c.cartoesAoJean.porTipo)})` : ''}${c.cartoesAoJean.respostasPrevias ? ` · ${c.cartoesAoJean.respostasPrevias} gate(s) já respondido(s) no pedido` : ''}`
