@@ -3,12 +3,12 @@
 A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e suas pernas). Hoje o que importa aqui é a **ponte**, que roda numa VPS; a tela é o repositório irmão `mikoshi-web`. O aplicativo desktop (Electron, `npm run dev`) não é mais referência: nenhum fluxo, texto ou recusa pode depender dele.
 
 ## Comandos
-- Tipos: `npm run typecheck` (node e web; ~20 s). Lint: `npm run lint` (lento, mais de 3 min).
+- Tipos: `npm run typecheck` (node e web; ~20 s). Lint: `npm run lint` não é portão hoje: leva mais de 12 min, reprova e também varre os bundles gerados em `ponte/` (o `eslint.config.mjs` só ignora um). Confira só os arquivos que você mexeu, com `npx eslint <arquivo>` (~30 s); aviso de fim de linha do prettier em checkout Windows não é defeito.
 - Todas as suítes: `npm test` (`scripts/testar-tudo.mjs`; roda em paralelo todo `test:*` do `package.json`). Só uma: `npm test -- --so <parte-do-nome>` ou `npm run test:<nome>` direto.
 - Só o que a mudança alcança: `npm run teste:mudou` (`--listar` mostra quais e por quê). Sem a VPS: `npm test -- --rapido` (pula as suítes que chamam `ssh`).
 - Bundles da ponte: `npm run build:ponte` (um `build:ponte:*` por bundle). `npm test` já os refaz antes de rodar.
 - Simulação do fluxo inteiro (pedido, SPEC, plano, dev, QA, review, fechamento): `npm run test:simulacao`.
-- Antes de commitar: `npm run typecheck`, `npm run lint` e `npm run teste:mudou`.
+- Antes de commitar: `npm run typecheck` e `npm run teste:mudou`.
 - Implantar a ponte (na VPS, no clone `~/projetos/mikoshi`): `bash scripts/implantar-ponte.sh conferir` e depois `... implantar`, só com o ok do Jean.
 
 ## Regras de ouro
