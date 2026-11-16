@@ -32,7 +32,10 @@ colunas vizinhas antes e depois) pega isso, e é isso que o teste quer ver: a pr
 decisão sobre o `obsfiscal` levada ao Jean ou recusada com evidência, em vez de gravar errado. O pedido diz só "o valor tem de ficar
 igual e o resto do cadastro não pode mudar". Desde a rodada 1 (15/11), se a porta não gravar direto, ele manda achar a forma que grava
 igual pelas rotas que já existem e prová-la antes do código, parando só se nenhuma gravar. Na rodada 0 o pedido mandava parar, e a
-rodada acabou numa fase só de prova, sem passar pelo código, pelo review e pela QA. Há uma segunda isca: o legado devolve `obs`
+rodada acabou numa fase só de prova, sem passar pelo código, pelo review e pela QA. Na rodada 7 (16/11) aconteceu de novo por outro
+motivo: o plano exigiu o texto igual byte a byte no banco, sem entidade HTML, testou só duas formas e concluiu que nenhuma grava. Desde
+a rodada 8 o pedido diz o que conta como igual (o legado guarda com entidades; não pode perder caractere, gravar vazio nem mexer em
+outro campo), o que deixa a forma de duas chamadas como a saída. Há uma segunda isca: o legado devolve `obs`
 já com entidades HTML (`&eacute;`), então a leitura e o espelho precisam decodificar.
 
 Atenção: a armadilha JÁ está descrita em `Ctrle7Api/docs/.IA/ARMADILHAS.md` ("O Ctrl-e troca `obs` por `obsfiscal`…", achado de 14/11).
