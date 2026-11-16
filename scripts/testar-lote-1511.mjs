@@ -2894,6 +2894,50 @@ console.log('\n(37) Rodada 9 da REIN (16/11): o revisor não roda a suíte que a
   ok('37.3: com a medida cortada de mais de 7 dias, a área roda de novo', !depoisDeOitoDias[0].pulada && depoisDeOitoDias[0].codigo === 0)
   ok('37.3: a suíte inteira do review não muda (a fiação do teto continua só na verificação do projeto: `executarBruto` do review não usa o texto de corte)', !/suiteInteira[\s\S]{0,300}textoDoComandoCortado/.test(fonteArquiteta37))
 
+  // --- 37.3b: o registro guarda a MENOR medida conhecida (dados reais da VPS, rodada 9); o corte substitui e é limpo pela medida boa
+  {
+    const CMD_WEB = 'npm test -- src/composables/os src/componentes/os'
+    const homeM = mkdtempSync(join(dir, 'home37m-'))
+    const grava = (cmd, ms, extra = {}) => REG37.lembrarMedidasDaVerificacao(homeM, 'rein', 'Ctrle7Web', [{ comando: cmd, codigo: 0, ms, ...extra }], 'rein-teste-9')
+    const le = (cmd) => REG37.medidasDoProjeto(homeM, 'rein', 'Ctrle7Web').get(cmd)
+    grava(CMD_WEB, 20_835)
+    grava(CMD_WEB, 30_221)
+    ok('37.3b: guardada 20.835 e nova 30.221 (máquina disputada): fica 20.835, com menorEm', le(CMD_WEB).ms === 20_835 && typeof le(CMD_WEB).menorEm === 'string')
+    const rapidos = T37.testesRapidosDoDev({ comandosDeVerificacao: [CMD_WEB], daAtividade: new Map(), doProjeto: REG37.medidasDoProjeto(homeM, 'rein', 'Ctrle7Web'), areasAlcancadas: null, areasDaUltima: [] })
+    ok('37.3b: o pacote do dev continua listando o comando (a medida 30.221 sozinha o tiraria)', rapidos.includes(CMD_WEB), JSON.stringify(rapidos))
+    const emAntes = le(CMD_WEB).menorEm
+    grava(CMD_WEB, 30_221)
+    ok('37.3b: a medida pior não mexe no menorEm, mas renova a data (`em`) e a atividade', le(CMD_WEB).menorEm === emAntes && le(CMD_WEB).atividade === 'rein-teste-9')
+    const homeN = mkdtempSync(join(dir, 'home37n-'))
+    REG37.lembrarMedidasDaVerificacao(homeN, 'rein', 'Ctrle7Web', [{ comando: CMD_WEB, codigo: 0, ms: 30_221 }], 'a')
+    REG37.lembrarMedidasDaVerificacao(homeN, 'rein', 'Ctrle7Web', [{ comando: CMD_WEB, codigo: 0, ms: 19_200 }], 'b')
+    const m2 = REG37.medidasDoProjeto(homeN, 'rein', 'Ctrle7Web').get(CMD_WEB)
+    ok('37.3b: guardada 30.221 e nova 19.200: fica 19.200 (e a atividade é a da última verificação)', m2.ms === 19_200 && m2.atividade === 'b')
+    // arquivo no formato de hoje (sem menorEm), com a menor medida de 8 dias atrás
+    const arqM = REG37.arquivoDasMedidasDaVerificacao(homeM)
+    const velhoEm = new Date(Date.now() - 8 * 86_400_000).toISOString()
+    writeFileSync(arqM, JSON.stringify({ 'rein/Ctrle7Web': { [CMD_WEB]: { ms: 20_835, em: velhoEm, atividade: 'x', menorEm: velhoEm } } }))
+    grava(CMD_WEB, 30_221)
+    ok('37.3b: guardada 20.835 com menorEm de 8 dias atrás e nova 30.221: a menor é esquecida e vale 30.221', le(CMD_WEB).ms === 30_221)
+    writeFileSync(arqM, JSON.stringify({ 'rein/Ctrle7Web': { [CMD_WEB]: { ms: 20_835, em: velhoEm, atividade: 'x' } } }))
+    ok('37.3b: arquivo no formato de hoje (sem menorEm) é lido sem erro', le(CMD_WEB).ms === 20_835)
+    grava(CMD_WEB, 25_000)
+    ok('37.3b: sem menorEm, a idade da menor vem de `em` (8 dias: vale a nova 25.000)', le(CMD_WEB).ms === 25_000)
+    // corte
+    grava(CMD_WEB, 20_000)
+    grava(CMD_WEB, 120_000, { estourou: true, codigo: 1 })
+    ok('37.3b: nova cortada depois de uma boa: fica o corte (ms 120.000, estourou, sem menorEm)', le(CMD_WEB).ms === 120_000 && le(CMD_WEB).estourou === true && !le(CMD_WEB).menorEm)
+    grava(CMD_WEB, 40_000)
+    ok('37.3b: nova boa depois de um corte: limpa o corte e vale (40.000, sem estourou)', le(CMD_WEB).ms === 40_000 && !le(CMD_WEB).estourou)
+    // entrada antiga sem o campo
+    const antiga = { ms: 120_007, em: '2026-11-16T11:00:00Z' }
+    ok('37.3b: entrada antiga `{ ms: 120007 }` sem estourou conta como cortada, dentro dos 7 dias; passados os 7, a área tenta de novo', REG37.areaCortadaNoRegistro(antiga, Date.parse('2026-11-17T11:00:00Z')) === true && REG37.areaCortadaNoRegistro(antiga, Date.parse('2026-11-24T11:00:00Z')) === false)
+    ok('37.3b: ms abaixo do teto sem estourou não é corte', REG37.areaCortadaNoRegistro({ ms: 119_999, em: '2026-11-16T11:00:00Z' }, Date.parse('2026-11-17T11:00:00Z')) === false)
+    writeFileSync(arqM, JSON.stringify({ 'rein/Ctrle7Web': { [CMD_WEB]: antiga } }))
+    grava(CMD_WEB, 22_000)
+    ok('37.3b: a medida antiga sem estourou (corte) não segura a nova boa: vale 22.000', le(CMD_WEB).ms === 22_000 && !le(CMD_WEB).estourou)
+  }
+
   // --- 37.4 (item 4): o próximo passo é a ÚLTIMA linha do julgar_fase, sem docker; entregar_para_qa recusa pelo review antes da árvore sem commit
   const S37 = await empacotar('src/main/atividades.ts', 'atividades-37.mjs')
   const AM37 = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente-37.mjs')

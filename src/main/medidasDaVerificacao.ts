@@ -8,11 +8,12 @@
  *
  * Onde mora: `<home>/atividades/.medidas-da-verificacao.json` (oculto: os laços `for d in *` de lá não o veem), o mesmo lugar e o mesmo molde da lista dos vermelhos
  * aceitos (`vermelhosDaSuite.ts`). Nada dentro dos repositórios do cliente. Formato:
- *   { "<apelido>/<repositório|(projeto)>": { "<comando>": { "ms": 7000, "area"?: "ctrle", "em": "<ISO>", "atividade"?: "<slug>" } } }
+ *   { "<apelido>/<repositório|(projeto)>": { "<comando>": { "ms": 7000, "area"?: "ctrle", "em": "<ISO>", "atividade"?: "<slug>", "estourou"?: true, "menorEm"?: "<ISO>" } } }
  * Todos os comandos de UMA verificação levam o mesmo `em`: o maior `em` entre os de área é "a última verificação do repositório".
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
+import { TETOS_DOS_AGENTES } from './agentes/descricoes'
 
 export type MedidaDeComando = {
   ms: number
@@ -21,14 +22,24 @@ export type MedidaDeComando = {
   atividade?: string
   /** 16/11 (rodada 9, item 3): a medida foi CORTADA no teto de tempo da verificação — o número é o teto, não o tempo do comando. */
   estourou?: boolean
+  /** 16/11 (rodada 9, registro de medidas): quando a `ms` guardada (a MENOR conhecida) foi medida. Sem o campo (arquivo antigo), vale `em`. */
+  menorEm?: string
 }
 
 /** Depois deste tempo sem medida nova, a área cortada tenta de novo uma vez. */
 export const DIAS_ATE_TENTAR_A_AREA_CORTADA = 7
 
+/**
+ * Cortada no teto: `estourou: true`, ou, em entrada anterior ao campo, `ms` no teto ou acima (Api `--filter=Os` gravou 120007 sem `estourou` na rodada 9,
+ * e a área rodaria de novo, até 4 min por fase, antes de aprender).
+ */
+function medidaCortada(m: Pick<MedidaDeComando, 'ms' | 'estourou'> | undefined): boolean {
+  return !!m && (m.estourou === true || (typeof m.ms === 'number' && m.ms >= TETOS_DOS_AGENTES.tempoDaVerificacaoMs))
+}
+
 /** A última medida conhecida do comando foi cortada no teto, e é recente: a área não roda na verificação da fase. */
 export function areaCortadaNoRegistro(medida: MedidaDeComando | undefined, agoraMs: number = Date.now()): boolean {
-  if (!medida?.estourou) return false
+  if (!medida || !medidaCortada(medida)) return false
   const quando = Date.parse(medida.em)
   return Number.isFinite(quando) && agoraMs - quando < DIAS_ATE_TENTAR_A_AREA_CORTADA * 86_400_000
 }
@@ -57,7 +68,7 @@ function ler(home: string): Record<string, Record<string, MedidaDeComando>> {
 const naoIniciou = (r: { codigo?: number; ms?: number }): boolean => (r.codigo === 126 || r.codigo === 127 || r.codigo === 255) && (r.ms ?? 0) < 1000
 
 /**
- * Grava o `ms` mais recente de cada comando medido numa verificação deste repositório. Nunca derruba quem chama: sem o registro, a primeira fase de código de
+ * Grava o `ms` de cada comando medido (a MENOR conhecida enquanto nenhuma das duas for corte; o corte novo substitui) numa verificação deste repositório. Nunca derruba quem chama: sem o registro, a primeira fase de código de
  * um repositório novo só fica sem a lista de testes rápidos, como antes.
  */
 export function lembrarMedidasDaVerificacao(
@@ -76,7 +87,27 @@ export function lembrarMedidasDaVerificacao(
     const doRepo = { ...(tudo[k] ?? {}) }
     const em = new Date().toISOString()
     for (const r of medidos) {
-      doRepo[r.comando as string] = { ms: Math.round(r.ms as number), ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}), ...(r.estourou ? { estourou: true } : {}) }
+      const comando = r.comando as string
+      const nova = Math.round(r.ms as number)
+      const antes = doRepo[comando]
+      let ms = nova
+      let menorEm: string | undefined
+      const estourou = r.estourou === true
+      if (!estourou) {
+        menorEm = em
+        // Vale a MENOR medida conhecida: sob carga a máquina mede um teste rápido como lento, e a última medida o tirava da lista do dev justo quando ela
+        // está ocupada (Web 20,8 s → 30,2 s e Api `--filter=Cliente` 25,9 s → 44,3 s na rodada 9). Corte guardado não é medida: a nova, boa, vale e o limpa.
+        // A menor com mais de 7 dias é esquecida (o código e a máquina mudam).
+        if (antes && typeof antes.ms === 'number' && !medidaCortada(antes)) {
+          const quando = Date.parse(antes.menorEm ?? antes.em)
+          const velha = !Number.isFinite(quando) || Date.now() - quando >= DIAS_ATE_TENTAR_A_AREA_CORTADA * 86_400_000
+          if (!velha && antes.ms <= nova) {
+            ms = antes.ms
+            menorEm = antes.menorEm ?? antes.em
+          }
+        }
+      }
+      doRepo[comando] = { ms, ...(r.area ? { area: r.area } : {}), em, ...(atividade ? { atividade } : {}), ...(estourou ? { estourou: true } : {}), ...(menorEm ? { menorEm } : {}) }
     }
     const mantidos = Object.entries(doRepo)
       .sort((a, b) => (b[1].em < a[1].em ? -1 : b[1].em > a[1].em ? 1 : 0))
