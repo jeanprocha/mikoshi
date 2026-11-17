@@ -15,8 +15,24 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:55
+O "conclua sem merge" do Jean vale pelo que ele escreveu POR ÚLTIMO sobre merge: "não faça o merge" seguido de "pode fazer o merge agora" não libera `sem_producao_motivo`; um comentário posterior que não fala de merge não desfaz o pedido.
+
+## 2026-11-16 23:40
+`acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
+
+## 2026-11-16 23:25
+O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
+
+## 2026-11-16 23:20
+`concluir_atividade` recusa ANTES de gastar (documentação da verdade, suíte, preview) o `sem_producao_motivo` que a regra de 09/11 recusa (sem recusa do cartão e sem pedido escrito do Jean). A recusa chega na hora, sem os 88 s de documentação; árvore suja e reload pendente continuam sendo conferidos depois da documentação.
+
 ## 2026-11-16 23:16
 Documentação da base da verdade: concluir_atividade de novo só repete a decisão (custo zero) se o código da branch não mudou; commit só de docs e oração de processo a mais nas notas não contam, fato novo conta. Concluída sem merge: o documentador de fundo não abre sessão, grava a dívida e a paga quando a branch chegar à base.
+
+## 2026-11-16 23:15
+Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
+
 
 ## 2026-11-16 16:18
 Documentação da base da verdade: dois itens da decisão para o mesmo arquivo não são mais recusados como "repetido": viram um item só, com as duas instruções e os dois motivos. Mesmo assim, escreva um item por arquivo, com as duas mudanças na mesma `instrucao`.

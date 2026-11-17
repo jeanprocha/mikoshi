@@ -7167,13 +7167,88 @@ export function comentarioPedeMudanca(texto: string): boolean {
 }
 
 /**
+ * 16/11 (B4, atividade da Api na REIN): o Jean respondeu a uma pergunta escolhendo "Eu commito na branch" e escreveu "Não faça o merge agora:
+ * conclua sem merge, a Api entra na homolog junto com o Web". A Arquiteta chamou `concluir_atividade` com o motivo, a documentação rodou
+ * (88 s) e só então a regra de 09/11 recusou — ela exigia a recusa do CARTÃO. O pedido por escrito dele tem o mesmo valor. Esta função é
+ * mais estreita que `comentarioPedeMudanca` de propósito: "não faça" sozinho pode ser "não faça assim" (mudança), e aqui o que vale é o
+ * merge. Frases: "não faça o merge", "não mergeie", "não autorizo/quero/aprovo o merge", "conclua sem merge", "sem merge por enquanto".
+ * Exportada para o lab.
+ */
+export function pedidoDeConcluirSemMerge(texto: string): boolean {
+  const t = texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+  if (!t.trim()) return false
+  return (
+    /\bnao\s+(?:faca|fazer|facam|quero|autorizo|aprovo|libero|deixo|permito|vou\s+autorizar)\b[^.\n]{0,30}\bmerge/.test(t) ||
+    /\bnao\s+(?:mergeie|mergear|mergeio|mergeies)\b/.test(t) ||
+    /\bsem\s+(?:fazer\s+)?(?:o\s+)?merge\b/.test(t) ||
+    /\b(?:segure|segura|adie|adiar|suspenda)\s+(?:o\s+)?merge\b/.test(t)
+  )
+}
+
+/**
+ * 16/11 (B3, atividade da Api na REIN): o chat conferiu o cartão de merge e o devolveu com um defeito real (a configuração de nginx do
+ * ddev estava quebrada), mas `acrescentar_fase` recusou — a rodada de correção do review já tinha rodado ("uma rodada de correção por
+ * review; o resto é pendência") — e a correção virou pergunta ao Jean e mais 8 minutos. A DEVOLUÇÃO do cartão de merge é o fato novo que
+ * abre UMA correção: `conferenciaDoChat` do gate-merge (o chat devolveu na conferência, e a marca só cai quando o Jean responde o cartão)
+ * ou comentário do Jean no cartão de merge que pede mudança. "Conclua sem merge" não é devolução (é `pedidoDeConcluirSemMerge`, o B4).
+ * Pura. Exportada para o lab.
+ */
+export function devolucaoDoCartaoDeMerge(a: Pick<Atividade, 'conferenciaDoChat' | 'comentariosDoJean'>): { origem: 'chat' | 'jean'; pontos: string } | null {
+  if (a.conferenciaDoChat?.gate === 'gate-merge') return { origem: 'chat', pontos: a.conferenciaDoChat.pontos }
+  const c = [...(a.comentariosDoJean ?? [])]
+    .reverse()
+    .find((x) => !x.atendido && (x.gate === 'gate-merge' || x.cartao === 'Aprovação · merge na base') && comentarioPedeMudanca(x.texto) && !pedidoDeConcluirSemMerge(x.texto))
+  return c ? { origem: 'jean', pontos: `${c.id}: ${c.texto}` } : null
+}
+
+/**
+ * A correção única da devolução do cartão de merge, se ainda cabe: atividade conduzida por agentes, cartão devolvido e a exceção ainda
+ * não usada (uma por atividade — `correcaoDaDevolucaoDoMerge` é a marca). Serve a `acrescentar_fase` e à pergunta ao Jean, que não
+ * pode oferecer "corrigir agora" quando a ferramenta recusaria. Pura. Exportada para o lab.
+ */
+export function correcaoDaDevolucaoDoMergeDisponivel(
+  a: Pick<Atividade, 'agente' | 'conferenciaDoChat' | 'comentariosDoJean' | 'correcaoDaDevolucaoDoMerge'> | null | undefined
+): { origem: 'chat' | 'jean'; pontos: string } | null {
+  if (!a?.agente || a.correcaoDaDevolucaoDoMerge) return null
+  return devolucaoDoCartaoDeMerge(a)
+}
+
+/**
+ * O pedido de "sem merge" do Jean NESTA atividade, pelo que ele escreveu POR ÚLTIMO sobre merge: entre os comentários (`comentariosDoJean`, que
+ * já incluem o que ele escreve ao responder `perguntar_ao_jean`) e as respostas a perguntas (`perguntasRespondidas`, resumidas) que falam de
+ * merge ("merge", "mergeie", "mergear"), vale o mais novo — e só se ELE pede para não fazer. "Não faça o merge" seguido de "pode fazer o merge
+ * agora" não vale; um comentário posterior que não fala de merge não desfaz o pedido. Pura. Exportada para o lab.
+ */
+export function pedidoDoJeanDeConcluirSemMerge(a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined): { origem: string; texto: string } | null {
+  const falaDeMerge = (t: string): boolean => /merge/i.test(t)
+  // Respostas primeiro, comentários depois: com a mesma hora (o comentário de uma resposta nasce junto dela) o empate fica com o comentário.
+  const itens = [
+    ...(a?.perguntasRespondidas ?? []).map((r, i) => ({ em: r.em ?? '', origem: `resposta-${i + 1}`, texto: r.resposta })),
+    ...(a?.comentariosDoJean ?? []).map((c) => ({ em: c.em, origem: c.id, texto: c.texto }))
+  ].filter((x) => falaDeMerge(x.texto))
+  // Ordem estável pela hora; sem hora legível, vale a ordem em que vieram.
+  const ultimo = itens.map((x, ordem) => ({ x, ordem })).sort((p, q) => (p.x.em < q.x.em ? -1 : p.x.em > q.x.em ? 1 : p.ordem - q.ordem)).at(-1)?.x
+  return ultimo && pedidoDeConcluirSemMerge(ultimo.texto) ? { origem: ultimo.origem, texto: ultimo.texto } : null
+}
+
+/**
  * 09/11 (REIN, proteger o rascunho): num projeto com cartão de merge, `sem_producao_motivo` fechava a atividade sem merge por decisão
  * da própria Arquiteta ("a homologação já foi publicada pela fase 3") — o Jean aprovou um cartão de CONCLUSÃO, o 9d42579 ficou só na
  * branch e precisou de outra atividade para chegar ao homolog. Homologação publicada não é merge. Com commit à frente da base, o
  * motivo só vale depois de o Jean recusar o cartão de merge desta atividade. Exportada para o lab.
  */
-export function recusaDoSemMergeSemRecusaDoJean(commitsAMergear: number, mergeRecusadoEm: string | undefined, rodadaDeTeste: boolean): string | null {
-  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm) return null
+export function recusaDoSemMergeSemRecusaDoJean(
+  commitsAMergear: number,
+  mergeRecusadoEm: string | undefined,
+  rodadaDeTeste: boolean,
+  pedidoDoJean?: { origem: string; texto: string } | null
+): string | null {
+  // 16/11 (B4): o "conclua sem merge" ESCRITO pelo Jean nesta atividade vale como a recusa do cartão. A proteção de 09/11 fica: sem recusa e
+  // sem pedido escrito dele, a decisão continua sendo só da Arquiteta, e ela não pode tomá-la.
+  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm || pedidoDoJean) return null
   return (
     'sem_producao_motivo recusado: neste projeto o merge é o cartão do Jean, e a branch tem commit à frente da base. Publicar na ' +
     'homologação (ou em teste) NÃO substitui o merge — sem ele, o código provado fica só na branch. Chame concluir_atividade SEM ' +
@@ -7306,6 +7381,41 @@ function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumenta
   }
 }
 
+/**
+ * 16/11 (B6, atividade da Api na REIN): o `sem_producao_motivo` recusado só foi recusado DEPOIS de 88 s e US$ 0,44 de documentação da base da
+ * verdade. A recusa da regra de 09/11 (que só depende do plano de merge e do que o Jean já escreveu/recusou) vem ANTES da documentação, da
+ * medição da suíte e do preview. SÓ ela: árvore suja e reload pendente ficam em `mergeComOkDoJean`, porque a documentação commita por caminho
+ * (`git commit -- <arquivos>`) até documento que já estava sujo e pedido ao agente — uma árvore suja no início pode estar limpa na
+ * conferência de lá. Plano que não fecha (`planoDeMerge` falhou) fica para lá, que devolve a mensagem própria dele.
+ */
+function recusaBarataAntesDeGastar(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, semProducaoMotivo: string | undefined): string | null {
+  if (!semProducaoMotivo?.trim()) return null
+  const plano = planoDeMerge(opts, a)
+  if (!plano.ok) return null
+  const ativa = atividades.obterAtiva() ?? a
+  return recusaDoSemMergeSemRecusaDoJean(plano.alvos.length, ativa.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste, pedidoDoJeanDeConcluirSemMerge(ativa))
+}
+
+/**
+ * 16/11 (B5, atividade da Api na REIN): a própria Arquiteta registrou a pendência p-2 com `nivel: "bloqueia"` ("o merge na homolog publica
+ * sozinho e derruba o endereço que está no ar; Web e nginx precisam ir antes ou junto") e o cartão de merge abriu sem uma palavra sobre
+ * ela — o Jean só soube lendo o pendencias.json. O aviso abre o texto do cartão (antes da lista de commits) e é o mesmo texto que a
+ * conferência do chat lê. Vazio quando nenhuma pendência bloqueia: o cartão fica como era. Exportada para o lab.
+ */
+export function avisoDePendenciaQueBloqueia(pendencias: ReadonlyArray<{ id: string; titulo: string; motivo: string; nivel: string }>): string {
+  const bloqueiam = pendencias.filter((p) => p.nivel === 'bloqueia')
+  if (!bloqueiam.length) return ''
+  const curto = (s: string, n: number): string => {
+    const limpo = s.replace(/\s+/g, ' ').trim()
+    return limpo.length > n ? `${limpo.slice(0, n - 1)}…` : limpo
+  }
+  return (
+    `**⚠ ${bloqueiam.length === 1 ? 'Há uma pendência que bloqueia' : `Há ${bloqueiam.length} pendências que bloqueiam`} este merge** — a própria atividade registrou ${bloqueiam.length === 1 ? 'que ela precisa' : 'que elas precisam'} ser resolvida${bloqueiam.length === 1 ? '' : 's'} antes ou junto:\n` +
+    bloqueiam.map((p) => `- ${p.id} ${curto(p.titulo, 120)} — ${curto(p.motivo, 200)}`).join('\n') +
+    '\n\n**Recomendação:** recuse este merge e peça para concluir sem merge, guardando a branch (ela fica publicada). Aprove só se o que a pendência descreve já está resolvido.\n\n---\n\n'
+  )
+}
+
 async function mergeComOkDoJean(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -7320,9 +7430,25 @@ async function mergeComOkDoJean(
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {
-    const recusa = recusaDoSemMergeSemRecusaDoJean(plano.ok ? plano.alvos.length : 0, atividades.obterAtiva()?.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste)
+    const ativaDoMotivo = atividades.obterAtiva() ?? a
+    const mergeRecusadoEm = ativaDoMotivo.mergeRecusadoEm ?? a.mergeRecusadoEm
+    const commitsAMergear = plano.ok ? plano.alvos.length : 0
+    const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativaDoMotivo)
+    const recusa = recusaDoSemMergeSemRecusaDoJean(commitsAMergear, mergeRecusadoEm, !!a.teste, pedidoDoJean)
     if (recusa) return { ok: false, mensagem: recusa }
-    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
+    // 16/11 (B4): o "sem merge" que veio do texto do Jean (e não da recusa do cartão) fica gravado e aparece no cartão de conclusão com as palavras dele.
+    const doTextoDoJean = !!pedidoDoJean && !mergeRecusadoEm && commitsAMergear > 0 && !a.teste
+    if (doTextoDoJean) atividades.registrarSemMergePedidoPeloJean(pedidoDoJean.origem, pedidoDoJean.texto)
+    const citacao = doTextoDoJean ? ` O Jean pediu isto por escrito (${pedidoDoJean.origem}): "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}".` : ''
+    return okDaConclusaoSemMerge(
+      opts,
+      a,
+      resultado,
+      roteiroTeste,
+      `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}${citacao}`,
+      `não haverá merge: ${motivo}${doTextoDoJean ? ` — o sem merge veio de você (${pedidoDoJean.origem}: "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"), não de uma decisão minha` : ''}`,
+      'sem merge'
+    )
   }
   if (!plano.ok) return plano
   const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
@@ -7492,6 +7618,9 @@ async function mergeComOkDoJean(
   // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
   const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
   // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+  // 16/11 (B5): pendência `bloqueia` aparece no topo do cartão (e, por ele, na conferência do chat). Lida do arquivo (a Arquiteta pode ter registrado agora).
+  const pendenciasDoCartao = lerPendencias(a.pasta)
+  const avisoDeBloqueio = avisoDePendenciaQueBloqueia(pendenciasDoCartao.ok ? pendenciasDoCartao.valor : [])
   const conf = preparoDaConferencia(atividades.obterAtiva() ?? a, 'gate-merge', conferencia, 'a Arquiteta')
   if (!conf.ok) return { ok: false, mensagem: conf.mensagem }
   const preview = await previewParaOGate(opts, a)
@@ -7502,7 +7631,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `${avisoDeBloqueio}**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -10503,11 +10632,24 @@ export function criarFerramentasArquiteta(
           // fase de correção (origem review, de código) está ok ou a conferência (`conferir_correcao`) foi gravada; daí em diante o que sobrou
           // é pendência ou pergunta ao Jean. Na atividade legada vale a conta de finais de antes (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`).
           const rodadaDeCorrecaoJaRodou = rodadaDeCorrecaoDoReviewJaRodou(ativaAntes)
-          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou) {
+          // 16/11 (B3): ÚNICA exceção — o cartão de merge DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança) abre UMA
+          // correção só para os pontos devolvidos. Na atividade da Api a recusa de 00:29 mandou o defeito real (nginx do ddev) virar pergunta ao Jean.
+          const devolucaoDoMerge = origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou ? correcaoDaDevolucaoDoMergeDisponivel(ativaAntes) : null
+          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou && !devolucaoDoMerge) {
+            const jaUsada = ativaAntes?.correcaoDaDevolucaoDoMerge
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
-                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.'
+                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.' +
+                (ativaAntes?.agente
+                  ? jaUsada
+                    ? ` A única correção que a devolução do cartão de merge abre já foi usada (fase ${jaUsada.fases.join(', ')}, ${jaUsada.em.slice(11, 16)} UTC): uma por atividade.`
+                    : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos. Esta atividade não tem devolução registrada.'
+                  : '')
             )
+          }
+          if (devolucaoDoMerge) {
+            if (fases.length !== 1) return erro(`a correção da devolução do cartão de merge é UMA fase só, para os pontos devolvidos (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`)
+            if ((motivo ?? '').trim().length < 30) return erro(`a correção da devolução do cartão de merge exige "motivo" (30 caracteres ou mais) que cite os pontos devolvidos — foram estes, de ${devolucaoDoMerge.origem === 'chat' ? 'o chat, na conferência' : 'o Jean'}:\n\n${devolucaoDoMerge.pontos}`)
           }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
             return erro(
@@ -10618,10 +10760,13 @@ export function criarFerramentasArquiteta(
           const inexistentes = (achados ?? []).filter((id) => !naFila.has(id))
           if (ativaAntes && inexistentes.length) return erro(`achados: ${inexistentes.join(', ')} não existe(m) em fases/achados.jsonl (existem: ${[...naFila].join(', ') || 'nenhum'}).`)
           const antes = new Set((ativaAntes?.fases ?? []).map((f) => f.numero))
-          const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivo, depois_da)
+          // B3: o motivo gravado (PLAN.md, histórico) começa pelos pontos devolvidos — é onde a fase "cita os pontos" para quem lê depois.
+          const motivoGravado = devolucaoDoMerge ? `[devolução do cartão de merge, ${devolucaoDoMerge.origem === 'chat' ? 'conferência do chat' : 'Jean'}: ${truncarNaFrase(devolucaoDoMerge.pontos.replace(/\s+/g, ' ').trim(), 300)}] ${motivo}` : motivo
+          const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivoGravado, depois_da)
           if (!r.ok) return erro(r.mensagem)
           const depois = atividades.obterAtiva()
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+          if (devolucaoDoMerge && novos.length) atividades.registrarCorrecaoDaDevolucaoDoMerge(devolucaoDoMerge.origem, devolucaoDoMerge.pontos, novos)
           // Item 12: as fases novas entram na conta do paralelismo (grupos sem arquivo citado em comum), no atividade.json e no plano.json.
           let notaDoParalelo = ''
           if (depois) {
@@ -10649,6 +10794,10 @@ export function criarFerramentasArquiteta(
                 ? ` O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e VOCÊ confere a correção com conferir_correcao (fases: [${novos.join(', ')}]) — lê o diff dela e a verificação mecânica, dá baixa nos achados que ela resolveu; concluir_atividade recusa até lá. Não chame revisar_mudanca de novo (um review final por atividade). É a ÚNICA rodada de correção: o que a correção não resolver vira pendência (registrar_pendencias) ou pergunta ao Jean.`
                 : ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá). É a ÚNICA rodada de correção por review: o 2º final é o último, e o que ele ainda achar vira pendência (registrar_pendencias) ou pergunta ao Jean.'
             }
+          }
+          if (devolucaoDoMerge && novos.length) {
+            notaDoFinal += ` Esta é a ÚNICA correção que a devolução do cartão de merge abre (marca gravada: uma por atividade) — a fase ${novos[0]} cobre só os pontos devolvidos. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
+            opts.emitir({ event: 'correcao-da-devolucao-do-merge', fases: novos, origem: devolucaoDoMerge.origem })
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
           // K: o critério de documentação não entra no "sem fase" (é do `documentar`, no fechamento).
@@ -10814,7 +10963,7 @@ export function criarFerramentasArquiteta(
           // 11/11 (E da 7.3): prova passada ao Jean só depois dos outros caminhos (problemaDeProvaPeloJean).
           const provaPeloJean = ativaDaPergunta?.agente ? problemaDeProvaPeloJean(perguntaDita, opcoesDitas) : null
           if (provaPeloJean) return erro(provaPeloJean)
-          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta)) {
+          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta) && !correcaoDaDevolucaoDoMergeDisponivel(ativaDaPergunta)) {
             // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (só rodar a suíte/medir, sem código) continua cabendo depois da rodada — a opção que a oferece passa.
             const ehDeMedicao = (o: { rotulo: string; porque: string }): boolean => /medi[çc][ãa]o|\bmedir\b|rodar a su[íi]te|s[óo] (?:a )?su[íi]te|pend[êe]ncia/i.test(`${o.rotulo} ${o.porque}`)
             const oferecida = (opcoesDitas ?? []).find((o) => /corrig|nova fase|acrescent|nesta atividade|mais uma fase/i.test(`${o.rotulo} ${o.porque}`) && !ehDeMedicao(o))
@@ -14007,6 +14156,12 @@ ${resp.resultado}`
           // 15/11 (decisão do Jean): a base da VERDADE deixa de ser decidida pela Arquiteta. A plataforma roda o agente de documentação aqui,
           // depois das travas e antes de publicar e de montar o cartão: o commit dele entra no push das branches e na lista do merge. A resposta
           // normal é "nada". Só em atividade conduzida por agentes e com cartão de merge; nunca bloqueia (a falha vira aviso no cartão e pendência).
+          // 16/11 (B6): a recusa do `sem_producao_motivo` pela regra de 09/11 vem ANTES de gastar documentação, suíte e preview (árvore e reload ficam em mergeComOkDoJean: ver recusaBarataAntesDeGastar),
+          // porque na atividade da Api ela veio depois de 88 s de agente de documentação. Nada muda de estado ao recusar aqui.
+          if (a && mergeComGate(opts)) {
+            const barata = recusaBarataAntesDeGastar(opts, atividades, a, sem_producao_motivo)
+            if (barata) return erro(barata)
+          }
           let blocoDaDocumentacaoDaVerdade = ''
           if (a && a.agente && mergeComGate(opts)) {
             blocoDaDocumentacaoDaVerdade = await passoDaDocumentacaoDaVerdade(opts, atividades, a, { paraDocumentar: para_documentar, documentacao })

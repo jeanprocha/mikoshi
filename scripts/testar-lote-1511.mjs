@@ -1182,7 +1182,7 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_EXECUTAR_FASE: 4700,
     // 15/11 (rodada 4 da REIN): +80 para a frase da fase que só roda a suíte (recusada: a plataforma mede) — regra nova que a Arquiteta do review precisa conhecer.
     // 16/11 (rodada 8 da REIN, item 4): +211 para a linha `ensaio:` da fase de API acrescentada pela triagem ou pelo review — regra nova que a Arquiteta precisa conhecer.
-    ACRESCIMO_ACRESCENTAR_FASE: 3593,
+    ACRESCIMO_ACRESCENTAR_FASE: 3819, // 16/11: +226 da exceção da devolução do cartão de merge (B3)
     // 15/11 (massa de teste): +165 para a frase da massa que falta (a QA cria o dado no ambiente da atividade antes do nao-provado; sem tentativa, recusa uma vez) — regra nova que a QA precisa conhecer.
     // 15/11 (rodada 4 da REIN): +99 para "a tela não salva" ser falhou, não nao-testavel-aqui (recusado) — regra nova que a QA precisa conhecer.
     DESCRICAO_ENTREGAR_VEREDITO_QA: 3389,
@@ -1204,7 +1204,7 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     // 16/11 (rodada 6 da REIN): +101 para a fumaça gravada com a árvore (vale depois do review, sem `fumaca`) — regra nova que o techlead precisa conhecer.
     DESCRICAO_ENTREGAR_PARA_QA: 2244,
     ACRESCIMO_EXECUTAR_FASES: 1459,
-    DESCRICAO_CONFERIR_CORRECAO: 1427,
+    DESCRICAO_CONFERIR_CORRECAO: 1486, // 16/11: +59 da exceção da devolução do cartão de merge (B3)
     DESCRICAO_REGISTRAR_PENDENCIAS: 1352,
     DESCRICAO_DADOS_DE_TESTE: 1333,
     // 16/11 (rodada 7 da REIN): +200 para a quarta saída "encerrar" (parar sem código) — regra nova que a Arquiteta da triagem precisa conhecer.

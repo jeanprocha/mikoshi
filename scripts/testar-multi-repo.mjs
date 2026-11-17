@@ -1179,7 +1179,7 @@ try {
         ].join('\n')
         const bloco = (o) => `Li o diff.\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
         // `ajustar` muda a lista de repositórios como a ponte a recebe; `antesDeConcluir(L)` arruma o cenário (ex.: o Jean devolver o merge).
-        const cenario = async (decisao, ajustar = undefined, antesDeConcluir = undefined) => {
+        const cenario = async (decisao, ajustar = undefined, antesDeConcluir = undefined, extra = {}) => {
           const eventos = []
           const L = montar({}, { ...AUTONOMO, emitir: (e) => eventos.push(e) }, ajustar)
           process.env.DOC_DECISAO = decisao
@@ -1196,7 +1196,7 @@ try {
           const ativ = JSON.parse(readFileSync(arquivo, 'utf8'))
           writeFileSync(arquivo, JSON.stringify({ ...ativ, agente: 'arquiteta', estado: 'revisao' }, null, 2))
           antesDeConcluir?.(L)
-          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, ...extra })
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
           return { L, eventos, r, gate }
         }
@@ -1302,6 +1302,76 @@ try {
               const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
               const web = join(L.proj, 'web')
               ok('baseDaVerdade na declaração: o repositório sem docs/README.md é o escolhido, e o commit do documento fica nele', !!ev?.commit && L.g(['show', '--name-only', '--format=', ev.commit], web) === 'docs/produto/vencidas.md' && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), JSON.stringify(ev))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // 16/11 (B6): o sem_producao_motivo que a regra de 09/11 recusa é recusado ANTES da documentação (na atividade da Api vieram 88 s e US$ 0,44 antes da recusa).
+            delete process.env.DOC_CODIGO
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, undefined, { sem_producao_motivo: 'segurar até o Web ficar pronto' })
+            try {
+              ok('B6: motivo recusado — a resposta é a recusa da regra de 09/11', r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
+              ok('B6: motivo recusado — o agente de documentação NÃO foi chamado', !eventos.some((e) => e.event === 'documentacao-da-verdade'), JSON.stringify(eventos.map((e) => e.event)))
+              ok('B6: motivo recusado — nem o cartão de merge, nem o de conclusão', !L.perguntas.some((p) => p.tipo === 'gate-merge' || p.tipo === 'gate-conclusao'))
+              ok('B6: motivo recusado — a atividade segue em revisão (nada mudou de estado)', L.atividade().estado === 'revisao', L.atividade().estado)
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // 16/11 (B4): o Jean escreveu "conclua sem merge" num comentário desta atividade: o motivo vale, a origem fica gravada e o cartão de conclusão cita o texto dele.
+            const escreveu = (L) => {
+              const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
+              const ativ = JSON.parse(readFileSync(arq, 'utf8'))
+              writeFileSync(arq, JSON.stringify({ ...ativ, comentariosDoJean: [{ id: 'cj-1', em: new Date().toISOString(), cartao: 'Pergunta · com opções', texto: 'Não faça o merge agora: conclua sem merge, a Api entra na homolog junto com o Web', atendido: { em: new Date().toISOString(), como: 'concluo sem merge' } }] }, null, 2))
+            }
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, escreveu, { sem_producao_motivo: 'o Jean pediu para não mergear agora' })
+            try {
+              const conclusao = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+              ok('B4: com o pedido escrito do Jean, o motivo vale e o cartão de conclusão abre', !!conclusao && !r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
+              ok('B4: o cartão de conclusão cita o id e o texto do Jean', !!conclusao?.texto.includes('cj-1') && conclusao.texto.includes('Não faça o merge agora'), conclusao?.texto.slice(0, 500))
+              ok('B4: não houve cartão de merge', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
+              ok('B4: a origem fica gravada na atividade (concluída, no backlog)', existsSync(join(L.lab, 'backlog')) && readdirSync(join(L.lab, 'backlog')).some((n) => JSON.parse(readFileSync(join(L.lab, 'backlog', n, 'atividade.json'), 'utf8')).semMergePedidoPeloJean?.origem === 'cj-1'), '')
+              ok('B4: a documentação rodou (a regra só adianta a recusa, não pula a documentação do que vale)', eventos.some((e) => e.event === 'documentacao-da-verdade'))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // B4: comentário que não fala de merge não vale; a proteção de 09/11 continua.
+            const outro = (L) => {
+              const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
+              const ativ = JSON.parse(readFileSync(arq, 'utf8'))
+              writeFileSync(arq, JSON.stringify({ ...ativ, comentariosDoJean: [{ id: 'cj-1', em: new Date().toISOString(), cartao: 'Pergunta', texto: 'Prefiro que a tela fale em "cliente", não em "contato"', atendido: { em: new Date().toISOString(), como: 'era só observação' } }] }, null, 2))
+            }
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, outro, { sem_producao_motivo: 'segurar' })
+            try {
+              ok('B4: comentário que não fala de merge: recusa como hoje, sem documentação', r.includes('sem_producao_motivo recusado') && !eventos.some((e) => e.event === 'documentacao-da-verdade'), r.slice(0, 300))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // 16/11 (B5): pendência "bloqueia" abre o cartão de merge com o aviso, e a recomendação de recusar e concluir sem merge guardando a branch.
+            const bloqueia = (L) => {
+              const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
+              writeFileSync(join(pasta, 'pendencias.json'), JSON.stringify({ pendencias: [{ id: 'p-2', titulo: 'Web e nginx precisam ir antes do merge', motivo: 'o merge na homolog publica sozinho e derruba o endereço que está no ar', achados: [], nivel: 'bloqueia', subAtividade: null }, { id: 'p-3', titulo: 'ajuste de texto', motivo: 'fica para depois', achados: [], nivel: 'nit', subAtividade: null }] }, null, 2))
+            }
+            const { L, gate } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, bloqueia)
+            try {
+              ok('B5: com pendência "bloqueia", o texto do cartão de merge COMEÇA com o aviso', !!gate?.texto.startsWith('**⚠ Há uma pendência que bloqueia este merge**'), gate?.texto.slice(0, 300))
+              ok('B5: o aviso traz o título e o motivo da que bloqueia, e não a de nível nit', !!gate?.texto.includes('p-2 Web e nginx precisam ir antes do merge — o merge na homolog publica sozinho') && !gate.texto.includes('ajuste de texto'), gate?.texto.slice(0, 500))
+              ok('B5: o aviso vem antes da lista de commits e recomenda recusar e concluir sem merge guardando a branch', !!gate && gate.texto.indexOf('Recomendação') < gate.texto.indexOf('**Merge na base**') && gate.texto.includes('concluir sem merge, guardando a branch'), gate?.texto.slice(0, 900))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // B5: sem pendência que bloqueia, o cartão é o de sempre (começa em "**Merge na base**").
+            const { L, gate } = await cenario(bloco({ itens: [], nada: 'x' }))
+            try {
+              ok('B5: sem pendência que bloqueia, o cartão de merge é igual ao de hoje', !!gate?.texto.startsWith('**Merge na base**') && !gate.texto.includes('pendência que bloqueia'), gate?.texto.slice(0, 200))
             } finally {
               L.limpar()
             }

@@ -1182,6 +1182,17 @@ export type Atividade = {
    * ("a homologação já foi publicada") e o código provado ficou só na branch.
    */
   mergeRecusadoEm?: string
+  /**
+   * 16/11 (B4, REIN): o Jean escreveu "conclua sem merge" num comentário ou numa resposta, sem recusar o cartão de merge (a Arquiteta tinha
+   * perguntado antes, ele respondeu e escreveu). `sem_producao_motivo` passa a valer por isso, e o cartão de conclusão cita o texto dele.
+   * `origem` é o id do comentário (`cj-1`) ou `resposta-N` (a N-ésima de `perguntasRespondidas`).
+   */
+  semMergePedidoPeloJean?: { origem: string; texto: string; em: string }
+  /**
+   * 16/11 (B3, REIN): a UMA correção que a devolução do cartão de merge (pelo chat, na conferência, ou pelo Jean) abre depois de a rodada de
+   * correção do review já ter rodado. O marcador impede a segunda: uma por atividade.
+   */
+  correcaoDaDevolucaoDoMerge?: { em: string; origem: 'chat' | 'jean'; pontos: string; fases: number[] }
   /** 10/11: a hora em que o cartão de merge foi segurado UMA vez por contrato novo sem base da verdade (`contratoNovoNoDiff`). */
   contratoSemDocumentoAvisadoEm?: string
   /**
@@ -3811,6 +3822,22 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     a.mergeRecusadoEm = new Date().toISOString()
+    this.salvar(a)
+  }
+
+  /** 16/11 (B4): grava de onde veio o "sem merge" (ver `Atividade.semMergePedidoPeloJean`). */
+  registrarSemMergePedidoPeloJean(origem: string, texto: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.semMergePedidoPeloJean = { origem, texto: texto.slice(0, 600), em: new Date().toISOString() }
+    this.salvar(a)
+  }
+
+  /** 16/11 (B3): a correção única da devolução do cartão de merge foi usada (ver `Atividade.correcaoDaDevolucaoDoMerge`). */
+  registrarCorrecaoDaDevolucaoDoMerge(origem: 'chat' | 'jean', pontos: string, fases: number[]): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.correcaoDaDevolucaoDoMerge = { em: new Date().toISOString(), origem, pontos: pontos.slice(0, 1500), fases }
     this.salvar(a)
   }
 

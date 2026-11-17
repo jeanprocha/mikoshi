@@ -303,6 +303,31 @@ console.log('\n(12) sem_producao_motivo não pula o merge sem o Jean ter recusad
   ok('...com o Jean tendo recusado o cartão de merge: o motivo vale', r(1, '2026-11-09T23:00:00.000Z', false) === null)
   ok('...sem commit a mergear: o motivo vale', r(0, undefined, false) === null)
   ok('...rodada de teste: segue o caminho dela', r(2, undefined, true) === null)
+  // 16/11 (B4): o "conclua sem merge" escrito pelo Jean nesta atividade vale como a recusa do cartão.
+  const pede = A.pedidoDeConcluirSemMerge
+  ok('B4: "Não faça o merge agora: conclua sem merge" é pedido', pede('Não faça o merge agora: conclua sem merge, a Api entra na homolog junto com o Web'))
+  ok('B4: as variações do pedido', ['não mergeie', 'Não autorizo o merge', 'não quero o merge agora', 'conclua sem merge', 'Sem merge por enquanto', 'concluir sem o merge', 'segure o merge'].every((t) => pede(t)))
+  ok('B4: comentário que não fala de merge não é pedido', !pede('Prefiro "cliente" a "contato" na tela') && !pede('Ajuste o texto do botão') && !pede('Aprovado pela tela.') && !pede(''))
+  ok('B4: "não faça assim" (mudança, sem merge) não é pedido', !pede('não faça assim, troque o rótulo'))
+  const pj = A.pedidoDoJeanDeConcluirSemMerge
+  const pedido = pj({ comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'Pergunta', texto: 'Não faça o merge agora: conclua sem merge' }] })
+  ok('B4: o pedido vem do comentário, com o id', pedido?.origem === 'cj-1' && pedido.texto.includes('conclua sem merge'))
+  ok('B4: ...ou da resposta a pergunta', pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Eu commito na branch. Sem merge por enquanto.' }] })?.origem === 'resposta-1')
+  ok('B4: ...sem comentário nem resposta: nenhum pedido', pj({}) === null && pj(null) === null && pj({ comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'c', texto: 'Troque o título' }] }) === null)
+  // O comentário mais novo SOBRE MERGE manda.
+  const cm = (id, em, texto) => ({ id, em, cartao: 'Pergunta', texto })
+  ok('B4: "não faça o merge" seguido de "pode fazer o merge agora": o pedido NÃO vale', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Não faça o merge agora'), cm('cj-2', '2026-11-16T11:00:00Z', 'Ok, pode fazer o merge agora')] }) === null)
+  ok('B4: a ordem inversa ("pode fazer o merge" e depois "não faça o merge"): vale, com o id do mais novo', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Pode fazer o merge'), cm('cj-2', '2026-11-16T11:00:00Z', 'Não faça o merge agora')] })?.origem === 'cj-2')
+  ok('B4: comentário POSTERIOR que não fala de merge não desfaz o pedido', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Não faça o merge agora'), cm('cj-2', '2026-11-16T11:00:00Z', 'Troque o título da tela')] })?.origem === 'cj-1')
+  ok('B4: o mesmo vale entre a resposta a pergunta e o comentário (o mais novo dos dois)', pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Sem merge por enquanto', em: '2026-11-16T10:00:00Z' }], comentariosDoJean: [cm('cj-1', '2026-11-16T11:00:00Z', 'Pode mergear')] }) === null && pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Sem merge por enquanto', em: '2026-11-16T12:00:00Z' }], comentariosDoJean: [cm('cj-1', '2026-11-16T11:00:00Z', 'Pode mergear')] })?.origem === 'resposta-1')
+  ok('B4: commit à frente, sem recusa, COM o pedido do Jean: o motivo vale', r(1, undefined, false, pedido) === null)
+  ok('B4: commit à frente, sem recusa, SEM pedido: recusa como hoje', typeof r(1, undefined, false, null) === 'string')
+  ok('B4: rodada de teste segue inalterada com ou sem pedido', r(2, undefined, true, null) === null && r(2, undefined, true, pedido) === null)
+  // 16/11 (B5): o aviso de pendência que bloqueia no topo do cartão de merge.
+  const av = A.avisoDePendenciaQueBloqueia
+  ok('B5: sem pendência que bloqueia (vazia, nit, corrige), nenhum aviso', av([]) === '' && av([{ id: 'p-1', titulo: 't', motivo: 'm', nivel: 'nit' }, { id: 'p-2', titulo: 't', motivo: 'm', nivel: 'corrige' }]) === '')
+  const aviso = av([{ id: 'p-2', titulo: 'Web e nginx precisam ir antes', motivo: 'o merge publica sozinho', nivel: 'bloqueia' }, { id: 'p-4', titulo: 'outra', motivo: 'x', nivel: 'bloqueia' }])
+  ok('B5: com pendências que bloqueiam: lista cada uma, recomenda recusar e concluir sem merge guardando a branch', aviso.startsWith('**⚠ Há 2 pendências que bloqueiam este merge**') && aviso.includes('p-2 Web e nginx precisam ir antes — o merge publica sozinho') && aviso.includes('p-4 outra') && aviso.includes('concluir sem merge, guardando a branch'))
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   const i = fonte.indexOf('O Jean NÃO autorizou o merge.')
   ok('a recusa do cartão de merge fica gravada na atividade', i > 0 && fonte.slice(i - 150, i).includes('atividades.registrarMergeRecusado()'))
