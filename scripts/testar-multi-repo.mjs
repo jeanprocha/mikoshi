@@ -1179,7 +1179,7 @@ try {
         ].join('\n')
         const bloco = (o) => `Li o diff.\n\`\`\`json\n${JSON.stringify(o)}\n\`\`\``
         // `ajustar` muda a lista de repositórios como a ponte a recebe; `antesDeConcluir(L)` arruma o cenário (ex.: o Jean devolver o merge).
-        const cenario = async (decisao, ajustar = undefined, antesDeConcluir = undefined) => {
+        const cenario = async (decisao, ajustar = undefined, antesDeConcluir = undefined, extra = {}) => {
           const eventos = []
           const L = montar({}, { ...AUTONOMO, emitir: (e) => eventos.push(e) }, ajustar)
           process.env.DOC_DECISAO = decisao
@@ -1196,7 +1196,7 @@ try {
           const ativ = JSON.parse(readFileSync(arquivo, 'utf8'))
           writeFileSync(arquivo, JSON.stringify({ ...ativ, agente: 'arquiteta', estado: 'revisao' }, null, 2))
           antesDeConcluir?.(L)
-          const r = await L.chamar('concluir_atividade', CONCLUIR)
+          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, ...extra })
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
           return { L, eventos, r, gate }
         }
@@ -1302,6 +1302,39 @@ try {
               const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
               const web = join(L.proj, 'web')
               ok('baseDaVerdade na declaração: o repositório sem docs/README.md é o escolhido, e o commit do documento fica nele', !!ev?.commit && L.g(['show', '--name-only', '--format=', ev.commit], web) === 'docs/produto/vencidas.md' && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), JSON.stringify(ev))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // 16/11 (B4): o Jean escreveu "conclua sem merge" num comentário desta atividade: o motivo vale, a origem fica gravada e o cartão de conclusão cita o texto dele.
+            const escreveu = (L) => {
+              const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
+              const ativ = JSON.parse(readFileSync(arq, 'utf8'))
+              writeFileSync(arq, JSON.stringify({ ...ativ, comentariosDoJean: [{ id: 'cj-1', em: new Date().toISOString(), cartao: 'Pergunta · com opções', texto: 'Não faça o merge agora: conclua sem merge, a Api entra na homolog junto com o Web', atendido: { em: new Date().toISOString(), como: 'concluo sem merge' } }] }, null, 2))
+            }
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, escreveu, { sem_producao_motivo: 'o Jean pediu para não mergear agora' })
+            try {
+              const conclusao = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+              ok('B4: com o pedido escrito do Jean, o motivo vale e o cartão de conclusão abre', !!conclusao && !r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
+              ok('B4: o cartão de conclusão cita o id e o texto do Jean', !!conclusao?.texto.includes('cj-1') && conclusao.texto.includes('Não faça o merge agora'), conclusao?.texto.slice(0, 500))
+              ok('B4: não houve cartão de merge', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
+              ok('B4: a origem fica gravada na atividade (concluída, no backlog)', existsSync(join(L.lab, 'backlog')) && readdirSync(join(L.lab, 'backlog')).some((n) => JSON.parse(readFileSync(join(L.lab, 'backlog', n, 'atividade.json'), 'utf8')).semMergePedidoPeloJean?.origem === 'cj-1'), '')
+              ok('B4: a documentação rodou (a regra só adianta a recusa, não pula a documentação do que vale)', eventos.some((e) => e.event === 'documentacao-da-verdade'))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // B4: comentário que não fala de merge não vale; a proteção de 09/11 continua.
+            const outro = (L) => {
+              const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
+              const ativ = JSON.parse(readFileSync(arq, 'utf8'))
+              writeFileSync(arq, JSON.stringify({ ...ativ, comentariosDoJean: [{ id: 'cj-1', em: new Date().toISOString(), cartao: 'Pergunta', texto: 'Prefiro que a tela fale em "cliente", não em "contato"', atendido: { em: new Date().toISOString(), como: 'era só observação' } }] }, null, 2))
+            }
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, outro, { sem_producao_motivo: 'segurar' })
+            try {
+              ok('B4: comentário que não fala de merge: recusa como hoje', r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
             } finally {
               L.limpar()
             }

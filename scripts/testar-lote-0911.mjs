@@ -303,6 +303,20 @@ console.log('\n(12) sem_producao_motivo não pula o merge sem o Jean ter recusad
   ok('...com o Jean tendo recusado o cartão de merge: o motivo vale', r(1, '2026-11-09T23:00:00.000Z', false) === null)
   ok('...sem commit a mergear: o motivo vale', r(0, undefined, false) === null)
   ok('...rodada de teste: segue o caminho dela', r(2, undefined, true) === null)
+  // 16/11 (B4): o "conclua sem merge" escrito pelo Jean nesta atividade vale como a recusa do cartão.
+  const pede = A.pedidoDeConcluirSemMerge
+  ok('B4: "Não faça o merge agora: conclua sem merge" é pedido', pede('Não faça o merge agora: conclua sem merge, a Api entra na homolog junto com o Web'))
+  ok('B4: as variações do pedido', ['não mergeie', 'Não autorizo o merge', 'não quero o merge agora', 'conclua sem merge', 'Sem merge por enquanto', 'concluir sem o merge', 'segure o merge'].every((t) => pede(t)))
+  ok('B4: comentário que não fala de merge não é pedido', !pede('Prefiro "cliente" a "contato" na tela') && !pede('Ajuste o texto do botão') && !pede('Aprovado pela tela.') && !pede(''))
+  ok('B4: "não faça assim" (mudança, sem merge) não é pedido', !pede('não faça assim, troque o rótulo'))
+  const pj = A.pedidoDoJeanDeConcluirSemMerge
+  const pedido = pj({ comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'Pergunta', texto: 'Não faça o merge agora: conclua sem merge' }] })
+  ok('B4: o pedido vem do comentário, com o id', pedido?.origem === 'cj-1' && pedido.texto.includes('conclua sem merge'))
+  ok('B4: ...ou da resposta a pergunta', pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Eu commito na branch. Sem merge por enquanto.' }] })?.origem === 'resposta-1')
+  ok('B4: ...sem comentário nem resposta: nenhum pedido', pj({}) === null && pj(null) === null && pj({ comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'c', texto: 'Troque o título' }] }) === null)
+  ok('B4: commit à frente, sem recusa, COM o pedido do Jean: o motivo vale', r(1, undefined, false, pedido) === null)
+  ok('B4: commit à frente, sem recusa, SEM pedido: recusa como hoje', typeof r(1, undefined, false, null) === 'string')
+  ok('B4: rodada de teste segue inalterada com ou sem pedido', r(2, undefined, true, null) === null && r(2, undefined, true, pedido) === null)
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   const i = fonte.indexOf('O Jean NÃO autorizou o merge.')
   ok('a recusa do cartão de merge fica gravada na atividade', i > 0 && fonte.slice(i - 150, i).includes('atividades.registrarMergeRecusado()'))

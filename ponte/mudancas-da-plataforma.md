@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:15
+Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
+
 ## 2026-11-16 16:18
 Documentação da base da verdade: dois itens da decisão para o mesmo arquivo não são mais recusados como "repetido": viram um item só, com as duas instruções e os dois motivos. Mesmo assim, escreva um item por arquivo, com as duas mudanças na mesma `instrucao`.
 

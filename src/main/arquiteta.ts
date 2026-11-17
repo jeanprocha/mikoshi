@@ -7167,13 +7167,56 @@ export function comentarioPedeMudanca(texto: string): boolean {
 }
 
 /**
+ * 16/11 (B4, atividade da Api na REIN): o Jean respondeu a uma pergunta escolhendo "Eu commito na branch" e escreveu "Não faça o merge agora:
+ * conclua sem merge, a Api entra na homolog junto com o Web". A Arquiteta chamou `concluir_atividade` com o motivo, a documentação rodou
+ * (88 s) e só então a regra de 09/11 recusou — ela exigia a recusa do CARTÃO. O pedido por escrito dele tem o mesmo valor. Esta função é
+ * mais estreita que `comentarioPedeMudanca` de propósito: "não faça" sozinho pode ser "não faça assim" (mudança), e aqui o que vale é o
+ * merge. Frases: "não faça o merge", "não mergeie", "não autorizo/quero/aprovo o merge", "conclua sem merge", "sem merge por enquanto".
+ * Exportada para o lab.
+ */
+export function pedidoDeConcluirSemMerge(texto: string): boolean {
+  const t = texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+  if (!t.trim()) return false
+  return (
+    /\bnao\s+(?:faca|fazer|facam|quero|autorizo|aprovo|libero|deixo|permito|vou\s+autorizar)\b[^.\n]{0,30}\bmerge/.test(t) ||
+    /\bnao\s+(?:mergeie|mergear|mergeio|mergeies)\b/.test(t) ||
+    /\bsem\s+(?:fazer\s+)?(?:o\s+)?merge\b/.test(t) ||
+    /\b(?:segure|segura|adie|adiar|suspenda)\s+(?:o\s+)?merge\b/.test(t)
+  )
+}
+
+/**
+ * O pedido de "sem merge" do Jean NESTA atividade: o último comentário dele (`comentariosDoJean`, que já inclui o que ele escreve ao
+ * responder `perguntar_ao_jean`) ou, na falta, a última resposta a pergunta (`perguntasRespondidas`, resposta resumida). Pura. Exportada para o lab.
+ */
+export function pedidoDoJeanDeConcluirSemMerge(a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined): { origem: string; texto: string } | null {
+  const c = [...(a?.comentariosDoJean ?? [])].reverse().find((x) => pedidoDeConcluirSemMerge(x.texto))
+  if (c) return { origem: c.id, texto: c.texto }
+  const lista = a?.perguntasRespondidas ?? []
+  for (let i = lista.length - 1; i >= 0; i--) {
+    if (pedidoDeConcluirSemMerge(lista[i]!.resposta)) return { origem: `resposta-${i + 1}`, texto: lista[i]!.resposta }
+  }
+  return null
+}
+
+/**
  * 09/11 (REIN, proteger o rascunho): num projeto com cartão de merge, `sem_producao_motivo` fechava a atividade sem merge por decisão
  * da própria Arquiteta ("a homologação já foi publicada pela fase 3") — o Jean aprovou um cartão de CONCLUSÃO, o 9d42579 ficou só na
  * branch e precisou de outra atividade para chegar ao homolog. Homologação publicada não é merge. Com commit à frente da base, o
  * motivo só vale depois de o Jean recusar o cartão de merge desta atividade. Exportada para o lab.
  */
-export function recusaDoSemMergeSemRecusaDoJean(commitsAMergear: number, mergeRecusadoEm: string | undefined, rodadaDeTeste: boolean): string | null {
-  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm) return null
+export function recusaDoSemMergeSemRecusaDoJean(
+  commitsAMergear: number,
+  mergeRecusadoEm: string | undefined,
+  rodadaDeTeste: boolean,
+  pedidoDoJean?: { origem: string; texto: string } | null
+): string | null {
+  // 16/11 (B4): o "conclua sem merge" ESCRITO pelo Jean nesta atividade vale como a recusa do cartão. A proteção de 09/11 fica: sem recusa e
+  // sem pedido escrito dele, a decisão continua sendo só da Arquiteta, e ela não pode tomá-la.
+  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm || pedidoDoJean) return null
   return (
     'sem_producao_motivo recusado: neste projeto o merge é o cartão do Jean, e a branch tem commit à frente da base. Publicar na ' +
     'homologação (ou em teste) NÃO substitui o merge — sem ele, o código provado fica só na branch. Chame concluir_atividade SEM ' +
@@ -7320,9 +7363,25 @@ async function mergeComOkDoJean(
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {
-    const recusa = recusaDoSemMergeSemRecusaDoJean(plano.ok ? plano.alvos.length : 0, atividades.obterAtiva()?.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste)
+    const ativaDoMotivo = atividades.obterAtiva() ?? a
+    const mergeRecusadoEm = ativaDoMotivo.mergeRecusadoEm ?? a.mergeRecusadoEm
+    const commitsAMergear = plano.ok ? plano.alvos.length : 0
+    const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativaDoMotivo)
+    const recusa = recusaDoSemMergeSemRecusaDoJean(commitsAMergear, mergeRecusadoEm, !!a.teste, pedidoDoJean)
     if (recusa) return { ok: false, mensagem: recusa }
-    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}`, `não haverá merge: ${motivo}`, 'sem merge')
+    // 16/11 (B4): o "sem merge" que veio do texto do Jean (e não da recusa do cartão) fica gravado e aparece no cartão de conclusão com as palavras dele.
+    const doTextoDoJean = !!pedidoDoJean && !mergeRecusadoEm && commitsAMergear > 0 && !a.teste
+    if (doTextoDoJean) atividades.registrarSemMergePedidoPeloJean(pedidoDoJean.origem, pedidoDoJean.texto)
+    const citacao = doTextoDoJean ? ` O Jean pediu isto por escrito (${pedidoDoJean.origem}): "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}".` : ''
+    return okDaConclusaoSemMerge(
+      opts,
+      a,
+      resultado,
+      roteiroTeste,
+      `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}${citacao}`,
+      `não haverá merge: ${motivo}${doTextoDoJean ? ` — o sem merge veio de você (${pedidoDoJean.origem}: "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"), não de uma decisão minha` : ''}`,
+      'sem merge'
+    )
   }
   if (!plano.ok) return plano
   const notaFora = plano.fora.length ? `\n${plano.fora.map((f) => `- ${f}`).join('\n')}` : ''
