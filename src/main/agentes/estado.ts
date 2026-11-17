@@ -310,7 +310,7 @@ export type FaseDoPlano = {
    * Espelho de `Fase.testeDecidido` do atividade.json; opcional (plano gravado antes, fase que dispensa). Passa pela validação para
    * não se perder quando `acrescentar_fase`/`gravarParalelizavelNoPlano` reescrevem o plano.json.
    */
-  testeDecidido?: { arquivo: string; caso: string; situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste'; redundancia: string; comando?: string; outros?: { arquivo: string; caso: string }[]; em: string; tentativa: number }
+  testeDecidido?: { arquivo: string; caso: string; situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste' | 'migra-testes'; redundancia: string; comando?: string; outros?: { arquivo: string; caso: string }[]; em: string; tentativa: number }
 }
 /**
  * Decisão do Jean depois da rodada 0 (28/10): o modelo da QA é escolhido na atividade, pela Arquiteta no plano — Sonnet por padrão,
@@ -373,7 +373,7 @@ export function validarPlano(x: unknown): Resultado<PlanoJson> {
     if (f.comoProvar !== undefined && typeof f.comoProvar !== 'string') return falha(`${a}: a fase ${f.numero} tem "comoProvar" que não é texto`)
     if (f.padroes !== undefined && !ehListaDeTexto(f.padroes)) return falha(`${a}: a fase ${f.numero} tem "padroes" que não é uma lista de textos`)
     const td = f.testeDecidido
-    if (td !== undefined && !(ehObjeto(td) && ehTexto(td.arquivo) && ehTexto(td.caso) && ['novo', 'estendido', 'ja-coberto', 'sem-suite', 'sem-teste'].includes(td.situacao as string) && typeof td.redundancia === 'string' && ehTexto(td.em) && ehInteiroPositivo(td.tentativa))) {
+    if (td !== undefined && !(ehObjeto(td) && ehTexto(td.arquivo) && ehTexto(td.caso) && ['novo', 'estendido', 'ja-coberto', 'sem-suite', 'sem-teste', 'migra-testes'].includes(td.situacao as string) && typeof td.redundancia === 'string' && ehTexto(td.em) && ehInteiroPositivo(td.tentativa))) {
       return falha(`${a}: a fase ${f.numero} tem "testeDecidido" fora do formato { arquivo, caso, situacao, redundancia, em, tentativa }`)
     }
     fases.push({

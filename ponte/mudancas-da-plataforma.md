@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 03:41
+Techlead, decidir_teste: situação nova `migra-testes` para a fase cuja entrega são testes (migrar testes antigos, criar helper de teste), sem caso novo: `comando` (a suíte ou um filtro) é obrigatório, e não vale a exigência de arquivo do plano nem de caso existente. O julgar_fase não recusa por teste além do decidido nela.
+
 ## 2026-11-17 01:53
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 
