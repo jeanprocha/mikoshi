@@ -211,6 +211,90 @@ export function podeReaproveitar(gravado: unknown, headsAgora: Readonly<Record<s
   return typeof g.chave === 'string' && !!g.chave && g.chave === chaveDaDocumentacao(headsAgora, notas)
 }
 
+// 16/11 (atividade "Api atende todas as bases pelo endereço", REIN): a decisão rodou com modelo quatro vezes na mesma conclusão (US$ 0,94, 0,35, 0
+// e 0,21 para dizer "nada") sem o código mudar. A chave por HEAD de branch quebrava por dois motivos que não são código: o commit de
+// documentação do próprio passo (e os que a Arquiteta ou o Jean fazem só em docs/) move o HEAD, e a Arquiteta reescreve as notas ao tentar
+// de novo (aqui, uma oração a mais no `para_documentar`: "a branch ... está guardada para isso"). A chave de reaproveitamento passa a
+// ser o CÓDIGO da atividade (o último commit da branch que mexe fora de documentação) mais as notas, e nota que só repete o que já foi lido
+// não invalida. Motivo de sem merge, comentários atendidos e resumo do resultado nunca entraram na chave e continuam fora dela.
+
+/** Teto do texto novo (soma das orações que a nota anterior não tinha) para a nota ainda contar como repetição. */
+export const TETO_DO_TEXTO_NOVO_NA_NOTA = 200
+
+/**
+ * O "código" de cada repositório, para a chave: o último commit da branch da atividade que mexe em algo que NÃO é documentação (`docs/` e
+ * qualquer `.md`). Commit só de documentação não move a chave. Sem resposta do git (branch que não existe, erro) o repositório fica fora
+ * e a chave de código sai vazia: sem prova de que o código é o mesmo, o reaproveitamento solto não vale.
+ */
+function codigoDe(e: EntradaDaDocumentacaoDaVerdade, deps: DependenciasDaDocumentacaoDaVerdade): Record<string, string> {
+  const codigo: Record<string, string> = {}
+  for (const r of e.repositorios) {
+    const branch = deps.branchDaAtividade(r.nome) ?? e.branches[r.nome]
+    if (!branch) continue
+    const h = deps.git(r.pasta, ['log', '-1', '--format=%H', `refs/heads/${branch}`, '--', '.', ':(exclude)docs', ':(exclude,glob)**/*.md'])
+    if (h.ok && h.saida) codigo[r.nome] = h.saida.split('\n')[0]!.trim()
+  }
+  return codigo
+}
+
+/** As notas da chamada, aparadas, como ficam gravadas para a comparação da próxima. */
+function notasDaChamada(e: EntradaDaDocumentacaoDaVerdade): { paraDocumentar: string; documentacao: string } {
+  return { paraDocumentar: (e.paraDocumentar ?? '').trim(), documentacao: (e.documentacao ?? '').trim() }
+}
+
+const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '')
+const normalizarNota = (t: string): string => semAcento(t).toLowerCase().replace(/\s+/g, ' ').trim()
+// Só a pontuação de frase: o `/` de `/rota` e o `(` de `f()` fazem parte do token técnico e não podem ser aparados.
+const aparaFrase = (t: string): string => t.replace(/^[.,;:!?"'“”]+|[.,;:!?"'“”]+$/g, '')
+
+/** Token que carrega fato técnico (caminho, identificador, número, rota): `a/b`, `x.y`, `snake_case`, `f()`, `404`, `camelCase`. */
+function ehTokenTecnico(token: string): boolean {
+  return /[0-9/\\._:()<>$@#=`]/.test(token) || /[a-z][A-Z]/.test(token)
+}
+
+/**
+ * A nota nova só repete a anterior? Compara por oração (quebra em linha, `;` e ponto final): a oração que já está, como trecho, na nota
+ * anterior não é novidade. O que sobra (sem os nomes em `ignorar`, as branches da atividade, que são rotina de processo) só deixa passar se
+ * for pouco (até `TETO_DO_TEXTO_NOVO_NA_NOTA` caracteres) e não trouxer token técnico que a nota anterior não tinha. Fato novo de verdade
+ * quase sempre traz um caminho, rota, número ou nome de código; a oração de processo ("a branch está guardada") não. Pura.
+ */
+export function notaSoRepete(antes: string, depois: string, ignorar: readonly string[] = []): boolean {
+  const velha = normalizarNota(antes)
+  const nova = String(depois ?? '').trim()
+  if (!nova) return true
+  const tokensVelhos = new Set(velha.split(' ').map(aparaFrase).filter(Boolean))
+  const nomes = ignorar.map(normalizarNota).filter(Boolean)
+  let novidade = ''
+  for (const bruta of nova.split(/[\n;]+|\.\s+/)) {
+    let oracao = normalizarNota(bruta.replace(/^\s*[-*]\s+/, '')).replace(/^[\s.,:;]+|[\s.,:;]+$/g, '')
+    if (!oracao || velha.includes(oracao)) continue
+    for (const n of nomes) oracao = oracao.split(n).join(' ')
+    oracao = oracao.replace(/\s+/g, ' ').trim()
+    if (!oracao) continue
+    // Os tokens técnicos são lidos na oração original (com a caixa): camelCase some depois de minúsculas.
+    for (const token of bruta.split(/\s+/)) {
+      const limpo = normalizarNota(aparaFrase(token))
+      if (limpo && ehTokenTecnico(aparaFrase(token)) && !nomes.includes(limpo) && !tokensVelhos.has(limpo)) return false
+    }
+    novidade += oracao + ' '
+  }
+  return novidade.trim().length <= TETO_DO_TEXTO_NOVO_NA_NOTA
+}
+
+/**
+ * O resultado gravado vale para a chamada de agora pelo CÓDIGO e não pelo HEAD? Só o que terminou sem falha, com o mesmo código da atividade
+ * (a chave de código gravada e vazia nunca vale) e notas que só repetem as da passada gravada (`para_documentar` e `documentacao`, cada uma
+ * contra a sua). Gravado antigo, sem o texto das notas, não passa por aqui: só pela chave exata de `podeReaproveitar`. Pura.
+ */
+export function podeReaproveitarPeloCodigo(gravado: unknown, codigoAgora: Readonly<Record<string, string>>, notasAgora: { paraDocumentar: string; documentacao: string }, ignorar: readonly string[] = []): boolean {
+  const g = gravado as { falha?: unknown; codigo?: unknown; notas?: { paraDocumentar?: unknown; documentacao?: unknown } } | null
+  if (!g || typeof g !== 'object' || g.falha) return false
+  const agora = chaveDosHeads(codigoAgora)
+  if (typeof g.codigo !== 'string' || !g.codigo || g.codigo !== agora) return false
+  if (!g.notas || typeof g.notas.paraDocumentar !== 'string' || typeof g.notas.documentacao !== 'string') return false
+  return notaSoRepete(g.notas.paraDocumentar, notasAgora.paraDocumentar, ignorar) && notaSoRepete(g.notas.documentacao, notasAgora.documentacao, ignorar)
+}
+
 /** Os caminhos de um `git status --porcelain` (o `git()` da casa corta a 1ª linha: o espaço inicial pode faltar). Renomeado: vale o destino. */
 export function caminhosDoStatus(saida: string): string[] {
   const caminhos: string[] = []
@@ -453,11 +537,11 @@ function lerGravado(pasta: string): Record<string, unknown> | null {
   }
 }
 
-function gravar(pasta: string, r: ResultadoDaDocumentacaoDaVerdade, chave: string, quando: string): void {
+function gravar(pasta: string, r: ResultadoDaDocumentacaoDaVerdade, chave: string, quando: string, extra: Record<string, unknown> = {}): void {
   try {
     const c = join(pasta, ARQUIVO_DA_DOCUMENTACAO_DA_VERDADE)
     mkdirSync(dirname(c), { recursive: true })
-    writeFileSync(c, `${JSON.stringify({ em: quando, chave, ...r }, null, 2)}\n`, 'utf8')
+    writeFileSync(c, `${JSON.stringify({ em: quando, chave, ...extra, ...r }, null, 2)}\n`, 'utf8')
   } catch {
     // sem o registro o passo roda de novo na próxima chamada: custa uma sessão, não um erro
   }
@@ -477,15 +561,18 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const final: ResultadoDaDocumentacaoDaVerdade = { ...vazio, ...r, ms: agora() - inicio }
     if (final.estado !== 'pulado') {
       let c = chave ?? ''
+      let codigo = ''
       if (chave === undefined) {
         // `deps` pode ser justamente o que lançou: sem chave o resultado fica gravado e simplesmente não é reaproveitado.
         try {
           c = chaveDaDocumentacao(headsDe(e, deps), hashDasNotas(e.paraDocumentar, e.documentacao))
+          codigo = chaveDosHeads(codigoDe(e, deps))
         } catch {
           c = ''
+          codigo = ''
         }
       }
-      gravar(e.pastaDaAtividade, final, c, new Date(agora()).toISOString())
+      gravar(e.pastaDaAtividade, final, c, new Date(agora()).toISOString(), { codigo, notas: notasDaChamada(e) })
       deps.emitir({
         event: 'documentacao-da-verdade',
         slug: e.slug,
@@ -511,10 +598,14 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const headsAntes = headsDe(e, deps)
     const notas = hashDasNotas(e.paraDocumentar, e.documentacao)
     const gravado = lerGravado(e.pastaDaAtividade)
-    if (gravado && podeReaproveitar(gravado, headsAntes, notas)) {
+    // 16/11: a chave exata (HEADs e hash das notas) continua valendo; senão vale o mesmo CÓDIGO com notas que só repetem as da passada gravada.
+    const ignorarNasNotas = [...Object.values(e.branches), ...e.repositorios.map((r) => deps.branchDaAtividade(r.nome) ?? '')].filter(Boolean)
+    if (gravado && (podeReaproveitar(gravado, headsAntes, notas) || podeReaproveitarPeloCodigo(gravado, codigoDe(e, deps), notasDaChamada(e), ignorarNasNotas))) {
       const resto: Record<string, unknown> = { ...gravado }
       delete resto.em
       delete resto.chave
+      delete resto.codigo
+      delete resto.notas
       const reaproveitado = { ...vazio, ...(resto as Partial<ResultadoDaDocumentacaoDaVerdade>), reaproveitado: true, ms: agora() - inicio, custoUsd: 0 } as ResultadoDaDocumentacaoDaVerdade
       deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha })
       return reaproveitado

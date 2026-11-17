@@ -237,7 +237,9 @@ const escreve = (c, arquivos) => async () => {
     const de_novo = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps('(não deveria ser chamada)'))
     ok('mesmos HEADs: reaproveita o resultado, sem chamar a decisão de novo', de_novo.reaproveitado === true && de_novo.estado === 'nada' && c.chamadas.decidir === 1 && c.eventos.at(-1)?.reaproveitado === true, JSON.stringify(de_novo))
     ok('reaproveitado: o aviso do cartão continua vazio', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade) === '')
-    git(c.repo, ['commit', '-q', '--allow-empty', '-m', 'mais um commit da atividade'])
+    // 16/11: a chave é o último commit que mexe fora de documentação; um commit vazio não é código, então o que muda o HEAD aqui é uma mudança em src.ts.
+    writeFileSync(join(c.repo, 'src.ts'), 'export const novo = 1\n')
+    git(c.repo, ['commit', '-q', '-am', 'mais um commit da atividade'])
     const nova = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'de novo nada' })))
     ok('HEAD mudou: a decisão roda de novo', nova.reaproveitado === false && c.chamadas.decidir === 2 && nova.nada === 'de novo nada', JSON.stringify(nova))
   } finally {
@@ -528,14 +530,125 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
     await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota A' }), c.deps(nada))
     const igual = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota A' }), c.deps('(não deveria ser chamada)'))
     ok('mesmos HEADs e mesmas notas: reaproveita', igual.reaproveitado === true && c.chamadas.decidir === 1, JSON.stringify(igual))
-    const outra = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B, diferente' }), c.deps(bloco({ itens: [], nada: 'nova decisão' })))
+    const outra = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B: a rota POST /vencidas passa a devolver 201' }), c.deps(bloco({ itens: [], nada: 'nova decisão' })))
     ok('mesmos HEADs e notas DIFERENTES (para_documentar): roda de novo', outra.reaproveitado === false && c.chamadas.decidir === 2 && outra.nada === 'nova decisão', JSON.stringify(outra))
-    const terceira = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B, diferente', documentacao: 'decisão nova sobre documentar' }), c.deps(nada))
+    const terceira = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: 'nota B: a rota POST /vencidas passa a devolver 201', documentacao: 'decisão nova sobre documentar o POST /vencidas' }), c.deps(nada))
     ok('...e a nota `documentacao` também entra na chave', terceira.reaproveitado === false && c.chamadas.decidir === 3, JSON.stringify(terceira))
     ok('hashDasNotas: estável para o mesmo texto, diferente para outro, e o espaço nas pontas não conta', M.hashDasNotas('a', 'b') === M.hashDasNotas(' a ', 'b\n') && M.hashDasNotas('a', 'b') !== M.hashDasNotas('a', 'c') && M.hashDasNotas('ab', '') !== M.hashDasNotas('a', 'b'))
   } finally {
     c.limpar()
   }
+}
+
+// (5g) 16/11: o reaproveitamento depende do CÓDIGO (último commit fora de documentação) e das notas, não do HEAD nem do resto da chamada
+{
+  const nada = bloco({ itens: [], nada: 'nenhum contrato mudou' })
+  const notaBase = 'A rota GET /vencidas devolve 404 quando não há tarefa.\n- Armadilha: o seeder exige APP_KEY.\n- Armadilha: o merge na homolog publica sozinho.'
+  const montarComUmaDecisao = async () => {
+    const c = montar()
+    await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase }), c.deps(nada))
+    return c
+  }
+
+  // mesma árvore de código + notas iguais + campos de fora da chave (motivo de sem merge, comentários atendidos, resumo do resultado) diferentes
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase, sem_producao_motivo: 'o Jean não autorizou o merge agora', comentarios_atendidos: [{ comentario: 'cj-1', como: 'ok' }], resultado: 'outro resumo do que foi entregue' }), c.deps('(não deveria ser chamada)'))
+      ok('mesmo código e notas, outros campos da chamada (sem_producao_motivo, comentarios_atendidos, resultado): reaproveita, custo zero', r.reaproveitado === true && r.custoUsd === 0 && c.chamadas.decidir === 1, JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // commit só de documentação (o do próprio passo, o do Jean) não move a chave
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      const antes = git(c.repo, ['rev-parse', 'HEAD'])
+      mkdirSync(join(c.repo, 'docs', 'infra'), { recursive: true })
+      writeFileSync(join(c.repo, 'docs', 'infra', 'ambientes.md'), '# Ambientes\n')
+      writeFileSync(join(c.repo, 'LEIA-ME.md'), '# Leia-me\n')
+      git(c.repo, ['add', '.'])
+      git(c.repo, ['commit', '-q', '-m', 'docs: só documentação'])
+      ok('(o HEAD da branch andou)', git(c.repo, ['rev-parse', 'HEAD']) !== antes)
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase }), c.deps('(não deveria ser chamada)'))
+      ok('commit só de documentação (docs/ e .md): o HEAD mudou e a decisão é reaproveitada', r.reaproveitado === true && c.chamadas.decidir === 1, JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // o caso real: a Arquiteta acrescenta uma oração de processo à nota (a branch está guardada) e a decisão não pode rodar de novo
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      mkdirSync(join(c.repo, 'docs'), { recursive: true })
+      writeFileSync(join(c.repo, 'docs', 'README.md'), '# Índice\n\nmais uma linha\n')
+      git(c.repo, ['commit', '-q', '-am', 'docs: escrito pelo passo'])
+      const mais = notaBase.replace('publica sozinho.', 'publica sozinho; a branch feat/vencidas está guardada para isso.')
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: mais }), c.deps('(não deveria ser chamada)'))
+      ok('nota com uma oração de processo a mais (a branch guardada): reaproveita', r.reaproveitado === true && c.chamadas.decidir === 1, JSON.stringify(r))
+      const mudouPouco = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: mais, documentacao: '' }), c.deps('(não deveria ser chamada)'))
+      ok('...e continua reaproveitando na chamada seguinte (a base de comparação é a gravada)', mudouPouco.reaproveitado === true && c.chamadas.decidir === 1)
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // código mudou: decide de novo
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      writeFileSync(join(c.repo, 'src.ts'), 'export const mudou = 2\n')
+      git(c.repo, ['commit', '-q', '-am', 'feat: mudou o código'])
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase }), c.deps(bloco({ itens: [], nada: 'de novo' })))
+      ok('o código mudou (commit em src.ts), notas iguais: decide de novo', r.reaproveitado === false && c.chamadas.decidir === 2 && r.nada === 'de novo', JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // nota nova de verdade (traz um fato técnico novo, ou texto novo demais): decide de novo
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase + '\n- A rota POST /vencidas passa a devolver 201 e grava o campo vencida_em.' }), c.deps(bloco({ itens: [], nada: 'nota nova' })))
+      ok('nota nova de verdade (rota e campo novos): decide de novo', r.reaproveitado === false && c.chamadas.decidir === 2 && r.nada === 'nota nova', JSON.stringify(r))
+      const longa = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase + '\n- ' + 'a tarefa vencida passa a aparecer primeiro na listagem para quem abre o painel '.repeat(4) }), c.deps(bloco({ itens: [], nada: 'nota longa' })))
+      ok('texto novo demais (mesmo sem token técnico): decide de novo', longa.reaproveitado === false && c.chamadas.decidir === 3, JSON.stringify(longa))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // sem o texto das notas gravado (arquivo de antes desta mudança), só vale a chave exata: comportamento de antes
+  {
+    const c = await montarComUmaDecisao()
+    try {
+      const arq = join(c.atividade, 'observacoes', 'documentacao-da-verdade.json')
+      const g = JSON.parse(readFileSync(arq, 'utf8'))
+      delete g.notas
+      delete g.codigo
+      writeFileSync(arq, JSON.stringify(g))
+      writeFileSync(join(c.repo, 'src.ts'), 'export const mudou = 3\n')
+      git(c.repo, ['commit', '-q', '-am', 'feat: mudou'])
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase }), c.deps(bloco({ itens: [], nada: 'sem registro antigo' })))
+      ok('gravado sem o código nem o texto das notas: não reaproveita pelo caminho novo', r.reaproveitado === false && c.chamadas.decidir === 2)
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // as puras
+  ok('notaSoRepete: texto igual', M.notaSoRepete('a rota GET /x devolve 404', 'a rota GET /x devolve 404'))
+  ok('notaSoRepete: acento, caixa e espaço não contam', M.notaSoRepete('A rota GET /x devolve 404.', 'a  rota GET /x devolve 404'))
+  ok('notaSoRepete: oração de processo a mais passa', M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a atividade fechou sem merge e fica guardada'))
+  ok('notaSoRepete: o nome da branch não conta como fato novo', M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a branch feat/api-por-base está guardada', ['feat/api-por-base']) && !M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a branch feat/api-por-base está guardada'))
+  ok('notaSoRepete: número novo é fato novo', !M.notaSoRepete('o timeout é de 2 s', 'o timeout é de 5 s'))
+  ok('notaSoRepete: nota vazia depois não traz nada novo', M.notaSoRepete('a rota GET /x devolve 404', ''))
+  ok('podeReaproveitarPeloCodigo: falha gravada nunca vale', !M.podeReaproveitarPeloCodigo({ falha: 'x', codigo: 'app=a', notas: { paraDocumentar: 'a', documentacao: '' } }, { app: 'a' }, { paraDocumentar: 'a', documentacao: '' }))
+  ok('podeReaproveitarPeloCodigo: código vazio nunca vale', !M.podeReaproveitarPeloCodigo({ codigo: '', notas: { paraDocumentar: 'a', documentacao: '' } }, {}, { paraDocumentar: 'a', documentacao: '' }))
 }
 
 // (6) o dublê da simulação (scripts/lib/simulacao-dev-falso.mjs) responde à sessão de decisão: "nada" por padrão, um item por variável de ambiente
