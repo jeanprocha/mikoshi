@@ -568,6 +568,7 @@ export function julgarFase(
   // por aqui — a evidência dele é a decisão da Arquiteta, não uma tentativa do dev.
   let avisoDaVerificacao = ''
   let avisoDoCasoMovido = ''
+  let avisoDaParafrase = ''
   if (passou && fase.estado === 'em-curso' && !fechaPelaTriagem) {
     const v = fase.verificacao
     if (v?.nova_falha) {
@@ -619,6 +620,9 @@ export function julgarFase(
             (avisoDeExistente ? ` ${avisoDeExistente}` : '')
         )
       }
+      // 17/11 (Suíte da Api verde): o caso que o dev escreveu com outras palavras vale; o aviso mostra o pareamento para o techlead conferir, não reprova.
+      const parafraseados = casosReconhecidosPorParafrase(fase.testeDecidido, diffDaFase)
+      if (parafraseados.length) avisoDaParafrase = parafraseados.map((p) => `o caso "${p.caso.replace(/\s+/g, ' ').slice(0, 120)}" foi reconhecido no diff como "${p.titulo.replace(/\s+/g, ' ').slice(0, 120)}"`).join('; ')
     }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
       const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
@@ -694,6 +698,7 @@ export function julgarFase(
     if (depois) partes.push(depois.trim())
     if (avisoDaVerificacao) partes.push(avisoDaVerificacao)
     if (avisoDoCasoMovido) partes.push(avisoDoCasoMovido)
+    if (avisoDaParafrase) partes.push(`Aviso: ${avisoDaParafrase}.`)
     {
       const aviso = avisoDaProvaQueMudou(ctx.atividades.obterAtiva()?.fases ?? [], numero)
       if (aviso) partes.push(aviso)
@@ -1469,6 +1474,52 @@ export const ESQUEMA_DECIDIR_TESTE = {
  * techlead decidiu 1 em cada sem `outros_casos`, e o review final achou 10 dos 12 faltando.
  */
 export function casosPedidosNoPlano(teste: string | undefined): string[] {
+  return lerCasosDoPlano(teste).casos
+}
+
+/**
+ * 17/11 (atividade "Suíte da Api verde" da REIN): o plano escreveu, depois de "Casos:", "…; os outros 22 testes seguem passando. git diff --stat mostra só
+ * tests/Feature/X.php" e "a contagem de chamadas segue > 60. git diff --stat mostra só …". Isso é CONFERÊNCIA (a regressão é da suíte; `git diff --stat` é
+ * verificação), não caso de teste: herdado para `outros_casos`, o julgar_fase o cobrava no diff e recusou as duas fases sem faltar teste nenhum. Aqui a
+ * conferência sai da lista (inteira, ou o pedaço colado depois de um ponto no fim do caso) e fica à parte, para a resposta do decidir_teste dizer o
+ * que cortou. Conservador de propósito: só frase que COMEÇA como conferência e não tem "→" (o caso de verdade tem entrada → saída); na dúvida é caso.
+ */
+const CONFERENCIA_DO_PLANO = [
+  /^(?:os|as)\s+(?:outr[oa]s|demais)\b[^.→]{0,60}?\b(?:(?:seguem|segue|continuam|continua|permanecem|permanece|ficam|fica)\s+(?:passando|verdes?|ok|inalterad[oa]s?)\b|passam\s*$)/i,
+  /^a\s+su[ií]te\s+(?:inteira\s+|completa\s+|toda\s+)?(?:segue|continua|fica|permanece)\s+(?:passando|verde)\b/i,
+  /^git\s+(?:diff|status)\b/i,
+  /^nenhum\s+outro\s+(?:arquivo|teste)\b/i
+]
+export function ehConferenciaDoPlano(frase: string): boolean {
+  const t = frase.trim()
+  return !!t && !/→|->/.test(t) && CONFERENCIA_DO_PLANO.some((r) => r.test(t))
+}
+
+export function lerCasosDoPlano(teste: string | undefined): { casos: string[]; conferencias: string[] } {
+  const conferencias: string[] = []
+  const casos: string[] = []
+  for (const bruto of casosBrutosDoPlano(teste)) {
+    if (ehConferenciaDoPlano(bruto)) {
+      conferencias.push(bruto)
+      continue
+    }
+    // A conferência grudada no fim do caso, depois de um ponto: o ponto seguido de espaço e de uma frase de conferência.
+    let corte = -1
+    for (const m of bruto.matchAll(/\.\s+/g)) {
+      if (ehConferenciaDoPlano(bruto.slice(m.index! + m[0].length))) {
+        corte = m.index!
+        break
+      }
+    }
+    if (corte > 3) {
+      casos.push(bruto.slice(0, corte).trim())
+      conferencias.push(bruto.slice(corte + 1).trim())
+    } else casos.push(bruto)
+  }
+  return { casos, conferencias }
+}
+
+function casosBrutosDoPlano(teste: string | undefined): string[] {
   // 11/11 (7.4): o plano escreveu "Os casos novos em CadastroDoClientePelaApiV1Test (entrada → saída):" e "Os casos (entrada →
   // saída):", seguidos de uma lista com "-": o "casos:" colado não casava, a lista de 11 virou zero e a trava não viu nada.
   const m = /\bcasos\b[^:\n]{0,120}:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
@@ -1694,11 +1745,60 @@ export function casosDecididosEmOutroArquivo(decidido: (Pick<TesteDecidido, 'sit
   return analisarCasosDecididos(decidido, diff).movidos
 }
 
+/** 17/11: o caso decidido que o dev escreveu com outras palavras e a plataforma reconheceu no diff (aviso no julgar_fase, não recusa). */
+export type CasoReconhecidoPorParafrase = { caso: string; titulo: string }
+
+export function casosReconhecidosPorParafrase(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): CasoReconhecidoPorParafrase[] {
+  return analisarCasosDecididos(decidido, diff).reconhecidos
+}
+
+/**
+ * 17/11 (atividade "Suíte da Api verde" da REIN): as duas fases foram recusadas na primeira chamada de julgar_fase sem faltar teste. O plano dizia
+ * "where('cep','[0-9]{8}') → uri com 80010000" e o dev escreveu `it('where de formato com exemplo cadastrado monta a uri com o valor')`: o mesmo caso,
+ * com as palavras dele. Depois da comparação exata (que vale primeiro), os casos sem título são pareados UM PARA UM com os títulos acrescentados no
+ * mesmo arquivo que nenhum caso casou: primeiro pela mesma pontuação do `decidir_teste` (`pontuarCoincidenciaDeCaso` > 0), depois por 2 palavras
+ * significativas em comum; guloso pela maior pontuação, título usado não serve a outro. Quem sobra continua faltando: 5 casos para 4 títulos deixam 1.
+ */
+function parearCasosPorParafrase(
+  faltas: ReadonlyArray<{ caso: string }>,
+  titulosLivres: readonly string[]
+): Array<{ f: number; t: number }> {
+  const palavras = (s: string): Set<string> => palavrasDoCaso(SEM_ACENTO(s))
+  const pares: Array<{ f: number; t: number }> = []
+  const usadoF = new Set<number>()
+  const usadoT = new Set<number>()
+  const passada = (valor: (caso: string, titulo: string) => number): void => {
+    const candidatos: Array<{ f: number; t: number; v: number }> = []
+    faltas.forEach((c, f) => {
+      if (usadoF.has(f)) return
+      titulosLivres.forEach((titulo, t) => {
+        if (usadoT.has(t)) return
+        const v = valor(c.caso, titulo)
+        if (v > 0) candidatos.push({ f, t, v })
+      })
+    })
+    candidatos.sort((x, y) => y.v - x.v || x.f - y.f || x.t - y.t)
+    for (const c of candidatos) {
+      if (usadoF.has(c.f) || usadoT.has(c.t)) continue
+      usadoF.add(c.f)
+      usadoT.add(c.t)
+      pares.push({ f: c.f, t: c.t })
+    }
+  }
+  passada((caso, titulo) => pontuarCoincidenciaDeCaso(caso, titulo))
+  passada((caso, titulo) => {
+    const a = palavras(caso)
+    const comuns = [...palavras(titulo)].filter((w) => a.has(w)).length
+    return comuns >= 2 ? comuns : 0
+  })
+  return pares
+}
+
 function analisarCasosDecididos(
   decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined,
   diff: string | null
-): { faltam: string[]; movidos: CasoEmOutroArquivo[] } {
-  const vazio = { faltam: [] as string[], movidos: [] as CasoEmOutroArquivo[] }
+): { faltam: string[]; movidos: CasoEmOutroArquivo[]; reconhecidos: CasoReconhecidoPorParafrase[] } {
+  const vazio = { faltam: [] as string[], movidos: [] as CasoEmOutroArquivo[], reconhecidos: [] as CasoReconhecidoPorParafrase[] }
   if (!decidido || !diff || (decidido.situacao !== 'novo' && decidido.situacao !== 'estendido')) return vazio
   const norm = (t: string): string => t.replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
   const caminho = (c: string): string => c.replace(/\\/g, '/').replace(/^\.?\//, '').toLowerCase()
@@ -1718,13 +1818,14 @@ function analisarCasosDecididos(
       mudados.add(atual)
     } else if (atual && l.startsWith('-') && !l.startsWith('--- ')) mudados.add(atual)
   }
-  const doArquivo = (arquivo: string | undefined): { texto: string; titulos: string[] } | null => {
+  const doArquivo = (arquivo: string | undefined): { chave: string; texto: string; titulos: string[]; titulosBrutos: string[] } | null => {
     if (!arquivo) return null
     const alvo = caminho(arquivo)
     for (const [c, linhas] of porArquivo) {
       if (c === alvo || c.endsWith(`/${alvo}`)) {
         const bruto = linhas.join('\n')
-        return { texto: norm(bruto), titulos: titulosDeCasosNoTexto(bruto).map(chaveDoCaso) }
+        const titulosBrutos = titulosDeCasosNoTexto(bruto)
+        return { chave: c, texto: norm(bruto), titulos: titulosBrutos.map(chaveDoCaso), titulosBrutos }
       }
     }
     return null
@@ -1739,11 +1840,32 @@ function analisarCasosDecididos(
     const alvo = caminho(arquivo)
     return [...mudados].some((c) => c === alvo || c.endsWith(`/${alvo}`))
   }
-  const faltaNoArquivo = casos.filter((c) => {
+  const faltaSemParafrase = casos.filter((c) => {
     if (c.existente) return !comLinhaMudada(c.arquivo)
     const lido = doArquivo(c.arquivo)
     return lido !== null && !lido.texto.includes(norm(c.caso)) && !casoCasaComTitulo(c.caso, lido.titulos)
   })
+  // 17/11: a paráfrase vem DEPOIS da comparação exata e só entre o que sobrou no mesmo arquivo (ver `parearCasosPorParafrase`).
+  const reconhecidos: CasoReconhecidoPorParafrase[] = []
+  const reconhecidosSet = new Set<(typeof casos)[number]>()
+  const porArquivoDoCaso = new Map<string, Array<(typeof casos)[number]>>()
+  for (const c of faltaSemParafrase) {
+    if (c.existente) continue
+    const lido = doArquivo(c.arquivo)
+    if (!lido) continue
+    porArquivoDoCaso.set(lido.chave, [...(porArquivoDoCaso.get(lido.chave) ?? []), c])
+  }
+  for (const [chave, faltas] of porArquivoDoCaso) {
+    const lido = doArquivo(chave)!
+    // Título livre = nenhum dos casos decididos para este arquivo (os que já casaram incluídos) o reconheceu pela comparação exata.
+    const doMesmoArquivo = casos.filter((c) => !c.existente && doArquivo(c.arquivo)?.chave === chave)
+    const livres = lido.titulosBrutos.filter((t) => !doMesmoArquivo.some((c) => casoCasaComTitulo(c.caso, [chaveDoCaso(t)])))
+    for (const { f, t } of parearCasosPorParafrase(faltas, livres)) {
+      reconhecidosSet.add(faltas[f]!)
+      reconhecidos.push({ caso: faltas[f]!.caso.trim(), titulo: livres[t]! })
+    }
+  }
+  const faltaNoArquivo = faltaSemParafrase.filter((c) => !reconhecidosSet.has(c))
   // 15/11 (1.4): o caso que falta no arquivo decidido mas está em OUTRO arquivo de teste do mesmo diff não foi esquecido — o dev o pôs noutro
   // lugar (R5 da REIN: "o teste decidido aponta o arquivo errado" devolveu uma fase com o código e os testes prontos). Só o que não está em
   // NENHUM arquivo do diff continua faltando.
@@ -1766,7 +1888,7 @@ function analisarCasosDecididos(
     if (achado) movidos.push({ caso: c.caso.trim(), de: c.arquivo ?? '', para: originais.get(achado) ?? achado })
     else faltam.push(c)
   }
-  return { faltam: [...new Set(faltam.map((c) => c.caso.trim()))], movidos }
+  return { faltam: [...new Set(faltam.map((c) => c.caso.trim()))], movidos, reconhecidos }
 }
 
 /** `casos_fora` que diz que NADA fica de fora ("nenhum", "todos", "o dev escreve todos") — o contrário do que o campo é. */
@@ -2408,7 +2530,7 @@ export function decidirTeste(
   )
   if (problema) problemas.push(problema)
   // O plano pediu mais casos do que a decisão traz: cada um vira outros_casos, ou o porquê de ficar fora vai em casos_fora.
-  const pedidos = casosPedidosNoPlano(fase.teste)
+  const { casos: pedidos, conferencias: conferenciasDoPlano } = lerCasosDoPlano(fase.teste)
   const decididos = 1 + (args.outros_casos?.length ?? 0)
   // 11/11 (7.4 da REIN): "casos_fora: nenhum: o dev escreve todos os casos do campo teste" passou pela trava acima com UM caso
   // decidido — e o dev recebeu "escreva SÓ este caso", parou em dúvida nas fases 1, 2 e 5 e a triagem abriu uma fase só de testes.
@@ -2600,6 +2722,10 @@ export function decidirTeste(
     semProvaDeclarada ? `Declarado sem prova executada (${semProvaDeclarada.slice(0, 160)}): entra na lista do cartão de merge, com o seu nome.` : '',
     herdados.length
       ? `Herdei ${herdados.length} ${herdados.length === 1 ? 'caso' : 'casos'} do plano que a decisão não trazia (agora em outros_casos): ${herdados.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. Para tirar algum, decida de novo com "casos_fora" dizendo quais e por quê.`
+      : '',
+    // 17/11: a conferência listada em "Casos:" não é herdada nem contada (ver `lerCasosDoPlano`); a resposta diz o que ficou de fora, para o techlead não achar que perdeu caso.
+    escreve && conferenciasDoPlano.length
+      ? `Não herdei ${conferenciasDoPlano.length} ${conferenciasDoPlano.length === 1 ? 'item' : 'itens'} do campo "teste" do plano que ${conferenciasDoPlano.length === 1 ? 'é conferência' : 'são conferência'}, não caso de teste: ${conferenciasDoPlano.map((c) => `"${c.replace(/\s+/g, ' ').slice(0, 70)}"`).join('; ')}.`
       : '',
     foraDoPlano.length ? `Arquivo fora do que o plano cita (${foraDoPlano.map((f) => `\`${f}\``).join(', ')}): "${motivoForaDoPlano.slice(0, 200)}" — o motivo vai ao dev e ao diário.` : '',
     args.situacao === 'ja-coberto'

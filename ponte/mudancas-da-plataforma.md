@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 09:30
+Campo "teste" do plano: item de conferência depois de "Casos:" ("os outros N testes seguem passando", "git diff --stat mostra só…") não vira caso: o decidir_teste não o herda nem o conta, e diz o que cortou. O julgar_fase reconhece o caso que o dev escreveu com outras palavras (título do `it(...)` do mesmo arquivo) e só avisa; caso sem título parecido continua faltando.
+
 ## 2026-11-17 04:12
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 

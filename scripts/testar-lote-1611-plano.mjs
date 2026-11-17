@@ -151,6 +151,71 @@ console.log('\n(D4) decidir_teste herda os casos do plano que a decisão não tr
   ok('4 decididos para 5 do plano, sem pareamento: recusa citando até 3 casos do plano e casos_fora, sem a conta do teto', !semPar.ok && semPar.texto.includes('não reconheci') && semPar.texto.includes('caso alfa do plano') && semPar.texto.includes('caso gama do plano') && !semPar.texto.includes('caso delta do plano') && semPar.texto.includes('e mais 2') && semPar.texto.includes('casos_fora') && !semPar.texto.includes('teto'), semPar.texto)
 }
 
+console.log('\n(17/11) conferência não é caso; paráfrase do dev vale no julgar_fase (atividade "Suíte da Api verde" da REIN)')
+{
+  // Os textos reais das duas fases recusadas na primeira chamada de julgar_fase, sem faltar teste nenhum.
+  const teste1 =
+    "Rode `php artisan test tests/Feature/RotasFechadasTest.php` — passa com 0 falhas. Casos: GET /api/v1/cep/80010000 sem token → 401; rota com where('cpf','[0-9]{11}') sem exemplo → exceção com a rota, {cpf} e o caminho do arquivo; where('cep','[0-9]{8}') → uri com 80010000; exemplo que não casa com o padrão → exceção com o padrão; parâmetro sem where → '1'; a contagem de chamadas segue > 60. git diff --stat mostra só tests/Feature/RotasFechadasTest.php."
+  const teste2 =
+    "Rode `php artisan test --filter=OsFiltroPorAtividade` — 0 falhas, e a saída lista o 'recorta como o relatório' duas vezes (dia 17/10 e dia 17/11). Casos: em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas; em 17/11/2026 contadas = 4 com as mesmas igualdades; os outros 22 testes seguem passando. git diff --stat mostra só tests/Feature/OsFiltroPorAtividadeTest.php."
+  const c1 = T.lerCasosDoPlano(teste1)
+  ok('fase 1: o "git diff --stat" colado no fim do último caso é cortado: o caso vira "a contagem de chamadas segue > 60"', c1.casos.length === 6 && c1.casos[5] === 'a contagem de chamadas segue > 60' && c1.conferencias.length === 1 && c1.conferencias[0].startsWith('git diff --stat'), JSON.stringify(c1))
+  ok('...e casosPedidosNoPlano (o número de casos pedidos de toda a plataforma) é o mesmo', T.casosPedidosNoPlano(teste1).length === 6)
+  const c2 = T.lerCasosDoPlano(teste2)
+  ok('fase 2: "os outros 22 testes seguem passando. git diff --stat …" não é caso: sobram os 2 de verdade', c2.casos.length === 2 && c2.casos[1] === 'em 17/11/2026 contadas = 4 com as mesmas igualdades' && c2.conferencias.length === 1, JSON.stringify(c2))
+  ok('"os demais testes continuam verdes", "a suíte segue verde" e "nenhum outro arquivo muda" também são conferência', ['os demais testes continuam verdes', 'a suíte segue verde', 'nenhum outro arquivo muda'].every((f) => T.lerCasosDoPlano(`Casos: a entrada x dá y; ${f}. Passou: verde`).conferencias.length === 1))
+  ok('guarda: caso de verdade que cita git ou testes no meio continua caso', ['o comando git log falha sem repositório → mensagem em português', 'rodar git diff --stat no pacote → lista só o arquivo novo', 'os outros testes seguem passando quando a coluna é nula → 200'].every((cs) => { const r = T.lerCasosDoPlano(`Casos: ${cs}; segundo caso qualquer do plano. Passou: verde`); return r.casos.length === 2 && r.casos[0] === cs && !r.conferencias.length }))
+
+  // decidir_teste: a conferência não é herdada nem contada; a resposta diz o que cortou, junto do "Herdei".
+  const dec2 = { numero: 1, arquivo: 'tests/Feature/OsFiltroPorAtividadeTest.php', caso: 'em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', situacao: 'novo', redundancia: 'o arquivo atual depende do relógio real e não trava a data' }
+  const at2 = atividadeComRepo('conferencia', [fasePendente(1, teste2)])
+  writeFileSync(join(at2.repo, 'tests', 'Pest.php'), '<?php\n')
+  const r2 = decidir(at2, dec2)
+  const g2 = at2.ler().fases[0].testeDecidido
+  ok('decidir_teste na fase 2: herda só o caso de 17/11, não a conferência', r2.ok && g2.outros?.length === 1 && g2.outros[0].caso.startsWith('em 17/11/2026') && r2.texto.includes('Herdei 1 caso'), r2.texto)
+  ok('...e a resposta diz que não herdou 1 item de conferência (qual)', r2.texto.includes('Não herdei 1 item') && r2.texto.includes('os outros 22 testes seguem passando'), r2.texto)
+  const at1 = atividadeComRepo('conferencia-1', [fasePendente(1, teste1)])
+  writeFileSync(join(at1.repo, 'tests', 'Pest.php'), '<?php\n')
+  const r1 = decidir(at1, { numero: 1, arquivo: 'tests/Feature/RotasFechadasTest.php', caso: 'rotas com where de formato usam exemplo por nome do parâmetro', situacao: 'novo', redundancia: 'o arquivo atual varre as rotas sem token e não trava o exemplo por formato' })
+  const g1 = at1.ler().fases[0].testeDecidido
+  ok('decidir_teste na fase 1: o último herdado é "a contagem de chamadas segue > 60", sem o git diff', r1.ok && g1.outros.at(-1).caso === 'a contagem de chamadas segue > 60' && !g1.outros.some((o) => /git diff/.test(o.caso)), JSON.stringify(g1?.outros))
+  ok('decidir_teste sem conferência no plano não diz "Não herdei"', !decidir(atividadeComRepo('sem-conf', [fasePendente(1, 'Rode `npm test`. Casos: caso um do plano; caso dois do plano. Passou: verde')]), { numero: 1, arquivo: 'src/b.test.ts', caso: 'caso um', situacao: 'novo', redundancia: 'o a.test.ts não cobre o caso um' }).texto.includes('Não herdei'))
+
+  // julgar_fase: os títulos do diff real da fase 1 e os 6 casos decididos (1 do techlead + 5 herdados, a conferência ainda colada no último, como estava gravado).
+  const diffDe = (arquivo, titulos) => `diff --git a/${arquivo} b/${arquivo}\n--- a/${arquivo}\n+++ b/${arquivo}\n@@ -1,1 +1,${titulos.length * 3} @@\n${titulos.map((t) => `+it('${t}', function () {\n+    expect(1)->toBe(1);\n+});`).join('\n')}\n`
+  const ARQ = 'tests/Feature/RotasFechadasTest.php'
+  const titulos1 = ['rotas com where de formato usam exemplo por nome do parâmetro', 'where de formato com exemplo cadastrado monta a uri com o valor', 'exemplo que não casa com o padrão → exceção com o padrão', 'parâmetro sem where continua com o valor 1', 'a contagem de chamadas segue > 60']
+  const decididos1 = ['rotas com where de formato usam exemplo por nome do parâmetro', 'GET /api/v1/cep/80010000 sem token → 401', "where('cep','[0-9]{8}') → uri com 80010000", 'exemplo que não casa com o padrão → exceção com o padrão', "parâmetro sem where → '1'", 'a contagem de chamadas segue > 60. git diff --stat mostra só tests/Feature/RotasFechadasTest.php']
+  const dec = (casos, arquivo = ARQ) => ({ situacao: 'estendido', arquivo, caso: casos[0], outros: casos.slice(1).map((caso) => ({ arquivo, caso })) })
+  const d1 = diffDe(ARQ, titulos1)
+  const falta1 = T.casosDecididosForaDoDiff(dec(decididos1), d1)
+  ok('fase 1 (dados reais): só "GET /api/v1/cep/80010000 sem token → 401" continua faltando', falta1.length === 1 && falta1[0] === 'GET /api/v1/cep/80010000 sem token → 401', JSON.stringify(falta1))
+  const rec1 = T.casosReconhecidosPorParafrase(dec(decididos1), d1)
+  ok('...e os dois de paráfrase vêm como reconhecidos, com o título do dev', rec1.length === 2 && rec1.some((r) => r.caso.startsWith("where('cep'") && r.titulo === 'where de formato com exemplo cadastrado monta a uri com o valor') && rec1.some((r) => r.caso.startsWith('parâmetro sem where') && r.titulo === 'parâmetro sem where continua com o valor 1'), JSON.stringify(rec1))
+  ok('sem diff do arquivo ou com a comparação exata: nada reconhecido por paráfrase', !T.casosReconhecidosPorParafrase(dec(titulos1), d1).length && !T.casosReconhecidosPorParafrase(dec(decididos1), null).length)
+
+  // Fase 2: o caso "2 contadas" aparece nos títulos reais; a conferência já não chega à decisão.
+  const ARQ2 = 'tests/Feature/OsFiltroPorAtividadeTest.php'
+  const d2 = diffDe(ARQ2, ['em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', 'em 17/11/2026 contadas = 4 com as mesmas igualdades'])
+  ok('fase 2: os casos decididos sem a conferência não faltam em nada', !T.casosDecididosForaDoDiff(dec(['em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', 'em 17/11/2026 contadas = 4 com as mesmas igualdades'], ARQ2), d2).length)
+
+  // Guardas contra afrouxar: 5 casos para 4 títulos deixam pelo menos 1 faltando; sem palavra em comum, o caso falta mesmo com título livre.
+  const cinco = ['grava o cliente com cpf válido', 'recusa o cliente com cpf inválido', 'avisa o cliente com cpf repetido', 'lista os clientes por nome', 'apaga o cliente sem endereço']
+  const quatroTitulos = ['grava o cliente com cpf válido e máscara', 'recusa cliente com cpf inválido na tela', 'avisa cliente com cpf repetido no cadastro', 'lista clientes por nome na busca']
+  const dQ = diffDe('tests/ClienteTest.php', quatroTitulos)
+  const fQ = T.casosDecididosForaDoDiff(dec(cinco, 'tests/ClienteTest.php'), dQ)
+  ok('5 casos e 4 títulos acrescentados: 1 continua faltando (os outros casam, por texto ou paráfrase)', fQ.length === 1 && fQ[0] === 'apaga o cliente sem endereço' && T.casosReconhecidosPorParafrase(dec(cinco, 'tests/ClienteTest.php'), dQ).every((r) => r.caso !== 'apaga o cliente sem endereço'), JSON.stringify(fQ))
+  const dLivre = diffDe('tests/ClienteTest.php', ['exporta o relatório mensal em planilha'])
+  ok('caso sem nenhuma palavra em comum com o título livre continua faltando', T.casosDecididosForaDoDiff(dec(['bloqueia o login depois de três tentativas'], 'tests/ClienteTest.php'), dLivre).join() === 'bloqueia o login depois de três tentativas')
+  ok('uma palavra só em comum não basta', T.casosDecididosForaDoDiff(dec(['bloqueia o login depois de três tentativas'], 'tests/ClienteTest.php'), diffDe('tests/ClienteTest.php', ['mostra o login na tela'])).length === 1)
+  // Título que um caso já casou pela comparação exata não serve a outro caso.
+  const dUsado = diffDe('tests/ClienteTest.php', ['grava o cliente com cpf válido'])
+  ok('título já usado por um caso não serve a outro', T.casosDecididosForaDoDiff(dec(['grava o cliente com cpf válido', 'grava o cliente com cpf válido e máscara no campo'], 'tests/ClienteTest.php'), dUsado).length <= 1 && T.casosReconhecidosPorParafrase(dec(['grava o cliente com cpf válido', 'grava o cliente com cpf válido e máscara no campo'], 'tests/ClienteTest.php'), dUsado).length === 0)
+  // A fiação do julgar_fase: o aviso sai na resposta de sucesso, no mesmo caminho do aviso do caso movido.
+  const fonteTL = readFileSync('src/main/agentes/ferramentas-techlead.ts', 'utf8')
+  ok('julgar_fase: aviso "foi reconhecido no diff como" levado até a resposta de sucesso', /casosReconhecidosPorParafrase\(fase\.testeDecidido, diffDaFase\)/.test(fonteTL) && /foi reconhecido no diff como/.test(fonteTL) && /partes\.push\(`Aviso: \$\{avisoDaParafrase\}\.`\)/.test(fonteTL))
+}
+
 const PE = await empacotar('src/main/agentes/prova-executada.ts', 'prova-executada.mjs')
 const AT = await empacotar('src/main/agentes/atravessa-o-sistema.ts', 'atravessa.mjs')
 
