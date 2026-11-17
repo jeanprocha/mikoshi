@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:28
+`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira que ainda roda segue em segundo plano ("ainda está rodando" na nota) e o resultado ("A suíte terminou: verde / vermelhos …") chega no fim do retorno da sua próxima ferramenta. Não espere por ela nem abra fase de medição; correção que comece antes de ela terminar faz o merge medir de novo.
+
 ## 2026-11-16 23:17
 Suíte inteira: a que o teto de 20 min matou NÃO tem mais veredito: a nota do review e o cartão dizem "sem veredito (cortada no teto de N min)", sem listar vermelho parcial como resultado nem pedir fase de correção. O merge não reaproveita essa medida (mede de novo); sem verde, quem decide seguir é o Jean.
 

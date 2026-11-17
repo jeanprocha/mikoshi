@@ -42,9 +42,11 @@ console.log('\n(1) suíte inteira em paralelo ao review final; medição recorta
 {
   const i = fonte.indexOf('const suitesInteiras = ')
   const r = fonte.indexOf('const r = await rodarExecutor(', i)
-  const espera = fonte.indexOf('await Promise.all(suitesInteiras)', r)
-  ok('a suíte começa ANTES do revisor e é esperada DEPOIS dele', i > 0 && r > i && espera > r && r - i < 400)
-  ok('cada medida é registrada (vale no merge por suiteJaMedida) e a nota entra nas duas respostas do review', fonte.slice(espera, espera + 400).includes('registrarSuiteMedida(m)') && (fonte.match(/\$\{notaDaSuite\}\$\{notaDasInteiras\}/g) ?? []).length === 2)
+  // 16/11 (C3): o review não espera mais a suíte; ela é lida (pronta ou ainda rodando) quando o revisor termina e registra a medida sozinha ao terminar.
+  const leitura = fonte.indexOf('const medidasInteiras = suitesInteiras.flatMap', r)
+  ok('a suíte começa ANTES do revisor e é LIDA depois dele, sem esperar', i > 0 && r > i && leitura > r && r - i < 400 && !fonte.includes('await Promise.all(suitesInteiras)'))
+  const iniciar = fonte.indexOf('export function iniciarSuitesInteiras(')
+  ok('cada medida é registrada ao terminar (vale no merge por suiteJaMedida) e a nota entra nas duas respostas do review', fonte.slice(iniciar, iniciar + 3500).includes('atividades.registrarSuiteMedida({ ...medida, iniciadaEm })') && (fonte.match(/\$\{notaDaSuite\}\$\{notaDasInteiras\}/g) ?? []).length === 2)
   ok('...só no review final com diff', fonte.includes("tipo === 'final' && !semDiffNoFinal ? iniciarSuitesInteiras(opts, atividades, a) : []"))
   const verde = F.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Web', comando: 'npm test', codigo: 0, ms: 173000, resumo: 'ok' }])
   ok('nota verde: diz o repositório e o tempo, sem pedir nada', verde.includes('Ctrle7Web: verde') && verde.includes('173 s') && !verde.includes('[corrige]'), verde)

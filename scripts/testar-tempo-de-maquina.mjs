@@ -169,5 +169,55 @@ console.log('\n(C8.3) o texto do comando pulado ou cortado diz o motivo real')
   ok('C8.3.4: o resumo que o techlead lê já distinguia ("não rodou" × "não terminou em 120 s")', /`[^`]*Os` → 0 \(antes \?, não rodou\)/.test(f.verificacao.resumo) && /Cliente` → 1 \(antes \?, não terminou em 120 s: sem veredito\)/.test(f.verificacao.resumo), f.verificacao.resumo)
 }
 
+console.log('\n(C3) o review não fica parado esperando a suíte')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta-c3.mjs')
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c3.mjs')
+  const registradas = []
+  const eventos = []
+  const atividades = { obterAtiva: () => ({ slug: 'c3', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradas.push(m) }
+  const opts = { emitir: (e) => eventos.push(e) }
+  const ativ = { slug: 'c3' }
+  const repos = [{ nome: 'Ctrle7Api', comando: 'php artisan test', pasta: '/p' }]
+  const medidaDe = (codigo, saida = 'ok') => ({ saida, codigo, ms: 7000, iniciadaEm: '2026-11-16T23:25:10.000Z', compartilhada: false })
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
+
+  // 1) o revisor termina ANTES da suíte: a ferramenta lê `medida === null` e devolve sem esperar, dizendo que ela ainda roda
+  let terminar
+  const demorada = () => new Promise((r) => (terminar = () => r(medidaDe(1, '  FAILED  Tests\\Feature\\XTest > it faz y\n  Tests:    1 failed, 9 passed'))))
+  const emCurso = A.iniciarSuitesInteiras(opts, atividades, ativ, { repos, rodar: demorada })
+  const t0 = Date.now()
+  const aindaRodando = emCurso.filter((s) => !s.medida)
+  ok('C3.1: a suíte ainda roda quando o revisor termina: sem medida, e a leitura é imediata (nada para esperar)', aindaRodando.length === 1 && Date.now() - t0 < 100 && registradas.length === 0)
+  const nota = FE.notaDasSuitesInteiras([], aindaRodando.map((s) => ({ repositorio: s.repositorio, comando: s.comando, comecouEm: s.comecouEm, tetoMin: 20 })))
+  ok('C3.2: a nota diz "ainda está rodando", que o resultado chega no retorno da próxima ferramenta e que não é para abrir fase de medição', /ainda está rodando/.test(nota) && /PRÓXIMA ferramenta/.test(nota) && /fase de medição/.test(nota) && !/saiu|verde/.test(nota.replace(/"A suíte terminou: verde \/ vermelhos …"/, '')), nota)
+  ok('C3.3: com a suíte rodando a trava "Suíte: não rodada → fase de medição" não dispara (a medida ainda não foi gravada)', FE.suiteDoReviewPendente({ fases: [], pendencias: [], suiteDoReview: { estado: 'nao-rodada', texto: 'não rodada', em: 'x' }, suitesMedidas: [] }, 'pendente-ou-ok', undefined, { suiteEmSegundoPlano: true }) === null)
+  for (const s of aindaRodando) s.anunciada = true // o que o handler faz ao devolver
+  terminar()
+  await esperar(20)
+  ok('C3.4: a suíte termina DEPOIS: a medida é registrada sozinha, pela hora de início, com o evento marcado depoisDoReview', registradas.length === 1 && registradas[0].iniciadaEm === '2026-11-16T23:25:10.000Z' && registradas[0].codigo === 1 && eventos.some((e) => e.event === 'suite-medida' && e.depoisDoReview === true && e.emParaleloAoReview === true), JSON.stringify(eventos))
+  const avisos = A.avisosPendentesDaSuite('c3')
+  ok('C3.5: ...e o aviso "a suíte terminou: vermelhos X" fica para o retorno da próxima ferramenta', avisos.length === 1 && /A suíte inteira de Ctrle7Api terminou/.test(avisos[0]) && /vermelhos pelo nome/.test(avisos[0]) && /XTest/.test(avisos[0]), JSON.stringify(avisos))
+  ok('C3.6: o aviso da suíte verde e o da cortada no teto', /terminou \(7 s\): verde/.test(FE.avisoDaSuiteQueTerminou({ repositorio: 'Ctrle7Api', comando: 'c', codigo: 0, ms: 7000 })) && /sem veredito/.test(FE.avisoDaSuiteQueTerminou({ repositorio: 'Ctrle7Api', comando: 'c', codigo: 1, ms: 1200296, semVeredito: true, tetoMin: 20 })))
+
+  // 2) a suíte termina ANTES do revisor: igual a hoje (a medida vai na nota, nenhum aviso depois)
+  registradas.length = 0
+  eventos.length = 0
+  const atividades2 = { obterAtiva: () => ({ slug: 'c3-antes', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradas.push(m) }
+  const rapida = A.iniciarSuitesInteiras(opts, atividades2, { slug: 'c3-antes' }, { repos, rodar: async () => medidaDe(0) })
+  await esperar(20)
+  const prontas = rapida.flatMap((s) => (s.medida ? [s.medida] : []))
+  const nota2 = FE.notaDasSuitesInteiras(prontas, [])
+  ok('C3.7: suíte pronta antes do revisor: medida registrada, nota "verde" como hoje, sem "ainda rodando" e sem aviso depois', prontas.length === 1 && registradas.length === 1 && /verde/.test(nota2) && !/ainda está rodando/.test(nota2) && A.avisosPendentesDaSuite('c3-antes').length === 0 && !eventos.some((e) => e.depoisDoReview), nota2)
+  ok('C3.8: as duas coisas juntas (uma pronta, uma rodando) saem na mesma nota', /verde/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])) && /Ctrle7Web: a suíte inteira ainda está rodando/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])))
+
+  // A fiação do handler e do ponto de entrega.
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C3.9: a fiação: o handler de revisar_mudanca não espera mais a suíte (nenhum await Promise.all(suitesInteiras)) e anuncia a que ainda roda', !/await Promise\.all\(suitesInteiras\)/.test(fonte) && fonte.includes('s.anunciada = true') && fonte.includes('notaDasSuitesInteiras(medidasInteiras, aindaRodando)'))
+  ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(a\.slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(a\.slug\) \?\? \[\]\), fim\]\)/.test(fonte))
+  const descricoes = readFileSync('src/main/agentes/descricoes.ts', 'utf8')
+  ok('C3.11: a descrição de revisar_mudanca e o pedido ao revisor não prometem mais a suíte junto do veredito', descricoes.includes('SUÍTE INTEIRA EM SEGUNDO PLANO') && /devolve quando o REVISOR termina/.test(descricoes) && !readFileSync('src/main/agentes/ferramentas-fechamento.ts', 'utf8').includes('entra no veredito quando ela terminar'))
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)
