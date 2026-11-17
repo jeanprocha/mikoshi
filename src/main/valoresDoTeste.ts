@@ -85,9 +85,17 @@ export function valoresParaConferir(fase: {
   instrucao?: string
   instrucaoDoPlano?: string
   medicao?: boolean
+  documentacao?: boolean
+  so_comentario?: boolean
+  tipo?: string
   testeDecidido?: { situacao?: string }
 }): string[] {
   if (fase.medicao || fase.testeDecidido?.situacao === 'sem-teste') return []
+  // 17/11 (REIN, decisões da 22460): fase de documentação, de só-comentário e de ambiente não têm suíte (são as mesmas que não
+  // passam pelo `decidir_teste`). O "teste" delas é `git diff` e `grep`, e as datas dos nomes dos arquivos
+  // (`2026-11-17-…md`) saíam como valores a cobrir: o dev foi mandado "escrever os casos que faltam na suíte" e parou em
+  // DÚVIDA nas duas fases.
+  if (fase.documentacao || fase.so_comentario || fase.tipo === 'ambiente') return []
   return valoresCitadosNoTeste(textoParaValores(fase.teste ?? '', fase.instrucaoDoPlano ?? fase.instrucao ?? ''))
 }
 

@@ -22,7 +22,7 @@ import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
 import { ehDuvidaDoDev, type ImpassePersistido } from './agentes/impasse'
 import { lembrarVermelhosAceitos, vermelhosAceitos } from './vermelhosDaSuite'
 import { ambientesForaDaBase, limparAmbienteForaDaBase, marcarAmbienteForaDaBase, type AmbienteForaDaBase } from './ambientesForaDaBase'
-import { ehDocumentacao, mudancaDeCodigoDesdeOFinal } from './agentes/documentacao'
+import { ehDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDaFormaDoStatusDaAdr } from './agentes/documentacao'
 import { recusaDeSqlSemSchema, tabelasSemSchemaConsultado } from './sqlSchema'
 import { lerAmbientes } from './ambientes'
 import { dataBrasilia, diaMesBrasilia, horaBrasilia } from './horaBrasilia'
@@ -3550,6 +3550,9 @@ export class AtividadeService {
       if (!f.documentacao && faseMexeNoServidor(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
+      // 17/11: a forma do `Status:` que a guarda das ADRs recusaria ao dev é recusada aqui, no plano.
+      const statusDaAdr = recusaDaFormaDoStatusDaAdr(`fase ${i + 1}`, f)
+      if (statusDaAdr) return { ok: false, mensagem: statusDaAdr }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
       if (semAutor) return { ok: false, mensagem: semAutor }
     }
@@ -4153,6 +4156,8 @@ export class AtividadeService {
       if (!f.tipo && !f.documentacao && !f.so_comentario && faseMexeNoServidor(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
+      const statusDaAdr = recusaDaFormaDoStatusDaAdr(`fase acrescentada ${i + 1}`, f)
+      if (statusDaAdr) return { ok: false, mensagem: statusDaAdr }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])
       if (semAutor) return { ok: false, mensagem: semAutor }
       // PENDENCIAS-V3 1.29 (BD): o mesmo que em `definirFases` — SQL em tabela sem schema consultado não vira fase.

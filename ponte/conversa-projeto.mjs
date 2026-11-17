@@ -22,9 +22,9 @@
  * `criarConversa` recebe o `query` do SDK injetado, para o teste seco (`scripts/testar-conversa-projeto.mjs`) rodar
  * sem rede e sem modelo. `main()` só roda quando o módulo é o programa (como `vigia.mjs`).
  */
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join, resolve, sep } from 'path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'path'
 import { garantirMemoria, linhasDoIndice, pastaDaMemoria, registrarHistorico, TETO_DO_INDICE } from './memoria-do-projeto.mjs'
 
 export const PREFIXO = 'cp-'
@@ -280,7 +280,9 @@ const BLOCO_DE_DECIDIR = [
   '- Recomende uma coisa só, com o custo de errar. Até 160 palavras ACIMA do `## Como conferi` (ele não conta); o detalhe vai para um arquivo seu, e você diz onde está.',
   // 12/11 (7.6b): o teste05 com CADASTROCNPJ=1 foi achado no chat da 7.6a e o da 7.6b aprovou uma SPEC que dependia do contrário.
   // 15/11: os fatos de ambiente moram na memória do projeto (`pasta/memoria`), onde o `MEMORY.md` já entra no contexto; o bloco maior (`blocoDeMemoria`) é só do projeto e do principal, por falta de espaço na atividade.
-  '- Memória do projeto em `~/claude/<apelido>/memoria/` (o `MEMORY.md` já está no contexto): antes de avaliar um cartão, leia `task.md` e `pendencia.md` e atualize-os quando a conversa os mudar; o fato que você MEDIU e outra atividade vai precisar vira nota lá, com data e fonte.',
+  // 17/11: gravar ali com `cat >> arquivo <<'FIM'` ou com Edit/Write passa sem cartão (`gravacaoNaMemoria`); outra forma pede permissão e para o chat.
+  // A dica cabe em 19 caracteres porque o contrato da atividade está a 3 do teto (as regras do cartão não se encurtam para dar lugar a ela).
+  '- Memória do projeto em `~/claude/<apelido>/memoria/` (o `MEMORY.md` já está no contexto): antes de avaliar um cartão, leia `task.md` e `pendencia.md` e atualize-os (Edit ou `cat >>`) quando a conversa os mudar; o fato que você MEDIU e outra atividade vai precisar vira nota lá, com data e fonte.',
   // 12/11: cartões de SPEC e plano sem risco custaram ~US$ 1,2 em turnos que só disseram "aprovar sem comentário".
   // 15/11 (E5): a regra de leitura da abertura da atividade veio para cá.
   '- Cartão de SPEC ou de plano: leia a SPEC/o plano e só o que um ponto dele pede conferir, cada arquivo uma vez e inteiro (o que entra na conversa é relido); no máximo 6 leituras. Sem ponto que mude a decisão: "Aprovar sem comentário", em duas linhas.'
@@ -419,8 +421,9 @@ export function acrescimoDoPrompt({ tipo = 'projeto', apelido, nome, pasta, home
   ]
   if (ehMikoshi) {
     const repo = tipo === 'principal' ? `${join(home, 'projetos', 'mikoshi')}` : 'deste repositório'
+    // 17/11: saiu "com backup e md5" (descrição do que a receita faz, não regra) para a dica da memória caber no teto da atividade.
     linhas.push(
-      `${tipo === 'principal' ? 'O projeto Mikoshi é a própria plataforma' : 'Este projeto é a própria plataforma'}. A ponte VIVA é \`${join(home, 'mikoshi-ponte')}\` e a web viva é \`${join(home, 'mikoshi-web')}\` (o PC do Jean a implanta, não você). A ponte se implanta pela receita \`scripts/implantar-ponte.sh\` ${tipo === 'principal' ? `do clone em \`${repo}\`` : repo}, com backup e md5, só com o ok do Jean (pergunte antes).`
+      `${tipo === 'principal' ? 'O projeto Mikoshi é a própria plataforma' : 'Este projeto é a própria plataforma'}. A ponte VIVA é \`${join(home, 'mikoshi-ponte')}\` e a web viva é \`${join(home, 'mikoshi-web')}\` (o PC do Jean a implanta, não você). A ponte se implanta pela receita \`scripts/implantar-ponte.sh\` ${tipo === 'principal' ? `do clone em \`${repo}\`` : repo}, só com o ok do Jean (pergunte antes).`
     )
   }
   const texto = linhas.join('\n\n')
@@ -451,6 +454,75 @@ export function chaveDeLembranca(toolName, input, raiz) {
   return toolName
 }
 
+
+const CAMINHO_SIMPLES = String.raw`(?:'([^'\n]+)'|"([^"\n$\`\\]+)"|([^\s'"<>|;&$\`(){}*?\[\]\\]+))`
+const CAT_PARA_ARQUIVO = new RegExp(String.raw`^\s*cat\s*>>?\s*${CAMINHO_SIMPLES}\s*<<\s*(['"]?)(\w+)\4[ \t]*\n([\s\S]*)\n\5\s*$`)
+const CAT_DO_HEREDOC = new RegExp(String.raw`^\s*cat\s*<<\s*(['"]?)(\w+)\1\s*>>?\s*${CAMINHO_SIMPLES}[ \t]*\n([\s\S]*)\n\2\s*$`)
+
+/**
+ * 17/11 (pedido do Jean): gravar na memória do projeto não pede cartão. O contrato do chat manda manter `task.md`, `pendencia.md` e as
+ * notas vivas, a pasta `~/claude/<apelido>/memoria` é um atalho para `~/.claude/projects/<cwd>/memory`, e o Claude Code trata o que
+ * mora em `~/.claude` como arquivo sensível: todo `cat >> …/memoria/pendencia.md` virava cartão. O cartão mora na coluna do chat, o
+ * Jean não o via, o chat ficou parado 27 min numa atividade e 7 min na seguinte, e o cartão da atividade saiu sem a recomendação.
+ *
+ * Devolve o arquivo quando a chamada SÓ grava texto num `.md` de uma das `memorias` (`null` em qualquer outro caso, e aí o cartão
+ * segue como sempre). A regra é estreita de propósito, porque dispensa uma pergunta do Claude Code:
+ *  - `Write`, `Edit` e `MultiEdit` com o alvo lá dentro;
+ *  - `Bash` só na forma `cat >> arquivo <<'FIM' … FIM` (ou `cat <<'FIM' >> arquivo`), UM comando, com o delimitador entre aspas
+ *    ou, sem elas, com um corpo sem `$`, crase nem barra invertida (nada no corpo é expandido nem executado), e nenhuma linha do
+ *    corpo igual ao delimitador (o que viesse depois dela seria comando);
+ *  - o alvo é conferido pelo caminho REAL da pasta (o atalho resolvido), e o próprio arquivo não pode ser um atalho para fora;
+ *  - se o SDK disse qual caminho barrou (`blockedPath`, o arquivo ou a pasta), ele também tem de estar na memória.
+ * `real` e `ehAtalho` são injetáveis para o teste seco.
+ */
+export function gravacaoNaMemoria(toolName, input, { memorias = [], home = homedir(), blockedPath = null, real = realpathSync, ehAtalho = (c) => lstatSync(c).isSymbolicLink() } = {}) {
+  const reais = []
+  for (const m of memorias) {
+    try {
+      reais.push(real(m))
+    } catch {
+      // a memória ainda não existe: nada a liberar nela
+    }
+  }
+  if (!reais.length) return null
+  const naMemoria = (caminho) => {
+    if (typeof caminho !== 'string' || !caminho || caminho.includes('\0')) return null
+    const abs = resolve(caminho.startsWith('~/') ? join(home, caminho.slice(2)) : caminho)
+    if (!isAbsolute(caminho) && !caminho.startsWith('~/')) return null // caminho relativo depende da pasta do momento: fica com o cartão
+    if (!/\.md$/i.test(abs)) return null
+    try {
+      const pasta = real(dirname(abs))
+      if (!reais.some((r) => pasta === r || pasta.startsWith(r + sep))) return null
+      if (existsSync(abs) && ehAtalho(abs)) return null
+    } catch {
+      return null // pasta que não existe, ou que não deu para resolver
+    }
+    return abs
+  }
+  // O caminho que o SDK disse ter barrado pode ser o arquivo ou a pasta dele: vale estar na memória, pelo caminho real.
+  const barradoNaMemoria = (caminho) => {
+    try {
+      const abs = resolve(caminho)
+      const r = existsSync(abs) ? real(abs) : join(real(dirname(abs)), basename(abs))
+      return reais.some((m) => r === m || r.startsWith(m + sep))
+    } catch {
+      return false
+    }
+  }
+  if (typeof blockedPath === 'string' && blockedPath && !barradoNaMemoria(blockedPath)) return null
+  if (toolName === 'Write' || toolName === 'Edit' || toolName === 'MultiEdit') return naMemoria(input?.file_path)
+  if (toolName !== 'Bash' || typeof input?.command !== 'string') return null
+  const a = CAT_PARA_ARQUIVO.exec(input.command)
+  const b = a ? null : CAT_DO_HEREDOC.exec(input.command)
+  const alvo = a ? (a[1] ?? a[2] ?? a[3]) : b ? (b[3] ?? b[4] ?? b[5]) : null
+  const delimitador = a ? a[5] : b ? b[2] : null
+  const corpo = a ? a[6] : b ? b[6] : null
+  if (!alvo || !delimitador || corpo === null) return null
+  const comAspas = !!(a ? a[4] : b[1])
+  if (!comAspas && /[$`\\]/.test(corpo)) return null
+  if (corpo.split('\n').some((l) => l.trim() === delimitador)) return null
+  return naMemoria(alvo)
+}
 
 /** O que a resposta do cartão quis dizer: `permitir`, `lembrar` (permitir e lembrar) ou `negar`. */
 export function lerRespostaDoCartao(resposta) {
@@ -773,6 +845,14 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
 
   // ----- a permissão: a do Claude Code -----------------------------------------------------------------------------------
   /**
+   * As pastas de memória em que esta conversa grava sem cartão: a do próprio projeto (pelo atalho e pelo caminho que o Claude Code usa)
+   * e, no chat principal, a de cada projeto do cadastro lido na subida (o contrato dele manda escrever lá).
+   */
+  function memoriasLiberadas() {
+    if (CASA_DO_PROJETO) return [join(CASA_DO_PROJETO, 'memoria'), PASTA_DA_MEMORIA]
+    return (eu.projetos ?? []).map((p) => join(home, 'claude', p.apelido, 'memoria'))
+  }
+  /**
    * O Claude Code (modo `auto`) decide sozinho o que é seguro e só chama isto quando quer perguntar. A pergunta vira cartão com
    * o que ele mesmo disse (`title`, `decisionReason`); "lembrar" devolve as sugestões dele (`updatedPermissions`, valem na sessão)
    * e guarda a chave aqui, para não perguntar de novo nesta conversa. `AskUserQuestion` é a pergunta do Claude, também cartão.
@@ -783,6 +863,11 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
     const resumo = resumoDaChamada(toolName, input)
     if (lembradas.has(chaveL)) {
       emitir({ event: 'permissao-decidida', toolName, acao: 'liberar', motivo: 'o Jean mandou lembrar nesta conversa', por: 'lembrado', resumo })
+      return { behavior: 'allow', updatedInput: input }
+    }
+    // 17/11: a gravação na memória do projeto passa sem cartão (regra estreita em `gravacaoNaMemoria`); fica o registro do que passou.
+    if (gravacaoNaMemoria(toolName, input, { memorias: memoriasLiberadas(), home, blockedPath: opcoes.blockedPath })) {
+      emitir({ event: 'permissao-decidida', toolName, acao: 'liberar', motivo: 'gravação na memória do projeto', por: 'memoria', resumo })
       return { behavior: 'allow', updatedInput: input }
     }
     const titulo = typeof opcoes.title === 'string' && opcoes.title.trim() ? opcoes.title.trim() : `O Claude quer usar ${toolName}`

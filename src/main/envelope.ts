@@ -358,8 +358,11 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boo
   // dentro de `/etc/passwd`, de `chown.log` e de `/proc/mounts`, e era por isso
   // que `cat /etc/passwd` estacionava pela regra de usuários em vez da regra de
   // caminho: negação certa pelo motivo errado ensina a sessão a coisa errada.
+  // 17/11 (REIN, decisões da 22460): `\b` do JavaScript só conhece letra sem acento, e `\bsu\b` casava o "su" de "suíte": um
+  // `echo "== suíte de testes"` e um `git commit -m "ajusta a suíte"` caíam neste piso. A borda de `su`, `sudo` e `doas` agora
+  // conta letra acentuada como letra (varridas as 1.478 palavras acentuadas dos textos deste repositório: só "suíte(s)" batia).
   {
-    re: /\b(?:sudo|doas|su)\b|\bsystemctl\b|\bservice\s+\S+\s+(?:start|stop|restart|reload|status)\b|\b(?:apt|apt-get|aptitude|dnf|yum|pacman|zypper|snap|dpkg|rpm|brew)\b|\b(?:useradd|usermod|userdel|adduser|deluser|groupadd|visudo)\b|\bsshd\b|\b(?:shutdown|reboot|halt|poweroff)\b|\b(?:mkfs|fdisk|parted|iptables|ufw)\b/i,
+    re: /(?<![\p{L}\p{N}_])(?:sudo|doas|su)(?![\p{L}\p{N}_])|\bsystemctl\b|\bservice\s+\S+\s+(?:start|stop|restart|reload|status)\b|\b(?:apt|apt-get|aptitude|dnf|yum|pacman|zypper|snap|dpkg|rpm|brew)\b|\b(?:useradd|usermod|userdel|adduser|deluser|groupadd|visudo)\b|\bsshd\b|\b(?:shutdown|reboot|halt|poweroff)\b|\b(?:mkfs|fdisk|parted|iptables|ufw)\b/iu,
     motivo: 'mexe no sistema da máquina (serviços, pacotes, usuários) — piso permanente'
   },
   {
@@ -1134,7 +1137,7 @@ function avaliarPlataformaProtegida(
     }
     if (!seg.nome) continue
     // `seg.linha` não tem o encanamento, então o `>` de fora não faz o trecho parecer escrita (nem o contrário).
-    if (classificar('Bash', { command: seg.linha }).classe === 'livre') continue
+    if (classificar('Bash', { command: seg.linhaComAspas ?? seg.linha }).classe === 'livre') continue
     if (naPlataforma) return motivo(naPlataforma)
 
     const posicionais = seg.argumentos.filter((a) => !a.startsWith('-') && !/^[A-Za-z_]\w*=/.test(a))
@@ -1570,7 +1573,8 @@ function segmentoQueSoMoveCopiaOuApaga(seg: Segmento, existentes: Set<string>, r
   if (!todos.some(arquivoOuGlob) && !(acao === 'find' && todos.some(pasta))) return null
   if (acao === 'git rm' || acao === 'rm') return true
   if (acao === 'git add' || acao === 'git commit') return null
-  if (classificar('Bash', { command: seg.linha }).classe === 'livre') return null
+  // 17/11: a linha COM as aspas (`linhaComAspas`, comando.ts); sem elas o `grep 'a\|b' docs/decisoes/*.md` de depois do commit contava como escrita.
+  if (classificar('Bash', { command: seg.linhaComAspas ?? seg.linha }).classe === 'livre') return null
   return false
 }
 
@@ -1663,7 +1667,7 @@ function avaliarRegrasDosRepositorios(
       if (/^\s*cd(\s|$)/.test(seg.linha)) continue
       // 14/11 (E2): a atribuição sozinha (`F=api/v1/x.php`) não escreve nada — o valor conta onde ele é usado.
       if (!seg.nome && seg.atribuicoes.length) continue
-      const semDescritor = seg.linha.replace(/\s\d*>&\d+/g, '')
+      const semDescritor = (seg.linhaComAspas ?? seg.linha).replace(/\s\d*>&\d+/g, '')
       if (classificar('Bash', { command: semDescritor }, { gitFetch: true }).classe === 'livre' && !seg.redirecionamentos.some((r) => r.especie === 'escrita' && !PSEUDO_DISPOSITIVO.test(r.alvo))) continue
       trechosDeEscrita++
       const pasta = pastaDoTrecho[k]!.cwd

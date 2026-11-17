@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 17:26
+Custo: a perna interrompida pela troca de PAPEL (o ok de um cartão, a entrega ao fechamento) também tem o total lembrado; antes só a da troca de modelo tinha. O custo por papel da atividade das decisões da tarefa 22460 (17/11, 16:26) saiu US$ 1,67 a mais por isso (Arquiteta 1,25, techlead 0,42).
+
+## 2026-11-17 17:25
+Arquiteta: `definir_fases` e `acrescentar_fase` recusam instrução ou teste que mande pôr numa ADR `Status: aceita; superada…` (ou substituída, revogada, obsoleta). A guarda só deixa a linha virar `Status: superada por <nova>.md` ou `Status: superada em parte por <nova>.md — <trecho>`. Fase de documentação, de só-comentário e de ambiente não cobra mais do dev "casos na suíte" para valores do teste (datas de nome de arquivo).
+
+## 2026-11-17 17:24
+Todos: a palavra "suíte" num `echo` ou numa mensagem de commit não cai mais no piso "mexe no sistema da máquina" (a regra lia `su`); `su`, `sudo` e `doas` seguem barrados. A guarda das decisões não barra mais o `git add … && git commit` seguido de um `grep 'a\|b'` em `docs/decisoes/*.md` no mesmo comando; escrever numa ADR aceita segue recusado.
+
 ## 2026-11-17 14:23
 Todos: `python3 - <<'EOF'` (e `node`, `php`, `ruby`) não tem mais o código lido como shell: texto como `/ctrle7/<base>/` deixou de ser "fora da pasta"; caminho de sistema no código (`/etc`, `/var`, `/tmp`) segue conferido. `import\.meta\.env` num padrão de busca não é o `.env`. O cru aceita `git branch` para listar (`--show-current`, `-a`, `--list`). `simular_guarda` aceita `repositorio: "projeto"`.
 

@@ -276,7 +276,17 @@ console.log('\n(10) a condução de cada papel é conciliada com o custo real da
   // A fiação na ponte: lida do fonte, porque a ponte não se exercita sem o SDK.
   const ponte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
   ok('10.5: a ponte soma a estimativa da chamada, concilia no `result` e emite custo-conciliado', ponte.includes('estimadoDaChamadaUsd += custoEstimadoUsd') && ponte.includes('ajusteDaConducao(estimadoDaChamadaUsd, daChamada.custo)') && ponte.includes("event: 'custo-conciliado'"))
-  ok('10.6: a ponte diz ao medidor quando foi ela que interrompeu a perna (troca de papel, sessão nova, fim da rodada de teste)', ponte.includes('{ interrompidaDeProposito: trocouNestaPerna || abrindoSessaoNova || encerrandoRodada }'))
+  // 17/11 (noite), atividade das decisões da 22460: a marca só tinha a troca de MODELO (`trocouNestaPerna`); a troca de PAPEL, que é a de toda
+  // atividade, usa `trocaDePapel`. A Arquiteta do plano fechou em 1,253879 pela troca de papel, a perna retomada foi a 2,101362 e a conta
+  // marcou 2,10 em vez de 0,847483; o techlead, 0,58 em vez de 0,164027.
+  const marca = /custoDaChamada\([^\n]*\{ interrompidaDeProposito: ([^}]+) \}\)/.exec(ponte)?.[1] ?? ''
+  ok('10.6: a ponte diz ao medidor quando foi ela que interrompeu a perna: troca de papel, troca de modelo, sessão nova e fim da rodada de teste', ['trocaDePapel', 'trocouNestaPerna', 'abrindoSessaoNova', 'encerrandoRodada'].every((v) => new RegExp(`\\b${v}\\b`).test(marca)), marca)
+  // A marca da troca de papel é posta ANTES do `result` da perna (no `tool_result` da entrega, com o `interrupt()`), e é a mesma variável do laço.
+  ok('10.6: a troca de papel é marcada no ponto em que a ponte interrompe a query, antes do resultado da perna', /trocaDePapel = alvo\s+await queryAtual\.interrupt\(\)/.test(ponte) && ponte.indexOf('let trocaDePapel = null') < ponte.indexOf('let trocouNestaPerna = false'))
+  const real = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  const pernaDoPlano = real.custoDaChamada('s-arq-22460', 1.253879, 'error_during_execution', { interrompidaDeProposito: true })
+  const pernaRetomada = real.custoDaChamada('s-arq-22460', 2.101362, 'success')
+  ok('10.6: com a marca, a perna retomada da Arquiteta das decisões da 22460 custa 0,847483, não 2,101362', perto(pernaDoPlano.custo, 1.253879) && perto(pernaRetomada.custo, 0.847483), JSON.stringify({ pernaDoPlano, pernaRetomada }))
   ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', ponte.includes('if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd') && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
 }
 

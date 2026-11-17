@@ -808,5 +808,89 @@ console.log('\n(12) a memória do projeto na subida e a cada turno (15/11)')
   c.limpar()
 }
 
+console.log('\n(13) 17/11: gravar na memória do projeto não pede cartão (o Claude Code pergunta porque a pasta mora em ~/.claude)')
+{
+  const c = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1', outro: true })
+  const casa = join(c.home, 'claude', 'lab')
+  const real = MEM.pastaDaMemoria(c.home, c.pasta)
+  MEM.garantirMemoria({ home: c.home, cwd: c.pasta, casa, nome: 'Laboratório' })
+  const atalho = join(casa, 'memoria')
+  const memorias = [atalho, real]
+  const g = (ferramenta, input, extra = {}) => M.gravacaoNaMemoria(ferramenta, input, { memorias, home: c.home, ...extra })
+  // O comando real das duas vezes de 17/11 (o texto da pendência encurtado), com o caminho que o SDK disse ter barrado.
+  const cat = (alvo, corpo = "- 2026-11-17: antes da fase 5 da 22460, a ficha do Ctrle (`escritaSoEm: api/v1`) precisa liberar escrita fora da api/v1; o `rm -rf` daqui é só texto $(e isto também).") => `cat >> ${alvo} <<'EOF'\n${corpo}\nEOF`
+  ok('13.1: o `cat >> …/memoria/pendencia.md <<\'EOF\'` real passa, pelo atalho e com o caminho barrado que o SDK informa', g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: join(real, 'pendencia.md') }) === join(atalho, 'pendencia.md'))
+  ok('13.1: também pelo caminho de verdade, com `>` (regravar), com o heredoc antes do destino e com o alvo entre aspas', !!g('Bash', { command: cat(join(real, 'task.md')) }) && !!g('Bash', { command: `cat > ${join(atalho, 'nota-nova.md')} <<"FIM"\ntexto\nFIM` }) && !!g('Bash', { command: `cat <<'EOF' >> '${join(atalho, 'pendencia.md')}'\ntexto\nEOF` }))
+  ok('13.1: o caminho barrado pode vir como a PASTA da memória (pelo atalho ou de verdade) ou como arquivo que ainda não existe', !!g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: real }) && !!g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: atalho }) && !!g('Write', { file_path: join(atalho, 'nota-nova.md'), content: 'x' }, { blockedPath: join(real, 'nota-nova.md') }))
+  ok('13.1: delimitador sem aspas passa quando o corpo não tem `$`, crase nem barra invertida', !!g('Bash', { command: `cat >> ${join(atalho, 'pendencia.md')} <<EOF\n- 2026-11-17: texto simples, com vírgula e (parênteses).\nEOF` }))
+  ok('13.1: Write, Edit e MultiEdit com o alvo na memória passam', !!g('Write', { file_path: join(atalho, 'nota.md'), content: 'x' }) && !!g('Edit', { file_path: join(real, 'task.md'), old_string: 'a', new_string: 'b' }) && !!g('MultiEdit', { file_path: join(atalho, 'MEMORY.md'), edits: [] }))
+  const naoPassa = {
+    'comando depois do heredoc': `${cat(join(atalho, 'pendencia.md'))}\nrm -rf ${c.pasta}`,
+    'comando antes, com &&': `cd ${c.pasta} && ${cat(join(atalho, 'pendencia.md'))}`,
+    'delimitador sem aspas com $( ) no corpo (seria executado)': `cat >> ${join(atalho, 'pendencia.md')} <<EOF\n$(rm -rf ${c.pasta})\nEOF`,
+    'delimitador sem aspas com crase no corpo': `cat >> ${join(atalho, 'pendencia.md')} <<EOF\na ficha (\`escritaSoEm\`) muda\nEOF`,
+    'here-string no lugar do heredoc': `cat >> ${join(atalho, 'pendencia.md')} <<<'texto'`,
+    'linha igual ao delimitador no meio do corpo': `cat >> ${join(atalho, 'pendencia.md')} <<'EOF'\ntexto\nEOF\nrm -rf ${c.pasta}\nEOF`,
+    'destino fora da memória (a casa do projeto)': cat(join(casa, 'notas.md')),
+    'destino que sai da memória por ..': cat(join(atalho, '..', 'fora.md')),
+    'arquivo que não é .md': cat(join(atalho, 'pendencia.sh')),
+    'caminho relativo': cat('pendencia.md'),
+    'variável no caminho': cat('$HOME/claude/lab/memoria/pendencia.md'),
+    'echo com redirecionamento': `echo "x" >> ${join(atalho, 'pendencia.md')}`,
+    'tee': `echo x | tee -a ${join(atalho, 'pendencia.md')}`,
+    'dois destinos': `cat >> ${join(atalho, 'pendencia.md')} >> ${join(c.pasta, 'src', 'a.txt')} <<'EOF'\nx\nEOF`
+  }
+  const passaram = Object.entries(naoPassa).filter(([, comando]) => g('Bash', { command: comando }) !== null).map(([nome]) => nome)
+  ok(`13.2: fora da forma estreita o cartão segue (${Object.keys(naoPassa).length} variações: comando a mais, expansão, destino de fora, outro jeito de gravar)`, passaram.length === 0, passaram.join(' | '))
+  ok('13.2: Write fora da memória, em pasta que não existe, ou com o caminho barrado pelo SDK fora da memória: cartão', g('Write', { file_path: join(casa, 'x.md') }) === null && g('Write', { file_path: join(atalho, 'nao-existe', 'x.md') }) === null && g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: join(c.pasta, '.env') }) === null && g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: casa }) === null && g('Bash', { command: cat(join(atalho, 'pendencia.md')) }, { blockedPath: join(c.home, '.claude') }) === null && g('Read', { file_path: join(atalho, 'task.md') }) === null)
+  ok('13.2: arquivo da memória que é atalho para fora não passa; sem memória nenhuma, nada passa', g('Write', { file_path: join(atalho, 'task.md') }, { ehAtalho: () => true }) === null && M.gravacaoNaMemoria('Write', { file_path: join(atalho, 'task.md') }, { memorias: [join(c.home, 'claude', 'outro', 'memoria')], home: c.home }) === null && M.gravacaoNaMemoria('Write', { file_path: join(atalho, 'task.md') }, { memorias: [], home: c.home }) === null)
+
+  // A fiação: o Claude Code pergunta (passo `pede`) e a conversa da atividade responde sem cartão; outro pedido segue virando cartão.
+  const pede = { title: 'Claude wants to edit a sensitive file', decisionReason: 'resolves through a symlink … outside the allowed working directories', blockedPath: join(real, 'pendencia.md') }
+  const d = dubleDoSdk((texto) =>
+    texto.includes('anote') ? [{ ferramenta: 'Bash', input: { command: cat(join(atalho, 'pendencia.md')) }, pede }, { texto: 'anotado' }] : [{ ferramenta: 'Bash', input: { command: `echo x >> ${join(atalho, 'pendencia.md')}` }, pede }, { texto: 'fim' }]
+  )
+  const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, ...base })
+  const rodando = conv.iniciar()
+  const ev = (n) => c.eventos.filter((e) => e.event === n)
+  await ate(() => ev('conversa-aberta').length === 1)
+  c.mandar('anote a pendência')
+  await ate(() => ev('turno-fim').length === 1)
+  const liberada = ev('permissao-decidida')[0]
+  ok('13.3: na conversa da atividade o pedido do Claude Code é respondido sem cartão, com o registro `por: memoria`', d.estado.decisoes[0]?.ok === true && d.estado.decisoes[0].via === 'canUseTool' && ev('pergunta').length === 0 && ev('permissao-pedida').length === 0 && liberada?.acao === 'liberar' && liberada.por === 'memoria', JSON.stringify({ decisoes: d.estado.decisoes, liberada }))
+  c.mandar('grave de outro jeito')
+  await ate(() => c.temPergunta())
+  ok('13.3: gravar de outro jeito na mesma pasta segue pedindo o cartão de permissão', c.temPergunta() && c.lerPergunta().natureza === 'permissao' && ev('permissao-pedida').length === 1)
+  c.responder('Negar')
+  await ate(() => ev('turno-fim').length === 2)
+  await conv.parar()
+  await rodando
+
+  // O principal grava na memória de um projeto cadastrado; pasta de memória de projeto que não está no cadastro não vale.
+  const dp = dubleDoSdk((texto) => [{ ferramenta: 'Bash', input: { command: cat(join(texto.includes('fantasma') ? join(c.home, 'claude', 'fantasma', 'memoria') : atalho, 'pendencia.md')) }, pede: { title: 't' } }, { texto: 'ok' }])
+  mkdirSync(join(c.home, 'claude', 'fantasma', 'memoria'), { recursive: true })
+  const eventosP = []
+  const convP = M.criarConversa({ home: c.home, apelido: 'principal', query: dp.query, emitir: (e) => eventosP.push(e), ...base })
+  const rodandoP = convP.iniciar()
+  await ate(() => eventosP.some((e) => e.event === 'conversa-aberta'))
+  mkdirSync(join(c.home, 'mikoshi-ponte', 'conversas', 'principal'), { recursive: true })
+  const mandarP = (texto) => appendFileSync(join(c.home, 'mikoshi-ponte', 'conversas', 'principal', 'entrada.jsonl'), `${JSON.stringify({ em: new Date().toISOString(), texto })}\n`, 'utf8')
+  mandarP('anote no lab')
+  await ate(() => eventosP.some((e) => e.event === 'turno-fim'))
+  ok('13.4: o chat principal grava na memória de um projeto cadastrado sem cartão', eventosP.some((e) => e.event === 'permissao-decidida' && e.por === 'memoria') && !eventosP.some((e) => e.event === 'pergunta'), JSON.stringify(eventosP.filter((e) => /permissao|pergunta/.test(e.event))))
+  mandarP('anote no fantasma')
+  await ate(() => eventosP.some((e) => e.event === 'pergunta'))
+  ok('13.4: pasta `memoria` de um apelido que não está no cadastro de projetos pede cartão', eventosP.filter((e) => e.event === 'pergunta').length === 1)
+  // o cartão é respondido antes de parar: a conversa não fecha com pergunta aberta
+  writeFileSync(join(c.sessoes, 'cp-principal.resposta.json'), JSON.stringify({ id: eventosP.find((e) => e.event === 'pergunta').id, texto: 'Negar', aprovado: false }), 'utf8')
+  await ate(() => eventosP.filter((e) => e.event === 'turno-fim').length === 2)
+  await convP.parar()
+  await rodandoP
+
+  const texto = M.acrescimoDoPrompt({ tipo: 'atividade', apelido: 'ca-teste-1', nome: 'Laboratório', pasta: c.pasta, home: c.home, projetos: [{ apelido: 'lab', nome: 'Laboratório', pasta: c.pasta }], atividade: { slug: 'teste-1', titulo: 'Teste um', pasta: join(c.home, 'atividades', 'teste-1'), viva: true } })
+  ok('13.5: o contrato do chat da atividade diz como gravar na memória sem parar em permissão, e segue dentro do teto', texto.includes('atualize-os (Edit ou `cat >>`) quando a conversa os mudar') && texto.length <= M.TETO_DO_ACRESCIMO, String(texto.length))
+  c.limpar()
+}
+
 console.log(`\n${passou} ✓, ${falhou} ✗ — ${falhou ? 'falhou' : 'tudo certo'}`)
 process.exit(falhou ? 1 : 0)

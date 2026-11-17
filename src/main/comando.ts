@@ -56,6 +56,12 @@ export type Segmento = {
   /** `nome arg1 arg2`, sem o encanamento. É contra ISTO que as regras de comando casam. */
   linha: string
   /**
+   * 17/11: a `linha` com as aspas de volta (ver `linhaComAspas`). É a que serve para RECLASSIFICAR o trecho ("isto só lê?"): na
+   * `linha` o argumento que tinha aspas por trazer `|`, `;` ou espaço volta a ser sintaxe de shell. Opcional só para o trecho
+   * montado à mão num teste; quem lê usa `seg.linhaComAspas ?? seg.linha`.
+   */
+  linhaComAspas?: string
+  /**
    * Veio de dentro de `$(...)`, de crases, ou do `-c` de um interpretador.
    *
    * Nada é afrouxado por causa disto — segmento derivado é avaliado igual aos
@@ -200,6 +206,23 @@ export function tokenizar(texto: string, profundidade = 0, escopo?: Escopo): Seg
   return segmentos
 }
 
+const ARGUMENTO_SEM_SHELL = /^[\p{L}\p{N}_@%+=:,./~-]+$/u
+const ARGUMENTO_QUE_REDIRECIONA = /^\d*(?:[<>]|&>)/
+
+/**
+ * `nome arg1 arg2` com aspas simples em volta de cada argumento que traz caractere de shell.
+ *
+ * 17/11 (REIN, decisões da 22460): a `linha` junta os argumentos SEM as aspas, e quem a entregava de novo ao classificador de
+ * risco lia outra coisa: `grep -n 'a\|b' docs/decisoes/2026-11-17-*.md` virava um encanamento para o comando `b`, deixava de ser
+ * leitura, e a guarda das ADRs barrou o `git add … && git commit` que vinha antes dele no mesmo comando. O argumento que começa
+ * por operador de redirecionamento fica como está: se um `>arquivo` chegou até aqui como argumento, ele segue contando como
+ * escrita (a guarda erra para o lado de recusar). Exportada para o lab.
+ */
+export function linhaComAspas(nome: string, argumentos: readonly string[]): string {
+  const comAspas = (a: string): string => (a === '' ? "''" : ARGUMENTO_SEM_SHELL.test(a) || ARGUMENTO_QUE_REDIRECIONA.test(a) ? a : `'${a.replace(/'/g, `'\\''`)}'`)
+  return [nome, ...argumentos.map(comAspas)].join(' ')
+}
+
 /**
  * Monta o segmento e, quando o comando só embrulha outro, o segmento de dentro.
  *
@@ -234,6 +257,7 @@ function montar(
     argumentos: palavras.slice(0, i).concat(argumentos),
     redirecionamentos: redirs,
     linha: [nome, ...argumentos].join(' '),
+    linhaComAspas: linhaComAspas(nome, argumentos),
     derivado,
     atribuicoes,
     saidaEmPipe: pipe,

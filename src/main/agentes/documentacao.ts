@@ -150,6 +150,27 @@ export function problemaDeFaseSoDeDocumentacao(
   return null
 }
 
+/**
+ * 17/11 (REIN, decisões da 22460): a forma da linha `Status:` que o PLANO manda pôr numa decisão já aceita precisa ser uma das que a
+ * guarda das ADRs deixa passar (`soMexeNoCabecalho`, envelope.ts: só `Status: superada…`). O plano copiou a forma do índice do README
+ * (`Status: aceita; superada em parte por …`), o Edit do dev foi recusado duas vezes e a fase parou em DÚVIDA; a instrução chegou ao
+ * dev com um texto que ele não podia cumprir. Aqui a recusa vem no plano, com a forma certa, antes de a fase existir.
+ *
+ * Pega só o que a guarda certamente recusa: "aceita" seguida de "superada" na mesma linha, e os sinônimos de superada. `Status: aceita`
+ * e `Status: proposta` sozinhos são de decisão NOVA e passam. `null` = nada a dizer. Pura.
+ */
+const STATUS_QUE_A_GUARDA_RECUSA = /Status:\s*(?:aceita\s*[;,(–—-]\s*superad[ao]|substitu[ií]da|revogada|obsoleta|descontinuada|depreciada)[^\n`"]{0,60}/i
+
+export function recusaDaFormaDoStatusDaAdr(rotulo: string, fase: { nome: string; instrucao?: string; teste?: string }): string | null {
+  const m = STATUS_QUE_A_GUARDA_RECUSA.exec(`${fase.instrucao ?? ''}\n${fase.teste ?? ''}`)
+  if (!m) return null
+  return (
+    `${rotulo} ("${fase.nome}") manda escrever \`${m[0].trim()}\` numa decisão (ADR). A guarda das decisões só deixa a linha \`Status:\` de uma ADR aceita virar ` +
+    '`Status: superada por <nova>.md` ou `Status: superada em parte por <nova>.md — <o trecho que caiu>`, sem "aceita" na frente (é a forma das ADRs que já estão na base); ' +
+    'com outro texto o Edit do dev é recusado e a fase para em dúvida. Reescreva a instrução e o teste com essa forma, e use o mesmo texto no índice (README).'
+  )
+}
+
 /** As recusas de `problemaDeFaseSoDeDocumentacao` para uma lista de fases, uma por linha (`null` = nenhuma). */
 export function recusaDeFasesSoDeDocumentacao(
   fases: ReadonlyArray<{ nome: string; instrucao?: string; documentacao?: boolean; tipo?: string }>,
