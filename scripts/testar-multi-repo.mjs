@@ -1307,6 +1307,19 @@ try {
             }
           }
           {
+            // 16/11 (B6): o sem_producao_motivo que a regra de 09/11 recusa é recusado ANTES da documentação (na atividade da Api vieram 88 s e US$ 0,44 antes da recusa).
+            delete process.env.DOC_CODIGO
+            const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, undefined, { sem_producao_motivo: 'segurar até o Web ficar pronto' })
+            try {
+              ok('B6: motivo recusado — a resposta é a recusa da regra de 09/11', r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
+              ok('B6: motivo recusado — o agente de documentação NÃO foi chamado', !eventos.some((e) => e.event === 'documentacao-da-verdade'), JSON.stringify(eventos.map((e) => e.event)))
+              ok('B6: motivo recusado — nem o cartão de merge, nem o de conclusão', !L.perguntas.some((p) => p.tipo === 'gate-merge' || p.tipo === 'gate-conclusao'))
+              ok('B6: motivo recusado — a atividade segue em revisão (nada mudou de estado)', L.atividade().estado === 'revisao', L.atividade().estado)
+            } finally {
+              L.limpar()
+            }
+          }
+          {
             // 16/11 (B4): o Jean escreveu "conclua sem merge" num comentário desta atividade: o motivo vale, a origem fica gravada e o cartão de conclusão cita o texto dele.
             const escreveu = (L) => {
               const arq = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'atividade.json')
@@ -1334,7 +1347,7 @@ try {
             }
             const { L, eventos, r } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, outro, { sem_producao_motivo: 'segurar' })
             try {
-              ok('B4: comentário que não fala de merge: recusa como hoje', r.includes('sem_producao_motivo recusado'), r.slice(0, 300))
+              ok('B4: comentário que não fala de merge: recusa como hoje, sem documentação', r.includes('sem_producao_motivo recusado') && !eventos.some((e) => e.event === 'documentacao-da-verdade'), r.slice(0, 300))
             } finally {
               L.limpar()
             }
