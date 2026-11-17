@@ -268,7 +268,9 @@ export function secaoDaFaseSemModelo(brutos, numero, resultado) {
   const teste = eventos.filter((e) => e.event === 'teste-da-fase' && e.numero === numero).pop()
   const fim = eventos.filter((e) => e.event === 'fase-fim' && e.ator === 'executor' && (e.fase === undefined || e.fase === numero)).pop()
   const linhas = [`Veredito: ${resultado}.`]
-  if (teste?.comando) linhas.push(`Teste: \`${String(teste.comando).slice(0, 200)}\` saiu com código ${teste.codigo ?? '?'}.`)
+  // 17/11: o teste cortado no teto não terminou; "saiu com código 1" no histórico se lia como teste vermelho.
+  if (teste?.comando && teste.cortadoNoTeto) linhas.push(`Teste: \`${String(teste.comando).slice(0, 200)}\` não terminou (cortado no teto de ${teste.tetoMin ?? '?'} min): sem veredito.`)
+  else if (teste?.comando) linhas.push(`Teste: \`${String(teste.comando).slice(0, 200)}\` saiu com código ${teste.codigo ?? '?'}.`)
   if (typeof fim?.resultado === 'string' && fim.resultado.trim()) linhas.push(`Relato do dev:\n\n${fim.resultado.trim().slice(0, LIMITE_SECAO - 400)}`)
   return linhas.join('\n\n')
 }

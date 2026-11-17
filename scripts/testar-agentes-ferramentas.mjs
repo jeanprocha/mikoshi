@@ -4486,6 +4486,66 @@ console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases 
   }
 }
 
+// =====================================================================================================================
+// 17/11 (acompanhamento da atividade "Api por base" da REIN): o teste da fase CORTADO no teto não é "falhou" (a suíte de 317 s cortada
+// aos 300 s chegou ao techlead como "saiu 1"), e o dev que COMMITA por ordem do plano não deixa o pacote da fase vazio (fase-1.diff
+// com 0 byte, três observações gastas com `git show`).
+// =====================================================================================================================
+{
+  console.log('\n(17/11 acompanhamento) teste cortado no teto e pacote da fase com commit do dev')
+  const LK = await laboratorio()
+  try {
+    LK.papel({ papel: 'po' })
+    await LK.chamar('iniciar_atividade', { titulo: 'Teste cortado e dev que commita', objetivo: 'mostrar a versão do web e da api', tipo: 'desenvolvimento', porte: 'medio' })
+    await LK.chamar('registrar_atividade', { secao: 'SPEC', texto: SPEC })
+    await LK.chamar('aprovar_spec', { ...SPEC_OK, criterios_prova: [{ id: 'C1', provaPor: 'codigo' }, { id: 'C2', provaPor: 'codigo' }, { id: 'C3', provaPor: 'codigo' }] })
+    LK.papel({ papel: 'arquiteta', momento: 'plano' })
+    await LK.chamar('definir_fases', {
+      fases: [
+        fase(1, { atende: ['C1'], comoProvar: undefined }),
+        fase(2, { atende: ['C2'], depende: [], comoProvar: undefined, instrucao: 'COMMITAR-FASE: criar o arquivo `feature2.txt` com o texto da fase 2; só ele.' })
+      ],
+      ...PLANO_BASE
+    })
+    const aprovadoK = await LK.chamar('aprovar_plano', { resumo: 'Duas fases, dois arquivos; a segunda commita o próprio trabalho.', decisoes: 'nada' })
+    ok('(setup) plano de duas fases aprovado', aprovadoK.includes('O Jean aprovou') && LK.ativ().estado === 'executando', aprovadoK)
+    LK.papel({ papel: 'techlead' })
+
+    // (teto) o teste normal não leva a marca; o corte não se reproduz a seco (5 min), então grava-se o que executar_fase grava quando o
+    // executarBruto devolve `estourou`, e confere-se o que o julgar_fase faz com isso.
+    const k1 = await LK.chamar('executar_fase', { numero: 1 })
+    const w1 = () => LK.ativ().fases.find((f) => f.numero === 1)
+    ok('(teto) o teste que terminou (saiu 0) não leva a marca de corte, nem o texto', w1().testeDaFase?.codigo === 0 && w1().testeDaFase?.cortadoNoTeto === undefined && !k1.includes('NÃO TERMINOU'), JSON.stringify(w1().testeDaFase))
+    LK.gravarAtividade((a) => {
+      a.fases.find((f) => f.numero === 1).testeDaFase = { comando: 'node testar.mjs', codigo: 1, ms: 300290, saida: 'ok', cortadoNoTeto: true }
+    })
+    const cortadoSemMotivo = await LK.chamarCompleto('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs cortado no teto; feature1.txt criado' })
+    ok(
+      '(teto) julgar_fase passou:true com o teste CORTADO e sem teste_nao_rodou_porque: recusa dizendo que não terminou (não que não iniciou), com o campo',
+      cortadoSemMotivo.erro && cortadoSemMotivo.texto.includes('NÃO TERMINOU') && cortadoSemMotivo.texto.includes('cortado no teto aos 300 s') && cortadoSemMotivo.texto.includes('teste_nao_rodou_porque') && !cortadoSemMotivo.texto.includes('exit 255/127') && w1().estado === 'em-curso',
+      cortadoSemMotivo.texto
+    )
+    const cortadoComMotivo = await LK.chamarCompleto('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs cortado no teto; feature1.txt criado', teste_nao_rodou_porque: 'a suíte foi cortada no teto; a saída verde do arquivo da fase está em provas/ e o diff confere' })
+    ok('(teto) com teste_nao_rodou_porque a fase fecha, e a evidência diz "teste não terminou"', !cortadoComMotivo.erro && w1().estado === 'ok' && (w1().evidencia ?? '').includes('[teste não terminou: a suíte foi cortada'), cortadoComMotivo.texto)
+
+    // (commit) a fase 2 manda o dev commitar: o pacote é medido desde o HEAD de quando a fase começou.
+    const k2 = await LK.chamar('executar_fase', { numero: 2 })
+    const w2 = () => LK.ativ().fases.find((f) => f.numero === 2)
+    const ultimoCommit = git(LK.proj, 'log', '--format=%s', '-1')
+    ok('(commit) o dev falso commitou a fase 2: o commit é o último e o feature2.txt não está mais pendente', String(ultimoCommit).includes('fase 2 commitada pelo dev') && !String(git(LK.proj, 'status', '--short')).includes('feature2.txt'), String(ultimoCommit))
+    ok('(commit) o pacote lista feature2.txt como tocado e traz o diff dele, mesmo já commitado', k2.includes('`feature2.txt`') && k2.includes('+feature 2') && !k2.includes('**Diff desta fase:** vazio'), k2.slice(0, 2500))
+    ok('(commit) o pacote diz que o dev commitou, cita o commit e não fala de merge', k2.includes('O dev COMMITOU nesta fase') && k2.includes('fase 2 commitada pelo dev') && !k2.includes('Há MERGE no caminho'), k2.slice(-1200))
+    ok('(commit) arquivosTocados da fase 2 tem o feature2.txt e o fase-2.delta.diff não está vazio', (w2().arquivosTocados ?? []).includes('feature2.txt') && (LK.arquivo('fases/fase-2.delta.diff') ?? '').includes('feature2.txt'), JSON.stringify(w2().arquivosTocados))
+    ok('(commit) o feature1.txt, que a fase 2 não mexeu (só entrou no commit dela), não conta como tocado por ela', !(w2().arquivosTocados ?? []).includes('feature1.txt'), JSON.stringify(w2().arquivosTocados))
+    ok('(commit) cada fase guarda o HEAD de quando começou (fases/head-fase-N.antes.json)', /"head": "[0-9a-f]{40}"/.test(LK.arquivo('fases/head-fase-2.antes.json') ?? '') && /"head": "[0-9a-f]{40}"/.test(LK.arquivo('fases/head-fase-1.antes.json') ?? ''))
+    ok('(commit) a fase 1, em que o dev não commitou, segue com o pacote de sempre (sem o aviso)', !k1.includes('O dev COMMITOU'), k1.slice(-600))
+    const j2 = await LK.chamarCompleto('julgar_fase', { numero: 2, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature2.txt criado e commitado' })
+    ok('(commit) julgar_fase da fase commitada fecha sem pedir arquivos_mudados', !j2.erro && w2().estado === 'ok', j2.texto)
+  } finally {
+    LK.limpar()
+  }
+}
+
 // o laboratório principal (L) é limpo aqui, depois de todas as verificações que dependiam dele
 
 L.limpar()

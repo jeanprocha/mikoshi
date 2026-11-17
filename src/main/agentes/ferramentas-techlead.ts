@@ -534,9 +534,16 @@ export function julgarFase(
   }
   // Avaliação de 30/10 (C3, executor/techlead): o teste que NÃO iniciou não é "passou". Na P2b o harness rodou `php artisan test` no host
   // (exit 255 em < 1 s) em 7 fases e o techlead aprovou pelo relato. Com `testeDaFase.semTeste`, aprovar exige a outra evidência dita.
-  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && fase.testeDaFase?.semTeste) {
+  // 17/11 (REIN, Api por base): o teste CORTADO no teto também não é "passou" (nem "falhou"): pede a mesma outra evidência.
+  if (passou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && (fase.testeDaFase?.semTeste || fase.testeDaFase?.cortadoNoTeto)) {
     const motivo = teste_nao_rodou_porque?.trim() ?? ''
     const t = fase.testeDaFase
+    if (!motivo && t?.cortadoNoTeto) {
+      return recusa(
+        `a fase ${numero} ("${fase.nome}"): o teste da fase NÃO TERMINOU (\`${t.comando}\` foi cortado no teto aos ${Math.round(t.ms / 1000)} s) — o código de saída é o do corte, não o do teste. ` +
+          `"passou": true só com \`teste_nao_rodou_porque\` (até ${TETOS_DOS_AGENTES.testeNaoRodouPorque} caracteres: o corte e a OUTRA evidência que prova a fase — as saídas do dev em provas/, ou um teste menor que você rodou). Sem outra evidência, não aprove: pedir_triagem (bloqueia: true).`
+      )
+    }
     if (!motivo) {
       return recusa(
         `a fase ${numero} ("${fase.nome}"): o teste da fase NÃO rodou${t ? ` (\`${t.comando}\` saiu ${t.codigo} em ${t.ms} ms${t.saida ? `: ${t.saida.split('\n').slice(-3).join(' | ').slice(0, 200)}` : ''})` : ''} — exit 255/127 ou falha em menos de 1 s é teste que não iniciou, não teste que falhou. ` +
@@ -545,7 +552,7 @@ export function julgarFase(
     }
     const tetoDoMotivo = ctx.validarTetos({ teste_nao_rodou_porque: motivo }, { teste_nao_rodou_porque: [10, TETOS_DOS_AGENTES.testeNaoRodouPorque, 'diga o motivo e a outra evidência, não uma palavra.', 'uma frase: o motivo e a outra evidência.'] })
     if (tetoDoMotivo) return recusa(tetoDoMotivo)
-    veredito = `${veredito} [teste não rodou: ${motivo}]`
+    veredito = `${veredito} [teste ${t?.cortadoNoTeto ? 'não terminou' : 'não rodou'}: ${motivo}]`
   }
 
   // 12/11 (7.7a e 7.7b da REIN): a fase de ambiente fechava ok com a conferência da publicação FALHADA — um `grep -c` esperando "3"

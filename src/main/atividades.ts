@@ -134,7 +134,12 @@ export type VerificacaoDaFase = {
  * `passou: true` até o techlead dizer `teste_nao_rodou_porque` com outra evidência. Campo próprio, e não parte de `verificacao`: a
  * verificação só existe com `comandosDeVerificacao` declarados, e o teste da fase existe em todo projeto.
  */
-export type TesteDaFase = { comando: string; codigo: number; ms: number; saida?: string; semTeste?: boolean }
+/**
+ * `cortadoNoTeto` (17/11, REIN, Api por base): o processo do teste foi morto no teto de tempo. A saída é parcial e o código de saída
+ * é o do corte, não o do teste: não vale como "falhou" nem como "passou" (a suíte de 317 s cortada aos 300 s chegou ao techlead
+ * como "saiu 1", e ele gastou 11 min e duas observações procurando o teste vermelho que não existia).
+ */
+export type TesteDaFase = { comando: string; codigo: number; ms: number; saida?: string; semTeste?: boolean; cortadoNoTeto?: boolean }
 
 /**
  * G.29 melhorias por agente, bloco 1b (decisão 9 do Jean, 27/10): uma documentação feita pela Arquiteta no fechamento, por
@@ -3820,12 +3825,12 @@ export class AtividadeService {
   }
 
   /** Avaliação de 30/10 (C3, executor/techlead): guarda o TESTE DA FASE que o harness rodou nesta tentativa e a marca de "não iniciou". */
-  gravarTesteDaFase(numero: number, teste: { comando: string; codigo: number; ms: number; saida?: string }, semTeste: boolean): void {
+  gravarTesteDaFase(numero: number, teste: { comando: string; codigo: number; ms: number; saida?: string }, semTeste: boolean, cortadoNoTeto = false): void {
     const a = this.obterAtiva()
     if (!a) return
     const fase = a.fases.find((f) => f.numero === numero)
     if (!fase) return
-    fase.testeDaFase = { ...teste, ...(semTeste ? { semTeste: true } : {}) }
+    fase.testeDaFase = { ...teste, ...(semTeste ? { semTeste: true } : {}), ...(cortadoNoTeto ? { cortadoNoTeto: true } : {}) }
     this.salvar(a)
   }
 
@@ -5556,8 +5561,9 @@ export class AtividadeService {
     delete fase.verificacao
     // Avaliação de 30/10 (C3): o teste da fase também é da tentativa.
     // 04/11: antes de zerar, guarda se o teste falhou: só isso sobe o modelo da tentativa seguinte (`tentativaParaOModelo`).
+    // 17/11: o teste cortado no teto não falhou (não terminou): não sobe o modelo da tentativa seguinte.
     const codigoDoTeste = fase.testeDaFase?.codigo
-    if (typeof codigoDoTeste === 'number' && codigoDoTeste !== 0) fase.testeAnteriorFalhou = true
+    if (typeof codigoDoTeste === 'number' && codigoDoTeste !== 0 && !fase.testeDaFase?.cortadoNoTeto) fase.testeAnteriorFalhou = true
     else delete fase.testeAnteriorFalhou
     delete fase.testeDaFase
     // Zerado A CADA TENTATIVA — ver `Fase.observacoesNaTentativa`. A evidência

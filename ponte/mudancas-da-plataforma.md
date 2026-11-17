@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 11:36
+Arquiteta: `consolidar` não espera mais a suíte que a plataforma mede em paralelo ao review; o resultado chega no retorno de uma ferramenta seguinte. Se o Jean escreveu NO PEDIDO que o merge não acontece ("o merge será recusado", "conclua sem merge"), `concluir_atividade` sem `sem_producao_motivo` é recusado antes de medir a suíte: chame com o motivo, e o cartão que vai a ele é o de conclusão sem merge.
+
+## 2026-11-17 11:35
+Techlead: quando a instrução manda o dev commitar (um merge, um commit por fase), o pacote de `executar_fase` mede o diff desde o commit de antes da fase, com os commits dentro, e diz isso: não precisa de `git show` nem de `arquivos_mudados`. Com merge no caminho entram só os arquivos mexidos à mão (conflito resolvido, commits comuns, o que ficou sem commit), não o que o merge trouxe.
+
+## 2026-11-17 11:34
+Techlead: o teste da fase que É a suíte inteira do repositório roda com o teto da suíte (20 min), não com o de 5 min. Teste cortado no teto sai "não terminou: sem veredito", não "saiu 1": não é falha. `julgar_fase` passou:true pede `teste_nao_rodou_porque` com a outra evidência; não repita o mesmo comando por observar_projeto.
+
 ## 2026-11-17 09:30
 Campo "teste" do plano: item de conferência depois de "Casos:" ("os outros N testes seguem passando", "git diff --stat mostra só…") não vira caso: o decidir_teste não o herda nem o conta, e diz o que cortou. O julgar_fase reconhece o caso que o dev escreveu com outras palavras (título do `it(...)` do mesmo arquivo) e só avisa; caso sem título parecido continua faltando.
 

@@ -291,6 +291,7 @@ import {
   pedidoDeTestesPorArea,
   pedidoDaDocumentacao,
   documentacaoDitadaNoPedido,
+  linhasDoPedidoRecebido,
   registrarPendencias,
   textoDasPendencias,
   validarDocumentar,
@@ -460,6 +461,31 @@ const TEMPO_DA_SUITE_NO_FECHAMENTO_MS = 20 * 60_000
 
 /** Comando de TESTE do projeto (G23 §2) tem tempo maior — suíte real demora. */
 const OBSERVAR_TESTE_TIMEOUT_MS = 5 * 60_000
+
+/**
+ * 17/11 (REIN, Api por base): o teto do teste da fase. O teste decidido de uma fase `migra-testes` é a suíte inteira do repositório
+ * (317 s na Api depois do merge da homolog) e rodava no teto de 5 min das leituras de teste: cortada aos 300 s, chegou ao techlead
+ * como "saiu 1 … forte evidência de falhou"; ele rodou tudo de novo por observação (1.553 verdes) e gastou nisso as observações da
+ * perna. O comando que É a suíte declarada do repositório (`comandosDeTeste[0]`, já com o embrulho) ganha o teto da suíte; os outros
+ * seguem com o das leituras. Pura; exportada para o lab.
+ */
+export function tetoDoTesteDaFase(comando: string, suiteDeclarada: string | undefined): number {
+  const limpo = (c: string): string => c.replace(/\s+/g, ' ').trim()
+  return suiteDeclarada && limpo(comando) && limpo(comando) === limpo(suiteDeclarada) ? TEMPO_DA_SUITE_NO_FECHAMENTO_MS : OBSERVAR_TESTE_TIMEOUT_MS
+}
+
+/**
+ * 17/11: o bloco do teste da fase que NÃO TERMINOU (o processo foi morto no teto). O código de saída é o do corte, não o do teste: o
+ * bloco diz isso e o que fazer, em vez do "saiu 1" que mandava o techlead atrás de um vermelho que não existe. Pura; exportada para o lab.
+ */
+export function blocoDoTesteDaFaseCortado(comando: string, ms: number, tetoMs: number, ultimasLinhas: string, leitura = false): string {
+  return (
+    `\n\n**${leitura ? 'Conferência da fase' : 'Teste da fase'}:** \`${comando}\` ${textoDoComandoCortado(tetoMs)} (interrompido aos ${Math.round(ms / 1000)} s) — últimas linhas antes do corte:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
+    '\n\n⚠ O TESTE NÃO TERMINOU: o código de saída é o do corte, não o do teste. Não é "falhou" nem "passou", e o que saiu antes do corte não aponta vermelho nenhum. ' +
+    'Não reprove a fase por isto e não repita o mesmo comando por observar_projeto (ele estoura de novo). julgar_fase "passou": true pede `teste_nao_rodou_porque`: ' +
+    'diga o corte e a OUTRA evidência (as saídas que o dev guardou em provas/, ou um teste menor: um arquivo, um filtro). Sem outra evidência, pedir_triagem.'
+  )
+}
 
 // Sem o Fable: quem usa MODELOS é executor e revisor, e nenhum dos dois
 // decide desenho (item 8). O Fable da arquiteta entra por outro caminho
@@ -2206,6 +2232,74 @@ function fotoDaArvoreDeTrabalho(pasta: string): FotoDaArvore | null {
     existentes.forEach((n, i) => (foto[n] = linhas[i]))
   }
   return foto
+}
+
+/**
+ * 17/11 (REIN, Api por base): o pacote da fase era `git diff HEAD`, e o plano mandou o dev COMMITAR (o merge da homolog e mais um
+ * commit; na fase 3, a correção do review): `fase-N.diff` com 0 byte, `arquivosTocados: []`, e o techlead e a Arquiteta gastaram três
+ * observações com `git show` para ver o que a fase fez. A fase guarda o HEAD do repositório dela quando começa
+ * (`fases/head-fase-N.antes.json`, uma vez por fase: a tentativa seguinte e a retomada herdam); se o HEAD andou durante a fase, o
+ * diff do pacote é medido desde esse commit.
+ */
+export type BaseDoDiffDaFase = { ref: string; caminhos?: string[]; commits: string[]; comMerge: boolean }
+const caminhoDoHeadDaFase = (pastaFases: string, numero: number): string => join(pastaFases, `head-fase-${numero}.antes.json`)
+function lerHeadDaFase(pastaFases: string, numero: number): { pasta: string; head: string } | null {
+  try {
+    const c = caminhoDoHeadDaFase(pastaFases, numero)
+    if (!existsSync(c)) return null
+    const lido = JSON.parse(readFileSync(c, 'utf8')) as { pasta?: unknown; head?: unknown }
+    return typeof lido.pasta === 'string' && typeof lido.head === 'string' && /^[0-9a-f]{40,64}$/.test(lido.head) ? { pasta: lido.pasta, head: lido.head } : null
+  } catch {
+    return null
+  }
+}
+function gravarHeadDaFase(pastaFases: string, numero: number, pasta: string): void {
+  try {
+    if (existsSync(caminhoDoHeadDaFase(pastaFases, numero))) return
+    const head = git(pasta, ['rev-parse', 'HEAD'])
+    if (!head.ok || !/^[0-9a-f]{40,64}$/.test(head.saida)) return // pasta sem git (a raiz do projeto) ou sem commit: não há base a guardar
+    mkdirSync(pastaFases, { recursive: true })
+    writeFileSync(caminhoDoHeadDaFase(pastaFases, numero), JSON.stringify({ numero, pasta, head: head.saida }, null, 2) + '\n', 'utf8')
+  } catch {
+    // é evidência: sem gravar, o pacote mede contra o HEAD, como sempre
+  }
+}
+
+/**
+ * A base do diff da fase quando o dev COMMITOU durante ela: o HEAD de antes, se ele é ancestral do de agora (história reescrita ou
+ * outra branch: não presume nada, `null`, e vale o `git diff HEAD` de sempre). Com MERGE no caminho, medir desde o HEAD de antes
+ * traria tudo o que o merge puxou da outra branch (58 arquivos da homolog na atividade de 17/11): entram só os arquivos mexidos À MÃO —
+ * os dos commits que não são merge, os que o dev resolveu no merge (`--remerge-diff`: o que difere do merge automático) e o que ficou
+ * sem commit. Nesses arquivos o diff mostra a mudança inteira desde o HEAD de antes. `null` também quando o HEAD não andou.
+ * Exportada para o lab.
+ */
+export function baseDoDiffDaFaseComCommit(pasta: string, headAntes: string): BaseDoDiffDaFase | null {
+  const agora = git(pasta, ['rev-parse', 'HEAD'])
+  if (!agora.ok || agora.saida === headAntes) return null
+  if (!git(pasta, ['merge-base', '--is-ancestor', headAntes, 'HEAD']).ok) return null
+  const faixa = `${headAntes}..HEAD`
+  const lista = git(pasta, ['log', '--first-parent', '--format=%h %s', faixa])
+  const commits = lista.ok ? lista.saida.split('\n').map((l) => l.trim()).filter(Boolean) : []
+  const merge = git(pasta, ['rev-list', '--first-parent', '--merges', '--max-count=1', faixa])
+  if (!merge.ok) return null
+  if (!merge.saida) return { ref: headAntes, commits, comMerge: false }
+  const aMao = git(pasta, ['-c', 'core.quotepath=off', 'log', '--first-parent', '--remerge-diff', '--name-only', '--format=', faixa])
+  const semCommit = git(pasta, ['-c', 'core.quotepath=off', 'diff', 'HEAD', '--name-only'])
+  const novos = git(pasta, ['-c', 'core.quotepath=off', 'ls-files', '--others', '--exclude-standard'])
+  if (!aMao.ok || !semCommit.ok || !novos.ok) return null
+  const caminhos = [...new Set([aMao.saida, semCommit.saida, novos.saida].flatMap((s) => s.split('\n')).map((n) => n.trim()).filter(Boolean))]
+  return { ref: headAntes, caminhos, commits, comMerge: true }
+}
+
+/** A linha do pacote que diz ao techlead que o diff da fase foi medido desde o commit de antes dela (o dev commitou). Pura; exportada para o lab. */
+export function avisoDoDiffComCommit(base: BaseDoDiffDaFase): string {
+  const mostrados = base.commits.slice(0, 6).map((c) => `\`${c.slice(0, 90)}\``).join(', ')
+  return (
+    `\n\n**O dev COMMITOU nesta fase** (${base.commits.length} commit(s): ${mostrados}${base.commits.length > 6 ? ', …' : ''}). O diff acima foi medido desde o commit de antes da fase (\`${base.ref.slice(0, 9)}\`), com esses commits dentro: não precisa de \`git show\` para ver o que ela fez.` +
+    (base.comMerge
+      ? ' Há MERGE no caminho: o diff traz só os arquivos mexidos à mão (os dos commits comuns, os resolvidos no merge e o que ficou sem commit), e neles a mudança inteira desde antes da fase; o que o merge só trouxe da outra branch ficou de fora.'
+      : '')
+  )
 }
 
 const caminhoDaFoto = (pastaFases: string, numero: number): string => join(pastaFases, `arvore-fase-${numero}.antes.json`)
@@ -4325,8 +4419,17 @@ const LIMITE_ARQUIVOS_NOVOS = 200
  * índice temporário falhar, cai no `git diff HEAD` puro: arquivo novo faltando
  * é o comportamento antigo, não um erro novo.
  */
-function gitDiffHead(pasta: string, prefixo?: string, protegidos: readonly string[] = [], ref = 'HEAD'): { ok: boolean; saida: string } {
-  const args = ['diff', ref, ...(prefixo ? [`--src-prefix=a/${prefixo}/`, `--dst-prefix=b/${prefixo}/`] : [])]
+function gitDiffHead(
+  pasta: string,
+  prefixo?: string,
+  protegidos: readonly string[] = [],
+  ref = 'HEAD',
+  /** 17/11: só estes caminhos (a base do diff da fase em que o dev commitou um merge: ver `baseDoDiffDaFaseComCommit`). Lista vazia = diff vazio. */
+  caminhos?: readonly string[]
+): { ok: boolean; saida: string } {
+  if (caminhos && !caminhos.length) return { ok: true, saida: '' }
+  // `--literal-pathspecs`: o caminho é o nome do arquivo, não um padrão (`pages/[id].vue` como padrão não casaria com ele mesmo).
+  const args = [...(caminhos ? ['--literal-pathspecs'] : []), 'diff', ref, ...(prefixo ? [`--src-prefix=a/${prefixo}/`, `--dst-prefix=b/${prefixo}/`] : []), ...(caminhos ? ['--', ...caminhos] : [])]
   const lista = git(pasta, ['ls-files', '--others', '--exclude-standard', '-z'])
   const prot = protegidos.map((p) => p.replace(/\\/g, '/').replace(/^\.?\//, '').replace(/\/+$/, ''))
   const novos = (lista.ok ? lista.saida.split('\0') : [])
@@ -4414,11 +4517,22 @@ function ehDocumentacao(caminho: string): boolean {
  * o git falhar é ERRO, não "sem mudança": diff vazio fingindo que nada mudou é
  * exatamente o defeito calado que este plano existe para tirar.
  */
-function diffDoProjeto(opts: OpcoesArquiteta, a: Atividade | null): string {
-  if (!ehMultiRepo(opts.projeto)) return gitDiffCompleto(opts.projeto.pasta)
+function diffDoProjeto(
+  opts: OpcoesArquiteta,
+  a: Atividade | null,
+  /** 17/11: a base do diff de UM repositório (pela pasta) quando não é o HEAD: a fase em que o dev commitou (`baseDoDiffDaFaseComCommit`). */
+  bases?: ReadonlyMap<string, BaseDoDiffDaFase>
+): string {
+  if (!ehMultiRepo(opts.projeto)) {
+    const b = bases?.get(opts.projeto.pasta)
+    if (!b) return gitDiffCompleto(opts.projeto.pasta)
+    const d = gitDiffHead(opts.projeto.pasta, undefined, [], b.ref, b.caminhos)
+    return d.ok ? d.saida : ''
+  }
   return repositoriosDoDiff(opts, a)
     .map((r) => {
-      const d = gitDiffHead(r.pasta, r.nome, r.protegidos ?? [])
+      const b = bases?.get(r.pasta)
+      const d = gitDiffHead(r.pasta, r.nome, r.protegidos ?? [], b?.ref ?? 'HEAD', b?.caminhos)
       if (!d.ok) throw new Error(`${r.nome}: git diff falhou: ${d.saida}`)
       return d.saida
     })
@@ -7298,16 +7412,81 @@ export function correcaoDaDevolucaoDoMergeDisponivel(
  * merge ("merge", "mergeie", "mergear"), vale o mais novo — e só se ELE pede para não fazer. "Não faça o merge" seguido de "pode fazer o merge
  * agora" não vale; um comentário posterior que não fala de merge não desfaz o pedido. Pura. Exportada para o lab.
  */
-export function pedidoDoJeanDeConcluirSemMerge(a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined): { origem: string; texto: string } | null {
+export function pedidoDoJeanDeConcluirSemMerge(
+  a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined,
+  /**
+   * 17/11: a frase do PEDIDO da atividade que diz que o merge não acontece (`semMergeDitoNoPedido`). É a mais antiga de todas: o que ele
+   * escreveu depois sobre merge vale mais. E deixa de valer sozinha quando ele já comentou o cartão de CONCLUSÃO: recusar a conclusão sem
+   * merge sem escrever "merge" voltaria ao mesmo cartão para sempre.
+   */
+  noPedido?: string | null
+): { origem: string; texto: string } | null {
   const falaDeMerge = (t: string): boolean => /merge/i.test(t)
+  const pedidoVale = !!noPedido?.trim() && !(a?.comentariosDoJean ?? []).some((c) => c.gate === 'gate-conclusao')
   // Respostas primeiro, comentários depois: com a mesma hora (o comentário de uma resposta nasce junto dela) o empate fica com o comentário.
   const itens = [
+    ...(pedidoVale ? [{ em: '', origem: 'pedido', texto: (noPedido as string).trim() }] : []),
     ...(a?.perguntasRespondidas ?? []).map((r, i) => ({ em: r.em ?? '', origem: `resposta-${i + 1}`, texto: r.resposta })),
     ...(a?.comentariosDoJean ?? []).map((c) => ({ em: c.em, origem: c.id, texto: c.texto }))
-  ].filter((x) => falaDeMerge(x.texto))
+  ].filter((x) => x.origem === 'pedido' || falaDeMerge(x.texto))
   // Ordem estável pela hora; sem hora legível, vale a ordem em que vieram.
   const ultimo = itens.map((x, ordem) => ({ x, ordem })).sort((p, q) => (p.x.em < q.x.em ? -1 : p.x.em > q.x.em ? 1 : p.ordem - q.ordem)).at(-1)?.x
-  return ultimo && pedidoDeConcluirSemMerge(ultimo.texto) ? { origem: ultimo.origem, texto: ultimo.texto } : null
+  // A frase do pedido já passou pela regra estreita de `semMergeDitoNoPedido`; as outras passam pela dos comentários.
+  return ultimo && (ultimo.origem === 'pedido' || pedidoDeConcluirSemMerge(ultimo.texto)) ? { origem: ultimo.origem, texto: ultimo.texto } : null
+}
+
+/**
+ * 17/11 (REIN, Api por base): o Jean escreveu NO PEDIDO "No fim, o cartão de merge será recusado: a branch espera o Web e o nginx", e o
+ * fechamento só lia respostas e comentários de cartão. A Arquiteta chamou `concluir_atividade` sem motivo, a plataforma mediu a suíte (321 s)
+ * e montou o cartão de merge; o chat o devolveu ("decisão 7 da SPEC"), o `sem_producao_motivo` foi recusado ("abra o cartão") e o Jean
+ * recebeu o cartão só para recusá-lo: 4 chamadas e 2 cartões. Em 16/11 foi a mesma branch, com o "sem merge" numa resposta.
+ *
+ * A regra é mais ESTREITA que a dos comentários, de propósito: o pedido fala de merge em outros sentidos ("merge da homolog na branch",
+ * "sem rebase"), e "sem merge" solto não basta. Vale a ÚLTIMA linha do pedido que diz que o merge final não acontece. Pura. Exportada para o lab.
+ */
+const PEDIDO_DIZ_SEM_MERGE: readonly RegExp[] = [
+  /\bmerge\s+(?:sera|vai\s+ser|deve\s+ser|fica|ficara)\s+recusad[oa]\b/,
+  /\b(?:vou|irei)\s+recusar\s+(?:o\s+)?(?:cartao\s+d[eo]\s+)?merge\b/,
+  /\bnao\s+(?:faca|fazer|facam|quero|autorizo|aprovo|libero|vou\s+autorizar)\b[^.\n]{0,30}\bmerge\b/,
+  /\bconclu\w+\s+sem\s+(?:o\s+)?merge\b/,
+  /\bsem\s+(?:o\s+)?merge\s+(?:na|no|para\s+a|para\s+o|em)\s/,
+  /\bnao\s+havera\s+merge\b/
+]
+export function semMergeDitoNoPedido(historico: string): string | null {
+  const semAcento = (t: string): string => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+  const ultima = linhasDoPedidoRecebido(historico)
+    .filter((l) => PEDIDO_DIZ_SEM_MERGE.some((r) => r.test(semAcento(l))))
+    .at(-1)
+  return ultima ? ultima.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim().slice(0, 600) : null
+}
+
+/** A frase de "sem merge" do pedido desta atividade (`historico.md` da pasta dela); `null` sem pasta, sem histórico ou sem a frase. */
+function semMergeNoPedidoDaAtividade(pasta: string | undefined): string | null {
+  if (!pasta) return null
+  try {
+    return semMergeDitoNoPedido(readFileSync(join(pasta, 'historico.md'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 17/11: `concluir_atividade` SEM `sem_producao_motivo` quando a última palavra do Jean sobre o merge é a do PEDIDO ("o merge será
+ * recusado"): o cartão de merge não é montado (nem a suíte medida para ele). Só o pedido conta aqui: o "não faça o merge" de um comentário
+ * de cartão segue como era (a Arquiteta escolhe), porque ali ele pode ser "ainda não: ajuste antes". Pura. Exportada para o lab.
+ */
+export function recusaDoCartaoDeMergeContraOPedido(
+  commitsAMergear: number,
+  mergeRecusadoEm: string | undefined,
+  rodadaDeTeste: boolean,
+  pedidoDoJean: { origem: string; texto: string } | null
+): string | null {
+  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm || pedidoDoJean?.origem !== 'pedido') return null
+  return (
+    `concluir_atividade recusado antes de medir a suíte e montar o cartão de merge: no pedido desta atividade o Jean escreveu que este merge não acontece agora ("${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"). ` +
+    'Chame de novo com `sem_producao_motivo` (o motivo, nas palavras dele): o cartão que vai a ele é o de conclusão sem merge, e a branch fica publicada. ' +
+    'Se ele escrever outra coisa sobre o merge num cartão, vale o que escreveu por último.'
+  )
 }
 
 /**
@@ -7409,6 +7588,14 @@ const SUITES_ADIANTADAS = new Map<string, Promise<void>[]>()
  * `entregar` (o ponto único de saída de toda ferramenta da Arquiteta) o anexa ao retorno da próxima chamada e esvazia a lista.
  */
 const AVISOS_DA_SUITE = new Map<string, string[]>()
+
+/**
+ * 17/11: o `consolidar` só espera a suíte em segundo plano quando a trava dele (`suiteDoReviewPendente`) vai ler a medida: o review disse
+ * "não rodada" E a plataforma não a mede em paralelo. Nos outros casos a trava devolve "nada impede" sem olhar `suitesMedidas`. Pura; exportada para o lab.
+ */
+export function consolidarEsperaASuite(suiteDoReview: Atividade['suiteDoReview']): boolean {
+  return suiteDoReview?.estado === 'nao-rodada' && !suiteDoReview.emParaleloPelaPlataforma
+}
 
 /** Espera as suítes que ficaram em segundo plano (a adiantada na QA e a do review final): quem decide sobre a suíte precisa da medida já gravada. */
 export async function esperarSuitesEmSegundoPlano(slug: string): Promise<void> {
@@ -7560,11 +7747,15 @@ function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumenta
  * conferência de lá. Plano que não fecha (`planoDeMerge` falhou) fica para lá, que devolve a mensagem própria dele.
  */
 function recusaBarataAntesDeGastar(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, semProducaoMotivo: string | undefined): string | null {
-  if (!semProducaoMotivo?.trim()) return null
+  const ativa = atividades.obterAtiva() ?? a
+  const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativa, semMergeNoPedidoDaAtividade(a.pasta))
+  // 17/11: sem motivo, só há o que recusar quando o PEDIDO diz que o merge não acontece (o plano de merge só é lido nesse caso).
+  if (!semProducaoMotivo?.trim() && pedidoDoJean?.origem !== 'pedido') return null
   const plano = planoDeMerge(opts, a)
   if (!plano.ok) return null
-  const ativa = atividades.obterAtiva() ?? a
-  return recusaDoSemMergeSemRecusaDoJean(plano.alvos.length, ativa.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste, pedidoDoJeanDeConcluirSemMerge(ativa))
+  const mergeRecusadoEm = ativa.mergeRecusadoEm ?? a.mergeRecusadoEm
+  if (!semProducaoMotivo?.trim()) return recusaDoCartaoDeMergeContraOPedido(plano.alvos.length, mergeRecusadoEm, !!a.teste, pedidoDoJean)
+  return recusaDoSemMergeSemRecusaDoJean(plano.alvos.length, mergeRecusadoEm, !!a.teste, pedidoDoJean)
 }
 
 /**
@@ -7604,7 +7795,7 @@ async function mergeComOkDoJean(
     const ativaDoMotivo = atividades.obterAtiva() ?? a
     const mergeRecusadoEm = ativaDoMotivo.mergeRecusadoEm ?? a.mergeRecusadoEm
     const commitsAMergear = plano.ok ? plano.alvos.length : 0
-    const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativaDoMotivo)
+    const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativaDoMotivo, semMergeNoPedidoDaAtividade(a.pasta))
     const recusa = recusaDoSemMergeSemRecusaDoJean(commitsAMergear, mergeRecusadoEm, !!a.teste, pedidoDoJean)
     if (recusa) return { ok: false, mensagem: recusa }
     // 16/11 (B4): o "sem merge" que veio do texto do Jean (e não da recusa do cartão) fica gravado e aparece no cartão de conclusão com as palavras dele.
@@ -9893,6 +10084,8 @@ export function criarFerramentasArquiteta(
     // quando a árvore de trabalho do repositório é a MESMA de quando o "depois" de uma fase anterior ok foi medido, aquele
     // "depois" É o "antes" desta — só a primeira fase de cada repositório mede a linha de base rodando os comandos.
     const pastaDosArquivosDaFase = join(atividade.pasta, 'fases')
+    // 17/11: o HEAD do repositório da fase ANTES de o dev começar (uma vez por fase): se ele commitar, o pacote mede desde aqui.
+    if (!naRaiz) gravarHeadDaFase(pastaDosArquivosDaFase, numero, pastaDaFase)
     let baseDaVerificacao: ResultadoDeVerificacao[] | null = null
     let antesReaproveitadoDe: number | null = null
     const baseGuardada = retomada && comandosDeVerificacao.length ? lerBaseDaVerificacao(pastaDosArquivosDaFase, numero) : null
@@ -10007,19 +10200,25 @@ export function criarFerramentasArquiteta(
         const pastaDaLeitura = faseSemTeste && /(?:^|\s|['"])provas\//.test(comandoDeTeste) && atividade.pasta ? atividade.pasta : pastaDaFase
         // Avaliação de 30/10 (C3): portátil como a verificação do projeto — no Windows (os testes secos do Jean) o `/bin/sh` não existe e o
         // teste "saía 1 em 3 ms" sem rodar, que é justamente o que `semTeste` passa a marcar; na VPS (Linux) nada muda.
-        const { saida, codigo } = await executarBruto(pastaDaLeitura, comandoDeTeste, OBSERVAR_TESTE_TIMEOUT_MS, true)
+        // 17/11 (REIN, Api por base): o comando que É a suíte inteira do repositório (fase `migra-testes`) tem o teto da suíte, não o das
+        // leituras de teste; e o corte no teto, em qualquer comando, sai como "não terminou", nunca como "saiu 1".
+        const tetoDoTeste = tetoDoTesteDaFase(comandoDeTeste, faseSemTeste ? undefined : extrasDoAmbiente[0])
+        const { saida, codigo, estourou } = await executarBruto(pastaDaLeitura, comandoDeTeste, tetoDoTeste, true)
+        const cortado = estourou === true
         const msTeste = Date.now() - inicioTeste
         // Avaliação de 30/10 (C5): as últimas linhas, com teto de caracteres — uma suíte grande despejava 30 linhas longas no contexto do techlead.
         const trintaLinhas = saida.split('\n').slice(-30).join('\n')
         const ultimasLinhas = trintaLinhas.length > TETOS_DOS_AGENTES.saidaDoTesteNoPacote ? `…${trintaLinhas.slice(-TETOS_DOS_AGENTES.saidaDoTesteNoPacote)}` : trintaLinhas
         // Avaliação de 30/10 (C3): o teste que NÃO INICIOU — exit 255 (PHP sem subir) ou 127 (comando inexistente), ou falha em menos de
         // 1 s — fica gravado como `semTeste`; `julgar_fase` recusa "passou" sem outra evidência. Na P2b foram 7 fases assim, todas "ok".
-        const semTeste = !faseSemTeste && (codigo === 255 || codigo === 127 || (codigo !== 0 && msTeste < 1000))
+        const semTeste = !faseSemTeste && !cortado && (codigo === 255 || codigo === 127 || (codigo !== 0 && msTeste < 1000))
         testeNaoIniciou = semTeste
-        atividades.gravarTesteDaFase(numero, { comando: comandoDeTeste, codigo, ms: msTeste, saida: ultimasLinhas.slice(-600) }, semTeste)
+        atividades.gravarTesteDaFase(numero, { comando: comandoDeTeste, codigo, ms: msTeste, saida: ultimasLinhas.slice(-600) }, semTeste, cortado)
         atividades.registrarObservacao()
-        opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste, ...(faseSemTeste ? { leitura: true } : {}), ...(semTeste ? { semTeste: true } : {}) })
-        blocoTeste = faseSemTeste
+        opts.emitir({ event: 'teste-da-fase', numero, comando: comandoDeTeste, codigo, ms: msTeste, ...(faseSemTeste ? { leitura: true } : {}), ...(semTeste ? { semTeste: true } : {}), ...(cortado ? { cortadoNoTeto: true, tetoMin: Math.round(tetoDoTeste / 60_000) } : {}) })
+        blocoTeste = cortado
+          ? blocoDoTesteDaFaseCortado(comandoDeTeste, msTeste, tetoDoTeste, ultimasLinhas, faseSemTeste)
+          : faseSemTeste
           ? `\n\n**Conferência da fase (fase sem teste; leitura, não corredor; rodou em \`${pastaDaLeitura}\`):** \`${comandoDeTeste}\` saiu ${codigo} — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\``
           : `\n\n**Teste da fase:** \`${comandoDeTeste}\` saiu ${codigo} em ${msTeste} ms — últimas linhas:\n\n\`\`\`\n${ultimasLinhas}\n\`\`\`` +
             (semTeste
@@ -11412,8 +11611,13 @@ export function criarFerramentasArquiteta(
           if (doTechlead) {
             const faseAgora = atividades.obterAtiva()?.fases.find((f) => f.numero === numero)
             let diffAgora = ''
+            // 17/11 (REIN, Api por base): o dev commitou durante a fase (o plano mandou)? O diff é medido desde o HEAD de quando ela
+            // começou, e não contra o HEAD de agora, que daria um pacote vazio. Só vale o registro feito NESTA pasta (não o de uma worktree).
+            let baseComCommit: BaseDoDiffDaFase | null = null
             try {
-              diffAgora = diffDoProjeto(opts, atividades.obterAtiva())
+              const inicio = lerHeadDaFase(join(check.atividade.pasta, 'fases'), numero)
+              baseComCommit = inicio && inicio.pasta === rodada.pastaDaFase ? baseDoDiffDaFaseComCommit(inicio.pasta, inicio.head) : null
+              diffAgora = diffDoProjeto(opts, atividades.obterAtiva(), baseComCommit ? new Map([[rodada.pastaDaFase, baseComCommit]]) : undefined)
             } catch (err) {
               blocoPacote = `\n\n(não consegui medir o diff da fase ${numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
             }
@@ -11421,7 +11625,7 @@ export function criarFerramentasArquiteta(
               const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado)
               // Decisão 8: o que a fase tocou fica na fase — é com isso que a correção do techlead escolhe de que fases depende.
               if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(numero, pacote.tocados)
-              blocoPacote = `\n\n${pacote.texto}`
+              blocoPacote = `\n\n${pacote.texto}${baseComCommit && pacote.gravou ? avisoDoDiffComCommit(baseComCommit) : ''}`
               if (pacote.gravou) contarPacoteComoObservacao(agentes)
             }
           }
@@ -14793,7 +14997,10 @@ ${resp.resultado}`
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           // 16/11 (C3): a suíte que o review final deixou em segundo plano precisa estar medida antes da trava abaixo olhar `suitesMedidas`.
-          await esperarSuitesEmSegundoPlano(a.slug)
+          // 17/11 (REIN, Api por base): só quando a trava depende dessa medida. Onde a plataforma mede a suíte em paralelo ao review, a trava
+          // já não a exige (o cartão do merge mede sobre o código final), e esperar era só relógio parado: 3m54s para commitar a fase 2 antes
+          // da correção do review, que deixou a medida velha logo em seguida.
+          if (consolidarEsperaASuite(a.suiteDoReview)) await esperarSuitesEmSegundoPlano(a.slug)
           // Avaliação de 30/10 (C1): o review final disse "Suíte: não rodada" e nenhuma fase de medição a rodou — não há commit sem a medida.
           {
             // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório sem suíte não tem o que medir — a fase de medição fecha sem teste

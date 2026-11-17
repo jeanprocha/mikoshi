@@ -920,6 +920,21 @@ export function validarDocumentar(
   return { ok: true, base: dosArquivos.base }
 }
 
+/**
+ * As linhas do pedido do Jean, como ele escreveu: a citação (`> `) logo abaixo do `# Pedido recebido` do `historico.md` da atividade.
+ * Vazio quando o histórico não tem o pedido. Quem lê o pedido no fechamento (a documentação ditada, o "sem merge") parte daqui.
+ */
+export function linhasDoPedidoRecebido(historico: string): string[] {
+  const ini = historico.indexOf('# Pedido recebido')
+  if (ini < 0) return []
+  const linhas: string[] = []
+  for (const l of historico.slice(ini).split(/\r?\n/).slice(1)) {
+    if (/^\s*>/.test(l)) linhas.push(l.replace(/^\s*>\s?/, ''))
+    else if (linhas.length && l.trim()) break // a citação acabou: o resto do histórico não é pedido
+  }
+  return linhas
+}
+
 /** O teto do trecho "Documentação" do pedido que vai ao subagente (o pedido inteiro passa de 6 mil caracteres). */
 export const TETO_DA_DOCUMENTACAO_DITADA = 2000
 
@@ -934,13 +949,7 @@ export const TETO_DA_DOCUMENTACAO_DITADA = 2000
  * atividade:"…) ou o fim do pedido.
  */
 export function documentacaoDitadaNoPedido(historico: string): string | null {
-  const ini = historico.indexOf('# Pedido recebido')
-  if (ini < 0) return null
-  const linhas: string[] = []
-  for (const l of historico.slice(ini).split(/\r?\n/).slice(1)) {
-    if (/^\s*>/.test(l)) linhas.push(l.replace(/^\s*>\s?/, ''))
-    else if (linhas.length && l.trim()) break // a citação acabou: o resto do histórico não é pedido
-  }
+  const linhas = linhasDoPedidoRecebido(historico)
   const rotulo = (l: string): boolean => /^\s*(?:\*\*)?[A-ZÁÉÍÓÚÂÊÔÃÕÇ][^.:\n*]{0,70}(?:\*\*)?:(?:\*\*)?(\s|$)/.test(l)
   const comeco = linhas.findIndex((l) => /^\s*(?:\*\*)?Documenta[çc][ãa]o\b/i.test(l) && rotulo(l))
   if (comeco < 0) return null
