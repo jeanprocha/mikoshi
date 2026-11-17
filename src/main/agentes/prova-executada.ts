@@ -185,7 +185,8 @@ export function ehComandoQueValidaServidor(comando: string): boolean {
  * A regra do `decidir_teste` em "sem-teste" (o `comando` é uma leitura que o harness roda): com arquivo de servidor na fase, o comando precisa
  * EXECUTAR uma validação, ou o techlead declara `sem_prova_executada` com o porquê. `null` quando passa; `declaracao` é o porquê aceito.
  */
-export function problemaDaValidacaoDoServidor(args: { arquivos: readonly string[]; comando?: string; semProvaExecutada?: string }): { problema: string | null; declaracao: string | null } {
+export function problemaDaValidacaoDoServidor(args: { arquivos: readonly string[]; comando?: string; semProvaExecutada?: string; campo?: string }): { problema: string | null; declaracao: string | null } {
+  const campo = args.campo ?? 'comando'
   if (!args.arquivos.length) return { problema: null, declaracao: null }
   const cmd = args.comando?.trim()
   // Com um comando que executa, a declaração não é preciso (e não entra na lista): a prova existe.
@@ -195,8 +196,8 @@ export function problemaDaValidacaoDoServidor(args: { arquivos: readonly string[
   const lista = args.arquivos.slice(0, 4).map((f) => `\`${f}\``).join(', ')
   return {
     problema:
-      `a fase toca arquivo de configuração de servidor (${lista}${args.arquivos.length > 4 ? `, +${args.arquivos.length - 4}` : ''}) e ${cmd ? `o "comando" (\`${cmd.slice(0, 100)}\`) só LÊ` : 'não há "comando"'}: ler o arquivo não prova que o servidor sobe ` +
-      '(na atividade da Api por base o nginx do ddev foi aprovado "lido, não executado" e estava quebrado). Dê um "comando" que EXECUTE a validação — `nginx -t`, `docker compose config`, `sh -n`/`bash -n`, `php -l` ou equivalente — ' +
+      `a fase toca arquivo de configuração de servidor (${lista}${args.arquivos.length > 4 ? `, +${args.arquivos.length - 4}` : ''}) e ${cmd ? `o "${campo}" (\`${cmd.slice(0, 100)}\`) só LÊ` : `não há "${campo}"`}: ler o arquivo não prova que o servidor sobe ` +
+      `(na atividade da Api por base o nginx do ddev foi aprovado "lido, não executado" e estava quebrado). Dê um "${campo}" que EXECUTE a validação — \`nginx -t\`, \`docker compose config\`, \`sh -n\`/\`bash -n\`, \`php -l\` ou equivalente — ` +
       'ou, se não há como executar aqui (a máquina não tem a ferramenta), declare "sem_prova_executada" com o porquê: a lista vai ao cartão do plano e ao de merge.',
     declaracao: null
   }

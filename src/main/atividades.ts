@@ -528,6 +528,8 @@ export type TesteDecidido = {
   casosFora?: string
   /** 15/11 (avaliação de 14/11, 4.1): o porquê de o arquivo decidido não ser um dos que o plano cita (`fora_do_plano`); vai ao diário e ao dev. */
   foraDoPlano?: string
+  /** 16/11 (A2): a validação de servidor (nginx -t, sh -n…) que o dev roda junto do teste quando a fase toca arquivo de servidor; o harness não a roda. */
+  validacaoDeServidor?: string
   /** Quando foi decidido (ISO) e em que tentativa da fase. */
   em: string
   tentativa: number

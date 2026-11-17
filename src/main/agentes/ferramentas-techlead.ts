@@ -1432,6 +1432,12 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .describe(
       'Opcional, só em sem-teste: quando a fase toca arquivo de configuração de servidor (.ddev/, *.conf de nginx/apache, docker-compose, Dockerfile, *.sh de servidor) e NÃO há como executar a validação nesta máquina, o porquê (ex.: a VPS não tem ddev nem nginx). Sem ele, o "comando" precisa EXECUTAR uma validação (nginx -t, docker compose config, sh -n, php -l). A declaração entra na lista de critérios sem prova executada, que o cartão de merge mostra ao Jean.'
     ),
+  validacao_de_servidor: z
+    .string()
+    .optional()
+    .describe(
+      'Opcional, nas situações com teste (novo/estendido/ja-coberto/sem-suite): quando a fase toca arquivo de servidor, UM comando que EXECUTA a validação dele (nginx -t, docker compose config, sh -n, php -l). O dev o roda junto do teste; o harness não o roda. Alternativa: sem_prova_executada.'
+    ),
   so_nomes: z
     .boolean()
     .optional()
@@ -1998,6 +2004,7 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
+    (decidido.validacaoDeServidor ? `\n\n**Validação do arquivo de servidor desta fase** (o techlead a decidiu; rode-a depois do teste e relate a saída): \`${decidido.validacaoDeServidor}\`` : '') +
     `\n\n**O teste desta fase** (decidido pelo techlead): arquivo \`${decidido.arquivo}\` · caso \`${decidido.caso}\` · situação: ${decidido.situacao === 'ja-coberto' ? 'já coberto' : decidido.situacao === 'sem-suite' ? 'repositório sem suíte' : decidido.situacao === 'sem-teste' ? 'fase sem teste' : decidido.situacao}. Por que não é redundante: ${decidido.redundancia.trim()}\n${corpo}\n` +
     // 15/11 (avaliação de 14/11, 4.1): o plano citava outro arquivo; o dev lê o porquê em vez de parar em dúvida.
     (decidido.foraDoPlano?.trim() ? `O plano cita outro arquivo de teste; o techlead decidiu este porque: ${decidido.foraDoPlano.trim()}\n` : '') +
@@ -2246,7 +2253,7 @@ function corrigirSoOsNomes(
 
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string; em_caso_existente?: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean; sem_prova_executada?: string },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string; em_caso_existente?: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean; sem_prova_executada?: string; validacao_de_servidor?: string },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -2326,10 +2333,24 @@ export function decidirTeste(
     const cmd = args.comando?.trim()
     // 16/11 (A2): um comando que EXECUTA uma validação de servidor (nginx -t, docker compose config, sh -n…) também vale em "sem-teste".
     if (cmd && !ehComandoDeLeituraDaFase(cmd) && !ehComandoQueValidaServidor(cmd)) problemas.push(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"), ou uma validação que executa (nginx -t, docker compose config, sh -n). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
-    // 16/11 (Api por base, A2): fase que toca arquivo de configuração de servidor não fecha com leitura. O nginx do ddev (C12) foi aprovado "lido, não executado" e
-    // estava quebrado (um `nginx -t` pegava em 30 s). Os arquivos vêm do que se sabe agora: o arquivo decidido, a instrução e o teste do plano, o que a tentativa anterior tocou.
+  }
+  // 16/11 (Api por base, A2): fase que toca arquivo de configuração de servidor não fecha com leitura, em QUALQUER situação. O nginx do ddev (C12) foi aprovado
+  // "lido, não executado" e estava quebrado (um `nginx -t` pegava em 30 s); o `.conf` nasceu na fase 3, cuja decisão era de situação COM teste (C7MigrarTest).
+  // Os arquivos vêm do que se sabe agora: o arquivo decidido, a instrução e o teste do plano, o que a tentativa anterior tocou. A validação é o `comando`
+  // em sem-teste (o harness o roda) e `validacao_de_servidor` nas outras (o dev a roda, junto do teste; o harness não a roda).
+  {
     const doServidor = arquivosDeServidorDaFase({ arquivo, instrucao: fase.instrucao, teste: fase.teste, arquivosTocados: fase.arquivosTocados })
-    const validacao = problemaDaValidacaoDoServidor({ arquivos: doServidor, comando: cmd, semProvaExecutada: args.sem_prova_executada })
+    const ehSemTeste = args.situacao === 'sem-teste'
+    const validacaoDeServidor = args.validacao_de_servidor?.trim()
+    if (validacaoDeServidor && !ehComandoQueValidaServidor(validacaoDeServidor)) {
+      problemas.push(`"validacao_de_servidor" precisa ser UM comando que executa a validação (nginx -t, docker compose config, sh -n, php -l…), sem cauda de shell: veio \`${validacaoDeServidor.slice(0, 120)}\`.`)
+    }
+    const validacao = problemaDaValidacaoDoServidor({
+      arquivos: doServidor,
+      comando: ehSemTeste ? args.comando?.trim() : validacaoDeServidor,
+      campo: ehSemTeste ? 'comando' : 'validacao_de_servidor',
+      semProvaExecutada: args.sem_prova_executada
+    })
     if (validacao.problema) problemas.push(validacao.problema)
     semProvaDeclarada = validacao.declaracao
   }
@@ -2393,7 +2414,8 @@ export function decidirTeste(
     ...(args.comando?.trim() ? { comando: args.comando.trim() } : {}),
     ...(outros.length ? { outros } : {}),
     ...(tiraAlgum ? { casosFora: args.casos_fora!.trim().slice(0, 600) } : {}),
-    ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 600) } : {})
+    ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 600) } : {}),
+    ...(args.validacao_de_servidor?.trim() && args.situacao !== 'sem-teste' ? { validacaoDeServidor: args.validacao_de_servidor.trim() } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)

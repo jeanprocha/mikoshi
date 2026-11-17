@@ -164,6 +164,22 @@ console.log('\n(A2) arquivo de servidor exige validação executada em decidir_t
   ok('declaração de poucas palavras não vale', !curta.ok, curta.texto)
   const redecide = decidir(decl, { ...base, comando: 'nginx -t' })
   ok('decidir de novo com uma validação que executa tira a declaração da fase da lista', redecide.ok && !decl.ler().semProvaExecutada, JSON.stringify(decl.ler().semProvaExecutada))
+  // Em QUALQUER situação: a fase 3 da atividade real nasceu com teste (C7MigrarTest) e instrução com o .conf do ddev.
+  const comTeste = (nome) => atividadeComRepo(nome, [fasePendente(1, 'Rode `npm test -- src/a.test.ts`. Passou: verde', { atende: ['C12'], instrucao: 'Migrar o comando e criar o `.ddev/nginx_full/x.conf` com o fastcgi_pass do socket' })])
+  const dec = { numero: 1, arquivo: 'src/a.test.ts', caso: 'um caso novo do migrar', situacao: 'estendido', redundancia: 'o caso antigo não cobre o migrar' }
+  const semNada = decidir(comTeste('a2-teste-sem'), dec)
+  ok('situação com teste + .ddev/x.conf na instrução, sem validação nem declaração: recusa citando validacao_de_servidor e sem_prova_executada', !semNada.ok && semNada.texto.includes('.ddev/nginx_full/x.conf') && semNada.texto.includes('validacao_de_servidor') && semNada.texto.includes('sem_prova_executada'), semNada.texto)
+  const comDecl = comTeste('a2-teste-decl')
+  const rDecl2 = decidir(comDecl, { ...dec, sem_prova_executada: 'a VPS não tem ddev nem nginx para validar o conf' })
+  ok('...com a declaração: aceita e registra na lista (techlead, fase 1, critério C12)', rDecl2.ok && comDecl.ler().semProvaExecutada?.[0]?.por === 'techlead' && comDecl.ler().semProvaExecutada[0].criterio === 'C12', rDecl2.texto)
+  const comVal = comTeste('a2-teste-val')
+  const rVal = decidir(comVal, { ...dec, validacao_de_servidor: 'docker run --rm -v .ddev/nginx_full:/etc/nginx/conf.d:ro ddev/ddev-webserver nginx -t' })
+  const gVal = comVal.ler().fases[0].testeDecidido
+  ok('...com validacao_de_servidor que executa: aceita, guarda na decisão, nada na lista, e o dev a recebe no bloco', rVal.ok && gVal.validacaoDeServidor?.includes('nginx -t') && !comVal.ler().semProvaExecutada && T.blocoDoTesteDecididoParaODev(gVal, null, '/x/provas').includes('Validação do arquivo de servidor'), rVal.texto)
+  const valLeitura = decidir(comTeste('a2-teste-leitura'), { ...dec, validacao_de_servidor: 'grep -n fastcgi_pass .ddev/nginx_full/x.conf' })
+  ok('...validacao_de_servidor que só lê: recusa', !valLeitura.ok && valLeitura.texto.includes('validacao_de_servidor'), valLeitura.texto)
+  const semServidorComTeste = decidir(atividadeComRepo('a2-teste-sem-servidor', [fasePendente(1, 'Rode `npm test -- src/a.test.ts`. Passou: verde', { instrucao: 'Ajustar o texto do componente' })]), dec)
+  ok('situação com teste sem arquivo de servidor: como hoje', semServidorComTeste.ok, semServidorComTeste.texto)
   const semServidor = atividadeComRepo('a2-sem-servidor', [fasePendente(1, 'cat README.md mostra o texto', { instrucao: 'Escrever o texto no README' })])
   const rSem = decidir(semServidor, { numero: 1, arquivo: 'README.md', caso: 'o texto aparece', situacao: 'sem-teste', redundancia: 'a fase só escreve texto; nenhum teste cobre', comando: 'cat README.md' })
   ok('fase sem arquivo de servidor: como hoje (leitura aceita, nada na lista)', rSem.ok && !semServidor.ler().semProvaExecutada, rSem.texto)
