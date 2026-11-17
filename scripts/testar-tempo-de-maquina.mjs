@@ -430,5 +430,24 @@ console.log('\n(C10) o cartão do merge nunca abre sem a suíte medida sobre o c
   ok('C10.12: a fiação: o `mergeComOkDoJean` mede pela `medidaDaSuiteAntesDoCartao`, depois de esperar as suítes em segundo plano, e antes do contrato novo/cartão', /await Promise\.all\(adiantadas\)[\s\S]{0,1500}reposComSuiteVelha\(atividades\.obterAtiva\(\) \?\? a, temSuite\)[\s\S]{0,900}await medidaDaSuiteAntesDoCartao\(opts, atividades, a, nome, pasta, comando/.test(fonteMerge))
 }
 
+console.log('\n(C11) consolidar e acrescentar_fase não se contradizem: a suíte que vale é a do cartão do merge')
+{
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c11.mjs')
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'triagem-c11.mjs')
+  const fases = [{ numero: 1, repositorio: 'Ctrle7Api', estado: 'ok', concluidaEmIso: '2026-11-17T06:05:45.012Z', arquivosTocados: ['Ctrle7Api/app/X.php'] }]
+  const base = { fases, pendencias: [], suitesMedidas: [], suiteDoReview: { estado: 'nao-rodada', texto: 'não rodada (a plataforma mede a suíte inteira em paralelo)', em: '2026-11-17T06:07:32.989Z', emParaleloPelaPlataforma: true } }
+  ok('C11.1: suíte do review CANCELADA pela fase de correção (sem medida, sem segundo plano): consolidar e liberar não pedem fase de medição', FE.suiteDoReviewPendente(base, 'ok') === null && FE.suiteDoReviewPendente(base, 'pendente-ou-ok') === null)
+  ok('C11.2: suíte do review ainda em SEGUNDO PLANO: idem (e o consolidar espera por ela, `esperarSuitesEmSegundoPlano`)', FE.suiteDoReviewPendente(base, 'ok', undefined, { suiteEmSegundoPlano: true }) === null)
+  const semParalelo = { ...base, suiteDoReview: { ...base.suiteDoReview, emParaleloPelaPlataforma: undefined, texto: 'não rodada (docker recusado)' } }
+  const recusa = String(FE.suiteDoReviewPendente(semParalelo, 'ok'))
+  ok('C11.3: projeto SEM medição em paralelo e revisor sem suíte: a recusa de sempre, pedindo a fase de medição', /o review final NÃO rodou a suíte/.test(recusa) && /FASE DE MEDIÇÃO/.test(recusa), recusa.slice(0, 200))
+  ok('C11.4: a pendência com "suíte" no título e o repositório sem suíte seguem como saída da recusa antiga', FE.suiteDoReviewPendente({ ...semParalelo, pendencias: [{ titulo: 'Suíte inteira não medida' }] }, 'ok') === null && FE.suiteDoReviewPendente(semParalelo, 'ok', undefined, { repositorioSemSuite: true }) === null)
+  // A contradição de ponta a ponta: o que a recusa do consolidar mandava fazer, o acrescentar_fase recusava.
+  const medicao = { nome: 'Medir a suíte inteira da Ctrle7Api', instrucao: 'rode só o comando e relate a contagem; não altere arquivo', teste: '`php artisan test`: passou = verde', medicao: true, repositorio: 'Ctrle7Api', origem: 'review' }
+  ok('C11.5: a fase de medição que a recusa antiga pedia é recusada por acrescentar_fase (a contradição que a atividade real mostrou); agora o consolidar não a pede', !!TR.recusaDeFaseSoDeSuite([medicao], false, () => true) && FE.suiteDoReviewPendente(base, 'ok') === null)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C11.6: a fiação: o review final grava `emParaleloPelaPlataforma` quando largou a suíte (e a trava do consolidar lê o registro, não a lista de medidas)', /registrarSuiteDoReview\(suiteDoFinal, \{ emParaleloPelaPlataforma: suitesInteiras\.length > 0 \}\)/.test(fonte))
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)

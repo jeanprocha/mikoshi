@@ -608,6 +608,11 @@ export function suiteDoReviewPendente(
   )
 }
 
+  // 17/11 (REIN, atividade real): a suíte do review foi cancelada porque a fase de correção (código) começou, então não há `suitesMedidas` nem
+  // segundo plano, e esta trava mandou abrir uma fase de medição que `acrescentar_fase` recusa ("a plataforma mede de novo antes do cartão do
+  // merge"). Com a suíte largada pela plataforma junto do review, a medida que vale é a do cartão do merge (`reposComSuiteVelha` a exige e o
+  // `concluir_atividade` a mede, esperando): nada a pedir à Arquiteta. A recusa continua para o projeto em que a plataforma NÃO mede em paralelo.
+  if (a.suiteDoReview.emParaleloPelaPlataforma) return null
 /** Verificação ou investigação em que nenhuma fase (fora a de medição) tocou arquivo: não há suíte a medir. */
 export function semCodigoAlterado(a: Pick<Atividade, 'fases'> & Partial<Pick<Atividade, 'tipo'>>): boolean {
   if (a.tipo !== 'verificacao' && a.tipo !== 'investigacao') return false

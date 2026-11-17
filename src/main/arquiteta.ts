@@ -12754,7 +12754,7 @@ ${resp.resultado}`
             const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview, { semVeredito })
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
             const suiteDoFinal = tipo === 'final' && !semVeredito ? suiteDoVeredito(r.resultado) : null
-            if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
+            if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal, { emParaleloPelaPlataforma: suitesInteiras.length > 0 })
             // 16/11 (C3): devolve quando o REVISOR termina. A suíte que já acabou vai na nota (e já foi registrada por `iniciarSuitesInteiras`); a que ainda roda segue
             // em segundo plano, a nota diz isso e o resultado chega no retorno da próxima ferramenta (`AVISOS_DA_SUITE` em `entregar`). Sem `await`: nada entre
             // o fim do revisor e esta leitura, então "terminou ou não" não muda no meio.
