@@ -185,7 +185,7 @@ console.log('\n(A1) o plano declara os critérios de código sem prova executada
   const bloco = PE.blocoDoPlanoComCriteriosSemProva([{ criterio: 'C12', porque: 'a VPS não tem ddev', por: 'arquiteta' }, { criterio: 'C5', porque: 'do techlead', por: 'techlead', fase: 3 }])
   ok('o cartão do plano mostra o bloco com critério e porquê (só o que a Arquiteta declarou) e as três saídas', bloco.includes('Critérios sem prova executada') && bloco.includes('- C12 — a VPS não tem ddev') && !bloco.includes('do techlead') && /fornecer o meio/.test(bloco) && /tirar o critério/.test(bloco) && /aceitar por leitura/.test(bloco), bloco)
   ok('sem declaração o cartão do plano não muda', PE.blocoDoPlanoComCriteriosSemProva(undefined) === '' && PE.blocoDoPlanoComCriteriosSemProva([]) === '')
-  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('a validação e o cartão moram no caminho de sempre (definirFases e aprovarPlano), sem segundo caminho', fonte.includes('problemasDeProvaExecutada(fases, spec.valor.criterios') && fonte.includes('blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)'))
 }
 
@@ -245,7 +245,7 @@ console.log('\n(A3) o cartão de merge mostra os critérios sem prova executada'
   const bloco = PE.blocoDosCriteriosSemProvaExecutada(lista)
   ok('o bloco lista critério, porquê e quem declarou (Arquiteta no plano; techlead com a fase)', bloco.includes('**Critérios sem prova executada**') && bloco.includes('- C12 — a VPS não tem ddev _(declarado pela Arquiteta, no plano)_') && bloco.includes('- C12 — sem nginx para validar o conf _(declarado pelo techlead, fase 4)_'), bloco)
   ok('sem itens o bloco some (o cartão fica como era)', PE.blocoDosCriteriosSemProvaExecutada(undefined) === '' && PE.blocoDosCriteriosSemProvaExecutada([]) === '')
-  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('o cartão de merge de arquiteta.ts chama a função nova (uma linha, junto dos comentários do Jean)', /const blocoComentarios = blocoDosComentariosDoJean\([^\n]*\) \+ blocoDosCriteriosSemProvaExecutada\(/.test(fonte))
 
   // 17/11 (CLI de tarefas no Laboratório, sem cartão de merge): as duas declarações reais do techlead, agora com o arquivo.
@@ -308,7 +308,7 @@ console.log('\n(17/11) critério de documentação sem fase: só com quem escrev
   ok('critério que não é de documentação não entra', PE.problemasDeDocumentacaoSemFase(fasesSem, [c10], [], semPasso).length === 0)
   const so = PE.documentosDoCriterio('encontra o formato em docs/produto/x.md e no README.md')
   ok('documentosDoCriterio lê os caminhos citados (docs/… e README.md) e vê que o passo os escreve', so.citados.includes('docs/produto/x.md') && so.citados.includes('README.md') && so.escreve === true, JSON.stringify(so))
-  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('definir_fases (e o ajustar_plano, que o chama) consulta o passo da base da verdade pelo gancho', fonte.includes('problemasDeDocumentacaoSemFase(fases, spec.valor.criterios, criteriosDeDocumentacao(spec.valor), g.passoDaVerdadeNoFechamento())'))
 }
 
@@ -347,7 +347,7 @@ console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa
   const cartao = AT.blocoDosTestesAntigos(contagem, [{ numero: 1 }, { numero: 2, migraTestesAntigos: true }])
   ok('o cartão do plano mostra "Testes antigos afetados: ~N (fase X migra)" com o comando de contagem', cartao.includes('**Testes antigos afetados:** ~123 (fase 2 migra') && cartao.includes('wc -l'), cartao)
   ok('sem a contagem no plano o cartão não muda', AT.blocoDosTestesAntigos(undefined, []) === '')
-  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('definirFases chama a validação junto das outras recusas do plano e aprovarPlano põe a linha no cartão', fonte.includes('...problemasDeAtravessa(fases, testes_antigos)') && fonte.includes('blocoDosTestesAntigos(a.testesAntigos, a.fases)'))
   ok('as fases e a contagem vão para a atividade (atividades.ts)', readFileSync('src/main/atividades.ts', 'utf8').includes('...(typeof f.atravessa === \'boolean\' ? { atravessa: f.atravessa } : {})'))
 }
@@ -404,7 +404,7 @@ console.log('\n(D2) dev em Sonnet só na fase grande — desligado por padrão, 
   ok('ficha sem a chave, com false ou com a chave que não é booleano: desligado', [amb({}), amb({ devGrandeEmSonnet: false }), amb({ devGrandeEmSonnet: 'true' })].every((c) => AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm(c)) === false))
   ok('ficha ausente ou ilegível: desligado (nunca erro)', AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm(null)) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm('{ não é json')) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm('[1]')) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, join(dir, 'pasta-que-nao-existe')) === false)
   ok('a variável também liga, ficha desligada: liga se uma OU outra', AT.devGrandeEmSonnetLigado('lab', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }, fichaEm(amb({}))) === true)
-  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('o esforço médio da fase grande chega à ponte: rodarExecutor usa extra.esforcoDoDev antes do esforço de sempre (esforcoDoDev do TETOS)', /esforco: extra\.esforcoDoDev \?\? TETOS_DOS_AGENTES\.esforcoDoDev/.test(fonte))
   ok('as duas chamadas (fase em série e fases em paralelo) passam a fase e a regra do projeto', (fonte.match(/resolverModeloDaFase\([^\n]*devGrandeEmSonnetLigado\(opts\.projeto\.apelido, undefined, opts\.projeto\.pasta\)/g) ?? []).length === 2)
 }
@@ -422,7 +422,7 @@ console.log('\n(ajustar_plano) aceita os campos novos do plano')
   ok('só testes_antigos já conta como ajuste (não cai em "nenhum ajuste")', so.ok === true, JSON.stringify(so))
   const limpa = T.aplicarAjustesAoRascunho({ ...rascunho, fases: [{ ...rascunho.fases[0], atravessa: true }, rascunho.fases[1]] }, { ajustes: [{ numero: 1, atravessa: null }] })
   ok('null apaga o campo da fase', limpa.ok && !('atravessa' in limpa.args.fases[0]))
-  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n') // checkout do Windows chega em CRLF
   ok('o esquema do ajustar_plano aceita os campos e reusa os do definir_fases (mesmas validações, que rodam no definirFasesCore)', fonte.includes('atravessa: z.boolean().nullable().optional()') && fonte.includes('migra_testes_antigos: z.boolean().nullable().optional()') && fonte.includes('testes_antigos: esquemaDefinirFases(camposDosGates).testes_antigos') && fonte.includes('sem_prova_executada: esquemaDefinirFases(camposDosGates).sem_prova_executada'))
 }
 
