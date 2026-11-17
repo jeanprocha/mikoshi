@@ -219,6 +219,7 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
+import { campoDaCarga } from './cargaDaMaquina'
 import { quantosFalharam, soTempoEsgotado, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
@@ -7220,7 +7221,7 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
     const pasta = repo?.pasta ?? opts.projeto.pasta
     const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
     if (!comando) continue
-    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true })
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true, ...campoDaCarga() })
     const p = rodarSuiteDaArvore(a.slug, pasta, comando)
       .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado }) => {
         if (atividades.obterAtiva()?.slug !== a.slug) return
@@ -7228,7 +7229,7 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
         const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
         if (compartilhada && jaRegistrada) return
         atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...campoDaCarga(), ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       })
       .catch(() => undefined)
     SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
@@ -7259,7 +7260,7 @@ function iniciarSuitesInteiras(
   a: Atividade
 ): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[] }>> {
   return reposDaSuiteEmParaleloAoReview(opts, atividades, a).flatMap(({ nome, comando, pasta }) => {
-    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true, ...campoDaCarga() })
     return [
       rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms, repetidaPorTempoEsgotado }) => ({
         repositorio: nome,
@@ -7357,11 +7358,11 @@ async function mergeComOkDoJean(
     let medida = suiteJaMedida(atividades.obterAtiva() ?? a, nome, velha.ultimas[nome] ?? '')
     const reaproveitada = !!medida
     if (!medida) {
-      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
+      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, ...campoDaCarga() })
       const { saida, codigo, ms, repetidaPorTempoEsgotado } = await rodarSuiteDaArvore(a.slug, pasta, comando)
       const resumo = saida.split('\n').slice(-20).join('\n')
       atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
     }
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
@@ -12398,7 +12399,7 @@ ${resp.resultado}`
             const medidasInteiras = await Promise.all(suitesInteiras)
             for (const m of medidasInteiras) {
               atividades.registrarSuiteMedida(m)
-              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
+              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...campoDaCarga(), ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
             }
             const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
             if (semVeredito) {

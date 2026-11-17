@@ -32,6 +32,7 @@ import { ehDuvidaDoDev } from './impasse'
 import { medidasDoProjeto, type MedidaDeComando } from '../medidasDaVerificacao'
 import { fumacaQueVale, gravarFumacaDaEntrega, proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { vermelhosDaSaida } from '../vermelhosDaSuite'
+import { cargaDaMaquina, type CargaDaMaquina } from '../cargaDaMaquina'
 import { mesmoArquivoDaFase, TETO_DE_CORRECOES_DO_TECHLEAD, TETO_INSTRUCAO_DA_CORRECAO } from './correcao-do-techlead'
 
 /** O que um handler devolve; `arquiteta.ts` o embrulha em `texto()` (ok) ou `erro()` (recusa reparadora). */
@@ -2829,6 +2830,8 @@ export type ResultadoDeVerificacao = {
   tentativa?: number
   /** 15/11 (avaliação de 14/11, 4.2 / C2): quanto o comando levou. Ausente nos JSONs gravados antes. */
   ms?: number
+  /** 16/11: a carga da máquina quando o comando terminou (ver `cargaDaMaquina.ts`): explica o tempo de `ms` depois. Ausente nos JSONs antigos e no Windows. */
+  carga?: CargaDaMaquina
   /** 15/11 (C1): quando o comando é a ÁREA do mapa de testes, o nome dela; `vermelhos` são os testes que falharam (lidos da saída inteira, não só das últimas linhas). */
   area?: string
   vermelhos?: string[]
@@ -3270,6 +3273,7 @@ export async function rodarVerificacoes(
     const inicio = Date.now()
     const r = await rodar(comando)
     const ms = Date.now() - inicio
+    const carga = cargaDaMaquina()
     // Saída cortada: o que veio antes do corte não diz quem passa e quem falha (rodada 9, item 3).
     const vermelhos = r.codigo !== 0 && !r.estourou ? vermelhosDoTeste(r.saida) : []
     saida.push({
@@ -3277,6 +3281,7 @@ export async function rodarVerificacoes(
       codigo: r.codigo,
       linhas: r.saida.split('\n').slice(-TETOS_DOS_AGENTES.linhasDaVerificacao).map((l) => l.slice(0, 300)),
       ms,
+      ...(carga ? { carga } : {}),
       ...(vermelhos.length ? { vermelhos } : {}),
       ...(r.estourou ? { estourou: true } : {})
     })
@@ -3435,7 +3440,7 @@ export function fecharVerificacao(
   arvore: string | null = null,
   aceitos?: ReadonlySet<string>
 ): {
-  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; area?: string; antigos?: string[]; estourou?: boolean; pulada?: boolean }[]
+  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; carga?: CargaDaMaquina; area?: string; antigos?: string[]; estourou?: boolean; pulada?: boolean }[]
   verificacao: VerificacaoDaFase
   bloco: string
 } {
@@ -3450,6 +3455,7 @@ export function fecharVerificacao(
       codigo: r.codigo,
       antes: daBase.get(r.comando)?.codigo ?? null,
       ...(r.ms !== undefined ? { ms: r.ms } : {}),
+      ...(r.carga ? { carga: r.carga } : {}),
       ...(r.area ? { area: r.area } : {}),
       ...(antigos ? { antigos } : {}),
       ...(r.estourou ? { estourou: true } : {}),
