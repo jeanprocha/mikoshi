@@ -7378,33 +7378,18 @@ function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumenta
 }
 
 /**
- * As recusas do cartão de merge que não dependem de modelo nem de suíte: árvore com arquivo fora do commit e reload de ambiente pendente
- * (04/11, itens 3, 4 e 6). Uma função só para o `mergeComOkDoJean` e para a validação antecipada do `concluir_atividade` decidirem igual.
- */
-function recusasBaratasDoCartaoDeMerge(opts: OpcoesArquiteta, a: Atividade): string | null {
-  const foraDoCommit = arvoresForaDoCommit(opts, a)
-  if (foraDoCommit) return `Antes do cartão de merge: ${foraDoCommit} A atividade continua aberta.`
-  const reloads = Object.entries(a.reloadsPendentes ?? {})
-  if (reloads.length) return `Antes do cartão de merge: falta o reload em ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}, e a prova na tela não vale sem ele. Peça ao Jean por executar_no_ambiente. A atividade continua aberta.`
-  return null
-}
-
-/**
  * 16/11 (B6, atividade da Api na REIN): o `sem_producao_motivo` recusado só foi recusado DEPOIS de 88 s e US$ 0,44 de documentação da base da
- * verdade. Tudo que se decide sem modelo e sem suíte (o motivo que a regra de 09/11 recusa, a árvore suja, o reload pendente) é conferido
- * ANTES da documentação, da medição da suíte e do preview. Mesmas decisões de `mergeComOkDoJean`, só mais cedo: plano que não fecha
- * (`planoDeMerge` falhou) fica para lá, que devolve a mensagem própria dele.
+ * verdade. A recusa da regra de 09/11 (que só depende do plano de merge e do que o Jean já escreveu/recusou) vem ANTES da documentação, da
+ * medição da suíte e do preview. SÓ ela: árvore suja e reload pendente ficam em `mergeComOkDoJean`, porque a documentação commita por caminho
+ * (`git commit -- <arquivos>`) até documento que já estava sujo e pedido ao agente — uma árvore suja no início pode estar limpa na
+ * conferência de lá. Plano que não fecha (`planoDeMerge` falhou) fica para lá, que devolve a mensagem própria dele.
  */
 function recusaBarataAntesDeGastar(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, semProducaoMotivo: string | undefined): string | null {
+  if (!semProducaoMotivo?.trim()) return null
   const plano = planoDeMerge(opts, a)
   if (!plano.ok) return null
   const ativa = atividades.obterAtiva() ?? a
-  if (semProducaoMotivo?.trim()) {
-    return recusaDoSemMergeSemRecusaDoJean(plano.alvos.length, ativa.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste, pedidoDoJeanDeConcluirSemMerge(ativa))
-  }
-  // Sem commit a mergear o cartão nem abre: a árvore e o reload só valem quando há merge a pedir.
-  if (!plano.alvos.length) return null
-  return recusasBaratasDoCartaoDeMerge(opts, ativa)
+  return recusaDoSemMergeSemRecusaDoJean(plano.alvos.length, ativa.mergeRecusadoEm ?? a.mergeRecusadoEm, !!a.teste, pedidoDoJeanDeConcluirSemMerge(ativa))
 }
 
 /**
@@ -7470,8 +7455,10 @@ async function mergeComOkDoJean(
   }
 
   // 04/11 (itens 3, 4 e 6): o que o cartão de merge não pode esconder do Jean; a Arquiteta resolve antes de ele ver o cartão.
-  const baratas = recusasBaratasDoCartaoDeMerge(opts, a)
-  if (baratas) return { ok: false, mensagem: baratas }
+  const foraDoCommit = arvoresForaDoCommit(opts, a)
+  if (foraDoCommit) return { ok: false, mensagem: `Antes do cartão de merge: ${foraDoCommit} A atividade continua aberta.` }
+  const reloads = Object.entries(a.reloadsPendentes ?? {})
+  if (reloads.length) return { ok: false, mensagem: `Antes do cartão de merge: falta o reload em ${reloads.map(([amb, cmd]) => `"${amb}" (\`${cmd}\`)`).join(', ')}, e a prova na tela não vale sem ele. Peça ao Jean por executar_no_ambiente. A atividade continua aberta.` }
   const temSuite = (nome: string | undefined): boolean => temSuiteNoRepositorio(opts, atividades, nome)
   // 10/11: a suíte adiantada na entrega à QA termina antes de decidir o que falta medir.
   const adiantadas = SUITES_ADIANTADAS.get(a.slug)
@@ -14165,8 +14152,8 @@ ${resp.resultado}`
           // 15/11 (decisão do Jean): a base da VERDADE deixa de ser decidida pela Arquiteta. A plataforma roda o agente de documentação aqui,
           // depois das travas e antes de publicar e de montar o cartão: o commit dele entra no push das branches e na lista do merge. A resposta
           // normal é "nada". Só em atividade conduzida por agentes e com cartão de merge; nunca bloqueia (a falha vira aviso no cartão e pendência).
-          // 16/11 (B6): a recusa barata (motivo que a regra de 09/11 recusa, árvore suja, reload pendente) vem ANTES de gastar documentação,
-          // suíte e preview. Na atividade da Api a do motivo veio depois de 88 s de agente de documentação. Nada muda de estado ao recusar aqui.
+          // 16/11 (B6): a recusa do `sem_producao_motivo` pela regra de 09/11 vem ANTES de gastar documentação, suíte e preview (árvore e reload ficam em mergeComOkDoJean: ver recusaBarataAntesDeGastar),
+          // porque na atividade da Api ela veio depois de 88 s de agente de documentação. Nada muda de estado ao recusar aqui.
           if (a && mergeComGate(opts)) {
             const barata = recusaBarataAntesDeGastar(opts, atividades, a, sem_producao_motivo)
             if (barata) return erro(barata)

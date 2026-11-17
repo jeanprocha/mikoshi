@@ -22,7 +22,7 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
 
 ## 2026-11-16 23:20
-`concluir_atividade` confere ANTES de gastar (documentação da verdade, suíte, preview) o que não depende de modelo: `sem_producao_motivo` que a regra de 09/11 recusa, árvore com arquivo fora do commit e reload pendente. A recusa chega na hora, sem os 88 s de documentação.
+`concluir_atividade` recusa ANTES de gastar (documentação da verdade, suíte, preview) o `sem_producao_motivo` que a regra de 09/11 recusa (sem recusa do cartão e sem pedido escrito do Jean). A recusa chega na hora, sem os 88 s de documentação; árvore suja e reload pendente continuam sendo conferidos depois da documentação.
 
 ## 2026-11-16 23:15
 Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
