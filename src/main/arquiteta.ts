@@ -7470,8 +7470,9 @@ export function pedidoDoJeanDeConcluirSemMerge(
  * "sem rebase"), e "sem merge" solto não basta. Vale a ÚLTIMA linha do pedido que diz que o merge final não acontece. Pura. Exportada para o lab.
  */
 const PEDIDO_DIZ_SEM_MERGE: readonly RegExp[] = [
-  /\bmerge\s+(?:sera|vai\s+ser|deve\s+ser|fica|ficara)\s+recusad[oa]\b/,
-  /\b(?:vou|irei)\s+recusar\s+(?:o\s+)?(?:cartao\s+d[eo]\s+)?merge\b/,
+  // 17/11 (tarde): o pedido seguinte dizia "os cartões de merge serão recusados", no plural, e a regra só pegava o singular.
+  /\bmerges?\s+(?:sera|serao|vai\s+ser|vao\s+ser|deve\s+ser|devem\s+ser|fica|ficam|ficara|ficarao)\s+recusad[oa]s?\b/,
+  /\b(?:vou|irei|vamos)\s+recusar\s+(?:os?\s+)?(?:cart(?:ao|oes)\s+d[eo]\s+)?merges?\b/,
   /\bnao\s+(?:faca|fazer|facam|quero|autorizo|aprovo|libero|vou\s+autorizar)\b[^.\n]{0,30}\bmerge\b/,
   /\bconclu\w+\s+sem\s+(?:o\s+)?merge\b/,
   /\bsem\s+(?:o\s+)?merge\s+(?:na|no|para\s+a|para\s+o|em)\s/,

@@ -11,7 +11,9 @@ set -eu
 slug="${1:?uso: seguir-diario.sh <slug> [nivel] [passado]}"
 max="${2:-2}"
 passado="${3:-0}"
-ssh mikoshi "d=\$(ls -d \$HOME/atividades/$slug \$HOME/backlog/$slug 2>/dev/null | head -1); tail -n $passado -F \"\${d:-\$HOME/atividades/$slug}/diario.jsonl\" 2>/dev/null" | node -e "
+# 17/11: com ServerAlive. Sem ele, a conexão parada (20 min esperando um cartão) cai em silêncio no caminho e o monitor fica
+# pendurado sem entregar mais nada, sem erro; com ele, a conexão morta encerra o script e o monitor avisa que acabou.
+ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=4 mikoshi "d=\$(ls -d \$HOME/atividades/$slug \$HOME/backlog/$slug 2>/dev/null | head -1); tail -n $passado -F \"\${d:-\$HOME/atividades/$slug}/diario.jsonl\" 2>/dev/null" | node -e "
 const max = Number(process.argv[1]);
 const quem = { arquiteta: 'Arquiteta', po: 'PO', techlead: 'Techlead', qa: 'QA', executor: 'Dev', revisor: 'Revisor', jean: 'Jean', claude: 'Chat', duble: 'Dublê' };
 let resto = '';

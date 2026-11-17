@@ -5553,7 +5553,8 @@ ${lancado}` : abertura
             msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
           // O fork nasce com o gasto da Arquiteta, que não é custo do techlead; o resto é total menos o último visto da mesma sessão.
           if (eraFork && resumeDaChamada && msg.session_id) medidorDeCusto.herdar(resumeDaChamada, msg.session_id)
-          const daChamada = medidorDeCusto.custoDaChamada(msg.session_id ?? sessionId, msg.total_cost_usd, msg.subtype)
+          // 17/11: a perna que ESTA ponte interrompeu (troca de papel, sessão nova, fim da rodada de teste) terminou bem: o total dela é lembrado.
+          const daChamada = medidorDeCusto.custoDaChamada(msg.session_id ?? sessionId, msg.total_cost_usd, msg.subtype, { interrompidaDeProposito: trocouNestaPerna || abrindoSessaoNova || encerrandoRodada })
           custoUsd += daChamada.custo
           custoAcumuladoDaSessao = daChamada.bruto
           // 17/11 (REIN, Api por base): o custo REAL desta chamada contra a soma das estimativas dela. A diferença (a saída e o

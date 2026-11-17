@@ -106,6 +106,9 @@ console.log('\n(3) o "sem merge" escrito no pedido')
   ok('3.2: "merge da homolog na branch", "sem rebase" e "merge na homolog: fase 6" NÃO são pedido de sem merge', A.semMergeDitoNoPedido(pedido('- merge da `homolog` na branch, sem rebase', '- merge na `homolog` e publicação: fase 6')) === null)
   ok('3.2: "sem merge" solto ("sem merge commit") não basta no pedido (a regra é mais estreita que a dos comentários)', A.semMergeDitoNoPedido(pedido('Atualize a branch sem merge commit, por rebase.')) === null && A.pedidoDeConcluirSemMerge('Atualize a branch sem merge commit, por rebase.') === true)
   ok('3.3: valem "conclua sem merge", "não faça o merge na homolog", "sem merge na homolog", "vou recusar o cartão de merge", "não haverá merge"', ['Conclua sem merge.', 'Não faça o merge na homolog agora.', 'Fecha sem merge na homolog.', 'Eu vou recusar o cartão de merge.', 'Não haverá merge nesta atividade.'].every((l) => A.semMergeDitoNoPedido(pedido(l)) === l))
+  // O pedido da atividade seguinte ("Web e nginx por base"), no plural: a regra de antes só pegava "o cartão de merge será recusado".
+  const noPlural = 'No fim, os cartões de merge serão recusados: tudo entra na `homolog` junto, na fase 6.'
+  ok('3.3b: o plural vale: "os cartões de merge serão recusados", "os merges vão ser recusados", "vamos recusar os cartões de merge"', [noPlural, 'Os merges vão ser recusados no fim.', 'Vamos recusar os cartões de merge.'].every((l) => A.semMergeDitoNoPedido(pedido(`- ${l}`)) === l), [noPlural, 'Os merges vão ser recusados no fim.', 'Vamos recusar os cartões de merge.'].map((l) => `${l} → ${A.semMergeDitoNoPedido(pedido(`- ${l}`))}`).join('\n'))
   ok('3.4: o que vem depois da citação do pedido não é pedido; histórico sem pedido devolve null', A.semMergeDitoNoPedido('## Decisão\n\n- conclua sem merge') === null && A.semMergeDitoNoPedido('') === null)
 
   const semNada = { comentariosDoJean: [], perguntasRespondidas: [] }
@@ -255,9 +258,25 @@ console.log('\n(10) a condução de cada papel é conciliada com o custo real da
   ok('10.2: só para cima: estimativa acima do real (o dev em Haiku: 0,128 contra 0,086) não baixa a conta', CUSTO.ajusteDaConducao(0.128, 0.086) === 0 && CUSTO.ajusteDaConducao(0.5, 0.5) === 0 && CUSTO.ajusteDaConducao(0.5, 0.5003) === 0)
   ok('10.3: sem custo real (chamada interrompida, total ausente ou zero) ou com número inválido: nada a ajustar', CUSTO.ajusteDaConducao(0.3, 0) === 0 && CUSTO.ajusteDaConducao(0.3, undefined) === 0 && CUSTO.ajusteDaConducao(NaN, 1) === 0 && CUSTO.ajusteDaConducao(0.3, -1) === 0)
   ok('10.4: sem estimativa nenhuma (uso não veio), o real inteiro entra', perto(CUSTO.ajusteDaConducao(0, 0.42), 0.42))
+  // 17/11 (tarde), visto na atividade "Web e nginx por base": a perna do plano terminou pela troca de papel (a ponte interrompe a query, e o
+  // resultado sai `error_during_execution`) e o total dela, 1,734043, não era lembrado; o fechamento retomou a mesma sessão, o total foi a
+  // 2,516221 e a conta marcou 2,52 em vez de 0,78. Com a conciliação acima, o papel da Arquiteta ganhou US$ 1,73 a mais do que gastou.
+  const medidor = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  const plano = medidor.custoDaChamada('s-arq', 1.734043, 'error_during_execution', { interrompidaDeProposito: true })
+  const fechamento = medidor.custoDaChamada('s-arq', 2.516221, 'success')
+  ok('10.6: a perna interrompida de propósito tem o total lembrado: o fechamento que retoma a sessão custa 0,782178, não 2,516221', perto(plano.custo, 1.734043) && perto(fechamento.custo, 0.782178) && perto(medidor.ultimoTotal('s-arq'), 2.516221), JSON.stringify({ plano, fechamento }))
+  const comFalha = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  comFalha.custoDaChamada('s', 1, 'success')
+  comFalha.custoDaChamada('s', 5, 'error_during_execution')
+  ok('10.6: a falha de verdade (sem a marca) continua sem atualizar o último total, como antes', perto(comFalha.ultimoTotal('s'), 1))
+  const zerada = CUSTO.criarMedidorDeCusto({ acumulado: true })
+  zerada.custoDaChamada('s', 0.5, 'success')
+  zerada.custoDaChamada('s', 0, 'error_during_execution', { interrompidaDeProposito: true })
+  ok('10.6: interrupção de propósito com total 0 não derruba a memória', perto(zerada.ultimoTotal('s'), 0.5))
   // A fiação na ponte: lida do fonte, porque a ponte não se exercita sem o SDK.
   const ponte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
   ok('10.5: a ponte soma a estimativa da chamada, concilia no `result` e emite custo-conciliado', ponte.includes('estimadoDaChamadaUsd += custoEstimadoUsd') && ponte.includes('ajusteDaConducao(estimadoDaChamadaUsd, daChamada.custo)') && ponte.includes("event: 'custo-conciliado'"))
+  ok('10.6: a ponte diz ao medidor quando foi ela que interrompeu a perna (troca de papel, sessão nova, fim da rodada de teste)', ponte.includes('{ interrompidaDeProposito: trocouNestaPerna || abrindoSessaoNova || encerrandoRodada }'))
   ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', ponte.includes('if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd') && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
 }
 

@@ -53,7 +53,8 @@ const arredondar = (n) => Math.round(n * 1e6) / 1e6
  * - modo antigo (SDK < 0.3.277): o total já é o da chamada;
  * - modo acumulado: `custo = total − último total da sessão`, nunca negativo. Total MENOR que o último (resultado de falha que veio zerado, ou total não
  *   salvo por queda do processo) vale inteiro como custo da chamada, com `aviso`; um total de 0 não baixa a memória (o próximo não contaria em dobro);
- * - `error_during_execution` nunca atualiza o último total (o resultado de uma execução que falhou não é um total confiável).
+ * - `error_during_execution` não atualiza o último total (o resultado de uma execução que falhou não é um total confiável), salvo quando
+ *   quem chama diz `{ interrompidaDeProposito: true }`: a perna que a ponte cortou para trocar de papel terminou bem, e o total dela vale.
  * `herdar(de, para)`: a sessão bifurcada nasce com o gasto da original, que não é custo dela.
  */
 export function criarMedidorDeCusto({ arquivo, acumulado = true } = {}) {
@@ -104,7 +105,7 @@ export function criarMedidorDeCusto({ arquivo, acumulado = true } = {}) {
       const m = ler()
       if (m[deSessionId] && !m[paraSessionId]) registrar(paraSessionId, { total: m[deSessionId].total, em: new Date().toISOString() })
     },
-    custoDaChamada(sessionId, total, subtype) {
+    custoDaChamada(sessionId, total, subtype, opcoes = {}) {
       const bruto = typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : 0
       if (!acumulado) return { custo: arredondar(bruto), bruto: arredondar(bruto) }
       const chave = sessionId || ''
@@ -117,7 +118,12 @@ export function criarMedidorDeCusto({ arquivo, acumulado = true } = {}) {
         aviso = `o total da sessão (US$ ${arredondar(bruto)}) veio MENOR que o último visto (US$ ${arredondar(ultimo)}): vale como custo da chamada`
       }
       // Total menor que o último: a memória acompanha o novo valor (a sessão voltou a um total salvo anterior); só o 0 não a derruba.
-      if (chave && subtype !== 'error_during_execution' && bruto > 0) registrar(chave, { total: bruto, em: new Date().toISOString() })
+      // 17/11 (REIN, Web por base): a perna que a PONTE interrompe de propósito (a troca de papel no ok de um cartão) também sai como
+      // `error_during_execution`, e o total dela não era lembrado. A perna seguinte da MESMA sessão (o fechamento que retoma a sessão do
+      // plano) pagava a anterior de novo: marcou US$ 2,52 quando custou 0,78. Com `interrompidaDeProposito` o total vale como o de um
+      // sucesso; a falha de verdade continua sem atualizar a memória.
+      const confiavel = subtype !== 'error_during_execution' || opcoes.interrompidaDeProposito === true
+      if (chave && confiavel && bruto > 0) registrar(chave, { total: bruto, em: new Date().toISOString() })
       return { custo: arredondar(custo), bruto: arredondar(bruto), ...(aviso ? { aviso } : {}) }
     }
   }

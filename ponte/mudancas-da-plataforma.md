@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 13:53
+Arquiteta: o "sem merge" escrito no pedido vale também no plural ("os cartões de merge serão recusados"); com ele, `concluir_atividade` com `sem_producao_motivo` vai direto ao cartão de conclusão. Custo: a perna que retoma uma sessão (o fechamento depois do plano, o techlead na correção) não soma mais o gasto da perna anterior; o custo por papel da atividade de 17/11 à tarde (Web e nginx por base) saiu a mais por isso.
+
 ## 2026-11-17 12:01
 Custo: no fim de cada perna a condução do papel é acertada pelo custo real que o SDK devolve (a estimativa por mensagem não contava a saída nem o raciocínio). O custo por papel e o da atividade passam a mostrar o valor real, que é maior que o de antes; só a perna que fecha a atividade ainda fica pela estimativa.
 
