@@ -166,6 +166,8 @@ console.log('\n(17/11) conferência não é caso; paráfrase do dev vale no julg
   ok('"os demais testes continuam verdes", "a suíte segue verde" e "nenhum outro arquivo muda" também são conferência', ['os demais testes continuam verdes', 'a suíte segue verde', 'nenhum outro arquivo muda'].every((f) => T.lerCasosDoPlano(`Casos: a entrada x dá y; ${f}. Passou: verde`).conferencias.length === 1))
   ok('guarda: caso de verdade que cita git ou testes no meio continua caso', ['o comando git log falha sem repositório → mensagem em português', 'rodar git diff --stat no pacote → lista só o arquivo novo', 'os outros testes seguem passando quando a coluna é nula → 200'].every((cs) => { const r = T.lerCasosDoPlano(`Casos: ${cs}; segundo caso qualquer do plano. Passou: verde`); return r.casos.length === 2 && r.casos[0] === cs && !r.conferencias.length }))
 
+  ok('guarda: o que o código faz não é conferência ("os outros campos ficam inalterados", "nenhum outro arquivo é gravado na pasta", "git status limpo depois do comando")', ['os outros campos ficam inalterados', 'nenhum outro arquivo é gravado na pasta', 'git status limpo depois do comando', 'as demais linhas continuam ok'].every((cs) => !T.ehConferenciaDoPlano(cs) && T.lerCasosDoPlano(`Casos: ${cs}; segundo caso qualquer do plano. Passou: verde`).casos[0] === cs))
+
   // decidir_teste: a conferência não é herdada nem contada; a resposta diz o que cortou, junto do "Herdei".
   const dec2 = { numero: 1, arquivo: 'tests/Feature/OsFiltroPorAtividadeTest.php', caso: 'em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', situacao: 'novo', redundancia: 'o arquivo atual depende do relógio real e não trava a data' }
   const at2 = atividadeComRepo('conferencia', [fasePendente(1, teste2)])
@@ -198,6 +200,8 @@ console.log('\n(17/11) conferência não é caso; paráfrase do dev vale no julg
   const ARQ2 = 'tests/Feature/OsFiltroPorAtividadeTest.php'
   const d2 = diffDe(ARQ2, ['em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', 'em 17/11/2026 contadas = 4 com as mesmas igualdades'])
   ok('fase 2: os casos decididos sem a conferência não faltam em nada', !T.casosDecididosForaDoDiff(dec(['em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', 'em 17/11/2026 contadas = 4 com as mesmas igualdades'], ARQ2), d2).length)
+
+  ok('fase 2 como estava gravada (a conferência herdada na decisão): o julgar_fase não a cobra no diff', !T.casosDecididosForaDoDiff(dec(['em 17/10/2026 contadas > 4 e painel = contadas e lista = OS das contadas', 'em 17/11/2026 contadas = 4 com as mesmas igualdades', 'os outros 22 testes seguem passando. git diff --stat mostra só tests/Feature/OsFiltroPorAtividadeTest.php'], ARQ2), d2).length)
 
   // Guardas contra afrouxar: 5 casos para 4 títulos deixam pelo menos 1 faltando; sem palavra em comum, o caso falta mesmo com título livre.
   const cinco = ['grava o cliente com cpf válido', 'recusa o cliente com cpf inválido', 'avisa o cliente com cpf repetido', 'lista os clientes por nome', 'apaga o cliente sem endereço']

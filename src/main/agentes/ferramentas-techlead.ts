@@ -1484,11 +1484,13 @@ export function casosPedidosNoPlano(teste: string | undefined): string[] {
  * conferência sai da lista (inteira, ou o pedaço colado depois de um ponto no fim do caso) e fica à parte, para a resposta do decidir_teste dizer o
  * que cortou. Conservador de propósito: só frase que COMEÇA como conferência e não tem "→" (o caso de verdade tem entrada → saída); na dúvida é caso.
  */
+// O sujeito tem de ser teste, caso ou suíte, e o `git diff`/`git status` tem de dizer "só": "os outros campos ficam inalterados", "nenhum outro arquivo é
+// gravado na pasta" e "git status limpo depois do comando" são casos de teste de verdade (o que o código faz), e caso perdido é pior que conferência herdada.
 const CONFERENCIA_DO_PLANO = [
-  /^(?:os|as)\s+(?:outr[oa]s|demais)\b[^.→]{0,60}?\b(?:(?:seguem|segue|continuam|continua|permanecem|permanece|ficam|fica)\s+(?:passando|verdes?|ok|inalterad[oa]s?)\b|passam\s*$)/i,
+  /^(?:os|as)\s+(?:outr[oa]s|demais)\s+(?:\d+\s+)?(?:testes|casos|su[ií]tes)\b[^.→]{0,60}?\b(?:seguem|continuam|permanecem|ficam)\s+(?:passando|verdes?)\b/i,
   /^a\s+su[ií]te\s+(?:inteira\s+|completa\s+|toda\s+)?(?:segue|continua|fica|permanece)\s+(?:passando|verde)\b/i,
-  /^git\s+(?:diff|status)\b/i,
-  /^nenhum\s+outro\s+(?:arquivo|teste)\b/i
+  /^git\s+(?:diff|status)\b[^→]*\b(?:s[oó]|apenas|somente)(?=\s|$)/i,
+  /^nenhum\s+outro\s+(?:arquivo|teste)\s+(?:muda|mudou|quebra|quebrou|[eé]\s+tocado|foi\s+tocado|aparece\s+no\s+diff|entra\s+no\s+diff)\b/i
 ]
 export function ehConferenciaDoPlano(frase: string): boolean {
   const t = frase.trim()
@@ -1833,7 +1835,10 @@ function analisarCasosDecididos(
   const casos = [
     { caso: decidido.caso, arquivo: decidido.arquivo, existente: false },
     ...(decidido.outros ?? []).map((o) => ({ caso: o.caso, arquivo: o.arquivo || decidido.arquivo, existente: o.emCasoExistente === true }))
-  ].filter((c) => c.caso?.trim())
+  ]
+    .filter((c) => c.caso?.trim())
+    // 17/11: a conferência que chegou à decisão (copiada do plano pelo techlead, ou herdada antes desta data) não é cobrada no diff: não é teste a escrever.
+    .filter((c) => !ehConferenciaDoPlano(c.caso))
   // 16/11 (rodada 8, item 2): o caso que é asserção num teste que já existe não tem nome novo no diff; vale o arquivo citado aparecer com linha mudada.
   const comLinhaMudada = (arquivo: string | undefined): boolean => {
     if (!arquivo) return false
