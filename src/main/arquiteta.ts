@@ -7189,6 +7189,34 @@ export function pedidoDeConcluirSemMerge(texto: string): boolean {
 }
 
 /**
+ * 16/11 (B3, atividade da Api na REIN): o chat conferiu o cartão de merge e o devolveu com um defeito real (a configuração de nginx do
+ * ddev estava quebrada), mas `acrescentar_fase` recusou — a rodada de correção do review já tinha rodado ("uma rodada de correção por
+ * review; o resto é pendência") — e a correção virou pergunta ao Jean e mais 8 minutos. A DEVOLUÇÃO do cartão de merge é o fato novo que
+ * abre UMA correção: `conferenciaDoChat` do gate-merge (o chat devolveu na conferência, e a marca só cai quando o Jean responde o cartão)
+ * ou comentário do Jean no cartão de merge que pede mudança. "Conclua sem merge" não é devolução (é `pedidoDeConcluirSemMerge`, o B4).
+ * Pura. Exportada para o lab.
+ */
+export function devolucaoDoCartaoDeMerge(a: Pick<Atividade, 'conferenciaDoChat' | 'comentariosDoJean'>): { origem: 'chat' | 'jean'; pontos: string } | null {
+  if (a.conferenciaDoChat?.gate === 'gate-merge') return { origem: 'chat', pontos: a.conferenciaDoChat.pontos }
+  const c = [...(a.comentariosDoJean ?? [])]
+    .reverse()
+    .find((x) => !x.atendido && (x.gate === 'gate-merge' || x.cartao === 'Aprovação · merge na base') && comentarioPedeMudanca(x.texto) && !pedidoDeConcluirSemMerge(x.texto))
+  return c ? { origem: 'jean', pontos: `${c.id}: ${c.texto}` } : null
+}
+
+/**
+ * A correção única da devolução do cartão de merge, se ainda cabe: atividade conduzida por agentes, cartão devolvido e a exceção ainda
+ * não usada (uma por atividade — `correcaoDaDevolucaoDoMerge` é a marca). Serve a `acrescentar_fase` e à pergunta ao Jean, que não
+ * pode oferecer "corrigir agora" quando a ferramenta recusaria. Pura. Exportada para o lab.
+ */
+export function correcaoDaDevolucaoDoMergeDisponivel(
+  a: Pick<Atividade, 'agente' | 'conferenciaDoChat' | 'comentariosDoJean' | 'correcaoDaDevolucaoDoMerge'> | null | undefined
+): { origem: 'chat' | 'jean'; pontos: string } | null {
+  if (!a?.agente || a.correcaoDaDevolucaoDoMerge) return null
+  return devolucaoDoCartaoDeMerge(a)
+}
+
+/**
  * O pedido de "sem merge" do Jean NESTA atividade: o último comentário dele (`comentariosDoJean`, que já inclui o que ele escreve ao
  * responder `perguntar_ao_jean`) ou, na falta, a última resposta a pergunta (`perguntasRespondidas`, resposta resumida). Pura. Exportada para o lab.
  */
@@ -10613,11 +10641,24 @@ export function criarFerramentasArquiteta(
           // fase de correção (origem review, de código) está ok ou a conferência (`conferir_correcao`) foi gravada; daí em diante o que sobrou
           // é pendência ou pergunta ao Jean. Na atividade legada vale a conta de finais de antes (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`).
           const rodadaDeCorrecaoJaRodou = rodadaDeCorrecaoDoReviewJaRodou(ativaAntes)
-          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou) {
+          // 16/11 (B3): ÚNICA exceção — o cartão de merge DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança) abre UMA
+          // correção só para os pontos devolvidos. Na atividade da Api a recusa de 00:29 mandou o defeito real (nginx do ddev) virar pergunta ao Jean.
+          const devolucaoDoMerge = origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou ? correcaoDaDevolucaoDoMergeDisponivel(ativaAntes) : null
+          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou && !devolucaoDoMerge) {
+            const jaUsada = ativaAntes?.correcaoDaDevolucaoDoMerge
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
-                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.'
+                'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.' +
+                (ativaAntes?.agente
+                  ? jaUsada
+                    ? ` A única correção que a devolução do cartão de merge abre já foi usada (fase ${jaUsada.fases.join(', ')}, ${jaUsada.em.slice(11, 16)} UTC): uma por atividade.`
+                    : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos. Esta atividade não tem devolução registrada.'
+                  : '')
             )
+          }
+          if (devolucaoDoMerge) {
+            if (fases.length !== 1) return erro(`a correção da devolução do cartão de merge é UMA fase só, para os pontos devolvidos (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`)
+            if ((motivo ?? '').trim().length < 30) return erro(`a correção da devolução do cartão de merge exige "motivo" (30 caracteres ou mais) que cite os pontos devolvidos — foram estes, de ${devolucaoDoMerge.origem === 'chat' ? 'o chat, na conferência' : 'o Jean'}:\n\n${devolucaoDoMerge.pontos}`)
           }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
             return erro(
@@ -10728,10 +10769,13 @@ export function criarFerramentasArquiteta(
           const inexistentes = (achados ?? []).filter((id) => !naFila.has(id))
           if (ativaAntes && inexistentes.length) return erro(`achados: ${inexistentes.join(', ')} não existe(m) em fases/achados.jsonl (existem: ${[...naFila].join(', ') || 'nenhum'}).`)
           const antes = new Set((ativaAntes?.fases ?? []).map((f) => f.numero))
-          const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivo, depois_da)
+          // B3: o motivo gravado (PLAN.md, histórico) começa pelos pontos devolvidos — é onde a fase "cita os pontos" para quem lê depois.
+          const motivoGravado = devolucaoDoMerge ? `[devolução do cartão de merge, ${devolucaoDoMerge.origem === 'chat' ? 'conferência do chat' : 'Jean'}: ${truncarNaFrase(devolucaoDoMerge.pontos.replace(/\s+/g, ' ').trim(), 300)}] ${motivo}` : motivo
+          const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivoGravado, depois_da)
           if (!r.ok) return erro(r.mensagem)
           const depois = atividades.obterAtiva()
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
+          if (devolucaoDoMerge && novos.length) atividades.registrarCorrecaoDaDevolucaoDoMerge(devolucaoDoMerge.origem, devolucaoDoMerge.pontos, novos)
           // Item 12: as fases novas entram na conta do paralelismo (grupos sem arquivo citado em comum), no atividade.json e no plano.json.
           let notaDoParalelo = ''
           if (depois) {
@@ -10759,6 +10803,10 @@ export function criarFerramentasArquiteta(
                 ? ` O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e VOCÊ confere a correção com conferir_correcao (fases: [${novos.join(', ')}]) — lê o diff dela e a verificação mecânica, dá baixa nos achados que ela resolveu; concluir_atividade recusa até lá. Não chame revisar_mudanca de novo (um review final por atividade). É a ÚNICA rodada de correção: o que a correção não resolver vira pendência (registrar_pendencias) ou pergunta ao Jean.`
                 : ' O review final que já tinha rodado deixou de valer: depois da fase, o techlead entrega de novo e o fechamento roda o review final outra vez (concluir_atividade recusa até lá). É a ÚNICA rodada de correção por review: o 2º final é o último, e o que ele ainda achar vira pendência (registrar_pendencias) ou pergunta ao Jean.'
             }
+          }
+          if (devolucaoDoMerge && novos.length) {
+            notaDoFinal += ` Esta é a ÚNICA correção que a devolução do cartão de merge abre (marca gravada: uma por atividade) — a fase ${novos[0]} cobre só os pontos devolvidos. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
+            opts.emitir({ event: 'correcao-da-devolucao-do-merge', fases: novos, origem: devolucaoDoMerge.origem })
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
           // K: o critério de documentação não entra no "sem fase" (é do `documentar`, no fechamento).
@@ -10924,7 +10972,7 @@ export function criarFerramentasArquiteta(
           // 11/11 (E da 7.3): prova passada ao Jean só depois dos outros caminhos (problemaDeProvaPeloJean).
           const provaPeloJean = ativaDaPergunta?.agente ? problemaDeProvaPeloJean(perguntaDita, opcoesDitas) : null
           if (provaPeloJean) return erro(provaPeloJean)
-          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta)) {
+          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta) && !correcaoDaDevolucaoDoMergeDisponivel(ativaDaPergunta)) {
             // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (só rodar a suíte/medir, sem código) continua cabendo depois da rodada — a opção que a oferece passa.
             const ehDeMedicao = (o: { rotulo: string; porque: string }): boolean => /medi[çc][ãa]o|\bmedir\b|rodar a su[íi]te|s[óo] (?:a )?su[íi]te|pend[êe]ncia/i.test(`${o.rotulo} ${o.porque}`)
             const oferecida = (opcoesDitas ?? []).find((o) => /corrig|nova fase|acrescent|nesta atividade|mais uma fase/i.test(`${o.rotulo} ${o.porque}`) && !ehDeMedicao(o))

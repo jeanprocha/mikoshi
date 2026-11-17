@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:40
+`acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
+
 ## 2026-11-16 23:25
 O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
 

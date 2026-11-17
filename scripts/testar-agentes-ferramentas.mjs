@@ -86,7 +86,7 @@ function bundlar(entrada, nome) {
 }
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase, correcaoDaDevolucaoDoMergeDisponivel } = await import(pathToFileURL(BUNDLE).href)
 const estado = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
 const atividadesMod = await import(bundlar('src/main/atividades.ts', 'atividades'))
 const papeis = await import(bundlar('src/main/agentes/papeis.ts', 'papeis'))
@@ -982,6 +982,41 @@ try {
     motivo: 'o review final apontou o cabeçalho do feature1.txt (C1)', origem: 'review'
   })
   ok('(13) uma rodada de correção por review: a 2ª acrescentar_fase origem review (a fase 6 já rodou e foi conferida) é recusada — "o resto é pendência", citando conferir_correcao', segundaRodada.erro && segundaRodada.texto.includes('uma rodada de correção por review; o resto é pendência') && segundaRodada.texto.includes('conferir_correcao') && L.ativ().fases.length === 6 && L.ativ().estado === 'revisao', segundaRodada.texto)
+
+  // 16/11 (B3): o cartão de merge DEVOLVIDO abre UMA correção depois da rodada do review. O estado é restaurado no fim do bloco: o resto desta
+  // seção segue com a fase 6 como última e a atividade em "revisao".
+  {
+    ok('B3: sem devolução registrada a recusa continua, e diz que a saída existe e que não há devolução', segundaRodada.texto.includes('UMA saída') && segundaRodada.texto.includes('não tem devolução registrada'), segundaRodada.texto)
+    const arquivoAtiv = join(L.pastaAtiva(), 'atividade.json')
+    const arquivoPlano = join(L.pastaAtiva(), 'plano.json')
+    const guardado = { ativ: readFileSync(arquivoAtiv, 'utf8'), plano: readFileSync(arquivoPlano, 'utf8') }
+    const faseDaDevolucao = { nome: 'Nginx do ddev', instrucao: 'Corrigir a configuração de nginx do ddev para o domínio resolver; só ela.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C3'], padroes: [PADRAO_DO_LAB] }
+    const motivoLongo = 'o chat devolveu o cartão de merge: a configuração de nginx do ddev está quebrada (C3)'
+    try {
+      L.gravarAtividade((a) => { a.conferenciaDoChat = { gate: 'gate-merge', em: new Date().toISOString(), pontos: 'A configuração de nginx do ddev está quebrada: o domínio não resolve.' } })
+      const curto = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao], motivo: 'nginx do ddev', origem: 'review' })
+      ok('B3: com o cartão devolvido, o motivo curto (menos de 30 caracteres) é recusado com os pontos devolvidos', curto.erro && curto.texto.includes('30 caracteres') && curto.texto.includes('nginx do ddev está quebrada') && L.ativ().fases.length === 6, curto.texto)
+      const duas = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao, { ...faseDaDevolucao, nome: 'Outra' }], motivo: motivoLongo, origem: 'review' })
+      ok('B3: com o cartão devolvido, duas fases de uma vez são recusadas (a exceção é UMA fase)', duas.erro && duas.texto.includes('UMA fase') && L.ativ().fases.length === 6, duas.texto)
+      const aceita = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao], motivo: motivoLongo, origem: 'review' })
+      ok('B3: rodada do review já rodou + cartão devolvido pelo chat: acrescenta UMA fase (a 7)', !aceita.erro && L.ativ().fases.length === 7 && L.ativ().fases.at(-1).origem === 'review', aceita.texto)
+      ok('B3: ...a marca fica na atividade (origem chat, fase 7, com os pontos) e o motivo gravado cita a devolução', L.ativ().correcaoDaDevolucaoDoMerge?.origem === 'chat' && L.ativ().correcaoDaDevolucaoDoMerge.fases.join() === '7' && L.ativ().correcaoDaDevolucaoDoMerge.pontos.includes('nginx do ddev') && (L.arquivo('PLAN.md') ?? '').includes('devolução do cartão de merge'), JSON.stringify(L.ativ().correcaoDaDevolucaoDoMerge))
+      ok('B3: ...a resposta diz que é a única, manda conferir_correcao e medir a suíte; o final deixa de valer', aceita.texto.includes('ÚNICA correção') && aceita.texto.includes('conferir_correcao (fases: [7])') && !!L.ativ().reviewFinalInvalidado, aceita.texto)
+      ok('B3: ...o evento correcao-da-devolucao-do-merge sai', L.eventos.some((e) => e.event === 'correcao-da-devolucao-do-merge' && e.fases?.join() === '7'))
+      const segunda = await L.chamarCompleto('acrescentar_fase', { fases: [{ ...faseDaDevolucao, nome: 'Outra correção' }], motivo: motivoLongo, origem: 'review' })
+      ok('B3: a segunda tentativa na mesma atividade é recusada ("já foi usada", fase 7)', segunda.erro && segunda.texto.includes('já foi usada') && segunda.texto.includes('fase 7') && L.ativ().fases.length === 7, segunda.texto)
+    } finally {
+      writeFileSync(arquivoAtiv, guardado.ativ, 'utf8')
+      writeFileSync(arquivoPlano, guardado.plano, 'utf8')
+    }
+    // A devolução pelo Jean (comentário que pede mudança no cartão de merge) vale; "conclua sem merge" não é devolução; comentário atendido não vale.
+    const puro = correcaoDaDevolucaoDoMergeDisponivel
+    const comJean = (texto, extra = {}) => ({ agente: 'arquiteta', comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'Aprovação · merge na base', texto, gate: 'gate-merge', ...extra }] })
+    ok('B3: comentário do Jean no cartão de merge que pede mudança abre a correção', puro(comJean('Ajuste o texto do botão antes do merge'))?.origem === 'jean')
+    ok('B3: "não faça o merge, conclua sem merge" NÃO é devolução (é o B4)', puro(comJean('Não faça o merge agora: conclua sem merge')) === null)
+    ok('B3: comentário já atendido, sem devolução e atividade sem agentes: nada abre', puro(comJean('Ajuste o texto', { atendido: { em: 'x', como: 'feito' } })) === null && puro({ comentariosDoJean: [] }) === null && puro({ agente: 'arquiteta', conferenciaDoChat: { gate: 'gate-spec', em: 'x', pontos: 'p' } }) === null && puro({ ...comJean('Ajuste o texto'), agente: undefined }) === null)
+    ok('B3: marca de uso: a segunda correção não abre', puro({ ...comJean('Ajuste o texto'), correcaoDaDevolucaoDoMerge: { em: 'x', origem: 'jean', pontos: 'p', fases: [7] } }) === null)
+  }
 
   // Os casos puros do defeito: o que conta como "mudou desde o último final".
   const f = fechamento
