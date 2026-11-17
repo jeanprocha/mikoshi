@@ -33,7 +33,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -1456,6 +1456,193 @@ await verificar('(48) 16/11 (rodada 10): com o para-documentar.md presente nada 
     const r = await d.aoConcluir({ slug: c.slug, ensaio: e.ensaio })
     assert(chamadas.length === 1 && chamadas[0].prompt.includes('`src/a.ts`') && !chamadas[0].prompt.includes('do-json.ts'), `pedido:\n${chamadas[0]?.prompt}`)
     assert(!c.eventos.some((x) => x.event === 'documentador-sem-cabecalho') && !('semParaDocumentar' in r), 'sem aviso nem campo no resultado')
+  } finally {
+    c.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 16/11: conclusão SEM merge não abre sessão (a dívida fica gravada) e a dívida é paga quando a branch chega à base
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Cria a branch `feat/x` do repositório do cenário com um commit de código e volta à base. Devolve o sha da ponta. */
+function criarBranchDaAtividade(c, nome = 'feat/x') {
+  g(c.repo, ['checkout', '-q', '-b', nome])
+  writeFileSync(join(c.repo, 'src', 'b.ts'), 'export const b = 2\n', 'utf8')
+  g(c.repo, ['add', '.'])
+  g(c.repo, ['commit', '-q', '-m', 'feat: o código da atividade'])
+  const sha = g(c.repo, ['rev-parse', 'HEAD'])
+  g(c.repo, ['checkout', '-q', c.base])
+  return sha
+}
+
+/** O atividade.json da atividade concluída: a branch, a consolidação com o commit e, sem merge, a recusa do Jean. */
+function atividadeConcluida(c, sha, { semMerge = true, branch = 'feat/x' } = {}) {
+  const arq = join(c.pasta, 'atividade.json')
+  const antes = existsSync(arq) ? JSON.parse(readFileSync(arq, 'utf8')) : {}
+  writeFileSync(arq, JSON.stringify({ ...antes, slug: c.slug, titulo: 'Busca de peça', branch, branches: { Repo: branch }, consolidacao: `Commit ${sha.slice(0, 12)} em Repo, branch ${branch}, feito por consolidar.`, ...(semMerge ? { mergeRecusadoEm: '2026-11-17T00:51:29.284Z' } : {}) }), 'utf8')
+}
+
+/** Uma atividade antiga, já no backlog, concluída sem merge: o para-documentar.md dela e a dívida gravada. */
+function dividaAntiga(c, nome, sha, { paga = false } = {}) {
+  const pasta = join(c.home, 'backlog', nome)
+  mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+  writeFileSync(join(pasta, 'historico.md'), '# Pedido recebido\n', 'utf8')
+  const cab = { slug: nome, titulo: `Antiga ${nome}`, data: '2026-11-10T12:00:00.000Z', repositorios: [{ nome: 'Repo', pasta: c.repo, base: c.base }], fases: [{ numero: 1, nome: 'Rota', repositorio: 'Repo', arquivosTocados: ['src/b.ts'] }] }
+  writeFileSync(join(pasta, 'observacoes', 'para-documentar.md'), `# Para documentar\n\n## Notas da Arquiteta\n\nNota ANTIGA de ${nome}: a rota /b exige o header X.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`, 'utf8')
+  writeFileSync(join(pasta, 'observacoes', 'documentacao-devida.json'), JSON.stringify({ dividas: [{ repositorio: 'Repo', pasta: c.repo, base: c.base, branch: 'feat/x', commit: sha, desde: '2026-11-10T12:00:00.000Z', paga }] }), 'utf8')
+  return pasta
+}
+
+/** Uma sessão que escreve um conteúdo DIFERENTE a cada chamada (a mesma escrita duas vezes não mudaria nada). */
+function sessaoQueEscreveDiferente() {
+  const chamadas = []
+  const rodarSessao = async (args) => {
+    chamadas.push(args)
+    const alvo = join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md')
+    mkdirSync(join(alvo, '..'), { recursive: true })
+    writeFileSync(alvo, `# Armadilhas\n\n- chamada ${chamadas.length}\n`, 'utf8')
+    return { resultado: 'Atualizei ARMADILHAS.md.\n\nNão documentei: nada', custoUsd: 0.05 }
+  }
+  return { rodarSessao, chamadas }
+}
+
+const lerDividasDe = (pasta) => JSON.parse(readFileSync(join(pasta, 'observacoes', 'documentacao-devida.json'), 'utf8')).dividas
+
+await verificar('(49) 16/11: refsDaAtividade e conferirCodigoNaBase: a branch do repositório, os commits da consolidação e a prova pelo git', async () => {
+  const r = refsDaAtividade({ branches: { Repo: 'feat/x', Outro: 'feat/y' }, branch: 'feat/x', consolidacao: 'Commit 061fb0f96743 em Repo, branch feat/x. Depois, Commit abcdef1 em Outro, branch feat/y.' }, 'Repo')
+  assert(r.branch === 'feat/x' && r.commits.join() === '061fb0f96743', `multi-repo: só o que é do repositório: ${JSON.stringify(r)}`)
+  assert(refsDaAtividade({ branches: { Outro: 'feat/y' }, branch: 'feat/y' }, 'Repo').branch === null, 'repositório fora do mapa de branches não tem branch')
+  assert(refsDaAtividade({ branch: 'feat/z', consolidacao: 'Commit abcdef1 em Qualquer' }, 'Repo').branch === 'feat/z' && refsDaAtividade({ branch: 'feat/z', consolidacao: 'Commit abcdef1 em Qualquer' }, 'Repo').commits[0] === 'abcdef1', 'repositório único: vale a branch e o commit')
+  assert(refsDaAtividade(null, 'Repo').branch === null && refsDaAtividade({}, 'Repo').commits.length === 0, 'sem atividade.json: nada')
+  const c = montarCenario()
+  try {
+    const sha = criarBranchDaAtividade(c)
+    let v = conferirCodigoNaBase(c.repo, { branch: 'feat/x', commits: [] })
+    assert(v.estado === 'fora' && v.commit === sha && v.branch === 'feat/x', `branch fora da base: ${JSON.stringify(v)}`)
+    v = conferirCodigoNaBase(c.repo, { branch: 'nao/existe', commits: [sha] })
+    assert(v.estado === 'fora', `sem a branch, vale o commit da consolidação: ${JSON.stringify(v)}`)
+    v = conferirCodigoNaBase(c.repo, { branch: 'nao/existe', commits: ['deadbeefdeadbeef'] })
+    assert(v.estado === 'sem-prova', `nem branch nem commit existem: sem prova, a passada segue como sempre: ${JSON.stringify(v)}`)
+    g(c.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    v = conferirCodigoNaBase(c.repo, { branch: 'feat/x', commits: [] })
+    assert(v.estado === 'na-base', `depois do merge: ${JSON.stringify(v)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(50) 16/11: concluída SEM merge: nenhuma sessão, documentador-pulou com o motivo, custo zero, dívida gravada e item no recado ao projeto', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { recado: false, pendencias: false })
+    const sha = criarBranchDaAtividade(c)
+    atividadeConcluida(c, sha)
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- algo\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: () => true })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 0, `nenhuma sessão do modelo (houve ${chamadas.length})`)
+    const ev = c.eventos.find((e) => e.event === 'documentador-pulou' && e.repositorio === 'Repo')
+    assert(ev && ev.semMerge === true && ev.custoUsd === 0 && ev.branch === 'feat/x' && ev.commit === sha && ev.motivo.includes('concluída sem merge') && ev.motivo.includes('feat/x') && ev.motivo.includes('merge recusado'), `evento: ${JSON.stringify(ev)}`)
+    assert(!c.eventos.some((e) => e.event === 'documentacao' || e.event === 'documentador-erro' || (e.event === 'aviso' && e.tipo === 'documentacao-falhou')), `sem documentação, erro nem aviso de falha: ${JSON.stringify(c.eventos.map((e) => e.event))}`)
+    const dividas = lerDividasDe(c.pasta)
+    assert(dividas.length === 1 && dividas[0].repositorio === 'Repo' && dividas[0].branch === 'feat/x' && dividas[0].commit === sha && dividas[0].base === 'develop' && dividas[0].paga === false && dividas[0].pasta === c.repo, `dívida gravada: ${JSON.stringify(dividas)}`)
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '', 'nenhum commit e o clone limpo')
+    const fila = p.fila()
+    assert(fila.length === 1 && fila[0].texto.includes('Repo (documentação devida)') && fila[0].texto.includes('feat/x') && fila[0].texto.includes('ficou devida'), `a dívida chega ao chat do projeto pelo recado: ${JSON.stringify(fila)}`)
+    // A segunda passada da mesma conclusão não duplica a dívida.
+    await d.aoConcluir({ slug: c.slug })
+    assert(lerDividasDe(c.pasta).length === 1 && chamadas.length === 0, 'a segunda passada atualiza a mesma dívida e não abre sessão')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(51) 16/11: concluída COM merge (a branch já está na base) roda como hoje; sem prova (branch apagada e commit desconhecido) também', async () => {
+  const c = montarCenario()
+  try {
+    const sha = criarBranchDaAtividade(c)
+    g(c.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    atividadeConcluida(c, sha, { semMerge: false })
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- a rota b\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1, `com merge: uma sessão (houve ${chamadas.length})`)
+    assert(c.eventos.some((e) => e.event === 'documentacao' && e.repositorio === 'Repo') && !existsSync(join(c.pasta, 'observacoes', 'documentacao-devida.json')), 'documenta e não grava dívida')
+  } finally {
+    c.limpar()
+  }
+  const sem = montarCenario()
+  try {
+    atividadeConcluida(sem, 'deadbeefdeadbeef', { semMerge: false, branch: 'ja/apagada' })
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- x\n' })
+    const d = iniciarDocumentador({ home: sem.home, emitir: sem.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: sem.slug })
+    assert(chamadas.length === 1 && !existsSync(join(sem.pasta, 'observacoes', 'documentacao-devida.json')), 'sem prova de que o código está fora da base: roda como sempre')
+  } finally {
+    sem.limpar()
+  }
+})
+
+await verificar('(52) 16/11: dívida antiga cuja branch chegou à base é paga com o para-documentar.md dela e marcada; a atividade de agora segue', async () => {
+  const c = montarCenario()
+  try {
+    const sha = criarBranchDaAtividade(c)
+    const antiga = dividaAntiga(c, 'antiga-1', sha)
+    g(c.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    const { rodarSessao, chamadas } = sessaoQueEscreveDiferente()
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 2, `uma sessão para a dívida e uma para a atividade de agora (houve ${chamadas.length})`)
+    assert(chamadas[0].prompt.includes('Nota ANTIGA de antiga-1') && chamadas[0].slug === 'antiga-1' && !chamadas[0].prompt.includes('o seeder exige APP_KEY'), `a primeira sessão leva as notas da dívida:\n${chamadas[0].prompt}`)
+    assert(chamadas[1].prompt.includes('o seeder exige APP_KEY') && !chamadas[1].prompt.includes('Nota ANTIGA'), 'a segunda leva as notas da atividade de agora')
+    const [div] = lerDividasDe(antiga)
+    assert(div.paga === true && div.pagaPor === c.slug && div.resultado === 'escrito' && div.pagaEm, `dívida marcada como paga: ${JSON.stringify(div)}`)
+    const pago = c.eventos.find((e) => e.event === 'documentador-divida-paga')
+    assert(pago && pago.slug === 'antiga-1' && pago.repositorio === 'Repo' && pago.commit === sha, `evento: ${JSON.stringify(pago)}`)
+    assert(c.eventos.filter((e) => e.event === 'documentacao').length === 2 && c.eventos.filter((e) => e.event === 'documentacao').map((e) => e.slug).join() === 'antiga-1,' + c.slug, 'os dois eventos de documentação, o da dívida com o slug da atividade antiga')
+    assert(readFileSync(join(antiga, 'historico.md'), 'utf8').includes('#### Documentação de fundo — Repo ('), 'a seção vai para o histórico da atividade antiga')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '4' && g(c.repo, ['status', '--porcelain']) === '', 'base + código + dois commits de documentação, clone limpo')
+    // Paga uma vez só: a próxima conclusão não repete.
+    const { rodarSessao: r2, chamadas: ch2 } = sessaoQueEscreveDiferente()
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: r2, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    assert(ch2.length === 1, `dívida paga não é paga de novo (sessões: ${ch2.length})`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(53) 16/11: dívida cujo commit ainda NÃO chegou à base continua pendente, sem sessão para ela', async () => {
+  const c = montarCenario()
+  try {
+    const sha = criarBranchDaAtividade(c)
+    const antiga = dividaAntiga(c, 'antiga-2', sha)
+    const { rodarSessao, chamadas } = sessaoQueEscreveDiferente()
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && !chamadas[0].prompt.includes('Nota ANTIGA'), `só a sessão da atividade de agora (houve ${chamadas.length})`)
+    assert(lerDividasDe(antiga)[0].paga === false && !c.eventos.some((e) => e.event === 'documentador-divida-paga'), 'a dívida segue pendente')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(54) 16/11: no máximo duas dívidas por conclusão; a terceira espera a próxima; dívida já paga e a da própria atividade não entram', async () => {
+  const c = montarCenario()
+  try {
+    assert(MAXIMO_DE_DIVIDAS_POR_CONCLUSAO === 2, 'o teto é 2')
+    const sha = criarBranchDaAtividade(c)
+    const pastas = ['antiga-a', 'antiga-b', 'antiga-c'].map((n) => dividaAntiga(c, n, sha))
+    dividaAntiga(c, 'antiga-ja-paga', sha, { paga: true })
+    g(c.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    const { rodarSessao, chamadas } = sessaoQueEscreveDiferente()
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 3, `duas dívidas e a atividade de agora (houve ${chamadas.length})`)
+    const pagas = pastas.map((p) => lerDividasDe(p)[0].paga)
+    assert(pagas.filter(Boolean).length === 2 && pagas[2] === false, `as duas primeiras (ordem do nome) pagas, a terceira espera: ${pagas}`)
+    const { rodarSessao: r2, chamadas: ch2 } = sessaoQueEscreveDiferente()
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: r2, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    assert(ch2.length === 2 && lerDividasDe(pastas[2])[0].paga === true, `a terceira é paga na conclusão seguinte (sessões: ${ch2.length})`)
   } finally {
     c.limpar()
   }

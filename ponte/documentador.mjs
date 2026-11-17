@@ -71,6 +71,14 @@ const REGRA_DE_IDIOMA =
 const ARQUIVO_PARA_DOCUMENTAR = 'para-documentar.md'
 const ARQUIVO_PENDENTE = 'documentacao-pendente.md'
 /**
+ * 16/11: a dívida de documentação de uma atividade concluída SEM merge, em `observacoes/` da atividade (junto do `para-documentar.md`): o que falta
+ * documentar, em que repositório, qual branch e qual commit. `{ dividas: [{ repositorio, pasta, base, branch, commit, desde, paga, pagaEm?, pagaPor? }] }`.
+ * Quem a paga é o `aoConcluir` de uma conclusão seguinte, quando o commit já for ancestral da base.
+ */
+const ARQUIVO_DIVIDA = 'documentacao-devida.json'
+/** Quantas dívidas antigas uma conclusão paga no máximo: cada uma é uma sessão de modelo, e a fila não pode estourar o tempo da conclusão. */
+export const MAXIMO_DE_DIVIDAS_POR_CONCLUSAO = 2
+/**
  * 15/11 (ensaio): o patch do que a conferência recusou NÃO vai para `documentacao-pendente.md` — esse nome é o do modo `jean`, e
  * alguém (ou a Mikoshi) poderia tomá-lo por um patch aplicável de verdade. Em ensaio o mesmo patch fica num arquivo com o nome dizendo o que é.
  */
@@ -524,6 +532,59 @@ export function encerradaSemCodigoDe(ativ) {
   return { triagem: typeof e.triagem === 'string' ? e.triagem : '', motivo, evidencia: typeof e.evidencia === 'string' ? e.evidencia.trim() : '', fases: Array.isArray(e.fases) ? e.fases : [], em: typeof e.em === 'string' ? e.em : '' }
 }
 
+/**
+ * 16/11 (conclusão sem merge, REIN): o Jean recusou o merge da atividade "Api atende todas as bases pelo endereço" e a branch ficou guardada. O
+ * documentador rodou no clone (limpo, na base) e abriu uma sessão de US$ 0,58 que não achou o código, porque ele só existe na branch.
+ * Estas duas funções dizem, SEM sessão e só com git, se o código da atividade já está na base do repositório.
+ *
+ * `refsDaAtividade`: de onde tirar a prova no `atividade.json`: a branch do repositório (`branches[repo]`, ou `branch` na atividade de um
+ * repositório só) e os commits que a `consolidacao` cita ("Commit 061fb0f em Repo, branch ..."). Pura.
+ */
+export function refsDaAtividade(ativ, repositorio) {
+  const mapa = ativ?.branches && typeof ativ.branches === 'object' && !Array.isArray(ativ.branches) ? ativ.branches : null
+  // Multi-repo: o repositório que não está no mapa não recebeu código (a prova dele é nenhuma, e a passada segue como sempre).
+  const branch = mapa ? (typeof mapa[repositorio] === 'string' ? mapa[repositorio] : null) : typeof ativ?.branch === 'string' && ativ.branch ? ativ.branch : null
+  const commits = []
+  for (const m of String(ativ?.consolidacao ?? '').matchAll(/\bCommit\s+([0-9a-f]{7,40})\s+em\s+([^\s,.;:]+)/gi)) {
+    if (m[2] === repositorio || !mapa) commits.push(m[1])
+  }
+  return { branch, commits: [...new Set(commits)] }
+}
+
+/** `git merge-base --is-ancestor <ref> HEAD`: `true` (é ancestral), `false` (não é) ou `null` (o git falhou: sem prova). */
+function ehAncestralDoHead(pasta, ref) {
+  try {
+    execFileSync('git', ['-c', 'core.quotepath=off', '-C', pasta, 'merge-base', '--is-ancestor', ref, 'HEAD'], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+    return true
+  } catch (err) {
+    return err?.status === 1 ? false : null
+  }
+}
+
+/**
+ * O código da atividade já está no HEAD (a base) deste clone? `{ estado: "na-base" }`; `{ estado: "fora", branch, commit }` quando a
+ * ponta da branch (a local e a do origin, se existirem) não é ancestral da base: o merge não aconteceu; `{ estado: "sem-prova" }` quando
+ * nem a branch nem os commits da consolidação existem aqui (branch apagada depois do merge, atividade antiga) ou o git falhou. Sem prova a
+ * passada segue como sempre: pular sem ter certeza de que o código não está na base perderia documentação de atividade mergeada.
+ * Limite conhecido: merge por squash ou rebase deixa a ponta da branch fora da base e conta como "fora". A plataforma só faz fast-forward.
+ */
+export function conferirCodigoNaBase(pasta, { branch = null, commits = [] } = {}) {
+  const achar = (ref) => {
+    const r = git(pasta, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+    return r.ok && r.saida ? r.saida.split('\n')[0].trim() : null
+  }
+  let alvos = []
+  if (branch) alvos = [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`].map(achar).filter(Boolean)
+  if (!alvos.length) alvos = commits.map(achar).filter(Boolean)
+  if (!alvos.length) return { estado: 'sem-prova' }
+  for (const sha of alvos) {
+    const ancestral = ehAncestralDoHead(pasta, sha)
+    if (ancestral === null) return { estado: 'sem-prova' }
+    if (ancestral === false) return { estado: 'fora', branch, commit: sha }
+  }
+  return { estado: 'na-base' }
+}
+
 /** `observacoes/recado-ao-chat.md` (uma seção `### <repositório>` com `- item` por repositório, marcadores `<!-- … -->`) vira `[{ repositorio, itens }]`. Pura. */
 export function recadosDoArquivo(texto) {
   const secoes = []
@@ -795,6 +856,122 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     }
   }
 
+  /** 16/11: o `atividade.json` da pasta da atividade (resolvida na hora), ou `null` se não existe ou não é legível. */
+  function atividadeDaPasta(dados) {
+    try {
+      const pasta = pastaDaAtividade(dados)
+      return pasta ? (JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8')) ?? null) : null
+    } catch {
+      return null
+    }
+  }
+
+  function lerDividas(pasta) {
+    try {
+      const j = JSON.parse(readFileSync(join(pasta, 'observacoes', ARQUIVO_DIVIDA), 'utf8'))
+      return Array.isArray(j?.dividas) ? j.dividas.filter((d) => d && typeof d.repositorio === 'string') : []
+    } catch {
+      return []
+    }
+  }
+
+  function gravarDividas(pasta, dividas) {
+    mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+    writeFileSync(join(pasta, 'observacoes', ARQUIVO_DIVIDA), `${JSON.stringify({ dividas }, null, 2)}\n`, 'utf8')
+  }
+
+  /**
+   * 16/11: grava a dívida da atividade sem merge (uma por repositório; a segunda passada da mesma atividade só atualiza a ponta da branch) e
+   * a faz chegar ao projeto pelo mesmo caminho do resto: um item no `recado-ao-chat.md` (que `entregarRecadoAoProjeto` leva ao chat do
+   * projeto no fim da conclusão). O marcador do recado leva o sufixo "documentação devida" para não calar o recado que a sessão de
+   * documentação do mesmo repositório gravar quando a dívida for paga. Devolve a mensagem de erro ou `null`; nunca lança.
+   */
+  function gravarDivida(dados, repo, base, prova) {
+    try {
+      const pasta = pastaDaAtividade(dados)
+      if (!pasta) return 'não gravei a dívida: sem pasta da atividade'
+      const nova = { repositorio: repo.nome, pasta: repo.pasta, base, branch: prova.branch ?? null, commit: prova.commit, desde: agora().toISOString(), paga: false }
+      const outras = lerDividas(pasta).filter((d) => d.repositorio !== repo.nome)
+      gravarDividas(pasta, [...outras, nova])
+      const onde = prova.branch ? `na branch ${prova.branch}` : `no commit ${prova.commit.slice(0, 9)}`
+      gravarRecado(dados, dados?.slug ?? null, `${repo.nome} (documentação devida)`, [
+        `A atividade foi concluída sem merge: o código de ${repo.nome} está só ${onde} (commit ${prova.commit.slice(0, 9)}), ainda fora da base ${base}. A documentação da base de conhecimento ficou devida e o documentador a faz sozinho na primeira conclusão depois que a branch chegar à base; nada a fazer agora.`
+      ])
+      anotarNoHistorico(dados, `${repo.nome} (devida)`, [`Concluída sem merge: o documentador não abriu sessão (o código está só ${onde}, commit \`${prova.commit.slice(0, 9)}\`). A dívida está em \`observacoes/${ARQUIVO_DIVIDA}\` e é paga quando o commit chegar à base ${base}.`])
+      return null
+    } catch (err) {
+      return `não gravei a dívida: ${String(err?.message || err).slice(0, 160)}`
+    }
+  }
+
+  /** As dívidas ainda não pagas deste repositório, nas atividades já arquivadas (`backlog/*`), menos a atividade de agora. */
+  function dividasDoRepositorio(repo, slugDeAgora) {
+    const achadas = []
+    const backlog = join(home, 'backlog')
+    let nomes = []
+    try {
+      nomes = readdirSync(backlog)
+    } catch {
+      return achadas
+    }
+    for (const nome of nomes.sort()) {
+      if (nome === slugDeAgora) continue
+      const pasta = join(backlog, nome)
+      for (const d of lerDividas(pasta)) {
+        if (!d.paga && d.repositorio === repo.nome && typeof d.commit === 'string' && d.commit && (!d.pasta || resolve(d.pasta) === resolve(repo.pasta))) achadas.push({ slug: nome, pasta, divida: d })
+      }
+    }
+    return achadas
+  }
+
+  /**
+   * 16/11: paga, antes da passada de agora, as dívidas de atividades sem merge deste repositório cujo commit JÁ é ancestral da base (a branch
+   * chegou), com o `para-documentar.md` delas, no máximo `orcamento.restam` por conclusão (as outras esperam a próxima). Dívida
+   * cujo commit ainda não chegou fica como está, sem sessão. Nunca lança; só marca como paga a passada que terminou sem erro.
+   */
+  async function pagarDividas(dados, repo, orcamento) {
+    if (ensaioAtual || orcamento.restam <= 0) return
+    try {
+      const lista = dividasDoRepositorio(repo, dados?.slug)
+      if (!lista.length) return
+      // Clone sujo ou fora da base: quem reporta é a passada de agora (a mesma conferência); a dívida espera.
+      if (motivoParaPular(repo)) return
+      for (const { slug, pasta, divida } of lista) {
+        if (orcamento.restam <= 0) break
+        if (ehAncestralDoHead(repo.pasta, divida.commit) !== true) continue
+        if (motivoParaPular(repo)) break
+        const texto = (() => {
+          try {
+            return readFileSync(join(pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR), 'utf8')
+          } catch {
+            return ''
+          }
+        })()
+        const cab = lerParaDocumentar(texto)
+        if (!cab) {
+          pulou({ slug, pasta }, repo.nome, `dívida de documentação de ${slug}: sem o ${ARQUIVO_PARA_DOCUMENTAR} com o cabeçalho json na pasta dela, não há o que documentar`)
+          continue
+        }
+        orcamento.restam--
+        const dadosDaDivida = { slug, pasta }
+        let r
+        try {
+          r = await documentarRepositorio(dadosDaDivida, { ...cab, slug: cab.slug ?? slug }, notasDoParaDocumentar(texto), { ...repo, dono: false, pagandoDivida: true })
+        } catch (err) {
+          falhou({ slug, repositorio: repo.nome, mensagem: `pagando a dívida de documentação: ${String(err?.message || err).slice(0, 250)}` })
+          continue
+        }
+        if (r?.estado === 'escrito' || r?.estado === 'nada') {
+          const todas = lerDividas(pasta)
+          gravarDividas(pasta, todas.map((d) => (d === divida || (d.repositorio === divida.repositorio && !d.paga) ? { ...d, paga: true, pagaEm: agora().toISOString(), pagaPor: dados?.slug ?? null, resultado: r.estado } : d)))
+          emitir?.({ event: 'documentador-divida-paga', slug, repositorio: repo.nome, commit: divida.commit, pagaPor: dados?.slug ?? null, resultado: r.estado, custoUsd: Number(r.custoUsd ?? 0) || 0 })
+        }
+      }
+    } catch (err) {
+      falhou({ slug: dados?.slug ?? null, repositorio: repo.nome, mensagem: `dívidas de documentação: ${String(err?.message || err).slice(0, 250)}` })
+    }
+  }
+
   /** (a) o clone está limpo e na base? Devolve `null` quando pode, ou o motivo para pular. */
   function motivoParaPular(repo) {
     if (!existsSync(repo.pasta)) return `a pasta ${repo.pasta} não existe nesta máquina`
@@ -851,6 +1028,22 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       pulou(dados, repo.nome, motivo)
       emitir?.({ event: 'aviso', tipo: 'documentacao-falhou', texto: `A documentação de ${repo.nome} não foi gravada: ${motivo}. As notas continuam em observacoes/${ARQUIVO_PARA_DOCUMENTAR} da atividade.` })
       return { estado: 'pulou', motivo }
+    }
+    // 16/11: concluída sem merge, o clone está limpo e na base (passou acima) mas o código da atividade só existe na branch: a sessão não
+    // acharia nada e custaria dinheiro (US$ 0,58 na atividade da REIN). Pula sem sessão, grava a dívida e a paga quando a branch chegar à base.
+    // Ensaio e pagamento de dívida não passam aqui: o ensaio mergeia numa cópia, e a dívida só é paga depois de provado que o commit chegou.
+    if (!ensaioAtual && !repo.pagandoDivida) {
+      const ativ = atividadeDaPasta(dados)
+      const refs = refsDaAtividade(ativ, repo.nome)
+      const prova = conferirCodigoNaBase(repo.pasta, refs)
+      if (prova.estado === 'fora') {
+        const base = repo.base || git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida
+        const recusa = typeof ativ?.mergeRecusadoEm === 'string' && ativ.mergeRecusadoEm ? ` (merge recusado em ${ativ.mergeRecusadoEm})` : ''
+        const porque = `concluída sem merge${recusa}: o código está só na branch ${prova.branch ?? prova.commit.slice(0, 9)} (commit ${prova.commit.slice(0, 9)}), que ainda não chegou à base ${base} — sem sessão, a documentação fica devida até a branch chegar`
+        const erroDaDivida = gravarDivida(dados, repo, base, prova)
+        pulou(dados, repo.nome, porque, { semMerge: true, branch: prova.branch ?? null, commit: prova.commit, custoUsd: 0, ...(erroDaDivida ? { erroDaDivida } : {}) })
+        return { estado: 'pulou', motivo: porque, custoUsd: 0 }
+      }
     }
     // Sem base declarada (pasta só, sem ambiente): a branch em que o clone está é a base de fato.
     const base = repo.base || git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida
@@ -1186,6 +1379,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     const candidatos = repositorios.filter((r) => !r.somenteLeitura && !r.escritaSoEm?.length)
     const dono = restritos.length ? (candidatos.find((r) => existsSync(join(r.pasta, 'docs', 'decisoes'))) ?? candidatos[0] ?? null) : null
     const restritoCitado = restritos.some((r) => !citados.length || citados.includes(r.nome))
+    const orcamentoDeDividas = { restam: MAXIMO_DE_DIVIDAS_POR_CONCLUSAO }
     for (const repo of repositorios) {
       if (repo.somenteLeitura) {
         pulou(dados, repo.nome, 'repositório só de leitura — nada se documenta nele')
@@ -1199,6 +1393,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         pulou(dados, repo.nome, `notas não citam ${repo.nome} (citam ${citados.join(', ')}) — sem sessão; se havia o que documentar nele, a nota precisava dizer o repositório`)
         continue
       }
+      // 16/11: dívidas de atividades concluídas sem merge cuja branch já chegou à base, antes da passada de agora (ver `pagarDividas`).
+      await pagarDividas(dados, repo, orcamentoDeDividas)
       try {
         await documentarRepositorio(dados, cabecalho, notas, { ...repo, dono: repo === dono })
       } catch (err) {
