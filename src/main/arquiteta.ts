@@ -9459,7 +9459,9 @@ export function criarFerramentasArquiteta(
   // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (origem review, sem código) não é a rodada — ela só mede.
   const rodadaDeCorrecaoDoReviewJaRodou = (a: Atividade | null | undefined): boolean =>
     a?.agente
-      ? !!a.conferenciaDaCorrecao || a.fases.some((f) => f.origem === 'review' && f.estado === 'ok' && !f.documentacao && !f.so_comentario && !f.medicao)
+      ? // 17/11 (Laboratório): a fase de review acrescentada ANTES de o review final rodar (`anteriorAoReview`) não é a rodada de correção — a
+        // contada era a que trouxe commits por cherry-pick, e o [bloqueia] do review final ficou sem conserto. Fase sem o campo (antiga) conta como sempre.
+        !!a.conferenciaDaCorrecao || a.fases.some((f) => f.origem === 'review' && !f.anteriorAoReview && f.estado === 'ok' && !f.documentacao && !f.so_comentario && !f.medicao)
       : (a?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)
 
   const ganchosDeJulgamento = (jaExistia: boolean | undefined): GanchosDoJulgamento => ({
@@ -10794,7 +10796,9 @@ export function criarFerramentasArquiteta(
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
                 'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.' +
-                (ativaAntes?.agente
+                // 17/11 (Laboratório): a dica da devolução só existe onde há cartão de merge para devolver. O Laboratório (repositório único, sem cartão)
+                // leu "só se reabre se você devolver o cartão de merge" e ofereceu ao Jean uma saída que nunca existiu.
+                (ativaAntes?.agente && mergeComGate(opts)
                   ? jaUsada
                     ? ` A única correção que a devolução do cartão de merge abre já foi usada (fase ${jaUsada.fases.join(', ')}, ${jaUsada.em.slice(11, 16)} UTC): uma por atividade.`
                     : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos. Esta atividade não tem devolução registrada.'
@@ -11748,18 +11752,23 @@ export function criarFerramentasArquiteta(
             // de uma fase que entregou — foi assim que uma fase falhou em
             // silencio no primeiro eval do paralelo.
             const mudou = git(pasta, ['status', '--porcelain']).saida
+            // 17/11 (Laboratório): o dev COMMITOU o próprio trabalho dentro da worktree (`feat: opção global --arquivo`). Medir só o
+            // `status` dizia "não mudou nada" (o commit já estava feito), o commit vazio da plataforma saía por cima e o merge era PULADO:
+            // o trabalho ficou só no ramo `mikoshi-fase-N`, e o techlead aprovou duas fases pelo hash. "Mudou" é o que o ramo tem a mais
+            // que a cabeça de onde saiu OU a mudança solta.
+            const commitsDoDev = Number(git(pasta, ['rev-list', '--count', `${cabeca.saida}..HEAD`]).saida.trim()) || 0
             // O NOME da fase entra na mensagem (revisão de 2026-09-06): quem
             // abrir `git log --all` durante um conflito precisa entender o que
             // está vendo sem ir ao `PLAN.md`. O commit some no merge, mas é
             // exatamente durante o conflito — quando ele NÃO some — que alguém
             // vai lê-lo.
-            git(pasta, [
-              'commit',
-              '-m',
-              `fase ${fase.numero} (paralela): ${fase.nome}`,
-              '--allow-empty'
-            ])
-            if (!mudou) {
+            // Só commita a SOBRA: sem mudança solta não há commit (nem vazio) por cima do trabalho do dev.
+            if (mudou) git(pasta, ['commit', '-m', `fase ${fase.numero} (paralela): ${fase.nome}`])
+            if (!mudou && !commitsDoDev) {
+              // Fase de medição ou de ambiente declaradamente não muda arquivo: não leva o marcador (o julgamento dela é pela medida).
+              if (!fase.medicao && fase.tipo !== 'ambiente') {
+                atividades.marcarFaseNaoEntregou(fase.numero, 'a junção da fase paralela não achou commit nem mudança dela na worktree (o commit saiu vazio)')
+              }
               relato.push(
                 `**Fase ${fase.numero}** — NAO MUDOU NADA no projeto (o commit da worktree saiu vazio). O merge dela nao traz nada; trate como fase que nao entregou e leia o relato abaixo antes de marcar.
 
@@ -11778,6 +11787,8 @@ ${resp.resultado}`
               const colididos = git(opts.projeto.pasta, ['diff', '--name-only', '--diff-filter=U'])
               git(opts.projeto.pasta, ['merge', '--abort'])
               conflitos.push(fase.numero)
+              // 17/11: o merge desfeito também não trouxe nada para a branch — o trabalho dela está só no ramo.
+              if (!fase.medicao && fase.tipo !== 'ambiente') atividades.marcarFaseNaoEntregou(fase.numero, `o merge de ${branch} colidiu e foi desfeito: a fase não está na branch da atividade`)
               relato.push(
                 `**Fase ${fase.numero}** — rodou, mas o merge COLIDIU e foi desfeito. Arquivos em conflito: ${colididos.saida || '(não identificados)'}. O trabalho dela está preservado na branch ${branch}.\n\n${resp.resultado}`
               )
