@@ -211,6 +211,52 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   ok('C3.7: suíte pronta antes do revisor: medida registrada, nota "verde" como hoje, sem "ainda rodando" e sem aviso depois', prontas.length === 1 && registradas.length === 1 && /verde/.test(nota2) && !/ainda está rodando/.test(nota2) && A.avisosPendentesDaSuite('c3-antes').length === 0 && !eventos.some((e) => e.depoisDoReview), nota2)
   ok('C3.8: as duas coisas juntas (uma pronta, uma rodando) saem na mesma nota', /verde/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])) && /Ctrle7Web: a suíte inteira ainda está rodando/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])))
 
+  // --- cancelar a suíte velha quando uma fase de código começa
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-cancelavel.mjs')
+  const { execFile } = await import('node:child_process')
+  // O mesmo `execFile` do `executarBruto`, com `signal`: o processo morre de verdade (um node de 60 s, que só termina se for morto).
+  const executarDeVerdade = (pasta, comando, sinal) =>
+    new Promise((resolve) => {
+      const inicio = Date.now()
+      execFile(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { signal: sinal }, (err, so, se) => resolve({ saida: `${so}${se}`, codigo: err ? 1 : 0, cancelada: !!sinal?.aborted, ms: Date.now() - inicio }))
+    })
+  const suite = SA.criarSuiteDaArvore({ hash: () => 'h1', executar: executarDeVerdade })
+  const t1 = Date.now()
+  const emCursoReal = suite.rodar('cancela', '/p', 'cmd')
+  await esperar(300)
+  const cancelou = suite.cancelar('cancela')
+  const resultado = await emCursoReal
+  ok('C3.12: cancelar(slug) mata o processo da suíte em curso (em ms, não em 60 s) e a promessa resolve com cancelada: true', cancelou === 1 && resultado.cancelada === true && Date.now() - t1 < 10000, JSON.stringify({ cancelou, resultado, ms: Date.now() - t1 }))
+  ok('C3.13: sem suíte em curso, cancelar não faz nada; e a medida cancelada não vira cache: a mesma árvore roda de verdade de novo', suite.cancelar('cancela') === 0 && suite.cancelar('outra') === 0 && suite.emAndamento() === 0)
+  let rodou = 0
+  const suite2 = SA.criarSuiteDaArvore({ hash: () => 'h2', executar: async () => (rodou++, { saida: 'ok', codigo: 0 }) })
+  const nova = await suite2.rodar('x', '/p', 'cmd')
+  ok('C3.14: a suíte que termina sozinha não é marcada cancelada', !('cancelada' in nova) && rodou === 1)
+
+  // O handler: suíte em curso + fase de CÓDIGO → cancelada, sem medida, sem aviso, com evento; documentação/comentário → não cancela.
+  const eventosC = []
+  const optsC = { emitir: (e) => eventosC.push(e) }
+  const registradasC = []
+  const atividadesC = { obterAtiva: () => ({ slug: 'cc', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradasC.push(m) }
+  const executarLonga = (pasta, comando, sinal) => new Promise((resolve) => sinal.addEventListener('abort', () => resolve({ saida: 'parcial', codigo: 1, cancelada: true })))
+  const suiteLonga = SA.criarSuiteDaArvore({ hash: () => 'hc', executar: executarLonga })
+  const viaHandler = A.iniciarSuitesInteiras(optsC, atividadesC, { slug: 'cc' }, { repos, rodar: (slug, pasta, comando) => suiteLonga.rodar(slug, pasta, comando) })
+  const cancelarDe = (fase, suiteDe = suiteLonga) => A.cancelarSuiteAoComecarFaseDeCodigo(optsC, 'cc', fase, suiteDe)
+  ok('C3.15: fase só de documentação, só de comentário, de ambiente ou de medição não cancela a suíte em curso', cancelarDe({ numero: 1, documentacao: true }) === 0 && cancelarDe({ numero: 1, so_comentario: true }) === 0 && cancelarDe({ numero: 1, tipo: 'ambiente' }) === 0 && cancelarDe({ numero: 1, medicao: true }) === 0 && !eventosC.some((e) => e.event === 'suite-cancelada'))
+  ok('C3.16: antes do cancelamento a suíte aparece como ainda rodando; com a suíte do módulo vazia, uma fase de código não faz nada', viaHandler[0].medida === null && !viaHandler[0].cancelada && A.cancelarSuiteAoComecarFaseDeCodigo(optsC, 'cc', { numero: 2 }) === 0)
+  ok('C3.16b: fase de CÓDIGO começa com a suíte em curso: cancela 1 e emite suite-cancelada com o motivo', cancelarDe({ numero: 3 }) === 1 && eventosC.some((e) => e.event === 'suite-cancelada' && e.fase === 3 && /código/.test(e.motivo)))
+  await esperar(30)
+  ok('C3.17: suíte cancelada: sem medida registrada, sem aviso pendente, evento suite-cancelada com os ms que rodou', registradasC.length === 0 && A.avisosPendentesDaSuite('cc').length === 0 && viaHandler[0].cancelada === true && eventosC.some((e) => e.event === 'suite-cancelada' && typeof e.ms === 'number'), JSON.stringify(eventosC))
+  const aindaRodando2 = viaHandler.filter((s) => !s.medida && !s.cancelada)
+  ok('C3.18: o handler não a trata como "ainda rodando" (nem pede nada ao revisor depois)', aindaRodando2.length === 0)
+  const t3 = Date.now()
+  await A.esperarSuitesEmSegundoPlano('cc')
+  ok('C3.19: depois do cancelamento a espera (merge/consolidar) resolve na hora', Date.now() - t3 < 200)
+
+  // A fiação.
+  const fonteC = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C3.20: a fiação: o ponto estreito é logo depois de gravar o pedido do dev, antes da linha de base da verificação', /gravarPromptDoDev\(atividade\.pasta, fase,[^\n]*\n[^\n]*\n\s*cancelarSuiteAoComecarFaseDeCodigo\(opts, atividade\.slug, fase\)/.test(fonteC) && fonteC.includes('...(sinal ? { signal: sinal } : {})'))
+
   // A fiação do handler e do ponto de entrega.
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
   ok('C3.9: a fiação: o handler de revisar_mudanca não espera mais a suíte (nenhum await Promise.all(suitesInteiras)) e anuncia a que ainda roda', !/await Promise\.all\(suitesInteiras\)/.test(fonte) && fonte.includes('s.anunciada = true') && fonte.includes('notaDasSuitesInteiras(medidasInteiras, aindaRodando)'))

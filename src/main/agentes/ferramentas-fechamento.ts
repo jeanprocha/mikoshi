@@ -474,7 +474,7 @@ export function notaDaSuiteAindaRodando(aindaRodando: readonly SuiteAindaRodando
   return (
     `\n\n**Suíte INTEIRA ainda em segundo plano** — o review não esperou por ela:\n${linhas.join('\n')}\n` +
     'O resultado chega no fim do retorno da PRÓXIMA ferramenta que você chamar ("A suíte terminou: verde / vermelhos …"); não espere por ela, não abra fase de medição. ' +
-    'Fase de correção que comece antes de ela terminar muda a árvore e a medida deste código não vale: o cartão do merge mede de novo.'
+    'Fase de código que comece antes de ela terminar muda a árvore: a plataforma CANCELA a suíte (a medida não valeria) e o cartão do merge mede de novo.'
   )
 }
 
