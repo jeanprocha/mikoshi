@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 04:20
+Documentação da base da verdade: item decidido e não escrito (ex.: a marca de superada numa ADR aceita) agora aparece em "naoEscritos", no evento e no cartão do merge, e vira falha se for decisão. O cartão lista o que foi ESCRITO. Na ADR aceita só se TROCA a linha `Status:` (superada por / superada em parte por … — trecho); linha solta é recusada.
+
 ## 2026-11-17 01:53
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 

@@ -147,6 +147,11 @@ export type DocumentacaoFeita = {
   id: string
   em: string
   arquivos: string[]
+  /**
+   * 17/11 (REIN): o que o diff mostrou que o subagente de fato MUDOU. `arquivos` é o pedido; o cartão do merge lista `mudados`, senão um
+   * item decidido e não escrito aparecia como escrito. Ausente em registro antigo (vale `arquivos`).
+   */
+  mudados?: string[]
   instrucao: string
   /** O que o review, o teste ou a decisão mostrou que precisa estar escrito (até 300 caracteres). */
   motivo: string
@@ -3010,7 +3015,7 @@ export class AtividadeService {
     if (!a) return null
     // `mudados`: o que o diff mostrou que MUDOU (a baixa é por isto, não pelo que a Arquiteta pediu); sem ele, vale o pedido.
     const { numero, mudados, ...resto } = d
-    const registro: DocumentacaoFeita = { ...resto, id: `d-${numero}`, diff: `fases/doc-${numero}.diff` }
+    const registro: DocumentacaoFeita = { ...resto, ...(mudados ? { mudados } : {}), id: `d-${numero}`, diff: `fases/doc-${numero}.diff` }
     a.documentacoes = [...(a.documentacoes ?? []), registro]
     let baixados = 0
     for (const x of a.achadosDoFinal ?? []) {

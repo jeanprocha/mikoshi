@@ -942,7 +942,8 @@ export function pedidoDaDocumentacao(args: ArgsDeDocumentar, base: BaseDaDocumen
     '',
     '- Escreva com Write/Edit, só nos arquivos acima. Outro arquivo, código e comando que muda estado (commit, push, instalação) são recusados: o commit é da arquiteta.',
     '- Cada fato num lugar só; nada de diário da atividade, inventário do código nem relatório de review. Comente o PORQUÊ, não o que o código já diz.',
-    '- Decisão aceita (ADR existente) não se edita: crie uma nova e, na antiga, só acrescente a linha `Status: superada por …`.',
+    // 17/11 (REIN): "acrescente a linha" levou o escritor a pôr uma linha solta "Superada em parte por…" sob `Status: aceita`; o envelope recusou (era corpo).
+    '- Decisão aceita (ADR existente) não se edita: crie uma nova e, na antiga, TROQUE a linha `Status: aceita` por `Status: superada por <nova>.md` (ou `Status: superada em parte por <nova>.md — <o trecho que caiu>`). Uma linha `Status:` por arquivo; o corpo não muda. Se o envelope recusar, diga no resumo, sem tentar outro caminho.',
     '- Confira cada fato que escrever no código ou nos testes (leitura). O que não conseguir confirmar, não escreva: diga no resumo.',
     // 12/11 (7.7b da REIN): a ADR prometeu "fora do ar é 503, nunca CEP não encontrado", portado do documento antigo; o contrato do
     // provedor (README da api/v1 do Ctrle) dizia que a falha dos Correios também chega como 404. O Jean devolveu o merge.
@@ -1464,11 +1465,13 @@ export function conferirCorrecao(
  * por quê — sem isto, uma documentação sem fase não deixaria rastro nenhum no cartão. `''` quando não houve nenhuma.
  */
 export function blocoDaDocumentacaoNoCartao(
-  feitas: ReadonlyArray<{ id: string; base: 'verdade' | 'conhecimento'; arquivos: string[]; motivo: string; origem?: 'agente' }>
+  feitas: ReadonlyArray<{ id: string; base: 'verdade' | 'conhecimento'; arquivos: string[]; mudados?: string[]; motivo: string; origem?: 'agente' }>
 ): string {
   if (!feitas.length) return ''
   // 15/11 (rodada 2 da REIN, item 4b): a escrita do agente de documentação da base da verdade tem título próprio; o `documentar` da Arquiteta mantém o de sempre.
-  const linha = (d: (typeof feitas)[number]) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${d.arquivos.map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`
+  // 17/11 (REIN): lista o que foi ESCRITO (`mudados`), não o que foi pedido: o item decidido e não escrito (a marca de superada recusada) aparecia
+  // aqui como feito. O que ficou de fora vem à parte, com destaque (`blocoDoAvisoDaDocumentacaoDaVerdade`).
+  const linha = (d: (typeof feitas)[number]) => `- ${d.id} (${d.base === 'verdade' ? 'base da verdade' : 'base de conhecimento'}): ${(d.mudados?.length ? d.mudados : d.arquivos).map((x) => `\`${x}\``).join(', ')} — ${d.motivo}`
   const doAgente = feitas.filter((d) => d.origem === 'agente')
   const daArquiteta = feitas.filter((d) => d.origem !== 'agente')
   return (

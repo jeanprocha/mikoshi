@@ -652,6 +652,139 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
   ok('podeReaproveitarPeloCodigo: código vazio nunca vale', !M.podeReaproveitarPeloCodigo({ codigo: '', notas: { paraDocumentar: 'a', documentacao: '' } }, {}, { paraDocumentar: 'a', documentacao: '' }))
 }
 
+// (5g) 17/11 (REIN): a marca de superada de uma decisão aceita (só a linha `Status:`) e o item decidido que não foi escrito
+{
+  const ADR_ANTIGA = 'docs/decisoes/2026-09-26-apresentacao-e-demo-saem-da-api.md'
+  const ADR_NOVA = 'docs/decisoes/2026-11-17-apresentacao-resposta-sai-das-bases.md'
+  const corpoDaAntiga = '# Apresentação e demo saem da API\n\nStatus: aceita\n\n## Decisão\n\nA tabela fica.\n'
+  const montarComAntiga = () => {
+    const c = montar()
+    mkdirSync(join(c.repo, 'docs', 'decisoes'), { recursive: true })
+    writeFileSync(join(c.repo, ADR_ANTIGA), corpoDaAntiga)
+    git(c.repo, ['add', '.'])
+    git(c.repo, ['commit', '-q', '-m', 'adr antiga aceita'])
+    return c
+  }
+  const trocaStatus = (c) => {
+    const p = join(c.repo, ADR_ANTIGA)
+    writeFileSync(p, readFileSync(p, 'utf8').replace('Status: aceita', `Status: superada em parte por 2026-11-17-apresentacao-resposta-sai-das-bases.md — a tabela caiu`))
+  }
+  const itemDe = (arquivo, instrucao) => ({ arquivo, instrucao, motivo: 'a decisão mudou' })
+
+  // o item que troca só a linha Status: escrito e commitado, corpo intacto
+  {
+    const c = montarComAntiga()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(
+        c.entrada(),
+        c.deps(bloco({ itens: [itemDe(ADR_ANTIGA, 'Troque a linha Status: aceita por Status: superada em parte por a nova — a tabela caiu.')], nada: '' }), async () => {
+          trocaStatus(c)
+          return { ok: true, custoUsd: 0.2, relato: 'troquei' }
+        })
+      )
+      const noCommit = git(c.repo, ['show', `feat/vencidas:${ADR_ANTIGA}`])
+      ok('marca de superada: o item que troca só a linha Status é escrito e commitado, sem falha nem "não escrito"', r.estado === 'escrito' && r.escritos.join() === ADR_ANTIGA && r.falha === null && r.naoEscritos.length === 0 && /^Status: superada em parte por .* — a tabela caiu$/m.test(noCommit), JSON.stringify(r))
+      ok('...e o corpo da decisão antiga segue idêntico (uma linha Status só)', noCommit.includes('## Decisão\n\nA tabela fica.') && (noCommit.match(/^Status:/gm) ?? []).length === 1)
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // o caso real: 4 itens, o quarto é a marca de superada; o escritor chega às quatro
+  {
+    const c = montarComAntiga()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(
+        c.entrada(),
+        c.deps(bloco({ itens: [item('docs/produto/os-e-projeto.md'), itemDe(ADR_NOVA, 'Decisão nova'), item('docs/README.md'), itemDe(ADR_ANTIGA, 'Troque a linha Status.')], nada: '' }), async () => {
+          mkdirSync(join(c.repo, 'docs', 'produto'), { recursive: true })
+          writeFileSync(join(c.repo, 'docs/produto/os-e-projeto.md'), '# OS\n\nCliente só do Ctrl-e.\n')
+          writeFileSync(join(c.repo, ADR_NOVA), '# Nova\n\nStatus: aceita\n')
+          writeFileSync(join(c.repo, 'docs/README.md'), '# Índice\n\n- decisões\n')
+          trocaStatus(c)
+          return { ok: true, custoUsd: 0.2, relato: 'feito' }
+        })
+      )
+      ok('caso real (4 itens, o quarto é a marca de superada): os 4 escritos, sem falha', r.estado === 'escrito' && r.itens.length === 4 && r.escritos.length === 4 && r.escritos.includes(ADR_ANTIGA) && r.falha === null && r.naoEscritos.length === 0, JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // o caso que quebrou: o escritor foi barrado na linha da decisão antiga (envelope) e escreveu os outros três
+  {
+    const c = montarComAntiga()
+    try {
+      const relato = `Quatro dos cinco itens estão feitos.\n\n**\`${ADR_ANTIGA}\`** — **não alterado.** O hook recusou a linha "Superada em parte por…".`
+      const r = await M.rodarDocumentacaoDaVerdade(
+        c.entrada(),
+        c.deps(bloco({ itens: [item('docs/produto/os-e-projeto.md'), itemDe(ADR_NOVA, 'Decisão nova'), item('docs/README.md'), itemDe(ADR_ANTIGA, 'Só a marca de superada.')], nada: '' }), async () => {
+          mkdirSync(join(c.repo, 'docs', 'produto'), { recursive: true })
+          writeFileSync(join(c.repo, 'docs/produto/os-e-projeto.md'), '# OS\n')
+          writeFileSync(join(c.repo, ADR_NOVA), '# Nova\n\nStatus: aceita\n')
+          writeFileSync(join(c.repo, 'docs/README.md'), '# Índice\n\n- decisões\n')
+          return { ok: true, custoUsd: 0.2, relato }
+        })
+      )
+      ok('decisão antiga não tocada: os 3 outros são commitados e o resultado diz o que NÃO foi escrito', r.estado === 'escrito' && r.escritos.length === 3 && !r.escritos.includes(ADR_ANTIGA) && r.naoEscritos.length === 1 && r.naoEscritos[0].arquivo === ADR_ANTIGA, JSON.stringify(r))
+      ok('...com o trecho do relato do escritor no motivo', /não alterado/.test(r.naoEscritos[0].motivo) && /recusou/.test(r.naoEscritos[0].motivo), JSON.stringify(r.naoEscritos))
+      ok('...e é FALHA do passo (a base ficaria contraditória), não um "nada"', typeof r.falha === 'string' && r.falha.includes('decidido e não escrito') && r.falha.includes(ADR_ANTIGA) && /contradizem/.test(r.falha), String(r.falha))
+      const ev = c.eventos.find((e) => e.event === 'documentacao-da-verdade')
+      ok('...o evento documentacao-da-verdade leva naoEscritos e a falha', ev?.naoEscritos?.length === 1 && ev.naoEscritos[0].arquivo === ADR_ANTIGA && ev.escritos.length === 3 && ev.itens.length === 4 && !!ev.falha, JSON.stringify(ev))
+      const aviso = M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade)
+      ok('...o cartão do merge destaca "Decidido e NÃO escrito" com o arquivo e o motivo, e a pendência fica por falha gravada', aviso.includes('Decidido e NÃO escrito') && aviso.includes(`\`${ADR_ANTIGA}\``) && aviso.includes('Documentação da base da verdade pendente'), aviso)
+      ok('...a linha à Arquiteta também diz', M.linhaDaDocumentacaoDaVerdade(r).includes(ADR_ANTIGA) && M.linhaDaDocumentacaoDaVerdade(r).includes('não escrito'), M.linhaDaDocumentacaoDaVerdade(r))
+      ok('...não é reaproveitado numa nova chamada (falha gravada)', (await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [], nada: 'de novo' })))).reaproveitado === false)
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // nada escrito e a decisão era a marca de superada: falha, não "o documento já dizia isso"
+  {
+    const c = montarComAntiga()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(c.entrada(), c.deps(bloco({ itens: [itemDe(ADR_ANTIGA, 'Só a marca.')], nada: '' }), async () => ({ ok: true, custoUsd: 0.1, relato: 'barrado' })))
+      ok('só a marca de superada pedida e não escrita: estado falhou (não "nada")', r.estado === 'falhou' && r.commit === null && r.naoEscritos.length === 1 && /contradizem/.test(r.falha ?? ''), JSON.stringify(r))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // item que não é decisão e não foi escrito: aparece, sem virar falha
+  {
+    const c = montar()
+    try {
+      const r = await M.rodarDocumentacaoDaVerdade(
+        c.entrada(),
+        c.deps(bloco({ itens: [item('docs/integracoes/a.md'), item('docs/integracoes/b.md')], nada: '' }), escreve(c, { 'docs/integracoes/a.md': '# A\n' }))
+      )
+      ok('item de contrato não escrito: aparece em naoEscritos, sem falha, e o escrito segue commitado', r.estado === 'escrito' && r.escritos.join() === 'docs/integracoes/a.md' && r.naoEscritos.map((n) => n.arquivo).join() === 'docs/integracoes/b.md' && r.falha === null, JSON.stringify(r))
+      ok('...o cartão destaca o que ficou de fora mesmo sem falha', M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('docs/integracoes/b.md') && !M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade).includes('pendente'))
+    } finally {
+      c.limpar()
+    }
+  }
+
+  // o texto do cartão lista o ESCRITO (mudados) e não o decidido
+  {
+    const distTeste = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
+    mkdirSync(distTeste, { recursive: true })
+    const dirF = mkdtempSync(join(distTeste, 'docverdade-fech-'))
+    try {
+      const saida = join(dirF, 'fechamento.mjs')
+      buildSync({ entryPoints: ['src/main/agentes/ferramentas-fechamento.ts'], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: saida, logLevel: 'error' })
+      const F = await import(pathToFileURL(saida).href)
+      const b = F.blocoDaDocumentacaoNoCartao([{ id: 'd-1', base: 'verdade', origem: 'agente', arquivos: ['docs/a.md', 'docs/decisoes/2026-09-26-x.md'], mudados: ['docs/a.md'], motivo: 'm' }])
+      ok('cartão do merge: lista o que foi escrito (mudados), não o item decidido que ficou de fora', b.includes('`docs/a.md`') && !b.includes('2026-09-26-x.md'), b)
+      const antigo = F.blocoDaDocumentacaoNoCartao([{ id: 'd-1', base: 'verdade', arquivos: ['docs/a.md'], motivo: 'm' }])
+      ok('...registro sem mudados (antigo) lista os arquivos como sempre', antigo.includes('`docs/a.md`'), antigo)
+    } finally {
+      rmSync(dirF, { recursive: true, force: true })
+    }
+  }
+}
+
 // (6) o dublê da simulação (scripts/lib/simulacao-dev-falso.mjs) responde à sessão de decisão: "nada" por padrão, um item por variável de ambiente
 {
   const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-docverdade-falso-'))

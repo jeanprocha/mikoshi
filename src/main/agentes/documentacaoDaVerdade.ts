@@ -305,7 +305,10 @@ export const SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO = [
   '- Atualize a frase que já existia em vez de acrescentar outra. Cada fato mora num lugar só. Leia o índice (docs/README.md) e o documento que já cobre o assunto antes de propor um arquivo novo.',
   '- Confira cada fato no código com Read e Grep antes de propor. O que não conseguir confirmar, não proponha.',
   '- Em integração com sistema externo, leia antes o contrato do provedor (o README ou a documentação da rota que o código chama, inclusive os avisos para quem chama) e não prometa "sempre", "nunca" ou "só" que ele não garanta.',
-  '- Decisão aceita (uma ADR que já está na base) não se edita: crie outra e, na antiga, só se acrescenta a linha de status "superada por".',
+  // 17/11 (REIN): a instrução "na antiga só se acrescenta o status de superada" fez o escritor ACRESCENTAR uma linha solta
+  // ("Superada em parte por…") sem trocar o `Status: aceita`; o envelope a recusou (era corpo) e o item sumiu em silêncio, deixando duas
+  // decisões que se contradizem. A marca é a TROCA da linha `Status:`, e a decisão antiga é um item próprio, com a instrução pronta.
+  '- Decisão aceita (uma ADR que já está na base) não se edita: crie outra e marque a antiga como UM item próprio (o arquivo dela), cuja instrução manda TROCAR a linha `Status: aceita` por `Status: superada por <nova>.md` (ou, quando a nova só derruba um trecho, `Status: superada em parte por <nova>.md — <o trecho que caiu>`). É uma linha `Status:` por arquivo e o corpo da antiga não muda. Sem essa marca a base fica com duas decisões que se contradizem.',
   '- O que o Jean ditou no pedido da atividade vale como está: se o código de hoje o desmente, diga isso em vez de propor a frase.',
   'Termine com UM bloco ```json, o último da resposta, neste formato exato:',
   '```json',
@@ -420,7 +423,38 @@ export type ResultadoDaDocumentacaoDaVerdade = {
   descartadoEm: string | null
   /** O porquê de o passo ter sido pulado. */
   motivoDoPulo?: string
+  /**
+   * 17/11 (REIN): item que a decisão mandou escrever e o escritor NÃO tocou. Antes sumia em silêncio (o cartão listava os itens decididos
+   * como se tivessem sido escritos). Aparece aqui, no evento, na linha da Arquiteta e no cartão do merge.
+   */
+  naoEscritos: NaoEscrito[]
 }
+
+export type NaoEscrito = { arquivo: string; motivo: string }
+
+/** `docs/decisoes/…`: um item aí é a decisão nova ou a marca de superada da antiga; sem ele a base fica contraditória. */
+const ehArquivoDeDecisao = (c: string): boolean => /^docs\/decisoes\//i.test(c.replace(/\\/g, '/').replace(/^\.\//, ''))
+
+const caminhoNormal = (c: string): string => c.replace(/\\/g, '/').replace(/^\.\//, '')
+
+/**
+ * Os itens decididos que não foram escritos (não estão entre os commitados). O motivo leva o trecho do relato do escritor que cita o
+ * arquivo (é onde ele diz "o envelope recusou"); sem trecho, o motivo diz que o escritor não mudou o arquivo.
+ */
+export function itensNaoEscritos(aceitos: readonly ItemDeDocumentacao[], escritos: readonly string[], relato: string): NaoEscrito[] {
+  const feitos = new Set(escritos.map(caminhoNormal))
+  const blocos = relato.split(/\n\s*\n/)
+  return aceitos
+    .filter((i) => !feitos.has(caminhoNormal(i.arquivo)))
+    .map((i) => {
+      const nome = caminhoNormal(i.arquivo).replace(/^.*\//, '')
+      const trecho = blocos.find((b) => b.includes(nome))
+      const dito = trecho ? ` Relato do escritor: ${trecho.replace(/\s+/g, ' ').trim().slice(0, 260)}` : ''
+      return { arquivo: i.arquivo, motivo: `o escritor não mudou o arquivo.${dito}` }
+    })
+}
+
+const listaDosNaoEscritos = (n: readonly NaoEscrito[]): string => n.map((x) => `${x.arquivo} — ${x.motivo}`).join('; ')
 
 const STATUS_COMPLETO = ['-c', 'core.quotepath=off', 'status', '--porcelain', '--untracked-files=all']
 
@@ -534,7 +568,7 @@ function gravar(pasta: string, r: ResultadoDaDocumentacaoDaVerdade, chave: strin
 export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerdade, deps: DependenciasDaDocumentacaoDaVerdade): Promise<ResultadoDaDocumentacaoDaVerdade> {
   const agora = deps.agora ?? Date.now
   const inicio = agora()
-  const vazio: ResultadoDaDocumentacaoDaVerdade = { estado: 'nada', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha: null, foraDoDocumento: [], descartados: [], descartadoEm: null }
+  const vazio: ResultadoDaDocumentacaoDaVerdade = { estado: 'nada', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha: null, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [] }
   // O que o passo sujou e ainda não foi commitado (definido quando a escrita começa): o `catch` de baixo também o desfaz.
   let desfazerDoPasso: (() => Descarte) | null = null
   const encerrar = (r: Partial<ResultadoDaDocumentacaoDaVerdade>, chave?: string): ResultadoDaDocumentacaoDaVerdade => {
@@ -563,7 +597,8 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
         custoUsd: final.custoUsd,
         ms: final.ms,
         reaproveitado: final.reaproveitado,
-        falha: final.falha
+        falha: final.falha,
+        naoEscritos: final.naoEscritos
       })
     }
     return final
@@ -587,7 +622,7 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
       delete resto.codigo
       delete resto.notas
       const reaproveitado = { ...vazio, ...(resto as Partial<ResultadoDaDocumentacaoDaVerdade>), reaproveitado: true, ms: agora() - inicio, custoUsd: 0 } as ResultadoDaDocumentacaoDaVerdade
-      deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha })
+      deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha, naoEscritos: reaproveitado.naoEscritos })
       return reaproveitado
     }
 
@@ -672,9 +707,15 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const paraCommitar = mudados.filter((c) => !problemaDoCaminhoDaVerdade(c))
     const foraDoDocumento = mudados.filter((c) => !!problemaDoCaminhoDaVerdade(c))
     const avisoDoFora = foraDoDocumento.length ? `o subagente mudou ${foraDoDocumento.map((c) => `\`${c}\``).join(', ')}, que não é documento da base da verdade: não foi commitado` : null
+    // 17/11 (REIN): o que a decisão mandou e não foi escrito nunca some em silêncio. Se é decisão (a nova ou a marca de superada da
+    // antiga), é FALHA do passo: a base ficaria com duas decisões que se contradizem; os outros documentos ainda são commitados.
+    const naoEscritos = itensNaoEscritos(aceitos, paraCommitar, escrita.relato)
+    const decisoesSemMarca = naoEscritos.filter((n) => ehArquivoDeDecisao(n.arquivo))
+    const avisoDasDecisoes = decisoesSemMarca.length ? `decidido e não escrito (decisão): ${listaDosNaoEscritos(decisoesSemMarca)}. Sem isso a base da verdade fica com decisões que se contradizem` : null
+    const falhaDoPasso = [avisoDoFora, avisoDasDecisoes].filter(Boolean).join('; ') || null
     if (!paraCommitar.length) {
-      if (!avisoDoFora) return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, nada: 'a escrita não mudou nenhum arquivo: o documento já dizia isso' })
-      return falharLimpando(avisoDoFora, { foraDoDocumento })
+      if (!falhaDoPasso) return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, naoEscritos, nada: 'a escrita não mudou nenhum arquivo: o documento já dizia isso' })
+      return falharLimpando(falhaDoPasso, { foraDoDocumento, naoEscritos })
     }
     const add = deps.git(repo.pasta, ['add', '--', ...paraCommitar])
     if (!add.ok) return falharLimpando(`git add falhou: ${add.saida.slice(0, 300)}`, { foraDoDocumento })
@@ -694,7 +735,8 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
       foraDoDocumento,
       descartados: resto.arquivos,
       descartadoEm: resto.guardadoEm,
-      falha: avisoDoFora ? `${avisoDoFora}${resto.aviso}` : null,
+      falha: falhaDoPasso ? `${falhaDoPasso}${resto.aviso}` : null,
+      naoEscritos,
       nada: notaDasRecusas.trim()
     })
   } catch (err) {
@@ -720,7 +762,13 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
 export function blocoDoAvisoDaDocumentacaoDaVerdade(pastaDaAtividade: string): string {
   const g = lerGravado(pastaDaAtividade)
   const falha = typeof g?.falha === 'string' ? g.falha.trim() : ''
-  return falha ? `\n\n**⚠ Documentação da base da verdade pendente:** ${falha}` : ''
+  // 17/11 (REIN): o que foi decidido e não escrito aparece à parte, com destaque, mesmo sem falha (item que não é decisão): o cartão
+  // lista só o que foi ESCRITO (`blocoDaDocumentacaoNoCartao`), e o Jean precisa ver o que ficou de fora para não achar que está na base.
+  const nao = Array.isArray(g?.naoEscritos) ? (g.naoEscritos as NaoEscrito[]).filter((x) => x && typeof x.arquivo === 'string') : []
+  return (
+    (falha ? `\n\n**⚠ Documentação da base da verdade pendente:** ${falha}` : '') +
+    (nao.length ? `\n\n**⚠ Decidido e NÃO escrito pelo agente de documentação** (não está nos commits acima):\n${nao.map((x) => `- \`${x.arquivo}\` — ${x.motivo}`).join('\n')}` : '')
+  )
 }
 
 /**
@@ -757,7 +805,7 @@ export async function executarSemLancar(pastaDaAtividade: string, corpo: () => P
     return await corpo()
   } catch (err) {
     const falha = `erro inesperado no passo: ${String((err as Error)?.message ?? err).slice(0, 300)}`
-    const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null }
+    const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [] }
     gravar(pastaDaAtividade, r, '', new Date().toISOString())
     // 15/11: sem pendência aqui (ver `registrarPendenciaSeAUltimaPassadaFalhou`): ela nasce na conclusão, lendo o estado gravado acima.
     try {
@@ -774,8 +822,9 @@ export function linhaDaDocumentacaoDaVerdade(r: ResultadoDaDocumentacaoDaVerdade
   if (r.estado === 'pulado') return ''
   const reuso = r.reaproveitado ? ' (resultado já gravado para estes mesmos commits)' : ''
   if (r.estado === 'falhou') return `\n\n**Documentação da base da verdade:** ⚠ ${r.falha}. Não bloqueei o fechamento: o cartão do merge leva o aviso e, se a atividade concluir com a documentação ainda assim, a pendência é registrada.${reuso}`
+  const naoEscritos = r.naoEscritos?.length ? ` Decidido e NÃO escrito: ${listaDosNaoEscritos(r.naoEscritos)}.` : ''
   if (r.estado === 'escrito') {
-    return `\n\n**Documentação da base da verdade:** o agente de documentação escreveu ${r.escritos.map((x) => `\`${x}\``).join(', ')} e a plataforma commitou (${r.commit?.slice(0, 9) ?? '?'}); o cartão do merge os lista para o ok do Jean.${r.falha ? ` ⚠ ${r.falha}.` : ''}${reuso}`
+    return `\n\n**Documentação da base da verdade:** o agente de documentação escreveu ${r.escritos.map((x) => `\`${x}\``).join(', ')} e a plataforma commitou (${r.commit?.slice(0, 9) ?? '?'}); o cartão do merge os lista para o ok do Jean.${r.falha ? ` ⚠ ${r.falha}.` : ''}${r.falha && naoEscritos && r.falha.includes('decidido e não escrito') ? '' : naoEscritos}${reuso}`
   }
-  return `\n\n**Documentação da base da verdade:** nada a mudar (${r.nada || 'sem motivo dito'}).${reuso}`
+  return `\n\n**Documentação da base da verdade:** nada a mudar (${r.nada || 'sem motivo dito'}).${naoEscritos}${reuso}`
 }

@@ -776,6 +776,14 @@ try {
       ok('ADR: Status inserido entre o título e o cabeçalho passa', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n> Última revisão: 2026-10-14', new_string: '# 0001 — versão\n\nStatus: superada em parte por 0002-versao.md — o trecho X caiu.\n\n> Última revisão: 2026-10-14' }, doc)))
       ok('ADR: mudar uma linha do cabeçalho junto com o Status estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\n> Última revisão: 2026-10-14', new_string: '# 0001 — versão\n\nStatus: superada por 0002.md\n\n> Última revisão: 2026-10-19' }, doc)))
       ok('ADR: trocar a linha Status por outra passa (a forma curta pela "em parte")', !recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\nStatus: superada por 0002-versao.md\n\n> Última revisão: 2026-10-14', new_string: '# 0001 — versão\n\nStatus: superada em parte por 0002-versao.md — o trecho X caiu.\n\n> Última revisão: 2026-10-14' }, doc)))
+      // 17/11 (REIN): o escritor ACRESCENTOU uma linha solta sob `Status: aceita`; era corpo e o envelope recusou, e a mensagem só ensinava a forma curta.
+      const ADR_PUB = `${API}/docs/decisoes/2026-09-26-apresentacao-e-demo-saem-da-api.md`
+      const docPub = { adrsExistentes: [ADR_PUB], cwd: API }
+      const nova = '2026-11-17-apresentacao-resposta-sai-das-bases.md'
+      const solta = d('Edit', { file_path: ADR_PUB, old_string: 'Status: aceita\n', new_string: `Status: aceita\nSuperada em parte por ${nova} (a tabela)\n` }, docPub)
+      ok('ADR (17/11): acrescentar uma linha solta "Superada em parte por…" sem trocar o Status estaciona', recusaADR(solta))
+      ok('ADR (17/11): a recusa ensina a TROCAR a linha Status, nas duas formas (superada por / superada em parte por)', /TROQUE `Status: aceita`/.test(solta.motivo) && solta.motivo.includes('Status: superada em parte por <nova>.md'), solta.motivo)
+      ok('ADR (17/11): TROCAR `Status: aceita` por `Status: superada em parte por … — trecho` passa', !recusaADR(d('Edit', { file_path: ADR_PUB, old_string: 'Status: aceita\n', new_string: `Status: superada em parte por ${nova} — a tabela os3_apresentacao_resposta caiu\n` }, docPub)))
       ok('ADR: tirar o Status e não pôr "superada" estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão\n\nStatus: superada por 0002.md', new_string: '# 0001 — versão\n\nStatus: aceita' }, doc)))
       ok('ADR: Status junto com outra mudança estaciona', recusaADR(d('Edit', { file_path: ADR, old_string: '# 0001 — versão', new_string: '# 0001 — versão\nStatus: superada por 0002.md\nE mais um parágrafo' }, doc)))
       ok('ADR: criar uma decisão nova passa', d('Write', { file_path: `${API}/docs/.IA/decisoes/0002-versao.md`, content: 'nova' }, doc).acao !== 'estacionar')
