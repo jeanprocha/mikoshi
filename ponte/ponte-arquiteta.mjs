@@ -2005,7 +2005,7 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const plano = lerJsonSeguro(join(pasta, 'plano.json'))
   const fases = fasesParaOTechlead(pasta, atividade)
-  const comecar = 'Comece por `estado_da_atividade`.'
+  const comecar = 'Comece por `estado_da_atividade`. Em CADA fase, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada).'
   const volta = sessao === 'retomada'
   // 14/11: a rodada extra que o Jean liberou com condição volta ao techlead (não à QA) — a abertura diz a condição antes de tudo.
   const condicaoDaExtra = atividade?.qa?.extraLiberada && atividade?.qa?.condicaoDaExtra ? String(atividade.qa.condicaoDaExtra) : ''
@@ -2232,7 +2232,7 @@ export function listaDaRodadaParcialDaQa(qaAnterior) {
  */
 export function promptDoTechleadEmOutraSessao(sessao, origem = 'outra', pasta = null, ferramentas = []) {
   if (pasta) return aberturaInlineDoTechlead(pasta, { sessao, origem, ferramentas })
-  const comecar = 'Comece por `estado_da_atividade`.'
+  const comecar = 'Comece por `estado_da_atividade`. Em CADA fase, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada).'
   if (sessao === 'fork') {
     return comFerramentas(
       `Você é o techlead desta atividade. Esta conversa nasceu de uma CÓPIA da sessão da Arquiteta que fez o plano: o que ela leu do projeto você já tem; ` +
@@ -2318,6 +2318,7 @@ export function promptDeAbertura(papel, momento, { pedido = '', comPo = true, pa
     if (pasta) return aberturaInlineDoTechlead(pasta, { sessao: 'nova', origem, ferramentas })
     return fechar(
       `Você é o techlead desta atividade. Sessão nova: o plano está aprovado. ${comecar} ` +
+        'Em CADA fase, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada). ' +
         '`estado_da_atividade` mostra as fases (plano.json) e os critérios (spec.json); se a QA reprovou, as fases de correção com `origem: qa` dizem o que falhou; ' +
         'se o review final pediu correção, as com `origem: review`. Siga o laço de fase.'
     )

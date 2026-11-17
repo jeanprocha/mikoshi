@@ -20,7 +20,7 @@
  *
  * Arquivo à parte (e JS puro, sem bundle) para o teste exercitar com um `docker` falso injetável; viaja com a ponte.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { join } from 'path'
 
@@ -250,4 +250,173 @@ export function comandoRodaTesteDeclarado(comando, declarados) {
   const base = primeiro.split('/').pop() ?? ''
   if (semPrefixos.startsWith('node -e')) return false
   return !NAO_RODA_TESTE.has(base)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 17/11 (atividade real da REIN, fase 3): a sessão do dev que ENTREGOU e não fecha.
+// Às 05:47 o dev esperou a suíte (rodando em segundo plano) com `until ! pgrep -f "php artisan test --parallel"; do sleep 10; done`: o `pgrep -f`
+// casa com a linha de comando do PRÓPRIO laço, que nunca termina. Aos 10 min o teto do Bash tirou o comando da frente (virou tarefa de segundo
+// plano da sessão), o dev leu o resultado, commitou e escreveu o relato final. Mas o `result` do SDK não saiu: o laço seguia vivo como filho da
+// sessão do Claude Code, e a ponte esperou 6,5 min até alguém matar o laço À MÃO na VPS (em 4 s a sessão fechou). Sem isso a atividade ficava presa.
+// A régua: o último texto do assistente não tem ferramenta pendente nem pedida e o `result` não vem em `esperaMs` → os processos FILHOS da sessão
+// do Claude Code (os shells em segundo plano e os filhos deles; a sessão em si fica) são encerrados; se ainda assim não fechar em `depoisDeDestravarMs`,
+// a ponte corta a sessão e devolve o relato que já tem. Qualquer mensagem nova do SDK que mostre trabalho (ferramenta, resultado de ferramenta,
+// outro texto) zera a conta: só o SILÊNCIO depois do texto final conta.
+// Só o Linux tem a árvore por `/proc`: fora dele a lista vem vazia e só o teto de espera vale (a sessão é cortada do mesmo jeito).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** 75 s depois do texto final sem o `result`: o fim normal leva segundos (o gancho de parada roda um `git diff`), e a perda real foi de minutos. */
+export const ESPERA_DO_FIM_DA_SESSAO_MS = 75_000
+/** 45 s depois de matar os filhos: o caso real fechou em 4 s; o resto é folga para um gancho de parada lento. */
+export const ESPERA_DEPOIS_DE_DESTRAVAR_MS = 45_000
+
+/** Os processos da máquina como `{ pid, ppid, cmd }`; `[]` onde não há `/proc` (Windows, macOS). */
+export function arvoreDeProcessosDoSistema() {
+  if (process.platform !== 'linux') return []
+  try {
+    const saida = []
+    for (const nome of readdirSync('/proc')) {
+      if (!/^\d+$/.test(nome)) continue
+      try {
+        const stat = readFileSync(`/proc/${nome}/stat`, 'utf8')
+        // `pid (comm) estado ppid ...`: o `comm` pode ter espaço e parêntese, então o corte é no ÚLTIMO `)`.
+        const depois = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+        const ppid = Number(depois[1])
+        let cmd = ''
+        try {
+          cmd = readFileSync(`/proc/${nome}/cmdline`, 'utf8').split('\u0000').join(' ').trim()
+        } catch {
+          // morreu no meio da leitura
+        }
+        saida.push({ pid: Number(nome), ppid, cmd: cmd || stat.slice(stat.indexOf('(') + 1, stat.lastIndexOf(')')) })
+      } catch {
+        // o processo sumiu entre a listagem e a leitura
+      }
+    }
+    return saida
+  } catch {
+    return []
+  }
+}
+
+/** Todos os descendentes de `raiz` (filhos, netos...), cada um com a `profundidade` (1 = filho direto). Puro: serve ao teste com uma árvore falsa. */
+export function descendentesDe(arvore, raiz) {
+  const filhosDe = new Map()
+  for (const p of arvore) {
+    if (!filhosDe.has(p.ppid)) filhosDe.set(p.ppid, [])
+    filhosDe.get(p.ppid).push(p)
+  }
+  const saida = []
+  const visto = new Set([raiz])
+  let fila = [{ pid: raiz, profundidade: 0 }]
+  while (fila.length) {
+    const proximos = []
+    for (const { pid, profundidade } of fila) {
+      for (const f of filhosDe.get(pid) ?? []) {
+        if (visto.has(f.pid)) continue
+        visto.add(f.pid)
+        saida.push({ ...f, profundidade: profundidade + 1 })
+        proximos.push({ pid: f.pid, profundidade: profundidade + 1 })
+      }
+    }
+    fila = proximos
+  }
+  return saida
+}
+
+function matarDeVerdade(pids, sinal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, sinal)
+    } catch {
+      // já morreu
+    }
+  }
+}
+
+/**
+ * O vigia da sessão que já entregou. A ponte chama `viu(msg, ferramentasPendentes)` a cada mensagem do SDK e `parar()` ao fim do laço.
+ * O que toca o sistema (árvore de processos, matar, relógio) entra por parâmetro, para o teste exercitar sem processo de verdade.
+ *  - `aoDestravar({ comandos, pids })`: os filhos foram encerrados (a lista pode vir vazia: nada para matar ou sem `/proc`).
+ *  - `aoCortar({ comandos })`: nem assim o `result` veio; a ponte devolve o relato que já tem.
+ */
+export function criarVigiaDeSessaoParada({
+  esperaMs = ESPERA_DO_FIM_DA_SESSAO_MS,
+  depoisDeDestravarMs = ESPERA_DEPOIS_DE_DESTRAVAR_MS,
+  raiz = process.pid,
+  arvore = arvoreDeProcessosDoSistema,
+  matar = matarDeVerdade,
+  aoDestravar = () => {},
+  aoCortar = () => {},
+  agendar = setTimeout,
+  cancelar = clearTimeout
+} = {}) {
+  let armado = false
+  let temporizador = null
+  let comandosMortos = []
+
+  const limpar = () => {
+    if (temporizador !== null) cancelar(temporizador)
+    temporizador = null
+  }
+  const desarmar = () => {
+    armado = false
+    comandosMortos = []
+    limpar()
+  }
+  /** Os filhos da sessão do Claude Code: a profundidade 1 é a própria sessão (fica), do 2 em diante são os shells e os filhos deles. */
+  const filhosDaSessao = () => {
+    try {
+      return descendentesDe(arvore(), raiz).filter((p) => p.profundidade >= 2)
+    } catch {
+      return []
+    }
+  }
+  const armar = () => {
+    limpar()
+    armado = true
+    temporizador = agendar(() => {
+      temporizador = null
+      const alvos = filhosDaSessao()
+      const pids = alvos.map((p) => p.pid)
+      comandosMortos = alvos.map((p) => p.cmd.slice(0, 200))
+      if (pids.length) {
+        matar(pids, 'SIGTERM')
+        // O laço que ignora o TERM (trap, subshell) não pode manter a sessão presa de novo.
+        agendar(() => matar(pids, 'SIGKILL'), 3000)?.unref?.()
+      }
+      aoDestravar({ comandos: comandosMortos, pids })
+      temporizador = agendar(() => {
+        temporizador = null
+        armado = false
+        aoCortar({ comandos: comandosMortos })
+      }, depoisDeDestravarMs)
+    }, esperaMs)
+  }
+
+  return {
+    viu(msg, ferramentasPendentes = 0) {
+      if (msg?.type === 'result') return desarmar()
+      if (msg?.type === 'assistant') {
+        const blocos = Array.isArray(msg.message?.content) ? msg.message.content : []
+        const temTexto = blocos.some((b) => b?.type === 'text' && typeof b.text === 'string' && b.text.trim())
+        const temFerramenta = blocos.some((b) => b?.type === 'tool_use')
+        if (temTexto && !temFerramenta && ferramentasPendentes === 0) return armar()
+        return desarmar()
+      }
+      // O retorno de uma ferramenta é trabalho em curso; já outra mensagem de sistema (aviso de tarefa, de gancho) não diz que a sessão voltou ao
+      // trabalho: se o texto final já estava esperando, a conta recomeça em vez de se perder.
+      if (msg?.type === 'user') return desarmar()
+      if (armado) armar()
+    },
+    /** Último recurso do corte: mata TUDO que a sessão abriu, inclusive o próprio Claude Code. */
+    matarTudo() {
+      try {
+        matar(descendentesDe(arvore(), raiz).map((p) => p.pid), 'SIGKILL')
+      } catch {
+        // sem árvore: nada a fazer
+      }
+    },
+    parar: desarmar
+  }
 }

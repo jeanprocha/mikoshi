@@ -542,7 +542,7 @@ export type TesteDecidido = {
    * `novo` (arquivo novo), `estendido` (caso novo num arquivo existente), `ja-coberto` (um caso que já existe prova a fase: o dev
    * não escreve teste) ou `sem-suite` (repositório sem suíte: `arquivo` é o de código que a fase prova; o comando, se houver, é `php -l`).
    */
-  situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste'
+  situacao: 'novo' | 'estendido' | 'ja-coberto' | 'sem-suite' | 'sem-teste' | 'migra-testes'
   /** Por que o caso não repete um teste que já existe na área (até `TETOS_DOS_AGENTES.redundanciaDoTeste`). */
   redundancia: string
   /** O comando exato, quando o techlead o deu (aceito pelo repositório); sem ele, `executar_fase` monta sobre o corredor. */

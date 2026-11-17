@@ -18,6 +18,13 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 ## 2026-11-17 04:20
 Documentação da base da verdade: item decidido e não escrito (ex.: a marca de superada numa ADR aceita) agora aparece em "naoEscritos", no evento e no cartão do merge, e vira falha se for decisão. O cartão lista o que foi ESCRITO. Na ADR aceita só se TROCA a linha `Status:` (superada por / superada em parte por … — trecho); linha solta é recusada.
 
+## 2026-11-17 03:46
+Techlead, decidir_teste: um item de `outros_casos` pode apontar um arquivo de teste NOVO (que ainda não existe) quando o campo `teste` ou a instrução da fase o cita; arquivo novo que o plano não cita segue recusado.
+
+## 2026-11-17 03:41
+Techlead, decidir_teste: situação nova `migra-testes` para a fase cuja entrega são testes (migrar testes antigos, criar helper de teste), sem caso novo: `comando` (a suíte ou um filtro) é obrigatório, e não vale a exigência de arquivo do plano nem de caso existente. O julgar_fase não recusa por teste além do decidido nela.
+
+
 ## 2026-11-17 01:53
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 

@@ -438,6 +438,15 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boo
       'i'
     ),
     motivo: 'apaga sem cópia o que o git não versiona — inclusive a .IA do projeto'
+  },
+  // 17/11 (fase 1 da REIN): o dev conferiu se um teste já falhava na base guardando e restaurando as mudanças (`git stash push -u` … `git stash pop`). Com outra
+  // sessão no mesmo repositório, o stash leva junto o trabalho dela e já causou perda. Para saber se um vermelho é antigo: `git show <base>:<arquivo>` ou uma worktree
+  // temporária. `git stash list/show` só leem e passam. Escopo `comando`: a palavra "git stash" numa mensagem de commit não é o comando.
+  {
+    re: new RegExp(String.raw`^${GIT_GLOBAIS}stash\b(?!\s+(?:list|show)\b)`, 'i'),
+    escopo: 'comando',
+    motivo:
+      'guarda e restaura a árvore de trabalho (git stash) — com outra sessão no mesmo repositório já perdeu trabalho; para saber se um vermelho já existia use `git show <base>:<arquivo>` ou uma worktree temporária (`git worktree add`)'
   }
 ]
 

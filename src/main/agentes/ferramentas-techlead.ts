@@ -1275,7 +1275,12 @@ export function entregarParaRevisao(ctx: ContextoDeAgentes): Resposta {
 // Arquiteta é dona do `mapaDeTestes` (a revisão das suítes é atividade à parte); aqui ele é lido, não escrito.
 // ---------------------------------------------------------------------------------------------------------------------
 
-export const SITUACOES_DO_TESTE = ['novo', 'estendido', 'ja-coberto', 'sem-suite', 'sem-teste'] as const
+// 17/11 (atividade real da REIN, fase 1): a fase cuja entrega SÃO testes (um helper em tests/Apoio/ e a troca de um par de campos em 35 arquivos de teste;
+// a prova é a suíte inteira verde) não cabia em nenhuma situação: "sem-teste" não aceita arquivo de teste, "novo"/"estendido" pedem um caso a escrever e o
+// arquivo do plano, e "ja-coberto" um caso existente. Foram 4 recusas em 12 s e a saída foi declarar "ja-coberto" com um caso qualquer, sem relação com a
+// fase — e o `julgar_fase` recusou depois, por "arquivo de teste além do decidido" (a fase mexe em vários de propósito). `migra-testes` é essa fase:
+// não há caso novo; a decisão diz o comando que prova (a suíte ou o filtro) e o porquê.
+export const SITUACOES_DO_TESTE = ['novo', 'estendido', 'ja-coberto', 'sem-suite', 'sem-teste', 'migra-testes'] as const
 
 /**
  * PENDENCIAS-V3 1.26 (BA, prova da P2b, 29/10): as fases 1–3 não tinham teste a escrever (assinatura md5 da árvore, script
@@ -1400,7 +1405,7 @@ export const ESQUEMA_DECIDIR_TESTE = {
   caso: z.string().describe('O nome do caso: `test_pendencia_no_cabecalho`, `"mostra a pendência no cabeçalho"`. Um só.'),
   situacao: z
     .enum(SITUACOES_DO_TESTE)
-    .describe('novo (arquivo novo) | estendido (caso novo num arquivo que já existe) | ja-coberto (um caso que JÁ existe prova a fase: o dev não escreve teste, só roda aquele) | sem-suite (o repositório NÃO tem suíte de testes — PHP legado sem framework: `arquivo` é o arquivo de CÓDIGO que a fase prova, `caso` é o que o dev confere à mão ou por script descartável em provas/, e `comando`, se houver, é só `php -l <arquivo>` encadeado por &&; NUNCA invente um arquivo de teste num repositório sem suíte; recusado quando o ambientes.json declara comandos de teste) | sem-teste (a FASE não tem teste a escrever num repositório que tem suíte — medição da árvore, script descartável em provas/, build: `arquivo` é o que a fase produz ou prova, `caso` é o que se confere, nenhum corredor roda ao fim, e `comando`, se houver, é uma LEITURA — cat, grep, ls, md5sum, php -l — que o harness roda e anexa).'),
+    .describe('novo (arquivo novo) | estendido (caso novo num arquivo que já existe) | ja-coberto (um caso que JÁ existe prova a fase: o dev não escreve teste, só roda aquele) | sem-suite (o repositório NÃO tem suíte de testes — PHP legado sem framework: `arquivo` é o arquivo de CÓDIGO que a fase prova, `caso` é o que o dev confere à mão ou por script descartável em provas/, e `comando`, se houver, é só `php -l <arquivo>` encadeado por &&; NUNCA invente um arquivo de teste num repositório sem suíte; recusado quando o ambientes.json declara comandos de teste) | sem-teste (a FASE não tem teste a escrever num repositório que tem suíte — medição da árvore, script descartável em provas/, build: `arquivo` é o que a fase produz ou prova, `caso` é o que se confere, nenhum corredor roda ao fim, e `comando`, se houver, é uma LEITURA — cat, grep, ls, md5sum, php -l — que o harness roda e anexa) | migra-testes (a ENTREGA da fase são testes — migrar testes antigos, criar helper de teste —, sem caso novo a escrever: `arquivo` é o apoio principal que a fase cria ou, sem apoio, o arquivo migrado mais central; `caso` diz o que a suíte passa a provar; `comando` É OBRIGATÓRIO e é o que prova, a suíte inteira ou um filtro; não vale a exigência de arquivo do plano nem de caso existente, e o julgar_fase não recusa por teste além do decidido).'),
   redundancia: z
     .string()
     .describe(
@@ -1833,9 +1838,11 @@ export function trechoDoDiff(diff: string, arquivo: string): string | null {
 
 export function arquivosDeTesteForaDoDecidido(
   tocados: readonly string[],
-  decidido: Pick<TesteDecidido, 'arquivo' | 'outros'> | undefined,
+  decidido: (Pick<TesteDecidido, 'arquivo' | 'outros'> & { situacao?: string }) | undefined,
   diffDaFase?: string | null
 ): string[] {
+  // 17/11: a fase que migra testes mexe em vários arquivos de teste de propósito (é a entrega dela); a régua "só o caso decidido" não se aplica.
+  if (decidido?.situacao === 'migra-testes') return []
   // BM: os arquivos dos outros casos também são da decisão.
   const alvos = decidido ? arquivosDoTesteDecidido(decidido).map(caminhoNormal) : null
   return tocados.filter((t) => {
@@ -1999,6 +2006,19 @@ const FAMILIAS_DE_CORREDOR: ReadonlyArray<{ re: RegExp; montar: (cabeca: string,
   { re: /^(cargo test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` ${k}` : ''}` }
 ]
 
+/**
+ * O comando é a suíte INTEIRA do repositório (a cabeça do corredor, com no máximo flags sem valor como `--parallel`)? Sem arquivo, filtro (`--filter=x`,
+ * `--testsuite X`, `-t x`) nem argumento: com qualquer um deles é um recorte, e o dev o roda como sempre. O embrulho de docker na frente não conta.
+ */
+export function ehComandoDaSuiteInteira(comando: string | null | undefined): boolean {
+  const c = (comando ?? '').trim().replace(/\s+/g, ' ')
+  if (!c || /[;&|<>]/.test(c.replace(/&&/g, ''))) return false
+  const fam = familiaDoComando(c)
+  if (!fam) return false
+  const resto = c.slice(c.indexOf(fam.cabeca) + fam.cabeca.length).trim()
+  return !resto || resto.split(' ').every((tok) => /^--?[A-Za-z][\w-]*$/.test(tok))
+}
+
 /** Os metacaracteres de expressão regular — o `--filter`/`-t`/`-run` dos corredores é um padrão, não um texto. */
 const META_DE_REGEX = /[.*+?^${}()|[\]\\]/g
 
@@ -2064,7 +2084,8 @@ export function comandoDoTesteDecidido(
   }
   if (decidido.comando?.trim()) {
     const roda = aceitar(decidido.comando.trim(), extras, pasta)
-    if (roda) return { comando: roda, montado: decidido.comando.trim(), aviso: avisoDeComandoLargo(decidido.comando.trim(), decidido.arquivo) }
+    // 17/11: em migra-testes o comando é a suíte (ou um filtro dela) de propósito: não aponta o arquivo de apoio, e o aviso de "comando largo" seria falso.
+    if (roda) return { comando: roda, montado: decidido.comando.trim(), aviso: decidido.situacao === 'migra-testes' ? '' : avisoDeComandoLargo(decidido.comando.trim(), decidido.arquivo) }
   }
   const doPlano = [...testeDaFase.matchAll(/`([^`]+)`/g)].map((m) => m[1]!.trim()).filter(Boolean)
   const arquivo = decidido.arquivo.trim().replace(/\\/g, '/')
@@ -2091,16 +2112,26 @@ export function comandoDoTesteDecidido(
  * em `~/atividades/`). `comando` é o montado (o texto que o dev roda); `null` quando não há comando reconhecido.
  */
 export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: string | null, pastaDeProvas: string): string {
-  const rodar = comando ? `rode SÓ este arquivo, uma vez: \`${comando}\`` : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
+  // 17/11 (fase 1 da REIN): o dev rodou a suíte inteira (5m10) e, logo depois, a plataforma rodou a MESMA suíte como "teste da fase" (4m43), porque o
+  // comando decidido era `php artisan test` e o pedido dizia "rode SÓ este arquivo: `php artisan test`". Quando o comando decidido é a suíte inteira,
+  // quem a roda é a plataforma; o dev roda só os arquivos de teste que tocou.
+  const suiteInteira = ehComandoDaSuiteInteira(comando)
+  const rodar = suiteInteira
+    ? `NÃO rode a suíte inteira (\`${comando}\`): a plataforma a roda ao fim da fase e devolve o resultado a você; rode só os arquivos de teste que você tocou, uma vez`
+    : comando
+      ? `rode SÓ este arquivo, uma vez: \`${comando}\``
+      : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
   const corpo =
     decidido.situacao === 'sem-suite'
       ? `Este repositório NÃO tem suíte de testes: não crie arquivo de teste nem framework. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\` (conferida à mão ou por script descartável em provas/)${decidido.comando ? `, mais a checagem de sintaxe \`${decidido.comando}\`` : ''}.`
+      : decidido.situacao === 'migra-testes'
+        ? `Esta fase MIGRA testes (ou cria apoio de teste): a entrega são os arquivos de teste que a instrução manda mudar${decidido.arquivo ? ` e o apoio \`${decidido.arquivo}\`` : ''}; não há caso novo a escrever, e mexer em vários arquivos de teste é o esperado — só nos que a instrução cita. Prova: ${suiteInteira || !comando ? rodar : `rode \`${comando}\`, uma vez`} (${decidido.caso.trim()}).`
       : decidido.situacao === 'sem-teste'
         ? `Esta fase NÃO tem teste a escrever: não crie arquivo de teste e não rode a suíte. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\`, conferida pelo que o campo "teste" da fase pede e gravada em provas/${decidido.comando ? `; o harness roda \`${decidido.comando}\` ao fim e anexa a saída` : ''}.`
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${suiteInteira ? rodar : comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     (decidido.validacaoDeServidor ? `\n\n**Validação do arquivo de servidor desta fase** (o techlead a decidiu; rode-a depois do teste e relate a saída): \`${decidido.validacaoDeServidor}\`` : '') +
@@ -2243,7 +2274,7 @@ export function avisoDaEvidenciaSemCasoNoTesteDecidido(
   fase: Pick<Fase, 'numero' | 'tipo' | 'documentacao' | 'so_comentario' | 'medicao'>,
   decisao: { caso: string; outros?: ReadonlyArray<{ caso: string }>; redundancia: string; situacao: string }
 ): string {
-  if (decisao.situacao === 'sem-teste' || decisao.situacao === 'sem-suite') return ''
+  if (decisao.situacao === 'sem-teste' || decisao.situacao === 'sem-suite' || decisao.situacao === 'migra-testes') return ''
   const provas = evidenciasDaProvaDeFasesAnteriores(atividade, fase)
   if (!provas.length) return ''
   if (/evid[êe]ncia|prova da fase|prova da \d|fase \d+ (?:provou|mostrou)/i.test(decisao.redundancia)) return ''
@@ -2303,7 +2334,7 @@ function corrigirSoOsNomes(
   const atual = fase.testeDecidido
   if (!atual) return recusa(`so_nomes corrige o nome dos casos de um teste JÁ decidido, e a fase ${args.numero} não tem: decida o teste inteiro (sem so_nomes).`)
   if (fase.estado === 'ok') return recusa(`a fase ${args.numero} ("${fase.nome}") já está concluída — não há nome a corrigir.`)
-  if (ehSituacaoSemCorredor(atual.situacao)) return recusa(`so_nomes é para os casos de um teste (novo | estendido | ja-coberto); a fase ${args.numero} está como "${atual.situacao}".`)
+  if (ehSituacaoSemCorredor(atual.situacao) || atual.situacao === 'migra-testes') return recusa(`so_nomes é para os casos de um teste (novo | estendido | ja-coberto); a fase ${args.numero} está como "${atual.situacao}".`)
   const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
   if (caminhoNormal(arquivo) !== caminhoNormal(atual.arquivo)) {
     return recusa(`so_nomes não troca de arquivo: a fase ${args.numero} decidiu \`${atual.arquivo}\` e veio "${arquivo}". Para trocar o arquivo, decida de novo (a fase precisa estar pendente).`)
@@ -2418,7 +2449,7 @@ export function decidirTeste(
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
     return recusaDaDecisao(problemas, `"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
   }
-  if (!ehSituacaoSemCorredor(args.situacao) && !ehArquivoDeTeste(arquivo)) {
+  if (!ehSituacaoSemCorredor(args.situacao) && args.situacao !== 'migra-testes' && !ehArquivoDeTeste(arquivo)) {
     problemas.push(`"${arquivo}" não parece um arquivo de teste (tests/, testes/, *.test.*, *.spec.*, *Test.php, *_test.go, test_*.py): o teste da fase mora num arquivo de teste. Se a fase NÃO tem teste a escrever (medição, script descartável em provas/, build), a situação é "sem-teste".`)
   }
   const pasta = ganchos.pastaDaFase(fase)
@@ -2429,7 +2460,7 @@ export function decidirTeste(
   // o "ja-coberto" exige o texto como está no arquivo — a regra do nome de método recusava os dois jeitos (4 recusas na fase 25).
   // Pest: `tests/Pest.php` no repositório, ou o arquivo com `it(`/`test(` na coluna zero.
   const casoLimpo = args.caso.trim().replace(/^["']|["']$/g, '')
-  if (!ehSituacaoSemCorredor(args.situacao) && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo) && !ehArquivoPest(pasta, arquivo)) {
+  if (!ehSituacaoSemCorredor(args.situacao) && args.situacao !== 'migra-testes' && /\.(php|py|go)$/i.test(arquivo) && !/^[A-Za-z_][\w:]*$/.test(casoLimpo) && !ehArquivoPest(pasta, arquivo)) {
     problemas.push(`"caso" em ${arquivo.split('.').pop()} é o NOME do método/função de teste (ex.: test_pendencia_no_cabecalho, testBuscaPendencia), sem espaços nem parênteses — veio "${casoLimpo.slice(0, 80)}". A descrição do que ele prova vai em "redundancia". (No Pest, com tests/Pest.php ou it(…) no arquivo, a descrição vale.)`)
   }
   const existe = existsSync(join(pasta, arquivo))
@@ -2447,6 +2478,9 @@ export function decidirTeste(
     const cmd = args.comando?.trim()
     // 16/11 (A2): um comando que EXECUTA uma validação de servidor (nginx -t, docker compose config, sh -n…) também vale em "sem-teste".
     if (cmd && !ehComandoDeLeituraDaFase(cmd) && !ehComandoQueValidaServidor(cmd)) problemas.push(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"), ou uma validação que executa (nginx -t, docker compose config, sh -n). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
+  }
+  if (args.situacao === 'migra-testes' && !args.comando?.trim()) {
+    problemas.push('em "migra-testes" o "comando" é obrigatório: não há caso novo, então o que prova a fase é o comando — a suíte inteira do repositório (ex.: `php artisan test`) ou um filtro dela.')
   }
   // 16/11 (Api por base, A2): fase que toca arquivo de configuração de servidor não fecha com leitura, em QUALQUER situação. O nginx do ddev (C12) foi aprovado
   // "lido, não executado" e estava quebrado (um `nginx -t` pegava em 30 s); o `.conf` nasceu na fase 3, cuja decisão era de situação COM teste (C7MigrarTest).
@@ -2470,7 +2504,7 @@ export function decidirTeste(
     arquivosDeServidorDaDeclaracao = doServidor
   }
   if (args.situacao === 'novo' && existe) problemas.push(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
-  if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && !existe) problemas.push(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
+  if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && args.situacao !== 'migra-testes' && !existe) problemas.push(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
   if (args.situacao === 'ja-coberto') {
     const casos = casosDoArquivoDeTeste(join(pasta, arquivo))
     const nome = args.caso.trim().replace(/^["']|["']$/g, '')
@@ -2487,7 +2521,7 @@ export function decidirTeste(
   // não há caso. Arquivo de cada um passa pelas mesmas regras do principal (relativo, de teste, existente quando não é o principal).
   const outros: { arquivo: string; caso: string; emCasoExistente?: boolean }[] = []
   for (const [i, o] of (args.outros_casos ?? []).entries()) {
-    if (args.situacao !== 'novo' && args.situacao !== 'estendido') { problemas.push(`"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`); continue }
+    if (args.situacao !== 'novo' && args.situacao !== 'estendido') { problemas.push(args.situacao === 'migra-testes' ? '"outros_casos" não existe em "migra-testes": não há caso novo a listar; o que a fase muda vai na instrução e o que prova vai em "comando".' : `"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`); continue }
     const caso = o.caso.trim()
     const problemaDoCaso = ctx.validarTetos({ caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
     if (problemaDoCaso) { problemas.push(`outros_casos[${i}]: ${problemaDoCaso}`); continue }
@@ -2500,7 +2534,13 @@ export function decidirTeste(
     const arq = (emExistente || o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
     if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) { problemas.push(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`); continue }
     if (!ehArquivoDeTeste(arq)) { problemas.push(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`); continue }
-    if (arq !== arquivo && !existsSync(join(pasta, arq))) { problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`); continue }
+    // 17/11 (fase 3 da REIN): a instrução do plano pedia DOIS arquivos de teste novos e a decisão só podia declarar um (o resto "não existe no repositório"): o techlead
+    // declarou um só e o dev parou em dúvida porque a instrução pedia o segundo. Um arquivo novo que o campo `teste` ou a instrução da fase cita é do plano, não invenção do
+    // techlead; fora disso a recusa continua.
+    if (arq !== arquivo && !existsSync(join(pasta, arq)) && !arquivoEstaNoPlano(arq, [...arquivosDeTesteDoPlano(fase.teste), ...arquivosDeTesteDoPlano(fase.instrucao)])) {
+      problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele, num arquivo que já existe ou num arquivo novo que o campo "teste" ou a instrução da fase cita.`)
+      continue
+    }
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso, ...(emExistente ? { emCasoExistente: true } : {}) })
   }
@@ -2511,7 +2551,7 @@ export function decidirTeste(
   // 15/11 (avaliação de 14/11, 4.1): o plano cita os arquivos de teste da fase e o techlead decidiu outro (A2: ClienteLegadoCtrleTest.php contra os
   // dois do plano; A3: useEnderecoDoCliente.test.ts contra useEdicaoComercial.test.ts) — dúvida do dev, teste com contador simulado, [corrige] e
   // uma fase a mais. Arquivo fora do plano só passa com o porquê (`fora_do_plano`), que vai ao diário e ao dev.
-  const doPlano = ehSituacaoSemCorredor(args.situacao) ? [] : arquivosDeTesteDoPlano(fase.teste)
+  const doPlano = ehSituacaoSemCorredor(args.situacao) || args.situacao === 'migra-testes' ? [] : arquivosDeTesteDoPlano(fase.teste)
   const foraDoPlano = doPlano.length ? [...new Set([arquivo, ...outros.map((o) => o.arquivo)])].filter((f) => !arquivoEstaNoPlano(f, doPlano)) : []
   const motivoForaDoPlano = args.fora_do_plano?.trim() ?? ''
   if (foraDoPlano.length && motivoForaDoPlano.length < 12) {
@@ -2566,6 +2606,8 @@ export function decidirTeste(
       ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".'
       : args.situacao === 'sem-suite'
         ? 'O dev recebe "repositório sem suíte: não crie arquivo de teste; prove pelo comoProvar e pela checagem de sintaxe".'
+        : args.situacao === 'migra-testes'
+          ? 'O dev recebe "esta fase migra testes: não há caso novo; mexa nos testes que a instrução manda e rode o comando decidido". O julgar_fase não cobra "testes_extras_justificados" nem o caso no diff.'
         : args.situacao === 'sem-teste'
           ? 'O dev recebe "fase sem teste: não crie arquivo de teste nem rode a suíte; prove pelo comoProvar e grave em provas/".'
           : outros.length
