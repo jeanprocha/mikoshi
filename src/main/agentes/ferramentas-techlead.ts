@@ -29,6 +29,7 @@ import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDuvidaDoDev } from './impasse'
+import { arquivosDeServidorDaFase, ehComandoQueValidaServidor, problemaDaValidacaoDoServidor } from './prova-executada'
 import { medidasDoProjeto, type MedidaDeComando } from '../medidasDaVerificacao'
 import { fumacaQueVale, gravarFumacaDaEntrega, proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { vermelhosDaSaida } from '../vermelhosDaSuite'
@@ -1425,6 +1426,12 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .describe(
       'Opcional: quando o campo "teste" do plano cita os arquivos de teste e você decide OUTRO, diga por quê (o plano mandava X e Y mudou…). Sem isto a ferramenta recusa o arquivo que o plano não cita. O motivo vai ao diário e ao dev.'
     ),
+  sem_prova_executada: z
+    .string()
+    .optional()
+    .describe(
+      'Opcional, só em sem-teste: quando a fase toca arquivo de configuração de servidor (.ddev/, *.conf de nginx/apache, docker-compose, Dockerfile, *.sh de servidor) e NÃO há como executar a validação nesta máquina, o porquê (ex.: a VPS não tem ddev nem nginx). Sem ele, o "comando" precisa EXECUTAR uma validação (nginx -t, docker compose config, sh -n, php -l). A declaração entra na lista de critérios sem prova executada, que o cartão de merge mostra ao Jean.'
+    ),
   so_nomes: z
     .boolean()
     .optional()
@@ -2239,7 +2246,7 @@ function corrigirSoOsNomes(
 
 export function decidirTeste(
   ctx: ContextoDeAgentes,
-  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string; em_caso_existente?: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean },
+  args: { numero: number; arquivo: string; caso: string; situacao: (typeof SITUACOES_DO_TESTE)[number]; redundancia: string; comando?: string; outros_casos?: { arquivo?: string; caso: string; em_caso_existente?: string }[]; casos_fora?: string; fora_do_plano?: string; so_nomes?: boolean; sem_prova_executada?: string },
   ganchos: GanchosDaDecisaoDeTeste
 ): Resposta {
   if (ctx.papelAtual().papel !== 'techlead') return recusa('decidir_teste é do techlead: a Arquiteta que conduz tudo (modo antigo) não decide teste por fase — o campo "teste" do plano manda.')
@@ -2304,6 +2311,7 @@ export function decidirTeste(
   }
   const existe = existsSync(join(pasta, arquivo))
   const extras = ganchos.extras(pasta)
+  let semProvaDeclarada: string | null = null
   if (args.situacao === 'sem-suite') {
     if (ehArquivoDeTeste(arquivo)) problemas.push(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto — ou "sem-teste", quando a fase não tem teste a escrever.`)
     // BA: a Ctrle7Api declara o docker de teste e mesmo assim foi "sem-suite" três vezes — a situação é do repositório, não da fase.
@@ -2313,7 +2321,14 @@ export function decidirTeste(
   if (args.situacao === 'sem-teste') {
     if (ehArquivoDeTeste(arquivo)) problemas.push(`"sem-teste" é para fase SEM teste a escrever: "arquivo" é o que a fase produz ou prova (o script em provas/, o dist/, o arquivo de código), não um arquivo de teste (veio "${arquivo}"). Se há teste a escrever ou a rodar, a situação é novo | estendido | ja-coberto.`)
     const cmd = args.comando?.trim()
-    if (cmd && !ehComandoDeLeituraDaFase(cmd)) problemas.push(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
+    // 16/11 (A2): um comando que EXECUTA uma validação de servidor (nginx -t, docker compose config, sh -n…) também vale em "sem-teste".
+    if (cmd && !ehComandoDeLeituraDaFase(cmd) && !ehComandoQueValidaServidor(cmd)) problemas.push(`em "sem-teste" o "comando" é uma LEITURA que o harness roda ao fim e anexa ao pacote — cat, grep, ls, wc, md5sum, php -l, git status… (veio "${cmd.slice(0, 120)}"), ou uma validação que executa (nginx -t, docker compose config, sh -n). Nenhum corredor roda numa fase sem teste; o que prova a fase é o comoProvar e o relato em provas/.`)
+    // 16/11 (Api por base, A2): fase que toca arquivo de configuração de servidor não fecha com leitura. O nginx do ddev (C12) foi aprovado "lido, não executado" e
+    // estava quebrado (um `nginx -t` pegava em 30 s). Os arquivos vêm do que se sabe agora: o arquivo decidido, a instrução e o teste do plano, o que a tentativa anterior tocou.
+    const doServidor = arquivosDeServidorDaFase({ arquivo, instrucao: fase.instrucao, teste: fase.teste, arquivosTocados: fase.arquivosTocados })
+    const validacao = problemaDaValidacaoDoServidor({ arquivos: doServidor, comando: cmd, semProvaExecutada: args.sem_prova_executada })
+    if (validacao.problema) problemas.push(validacao.problema)
+    semProvaDeclarada = validacao.declaracao
   }
   if (args.situacao === 'novo' && existe) problemas.push(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
   if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && !existe) problemas.push(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
@@ -2379,6 +2394,9 @@ export function decidirTeste(
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
+  // A2: a declaração do techlead entra na lista da atividade (a do cartão do plano e a do cartão de merge); decidir de novo troca a entrada da fase.
+  if (semProvaDeclarada) ctx.atividades.registrarSemProvaExecutadaDoTechlead(args.numero, fase.atende?.length ? fase.atende.join(', ') : `fase ${args.numero}`, semProvaDeclarada.slice(0, 600))
+  else ctx.atividades.limparSemProvaExecutadaDoTechlead(args.numero)
   const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
   const montado = comandoDoTesteDecidido(fase.teste, r.fase.testeDecidido, extras, pasta)
   ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado, ...(outros.length ? { outros: outros.length } : {}), ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 300) } : {}) })
@@ -2392,6 +2410,7 @@ export function decidirTeste(
     montado.aviso,
     // 15/11 (1.7): a evidência da prova de fase de ambiente anterior sem caso que a cubra — aviso forte, a decisão já está gravada.
     avisoDaEvidenciaSemCasoNoTesteDecidido(a, fase, { caso: args.caso, outros, redundancia: args.redundancia, situacao: args.situacao }),
+    semProvaDeclarada ? `Declarado sem prova executada (${semProvaDeclarada.slice(0, 160)}): entra na lista do cartão de merge, com o seu nome.` : '',
     herdados.length
       ? `Herdei ${herdados.length} ${herdados.length === 1 ? 'caso' : 'casos'} do plano que a decisão não trazia (agora em outros_casos): ${herdados.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. Para tirar algum, decida de novo com "casos_fora" dizendo quais e por quê.`
       : '',

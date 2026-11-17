@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:34
+definir_fases agora tem `atravessa` (fase que muda a entrada de todas as rotas ou do sistema), `testes_antigos` ({ quantos, comando }) e `migra_testes_antigos` (a fase logo depois). Fase que atravessa sem a contagem e a fase de migração, ou instrução com middleware/"todas as rotas"/bootstrap/prefixo sem declarar `atravessa`, é recusada. O cartão do plano mostra "Testes antigos afetados".
+
+## 2026-11-16 23:30
+Critério de código atendido só por fase cujo teste apenas lê (grep, git status, cat) é recusado em definir_fases: dê um comando que execute, ou declare em `sem_prova_executada` [{criterio, porque}]. A lista vai ao cartão do plano e ao de merge. Techlead: em decidir_teste "sem-teste" com arquivo de servidor (.ddev, nginx, compose), o comando precisa executar (nginx -t, sh -n) ou `sem_prova_executada`.
+
 ## 2026-11-16 23:08
 decidir_teste (techlead): os casos que o plano da fase lista e a decisão não traz entram sozinhos em outros_casos e a resposta diz quantos foram herdados; casos_fora é só para o que se TIRA, com o porquê. Só recusa se herdar passar do teto de 15 extras.
 

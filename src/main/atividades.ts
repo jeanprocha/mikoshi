@@ -261,6 +261,15 @@ export type Fase = {
    */
   medicao?: boolean
   /**
+   * 16/11 (Api por base, D1): a fase muda a ENTRADA de todas as rotas ou de todo o sistema (middleware global ou de grupo inteiro, prefixo de
+   * rota, bootstrap, autenticação/sessão de todos os pedidos, conexão de banco de todos os pedidos). Uma fase assim quebrou 123 testes antigos
+   * e a fase 2 virou um mutirão de 80 min. Com `true`, o plano traz `testesAntigos` e uma fase PRÓPRIA logo depois (`migraTestesAntigos`).
+   * Ausente = o plano não declarou (fase de antes disto, ou sem palavra de entrada global na instrução); `false` = declarou que não atravessa.
+   */
+  atravessa?: boolean
+  /** 16/11 (D1): esta fase é a que migra os testes antigos por um apoio central (um helper único) depois de uma fase `atravessa`. */
+  migraTestesAntigos?: boolean
+  /**
    * G.28 §3 E5 (docs/G28-EVOLUCAO-DO-FLUXO-DA-ARQUITETA.md §3, "SPEC com
    * critérios testáveis e rastreabilidade fase → critério") — quais
    * `Atividade.criterios[].id` esta fase deixa observável (`- atende: C1,
@@ -492,6 +501,9 @@ export type Fase = {
 }
 
 /** O teste de uma fase, decidido pelo techlead (`decidir_teste`). Gravado também em `plano.json` (`fases[N].testeDecidido`). */
+/** 16/11 (A1/A2/A3): um critério de código sem prova executada na máquina da plataforma; `por` diz quem declarou, `fase` a fase do techlead (A2). */
+export type SemProvaExecutada = { criterio: string; porque: string; por: 'arquiteta' | 'techlead'; fase?: number }
+
 export type TesteDecidido = {
   /** Relativo ao repositório da fase: `tests/Feature/OsPendenciaTest.php`, `src/x.test.ts`. */
   arquivo: string
@@ -1026,6 +1038,14 @@ export type Atividade = {
    * `definir_fases` e recalculados por `acrescentar_fase`. O techlead os lê em `estado_da_atividade` e roda cada grupo com `executar_fases`.
    */
   paralelizavel?: number[][]
+  /**
+   * 16/11 (Api por base, A1/A2/A3): os critérios de código que NÃO têm prova executada — declarados pela Arquiteta no plano
+   * (`sem_prova_executada`, por: "arquiteta") ou pelo techlead em `decidir_teste` numa fase de arquivo de servidor (por: "techlead").
+   * O C12 da atividade (nginx do ddev) foi aprovado "lido, não executado" e o arquivo estava quebrado. O cartão do plano e o de merge mostram a lista.
+   */
+  semProvaExecutada?: SemProvaExecutada[]
+  /** 16/11 (D1): quantos testes antigos passam pela entrada que uma fase `atravessa` muda, e o comando de contagem usado. */
+  testesAntigos?: { quantos: number; comando: string }
   /**
    * G.28 §3 E5 — os critérios de aceite numerados da SPEC (`Criterio[]`,
    * acima). Gravados por `registrar()` quando a seção é a SPEC e o texto tem
@@ -3296,7 +3316,7 @@ export class AtividadeService {
   }
 
   definirFases(
-    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[]; medicao?: boolean }>,
+    fasesDaArquiteta: Array<{ nome: string; instrucao: string; teste: string; depende?: number[]; atende?: string[] | string; repositorio?: string; documentacao?: boolean; tipo?: 'ambiente'; comoProvar?: string; padroes?: string[]; medicao?: boolean; atravessa?: boolean; migra_testes_antigos?: boolean }>,
     testeFinal: string,
     criteriosAceite: string,
     /** docs/PLANO-GATE-SPEC.md D1(b): plano sem o ok da SPEC, que vai junto no gate do plano — só com até `MAXIMO_CRITERIOS_SPEC_TRIVIAL` critérios, ou quando o tipo da atividade pede um ok só (`gateUnico`). */
@@ -3310,7 +3330,9 @@ export class AtividadeService {
      */
     qa?: { exigida: boolean; motivo?: string; modelo?: string; motivoDoModelo?: string },
     /** G29 melhorias por agente, itens 11 e 12: o aviso do corte e os grupos paralelizáveis que o handler calculou; entram no PLAN.md e no `atividade.json`. */
-    avisosDoCorte?: { corte?: string | null; paralelizavel?: number[][] }
+    avisosDoCorte?: { corte?: string | null; paralelizavel?: number[][] },
+    /** 16/11 (A1, D1): o que o plano declara além das fases — critérios sem prova executada e a contagem dos testes antigos. Já validado pelo handler; um plano redefinido troca os dois. */
+    declaracoes?: { semProvaExecutada?: Array<{ criterio: string; porque: string }>; testesAntigos?: { quantos: number; comando: string } }
   ): {
     ok: boolean
     mensagem: string
@@ -3498,8 +3520,21 @@ export class AtividadeService {
       ...(f.tipo === 'ambiente' ? { tipo: 'ambiente' as const } : {}),
       ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
       ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
-      ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
+      ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {}),
+      ...(typeof f.atravessa === 'boolean' ? { atravessa: f.atravessa } : {}),
+      ...(f.migra_testes_antigos ? { migraTestesAntigos: true } : {})
     }))
+    // 16/11 (A1, D1): as declarações do plano valem para ESTE plano; os critérios sem prova que o techlead declarou depois (por: 'techlead')
+    // não existem ainda numa redefinição em aguardando-ok, e se existirem seguem (a decisão de teste é de fase que já rodou).
+    {
+      const doTechlead = (a.semProvaExecutada ?? []).filter((s) => s.por === 'techlead')
+      const daArquiteta = (declaracoes?.semProvaExecutada ?? []).map((s) => ({ criterio: s.criterio.trim().toUpperCase(), porque: s.porque.trim(), por: 'arquiteta' as const }))
+      const lista = [...daArquiteta, ...doTechlead]
+      if (lista.length) a.semProvaExecutada = lista
+      else delete a.semProvaExecutada
+      if (declaracoes?.testesAntigos) a.testesAntigos = { quantos: declaracoes.testesAntigos.quantos, comando: declaracoes.testesAntigos.comando.trim() }
+      else delete a.testesAntigos
+    }
     a.estado = 'aguardando-ok'
     // G.29: a decisão de QA do plano. A rodada que já existe não zera (redefinir o plano em `aguardando-ok` não apaga a história).
     // qa.modelo (decisão do Jean, 28/10): o espelho no atividade.json, para a ponte e a web lerem sem abrir o plano.json.
@@ -3851,6 +3886,30 @@ export class AtividadeService {
     fase.testeDecidido = { ...decidido, em: new Date().toISOString(), tentativa: fase.tentativa }
     this.salvar(a)
     return { ok: true, mensagem: `teste da fase ${numero} decidido: ${decidido.arquivo} · ${decidido.caso} (${decidido.situacao})`, fase }
+  }
+
+  /**
+   * 16/11 (A2): o techlead declara que a fase toca arquivo de servidor e a validação não pode ser EXECUTADA aqui (`sem_prova_executada` do
+   * `decidir_teste`). Entra na MESMA lista da Arquiteta (o cartão de merge a mostra); decidir de novo a mesma fase troca a entrada dela.
+   */
+  registrarSemProvaExecutadaDoTechlead(numero: number, criterio: string, porque: string): { ok: boolean } {
+    const a = this.obterAtiva()
+    if (!a) return { ok: false }
+    const lista = (a.semProvaExecutada ?? []).filter((s) => !(s.por === 'techlead' && s.fase === numero))
+    lista.push({ criterio: criterio.trim(), porque: porque.trim(), por: 'techlead', fase: numero })
+    a.semProvaExecutada = lista
+    this.salvar(a)
+    return { ok: true }
+  }
+
+  /** 16/11 (A2): decidir de novo a fase com uma validação que executa tira a declaração anterior dela. */
+  limparSemProvaExecutadaDoTechlead(numero: number): void {
+    const a = this.obterAtiva()
+    if (!a?.semProvaExecutada?.some((s) => s.por === 'techlead' && s.fase === numero)) return
+    const lista = a.semProvaExecutada.filter((s) => !(s.por === 'techlead' && s.fase === numero))
+    if (lista.length) a.semProvaExecutada = lista
+    else delete a.semProvaExecutada
+    this.salvar(a)
   }
 
   /**

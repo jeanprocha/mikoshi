@@ -100,5 +100,123 @@ console.log('\n(D4) decidir_teste herda os casos do plano que a decisão não tr
   ok('ja-coberto não herda (não escreve caso)', rJa.ok && !rJa.texto.includes('Herdei'), rJa.texto)
 }
 
+const PE = await empacotar('src/main/agentes/prova-executada.ts', 'prova-executada.mjs')
+const AT = await empacotar('src/main/agentes/atravessa-o-sistema.ts', 'atravessa.mjs')
+
+console.log('\n(A1) o plano declara os critérios de código sem prova executada')
+{
+  // Os testes de leitura da atividade real (fase 4 do plano.json da Api por base) e o de uma fase que executa a suíte.
+  const LEITURA = "`git check-ignore -v .ddev/nginx_full/ctrle7.conf; git status --short .ddev; grep -n fastcgi_pass .ddev/nginx_full/ctrle7.conf` → check-ignore sem saída, todo fastcgi_pass é `unix:/run/php-fpm.sock`."
+  const EXECUTA = "Comando de teste do ambientes.json com `--filter=C7Migrar`, depois a suíte inteira; `pint --test` nos tocados. Casos: (a) c7:migrar teste04 → código 0"
+  const criterios = [{ id: 'C11', provaPor: 'codigo' }, { id: 'C12', provaPor: 'codigo' }, { id: 'C13', provaPor: 'tela' }]
+  const fase = (nome, atende, teste, extra = {}) => ({ nome, atende, teste, ...extra })
+  ok('classificar: git check-ignore + git status + grep só leem', PE.testeSoDeLeitura(LEITURA))
+  ok('classificar: o corredor por extenso e o pint executam', !PE.testeSoDeLeitura(EXECUTA) && PE.comandosDoTeste(EXECUTA).execucoes >= 1)
+  ok('classificar: leitura + php artisan test na mesma fase não é só leitura', !PE.testeSoDeLeitura("`php artisan test --filter=X` e `grep -n app( src/a.php`"))
+  ok('classificar: sem comando reconhecido não é "só leitura" (não recusa o que não entende)', !PE.testeSoDeLeitura('abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)') && !PE.testeSoDeLeitura(''))
+  ok('classificar: git commit, sed -i e find -exec executam; sed -n e git log leem', PE.comandosDoTeste('`git commit -m x`').execucoes === 1 && PE.comandosDoTeste('`sed -i s/a/b/ x`').execucoes === 1 && PE.comandosDoTeste('`find . -exec rm {} +`').execucoes === 1 && PE.testeSoDeLeitura('`sed -n 1,5p x && git log -1`'))
+
+  const so = PE.problemasDeProvaExecutada([fase('conf', ['C12'], LEITURA)], criterios)
+  ok('critério de código atendido só por fase de teste de leitura: recusa citando o critério, a fase e as duas saídas', so.length === 1 && so[0].includes('C12') && so[0].includes('fase 1') && so[0].includes('sem_prova_executada') && so[0].includes('EXECUTE'), so.join('\n'))
+  const decl = PE.problemasDeProvaExecutada([fase('conf', ['C12'], LEITURA)], criterios, [{ criterio: 'c12', porque: 'a VPS não tem ddev' }])
+  ok('com a declaração em sem_prova_executada (qualquer caixa): aceita', decl.length === 0, decl.join('\n'))
+  const desconhecido = PE.problemasDeProvaExecutada([fase('conf', ['C12'], EXECUTA)], criterios, [{ criterio: 'C99', porque: 'não existe esse critério na SPEC' }])
+  ok('declaração de critério que a SPEC não tem: recusa', desconhecido.length === 1 && desconhecido[0].includes('C99'), desconhecido.join('\n'))
+  const duas = PE.problemasDeProvaExecutada([fase('exec', ['C12'], EXECUTA), fase('conf', ['C12'], LEITURA)], criterios)
+  ok('outra fase que EXECUTA e atende o mesmo critério: aceita (a prova existe)', duas.length === 0, duas.join('\n'))
+  const antigo = PE.problemasDeProvaExecutada([fase('a', ['C11'], EXECUTA), fase('b', ['C12'], 'abrir o arquivo e ver o texto')], criterios)
+  ok('plano antigo (testes executados ou sem comando reconhecido): inalterado', antigo.length === 0, antigo.join('\n'))
+  const tela = PE.problemasDeProvaExecutada([fase('t', ['C13'], LEITURA)], criterios)
+  ok('critério de tela/API não entra na regra (só provaPor "codigo")', tela.length === 0)
+  const amb = PE.problemasDeProvaExecutada([fase('amb', ['C12'], LEITURA, { tipo: 'ambiente' })], criterios)
+  ok('fase de ambiente (sem executor) não conta como atendente', amb.length === 0)
+
+  const bloco = PE.blocoDoPlanoComCriteriosSemProva([{ criterio: 'C12', porque: 'a VPS não tem ddev', por: 'arquiteta' }, { criterio: 'C5', porque: 'do techlead', por: 'techlead', fase: 3 }])
+  ok('o cartão do plano mostra o bloco com critério e porquê (só o que a Arquiteta declarou) e as três saídas', bloco.includes('Critérios sem prova executada') && bloco.includes('- C12 — a VPS não tem ddev') && !bloco.includes('do techlead') && /fornecer o meio/.test(bloco) && /tirar o critério/.test(bloco) && /aceitar por leitura/.test(bloco), bloco)
+  ok('sem declaração o cartão do plano não muda', PE.blocoDoPlanoComCriteriosSemProva(undefined) === '' && PE.blocoDoPlanoComCriteriosSemProva([]) === '')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  ok('a validação e o cartão moram no caminho de sempre (definirFases e aprovarPlano), sem segundo caminho', fonte.includes('problemasDeProvaExecutada(fases, spec.valor.criterios') && fonte.includes('blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)'))
+}
+
+console.log('\n(A2) arquivo de servidor exige validação executada em decidir_teste (sem-teste)')
+{
+  const base = { numero: 1, arquivo: '.ddev/nginx_full/x.conf', caso: 'o nginx carrega a conf', situacao: 'sem-teste', redundancia: 'nenhum teste da suíte sobe o nginx do ddev' }
+  const nova = (nome, extra = {}) => atividadeComRepo(nome, [fasePendente(1, 'git status --short .ddev e grep -n fastcgi_pass .ddev/nginx_full/x.conf', { atende: ['C12'], instrucao: 'Criar o arquivo `.ddev/nginx_full/x.conf` com o fastcgi_pass do socket', ...extra })])
+  ok('ehArquivoDeServidor: .ddev, compose, Dockerfile, .conf de nginx e .sh de servidor sim; código e teste não', ['.ddev/nginx_full/x.conf', 'docker-compose.override.yml', 'infra/Dockerfile', 'deploy/nginx/site.conf', 'scripts/deploy-servidor.sh'].every(PE.ehArquivoDeServidor) && !['src/app.ts', 'tests/a.test.ts', 'README.md', 'config/app.php'].some(PE.ehArquivoDeServidor))
+  ok('ehComandoQueValidaServidor: nginx -t, docker compose config, sh -n, php -l, docker run … nginx -t sim; grep, cat e cauda de shell não', ['nginx -t', 'nginx -t -c /tmp/x.conf', 'docker compose -f a.yml config -q', 'sh -n deploy.sh', 'bash -n a.sh', 'php -l app/A.php', 'docker run --rm -v .ddev/nginx_full:/etc/nginx/conf.d:ro ddev/ddev-webserver nginx -t'].every(PE.ehComandoQueValidaServidor) && !['grep -n fastcgi_pass x.conf', 'cat x.conf', 'nginx -t; rm -rf /', 'nginx -t && echo ok', 'git status'].some(PE.ehComandoQueValidaServidor))
+
+  const grep = decidir(nova('a2-grep'), { ...base, comando: 'grep -n fastcgi_pass .ddev/nginx_full/x.conf' })
+  ok('conf do .ddev + comando grep (só lê): recusa com a orientação (validação que executa, sem_prova_executada)', !grep.ok && grep.texto.includes('arquivo de configuração de servidor') && grep.texto.includes('nginx -t') && grep.texto.includes('sem_prova_executada') && grep.texto.includes('.ddev/nginx_full/x.conf'), grep.texto)
+  const semComando = decidir(nova('a2-sem-comando'), base)
+  ok('...sem comando nenhum também recusa (nada executa)', !semComando.ok && semComando.texto.includes('não há "comando"'), semComando.texto)
+  const nginx = nova('a2-nginx')
+  const rNginx = decidir(nginx, { ...base, comando: 'nginx -t -c /tmp/x.conf' })
+  ok('com `nginx -t …`: aceita, grava e a lista da atividade continua vazia', rNginx.ok && nginx.ler().fases[0].testeDecidido?.comando === 'nginx -t -c /tmp/x.conf' && !nginx.ler().semProvaExecutada, rNginx.texto)
+  const decl = nova('a2-declara')
+  const rDecl = decidir(decl, { ...base, comando: 'grep -n fastcgi_pass .ddev/nginx_full/x.conf', sem_prova_executada: 'a VPS não tem ddev nem nginx para subir' })
+  const lista = decl.ler().semProvaExecutada ?? []
+  ok('com sem_prova_executada: aceita e registra na lista da atividade (critério da fase, porquê, quem declarou, fase)', rDecl.ok && lista.length === 1 && lista[0].criterio === 'C12' && lista[0].porque.includes('não tem ddev') && lista[0].por === 'techlead' && lista[0].fase === 1 && rDecl.texto.includes('sem prova executada'), JSON.stringify([rDecl.texto, lista]))
+  const curta = decidir(nova('a2-curta'), { ...base, comando: 'cat .ddev/nginx_full/x.conf', sem_prova_executada: 'não dá' })
+  ok('declaração de poucas palavras não vale', !curta.ok, curta.texto)
+  const redecide = decidir(decl, { ...base, comando: 'nginx -t' })
+  ok('decidir de novo com uma validação que executa tira a declaração da fase da lista', redecide.ok && !decl.ler().semProvaExecutada, JSON.stringify(decl.ler().semProvaExecutada))
+  const semServidor = atividadeComRepo('a2-sem-servidor', [fasePendente(1, 'cat README.md mostra o texto', { instrucao: 'Escrever o texto no README' })])
+  const rSem = decidir(semServidor, { numero: 1, arquivo: 'README.md', caso: 'o texto aparece', situacao: 'sem-teste', redundancia: 'a fase só escreve texto; nenhum teste cobre', comando: 'cat README.md' })
+  ok('fase sem arquivo de servidor: como hoje (leitura aceita, nada na lista)', rSem.ok && !semServidor.ler().semProvaExecutada, rSem.texto)
+  const arquivoPeloPlano = decidir(atividadeComRepo('a2-pelo-plano', [fasePendente(1, 'cat docs/x.md', { instrucao: 'Ajustar o `docker-compose.override.yml` e o texto' })]), { numero: 1, arquivo: 'docs/x.md', caso: 'o texto', situacao: 'sem-teste', redundancia: 'sem teste automatizado para a fase', comando: 'cat docs/x.md' })
+  ok('o arquivo de servidor vem também da instrução da fase (não só do "arquivo" decidido)', !arquivoPeloPlano.ok && arquivoPeloPlano.texto.includes('docker-compose.override.yml'), arquivoPeloPlano.texto)
+  const tocados = decidir(atividadeComRepo('a2-tocados', [fasePendente(1, 'cat docs/x.md', { instrucao: 'Ajustar o texto', arquivosTocados: ['.ddev/config.yaml'] })]), { numero: 1, arquivo: 'docs/x.md', caso: 'o texto', situacao: 'sem-teste', redundancia: 'sem teste automatizado para a fase', comando: 'cat docs/x.md' })
+  ok('...e do que a tentativa anterior tocou (arquivosTocados)', !tocados.ok && tocados.texto.includes('.ddev/config.yaml'), tocados.texto)
+}
+
+console.log('\n(A3) o cartão de merge mostra os critérios sem prova executada')
+{
+  const lista = [
+    { criterio: 'C12', porque: 'a VPS não tem ddev', por: 'arquiteta' },
+    { criterio: 'C12', porque: 'sem nginx para validar o conf', por: 'techlead', fase: 4 }
+  ]
+  const bloco = PE.blocoDosCriteriosSemProvaExecutada(lista)
+  ok('o bloco lista critério, porquê e quem declarou (Arquiteta no plano; techlead com a fase)', bloco.includes('**Critérios sem prova executada**') && bloco.includes('- C12 — a VPS não tem ddev _(declarado pela Arquiteta, no plano)_') && bloco.includes('- C12 — sem nginx para validar o conf _(declarado pelo techlead, fase 4)_'), bloco)
+  ok('sem itens o bloco some (o cartão fica como era)', PE.blocoDosCriteriosSemProvaExecutada(undefined) === '' && PE.blocoDosCriteriosSemProvaExecutada([]) === '')
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('o cartão de merge de arquiteta.ts chama a função nova (uma linha, junto dos comentários do Jean)', /const blocoComentarios = blocoDosComentariosDoJean\([^\n]*\) \+ blocoDosCriteriosSemProvaExecutada\(/.test(fonte))
+}
+
+console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa o sistema')
+{
+  const f = (nome, extra = {}) => ({ nome, instrucao: `Faça o trabalho da fase ${nome} nos arquivos do módulo`, depende: [], ...extra })
+  const contagem = { quantos: 123, comando: "grep -rlE 'getJson|postJson' tests | wc -l" }
+  const semMigracao = AT.problemasDeAtravessa([f('middleware global', { atravessa: true }), f('rota nova', { depende: [1], atravessa: false })], contagem)
+  ok('fase atravessa: true sem fase de migração: recusa explicando a fase própria logo depois e o helper', semMigracao.length === 1 && semMigracao[0].includes('fase PRÓPRIA') && semMigracao[0].includes('migra_testes_antigos') && semMigracao[0].includes('123'), semMigracao.join('\n'))
+  const semContagem = AT.problemasDeAtravessa([f('middleware global', { atravessa: true })], undefined)
+  ok('...sem testes_antigos (número e comando de contagem): recusa pedindo', semContagem.length === 1 && semContagem[0].includes('testes_antigos') && semContagem[0].includes('comando'), semContagem.join('\n'))
+  const ok1 = AT.problemasDeAtravessa([f('middleware global', { atravessa: true }), f('migrar testes antigos', { depende: [1], migra_testes_antigos: true }), f('rota nova', { depende: [1, 2], atravessa: false })], contagem)
+  ok('com a fase de migração logo depois (e quem depende espera por ela): aceita', ok1.length === 0, ok1.join('\n'))
+  const esperaErrada = AT.problemasDeAtravessa([f('middleware global', { atravessa: true }), f('migrar testes antigos', { depende: [1], migra_testes_antigos: true }), f('rota nova', { depende: [1], atravessa: false })], contagem)
+  ok('fase que depende da que atravessa mas não espera a migração: recusa citando as duas', esperaErrada.length === 1 && esperaErrada[0].includes('fase 3') && esperaErrada[0].includes('fase 2'), esperaErrada.join('\n'))
+  const transitiva = AT.problemasDeAtravessa([f('middleware global', { atravessa: true }), f('migrar testes antigos', { depende: [1], migra_testes_antigos: true }), f('intermediaria', { depende: [2], atravessa: false }), f('rota nova', { depende: [1, 3], atravessa: false })], contagem)
+  ok('...esperar a migração por outra fase (dependência transitiva) vale', transitiva.length === 0, transitiva.join('\n'))
+  const longe = AT.problemasDeAtravessa([f('middleware global', { atravessa: true }), f('outra coisa', { depende: [1], atravessa: false }), f('migrar testes antigos', { depende: [1], migra_testes_antigos: true })], contagem)
+  ok('a migração precisa ser a fase LOGO depois (não duas adiante)', longe.length >= 1 && longe[0].includes('logo depois'), longe.join('\n'))
+  const zero = AT.problemasDeAtravessa([f('bootstrap', { atravessa: true })], { quantos: 0, comando: 'grep -rl getJson tests | wc -l' })
+  ok('contagem zero (nenhum teste antigo passa pela entrada): não exige a fase de migração', zero.length === 0, zero.join('\n'))
+
+  const palavra = AT.problemasDeAtravessa([f('guarda', { instrucao: 'Registrar o middleware EnderecoBase em bootstrap/app.php para todas as rotas' })], undefined)
+  ok('instrução que fala em middleware sem declarar atravessa: pede a declaração explícita (true ou false)', palavra.length === 1 && palavra[0].includes('"middleware"') && palavra[0].includes('atravessa: true') && palavra[0].includes('atravessa: false'), palavra.join('\n'))
+  for (const frase of ['Trocar o prefixo da rota /api', 'Valer para toda rota da Api', 'Mexer em todas as rotas autenticadas', 'Editar bootstrap/app.php']) {
+    ok(`"${frase}" sem declarar também pede a declaração`, AT.problemasDeAtravessa([f('x', { instrucao: frase })], undefined).length === 1)
+  }
+  ok('com atravessa: false declarado, a palavra não recusa', AT.problemasDeAtravessa([f('guarda', { instrucao: 'Ajustar o middleware só da rota /sobre', atravessa: false })], undefined).length === 0)
+  ok('fase de ambiente, documentação e medição não pedem a declaração', AT.problemasDeAtravessa([f('a', { instrucao: 'Conferir o middleware no servidor', tipo: 'ambiente' }), f('b', { instrucao: 'Documentar o middleware', documentacao: true }), f('c', { instrucao: 'Medir o middleware', medicao: true })], undefined).length === 0)
+  ok('plano antigo, sem as palavras e sem os campos: inalterado', AT.problemasDeAtravessa([f('Criar o arquivo feature1.txt'), f('Criar feature2.txt', { depende: [1] })], undefined).length === 0)
+
+  const cartao = AT.blocoDosTestesAntigos(contagem, [{ numero: 1 }, { numero: 2, migraTestesAntigos: true }])
+  ok('o cartão do plano mostra "Testes antigos afetados: ~N (fase X migra)" com o comando de contagem', cartao.includes('**Testes antigos afetados:** ~123 (fase 2 migra') && cartao.includes('wc -l'), cartao)
+  ok('sem a contagem no plano o cartão não muda', AT.blocoDosTestesAntigos(undefined, []) === '')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  ok('definirFases chama a validação junto das outras recusas do plano e aprovarPlano põe a linha no cartão', fonte.includes('...problemasDeAtravessa(fases, testes_antigos)') && fonte.includes('blocoDosTestesAntigos(a.testesAntigos, a.fases)'))
+  ok('as fases e a contagem vão para a atividade (atividades.ts)', readFileSync('src/main/atividades.ts', 'utf8').includes('...(typeof f.atravessa === \'boolean\' ? { atravessa: f.atravessa } : {})'))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

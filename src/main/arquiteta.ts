@@ -231,6 +231,7 @@ import {
 } from './agentes/ferramentas-po'
 // 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada estruturada (escrever_spec) e a conferência do aprovar_spec pelo spec.json.
 import { aprovarPlano, avisoDaFaseDeAmbienteQueAbreCaminho, definirFases, esquemaAprovarPlano, esquemaDefinirFases, linhaDeAgoraComAmbienteEmCurso, recusaDeFaseDeCodigoComAmbienteEmCurso } from './agentes/ferramentas-plano'
+import { blocoDosCriteriosSemProvaExecutada } from './agentes/prova-executada'
 import { aprovarSpec, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
 import type { CamposDosGates, GanchosDosGates } from './agentes/contexto-dos-gates'
 import {
@@ -7490,7 +7491,8 @@ async function mergeComOkDoJean(
   // 15/11: a documentação da base da verdade que o agente da plataforma escreveu aparece na mesma lista (`a.documentacoes`); se o passo falhou, o aviso destacado vem junto.
   const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? []) + blocoParaDocumentarNoCartao(paraDocumentar) + blocoDoAvisoDaDocumentacaoDaVerdade(a.pasta)
   // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
-  const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
+  // 16/11 (A3): os critérios de código sem prova executada (declarados no plano ou pelo techlead) vão no mesmo bloco, depois dos comentários — o Jean os vê ao aprovar o merge.
+  const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean) + blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada)
   // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
   const conf = preparoDaConferencia(atividades.obterAtiva() ?? a, 'gate-merge', conferencia, 'a Arquiteta')
   if (!conf.ok) return { ok: false, mensagem: conf.mensagem }
