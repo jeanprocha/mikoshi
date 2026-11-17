@@ -314,6 +314,12 @@ console.log('\n(12) sem_producao_motivo não pula o merge sem o Jean ter recusad
   ok('B4: o pedido vem do comentário, com o id', pedido?.origem === 'cj-1' && pedido.texto.includes('conclua sem merge'))
   ok('B4: ...ou da resposta a pergunta', pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Eu commito na branch. Sem merge por enquanto.' }] })?.origem === 'resposta-1')
   ok('B4: ...sem comentário nem resposta: nenhum pedido', pj({}) === null && pj(null) === null && pj({ comentariosDoJean: [{ id: 'cj-1', em: 'x', cartao: 'c', texto: 'Troque o título' }] }) === null)
+  // O comentário mais novo SOBRE MERGE manda.
+  const cm = (id, em, texto) => ({ id, em, cartao: 'Pergunta', texto })
+  ok('B4: "não faça o merge" seguido de "pode fazer o merge agora": o pedido NÃO vale', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Não faça o merge agora'), cm('cj-2', '2026-11-16T11:00:00Z', 'Ok, pode fazer o merge agora')] }) === null)
+  ok('B4: a ordem inversa ("pode fazer o merge" e depois "não faça o merge"): vale, com o id do mais novo', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Pode fazer o merge'), cm('cj-2', '2026-11-16T11:00:00Z', 'Não faça o merge agora')] })?.origem === 'cj-2')
+  ok('B4: comentário POSTERIOR que não fala de merge não desfaz o pedido', pj({ comentariosDoJean: [cm('cj-1', '2026-11-16T10:00:00Z', 'Não faça o merge agora'), cm('cj-2', '2026-11-16T11:00:00Z', 'Troque o título da tela')] })?.origem === 'cj-1')
+  ok('B4: o mesmo vale entre a resposta a pergunta e o comentário (o mais novo dos dois)', pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Sem merge por enquanto', em: '2026-11-16T10:00:00Z' }], comentariosDoJean: [cm('cj-1', '2026-11-16T11:00:00Z', 'Pode mergear')] }) === null && pj({ perguntasRespondidas: [{ resumo: 'x', resposta: 'Sem merge por enquanto', em: '2026-11-16T12:00:00Z' }], comentariosDoJean: [cm('cj-1', '2026-11-16T11:00:00Z', 'Pode mergear')] })?.origem === 'resposta-1')
   ok('B4: commit à frente, sem recusa, COM o pedido do Jean: o motivo vale', r(1, undefined, false, pedido) === null)
   ok('B4: commit à frente, sem recusa, SEM pedido: recusa como hoje', typeof r(1, undefined, false, null) === 'string')
   ok('B4: rodada de teste segue inalterada com ou sem pedido', r(2, undefined, true, null) === null && r(2, undefined, true, pedido) === null)

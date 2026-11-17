@@ -7217,17 +7217,21 @@ export function correcaoDaDevolucaoDoMergeDisponivel(
 }
 
 /**
- * O pedido de "sem merge" do Jean NESTA atividade: o último comentário dele (`comentariosDoJean`, que já inclui o que ele escreve ao
- * responder `perguntar_ao_jean`) ou, na falta, a última resposta a pergunta (`perguntasRespondidas`, resposta resumida). Pura. Exportada para o lab.
+ * O pedido de "sem merge" do Jean NESTA atividade, pelo que ele escreveu POR ÚLTIMO sobre merge: entre os comentários (`comentariosDoJean`, que
+ * já incluem o que ele escreve ao responder `perguntar_ao_jean`) e as respostas a perguntas (`perguntasRespondidas`, resumidas) que falam de
+ * merge ("merge", "mergeie", "mergear"), vale o mais novo — e só se ELE pede para não fazer. "Não faça o merge" seguido de "pode fazer o merge
+ * agora" não vale; um comentário posterior que não fala de merge não desfaz o pedido. Pura. Exportada para o lab.
  */
 export function pedidoDoJeanDeConcluirSemMerge(a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined): { origem: string; texto: string } | null {
-  const c = [...(a?.comentariosDoJean ?? [])].reverse().find((x) => pedidoDeConcluirSemMerge(x.texto))
-  if (c) return { origem: c.id, texto: c.texto }
-  const lista = a?.perguntasRespondidas ?? []
-  for (let i = lista.length - 1; i >= 0; i--) {
-    if (pedidoDeConcluirSemMerge(lista[i]!.resposta)) return { origem: `resposta-${i + 1}`, texto: lista[i]!.resposta }
-  }
-  return null
+  const falaDeMerge = (t: string): boolean => /merge/i.test(t)
+  // Respostas primeiro, comentários depois: com a mesma hora (o comentário de uma resposta nasce junto dela) o empate fica com o comentário.
+  const itens = [
+    ...(a?.perguntasRespondidas ?? []).map((r, i) => ({ em: r.em ?? '', origem: `resposta-${i + 1}`, texto: r.resposta })),
+    ...(a?.comentariosDoJean ?? []).map((c) => ({ em: c.em, origem: c.id, texto: c.texto }))
+  ].filter((x) => falaDeMerge(x.texto))
+  // Ordem estável pela hora; sem hora legível, vale a ordem em que vieram.
+  const ultimo = itens.map((x, ordem) => ({ x, ordem })).sort((p, q) => (p.x.em < q.x.em ? -1 : p.x.em > q.x.em ? 1 : p.ordem - q.ordem)).at(-1)?.x
+  return ultimo && pedidoDeConcluirSemMerge(ultimo.texto) ? { origem: ultimo.origem, texto: ultimo.texto } : null
 }
 
 /**

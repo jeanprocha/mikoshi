@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:55
+O "conclua sem merge" do Jean vale pelo que ele escreveu POR ÚLTIMO sobre merge: "não faça o merge" seguido de "pode fazer o merge agora" não libera `sem_producao_motivo`; um comentário posterior que não fala de merge não desfaz o pedido.
+
 ## 2026-11-16 23:40
 `acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
 
