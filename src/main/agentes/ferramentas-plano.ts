@@ -90,7 +90,7 @@ export function esquemaDefinirFases(c: CamposDosGates) {
                 atravessa: z
                   .boolean()
                   .optional()
-                  .describe('true: a fase muda a ENTRADA de todas as rotas ou de todo o sistema (middleware global ou de grupo inteiro, prefixo de rota, bootstrap, autenticação/sessão ou conexão de banco de todos os pedidos) — o plano então traz `testes_antigos` e a fase logo depois com `migra_testes_antigos`. false: só mexe numa rota ou num recurso. Obrigatório declarar quando a instrução fala em middleware, "todas as rotas", "toda rota", bootstrap/app ou prefixo.'),
+                  .describe('true: a fase muda a ENTRADA de todas as rotas ou de todo o sistema (middleware global ou de grupo inteiro, prefixo de rota, bootstrap, autenticação/sessão ou conexão de banco de todos os pedidos) — o plano então traz `testes_antigos` e a fase logo depois com `migra_testes_antigos`. false: só mexe numa rota ou num recurso. Obrigatório declarar quando a instrução fala em middleware, "todas as rotas", "toda rota", bootstrap/app ou prefixo de rota.'),
                 migra_testes_antigos: z
                   .boolean()
                   .optional()

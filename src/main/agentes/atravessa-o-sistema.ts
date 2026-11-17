@@ -24,7 +24,7 @@ type FaseParaAtravessa = {
  * As palavras que dizem "entrada de tudo" na instrução de uma fase: `middleware`, `todas as rotas`, `toda rota`, `bootstrap/app`, `prefixo` (de rota).
  * Um empurrão barato: fase que fala nisso e não declara `atravessa` (nem true nem false) é recusada pedindo a declaração explícita.
  */
-export const RE_ENTRADA_GLOBAL = /\bmiddlewares?\b|\btodas as rotas\b|\btoda rota\b|\bbootstrap\/app\b|\bprefixos?\b/i
+export const RE_ENTRADA_GLOBAL = /\bmiddlewares?\b|\btodas as rotas\b|\btoda rota\b|\bbootstrap\/app\b|\bprefixos? (?:de|da|das|do|dos) (?:rotas?|endere[cç]os?|urls?)\b|\broute prefix\b/i
 
 const ehFaseDeCodigo = (f: FaseParaAtravessa): boolean => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao
 
