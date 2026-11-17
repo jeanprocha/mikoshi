@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:50
+ajustar_plano agora aceita os campos novos: `atravessa` e `migra_testes_antigos` por fase, `testes_antigos` e `sem_prova_executada` no plano, com as mesmas recusas do definir_fases. Para corrigir uma recusa do plano nesses campos não precisa reescrever o plano inteiro.
+
 ## 2026-11-16 23:43
 Techlead: o dev de uma fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) começa em Sonnet 5.5 com esforço médio, não em Haiku 5.5 baixo, mas só nos projetos ligados (`devGrandeEmSonnet: true` na ficha ou variável MIKOSHI_DEV_GRANDE_EM_SONNET); nos outros nada muda. O motivo do modelo diz por que subiu. Pedir modelo abaixo do sugerido segue ignorado.
 

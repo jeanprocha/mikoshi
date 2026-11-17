@@ -3728,10 +3728,10 @@ export type AjusteDoPlano = { numero: number; remover?: boolean } & Record<strin
 /** Aplica os ajustes ao rascunho: cada fase pelo número (posição), `null` apaga o campo, `remover` tira a fase. Puro. */
 export function aplicarAjustesAoRascunho(
   rascunho: Record<string, unknown>,
-  mudancas: { ajustes?: readonly AjusteDoPlano[]; teste_final?: string; criterios_aceite?: string; escopo_de_teste?: string; qa?: unknown }
+  mudancas: { ajustes?: readonly AjusteDoPlano[]; teste_final?: string; criterios_aceite?: string; escopo_de_teste?: string; qa?: unknown; testes_antigos?: unknown; sem_prova_executada?: unknown }
 ): { ok: true; args: Record<string, unknown> } | { ok: false; motivo: string } {
   const args = JSON.parse(JSON.stringify(rascunho)) as Record<string, unknown> & { fases: Array<Record<string, unknown>> }
-  const nada = !mudancas.ajustes?.length && mudancas.teste_final === undefined && mudancas.criterios_aceite === undefined && mudancas.escopo_de_teste === undefined && mudancas.qa === undefined
+  const nada = !mudancas.ajustes?.length && mudancas.teste_final === undefined && mudancas.criterios_aceite === undefined && mudancas.escopo_de_teste === undefined && mudancas.qa === undefined && mudancas.testes_antigos === undefined && mudancas.sem_prova_executada === undefined
   if (nada) return { ok: false, motivo: 'nenhum ajuste: diga as fases que mudam (ajustes) ou os campos do plano (teste_final, criterios_aceite, escopo_de_teste, qa).' }
   const remover = new Set<number>()
   for (const a of mudancas.ajustes ?? []) {
@@ -3749,7 +3749,7 @@ export function aplicarAjustesAoRascunho(
   }
   args.fases = args.fases.filter((_, i) => !remover.has(i))
   if (!args.fases.length) return { ok: false, motivo: 'os ajustes tiraram todas as fases: um plano precisa de ao menos uma.' }
-  for (const campo of ['teste_final', 'criterios_aceite', 'escopo_de_teste', 'qa'] as const) {
+  for (const campo of ['teste_final', 'criterios_aceite', 'escopo_de_teste', 'qa', 'testes_antigos', 'sem_prova_executada'] as const) {
     if (mudancas[campo] !== undefined) args[campo] = mudancas[campo]
   }
   return { ok: true, args }

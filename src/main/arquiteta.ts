@@ -10381,11 +10381,16 @@ export function criarFerramentasArquiteta(
                 tipo: z.enum(['ambiente']).nullable().optional(),
                 atende: z.union([z.array(z.string()), z.string()]).nullable().optional(),
                 comoProvar: z.string().nullable().optional(),
-                padroes: z.array(z.string()).nullable().optional()
+                padroes: z.array(z.string()).nullable().optional(),
+                atravessa: z.boolean().nullable().optional(),
+                migra_testes_antigos: z.boolean().nullable().optional()
               })
             )
             .optional()
             .describe('As fases que mudam, cada uma só com os campos novos.'),
+          // 16/11: os campos de plano do definir_fases (mesmos esquemas e, depois do rascunho, as mesmas validações).
+          testes_antigos: esquemaDefinirFases(camposDosGates).testes_antigos,
+          sem_prova_executada: esquemaDefinirFases(camposDosGates).sem_prova_executada,
           teste_final: z.string().min(10).optional(),
           criterios_aceite: z.string().min(10).optional(),
           escopo_de_teste: z.string().optional(),
@@ -10398,12 +10403,12 @@ export function criarFerramentasArquiteta(
             })
             .optional()
         },
-        async ({ ajustes, teste_final, criterios_aceite, escopo_de_teste, qa }) => {
+        async ({ ajustes, teste_final, criterios_aceite, escopo_de_teste, qa, testes_antigos, sem_prova_executada }) => {
           const ativa = atividades.obterAtiva()
           if (!ativa) return erro('sem atividade ativa')
           const rascunho = lerRascunhoDoPlano(ativa.pasta)
           if (!rascunho) return erro('não há rascunho do plano nesta atividade: o primeiro plano vai inteiro, por definir_fases.')
-          const r = aplicarAjustesAoRascunho(rascunho, { ajustes, teste_final, criterios_aceite, escopo_de_teste, qa })
+          const r = aplicarAjustesAoRascunho(rascunho, { ajustes, teste_final, criterios_aceite, escopo_de_teste, qa, testes_antigos, sem_prova_executada })
           if (!r.ok) return erro(r.motivo)
           return comRascunho(r.args)
         }
