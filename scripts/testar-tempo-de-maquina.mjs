@@ -72,5 +72,56 @@ console.log('\n(C2) a carga da máquina junto de cada medição')
   ok('C2.13: a fiação: os 3 pontos de início e os 3 de medida (adiantada, em paralelo, fechamento) carimbam suite-medida-inicio e suite-medida', (fonteArquiteta.match(/event: 'suite-medida(?:-inicio)?'[^\n]*campoDaCarga\(\)/g) ?? []).length === 6)
 }
 
+console.log('\n(C5) ambiente e preview só quando alguém vai usar')
+{
+  const { mkdirSync: mk, mkdtempSync: mkt, writeFileSync: wf } = await import('node:fs')
+  const AM = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente.mjs')
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const cob = { cobertos: ['Ctrle7Api', 'Ctrle7Web'], multi: true, nomeDaPasta: 'rein' }
+  const soApi = [{ numero: 1, repositorio: 'Ctrle7Api', comRotasDeEnsaio: false }]
+  const uso = { criteriosConhecidos: true, repositorioDoPreview: 'Ctrle7Web' }
+  const quem = (x) => AM.ambienteTemQuemUse({ fases: soApi, cobertura: cob, qaExigida: false, provaPorDosCriterios: ['codigo', 'codigo'], uso, ...x })
+  const r1 = quem({})
+  ok('C5.1: só Api + QA dispensada + critérios por código + sem rota de ensaio: ninguém usa, com o porquê', r1.usa === false && /QA está dispensada/.test(r1.motivo) && /Ctrle7Web/.test(r1.motivo), JSON.stringify(r1))
+  ok('C5.2: com QA exigida usa', quem({ qaExigida: true, provaPorDosCriterios: ['codigo'] }).usa === true)
+  ok('C5.3: com critério de tela (ou de API) usa', quem({ provaPorDosCriterios: ['codigo', 'tela'] }).usa === true && quem({ provaPorDosCriterios: ['api'] }).usa === true)
+  ok('C5.4: fase no repositório que o preview mostra (Web) usa', quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Web', comRotasDeEnsaio: false }] }).usa === true)
+  ok('C5.5: fase da Api com rota de ensaio (o ensaio de API usa o ambiente) usa', quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Api', comRotasDeEnsaio: true }] }).usa === true)
+  ok('C5.6: dado faltando (SPEC ilegível ou preview.json sem repositório) mantém o "usa" de hoje', quem({ uso: { criteriosConhecidos: false, repositorioDoPreview: 'Ctrle7Web' } }).usa === true && quem({ uso: { criteriosConhecidos: true, repositorioDoPreview: null } }).usa === true && quem({ uso: undefined }).usa === true)
+  ok('C5.7: fase de ambiente usa; documentação continua "só muda documentação"', quem({ fases: [{ numero: 1, tipo: 'ambiente' }] }).usa === true && quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Api', documentacao: true }] }).motivo === 'sem ambiente: a atividade só muda documentação')
+
+  // Os três pontos com o projeto de verdade: preview.json com `repositorio` (Web) e a cobertura Api + Web, a atividade só da Api.
+  const projeto = mkt(join(dir, 'proj-'))
+  mk(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  wf(join(projeto, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'Ctrle7Web', comando: 'npm run --silent preview:atividade', ambienteDaAtividade: { repositorios: ['Ctrle7Api', 'Ctrle7Web'] } }))
+  const home = mkt(join(dir, 'home-'))
+  // A SPEC válida (o lerSpec recusa a incompleta, e SPEC ilegível é "dado faltando", que mantém o "usa").
+  const specDe = (...provas) => ({ tipo: 'desenvolvimento', porte: 'medio', objetivo: 'Api atende todas as bases', dentro: ['x'], fora: [], criterios: provas.map((p, i) => ({ id: `C${i + 1}`, texto: 'quando X, então Y', provaPor: p })), contrato: { muda: false }, decidiSozinha: [], aprovadaEm: '2026-11-16T21:00:00.000Z' })
+  const nova = (nome, fases, spec, qa = { exigida: false, rodada: 0 }) => {
+    const pasta = join(home, 'atividades', nome)
+    mk(pasta, { recursive: true })
+    const at = { slug: nome, apelido: 'rein', titulo: 't', objetivo: 'o', estado: 'aguardando-merge', pasta, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases, qa }
+    wf(join(pasta, 'atividade.json'), JSON.stringify(at))
+    if (spec) wf(join(pasta, 'spec.json'), JSON.stringify(spec))
+    AM.gravarRegistroDoAmbiente(pasta, { url: 'http://x/', entrada: 'http://x/', login: 'preview', subidoEm: new Date().toISOString() }, { estado: 'subindo', dono: process.pid, em: new Date().toISOString() })
+    return at
+  }
+  const fase = (extra = {}) => ({ numero: 1, nome: 'f', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['app/X.php'], ...extra })
+  const eventos = []
+  const opts = { home, projeto: { apelido: 'rein', pasta: projeto, repositorios: [{ nome: 'Ctrle7Api', pasta: join(projeto, 'Ctrle7Api') }, { nome: 'Ctrle7Web', pasta: join(projeto, 'Ctrle7Web') }] }, emitir: (e) => eventos.push(e) }
+  const soDaApi = nova('so-api', [fase({ comoProvar: 'Sem QA (provas por código): o review final roda o teste.' })], specDe('codigo'))
+  const t0 = Date.now()
+  A.preAquecerAmbienteNoOkDoPlano(opts, soDaApi)
+  A.reiniciarAmbienteNaEntregaAQa(opts, soDaApi)
+  const cartao = await A.previewParaOGate(opts, soDaApi)
+  ok('C5.8: atividade só da Api, QA dispensada, critérios por código: não aquece, não reinicia e o cartão sai NA HORA com a linha "Preview: …" e o motivo', Date.now() - t0 < 5000 && eventos.length === 0 && /^\n\n\*\*Preview:\*\* sem ambiente: a QA está dispensada/.test(cartao) && AM.lerRegistroDoAmbiente(soDaApi.pasta).estado === 'subindo', cartao)
+  const comTela = nova('com-tela', [fase()], specDe('codigo', 'tela'))
+  ok('C5.9: com um critério de tela o mesmo plano usa o ambiente (a regra de hoje: o cartão espera o ambiente que monta)', A.ambienteDaAtividadeTemQuemUse(opts, comTela).usa === true)
+  ok('C5.10: com QA exigida usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('com-qa', [fase()], specDe('codigo'), { exigida: true, rodada: 0 })).usa === true)
+  ok('C5.11: com fase no Web (o repositório do preview) usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('no-web', [fase({ repositorio: 'Ctrle7Web' })], specDe('codigo'))).usa === true)
+  ok('C5.12: com rota de ensaio no comoProvar da fase da Api usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('com-ensaio', [fase({ comoProvar: 'ensaio: GET /clientes/623 → 200' })], specDe('codigo'))).usa === true)
+  ok('C5.13: sem spec.json legível (dado faltando) usa, como hoje', A.ambienteDaAtividadeTemQuemUse(opts, nova('sem-spec', [fase()], null)).usa === true)
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)

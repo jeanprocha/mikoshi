@@ -6748,6 +6748,8 @@ function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase)
     if (!cobertos?.length) return
     const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
     if (!faseDisparaAmbiente(cobertos, fase, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados })) return
+    // 16/11 (atividade só da Api, sem QA, sem tela): a mesma resposta do pré-aquecimento e do cartão — sem quem use, a fase ok não sobe nem reinicia o ambiente.
+    if (!ambienteDaAtividadeTemQuemUse(opts, a).usa) return
     ambienteDaSessao(opts).aoFaseDeCodigoOk(a)
   } catch {
     // o ambiente é conforto: nunca derruba o julgamento da fase
@@ -6811,13 +6813,31 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
  */
 export function ambienteDaAtividadeTemQuemUse(opts: OpcoesArquiteta, a: Atividade): ReturnType<typeof ambienteTemQuemUse> {
   let provaPor: string[] = []
+  let criteriosConhecidos = false
   try {
     const sj = lerSpec(a.pasta)
-    if (sj.ok && sj.valor) provaPor = sj.valor.criterios.map((c) => c.provaPor)
+    if (sj.ok && sj.valor) {
+      provaPor = sj.valor.criterios.map((c) => c.provaPor)
+      criteriosConhecidos = true
+    }
   } catch {
     provaPor = []
   }
-  return ambienteTemQuemUse({ fases: a.fases, cobertura: coberturaDoAmbienteDe(opts), qaExigida: a.qa?.exigida === true, provaPorDosCriterios: provaPor })
+  // 16/11 (atividade só da Api): o repositório que o preview.json mostra em tela e as fases com rota de ensaio decidem se a fase de repositório coberto é USO
+  // (ver `ambienteTemQuemUse`). Sem a SPEC lida ou sem o preview.json, o dado falta e vale o "usa" de sempre.
+  let repositorioDoPreview: string | null = null
+  try {
+    repositorioDoPreview = lerConfigPreview(opts.projeto.pasta)?.repositorio ?? null
+  } catch {
+    repositorioDoPreview = null
+  }
+  return ambienteTemQuemUse({
+    fases: a.fases.map((f) => ({ ...f, comRotasDeEnsaio: rotasDoEnsaioDaFase(f.comoProvar).length > 0 })),
+    cobertura: coberturaDoAmbienteDe(opts),
+    qaExigida: a.qa?.exigida === true,
+    provaPorDosCriterios: provaPor,
+    uso: { criteriosConhecidos, repositorioDoPreview }
+  })
 }
 
 /**
