@@ -2848,6 +2848,14 @@ export type ResultadoDeVerificacao = {
 /** O texto do comando cortado, no arquivo, no evento e ao techlead. */
 export const textoDoComandoCortado = (tetoMs: number): string => `não terminou em ${Math.round(tetoMs / 1000)} s: sem veredito`
 
+/**
+ * 16/11 (atividade só da Api, C8.3): o diário escreveu "os: não terminou (0 s)" para uma área que NEM COMEÇOU (`pulada`: a última medida dela passou do
+ * teto, então a verificação a deixa para a suíte inteira do review). Quem monta o texto lê só `estourou` (o evento também leva `pulada`, mas ele não o
+ * lia) e "não terminou" com "0 s" parece comando cortado. `motivo` vai no evento e no resultado: o texto certo de cada caso, para quem o mostra não ter de adivinhar.
+ */
+export const motivoDoComandoSemVeredito = (r: { pulada?: boolean }, tetoMs: number): string =>
+  r.pulada ? `pulada: a última medida dela passou do teto de ${Math.round(tetoMs / 1000)} s; fica para a suíte inteira do review` : `cortada no teto de ${Math.round(tetoMs / 1000)} s: sem veredito`
+
 /** 15/11 (C1): os nomes dos testes vermelhos, pelo leitor que a suíte final já usa (`vermelhosDaSuite`); teto de 30. Sem formato reconhecido, `[]`: a comparação cai no código de saída. */
 export const vermelhosDoTeste = (saida: string): string[] => vermelhosDaSaida(saida).slice(0, 30)
 
@@ -3440,7 +3448,7 @@ export function fecharVerificacao(
   arvore: string | null = null,
   aceitos?: ReadonlySet<string>
 ): {
-  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; carga?: CargaDaMaquina; area?: string; antigos?: string[]; estourou?: boolean; pulada?: boolean }[]
+  resultados: { comando: string; codigo: number; antes: number | null; ms?: number; carga?: CargaDaMaquina; area?: string; antigos?: string[]; estourou?: boolean; pulada?: boolean; motivo?: string }[]
   verificacao: VerificacaoDaFase
   bloco: string
 } {
@@ -3458,7 +3466,7 @@ export function fecharVerificacao(
       ...(r.carga ? { carga: r.carga } : {}),
       ...(r.area ? { area: r.area } : {}),
       ...(antigos ? { antigos } : {}),
-      ...(r.estourou ? { estourou: true } : {}),
+      ...(r.estourou ? { estourou: true, motivo: motivoDoComandoSemVeredito(r, TETOS_DOS_AGENTES.tempoDaVerificacaoMs) } : {}),
       ...(r.pulada ? { pulada: true } : {})
     }
   })

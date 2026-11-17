@@ -154,5 +154,20 @@ console.log('\n(C4) suíte cortada no teto não vira veredito')
   ok('C4.8: a fiação: os 3 pontos que gravam a medida usam camposDoVeredito e o merge tem o texto próprio "NÃO tem veredito"', (fonte.match(/camposDoVeredito\(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS\)/g) ?? []).length === 3 && fonte.includes('NÃO tem veredito, nem verde nem vermelho'))
 }
 
+console.log('\n(C8.3) o texto do comando pulado ou cortado diz o motivo real')
+{
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead-83.mjs')
+  const pasta = mkdtempSync(join(dir, 'fases83-'))
+  // O dado real (fases/verificacao-fase-2.depois.json da atividade só da Api): `os` PULADA (sem ms, codigo 0) e `cliente` cortada nos 120 s.
+  const pulada = { comando: 'php artisan test --filter=Os', codigo: 0, linhas: ['área os: leva mais que o teto (120 s); fica para a suíte inteira do review'], area: 'os', estourou: true, pulada: true }
+  const cortadaNoTeto = { comando: 'php artisan test --filter=Cliente', codigo: 1, linhas: ['…'], ms: 120083, estourou: true, area: 'cliente' }
+  const f = T.fecharVerificacao(pasta, 2, [], [pulada, cortadaNoTeto])
+  const [rOs, rCliente] = f.resultados
+  ok('C8.3.1: a área pulada leva o motivo "pulada: …", sem a palavra "não terminou" nem tempo de execução', rOs.pulada === true && rOs.ms === undefined && /^pulada: a última medida dela passou do teto de 120 s/.test(rOs.motivo) && !/não terminou/.test(rOs.motivo), JSON.stringify(rOs))
+  ok('C8.3.2: o comando cortado de verdade diz "cortada no teto de 120 s: sem veredito"', rCliente.motivo === 'cortada no teto de 120 s: sem veredito', JSON.stringify(rCliente))
+  ok('C8.3.3: o comando que terminou não ganha motivo', !('motivo' in T.fecharVerificacao(pasta, 3, [], [{ comando: 'c', codigo: 0, linhas: [], ms: 5 }]).resultados[0]))
+  ok('C8.3.4: o resumo que o techlead lê já distinguia ("não rodou" × "não terminou em 120 s")', /`[^`]*Os` → 0 \(antes \?, não rodou\)/.test(f.verificacao.resumo) && /Cliente` → 1 \(antes \?, não terminou em 120 s: sem veredito\)/.test(f.verificacao.resumo), f.verificacao.resumo)
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)
