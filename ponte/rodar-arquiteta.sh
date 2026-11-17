@@ -27,6 +27,12 @@ saida="$base/sessoes/$chave.jsonl"
 
 cd "$HOME" || exit 1
 
+# 17/11 (decisão do Jean, 16/11): o dev em Sonnet 5.5 na fase GRANDE (atravessa o sistema, ou 5 critérios ou mais) nasce desligado e
+# liga por projeto, para medir no Laboratório antes de valer nos outros. Projeto com ficha liga por `devGrandeEmSonnet: true` no
+# ambientes.json; o Laboratório não tem ficha (nem servidor para declarar numa), então liga por aqui. Quem já definiu a variável
+# no ambiente manda: este padrão só vale quando ela não existe.
+export MIKOSHI_DEV_GRANDE_EM_SONNET="${MIKOSHI_DEV_GRANDE_EM_SONNET-laboratorio}"
+
 node "$base/ponte-arquiteta.mjs" "$modelo" "$sessao" "$chave" \
   <"$base/sessoes/$chave.pedido.json" \
   >>"$saida" \
