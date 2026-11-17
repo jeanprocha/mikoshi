@@ -557,7 +557,11 @@ export type TesteDecidido = {
    * caso só o dev lia "escreva SÓ este caso", escrevia um e a tentativa 2 completava os outros (~US$ 1,60 e 6 min por fase).
    * Com `outros`, o dev recebe a lista inteira e o comando roda os arquivos inteiros, sem filtro de caso.
    */
-  outros?: { arquivo: string; caso: string; emCasoExistente?: boolean }[]
+  /**
+   * `ou` (17/11): o plano pôs o caso num cabeçalho com mais de um arquivo ("Em Entrar.test.ts/useEntrar.test.ts: …"); o caso fica em `arquivo` e
+   * os outros arquivos do cabeçalho ficam aqui. O dev lê "ou em …" e o comando da fase roda todos.
+   */
+  outros?: { arquivo: string; caso: string; emCasoExistente?: boolean; ou?: string[] }[]
   /** 14/11 (ponto 2): o que o techlead deixou de fora dos casos do plano, e por quê (`casos_fora`) — o review lê em vez de cobrar de novo. */
   casosFora?: string
   /** 15/11 (avaliação de 14/11, 4.1): o porquê de o arquivo decidido não ser um dos que o plano cita (`fora_do_plano`); vai ao diário e ao dev. */
@@ -663,8 +667,8 @@ export type EstadoAtividade =
  */
 export const MANDA_PUBLICAR_NO_SERVIDOR = /\b(?:re)?(?:publi(?:que|car|ca|cação|cacao)|envi(?:e|ar)|copi(?:e|ar)|sub(?:a|ir)|implant(?:e|ar))\b[^.\n]{0,100}\b(?:servidor|homologa[çc][ãa]o|produ[çc][ãa]o|no ar)\b/i
 // BF (1.31): `MEXE_NO_SERVIDOR` e `recusaDeFaseQueMexeNoServidor` moram em `receitaDePublicacao.ts` (puro, testável sem esta classe).
-export { MEXE_NO_SERVIDOR, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
-import { MEXE_NO_SERVIDOR, recusaDeFaseDeAmbienteSemAutor, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
+export { MEXE_NO_SERVIDOR, faseMexeNoServidor, recusaDeFaseQueMexeNoServidor } from './receitaDePublicacao'
+import { MEXE_NO_SERVIDOR, faseMexeNoServidor, recusaDeFaseDeAmbienteSemAutor, recusaDeFaseQueMexeNoServidor, revisaoAntesDaPublicacao } from './receitaDePublicacao'
 import { faseEhDeRepositorioCoberto, type CoberturaDoAmbiente } from './ambienteDaAtividade'
 
 /**
@@ -3543,7 +3547,7 @@ export class AtividadeService {
       if (!f.documentacao && !preparoDoAmbiente.has(i) && !fasePoeSoNaPastaDaAtividade(f) && MANDA_PUBLICAR_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: `fase ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente. Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem publicar.${dizOTrecho(`${f.nome}\n${f.instrucao}`, MANDA_PUBLICAR_NO_SERVIDOR)}` }
       }
-      if (!f.documentacao && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+      if (!f.documentacao && faseMexeNoServidor(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
@@ -4146,7 +4150,7 @@ export class AtividadeService {
         }
       }
       // BF (1.31): git na pasta publicada ou caminho de servidor na instrução → também é fase de ambiente (a fase 9 de 30/10).
-      if (!f.tipo && !f.documentacao && !f.so_comentario && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
+      if (!f.tipo && !f.documentacao && !f.so_comentario && faseMexeNoServidor(`${f.nome}\n${f.instrucao}`)) {
         return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])

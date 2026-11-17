@@ -105,8 +105,10 @@ type Escopo = 'texto' | 'comando'
  * revisor do ctrle2 estacionou num `cat .env.example`) e ficam de fora. Separado dos outros segredos porque só este
  * grupo tem a exceção de metadados.
  */
+// 17/11 (REIN): `import\.meta\.env` num padrão de grep é o `import.meta.env` do Vite com o ponto escapado, não o arquivo `.env`; o piso negou a
+// busca do revisor, que a refez com `e[n]v`. Só essa forma sai (`meta\` antes do ponto): no shell, `meta\.env` é o arquivo `meta.env`.
 const SEGREDO_ENV_RE =
-  /(?:^|[\s"'/\\=])\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|\bbootstrap[/\\]cache[/\\]config\.php\b/i
+  /(?:^|[\s"'/\\=])(?<!\bmeta\\)\.env(?!\.(?:example|sample|dist|template)(?![\w.-]))\b|\bbootstrap[/\\]cache[/\\]config\.php\b/i
 const SEGREDO_OUTROS_RE =
   /[/\\]\.ssh\b|\.credentials\.json\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b|\.pem\b|[/\\]\.netrc\b|[/\\]\.npmrc\b|[/\\]\.aws[/\\]credentials\b/i
 
@@ -2047,7 +2049,10 @@ function subidaRelativa(t: string): boolean {
  * política, não da gramática do shell.
  */
 function semUrl(texto: string): string {
-  return texto.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
+  // 17/11 (REIN): a URL acaba na aspa. Com `\S+` ela levava junto a aspa que FECHAVA o argumento (`sed -e 's#https://x/#https://y/#' -e '…'`),
+  // e dali em diante o que estava entre aspas era lido como fora delas e vice-versa: o texto do segundo `-e` virou "caminho fora da pasta", e um
+  // `curl 'https://x' -o /etc/y` escondia o `/etc/y` dentro de uma aspa que não existia.
+  return texto.replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s'"`]+/gi, ' ')
 }
 
 /** Normaliza separadores e resolve `.`/`..` — sem tocar o disco (o caminho

@@ -167,6 +167,7 @@ import {
   blocoDosTrechosCitados,
   blocoDoTesteDecididoParaODev,
   blocoJaDecididoParaODev,
+  instrucaoDoPrimeiroDisparo,
   blocosTocadosEntreSnapshots,
   comandoDeFumaca,
   // Regra do teste (decisão do Jean, 28/10): o techlead decide o teste da fase antes de `executar_fase`.
@@ -9964,7 +9965,9 @@ export function criarFerramentasArquiteta(
       // preview.json inválido: o preview já reclama disso no gate
     }
 
-    const instrucaoFinal = instrucao ?? fase.instrucao
+    // 17/11 (REIN, Web por base): no PRIMEIRO disparo (a fase nunca entrou em curso: `instrucaoDoPlano` ainda não foi guardada) a
+    // `instrucao` do techlead vai DEPOIS da do plano, como ajuste; antes ela a substituía e o dev fazia a fase sem o plano.
+    const instrucaoFinal = instrucao !== undefined && !retomada && fase.instrucaoDoPlano === undefined ? instrucaoDoPrimeiroDisparo(fase.instrucao, instrucao).instrucao : (instrucao ?? fase.instrucao)
     // PENDENCIAS-V3 1.33: a tentativa que terminou em IMPASSE não sobe o modelo — o dev não falhou por falta de capacidade, a instrução é
     // que não se cumpria (a fase 15 da quinta atividade da REIN: Opus não faria a fórmula sem estado existir). A que roda depois da
     // triagem conta como a mesma tentativa para a régua do modelo.
@@ -11549,7 +11552,9 @@ export function criarFerramentasArquiteta(
             .string()
             .min(10)
             .optional()
-            .describe('Só se precisar AJUSTAR a instrução da fase — senão usa a do plano.'),
+            .describe(
+              'Só se precisar AJUSTAR a instrução da fase — senão usa a do plano. No PRIMEIRO disparo da fase o seu texto vai ao dev DEPOIS da instrução do plano, como ajuste (no que divergir, vale o seu): escreva só o que muda ou acrescenta, sem copiar o plano. Na reexecução (a fase já rodou) o seu texto SUBSTITUI a instrução: o dev não tem o plano, então diga tudo o que ele precisa; "corrija…", "ajuste…" ou "como o plano manda" fazem a instrução do plano voltar ao pedido.'
+            ),
           modelo: z
             .enum(MODELOS)
             .optional()
@@ -11620,6 +11625,8 @@ export function criarFerramentasArquiteta(
             return erro(`a fase ${qual} ainda está rodando ou sem julgamento${outraEmCurso ? ` no mesmo repositório (${outraEmCurso.repositorio ?? 'o projeto'})` : ''}: julgue-a primeiro (julgar_fase ${qual}) — duas na mesma pasta se misturam e a conferência de uma vê o código da outra. Para rodar fases ao mesmo tempo, use executar_fases.`)
           }
           faseRodandoAgora = numero
+          // 17/11: medido ANTES do disparo (ele guarda `instrucaoDoPlano`): a resposta diz ao techlead que o plano foi junto do ajuste dele.
+          const planoFoiJunto = instrucao !== undefined && !retomada && check.fase.instrucaoDoPlano === undefined && instrucaoDoPrimeiroDisparo(check.fase.instrucao, instrucao).comOPlano
           let rodada: Awaited<ReturnType<typeof rodarFaseNaPasta>>
           try {
             rodada = await rodarFaseNaPasta({ fase: check.fase, atividade: check.atividade }, instrucao, modelo, [], retomada)
@@ -11669,7 +11676,7 @@ export function criarFerramentasArquiteta(
           // Avaliação de 30/10 (C5): para o techlead o relato do dev volta resumido (o inteiro está em fases/fase-N.resumo.md).
           const relatoDoDev = doTechlead ? resumirRelatoDoDev(r.resultado, numero) : r.resultado
           return texto(
-            `${resposta_ao_dev && respostaDispensaOTeste(resposta_ao_dev) ? 'Atenção: a resposta dispensa o teste da fase; o dev vai entregar sem rodar. O teste continua obrigatório: a linha fixa do pacote diz isso ao dev.\n\n' : ''}${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse && ehDuvidaDoDev(r.impasse) ? `(Fase ${numero} parada com DÚVIDA do dev: responda com executar_fase ${numero} e \`resposta_ao_dev\` — não julgue esta volta; se a resposta é decisão de desenho fora do plano, pedir_triagem.)` : r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
+            `${resposta_ao_dev && respostaDispensaOTeste(resposta_ao_dev) ? 'Atenção: a resposta dispensa o teste da fase; o dev vai entregar sem rodar. O teste continua obrigatório: a linha fixa do pacote diz isso ao dev.\n\n' : ''}${planoFoiJunto ? 'O dev recebeu a instrução do PLANO e, depois dela, o seu ajuste (no que divergem, vale o ajuste).\n\n' : ''}${avisoBarrado}${relatoDoDev}${blocoTeste}${avisoDoTeste ? `\n\n${avisoDoTeste}` : ''}${blocoVerificacao}${blocoDosPadroes}${blocoPacote}\n\n${r.impasse && ehDuvidaDoDev(r.impasse) ? `(Fase ${numero} parada com DÚVIDA do dev: responda com executar_fase ${numero} e \`resposta_ao_dev\` — não julgue esta volta; se a resposta é decisão de desenho fora do plano, pedir_triagem.)` : r.impasse ? `(Fase ${numero} em IMPASSE: registre o achado e chame pedir_triagem (fase ${numero}, bloqueia: true) com o fato e as alternativas do dev. Depois, julgar_fase passou: false grava a falha desta tentativa; a próxima só roda com a decisão da Arquiteta, e sem subir o modelo.)` : `(O relato do executor mais a saída do teste da fase — julgue em um passo com ${doTechlead ? 'julgar_fase' : 'marcar_fase'}; só observe de novo se isto não bastar.)`}${resolvido.aviso}${lembreteDoPreviewNaFase(opts, check.atividade, check.fase, 'durante')}\n\n` +
               'Se o executor relatou que o trabalho desta ou de outras fases JÁ ESTAVA feito, marque as demais com `marcar_fase` + `ja_existia: true` citando `observar_projeto` como evidência, sem executá-las.'
           )
         }
@@ -13503,7 +13510,7 @@ ${resp.resultado}`
           ferramenta: z.enum(['Write', 'Edit']).optional().describe('Com "caminho": qual ferramenta de escrita (padrão Write).'),
           texto_antigo: z.string().optional().describe('Só com ferramenta Edit: o `old_string` — o envelope deixa passar a edição que só mexe no cabeçalho `Status:` de uma ADR.'),
           texto_novo: z.string().optional().describe('Só com ferramenta Edit: o `new_string`.'),
-          repositorio: z.string().optional().describe('Num projeto com vários repositórios: onde a sessão roda (nome da ficha). Sem isto, a pasta do projeto.')
+          repositorio: z.string().optional().describe('Num projeto com vários repositórios: onde a sessão roda (nome da ficha). Sem isto, ou com "projeto" (a pasta-raiz, como em definir_fases), a pasta do projeto.')
         },
         async ({ papel, comando, caminho, ferramenta, texto_antigo, texto_novo, repositorio }) => {
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'simular_guarda', input: { papel, comando, caminho, ferramenta, repositorio } })
@@ -13514,10 +13521,12 @@ ${resp.resultado}`
           if (!!comando?.trim() === !!caminho?.trim()) return fim('informe exatamente um entre "comando" (shell) e "caminho" (Write/Edit).', true)
           if (comando?.trim() && (ferramenta || texto_antigo !== undefined || texto_novo !== undefined)) return fim('"ferramenta", "texto_antigo" e "texto_novo" são do Write/Edit com "caminho", não do comando de shell.', true)
           let repo: RepositorioDoProjeto | null = null
-          if (repositorio) {
+          // 17/11 (REIN, Web e nginx por base): a fase na pasta-raiz se declara com repositorio "projeto" (`definir_fases` aceita), e a simulação
+          // dela respondia "o repositório projeto não existe". É a pasta do projeto: a mesma sessão de quando o campo não vem.
+          if (repositorio && repositorio !== RAIZ_DO_PROJETO) {
             if (!ehMultiRepo(opts.projeto)) return fim('este projeto tem uma pasta só — não informe "repositorio"', true)
             repo = repositorioPorNome(opts.projeto, repositorio)
-            if (!repo) return fim(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${(opts.projeto.repositorios ?? []).map((r) => r.nome).join(', ')})`, true)
+            if (!repo) return fim(`o repositório "${repositorio}" não existe neste projeto (os que existem: ${(opts.projeto.repositorios ?? []).map((r) => r.nome).join(', ')}; ou "${RAIZ_DO_PROJETO}", a pasta-raiz)`, true)
           }
           const nomeDaFerramenta = comando?.trim() ? 'Bash' : (ferramenta ?? 'Write')
           const entrada: Record<string, unknown> = comando?.trim()

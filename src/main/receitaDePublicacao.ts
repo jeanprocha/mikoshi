@@ -399,8 +399,22 @@ export function recusaDeCheckoutForaDaPublicacao(
   return `recusado antes de perguntar ao Jean: este plano tem fase de publicação, e pôr a branch ${branch} no ambiente é publicar. Use publicar_no_ambiente, na fase de ambiente, depois do review. Voltar o ambiente à branch base continua valendo por aqui.`
 }
 
+/**
+ * 17/11 (REIN, Web e nginx por base): a fase "Conf nova do nginx provada em contêiner" citava `/var/www/html/ctrle7/…` como CONTEÚDO (o valor do
+ * `SCRIPT_FILENAME` na conf, o ponto de montagem de um contêiner) e foi recusada como "mexe no servidor". A Arquiteta a fez passar tirando o
+ * caminho ("mesmas raízes de pasta da Api e do site"), e o dev recebeu uma instrução menos exata. Com a declaração de que nada roda no servidor
+ * ("nada de servidor", "sem tocar no servidor", "tudo em contêiner"), o caminho citado não aciona a guarda; a frase vai ao dev junto. O `git`
+ * numa pasta publicada (a primeira parte da regra) não tem essa saída: declarado ou não, é fase de ambiente. Pura.
+ */
+const GIT_NA_PASTA_PUBLICADA = /\bgit\s+(?:reset|pull|fetch|checkout|stash|clean|restore|switch)\b[^.\n]{0,120}\b(?:servidor|homolog\w*|produ[çc][ãa]o|no ar|origin\/\w+)\b/im
+const DIZ_QUE_NADA_RODA_NO_SERVIDOR = /\bnada\s+(?:de|roda\s+n[oa]|[eé]\s+feito\s+n[oa]|muda\s+n[oa]|acontece\s+n[oa])\s+servidor\b|\bsem\s+(?:tocar|mexer|encostar)\s+n[oa]\s+servidor\b|\b(?:tudo|s[oó])\s+em\s+cont[êe]iner(?:es)?\b/i
+export function faseMexeNoServidor(texto: string): boolean {
+  if (!MEXE_NO_SERVIDOR.test(texto)) return false
+  return GIT_NA_PASTA_PUBLICADA.test(texto) || !DIZ_QUE_NADA_RODA_NO_SERVIDOR.test(texto)
+}
+
 export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string, instrucao?: string): string {
-  return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.${dicaDoFetchNoClone(instrucao)}`
+  return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.${dicaDoFetchNoClone(instrucao)}${instrucao && !GIT_NA_PASTA_PUBLICADA.test(instrucao) ? ' Se o caminho é só CONTEÚDO (o valor de uma diretiva numa conf, o ponto de montagem de um contêiner) e o dev trabalha nesta VPS, escreva na instrução "nada de servidor" (o dev lê a mesma frase): a fase passa com o caminho citado.' : ''}`
 }
 
 /**

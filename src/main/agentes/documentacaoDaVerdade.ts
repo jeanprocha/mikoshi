@@ -90,6 +90,21 @@ export function lerDecisaoDaDocumentacao(texto: string): DecisaoLida {
 }
 
 const EXTENSAO_DE_DOCUMENTO = /\.(md|markdown|txt|rst)$/i
+const MOTIVO_NAO_E_DOCUMENTO = 'não é documento (.md, .markdown, .txt, .rst)'
+
+/**
+ * 17/11 (REIN, Web e nginx por base): a decisão pediu `docs/infra/nginx/ctrle7.conf` (a conf de referência do servidor, que a atividade
+ * mudou). O filtro a recusou por não ser .md e a recusa ficou só no campo `nada` do evento: nem a Arquiteta nem o cartão do merge
+ * souberam, e foi o chat da atividade que notou a conf velha na base. O arquivo de `docs/` (fora da `.IA`) recusado SÓ por não ser
+ * documento de texto vira "decidido e não escrito", o mesmo caminho do item que o escritor não tocou: evento, linha da Arquiteta e cartão
+ * do merge. A Arquiteta o escreve com `documentar`, que aceita o arquivo. As outras recusas (fora de docs/, base de conhecimento) seguem
+ * como nota: não são trabalho que ficou por fazer aqui.
+ */
+export function recusadosQueFicamPorEscrever(recusados: ReadonlyArray<{ arquivo: string; motivo: string }>): NaoEscrito[] {
+  return recusados
+    .filter((r) => r.motivo === MOTIVO_NAO_E_DOCUMENTO && /^docs\//.test(String(r.arquivo ?? '').trim().replace(/\\/g, '/').replace(/^\.\//, '')))
+    .map((r) => ({ arquivo: r.arquivo, motivo: 'o agente automático só escreve documento de texto (.md, .txt, .rst) e este não é: escreva-o com `documentar` antes do merge, ou diga por que fica como está' }))
+}
 
 /** Um caminho que a base da verdade aceita: `docs/` fora da `.IA`, ou um README da raiz. `null` = aceito; texto = por que não. */
 export function problemaDoCaminhoDaVerdade(arquivo: string): string | null {
@@ -97,7 +112,7 @@ export function problemaDoCaminhoDaVerdade(arquivo: string): string | null {
   if (!c) return 'caminho vazio'
   if (!ehCaminhoRelativoSeguro(c)) return 'não é caminho relativo ao repositório (sem "..", sem raiz absoluta)'
   if (ehDaBaseDeConhecimento(c)) return 'é da base de conhecimento (docs/.IA, CLAUDE.md, AGENTS.md): do documentador de depois do merge, não daqui'
-  if (!EXTENSAO_DE_DOCUMENTO.test(c)) return 'não é documento (.md, .markdown, .txt, .rst)'
+  if (!EXTENSAO_DE_DOCUMENTO.test(c)) return MOTIVO_NAO_E_DOCUMENTO
   // A caixa é exata: no Linux (a VPS) `Docs/x.md` seria uma pasta paralela a `docs/`, e `readme.md` um segundo README.
   if (c === 'README.md') return null
   if (c.startsWith('docs/') && ehDocumentacao(c)) return null
@@ -314,6 +329,7 @@ export const SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO = [
   '```json',
   '{"itens":[{"arquivo":"docs/integracoes/x.md","instrucao":"o que escrever e de onde tirar o fato (arquivo:linha)","motivo":"por que precisa estar escrito"}],"nada":"o porquê, quando itens está vazio"}',
   '```',
+  '- Arquivo de referência que mora em docs/ e não é texto (a conf de um servidor em docs/infra, um .json de exemplo) e ficou desatualizado pela atividade também entra como item, com o caminho dele: o escritor daqui só escreve .md, .txt e .rst, mas o item avisa a Arquiteta e o Jean de que falta atualizá-lo.',
   `No máximo ${MAXIMO_DE_ITENS_DA_DECISAO} itens. Cada "arquivo" é um caminho relativo ao repositório da base da verdade, dentro de docs/ (fora de docs/.IA) ou um README da raiz. Um item por arquivo: duas mudanças no mesmo arquivo vão na mesma "instrucao". "instrucao" diz o que escrever e de onde tirar cada fato, porque quem escreve não vê o seu raciocínio.`
 ].join('\n')
 
@@ -653,8 +669,10 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     if (!lida.ok) return encerrar({ estado: 'falhou', repositorio: repo.nome, custoUsd, falha: `a decisão veio inválida: ${lida.motivo}` })
     const { aceitos, recusados } = filtrarItensDaVerdade(lida.itens)
     const notaDasRecusas = recusados.length ? ` (recusados: ${recusados.map((r) => `${r.arquivo}: ${r.motivo}`).join('; ')})` : ''
+    // 17/11: o arquivo de docs/ recusado só por não ser texto não some: sai em `naoEscritos` em toda saída daqui para baixo.
+    const porEscrever = recusadosQueFicamPorEscrever(recusados)
     if (!aceitos.length) {
-      return encerrar({ estado: 'nada', repositorio: repo.nome, custoUsd, nada: `${lida.nada || 'a decisão só trouxe itens fora da base da verdade'}${notaDasRecusas}` })
+      return encerrar({ estado: 'nada', repositorio: repo.nome, custoUsd, naoEscritos: porEscrever, nada: `${lida.nada || 'a decisão só trouxe itens fora da base da verdade'}${notaDasRecusas}` })
     }
 
     // B: a escrita. Antes, a foto do que já estava sujo (o que o subagente muda é a diferença) e a conferência da branch.
@@ -685,7 +703,7 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const falharLimpando = (motivo: string, extra: Partial<ResultadoDaDocumentacaoDaVerdade> = {}): ResultadoDaDocumentacaoDaVerdade => {
       const d = desfazerDoPasso!()
       desfazerDoPasso = null
-      return encerrar({ estado: 'falhou', repositorio: repo.nome, itens: aceitos, custoUsd, ...extra, descartados: d.arquivos, descartadoEm: d.guardadoEm, falha: `${motivo}${d.aviso}` })
+      return encerrar({ estado: 'falhou', repositorio: repo.nome, itens: aceitos, custoUsd, naoEscritos: porEscrever, ...extra, descartados: d.arquivos, descartadoEm: d.guardadoEm, falha: `${motivo}${d.aviso}` })
     }
     if (!escrita.ok) return falharLimpando(`a escrita não terminou: ${escrita.mensagem.slice(0, 400)}`)
     custoUsd += escrita.custoUsd
@@ -709,7 +727,7 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const avisoDoFora = foraDoDocumento.length ? `o subagente mudou ${foraDoDocumento.map((c) => `\`${c}\``).join(', ')}, que não é documento da base da verdade: não foi commitado` : null
     // 17/11 (REIN): o que a decisão mandou e não foi escrito nunca some em silêncio. Se é decisão (a nova ou a marca de superada da
     // antiga), é FALHA do passo: a base ficaria com duas decisões que se contradizem; os outros documentos ainda são commitados.
-    const naoEscritos = itensNaoEscritos(aceitos, paraCommitar, escrita.relato)
+    const naoEscritos = [...itensNaoEscritos(aceitos, paraCommitar, escrita.relato), ...porEscrever]
     const decisoesSemMarca = naoEscritos.filter((n) => ehArquivoDeDecisao(n.arquivo))
     const avisoDasDecisoes = decisoesSemMarca.length ? `decidido e não escrito (decisão): ${listaDosNaoEscritos(decisoesSemMarca)}. Sem isso a base da verdade fica com decisões que se contradizem` : null
     const falhaDoPasso = [avisoDoFora, avisoDasDecisoes].filter(Boolean).join('; ') || null

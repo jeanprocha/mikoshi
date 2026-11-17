@@ -1326,7 +1326,8 @@ export const MAX_OUTROS_CASOS = 15
 
 /** Os arquivos de teste de uma decisão: o principal e os dos outros casos, sem repetir, na ordem em que aparecem. */
 export function arquivosDoTesteDecidido(decidido: Pick<TesteDecidido, 'arquivo' | 'outros'>): string[] {
-  const todos = [decidido.arquivo, ...(decidido.outros ?? []).map((o) => o.arquivo)].map((a) => a.trim().replace(/\\/g, '/'))
+  // 17/11: os arquivos que o plano citou como alternativa de um caso (`ou`) também são da decisão: o comando os roda e o dev pode escrever neles.
+  const todos = [decidido.arquivo, ...(decidido.outros ?? []).flatMap((o) => [o.arquivo, ...(o.ou ?? [])])].map((a) => a.trim().replace(/\\/g, '/'))
   return [...new Set(todos.filter(Boolean))]
 }
 
@@ -1368,12 +1369,19 @@ export function lerDiffDaFase(pastaAtividade: string, args: { numero: number; de
  */
 export function arquivosDeTesteDoPlano(teste: string | undefined): string[] {
   const achados: string[] = []
-  for (const m of (teste ?? '').matchAll(/[\w@.\-/\\]+\.(?:php|tsx?|jsx?|mjs|cjs|py|go|rs|rb|cs)\b/gi)) {
-    const arquivo = m[0].replace(/\\/g, '/').replace(/^\.\//, '')
-    if (ehArquivoDeTeste(arquivo) && !achados.some((x) => caminhoNormal(x) === caminhoNormal(arquivo))) achados.push(arquivo)
+  for (const m of (teste ?? '').matchAll(new RegExp(ARQUIVO_DE_CODIGO_NO_TEXTO, 'gi'))) {
+    // 17/11 (REIN, Web por base): "Entrar.test.ts/useEntrar.test.ts" são DOIS arquivos colados por barra, não uma pasta; lido como um caminho só,
+    // nenhum dos dois "estava no plano" e a decisão pedia `fora_do_plano` sem motivo.
+    for (const parte of m[0].replace(/\\/g, '/').split(ENTRE_ARQUIVOS_COLADOS)) {
+      const arquivo = parte.replace(/^\.\//, '')
+      if (ehArquivoDeTeste(arquivo) && !achados.some((x) => caminhoNormal(x) === caminhoNormal(arquivo))) achados.push(arquivo)
+    }
   }
   return achados
 }
+const EXTENSAO_DE_CODIGO = '(?:php|tsx?|jsx?|mjs|cjs|py|go|rs|rb|cs)'
+const ARQUIVO_DE_CODIGO_NO_TEXTO = `[\\w@.\\-/\\\\]+\\.${EXTENSAO_DE_CODIGO}\\b`
+const ENTRE_ARQUIVOS_COLADOS = new RegExp(`(?<=\\.${EXTENSAO_DE_CODIGO})/`, 'i')
 
 /** O arquivo decidido é um dos do plano? Igual, ou um é o fim do caminho do outro (o plano cita só o nome do arquivo). */
 export function arquivoEstaNoPlano(arquivo: string, doPlano: readonly string[]): boolean {
@@ -1447,7 +1455,7 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .string()
     .optional()
     .describe(
-      'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), os que faltam ENTRAM sozinhos em outros_casos (a resposta diz quantos foram herdados). Use este campo só para o que você TIRA, dizendo quais e por quê (já cobertos por outro teste, juntados num caso só). Se herdar passaria do teto de casos extras, a ferramenta recusa e pede este campo.'
+      'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), os que faltam ENTRAM sozinhos em outros_casos (a resposta diz quantos foram herdados), cada um no arquivo em que o plano o põe ("Em api/http.test.ts: …"; sem arquivo no plano, no de "arquivo"); o que o plano lista depois de "Depois:" (lint, build, grep) é conferência e não entra; fase REABERTA não herda nada. Use este campo só para o que você TIRA, dizendo quais e por quê (já cobertos por outro teste, juntados num caso só). Se herdar passaria do teto de casos extras, a ferramenta recusa e pede este campo.'
     ),
   fora_do_plano: z
     .string()
@@ -1504,10 +1512,15 @@ export function ehConferenciaDoPlano(frase: string): boolean {
   return !!t && !/→|->/.test(t) && CONFERENCIA_DO_PLANO.some((r) => r.test(t))
 }
 
-export function lerCasosDoPlano(teste: string | undefined): { casos: string[]; conferencias: string[] } {
+/** Um caso do campo `teste` do plano com o arquivo de teste em que o plano o põe (quando diz) e os outros arquivos que o mesmo cabeçalho cita. */
+export type CasoDoPlano = { caso: string; arquivo?: string; ou?: string[] }
+
+export function lerCasosDoPlano(teste: string | undefined): { casos: string[]; conferencias: string[]; comArquivo: CasoDoPlano[] } {
+  const { itens, depois } = casosBrutosDoPlano(teste)
   const conferencias: string[] = []
-  const casos: string[] = []
-  for (const bruto of casosBrutosDoPlano(teste)) {
+  const comArquivo: CasoDoPlano[] = []
+  for (const item of itens) {
+    const bruto = item.caso
     if (ehConferenciaDoPlano(bruto)) {
       conferencias.push(bruto)
       continue
@@ -1521,32 +1534,116 @@ export function lerCasosDoPlano(teste: string | undefined): { casos: string[]; c
       }
     }
     if (corte > 3) {
-      casos.push(bruto.slice(0, corte).trim())
+      comArquivo.push({ ...item, caso: bruto.slice(0, corte).trim() })
       conferencias.push(bruto.slice(corte + 1).trim())
-    } else casos.push(bruto)
+    } else comArquivo.push(item)
   }
-  return { casos, conferencias }
+  conferencias.push(...depois)
+  return { casos: comArquivo.map((c) => c.caso), conferencias, comArquivo }
 }
 
-function casosBrutosDoPlano(teste: string | undefined): string[] {
-  // 11/11 (7.4): o plano escreveu "Os casos novos em CadastroDoClientePelaApiV1Test (entrada → saída):" e "Os casos (entrada →
-  // saída):", seguidos de uma lista com "-": o "casos:" colado não casava, a lista de 11 virou zero e a trava não viu nada.
-  const m = /\bcasos\b[^:\n]{0,120}:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(teste ?? '')
-  if (!m) return []
+/** Os casos de UM trecho da lista (sem cabeçalho de arquivo no meio): por marcador "(a)"/"(1)", ou por ";" e itens de lista. */
+function separarCasosDoTrecho(trecho: string): string[] {
   // 14/11 (ponto 2 da avaliação da semana): no CPF/CNPJ (fase 3) o plano listou 7 casos como "(a) … (b) … (g)" na mesma linha; a régua
   // via 3 (os pedaços entre ";"), o techlead decidiu 4 e o review final cobrou "4 de 7". Enumeração "(a)"/"(1)" é um caso por marcador.
-  const marcadores = m[1]!.match(/(?:^|[\s;,:])\((?:[a-z]|\d{1,2})\)\s/gi) ?? []
+  const marcadores = trecho.match(/(?:^|[\s;,:])\((?:[a-z]|\d{1,2})\)\s/gi) ?? []
   if (marcadores.length >= 2) {
-    return m[1]!
+    return trecho
       .split(/(?:^|[\s;,:])\((?:[a-z]|\d{1,2})\)\s+/i)
       .map((c) => c.trim().replace(/^[-•]\s+/, '').replace(/[.;,\s]+$/, ''))
       .filter((c) => c.length > 3)
   }
-  return m[1]!
+  return trecho
     .replace(/^\s*[-•]\s+/, '')
     .split(/;\s*\n|\n\s*[-•]\s+|;(?!\s*$)/)
     .map((c) => c.trim().replace(/[.;\s]+$/, ''))
     .filter((c) => c.length > 3)
+}
+
+/** O fim do parêntese que abre em `abre` (profundidade contada), ou -1 sem fecho. */
+function fimDoParentese(texto: string, abre: number): number {
+  let fundo = 0
+  for (let i = abre; i < texto.length; i++) {
+    if (texto[i] === '(') fundo++
+    else if (texto[i] === ')' && --fundo === 0) return i
+  }
+  return -1
+}
+
+/**
+ * 17/11 (REIN, Web por base): o plano agrupa os casos POR ARQUIVO ("Casos em a.test.ts: x; y. Em api/http.test.ts: z. Em Entrar.test.ts/
+ * useEntrar.test.ts: w") e fecha com as conferências ("Depois: `npm run lint:check && …` sem falha; `npm run build` e `grep …` sem saída").
+ * A lista era cortada só em ";": o último caso de um arquivo saía colado no cabeçalho e no primeiro caso do seguinte, as conferências viravam
+ * casos de teste e a herança do `decidir_teste` punha tudo no arquivo principal da decisão (duas dúvidas do dev, cinco recusas e fases fechadas
+ * com conferência declarada como `casos_em_teste_existente`). Aqui:
+ *  - "Depois:" em começo de frase, com comando entre crases adiante, encerra a lista: o que vem é conferência (`depois`);
+ *  - cabeçalho de arquivo de teste em começo de frase ("Em X:", "No X:", "Casos em X:", "Teste novo X com os casos:") abre uma seção, e os
+ *    casos dela levam o arquivo; "Casos em X (o que prova), Y (o que prova)" é um caso por arquivo, com o texto do parêntese;
+ *  - mais de um arquivo no cabeçalho: o caso fica no primeiro e os outros vão em `ou`.
+ * Sem cabeçalho nem "Depois:", a lista sai como sempre saiu.
+ */
+function casosBrutosDoPlano(teste: string | undefined): { itens: CasoDoPlano[]; depois: string[] } {
+  const texto = teste ?? ''
+  // 11/11 (7.4): o plano escreveu "Os casos novos em CadastroDoClientePelaApiV1Test (entrada → saída):" e "Os casos (entrada →
+  // saída):", seguidos de uma lista com "-": o "casos:" colado não casava, a lista de 11 virou zero e a trava não viu nada.
+  const m = /\bcasos\b[^:\n]{0,120}:\s*([\s\S]*?)(?:\bpassou\s*:|$)/i.exec(texto)
+  if (!m) return { itens: [], depois: [] }
+  let corpo = m[1]!
+  // O arquivo do primeiro grupo está no cabeçalho da própria lista: a frase em que "casos" aparece, até os dois-pontos.
+  const antes = texto.slice(0, m.index)
+  const inicioDaFrase = Math.max(antes.lastIndexOf('. '), antes.lastIndexOf('; '), antes.lastIndexOf('\n')) + 1
+  const arquivosDoInicio = arquivosDeTesteDoPlano(texto.slice(inicioDaFrase, m.index + m[0].indexOf(':')))
+  const depois: string[] = []
+  const fim = /(?:^|\.\s+|\n\s*)Depois\s*:\s*/.exec(corpo)
+  if (fim && corpo.slice(fim.index).includes('`')) {
+    depois.push(...corpo.slice(fim.index + fim[0].length).split(/;\s*/).map((c) => c.trim().replace(/[.;\s]+$/, '')).filter((c) => c.length > 3))
+    corpo = corpo.slice(0, fim.index)
+  }
+  const itens: CasoDoPlano[] = []
+  const acrescentar = (trecho: string, arquivos: readonly string[]): void => {
+    for (const caso of separarCasosDoTrecho(trecho)) itens.push({ caso, ...(arquivos[0] ? { arquivo: arquivos[0] } : {}), ...(arquivos.length > 1 ? { ou: arquivos.slice(1) } : {}) })
+  }
+  const UM_ARQUIVO = `${ARQUIVO_DE_CODIGO_NO_TEXTO}`
+  const abreSecao = new RegExp(`(?:^|[.;]\\s+|\\n\\s*(?:[-•]\\s+)?)((?:(?:os\\s+)?casos?(?:\\s+novos?)?\\s+(?:em|de|no|na)|em|no|na|teste\\s+novo(?:\\s+em)?)\\s+)(?=${UM_ARQUIVO})`, 'gi')
+  const comDoisPontos = new RegExp(`^(${UM_ARQUIVO}(?:\\s*(?:,|\\be\\b|\\bou\\b)\\s*${UM_ARQUIVO})*)\\s*(?:com\\s+os\\s+casos\\s*)?:\\s*`, 'i')
+  const comParentese = new RegExp(`^\\s*(?:[,;]\\s*|\\be\\s+)?(${UM_ARQUIVO})\\s*\\(`, 'i')
+  let arquivosAtuais: readonly string[] = arquivosDoInicio
+  let de = 0
+  for (const s of corpo.matchAll(abreSecao)) {
+    const aposAPalavra = s.index! + s[0].length
+    if (aposAPalavra < de) continue
+    const resto = corpo.slice(aposAPalavra)
+    const a = comDoisPontos.exec(resto)
+    const arquivosDoCabecalho = a ? arquivosDeTesteDoPlano(a[1]!) : []
+    if (a && arquivosDoCabecalho.length) {
+      acrescentar(corpo.slice(de, s.index!), arquivosAtuais)
+      arquivosAtuais = arquivosDoCabecalho
+      de = aposAPalavra + a[0].length
+      continue
+    }
+    // "Casos em X (o que prova), Y (o que prova)": um caso por arquivo.
+    const pares: CasoDoPlano[] = []
+    let p = aposAPalavra
+    for (;;) {
+      const par = comParentese.exec(corpo.slice(p))
+      if (!par) break
+      const abre = p + par[0].length - 1
+      const fecha = fimDoParentese(corpo, abre)
+      const arquivo = arquivosDeTesteDoPlano(par[1]!)[0]
+      if (fecha < 0 || !arquivo) break
+      const caso = corpo.slice(abre + 1, fecha).trim()
+      if (caso.length > 3) pares.push({ caso, arquivo })
+      p = fecha + 1
+    }
+    if (!pares.length) continue
+    acrescentar(corpo.slice(de, s.index!), arquivosAtuais)
+    itens.push(...pares)
+    // O que vier depois dos pares, até o próximo cabeçalho, o plano não disse onde mora: fica sem arquivo.
+    arquivosAtuais = []
+    de = p
+  }
+  acrescentar(corpo.slice(de), arquivosAtuais)
+  return { itens, depois }
 }
 
 const SEM_ACENTO = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
@@ -1596,6 +1693,57 @@ export function pontuarCoincidenciaDeCaso(doPlano: string, decidido: string): nu
   const comuns = [...a].filter((w) => b.has(w)).length
   const menor = Math.min(a.size, b.size)
   return menor > 0 && comuns >= 3 && comuns / menor >= 0.6 ? comuns / menor : 0
+}
+
+/**
+ * 17/11 (REIN, Web por base): o arquivo em que entra um caso HERDADO do plano. `doPlano` é o que o plano diz (arquivo do cabeçalho e os outros que
+ * ele cita junto); o plano costuma citar só o nome ("api/http.test.ts"), então o lugar é, nesta ordem: o arquivo que a decisão JÁ traz com esse
+ * nome (o principal ou um de `outros_casos`: o caminho que o techlead escreveu é o que vale); o único arquivo do repositório que termina nesse
+ * nome (`achar`). Sem nenhum dos dois, o caso fica no principal e `naoAchado` diz o nome que o plano citou. Os demais arquivos resolvidos vão em `ou`.
+ */
+export function arquivoDoCasoHerdado(
+  doPlano: Pick<CasoDoPlano, 'arquivo' | 'ou'> | undefined,
+  principal: string,
+  declarados: readonly string[],
+  achar: (nome: string) => string[]
+): { arquivo: string; ou: string[]; naoAchado?: string } {
+  const citados = [doPlano?.arquivo, ...(doPlano?.ou ?? [])].filter((x): x is string => !!x)
+  if (!citados.length) return { arquivo: principal, ou: [] }
+  const resolver = (nome: string): string | null => {
+    const naDecisao = [principal, ...declarados].find((d) => arquivoEstaNoPlano(d, [nome]))
+    if (naDecisao) return naDecisao
+    const noRepositorio = achar(nome)
+    return noRepositorio.length === 1 ? noRepositorio[0]! : null
+  }
+  const resolvidos = [...new Set(citados.map(resolver).filter((x): x is string => !!x))]
+  if (!resolvidos.length) return { arquivo: principal, ou: [], naoAchado: citados[0]! }
+  return { arquivo: resolvidos[0]!, ou: resolvidos.slice(1) }
+}
+
+/** `Repo/src/x.test.ts` numa fase do repositório `Repo` vira `src/x.test.ts`; fica como veio quando a fase não tem repositório ou quando existe a pasta `Repo/` dentro dele. */
+export function semPrefixoDoRepositorio(caminho: string, repositorio: string | undefined, pastaDoRepositorio: string | null): string {
+  const nome = (repositorio ?? '').trim()
+  if (!nome || !caminho.toLowerCase().startsWith(`${nome.toLowerCase()}/`)) return caminho
+  if (pastaDoRepositorio && existsSync(join(pastaDoRepositorio, nome))) return caminho
+  return caminho.slice(nome.length + 1)
+}
+
+/** Os arquivos do repositório (rastreados ou novos, fora os ignorados) cujo caminho é `nome` ou termina em `/nome`. Sem git, ou com erro: nenhum. */
+export function arquivosDoRepositorioComNome(pasta: string, nome: string): string[] {
+  const alvo = caminhoNormal(nome)
+  const base = alvo.split('/').pop() ?? ''
+  if (!base || /[*?[\]]/.test(base)) return []
+  try {
+    return execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', `*${nome.replace(/\\/g, '/').split('/').pop()}`], { cwd: pasta, encoding: 'utf8', timeout: 15_000, stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => {
+        const c = caminhoNormal(l)
+        return !!c && (c === alvo || c.endsWith(`/${alvo}`))
+      })
+  } catch {
+    return []
+  }
 }
 
 /**
@@ -2265,7 +2413,7 @@ export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: s
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${suiteInteira ? rodar : comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false, ou: undefined as string[] | undefined }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.ou?.length ? ` (ou em ${o.ou.map((a) => `\`${a}\``).join(', ')}: o plano cita os dois; escreva onde o caso já tem as peças montadas)` : ''}${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${suiteInteira ? rodar : comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     (decidido.validacaoDeServidor ? `\n\n**Validação do arquivo de servidor desta fase** (o techlead a decidiu; rode-a depois do teste e relate a saída): \`${decidido.validacaoDeServidor}\`` : '') +
@@ -2289,6 +2437,35 @@ export function fasesCitadasNoTexto(texto: string): number[] {
     for (const n of grupo.match(/\d+/g) ?? []) numeros.add(Number(n))
   }
   return [...numeros]
+}
+
+/** O que separa, no pedido do dev, a instrução do plano do texto que o techlead passou em `executar_fase.instrucao` no primeiro disparo. */
+export const ROTULO_DO_AJUSTE_DO_TECHLEAD = 'Ajuste do techlead para esta execução (no que divergir do texto acima, vale o ajuste):'
+
+/** A instrução manda o dev ao plano ("como o plano manda", "conforme o plano", "o item 3 do plano")? O dev não tem o plano: só o que vai no pedido. */
+export function instrucaoApontaParaOPlano(instrucao: string): boolean {
+  return (
+    /\b(?:como|conforme|segundo|igual\s+a?o?|seguindo|siga)\s+(?:est[aá]\s+n)?o\s+plano\b/i.test(instrucao) ||
+    /\bo\s+plano\s+(?:manda|pede|define|diz|descreve|lista|aprovado)\b/i.test(instrucao) ||
+    /\b(?:instru[cç][aã]o|passos?|itens?|item|casos?)\s+(?:\d+\s+)?d[oa]\s+plano\b/i.test(instrucao)
+  )
+}
+
+/**
+ * 17/11 (REIN, Web por base, fase 2): o techlead abriu a fase com `instrucao: "Faça a fase 2 como o plano manda. Testes: …"`. A `instrucao`
+ * SUBSTITUÍA a do plano (`instrucao ?? fase.instrucao`), o dev não tem o plano e fez a fase só com a parte dos testes: três dos quatro achados
+ * do review final e uma fase de correção vieram daí. No PRIMEIRO disparo de uma fase o texto do techlead é um AJUSTE ao plano, nunca o
+ * substituto: o dev recebe a instrução do plano e, depois dela, o ajuste, com a regra de que o ajuste vale no que divergir. Fica de fora o
+ * ajuste que já traz o plano (o techlead o copiou). Na reexecução vale o que valia (o texto novo substitui; `blocoJaDecididoParaODev` devolve
+ * o plano quando o texto é complemento ou aponta para ele). Pura.
+ */
+export function instrucaoDoPrimeiroDisparo(doPlano: string, doTechlead: string | undefined): { instrucao: string; comOPlano: boolean } {
+  const plano = (doPlano ?? '').trim()
+  const ajuste = (doTechlead ?? '').trim()
+  if (!ajuste) return { instrucao: doPlano, comOPlano: false }
+  const compacta = (t: string): string => t.replace(/\s+/g, ' ').trim()
+  if (!plano || compacta(ajuste).includes(compacta(plano).slice(0, 160))) return { instrucao: ajuste, comOPlano: false }
+  return { instrucao: `${plano}\n\n${ROTULO_DO_AJUSTE_DO_TECHLEAD}\n${ajuste}`, comOPlano: true }
 }
 
 /**
@@ -2315,7 +2492,8 @@ export function blocoJaDecididoParaODev(
   const compacta = (t: string): string => t.replace(/\s+/g, ' ').trim()
   // Só o COMPLEMENTO ("corrija: …", "escreva também: …", o que julgar_fase manda) tira o plano do pedido sem querer. A instrução inteira nova (depois de
   // uma triagem, por exemplo) é decisão posterior ao plano: repetir o plano ao lado dela a contradiria.
-  const ehComplemento = /^\s*(corrija|corrigir|escreva também|ajuste|complemento)\b/i.test(instrucaoEnviada)
+  // 17/11 (REIN, Web por base): a instrução que MANDA o dev ao plano ("faça a fase como o plano manda") também precisa dele ao lado: o dev não o tem.
+  const ehComplemento = /^\s*(corrija|corrigir|escreva também|ajuste|complemento)\b/i.test(instrucaoEnviada) || instrucaoApontaParaOPlano(instrucaoEnviada)
   const levaOPlano = !plano || !ehComplemento || compacta(instrucaoEnviada).includes(compacta(plano).slice(0, 160))
   if (!linhas.length && levaOPlano) return ''
   return (
@@ -2542,7 +2720,7 @@ export function decidirTeste(
   )
   if (problema) problemas.push(problema)
   // O plano pediu mais casos do que a decisão traz: cada um vira outros_casos, ou o porquê de ficar fora vai em casos_fora.
-  const { casos: pedidos, conferencias: conferenciasDoPlano } = lerCasosDoPlano(fase.teste)
+  const { casos: pedidos, conferencias: conferenciasDoPlano, comArquivo: pedidosComArquivo } = lerCasosDoPlano(fase.teste)
   const decididos = 1 + (args.outros_casos?.length ?? 0)
   // 11/11 (7.4 da REIN): "casos_fora: nenhum: o dev escreve todos os casos do campo teste" passou pela trava acima com UM caso
   // decidido — e o dev recebeu "escreva SÓ este caso", parou em dúvida nas fases 1, 2 e 5 e a triagem abriu uma fase só de testes.
@@ -2553,7 +2731,12 @@ export function decidirTeste(
   const escreve = args.situacao === 'novo' || args.situacao === 'estendido'
   const tiraAlgum = !!args.casos_fora?.trim() && !casosForaDizNenhum(args.casos_fora)
   let herdados: string[] = []
-  if (escreve && pedidos.length > decididos && !tiraAlgum) {
+  /** 17/11: o arquivo em que o plano põe cada caso herdado (a chave é o texto herdado). */
+  const lugarNoPlano = new Map<string, CasoDoPlano>()
+  // 17/11 (REIN, Web por base, fase 1 reaberta por um recado do Jean): a fase que JÁ passou e foi reaberta tem os casos do plano escritos; a decisão
+  // nova é só a do que a reabertura pede. Herdar a lista do plano punha os sete casos antigos (e as conferências) no arquivo do teste novo.
+  const reaberta = (fase.reaberturas?.length ?? 0) > 0
+  if (escreve && pedidos.length > decididos && !tiraAlgum && !reaberta) {
     // Por CONTEÚDO (não por posição: decidir o 3º caso do plano não pode sumir com o 1º e duplicar o 3º): herda todo caso do plano que não coincide com um
     // já decidido (texto sem caixa, acento nem pontuação; igual ou um contém o outro). Na dúvida herda: duplicata é inofensiva, caso perdido não.
     // 17/11: a comparação é por coincidência de texto OU de trechos entre crases OU de palavras (`pontuarCoincidenciaDeCaso`), um decidido para um caso do
@@ -2561,6 +2744,10 @@ export function decidirTeste(
     const jaDecididos = [args.caso, ...(args.outros_casos ?? []).map(textoDoOutroCaso)].filter((c) => !!SEM_ACENTO(c))
     const semPar = casosDoPlanoSemPar(pedidos, jaDecididos)
     herdados = semPar.map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
+    semPar.forEach((c, i) => {
+      const doPlano = pedidosComArquivo.find((x) => x.caso === c)
+      if (doPlano?.arquivo && !lugarNoPlano.has(herdados[i]!)) lugarNoPlano.set(herdados[i]!, doPlano)
+    })
     // 17/11: a decisão traz quase todos os casos do plano (no máximo 1 a menos) e mesmo assim sobram vários "sem par": o techlead parafraseou além do
     // que a comparação alcança. Somar esses "faltantes" aos trazidos estourava o teto com uma conta que não faz sentido ("pede 13, traz 12, herdar 12
     // passaria de 15"). Aí a recusa nomeia os casos não reconhecidos e pede o que resolve: casos_fora ou o texto do caso corrigido.
@@ -2579,7 +2766,10 @@ export function decidirTeste(
       herdados = []
     }
   }
-  const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  // 17/11 (REIN, Web por base): o techlead escreveu "Ctrle7Web/src/componentes/X.test.ts" numa fase do repositório Ctrle7Web. O caminho é relativo ao
+  // repositório da fase: o nome dele na frente sai (a menos que exista mesmo uma pasta com esse nome lá dentro).
+  const semORepositorio = (caminho: string): string => semPrefixoDoRepositorio(caminho, fase.repositorio, ganchos.pastaDaFase(fase))
+  const arquivo = semORepositorio(args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, ''))
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
     return recusaDaDecisao(problemas, `"arquivo" precisa ser um caminho RELATIVO ao repositório da fase (ex.: tests/Feature/OsPendenciaTest.php), sem "..": veio "${args.arquivo}".`)
   }
@@ -2653,19 +2843,19 @@ export function decidirTeste(
   }
   // BM: os outros casos da mesma fase. Só caso a ESCREVER (novo/estendido): "ja-coberto" já roda o que existe, e sem corredor
   // não há caso. Arquivo de cada um passa pelas mesmas regras do principal (relativo, de teste, existente quando não é o principal).
-  const outros: { arquivo: string; caso: string; emCasoExistente?: boolean }[] = []
+  const outros: { arquivo: string; caso: string; emCasoExistente?: boolean; ou?: string[] }[] = []
   for (const [i, o] of (args.outros_casos ?? []).entries()) {
     if (args.situacao !== 'novo' && args.situacao !== 'estendido') { problemas.push(args.situacao === 'migra-testes' ? '"outros_casos" não existe em "migra-testes": não há caso novo a listar; o que a fase muda vai na instrução e o que prova vai em "comando".' : `"outros_casos" é só para novo/estendido (casos a escrever); em "${args.situacao}" decida um caso só.`); continue }
     const caso = o.caso.trim()
     const problemaDoCaso = ctx.validarTetos({ caso }, { caso: [1, TETOS_DOS_AGENTES.casoDoTeste, 'diga o nome do caso.', 'o nome do caso, não a descrição dele.'] })
     if (problemaDoCaso) { problemas.push(`outros_casos[${i}]: ${problemaDoCaso}`); continue }
     // 16/11 (rodada 8, item 2): `em_caso_existente` é o arquivo do teste que já existe e ganha a asserção; vale como o "arquivo" do caso.
-    const emExistente = o.em_caso_existente?.trim().replace(/\\/g, '/').replace(/^\.\//, '') || undefined
-    if (emExistente && o.arquivo?.trim() && o.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '') !== emExistente) {
+    const emExistente = semORepositorio(o.em_caso_existente?.trim().replace(/\\/g, '/').replace(/^\.\//, '') ?? '') || undefined
+    if (emExistente && o.arquivo?.trim() && semORepositorio(o.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')) !== emExistente) {
       problemas.push(`outros_casos[${i}]: "arquivo" (\`${o.arquivo.trim()}\`) e "em_caso_existente" (\`${emExistente}\`) divergem: com em_caso_existente o arquivo é ele; tire o "arquivo".`)
       continue
     }
-    const arq = (emExistente || o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
+    const arq = semORepositorio((emExistente || o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, ''))
     if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) { problemas.push(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`); continue }
     if (!ehArquivoDeTeste(arq)) { problemas.push(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`); continue }
     // 17/11 (fase 3 da REIN): a instrução do plano pedia DOIS arquivos de teste novos e a decisão só podia declarar um (o resto "não existe no repositório"): o techlead
@@ -2678,16 +2868,22 @@ export function decidirTeste(
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso, ...(emExistente ? { emCasoExistente: true } : {}) })
   }
-  // D4: os herdados vão no arquivo principal da decisão (o plano não diz outro), sem repetir um caso já listado.
+  // D4: os herdados entram sem repetir um caso já listado. 17/11 (REIN, Web por base): cada um no arquivo em que o PLANO o põe ("Em api/http.test.ts: …"),
+  // e não mais todos no arquivo principal da decisão; sem arquivo no plano, ou com um que não achei, fica no principal (e a resposta diz qual não achei).
+  const semLugarNoRepositorio = new Map<string, number>()
   for (const caso of herdados) {
-    if (caso !== casoLimpo && !outros.some((o) => o.caso === caso)) outros.push({ arquivo, caso })
+    if (caso === casoLimpo || outros.some((o) => o.caso === caso)) continue
+    const lugar = arquivoDoCasoHerdado(lugarNoPlano.get(caso), arquivo, outros.map((o) => o.arquivo), (nome) => arquivosDoRepositorioComNome(pasta, nome))
+    outros.push({ arquivo: lugar.arquivo, caso, ...(lugar.ou.length ? { ou: lugar.ou } : {}) })
+    if (lugar.naoAchado) semLugarNoRepositorio.set(lugar.naoAchado, (semLugarNoRepositorio.get(lugar.naoAchado) ?? 0) + 1)
   }
   // 15/11 (avaliação de 14/11, 4.1): o plano cita os arquivos de teste da fase e o techlead decidiu outro (A2: ClienteLegadoCtrleTest.php contra os
   // dois do plano; A3: useEnderecoDoCliente.test.ts contra useEdicaoComercial.test.ts) — dúvida do dev, teste com contador simulado, [corrige] e
   // uma fase a mais. Arquivo fora do plano só passa com o porquê (`fora_do_plano`), que vai ao diário e ao dev.
   const doPlano = ehSituacaoSemCorredor(args.situacao) || args.situacao === 'migra-testes' ? [] : arquivosDeTesteDoPlano(fase.teste)
   const foraDoPlano = doPlano.length ? [...new Set([arquivo, ...outros.map((o) => o.arquivo)])].filter((f) => !arquivoEstaNoPlano(f, doPlano)) : []
-  const motivoForaDoPlano = args.fora_do_plano?.trim() ?? ''
+  // Na fase reaberta o arquivo fora do plano não pede `fora_do_plano`: o porquê é o motivo da reabertura, que vai ao dev no lugar dele.
+  const motivoForaDoPlano = args.fora_do_plano?.trim() || (reaberta && foraDoPlano.length ? `fase reaberta: ${fase.reaberturas![fase.reaberturas!.length - 1]!.motivo.replace(/\s+/g, ' ').trim()}` : '')
   if (foraDoPlano.length && motivoForaDoPlano.length < 12) {
     problemas.push(
       `o plano da fase ${args.numero} cita ${doPlano.length === 1 ? 'o arquivo de teste' : 'os arquivos de teste'} ${doPlano.map((f) => `\`${f}\``).join(', ')} e a decisão traz ${foraDoPlano.map((f) => `\`${f}\``).join(', ')}. ` +
@@ -2733,10 +2929,16 @@ export function decidirTeste(
     avisoDaEvidenciaSemCasoNoTesteDecidido(a, fase, { caso: args.caso, outros, redundancia: args.redundancia, situacao: args.situacao }),
     semProvaDeclarada ? `Declarado sem prova executada (${semProvaDeclarada.slice(0, 160)}): entra na lista do cartão de merge, com o seu nome.` : '',
     herdados.length
-      ? `Herdei ${herdados.length} ${herdados.length === 1 ? 'caso' : 'casos'} do plano que a decisão não trazia (agora em outros_casos): ${herdados.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. Para tirar algum, decida de novo com "casos_fora" dizendo quais e por quê.`
+      ? `Herdei ${herdados.length} ${herdados.length === 1 ? 'caso' : 'casos'} do plano que a decisão não trazia (agora em outros_casos, cada um no arquivo em que o plano o põe): ${herdados.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}${outros.find((o) => o.caso === c && o.arquivo !== arquivo) ? ` → \`${outros.find((o) => o.caso === c)!.arquivo}\`` : ''}`).join('; ')}. Para tirar algum, decida de novo com "casos_fora" dizendo quais e por quê.`
+      : '',
+    semLugarNoRepositorio.size
+      ? `O plano põe ${[...semLugarNoRepositorio].map(([nome, n]) => `${n} ${n === 1 ? 'caso' : 'casos'} em \`${nome}\``).join(' e ')}, que não achei no repositório (arquivo novo, ou mais de um com esse nome): ${semLugarNoRepositorio.size === 1 ? 'ficou' : 'ficaram'} em \`${arquivo}\`. Se o lugar é outro, decida de novo com esses casos em outros_casos, cada um com o seu "arquivo".`
+      : '',
+    reaberta && escreve && pedidos.length > decididos
+      ? `Fase reaberta: não herdei os ${pedidos.length} casos do campo "teste" do plano (foram escritos quando a fase passou); a decisão vale só para o que a reabertura pede.`
       : '',
     // 17/11: a conferência listada em "Casos:" não é herdada nem contada (ver `lerCasosDoPlano`); a resposta diz o que ficou de fora, para o techlead não achar que perdeu caso.
-    escreve && conferenciasDoPlano.length
+    escreve && !reaberta && conferenciasDoPlano.length
       ? `Não herdei ${conferenciasDoPlano.length} ${conferenciasDoPlano.length === 1 ? 'item' : 'itens'} do campo "teste" do plano que ${conferenciasDoPlano.length === 1 ? 'é conferência' : 'são conferência'}, não caso de teste: ${conferenciasDoPlano.map((c) => `"${c.replace(/\s+/g, ' ').slice(0, 70)}"`).join('; ')}.`
       : '',
     foraDoPlano.length ? `Arquivo fora do que o plano cita (${foraDoPlano.map((f) => `\`${f}\``).join(', ')}): "${motivoForaDoPlano.slice(0, 200)}" — o motivo vai ao dev e ao diário.` : '',

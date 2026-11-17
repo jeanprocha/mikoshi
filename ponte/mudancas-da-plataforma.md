@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 14:23
+Todos: `python3 - <<'EOF'` (e `node`, `php`, `ruby`) não tem mais o código lido como shell: texto como `/ctrle7/<base>/` deixou de ser "fora da pasta"; caminho de sistema no código (`/etc`, `/var`, `/tmp`) segue conferido. `import\.meta\.env` num padrão de busca não é o `.env`. O cru aceita `git branch` para listar (`--show-current`, `-a`, `--list`). `simular_guarda` aceita `repositorio: "projeto"`.
+
+## 2026-11-17 14:22
+Arquiteta: fase que cita `/var/www/…` como conteúdo (valor de diretiva, ponto de montagem de contêiner) passa com "nada de servidor" na instrução; `git` na pasta publicada segue sendo fase de ambiente. No `concluir_atividade`, o arquivo de `docs/` que o agente de documentação não escreve (uma `.conf`) aparece como "decidido e NÃO escrito": escreva-o com `documentar` antes do merge.
+
+## 2026-11-17 14:21
+Techlead: no primeiro `executar_fase` de uma fase, a sua `instrucao` vai ao dev DEPOIS da do plano, como ajuste (não a substitui mais); na reexecução ela substitui, e o dev não tem o plano. `decidir_teste`: o caso herdado entra no arquivo em que o plano o põe ("Em api/http.test.ts: …"), o que vem depois de "Depois:" (lint, build, grep) não é caso, e fase reaberta não herda nem pede `fora_do_plano`.
+
 ## 2026-11-17 13:53
 Arquiteta: o "sem merge" escrito no pedido vale também no plural ("os cartões de merge serão recusados"); com ele, `concluir_atividade` com `sem_producao_motivo` vai direto ao cartão de conclusão. Custo: a perna que retoma uma sessão (o fechamento depois do plano, o techlead na correção) não soma mais o gasto da perna anterior; o custo por papel da atividade de 17/11 à tarde (Web e nginx por base) saiu a mais por isso.
 

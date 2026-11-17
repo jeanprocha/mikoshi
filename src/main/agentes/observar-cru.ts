@@ -29,6 +29,22 @@ const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 
  */
 const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref', 'merge-base', 'rev-list', 'ls-tree', 'describe', 'count-objects', 'check-ignore'])
 
+/**
+ * `git branch` no modo cru: só as formas que listam. Sem argumento, ou só com opções de listagem (`--show-current`, `-a`, `-r`, `-v`, `-vv`,
+ * `--format=`, `--sort=`, `--no-color`); argumento que não é opção (um padrão, um commit) só junto de `--list`/`-l`, `--contains`,
+ * `--no-contains`, `--merged`, `--no-merged` ou `--points-at` — sem um deles, `git branch nome` CRIA a branch. `null` = pode.
+ */
+const OPCAO_DE_LISTAGEM_DO_BRANCH = /^(?:--show-current|-a|--all|-r|--remotes|-v|-vv|--verbose|--list|-l|--no-color|--color(?:=\w+)?|--no-column|--column(?:=[\w,]+)?|--format=.*|--sort=.*|--abbrev(?:=\d+)?|--no-abbrev|--ignore-case|-i|--contains|--no-contains|--merged|--no-merged|--points-at)$/
+const BRANCH_QUE_ACEITA_ARGUMENTO = new Set(['--list', '-l', '--contains', '--no-contains', '--merged', '--no-merged', '--points-at'])
+export function recusaDoGitBranchNoCru(resto: readonly string[]): string | null {
+  const opcoes = resto.filter((a) => a.startsWith('-'))
+  const outros = resto.filter((a) => !a.startsWith('-'))
+  const fora = opcoes.find((a) => !OPCAO_DE_LISTAGEM_DO_BRANCH.test(a))
+  if (fora) return `git branch ${fora} não é leitura: no cru o git branch só lista (--show-current, -a, -r, -v, --list <padrão>, --contains, --merged)`
+  if (outros.length && !opcoes.some((a) => BRANCH_QUE_ACEITA_ARGUMENTO.has(a))) return `git branch ${outros[0]} criaria a branch: no cru o git branch só lista (para filtrar por nome, git branch --list '${outros[0]}')`
+  return null
+}
+
 /** Uma parte do script do `sed -n`: endereço (número, `$` ou /regex/), opcionalmente `,endereço`, e só o comando `p`. */
 const PARTE_DE_SED = /^\s*(?:\d+|\$|\/[^/]+\/)(?:\s*,\s*(?:\d+|\$|\/[^/]+\/))?\s*p\s*$/
 
@@ -116,7 +132,12 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
     if (seg.nome === 'git') {
       const g = subcomandoDoGit(args)
       if (g.erro) return g.erro
-      if (!g.sub || !GIT_DE_LEITURA.has(g.sub)) return `git ${g.sub ?? ''} não está na lista do cru (${[...GIT_DE_LEITURA].join(', ')})`
+      // 17/11 (REIN, Web e nginx por base): `git branch --show-current` foi recusado ("git branch não está na lista") e a Arquiteta ficou sem saber
+      // em que branch o clone estava. `branch` entra só nas formas que LISTAM; criar, apagar, renomear e mudar o upstream seguem fora.
+      if (g.sub === 'branch') {
+        const recusa = recusaDoGitBranchNoCru(g.resto)
+        if (recusa) return recusa
+      } else if (!g.sub || !GIT_DE_LEITURA.has(g.sub)) return `git ${g.sub ?? ''} não está na lista do cru (${[...GIT_DE_LEITURA].join(', ')}, branch só para listar)`
       if (g.resto.some((a) => /^--output\b|^--ext-diff\b|^--open-files-in-pager\b|^-O/.test(a))) return 'git sem --output, --ext-diff nem -O (gravam ou executam)'
     }
   }

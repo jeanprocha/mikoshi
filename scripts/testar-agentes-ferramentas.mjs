@@ -4555,6 +4555,74 @@ console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases 
   }
 }
 
+// =====================================================================================================================
+// 17/11 (lote 3, acompanhamento da atividade "Web e nginx por base" da REIN): a `instrucao` do techlead no primeiro disparo não
+// substitui a do plano; os casos herdados do plano entram no arquivo em que o plano os põe e as conferências de depois de "Depois:"
+// não entram; a fase reaberta não herda a lista do plano nem pede `fora_do_plano`.
+// =====================================================================================================================
+{
+  console.log('\n(17/11 lote 3) instrução do plano com o ajuste do techlead, herança dos casos por arquivo e fase reaberta')
+  const LM = await laboratorio()
+  try {
+    mkdirSync(join(LM.proj, 'src', 'util'), { recursive: true })
+    mkdirSync(join(LM.proj, 'src', 'api'), { recursive: true })
+    writeFileSync(join(LM.proj, 'src', 'util', 'sessao.test.mjs'), '// casos de sessão\n', 'utf8')
+    writeFileSync(join(LM.proj, 'src', 'api', 'http.test.mjs'), '// casos de http\n', 'utf8')
+    git(LM.proj, 'add', '-A')
+    git(LM.proj, 'commit', '-q', '-m', 'testes da área')
+    const TESTE_POR_ARQUIVO =
+      'Casos em src/util/sessao.test.mjs: guarda o token por base; limpar numa base não apaga a outra. Em api/http.test.mjs: sem token o pedido sai sem Authorization. Em Novo.test.mjs: mostra o 401. Depois: `node testar.mjs` sem falha; `grep -rl x dist/` sem saída. Passou: verde.'
+    LM.papel({ papel: 'po' })
+    await LM.chamar('iniciar_atividade', { titulo: 'Casos por arquivo e ajuste do techlead', objetivo: 'mostrar a versão do web e da api', tipo: 'desenvolvimento', porte: 'medio' })
+    await LM.chamar('registrar_atividade', { secao: 'SPEC', texto: SPEC })
+    await LM.chamar('aprovar_spec', { ...SPEC_OK, criterios_prova: [{ id: 'C1', provaPor: 'codigo' }, { id: 'C2', provaPor: 'codigo' }, { id: 'C3', provaPor: 'codigo' }] })
+    LM.papel({ papel: 'arquiteta', momento: 'plano' })
+    const definidas = await LM.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C1'], comoProvar: undefined, teste: TESTE_POR_ARQUIVO }), fase(2, { atende: ['C2'], comoProvar: undefined })], ...PLANO_BASE })
+    ok('(setup) plano com o campo "teste" por arquivo aceito', !definidas.erro, definidas.texto)
+    const aprovadoM = await LM.chamar('aprovar_plano', { resumo: 'Duas fases; a primeira tem casos em três arquivos de teste.', decisoes: 'nada' })
+    ok('(setup) plano aprovado', aprovadoM.includes('O Jean aprovou') && LM.ativ().estado === 'executando', aprovadoM)
+    LM.papel({ papel: 'techlead' })
+    LM.decidirSozinho(false)
+    const m1 = () => LM.ativ().fases.find((f) => f.numero === 1)
+    const planoDaFase1 = m1().instrucao
+
+    // (herança) um caso decidido; os outros três do plano entram sozinhos, cada um no arquivo do plano.
+    const dec = await LM.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'src/util/sessao.test.mjs', caso: 'guarda o token por base', situacao: 'estendido', redundancia: 'os casos de sessão usam uma chave só; nenhum troca a base' })
+    const outros = m1().testeDecidido?.outros ?? []
+    ok('(herança) a decisão com um caso é aceita e herda os três que faltam do plano', !dec.erro && outros.length === 3 && dec.texto.includes('Herdei 3 casos'), dec.texto)
+    ok('(herança) o caso do mesmo arquivo fica no arquivo principal', outros.some((o) => o.caso === 'limpar numa base não apaga a outra' && o.arquivo === 'src/util/sessao.test.mjs'), JSON.stringify(outros))
+    ok('(herança) o caso de "Em api/http.test.mjs:" vai para o arquivo do repositório com esse nome, e a resposta diz onde', outros.some((o) => o.caso === 'sem token o pedido sai sem Authorization' && o.arquivo === 'src/api/http.test.mjs') && dec.texto.includes('→ `src/api/http.test.mjs`'), `${JSON.stringify(outros)}\n${dec.texto}`)
+    ok('(herança) o caso de um arquivo que não existe fica no principal, e a resposta diz qual nome não achou e o que fazer', outros.some((o) => o.caso === 'mostra o 401' && o.arquivo === 'src/util/sessao.test.mjs') && dec.texto.includes('`Novo.test.mjs`, que não achei no repositório') && dec.texto.includes('outros_casos'), dec.texto)
+    ok('(herança) as conferências de depois de "Depois:" não viram caso, e a resposta diz que ficaram de fora', !outros.some((o) => /node testar|grep -rl/.test(o.caso)) && dec.texto.includes('Não herdei 2 itens') && dec.texto.includes('conferência'), dec.texto)
+
+    // (ajuste) o primeiro disparo com `instrucao`: o dev recebe o plano e, depois, o ajuste.
+    const ajuste = 'Faça a fase 1 como o plano manda. Rode só os arquivos de teste que tocar.'
+    const k1 = await LM.chamar('executar_fase', { numero: 1, instrucao: ajuste })
+    const pedido1 = LM.execucoes().filter((e) => Number(e.n) === 1).at(-1)?.pedido ?? ''
+    ok('(ajuste) o pedido do dev traz a instrução do PLANO, o rótulo do ajuste e o texto do techlead, nessa ordem', pedido1.includes(planoDaFase1) && pedido1.indexOf(planoDaFase1) < pedido1.indexOf('Ajuste do techlead para esta execução') && pedido1.indexOf('Ajuste do techlead para esta execução') < pedido1.indexOf(ajuste), pedido1.slice(0, 900))
+    ok('(ajuste) a resposta ao techlead diz que o plano foi junto', k1.startsWith('O dev recebeu a instrução do PLANO'), k1.slice(0, 300))
+    ok('(ajuste) a instrução do plano fica guardada na fase', m1().instrucaoDoPlano === planoDaFase1 && m1().instrucao.includes(ajuste), JSON.stringify({ instrucao: m1().instrucao, doPlano: m1().instrucaoDoPlano }))
+    ok('(ajuste) o bloco do teste do dev lista cada caso no seu arquivo', pedido1.includes('`sem token o pedido sai sem Authorization` em `src/api/http.test.mjs`') && pedido1.includes('`limpar numa base não apaga a outra` em `src/util/sessao.test.mjs`'), pedido1.slice(-2200))
+    const j1 = await LM.chamarCompleto('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    ok('(ajuste) a fase fecha', !j1.erro && m1().estado === 'ok', j1.texto)
+
+    // (reaberta) a fase volta por um pedido do Jean: a decisão nova é só a do que a reabertura pede.
+    LM.papel({ papel: 'arquiteta', momento: 'triagem' })
+    const reaberta = await LM.chamarCompleto('reabrir_fase', { numero: 1, motivo: 'O Jean pediu, depois da fase: a regra do proxy ganha função própria (proxy.mjs) para ser testada.' })
+    ok('(reaberta) a fase 1 volta a pendente com a reabertura registrada', !reaberta.erro && m1().estado === 'pendente' && (m1().reaberturas ?? []).length === 1, reaberta.texto)
+    LM.papel({ papel: 'techlead' })
+    const dec2 = await LM.chamarCompleto('decidir_teste', { numero: 1, arquivo: 'src/util/proxy.test.mjs', caso: 'o caminho com base passa intacto', situacao: 'novo', redundancia: 'nenhum teste cobre a regra do proxy; os de sessão e http não passam por ela' })
+    ok('(reaberta) arquivo fora do plano é aceito SEM fora_do_plano, e o motivo da reabertura vira o porquê que vai ao dev', !dec2.erro && (m1().testeDecidido?.foraDoPlano ?? '').startsWith('fase reaberta: O Jean pediu'), `${dec2.texto}\n${JSON.stringify(m1().testeDecidido)}`)
+    ok('(reaberta) nenhum caso do plano é herdado, e a resposta diz por quê', (m1().testeDecidido?.outros ?? []).length === 0 && dec2.texto.includes('Fase reaberta: não herdei') && !dec2.texto.includes('Herdei'), dec2.texto)
+    const correcao = 'CORREÇÃO (fase já feita; só isto): extraia a regra do proxy para `proxy.mjs`.'
+    await LM.chamar('executar_fase', { numero: 1, instrucao: correcao })
+    const pedido2 = LM.execucoes().filter((e) => Number(e.n) === 1).at(-1)?.pedido ?? ''
+    ok('(reaberta) na reexecução a instrução nova SUBSTITUI: o pedido não repete o plano nem leva o rótulo do ajuste', pedido2.includes(correcao) && !pedido2.includes(planoDaFase1) && !pedido2.includes('Ajuste do techlead para esta execução'), pedido2.slice(0, 900))
+  } finally {
+    LM.limpar()
+  }
+}
+
 // o laboratório principal (L) é limpo aqui, depois de todas as verificações que dependiam dele
 
 L.limpar()

@@ -494,6 +494,17 @@ function varrer(texto: string): { itens: Item[]; substituicoes: Substituicao[] }
           i = corpo.depoisDoDelimitador - 1
           continue
         }
+        // 17/11: o corpo que é código de outra linguagem também é pulado; os caminhos de sistema que ele cita entram como argumentos.
+        const codigo = corpoDeHeredocSoDado(texto, i + 1, itens, true)
+        if (codigo) {
+          flush()
+          pulos.push([codigo.inicio, codigo.fim])
+          itens.push({ t: 'redir', op, alvo: null })
+          itens.push({ t: 'palavra', v: codigo.delimitador })
+          for (const caminho of caminhosNoCodigoDeOutraLinguagem(texto.slice(codigo.inicio, codigo.fim))) itens.push({ t: 'palavra', v: caminho })
+          i = codigo.depoisDoDelimitador - 1
+          continue
+        }
       }
       itens.push({ t: 'redir', op, alvo: null })
       continue
@@ -543,7 +554,9 @@ function ehCommitComMensagemDaEntrada(comando: string, palavras: string[]): bool
 function corpoDeHeredocSoDado(
   texto: string,
   posDepoisDoOperador: number,
-  itens: Item[]
+  itens: Item[],
+  /** 17/11: `true` procura o corpo que é CÓDIGO DE OUTRA LINGUAGEM (`python3 - <<'EOF'`), não o que é só dado. Ver `caminhosNoCodigoDeOutraLinguagem`. */
+  deInterprete = false
 ): { delimitador: string; depoisDoDelimitador: number; inicio: number; fim: number } | null {
   // As palavras do trecho desde o último separador, sem os alvos de redirecionamento e sem as atribuições do começo.
   const palavras: string[] = []
@@ -558,7 +571,7 @@ function corpoDeHeredocSoDado(
     if (it.t === 'palavra' && (palavras.length || !/^[A-Za-z_]\w*=/.test(it.v))) palavras.push(it.v)
   }
   const comando = (palavras[0] ?? '').replace(/^.*\//, '')
-  if (!HEREDOC_SO_DADO.has(comando) && !ehCommitComMensagemDaEntrada(comando, palavras)) return null
+  if (deInterprete ? !HEREDOC_DE_INTERPRETE.test(comando) : !HEREDOC_SO_DADO.has(comando) && !ehCommitComMensagemDaEntrada(comando, palavras)) return null
 
   let p = posDepoisDoOperador
   const tira = texto[p] === '-'
@@ -601,8 +614,27 @@ function corpoDeHeredocSoDado(
     linhaIni = nl + 1
   }
   const corpo = texto.slice(inicio, fim)
-  if (!citado && /\$\(|`/.test(corpo)) return null
+  // O código de outra linguagem só é pulado com o delimitador entre aspas: sem elas o shell expande `$(…)`, `$X` e crase dentro dele.
+  if (deInterprete ? !citado : /\$\(|`/.test(corpo)) return null
   return { delimitador, depoisDoDelimitador: p, inicio, fim }
+}
+
+/**
+ * 17/11 (REIN, Web e nginx por base): `python3 - <<'EOF' … EOF` (e `node`, `php`, `ruby`) recebe CÓDIGO DE OUTRA LINGUAGEM. Varrido como shell,
+ * um comentário de JavaScript dentro de uma string (o texto entre barra-asterisco) e o texto `/ctrle7/<base>/<versão>/` viravam "caminho fora
+ * da pasta de trabalho": três negações ao dev numa atividade, cada uma com uma volta para refazer o comando. O corpo não é shell: nenhuma linha
+ * dele é comando, e a varredura de shell também não via o que o código faz (`subprocess.run([...])`).
+ *
+ * O corpo é pulado e, no lugar, entram como ARGUMENTOS do interpretador os caminhos de sistema que o código cita: `~/…` e o que começa por uma
+ * pasta de raiz conhecida (`/etc`, `/var`, `/home`, `/tmp`, `/usr`…). Eles seguem julgados por todas as regras de caminho (o chão, a
+ * plataforma, os repositórios). Fica de fora o que é endereço de site ou de rota (`/ctrle7/…`, `/api/v1/…`): não é lugar no disco desta
+ * máquina. `perl` continua varrido como shell (crase nele executa comando), e `bash`/`sh`/`ssh` também: o corpo deles É shell.
+ */
+const HEREDOC_DE_INTERPRETE = /^(?:python[\d.]*|node|nodejs|php[\d.]*|ruby)$/
+const RAIZES_DE_SISTEMA = 'etc|var|usr|home|root|tmp|opt|srv|bin|sbin|lib|lib32|lib64|boot|dev|proc|sys|mnt|media|run|snap|data|Users|Volumes|private'
+const CAMINHO_DE_SISTEMA_NO_CODIGO = new RegExp(`(?<![\\w/.~-])(?:~|/(?:${RAIZES_DE_SISTEMA}))(?:/[^\\s'"\`()<>,;:|*?\\[\\]{}\\\\]*)?(?![\\w-])`, 'g')
+export function caminhosNoCodigoDeOutraLinguagem(codigo: string): string[] {
+  return [...new Set([...codigo.matchAll(CAMINHO_DE_SISTEMA_NO_CODIGO)].map((m) => m[0]))]
 }
 
 /** Acha o `)` que fecha o `(` da posição dada, respeitando aninhamento, aspas e (14/11, E3) a barra que escapa — `\"` não fecha aspas. */
