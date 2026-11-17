@@ -357,5 +357,125 @@ console.log('\n(C9) o contêiner do comando cortado/cancelado morre junto (cidfi
   ok('C9.21: comando sem docker run roda como antes', r.codigo === 0 && r.saida.includes('42') && mortos.length === 0)
 }
 
+console.log('\n(C10) o cartão do merge nunca abre sem a suíte medida sobre o código final (atividade real da REIN, 17/11)')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta-c10.mjs')
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c10.mjs')
+  // As horas são as da atividade real: review 06:07:32, suíte do review cancelada às 06:08:08 pela fase 4 (correção, de código), fase 4 fechou 06:09:18.
+  const fase = (numero, concluidaEmIso, extra = {}) => ({ numero, repositorio: 'Ctrle7Api', estado: 'ok', concluidaEmIso, arquivosTocados: ['Ctrle7Api/app/Services/Os/CriarOs.php'], ...extra })
+  const fases = [fase(1, '2026-11-17T05:35:03.576Z'), fase(2, '2026-11-17T05:43:57.581Z'), fase(3, '2026-11-17T06:05:45.012Z'), fase(4, '2026-11-17T06:09:18.200Z', { origem: 'review' })]
+  const doReview = { estado: 'nao-rodada', texto: 'não rodada (a plataforma mede a suíte inteira em paralelo)', em: '2026-11-17T06:07:32.989Z', emParaleloPelaPlataforma: true }
+  const real = { slug: 'real', fases, suiteDoReview: doReview, suitesMedidas: [] }
+  const tem = () => true
+
+  const v = FE.reposComSuiteVelha(real, tem)
+  ok('C10.1: a sequência real (suíte do review cancelada, NENHUMA medida): a Api está com a suíte velha e a última mudança é a da fase 4', v.faltam.join() === 'Ctrle7Api' && v.ultimas.Ctrle7Api === '2026-11-17T06:09:18.200Z' && v.fases.join() === '1,2,3,4', JSON.stringify(v))
+  ok('C10.1b: ...e suiteVelhaNoMerge também acusa (era null: o cartão abria)', /Ctrle7Api/.test(String(FE.suiteVelhaNoMerge(real, tem))))
+
+  // O corredor e o serviço de mentira: o que o `concluir_atividade` faz com a lista acima.
+  const montar = (suitesMedidas, rodarComo) => {
+    const ativ = { ...real, suitesMedidas: [...suitesMedidas] }
+    const eventos = []
+    const rodou = []
+    const atividades = {
+      obterAtiva: () => ativ,
+      registrarSuiteMedida: (m) => ativ.suitesMedidas.push({ ...m, em: '2026-11-17T06:20:00.000Z' })
+    }
+    const rodar = async (slug, pasta, comando) => (rodou.push({ slug, pasta, comando }), rodarComo)
+    return { ativ, eventos, rodou, atividades, rodar, opts: { emitir: (e) => eventos.push(e) } }
+  }
+  const verde = { saida: 'Tests: 1350 passed', codigo: 0, ms: 300000, iniciadaEm: '2026-11-17T06:10:00.000Z', compartilhada: false }
+  const medirAgora = (m, ultima) => A.medidaDaSuiteAntesDoCartao(m.opts, m.atividades, m.ativ, 'Ctrle7Api', '/p/api', 'php artisan test', ultima, m.rodar)
+
+  const m1 = montar([], verde)
+  const r1 = await medirAgora(m1, v.ultimas.Ctrle7Api)
+  ok('C10.2: sem medida nenhuma, o fechamento MEDE a suíte inteira da Api, esperando (o corredor roda uma vez, com o comando e a pasta)', m1.rodou.length === 1 && m1.rodou[0].comando === 'php artisan test' && m1.rodou[0].pasta === '/p/api' && r1.reaproveitada === false && r1.medida.codigo === 0, JSON.stringify({ rodou: m1.rodou, r1 }))
+  ok('C10.3: a medida fica gravada (o cartão a traz) e o evento suite-medida-inicio sai', m1.ativ.suitesMedidas.length === 1 && m1.eventos.some((e) => e.event === 'suite-medida-inicio') && m1.eventos.some((e) => e.event === 'suite-medida' && e.codigo === 0))
+  ok('C10.4: depois dela a Api não está mais velha (não mede duas vezes)', FE.reposComSuiteVelha(m1.ativ, tem).faltam.length === 0 && FE.suiteVelhaNoMerge(m1.ativ, tem) === null)
+
+  const valida = { repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 0, ms: 1000, resumo: 'ok', em: '2026-11-17T06:12:00.000Z' }
+  const comValida = { ...real, suitesMedidas: [valida] }
+  ok('C10.5: medida válida DEPOIS da última mudança de código: nada a medir', FE.reposComSuiteVelha(comValida, tem).faltam.length === 0)
+  const m5 = montar([valida], verde)
+  const r5 = await medirAgora(m5, '2026-11-17T06:09:18.200Z')
+  ok('C10.5b: ...e se o fechamento for chamado assim mesmo, reaproveita a medida e não roda de novo', m5.rodou.length === 0 && r5.reaproveitada === true && r5.medida.em === valida.em)
+
+  const anterior = { ...valida, em: '2026-11-17T06:06:11.000Z' } // a do review, iniciada ANTES da correção da fase 4
+  ok('C10.6: medida anterior à correção (a suíte do review que terminou, de antes da fase 4): mede de novo', FE.reposComSuiteVelha({ ...real, suitesMedidas: [anterior] }, tem).faltam.join() === 'Ctrle7Api')
+  const m6 = montar([anterior], verde)
+  const r6 = await medirAgora(m6, '2026-11-17T06:09:18.200Z')
+  ok('C10.6b: ...e o fechamento a mede, sem reaproveitar a velha', m6.rodou.length === 1 && r6.reaproveitada === false)
+
+  ok('C10.7: nunca houve medida E o revisor não declarou a suíte da plataforma em paralelo (review sem suíte por outro motivo): mede', FE.reposComSuiteVelha({ ...real, suiteDoReview: { ...doReview, emParaleloPelaPlataforma: undefined } }, tem).faltam.join() === 'Ctrle7Api')
+  ok('C10.7b: a suíte do review declarada como "não declarada" (revisor sem a linha "Suíte: …") também mede', FE.reposComSuiteVelha({ ...real, suiteDoReview: { ...doReview, estado: 'nao-declarada', emParaleloPelaPlataforma: undefined } }, tem).faltam.join() === 'Ctrle7Api')
+  ok('C10.7c: sem NENHUM registro do review final (suiteDoReview ausente: atividade antiga ou sem review) segue como antes: a guarda é a do review', FE.reposComSuiteVelha({ ...real, suiteDoReview: undefined }, tem).faltam.length === 0)
+  ok('C10.8: repositório sem comando de suíte declarado: não mede (como hoje)', FE.reposComSuiteVelha(real, () => false).faltam.length === 0)
+  const soDocs = { ...real, fases: [fase(1, '2026-11-17T05:35:03.576Z', { arquivosTocados: ['Ctrle7Api/docs/ARMADILHAS.md'] }), fase(2, '2026-11-17T05:43:57.581Z', { arquivosTocados: [] })] }
+  ok('C10.8b: só documentação ou fase sem arquivo tocado não pede suíte', FE.reposComSuiteVelha(soDocs, tem).faltam.length === 0)
+  const comMedicaoOk = { ...real, fases: [...fases, { numero: 5, repositorio: 'Ctrle7Api', estado: 'ok', medicao: true, concluidaEmIso: '2026-11-17T06:15:00.000Z', testeDaFase: { codigo: 0, comando: 'php artisan test' } }] }
+  ok('C10.8c: uma fase de medição da suíte inteira ok depois da última mudança também cobre (como antes)', FE.reposComSuiteVelha(comMedicaoOk, tem).faltam.length === 0)
+  const comSuiteDeOutroRepo = { ...real, suiteDoReview: { ...doReview }, suitesMedidas: [{ ...valida, repositorio: 'Ctrle7Web', em: '2026-11-17T06:06:11.000Z' }] }
+  ok('C10.8d: a medida do review é de OUTRO repositório: a Api (sem medida própria) continua faltando, com o review não servindo de marco', FE.reposComSuiteVelha(comSuiteDeOutroRepo, tem).faltam.join() === 'Ctrle7Api')
+  const rodadaPeloRevisor = { ...real, suiteDoReview: { estado: 'rodada', texto: 'rodada (1350 testes, 0 vermelhos, php artisan test)', em: '2026-11-17T06:07:32.989Z' } }
+  ok('C10.9: o review que RODOU a suíte segue sendo o marco (só a fase 4, depois dele, envelhece)', FE.reposComSuiteVelha(rodadaPeloRevisor, tem).fases.join() === '4')
+
+  const mCancel = montar([], { saida: 'parcial', codigo: 1, ms: 5000, iniciadaEm: '2026-11-17T06:10:00.000Z', cancelada: true })
+  const rCancel = await medirAgora(mCancel, v.ultimas.Ctrle7Api)
+  ok('C10.10: suíte cancelada no fechamento (uma fase de código começou no meio): devolve "cancelada" e não grava medida', rCancel.cancelada === true && mCancel.ativ.suitesMedidas.length === 0)
+  const semVeredito = { ...valida, em: '2026-11-17T06:12:00.000Z', semVeredito: true, tetoMin: 20, codigo: 1 }
+  const mTeto = montar([semVeredito], verde)
+  const rTeto = await medirAgora(mTeto, '2026-11-17T06:09:18.200Z')
+  ok('C10.11: a medida cortada no teto SEM veredito não vale: o fechamento mede de novo', mTeto.rodou.length === 1 && rTeto.reaproveitada === false)
+
+  const fonteMerge = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C10.12: a fiação: o `mergeComOkDoJean` mede pela `medidaDaSuiteAntesDoCartao`, depois de esperar as suítes em segundo plano, e antes do contrato novo/cartão', /await Promise\.all\(adiantadas\)[\s\S]{0,1500}reposComSuiteVelha\(atividades\.obterAtiva\(\) \?\? a, temSuite\)[\s\S]{0,900}await medidaDaSuiteAntesDoCartao\(opts, atividades, a, nome, pasta, comando/.test(fonteMerge))
+}
+
+console.log('\n(C11) consolidar e acrescentar_fase não se contradizem: a suíte que vale é a do cartão do merge')
+{
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c11.mjs')
+  const TR = await empacotar('src/main/agentes/ferramentas-triagem.ts', 'triagem-c11.mjs')
+  const fases = [{ numero: 1, repositorio: 'Ctrle7Api', estado: 'ok', concluidaEmIso: '2026-11-17T06:05:45.012Z', arquivosTocados: ['Ctrle7Api/app/X.php'] }]
+  const base = { fases, pendencias: [], suitesMedidas: [], suiteDoReview: { estado: 'nao-rodada', texto: 'não rodada (a plataforma mede a suíte inteira em paralelo)', em: '2026-11-17T06:07:32.989Z', emParaleloPelaPlataforma: true } }
+  ok('C11.1: suíte do review CANCELADA pela fase de correção (sem medida, sem segundo plano): consolidar e liberar não pedem fase de medição', FE.suiteDoReviewPendente(base, 'ok') === null && FE.suiteDoReviewPendente(base, 'pendente-ou-ok') === null)
+  ok('C11.2: suíte do review ainda em SEGUNDO PLANO: idem (e o consolidar espera por ela, `esperarSuitesEmSegundoPlano`)', FE.suiteDoReviewPendente(base, 'ok', undefined, { suiteEmSegundoPlano: true }) === null)
+  const semParalelo = { ...base, suiteDoReview: { ...base.suiteDoReview, emParaleloPelaPlataforma: undefined, texto: 'não rodada (docker recusado)' } }
+  const recusa = String(FE.suiteDoReviewPendente(semParalelo, 'ok'))
+  ok('C11.3: projeto SEM medição em paralelo e revisor sem suíte: a recusa de sempre, pedindo a fase de medição', /o review final NÃO rodou a suíte/.test(recusa) && /FASE DE MEDIÇÃO/.test(recusa), recusa.slice(0, 200))
+  ok('C11.4: a pendência com "suíte" no título e o repositório sem suíte seguem como saída da recusa antiga', FE.suiteDoReviewPendente({ ...semParalelo, pendencias: [{ titulo: 'Suíte inteira não medida' }] }, 'ok') === null && FE.suiteDoReviewPendente(semParalelo, 'ok', undefined, { repositorioSemSuite: true }) === null)
+  // A contradição de ponta a ponta: o que a recusa do consolidar mandava fazer, o acrescentar_fase recusava.
+  const medicao = { nome: 'Medir a suíte inteira da Ctrle7Api', instrucao: 'rode só o comando e relate a contagem; não altere arquivo', teste: '`php artisan test`: passou = verde', medicao: true, repositorio: 'Ctrle7Api', origem: 'review' }
+  ok('C11.5: a fase de medição que a recusa antiga pedia é recusada por acrescentar_fase (a contradição que a atividade real mostrou); agora o consolidar não a pede', !!TR.recusaDeFaseSoDeSuite([medicao], false, () => true) && FE.suiteDoReviewPendente(base, 'ok') === null)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C11.6: a fiação: o review final grava `emParaleloPelaPlataforma` quando largou a suíte (e a trava do consolidar lê o registro, não a lista de medidas)', /registrarSuiteDoReview\(suiteDoFinal, \{ emParaleloPelaPlataforma: suitesInteiras\.length > 0 \}\)/.test(fonte))
+}
+
+console.log('\n(C12) registrar_pendencias não duplica')
+{
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c12.mjs')
+  const ES = await empacotar('src/main/agentes/estado.ts', 'estado-c12.mjs')
+  const pasta = mkdtempSync(join(dir, 'pendencias-'))
+  const ativ = { slug: 'p', pasta, estado: 'revisao', titulo: 'T', fases: [] }
+  const eventos = []
+  const ctx = {
+    atividades: { obterAtiva: () => ativ, achadosDoFinalEmAberto: () => [], gravarPendencias: () => undefined, registrarAchadosDoFinal: () => undefined, registrar: () => undefined },
+    validarTetos: () => null,
+    emitir: (e) => eventos.push(e)
+  }
+  const deps = { partirDeSugerido: () => ({}) }
+  const titulo = 'RotasFechadasTest: rota do v1 fora da lista pública responde 404 em vez de 401 (já vermelho na homolog)'
+  const r1 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo, motivo: 'vermelho que já existia na homologação', nivel: 'nit', registrar: false }] }, deps)
+  const r2 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo: `  ${titulo.toUpperCase()}. `, motivo: 'motivo novo e mais claro', nivel: 'endurece', registrar: false }] }, deps)
+  const lista = ES.lerPendencias(pasta).valor
+  ok('C12.1: duas chamadas com o mesmo título (a segunda em outra caixa e com pontuação): UMA entrada só', lista.length === 1 && lista[0].id === 'p-1', JSON.stringify(lista))
+  ok('C12.2: a segunda atualizou motivo e nível da existente', lista[0].motivo === 'motivo novo e mais claro' && lista[0].nivel === 'endurece')
+  ok('C12.3: o retorno diz que atualizou e não criou outra', /p-1/.test(r2.texto ?? r2.mensagem ?? JSON.stringify(r2)) && /atualiz/.test(JSON.stringify(r2)) && /sem entrada nova|não criei outra/.test(JSON.stringify(r2)), JSON.stringify(r2).slice(0, 500))
+  ok('C12.3b: a primeira chamada seguiu como sempre (uma pendência nova)', /1 pendência\(s\) nova\(s\) em pendencias\.json/.test(JSON.stringify(r1)) && !/já existia/.test(JSON.stringify(r1)))
+  const r3 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo: 'Outra coisa que ficou', motivo: 'fora do escopo', nivel: 'nit', registrar: false }, { titulo, motivo: 'de novo', nivel: 'nit', registrar: false }, { titulo: 'Outra coisa que ficou', motivo: 'repetida no mesmo lote', nivel: 'corrige', registrar: false }] }, deps)
+  const lista3 = ES.lerPendencias(pasta).valor
+  ok('C12.4: título novo cria entrada; repetida do arquivo e repetida dentro do lote só atualizam (p-1 e p-2 no total)', lista3.length === 2 && lista3[0].id === 'p-1' && lista3[1].id === 'p-2' && lista3[0].motivo === 'de novo' && lista3[1].motivo === 'repetida no mesmo lote' && lista3[1].nivel === 'corrige', JSON.stringify(lista3) + JSON.stringify(r3).slice(0, 300))
+  ok('C12.5: o evento diz só quantas nasceram de verdade', eventos.filter((e) => e.event === 'pendencias-registradas').map((e) => e.quantas).join() === '1,0,1', JSON.stringify(eventos))
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)

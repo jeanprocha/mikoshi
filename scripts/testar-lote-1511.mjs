@@ -1541,7 +1541,8 @@ console.log('\n(20) Rodada de teste: registrar_pendencias não cria atividade re
       svc.salvar(a)
     }
     const ctx = { atividades: svc, validarTetos: () => null, emitir: () => {} }
-    const r = await F.registrarPendencias(ctx, { pendencias: [pendencia(true), pendencia(false)] }, { partirDeSugerido: () => ({}) })
+    // 17/11: as duas precisam de títulos DIFERENTES: título igual atualiza a pendência já registrada em vez de criar outra (item 3 do fechamento).
+    const r = await F.registrarPendencias(ctx, { pendencias: [pendencia(true), { ...pendencia(false), titulo: 'Segunda coisa fora do escopo da SPEC' }] }, { partirDeSugerido: () => ({}) })
     const registradas = readdirSync(join(home, 'atividades')).filter((n) => n !== aberta.atividade.slug)
     return { home, a, r, registradas }
   }

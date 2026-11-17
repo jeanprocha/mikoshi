@@ -7333,6 +7333,36 @@ export function recusaDoSemMergeSemRecusaDoJean(
 }
 
 /**
+ * A medida da suíte inteira de um repositório cuja suíte envelheceu (`reposComSuiteVelha`), no fechamento, antes do cartão do merge: a que já vale
+ * (nada mudou no código depois dela: não roda de novo) ou a que a plataforma mede AGORA, esperando. 17/11 (REIN): o cartão abriu sem suíte nenhuma
+ * porque a lista de "suíte velha" saía vazia quando a do review era cancelada; isto está à parte para o teste reproduzir a sequência sem git nem Jean.
+ * `rodar` só existe para o teste injetar o corredor.
+ */
+export async function medidaDaSuiteAntesDoCartao(
+  opts: Pick<OpcoesArquiteta, 'emitir'>,
+  atividades: Pick<AtividadeService, 'obterAtiva' | 'registrarSuiteMedida'>,
+  a: Pick<Atividade, 'slug' | 'suitesMedidas'>,
+  nome: string,
+  pasta: string,
+  comando: string,
+  ultima: string,
+  rodar: typeof rodarSuiteDaArvore = rodarSuiteDaArvore
+): Promise<{ medida: NonNullable<Atividade['suitesMedidas']>[number]; reaproveitada: boolean } | { cancelada: true }> {
+  // Rodada 0 dos vendedores (08/11): a medida que já vale (nada mudou no código depois dela) não roda de novo — eram 4m36 a cada
+  // concluir, três vezes, com o mesmo vermelho que já existia.
+  const jaValia = suiteJaMedida(atividades.obterAtiva() ?? a, nome, ultima)
+  if (jaValia) return { medida: jaValia, reaproveitada: true }
+  opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, ...campoDaCarga() })
+  const { saida, codigo, ms, repetidaPorTempoEsgotado, cortadaNoTeto, cancelada } = await rodar(a.slug, pasta, comando)
+  if (cancelada) return { cancelada: true }
+  const resumo = saida.split('\n').slice(-20).join('\n')
+  atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+  opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+  const medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
+  return { medida, reaproveitada: false }
+}
+
+/**
  * O concluir com `gate-merge`: o plano de merge, o ok do Jean e o merge. Devolve
  * o bloco "Produção" (o mesmo lugar do merge autônomo do GitHub) ou o motivo de
  * a atividade continuar aberta.
@@ -7621,19 +7651,10 @@ async function mergeComOkDoJean(
     const pasta = repo?.pasta ?? opts.projeto.pasta
     const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
     if (!comando) continue
-    // Rodada 0 dos vendedores (08/11): a medida que já vale (nada mudou no código depois dela) não roda de novo — eram 4m36 a cada
-    // concluir, três vezes, com o mesmo vermelho que já existia.
-    let medida = suiteJaMedida(atividades.obterAtiva() ?? a, nome, velha.ultimas[nome] ?? '')
-    const reaproveitada = !!medida
-    if (!medida) {
-      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, ...campoDaCarga() })
-      const { saida, codigo, ms, repetidaPorTempoEsgotado, cortadaNoTeto, cancelada } = await rodarSuiteDaArvore(a.slug, pasta, comando)
-      if (cancelada) return { ok: false, mensagem: `Antes do cartão de merge: a suíte de ${nome || 'o projeto'} foi cancelada porque uma fase de código começou no meio dela. Termine a fase e chame concluir_atividade de novo: a plataforma mede a árvore nova. A atividade continua aberta.` }
-      const resumo = saida.split('\n').slice(-20).join('\n')
-      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-      medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
-    }
+    // A que já vale não roda de novo; sem medida (nunca houve, cancelada, cortada sem veredito) ou velha, mede aqui, esperando.
+    const obtida = await medidaDaSuiteAntesDoCartao(opts, atividades, a, nome, pasta, comando, velha.ultimas[nome] ?? '')
+    if ('cancelada' in obtida) return { ok: false, mensagem: `Antes do cartão de merge: a suíte de ${nome || 'o projeto'} foi cancelada porque uma fase de código começou no meio dela. Termine a fase e chame concluir_atividade de novo: a plataforma mede a árvore nova. A atividade continua aberta.` }
+    const { medida, reaproveitada } = obtida
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
     // 11/11 (F4): os mesmos vermelhos que o Jean já aceitou neste repositório, em arquivo que a atividade não tocou, não viram cartão.
     const tocadosNoRepo = (atividades.obterAtiva() ?? a).fases.filter((f) => (f.repositorio ?? '') === nome).flatMap((f) => f.arquivosTocados ?? [])
@@ -12733,7 +12754,7 @@ ${resp.resultado}`
             const gravado = atividades.registrarReview(tipo, tipo === 'fase' ? fase : undefined, corpoReview, { semVeredito })
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
             const suiteDoFinal = tipo === 'final' && !semVeredito ? suiteDoVeredito(r.resultado) : null
-            if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
+            if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal, { emParaleloPelaPlataforma: suitesInteiras.length > 0 })
             // 16/11 (C3): devolve quando o REVISOR termina. A suíte que já acabou vai na nota (e já foi registrada por `iniciarSuitesInteiras`); a que ainda roda segue
             // em segundo plano, a nota diz isso e o resultado chega no retorno da próxima ferramenta (`AVISOS_DA_SUITE` em `entregar`). Sem `await`: nada entre
             // o fim do revisor e esta leitura, então "terminou ou não" não muda no meio.

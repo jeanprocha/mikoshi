@@ -1266,7 +1266,17 @@ export type Atividade = {
    * a suíte (docker recusado)" e a atividade foi publicada com 5 testes vermelhos: com `nao-rodada`, `liberar_publicacao` e
    * `consolidar` recusam até uma fase de medição (`Fase.medicao`) rodar a suíte. Gravado por `registrarSuiteDoReview`.
    */
-  suiteDoReview?: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string; em: string }
+  suiteDoReview?: {
+    estado: 'rodada' | 'nao-rodada' | 'nao-declarada'
+    texto: string
+    em: string
+    /**
+     * 17/11 (REIN, atividade real): a plataforma largou a suíte inteira junto do review final. Com isto o "Suíte: não rodada" do revisor é o
+     * esperado e a medida que vale é a do cartão do merge (que mede quando a do review foi cancelada por uma fase de correção): nem `consolidar`
+     * nem `liberar_publicacao` mandam abrir fase de medição, que `acrescentar_fase` recusa (as duas ferramentas se contradiziam).
+     */
+    emParaleloPelaPlataforma?: boolean
+  }
   /**
    * 08/11 (6.4 da REIN): a suíte que a PLATAFORMA rodou no fechamento, por repositório, quando a do review envelheceu (fases de código
    * depois dele). Antes era uma fase de medição — perna de techlead e dev para um `npm test`: ~9,5 min por uma medida de 2,6.
@@ -3918,10 +3928,10 @@ export class AtividadeService {
   }
 
   /** Avaliação de 30/10 (C1, revisor): a linha "Suíte: …" do veredito do review final (ver `Atividade.suiteDoReview`). */
-  registrarSuiteDoReview(suite: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string }): void {
+  registrarSuiteDoReview(suite: { estado: 'rodada' | 'nao-rodada' | 'nao-declarada'; texto: string }, opcoes: { emParaleloPelaPlataforma?: boolean } = {}): void {
     const a = this.obterAtiva()
     if (!a) return
-    a.suiteDoReview = { estado: suite.estado, texto: suite.texto.slice(0, 300), em: new Date().toISOString() }
+    a.suiteDoReview = { estado: suite.estado, texto: suite.texto.slice(0, 300), em: new Date().toISOString(), ...(opcoes.emParaleloPelaPlataforma ? { emParaleloPelaPlataforma: true } : {}) }
     this.salvar(a)
   }
 

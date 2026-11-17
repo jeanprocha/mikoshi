@@ -24,6 +24,12 @@ Techlead, decidir_teste: um item de `outros_casos` pode apontar um arquivo de te
 ## 2026-11-17 03:41
 Techlead, decidir_teste: situação nova `migra-testes` para a fase cuja entrega são testes (migrar testes antigos, criar helper de teste), sem caso novo: `comando` (a suíte ou um filtro) é obrigatório, e não vale a exigência de arquivo do plano nem de caso existente. O julgar_fase não recusa por teste além do decidido nela.
 
+## 2026-11-17 03:37
+consolidar e liberar_publicacao não recusam mais com "o review final NÃO rodou a suíte" quando a plataforma largou a suíte junto do review (cancelada por uma fase de correção, ou ainda rodando): não abra fase de medição (acrescentar_fase a recusa), a medida que vale é a do cartão do merge. A recusa antiga segue onde a plataforma não mede em paralelo.
+
+## 2026-11-17 03:36
+Cartão do merge: concluir_atividade agora mede a suíte inteira de cada repositório com código mudado quando não há medida válida depois da última mudança (suíte do review cancelada pela fase de correção, cortada no teto ou nunca medida), esperando, e o cartão traz o resultado. Antes o cartão abria sem suíte nenhuma. Medida válida depois da última fase não roda de novo.
+
 
 ## 2026-11-17 01:53
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
