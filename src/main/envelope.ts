@@ -1388,8 +1388,16 @@ function adrAceitaNoHead(abs: string, ler: LeitorDeHead, memo: Map<string, boole
 const ehGlob = (c: string) => /[*?[{]/.test(c)
 const escaparRegex = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** O glob do shell (`*`, `?`, `[a-z]`, `{a,b}`) como regex — o que casa uma pasta alcança o que há dentro dela. */
-function globParaRegex(g: string): RegExp {
+/**
+ * O glob do shell (`*`, `?`, `[a-z]`, `{a,b}`) como regex — o que casa uma pasta alcança o que há dentro dela.
+ *
+ * 17/11 (REIN, Api por base): nunca lança. O agente de documentação rodou um `python3 - <<'E'` cujo texto tinha um link de markdown
+ * (`[../integracoes/ctrle-legado-api.md](…)`); o trecho entre colchetes virou classe de caracteres, `o-a` é faixa invertida, e o
+ * `new RegExp` derrubou o pedido de permissão ("Invalid regular expression … Range out of order"): a ferramenta falhou com erro interno
+ * em vez de uma decisão. Classe que não compila vale como TEXTO: o operando não é um glob de verdade, e o literal é o que ele é.
+ * Exportada para o lab.
+ */
+export function globParaRegex(g: string): RegExp {
   let r = ''
   for (let i = 0; i < g.length; i++) {
     const c = g[i]!
@@ -1409,7 +1417,11 @@ function globParaRegex(g: string): RegExp {
       i = f
     } else r += escaparRegex(c)
   }
-  return new RegExp(`^${r}(?:/.*)?$`)
+  try {
+    return new RegExp(`^${r}(?:/.*)?$`)
+  } catch {
+    return new RegExp(`^${escaparRegex(g)}(?:/.*)?$`)
+  }
 }
 
 /** O operando (já resolvido) é a própria ADR, um glob que a casa, ou uma pasta que a contém? */

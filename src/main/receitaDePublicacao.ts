@@ -399,8 +399,20 @@ export function recusaDeCheckoutForaDaPublicacao(
   return `recusado antes de perguntar ao Jean: este plano tem fase de publicação, e pôr a branch ${branch} no ambiente é publicar. Use publicar_no_ambiente, na fase de ambiente, depois do review. Voltar o ambiente à branch base continua valendo por aqui.`
 }
 
-export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string): string {
-  return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.`
+export function recusaDeFaseQueMexeNoServidor(rotulo: string, nome: string, instrucao?: string): string {
+  return `${rotulo} ("${nome}") manda mexer no servidor (git na pasta publicada, ou um caminho de servidor) sem tipo: 'ambiente' — o dev não tem acesso ao servidor (a fase 9 de 30/10 perdeu uma tentativa assim). Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem o servidor — e lembre a receita da ficha: se ela diz git 'nunca', a fase não existe.${dicaDoFetchNoClone(instrucao)}`
+}
+
+/**
+ * 17/11 (REIN, Api por base): a fase 1 dizia "`git fetch origin homolog` e `git merge --no-ff origin/homolog`", no CLONE, e a regra a pegou
+ * pelo nome da branch (`homolog`). A recusa falava só de servidor, e a Arquiteta concluiu "a ferramenta recusa o fetch". Quando o que
+ * acionou foi um `git fetch`/`git pull` sem caminho nem palavra de servidor, a recusa diz o caso do clone: o dev não busca do remoto
+ * (a plataforma atualiza os clones na abertura da atividade), e basta tirar o fetch e usar a `origin/<base>` local. Pura.
+ */
+export function dicaDoFetchNoClone(instrucao: string | undefined): string {
+  const m = instrucao ? MEXE_NO_SERVIDOR.exec(instrucao) : null
+  if (!m || !/^git\s+(?:fetch|pull)\b/i.test(m[0].trim()) || /\b(?:servidor|produ[çc][ãa]o|no ar)\b/i.test(m[0])) return ''
+  return ' Se o `git fetch`/`git pull` é no CLONE da atividade, e não no servidor: o dev não busca do remoto (a plataforma atualiza os clones na abertura da atividade); tire o comando e use a `origin/<base>` local, que já está em dia.'
 }
 
 /**

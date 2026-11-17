@@ -1794,6 +1794,37 @@ try {
       await rodar(ponte, { roteiro: [{ antes: (perna) => daQa.push(perna.capt.criarOpts.tetoDeObservacao()) }] })
       conferir('QA (sem teto, e sem a ferramenta): tetoDeObservacao() é null', daQa.length === 1 && daQa[0] === null)
     }
+    // (d) 17/11 (REIN, Api por base): o teto do techlead cresce 1 a cada fase que a perna FECHA. As três da perna foram gastas na fase 1
+    // (teste cortado no teto, pacote vazio); na fase 2, com um vermelho de verdade, a 4ª foi recusada e ele devolveu a fase sem ver.
+    {
+      const pastaDaPerna = join(home, 'teto-por-fase')
+      mkdirSync(pastaDaPerna, { recursive: true })
+      const fasesCom = (estados) => estados.map((estado, i) => ({ numero: i + 1, estado }))
+      const gravar = (estados) => writeFileSync(join(pastaDaPerna, 'atividade.json'), JSON.stringify({ fases: fasesCom(estados) }), 'utf8')
+      const pernaDoTechlead = { papel: 'techlead', pasta: pastaDaPerna, atividade: { fases: fasesCom(['pendente', 'pendente', 'pendente']) } }
+      gravar(['em-curso', 'pendente', 'pendente'])
+      conferir(
+        'teto por fase: nenhuma fase fechada na perna: teto 3 e a mensagem de sempre',
+        ponte.tetoDeObservacoes(pernaDoTechlead) === 3 && ponte.fasesFechadasNaPerna(pernaDoTechlead) === 0 && ponte.mensagemDoTeto(pernaDoTechlead) === ponte.MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
+      )
+      gravar(['ok', 'em-curso', 'pendente'])
+      conferir(
+        'teto por fase: uma fase fechada na perna: teto 4; a 4ª observação passa, a 5ª não, e a recusa diz o número que valeu',
+        ponte.tetoDeObservacoes(pernaDoTechlead) === 4 && ponte.observacaoPassa(pernaDoTechlead, 4) && !ponte.observacaoPassa(pernaDoTechlead, 5) && ponte.mensagemDoTeto(pernaDoTechlead).includes('teto de 4 observações nesta perna (3, mais 1 por fase fechada)'),
+        ponte.mensagemDoTeto(pernaDoTechlead)
+      )
+      gravar(['ok', 'ok', 'ok'])
+      conferir('teto por fase: três fases fechadas: teto 6', ponte.tetoDeObservacoes(pernaDoTechlead) === 6)
+      const pernaQueAbriuDepois = { ...pernaDoTechlead, atividade: { fases: fasesCom(['ok', 'ok', 'pendente']) } }
+      conferir('teto por fase: a fase que já estava ok quando a perna abriu não conta (só a 3ª soma)', ponte.tetoDeObservacoes(pernaQueAbriuDepois) === 4)
+      conferir(
+        'teto por fase: sem pasta ou sem o arquivo vale 3; a Arquiteta segue com 2 no fechamento e 6 no plano com PO',
+        ponte.tetoDeObservacoes({ papel: 'techlead' }) === 3 &&
+          ponte.tetoDeObservacoes({ papel: 'techlead', pasta: join(home, 'pasta-que-nao-existe'), atividade: { fases: [] } }) === 3 &&
+          ponte.tetoDeObservacoes({ papel: 'arquiteta', momento: 'fechamento' }) === 2 &&
+          ponte.tetoDeObservacoes({ papel: 'arquiteta', momento: 'plano', atividade: { comPo: true } }) === 6
+      )
+    }
     // (d) a retomada conta o que o jsonl já viu
     limpar()
     {

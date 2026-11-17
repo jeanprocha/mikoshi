@@ -475,6 +475,31 @@ export function tetoDoTesteDaFase(comando: string, suiteDeclarada: string | unde
 }
 
 /**
+ * 17/11 (REIN, Api por base): o techlead respondeu ao dev "prove com o teste na base: `git stash -u`, rode o arquivo, `git stash pop`".
+ * O contrato do dev proíbe (outra sessão pode estar no mesmo repositório, e guardar e restaurar a árvore já fez perder trabalho) e o
+ * envelope recusa o comando; a regra só não estava do lado de quem escreve a instrução. Devolve o comando achado no texto que vai ao
+ * dev (`git stash` que não seja list/show, `git reset --hard`, `git clean -f/-d`, `git checkout -- …`/`git checkout .`, `git restore`),
+ * ou `null`. A menção dentro de uma PROIBIÇÃO ("não use git stash", "nunca git reset --hard") não conta. Pura; exportada para o lab.
+ */
+export function comandoQueMexeNaArvoreDoDev(texto: string): string | null {
+  const re = /\bgit\s+(?:stash\b(?!\s+(?:list|show)\b)|reset\s+--hard\b|clean\s+-[a-zA-Z]*[fd][a-zA-Z]*\b|checkout\s+(?:--(?=\s)|\.(?=[\s`'"]|$))|restore\b)[^\n`]{0,30}/gi
+  for (const m of texto.matchAll(re)) {
+    const antes = texto.slice(Math.max(0, m.index - 40), m.index)
+    if (/(?:\bn[aã]o|\bnunca|\bsem|\bjamais|\bnada\s+de|\bproibid[oa])\b[^.;\n]{0,32}$/i.test(antes)) continue
+    return m[0].trim()
+  }
+  return null
+}
+
+/** A recusa da instrução ou resposta que manda o dev mexer na árvore de trabalho, com o caminho que vale. Pura; exportada para o lab. */
+export function recusaDeComandoQueMexeNaArvoreDoDev(comando: string): string {
+  return (
+    `o texto que vai ao dev manda \`${comando}\`: o dev não guarda, não descarta e não troca a árvore de trabalho (outra sessão pode estar no mesmo repositório; o envelope recusa o comando e ele perde a volta). ` +
+    'Para saber se um vermelho já existia: mande-o rodar o MESMO teste numa worktree temporária do commit de antes (`git worktree add --detach <pasta em provas/> <commit>`, com as dependências e o arquivo de ambiente de teste copiados para ela e o comando do teste apontando para ela), ou julgue pela suíte que a plataforma mediu antes da fase. Reescreva sem o comando.'
+  )
+}
+
+/**
  * 17/11: o bloco do teste da fase que NÃO TERMINOU (o processo foi morto no teto). O código de saída é o do corte, não o do teste: o
  * bloco diz isso e o que fazer, em vez do "saiu 1" que mandava o techlead atrás de um vermelho que não existe. Pura; exportada para o lab.
  */
@@ -11540,6 +11565,9 @@ export function criarFerramentasArquiteta(
             )
         },
         async ({ numero, instrucao, modelo, resposta_ao_dev }) => {
+          // 17/11 (REIN, Api por base): o que vai ao dev não manda guardar, descartar nem trocar a árvore de trabalho (ver a função).
+          const mexeNaArvore = comandoQueMexeNaArvoreDoDev(`${resposta_ao_dev ?? ''}\n${instrucao ?? ''}`)
+          if (mexeNaArvore) return erro(recusaDeComandoQueMexeNaArvoreDoDev(mexeNaArvore))
           // 08/11: a resposta à DÚVIDA do dev não abre tentativa — a fase continua em curso e a mesma sessão do dev retoma.
           const daDuvida = resposta_ao_dev !== undefined ? conferirRespostaAoDev(atividades.obterAtiva(), numero) : null
           if (daDuvida && !daDuvida.ok) return erro(daDuvida.mensagem)

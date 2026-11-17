@@ -20,8 +20,14 @@ export const TETO_DA_SAIDA_CRUA = 12_000
 /** Programas de leitura aceitos no cru. 16/11 (rodada 7 da REIN, achado 2): `cut`, `sort` e `uniq` entram — a contagem de ocorrências (`grep … | cut -d: -f1 | sort | uniq -c`) os usa; escrita por `-o`/`>`/`tee`/arquivo de saída do `uniq` segue barrada abaixo. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
 const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'git'])
 
-/** Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando. */
-const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref'])
+/**
+ * Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando.
+ * 17/11 (REIN, Api por base): `merge-base`, `rev-list`, `ls-tree`, `describe`, `count-objects` e `check-ignore` entram. O classificador de
+ * risco (`GIT_LEITURA`, risco.ts) já os dava como leitura; só esta lista, mais estreita, os barrava: `git merge-base HEAD origin/homolog`
+ * foi recusado duas vezes (plano e techlead) e a Arquiteta pagou um observador de 35 s para rodar cinco comandos de git.
+ * `merge-tree` e `cat-file` ficam de fora: o primeiro grava objetos, e nenhum dos dois é leitura para o classificador.
+ */
+const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref', 'merge-base', 'rev-list', 'ls-tree', 'describe', 'count-objects', 'check-ignore'])
 
 /** Uma parte do script do `sed -n`: endereço (número, `$` ou /regex/), opcionalmente `,endereço`, e só o comando `p`. */
 const PARTE_DE_SED = /^\s*(?:\d+|\$|\/[^/]+\/)(?:\s*,\s*(?:\d+|\$|\/[^/]+\/))?\s*p\s*$/

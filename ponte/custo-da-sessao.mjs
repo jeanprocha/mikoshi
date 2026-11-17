@@ -123,6 +123,22 @@ export function criarMedidorDeCusto({ arquivo, acumulado = true } = {}) {
   }
 }
 
+/**
+ * 17/11 (REIN, Api por base): a condução de cada papel é ESTIMADA mensagem a mensagem, pelo `usage` que o SDK entrega junto da mensagem,
+ * e esse `usage` traz a saída do COMEÇO dela: a PO escreveu 9,5 mil caracteres e somou 64 tokens de saída; o revisor, cujo custo real
+ * vem do resultado da sessão, foi estimado em US$ 0,47 e custou 0,82; o `turno-fim` da Arquiteta marcou US$ 6,25 com a atividade
+ * fechando em 4,00. No fim de cada chamada o SDK devolve o custo REAL (`total_cost_usd`): a diferença para a soma das estimativas
+ * daquela chamada entra na conta do papel.
+ *
+ * Só para CIMA: a soma por papel é o piso da condução da atividade (`conducaoDaAtividade`, atividades.ts) e nunca diminui; quando a
+ * estimativa passou do real (preço de tabela acima do cobrado), fica como está. Devolve o ajuste a somar, ou 0. Pura.
+ */
+export function ajusteDaConducao(estimadoUsd, realUsd) {
+  if (!Number.isFinite(estimadoUsd) || !Number.isFinite(realUsd) || realUsd <= 0) return 0
+  const ajuste = realUsd - Math.max(0, estimadoUsd)
+  return ajuste > 0.0005 ? arredondar(ajuste) : 0
+}
+
 /** O medidor desta ponte: o arquivo mora na pasta de sessões; o modo vem da versão instalada do SDK. */
 export function medidorDaPonte(pastaDeSessoes, versao = versaoDoSdkInstalado()) {
   return criarMedidorDeCusto({ ...(pastaDeSessoes ? { arquivo: join(pastaDeSessoes, '.custo-por-sessao.json') } : {}), acumulado: sdkSomaOTotalDaSessao(versao) })

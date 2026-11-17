@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 12:01
+Custo: no fim de cada perna a condução do papel é acertada pelo custo real que o SDK devolve (a estimativa por mensagem não contava a saída nem o raciocínio). O custo por papel e o da atividade passam a mostrar o valor real, que é maior que o de antes; só a perna que fecha a atividade ainda fica pela estimativa.
+
+## 2026-11-17 12:00
+Todos: o modo cru do `observar_projeto` aceita `git merge-base`, `rev-list`, `ls-tree`, `describe`, `count-objects` e `check-ignore`. Arquiteta: a recusa "manda mexer no servidor" de uma fase com `git fetch`/`git pull` no clone passa a dizer: tire o comando e use a `origin/<base>` local, que a plataforma atualiza na abertura da atividade.
+
+## 2026-11-17 11:59
+Techlead: o teto de `observar_projeto` é 3 por perna, mais 1 a cada fase que você fechar. `executar_fase` recusa instrução ou `resposta_ao_dev` que mande o dev usar `git stash`, `git reset --hard`, `git clean`, `git checkout --` ou `git restore`: vermelho antigo se prova numa worktree temporária do commit de antes, ou pela suíte que a plataforma já mediu.
+
 ## 2026-11-17 11:36
 Arquiteta: `consolidar` não espera mais a suíte que a plataforma mede em paralelo ao review; o resultado chega no retorno de uma ferramenta seguinte. Se o Jean escreveu NO PEDIDO que o merge não acontece ("o merge será recusado", "conclua sem merge"), `concluir_atividade` sem `sem_producao_motivo` é recusado antes de medir a suíte: chame com o motivo, e o cartão que vai a ele é o de conclusão sem merge.
 

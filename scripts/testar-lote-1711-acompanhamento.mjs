@@ -9,11 +9,19 @@
  *  (3) o "sem merge" escrito no PEDIDO chega ao fechamento: o cartão de merge não é montado e o motivo vale sem a recusa do cartão;
  *  (4) a base do diff da fase em que o dev commitou: o HEAD de antes; com merge no caminho, só os arquivos mexidos à mão.
  *
+ * Lote 2 (mesmo dia, à tarde), os achados que tinham ficado abertos:
+ *  (5) o modo cru aceita `git merge-base`, `rev-list`, `ls-tree`, `describe`, `count-objects` e `check-ignore`;
+ *  (6) a recusa "mexe no servidor" orienta o caso do `git fetch`/`git pull` no clone;
+ *  (9) o glob do envelope não lança com o texto de um heredoc;
+ *  (4, segunda seção) o texto que vai ao dev não manda `git stash`, `reset --hard`, `clean`, `checkout --` nem `restore`;
+ *  (10) a condução de cada papel é conciliada com o custo real da chamada.
+ * O teto de observações do techlead por fase fechada está em scripts/testar-agentes-pernas.mjs ("teto por fase").
+ *
  * O fluxo inteiro (dev falso que commita, julgar_fase com o teste cortado) está em scripts/testar-agentes-ferramentas.mjs, seção "17/11 acompanhamento".
  */
 import { buildSync } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -183,6 +191,74 @@ console.log('\n(4) a base do diff da fase em que o dev commitou')
   const semGit = mkdtempSync(join(tmpdir(), 'mikoshi-lote-1711-sem-git-'))
   ok('4.4: pasta sem git (a raiz de um projeto com vários repositórios): null', A.baseDoDiffDaFaseComCommit(semGit, h1) === null)
   rmSync(semGit, { recursive: true, force: true })
+}
+
+// =====================================================================================================================
+// Lote 2 (17/11, à tarde): os achados que tinham ficado abertos.
+// =====================================================================================================================
+
+console.log('\n(5) o modo cru aceita as leituras do git que o classificador de risco já dava como leitura')
+{
+  const C = await empacotar('src/main/agentes/observar-cru.ts', 'observar-cru.mjs')
+  const cwd = process.cwd()
+  const cru = (comando) => C.motivoDeRecusaDoCru(comando, cwd, [cwd])
+  ok('5.1: `git merge-base HEAD origin/homolog` (recusado duas vezes na atividade) passa', cru('git merge-base HEAD origin/homolog') === null, String(cru('git merge-base HEAD origin/homolog')))
+  ok('5.1: `git merge-base --is-ancestor 0dfcec4 HEAD` passa', cru('git merge-base --is-ancestor 0dfcec4 HEAD') === null, String(cru('git merge-base --is-ancestor 0dfcec4 HEAD')))
+  ok('5.2: rev-list, ls-tree, describe, count-objects e check-ignore passam', ['git rev-list --count 5414e5b --not HEAD', 'git ls-tree -r --name-only HEAD', 'git describe --always', 'git count-objects -v', 'git check-ignore -v vendor'].every((c) => cru(c) === null), ['git rev-list --count 5414e5b --not HEAD', 'git ls-tree -r --name-only HEAD', 'git describe --always', 'git count-objects -v', 'git check-ignore -v vendor'].map((c) => `${c}: ${cru(c)}`).join('\n'))
+  ok('5.3: merge-tree (grava objetos) e cat-file seguem fora do cru: o classificador de risco não os dá como leitura', /não é leitura pura/.test(cru('git merge-tree --write-tree HEAD origin/homolog') ?? '') && cru('git cat-file -p HEAD') !== null, `${cru('git merge-tree --write-tree HEAD origin/homolog')} | ${cru('git cat-file -p HEAD')}`)
+  ok('5.3: o que escreve continua barrado (commit, checkout, stash, --output)', ['git commit -m x', 'git checkout -- a.txt', 'git stash', 'git rev-list --output=x HEAD'].every((c) => cru(c) !== null))
+}
+
+console.log('\n(6) a recusa "mexe no servidor" orienta o caso do git fetch no clone')
+{
+  const R = await empacotar('src/main/receitaDePublicacao.ts', 'receita.mjs')
+  // A instrução real da fase 1, como a Arquiteta a escreveu na primeira tentativa do definir_fases.
+  const doClone = 'Na branch feat/api-por-base, rode `git fetch origin homolog` e `git merge --no-ff origin/homolog` (NUNCA rebase, reset, amend nem push --force).'
+  ok('6.1: a instrução real casa a regra (pelo nome da branch) e a recusa passa a dizer o caso do clone', R.MEXE_NO_SERVIDOR.test(doClone) && R.recusaDeFaseQueMexeNoServidor('fase 1', 'Merge da homolog', doClone).includes('no CLONE da atividade') && R.recusaDeFaseQueMexeNoServidor('fase 1', 'Merge da homolog', doClone).includes('origin/<base>'), R.recusaDeFaseQueMexeNoServidor('fase 1', 'Merge da homolog', doClone))
+  ok('6.2: caminho de servidor ou a palavra "servidor": a dica do clone não aparece', R.dicaDoFetchNoClone('Em `/var/www/html/ctrle7/api/6.6.0` rode `git pull --ff-only origin homolog`.') === '' && R.dicaDoFetchNoClone('rode `git pull origin homolog` no servidor de homologação') === '' && R.dicaDoFetchNoClone('`git reset --hard origin/homolog` na pasta publicada') === '')
+  ok('6.3: sem a instrução (quem chama do jeito antigo), a recusa é a de sempre', R.recusaDeFaseQueMexeNoServidor('fase 1', 'x') === R.recusaDeFaseQueMexeNoServidor('fase 1', 'x', undefined) && !R.recusaDeFaseQueMexeNoServidor('fase 1', 'x').includes('CLONE') && R.dicaDoFetchNoClone('criar o arquivo feature1.txt') === '')
+}
+
+console.log('\n(9) o glob do envelope não lança com texto de heredoc')
+{
+  const E = await empacotar('src/main/envelope.ts', 'envelope.mjs')
+  // O trecho real: o link de markdown dentro do `python3 - <<\'E\'` do agente de documentação ("Range out of order in character class").
+  const link = '[../integracoes/ctrle-legado-api.md](../integracoes/ctrle-legado-api.md).'
+  let lancou = null
+  let re = null
+  try {
+    re = E.globParaRegex(link)
+  } catch (err) {
+    lancou = err
+  }
+  ok('9.1: o link de markdown que derrubou o pedido de permissão não lança mais', lancou === null && re instanceof RegExp, String(lancou))
+  ok('9.1: ...e vale como texto literal (casa com ele mesmo, não com outra coisa)', !!re && re.test(link) && !re.test('integracoes/ctrle-legado-api.md'))
+  ok('9.2: glob de verdade segue igual: classe, estrela, chaves e a pasta que alcança o que há dentro', E.globParaRegex('src/[ab].ts').test('src/a.ts') && !E.globParaRegex('src/[ab].ts').test('src/c.ts') && E.globParaRegex('docs/*.md').test('docs/x.md') && !E.globParaRegex('docs/*.md').test('docs/a/x.md') && E.globParaRegex('docs/**').test('docs/a/b.md') && E.globParaRegex('{a,b}.txt').test('b.txt') && E.globParaRegex('docs').test('docs/a.md'))
+}
+
+console.log('\n(4) o texto que vai ao dev não manda mexer na árvore de trabalho')
+{
+  // A resposta real do techlead na fase 2.
+  const real = 'Se a causa é sua mudança, corrija; se vinha da homolog (a suíte inteira passou antes desta fase), prove com o teste na base: `git stash -u`, rode o arquivo, `git stash pop`.'
+  ok('4.1: a resposta real do techlead (`git stash -u` … `git stash pop`) é pega, com o comando', A.comandoQueMexeNaArvoreDoDev(real) === 'git stash -u', String(A.comandoQueMexeNaArvoreDoDev(real)))
+  ok('4.1: a recusa cita o comando, diz por quê e dá o caminho (worktree temporária ou a suíte já medida)', A.recusaDeComandoQueMexeNaArvoreDoDev('git stash -u').includes('`git stash -u`') && A.recusaDeComandoQueMexeNaArvoreDoDev('git stash -u').includes('worktree') && A.recusaDeComandoQueMexeNaArvoreDoDev('git stash -u').includes('suíte que a plataforma mediu'))
+  ok('4.2: também `git reset --hard`, `git clean -fd`, `git checkout -- arquivo`, `git checkout .` e `git restore`', ['desfaça com `git reset --hard HEAD`', 'limpe com git clean -fd', 'volte o arquivo: git checkout -- app/X.php', 'rode `git checkout .` e refaça', 'use git restore app/X.php'].every((t) => A.comandoQueMexeNaArvoreDoDev(t) !== null))
+  ok('4.3: a menção dentro de uma PROIBIÇÃO não conta ("não use git stash", "NUNCA git reset --hard", "sem git stash")', ['Não use git stash: outra sessão está no repositório.', 'NUNCA `git reset --hard` nem rebase.', 'Prove numa worktree, sem git stash.'].every((t) => A.comandoQueMexeNaArvoreDoDev(t) === null), ['Não use git stash: outra sessão está no repositório.', 'NUNCA `git reset --hard` nem rebase.', 'Prove numa worktree, sem git stash.'].map((t) => `${t} → ${A.comandoQueMexeNaArvoreDoDev(t)}`).join('\n'))
+  ok('4.4: o que só lê ou não mexe na árvore passa: stash list/show, checkout de branch, merge, worktree, texto comum', ['veja `git stash list`', 'git stash show -p', 'git checkout -b feat/x', 'git merge --no-ff origin/homolog (NUNCA rebase, reset nem amend)', 'git worktree add --detach provas/base HEAD', 'Rode o teste e traga o caso vermelho.', ''].every((t) => A.comandoQueMexeNaArvoreDoDev(t) === null), ['veja `git stash list`', 'git stash show -p', 'git checkout -b feat/x', 'git merge --no-ff origin/homolog (NUNCA rebase, reset nem amend)', 'git worktree add --detach provas/base HEAD'].map((t) => `${t} → ${A.comandoQueMexeNaArvoreDoDev(t)}`).join('\n'))
+}
+
+console.log('\n(10) a condução de cada papel é conciliada com o custo real da chamada')
+{
+  const CUSTO = await import(pathToFileURL(join(process.cwd(), 'ponte', 'custo-da-sessao.mjs')).href)
+  const perto = (a, b) => Math.abs(a - b) < 1e-6
+  ok('10.1: o caso real do revisor: estimado 0,466, real 0,8206: o ajuste é 0,3546', perto(CUSTO.ajusteDaConducao(0.466, 0.8206), 0.3546), String(CUSTO.ajusteDaConducao(0.466, 0.8206)))
+  ok('10.2: só para cima: estimativa acima do real (o dev em Haiku: 0,128 contra 0,086) não baixa a conta', CUSTO.ajusteDaConducao(0.128, 0.086) === 0 && CUSTO.ajusteDaConducao(0.5, 0.5) === 0 && CUSTO.ajusteDaConducao(0.5, 0.5003) === 0)
+  ok('10.3: sem custo real (chamada interrompida, total ausente ou zero) ou com número inválido: nada a ajustar', CUSTO.ajusteDaConducao(0.3, 0) === 0 && CUSTO.ajusteDaConducao(0.3, undefined) === 0 && CUSTO.ajusteDaConducao(NaN, 1) === 0 && CUSTO.ajusteDaConducao(0.3, -1) === 0)
+  ok('10.4: sem estimativa nenhuma (uso não veio), o real inteiro entra', perto(CUSTO.ajusteDaConducao(0, 0.42), 0.42))
+  // A fiação na ponte: lida do fonte, porque a ponte não se exercita sem o SDK.
+  const ponte = readFileSync(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs'), 'utf8')
+  ok('10.5: a ponte soma a estimativa da chamada, concilia no `result` e emite custo-conciliado', ponte.includes('estimadoDaChamadaUsd += custoEstimadoUsd') && ponte.includes('ajusteDaConducao(estimadoDaChamadaUsd, daChamada.custo)') && ponte.includes("event: 'custo-conciliado'"))
+  ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', ponte.includes('if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd') && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
 }
 
 if (falhas) {

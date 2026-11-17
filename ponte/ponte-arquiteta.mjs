@@ -45,7 +45,7 @@ import { iniciarDocumentador } from './documentador.mjs'
 // consultável sobre o log e o juiz de trajetória, os dois em segundo plano,
 // no MESMO molde do historiador acima (erro nunca derruba esta ponte).
 import { abrirIndice, projetarEvento } from './indice.mjs'
-import { medidorDaPonte } from './custo-da-sessao.mjs'
+import { ajusteDaConducao, medidorDaPonte } from './custo-da-sessao.mjs'
 import { criarOuvinteDoJuiz, expandirHome as expandirHomeDaRegua, iniciarJuiz, textoDoJuizParaRegua } from './juiz.mjs'
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-trabalho.mjs` (ver o comentário do módulo).
@@ -1330,12 +1330,27 @@ export const MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD_NA_PUBLICACAO =
   'O que falta é a fase de ambiente — publique com publicar_no_ambiente (o envio já confere a impressão digital dos dois lados) e confira o que está no ar com consultar_ambiente, que não conta neste teto.'
 
 /**
+ * 17/11 (REIN, Api por base): o teto do techlead era 3 por PERNA, e a perna dele cobre todas as fases do plano. As três foram gastas na
+ * fase 1 (um teste cortado no teto e um pacote vazio, dois defeitos da plataforma); na fase 2 apareceu um teste vermelho de verdade, a
+ * 4ª observação foi recusada e ele devolveu a fase ao dev sem ver. O teto cresce 1 a cada fase que a perna FECHA: as fases `ok` agora
+ * (o `atividade.json` da pasta) que não estavam `ok` quando a perna abriu (`perna.atividade`). Sem pasta ou sem o arquivo, zero.
+ */
+export function fasesFechadasNaPerna(perna) {
+  if (!perna?.pasta) return 0
+  const numerosOk = (a) => new Set((Array.isArray(a?.fases) ? a.fases : []).filter((f) => f?.estado === 'ok').map((f) => f.numero))
+  const atual = lerJsonSeguro(join(perna.pasta, 'atividade.json'))
+  if (!atual) return 0
+  const antes = numerosOk(perna.atividade)
+  return [...numerosOk(atual)].filter((n) => !antes.has(n)).length
+}
+
+/**
  * O teto de `observar_projeto` da perna, ou `null` se ela não tem: a Arquiteta na triagem e no fechamento (2), no plano com PO (6) e
- * o techlead (3, rodada 0 da REIN). Plano sem PO, PO, QA e a perna legada ficam sem.
+ * o techlead (3, rodada 0 da REIN, mais 1 por fase que a perna fechou). Plano sem PO, PO, QA e a perna legada ficam sem.
  */
 export function tetoDeObservacoes(perna) {
   if (!perna || perna.legado) return null
-  if (perna.papel === 'techlead') return TETO_OBSERVACOES_DO_TECHLEAD
+  if (perna.papel === 'techlead') return TETO_OBSERVACOES_DO_TECHLEAD + fasesFechadasNaPerna(perna)
   if (perna.papel !== 'arquiteta') return null
   if (perna.momento === 'triagem' || perna.momento === 'revisao' || perna.momento === 'fechamento') return TETO_OBSERVACOES_POR_PERNA
   if (perna.momento === 'plano' && perna.atividade?.comPo === true) return TETO_OBSERVACOES_NO_PLANO
@@ -1355,7 +1370,12 @@ export function mensagemDoTeto(perna) {
     const atual = (perna.pasta ? lerJsonSeguro(join(perna.pasta, 'atividade.json')) : null) ?? perna.atividade
     const fases = Array.isArray(atual?.fases) ? atual.fases : []
     const soFaltaAmbiente = fases.length > 0 && fases.every((f) => f?.estado === 'ok' || f?.tipo === 'ambiente') && fases.some((f) => f?.tipo === 'ambiente' && f?.estado !== 'ok')
-    return soFaltaAmbiente ? MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD_NA_PUBLICACAO : MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
+    const mensagem = soFaltaAmbiente ? MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD_NA_PUBLICACAO : MENSAGEM_TETO_DE_OBSERVACOES_DO_TECHLEAD
+    // 17/11: com fases já fechadas na perna o teto é maior que 3, e a recusa diz o número que valeu.
+    const fechadas = fasesFechadasNaPerna(perna)
+    return fechadas
+      ? mensagem.replace(`teto de ${TETO_OBSERVACOES_DO_TECHLEAD} observações nesta perna`, `teto de ${TETO_OBSERVACOES_DO_TECHLEAD + fechadas} observações nesta perna (${TETO_OBSERVACOES_DO_TECHLEAD}, mais 1 por fase fechada)`)
+      : mensagem
   }
   return perna?.momento === 'plano' ? MENSAGEM_TETO_DE_OBSERVACOES_NO_PLANO : MENSAGEM_TETO_DE_OBSERVACOES
 }
@@ -2062,7 +2082,7 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
     abertura,
     secoes,
     fecho: comFerramentas(
-      `Siga o laço de fase com o que está acima; \`observar_projeto\` é para o que o pacote de \`executar_fase\` não trouxer (meta: 2 por perna; teto de ${TETO_OBSERVACOES_DO_TECHLEAD} chamadas). ` +
+      `Siga o laço de fase com o que está acima; \`observar_projeto\` é para o que o pacote de \`executar_fase\` não trouxer (meta: 2 por perna; teto de ${TETO_OBSERVACOES_DO_TECHLEAD} chamadas, mais 1 a cada fase que você fechar). ` +
         (fases.some((f) => f.tipo === 'ambiente' && f.estado !== 'ok') && !atividade?.revisaoDoCodigo
           ? 'Este plano tem fase de publicação: com as fases de CÓDIGO ok, chame `entregar_para_revisao` (o review vem antes de publicar; a fase de ambiente fica para depois da liberação). Depois da publicação, `entregar_para_qa`. Não termine o turno com texto.'
           : 'Com todas as fases ok, chame `entregar_para_qa` — não termine o turno com texto.'),
@@ -4628,6 +4648,8 @@ export async function main({
   // SDK) menos o que as atividades já fechadas levaram.
   let conducaoEstimadaUsd = 0
   let conducaoJaAtribuidaUsd = 0
+  /** 17/11: a conta de uma atividade foi fechada DENTRO da chamada em curso (o ajuste do custo real dessa chamada já não é da próxima atividade). */
+  let contaFechadaNaChamada = false
   // `null` quando o bundle não trouxe `estimarCustoUsd` (ponte antiga) — e
   // `custoDaConducaoUsd` fica de fora do objeto de opções nesse caso, o que
   // faz `estado_da_atividade` mostrar só as fases, como sempre mostrou.
@@ -4637,6 +4659,7 @@ export async function main({
     ? () => {
         const levou = custoDaConducaoUsd()
         conducaoJaAtribuidaUsd = conducaoEstimadaUsd
+        contaFechadaNaChamada = true
         return levou
       }
     : null
@@ -4810,7 +4833,7 @@ export async function main({
     }
     if (!jaContada) {
       enviar({ event: 'observacao-recusada', papel: pernaCorrente.papel, momento: pernaCorrente.momento, n })
-      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${tetoDeObservacoes(pernaCorrente)} observações por perna (${pernaCorrente.papel}/${pernaCorrente.momento}), chamada ${n}` })
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${tetoDeObservacoes(pernaCorrente)} observações por perna (${pernaCorrente.papel}${pernaCorrente.momento ? `/${pernaCorrente.momento}` : ''}), chamada ${n}` })
     }
     return mensagemDoTeto(pernaCorrente)
   }
@@ -5232,6 +5255,12 @@ ${lancado}` : abertura
   let custoUsd = 0
   /** 16/11 (rodada 9, item 9): o `total_cost_usd` BRUTO da última perna (a medição confere o custo da chamada contra ele). */
   let custoAcumuladoDaSessao = 0
+  /**
+   * 17/11: a soma das estimativas por mensagem DESTA chamada (do último `result` para cá) e o papel que as gerou. No `result`, a
+   * diferença para o custo real da chamada entra na conta do papel (`ajusteDaConducao`, custo-da-sessao.mjs).
+   */
+  let estimadoDaChamadaUsd = 0
+  let papelDoEstimado = null
   let resultadoTexto = ''
   let subtype = 'success'
   let textosViraramPergunta = 0
@@ -5389,6 +5418,8 @@ ${lancado}` : abertura
             // A condução da atividade viva é a soma destes mesmos números (ver `conducaoEstimadaUsd`, acima).
             if (Number.isFinite(custoEstimadoUsd)) {
               conducaoEstimadaUsd += custoEstimadoUsd
+              estimadoDaChamadaUsd += custoEstimadoUsd
+              papelDoEstimado = pernaCorrente.papel
               // G.29: a mesma estimativa, por papel — é o número que mostra se o techlead em Sonnet baixou a conta da Arquiteta.
               // A deduplicação por `message.id` acima vale para os dois totais.
               registrar((svc) => svc?.somarCustoDoPapel(pernaCorrente.papel, custoEstimadoUsd))
@@ -5525,6 +5556,25 @@ ${lancado}` : abertura
           const daChamada = medidorDeCusto.custoDaChamada(msg.session_id ?? sessionId, msg.total_cost_usd, msg.subtype)
           custoUsd += daChamada.custo
           custoAcumuladoDaSessao = daChamada.bruto
+          // 17/11 (REIN, Api por base): o custo REAL desta chamada contra a soma das estimativas dela. A diferença (a saída e o
+          // raciocínio que o `usage` de cada mensagem não traz) entra na conta do papel e na condução viva, só para cima. A perna que
+          // FECHA a atividade concilia depois de a conta ter sido fechada (o `result` chega no fim do turno): o evento fica como registro.
+          {
+            const papelDaChamada = papelDoEstimado ?? pernaCorrente.papel
+            const ajusteUsd = ajusteDaConducao(estimadoDaChamadaUsd, daChamada.custo)
+            if (ajusteUsd > 0) {
+              conducaoEstimadaUsd += ajusteUsd
+              // Conta já fechada nesta chamada: o ajuste é da atividade que fechou, não da que vier depois na mesma conversa.
+              if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd
+              else if (!pernaCorrente.legado) registrar((svc) => svc?.somarCustoDoPapel(papelDaChamada, ajusteUsd))
+            }
+            if (estimadoDaChamadaUsd > 0 || daChamada.custo > 0) {
+              enviar({ event: 'custo-conciliado', ator: papelDaChamada, estimadoUsd: Math.round(estimadoDaChamadaUsd * 1e6) / 1e6, realUsd: daChamada.custo, ajusteUsd, ...(contaFechadaNaChamada ? { depoisDeFechar: true } : {}), sessionId: msg.session_id ?? sessionId })
+            }
+            estimadoDaChamadaUsd = 0
+            papelDoEstimado = null
+            contaFechadaNaChamada = false
+          }
           if (daChamada.aviso) enviar({ event: 'custo-da-sessao', aviso: daChamada.aviso, sessionId: msg.session_id ?? sessionId, custoAcumuladoDaSessao: daChamada.bruto })
           sessionId = msg.session_id ?? sessionId
         }

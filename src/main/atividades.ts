@@ -3544,7 +3544,7 @@ export class AtividadeService {
         return { ok: false, mensagem: `fase ${i + 1} ("${f.nome}") manda publicar no servidor sem tipo: 'ambiente' — o dev não tem ferramenta de ambiente. Declare tipo: 'ambiente' (o techlead a cumpre com as ferramentas de ambiente, sem executor) ou reescreva a instrução sem publicar.${dizOTrecho(`${f.nome}\n${f.instrucao}`, MANDA_PUBLICAR_NO_SERVIDOR)}` }
       }
       if (!f.documentacao && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
-        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase ${i + 1}`, f, fases.slice(0, i))
       if (semAutor) return { ok: false, mensagem: semAutor }
@@ -4147,7 +4147,7 @@ export class AtividadeService {
       }
       // BF (1.31): git na pasta publicada ou caminho de servidor na instrução → também é fase de ambiente (a fase 9 de 30/10).
       if (!f.tipo && !f.documentacao && !f.so_comentario && MEXE_NO_SERVIDOR.test(`${f.nome}\n${f.instrucao}`)) {
-        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
+        return { ok: false, mensagem: recusaDeFaseQueMexeNoServidor(`fase acrescentada ${i + 1}`, f.nome, `${f.nome}\n${f.instrucao}`) + dizOTrecho(`${f.nome}` + String.fromCharCode(10) + `${f.instrucao}`, MEXE_NO_SERVIDOR) }
       }
       const semAutor = recusaDeFaseDeAmbienteSemAutor(`fase acrescentada ${i + 1}`, f, [...a.fases, ...fases.slice(0, i)])
       if (semAutor) return { ok: false, mensagem: semAutor }

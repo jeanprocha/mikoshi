@@ -4528,6 +4528,15 @@ console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases 
     const cortadoComMotivo = await LK.chamarCompleto('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs cortado no teto; feature1.txt criado', teste_nao_rodou_porque: 'a suíte foi cortada no teto; a saída verde do arquivo da fase está em provas/ e o diff confere' })
     ok('(teto) com teste_nao_rodou_porque a fase fecha, e a evidência diz "teste não terminou"', !cortadoComMotivo.erro && w1().estado === 'ok' && (w1().evidencia ?? '').includes('[teste não terminou: a suíte foi cortada'), cortadoComMotivo.texto)
 
+    // (stash) o techlead mandou o dev provar um vermelho antigo com `git stash -u` … `git stash pop`: o que vai ao dev não manda
+    // guardar, descartar nem trocar a árvore de trabalho. A recusa vem antes de a fase rodar.
+    const comStash = await LK.chamarCompleto('executar_fase', { numero: 2, instrucao: 'Crie o `feature2.txt`. Se o teste já falhava, prove na base: `git stash -u`, rode o arquivo, `git stash pop`.' })
+    ok(
+      '(stash) executar_fase com instrução que manda `git stash -u`: recusa citando o comando e o caminho da worktree, e a fase não roda',
+      comStash.erro && comStash.texto.includes('`git stash -u`') && comStash.texto.includes('worktree') && LK.ativ().fases.find((f) => f.numero === 2).estado === 'pendente' && !LK.execucoes().some((e) => Number(e.n) === 2),
+      comStash.texto
+    )
+
     // (commit) a fase 2 manda o dev commitar: o pacote é medido desde o HEAD de quando a fase começou.
     const k2 = await LK.chamar('executar_fase', { numero: 2 })
     const w2 = () => LK.ativ().fases.find((f) => f.numero === 2)
