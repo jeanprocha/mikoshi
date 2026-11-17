@@ -464,6 +464,17 @@ export function julgarFase(
     if (t.ok && t.valor && resp && t.valor.fase === numero && resp.decisao === 'pendencia' && resp.em > fase.aguardaTriagemDesde)
       fechaPelaTriagem = t.valor.id
   }
+  // 17/11 (Laboratório): a junção das fases paralelas disse "NAO MUDOU NADA" e o techlead aprovou as duas fases pelo hash de commits que
+  // estavam só nos ramos `mikoshi-fase-N`; a branch da atividade ficou sem elas e a Arquiteta só viu no fechamento. Enquanto o marcador
+  // `naoEntregou` estiver na fase, "passou" é recusado. Fase de medição e de ambiente não mudam arquivo por desenho (a junção nem grava o marcador
+  // nelas) e `ja_existia` é a declaração de que não havia o que mudar — esses casos seguem como antes.
+  if (passou && fase.naoEntregou && !ja_existia && fase.estado === 'em-curso' && !fechaPelaTriagem && !fase.medicao && fase.tipo !== 'ambiente') {
+    return recusa(
+      `a fase ${numero} ("${fase.nome}") não fecha ok: a plataforma não achou mudança dela na branch da atividade (${fase.naoEntregou.motivo}). ` +
+        `Rode executar_fase ${numero} de novo; se o trabalho dela está num ramo \`mikoshi-fase-${numero}\`, mande o dev trazê-lo para a branch da atividade (cherry-pick ou merge do ramo) — o marcador cai quando a fase roda de novo e entrega. ` +
+        'Se a fase não precisava mudar arquivo, feche com "ja_existia": true e a prova. Reprovar ("passou": false) continua disponível.'
+    )
+  }
   // A trava "não aprova sem ter olhado": o pacote de executar_fase conta como a observação da tentativa (ver `contarPacoteComoObservacao`).
   if (passou && !ja_existia && fase.estado === 'em-curso' && !(fase.observacoesNaTentativa ?? 0)) {
     return recusa(

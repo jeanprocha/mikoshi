@@ -15,6 +15,15 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 01:34
+Recusa de acrescentar_fase depois da rodada de correção: a dica "só se o cartão de merge for devolvido" só aparece em projeto com cartão de merge. Sem cartão, não existe essa saída: o que sobrou vira pendência ou pergunta ao Jean, sem oferecer devolução.
+
+## 2026-11-17 01:33
+A rodada de correção do review só conta fase de origem review acrescentada DEPOIS do review final. A que você acrescentou no fechamento antes dele (a recusa de origem continua; a fase fica marcada como anterior ao review) não gasta a rodada: o achado do review final ainda pode virar fase de correção.
+
+## 2026-11-17 01:32
+Fase paralela (executar_fases): o que o dev commitou na worktree agora é fundido na branch (antes saía "NAO MUDOU NADA" e o trabalho ficava só em mikoshi-fase-N). Fase que a plataforma não achou na branch (nada mudou ou o merge colidiu) fica marcada: julgar_fase passou:true é recusado até ela rodar de novo e entregar.
+
 ## 2026-11-16 23:58
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê (grep, git status) é recusado: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}], que vai aos cartões do plano e de merge. Fase que muda a entrada de todas as rotas declara `atravessa`, e o plano traz `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois.
 

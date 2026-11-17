@@ -431,6 +431,19 @@ export type Fase = {
    */
   origem?: 'ja-existia' | 'plano' | 'qa' | 'review' | 'triagem' | 'techlead'
   /**
+   * 17/11 (Laboratório): a fase de origem `review` que a Arquiteta acrescentou no fechamento ANTES de o review final rodar (estado `revisao`,
+   * `primeiroReviewFinalEm` ainda vazio). Ela não é "a rodada de correção do review" — o review ainda não tinha achado nada —, então
+   * `rodadaDeCorrecaoDoReviewJaRodou` não a conta; senão o [bloqueia] do review final ficava sem conserto. Ausente (fase antiga ou acrescentada
+   * depois do review) = vale como sempre valeu.
+   */
+  anteriorAoReview?: boolean
+  /**
+   * 17/11 (Laboratório): a junção das fases em paralelo (ou o merge que colidiu e foi desfeito) disse que esta fase NÃO trouxe mudança para a
+   * branch da atividade. `julgar_fase` com `passou: true` é recusado enquanto o marcador estiver aqui — o techlead aprovou duas fases pelo hash
+   * de commits que ficaram só nos ramos `mikoshi-fase-N`. Cai quando a fase roda de novo (`marcarFaseEmCurso`).
+   */
+  naoEntregou?: { motivo: string; em: string }
+  /**
    * G.29: como a QA prova o que esta fase entrega (a seção "como provar" do plano, por critério). Só descreve — quem
    * prova é a QA, pela interface, sem ler o código. Ausente = fase sem prova pela interface.
    */
@@ -4081,7 +4094,7 @@ export class AtividadeService {
       if (errada) {
         return {
           ok: false,
-          mensagem: `no estado "${a.estado}" a fase acrescentada só pode ter origem "${permitida}" (veio "${errada.origem}") — ${a.estado === 'qa' ? 'quem devolve da QA é o veredito reprovado (entregar_veredito_qa), critério por critério' : 'é a correção que o review final pediu; mudança de escopo é triagem, com o techlead'}`
+          mensagem: `no estado "${a.estado}" a fase acrescentada só pode ter origem "${permitida}" (veio "${errada.origem}") — ${a.estado === 'qa' ? 'quem devolve da QA é o veredito reprovado (entregar_veredito_qa), critério por critério' : 'é a correção que o review final pediu; mudança de escopo é triagem, com o techlead'}${a.estado === 'qa' || a.primeiroReviewFinalEm ? '' : ' (a fase aceita aqui, antes do review final rodar, fica marcada como anterior ao review e não gasta a rodada de correção dele)'}`
         }
       }
       for (const f of fases) f.origem = permitida
@@ -4238,6 +4251,8 @@ export class AtividadeService {
       // G.29: de onde a fase veio (a web mostra a etiqueta QA/REVIEW/TRIAGEM). Só grava quando quem chama disse — a fase do
       // fluxo antigo continua sem o campo, e "ausente" segue sendo "fase original".
       ...(f.origem ? { origem: f.origem } : {}),
+      // 17/11: fase de review acrescentada antes de o review final rodar — não gasta a rodada de correção (ver o campo).
+      ...(f.origem === 'review' && !a.primeiroReviewFinalEm ? { anteriorAoReview: true } : {}),
       ...(f.comoProvar?.trim() ? { comoProvar: f.comoProvar.trim() } : {}),
       ...(normalizarPadroes(f.padroes) ? { padroes: normalizarPadroes(f.padroes) } : {}),
       ...(f.atende !== undefined ? { atende: [...new Set(f.atende.map((id) => id.toUpperCase()))] } : {})
@@ -5481,6 +5496,16 @@ export class AtividadeService {
     return { prontas, motivoDeQuemNao }
   }
 
+  /** 17/11: grava (ou, com `null`, tira) o marcador `naoEntregou` da fase — ver o campo. */
+  marcarFaseNaoEntregou(numero: number, motivo: string | null): void {
+    const a = this.obterAtiva()
+    const fase = a?.fases.find((f) => f.numero === numero)
+    if (!a || !fase) return
+    if (motivo) fase.naoEntregou = { motivo, em: new Date().toISOString() }
+    else delete fase.naoEntregou
+    this.salvar(a)
+  }
+
   marcarFaseEmCurso(numero: number, instrucao: string): void {
     const a = this.obterAtiva()
     if (!a) return
@@ -5495,6 +5520,8 @@ export class AtividadeService {
     // 15/11 (1.5): tentativa nova = sessão nova do dev; a marca e a contagem das voltas na sessão guardada eram da anterior.
     delete fase.voltaNaSessao
     delete fase.voltasNaSessao
+    // 17/11: rodar de novo é a chance de entregar; a junção (ou o merge desfeito) grava o marcador outra vez se continuar sem entregar.
+    delete fase.naoEntregou
     // G.29 melhorias por agente, bloco 1: a verificação mecânica é DA TENTATIVA — a da anterior já foi julgada, e deixá-la aqui
     // faria `julgar_fase` recusar (ou aceitar) a tentativa nova com a medida velha. `executar_fase` grava a nova depois do dev.
     delete fase.verificacao

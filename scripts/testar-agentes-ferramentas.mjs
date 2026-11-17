@@ -106,6 +106,7 @@ const TOKEN = 'tok-ABCDEFGH12345678'
 
 /** O dev e o revisor falsos: o dev escreve `feature<N>.txt` na pasta de trabalho; o revisor devolve o que o teste pôs em `veredito.txt`. */
 const PONTE_TRABALHO_FALSA = `
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 let dado = ''
@@ -177,7 +178,14 @@ process.stdin.on('end', () => {
     }
     resultado = 'Documentei ' + arqs.join(', ') + '.'
   } else {
-    writeFileSync(join(process.cwd(), 'feature' + n + '.txt'), 'feature ' + n + '\\n')
+    // 17/11 (Laboratório): SEM-ESCREVER não muda nada; COMMITAR-FASE commita o próprio trabalho (como o dev de verdade fez na worktree);
+    // SOBRA-SOLTA deixa um arquivo sem commit DEPOIS do commit — a junção das paralelas tem de levar o commit E a sobra.
+    if (!pedido.includes('SEM-ESCREVER')) writeFileSync(join(process.cwd(), 'feature' + n + '.txt'), 'feature ' + n + '\\n')
+    if (pedido.includes('COMMITAR-FASE')) {
+      execFileSync('git', ['add', '-A'], { cwd: process.cwd() })
+      execFileSync('git', ['-c', 'user.name=dev', '-c', 'user.email=dev@lab', 'commit', '-m', 'feat: fase ' + n + ' commitada pelo dev'], { cwd: process.cwd() })
+    }
+    if (pedido.includes('SOBRA-SOLTA')) writeFileSync(join(process.cwd(), 'sobra' + n + '.txt'), 'sobra\\n')
     // G.29 melhorias por agente, bloco 1: o dev falso quebra (ou conserta) a verificação do projeto quando a INSTRUÇÃO manda —
     // CRIAR-MARCADOR:<nome> põe falha-<nome>.marker na pasta de trabalho; REMOVER-MARCADOR:<nome> o tira. O script verificar.mjs do
     // laboratório sai 1 quando o marcador do nome existe.
@@ -342,7 +350,7 @@ ${f.comoProvar ?? ''}`
     rmSync(base, { recursive: true, force: true })
   }
   return {
-    base, proj, api, api2, apiFora, servidor, chamar, chamarCompleto, ativ, json, arquivo, pastaAtiva, execucoes, eventos, avisos, perguntas, fila, limpar,
+    base, proj, opts, api, api2, apiFora, servidor, chamar, chamarCompleto, ativ, json, arquivo, pastaAtiva, execucoes, eventos, avisos, perguntas, fila, limpar,
     papel: (p) => (papel = p),
     decidirSozinho: (v) => (decidirSozinho = v),
     ensaioAutomatico: (v) => (ensaioAutomatico = v),
@@ -1003,7 +1011,22 @@ try {
   // 16/11 (B3): o cartão de merge DEVOLVIDO abre UMA correção depois da rodada do review. O estado é restaurado no fim do bloco: o resto desta
   // seção segue com a fase 6 como última e a atividade em "revisao".
   {
-    ok('B3: sem devolução registrada a recusa continua, e diz que a saída existe e que não há devolução', segundaRodada.texto.includes('UMA saída') && segundaRodada.texto.includes('não tem devolução registrada'), segundaRodada.texto)
+    // 17/11 (Laboratório): este laboratório não tem cartão de merge (repositório único, sem remoto Azure) — a recusa NÃO fala de devolução;
+    // a Arquiteta leu "só se reabre se você devolver o cartão" e prometeu ao Jean uma saída que não existe aqui.
+    ok('(17/11) sem cartão de merge a recusa continua, mas NÃO cita a devolução do cartão nem "UMA saída"', segundaRodada.erro && segundaRodada.texto.includes('uma rodada de correção por review; o resto é pendência') && !/devolu|UMA saída|cartão de merge/i.test(segundaRodada.texto), segundaRodada.texto)
+    // Com cartão de merge (política autônoma + remoto Azure, o `mergeComGate` do projeto), o texto é o de sempre.
+    // (O servidor do laboratório copia as opções ao nascer: o do cartão é um segundo servidor sobre as mesmas pastas e o mesmo papel.)
+    git(L.proj, 'remote', 'add', 'origin', 'https://dev.azure.com.invalid/org/proj/_git/lab')
+    const servidorComCartao = criarFerramentasArquiteta({ ...L.opts, integracoes: { politica: { deploy: 'autonomo', integracoes: { vercel: {} } }, ferramentasVercel: [], publicarBranch: false, caminhoContaEnv: join(L.base, 'conta.env') } })
+    const comCartao = async (nome, args) => {
+      const r = await servidorComCartao.instance._registeredTools[nome].handler(args, {})
+      return { texto: r.content[0].text, erro: r.isError === true }
+    }
+    const segundaRodadaComGate = await comCartao('acrescentar_fase', {
+      fases: [{ nome: 'Cabeçalho do feature1', instrucao: 'Acrescentar o cabeçalho do projeto na primeira linha de `feature1.txt`; só ele.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'], padroes: [PADRAO_DO_LAB] }],
+      motivo: 'o review final apontou o cabeçalho do feature1.txt (C1)', origem: 'review'
+    })
+    ok('B3: com cartão de merge e sem devolução registrada a recusa continua, e diz que a saída existe e que não há devolução', segundaRodadaComGate.erro && segundaRodadaComGate.texto.includes('UMA saída') && segundaRodadaComGate.texto.includes('não tem devolução registrada'), segundaRodadaComGate.texto)
     const arquivoAtiv = join(L.pastaAtiva(), 'atividade.json')
     const arquivoPlano = join(L.pastaAtiva(), 'plano.json')
     const guardado = { ativ: readFileSync(arquivoAtiv, 'utf8'), plano: readFileSync(arquivoPlano, 'utf8') }
@@ -1011,20 +1034,21 @@ try {
     const motivoLongo = 'o chat devolveu o cartão de merge: a configuração de nginx do ddev está quebrada (C3)'
     try {
       L.gravarAtividade((a) => { a.conferenciaDoChat = { gate: 'gate-merge', em: new Date().toISOString(), pontos: 'A configuração de nginx do ddev está quebrada: o domínio não resolve.' } })
-      const curto = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao], motivo: 'nginx do ddev', origem: 'review' })
+      const curto = await comCartao('acrescentar_fase', { fases: [faseDaDevolucao], motivo: 'nginx do ddev', origem: 'review' })
       ok('B3: com o cartão devolvido, o motivo curto (menos de 30 caracteres) é recusado com os pontos devolvidos', curto.erro && curto.texto.includes('30 caracteres') && curto.texto.includes('nginx do ddev está quebrada') && L.ativ().fases.length === 6, curto.texto)
-      const duas = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao, { ...faseDaDevolucao, nome: 'Outra' }], motivo: motivoLongo, origem: 'review' })
+      const duas = await comCartao('acrescentar_fase', { fases: [faseDaDevolucao, { ...faseDaDevolucao, nome: 'Outra' }], motivo: motivoLongo, origem: 'review' })
       ok('B3: com o cartão devolvido, duas fases de uma vez são recusadas (a exceção é UMA fase)', duas.erro && duas.texto.includes('UMA fase') && L.ativ().fases.length === 6, duas.texto)
-      const aceita = await L.chamarCompleto('acrescentar_fase', { fases: [faseDaDevolucao], motivo: motivoLongo, origem: 'review' })
+      const aceita = await comCartao('acrescentar_fase', { fases: [faseDaDevolucao], motivo: motivoLongo, origem: 'review' })
       ok('B3: rodada do review já rodou + cartão devolvido pelo chat: acrescenta UMA fase (a 7)', !aceita.erro && L.ativ().fases.length === 7 && L.ativ().fases.at(-1).origem === 'review', aceita.texto)
       ok('B3: ...a marca fica na atividade (origem chat, fase 7, com os pontos) e o motivo gravado cita a devolução', L.ativ().correcaoDaDevolucaoDoMerge?.origem === 'chat' && L.ativ().correcaoDaDevolucaoDoMerge.fases.join() === '7' && L.ativ().correcaoDaDevolucaoDoMerge.pontos.includes('nginx do ddev') && (L.arquivo('PLAN.md') ?? '').includes('devolução do cartão de merge'), JSON.stringify(L.ativ().correcaoDaDevolucaoDoMerge))
       ok('B3: ...a resposta diz que é a única, manda conferir_correcao e medir a suíte; o final deixa de valer', aceita.texto.includes('ÚNICA correção') && aceita.texto.includes('conferir_correcao (fases: [7])') && !!L.ativ().reviewFinalInvalidado, aceita.texto)
       ok('B3: ...o evento correcao-da-devolucao-do-merge sai', L.eventos.some((e) => e.event === 'correcao-da-devolucao-do-merge' && e.fases?.join() === '7'))
-      const segunda = await L.chamarCompleto('acrescentar_fase', { fases: [{ ...faseDaDevolucao, nome: 'Outra correção' }], motivo: motivoLongo, origem: 'review' })
+      const segunda = await comCartao('acrescentar_fase', { fases: [{ ...faseDaDevolucao, nome: 'Outra correção' }], motivo: motivoLongo, origem: 'review' })
       ok('B3: a segunda tentativa na mesma atividade é recusada ("já foi usada", fase 7)', segunda.erro && segunda.texto.includes('já foi usada') && segunda.texto.includes('fase 7') && L.ativ().fases.length === 7, segunda.texto)
     } finally {
       writeFileSync(arquivoAtiv, guardado.ativ, 'utf8')
       writeFileSync(arquivoPlano, guardado.plano, 'utf8')
+      git(L.proj, 'remote', 'remove', 'origin')
     }
     // A devolução pelo Jean (comentário que pede mudança no cartão de merge) vale; "conclua sem merge" não é devolução; comentário atendido não vale.
     const puro = correcaoDaDevolucaoDoMergeDisponivel
@@ -1393,6 +1417,126 @@ console.log('\n(11) Fases em paralelo: padrões no pedido e verificação na wor
     ok('...e a fase paralela verde fecha com padroes_conferidos', par1.includes('fase concluída'), par1)
   } finally {
     LP.limpar()
+  }
+}
+
+console.log('\n(11b) 17/11 (Laboratório): a junção das fases paralelas traz o que o dev COMMITOU, e julgar_fase não aceita "passou" de fase que a plataforma disse não ter entregado')
+{
+  const LJ = await laboratorio()
+  try {
+    LJ.papel({ papel: 'arquiteta' })
+    await LJ.chamar('iniciar_atividade', { titulo: 'Junção com commit do dev', objetivo: 'provar a junção das paralelas quando o dev commita na worktree', tipo: 'desenvolvimento', porte: 'grande' })
+    await LJ.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a junção das paralelas quando o dev commita na worktree\n\n### Como saber que ficou certo\n\n- C1: o que o dev commitou na worktree chega à branch da atividade\n' })
+    await LJ.chamar('definir_fases', {
+      fases: [
+        fase(1, { atende: ['C1'], instrucao: 'COMMITAR-FASE: criar o arquivo `feature1.txt` com o texto da fase 1; só ele.' }),
+        fase(2, { atende: ['C1'] }),
+        fase(3, { atende: ['C1'], instrucao: 'SEM-ESCREVER: não mudar nada; a fase 3 não entrega.' }),
+        fase(4, { atende: ['C1'], instrucao: 'COMMITAR-FASE SOBRA-SOLTA: criar o arquivo `feature4.txt` com o texto da fase 4; só ele.' }),
+        fase(5, { atende: ['C1'], instrucao: 'SEM-ESCREVER: só rodar o comando e medir; a fase 5 é de medição.' })
+      ],
+      ...PLANO_BASE, spec_trivial: true
+    })
+    await LJ.chamar('aprovar_plano', { resumo: 'Cinco fases independentes: provam a junção das paralelas com commit do dev, mudança solta, nada e as duas juntas.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LJ.gravarAtividade((a) => { a.fases.find((f) => f.numero === 5).medicao = true })
+    LJ.papel({ papel: 'techlead' })
+    const juntas = await LJ.chamar('executar_fases', { numeros: [1, 2, 3, 4, 5] })
+    const ramo = (n) => git(LJ.proj, 'log', '--format=%s', '-n', '40')
+    const log = ramo(0)
+    ok('(1) dev que COMMITA na worktree: a fase 1 é fundida (não "NAO MUDOU NADA"), o commit dele chegou à branch e o arquivo está na árvore', juntas.includes('**Fase 1** — fundida') && log.includes('feat: fase 1 commitada pelo dev') && existsSync(join(LJ.proj, 'feature1.txt')), juntas)
+    ok('(1) ...sem commit vazio por cima do trabalho dele (só o commit do dev e o merge dela)', !log.includes('fase 1 (paralela)'), log)
+    ok('(1) ...e o diff da fase é gravado (fases/fase-1.diff cita feature1.txt)', (LJ.arquivo('fases/fase-1.diff') ?? '').includes('feature1.txt'), LJ.arquivo('fases/fase-1.diff') ?? '(sem diff)')
+    ok('(1) dev que deixa mudança SOLTA: como sempre — commit da plataforma "fase 2 (paralela)", fundida, arquivo na árvore', juntas.includes('**Fase 2** — fundida') && log.includes('fase 2 (paralela)') && existsSync(join(LJ.proj, 'feature2.txt')), juntas)
+    ok('(1) dev que NÃO muda nada: "NAO MUDOU NADA" como sempre, nada na árvore', juntas.includes('**Fase 3** — NAO MUDOU NADA') && !existsSync(join(LJ.proj, 'feature3.txt')) && !log.includes('fase 3 (paralela)'), juntas)
+    ok('(1) dev que commita E deixa sobra: as duas coisas entram (o commit dele e o da plataforma com a sobra)', juntas.includes('**Fase 4** — fundida') && log.includes('feat: fase 4 commitada pelo dev') && log.includes('fase 4 (paralela)') && existsSync(join(LJ.proj, 'feature4.txt')) && existsSync(join(LJ.proj, 'sobra4.txt')), log)
+    ok('(1) a árvore do projeto fica limpa e os eventos paralelo-fim saem sem conflito', git(LJ.proj, 'status', '--porcelain') === '' && LJ.eventos.some((e) => e.event === 'paralelo-fim' && e.fases.join() === '1,2,3,4,5' && e.conflitos.length === 0))
+
+    // ---- (2) o marcador: só a fase que a junção disse que não entregou, e só ela --------------------------------------------
+    const fs = () => LJ.ativ().fases
+    ok('(2) a fase 3 ganha naoEntregou (com motivo); as fundidas não', !!fs().find((f) => f.numero === 3)?.naoEntregou?.motivo && [1, 2, 4].every((n) => !fs().find((f) => f.numero === n)?.naoEntregou), JSON.stringify(fs().map((f) => [f.numero, f.naoEntregou])))
+    const aprova3 = await LJ.chamarCompleto('julgar_fase', { numero: 3, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'li os commits pelo hash; parece certo' })
+    ok('(2) julgar_fase passou:true na fase com o marcador: RECUSA, dizendo que a plataforma não achou mudança dela e que é executar_fase de novo ou trazer o ramo mikoshi-fase-3', aprova3.erro && aprova3.texto.includes('a plataforma não achou mudança dela na branch') && aprova3.texto.includes('executar_fase 3') && aprova3.texto.includes('mikoshi-fase-3') && fs().find((f) => f.numero === 3).estado === 'em-curso', aprova3.texto)
+    const reprova3 = await LJ.chamarCompleto('julgar_fase', { numero: 3, passou: false, veredito: 'a fase não entregou' })
+    ok('(2) passou:false continua livre (a fase volta a pendente)', !reprova3.erro && fs().find((f) => f.numero === 3).estado === 'pendente', reprova3.texto)
+    // fase de medição que não muda arquivo: a junção não grava o marcador e o julgamento é o de sempre
+    ok('(2) fase de MEDIÇÃO sem mudança (a 5, no mesmo conjunto): "NAO MUDOU NADA" no relato, mas sem o marcador naoEntregou', juntas.includes('**Fase 5** — NAO MUDOU NADA') && !fs().find((f) => f.numero === 5).naoEntregou, JSON.stringify(fs().find((f) => f.numero === 5)))
+    // ...e, mesmo se o marcador existisse (atividade gravada por outra versão), a medição não é recusada por ele.
+    LJ.gravarAtividade((a) => { a.fases.find((f) => f.numero === 5).naoEntregou = { motivo: 'teste', em: new Date().toISOString() } })
+    const medida = await LJ.chamarCompleto('julgar_fase', { numero: 5, passou: true, veredito: 'node testar.mjs saiu 0; 1 teste, 0 vermelhos' })
+    ok('(2) julgar_fase passou:true de fase de medição não é recusada pelo marcador', !medida.texto.includes('a plataforma não achou mudança dela'), medida.texto)
+    // ja_existia: a declaração de que não havia o que mudar também passa
+    LJ.gravarAtividade((a) => { a.fases.find((f) => f.numero === 4).naoEntregou = { motivo: 'teste', em: new Date().toISOString() } })
+    const jaExistia = await LJ.chamarCompleto('julgar_fase', { numero: 4, passou: true, ja_existia: true, veredito: 'node testar.mjs saiu 0; já estava pronto' })
+    ok('(2) ja_existia:true também não é recusado pelo marcador', !jaExistia.texto.includes('a plataforma não achou mudança dela'), jaExistia.texto)
+    // As outras fases do conjunto fecham antes (duas fases em curso na mesma pasta se misturam: regra de sempre de executar_fase).
+    const aprova1 = await LJ.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt fundido' })
+    ok('(2) a fase fundida com commit do dev fecha normalmente', aprova1.includes('fase concluída'), aprova1)
+    await LJ.chamar('julgar_fase', { numero: 2, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature2.txt fundido' })
+
+    // ---- a fase 3 roda de novo, entrega, e o marcador cai --------------------------------------------------------------------
+    await LJ.chamar('executar_fase', { numero: 3, instrucao: 'Criar o arquivo `feature3.txt` com o texto da fase 3; só ele, nada mais.' })
+    ok('(2) rodar de novo derruba o marcador', !fs().find((f) => f.numero === 3).naoEntregou && existsSync(join(LJ.proj, 'feature3.txt')))
+    const aprova3b = await LJ.chamar('julgar_fase', { numero: 3, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature3.txt criado' })
+    ok('(2) depois de rodar de novo e entregar, passou:true é aceito', aprova3b.includes('fase concluída'), aprova3b)
+  } finally {
+    LJ.limpar()
+  }
+}
+
+console.log('\n(11c) 17/11 (Laboratório): a rodada de correção do review só conta fase acrescentada DEPOIS do review final')
+{
+  const LR = await laboratorio()
+  try {
+    LR.papel({ papel: 'arquiteta' })
+    await LR.chamar('iniciar_atividade', { titulo: 'Rodada do review', objetivo: 'provar que a fase de review acrescentada antes do review final não gasta a rodada', tipo: 'desenvolvimento', porte: 'pequeno' })
+    await LR.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que a fase de review acrescentada antes do review final não gasta a rodada\n\n### Como saber que ficou certo\n\n- C1: o trabalho que ficou de fora do plano entra antes do review final\n' })
+    await LR.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
+    await LR.chamar('aprovar_plano', { resumo: 'Uma fase: prova a conta da rodada de correção do review.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    LR.papel({ papel: 'techlead' })
+    await LR.chamar('executar_fase', { numero: 1 })
+    await LR.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
+    const fechamento = () => LR.papel({ papel: 'arquiteta', momento: 'fechamento' })
+    const correcao = (n) => ({ fases: [{ nome: `Correção ${n}`, instrucao: `Criar o arquivo \`feature${n}.txt\` com o texto da fase ${n}; só ele, nada mais.`, teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C1'], padroes: [PADRAO_DO_LAB] }], motivo: `o que ficou de fora do plano (feature${n}.txt) entra como fase de review (C1)`, origem: 'review' })
+    const fasesOk = (n) => LR.ativ().fases.find((f) => f.numero === n)
+    const rodar = async (n) => {
+      LR.papel({ papel: 'techlead' })
+      await LR.chamar('executar_fase', { numero: n })
+      await LR.chamar('julgar_fase', { numero: n, passou: true, diff_lido: true, padroes_conferidos: true, veredito: `node testar.mjs saiu 0; feature${n}.txt criado` })
+    }
+
+    // (a) no estado revisao ANTES do review final: a origem errada recusa (com a frase nova) e a de review é aceita, marcada como anterior
+    LR.gravarAtividade((a) => { a.estado = 'revisao'; a.agente = 'arquiteta' })
+    fechamento()
+    const origemErrada = await LR.chamarCompleto('acrescentar_fase', { ...correcao(2), origem: 'triagem' })
+    ok('(3) antes do review final, a recusa de origem continua e diz em uma frase que a fase aceita ali não gasta a rodada', origemErrada.erro && origemErrada.texto.includes('só pode ter origem "review"') && origemErrada.texto.includes('não gasta a rodada de correção'), origemErrada.texto)
+    const antes = await LR.chamarCompleto('acrescentar_fase', correcao(2))
+    ok('(3) fase de origem review acrescentada ANTES do review final: aceita e gravada com anteriorAoReview', !antes.erro && fasesOk(2)?.origem === 'review' && fasesOk(2)?.anteriorAoReview === true, antes.texto)
+    ok('(3) ...e uma fase de plano ou acrescentada depois do review não leva a marca', fasesOk(1)?.anteriorAoReview === undefined)
+    await rodar(2)
+
+    // (b) o review final roda e acha algo; a fase 2 (ok, anterior ao review) NÃO gastou a rodada: a correção é aceita
+    LR.gravarAtividade((a) => { a.estado = 'revisao'; a.primeiroReviewFinalEm = new Date().toISOString() })
+    // atividade ANTIGA: sem o campo na fase 2, vale como sempre valeu (a fase de review ok gasta a rodada)
+    LR.gravarAtividade((a) => { delete a.fases.find((f) => f.numero === 2).anteriorAoReview })
+    fechamento()
+    const antiga = await LR.chamarCompleto('acrescentar_fase', correcao(3))
+    ok('(3) atividade antiga (fase de review ok sem o campo): a rodada conta como sempre — "uma rodada de correção por review" recusa', antiga.erro && antiga.texto.includes('uma rodada de correção por review; o resto é pendência') && LR.ativ().fases.length === 2, antiga.texto)
+    LR.gravarAtividade((a) => { a.fases.find((f) => f.numero === 2).anteriorAoReview = true })
+    const apos = await LR.chamarCompleto('acrescentar_fase', correcao(3))
+    ok('(3) achado do review final depois de uma fase de review anterior a ele: a correção é ACEITA (a rodada não tinha sido gasta) e NÃO leva a marca', !apos.erro && LR.ativ().fases.length === 3 && fasesOk(3)?.anteriorAoReview === undefined && fasesOk(3)?.origem === 'review', apos.texto)
+    ok('(3) ...e o final que tinha rodado deixa de valer (o resto do fluxo de correção, como sempre)', !!LR.ativ().reviewFinalInvalidado, JSON.stringify(LR.ativ().reviewFinalInvalidado))
+
+    // (c) a fase acrescentada DEPOIS do review gasta a rodada, como hoje
+    await rodar(3)
+    LR.gravarAtividade((a) => { a.estado = 'revisao' })
+    fechamento()
+    const gasta = await LR.chamarCompleto('acrescentar_fase', correcao(4))
+    ok('(3) fase de review acrescentada depois do review final e ok: gasta a rodada — a próxima é recusada', gasta.erro && gasta.texto.includes('uma rodada de correção por review; o resto é pendência') && LR.ativ().fases.length === 3, gasta.texto)
+    // (d) a pergunta ao Jean usa a mesma conta (não oferece "corrigir" só depois de a rodada gasta)
+    const pergunta = await LR.chamarCompleto('perguntar_ao_jean', { pergunta: 'O review deixou um achado de arquitetura. Como seguimos com ele agora?', opcoes: [{ rotulo: 'Corrigir agora', porque: 'abre mais uma fase de correção nesta atividade' }, { rotulo: 'Pendência', porque: 'fica para a próxima atividade' }], fraseParaOJean: 'O review achou um ponto de arquitetura; corrigimos agora ou deixamos como pendência?' })
+    ok('(3) perguntar_ao_jean com a rodada gasta: "Corrigir agora" recusado, e sem cartão de merge a recusa não cita devolução', pergunta.erro && pergunta.texto.includes('Corrigir agora') && !/devolu|cartão de merge/i.test(pergunta.texto), pergunta.texto)
+  } finally {
+    LR.limpar()
   }
 }
 
