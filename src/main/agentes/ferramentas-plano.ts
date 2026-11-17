@@ -12,7 +12,7 @@ import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
-import { blocoDoPlanoComCriteriosSemProva, problemasDeProvaExecutada } from './prova-executada'
+import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, problemasDeProvaExecutada } from './prova-executada'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
@@ -227,6 +227,12 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       if (spec.valor) {
         const semProvaExecutada = problemasDeProvaExecutada(fases, spec.valor.criterios, sem_prova_executada ?? [])
         if (semProvaExecutada.length) return erro(`plano recusado, nada foi gravado:\n${semProvaExecutada.map((p) => `- ${p}`).join('\n')}`)
+      }
+      // 17/11 (CLI de tarefas, Laboratório): critério de documentação sem fase só é dispensado se o fechamento tem quem escreva o documento (o passo da base da
+      // verdade: `docs/` e `README.md`, só com cartão de merge e `docs/README.md`). Sem isso o README do pedido ficou sem dono e a plataforma aceitou o plano.
+      if (spec.valor && fluxoComAgentes()) {
+        const semDono = problemasDeDocumentacaoSemFase(fases, spec.valor.criterios, criteriosDeDocumentacao(spec.valor), g.passoDaVerdadeNoFechamento())
+        if (semDono.length) return erro(`plano recusado, nada foi gravado:\n${semDono.map((p) => `- ${p}`).join('\n')}`)
       }
       const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
       if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)

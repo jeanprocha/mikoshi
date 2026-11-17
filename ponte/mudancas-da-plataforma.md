@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 01:40
+Plano (definir_fases e ajustar_plano): critério de documentação sem fase só é dispensado se o fechamento tem quem escreva o documento (o passo da base da verdade: `docs/` e README.md, só com cartão de merge e docs/README.md). Fora disso é recusado, e fase só de documentação continua recusada: ponha o documento numa fase que também entregue código.
+
 ## 2026-11-17 01:34
 Recusa de acrescentar_fase depois da rodada de correção: a dica "só se o cartão de merge for devolvido" só aparece em projeto com cartão de merge. Sem cartão, não existe essa saída: o que sobrou vira pendência ou pergunta ao Jean, sem oferecer devolução.
 
@@ -23,6 +26,13 @@ A rodada de correção do review só conta fase de origem review acrescentada DE
 
 ## 2026-11-17 01:32
 Fase paralela (executar_fases): o que o dev commitou na worktree agora é fundido na branch (antes saía "NAO MUDOU NADA" e o trabalho ficava só em mikoshi-fase-N). Fase que a plataforma não achou na branch (nada mudou ou o merge colidiu) fica marcada: julgar_fase passou:true é recusado até ela rodar de novo e entregar.
+
+## 2026-11-17 01:20
+Fechamento: o bloco "Critérios sem prova executada" agora entra também no cartão de conclusão sem merge e no aviso de conclusão (antes só no cartão de merge). A declaração do techlead por arquivo de servidor mostra "arquivo X (fase N)", o mesmo arquivo em várias fases aparece uma vez, e o critério só aparece quando depende do arquivo.
+
+## 2026-11-17 01:10
+Techlead, decidir_teste: a herança dos casos do plano reconhece paráfrase (mesmo texto, um contém o outro, mesmo trecho entre crases ou palavras em comum) e herda só o que realmente falta. Se traz quase todos e vários não pareiam, a recusa cita até 3 casos do plano que não reconheceu e pede casos_fora ou o caso reescrito, em vez de somar até o teto.
+
 
 ## 2026-11-16 23:58
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê (grep, git status) é recusado: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}], que vai aos cartões do plano e de merge. Fase que muda a entrada de todas as rotas declara `atravessa`, e o plano traz `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois.

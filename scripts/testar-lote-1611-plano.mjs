@@ -102,6 +102,53 @@ console.log('\n(D4) decidir_teste herda os casos do plano que a decisão não tr
 
   const rJa = decidir(atividadeComRepo('ja-coberto', [fasePendente(1, plano5)]), { numero: 1, arquivo: 'src/a.test.ts', caso: 'um caso antigo', situacao: 'ja-coberto', redundancia: 'já existe', fora_do_plano: 'o caso antigo já prova a fase no a.test.ts' })
   ok('ja-coberto não herda (não escreve caso)', rJa.ok && !rJa.texto.includes('Herdei'), rJa.texto)
+
+  // 17/11 (Laboratório, fase 1 do CLI de tarefas): o plano com 13 casos longos e a decisão (o `caso` + 11 `outros_casos`, como objetos `{ caso }`) em frases curtas.
+  // Textos reais do plano.json e da chamada de decidir_teste das 03:48:58 UTC. Antes: 1 reconhecido, 12 "faltando" + 11 trazidos > teto de 15, recusa.
+  const planoLab = [
+    'node testar.mjs sai 0 com "todos os casos passaram". Casos novos em testar.mjs (cada um com env TAREFAS_ARQUIVO=<tmp>/padrao.json e HOME=<tmp>/casa, salvo o caso C3-padrão):',
+    '- `--arquivo A nova "x"` → sai 0, A tem 1 tarefa "x", <tmp>/padrao.json NÃO existe (C1).',
+    '- `listar --arquivo A` → stdout contém "x"; `nova "y" --arquivo A` e `--arquivo A concluir 1` → A com 2 tarefas e a 1 concluída; padrao.json continua inexistente (C1, C2).',
+    '- `--arquivo A nova "z" --prazo 2026-12-01` → a tarefa z em A tem prazo 2026-12-01 (opções do comando seguem funcionando).',
+    '- `nova "ver --arquivo depois" --arquivo A` → título gravado é exatamente "ver --arquivo depois".',
+    '- sem --arquivo, com TAREFAS_ARQUIVO: `nova "p"` grava em padrao.json; sem TAREFAS_ARQUIVO e HOME=<tmp>/casa: `nova "h"` grava em <tmp>/casa/.tarefas.json (C3).',
+    '- `listar --arquivo` e `--arquivo --estado aberta listar` → status 1, stderr "erro: uso: --arquivo <caminho>", nenhum arquivo novo em <tmp> (C4).',
+    '- `--arquivo <tmp>/nao/existe/t.json nova "q"` → status 1, stderr "erro: não consigo gravar em <tmp>/nao/existe/t.json", <tmp>/nao não existe (C5).',
+    '- arquivo R com 1 tarefa e chmod 0o444: `--arquivo R nova "q"` → status 1, mesma mensagem com R, conteúdo de R idêntico; `--arquivo R listar` → status 0 (C5, só quem grava recusa).',
+    '- pasta D com chmod 0o555: `--arquivo D/t.json nova "q"` → status 1, mensagem com D/t.json, D/t.json não existe (C5).',
+    'Falhou: qualquer "FALHOU:" na saída ou saída diferente de 0.'
+  ].join('\n')
+  const decididaLab = {
+    numero: 1, arquivo: 'testar.mjs', situacao: 'novo',
+    caso: '--arquivo A nova "x" grava em A e não toca no padrão (C1)',
+    redundancia: 'testar.mjs só cobre os comandos atuais sem --arquivo; nenhum caso usa --arquivo.',
+    outros_casos: [
+      'listar --arquivo A mostra x', 'nova y --arquivo A e --arquivo A concluir 1', '--arquivo A nova z --prazo 2026-12-01', 'título com --arquivo no texto preservado',
+      'TAREFAS_ARQUIVO sem --arquivo grava em padrao.json', 'HOME sem variável grava em ~/.tarefas.json', '--arquivo sem caminho: erro de uso e nada gravado',
+      '--arquivo em pasta inexistente: não consigo gravar', '--arquivo somente leitura: não consigo gravar e conteúdo intacto', '--arquivo R listar funciona', 'pasta sem permissão: não consigo gravar'
+    ].map((caso) => ({ caso }))
+  }
+  ok('o plano real da fase 1 tem 13 casos (a conta que a recusa citou)', T.casosPedidosNoPlano(planoLab).length === 13)
+  const atLab = atividadeComRepo('lab-real', [fasePendente(1, planoLab)])
+  const rLab = decidir(atLab, decididaLab)
+  const gLab = atLab.ler().fases[0].testeDecidido
+  ok('caso real (1 caso + 11 objetos { caso } parafraseados): aceita, sem a recusa do teto', rLab.ok && !rLab.texto.includes('teto'), rLab.texto)
+  ok('...e herda SÓ o que realmente falta: "padrao.json continua inexistente"', rLab.texto.includes('Herdei 1 caso') && rLab.texto.includes('padrao.json continua inexistente') && gLab?.outros?.length === 12, rLab.texto)
+  ok('mistura de objeto e texto simples em outros_casos: lida igual', decidir(atividadeComRepo('lab-misto', [fasePendente(1, planoLab)]), { ...decididaLab, outros_casos: decididaLab.outros_casos.map((o, i) => (i % 2 ? o.caso : o)) }).texto.includes('Herdei 1 caso'))
+  const semAsCrases = decidir(atividadeComRepo('lab-crases', [fasePendente(1, planoLab)]), {
+    ...decididaLab,
+    outros_casos: decididaLab.outros_casos.map((o) => ({ caso: o.caso === 'listar --arquivo A mostra x' ? 'conferir que listar --arquivo A devolve a tarefa x' : o.caso }))
+  })
+  ok('paráfrase com o mesmo trecho entre crases do plano (listar --arquivo A) coincide', semAsCrases.ok && semAsCrases.texto.includes('Herdei 1 caso'), semAsCrases.texto)
+
+  // Decisão com 1 caso só (plano de 5): continua herdando o resto (os testes acima do D4 já cobrem; aqui com o texto longo do plano).
+  const umSo = decidir(atividadeComRepo('lab-um', [fasePendente(1, planoLab)]), { ...decididaLab, outros_casos: undefined })
+  ok('decisão com 1 caso e plano de 13: herda os 12 restantes (cabe no teto)', umSo.ok && umSo.texto.includes('Herdei 12 casos'), umSo.texto)
+
+  // Quase todos os casos trazidos mas nenhum reconhecível: não soma os "faltantes" até estourar o teto; cita os não reconhecidos e pede casos_fora.
+  const planoSemRelacao = 'Rode `npm test -- src/b.test.ts`. Casos: caso alfa do plano; caso beta do plano; caso gama do plano; caso delta do plano; caso epsilon do plano. Passou: verde'
+  const semPar = decidir(atividadeComRepo('lab-sem-par', [fasePendente(1, planoSemRelacao)]), { numero: 1, arquivo: 'src/b.test.ts', situacao: 'novo', caso: 'zeta', redundancia: 'o a.test.ts não cobre', outros_casos: [{ caso: 'eta' }, { caso: 'teta' }, { caso: 'iota' }] })
+  ok('4 decididos para 5 do plano, sem pareamento: recusa citando até 3 casos do plano e casos_fora, sem a conta do teto', !semPar.ok && semPar.texto.includes('não reconheci') && semPar.texto.includes('caso alfa do plano') && semPar.texto.includes('caso gama do plano') && !semPar.texto.includes('caso delta do plano') && semPar.texto.includes('e mais 2') && semPar.texto.includes('casos_fora') && !semPar.texto.includes('teto'), semPar.texto)
 }
 
 const PE = await empacotar('src/main/agentes/prova-executada.ts', 'prova-executada.mjs')
@@ -200,6 +247,69 @@ console.log('\n(A3) o cartão de merge mostra os critérios sem prova executada'
   ok('sem itens o bloco some (o cartão fica como era)', PE.blocoDosCriteriosSemProvaExecutada(undefined) === '' && PE.blocoDosCriteriosSemProvaExecutada([]) === '')
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
   ok('o cartão de merge de arquiteta.ts chama a função nova (uma linha, junto dos comentários do Jean)', /const blocoComentarios = blocoDosComentariosDoJean\([^\n]*\) \+ blocoDosCriteriosSemProvaExecutada\(/.test(fonte))
+
+  // 17/11 (CLI de tarefas no Laboratório, sem cartão de merge): as duas declarações reais do techlead, agora com o arquivo.
+  const porque = 'A validação é a sequência docker build/run/volume que o dev executa; o harness não roda docker.'
+  const reais = [
+    { criterio: 'C9', porque, por: 'techlead', fase: 3, arquivo: 'Dockerfile' },
+    { criterio: '', porque: 'Entra intacto por cherry-pick, já provado na fase 3.', por: 'techlead', fase: 4, arquivo: 'Dockerfile' }
+  ]
+  const blocoReal = PE.blocoDosCriteriosSemProvaExecutada(reais)
+  ok('o mesmo arquivo em duas fases aparece uma vez, com as fases juntas e o critério que sobrou', (blocoReal.match(/Dockerfile/g) ?? []).length === 1 && blocoReal.includes('- C9 · arquivo `Dockerfile` (fases 3 e 4) —'), blocoReal)
+  ok('...e a lista de critérios da fase não aparece mais como "critério"', !blocoReal.includes('C1, C2'), blocoReal)
+  const soArquivo = PE.blocoDosCriteriosSemProvaExecutada([{ criterio: '', porque: 'a VPS não tem nginx', por: 'techlead', fase: 2, arquivo: 'deploy/nginx/site.conf' }])
+  ok('sem critério conhecido o bloco mostra só o arquivo e a fase', soArquivo.includes('- arquivo `deploy/nginx/site.conf` (fase 2) — a VPS não tem nginx _(declarado pelo techlead)_'), soArquivo)
+  ok('declaração sem arquivo (a da Arquiteta e as entradas antigas) segue como era', PE.blocoDosCriteriosSemProvaExecutada([{ criterio: 'C5', porque: 'do techlead', por: 'techlead', fase: 3 }]).includes('- C5 — do techlead _(declarado pelo techlead, fase 3)_'))
+  ok('arquivos diferentes não se juntam', (PE.blocoDosCriteriosSemProvaExecutada([{ criterio: '', porque: 'a', por: 'techlead', fase: 1, arquivo: 'a.conf' }, { criterio: '', porque: 'b', por: 'techlead', fase: 1, arquivo: 'b.conf' }]).match(/arquivo `/g) ?? []).length === 2)
+
+  const spec = [
+    { id: 'C1', texto: 'quando a pessoa roda qualquer comando com --arquivo <caminho>, as tarefas são lidas desse arquivo.' },
+    { id: 'C5', texto: 'quando um comando que grava aponta --arquivo para um caminho sem permissão de escrita, a pessoa lê "erro".' },
+    { id: 'C9', texto: 'quando a pessoa constrói a imagem pelo Dockerfile da raiz e roda "docker run <imagem> listar", ela vê a lista de tarefas.' }
+  ]
+  ok('dos 6 critérios da fase 4, só o C9 cita o Dockerfile: é o que fica', JSON.stringify(PE.criteriosQueDependemDoArquivo('Dockerfile', ['C1', 'C2', 'C3', 'C4', 'C5', 'C9'], spec)) === '["C9"]')
+  ok('nenhum cita o arquivo e a fase atende vários: vazio (não dá para saber)', PE.criteriosQueDependemDoArquivo('deploy/nginx/site.conf', ['C1', 'C5'], spec).length === 0)
+  ok('nenhum cita o arquivo mas a fase atende um só: é esse', JSON.stringify(PE.criteriosQueDependemDoArquivo('deploy/nginx/site.conf', ['c5'], spec)) === '["C5"]')
+
+  // decidir_teste grava o arquivo (e não a lista inteira de critérios da fase).
+  const dec6 = atividadeComRepo('a3-seis', [fasePendente(1, 'git status --short .ddev', { atende: ['C1', 'C2', 'C3', 'C4', 'C5', 'C9'], instrucao: 'Trazer o `Dockerfile` por cherry-pick' })])
+  const rDec6 = decidir(dec6, { numero: 1, arquivo: 'Dockerfile', caso: 'o Dockerfile entra intacto', situacao: 'sem-teste', redundancia: 'sem suíte de docker; o harness não roda docker', comando: 'ls -l Dockerfile', sem_prova_executada: 'A validação é a sequência docker que o dev executa e cola no relato.' })
+  const l6 = dec6.ler().semProvaExecutada ?? []
+  ok('decidir_teste com 6 critérios na fase: grava o arquivo e deixa o critério vazio (sem SPEC para saber)', rDec6.ok && l6.length === 1 && l6[0].arquivo === 'Dockerfile' && l6[0].criterio === '' && l6[0].fase === 1, `${rDec6.texto}\n${JSON.stringify(l6)}`)
+  const dec1 = atividadeComRepo('a3-um', [fasePendente(1, 'git status --short .ddev', { atende: ['C9'], instrucao: 'Criar o `Dockerfile` do CLI' })])
+  decidir(dec1, { numero: 1, arquivo: 'Dockerfile', caso: 'a imagem sobe', situacao: 'sem-teste', redundancia: 'sem suíte de docker; o harness não roda docker', comando: 'ls -l Dockerfile', sem_prova_executada: 'A validação é a sequência docker que o dev executa e cola no relato.' })
+  ok('...com um critério só na fase: é ele, mais o arquivo', dec1.ler().semProvaExecutada?.[0]?.criterio === 'C9' && dec1.ler().semProvaExecutada[0].arquivo === 'Dockerfile', JSON.stringify(dec1.ler().semProvaExecutada))
+  ok('o aviso e o cartão de conclusão sem merge chamam a mesma função (arquiteta.ts)', /blocoSemProva \+\s*\n\s*\(blocoPendencias/.test(fonte) && fonte.includes("'sem merge',\n      blocoDosCriteriosSemProvaExecutada("))
+}
+
+console.log('\n(17/11) critério de documentação sem fase: só com quem escreva o documento no fechamento')
+{
+  // O C10 real da atividade do CLI de tarefas (Laboratório: projeto de uma pasta, sem cartão de merge).
+  const c10 = { id: 'C10', texto: 'quando a pessoa abre o README, encontra como usar --arquivo, como instalar e remover o atalho, e como construir e rodar o contêiner com o volume, com um exemplo de cada.' }
+  const cDocs = { id: 'C11', texto: 'a base da verdade registra o formato do arquivo em docs/produto/tarefas.md' }
+  const semPasso = { roda: false, motivo: 'o projeto não tem cartão de merge, e o passo da base da verdade só roda antes dele' }
+  const comPasso = { roda: true, motivo: '' }
+  const fasesSem = [{ nome: 'a', atende: ['C1'], teste: 'node testar.mjs' }]
+  const fasesCom = [{ nome: 'a', atende: ['C1'], teste: 'node testar.mjs' }, { nome: 'README e comando', atende: ['C10'], teste: 'node testar.mjs' }]
+  const P = (fases, criterios, passo) => PE.problemasDeDocumentacaoSemFase(fases, criterios, criterios.map((c) => c.id), passo)
+
+  const lab = P(fasesSem, [c10], semPasso)
+  ok('README sem fase, projeto sem o passo: recusa citando o critério, o README.md e a orientação', lab.length === 1 && lab[0].includes('o C10 pede documentação em `README.md`, que nenhum passo do fechamento escreve neste projeto') && lab[0].includes('ponha o documento numa fase'), lab.join('\n'))
+  ok('...a orientação não promete fase só de documentação (o fluxo a recusa, decisão 9)', lab[0].includes('fase só de documentação é recusada'), lab[0])
+  ok('com fase que atende o C10: aceita', P(fasesCom, [c10], semPasso).length === 0)
+  ok('docs/… num projeto que roda o passo: dispensa como hoje', P(fasesSem, [cDocs], comPasso).length === 0)
+  ok('README.md num projeto que roda o passo (docs/README.md): o passo o escreve, dispensa', P(fasesSem, [c10], comPasso).length === 0)
+  const docsSemPasso = P(fasesSem, [cDocs], semPasso)
+  ok('docs/… sem o passo: recusa com o motivo', docsSemPasso.length === 1 && docsSemPasso[0].includes('`docs/produto/tarefas.md`') && docsSemPasso[0].includes('não tem cartão de merge'), docsSemPasso.join('\n'))
+  const claude = P(fasesSem, [{ id: 'C12', texto: 'o CLAUDE.md do repositório diz como rodar o testar.mjs' }], comPasso)
+  ok('CLAUDE.md, mesmo com o passo rodando: recusa (é da base de conhecimento, do documentador de fundo)', claude.length === 1 && claude[0].includes('`CLAUDE.md`') && claude[0].includes('não escreve'), claude.join('\n'))
+  const sem = P(fasesSem, [{ id: 'C13', texto: 'a atividade documenta o que mudou para quem usa' }], comPasso)
+  ok('sem como saber qual documento: trata como "precisa de fase"', sem.length === 1 && sem[0].includes('não diz em qual documento'), sem.join('\n'))
+  ok('critério que não é de documentação não entra', PE.problemasDeDocumentacaoSemFase(fasesSem, [c10], [], semPasso).length === 0)
+  const so = PE.documentosDoCriterio('encontra o formato em docs/produto/x.md e no README.md')
+  ok('documentosDoCriterio lê os caminhos citados (docs/… e README.md) e vê que o passo os escreve', so.citados.includes('docs/produto/x.md') && so.citados.includes('README.md') && so.escreve === true, JSON.stringify(so))
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  ok('definir_fases (e o ajustar_plano, que o chama) consulta o passo da base da verdade pelo gancho', fonte.includes('problemasDeDocumentacaoSemFase(fases, spec.valor.criterios, criteriosDeDocumentacao(spec.valor), g.passoDaVerdadeNoFechamento())'))
 }
 
 console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa o sistema')

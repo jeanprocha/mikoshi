@@ -1109,6 +1109,11 @@ try {
   git(L.proj, 'remote', 'add', 'origin', 'https://dev.azure.com.invalid/org/proj/_git/lab')
   L.gravarAtividade((a) => {
     a.custoPorPapelUsd = { arquiteta: 0.5, techlead: 0.2, qa: 0.1 }
+    // 17/11: declarações do techlead (a mesma fase 3 e a 4 declararam o mesmo Dockerfile) — o cartão de conclusão e o aviso as mostram, uma vez só.
+    a.semProvaExecutada = [
+      { criterio: 'C9', porque: 'a prova é a sequência docker que o dev executa; o harness não roda docker', por: 'techlead', fase: 3, arquivo: 'Dockerfile' },
+      { criterio: 'C9', porque: 'a prova é a sequência docker que o dev executa; o harness não roda docker', por: 'techlead', fase: 4, arquivo: 'Dockerfile' }
+    ]
   })
   const ficha = {
     home: L.base,
@@ -1142,6 +1147,10 @@ try {
   const aviso = L.avisos.find((a) => a.tipo === 'concluida')
   ok('o aviso de conclusão leva pendencias (número) e as lista no texto', aviso?.pendencias === 3 && aviso.texto.includes('Pendências (3)') && aviso.texto.includes('Cabeçalho do projeto no feature1.txt') && aviso.texto.includes(subSlug), JSON.stringify(aviso)?.slice(0, 600))
   ok('a resposta da ferramenta lista as pendências (o boletim)', fechada.includes('Pendências registradas (3)') && fechada.includes('Renomear variável do testar.mjs'), fechada.slice(-700))
+  // 17/11: o bloco "Critérios sem prova executada" também no cartão de conclusão sem merge e no aviso de conclusão (o Laboratório não tem cartão de merge).
+  const cartaoDeConclusao = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+  ok('o cartão de conclusão sem merge traz o bloco, com o arquivo e as duas fases juntas (uma linha só)', !!cartaoDeConclusao && cartaoDeConclusao.texto.includes('**Critérios sem prova executada**') && cartaoDeConclusao.texto.includes('- C9 · arquivo `Dockerfile` (fases 3 e 4) —') && cartaoDeConclusao.texto.split('Dockerfile').length === 2, cartaoDeConclusao?.texto.slice(-700))
+  ok('o aviso de conclusão traz o mesmo bloco', aviso?.texto.includes('**Critérios sem prova executada**') && aviso.texto.includes('arquivo `Dockerfile` (fases 3 e 4)'), aviso?.texto.slice(-900))
   const custoFinal = L.eventos.find((e) => e.event === 'custo-final')
   ok('custo-final leva porPapel (o custo de condução por papel)', custoFinal?.porPapel?.arquiteta === 0.5 && custoFinal.porPapel.techlead === 0.2 && custoFinal.porPapel.qa === 0.1, JSON.stringify(custoFinal))
   const arquivada = join(L.base, 'backlog', slug)
@@ -3264,6 +3273,12 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     LR.papel({ papel: 'arquiteta', momento: 'plano' })
     const planoR0 = { ...PLANO_BASE, escopo_de_teste: 'Api: --filter=OsPendencia; Web: src/componentes/os. A suíte inteira só se a mudança atravessar o sistema.' }
     const f1 = fase(1, { atende: ['C2'], comoProvar: 'GET /api/os/17 devolve 200 com pendencia' })
+    // 17/11 (CLI de tarefas, Laboratório): critério de documentação sem fase só é dispensado quando o fechamento tem quem escreva o documento. Este
+    // laboratório não tem cartão de merge (nem remoto Azure, nem docs/README.md): o passo da base da verdade NÃO roda, e o C4 (catálogo, "base da
+    // verdade") não pode ficar sem fase. A fase 1 passa a atender o C4 (uma fase de código que também entrega o documento) e o resto da seção segue.
+    const semPasso = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'no preview, entre pelo login preview, abra /os?id=17 e veja "Pendência no Ctrl-e" na doca' })], ...planoR0 })
+    ok('(17/11) critério de documentação sem fase, projeto sem o passo da base da verdade: recusa com a orientação e nada gravado', semPasso.erro && semPasso.texto.includes('o C4 pede documentação em `docs/`, que nenhum passo do fechamento escreve neste projeto') && semPasso.texto.includes('ponha o documento numa fase que também entregue código') && LR.ativ().fases.length === 0, semPasso.texto)
+    f1.atende = ['C2', 'C4']
     // (D2) o marcador "<id de uma OS>" é recusado antes de gravar.
     const comMarcador = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar como admin, abrir /os?id=<id de uma OS> e ver a doca' })], ...planoR0 })
     ok('(D2) comoProvar com "<id de uma OS>": recusa com o marcador, o fato da rodada 0 (1016 × 17) e as duas saídas (valor concreto | como obter); nada gravado', comMarcador.erro && comMarcador.texto.includes('o comoProvar tem o marcador "<id de uma OS>"') && comMarcador.texto.includes('1016 é o número da OS, o id é 17') && comMarcador.texto.includes('valor concreto') && comMarcador.texto.includes('instrução de como obter') && LR.ativ().fases.length === 0, comMarcador.texto)
@@ -3285,7 +3300,8 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     // (D1)(K)(qa.modelo) o plano gravado: aviso do login da ficha com preview; C4 é documentação; qa.modelo no plano.json.
     const gravado = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar com o login da ficha (admin), abrir /os?id=17 e ver "Pendência no Ctrl-e" na doca' })], ...planoR0, qa: { modelo: 'claude-haiku-5-5', motivo_do_modelo: 'duas provas: uma tela e um GET, sem dado de teste' } })
     ok('(D1) comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview: o plano é gravado COM aviso ("o preview local só abre pela entrada de demonstração (login \\"preview\\"…")', !gravado.erro && LR.ativ().fases.length === 2 && gravado.texto.includes('fase 2 ("Fase 2 do lab"): o comoProvar manda entrar com o login da ficha, mas esta atividade tem preview') && gravado.texto.includes('no preview, entre pelo login preview'), gravado.texto)
-    ok('(K) C4 (documentação) NÃO sai como "sem fase": a resposta diz "C4 é documentação: `documentar` no fechamento"; C3 (código, sem fase) continua no aviso', gravado.texto.includes('C4 é documentação: `documentar` no fechamento') && gravado.texto.includes('sem nenhuma fase que os atenda: C3') && !/sem nenhuma fase que os atenda: [^\n]*C4/.test(gravado.texto), gravado.texto)
+    // (K) era "C4 é documentação: `documentar` no fechamento" com o C4 sem fase; desde 17/11 isso só vale com o passo da base da verdade rodando (coberto em testar-lote-1611-plano.mjs). Aqui o C4 tem fase.
+    ok('(K) com o C4 (documentação) atendido pela fase 1: não sai como "sem fase"; C3 (código, sem fase) continua no aviso', gravado.texto.includes('sem nenhuma fase que os atenda: C3') && !/sem nenhuma fase que os atenda: [^\n]*C4/.test(gravado.texto), gravado.texto)
     ok('(qa.modelo) plano.json.qa leva modelo claude-haiku-5-5 e motivoDoModelo; atividade.json espelha; a resposta diz o modelo', LR.json('plano.json').qa.modelo === 'claude-haiku-5-5' && LR.json('plano.json').qa.motivoDoModelo === 'duas provas: uma tela e um GET, sem dado de teste' && LR.ativ().qa.modelo === 'claude-haiku-5-5' && gravado.texto.includes('Modelo da QA: claude-haiku-5-5'), JSON.stringify(LR.json('plano.json').qa))
     const padrao = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'no preview, entre pelo login preview, abra /os?id=17 e veja "Pendência no Ctrl-e" na doca' })], ...planoR0 })
     ok('(qa.modelo)(D1) sem qa.modelo o plano.json grava claude-haiku-5-5 (o padrão) e estado.validarPlano aceita; comoProvar que já diz "login preview" não ganha aviso', !padrao.erro && LR.json('plano.json').qa.modelo === 'claude-haiku-5-5' && estado.validarPlano(LR.json('plano.json')).ok && !padrao.texto.includes('manda entrar com o login da ficha'), `${padrao.texto}\n${JSON.stringify(LR.json('plano.json').qa)}`)

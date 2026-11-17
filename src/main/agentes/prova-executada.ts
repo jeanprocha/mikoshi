@@ -15,6 +15,7 @@
  * Aqui só a lógica pura (classificar comandos, achar arquivo de servidor, montar os textos): quem chama grava e recusa.
  */
 import type { SemProvaExecutada } from '../atividades'
+import { problemaDoCaminhoDaVerdade } from './documentacaoDaVerdade'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // O teste de uma fase só LÊ?
@@ -109,6 +110,74 @@ export function problemasDeProvaExecutada(
   return problemas
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Critério de documentação sem fase: só se alguém escreve o documento no fechamento
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O passo da base da verdade roda neste projeto? (`roda`) e, se não, por quê (`motivo`, uma oração para a recusa). */
+export type PassoDaVerdade = { roda: boolean; motivo: string }
+
+/**
+ * Os documentos que o texto de um critério cita, e se o passo da base da verdade os escreve. `escreve: null` = o texto não cita nenhum documento
+ * que se reconheça (o critério só diz "documentar"): não dá para saber quem o escreve. "Base da verdade" e "catálogo" sem caminho valem como `docs/`
+ * (é onde o passo escreve); `CLAUDE.md`, `AGENTS.md` e `.IA` são da base de conhecimento, que o passo não escreve.
+ */
+export function documentosDoCriterio(texto: string): { citados: string[]; escreve: boolean | null } {
+  const t = String(texto ?? '')
+  const citados: string[] = []
+  const por = (c: string): void => { if (!citados.some((x) => x.toLowerCase() === c.toLowerCase())) citados.push(c) }
+  for (const m of t.matchAll(/(?:[\w.-]+\/)*[\w.-]+\.(?:md|markdown|txt|rst)\b/gi)) por(m[0])
+  if (/\bREADME\b/.test(t) && !citados.some((c) => /^readme\.md$/i.test(c))) por('README.md')
+  for (const m of t.matchAll(/(?<![\w/])docs\/[\w./-]*/gi)) { const c = m[0].replace(/[.,;:)]+$/, ''); if (!citados.some((x) => x.toLowerCase().startsWith(c.toLowerCase()) || c.toLowerCase().startsWith(x.toLowerCase()))) por(c) }
+  if (/(?<![\w/])\.IA\b/.test(t)) por('.IA')
+  if (/\bADR\b/.test(t) || /\bbase da verdade\b|\bcat[aá]logo\b/i.test(t)) { if (!citados.length) por('docs/') }
+  if (!citados.length) return { citados, escreve: null }
+  const escreveEste = (c: string): boolean => {
+    const n = c.replace(/\\/g, '/')
+    if (/(^|\/)(claude|agents)\.md$/i.test(n) || /(^|\/)\.ia(\/|$)/i.test(n)) return false
+    if (/^readme(\.md)?$/i.test(n)) return problemaDoCaminhoDaVerdade('README.md') === null
+    // `docs/` é pasta (sem extensão): o passo escreve nela; com extensão, o filtro de caminhos do próprio passo decide.
+    if (/^docs\//.test(n)) return /\.[a-z0-9]+$/i.test(n) ? problemaDoCaminhoDaVerdade(n) === null : true
+    return problemaDoCaminhoDaVerdade(n) === null
+  }
+  return { citados, escreve: citados.every(escreveEste) }
+}
+
+/**
+ * 17/11 (atividade do CLI de tarefas, Laboratório): o pedido dizia "Documente os três no README" e a SPEC tinha o C10 (`provaPor: "codigo"`: "quando a
+ * pessoa abre o README, encontra como usar --arquivo…"). Nenhuma fase o atendia e a plataforma respondeu "C10 é documentação: `documentar` no fechamento" e
+ * aceitou: mas o projeto não tem cartão de merge, o passo da base da verdade só roda antes dele (e só com `docs/README.md`), e o documentador de fundo só
+ * escreve na `.IA`. Ninguém escreveu o README e o item do pedido ficou sem entrega. A dispensa de fase só vale com quem escreva o documento no fechamento.
+ *
+ * Devolve uma recusa por critério de documentação sem fase atendente. `idsDeDocumentacao` vem de `criteriosDeDocumentacao`; `fases` é a lista do plano.
+ * Documento que o critério cita e o passo escreve (`docs/…`, `README.md`) com o passo rodando: dispensa como sempre. Não dá para saber o documento: pede fase.
+ */
+export function problemasDeDocumentacaoSemFase(
+  fases: readonly FaseParaProva[],
+  criterios: ReadonlyArray<{ id: string; texto: string }>,
+  idsDeDocumentacao: readonly string[],
+  passo: PassoDaVerdade
+): string[] {
+  const problemas: string[] = []
+  const ehDoc = new Set(idsDeDocumentacao.map((x) => x.toUpperCase()))
+  for (const c of criterios) {
+    const id = c.id.toUpperCase()
+    if (!ehDoc.has(id)) continue
+    if (fases.some((f) => f.tipo !== 'ambiente' && comoLista(f.atende).map((x) => x.toUpperCase()).includes(id))) continue
+    const { citados, escreve } = documentosDoCriterio(c.texto)
+    const lista = citados.map((x) => `\`${x}\``).join(', ')
+    const saida = 'ponha o documento numa fase que também entregue código (fase só de documentação é recusada neste fluxo: decisão 9) — ou tire o critério da SPEC'
+    if (escreve === null) {
+      problemas.push(`o critério ${c.id} é de documentação, mas não diz em qual documento (README.md, \`docs/…\`): sem saber quem o escreve no fechamento, ele precisa de fase. Diga o documento no critério (se o passo da base da verdade o escreve) ou ${saida}.`)
+    } else if (!escreve) {
+      problemas.push(`o ${c.id} pede documentação em ${lista}, que o passo de documentação do fechamento não escreve (ele escreve \`docs/\` fora da \`.IA\` e o \`README.md\` da raiz; a \`.IA\`, o CLAUDE.md e o AGENTS.md são do documentador de fundo, que só os escreve depois do merge): ${saida}.`)
+    } else if (!passo.roda) {
+      problemas.push(`o ${c.id} pede documentação em ${lista}, que nenhum passo do fechamento escreve neste projeto (${passo.motivo}): ${saida}.`)
+    }
+  }
+  return problemas
+}
+
 /** O bloco do cartão do plano (`aprovar_plano`); `''` sem declarações. As três saídas são do Jean. */
 export function blocoDoPlanoComCriteriosSemProva(lista: readonly SemProvaExecutada[] | undefined): string {
   const daArquiteta = (lista ?? []).filter((s) => s.por === 'arquiteta')
@@ -123,11 +192,48 @@ export function blocoDoPlanoComCriteriosSemProva(lista: readonly SemProvaExecuta
 // A3 — o cartão de merge
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** O bloco do cartão de merge: critério, porquê e quem declarou. `''` sem itens (o cartão fica como era). */
+/**
+ * O bloco do cartão de merge, do cartão de conclusão sem merge e do aviso de conclusão: critério, porquê e quem declarou. `''` sem itens (o texto fica
+ * como era). 17/11: a declaração do techlead por causa de arquivo de servidor traz o `arquivo`; o mesmo arquivo declarado em fases diferentes (a fase 3
+ * escreve o Dockerfile e a 4 o integra) aparece UMA vez, com as fases juntas.
+ */
 export function blocoDosCriteriosSemProvaExecutada(lista: readonly SemProvaExecutada[] | undefined): string {
   if (!lista?.length) return ''
-  const linhas = lista.map((s) => `- ${s.criterio} — ${s.porque} _(declarado ${s.por === 'techlead' ? `pelo techlead${s.fase ? `, fase ${s.fase}` : ''}` : 'pela Arquiteta, no plano'})_`)
+  type Grupo = { chave: string; criterios: string[]; arquivo?: string; porques: string[]; por: SemProvaExecutada['por']; fases: number[] }
+  const grupos: Grupo[] = []
+  for (const s of lista) {
+    // Só o techlead declara por arquivo; a da Arquiteta (e a entrada antiga, sem `arquivo`) é uma linha por entrada, como sempre.
+    const chave = s.arquivo ? `arquivo:${s.arquivo.toLowerCase()}` : `entrada:${grupos.length}`
+    let g = grupos.find((x) => x.chave === chave)
+    if (!g) { g = { chave, criterios: [], ...(s.arquivo ? { arquivo: s.arquivo } : {}), porques: [], por: s.por, fases: [] }; grupos.push(g) }
+    for (const c of s.criterio.split(',').map((x) => x.trim()).filter(Boolean)) if (!g.criterios.includes(c)) g.criterios.push(c)
+    if (!g.porques.includes(s.porque)) g.porques.push(s.porque)
+    if (s.fase && !g.fases.includes(s.fase)) g.fases.push(s.fase)
+  }
+  const linhas = grupos.map((g) => {
+    const fases = g.fases.length ? `${g.fases.length > 1 ? 'fases' : 'fase'} ${g.fases.join(' e ')}` : ''
+    const quem = g.por === 'techlead' ? `pelo techlead${fases && !g.arquivo ? `, ${fases}` : ''}` : 'pela Arquiteta, no plano'
+    const alvo = g.arquivo ? `arquivo \`${g.arquivo}\`${fases ? ` (${fases})` : ''}` : ''
+    const criterios = g.criterios.join(', ')
+    const rotulo = [criterios, alvo].filter(Boolean).join(' · ') || `fase ${g.fases[0] ?? '?'}`
+    return `- ${rotulo} — ${g.porques.join(' / ')} _(declarado ${quem})_`
+  })
   return `\n\n**Critérios sem prova executada** (conferidos só por leitura: a atividade foi aprovada sem executar a validação deles):\n${linhas.join('\n')}`
+}
+
+/**
+ * Dos critérios que a fase atende, os que DEPENDEM do arquivo de servidor declarado sem prova: o texto do critério o cita (pelo caminho ou pelo nome do
+ * arquivo, sem caixa: "pelo Dockerfile da raiz"). Nenhum cita e a fase atende UM critério só: é esse. Senão `[]` — não dá para saber, e listar todos
+ * os critérios da fase (17/11, fase 4 do CLI de tarefas: "C1, C2, C3, C4, C5, C9" por um Dockerfile) faz o Jean ler seis critérios sem prova.
+ */
+export function criteriosQueDependemDoArquivo(arquivo: string, atende: readonly string[], criterios: ReadonlyArray<{ id: string; texto: string }>): string[] {
+  const ids = atende.map((c) => c.trim().toUpperCase()).filter(Boolean)
+  const doPlano = criterios.filter((c) => ids.includes(c.id.toUpperCase()))
+  const caminho = arquivo.replace(/\\/g, '/').toLowerCase()
+  const nome = caminho.split('/').pop() ?? caminho
+  const citam = doPlano.filter((c) => { const t = c.texto.replace(/\\/g, '/').toLowerCase(); return t.includes(caminho) || (nome.length >= 3 && t.includes(nome)) }).map((c) => c.id.toUpperCase())
+  if (citam.length) return citam
+  return ids.length === 1 ? ids : []
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
