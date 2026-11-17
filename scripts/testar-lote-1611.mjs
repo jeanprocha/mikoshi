@@ -45,22 +45,26 @@ console.log('\n(1) a suíte é medida de novo depois das correções (atividade 
 {
   const r10 = lerJson('atividade-r10.json')
   const semMedicao = { ...r10, fases: r10.fases.filter((f) => !f.medicao) }
-  const v0 = F.reposComSuiteVelha(semMedicao, () => true)
+  // 17/11: a fase 1 real é do "projeto" (corpos de prova em provas/obs, sem comando de suíte): só a Api e o Web declaram suíte, como na ficha da rodada.
+  const temReal = (r) => r === 'Ctrle7Api' || r === 'Ctrle7Web'
+  const v0 = F.reposComSuiteVelha(semMedicao, temReal)
   ok('1.1: sem as fases 7 e 8, a suíte "não rodada" com medida da plataforma envelhece nos dois repositórios', v0.faltam.sort().join() === 'Ctrle7Api,Ctrle7Web' && v0.fases.join() === '5,6', JSON.stringify(v0))
-  const v = F.reposComSuiteVelha(r10, () => true)
+  const v = F.reposComSuiteVelha(r10, temReal)
   ok('1.2: com as fases 7 (sem teste gravado) e 8 (teste 0): falta só a Api; as fases são 5 e 6', v.faltam.join() === 'Ctrle7Api' && v.fases.join() === '5,6', JSON.stringify(v))
   const fase7 = r10.fases.find((f) => f.numero === 7)
   ok('1.2: a fase 7 real fechou sem teste gravado e a 8 com saída 0', !fase7.testeDaFase && r10.fases.find((f) => f.numero === 8).testeDaFase.codigo === 0)
   const posterior = { repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 0, ms: 1000, em: '2026-11-16T16:30:00.000Z' }
-  const v2 = F.reposComSuiteVelha({ ...r10, suitesMedidas: [...r10.suitesMedidas, posterior] }, () => true)
+  const v2 = F.reposComSuiteVelha({ ...r10, suitesMedidas: [...r10.suitesMedidas, posterior] }, temReal)
   ok('1.3: uma medida da plataforma depois das 13:24:46 (BRT) tira a Api de `faltam`', v2.faltam.length === 0, JSON.stringify(v2))
   const anterior = { ...posterior, em: '2026-11-16T16:20:00.000Z' }
-  ok('1.3: a medida de antes da última correção da Api não cobre', F.reposComSuiteVelha({ ...r10, suitesMedidas: [...r10.suitesMedidas, anterior] }, () => true).faltam.join() === 'Ctrle7Api')
-  const m = F.suiteVelhaNoMerge(r10, () => true)
+  ok('1.3: a medida de antes da última correção da Api não cobre', F.reposComSuiteVelha({ ...r10, suitesMedidas: [...r10.suitesMedidas, anterior] }, temReal).faltam.join() === 'Ctrle7Api')
+  const m = F.suiteVelhaNoMerge(r10, temReal)
   ok('1.4: suiteVelhaNoMerge acompanha: recusa citando a Api e as fases 5, 6', /fases 5, 6/.test(String(m)) && /Ctrle7Api/.test(String(m)) && !/Ctrle7Web/.test(String(m)), String(m))
-  ok('1.4: sem a falta, suiteVelhaNoMerge devolve null', F.suiteVelhaNoMerge({ ...r10, suitesMedidas: [...r10.suitesMedidas, posterior] }, () => true) === null)
+  ok('1.4: sem a falta, suiteVelhaNoMerge devolve null', F.suiteVelhaNoMerge({ ...r10, suitesMedidas: [...r10.suitesMedidas, posterior] }, temReal) === null)
   ok('1.5: repositório sem comando de suíte não entra', F.reposComSuiteVelha(semMedicao, (r) => r === 'Ctrle7Web').faltam.join() === 'Ctrle7Web')
-  ok('1.5: "não rodada" sem nenhuma medida da plataforma segue como antes (nada a comparar)', F.reposComSuiteVelha({ ...r10, suitesMedidas: [] }, () => true).faltam.length === 0)
+  // 17/11: era "segue como antes (nada a comparar)" e foi o defeito grave: com a suíte do review cancelada e NENHUMA medida, o cartão do merge abria sem
+  // suíte. Sem medida de um repositório com mudança de código, a suíte dele falta (e o fechamento a mede).
+  ok('1.5: "não rodada" sem nenhuma medida da plataforma: cada repositório com código mudado falta (o cartão não abre sem medida)', F.reposComSuiteVelha({ ...r10, suitesMedidas: [] }, () => true).faltam.length > 0)
   const pendencias = F.suiteDoReviewPendente
   ok('1.6: a trava do "não rodada" não foi tocada (suiteDoReviewPendente existe)', typeof pendencias === 'function')
 }

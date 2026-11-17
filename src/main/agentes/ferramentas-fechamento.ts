@@ -357,9 +357,14 @@ export function reposComSuiteVelha(
   const nada = { fases: [], faltam: [], ultimas: {} }
   // 16/11 (rodada 10 da REIN): com "Suíte: não rodada" porque a plataforma mede em paralelo (há `suitesMedidas`), o review também é o marco:
   // sem isso as fases de correção fechavam depois da medida e o cartão do merge saía com a suíte antiga, sem nada medir depois delas.
-  const medidaPelaPlataforma = a.suiteDoReview?.estado === 'nao-rodada' && (a.suitesMedidas ?? []).length > 0
-  const desde = a.suiteDoReview?.estado === 'rodada' || medidaPelaPlataforma ? a.suiteDoReview?.em ?? '' : ''
-  if (!desde) return nada
+  // 17/11 (REIN, atividade real, GRAVE): sem marco (a suíte do review foi cancelada pela fase de correção, ou estourou o teto sem veredito, e
+  // não ficou NENHUMA medida DAQUELE repositório) a lista saía vazia, "nada a medir", e o cartão do merge abriu sem a suíte inteira ter rodado
+  // sobre o código final (a fase 4 mudou 3 arquivos depois da última suíte). Sem marco, toda mudança de código do repositório conta: o que o
+  // cobre é só uma medida depois da última (`pelaPlataforma` abaixo) ou a fase de medição.
+  const marcoDe = (repo: string | undefined): string => {
+    const medidaDoRepo = a.suiteDoReview?.estado === 'nao-rodada' && (a.suitesMedidas ?? []).some((s) => (s.repositorio ?? '') === (repo ?? ''))
+    return a.suiteDoReview?.estado === 'rodada' || medidaDoRepo ? a.suiteDoReview?.em ?? '' : ''
+  }
   // 6.3 da REIN (07/11): a fase 4 fechou com o diff vazio e mesmo assim pediu a fase 5, que só repetiu a suíte do review (~6 min).
   // Fase que não tocou arquivo não envelhece a suíte.
   const semDiff = (f: Atividade['fases'][number]): boolean => Array.isArray(f.arquivosTocados) && f.arquivosTocados.length === 0
@@ -368,7 +373,7 @@ export function reposComSuiteVelha(
   const soTexto = (f: Atividade['fases'][number]): boolean =>
     !!f.so_comentario || (Array.isArray(f.arquivosTocados) && f.arquivosTocados.length > 0 && f.arquivosTocados.every((c) => /\.(md|markdown|txt|rst)$/i.test(c) || /(^|\/)docs\//.test(c.replace(/\\/g, '/'))))
   const mudaram = a.fases.filter(
-    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !soTexto(f) && !!f.concluidaEmIso && f.concluidaEmIso > desde && temSuite(f.repositorio)
+    (f) => f.estado === 'ok' && f.tipo !== 'ambiente' && !f.documentacao && !f.medicao && !semDiff(f) && !soTexto(f) && !!f.concluidaEmIso && f.concluidaEmIso > marcoDe(f.repositorio) && temSuite(f.repositorio)
   )
   if (!mudaram.length) return nada
   const ultimas: Record<string, string> = {}

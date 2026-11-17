@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 03:36
+Cartão do merge: concluir_atividade agora mede a suíte inteira de cada repositório com código mudado quando não há medida válida depois da última mudança (suíte do review cancelada pela fase de correção, cortada no teto ou nunca medida), esperando, e o cartão traz o resultado. Antes o cartão abria sem suíte nenhuma. Medida válida depois da última fase não roda de novo.
+
 ## 2026-11-17 01:53
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 
