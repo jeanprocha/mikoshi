@@ -218,5 +218,50 @@ console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa
   ok('as fases e a contagem vão para a atividade (atividades.ts)', readFileSync('src/main/atividades.ts', 'utf8').includes('...(typeof f.atravessa === \'boolean\' ? { atravessa: f.atravessa } : {})'))
 }
 
+console.log('\n(D2) dev em Sonnet só na fase grande — desligado por padrão, liga por projeto')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const HAIKU = 'claude-haiku-5-5'
+  const SONNET = 'claude-sonnet-5-5'
+  const OPUS = 'claude-opus-5-5'
+  const ligada = { devGrandeEmSonnet: true }
+  const criterios = (n) => Array.from({ length: n }, (_, i) => `C${i + 1}`)
+  const pequena = { instrucao: 'Criar o arquivo feature1.txt', atende: ['C1', 'C2'] }
+
+  const desligadoGrande = A.modeloSugeridoParaFase({ instrucao: 'x', atravessa: true, atende: criterios(8) }, 1)
+  ok('desligado (sem a regra): tudo como hoje — Haiku 5.5, sem esforço próprio, mesmo na fase que atravessa e na de 8 critérios', desligadoGrande.modelo === HAIKU && desligadoGrande.esforco === undefined && desligadoGrande.motivo.includes('padrão do dev'), JSON.stringify(desligadoGrande))
+  const desligadoExplicito = A.modeloSugeridoParaFase({ instrucao: 'x', atravessa: true }, 1, { devGrandeEmSonnet: false })
+  ok('...e com a regra explicitamente desligada também', desligadoExplicito.modelo === HAIKU && desligadoExplicito.esforco === undefined)
+  const atravessa = A.modeloSugeridoParaFase({ instrucao: 'x', atravessa: true, atende: ['C1'] }, 1, ligada)
+  ok('ligado + atravessa: Sonnet 5.5 com esforço médio e o motivo diz "fase que atravessa o sistema"', atravessa.modelo === SONNET && atravessa.esforco === 'medium' && atravessa.motivo.includes('fase que atravessa o sistema'), JSON.stringify(atravessa))
+  const cinco = A.modeloSugeridoParaFase({ instrucao: 'x', atende: criterios(5) }, 1, ligada)
+  ok('ligado + 5 critérios: Sonnet com esforço médio; o motivo diz "atende 5 critérios"', cinco.modelo === SONNET && cinco.esforco === 'medium' && cinco.motivo.includes('atende 5 critérios'), JSON.stringify(cinco))
+  const seis = A.modeloSugeridoParaFase({ instrucao: 'x', atende: criterios(6) }, 1, ligada)
+  ok('ligado + 6 critérios: o motivo diz "atende 6 critérios"', seis.modelo === SONNET && seis.motivo.includes('atende 6 critérios'), JSON.stringify(seis))
+  const quatro = A.modeloSugeridoParaFase({ instrucao: 'x', atende: criterios(4) }, 1, ligada)
+  ok('ligado + 4 critérios: continua Haiku 5.5 com esforço baixo (o de sempre)', quatro.modelo === HAIKU && quatro.esforco === undefined, JSON.stringify(quatro))
+  const peq = A.modeloSugeridoParaFase(pequena, 1, ligada)
+  ok('ligado + fase pequena: Haiku 5.5, sem esforço próprio', peq.modelo === HAIKU && peq.esforco === undefined && peq.motivo.includes('padrão do dev'), JSON.stringify(peq))
+  const repetido = A.modeloSugeridoParaFase({ instrucao: 'x', atende: ['C1', 'c1', 'C1', 'C2', 'C3', 'C4'] }, 1, ligada)
+  ok('critério repetido em atende conta uma vez (4 distintos: não é grande)', repetido.modelo === HAIKU)
+  const vermelha = A.modeloSugeridoParaFase({ instrucao: 'x', atravessa: true }, 2, ligada)
+  ok('2ª tentativa (teste vermelho) a partir de Sonnet: sobe um degrau, para Opus, como a régua manda', vermelha.modelo === OPUS && vermelha.motivo.includes('2ª tentativa, subiu um degrau para claude-opus-5-5'), JSON.stringify(vermelha))
+  const vermelhaPequena = A.modeloSugeridoParaFase(pequena, 2, ligada)
+  ok('2ª tentativa de fase pequena: Haiku sobe para Sonnet, como hoje', vermelhaPequena.modelo === SONNET && vermelhaPequena.esforco === undefined, JSON.stringify(vermelhaPequena))
+
+  const desceu = A.resolverModeloDaFase('x', 1, HAIKU, { atravessa: true }, ligada)
+  ok('resolverModeloDaFase: a Arquiteta/techlead não DESCE da sugestão (pede Haiku numa fase grande: ignorado, com aviso)', desceu.modelo === SONNET && desceu.esforco === 'medium' && desceu.aviso.includes('descer do sugerido não é permitido'), JSON.stringify(desceu))
+  const subiu = A.resolverModeloDaFase('x', 1, OPUS, { atravessa: true }, ligada)
+  ok('...pode SUBIR: pede Opus e recebe Opus', subiu.modelo === OPUS && subiu.motivo.includes('acima do sugerido'), JSON.stringify(subiu))
+  const antiga = A.resolverModeloDaFase('Criar o arquivo', 1, undefined)
+  ok('chamada antiga (3 argumentos): como hoje, Haiku 5.5', antiga.modelo === HAIKU && antiga.esforco === undefined && antiga.aviso === '', JSON.stringify(antiga))
+
+  ok('lerProjetosDoDevGrande: a lista de apelidos da variável, sem caixa nem espaço; sem a variável, ninguém', AT.lerProjetosDoDevGrande({ MIKOSHI_DEV_GRANDE_EM_SONNET: ' Lab, rein ,' }).has('lab') && AT.lerProjetosDoDevGrande({ MIKOSHI_DEV_GRANDE_EM_SONNET: ' Lab, rein ,' }).has('rein') && AT.lerProjetosDoDevGrande({}).size === 0)
+  ok('devGrandeEmSonnetLigado: só o projeto da lista liga (o outro segue em Haiku)', AT.devGrandeEmSonnetLigado('LAB', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }) === true && AT.devGrandeEmSonnetLigado('rein', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }) === false && AT.devGrandeEmSonnetLigado('lab', {}) === false)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
+  ok('o esforço médio da fase grande chega à ponte: rodarExecutor usa extra.esforcoDoDev antes do esforço de sempre (esforcoDoDev do TETOS)', /esforco: extra\.esforcoDoDev \?\? TETOS_DOS_AGENTES\.esforcoDoDev/.test(fonte))
+  ok('as duas chamadas (fase em série e fases em paralelo) passam a fase e a regra do projeto', (fonte.match(/resolverModeloDaFase\([^\n]*devGrandeEmSonnetLigado\(opts\.projeto\.apelido\)/g) ?? []).length === 2)
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

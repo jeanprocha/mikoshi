@@ -94,3 +94,43 @@ export function blocoDosTestesAntigos(
   const quem = testesAntigos.quantos === 0 ? 'nenhuma fase migra: a contagem deu zero' : migram.length ? `fase ${migram.join(', ')} migra` : 'nenhuma fase migra'
   return `\n\n**Testes antigos afetados:** ~${testesAntigos.quantos} (${quem}; contados com \`${testesAntigos.comando.trim().slice(0, 160)}\`)`
 }
+
+/**
+ * D2 — decisão do Jean (16/11): a fase GRANDE começa o dev em Sonnet 5.5 com esforço médio; o resto segue em Haiku 5.5 com esforço baixo. A decisão
+ * inclui MEDIR num projeto de laboratório antes de valer nos outros, então a regra nasce DESLIGADA e liga por projeto.
+ *
+ * Onde mora o botão: não há hoje configuração por projeto da plataforma que seja da Mikoshi (a ficha do projeto, `ambientes.json`, mora no repositório
+ * e descreve ambientes, não política da plataforma). Fica numa variável de ambiente da ponte, lida UMA vez: `MIKOSHI_DEV_GRANDE_EM_SONNET` com os
+ * apelidos dos projetos separados por vírgula (ex.: `laboratorio`). Sem a variável, ninguém liga.
+ */
+export const VARIAVEL_DO_DEV_GRANDE = 'MIKOSHI_DEV_GRANDE_EM_SONNET'
+
+export function lerProjetosDoDevGrande(env: Record<string, string | undefined>): Set<string> {
+  return new Set(
+    (env[VARIAVEL_DO_DEV_GRANDE] ?? '')
+      .split(',')
+      .map((p) => p.trim().toLowerCase())
+      .filter(Boolean)
+  )
+}
+
+let projetosLidosDoProcesso: Set<string> | null = null
+
+/** A regra está ligada para este projeto? `env` só o teste passa; sem ele vale a lista do processo, lida uma vez. */
+export function devGrandeEmSonnetLigado(apelido: string, env?: Record<string, string | undefined>): boolean {
+  const lista = env ? lerProjetosDoDevGrande(env) : (projetosLidosDoProcesso ??= lerProjetosDoDevGrande(process.env))
+  return lista.has(apelido.trim().toLowerCase())
+}
+
+/**
+ * D2: a fase é "grande" — começa em Sonnet com esforço médio quando a regra está ligada para o projeto. Grande = `atravessa: true` OU atende 5 critérios ou mais.
+ * Um critério repetido em `atende` conta uma vez. `motivo` é o que `modeloSugeridoParaFase` devolve ao dizer por que subiu.
+ */
+export const CRITERIOS_DA_FASE_GRANDE = 5
+
+export function faseGrande(fase: { atravessa?: boolean; atende?: readonly string[] }): { grande: boolean; motivo: string } {
+  if (fase.atravessa === true) return { grande: true, motivo: 'fase que atravessa o sistema' }
+  const criterios = new Set((fase.atende ?? []).map((c) => c.trim().toUpperCase()).filter(Boolean)).size
+  if (criterios >= CRITERIOS_DA_FASE_GRANDE) return { grande: true, motivo: `atende ${criterios} critérios` }
+  return { grande: false, motivo: '' }
+}
