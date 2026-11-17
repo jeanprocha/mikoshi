@@ -431,24 +431,70 @@ export function contratoNovoNoDiff(diff: string): string[] {
   return [...new Set(achados)].slice(0, 6)
 }
 
+/** Uma suíte inteira que o review final deixou rodando em segundo plano (16/11, C3): ainda sem medida quando o revisor terminou. */
+export type SuiteAindaRodando = { repositorio: string; comando: string; comecouEm: string; tetoMin: number }
+
 /** A nota que acompanha o veredito do review final com a suíte inteira medida em paralelo. */
-export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[]; repetidaPorTempoEsgotado?: readonly string[] }>): string {
-  if (!medidas.length) return ''
+export function notaDasSuitesInteiras(
+  medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[]; repetidaPorTempoEsgotado?: readonly string[]; semVeredito?: boolean; tetoMin?: number; vermelhosParciais?: readonly string[] }>,
+  aindaRodando: readonly SuiteAindaRodando[] = []
+): string {
+  if (!medidas.length && !aindaRodando.length) return ''
+  if (!medidas.length) return notaDaSuiteAindaRodando(aindaRodando)
   // 16/11 (rodada 10, item 3): a suíte repetida uma vez por tempo esgotado diz isso, com os nomes: a Arquiteta não a trata como vermelho de código.
   const repetida = (m: { repetidaPorTempoEsgotado?: readonly string[] }): string =>
     m.repetidaPorTempoEsgotado?.length ? ` — repetida uma vez por tempo esgotado (na primeira estouraram: ${m.repetidaPorTempoEsgotado.slice(0, 8).map((v) => `\`${v}\``).join(', ')}); vale a segunda rodada` : ''
   const linhas = medidas.map((m) =>
-    m.codigo === 0
+    m.semVeredito
+      ? textoSemVeredito(m)
+      : m.codigo === 0
       ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}.`
       : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}${m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''}:\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
   )
-  const vermelha = medidas.some((m) => m.codigo !== 0)
+  const vermelha = medidas.some((m) => m.codigo !== 0 && !m.semVeredito)
+  const cortada = medidas.some((m) => m.semVeredito)
   return (
     `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (vale tenha o revisor rodado a suíte ou não: não depende da linha "Suíte: …" dele; "Suíte: não rodada" é o esperado, não abra fase de medição — a plataforma mede de novo depois das fases de correção):\n${linhas.join('\n')}` +
     (vermelha
       ? '\n\nCompare com a linha de base e com as pendências: falha NOVA que o review não citou entra NESTA rodada de correção, como um achado [corrige]; o vermelho que já existia (pendência registrada) não pede fase — no merge ele vai ao Jean como sempre.'
-      : '')
+      : '') +
+    (cortada ? '\n\nSuíte cortada no teto NÃO é vermelho nem verde: não abra fase de correção por ela. O cartão do merge a mede de novo se o código mudar; sem veredito no merge, a decisão é do Jean.' : '') +
+    notaDaSuiteAindaRodando(aindaRodando)
   )
+}
+
+/**
+ * 16/11 (decisão do Jean, atividade só da Api): o review esperava a suíte inteira para o vermelho chegar junto do veredito; o revisor levou 6m28s, a
+ * suíte passou do teto de 20 min e a ferramenta ficou 13,5 min parada. Agora `revisar_mudanca` devolve quando o REVISOR termina; a suíte que ainda roda
+ * segue em segundo plano e o resultado chega no fim do retorno da próxima ferramenta (`avisoDaSuiteQueTerminou`).
+ */
+export function notaDaSuiteAindaRodando(aindaRodando: readonly SuiteAindaRodando[]): string {
+  if (!aindaRodando.length) return ''
+  const linhas = aindaRodando.map((s) => `- ${s.repositorio || 'o projeto'}: a suíte inteira ainda está rodando (começou às ${s.comecouEm.slice(11, 16)}Z; teto de ${s.tetoMin} min).`)
+  return (
+    `\n\n**Suíte INTEIRA ainda em segundo plano** — o review não esperou por ela:\n${linhas.join('\n')}\n` +
+    'O resultado chega no fim do retorno da PRÓXIMA ferramenta que você chamar ("A suíte terminou: verde / vermelhos …"); não espere por ela, não abra fase de medição. ' +
+    'Fase de código que comece antes de ela terminar muda a árvore: a plataforma CANCELA a suíte (a medida não valeria) e o cartão do merge mede de novo.'
+  )
+}
+
+/** O aviso que chega depois do review, quando a suíte que ele deixou rodando termina. */
+export function avisoDaSuiteQueTerminou(m: { repositorio: string; comando: string; codigo: number; ms: number; vermelhos?: readonly string[]; falharam?: number | null; semVeredito?: boolean; tetoMin?: number; vermelhosParciais?: readonly string[] }): string {
+  const quem = m.repositorio || 'o projeto'
+  if (m.semVeredito) return `⚠ A suíte terminou sem veredito: ${textoSemVeredito(m).replace(/^- /, '')} Não é vermelho nem verde.`
+  const segundos = `${Math.round(m.ms / 1000)} s`
+  if (m.codigo === 0) return `⚠ A suíte inteira de ${quem} terminou (${segundos}): verde.`
+  const nomes = m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''
+  return `⚠ A suíte inteira de ${quem} terminou (${segundos}): saiu ${m.codigo}${m.falharam ? ` (${m.falharam} falharam)` : ''}${nomes}. Compare com a linha de base e as pendências: falha NOVA entra na correção; vermelho que já existia vai ao Jean no merge.`
+}
+
+/**
+ * 16/11 (atividade só da Api): a suíte morta no teto de 20 min gravava `codigo: 1` e um vermelho tirado da saída incompleta, e os textos a liam como
+ * resultado. A linha diz "sem veredito" e a lista parcial aparece como o que é: o que a saída mostrou antes do corte.
+ */
+export function textoSemVeredito(m: { repositorio?: string; comando: string; ms: number; tetoMin?: number; vermelhosParciais?: readonly string[] }): string {
+  const parcial = m.vermelhosParciais?.length ? ` A saída incompleta citou ${m.vermelhosParciais.slice(0, 5).map((v) => `\`${v}\``).join(', ')}, mas isso NÃO é resultado: o corte veio antes do fim.` : ''
+  return `- ${m.repositorio || 'o projeto'}: sem veredito (cortada no teto de ${m.tetoMin ?? Math.round(m.ms / 60_000)} min, \`${m.comando.slice(-80)}\`): a suíte não terminou, não há verde nem vermelho.${parcial}`
 }
 
 type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]
@@ -458,7 +504,8 @@ type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]
  * `concluir_atividade` não roda a suíte de novo — foram três rodadas de 4m36 com o mesmo vermelho que já existia, sem nada mudar no código.
  */
 export function suiteJaMedida(a: Pick<Atividade, 'suitesMedidas'>, repo: string, desde: string): SuiteMedida | null {
-  const depois = (a.suitesMedidas ?? []).filter((s) => s.repositorio === repo && s.em >= desde)
+  // 16/11: a medida cortada no teto não vale como medida (sem veredito) a menos que o Jean tenha aceitado seguir assim; sem isto o cartão do merge a reaproveitaria.
+  const depois = (a.suitesMedidas ?? []).filter((s) => s.repositorio === repo && s.em >= desde && (!s.semVeredito || !!s.aceitaPeloJean))
   return depois.length ? (depois[depois.length - 1] as SuiteMedida) : null
 }
 
@@ -522,9 +569,11 @@ export function suiteDoReviewPendente(
   a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'pendencias'> & Partial<Pick<Atividade, 'tipo' | 'suitesMedidas'>>,
   exigir: 'pendente-ou-ok' | 'ok',
   comandoDaSuite?: string,
-  opcoes: { repositorioSemSuite?: boolean } = {}
+  opcoes: { repositorioSemSuite?: boolean; suiteEmSegundoPlano?: boolean } = {}
 ): string | null {
   if (a.suiteDoReview?.estado !== 'nao-rodada') return null
+  // 16/11 (C3): a suíte inteira que o review final deixou rodando em segundo plano AINDA não gravou a medida; sem isto a trava mandaria abrir fase de medição.
+  if (opcoes.suiteEmSegundoPlano) return null
   // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório que não declara comando de teste não tem suíte a medir — a fase de medição
   // fecha sem teste gravado e a trava não tinha saída (2 fases inventadas, 4 recusas, um cartão de 6 h).
   if (opcoes.repositorioSemSuite) return null
@@ -1188,7 +1237,7 @@ export function pedidoDeTestesPorArea(
   }
   // O aviso vai ANTES do "O que rodar": o revisor lê de cima para baixo, e a ordem de rodar a suíte vinha do foco e do escopo.
   const aviso = haParalelo
-    ? `**A suíte inteira JÁ está rodando pela plataforma — NÃO a rode.** Em ${porRepositorio.filter(medePelaPlataforma).map((r) => r.nome || 'o projeto').join(', ')} a plataforma mede a suíte inteira em paralelo a este review${planoPediuSuite ? ' (o plano pede a suíte inteira: a plataforma a está medindo, mesmo que o foco ou o plano a citem)' : ''}; o resultado, com os vermelhos pelo nome e os antigos aceitos à parte, entra no veredito quando ela terminar. Nesses repositórios não há área do mapa nem filtro do plano a rodar: fica com você só o teste pontual de um trecho do diff de que duvidar (um arquivo, um teste). Na linha "Suíte: …" do fim, escreva "Suíte: não rodada (a plataforma mede a suíte inteira em paralelo)".\n\n`
+    ? `**A suíte inteira JÁ está rodando pela plataforma — NÃO a rode.** Em ${porRepositorio.filter(medePelaPlataforma).map((r) => r.nome || 'o projeto').join(', ')} a plataforma mede a suíte inteira em paralelo a este review${planoPediuSuite ? ' (o plano pede a suíte inteira: a plataforma a está medindo, mesmo que o foco ou o plano a citem)' : ''}; o resultado, com os vermelhos pelo nome e os antigos aceitos à parte, chega à Arquiteta quando ela terminar (na nota do veredito, ou num aviso depois, se o review acabar antes dela; seu veredito não espera por ela). Nesses repositórios não há área do mapa nem filtro do plano a rodar: fica com você só o teste pontual de um trecho do diff de que duvidar (um arquivo, um teste). Na linha "Suíte: …" do fim, escreva "Suíte: não rodada (a plataforma mede a suíte inteira em paralelo)".\n\n`
     : ''
   const rodaAlgo = !(haParalelo && !partes.length)
   const paragrafo = aviso + (!rodaAlgo ? '' : suiteInteira && !haParalelo

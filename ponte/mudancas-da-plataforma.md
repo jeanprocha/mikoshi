@@ -33,17 +33,26 @@ definir_fases agora tem `atravessa` (fase que muda a entrada de todas as rotas o
 ## 2026-11-16 23:30
 definir_fases recusa critério de código atendido só por fase cujo teste apenas lê: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}] (vai aos cartões do plano e de merge). Techlead: fase que toca arquivo de servidor (.ddev, nginx, compose) precisa de validação que execute (nginx -t, sh -n) — `comando` em sem-teste, `validacao_de_servidor` nas outras — ou `sem_prova_executada`.
 
+## 2026-11-16 23:28
+`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira que ainda roda segue em segundo plano ("ainda está rodando" na nota) e o resultado ("A suíte terminou: verde / vermelhos …") chega no fim do retorno da sua próxima ferramenta. Não espere por ela nem abra fase de medição; se uma fase de código (correção) começar com ela rodando, a plataforma a CANCELA (a árvore muda) e o merge mede de novo.
+
 ## 2026-11-16 23:25
 O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
 
 ## 2026-11-16 23:20
 `concluir_atividade` recusa ANTES de gastar (documentação da verdade, suíte, preview) o `sem_producao_motivo` que a regra de 09/11 recusa (sem recusa do cartão e sem pedido escrito do Jean). A recusa chega na hora, sem os 88 s de documentação; árvore suja e reload pendente continuam sendo conferidos depois da documentação.
 
+## 2026-11-16 23:17
+Suíte inteira: a que o teto de 20 min matou NÃO tem mais veredito: a nota do review e o cartão dizem "sem veredito (cortada no teto de N min)", sem listar vermelho parcial como resultado nem pedir fase de correção. O merge não reaproveita essa medida (mede de novo); sem verde, quem decide seguir é o Jean.
+
 ## 2026-11-16 23:16
 Documentação da base da verdade: concluir_atividade de novo só repete a decisão (custo zero) se o código da branch não mudou; commit só de docs e oração de processo a mais nas notas não contam, fato novo conta. Concluída sem merge: o documentador de fundo não abre sessão, grava a dívida e a paga quando a branch chegar à base.
 
 ## 2026-11-16 23:15
 Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
+
+## 2026-11-16 23:15
+Ambiente e preview: atividade só de repositório sem tela (QA dispensada, nenhum critério `tela`/`api`, nenhuma fase no repositório do preview nem com `ensaio:`/`depois:`) não pré-aquece, não reinicia ambiente nas fases ok e o cartão do merge sai na hora com "Preview: sem ambiente: …" e o motivo, sem esperar subida.
 
 ## 2026-11-16 23:08
 decidir_teste (techlead): os casos que o plano da fase lista e a decisão não traz entram sozinhos em outros_casos e a resposta diz quantos foram herdados; casos_fora é só para o que se TIRA, com o porquê. Só recusa se herdar passar do teto de 15 extras.

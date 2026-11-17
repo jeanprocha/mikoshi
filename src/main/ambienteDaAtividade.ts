@@ -166,16 +166,36 @@ export function faseEhDeRepositorioCoberto(fase: { repositorio?: string | null }
  * montagem do cartão do merge o derrubou e o refez do zero (mais 7 min), e o cartão só saiu 10 min depois do merge pronto. Quem usa: uma fase de
  * repositório coberto que não seja documentação nem só comentário; uma fase de ambiente; ou QA exigida com critério provado por tela ou API.
  * Sem nenhuma fase também não há quem use.
+ *
+ * 16/11 (atividade real só da Api, `feat/api-por-base`): a Api é repositório COBERTO, então "fase de código na Api" bastava para o ambiente subir
+ * (pré-aquecimento às 21:31Z), e o cartão do merge ainda esperou 10 min (00:39Z a 00:49Z) a subida do preview do Web, com o banco refeito do zero —
+ * numa atividade com QA dispensada e todos os critérios `provaPor: codigo`, que ninguém abriria. Com `uso` (o dado extra, passado por quem sabe
+ * ler a SPEC e o preview.json) a fase de repositório coberto só conta como uso se (a) algum critério é de tela ou API, ou (b) a fase é do repositório
+ * que o preview mostra em tela (`repositorioDoPreview`, o do preview.json), ou (c) o comoProvar dela traz rotas de `ensaio:`/`depois:` (o ensaio
+ * de API da verificação usa o ambiente). Dado faltando (SPEC ilegível, preview sem repositório) mantém o "usa" de sempre; fase sem comoProvar é fase sem rota de ensaio.
  */
 export function ambienteTemQuemUse(args: {
-  fases: ReadonlyArray<{ tipo?: string; documentacao?: boolean; so_comentario?: boolean; repositorio?: string | null }>
+  fases: ReadonlyArray<{ tipo?: string; documentacao?: boolean; so_comentario?: boolean; repositorio?: string | null; comRotasDeEnsaio?: boolean }>
   cobertura: CoberturaDoAmbiente | null
   qaExigida: boolean
   provaPorDosCriterios: readonly string[]
+  uso?: { criteriosConhecidos: boolean; repositorioDoPreview?: string | null }
 }): { usa: true } | { usa: false; motivo: string } {
   if (args.fases.some((f) => f.tipo === 'ambiente')) return { usa: true }
   if (args.qaExigida && args.provaPorDosCriterios.some((p) => p === 'tela' || p === 'api')) return { usa: true }
-  if (args.cobertura && args.fases.some((f) => !f.documentacao && !f.so_comentario && faseEhDeRepositorioCoberto(f, args.cobertura!))) return { usa: true }
+  const fasesDeCodigoCobertas = args.cobertura ? args.fases.filter((f) => !f.documentacao && !f.so_comentario && faseEhDeRepositorioCoberto(f, args.cobertura!)) : []
+  if (fasesDeCodigoCobertas.length) {
+    const uso = args.uso
+    const dadoCompleto = !!uso && uso.criteriosConhecidos && !!uso.repositorioDoPreview
+    if (!dadoCompleto) return { usa: true }
+    const doPreview = uso!.repositorioDoPreview!
+    const alguemUsa =
+      args.qaExigida ||
+      args.provaPorDosCriterios.some((p) => p === 'tela' || p === 'api') ||
+      fasesDeCodigoCobertas.some((f) => f.comRotasDeEnsaio === true || f.repositorio === doPreview || (!f.repositorio && !args.cobertura!.multi && args.cobertura!.nomeDaPasta === doPreview))
+    if (alguemUsa) return { usa: true }
+    return { usa: false, motivo: `sem ambiente: a QA está dispensada, nenhum critério é provado por tela e nenhuma fase mexeu em ${doPreview} nem pede ensaio de API` }
+  }
   const soTexto = args.fases.length === 0 || args.fases.every((f) => f.documentacao === true || f.so_comentario === true)
   return { usa: false, motivo: soTexto ? 'sem ambiente: a atividade só muda documentação' : 'sem ambiente: nenhuma fase, ensaio nem prova de tela da atividade o usa' }
 }

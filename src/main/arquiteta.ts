@@ -219,7 +219,9 @@ import {
   type GanchosDoJulgamento,
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
-import { quantosFalharam, soTempoEsgotado, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
+import { campoDaCarga } from './cargaDaMaquina'
+import { camposDoVeredito } from './suiteDaArvore'
+import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
@@ -303,6 +305,8 @@ import {
   suiteJaMedida,
   contratoNovoNoDiff,
   notaDasSuitesInteiras,
+  avisoDaSuiteQueTerminou,
+  type SuiteAindaRodando,
   paragrafoDaVerificacaoJaRodada,
   verificacoesQueFaltam,
   type VerificacaoJaRodada,
@@ -2101,20 +2105,24 @@ function executarBruto(
    * outros chamadores (`observar_projeto`, o teste da fase) seguem exatamente como eram: `scripts/testar-situacionais.mjs` documenta
    * e depende de `observar()` não rodar no Windows.
    */
-  portavel = false
-): Promise<{ saida: string; codigo: number; estourou?: boolean }> {
+  portavel = false,
+  /** 16/11: aborto opcional (a suíte cancelada, ver `cancelar` em `suiteDaArvore.ts`); o `execFile` mata o processo como no teto de tempo. */
+  sinal?: AbortSignal
+): Promise<{ saida: string; codigo: number; estourou?: boolean; cancelada?: boolean }> {
   return new Promise((resolvePromise) => {
     const [programa, argumentos] = portavel && process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', comando]] : ['/bin/sh', ['-c', comando]]
     execFile(
       programa,
       argumentos,
-      { cwd: pasta, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 },
+      { cwd: pasta, timeout: timeoutMs, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, ...(sinal ? { signal: sinal } : {}) },
       (err, stdout, stderr) => {
         const saida = `${stdout}${stderr}`.trim()
         const codigo = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
+        // Abortado por `sinal`: não é o teto de tempo (`killed` também vale aqui), é cancelamento pedido por quem chamou.
+        const cancelada = !!sinal?.aborted
         // `killed` = o `timeout` do execFile matou o processo: a verificação do projeto diz isso, em vez de um "saiu 1" mudo.
-        const estourou = !!err && (err as { killed?: boolean }).killed === true
-        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo, ...(estourou ? { estourou: true } : {}) })
+        const estourou = !cancelada && !!err && (err as { killed?: boolean }).killed === true
+        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo, ...(estourou ? { estourou: true } : {}), ...(cancelada ? { cancelada: true } : {}) })
       }
     )
   })
@@ -6763,6 +6771,8 @@ function dispararAmbienteNaFase(opts: OpcoesArquiteta, a: Atividade, fase: Fase)
     if (!cobertos?.length) return
     const tocados = repositoriosDoDiff(opts, a).map((r) => r.nome)
     if (!faseDisparaAmbiente(cobertos, fase, { multi: ehMultiRepo(opts.projeto), nomeDaPasta: basename(opts.projeto.pasta), tocadosPelaAtividade: tocados })) return
+    // 16/11 (atividade só da Api, sem QA, sem tela): a mesma resposta do pré-aquecimento e do cartão — sem quem use, a fase ok não sobe nem reinicia o ambiente.
+    if (!ambienteDaAtividadeTemQuemUse(opts, a).usa) return
     ambienteDaSessao(opts).aoFaseDeCodigoOk(a)
   } catch {
     // o ambiente é conforto: nunca derruba o julgamento da fase
@@ -6826,13 +6836,31 @@ function ensaioDaFaseDaVerificacao(opts: OpcoesArquiteta, a: Atividade, fase: Fa
  */
 export function ambienteDaAtividadeTemQuemUse(opts: OpcoesArquiteta, a: Atividade): ReturnType<typeof ambienteTemQuemUse> {
   let provaPor: string[] = []
+  let criteriosConhecidos = false
   try {
     const sj = lerSpec(a.pasta)
-    if (sj.ok && sj.valor) provaPor = sj.valor.criterios.map((c) => c.provaPor)
+    if (sj.ok && sj.valor) {
+      provaPor = sj.valor.criterios.map((c) => c.provaPor)
+      criteriosConhecidos = true
+    }
   } catch {
     provaPor = []
   }
-  return ambienteTemQuemUse({ fases: a.fases, cobertura: coberturaDoAmbienteDe(opts), qaExigida: a.qa?.exigida === true, provaPorDosCriterios: provaPor })
+  // 16/11 (atividade só da Api): o repositório que o preview.json mostra em tela e as fases com rota de ensaio decidem se a fase de repositório coberto é USO
+  // (ver `ambienteTemQuemUse`). Sem a SPEC lida ou sem o preview.json, o dado falta e vale o "usa" de sempre.
+  let repositorioDoPreview: string | null = null
+  try {
+    repositorioDoPreview = lerConfigPreview(opts.projeto.pasta)?.repositorio ?? null
+  } catch {
+    repositorioDoPreview = null
+  }
+  return ambienteTemQuemUse({
+    fases: a.fases.map((f) => ({ ...f, comRotasDeEnsaio: rotasDoEnsaioDaFase(f.comoProvar).length > 0 })),
+    cobertura: coberturaDoAmbienteDe(opts),
+    qaExigida: a.qa?.exigida === true,
+    provaPorDosCriterios: provaPor,
+    uso: { criteriosConhecidos, repositorioDoPreview }
+  })
 }
 
 /**
@@ -7281,7 +7309,7 @@ export function recusaDoSemMergeSemRecusaDoJean(
  * 10/11 (REIN, card do Cliente): o revisor roda só as ÁREAS do mapa de testes, e a fase de medição do techlead rodou filtros. O
  * `RotasFechadasTest` (fora das áreas) só saiu vermelho na suíte inteira que a plataforma roda antes do cartão de merge — depois da
  * rodada de correção, e o ajuste de uma linha virou atividade nova. A plataforma passa a rodar a suíte INTEIRA de cada repositório de
- * código EM PARALELO ao review final (a da Api leva ~5 min, o review ~9): o vermelho chega junto do veredito, a tempo da correção, e a
+ * código EM PARALELO ao review final (a da Api leva ~5 min, o review ~9): o vermelho chega a tempo da correção (16/11: o review já NÃO espera por ela, ver `iniciarSuitesInteiras`), e a
  * medida vale no merge se nada mudar depois (`suiteJaMedida`). Os testes rodam no contêiner de teste da ficha, com banco próprio.
  */
 /** O repositório (ou o projeto, sem nome) tem comando de suíte declarado. */
@@ -7292,11 +7320,39 @@ function temSuiteNoRepositorio(opts: OpcoesArquiteta, atividades: AtividadeServi
 
 /** 15/11 (rodada 2 da REIN, item 3): a suíte inteira não roda duas vezes na mesma árvore da mesma atividade (ver `suiteDaArvore.ts`). */
 // 16/11 (rodada 10, item 3): uma suíte inteira por vez neste processo, e a que falha só por tempo esgotado roda mais uma vez.
-const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), soTempoEsgotado })
+const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando, sinal) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS, false, sinal), soTempoEsgotado })
+// 16/11: `executarBruto` devolve `estourou` quando o teto matou o processo; a suíte da árvore o repassa como `cortadaNoTeto` (a saída parcial não é veredito: `camposDoVeredito`).
 const rodarSuiteDaArvore = (slug: string, pasta: string, comando: string) => SUITE_DA_ARVORE.rodar(slug, pasta, comando)
+
+/**
+ * 16/11 (decisão do Jean/coordenação): uma fase de CÓDIGO vai abrir a sessão do dev e mudar a árvore; a suíte inteira que o review deixou em segundo plano (2 CPUs,
+ * disputa com o dev e com a verificação da fase) mediria código que não vale mais, e o merge esperaria o resto dela. Cancela-a (o mesmo `execFile` do teto de
+ * tempo mata o processo) sem registrar medida nem aviso; o merge mede a árvore nova. Fase só de documentação ou de comentário não muda código: não cancela.
+ */
+export function cancelarSuiteAoComecarFaseDeCodigo(opts: OpcoesArquiteta, slug: string, fase: { numero: number; documentacao?: boolean; so_comentario?: boolean; tipo?: string; medicao?: boolean }, suite: { cancelar: (slug: string) => number } = SUITE_DA_ARVORE): number {
+  if (fase.documentacao || fase.so_comentario || fase.tipo === 'ambiente' || fase.medicao) return 0
+  const quantas = suite.cancelar(slug)
+  if (quantas) opts.emitir({ event: 'suite-cancelada', fase: fase.numero, quantas, motivo: `a fase ${fase.numero} (código) começou e vai mudar a árvore` })
+  return quantas
+}
+
+/** Só para o teste: o que `entregar` anexaria agora ao retorno da próxima ferramenta da Arquiteta (sem esvaziar a lista). */
+export const avisosPendentesDaSuite = (slug: string): string[] => [...(AVISOS_DA_SUITE.get(slug) ?? [])]
 
 /** As suítes adiantadas na entrega à QA, por atividade: o merge espera por elas antes de decidir se precisa rodar de novo. */
 const SUITES_ADIANTADAS = new Map<string, Promise<void>[]>()
+
+/**
+ * 16/11 (C3, decisão do Jean): o aviso "a suíte terminou: verde / vermelhos X" da suíte que o review final deixou rodando em segundo plano, por atividade.
+ * `entregar` (o ponto único de saída de toda ferramenta da Arquiteta) o anexa ao retorno da próxima chamada e esvazia a lista.
+ */
+const AVISOS_DA_SUITE = new Map<string, string[]>()
+
+/** Espera as suítes que ficaram em segundo plano (a adiantada na QA e a do review final): quem decide sobre a suíte precisa da medida já gravada. */
+export async function esperarSuitesEmSegundoPlano(slug: string): Promise<void> {
+  const emCurso = SUITES_ADIANTADAS.get(slug)
+  if (emCurso?.length) await Promise.all(emCurso)
+}
 
 /**
  * 10/11 (REIN, abas, fichário e Novo cliente): a suíte que envelheceu depois do review (as correções dele) rodava no fechamento, ~2,5
@@ -7311,15 +7367,19 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
     const pasta = repo?.pasta ?? opts.projeto.pasta
     const comando = comandosDeTesteDaAtividade(opts, atividades, pasta)[0]
     if (!comando) continue
-    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true })
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true, ...campoDaCarga() })
     const p = rodarSuiteDaArvore(a.slug, pasta, comando)
-      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado }) => {
+      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado, cortadaNoTeto, cancelada }) => {
+        if (cancelada) {
+          opts.emitir({ event: 'suite-cancelada', repositorio: nome, comando, ms, adiantadaNaQa: true, motivo: 'uma fase de código começou e muda a árvore: a medida não valeria' })
+          return
+        }
         if (atividades.obterAtiva()?.slug !== a.slug) return
         // Medida compartilhada: quem a rodou já a registrou (a mesma hora de início); registrar de novo só duplicaria.
         const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
         if (compartilhada && jaRegistrada) return
-        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       })
       .catch(() => undefined)
     SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
@@ -7344,25 +7404,58 @@ export function reposDaSuiteEmParaleloAoReview(opts: OpcoesArquiteta, atividades
   })
 }
 
-function iniciarSuitesInteiras(
+type MedidaDaSuiteInteira = { repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[]; semVeredito?: true; tetoMin?: number; vermelhosParciais?: string[] }
+/** Uma suíte inteira em paralelo ao review: `medida` fica nula até ela terminar; `anunciada` marca que o review já devolveu dizendo "ainda está rodando". */
+type SuiteEmParalelo = { repositorio: string; comando: string; comecouEm: string; medida: MedidaDaSuiteInteira | null; anunciada: boolean; cancelada?: boolean }
+
+/**
+ * 16/11 (C3, decisão do Jean): o review NÃO espera mais a suíte. Na atividade só da Api o revisor terminou em 6m28s, a suíte passou do teto de 20 min e a
+ * ferramenta ficou 13,5 min parada (23:25:04Z a 23:45:11Z), para a suíte rodar de novo depois da correção. A medida é gravada AQUI, quando a suíte
+ * termina (antes ou depois de o review devolver), pela hora de INÍCIO como a adiantada na QA: correção que comece no meio a deixa velha e o merge mede de
+ * novo. Se ela termina depois de o review ter devolvido "ainda está rodando", o aviso vai para `AVISOS_DA_SUITE` (chega no retorno da próxima ferramenta).
+ * O cartão do merge e o `consolidar` esperam o que ainda roda (`SUITES_ADIANTADAS`).
+ */
+export function iniciarSuitesInteiras(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
-  a: Atividade
-): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[] }>> {
-  return reposDaSuiteEmParaleloAoReview(opts, atividades, a).flatMap(({ nome, comando, pasta }) => {
-    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true })
-    return [
-      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms, repetidaPorTempoEsgotado }) => ({
-        repositorio: nome,
-        comando,
-        codigo,
-        ms,
-        resumo: saida.split('\n').slice(-20).join('\n'),
-        vermelhos: vermelhosDaSaida(saida),
-        falharam: quantosFalharam(saida),
-        ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {})
-      }))
-    ]
+  a: Atividade,
+  /** Só para o teste: os repositórios e o corredor (o de verdade é `reposDaSuiteEmParaleloAoReview` e `rodarSuiteDaArvore`). */
+  injetado?: { repos: Array<{ nome: string; comando: string; pasta: string }>; rodar: typeof rodarSuiteDaArvore }
+): SuiteEmParalelo[] {
+  const rodar = injetado?.rodar ?? rodarSuiteDaArvore
+  return (injetado?.repos ?? reposDaSuiteEmParaleloAoReview(opts, atividades, a)).map(({ nome, comando, pasta }) => {
+    opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true, ...campoDaCarga() })
+    const suite: SuiteEmParalelo = { repositorio: nome, comando, comecouEm: new Date().toISOString(), medida: null, anunciada: false }
+    const fim = rodar(a.slug, pasta, comando)
+      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado, cortadaNoTeto, cancelada }) => {
+        // Cancelada (uma fase de código começou): nenhuma medida, nenhum aviso; só o rastro do que foi gasto.
+        if (cancelada) {
+          suite.cancelada = true
+          opts.emitir({ event: 'suite-cancelada', repositorio: nome, comando, ms, motivo: 'uma fase de código começou e muda a árvore: a medida não valeria' })
+          return
+        }
+        const medida: MedidaDaSuiteInteira = {
+          repositorio: nome,
+          comando,
+          codigo,
+          ms,
+          resumo: saida.split('\n').slice(-20).join('\n'),
+          ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS),
+          ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {})
+        }
+        suite.medida = medida
+        if (atividades.obterAtiva()?.slug !== a.slug) return
+        // Medida compartilhada com a adiantada na QA (mesma árvore): quem a rodou já a registrou, com a mesma hora de início.
+        const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
+        if (!(compartilhada && jaRegistrada)) {
+          atividades.registrarSuiteMedida({ ...medida, iniciadaEm })
+          opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, emParaleloAoReview: true, ...(suite.anunciada ? { depoisDoReview: true } : {}), ...campoDaCarga(), ...(medida.semVeredito ? { semVeredito: true, tetoMin: medida.tetoMin } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        }
+        if (suite.anunciada) AVISOS_DA_SUITE.set(a.slug, [...(AVISOS_DA_SUITE.get(a.slug) ?? []), avisoDaSuiteQueTerminou(medida)])
+      })
+      .catch(() => undefined)
+    SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), fim])
+    return suite
   })
 }
 
@@ -7486,6 +7579,7 @@ async function mergeComOkDoJean(
     await Promise.all(adiantadas)
     SUITES_ADIANTADAS.delete(a.slug)
   }
+  // (C3) A suíte que o review final deixou em segundo plano entra na mesma lista: é esperada aqui, e o que mudou depois dela é medido de novo logo abaixo.
   // 08/11 (6.4 da REIN): a suíte que envelheceu depois do review é medida AQUI, pela plataforma — antes era a fase de medição (uma perna
   // de techlead e dev só para o `npm test`, mais uma perna nova de fechamento: ~9,5 min por uma medida de 2,6). Vermelha, volta à Arquiteta.
   const velha = reposComSuiteVelha(atividades.obterAtiva() ?? a, temSuite)
@@ -7499,11 +7593,12 @@ async function mergeComOkDoJean(
     let medida = suiteJaMedida(atividades.obterAtiva() ?? a, nome, velha.ultimas[nome] ?? '')
     const reaproveitada = !!medida
     if (!medida) {
-      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando })
-      const { saida, codigo, ms, repetidaPorTempoEsgotado } = await rodarSuiteDaArvore(a.slug, pasta, comando)
+      opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, ...campoDaCarga() })
+      const { saida, codigo, ms, repetidaPorTempoEsgotado, cortadaNoTeto, cancelada } = await rodarSuiteDaArvore(a.slug, pasta, comando)
+      if (cancelada) return { ok: false, mensagem: `Antes do cartão de merge: a suíte de ${nome || 'o projeto'} foi cancelada porque uma fase de código começou no meio dela. Termine a fase e chame concluir_atividade de novo: a plataforma mede a árvore nova. A atividade continua aberta.` }
       const resumo = saida.split('\n').slice(-20).join('\n')
-      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
     }
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
@@ -7527,6 +7622,16 @@ async function mergeComOkDoJean(
       return {
         ok: false,
         mensagem: `Antes do cartão de merge: "suite_vermelha_aceita" não bate com nenhuma resposta do Jean dada DEPOIS da medida das ${hora}Z de ${nome || 'o projeto'}. Cite as palavras da resposta dele (o rótulo da opção que ele escolheu basta); sem resposta, pergunte com perguntar_ao_jean. A atividade continua aberta.`
+      }
+    }
+    // 16/11: suíte cortada no teto não é vermelha: o texto diz "sem veredito" e não lista o vermelho parcial como resultado.
+    if (medida.semVeredito) {
+      return {
+        ok: false,
+        mensagem:
+          `Antes do cartão de merge: a suíte de ${nome || 'o projeto'} (\`${comando}\`) não terminou: foi cortada no teto de ${medida.tetoMin ?? Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000)} min (às ${hora}Z) e NÃO tem veredito, nem verde nem vermelho.` +
+          `${medida.vermelhosParciais?.length ? ` A saída incompleta citou ${medida.vermelhosParciais.slice(0, 5).join('; ')}, mas isso não é resultado.` : ''}\n\n` +
+          'Não é falha de código e não vira fase de correção. Sem verde não há prova de que a suíte passa: diga ao Jean (perguntar_ao_jean) que a suíte passou do teto e peça o ok para seguir sem ela; com a resposta dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras dela. Se o código mudar depois, a plataforma mede de novo. A atividade continua aberta.'
       }
     }
     return {
@@ -8711,6 +8816,18 @@ export function criarFerramentasArquiteta(
       const ultimoDoRetorno = r.content[r.content.length - 1]
       if (ultimoDoRetorno) ultimoDoRetorno.text = `${ultimoDoRetorno.text}\n\n⚠ ${avisosDeTamanho.join(' ')}`
     }
+    // 16/11 (C3): a suíte inteira que o review final deixou rodando terminou: o resultado vai no fim do retorno da próxima ferramenta da Arquiteta (a que conduz;
+    // nas outras pernas ele ficaria sem destinatário). Vale para recusa também: o aviso não depende de a chamada ter dado certo.
+    const slugDosAvisos = atividades.obterAtiva()?.slug
+    if (slugDosAvisos && papelDaPerna().papel === 'arquiteta') {
+      const avisosDaSuite = AVISOS_DA_SUITE.get(slugDosAvisos)
+      const ultimoDoRetorno = r.content[r.content.length - 1]
+      if (avisosDaSuite?.length && ultimoDoRetorno) {
+        AVISOS_DA_SUITE.delete(slugDosAvisos)
+        ultimoDoRetorno.text = `${ultimoDoRetorno.text}\n\n---\n\n${avisosDaSuite.join('\n')}`
+        opts.emitir({ event: 'suite-avisada', avisos: avisosDaSuite.length })
+      }
+    }
     let recado: string | null = null
     try {
       recado = opts.recadoPendente?.() ?? null
@@ -9710,6 +9827,8 @@ export function criarFerramentasArquiteta(
     if (retomada) pedidoDoExecutor = textoDaRespostaAoDev(retomada.resposta, retomada.daReprovacao === true, faseSemTeste ? undefined : (montagem?.montado ?? fase.teste))
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
     gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor }, retomada ? 'resposta' : undefined)
+    // 16/11: a suíte inteira que o review deixou em segundo plano não pode disputar a máquina com o dev e a verificação desta fase de código (ver a função).
+    cancelarSuiteAoComecarFaseDeCodigo(opts, atividade.slug, fase)
 
     // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
     // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
@@ -12569,12 +12688,17 @@ ${resp.resultado}`
             // Avaliação de 30/10 (C1): a suíte declarada pelo revisor fica no atividade.json — `liberar_publicacao` e `consolidar` leem.
             const suiteDoFinal = tipo === 'final' && !semVeredito ? suiteDoVeredito(r.resultado) : null
             if (suiteDoFinal) atividades.registrarSuiteDoReview(suiteDoFinal)
-            const medidasInteiras = await Promise.all(suitesInteiras)
-            for (const m of medidasInteiras) {
-              atividades.registrarSuiteMedida(m)
-              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
+            // 16/11 (C3): devolve quando o REVISOR termina. A suíte que já acabou vai na nota (e já foi registrada por `iniciarSuitesInteiras`); a que ainda roda segue
+            // em segundo plano, a nota diz isso e o resultado chega no retorno da próxima ferramenta (`AVISOS_DA_SUITE` em `entregar`). Sem `await`: nada entre
+            // o fim do revisor e esta leitura, então "terminou ou não" não muda no meio.
+            const medidasInteiras = suitesInteiras.flatMap((s) => (s.medida ? [s.medida] : []))
+            const suitesAindaRodando = suitesInteiras.filter((s) => !s.medida && !s.cancelada)
+            for (const s of suitesAindaRodando) {
+              s.anunciada = true
+              opts.emitir({ event: 'suite-em-segundo-plano', repositorio: s.repositorio, comando: s.comando })
             }
-            const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
+            const aindaRodando: SuiteAindaRodando[] = suitesAindaRodando.map((s) => ({ repositorio: s.repositorio, comando: s.comando, comecouEm: s.comecouEm, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) }))
+            const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras, aindaRodando)
             if (semVeredito) {
               opts.emitir({
                 event: 'review-veredito',
@@ -12604,7 +12728,7 @@ ${resp.resultado}`
             // O aviso agora segue a trava: só aparece quando ela de fato vai recusar.
             const ativaDepois = suiteDoFinal?.estado === 'nao-rodada' ? atividades.obterAtiva() : null
             const travaDaSuite = ativaDepois
-              ? suiteDoReviewPendente(ativaDepois, 'pendente-ou-ok', undefined, { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, ativaDepois) })
+              ? suiteDoReviewPendente(ativaDepois, 'pendente-ou-ok', undefined, { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, ativaDepois), suiteEmSegundoPlano: suitesAindaRodando.length > 0 })
               : null
             const notaDaSuite =
               suiteDoFinal?.estado === 'nao-rodada' && travaDaSuite
@@ -14594,11 +14718,14 @@ ${resp.resultado}`
         async ({ mensagem, arquivos, repositorio }) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
+          // 16/11 (C3): a suíte que o review final deixou em segundo plano precisa estar medida antes da trava abaixo olhar `suitesMedidas`.
+          await esperarSuitesEmSegundoPlano(a.slug)
           // Avaliação de 30/10 (C1): o review final disse "Suíte: não rodada" e nenhuma fase de medição a rodou — não há commit sem a medida.
           {
             // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório sem suíte não tem o que medir — a fase de medição fecha sem teste
             // gravado (o harness só roda corredor reconhecido ou comando declarado) e o consolidar ficava preso para sempre.
-            const suite = suiteDoReviewPendente(a, 'ok', comandosDeTesteDaAtividade(opts, atividades)[0], { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, a) })
+            const aDepoisDaSuite = atividades.obterAtiva() ?? a
+            const suite = suiteDoReviewPendente(aDepoisDaSuite, 'ok', comandosDeTesteDaAtividade(opts, atividades)[0], { repositorioSemSuite: repositoriosDeCodigoSemSuite(opts, atividades, aDepoisDaSuite) })
             if (suite) return erro(`consolidar recusado: ${suite}`)
           }
           {

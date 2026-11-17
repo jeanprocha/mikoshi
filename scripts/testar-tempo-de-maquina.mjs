@@ -1,0 +1,269 @@
+#!/usr/bin/env node
+/**
+ * TESTE SECO do lote de tempo de máquina (16/11, atividade real só da Api, VPS de 2 processadores).
+ *
+ *   node scripts/testar-tempo-de-maquina.mjs
+ *
+ *  (C2) toda medição grava a carga da máquina (`cargaDaMaquina.ts`): módulo com `/proc/stat` injetado, e o campo no evento/JSON da verificação;
+ *  (C5) ambiente e preview só quando alguém vai usar;
+ *  (C4) suíte cortada no teto não vira veredito;
+ *  (C8.3) o texto do comando que não rodou ou foi cortado diz o motivo real;
+ *  (C3) o review não fica parado esperando a suíte inteira.
+ */
+import { buildSync } from 'esbuild'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
+
+let falhas = 0
+let total = 0
+function ok(nome, condicao, detalhe = '') {
+  total++
+  if (condicao) console.log(`  ✓ ${nome}`)
+  else {
+    falhas++
+    console.log(`  ✗ ${nome}${detalhe ? `\n      ${String(detalhe).slice(0, 900).replace(/\n/g, '\n      ')}` : ''}`)
+  }
+}
+
+const DIST_TESTE = process.env.MIKOSHI_DIST_TESTE ?? join(process.cwd(), 'dist-teste')
+mkdirSync(DIST_TESTE, { recursive: true })
+const dir = mkdtempSync(join(DIST_TESTE, 'tempo-de-maquina-'))
+const empacotar = (entrada, nome) => {
+  const o = join(dir, nome)
+  buildSync({ entryPoints: [entrada], bundle: true, format: 'esm', platform: 'node', external: EXTERNOS_DE_TESTE, outfile: o, logLevel: 'error' })
+  return import(pathToFileURL(o).href)
+}
+const fonteArquiteta = readFileSync('src/main/arquiteta.ts', 'utf8')
+
+console.log('\n(C2) a carga da máquina junto de cada medição')
+{
+  const C = await empacotar('src/main/cargaDaMaquina.ts', 'carga.mjs')
+  const procStat = (total, steal) => `cpu  ${total - steal - 100} 0 50 50 0 0 0 ${steal} 0 0\ncpu0 1 2 3 4 5 6 7 8 9 10\nintr 1\n`
+  ok('C2.1: /proc/stat: soma user..steal (sem guest) e separa o steal', JSON.stringify(C.lerContadoresDoProcStat('cpu  100 10 20 300 5 1 2 7 50 5\ncpu0 1 1 1 1 1 1 1 1 0 0')) === JSON.stringify({ total: 445, steal: 7 }))
+  ok('C2.2: texto sem a linha "cpu" ou com número quebrado → null', C.lerContadoresDoProcStat('intr 1') === null && C.lerContadoresDoProcStat('cpu  1 2 x 4 5 6 7 8') === null && C.lerContadoresDoProcStat('cpu  1 2') === null)
+  let leitura = procStat(1000, 10)
+  const medir = C.criarMedidorDaCarga({ plataforma: 'linux', loadavg: () => [3.456, 2.1, 1], cpus: () => 2, lerProcStat: () => leitura })
+  const r1 = medir()
+  ok('C2.3: primeira leitura: carga arredondada, cpus e o steal desde o boot (10/1000)', r1.carga1 === 3.46 && r1.carga5 === 2.1 && r1.cpus === 2 && r1.steal === 0.01, JSON.stringify(r1))
+  leitura = procStat(1400, 210) // +400 de total, +200 de steal desde a leitura anterior
+  ok('C2.4: a segunda leitura é a fração do intervalo (200/400), não do boot', medir().steal === 0.5)
+  leitura = procStat(1400, 210) // nenhum intervalo medido
+  ok('C2.5: sem intervalo medido, o campo steal some em vez de dividir por zero', !('steal' in medir()))
+  const semProc = C.criarMedidorDaCarga({ plataforma: 'linux', loadavg: () => [1, 1, 1], cpus: () => 2, lerProcStat: () => null })()
+  ok('C2.6: sem /proc/stat (contêiner estranho) devolve o retrato sem steal', semProc.cpus === 2 && !('steal' in semProc))
+  ok('C2.7: no Windows o retrato some (loadavg() lá é só zeros e fingiria folga)', C.criarMedidorDaCarga({ plataforma: 'win32' })() === null)
+  ok('C2.8: leitor que lança nunca derruba a medição', C.criarMedidorDaCarga({ plataforma: 'linux', loadavg: () => { throw new Error('x') } })() === null)
+
+  // O campo chega no resultado da verificação (JSON .depois.json e evento): `rodarVerificacoes` carimba, `fecharVerificacao` repassa.
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead.mjs')
+  const feitos = await T.rodarVerificacoes(['cmd-a'], async () => ({ saida: 'ok', codigo: 0 }))
+  const esperaCarga = process.platform === 'win32' ? feitos[0].carga === undefined : typeof feitos[0].carga?.cpus === 'number'
+  ok('C2.9: rodarVerificacoes carimba a carga em cada resultado (no Windows, nada)', esperaCarga, JSON.stringify(feitos[0]))
+  const carga = { carga1: 4.5, carga5: 3.9, cpus: 2, steal: 0.12 }
+  const pasta = mkdtempSync(join(dir, 'fases-'))
+  const fechada = T.fecharVerificacao(pasta, 1, [{ comando: 'c', codigo: 0, linhas: [] }], [{ comando: 'c', codigo: 0, linhas: [], ms: 5, carga }])
+  ok('C2.10: o resultado do evento verificacao-da-fase leva o campo carga', JSON.stringify(fechada.resultados[0].carga) === JSON.stringify(carga), JSON.stringify(fechada.resultados[0]))
+  const noArquivo = JSON.parse(readFileSync(join(pasta, 'verificacao-fase-1.depois.json'), 'utf8'))
+  ok('C2.11: e o fases/verificacao-fase-N.depois.json guarda o mesmo campo', JSON.stringify(noArquivo.resultados[0].carga) === JSON.stringify(carga))
+  const semCarga = T.fecharVerificacao(pasta, 2, [], [{ comando: 'c', codigo: 0, linhas: [], ms: 5 }])
+  ok('C2.12: sem retrato, o evento fica exatamente como era (sem a chave)', !('carga' in semCarga.resultados[0]))
+  ok('C2.13: a fiação: os 3 pontos de início e os 3 de medida (adiantada, em paralelo, fechamento) carimbam suite-medida-inicio e suite-medida', (fonteArquiteta.match(/event: 'suite-medida(?:-inicio)?'[^\n]*campoDaCarga\(\)/g) ?? []).length === 6)
+}
+
+console.log('\n(C5) ambiente e preview só quando alguém vai usar')
+{
+  const { mkdirSync: mk, mkdtempSync: mkt, writeFileSync: wf } = await import('node:fs')
+  const AM = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente.mjs')
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
+  const cob = { cobertos: ['Ctrle7Api', 'Ctrle7Web'], multi: true, nomeDaPasta: 'rein' }
+  const soApi = [{ numero: 1, repositorio: 'Ctrle7Api', comRotasDeEnsaio: false }]
+  const uso = { criteriosConhecidos: true, repositorioDoPreview: 'Ctrle7Web' }
+  const quem = (x) => AM.ambienteTemQuemUse({ fases: soApi, cobertura: cob, qaExigida: false, provaPorDosCriterios: ['codigo', 'codigo'], uso, ...x })
+  const r1 = quem({})
+  ok('C5.1: só Api + QA dispensada + critérios por código + sem rota de ensaio: ninguém usa, com o porquê', r1.usa === false && /QA está dispensada/.test(r1.motivo) && /Ctrle7Web/.test(r1.motivo), JSON.stringify(r1))
+  ok('C5.2: com QA exigida usa', quem({ qaExigida: true, provaPorDosCriterios: ['codigo'] }).usa === true)
+  ok('C5.3: com critério de tela (ou de API) usa', quem({ provaPorDosCriterios: ['codigo', 'tela'] }).usa === true && quem({ provaPorDosCriterios: ['api'] }).usa === true)
+  ok('C5.4: fase no repositório que o preview mostra (Web) usa', quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Web', comRotasDeEnsaio: false }] }).usa === true)
+  ok('C5.5: fase da Api com rota de ensaio (o ensaio de API usa o ambiente) usa', quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Api', comRotasDeEnsaio: true }] }).usa === true)
+  ok('C5.6: dado faltando (SPEC ilegível ou preview.json sem repositório) mantém o "usa" de hoje', quem({ uso: { criteriosConhecidos: false, repositorioDoPreview: 'Ctrle7Web' } }).usa === true && quem({ uso: { criteriosConhecidos: true, repositorioDoPreview: null } }).usa === true && quem({ uso: undefined }).usa === true)
+  ok('C5.7: fase de ambiente usa; documentação continua "só muda documentação"', quem({ fases: [{ numero: 1, tipo: 'ambiente' }] }).usa === true && quem({ fases: [{ numero: 1, repositorio: 'Ctrle7Api', documentacao: true }] }).motivo === 'sem ambiente: a atividade só muda documentação')
+
+  // Os três pontos com o projeto de verdade: preview.json com `repositorio` (Web) e a cobertura Api + Web, a atividade só da Api.
+  const projeto = mkt(join(dir, 'proj-'))
+  mk(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  wf(join(projeto, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ repositorio: 'Ctrle7Web', comando: 'npm run --silent preview:atividade', ambienteDaAtividade: { repositorios: ['Ctrle7Api', 'Ctrle7Web'] } }))
+  const home = mkt(join(dir, 'home-'))
+  // A SPEC válida (o lerSpec recusa a incompleta, e SPEC ilegível é "dado faltando", que mantém o "usa").
+  const specDe = (...provas) => ({ tipo: 'desenvolvimento', porte: 'medio', objetivo: 'Api atende todas as bases', dentro: ['x'], fora: [], criterios: provas.map((p, i) => ({ id: `C${i + 1}`, texto: 'quando X, então Y', provaPor: p })), contrato: { muda: false }, decidiSozinha: [], aprovadaEm: '2026-11-16T21:00:00.000Z' })
+  const nova = (nome, fases, spec, qa = { exigida: false, rodada: 0 }) => {
+    const pasta = join(home, 'atividades', nome)
+    mk(pasta, { recursive: true })
+    const at = { slug: nome, apelido: 'rein', titulo: 't', objetivo: 'o', estado: 'aguardando-merge', pasta, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases, qa }
+    wf(join(pasta, 'atividade.json'), JSON.stringify(at))
+    if (spec) wf(join(pasta, 'spec.json'), JSON.stringify(spec))
+    AM.gravarRegistroDoAmbiente(pasta, { url: 'http://x/', entrada: 'http://x/', login: 'preview', subidoEm: new Date().toISOString() }, { estado: 'subindo', dono: process.pid, em: new Date().toISOString() })
+    return at
+  }
+  const fase = (extra = {}) => ({ numero: 1, nome: 'f', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok', repositorio: 'Ctrle7Api', arquivosTocados: ['app/X.php'], ...extra })
+  const eventos = []
+  const opts = { home, projeto: { apelido: 'rein', pasta: projeto, repositorios: [{ nome: 'Ctrle7Api', pasta: join(projeto, 'Ctrle7Api') }, { nome: 'Ctrle7Web', pasta: join(projeto, 'Ctrle7Web') }] }, emitir: (e) => eventos.push(e) }
+  const soDaApi = nova('so-api', [fase({ comoProvar: 'Sem QA (provas por código): o review final roda o teste.' })], specDe('codigo'))
+  const t0 = Date.now()
+  A.preAquecerAmbienteNoOkDoPlano(opts, soDaApi)
+  A.reiniciarAmbienteNaEntregaAQa(opts, soDaApi)
+  const cartao = await A.previewParaOGate(opts, soDaApi)
+  ok('C5.8: atividade só da Api, QA dispensada, critérios por código: não aquece, não reinicia e o cartão sai NA HORA com a linha "Preview: …" e o motivo', Date.now() - t0 < 5000 && eventos.length === 0 && /^\n\n\*\*Preview:\*\* sem ambiente: a QA está dispensada/.test(cartao) && AM.lerRegistroDoAmbiente(soDaApi.pasta).estado === 'subindo', cartao)
+  const comTela = nova('com-tela', [fase()], specDe('codigo', 'tela'))
+  ok('C5.9: com um critério de tela o mesmo plano usa o ambiente (a regra de hoje: o cartão espera o ambiente que monta)', A.ambienteDaAtividadeTemQuemUse(opts, comTela).usa === true)
+  ok('C5.10: com QA exigida usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('com-qa', [fase()], specDe('codigo'), { exigida: true, rodada: 0 })).usa === true)
+  ok('C5.11: com fase no Web (o repositório do preview) usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('no-web', [fase({ repositorio: 'Ctrle7Web' })], specDe('codigo'))).usa === true)
+  ok('C5.12: com rota de ensaio no comoProvar da fase da Api usa', A.ambienteDaAtividadeTemQuemUse(opts, nova('com-ensaio', [fase({ comoProvar: 'ensaio: GET /clientes/623 → 200' })], specDe('codigo'))).usa === true)
+  ok('C5.13: sem spec.json legível (dado faltando) usa, como hoje', A.ambienteDaAtividadeTemQuemUse(opts, nova('sem-spec', [fase()], null)).usa === true)
+}
+
+console.log('\n(C4) suíte cortada no teto não vira veredito')
+{
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-da-arvore.mjs')
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+  const TETO = 1_200_000
+  const cortada = '  PASS  Tests\\Feature\\AFeatureTest\n  FAILED  Tests\\Feature\\OsFiltroPorAtividadeTest > it recorta como o relatório\n  ✓ it x 5.1s'
+  const cheia = cortada + '\n\n  Tests:    1 failed, 1551 passed (10347 assertions)\n  Duration: 819.41s'
+  const c = SA.camposDoVeredito(cortada, true, TETO)
+  ok('C4.1: saída cortada: semVeredito, teto em minutos, vermelhos e falharam vazios, lista parcial só como informação', c.semVeredito === true && c.tetoMin === 20 && c.vermelhos.length === 0 && c.falharam === null && c.vermelhosParciais?.length === 1 && /OsFiltroPorAtividadeTest/.test(c.vermelhosParciais[0]), JSON.stringify(c))
+  const v = SA.camposDoVeredito(cheia, false, TETO)
+  ok('C4.2: saída completa e vermelha: como hoje (vermelhos e falharam, sem marca)', v.vermelhos.some((n) => /OsFiltroPorAtividadeTest/.test(n)) && v.falharam === 1 && !('semVeredito' in v) && !('vermelhosParciais' in v), JSON.stringify(v))
+  ok('C4.3: o corte sem nenhum vermelho reconhecido também é sem veredito (sem lista parcial)', SA.camposDoVeredito('só texto', true, TETO).semVeredito === true && !('vermelhosParciais' in SA.camposDoVeredito('só texto', true, TETO)))
+  // A suíte da árvore repassa o corte do processo (`estourou` do executarBruto) como `cortadaNoTeto`.
+  const suite = SA.criarSuiteDaArvore({ hash: () => null, executar: async () => ({ saida: cortada, codigo: 1, estourou: true }) })
+  const m = await suite.rodar('a', '/p', 'cmd')
+  const suiteOk = SA.criarSuiteDaArvore({ hash: () => null, executar: async () => ({ saida: cheia, codigo: 1 }) })
+  const m2 = await suiteOk.rodar('a', '/p', 'cmd')
+  ok('C4.4: processo morto no teto → cortadaNoTeto; terminou sozinha → sem a marca', m.cortadaNoTeto === true && !('cortadaNoTeto' in m2))
+  // O texto que a Arquiteta lê (nota do review) e o cartão.
+  const medCortada = { repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 1200296, resumo: '…', ...c }
+  const nota = FE.notaDasSuitesInteiras([medCortada])
+  ok('C4.5: a nota diz "sem veredito (cortada no teto de 20 min)" e NÃO lista o vermelho como resultado nem pede correção', /sem veredito \(cortada no teto de 20 min/.test(nota) && /NÃO é resultado/.test(nota) && !/saiu 1/.test(nota) && !/vermelhos pelo nome/.test(nota) && !/falha NOVA que o review não citou/.test(nota), nota)
+  const notaVermelha = FE.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 819000, resumo: '…', ...v }])
+  ok('C4.6: suíte vermelha completa: a nota é a de hoje (saiu 1, vermelhos pelo nome, pede comparar com a base)', /saiu 1/.test(notaVermelha) && /vermelhos pelo nome/.test(notaVermelha) && /falha NOVA/.test(notaVermelha) && !/sem veredito/.test(notaVermelha))
+  const base = { repositorio: 'Ctrle7Api', comando: 'c', codigo: 1, ms: 1, resumo: '' }
+  const ativ = { suitesMedidas: [{ ...base, em: '2026-11-16T23:25:00.000Z', ...c }] }
+  ok('C4.7: o cartão do merge não reaproveita medida cortada (mede de novo), a menos que o Jean tenha aceitado seguir assim', FE.suiteJaMedida(ativ, 'Ctrle7Api', '2026-11-16T23:00:00.000Z') === null && FE.suiteJaMedida({ suitesMedidas: [{ ...ativ.suitesMedidas[0], aceitaPeloJean: 'sigam' }] }, 'Ctrle7Api', '2026-11-16T23:00:00.000Z') !== null)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C4.8: a fiação: os 3 pontos que gravam a medida usam camposDoVeredito e o merge tem o texto próprio "NÃO tem veredito"', (fonte.match(/camposDoVeredito\(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS\)/g) ?? []).length === 3 && fonte.includes('NÃO tem veredito, nem verde nem vermelho'))
+}
+
+console.log('\n(C8.3) o texto do comando pulado ou cortado diz o motivo real')
+{
+  const T = await empacotar('src/main/agentes/ferramentas-techlead.ts', 'techlead-83.mjs')
+  const pasta = mkdtempSync(join(dir, 'fases83-'))
+  // O dado real (fases/verificacao-fase-2.depois.json da atividade só da Api): `os` PULADA (sem ms, codigo 0) e `cliente` cortada nos 120 s.
+  const pulada = { comando: 'php artisan test --filter=Os', codigo: 0, linhas: ['área os: leva mais que o teto (120 s); fica para a suíte inteira do review'], area: 'os', estourou: true, pulada: true }
+  const cortadaNoTeto = { comando: 'php artisan test --filter=Cliente', codigo: 1, linhas: ['…'], ms: 120083, estourou: true, area: 'cliente' }
+  const f = T.fecharVerificacao(pasta, 2, [], [pulada, cortadaNoTeto])
+  const [rOs, rCliente] = f.resultados
+  ok('C8.3.1: a área pulada leva o motivo "pulada: …", sem a palavra "não terminou" nem tempo de execução', rOs.pulada === true && rOs.ms === undefined && /^pulada: a última medida dela passou do teto de 120 s/.test(rOs.motivo) && !/não terminou/.test(rOs.motivo), JSON.stringify(rOs))
+  ok('C8.3.2: o comando cortado de verdade diz "cortada no teto de 120 s: sem veredito"', rCliente.motivo === 'cortada no teto de 120 s: sem veredito', JSON.stringify(rCliente))
+  ok('C8.3.3: o comando que terminou não ganha motivo', !('motivo' in T.fecharVerificacao(pasta, 3, [], [{ comando: 'c', codigo: 0, linhas: [], ms: 5 }]).resultados[0]))
+  ok('C8.3.4: o resumo que o techlead lê já distinguia ("não rodou" × "não terminou em 120 s")', /`[^`]*Os` → 0 \(antes \?, não rodou\)/.test(f.verificacao.resumo) && /Cliente` → 1 \(antes \?, não terminou em 120 s: sem veredito\)/.test(f.verificacao.resumo), f.verificacao.resumo)
+}
+
+console.log('\n(C3) o review não fica parado esperando a suíte')
+{
+  const A = await empacotar('src/main/arquiteta.ts', 'arquiteta-c3.mjs')
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c3.mjs')
+  const registradas = []
+  const eventos = []
+  const atividades = { obterAtiva: () => ({ slug: 'c3', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradas.push(m) }
+  const opts = { emitir: (e) => eventos.push(e) }
+  const ativ = { slug: 'c3' }
+  const repos = [{ nome: 'Ctrle7Api', comando: 'php artisan test', pasta: '/p' }]
+  const medidaDe = (codigo, saida = 'ok') => ({ saida, codigo, ms: 7000, iniciadaEm: '2026-11-16T23:25:10.000Z', compartilhada: false })
+  const esperar = (ms) => new Promise((r) => setTimeout(r, ms))
+
+  // 1) o revisor termina ANTES da suíte: a ferramenta lê `medida === null` e devolve sem esperar, dizendo que ela ainda roda
+  let terminar
+  const demorada = () => new Promise((r) => (terminar = () => r(medidaDe(1, '  FAILED  Tests\\Feature\\XTest > it faz y\n  Tests:    1 failed, 9 passed'))))
+  const emCurso = A.iniciarSuitesInteiras(opts, atividades, ativ, { repos, rodar: demorada })
+  const t0 = Date.now()
+  const aindaRodando = emCurso.filter((s) => !s.medida)
+  ok('C3.1: a suíte ainda roda quando o revisor termina: sem medida, e a leitura é imediata (nada para esperar)', aindaRodando.length === 1 && Date.now() - t0 < 100 && registradas.length === 0)
+  const nota = FE.notaDasSuitesInteiras([], aindaRodando.map((s) => ({ repositorio: s.repositorio, comando: s.comando, comecouEm: s.comecouEm, tetoMin: 20 })))
+  ok('C3.2: a nota diz "ainda está rodando", que o resultado chega no retorno da próxima ferramenta e que não é para abrir fase de medição', /ainda está rodando/.test(nota) && /PRÓXIMA ferramenta/.test(nota) && /fase de medição/.test(nota) && !/saiu|verde/.test(nota.replace(/"A suíte terminou: verde \/ vermelhos …"/, '')), nota)
+  ok('C3.3: com a suíte rodando a trava "Suíte: não rodada → fase de medição" não dispara (a medida ainda não foi gravada)', FE.suiteDoReviewPendente({ fases: [], pendencias: [], suiteDoReview: { estado: 'nao-rodada', texto: 'não rodada', em: 'x' }, suitesMedidas: [] }, 'pendente-ou-ok', undefined, { suiteEmSegundoPlano: true }) === null)
+  for (const s of aindaRodando) s.anunciada = true // o que o handler faz ao devolver
+  terminar()
+  await esperar(20)
+  ok('C3.4: a suíte termina DEPOIS: a medida é registrada sozinha, pela hora de início, com o evento marcado depoisDoReview', registradas.length === 1 && registradas[0].iniciadaEm === '2026-11-16T23:25:10.000Z' && registradas[0].codigo === 1 && eventos.some((e) => e.event === 'suite-medida' && e.depoisDoReview === true && e.emParaleloAoReview === true), JSON.stringify(eventos))
+  const avisos = A.avisosPendentesDaSuite('c3')
+  ok('C3.5: ...e o aviso "a suíte terminou: vermelhos X" fica para o retorno da próxima ferramenta', avisos.length === 1 && /A suíte inteira de Ctrle7Api terminou/.test(avisos[0]) && /vermelhos pelo nome/.test(avisos[0]) && /XTest/.test(avisos[0]), JSON.stringify(avisos))
+  ok('C3.6: o aviso da suíte verde e o da cortada no teto', /terminou \(7 s\): verde/.test(FE.avisoDaSuiteQueTerminou({ repositorio: 'Ctrle7Api', comando: 'c', codigo: 0, ms: 7000 })) && /sem veredito/.test(FE.avisoDaSuiteQueTerminou({ repositorio: 'Ctrle7Api', comando: 'c', codigo: 1, ms: 1200296, semVeredito: true, tetoMin: 20 })))
+
+  // 2) a suíte termina ANTES do revisor: igual a hoje (a medida vai na nota, nenhum aviso depois)
+  registradas.length = 0
+  eventos.length = 0
+  const atividades2 = { obterAtiva: () => ({ slug: 'c3-antes', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradas.push(m) }
+  const rapida = A.iniciarSuitesInteiras(opts, atividades2, { slug: 'c3-antes' }, { repos, rodar: async () => medidaDe(0) })
+  await esperar(20)
+  const prontas = rapida.flatMap((s) => (s.medida ? [s.medida] : []))
+  const nota2 = FE.notaDasSuitesInteiras(prontas, [])
+  ok('C3.7: suíte pronta antes do revisor: medida registrada, nota "verde" como hoje, sem "ainda rodando" e sem aviso depois', prontas.length === 1 && registradas.length === 1 && /verde/.test(nota2) && !/ainda está rodando/.test(nota2) && A.avisosPendentesDaSuite('c3-antes').length === 0 && !eventos.some((e) => e.depoisDoReview), nota2)
+  ok('C3.8: as duas coisas juntas (uma pronta, uma rodando) saem na mesma nota', /verde/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])) && /Ctrle7Web: a suíte inteira ainda está rodando/.test(FE.notaDasSuitesInteiras(prontas, [{ repositorio: 'Ctrle7Web', comando: 'npm test', comecouEm: '2026-11-16T23:25:10.000Z', tetoMin: 20 }])))
+
+  // --- cancelar a suíte velha quando uma fase de código começa
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-cancelavel.mjs')
+  const { execFile } = await import('node:child_process')
+  // O mesmo `execFile` do `executarBruto`, com `signal`: o processo morre de verdade (um node de 60 s, que só termina se for morto).
+  const executarDeVerdade = (pasta, comando, sinal) =>
+    new Promise((resolve) => {
+      const inicio = Date.now()
+      execFile(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { signal: sinal }, (err, so, se) => resolve({ saida: `${so}${se}`, codigo: err ? 1 : 0, cancelada: !!sinal?.aborted, ms: Date.now() - inicio }))
+    })
+  const suite = SA.criarSuiteDaArvore({ hash: () => 'h1', executar: executarDeVerdade })
+  const t1 = Date.now()
+  const emCursoReal = suite.rodar('cancela', '/p', 'cmd')
+  await esperar(300)
+  const cancelou = suite.cancelar('cancela')
+  const resultado = await emCursoReal
+  ok('C3.12: cancelar(slug) mata o processo da suíte em curso (em ms, não em 60 s) e a promessa resolve com cancelada: true', cancelou === 1 && resultado.cancelada === true && Date.now() - t1 < 10000, JSON.stringify({ cancelou, resultado, ms: Date.now() - t1 }))
+  ok('C3.13: sem suíte em curso, cancelar não faz nada; e a medida cancelada não vira cache: a mesma árvore roda de verdade de novo', suite.cancelar('cancela') === 0 && suite.cancelar('outra') === 0 && suite.emAndamento() === 0)
+  let rodou = 0
+  const suite2 = SA.criarSuiteDaArvore({ hash: () => 'h2', executar: async () => (rodou++, { saida: 'ok', codigo: 0 }) })
+  const nova = await suite2.rodar('x', '/p', 'cmd')
+  ok('C3.14: a suíte que termina sozinha não é marcada cancelada', !('cancelada' in nova) && rodou === 1)
+
+  // O handler: suíte em curso + fase de CÓDIGO → cancelada, sem medida, sem aviso, com evento; documentação/comentário → não cancela.
+  const eventosC = []
+  const optsC = { emitir: (e) => eventosC.push(e) }
+  const registradasC = []
+  const atividadesC = { obterAtiva: () => ({ slug: 'cc', suitesMedidas: [] }), registrarSuiteMedida: (m) => registradasC.push(m) }
+  const executarLonga = (pasta, comando, sinal) => new Promise((resolve) => sinal.addEventListener('abort', () => resolve({ saida: 'parcial', codigo: 1, cancelada: true })))
+  const suiteLonga = SA.criarSuiteDaArvore({ hash: () => 'hc', executar: executarLonga })
+  const viaHandler = A.iniciarSuitesInteiras(optsC, atividadesC, { slug: 'cc' }, { repos, rodar: (slug, pasta, comando) => suiteLonga.rodar(slug, pasta, comando) })
+  const cancelarDe = (fase, suiteDe = suiteLonga) => A.cancelarSuiteAoComecarFaseDeCodigo(optsC, 'cc', fase, suiteDe)
+  ok('C3.15: fase só de documentação, só de comentário, de ambiente ou de medição não cancela a suíte em curso', cancelarDe({ numero: 1, documentacao: true }) === 0 && cancelarDe({ numero: 1, so_comentario: true }) === 0 && cancelarDe({ numero: 1, tipo: 'ambiente' }) === 0 && cancelarDe({ numero: 1, medicao: true }) === 0 && !eventosC.some((e) => e.event === 'suite-cancelada'))
+  ok('C3.16: antes do cancelamento a suíte aparece como ainda rodando; com a suíte do módulo vazia, uma fase de código não faz nada', viaHandler[0].medida === null && !viaHandler[0].cancelada && A.cancelarSuiteAoComecarFaseDeCodigo(optsC, 'cc', { numero: 2 }) === 0)
+  ok('C3.16b: fase de CÓDIGO começa com a suíte em curso: cancela 1 e emite suite-cancelada com o motivo', cancelarDe({ numero: 3 }) === 1 && eventosC.some((e) => e.event === 'suite-cancelada' && e.fase === 3 && /código/.test(e.motivo)))
+  await esperar(30)
+  ok('C3.17: suíte cancelada: sem medida registrada, sem aviso pendente, evento suite-cancelada com os ms que rodou', registradasC.length === 0 && A.avisosPendentesDaSuite('cc').length === 0 && viaHandler[0].cancelada === true && eventosC.some((e) => e.event === 'suite-cancelada' && typeof e.ms === 'number'), JSON.stringify(eventosC))
+  const aindaRodando2 = viaHandler.filter((s) => !s.medida && !s.cancelada)
+  ok('C3.18: o handler não a trata como "ainda rodando" (nem pede nada ao revisor depois)', aindaRodando2.length === 0)
+  const t3 = Date.now()
+  await A.esperarSuitesEmSegundoPlano('cc')
+  ok('C3.19: depois do cancelamento a espera (merge/consolidar) resolve na hora', Date.now() - t3 < 200)
+
+  // A fiação.
+  const fonteC = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C3.20: a fiação: o ponto estreito é logo depois de gravar o pedido do dev, antes da linha de base da verificação', /gravarPromptDoDev\(atividade\.pasta, fase,[^\n]*\n[^\n]*\n\s*cancelarSuiteAoComecarFaseDeCodigo\(opts, atividade\.slug, fase\)/.test(fonteC) && fonteC.includes('...(sinal ? { signal: sinal } : {})'))
+
+  // A fiação do handler e do ponto de entrega.
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C3.9: a fiação: o handler de revisar_mudanca não espera mais a suíte (nenhum await Promise.all(suitesInteiras)) e anuncia a que ainda roda', !/await Promise\.all\(suitesInteiras\)/.test(fonte) && fonte.includes('s.anunciada = true') && fonte.includes('notaDasSuitesInteiras(medidasInteiras, aindaRodando)'))
+  ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(a\.slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(a\.slug\) \?\? \[\]\), fim\]\)/.test(fonte))
+  const descricoes = readFileSync('src/main/agentes/descricoes.ts', 'utf8')
+  ok('C3.11: a descrição de revisar_mudanca e o pedido ao revisor não prometem mais a suíte junto do veredito', descricoes.includes('SUÍTE INTEIRA EM SEGUNDO PLANO') && /devolve quando o REVISOR termina/.test(descricoes) && !readFileSync('src/main/agentes/ferramentas-fechamento.ts', 'utf8').includes('entra no veredito quando ela terminar'))
+}
+
+console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
+process.exit(falhas ? 1 : 0)

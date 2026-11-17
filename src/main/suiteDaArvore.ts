@@ -10,6 +10,8 @@
  * começa a rodar de verdade, não de quando entrou na fila. A suíte que sai diferente de 0 SÓ por tempo esgotado roda mais uma vez, ainda
  * sozinha na fila, e vale a segunda; a medida diz que repetiu e quais testes tinham estourado.
  */
+import { quantosFalharam, vermelhosDaSaida } from './vermelhosDaSuite'
+
 export type MedidaBruta = {
   saida: string
   codigo: number
@@ -18,12 +20,16 @@ export type MedidaBruta = {
   compartilhada: boolean
   /** Os testes que estouraram o tempo na primeira rodada, quando a suíte foi repetida uma vez por isso. */
   repetidaPorTempoEsgotado?: string[]
+  /** 16/11: o PROCESSO da suíte foi morto no teto de tempo (não terminou): a saída é parcial e não vale como veredito. */
+  cortadaNoTeto?: boolean
+  /** 16/11: a suíte foi CANCELADA (`cancelar`) porque a árvore ia mudar; a saída é parcial e NADA dela vale como medida. `ms` é quanto rodou. */
+  cancelada?: boolean
 }
 type Medida = Omit<MedidaBruta, 'compartilhada'>
 
 export type DepsDaSuiteDaArvore = {
   hash: (pasta: string) => string | null
-  executar: (pasta: string, comando: string) => Promise<{ saida: string; codigo: number }>
+  executar: (pasta: string, comando: string, sinal?: AbortSignal) => Promise<{ saida: string; codigo: number; estourou?: boolean; cancelada?: boolean }>
   /** Função pura sobre a saída: os testes que falharam, se TODOS falharam por tempo esgotado; `null` nos demais casos. Sem ela, nunca repete. */
   soTempoEsgotado?: (saida: string) => string[] | null
 }
@@ -40,18 +46,24 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
     cauda = rodando.catch(() => undefined)
     return rodando
   }
-  const rodarDeVerdade = async (pasta: string, comando: string): Promise<Medida> => {
+  // Os controles de aborto das suítes de cada atividade (na fila ou rodando): `cancelar(slug)` os aborta.
+  const controles = new Map<string, Set<AbortController>>()
+  const rodarDeVerdade = async (pasta: string, comando: string, controle: AbortController): Promise<Medida> => {
     const iniciadaEm = new Date().toISOString()
     const inicio = Date.now()
-    let r = await deps.executar(pasta, comando)
+    // Cancelada ainda na fila: nem começa.
+    if (controle.signal.aborted) return { saida: '', codigo: 1, ms: 0, iniciadaEm, cancelada: true }
+    let r = await deps.executar(pasta, comando, controle.signal)
+    if (r.cancelada || controle.signal.aborted) return { saida: r.saida, codigo: r.codigo, ms: Date.now() - inicio, iniciadaEm, cancelada: true }
     let estouraram: string[] | null = null
     if (r.codigo !== 0 && deps.soTempoEsgotado) {
       estouraram = deps.soTempoEsgotado(r.saida)
       // Repete UMA vez, ainda sozinha na fila (nada entra no meio); o vermelho da segunda vale.
-      if (estouraram?.length) r = await deps.executar(pasta, comando)
+      if (estouraram?.length) r = await deps.executar(pasta, comando, controle.signal)
       else estouraram = null
     }
-    return { saida: r.saida, codigo: r.codigo, ms: Date.now() - inicio, iniciadaEm, ...(estouraram ? { repetidaPorTempoEsgotado: estouraram } : {}) }
+    if (r.cancelada || controle.signal.aborted) return { saida: r.saida, codigo: r.codigo, ms: Date.now() - inicio, iniciadaEm, cancelada: true }
+    return { saida: r.saida, codigo: r.codigo, ms: Date.now() - inicio, iniciadaEm, ...(r.estourou ? { cortadaNoTeto: true } : {}), ...(estouraram ? { repetidaPorTempoEsgotado: estouraram } : {}) }
   }
   return {
     rodar(slug: string, pasta: string, comando: string): Promise<MedidaBruta> {
@@ -63,7 +75,9 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
         const andando = emCurso.get(chave)
         if (andando) return andando.then((m) => ({ ...m, compartilhada: true }))
       }
-      const p: Promise<Medida> = naFila(() => rodarDeVerdade(pasta, comando))
+      const controle = new AbortController()
+      controles.set(slug, (controles.get(slug) ?? new Set()).add(controle))
+      const p: Promise<Medida> = naFila(() => rodarDeVerdade(pasta, comando, controle)).finally(() => controles.get(slug)?.delete(controle))
       if (chave) {
         emCurso.set(chave, p)
         const largar = () => {
@@ -72,6 +86,8 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
         p.then(
           (m) => {
             largar()
+            // Medida cancelada não é medida: nunca entra no cache de prontas (a próxima chamada na mesma árvore roda de verdade).
+            if (m.cancelada) return
             prontas.set(chave, m)
             if (prontas.size > LIMITE_DE_PRONTAS) prontas.delete(prontas.keys().next().value as string)
           },
@@ -80,7 +96,28 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
       }
       return p.then((m) => ({ ...m, compartilhada: false }))
     },
+    /**
+     * 16/11: aborta as suítes (na fila ou rodando) desta atividade, porque uma fase de código vai mudar a árvore e a medida não valeria; devolve quantas.
+     * A promessa de cada uma resolve com `cancelada: true`.
+     */
+    cancelar(slug: string): number {
+      const todos = [...(controles.get(slug) ?? [])]
+      for (const c of todos) c.abort()
+      return todos.length
+    },
     /** Só para o teste. */
     emAndamento: (): number => emCurso.size
   }
+}
+
+/**
+ * 16/11 (atividade só da Api): a suíte inteira foi morta no teto de 20 min (`ms: 1200296`) e a medida gravada trazia `codigo: 1` e UM vermelho
+ * ("OsFiltroPorAtividadeTest"), lido da saída incompleta: tinha cara de veredito, e a Arquiteta e o cartão a leram como a suíte vermelha. Suíte
+ * cortada NÃO terminou: não há verde nem vermelho. Os campos de veredito saem vazios (`vermelhos: []`, `falharam: null`), a marca `semVeredito` e o
+ * teto em minutos entram, e a lista parcial fica só como informação (`vermelhosParciais`).
+ */
+export function camposDoVeredito(saida: string, cortadaNoTeto: boolean | undefined, tetoMs: number): { vermelhos: string[]; falharam: number | null; semVeredito?: true; tetoMin?: number; vermelhosParciais?: string[] } {
+  const vermelhos = vermelhosDaSaida(saida)
+  if (!cortadaNoTeto) return { vermelhos, falharam: quantosFalharam(saida) }
+  return { vermelhos: [], falharam: null, semVeredito: true, tetoMin: Math.round(tetoMs / 60_000), ...(vermelhos.length ? { vermelhosParciais: vermelhos.slice(0, 30) } : {}) }
 }
