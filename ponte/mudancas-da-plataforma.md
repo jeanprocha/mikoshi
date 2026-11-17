@@ -15,48 +15,29 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:58
+Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê (grep, git status) é recusado: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}], que vai aos cartões do plano e de merge. Fase que muda a entrada de todas as rotas declara `atravessa`, e o plano traz `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois.
+
+## 2026-11-16 23:57
+Techlead, decidir_teste: os casos do plano que a decisão não traz entram sozinhos em outros_casos (casos_fora só para o que se TIRA; recusa só acima de 15 extras). Fase que toca arquivo de servidor (.ddev, nginx, compose, Dockerfile, .sh) precisa de validação que execute (nginx -t, sh -n): `comando` em sem-teste, `validacao_de_servidor` nas outras, ou `sem_prova_executada` com o porquê.
+
+## 2026-11-16 23:56
+Techlead: o dev de uma fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) começa em Sonnet 5.5 com esforço médio, não em Haiku 5.5 baixo, mas só nos projetos ligados (`devGrandeEmSonnet: true` na ficha ou variável MIKOSHI_DEV_GRANDE_EM_SONNET); nos outros nada muda. O motivo do modelo diz por que subiu.
+
 ## 2026-11-16 23:55
-O "conclua sem merge" do Jean vale pelo que ele escreveu POR ÚLTIMO sobre merge: "não faça o merge" seguido de "pode fazer o merge agora" não libera `sem_producao_motivo`; um comentário posterior que não fala de merge não desfaz o pedido.
+`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira que ainda roda segue em segundo plano e o resultado chega no fim do retorno da sua próxima ferramenta; não espere nem abra fase de medição. Se uma fase de código começar com ela rodando, a plataforma a cancela e o merge mede de novo. Suíte cortada no teto de 20 min fica "sem veredito": não lista vermelho parcial; sem verde, quem decide seguir é o Jean.
 
-## 2026-11-16 23:50
-ajustar_plano agora aceita os campos novos: `atravessa` e `migra_testes_antigos` por fase, `testes_antigos` e `sem_prova_executada` no plano, com as mesmas recusas do definir_fases. Para corrigir uma recusa do plano nesses campos não precisa reescrever o plano inteiro.
-
-## 2026-11-16 23:43
-Techlead: o dev de uma fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) começa em Sonnet 5.5 com esforço médio, não em Haiku 5.5 baixo, mas só nos projetos ligados (`devGrandeEmSonnet: true` na ficha ou variável MIKOSHI_DEV_GRANDE_EM_SONNET); nos outros nada muda. O motivo do modelo diz por que subiu. Pedir modelo abaixo do sugerido segue ignorado.
-
-## 2026-11-16 23:40
-`acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
-
-## 2026-11-16 23:34
-definir_fases agora tem `atravessa` (fase que muda a entrada de todas as rotas ou do sistema), `testes_antigos` ({ quantos, comando }) e `migra_testes_antigos` (a fase logo depois). Fase que atravessa sem a contagem e a fase de migração, ou instrução com middleware/"todas as rotas"/bootstrap/prefixo de rota sem declarar `atravessa`, é recusada. O cartão do plano mostra "Testes antigos afetados".
-
-## 2026-11-16 23:30
-definir_fases recusa critério de código atendido só por fase cujo teste apenas lê: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}] (vai aos cartões do plano e de merge). Techlead: fase que toca arquivo de servidor (.ddev, nginx, compose) precisa de validação que execute (nginx -t, sh -n) — `comando` em sem-teste, `validacao_de_servidor` nas outras — ou `sem_prova_executada`.
-
-## 2026-11-16 23:28
-`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira que ainda roda segue em segundo plano ("ainda está rodando" na nota) e o resultado ("A suíte terminou: verde / vermelhos …") chega no fim do retorno da sua próxima ferramenta. Não espere por ela nem abra fase de medição; se uma fase de código (correção) começar com ela rodando, a plataforma a CANCELA (a árvore muda) e o merge mede de novo.
-
-## 2026-11-16 23:25
-O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
-
-## 2026-11-16 23:20
-`concluir_atividade` recusa ANTES de gastar (documentação da verdade, suíte, preview) o `sem_producao_motivo` que a regra de 09/11 recusa (sem recusa do cartão e sem pedido escrito do Jean). A recusa chega na hora, sem os 88 s de documentação; árvore suja e reload pendente continuam sendo conferidos depois da documentação.
-
-## 2026-11-16 23:17
-Suíte inteira: a que o teto de 20 min matou NÃO tem mais veredito: a nota do review e o cartão dizem "sem veredito (cortada no teto de N min)", sem listar vermelho parcial como resultado nem pedir fase de correção. O merge não reaproveita essa medida (mede de novo); sem verde, quem decide seguir é o Jean.
-
-## 2026-11-16 23:16
-Documentação da base da verdade: concluir_atividade de novo só repete a decisão (custo zero) se o código da branch não mudou; commit só de docs e oração de processo a mais nas notas não contam, fato novo conta. Concluída sem merge: o documentador de fundo não abre sessão, grava a dívida e a paga quando a branch chegar à base.
-
-## 2026-11-16 23:15
-Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
-
-## 2026-11-16 23:15
+## 2026-11-16 23:54
 Ambiente e preview: atividade só de repositório sem tela (QA dispensada, nenhum critério `tela`/`api`, nenhuma fase no repositório do preview nem com `ensaio:`/`depois:`) não pré-aquece, não reinicia ambiente nas fases ok e o cartão do merge sai na hora com "Preview: sem ambiente: …" e o motivo, sem esperar subida.
 
-## 2026-11-16 23:08
-decidir_teste (techlead): os casos que o plano da fase lista e a decisão não traz entram sozinhos em outros_casos e a resposta diz quantos foram herdados; casos_fora é só para o que se TIRA, com o porquê. Só recusa se herdar passar do teto de 15 extras.
+## 2026-11-16 23:53
+Fechamento sem merge: se o Jean escreveu que não quer o merge ("não faça o merge", "conclua sem merge"; vale o que ele escreveu por último sobre merge), `sem_producao_motivo` vale sem a recusa do cartão, e o cartão de conclusão cita o texto dele. Sem pedido nem recusa, o motivo é recusado na hora, antes de gastar documentação. Com pendência `bloqueia`, o cartão de merge abre com o aviso e recomenda recusar.
 
+## 2026-11-16 23:52
+`acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
+
+## 2026-11-16 23:51
+Documentação da base da verdade: concluir_atividade de novo só repete a decisão (custo zero) se o código da branch não mudou; commit só de docs e oração de processo a mais nas notas não contam, fato novo conta. Concluída sem merge: o documentador de fundo não abre sessão, grava a dívida e a paga quando a branch chegar à base.
 
 ## 2026-11-16 16:18
 Documentação da base da verdade: dois itens da decisão para o mesmo arquivo não são mais recusados como "repetido": viram um item só, com as duas instruções e os dois motivos. Mesmo assim, escreva um item por arquivo, com as duas mudanças na mesma `instrucao`.
