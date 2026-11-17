@@ -266,9 +266,21 @@ console.log('\n(D2) dev em Sonnet só na fase grande — desligado por padrão, 
 
   ok('lerProjetosDoDevGrande: a lista de apelidos da variável, sem caixa nem espaço; sem a variável, ninguém', AT.lerProjetosDoDevGrande({ MIKOSHI_DEV_GRANDE_EM_SONNET: ' Lab, rein ,' }).has('lab') && AT.lerProjetosDoDevGrande({ MIKOSHI_DEV_GRANDE_EM_SONNET: ' Lab, rein ,' }).has('rein') && AT.lerProjetosDoDevGrande({}).size === 0)
   ok('devGrandeEmSonnetLigado: só o projeto da lista liga (o outro segue em Haiku)', AT.devGrandeEmSonnetLigado('LAB', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }) === true && AT.devGrandeEmSonnetLigado('rein', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }) === false && AT.devGrandeEmSonnetLigado('lab', {}) === false)
+  // A chave na ficha do projeto (docs/.IA/environment/ambientes.json), com ficha de mentira.
+  const fichaEm = (conteudo) => {
+    const pasta = mkdtempSync(join(dir, 'ficha-'))
+    mkdirSync(join(pasta, 'docs', '.IA', 'environment'), { recursive: true })
+    if (conteudo !== null) writeFileSync(join(pasta, 'docs', '.IA', 'environment', 'ambientes.json'), conteudo)
+    return pasta
+  }
+  const amb = (extra) => JSON.stringify({ homologacao: { host: 'h', ...extra } })
+  ok('ficha com devGrandeEmSonnet: true num ambiente: liga, mesmo sem a variável', AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm(amb({ devGrandeEmSonnet: true }))) === true)
+  ok('ficha sem a chave, com false ou com a chave que não é booleano: desligado', [amb({}), amb({ devGrandeEmSonnet: false }), amb({ devGrandeEmSonnet: 'true' })].every((c) => AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm(c)) === false))
+  ok('ficha ausente ou ilegível: desligado (nunca erro)', AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm(null)) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm('{ não é json')) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, fichaEm('[1]')) === false && AT.devGrandeEmSonnetLigado('qualquer', {}, join(dir, 'pasta-que-nao-existe')) === false)
+  ok('a variável também liga, ficha desligada: liga se uma OU outra', AT.devGrandeEmSonnetLigado('lab', { MIKOSHI_DEV_GRANDE_EM_SONNET: 'lab' }, fichaEm(amb({}))) === true)
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
   ok('o esforço médio da fase grande chega à ponte: rodarExecutor usa extra.esforcoDoDev antes do esforço de sempre (esforcoDoDev do TETOS)', /esforco: extra\.esforcoDoDev \?\? TETOS_DOS_AGENTES\.esforcoDoDev/.test(fonte))
-  ok('as duas chamadas (fase em série e fases em paralelo) passam a fase e a regra do projeto', (fonte.match(/resolverModeloDaFase\([^\n]*devGrandeEmSonnetLigado\(opts\.projeto\.apelido\)/g) ?? []).length === 2)
+  ok('as duas chamadas (fase em série e fases em paralelo) passam a fase e a regra do projeto', (fonte.match(/resolverModeloDaFase\([^\n]*devGrandeEmSonnetLigado\(opts\.projeto\.apelido, undefined, opts\.projeto\.pasta\)/g) ?? []).length === 2)
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

@@ -9450,10 +9450,10 @@ export function criarFerramentasArquiteta(
     // triagem conta como a mesma tentativa para a régua do modelo.
     const resolvido = retomada
       ? { modelo: retomada.modelo as ModeloDeFase, motivo: 'a mesma sessão do dev, retomada com a resposta à dúvida', aviso: '' }
-      : resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo, fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido) })
+      : resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo, fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) })
     const modeloEfetivo = resolvido.modelo
     // 16/11 (D2): o esforço médio da fase grande vale também na volta à mesma sessão (retomada), que não passa pela régua do modelo.
-    const esforcoDoDevDaFase = devGrandeEmSonnetLigado(opts.projeto.apelido) && faseGrande(fase).grande ? ('medium' as const) : undefined
+    const esforcoDoDevDaFase = devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) && faseGrande(fase).grande ? ('medium' as const) : undefined
 
     // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
     // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
@@ -11333,7 +11333,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, tentativaParaOModelo(p.fase), modelo, p.fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido) }))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, tentativaParaOModelo(p.fase), modelo, p.fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) }))
           // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
           // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
           // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.

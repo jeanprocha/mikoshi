@@ -9,6 +9,10 @@
  * Aqui só a lógica pura: quem chama (`definir_fases`, `aprovar_plano`, a escolha do modelo do dev) recusa, grava e mostra.
  */
 
+import { readFileSync } from 'fs'
+import { join } from 'path'
+import { pastaIA } from '../pastaIA'
+
 type FaseParaAtravessa = {
   nome: string
   instrucao: string
@@ -99,9 +103,8 @@ export function blocoDosTestesAntigos(
  * D2 — decisão do Jean (16/11): a fase GRANDE começa o dev em Sonnet 5.5 com esforço médio; o resto segue em Haiku 5.5 com esforço baixo. A decisão
  * inclui MEDIR num projeto de laboratório antes de valer nos outros, então a regra nasce DESLIGADA e liga por projeto.
  *
- * Onde mora o botão: não há hoje configuração por projeto da plataforma que seja da Mikoshi (a ficha do projeto, `ambientes.json`, mora no repositório
- * e descreve ambientes, não política da plataforma). Fica numa variável de ambiente da ponte, lida UMA vez: `MIKOSHI_DEV_GRANDE_EM_SONNET` com os
- * apelidos dos projetos separados por vírgula (ex.: `laboratorio`). Sem a variável, ninguém liga.
+ * Onde mora o botão — duas chaves, qualquer uma liga: (1) a ficha do projeto (`fichaLigaDevGrande`, não exige mexer no serviço da ponte) ou (2) a variável de
+ * ambiente da ponte, lida UMA vez: `MIKOSHI_DEV_GRANDE_EM_SONNET` com os apelidos dos projetos separados por vírgula (ex.: `laboratorio`). Nenhuma = desligado.
  */
 export const VARIAVEL_DO_DEV_GRANDE = 'MIKOSHI_DEV_GRANDE_EM_SONNET'
 
@@ -116,10 +119,28 @@ export function lerProjetosDoDevGrande(env: Record<string, string | undefined>):
 
 let projetosLidosDoProcesso: Set<string> | null = null
 
-/** A regra está ligada para este projeto? `env` só o teste passa; sem ele vale a lista do processo, lida uma vez. */
-export function devGrandeEmSonnetLigado(apelido: string, env?: Record<string, string | undefined>): boolean {
+/**
+ * A chave na FICHA do projeto: `docs/.IA/environment/ambientes.json` tem um ambiente por chave de primeiro nível (todo valor ali é um ambiente, validado),
+ * então a chave booleana `devGrandeEmSonnet: true` vai DENTRO de qualquer ambiente da ficha (o validador de ambientes ignora chave que não conhece).
+ * Lê o JSON cru, sem o validador estrito de `lerAmbientes`: ficha ausente, ilegível ou sem a chave = desligado, nunca erro.
+ */
+export function fichaLigaDevGrande(pastaDoProjeto: string): boolean {
+  try {
+    const bruto = JSON.parse(readFileSync(join(pastaIA(pastaDoProjeto), 'environment', 'ambientes.json'), 'utf8')) as unknown
+    if (typeof bruto !== 'object' || bruto === null || Array.isArray(bruto)) return false
+    return Object.values(bruto as Record<string, unknown>).some((amb) => typeof amb === 'object' && amb !== null && (amb as Record<string, unknown>).devGrandeEmSonnet === true)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A regra está ligada para este projeto? Liga se a ficha disser `true` (`pastaDoProjeto`) OU se o apelido estiver na variável. `env` só o teste passa;
+ * sem ele vale a lista do processo, lida uma vez.
+ */
+export function devGrandeEmSonnetLigado(apelido: string, env?: Record<string, string | undefined>, pastaDoProjeto?: string): boolean {
   const lista = env ? lerProjetosDoDevGrande(env) : (projetosLidosDoProcesso ??= lerProjetosDoDevGrande(process.env))
-  return lista.has(apelido.trim().toLowerCase())
+  return lista.has(apelido.trim().toLowerCase()) || (!!pastaDoProjeto && fichaLigaDevGrande(pastaDoProjeto))
 }
 
 /**
