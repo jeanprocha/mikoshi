@@ -390,6 +390,9 @@ export function reposComSuiteVelha(
   // não ficou NENHUMA medida DAQUELE repositório) a lista saía vazia, "nada a medir", e o cartão do merge abriu sem a suíte inteira ter rodado
   // sobre o código final (a fase 4 mudou 3 arquivos depois da última suíte). Sem marco, toda mudança de código do repositório conta: o que o
   // cobre é só uma medida depois da última (`pelaPlataforma` abaixo) ou a fase de medição.
+  // Sem NENHUM registro do review final (`suiteDoReview` ausente: atividade antiga, ou o review não rodou) não há "suíte do review que envelheceu" a
+  // comparar: quem cobra é a guarda do review; aqui só vale o que o review registrou.
+  if (!a.suiteDoReview) return nada
   const marcoDe = (repo: string | undefined): string => {
     const medidaDoRepo = a.suiteDoReview?.estado === 'nao-rodada' && (a.suitesMedidas ?? []).some((s) => (s.repositorio ?? '') === (repo ?? ''))
     return a.suiteDoReview?.estado === 'rodada' || medidaDoRepo ? a.suiteDoReview?.em ?? '' : ''

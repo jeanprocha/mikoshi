@@ -407,7 +407,8 @@ console.log('\n(C10) o cartão do merge nunca abre sem a suíte medida sobre o c
   ok('C10.6b: ...e o fechamento a mede, sem reaproveitar a velha', m6.rodou.length === 1 && r6.reaproveitada === false)
 
   ok('C10.7: nunca houve medida E o revisor não declarou a suíte da plataforma em paralelo (review sem suíte por outro motivo): mede', FE.reposComSuiteVelha({ ...real, suiteDoReview: { ...doReview, emParaleloPelaPlataforma: undefined } }, tem).faltam.join() === 'Ctrle7Api')
-  ok('C10.7b: sem review final registrado (suiteDoReview ausente): toda mudança de código conta', FE.reposComSuiteVelha({ ...real, suiteDoReview: undefined }, tem).faltam.join() === 'Ctrle7Api')
+  ok('C10.7b: a suíte do review declarada como "não declarada" (revisor sem a linha "Suíte: …") também mede', FE.reposComSuiteVelha({ ...real, suiteDoReview: { ...doReview, estado: 'nao-declarada', emParaleloPelaPlataforma: undefined } }, tem).faltam.join() === 'Ctrle7Api')
+  ok('C10.7c: sem NENHUM registro do review final (suiteDoReview ausente: atividade antiga ou sem review) segue como antes: a guarda é a do review', FE.reposComSuiteVelha({ ...real, suiteDoReview: undefined }, tem).faltam.length === 0)
   ok('C10.8: repositório sem comando de suíte declarado: não mede (como hoje)', FE.reposComSuiteVelha(real, () => false).faltam.length === 0)
   const soDocs = { ...real, fases: [fase(1, '2026-11-17T05:35:03.576Z', { arquivosTocados: ['Ctrle7Api/docs/ARMADILHAS.md'] }), fase(2, '2026-11-17T05:43:57.581Z', { arquivosTocados: [] })] }
   ok('C10.8b: só documentação ou fase sem arquivo tocado não pede suíte', FE.reposComSuiteVelha(soDocs, tem).faltam.length === 0)

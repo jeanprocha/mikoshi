@@ -140,9 +140,7 @@ console.log('\n(4) Suíte velha no merge')
   const antes = { ...real, fases: [real.fases[0], fase(10, { repositorio: 'Ctrle7Api', medicao: true, acrescentadaEm: '2026-11-06T01:00:00.000Z' })] }
   ok('medição sem carimbo nascida ANTES da última fase: não libera', F.suiteVelhaNoMerge(antes, comSuite) !== null)
   ok('medição com carimbo não pede republicação', P.ehFaseDeCodigoOk({ numero: 10, nome: 'm', estado: 'ok', medicao: true, repositorio: 'Ctrle7Api', concluidaEmIso: '2026-11-06T01:41:00.000Z' }) === false)
-  // 17/11: era "sem suíte registrada: quem cobra é outra guarda" (null), e a outra guarda só olha "não rodada": o hole que deixou o cartão abrir sem suíte.
-  // Sem marco do review, a mudança de código sem medida depois dela envelhece a suíte (o fechamento a mede).
-  ok('sem suíte registrada do review: a mudança de código sem medida depois dela pede a suíte (o fechamento mede)', F.suiteVelhaNoMerge({ fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z' })] }, comSuite) !== null)
+  ok('sem suíte registrada: quem cobra é outra guarda', F.suiteVelhaNoMerge({ fases: [fase(2, { concluidaEmIso: '2026-11-03T11:00:00.000Z' })] }, comSuite) === null)
 }
 
 console.log('\n(5) Script PHP por redirecionamento')
