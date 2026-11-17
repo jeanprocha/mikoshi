@@ -53,6 +53,8 @@ export type GanchosDosGates = {
   comSituacional: <R extends { content: Array<{ type: 'text'; text: string }> }>(r: R, chave: string) => R
   fluxoComAgentes: () => boolean
   lerClaudeMdDoRepositorio: (repositorio: string | undefined) => string
+  /** 17/11: o passo da base da verdade (agente de documentação do fechamento) roda neste projeto? Mesma condição de `concluir_atividade`. */
+  passoDaVerdadeNoFechamento: () => { roda: boolean; motivo: string }
   /** Os comandos de ambiente de um plano (a guarda do servidor); '' = nada a recusar. */
   recusaDosComandosDeAmbienteDoPlano: (
     fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[]; repositorio?: string | null }>,

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 01:40
+Plano (definir_fases e ajustar_plano): critério de documentação sem fase só é dispensado se o fechamento tem quem escreva o documento (o passo da base da verdade: `docs/` e README.md, só com cartão de merge e docs/README.md). Fora disso é recusado, e fase só de documentação continua recusada: ponha o documento numa fase que também entregue código.
+
 ## 2026-11-17 01:20
 Fechamento: o bloco "Critérios sem prova executada" agora entra também no cartão de conclusão sem merge e no aviso de conclusão (antes só no cartão de merge). A declaração do techlead por arquivo de servidor mostra "arquivo X (fase N)", o mesmo arquivo em várias fases aparece uma vez, e o critério só aparece quando depende do arquivo.
 

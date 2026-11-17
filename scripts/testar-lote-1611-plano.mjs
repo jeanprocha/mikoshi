@@ -282,6 +282,36 @@ console.log('\n(A3) o cartão de merge mostra os critérios sem prova executada'
   ok('o aviso e o cartão de conclusão sem merge chamam a mesma função (arquiteta.ts)', /blocoSemProva \+\s*\n\s*\(blocoPendencias/.test(fonte) && fonte.includes("'sem merge',\n      blocoDosCriteriosSemProvaExecutada("))
 }
 
+console.log('\n(17/11) critério de documentação sem fase: só com quem escreva o documento no fechamento')
+{
+  // O C10 real da atividade do CLI de tarefas (Laboratório: projeto de uma pasta, sem cartão de merge).
+  const c10 = { id: 'C10', texto: 'quando a pessoa abre o README, encontra como usar --arquivo, como instalar e remover o atalho, e como construir e rodar o contêiner com o volume, com um exemplo de cada.' }
+  const cDocs = { id: 'C11', texto: 'a base da verdade registra o formato do arquivo em docs/produto/tarefas.md' }
+  const semPasso = { roda: false, motivo: 'o projeto não tem cartão de merge, e o passo da base da verdade só roda antes dele' }
+  const comPasso = { roda: true, motivo: '' }
+  const fasesSem = [{ nome: 'a', atende: ['C1'], teste: 'node testar.mjs' }]
+  const fasesCom = [{ nome: 'a', atende: ['C1'], teste: 'node testar.mjs' }, { nome: 'README e comando', atende: ['C10'], teste: 'node testar.mjs' }]
+  const P = (fases, criterios, passo) => PE.problemasDeDocumentacaoSemFase(fases, criterios, criterios.map((c) => c.id), passo)
+
+  const lab = P(fasesSem, [c10], semPasso)
+  ok('README sem fase, projeto sem o passo: recusa citando o critério, o README.md e a orientação', lab.length === 1 && lab[0].includes('o C10 pede documentação em `README.md`, que nenhum passo do fechamento escreve neste projeto') && lab[0].includes('ponha o documento numa fase'), lab.join('\n'))
+  ok('...a orientação não promete fase só de documentação (o fluxo a recusa, decisão 9)', lab[0].includes('fase só de documentação é recusada'), lab[0])
+  ok('com fase que atende o C10: aceita', P(fasesCom, [c10], semPasso).length === 0)
+  ok('docs/… num projeto que roda o passo: dispensa como hoje', P(fasesSem, [cDocs], comPasso).length === 0)
+  ok('README.md num projeto que roda o passo (docs/README.md): o passo o escreve, dispensa', P(fasesSem, [c10], comPasso).length === 0)
+  const docsSemPasso = P(fasesSem, [cDocs], semPasso)
+  ok('docs/… sem o passo: recusa com o motivo', docsSemPasso.length === 1 && docsSemPasso[0].includes('`docs/produto/tarefas.md`') && docsSemPasso[0].includes('não tem cartão de merge'), docsSemPasso.join('\n'))
+  const claude = P(fasesSem, [{ id: 'C12', texto: 'o CLAUDE.md do repositório diz como rodar o testar.mjs' }], comPasso)
+  ok('CLAUDE.md, mesmo com o passo rodando: recusa (é da base de conhecimento, do documentador de fundo)', claude.length === 1 && claude[0].includes('`CLAUDE.md`') && claude[0].includes('não escreve'), claude.join('\n'))
+  const sem = P(fasesSem, [{ id: 'C13', texto: 'a atividade documenta o que mudou para quem usa' }], comPasso)
+  ok('sem como saber qual documento: trata como "precisa de fase"', sem.length === 1 && sem[0].includes('não diz em qual documento'), sem.join('\n'))
+  ok('critério que não é de documentação não entra', PE.problemasDeDocumentacaoSemFase(fasesSem, [c10], [], semPasso).length === 0)
+  const so = PE.documentosDoCriterio('encontra o formato em docs/produto/x.md e no README.md')
+  ok('documentosDoCriterio lê os caminhos citados (docs/… e README.md) e vê que o passo os escreve', so.citados.includes('docs/produto/x.md') && so.citados.includes('README.md') && so.escreve === true, JSON.stringify(so))
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8')
+  ok('definir_fases (e o ajustar_plano, que o chama) consulta o passo da base da verdade pelo gancho', fonte.includes('problemasDeDocumentacaoSemFase(fases, spec.valor.criterios, criteriosDeDocumentacao(spec.valor), g.passoDaVerdadeNoFechamento())'))
+}
+
 console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa o sistema')
 {
   const f = (nome, extra = {}) => ({ nome, instrucao: `Faça o trabalho da fase ${nome} nos arquivos do módulo`, depende: [], ...extra })

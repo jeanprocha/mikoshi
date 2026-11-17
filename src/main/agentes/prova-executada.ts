@@ -15,6 +15,7 @@
  * Aqui só a lógica pura (classificar comandos, achar arquivo de servidor, montar os textos): quem chama grava e recusa.
  */
 import type { SemProvaExecutada } from '../atividades'
+import { problemaDoCaminhoDaVerdade } from './documentacaoDaVerdade'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // O teste de uma fase só LÊ?
@@ -105,6 +106,74 @@ export function problemasDeProvaExecutada(
       `o critério ${c.id} é de código (provaPor "codigo") e só ${atendem.length === 1 ? 'a' : 'as'} ${quais} o ${atendem.length === 1 ? 'atende' : 'atendem'}, com teste que só LÊ (grep, git status, cat…): ler o arquivo não prova que funciona. ` +
         `Dê à fase um comando que EXECUTE — o comando de teste do repositório, ou um que rode a validação (nginx -t, docker compose config, php -l, sh -n…) — ou declare em "sem_prova_executada" ([{ "criterio": "${c.id}", "porque": "…" }]) o que impede de executar nesta máquina (ex.: depende de ferramenta que não existe aqui): o Jean vê a declaração no cartão do plano e escolhe.`
     )
+  }
+  return problemas
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Critério de documentação sem fase: só se alguém escreve o documento no fechamento
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O passo da base da verdade roda neste projeto? (`roda`) e, se não, por quê (`motivo`, uma oração para a recusa). */
+export type PassoDaVerdade = { roda: boolean; motivo: string }
+
+/**
+ * Os documentos que o texto de um critério cita, e se o passo da base da verdade os escreve. `escreve: null` = o texto não cita nenhum documento
+ * que se reconheça (o critério só diz "documentar"): não dá para saber quem o escreve. "Base da verdade" e "catálogo" sem caminho valem como `docs/`
+ * (é onde o passo escreve); `CLAUDE.md`, `AGENTS.md` e `.IA` são da base de conhecimento, que o passo não escreve.
+ */
+export function documentosDoCriterio(texto: string): { citados: string[]; escreve: boolean | null } {
+  const t = String(texto ?? '')
+  const citados: string[] = []
+  const por = (c: string): void => { if (!citados.some((x) => x.toLowerCase() === c.toLowerCase())) citados.push(c) }
+  for (const m of t.matchAll(/(?:[\w.-]+\/)*[\w.-]+\.(?:md|markdown|txt|rst)\b/gi)) por(m[0])
+  if (/\bREADME\b/.test(t) && !citados.some((c) => /^readme\.md$/i.test(c))) por('README.md')
+  for (const m of t.matchAll(/(?<![\w/])docs\/[\w./-]*/gi)) { const c = m[0].replace(/[.,;:)]+$/, ''); if (!citados.some((x) => x.toLowerCase().startsWith(c.toLowerCase()) || c.toLowerCase().startsWith(x.toLowerCase()))) por(c) }
+  if (/(?<![\w/])\.IA\b/.test(t)) por('.IA')
+  if (/\bADR\b/.test(t) || /\bbase da verdade\b|\bcat[aá]logo\b/i.test(t)) { if (!citados.length) por('docs/') }
+  if (!citados.length) return { citados, escreve: null }
+  const escreveEste = (c: string): boolean => {
+    const n = c.replace(/\\/g, '/')
+    if (/(^|\/)(claude|agents)\.md$/i.test(n) || /(^|\/)\.ia(\/|$)/i.test(n)) return false
+    if (/^readme(\.md)?$/i.test(n)) return problemaDoCaminhoDaVerdade('README.md') === null
+    // `docs/` é pasta (sem extensão): o passo escreve nela; com extensão, o filtro de caminhos do próprio passo decide.
+    if (/^docs\//.test(n)) return /\.[a-z0-9]+$/i.test(n) ? problemaDoCaminhoDaVerdade(n) === null : true
+    return problemaDoCaminhoDaVerdade(n) === null
+  }
+  return { citados, escreve: citados.every(escreveEste) }
+}
+
+/**
+ * 17/11 (atividade do CLI de tarefas, Laboratório): o pedido dizia "Documente os três no README" e a SPEC tinha o C10 (`provaPor: "codigo"`: "quando a
+ * pessoa abre o README, encontra como usar --arquivo…"). Nenhuma fase o atendia e a plataforma respondeu "C10 é documentação: `documentar` no fechamento" e
+ * aceitou: mas o projeto não tem cartão de merge, o passo da base da verdade só roda antes dele (e só com `docs/README.md`), e o documentador de fundo só
+ * escreve na `.IA`. Ninguém escreveu o README e o item do pedido ficou sem entrega. A dispensa de fase só vale com quem escreva o documento no fechamento.
+ *
+ * Devolve uma recusa por critério de documentação sem fase atendente. `idsDeDocumentacao` vem de `criteriosDeDocumentacao`; `fases` é a lista do plano.
+ * Documento que o critério cita e o passo escreve (`docs/…`, `README.md`) com o passo rodando: dispensa como sempre. Não dá para saber o documento: pede fase.
+ */
+export function problemasDeDocumentacaoSemFase(
+  fases: readonly FaseParaProva[],
+  criterios: ReadonlyArray<{ id: string; texto: string }>,
+  idsDeDocumentacao: readonly string[],
+  passo: PassoDaVerdade
+): string[] {
+  const problemas: string[] = []
+  const ehDoc = new Set(idsDeDocumentacao.map((x) => x.toUpperCase()))
+  for (const c of criterios) {
+    const id = c.id.toUpperCase()
+    if (!ehDoc.has(id)) continue
+    if (fases.some((f) => f.tipo !== 'ambiente' && comoLista(f.atende).map((x) => x.toUpperCase()).includes(id))) continue
+    const { citados, escreve } = documentosDoCriterio(c.texto)
+    const lista = citados.map((x) => `\`${x}\``).join(', ')
+    const saida = 'ponha o documento numa fase que também entregue código (fase só de documentação é recusada neste fluxo: decisão 9) — ou tire o critério da SPEC'
+    if (escreve === null) {
+      problemas.push(`o critério ${c.id} é de documentação, mas não diz em qual documento (README.md, \`docs/…\`): sem saber quem o escreve no fechamento, ele precisa de fase. Diga o documento no critério (se o passo da base da verdade o escreve) ou ${saida}.`)
+    } else if (!escreve) {
+      problemas.push(`o ${c.id} pede documentação em ${lista}, que o passo de documentação do fechamento não escreve (ele escreve \`docs/\` fora da \`.IA\` e o \`README.md\` da raiz; a \`.IA\`, o CLAUDE.md e o AGENTS.md são do documentador de fundo, que só os escreve depois do merge): ${saida}.`)
+    } else if (!passo.roda) {
+      problemas.push(`o ${c.id} pede documentação em ${lista}, que nenhum passo do fechamento escreve neste projeto (${passo.motivo}): ${saida}.`)
+    }
   }
   return problemas
 }

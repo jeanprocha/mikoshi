@@ -130,7 +130,7 @@ import {
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao, type BaseDaDocumentacao } from './agentes/documentacao'
-import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
+import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, repositorioDaVerdade, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
   criarVigiaDeImpasse,
@@ -6321,6 +6321,27 @@ function mergeComGate(opts: OpcoesArquiteta): boolean {
   return ehMultiRepo(opts.projeto) || remotoAzure(opts.projeto.pasta)
 }
 
+/**
+ * 17/11: o agente de documentação da base da verdade roda neste projeto? É a MESMA condição de `concluir_atividade` (`a.agente && mergeComGate`, mais um
+ * repositório-dono com `docs/README.md`): `definir_fases` a consulta para só dispensar de fase o critério de documentação que alguém escreve no fechamento.
+ * Sem cartão de merge (o Laboratório, projeto de uma pasta sem Azure) o passo não roda, e o README do pedido ficou sem dono.
+ */
+function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; motivo: string } {
+  if (!mergeComGate(opts)) return { roda: false, motivo: 'o projeto não tem cartão de merge, e o passo da base da verdade só roda antes dele' }
+  const repositorios: RepositorioParaAVerdade[] = ehMultiRepo(opts.projeto)
+    ? (opts.projeto.repositorios ?? []).map((r) => ({
+        nome: r.nome,
+        pasta: r.pasta,
+        ...(r.somenteLeitura ? { somenteLeitura: true } : {}),
+        ...(r.escritaSoEm?.length ? { escritaSoEm: r.escritaSoEm } : {}),
+        ...(r.baseDaVerdade ? { baseDaVerdade: true } : {}),
+        temIndice: existsSync(join(r.pasta, 'docs', 'README.md'))
+      }))
+    : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, temIndice: existsSync(join(opts.projeto.pasta, 'docs', 'README.md')) }]
+  const alvo = repositorioDaVerdade(repositorios)
+  return alvo.ok ? { roda: true, motivo: '' } : { roda: false, motivo: alvo.motivo }
+}
+
 /** Até quantos commits por repositório o cartão do merge lista. */
 const LIMITE_COMMITS_NO_GATE = 10
 
@@ -9554,6 +9575,7 @@ export function criarFerramentasArquiteta(
     textoDaDevolucaoDoChat,
     fluxoComAgentes,
     lerClaudeMdDoRepositorio,
+    passoDaVerdadeNoFechamento: () => passoDaVerdadeNoFechamento(opts),
     recusaDosComandosDeAmbienteDoPlano,
     arquivosCitados,
     consultasAoAmbienteQueChegaram,
