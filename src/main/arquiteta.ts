@@ -7379,6 +7379,26 @@ function recusaBarataAntesDeGastar(opts: OpcoesArquiteta, atividades: AtividadeS
   return recusasBaratasDoCartaoDeMerge(opts, ativa)
 }
 
+/**
+ * 16/11 (B5, atividade da Api na REIN): a própria Arquiteta registrou a pendência p-2 com `nivel: "bloqueia"` ("o merge na homolog publica
+ * sozinho e derruba o endereço que está no ar; Web e nginx precisam ir antes ou junto") e o cartão de merge abriu sem uma palavra sobre
+ * ela — o Jean só soube lendo o pendencias.json. O aviso abre o texto do cartão (antes da lista de commits) e é o mesmo texto que a
+ * conferência do chat lê. Vazio quando nenhuma pendência bloqueia: o cartão fica como era. Exportada para o lab.
+ */
+export function avisoDePendenciaQueBloqueia(pendencias: ReadonlyArray<{ id: string; titulo: string; motivo: string; nivel: string }>): string {
+  const bloqueiam = pendencias.filter((p) => p.nivel === 'bloqueia')
+  if (!bloqueiam.length) return ''
+  const curto = (s: string, n: number): string => {
+    const limpo = s.replace(/\s+/g, ' ').trim()
+    return limpo.length > n ? `${limpo.slice(0, n - 1)}…` : limpo
+  }
+  return (
+    `**⚠ ${bloqueiam.length === 1 ? 'Há uma pendência que bloqueia' : `Há ${bloqueiam.length} pendências que bloqueiam`} este merge** — a própria atividade registrou ${bloqueiam.length === 1 ? 'que ela precisa' : 'que elas precisam'} ser resolvida${bloqueiam.length === 1 ? '' : 's'} antes ou junto:\n` +
+    bloqueiam.map((p) => `- ${p.id} ${curto(p.titulo, 120)} — ${curto(p.motivo, 200)}`).join('\n') +
+    '\n\n**Recomendação:** recuse este merge e peça para concluir sem merge, guardando a branch (ela fica publicada). Aprove só se o que a pendência descreve já está resolvido.\n\n---\n\n'
+  )
+}
+
 async function mergeComOkDoJean(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -7579,6 +7599,9 @@ async function mergeComOkDoJean(
   // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
   const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
   // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
+  // 16/11 (B5): pendência `bloqueia` aparece no topo do cartão (e, por ele, na conferência do chat). Lida do arquivo (a Arquiteta pode ter registrado agora).
+  const pendenciasDoCartao = lerPendencias(a.pasta)
+  const avisoDeBloqueio = avisoDePendenciaQueBloqueia(pendenciasDoCartao.ok ? pendenciasDoCartao.valor : [])
   const conf = preparoDaConferencia(atividades.obterAtiva() ?? a, 'gate-merge', conferencia, 'a Arquiteta')
   if (!conf.ok) return { ok: false, mensagem: conf.mensagem }
   const preview = await previewParaOGate(opts, a)
@@ -7589,7 +7612,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `${avisoDeBloqueio}**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })

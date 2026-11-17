@@ -317,6 +317,11 @@ console.log('\n(12) sem_producao_motivo não pula o merge sem o Jean ter recusad
   ok('B4: commit à frente, sem recusa, COM o pedido do Jean: o motivo vale', r(1, undefined, false, pedido) === null)
   ok('B4: commit à frente, sem recusa, SEM pedido: recusa como hoje', typeof r(1, undefined, false, null) === 'string')
   ok('B4: rodada de teste segue inalterada com ou sem pedido', r(2, undefined, true, null) === null && r(2, undefined, true, pedido) === null)
+  // 16/11 (B5): o aviso de pendência que bloqueia no topo do cartão de merge.
+  const av = A.avisoDePendenciaQueBloqueia
+  ok('B5: sem pendência que bloqueia (vazia, nit, corrige), nenhum aviso', av([]) === '' && av([{ id: 'p-1', titulo: 't', motivo: 'm', nivel: 'nit' }, { id: 'p-2', titulo: 't', motivo: 'm', nivel: 'corrige' }]) === '')
+  const aviso = av([{ id: 'p-2', titulo: 'Web e nginx precisam ir antes', motivo: 'o merge publica sozinho', nivel: 'bloqueia' }, { id: 'p-4', titulo: 'outra', motivo: 'x', nivel: 'bloqueia' }])
+  ok('B5: com pendências que bloqueiam: lista cada uma, recomenda recusar e concluir sem merge guardando a branch', aviso.startsWith('**⚠ Há 2 pendências que bloqueiam este merge**') && aviso.includes('p-2 Web e nginx precisam ir antes — o merge publica sozinho') && aviso.includes('p-4 outra') && aviso.includes('concluir sem merge, guardando a branch'))
   const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
   const i = fonte.indexOf('O Jean NÃO autorizou o merge.')
   ok('a recusa do cartão de merge fica gravada na atividade', i > 0 && fonte.slice(i - 150, i).includes('atividades.registrarMergeRecusado()'))

@@ -1352,6 +1352,30 @@ try {
               L.limpar()
             }
           }
+          {
+            // 16/11 (B5): pendência "bloqueia" abre o cartão de merge com o aviso, e a recomendação de recusar e concluir sem merge guardando a branch.
+            const bloqueia = (L) => {
+              const pasta = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0])
+              writeFileSync(join(pasta, 'pendencias.json'), JSON.stringify({ pendencias: [{ id: 'p-2', titulo: 'Web e nginx precisam ir antes do merge', motivo: 'o merge na homolog publica sozinho e derruba o endereço que está no ar', achados: [], nivel: 'bloqueia', subAtividade: null }, { id: 'p-3', titulo: 'ajuste de texto', motivo: 'fica para depois', achados: [], nivel: 'nit', subAtividade: null }] }, null, 2))
+            }
+            const { L, gate } = await cenario(bloco({ itens: [], nada: 'x' }), undefined, bloqueia)
+            try {
+              ok('B5: com pendência "bloqueia", o texto do cartão de merge COMEÇA com o aviso', !!gate?.texto.startsWith('**⚠ Há uma pendência que bloqueia este merge**'), gate?.texto.slice(0, 300))
+              ok('B5: o aviso traz o título e o motivo da que bloqueia, e não a de nível nit', !!gate?.texto.includes('p-2 Web e nginx precisam ir antes do merge — o merge na homolog publica sozinho') && !gate.texto.includes('ajuste de texto'), gate?.texto.slice(0, 500))
+              ok('B5: o aviso vem antes da lista de commits e recomenda recusar e concluir sem merge guardando a branch', !!gate && gate.texto.indexOf('Recomendação') < gate.texto.indexOf('**Merge na base**') && gate.texto.includes('concluir sem merge, guardando a branch'), gate?.texto.slice(0, 900))
+            } finally {
+              L.limpar()
+            }
+          }
+          {
+            // B5: sem pendência que bloqueia, o cartão é o de sempre (começa em "**Merge na base**").
+            const { L, gate } = await cenario(bloco({ itens: [], nada: 'x' }))
+            try {
+              ok('B5: sem pendência que bloqueia, o cartão de merge é igual ao de hoje', !!gate?.texto.startsWith('**Merge na base**') && !gate.texto.includes('pendência que bloqueia'), gate?.texto.slice(0, 200))
+            } finally {
+              L.limpar()
+            }
+          }
         } finally {
           delete process.env.DOC_DECISAO
           delete process.env.DOC_CODIGO
