@@ -609,14 +609,14 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
     }
   }
 
-  // nota nova de verdade (traz um fato técnico novo, ou texto novo demais): decide de novo
+  // nota nova de verdade (qualquer oração nova que não cite a branch, de qualquer tamanho): decide de novo
   {
     const c = await montarComUmaDecisao()
     try {
       const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase + '\n- A rota POST /vencidas passa a devolver 201 e grava o campo vencida_em.' }), c.deps(bloco({ itens: [], nada: 'nota nova' })))
       ok('nota nova de verdade (rota e campo novos): decide de novo', r.reaproveitado === false && c.chamadas.decidir === 2 && r.nada === 'nota nova', JSON.stringify(r))
-      const longa = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase + '\n- ' + 'a tarefa vencida passa a aparecer primeiro na listagem para quem abre o painel '.repeat(4) }), c.deps(bloco({ itens: [], nada: 'nota longa' })))
-      ok('texto novo demais (mesmo sem token técnico): decide de novo', longa.reaproveitado === false && c.chamadas.decidir === 3, JSON.stringify(longa))
+      const regra = await M.rodarDocumentacaoDaVerdade(c.entrada({ paraDocumentar: notaBase + '\n- Pedido cancelado não volta a aberto.' }), c.deps(bloco({ itens: [], nada: 'regra de negócio' })))
+      ok('regra de negócio curta em palavras comuns: decide de novo', regra.reaproveitado === false && c.chamadas.decidir === 3 && regra.nada === 'regra de negócio', JSON.stringify(regra))
     } finally {
       c.limpar()
     }
@@ -643,9 +643,10 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
   // as puras
   ok('notaSoRepete: texto igual', M.notaSoRepete('a rota GET /x devolve 404', 'a rota GET /x devolve 404'))
   ok('notaSoRepete: acento, caixa e espaço não contam', M.notaSoRepete('A rota GET /x devolve 404.', 'a  rota GET /x devolve 404'))
-  ok('notaSoRepete: oração de processo a mais passa', M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a atividade fechou sem merge e fica guardada'))
+  ok('notaSoRepete: oração nova sem a branch é novidade, mesmo curta e em palavras comuns', !M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a atividade fechou sem merge e fica guardada'))
+  ok('notaSoRepete: oração nova que cita a branch passa inteira, com qualquer texto', M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; o técnico só vê as OS da própria filial na branch feat/y', ['feat/y']))
   ok('notaSoRepete: o nome da branch não conta como fato novo', M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a branch feat/api-por-base está guardada', ['feat/api-por-base']) && !M.notaSoRepete('a rota GET /x devolve 404.', 'a rota GET /x devolve 404; a branch feat/api-por-base está guardada'))
-  ok('notaSoRepete: número novo é fato novo', !M.notaSoRepete('o timeout é de 2 s', 'o timeout é de 5 s'))
+  ok('notaSoRepete: número novo é novidade', !M.notaSoRepete('o timeout é de 2 s', 'o timeout é de 5 s'))
   ok('notaSoRepete: nota vazia depois não traz nada novo', M.notaSoRepete('a rota GET /x devolve 404', ''))
   ok('podeReaproveitarPeloCodigo: falha gravada nunca vale', !M.podeReaproveitarPeloCodigo({ falha: 'x', codigo: 'app=a', notas: { paraDocumentar: 'a', documentacao: '' } }, { app: 'a' }, { paraDocumentar: 'a', documentacao: '' }))
   ok('podeReaproveitarPeloCodigo: código vazio nunca vale', !M.podeReaproveitarPeloCodigo({ codigo: '', notas: { paraDocumentar: 'a', documentacao: '' } }, {}, { paraDocumentar: 'a', documentacao: '' }))

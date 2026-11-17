@@ -215,11 +215,8 @@ export function podeReaproveitar(gravado: unknown, headsAgora: Readonly<Record<s
 // e 0,21 para dizer "nada") sem o código mudar. A chave por HEAD de branch quebrava por dois motivos que não são código: o commit de
 // documentação do próprio passo (e os que a Arquiteta ou o Jean fazem só em docs/) move o HEAD, e a Arquiteta reescreve as notas ao tentar
 // de novo (aqui, uma oração a mais no `para_documentar`: "a branch ... está guardada para isso"). A chave de reaproveitamento passa a
-// ser o CÓDIGO da atividade (o último commit da branch que mexe fora de documentação) mais as notas, e nota que só repete o que já foi lido
-// não invalida. Motivo de sem merge, comentários atendidos e resumo do resultado nunca entraram na chave e continuam fora dela.
-
-/** Teto do texto novo (soma das orações que a nota anterior não tinha) para a nota ainda contar como repetição. */
-export const TETO_DO_TEXTO_NOVO_NA_NOTA = 200
+// ser o CÓDIGO da atividade (o último commit da branch que mexe fora de documentação) mais as notas, e só não invalida a nota cujas orações
+// novas são repetição ou rotina de processo (citam a branch da atividade); toda outra oração nova decide de novo. Motivo de sem merge, comentários atendidos e resumo do resultado nunca entraram na chave e continuam fora dela.
 
 /**
  * O "código" de cada repositório, para a chave: o último commit da branch da atividade que mexe em algo que NÃO é documentação (`docs/` e
@@ -244,41 +241,24 @@ function notasDaChamada(e: EntradaDaDocumentacaoDaVerdade): { paraDocumentar: st
 
 const semAcento = (t: string): string => t.normalize('NFD').replace(/[̀-ͯ]/g, '')
 const normalizarNota = (t: string): string => semAcento(t).toLowerCase().replace(/\s+/g, ' ').trim()
-// Só a pontuação de frase: o `/` de `/rota` e o `(` de `f()` fazem parte do token técnico e não podem ser aparados.
-const aparaFrase = (t: string): string => t.replace(/^[.,;:!?"'“”]+|[.,;:!?"'“”]+$/g, '')
-
-/** Token que carrega fato técnico (caminho, identificador, número, rota): `a/b`, `x.y`, `snake_case`, `f()`, `404`, `camelCase`. */
-function ehTokenTecnico(token: string): boolean {
-  return /[0-9/\\._:()<>$@#=`]/.test(token) || /[a-z][A-Z]/.test(token)
-}
-
 /**
- * A nota nova só repete a anterior? Compara por oração (quebra em linha, `;` e ponto final): a oração que já está, como trecho, na nota
- * anterior não é novidade. O que sobra (sem os nomes em `ignorar`, as branches da atividade, que são rotina de processo) só deixa passar se
- * for pouco (até `TETO_DO_TEXTO_NOVO_NA_NOTA` caracteres) e não trouxer token técnico que a nota anterior não tinha. Fato novo de verdade
- * quase sempre traz um caminho, rota, número ou nome de código; a oração de processo ("a branch está guardada") não. Pura.
+ * A nota nova só repete a anterior? Regra estreita, de propósito (revisão de 16/11: regra de negócio em palavras comuns, como "pedido
+ * cancelado não volta a aberto", é exatamente o que a base da verdade guarda, e custa menos pagar US$ 0,2 de novo do que perdê-la).
+ * Compara por oração (quebra em linha, `;` e ponto final):
+ *  1. a oração que já está, como trecho, na nota anterior não é novidade;
+ *  2. a oração que cita o nome de uma branch da atividade (`ignorar`) é rotina de processo ("a branch X está guardada"): descartada INTEIRA;
+ *  3. qualquer outra oração, de qualquer tamanho, é novidade e a decisão roda de novo. Pura.
  */
 export function notaSoRepete(antes: string, depois: string, ignorar: readonly string[] = []): boolean {
   const velha = normalizarNota(antes)
-  const nova = String(depois ?? '').trim()
-  if (!nova) return true
-  const tokensVelhos = new Set(velha.split(' ').map(aparaFrase).filter(Boolean))
   const nomes = ignorar.map(normalizarNota).filter(Boolean)
-  let novidade = ''
-  for (const bruta of nova.split(/[\n;]+|\.\s+/)) {
-    let oracao = normalizarNota(bruta.replace(/^\s*[-*]\s+/, '')).replace(/^[\s.,:;]+|[\s.,:;]+$/g, '')
+  for (const bruta of String(depois ?? '').split(/[\n;]+|\.\s+/)) {
+    const oracao = normalizarNota(bruta.replace(/^\s*[-*]\s+/, '')).replace(/^[\s.,:;]+|[\s.,:;]+$/g, '')
     if (!oracao || velha.includes(oracao)) continue
-    for (const n of nomes) oracao = oracao.split(n).join(' ')
-    oracao = oracao.replace(/\s+/g, ' ').trim()
-    if (!oracao) continue
-    // Os tokens técnicos são lidos na oração original (com a caixa): camelCase some depois de minúsculas.
-    for (const token of bruta.split(/\s+/)) {
-      const limpo = normalizarNota(aparaFrase(token))
-      if (limpo && ehTokenTecnico(aparaFrase(token)) && !nomes.includes(limpo) && !tokensVelhos.has(limpo)) return false
-    }
-    novidade += oracao + ' '
+    if (nomes.some((n) => oracao.includes(n))) continue
+    return false
   }
-  return novidade.trim().length <= TETO_DO_TEXTO_NOVO_NA_NOTA
+  return true
 }
 
 /**
