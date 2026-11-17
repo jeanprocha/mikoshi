@@ -7043,13 +7043,15 @@ async function okDaConclusaoSemMerge(
   roteiroTeste: string | undefined,
   bloco: string,
   porque: string,
-  linha?: string
+  linha?: string,
+  // 17/11: o mesmo bloco do cartão de merge ("Critérios sem prova executada"); sem merge o Jean só tem ESTE cartão para vê-lo. Vazio = o cartão fica como era.
+  blocoSemProva = ''
 ): Promise<{ ok: true; bloco: string; linha?: string } | { ok: false; mensagem: string }> {
   const resposta = await opts.perguntar({
     tipo: 'gate-conclusao',
     natureza: 'aprovacao',
     rotulo: 'Aprovação · concluir a atividade',
-    texto: `**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}`,
+    texto: `**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}${blocoSemProva}`,
     frase: `Posso concluir a atividade "${a.titulo}"? Não há merge.`
   })
   if (resposta.aprovado !== true) {
@@ -7563,7 +7565,8 @@ async function mergeComOkDoJean(
       roteiroTeste,
       `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}${citacao}`,
       `não haverá merge: ${motivo}${doTextoDoJean ? ` — o sem merge veio de você (${pedidoDoJean.origem}: "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"), não de uma decisão minha` : ''}`,
-      'sem merge'
+      'sem merge',
+      blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada)
     )
   }
   if (!plano.ok) return plano
@@ -7571,7 +7574,7 @@ async function mergeComOkDoJean(
   if (!plano.alvos.length) {
     // O porquê vai inteiro no cartão: com o merge de um repositório sendo do Jean (PR), é aí que ele fica sabendo.
     const porque = plano.fora.length ? `não há merge a fazer aqui:${notaFora}\n\n` : 'não há nada a mergear (nenhum commit à frente da base)'
-    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, porque)
+    return okDaConclusaoSemMerge(opts, a, resultado, roteiroTeste, `\n\n**Merge:** nada a mergear.${notaFora}`, porque, undefined, blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada))
   }
 
   // 04/11 (itens 3, 4 e 6): o que o cartão de merge não pode esconder do Jean; a Arquiteta resolve antes de ele ver o cartão.
@@ -14412,6 +14415,10 @@ ${resp.resultado}`
           const pendenciasDaAtividade = pendenciasLidas?.ok ? pendenciasLidas.valor : (a?.pendencias ?? [])
           const blocoPendencias = textoDasPendencias(pendenciasDaAtividade)
           const custoPorPapel = a?.custoPorPapelUsd ?? {}
+          // 17/11 (CLI de tarefas no Laboratório): o projeto não tem cartão de merge e a lista dos critérios sem prova executada, gravada em
+          // `atividade.json`, não apareceu em lugar nenhum que o Jean visse (o bloco só existia no cartão de merge). Lida ANTES de `concluir`
+          // (que move a pasta); entra no aviso de conclusão, que é o que ele lê sem o cartão. Com cartão de merge o bloco aparece também lá: repetir aqui é o registro.
+          const blocoSemProva = blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a)?.semProvaExecutada)
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDepoisDoMerge + blocoDocumentar + (blocoPendencias ? `\n\n**Pendências (${pendenciasDaAtividade.length}):**\n${blocoPendencias}` : ''), naoConfirmadoFinal)
           if (!r.ok) {
             if (comGateDeMerge) atividades.voltarDoMerge()
@@ -14472,6 +14479,7 @@ ${resp.resultado}`
                 `**Resultado:** ${truncarNaFrase(resultado, LIMITE_BLOCO_AVISO)}` +
                 (deriva ? `\n\n${deriva}` : '') +
                 (custo ? `\n\n${custo}` : '') +
+                blocoSemProva +
                 (blocoPendencias ? `\n\n**Pendências (${pendenciasDaAtividade.length}):**\n${truncarNaFrase(blocoPendencias, LIMITE_BLOCO_AVISO)}` : '') +
                 publicacao,
               frase: fraseParaOJean,

@@ -247,6 +247,39 @@ console.log('\n(A3) o cartão de merge mostra os critérios sem prova executada'
   ok('sem itens o bloco some (o cartão fica como era)', PE.blocoDosCriteriosSemProvaExecutada(undefined) === '' && PE.blocoDosCriteriosSemProvaExecutada([]) === '')
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8')
   ok('o cartão de merge de arquiteta.ts chama a função nova (uma linha, junto dos comentários do Jean)', /const blocoComentarios = blocoDosComentariosDoJean\([^\n]*\) \+ blocoDosCriteriosSemProvaExecutada\(/.test(fonte))
+
+  // 17/11 (CLI de tarefas no Laboratório, sem cartão de merge): as duas declarações reais do techlead, agora com o arquivo.
+  const porque = 'A validação é a sequência docker build/run/volume que o dev executa; o harness não roda docker.'
+  const reais = [
+    { criterio: 'C9', porque, por: 'techlead', fase: 3, arquivo: 'Dockerfile' },
+    { criterio: '', porque: 'Entra intacto por cherry-pick, já provado na fase 3.', por: 'techlead', fase: 4, arquivo: 'Dockerfile' }
+  ]
+  const blocoReal = PE.blocoDosCriteriosSemProvaExecutada(reais)
+  ok('o mesmo arquivo em duas fases aparece uma vez, com as fases juntas e o critério que sobrou', (blocoReal.match(/Dockerfile/g) ?? []).length === 1 && blocoReal.includes('- C9 · arquivo `Dockerfile` (fases 3 e 4) —'), blocoReal)
+  ok('...e a lista de critérios da fase não aparece mais como "critério"', !blocoReal.includes('C1, C2'), blocoReal)
+  const soArquivo = PE.blocoDosCriteriosSemProvaExecutada([{ criterio: '', porque: 'a VPS não tem nginx', por: 'techlead', fase: 2, arquivo: 'deploy/nginx/site.conf' }])
+  ok('sem critério conhecido o bloco mostra só o arquivo e a fase', soArquivo.includes('- arquivo `deploy/nginx/site.conf` (fase 2) — a VPS não tem nginx _(declarado pelo techlead)_'), soArquivo)
+  ok('declaração sem arquivo (a da Arquiteta e as entradas antigas) segue como era', PE.blocoDosCriteriosSemProvaExecutada([{ criterio: 'C5', porque: 'do techlead', por: 'techlead', fase: 3 }]).includes('- C5 — do techlead _(declarado pelo techlead, fase 3)_'))
+  ok('arquivos diferentes não se juntam', (PE.blocoDosCriteriosSemProvaExecutada([{ criterio: '', porque: 'a', por: 'techlead', fase: 1, arquivo: 'a.conf' }, { criterio: '', porque: 'b', por: 'techlead', fase: 1, arquivo: 'b.conf' }]).match(/arquivo `/g) ?? []).length === 2)
+
+  const spec = [
+    { id: 'C1', texto: 'quando a pessoa roda qualquer comando com --arquivo <caminho>, as tarefas são lidas desse arquivo.' },
+    { id: 'C5', texto: 'quando um comando que grava aponta --arquivo para um caminho sem permissão de escrita, a pessoa lê "erro".' },
+    { id: 'C9', texto: 'quando a pessoa constrói a imagem pelo Dockerfile da raiz e roda "docker run <imagem> listar", ela vê a lista de tarefas.' }
+  ]
+  ok('dos 6 critérios da fase 4, só o C9 cita o Dockerfile: é o que fica', JSON.stringify(PE.criteriosQueDependemDoArquivo('Dockerfile', ['C1', 'C2', 'C3', 'C4', 'C5', 'C9'], spec)) === '["C9"]')
+  ok('nenhum cita o arquivo e a fase atende vários: vazio (não dá para saber)', PE.criteriosQueDependemDoArquivo('deploy/nginx/site.conf', ['C1', 'C5'], spec).length === 0)
+  ok('nenhum cita o arquivo mas a fase atende um só: é esse', JSON.stringify(PE.criteriosQueDependemDoArquivo('deploy/nginx/site.conf', ['c5'], spec)) === '["C5"]')
+
+  // decidir_teste grava o arquivo (e não a lista inteira de critérios da fase).
+  const dec6 = atividadeComRepo('a3-seis', [fasePendente(1, 'git status --short .ddev', { atende: ['C1', 'C2', 'C3', 'C4', 'C5', 'C9'], instrucao: 'Trazer o `Dockerfile` por cherry-pick' })])
+  const rDec6 = decidir(dec6, { numero: 1, arquivo: 'Dockerfile', caso: 'o Dockerfile entra intacto', situacao: 'sem-teste', redundancia: 'sem suíte de docker; o harness não roda docker', comando: 'ls -l Dockerfile', sem_prova_executada: 'A validação é a sequência docker que o dev executa e cola no relato.' })
+  const l6 = dec6.ler().semProvaExecutada ?? []
+  ok('decidir_teste com 6 critérios na fase: grava o arquivo e deixa o critério vazio (sem SPEC para saber)', rDec6.ok && l6.length === 1 && l6[0].arquivo === 'Dockerfile' && l6[0].criterio === '' && l6[0].fase === 1, `${rDec6.texto}\n${JSON.stringify(l6)}`)
+  const dec1 = atividadeComRepo('a3-um', [fasePendente(1, 'git status --short .ddev', { atende: ['C9'], instrucao: 'Criar o `Dockerfile` do CLI' })])
+  decidir(dec1, { numero: 1, arquivo: 'Dockerfile', caso: 'a imagem sobe', situacao: 'sem-teste', redundancia: 'sem suíte de docker; o harness não roda docker', comando: 'ls -l Dockerfile', sem_prova_executada: 'A validação é a sequência docker que o dev executa e cola no relato.' })
+  ok('...com um critério só na fase: é ele, mais o arquivo', dec1.ler().semProvaExecutada?.[0]?.criterio === 'C9' && dec1.ler().semProvaExecutada[0].arquivo === 'Dockerfile', JSON.stringify(dec1.ler().semProvaExecutada))
+  ok('o aviso e o cartão de conclusão sem merge chamam a mesma função (arquiteta.ts)', /blocoSemProva \+\s*\n\s*\(blocoPendencias/.test(fonte) && fonte.includes("'sem merge',\n      blocoDosCriteriosSemProvaExecutada("))
 }
 
 console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa o sistema')

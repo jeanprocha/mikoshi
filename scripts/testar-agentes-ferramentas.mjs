@@ -1085,6 +1085,11 @@ try {
   git(L.proj, 'remote', 'add', 'origin', 'https://dev.azure.com.invalid/org/proj/_git/lab')
   L.gravarAtividade((a) => {
     a.custoPorPapelUsd = { arquiteta: 0.5, techlead: 0.2, qa: 0.1 }
+    // 17/11: declarações do techlead (a mesma fase 3 e a 4 declararam o mesmo Dockerfile) — o cartão de conclusão e o aviso as mostram, uma vez só.
+    a.semProvaExecutada = [
+      { criterio: 'C9', porque: 'a prova é a sequência docker que o dev executa; o harness não roda docker', por: 'techlead', fase: 3, arquivo: 'Dockerfile' },
+      { criterio: 'C9', porque: 'a prova é a sequência docker que o dev executa; o harness não roda docker', por: 'techlead', fase: 4, arquivo: 'Dockerfile' }
+    ]
   })
   const ficha = {
     home: L.base,
@@ -1118,6 +1123,10 @@ try {
   const aviso = L.avisos.find((a) => a.tipo === 'concluida')
   ok('o aviso de conclusão leva pendencias (número) e as lista no texto', aviso?.pendencias === 3 && aviso.texto.includes('Pendências (3)') && aviso.texto.includes('Cabeçalho do projeto no feature1.txt') && aviso.texto.includes(subSlug), JSON.stringify(aviso)?.slice(0, 600))
   ok('a resposta da ferramenta lista as pendências (o boletim)', fechada.includes('Pendências registradas (3)') && fechada.includes('Renomear variável do testar.mjs'), fechada.slice(-700))
+  // 17/11: o bloco "Critérios sem prova executada" também no cartão de conclusão sem merge e no aviso de conclusão (o Laboratório não tem cartão de merge).
+  const cartaoDeConclusao = L.perguntas.find((p) => p.tipo === 'gate-conclusao')
+  ok('o cartão de conclusão sem merge traz o bloco, com o arquivo e as duas fases juntas (uma linha só)', !!cartaoDeConclusao && cartaoDeConclusao.texto.includes('**Critérios sem prova executada**') && cartaoDeConclusao.texto.includes('- C9 · arquivo `Dockerfile` (fases 3 e 4) —') && cartaoDeConclusao.texto.split('Dockerfile').length === 2, cartaoDeConclusao?.texto.slice(-700))
+  ok('o aviso de conclusão traz o mesmo bloco', aviso?.texto.includes('**Critérios sem prova executada**') && aviso.texto.includes('arquivo `Dockerfile` (fases 3 e 4)'), aviso?.texto.slice(-900))
   const custoFinal = L.eventos.find((e) => e.event === 'custo-final')
   ok('custo-final leva porPapel (o custo de condução por papel)', custoFinal?.porPapel?.arquiteta === 0.5 && custoFinal.porPapel.techlead === 0.2 && custoFinal.porPapel.qa === 0.1, JSON.stringify(custoFinal))
   const arquivada = join(L.base, 'backlog', slug)

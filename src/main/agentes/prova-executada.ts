@@ -123,11 +123,48 @@ export function blocoDoPlanoComCriteriosSemProva(lista: readonly SemProvaExecuta
 // A3 — o cartão de merge
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** O bloco do cartão de merge: critério, porquê e quem declarou. `''` sem itens (o cartão fica como era). */
+/**
+ * O bloco do cartão de merge, do cartão de conclusão sem merge e do aviso de conclusão: critério, porquê e quem declarou. `''` sem itens (o texto fica
+ * como era). 17/11: a declaração do techlead por causa de arquivo de servidor traz o `arquivo`; o mesmo arquivo declarado em fases diferentes (a fase 3
+ * escreve o Dockerfile e a 4 o integra) aparece UMA vez, com as fases juntas.
+ */
 export function blocoDosCriteriosSemProvaExecutada(lista: readonly SemProvaExecutada[] | undefined): string {
   if (!lista?.length) return ''
-  const linhas = lista.map((s) => `- ${s.criterio} — ${s.porque} _(declarado ${s.por === 'techlead' ? `pelo techlead${s.fase ? `, fase ${s.fase}` : ''}` : 'pela Arquiteta, no plano'})_`)
+  type Grupo = { chave: string; criterios: string[]; arquivo?: string; porques: string[]; por: SemProvaExecutada['por']; fases: number[] }
+  const grupos: Grupo[] = []
+  for (const s of lista) {
+    // Só o techlead declara por arquivo; a da Arquiteta (e a entrada antiga, sem `arquivo`) é uma linha por entrada, como sempre.
+    const chave = s.arquivo ? `arquivo:${s.arquivo.toLowerCase()}` : `entrada:${grupos.length}`
+    let g = grupos.find((x) => x.chave === chave)
+    if (!g) { g = { chave, criterios: [], ...(s.arquivo ? { arquivo: s.arquivo } : {}), porques: [], por: s.por, fases: [] }; grupos.push(g) }
+    for (const c of s.criterio.split(',').map((x) => x.trim()).filter(Boolean)) if (!g.criterios.includes(c)) g.criterios.push(c)
+    if (!g.porques.includes(s.porque)) g.porques.push(s.porque)
+    if (s.fase && !g.fases.includes(s.fase)) g.fases.push(s.fase)
+  }
+  const linhas = grupos.map((g) => {
+    const fases = g.fases.length ? `${g.fases.length > 1 ? 'fases' : 'fase'} ${g.fases.join(' e ')}` : ''
+    const quem = g.por === 'techlead' ? `pelo techlead${fases && !g.arquivo ? `, ${fases}` : ''}` : 'pela Arquiteta, no plano'
+    const alvo = g.arquivo ? `arquivo \`${g.arquivo}\`${fases ? ` (${fases})` : ''}` : ''
+    const criterios = g.criterios.join(', ')
+    const rotulo = [criterios, alvo].filter(Boolean).join(' · ') || `fase ${g.fases[0] ?? '?'}`
+    return `- ${rotulo} — ${g.porques.join(' / ')} _(declarado ${quem})_`
+  })
   return `\n\n**Critérios sem prova executada** (conferidos só por leitura: a atividade foi aprovada sem executar a validação deles):\n${linhas.join('\n')}`
+}
+
+/**
+ * Dos critérios que a fase atende, os que DEPENDEM do arquivo de servidor declarado sem prova: o texto do critério o cita (pelo caminho ou pelo nome do
+ * arquivo, sem caixa: "pelo Dockerfile da raiz"). Nenhum cita e a fase atende UM critério só: é esse. Senão `[]` — não dá para saber, e listar todos
+ * os critérios da fase (17/11, fase 4 do CLI de tarefas: "C1, C2, C3, C4, C5, C9" por um Dockerfile) faz o Jean ler seis critérios sem prova.
+ */
+export function criteriosQueDependemDoArquivo(arquivo: string, atende: readonly string[], criterios: ReadonlyArray<{ id: string; texto: string }>): string[] {
+  const ids = atende.map((c) => c.trim().toUpperCase()).filter(Boolean)
+  const doPlano = criterios.filter((c) => ids.includes(c.id.toUpperCase()))
+  const caminho = arquivo.replace(/\\/g, '/').toLowerCase()
+  const nome = caminho.split('/').pop() ?? caminho
+  const citam = doPlano.filter((c) => { const t = c.texto.replace(/\\/g, '/').toLowerCase(); return t.includes(caminho) || (nome.length >= 3 && t.includes(nome)) }).map((c) => c.id.toUpperCase())
+  if (citam.length) return citam
+  return ids.length === 1 ? ids : []
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

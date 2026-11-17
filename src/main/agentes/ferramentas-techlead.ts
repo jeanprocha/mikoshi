@@ -29,7 +29,7 @@ import { areasDoMapaParaArquivos } from './ferramentas-fechamento'
 import type { Momento, Papel } from './papeis'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { ehDuvidaDoDev } from './impasse'
-import { arquivosDeServidorDaFase, ehComandoQueValidaServidor, problemaDaValidacaoDoServidor } from './prova-executada'
+import { arquivosDeServidorDaFase, criteriosQueDependemDoArquivo, ehComandoQueValidaServidor, problemaDaValidacaoDoServidor } from './prova-executada'
 import { medidasDoProjeto, type MedidaDeComando } from '../medidasDaVerificacao'
 import { fumacaQueVale, gravarFumacaDaEntrega, proximoPassoDaEntrega } from './fumaca-da-entrega'
 import { vermelhosDaSaida } from '../vermelhosDaSuite'
@@ -2424,6 +2424,7 @@ export function decidirTeste(
   const existe = existsSync(join(pasta, arquivo))
   const extras = ganchos.extras(pasta)
   let semProvaDeclarada: string | null = null
+  let arquivosDeServidorDaDeclaracao: string[] = []
   if (args.situacao === 'sem-suite') {
     if (ehArquivoDeTeste(arquivo)) problemas.push(`"sem-suite" é para repositório SEM suíte: "arquivo" é o arquivo de CÓDIGO que a fase prova, não um arquivo de teste (veio "${arquivo}"). Se o repositório tem suíte, a situação é novo | estendido | ja-coberto — ou "sem-teste", quando a fase não tem teste a escrever.`)
     // BA: a Ctrle7Api declara o docker de teste e mesmo assim foi "sem-suite" três vezes — a situação é do repositório, não da fase.
@@ -2455,6 +2456,7 @@ export function decidirTeste(
     })
     if (validacao.problema) problemas.push(validacao.problema)
     semProvaDeclarada = validacao.declaracao
+    arquivosDeServidorDaDeclaracao = doServidor
   }
   if (args.situacao === 'novo' && existe) problemas.push(`\`${arquivo}\` JÁ existe no repositório: se o caso é novo nele, a situação é "estendido"; se o caso já existe, "ja-coberto".`)
   if (args.situacao !== 'novo' && !ehSituacaoSemCorredor(args.situacao) && !existe) problemas.push(`\`${arquivo}\` não existe no repositório (${pasta}): "${args.situacao}" exige um arquivo que já existe — confira o caminho, ou declare "novo".`)
@@ -2522,8 +2524,15 @@ export function decidirTeste(
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
   if (!r.ok || !r.fase?.testeDecidido) return recusa(r.mensagem)
   // A2: a declaração do techlead entra na lista da atividade (a do cartão do plano e a do cartão de merge); decidir de novo troca a entrada da fase.
-  if (semProvaDeclarada) ctx.atividades.registrarSemProvaExecutadaDoTechlead(args.numero, fase.atende?.length ? fase.atende.join(', ') : `fase ${args.numero}`, semProvaDeclarada.slice(0, 600))
-  else ctx.atividades.limparSemProvaExecutadaDoTechlead(args.numero)
+  // 17/11 (CLI de tarefas, fase 4): a declaração era sobre UM arquivo (`Dockerfile`) e o `criterio` gravado foi a lista de tudo o que a fase atende
+  // ("C1, C2, C3, C4, C5, C9"). Grava o arquivo, e do critério só os que dependem dele (o texto do critério o cita, ou é o único que a fase atende);
+  // sem como saber, o critério fica vazio e o bloco mostra só o arquivo. Máximo de 4 arquivos por declaração.
+  if (semProvaDeclarada) {
+    const sj = lerSpec(a.pasta)
+    const criteriosDaSpec = sj.ok && sj.valor ? sj.valor.criterios : []
+    const porArquivo = arquivosDeServidorDaDeclaracao.slice(0, 4).map((f) => ({ arquivo: f, criterio: criteriosQueDependemDoArquivo(f, fase.atende ?? [], criteriosDaSpec).join(', ') }))
+    ctx.atividades.registrarSemProvaExecutadaDoTechlead(args.numero, (fase.atende ?? []).join(', '), semProvaDeclarada.slice(0, 600), porArquivo)
+  } else ctx.atividades.limparSemProvaExecutadaDoTechlead(args.numero)
   const noPlano = gravarTesteDecididoNoPlano(a.pasta, args.numero, r.fase.testeDecidido)
   const montado = comandoDoTesteDecidido(fase.teste, r.fase.testeDecidido, extras, pasta)
   ctx.emitir({ event: 'teste-decidido', numero: args.numero, arquivo, caso: decidido.caso, situacao: args.situacao, comando: montado.montado, ...(outros.length ? { outros: outros.length } : {}), ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 300) } : {}) })

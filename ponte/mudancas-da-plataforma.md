@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 01:20
+Fechamento: o bloco "Critérios sem prova executada" agora entra também no cartão de conclusão sem merge e no aviso de conclusão (antes só no cartão de merge). A declaração do techlead por arquivo de servidor mostra "arquivo X (fase N)", o mesmo arquivo em várias fases aparece uma vez, e o critério só aparece quando depende do arquivo.
+
 ## 2026-11-17 01:10
 Techlead, decidir_teste: a herança dos casos do plano reconhece paráfrase (mesmo texto, um contém o outro, mesmo trecho entre crases ou palavras em comum) e herda só o que realmente falta. Se traz quase todos e vários não pareiam, a recusa cita até 3 casos do plano que não reconheceu e pede casos_fora ou o caso reescrito, em vez de somar até o teto.
 

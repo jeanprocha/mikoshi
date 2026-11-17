@@ -502,7 +502,18 @@ export type Fase = {
 
 /** O teste de uma fase, decidido pelo techlead (`decidir_teste`). Gravado também em `plano.json` (`fases[N].testeDecidido`). */
 /** 16/11 (A1/A2/A3): um critério de código sem prova executada na máquina da plataforma; `por` diz quem declarou, `fase` a fase do techlead (A2). */
-export type SemProvaExecutada = { criterio: string; porque: string; por: 'arquiteta' | 'techlead'; fase?: number }
+export type SemProvaExecutada = {
+  /** Vazio quando a declaração é sobre um arquivo e não se sabe de qual critério ele depende (17/11): o bloco mostra só o arquivo. */
+  criterio: string
+  porque: string
+  por: 'arquiteta' | 'techlead'
+  fase?: number
+  /**
+   * 17/11: o arquivo de servidor a que a declaração do techlead se refere (`Dockerfile`). Na atividade do CLI de tarefas a fase 4 declarou
+   * "C1, C2, C3, C4, C5, C9" (todos os critérios da fase) por UM Dockerfile: o Jean lia seis critérios sem prova e a declaração era sobre um arquivo.
+   */
+  arquivo?: string
+}
 
 export type TesteDecidido = {
   /** Relativo ao repositório da fase: `tests/Feature/OsPendenciaTest.php`, `src/x.test.ts`. */
@@ -3923,11 +3934,14 @@ export class AtividadeService {
    * 16/11 (A2): o techlead declara que a fase toca arquivo de servidor e a validação não pode ser EXECUTADA aqui (`sem_prova_executada` do
    * `decidir_teste`). Entra na MESMA lista da Arquiteta (o cartão de merge a mostra); decidir de novo a mesma fase troca a entrada dela.
    */
-  registrarSemProvaExecutadaDoTechlead(numero: number, criterio: string, porque: string): { ok: boolean } {
+  registrarSemProvaExecutadaDoTechlead(numero: number, criterio: string, porque: string, porArquivo?: ReadonlyArray<{ arquivo: string; criterio: string }>): { ok: boolean } {
     const a = this.obterAtiva()
     if (!a) return { ok: false }
     const lista = (a.semProvaExecutada ?? []).filter((s) => !(s.por === 'techlead' && s.fase === numero))
-    lista.push({ criterio: criterio.trim(), porque: porque.trim(), por: 'techlead', fase: numero })
+    // 17/11: uma entrada por arquivo de servidor (com `arquivo`), para o bloco dizer "arquivo X (fase N)"; sem arquivo conhecido, a entrada de sempre.
+    const alvos = (porArquivo ?? []).filter((x) => x.arquivo.trim())
+    if (alvos.length) for (const x of alvos) lista.push({ criterio: x.criterio.trim(), porque: porque.trim(), por: 'techlead', fase: numero, arquivo: x.arquivo.trim() })
+    else lista.push({ criterio: criterio.trim(), porque: porque.trim(), por: 'techlead', fase: numero })
     a.semProvaExecutada = lista
     this.salvar(a)
     return { ok: true }
