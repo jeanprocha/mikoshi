@@ -4516,6 +4516,31 @@ export class AtividadeService {
     this.salvar(a)
   }
 
+  /**
+   * 17/11 (noite, REIN, Ctrl-e acha o C7): o custo REAL da perna que fecha a atividade só chega no `result` do SDK, no fim do turno,
+   * depois de a conta fechar; o acerto (real menos estimado) ficava só no evento `custo-conciliado … depoisDeFechar`. O custo gravado
+   * saiu US$ 1,65 por 2,22 numa atividade e 4,72 por 5,50 noutra, e é esse que a tela e o total da semana leem. Soma o acerto ao papel
+   * e aos totais do `atividade.json` JÁ ARQUIVADO no backlog (pelo slug: quem chama é a ponte, com outra instância deste serviço).
+   * Devolve o total novo; `null` sem a pasta no backlog ou sem valor a somar.
+   */
+  somarCustoNaArquivada(slug: string, papel: Papel, usd: number): { slug: string; totalUsd: number } | null {
+    if (!/^[A-Za-z0-9._-]+$/.test(slug ?? '') || !Number.isFinite(usd) || usd <= 0) return null
+    const arquivo = join(this.raizBacklog, slug, ARQUIVO_ESTADO)
+    try {
+      const a = JSON.parse(readFileSync(arquivo, 'utf8')) as Atividade
+      a.custoPorPapelUsd = { ...(a.custoPorPapelUsd ?? {}), [papel]: (a.custoPorPapelUsd?.[papel] ?? 0) + usd }
+      const conducaoUsd = Math.max(conducaoDaAtividade(a), (a.custoConducaoUsd ?? 0) + usd)
+      a.custoConducaoUsd = conducaoUsd
+      a.custoTotalUsd = (a.custoFasesUsd ?? 0) + conducaoUsd
+      const temporario = `${arquivo}.${process.pid}.${Date.now()}.tmp`
+      writeFileSync(temporario, JSON.stringify(a, null, 2), 'utf8')
+      renameSync(temporario, arquivo)
+      return { slug: a.slug, totalUsd: a.custoTotalUsd }
+    } catch {
+      return null
+    }
+  }
+
   /** SOMA ao custo de condução do papel (ao contrário de `registrarCustoConducao`, que atribui o total acumulado do turno): cada perna é um incremento novo. */
   somarCustoDoPapel(papel: Papel, usd: number): void {
     const a = this.obterAtiva()

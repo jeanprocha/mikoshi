@@ -3249,6 +3249,74 @@ const ARQUIVO_RESPOSTA = join(SESSOES, `${chaveArg}.resposta.json`)
 const ARQUIVO_AVISO = join(SESSOES, `${chaveArg}.aviso.json`)
 /** O recado do Jean para uma atividade em curso (item 4) — steering, não interrupção. */
 const ARQUIVO_RECADO = join(SESSOES, `${chaveArg}.recado.json`)
+// 17/11 (noite): a lista de repositórios com as regras que a web grava cada vez que o Jean salva as regras de um deles (`fichaMudou`).
+const ARQUIVO_REPOSITORIOS = join(SESSOES, `${chaveArg}.repositorios.json`)
+
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): a Arquiteta achou pela `simular_guarda` que a ficha só deixava escrever em `api/v1` do Ctrle e
+ * pediu ao Jean para ampliar a regra. Ele salvou e respondeu o cartão; a guarda seguiu negando, porque esta ponte recebe a lista de
+ * repositórios UMA vez, no pedido de abertura. A saída foi cancelar e reenviar o pedido: 12 minutos e três cartões.
+ *
+ * Aplica à lista que a sessão JÁ TEM (`atuais`, mexida no lugar: as ferramentas guardam o mesmo objeto) as REGRAS da lista nova
+ * (`novos`, já validada): escrita só em, protegidos, merge do Jean, e o só leitura quando ele ENTRA. O que mudaria o chão da atividade
+ * no meio dela não vale nesta sessão e é dito: repositório que entrou ou saiu, base trocada, só leitura retirado (a branch dele não foi
+ * criada). Devolve o que mudou e o que ficou para a próxima, em frases para o agente. Pura fora a mutação de `atuais`. Exportada para o lab.
+ */
+export function aplicarRegrasRelidas(atuais, novos) {
+  const mudancas = []
+  const ignoradas = []
+  const lista = (v) => (Array.isArray(v) ? v : [])
+  const igual = (a, b) => JSON.stringify([...lista(a)].sort()) === JSON.stringify([...lista(b)].sort())
+  const dizer = (v, vazio) => (lista(v).length ? lista(v).map((c) => `\`${c}\``).join(', ') : vazio)
+  for (const atual of atuais) {
+    const novo = novos.find((n) => n.nome === atual.nome && n.pasta === atual.pasta)
+    if (!novo) {
+      ignoradas.push(`${atual.nome} saiu da lista da ficha (nesta sessão ele segue como estava)`)
+      continue
+    }
+    if (!igual(atual.escritaSoEm, novo.escritaSoEm)) {
+      mudancas.push(`${atual.nome}: escrita só em ${dizer(novo.escritaSoEm, 'lugar nenhum em especial (o repositório inteiro)')} (antes: ${dizer(atual.escritaSoEm, 'o repositório inteiro')})`)
+      if (lista(novo.escritaSoEm).length) atual.escritaSoEm = [...novo.escritaSoEm]
+      else delete atual.escritaSoEm
+    }
+    if (!igual(atual.protegidos, novo.protegidos)) {
+      mudancas.push(`${atual.nome}: arquivos protegidos agora: ${dizer(novo.protegidos, 'nenhum')}`)
+      if (lista(novo.protegidos).length) atual.protegidos = [...novo.protegidos]
+      else delete atual.protegidos
+    }
+    if (!!atual.mergeDoJean !== !!novo.mergeDoJean) {
+      mudancas.push(`${atual.nome}: o merge ${novo.mergeDoJean ? 'passou a ser do Jean' : 'deixou de ser do Jean'}`)
+      if (novo.mergeDoJean) atual.mergeDoJean = true
+      else delete atual.mergeDoJean
+    }
+    if (novo.somenteLeitura && !atual.somenteLeitura) {
+      mudancas.push(`${atual.nome}: passou a ser só leitura`)
+      atual.somenteLeitura = true
+    } else if (!novo.somenteLeitura && atual.somenteLeitura) {
+      ignoradas.push(`${atual.nome} deixou de ser só leitura na ficha (só vale na próxima atividade: a branch dele não foi criada nesta)`)
+    }
+    if ((novo.branchBase ?? '') !== (atual.branchBase ?? '')) ignoradas.push(`a base de ${atual.nome} mudou na ficha, de ${atual.branchBase ?? '?'} para ${novo.branchBase ?? '?'} (só vale na próxima atividade)`)
+  }
+  for (const novo of novos) if (!atuais.some((x) => x.nome === novo.nome && x.pasta === novo.pasta)) ignoradas.push(`${novo.nome} entrou na ficha agora (só participa da próxima atividade)`)
+  return { mudancas, ignoradas }
+}
+
+/**
+ * A leitura do arquivo que a web grava (`arq-<apelido>.repositorios.json`: `{ em, repositorios }`): devolve a lista crua quando ela é
+ * MAIS NOVA que `desde` (a hora em que esta sessão leu a ficha pela última vez), senão `null`. JSON pela metade (a web no meio da
+ * escrita) também dá `null`: a próxima chamada lê inteiro. Exportada para o lab.
+ */
+export function listaDeRepositoriosMaisNova(arquivo, desde) {
+  if (!existsSync(arquivo)) return null
+  let f
+  try {
+    f = JSON.parse(readFileSync(arquivo, 'utf8'))
+  } catch {
+    return null
+  }
+  if (typeof f?.em !== 'string' || !Array.isArray(f.repositorios) || !(f.em > desde)) return null
+  return { em: f.em, repositorios: f.repositorios }
+}
 
 /**
  * O CARIMBO DE TEMPO (2026-09-04) — e por que ele nasce aqui.
@@ -4655,11 +4723,14 @@ export async function main({
   // faz `estado_da_atividade` mostrar só as fases, como sempre mostrou.
   const custoDaConducaoUsd = estimarCustoUsd ? () => Math.max(0, conducaoEstimadaUsd - conducaoJaAtribuidaUsd) : null
   /** A atividade fechou (concluir/cancelar/respondida): o que a condução gastou até aqui é dela; a próxima começa do zero. */
+  /** 17/11 (noite): o slug da atividade cuja conta fechou nesta chamada: é no `atividade.json` arquivado dela que entra o acerto do custo real. */
+  let slugDaContaFechada = null
   const fecharContaDaConducao = estimarCustoUsd
-    ? () => {
+    ? (slug) => {
         const levou = custoDaConducaoUsd()
         conducaoJaAtribuidaUsd = conducaoEstimadaUsd
         contaFechadaNaChamada = true
+        slugDaContaFechada = typeof slug === 'string' && slug ? slug : null
         return levou
       }
     : null
@@ -4730,6 +4801,29 @@ export async function main({
     if (testeDaSessao) enviar({ event: 'modo-teste', referencia: testeDaSessao.referencia, rodada: testeDaSessao.rodada, desde: testeDaSessao.desde, ate: testeDaSessao.ate, ritmoDoDubleMs: testeDaSessao.ritmoDoDubleMs, regua: testeDaSessao.regua })
   }
 
+  // 17/11 (noite): a ficha relida a cada retorno de ferramenta (ver `aplicarRegrasRelidas`). Só em projeto de vários repositórios, que é
+  // onde a lista existe; a hora de partida é a desta sessão, então o que a web gravou antes dela (e já veio no pedido) não conta.
+  let fichaLidaEm = new Date().toISOString()
+  const fichaMudou = () => {
+    if (!projeto?.repositorios?.length || !ferramentas.validarRepositorios) return null
+    const nova = listaDeRepositoriosMaisNova(ARQUIVO_REPOSITORIOS, fichaLidaEm)
+    if (!nova) return null
+    fichaLidaEm = nova.em
+    const v = ferramentas.validarRepositorios(projeto.pasta ?? '', nova.repositorios)
+    if (!v.ok) {
+      enviar({ event: 'aviso', tipo: 'ficha-relida-invalida', texto: `As regras dos repositórios foram salvas na ficha, mas a lista veio inválida (${v.motivo}): esta sessão segue com as regras de antes.` })
+      return null
+    }
+    const { mudancas, ignoradas } = aplicarRegrasRelidas(projeto.repositorios, v.repositorios)
+    if (!mudancas.length && !ignoradas.length) return null
+    enviar({ event: 'ficha-relida', mudancas, ignoradas })
+    return (
+      (mudancas.length
+        ? `**A ficha do projeto mudou agora** (o Jean salvou as regras dos repositórios): ${mudancas.join('; ')}. Já vale nesta sessão a partir desta chamada, para o dev, o revisor e a documentação que nascerem daqui em diante: confira com \`simular_guarda\` antes de seguir.`
+        : '**A ficha do projeto foi salva agora**, sem mudar regra que valha nesta sessão.') + (ignoradas.length ? ` Não vale nesta sessão: ${ignoradas.join('; ')}.` : '')
+    )
+  }
+
   const servidor = criar({
     home,
     base: BASE,
@@ -4752,6 +4846,7 @@ export async function main({
     perguntar,
     avisar,
     recadoPendente,
+    fichaMudou,
     // G.24 A5: ver o comentário de `copiarSessaoParaAtividade`, acima.
     copiarSessaoParaAtividade,
     contextoFoiPodado: rastreadorCompactacao.contextoFoiPodado,
@@ -5569,8 +5664,18 @@ ${lancado}` : abertura
             if (ajusteUsd > 0) {
               conducaoEstimadaUsd += ajusteUsd
               // Conta já fechada nesta chamada: o ajuste é da atividade que fechou, não da que vier depois na mesma conversa.
-              if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd
-              else if (!pernaCorrente.legado) registrar((svc) => svc?.somarCustoDoPapel(papelDaChamada, ajusteUsd))
+              // 17/11 (noite): e vai para o `atividade.json` dela, já arquivado (antes ficava só neste evento, e o custo gravado saía
+              // abaixo do real: US$ 4,72 por 5,50 na REIN). Bundle antigo, sem a função, segue como era.
+              if (contaFechadaNaChamada) {
+                conducaoJaAtribuidaUsd += ajusteUsd
+                const slugFechado = slugDaContaFechada
+                if (!pernaCorrente.legado && slugFechado) {
+                  registrar((svc) => {
+                    const corrigido = svc?.somarCustoNaArquivada?.(slugFechado, papelDaChamada, ajusteUsd)
+                    if (corrigido) enviar({ event: 'custo-final-corrigido', slug: corrigido.slug, papel: papelDaChamada, ajusteUsd, totalUsd: Math.round(corrigido.totalUsd * 1e6) / 1e6 })
+                  })
+                }
+              } else if (!pernaCorrente.legado) registrar((svc) => svc?.somarCustoDoPapel(papelDaChamada, ajusteUsd))
             }
             if (estimadoDaChamadaUsd > 0 || daChamada.custo > 0) {
               enviar({ event: 'custo-conciliado', ator: papelDaChamada, estimadoUsd: Math.round(estimadoDaChamadaUsd * 1e6) / 1e6, realUsd: daChamada.custo, ajusteUsd, ...(contaFechadaNaChamada ? { depoisDeFechar: true } : {}), sessionId: msg.session_id ?? sessionId })
@@ -5578,6 +5683,7 @@ ${lancado}` : abertura
             estimadoDaChamadaUsd = 0
             papelDoEstimado = null
             contaFechadaNaChamada = false
+            slugDaContaFechada = null
           }
           if (daChamada.aviso) enviar({ event: 'custo-da-sessao', aviso: daChamada.aviso, sessionId: msg.session_id ?? sessionId, custoAcumuladoDaSessao: daChamada.bruto })
           sessionId = msg.session_id ?? sessionId

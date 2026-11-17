@@ -338,8 +338,16 @@ export function recusaDePerguntaSobreOServidor(trecho: string, ambientes: readon
 export const PEDE_ACAO_NA_TELA = /(?:\b(?:precis[ao]|pe[çc]o)\s+que\s+voc[êe]\s+|\bvoc[êe]\s+(?:pode|consegue|poderia)\s+)(?:cri|cadastr|ger|abr|entr|preench|cliqu|salv|lanc|registr)\w*\b[^.?\n]{0,80}\b(?:OS|ordem|cliente|registro|pedido|tela|site|sistema|homologa\w*|teste05)\b|\bvoc[êe]\s+(?:cria|cadastra|gera|abre|lan[çc]a)\s+(?:a|o|uma|um)\b[^?\n]{0,60}\bagora\b|^\s*\d\)\s*(?:entre|abra|clique|escolha|preencha|salve)\b[^\n]{0,80}\b(?:site|tela|sistema|homologa\w*|OS)\b/im
 export const OPCAO_DE_ACAO_FEITA_NA_TELA = /^\s*(?:j[áa]\s+)?(?:criei|cadastrei|gerei|salvei|lancei|preenchi|cliquei)\b/i
 
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): a pergunta sobre a FICHA do projeto na plataforma ("você inclui o arquivo no 'escrita só em'
+ * do Ctrle, em Configuração → Repositórios?", opção "Salvei agora, confira de novo") foi recusada como ação na tela. A ficha é
+ * configuração da plataforma, que só o Jean muda: não há QA nem `testar_na_tela` que a opere.
+ */
+const FALA_DA_FICHA_DO_PROJETO = /\b(?:a|na|da)\s+ficha\b|escrita s[óo] em|\bconfigura[çc][ãa]o\s*(?:→|>|›|-)\s*(?:integra[çc][õo]es|reposit[óo]rios)/i
+
 export function perguntaPedeAcaoNaTela(pergunta: string, frase: string | undefined, opcoes: readonly { rotulo: string }[] | undefined): string | null {
   if (/\bprodu[çc][ãa]o\b/i.test(`${pergunta} ${frase ?? ''}`)) return null
+  if (FALA_DA_FICHA_DO_PROJETO.test(`${pergunta} ${frase ?? ''}`)) return null
   for (const t of [pergunta, frase ?? '']) {
     const m = t.match(PEDE_ACAO_NA_TELA)
     if (m) return m[0]

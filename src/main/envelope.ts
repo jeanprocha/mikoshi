@@ -987,15 +987,20 @@ export function decidir(
   if (
     ctx.somenteLeitura &&
     risco.classe !== 'livre' &&
-    !(ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx))
+    !(ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx)) &&
+    !(ferramenta === 'Bash' && ctx.papel !== 'ambiente' && soLeComConferenciaDeSintaxe(String(entrada.command ?? ''), { gitFetch: tocaRepositorioDeLeitura(ctx, raiz, candidatos) }))
   ) {
+    // 17/11 (noite): numa cadeia de comandos, a recusa diz QUAL trecho não passa como leitura (o revisor culpou o `php -l` de uma cadeia
+    // em que o trecho negado era outro, e desistiu das duas conferências).
+    const trecho = ferramenta === 'Bash' ? trechoQueNaoELeitura(String(entrada.command ?? ''), { gitFetch: tocaRepositorioDeLeitura(ctx, raiz, candidatos) }) : ''
+    const qual = trecho ? ` O primeiro trecho da linha que não passa como leitura: \`${trecho}\`.` : ''
     return estacionar(
       recusaDePiso(
-        ctx.papel === 'observador' || ctx.papel === 'observador-po'
+        (ctx.papel === 'observador' || ctx.papel === 'observador-po'
           ? 'esta sessão é de OBSERVAÇÃO e só lê — use um comando de leitura (cat, grep, git log/show/diff, Read, Grep) ou responda com o que já tem; o que não der para ler vai em "Não verifiquei"'
           : ctx.papel === 'ambiente'
             ? 'consulta a ambiente compartilhado só lê, e este comando não é reconhecido como leitura (pode escrever no servidor) — use um comando de leitura; o que não der para ler fica "sem evidência", ou peça ao Jean o comando exato'
-            : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta'
+            : 'esta sessão é de REVISÃO e só lê — relate o achado com arquivo e linha em vez de consertar; quem decide o que fazer com ele é a arquiteta') + qual
       )
     )
   }
@@ -1723,6 +1728,37 @@ function avaliarRegrasDosRepositorios(
  * na frente. "Repositório do projeto" é a pasta da sessão (e o que há dentro dela) e as raízes dos repositórios que o ctx declara;
  * sem nenhuma delas, o `cd` na frente segue recusado.
  */
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): o revisor conferiu a sintaxe com `php -l …; bash -n api/v1/exemplos/handoff.sh; git ls-remote …`
+ * e a sessão de revisão negou a linha inteira por causa do `bash -n`. `bash -n arquivo` e `sh -n arquivo` (noexec) leem o script e não
+ * executam nada: é leitura. Só a forma exata vale: o comando sozinho no trecho, um `-n` e UM caminho simples, sem atribuição na frente,
+ * sem `-c`, sem redirecionamento colado.
+ *
+ * A conta é do classificador de sempre: cada conferência de sintaxe é trocada por um `echo` e a linha INTEIRA é reclassificada. Tudo o
+ * mais que a linha tiver (redirecionamento, `&& rm`, `$(…)`) segue julgado como era. Exportada para o lab.
+ */
+const CONFERENCIA_DE_SINTAXE = /(^|[;&|]\s*|\n\s*)(?:bash|sh)\s+-n\s+(?!-)[A-Za-z0-9_./@+-]+(?=\s*(?:$|[;&|\n]))/g
+export function soLeComConferenciaDeSintaxe(comando: string, opcoes: { gitFetch?: boolean } = {}): boolean {
+  const neutro = comando.replace(CONFERENCIA_DE_SINTAXE, '$1echo sintaxe')
+  return neutro !== comando && classificar('Bash', { command: neutro }, opcoes).classe === 'livre'
+}
+
+/** O primeiro trecho de uma linha de vários comandos que, sozinho, não é leitura (para a recusa da sessão que só lê dizer qual). `''` se não achar. */
+export function trechoQueNaoELeitura(comando: string, opcoes: { gitFetch?: boolean } = {}): string {
+  let segmentos: Segmento[]
+  try {
+    segmentos = tokenizar(comando).filter((s) => !s.derivado && s.nome)
+  } catch {
+    return ''
+  }
+  if (segmentos.length < 2) return ''
+  for (const s of segmentos) {
+    const linha = (s.linhaComAspas ?? s.linha).trim()
+    if (linha && classificar('Bash', { command: linha }, opcoes).classe !== 'livre') return linha.slice(0, 160)
+  }
+  return ''
+}
+
 function ehTesteDoProjeto(
   comando: string,
   ctx: { cwd?: string; comandosDeTeste?: readonly string[]; raizesSomenteLeitura?: string[]; escritaRestrita?: { raiz: string }[] }

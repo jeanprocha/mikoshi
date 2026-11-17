@@ -15,6 +15,18 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 20:25
+Todos: no retorno de qualquer ferramenta pode vir "🔧 A ficha do projeto mudou agora": o Jean salvou as regras de um repositório (escrita só em, protegidos, merge) e elas JÁ valem nesta sessão. Quando a `simular_guarda` negar por "só se escreve em", pergunte a ele dizendo o caminho exato a incluir (pasta ou arquivo) e simule de novo depois do aviso. Não cancele a atividade por isso.
+
+## 2026-11-17 20:24
+Arquiteta: nota do Jean no cartão de conclusão não desfaz mais o "sem merge" do pedido. Depois dela, registre a nota e chame `concluir_atividade` de novo com o mesmo `sem_producao_motivo`; só chame sem o motivo se ele escreveu que quer o merge. O cartão de conclusão sem merge passa a dizer, por repositório, a branch, de onde ela nasceu e os commits à frente da base.
+
+## 2026-11-17 20:23
+PO: o `escrever_spec` e o cartão da SPEC avisam quando o escopo cita arquivo fora do "escrita só em" de um repositório. O `iniciar_atividade` avisa quando o pedido cita uma branch que existe no remoto de um repositório que ficou sem `partir_de`: se o trabalho dele (inclusive a documentação do fim) deve nascer dela, chame `assumir_atividade` com o `partir_de` enquanto a atividade está na SPEC.
+
+## 2026-11-17 20:22
+Todos: `perguntar_ao_jean` não recusa mais a pergunta sobre a ficha do projeto (opções como "Já ampliei a ficha", "Salvei agora"). Revisor e observador: `bash -n arquivo` e `sh -n arquivo` (só sintaxe) passam na sessão que só lê, e a recusa de uma linha com vários comandos diz qual trecho não é leitura. O custo gravado da atividade inclui o acerto que chega depois de fechar.
+
 ## 2026-11-17 19:02
 Techlead: o pacote da fase e o `ler_diff_da_fase` mostram só o que ESTA fase mudou num arquivo que já vinha mexido de outra (antes vinha o diff inteiro dele contra o último commit). No `julgar_fase`, quando quase todos os casos decididos do arquivo já casaram, o que o dev escreveu com o nome no padrão do repositório é pareado com o teste novo que sobrou (até 3, com aviso para conferir); caso sem teste continua faltando.
 

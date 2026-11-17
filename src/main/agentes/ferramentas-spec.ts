@@ -14,10 +14,11 @@
  * ferramenta e, no `aprovar_spec`, usa `specEscritaPelaFerramenta` para conferir pelo JSON.
  */
 import { createHash } from 'crypto'
-import { readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { ARQUIVO_SPEC, ehNada } from '../atividades'
+import { avisoDoEscopoForaDaEscrita, escopoForaDaEscrita } from '../repositorios'
 import type { Criterio } from '../criterios'
 import type { SpecDoGate } from '../arquiteta'
 import { juntarProblemas } from '../consumidores'
@@ -625,7 +626,8 @@ ${a.objetivo}`
         tipo: 'gate-spec',
         natureza: 'aprovacao',
         rotulo: 'Aprovação · SPEC',
-        texto: textoDaSpecNoGate(spec),
+        // 17/11 (noite): o escopo que cita arquivo fora do "escrita só em" de um repositório vai dito no cartão (ver `escopoForaDaEscrita`).
+        texto: [textoDaSpecNoGate(spec), avisoDoEscopoForaDaEscrita(escopoForaDaEscrita([...spec.dentro, ...(doEscrever?.spec.dentro ?? [])], opts.projeto.repositorios ?? [], existsSync), 'jean')].filter(Boolean).join('\n\n'),
         frase: fraseParaOJean,
         spec,
         ...conf.campos

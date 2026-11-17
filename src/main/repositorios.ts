@@ -206,3 +206,57 @@ export function conferirRepositorioDaFase(
   if (!nomes.includes(repositorio)) return { ok: false, erro: `${rotulo}: o repositório "${repositorio}" não existe neste projeto (os que existem: ${nomes.join(', ')}; ou "${RAIZ_DO_PROJETO}" para a pasta-raiz: documentação dela, ou prova e consulta que não mudam repositório)` }
   return { ok: true }
 }
+
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): a SPEC pôs no escopo `includes/classes/utilitarios/EmbutidoC7.php`, num repositório em que a
+ * ficha só deixa escrever em `api/v1`. O Jean aprovou a SPEC sem saber; a Arquiteta só achou pela `simular_guarda`, já no plano, e a
+ * atividade acabou cancelada. O conflito cabe no cartão da SPEC.
+ *
+ * Devolve os caminhos citados nos itens do escopo ("dentro") que EXISTEM num repositório com "escrita só em" (o arquivo, ou a pasta
+ * onde ele nasceria) e ficam fora das entradas liberadas. Só o que parece caminho entra: com barra, ou um nome com extensão que existe
+ * na raiz do repositório. Caminho que não existe em repositório nenhum não é acusado (pode ser de outro lugar). Pura; `existe` recebe o
+ * caminho absoluto. Exportada para o lab.
+ */
+export function escopoForaDaEscrita(
+  itens: readonly string[],
+  repositorios: readonly Pick<RepositorioDoProjeto, 'nome' | 'pasta' | 'escritaSoEm'>[],
+  existe: (absoluto: string) => boolean
+): Array<{ repositorio: string; caminho: string; liberado: string[] }> {
+  const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
+  if (!restritos.length) return []
+  const candidatos = new Set<string>()
+  for (const item of itens) {
+    for (const m of String(item).matchAll(/[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)*/g)) {
+      const c = m[0].replace(/^\.\//, '').replace(/[.,;:]+$/, '')
+      if (c.includes('/') || /\.[A-Za-z0-9]{1,6}$/.test(c)) candidatos.add(c)
+    }
+  }
+  const achados: Array<{ repositorio: string; caminho: string; liberado: string[] }> = []
+  for (const caminho of candidatos) {
+    for (const r of restritos) {
+      const liberado = r.escritaSoEm!
+      // O nome do repositório na frente ("Ctrle/includes/x.php") aponta para dentro dele.
+      const relativo = caminho.startsWith(`${r.nome}/`) ? caminho.slice(r.nome.length + 1) : caminho
+      if (!relativo || liberado.some((p) => relativo === p || relativo.startsWith(`${p}/`) || p.startsWith(`${relativo}/`))) continue
+      const pai = relativo.includes('/') ? relativo.slice(0, relativo.lastIndexOf('/')) : ''
+      // Arquivo que existe; ou arquivo novo numa pasta que existe (sem barra, só vale o que já existe na raiz: "README" solto é texto).
+      if (existe(`${r.pasta}/${relativo}`) || (pai && existe(`${r.pasta}/${pai}`))) achados.push({ repositorio: r.nome, caminho: relativo, liberado })
+    }
+  }
+  return achados
+}
+
+/** O aviso do escopo fora da regra de escrita, para a PO (retorno do `escrever_spec`) e para o Jean (cartão da SPEC). `''` sem achado. */
+export function avisoDoEscopoForaDaEscrita(achados: ReadonlyArray<{ repositorio: string; caminho: string; liberado: string[] }>, para: 'agente' | 'jean'): string {
+  if (!achados.length) return ''
+  const porRepo = new Map<string, { caminhos: string[]; liberado: string[] }>()
+  for (const a of achados) {
+    const x = porRepo.get(a.repositorio) ?? { caminhos: [], liberado: a.liberado }
+    if (!x.caminhos.includes(a.caminho)) x.caminhos.push(a.caminho)
+    porRepo.set(a.repositorio, x)
+  }
+  const linhas = [...porRepo].map(([nome, x]) => `- ${nome} (a ficha só deixa escrever em ${x.liberado.map((p) => `\`${p}\``).join(', ')}): ${x.caminhos.slice(0, 8).map((c) => `\`${c}\``).join(', ')}`)
+  return para === 'jean'
+    ? `⚠ **O escopo cita arquivos em que a ficha do projeto não deixa escrever:**\n${linhas.join('\n')}\nPara a atividade poder mexer neles, inclua a pasta ou o arquivo no "escrita só em" do repositório (Configuração → Integrações → Repositórios); a regra nova vale na atividade em curso. Sem isso, o dev é barrado nesses arquivos.`
+    : `⚠ O escopo cita caminho(s) em que a ficha do projeto NÃO deixa escrever:\n${linhas.join('\n')}\nO dev será barrado ali pela guarda. O cartão da SPEC leva este aviso ao Jean; se a escrita fora da regra já foi autorizada por ele, diga isso na fraseParaOJean. Quando ele ampliar a ficha, a regra nova chega a esta sessão sozinha.`
+}

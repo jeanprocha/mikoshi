@@ -119,7 +119,12 @@ console.log('\n(3) o "sem merge" escrito no pedido')
   ok('3.6: o que ele escreveu DEPOIS sobre merge vale mais que o pedido: "pode fazer o merge agora" desfaz', A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Mudei de ideia: pode fazer o merge agora.', 'gate-plano')] }, frase) === null)
   ok('3.6: comentário posterior que não fala de merge não desfaz o pedido', A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Use o nome base_nao_encontrada.', 'gate-plano')] }, frase)?.origem === 'pedido')
   ok('3.6: "não faça o merge" num comentário continua valendo, e é dele a origem (mais novo que o pedido)', A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Não faça o merge agora.', 'gate-merge')] }, frase)?.origem === 'cj-1')
-  ok('3.7: cartão de CONCLUSÃO já comentado por ele: o pedido deixa de valer sozinho (sem isto, recusar a conclusão sem escrever "merge" voltava ao mesmo cartão)', A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Não, quero que entre na homolog.', 'gate-conclusao')] }, frase) === null)
+  // 17/11 (noite): antes o pedido deixava de valer aqui, e uma NOTA no cartão de conclusão abria o cartão de merge. Agora ele continua
+  // autorizando o sem merge e só deixa de OBRIGAR: sem o motivo, a Arquiteta abre o cartão de merge (é assim que o laço se desfaz).
+  const comentada = A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Não, quero que entre na homolog.', 'gate-conclusao')] }, frase)
+  ok('3.7: cartão de CONCLUSÃO já comentado por ele: o pedido continua valendo, marcado `depoisDeComentarAConclusao`', comentada?.origem === 'pedido' && comentada.depoisDeComentarAConclusao === true, JSON.stringify(comentada))
+  ok('3.7: ...com o motivo, a conclusão sem merge é aceita; sem o motivo, o cartão de merge abre (não há recusa)', A.recusaDoSemMergeSemRecusaDoJean(9, undefined, false, comentada) === null && A.recusaDoCartaoDeMergeContraOPedido(9, undefined, false, comentada) === null)
+  ok('3.7: ...sem comentário na conclusão a marca não aparece', A.pedidoDoJeanDeConcluirSemMerge({ comentariosDoJean: [comentario('Use o nome base_nao_encontrada.', 'gate-plano')] }, frase)?.depoisDeComentarAConclusao === undefined)
 
   const recusa = A.recusaDoCartaoDeMergeContraOPedido(9, undefined, false, doPedido)
   ok('3.8: concluir_atividade SEM motivo, com o sem-merge do pedido: recusa antes de medir a suíte, cita a frase e manda o sem_producao_motivo', typeof recusa === 'string' && recusa.includes('antes de medir a suíte') && recusa.includes('o cartão de merge será recusado') && recusa.includes('sem_producao_motivo') && recusa.includes('conclusão sem merge'), String(recusa))
@@ -287,7 +292,7 @@ console.log('\n(10) a condução de cada papel é conciliada com o custo real da
   const pernaDoPlano = real.custoDaChamada('s-arq-22460', 1.253879, 'error_during_execution', { interrompidaDeProposito: true })
   const pernaRetomada = real.custoDaChamada('s-arq-22460', 2.101362, 'success')
   ok('10.6: com a marca, a perna retomada da Arquiteta das decisões da 22460 custa 0,847483, não 2,101362', perto(pernaDoPlano.custo, 1.253879) && perto(pernaRetomada.custo, 0.847483), JSON.stringify({ pernaDoPlano, pernaRetomada }))
-  ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', ponte.includes('if (contaFechadaNaChamada) conducaoJaAtribuidaUsd += ajusteUsd') && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
+  ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', /if \(contaFechadaNaChamada\) \{\s+conducaoJaAtribuidaUsd \+= ajusteUsd/.test(ponte) && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
 }
 
 if (falhas) {

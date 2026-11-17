@@ -340,9 +340,15 @@ export function linhaDosCriteriosDeCodigo(ids: readonly string[]): string {
  * pegava a tabela de fora do formulário, e o C12 era regressão que a suíte já provava. Passar a prova ao Jean é o ÚLTIMO recurso: a
  * pergunta (ou uma opção dela) que faz isso é recusada até dizer "Já tentei: …" com os outros caminhos e por que não alcançaram.
  */
-const RE_PROVA_PELO_JEAN = /\ba olho\b|\beu (?:provo|testo|confiro)\b|\bvoc[êe] (?:prova|testa|confere)\b|\bteste manual\b|\bprova manual\b|\bprova(?:r)? manualmente\b|\bprovar (?:na|pela) (?:tela|homologa[çc][ãa]o) (?:voc[êe]|o jean)\b/i
+const RE_PROVA_PELO_JEAN = /\ba olho\b|\bvoc[êe] (?:prova|testa|confere)\b|\bteste manual\b|\bprova manual\b|\bprova(?:r)? manualmente\b|\bprovar (?:na|pela) (?:tela|homologa[çc][ãa]o) (?:voc[êe]|o jean)\b/i
+// 17/11 (noite, REIN, Ctrl-e acha o C7): "eu provo/testo/confiro" só é o Jean provando no RÓTULO da opção, que é a fala dele ("Eu provo
+// C11 a olho"). Na pergunta e no `porque` quem fala é o agente: a opção "Já ampliei a ficha" com o porquê "…eu confiro com a guarda e
+// sigo para o plano" foi recusada duas vezes como se passasse a prova a ele.
+const RE_PROVA_NA_FALA_DO_JEAN = /\beu (?:provo|testo|confiro)\b/i
 export function problemaDeProvaPeloJean(pergunta: string, opcoes?: ReadonlyArray<{ rotulo: string; porque: string }>): string | null {
-  const onde = RE_PROVA_PELO_JEAN.test(pergunta) ? 'a pergunta' : (opcoes ?? []).find((o) => RE_PROVA_PELO_JEAN.test(`${o.rotulo} ${o.porque}`))?.rotulo
+  const onde = RE_PROVA_PELO_JEAN.test(pergunta)
+    ? 'a pergunta'
+    : (opcoes ?? []).find((o) => RE_PROVA_PELO_JEAN.test(`${o.rotulo} ${o.porque}`) || RE_PROVA_NA_FALA_DO_JEAN.test(o.rotulo))?.rotulo
   if (!onde) return null
   if (/j[áa] tentei\s*:/i.test(pergunta)) return null
   return (

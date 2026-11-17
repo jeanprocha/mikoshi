@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { conferirRepositorioDaFase, ehMultiRepo, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
+import { avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -1444,6 +1444,12 @@ export type OpcoesArquiteta = {
    */
   recadoPendente?: () => string | null
   /**
+   * 17/11 (noite): as regras dos repositórios que o Jean salvou na ficha DEPOIS de esta sessão nascer (a ponte as relê do arquivo que a
+   * web grava e as aplica a `projeto.repositorios`, no lugar). Devolve a frase que conta ao agente o que mudou, ou `null`. Consultada a
+   * cada retorno de ferramenta, no mesmo ponto do recado. Opcional: ponte antiga não tem.
+   */
+  fichaMudou?: () => string | null
+  /**
    * A ESTIMATIVA ao vivo do custo da condução deste turno (item 9 do
    * contrato — ver `custos.ts` para o porquê). `ponte-arquiteta.mjs` acumula
    * o `usage` de cada mensagem `assistant` do turno e devolve, aqui, o custo
@@ -1462,7 +1468,8 @@ export type OpcoesArquiteta = {
    * deu certo) para a ponte zerar a conta e a próxima atividade começar do zero. Opcional como o resto: ponte
    * antiga não passa e o número volta a ser o do processo inteiro.
    */
-  fecharContaDaConducao?: () => void
+  /** `slug` (17/11): a atividade que fechou; a ponte soma ao `atividade.json` arquivado dela o acerto do custo real que chega depois. */
+  fecharContaDaConducao?: (slug?: string) => void
   /**
    * O contexto desta sessão foi compactado e RESUMIU TUDO — item 3 do pedido
    * de 2026-09-10 (docs/PONTOS-FRACOS-ARQUITETA.md item 19).
@@ -3507,6 +3514,41 @@ export function renomearBranchDaAtividade(
     ok: true,
     mensagem: `branch da atividade renomeada: \`${anterior}\` → \`${nova}\`${feitos.length ? ` (também nos clones: ${feitos.map((f) => f.nome).join(', ')})` : ' (ainda não criada nos clones: nasce com o nome novo no ok do plano)'}.`
   }
+}
+
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): o pedido dizia "Ctrle7Api, na branch `feat/web-por-base`, só a documentação". Na primeira rodada a
+ * PO passou `partir_de: { Ctrle7Api: 'feat/web-por-base' }`; na segunda, não. A documentação do fim nasceu numa branch tirada da
+ * `homolog`, sem os 15 commits da `feat/web-por-base`, e os três documentos editados eram diferentes nas duas: conflito para depois.
+ *
+ * Diz, na abertura, as branches que o PEDIDO cita entre crases e que existem no remoto de um repositório que pode commitar, com commits
+ * fora da base dele, quando esse repositório ficou sem `partir_de`. Só olha as refs que o clone já tem (os clones acabaram de ser
+ * atualizados): sem rede. É aviso, não recusa: citar uma branch não é pedir para partir dela. Exportada para o lab.
+ */
+export function branchesDoPedidoSemPartirDe(opts: OpcoesArquiteta, historico: string, branchDaAtividade: string | undefined, ambiente: string | undefined, partirDe: Record<string, string>): string {
+  if (!ehMultiRepo(opts.projeto)) return ''
+  const citadas = new Set<string>()
+  for (const linha of linhasDoPedidoRecebido(historico)) for (const m of linha.matchAll(/`([^`\s]{2,100})`/g)) if (!validarNomeDeBranch(m[1])) citadas.add(m[1])
+  if (!citadas.size) return ''
+  const linhas: string[] = []
+  for (const repo of opts.projeto.repositorios ?? []) {
+    if (repo.somenteLeitura || partirDe[repo.nome]) continue
+    const base = baseDoRepositorio({ ambiente } as Atividade, repo)
+    if (!base) continue
+    for (const ref of citadas) {
+      if (ref === base || ref === branchDaAtividade?.trim()) continue
+      if (!git(repo.pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${ref}`]).ok) continue
+      const aFrente = git(repo.pasta, ['rev-list', '--count', `origin/${base}..refs/remotes/origin/${ref}`])
+      const quantos = aFrente.ok ? Number(aFrente.saida.trim()) || 0 : 0
+      if (quantos > 0) linhas.push(`- ${repo.nome}: \`${ref}\` existe no remoto com ${quantos} commit(s) fora da \`${base}\``)
+    }
+  }
+  if (!linhas.length) return ''
+  return (
+    `\n\n**O pedido cita branch que já existe no remoto, e o repositório ficou sem partir_de:**\n${linhas.join('\n')}\n` +
+    'Sem partir_de, a branch da atividade nesse repositório (inclusive a da documentação do fim) nasce da BASE, sem esse trabalho. Se o pedido quer que ela continue dali, ' +
+    'chame `assumir_atividade` com este slug e `partir_de: { <repositório>: "<branch>" }` agora, enquanto a atividade está na SPEC e sem branch. Se a branch só foi citada, siga.'
+  )
 }
 
 /**
@@ -7350,6 +7392,22 @@ function atividadeSemDiff(opts: OpcoesArquiteta, a: Atividade): boolean {
  * pelo ok dele (`mergeComGate`): nos de deploy autônomo a conclusão continua
  * sem gate, como ele decidiu.
  */
+/**
+ * 17/11 (noite, REIN, Ctrl-e acha o C7): o cartão de conclusão SEM merge só trazia o relato da Arquiteta, escrito antes de a documentação
+ * da base da verdade rodar: dizia "os três documentos ficaram de fora" quando já estavam commitados e publicados, numa branch da
+ * Ctrle7Api saída da `homolog` e não da `feat/web-por-base` que o pedido indicava. Sem merge, é neste cartão que o Jean fica sabendo
+ * onde cada coisa ficou: repositório, branch, de onde ela nasceu e os commits que tem a mais que a base. Pura. Exportada para o lab.
+ */
+export function blocoOndeFicouSemMerge(alvos: ReadonlyArray<{ nome: string; branch: string; base: string; commits: ReadonlyArray<string | { sha?: string; assunto?: string }> }>, partirDe?: Record<string, string>): string {
+  if (!alvos.length) return ''
+  const linhas = alvos.map((x) => {
+    const origem = partirDe?.[x.nome]
+    const assuntos = x.commits.slice(0, 3).map((c) => `"${(typeof c === 'string' ? c.replace(/^[0-9a-f]{7,40}\s+/, '') : String(c.assunto ?? '')).replace(/\s+/g, ' ').trim().slice(0, 90)}"`)
+    return `- ${x.nome}: branch \`${x.branch}\`, ${origem && origem !== x.base ? `nascida de \`${origem}\`` : `nascida da base \`${x.base}\``}, com ${x.commits.length} commit(s) à frente da \`${x.base}\`${assuntos.length ? `: ${assuntos.join('; ')}${x.commits.length > 3 ? '…' : ''}` : ''}`
+  })
+  return `\n\n**Onde ficou (sem merge):**\n${linhas.join('\n')}`
+}
+
 async function okDaConclusaoSemMerge(
   opts: OpcoesArquiteta,
   a: Atividade,
@@ -7371,7 +7429,7 @@ async function okDaConclusaoSemMerge(
   if (resposta.aprovado !== true) {
     return {
       ok: false,
-      mensagem: `O Jean NÃO aprovou a conclusão. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta. Faça o que ele pediu (conferir de novo, completar o relato, rodar o que faltou) e chame concluir_atividade outra vez.`
+      mensagem: `O Jean NÃO aprovou a conclusão. O que ele respondeu:\n\n${resposta.texto}\n\nA atividade continua aberta. Faça o que ele pediu (conferir de novo, completar o relato, rodar o que faltou) e chame concluir_atividade outra vez. Se o que ele escreveu é uma NOTA (algo a registrar ou a levar no resultado), registre e chame de novo do mesmo jeito, com o mesmo \`sem_producao_motivo\` quando houve um: a nota não desfaz o sem merge. Só chame SEM o motivo se ele escreveu que quer o merge agora: aí o cartão de merge abre.`
     }
   }
   const comentario = resposta.texto.trim() && resposta.texto.trim() !== 'Aprovado pela tela.' ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''
@@ -7593,13 +7651,20 @@ export function pedidoDoJeanDeConcluirSemMerge(
   a: Pick<Atividade, 'comentariosDoJean' | 'perguntasRespondidas'> | null | undefined,
   /**
    * 17/11: a frase do PEDIDO da atividade que diz que o merge não acontece (`semMergeDitoNoPedido`). É a mais antiga de todas: o que ele
-   * escreveu depois sobre merge vale mais. E deixa de valer sozinha quando ele já comentou o cartão de CONCLUSÃO: recusar a conclusão sem
-   * merge sem escrever "merge" voltaria ao mesmo cartão para sempre.
+   * escreveu depois sobre merge vale mais.
+   *
+   * 17/11 (noite, REIN, Ctrl-e acha o C7): a frase deixava de valer assim que ele comentava o cartão de CONCLUSÃO (para a recusa da
+   * conclusão sem merge não voltar ao mesmo cartão para sempre). O Jean pôs ali uma NOTA para a fase seguinte, sem a palavra "merge":
+   * o `sem_producao_motivo` passou a ser recusado, a plataforma mandou abrir o cartão de merge que o pedido dizia para não abrir (duas
+   * vezes; uma chegou a ele) e o `concluir_atividade` foi recusado seis vezes. Agora a frase CONTINUA autorizando a conclusão sem merge
+   * depois do comentário; o que muda é que ela deixa de OBRIGAR (`depoisDeComentarAConclusao`): a Arquiteta, que leu o que ele escreveu,
+   * escolhe entre concluir sem merge de novo (era uma nota) e abrir o cartão de merge (ele mudou de ideia). É isso que desfaz o laço.
    */
   noPedido?: string | null
-): { origem: string; texto: string } | null {
+): { origem: string; texto: string; depoisDeComentarAConclusao?: boolean } | null {
   const falaDeMerge = (t: string): boolean => /merge/i.test(t)
-  const pedidoVale = !!noPedido?.trim() && !(a?.comentariosDoJean ?? []).some((c) => c.gate === 'gate-conclusao')
+  const pedidoVale = !!noPedido?.trim()
+  const comentouAConclusao = (a?.comentariosDoJean ?? []).some((c) => c.gate === 'gate-conclusao')
   // Respostas primeiro, comentários depois: com a mesma hora (o comentário de uma resposta nasce junto dela) o empate fica com o comentário.
   const itens = [
     ...(pedidoVale ? [{ em: '', origem: 'pedido', texto: (noPedido as string).trim() }] : []),
@@ -7609,7 +7674,8 @@ export function pedidoDoJeanDeConcluirSemMerge(
   // Ordem estável pela hora; sem hora legível, vale a ordem em que vieram.
   const ultimo = itens.map((x, ordem) => ({ x, ordem })).sort((p, q) => (p.x.em < q.x.em ? -1 : p.x.em > q.x.em ? 1 : p.ordem - q.ordem)).at(-1)?.x
   // A frase do pedido já passou pela regra estreita de `semMergeDitoNoPedido`; as outras passam pela dos comentários.
-  return ultimo && (ultimo.origem === 'pedido' || pedidoDeConcluirSemMerge(ultimo.texto)) ? { origem: ultimo.origem, texto: ultimo.texto } : null
+  if (!ultimo || !(ultimo.origem === 'pedido' || pedidoDeConcluirSemMerge(ultimo.texto))) return null
+  return { origem: ultimo.origem, texto: ultimo.texto, ...(ultimo.origem === 'pedido' && comentouAConclusao ? { depoisDeComentarAConclusao: true } : {}) }
 }
 
 /**
@@ -7659,9 +7725,11 @@ export function recusaDoCartaoDeMergeContraOPedido(
   commitsAMergear: number,
   mergeRecusadoEm: string | undefined,
   rodadaDeTeste: boolean,
-  pedidoDoJean: { origem: string; texto: string } | null
+  pedidoDoJean: { origem: string; texto: string; depoisDeComentarAConclusao?: boolean } | null
 ): string | null {
-  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm || pedidoDoJean?.origem !== 'pedido') return null
+  // Depois de o Jean comentar o cartão de conclusão, o pedido não obriga mais: se a Arquiteta chama sem o motivo, é porque leu no
+  // comentário que ele quer o merge, e o cartão de merge abre (a decisão continua sendo o clique dele).
+  if (rodadaDeTeste || !commitsAMergear || mergeRecusadoEm || pedidoDoJean?.origem !== 'pedido' || pedidoDoJean.depoisDeComentarAConclusao) return null
   return (
     `concluir_atividade recusado antes de medir a suíte e montar o cartão de merge: no pedido desta atividade o Jean escreveu que este merge não acontece agora ("${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"). ` +
     'Chame de novo com `sem_producao_motivo` (o motivo, nas palavras dele): o cartão que vai a ele é o de conclusão sem merge, e a branch fica publicada. ' +
@@ -7930,7 +7998,7 @@ function recusaBarataAntesDeGastar(opts: OpcoesArquiteta, atividades: AtividadeS
   const ativa = atividades.obterAtiva() ?? a
   const pedidoDoJean = pedidoDoJeanDeConcluirSemMerge(ativa, semMergeNoPedidoDaAtividade(a.pasta))
   // 17/11: sem motivo, só há o que recusar quando o PEDIDO diz que o merge não acontece (o plano de merge só é lido nesse caso).
-  if (!semProducaoMotivo?.trim() && pedidoDoJean?.origem !== 'pedido') return null
+  if (!semProducaoMotivo?.trim() && (pedidoDoJean?.origem !== 'pedido' || pedidoDoJean.depoisDeComentarAConclusao)) return null
   const plano = planoDeMerge(opts, a)
   if (!plano.ok) return null
   const mergeRecusadoEm = ativa.mergeRecusadoEm ?? a.mergeRecusadoEm
@@ -7990,7 +8058,7 @@ async function mergeComOkDoJean(
       `\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: ${motivo}${citacao}`,
       `não haverá merge: ${motivo}${doTextoDoJean ? ` — o sem merge veio de você (${pedidoDoJean.origem}: "${truncarNaFrase(pedidoDoJean.texto.replace(/\s+/g, ' ').trim(), 240)}"), não de uma decisão minha` : ''}`,
       'sem merge',
-      blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada)
+      blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada) + blocoOndeFicouSemMerge(plano.ok ? plano.alvos : [], a.partirDe)
     )
   }
   if (!plano.ok) return plano
@@ -9272,6 +9340,19 @@ export function criarFerramentasArquiteta(
         // sem isso, o Jean escreve e nunca sabe se ela leu.
         opts.emitir({ event: 'recado-entregue', texto: recado })
       }
+    }
+
+    // 17/11 (noite): a ficha que o Jean salvou no meio da atividade (ver `fichaMudou` em `OpcoesArquiteta`). Vale para recusa também:
+    // a regra nova já está aplicada, e a chamada seguinte precisa saber.
+    let ficha: string | null = null
+    try {
+      ficha = opts.fichaMudou?.() ?? null
+    } catch {
+      ficha = null
+    }
+    if (ficha) {
+      const ultimo = r.content[r.content.length - 1]
+      if (ultimo) ultimo.text = `${ultimo.text}\n\n---\n\n🔧 ${ficha}`
     }
 
     // O reforço do item 3 (ver o comentário de `contextoFoiPodado` em
@@ -10845,6 +10926,13 @@ export function criarFerramentasArquiteta(
           atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           atividades.gravarPartirDe({ ...continuada.mapa, ...partirDe.mapa })
           let mensagem = r.mensagem + continuada.nota
+          // 17/11 (noite): a branch que o pedido cita e existe no remoto de um repositório sem partir_de (ver `branchesDoPedidoSemPartirDe`).
+          try {
+            const pastaDaNova = atividades.obterAtiva()?.pasta
+            if (pastaDaNova) mensagem += branchesDoPedidoSemPartirDe(opts, readFileSync(join(pastaDaNova, 'historico.md'), 'utf8'), branch, ambiente, { ...continuada.mapa, ...partirDe.mapa })
+          } catch {
+            // sem histórico ainda: sem aviso
+          }
           // G30 §3: a sessão nasceu como rodada de teste (o `pedido.json` trouxe `teste`) — a marca vai para a atividade AGORA, na
           // abertura, e o slug ganha `-teste-N`. É a ponte quem lê a marca do disco depois (dublê, instantâneos, fim sem merge).
           mensagem += blocoDaMarcaDeTeste(opts, atividades)
@@ -11473,7 +11561,12 @@ export function criarFerramentasArquiteta(
         }
       ),
 
-      tool('escrever_spec', DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, async (args) => resposta(escreverSpecEstruturada(agentes, args))),
+      tool('escrever_spec', DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, async (args) => {
+        const r = escreverSpecEstruturada(agentes, args)
+        // 17/11 (noite): o escopo que cita arquivo fora do "escrita só em" de um repositório é dito já aqui, à PO (o cartão diz ao Jean).
+        const aviso = r.ok ? avisoDoEscopoForaDaEscrita(escopoForaDaEscrita((args as { dentro?: string[] }).dentro ?? [], opts.projeto.repositorios ?? [], existsSync), 'agente') : ''
+        return resposta(aviso ? { ...r, texto: `${r.texto}\n\n${aviso}` } : r)
+      }),
 
       tool(
         'aprovar_spec',
@@ -13694,9 +13787,15 @@ ${resp.resultado}`
           const { ctx, resumo } = contextoDoEnvelopeParaOPapel(opts, atividades, papel, repo, comando)
           const decisao = decidir(nomeDaFerramenta, entrada, ctx)
           const o_que = comando?.trim() ? `o comando \`${comando}\`` : `${nomeDaFerramenta} em \`${caminho}\``
+          // 17/11 (noite): a recusa que vem da regra "escrita só em" do repositório é da FICHA do projeto, que só o Jean muda. Antes a
+          // Arquiteta pedia a mudança sem saber que a sessão não a enxergava; agora a sessão relê (`fichaMudou`), e o retorno diz o caminho.
+          const daFicha =
+            decisao.acao === 'estacionar' && /só se escreve em/.test(String(decisao.motivo))
+              ? '\nEsta regra é da ficha do projeto ("escrita só em", em Configuração → Integrações → Repositórios), e só o Jean a muda. Se a atividade PRECISA escrever ali, pergunte a ele (`perguntar_ao_jean`) dizendo o caminho exato a incluir (pode ser a pasta ou o arquivo). Quando ele salvar, a regra nova chega a esta sessão no retorno da ferramenta seguinte (o aviso "🔧 A ficha do projeto mudou agora"): simule de novo antes de gravar o plano. Não cancele a atividade por isso.'
+              : ''
           const veredito =
             decisao.acao === 'estacionar'
-              ? `**estacionar** — a ferramenta seria NEGADA nesta sessão. Motivo: ${decisao.motivo}.\nEscreva o plano sem depender disso: outro caminho, outra fase (a de documentação escreve na .IA), ou o passo é do Jean.`
+              ? `**estacionar** — a ferramenta seria NEGADA nesta sessão. Motivo: ${decisao.motivo}.\nEscreva o plano sem depender disso: outro caminho, outra fase (a de documentação escreve na .IA), ou o passo é do Jean.${daFicha}`
               : decisao.acao === 'liberar-com-copia'
                 ? `**liberar-com-copia** — passa, e a lixeira guarda antes: ${decisao.caminhos.join(', ')}.`
                 : '**liberar** — passa.'
@@ -14887,7 +14986,7 @@ ${resp.resultado}`
             return erro(r.mensagem)
           }
           // Fechou de verdade: o que a condução gastou até aqui ficou nesta atividade; a próxima começa do zero.
-          opts.fecharContaDaConducao?.()
+          opts.fecharContaDaConducao?.(a?.slug)
           await derrubarVpnDaAtividade(opts)
           // 08/11: a sessão de login das provas de tela morre com a atividade.
           if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home)
@@ -15073,7 +15172,7 @@ ${resp.resultado}`
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           await derrubarVpnDaAtividade(opts)
-          opts.fecharContaDaConducao?.() // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
+          opts.fecharContaDaConducao?.(a?.slug) // mesmo recorte de `concluir_atividade`: o gasto até aqui é desta atividade
           if (a) apagarSessoesDeTela(opts.projeto.apelido, basename(a.pasta), opts.home) // 08/11: a sessão de login das provas morre com a atividade
           // Cancelar também devolve os clones à base (25/10): a atividade cancelada deixava o clone na branch dela, e a
           // seguinte lia a branch errada. Clone sujo (o trabalho inacabado da própria atividade) não é tocado, só dito.
