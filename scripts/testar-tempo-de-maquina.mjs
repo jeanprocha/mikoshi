@@ -123,5 +123,36 @@ console.log('\n(C5) ambiente e preview só quando alguém vai usar')
   ok('C5.13: sem spec.json legível (dado faltando) usa, como hoje', A.ambienteDaAtividadeTemQuemUse(opts, nova('sem-spec', [fase()], null)).usa === true)
 }
 
+console.log('\n(C4) suíte cortada no teto não vira veredito')
+{
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-da-arvore.mjs')
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
+  const TETO = 1_200_000
+  const cortada = '  PASS  Tests\\Feature\\AFeatureTest\n  FAILED  Tests\\Feature\\OsFiltroPorAtividadeTest > it recorta como o relatório\n  ✓ it x 5.1s'
+  const cheia = cortada + '\n\n  Tests:    1 failed, 1551 passed (10347 assertions)\n  Duration: 819.41s'
+  const c = SA.camposDoVeredito(cortada, true, TETO)
+  ok('C4.1: saída cortada: semVeredito, teto em minutos, vermelhos e falharam vazios, lista parcial só como informação', c.semVeredito === true && c.tetoMin === 20 && c.vermelhos.length === 0 && c.falharam === null && c.vermelhosParciais?.length === 1 && /OsFiltroPorAtividadeTest/.test(c.vermelhosParciais[0]), JSON.stringify(c))
+  const v = SA.camposDoVeredito(cheia, false, TETO)
+  ok('C4.2: saída completa e vermelha: como hoje (vermelhos e falharam, sem marca)', v.vermelhos.some((n) => /OsFiltroPorAtividadeTest/.test(n)) && v.falharam === 1 && !('semVeredito' in v) && !('vermelhosParciais' in v), JSON.stringify(v))
+  ok('C4.3: o corte sem nenhum vermelho reconhecido também é sem veredito (sem lista parcial)', SA.camposDoVeredito('só texto', true, TETO).semVeredito === true && !('vermelhosParciais' in SA.camposDoVeredito('só texto', true, TETO)))
+  // A suíte da árvore repassa o corte do processo (`estourou` do executarBruto) como `cortadaNoTeto`.
+  const suite = SA.criarSuiteDaArvore({ hash: () => null, executar: async () => ({ saida: cortada, codigo: 1, estourou: true }) })
+  const m = await suite.rodar('a', '/p', 'cmd')
+  const suiteOk = SA.criarSuiteDaArvore({ hash: () => null, executar: async () => ({ saida: cheia, codigo: 1 }) })
+  const m2 = await suiteOk.rodar('a', '/p', 'cmd')
+  ok('C4.4: processo morto no teto → cortadaNoTeto; terminou sozinha → sem a marca', m.cortadaNoTeto === true && !('cortadaNoTeto' in m2))
+  // O texto que a Arquiteta lê (nota do review) e o cartão.
+  const medCortada = { repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 1200296, resumo: '…', ...c }
+  const nota = FE.notaDasSuitesInteiras([medCortada])
+  ok('C4.5: a nota diz "sem veredito (cortada no teto de 20 min)" e NÃO lista o vermelho como resultado nem pede correção', /sem veredito \(cortada no teto de 20 min/.test(nota) && /NÃO é resultado/.test(nota) && !/saiu 1/.test(nota) && !/vermelhos pelo nome/.test(nota) && !/falha NOVA que o review não citou/.test(nota), nota)
+  const notaVermelha = FE.notaDasSuitesInteiras([{ repositorio: 'Ctrle7Api', comando: 'php artisan test', codigo: 1, ms: 819000, resumo: '…', ...v }])
+  ok('C4.6: suíte vermelha completa: a nota é a de hoje (saiu 1, vermelhos pelo nome, pede comparar com a base)', /saiu 1/.test(notaVermelha) && /vermelhos pelo nome/.test(notaVermelha) && /falha NOVA/.test(notaVermelha) && !/sem veredito/.test(notaVermelha))
+  const base = { repositorio: 'Ctrle7Api', comando: 'c', codigo: 1, ms: 1, resumo: '' }
+  const ativ = { suitesMedidas: [{ ...base, em: '2026-11-16T23:25:00.000Z', ...c }] }
+  ok('C4.7: o cartão do merge não reaproveita medida cortada (mede de novo), a menos que o Jean tenha aceitado seguir assim', FE.suiteJaMedida(ativ, 'Ctrle7Api', '2026-11-16T23:00:00.000Z') === null && FE.suiteJaMedida({ suitesMedidas: [{ ...ativ.suitesMedidas[0], aceitaPeloJean: 'sigam' }] }, 'Ctrle7Api', '2026-11-16T23:00:00.000Z') !== null)
+  const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C4.8: a fiação: os 3 pontos que gravam a medida usam camposDoVeredito e o merge tem o texto próprio "NÃO tem veredito"', (fonte.match(/camposDoVeredito\(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS\)/g) ?? []).length === 3 && fonte.includes('NÃO tem veredito, nem verde nem vermelho'))
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)

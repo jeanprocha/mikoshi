@@ -220,7 +220,8 @@ import {
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
 import { campoDaCarga } from './cargaDaMaquina'
-import { quantosFalharam, soTempoEsgotado, vermelhosAceitos, vermelhosDaSaida, vermelhosJaConhecidos } from './vermelhosDaSuite'
+import { camposDoVeredito } from './suiteDaArvore'
+import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
@@ -7223,6 +7224,7 @@ function temSuiteNoRepositorio(opts: OpcoesArquiteta, atividades: AtividadeServi
 /** 15/11 (rodada 2 da REIN, item 3): a suíte inteira não roda duas vezes na mesma árvore da mesma atividade (ver `suiteDaArvore.ts`). */
 // 16/11 (rodada 10, item 3): uma suíte inteira por vez neste processo, e a que falha só por tempo esgotado roda mais uma vez.
 const SUITE_DA_ARVORE = criarSuiteDaArvore({ hash: (pasta) => hashDaArvoreDeTrabalho(pasta), executar: (pasta, comando) => executarBruto(pasta, comando, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), soTempoEsgotado })
+// 16/11: `executarBruto` devolve `estourou` quando o teto matou o processo; a suíte da árvore o repassa como `cortadaNoTeto` (a saída parcial não é veredito: `camposDoVeredito`).
 const rodarSuiteDaArvore = (slug: string, pasta: string, comando: string) => SUITE_DA_ARVORE.rodar(slug, pasta, comando)
 
 /** As suítes adiantadas na entrega à QA, por atividade: o merge espera por elas antes de decidir se precisa rodar de novo. */
@@ -7243,13 +7245,13 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
     if (!comando) continue
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, adiantadaNaQa: true, ...campoDaCarga() })
     const p = rodarSuiteDaArvore(a.slug, pasta, comando)
-      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado }) => {
+      .then(({ saida, codigo, ms, iniciadaEm, compartilhada, repetidaPorTempoEsgotado, cortadaNoTeto }) => {
         if (atividades.obterAtiva()?.slug !== a.slug) return
         // Medida compartilhada: quem a rodou já a registrou (a mesma hora de início); registrar de novo só duplicaria.
         const jaRegistrada = (atividades.obterAtiva()?.suitesMedidas ?? []).some((m) => m.repositorio === nome && m.em === iniciadaEm)
         if (compartilhada && jaRegistrada) return
-        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...campoDaCarga(), ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo: saida.split('\n').slice(-20).join('\n'), iniciadaEm, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+        opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       })
       .catch(() => undefined)
     SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
@@ -7278,18 +7280,17 @@ function iniciarSuitesInteiras(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade
-): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[] }>> {
+): Array<Promise<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos: string[]; falharam: number | null; repetidaPorTempoEsgotado?: string[]; semVeredito?: true; tetoMin?: number; vermelhosParciais?: string[] }>> {
   return reposDaSuiteEmParaleloAoReview(opts, atividades, a).flatMap(({ nome, comando, pasta }) => {
     opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, emParaleloAoReview: true, ...campoDaCarga() })
     return [
-      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms, repetidaPorTempoEsgotado }) => ({
+      rodarSuiteDaArvore(a.slug, pasta, comando).then(({ saida, codigo, ms, repetidaPorTempoEsgotado, cortadaNoTeto }) => ({
         repositorio: nome,
         comando,
         codigo,
         ms,
         resumo: saida.split('\n').slice(-20).join('\n'),
-        vermelhos: vermelhosDaSaida(saida),
-        falharam: quantosFalharam(saida),
+        ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS),
         ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {})
       }))
     ]
@@ -7379,10 +7380,10 @@ async function mergeComOkDoJean(
     const reaproveitada = !!medida
     if (!medida) {
       opts.emitir({ event: 'suite-medida-inicio', repositorio: nome, comando, ...campoDaCarga() })
-      const { saida, codigo, ms, repetidaPorTempoEsgotado } = await rodarSuiteDaArvore(a.slug, pasta, comando)
+      const { saida, codigo, ms, repetidaPorTempoEsgotado, cortadaNoTeto } = await rodarSuiteDaArvore(a.slug, pasta, comando)
       const resumo = saida.split('\n').slice(-20).join('\n')
-      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, vermelhos: vermelhosDaSaida(saida), falharam: quantosFalharam(saida), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
-      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      atividades.registrarSuiteMedida({ repositorio: nome, comando, codigo, ms, resumo, ...camposDoVeredito(saida, cortadaNoTeto, TEMPO_DA_SUITE_NO_FECHAMENTO_MS), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
+      opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       medida = (atividades.obterAtiva()?.suitesMedidas ?? []).slice(-1)[0] ?? { repositorio: nome, comando, codigo, ms, resumo, em: new Date().toISOString() }
     }
     if (medida.codigo === 0 || medida.aceitaPeloJean) continue
@@ -7406,6 +7407,16 @@ async function mergeComOkDoJean(
       return {
         ok: false,
         mensagem: `Antes do cartão de merge: "suite_vermelha_aceita" não bate com nenhuma resposta do Jean dada DEPOIS da medida das ${hora}Z de ${nome || 'o projeto'}. Cite as palavras da resposta dele (o rótulo da opção que ele escolheu basta); sem resposta, pergunte com perguntar_ao_jean. A atividade continua aberta.`
+      }
+    }
+    // 16/11: suíte cortada no teto não é vermelha: o texto diz "sem veredito" e não lista o vermelho parcial como resultado.
+    if (medida.semVeredito) {
+      return {
+        ok: false,
+        mensagem:
+          `Antes do cartão de merge: a suíte de ${nome || 'o projeto'} (\`${comando}\`) não terminou: foi cortada no teto de ${medida.tetoMin ?? Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000)} min (às ${hora}Z) e NÃO tem veredito, nem verde nem vermelho.` +
+          `${medida.vermelhosParciais?.length ? ` A saída incompleta citou ${medida.vermelhosParciais.slice(0, 5).join('; ')}, mas isso não é resultado.` : ''}\n\n` +
+          'Não é falha de código e não vira fase de correção. Sem verde não há prova de que a suíte passa: diga ao Jean (perguntar_ao_jean) que a suíte passou do teto e peça o ok para seguir sem ela; com a resposta dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras dela. Se o código mudar depois, a plataforma mede de novo. A atividade continua aberta.'
       }
     }
     return {
@@ -12419,7 +12430,7 @@ ${resp.resultado}`
             const medidasInteiras = await Promise.all(suitesInteiras)
             for (const m of medidasInteiras) {
               atividades.registrarSuiteMedida(m)
-              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...campoDaCarga(), ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
+              opts.emitir({ event: 'suite-medida', repositorio: m.repositorio, comando: m.comando, codigo: m.codigo, ms: m.ms, emParaleloAoReview: true, ...campoDaCarga(), ...(m.semVeredito ? { semVeredito: true, tetoMin: m.tetoMin } : {}), ...(m.repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado: m.repetidaPorTempoEsgotado } : {}) })
             }
             const notaDasInteiras = notaDasSuitesInteiras(medidasInteiras)
             if (semVeredito) {

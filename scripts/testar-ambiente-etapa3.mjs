@@ -693,7 +693,7 @@ console.log('\n(11) rodada 2 da REIN (15/11): pré-aquecer no ok do plano, suít
   const quebra = SA.criarSuiteDaArvore({ hash: () => 'h', executar: async () => { throw new Error('boom') } })
   await quebra.rodar('a', '/r', 'x').catch(() => { falhou = true })
   ok('execução que lança não deixa a suíte presa como "em curso"', falhou && quebra.emAndamento() === 0)
-  ok('a fiação: adiantar na QA, o review em paralelo e o fechamento passam todos por rodarSuiteDaArvore', (arq.match(/rodarSuiteDaArvore\(/g) ?? []).length >= 3 && /iniciarSuitesInteiras[\s\S]{0,2500}rodarSuiteDaArvore\(/.test(arq) && /adiantarSuitesVelhas[\s\S]{0,2500}rodarSuiteDaArvore\(/.test(arq) && /const \{ saida, codigo, ms(?:, repetidaPorTempoEsgotado)? \} = await rodarSuiteDaArvore\(/.test(arq))
+  ok('a fiação: adiantar na QA, o review em paralelo e o fechamento passam todos por rodarSuiteDaArvore', (arq.match(/rodarSuiteDaArvore\(/g) ?? []).length >= 3 && /iniciarSuitesInteiras[\s\S]{0,2500}rodarSuiteDaArvore\(/.test(arq) && /adiantarSuitesVelhas[\s\S]{0,2500}rodarSuiteDaArvore\(/.test(arq) && /const \{ saida, codigo, ms(?:, repetidaPorTempoEsgotado)?(?:, cortadaNoTeto)? \} = await rodarSuiteDaArvore\(/.test(arq))
 
   // item 4a: o link do preview no cartão sai relativo quando a origem é a padrão local
   ok('link do cartão com a origem padrão local: relativo (/preview/<slug>/entrada/)', PV.urlDoPreviewParaOCartao('http://127.0.0.1:47840/preview/rein-x/entrada/') === '/preview/rein-x/entrada/' && PV.urlDoPreviewParaOCartao('http://127.0.0.1:47840/preview/rein-x/') === '/preview/rein-x/')

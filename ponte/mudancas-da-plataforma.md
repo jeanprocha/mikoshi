@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-16 23:17
+Suíte inteira: a que o teto de 20 min matou NÃO tem mais veredito: a nota do review e o cartão dizem "sem veredito (cortada no teto de N min)", sem listar vermelho parcial como resultado nem pedir fase de correção. O merge não reaproveita essa medida (mede de novo); sem verde, quem decide seguir é o Jean.
+
 ## 2026-11-16 23:15
 Ambiente e preview: atividade só de repositório sem tela (QA dispensada, nenhum critério `tela`/`api`, nenhuma fase no repositório do preview nem com `ensaio:`/`depois:`) não pré-aquece, não reinicia ambiente nas fases ok e o cartão do merge sai na hora com "Preview: sem ambiente: …" e o motivo, sem esperar subida.
 

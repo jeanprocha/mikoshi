@@ -432,23 +432,36 @@ export function contratoNovoNoDiff(diff: string): string[] {
 }
 
 /** A nota que acompanha o veredito do review final com a suíte inteira medida em paralelo. */
-export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[]; repetidaPorTempoEsgotado?: readonly string[] }>): string {
+export function notaDasSuitesInteiras(medidas: ReadonlyArray<{ repositorio: string; comando: string; codigo: number; ms: number; resumo: string; vermelhos?: readonly string[]; repetidaPorTempoEsgotado?: readonly string[]; semVeredito?: boolean; tetoMin?: number; vermelhosParciais?: readonly string[] }>): string {
   if (!medidas.length) return ''
   // 16/11 (rodada 10, item 3): a suíte repetida uma vez por tempo esgotado diz isso, com os nomes: a Arquiteta não a trata como vermelho de código.
   const repetida = (m: { repetidaPorTempoEsgotado?: readonly string[] }): string =>
     m.repetidaPorTempoEsgotado?.length ? ` — repetida uma vez por tempo esgotado (na primeira estouraram: ${m.repetidaPorTempoEsgotado.slice(0, 8).map((v) => `\`${v}\``).join(', ')}); vale a segunda rodada` : ''
   const linhas = medidas.map((m) =>
-    m.codigo === 0
+    m.semVeredito
+      ? textoSemVeredito(m)
+      : m.codigo === 0
       ? `- ${m.repositorio || 'o projeto'}: verde (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}.`
       : `- ${m.repositorio || 'o projeto'}: saiu ${m.codigo} (\`${m.comando.slice(-80)}\`, ${Math.round(m.ms / 1000)} s)${repetida(m)}${m.vermelhos?.length ? `; vermelhos pelo nome: ${m.vermelhos.slice(0, 20).map((v) => `\`${v}\``).join(', ')}` : ''}:\n\n\`\`\`\n${m.resumo.slice(-1200)}\n\`\`\``
   )
-  const vermelha = medidas.some((m) => m.codigo !== 0)
+  const vermelha = medidas.some((m) => m.codigo !== 0 && !m.semVeredito)
+  const cortada = medidas.some((m) => m.semVeredito)
   return (
     `\n\n**Suíte INTEIRA, medida pela plataforma em paralelo a este review** (vale tenha o revisor rodado a suíte ou não: não depende da linha "Suíte: …" dele; "Suíte: não rodada" é o esperado, não abra fase de medição — a plataforma mede de novo depois das fases de correção):\n${linhas.join('\n')}` +
     (vermelha
       ? '\n\nCompare com a linha de base e com as pendências: falha NOVA que o review não citou entra NESTA rodada de correção, como um achado [corrige]; o vermelho que já existia (pendência registrada) não pede fase — no merge ele vai ao Jean como sempre.'
-      : '')
+      : '') +
+    (cortada ? '\n\nSuíte cortada no teto NÃO é vermelho nem verde: não abra fase de correção por ela. O cartão do merge a mede de novo se o código mudar; sem veredito no merge, a decisão é do Jean.' : '')
   )
+}
+
+/**
+ * 16/11 (atividade só da Api): a suíte morta no teto de 20 min gravava `codigo: 1` e um vermelho tirado da saída incompleta, e os textos a liam como
+ * resultado. A linha diz "sem veredito" e a lista parcial aparece como o que é: o que a saída mostrou antes do corte.
+ */
+export function textoSemVeredito(m: { repositorio?: string; comando: string; ms: number; tetoMin?: number; vermelhosParciais?: readonly string[] }): string {
+  const parcial = m.vermelhosParciais?.length ? ` A saída incompleta citou ${m.vermelhosParciais.slice(0, 5).map((v) => `\`${v}\``).join(', ')}, mas isso NÃO é resultado: o corte veio antes do fim.` : ''
+  return `- ${m.repositorio || 'o projeto'}: sem veredito (cortada no teto de ${m.tetoMin ?? Math.round(m.ms / 60_000)} min, \`${m.comando.slice(-80)}\`): a suíte não terminou, não há verde nem vermelho.${parcial}`
 }
 
 type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]
@@ -458,7 +471,8 @@ type SuiteMedida = NonNullable<Atividade['suitesMedidas']>[number]
  * `concluir_atividade` não roda a suíte de novo — foram três rodadas de 4m36 com o mesmo vermelho que já existia, sem nada mudar no código.
  */
 export function suiteJaMedida(a: Pick<Atividade, 'suitesMedidas'>, repo: string, desde: string): SuiteMedida | null {
-  const depois = (a.suitesMedidas ?? []).filter((s) => s.repositorio === repo && s.em >= desde)
+  // 16/11: a medida cortada no teto não vale como medida (sem veredito) a menos que o Jean tenha aceitado seguir assim; sem isto o cartão do merge a reaproveitaria.
+  const depois = (a.suitesMedidas ?? []).filter((s) => s.repositorio === repo && s.em >= desde && (!s.semVeredito || !!s.aceitaPeloJean))
   return depois.length ? (depois[depois.length - 1] as SuiteMedida) : null
 }
 
