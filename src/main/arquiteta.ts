@@ -51,6 +51,8 @@ import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // (só leitura) da VPN do projeto.
 import { criarSuiteDaArvore } from './suiteDaArvore'
 import { liberarConteiner, prepararComandoComCidfile, type OpcoesDaLiberacao } from './conteinerDoComando'
+import { varrerSobrasDaAtividade, varrerSobrasNaAbertura } from './varreduraDeSobras'
+export { varrerSobrasDoProjeto } from './varreduraDeSobras' // a prova na VPS chama pelo bundle, com `simular: true`
 import { areaCortadaNoRegistro, lembrarMedidasDaVerificacao, medidasDoProjeto } from './medidasDaVerificacao'
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
@@ -10398,6 +10400,7 @@ export function criarFerramentasArquiteta(
           // Bloco 6: o `partir_de` é conferido (e a ref buscada) ANTES de abrir qualquer coisa — ref que não existe recusa limpo.
           const partirDe = validarPartirDe(opts, partir_de)
           if (!partirDe.ok) return erro(partirDe.mensagem)
+          await varrerSobrasNaAbertura(opts, atividades.obterAtiva()) // 17/11: sobra da atividade anterior, antes de qualquer comando desta
           const r = atividades.iniciar(
             titulo,
             objetivo,
@@ -14397,6 +14400,7 @@ ${resp.resultado}`
           // Fechou: o preview que a Arquiteta subiu durante as fases (`subir_preview`) cai ANTES de a pasta ir para o backlog,
           // porque é nela que mora o `preview.json` com o pid. O do gate do merge já caiu quando o Jean respondeu.
           if (a) await fecharAmbienteDaAtividade(opts, a.pasta)
+          if (a) await varrerSobrasDaAtividade(opts, a, 'conclusao') // 17/11: contêiner de teste e processo esquecidos (varreduraDeSobras.ts)
 
           // O que o fechamento deixa para o documentador de fundo (a mesma gravação da rodada de teste, que recusa antes de chegar aqui).
           if (a) gravarParaDocumentar(opts, a, para_documentar)
@@ -14599,6 +14603,7 @@ ${resp.resultado}`
           }
           // Cancelar também derruba o preview de `subir_preview`, antes de a pasta mudar de lugar (o pid mora nela).
           if (a) await fecharAmbienteDaAtividade(opts, a.pasta)
+          if (a) await varrerSobrasDaAtividade(opts, a, 'cancelamento') // 17/11: idem concluir_atividade
           const r = atividades.cancelar(motivo)
           if (!r.ok) return erro(r.mensagem)
           await derrubarVpnDaAtividade(opts)
