@@ -114,15 +114,19 @@ export function problemasDeProvaExecutada(
 // Critério de documentação sem fase: só se alguém escreve o documento no fechamento
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** O passo da base da verdade roda neste projeto? (`roda`) e, se não, por quê (`motivo`, uma oração para a recusa). */
-export type PassoDaVerdade = { roda: boolean; motivo: string }
+/**
+ * O passo da base da verdade roda neste projeto? (`roda`) e, se não, por quê (`motivo`, uma oração para a recusa).
+ * `existe` (17/11): o caminho relativo existe no repositório-dono da base da verdade? Serve para reconhecer o documento que o critério cita
+ * SEM o `docs/` na frente (ver `documentosDoCriterio`).
+ */
+export type PassoDaVerdade = { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean }
 
 /**
  * Os documentos que o texto de um critério cita, e se o passo da base da verdade os escreve. `escreve: null` = o texto não cita nenhum documento
  * que se reconheça (o critério só diz "documentar"): não dá para saber quem o escreve. "Base da verdade" e "catálogo" sem caminho valem como `docs/`
  * (é onde o passo escreve); `CLAUDE.md`, `AGENTS.md` e `.IA` são da base de conhecimento, que o passo não escreve.
  */
-export function documentosDoCriterio(texto: string): { citados: string[]; escreve: boolean | null } {
+export function documentosDoCriterio(texto: string, existe?: (caminhoRelativo: string) => boolean): { citados: string[]; escreve: boolean | null } {
   const t = String(texto ?? '')
   const citados: string[] = []
   const por = (c: string): void => { if (!citados.some((x) => x.toLowerCase() === c.toLowerCase())) citados.push(c) }
@@ -132,8 +136,13 @@ export function documentosDoCriterio(texto: string): { citados: string[]; escrev
   if (/(?<![\w/])\.IA\b/.test(t)) por('.IA')
   if (/\bADR\b/.test(t) || /\bbase da verdade\b|\bcat[aá]logo\b/i.test(t)) { if (!citados.length) por('docs/') }
   if (!citados.length) return { citados, escreve: null }
+  // 17/11 (noite, REIN, Api guarda a resposta do Auth): o critério citava "`infra/ambientes.md`, `arquitetura/contrato-da-api.md`", os
+  // documentos da base da verdade SEM o `docs/` na frente. Lidos como "fora de `docs/`", o plano foi recusado mandando pôr a documentação
+  // numa fase de código, onde o envelope barra `docs/`: dev parado, triagem e um cartão de pergunta ao Jean. O caminho que existe como
+  // `docs/<caminho>` e não como `<caminho>` no repositório é o documento de `docs/`.
+  const comODocs = (n: string): string => (existe && !/^docs\//i.test(n) && !/^readme(\.md)?$/i.test(n) && /\.[a-z0-9]+$/i.test(n) && existe(`docs/${n}`) && !existe(n) ? `docs/${n}` : n)
   const escreveEste = (c: string): boolean => {
-    const n = c.replace(/\\/g, '/')
+    const n = comODocs(c.replace(/\\/g, '/'))
     if (/(^|\/)(claude|agents)\.md$/i.test(n) || /(^|\/)\.ia(\/|$)/i.test(n)) return false
     if (/^readme(\.md)?$/i.test(n)) return problemaDoCaminhoDaVerdade('README.md') === null
     // `docs/` é pasta (sem extensão): o passo escreve nela; com extensão, o filtro de caminhos do próprio passo decide.
@@ -164,9 +173,14 @@ export function problemasDeDocumentacaoSemFase(
     const id = c.id.toUpperCase()
     if (!ehDoc.has(id)) continue
     if (fases.some((f) => f.tipo !== 'ambiente' && comoLista(f.atende).map((x) => x.toUpperCase()).includes(id))) continue
-    const { citados, escreve } = documentosDoCriterio(c.texto)
+    const { citados, escreve } = documentosDoCriterio(c.texto, passo.existe)
     const lista = citados.map((x) => `\`${x}\``).join(', ')
-    const saida = 'ponha o documento numa fase que também entregue código (fase só de documentação é recusada neste fluxo: decisão 9) — ou tire o critério da SPEC'
+    // 17/11 (noite): a saída "ponha numa fase de código" só vale para o documento que uma fase de código PODE escrever. A `.IA`, o CLAUDE.md
+    // e o AGENTS.md são barrados pelo envelope em toda fase comum: mandar pô-los numa fase levava o plano a um dev que não podia cumpri-lo.
+    const daBaseDeConhecimento = citados.some((x) => /(^|\/)(claude|agents)\.md$/i.test(x) || /(^|\/)\.ia(\/|$)/i.test(x))
+    const saida = daBaseDeConhecimento
+      ? 'tire do critério o que é da base de conhecimento (uma fase de código também não escreve nela: o envelope barra) e diga a nota em `para_documentar`, no fechamento — ou tire o critério da SPEC'
+      : 'ponha o documento numa fase que também entregue código (fase só de documentação é recusada neste fluxo: decisão 9) — ou tire o critério da SPEC'
     if (escreve === null) {
       problemas.push(`o critério ${c.id} é de documentação, mas não diz em qual documento (README.md, \`docs/…\`): sem saber quem o escreve no fechamento, ele precisa de fase. Diga o documento no critério (se o passo da base da verdade o escreve) ou ${saida}.`)
     } else if (!escreve) {

@@ -2243,7 +2243,7 @@ export async function rodarAreasDoMapa(
  * nem árvore. A diferença entre a foto de antes e a de depois do dev são os arquivos que ESTA fase tocou (`arquivosMudadosEntreFotos`).
  * `null` quando não dá para medir (pasta sem git): sem foto, as áreas não rodam e a linha do resultado diz isso.
  */
-function fotoDaArvoreDeTrabalho(pasta: string): FotoDaArvore | null {
+export function fotoDaArvoreDeTrabalho(pasta: string, guardar?: { protegidos: readonly string[] }): FotoDaArvore | null {
   const mudados = git(pasta, ['-c', 'core.quotepath=off', 'diff', 'HEAD', '--name-only'])
   const novos = git(pasta, ['-c', 'core.quotepath=off', 'ls-files', '--others', '--exclude-standard'])
   if (!mudados.ok || !novos.ok) return null
@@ -2256,8 +2256,51 @@ function fotoDaArvoreDeTrabalho(pasta: string): FotoDaArvore | null {
     const linhas = hashes.saida.split('\n').map((l) => l.trim()).filter(Boolean)
     if (!hashes.ok || linhas.length !== existentes.length) return null
     existentes.forEach((n, i) => (foto[n] = linhas[i]))
+    // 17/11 (noite): a foto de ANTES da fase guarda também o conteúdo (`-w`: objeto solto no `.git` do clone, o mesmo que um `git add`
+    // gravaria; não toca índice nem árvore). É com ele que o pacote mostra só o que ESTA fase mudou num arquivo que já vinha mexido
+    // (`deltaRealDaFase`). Os protegidos ficam de fora: o conteúdo deles não vai a lugar nenhum.
+    if (guardar) {
+      const aGuardar = existentes.filter((n) => !guardar.protegidos.some((p) => n === p || n.startsWith(p.endsWith('/') ? p : `${p}/`)))
+      if (aGuardar.length) git(pasta, ['hash-object', '-w', '--stdin-paths'], { entrada: `${aGuardar.join('\n')}\n` })
+    }
   }
   return foto
+}
+
+/**
+ * 17/11 (noite, REIN, Api guarda a resposta do Auth): o "delta" da fase era por ARQUIVO. Como as fases não commitam uma a uma, o arquivo
+ * que a fase tocou saía com o diff inteiro dele contra o último commit, com o que as fases anteriores já tinham mudado: o techlead leu
+ * 30 mil caracteres na fase 2 e 15 mil na fase 3 para conferir UMA linha de comentário, e a conferência da correção entregou 43 mil à
+ * Arquiteta. As duas sessões passaram do teto de tokens.
+ *
+ * Devolve, para um caminho do diff (com o prefixo do repositório, como o pacote o escreve), o bloco que compara o conteúdo de ANTES da
+ * fase (o blob da foto, `arvore-fase-N.antes.json`) com o de agora; `null` quando não há o que trocar (arquivo que a fase começou a
+ * mexer, foto antiga sem o blob guardado, arquivo apagado, binário, protegido): aí vale o bloco de sempre. Exportada para o lab.
+ */
+export function deltaRealDaFase(pasta: string, fotoAntes: FotoDaArvore | null, prefixo: string, protegidos: readonly string[] = []): (caminho: string) => string | null {
+  const memo = new Map<string, string | null>()
+  return (caminho) => {
+    if (!fotoAntes || (prefixo && !caminho.startsWith(prefixo))) return null
+    if (memo.has(caminho)) return memo.get(caminho)!
+    const calcular = (): string | null => {
+      const arquivo = caminho.slice(prefixo.length)
+      const antes = fotoAntes[arquivo]
+      if (!antes || !/^[0-9a-f]{40,64}$/.test(antes)) return null
+      if (protegidos.some((p) => arquivo === p || arquivo.startsWith(p.endsWith('/') ? p : `${p}/`))) return null
+      if (!existsSync(resolve(pasta, arquivo)) || !git(pasta, ['cat-file', '-e', antes]).ok) return null
+      const agora = git(pasta, ['hash-object', '-w', '--', arquivo])
+      if (!agora.ok || !/^[0-9a-f]{40,64}$/.test(agora.saida) || agora.saida === antes) return null
+      const d = git(pasta, ['-c', 'core.quotepath=off', 'diff', '--no-color', antes, agora.saida])
+      if (!d.ok) return null
+      const linhas = d.saida.split('\n')
+      const primeiroTrecho = linhas.findIndex((l) => l.startsWith('@@'))
+      if (primeiroTrecho < 0) return null // binário, ou só mudança de modo
+      return `diff --git a/${caminho} b/${caminho}\n--- a/${caminho}\n+++ b/${caminho}\n${linhas.slice(primeiroTrecho).join('\n')}\n`
+    }
+    const bloco = calcular()
+    memo.set(caminho, bloco)
+    return bloco
+  }
 }
 
 /**
@@ -3003,6 +3046,70 @@ export function validarNomeDeBranch(branch: string): string | null {
  * há para onde publicar (`concluir_atividade` não faz push dela). Nunca trava o plano: árvore suja ou git que falha deixam o
  * trabalho na branch atual, como antes, e a resposta diz isso.
  */
+/**
+ * 17/11 (REIN, "Api guarda a resposta do Auth"): o pedido trazia `branch: feat/web-por-base`, uma branch que já existia no remoto com o
+ * trabalho de duas atividades sem merge. A branch da atividade nascia sempre por `git checkout -B <branch> origin/<base>`: a
+ * `feat/web-por-base` foi RECRIADA a partir da `homolog`. O dev não achou os arquivos que a instrução mandava editar (duas dúvidas), o
+ * techlead gastou as três observações da perna diagnosticando, o conserto foi um `git merge origin/feat/web-por-base`, e o diff da fase
+ * saiu com 60 mil caracteres. O `-B` também tira da branch, sem aviso, o commit local que ainda não foi ao remoto.
+ *
+ * O que o clone e o remoto sabem do NOME pedido, contra a ref de onde a branch nasceria (`refDaBase`):
+ *  - `remota`: a branch existe no `origin` (buscada agora; ref que sumiu do remoto não conta, mesmo que o clone ainda a lembre);
+ *  - `aFrenteDaBase`: commits da branch do remoto que não estão em `refDaBase`: há trabalho para continuar;
+ *  - `soNoClone`: commits da branch LOCAL que não estão em `refDaBase` nem na branch do remoto: o `-B` os tiraria da branch.
+ * Exportada para o lab.
+ */
+export function branchPedidaQueJaExiste(pasta: string, branch: string, refDaBase: string): { remota: boolean; aFrenteDaBase: number; soNoClone: number } {
+  const busca = git(pasta, ['fetch', '-q', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 60_000 })
+  const sumiuDoRemoto = !busca.ok && /couldn't find remote ref|não foi possível encontrar/i.test(busca.saida)
+  const remota = !sumiuDoRemoto && git(pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branch}`]).ok
+  const local = git(pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok
+  const conta = (args: string[]): number => {
+    const r = git(pasta, ['rev-list', '--count', ...args])
+    return r.ok ? Number(r.saida.trim()) || 0 : 0
+  }
+  return {
+    remota,
+    aFrenteDaBase: remota ? conta([`${refDaBase}..refs/remotes/origin/${branch}`]) : 0,
+    soNoClone: local ? conta([`refs/heads/${branch}`, '--not', refDaBase, ...(remota ? [`refs/remotes/origin/${branch}`] : [])]) : 0
+  }
+}
+
+/** A recusa para a branch que tem commit só no clone: a plataforma não o tira da branch por conta própria. */
+function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos: number): string {
+  return (
+    `${onde}: a branch \`${branch}\` já existe neste clone com ${quantos} commit(s) que não estão na base nem no remoto. ` +
+    'Criar a branch da atividade por cima os tiraria dela, e a plataforma não faz isso sozinha. Nenhum repositório trocou de branch. ' +
+    'Diga ao Jean: ou ele publica (ou descarta) esses commits, ou a atividade usa outro nome de branch (iniciar_atividade).'
+  )
+}
+
+/**
+ * 17/11: na ABERTURA da atividade, a branch pedida que já existe no remoto com trabalho fora da base vira o `partir_de` daquele
+ * repositório: o clone fica nela para o discovery (a Arquiteta lia o código por `git show <branch>:arquivo`) e a branch da atividade
+ * nasce dela no ok do plano. Só em projeto de vários repositórios (onde `partir_de` existe) e só onde o `partir_de` não foi dito.
+ */
+export function partirDeDaBranchPedida(opts: OpcoesArquiteta, branch: string, ambiente: string | undefined, explicito: Record<string, string>): { mapa: Record<string, string>; nota: string } {
+  const mapa: Record<string, string> = {}
+  const linhas: string[] = []
+  if (!ehMultiRepo(opts.projeto) || validarNomeDeBranch(branch)) return { mapa, nota: '' }
+  for (const repo of opts.projeto.repositorios ?? []) {
+    if (repo.somenteLeitura || explicito[repo.nome]) continue
+    const base = baseDoRepositorio({ ambiente } as Atividade, repo)
+    if (!base) continue
+    const existente = branchPedidaQueJaExiste(repo.pasta, branch.trim(), `origin/${base}`)
+    if (!existente.remota || existente.aFrenteDaBase <= 0) continue
+    mapa[repo.nome] = branch.trim()
+    linhas.push(`- ${repo.nome}: \`${branch.trim()}\` já existe no remoto com ${existente.aFrenteDaBase} commit(s) fora da \`${base}\``)
+  }
+  return {
+    mapa,
+    nota: linhas.length
+      ? `\n\n**A branch pedida já existe no remoto:**\n${linhas.join('\n')}\nA atividade CONTINUA a partir dela nesses repositórios (registrei como partir_de: o clone fica nela para o discovery, e a branch NÃO é recriada da base). O merge do fim segue indo para a base.`
+      : ''
+  }
+}
+
 function criarBranchSemAmbiente(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade): { ok: true; mensagem: string } {
   if (a.branch) return { ok: true, mensagem: '' }
   const pasta = opts.projeto.pasta
@@ -3014,6 +3121,17 @@ function criarBranchSemAmbiente(opts: OpcoesArquiteta, atividades: AtividadeServ
   const branch = pedida && !validarNomeDeBranch(pedida) ? pedida : branchPadraoDaAtividade(a.slug)
   const atual = git(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
   const origem = atual.ok ? atual.saida.trim() : 'HEAD'
+  // 17/11: a branch que já existe no clone com commit além de onde ele está não é recriada (o `-B` os tiraria dela): a atividade continua nela.
+  if (origem !== branch && git(pasta, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).ok) {
+    const alem = git(pasta, ['rev-list', '--count', `HEAD..refs/heads/${branch}`])
+    const quantos = alem.ok ? Number(alem.saida.trim()) || 0 : 0
+    if (quantos > 0) {
+      const troca = git(pasta, ['checkout', branch])
+      if (!troca.ok) return { ok: true, mensagem: `\n\n(A branch ${branch} já existe com ${quantos} commit(s) e não consegui trocar para ela: ${troca.saida.slice(0, 300)}. O trabalho fica na branch ${origem}; diga isso ao Jean.)` }
+      atividades.gravarBranch(branch)
+      return { ok: true, mensagem: `\n\nBranch da atividade: \`${branch}\`, que JÁ EXISTIA no clone com ${quantos} commit(s) além de \`${origem}\`: a atividade continua nela (não foi recriada). Ela fica local.` }
+    }
+  }
   const checkout = trocarParaBranchNova(pasta, branch, 'HEAD')
   if (!checkout.ok) return { ok: true, mensagem: `\n\n(Não consegui criar a branch ${branch}: ${checkout.saida.slice(0, 300)}. O trabalho fica na branch ${origem}; diga isso ao Jean.)` }
   atividades.gravarBranch(branch)
@@ -3089,6 +3207,9 @@ export function criarBranchDaAtividade(
     branch = branchPadraoDaAtividade(a.slug)
   }
 
+  // 17/11: a branch que ESTA atividade já criou (plano aprovado de novo depois de o trabalho começar) não é recriada.
+  if (a.branch === branch && git(opts.projeto.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida.trim() === branch) return { ok: true, mensagem: '' }
+
   const fetch = git(opts.projeto.pasta, ['fetch', 'origin', amb.branchBase])
   if (!fetch.ok) {
     return {
@@ -3109,17 +3230,22 @@ export function criarBranchDaAtividade(
     }
   }
 
-  const checkout = trocarParaBranchNova(opts.projeto.pasta, branch, `origin/${amb.branchBase}`)
+  // 17/11: o nome pedido já existe? Com trabalho fora da base no remoto, a atividade continua a partir dele; com commit só no clone, recusa.
+  const existente = branchPedidaQueJaExiste(opts.projeto.pasta, branch, `origin/${amb.branchBase}`)
+  if (existente.soNoClone > 0) return { ok: false, mensagem: recusaDaBranchComCommitSoNoClone('o projeto', branch, existente.soNoClone) }
+  const continua = existente.remota && existente.aFrenteDaBase > 0
+  const origem = continua ? `origin/${branch}` : `origin/${amb.branchBase}`
+  const checkout = trocarParaBranchNova(opts.projeto.pasta, branch, origem)
   if (!checkout.ok) {
     return {
       ok: false,
-      mensagem: `não consegui criar a branch ${branch} a partir de origin/${amb.branchBase}: ${checkout.saida}`
+      mensagem: `não consegui criar a branch ${branch} a partir de ${origem}: ${checkout.saida}`
     }
   }
   atividades.gravarBranch(branch)
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de origin/${amb.branchBase} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).${checkout.aviso ? `\n\n${checkout.aviso}` : ''}`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\`, a partir de ${origem}${continua ? ` — ela JÁ EXISTIA no remoto com ${existente.aFrenteDaBase} commit(s) fora da \`${amb.branchBase}\`, e a atividade continua a partir dela (não foi recriada da base)` : ''} (ambiente: ${nomeAmbiente}${herdado ? ', herdado — o único do projeto, que publica em produção sozinho' : ''}).${checkout.aviso ? `\n\n${checkout.aviso}` : ''}`
   }
 }
 
@@ -3244,10 +3370,14 @@ export function criarBranchesPorRepositorio(
 
   // 1. A origem de cada um (a base, ou a ref do `partir_de`), buscada do remoto. `base` aqui é a ORIGEM da branch;
   // o merge e a publicação do fim continuam usando `baseDoRepositorio`.
-  const planos: { repo: RepositorioDoProjeto; base: string; porPartirDe: boolean }[] = []
+  const planos: { repo: RepositorioDoProjeto; base: string; porPartirDe: boolean; continua?: number }[] = []
+  /** 17/11: os repositórios em que a branch pedida já existia no remoto com trabalho fora da base: a atividade continua a partir dela. */
+  const continuadas: Record<string, string> = {}
   for (const repo of alvo) {
+    // 17/11: a branch que ESTA atividade já criou neste repositório não é recriada (o `-B` levaria embora o que ela já commitou).
+    if (a.branches?.[repo.nome] === branch) continue
     const refPartirDe = a.partirDe?.[repo.nome]
-    const base = origemDaBranch(a, repo)
+    let base = origemDaBranch(a, repo)
     if (!base) return { ok: false, mensagem: `o repositório ${repo.nome} não tem branch base (nem no ambientes.json dele, nem na ficha) — a branch da atividade não tem de onde nascer` }
     // Com `partir_de` a ref pode ter sumido do remoto (o Jean mergeou e apagou a branch) desde que a atividade abriu:
     // busca com refspec explícito para o erro ser "não existe", não um checkout que falha com outra mensagem.
@@ -3255,8 +3385,18 @@ export function criarBranchesPorRepositorio(
       ? git(repo.pasta, ['fetch', 'origin', `+refs/heads/${base}:refs/remotes/origin/${base}`])
       : git(repo.pasta, ['fetch', 'origin', base])
     if (!f.ok) return { ok: false, mensagem: `${repo.nome}: não consegui "git fetch origin ${base}"${refPartirDe ? ' (o partir_de desta atividade — a branch ainda existe no remoto?)' : ''}: ${f.saida}` }
-    planos.push({ repo, base, porPartirDe: !!refPartirDe })
+    // 17/11: o NOME da branch já existe? Commit só no clone recusa (nada trocou ainda); trabalho no remoto fora da base vira a origem.
+    const existente = branchPedidaQueJaExiste(repo.pasta, branch, `origin/${base}`)
+    if (existente.soNoClone > 0) return { ok: false, mensagem: recusaDaBranchComCommitSoNoClone(repo.nome, branch, existente.soNoClone) }
+    let continua: number | undefined
+    if (!refPartirDe && existente.remota && existente.aFrenteDaBase > 0) {
+      continua = existente.aFrenteDaBase
+      continuadas[repo.nome] = branch
+      base = branch
+    }
+    planos.push({ repo, base, porPartirDe: !!refPartirDe, ...(continua ? { continua } : {}) })
   }
+  if (!planos.length) return { ok: true, mensagem: '' }
   // 2. Árvore limpa em TODOS antes de trocar qualquer um.
   const sujos = planos
     .map(({ repo }) => ({ repo, s: git(repo.pasta, ['status', '--porcelain']) }))
@@ -3293,9 +3433,17 @@ export function criarBranchesPorRepositorio(
     feitos.push(eu)
   }
   atividades.gravarBranches(Object.fromEntries(planos.map(({ repo }) => [repo.nome, branch])))
+  // A origem fica registrada como `partir_de`: é contra ela que o diff da atividade é medido (senão ele traria o trabalho de antes).
+  if (Object.keys(continuadas).length) atividades.gravarPartirDe(continuadas)
   return {
     ok: true,
-    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos.map(({ repo, base, porPartirDe }) => `${repo.nome} (de origin/${base}${porPartirDe ? ', por partir_de — o merge continua indo para a base' : ''})`).join(', ')}.${avisos.length ? `\n\n${avisos.join('\n')}` : ''}`
+    mensagem: `\n\nBranch da atividade criada: \`${branch}\` em ${planos
+      .map(({ repo, base, porPartirDe, continua }) =>
+        continua
+          ? `${repo.nome} (de origin/${base}: ela JÁ EXISTIA no remoto com ${continua} commit(s) fora da base, e a atividade continua a partir dela, sem recriar — o merge continua indo para a base)`
+          : `${repo.nome} (de origin/${base}${porPartirDe ? ', por partir_de — o merge continua indo para a base' : ''})`
+      )
+      .join(', ')}.${avisos.length ? `\n\n${avisos.join('\n')}` : ''}`
   }
 }
 
@@ -6468,7 +6616,7 @@ function mergeComGate(opts: OpcoesArquiteta): boolean {
  * repositório-dono com `docs/README.md`): `definir_fases` a consulta para só dispensar de fase o critério de documentação que alguém escreve no fechamento.
  * Sem cartão de merge (o Laboratório, projeto de uma pasta sem Azure) o passo não roda, e o README do pedido ficou sem dono.
  */
-function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; motivo: string } {
+function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean } {
   if (!mergeComGate(opts)) return { roda: false, motivo: 'o projeto não tem cartão de merge, e o passo da base da verdade só roda antes dele' }
   const repositorios: RepositorioParaAVerdade[] = ehMultiRepo(opts.projeto)
     ? (opts.projeto.repositorios ?? []).map((r) => ({
@@ -6481,7 +6629,10 @@ function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; mot
       }))
     : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, temIndice: existsSync(join(opts.projeto.pasta, 'docs', 'README.md')) }]
   const alvo = repositorioDaVerdade(repositorios)
-  return alvo.ok ? { roda: true, motivo: '' } : { roda: false, motivo: alvo.motivo }
+  if (!alvo.ok) return { roda: false, motivo: alvo.motivo }
+  // 17/11 (noite): o critério que cita o documento sem o `docs/` na frente ("infra/ambientes.md") é conferido contra o repositório-dono.
+  const pastaDoDono = alvo.repo.pasta
+  return { roda: true, motivo: '', ...(pastaDoDono ? { existe: (c: string) => existsSync(join(pastaDoDono, c)) } : {}) }
 }
 
 /** Até quantos commits por repositório o cartão do merge lista. */
@@ -7472,7 +7623,9 @@ export function pedidoDoJeanDeConcluirSemMerge(
  */
 const PEDIDO_DIZ_SEM_MERGE: readonly RegExp[] = [
   // 17/11 (tarde): o pedido seguinte dizia "os cartões de merge serão recusados", no plural, e a regra só pegava o singular.
-  /\bmerges?\s+(?:sera|serao|vai\s+ser|vao\s+ser|deve\s+ser|devem\s+ser|fica|ficam|ficara|ficarao)\s+recusad[oa]s?\b/,
+  // 17/11 (noite): e o seguinte, "o cartão de merge é recusado", no presente: terceira atividade do dia com o cartão de merge subindo
+  // só para o Jean recusar. Entram "é", "são", "está" e "estão"; "se o merge FOR recusado" (condição) continua de fora.
+  /\bmerges?\s+(?:e|sao|esta|estao|sera|serao|vai\s+ser|vao\s+ser|deve\s+ser|devem\s+ser|fica|ficam|ficara|ficarao)\s+recusad[oa]s?\b/,
   /\b(?:vou|irei|vamos)\s+recusar\s+(?:os?\s+)?(?:cart(?:ao|oes)\s+d[eo]\s+)?merges?\b/,
   /\bnao\s+(?:faca|fazer|facam|quero|autorizo|aprovo|libero|vou\s+autorizar)\b[^.\n]{0,30}\bmerge\b/,
   /\bconclu\w+\s+sem\s+(?:o\s+)?merge\b/,
@@ -10142,13 +10295,14 @@ export function criarFerramentasArquiteta(
     // herdam a da primeira: com o defeito do dev já dentro, medir de novo faria "já falhava" de uma falha que a fase criou).
     const areasLigadas = !(repoDaFase?.somenteLeitura || fase.documentacao || faseSemTeste)
     const mapaDaFase = areasLigadas ? mapaDeTestesDe(pastaDaFase) : null
-    let fotoAntes: FotoDaArvore | null = null
+    // 17/11 (noite): a foto de antes é tirada em TODA fase (era só nas que têm mapa de testes), com o conteúdo guardado: é dela que sai
+    // o delta de verdade do pacote (`deltaRealDaFase`), também na fase de só-comentário e na de documentação.
+    let fotoAntes: FotoDaArvore | null = lerFotoDaFase(pastaDosArquivosDaFase, numero)
+    if (!fotoAntes) {
+      fotoAntes = fotoDaArvoreDeTrabalho(pastaDaFase, { protegidos: repoDaFase?.protegidos ?? [] })
+      if (fotoAntes) gravarFotoDaFase(pastaDosArquivosDaFase, numero, fotoAntes)
+    }
     if (mapaDaFase) {
-      fotoAntes = lerFotoDaFase(pastaDosArquivosDaFase, numero)
-      if (!fotoAntes) {
-        fotoAntes = fotoDaArvoreDeTrabalho(pastaDaFase)
-        if (fotoAntes) gravarFotoDaFase(pastaDosArquivosDaFase, numero, fotoAntes)
-      }
       const baseDeAreasAnterior = (baseDaVerificacao ?? lerBaseDaVerificacao(pastaDosArquivosDaFase, numero) ?? []).filter((r) => r.area)
       if (baseDeAreasAnterior.length) baseDaVerificacao = [...(baseDaVerificacao ?? []).filter((r) => !r.area), ...baseDeAreasAnterior]
       else if (!retomada && fase.tentativa <= 1) {
@@ -10676,6 +10830,8 @@ export function criarFerramentasArquiteta(
           // Bloco 6: o `partir_de` é conferido (e a ref buscada) ANTES de abrir qualquer coisa — ref que não existe recusa limpo.
           const partirDe = validarPartirDe(opts, partir_de)
           if (!partirDe.ok) return erro(partirDe.mensagem)
+          // 17/11: a branch pedida que já existe no remoto com trabalho fora da base vira o partir_de dela (ver `partirDeDaBranchPedida`).
+          const continuada = branch !== undefined ? partirDeDaBranchPedida(opts, branch, ambiente, partirDe.mapa) : { mapa: {}, nota: '' }
           await varrerSobrasNaAbertura(opts, atividades.obterAtiva()) // 17/11: sobra da atividade anterior, antes de qualquer comando desta
           const r = atividades.iniciar(
             titulo,
@@ -10687,8 +10843,8 @@ export function criarFerramentasArquiteta(
           )
           if (!r.ok) return erro(r.mensagem)
           atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
-          atividades.gravarPartirDe(partirDe.mapa)
-          let mensagem = r.mensagem
+          atividades.gravarPartirDe({ ...continuada.mapa, ...partirDe.mapa })
+          let mensagem = r.mensagem + continuada.nota
           // G30 §3: a sessão nasceu como rodada de teste (o `pedido.json` trouxe `teste`) — a marca vai para a atividade AGORA, na
           // abertura, e o slug ganha `-teste-N`. É a ponte quem lê a marca do disco depois (dublê, instantâneos, fim sem merge).
           mensagem += blocoDaMarcaDeTeste(opts, atividades)
@@ -11658,7 +11814,9 @@ export function criarFerramentasArquiteta(
               blocoPacote = `\n\n(não consegui medir o diff da fase ${numero}: ${String((err as Error)?.message ?? err)} — julgue com observar_projeto.)`
             }
             if (faseAgora && !blocoPacote) {
-              const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado)
+              const repoDoPacote = ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).find((x) => x.pasta === rodada.pastaDaFase) : undefined
+              const deltaReal = deltaRealDaFase(rodada.pastaDaFase, lerFotoDaFase(join(check.atividade.pasta, 'fases'), numero), repoDoPacote ? `${repoDoPacote.nome}/` : '', repoDoPacote?.protegidos ?? [])
+              const pacote = gravarPacoteDaFase(check.atividade, faseAgora, diffAgora, r.resultado, { deltaReal })
               // Decisão 8: o que a fase tocou fica na fase — é com isso que a correção do techlead escolhe de que fases depende.
               if (pacote.gravou) atividades.gravarArquivosTocadosDaFase(numero, pacote.tocados)
               blocoPacote = `\n\n${pacote.texto}${baseComCommit && pacote.gravou ? avisoDoDiffComCommit(baseComCommit) : ''}`
@@ -11785,7 +11943,8 @@ export function criarFerramentasArquiteta(
                   blocoPacote = `\n\n(não consegui medir o diff da fase ${f.numero}: ${erroDoDiff || 'a fase sumiu da atividade'} — julgue com observar_projeto.)`
                 } else {
                   const prefixo = `${repo.nome}/`
-                  const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, diffAgora, rodada.r.resultado, { anterior: marcoAnterior, soCaminhosCom: (c) => c.startsWith(prefixo), tetoDoDiffInline })
+                  const deltaReal = deltaRealDaFase(repo.pasta, lerFotoDaFase(join(ativaAgora.pasta, 'fases'), f.numero), prefixo, repo.protegidos ?? [])
+                  const pacote = gravarPacoteDaFase(ativaAgora, faseAgora, diffAgora, rodada.r.resultado, { anterior: marcoAnterior, soCaminhosCom: (c) => c.startsWith(prefixo), tetoDoDiffInline, deltaReal })
                   if (pacote.gravou) {
                     atividades.gravarArquivosTocadosDaFase(f.numero, pacote.tocados)
                     pacotesGravados++
@@ -14107,7 +14266,10 @@ ${resp.resultado}`
               lerDiffDaFase: (numero) => {
                 const ativa = atividades.obterAtiva()
                 if (!ativa) return null
-                const caminho = join(ativa.pasta, PASTA_FASES, `fase-${numero}.diff`)
+                // 17/11 (noite): o que a correção mudou é o DELTA da fase; o `fase-N.diff` é o acumulado da atividade (43 mil caracteres para
+                // conferir uma linha de comentário). Sem delta gravado (pacote antigo), vale o acumulado.
+                const delta = join(ativa.pasta, PASTA_FASES, `fase-${numero}.delta.diff`)
+                const caminho = existsSync(delta) ? delta : join(ativa.pasta, PASTA_FASES, `fase-${numero}.diff`)
                 try {
                   return existsSync(caminho) ? readFileSync(caminho, 'utf8') : null
                 } catch {

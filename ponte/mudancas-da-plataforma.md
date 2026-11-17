@@ -15,6 +15,18 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 19:02
+Techlead: o pacote da fase e o `ler_diff_da_fase` mostram só o que ESTA fase mudou num arquivo que já vinha mexido de outra (antes vinha o diff inteiro dele contra o último commit). No `julgar_fase`, quando quase todos os casos decididos do arquivo já casaram, o que o dev escreveu com o nome no padrão do repositório é pareado com o teste novo que sobrou (até 3, com aviso para conferir); caso sem teste continua faltando.
+
+## 2026-11-17 19:01
+Techlead: no `decidir_teste`, a lista de casos do plano em marcadores que abrem com o rótulo do critério ("- C1: …") conta um caso por marcador (o ";" de dentro não corta mais: "17 casos" eram 9); marcador sem rótulo segue cortado no ";". Dev: o teste da fase roda com `timeout 120` do shell na frente; teste de um arquivo que passa disso está travado. Os 10 min são do parâmetro da ferramenta, só para comando demorado.
+
+## 2026-11-17 19:00
+Arquiteta: "o cartão de merge é recusado" (no presente) no pedido vale como sem merge. Critério de documentação que cita o documento sem o `docs/` na frente (`infra/ambientes.md`) é reconhecido como base da verdade: fica para o `documentar` do fechamento, sem fase. A recusa não manda mais pôr `.IA` ou `CLAUDE.md` numa fase de código. `conferir_correcao` mostra só o delta das fases.
+
+## 2026-11-17 18:59
+PO e Arquiteta: a `branch` pedida em `iniciar_atividade` que JÁ EXISTE no remoto com commits fora da base não é mais recriada da base: a atividade continua a partir dela (vira o `partir_de` daquele repositório, e o clone fica nela no discovery). Se o clone tem commit dessa branch que não está no remoto nem na base, o `aprovar_plano` recusa em vez de tirá-lo dela.
+
 ## 2026-11-17 17:26
 Custo: a perna interrompida pela troca de PAPEL (o ok de um cartão, a entrega ao fechamento) também tem o total lembrado; antes só a da troca de modelo tinha. O custo por papel da atividade das decisões da tarefa 22460 (17/11, 16:26) saiu US$ 1,67 a mais por isso (Arquiteta 1,25, techlead 0,42).
 

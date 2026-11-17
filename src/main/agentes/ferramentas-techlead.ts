@@ -629,7 +629,7 @@ export function julgarFase(
       }
       // 17/11 (Suíte da Api verde): o caso que o dev escreveu com outras palavras vale; o aviso mostra o pareamento para o techlead conferir, não reprova.
       const parafraseados = casosReconhecidosPorParafrase(fase.testeDecidido, diffDaFase)
-      if (parafraseados.length) avisoDaParafrase = parafraseados.map((p) => `o caso "${p.caso.replace(/\s+/g, ' ').slice(0, 120)}" foi reconhecido no diff como "${p.titulo.replace(/\s+/g, ' ').slice(0, 120)}"`).join('; ')
+      if (parafraseados.length) avisoDaParafrase = parafraseados.map((p) => `o caso "${p.caso.replace(/\s+/g, ' ').slice(0, 120)}" foi reconhecido no diff como "${p.titulo.replace(/\s+/g, ' ').slice(0, 120)}"${p.porSobra ? ' (pareado por sobra, não por palavras em comum: confira no diff que é o mesmo caso)' : ''}`).join('; ')
     }
     if (!ja_existia && faseExigeTesteDecidido(fase)) {
       const extras = arquivosDeTesteForaDoDecidido(fase.arquivosTocados ?? [], fase.testeDecidido, lerDiffDaFaseInteiro(a.pasta, numero))
@@ -1553,11 +1553,29 @@ function separarCasosDoTrecho(trecho: string): string[] {
       .map((c) => c.trim().replace(/^[-•]\s+/, '').replace(/[.;,\s]+$/, ''))
       .filter((c) => c.length > 3)
   }
-  return trecho
-    .replace(/^\s*[-•]\s+/, '')
-    .split(/;\s*\n|\n\s*[-•]\s+|;(?!\s*$)/)
-    .map((c) => c.trim().replace(/[.;\s]+$/, ''))
-    .filter((c) => c.length > 3)
+  const porPontoEVirgula = (texto: string): string[] =>
+    texto
+      .replace(/^\s*[-•]\s+/, '')
+      .split(/;\s*\n|\n\s*[-•]\s+|;(?!\s*$)/)
+      .map((c) => c.trim().replace(/[.;\s]+$/, ''))
+      .filter((c) => c.length > 3)
+  // 17/11 (REIN, Api guarda a resposta do Auth): o plano listou os casos em MARCADORES que abrem com o rótulo do critério ("- C1: …",
+  // "- C2: … dá 200; assertSentCount(2)"), e o ";" de dentro de cada item separa subasserções do MESMO caso. Cortada também no ";", a
+  // lista de 9 rendia 17 "casos", a herança passava do teto e o `decidir_teste` foi recusado nas duas fases. Quando metade ou mais dos
+  // marcadores abre com rótulo, cada marcador é UM caso e o ";" fica no texto dele; a linha não recuada depois de um item ("Falhou: …")
+  // encerra a lista. Marcador sem rótulo segue cortado no ";": no plano do CLI de tarefas (Laboratório, 16/11) cada trecho era um caso.
+  const MARCADOR = /(?:^|\n)[ \t]*[-•][ \t]+/
+  const ABRE_COM_ROTULO = /^(?:C\d+[a-z]?|caso\s+\d+)\s*:/i
+  if ((trecho.match(new RegExp(MARCADOR.source, 'g')) ?? []).length >= 2) {
+    const [antes, ...itens] = trecho.split(MARCADOR)
+    if (itens.filter((item) => ABRE_COM_ROTULO.test(item.trim())).length * 2 >= itens.length) {
+      return [
+        ...porPontoEVirgula(antes ?? ''),
+        ...itens.map((item) => item.split(/\n(?=\S)/)[0]!.replace(/\s+/g, ' ').trim().replace(/[.;\s]+$/, '')).filter((c) => c.length > 3)
+      ]
+    }
+  }
+  return porPontoEVirgula(trecho)
 }
 
 /** O fim do parêntese que abre em `abre` (profundidade contada), ou -1 sem fecho. */
@@ -1903,7 +1921,7 @@ export function casosDecididosEmOutroArquivo(decidido: (Pick<TesteDecidido, 'sit
 }
 
 /** 17/11: o caso decidido que o dev escreveu com outras palavras e a plataforma reconheceu no diff (aviso no julgar_fase, não recusa). */
-export type CasoReconhecidoPorParafrase = { caso: string; titulo: string }
+export type CasoReconhecidoPorParafrase = { caso: string; titulo: string; /** 17/11 (noite): pareado por sobra (tantos casos quantos títulos livres), não por palavras em comum. */ porSobra?: boolean }
 
 export function casosReconhecidosPorParafrase(decidido: (Pick<TesteDecidido, 'situacao' | 'caso' | 'outros'> & { arquivo?: string }) | undefined, diff: string | null): CasoReconhecidoPorParafrase[] {
   return analisarCasosDecididos(decidido, diff).reconhecidos
@@ -1918,10 +1936,14 @@ export function casosReconhecidosPorParafrase(decidido: (Pick<TesteDecidido, 'si
  */
 function parearCasosPorParafrase(
   faltas: ReadonlyArray<{ caso: string }>,
-  titulosLivres: readonly string[]
-): Array<{ f: number; t: number }> {
-  const palavras = (s: string): Set<string> => palavrasDoCaso(SEM_ACENTO(s))
-  const pares: Array<{ f: number; t: number }> = []
+  titulosLivres: readonly string[],
+  /** Quantos casos a decisão tem para este arquivo (os que já casaram pela comparação exata incluídos): mede se "quase todos casaram". */
+  casosDoArquivo: number = faltas.length
+): Array<{ f: number; t: number; porSobra?: boolean }> {
+  // 17/11 (noite, REIN, Api guarda a resposta do Auth): as palavras saem com o camelCase aberto (`chaveDoCaso`): "ResolverBase::aplicarAoComando"
+  // e o título `aplicar_ao_comando_consulta_o_auth…` têm "aplicar" e "comando" em comum, e antes eram "aplicaraocomando" contra "aplicar".
+  const palavras = (s: string): Set<string> => palavrasDoCaso(chaveDoCaso(s))
+  const pares: Array<{ f: number; t: number; porSobra?: boolean }> = []
   const usadoF = new Set<number>()
   const usadoT = new Set<number>()
   const passada = (valor: (caso: string, titulo: string) => number): void => {
@@ -1948,6 +1970,18 @@ function parearCasosPorParafrase(
     const comuns = [...palavras(titulo)].filter((w) => a.has(w)).length
     return comuns >= 2 ? comuns : 0
   })
+  // 17/11 (noite): o dev escreveu os 10 casos decididos com o nome no padrão do repositório (`dois_pedidos_com_menos_de_60_segundos_
+  // consultam_o_auth_uma_vez` para "C1: dois GET … com 59 s entre eles → assertSentCount(1)"); 8 casaram por palavras e o `julgar_fase`
+  // foi recusado duas vezes pelos 2 que sobraram. Quando QUASE TODOS os casos do arquivo já casaram (4 ou mais casos, 3/4 deles
+  // reconhecidos), sobram até 3 e há pelo menos tantos títulos novos que nenhum caso usou, os que sobram são pareados na ordem em que
+  // aparecem, marcados `porSobra` para o aviso dizer que o pareamento não veio das palavras. Fora disso vale a regra de sempre: caso sem
+  // palavra em comum com o título livre continua faltando (um caso decidido e um teste qualquer no diff não fazem par).
+  const casosQueSobram = faltas.map((_, f) => f).filter((f) => !usadoF.has(f))
+  const titulosQueSobram = titulosLivres.map((_, t) => t).filter((t) => !usadoT.has(t))
+  const quaseTodosCasaram = casosDoArquivo >= 4 && (casosDoArquivo - casosQueSobram.length) / casosDoArquivo >= 0.75
+  if (quaseTodosCasaram && casosQueSobram.length >= 1 && casosQueSobram.length <= 3 && titulosQueSobram.length >= casosQueSobram.length) {
+    casosQueSobram.forEach((f, i) => pares.push({ f, t: titulosQueSobram[i]!, porSobra: true }))
+  }
   return pares
 }
 
@@ -2020,9 +2054,9 @@ function analisarCasosDecididos(
     // Título livre = nenhum dos casos decididos para este arquivo (os que já casaram incluídos) o reconheceu pela comparação exata.
     const doMesmoArquivo = casos.filter((c) => !c.existente && doArquivo(c.arquivo)?.chave === chave)
     const livres = lido.titulosBrutos.filter((t) => !doMesmoArquivo.some((c) => casoCasaComTitulo(c.caso, [chaveDoCaso(t)])))
-    for (const { f, t } of parearCasosPorParafrase(faltas, livres)) {
+    for (const { f, t, porSobra } of parearCasosPorParafrase(faltas, livres, doMesmoArquivo.length)) {
       reconhecidosSet.add(faltas[f]!)
-      reconhecidos.push({ caso: faltas[f]!.caso.trim(), titulo: livres[t]! })
+      reconhecidos.push({ caso: faltas[f]!.caso.trim(), titulo: livres[t]!, ...(porSobra ? { porSobra: true } : {}) })
     }
   }
   const faltaNoArquivo = faltaSemParafrase.filter((c) => !reconhecidosSet.has(c))
@@ -3100,7 +3134,13 @@ export function gravarPacoteDaFase(
   fase: Pick<Fase, 'numero' | 'tentativa'> & Partial<Pick<Fase, 'testeDecidido' | 'medicao'>>,
   diffAtual: string,
   resumoDoDev: string,
-  opcoes: { anterior?: string; soCaminhosCom?: (caminho: string) => boolean; tetoDoDiffInline?: number } = {}
+  opcoes: {
+    anterior?: string
+    soCaminhosCom?: (caminho: string) => boolean
+    tetoDoDiffInline?: number
+    /** 17/11 (noite): o bloco que compara o arquivo de ANTES da fase com o de agora (`deltaRealDaFase`, arquiteta.ts); `null` = vale o bloco contra o último commit. */
+    deltaReal?: (caminho: string) => string | null
+  } = {}
 ): PacoteDaFase {
   const pastaFases = join(a.pasta, 'fases')
   try {
@@ -3108,7 +3148,11 @@ export function gravarPacoteDaFase(
     const anterior = opcoes.anterior ?? snapshotAnterior(pastaFases, fase.numero)
     const filtro = opcoes.soCaminhosCom ?? (() => true)
     const tocados = arquivosTocadosNaFase(anterior, diffAtual).filter(filtro)
-    const blocosDaFase = [...blocosDoDiff(blocosTocadosEntreSnapshots(anterior, diffAtual))].filter(([caminho]) => filtro(caminho))
+    // 17/11 (noite): o arquivo que já vinha mexido de uma fase anterior entra com o delta de VERDADE (antes da fase → agora), não com o
+    // diff inteiro dele contra o último commit. Os arquivos tocados e o `fase-N.diff` acumulado não mudam.
+    const blocosDaFase = [...blocosDoDiff(blocosTocadosEntreSnapshots(anterior, diffAtual))]
+      .filter(([caminho]) => filtro(caminho))
+      .map(([caminho, bloco]): [string, string] => [caminho, opcoes.deltaReal?.(caminho) ?? bloco])
     const diffDaFase = blocosDaFase.map(([, bloco]) => (bloco.endsWith('\n') ? bloco : `${bloco}\n`)).join('')
     // Avaliação de 30/10 (C5): +/− por arquivo — é o que fica no pacote quando o diff não cabe inline.
     const maisMenos = new Map(blocosDaFase.map(([caminho, bloco]) => [caminho, maisMenosDoBloco(bloco)]))

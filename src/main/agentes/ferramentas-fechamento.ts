@@ -1480,7 +1480,8 @@ export function conferirCorrecao(
       `Diff das fases de correção ${numeros.join(', ')} (leia contra os achados do review final e os padrões da fase; nada foi gravado):\n\n${blocos.join('\n\n')}\n\n` +
         `**Verificação mecânica:** ${linhaDaVerificacao}.\n\n` +
         (avisoDaSuite1 ? `⚠ **Suíte:** ${avisoDaSuite1}\n\n` : '') +
-        `**Achados do review final em aberto** (aponte em achados_resolvidos os que a correção resolveu):\n${listaDosAchadosAbertos(abertos) || '(nenhum)'}\n\n` +
+        // 17/11 (noite): sem achado em aberto (o julgar_fase já marcou os de comentário como resolvidos), a Arquiteta apontou um mesmo assim e foi recusada.
+        `**Achados do review final em aberto** (aponte em achados_resolvidos os que a correção resolveu):\n${listaDosAchadosAbertos(abertos) || '(nenhum: os que estas fases fecharam já estão marcados como resolvidos — mande achados_resolvidos vazio)'}\n\n` +
         `Chame conferir_correcao de novo com as mesmas fases, "conferido" (uma linha, até ${TETO_DO_CONFERIDO} caracteres: o que a correção fez e o que não) e achados_resolvidos. Isso grava a conferência no REVIEW.md e libera concluir_atividade.`
     )
   }

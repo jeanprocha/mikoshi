@@ -84,6 +84,7 @@
     "test:lote-1711-acompanhamento": "node scripts/testar-lote-1711-acompanhamento.mjs",
     "test:lote-1711-lote3": "node scripts/testar-lote-1711-lote3.mjs",
     "test:lote-1711-lote4": "node scripts/testar-lote-1711-lote4.mjs",
+    "test:lote-1711-lote5": "node scripts/testar-lote-1711-lote5.mjs",
     "test:tempo-de-maquina": "node scripts/testar-tempo-de-maquina.mjs",
     "test:varredura-de-sobras": "node scripts/testar-varredura-de-sobras.mjs",
     "test:massa-da-qa": "node scripts/testar-massa-da-qa.mjs",
