@@ -1473,6 +1473,93 @@ export function casosPedidosNoPlano(teste: string | undefined): string[] {
     .filter((c) => c.length > 3)
 }
 
+const SEM_ACENTO = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+// Palavras que não distinguem um caso do outro. "sem" e "não" ficam: negação muda o que o caso prova.
+const PALAVRAS_VAZIAS_DO_CASO = new Set(['de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas', 'com', 'para', 'por', 'ao', 'um', 'uma', 'os', 'as', 'que', 'se', 'ou', 'the', 'and'])
+const palavrasDoCaso = (norm: string): Set<string> => new Set(norm.split(' ').filter((w) => w.length >= 3 && !PALAVRAS_VAZIAS_DO_CASO.has(w)))
+/** Os trechos entre crases do caso, normalizados; só os de 2 palavras ou mais (um `nova` solto não identifica caso nenhum). */
+const trechosDeCodigoDoCaso = (texto: string): string[] => [...texto.matchAll(/`([^`]{3,})`/g)].map((m) => SEM_ACENTO(m[1]!)).filter((t) => t.split(' ').length >= 2)
+/**
+ * O texto de um item de `outros_casos` qualquer que seja o formato que chegou: o esquema pede `{ caso }`, mas um item em texto simples (ou com o
+ * texto num campo de nome parecido) também é lido, em vez de virar "caso vazio" e fazer o plano inteiro parecer faltando.
+ */
+export function textoDoOutroCaso(o: unknown): string {
+  if (typeof o === 'string') return o
+  if (o && typeof o === 'object') {
+    const r = o as Record<string, unknown>
+    for (const k of ['caso', 'nome', 'descricao', 'texto']) if (typeof r[k] === 'string' && (r[k] as string).trim()) return r[k] as string
+  }
+  return ''
+}
+const contemPorPalavras =(todo: string, trecho: string): boolean => ` ${todo} `.includes(` ${trecho} `)
+
+/**
+ * 17/11 (atividade real do Laboratório, fase 1): o plano listou 13 casos longos ("`listar --arquivo A` → stdout contém "x"") e o techlead decidiu 12
+ * em frases curtas ("listar --arquivo A mostra x"). O formato dos `outros_casos` NÃO era o problema (chegaram como `{ caso }` e o código já lia
+ * `o.caso`): a comparação exigia que um texto CONTIVESSE o outro, e a descrição do plano (com a saída esperada) nunca contém a paráfrase. Só 1 dos 13
+ * foi reconhecido, os 12 "faltantes" somados aos 11 trazidos passaram do teto de 15 e a decisão foi recusada sem um caso realmente faltando.
+ *
+ * Pontua a coincidência de um caso do plano com um decidido (0 = não coincide), em três graus:
+ *  - texto normalizado igual, ou um contém o outro (como antes; mínimo de 4 caracteres);
+ *  - trecho entre crases (2+ palavras) de um aparece, por palavras inteiras, no texto do outro: o plano costuma marcar o comando em crases e o
+ *    techlead o repete sem elas;
+ *  - sobreposição de palavras significativas (sem as vazias) de pelo menos 60% do MENOR dos dois conjuntos e 3 palavras em comum. 60% e não mais:
+ *    a paráfrase troca "erro de gravação" por "não consigo gravar"; e não menos: dois casos de recusa ("pasta inexistente", "pasta sem permissão")
+ *    compartilham "não consigo gravar" e ficam abaixo disso por causa da palavra que os distingue.
+ */
+export function pontuarCoincidenciaDeCaso(doPlano: string, decidido: string): number {
+  const p = SEM_ACENTO(doPlano)
+  const d = SEM_ACENTO(decidido)
+  if (!p || !d) return 0
+  if (p === d) return 1000
+  if ((d.length >= 4 && p.includes(d)) || (p.length >= 4 && d.includes(p))) return 500 + Math.min(p.length, d.length)
+  const trechos = [...trechosDeCodigoDoCaso(doPlano).filter((t) => contemPorPalavras(d, t)), ...trechosDeCodigoDoCaso(decidido).filter((t) => contemPorPalavras(p, t))]
+  if (trechos.length) return 100 + Math.max(...trechos.map((t) => t.split(' ').length))
+  const a = palavrasDoCaso(p)
+  const b = palavrasDoCaso(d)
+  const comuns = [...a].filter((w) => b.has(w)).length
+  const menor = Math.min(a.size, b.size)
+  return menor > 0 && comuns >= 3 && comuns / menor >= 0.6 ? comuns / menor : 0
+}
+
+/**
+ * Os casos do plano que nenhum decidido cobre. Um decidido cobre UM caso do plano (pareamento guloso pela maior pontuação): sem isso, um caso
+ * curto como "listar --arquivo A mostra x" absorveria dois do plano que citam `listar --arquivo`.
+ */
+export function casosDoPlanoSemPar(pedidos: readonly string[], decididos: readonly string[]): string[] {
+  const pares: Array<{ p: number; d: number; v: number }> = []
+  pedidos.forEach((ped, p) => decididos.forEach((dec, d) => { const v = pontuarCoincidenciaDeCaso(ped, dec); if (v > 0) pares.push({ p, d, v }) }))
+  pares.sort((x, y) => y.v - x.v || x.p - y.p || x.d - y.d)
+  const usadoP = new Set<number>()
+  const usadoD = new Set<number>()
+  for (const par of pares) {
+    if (usadoP.has(par.p) || usadoD.has(par.d)) continue
+    usadoP.add(par.p)
+    usadoD.add(par.d)
+  }
+  // Segunda passada: o decidido que sobrou sem par é, quase sempre, uma paráfrase de um caso do plano que sobrou ("título com --arquivo no texto
+  // preservado" para "`nova "ver --arquivo depois"` → título gravado é exatamente …"; só 2 palavras em comum, abaixo do limiar). Pareia o que
+  // sobrou pela maior contagem de palavras significativas em comum (1 basta), desempatando pela proximidade da posição. Sem nenhuma palavra em comum
+  // o decidido fica sem par e o caso do plano continua faltando (é herdado, ou entra na recusa).
+  const fracos: Array<{ p: number; d: number; v: number; dist: number }> = []
+  pedidos.forEach((ped, p) => {
+    if (usadoP.has(p)) return
+    const a = palavrasDoCaso(SEM_ACENTO(ped))
+    decididos.forEach((dec, d) => {
+      if (usadoD.has(d)) return
+      const v = [...palavrasDoCaso(SEM_ACENTO(dec))].filter((w) => a.has(w)).length
+      if (v > 0) fracos.push({ p, d, v, dist: Math.abs(p - d) })
+    })
+  })
+  fracos.sort((x, y) => y.v - x.v || x.dist - y.dist || x.p - y.p)
+  for (const par of fracos) {
+    if (usadoP.has(par.p) || usadoD.has(par.d)) continue
+    usadoP.add(par.p)
+    usadoD.add(par.d)
+  }
+  return pedidos.filter((_, i) => !usadoP.has(i))
+}
+
 /**
  * 14/11 (ponto 2): os achados [corrige]/[bloqueia] cujo `onde` cita um arquivo que a fase tocou (pelo caminho ou pelo nome do arquivo, sem
  * a linha). No multi-repo o pacote grava "Repo/caminho"; o techlead costuma citar só o caminho no repositório.
@@ -2263,6 +2350,8 @@ export function decidirTeste(
   const fase = a.fases.find((f) => f.numero === args.numero)
   if (!fase) return recusa(`não existe a fase ${args.numero} (a atividade tem ${a.fases.length})`)
   if (!faseExigeTesteDecidido(fase)) return recusa(`a fase ${args.numero} ("${fase.nome}") é de ${fase.tipo === 'ambiente' ? 'ambiente' : fase.documentacao ? 'documentação' : 'só-comentário'}: não tem teste a decidir — rode executar_fase direto.`)
+  // 17/11: um item de `outros_casos` em texto simples vira `{ caso }` já na entrada, para a herança e as conferências lerem o mesmo formato.
+  if (args.outros_casos?.some((o) => typeof (o as unknown) === 'string')) args = { ...args, outros_casos: args.outros_casos.map((o) => (typeof (o as unknown) === 'string' ? { caso: o as unknown as string } : o)) }
   // 15/11 (avaliação de 14/11, 4.3): corrigir SÓ os nomes dos casos já decididos, sem reprovar a fase.
   if (args.so_nomes === true) return corrigirSoOsNomes(ctx, a, fase, args, ganchos)
   // 14/11 (ponto 5 da avaliação da semana): os problemas da decisão voltam juntos, numa recusa só. Na semana de 09/11 foram 81 recusas
@@ -2291,10 +2380,22 @@ export function decidirTeste(
   if (escreve && pedidos.length > decididos && !tiraAlgum) {
     // Por CONTEÚDO (não por posição: decidir o 3º caso do plano não pode sumir com o 1º e duplicar o 3º): herda todo caso do plano que não coincide com um
     // já decidido (texto sem caixa, acento nem pontuação; igual ou um contém o outro). Na dúvida herda: duplicata é inofensiva, caso perdido não.
-    const norm = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
-    const jaDecididos = [args.caso, ...(args.outros_casos ?? []).map((o) => o.caso)].map(norm).filter(Boolean)
-    herdados = pedidos.filter((p) => { const n = norm(p); return !jaDecididos.some((d) => d === n || (d.length >= 4 && n.includes(d)) || (n.length >= 4 && d.includes(n))) }).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
-    if ((args.outros_casos?.length ?? 0) + herdados.length > MAX_OUTROS_CASOS) {
+    // 17/11: a comparação é por coincidência de texto OU de trechos entre crases OU de palavras (`pontuarCoincidenciaDeCaso`), um decidido para um caso do
+    // plano. O `caso` de cada item de `outros_casos` é o texto que vale (o esquema é `{ arquivo?, caso, em_caso_existente? }`).
+    const jaDecididos = [args.caso, ...(args.outros_casos ?? []).map(textoDoOutroCaso)].filter((c) => !!SEM_ACENTO(c))
+    const semPar = casosDoPlanoSemPar(pedidos, jaDecididos)
+    herdados = semPar.map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
+    // 17/11: a decisão traz quase todos os casos do plano (no máximo 1 a menos) e mesmo assim sobram vários "sem par": o techlead parafraseou além do
+    // que a comparação alcança. Somar esses "faltantes" aos trazidos estourava o teto com uma conta que não faz sentido ("pede 13, traz 12, herdar 12
+    // passaria de 15"). Aí a recusa nomeia os casos não reconhecidos e pede o que resolve: casos_fora ou o texto do caso corrigido.
+    if (decididos >= pedidos.length - 1 && herdados.length > Math.max(1, pedidos.length - decididos)) {
+      const lista = semPar.slice(0, 3).map((c) => `"${c.replace(/\s+/g, ' ').trim().slice(0, 110)}"`).join('; ')
+      problemas.push(
+        `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}, mas não reconheci na decisão ${semPar.length === 1 ? 'este caso' : `${semPar.length} casos`} do plano: ${lista}${semPar.length > 3 ? `; e mais ${semPar.length - 3}` : ''}. ` +
+          `Se algum já está na decisão com outras palavras, reescreva o "caso" dele usando o trecho do plano (o comando entre crases); se ficam de fora, diga em "casos_fora" quais e por quê (já cobertos por outro teste, juntados num caso só).`
+      )
+      herdados = []
+    } else if ((args.outros_casos?.length ?? 0) + herdados.length > MAX_OUTROS_CASOS) {
       problemas.push(
         `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}; herdar os ${herdados.length} que faltam passaria do teto de ${MAX_OUTROS_CASOS} casos extras por decisão. ` +
           `Diga em "casos_fora" quais ficam de fora e por quê (já cobertos por outro teste, juntados num caso só), ou liste em "outros_casos" os que cabem e deixe o resto para outra fase.`

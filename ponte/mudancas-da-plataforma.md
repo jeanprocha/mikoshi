@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 01:10
+Techlead, decidir_teste: a herança dos casos do plano reconhece paráfrase (mesmo texto, um contém o outro, mesmo trecho entre crases ou palavras em comum) e herda só o que realmente falta. Se traz quase todos e vários não pareiam, a recusa cita até 3 casos do plano que não reconheceu e pede casos_fora ou o caso reescrito, em vez de somar até o teto.
+
 ## 2026-11-16 23:58
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê (grep, git status) é recusado: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}], que vai aos cartões do plano e de merge. Fase que muda a entrada de todas as rotas declara `atravessa`, e o plano traz `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois.
 

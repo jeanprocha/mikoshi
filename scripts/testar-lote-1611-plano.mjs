@@ -102,6 +102,53 @@ console.log('\n(D4) decidir_teste herda os casos do plano que a decisão não tr
 
   const rJa = decidir(atividadeComRepo('ja-coberto', [fasePendente(1, plano5)]), { numero: 1, arquivo: 'src/a.test.ts', caso: 'um caso antigo', situacao: 'ja-coberto', redundancia: 'já existe', fora_do_plano: 'o caso antigo já prova a fase no a.test.ts' })
   ok('ja-coberto não herda (não escreve caso)', rJa.ok && !rJa.texto.includes('Herdei'), rJa.texto)
+
+  // 17/11 (Laboratório, fase 1 do CLI de tarefas): o plano com 13 casos longos e a decisão (o `caso` + 11 `outros_casos`, como objetos `{ caso }`) em frases curtas.
+  // Textos reais do plano.json e da chamada de decidir_teste das 03:48:58 UTC. Antes: 1 reconhecido, 12 "faltando" + 11 trazidos > teto de 15, recusa.
+  const planoLab = [
+    'node testar.mjs sai 0 com "todos os casos passaram". Casos novos em testar.mjs (cada um com env TAREFAS_ARQUIVO=<tmp>/padrao.json e HOME=<tmp>/casa, salvo o caso C3-padrão):',
+    '- `--arquivo A nova "x"` → sai 0, A tem 1 tarefa "x", <tmp>/padrao.json NÃO existe (C1).',
+    '- `listar --arquivo A` → stdout contém "x"; `nova "y" --arquivo A` e `--arquivo A concluir 1` → A com 2 tarefas e a 1 concluída; padrao.json continua inexistente (C1, C2).',
+    '- `--arquivo A nova "z" --prazo 2026-12-01` → a tarefa z em A tem prazo 2026-12-01 (opções do comando seguem funcionando).',
+    '- `nova "ver --arquivo depois" --arquivo A` → título gravado é exatamente "ver --arquivo depois".',
+    '- sem --arquivo, com TAREFAS_ARQUIVO: `nova "p"` grava em padrao.json; sem TAREFAS_ARQUIVO e HOME=<tmp>/casa: `nova "h"` grava em <tmp>/casa/.tarefas.json (C3).',
+    '- `listar --arquivo` e `--arquivo --estado aberta listar` → status 1, stderr "erro: uso: --arquivo <caminho>", nenhum arquivo novo em <tmp> (C4).',
+    '- `--arquivo <tmp>/nao/existe/t.json nova "q"` → status 1, stderr "erro: não consigo gravar em <tmp>/nao/existe/t.json", <tmp>/nao não existe (C5).',
+    '- arquivo R com 1 tarefa e chmod 0o444: `--arquivo R nova "q"` → status 1, mesma mensagem com R, conteúdo de R idêntico; `--arquivo R listar` → status 0 (C5, só quem grava recusa).',
+    '- pasta D com chmod 0o555: `--arquivo D/t.json nova "q"` → status 1, mensagem com D/t.json, D/t.json não existe (C5).',
+    'Falhou: qualquer "FALHOU:" na saída ou saída diferente de 0.'
+  ].join('\n')
+  const decididaLab = {
+    numero: 1, arquivo: 'testar.mjs', situacao: 'novo',
+    caso: '--arquivo A nova "x" grava em A e não toca no padrão (C1)',
+    redundancia: 'testar.mjs só cobre os comandos atuais sem --arquivo; nenhum caso usa --arquivo.',
+    outros_casos: [
+      'listar --arquivo A mostra x', 'nova y --arquivo A e --arquivo A concluir 1', '--arquivo A nova z --prazo 2026-12-01', 'título com --arquivo no texto preservado',
+      'TAREFAS_ARQUIVO sem --arquivo grava em padrao.json', 'HOME sem variável grava em ~/.tarefas.json', '--arquivo sem caminho: erro de uso e nada gravado',
+      '--arquivo em pasta inexistente: não consigo gravar', '--arquivo somente leitura: não consigo gravar e conteúdo intacto', '--arquivo R listar funciona', 'pasta sem permissão: não consigo gravar'
+    ].map((caso) => ({ caso }))
+  }
+  ok('o plano real da fase 1 tem 13 casos (a conta que a recusa citou)', T.casosPedidosNoPlano(planoLab).length === 13)
+  const atLab = atividadeComRepo('lab-real', [fasePendente(1, planoLab)])
+  const rLab = decidir(atLab, decididaLab)
+  const gLab = atLab.ler().fases[0].testeDecidido
+  ok('caso real (1 caso + 11 objetos { caso } parafraseados): aceita, sem a recusa do teto', rLab.ok && !rLab.texto.includes('teto'), rLab.texto)
+  ok('...e herda SÓ o que realmente falta: "padrao.json continua inexistente"', rLab.texto.includes('Herdei 1 caso') && rLab.texto.includes('padrao.json continua inexistente') && gLab?.outros?.length === 12, rLab.texto)
+  ok('mistura de objeto e texto simples em outros_casos: lida igual', decidir(atividadeComRepo('lab-misto', [fasePendente(1, planoLab)]), { ...decididaLab, outros_casos: decididaLab.outros_casos.map((o, i) => (i % 2 ? o.caso : o)) }).texto.includes('Herdei 1 caso'))
+  const semAsCrases = decidir(atividadeComRepo('lab-crases', [fasePendente(1, planoLab)]), {
+    ...decididaLab,
+    outros_casos: decididaLab.outros_casos.map((o) => ({ caso: o.caso === 'listar --arquivo A mostra x' ? 'conferir que listar --arquivo A devolve a tarefa x' : o.caso }))
+  })
+  ok('paráfrase com o mesmo trecho entre crases do plano (listar --arquivo A) coincide', semAsCrases.ok && semAsCrases.texto.includes('Herdei 1 caso'), semAsCrases.texto)
+
+  // Decisão com 1 caso só (plano de 5): continua herdando o resto (os testes acima do D4 já cobrem; aqui com o texto longo do plano).
+  const umSo = decidir(atividadeComRepo('lab-um', [fasePendente(1, planoLab)]), { ...decididaLab, outros_casos: undefined })
+  ok('decisão com 1 caso e plano de 13: herda os 12 restantes (cabe no teto)', umSo.ok && umSo.texto.includes('Herdei 12 casos'), umSo.texto)
+
+  // Quase todos os casos trazidos mas nenhum reconhecível: não soma os "faltantes" até estourar o teto; cita os não reconhecidos e pede casos_fora.
+  const planoSemRelacao = 'Rode `npm test -- src/b.test.ts`. Casos: caso alfa do plano; caso beta do plano; caso gama do plano; caso delta do plano; caso epsilon do plano. Passou: verde'
+  const semPar = decidir(atividadeComRepo('lab-sem-par', [fasePendente(1, planoSemRelacao)]), { numero: 1, arquivo: 'src/b.test.ts', situacao: 'novo', caso: 'zeta', redundancia: 'o a.test.ts não cobre', outros_casos: [{ caso: 'eta' }, { caso: 'teta' }, { caso: 'iota' }] })
+  ok('4 decididos para 5 do plano, sem pareamento: recusa citando até 3 casos do plano e casos_fora, sem a conta do teto', !semPar.ok && semPar.texto.includes('não reconheci') && semPar.texto.includes('caso alfa do plano') && semPar.texto.includes('caso gama do plano') && !semPar.texto.includes('caso delta do plano') && semPar.texto.includes('e mais 2') && semPar.texto.includes('casos_fora') && !semPar.texto.includes('teto'), semPar.texto)
 }
 
 const PE = await empacotar('src/main/agentes/prova-executada.ts', 'prova-executada.mjs')
