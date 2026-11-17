@@ -452,6 +452,18 @@ try {
   const semRota = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], comoProvar: 'GET na rota de versão devolve 200' }), fase(2, { atende: ['C1'], depende: [1], comoProvar: 'abrir a tela inicial e ver as duas versões' })], ...PLANO_BASE })
   ok('(5) definir_fases recusa fase que atende C1 (tela) com comoProvar SEM rota: "não diz a rota (ou URL) da tela" (a ficha do lab não tem login: não pede login); nada gravado',
     semRota.erro && semRota.texto.includes('fase 2 ("Fase 2 do lab") atende C1 (tela) e o comoProvar não diz a rota (ou URL) da tela') && !semRota.texto.includes('entrar_como') && semRota.texto.includes('nada foi gravado') && JSON.stringify(L.ativ().fases) === antesDoComoProvar, semRota.texto)
+  // 16/11 (Api por base, A1): critério de CÓDIGO (C3) atendido só por fase cujo teste LÊ (grep, git status) é recusado; a declaração em sem_prova_executada é a saída.
+  const antesDaProva = JSON.stringify(L.ativ().fases)
+  const testeDeLeitura = "`grep -n 'fase 1' feature1.txt; git status --short` → a linha da fase 1 aparece"
+  const soLeitura = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C3'], teste: testeDeLeitura })], ...PLANO_BASE })
+  ok('(A1) definir_fases recusa o critério de código C3 atendido só por fase de teste de leitura, com as saídas; nada gravado', soLeitura.erro && soLeitura.texto.includes('C3') && soLeitura.texto.includes('só LÊ') && soLeitura.texto.includes('sem_prova_executada') && soLeitura.texto.includes('nada foi gravado') && JSON.stringify(L.ativ().fases) === antesDaProva, soLeitura.texto)
+  const criterioDeFora = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C3'], teste: testeDeLeitura })], ...PLANO_BASE, sem_prova_executada: [{ criterio: 'C9', porque: 'esse critério não existe na SPEC deste laboratório' }] })
+  ok('(A1) ...declarar critério que a SPEC não tem: recusa', criterioDeFora.erro && criterioDeFora.texto.includes('C9'), criterioDeFora.texto)
+  // 16/11 (D1): `atravessa: true` sem a contagem e a fase de migração é recusado; a instrução que fala em middleware sem declarar também.
+  const atravessaSemContagem = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], atravessa: true })], ...PLANO_BASE })
+  ok('(D1) definir_fases recusa atravessa: true sem testes_antigos', atravessaSemContagem.erro && atravessaSemContagem.texto.includes('testes_antigos'), atravessaSemContagem.texto)
+  const middlewareSemDeclarar = await L.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C2'], instrucao: 'Registrar o middleware global em `feature1.txt`; só ele, nada mais.' })], ...PLANO_BASE })
+  ok('(D1) ...instrução que fala em middleware sem declarar atravessa: pede a declaração', middlewareSemDeclarar.erro && middlewareSemDeclarar.texto.includes('atravessa'), middlewareSemDeclarar.texto)
   const plano = await L.chamar('definir_fases', {
     fases: [
       fase(1, { atende: ['C2'], comoProvar: 'ensaio: GET /versao → 200\nGET na rota de versão devolve 200 com os campos web e api' }),
@@ -459,7 +471,9 @@ try {
       // sem comando entre crases no teste: o harness não roda nada sozinho, então só o PACOTE do techlead conta como observação
       fase(3, { atende: ['C3'], depende: [1], comoProvar: undefined, teste: 'abrir o arquivo feature3.txt e ver o texto da fase 3 (sem comando)' })
     ],
-    ...PLANO_BASE
+    ...PLANO_BASE,
+    // A1: a fase 3 só confere um texto, sem comando: a Arquiteta declara (o cartão do plano e o de merge mostram a lista ao Jean).
+    sem_prova_executada: [{ criterio: 'C3', porque: 'a fase 3 só confere o texto de um arquivo, sem comando que o execute' }]
   })
   ok('(19) o plano com a fase de critério de CÓDIGO (C3) sem comoProvar é aceito; a de tela/api, com, também', plano.includes('QA: EXIGIDA') && L.ativ().fases[2].comoProvar === undefined && !!L.ativ().fases[0].comoProvar, plano)
   // G29 melhorias por agente, itens 11 e 12: 3 fases em porte médio cabem (sem aviso do corte); as fases 2 e 3 dependem só da 1 e citam
@@ -491,6 +505,9 @@ try {
   const aprovadoPlano = await L.chamar('aprovar_plano', { resumo: 'Três fases: a rota de versão, a tela e o teste. Cada uma entrega um arquivo, com o teste da fase.', decisoes: 'nada' })
   ok('aprovar_plano aprovado: a atividade vai a "executando"', aprovadoPlano.includes('O Jean aprovou') && L.ativ().estado === 'executando', aprovadoPlano)
   ok('plano.json ganha o aprovadoEm', !!L.json('plano.json').aprovadoEm)
+  const cartaoDoPlano = L.perguntas.filter((p) => p.tipo === 'gate-plano').at(-1)?.texto ?? ''
+  ok('(A1) o cartão do plano (aprovar_plano) mostra "Critérios sem prova executada" com o C3, o porquê e as saídas; a lista fica na atividade', cartaoDoPlano.includes('**Critérios sem prova executada:**') && cartaoDoPlano.includes('- C3 — a fase 3 só confere o texto') && cartaoDoPlano.includes('aceitar por leitura') && L.ativ().semProvaExecutada?.[0]?.criterio === 'C3', cartaoDoPlano.slice(-900))
+  ok('(D1) o cartão do plano sem fase que atravessa não ganha a linha de testes antigos', !cartaoDoPlano.includes('Testes antigos afetados'))
 
   // =================================================================================================================
   console.log('\n(3) Techlead: o pacote da fase, julgar_fase, achados e a terceira falha')

@@ -1,0 +1,204 @@
+/**
+ * 16/11 (atividade da Api por base — A1, A2, A3): critério de CÓDIGO sem prova EXECUTADA.
+ *
+ * O fato: o C12 da SPEC ("quando o ddev recebe …/<base>/<versão>/api/v1/versao, o pedido chega à Api…") tinha `provaPor: "codigo"`, mas a
+ * VPS não tem ddev. A fase 3 escreveu `.ddev/nginx_full/ctrle7.conf`; o teste da fase 4 (correção) foi só leitura (`git check-ignore …; git
+ * status …; grep -n fastcgi_pass …`), o revisor escreveu "Li o arquivo, não subi o ddev" e a conferência da correção gravou "C12 lido, não
+ * executado". O arquivo estava QUEBRADO (um `nginx -t` na imagem `ddev/ddev-webserver` pegava em 30 s) e só foi descoberto por fora, no
+ * cartão de merge. Ler o arquivo não prova que o servidor sobe.
+ *
+ * Três pontos, uma lista só (`Atividade.semProvaExecutada`):
+ *  - A1: o plano (`definir_fases`) recusa o critério de código atendido só por fase de teste de LEITURA, a não ser que a Arquiteta o declare em
+ *    `sem_prova_executada`; o cartão do plano mostra a lista com as saídas do Jean;
+ *  - A2: `decidir_teste` em "sem-teste" numa fase que toca arquivo de servidor exige um comando que EXECUTE uma validação (ou a declaração do techlead);
+ *  - A3: o cartão de merge repete a lista (quem declarou e por quê).
+ * Aqui só a lógica pura (classificar comandos, achar arquivo de servidor, montar os textos): quem chama grava e recusa.
+ */
+import type { SemProvaExecutada } from '../atividades'
+
+// ---------------------------------------------------------------------------------------------------------------------
+// O teste de uma fase só LÊ?
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Comandos que só leem (nenhum executa o que está sendo provado). `git` e `sed`/`find` têm regra própria abaixo. */
+const VERBOS_DE_LEITURA = new Set([
+  'grep', 'egrep', 'fgrep', 'rg', 'cat', 'ls', 'head', 'tail', 'wc', 'test', '[', 'stat', 'file', 'diff', 'cmp', 'md5sum', 'sha1sum', 'sha256sum',
+  'echo', 'pwd', 'which', 'jq', 'cut', 'sort', 'uniq', 'tr', 'nl', 'tree', 'readlink', 'basename', 'dirname', 'realpath', 'awk'
+])
+const SUBCOMANDOS_DE_LEITURA_DO_GIT = new Set(['status', 'check-ignore', 'diff', 'log', 'show', 'ls-files', 'rev-parse', 'blame', 'grep', 'ls-tree', 'cat-file', 'describe', 'shortlog'])
+/** O que EXECUTA algo (corredor de teste, linguagem, servidor, container): o resto, sem esta cara, é nome de arquivo ou opção e não conta. */
+const VERBOS_QUE_EXECUTAM = /^(?:php|npm|npx|node|yarn|pnpm|bun|python3?|pytest|go|cargo|composer|make|docker|docker-compose|podman|nginx|apachectl|apache2ctl|httpd|sh|bash|zsh|pint|phpunit|vitest|jest|curl|wget|ruby|bundle|rake|mvn|gradle|dotnet|caddy|terraform|ansible|kubectl|helm|ddev|(?:\.\/|vendor\/bin\/)\S+)$/i
+/** Fora dos acentos graves, o texto do plano cita o corredor por extenso ("Comando de teste do ambientes.json", "a suíte inteira"): isso executa. */
+const FRASE_QUE_EXECUTA = /\b(?:comando de teste|su[ií]te|testsuite|artisan test|npm (?:run )?test|phpunit|vitest|pytest|jest|nginx -t|php -l|(?:ba)?sh -n|docker compose config)\b/i
+
+type Classe = 'leitura' | 'execucao' | null
+
+function classeDoSegmento(segmento: string): Classe {
+  const palavras = segmento.trim().split(/\s+/).filter(Boolean)
+  // `cd x`, `sudo` e `VAR=1 cmd` não são o comando: o verbo é o que vem depois.
+  while (palavras.length && (/^[A-Za-z_][\w]*=/.test(palavras[0]!) || palavras[0] === 'sudo' || palavras[0] === 'time')) palavras.shift()
+  const verbo = palavras[0]?.replace(/^["'(]+/, '').toLowerCase()
+  if (!verbo || verbo.startsWith('-') || verbo === 'cd') return null
+  if (verbo === 'git') return SUBCOMANDOS_DE_LEITURA_DO_GIT.has((palavras[1] ?? '').toLowerCase()) ? 'leitura' : 'execucao'
+  if (verbo === 'sed') return palavras.some((p) => /^-[a-zA-Z]*i/.test(p) || p.startsWith('--in-place')) ? 'execucao' : 'leitura'
+  if (verbo === 'find') return palavras.some((p) => p === '-exec' || p === '-delete') ? 'execucao' : 'leitura'
+  if (VERBOS_DE_LEITURA.has(verbo)) return 'leitura'
+  if (VERBOS_QUE_EXECUTAM.test(verbo)) return 'execucao'
+  return null
+}
+
+/**
+ * Quantos comandos de LEITURA e de EXECUÇÃO o campo `teste` de uma fase cita: os trechos entre acentos graves (separados por `&&`, `;`, `|`) e,
+ * fora deles, o corredor por extenso. Um trecho que não parece comando (nome de arquivo, `--filter=X`) não conta nem para um lado nem para o outro.
+ */
+export function comandosDoTeste(teste: string): { leituras: number; execucoes: number } {
+  let leituras = 0
+  let execucoes = 0
+  const trechos = [...teste.matchAll(/```[a-z]*\n?([\s\S]*?)```|`([^`\n]+)`/g)]
+  for (const t of trechos) {
+    for (const segmento of (t[1] ?? t[2] ?? '').split(/&&|\|\||;|\||\n/)) {
+      const c = classeDoSegmento(segmento)
+      if (c === 'leitura') leituras++
+      else if (c === 'execucao') execucoes++
+    }
+  }
+  const fora = teste.replace(/```[\s\S]*?```|`[^`\n]+`/g, ' ')
+  if (FRASE_QUE_EXECUTA.test(fora)) execucoes++
+  return { leituras, execucoes }
+}
+
+/** O teste da fase só LÊ: cita ao menos uma leitura e nenhuma execução. Sem comando reconhecido não é possível dizer — `false` (não recusa o que não entende). */
+export function testeSoDeLeitura(teste: string): boolean {
+  const { leituras, execucoes } = comandosDoTeste(teste)
+  return leituras > 0 && execucoes === 0
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A1 — o plano
+// ---------------------------------------------------------------------------------------------------------------------
+
+type FaseParaProva = { nome: string; atende?: readonly string[] | string; teste: string; tipo?: string; documentacao?: boolean }
+
+const comoLista = (atende: FaseParaProva['atende']): string[] => (Array.isArray(atende) ? [...atende] : typeof atende === 'string' && atende.trim() && !/^nada$/i.test(atende.trim()) ? atende.split(/[,\s]+/).filter(Boolean) : []).map((c) => c.toUpperCase())
+
+/**
+ * Os critérios de CÓDIGO que só fase de teste de LEITURA atende e que o plano não declarou em `sem_prova_executada`, mais as declarações que citam critério
+ * que a SPEC não tem. `fases` é a lista na ordem do plano (o número da fase é a posição). Só com `spec.json` (com PO): sem ele nenhum critério tem `provaPor`.
+ */
+export function problemasDeProvaExecutada(
+  fases: readonly FaseParaProva[],
+  criterios: ReadonlyArray<{ id: string; provaPor: string }>,
+  declarados: ReadonlyArray<{ criterio: string; porque: string }> = []
+): string[] {
+  const problemas: string[] = []
+  const ids = new Set(criterios.map((c) => c.id.toUpperCase()))
+  for (const d of declarados) {
+    if (!ids.has(d.criterio.trim().toUpperCase())) problemas.push(`sem_prova_executada cita "${d.criterio}", que não é um critério desta SPEC (critérios: ${[...ids].join(', ')}).`)
+  }
+  const declaradosIds = new Set(declarados.map((d) => d.criterio.trim().toUpperCase()))
+  for (const c of criterios) {
+    if (c.provaPor !== 'codigo' || declaradosIds.has(c.id.toUpperCase())) continue
+    const atendem = fases.map((f, i) => ({ f, numero: i + 1 })).filter(({ f }) => f.tipo !== 'ambiente' && !f.documentacao && comoLista(f.atende).includes(c.id.toUpperCase()))
+    if (!atendem.length || !atendem.every(({ f }) => testeSoDeLeitura(f.teste))) continue
+    const quais = atendem.map(({ f, numero }) => `fase ${numero} ("${f.nome}")`).join(', ')
+    problemas.push(
+      `o critério ${c.id} é de código (provaPor "codigo") e só ${atendem.length === 1 ? 'a' : 'as'} ${quais} o ${atendem.length === 1 ? 'atende' : 'atendem'}, com teste que só LÊ (grep, git status, cat…): ler o arquivo não prova que funciona. ` +
+        `Dê à fase um comando que EXECUTE — o comando de teste do repositório, ou um que rode a validação (nginx -t, docker compose config, php -l, sh -n…) — ou declare em "sem_prova_executada" ([{ "criterio": "${c.id}", "porque": "…" }]) o que impede de executar nesta máquina (ex.: depende de ferramenta que não existe aqui): o Jean vê a declaração no cartão do plano e escolhe.`
+    )
+  }
+  return problemas
+}
+
+/** O bloco do cartão do plano (`aprovar_plano`); `''` sem declarações. As três saídas são do Jean. */
+export function blocoDoPlanoComCriteriosSemProva(lista: readonly SemProvaExecutada[] | undefined): string {
+  const daArquiteta = (lista ?? []).filter((s) => s.por === 'arquiteta')
+  if (!daArquiteta.length) return ''
+  return (
+    `\n\n**Critérios sem prova executada:**\n${daArquiteta.map((s) => `- ${s.criterio} — ${s.porque}`).join('\n')}\n` +
+    'Saídas: (1) fornecer o meio de executar (o que falta nesta máquina) e a prova passa a rodar; (2) tirar o critério da SPEC; (3) aceitar por leitura: aprovar assim é aceitar que só o review lê o código, e o cartão de merge repete o aviso.'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A3 — o cartão de merge
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O bloco do cartão de merge: critério, porquê e quem declarou. `''` sem itens (o cartão fica como era). */
+export function blocoDosCriteriosSemProvaExecutada(lista: readonly SemProvaExecutada[] | undefined): string {
+  if (!lista?.length) return ''
+  const linhas = lista.map((s) => `- ${s.criterio} — ${s.porque} _(declarado ${s.por === 'techlead' ? `pelo techlead${s.fase ? `, fase ${s.fase}` : ''}` : 'pela Arquiteta, no plano'})_`)
+  return `\n\n**Critérios sem prova executada** (conferidos só por leitura: a atividade foi aprovada sem executar a validação deles):\n${linhas.join('\n')}`
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A2 — arquivo de configuração de servidor
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Arquivo de configuração de servidor: o que quebra o ambiente inteiro e só se vê subindo. `.ddev/`, compose, Dockerfile, `*.conf` de nginx/apache
+ * e `*.sh` de servidor (deploy, provisionamento, entrypoint). Pelo CAMINHO — não abre o arquivo.
+ */
+export function ehArquivoDeServidor(caminho: string): boolean {
+  const p = caminho.trim().replace(/\\/g, '/').replace(/^\.\//, '')
+  if (!p || /^(?:https?:)?\/\//.test(p)) return false
+  const nome = p.split('/').pop() ?? p
+  if (/(^|\/)\.ddev\//.test(p)) return true
+  if (/^docker-compose[\w.-]*\.ya?ml$/i.test(nome) || /^compose(?:\.[\w-]+)?\.ya?ml$/i.test(nome)) return true
+  if (/^dockerfile(?:\..+)?$/i.test(nome) || /\.dockerfile$/i.test(nome)) return true
+  if (/\.conf$/i.test(nome) && /(?:nginx|apache2?|httpd|caddy|haproxy|sites-(?:available|enabled)|conf\.d|vhosts?)/i.test(p)) return true
+  if (/\.sh$/i.test(nome) && /(?:deploy|servidor|server|provision|entrypoint|nginx|apache|docker|ddev|vps|install|setup|boot)/i.test(p)) return true
+  return false
+}
+
+/** Os arquivos de servidor que a fase toca, pelo que se sabe na hora da decisão: o arquivo decidido, a instrução, o teste do plano e o que a tentativa anterior tocou. */
+export function arquivosDeServidorDaFase(fontes: { arquivo?: string; instrucao?: string; teste?: string; arquivosTocados?: readonly string[] }): string[] {
+  const achados: string[] = []
+  const olhar = (c: string): void => {
+    const limpo = c.replace(/^[("'`[]+|[)"'`\],;:.]+$/g, '')
+    if (limpo && ehArquivoDeServidor(limpo) && !achados.includes(limpo)) achados.push(limpo)
+  }
+  if (fontes.arquivo) olhar(fontes.arquivo)
+  for (const c of fontes.arquivosTocados ?? []) olhar(c)
+  for (const texto of [fontes.instrucao, fontes.teste]) for (const c of (texto ?? '').split(/[\s`]+/)) olhar(c)
+  return achados
+}
+
+/**
+ * O comando EXECUTA uma validação de servidor (não só lê): `nginx -t`, `apachectl -t`, `docker compose config`, `sh -n`/`bash -n`, `php -l`, `caddy validate`,
+ * ou `docker run --rm -v <pasta>:<pasta>[:ro] <imagem> nginx -t` (a imagem do ddev). Um comando só, sem cauda de shell: o harness o roda como está.
+ */
+export function ehComandoQueValidaServidor(comando: string): boolean {
+  const c = comando.trim()
+  if (!c || /[\n;&|<>`$()]/.test(c)) return false
+  return (
+    /^(?:nginx|\/usr\/sbin\/nginx) -t(?: -c \S+)?$/.test(c) ||
+    /^(?:apachectl|apache2ctl|httpd) -t$/.test(c) ||
+    /^docker[ -]compose(?: -f \S+)* config(?: -q| --quiet)?$/.test(c) ||
+    /^(?:ba)?sh -n \S+$/.test(c) ||
+    /^php -l \S+(?: \S+)*$/.test(c) ||
+    /^caddy validate --config \S+$/.test(c) ||
+    /^docker run --rm(?: -v [\w./~-]+:[\w./~-]+(?::ro)?)* [\w./:-]+ nginx -t(?: -c \S+)?$/.test(c)
+  )
+}
+
+/**
+ * A regra do `decidir_teste` em "sem-teste" (o `comando` é uma leitura que o harness roda): com arquivo de servidor na fase, o comando precisa
+ * EXECUTAR uma validação, ou o techlead declara `sem_prova_executada` com o porquê. `null` quando passa; `declaracao` é o porquê aceito.
+ */
+export function problemaDaValidacaoDoServidor(args: { arquivos: readonly string[]; comando?: string; semProvaExecutada?: string; campo?: string }): { problema: string | null; declaracao: string | null } {
+  const campo = args.campo ?? 'comando'
+  if (!args.arquivos.length) return { problema: null, declaracao: null }
+  const cmd = args.comando?.trim()
+  // Com um comando que executa, a declaração não é preciso (e não entra na lista): a prova existe.
+  if (cmd && ehComandoQueValidaServidor(cmd)) return { problema: null, declaracao: null }
+  const declaracao = args.semProvaExecutada?.trim() ?? ''
+  if (declaracao.length >= 12) return { problema: null, declaracao }
+  const lista = args.arquivos.slice(0, 4).map((f) => `\`${f}\``).join(', ')
+  return {
+    problema:
+      `a fase toca arquivo de configuração de servidor (${lista}${args.arquivos.length > 4 ? `, +${args.arquivos.length - 4}` : ''}) e ${cmd ? `o "${campo}" (\`${cmd.slice(0, 100)}\`) só LÊ` : `não há "${campo}"`}: ler o arquivo não prova que o servidor sobe ` +
+      `(na atividade da Api por base o nginx do ddev foi aprovado "lido, não executado" e estava quebrado). Dê um "${campo}" que EXECUTE a validação — \`nginx -t\`, \`docker compose config\`, \`sh -n\`/\`bash -n\`, \`php -l\` ou equivalente — ` +
+      'ou, se não há como executar aqui (a máquina não tem a ferramenta), declare "sem_prova_executada" com o porquê: a lista vai ao cartão do plano e ao de merge.',
+    declaracao: null
+  }
+}

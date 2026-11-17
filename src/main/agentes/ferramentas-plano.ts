@@ -11,6 +11,8 @@ import { juntarProblemas, textoDoContrato, TITULO_DA_SECAO_DO_CONTRATO, validarC
 import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
+import { blocoDoPlanoComCriteriosSemProva, problemasDeProvaExecutada } from './prova-executada'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
@@ -85,6 +87,14 @@ export function esquemaDefinirFases(c: CamposDosGates) {
                   .string()
                   .optional()
                   .describe('G.29 — como a QA prova o que esta fase entrega, em passos que não dependem de ler o código ("abrir /sobre e ver a versão"; "GET /api/versao devolve 200 com o campo web"). Escreva quando a fase deixa observável um critério de tela ou API. Vai para o plano.json e para a fase.'),
+                atravessa: z
+                  .boolean()
+                  .optional()
+                  .describe('true: a fase muda a ENTRADA de todas as rotas ou de todo o sistema (middleware global ou de grupo inteiro, prefixo de rota, bootstrap, autenticação/sessão ou conexão de banco de todos os pedidos) — o plano então traz `testes_antigos` e a fase logo depois com `migra_testes_antigos`. false: só mexe numa rota ou num recurso. Obrigatório declarar quando a instrução fala em middleware, "todas as rotas", "toda rota", bootstrap/app ou prefixo de rota.'),
+                migra_testes_antigos: z
+                  .boolean()
+                  .optional()
+                  .describe('true: ESTA fase migra os testes antigos que passam pela entrada que a fase anterior (`atravessa: true`) mudou, por um apoio central (um helper único), em vez de editar arquivo por arquivo. Tem de vir logo depois dela, com `depende` nela.'),
                 padroes: z
                   .array(z.string())
                   .optional()
@@ -129,6 +139,17 @@ export function esquemaDefinirFases(c: CamposDosGates) {
             .describe(
               'O que a fase de teste (o review final) vai rodar, e POR QUÊ — obrigatório em desenvolvimento. Os testes da área do produto que a atividade muda (arquivos ou --filter, e o mapa de testes do projeto, se houver) mais a suíte de arquitetura; a suíte inteira só quando a mudança atravessa o sistema, dizendo por quê. O Jean aprova isto junto com o plano, e o review final roda exatamente isto.'
             ),
+          testes_antigos: z
+            .object({
+              quantos: z.number().int().min(0).describe('Quantos testes antigos passam pela entrada que a fase `atravessa` muda.'),
+              comando: z.string().min(5).describe('O comando de contagem que você usou (ex.: `grep -rlE "getJson|postJson" tests | wc -l`).')
+            })
+            .optional()
+            .describe('Obrigatório quando alguma fase tem `atravessa: true`: quantos testes antigos passam pela entrada e como você contou. Com quantos > 0, o plano reserva a fase `migra_testes_antigos`. O cartão do plano mostra "Testes antigos afetados: ~N".'),
+          sem_prova_executada: z
+            .array(z.object({ criterio: z.string().describe('O Cn da SPEC (provaPor codigo).'), porque: z.string().min(10).describe('O que impede de EXECUTAR a prova nesta máquina (ex.: depende do ddev, que não existe aqui).') }))
+            .optional()
+            .describe('Os critérios de código que o plano NÃO consegue provar por execução (só por leitura). Sem a declaração, o critério atendido só por fase de teste de leitura é recusado. O cartão do plano e o de merge mostram a lista ao Jean.'),
           spec_trivial: z
             .boolean()
             .optional()
@@ -144,7 +165,7 @@ export type ArgsDefinirFases = z.infer<z.ZodObject<ReturnType<typeof esquemaDefi
 export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): Promise<BlocoDeResposta> {
   const { opts, atividades, texto, erro, fluxoComAgentes, loginsDaFicha, lerClaudeMdDoRepositorio, recusaDosComandosDeAmbienteDoPlano } = g
   const { arquivosCitados, consultasAoAmbienteQueChegaram, exigeContrato, fasesQueFiltramPorBancoSemMedida, projetoTemPreview, renomearBranchDaAtividade, validarNomeDeBranch, validarTetos } = g
-  const { fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch, qa } = args
+  const { fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, branch, qa, testes_antigos, sem_prova_executada } = args
       // Bloco 6: o nome é conferido antes de gravar o plano (inválido não deixa efeito); a troca vem depois, com o plano gravado.
       if (branch !== undefined) {
         const invalido = validarNomeDeBranch(branch)
@@ -157,7 +178,8 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
         if (dosPadroes) return erro(dosPadroes)
       }
       // G.29 (regras §3 e §5): o que o plano não pode conter, dito ANTES de gravar — com o motivo e o caminho certo.
-      const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases)]
+      // 16/11 (Api por base, D1): a fase que muda a entrada do sistema declara `atravessa`, conta os testes antigos e reserva a fase que os migra.
+      const proibidas = [...problemasDoPlano(fases), ...fasesDeAmbienteComLogin(fases), ...problemasDeAtravessa(fases, testes_antigos)]
       if (proibidas.length) return erro(`plano recusado, nada foi gravado:\n${proibidas.map((p) => `- ${p}`).join('\n')}`)
       // 07/11 (REIN, aceite da 6.2): comando de servidor que a guarda barraria é recusado aqui, não na execução.
       const doServidor = await recusaDosComandosDeAmbienteDoPlano(fases)
@@ -200,6 +222,12 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // 15/11 (etapa 2): a linha OPCIONAL "depois: MÉTODO rota → status" só vale bem formada; sem ela o ensaio depois da fase só confere "não quebrou".
       const depoisMalFeito = problemasDeLinhaDepois(fases)
       if (depoisMalFeito.length) return erro(`plano recusado, nada foi gravado:\n${depoisMalFeito.map((p) => `- ${p}`).join('\n')}`)
+      // 16/11 (Api por base, A1): critério de CÓDIGO atendido só por fase cujo teste LÊ (o C12 do nginx do ddev foi aprovado "lido, não executado" e o arquivo
+      // estava quebrado). Só com spec.json (com PO): sem ele nenhum critério tem `provaPor`. A declaração em `sem_prova_executada` é a saída da Arquiteta.
+      if (spec.valor) {
+        const semProvaExecutada = problemasDeProvaExecutada(fases, spec.valor.criterios, sem_prova_executada ?? [])
+        if (semProvaExecutada.length) return erro(`plano recusado, nada foi gravado:\n${semProvaExecutada.map((p) => `- ${p}`).join('\n')}`)
+      }
       const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
       if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
       // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
@@ -221,7 +249,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
         : paralelizavelDoPlano(fases.map((f, i) => ({ numero: i + 1, instrucao: f.instrucao, depende: f.depende, tipo: f.tipo, documentacao: f.documentacao, repositorio: f.repositorio })), arquivosCitados)
       // BF (1.31) exigia aqui uma FASE de build; desde o FLUXO-V3 F2 (30/10) o build é um PASSO do plano de publicar_no_ambiente
       // (roda nesta VPS, na pasta do repositório) — a guarda mora no handler de publicar_no_ambiente, e o plano não ganha fase para isso.
-      const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos })
+      const r = atividades.definirFases(fases, teste_final, criterios_aceite, spec_trivial, escopo_de_teste, decisaoDeQa.qa, { corte: avisoDoCorte, paralelizavel: paralelo.grupos }, { semProvaExecutada: sem_prova_executada, testesAntigos: testes_antigos })
       if (!r.ok) return erro(r.mensagem)
       // PENDENCIAS-V2 K (rodada 0): o critério de documentação (C6) não é fase por desenho — sai do "sem fase" e ganha a linha do `documentar`.
       const mensagemDoPlano = ajustarAvisoDeCriteriosSemFase(r.mensagem, criteriosDeDocumentacao(spec.valor))
@@ -435,7 +463,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
         tipo: 'gate-plano',
         natureza: 'aprovacao',
         rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-        texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
+        texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}${blocoDosTestesAntigos(a.testesAntigos, a.fases)}${blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
         frase: fraseParaOJean,
         // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
         // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir

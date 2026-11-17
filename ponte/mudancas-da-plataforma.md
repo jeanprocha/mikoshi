@@ -18,8 +18,20 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 ## 2026-11-16 23:55
 O "conclua sem merge" do Jean vale pelo que ele escreveu POR ÚLTIMO sobre merge: "não faça o merge" seguido de "pode fazer o merge agora" não libera `sem_producao_motivo`; um comentário posterior que não fala de merge não desfaz o pedido.
 
+## 2026-11-16 23:50
+ajustar_plano agora aceita os campos novos: `atravessa` e `migra_testes_antigos` por fase, `testes_antigos` e `sem_prova_executada` no plano, com as mesmas recusas do definir_fases. Para corrigir uma recusa do plano nesses campos não precisa reescrever o plano inteiro.
+
+## 2026-11-16 23:43
+Techlead: o dev de uma fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) começa em Sonnet 5.5 com esforço médio, não em Haiku 5.5 baixo, mas só nos projetos ligados (`devGrandeEmSonnet: true` na ficha ou variável MIKOSHI_DEV_GRANDE_EM_SONNET); nos outros nada muda. O motivo do modelo diz por que subiu. Pedir modelo abaixo do sugerido segue ignorado.
+
 ## 2026-11-16 23:40
 `acrescentar_fase` (origem review) tem UMA exceção depois da rodada de correção: se o cartão de merge foi DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança), acrescente UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres. Uma por atividade; depois valem `conferir_correcao` e a suíte medida de novo.
+
+## 2026-11-16 23:34
+definir_fases agora tem `atravessa` (fase que muda a entrada de todas as rotas ou do sistema), `testes_antigos` ({ quantos, comando }) e `migra_testes_antigos` (a fase logo depois). Fase que atravessa sem a contagem e a fase de migração, ou instrução com middleware/"todas as rotas"/bootstrap/prefixo de rota sem declarar `atravessa`, é recusada. O cartão do plano mostra "Testes antigos afetados".
+
+## 2026-11-16 23:30
+definir_fases recusa critério de código atendido só por fase cujo teste apenas lê: dê um comando que execute ou declare `sem_prova_executada` [{criterio, porque}] (vai aos cartões do plano e de merge). Techlead: fase que toca arquivo de servidor (.ddev, nginx, compose) precisa de validação que execute (nginx -t, sh -n) — `comando` em sem-teste, `validacao_de_servidor` nas outras — ou `sem_prova_executada`.
 
 ## 2026-11-16 23:25
 O cartão de merge abre com um aviso quando o `pendencias.json` tem pendência `bloqueia` (título e motivo de cada uma) e recomenda recusar o merge e concluir sem merge guardando a branch. A conferência do chat lê o mesmo texto. Sem pendência que bloqueia, o cartão é o de antes.
@@ -32,6 +44,9 @@ Documentação da base da verdade: concluir_atividade de novo só repete a decis
 
 ## 2026-11-16 23:15
 Fechamento: se o Jean escreveu por extenso que não quer o merge ("não faça o merge", "conclua sem merge"), num comentário ou na resposta a uma pergunta, `sem_producao_motivo` vale sem ele recusar o cartão de merge, e o cartão de conclusão cita o texto dele. Sem pedido escrito nem recusa, a regra de 09/11 segue.
+
+## 2026-11-16 23:08
+decidir_teste (techlead): os casos que o plano da fase lista e a decisão não traz entram sozinhos em outros_casos e a resposta diz quantos foram herdados; casos_fora é só para o que se TIRA, com o porquê. Só recusa se herdar passar do teto de 15 extras.
 
 
 ## 2026-11-16 16:18

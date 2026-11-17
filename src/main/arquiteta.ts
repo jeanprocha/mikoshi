@@ -231,6 +231,8 @@ import {
 } from './agentes/ferramentas-po'
 // 15/11 (avaliação de 14/11, foco 1.1): a SPEC inteira numa chamada estruturada (escrever_spec) e a conferência do aprovar_spec pelo spec.json.
 import { aprovarPlano, avisoDaFaseDeAmbienteQueAbreCaminho, definirFases, esquemaAprovarPlano, esquemaDefinirFases, linhaDeAgoraComAmbienteEmCurso, recusaDeFaseDeCodigoComAmbienteEmCurso } from './agentes/ferramentas-plano'
+import { blocoDosCriteriosSemProvaExecutada } from './agentes/prova-executada'
+import { devGrandeEmSonnetLigado, faseGrande } from './agentes/atravessa-o-sistema'
 import { aprovarSpec, DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, escreverSpecEstruturada, esquemaAprovarSpec } from './agentes/ferramentas-spec'
 import type { CamposDosGates, GanchosDosGates } from './agentes/contexto-dos-gates'
 import {
@@ -593,24 +595,31 @@ export function arquivosCitados(instrucao: string): string[] {
  * precisar montar um objeto completo — é o único campo que a régua lê.
  */
 export function modeloSugeridoParaFase(
-  fase: { instrucao: string },
-  tentativa: number
-): { modelo: ModeloDeFase; motivo: string } {
+  fase: { instrucao: string; atravessa?: boolean; atende?: readonly string[] },
+  tentativa: number,
+  /** 16/11 (D2): a regra "dev em Sonnet só na fase grande", ligada por projeto (`devGrandeEmSonnetLigado`). Sem ela, tudo como sempre. */
+  regra?: { devGrandeEmSonnet?: boolean }
+): { modelo: ModeloDeFase; motivo: string; esforco?: 'medium' } {
   // 08/11 (6.4 da REIN; decisão do Jean: o que importa é tempo, com a mesma qualidade): TODA fase começa no Haiku 5.5, com esforço baixo
   // e o contrato do dev que só executa. Medido na VPS repetindo os pedidos reais: DEV 9 (caso comum) 46-61 s contra 85-118 s do Sonnet
   // e 2 min 19 s na atividade; DEV 7 (instrução contraditória) 22 s até a DÚVIDA certa, contra 21 min na atividade e 320 s do Sonnet;
   // DEV 3 (formulário novo) 28 s até a DÚVIDA de desenho que o Sonnet decidiu sozinho em 353 s. O Haiku 4.5, na DEV 9, levou 155 s.
   // A régua antiga ("curta e de um arquivo" no Haiku 4.5) saiu com ele. O degrau da 2ª tentativa continua: teste vermelho sobe ao Sonnet.
-  const base: ModeloDeFase = 'claude-haiku-5-5'
-  const motivoBase = 'sugerido (padrão do dev: Haiku 5.5, que executa e pergunta)'
-  void fase
+  // 16/11 (Api por base, D2; decisão do Jean): na fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) o Haiku começou errado — trocou 17 chamadas
+  // por `sed` — e voltou ao techlead muitas vezes. Com a regra ligada para o projeto, a fase grande começa em Sonnet 5.5 com esforço médio; o resto não muda.
+  // Ligada só onde o Jean quer medir (um projeto de laboratório): sem `regra`, a função é a de sempre.
+  const grande = regra?.devGrandeEmSonnet === true ? faseGrande(fase) : { grande: false, motivo: '' }
+  const base: ModeloDeFase = grande.grande ? 'claude-sonnet-5-5' : 'claude-haiku-5-5'
+  const motivoBase = grande.grande ? `sugerido (${grande.motivo}: Sonnet 5.5 com esforço médio)` : 'sugerido (padrão do dev: Haiku 5.5, que executa e pergunta)'
+  const esforco = grande.grande ? ('medium' as const) : undefined
 
-  if (tentativa < 2) return { modelo: base, motivo: motivoBase }
+  if (tentativa < 2) return { modelo: base, motivo: motivoBase, ...(esforco ? { esforco } : {}) }
   const indiceBase = MODELOS.indexOf(base)
   const subiu = MODELOS[Math.min(indiceBase + 1, MODELOS.length - 1)]
   return {
     modelo: subiu,
-    motivo: `${motivoBase} — ${tentativa}ª tentativa, subiu um degrau para ${subiu}`
+    motivo: `${motivoBase} — ${tentativa}ª tentativa, subiu um degrau para ${subiu}`,
+    ...(esforco ? { esforco } : {})
   }
 }
 
@@ -634,9 +643,12 @@ export function tentativaParaOModelo(fase: { tentativa: number; impasse?: unknow
 export function resolverModeloDaFase(
   instrucao: string,
   tentativa: number,
-  pedido: string | undefined
-): { modelo: ModeloDeFase; motivo: string; aviso: string } {
-  const sugestao = modeloSugeridoParaFase({ instrucao }, tentativa)
+  pedido: string | undefined,
+  /** 16/11 (D2): o que a régua da fase grande lê da fase (`atravessa`, `atende`) e se a regra está ligada para o projeto. */
+  fase?: { atravessa?: boolean; atende?: readonly string[] },
+  regra?: { devGrandeEmSonnet?: boolean }
+): { modelo: ModeloDeFase; motivo: string; aviso: string; esforco?: 'medium' } {
+  const sugestao = modeloSugeridoParaFase({ instrucao, ...(fase?.atravessa !== undefined ? { atravessa: fase.atravessa } : {}), ...(fase?.atende ? { atende: fase.atende } : {}) }, tentativa, regra)
   if (!pedido) return { ...sugestao, aviso: '' }
   const indicePedido = MODELOS.indexOf(pedido as ModeloDeFase)
   const indiceSugerido = MODELOS.indexOf(sugestao.modelo)
@@ -644,7 +656,8 @@ export function resolverModeloDaFase(
     return {
       modelo: pedido as ModeloDeFase,
       motivo: indicePedido > indiceSugerido ? `pedido pela Arquiteta, acima do sugerido (${sugestao.modelo})` : sugestao.motivo,
-      aviso: ''
+      aviso: '',
+      ...(sugestao.esforco ? { esforco: sugestao.esforco } : {})
     }
   }
   return {
@@ -1737,6 +1750,8 @@ function rodarExecutor(
     folgaDoVermelho?: boolean
     /** 16/11 (rodada 10): fase de MEDIÇÃO — nunca escreve, então o relógio sem escrita usa o teto próprio (`impasseDaMedicaoMs`). */
     faseDeMedicao?: boolean
+    /** 16/11 (D2): o esforço do dev desta fase, quando a régua da fase grande o sobe (medium); ausente = `TETOS_DOS_AGENTES.esforcoDoDev`. */
+    esforcoDoDev?: 'low' | 'medium'
   } = {},
   /**
    * A `branchBase` do ambiente desta atividade (G8.8.8b — publicação da
@@ -2026,7 +2041,8 @@ function rodarExecutor(
         systemPromptBase64: Buffer.from(systemPrompt, 'utf8').toString('base64'),
         ...(somenteLeitura ? { somenteLeitura: true } : {}),
         // 08/11 (6.4 da REIN): o dev de fase EXECUTA, não raciocina o desenho — esforço baixo corta o tempo de cada rodada.
-        ...(comVigiaDeImpasse || extra.observador ? { esforco: TETOS_DOS_AGENTES.esforcoDoDev } : {}),
+        // 16/11 (D2): a fase GRANDE com a regra ligada começa em Sonnet com esforço médio (`extra.esforcoDoDev`); sem ela, o de sempre.
+        ...(comVigiaDeImpasse || extra.observador ? { esforco: extra.esforcoDoDev ?? TETOS_DOS_AGENTES.esforcoDoDev } : {}),
         // 08/11: o review final da 6.4 repetido — Opus 5 695 s; Opus 5.5 386 s; Opus 5.5 com esforço médio 295 s, com os mesmos achados
         // (inclusive o defeito do Cancelar que o review original não viu). Vale para o revisor final e o de fundo.
         ...(somenteLeitura && !extra.observador && !extra.fase ? { esforco: TETOS_DOS_AGENTES.esforcoDoRevisor } : {}),
@@ -7616,7 +7632,8 @@ async function mergeComOkDoJean(
   // 15/11: a documentação da base da verdade que o agente da plataforma escreveu aparece na mesma lista (`a.documentacoes`); se o passo falhou, o aviso destacado vem junto.
   const blocoDocumentar = blocoDaDocumentacaoNoCartao(a.documentacoes ?? []) + blocoParaDocumentarNoCartao(paraDocumentar) + blocoDoAvisoDaDocumentacaoDaVerdade(a.pasta)
   // 14/11 (ponto 3, mudança 3): o que o Jean escreveu nos cartões, atendido e em aberto — ele aprova o merge vendo o destino de cada um.
-  const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean)
+  // 16/11 (A3): os critérios de código sem prova executada (declarados no plano ou pelo techlead) vão no mesmo bloco, depois dos comentários — o Jean os vê ao aprovar o merge.
+  const blocoComentarios = blocoDosComentariosDoJean((atividades.obterAtiva() ?? a).comentariosDoJean) + blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a).semProvaExecutada)
   // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
   // 16/11 (B5): pendência `bloqueia` aparece no topo do cartão (e, por ele, na conferência do chat). Lida do arquivo (a Arquiteta pode ter registrado agora).
   const pendenciasDoCartao = lerPendencias(a.pasta)
@@ -9562,8 +9579,10 @@ export function criarFerramentasArquiteta(
     // triagem conta como a mesma tentativa para a régua do modelo.
     const resolvido = retomada
       ? { modelo: retomada.modelo as ModeloDeFase, motivo: 'a mesma sessão do dev, retomada com a resposta à dúvida', aviso: '' }
-      : resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo)
+      : resolverModeloDaFase(instrucaoFinal, tentativaParaOModelo(fase), modelo, fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) })
     const modeloEfetivo = resolvido.modelo
+    // 16/11 (D2): o esforço médio da fase grande vale também na volta à mesma sessão (retomada), que não passa pela régua do modelo.
+    const esforcoDoDevDaFase = devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) && faseGrande(fase).grande ? ('medium' as const) : undefined
 
     // G.25 §8 alavanca 5 ("sessão reaproveitada"): retoma a sessão da
     // fase ANTERIOR (na ordem em que rodaram, não a numérica — ver
@@ -9762,6 +9781,7 @@ export function criarFerramentasArquiteta(
         // com metade dos caminhos etiquetados seriam dois parsers.
         {
           fase: numero,
+          ...(esforcoDoDevDaFase ? { esforcoDoDev: esforcoDoDevDaFase } : {}),
           ...(repoDaFase ? { cwd: repoDaFase.pasta } : {}),
           ...(fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividade) } : {}),
           // 2026-10-25: a ponte guarda a saída do teste/verificação declarado em `provas/` e limpa os contêineres dele ao fim.
@@ -10490,11 +10510,16 @@ export function criarFerramentasArquiteta(
                 tipo: z.enum(['ambiente']).nullable().optional(),
                 atende: z.union([z.array(z.string()), z.string()]).nullable().optional(),
                 comoProvar: z.string().nullable().optional(),
-                padroes: z.array(z.string()).nullable().optional()
+                padroes: z.array(z.string()).nullable().optional(),
+                atravessa: z.boolean().nullable().optional(),
+                migra_testes_antigos: z.boolean().nullable().optional()
               })
             )
             .optional()
             .describe('As fases que mudam, cada uma só com os campos novos.'),
+          // 16/11: os campos de plano do definir_fases (mesmos esquemas e, depois do rascunho, as mesmas validações).
+          testes_antigos: esquemaDefinirFases(camposDosGates).testes_antigos,
+          sem_prova_executada: esquemaDefinirFases(camposDosGates).sem_prova_executada,
           teste_final: z.string().min(10).optional(),
           criterios_aceite: z.string().min(10).optional(),
           escopo_de_teste: z.string().optional(),
@@ -10507,12 +10532,12 @@ export function criarFerramentasArquiteta(
             })
             .optional()
         },
-        async ({ ajustes, teste_final, criterios_aceite, escopo_de_teste, qa }) => {
+        async ({ ajustes, teste_final, criterios_aceite, escopo_de_teste, qa, testes_antigos, sem_prova_executada }) => {
           const ativa = atividades.obterAtiva()
           if (!ativa) return erro('sem atividade ativa')
           const rascunho = lerRascunhoDoPlano(ativa.pasta)
           if (!rascunho) return erro('não há rascunho do plano nesta atividade: o primeiro plano vai inteiro, por definir_fases.')
-          const r = aplicarAjustesAoRascunho(rascunho, { ajustes, teste_final, criterios_aceite, escopo_de_teste, qa })
+          const r = aplicarAjustesAoRascunho(rascunho, { ajustes, teste_final, criterios_aceite, escopo_de_teste, qa, testes_antigos, sem_prova_executada })
           if (!r.ok) return erro(r.motivo)
           return comRascunho(r.args)
         }
@@ -11462,7 +11487,7 @@ export function criarFerramentasArquiteta(
           // pode ter uma instrução bem diferente das outras (uma fase de
           // README ao lado de uma fase de código), e a régua mecânica lê a
           // instrução de cada uma.
-          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, tentativaParaOModelo(p.fase), modelo))
+          const resolvidos = preparadas.map((p) => resolverModeloDaFase(p.fase.instrucao, tentativaParaOModelo(p.fase), modelo, p.fase, { devGrandeEmSonnet: devGrandeEmSonnetLigado(opts.projeto.apelido, undefined, opts.projeto.pasta) }))
           // G.29 melhorias por agente, bloco 1: a fase paralela também leva os padrões no pedido, e a verificação do projeto roda na
           // WORKTREE dela (a base antes do dev, o "depois" antes do commit mecânico). A worktree é um checkout limpo: sem
           // `node_modules` ou `vendor`, um lint falha igual antes e depois ("já falhava") — vale mais na fase serial.
@@ -11509,7 +11534,7 @@ export function criarFerramentasArquiteta(
               sessao,
               false,
               // Item J (28/10): a pasta da atividade também na fase paralela — o envelope recusa escrita em outra pasta de `~/atividades`.
-              { cwd: p.pasta, fase: p.fase.numero, ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase), ...(folga ? { folgaDoVermelho: true } : {}), ...(p.fase.medicao ? { faseDeMedicao: true } : {}) },
+              { cwd: p.pasta, fase: p.fase.numero, ...(resolvidos[i].esforco ? { esforcoDoDev: resolvidos[i].esforco } : {}), ...(p.fase.documentacao ? { liberarIA: true, basesDasAdrs: basesDasAdrs(opts, atividadeAtiva) } : {}), ...(atividadeAtiva ? { pastaDaAtividade: atividadeAtiva.pasta } : {}), valoresDoTeste: valoresParaConferir(p.fase), ...(folga ? { folgaDoVermelho: true } : {}), ...(p.fase.medicao ? { faseDeMedicao: true } : {}) },
               branchBase
             )
           }
