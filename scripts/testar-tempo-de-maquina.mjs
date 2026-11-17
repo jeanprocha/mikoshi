@@ -274,12 +274,13 @@ console.log('\n(C9) o contêiner do comando cortado/cancelado morre junto (cidfi
 
   // Função pura.
   const ins = (c) => K.inserirCidfile(c, '/tmp/x/cid')
-  ok('C9.1: insere --cidfile logo depois de `docker run`', ins('docker run --rm -u 1000:1000 img php artisan test') === `docker run --cidfile ${aspa('/tmp/x/cid')} --rm -u 1000:1000 img php artisan test`, ins('docker run --rm img'))
+  ok('C9.1: insere --cidfile logo depois de `docker run`', ins('docker run --rm -u 1000:1000 img php artisan test') === `docker run --cidfile ${aspa('/tmp/x/cid')} --label mikoshi.plataforma=1 --rm -u 1000:1000 img php artisan test`, ins('docker run --rm img'))
+  ok('C9.1a: o rótulo `mikoshi.plataforma=1` vem junto do cidfile (a varredura de sobras reconhece o contêiner por ele) e só uma vez', ins('docker run --rm img ls').includes(' --label mikoshi.plataforma=1 ') && ins('docker run --rm img ls').split('--label').length === 2)
   ok('C9.1b: caminho com espaço vai entre aspas', K.inserirCidfile('docker run img', '/tmp/a b/cid').includes(process.platform === 'win32' ? '"/tmp/a b/cid"' : "'/tmp/a b/cid'"))
   ok('C9.2: não insere se o comando já traz --cidfile', ins('docker run --cidfile /a/b --rm img') === null && ins('docker run --cidfile=/a/b img') === null)
-  ok('C9.3: não insere sem `docker run` (nem com `docker ps`/`docker exec`)', ins('php artisan test') === null && ins('docker exec x ls') === null && ins('docker ps') === null)
+  ok('C9.3: não insere sem `docker run` (nem com `docker ps`/`docker exec`; sem cidfile, sem rótulo)', ins('php artisan test') === null && ins('docker exec x ls') === null && ins('docker ps') === null)
   ok('C9.4: não insere com duas ocorrências de `docker run `', ins('docker run a x && docker run b y') === null)
-  ok('C9.5: comando composto com uma ocorrência: insere nela', ins('cd x && docker run --rm img vendor/bin/pint --test | tail -5') === `cd x && docker run --cidfile ${aspa('/tmp/x/cid')} --rm img vendor/bin/pint --test | tail -5`)
+  ok('C9.5: comando composto com uma ocorrência: insere nela', ins('cd x && docker run --rm img vendor/bin/pint --test | tail -5') === `cd x && docker run --cidfile ${aspa('/tmp/x/cid')} --label mikoshi.plataforma=1 --rm img vendor/bin/pint --test | tail -5`)
   const semDocker = K.prepararComandoComCidfile('npm test')
   ok('C9.6: prepararComandoComCidfile sem docker run volta igual, sem cidfile e sem diretório', semDocker.comando === 'npm test' && !semDocker.cidfile && !semDocker.dir)
   const comDocker = K.prepararComandoComCidfile('docker run --rm img ls')
