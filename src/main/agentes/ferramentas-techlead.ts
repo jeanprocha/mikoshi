@@ -2006,6 +2006,19 @@ const FAMILIAS_DE_CORREDOR: ReadonlyArray<{ re: RegExp; montar: (cabeca: string,
   { re: /^(cargo test)(?:\s|$)/, montar: (c, _a, k) => `${c}${k ? ` ${k}` : ''}` }
 ]
 
+/**
+ * O comando é a suíte INTEIRA do repositório (a cabeça do corredor, com no máximo flags sem valor como `--parallel`)? Sem arquivo, filtro (`--filter=x`,
+ * `--testsuite X`, `-t x`) nem argumento: com qualquer um deles é um recorte, e o dev o roda como sempre. O embrulho de docker na frente não conta.
+ */
+export function ehComandoDaSuiteInteira(comando: string | null | undefined): boolean {
+  const c = (comando ?? '').trim().replace(/\s+/g, ' ')
+  if (!c || /[;&|<>]/.test(c.replace(/&&/g, ''))) return false
+  const fam = familiaDoComando(c)
+  if (!fam) return false
+  const resto = c.slice(c.indexOf(fam.cabeca) + fam.cabeca.length).trim()
+  return !resto || resto.split(' ').every((tok) => /^--?[A-Za-z][\w-]*$/.test(tok))
+}
+
 /** Os metacaracteres de expressão regular — o `--filter`/`-t`/`-run` dos corredores é um padrão, não um texto. */
 const META_DE_REGEX = /[.*+?^${}()|[\]\\]/g
 
@@ -2099,18 +2112,26 @@ export function comandoDoTesteDecidido(
  * em `~/atividades/`). `comando` é o montado (o texto que o dev roda); `null` quando não há comando reconhecido.
  */
 export function blocoDoTesteDecididoParaODev(decidido: TesteDecidido, comando: string | null, pastaDeProvas: string): string {
-  const rodar = comando ? `rode SÓ este arquivo, uma vez: \`${comando}\`` : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
+  // 17/11 (fase 1 da REIN): o dev rodou a suíte inteira (5m10) e, logo depois, a plataforma rodou a MESMA suíte como "teste da fase" (4m43), porque o
+  // comando decidido era `php artisan test` e o pedido dizia "rode SÓ este arquivo: `php artisan test`". Quando o comando decidido é a suíte inteira,
+  // quem a roda é a plataforma; o dev roda só os arquivos de teste que tocou.
+  const suiteInteira = ehComandoDaSuiteInteira(comando)
+  const rodar = suiteInteira
+    ? `NÃO rode a suíte inteira (\`${comando}\`): a plataforma a roda ao fim da fase e devolve o resultado a você; rode só os arquivos de teste que você tocou, uma vez`
+    : comando
+      ? `rode SÓ este arquivo, uma vez: \`${comando}\``
+      : `rode SÓ o arquivo \`${decidido.arquivo}\`, uma vez`
   const corpo =
     decidido.situacao === 'sem-suite'
       ? `Este repositório NÃO tem suíte de testes: não crie arquivo de teste nem framework. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\` (conferida à mão ou por script descartável em provas/)${decidido.comando ? `, mais a checagem de sintaxe \`${decidido.comando}\`` : ''}.`
       : decidido.situacao === 'migra-testes'
-        ? `Esta fase MIGRA testes (ou cria apoio de teste): a entrega são os arquivos de teste que a instrução manda mudar${decidido.arquivo ? ` e o apoio \`${decidido.arquivo}\`` : ''}; não há caso novo a escrever, e mexer em vários arquivos de teste é o esperado — só nos que a instrução cita. Prova: ${rodar} (${decidido.caso.trim()}).`
+        ? `Esta fase MIGRA testes (ou cria apoio de teste): a entrega são os arquivos de teste que a instrução manda mudar${decidido.arquivo ? ` e o apoio \`${decidido.arquivo}\`` : ''}; não há caso novo a escrever, e mexer em vários arquivos de teste é o esperado — só nos que a instrução cita. Prova: ${suiteInteira || !comando ? rodar : `rode \`${comando}\`, uma vez`} (${decidido.caso.trim()}).`
       : decidido.situacao === 'sem-teste'
         ? `Esta fase NÃO tem teste a escrever: não crie arquivo de teste e não rode a suíte. A prova da fase é \`${decidido.caso}\` sobre \`${decidido.arquivo}\`, conferida pelo que o campo "teste" da fase pede e gravada em provas/${decidido.comando ? `; o harness roda \`${decidido.comando}\` ao fim e anexa a saída` : ''}.`
       : decidido.situacao === 'ja-coberto'
       ? `Não escreva teste: o caso \`${decidido.caso}\` de \`${decidido.arquivo}\` já prova esta fase; ${rodar}.`
       : decidido.outros?.length
-      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
+      ? `Escreva ESTES ${decidido.outros.length + 1} casos, todos — a fase só passa com a lista inteira:\n${[{ arquivo: decidido.arquivo, caso: decidido.caso, emCasoExistente: false }, ...decidido.outros].map((o, i) => `${i + 1}. \`${o.caso}\` em \`${o.arquivo}\`${o.emCasoExistente ? ' (uma asserção a mais num teste que já existe: edite o caso dele, não crie caso novo)' : ''}`).join('\n')}\nNenhum outro caso, nenhum outro arquivo de teste; ${suiteInteira ? rodar : comando ? `rode SÓ isto, uma vez: \`${comando}\`` : `rode SÓ ${arquivosDoTesteDecidido(decidido).map((a) => `\`${a}\``).join(', ')}, uma vez`}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
       : `Escreva SÓ este caso${decidido.situacao === 'novo' ? ` (arquivo novo: \`${decidido.arquivo}\`)` : ` (no arquivo que já existe: \`${decidido.arquivo}\`)`} — nenhum outro caso, nenhum outro arquivo de teste; ${rodar}. Nunca a suíte nem um --filter largo (a plataforma roda a área depois de você; vermelho novo volta para você). Exceção: a fixture de OUTRO teste que deixou de compilar porque um tipo que você mudou ganhou campo — ajuste-a, sem caso novo (a verificação do projeto cobra).`
   return (
     (decidido.validacaoDeServidor ? `\n\n**Validação do arquivo de servidor desta fase** (o techlead a decidiu; rode-a depois do teste e relate a saída): \`${decidido.validacaoDeServidor}\`` : '') +

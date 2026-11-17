@@ -172,6 +172,35 @@ console.log('\n(3) outros_casos com um segundo arquivo de teste NOVO, citado no 
   ok('caminho absoluto: segue recusado', !abs.ok && abs.texto.includes('RELATIVO'), abs.texto)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(4) o pedido do dev: a suíte inteira não roda duas vezes')
+{
+  const SUITE = ['php artisan test', 'php artisan test --parallel', 'npm test', 'npx vitest run', 'pytest', 'docker run --rm -v "$PWD":/app imagem-php php artisan test']
+  const RECORTE = ['php artisan test --filter=OsTest', 'php artisan test --testsuite=Contrato', 'php artisan test --testsuite Contrato', 'php artisan test tests/Feature/OsTest.php', 'npm test -- src/a.test.ts', 'pytest -k caso', 'node testar.mjs', 'php artisan test && rm x']
+  ok('ehComandoDaSuiteInteira: a cabeça do corredor, com no máximo flags sem valor', SUITE.every((c) => T.ehComandoDaSuiteInteira(c)), SUITE.filter((c) => !T.ehComandoDaSuiteInteira(c)).join(' | '))
+  ok('...filtro, suíte nomeada, arquivo, outro corredor e cauda de shell não são a suíte inteira', RECORTE.every((c) => !T.ehComandoDaSuiteInteira(c)), RECORTE.filter((c) => T.ehComandoDaSuiteInteira(c)).join(' | '))
+  ok('...sem comando: não é', !T.ehComandoDaSuiteInteira(null) && !T.ehComandoDaSuiteInteira(undefined) && !T.ehComandoDaSuiteInteira('  '))
+
+  // O caso real da fase 1: o comando decidido era `php artisan test`, o dev rodou a suíte (5m10) e a plataforma a rodou de novo (4m43).
+  const base = { arquivo: 'tests/Unit/AtualizarOsDataTest.php', caso: 'tipa a abertura', situacao: 'ja-coberto', redundancia: 'a fase só troca a entrada de testes existentes', em: 'x', tentativa: 1 }
+  const suite = T.blocoDoTesteDecididoParaODev({ ...base, comando: 'php artisan test' }, 'php artisan test', '/x/provas')
+  ok('comando = suíte inteira: o pedido manda NÃO rodá-la, diz que a plataforma roda e devolve, e que o dev roda só os arquivos que tocou', suite.includes('NÃO rode a suíte inteira (`php artisan test`)') && suite.includes('a plataforma a roda ao fim da fase e devolve o resultado') && suite.includes('rode só os arquivos de teste que você tocou'), suite)
+  ok('...e não sobra a ordem de rodar a suíte ("rode SÓ este arquivo, uma vez: `php artisan test`")', !suite.includes('rode SÓ este arquivo, uma vez: `php artisan test`'), suite)
+  const filtro = T.blocoDoTesteDecididoParaODev({ ...base, comando: 'php artisan test tests/Unit/AtualizarOsDataTest.php --filter=tipa' }, 'php artisan test tests/Unit/AtualizarOsDataTest.php --filter=tipa', '/x/provas')
+  ok('comando = filtro: o pedido segue como era (rode SÓ este arquivo, uma vez: <comando>)', filtro.includes('rode SÓ este arquivo, uma vez: `php artisan test tests/Unit/AtualizarOsDataTest.php --filter=tipa`') && !filtro.includes('NÃO rode a suíte inteira'), filtro)
+  const semComando = T.blocoDoTesteDecididoParaODev(base, null, '/x/provas')
+  ok('sem comando reconhecido: como era (o arquivo decidido)', semComando.includes('rode SÓ o arquivo `tests/Unit/AtualizarOsDataTest.php`, uma vez') && !semComando.includes('NÃO rode'), semComando)
+  const novoComSuite = T.blocoDoTesteDecididoParaODev({ ...base, situacao: 'novo', comando: 'php artisan test' }, 'php artisan test', '/x/provas')
+  ok('situação "novo" com a suíte como comando: escreve o caso e NÃO roda a suíte', novoComSuite.includes('Escreva SÓ este caso') && novoComSuite.includes('NÃO rode a suíte inteira'), novoComSuite)
+  const varios = T.blocoDoTesteDecididoParaODev({ ...base, situacao: 'novo', comando: 'php artisan test', outros: [{ arquivo: 'tests/Unit/B.php', caso: 'b' }] }, 'php artisan test', '/x/provas')
+  ok('vários casos com a suíte como comando: a lista dos casos e NÃO roda a suíte', varios.includes('Escreva ESTES 2 casos') && varios.includes('NÃO rode a suíte inteira') && !varios.includes('rode SÓ isto, uma vez: `php artisan test`'), varios)
+  const migra = T.blocoDoTesteDecididoParaODev({ ...base, arquivo: 'tests/Apoio/os.php', situacao: 'migra-testes', comando: 'php artisan test' }, 'php artisan test', '/x/provas')
+  ok('migra-testes com a suíte: o dev não a roda (a plataforma roda)', migra.includes('MIGRA testes') && migra.includes('NÃO rode a suíte inteira'), migra)
+  const migraFiltro = T.blocoDoTesteDecididoParaODev({ ...base, arquivo: 'tests/Apoio/os.php', situacao: 'migra-testes', comando: 'php artisan test --testsuite=Contrato' }, 'php artisan test --testsuite=Contrato', '/x/provas')
+  ok('migra-testes com filtro: o dev o roda uma vez', migraFiltro.includes('rode `php artisan test --testsuite=Contrato`, uma vez') && !migraFiltro.includes('NÃO rode'), migraFiltro)
+  ok('o que a plataforma roda não muda: o comando montado segue sendo o decidido', T.comandoDoTesteDecidido('', { ...base, comando: 'php artisan test' }, [], undefined, (c) => c).comando === 'php artisan test')
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(falhas === 0 ? `\ntudo certo (${total} casos)\n` : `\n${falhas} falha(s) de ${total}.\n`)
 process.exit(falhas === 0 ? 0 : 1)
