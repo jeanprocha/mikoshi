@@ -5,7 +5,7 @@ import { createHash } from 'crypto'
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
 import { iaVersionada, PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
-import { avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
+import { arquivosVersionadosComONome, avisoDoEscopoForaDaEscrita, conferirRepositorioDaFase, ehMultiRepo, escopoForaDaEscrita, mergePelaPlataforma, RAIZ_DO_PROJETO, repositorioPorNome, resumoRepositorios, type RepositorioDoProjeto } from './repositorios'
 import { tmpdir } from 'os'
 import { z } from 'zod'
 import {
@@ -3528,7 +3528,8 @@ export function renomearBranchDaAtividade(
 export function branchesDoPedidoSemPartirDe(opts: OpcoesArquiteta, historico: string, branchDaAtividade: string | undefined, ambiente: string | undefined, partirDe: Record<string, string>): string {
   if (!ehMultiRepo(opts.projeto)) return ''
   const citadas = new Set<string>()
-  for (const linha of linhasDoPedidoRecebido(historico)) for (const m of linha.matchAll(/`([^`\s]{2,100})`/g)) if (!validarNomeDeBranch(m[1])) citadas.add(m[1])
+  // Só nome com barra (`feat/web-por-base`): `6.6.0` e `homolog` entre crases são versão e base, e existem como branch em algum remoto.
+  for (const linha of linhasDoPedidoRecebido(historico)) for (const m of linha.matchAll(/`([^`\s]{2,100})`/g)) if (m[1].includes('/') && !validarNomeDeBranch(m[1])) citadas.add(m[1])
   if (!citadas.size) return ''
   const linhas: string[] = []
   for (const repo of opts.projeto.repositorios ?? []) {
@@ -11564,7 +11565,7 @@ export function criarFerramentasArquiteta(
       tool('escrever_spec', DESCRICAO_ESCREVER_SPEC, ESQUEMA_ESCREVER_SPEC, async (args) => {
         const r = escreverSpecEstruturada(agentes, args)
         // 17/11 (noite): o escopo que cita arquivo fora do "escrita só em" de um repositório é dito já aqui, à PO (o cartão diz ao Jean).
-        const aviso = r.ok ? avisoDoEscopoForaDaEscrita(escopoForaDaEscrita((args as { dentro?: string[] }).dentro ?? [], opts.projeto.repositorios ?? [], existsSync), 'agente') : ''
+        const aviso = r.ok ? avisoDoEscopoForaDaEscrita(escopoForaDaEscrita((args as { dentro?: string[] }).dentro ?? [], opts.projeto.repositorios ?? [], existsSync, arquivosVersionadosComONome), 'agente') : ''
         return resposta(aviso ? { ...r, texto: `${r.texto}\n\n${aviso}` } : r)
       }),
 

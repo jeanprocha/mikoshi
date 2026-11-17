@@ -172,10 +172,17 @@ console.log('\n(3) o escopo da SPEC que cita arquivo fora do "escrita só em"')
   ok('3.2: com includes/classes na ficha, o EmbutidoC7 sai da lista', JSON.stringify(depois) === JSON.stringify(['index_ssl.php', 'logout.php']), JSON.stringify(depois))
   ok('3.3: projeto sem repositório com "escrita só em": nada', R.escopoForaDaEscrita(dentro, [{ nome: 'Ctrle', pasta }], existe).length === 0)
   ok('3.4: arquivo NOVO numa pasta que existe fora da regra é acusado; caminho que não existe em lugar nenhum, não', R.escopoForaDaEscrita(['criar `includes/classes/Novo.php` e `outra/coisa/x.php`'], repos(['api/v1']), existe).map((a) => a.caminho).join() === 'includes/classes/Novo.php')
+  // A SPEC da segunda rodada (a que foi ao ar) cita os arquivos SÓ PELO NOME; os três moram em includes/classes.
+  const dentroReal = ['Ctrle, branch feat/c7-por-base da 6.6.0.1: EmbutidoC7.php, api/v1/handoff.php, quem lê o EmbutidoC7 e precisar mudar (login.php, menu.php, index_ssl.php, logout.php), api/v1/README.md, api/v1/exemplos/handoff.sh', 'SQL novo em api/v1/sql/ que cria a chave C7_ATIVO, no molde do 002']
+  const versionados = { 'EmbutidoC7.php': ['includes/classes/utilitarios/EmbutidoC7.php'], 'login.php': ['includes/classes/login.php'], 'menu.php': ['includes/classes/menu.php'], 'README.md': ['README.md', 'api/v1/README.md'] }
+  const localizar = (_pasta, nome) => versionados[nome] ?? []
+  const peloNome = R.escopoForaDaEscrita(dentroReal, repos(['api/v1']), existe, localizar).map((a) => a.caminho).sort()
+  ok('3.4b: arquivo citado só pelo nome é achado onde mora: os três de includes/classes e os dois da raiz (o escopo real da segunda rodada)', JSON.stringify(peloNome) === JSON.stringify(['includes/classes/login.php', 'includes/classes/menu.php', 'includes/classes/utilitarios/EmbutidoC7.php', 'index_ssl.php', 'logout.php']), JSON.stringify(peloNome))
+  ok('3.4b: com includes/classes na ficha sobram só os dois da raiz; nome que também existe dentro da regra (README.md) é ambíguo e fica de fora', JSON.stringify(R.escopoForaDaEscrita(dentroReal, repos(['api/v1', 'includes/classes']), existe, localizar).map((a) => a.caminho).sort()) === JSON.stringify(['index_ssl.php', 'logout.php']) && R.escopoForaDaEscrita(['mexer no README.md'], repos(['api/v1']), existe, localizar).length === 0)
   const paraOJean = R.avisoDoEscopoForaDaEscrita(achados, 'jean')
   ok('3.5: o aviso do cartão diz o repositório, a regra, os arquivos e onde mudar', paraOJean.includes('Ctrle') && paraOJean.includes('`api/v1`') && paraOJean.includes('`includes/classes/utilitarios/EmbutidoC7.php`') && paraOJean.includes('Configuração → Integrações → Repositórios') && paraOJean.includes('vale na atividade em curso'), paraOJean)
   ok('3.5: sem achado, sem aviso', R.avisoDoEscopoForaDaEscrita([], 'jean') === '' && R.avisoDoEscopoForaDaEscrita([], 'agente') === '')
-  ok('3.6: a fiação: o retorno do `escrever_spec` e o cartão da SPEC levam o aviso', /avisoDoEscopoForaDaEscrita\(escopoForaDaEscrita\(\(args as/.test(fonte('src/main/arquiteta.ts')) && /avisoDoEscopoForaDaEscrita\(escopoForaDaEscrita\(\[\.\.\.spec\.dentro/.test(fonte('src/main/agentes/ferramentas-spec.ts')))
+  ok('3.6: a fiação: o retorno do `escrever_spec` e o cartão da SPEC levam o aviso', /avisoDoEscopoForaDaEscrita\(escopoForaDaEscrita\(\(args as/.test(fonte('src/main/arquiteta.ts')) && /avisoDoEscopoForaDaEscrita\(escopoForaDaEscrita\(\[\.\.\.spec\.dentro/.test(fonte('src/main/agentes/ferramentas-spec.ts')) && (fonte('src/main/arquiteta.ts') + fonte('src/main/agentes/ferramentas-spec.ts')).split('existsSync, arquivosVersionadosComONome').length === 3)
 }
 
 console.log('\n(4) as guardas do perguntar_ao_jean e a pergunta sobre a ficha')
@@ -236,6 +243,12 @@ console.log('\n(6) onde ficou, no cartão de conclusão sem merge; e a branch ci
   const nota = A.branchesDoPedidoSemPartirDe(opts, HISTORICO, 'feat/c7-por-base', undefined, {})
   ok('6.2: o pedido real cita `feat/web-por-base`, que existe no remoto da Ctrle7Api e ficou sem partir_de: a abertura avisa', nota.includes('- Ctrle7Api: `feat/web-por-base` existe no remoto com 2 commit(s) fora da `homolog`') && !nota.includes('- Ctrle:') && nota.includes('assumir_atividade') && nota.includes('partir_de'), nota)
   ok('6.2: com o partir_de dado para ela, sem aviso (a primeira rodada de hoje)', A.branchesDoPedidoSemPartirDe(opts, HISTORICO, 'feat/c7-por-base', undefined, { Ctrle7Api: 'feat/web-por-base' }) === '')
+  // No vivo, o pedido real cita `6.6.0` (a versão do C7) e ela existe como branch no remoto do Ctrle: não é branch de trabalho.
+  g(ctrle.pasta, 'checkout', '-q', '-b', '6.6.0')
+  commit(ctrle.pasta, 'versao.txt', '6.6.0\n', 'versão 6.6.0')
+  g(ctrle.pasta, 'push', '-q', 'origin', '6.6.0')
+  g(ctrle.pasta, 'checkout', '-q', '6.6.0.1')
+  ok('6.2: nome sem barra entre crases (`6.6.0`, uma versão) não é aviso, mesmo existindo como branch no remoto', A.branchesDoPedidoSemPartirDe(opts, historicoDoPedido('- o teste05 serve o C7 `6.6.0` pela `C7_URL`'), 'feat/c7-por-base', undefined, {}) === '')
   ok('6.2: a base e a branch da própria atividade, citadas no pedido, não são aviso; nem projeto de uma pasta só', A.branchesDoPedidoSemPartirDe(opts, historicoDoPedido('- na `homolog` e na `6.6.0.1`, branch `feat/c7-por-base`'), 'feat/c7-por-base', undefined, {}) === '' && A.branchesDoPedidoSemPartirDe({ projeto: { apelido: 'lab', pasta: raiz } }, HISTORICO, undefined, undefined, {}) === '')
 }
 

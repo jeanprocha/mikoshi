@@ -18,7 +18,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { ARQUIVO_SPEC, ehNada } from '../atividades'
-import { avisoDoEscopoForaDaEscrita, escopoForaDaEscrita } from '../repositorios'
+import { arquivosVersionadosComONome, avisoDoEscopoForaDaEscrita, escopoForaDaEscrita } from '../repositorios'
 import type { Criterio } from '../criterios'
 import type { SpecDoGate } from '../arquiteta'
 import { juntarProblemas } from '../consumidores'
@@ -627,7 +627,7 @@ ${a.objetivo}`
         natureza: 'aprovacao',
         rotulo: 'Aprovação · SPEC',
         // 17/11 (noite): o escopo que cita arquivo fora do "escrita só em" de um repositório vai dito no cartão (ver `escopoForaDaEscrita`).
-        texto: [textoDaSpecNoGate(spec), avisoDoEscopoForaDaEscrita(escopoForaDaEscrita([...spec.dentro, ...(doEscrever?.spec.dentro ?? [])], opts.projeto.repositorios ?? [], existsSync), 'jean')].filter(Boolean).join('\n\n'),
+        texto: [textoDaSpecNoGate(spec), avisoDoEscopoForaDaEscrita(escopoForaDaEscrita([...spec.dentro, ...(doEscrever?.spec.dentro ?? [])], opts.projeto.repositorios ?? [], existsSync, arquivosVersionadosComONome), 'jean')].filter(Boolean).join('\n\n'),
         frase: fraseParaOJean,
         spec,
         ...conf.campos

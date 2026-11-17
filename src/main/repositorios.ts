@@ -12,6 +12,7 @@
  * o de hoje. Fase 1 do plano: a ponte só CONHECE os repositórios (valida, põe
  * no prompt e no `estado_da_atividade`); as fases seguintes os usam.
  */
+import { execFileSync } from 'child_process'
 import { isAbsolute, relative, sep } from 'path'
 import { pastaIA } from './pastaIA'
 
@@ -215,12 +216,17 @@ export function conferirRepositorioDaFase(
  * Devolve os caminhos citados nos itens do escopo ("dentro") que EXISTEM num repositório com "escrita só em" (o arquivo, ou a pasta
  * onde ele nasceria) e ficam fora das entradas liberadas. Só o que parece caminho entra: com barra, ou um nome com extensão que existe
  * na raiz do repositório. Caminho que não existe em repositório nenhum não é acusado (pode ser de outro lugar). Pura; `existe` recebe o
- * caminho absoluto. Exportada para o lab.
+ * caminho absoluto.
+ *
+ * O arquivo citado SÓ PELO NOME ("EmbutidoC7.php", como a SPEC da segunda rodada o escreveu) é procurado entre os arquivos versionados
+ * do repositório (`localizar`): se todos os que têm esse nome estão fora da regra, eles são acusados; se algum está dentro, o nome é
+ * ambíguo e fica de fora. Exportada para o lab.
  */
 export function escopoForaDaEscrita(
   itens: readonly string[],
   repositorios: readonly Pick<RepositorioDoProjeto, 'nome' | 'pasta' | 'escritaSoEm'>[],
-  existe: (absoluto: string) => boolean
+  existe: (absoluto: string) => boolean,
+  localizar: (pastaDoRepositorio: string, nome: string) => string[] = () => []
 ): Array<{ repositorio: string; caminho: string; liberado: string[] }> {
   const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
   if (!restritos.length) return []
@@ -237,13 +243,33 @@ export function escopoForaDaEscrita(
       const liberado = r.escritaSoEm!
       // O nome do repositório na frente ("Ctrle/includes/x.php") aponta para dentro dele.
       const relativo = caminho.startsWith(`${r.nome}/`) ? caminho.slice(r.nome.length + 1) : caminho
-      if (!relativo || liberado.some((p) => relativo === p || relativo.startsWith(`${p}/`) || p.startsWith(`${relativo}/`))) continue
+      const dentroDaRegra = (c: string): boolean => liberado.some((p) => c === p || c.startsWith(`${p}/`) || p.startsWith(`${c}/`))
+      if (!relativo || dentroDaRegra(relativo)) continue
+      // Só o nome do arquivo: onde ele mora no repositório? (o da raiz cai na regra de baixo)
+      if (!relativo.includes('/') && !existe(`${r.pasta}/${relativo}`)) {
+        const onde = localizar(r.pasta, relativo)
+        if (onde.length && onde.length <= 3 && !onde.some(dentroDaRegra)) for (const c of onde) achados.push({ repositorio: r.nome, caminho: c, liberado })
+        continue
+      }
       const pai = relativo.includes('/') ? relativo.slice(0, relativo.lastIndexOf('/')) : ''
       // Arquivo que existe; ou arquivo novo numa pasta que existe (sem barra, só vale o que já existe na raiz: "README" solto é texto).
       if (existe(`${r.pasta}/${relativo}`) || (pai && existe(`${r.pasta}/${pai}`))) achados.push({ repositorio: r.nome, caminho: relativo, liberado })
     }
   }
   return achados
+}
+
+/** Os arquivos versionados de um repositório com este nome, na raiz ou em qualquer pasta (`git ls-files`). `[]` se o git falhar. É o `localizar` de `escopoForaDaEscrita`. */
+export function arquivosVersionadosComONome(pastaDoRepositorio: string, nome: string): string[] {
+  if (!/^[A-Za-z0-9_.@-]{1,120}$/.test(nome)) return []
+  try {
+    return execFileSync('git', ['ls-files', '--', nome, `*/${nome}`], { cwd: pastaDoRepositorio, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 })
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+  } catch {
+    return []
+  }
 }
 
 /** O aviso do escopo fora da regra de escrita, para a PO (retorno do `escrever_spec`) e para o Jean (cartão da SPEC). `''` sem achado. */
