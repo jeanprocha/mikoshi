@@ -201,6 +201,35 @@ console.log('\n(4) o pedido do dev: a suíte inteira não roda duas vezes')
   ok('o que a plataforma roda não muda: o comando montado segue sendo o decidido', T.comandoDoTesteDecidido('', { ...base, comando: 'php artisan test' }, [], undefined, (c) => c).comando === 'php artisan test')
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(5) a abertura da perna do techlead diz a ordem: decidir_teste, depois executar_fase')
+{
+  const P = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const FRASE = 'primeiro `decidir_teste` e depois `executar_fase`'
+  const ordem = (t) => t.includes(FRASE) && t.indexOf(FRASE) < t.indexOf('Siga o laço de fase')
+  const pastaVazia = mkdtempSync(join(dir, 'atividade-'))
+  const nova = P.promptDeAbertura('techlead', undefined, { sessao: 'nova', pasta: pastaVazia })
+  ok('sessão nova, com a pasta da atividade (o caminho de sempre): a frase está na primeira linha, antes do laço de fase', ordem(nova), nova.slice(0, 600))
+  const fork = P.promptDeAbertura('techlead', undefined, { sessao: 'fork', pasta: pastaVazia })
+  ok('sessão por cópia da Arquiteta: idem', ordem(fork), fork.slice(0, 600))
+  const retomada = P.promptDeAbertura('techlead', undefined, { sessao: 'retomada', origem: 'qa', pasta: pastaVazia })
+  ok('retomada depois da QA ou do review: idem', retomada.includes(FRASE), retomada.slice(0, 600))
+  const reserva = P.promptDeAbertura('techlead', undefined, { sessao: 'nova' })
+  ok('sem a pasta (a reserva): idem', ordem(reserva), reserva.slice(0, 600))
+  const outroPapel = P.promptDeAbertura('qa', undefined, { sessao: 'nova' })
+  ok('a frase é só do techlead: a QA não a recebe', !outroPapel.includes('decidir_teste'), outroPapel.slice(0, 300))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(6) o dev não usa git stash: o contrato vivo (a semente de ponte/metodologia.md)')
+{
+  const metodologia = readFileSync(join(process.cwd(), 'ponte', 'metodologia.md'), 'utf8').replace(/\r\n/g, '\n')
+  const executor = metodologia.slice(metodologia.indexOf('## Contrato do executor'), metodologia.indexOf('## Contrato da QA'))
+  ok('o contrato do executor manda conferir vermelho antigo por git show <base>:<arquivo> ou git worktree add, nunca git stash', /git show <base>:<arquivo>/.test(executor) && /git worktree add/.test(executor) && /nunca `git stash`/.test(executor), executor.slice(0, 300))
+  ok('...e manda rodar comando demorado em primeiro plano, sem laço de espera com pgrep/sleep', /PRIMEIRO plano/.test(executor) && /until/.test(executor) && /pgrep -f/.test(executor) && /provas\//.test(executor))
+  ok('a regra mora só no contrato VIVO do executor, não no contrato v1 morto do fim do arquivo', metodologia.split('git stash').length === 2 && metodologia.indexOf('git stash') < metodologia.indexOf('## Contrato da arquiteta (v1'))
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(falhas === 0 ? `\ntudo certo (${total} casos)\n` : `\n${falhas} falha(s) de ${total}.\n`)
 process.exit(falhas === 0 ? 0 : 1)
