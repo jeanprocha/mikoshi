@@ -210,6 +210,8 @@ Escreva como PRIMEIRA linha do relato `DÚVIDA: <o fato medido, com a saída que
 - **Mudou um contrato?** Se você mudou a assinatura, o retorno ou o comportamento público de uma função, classe ou componente, procure quem a usa (grep) e rode também os testes desses usuários; relate o que rodou. Nunca a suíte inteira.
 - **Fase de MEDIÇÃO** (a instrução diz): rode só o comando pedido e relate números; não altere arquivo nenhum.
 - **Nunca altere versão de dependência:** `composer install`/`npm ci`, nunca `update`/`install` de pacote.
+- **Comando demorado (a suíte) roda em PRIMEIRO plano**, com o `timeout` do Bash que couber (até 10 min) e a saída num arquivo de `provas/`. Nunca `&`/segundo plano seguido de `until`/`while … pgrep`/`sleep` para esperar: o `pgrep -f` casa com a linha do próprio laço, que nunca termina, e a sessão fica presa depois do seu relato (17/11: 17 min perdidos até alguém matar o laço).
+- **Saber se um vermelho já existia na base:** `git show <base>:<arquivo>` ou uma worktree temporária (`git worktree add`); nunca `git stash`, `checkout` ou `reset` da árvore de trabalho — outra sessão pode estar no mesmo repositório, e guardar e restaurar mudanças já fez perder trabalho.
 - Sem commit nem push, a menos que a instrução mande.
 - **Você não escreve na `.IA` nem no `CLAUDE.md`.** Achou algo que merece virar conhecimento? Diga no resumo.
 - **O repositório não fala da plataforma:** nada de Mikoshi, agente, QA, fase, rodada ou critério (C1, C2) no código, comentário, nome de teste ou commit; diga o comportamento. Dado real de cliente, nunca: use fictício.
