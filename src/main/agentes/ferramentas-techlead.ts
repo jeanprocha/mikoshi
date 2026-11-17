@@ -2281,8 +2281,11 @@ export function decidirTeste(
   const tiraAlgum = !!args.casos_fora?.trim() && !casosForaDizNenhum(args.casos_fora)
   let herdados: string[] = []
   if (escreve && pedidos.length > decididos && !tiraAlgum) {
-    // Posicional: os decididos são os primeiros do plano (a sugestão de executar_fase os copia nessa ordem), os herdados são os que vêm depois.
-    herdados = pedidos.slice(decididos).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
+    // Por CONTEÚDO (não por posição: decidir o 3º caso do plano não pode sumir com o 1º e duplicar o 3º): herda todo caso do plano que não coincide com um
+    // já decidido (texto sem caixa, acento nem pontuação; igual ou um contém o outro). Na dúvida herda: duplicata é inofensiva, caso perdido não.
+    const norm = (s: string): string => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    const jaDecididos = [args.caso, ...(args.outros_casos ?? []).map((o) => o.caso)].map(norm).filter(Boolean)
+    herdados = pedidos.filter((p) => { const n = norm(p); return !jaDecididos.some((d) => d === n || (d.length >= 4 && n.includes(d)) || (n.length >= 4 && d.includes(n))) }).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
     if ((args.outros_casos?.length ?? 0) + herdados.length > MAX_OUTROS_CASOS) {
       problemas.push(
         `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}; herdar os ${herdados.length} que faltam passaria do teto de ${MAX_OUTROS_CASOS} casos extras por decisão. ` +

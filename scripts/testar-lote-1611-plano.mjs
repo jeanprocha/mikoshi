@@ -88,12 +88,16 @@ console.log('\n(D4) decidir_teste herda os casos do plano que a decisão não tr
   const parcial = decidir(atividadeComRepo('parcial', [fasePendente(1, plano5)]), { ...base, outros_casos: [{ caso: 'caso dois' }, { caso: 'caso tres' }] })
   ok('decisão com 3 de 5: herda os 2 que faltam', parcial.ok && parcial.texto.includes('Herdei 2 casos'), parcial.texto)
 
+  const terceiro = decidir(atividadeComRepo('conteudo', [fasePendente(1, plano5)]), { ...base, caso: 'Caso TRÊS do plano!' })
+  const gTerceiro = (() => { const t = terceiro; return t })()
+  ok('decisão com o 3º caso do plano (texto com caixa, acento e pontuação diferentes): herda o 1º, 2º, 4º e 5º, sem duplicar o 3º', terceiro.ok && terceiro.texto.includes('Herdei 4 casos') && ['caso um do plano', 'caso dois do plano', 'caso quatro do plano', 'caso cinco do plano'].every((c) => terceiro.texto.includes(c)) && !/\(\d\) caso tres do plano/.test(gTerceiro.texto), terceiro.texto)
+
   const muitos = `Rode \`npm test -- src/b.test.ts\`. Casos: ${Array.from({ length: 17 }, (_, i) => `caso numero ${i + 1} do plano`).join('; ')}. Passou: verde`
   const atMuitos = atividadeComRepo('teto', [fasePendente(1, muitos)])
   const rMuitos = decidir(atMuitos, base)
   ok('acima do teto de casos extras: recusa pedindo casos_fora, nada gravado', !rMuitos.ok && rMuitos.texto.includes('casos_fora') && rMuitos.texto.includes('teto') && !atMuitos.ler().fases[0].testeDecidido, rMuitos.texto)
   const noTeto = `Rode \`npm test -- src/b.test.ts\`. Casos: ${Array.from({ length: 16 }, (_, i) => `caso numero ${i + 1} do plano`).join('; ')}. Passou: verde`
-  const rNoTeto = decidir(atividadeComRepo('no-teto', [fasePendente(1, noTeto)]), base)
+  const rNoTeto = decidir(atividadeComRepo('no-teto', [fasePendente(1, noTeto)]), { ...base, caso: 'caso numero 1 do plano' })
   ok('exatamente no teto (1 + 15): herda os 15', rNoTeto.ok && rNoTeto.texto.includes('Herdei 15 casos'), rNoTeto.texto)
 
   const rJa = decidir(atividadeComRepo('ja-coberto', [fasePendente(1, plano5)]), { numero: 1, arquivo: 'src/a.test.ts', caso: 'um caso antigo', situacao: 'ja-coberto', redundancia: 'já existe', fora_do_plano: 'o caso antigo já prova a fase no a.test.ts' })
