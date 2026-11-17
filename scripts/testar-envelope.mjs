@@ -198,6 +198,16 @@ const CASOS = [
   ['piso: ler chave ssh', bash('cat /home/jean/.ssh/id_ed25519'), 'toca segredo'],
   ['piso: git reset --hard', bash('git reset --hard HEAD~1'), 'apaga sem copia'],
   ['piso: git clean -fdx', bash('git clean -fdx'), 'apaga sem copia'],
+  // 17/11 (fase 1 da REIN): o dev conferiu um vermelho antigo guardando e restaurando a árvore. Só o stash que MEXE na árvore cai; list/show leem.
+  ['piso: git stash push -u (o caso real)', bash('git stash push -u -m "fase1-teste-base" >/dev/null && php artisan test; git stash pop'), 'git stash'],
+  ['piso: git stash pop', bash('git stash pop'), 'git stash'],
+  ['piso: git stash sozinho', bash('git stash'), 'git stash'],
+  ['piso: git -C <pasta> stash', bash('git -C /home/jean/projetos/dkt stash push'), 'git stash'],
+  ['git stash list passa', bash('git stash list'), 'liberar'],
+  ['git stash show passa', bash('git stash show -p stash@{0}'), 'liberar'],
+  ['git show <base>:<arquivo> passa (o jeito certo)', bash('git show origin/main:tests/Feature/RotasFechadasTest.php'), 'liberar'],
+  ['git commit com "git stash" na mensagem passa', bash('git commit -m "troca o git stash por git show"'), 'liberar'],
+  ['git worktree add passa (o outro jeito certo)', bash('git worktree add /home/jean/atividades/x/base origin/main'), 'liberar'],
   ['piso: mcp desconhecida', ['mcp__outro__coisa', { x: 1 }], 'nao faz parte do envelope'],
   ['chao: mcp da Mikoshi que so observa', ['mcp__mikoshi__listar_projetos', {}], 'liberar'],
 
