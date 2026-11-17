@@ -46,7 +46,7 @@ import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 import { medidorDaPonte } from './custo-da-sessao.mjs'
 // 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
 // removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
-import { comandoCasaComDeclarado, comandoRodaTesteDeclarado, criarGuardaDeConteineres, escolherTextoDaParadaDoDev, escolherTextoFinalDoTurno, gravarProvaDeTeste, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } from './provas-e-conteineres.mjs'
+import { comandoCasaComDeclarado, comandoRodaTesteDeclarado, criarGuardaDeConteineres, criarVigiaDeSessaoParada, escolherTextoDaParadaDoDev, escolherTextoFinalDoTurno, gravarProvaDeTeste, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } from './provas-e-conteineres.mjs'
 
 const PERMISSAO_TIMEOUT_MS = 10 * 60_000
 
@@ -113,6 +113,8 @@ let queryAtual = null
 let iniciado = false
 /** O `interrupt()` foi pedido? Muda como um erro do SDK é lido no fim (ver o catch do main). */
 let foiInterrompido = false
+/** O `turno-fim` já saiu (fim normal ou corte da sessão parada)? Depois dele, um erro do laço (a sessão morta de baixo) não vira `erro` nem `exit(1)`. */
+let turnoJaEnviado = false
 /** Último sessionId visto — o `turno-fim` de interrupção precisa dele para o `--resume` continuar valendo. */
 let sessaoAtual = sessaoArg || null
 
@@ -306,6 +308,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
       ? Buffer.from(msg.systemPromptBase64, 'base64').toString('utf8')
       : undefined
     main(pedido, systemPrompt, msg.contratoDoExecutor === true).catch((err) => {
+      if (turnoJaEnviado) return // o turno-fim já saiu e a saída está agendada; o erro é só a sessão cortada caindo
+
       // `interrupt()` faz o SDK lançar de dentro do laço — o que chega aqui é
       // um erro cru com stack, e no espelho isso parecia falha, não parada a
       // pedido. Só no modo destacado, de propósito: o caminho local está fora
@@ -840,7 +844,59 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
   // O comando de cada Bash de teste/verificação declarado, pelo `tool_use_id`, até o resultado chegar para ser guardado.
   const testePorToolUseId = new Map()
 
+  // 15/11 (rodada 6, achado 3) e 16/11 (item A2): o texto que vale no turno-fim, a partir do `resultadoTexto` e dos textos guardados. Uma função só
+  // porque o corte da sessão parada (`aoCortar`, abaixo) escolhe o texto do mesmo jeito que o `result` do SDK.
+  const escolherOsTextos = () => {
+    const escolhido = escolherTextoFinalDoTurno({ textoFinal: resultadoTexto, ultimoComForma: ultimoComFormaDeVeredito, somenteLeitura: sessaoDeLeitura, subtype })
+    resultadoTexto = escolhido.resultado
+    resultadoFinalDescartado = escolhido.resultadoFinalDescartado
+    // 15/11 (rodada 6, achado 3): a DÚVIDA/IMPASSE do dev não é trocada pela resposta ao gancho de parada.
+    const daParada = escolherTextoDaParadaDoDev({ textoFinal: resultadoTexto, ultimaParada: ultimaParadaDeProposito, somenteLeitura: sessaoDeLeitura, subtype })
+    if (daParada.resultadoFinalDescartado !== undefined) {
+      resultadoTexto = daParada.resultado
+      resultadoFinalDescartado = daParada.resultadoFinalDescartado
+    }
+  }
+
+  // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele. Uma vez só: o corte da sessão parada e o fim do laço podem chegar juntos.
+  const concluirTurno = () => {
+    if (turnoJaEnviado) return
+    turnoJaEnviado = true
+    vigia.parar()
+    encerrarProvas()
+    enviar({ event: 'turno-fim', sessionId, custoUsd, custoAcumuladoDaSessao, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
+    // 15/11: process.exit corta o que ainda está no pipe do stdout quando a máquina engasga; espera o esvaziamento (sem espera fixa,
+    // com um teto curto para um pai que não lê não prender a saída).
+    const sair = () => process.exit(0)
+    setTimeout(sair, 3000).unref()
+    process.stdout.write('', sair)
+  }
+
+  // 17/11 (fase 3 da REIN): o dev entregou o relato e a sessão não fechou, presa a um laço de espera filho dela (ver `criarVigiaDeSessaoParada`).
+  // As duas esperas podem ser trocadas por variável de ambiente só para o teste ter uma ponte de verdade com o SDK falso, sem esperar minutos.
+  const msDoAmbiente = (nome, padrao) => (Number(process.env[nome]) > 0 ? Number(process.env[nome]) : padrao)
+  const vigia = criarVigiaDeSessaoParada({
+    esperaMs: msDoAmbiente('MIKOSHI_ESPERA_FIM_DA_SESSAO_MS', 75_000),
+    depoisDeDestravarMs: msDoAmbiente('MIKOSHI_ESPERA_DEPOIS_DE_DESTRAVAR_MS', 45_000),
+    aoDestravar: ({ comandos }) => enviar({ event: 'sessao-do-dev-destravada', comandos, motivo: 'a sessão já entregou o texto final e o fim não veio: os processos filhos dela foram encerrados' }),
+    aoCortar: ({ comandos }) => {
+      // Nem sem os filhos a sessão fechou: o relato que ela já escreveu vale como o resultado do turno. O custo desta chamada não chega (vem no `result`).
+      enviar({ event: 'sessao-do-dev-cortada', comandos, motivo: 'a sessão não fechou depois de encerrados os filhos: cortada com o relato que já tinha (custo desta chamada não medido)' })
+      resultadoTexto = ultimaNarracao
+      subtype = 'success'
+      escolherOsTextos()
+      try {
+        queryAtual?.interrupt().catch(() => {})
+      } catch {
+        // a sessão já está muda: o corte de baixo resolve
+      }
+      vigia.matarTudo()
+      concluirTurno()
+    }
+  })
+
   for await (const msg of queryAtual) {
+    vigia.viu(msg, nomePorToolUseId.size)
     if (msg.type === 'system' && msg.subtype === 'init') {
       sessionId = msg.session_id
       sessaoAtual = sessionId
@@ -960,24 +1016,9 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       custoAcumuladoDaSessao = daChamada.bruto
       if (daChamada.aviso) enviar({ event: 'custo-da-sessao', aviso: daChamada.aviso, sessionId: msg.session_id ?? sessionId, custoAcumuladoDaSessao: daChamada.bruto })
       sessionId = msg.session_id ?? sessionId
-      const escolhido = escolherTextoFinalDoTurno({ textoFinal: resultadoTexto, ultimoComForma: ultimoComFormaDeVeredito, somenteLeitura: sessaoDeLeitura, subtype })
-      resultadoTexto = escolhido.resultado
-      resultadoFinalDescartado = escolhido.resultadoFinalDescartado
-      // 15/11 (rodada 6, achado 3): a DÚVIDA/IMPASSE do dev não é trocada pela resposta ao gancho de parada.
-      const daParada = escolherTextoDaParadaDoDev({ textoFinal: resultadoTexto, ultimaParada: ultimaParadaDeProposito, somenteLeitura: sessaoDeLeitura, subtype })
-      if (daParada.resultadoFinalDescartado !== undefined) {
-        resultadoTexto = daParada.resultado
-        resultadoFinalDescartado = daParada.resultadoFinalDescartado
-      }
+      escolherOsTextos()
     }
   }
 
-  // Antes do `turno-fim`: quem lê os eventos dá a sessão por encerrada nele.
-  encerrarProvas()
-  enviar({ event: 'turno-fim', sessionId, custoUsd, custoAcumuladoDaSessao, resultado: resultadoTexto, subtype, ...(resultadoFinalDescartado !== undefined ? { resultadoFinalDescartado } : {}) })
-  // 15/11: process.exit corta o que ainda está no pipe do stdout quando a máquina engasga; espera o esvaziamento (sem espera fixa,
-  // com um teto curto para um pai que não lê não prender a saída).
-  const sair = () => process.exit(0)
-  setTimeout(sair, 3000).unref()
-  process.stdout.write('', sair)
+  concluirTurno()
 }

@@ -103,6 +103,7 @@
     "test:modelo-por-fase": "node scripts/testar-modelo-por-fase.mjs",
     "test:env-de-teste": "node scripts/testar-env-de-teste.mjs",
     "test:provas-e-conteineres": "node scripts/testar-provas-e-conteineres.mjs",
+    "test:sessao-parada": "node scripts/testar-sessao-parada.mjs",
     "test:historiador": "node scripts/testar-historiador.mjs",
     "test:documentador": "node scripts/testar-documentador.mjs",
     "test:conversa-projeto": "node scripts/testar-conversa-projeto.mjs",
