@@ -50,6 +50,7 @@ import { dataBrasilia, horaBrasilia } from './horaBrasilia'
 // Bloco 4 do checklist (2026-10-26): de onde vem cada ambiente, o índice das próprias chamadas ao ambiente e o estado
 // (só leitura) da VPN do projeto.
 import { criarSuiteDaArvore } from './suiteDaArvore'
+import { liberarConteiner, prepararComandoComCidfile, type OpcoesDaLiberacao } from './conteinerDoComando'
 import { areaCortadaNoRegistro, lembrarMedidasDaVerificacao, medidasDoProjeto } from './medidasDaVerificacao'
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
@@ -2094,7 +2095,7 @@ function rodarExecutor(
  * precisa do código também, para dizer "saiu 0" ou "saiu 1" sem a arquiteta
  * ter que reler a saída procurando.
  */
-function executarBruto(
+export function executarBruto(
   pasta: string,
   comando: string,
   timeoutMs: number,
@@ -2107,10 +2108,14 @@ function executarBruto(
    */
   portavel = false,
   /** 16/11: aborto opcional (a suíte cancelada, ver `cancelar` em `suiteDaArvore.ts`); o `execFile` mata o processo como no teto de tempo. */
-  sinal?: AbortSignal
+  sinal?: AbortSignal,
+  /** Só o teste: o `docker kill` e a espera da segunda leitura do cidfile (ver `conteinerDoComando.ts`). */
+  ganchosDoConteiner?: Pick<OpcoesDaLiberacao, 'matar' | 'esperaMs'>
 ): Promise<{ saida: string; codigo: number; estourou?: boolean; cancelada?: boolean }> {
   return new Promise((resolvePromise) => {
-    const [programa, argumentos] = portavel && process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', comando]] : ['/bin/sh', ['-c', comando]]
+    // 17/11: `docker run … --cidfile` para poder matar o contêiner no corte/cancelamento (o SIGTERM só mata o cliente do docker; ver `conteinerDoComando.ts`).
+    const preparado = prepararComandoComCidfile(comando)
+    const [programa, argumentos] = portavel && process.platform === 'win32' ? [process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', preparado.comando]] : ['/bin/sh', ['-c', preparado.comando]]
     execFile(
       programa,
       argumentos,
@@ -2122,7 +2127,9 @@ function executarBruto(
         const cancelada = !!sinal?.aborted
         // `killed` = o `timeout` do execFile matou o processo: a verificação do projeto diz isso, em vez de um "saiu 1" mudo.
         const estourou = !cancelada && !!err && (err as { killed?: boolean }).killed === true
-        resolvePromise({ saida: saida || (err ? String(err) : '(sem saída)'), codigo, ...(estourou ? { estourou: true } : {}), ...(cancelada ? { cancelada: true } : {}) })
+        const resultado = { saida: saida || (err ? String(err) : '(sem saída)'), codigo, ...(estourou ? { estourou: true } : {}), ...(cancelada ? { cancelada: true } : {}) }
+        // Só resolve DEPOIS de matar o contêiner: quem chama roda o próximo comando com a máquina já livre (o contêiner solto disputava os 2 processadores).
+        void liberarConteiner(preparado, { cortado: !!err && (err as { killed?: boolean }).killed === true, cancelado: cancelada, ...ganchosDoConteiner }).then(() => resolvePromise(resultado))
       }
     )
   })

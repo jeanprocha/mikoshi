@@ -11,8 +11,9 @@
  *  (C3) o review não fica parado esperando a suíte inteira.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
@@ -218,7 +219,7 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   const executarDeVerdade = (pasta, comando, sinal) =>
     new Promise((resolve) => {
       const inicio = Date.now()
-      execFile(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { signal: sinal }, (err, so, se) => resolve({ saida: `${so}${se}`, codigo: err ? 1 : 0, cancelada: !!sinal?.aborted, ms: Date.now() - inicio }))
+      execFile(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], { signal: sinal }, (err, so, se) => resolve({ saida: `${so}${se}`, codigo: err ? 1 : 0, cancelada: !!sinal?.aborted, ms: Date.now() - inicio }))
     })
   const suite = SA.criarSuiteDaArvore({ hash: () => 'h1', executar: executarDeVerdade })
   const t1 = Date.now()
@@ -263,6 +264,96 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(a\.slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(a\.slug\) \?\? \[\]\), fim\]\)/.test(fonte))
   const descricoes = readFileSync('src/main/agentes/descricoes.ts', 'utf8')
   ok('C3.11: a descrição de revisar_mudanca e o pedido ao revisor não prometem mais a suíte junto do veredito', descricoes.includes('SUÍTE INTEIRA EM SEGUNDO PLANO') && /devolve quando o REVISOR termina/.test(descricoes) && !readFileSync('src/main/agentes/ferramentas-fechamento.ts', 'utf8').includes('entra no veredito quando ela terminar'))
+}
+
+console.log('\n(C9) o contêiner do comando cortado/cancelado morre junto (cidfile + docker kill)')
+{
+  const K = await empacotar('src/main/conteinerDoComando.ts', 'conteiner-do-comando.mjs')
+  const ARQ = await empacotar('src/main/arquiteta.ts', 'arquiteta-conteiner.mjs')
+  const aspa = (c) => c
+
+  // Função pura.
+  const ins = (c) => K.inserirCidfile(c, '/tmp/x/cid')
+  ok('C9.1: insere --cidfile logo depois de `docker run`', ins('docker run --rm -u 1000:1000 img php artisan test') === `docker run --cidfile ${aspa('/tmp/x/cid')} --rm -u 1000:1000 img php artisan test`, ins('docker run --rm img'))
+  ok('C9.1b: caminho com espaço vai entre aspas', K.inserirCidfile('docker run img', '/tmp/a b/cid').includes(process.platform === 'win32' ? '"/tmp/a b/cid"' : "'/tmp/a b/cid'"))
+  ok('C9.2: não insere se o comando já traz --cidfile', ins('docker run --cidfile /a/b --rm img') === null && ins('docker run --cidfile=/a/b img') === null)
+  ok('C9.3: não insere sem `docker run` (nem com `docker ps`/`docker exec`)', ins('php artisan test') === null && ins('docker exec x ls') === null && ins('docker ps') === null)
+  ok('C9.4: não insere com duas ocorrências de `docker run `', ins('docker run a x && docker run b y') === null)
+  ok('C9.5: comando composto com uma ocorrência: insere nela', ins('cd x && docker run --rm img vendor/bin/pint --test | tail -5') === `cd x && docker run --cidfile ${aspa('/tmp/x/cid')} --rm img vendor/bin/pint --test | tail -5`)
+  const semDocker = K.prepararComandoComCidfile('npm test')
+  ok('C9.6: prepararComandoComCidfile sem docker run volta igual, sem cidfile e sem diretório', semDocker.comando === 'npm test' && !semDocker.cidfile && !semDocker.dir)
+  const comDocker = K.prepararComandoComCidfile('docker run --rm img ls')
+  ok('C9.7: com docker run cria o diretório (cidfile NÃO existe ainda: o docker recusa um que exista) e aponta o comando para ele', !!comDocker.dir && existsSync(comDocker.dir) && !existsSync(comDocker.cidfile) && comDocker.comando.includes(comDocker.cidfile))
+  await K.liberarConteiner(comDocker, { cortado: false, cancelado: false })
+  ok('C9.8: liberar apaga o diretório', !existsSync(comDocker.dir))
+  const doisCaminhos = new Set([K.prepararComandoComCidfile('docker run a').cidfile, K.prepararComandoComCidfile('docker run a').cidfile])
+  ok('C9.9: o caminho é único por execução', doisCaminhos.size === 2)
+
+  // liberarConteiner com executor falso.
+  const ID = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2'
+  const comId = (conteudo) => {
+    const p = K.prepararComandoComCidfile('docker run --rm img ls')
+    if (conteudo !== null) writeFileSync(p.cidfile, conteudo)
+    return p
+  }
+  const chamadas = []
+  const matar = async (id) => void chamadas.push(id)
+  let p = comId(`${ID}\n`)
+  let morto = await K.liberarConteiner(p, { cortado: true, cancelado: false, matar, esperaMs: 5 })
+  ok('C9.10: corte no teto: `docker kill <id>` com o id lido do cidfile, e o diretório apagado', morto === ID && chamadas.length === 1 && chamadas[0] === ID && !existsSync(p.dir), JSON.stringify(chamadas))
+  chamadas.length = 0
+  p = comId(ID)
+  morto = await K.liberarConteiner(p, { cortado: false, cancelado: true, matar, esperaMs: 5 })
+  ok('C9.11: cancelamento por sinal: idem', morto === ID && chamadas.length === 1 && !existsSync(p.dir))
+  chamadas.length = 0
+  p = comId(ID)
+  morto = await K.liberarConteiner(p, { cortado: false, cancelado: false, matar, esperaMs: 5 })
+  ok('C9.12: término normal: sem kill, e o cidfile apagado', morto === null && chamadas.length === 0 && !existsSync(p.dir))
+  p = comId(null)
+  let erro = null
+  try {
+    morto = await K.liberarConteiner(p, { cortado: true, cancelado: false, matar, esperaMs: 5 })
+  } catch (e) {
+    erro = e
+  }
+  ok('C9.13: corte com cidfile inexistente: sem kill, sem erro, diretório apagado', erro === null && morto === null && chamadas.length === 0 && !existsSync(p.dir))
+  p = comId('')
+  morto = await K.liberarConteiner(p, { cortado: true, cancelado: false, matar, esperaMs: 5 })
+  ok('C9.14: corte com cidfile vazio: sem kill', morto === null && chamadas.length === 0 && !existsSync(p.dir))
+  p = comId('isto nao e um id; rm -rf /')
+  morto = await K.liberarConteiner(p, { cortado: true, cancelado: false, matar, esperaMs: 5 })
+  ok('C9.15: conteúdo que não parece id de contêiner nunca vai ao `docker kill`', morto === null && chamadas.length === 0)
+  p = comId(null)
+  setTimeout(() => writeFileSync(p.cidfile, ID), 30)
+  morto = await K.liberarConteiner(p, { cortado: true, cancelado: false, matar, esperaMs: 200 })
+  ok('C9.16: o cidfile aparece logo depois do corte: a segunda leitura o pega', morto === ID)
+  p = comId(ID)
+  erro = null
+  try {
+    await K.liberarConteiner(p, { cortado: true, cancelado: false, matar: async () => { throw new Error('contêiner já saiu') }, esperaMs: 5 })
+  } catch (e) {
+    erro = e
+  }
+  ok('C9.17: `docker kill` que falha (contêiner já saiu) é ignorado', erro === null && !existsSync(p.dir))
+
+  // `executarBruto` de ponta a ponta com um "docker" de mentira: o script lê o `--cidfile` do argv, grava o id e dorme.
+  const falso = resolve(dir, 'docker-falso.mjs')
+  writeFileSync(falso, `import { writeFileSync } from 'node:fs'\nconst i = process.argv.indexOf('--cidfile')\nif (i > 0 && process.argv[i + 1]) writeFileSync(process.argv[i + 1], '${ID}')\nif (process.argv.includes('dormir')) setTimeout(() => {}, 5000)\n`)
+  const cmdFalso = (extra) => `node ${aspa(falso.replace(/\\/g, '/'))} docker run --rm img ${extra}`
+  const mortos = []
+  const ganchos = { matar: async (id) => void mortos.push(id), esperaMs: 20 }
+  let r = await ARQ.executarBruto(tmpdir(), cmdFalso('dormir'), 1500, true, undefined, ganchos)
+  ok('C9.18: executarBruto cortado no teto: estourou e `docker kill` com o id do cidfile ANTES de resolver', r.estourou === true && mortos.length === 1 && mortos[0] === ID, JSON.stringify({ r, mortos }))
+  mortos.length = 0
+  const ctl = new AbortController()
+  setTimeout(() => ctl.abort(), 1200)
+  r = await ARQ.executarBruto(tmpdir(), cmdFalso('dormir'), 30000, true, ctl.signal, ganchos)
+  ok('C9.19: executarBruto cancelado por sinal: cancelada e `docker kill` com o id', r.cancelada === true && !r.estourou && mortos.length === 1 && mortos[0] === ID, JSON.stringify({ r, mortos }))
+  mortos.length = 0
+  r = await ARQ.executarBruto(tmpdir(), cmdFalso('sair'), 10000, true, undefined, ganchos)
+  ok('C9.20: executarBruto que termina sozinho: sem kill, código 0', r.codigo === 0 && !r.estourou && mortos.length === 0, JSON.stringify({ r, mortos }))
+  r = await ARQ.executarBruto(tmpdir(), 'node -p 42', 10000, true, undefined, ganchos)
+  ok('C9.21: comando sem docker run roda como antes', r.codigo === 0 && r.saida.includes('42') && mortos.length === 0)
 }
 
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)

@@ -19,6 +19,7 @@
 import { spawn, spawnSync } from 'child_process'
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'fs'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'path'
+import { liberarConteiner, prepararComandoComCidfile } from './conteinerDoComando'
 import { planoDePublicarDepoisDoMerge, publicarDepoisDoMerge, type FichaDaPublicacaoPosMerge, type PlanoDaPublicacaoPosMerge, type PublicacaoDaHomologacao, type RepositorioMergeado } from './ambienteDaAtividade'
 
 /** O marcador que diz "esta pasta é de um ensaio da Mikoshi": sem ele nada é apagado (guarda de 15/11 contra o `rmSync` da limpeza atingir outra coisa). */
@@ -282,20 +283,24 @@ export type RodarShell = (comando: string, cwd: string, tetoMs: number) => Promi
 /** O build de verdade: o comando da ficha como string de shell, na pasta da cópia. Teto próprio; estourou, mata. Nunca lança. */
 export const rodarShellDeVerdade: RodarShell = (comando, cwd, tetoMs) =>
   new Promise((resolver) => {
+    // 17/11: contêiner do build que passou do teto não morre com o SIGKILL do grupo (só o cliente do docker morre): ver `conteinerDoComando.ts`.
+    const preparado = prepararComandoComCidfile(comando)
     let proc: ReturnType<typeof spawn>
     try {
-      proc = spawn(comando, { shell: true, cwd, env: { ...process.env, MIKOSHI_PLANO_BUILD: '1', MIKOSHI_ENSAIO: '1' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
+      proc = spawn(preparado.comando, { shell: true, cwd, env: { ...process.env, MIKOSHI_PLANO_BUILD: '1', MIKOSHI_ENSAIO: '1' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' })
     } catch (err) {
+      void liberarConteiner(preparado, { cortado: false, cancelado: false })
       resolver({ ok: false, saida: `não consegui iniciar o comando: ${String((err as Error)?.message ?? err)}` })
       return
     }
     let saida = ''
     let feito = false
-    const fim = (ok: boolean, extra = ''): void => {
+    const fim = (ok: boolean, extra = '', cortado = false): void => {
       if (feito) return
       feito = true
       clearTimeout(t)
-      resolver({ ok, saida: `${saida}${extra}`.trim().slice(-1500) })
+      // Resolve só depois de matar o contêiner (e de apagar o cidfile): o próximo passo roda com a máquina livre.
+      void liberarConteiner(preparado, { cortado, cancelado: false }).then(() => resolver({ ok, saida: `${saida}${extra}`.trim().slice(-1500) }))
     }
     const t = setTimeout(() => {
       try {
@@ -304,7 +309,7 @@ export const rodarShellDeVerdade: RodarShell = (comando, cwd, tetoMs) =>
       } catch {
         /* já morreu */
       }
-      fim(false, `\n(não terminou em ${Math.round(tetoMs / 1000)} s e foi morto)`)
+      fim(false, `\n(não terminou em ${Math.round(tetoMs / 1000)} s e foi morto)`, true)
     }, Math.max(1000, tetoMs))
     proc.stdout?.on('data', (d) => (saida += d))
     proc.stderr?.on('data', (d) => (saida += d))
