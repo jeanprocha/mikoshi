@@ -449,5 +449,32 @@ console.log('\n(C11) consolidar e acrescentar_fase não se contradizem: a suíte
   ok('C11.6: a fiação: o review final grava `emParaleloPelaPlataforma` quando largou a suíte (e a trava do consolidar lê o registro, não a lista de medidas)', /registrarSuiteDoReview\(suiteDoFinal, \{ emParaleloPelaPlataforma: suitesInteiras\.length > 0 \}\)/.test(fonte))
 }
 
+console.log('\n(C12) registrar_pendencias não duplica')
+{
+  const FE = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento-c12.mjs')
+  const ES = await empacotar('src/main/agentes/estado.ts', 'estado-c12.mjs')
+  const pasta = mkdtempSync(join(dir, 'pendencias-'))
+  const ativ = { slug: 'p', pasta, estado: 'revisao', titulo: 'T', fases: [] }
+  const eventos = []
+  const ctx = {
+    atividades: { obterAtiva: () => ativ, achadosDoFinalEmAberto: () => [], gravarPendencias: () => undefined, registrarAchadosDoFinal: () => undefined, registrar: () => undefined },
+    validarTetos: () => null,
+    emitir: (e) => eventos.push(e)
+  }
+  const deps = { partirDeSugerido: () => ({}) }
+  const titulo = 'RotasFechadasTest: rota do v1 fora da lista pública responde 404 em vez de 401 (já vermelho na homolog)'
+  const r1 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo, motivo: 'vermelho que já existia na homologação', nivel: 'nit', registrar: false }] }, deps)
+  const r2 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo: `  ${titulo.toUpperCase()}. `, motivo: 'motivo novo e mais claro', nivel: 'endurece', registrar: false }] }, deps)
+  const lista = ES.lerPendencias(pasta).valor
+  ok('C12.1: duas chamadas com o mesmo título (a segunda em outra caixa e com pontuação): UMA entrada só', lista.length === 1 && lista[0].id === 'p-1', JSON.stringify(lista))
+  ok('C12.2: a segunda atualizou motivo e nível da existente', lista[0].motivo === 'motivo novo e mais claro' && lista[0].nivel === 'endurece')
+  ok('C12.3: o retorno diz que atualizou e não criou outra', /p-1/.test(r2.texto ?? r2.mensagem ?? JSON.stringify(r2)) && /atualiz/.test(JSON.stringify(r2)) && /sem entrada nova|não criei outra/.test(JSON.stringify(r2)), JSON.stringify(r2).slice(0, 500))
+  ok('C12.3b: a primeira chamada seguiu como sempre (uma pendência nova)', /1 pendência\(s\) nova\(s\) em pendencias\.json/.test(JSON.stringify(r1)) && !/já existia/.test(JSON.stringify(r1)))
+  const r3 = await FE.registrarPendencias(ctx, { pendencias: [{ titulo: 'Outra coisa que ficou', motivo: 'fora do escopo', nivel: 'nit', registrar: false }, { titulo, motivo: 'de novo', nivel: 'nit', registrar: false }, { titulo: 'Outra coisa que ficou', motivo: 'repetida no mesmo lote', nivel: 'corrige', registrar: false }] }, deps)
+  const lista3 = ES.lerPendencias(pasta).valor
+  ok('C12.4: título novo cria entrada; repetida do arquivo e repetida dentro do lote só atualizam (p-1 e p-2 no total)', lista3.length === 2 && lista3[0].id === 'p-1' && lista3[1].id === 'p-2' && lista3[0].motivo === 'de novo' && lista3[1].motivo === 'repetida no mesmo lote' && lista3[1].nivel === 'corrige', JSON.stringify(lista3) + JSON.stringify(r3).slice(0, 300))
+  ok('C12.5: o evento diz só quantas nasceram de verdade', eventos.filter((e) => e.event === 'pendencias-registradas').map((e) => e.quantas).join() === '1,0,1', JSON.stringify(eventos))
+}
+
 console.log(`\n${falhas ? `FALHOU: ${falhas} de ${total}` : `OK: ${total} verificações`}`)
 process.exit(falhas ? 1 : 0)

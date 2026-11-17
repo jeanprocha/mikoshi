@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { indiceDoAchadoAberto, listaDosAchadosAbertos, type Atividade, type AtividadeService } from '../atividades'
 import {
   acrescentarPendencias,
+  atualizarPendencia,
   escreverAtomico,
   lerPendencias,
   ligarPendenciaASubAtividade,
@@ -164,17 +165,42 @@ export async function registrarPendencias(
     indicesPorPendencia.push(idx)
   }
 
+  // 17/11 (REIN, atividade real): a Arquiteta chamou `registrar_pendencias` duas vezes e p-1 e p-2 saíram IGUAIS. Título igual (normalizado) a
+  // uma pendência já registrada na atividade, ou repetido no mesmo lote, não cria outra entrada: atualiza a existente (motivo, nível, achados).
+  const atuais = lerPendencias(a.pasta)
+  if (!atuais.ok) return recusa(atuais.erro)
+  // Normalizado: sem acento, sem caixa, pontuação e espaços viram um espaço só (a repetição real veio igual, mas a Arquiteta reescreve à toa).
+  const chaveDoTitulo = (t: string): string => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  const idPorTitulo = new Map(atuais.valor.map((p) => [chaveDoTitulo(p.titulo), p.id]))
+  const primeiraNoLote = new Map<string, number>()
+  const repetida = args.pendencias.map((p, i) => {
+    const chave = chaveDoTitulo(p.titulo)
+    if (idPorTitulo.has(chave)) return true
+    if (primeiraNoLote.has(chave)) return true
+    primeiraNoLote.set(chave, i)
+    return false
+  })
   const gravadas = acrescentarPendencias(
     a.pasta,
-    args.pendencias.map((p) => ({
-      titulo: p.titulo,
-      motivo: p.motivo,
-      achados: p.achados ?? [],
-      nivel: p.nivel
-    }))
+    args.pendencias.flatMap((p, i) => (repetida[i] ? [] : [{ titulo: p.titulo, motivo: p.motivo, achados: p.achados ?? [], nivel: p.nivel }]))
   )
   if (!gravadas.ok) return recusa(gravadas.erro)
-  const novas = gravadas.valor
+  // `novas[i]` fica alinhado a `args.pendencias[i]`: a repetida aponta para o id da que já existe (a do arquivo ou a primeira do lote).
+  let proximaNova = 0
+  const novas: Array<{ id: string }> = args.pendencias.map((p, i) => {
+    if (!repetida[i]) return { id: (gravadas.valor[proximaNova++] as { id: string }).id }
+    const chave = chaveDoTitulo(p.titulo)
+    return { id: idPorTitulo.get(chave) ?? '' }
+  })
+  // Repetida dentro do lote: o id da primeira só existe depois de gravar.
+  for (const [i, p] of args.pendencias.entries()) {
+    if (repetida[i] && !novas[i]!.id) novas[i] = { id: novas[primeiraNoLote.get(chaveDoTitulo(p.titulo)) as number]!.id }
+  }
+  const jaTinhaAtividade = new Set(atuais.valor.filter((p) => p.subAtividade).map((p) => p.id))
+  for (const [i, p] of args.pendencias.entries()) {
+    if (repetida[i]) atualizarPendencia(a.pasta, novas[i]!.id, { motivo: p.motivo, nivel: p.nivel, achados: p.achados })
+  }
+  const atualizadas = [...new Set(args.pendencias.flatMap((_p, i) => (repetida[i] ? [novas[i]!.id] : [])))]
 
   // Atividades registradas, uma por pendência com `registrar: true`. `registrarSubAtividade` zera os achados do review final
   // (ele os "encaminhou" todos): por isso a lista que sobra é regravada depois, só com os que NENHUMA pendência levou.
@@ -197,7 +223,7 @@ export async function registrarPendencias(
       const agora = new Date().toISOString()
       writeFileSync(
         arquivo,
-        `${JSON.stringify([...antes, ...args.pendencias.map((p, i) => ({ id: novas[i].id, titulo: p.titulo, motivo: p.motivo, nivel: p.nivel, achados: p.achados ?? [], registrarPedido: p.registrar, em: agora }))], null, 2)}\n`,
+        `${JSON.stringify([...antes, ...args.pendencias.flatMap((p, i) => (repetida[i] ? [] : [{ id: novas[i].id, titulo: p.titulo, motivo: p.motivo, nivel: p.nivel, achados: p.achados ?? [], registrarPedido: p.registrar, em: agora }]))], null, 2)}\n`,
         'utf8'
       )
     } catch {
@@ -206,11 +232,13 @@ export async function registrarPendencias(
   }
   const linhas: string[] = []
   const registradas: string[] = []
+  const registradasPorId = new Set<string>()
   const falhas: string[] = []
   for (const [i, p] of args.pendencias.entries()) {
     const id = novas[i].id
-    let destino = 'só anotada'
-    if (p.registrar && emTeste) destino = 'na régua da rodada (teste: não vira atividade registrada)'
+    let destino = repetida[i] ? 'já estava registrada com este título: atualizei motivo e nível, não criei outra entrada' : 'só anotada'
+    if (p.registrar && repetida[i] && (jaTinhaAtividade.has(id) || registradasPorId.has(id))) destino += ' (já virou atividade registrada)'
+    else if (p.registrar && emTeste) destino = 'na régua da rodada (teste: não vira atividade registrada)'
     else if (p.registrar) {
       const doFila = (p.achados ?? [])
         .map((x) => naFila.get(x))
@@ -247,6 +275,7 @@ export async function registrarPendencias(
       )
       if (r.ok && r.slug) {
         ligarPendenciaASubAtividade(a.pasta, id, r.slug)
+        registradasPorId.add(id)
         registradas.push(r.slug)
         destino = `atividade registrada \`${r.slug}\``
       } else {
@@ -282,9 +311,9 @@ export async function registrarPendencias(
         .join('; ')}.`
     )
   }
-  ctx.emitir({ event: 'pendencias-registradas', quantas: novas.length, registradas })
+  ctx.emitir({ event: 'pendencias-registradas', quantas: gravadas.valor.length, registradas, ...(atualizadas.length ? { atualizadas } : {}) })
   return sucesso(
-    `${novas.length} pendência(s) em pendencias.json:\n${linhas.join('\n')}` +
+    `${gravadas.valor.length} pendência(s) nova(s) em pendencias.json${atualizadas.length ? ` (${atualizadas.length} já existia(m): ${atualizadas.join(', ')} atualizada(s) com o motivo e o nível novos, sem entrada nova)` : ''}:\n${linhas.join('\n')}` +
       (levados.size
         ? `\n\nBaixa em ${levados.size} achado(s) do review final${restantes.length ? `; ainda em aberto: ${restantes.length} (concluir_atividade os cobra — dê destino a eles também)` : ' — o concluir_atividade não recusa mais por eles'}.`
         : '') +
@@ -579,6 +608,11 @@ export function suiteDoReviewPendente(
   if (a.suiteDoReview?.estado !== 'nao-rodada') return null
   // 16/11 (C3): a suíte inteira que o review final deixou rodando em segundo plano AINDA não gravou a medida; sem isto a trava mandaria abrir fase de medição.
   if (opcoes.suiteEmSegundoPlano) return null
+  // 17/11 (REIN, atividade real): a suíte do review foi cancelada porque a fase de correção (código) começou, então não há `suitesMedidas` nem
+  // segundo plano, e esta trava mandou abrir uma fase de medição que `acrescentar_fase` recusa ("a plataforma mede de novo antes do cartão do
+  // merge"). Com a suíte largada pela plataforma junto do review, a medida que vale é a do cartão do merge (`reposComSuiteVelha` a exige e o
+  // `concluir_atividade` a mede, esperando): nada a pedir à Arquiteta. A recusa continua para o projeto em que a plataforma NÃO mede em paralelo.
+  if (a.suiteDoReview.emParaleloPelaPlataforma) return null
   // 01/11 (REIN, GET /clientes/{cod} no Ctrle): repositório que não declara comando de teste não tem suíte a medir — a fase de medição
   // fecha sem teste gravado e a trava não tinha saída (2 fases inventadas, 4 recusas, um cartão de 6 h).
   if (opcoes.repositorioSemSuite) return null
@@ -608,11 +642,6 @@ export function suiteDoReviewPendente(
   )
 }
 
-  // 17/11 (REIN, atividade real): a suíte do review foi cancelada porque a fase de correção (código) começou, então não há `suitesMedidas` nem
-  // segundo plano, e esta trava mandou abrir uma fase de medição que `acrescentar_fase` recusa ("a plataforma mede de novo antes do cartão do
-  // merge"). Com a suíte largada pela plataforma junto do review, a medida que vale é a do cartão do merge (`reposComSuiteVelha` a exige e o
-  // `concluir_atividade` a mede, esperando): nada a pedir à Arquiteta. A recusa continua para o projeto em que a plataforma NÃO mede em paralelo.
-  if (a.suiteDoReview.emParaleloPelaPlataforma) return null
 /** Verificação ou investigação em que nenhuma fase (fora a de medição) tocou arquivo: não há suíte a medir. */
 export function semCodigoAlterado(a: Pick<Atividade, 'fases'> & Partial<Pick<Atividade, 'tipo'>>): boolean {
   if (a.tipo !== 'verificacao' && a.tipo !== 'investigacao') return false

@@ -1096,6 +1096,24 @@ export function acrescentarPendencias(
   return sucesso(novas)
 }
 
+/**
+ * 17/11 (REIN, atividade real): `registrar_pendencias` chamada duas vezes com a mesma pendência deixou p-1 e p-2 iguais. A repetida não cria
+ * entrada: atualiza a que já existe (motivo e nível; os achados se somam, sem repetir id).
+ */
+export function atualizarPendencia(pasta: string, id: string, novo: { motivo: string; nivel: NivelDeAchado; achados?: string[] }): Resultado<Pendencia> {
+  const atuais = lerPendencias(pasta)
+  if (!atuais.ok) return atuais
+  const i = atuais.valor.findIndex((p) => p.id === id)
+  if (i === -1) return falha(`não existe a pendência ${id} em ${ARQUIVO_PENDENCIAS}`)
+  const lista = [...atuais.valor]
+  const antes = lista[i] as Pendencia
+  const v = validarPendencia({ ...antes, motivo: novo.motivo, nivel: novo.nivel, achados: [...new Set([...antes.achados, ...(novo.achados ?? [])])] })
+  if (!v.ok) return v
+  lista[i] = v.valor
+  gravarPendencias(pasta, lista)
+  return sucesso(v.valor)
+}
+
 /** Depois de `registrarSubAtividade` em lote: liga a pendência à sub-atividade que nasceu dela. */
 export function ligarPendenciaASubAtividade(pasta: string, id: string, slug: string): Resultado<Pendencia> {
   const atuais = lerPendencias(pasta)
