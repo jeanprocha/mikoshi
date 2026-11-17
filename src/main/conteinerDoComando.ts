@@ -10,6 +10,9 @@
  *
  * A saída: o docker grava o id do contêiner num `--cidfile` assim que o cria; no corte lemos esse arquivo e rodamos `docker kill <id>`.
  * Só o cidfile (sem `--init` ou outra mudança no comando da ficha).
+ *
+ * O mesmo `docker run` leva o rótulo `mikoshi.plataforma=1`: o cidfile só cobre o corte DESTE comando; o contêiner que sobrar por qualquer outro motivo (a ponte
+ * reiniciou antes do kill, o processo morreu no meio) é reconhecido depois pelo rótulo, e `varreduraDeSobras.ts` o mata ao concluir, cancelar ou abrir a atividade seguinte.
  */
 import { execFile } from 'child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs'
@@ -18,8 +21,12 @@ import { join } from 'path'
 
 const UM_DOCKER_RUN = /\bdocker run /g
 
+/** O rótulo que todo contêiner criado por comando da plataforma leva (lido por `varreduraDeSobras.ts`). */
+export const ROTULO_DA_PLATAFORMA = 'mikoshi.plataforma'
+export const VALOR_DO_ROTULO = '1'
+
 /**
- * Pura: insere `--cidfile <caminho>` logo depois de `docker run`, SÓ quando há exatamente UMA ocorrência de `docker run ` e o comando ainda não
+ * Pura: insere `--cidfile <caminho> --label mikoshi.plataforma=1` logo depois de `docker run`, SÓ quando há exatamente UMA ocorrência de `docker run ` e o comando ainda não
  * traz `--cidfile`. Com zero, com duas ou mais (não dá para saber qual contêiner é o que estourou) ou com cidfile próprio, devolve `null`.
  */
 export function inserirCidfile(comando: string, caminho: string): string | null {
@@ -29,7 +36,7 @@ export function inserirCidfile(comando: string, caminho: string): string | null 
   // Com espaço ou outro caractere especial: aspas duplas no Windows (cmd), simples no resto.
   const seguro = process.platform === 'win32' ? /^[\w@%+=:,./\\-]+$/ : /^[\w@%+=:,./-]+$/
   const arg = seguro.test(caminho) ? caminho : process.platform === 'win32' ? `"${caminho}"` : `'${caminho}'`
-  return comando.replace(UM_DOCKER_RUN, () => `docker run --cidfile ${arg} `)
+  return comando.replace(UM_DOCKER_RUN, () => `docker run --cidfile ${arg} --label ${ROTULO_DA_PLATAFORMA}=${VALOR_DO_ROTULO} `)
 }
 
 export type ComandoPreparado = {
