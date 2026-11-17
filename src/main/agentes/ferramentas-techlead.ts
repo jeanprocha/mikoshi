@@ -2513,7 +2513,13 @@ export function decidirTeste(
     const arq = (emExistente || o.arquivo?.trim() || arquivo).replace(/\\/g, '/').replace(/^\.\//, '')
     if (/^\//.test(arq) || /^[a-z]:/i.test(arq) || arq.split('/').includes('..')) { problemas.push(`outros_casos[${i}]: "arquivo" precisa ser RELATIVO ao repositório da fase, sem "..": veio "${o.arquivo}".`); continue }
     if (!ehArquivoDeTeste(arq)) { problemas.push(`outros_casos[${i}]: "${arq}" não parece um arquivo de teste.`); continue }
-    if (arq !== arquivo && !existsSync(join(pasta, arq))) { problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele ou num arquivo que já existe.`); continue }
+    // 17/11 (fase 3 da REIN): a instrução do plano pedia DOIS arquivos de teste novos e a decisão só podia declarar um (o resto "não existe no repositório"): o techlead
+    // declarou um só e o dev parou em dúvida porque a instrução pedia o segundo. Um arquivo novo que o campo `teste` ou a instrução da fase cita é do plano, não invenção do
+    // techlead; fora disso a recusa continua.
+    if (arq !== arquivo && !existsSync(join(pasta, arq)) && !arquivoEstaNoPlano(arq, [...arquivosDeTesteDoPlano(fase.teste), ...arquivosDeTesteDoPlano(fase.instrucao)])) {
+      problemas.push(`outros_casos[${i}]: \`${arq}\` não existe no repositório — o arquivo novo da fase é o de "arquivo"; os outros casos vão nele, num arquivo que já existe ou num arquivo novo que o campo "teste" ou a instrução da fase cita.`)
+      continue
+    }
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso, ...(emExistente ? { emCasoExistente: true } : {}) })
   }

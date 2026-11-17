@@ -132,6 +132,46 @@ const TESTE_DA_FASE_1 =
   ok('...sem decisão nenhuma, nada muda', T.arquivosDeTesteForaDoDecidido(['src/a.test.ts'], undefined).length === 1)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(3) outros_casos com um segundo arquivo de teste NOVO, citado no plano')
+{
+  // A fase 3 da atividade real: o `teste` cita os dois pela classe e a instrução pede os dois arquivos pelo caminho.
+  const teste3 = 'Comando de teste do ambientes.json da Ctrle7Api: `--filter=ApresentacaoRespostaSaiDasBasesTest` verde e `--filter=CtrlePopular` verde (CtrlePopularLimpezaTest e o CtrlePopularGuardaTest de antes); `--testsuite=Arquitetura` verde.'
+  const instrucao3 =
+    '3) Testes: tests/Feature/ApresentacaoRespostaSaiDasBasesTest.php — depois do RefreshDatabase, Schema::hasTable é false. tests/Feature/CtrlePopularLimpezaTest.php — chame os dois métodos privados por Closure::bind.'
+  const real = {
+    numero: 3,
+    arquivo: 'tests/Feature/ApresentacaoRespostaSaiDasBasesTest.php',
+    caso: 'a migration apaga a tabela, passa sem ela, o down recria vazia',
+    situacao: 'novo',
+    redundancia: 'Nenhum teste existente cobre a migration de drop nem a lista de tabelas do ctrle:popular.',
+    outros_casos: [
+      { caso: 'ctrle:popular limpa todas as os3_* sem lista de preservadas', arquivo: 'tests/Feature/CtrlePopularLimpezaTest.php' },
+      { caso: 'a mensagem final da limpeza não cita a os3_apresentacao_resposta', arquivo: 'tests/Feature/CtrlePopularLimpezaTest.php' }
+    ]
+  }
+  const at = atividadeComRepo('dois-novos', [fasePendente(3, teste3, { instrucao: instrucao3 })])
+  const r = decidir(at, real)
+  const g = at.ler().fases[0].testeDecidido
+  ok('a chamada real das 05:44:00 (segundo arquivo novo, citado na instrução e no campo teste): aceita', r.ok, r.texto)
+  ok('...grava os dois arquivos e o dev roda os dois', g?.outros?.length === 2 && g.outros.every((o) => o.arquivo === 'tests/Feature/CtrlePopularLimpezaTest.php') && T.arquivosDoTesteDecidido(g).length === 2, JSON.stringify(g))
+
+  // Citado só no campo `teste`, e só pela instrução: os dois lados valem.
+  const soNoTeste = decidir(atividadeComRepo('novo-no-teste', [fasePendente(3, 'Rode `php artisan test tests/Feature/ApresentacaoRespostaSaiDasBasesTest.php tests/Feature/CtrlePopularLimpezaTest.php`. Casos: x. Passou: verde', { instrucao: 'faça' })]), { ...real, outros_casos: [real.outros_casos[0]] })
+  ok('segundo arquivo novo citado só no campo "teste": aceita', soNoTeste.ok, soNoTeste.texto)
+  const soNaInstrucao = decidir(atividadeComRepo('novo-na-instrucao', [fasePendente(3, 'Rode `php artisan test`. Casos: x. Passou: verde', { instrucao: instrucao3 })]), { ...real, outros_casos: [real.outros_casos[0]] })
+  ok('segundo arquivo novo citado só na instrução: aceita', soNaInstrucao.ok, soNaInstrucao.texto)
+
+  // O que continua recusado.
+  const semCitar = decidir(atividadeComRepo('nao-citado', [fasePendente(3, teste3, { instrucao: 'Crie a migration e os testes.' })]), { ...real, outros_casos: [{ caso: 'outro', arquivo: 'tests/Feature/InventadoPeloTechleadTest.php' }] })
+  ok('arquivo novo que o plano não cita: recusa como hoje', !semCitar.ok && semCitar.texto.includes('não existe no repositório') && semCitar.texto.includes('InventadoPeloTechleadTest.php'), semCitar.texto)
+  ok('...a recusa diz a nova saída (arquivo novo que o plano cita)', semCitar.texto.includes('arquivo novo que o campo "teste" ou a instrução da fase cita'), semCitar.texto)
+  const naoEhTeste = decidir(atividadeComRepo('nao-teste', [fasePendente(3, teste3, { instrucao: instrucao3 + ' Também app/Console/Commands/CtrlePopular.php.' })]), { ...real, outros_casos: [{ caso: 'x', arquivo: 'app/Console/Commands/CtrlePopular.php' }] })
+  ok('arquivo citado que não é de teste: segue recusado', !naoEhTeste.ok && naoEhTeste.texto.includes('não parece um arquivo de teste'), naoEhTeste.texto)
+  const abs = decidir(atividadeComRepo('abs', [fasePendente(3, teste3, { instrucao: instrucao3 })]), { ...real, outros_casos: [{ caso: 'x', arquivo: '/tmp/CtrlePopularLimpezaTest.php' }] })
+  ok('caminho absoluto: segue recusado', !abs.ok && abs.texto.includes('RELATIVO'), abs.texto)
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(falhas === 0 ? `\ntudo certo (${total} casos)\n` : `\n${falhas} falha(s) de ${total}.\n`)
 process.exit(falhas === 0 ? 0 : 1)
