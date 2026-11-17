@@ -1417,7 +1417,7 @@ export const ESQUEMA_DECIDIR_TESTE = {
     .string()
     .optional()
     .describe(
-      'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), diga aqui quais ficam de fora e por quê (já cobertos por outro teste, juntados num caso só). Sem isto a ferramenta recusa a decisão menor que o plano.'
+      'Opcional: quando o campo "teste" do plano lista mais casos ("Casos: a; b; c") do que você decidiu (caso + outros_casos), os que faltam ENTRAM sozinhos em outros_casos (a resposta diz quantos foram herdados). Use este campo só para o que você TIRA, dizendo quais e por quê (já cobertos por outro teste, juntados num caso só). Se herdar passaria do teto de casos extras, a ferramenta recusa e pede este campo.'
     ),
   fora_do_plano: z
     .string()
@@ -2267,17 +2267,22 @@ export function decidirTeste(
   // 11/11 (7.4 da REIN): "casos_fora: nenhum: o dev escreve todos os casos do campo teste" passou pela trava acima com UM caso
   // decidido — e o dev recebeu "escreva SÓ este caso", parou em dúvida nas fases 1, 2 e 5 e a triagem abriu uma fase só de testes.
   // "Nenhum fica de fora" é exatamente o caso de listar todos em outros_casos.
-  if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && casosForaDizNenhum(args.casos_fora)) {
-    problemas.push(
-      `"casos_fora" diz que nenhum caso fica de fora ("${(args.casos_fora ?? '').trim().slice(0, 120)}"), mas a decisão traz ${decididos} de ${pedidos.length}: o dev recebe "escreva SÓ este caso" e para em dúvida. ` +
-        `Liste os ${pedidos.length - decididos} que faltam em "outros_casos" (o comando roda o arquivo inteiro) e tire o "casos_fora" — ele é só para o caso que fica DE FORA, com o porquê.`
-    )
-  }
-  if ((args.situacao === 'novo' || args.situacao === 'estendido') && pedidos.length > decididos && !args.casos_fora?.trim()) {
-    problemas.push(
-      `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}: ${pedidos.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. ` +
-        `Liste os que faltam em "outros_casos" (até ${MAX_OUTROS_CASOS}; o dev recebe a lista inteira), ou diga em "casos_fora" quais ficam de fora e por quê. Na atividade do preview ctrle (09/11) a fase decidiu 1 de 6 e o review final achou 10 dos 12 casos faltando.`
-    )
+  // 16/11 (Api por base, D4): `decidir_teste` foi recusado três vezes seguidas com "o plano da fase N pede 14 casos e a decisão traz 1" e o techlead
+  // só repetia a chamada com a lista copiada. Agora os casos do plano que faltam ENTRAM sozinhos em outros_casos (o techlead só escreve o que TIRA, em
+  // casos_fora, com o porquê). `casos_fora` que diz "nenhum" (casosForaDizNenhum) é o mesmo pedido de herdar tudo: a herança vale e o texto é descartado.
+  const escreve = args.situacao === 'novo' || args.situacao === 'estendido'
+  const tiraAlgum = !!args.casos_fora?.trim() && !casosForaDizNenhum(args.casos_fora)
+  let herdados: string[] = []
+  if (escreve && pedidos.length > decididos && !tiraAlgum) {
+    // Posicional: os decididos são os primeiros do plano (a sugestão de executar_fase os copia nessa ordem), os herdados são os que vêm depois.
+    herdados = pedidos.slice(decididos).map((c) => c.replace(/\s+/g, ' ').trim().slice(0, TETOS_DOS_AGENTES.casoDoTeste))
+    if ((args.outros_casos?.length ?? 0) + herdados.length > MAX_OUTROS_CASOS) {
+      problemas.push(
+        `o plano da fase ${args.numero} pede ${pedidos.length} casos e a decisão traz ${decididos}; herdar os ${herdados.length} que faltam passaria do teto de ${MAX_OUTROS_CASOS} casos extras por decisão. ` +
+          `Diga em "casos_fora" quais ficam de fora e por quê (já cobertos por outro teste, juntados num caso só), ou liste em "outros_casos" os que cabem e deixe o resto para outra fase.`
+      )
+      herdados = []
+    }
   }
   const arquivo = args.arquivo.trim().replace(/\\/g, '/').replace(/^\.\//, '')
   if (!arquivo || /^\//.test(arquivo) || /^[a-z]:/i.test(arquivo) || arquivo.split('/').includes('..')) {
@@ -2345,6 +2350,10 @@ export function decidirTeste(
     if (caso === casoLimpo && arq === arquivo) continue
     outros.push({ arquivo: arq, caso, ...(emExistente ? { emCasoExistente: true } : {}) })
   }
+  // D4: os herdados vão no arquivo principal da decisão (o plano não diz outro), sem repetir um caso já listado.
+  for (const caso of herdados) {
+    if (caso !== casoLimpo && !outros.some((o) => o.caso === caso)) outros.push({ arquivo, caso })
+  }
   // 15/11 (avaliação de 14/11, 4.1): o plano cita os arquivos de teste da fase e o techlead decidiu outro (A2: ClienteLegadoCtrleTest.php contra os
   // dois do plano; A3: useEnderecoDoCliente.test.ts contra useEdicaoComercial.test.ts) — dúvida do dev, teste com contador simulado, [corrige] e
   // uma fase a mais. Arquivo fora do plano só passa com o porquê (`fora_do_plano`), que vai ao diário e ao dev.
@@ -2365,7 +2374,7 @@ export function decidirTeste(
     redundancia: args.redundancia.trim(),
     ...(args.comando?.trim() ? { comando: args.comando.trim() } : {}),
     ...(outros.length ? { outros } : {}),
-    ...(args.casos_fora?.trim() ? { casosFora: args.casos_fora.trim().slice(0, 600) } : {}),
+    ...(tiraAlgum ? { casosFora: args.casos_fora!.trim().slice(0, 600) } : {}),
     ...(foraDoPlano.length ? { foraDoPlano: motivoForaDoPlano.slice(0, 600) } : {})
   }
   const r = ctx.atividades.gravarTesteDecidido(args.numero, decidido)
@@ -2383,6 +2392,9 @@ export function decidirTeste(
     montado.aviso,
     // 15/11 (1.7): a evidência da prova de fase de ambiente anterior sem caso que a cubra — aviso forte, a decisão já está gravada.
     avisoDaEvidenciaSemCasoNoTesteDecidido(a, fase, { caso: args.caso, outros, redundancia: args.redundancia, situacao: args.situacao }),
+    herdados.length
+      ? `Herdei ${herdados.length} ${herdados.length === 1 ? 'caso' : 'casos'} do plano que a decisão não trazia (agora em outros_casos): ${herdados.map((c, i) => `(${i + 1}) ${c.slice(0, 90)}`).join('; ')}. Para tirar algum, decida de novo com "casos_fora" dizendo quais e por quê.`
+      : '',
     foraDoPlano.length ? `Arquivo fora do que o plano cita (${foraDoPlano.map((f) => `\`${f}\``).join(', ')}): "${motivoForaDoPlano.slice(0, 200)}" — o motivo vai ao dev e ao diário.` : '',
     args.situacao === 'ja-coberto'
       ? 'O dev recebe "não escreva teste; o caso já prova; rode só ele".'

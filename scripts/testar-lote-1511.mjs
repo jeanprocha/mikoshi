@@ -1189,7 +1189,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_REVISAR_MUDANCA: 2808,
     // 15/11 (Onda 1-A, 1.7): +158 para o aviso da evidência da prova sem caso que a cubra — regra nova que o techlead precisa conhecer.
     // 16/11 (rodada 8 da REIN, item 2): +110 para o `em_caso_existente` do item de `outros_casos` — regra nova que o techlead precisa conhecer.
-    DESCRICAO_DECIDIR_TESTE: 2653,
+    // 16/11 (Api por base, D4): +180 para a herança dos casos do plano em `outros_casos` (casos_fora só para o que se tira) — regra nova que o techlead precisa conhecer.
+    DESCRICAO_DECIDIR_TESTE: 2833,
     ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
     DESCRICAO_CHAMAR_API: 2063,
     ACRESCIMO_CONCLUIR_ATIVIDADE: 1962,
