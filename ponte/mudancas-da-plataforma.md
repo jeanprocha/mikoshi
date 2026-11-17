@@ -15,45 +15,29 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
-## 2026-11-17 04:20
-Documentação da base da verdade: item decidido e não escrito (ex.: a marca de superada numa ADR aceita) agora aparece em "naoEscritos", no evento e no cartão do merge, e vira falha se for decisão. O cartão lista o que foi ESCRITO. Na ADR aceita só se TROCA a linha `Status:` (superada por / superada em parte por … — trecho); linha solta é recusada.
-
-## 2026-11-17 03:46
-Techlead, decidir_teste: um item de `outros_casos` pode apontar um arquivo de teste NOVO (que ainda não existe) quando o campo `teste` ou a instrução da fase o cita; arquivo novo que o plano não cita segue recusado.
-
-## 2026-11-17 03:41
-Techlead, decidir_teste: situação nova `migra-testes` para a fase cuja entrega são testes (migrar testes antigos, criar helper de teste), sem caso novo: `comando` (a suíte ou um filtro) é obrigatório, e não vale a exigência de arquivo do plano nem de caso existente. O julgar_fase não recusa por teste além do decidido nela.
-
-## 2026-11-17 03:37
-consolidar e liberar_publicacao não recusam mais com "o review final NÃO rodou a suíte" quando a plataforma largou a suíte junto do review (cancelada por uma fase de correção, ou ainda rodando): não abra fase de medição (acrescentar_fase a recusa), a medida que vale é a do cartão do merge. A recusa antiga segue onde a plataforma não mede em paralelo.
-
-## 2026-11-17 03:36
-Cartão do merge: concluir_atividade agora mede a suíte inteira de cada repositório com código mudado quando não há medida válida depois da última mudança (suíte do review cancelada pela fase de correção, cortada no teto ou nunca medida), esperando, e o cartão traz o resultado. Antes o cartão abria sem suíte nenhuma. Medida válida depois da última fase não roda de novo.
-
-
-## 2026-11-17 01:53
+## 2026-11-17 04:12
 Plano (definir_fases e ajustar_plano): critério de código atendido só por fase cujo teste apenas lê é recusado: comando que execute ou `sem_prova_executada` [{criterio, porque}]. Fase que muda a entrada de todas as rotas declara `atravessa`, com `testes_antigos` {quantos, comando} e a fase `migra_testes_antigos` logo depois. Critério de documentação sem fase só passa se o fechamento escreve o documento; senão, ponha numa fase com código.
 
-## 2026-11-17 01:52
-Techlead, decidir_teste: os casos do plano que a decisão não traz entram sozinhos em outros_casos (reconhece paráfrase; casos_fora só para o que se TIRA). Fase que toca arquivo de servidor (.ddev, nginx, compose, Dockerfile, .sh de servidor) precisa de validação que execute (nginx -t, sh -n): `comando` em sem-teste, `validacao_de_servidor` nas outras, ou `sem_prova_executada` com o porquê.
+## 2026-11-17 04:11
+Techlead, decidir_teste: os casos do plano que a decisão não traz entram sozinhos em outros_casos (reconhece paráfrase); arquivo de teste novo em outros_casos vale se o plano o cita. Fase cuja entrega SÃO testes usa `situacao: "migra-testes"` (só o `comando` que prova). Fase que toca arquivo de servidor precisa de validação que execute (`comando` em sem-teste, `validacao_de_servidor` nas outras) ou `sem_prova_executada`.
 
-## 2026-11-17 01:51
+## 2026-11-17 04:10
 Techlead: o dev de uma fase GRANDE (atravessa o sistema, ou atende 5 critérios ou mais) começa em Sonnet 5.5 com esforço médio, não em Haiku 5.5 baixo, mas só nos projetos ligados (`devGrandeEmSonnet: true` na ficha; o Laboratório já vem ligado); nos outros nada muda. O motivo do modelo diz por que subiu.
 
-## 2026-11-17 01:50
+## 2026-11-17 04:09
 Fase paralela (executar_fases): o que o dev commitou na worktree agora é fundido na branch (antes saía "NAO MUDOU NADA" e o trabalho ficava só em mikoshi-fase-N). Fase que a plataforma não achou na branch (nada mudou ou o merge colidiu) fica marcada: julgar_fase passou:true é recusado até ela rodar de novo e entregar.
 
-## 2026-11-17 01:49
-`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira segue em segundo plano e o resultado chega no retorno da sua próxima ferramenta; não espere nem abra fase de medição. Fase de código que começa com ela rodando a cancela, e o merge mede de novo. Suíte cortada no teto fica "sem veredito". Atividade sem tela (QA dispensada, sem critério `tela`/`api`, sem fase no repositório do preview) não sobe ambiente nem preview.
+## 2026-11-17 04:08
+`revisar_mudanca` devolve quando o REVISOR termina: a suíte inteira segue em segundo plano e o resultado chega no retorno da sua próxima ferramenta. Fase de código que começa com ela rodando a cancela. Não abra fase de medição: `consolidar` não a pede mais, e o cartão de merge SEMPRE mede a suíte sobre o código final antes de abrir. Suíte cortada no teto fica "sem veredito". Atividade sem tela não sobe ambiente nem preview.
 
-## 2026-11-17 01:48
-Fechamento: se o Jean escreveu que não quer o merge (vale o que ele escreveu por último sobre merge), `sem_producao_motivo` vale sem a recusa do cartão; sem pedido nem recusa, o motivo é recusado na hora. Com pendência `bloqueia`, o cartão de merge abre com o aviso e recomenda recusar. O bloco "Critérios sem prova executada" aparece no cartão de merge, no de conclusão sem merge e no aviso de conclusão.
+## 2026-11-17 04:07
+Fechamento: se o Jean escreveu que não quer o merge (vale o que ele escreveu por último sobre merge), `sem_producao_motivo` vale sem a recusa do cartão; sem pedido nem recusa, o motivo é recusado na hora. Com pendência `bloqueia`, o cartão de merge abre com o aviso e recomenda recusar. O bloco "Critérios sem prova executada" aparece no cartão de merge, no de conclusão sem merge e no aviso. Pendência de título repetido atualiza a existente.
 
-## 2026-11-17 01:47
+## 2026-11-17 04:06
 Correção do review (`acrescentar_fase`, origem review): a rodada só conta fase acrescentada DEPOIS do review final; a que entrou antes dele não a gasta. Depois da rodada há UMA exceção, só em projeto com cartão de merge: cartão DEVOLVIDO (pelo chat na conferência, ou pelo Jean pedindo mudança) abre UMA fase só para os pontos devolvidos, com `motivo` de 30+ caracteres; depois valem `conferir_correcao` e a suíte medida de novo.
 
-## 2026-11-17 01:46
-Documentação da base da verdade: concluir_atividade de novo só repete a decisão (custo zero) se o código da branch não mudou; commit só de docs e oração de processo a mais nas notas não contam, fato novo conta. Concluída sem merge: o documentador de fundo não abre sessão, grava a dívida e a paga quando a branch chegar à base.
+## 2026-11-17 04:05
+Documentação da base da verdade: decisão superada se marca TROCANDO a linha `Status: aceita` por `Status: superada por <nova>.md` ou `superada em parte por <nova>.md — <trecho>` (linha solta é corpo e é recusada). Item decidido e não escrito aparece no cartão de merge. Repetir concluir_atividade sem mudança de código reaproveita a decisão. Concluída sem merge: o documentador de fundo guarda a dívida e a paga quando a branch chegar à base.
 
 ## 2026-11-16 16:18
 Documentação da base da verdade: dois itens da decisão para o mesmo arquivo não são mais recusados como "repetido": viram um item só, com as duas instruções e os dois motivos. Mesmo assim, escreva um item por arquivo, com as duas mudanças na mesma `instrucao`.
