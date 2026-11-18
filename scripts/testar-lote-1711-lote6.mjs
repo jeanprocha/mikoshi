@@ -216,7 +216,7 @@ console.log('\n(5) o acerto do custo que chega depois de fechar')
   ok('5.2: sem a pasta no backlog, slug estranho ou valor que não soma: null, sem lançar', svc.somarCustoNaArquivada('nao-existe', 'arquiteta', 0.1) === null && svc.somarCustoNaArquivada('../fora', 'arquiteta', 0.1) === null && svc.somarCustoNaArquivada(slug, 'arquiteta', 0) === null)
   const ponte = fonte('ponte/ponte-arquiteta.mjs')
   const arquiteta = fonte('src/main/arquiteta.ts')
-  ok('5.3: a fiação: concluir e cancelar passam o slug ao fechar a conta, e a ponte soma o acerto de depois nele', (arquiteta.match(/opts\.fecharContaDaConducao\?\.\(a\?\.slug\)/g) ?? []).length === 2 && /svc\?\.somarCustoNaArquivada\?\.\(slugFechado, papelDaChamada, ajusteUsd\)/.test(ponte) && /event: 'custo-final-corrigido'/.test(ponte))
+  ok('5.3: a fiação: concluir e cancelar passam o slug ao fechar a conta, e a ponte soma o acerto de depois nele', (arquiteta.match(/opts\.fecharContaDaConducao\?\.\(a\?\.slug\)/g) ?? []).length === 2 && /svc\?\.somarCustoNaArquivada\?\.\(slugFechado, papelDaChamada, (?:ajusteUsd|doFimUsd)\)/.test(ponte) && /event: 'custo-final-corrigido'/.test(ponte))
 }
 
 console.log('\n(6) onde ficou, no cartão de conclusão sem merge; e a branch citada no pedido')
@@ -226,7 +226,7 @@ console.log('\n(6) onde ficou, no cartão de conclusão sem merge; e a branch ci
     { nome: 'Ctrle7Api', branch: 'feat/c7-por-base', base: 'homolog', commits: [{ sha: '66b268fdb8e5', assunto: 'docs: base da verdade — Ctrl-e acha o C7 pelo Auth e liga o C7 por chave em configuracao' }] }
   ]
   const bloco = A.blocoOndeFicouSemMerge(alvos)
-  ok('6.1: o cartão diz repositório, branch, de onde nasceu e os commits (o caso real: a documentação numa branch nascida da homolog)', bloco.includes('**Onde ficou (sem merge):**') && bloco.includes('- Ctrle7Api: branch `feat/c7-por-base`, nascida da base `homolog`, com 1 commit(s) à frente da `homolog`: "docs: base da verdade') && bloco.includes('- Ctrle: branch `feat/c7-por-base`, nascida da base `6.6.0.1`'), bloco)
+  ok('6.1: o cartão diz repositório, branch, de onde nasceu e os commits (o caso real: a documentação numa branch nascida da homolog)', bloco.includes('**Onde ficou (sem merge):**') && bloco.includes('- Ctrle7Api: branch `feat/c7-por-base`, nascida da base `homolog`, com 1 commit(s) à frente da `homolog`; os mais novos: "docs: base da verdade') && bloco.includes('- Ctrle: branch `feat/c7-por-base`, nascida da base `6.6.0.1`'), bloco)
   ok('6.1: com partir_de, a origem dita é a dele', A.blocoOndeFicouSemMerge(alvos, { Ctrle7Api: 'feat/web-por-base' }).includes('- Ctrle7Api: branch `feat/c7-por-base`, nascida de `feat/web-por-base`, com 1 commit(s) à frente da `homolog`'))
   ok('6.1: sem branch com commit, sem bloco', A.blocoOndeFicouSemMerge([]) === '')
 

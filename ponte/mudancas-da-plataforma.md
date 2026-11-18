@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 21:13
+Techlead: o `julgar_fase` diz quando a próxima fase não tem teste a decidir (documentação, só comentário ou ambiente): vá direto ao `executar_fase`. No `decidir_teste` de fase sem teste, a leitura pode terminar em `&& echo PALAVRA` (`git merge-base --is-ancestor A B && echo DENTRO`). Arquiteta: o cartão de conclusão sem merge traz a contagem certa de commits e diz quando a branch já existia e foi continuada.
+
 ## 2026-11-17 20:25
 Todos: no retorno de qualquer ferramenta pode vir "🔧 A ficha do projeto mudou agora": o Jean salvou as regras de um repositório (escrita só em, protegidos, merge) e elas JÁ valem nesta sessão. Quando a `simular_guarda` negar por "só se escreve em", pergunte a ele dizendo o caminho exato a incluir (pasta ou arquivo) e simule de novo depois do aviso. Não cancele a atividade por isso.
 

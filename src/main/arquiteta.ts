@@ -6593,7 +6593,13 @@ function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefin
  * `mergePelaPlataforma`). Aí a base anda sozinha e o merge NÃO precisa ser fast-forward: `arquivos` são os que a branch
  * muda e `baseAndou` quantos commits a base tem que a branch não tem.
  */
-type AlvoDoMerge = RepositorioDoMerge & { pasta: string; sha: string; pelaPlataforma?: { arquivos: string[]; baseAndou: number } }
+type AlvoDoMerge = RepositorioDoMerge & {
+  pasta: string
+  sha: string
+  pelaPlataforma?: { arquivos: string[]; baseAndou: number }
+  /** 17/11 (noite): quantos commits a branch tem à frente da base, sem o corte de `LIMITE_COMMITS_NO_GATE` (que vale só para a lista do cartão). */
+  totalDeCommits?: number
+}
 
 /** O que a segunda linha do `pre-push` que a mikoshi-web instala diz (`servidor/protecao.ts`, `MARCA_GANCHO_PASTAS`). */
 const MARCA_DO_GANCHO_DA_MIKOSHI_WEB = '# mikoshi-web: escrita só em algumas pastas'
@@ -6742,6 +6748,7 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
         base: c.base,
         sha: sha.saida,
         commits: commits.slice(0, LIMITE_COMMITS_NO_GATE),
+        totalDeCommits: commits.length,
         pelaPlataforma: { arquivos: arquivos.ok ? arquivos.saida.split('\n').filter(Boolean) : [], baseAndou: andou.ok ? Number(andou.saida) || 0 : 0 }
       })
       continue
@@ -6752,7 +6759,7 @@ function planoDeMerge(opts: OpcoesArquiteta, a: Atividade): { ok: true; alvos: A
     }
     const sha = git(c.pasta, ['rev-parse', c.branch])
     if (!sha.ok) return { ok: false, mensagem: `${c.nome}: não consegui ler o commit de ${c.branch}: ${sha.saida}` }
-    alvos.push({ nome: c.nome, pasta: c.pasta, branch: c.branch, base: c.base, sha: sha.saida, commits: commits.slice(0, LIMITE_COMMITS_NO_GATE) })
+    alvos.push({ nome: c.nome, pasta: c.pasta, branch: c.branch, base: c.base, sha: sha.saida, commits: commits.slice(0, LIMITE_COMMITS_NO_GATE), totalDeCommits: commits.length })
   }
   if (atrasados.length) {
     return {
@@ -7399,12 +7406,19 @@ function atividadeSemDiff(opts: OpcoesArquiteta, a: Atividade): boolean {
  * Ctrle7Api saída da `homolog` e não da `feat/web-por-base` que o pedido indicava. Sem merge, é neste cartão que o Jean fica sabendo
  * onde cada coisa ficou: repositório, branch, de onde ela nasceu e os commits que tem a mais que a base. Pura. Exportada para o lab.
  */
-export function blocoOndeFicouSemMerge(alvos: ReadonlyArray<{ nome: string; branch: string; base: string; commits: ReadonlyArray<string | { sha?: string; assunto?: string }> }>, partirDe?: Record<string, string>): string {
+export function blocoOndeFicouSemMerge(
+  alvos: ReadonlyArray<{ nome: string; branch: string; base: string; commits: ReadonlyArray<string | { sha?: string; assunto?: string }>; totalDeCommits?: number }>,
+  partirDe?: Record<string, string>
+): string {
   if (!alvos.length) return ''
   const linhas = alvos.map((x) => {
     const origem = partirDe?.[x.nome]
     const assuntos = x.commits.slice(0, 3).map((c) => `"${(typeof c === 'string' ? c.replace(/^[0-9a-f]{7,40}\s+/, '') : String(c.assunto ?? '')).replace(/\s+/g, ' ').trim().slice(0, 90)}"`)
-    return `- ${x.nome}: branch \`${x.branch}\`, ${origem && origem !== x.base ? `nascida de \`${origem}\`` : `nascida da base \`${x.base}\``}, com ${x.commits.length} commit(s) à frente da \`${x.base}\`${assuntos.length ? `: ${assuntos.join('; ')}${x.commits.length > 3 ? '…' : ''}` : ''}`
+    // 17/11 (noite, REIN, docs da Api por base): a lista do plano de merge vem cortada em 10 para o cartão; o cartão disse "10 commit(s)"
+    // e eram 18. E a branch continuada (o `partir_de` é ela mesma) saiu "branch X, nascida de X".
+    const total = x.totalDeCommits ?? x.commits.length
+    const deOnde = origem === x.branch ? 'que já existia no remoto e foi continuada' : origem && origem !== x.base ? `nascida de \`${origem}\`` : `nascida da base \`${x.base}\``
+    return `- ${x.nome}: branch \`${x.branch}\`, ${deOnde}, com ${total} commit(s) à frente da \`${x.base}\`${assuntos.length ? `; os mais novos: ${assuntos.join('; ')}${total > assuntos.length ? '…' : ''}` : ''}`
   })
   return `\n\n**Onde ficou (sem merge):**\n${linhas.join('\n')}`
 }

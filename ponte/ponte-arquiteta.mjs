@@ -5661,22 +5661,28 @@ ${lancado}` : abertura
           {
             const papelDaChamada = papelDoEstimado ?? pernaCorrente.papel
             const ajusteUsd = ajusteDaConducao(estimadoDaChamadaUsd, daChamada.custo)
-            if (ajusteUsd > 0) {
-              conducaoEstimadaUsd += ajusteUsd
+            if (ajusteUsd > 0) conducaoEstimadaUsd += ajusteUsd
+            if (contaFechadaNaChamada) {
               // Conta já fechada nesta chamada: o ajuste é da atividade que fechou, não da que vier depois na mesma conversa.
               // 17/11 (noite): e vai para o `atividade.json` dela, já arquivado (antes ficava só neste evento, e o custo gravado saía
-              // abaixo do real: US$ 4,72 por 5,50 na REIN). Bundle antigo, sem a função, segue como era.
-              if (contaFechadaNaChamada) {
-                conducaoJaAtribuidaUsd += ajusteUsd
-                const slugFechado = slugDaContaFechada
-                if (!pernaCorrente.legado && slugFechado) {
-                  registrar((svc) => {
-                    const corrigido = svc?.somarCustoNaArquivada?.(slugFechado, papelDaChamada, ajusteUsd)
-                    if (corrigido) enviar({ event: 'custo-final-corrigido', slug: corrigido.slug, papel: papelDaChamada, ajusteUsd, totalUsd: Math.round(corrigido.totalUsd * 1e6) / 1e6 })
-                  })
-                }
-              } else if (!pernaCorrente.legado) registrar((svc) => svc?.somarCustoDoPapel(papelDaChamada, ajusteUsd))
-            }
+              // abaixo do real: US$ 4,72 por 5,50 na REIN). Junto vai o que a chamada gastou DEPOIS de fechar a conta (o texto final do
+              // turno, estimado mensagem a mensagem e sem atividade viva para receber: US$ 0,08 na atividade dos docs da Api). Só quando
+              // nenhuma atividade nova nasceu nesta mesma chamada; aí o que veio depois é dela, e só o ajuste é da que fechou.
+              // Bundle antigo, sem a função, segue como era.
+              const slugFechado = slugDaContaFechada
+              let semAtividadeViva = false
+              registrar((svc) => {
+                semAtividadeViva = !!svc && !svc.obterAtiva()
+              })
+              const doFimUsd = slugFechado && semAtividadeViva ? Math.max(ajusteUsd, conducaoEstimadaUsd - conducaoJaAtribuidaUsd) : ajusteUsd
+              conducaoJaAtribuidaUsd += doFimUsd
+              if (doFimUsd > 0 && !pernaCorrente.legado && slugFechado) {
+                registrar((svc) => {
+                  const corrigido = svc?.somarCustoNaArquivada?.(slugFechado, papelDaChamada, doFimUsd)
+                  if (corrigido) enviar({ event: 'custo-final-corrigido', slug: corrigido.slug, papel: papelDaChamada, ajusteUsd: Math.round(doFimUsd * 1e6) / 1e6, totalUsd: Math.round(corrigido.totalUsd * 1e6) / 1e6 })
+                })
+              }
+            } else if (ajusteUsd > 0 && !pernaCorrente.legado) registrar((svc) => svc?.somarCustoDoPapel(papelDaChamada, ajusteUsd))
             if (estimadoDaChamadaUsd > 0 || daChamada.custo > 0) {
               enviar({ event: 'custo-conciliado', ator: papelDaChamada, estimadoUsd: Math.round(estimadoDaChamadaUsd * 1e6) / 1e6, realUsd: daChamada.custo, ajusteUsd, ...(contaFechadaNaChamada ? { depoisDeFechar: true } : {}), sessionId: msg.session_id ?? sessionId })
             }

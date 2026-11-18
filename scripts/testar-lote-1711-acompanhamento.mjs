@@ -292,7 +292,7 @@ console.log('\n(10) a condução de cada papel é conciliada com o custo real da
   const pernaDoPlano = real.custoDaChamada('s-arq-22460', 1.253879, 'error_during_execution', { interrompidaDeProposito: true })
   const pernaRetomada = real.custoDaChamada('s-arq-22460', 2.101362, 'success')
   ok('10.6: com a marca, a perna retomada da Arquiteta das decisões da 22460 custa 0,847483, não 2,101362', perto(pernaDoPlano.custo, 1.253879) && perto(pernaRetomada.custo, 0.847483), JSON.stringify({ pernaDoPlano, pernaRetomada }))
-  ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', /if \(contaFechadaNaChamada\) \{\s+conducaoJaAtribuidaUsd \+= ajusteUsd/.test(ponte) && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
+  ok('10.5: o ajuste da perna que FECHA a atividade não vaza para a atividade seguinte da mesma conversa', /if \(contaFechadaNaChamada\) \{[\s\S]{0,1400}conducaoJaAtribuidaUsd \+= doFimUsd/.test(ponte) && /conducaoJaAtribuidaUsd = conducaoEstimadaUsd\s+contaFechadaNaChamada = true/.test(ponte))
 }
 
 if (falhas) {

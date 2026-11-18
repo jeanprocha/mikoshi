@@ -727,7 +727,9 @@ export function julgarFase(
               // executar_fase (28 das 29 recusas "sem teste decidido" da semana de 09/11 eram a primeira chamada da fase).
               faseExigeTesteDecidido(prontas[0]) && !prontas[0].testeDecidido && ganchos.testesDaArea
               ? `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — primeiro decidir_teste (o plano pede provar: ${prontas[0].teste.trim().slice(0, 300)}), depois executar_fase. Os testes existentes da área:\n${ganchos.testesDaArea(prontas[0]).join('\n')}`
-              : `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — executar_fase.`
+              : // 17/11 (noite): o techlead chamou `decidir_teste` numa fase de documentação logo depois deste retorno; o aviso de que ela não
+                // tem teste a decidir só existia na resposta do `aprovar_plano`, que é da Arquiteta.
+                `Próxima: fase ${prontas[0].numero} ("${prontas[0].nome}") — executar_fase.${faseExigeTesteDecidido(prontas[0]) ? '' : ' Esta fase não tem teste a decidir (documentação, só comentário ou ambiente): NÃO chame decidir_teste, vá direto ao executar_fase.'}`
             : motivoDeQuemNao.length
               ? `Nenhuma fase pode começar: ${motivoDeQuemNao.join('; ')}.`
               : ''
@@ -1308,7 +1310,9 @@ export function ehSituacaoSemCorredor(situacao: string | undefined): boolean {
 
 /** O `comando` de uma fase `sem-teste`: uma leitura pela régua de sempre (`risco.ts`, classe livre) — `cat`, `grep`, `md5sum`, `php -l`, `git status`… */
 export function ehComandoDeLeituraDaFase(comando: string): boolean {
-  const c = comando.trim()
+  // 17/11 (noite, REIN, docs da Api por base): `git merge-base --is-ancestor 66b268f HEAD && echo DENTRO` foi recusado pelo `&&`. O
+  // `&& echo PALAVRA` do fim só carimba a saída de uma leitura que responde pelo código de saída; o resto da regra segue igual.
+  const c = comando.trim().replace(/\s*&&\s*echo\s+[\w.-]{1,40}\s*$/, '')
   if (!c || /[\n;]|&&|\|\||>/.test(c)) return false
   return classificar('Bash', { command: c }).classe === 'livre'
 }
