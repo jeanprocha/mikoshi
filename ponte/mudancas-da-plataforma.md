@@ -684,3 +684,6 @@ Revisor: onde a plataforma mede a suíte, o pedido não lista áreas nem as chec
 
 ## 2026-11-18 00:22
 Publicação: a limpeza automática dos backups antigos reconhece também o nome pelo commit (`<pasta>.pub-<sha>`, o do plano depois do merge), não só `.pubNN`. Republicar um plano com backup pelo commit dá `.pub-<sha>-b`. Continua valendo: não ponha `rm` de backup antigo no plano.
+
+## 2026-11-18 18:10
+REIN: no Ctrle só se altera o que é nosso (o inventário da base da verdade da Ctrle7Api, que a ficha traz em "escrita só em"); coisa nova fora dele ou mudança em código da equipe do Ctrl-e é pedido, na seção "Pedidos à outra equipe" do `consolidacao`. Core, Styles, Auth e Retaguarda: só leitura. O merge do que é nosso segue pela plataforma, com o ok do Jean, e a publicação no teste05 também.
