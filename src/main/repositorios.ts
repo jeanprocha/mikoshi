@@ -40,6 +40,9 @@ export type RepositorioDoProjeto = {
 
 export type ResultadoRepositorios = { ok: true; repositorios: RepositorioDoProjeto[] } | { ok: false; motivo: string }
 
+/** Teto de caminhos em `escritaSoEm` (pasta ou arquivo exato). */
+export const ESCRITA_SO_EM_MAX = 200
+
 const NOME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,59}$/
 const BRANCH = /^(?![-/.])(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,120}(?<![/.])$/
 
@@ -87,8 +90,14 @@ export function validarRepositorios(pastaProjeto: string, bruto: unknown): Resul
       if (r.protegidos.length) repo.protegidos = [...new Set(r.protegidos as string[])]
     }
     if (r.escritaSoEm !== undefined) {
-      if (!Array.isArray(r.escritaSoEm) || r.escritaSoEm.length > 20 || r.escritaSoEm.some((p) => typeof p !== 'string' || !relativoSeguro(p)))
-        return { ok: false, motivo: `${nome}: lista de pastas de escrita inválida` }
+      // 18/11 (REIN): o teto era 20 e a ficha do Ctrle passou a listar 30 caminhos (o inventário do que é nosso no Ctrl-e,
+      // arquivo por arquivo). A lista inteira caía, e a ponte via o projeto como pasta única ("git fetch": not a git repository).
+      // O teto só segura lista absurda; o motivo diz o que passou do limite.
+      if (!Array.isArray(r.escritaSoEm)) return { ok: false, motivo: `${nome}: "escrita só em" não é uma lista` }
+      if (r.escritaSoEm.length > ESCRITA_SO_EM_MAX)
+        return { ok: false, motivo: `${nome}: "escrita só em" tem ${r.escritaSoEm.length} caminhos (o máximo é ${ESCRITA_SO_EM_MAX})` }
+      const ruim = r.escritaSoEm.find((p) => typeof p !== 'string' || !relativoSeguro(p))
+      if (ruim !== undefined) return { ok: false, motivo: `${nome}: caminho inválido em "escrita só em": ${JSON.stringify(ruim)}` }
       if (r.escritaSoEm.length) {
         if (repo.somenteLeitura) return { ok: false, motivo: `${nome}: só leitura e com pastas de escrita ao mesmo tempo` }
         repo.escritaSoEm = [...new Set((r.escritaSoEm as string[]).map((p) => p.replace(/\/+$/, '')))]
