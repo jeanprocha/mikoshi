@@ -73,6 +73,10 @@ writeFileSync(
     })
   } else if (script.includes('FALHA') || script.includes('reload falha-fpm')) {
     process.stderr.write('falha simulada do servidor\\n'); process.exit(3)
+  } else if (script.includes('ls -1d -- ') && script.includes("6.6.0.1'.pub")) {
+    // 18/11: a homologação da REIN como estava — um .pubNN, dois backups pelo commit (o velho e o deste plano) e um nome feito à mão
+    const origem = (script.match(/ls -1d -- '([^']+)'\\.pub/) || [])[1] || ''
+    process.stdout.write([origem + '.pub70', origem + '.pub-fcbb336', origem + '.pub-7c5ecb8', origem, origem + '.pub-backup'].join('\\n') + '\\n'); process.exit(0)
   } else if (script.includes('ls -1d -- ')) {
     // 14/11: a listagem dos backups que a ponte faz antes de limpar — três .pubNN, a própria pasta e um .anterior feito à mão
     const origem = (script.match(/ls -1d -- '([^']+)'\\.pub/) || [])[1] || ''
@@ -1305,6 +1309,54 @@ try {
     limparLog()
     const semPub = await executarPlano(L.proj, 'homologacao', PASSOS_BONS, [], [], { repositorios: {} })
     ok('plano sem backup .pubNN (o .anterior dos testes antigos): nenhuma listagem nem limpeza', semPub.ok && !semPub.limpeza && !chamadasAoSsh().some((l) => l.includes('ls -1d') || l.includes('rm -rf')), chamadasAoSsh().join('\n'))
+  }
+
+  // ============================================================================================ 18/11
+  // REIN, task 22462 de novo: o plano depois do merge (`aposMerge`) nomeia o backup pelo commit (`.pub-7c5ecb8`), e a limpeza só
+  // reconhecia `.pub<número>` — nada mais saía, e a homologação juntou 22 backups.
+  console.log('\n18/11) a limpeza reconhece também o backup pelo commit (.pub-<sha>)')
+  {
+    const { backupsPubDoPlano, backupsVelhos, executarPlano } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
+    const W = '/var/www/html/c7/web'
+    const criados = backupsPubDoPlano(
+      [
+        { tipo: 'comando', comando: `mv ${W}/6.6.0.1 ${W}/6.6.0.1.pub-7c5ecb8` },
+        { tipo: 'comando', comando: 'mv app app.pub-7c5ecb8-b' },
+        { tipo: 'comando', comando: 'mv config config.pub-backup' },
+        { tipo: 'comando', comando: 'mv routes routes.pub-7c5e' }
+      ],
+      W
+    )
+    ok(
+      'backupsPubDoPlano: `.pub-<commit>` e a republicação `-b` contam; nome feito à mão e commit curto demais não',
+      JSON.stringify(criados) === JSON.stringify([{ origem: `${W}/6.6.0.1`, backup: `${W}/6.6.0.1.pub-7c5ecb8` }, { origem: `${W}/app`, backup: `${W}/app.pub-7c5ecb8-b` }]),
+      JSON.stringify(criados)
+    )
+    const velhos = backupsVelhos(
+      [`${W}/app.pub70`, `${W}/app.pub-fcbb336`, `${W}/app.pub-7c5ecb8`, `${W}/app.pub-7c5ecb8-b/`, `${W}/app`, `${W}/app.pub-backup`, `${W}/app.pub-7c5e`, `${W}/apps.pub-fcbb336`],
+      `${W}/app`,
+      [`${W}/app.pub-7c5ecb8-b`]
+    )
+    ok(
+      'backupsVelhos: saem o .pubNN e os .pub-<commit> velhos; ficam o deste plano, a pasta no ar, o nome feito à mão e o de outra pasta',
+      JSON.stringify(velhos) === JSON.stringify([`${W}/app.pub70`, `${W}/app.pub-fcbb336`, `${W}/app.pub-7c5ecb8`]),
+      JSON.stringify(velhos)
+    )
+
+    const L = laboratorio()
+    const PASSOS_SHA = [
+      { tipo: 'enviar', origem: 'dist', destino: `${W}/6.6.0.1.novo` },
+      { tipo: 'comando', comando: `mv ${W}/6.6.0.1 ${W}/6.6.0.1.pub-7c5ecb8` },
+      { tipo: 'comando', comando: `mv ${W}/6.6.0.1.novo ${W}/6.6.0.1` }
+    ]
+    limparLog()
+    const r = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {} })
+    const rm = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
+    ok(
+      'executarPlano conferido com backup pelo commit: apaga o .pub70 e o .pub-fcbb336; ficam o .pub-7c5ecb8 deste plano e o .pub-backup',
+      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.1.pub70' '${W}/6.6.0.1.pub-fcbb336'`),
+      `${JSON.stringify(r.limpeza)}\n${chamadasAoSsh().join('\n')}`
+    )
   }
 } finally {
   site.closeAllConnections?.()

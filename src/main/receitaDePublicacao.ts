@@ -441,16 +441,29 @@ export function dicaDoFetchNoClone(instrucao: string | undefined): string {
 }
 
 /**
+ * Os dois nomes de backup da receita: `.pub<número>[letra]` (o plano da atividade) e `.pub-<commit>[-letra]` (o plano depois do merge,
+ * 15/11). Os mesmos da limpeza da ponte (`SUFIXO_PUB` de `ponte/ambiente.mjs`, que não importa daqui).
+ */
+const SUFIXO_PUB = String.raw`\.pub(?:[0-9]+[a-z]?|-[0-9a-f]{7,40}(?:-[a-z])?)`
+const RM_DE_BACKUP = new RegExp(String.raw`^rm\s+(?:-[a-zA-Z]+\s+)*\S*${SUFIXO_PUB}\/?\s*$`)
+
+/**
  * 14/11 (ponto 2): o plano que `republicar_no_ambiente` refaz. Igual ao último que rodou, com duas trocas: o `mv <pasta> <pasta>.pubNN`
  * ganha a letra seguinte no sufixo (`.pub07` → `.pub07b` → `.pub07c`), porque o backup de antes já existe e o `mv` jogaria a pasta dentro
  * dele; e o `rm` de backup antigo sai, porque a limpeza dos `.pubNN` é da plataforma (14/11, task 22462).
+ * 18/11 (REIN, task 22462 de novo): o backup pelo commit (`app.pub-7c5ecb8`), refeito, vira `app.pub-7c5ecb8-b` (o hífen separa a letra
+ * do hexadecimal do commit).
  */
 export function planoParaRepublicar<T extends { tipo: string; comando?: string }>(passos: readonly T[]): T[] {
   return passos
-    .filter((p) => !(p.tipo === 'comando' && /^rm\s+(?:-[a-zA-Z]+\s+)*\S*\.pub[0-9]+[a-z]?\/?\s*$/.test((p.comando ?? '').trim())))
+    .filter((p) => !(p.tipo === 'comando' && RM_DE_BACKUP.test((p.comando ?? '').trim())))
     .map((p) => (p.tipo === 'comando' && p.comando ? { ...p, comando: proximoSufixoDoBackup(p.comando.trim()) } : p))
 }
 
+const proximaLetra = (letra: string): string => (letra ? String.fromCharCode(letra.charCodeAt(0) + 1) : 'b')
+
 function proximoSufixoDoBackup(comando: string): string {
-  return comando.replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub[0-9]+)([a-y]?)(\/?)$/, (_t, base: string, letra: string, barra: string) => `${base}${letra ? String.fromCharCode(letra.charCodeAt(0) + 1) : 'b'}${barra}`)
+  return comando
+    .replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub[0-9]+)([a-y]?)(\/?)$/, (_t, base: string, letra: string, barra: string) => `${base}${proximaLetra(letra)}${barra}`)
+    .replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub-[0-9a-f]{7,40})(?:-([a-y]))?(\/?)$/, (_t, base: string, letra: string | undefined, barra: string) => `${base}-${proximaLetra(letra ?? '')}${barra}`)
 }

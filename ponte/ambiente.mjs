@@ -1280,12 +1280,18 @@ async function rodarReloadAutomatico(alvo, reload) {
  * 14/11 (REIN, task 22462): a receita da ficha guarda UM backup por publicação (`mv <pasta> <pasta>.pubNN`), mas nenhum plano
  * apagava os anteriores, e em duas semanas a homologação juntou 20 na web e 33 na api. Quem limpa agora é a ponte, no fim de um
  * plano que rodou e foi conferido: apaga os `<pasta>.pubNN` irmãos do backup que o plano acabou de criar. Ficam o recém-criado e
- * os `protegidos` (os backups da atividade em curso: o volta-atrás dela, que a receita nunca deixa apagar no meio). Só o padrão
- * `.pub<número>` entra: `.anterior-*` e outros nomes foram feitos à mão e não são da receita.
+ * os `protegidos` (os backups da atividade em curso: o volta-atrás dela, que a receita nunca deixa apagar no meio). Só os nomes
+ * da receita entram: `.anterior-*` e outros nomes foram feitos à mão.
+ *
+ * 18/11 (REIN, task 22462 de novo): o plano depois do merge (`aposMerge` da ficha, 15/11) nomeia o backup pelo commit publicado
+ * (`app.pub-7c5ecb8`, do `{sha7:Repo}`), e a limpeza só reconhecia `.pub<número>`: nenhum plano novo limpava mais nada, e em 18/11
+ * a homologação tinha 22 backups de novo. Os dois nomes são da receita: `.pub<número>[letra]` e `.pub-<commit>[-letra]` (a letra é
+ * a republicação, `planoParaRepublicar`). Um nome feito à mão como `.pub-backup` não é commit (tem letra fora do hexadecimal).
  */
-const MV_PARA_PUB = /^mv\s+(?:-[a-zA-Z]+\s+)*(\S+?)\/?\s+(\S+?\.pub[0-9]+[a-z]?)\/?\s*$/
+const SUFIXO_PUB = String.raw`\.pub(?:[0-9]+[a-z]?|-[0-9a-f]{7,40}(?:-[a-z])?)`
+const MV_PARA_PUB = new RegExp(String.raw`^mv\s+(?:-[a-zA-Z]+\s+)*(\S+?)\/?\s+(\S+?${SUFIXO_PUB})\/?\s*$`)
 
-/** Os backups `.pubNN` que os `mv` do plano criam, em caminho absoluto (o relativo é da pasta do ambiente, onde o passo roda). */
+/** Os backups `.pubNN`/`.pub-<commit>` que os `mv` do plano criam, em caminho absoluto (o relativo é da pasta do ambiente, onde o passo roda). */
 export function backupsPubDoPlano(itens, pastaDoAmbiente) {
   const base = String(pastaDoAmbiente ?? '').replace(/\/$/, '')
   const absoluto = (p) => (p.startsWith('/') ? p : `${base}/${p}`)
@@ -1301,17 +1307,17 @@ export function backupsPubDoPlano(itens, pastaDoAmbiente) {
   return out
 }
 
-/** Dos caminhos listados no servidor, os `<origem>.pubNN` que saem: nunca a própria origem, nunca um dos que ficam. */
+/** Dos caminhos listados no servidor, os backups da receita de `<origem>` que saem: nunca a própria origem, nunca um dos que ficam. */
 export function backupsVelhos(listados, origem, manter) {
   const escapado = origem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const padrao = new RegExp(`^${escapado}\\.pub[0-9]+[a-z]?$`)
+  const padrao = new RegExp(`^${escapado}${SUFIXO_PUB}$`)
   const fica = new Set((manter ?? []).map((b) => String(b).replace(/\/$/, '')))
   return listados.map((l) => String(l).trim().replace(/\/$/, '')).filter((l) => padrao.test(l) && !fica.has(l))
 }
 
 const citar = (p) => `'${String(p).replace(/'/g, "'\\''")}'`
 
-/** Lista e apaga os backups velhos de cada pasta trocada pelo plano. `null` quando o plano não criou backup `.pubNN`. */
+/** Lista e apaga os backups velhos de cada pasta trocada pelo plano. `null` quando o plano não criou backup da receita. */
 async function limparBackupsVelhos(alvo, itens, protegidos) {
   const criados = backupsPubDoPlano(itens, alvo.pasta)
   if (!criados.length) return null

@@ -681,3 +681,6 @@ Arquiteta: a plataforma mede a suíte inteira sozinha, uma por vez: em paralelo 
 
 ## 2026-11-16 16:05
 Revisor: onde a plataforma mede a suíte, o pedido não lista áreas nem as checagens estáticas já rodadas; traz o resultado da verificação da última fase. Techlead: com fase de publicação ou repositório coberto pelo ambiente, a entrega é entregar_para_revisao; corte de verificação com a máquina ocupada não tira mais a área da fase, e a fase de medição aguenta 25 min sem escrita.
+
+## 2026-11-18 00:22
+Publicação: a limpeza automática dos backups antigos reconhece também o nome pelo commit (`<pasta>.pub-<sha>`, o do plano depois do merge), não só `.pubNN`. Republicar um plano com backup pelo commit dá `.pub-<sha>-b`. Continua valendo: não ponha `rm` de backup antigo no plano.

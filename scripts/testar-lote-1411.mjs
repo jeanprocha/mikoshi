@@ -327,6 +327,12 @@ console.log('\n(12) medição e republicação pela plataforma')
   const novo = R.planoParaRepublicar(plano)
   ok('republicar: o backup ganha a letra seguinte e o rm de backup antigo sai', novo.length === 3 && novo[1].comando === 'mv 6.6.0 6.6.0.pub07b' && novo[2].comando === 'mv 6.6.0.novo 6.6.0', JSON.stringify(novo))
   ok('...e de novo: pub07b vira pub07c', R.planoParaRepublicar(novo)[1].comando === 'mv 6.6.0 6.6.0.pub07c')
+  // 18/11 (REIN, task 22462): o plano depois do merge nomeia o backup pelo commit; refeito, o mesmo nome jogaria a pasta dentro dele.
+  const comCommit = [{ tipo: 'comando', comando: 'mv /x/api/app /x/api/app.pub-7c5ecb8' }, { tipo: 'comando', comando: 'mv /x/api/app.novo /x/api/app' }, { tipo: 'comando', comando: 'rm -rf /x/api/app.pub-fcbb336' }]
+  const refeito = R.planoParaRepublicar(comCommit)
+  ok('republicar com backup pelo commit: ganha -b e o rm de backup antigo sai', refeito.length === 2 && refeito[0].comando === 'mv /x/api/app /x/api/app.pub-7c5ecb8-b' && refeito[1].comando === 'mv /x/api/app.novo /x/api/app', JSON.stringify(refeito))
+  ok('...e de novo: -b vira -c', R.planoParaRepublicar(refeito)[0].comando === 'mv /x/api/app /x/api/app.pub-7c5ecb8-c')
+  ok('...e o rm de um nome feito à mão (.pub-backup) não é da receita: fica', R.planoParaRepublicar([{ tipo: 'comando', comando: 'rm -rf /x/api/app.pub-backup' }]).length === 1)
   const pasta = mkdtempSync(join(dir, 'plano-'))
   A.guardarPlanoAprovado(pasta, 'homologacao', { passos: plano, conferir: [{ tipo: 'url', url: 'https://x' }], porque: 'publicar', em: '2026-11-14T10:00:00Z' })
   ok('o plano que rodou fica guardado por ambiente', A.lerPlanoAprovado(pasta, 'homologacao')?.passos.length === 4 && A.lerPlanoAprovado(pasta, 'teste05') === null)
