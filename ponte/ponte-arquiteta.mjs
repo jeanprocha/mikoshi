@@ -1986,7 +1986,12 @@ function fasesParaOTechlead(pasta, atividade) {
       teste: v.teste ?? p.teste ?? '',
       padroes: Array.isArray(p.padroes) ? p.padroes : Array.isArray(v.padroes) ? v.padroes : [],
       instrucao: v.instrucao ?? '',
-      comoProvar: p.comoProvar ?? v.comoProvar ?? ''
+      comoProvar: p.comoProvar ?? v.comoProvar ?? '',
+      // 17/11 (22:10, REIN, merge na homolog): o que diz se a fase tem teste a decidir (ver `fasesSemTesteADecidir`).
+      tipo: v.tipo ?? p.tipo ?? null,
+      documentacao: !!(v.documentacao ?? p.documentacao),
+      so_comentario: !!(v.so_comentario ?? p.so_comentario),
+      medicao: !!(v.medicao ?? p.medicao)
     }
   })
 }
@@ -2021,11 +2026,30 @@ function falhasDaQaParaOTechlead(pasta) {
  * status das fases, as fases de correção abertas com o motivo (origem qa/review/triagem) e, se houver, os achados `[bloqueia]`/
  * `[corrige]` do REVIEW.md e as falhas do `qa.json`. Teto de 12 mil (`comporComTeto`). Sem "leia plano.json": ele não tem `Read`.
  */
+/**
+ * 17/11 (22:10, REIN, merge na homolog): a abertura do techlead dizia "em CADA fase, primeiro `decidir_teste`", e ele o chamou nas duas
+ * fases de medição (recusado: "não tem teste a decidir"); na atividade anterior, na de documentação. A mesma regra de
+ * `faseExigeTesteDecidido` (ferramentas-techlead.ts): ambiente, documentação, só comentário e medição não têm teste a decidir.
+ * Devolve a frase do começo já com as fases abertas que ficam fora do `decidir_teste`. Pura. Exportada para o lab.
+ */
+export function comecoDoTechlead(fases) {
+  const abertas = (Array.isArray(fases) ? fases : []).filter((f) => f.estado !== 'ok')
+  const semTeste = abertas.filter((f) => f.tipo === 'ambiente' || f.documentacao || f.so_comentario || f.medicao).map((f) => f.numero)
+  if (!semTeste.length) return 'Comece por `estado_da_atividade`. Em CADA fase, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada).'
+  if (semTeste.length === abertas.length) {
+    return 'Comece por `estado_da_atividade`. Nenhuma fase aberta deste plano tem teste a decidir (são de documentação, só comentário, medição ou ambiente): NÃO chame `decidir_teste`, vá direto ao `executar_fase` de cada uma.'
+  }
+  return (
+    'Comece por `estado_da_atividade`. Em cada fase de código, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada). ' +
+    `${semTeste.length === 1 ? `A fase ${semTeste[0]} NÃO tem` : `As fases ${semTeste.join(', ')} NÃO têm`} teste a decidir (documentação, só comentário, medição ou ambiente): nela${semTeste.length === 1 ? '' : 's'}, vá direto ao \`executar_fase\`.`
+  )
+}
+
 function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
   const plano = lerJsonSeguro(join(pasta, 'plano.json'))
   const fases = fasesParaOTechlead(pasta, atividade)
-  const comecar = 'Comece por `estado_da_atividade`. Em CADA fase, primeiro `decidir_teste` e depois `executar_fase` (sem o teste decidido, `executar_fase` é recusada).'
+  const comecar = comecoDoTechlead(fases)
   const volta = sessao === 'retomada'
   // 14/11: a rodada extra que o Jean liberou com condição volta ao techlead (não à QA) — a abertura diz a condição antes de tudo.
   const condicaoDaExtra = atividade?.qa?.extraLiberada && atividade?.qa?.condicaoDaExtra ? String(atividade.qa.condicaoDaExtra) : ''

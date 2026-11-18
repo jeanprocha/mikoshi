@@ -370,7 +370,10 @@ export function recusaDePerguntaDeAcaoNaTela(trecho: string, logins: readonly st
  * do servidor, ou que cita uma pasta de servidor (`/var/www`, `/srv`, `/opt`, `/home/<conta>` que não é desta VPS), é fase de
  * ambiente ou não é fase.
  */
-export const MEXE_NO_SERVIDOR = /\bgit\s+(?:reset|pull|fetch|checkout|stash|clean|restore|switch)\b[^.\n]{0,120}\b(?:servidor|homolog\w*|produ[çc][ãa]o|no ar|origin\/\w+)\b|(?:^|[\s`(])\/(?:var\/www|srv|opt)\/\S+|(?:^|[\s`(])\/home\/(?!jean\/(?:atividades|backlog|projetos|mikoshi))[a-z0-9_-]+\/\S+/im
+// 17/11 (22:07, REIN, merge na homolog): a pasta oculta de `/home/jean` (`/home/jean/.docker-home-ctrle7`, parte do comando de teste que a
+// própria ficha do projeto declara) é desta VPS, como `atividades`, `backlog`, `projetos` e `mikoshi`: a fase de medição da Api foi recusada
+// como "mexe no servidor" por citar o comando de teste.
+export const MEXE_NO_SERVIDOR = /\bgit\s+(?:reset|pull|fetch|checkout|stash|clean|restore|switch)\b[^.\n]{0,120}\b(?:servidor|homolog\w*|produ[çc][ãa]o|no ar|origin\/\w+)\b|(?:^|[\s`(])\/(?:var\/www|srv|opt)\/\S+|(?:^|[\s`(])\/home\/(?!jean\/(?:atividades|backlog|projetos|mikoshi|\.[A-Za-z0-9._-]+))[a-z0-9_-]+\/\S+/im
 /**
  * 05/11 (6.1 da REIN): a fase de ambiente mandava "Escreva UM arquivo PHP", e fase de ambiente não tem executor: o techlead não escreve arquivo. O dev só entrou
  * depois de uma triagem, e o script custou 85% do gasto dos devs. Só conta código citado por nome, para não pegar "crie a pasta" nem arquivo de configuração.

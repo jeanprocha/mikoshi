@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-17 23:29
+Arquiteta: o retorno do `concluir_atividade` traz o bloco "O que a plataforma fez no merge e depois dele": o merge de cada repositório e o resultado da publicação pela ficha. É o registro de verdade; na fala final ao Jean, conte-o como está, sem dizer que não sabe se publicou. O cartão de merge mostra o total de commits de cada repositório, mesmo quando a lista vem cortada nos 10 mais novos.
+
+## 2026-11-17 23:28
+Techlead: a abertura diz quais fases NÃO têm teste a decidir (documentação, só comentário, medição, ambiente): nelas, vá direto ao `executar_fase`. Arquiteta: citar numa fase o comando de teste da ficha, com `/home/jean/.docker-home-…`, não é mais recusado como "mexe no servidor".
+
 ## 2026-11-17 21:13
 Techlead: o `julgar_fase` diz quando a próxima fase não tem teste a decidir (documentação, só comentário ou ambiente): vá direto ao `executar_fase`. No `decidir_teste` de fase sem teste, a leitura pode terminar em `&& echo PALAVRA` (`git merge-base --is-ancestor A B && echo DENTRO`). Arquiteta: o cartão de conclusão sem merge traz a contagem certa de commits e diz quando a branch já existia e foi continuada.
 

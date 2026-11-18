@@ -7400,6 +7400,23 @@ function atividadeSemDiff(opts: OpcoesArquiteta, a: Atividade): boolean {
  * pelo ok dele (`mergeComGate`): nos de deploy autônomo a conclusão continua
  * sem gate, como ele decidiu.
  */
+/** A contagem de commits de um repositório no cartão de merge: o total de verdade, e quantos a lista mostra quando ela vem cortada. Pura. Exportada para o lab. */
+export function contagemDeCommitsNoCartao(total: number, mostrados: number, base: string, branch: string): string {
+  return total > mostrados ? `${total} commit(s), os ${mostrados} mais novos abaixo (os outros ${total - mostrados}: \`git log origin/${base}..${branch}\`)` : `${total} commit(s)`
+}
+
+/**
+ * 17/11 (22:43, REIN, merge na homolog): o merge e a publicação de depois dele iam ao histórico e ao aviso do Jean, e NÃO ao retorno do
+ * `concluir_atividade`. A Arquiteta fechou escrevendo "a linha Merge saiu vazia; não sei se a publicação rodou" quando os 19 passos
+ * tinham rodado e as conferências da ficha tinham passado: a última fala dela ao Jean contradizia o registro. O retorno passa a trazer
+ * os dois blocos, como a plataforma os gravou, com a ordem de repeti-los como estão. Pura. Exportada para o lab.
+ */
+export function blocoDoMergeNoRetorno(blocoDoMerge: string, blocoDepoisDoMerge: string): string {
+  const corpo = `${blocoDoMerge ?? ''}${blocoDepoisDoMerge ?? ''}`.trim()
+  if (!corpo) return ''
+  return `\n\n---\n**O que a plataforma fez no merge e depois dele** (é o registro de verdade, já gravado no histórico: na sua fala ao Jean, conte isto como está aqui e não diga que não sabe se o merge ou a publicação aconteceram):\n\n${corpo}\n---`
+}
+
 /**
  * 17/11 (noite, REIN, Ctrl-e acha o C7): o cartão de conclusão SEM merge só trazia o relato da Arquiteta, escrito antes de a documentação
  * da base da verdade rodar: dizia "os três documentos ficaram de fora" quando já estavam commitados e publicados, numa branch da
@@ -8191,7 +8208,10 @@ async function mergeComOkDoJean(
       const arquivos = p?.arquivos.length
         ? `\n  Arquivos que a branch muda (${p.arquivos.length}): ${p.arquivos.slice(0, LIMITE_ARQUIVOS_NO_GATE).map((f) => `\`${f}\``).join(', ')}${p.arquivos.length > LIMITE_ARQUIVOS_NO_GATE ? ` e mais ${p.arquivos.length - LIMITE_ARQUIVOS_NO_GATE}` : ''}`
         : ''
-      return `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${m.commits.length} commit(s)${como}\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}${arquivos}`
+      // 17/11 (22:31, REIN, merge na homolog): a lista vem cortada em `LIMITE_COMMITS_NO_GATE` e o cartão contava o tamanho dela:
+      // "Ctrle7Api — 10 commit(s)" quando o merge levava 19, e os 9 que não apareciam eram os mais antigos, com o código principal.
+      const quantos = contagemDeCommitsNoCartao(m.totalDeCommits ?? m.commits.length, m.commits.length, m.base, m.branch)
+      return `- **${m.nome}**: \`${m.branch}\` → \`${m.base}\` — ${quantos}${como}\n${m.commits.map((c) => `  - \`${c.sha}\` ${c.assunto}`).join('\n')}${arquivos}`
     })
     .join('\n')
   const n = plano.alvos.length
@@ -15103,7 +15123,7 @@ ${resp.resultado}`
           const avisoNaoConfirmado = naoConfirmadoVeioVazio
             ? '\n\n[aceito-com-aviso: "nao_confirmado" veio vazio — gravado como "nada". Se havia algo não confirmado, registre com registrar_atividade.]'
             : ''
-          const respostaFinal = texto(`${r.mensagem}${blocoClones}${extra}${avisoNaoConfirmado}${blocoPendencias ? `\n\n**Pendências registradas (${pendenciasDaAtividade.length}) — estão no boletim:**\n${blocoPendencias}` : ''}`)
+          const respostaFinal = texto(`${r.mensagem}${blocoDoMergeNoRetorno(producaoVerificada.bloco, blocoDepoisDoMerge)}${blocoClones}${extra}${avisoNaoConfirmado}${blocoPendencias ? `\n\n**Pendências registradas (${pendenciasDaAtividade.length}) — estão no boletim:**\n${blocoPendencias}` : ''}`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): medida
           // aqui, mecanicamente — nunca presumida do texto que ela escreveu em
