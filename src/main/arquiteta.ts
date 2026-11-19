@@ -6845,7 +6845,7 @@ function imagensQueFaltamParaOMerge(opts: OpcoesArquiteta, atividades: Atividade
 function fazerMerge(
   alvos: AlvoDoMerge[],
   titulo = ''
-): { ok: true; feitos: Record<string, { base: string; sha: string; em: string }>; modos: Record<string, 'fast-forward' | 'merge'> } | { ok: false; mensagem: string } {
+): { ok: true; feitos: Record<string, { base: string; sha: string; em: string }>; modos: Record<string, 'fast-forward' | 'merge'>; branches: Record<string, string> } | { ok: false; mensagem: string } {
   for (const m of alvos) {
     const fetch = git(m.pasta, ['fetch', 'origin', m.base])
     const agora = git(m.pasta, ['rev-parse', m.branch])
@@ -6857,6 +6857,7 @@ function fazerMerge(
   }
   const feitos: Record<string, { base: string; sha: string; em: string }> = {}
   const modos: Record<string, 'fast-forward' | 'merge'> = {}
+  const branches: Record<string, string> = {}
   const parou = (i: number, m: AlvoDoMerge, porque: string): { ok: false; mensagem: string } => {
     const entraram = Object.keys(feitos)
     const faltaram = alvos.slice(i + 1).map((x) => x.nome)
@@ -6896,8 +6897,19 @@ function fazerMerge(
     if (!push.ok) return parou(i, m, push.saida || '(sem saída)')
     feitos[m.nome] = { base: m.base, sha: aEmpurrar, em: new Date().toISOString() }
     modos[m.nome] = modo
+    // 19/11 (task 22517 da REIN): a branch da atividade ficava no origin depois do merge, e o Ctrle acumulou 17. Com o merge já
+    // no origin, ela sai de lá. Falha aqui não desfaz nem segura o merge: vira uma linha no resultado, para apagar à mão.
+    // Só a que existe no origin: a branch que nunca foi empurrada não vira aviso de "apague à mão".
+    const aApagar = branchQueSaiDepoisDoMerge(m.branch, m.base)
+    const noOrigin = aApagar ? git(m.pasta, ['ls-remote', '--heads', 'origin', `refs/heads/${aApagar}`], extra) : null
+    if (aApagar && noOrigin?.ok && noOrigin.saida.trim()) {
+      const apaga = git(m.pasta, ['push', ...(pulaOGanchoDaMikoshiWeb ? ['--no-verify'] : []), 'origin', '--delete', aApagar], extra)
+      branches[m.nome] = apaga.ok
+        ? `branch \`${aApagar}\` apagada do origin`
+        : `branch \`${aApagar}\` NÃO foi apagada do origin (${truncarNaFrase(apaga.saida || 'sem saída', 200)}): apague à mão`
+    }
   }
-  return { ok: true, feitos, modos }
+  return { ok: true, feitos, modos, branches }
 }
 
 /**
@@ -7492,7 +7504,16 @@ function blocoDaMarcaDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService
 }
 
 /** Um ambiente de teste que volta para a base depois do merge (repositório de outra equipe, merge pela plataforma). */
-type PublicacaoDepoisDoMerge = { repositorio: string; base: string; sha: string; ambiente: string }
+type PublicacaoDepoisDoMerge = { repositorio: string; base: string; sha: string; ambiente: string; branch?: string }
+
+/**
+ * 19/11 (task 22517 da REIN): o nome de branch que a plataforma apaga depois do merge — o da atividade, nunca a base. Só o
+ * formato que a própria plataforma cria (letras, números, `.`, `_`, `-`, `/`), para o nome entrar no comando sem aspas.
+ */
+function branchQueSaiDepoisDoMerge(branch: string | undefined, base: string): string | null {
+  if (!branch || branch === base || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.startsWith('-')) return null
+  return branch
+}
 
 /**
  * O plano de publicação que volta o clone do ambiente para a base depois do merge: o clone ficou na branch da atividade (a prova
@@ -7502,13 +7523,17 @@ function planoDeVoltarParaABase(p: PublicacaoDepoisDoMerge): { ambiente: string;
   const sha7 = p.sha.slice(0, 7)
   return {
     ambiente: p.ambiente,
-    porque: `O merge de ${p.repositorio} entrou em ${p.base} (${sha7 || 'sem hash'}). Volto o ${p.ambiente} da branch da atividade para a ${p.base}, onde ele fica entre atividades, e confiro que o commit de lá é o do merge.`,
+    porque: `O merge de ${p.repositorio} entrou em ${p.base} (${sha7 || 'sem hash'}). Volto o ${p.ambiente} da branch da atividade para a ${p.base}, onde ele fica entre atividades${branchQueSaiDepoisDoMerge(p.branch, p.base) ? `, apago a branch local da atividade (\`${p.branch}\`)` : ''} e confiro que o commit de lá é o do merge.`,
     passos: [
       { tipo: 'comando', comando: `git fetch origin ${p.base}` },
       // 12/11 (7.7a da REIN): a publicação por troca de pastas deixa a árvore do ambiente "suja" (os arquivos da branch, já
       // iguais aos do merge), e o `checkout -B` sem `-f` falhava com "local changes would be overwritten" — o ambiente ficou no
       // commit antigo e um reset do lado do servidor apagou a rota nova. O `-f` troca pelos arquivos do merge, que são os mesmos.
-      { tipo: 'comando', comando: `git checkout -f -B ${p.base} origin/${p.base}` }
+      { tipo: 'comando', comando: `git checkout -f -B ${p.base} origin/${p.base}` },
+      // 19/11 (task 22517 da REIN): a publicação da atividade criou a branch local dela no clone do ambiente
+      // (`checkout -f -B <branch>`), e ela ficava lá para sempre. Já na base, sai. `update-ref -d` e não `branch -D`: não falha
+      // quando a branch já não existe (a publicação pode não ter rodado), e o plano não para com o ambiente já na base.
+      ...(branchQueSaiDepoisDoMerge(p.branch, p.base) ? [{ tipo: 'comando' as const, comando: `git update-ref -d refs/heads/${p.branch}` }] : [])
     ],
     conferir: [{ comando: 'git log -1 --oneline', ...(sha7 ? { esperado_texto: sha7 } : {}) }]
   }
@@ -8326,7 +8351,7 @@ async function mergeComOkDoJean(
   const linhas = Object.entries(merge.feitos).map(([nome, m]) => {
     const alvo = plano.alvos.find((x) => x.nome === nome)
     const como = merge.modos[nome] === 'merge' ? `merge commit de \`${alvo?.branch}\`, feito pela plataforma; sem squash, sem rebase` : 'fast-forward'
-    return `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (${como})`
+    return `- ${nome}: \`${m.base}\` ← \`${m.sha.slice(0, 7)}\` (${como})${merge.branches[nome] ? `; ${merge.branches[nome]}` : ''}`
   })
   // 01/11 (REIN, GET /clientes/{cod}): depois do merge num repositório de outra equipe, o ambiente de teste volta para a base. Antes
   // isto era um texto "falta publicar" na resposta — mas o concluir arquiva a atividade logo em seguida e a sessão termina: o teste05
@@ -8340,7 +8365,7 @@ async function mergeComOkDoJean(
       semAmbiente.push(`\n${m.nome}: o merge entrou em \`${m.base}\`, mas a ficha da raiz não declara ambiente de teste com escrita e \`branchBase\` \`${m.base}\` — diga ao Jean; não tente outro caminho para publicar.`)
       continue
     }
-    for (const ambiente of amb) publicarDepois.push({ repositorio: m.nome, base: m.base, sha, ambiente })
+    for (const ambiente of amb) publicarDepois.push({ repositorio: m.nome, base: m.base, sha, ambiente, branch: m.branch })
   }
   return {
     ok: true,

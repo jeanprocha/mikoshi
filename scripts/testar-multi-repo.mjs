@@ -1874,6 +1874,9 @@ try {
             const cartaoDaVolta = L.perguntas.find((p) => p.rotulo === 'Permissão · plano de publicação')
             ok('(01/11) depois do merge, o próprio concluir pede o "Executar" que volta o teste05 para a homolog e confere o commit do merge', !!cartaoDaVolta?.texto.includes('git fetch origin homolog') && !!cartaoDaVolta?.texto.includes('git checkout -f -B homolog origin/homolog') && !!cartaoDaVolta?.texto.includes('git log -1 --oneline'), (cartaoDaVolta?.texto ?? fim).slice(0, 1200))
             ok('(01/11) ...e o resultado entra na resposta, sem o "falta publicar"', fim.includes('**teste05 de volta para a `homolog`:**') && !fim.includes('falta publicar'), fim.slice(-900))
+            // 19/11 (task 22517 da REIN): a branch da atividade não fica no origin nem no clone do ambiente depois do merge.
+            ok('(19/11) merge pela plataforma (ff): a branch da atividade saiu do origin, e a resposta diz', gitRemoto(L, 'for-each-ref', 'refs/heads/feat/clientes') === '' && fim.includes('branch `feat/clientes` apagada do origin'), fim.slice(0, 700))
+            ok('(19/11) a volta do teste05 apaga a branch local da atividade, depois do checkout da base', !!cartaoDaVolta?.texto.includes('git update-ref -d refs/heads/feat/clientes') && cartaoDaVolta.texto.indexOf('git update-ref -d') > cartaoDaVolta.texto.indexOf('git checkout -f -B homolog'), (cartaoDaVolta?.texto ?? '').slice(0, 1200))
             ok('merge pela plataforma (ff): o clone voltou à homolog, limpo, já na ponta do merge', L.branch('web') === 'homolog' && limpo(L) && L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) === sha)
             ok('merge pela plataforma (ff): a atividade foi concluída', existsSync(join(L.lab, 'backlog')), fim.slice(0, 400))
             const arquivada = JSON.parse(readFileSync(join(L.lab, 'backlog', readdirSync(join(L.lab, 'backlog'))[0], 'atividade.json'), 'utf8'))
@@ -1897,6 +1900,7 @@ try {
             ok('merge pela plataforma (base andou): tem o trabalho dos dois lados e o commit da atividade segue no histórico (sem squash)', gitRemoto(L, 'cat-file', '-e', 'refs/heads/homolog:outra-equipe.txt') === '' && gitRemoto(L, 'cat-file', '-e', 'refs/heads/homolog:api/v1/clientes.php') === '' && gitRemoto(L, 'log', '--format=%s', '-n', '5', 'refs/heads/homolog').includes('feat: rota de clientes'))
             ok('merge pela plataforma (base andou): a mensagem do merge diz de onde veio', gitRemoto(L, 'log', '-1', '--format=%B', 'refs/heads/homolog').includes("Merge branch 'feat/clientes' into homolog"))
             ok('merge pela plataforma (base andou): a resposta diz merge commit e o push na base pulou o gancho', fim.includes('merge commit de `feat/clientes`, feito pela plataforma') && naBaseNoGancho(L) === 0, fim.slice(0, 700))
+            ok('(19/11) merge pela plataforma (base andou): a branch da atividade saiu do origin', gitRemoto(L, 'for-each-ref', 'refs/heads/feat/clientes') === '' && fim.includes('branch `feat/clientes` apagada do origin'), fim.slice(0, 700))
             ok('merge pela plataforma (base andou): o clone voltou à homolog, limpo, na ponta do merge', L.branch('web') === 'homolog' && limpo(L) && L.g(['rev-parse', 'HEAD'], join(L.proj, 'web')) === baseDoWeb(L))
             ok('merge pela plataforma (sem ambiente de teste na ficha): a resposta manda falar com o Jean, sem outro caminho', fim.includes('não declara ambiente de teste') && fim.includes('não tente outro caminho'), fim.slice(-700))
           } finally {
