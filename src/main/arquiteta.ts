@@ -4211,7 +4211,7 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
-type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean; backupsProtegidos?: string[] }
+type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean; backupsProtegidos?: string[]; semBackupAoFim?: boolean }
 type ModuloDoPlano = {
   avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean; reloadAutomatico?: { servico: string; comando: string } }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
@@ -10748,7 +10748,8 @@ export function criarFerramentasArquiteta(
     }
     const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
     // 14/11 (REIN, task 22462): a ponte apaga os `.pubNN` velhos depois de um plano conferido; os desta atividade ficam (o volta-atrás dela).
-    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo, backupsProtegidos: backupsDaAtividade(a) })
+    // 19/11 (task 22462, zero backup): no plano depois do merge não fica nenhum — a volta é publicar de novo o commit anterior da base.
+    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo, backupsProtegidos: backupsDaAtividade(a), semBackupAoFim: aposOMerge === true })
     let faseAbertaPelaPublicacao = ''
     let avisoDeReload = ''
     if (!r.recusado) {

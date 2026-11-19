@@ -1357,6 +1357,21 @@ try {
       r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.1.pub70' '${W}/6.6.0.1.pub-fcbb336'`),
       `${JSON.stringify(r.limpeza)}\n${chamadasAoSsh().join('\n')}`
     )
+
+    // 19/11 (task 22462, zero backup): no plano depois do merge (`semBackupAoFim`) sai também o backup deste plano e o da
+    // atividade; o nome feito à mão (.pub-backup) continua de fora.
+    limparLog()
+    const zero = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {}, backupsProtegidos: [`${W}/6.6.0.1.pub70`], semBackupAoFim: true })
+    const rmZero = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
+    ok(
+      'semBackupAoFim: apaga o .pub70 (mesmo protegido), o .pub-fcbb336 e o .pub-7c5ecb8 deste plano; o .pub-backup fica',
+      zero.ok && zero.limpeza?.ok && JSON.stringify(zero.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`, `${W}/6.6.0.1.pub-7c5ecb8`]) && rmZero.length === 1,
+      `${JSON.stringify(zero.limpeza)}\n${chamadasAoSsh().join('\n')}`
+    )
+
+    limparLog()
+    const zeroFalha = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: 'outra' }], [], { repositorios: {}, semBackupAoFim: true })
+    ok('semBackupAoFim com conferência que falha: nada é apagado (o backup fica para a volta)', !zeroFalha.ok && !zeroFalha.limpeza && !chamadasAoSsh().some((l) => l.includes('rm -rf')), chamadasAoSsh().join('\n'))
   }
 } finally {
   site.closeAllConnections?.()

@@ -1287,6 +1287,11 @@ async function rodarReloadAutomatico(alvo, reload) {
  * (`app.pub-7c5ecb8`, do `{sha7:Repo}`), e a limpeza só reconhecia `.pub<número>`: nenhum plano novo limpava mais nada, e em 18/11
  * a homologação tinha 22 backups de novo. Os dois nomes são da receita: `.pub<número>[letra]` e `.pub-<commit>[-letra]` (a letra é
  * a republicação, `planoParaRepublicar`). Um nome feito à mão como `.pub-backup` não é commit (tem letra fora do hexadecimal).
+ *
+ * 19/11 (REIN, task 22462, terceira vez): o responsável da Rein quer ZERO backup no servidor ("o backup é o nosso git; no servidor
+ * só o que é lido em produção"). Com `semBackupAoFim` (o plano depois do merge: a atividade acabou, e a volta é publicar de novo o
+ * commit anterior da base), a limpeza apaga também o backup que o próprio plano criou e os da atividade. Durante a atividade nada
+ * muda: fica o recém-criado, o volta-atrás dela.
  */
 const SUFIXO_PUB = String.raw`\.pub(?:[0-9]+[a-z]?|-[0-9a-f]{7,40}(?:-[a-z])?)`
 const MV_PARA_PUB = new RegExp(String.raw`^mv\s+(?:-[a-zA-Z]+\s+)*(\S+?)\/?\s+(\S+?${SUFIXO_PUB})\/?\s*$`)
@@ -1318,10 +1323,10 @@ export function backupsVelhos(listados, origem, manter) {
 const citar = (p) => `'${String(p).replace(/'/g, "'\\''")}'`
 
 /** Lista e apaga os backups velhos de cada pasta trocada pelo plano. `null` quando o plano não criou backup da receita. */
-async function limparBackupsVelhos(alvo, itens, protegidos) {
+async function limparBackupsVelhos(alvo, itens, protegidos, semBackupAoFim = false) {
   const criados = backupsPubDoPlano(itens, alvo.pasta)
   if (!criados.length) return null
-  const manter = [...protegidos, ...criados.map((c) => c.backup)]
+  const manter = semBackupAoFim ? [] : [...protegidos, ...criados.map((c) => c.backup)]
   const apagar = []
   for (const origem of new Set(criados.map((c) => c.origem))) {
     const lido = await leituraSemVpn(alvo, `ls -1d -- ${citar(origem)}.pub* 2>/dev/null || true`)
@@ -1398,7 +1403,7 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
     let limpeza = null
     if (!parou && conferidas.every((c) => c.ok)) {
       try {
-        limpeza = await limparBackupsVelhos({ host: plano.host, pasta: plano.pasta }, plano.itens, opcoes?.backupsProtegidos ?? [])
+        limpeza = await limparBackupsVelhos({ host: plano.host, pasta: plano.pasta }, plano.itens, opcoes?.backupsProtegidos ?? [], opcoes?.semBackupAoFim === true)
       } catch (e) {
         limpeza = { ok: false, apagados: [], saida: `erro inesperado: ${e?.message ?? String(e)}` }
       }
