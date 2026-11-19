@@ -7533,7 +7533,13 @@ function planoDeVoltarParaABase(p: PublicacaoDepoisDoMerge): { ambiente: string;
       // 19/11 (task 22517 da REIN): a publicação da atividade criou a branch local dela no clone do ambiente
       // (`checkout -f -B <branch>`), e ela ficava lá para sempre. Já na base, sai. `update-ref -d` e não `branch -D`: não falha
       // quando a branch já não existe (a publicação pode não ter rodado), e o plano não para com o ambiente já na base.
-      ...(branchQueSaiDepoisDoMerge(p.branch, p.base) ? [{ tipo: 'comando' as const, comando: `git update-ref -d refs/heads/${p.branch}` }] : [])
+      // O `git fetch origin <branch>` da publicação também deixou a referência `origin/<branch>`: sai junto, pelo mesmo motivo.
+      ...(branchQueSaiDepoisDoMerge(p.branch, p.base)
+        ? [
+            { tipo: 'comando' as const, comando: `git update-ref -d refs/heads/${p.branch}` },
+            { tipo: 'comando' as const, comando: `git update-ref -d refs/remotes/origin/${p.branch}` }
+          ]
+        : [])
     ],
     conferir: [{ comando: 'git log -1 --oneline', ...(sha7 ? { esperado_texto: sha7 } : {}) }]
   }
