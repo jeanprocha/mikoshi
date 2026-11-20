@@ -572,6 +572,8 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '- ATUALIZE, não acumule: cada fato num lugar só. Se a atividade mudou um contrato, corrija a frase que o descrevia, não acrescente uma segunda versão ao lado.',
     '- As leitoras do ARMADILHAS são a PO e a Arquiteta ao montar a SPEC e o plano. Cada item diz o que quebra ao mexer em tal área, de um jeito que vire critério de aceite ou instrução de fase. Formato: título em uma linha, depois "Sintoma: … Causa: … Como evitar: …".',
     '- O fato vem da nota medida; a base você confere com Grep. Nota que não sustenta o item sozinha, não vira item.',
+    // 20/11 (rodada 13): o texto gravado no reensaio colou dois títulos `## ` no parágrafo anterior.
+    '- Linha em branco antes de cada título `## ` (e depois dele): título colado ao parágrafo quebra a leitura.',
     '- Nunca diário, inventário do código, relatório de review, data de incidente, hash de commit nem nome de atividade.',
     '- Decisão já aceita (ADR existente) não se edita.',
     '',
@@ -710,7 +712,8 @@ export function patchDoQueJaFoiGravado(cwd, arquivos, { locais = [], lerDepois =
 }
 
 /** 20/11: o pedido da retomada depois do teto de tempo: o que já estava decidido e escrito vem no patch; a sessão só termina de gravar. Pura. */
-export function promptDeRetomada({ tetoSegundos, patch, arquivos, raciocinio = '' }) {
+export function promptDeRetomada({ tetoSegundos, patch, arquivos, raciocinio = '', problemas = [], tamanhos = [] }) {
+  const medidos = problemas.length > 0
   return [
     '# Retomada: termine de gravar',
     '',
@@ -718,9 +721,19 @@ export function promptDeRetomada({ tetoSegundos, patch, arquivos, raciocinio = '
     '',
     '- Não refaça a análise nem reabra as decisões que o patch mostra: leia os arquivos (Read) e termine de gravar o que ficou pela metade ou faltou (item cortado, frase sem fim, o ponteiro que o item pede).',
     '- Respeite os tetos e o modo poda: arquivo acima do teto tem de terminar MENOR do que começou.',
-    '- Se o patch já está completo, não escreva mais nada.',
+    // 20/11 (rodada 13): com problema medido a retomada tem de consertá-lo; "não escreva mais nada" só vale quando a conferência por máquina não achou nada.
+    medidos ? '- Há problema MEDIDO abaixo (o que a plataforma recusaria agora): conserte-os antes de terminar, só neles, sem refazer o resto.' : '- Se o patch já está completo e a plataforma não mediu problema, não escreva mais nada.',
     '- Termine com o relato nas três seções (`## Arquivos`, `## Lições para a Mikoshi`, `## Recado ao chat`) e a última linha "Não documentei: …".',
     '',
+    ...(medidos
+      ? [
+          '## O que a plataforma recusaria agora (medido)',
+          '',
+          ...problemas.map((x) => `- ${x}`),
+          ...tamanhos.map((t) => `- Tamanho de \`${t.arquivo}\`: tinha ${t.antes ?? 'não existia'} linhas no começo, tem ${t.agora} agora, tem de terminar com ${t.maximo} ou menos (teto ${t.teto}).`),
+          ''
+        ]
+      : []),
     ...(arquivos.length
       ? [`Arquivos já modificados: ${arquivos.map((a) => `\`${a}\``).join(', ')}`, '', patch || '(o patch não coube aqui: leia os arquivos acima com Read)']
       : [
@@ -731,6 +744,36 @@ export function promptDeRetomada({ tetoSegundos, patch, arquivos, raciocinio = '
           '```'
         ])
   ].join('\n')
+}
+
+/**
+ * 20/11 (rodada 13): o que a conferência por máquina recusaria sobre o estado PARCIAL de agora, para a retomada. Reaproveita a `conferir` da passada (a mesma
+ * regra, não uma cópia) e junta, por arquivo dos três contados, os números do tamanho: linhas no começo, agora e o máximo com que pode terminar (arquivo que já
+ * começou acima do teto tem de terminar MENOR; abaixo, até o teto). Nunca lança: falha vira "sem problemas medidos".
+ */
+export function problemasDaRetomada({ conferir, medir, prefixoIA, lerAntes, lerDepois, locaisMudados = () => [] }) {
+  try {
+    const { mudados, fora } = medir()
+    if (fora.length) return { problemas: [], tamanhos: [] }
+    const problemas = conferir(mudados)
+    if (!Array.isArray(problemas) || !problemas.length) return { problemas: [], tamanhos: [] }
+    const tamanhos = []
+    for (const c of [...new Set([...mudados, ...locaisMudados()])]) {
+      const tipo = tipoDoArquivo(c, prefixoIA)
+      if (!tipo) continue
+      const antesTxt = lerAntes(c)
+      const depoisTxt = lerDepois(c)
+      if (depoisTxt == null) continue
+      const antes = antesTxt == null ? null : contarLinhas(antesTxt)
+      const agora = contarLinhas(depoisTxt)
+      const teto = TETOS[tipo]
+      if (agora <= teto && !(antes != null && antes > teto && agora >= antes)) continue
+      tamanhos.push({ arquivo: c, antes, agora, teto, maximo: antes != null && antes > teto ? antes - 1 : teto })
+    }
+    return { problemas: problemas.map(String), tamanhos }
+  } catch {
+    return { problemas: [], tamanhos: [] }
+  }
 }
 
 /**
@@ -1507,47 +1550,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           clearTimeout(temporizador)
         }
       }
-      let r = await rodarComTeto(prompt)
-      // 20/11: o teto de tempo estourou e a sessão tinha decidido e escrito algo. Em vez de desfazer tudo e pôr a documentação na pasta
-      // de pendências (3 estouros em 17 a 20/11, sem nova tentativa), UMA retomada recebe o patch do que já estava gravado e só termina
-      // de gravar. Sem nada escrito não há o que retomar (seria refazer do zero, o dobro do custo, com a mesma chance de estourar), e o teto
-      // TOTAL do ensaio não se retoma: o orçamento da passada inteira acabou. Se a retomada também estourar, vale o desfazer de sempre.
-      let retomou = false
-      if (r === ESTOUROU_O_TETO && !ensaioAtual?.estourou) {
-        const status0 = git(cwd, ['status', '--porcelain', '-uall'])
-        const jaGravados = [...new Set([...(status0.ok ? caminhosDoPorcelain(status0.saida) : []), ...locaisMudados()])]
-        // 20/11 (rodada 12): a sessão do Web gastou os 300 s sem escrever e a retomada não rodou. Sem arquivo, a retomada também vale se a sessão já tinha
-        // EXPOSTO o que decidiu (200 caracteres de texto ou mais, `progresso`): o que ela disse vai no pedido, sem inventar nada além disso.
-        const raciocinio = ultimoProgresso.texto.trim()
-        const decidiuSemEscrever = !jaGravados.length && raciocinio.length >= 200
-        if (jaGravados.length || decidiuSemEscrever) {
-          retomou = true
-          emitir?.({ event: 'documentador-retomada', slug, repositorio: repo.nome, arquivosJaGravados: jaGravados, tetoMs, ...(decidiuSemEscrever ? { semArquivos: true, caracteresDoQueDecidiu: raciocinio.length } : {}) })
-          r = await rodarComTeto(promptDeRetomada({ tetoSegundos: Math.round(tetoMs / 1000), patch: jaGravados.length ? patchDoQueJaFoiGravado(cwd, jaGravados, { locais: locaisMudados(), lerDepois }) : '', arquivos: jaGravados, raciocinio }))
-        }
-      }
-      if (r === ESTOUROU_O_TETO) {
-        const status = git(cwd, ['status', '--porcelain', '-uall'])
-        const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
-        // Ensaio: foi o teto TOTAL (e não o do repositório) que abortou? Então o estado do repositório é 'teto'.
-        const total = !!ensaioAtual?.estourou
-        const segundos = Math.round((total ? ensaioAtual.tetoMs : tetoMs) / 1000)
-        const destino = worktree
-          ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
-          : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
-        if (emModoPoda) registrarPodaQueEstourou()
-        const dizDaRetomada = retomou ? ' (a retomada, com o patch do que já estava gravado, também estourou)' : ''
-        const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado${dizDaRetomada}: a sessão foi abortada e nada foi commitado — ${destino}`
-        const passosDoTeto = resumoDosPassos(todosOsProgressos)
-        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}), ...(passosDoTeto ? { passos: passosDoTeto } : {}) })
-        anotarNoHistorico(dados, repo.nome, [total ? `A sessão de documentação foi abortada pelo teto total do ensaio (${segundos} s); nada foi commitado — ${destino}.` : `A sessão de documentação estourou o teto de ${segundos} s por repositório${dizDaRetomada} e foi abortada; nada foi commitado — ${destino}.`])
-        return { estado: total ? 'teto' : 'erro', motivo: mensagem.slice(0, 300) }
-      }
-      let custoUsd = Number(r?.custoUsd ?? 0) || 0
-      const relato = String(r?.resultado ?? '').trim()
-      let mudados = []
-      let fora = []
-
+      // 20/11: `medir` e `conferir` moram ANTES da primeira sessão porque a retomada também as usa: ela confere o estado parcial com a mesma regra da
+      // conferência final (`problemasDaRetomada`), em vez de a sessão descobrir só depois que o arquivo seria recusado.
       // (c) a guarda dupla: o que a sessão mudou de verdade, medido pelo git — não pelo que ela disse.
       const medir = () => {
         const status = git(cwd, ['status', '--porcelain', '-uall'])
@@ -1575,6 +1579,52 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       // para o título fundido do ARMADILHAS) é problema da conferência. Só o repositório do agente, na pasta em que a sessão rodou.
       const lerArquivosDoRepositorio = () => lerArquivosRastreados(cwd)
       const conferir = (lista) => conferirMudancas({ raiz: cwd, prefixoIA, mudados: [...new Set([...lista, ...locaisMudados()])], lerAntes, lerDepois, existe, lerArquivosDoRepositorio })
+
+      let r = await rodarComTeto(prompt)
+      // 20/11: o teto de tempo estourou e a sessão tinha decidido e escrito algo. Em vez de desfazer tudo e pôr a documentação na pasta
+      // de pendências (3 estouros em 17 a 20/11, sem nova tentativa), UMA retomada recebe o patch do que já estava gravado e só termina
+      // de gravar. Sem nada escrito não há o que retomar (seria refazer do zero, o dobro do custo, com a mesma chance de estourar), e o teto
+      // TOTAL do ensaio não se retoma: o orçamento da passada inteira acabou. Se a retomada também estourar, vale o desfazer de sempre.
+      let retomou = false
+      if (r === ESTOUROU_O_TETO && !ensaioAtual?.estourou) {
+        const status0 = git(cwd, ['status', '--porcelain', '-uall'])
+        const jaGravados = [...new Set([...(status0.ok ? caminhosDoPorcelain(status0.saida) : []), ...locaisMudados()])]
+        // 20/11 (rodada 12): a sessão do Web gastou os 300 s sem escrever e a retomada não rodou. Sem arquivo, a retomada também vale se a sessão já tinha
+        // EXPOSTO o que decidiu (200 caracteres de texto ou mais, `progresso`): o que ela disse vai no pedido, sem inventar nada além disso.
+        const raciocinio = ultimoProgresso.texto.trim()
+        const decidiuSemEscrever = !jaGravados.length && raciocinio.length >= 200
+        if (jaGravados.length || decidiuSemEscrever) {
+          retomou = true
+          // 20/11 (rodada 13): a retomada de ~10 s não editou nada porque não sabia que o ARMADILHAS estava 3 linhas acima do que podia (617 contra 614) e
+          // seria recusado; só a terceira sessão consertou. Com arquivo gravado, mede-se AGORA o que a conferência por máquina recusaria. Conferência que
+          // lança ou não roda no estado parcial: a retomada segue sem a seção (o rastro nunca derruba a passada).
+          const medidos = jaGravados.length ? problemasDaRetomada({ conferir, medir, prefixoIA, lerAntes, lerDepois, locaisMudados }) : { problemas: [], tamanhos: [] }
+          emitir?.({ event: 'documentador-retomada', slug, repositorio: repo.nome, arquivosJaGravados: jaGravados, tetoMs, problemasMedidos: medidos.problemas.length, ...(decidiuSemEscrever ? { semArquivos: true, caracteresDoQueDecidiu: raciocinio.length } : {}) })
+          r = await rodarComTeto(promptDeRetomada({ tetoSegundos: Math.round(tetoMs / 1000), patch: jaGravados.length ? patchDoQueJaFoiGravado(cwd, jaGravados, { locais: locaisMudados(), lerDepois }) : '', arquivos: jaGravados, raciocinio, problemas: medidos.problemas, tamanhos: medidos.tamanhos }))
+        }
+      }
+      if (r === ESTOUROU_O_TETO) {
+        const status = git(cwd, ['status', '--porcelain', '-uall'])
+        const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
+        // Ensaio: foi o teto TOTAL (e não o do repositório) que abortou? Então o estado do repositório é 'teto'.
+        const total = !!ensaioAtual?.estourou
+        const segundos = Math.round((total ? ensaioAtual.tetoMs : tetoMs) / 1000)
+        const destino = worktree
+          ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
+          : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
+        if (emModoPoda) registrarPodaQueEstourou()
+        const dizDaRetomada = retomou ? ' (a retomada, com o patch do que já estava gravado, também estourou)' : ''
+        const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado${dizDaRetomada}: a sessão foi abortada e nada foi commitado — ${destino}`
+        const passosDoTeto = resumoDosPassos(todosOsProgressos)
+        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}), ...(passosDoTeto ? { passos: passosDoTeto } : {}) })
+        anotarNoHistorico(dados, repo.nome, [total ? `A sessão de documentação foi abortada pelo teto total do ensaio (${segundos} s); nada foi commitado — ${destino}.` : `A sessão de documentação estourou o teto de ${segundos} s por repositório${dizDaRetomada} e foi abortada; nada foi commitado — ${destino}.`])
+        return { estado: total ? 'teto' : 'erro', motivo: mensagem.slice(0, 300) }
+      }
+      let custoUsd = Number(r?.custoUsd ?? 0) || 0
+      const relato = String(r?.resultado ?? '').trim()
+      let mudados = []
+      let fora = []
+
 
       // O que a sessão escreveu e a plataforma recusa não se perde em silêncio: vai para `documentacao-pendente.md` (o diff do versionado e,
       // arquivo por arquivo, o conteúdo da `.IA` fora do git, que o git não enxerga) e só depois o clone volta ao que era. Com worktree

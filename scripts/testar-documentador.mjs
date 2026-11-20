@@ -37,7 +37,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -2133,6 +2133,77 @@ await verificar('(69) 20/11 (rodada 13): o campo `passos` sai no evento de suces
   assert(resumoDosPassos([]) === null && resumoDosPassos([{ texto: 'x' }]) === null, 'sem rastro, sem campo')
   const dois = resumoDosPassos([{ passos: { leiturasNaBase: 1, leiturasFora: 2, escritas: 0, recusasDoOrcamento: 1, msAtePrimeiraEscrita: null, ms: 100 } }, { passos: () => ({ leiturasNaBase: 0, leiturasFora: 1, escritas: 1, recusasDoOrcamento: 0, msAtePrimeiraEscrita: 20, ms: 50 }) }])
   assert(dois.sessoes === 2 && dois.leiturasFora === 3 && dois.escritas === 1 && dois.msAtePrimeiraEscrita === 120, `a retomada soma e conta o tempo desde a primeira: ${JSON.stringify(dois)}`)
+})
+
+await verificar('(70) 20/11 (rodada 13): a retomada mede o que a conferência recusaria agora — arquivo acima do teto que cresceu leva a seção com os três números e o evento traz problemasMedidos', async () => {
+  const c = montarCenario()
+  try {
+    baseComArmadilhas(c, 300)
+    const prompts = []
+    const rodar = async (args) => {
+      prompts.push(args.prompt)
+      if (prompts.length === 1) {
+        // Gravou o item e cresceu de 300 para 303 linhas; preso antes de podar (o teto de 80 ms aborta).
+        writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), nLinhasLocal(303, 'item'), 'utf8')
+        await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+        return { resultado: 'tarde', custoUsd: 1 }
+      }
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), nLinhasLocal(290, 'item'), 'utf8')
+      return { resultado: 'Podei.\n\nNão documentei: nada', custoUsd: 0.04 }
+    }
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 80 }).aoConcluir({ slug: c.slug })
+    const p = prompts[1] ?? ''
+    assert(p.includes('## O que a plataforma recusaria agora (medido)') && /acima do teto/.test(p), `a seção com o problema:\n${p}`)
+    assert(p.includes('tinha 300 linhas no começo, tem 303 agora, tem de terminar com 299 ou menos'), `os três números:\n${p}`)
+    assert(p.includes('conserte-os antes de terminar') && !p.includes('não escreva mais nada'), 'a instrução muda com problema medido')
+    const ev = c.eventos.find((e) => e.event === 'documentador-retomada')
+    assert(ev && ev.problemasMedidos >= 1, `o evento traz problemasMedidos: ${JSON.stringify(ev)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(71) 20/11 (rodada 13): retomada sem problema medido — pedido sem a seção, como hoje; e conferência que lança segue sem a seção', async () => {
+  const c = montarCenario()
+  try {
+    const prompts = []
+    const rodar = async (args) => {
+      prompts.push(args.prompt)
+      if (prompts.length === 1) {
+        writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# Armadilhas\n\n## Item\n\nSintoma: x.\n', 'utf8')
+        await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+        return { resultado: 'tarde', custoUsd: 1 }
+      }
+      return { resultado: 'Completo.\n\nNão documentei: nada', custoUsd: 0.01 }
+    }
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 80 }).aoConcluir({ slug: c.slug })
+    assert(!prompts[1].includes('O que a plataforma recusaria agora') && prompts[1].includes('não escreva mais nada'), 'sem problema, sem a seção e com a instrução de sempre')
+    assert(c.eventos.find((e) => e.event === 'documentador-retomada')?.problemasMedidos === 0, 'problemasMedidos 0')
+  } finally {
+    c.limpar()
+  }
+  const medir = () => ({ mudados: ['docs/.IA/ARMADILHAS.md'], fora: [] })
+  const lanca = problemasDaRetomada({
+    conferir: () => {
+      throw new Error('estado parcial')
+    },
+    medir,
+    prefixoIA: 'docs/.IA',
+    lerAntes: () => null,
+    lerDepois: () => null
+  })
+  assert(lanca.problemas.length === 0 && lanca.tamanhos.length === 0, 'conferência que lança: sem seção')
+  const semMedir = problemasDaRetomada({
+    conferir: () => ['x'],
+    medir: () => {
+      throw new Error('git')
+    },
+    prefixoIA: 'docs/.IA',
+    lerAntes: () => null,
+    lerDepois: () => null
+  })
+  assert(semMedir.problemas.length === 0, 'medição que lança: sem seção')
+  assert(systemPromptDoDocumentador({ repositorio: 'R', prefixoIA: 'docs/.IA' }).includes('Linha em branco antes de cada título'), 'o system prompt manda linha em branco antes dos títulos')
 })
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')
