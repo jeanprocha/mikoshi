@@ -101,6 +101,35 @@ function inferirApelido(ctx: CtxComandos): string | null {
  * para `/arquiteta`, errado aqui): a quebra de linha é a fronteira entre
  * "apelido" e "documento colado", não só mais um espaço.
  */
+/**
+ * 20/11 (SPEC de passagem): o que `interpretarComandoExec` faz com a PRIMEIRA LINHA, separado para a ponte usar o MESMO corte. O pedido
+ * da web não passa por `interpretarComando` (esse é o caminho do app desktop): ele chega à ponte como texto comum, com `/exec-spec REIN`
+ * na primeira linha e o documento colado depois (o `cmd` do pedido é só `iniciar` e não há `modo`). A web não interpreta a barra e não
+ * pode ser mudada daqui, então quem lê o comando na ponte precisa cortar a mensagem exatamente como o app corta.
+ *
+ * `null` quando a primeira linha NÃO começa por `/<comando>` (com `/exec-spec` colado a outra palavra, como `/exec-specs`, não vale).
+ * Aceita linhas em branco antes do comando (colar costuma trazê-las) e CRLF.
+ */
+export function separarComandoExec(
+  texto: string,
+  comandos: ReadonlyArray<'exec-spec' | 'exec-plan'> = ['exec-spec', 'exec-plan']
+): { comando: 'exec-spec' | 'exec-plan'; primeiraPalavraDepois: string; documento: string } | null {
+  const limpo = String(texto ?? '')
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/^\s*\n/, '')
+    .trimStart()
+  const m = /^\/(exec-spec|exec-plan)(?=\s|$)/i.exec(limpo)
+  if (!m) return null
+  const comando = m[1]!.toLowerCase() as 'exec-spec' | 'exec-plan'
+  if (!comandos.includes(comando)) return null
+  const quebra = limpo.indexOf('\n')
+  const primeiraLinha = quebra === -1 ? limpo : limpo.slice(0, quebra)
+  const documento = (quebra === -1 ? '' : limpo.slice(quebra + 1)).trim()
+  const resto = primeiraLinha.slice(m[0].length).trim()
+  return { comando, primeiraPalavraDepois: resto.split(/\s/)[0] ?? '', documento }
+}
+
 function interpretarComandoExec(
   texto: string,
   nomeComando: string,

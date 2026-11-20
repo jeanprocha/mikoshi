@@ -1110,6 +1110,111 @@ export function decidirPerna({ agentes, home, apelido, modo }) {
 }
 
 /**
+ * 20/11 (decisão do Jean) — A SPEC DE PASSAGEM. Com `/exec-spec` e uma SPEC pronta no padrão, a atividade abre SEM a PO regravar a SPEC: a
+ * plataforma lê o documento (`agentes.lerSpecPronta`, sem modelo), chama as MESMAS ferramentas que a PO chamaria (`iniciar_atividade`,
+ * `escrever_spec`, `aprovar_spec`, pelos handlers — as mesmas validações, os mesmos tetos, a mesma gravação) e o cartão de aprovação ao Jean
+ * é o de sempre. Roda na abertura da perna da PO, ANTES de a sessão do modelo existir.
+ *
+ * Por que aqui e não no `modo: 'exec-spec'` que já existe: o pedido da WEB não tem `modo` (o `pedido.json` traz `cmd: 'iniciar'` e o texto em
+ * `pedidoBase64`/`mensagemJeanBase64`, e a web não interpreta a barra). Era por isso que `/exec-spec REIN …` entrava como pedido comum e ia
+ * à PO — os slugs `…-exec-spec-rein-…` são o texto do comando virando título. O `modo` só vem do app desktop (`index.ts`), que não é referência.
+ *
+ * A passagem NUNCA impede uma atividade de abrir: qualquer dúvida (documento fora do padrão, campo faltando, validação que reprova, a
+ * abertura recusada, o Jean ou o chat devolvendo a SPEC) devolve `destino: 'po'` com o bloco que a PO recebe — a lista dos problemas como
+ * ponto de partida, e o que a plataforma já fez. Devolve, pelo `destino`:
+ *  - `nada`: não é `/exec-spec` com documento, ou a chave está desligada (o padrão), ou já há atividade em curso — a PO abre como sempre;
+ *  - `po`: a PO abre, e `bloco` vai depois da abertura dela;
+ *  - `bola`: o Jean aprovou a SPEC e o estado já é `plano` — a ponte passa a bola à Arquiteta, sem sessão de PO;
+ *  - `rodada-encerrada`: a rodada de teste fechou no cartão (`--ate spec`) — não há perna seguinte.
+ * Cada desfecho vira o evento `spec-de-passagem` (`resultado`: caiu-na-po, gravada, aprovada, devolvida), que a medição lê.
+ * Tudo entra por argumento, para o teste seco rodar sem modelo, sem SDK e sem a VPS.
+ */
+export async function abrirPelaPassagemDaSpec({ agentes, texto, projeto, estadoDaViva, pastaDaViva, base, env = process.env, multiRepo = false, chamar, enviar: emitir, aoAbrir = () => {}, rodadaEncerrada = () => false }) {
+  // DESLIGADA POR PADRÃO: a primeira coisa é a chave, antes de ler o pedido. Desligada nada roda, nada é emitido e a abertura da PO é a de
+  // sempre (o rastro de "passagem desligada" em toda atividade seria ruído num caminho que não mudou).
+  if (typeof agentes?.passagemLigada !== 'function' || !agentes.passagemLigada({ env, base, pastaDoProjeto: projeto?.pasta }).ligada) return { destino: 'nada' }
+  const pedidoDeExec = typeof agentes?.pedidoDeExecSpec === 'function' && typeof agentes?.lerSpecPronta === 'function' ? agentes.pedidoDeExecSpec(texto) : null
+  if (!pedidoDeExec) return { destino: 'nada' }
+  // Só na abertura: com a atividade já em curso (relançamento, vigia) quem decide é o fluxo de sempre.
+  if (estadoDaViva && estadoDaViva !== 'recebida') return { destino: 'nada' }
+  const cai = (motivo, problemas, extras = {}) => {
+    const jaAbriu = !!extras.jaAbriu
+    const jaGravouASpec = !!extras.jaGravouASpec
+    // `devolvida` não é falha da passagem (a SPEC foi gravada e foi ao cartão): o evento diz isso, e a medição não a conta como queda na PO.
+    emitir({ event: 'spec-de-passagem', resultado: motivo === 'devolvida' || (motivo === 'aprovar_spec' && jaGravouASpec) ? 'devolvida' : 'caiu-na-po', motivo, problemas: problemas.map((p) => String(p).slice(0, 300)).slice(0, 20), jaAbriu, jaGravouASpec })
+    return { destino: 'po', bloco: agentes.blocoParaAPo({ motivo: extras.motivoEmPalavras ?? motivo, problemas, jaAbriu, jaGravouASpec, ...(extras.devolucao ? { devolucao: extras.devolucao } : {}) }) }
+  }
+  // O projeto da web já foi escolhido: um apelido DIFERENTE na primeira linha ("/exec-spec dkt" num pedido do rein) é dúvida de verdade.
+  if (pedidoDeExec.apelidoDito && projeto?.apelido && pedidoDeExec.apelidoDito.toLowerCase() !== String(projeto.apelido).toLowerCase()) {
+    return cai('projeto-diferente', [`a primeira linha diz "/exec-spec ${pedidoDeExec.apelidoDito}" e o pedido é do projeto "${projeto.apelido}".`])
+  }
+  const leitura = agentes.lerSpecPronta(pedidoDeExec.documento)
+  // O documento disse tipo/porte que DISPENSAM a PO (documentação, verificação, investigação ou desenvolvimento pequeno: SPEC e plano num ok
+  // só, da Arquiteta). Não há SPEC da PO a poupar, então a plataforma só ABRE a atividade com o perfil do documento (o que a PO faria com
+  // `iniciar_atividade`) e passa a bola à Arquiteta, que escreve a SPEC e o plano como sempre. Recusa da abertura: a PO abre como hoje.
+  if (!leitura.ok && leitura.motivo === 'perfil-sem-po' && leitura.abertura) {
+    const aberta = await chamar('iniciar_atividade', {
+      titulo: leitura.abertura.titulo,
+      objetivo: leitura.abertura.objetivo,
+      tipo: leitura.abertura.tipo,
+      porte: leitura.abertura.porte,
+      ...(leitura.abertura.ambiente ? { ambiente: leitura.abertura.ambiente } : {}),
+      ...(leitura.abertura.branch ? { branch: leitura.abertura.branch } : {})
+    })
+    if (aberta.isError) return cai('iniciar_atividade', [aberta.texto.slice(0, 600)], { motivoEmPalavras: 'a abertura da atividade foi recusada' })
+    aoAbrir()
+    emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte })
+    return { destino: 'bola' }
+  }
+  if (!leitura.ok) {
+    return cai(leitura.motivo, leitura.problemas, {
+      motivoEmPalavras:
+        leitura.motivo === 'validacao'
+          ? 'o documento não passa nas regras de escrever_spec (as mesmas que a PO enfrenta)'
+          : leitura.motivo === 'perfil-indeterminado'
+            ? 'tipo ou porte não determinado (o documento não os diz, e quem escolhe é a PO)'
+            : 'o documento não está no padrão de SPEC (docs/PADRAO-SPEC-E-PLAN.md)'
+    })
+  }
+  const spec = leitura.spec
+  const ch = agentes.chamadasDaPassagem(spec, { multiRepo })
+
+  const aberta = await chamar('iniciar_atividade', ch.iniciar)
+  if (aberta.isError) return cai('iniciar_atividade', [aberta.texto.slice(0, 600)], { motivoEmPalavras: 'a abertura da atividade foi recusada' })
+  aoAbrir()
+  const pasta = pastaDaViva()
+  if (!pasta) return cai('sem-pasta', ['a atividade abriu mas a plataforma não achou a pasta dela.'], { jaAbriu: true, motivoEmPalavras: 'a pasta da atividade não apareceu' })
+  // A marca avisa o `escrever_spec` (que o handler chama sem opções) de que ESTA gravação é a da passagem; se ele recusar, ela é desfeita para a
+  // PO, que escreverá a SPEC depois, não herdar a dispensa das decisões.
+  agentes.gravarMarcaDaPassagem(pasta, { aguardando: true, em: new Date().toISOString() })
+  const desfazerMarca = () => agentes.gravarMarcaDaPassagem(pasta, { aguardando: false, em: new Date().toISOString() })
+  const escrita = await chamar('escrever_spec', ch.escrever)
+  if (escrita.isError) {
+    desfazerMarca()
+    return cai('escrever_spec', [escrita.texto.slice(0, 900)], { jaAbriu: true, motivoEmPalavras: 'a gravação da SPEC foi recusada' })
+  }
+  emitir({ event: 'spec-de-passagem', resultado: 'gravada', criterios: spec.entrada.criterios.length, provaPorDeduzida: spec.provaPorDeduzida.map((d) => `${d.id}:${d.provaPor}`), avisos: spec.avisos.slice(0, 5) })
+
+  const gate = await chamar('aprovar_spec', ch.aprovar)
+  if (rodadaEncerrada()) {
+    emitir({ event: 'spec-de-passagem', resultado: 'aprovada', porque: 'rodada de teste encerrada no cartão da SPEC' })
+    return { destino: 'rodada-encerrada' }
+  }
+  if (!gate.isError && /^O Jean aprovou a SPEC/.test(gate.texto)) {
+    emitir({ event: 'spec-de-passagem', resultado: 'aprovada' })
+    return { destino: 'bola' }
+  }
+  // A SPEC está gravada. Recusa de forma do `aprovar_spec` (nada foi ao Jean), devolução do Jean ou conferência do chat: a PO segue daqui.
+  const devolveu = !gate.isError
+  return cai(devolveu ? 'devolvida' : 'aprovar_spec', gate.isError ? [gate.texto.slice(0, 1500)] : [], {
+    jaAbriu: true,
+    jaGravouASpec: true,
+    motivoEmPalavras: devolveu ? 'o cartão da SPEC voltou sem o ok do Jean (devolvido por ele, ou pela conferência do chat)' : 'o aprovar_spec recusou o pedido (nada foi ao Jean)',
+    ...(devolveu ? { devolucao: gate.texto.slice(0, 4000) } : {})
+  })
+}
+
+/**
  * O que a escolha do modelo precisa da triagem aberta (`triagem.json` + o plano): o motivo, o `bloqueia` e se a fase citada é de
  * ambiente. `null` sem triagem aberta ou sem o bundle novo (a ponte velha segue no Haiku de sempre).
  */
@@ -5620,6 +5725,8 @@ ${lancado}` : abertura
   let resultadoTexto = ''
   let subtype = 'success'
   let textosViraramPergunta = 0
+  /** 20/11: a SPEC de passagem é tentada UMA vez por processo, na primeira abertura da PO (`abrirPelaPassagemDaSpec`). */
+  let passagemTentada = false
 
   for (;;) {
     let trocaPendente = false
@@ -5652,6 +5759,64 @@ ${lancado}` : abertura
     ]
     // 28/10: o que esta query() registra de hook (ver `hook-observacao`).
     if (!pernaCorrente.legado) enviar({ event: 'hooks-da-perna', papel: pernaCorrente.papel, momento: pernaCorrente.momento ?? null, teto: tetoDeObservacoes(pernaCorrente), matchers: hooksPreToolUse.map((h) => h.matcher) })
+    // 20/11: a SPEC DE PASSAGEM (ver `abrirPelaPassagemDaSpec`): com `/exec-spec` e uma SPEC pronta, a plataforma abre a atividade, grava a SPEC e
+    // leva o cartão ao Jean SEM sessão de modelo da PO. Uma tentativa por processo, só na abertura da PO (nunca nos modos do app, nem em retomada).
+    if (abriuPernaNova && !passagemTentada && !modo && !resumeCorrente && !pernaCorrente.legado && pernaCorrente.papel === 'po' && agentes) {
+      passagemTentada = true
+      const viva = atividadeViva(home, projeto?.apelido)
+      const passagem = await abrirPelaPassagemDaSpec({
+        agentes,
+        texto: mensagemDoJean || pedido,
+        projeto,
+        estadoDaViva: viva?.estado ?? null,
+        pastaDaViva: () => atividadeViva(home, projeto?.apelido)?.pasta ?? null,
+        base: BASE,
+        multiRepo: (projeto?.repositorios?.length ?? 0) >= 2,
+        enviar,
+        // A atividade nasceu agora: a PO é o papel dela (o loop faria o mesmo na primeira mensagem de ferramenta), senão o `atividade.json` seria lido como legado.
+        aoAbrir: () => registrar((svc) => svc?.definirAgente('po')),
+        rodadaEncerrada: () => !!modoTeste?.encerrada,
+        // Os handlers das MESMAS ferramentas que a PO chamaria, com os mesmos eventos que o laço de mensagens emite para uma chamada dela.
+        chamar: async (nomeCurto, args) => {
+          const toolUseId = `passagem-${nomeCurto}-${Date.now()}`
+          const nome = `mcp__arquiteta__${nomeCurto}`
+          const em = Date.now()
+          chamadasNaPerna.push(nomeCurto)
+          enviar({ event: 'ferramenta-inicio', toolUseId, nome, input: args, ator: pernaCorrente.papel, modelo: 'plataforma (SPEC de passagem, sem modelo)' })
+          let r
+          try {
+            r = await servidor.instance._registeredTools[nomeCurto].handler(args, {})
+          } catch (err) {
+            r = { isError: true, content: [{ type: 'text', text: `erro: ${String(err?.message || err)}` }] }
+          }
+          const textoDoRetorno = textoDoResultado(r?.content)
+          const { ok, resumo } = resultadoDeFerramenta(nomeCurto, textoDoRetorno, r?.isError === true)
+          enviar({ event: 'ferramenta-resultado', toolUseId, nome, ok, ms: Date.now() - em, ...(resumo !== undefined ? { resumo } : {}) })
+          if (modoTeste && !modoTeste.encerrada) await modoTeste.aoResultadoDeFerramenta(nomeCurto, ok, textoDoRetorno)
+          return { texto: textoDoRetorno, isError: !ok }
+        }
+      })
+      if (passagem.destino === 'rodada-encerrada' || (modoTeste?.encerrada && !foiInterrompido)) {
+        // G30 §5: a rodada de teste fechou no cartão da SPEC (`--ate spec`): nada mais a fazer, o processo termina como no fim de qualquer turno.
+        subtype = 'success'
+        resultadoTexto = `Rodada de teste encerrada (parou em ${modoTeste?.paradoEm ?? 'spec'}); a SPEC chegou ao cartão por passagem, sem a PO.`
+        break
+      }
+      if (passagem.destino === 'bola') {
+        // O Jean aprovou a SPEC (`plano`): a vez é da Arquiteta. Mesma passagem de bola do fim de uma perna (mais abaixo), sem perna de PO para acabar.
+        const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+        if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) {
+          trocasDePerna++
+          const anterior = pernaCorrente
+          const d = escolherSessao(alvo, { anterior })
+          promptCorrente = promptDaSessao(alvo, d, { anterior })
+          motivoDaPerna = 'troca'
+          pernaPendente = alvo
+          continue
+        }
+      }
+      if (passagem.destino === 'po' && passagem.bloco) promptCorrente = `${promptCorrente}\n\n---\n\n${passagem.bloco}`
+    }
     queryAtual = queryFn({
       prompt: promptCorrente,
       options: {

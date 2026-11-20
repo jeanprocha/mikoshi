@@ -16,3 +16,6 @@ export { blocoDosDadosCriados, lerTriagem, triagemAberta } from './estado'
 export { AtividadeService, ehLegada, gateUnico } from '../atividades'
 // A QA sem tela (`qa:sem-tela`) depende de a ficha declarar host de tela; quem lê a ficha é o mesmo código da ferramenta `testar_na_tela`.
 export { lerConfigNavegador } from '../navegador'
+// 20/11 (SPEC de passagem): o leitor do `/exec-spec` que a ponte usa ANTES de abrir a PO — o mesmo lugar onde a perna é decidida.
+export { ARQUIVO_QUE_DESLIGA_A_PASSAGEM, blocoParaAPo, chamadasDaPassagem, lerSpecPronta, passagemLigada, pedidoDeExecSpec, VARIAVEL_DA_PASSAGEM } from './passagem-da-spec'
+export { ARQUIVO_DA_PASSAGEM, gravarMarcaDaPassagem } from './ferramentas-spec'

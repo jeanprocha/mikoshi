@@ -186,6 +186,7 @@
     "test:agentes-estado": "node scripts/testar-agentes-estado.mjs",
     "test:agentes-ferramentas": "node scripts/testar-agentes-ferramentas.mjs",
     "test:agentes-pernas": "node scripts/testar-agentes-pernas.mjs",
+    "test:passagem-da-spec": "node scripts/testar-passagem-da-spec.mjs",
     "test:impasse": "node scripts/testar-impasse.mjs",
     "simular:agentes": "node scripts/simular-agentes.mjs",
     "medir": "node scripts/medir-atividade.mjs",

@@ -35,6 +35,40 @@ export { DESCRICAO_ESCREVER_SPEC }
 /** O arquivo de pré-ok que o `aprovar_spec` já usa (02/11, testes por etapa): a SPEC como foi PROPOSTA, no formato do SpecJson. */
 export const ARQUIVO_SPEC_PROPOSTA = 'spec-proposta.json'
 
+/**
+ * 20/11 (SPEC de passagem): a marca de que a SPEC desta atividade veio PRONTA do Jean (`/exec-spec`) e foi lida pela plataforma, sem a PO.
+ * Mora num arquivo próprio porque o `spec.json` tem esquema fechado (`origem` só aceita `escrever_spec`) e porque quem a grava é a ponte,
+ * ANTES de chamar `escrever_spec` por handler (o handler não recebe opções: a marca é como a passagem lhe diz "esta chamada é minha").
+ *  - `aguardando: true` — a ponte abriu a passagem e o `escrever_spec` desta chamada ainda não rodou: ele relaxa o que só existe para a PO
+ *    (`decisoesDoJean`) e, ao gravar, troca para `aguardando: false` com o hash do SPEC.md gerado.
+ *  - `aguardando: false` + hash igual ao do `spec-proposta.json` — a SPEC é a da passagem, intacta: o `aprovar_spec` a trata como pronta
+ *    (`specVeioPronta`). Se a PO regravar a SPEC (`escrever_spec` depois da devolução do Jean), o hash muda e as dispensas acabam: a SPEC
+ *    passa a ser dela e vale a régua inteira.
+ */
+export const ARQUIVO_DA_PASSAGEM = 'passagem-da-spec.json'
+export type MarcaDaPassagem = { aguardando: boolean; em: string; specMdSha256?: string }
+
+export function lerMarcaDaPassagem(pasta: string): MarcaDaPassagem | null {
+  try {
+    const m = JSON.parse(readFileSync(join(pasta, ARQUIVO_DA_PASSAGEM), 'utf8')) as Partial<MarcaDaPassagem>
+    if (typeof m !== 'object' || m === null || typeof m.aguardando !== 'boolean') return null
+    return m as MarcaDaPassagem
+  } catch {
+    return null
+  }
+}
+
+export function gravarMarcaDaPassagem(pasta: string, marca: MarcaDaPassagem): void {
+  writeFileSync(join(pasta, ARQUIVO_DA_PASSAGEM), `${JSON.stringify(marca, null, 2)}\n`, 'utf8')
+}
+
+/** A SPEC gravada é a da passagem, intacta (ver `ARQUIVO_DA_PASSAGEM`). */
+export function specVeioPronta(pasta: string): boolean {
+  const marca = lerMarcaDaPassagem(pasta)
+  if (!marca || marca.aguardando || !marca.specMdSha256) return false
+  return lerPropostaDaSpec(pasta)?.specMd?.sha256 === marca.specMdSha256
+}
+
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
 
 /**
@@ -149,11 +183,18 @@ export function gerarSpecMd(titulo: string, e: EntradaEscreverSpec): string {
   return `${partes.join('\n')}\n`
 }
 
+/** `decisoesDoJean`: as decisões vêm da SPEC que o Jean escreveu (passagem), não da PO — ver o comentário dentro de `validarEntradaDaSpec`. */
+export type OpcoesDaValidacaoDaSpec = { decisoesDoJean?: boolean }
+
 /**
  * Valida a entrada INTEIRA e devolve todos os problemas juntos (a recusa em lote do `aprovar_spec`: cada volta custa uma regeração da
  * SPEC). Sem problema, devolve a entrada normalizada (ids em maiúsculas, textos aparados).
  */
-export function validarEntradaDaSpec(e: EntradaEscreverSpec, vocabularioDoPedido = ''): { ok: true; entrada: EntradaEscreverSpec; avisos: string[] } | { ok: false; problemas: string[] } {
+export function validarEntradaDaSpec(
+  e: EntradaEscreverSpec,
+  vocabularioDoPedido = '',
+  opcoes: OpcoesDaValidacaoDaSpec = {}
+): { ok: true; entrada: EntradaEscreverSpec; avisos: string[] } | { ok: false; problemas: string[] } {
   const T = TETOS_DA_SPEC_ESTRUTURADA
   const problemas: string[] = []
   const avisos: string[] = []
@@ -183,6 +224,9 @@ export function validarEntradaDaSpec(e: EntradaEscreverSpec, vocabularioDoPedido
   if (!dentro.length) problemas.push('dentro: diga o que a atividade muda (ao menos um item).')
   const decidi = lista('decidiSozinha', e.decidiSozinha).filter((d) => !ehNada(d))
   decidi.forEach((d, i) => {
+    // SPEC de passagem: a decisão é do JEAN, que escreveu a SPEC. A régua de estrutura existe para a PO não decidir o "como" que é da
+    // Arquiteta; o Jean decide o que quiser ("o aviso mora na camada de formatação"), e recusar isso mandaria a SPEC dele para a PO.
+    if (opcoes.decisoesDoJean) return
     const motivos = motivosDeEstrutura(d, vocabularioDoPedido)
     if (motivos.length) problemas.push(`decidiSozinha[${i}] fala de estrutura (${motivos.join('; ')}): a PO decide o que o usuário vê e faz; mova o como para perguntasParaArquiteta e deixe aqui o comportamento.`)
   })
@@ -287,8 +331,11 @@ export function escreverSpecEstruturada(ctx: ContextoDeAgentes, args: EntradaEsc
     // sem a máscara, segue com a entrada como veio: o valor só é trocado quando a máscara cabe no JSON
   }
   // O vocabulário do pedido (título e objetivo da atividade, que nasce do pedido do Jean): "campo" dito por ele não é estrutura vazada.
+  // SPEC de passagem: a ponte marcou (`ARQUIVO_DA_PASSAGEM`) que ESTA chamada grava a SPEC do Jean sem a PO.
+  const marcaDaPassagem = lerMarcaDaPassagem(a.pasta)
+  const daPassagem = marcaDaPassagem?.aguardando === true
   const v = validarEntradaDaSpec(entradaBruta, `${a.titulo}
-${a.objetivo}`)
+${a.objetivo}`, { decisoesDoJean: daPassagem })
   if (!v.ok) {
     return recusa(`SPEC NÃO gravada (nada mudou): ${v.problemas.length} problema(s) de uma vez, corrija todos e chame escrever_spec de novo.\n${v.problemas.map((p) => `- ${p}`).join('\n')}`)
   }
@@ -325,7 +372,14 @@ ${a.objetivo}`)
   } catch (err) {
     return recusa(`o SPEC.md foi gerado, mas o spec-proposta.json NÃO foi gravado: ${String(err)}. Chame escrever_spec de novo.`)
   }
-  ctx.emitir({ event: 'spec-escrita', ator: 'po', criterios: criterios.length, chars: md.length })
+  if (daPassagem && marcaDaPassagem) {
+    try {
+      gravarMarcaDaPassagem(a.pasta, { ...marcaDaPassagem, aguardando: false, specMdSha256: sha256(md) })
+    } catch (err) {
+      return recusa(`o SPEC.md foi gerado, mas a marca da passagem NÃO foi gravada: ${String(err)}. Chame escrever_spec de novo.`)
+    }
+  }
+  ctx.emitir({ event: 'spec-escrita', ator: 'po', criterios: criterios.length, chars: md.length, ...(daPassagem ? { porPassagem: true } : {}) })
   const ids = entrada.criterios.map((c) => `${c.id}: ${c.provaPor}`).join(', ')
   return {
     ok: true,
@@ -385,6 +439,9 @@ export function specEscritaPelaFerramenta(pasta: string, criteriosDoEstado: Read
   return { spec: l, aviso }
 }
 
+
+/** A linha do cartão da SPEC quando ela veio pronta do Jean (`/exec-spec`) e a plataforma a leu sem a PO: ele sabe que o texto é o dele. */
+export const LINHA_DA_SPEC_PRONTA_NO_CARTAO = 'A SPEC veio pronta do Jean (/exec-spec) e foi lida pela plataforma, sem a PO reescrever: o texto abaixo é o dele, só reorganizado nos campos do cartão.'
 
 /** `aprovar_spec`: até quantos itens no "o que li" — é para agrupar, não listar cada leitura (D3(a)). */
 export const MAXIMO_ITENS_DISCOVERY = 10
@@ -496,6 +553,16 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
       // Por quê (item da lista; a PO de 27/10 em "Arquivar tarefas" decidiu "arquivada vira um quarto estado da tarefa" depois de ler
       // `src/` por grep): decisão da PO é de comportamento; estrutura é da Arquiteta.
       const daPO = papelDaPerna().papel === 'po'
+      // 20/11 (SPEC de passagem): a SPEC chegou PRONTA do Jean (`/exec-spec`) e a plataforma a leu sem a PO. Das travas da PO abaixo, duas só
+      // existem para OBRIGAR a PO a fazer algo que aqui não houve e que não protege conteúdo, e ficam dispensadas enquanto a SPEC gravada for
+      // a da passagem, intacta (`specVeioPronta`: se a PO a regravar depois de uma devolução, valem todas):
+      //  - a estrutura nas "decisões": a PO não decide o "como" (é da Arquiteta); aqui as decisões são do Jean, que decide o que quiser;
+      //  - ter olhado a experiência (`ver_tela`/`chamar_api`/`ler_legado`): existe para a PO não afirmar do produto o que não viu; aqui quem
+      //    afirma é o Jean. Em troca o cartão diz, em "o que não consegui verificar", que a plataforma não olhou.
+      // Continuam valendo, porque protegem conteúdo: tetos e forma (já conferidos em `validarEntradaDaSpec`), regressão na tela, a experiência
+      // por escrito quando há critério de tela/API, a declaração de contrato (a procura de consumidores segue sendo da Arquiteta), os critérios
+      // numerados e o `provaPor` de todos. As outras travas (`criterios_prova`, `experiencia`) são checadas como sempre.
+      const veioPronta = daPO && specVeioPronta(a.pasta)
       // 15/11 (foco 1.1, M1b): spec.json vindo do `escrever_spec` é a FONTE — o gate confere por ele e não relê o SPEC.md por regex.
       // `aviso` não vazio = o SPEC.md (ou os critérios do estado) mudaram depois dele; o gate segue pelo JSON e avisa.
       const doEscrever = specEscritaPelaFerramenta(a.pasta, a.criterios ?? [])
@@ -509,9 +576,10 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
         }
         const vocabularioDoPedido = `${a.titulo}
 ${a.objetivo}`
-        const estrutura =
-          problemaDeEstruturaNasDecisoes(semNada(decisoes), undefined, vocabularioDoPedido) ??
-          (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`, vocabularioDoPedido))
+        const estrutura = veioPronta
+          ? null
+          : problemaDeEstruturaNasDecisoes(semNada(decisoes), undefined, vocabularioDoPedido) ??
+            (doEscrever ? null : problemaDeEstruturaNasDecisoes(decisoesDaSecaoDecidiSozinha(specMd), (n) => `item ${n} da seção "Decidi sozinha" do SPEC.md`, vocabularioDoPedido))
         if (estrutura) recusas.push(estrutura)
       }
       // Item 4 da reavaliação (2026-10-25): desenvolvimento num projeto com vários repositórios só leva a SPEC ao Jean
@@ -530,6 +598,7 @@ ${a.objetivo}`
         // 14/11 (ponto 6): o que a plataforma VIU a PO ler no legado (ler_legado) entra na lista sozinho — o Jean aprova sabendo se o
         // comportamento de hoje foi olhado, sem a PO precisar declarar.
         lido: [
+          ...(veioPronta ? [LINHA_DA_SPEC_PRONTA_NO_CARTAO] : []),
           ...semNada(discovery_lido),
           ...((a.leiturasDoLegado ?? []).filter((l) => l.ok).length
             ? [`legado lido pela plataforma (ler_legado): ${[...new Set((a.leiturasDoLegado ?? []).filter((l) => l.ok).flatMap((l) => l.rotas))].slice(0, 8).join(', ')}`]
@@ -580,7 +649,7 @@ ${a.objetivo}`
         // (a página 2 da GET /produtos "dá 422", desatualizado). Com critério de tela/API e nada olhado, recusa dizendo ONDE olhar; sem ficha
         // do navegador nem API conhecida, avisa.
         // 14/11 (ponto 6): o GET assinado no legado (`ler_legado`) também conta como olhar a experiência de hoje.
-        if (idsDeTelaOuApi.length && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0) + (a.experienciaOlhada?.lerLegado ?? 0))) {
+        if (idsDeTelaOuApi.length && !veioPronta && !((a.experienciaOlhada?.verTela ?? 0) + (a.experienciaOlhada?.chamarApi ?? 0) + (a.experienciaOlhada?.lerLegado ?? 0))) {
           const onde = ondeAPoOlhaAExperiencia()
           if (onde.urls.length || onde.apis.length) {
             recusas.push(
@@ -627,7 +696,7 @@ ${a.objetivo}`
         natureza: 'aprovacao',
         rotulo: 'Aprovação · SPEC',
         // 17/11 (noite): o escopo que cita arquivo fora do "escrita só em" de um repositório vai dito no cartão (ver `escopoForaDaEscrita`).
-        texto: [textoDaSpecNoGate(spec), avisoDoEscopoForaDaEscrita(escopoForaDaEscrita([...spec.dentro, ...(doEscrever?.spec.dentro ?? [])], opts.projeto.repositorios ?? [], existsSync, arquivosVersionadosComONome), 'jean')].filter(Boolean).join('\n\n'),
+        texto: [veioPronta ? `_${LINHA_DA_SPEC_PRONTA_NO_CARTAO}_` : '', textoDaSpecNoGate(spec), avisoDoEscopoForaDaEscrita(escopoForaDaEscrita([...spec.dentro, ...(doEscrever?.spec.dentro ?? [])], opts.projeto.repositorios ?? [], existsSync, arquivosVersionadosComONome), 'jean')].filter(Boolean).join('\n\n'),
         frase: fraseParaOJean,
         spec,
         ...conf.campos

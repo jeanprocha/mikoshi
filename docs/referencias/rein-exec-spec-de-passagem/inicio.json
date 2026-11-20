@@ -1,0 +1,10 @@
+{
+  "doc": "O ponto de partida da rodada `desde: inicio`: o commit de cada repositório, relido em 20/11 nos clones da VPS sem fetch (a referência nasceu em 15/11; o ponto de partida foi refeito porque a REIN passou a servir o sistema com a base no caminho, em 17/11, e limpou a `Ctrle/api/v1`, em 19 e 20/11, e o teste05 segue a versão de hoje). Ctrle7Api e Ctrle7Web: ponta da `homolog`; Ctrle7Mobile: HEAD da `homolog`; Ctrle: ponta da `6.6.0.1` do clone da VPS (o teste05 se atualiza sozinho a cada push nessa branch; a referência não mexe nela). A funcionalidade é sintética e nunca será feita de verdade: nenhum dos repositórios tem o campo `observacao` do cliente, e o `email_fiscal` (migration de 12/11) é o molde. `data`: o mundo da rodada termina aqui.",
+  "data": "2026-11-20T11:43:06Z",
+  "repositorios": {
+    "Ctrle7Api": "b493ffe52da4b0ffbea5c410ecfde2ad91e3e92c",
+    "Ctrle7Web": "9598d9840e66e4b364bdb690b8e98bc649bf6da7",
+    "Ctrle7Mobile": "c6f6f2e36e81bcef38e0168b8f8e684dc15caf90",
+    "Ctrle": "1380475c89acb826aeb6629ea4128ce9f0f9d562"
+  }
+}

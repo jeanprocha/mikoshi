@@ -66,7 +66,7 @@ function bundlar(entrada, nome) {
   return outfile
 }
 
-const { interpretarComando } = await import(
+const { interpretarComando, separarComandoExec } = await import(
   pathToFileURL(bundlar('src/main/comandosDeBarra.ts', 'comandos-de-barra')).href
 )
 
@@ -285,6 +285,22 @@ console.log('\n19. documento colado com várias linhas — quebras internas pres
     r?.documentoInline === '# Título\n\n## Fases\n\n1. **fase um**\n   - instrução: algo',
     `quebras internas preservadas, só as pontas cortadas, veio ${JSON.stringify(r?.documentoInline)}`
   )
+}
+
+console.log('\n20. separarComandoExec — o MESMO corte da primeira linha, para o pedido da web (a ponte não tem `ctx`, nem `modo`)')
+{
+  const c = separarComandoExec('/exec-spec REIN\n\n\nTítulo\nObjetivo\nalgo\n')
+  ok(c?.comando === 'exec-spec' && c.primeiraPalavraDepois === 'REIN', `comando e apelido, veio ${JSON.stringify(c)}`)
+  ok(c?.documento === 'Título\nObjetivo\nalgo', `documento = tudo depois da primeira linha, sem as pontas, veio ${JSON.stringify(c?.documento)}`)
+  ok(separarComandoExec('\n\n  /exec-spec rein\n# T')?.primeiraPalavraDepois === 'rein', 'linhas em branco antes do comando (colar costuma trazê-las) não impedem')
+  ok(separarComandoExec('/exec-spec rein\r\n# T\r\n## Objetivo\r\nx')?.documento === '# T\n## Objetivo\nx', 'CRLF vira LF')
+  ok(separarComandoExec('/EXEC-SPEC\n# T')?.comando === 'exec-spec' && separarComandoExec('/EXEC-SPEC\n# T')?.primeiraPalavraDepois === '', 'case-insensitive, sem apelido')
+  ok(separarComandoExec('/exec-plan rein\n# T')?.comando === 'exec-plan', '/exec-plan também é reconhecido por padrão...')
+  ok(separarComandoExec('/exec-plan rein\n# T', ['exec-spec']) === null, '...e some quando o chamador só quer /exec-spec (a passagem não toca no /exec-plan)')
+  ok(separarComandoExec('/exec-specs rein\n# T') === null, '"/exec-specs" não é o comando')
+  ok(separarComandoExec('Quero um /exec-spec depois\n# T') === null && separarComandoExec('') === null, 'pedido comum (o comando não é a primeira linha) e vazio dão null')
+  const igual = interpretarComando('/exec-spec dkt  \n\n# Título\n\n## Fases', ctx({ apelidos: ['dkt'] }))
+  ok(igual?.documentoInline === separarComandoExec('/exec-spec dkt  \n\n# Título\n\n## Fases')?.documento, 'o app desktop (interpretarComando) e a ponte cortam o documento do mesmo jeito')
 }
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
