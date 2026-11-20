@@ -1090,9 +1090,13 @@ try {
           ok('devolvido: nenhuma base mudou', naBase(L.lab, 'api') === antes.api && naBase(L.lab, 'web') === antes.web)
 
           L.R.responder = () => ({ texto: 'pode mergear', aprovado: true })
-          const feito = await L.chamar('concluir_atividade', CONCLUIR)
+          // Lidos ANTES do concluir: depois do merge a branch da atividade sai do clone (19/11).
           const shaApi = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api'))
           const shaWeb = L.g(['rev-parse', 'feat/merge'], join(L.proj, 'web'))
+          const feito = await L.chamar('concluir_atividade', CONCLUIR)
+          // 19/11 (task 22517 da REIN): o clone da VPS não guarda a branch que o merge levou à base, nem a referência origin/ dela.
+          const refsDaBranch = (r) => L.g(['for-each-ref', '--format=%(refname)', 'refs/heads/feat/merge', 'refs/remotes/origin/feat/merge'], join(L.proj, r))
+          ok('(19/11) aprovado: a branch feat/merge saiu dos clones da api e do web, e a resposta diz', refsDaBranch('api') === '' && refsDaBranch('web') === '' && feito.includes('api: branch `feat/merge` apagada do clone') && feito.includes('web: branch `feat/merge` apagada do clone'), `${refsDaBranch('api')} | ${refsDaBranch('web')} | ${feito.slice(-600)}`)
           ok('aprovado: a homolog da api no remoto é a ponta da branch', naBase(L.lab, 'api') === shaApi, feito.slice(0, 400))
           ok('aprovado: a homolog do web também', naBase(L.lab, 'web') === shaWeb)
           ok('aprovado: o só leitura não mudou', naBase(L.lab, 'ref') === antes.ref)
@@ -1215,7 +1219,7 @@ try {
               const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
               ok('agente de documentação, "nada": evento com o porquê e sem escrita', ev?.nada === 'a atividade não muda contrato' && ev.escritos.length === 0 && ev.commit === null && ev.falha === null, JSON.stringify(ev))
               ok('agente de documentação, "nada": o cartão do merge sai como antes (sem aviso)', !!gate && !gate.texto.includes('Documentação da base da verdade pendente') && !gate.texto.includes('**Base da verdade:**'), gate?.texto.slice(0, 600))
-              ok('agente de documentação, "nada": a resposta diz que não há o que mudar, e nenhum commit de docs na branch', r.includes('nada a mudar') && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), r.slice(0, 500))
+              ok('agente de documentação, "nada": a resposta diz que não há o que mudar, e nenhum commit de docs na branch', r.includes('nada a mudar') && !L.g(['log', '--format=%s', 'homolog'], join(L.proj, 'api')).includes('docs: base da verdade'), r.slice(0, 500))
             } finally {
               L.limpar()
             }
@@ -1225,10 +1229,10 @@ try {
             try {
               const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
               ok('agente de documentação, com item: evento com o escrito e o commit', ev?.escritos?.join() === 'docs/produto/vencidas.md' && !!ev.commit && ev.falha === null, JSON.stringify(ev))
-              const msgs = L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api'))
+              const msgs = L.g(['log', '--format=%s', 'homolog'], join(L.proj, 'api'))
               ok('agente de documentação, com item: commit "docs: base da verdade — <título>" na branch da atividade, só do documento', msgs.includes('docs: base da verdade — Merge') && L.g(['show', '--name-only', '--format=', ev?.commit ?? 'HEAD'], join(L.proj, 'api')) === 'docs/produto/vencidas.md', msgs)
               ok('agente de documentação, com item: o documento aparece no bloco "Base da verdade" do cartão', !!gate?.texto.includes('**Base da verdade:** este merge muda um documento') && gate.texto.includes('`api/docs/produto/vencidas.md`'), gate?.texto.slice(0, 900))
-              ok('agente de documentação, com item: o commit entrou no merge (a homolog do remoto é a ponta da branch)', naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api')) && r.includes('o agente de documentação escreveu'), r.slice(0, 600))
+              ok('agente de documentação, com item: o commit entrou no merge (a homolog do remoto é a ponta da branch)', naBase(L.lab, 'api') === L.g(['rev-parse', 'homolog'], join(L.proj, 'api')) && r.includes('o agente de documentação escreveu'), r.slice(0, 600))
             } finally {
               L.limpar()
             }
@@ -1309,7 +1313,7 @@ try {
             try {
               const ev = eventos.find((e) => e.event === 'documentacao-da-verdade')
               const web = join(L.proj, 'web')
-              ok('baseDaVerdade na declaração: o repositório sem docs/README.md é o escolhido, e o commit do documento fica nele', !!ev?.commit && L.g(['show', '--name-only', '--format=', ev.commit], web) === 'docs/produto/vencidas.md' && !L.g(['log', '--format=%s', 'feat/merge'], join(L.proj, 'api')).includes('docs: base da verdade'), JSON.stringify(ev))
+              ok('baseDaVerdade na declaração: o repositório sem docs/README.md é o escolhido, e o commit do documento fica nele', !!ev?.commit && L.g(['show', '--name-only', '--format=', ev.commit], web) === 'docs/produto/vencidas.md' && !L.g(['log', '--format=%s', 'homolog'], join(L.proj, 'api')).includes('docs: base da verdade'), JSON.stringify(ev))
             } finally {
               L.limpar()
             }
@@ -1692,10 +1696,11 @@ try {
           await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
           await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'] })
           await chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README mudou, visto no git log do projeto', achados: 'nada' })
+          // Lido ANTES do concluir: depois do merge a branch da atividade sai do clone (19/11).
+          const sha = g(['rev-parse', 'feat/unica'], proj)
           const r = await chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/unica' })
           const gate = perguntas.find((p) => p.tipo === 'gate-merge')
           ok('pasta única no Azure: o Jean é perguntado sobre o merge', gate?.repositorios?.length === 1 && gate.repositorios[0].nome === 'app' && gate.repositorios[0].base === 'homolog', r.slice(0, 400))
-          const sha = g(['rev-parse', 'feat/unica'], proj)
           ok('pasta única no Azure: a homolog do remoto é a ponta da branch', execFileSync('git', ['--git-dir', bare, 'rev-parse', 'refs/heads/homolog'], { stdio: 'pipe' }).toString().trim() === sha)
         } finally {
           rmSync(lab, { recursive: true, force: true })
@@ -1860,9 +1865,10 @@ try {
           const L = await ctrle({ teste05: true })
           try {
             const antes = baseDoWeb(L)
+            // Lido ANTES do concluir: depois do merge a branch da atividade sai do clone (19/11).
+            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
             const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
             const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
-            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
             ok('merge pela plataforma (ff): o gate-merge lista o web com o commit', JSON.stringify(gate?.repositorios?.map((r) => r.nome)) === '["web"]' && gate?.repositorios?.[0]?.commits?.length === 1, JSON.stringify(gate?.repositorios))
             ok('merge pela plataforma (ff): o cartão diz que o merge é da plataforma e lista os arquivos', !!gate?.texto.includes('merge feito pela plataforma') && !!gate?.texto.includes('Arquivos que a branch muda (1): `api/v1/clientes.php`'), gate?.texto.slice(0, 700))
             ok('merge pela plataforma (ff): o cartão não fala em base da verdade (o Ctrle não tem as nossas duas bases)', !gate?.texto.includes('Base da verdade'))
@@ -1891,9 +1897,10 @@ try {
           const L = await ctrle()
           try {
             const doutros = equipeEmpurra(L, 'outra-equipe.txt', 'mudança da equipe do Ctrle\n')
+            // Lido ANTES do concluir: depois do merge a branch da atividade sai do clone (19/11).
+            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
             const fim = await L.chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/clientes no web' })
             const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
-            const sha = L.g(['rev-parse', 'feat/clientes'], join(L.proj, 'web'))
             const pais = noPaiDoRemoto(L)
             ok('merge pela plataforma (base andou): o cartão diz merge commit e quantos commits a base tem a mais', !!gate?.texto.includes('merge commit: a base tem 1 commit(s) que a branch não tem'), gate?.texto.slice(0, 600))
             ok('merge pela plataforma (base andou): a homolog é um merge de dois pais — a base da equipe e a branch', pais.length === 2 && pais[0] === doutros && pais[1] === sha, JSON.stringify({ pais, doutros, sha }))
@@ -2144,8 +2151,10 @@ try {
           ok('imagem do teste ausente: o erro diz que é o teste do repositório que precisa dela', r2.includes('A imagem `ctrle7-php85-test:latest` não existe nesta máquina (o teste de api precisa dela)') && r2.includes('~/mikoshi-ponte/Dockerfile.php85-test e repita o merge'), r2.slice(0, 500))
           ok('imagem do teste ausente: a do hook, que agora existe, não é citada', !r2.includes('ctrle7-php85-test-git:latest'), r2.slice(0, 500))
           existentes.add('ctrle7-php85-test:latest')
+          // Lido ANTES do concluir: depois do merge a branch da atividade pode sair do clone (19/11).
+          const pontaApi = L.g(['rev-parse', 'feat/merge'], api)
           const r3 = await L.chamar('concluir_atividade', CONCLUIR)
-          ok('todas as imagens existem: o merge acontece', naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], api) && existsSync(join(L.lab, 'backlog')), r3.slice(0, 500))
+          ok('todas as imagens existem: o merge acontece', naBase(L.lab, 'api') === pontaApi && existsSync(join(L.lab, 'backlog')), r3.slice(0, 500))
         } finally {
           L.limpar()
         }
@@ -2176,7 +2185,7 @@ try {
           await preparar(L)
           await fasesOk(L)
           await L.chamar('concluir_atividade', CONCLUIR)
-          ok('sem imagem no teste nem nos hooks: o docker nem é consultado e o merge acontece', consultas === 0 && naBase(L.lab, 'api') === L.g(['rev-parse', 'feat/merge'], join(L.proj, 'api')))
+          ok('sem imagem no teste nem nos hooks: o docker nem é consultado e o merge acontece', consultas === 0 && naBase(L.lab, 'api') === L.g(['rev-parse', 'homolog'], join(L.proj, 'api')))
         } finally {
           L.limpar()
         }
@@ -2495,12 +2504,13 @@ try {
           L.R.responder = () => ({ texto: 'pode mergear', aprovado: true })
           // 25/10, item 16: o clone só leitura que ficou numa branch (o Ctrle7Mobile em `docs/migracao-final`) também volta ao concluir.
           L.g(['checkout', '-q', '-b', 'docs/migracao-final'], join(L.proj, 'ref'))
+          // Lido ANTES do concluir: depois do merge a branch da atividade sai do clone (19/11).
+          const pontaWeb = L.g(['rev-parse', 'feat/merge-partir'], web(L))
           const feito = await L.chamar('concluir_atividade', CONCLUIR)
           ok('concluir: o clone só leitura fora da base volta à homolog, e a resposta traz o bloco dos clones', L.branch('ref') === 'homolog' && feito.includes('**Clones depois de concluir:**') && feito.includes('ref: de volta à `homolog` (estava em `docs/migracao-final`)'), feito.slice(-900))
           const gate = L.perguntas.find((p) => p.tipo === 'gate-merge')
           const doWeb = gate?.repositorios?.find((r) => r.nome === 'web')
           ok('merge: o cartão do web é branch → homolog (a base de sempre), com o commit da anterior e o da atividade', doWeb?.base === 'homolog' && doWeb?.commits.length === 2 && doWeb.commits.some((c) => c.assunto === 'da anterior'), JSON.stringify(doWeb))
-          const pontaWeb = L.g(['rev-parse', 'feat/merge-partir'], web(L))
           ok('merge: a homolog do web no remoto é a ponta da branch, que descende da ref de origem', naBase(L, 'web') === pontaWeb && ancestral(L, 'web', sha, pontaWeb), feito.slice(0, 400))
           ok('merge: a branch de origem continua no remoto, intocada', noRemoto(L, 'web', 'mikoshi/anterior') && L.g(['--git-dir', join(L.lab, 'remotos', 'web.git'), 'rev-parse', 'mikoshi/anterior'], L.lab) === sha)
           ok('merge: o clone volta para a homolog', L.branch('web') === 'homolog' && L.branch('api') === 'homolog')

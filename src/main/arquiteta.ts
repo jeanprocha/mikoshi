@@ -7510,6 +7510,40 @@ type PublicacaoDepoisDoMerge = { repositorio: string; base: string; sha: string;
  * 19/11 (task 22517 da REIN): o nome de branch que a plataforma apaga depois do merge — o da atividade, nunca a base. Só o
  * formato que a própria plataforma cria (letras, números, `.`, `_`, `-`, `/`), para o nome entrar no comando sem aspas.
  */
+/**
+ * 19/11 (task 22517 da REIN): o merge já tira a branch da atividade do origin e do clone do ambiente, mas o clone do projeto na
+ * VPS ficava com ela — 96 branches locais na Ctrle7Api, 78 na Ctrle7Web. Roda só no concluir, para os repositórios que o merge
+ * acabou de levar à base, DEPOIS de `devolverClonesABase` (o clone já está na base). O cancelar não chama isto: as branches de
+ * uma rodada de teste são a referência dela (G30). A branch sai só se o commit dela já está em `origin/<base>`, se o clone não
+ * está nela e se nenhum worktree a usa; sai também `origin/<branch>`, que o fetch sem --prune deixaria. Nunca bloqueia.
+ */
+export function apagarBranchesMergeadasDosClones(mergeados: readonly { nome: string; pasta: string; branch: string; base: string }[]): string[] {
+  const linhas: string[] = []
+  for (const m of mergeados) {
+    const b = branchQueSaiDepoisDoMerge(m.branch, m.base)
+    if (!b || !git(m.pasta, ['rev-parse', '-q', '--verify', `refs/heads/${b}`]).ok) continue
+    const atual = git(m.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    const worktrees = git(m.pasta, ['worktree', 'list', '--porcelain'])
+    const usada = !atual.ok || atual.saida === b || !worktrees.ok || worktrees.saida.split('\n').some((l) => l.trim() === `branch refs/heads/${b}`)
+    if (usada) {
+      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (o clone ou um worktree está nela)`)
+      continue
+    }
+    if (!git(m.pasta, ['merge-base', '--is-ancestor', `refs/heads/${b}`, `origin/${m.base}`]).ok) {
+      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (tem commit que não está em \`origin/${m.base}\`)`)
+      continue
+    }
+    const apaga = git(m.pasta, ['update-ref', '-d', `refs/heads/${b}`])
+    if (!apaga.ok) {
+      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (${apaga.saida.split('\n')[0] || 'erro do git'})`)
+      continue
+    }
+    if (git(m.pasta, ['rev-parse', '-q', '--verify', `refs/remotes/origin/${b}`]).ok) git(m.pasta, ['update-ref', '-d', `refs/remotes/origin/${b}`])
+    linhas.push(`- ${m.nome}: branch \`${b}\` apagada do clone`)
+  }
+  return linhas
+}
+
 function branchQueSaiDepoisDoMerge(branch: string | undefined, base: string): string | null {
   if (!branch || branch === base || !/^[A-Za-z0-9._/-]+$/.test(branch) || branch.startsWith('-')) return null
   return branch
@@ -8099,7 +8133,7 @@ async function mergeComOkDoJean(
   suiteVermelhaAceita?: string,
   paraDocumentar?: string,
   conferencia?: string
-): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[]; publicarNaHomologacao?: PublicacaoDaHomologacao[] } | { ok: false; mensagem: string }> {
+): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[]; publicarNaHomologacao?: PublicacaoDaHomologacao[]; mergeados?: { nome: string; pasta: string; branch: string; base: string }[] } | { ok: false; mensagem: string }> {
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {
@@ -8378,7 +8412,8 @@ async function mergeComOkDoJean(
     bloco: `\n\n**Merge** (ok do Jean${resposta.texto.trim() ? `: "${truncarNaFrase(resposta.texto.trim(), 200)}"` : ''}):\n${linhas.join('\n')}${notaFora}\n${aPublicarNaHomologacao.length ? 'A publicação na homologação a partir da base é feita pela plataforma logo depois do merge (o resultado vem abaixo).' : 'A publicação a partir da base (deploy) não é feita pela ponte — é do Jean.'}${semAmbiente.join('')}`,
     linha: `merge em ${Object.keys(merge.feitos).join(', ')}`,
     ...(publicarDepois.length ? { publicarDepois } : {}),
-    ...(aPublicarNaHomologacao.length ? { publicarNaHomologacao: aPublicarNaHomologacao } : {})
+    ...(aPublicarNaHomologacao.length ? { publicarNaHomologacao: aPublicarNaHomologacao } : {}),
+    mergeados: plano.alvos.filter((x) => merge.feitos[x.nome]).map((x) => ({ nome: x.nome, pasta: x.pasta, branch: x.branch, base: x.base }))
   }
 }
 
@@ -15060,6 +15095,8 @@ ${resp.resultado}`
           // O relato da volta à base vai também na resposta (25/10): era só um aviso solto, e a Arquiteta não sabia que o clone
           // sujo ficou onde estava.
           const devolvidos = a ? devolverClonesABase(opts, a) : []
+          // 19/11: a branch que o merge levou à base sai também do clone da VPS (só no concluir; o cancelar guarda as branches).
+          devolvidos.push(...apagarBranchesMergeadasDosClones((producaoVerificada as { mergeados?: { nome: string; pasta: string; branch: string; base: string }[] }).mergeados ?? []))
           if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
           const blocoClones = devolvidos.length ? `\n\n**Clones depois de concluir:**\n${devolvidos.join('\n')}` : ''
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
