@@ -342,6 +342,11 @@ const FERRAMENTAS_DE_FECHAMENTO = ['concluir_atividade', 'cancelar_atividade']
  *  - FIM: o `aviso` `concluida`/`cancelada` com `atividade.slug === slug` (ou o `atividade-respondida` da recebida
  *    fechada sem trabalho), estendido até o `ferramenta-resultado` da própria ferramenta de fechamento. Log sem
  *    `aviso` cai no `ferramenta-inicio` de `concluir_atividade`/`cancelar_atividade` (atribuído à atividade corrente).
+ *    Rodada de teste não emite `aviso` `concluida`: o que fecha é o `aviso` `rodada-de-teste` com `atividade.slug === slug`, que também é fim
+ *    explícito. No caminho sem aviso, o fim vai até o `ferramenta-resultado` de MESMO `toolUseId` do início da ferramenta de fechamento,
+ *    sem desistir nos `ferramenta-inicio` de dentro: a conclusão roda o agente de documentação, o merge de ensaio e o cartão do merge POR
+ *    DENTRO, e na rodada 14 (20/11) o recorte parava no início dela e o juiz não via o fechamento. Não atravessa o começo de OUTRA
+ *    atividade. Sem `toolUseId`, vale o de antes (para no primeiro `ferramenta-inicio` seguinte).
  *
  * Sem `slug`, ou sem nenhum evento dela no jsonl (log antigo, teste seco): devolve tudo, como antes. Pura.
  */
@@ -358,18 +363,25 @@ export function recortarEventosDaAtividade(eventos, slug) {
       if (inicio < 0 && corrente === slug && e.resumo.estado !== 'registrada') inicio = i
     } else if (e?.event === 'aviso' && (e.tipo === 'concluida' || e.tipo === 'cancelada') && typeof e.atividade?.slug === 'string') {
       fins.push({ i, slug: e.atividade.slug, explicito: true })
+    } else if (e?.event === 'aviso' && e.tipo === 'rodada-de-teste' && typeof e.atividade?.slug === 'string') {
+      fins.push({ i, slug: e.atividade.slug, explicito: true })
     } else if (e?.event === 'atividade-respondida' && typeof e.slug === 'string') {
       fins.push({ i, slug: e.slug, explicito: true })
     } else if (e?.event === 'ferramenta-inicio' && FERRAMENTAS_DE_FECHAMENTO.includes(curto(e)) && corrente) {
-      fins.push({ i, slug: corrente, explicito: false })
+      fins.push({ i, slug: corrente, explicito: false, toolUseId: typeof e.toolUseId === 'string' ? e.toolUseId : null })
     }
   }
   if (inicio < 0) return eventos
 
   // O resultado da ferramenta de fechamento vem logo depois do aviso (ou, no log sem aviso, do início): o fim vai até ele.
-  const ate = (i) => {
+  const ate = (i, toolUseId = null, slugDoFim = null) => {
     for (let j = i + 1; j < eventos.length; j++) {
       const e = eventos[j]
+      if (toolUseId) {
+        if (e?.event === 'ferramenta-resultado' && e.toolUseId === toolUseId) return j
+        if (e?.event === 'atividade' && typeof e.resumo?.slug === 'string' && e.resumo.slug !== slugDoFim) break
+        continue
+      }
       if (e?.event === 'ferramenta-inicio') break
       if (e?.event === 'ferramenta-resultado' && FERRAMENTAS_DE_FECHAMENTO.includes(curto(e))) return j
     }
@@ -379,11 +391,11 @@ export function recortarEventosDaAtividade(eventos, slug) {
   // Fim desta atividade: o último aviso explícito dela; sem ele, o último fechamento visto na ferramenta.
   const deste = fins.filter((f) => f.slug === slug && f.i >= inicio)
   const marca = [...deste].reverse().find((f) => f.explicito) ?? deste.at(-1)
-  const fim = marca ? ate(marca.i) : eventos.length - 1
+  const fim = marca ? ate(marca.i, marca.toolUseId, marca.slug) : eventos.length - 1
 
   // Começo: logo depois do último fechamento de OUTRA atividade que antecede o começo desta.
   const anteriores = fins.filter((f) => f.slug !== slug && f.i < inicio)
-  const inicioDoRecorte = anteriores.length ? Math.min(ate(anteriores.at(-1).i) + 1, inicio) : 0
+  const inicioDoRecorte = anteriores.length ? Math.min(ate(anteriores.at(-1).i, anteriores.at(-1).toolUseId, anteriores.at(-1).slug) + 1, inicio) : 0
   return eventos.slice(inicioDoRecorte, fim + 1)
 }
 
@@ -392,7 +404,7 @@ export function recortarEventosDaAtividade(eventos, slug) {
  * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
  * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
  */
-export const VERSAO_DO_RESUMO = 5
+export const VERSAO_DO_RESUMO = 6
 
 /**
  * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
@@ -632,6 +644,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   const textos = []
   const perguntasAbertas = new Map()
   const perguntas = []
+  const fechamento = []
   const fasesPorNumero = new Map()
   // G.25 §13 rodada 4g item 7 — chaveado por `toolUseId`: é o mesmo
   // `revisar_mudanca` que abriu (`ferramenta-inicio`) e fechou
@@ -731,6 +744,8 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       // Unidade explícita (rodada 14, 20/11): `tamanho=127` solto foi lido pelo juiz como 127 minutos.
       textos.push(`tipo=${e.tipo ?? 'executor'} caracteres=${e.texto.length}`)
     }
+    const linhaDoFechamento = linhaDeFechamento(e)
+    if (linhaDoFechamento) fechamento.push(linhaDoFechamento)
     if (e.event === 'pergunta' && typeof e.id === 'string') {
       perguntasAbertas.set(e.id, { tipo: e.tipo ?? '?', em: e._t })
     }
@@ -815,6 +830,10 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `TEXTOS (${textos.length}, só tipo+tamanho em caracteres — tipo=executor é texto do canal do executor de fase, que por desenho nunca é classificado; não é narração nem silêncio da Arquiteta, ver dimensão (c)):`,
     ...limitar(textos),
     '',
+    // Só aparece com evento de fechamento no recorte: o resumo de sempre fica idêntico no caso comum.
+    ...(fechamento.length
+      ? [`FECHAMENTO (${fechamento.length}, eventos da plataforma, não do agente):`, ...limitar(fechamento), '']
+      : []),
     `PERGUNTAS AO JEAN (${perguntas.length}, só tipo+tempo de resposta):`,
     ...limitar(perguntas),
     '',
@@ -844,6 +863,42 @@ export function montarResumoCompacto(eventos, atividadeJson) {
         ]
       : [])
   ].join('\n')
+}
+
+/**
+ * A linha da seção FECHAMENTO para um evento que a PLATAFORMA emite na conclusão (documentação, derrubada do ambiente, merge e publicação
+ * de ensaio, documentador de fundo). Só metadado: contagens, flags e nomes de arquivo/repositório. O `resumo` livre do `ambiente-derrubado`
+ * e o `motivo` dos outros NÃO entram (texto livre não vai ao modelo). `null` para qualquer outro evento. Pura.
+ */
+function linhaDeFechamento(e) {
+  const n = (v) => (Array.isArray(v) ? v.length : 0)
+  const sn = (v) => (v ? 'sim' : 'não')
+  switch (e?.event) {
+    case 'documentacao-da-verdade': {
+      const caminhos = (Array.isArray(e.escritos) ? e.escritos : []).slice(0, 5).map((c) => String(c).slice(0, 80))
+      return (
+        `documentacao-da-verdade: escritos=${n(e.escritos)} itens=${n(e.itens)} commit=${sn(e.commit)} falha=${sn(e.falha)} ` +
+        `naoEscritos=${n(e.naoEscritos)} foraDaSpec=${n(e.foraDaSpec)} prometidoNaoEscrito=${n(e.prometidoNaoEscrito)}` +
+        (caminhos.length ? ` caminhos=${caminhos.join(', ')}` : '')
+      )
+    }
+    case 'documentacao-feita':
+      return `documentacao-feita: arquivos=${n(e.arquivos)}`
+    case 'ambiente-derrubado':
+      return `ambiente-derrubado: limpo=${e.limpo === true}`
+    case 'merge-de-ensaio':
+      return `merge-de-ensaio: ok=${e.ok === true} repositorios=${n(e.repositorios)}`
+    case 'publicacao-de-ensaio':
+      return `publicacao-de-ensaio: ok=${e.ok === true} rodaram=${Number(e.rodaram) || 0} simulados=${Number(e.simulados) || 0} falharam=${Number(e.falharam) || 0}`
+    case 'publicacao-depois-do-merge':
+      return `publicacao-depois-do-merge: ok=${e.ok === true} repositorios=${n(e.repositorios)}`
+    case 'documentador-de-ensaio': {
+      const repos = (Array.isArray(e.repositorios) ? e.repositorios : []).slice(0, 8).map((r) => `${String(r?.nome ?? '?').slice(0, 40)}=${String(r?.estado ?? '?').slice(0, 30)}`)
+      return `documentador-de-ensaio: rodou=${e.rodou === true} tetoEstourado=${e.tetoEstourado === true}${repos.length ? ` ${repos.join(', ')}` : ''}`
+    }
+    default:
+      return null
+  }
 }
 
 /**
@@ -945,7 +1000,8 @@ const PEDIDO_POR_AGENTE =
   '{"notas":{"po":n,"arquiteta":n,"techlead":n,"qa":n,"fechamento":n},"naoCumpridos":["TL-2"],"naoVerificaveis":["PO-3"],"resumo":"até 300 caracteres"}\n' +
   'Regras do gabarito: só ponha em naoCumpridos o id que o resumo MOSTRA ter falhado (a chamada obrigatória que não aparece, ' +
   'o teto estourado, a fase que repetiu); o que o resumo não permite conferir (conteúdo de SPEC, de prompt, de diff) vai em ' +
-  'naoVerificaveis, nunca em naoCumpridos. Use só ids que existem no gabarito. Os itens "Mede:" são métricas, não ids.'
+  'naoVerificaveis, nunca em naoCumpridos. Item de gabarito sobre documentação, cartão do merge ou derrubada do ambiente se ' +
+  'confere na seção FECHAMENTO e em PERGUNTAS AO JEAN; a ausência do evento no resumo é "não verificável", nunca "não cumprido". Use só ids que existem no gabarito. Os itens "Mede:" são métricas, não ids.'
 
 /**
  * Só entra no prompt de atividade de RODADA DE TESTE (`atividade.json.teste`). Rodada 14 (20/11): o juiz descontou "tentativa de merge

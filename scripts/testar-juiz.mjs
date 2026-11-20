@@ -1397,7 +1397,95 @@ await verificar('resumo: nenhum número de tamanho sem unidade (tamanho= virou c
   }
   const p = montarPrompt('resumo qualquer')
   assert(/Tempo, custo e contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE/.test(p) && /não é tempo da atividade nem contagem/.test(p), 'faltou a frase dos números')
-  assert(VERSAO_DO_RESUMO === 5, `o formato do resumo mudou: a versão deveria ser 5, é ${VERSAO_DO_RESUMO}`)
+  assert(VERSAO_DO_RESUMO === 6, `o formato do resumo mudou: a versão deveria ser 6, é ${VERSAO_DO_RESUMO}`)
+})
+
+// Rodada 14 (20/11): o recorte parava no `ferramenta-inicio` do concluir_atividade e o juiz não via o fechamento (documentação, cartão do
+// merge, derrubada do ambiente). Fixture genérica com a forma do registro: tudo isso acontece DENTRO da conclusão.
+const DENTRO_DA_CONCLUSAO = [
+  { event: 'documentacao-feita', id: 'd-1', arquivos: ['docs/x.md'], mudados: ['Repo/docs/x.md'], em: em(20) },
+  {
+    event: 'documentacao-da-verdade',
+    slug: 'r-1',
+    itens: ['docs/x.md', 'docs/y.md'],
+    escritos: ['docs/x.md', ...Array.from({ length: 6 }, (_, i) => `docs/${'p'.repeat(100)}${i}.md`)],
+    commit: 'a'.repeat(40),
+    falha: null,
+    naoEscritos: [],
+    foraDaSpec: [],
+    prometidoNaoEscrito: [],
+    em: em(21)
+  },
+  { event: 'pergunta', id: 'm1', tipo: 'gate-merge', texto: 'merge?', em: em(22) },
+  { event: 'resposta', id: 'm1', tipo: 'gate-merge', aprovado: false, respondidoPor: 'duble', texto: 'rodada de teste: sem merge', em: em(23) },
+  { event: 'ambiente-derrubado', limpo: true, resumo: 'SEGREDO-LIVRE texto livre do ambiente', em: em(24) },
+  { event: 'ferramenta-inicio', toolUseId: 'aninhado', nome: 'mcp__documentador__ler', em: em(25) },
+  { event: 'ferramenta-resultado', toolUseId: 'rc', nome: 'mcp__arquiteta__concluir_atividade', ok: true, ms: 10, em: em(26) },
+  { event: 'merge-de-ensaio', repositorios: [{ nome: 'a' }, { nome: 'b' }], ok: true, ms: 5, em: em(27) },
+  { event: 'publicacao-de-ensaio', ambiente: 'homologacao', passos: 19, rodaram: 18, simulados: 5, falharam: 0, conferencias: 4, ok: true, ms: 5, em: em(28) },
+  { event: 'documentador-de-ensaio', repositorios: [{ nome: 'repo-a', estado: 'escrito' }], tetoEstourado: false, rodou: true, ms: 5, em: em(29) }
+]
+const RODADA_SEM_AVISO_FINAL = [
+  atv('r-1', 'spec', 0),
+  ini('t1', 'executar_fase', 1),
+  res('t1', 'executar_fase', 2),
+  { event: 'ferramenta-inicio', toolUseId: 'rc', nome: 'mcp__arquiteta__concluir_atividade', input: {}, em: em(19) },
+  ...DENTRO_DA_CONCLUSAO
+]
+const COM_AVISO_DA_RODADA = [
+  ...RODADA_SEM_AVISO_FINAL,
+  aviso('rodada-de-teste', 'r-1', 40),
+  { event: 'turno-fim', sessionId: 's1', custoUsd: 1, resultado: 'ok', em: em(41) }
+]
+
+await verificar('recortarEventosDaAtividade: o aviso rodada-de-teste é o fim explícito e o recorte leva o que aconteceu dentro da conclusão', () => {
+  const r = recortarEventosDaAtividade(COM_AVISO_DA_RODADA, 'r-1')
+  assert(r.at(-1).event === 'aviso' && r.at(-1).tipo === 'rodada-de-teste', `terminou em ${r.at(-1).event}`)
+  assert(r.some((e) => e.event === 'pergunta' && e.tipo === 'gate-merge') && r.some((e) => e.event === 'documentacao-da-verdade') && r.some((e) => e.event === 'merge-de-ensaio'), 'faltou evento de dentro da conclusão')
+  assert(!r.some((e) => e.event === 'turno-fim'), 'o turno-fim é depois do fim')
+  assert(recortarEventosDaAtividade(COM_AVISO_DA_RODADA, 'outra') === COM_AVISO_DA_RODADA, 'slug desconhecido segue devolvendo tudo')
+})
+
+await verificar('recortarEventosDaAtividade: sem aviso, com toolUseId, o fim vai até o resultado da conclusão atravessando ferramentas aninhadas; sem toolUseId é o de antes', () => {
+  const r = recortarEventosDaAtividade(RODADA_SEM_AVISO_FINAL, 'r-1')
+  assert(r.at(-1).event === 'ferramenta-resultado' && r.at(-1).toolUseId === 'rc', `terminou em ${r.at(-1).event}`)
+  assert(r.some((e) => e.event === 'pergunta' && e.tipo === 'gate-merge') && !r.some((e) => e.event === 'merge-de-ensaio'), 'leva o cartão do merge e para no resultado')
+  const semId = RODADA_SEM_AVISO_FINAL.map((e) => (e.toolUseId === 'rc' ? { ...e, toolUseId: undefined } : e))
+  const r2 = recortarEventosDaAtividade(semId, 'r-1')
+  assert(r2.at(-1).event === 'ferramenta-inicio' && r2.at(-1).nome.endsWith('concluir_atividade'), 'sem toolUseId: o fim continua no início da conclusão')
+})
+
+await verificar('recortarEventosDaAtividade: a extensão até o resultado não atravessa o começo de OUTRA atividade', () => {
+  const log = [atv('r-1', 'spec', 0), ini('rc', 'concluir_atividade', 1), ini('n1', 'ler', 2), atv('s-2', 'spec', 3), ini('n2', 'registrar_atividade', 4), res('rc', 'concluir_atividade', 5)]
+  const r = recortarEventosDaAtividade(log, 'r-1')
+  assert(!r.some((e) => e.event === 'atividade' && e.resumo.slug === 's-2'), 'atravessou a outra atividade')
+})
+
+await verificar('resumo: a seção FECHAMENTO traz as linhas certas, só metadado, e não sai sem esses eventos', () => {
+  const recorte = recortarEventosDaAtividade(COM_AVISO_DA_RODADA, 'r-1')
+  const resumo = montarResumoCompacto(recorte, ATIVIDADE_JSON)
+  assert(/FECHAMENTO \(\d+, eventos da plataforma, não do agente\):/.test(resumo), 'faltou o título da seção')
+  assert(resumo.includes('documentacao-da-verdade: escritos=7 itens=2 commit=sim falha=não naoEscritos=0 foraDaSpec=0 prometidoNaoEscrito=0 caminhos=docs/x.md'), `linha da verdade:\n${resumo}`)
+  assert(!resumo.includes('p'.repeat(81)), 'caminho tem de ser cortado em 80 caracteres')
+  assert(resumo.split('caminhos=')[1].split('\n')[0].split(', ').length === 5, 'até 5 caminhos')
+  for (const trecho of ['documentacao-feita: arquivos=1', 'ambiente-derrubado: limpo=true', 'merge-de-ensaio: ok=true repositorios=2', 'publicacao-de-ensaio: ok=true rodaram=18 simulados=5 falharam=0', 'documentador-de-ensaio: rodou=true tetoEstourado=false repo-a=escrito']) {
+    assert(resumo.includes(trecho), `faltou "${trecho}"`)
+  }
+  assert(!resumo.includes('SEGREDO-LIVRE'), 'o texto livre do ambiente-derrubado vazou')
+  assert(/tipo=gate-merge respostaMs=\d+ respondidoPor=duble/.test(resumo), 'o cartão do merge tem de estar em PERGUNTAS')
+  assert(!montarResumoCompacto(EVENTOS, ATIVIDADE_JSON).includes('FECHAMENTO ('), 'sem evento de fechamento a seção não sai')
+})
+
+await verificar('numeros: o tempo corrido acompanha o recorte novo (vai até o aviso, não até o início da conclusão)', () => {
+  const antes = numerosDaAtividade(RODADA_SEM_AVISO_FINAL.slice(0, 4), ATIVIDADE_JSON).texto
+  const depois = numerosDaAtividade(recortarEventosDaAtividade(COM_AVISO_DA_RODADA, 'r-1'), ATIVIDADE_JSON).texto
+  const min = (t) => Number(t.match(/tempo corrido: ([\d.,]+) min/)[1].replace(',', '.'))
+  assert(min(depois) > min(antes), `corrido antes ${min(antes)} depois ${min(depois)}`)
+})
+
+await verificar('montarPrompt: com gabarito, documentação/merge/derrubada se confere no FECHAMENTO e ausência é não verificável', () => {
+  const p = montarPrompt('r', { gabarito: { referencia: 'x', texto: '- **FEC-1.** x' } })
+  assert(/seção FECHAMENTO e em PERGUNTAS AO JEAN/.test(p) && /nunca "não cumprido"/.test(p), 'faltou a regra')
 })
 
 if (falhou > 0) {
