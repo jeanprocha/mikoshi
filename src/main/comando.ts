@@ -739,6 +739,16 @@ function indicesDeScriptDeEditor(seg: Segmento): Set<number> {
 }
 
 /**
+ * 20/11: o TEXTO dos scripts de `sed`/`awk`/`perl -e` do trecho. `caminhosDoSegmento` os tira da lista (o endereço `/regex/` não é
+ * caminho), e com isso a escrita feita de DENTRO do programa — `awk '{print > "/home/jean/mikoshi-ponte/x"}'`, `sed -n 'w /x'`,
+ * `perl -e 'open(F,">/x")'` — ficava invisível para as guardas de caminho (a da plataforma e a das ADRs). Quem guarda ESCRITA olha este
+ * texto também, quando o trecho não é leitura; o trecho de leitura não precisa (`awk '{print}' ~/mikoshi-ponte/x` lê).
+ */
+export function scriptsDeEditorDoSegmento(seg: Segmento): string[] {
+  return [...indicesDeScriptDeEditor(seg)].map((i) => seg.argumentos[i]).filter((a): a is string => typeof a === 'string')
+}
+
+/**
  * 14/11 (ponto 5 da avaliação da semana, E3): o script de `perl -e`/`-E` é como o de `sed`: código, não arquivo — `perl -pi -e
  * 's#/api/v1/x#/api/v1/y#' api/v1/a.php` estacionava com "/api/v1/x… está fora". Num grupo de letras, `-e` toma o resto do grupo ou o
  * próximo argumento; `-i`, `-I`, `-M`, `-m`, `-x`, `-d`, `-D`, `-C` tomam o resto do grupo (`-pie` é `-p -i` com extensão "e", não um

@@ -308,14 +308,28 @@ const CMDLETS_LEITURA =
 // 14/11 (ponto 5 da avaliação da semana, E5): `git worktree list` só lista (7 bloqueios do revisor e do observador na semana);
 // `add`, `remove`, `prune`, `move` e `lock` continuam fora.
 const GIT_LEITURA =
-  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|rev-parse|describe|blame|ls-files|ls-tree|ls-remote|grep|shortlog|check-ignore|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list|worktree\s+list)\b/
+  /^git\s+(?:(?:-C\s+(?:"[^"]*"|'[^']*'|\S+)|--git-dir=\S+|--work-tree=\S+|--no-pager|--no-replace-objects|-P)\s+)*(?:status|log|diff|show|rev-parse|describe|blame|ls-files|ls-tree|ls-remote|grep|shortlog|check-ignore|config\s+(?:--(?:local|global|system|worktree)\s+)*(?:--get\b|--list\b|-l\b|[A-Za-z][\w.-]*\s*$)|count-objects|merge-base|rev-list|cat-file|worktree\s+list)\b/
 
 /**
  * O que faz um `git` de consulta ESCREVER ou EXECUTAR: `--output=<arquivo>` (diff/log gravam o resultado no arquivo) e
  * o `-O<pager>`/`--open-files-in-pager` do `git grep` (roda o comando que vier). Sem isto, `git diff --output=x`
  * passava por consulta.
  */
-const GIT_LEITURA_COM_EFEITO = /\s(?:--output(?:=|\s)|-O|--open-files-in-pager)/
+const GIT_LEITURA_COM_EFEITO = /\s(?:--output(?:=|\s)|-O|--open-files-in-pager|--batch-command|--textconv|--filters)/
+
+/**
+ * `git cat-file` entrou em GIT_LEITURA (20/11): `-t`, `-s`, `-e`, `-p`, `<tipo> <objeto>`, `--batch` e `--batch-check` só IMPRIMEM o objeto — nenhuma
+ * forma grava (quem cria objeto é `hash-object -w`, `mktree`…, que seguem fora). Casos reais barrados: `git cat-file -t <sha>` e
+ * `git cat-file blob <sha> | md5sum`, para provar que o arquivo do commit é o do disco. Ficam de fora, em GIT_LEITURA_COM_EFEITO,
+ * `--batch-command` (aceita comandos pela entrada, a superfície que ninguém conferiu) e `--textconv`/`--filters` (rodam programa
+ * configurado no repositório): na dúvida, barra.
+ */
+
+/**
+ * Comando sem efeito nenhum: `true`, `false` e `:` (o `true` no fim de `(a | grep -c x; true)` é para o subshell sair com 0 sem
+ * esconder o resto). Forma EXATA, ancorada nas duas pontas: `true.sh`, `true x` ou `:foo` não casam — um script com esse nome roda.
+ */
+const SEM_EFEITO = /^(?:true|false|:)$/
 
 /**
  * Abrir um endereço no navegador — `start "https://..."` ou
@@ -1110,6 +1124,7 @@ function ehLeitura(trecho: string, opcoes: OpcoesRisco = {}): boolean {
     LEITURA_EXATA.test(t) ||
     CMDLETS_LEITURA.test(t) ||
     GIT_LEITURA.test(t) ||
+    SEM_EFEITO.test(t) ||
     (primeira === 'git' && ehGitListagem(t, opcoes)) ||
     (primeira === 'docker' && ehDockerListagem(t)) ||
     CHAMADA_ESTATICA_LEITURA.test(t) ||

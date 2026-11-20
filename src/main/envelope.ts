@@ -46,7 +46,7 @@ export { classificar } from './risco'
 // 06/11: o gancho de parada do dev (ponte-trabalho.mjs) confere o rastro antes da entrega; vai no mesmo bundle do envelope.
 export { listaDosRastros, rastrosNoCodigo } from './rastros'
 export { avisoDeValoresAusentes, valoresAusentesDoDiff } from './valoresDoTeste'
-import { caminhosDoSegmento, tokenizar, type Segmento } from './comando'
+import { caminhosDoSegmento, scriptsDeEditorDoSegmento, tokenizar, type Segmento } from './comando'
 import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'
 // G.29 melhorias por agente, bloco 4 (item 16): o que o observador da PO pode ler (a MESMA régua que `observar_projeto` usa antes de abrir a sessão).
@@ -927,7 +927,12 @@ export function decidir(
   // 14/11 (E1): a recusa do chão é de FORMA — o lugar está errado, e a dica diz o certo. `/tmp` continua fora (não é liberado):
   // a dica manda para a `provas/` da atividade, que é onde arquivo de trabalho mora.
   const provasDaAtividade = ctx.pastaDaAtividade ? `${normalizar(ctx.pastaDaAtividade)}/provas/` : null
-  const dicaDoChao = provasDaAtividade
+  // 20/11: na `consultar_ambiente` (papel `ambiente`) o comando roda NO SERVIDOR, e a pasta da atividade (`~/atividades/…`, `provas/`) mora na
+  // máquina da Mikoshi: "use um caminho dentro de <raiz>" mandava o agente procurar lá um arquivo que nunca esteve lá. Só a dica muda;
+  // a recusa e a decisão são as mesmas.
+  const dicaDoChao = ctx.papel === 'ambiente'
+    ? `este comando roda NO SERVIDOR, dentro de ${raiz}; arquivo da pasta da atividade (provas/, SPEC, plano) não está lá — leia-o pelas ferramentas locais (Read, observar_projeto), e use aqui só caminhos do servidor`
+    : provasDaAtividade
     ? `use um caminho dentro de ${raiz} — para arquivo temporário ou de prova, ${provasDaAtividade}`
     : `use um caminho dentro de ${raiz} (para arquivo temporário, uma pasta sua dentro dele, nunca /tmp)`
   for (const bruto of candidatos) {
@@ -1152,6 +1157,13 @@ function avaliarPlataformaProtegida(
     for (const item of itens) {
       const q = qualPlataforma(item, cwd, MEXE_EM_PASTA_INTEIRA.has(nome))
       if (q) return motivo(q)
+    }
+    // 20/11: o programa de `sed`/`awk`/`perl -e` não entra em `caminhosDoSegmento` (o `/regex/` não é caminho), e o trecho chegou aqui por NÃO ser
+    // leitura: a escrita de dentro do programa (`awk '{print > "~/mikoshi-ponte/x"}'`, `sed -n 'w …'`, `perl -e 'open(F,">…")'`) passava. O texto
+    // do programa conta, com o padrão de texto da plataforma. Caminho montado por variável dentro do programa segue fora do alcance.
+    for (const script of scriptsDeEditorDoSegmento(seg)) {
+      const q = PLATAFORMA_NO_TEXTO.exec(script)
+      if (q) return motivo(q[1]!.toLowerCase())
     }
   }
   return null
@@ -1441,6 +1453,12 @@ function atingePorGlobOuPasta(operando: string, adr: string): boolean {
   return adr.startsWith(operando.endsWith('/') ? operando : `${operando}/`)
 }
 
+/** O texto do trecho (com as aspas) cita esta ADR pelo nome do arquivo (`AAAA-MM-DD-titulo.md`)? É o caminho que está dentro do código. */
+function citaAdrNoTexto(seg: Segmento, adr: string): boolean {
+  const nome = adr.replace(/^.*\//, '')
+  return !!nome && (seg.linhaComAspas ?? seg.linha).includes(nome)
+}
+
 function avaliarADRImutavel(
   ferramenta: string,
   entrada: Record<string, unknown>,
@@ -1456,7 +1474,11 @@ function avaliarADRImutavel(
   if (!existentes.length) return null
   const cwd = ctx.cwd ? normalizar(ctx.cwd) : undefined
   const operandos = candidatos.map((c) => resolverCandidato(c, raiz, cwd)).filter((c): c is string => !!c)
-  const alcancadas = existentes.filter((e) => operandos.some((o) => atingePorGlobOuPasta(o, e)))
+  // 20/11: `awk`, `sed`, `python3 -c` e `node -e` que reescrevem uma decisão já aceita passavam, porque o caminho está DENTRO do código (o programa de
+  // sed/awk sai de `caminhosDoSegmento`, e o do interpretador vira um argumento só, que não resolve para a ADR). Quando o trecho não é leitura,
+  // o texto dele conta: citar o nome de uma ADR existente (que é único: data + título) a faz alcançada, e `segmentoQueSoMoveCopiaOuApaga`
+  // abaixo julga o trecho como escrita. Custo aceito: um programa que só MENCIONA a ADR (um link num texto que ele grava em outro doc) é recusado.
+  const alcancadas = existentes.filter((e) => operandos.some((o) => atingePorGlobOuPasta(o, e)) || (ferramenta === 'Bash' && segmentos.some((seg) => citaAdrNoTexto(seg, e))))
   if (!alcancadas.length) return null
   if (classificar(ferramenta, entrada).classe === 'livre') return null
 
@@ -1575,7 +1597,7 @@ function segmentoQueSoMoveCopiaOuApaga(seg: Segmento, existentes: Set<string>, r
   }
 
   const todos = caminhosDoSegmento(seg)
-  if (!todos.some(arquivoOuGlob) && !(acao === 'find' && todos.some(pasta))) return null
+  if (!todos.some(arquivoOuGlob) && !(acao === 'find' && todos.some(pasta)) && ![...existentes].some((e) => citaAdrNoTexto(seg, e))) return null
   if (acao === 'git rm' || acao === 'rm') return true
   if (acao === 'git add' || acao === 'git commit') return null
   // 17/11: a linha COM as aspas (`linhaComAspas`, comando.ts); sem elas o `grep 'a\|b' docs/decisoes/*.md` de depois do commit contava como escrita.
@@ -1603,7 +1625,7 @@ function avaliarIAProtegida(
 function avaliarRegrasDosRepositorios(
   ferramenta: string,
   entrada: Record<string, unknown>,
-  ctx: { cwd?: string; raizesSomenteLeitura?: string[]; protegidos?: { absoluto: string; relativo: string }[]; multiRepo?: boolean; somenteLeitura?: boolean; comandosDeTeste?: readonly string[]; escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[] },
+  ctx: { cwd?: string; papel?: string; raizesSomenteLeitura?: string[]; protegidos?: { absoluto: string; relativo: string }[]; multiRepo?: boolean; somenteLeitura?: boolean; comandosDeTeste?: readonly string[]; escritaRestrita?: { raiz: string; nome: string; pastas: string[] }[] },
   raiz: string,
   candidatos: string[],
   segmentos: Segmento[],
@@ -1664,6 +1686,8 @@ function avaliarRegrasDosRepositorios(
   let resolvidosDeEscrita = resolvidos
   let pastasSemCaminho: string[] = !resolvidos.length && cwd ? [cwd] : []
   let soLeitura = false
+  // 20/11: o primeiro `git add|commit|…` (ver GIT_QUE_MUDA_ESTADO) da sessão de fase que não cita caminho nenhum — ver a recusa abaixo.
+  let gitDaPlataforma: string | null = null
   if (ferramenta === 'Bash') {
     resolvidosDeEscrita = []
     pastasSemCaminho = []
@@ -1687,6 +1711,13 @@ function avaliarRegrasDosRepositorios(
       // repositório (`php /home/jean/atividades/x/prova.php`) é julgado por eles: o que ele escrever no Ctrle fora
       // das pastas ainda para no `consolidar` e no pre-commit.
       if (!alvos.length && pasta) pastasSemCaminho.push(pasta)
+      // Sessão de fase (sem `papel`: revisor, observador e documentação têm as recusas próprias) e git que muda estado SEM caminho de arquivo (o `-C <pasta>` não conta).
+      if (!ctx.papel && !gitDaPlataforma && /^git$/i.test(seg.nome)) {
+        const resto = pularGlobaisGit(semAtribuicoesDoPrefixo(seg.argumentos))
+        const iC = seg.argumentos.indexOf('-C')
+        const valorDoC = iC >= 0 ? seg.argumentos[iC + 1] : undefined
+        if (resto.length && GIT_QUE_MUDA_ESTADO.test(resto[0]!) && !alvos.some((c) => c !== valorDoC)) gitDaPlataforma = resto[0]!.toLowerCase()
+      }
     }
     soLeitura = trechosDeEscrita === 0
   }
@@ -1701,11 +1732,22 @@ function avaliarRegrasDosRepositorios(
     if (classificar(ferramenta, entrada, { gitFetch: true }).classe === 'livre') continue
     if (ferramenta === 'Bash' && ehTesteDoProjeto(String(entrada.command ?? ''), ctx)) continue
     if (tocados.some((c) => !nasPastas(c))) {
-      const onde = er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/') + '/').join(', ')
+      // 20/11: `/` só em PASTA (um arquivo liberado saía como `EmbutidoC7.php/`) e a lista corta em 5 entradas (LISTA_MAXIMA_DA_ESCRITA) — a ficha do Ctrl-e
+      // tinha 30 e a recusa passava de 900 caracteres, o que o agente não lê.
+      // 20/11: `git add`/`git commit` não citam caminho, o trecho caía em `pastasSemCaminho` e a recusa saía como "só se escreve em <lista>", com a dica de
+      // reescrever com caminho absoluto — que nunca dá certo: o problema não é o caminho. O commit (e o resto do git que muda estado) é da PLATAFORMA; o
+      // dev relata o que mudou. Só aqui, onde a recusa já ia sair: `git commit` dentro das pastas liberadas e `git checkout <hash> -- <arquivo>` seguem como eram.
+      if (gitDaPlataforma) {
+        return recusaDeForma(
+          `\`git ${gitDaPlataforma}\` é da plataforma, não do dev da fase: o commit sai pela \`consolidar\`/\`publicar_codigo\` da Arquiteta (branch, stash, reset, merge e push também não são desta sessão)`,
+          'não commite nem mexa na branch: deixe as mudanças no disco e relate no resumo o que mudou (arquivos e porquê) — a plataforma consolida'
+        )
+      }
+      const onde = listaDeEscritaRestrita(er.pastas.map((p) => p.slice(er.raiz.length + 1).replace(/\\/g, '/')))
       // 14/11 (E1): recusa de forma — o certo é escrever dentro das pastas liberadas (pelo caminho absoluto, que não depende do cd).
       return recusaDeForma(
         `no repositório ${er.nome} só se escreve em ${onde} — o resto dele é de outra equipe; leia à vontade, escreva só ali`,
-        `escreva só dentro de ${pastas.map((p) => `${p}/`).join(' ou ')} (de preferência pelo caminho absoluto); o que precisaria mudar fora dali, relate`
+        `escreva só dentro de ${listaDeEscritaRestrita(pastas, ' ou ')} (de preferência pelo caminho absoluto); o que precisaria mudar fora dali, relate`
       )
     }
   }
@@ -1720,6 +1762,18 @@ function avaliarRegrasDosRepositorios(
     }
   }
   return null
+}
+
+/** Os subcomandos do git que mudam estado e que o dev de uma fase nunca roda: o commit e a branch são da plataforma. */
+const GIT_QUE_MUDA_ESTADO = /^(?:add|commit|push|checkout|reset|stash|merge|rebase)$/i
+const LISTA_MAXIMA_DA_ESCRITA = 5
+
+/** Entrada com extensão no último nome é arquivo (`EmbutidoC7.php`), o resto é pasta (`api/v1`, `.IA`) e leva `/` no fim. */
+const ehArquivoDaLista = (e: string): boolean => /^[^/]*[^./][^/]*\.[A-Za-z][A-Za-z0-9]{0,5}$/.test(e.replace(/^.*\//, ''))
+function listaDeEscritaRestrita(entradas: readonly string[], conector = ', '): string {
+  const itens = entradas.map((e) => (ehArquivoDaLista(e) || e.endsWith('/') ? e : `${e}/`))
+  if (itens.length <= LISTA_MAXIMA_DA_ESCRITA) return itens.join(conector)
+  return `${itens.slice(0, LISTA_MAXIMA_DA_ESCRITA).join(conector)} (+${itens.length - LISTA_MAXIMA_DA_ESCRITA}; ver a ficha)`
 }
 
 /**

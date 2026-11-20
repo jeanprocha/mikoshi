@@ -18,7 +18,13 @@ const RE_CRASE = /`([^`\s]{2,40})`/g
 /** Os valores que o texto do teste da fase cita: datas ISO e entradas curtas entre crases. Sem repetição, na ordem. */
 export function valoresCitadosNoTeste(teste: string): string[] {
   const out = new Set<string>()
-  for (const m of teste.matchAll(RE_DATA)) out.add(m[0])
+  // 18/11: a pasta da atividade leva a data no nome (`…/rein-2026-11-18-…/provas/x`); a data de um CAMINHO é nome de pasta, não valor de
+  // entrada do teste. Token com `/` ou `\` sai antes de procurar data; `01/09/2026` (data escrita) não tem a data ISO e segue como estava.
+  const semCaminhos = teste
+    .split(/(\s+)/)
+    .map((t) => (/[\\/]/.test(t) ? ' ' : t))
+    .join('')
+  for (const m of semCaminhos.matchAll(RE_DATA)) out.add(m[0])
   for (const m of teste.matchAll(RE_CRASE)) {
     const v = m[1]!
     // Arquivo (`testar.mjs`, `src/x.js:12`), chamada (`vencida()`), molde com marcador (`<N>`) e flag: não é valor de entrada.

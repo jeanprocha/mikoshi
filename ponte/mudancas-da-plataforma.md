@@ -16,6 +16,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 -->
 
 ## 2026-11-20 09:08
+Aceitos agora: `git cat-file` (e `| md5sum`/`sha256sum`), `true`/`false`/`:`, `--filter='A|B'` entre aspas num comando de teste, e `cd <pasta do projeto> && …` no modo cru. Recusados agora: escrita feita de dentro do programa de sed/awk/perl na ponte, e python -c/node -e/awk/perl -e que citam uma ADR aceita. `git add`/`commit` do dev em repositório de escrita restrita sai com o motivo certo: o commit é da plataforma; relate o que mudou.
+
+## 2026-11-20 09:08
 Ensaio de API: ambiente que nunca subiu, ainda montando no teto ou com sessão da Api indisponível vira aviso ("não rodou por ambiente") e o `julgar_fase` aceita `passou: true`; ambiente que já estava de pé e não sobe com o código da fase segue falha do dev, e dá para `pedir_triagem` já na 1ª falha. No preview, 401 sem sessão manda marcar `nao-testavel-aqui` com o motivo real. Pré-aquecimento que falha avisa a Arquiteta uma vez.
 
 ## 2026-11-20 09:00

@@ -41,6 +41,50 @@
 const CAUDA_PROIBIDA = /[;&|<>`\r\n]|\$\(/
 
 /**
+ * Tira o CONTEÚDO LITERAL das aspas antes de procurar a cauda proibida. Dentro de aspas simples o shell não interpreta nada, então
+ * `--filter='A|B'` (o `|` do regex do filtro do teste) não é pipe; lido sobre o texto cru, o comando do dev era recusado como
+ * encadeamento (achado real das atividades da REIN). Só vale com as aspas BALANCEADAS: sem o fecho, o `'` pode ser apóstrofo ou erro, e o
+ * que vem depois é shell de verdade — fica o texto como veio (e a recusa). Aspas duplas só quando o conteúdo não tem `$`, crase nem
+ * quebra de linha (aí o shell expande). `$'…'` (ANSI-C) deixa o texto intacto: o lado certo de errar é recusar. Nada fora das aspas
+ * muda — `;`, `&&`, `|`, `>` soltos continuam reprovando.
+ */
+function semConteudoDeAspas(texto: string): string {
+  let saida = ''
+  let i = 0
+  while (i < texto.length) {
+    const c = texto[i]!
+    if (c === '\\') {
+      saida += texto.slice(i, i + 2)
+      i += 2
+      continue
+    }
+    if (c === '$' && texto[i + 1] === "'") return texto
+    if (c !== "'" && c !== '"') {
+      saida += c
+      i++
+      continue
+    }
+    let fim = -1
+    for (let j = i + 1; j < texto.length; j++) {
+      if (c === '"' && texto[j] === '\\') {
+        j++
+        continue
+      }
+      if (texto[j] === c) {
+        fim = j
+        break
+      }
+    }
+    if (fim < 0) return texto // aspas sem fecho: não dá para dizer onde o literal acaba
+    const conteudo = texto.slice(i + 1, fim)
+    if (/[\r\n]/.test(conteudo) || (c === '"' && /[$`]/.test(conteudo))) return texto
+    saida += `${c}${'x'.repeat(conteudo.length)}${c}`
+    i = fim + 1
+  }
+  return saida
+}
+
+/**
  * Os corredores comuns (G23 §2). Cada um casa o comando JÁ normalizado
  * (`normalizar`, abaixo) — âncorado nas duas pontas (`^...$`), com um bloco
  * final `(?:\s.+)?` para argumentos simples (flags, caminhos), que só chegam
@@ -194,7 +238,7 @@ function normalizarCaminho(bruto: string): string {
 export function comandoDeTesteParaRodar(comando: string, extras: readonly string[] = [], pasta?: string): string | null {
   const cru = normalizar(comando)
   const normalizado = normalizarPwd(cru, pasta)
-  if (!normalizado || CAUDA_PROIBIDA.test(normalizado)) return null
+  if (!normalizado || CAUDA_PROIBIDA.test(semConteudoDeAspas(normalizado))) return null
   const direto = resolverComoTeste(cru, normalizado, extras, pasta)
   if (direto !== null) return direto
   // `npm run lint --prefix <pasta>` e `npm --prefix <pasta> run lint` (2026-10-25): rodar de FORA da pasta do projeto

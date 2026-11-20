@@ -18,16 +18,19 @@ import { classificar } from '../risco'
 export const TETO_DA_SAIDA_CRUA = 12_000
 
 /** Programas de leitura aceitos no cru. 16/11 (rodada 7 da REIN, achado 2): `cut`, `sort` e `uniq` entram — a contagem de ocorrências (`grep … | cut -d: -f1 | sort | uniq -c`) os usa; escrita por `-o`/`>`/`tee`/arquivo de saída do `uniq` segue barrada abaixo. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
-const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'git'])
+const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'git', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum'])
 
 /**
  * Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando.
  * 17/11 (REIN, Api por base): `merge-base`, `rev-list`, `ls-tree`, `describe`, `count-objects` e `check-ignore` entram. O classificador de
  * risco (`GIT_LEITURA`, risco.ts) já os dava como leitura; só esta lista, mais estreita, os barrava: `git merge-base HEAD origin/homolog`
  * foi recusado duas vezes (plano e techlead) e a Arquiteta pagou um observador de 35 s para rodar cinco comandos de git.
- * `merge-tree` e `cat-file` ficam de fora: o primeiro grava objetos, e nenhum dos dois é leitura para o classificador.
+ * `merge-tree` fica de fora: grava objetos.
+ * 20/11: `cat-file` entra (`-t`, `-s`, `-e`, `-p`, `<tipo> <objeto>`, `--batch`, `--batch-check` só imprimem; `git cat-file blob <sha> | md5sum` é como se prova que o
+ * arquivo do commit é o do disco, e foi recusado). O classificador (`GIT_LEITURA`) passou a dar como leitura; `--batch-command`, `--textconv` e `--filters` seguem
+ * barrados nos dois lugares (ver `GIT_LEITURA_COM_EFEITO`). `md5sum`/`sha*sum` entram como filtro de pipe e de arquivo: só leem e imprimem o resumo.
  */
-const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref', 'merge-base', 'rev-list', 'ls-tree', 'describe', 'count-objects', 'check-ignore'])
+const GIT_DE_LEITURA = new Set(['log', 'show', 'diff', 'status', 'ls-files', 'blame', 'rev-parse', 'grep', 'shortlog', 'diff-tree', 'show-ref', 'merge-base', 'rev-list', 'ls-tree', 'describe', 'count-objects', 'check-ignore', 'cat-file'])
 
 /**
  * `git branch` no modo cru: só as formas que listam. Sem argumento, ou só com opções de listagem (`--show-current`, `-a`, `-r`, `-v`, `-vv`,
@@ -105,7 +108,12 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
 
   const segmentos = tokenizar(texto)
   if (!segmentos.length) return 'não consegui ler o comando'
-  for (const seg of segmentos) {
+  // 20/11: `cd <pasta> && grep …` é como o agente escreve quando o repositório não é o da sessão; foi recusado ("cd" não está na lista). Entra `cd`
+  // SÓ como PRIMEIRO trecho, com UM alvo, que resolve para dentro das raízes permitidas; ele vira a base dos trechos seguintes. Sem alvo,
+  // `cd -`, `cd ~`, variável e opção continuam recusados. Se o `cd` falhar (alvo inexistente) e o separador for `;`, os trechos seguintes rodam
+  // na pasta da sessão — por isso o caminho de cada um é conferido contra as DUAS bases, e só passa se estiver dentro das raízes nas duas.
+  let base = cwd
+  for (const [indice, seg] of segmentos.entries()) {
     if (!seg.nome) continue
     if (seg.derivado || seg.deSubstituicao || seg.comSubstituicao) return 'sem `$(…)`, crase nem `bash -c`: cada comando é escrito por inteiro'
     if (seg.atribuicoes.length) return 'sem variável de ambiente no começo do comando'
@@ -113,6 +121,17 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
       if (r.especie === 'descritor') continue
       if (r.especie === 'escrita' && r.alvo === '/dev/null') continue
       return `sem redirecionamento ("${r.operador} ${r.alvo}")`
+    }
+    if (seg.nome === 'cd') {
+      if (indice !== 0) return '"cd" só vale como primeiro comando (cd <pasta do projeto> && …)'
+      if (seg.saidaEmPipe) return '"cd" não vai para um pipe'
+      const alvo = seg.argumentos[0]
+      if (seg.argumentos.length !== 1 || !alvo) return '"cd" precisa de UMA pasta do projeto (sem "cd" sozinho, "cd -" nem opções)'
+      if (alvo.startsWith('-') || alvo.startsWith('~') || /[$*?[\]{}]/.test(alvo)) return `"cd ${alvo}" não vale no cru: só uma pasta dentro dos repositórios do projeto, sem ~, variável nem glob`
+      const destino = resolve(cwd, alvo)
+      if (!raizes.some((r) => dentroDe(r, destino))) return `o caminho "${alvo}" sai dos repositórios do projeto`
+      base = destino
+      continue
     }
     if (!PROGRAMAS_DO_CRU.has(seg.nome)) return `"${seg.nome}" não está na lista do cru (${[...PROGRAMAS_DO_CRU].join(', ')}); use o modo normal`
     const args = seg.argumentos
@@ -143,13 +162,18 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
   }
 
   // Caminho só dentro dos repositórios do projeto (relativo sem `..` já está em `cwd`, que é um deles).
+  // Depois de um `cd`, o relativo vale contra a pasta dele E contra a da sessão (ver acima); o `cd` em si já foi conferido.
+  const bases = base === cwd ? [cwd] : [base, cwd]
   for (const seg of segmentos) {
+    if (seg.nome === 'cd') continue
     const extras = seg.nome === 'git' ? subcomandoDoGit(seg.argumentos).globais : []
     for (const p of [...caminhosDoSegmento(seg), ...extras]) {
       if (p === '/dev/null' || !pareceCaminhoQueSai(p)) continue
       if (p.startsWith('~')) return `o caminho "${p}" sai dos repositórios do projeto`
-      const alvo = resolve(cwd, p)
-      if (!raizes.some((r) => dentroDe(r, alvo))) return `o caminho "${p}" sai dos repositórios do projeto`
+      for (const b of bases) {
+        const alvo = resolve(b, p)
+        if (!raizes.some((r) => dentroDe(r, alvo))) return `o caminho "${p}" sai dos repositórios do projeto`
+      }
     }
   }
   return null
