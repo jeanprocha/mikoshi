@@ -141,7 +141,7 @@ await verificar('montarResumoCompacto: textos aparecem só por tipo + tamanho, n
 })
 
 await verificar('montarResumoCompacto: fases aparecem por resultado+teste, review por achados por nível (G.25 §13 rodada 4g)', () => {
-  assert(resumo.includes('fase 1 tentativa 1: resultado=ok teste=0'), 'linha de fase errada')
+  assert(resumo.includes('fase 1: 1 tentativa: resultado=ok teste=0'), 'linha de fase errada')
   assert(resumo.includes('tipo=final bloqueia=0 corrige=1 nit=0 sintese=não'), `linha de review (corrige=1, do resumo do resultado) errada:\n${resumo}`)
   assert(!resumo.includes('estilo/nome.js:12'), 'o texto do achado (não só a contagem por nível) não deveria vazar para o resumo')
 })
@@ -1255,6 +1255,49 @@ await verificar('NÚMEROS DA ATIVIDADE: cartões (devolvidos, espera), triagens,
   assert(/fechadas como ja_existia[^\n]*: 1\b/.test(r), `ja_existia:\n${r}`)
   // 1000 s de relógio (16 min 40 s, arredondado para 17) menos 6 min de espera = 11 min de máquina.
   assert(/tempo corrido: 17 min/.test(r) && /tempo de máquina[^\n]*: 11 min/.test(r), `tempo de máquina × espera:\n${r}`)
+})
+
+// 20/11, rodada 13: dez dúvidas do dev na MESMA sessão (executar_fase com resposta_ao_dev) não são dez tentativas.
+await verificar('TENTATIVA × VOLTA DE DÚVIDA: 1 execução + 10 dúvidas + julgar passou = 1 tentativa, 10 voltas, sem reexecução; reprovação e sessão nova contam tentativa', () => {
+  const fim = (fase, sid, resultado, t) => ({ ator: 'executor', event: 'fase-fim', fase, sessionId: sid, custoUsd: 0.01, resultado, em: em(t) })
+  const exec = (numero, t, resposta) => ({ ator: 'techlead', event: 'ferramenta-inicio', nome: 'mcp__arquiteta__executar_fase', input: resposta ? { numero, resposta_ao_dev: resposta } : { numero }, em: em(t) })
+  const julga = (numero, passou, t) => ({ ator: 'techlead', event: 'ferramenta-inicio', nome: 'mcp__arquiteta__julgar_fase', input: { numero, passou }, em: em(t) })
+  const duvidas = [exec(5, 0), fim(5, 'S5', 'DÚVIDA: a instrução (2) pede ...', 1)]
+  for (let i = 0; i < 10; i++) duvidas.push(exec(5, 10 + i * 10, 'Opção C'), fim(5, 'S5', i < 9 ? 'DÚVIDA: outro caso' : 'pronto', 15 + i * 10))
+  duvidas.push(julga(5, true, 200))
+  // Fase 3: reprovada de verdade e refeita na mesma sessão; fase 4: sessão nova do dev sem reprovação registrada.
+  const outras = [
+    exec(3, 300), fim(3, 'S3', 'pronto', 301), julga(3, false, 302), exec(3, 303), fim(3, 'S3', 'pronto', 304), julga(3, true, 305),
+    exec(4, 310), fim(4, 'S4a', 'pronto', 311), exec(4, 312), fim(4, 'S4b', 'pronto', 313)
+  ]
+  const r = montarResumoCompacto([...duvidas, ...outras], { titulo: 't', estado: 'concluida', fases: [] })
+  assert(r.includes('fase 5: 1 tentativa, 10 voltas na mesma sessão do dev'), `fase 5:\n${r}`)
+  assert(r.includes('fase 3: 2 tentativas:') && r.includes('fase 4: 2 tentativas:'), `fases 3 e 4:\n${r}`)
+  const n = numerosDaAtividade([...duvidas, ...outras]).texto
+  assert(/fases reexecutadas: 2\b/.test(n), `só 3 e 4 são reexecutadas, a 5 não:\n${n}`)
+  assert(/voltas na mesma sessão do dev[^\n]*total 10 \(fase 5: 10\)/.test(n), `voltas de dúvida:\n${n}`)
+  // Registro antigo (sem sessionId nem ferramenta-inicio): dois fase-fim sem sinal de dúvida seguem contando tentativa.
+  const velho = numerosDaAtividade([{ event: 'fase-fim', fase: 1, resultado: 'ok', em: em(0) }, { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(1) }]).texto
+  assert(/fases reexecutadas: 1\b/.test(velho), `registro antigo:\n${velho}`)
+})
+
+await verificar('TENTATIVA × VOLTA: fonte primária é atividade.json fases[n].tentativa; verificação devolvida e ajuste_na_fase são volta; reprovação sem ajuste é tentativa', () => {
+  const fim = (fase, sid, t) => ({ ator: 'executor', event: 'fase-fim', fase, sessionId: sid, resultado: 'pronto', em: em(t) })
+  const ini = (nome, input, t) => ({ ator: 'techlead', event: 'ferramenta-inicio', nome: `mcp__arquiteta__${nome}`, input, em: em(t) })
+  // 1) onze fase-fim e tentativa:1 no atividade.json (sessionIds até diferentes): 1 tentativa e 10 voltas.
+  const onze = Array.from({ length: 11 }, (_, i) => fim(5, `S${i}`, i))
+  const a = montarResumoCompacto(onze, { titulo: 't', estado: 'concluida', fases: [{ numero: 5, tentativa: 1 }] })
+  assert(a.includes('fase 5: 1 tentativa, 10 voltas na mesma sessão do dev'), a)
+  assert(/fases reexecutadas: 0\b/.test(numerosDaAtividade(onze, { fases: [{ numero: 5, tentativa: 1 }] }).texto), 'reexecutadas 0 pelo atividade.json')
+  // 2) verificacao-devolvida-ao-dev sem o campo: volta.
+  const v = [fim(3, 'S', 0), { ator: 'techlead', event: 'verificacao-devolvida-ao-dev', numero: 3, volta: 1, em: em(1) }, fim(3, 'S', 2)]
+  assert(montarResumoCompacto(v, { fases: [] }).includes('fase 3: 1 tentativa, 1 volta na mesma sessão'), 'verificação devolvida')
+  // 3) reprovacao-na-mesma-sessao e julgar passou:false com ajuste_na_fase:true: volta.
+  const aj = [fim(3, 'S', 0), ini('julgar_fase', { numero: 3, passou: false, ajuste_na_fase: true }, 1), { ator: 'techlead', event: 'reprovacao-na-mesma-sessao', numero: 3, volta: 1, em: em(2) }, fim(3, 'S', 3)]
+  assert(montarResumoCompacto(aj, { fases: [] }).includes('fase 3: 1 tentativa, 1 volta na mesma sessão'), 'ajuste na fase')
+  // 4) reprovação de verdade (sem ajuste): 2 tentativas.
+  const rep = [fim(3, 'S', 0), ini('julgar_fase', { numero: 3, passou: false }, 1), fim(3, 'S', 3)]
+  assert(montarResumoCompacto(rep, { fases: [] }).includes('fase 3: 2 tentativas'), 'reprovação real')
 })
 
 await verificar('NÚMEROS DA ATIVIDADE: sem fase executada e com ok do dono gasto, o bloco traz o teto; com fase executada, não', () => {

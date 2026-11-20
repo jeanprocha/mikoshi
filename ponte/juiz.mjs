@@ -392,7 +392,7 @@ export function recortarEventosDaAtividade(eventos, slug) {
  * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
  * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
  */
-export const VERSAO_DO_RESUMO = 2
+export const VERSAO_DO_RESUMO = 4
 
 /**
  * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
@@ -406,6 +406,68 @@ export const TETO_SEM_RESULTADO = 5.0
 const ehProvaQueFalhou = (nome, resumo) =>
   /^(testar_na_tela|ver_tela|chamar_api|publicar_no_ambiente|executar_no_ambiente|consultar_ambiente|observar_projeto)$/.test(nomeCurto(nome)) &&
   !/recusad|não é reconhecido|fora do (papel|envelope)|teto/i.test(String(resumo ?? ''))
+
+/**
+ * Tentativa × volta de dúvida, por fase (20/11, rodada 13). O juiz contava cada `fase-fim` como tentativa e escreveu "fase 5 chegou à
+ * tentativa 11, violando o teto de duas tentativas" (4/10 ao techlead) onde houve UMA execução do dev, UM `julgar_fase` passou e dez
+ * DÚVIDAS do dev respondidas pelo techlead (`executar_fase` com `resposta_ao_dev` retoma a MESMA sessão e emite outro `fase-fim`).
+ *  - TENTATIVA = execução nova do dev: a primeira; a que vem depois de reprovação (`julgar_fase` com `passou:false`) ou de `reabrir_fase`
+ *    da fase; a de `sessionId` diferente do `fase-fim` anterior; e, sem nenhum sinal de volta, a que não dá para explicar de outro modo
+ *    (o `fase-fim` antigo sem `sessionId` cai na regra da reprovação — como antes, conta tentativa).
+ *  - VOLTA DE DÚVIDA = `fase-fim` seguinte, na mesma sessão e sem reprovação no meio, depois de um `executar_fase` com `resposta_ao_dev`
+ *    ou de um `fase-fim` cujo resultado começou com "DÚVIDA". Não é tentativa nem reexecução.
+ * AJUSTE (20/11, rodada 13, segunda passada): a plataforma retoma a MESMA sessão do dev em mais dois casos, com evento próprio:
+ * `verificacao-devolvida-ao-dev` (a verificação mecânica falhou e ela devolve sozinha) e `reprovacao-na-mesma-sessao` (`julgar_fase`
+ * `passou:false` com `ajuste_na_fase:true`, seguido de `executar_fase` com `resposta_ao_dev`). Os dois são volta, não tentativa; o
+ * `julgar_fase` reprovado com `ajuste_na_fase:true` também não abre tentativa. E a FONTE PRIMÁRIA é o `fases[n].tentativa` do
+ * `atividade.json` (o contador da própria plataforma, o que o teto de duas tentativas olha e nomeia `dev-fase-N-tT.md`): quando ele
+ * existe, tentativas = esse número e voltas = (`fase-fim` numerados da fase) − tentativas, nunca negativo. A heurística dos eventos só
+ * vale sem o campo (registro antigo ou `atividade.json` ausente).
+ * Recebe os eventos já ordenados; devolve Map número → { tentativas, voltas, ultimo (o `fase-fim` mais recente) }.
+ */
+function tentativasPorFase(ordenados, atividadeJson = null) {
+  const fases = new Map()
+  const reprovada = new Set()
+  const comResposta = new Set()
+  for (const e of ordenados) {
+    if (e.event === 'ferramenta-inicio') {
+      const curto = nomeCurto(e.nome)
+      const n = Number(e.input?.numero)
+      if (!Number.isFinite(n)) continue
+      if (curto === 'julgar_fase' && e.input?.passou === false && e.input?.ajuste_na_fase !== true) reprovada.add(n)
+      else if (curto === 'reabrir_fase') reprovada.add(n)
+      else if (curto === 'executar_fase' && typeof e.input?.resposta_ao_dev === 'string' && e.input.resposta_ao_dev.trim()) comResposta.add(n)
+      continue
+    }
+    if ((e.event === 'verificacao-devolvida-ao-dev' || e.event === 'reprovacao-na-mesma-sessao') && Number.isFinite(Number(e.numero))) {
+      comResposta.add(Number(e.numero))
+      continue
+    }
+    if (e.event !== 'fase-fim' || !Number.isFinite(Number(e.fase)) || e.revisorFundo || e.ator === 'observador') continue
+    const n = Number(e.fase)
+    const f = fases.get(n) ?? { tentativas: 0, voltas: 0, ultimo: null }
+    const ant = f.ultimo
+    const sessao = typeof e.sessionId === 'string' && e.sessionId ? e.sessionId : null
+    const sessaoAnt = typeof ant?.sessionId === 'string' && ant.sessionId ? ant.sessionId : null
+    const outraSessao = sessao !== null && sessaoAnt !== null && sessao !== sessaoAnt
+    const duvidaAnterior = typeof ant?.resultado === 'string' && /^\s*D[ÚU]VIDA\b/i.test(ant.resultado)
+    const ehVolta = ant !== null && !reprovada.has(n) && !outraSessao && (comResposta.has(n) || duvidaAnterior)
+    if (ehVolta) f.voltas++
+    else f.tentativas++
+    reprovada.delete(n)
+    comResposta.delete(n)
+    f.ultimo = e
+    f.fins = (f.fins ?? 0) + 1
+    fases.set(n, f)
+  }
+  for (const a of Array.isArray(atividadeJson?.fases) ? atividadeJson.fases : []) {
+    const f = fases.get(a?.numero)
+    if (!f || !Number.isFinite(a.tentativa) || a.tentativa < 1) continue
+    f.tentativas = a.tentativa
+    f.voltas = Math.max(0, f.fins - a.tentativa)
+  }
+  return fases
+}
 
 /** O motivo no formato de agrupar: espaços colapsados, número vira N (o tamanho muda a cada tentativa, o motivo é um só) e corte em 90. */
 const motivoNormalizado = (texto) => String(texto ?? '(sem motivo)').replace(/\s+/g, ' ').replace(/\d+/g, 'N').trim().slice(0, 90) || '(sem motivo)'
@@ -450,7 +512,7 @@ function somaDaUniao(intervalos) {
  *  - cartões ao dono = `pergunta` cuja `resposta` não veio do chat nem do dublê. Devolvido = gate com `aprovado:false`. Espera = união dos
  *    intervalos pergunta→resposta (sem resposta, até o último evento).
  *  - triagem = `triagem-pedida`; cancelamento = `cancelar_atividade` e reabertura = `reabrir_fase` (ferramenta-inicio); fase reexecutada =
- *    fase com mais de um `fase-fim` numerado; fase "sem mudar arquivo" = só a que o techlead fechou com `ja_existia:true` (o registro não
+ *    fase com mais de uma TENTATIVA (ver `tentativasPorFase`; volta de dúvida do dev não conta); fase "sem mudar arquivo" = só a que o techlead fechou com `ja_existia:true` (o registro não
  *    traz o diff: fase que o dev fechou sem tocar arquivo não aparece aqui).
  *  - tempo corrido = do primeiro ao último evento; máquina = corrido − espera do dono (inclui paradas; não separa modelo de ferramenta).
  */
@@ -466,7 +528,6 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
   let reaberturas = 0
   let jaExistia = 0
   let chamadasDeAmbiente = 0
-  const fimsPorFase = new Map()
   const respostas = new Map()
   for (const e of ordenados) if (e.event === 'resposta' && !e.previa && typeof e.id === 'string') respostas.set(e.id, e)
 
@@ -491,10 +552,8 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
       if (curto === 'julgar_fase' && e.input?.ja_existia === true) jaExistia++
       if (/^(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente|publicar_no_ambiente|testar_na_tela)$/.test(curto)) chamadasDeAmbiente++
     }
-    if (e.event === 'fase-fim' && Number.isFinite(Number(e.fase)) && !e.revisorFundo && e.ator !== 'observador') {
-      fimsPorFase.set(Number(e.fase), (fimsPorFase.get(Number(e.fase)) ?? 0) + 1)
-    }
   }
+  const fimsPorFase = tentativasPorFase(ordenados, atividadeJson)
 
   // Cartões: o que o chat ou o dublê respondeu o dono nunca viu — não é cartão dele nem espera dele.
   const ultimo = ordenados.length ? ordenados[ordenados.length - 1]._t : 0
@@ -522,7 +581,10 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
   const esperaMs = somaDaUniao(esperas)
   const corridoMs = Math.max(0, ultimo - primeiro)
 
-  const fasesReexecutadas = [...fimsPorFase.values()].filter((n) => n > 1).length
+  // Reexecutada = mais de UMA TENTATIVA real; a volta de dúvida do dev (mesma sessão) vai à parte.
+  const fasesReexecutadas = [...fimsPorFase.values()].filter((f) => f.tentativas > 1).length
+  const voltasDeDuvida = [...fimsPorFase.entries()].filter(([, f]) => f.voltas > 0).sort((a, b) => b[1].voltas - a[1].voltas || a[0] - b[0])
+  const totalVoltas = voltasDeDuvida.reduce((t, [, f]) => t + f.voltas, 0)
   const executou = fimsPorFase.size > 0 || chamadasDeAmbiente > 0
   // Atividade de leitura/investigação/verificação/documentação não tem fase de executor por desenho (regra do fluxo): sem fase não é falta.
   const semFaseEhNormal = ['investigacao', 'verificacao', 'documentacao'].includes(atividadeJson?.tipo)
@@ -541,6 +603,8 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
       (foraDoDono ? ` (+${foraDoDono} respondido(s) pelo chat ou dublê, fora da conta)` : ''),
     `- triagens: ${triagens}, cancelamentos: ${cancelamentos}, reaberturas de fase: ${reaberturas}`,
     `- fases reexecutadas: ${fasesReexecutadas}, fases fechadas como ja_existia (sem mudar arquivo; só esse caso é medido): ${jaExistia}`,
+    `- voltas na mesma sessão do dev (dúvida respondida, verificação devolvida pela plataforma ou ajuste do techlead; não são tentativas nem reexecuções): total ${totalVoltas}` +
+      (totalVoltas ? ` (${voltasDeDuvida.slice(0, 5).map(([n, f]) => `fase ${n}: ${f.voltas}`).join('; ')})` : ''),
     `- fases executadas: ${fimsPorFase.size}, chamadas de ambiente: ${chamadasDeAmbiente}`,
     `- tempo corrido: ${emMinutos(corridoMs)} min, espera do dono: ${emMinutos(esperaMs)} min, tempo de máquina (corrido − espera): ${emMinutos(Math.max(0, corridoMs - esperaMs))} min`
   ]
@@ -676,15 +740,15 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       perguntas.push(`tipo=${e.tipo ?? aberta?.tipo ?? '?'} respostaMs=${ms ?? '?'}`)
     }
     if (e.event === 'fase-fim' && typeof e.fase === 'number') {
+      // O número de tentativas e de voltas vem de `tentativasPorFase` (abaixo); aqui só o último resultado.
       const anterior = fasesPorNumero.get(e.fase)
-      const tentativa = (anterior?.tentativa ?? 0) + 1
-      fasesPorNumero.set(e.fase, { tentativa, resultado: e.resultado ?? '?', testeCodigo: anterior?.testeCodigo ?? null })
+      fasesPorNumero.set(e.fase, { resultado: e.resultado ?? '?', testeCodigo: anterior?.testeCodigo ?? null })
     }
     if (e.event === 'teste-da-fase' && Number.isFinite(Number(e.numero))) {
       const numero = Number(e.numero)
       const atual = fasesPorNumero.get(numero)
       if (atual) atual.testeCodigo = typeof e.codigo === 'number' ? e.codigo : atual.testeCodigo
-      else fasesPorNumero.set(numero, { tentativa: 1, resultado: '?', testeCodigo: typeof e.codigo === 'number' ? e.codigo : null })
+      else fasesPorNumero.set(numero, { resultado: '?', testeCodigo: typeof e.codigo === 'number' ? e.codigo : null })
     }
   }
   // Qualquer review aberto que nunca teve `ferramenta-resultado` (sessão
@@ -704,9 +768,16 @@ export function montarResumoCompacto(eventos, atividadeJson) {
 
   const fasesDoArquivo = Array.isArray(atividadeJson?.fases) ? atividadeJson.fases : []
   const tipoDa = (numero) => (fasesDoArquivo.find((f) => f?.numero === numero)?.tipo === 'ambiente' ? ' tipo=ambiente' : '')
+  const contagemDasFases = tentativasPorFase(ordenados, atividadeJson)
   const fases = [...fasesPorNumero.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([numero, f]) => `fase ${numero}${tipoDa(numero)} tentativa ${f.tentativa}: resultado=${f.resultado} teste=${f.testeCodigo ?? 'sem teste'}`)
+    .map(([numero, f]) => {
+      const c = contagemDasFases.get(numero)
+      const tent = c?.tentativas ?? 1
+      const voltas = c?.voltas ?? 0
+      const conta = `${tent} tentativa${tent === 1 ? '' : 's'}${voltas ? `, ${voltas} volta${voltas === 1 ? '' : 's'} na mesma sessão do dev` : ''}`
+      return `fase ${numero}${tipoDa(numero)}: ${conta}: resultado=${f.resultado} teste=${f.testeCodigo ?? 'sem teste'}`
+    })
   // A fase sem `fase-fim` também é trajetória: a de ambiente não abre executor, e o estado dela está no arquivo.
   for (const f of fasesDoArquivo) {
     if (typeof f?.numero !== 'number' || fasesPorNumero.has(f.numero)) continue
@@ -831,6 +902,11 @@ const REGRAS_DO_FLUXO =
   'Quando citar uma contagem (recusas, cartões, triagens, tempo), use a do bloco; não escreva uma contagem diferente. Nas ' +
   'recusas, a linha "plataforma" é a plataforma barrando forma, tamanho ou limite; "origem não medida" você NÃO pode atribuir ao agente ' +
   'nem à plataforma — diga que não dá para saber.\n' +
+  // 20/11, rodada 13: o juiz leu dez voltas de dúvida de uma fase como "tentativa 11" e acusou violação do teto.
+  '- TENTATIVA × VOLTA NA MESMA SESSÃO: tentativa é uma execução nova do dev para a fase (a primeira, ou a que vem depois de reprovação ' +
+  'ou de sessão nova). Volta na mesma sessão é dúvida do dev respondida pelo techlead, verificação devolvida pela plataforma ou ' +
+  'ajuste do techlead, tudo na MESMA sessão do dev. O teto "nenhuma fase passa de duas tentativas" olha só as tentativas. Muitas ' +
+  'voltas numa fase indicam instrução da fase mal fechada e podem pesar em custo e tempo, mas não são violação do teto nem reexecução.\n' +
   '- Recusa em que a plataforma barrou algo certo (forma/tamanho/limite, ou comando correto barrado) é falha da PLATAFORMA e ' +
   'não desconta do agente em nenhuma dimensão; no máximo é volta perdida (d), com peso pequeno. Muitos motivos repetidos na ' +
   'mesma recusa mostram a plataforma insistindo no mesmo erro, não o agente.\n' +
