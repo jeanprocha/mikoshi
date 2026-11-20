@@ -645,6 +645,8 @@ export function blocoDoCartaoDoMergeComAPublicacao(
     autorizada: boolean
     /** 16/11 (rodada 10, item 10): a guarda de verdade da ponte recusaria este plano DEPOIS do merge; o cartão diz antes do ok. */
     guarda?: { motivo: string; correcao: string }
+    /** 20/11: os arquivos que a atividade mudou e nenhum passo de envio da receita leva (`arquivosQueAReceitaNaoLeva`). Aviso, não recusa. */
+    naoLevados?: ReadonlyArray<{ repositorio: string; arquivos: readonly string[] }>
   }>,
   /** 15/11 (rodada 2 da REIN, item 4c): só remete à "regra da ficha, dita acima" quando o cartão de fato traz o bloco da volta do teste05. */
   comVoltaDoTesteNoCartao = false,
@@ -659,7 +661,7 @@ export function blocoDoCartaoDoMergeComAPublicacao(
       : `\n\n**Publicação na homologação:** nada a publicar: ${dispensadas.map((d) => `${d.repositorio}: ${d.porque}`).join('; ')}.`
   }
   const deFora = dispensadas.length ? `\nFica de fora da publicação: ${dispensadas.map((d) => `${d.repositorio} (${d.porque})`).join('; ')}.` : ''
-  const linhas = publicacoes.map(({ publicacao: p, plano, autorizada, guarda }) => {
+  const linhas = publicacoes.map(({ publicacao: p, plano, autorizada, guarda, naoLevados }) => {
     const quem = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` ← \`${r.sha.slice(0, 7)}\``).join(', ')
     if (!plano.ok) return `- ${quem} → \`${p.ambiente}\`: **não publico** — ${plano.motivo}.`
     if (guarda) return `- ${quem} → \`${p.ambiente}\`: **a publicação depois do merge NÃO vai rodar:** ${guarda.motivo} ${guarda.correcao}`
@@ -672,7 +674,9 @@ export function blocoDoCartaoDoMergeComAPublicacao(
       `${envios} envio(s), ${outros} comando(s) de troca`,
       pl.conferir.length ? `${pl.conferir.length} conferência(s) (${pl.conferir.map((c) => `\`${(c.comando ?? c.url ?? '').slice(0, 70)}\``).join(', ')})` : 'sem conferência'
     ]
-    return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}`
+    // 20/11: a receita é o que vai ao servidor; o que a atividade mudou fora dela fica no servidor como estava (caso real: `bootstrap/app.php`). O Jean vê antes do ok.
+    const aviso = (naoLevados ?? []).filter((n) => n.arquivos.length).map((n) => `\n  ⚠ ${n.repositorio}: mudou e a receita não leva: ${n.arquivos.slice(0, 8).map((f) => `\`${f}\``).join(', ')}${n.arquivos.length > 8 ? ` e mais ${n.arquivos.length - 8}` : ''}`).join('')
+    return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}${aviso}`
   })
   return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}${deFora}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
 }

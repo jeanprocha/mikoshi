@@ -51,7 +51,7 @@ console.log('\n(1) o retorno do concluir_atividade')
   ok('1.2: e diz para contar isso ao Jean como está, sem "não sei"', r.includes('O que a plataforma fez no merge e depois dele') && r.includes('não diga que não sabe se o merge ou a publicação aconteceram'))
   ok('1.3: a publicação que falhou também vai (é o caso em que mais importa)', A.blocoDoMergeNoRetorno(merge, '\n\n**⚠ homologacao NÃO foi publicado a partir da `homolog`** — o merge já entrou, e o ambiente continua com o build de antes.').includes('NÃO foi publicado a partir da `homolog`'))
   ok('1.4: conclusão sem merge: vai a linha do "Merge: ⚠ NÃO foi feito"; sem bloco nenhum, nada', A.blocoDoMergeNoRetorno('\n\n**Merge:** ⚠ NÃO foi feito. Motivo declarado: x', '').includes('NÃO foi feito') && A.blocoDoMergeNoRetorno('', '') === '')
-  ok('1.5: a fiação: o retorno da ferramenta usa os mesmos dois blocos do aviso ao Jean', /texto\(`\$\{r\.mensagem\}\$\{blocoDoMergeNoRetorno\(producaoVerificada\.bloco, blocoDepoisDoMerge\)\}\$\{blocoClones\}/.test(fonte('src/main/arquiteta.ts')))
+  ok('1.5: a fiação: o retorno da ferramenta usa os mesmos dois blocos do aviso ao Jean', /texto\(`\$\{r\.mensagem\}\$\{blocoDoMergeNoRetorno\(producaoVerificada\.bloco, blocoDepoisDoMerge\)\}(?:\$\{linhasDaSuiteNoRetorno\(suitesDoFim, horaLocal\)\})?\$\{blocoClones\}/.test(fonte('src/main/arquiteta.ts')))
 }
 
 console.log('\n(2) a contagem de commits no cartão de merge')

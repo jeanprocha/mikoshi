@@ -467,3 +467,48 @@ function proximoSufixoDoBackup(comando: string): string {
     .replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub[0-9]+)([a-y]?)(\/?)$/, (_t, base: string, letra: string, barra: string) => `${base}${proximaLetra(letra)}${barra}`)
     .replace(/^(mv\s+(?:-[a-zA-Z]+\s+)*\S+?\/?\s+\S+?\.pub-[0-9a-f]{7,40})(?:-([a-y]))?(\/?)$/, (_t, base: string, letra: string | undefined, barra: string) => `${base}-${proximaLetra(letra ?? '')}${barra}`)
 }
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 20/11: o que a atividade mudou × o que a receita leva ao servidor
+
+/** Passo do plano de publicação como esta conferência o lê (`enviar` com origem; `build` com repositório). */
+export type PassoParaOCoberto = { tipo: string; origem?: string; repositorio?: string }
+
+const ARQUIVO_DE_TESTE = /(?:^|\/)(?:tests?|__tests__|specs?|e2e)\/|\.(?:test|spec)\.[a-z0-9]+$|Test\.php$/i
+const ARQUIVO_DE_DOCUMENTO = /\.(?:md|mdx|markdown|txt|rst)$|(?:^|\/)docs\//i
+
+/**
+ * Caso real (19/11): a atividade mudou `bootstrap/app.php`, a receita da Api enviava `app`, `routes`, `config` e `database`, e o servidor ficou com o
+ * arquivo antigo, sem ninguém ver. Devolve, dos arquivos que o diff da atividade muda neste repositório (`git diff --name-only <base>...<branch>`), os que NENHUM
+ * passo `enviar` leva. É AVISO do cartão do merge, nunca recusa: só conta o que seria ruído se contasse tudo, então:
+ * - só arquivo que mora sob uma pasta que a receita publica EM PARTE (irmão de algo que ela envia: a mesma pasta-mãe da origem) e dentro de uma subpasta dela;
+ *   arquivo solto na raiz (`composer.json`) e pasta com ponto (`.github`) ficam de fora;
+ * - nunca teste nem documento;
+ * - com passo `build` deste repositório o build leva o código todo: nada a avisar; repositório sem nenhum envio declarado também não tem o que comparar.
+ */
+export function arquivosQueAReceitaNaoLeva(arquivos: readonly string[], passos: readonly PassoParaOCoberto[], repositorio: string): string[] {
+  if (passos.some((p) => p.tipo === 'build' && (!p.repositorio || p.repositorio === repositorio))) return []
+  const norm = (c: string): string => c.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  const origens = passos
+    .filter((p) => p.tipo === 'enviar' && p.origem)
+    .map((p) => {
+      const o = norm(p.origem as string)
+      // `Repo/app` (a ficha) e `/home/x/projetos/Repo/app` (caminho do clone): o que vale é o que vem depois do nome do repositório.
+      const i = `/${o}`.lastIndexOf(`/${repositorio}/`)
+      return i === -1 ? o : `/${o}`.slice(i + repositorio.length + 2)
+    })
+    .filter(Boolean)
+  if (!origens.length) return []
+  const paiDe = (o: string): string => (o.includes('/') ? o.slice(0, o.lastIndexOf('/')) : '')
+  const maes = [...new Set(origens.map(paiDe))]
+  return arquivos
+    .map(norm)
+    .filter((f) => {
+      if (!f || ARQUIVO_DE_TESTE.test(f) || ARQUIVO_DE_DOCUMENTO.test(f)) return false
+      if (origens.some((o) => f === o || f.startsWith(`${o}/`))) return false
+      return maes.some((mae) => {
+        const resto = mae ? (f.startsWith(`${mae}/`) ? f.slice(mae.length + 1) : null) : f
+        return resto !== null && resto.includes('/') && !resto.startsWith('.')
+      })
+    })
+}

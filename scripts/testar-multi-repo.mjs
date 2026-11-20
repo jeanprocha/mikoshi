@@ -688,8 +688,26 @@ try {
         ok('consolidar: arquivo novo em pasta nova entra, e a sobra é dita', g(['log', '-1', '--format=%s'], 'api') === 'feat: arquivo em pasta nova' && novaPasta.includes('ficou sem commit: nota-adr.md'), novaPasta)
         await L.chamar('consolidar', { mensagem: 'docs: a nota', repositorio: 'api', arquivos: ['nota-adr.md'] })
 
+        // 20/11 (lacuna 4): a atividade APAGOU um arquivo (`git rm`: removido no índice e fora da árvore). `git add -- <arquivo apagado>` falhava com
+        // "pathspec did not match" e derrubava o consolidar inteiro; o caminho já removido sai do add e o commit leva a remoção.
+        writeFileSync(join(L.proj, 'api', 'a-apagar.txt'), 'vai sumir\n')
+        await L.chamar('consolidar', { mensagem: 'feat: arquivo que sera apagado', repositorio: 'api', arquivos: ['a-apagar.txt'] })
+        g(['rm', '-q', 'a-apagar.txt'], 'api')
+        writeFileSync(join(L.proj, 'api', 'junto.txt'), 'muda junto\n')
+        const comRemocao = await L.chamar('consolidar', { mensagem: 'refactor: apaga o arquivo e muda outro', repositorio: 'api', arquivos: ['a-apagar.txt', 'junto.txt'] })
+        ok('consolidar: caminho já removido no índice não derruba o add; o commit leva a remoção e o arquivo novo', !comRemocao.includes('pathspec') && !comRemocao.includes('"git add" falhou') && g(['log', '-1', '--format=%s'], 'api') === 'refactor: apaga o arquivo e muda outro' && g(['show', '--name-status', '--format=', 'HEAD'], 'api').split('\n').sort().join('|') === 'A\tjunto.txt|D\ta-apagar.txt', comRemocao)
+        // Só remoção: a lista inteira já está removida, não há o que adicionar, e o commit sai com a remoção.
+        writeFileSync(join(L.proj, 'api', 'so-sai.txt'), 'x\n')
+        await L.chamar('consolidar', { mensagem: 'feat: outro que sera apagado', repositorio: 'api', arquivos: ['so-sai.txt'] })
+        g(['rm', '-q', 'so-sai.txt'], 'api')
+        const soRemocao = await L.chamar('consolidar', { mensagem: 'chore: so remove', repositorio: 'api', arquivos: ['so-sai.txt'] })
+        ok('consolidar: lista só de arquivos já removidos também commita', g(['log', '-1', '--format=%s'], 'api') === 'chore: so remove' && g(['show', '--name-status', '--format=', 'HEAD'], 'api') === 'D\tso-sai.txt', soRemocao)
+        // O vizinho que não muda: caminho que não existe e não foi removido segue recusado como "sem mudança pendente".
+        const fantasma = await L.chamar('consolidar', { mensagem: 'nada', repositorio: 'api', arquivos: ['nao-existe.txt'] })
+        ok('consolidar: caminho que nunca existiu segue recusado', fantasma.includes('sem mudança pendente em nao-existe.txt'), fantasma)
+
         const estado = await L.chamar('estado_da_atividade')
-        ok('estado_da_atividade: as branches de cada repositório, com os commits à frente', estado.includes('- api: branch `feat/fim` · base origin/homolog · 4 commit(s) à frente') && estado.includes('- web: branch `feat/fim`'), estado)
+        ok('estado_da_atividade: as branches de cada repositório, com os commits à frente', estado.includes('- api: branch `feat/fim` · base origin/homolog · 8 commit(s) à frente') && estado.includes('- web: branch `feat/fim`'), estado)
 
         // Concluir: o push de um falha → bloqueia; com os dois, publica.
         g(['remote', 'set-url', 'origin', join(L.lab, 'remotos', 'nao-existe.git')], 'web')

@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:28
+O retorno do `concluir_atividade` traz a suíte medida de cada repositório (comando, saída, falhas, hora). Fase de código cancela só a suíte do próprio repositório, e o techlead recebe o aviso de que ele ficou sem medida até o cartão do merge. O cartão avisa "mudou e a receita não leva: <arquivos>". `consolidar` aceita arquivo já apagado. Devolver o cartão do merge não derruba mais o preview.
+
 ## 2026-11-20 09:25
 Arquiteta: a compactação do seu contexto passa a rodar de verdade. O valor que a plataforma configurava era descartado pelo SDK (abaixo do piso de 100 mil), então nunca compactava e o contexto passava de 200 mil. Agora compacta perto de 150 mil tokens; se o contexto voltar a encher logo depois, a plataforma desliga a compactação automática daquela sessão e registra. Anote no caderno o que não pode se perder.
 

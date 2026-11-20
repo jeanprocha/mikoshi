@@ -247,7 +247,7 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   ok('C3.16: antes do cancelamento a suíte aparece como ainda rodando; com a suíte do módulo vazia, uma fase de código não faz nada', viaHandler[0].medida === null && !viaHandler[0].cancelada && A.cancelarSuiteAoComecarFaseDeCodigo(optsC, 'cc', { numero: 2 }) === 0)
   ok('C3.16b: fase de CÓDIGO começa com a suíte em curso: cancela 1 e emite suite-cancelada com o motivo', cancelarDe({ numero: 3 }) === 1 && eventosC.some((e) => e.event === 'suite-cancelada' && e.fase === 3 && /código/.test(e.motivo)))
   await esperar(30)
-  ok('C3.17: suíte cancelada: sem medida registrada, sem aviso pendente, evento suite-cancelada com os ms que rodou', registradasC.length === 0 && A.avisosPendentesDaSuite('cc').length === 0 && viaHandler[0].cancelada === true && eventosC.some((e) => e.event === 'suite-cancelada' && typeof e.ms === 'number'), JSON.stringify(eventosC))
+  ok('C3.17: suíte cancelada: sem medida registrada, sem aviso pendente, evento suite-cancelada com os ms que rodou', registradasC.length === 0 && A.avisosPendentesDaSuite('cc').every((x) => /sem medida/i.test(x)) && viaHandler[0].cancelada === true && eventosC.some((e) => e.event === 'suite-cancelada' && typeof e.ms === 'number'), JSON.stringify(eventosC))
   const aindaRodando2 = viaHandler.filter((s) => !s.medida && !s.cancelada)
   ok('C3.18: o handler não a trata como "ainda rodando" (nem pede nada ao revisor depois)', aindaRodando2.length === 0)
   const t3 = Date.now()
@@ -256,7 +256,42 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
 
   // A fiação.
   const fonteC = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
-  ok('C3.20: a fiação: o ponto estreito é logo depois de gravar o pedido do dev, antes da linha de base da verificação', /gravarPromptDoDev\(atividade\.pasta, fase,[^\n]*\n[^\n]*\n\s*cancelarSuiteAoComecarFaseDeCodigo\(opts, atividade\.slug, fase\)/.test(fonteC) && fonteC.includes('...(sinal ? { signal: sinal } : {})'))
+  ok('C3.20: a fiação: o ponto estreito é logo depois de gravar o pedido do dev, antes da linha de base da verificação', /gravarPromptDoDev\(atividade\.pasta, fase,[^\n]*\n[^\n]*\n\s*cancelarSuiteAoComecarFaseDeCodigo\(opts, atividade\.slug, fase, undefined,/.test(fonteC) && fonteC.includes('...(sinal ? { signal: sinal } : {})'))
+
+
+  // 20/11 (lacuna 2 do fim de atividade): cancelar só a suíte do repositório da fase, e todo cancelamento avisa o techlead.
+  // A fila roda UMA suíte por vez: a primeira chamada roda, a segunda espera; `iniciadas` mostra quem de fato começou.
+  const iniciadas = []
+  const executarMarcando = (pasta, comando, sinal) => new Promise((resolve) => (iniciadas.push(pasta), sinal.addEventListener('abort', () => resolve({ saida: 'parcial', codigo: 1, cancelada: true }))))
+  const pendente = (p) => Promise.race([p, esperar(60).then(() => 'rodando')])
+  const suiteDois = SA.criarSuiteDaArvore({ hash: (p) => `h-${p}`, executar: executarMarcando })
+  const emA = suiteDois.rodar('dois', '/repo-a', 'cmd')
+  const emB = suiteDois.rodar('dois', '/repo-b', 'cmd')
+  await esperar(20)
+  ok('C3.21: cancelar(slug, pasta) aborta só a suíte daquela pasta: a da outra pasta não é cancelada e começa quando a fila anda', suiteDois.cancelar('dois', '/repo-a') === 1 && (await emA).cancelada === true && (await pendente(emB)) === 'rodando' && iniciadas.join() === '/repo-a,/repo-b')
+  ok('C3.21b: sem pasta cancela todas da atividade (o comportamento antigo)', suiteDois.cancelar('dois') === 1 && (await emB).cancelada === true)
+  const eventosD = []
+  const optsD = { emitir: (e) => eventosD.push(e) }
+  const suiteTres = SA.criarSuiteDaArvore({ hash: (p) => `h-${p}`, executar: executarMarcando })
+  const sA = suiteTres.rodar('tres', '/repo-a', 'cmd')
+  const sB = suiteTres.rodar('tres', '/repo-b', 'cmd')
+  await esperar(20)
+  const n1 = A.cancelarSuiteAoComecarFaseDeCodigo(optsD, 'tres', { numero: 4, repositorio: 'Web' }, suiteTres, '/repo-b')
+  const avisosD = A.avisosPendentesDaSuite('tres')
+  ok('C3.22: a fase de código do Web cancela só a suíte do Web (1); a da Api segue rodando', n1 === 1 && (await pendente(sA)) === 'rodando')
+  ok('C3.23: o cancelamento deixa evento com o repositório e UM aviso ao techlead: aquela suíte ficou sem medida e quando será medida de novo', eventosD.some((e) => e.event === 'suite-cancelada' && e.repositorio === 'Web' && e.fase === 4) && avisosD.length === 1 && /Web/.test(avisosD[0]) && /sem medida/i.test(avisosD[0]) && /cartão de merge/.test(avisosD[0]) && !/Api/.test(avisosD[0]), JSON.stringify({ eventosD, avisosD }))
+  suiteTres.cancelar('tres')
+  await sA
+  await sB
+  const suiteQuatro = SA.criarSuiteDaArvore({ hash: (p) => `h-${p}`, executar: executarMarcando })
+  const q1 = suiteQuatro.rodar('quatro', '/repo-a', 'cmd')
+  const q2 = suiteQuatro.rodar('quatro', '/repo-b', 'cmd')
+  await esperar(20)
+  const n2 = A.cancelarSuiteAoComecarFaseDeCodigo(optsD, 'quatro', { numero: 5 }, suiteQuatro)
+  ok('C3.24: fase sem pasta de repositório (na raiz do projeto) mantém o cancelamento amplo (2) e o aviso diz "todas"', n2 === 2 && (await q1).cancelada === true && (await q2).cancelada === true && /todas/.test(A.avisosPendentesDaSuite('quatro')[0]) && eventosD.some((e) => e.escopo === 'todas'))
+  const n3 = A.cancelarSuiteAoComecarFaseDeCodigo(optsD, 'quatro', { numero: 6, repositorio: 'Web' }, suiteQuatro, '/repo-b')
+  ok('C3.25: sem suíte em curso naquele repositório não cancela nada nem avisa de novo', n3 === 0 && A.avisosPendentesDaSuite('quatro').length === 1)
+  ok('C3.26: a fiação passa a pasta do repositório da fase (e nada na raiz do projeto)', /cancelarSuiteAoComecarFaseDeCodigo\(opts, atividade\.slug, fase, undefined, naRaiz \? undefined : pastaDaFase\)/.test(fonteC))
 
   // A fiação do handler e do ponto de entrega.
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
@@ -264,6 +299,27 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(a\.slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(a\.slug\) \?\? \[\]\), fim\]\)/.test(fonte))
   const descricoes = readFileSync('src/main/agentes/descricoes.ts', 'utf8')
   ok('C3.11: a descrição de revisar_mudanca e o pedido ao revisor não prometem mais a suíte junto do veredito', descricoes.includes('SUÍTE INTEIRA EM SEGUNDO PLANO') && /devolve quando o REVISOR termina/.test(descricoes) && !readFileSync('src/main/agentes/ferramentas-fechamento.ts', 'utf8').includes('entra no veredito quando ela terminar'))
+}
+
+console.log('\n(C13) o retorno de concluir_atividade leva a suíte medida')
+{
+  const SA = await empacotar('src/main/suiteDaArvore.ts', 'suite-retorno.mjs')
+  const hora = (iso) => iso.slice(11, 16)
+  const docker = 'docker run --rm -v "$PWD":/app -w /app php:8.3 php artisan test --parallel'
+  const medidas = [
+    { repositorio: 'Ctrle7Api', em: '2026-11-19T13:00:00.000Z', comando: docker, codigo: 1, falharam: 12, vermelhos: ['A'] },
+    { repositorio: 'Ctrle7Api', em: '2026-11-19T16:40:00.000Z', comando: docker, codigo: 0, falharam: 0, vermelhos: [] },
+    { repositorio: 'Ctrle7Web', em: '2026-11-19T16:41:00.000Z', comando: 'npm test', codigo: 1, falharam: 3, vermelhos: ['x', 'y', 'z'] },
+    { repositorio: 'Mist', em: '2026-11-19T16:42:00.000Z', comando: 'npm test', codigo: 1, falharam: null, semVeredito: true, tetoMin: 20 }
+  ]
+  const t = SA.linhasDaSuiteNoRetorno(medidas, hora)
+  ok('C13.1: uma linha por repositório, a medida mais recente de cada (a verde da Api, não a vermelha antiga)', t.split('\n- ').length === 4 && /Ctrle7Api: `php artisan test --parallel` — saída 0, verde; medida às 16:40/.test(t) && !/12 falharam/.test(t), t)
+  ok('C13.2: comando sem o embrulho do contêiner, código de saída, quantos falharam e a hora', /Ctrle7Web: `npm test` — saída 1, VERMELHA \(3 falharam\); medida às 16:41/.test(t) && !/docker run/.test(t), t)
+  ok('C13.3: suíte cortada no teto diz que não há veredito (não é verde nem vermelha)', /Mist: `npm test` — saída 1, cortada no teto de 20 min, SEM veredito/.test(t) && !/Mist[^\n]*VERMELHA/.test(t), t)
+  ok('C13.4: vermelhos que o Jean aceitou aparecem na linha', /aceitos pelo Jean/.test(SA.linhasDaSuiteNoRetorno([{ ...medidas[2], aceitaPeloJean: 'vermelhos que o Jean já aceitou antes' }], hora)))
+  ok('C13.5: sem medida nenhuma o retorno não ganha nada', SA.linhasDaSuiteNoRetorno(undefined, hora) === '' && SA.linhasDaSuiteNoRetorno([], hora) === '')
+  const fonte13 = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('C13.6: a fiação: a lista é lida antes de `concluir` (que move a pasta) e entra na resposta final depois do bloco do merge', /const suitesDoFim = \(atividades\.obterAtiva\(\) \?\? a\)\?\.suitesMedidas\n\s+const r = atividades\.concluir\(/.test(fonte13) && /blocoDoMergeNoRetorno\(producaoVerificada\.bloco, blocoDepoisDoMerge\)\}\$\{linhasDaSuiteNoRetorno\(suitesDoFim, horaLocal\)\}/.test(fonte13))
 }
 
 console.log('\n(C9) o contêiner do comando cortado/cancelado morre junto (cidfile + docker kill)')

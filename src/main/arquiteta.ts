@@ -84,7 +84,7 @@ import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstr
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
 import { colunaDesconhecida, consultaDeColunas, paragrafoDasColunas, tabelasDaConsultaSql } from './sqlSchema'
-import { planoParaRepublicar, backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita } from './receitaDePublicacao'
+import { planoParaRepublicar, backupQueOComandoApaga, backupsDoPlano, buildQueFaltaNoPlano, buildDaFichaQueFaltaNaPublicacao, recusaDoBuildDaFichaNaPublicacao, recusaDeCheckoutForaDaPublicacao, recusaDePublicacaoAntesDoReview, ehGitDeEscrita, MAX_ESCRITAS_SOLTAS_POR_FASE, recusaDeBuildQueFaltaNoPlano, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, type PublicacaoDaFicha, recusaDeBackupApagado, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, arquivosQueAReceitaNaoLeva } from './receitaDePublicacao'
 // Item 5 da reavaliação (2026-10-26): `simular_guarda` chama a MESMA função de decisão que o envelope da sessão chama (`decidir`).
 import { decidir } from './envelope'
 import { juntarSaidaCrua, motivoDeRecusaDoCru } from './agentes/observar-cru'
@@ -224,7 +224,7 @@ import {
   type ResultadoDeVerificacao
 } from './agentes/ferramentas-techlead'
 import { campoDaCarga } from './cargaDaMaquina'
-import { camposDoVeredito } from './suiteDaArvore'
+import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
@@ -2960,6 +2960,31 @@ function arquivosModificados(pasta: string, untrackedTodos = false): string[] {
       return caminho.replace(/^"|"$/g, '')
     })
     .filter(Boolean)
+}
+
+/**
+ * 20/11: o `git add -- <lista>` do consolidar falha com "pathspec did not match" quando um caminho da lista já foi apagado (removido no índice, ex.:
+ * `git rm`, e ausente da árvore): nem o disco nem o índice-para-adicionar o conhecem. Esse caminho não precisa de `add` (o índice já leva a
+ * remoção e o `commit` a registra); tira-o da lista e adiciona o resto. Caminho apagado só na árvore (` D`) continua indo ao `add`, que o aceita.
+ * Pasta listada conta como removida quando não existe mais e tudo o que o índice tem sob ela está removido.
+ */
+function removidosNoIndice(pasta: string, lista: string[]): string[] {
+  const r = git(pasta, ['diff', '--cached', '--name-only', '--diff-filter=D', '--no-renames', '-z'])
+  if (!r.ok || !r.saida) return []
+  const norm = (c: string) => c.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+  const apagados = r.saida.split('\0').filter(Boolean).map(norm)
+  return lista.filter((c) => {
+    const alvo = norm(c)
+    if (existsSync(resolve(pasta, c))) return false
+    return apagados.some((n) => n === alvo || n.startsWith(`${alvo}/`))
+  })
+}
+
+/** O `git add` nominal do consolidar/publicar, sem os caminhos que o índice já tem como removidos. Lista toda removida: nada a adicionar, vale como ok. */
+function adicionarNominal(pasta: string, lista: string[]): { ok: boolean; saida: string } {
+  const removidos = new Set(removidosNoIndice(pasta, lista))
+  const restante = lista.filter((c) => !removidos.has(c))
+  return restante.length ? git(pasta, ['add', '--', ...restante]) : { ok: true, saida: '' }
 }
 
 /**
@@ -6994,8 +7019,17 @@ export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, espe
   // 15/11 (ambiente por atividade): com o ambiente da atividade de pé, o cartão do merge usa ELE — varrer e subir de novo derrubaria o que a QA provou.
   if (config.ambienteDaAtividade?.repositorios.length) {
     const espera = await esperarAmbiente(a.pasta, esperaDoAmbienteMs ? { tetoMs: esperaDoAmbienteMs } : {})
-    const noAr = previewDePe(a.pasta)
-    if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') return `\n\n**Preview:** [abrir o sistema desta branch](${urlDoPreviewParaOCartao(noAr.url)}) — pelo túnel da plataforma; cai quando você responder.`
+    let noAr = previewDePe(a.pasta)
+    if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') {
+      // 20/11: a devolução do cartão deixa o ambiente de pé; se o techlead mudou a árvore depois dele (ou não há como provar que não mudou), reinicia sobre o
+      // código de agora pelo mesmo ciclo — o cartão nunca mostra o código velho, e o que não mudou não é refeito.
+      if (!previewEmDiaComAArvore(a.pasta)) {
+        const r = await ambienteDaSessao(opts).subirAgora(a)
+        if (!r.ok) return `\n\n**Preview:** não consegui reiniciar o ambiente sobre o código de agora — ${truncarNaFrase(r.motivo, 300)}`
+        noAr = previewDePe(a.pasta) ?? noAr
+      }
+      return `\n\n**Preview:** [abrir o sistema desta branch](${urlDoPreviewParaOCartao(noAr.url)}) — pelo túnel da plataforma; cai quando você aprovar o merge (se devolver o cartão, segue de pé).`
+    }
     // 16/11 (rodada 9, itens 7a e 7b): o ambiente ainda MONTA (a primeira subida, com a cópia do banco, passa dos 150 s de espera): o cartão sai sem o link e diz o
     // motivo. NÃO varre nem sobe outro: foi o que derrubou o pré-aquecimento a 6 min de dump e refez tudo do zero (13:37:30Z), com o cartão preso 10 min.
     if (espera.esgotou) {
@@ -7953,10 +7987,29 @@ const rodarSuiteDaArvore = (slug: string, pasta: string, comando: string) => SUI
  * disputa com o dev e com a verificação da fase) mediria código que não vale mais, e o merge esperaria o resto dela. Cancela-a (o mesmo `execFile` do teto de
  * tempo mata o processo) sem registrar medida nem aviso; o merge mede a árvore nova. Fase só de documentação ou de comentário não muda código: não cancela.
  */
-export function cancelarSuiteAoComecarFaseDeCodigo(opts: OpcoesArquiteta, slug: string, fase: { numero: number; documentacao?: boolean; so_comentario?: boolean; tipo?: string; medicao?: boolean }, suite: { cancelar: (slug: string) => number } = SUITE_DA_ARVORE): number {
+export function cancelarSuiteAoComecarFaseDeCodigo(
+  opts: OpcoesArquiteta,
+  slug: string,
+  fase: { numero: number; documentacao?: boolean; so_comentario?: boolean; tipo?: string; medicao?: boolean; repositorio?: string | null },
+  suite: { cancelar: (slug: string, pasta?: string) => number } = SUITE_DA_ARVORE,
+  /**
+   * 20/11: a pasta do repositório da fase. Cada suíte roda na pasta do próprio repositório e a ficha do projeto não declara dependência entre árvores
+   * (nenhuma suíte lê o clone de outro), então só a daquele repositório perde a medida. Sem pasta (fase na raiz do projeto, que contém todos os
+   * repositórios) a árvore compartilhada pode ser a de qualquer um: mantém o cancelamento amplo.
+   */
+  pastaDoRepositorio?: string
+): number {
   if (fase.documentacao || fase.so_comentario || fase.tipo === 'ambiente' || fase.medicao) return 0
-  const quantas = suite.cancelar(slug)
-  if (quantas) opts.emitir({ event: 'suite-cancelada', fase: fase.numero, quantas, motivo: `a fase ${fase.numero} (código) começou e vai mudar a árvore` })
+  const quantas = suite.cancelar(slug, pastaDoRepositorio)
+  if (!quantas) return 0
+  const dono = fase.repositorio || 'o projeto'
+  const quais = pastaDoRepositorio ? `a de ${dono}` : 'todas as da atividade (a fase trabalha na raiz do projeto, onde a árvore é compartilhada)'
+  opts.emitir({ event: 'suite-cancelada', fase: fase.numero, quantas, ...(pastaDoRepositorio ? { repositorio: dono } : { escopo: 'todas' }), motivo: `a fase ${fase.numero} (código) começou e vai mudar a árvore` })
+  // 20/11: cancelamento calado escondeu 12 testes quebrados por 7 h 31. O aviso chega no retorno da próxima ferramenta; a medida de novo é a do cartão do merge.
+  AVISOS_DA_SUITE.set(slug, [
+    ...(AVISOS_DA_SUITE.get(slug) ?? []),
+    `Suíte inteira cancelada: ${quais} (${quantas}), porque a fase ${fase.numero} (código) começou e muda a árvore. ${pastaDoRepositorio ? `${dono} fica` : 'Os repositórios afetados ficam'} SEM medida da suíte inteira até a plataforma medir de novo, antes do cartão de merge (depois da última fase de código); a medida anterior não vale mais e vermelho novo só aparece lá.`
+  ])
   return quantas
 }
 
@@ -8372,7 +8425,10 @@ async function mergeComOkDoJean(
     aPublicarNaHomologacao.map((p, i) => {
       const ficha = fichaDoAmbiente(opts, p.ambiente)
       const g = guardas[i]
-      return { publicacao: p, plano: planoDePublicarDepoisDoMerge(p, ficha), ...(g && !g.ok ? { guarda: { motivo: g.motivo, correcao: g.correcao } } : {}), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
+      const montado = planoDePublicarDepoisDoMerge(p, ficha)
+      // 20/11: a receita deste plano × o diff da branch (`p.repositorios[].arquivos`): o que mudou e nenhum passo leva vai como aviso no cartão.
+      const naoLevados = montado.ok ? p.repositorios.map((r) => ({ repositorio: r.repositorio, arquivos: arquivosQueAReceitaNaoLeva(r.arquivos ?? [], montado.plano.passos, r.repositorio) })).filter((n) => n.arquivos.length) : []
+      return { publicacao: p, plano: montado, ...(naoLevados.length ? { naoLevados } : {}), ...(g && !g.ok ? { guarda: { motivo: g.motivo, correcao: g.correcao } } : {}), autorizada: origemDaAutorizacaoDaPublicacao({ publicaNoOkDoPlano: ficha?.publicaNoOkDoPlano === true, ambiente: p.ambiente, temAtividade: true, aposOMerge: true }) === 'merge' }
     }),
     depoisDoMerge.length > 0,
     publicacoesDispensadasDoCartao(opts, plano.alvos)
@@ -8410,6 +8466,9 @@ async function mergeComOkDoJean(
   if (!conf.ok) return { ok: false, mensagem: conf.mensagem }
   const preview = await previewParaOGate(opts, a)
   let resposta: Awaited<ReturnType<OpcoesArquiteta['perguntar']>>
+  // 20/11: derrubar só quando o ambiente não vai mais servir (merge aprovado ou atividade que fecha). A devolução do cartão volta ao techlead e ao cartão
+  // seguinte: derrubar a cada resposta refazia o ambiente do zero (7 min medidos). Erro ao perguntar derruba como antes (o padrão é derrubar).
+  let derrubarOAmbiente = true
   try {
     resposta = await opts.perguntar({
       ...conf.campos,
@@ -8420,9 +8479,10 @@ async function mergeComOkDoJean(
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
+    derrubarOAmbiente = deveDerrubarOAmbienteDoCartaoDoMerge(resposta, !!a.teste)
   } finally {
-    // Até o merge ou a devolução (decisão do Jean): respondido o gate, cai. 15/11: pelo controlador, que também marca o ambiente `encerrado`.
-    await fecharAmbienteDaAtividade(opts, a.pasta)
+    // 15/11: pelo controlador, que também marca o ambiente `encerrado`. Devolução: segue de pé (a conferência `previewEmDiaComAArvore` reinicia se a árvore mudar).
+    if (derrubarOAmbiente) await fecharAmbienteDaAtividade(opts, a.pasta)
   }
   // G30 §3, a GUARDA DURA: rodada de teste nunca mergeia — nem com "aprovado" no cartão (o dublê devolve, mas um clique do
   // Jean ou uma resposta prévia relançada chegaria aqui aprovado). O cartão existiu de propósito (é um marco medido e a web o
@@ -8485,6 +8545,17 @@ async function mergeComOkDoJean(
     ...(aPublicarNaHomologacao.length ? { publicarNaHomologacao: aPublicarNaHomologacao } : {}),
     mergeados: plano.alvos.filter((x) => merge.feitos[x.nome]).map((x) => ({ nome: x.nome, pasta: x.pasta, branch: x.branch, base: x.base }))
   }
+}
+
+/**
+ * 20/11: o ambiente do cartão do merge cai quando o Jean aprova o merge (a atividade vai fechar) e na rodada de teste (o cartão é o último marco, quem fecha é
+ * a ponte). Resposta que devolve (não aprovou, veio do chat, ou aprovou com comentário que pede mudança) mantém o ambiente: o techlead corrige e o
+ * cartão volta; o ambiente é refeito só se a árvore mudou. Pura; exportada para o teste.
+ */
+export function deveDerrubarOAmbienteDoCartaoDoMerge(resposta: { aprovado?: boolean; porChat?: boolean; texto?: string }, rodadaDeTeste: boolean): boolean {
+  if (rodadaDeTeste) return true
+  if (resposta.porChat) return false
+  return resposta.aprovado === true && !comentarioPedeMudanca(resposta.texto ?? '')
 }
 
 /** A ficha do ambiente, como a publicação depois do merge a lê (`undefined` sem ficha legível). */
@@ -8644,7 +8715,7 @@ function consolidarPorRepositorio(
   // 2. Commita um por um.
   const feitos: string[] = []
   for (const { repo, lista } of alvo) {
-    const add = git(repo.pasta, ['add', '--', ...lista])
+    const add = adicionarNominal(repo.pasta, lista)
     if (!add.ok) return erro(`${repo.nome}: "git add" falhou: ${add.saida}${feitos.length ? `\n\nJá commitados: ${feitos.join('; ')}` : ''}`)
     const proibido = conferirOQueVaiEntrar(repo.pasta, a)
     if (proibido) {
@@ -8750,7 +8821,7 @@ function publicarCodigoDaAtividade(
 
   const recusaDaMensagem = recusaDeMensagemComRastro(mensagem)
   if (recusaDaMensagem) return erro(`${onde}${recusaDaMensagem}`)
-  const add = git(alvo.pasta, ['add', '--', ...lista])
+  const add = adicionarNominal(alvo.pasta, lista)
   if (!add.ok) return erro(`${onde}"git add" falhou: ${add.saida}`)
   const proibido = conferirOQueVaiEntrar(alvo.pasta, a)
   if (proibido) {
@@ -10518,7 +10589,7 @@ export function criarFerramentasArquiteta(
     // Item 19 do PENDENCIAS-V2 (a parte do dev): o pacote inteiro, gravado antes de o dev começar — se a sessão morrer, o rastro fica.
     gravarPromptDoDev(atividade.pasta, fase, { modelo: modeloEfetivo, pasta: pastaDaFase, systemPrompt, pedido: pedidoDoExecutor }, retomada ? 'resposta' : undefined)
     // 16/11: a suíte inteira que o review deixou em segundo plano não pode disputar a máquina com o dev e a verificação desta fase de código (ver a função).
-    cancelarSuiteAoComecarFaseDeCodigo(opts, atividade.slug, fase)
+    cancelarSuiteAoComecarFaseDeCodigo(opts, atividade.slug, fase, undefined, naRaiz ? undefined : pastaDaFase)
 
     // G.29 melhorias por agente, bloco 1: a LINHA DE BASE da verificação do projeto, medida ANTES de o dev tocar em qualquer
     // arquivo — é contra ela que o "depois" diz se uma falha é desta fase ou já existia. Sem `comandosDeVerificacao`, nada roda.
@@ -15160,6 +15231,8 @@ ${resp.resultado}`
           // `atividade.json`, não apareceu em lugar nenhum que o Jean visse (o bloco só existia no cartão de merge). Lida ANTES de `concluir`
           // (que move a pasta); entra no aviso de conclusão, que é o que ele lê sem o cartão. Com cartão de merge o bloco aparece também lá: repetir aqui é o registro.
           const blocoSemProva = blocoDosCriteriosSemProvaExecutada((atividades.obterAtiva() ?? a)?.semProvaExecutada)
+          // 20/11: lida ANTES de `concluir` (que move a pasta ao backlog): o retorno ao agente leva o que a plataforma mediu, não só os vermelhos aceitos.
+          const suitesDoFim = (atividades.obterAtiva() ?? a)?.suitesMedidas
           const r = atividades.concluir(resultado, consolidacao + producaoVerificada.bloco + blocoDepoisDoMerge + blocoDocumentar + (blocoPendencias ? `\n\n**Pendências (${pendenciasDaAtividade.length}):**\n${blocoPendencias}` : ''), naoConfirmadoFinal)
           if (!r.ok) {
             if (comGateDeMerge) atividades.voltarDoMerge()
@@ -15270,7 +15343,7 @@ ${resp.resultado}`
           const avisoNaoConfirmado = naoConfirmadoVeioVazio
             ? '\n\n[aceito-com-aviso: "nao_confirmado" veio vazio — gravado como "nada". Se havia algo não confirmado, registre com registrar_atividade.]'
             : ''
-          const respostaFinal = texto(`${r.mensagem}${blocoDoMergeNoRetorno(producaoVerificada.bloco, blocoDepoisDoMerge)}${blocoClones}${extra}${avisoNaoConfirmado}${blocoPendencias ? `\n\n**Pendências registradas (${pendenciasDaAtividade.length}) — estão no boletim:**\n${blocoPendencias}` : ''}`)
+          const respostaFinal = texto(`${r.mensagem}${blocoDoMergeNoRetorno(producaoVerificada.bloco, blocoDepoisDoMerge)}${linhasDaSuiteNoRetorno(suitesDoFim, horaLocal)}${blocoClones}${extra}${avisoNaoConfirmado}${blocoPendencias ? `\n\n**Pendências registradas (${pendenciasDaAtividade.length}) — estão no boletim:**\n${blocoPendencias}` : ''}`)
 
           // Situação `arquiteta:consolidacao-pendencia` (item 18): medida
           // aqui, mecanicamente — nunca presumida do texto que ela escreveu em
@@ -15536,7 +15609,7 @@ ${resp.resultado}`
 
           const recusaDaMensagem = recusaDeMensagemComRastro(mensagem)
           if (recusaDaMensagem) return erro(recusaDaMensagem)
-          const add = git(pasta, ['add', '--', ...lista])
+          const add = adicionarNominal(pasta, lista)
           if (!add.ok) return erro(`"git add" falhou: ${add.saida}`)
           const proibido = conferirOQueVaiEntrar(pasta, a)
           if (proibido) {

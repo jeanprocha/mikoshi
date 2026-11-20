@@ -381,5 +381,30 @@ console.log('\n(5) a fiação em arquiteta.ts: onde dispara, onde derruba, e a d
   ok('a entrada em mudancas-da-plataforma.md existe e tem até 450 caracteres', !!entrada && entrada[0].split('\n')[1].length <= 450, entrada?.[0].length)
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(7) 20/11 — o cartão do merge: preview que sobrevive à devolução e aviso do que a receita não leva')
+{
+  const ARQ = await empacotar('src/main/arquiteta.ts', 'arquiteta-cartao.mjs')
+  const devolver = ARQ.deveDerrubarOAmbienteDoCartaoDoMerge
+  ok('7.1: merge aprovado derruba o ambiente (a atividade vai fechar)', devolver({ aprovado: true, texto: 'pode ir' }, false) === true)
+  ok('7.2: devolução do cartão (aprovado: false) mantém o ambiente de pé', devolver({ aprovado: false, texto: 'espere, quero ver antes' }, false) === false)
+  ok('7.3: resposta que veio do chat (conferência) é devolução: mantém', devolver({ aprovado: false, porChat: true, texto: 'falta X' }, false) === false)
+  ok('7.4: aprovado com comentário que pede mudança não faz merge, então mantém', devolver({ aprovado: true, texto: 'Ajuste antes do merge: troque o nome do botão' }, false) === false)
+  ok('7.5: rodada de teste (o cartão é o último marco, a ponte fecha) derruba mesmo sem aprovação', devolver({ aprovado: false, texto: 'x' }, true) === true)
+  const fonteA = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('7.6: a fiação: o `finally` do cartão só derruba com o flag, que nasce verdadeiro (erro ao perguntar derruba) e vem da função pura', /let derrubarOAmbiente = true\n\s+try \{[\s\S]{0,4000}derrubarOAmbiente = deveDerrubarOAmbienteDoCartaoDoMerge\(resposta, !!a\.teste\)\n\s+\} finally \{(?:\n\s+\/\/[^\n]*)*\n\s+if \(derrubarOAmbiente\) await fecharAmbienteDaAtividade\(opts, a\.pasta\)/.test(fonteA))
+  ok('7.7: o cartão seguinte reinicia o ambiente de pé se a árvore mudou (previewEmDiaComAArvore antes de mostrar o link)', /if \(!previewEmDiaComAArvore\(a\.pasta\)\) \{\n\s+const r = await ambienteDaSessao\(opts\)\.subirAgora\(a\)/.test(fonteA))
+
+  const pub = { ambiente: 'homologacao', repositorios: [{ repositorio: 'Ctrle7Api', base: '6.6.0.1', sha: 'a'.repeat(40), arquivos: ['app/X.php', 'bootstrap/app.php', 'tests/XTest.php'] }] }
+  const plano = M.planoDePublicarDepoisDoMerge(pub, { publicacao: { aposMerge: { passos: [{ tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/srv/api/app.novo' }, { tipo: 'enviar', origem: 'Ctrle7Api/routes', destino: '/srv/api/routes.novo' }], conferir: [] } } })
+  const R = await empacotar('src/main/receitaDePublicacao.ts', 'receita-cartao.mjs')
+  const naoLevados = [{ repositorio: 'Ctrle7Api', arquivos: R.arquivosQueAReceitaNaoLeva(pub.repositorios[0].arquivos, plano.plano.passos, 'Ctrle7Api') }]
+  const comAviso = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pub, plano, autorizada: true, naoLevados }])
+  ok('7.8: o cartão avisa "mudou e a receita não leva" com o arquivo, antes do ok, sem recusar', /mudou e a receita não leva: `bootstrap\/app\.php`/.test(comAviso) && !/XTest|app\/X\.php/.test(comAviso.split('mudou e a receita não leva')[1]) && comAviso.includes('Com o seu ok, a plataforma publica'), comAviso)
+  const semAviso = M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pub, plano, autorizada: true }])
+  ok('7.9: sem arquivo fora da receita o cartão sai como sempre (nenhum aviso)', !semAviso.includes('a receita não leva') && M.blocoDoCartaoDoMergeComAPublicacao([{ publicacao: pub, plano, autorizada: true, naoLevados: [{ repositorio: 'Ctrle7Api', arquivos: [] }] }]) === semAviso)
+  ok('7.10: a fiação: o cartão calcula o aviso do plano montado com o diff do merge', /arquivosQueAReceitaNaoLeva\(r\.arquivos \?\? \[\], montado\.plano\.passos, r\.repositorio\)/.test(fonteA))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

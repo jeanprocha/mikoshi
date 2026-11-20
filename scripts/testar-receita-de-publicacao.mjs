@@ -6,7 +6,7 @@
  *
  *   npm run test:receita-de-publicacao
  */
-import { recusaDeCheckoutForaDaPublicacao, recusaDeFaseDeAmbienteSemAutor, backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR } from '../src/main/receitaDePublicacao.ts'
+import { recusaDeCheckoutForaDaPublicacao, recusaDeFaseDeAmbienteSemAutor, backupQueOComandoApaga, backupsDoPlano, BACKUP_DE_PUBLICACAO, BUILD, buildQueFaltaNoPlano, ehGitDeEscrita, faseDeBuildQueFalta, recusaDeBuildQueFaltaNoPlano, MAX_ESCRITAS_SOLTAS_POR_FASE, perguntaSobreEstadoDoServidor, perguntaPedeAcaoNaTela, recusaDePerguntaDeAcaoNaTela, recusaDeBackupApagado, recusaDeBuildQueFalta, recusaDeEscritaSolta, recusaDePerguntaSobreOServidor, textoDaReceita, MEXE_NO_SERVIDOR, arquivosQueAReceitaNaoLeva } from '../src/main/receitaDePublicacao.ts'
 
 let falhou = 0
 function ok(nome, cond, detalhe = '') {
@@ -137,6 +137,26 @@ const BR = ['feat/x']
 ok('checkout da branch da atividade num plano com publicação é recusado', recusaDeCheckoutForaDaPublicacao('git checkout -B feat/x origin/feat/x', PUBL, BR)?.includes('publicar_no_ambiente'))
 ok('voltar à base passa', recusaDeCheckoutForaDaPublicacao('git checkout -B 6.6.0.1 origin/6.6.0.1', PUBL, BR) === null)
 ok('git fetch passa, e plano sem publicação segue com a prova sem cartão', recusaDeCheckoutForaDaPublicacao('git fetch origin feat/x', PUBL, BR) === null && recusaDeCheckoutForaDaPublicacao('git checkout -B feat/x origin/feat/x', [{ nome: 'Código', instrucao: 'x' }], BR) === null)
+
+// 20/11 (lacuna 3 do fim de atividade): a receita enviava app, routes, config e database; a atividade mudou bootstrap/app.php e o servidor ficou com o antigo.
+const PASSOS_API = [
+  { tipo: 'enviar', origem: 'Ctrle7Api/app', destino: '/srv/api/app.novo' },
+  { tipo: 'enviar', origem: 'Ctrle7Api/routes', destino: '/srv/api/routes.novo' },
+  { tipo: 'enviar', origem: 'Ctrle7Api/config', destino: '/srv/api/config.novo' },
+  { tipo: 'enviar', origem: 'Ctrle7Api/database', destino: '/srv/api/database.novo' },
+  { tipo: 'comando', comando: 'php artisan config:cache' }
+]
+const ND = (arquivos, passos = PASSOS_API, repo = 'Ctrle7Api') => arquivosQueAReceitaNaoLeva(arquivos, passos, repo)
+ok('lacuna 3: bootstrap/app.php irmão de app/ que a receita não envia aparece', JSON.stringify(ND(['app/Http/X.php', 'bootstrap/app.php'])) === '["bootstrap/app.php"]', JSON.stringify(ND(['app/Http/X.php', 'bootstrap/app.php'])))
+ok('lacuna 3: tudo sob uma origem enviada (inclusive a própria origem): nada', ND(['app/A.php', 'routes/api.php', 'config/x.php', 'database/migrations/1.php']).length === 0)
+ok('lacuna 3: teste e documento nunca contam, nem sob pasta irmã', ND(['tests/Feature/XTest.php', 'bootstrap/cache/ATest.php', 'docs/README.md', 'resources/leia.md', 'storage/a.spec.js']).length === 0)
+ok('lacuna 3: origem com barras do Windows, ./ e barra final casa igual', ND(['bootstrap/app.php', 'app/B.php'], [{ tipo: 'enviar', origem: '.\\Ctrle7Api\\app\\' }]).join() === 'bootstrap/app.php')
+ok('lacuna 3: origem absoluta do clone casa pelo nome do repositório', ND(['bootstrap/app.php', 'app/B.php'], [{ tipo: 'enviar', origem: '/home/x/projetos/Ctrle7Api/app' }]).join() === 'bootstrap/app.php')
+ok('lacuna 3: arquivo solto na raiz e pasta com ponto (.github) não contam (ruído)', ND(['composer.json', '.github/workflows/a.yml', '.env.example']).length === 0)
+ok('lacuna 3: com passo de build do repositório o build leva tudo: nada', ND(['bootstrap/app.php'], [...PASSOS_API, { tipo: 'build', repositorio: 'Ctrle7Api', comando: 'x' }]).length === 0)
+ok('lacuna 3: build de OUTRO repositório não cobre este', ND(['bootstrap/app.php'], [...PASSOS_API, { tipo: 'build', repositorio: 'Ctrle7Web', comando: 'x' }]).join() === 'bootstrap/app.php')
+ok('lacuna 3: sem passo de envio (nada declarado) ou sem arquivos: nada a comparar', ND(['bootstrap/app.php'], [{ tipo: 'comando', comando: 'x' }]).length === 0 && ND([]).length === 0)
+ok('lacuna 3: origem aninhada (web/dist) só olha irmãos dentro de web/', ND(['web/outro/x.js', 'web/dist/a.js', 'api/z.php'], [{ tipo: 'enviar', origem: 'Ctrle7Web/web/dist' }], 'Ctrle7Web').join() === 'web/outro/x.js')
 
 console.log(falhou ? `\n${falhou} verificação(ões) falharam` : '\nOK: receita de publicação íntegra')
 process.exit(falhou ? 1 : 0)

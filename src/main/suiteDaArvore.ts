@@ -10,6 +10,7 @@
  * começa a rodar de verdade, não de quando entrou na fila. A suíte que sai diferente de 0 SÓ por tempo esgotado roda mais uma vez, ainda
  * sozinha na fila, e vale a segunda; a medida diz que repetiu e quais testes tinham estourado.
  */
+import { comandoDeDentroDoEmbrulho } from './comandoDeDentro'
 import { quantosFalharam, vermelhosDaSaida } from './vermelhosDaSuite'
 
 export type MedidaBruta = {
@@ -47,7 +48,8 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
     return rodando
   }
   // Os controles de aborto das suítes de cada atividade (na fila ou rodando): `cancelar(slug)` os aborta.
-  const controles = new Map<string, Set<AbortController>>()
+  // 20/11: com a pasta junto, para cancelar só a suíte do repositório cuja fase de código começou (antes abortava as de todos os repositórios da atividade).
+  const controles = new Map<string, Set<{ controle: AbortController; pasta: string }>>()
   const rodarDeVerdade = async (pasta: string, comando: string, controle: AbortController): Promise<Medida> => {
     const iniciadaEm = new Date().toISOString()
     const inicio = Date.now()
@@ -76,8 +78,9 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
         if (andando) return andando.then((m) => ({ ...m, compartilhada: true }))
       }
       const controle = new AbortController()
-      controles.set(slug, (controles.get(slug) ?? new Set()).add(controle))
-      const p: Promise<Medida> = naFila(() => rodarDeVerdade(pasta, comando, controle)).finally(() => controles.get(slug)?.delete(controle))
+      const registro = { controle, pasta }
+      controles.set(slug, (controles.get(slug) ?? new Set()).add(registro))
+      const p: Promise<Medida> = naFila(() => rodarDeVerdade(pasta, comando, controle)).finally(() => controles.get(slug)?.delete(registro))
       if (chave) {
         emCurso.set(chave, p)
         const largar = () => {
@@ -99,10 +102,12 @@ export function criarSuiteDaArvore(deps: DepsDaSuiteDaArvore) {
     /**
      * 16/11: aborta as suítes (na fila ou rodando) desta atividade, porque uma fase de código vai mudar a árvore e a medida não valeria; devolve quantas.
      * A promessa de cada uma resolve com `cancelada: true`.
+     * 20/11: com `pasta`, só as suítes daquela pasta (a fase de código de um repositório não muda a árvore dos outros, e cancelar a suíte alheia
+     * deixou 12 testes quebrados sem medida por 7 h 31); sem `pasta`, todas, como antes.
      */
-    cancelar(slug: string): number {
-      const todos = [...(controles.get(slug) ?? [])]
-      for (const c of todos) c.abort()
+    cancelar(slug: string, pasta?: string): number {
+      const todos = [...(controles.get(slug) ?? [])].filter((r) => pasta === undefined || r.pasta === pasta)
+      for (const r of todos) r.controle.abort()
       return todos.length
     },
     /** Só para o teste. */
@@ -120,4 +125,28 @@ export function camposDoVeredito(saida: string, cortadaNoTeto: boolean | undefin
   const vermelhos = vermelhosDaSaida(saida)
   if (!cortadaNoTeto) return { vermelhos, falharam: quantosFalharam(saida) }
   return { vermelhos: [], falharam: null, semVeredito: true, tetoMin: Math.round(tetoMs / 60_000), ...(vermelhos.length ? { vermelhosParciais: vermelhos.slice(0, 30) } : {}) }
+}
+
+type MedidaParaORetorno = { repositorio: string; em: string; comando: string; codigo: number; falharam?: number | null; vermelhos?: string[]; semVeredito?: true; tetoMin?: number; aceitaPeloJean?: string }
+
+/**
+ * 20/11: o resultado da suíte inteira que a plataforma mediu, em UMA linha por repositório, para o retorno de `concluir_atividade`. Antes a suíte só
+ * voltava à Arquiteta no caso dos vermelhos já aceitos: verde ou vermelho novo ficavam no registro e o agente concluía sem ter o número na mão.
+ * Vale a medida mais recente de cada repositório. Comando sem o embrulho de contêiner (`comandoDeDentroDoEmbrulho`), o código de saída, quantos
+ * falharam quando a saída disse, e a hora da medida (`horaDe`, Brasília na ponte). Suíte cortada no teto diz que não há veredito. Sem medida: vazio.
+ */
+export function linhasDaSuiteNoRetorno(medidas: readonly MedidaParaORetorno[] | undefined, horaDe: (iso: string) => string): string {
+  if (!medidas?.length) return ''
+  const maisRecente = new Map<string, MedidaParaORetorno>()
+  for (const m of medidas) {
+    const atual = maisRecente.get(m.repositorio)
+    if (!atual || m.em >= atual.em) maisRecente.set(m.repositorio, m)
+  }
+  const linhas = [...maisRecente.values()].map((m) => {
+    const comando = comandoDeDentroDoEmbrulho(m.comando).slice(0, 80)
+    const estado = m.semVeredito ? `cortada no teto de ${m.tetoMin ?? '?'} min, SEM veredito` : m.codigo === 0 ? 'verde' : `VERMELHA${typeof m.falharam === 'number' ? ` (${m.falharam} falharam)` : ''}`
+    const aceita = m.aceitaPeloJean ? '; vermelhos aceitos pelo Jean' : ''
+    return `- ${m.repositorio || 'o projeto'}: \`${comando}\` — saída ${m.codigo}, ${estado}${aceita}; medida às ${horaDe(m.em)}`
+  })
+  return `\n\n**Suíte inteira (medida pela plataforma):**\n${linhas.join('\n')}`
 }
