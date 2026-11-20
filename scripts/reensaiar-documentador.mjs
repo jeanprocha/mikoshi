@@ -15,12 +15,14 @@
  *   node scripts/reensaiar-documentador.mjs \
  *     --atividade ~/mikoshi-ponte/backlog/<slug> \
  *     --repositorio Ctrle7Api=/home/jean/projetos/rein/Ctrle7Api@<branch-da-atividade> \
- *     [--repositorio Outro=<pasta>@<ref>] [--base homolog] [--teto-s 270] [--ponte ~/mikoshi-ponte] [--seco] [--manter]
+ *     [--repositorio Outro=<pasta>@<ref>] [--base homolog] [--teto-s 270] [--teto-total-s 600] [--ponte ~/mikoshi-ponte] [--seco] [--manter]
  *
  *   --atividade     pasta da atividade ARQUIVADA (tem atividade.json e observacoes/para-documentar.md).
  *   --repositorio   nome=pasta-do-clone@ref; a ref é a branch local da atividade naquele clone. Repetível.
  *   --base          branch base das cópias (padrão homolog); tem de existir no clone (local ou origin/).
- *   --teto-s        teto por repositório em segundos (o total do ensaio vira esse valor x repositórios + 60 s). Sem ele valem os padrões da ponte.
+ *   --teto-s        teto por SESSÃO de cada repositório, em segundos. Sem ele vale o da ponte (pelo tamanho das notas).
+ *   --teto-total-s  teto TOTAL do ensaio, em segundos. Sem ele vale o da ponte (10 min), que é o que a rodada de verdade usa: o primeiro reensaio
+ *                   (20/11) amarrou o total a `teto-s + 60` e cortou a sessão da correção aos 44 s, coisa que a plataforma não faria.
  *   --ponte         de onde importar `documentador.mjs` (padrão: a pasta `ponte/` deste repositório; na VPS use ~/mikoshi-ponte, que tem o SDK).
  *   --seco          monta tudo e IMPRIME o pedido (system prompt e prompt) que iria ao modelo; NÃO chama o modelo.
  *   --manter        não apaga as cópias no fim (o caminho é impresso).
@@ -35,7 +37,7 @@ import { basename, dirname, join, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
 function lerArgumentos(argv) {
-  const a = { repositorios: [], base: 'homolog', seco: false, manter: false, tetoS: null, atividade: null, ponte: null }
+  const a = { repositorios: [], base: 'homolog', seco: false, manter: false, tetoS: null, tetoTotalS: null, atividade: null, ponte: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     const v = () => {
@@ -47,6 +49,7 @@ function lerArgumentos(argv) {
     else if (k === '--repositorio') a.repositorios.push(v())
     else if (k === '--base') a.base = v()
     else if (k === '--teto-s') a.tetoS = Number(v())
+    else if (k === '--teto-total-s') a.tetoTotalS = Number(v())
     else if (k === '--ponte') a.ponte = v()
     else if (k === '--seco') a.seco = true
     else if (k === '--manter') a.manter = true
@@ -55,6 +58,7 @@ function lerArgumentos(argv) {
   if (!a.atividade) throw new Error('falta --atividade <pasta da atividade arquivada>')
   if (!a.repositorios.length) throw new Error('falta --repositorio <nome>=<pasta do clone>@<ref> (um ou mais)')
   if (a.tetoS != null && !(a.tetoS > 0)) throw new Error('--teto-s tem de ser um número de segundos maior que zero')
+  if (a.tetoTotalS != null && !(a.tetoTotalS > 0)) throw new Error('--teto-total-s tem de ser um número de segundos maior que zero')
   a.repositorios = a.repositorios.map((r) => {
     const m = /^([^=]+)=(.+)@([^@]+)$/.exec(r)
     if (!m) throw new Error(`--repositorio "${r}" não bate com nome=pasta@ref`)
@@ -152,7 +156,7 @@ async function principal() {
         }
       : undefined
     const doc = iniciarDocumentador({ home, emitir, ...(rodarSessao ? { rodarSessao } : {}), deploy: 'autonomo', ...(a.tetoS ? { tetoPorRepositorioMs: a.tetoS * 1000 } : {}) })
-    const tetoMs = a.tetoS ? a.tetoS * 1000 * montados.length + 60_000 : undefined
+    const tetoMs = a.tetoTotalS ? a.tetoTotalS * 1000 : undefined
     const r = await doc.aoConcluir({ slug, pasta: pastaDaAtividade, ensaio: { raiz: copias, repositorios: montados.map((m) => ({ nome: m.nome, pasta: m.copia, base: m.base })), ...(tetoMs ? { tetoMs } : {}) } })
     await doc.fechar()
 
