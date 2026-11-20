@@ -36,7 +36,7 @@
  */
 import { createInterface } from 'readline'
 import { basename, dirname, join, relative, resolve, sep } from 'path'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, watch } from 'fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, watch } from 'fs'
 import { execFileSync, execSync } from 'child_process'
 import { homedir } from 'os'
 import { query } from '@anthropic-ai/claude-agent-sdk'
@@ -44,6 +44,7 @@ import { query } from '@anthropic-ai/claude-agent-sdk'
 // compartilhada com `ponte-arquiteta.mjs` (ver o comentário do módulo).
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
 import { medidorDaPonte } from './custo-da-sessao.mjs'
+import { comSemAtribuicao } from './sem-atribuicao.mjs'
 // 2026-10-25 (docs/REAVALIACAO-CAPACIDADES.md, item 6): a saída dos testes guardada em disco e os contêineres de teste
 // removidos ao fim da sessão — as duas coisas feitas por ESTA ponte, nunca pelo agente. Ver o comentário do módulo.
 import { comandoCasaComDeclarado, comandoRodaTesteDeclarado, criarGuardaDeConteineres, criarVigiaDeSessaoParada, escolherTextoDaParadaDoDev, escolherTextoFinalDoTurno, gravarProvaDeTeste, RE_PARADA_DE_PROPOSITO, temFormaDeVeredito } from './provas-e-conteineres.mjs'
@@ -590,6 +591,55 @@ function hookDoEnvelope() {
 }
 
 /**
+ * 20/11 (camada 2 do vazamento de assinatura): o `PreToolUse` que recusa `git commit`/`merge`/`tag` cuja mensagem traz assinatura de
+ * agente (`Co-Authored-By: Claude`, `Generated with [Claude Code]`…). O Claude Code, dentro da sessão, manda o agente pôr o rodapé
+ * ("o aviso do sistema pediu"); a camada 1 (`comSemAtribuicao`) desliga isso, e este gancho pega o que o modelo escrever mesmo assim.
+ *
+ * Roda em TODA sessão da ponte (também sem envelope): não depende de `decidirLocalmente`, porque o commit com assinatura é defeito em
+ * qualquer modo. A regra mora em `rastros.ts` (bundle próprio, `rastros.bundle.mjs`); sem o bundle o gancho deixa passar e avisa — a
+ * camada 3 (conferência antes do cartão de merge) ainda cobre. Em `git commit -F <arquivo>` lê o arquivo (até 64 KB, relativo ao
+ * `cwd` da chamada); arquivo que não abre (criado por um `cd` antes, outro caminho) fica para a camada 3. `-F -` é heredoc: o texto já está no comando.
+ */
+let modRastros = null
+async function carregarRastros() {
+  if (modRastros) return modRastros
+  try {
+    const mod = await import('./rastros.bundle.mjs')
+    if (typeof mod.recusaDeComandoDeGitComAssinatura !== 'function') throw new Error('bundle sem `recusaDeComandoDeGitComAssinatura`')
+    modRastros = mod
+  } catch (err) {
+    enviar({ event: 'aviso', tipo: 'sem-rastros-bundle', texto: `~/mikoshi-ponte/rastros.bundle.mjs não carregou (${String(err?.message || err)}): o gancho de assinatura no commit está desligado; a conferência antes do merge segue valendo. Gere com \`npm run build:ponte\`.` })
+  }
+  return modRastros
+}
+
+function hookDoCommit() {
+  return async (entrada) => {
+    if (entrada?.hook_event_name !== 'PreToolUse' || entrada.tool_name !== 'Bash') return {}
+    const comando = String(entrada.tool_input?.command ?? '')
+    if (!/\bgit\b/.test(comando)) return {}
+    const mod = await carregarRastros()
+    if (!mod) return {}
+    let doArquivo
+    if (mod.ehComandoGitQueGravaMensagem(comando)) {
+      const arq = mod.arquivoDeMensagemDoComando(comando)
+      if (arq) {
+        try {
+          const caminho = resolve(entrada.cwd || process.cwd(), arq)
+          if (statSync(caminho).size <= 64 * 1024) doArquivo = readFileSync(caminho, 'utf8')
+        } catch {
+          // não abre aqui: a camada 3 confere o `git log` antes do merge
+        }
+      }
+    }
+    const recusa = mod.recusaDeComandoDeGitComAssinatura(comando, doArquivo)
+    if (!recusa) return {}
+    enviar({ event: 'assinatura-barrada', toolName: entrada.tool_name, via: 'hook' })
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: recusa } }
+  }
+}
+
+/**
  * 06/11 (atividade teste do Laboratório, item 11): o gancho de PARADA da sessão do dev. Antes de ele entregar, o diff da pasta
  * (o que mudou desde o último commit, e os arquivos novos) passa pela mesma régua do `julgar_fase` (`rastrosNoCodigo`): o
  * repositório do projeto não fala da plataforma. Achou rastro, a sessão não termina — o dev troca as linhas ali mesmo. Antes a
@@ -813,7 +863,10 @@ async function main(pedido, systemPrompt, contratoDoExecutor) {
       // G.22: só no modo destacado (onde há envelope aqui). O caminho local
       // continua perguntando à Mikoshi pelo `canUseTool`, como sempre.
       // 06/11: a sessão do dev (não o revisor nem o observador) confere o rastro antes de entregar (`hookDoRastro`).
-      ...(decidirLocalmente ? { hooks: { PreToolUse: [{ hooks: [hookDoEnvelope()] }], ...(!somenteLeitura && papel !== 'observador' && papel !== 'observador-po' ? { Stop: [{ hooks: [hookDoRastro()] }] } : {}) } } : {}),
+      // 20/11: `hookDoCommit` vale em toda sessão (a assinatura de agente no commit do cliente é defeito em qualquer modo); o do envelope só no destacado.
+      hooks: { PreToolUse: [{ hooks: [hookDoCommit(), ...(decidirLocalmente ? [hookDoEnvelope()] : [])] }], ...(decidirLocalmente && !somenteLeitura && papel !== 'observador' && papel !== 'observador-po' ? { Stop: [{ hooks: [hookDoRastro()] }] } : {}) },
+      // 20/11 (camada 1): sem o rodapé de coautoria nem o de PR que o Claude Code manda o agente escrever.
+      settings: comSemAtribuicao(),
       ...(sessaoArg ? { resume: sessaoArg } : {})
     }
   })

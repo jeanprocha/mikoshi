@@ -6,8 +6,9 @@
   "author": "Jean",
   "scripts": {
     "format": "prettier --write .",
-    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:agentes && npm run build:ponte:metodologia && npm run build:ponte:segredo && npm run build:ponte:mesa && npm run build:ponte:conversa && npm run build:ponte:autenticacao && npm run build:ponte:navegador",
+    "build:ponte": "npm run build:ponte:envelope && npm run build:ponte:rastros && npm run build:ponte:ambientes && npm run build:ponte:arquiteta && npm run build:ponte:agentes && npm run build:ponte:metodologia && npm run build:ponte:segredo && npm run build:ponte:mesa && npm run build:ponte:conversa && npm run build:ponte:autenticacao && npm run build:ponte:navegador",
     "build:ponte:envelope": "esbuild src/main/envelope.ts --bundle --format=esm --platform=node --outfile=ponte/envelope.bundle.mjs",
+    "build:ponte:rastros": "esbuild src/main/rastros.ts --bundle --format=esm --platform=node --outfile=ponte/rastros.bundle.mjs",
     "build:ponte:ambientes": "esbuild src/main/ambientes.ts --bundle --format=esm --platform=node --outfile=ponte/ambientes.bundle.mjs",
     "build:ponte:agentes": "esbuild src/main/agentes/para-ponte.ts --bundle --format=esm --platform=node --outfile=ponte/agentes.bundle.mjs",
     "build:ponte:metodologia": "esbuild src/main/metodologia.ts --bundle --format=esm --platform=node --outfile=ponte/metodologia.bundle.mjs",
@@ -67,6 +68,7 @@
     "test:redator": "node scripts/testar-redator.mjs",
     "test:lote-0211": "node scripts/testar-lote-0211.mjs",
     "test:lote-0411": "node scripts/testar-lote-0411.mjs",
+    "test:assinatura-de-agente": "node scripts/testar-assinatura-de-agente.mjs",
     "test:lote-0911": "node scripts/testar-lote-0911.mjs",
     "test:lote-1011": "node scripts/testar-lote-1011.mjs",
     "test:lote-1111": "node scripts/testar-lote-1111.mjs",

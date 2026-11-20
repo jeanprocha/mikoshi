@@ -57,7 +57,7 @@ import { areaCortadaNoRegistro, lembrarMedidasDaVerificacao, medidasDoProjeto } 
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
-import { diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
+import { commitsComAssinatura, diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeAssinaturaNosCommits, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -8123,6 +8123,34 @@ export function avisoDePendenciaQueBloqueia(pendencias: ReadonlyArray<{ id: stri
   )
 }
 
+/**
+ * 20/11 (camada 3 do vazamento de assinatura): lê `git log <base>..<branch> --format=%B` de cada repositório da atividade (inclusive os
+ * de merge do Jean, por PR, que `planoDeMerge` deixa de fora: a branch vai publicada igual) e recusa quando algum commit traz
+ * assinatura de agente. Sem a base resolvida (não buscada, sem `origin`) o repositório não é conferido aqui, e isso não recusa:
+ * quem não tem base também não tem o que mergear. `corrigir_commit` serve só para o último commit ainda não publicado (o texto da recusa diz).
+ */
+export function recusaDeAssinaturaNosCommitsDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | null {
+  const candidatos = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
+    : a.branch
+      ? [{ nome: '', pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
+      : []
+  const recusas: string[] = []
+  for (const c of candidatos) {
+    if (!c.base) continue
+    const refBase = [`origin/${c.base}`, c.base].find((r) => git(c.pasta, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).ok)
+    if (!refBase) continue
+    const log = git(c.pasta, ['log', '--format=%H%x1f%B%x1e', `${refBase}..${c.branch}`])
+    if (!log.ok) continue
+    const achados = commitsComAssinatura(log.saida)
+    if (!achados.length) continue
+    const ultimo = git(c.pasta, ['rev-parse', c.branch])
+    const r = recusaDeAssinaturaNosCommits(c.nome, c.branch, achados, ultimo.ok ? ultimo.saida : '')
+    if (r) recusas.push(r)
+  }
+  return recusas.length ? recusas.join('\n\n') : null
+}
+
 async function mergeComOkDoJean(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
@@ -8134,6 +8162,10 @@ async function mergeComOkDoJean(
   paraDocumentar?: string,
   conferencia?: string
 ): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[]; publicarNaHomologacao?: PublicacaoDaHomologacao[]; mergeados?: { nome: string; pasta: string; branch: string; base: string }[] } | { ok: false; mensagem: string }> {
+  // 20/11: nenhum commit da atividade sai com assinatura de agente — nem pelo cartão de merge, nem pela conclusão sem merge (a branch
+  // vai publicada do mesmo jeito). O gancho do dev (`hookDoCommit`) já barra na sessão; esta é a conferência da plataforma.
+  const comAssinatura = recusaDeAssinaturaNosCommitsDaAtividade(opts, a)
+  if (comAssinatura) return { ok: false, mensagem: `Antes do cartão de merge: ${comAssinatura}\n\nA atividade continua aberta.` }
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {

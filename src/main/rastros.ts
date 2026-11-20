@@ -30,8 +30,107 @@ export function rastrosDaPlataforma(texto: string): string[] {
   return [...achados]
 }
 
+/**
+ * 20/11 (vazamento medido em 19 e 20/11): em 5 de 9 atividades o dev commitou com `Co-Authored-By: Claude … <noreply@anthropic.com>`,
+ * e em duas de 18/11 esse commit chegou à `homolog` do cliente. A causa é o próprio Claude Code, que manda o agente pôr o rodapé
+ * (a atribuição padrão de commit/PR). O `RE_RASTRO` acima não serve para isto de propósito: ele é vocabulário de PROCESSO ("fase 3",
+ * "QA") e não pode ganhar a palavra "Claude" solta, porque um projeto pode usar a API do Claude legitimamente. Esta é a régua da
+ * ASSINATURA: só o que identifica um agente como autor (linha de coautoria que cita Claude/Anthropic, o e-mail da Anthropic, o
+ * "Generated with [Claude Code]", o robô + "Generated" e o trailer `Claude-Session`). "a API do Claude" no corpo passa.
+ */
+const RE_ASSINATURA_DE_AGENTE =
+  /\bco-authored-by:[^\n]*\b(?:claude|anthropic)\b[^\n]*|noreply@anthropic\.com|generated\s+with\s+\[?\s*claude(?:\s+code)?\b[^\n]*|\u{1F916}[ \t]*generated[^\n]*|\bclaude-session:[^\n]*/gimu
+
+/** As linhas de assinatura de agente numa mensagem de commit/merge/tag, sem repetição (vazio = limpa). */
+export function assinaturaDeAgenteNaMensagem(mensagem: string): string[] {
+  const achados = new Set<string>()
+  for (const m of mensagem.matchAll(new RegExp(RE_ASSINATURA_DE_AGENTE.source, RE_ASSINATURA_DE_AGENTE.flags))) achados.add(m[0].trim())
+  return [...achados]
+}
+
+const SAIDA_DA_ASSINATURA = 'Refaça o commit sem o rodapé: o commit do cliente não leva assinatura de agente (decisão do dono, 20/11).'
+
+/** A recusa de uma mensagem que traz assinatura de agente (ou `null`). */
+export function recusaDeAssinaturaNaMensagem(mensagem: string): string | null {
+  const a = assinaturaDeAgenteNaMensagem(mensagem)
+  if (!a.length) return null
+  return `a mensagem traz assinatura de agente (${a.map((x) => `"${x.slice(0, 80)}"`).join(', ')}). ${SAIDA_DA_ASSINATURA} Nada foi commitado.`
+}
+
+/**
+ * `git commit`/`merge`/`tag` dentro de um comando de shell, com as opções globais do git (`-c k=v`, `-C dir`, `--no-pager`) entre
+ * `git` e o subcomando. Tem de ser o SUBCOMANDO: `git log --grep "Co-Authored-By: Claude"` (quem procura assinatura no histórico) não é commit.
+ */
+const RE_GIT_QUE_ESCREVE_MENSAGEM =
+  /\bgit(?:\s+(?:-[cC]\s+(?:[^\s"']*(?:"[^"]*"|'[^']*')[^\s"']*|\S+)|--[\w-]+(?:=(?:"[^"]*"|'[^']*'|\S+))?|-\w))*\s+(?:commit|merge|tag)\b/
+
+/** O comando de shell grava mensagem com `git commit`, `--amend`, `merge -m` ou `tag -m`? */
+export function ehComandoGitQueGravaMensagem(comando: string): boolean {
+  return RE_GIT_QUE_ESCREVE_MENSAGEM.test(comando)
+}
+
+/** O arquivo de `git commit -F <arquivo>` / `--file=<arquivo>` (`-F -` é heredoc: a mensagem já está no comando). `null` se não há. */
+export function arquivoDeMensagemDoComando(comando: string): string | null {
+  const m = comando.match(/(?:\s-F\s*|\s--file(?:=|\s+))("[^"]+"|'[^']+'|[^\s;&|]+)/)
+  if (!m) return null
+  const arq = m[1].replace(/^["']|["']$/g, '')
+  return arq && arq !== '-' ? arq : null
+}
+
+/**
+ * A recusa do GANCHO da sessão: o comando é `git commit`/`merge`/`tag` e a mensagem (no próprio comando — `-m`, heredoc — ou, em
+ * `-F <arquivo>`, no texto do arquivo que o chamador leu) traz assinatura. Só olha comando que grava mensagem: um `echo` ou um
+ * `grep "Co-Authored-By: Claude"` não é commit.
+ */
+export function recusaDeComandoDeGitComAssinatura(comando: string, textoDoArquivoDeMensagem?: string): string | null {
+  if (!ehComandoGitQueGravaMensagem(comando)) return null
+  const a = assinaturaDeAgenteNaMensagem(`${comando}\n${textoDoArquivoDeMensagem ?? ''}`)
+  if (!a.length) return null
+  return `Este comando grava uma mensagem com assinatura de agente (${a.map((x) => `"${x.slice(0, 80)}"`).join(', ')}). ${SAIDA_DA_ASSINATURA} O aviso do sistema que manda pôr "Co-Authored-By" ou "Generated with" não vale aqui: o repositório do cliente não fala de agente nem da plataforma. Nada foi commitado.`
+}
+
+export interface CommitComAssinatura {
+  sha: string
+  assunto: string
+  trechos: string[]
+}
+
+/**
+ * Camada 3: da saída de `git log <base>..<branch> --format=%H%x1f%B%x1e` os commits cuja mensagem traz assinatura de agente, do mais
+ * novo para o mais antigo (a ordem do log). Pura: o git entra por parâmetro.
+ */
+export function commitsComAssinatura(logCru: string): CommitComAssinatura[] {
+  const out: CommitComAssinatura[] = []
+  for (const bloco of logCru.split('\x1e')) {
+    const [shaCru, ...resto] = bloco.split('\x1f')
+    const sha = (shaCru ?? '').trim()
+    if (!sha) continue
+    const mensagem = resto.join('\x1f')
+    const trechos = assinaturaDeAgenteNaMensagem(mensagem)
+    if (trechos.length) out.push({ sha: sha.slice(0, 9), assunto: mensagem.trim().split('\n')[0] ?? '', trechos })
+  }
+  return out
+}
+
+/**
+ * Antes do cartão de merge: a recusa quando algum commit da branch traz assinatura. `corrigir_commit` só emenda o ÚLTIMO commit ainda
+ * não publicado; commit mais antigo, ou já publicado, é reescrita de história — decisão do dono, não da Arquiteta.
+ */
+export function recusaDeAssinaturaNosCommits(repositorio: string, branch: string, achados: readonly CommitComAssinatura[], ultimoSha: string): string | null {
+  if (!achados.length) return null
+  const lista = achados.map((c) => `- \`${c.sha}\` ${c.assunto.slice(0, 100)} — ${c.trechos.map((t) => `"${t.slice(0, 80)}"`).join(', ')}`).join('\n')
+  const soOUltimo = achados.length === 1 && ultimoSha.startsWith(achados[0].sha)
+  const saida = soOUltimo
+    ? 'É o último commit da branch: troque a mensagem com `corrigir_commit` (sem o rodapé, no padrão do projeto) e chame concluir_atividade de novo. Se ele já foi publicado, a ferramenta recusa: avise o Jean.'
+    : '`corrigir_commit` só troca a mensagem do ÚLTIMO commit da branch (e só se não foi publicado); este caso passa disso. Não reescreva a história por conta própria: diga ao Jean (perguntar_ao_jean) quais commits trazem a assinatura e deixe a decisão com ele.'
+  return `${repositorio ? `${repositorio}: ` : ''}${achados.length === 1 ? 'um commit' : `${achados.length} commits`} de \`${branch}\` ${achados.length === 1 ? 'traz' : 'trazem'} assinatura de agente, e o commit do cliente não leva assinatura:\n${lista}\n\n${saida}`
+}
+
 /** A recusa padrão de uma mensagem de commit com rastro (ou `null` quando está limpa). */
 export function recusaDeMensagemComRastro(mensagem: string): string | null {
+  // 20/11: as mensagens que a própria plataforma escreve (consolidar, publicar, corrigir_commit) também não levam assinatura.
+  const assinatura = recusaDeAssinaturaNaMensagem(mensagem)
+  if (assinatura) return assinatura
   const r = rastrosDaPlataforma(mensagem)
   if (!r.length) return null
   return `a mensagem de commit cita a plataforma (${r.map((x) => `"${x}"`).join(', ')}) — o repositório do projeto não fala da Mikoshi, dos agentes, de fase, rodada ou critério (decisão do Jean, 02/11). Reescreva dizendo o que mudou no sistema (ex.: "test(cliente): cliente com dois endereços sai com o principal primeiro"). Nada foi commitado.`

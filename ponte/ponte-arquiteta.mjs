@@ -50,6 +50,7 @@ import { criarOuvinteDoJuiz, expandirHome as expandirHomeDaRegua, iniciarJuiz, t
 // G.25 §12 item 1 (rodada 4f) — a lista de ferramentas de harness negadas,
 // compartilhada com `ponte-trabalho.mjs` (ver o comentário do módulo).
 import { FERRAMENTAS_DE_HARNESS } from './ferramentas-negadas.mjs'
+import { comSemAtribuicao } from './sem-atribuicao.mjs'
 
 /**
  * G.15 (g), docs/G15-VELOCIDADE-DA-COMUNICACAO.md §5: até aqui os arquivos
@@ -450,14 +451,16 @@ export function deveRetomarSessao({ sessaoArg, eventos, slugVivo }) {
 
 /** O objeto `settings` de `query()` — extraído para o teste seco conferir sem montar toda a sessão (`scripts/testar-poda-arquiteta.mjs`). */
 export function configCompactacao() {
-  return {
+  // 20/11: a atribuição de agente em commit/PR fica desligada em toda sessão da ponte (`sem-atribuicao.mjs`). A Arquiteta não tem
+  // Bash (`tools: []`), mas as ferramentas de integração escrevem commit/PR e o `settings` é um só: compactação e atribuição saem juntas.
+  return comSemAtribuicao({
     autoCompactEnabled: true,
     autoCompactWindow: JANELA_AUTOCOMPACT_ARQUITETA,
     // Calcula o resumo em segundo plano ANTES de precisar dele — sem isto, o
     // turno que cruza a janela pagaria a chamada de resumo em cima da
     // evidência que está processando, o oposto do que este mecanismo quer.
     precomputeCompactionEnabled: true
-  }
+  })
 }
 
 /**

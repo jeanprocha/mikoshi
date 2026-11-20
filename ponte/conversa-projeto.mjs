@@ -25,6 +25,7 @@
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'path'
+import { comSemAtribuicao } from './sem-atribuicao.mjs'
 import { garantirMemoria, linhasDoIndice, pastaDaMemoria, registrarHistorico, TETO_DO_INDICE } from './memoria-do-projeto.mjs'
 
 export const PREFIXO = 'cp-'
@@ -1043,7 +1044,8 @@ export function criarConversa({ home, apelido, query, emitir, projeto = null, mo
             disallowedTools: negadasNaConversa(eu.tipo),
             hooks: { PreToolUse: [{ hooks: [hookDosSegredos] }] },
             includePartialMessages: false,
-            settings: { autoCompactEnabled: true, precomputeCompactionEnabled: true },
+            // 20/11: esta sessão tem Bash no repositório do cliente; sem isto o Claude Code manda pôr o `Co-Authored-By: Claude` no commit.
+            settings: comSemAtribuicao({ autoCompactEnabled: true, precomputeCompactionEnabled: true }),
             env: { ...process.env, MIKOSHI_SESSAO: chave, MIKOSHI_PAPEL: 'claude' },
             ...(sessionId ? { resume: sessionId } : {})
           }
