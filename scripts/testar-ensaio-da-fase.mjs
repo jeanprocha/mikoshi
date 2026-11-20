@@ -107,10 +107,11 @@ const estadoDoServidor = {
   modoDoHandoff: 'ok', // ok | 404 | semtoken | 500
   validos: new Set(),
   chamadas: [],
+  corpos: [], // o corpo (JSON) de cada POST ao handoff, para provar que `cliente` só vai quando veio
   respostas: new Map(), // "GET /clientes/623" -> status
   semAutenticacao: new Set(), // rotas que respondem sem exigir Bearer
   entradas: 0,
-  modoDaEntrada: 'ok', // ok | 502 | semcodigo (a entrada do modo ctrle: faz o login do suporte e redireciona com o handoff)
+  modoDaEntrada: 'ok', // ok | 502 | semcodigo | socodigo (contrato de 17/11: a base vem no caminho e o Location traz só codigo) (a entrada do modo ctrle: faz o login do suporte e redireciona com o handoff)
   codigosCtrle: new Set()
 }
 const SEGREDO_DO_CODIGO = 'demo:marcela'
@@ -131,7 +132,8 @@ const servidor = createServer((req, res) => {
       }
       const codigo = `cod-${estadoDoServidor.entradas}-uso-unico`
       estadoDoServidor.codigosCtrle.add(codigo)
-      res.writeHead(302, { Location: estadoDoServidor.modoDaEntrada === 'semcodigo' ? '/preview/ativ/entrar' : `/preview/ativ/entrar?cliente=rein&codigo=${codigo}` })
+      const destino = { semcodigo: '/preview/ativ/entrar', socodigo: `/preview/ativ/entrar?codigo=${codigo}` }[estadoDoServidor.modoDaEntrada]
+      res.writeHead(302, { Location: destino ?? `/preview/ativ/entrar?cliente=rein&codigo=${codigo}` })
       return res.end()
     }
     if (req.method === 'POST' && caminho === '/sessao/handoff') {
@@ -144,7 +146,9 @@ const servidor = createServer((req, res) => {
       } catch {
         // corpo ruim
       }
-      const doCtrle = b.cliente === 'rein' && estadoDoServidor.codigosCtrle.delete(b.codigo) // uso único, como o código real
+      estadoDoServidor.corpos.push(b)
+      // Sem `cliente` no corpo a Api da REIN tira a base do próprio ambiente: o falso aceita o código de uso único assim também
+      const doCtrle = (b.cliente === 'rein' || b.cliente === undefined) && estadoDoServidor.codigosCtrle.delete(b.codigo) // uso único, como o código real
       if (!doCtrle && (b.cliente !== 'demo' || b.codigo !== SEGREDO_DO_CODIGO)) return json(422, { message: 'cliente/codigo' })
       if (estadoDoServidor.modoDoHandoff === 'semtoken') return json(201, { sessao: 'abc', usuario: { id: 1 } })
       const token = `tok-${estadoDoServidor.handoffs}-abcdefghij`
@@ -164,7 +168,7 @@ const RAIZ = `http://127.0.0.1:${PORTA}/preview/ativ/`
 const registrar = (pasta, estado = 'de-pe', extra = {}) =>
   writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: RAIZ, entrada: `${RAIZ}entrar?cliente=demo&codigo=${SEGREDO_DO_CODIGO}`, login: 'preview', subidoEm: '2026-11-15T11:00:00.000Z', estado, em: 'x', ...extra }), 'utf8')
 const zerar = () => {
-  Object.assign(estadoDoServidor, { handoffs: 0, modoDoHandoff: 'ok', chamadas: [], entradas: 0, modoDaEntrada: 'ok' })
+  Object.assign(estadoDoServidor, { handoffs: 0, modoDoHandoff: 'ok', chamadas: [], corpos: [], entradas: 0, modoDaEntrada: 'ok' })
   estadoDoServidor.codigosCtrle.clear()
   estadoDoServidor.validos.clear()
   estadoDoServidor.respostas.clear()
@@ -414,12 +418,42 @@ console.log('\n(4b) a sessão no modo ctrle: a entrada do preview faz o login e 
   ok('login do suporte que falha na entrada (502): sem sessão, com o status no motivo e sem corpo nem segredo', !f1.ok && f1.motivo.includes('502') && !f1.motivo.includes('login falhou') && estadoDoServidor.handoffs === 0, JSON.stringify(f1))
   estadoDoServidor.modoDaEntrada = 'semcodigo'
   const f2 = await S.obterSessaoDoPreview(pFalha)
-  ok('entrada que redireciona sem cliente/codigo (login recusado, captcha): sem sessão, e motivo claro', !f2.ok && /não traz cliente e codigo/.test(f2.motivo) && estadoDoServidor.handoffs === 0, JSON.stringify(f2))
+  ok('entrada que redireciona sem cliente/codigo (login recusado, captcha): sem sessão, e motivo claro', !f2.ok && /o destino não traz codigo/.test(f2.motivo) && !/cliente/.test(f2.motivo) && estadoDoServidor.handoffs === 0, JSON.stringify(f2))
   const f3 = await rodar(pFalha, 'depois: PUT /clientes/623 → 422')
   ok('...e o ensaio vira AVISO com esse motivo, não vermelho', f3.verde === true && texto(f3).includes('não verificável sem sessão: a entrada do preview redirecionou'), texto(f3))
   registrar(pFalha, 'de-pe', { entrada: 'ftp://x/entrada/' })
   const f4 = await S.obterSessaoDoPreview(pFalha)
   ok('entrada que não é http(s): recusada sem chamada', !f4.ok && /http\(s\)/.test(f4.motivo))
+
+  // Contrato de 17/11: a base vem no caminho e o Location do handoff traz SÓ `codigo`; `cliente` é opcional, `codigo` é obrigatório.
+  zerar()
+  const pSo = pastaNova('sessao-so-codigo')
+  registrar(pSo, 'de-pe', { entrada: `${RAIZ}entrada/` })
+  estadoDoServidor.modoDaEntrada = 'socodigo'
+  const so1 = await S.obterSessaoDoPreview(pSo)
+  ok('(a) Location só com codigo: a sessão abre e o corpo do POST leva só codigo', so1.ok && estadoDoServidor.corpos.length === 1 && Object.keys(estadoDoServidor.corpos[0]).join() === 'codigo', JSON.stringify([so1.ok, estadoDoServidor.corpos.map((c) => Object.keys(c))]))
+  zerar()
+  const pDois = pastaNova('sessao-cliente-e-codigo')
+  registrar(pDois, 'de-pe', { entrada: `${RAIZ}entrada/` })
+  const so2 = await S.obterSessaoDoPreview(pDois)
+  ok('(b) Location com cliente e codigo: os dois vão no corpo', so2.ok && estadoDoServidor.corpos.length === 1 && estadoDoServidor.corpos[0].cliente === 'rein' && typeof estadoDoServidor.corpos[0].codigo === 'string', JSON.stringify(estadoDoServidor.corpos.map((c) => Object.keys(c))))
+  zerar()
+  const pSem = pastaNova('sessao-location-sem-codigo')
+  registrar(pSem, 'de-pe', { entrada: `${RAIZ}entrada/` })
+  estadoDoServidor.modoDaEntrada = 'semcodigo'
+  const so3 = await S.obterSessaoDoPreview(pSem)
+  ok('(c) Location sem codigo: falha dizendo que o destino não traz codigo, sem valor no texto', !so3.ok && so3.motivo.includes('o destino não traz codigo') && estadoDoServidor.handoffs === 0 && !/cod-|abc123/.test(so3.motivo), JSON.stringify(so3))
+  zerar()
+  estadoDoServidor.codigosCtrle.add('abc123')
+  const pDireta = pastaNova('sessao-entrada-so-codigo')
+  registrar(pDireta, 'de-pe', { entrada: `${RAIZ}entrar?codigo=abc123` })
+  const so4 = await S.obterSessaoDoPreview(pDireta)
+  ok('(d) entrada que já traz só codigo, sem redirecionar: funciona, sem passar pela entrada', so4.ok && estadoDoServidor.entradas === 0 && Object.keys(estadoDoServidor.corpos[0] ?? {}).join() === 'codigo', JSON.stringify(estadoDoServidor.corpos))
+  zerar()
+  const pDemo = pastaNova('sessao-demo-dois')
+  registrar(pDemo)
+  const so5 = await S.obterSessaoDoPreview(pDemo)
+  ok('(e) fonte de demonstração com cliente e codigo: igual a antes, os dois no corpo', so5.ok && estadoDoServidor.corpos.length === 1 && estadoDoServidor.corpos[0].cliente === 'demo' && estadoDoServidor.corpos[0].codigo === SEGREDO_DO_CODIGO, JSON.stringify(estadoDoServidor.corpos.map((c) => Object.keys(c))))
 }
 
 console.log('\n(5) o vermelho do ensaio entra na verificação como falha NOVA')

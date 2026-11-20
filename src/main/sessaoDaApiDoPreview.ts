@@ -3,8 +3,11 @@
  * sessão nasce de um handoff — o que a tela de entrada (`entrar?cliente=demo&codigo=demo:<login>`) faz ao abrir. Na rodada de teste de 15/11 a
  * QA não achou como abrir sessão de Api no preview com `chamar_api` (`/sessao` e `/login` deram 404) e o C5 ficou "não testável".
  *
- * Aqui a PLATAFORMA faz o handoff, pelo mesmo caminho da tela: lê `cliente` e `codigo` da entrada de demonstração que o `preview-ativo.json`
- * guarda e manda ao handoff da Api do próprio preview. Dois desvios do pedido, de propósito: (1) não há login da ficha nem senha — o
+ * Aqui a PLATAFORMA faz o handoff, pelo mesmo caminho da tela: lê `codigo` (e `cliente`, se vier) da entrada que o `preview-ativo.json`
+ * guarda e manda ao handoff da Api do próprio preview. Desde 17/11 a base (o cliente) vem no CAMINHO do endereço e o `Location` do handoff
+ * traz só `codigo`; sem `cliente` no corpo a Api resolve a base pelo próprio ambiente (`$request->cliente($baseAtual)`). Por isso `codigo` é
+ * obrigatório e `cliente` é opcional — exigir os dois deixava a sessão nunca abrir. A demonstração (`cliente=demo&codigo=…`) segue mandando os
+ * dois. Dois desvios do pedido, de propósito: (1) não há login da ficha nem senha — o
  * preview só abre pela demonstração, e a senha real nunca vai para um código que a atividade escreveu (a guarda de `chamar_api` já diz isso);
  * logo nenhum segredo passa por aqui. (2) o código da demonstração também não é impresso.
  *
@@ -52,29 +55,31 @@ export function urlDaApiDoAmbiente(raiz: string, config: ApiDoAmbiente | undefin
   return `${raiz.endsWith('/') ? raiz : `${raiz}/`}${jaTem || base === '' ? caminho : `${base}/${caminho}`}${query}`
 }
 
-/** `cliente` e `codigo` da entrada de demonstração (`…/entrar?cliente=demo&codigo=demo:marcela`). Sem os dois, não há como abrir a sessão. */
-export function entradaDoHandoff(entrada: string): { cliente: string; codigo: string } | null {
+export type EntradaDoHandoff = { codigo: string; cliente?: string }
+
+/** `codigo` (obrigatório) e `cliente` (opcional) da entrada (`…/entrar?cliente=demo&codigo=demo:marcela` ou `…/entrar?codigo=<uso único>`). Sem `codigo`, não há como abrir a sessão. */
+export function entradaDoHandoff(entrada: string): EntradaDoHandoff | null {
   try {
     const q = new URL(entrada).searchParams
     const cliente = q.get('cliente')
     const codigo = q.get('codigo')
-    return cliente && codigo ? { cliente, codigo } : null
+    return codigo ? (cliente ? { cliente, codigo } : { codigo }) : null
   } catch {
     return null
   }
 }
 
 /**
- * 15/11 (avaliação de 14/11, modo ctrle): GET na entrada do preview SEM seguir o redirecionamento; o `Location` traz `cliente` e `codigo`
- * (uso único, 60 s). Nada do que voltou é impresso: o motivo leva só o status e a etapa. Captcha não se contorna: o login é o do preview.
+ * 15/11 (avaliação de 14/11, modo ctrle): GET na entrada do preview SEM seguir o redirecionamento; o `Location` traz `codigo` (uso único, 60 s)
+ * e, no formato antigo, também `cliente`. Nada do que voltou é impresso: o motivo leva só o status e a etapa. Captcha não se contorna: o login é o do preview.
  */
-export async function entradaPelaEntradaDoPreview(entrada: string, fetchFn: typeof fetch): Promise<{ ok: true; entrada: { cliente: string; codigo: string } } | { ok: false; motivo: string }> {
+export async function entradaPelaEntradaDoPreview(entrada: string, fetchFn: typeof fetch): Promise<{ ok: true; entrada: EntradaDoHandoff } | { ok: false; motivo: string }> {
   let url: URL
   try {
     url = new URL(entrada)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('protocolo')
   } catch {
-    return { ok: false, motivo: 'a entrada do ambiente não é uma URL http(s) e não traz cliente e codigo: não há handoff a fazer' }
+    return { ok: false, motivo: 'a entrada do ambiente não é uma URL http(s) e não traz codigo: não há handoff a fazer' }
   }
   const controle = new AbortController()
   const timer = setTimeout(() => controle.abort(), TETO_DO_HANDOFF_MS)
@@ -84,14 +89,12 @@ export async function entradaPelaEntradaDoPreview(entrada: string, fetchFn: type
     const destino = r.headers.get('location')
     if (r.status < 300 || r.status >= 400 || !destino) return { ok: false, motivo: `a entrada do preview (login do suporte no modo ctrle) respondeu ${r.status} em vez de redirecionar com o handoff — veja o preview.log da atividade` }
     try {
-      const q = new URL(destino, url).searchParams
-      const cliente = q.get('cliente')
-      const codigo = q.get('codigo')
-      if (cliente && codigo) return { ok: true, entrada: { cliente, codigo } }
+      const achada = entradaDoHandoff(new URL(destino, url).toString())
+      if (achada) return { ok: true, entrada: achada }
     } catch {
       // Location torto: cai no motivo abaixo
     }
-    return { ok: false, motivo: 'a entrada do preview redirecionou, mas o destino não traz cliente e codigo (o login do suporte não abriu sessão?)' }
+    return { ok: false, motivo: 'a entrada do preview redirecionou, mas o destino não traz codigo (o login do suporte não abriu sessão?)' }
   } catch (err) {
     return { ok: false, motivo: `a entrada do preview não respondeu (${(err as Error)?.name === 'AbortError' ? `sem resposta em ${TETO_DO_HANDOFF_MS / 1000} s` : 'a conexão falhou'})` }
   } finally {
@@ -169,7 +172,7 @@ export async function obterSessaoDoPreview(pasta: string, opcoes: OpcoesDaSessao
   if (guardada && guardada.doAmbienteDe === doAmbienteDe && guardada.raiz === registro.url && Date.parse(guardada.expiraEm) - FOLGA_MS > agora.getTime()) {
     return { ok: true, token: guardada.token, origem: 'reusada' }
   }
-  // Fonte demo: a entrada já traz cliente e codigo. Fonte ctrle (REIN): a entrada é um servidor do preview que faz o login do suporte e responde 302
+  // Fonte demo: a entrada já traz codigo (e cliente). Fonte ctrle (REIN): a entrada é um servidor do preview que faz o login do suporte e responde 302
   // com o handoff; pedimos a ele pelo MESMO caminho da tela. A credencial é dele (fica no preview), não passa por aqui.
   let entrada = entradaDoHandoff(registro.entrada)
   if (!entrada) {

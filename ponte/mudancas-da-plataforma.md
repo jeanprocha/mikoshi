@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 08:46
+Ensaio de API e `chamar_api` no preview: a plataforma volta a abrir a sessão da Api do ambiente quando a entrada do preview devolve só o `codigo`, com a base no caminho (o formato da REIN desde 17/11). Antes o ensaio saía "não verificável sem sessão" e a chamada ia sem autenticação. Critério de API no preview volta a ter prova: não é mais motivo para tirar o ensaio do plano.
+
 ## 2026-11-17 23:29
 Arquiteta: o retorno do `concluir_atividade` traz o bloco "O que a plataforma fez no merge e depois dele": o merge de cada repositório e o resultado da publicação pela ficha. É o registro de verdade; na fala final ao Jean, conte-o como está, sem dizer que não sabe se publicou. O cartão de merge mostra o total de commits de cada repositório, mesmo quando a lista vem cortada nos 10 mais novos.
 
