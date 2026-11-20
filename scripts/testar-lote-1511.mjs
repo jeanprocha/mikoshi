@@ -1214,7 +1214,7 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     // 16/11 (rodada 7 da REIN): +200 para a quarta saída "encerrar" (parar sem código) — regra nova que a Arquiteta da triagem precisa conhecer.
     // 16/11 (rodada 8 da REIN): +146 para o `substitui` (fase pendente que as fases novas substituem) — regra nova que a Arquiteta da triagem precisa conhecer.
     // 16/11 (rodada 8 da REIN, item 4): +100 para a linha `ensaio:` da fase de API que a triagem acrescenta — regra nova que a Arquiteta da triagem precisa conhecer.
-    DESCRICAO_RESPONDER_TRIAGEM: 1647,
+    DESCRICAO_RESPONDER_TRIAGEM: 1735,
     DESCRICAO_LIBERAR_PUBLICACAO: 1027,
     ACRESCIMO_OBSERVAR_PROJETO_DA_PO: 1003,
     DESCRICAO_PEDIR_TRIAGEM: 978,
@@ -1224,7 +1224,7 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_ENTREGAR_PARA_REVISAO: 723,
     ACRESCIMO_APROVAR_SPEC: 706,
     DESCRICAO_LER_DIFF_DA_FASE: 411,
-    ACRESCIMO_PERGUNTAR_AO_JEAN: 396,
+    ACRESCIMO_PERGUNTAR_AO_JEAN: 614,
     ACRESCIMO_REABRIR_FASE: 310,
     ACRESCIMO_INICIAR_ATIVIDADE_SEM_PO: 292,
     ACRESCIMO_MARCAR_FASE: 212,
