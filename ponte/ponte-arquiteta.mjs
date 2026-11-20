@@ -148,8 +148,16 @@ const POLL_DE_RESERVA_MS = 5000
 export const RESERVA_DA_SAIDA_DO_RESUMO_NO_SDK = 20_000
 export const FOLGA_DO_GATILHO_NO_SDK = 13_000
 export const PISO_DA_JANELA_NO_SDK = 100_000
-/** Onde a compactação automática deve disparar (tokens de contexto), e o teto que decide retomar sessão: é o mesmo número. */
-export const GATILHO_DE_COMPACTACAO_DA_ARQUITETA = 150_000
+/**
+ * Onde a compactação automática deve disparar (tokens de contexto), e o teto que decide retomar sessão: é o mesmo número.
+ * 20/11, rodada 12 do modo teste (janela do modelo medida: 1.000.000): com 150 mil ela disparou 5 vezes em 90 min (entre 149 e 156 mil,
+ * caindo a 5–11 mil; 30 a 95 s cada) e o saldo em dinheiro foi nulo: ~US$ 1,5 de custo (a chamada de resumo, que não entra em `uso`,
+ * mais a regravação do cache) contra até US$ 1,3 de leitura de cache poupada; em 2 das 5 perdeu. O ponto de equilíbrio fica entre 11 e 21
+ * chamadas depois dela. Com 180 mil (janela 213 mil, dentro de 100 mil–1 milhão do SDK; gatilho = janela − 33 mil) ela vira rede de
+ * segurança para o contexto que cresce de verdade (atividades reais terminaram entre 154 e 212 mil), não rotina de 20 em 20 minutos.
+ * Mesmo assim ela vale mais que a troca para sessão nova por contexto grande (16/11: 2 trocas, a 157 e 160 mil), que perde tudo.
+ */
+export const GATILHO_DE_COMPACTACAO_DA_ARQUITETA = 180_000
 /** Depois de compactar, o contexto tem de ficar abaixo disto (fração do gatilho); senão o próximo turno recompacta (laço de 28/10). */
 export const FRACAO_MAXIMA_DEPOIS_DE_COMPACTAR = 0.6
 

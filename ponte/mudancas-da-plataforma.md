@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 11:35
+Arquiteta e techlead: a compactação do contexto passa a disparar perto de 180 mil tokens, como rede de segurança para atividade longa, e não mais por volta de 150 mil (medido: a 150 mil ela rodava de 20 em 20 minutos sem economizar). O teto para retomar a sessão na perna seguinte também é 180 mil. Se o contexto voltar a encher logo depois de compactar, a plataforma desliga a compactação automática daquela sessão e registra.
+
 ## 2026-11-20 11:30
 Documentador de fundo, ajuste do modo poda: com a base acima do teto, a poda é pequena (só o tamanho do item novo mais uma folga) e sem item novo não poda; manda gravar cedo, e a retomada do teto vale também sem arquivo escrito. Poda que estoura sem gravar não se repete na mesma atividade (vira recado ao chat). A poda geral das bases é pedido de documentação à parte. Ao abrir sessão, o registro diz quais sinais a abriram.
 

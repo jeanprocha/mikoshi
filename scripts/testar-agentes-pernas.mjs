@@ -1292,12 +1292,12 @@ try {
     const d = (p, extra = {}) => decidirSessaoDaPerna({ perna: p, contextoDe: com(10_000), modelo: OPUS, ...extra })
 
     // (a) as decisões puras
-    conferir('TETO_DE_CONTEXTO_DA_ARQUITETA é 150 mil tokens (12/11), em qualquer modelo', TETO_DE_CONTEXTO_DA_ARQUITETA === 150_000 && tetoDeContexto(OPUS) === 150_000 && tetoDeContexto(HAIKU) === 150_000)
+    conferir('TETO_DE_CONTEXTO_DA_ARQUITETA é 180 mil (20/11; 150 mil em 12/11), e o do Haiku segue em 150 mil', TETO_DE_CONTEXTO_DA_ARQUITETA === 180_000 && tetoDeContexto(OPUS) === 180_000 && tetoDeContexto(HAIKU) === 150_000)
     const arq = perna('arquiteta', 'triagem', { arquiteta: 'A' })
     conferir('Arquiteta com sessoes.arquiteta e contexto folgado: retoma a MESMA sessão (em qualquer momento)', ['plano', 'triagem', 'fechamento'].every((m) => { const r = d(perna('arquiteta', m, { arquiteta: 'A' })); return r.sessao === 'retomada' && r.resume === 'A' && r.mesmaPerna === false }))
     conferir('Arquiteta sem sessoes.arquiteta: nova, sem descarte', d(perna('arquiteta', 'plano', {})).sessao === 'nova' && d(perna('arquiteta', 'plano', undefined)).descarte === undefined)
     conferir('contexto acima de 400 mil: nasce nova, e o descarte diz id, razão tokens e o motivo contexto-grande', (() => { const r = d(arq, { contextoDe: com(450_000) }); return r.sessao === 'nova' && r.descarte?.sessionId === 'A' && r.descarte.razao === 'tokens' && r.descarte.motivo === 'contexto-grande' && r.descarte.tokens === 450_000 })())
-    conferir('o teto é "acima de": 150.000 ainda retoma, 150.001 não', d(arq, { contextoDe: com(150_000) }).sessao === 'retomada' && d(arq, { contextoDe: com(150_001) }).sessao === 'nova')
+    conferir('o teto é "acima de": 180.000 ainda retoma, 180.001 não', d(arq, { contextoDe: com(180_000) }).sessao === 'retomada' && d(arq, { contextoDe: com(180_001) }).sessao === 'nova')
     conferir('sessão compactada (contexto-podado) nasce nova mesmo com poucos tokens (razão podado)', (() => { const r = d(arq, { contextoDe: com(20_000, true) }); return r.sessao === 'nova' && r.descarte?.razao === 'podado' })())
     conferir('cache frio (04/11): parada há mais de 30 min nasce nova mesmo com pouco contexto; há 10 min, retoma', (() => { const agora = Date.parse('2026-11-04T12:00:00Z'); const frio = d(arq, { agora, contextoDe: () => ({ tokens: 50_000, podado: false, ultimoUsoEm: '2026-11-04T11:00:00Z' }) }); const vivo = d(arq, { agora, contextoDe: () => ({ tokens: 50_000, podado: false, ultimoUsoEm: '2026-11-04T11:50:00Z' }) }); return frio.sessao === 'nova' && frio.descarte?.motivo === 'cache-frio' && vivo.sessao === 'retomada' })())
     conferir('id já descartado (Map) não volta, e o descarte guardado é repetido', (() => { const guardado = { sessionId: 'A', motivo: 'contexto-grande', razao: 'tokens', tokens: 1, teto: 2 }; const r = d(arq, { descartadas: new Map([['A', guardado]]) }); return r.sessao === 'nova' && r.descarte === guardado })())
@@ -1885,7 +1885,7 @@ try {
     const svc = abrir('medio')
     svc.aprovarSpec('ok')
     const roteiro = [
-      /* 0 plano    */ { cacheLeitura: 159_000, mudar: () => { planejar(svc); writeFileSync(join(pastaViva(), 'plano.json'), JSON.stringify({ fases: [], escopoDeTeste: '', qa: { exigida: true, modelo: HAIKU } })); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
+      /* 0 plano    */ { cacheLeitura: 189_000, mudar: () => { planejar(svc); writeFileSync(join(pastaViva(), 'plano.json'), JSON.stringify({ fases: [], escopoDeTeste: '', qa: { exigida: true, modelo: HAIKU } })); svc.aprovarPlano() }, ferramenta: 'aprovar_plano' },
       /* 1 techlead */ { mudar: () => { fecharFaseOk(svc, 1); fecharFaseOk(svc, 2); svc.entregarParaQa() }, ferramenta: 'entregar_para_qa' },
       /* 2 qa       */ { cacheLeitura: 20_000, mudar: () => svc.registrarVereditoQa(aprova), ferramenta: 'entregar_veredito_qa' },
       /* 3 fechamento */ {}
@@ -1893,16 +1893,16 @@ try {
     const r = await rodar(ponte, { roteiro })
     const P = r.pernas
     conferir('techlead em Sonnet: nasce em sessão própria, sem herdar os 159 mil tokens do plano', P.length === 4 && P[1].fork === undefined && P[1].resume === undefined && P[1].model === SONNET, JSON.stringify(P.map((p) => [p.model, p.resume, p.fork])))
-    conferir('QA em Haiku (plano.json) → fechamento em Opus nasce novo: o plano passou de 150 mil tokens', P[2].model === HAIKU && P[3].model === OPUS && P[3].resume === undefined && P[3].fork === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([P[2].model, P[3].model, P[3].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+    conferir('QA em Haiku (plano.json) → fechamento em Opus nasce novo: o plano passou de 180 mil tokens', P[2].model === HAIKU && P[3].model === OPUS && P[3].resume === undefined && P[3].fork === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([P[2].model, P[3].model, P[3].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
   }
   // Um Haiku no ARGUMENTO do lançador (o relançamento repassa o modelo da última perna) não é capricho: o fechamento roda em Opus e o teto é o dele.
   limpar()
   {
     ate('revisao')
     servico().gravarSessaoDoPapel('arquiteta', 'sessao-do-plano')
-    writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonlR0([{ event: 'sessao', sessionId: 'sessao-do-plano', ator: 'arquiteta' }, { event: 'uso', ator: 'arquiteta', entrada: 5, cacheEscrita: 0, cacheLeitura: 159_000 }]))
+    writeFileSync(join(sessoes, 'arq-teste.jsonl'), jsonlR0([{ event: 'sessao', sessionId: 'sessao-do-plano', ator: 'arquiteta' }, { event: 'uso', ator: 'arquiteta', entrada: 5, cacheEscrita: 0, cacheLeitura: 189_000 }]))
     const r = await rodar(await importarPonte('sessao-da-qa', 'claude-haiku-5-5'), { pedido: 'Retomada automática: continue de onde parou.', mensagemJean: 'quero uma lista de itens' })
-    conferir('fechamento relançado com Haiku no argumento: roda em Opus e nasce novo, porque a sessão do plano passou de 150 mil', r.pernas[0].model === 'claude-opus-5-5' && r.pernas[0].resume === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([r.pernas[0].model, r.pernas[0].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
+    conferir('fechamento relançado com Haiku no argumento: roda em Opus e nasce novo, porque a sessão do plano passou de 180 mil', r.pernas[0].model === 'claude-opus-5-5' && r.pernas[0].resume === undefined && r.eventos.some((e) => e.event === 'sessao-nova' && e.motivo === 'contexto-grande'), JSON.stringify([r.pernas[0].model, r.pernas[0].resume, r.eventos.filter((e) => e.event === 'sessao-nova')]))
   }
 
   // =========================================================================
