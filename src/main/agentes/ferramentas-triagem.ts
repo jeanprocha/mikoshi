@@ -1196,7 +1196,7 @@ export function problemasDeComoProvar(
    * PENDENCIAS-V2 item 5: os nomes dos logins da ficha (`navegador.json`). Com mais de um, o `comoProvar` de fase que atende critério
    * de TELA precisa dizer qual (`entrar_como`). Ausente/vazio = a ficha não tem login a escolher.
    */
-  opcoes: { logins?: readonly string[]; numeroInicial?: number } = {}
+  opcoes: { logins?: readonly string[]; numeroInicial?: number; /** 20/11: o projeto tem preview — o marcador `<endereço do preview>` vale (a plataforma o troca pela URL ao entregar à QA). */ temPreview?: boolean } = {}
 ): string[] {
   if (!spec) return []
   const provaPor = new Map(spec.criterios.map((c) => [c.id.toUpperCase(), c.provaPor]))
@@ -1219,10 +1219,15 @@ export function problemasDeComoProvar(
     // D2 (rodada 0 da REIN): "<id de uma OS>" no comoProvar deixou a QA adivinhar — a lista mostra o NÚMERO (1016) e a API busca por id
     // (1016 = id 17): ela abriu /os?os=1016 (404) e /os?os=1 e julgou que "a doca não aparece". Marcador é recusado: valor concreto
     // (a Arquiteta consulta o ambiente) ou a instrução de como obter.
-    const marcador = marcadorNoComoProvar(f.comoProvar)
+    const marcador = marcadorNoComoProvar(f.comoProvar, { temPreview: opcoes.temPreview === true })
     if (marcador && exigem.length) {
+      // 20/11: o marcador de ENDEREÇO não é o de valor de dado: o que escrever no lugar é outro (o endereço literal ou a palavra que a plataforma resolve).
+      const ehEndereco = /endere[cç]o|\burl\b|\bhost\b|homologa[cç][aã]o/i.test(marcador)
       problemas.push(
-        `${rotulo}: o comoProvar tem o marcador "${marcador}" — a QA não adivinha o valor (rodada 0: 1016 é o número da OS, o id é 17). Escreva um valor concreto (consulte o ambiente com consultar_ambiente) ou a instrução de como obter ("abra /os e use o id do primeiro item da lista: o id está em …")`
+        ehEndereco
+          ? `${rotulo}: o comoProvar tem o marcador "${marcador}", que a plataforma não sabe trocar${opcoes.temPreview === true ? '' : ' (este projeto não declara preview)'}. ` +
+              `${opcoes.temPreview === true ? 'Só `<endereço do preview>` ela resolve (pela URL do preview de pé quando a QA abre). ' : ''}Escreva o endereço literal (um dos hosts da ficha de QA, de consultar_ambiente) ou a rota relativa ("abra /os …"): a QA já entra pelo host da ficha.`
+          : `${rotulo}: o comoProvar tem o marcador "${marcador}" — a QA não adivinha o valor (rodada 0: 1016 é o número da OS, o id é 17). Escreva um valor concreto (consulte o ambiente com consultar_ambiente) ou a instrução de como obter ("abra /os e use o id do primeiro item da lista: o id está em …")`
       )
     }
     // Item 5 (REIN 27/10: a QA gastou 7 min e 9 provas de tela para achar a rota de Configurações): critério de TELA pede a rota
@@ -1486,11 +1491,31 @@ export function rotasDoEnsaioDaFase(comoProvar: string | undefined): RotaDoEnsai
   return [...porChave.values()]
 }
 
-/** D2: o marcador `<…>` ("<id de uma OS>", "<número>") num comoProvar, ou `null`. Tag HTML curta (`<br>`, `<b>`) não conta: o marcador tem espaço ou acento, ou mais de 12 letras. */
-export function marcadorNoComoProvar(comoProvar: string): string | null {
+/**
+ * 20/11: os marcadores que a PLATAFORMA sabe resolver, lista curta e fechada. Só `<endereço do preview>`: a URL do preview de pé está em
+ * `preview-ativo.json` (`url`) e a QA a recebe no prompt de abertura. `<endereço da homologação>` NÃO entra: a ficha de QA pode declarar
+ * vários hosts e nenhum é "o" da atividade — a plataforma teria de chutar um, que é o que o marcador-recusa existe para evitar.
+ */
+export const RE_ENDERECO_DO_PREVIEW = /<\s*endere[cç]o\s+do\s+preview\s*>/gi
+
+/**
+ * Troca `<endereço do preview>` pela URL do preview de pé (`preview-ativo.json`) no texto que vai à QA. Sem preview de pé deixa o texto como está
+ * (a QA vê o marcador junto do aviso "sem preview de pé agora"). Gêmea de `trocarEnderecoDoPreview` em `ponte/ponte-arquiteta.mjs`.
+ */
+export function resolverMarcadoresDoComoProvar(texto: string, urlDoPreview: string | null | undefined): string {
+  const url = urlDoPreview?.trim()
+  return url ? texto.replace(RE_ENDERECO_DO_PREVIEW, url) : texto
+}
+
+/**
+ * D2: o marcador `<…>` ("<id de uma OS>", "<número>") num comoProvar, ou `null`. Tag HTML curta (`<br>`, `<b>`) não conta: o marcador tem espaço ou acento, ou mais de 12 letras.
+ * 20/11: com `temPreview`, `<endereço do preview>` não conta (a plataforma o resolve ao entregar à QA).
+ */
+export function marcadorNoComoProvar(comoProvar: string, opcoes: { temPreview?: boolean } = {}): string | null {
   for (const m of comoProvar.matchAll(/<([^<>\n]{2,80})>/g)) {
     const dentro = m[1].trim()
     if (/^\/?[a-z][a-z0-9-]{0,11}$/i.test(dentro)) continue
+    if (opcoes.temPreview && /^endere[cç]o\s+do\s+preview$/i.test(dentro)) continue
     return `<${dentro}>`
   }
   return null

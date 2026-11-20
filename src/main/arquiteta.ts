@@ -5274,7 +5274,11 @@ function corpoDoItemDoVeredito(linhaCrua: string): string | null {
  */
 function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAchado; corpo: string; comMarcador: boolean } {
   const marcador = RE_MARCADOR_DE_NIVEL.exec(corpo)
-  if (marcador && marcador.index <= ALCANCE_DO_MARCADOR) {
+  // 20/11: linha de critério ("C4 ATENDIDO com ressalva: … veja o `[corrige]` abaixo") que só CITA o marcador no meio da prosa
+  // virou achado `[corrige]` e barrou a conclusão. Na linha de critério o marcador só vale como a PRIMEIRA coisa da linha; o
+  // achado de verdade vem escrito `[bloqueia] C3 não atendido…` (aí a linha nem começa pelo rótulo `Cn`, e conta).
+  const citadoNaLinhaDeCriterio = marcador !== null && marcador.index > 0 && RE_LINHA_DE_CRITERIO.test(corpo)
+  if (marcador && !citadoNaLinhaDeCriterio && marcador.index <= ALCANCE_DO_MARCADOR) {
     let sem = `${corpo.slice(0, marcador.index)}${corpo.slice(marcador.index + marcador[0].length)}`.trim()
     // `**[bloqueia] texto**` (negrito aberto no marcador e fechado no fim): sobraria um `**` solto.
     if ((sem.match(/\*\*/g) ?? []).length % 2 === 1) sem = sem.replace(/\s*\*\*\s*$/, '').replace(/^\*\*\s*/, '')
@@ -5284,6 +5288,17 @@ function classificarGravidadeAchado(corpo: string): { gravidade: GravidadeDeAcha
   // PRIORIDADE das tarefas) e travou o concluir. "alta" sozinha não é mais gravidade: só "gravidade/severidade/prioridade do achado alta".
   const graveNoTextoAntigo = /\b(cr[ií]tico|bloqueante|grave)\b|\b(?:gravidade|severidade)\s*:?\s*alta\b/i.test(corpo)
   return { gravidade: graveNoTextoAntigo ? 'bloqueia' : 'nota', corpo, comMarcador: false }
+}
+
+/**
+ * A regra única de "esta linha de lista do veredito é um achado?", usada por `extrairAchados` e `contarMarcadoresDeNivel` (antes
+ * cada uma tinha a sua cópia): `null` para "sem achados" e para a linha de critério sem marcador na frente (placar da SPEC).
+ */
+function lerLinhaDeAchado(bruto: string): { gravidade: GravidadeDeAchado; corpo: string; comMarcador: boolean } | null {
+  const lido = classificarGravidadeAchado(bruto)
+  if (RE_SEM_ACHADOS.test(lido.corpo)) return null
+  if (!lido.comMarcador && RE_LINHA_DE_CRITERIO.test(lido.corpo)) return null
+  return lido
 }
 
 /**
@@ -5312,9 +5327,9 @@ export function extrairAchados(veredito: string, fase: number): AchadoDeFundo[] 
     if (bruto === null) continue
     houveLinhaDeLista = true
     if (!bruto) continue
-    const { gravidade, corpo, comMarcador } = classificarGravidadeAchado(bruto)
-    if (RE_SEM_ACHADOS.test(corpo)) continue
-    if (!comMarcador && RE_LINHA_DE_CRITERIO.test(corpo)) continue
+    const lido = lerLinhaDeAchado(bruto)
+    if (!lido) continue
+    const { gravidade, corpo } = lido
     const m = reArquivoLinha.exec(corpo)
     achados.push({
       fase,
@@ -5358,10 +5373,8 @@ export function contarMarcadoresDeNivel(
   for (const linhaCrua of veredito.split('\n')) {
     const bruto = corpoDoItemDoVeredito(linhaCrua)
     if (!bruto) continue
-    const { gravidade, corpo, comMarcador } = classificarGravidadeAchado(bruto)
-    if (RE_SEM_ACHADOS.test(corpo)) continue
-    if (!comMarcador && RE_LINHA_DE_CRITERIO.test(corpo)) continue
-    contagem[gravidade]++
+    const lido = lerLinhaDeAchado(bruto)
+    if (lido) contagem[lido.gravidade]++
   }
   return contagem
 }
@@ -11588,7 +11601,7 @@ export function criarFerramentasArquiteta(
             if (specDaAtiva.ok && specDaAtiva.valor) {
               const proximo = Math.max(0, ...ativaAntes.fases.map((f) => f.numero)) + 1
               const temPreview = projetoTemPreview(opts, ativaAntes.pasta)
-              const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])], numeroInicial: proximo })
+              const semComoProvar = problemasDeComoProvar(fases, specDaAtiva.valor, { logins: [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])], numeroInicial: proximo, temPreview })
               if (semComoProvar.length) return erro(`fase recusada, nada foi acrescentado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
               const depoisMalFeito = problemasDeLinhaDepois(fases, proximo)
               if (depoisMalFeito.length) return erro(`fase recusada, nada foi acrescentado:\n${depoisMalFeito.map((p) => `- ${p}`).join('\n')}`)

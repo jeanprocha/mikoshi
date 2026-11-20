@@ -25,10 +25,19 @@ type FaseParaAtravessa = {
 }
 
 /**
- * As palavras que dizem "entrada de tudo" na instrução de uma fase: `middleware`, `todas as rotas`, `toda rota`, `bootstrap/app`, `prefixo` (de rota).
- * Um empurrão barato: fase que fala nisso e não declara `atravessa` (nem true nem false) é recusada pedindo a declaração explícita.
+ * As palavras que dizem "entrada de tudo" na instrução de uma fase: `middleware` GLOBAL/de grupo/para todas as rotas, `todas as rotas`, `toda rota`,
+ * `bootstrap/app`, `prefixo` (de rota). Um empurrão barato: fase que fala nisso e não declara `atravessa` (nem true nem false) é recusada pedindo a
+ * declaração explícita.
+ *
+ * 20/11: a palavra SOLTA "middleware" deixou de recusar (barrou uma fase de cache e uma de teste que não atravessavam nada, em 3 de 9 atividades) e
+ * passa a avisar (`RE_MIDDLEWARE_SOLTO`, `avisosDeAtravessa`). Continua recusando quando o texto diz que o middleware é global, de grupo ou vale para
+ * todas as rotas — em 17/11 um middleware global não declarado quebrou 123 testes antigos, e esse custo é o motivo de não soltar tudo.
  */
-export const RE_ENTRADA_GLOBAL = /\bmiddlewares?\b|\btodas as rotas\b|\btoda rota\b|\bbootstrap\/app\b|\bprefixos? (?:de|da|das|do|dos) (?:rotas?|endere[cç]os?|urls?)\b|\broute prefix\b/i
+export const RE_ENTRADA_GLOBAL =
+  /\bmiddlewares?\b(?=(?:[^.\n]|\.\w){0,60}?(?:\bglobal\b|\bglobais\b|\b(?:de|do|da) grupo\b|\bgrupo inteiro\b|\bna frente de (?:tudo|todas?)\b|\bpara (?:todas?|todo|todos|tudo)\b|\bem (?:todas|toda|tudo)\b))|(?:\bglobal\b|\bglobais\b|\bde grupo\b|\bdo grupo\b)[^.\n]{0,40}?\bmiddlewares?\b|\btodas as rotas\b|\btoda rota\b|\bbootstrap\/app\b|\bprefixos? (?:de|da|das|do|dos) (?:rotas?|endere[cç]os?|urls?)\b|\broute prefix\b/i
+
+/** A palavra "middleware" sem dizer o alcance: só avisa (ver acima). */
+export const RE_MIDDLEWARE_SOLTO = /\bmiddlewares?\b/i
 
 const ehFaseDeCodigo = (f: FaseParaAtravessa): boolean => f.tipo !== 'ambiente' && !f.documentacao && !f.medicao
 
@@ -86,6 +95,20 @@ export function problemasDeAtravessa(fases: readonly FaseParaAtravessa[], testes
     }
   }
   return problemas
+}
+
+/**
+ * Os AVISOS do plano sobre a entrada global (não recusam): a fase que só diz "middleware", sem dizer o alcance e sem declarar `atravessa`.
+ * Quem chama (`definir_fases`) os põe na resposta, ao lado dos outros avisos do plano.
+ */
+export function avisosDeAtravessa(fases: readonly FaseParaAtravessa[]): string[] {
+  const avisos: string[] = []
+  for (const [i, f] of fases.entries()) {
+    if (!ehFaseDeCodigo(f) || f.atravessa !== undefined) continue
+    if (RE_ENTRADA_GLOBAL.test(f.instrucao) || !RE_MIDDLEWARE_SOLTO.test(f.instrucao)) continue
+    avisos.push(`a fase ${i + 1} ("${f.nome}") fala em "middleware": se esta fase muda a entrada de todas as rotas, declare \`atravessa: true\` (e conte os testes antigos); se só mexe numa rota ou num recurso, declare \`atravessa: false\`.`)
+  }
+  return avisos
 }
 
 /** A linha do cartão do plano: "Testes antigos afetados: ~N (fase X migra)". `''` sem a contagem no plano. */

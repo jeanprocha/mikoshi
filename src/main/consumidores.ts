@@ -382,7 +382,9 @@ function validarContratoDaPO(bruto: unknown, nomes: string[]): { ok: true; contr
   if (!b || typeof b.muda !== 'boolean') {
     return { ok: false, mensagem: `Falta o campo "contrato" (ou ele está sem "muda"): esta atividade é de desenvolvimento num projeto com ${nomes.length} repositórios, e ${ensino}` }
   }
-  if (b.confirmar_pela_arquiteta !== true) return { ok: false, mensagem: `contrato sem "confirmar_pela_arquiteta": ${ensino}` }
+  // 20/11: a PO não pode declarar outra coisa que `true` (a procura é da Arquiteta), então a recusa por campo AUSENTE era pura forma (4 de 9
+  // atividades). Ausente vale como `true`; o `false` explícito continua recusado, porque diz que ela quer dispensar a Arquiteta.
+  if (b.confirmar_pela_arquiteta !== undefined && b.confirmar_pela_arquiteta !== true) return { ok: false, mensagem: `contrato com "confirmar_pela_arquiteta" diferente de true: ${ensino}` }
   const oQue = typeof b.o_que === 'string' ? b.o_que.trim() : ''
   const nasceEm = typeof b.nasce_em === 'string' ? b.nasce_em.trim() : ''
   if (nasceEm && !nomes.includes(nasceEm)) {

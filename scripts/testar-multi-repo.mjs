@@ -203,8 +203,15 @@ try {
   ok('com lista: o prompt ganha o bloco dos repositórios', p2.prompt.startsWith('CONTRATO') && p2.prompt.includes('## Repositórios deste projeto'))
   ok('com lista: a Arquiteta recebe o projeto com os repositórios', p2.projetoRecebido?.repositorios?.length === 3)
   const p3 = await rodarMain({ apelido: 'rein', pasta: projeto, repositorios: [{ ...LISTA[0], pasta: '/fora' }, LISTA[1]] })
-  ok('lista inválida: avisa', p3.eventos.some((e) => e.event === 'aviso' && e.tipo === 'repositorios-invalidos'), JSON.stringify(p3.eventos.slice(0, 3)))
-  ok('lista inválida: segue como projeto de uma pasta só', p3.prompt === 'CONTRATO' && p3.projetoRecebido?.repositorios === undefined)
+  // 20/11: lista inválida NÃO abre mais a atividade como "pasta só" (abria sem regra nenhuma): erro com o motivo e nada de sessão.
+  const erroAbertura = p3.eventos.find((e) => e.event === 'erro' && e.tipo === 'repositorios-invalidos')
+  ok('lista inválida: erro de abertura com o motivo e o que corrigir', !!erroAbertura && erroAbertura.mensagem.includes('não fica dentro da pasta do projeto') && erroAbertura.mensagem.includes('Corrija'), JSON.stringify(p3.eventos.slice(0, 3)))
+  ok('lista inválida: a sessão nem sobe (sem prompt, sem projeto para a Arquiteta)', p3.prompt === '' && p3.projetoRecebido === undefined)
+  ok('lista inválida: não vira aviso nem "pasta só"', !p3.eventos.some((e) => e.event === 'aviso' && e.tipo === 'repositorios-invalidos'))
+  const p4 = await rodarMain({ apelido: 'rein', pasta: projeto, repositorios: [] })
+  ok('lista vazia (pasta única): continua abrindo', p4.prompt === 'CONTRATO' && !p4.eventos.some((e) => e.event === 'erro'))
+  const p5 = await rodarMain({ apelido: 'rein', pasta: projeto, repositorios: Array.from({ length: 21 }, (_, i) => ({ nome: `r${i}`, pasta: join(projeto, `r${i}`) })) })
+  ok('lista passando do teto: não abre e diz a contagem', p5.eventos.some((e) => e.event === 'erro' && e.mensagem.includes('mais de 20 repositórios')) && p5.prompt === '')
 
   console.log('(5) fase 2 — cada fase no seu repositório')
   {

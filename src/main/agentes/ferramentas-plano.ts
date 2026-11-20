@@ -11,7 +11,7 @@ import { juntarProblemas, textoDoContrato, TITULO_DA_SECAO_DO_CONTRATO, validarC
 import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
-import { blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
+import { avisosDeAtravessa, blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
 import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, problemasDeProvaExecutada } from './prova-executada'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
@@ -217,7 +217,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // D1: numa atividade com preview, "preview" é login válido no comoProvar (o item 5 exige citar um login quando a ficha tem mais de um).
       const temPreview = projetoTemPreview(opts, ativaAgora.pasta)
       const loginsDoComoProvar = [...loginsDaFicha(), ...(temPreview ? [LOGIN_DO_PREVIEW] : [])]
-      const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar })
+      const semComoProvar = problemasDeComoProvar(fases, spec.valor, { logins: loginsDoComoProvar, temPreview })
       if (semComoProvar.length) return erro(`plano recusado, nada foi gravado:\n${semComoProvar.map((p) => `- ${p}`).join('\n')}`)
       // 15/11 (etapa 2): a linha OPCIONAL "depois: MÉTODO rota → status" só vale bem formada; sem ela o ensaio depois da fase só confere "não quebrou".
       const depoisMalFeito = problemasDeLinhaDepois(fases)
@@ -238,6 +238,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
       // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
       const avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, spec.valor, { temPreview, logins: loginsDaFicha() })
+      const avisosDoMiddleware = avisosDeAtravessa(fases)
       // PENDENCIAS-V2 item 6 (REIN 27/10: o CLAUDE.md do Web exigia `conferir:telas` para .vue, o plano não o tinha nos padroes e o
       // revisor o cobrou em vez de rodar): AVISO, não recusa — a linha do CLAUDE.md vai na resposta para ela corrigir antes do gate.
       const avisosDoClaudeMd = avisosDePadroesExigidosPeloClaudeMd(fases, lerClaudeMdDoRepositorio, arquivosCitados)
@@ -279,6 +280,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
         (avisosDePlano.length ? `\n${avisosDePlano.map((x) => `⚠ ${x}`).join('\n')}` : '') +
         (avisosDoClaudeMd.length ? `\n${avisosDoClaudeMd.map((x) => `⚠ ${x}`).join('\n')}` : '') +
         (avisosDoPreview.length ? `\n${avisosDoPreview.map((x) => `⚠ ${x}`).join('\n')}` : '') +
+        (avisosDoMiddleware.length ? `\n${avisosDoMiddleware.map((x) => `⚠ ${x}`).join('\n')}` : '') +
         (avisoDoCorte ? `\n⚠ ${avisoDoCorte}` : '') +
         (paralelo.grupos.length ? `\ngrupos que podem rodar juntos: ${textoDosGrupos(paralelo.grupos)} (sem arquivo citado em comum e sem dependência entre si; o techlead os roda com executar_fases).` : '') +
         (paralelo.avisos.length ? `\n${paralelo.avisos.map((x) => `⚠ ${x}`).join('\n')}` : '')

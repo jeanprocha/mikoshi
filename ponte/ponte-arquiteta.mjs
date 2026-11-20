@@ -2122,12 +2122,22 @@ function aberturaInlineDoTechlead(pasta, { sessao = 'nova', origem = 'outra', fe
 }
 
 /**
+ * 20/11: `<endereço do preview>` no `comoProvar` é o único marcador que a plataforma resolve (o plano o aceita só em projeto com preview): ao
+ * montar o prompt da QA troca pela `url` do `preview-ativo.json`. Sem preview de pé deixa o texto (o prompt já diz "sem preview de pé agora").
+ * Gêmea de `resolverMarcadoresDoComoProvar` em `src/main/agentes/ferramentas-triagem.ts`.
+ */
+export function trocarEnderecoDoPreview(texto, url) {
+  const u = typeof url === 'string' ? url.trim() : ''
+  return u ? texto.replace(/<\s*endere[cç]o\s+do\s+preview\s*>/gi, u) : texto
+}
+
+/**
  * Os critérios com `provaPor` e, para cada fase que os atende, o `comoProvar` INTEIRO — é o roteiro da QA.
  *
  * Avaliação de 30/10 (QA): os critérios `provaPor: codigo` NÃO são listados um a um (21 de 36 critérios saíram "não testável aqui"
  * porque chegavam à QA): viram UMA linha-resumo no fim — a mesma frase que `estado_da_atividade` usa (Frente B) — e ficam fora do veredito.
  */
-function criteriosComComoProvar(pasta, atividade) {
+function criteriosComComoProvar(pasta, atividade, urlDoPreview = null) {
   const spec = lerJsonSeguro(join(pasta, 'spec.json'))
   const lista = Array.isArray(spec?.criterios) && spec.criterios.length ? spec.criterios : Array.isArray(atividade?.criterios) ? atividade.criterios : []
   const fases = fasesParaOTechlead(pasta, atividade)
@@ -2139,7 +2149,7 @@ function criteriosComComoProvar(pasta, atividade) {
       const id = String(c.id).toUpperCase()
       const cabeca = `- ${c.id}${c.provaPor ? ` [${c.provaPor}]` : ''}: ${emUmaLinha(c.texto, 400)}`
       const delas = fases.filter((f) => f.atende.some((x) => String(x).trim().toUpperCase() === id))
-      const como = delas.filter((f) => f.comoProvar?.trim()).map((f) => `  como provar (fase ${f.numero} «${f.nome}»): ${f.comoProvar.trim().replace(/\s*\n\s*/g, ' ')}`)
+      const como = delas.filter((f) => f.comoProvar?.trim()).map((f) => `  como provar (fase ${f.numero} «${f.nome}»): ${trocarEnderecoDoPreview(f.comoProvar.trim().replace(/\s*\n\s*/g, ' '), urlDoPreview)}`)
       return `${cabeca}\n${como.length ? como.join('\n') : '  (sem comoProvar no plano: diga isso no relato e não invente a rota)'}`
     })
   if (deCodigo.length) linhas.push(`- Critérios de código (${deCodigo.join(', ')}): ficam com o review e a conferência da publicação; não entram no seu veredito.`)
@@ -2195,8 +2205,8 @@ export function previewAtivoDaPasta(pasta) {
  */
 function aberturaInlineDaQa(pasta, { ficha = null, respostaDoJean = null, dadosCriados = '', complementos = '', ferramentas = [] } = {}) {
   const atividade = lerJsonSeguro(join(pasta, 'atividade.json'))
-  const criterios = criteriosComComoProvar(pasta, atividade)
   const preview = previewAtivoDaPasta(pasta)
+  const criterios = criteriosComComoProvar(pasta, atividade, preview?.url ?? null)
   const avisos = avisosDoPlanoSobreOPreview(pasta, atividade)
   const qaAnterior = lerJsonSeguro(join(pasta, 'qa.json'))
   const listaDaRodadaParcial = listaDaRodadaParcialDaQa(qaAnterior)
@@ -4484,18 +4494,21 @@ export async function main({
   }
   const { criar, estimarCustoUsd } = ferramentas
   // docs/PLANO-MULTI-REPO.md (fase 1): a lista de repositórios vem no pedido,
-  // da plataforma. Inválida, a sessão segue como projeto de uma pasta só — e
-  // diz por quê — em vez de trabalhar com metade da lista. Ponte com bundle
-  // antigo (sem `validarRepositorios`) ignora o campo, como sempre ignorou.
+  // da plataforma. Inválida, a atividade NÃO abre: seguir como "pasta só" abria sem NENHUMA regra por repositório (branch base,
+  // "escrita só em", protegidos) e o defeito só aparecia depois do plano, com dois oks do dono gastos (18/11, ficha do Ctrle com
+  // 30 entradas). `validarRepositorios` só devolve `ok: false` quando a ficha TEM lista (ausente/vazia é válida), então projeto
+  // de pasta única continua abrindo como sempre. O mesmo evento `erro` que a abertura já usa (bundle ausente) chega à tela com
+  // o motivo e o que corrigir; o processo sai com 1. Ponte com bundle antigo (sem `validarRepositorios`) ignora o campo.
   if (projeto && ferramentas.validarRepositorios) {
     const v = ferramentas.validarRepositorios(projeto.pasta ?? '', projeto.repositorios)
     if (!v.ok) {
       enviar({
-        event: 'aviso',
+        event: 'erro',
         tipo: 'repositorios-invalidos',
-        texto: `A lista de repositórios do projeto veio inválida (${v.motivo}) — seguindo como projeto de uma pasta só.`
+        mensagem: `A atividade não abriu: a lista de repositórios da ficha do projeto está inválida (${v.motivo}). Corrija a lista na ficha do projeto (regras dos repositórios) e abra a atividade de novo.`
       })
-      projeto = { apelido: projeto.apelido, pasta: projeto.pasta }
+      sair(1)
+      return
     } else {
       projeto = { apelido: projeto.apelido, pasta: projeto.pasta, ...(v.repositorios.length ? { repositorios: v.repositorios } : {}) }
     }
@@ -4831,6 +4844,8 @@ export async function main({
   // 17/11 (noite): a ficha relida a cada retorno de ferramenta (ver `aplicarRegrasRelidas`). Só em projeto de vários repositórios, que é
   // onde a lista existe; a hora de partida é a desta sessão, então o que a web gravou antes dela (e já veio no pedido) não conta.
   let fichaLidaEm = new Date().toISOString()
+  // 20/11: sessão que NASCEU sem lista é projeto de pasta única de verdade — lista inválida já não chega aqui (a atividade nem abre, ver a
+  // validação na entrada de `main`), então não há mais o caso "nasceu sem lista por a ficha estar quebrada" que esta releitura não alcançava.
   const fichaMudou = () => {
     if (!projeto?.repositorios?.length || !ferramentas.validarRepositorios) return null
     const nova = listaDeRepositoriosMaisNova(ARQUIVO_REPOSITORIOS, fichaLidaEm)

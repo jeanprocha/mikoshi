@@ -15,7 +15,10 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
-## 2026-11-20 09:08
+## 2026-11-20 09:10
+Ficha com lista de repositórios inválida: a atividade não abre e o erro diz o motivo. Em `definir_fases`, "middleware" solto só avisa; global, de grupo ou para todas as rotas ainda pede `atravessa`. `<endereço do preview>` no `comoProvar` vale em projeto com preview e vira a URL do preview na abertura da QA. PO: `confirmar_pela_arquiteta` ausente vale true. Linha de critério que só cita `[corrige]` no meio não conta como achado.
+
+## 2026-11-20 09:09
 Aceitos agora: `git cat-file` (e `| md5sum`/`sha256sum`), `true`/`false`/`:`, `--filter='A|B'` entre aspas num comando de teste, e `cd <pasta do projeto> && …` no modo cru. Recusados agora: escrita feita de dentro do programa de sed/awk/perl na ponte, e python -c/node -e/awk/perl -e que citam uma ADR aceita. `git add`/`commit` do dev em repositório de escrita restrita sai com o motivo certo: o commit é da plataforma; relate o que mudou.
 
 ## 2026-11-20 09:08

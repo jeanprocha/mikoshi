@@ -274,6 +274,20 @@ await verificar('(1i) marcador citado no meio da prosa não vira nível; critér
   assert(velho.bloqueia === 1 && velho.corrige === 1 && velho.nit === 1 && velho.nota === 0, `o formato de sempre continua igual, veio ${JSON.stringify(velho)}`)
 })
 
+await verificar('(1j) 20/11: linha de critério que só CITA o marcador no meio não é achado; achado de verdade com rótulo Cn continua', () => {
+  // Caso real: a linha de critério dizia "veja o `[corrige]` abaixo" e virou um achado [corrige] que barrou a conclusão.
+  const citado = '- **C4 ATENDIDO com ressalva** — o teste cobre só um caso, veja o `[corrige]` abaixo\n- [corrige] a.ts:3 falta o caso do CEP vazio'
+  const c = contarMarcadoresDeNivel(citado)
+  assert(c.corrige === 1 && c.nota === 0, `só o achado de verdade conta, veio ${JSON.stringify(c)}`)
+  const a = extrairAchados(citado, 1)
+  assert(a.length === 1 && a[0].gravidade === 'corrige' && a[0].arquivo === 'a.ts', `extrairAchados concorda com a contagem: ${JSON.stringify(a)}`)
+  // Vizinhos que NÃO mudam: o marcador na frente da linha de critério continua achado, e o placar sem marcador continua fora.
+  const real = contarMarcadoresDeNivel('- [bloqueia] C3 não atendido: o frete não valida o CEP\n- [corrige] C3 parcial: falta o teste\n- **C5 ATENDIDO** — ok')
+  assert(real.bloqueia === 1 && real.corrige === 1 && real.nota === 0, `marcador na frente conta, veio ${JSON.stringify(real)}`)
+  const negrito = contarMarcadoresDeNivel('- **[bloqueia]** C3 NÃO ATENDIDO — falta o teste')
+  assert(negrito.bloqueia === 1, `marcador em negrito na frente conta, veio ${JSON.stringify(negrito)}`)
+})
+
 // --- (2) arquivosTocadosEntreSnapshots — pura ---
 
 // Cada BLOCO termina com "\n" (o último elemento vazio do array garante

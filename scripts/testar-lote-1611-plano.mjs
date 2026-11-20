@@ -409,6 +409,15 @@ console.log('\n(D1) o plano prevê os testes antigos quando a mudança atravessa
     ok(`"${frase}" não é entrada global: não pede a declaração`, AT.problemasDeAtravessa([f('x', { instrucao: frase })], undefined).length === 0)
   }
   ok('prefixo de endereço/URL e "route prefix" pedem a declaração', ['Trocar o prefixo do endereço da Api', 'Mudar o prefixo da URL', 'Add a route prefix to the group'].every((frase) => AT.problemasDeAtravessa([f('x', { instrucao: frase })], undefined).length === 1))
+  // 20/11: a palavra SOLTA "middleware" deixou de recusar (barrou fase de cache e de teste) e passa a AVISAR; o que diz global/grupo/todas as rotas segue recusado.
+  for (const frase of ['Adicionar o middleware de cache na rota /produtos', 'Escrever o teste do middleware CorrelacaoId com uma requisição fake', 'Criar o middleware EnderecoBase']) {
+    const fases = [f('x', { instrucao: frase })]
+    ok(`"${frase}": não recusa mais, só avisa`, AT.problemasDeAtravessa(fases, undefined).length === 0 && AT.avisosDeAtravessa(fases).length === 1 && AT.avisosDeAtravessa(fases)[0].includes('atravessa: true') && AT.avisosDeAtravessa(fases)[0].includes('todas as rotas'))
+  }
+  for (const frase of ['Registrar um middleware global de autenticação', 'Criar o middleware de grupo da Api', 'Adicionar o middleware para todas as rotas autenticadas', 'Pôr o middleware na frente de tudo', 'Criar o middleware em todas as rotas da Api', 'Um middleware do grupo web']) {
+    ok(`"${frase}" segue recusado sem declarar`, AT.problemasDeAtravessa([f('x', { instrucao: frase })], undefined).length === 1 && AT.avisosDeAtravessa([f('x', { instrucao: frase })]).length === 0)
+  }
+  ok('middleware solto com atravessa declarado não avisa; sem a palavra não avisa', AT.avisosDeAtravessa([f('x', { instrucao: 'Criar o middleware X', atravessa: false }), f('y', { instrucao: 'Criar o arquivo feature1.txt' })]).length === 0)
   ok('com atravessa: false declarado, a palavra não recusa', AT.problemasDeAtravessa([f('guarda', { instrucao: 'Ajustar o middleware só da rota /sobre', atravessa: false })], undefined).length === 0)
   ok('fase de ambiente, documentação e medição não pedem a declaração', AT.problemasDeAtravessa([f('a', { instrucao: 'Conferir o middleware no servidor', tipo: 'ambiente' }), f('b', { instrucao: 'Documentar o middleware', documentacao: true }), f('c', { instrucao: 'Medir o middleware', medicao: true })], undefined).length === 0)
   ok('plano antigo, sem as palavras e sem os campos: inalterado', AT.problemasDeAtravessa([f('Criar o arquivo feature1.txt'), f('Criar feature2.txt', { depende: [1] })], undefined).length === 0)

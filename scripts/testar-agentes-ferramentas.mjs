@@ -2760,14 +2760,15 @@ writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
     const semCampo = await LM.chamarCompleto('aprovar_spec', SPEC_MULTI_OK)
     ok('(P5) PO sem `contrato`: recusa dizendo que a PO não procura consumidores e ensinando confirmar_pela_arquiteta (não pede a lista de consumidores); o Jean não é acordado',
       semCampo.erro && semCampo.texto.includes('a PO não procura consumidores') && semCampo.texto.includes('contrato: { muda, o_que, confirmar_pela_arquiteta: true }') && semCampo.texto.includes('deixe a procura para a Arquiteta') && !semCampo.texto.includes('procurar_consumidores NÃO rodou') && LM.perguntas.length === 0, semCampo.texto)
-    const falsoSemOlhar = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: false } })
-    ok('(P5) PO com `{ muda: false }` sem a marca (o que ela fez na REIN): recusa com a mesma orientação, em vez de aceitar o "não muda" sem olhar',
-      falsoSemOlhar.erro && falsoSemOlhar.texto.includes('a PO não procura consumidores') && falsoSemOlhar.texto.includes('sem "confirmar_pela_arquiteta"') && LM.perguntas.length === 0, falsoSemOlhar.texto)
-    const semOQue = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: true, confirmar_pela_arquiteta: true } })
+    // 20/11: a marca AUSENTE vale como true (a PO não pode declarar outra coisa); o `false` explícito continua recusado.
+    const falsoSemOlhar = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: false, confirmar_pela_arquiteta: false } })
+    ok('(P5) PO com `confirmar_pela_arquiteta: false` explícito: recusa com a mesma orientação, em vez de aceitar o "não muda" sem olhar',
+      falsoSemOlhar.erro && falsoSemOlhar.texto.includes('a PO não procura consumidores') && falsoSemOlhar.texto.includes('diferente de true') && LM.perguntas.length === 0, falsoSemOlhar.texto)
+    const semOQue = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: true } })
     ok('(P5) PO com muda: true e sem `o_que`: recusa pedindo o que muda (é o que a Arquiteta vai procurar)', semOQue.erro && semOQue.texto.includes('falta "o_que"') && LM.perguntas.length === 0, semOQue.texto)
 
-    const aceita = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: CONTRATO_DA_PO })
-    ok('(P5) PO com `{ muda, o_que, confirmar_pela_arquiteta: true }` e SEM consumidores: aceita, o gate-spec abre e a atividade vai a "plano"',
+    const aceita = await LM.chamarCompleto('aprovar_spec', { ...SPEC_MULTI_OK, contrato: { muda: CONTRATO_DA_PO.muda, o_que: CONTRATO_DA_PO.o_que } })
+    ok('(P5) PO com `{ muda, o_que }` (sem a marca: ausente vale true) e SEM consumidores: aceita, o gate-spec abre e a atividade vai a "plano"',
       !aceita.erro && aceita.texto.includes('O Jean aprovou a SPEC') && LM.perguntas.length === 1 && LM.perguntas[0].tipo === 'gate-spec' && LM.ativ().estado === 'plano', aceita.texto)
     ok('(P5) o cartão do gate diz "Contrato: a confirmar pela Arquiteta no plano" (texto e spec.contrato estruturado, pendente)',
       LM.perguntas[0].texto.includes('**Contrato:** a confirmar pela Arquiteta no plano') && LM.perguntas[0].texto.includes(O_QUE) && LM.perguntas[0].spec?.contrato?.pendenteDeConsumidores === true && LM.perguntas[0].spec.contrato.consumidores.length === 0, LM.perguntas[0].texto.slice(0, 900))
@@ -3298,6 +3299,23 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     const comMarcador = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar como admin, abrir /os?id=<id de uma OS> e ver a doca' })], ...planoR0 })
     ok('(D2) comoProvar com "<id de uma OS>": recusa com o marcador, o fato da rodada 0 (1016 × 17) e as duas saídas (valor concreto | como obter); nada gravado', comMarcador.erro && comMarcador.texto.includes('o comoProvar tem o marcador "<id de uma OS>"') && comMarcador.texto.includes('1016 é o número da OS, o id é 17') && comMarcador.texto.includes('valor concreto') && comMarcador.texto.includes('instrução de como obter') && LR.ativ().fases.length === 0, comMarcador.texto)
     ok('(D2) marcadorNoComoProvar (puro): "<id>" e "<número da OS>" contam; "<br>" e "</b>" (tag curta) não', triagemMod.marcadorNoComoProvar('abrir /os?id=<id da OS>') === '<id da OS>' && triagemMod.marcadorNoComoProvar('ver <número da OS>') === '<número da OS>' && triagemMod.marcadorNoComoProvar('a linha <br> aparece') === null && triagemMod.marcadorNoComoProvar('ver <b>x</b>') === null && triagemMod.marcadorNoComoProvar('abrir /os?id=17') === null)
+    // 20/11: `<endereço do preview>` é o único marcador que a plataforma resolve (URL do preview-ativo.json, na abertura da QA); só vale com preview no projeto.
+    ok('(20/11) marcadorNoComoProvar: "<endereço do preview>" passa com preview e é recusado sem; "<endereço da homologação>" e "<id da OS>" seguem recusados mesmo com preview',
+      triagemMod.marcadorNoComoProvar('abra <endereço do preview>/os', { temPreview: true }) === null && triagemMod.marcadorNoComoProvar('abra <endereço do preview>/os') === '<endereço do preview>' && triagemMod.marcadorNoComoProvar('abra <endereço da homologação>/os', { temPreview: true }) === '<endereço da homologação>' && triagemMod.marcadorNoComoProvar('use <id da OS>', { temPreview: true }) === '<id da OS>')
+    const spec20 = { criterios: [{ id: 'C1', texto: 'x', provaPor: 'tela' }] }
+    const faseTela = (como) => [{ nome: 'f', atende: ['C1'], comoProvar: como }]
+    const comPreview = triagemMod.problemasDeComoProvar(faseTela('Abra <endereço do preview>/os?id=17 pelo login preview e veja a doca'), spec20, { logins: ['preview'], temPreview: true })
+    ok('(20/11) problemasDeComoProvar: "<endereço do preview>" com preview não recusa', !comPreview.some((p) => p.includes('marcador')), comPreview.join('\n'))
+    const semPreview = triagemMod.problemasDeComoProvar(faseTela('Abra <endereço do preview>/os?id=17 e veja a doca'), spec20, { logins: [], temPreview: false })
+    ok('(20/11) ...sem preview no projeto: recusa e diz o que escrever no lugar (endereço literal da ficha ou rota)', semPreview.some((p) => p.includes('marcador "<endereço do preview>"') && p.includes('não declara preview') && p.includes('endereço literal')), semPreview.join('\n'))
+    const homolog = triagemMod.problemasDeComoProvar(faseTela('Abra <endereço da homologação>/os?id=17 e veja a doca'), spec20, { logins: [], temPreview: true })
+    ok('(20/11) "<endereço da homologação>" segue recusado, com a recusa nova (não a do valor de dado)', homolog.some((p) => p.includes('"<endereço da homologação>"') && p.includes('Só `<endereço do preview>`') && !p.includes('1016')), homolog.join('\n'))
+    ok('(20/11) resolverMarcadoresDoComoProvar: troca pela URL, deixa como está sem preview e não toca em outro marcador',
+      triagemMod.resolverMarcadoresDoComoProvar('abra <endereço do preview>/os e <id da OS>', 'http://127.0.0.1:5101') === 'abra http://127.0.0.1:5101/os e <id da OS>' && triagemMod.resolverMarcadoresDoComoProvar('abra <endereço do preview>/os', null) === 'abra <endereço do preview>/os')
+    {
+      const { trocarEnderecoDoPreview } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+      ok('(20/11) a gêmea da ponte (prompt da QA) troca igual à do bundle', trocarEnderecoDoPreview('abra <endereço do preview>/os', 'http://127.0.0.1:5101') === triagemMod.resolverMarcadoresDoComoProvar('abra <endereço do preview>/os', 'http://127.0.0.1:5101') && trocarEnderecoDoPreview('abra <endereço do preview>/os', null) === 'abra <endereço do preview>/os')
+    }
     // (qa.modelo, 08/11) Sonnet 5.5 sem motivo é recusado antes de gravar — o padrão é o Haiku 5.5.
     const haikuSemMotivo = await LR.chamarCompleto('definir_fases', { fases: [f1, fase(2, { atende: ['C1'], depende: [1], comoProvar: 'entrar com o login da ficha (admin), abrir /os?id=17 e ver "Pendência no Ctrl-e" na doca' })], ...planoR0, qa: { modelo: 'claude-sonnet-5-5' } })
     ok('(qa.modelo) qa.modelo claude-sonnet-5-5 sem motivo_do_modelo: recusa dizendo que o padrão é o Haiku 5.5; nada gravado', haikuSemMotivo.erro && haikuSemMotivo.texto.includes('qa.modelo claude-sonnet-5-5 pede qa.motivo_do_modelo') && LR.ativ().fases.length === 0, haikuSemMotivo.texto)
