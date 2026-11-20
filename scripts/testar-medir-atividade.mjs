@@ -2200,6 +2200,18 @@ console.log('(17) ambiente por atividade, ensaio, ordem review x QA e agente de 
   // --- (d) só o arquivo (sem evento): vale o estado gravado, inclusive "nada"
   const soArquivo = analisar({ atividade: base, eventos: [], documentacaoDaVerdade: { em: hh(1), chave: 'k', estado: 'nada', escritos: [], commit: null, nada: 'só refatoração', custoUsd: 0.1, ms: 900, falha: null } })
   igual('só o arquivo: rodou, estado nada, custo e ms do arquivo', [soArquivo.documentacaoDaVerdade.rodou, soArquivo.documentacaoDaVerdade.estado, soArquivo.documentacaoDaVerdade.custoUsd, soArquivo.documentacaoDaVerdade.ms, soArquivo.documentacaoDaVerdade.fonte], [true, 'nada', 0.1, 900, 'arquivo'])
+  // --- (e) 20/11 (rodada 12): a conclusão voltou; a 1ª passada escreveu, a 2ª concluiu "nada": o estado é "escrito" (qualquer evento com escritos e sem falha)
+  const duas = analisar({
+    atividade: base,
+    eventos: lista([
+      [30, { event: 'documentacao-da-verdade', slug: 'x', itens: ['docs/a.md'], escritos: ['docs/a.md', 'docs/b.md'], commit: 'b2143338', nada: '', custoUsd: 0.48, ms: 127000, reaproveitado: false, falha: null }],
+      [31, { event: 'documentacao-da-verdade', slug: 'x', itens: [], escritos: [], commit: null, nada: 'já está coberto na base', custoUsd: 0.09, ms: 9500, reaproveitado: false, falha: null }]
+    ]),
+    documentacaoDaVerdade: { em: hh(1), chave: 'k', estado: 'nada', escritos: [], commit: null, nada: 'já está coberto na base', custoUsd: 0.09, ms: 9500, falha: null }
+  })
+  igual('duas passadas, a última "nada": o estado é escrito, com os arquivos e o commit da que escreveu e o custo das duas', [duas.documentacaoDaVerdade.estado, duas.documentacaoDaVerdade.escritos, duas.documentacaoDaVerdade.commit, duas.documentacaoDaVerdade.custoUsd], ['escrito', ['docs/a.md', 'docs/b.md'], 'b2143338', 0.57])
+  const escritaComFalha = analisar({ atividade: base, eventos: lista([[30, { event: 'documentacao-da-verdade', slug: 'x', itens: [], escritos: ['docs/a.md'], commit: 'c1', nada: '', custoUsd: 0.1, ms: 1, reaproveitado: false, falha: 'decisão sem marca' }]]) })
+  igual('passada que escreveu COM falha não vira "escrito" por esta regra (segue falhou)', escritaComFalha.documentacaoDaVerdade.estado, 'falhou')
   igual('ensaio que não concluiu (verde null) conta em fases, mas nem verde nem vermelho', analisar({ atividade: base, eventos: lista([[1, { event: 'ensaio-da-fase', numero: 4, verde: null, rotas: 0 }]]) }).ensaio.eventos, 1)
 }
 

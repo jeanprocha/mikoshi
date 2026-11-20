@@ -508,12 +508,39 @@ export type ResultadoDaDocumentacaoDaVerdade = {
   foraDaSpec: NaoEscrito[]
   /** 20/11: conclusão sem merge em repositório sem branch da atividade: não escrito, e vira pendência (`registrarPendenciasDaDocumentacaoSemBranch`). */
   semBranch: NaoEscrito[]
+  /** 20/11: o que cada passada da MESMA atividade fez (a segunda conclusão não apaga o que a primeira escreveu). */
+  passadas?: PassadaDaVerdade[]
   /** 20/11: o escrito comparado com o prometido (ver `conferirPromessaDaDocumentacao`); vazio quando não há divergência ou não houve conferência. */
   prometidoNaoEscrito: string[]
   escritoNaoPedido: string[]
 }
 
 export type NaoEscrito = { arquivo: string; motivo: string }
+
+/** Uma passada do passo, como fica no registro da atividade. */
+export type PassadaDaVerdade = { em: string; estado: string; escritos: string[]; commit: string | null; custoUsd: number; falha: string | null; nada: string }
+
+/**
+ * 20/11 (rodada 12 do modo teste): `concluir_atividade` voltou recusada e foi chamado de novo; a 1ª passada escreveu e commitou, a 2ª viu o
+ * commit da 1ª, concluiu "já está coberto" e SOBRESCREVEU o registro: a medição leu "nada" numa atividade em que o contrato foi escrito. O
+ * registro agora é cumulativo: `passadas` guarda cada uma, e o acumulado (escritos sem falha, e o commit mais recente) vale como estado
+ * quando a última passada só concluiu "nada". Pura.
+ */
+export function acumularPassadas(anteriores: readonly PassadaDaVerdade[], esta: PassadaDaVerdade): { passadas: PassadaDaVerdade[]; escritos: string[]; commit: string | null } {
+  const passadas = [...anteriores, esta]
+  const boas = passadas.filter((p) => !p.falha && p.escritos.length)
+  const escritos = [...new Set(boas.flatMap((p) => p.escritos))]
+  const commit = [...boas].reverse().find((p) => p.commit)?.commit ?? null
+  return { passadas, escritos, commit }
+}
+
+/** As passadas já gravadas (o registro de antes desta versão não tem a lista: vira uma passada só). */
+function passadasGravadas(g: Record<string, unknown> | null): PassadaDaVerdade[] {
+  if (!g) return []
+  if (Array.isArray(g.passadas)) return (g.passadas as PassadaDaVerdade[]).filter((p) => p && Array.isArray(p.escritos))
+  const escritos = Array.isArray(g.escritos) ? g.escritos.map(String) : []
+  return [{ em: String(g.em ?? ''), estado: String(g.estado ?? ''), escritos, commit: typeof g.commit === 'string' ? g.commit : null, custoUsd: Number(g.custoUsd) || 0, falha: typeof g.falha === 'string' && g.falha ? g.falha : null, nada: String(g.nada ?? '') }]
+}
 
 /** `docs/decisoes/…`: um item aí é a decisão nova ou a marca de superada da antiga; sem ele a base fica contraditória. */
 const ehArquivoDeDecisao = (c: string): boolean => /^docs\/decisoes\//i.test(c.replace(/\\/g, '/').replace(/^\.\//, ''))
@@ -658,6 +685,19 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
   let foraDaSpec: NaoEscrito[] = []
   const encerrar = (r: Partial<ResultadoDaDocumentacaoDaVerdade>, chave?: string): ResultadoDaDocumentacaoDaVerdade => {
     const final: ResultadoDaDocumentacaoDaVerdade = { ...vazio, foraDaSpec, ...r, ms: agora() - inicio }
+    // 20/11: o que ESTA passada fez (para o evento) e o acumulado da atividade (para o registro, a resposta e a conferência). Uma passada
+    // anterior que escreveu sem falha não é apagada por uma que conclui "nada".
+    const estaPassada: PassadaDaVerdade = { em: new Date(agora()).toISOString(), estado: final.estado, escritos: final.escritos, commit: final.commit, custoUsd: final.custoUsd, falha: final.falha, nada: final.nada }
+    const acum = final.estado === 'pulado' ? null : acumularPassadas(passadasGravadas(lerGravado(e.pastaDaAtividade)), estaPassada)
+    const doEvento = { ...final }
+    if (acum) {
+      final.passadas = acum.passadas
+      if (final.estado === 'nada' && acum.escritos.length) {
+        final.estado = 'escrito'
+        final.escritos = acum.escritos
+        final.commit = acum.commit
+      }
+    }
     // 20/11: o escrito contra o prometido, medido pela plataforma. Só quando a decisão terminou sem falha (com falha o aviso já é maior) e o
     // chamador passou os textos das promessas.
     if ((final.estado === 'nada' || final.estado === 'escrito') && e.promessas) {
@@ -683,8 +723,9 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
         event: 'documentacao-da-verdade',
         slug: e.slug,
         itens: final.itens.map((i) => i.arquivo),
-        escritos: final.escritos,
-        commit: final.commit,
+        // O evento diz o que esta passada fez; o acumulado está no registro (`passadas`) e na medição, que olha todos os eventos.
+        escritos: doEvento.escritos,
+        commit: doEvento.commit,
         nada: final.nada,
         custoUsd: final.custoUsd,
         ms: final.ms,
@@ -942,6 +983,16 @@ export function foraDoTextoDaSpec(markdown: string): string[] {
 }
 
 /** Os caminhos de documento da base da verdade que um texto cita (`docs/x.md`, `README.md`), sem repetição e sem a `.IA`. */
+function pastasCitadas(texto: string): string[] {
+  const achados = new Set<string>()
+  for (const m of texto.matchAll(/\bdocs\/[\w.-]+(?:\/[\w.-]+)*/g)) {
+    const c = m[0].replace(/\.+$/, '')
+    if (!c || /\.(?:md|txt|rst)$/i.test(c) || /^docs\/\.ia/i.test(c)) continue
+    achados.add(c.toLowerCase())
+  }
+  return [...achados]
+}
+
 function documentosCitados(texto: string): string[] {
   const achados = new Set<string>()
   for (const m of texto.matchAll(/\b(?:docs\/[\w./-]*[\w]\.(?:md|txt|rst)|README\.md)\b/g)) {
@@ -962,9 +1013,12 @@ export function conferirPromessaDaDocumentacao(e: { promessas: readonly string[]
   const minusculo = (l: readonly string[]): Set<string> => new Set(l.map((x) => x.toLowerCase()))
   const seMudou = minusculo(mudados)
   const seCitou = minusculo(prometidos)
+  // 20/11 (rodada 12): as notas citavam as PASTAS ("docs/arquitetura e docs/integracoes"), não o arquivo: documento dentro de pasta citada é pedido.
+  const pastas = [...new Set(e.promessas.flatMap((t) => pastasCitadas(String(t ?? ''))))]
+  const naPastaCitada = (c: string): boolean => pastas.some((p) => c.toLowerCase().startsWith(`${p}/`))
   return {
     prometidoNaoEscrito: prometidos.filter((c) => !seMudou.has(c.toLowerCase())),
-    escritoNaoPedido: mudados.filter((c) => !seCitou.has(c.toLowerCase()))
+    escritoNaoPedido: mudados.filter((c) => !seCitou.has(c.toLowerCase()) && !naPastaCitada(c))
   }
 }
 

@@ -872,6 +872,31 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
     e.limpar()
   }
 
+  // (7f) 20/11 (rodada 12): a conclusão volta e roda o passo de novo; a 2ª concluiu "nada" e NÃO apaga o que a 1ª escreveu
+  const k = montar()
+  try {
+    const r1 = await M.rodarDocumentacaoDaVerdade(k.entrada({ paraDocumentar: 'nota um' }), k.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md')], nada: '' })}`, escreve(k, { 'docs/integracoes/a.md': '# A\n' })))
+    const sha1 = r1.commit
+    const r2 = await M.rodarDocumentacaoDaVerdade(k.entrada({ paraDocumentar: 'nota um e uma frase nova que muda o assunto' }), k.deps(bloco({ itens: [], nada: 'já está coberto na base' })))
+    ok('2ª passada "nada" depois de uma que escreveu: a decisão rodou de novo (notas com frase nova)', r1.estado === 'escrito' && !r2.reaproveitado && k.chamadas.decidir === 2, JSON.stringify(r2))
+    ok('o estado da atividade segue escrito, com os arquivos e o commit da 1ª passada', r2.estado === 'escrito' && r2.escritos.join() === 'docs/integracoes/a.md' && r2.commit === sha1, JSON.stringify(r2))
+    const gravado = JSON.parse(readFileSync(join(k.atividade, 'observacoes', 'documentacao-da-verdade.json'), 'utf8'))
+    ok('o registro guarda as duas passadas e o estado acumulado', gravado.passadas.length === 2 && gravado.passadas[0].estado === 'escrito' && gravado.passadas[1].estado === 'nada' && gravado.estado === 'escrito' && gravado.escritos.join() === 'docs/integracoes/a.md', JSON.stringify(gravado.passadas))
+    const evs = k.eventos.filter((e) => e.event === 'documentacao-da-verdade')
+    ok('o evento de cada passada diz o que ELA fez (a 2ª sem escritos)', evs.length === 2 && evs[0].escritos.length === 1 && evs[1].escritos.length === 0)
+    const r3 = await M.rodarDocumentacaoDaVerdade(k.entrada({ paraDocumentar: 'nota um e uma frase nova que muda o assunto' }), k.deps('(não chamada)'))
+    ok('a mesma chamada depois disso reaproveita o acumulado', r3.reaproveitado && r3.estado === 'escrito' && r3.escritos.length === 1, JSON.stringify(r3))
+  } finally {
+    k.limpar()
+  }
+
+  // (7g) documento dentro de PASTA citada nas notas, na SPEC ou no plano conta como pedido
+  const pastaA = M.conferirPromessaDaDocumentacao({ promessas: ['Documentar em docs/arquitetura e docs/integracoes.'], mudados: ['docs/arquitetura/a.md', 'docs/integracoes/x/b.md', 'docs/produto/c.md'] })
+  ok('escrito dentro de pasta citada: pedido; fora dela: não pedido', pastaA.escritoNaoPedido.join() === 'docs/produto/c.md', JSON.stringify(pastaA))
+  const pastaB = M.conferirPromessaDaDocumentacao({ promessas: ['ver docs/integracoes-antigas/'], mudados: ['docs/integracoes/a.md'] })
+  ok('pasta de nome parecido não vale (docs/integracoes-antigas não cobre docs/integracoes)', pastaB.escritoNaoPedido.join() === 'docs/integracoes/a.md', JSON.stringify(pastaB))
+  ok('pasta citada não vira "prometido e não escrito" (só arquivo prometido conta)', pastaA.prometidoNaoEscrito.length === 0)
+
   // (7e) as duas linhas medidas do cartão: prometido e não escrito, escrito e não pedido
   const conf = M.conferirPromessaDaDocumentacao({ promessas: ['A SPEC pede atualizar docs/integracoes/a.md e o docs/infra/redes.md.', 'ver README.md'], mudados: ['docs/integracoes/a.md', 'docs/produto/extra.md'] })
   ok('prometido e não escrito: o documento citado que não mudou', conf.prometidoNaoEscrito.join() === 'docs/infra/redes.md,README.md', JSON.stringify(conf))

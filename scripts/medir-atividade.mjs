@@ -764,12 +764,17 @@ export function blocoDaDocumentacaoDaVerdade(eventos, gravado) {
   const escritos = Array.isArray(fonte.escritos) ? fonte.escritos.map(String) : []
   const falha = typeof fonte.falha === 'string' && fonte.falha ? fonte.falha : null
   const derivado = falha ? 'falhou' : escritos.length ? 'escrito' : 'nada'
+  // 20/11 (rodada 12): `concluir_atividade` pode voltar e rodar o passo de novo; a última passada conclui "nada" ("já está coberto") depois de a
+  // primeira ter escrito e commitado. Qualquer evento com `escritos` e sem falha faz o estado ser "escrito", seja qual for o último.
+  const escreveram = doEvento.filter((e) => Array.isArray(e.escritos) && e.escritos.length && !e.falha)
+  const escritosDeTodas = [...new Set(escreveram.flatMap((e) => e.escritos.map(String)))]
+  const commitDeTodas = [...escreveram].reverse().find((e) => typeof e.commit === 'string' && e.commit)?.commit ?? null
   const custo = doEvento.length ? somar(doEvento.map((e) => e.custoUsd)) : Number(g?.custoUsd) || 0
   return {
     rodou: true,
-    estado: ['pulado', 'nada', 'escrito', 'falhou'].includes(g?.estado) ? g.estado : derivado,
-    escritos,
-    commit: typeof fonte.commit === 'string' && fonte.commit ? fonte.commit : null,
+    estado: escreveram.length ? 'escrito' : ['pulado', 'nada', 'escrito', 'falhou'].includes(g?.estado) ? g.estado : derivado,
+    escritos: escreveram.length ? escritosDeTodas : escritos,
+    commit: escreveram.length ? commitDeTodas : typeof fonte.commit === 'string' && fonte.commit ? fonte.commit : null,
     ms: Number.isFinite(fonte.ms) ? fonte.ms : null,
     custoUsd: arredonda(custo),
     falha,
