@@ -458,6 +458,11 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       // Ela é conferida antes do cartão: sem a árvore limpa, o ok não tem onde virar branch.
       const sujas = arvoresSujasAntesDoPlano(opts, a)
       if (sujas) return erro(sujas)
+      // Beco 4 (OS Campo, dois oks gastos): o resto da criação da branch (ambiente, nome, base) também falhava só depois do clique. Conferido aqui, sem efeito
+      // colateral; a recusa diz a saída, e a rede fora do ar vira aviso no cartão, não bloqueio.
+      const daBranch = g.conferirBranchAntesDoPlano?.(opts, a)
+      if (daBranch && !daBranch.ok) return erro(`antes do ok: ${daBranch.mensagem}\n\nNada foi perguntado ao Jean.`)
+      const avisoDaBranch = daBranch?.ok && daBranch.avisos.length ? `\n\n⚠ ${daBranch.avisos.join('\n⚠ ')}` : ''
       // 07/11 (REIN, aceite da 6.2): o Jean não aprova fase de ambiente com comando que a guarda barraria (definir_fases já recusa;
       // aqui pega o plano gravado antes dessa regra).
       const doServidorNoOk = await recusaDosComandosDeAmbienteDoPlano(a.fases)
@@ -471,7 +476,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
         tipo: 'gate-plano',
         natureza: 'aprovacao',
         rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-        texto: `${specJunto}${resumo}${nomeDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}${blocoDosTestesAntigos(a.testesAntigos, a.fases)}${blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
+        texto: `${specJunto}${resumo}${nomeDaBranch}${avisoDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}${blocoDosTestesAntigos(a.testesAntigos, a.fases)}${blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
         frase: fraseParaOJean,
         // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
         // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir

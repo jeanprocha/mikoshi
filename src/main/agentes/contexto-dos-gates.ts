@@ -11,6 +11,7 @@ import type { AtividadeService } from '../atividades'
 import type {
   arquivosCitados,
   arvoresSujasAntesDoPlano,
+  conferirBranchAntesDoPlano,
   avisarTamanho,
   avisoDePublicacaoNoOk,
   completarContratoNoSpecJson,
@@ -84,6 +85,8 @@ export type GanchosDosGates = {
   completarContratoNoSpecJson: typeof completarContratoNoSpecJson
   semASecaoDoContrato: typeof semASecaoDoContrato
   arvoresSujasAntesDoPlano: typeof arvoresSujasAntesDoPlano
+  /** Beco 4: a conferência da branch sem efeito colateral, antes do cartão do plano (opcional: contextos de teste antigos não a trazem). */
+  conferirBranchAntesDoPlano?: typeof conferirBranchAntesDoPlano
   avisoDePublicacaoNoOk: typeof avisoDePublicacaoNoOk
   criarBranchDaAtividade: typeof criarBranchDaAtividade
 }

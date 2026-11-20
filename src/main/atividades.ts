@@ -19,6 +19,7 @@ import type { Boletim, ResumoAtividade } from '../shared/types'
 // do bundle da VPS; quem decide o papel é a ponte (`papelAtual`), e aqui só o que o estado precisa gravar.
 import type { Papel } from './agentes/papeis'
 import type { Pendencia, QaJson, TesteJson } from './agentes/estado'
+import { listarAchados, marcarDestinoDoAchado } from './agentes/estado'
 import { ehDuvidaDoDev, type ImpassePersistido } from './agentes/impasse'
 import { lembrarVermelhosAceitos, vermelhosAceitos } from './vermelhosDaSuite'
 import { ambientesForaDaBase, limparAmbienteForaDaBase, marcarAmbienteForaDaBase, type AmbienteForaDaBase } from './ambientesForaDaBase'
@@ -3079,12 +3080,25 @@ export class AtividadeService {
     const lista = listaDosAchadosAbertos(abertos)
     const escolhidos = new Set<number>()
     const baixas: Array<{ idx: number; tipo: string; como: string }> = []
+    // 19/11 (OS Campo): a baixa automática do `concluir_atividade` (`resolverAchadosDeComentario`) roda ANTES desta e já fechou o achado; a Arquiteta,
+    // que leu a lista de antes, o apontava e recebia "não aponta um achado em aberto … Em aberto:" com a lista vazia — recusa sem saída. Referência a achado
+    // que já está resolvido vira "já estava baixado" e segue, sem recusa.
+    const jaResolvidos = (a.achadosDoFinal ?? []).filter((x) => !!x.resolvido)
+    const jaBaixados: string[] = []
     for (const it of itens) {
       const ref = it.achado.trim()
       // Item 23: o número da lista, o `arquivo:linha` do `onde` ou um trecho do texto (`indiceDoAchadoAberto`).
       const idx = indiceDoAchadoAberto(abertos, ref, escolhidos)
       if (idx < 0 || idx >= abertos.length || escolhidos.has(idx)) {
-        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Aponte pelo número, pelo arquivo:linha do "onde" ou por um trecho do texto. Em aberto:\n${lista}`, resolvidos: [] }
+        // Número puro só vale como "já baixado" quando a lista aberta ficou menor que ele (a numeração da lista antiga andou); referência por arquivo ou texto
+        // procura entre os resolvidos.
+        const numeroAlto = /^(?:achado\s*)?#?(\d+)$/i.test(ref) && idx >= abertos.length && jaResolvidos.length > 0
+        const porReferencia = !/^(?:achado\s*)?#?\d+$/i.test(ref) && indiceDoAchadoAberto(jaResolvidos, ref) >= 0
+        if (numeroAlto || porReferencia) {
+          jaBaixados.push(ref)
+          continue
+        }
+        return { ok: false, mensagem: `achados_resolvidos: "${ref}" não aponta um achado em aberto (ou aponta o mesmo duas vezes). Aponte pelo número, pelo arquivo:linha do "onde" ou por um trecho do texto. Em aberto:\n${lista || '(nenhum: todos já estão baixados, não precisa apontar nada — chame concluir_atividade sem achados_resolvidos)'}`, resolvidos: [] }
       }
       const como = it.como.trim()
       const fase = /\bfase\s+(\d+)/i.exec(como)
@@ -3135,7 +3149,8 @@ export class AtividadeService {
       ? a.achadosDoFinal.filter((x) => !x.resolvido).length
       : Math.max(0, (a.achadosDoFinalAbertos ?? 0) - resolvidos.length)
     this.salvar(a)
-    return { ok: true, mensagem: `${resolvidos.length} achado(s) resolvido(s) nesta atividade`, resolvidos }
+    const nota = jaBaixados.length ? ` (já estava baixado, sem recusa: ${jaBaixados.map((x) => `"${x}"`).join(', ')})` : ''
+    return { ok: true, mensagem: `${resolvidos.length} achado(s) resolvido(s) nesta atividade${nota}`, resolvidos }
   }
 
   registrarPolimento(nits: string[]): { ok: boolean; mensagem: string; total: number } {
@@ -5125,7 +5140,7 @@ export class AtividadeService {
    * Jean (a ferramenta abre a triagem). `prova`: a QA errou ou a ferramenta não alcançou; a próxima rodada prova de novo. A rodada sem
    * nenhum "código" não conta no teto das rodadas com defeito.
    */
-  classificarReprovacao(itens: ReadonlyArray<{ id: string; causa: string; evidencia: string; repositorio?: string }>): {
+  classificarReprovacao(itens: ReadonlyArray<{ id: string; causa: string; evidencia: string; repositorio?: string; mesma_causa_que?: string }>): {
     ok: boolean
     mensagem: string
     fasesDeCorrecao?: number[]
@@ -5137,7 +5152,7 @@ export class AtividadeService {
     if (!pend) return { ok: false, mensagem: 'não há reprovação da QA esperando classificação' }
     if (a.estado !== 'executando') return { ok: false, mensagem: `estado atual é "${a.estado}" — a classificação é do techlead, com a atividade em "executando"` }
     const esperados = pend.criterios.map((c) => c.id.toUpperCase())
-    const dados = itens.map((i) => ({ ...i, id: i.id.trim().toUpperCase(), evidencia: i.evidencia.trim(), repositorio: i.repositorio?.trim() || undefined }))
+    const dados = itens.map((i) => ({ ...i, id: i.id.trim().toUpperCase(), evidencia: i.evidencia.trim(), repositorio: i.repositorio?.trim() || undefined, mesmaCausaQue: i.mesma_causa_que?.trim().toUpperCase() || undefined }))
     const repetidos = dados.map((d) => d.id).filter((id, i, todos) => todos.indexOf(id) !== i)
     if (repetidos.length) return { ok: false, mensagem: `${[...new Set(repetidos)].join(', ')} aparece mais de uma vez: uma causa por critério (a que a evidência mostra)` }
     const sobra = dados.filter((d) => !esperados.includes(d.id)).map((d) => d.id)
@@ -5166,21 +5181,58 @@ export class AtividadeService {
     const porId = new Map(pend.criterios.map((c) => [c.id.toUpperCase(), c]))
     const textoDe = new Map((a.criterios ?? []).map((c) => [c.id.toUpperCase(), c.texto]))
     const antes = new Set(a.fases.map((f) => f.numero))
-    if (deCodigo.length) {
-      const novas = deCodigo.map((d) => {
-        const c = porId.get(d.id)
-        const repositorio = d.repositorio ?? donoDe(d.id)
+    // Beco 3 (OS Campo, duas vezes): uma fase por critério reprovado abria a segunda fase para a MESMA causa, e o dev rodava duas vezes para fechar vazio
+    // ("já coberto"). O techlead declara `mesma_causa_que` e a plataforma junta os critérios numa fase só (`atende: [C2, C4]`, evidências juntas).
+    for (const d of dados) {
+      if (!d.mesmaCausaQue) continue
+      const alvo = dados.find((x) => x.id === d.mesmaCausaQue)
+      if (d.mesmaCausaQue === d.id) return { ok: false, mensagem: `${d.id}: "mesma_causa_que" aponta o próprio critério — aponte o OUTRO critério que tem a mesma causa (o que carrega a evidência)` }
+      if (!alvo) return { ok: false, mensagem: `${d.id}: "mesma_causa_que" aponta ${d.mesmaCausaQue}, que não é um dos critérios desta classificação (${esperados.join(', ')}). Aponte um critério que falhou na rodada e vai na mesma chamada, ou tire o campo e classifique ${d.id} sozinho.` }
+      if (d.causa !== 'codigo' || alvo.causa !== 'codigo') return { ok: false, mensagem: `${d.id}: "mesma_causa_que" só junta critérios de causa "codigo" (a fase de correção é uma só); ${d.id} é "${d.causa}" e ${alvo.id} é "${alvo.causa}". Tire o campo e classifique cada um pela causa que a evidência mostra.` }
+      if (alvo.mesmaCausaQue) return { ok: false, mensagem: `${d.id} aponta ${alvo.id}, que por sua vez aponta ${alvo.mesmaCausaQue}: aponte direto o critério que carrega a evidência (${alvo.mesmaCausaQue}), sem encadear.` }
+      const repD = d.repositorio ?? donoDe(d.id)
+      const repA = alvo.repositorio ?? donoDe(alvo.id)
+      if (repD && repA && repD !== repA) return { ok: false, mensagem: `${d.id} (${repD}) e ${alvo.id} (${repA}) estão em repositórios diferentes: a fase de correção é de um repositório só, então não são a mesma causa para a plataforma. Tire "mesma_causa_que" e deixe uma fase por repositório.` }
+    }
+    // Sem a declaração, dois itens de código com o mesmo repositório e a MESMA evidência são quase certamente uma causa só: avisa antes de abrir a segunda fase.
+    const norm = (t: string): string => t.replace(/\s+/g, ' ').trim().toLowerCase()
+    for (const [i, d] of deCodigo.entries()) {
+      if (d.mesmaCausaQue) continue
+      const gemeo = deCodigo.slice(0, i).find((x) => !x.mesmaCausaQue && (x.repositorio ?? donoDe(x.id)) === (d.repositorio ?? donoDe(d.id)) && norm(x.evidencia) === norm(d.evidencia))
+      if (gemeo) {
         return {
-          nome: `Corrigir ${c?.id ?? d.id} (QA, rodada ${pend.rodada})`,
-          instrucao: `Corrigir o critério ${c?.id ?? d.id}: ${c?.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${c?.esperava ?? '(sem descrição do esperado)'}. Causa no código, pelo techlead: ${d.evidencia}`,
-          teste: `Refazer pela interface o que a QA fez${c?.como ? ` (${c.como})` : ' (ver qa.json)'} e ver o esperado: ${c?.esperava ?? textoDe.get(d.id) ?? d.id}`,
-          depende: [] as number[],
-          atende: [c?.id ?? d.id],
-          origem: 'qa' as const,
-          ...(c?.como ? { comoProvar: c.como } : {}),
-          ...(repositorio ? { repositorio } : {})
+          ok: false,
+          mensagem: `${gemeo.id} e ${d.id} têm o mesmo repositório e a mesma evidência: abrir duas fases de correção rodaria o dev duas vezes para a mesma causa (a segunda costuma fechar vazia, "já coberto"). Nada foi gravado. Se é a mesma causa, chame de novo com "mesma_causa_que": "${gemeo.id}" no item ${d.id} (uma fase só, atende ${gemeo.id} e ${d.id}). Se são causas diferentes, diga em cada evidência o que difere (arquivo:linha de cada uma).`
         }
-      })
+      }
+    }
+    const juntados = new Map<string, string[]>() // alvo → critérios que se juntam a ele
+    for (const d of deCodigo) if (d.mesmaCausaQue) juntados.set(d.mesmaCausaQue, [...(juntados.get(d.mesmaCausaQue) ?? []), d.id])
+    if (deCodigo.length) {
+      const novas = deCodigo
+        .filter((d) => !d.mesmaCausaQue)
+        .map((d) => {
+          const c = porId.get(d.id)
+          const repositorio = d.repositorio ?? donoDe(d.id)
+          const irmaos = (juntados.get(d.id) ?? []).map((id) => dados.find((x) => x.id === id)!)
+          const ids = [c?.id ?? d.id, ...irmaos.map((x) => porId.get(x.id)?.id ?? x.id)]
+          const doCriterio = (x: { id: string; evidencia: string }): string => {
+            const cc = porId.get(x.id)
+            return `${cc?.id ?? x.id}: ${cc?.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${cc?.esperava ?? '(sem descrição do esperado)'}. Causa no código, pelo techlead: ${x.evidencia}`
+          }
+          return {
+            nome: `Corrigir ${ids.join(' e ')} (QA, rodada ${pend.rodada})`,
+            instrucao: irmaos.length ? `Corrigir ${ids.join(' e ')}: a MESMA causa, declarada pelo techlead. ${[d, ...irmaos].map(doCriterio).join(' | ')}` : `Corrigir o critério ${c?.id ?? d.id}: ${c?.oQueVi ?? '(sem descrição do que a QA viu)'} / esperava ${c?.esperava ?? '(sem descrição do esperado)'}. Causa no código, pelo techlead: ${d.evidencia}`,
+            teste: irmaos.length
+              ? `Refazer pela interface o que a QA fez em cada critério e ver o esperado: ${[d, ...irmaos].map((x) => `${x.id}: ${porId.get(x.id)?.esperava ?? textoDe.get(x.id) ?? x.id}`).join(' | ')}`
+              : `Refazer pela interface o que a QA fez${c?.como ? ` (${c.como})` : ' (ver qa.json)'} e ver o esperado: ${c?.esperava ?? textoDe.get(d.id) ?? d.id}`,
+            depende: [] as number[],
+            atende: ids,
+            origem: 'qa' as const,
+            ...(c?.como ? { comoProvar: c.como } : {}),
+            ...(repositorio ? { repositorio } : {})
+          }
+        })
       const r = this.acrescentarFases(
         novas,
         `A QA reprovou ${deCodigo.map((d) => d.id).join(', ')} na rodada ${pend.rodada} e o techlead achou a causa no código: ${deCodigo.length === 1 ? 'é critério' : 'são critérios'} que a SPEC já prometia, então a correção é do mesmo objetivo.`
@@ -5190,7 +5242,17 @@ export class AtividadeService {
     const b = this.obterAtiva()
     if (!b?.qa) return { ok: false, mensagem: 'a atividade sumiu entre a fase de correção e o registro da classificação' }
     const numeros = b.fases.filter((f) => !antes.has(f.numero)).map((f) => f.numero)
-    const faseDe = new Map(numeros.map((n) => [(b.fases.find((f) => f.numero === n)?.atende?.[0] ?? '').toUpperCase(), n]))
+    // Uma fase pode atender mais de um critério (beco 3, `mesma_causa_que`): todos apontam para ela.
+    const faseDe = new Map(numeros.flatMap((n) => (b.fases.find((f) => f.numero === n)?.atende ?? []).map((id) => [id.toUpperCase(), n] as const)))
+    // Beco 1 (OS Campo): a fase 4 corrigiu e fechou, e a conclusão ainda recusou o achado da QA "sem destino" — a fase de correção nascia sem ligar-se ao
+    // achado que a motivou. Os achados abertos [bloqueia]/[corrige] da QA que citam o critério corrigido ganham `fase:<n>` agora; a fase fechada com sucesso
+    // mantém o destino (é o que o `concluir_atividade` quer ver). Achado que cita critérios de fases diferentes fica com a primeira.
+    for (const x of listarAchados(b.pasta, { soAbertos: true, origem: 'qa' })) {
+      if (x.nivel !== 'bloqueia' && x.nivel !== 'corrige') continue
+      const citados = [...`${x.oQue} ${x.onde}`.matchAll(/(?<![\w-])C(\d{1,3})(?![\w-])/gi)].map((m) => `C${m[1]}`)
+      const n = citados.map((id) => faseDe.get(id)).find((v) => v !== undefined)
+      if (n !== undefined) marcarDestinoDoAchado(b.pasta, x.id, `fase:${n}`)
+    }
     const registradas: ClassificacaoDaReprovacao[] = dados.map((d) => {
       const fase = faseDe.get(d.id)
       return { rodada: pend.rodada, id: porId.get(d.id)?.id ?? d.id, causa: d.causa as CausaDaReprovacao, evidencia: d.evidencia, ...(fase ? { fase } : {}) }

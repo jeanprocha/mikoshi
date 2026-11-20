@@ -455,7 +455,7 @@ try {
         await L.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Volta', objetivo: 'o web falha no checkout', ambiente: 'desenvolvimento', branch: 'feat/volta' })
         await L.chamar('definir_fases', { fases: [fase('na api', 'api'), fase('no web', 'web')], ...PRONTO })
         const r = await L.chamar('aprovar_plano', APROVAR)
-        ok('falha no segundo: recusa citando o web', r.startsWith('web:') || r.includes('web: não consegui criar'), r)
+        ok('falha no segundo: recusa citando o web', r.startsWith('web:') || r.includes('web: não consegui criar') || r.includes('web: a base "v1" não existe'), r) // beco 4: a base que não existe é recusada ANTES do cartão (conferirBranchAntesDoPlano), com a mesma citação do web
         ok('falha no segundo: a api voltou para homolog e a branch nova sumiu', L.branch('api') === 'homolog' && !L.temBranch('api', 'feat/volta'))
         ok('falha no segundo: a atividade continua esperando o ok', L.atividade().estado === 'aguardando-ok' && !L.atividade().branches)
       } finally {

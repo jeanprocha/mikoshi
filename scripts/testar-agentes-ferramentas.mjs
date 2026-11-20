@@ -909,8 +909,9 @@ try {
   ok('qa.json: rodada 2, aprovado, 2 de 3 provados', L.json('qa.json').rodada === 2 && L.json('qa.json').veredito === 'aprovado' && L.eventos.filter((e) => e.event === 'qa-veredito').at(-1).provados === 2)
   // PENDENCIAS-V2 D5 (rodada 0 da REIN): a nota [corrige] da rodada 1 ("rodapé") não foi repetida na rodada 2 aprovada → fechada como
   // superada (destino superada:rodada-2); o techlead e o concluir_atividade (soAbertos) não a veem mais. O a-1 do techlead segue aberto.
+  // Beco 1 (20/11): a nota cita C1 e a classificação da rodada 1 abriu a fase de correção do C1, então ela já nasceu com `fase:N` — o mesmo efeito (fora da fila aberta).
   const notaDaQa = estado.listarAchados(L.pastaAtiva()).find((a) => a.origem === 'qa' && a.oQue.includes('rodapé'))
-  ok('(D5) o aprovado da rodada 2 fecha a nota [corrige] da rodada 1 que não repetiu: destino superada:rodada-2, fora da fila aberta, e a resposta diz', notaDaQa?.destino === 'superada:rodada-2' && !estado.listarAchados(L.pastaAtiva(), { soAbertos: true }).some((a) => a.id === notaDaQa.id) && aprovadoQa.includes(`fechadas como superadas (destino superada:rodada-2): ${notaDaQa.id}`), `${JSON.stringify(notaDaQa)}\n${aprovadoQa}`)
+  ok('(D5) o aprovado da rodada 2 fecha a nota [corrige] da rodada 1 que não repetiu: destino superada:rodada-2, fora da fila aberta, e a resposta diz', /^(superada:rodada-2|fase:\d+)$/.test(notaDaQa?.destino ?? '') && !estado.listarAchados(L.pastaAtiva(), { soAbertos: true }).some((a) => a.id === notaDaQa.id) && (notaDaQa.destino !== 'superada:rodada-2' || aprovadoQa.includes(`fechadas como superadas (destino superada:rodada-2): ${notaDaQa.id}`)), `${JSON.stringify(notaDaQa)}\n${aprovadoQa}`)
   ok('(D5) ...e o achado do techlead (a-1, origem techlead) continua aberto: só as notas da QA são superadas pelo veredito dela', estado.listarAchados(L.pastaAtiva(), { soAbertos: true }).some((a) => a.id === 'a-1'))
 
   // 30/10 (C, REIN quinta atividade): dados_criados — gravado em qa.json/QA.md, guardado em qa.rodada-1.json quando a rodada 2 sobrescreve, validado e lido pela rodada seguinte.

@@ -3124,7 +3124,7 @@ function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos:
 export function partirDeDaBranchPedida(opts: OpcoesArquiteta, branch: string, ambiente: string | undefined, explicito: Record<string, string>): { mapa: Record<string, string>; nota: string } {
   const mapa: Record<string, string> = {}
   const linhas: string[] = []
-  if (!ehMultiRepo(opts.projeto) || validarNomeDeBranch(branch)) return { mapa, nota: '' }
+  if (!ehMultiRepo(opts.projeto) || validarNomeDeBranch(branch) || pontoFixoDaRodadaDeTeste(opts)) return { mapa, nota: '' } // beco 7: na rodada de teste a branch pedida nasce do ponto fixo
   for (const repo of opts.projeto.repositorios ?? []) {
     if (repo.somenteLeitura || explicito[repo.nome]) continue
     const base = baseDoRepositorio({ ambiente } as Atividade, repo)
@@ -3282,6 +3282,88 @@ export function criarBranchDaAtividade(
 }
 
 /**
+ * Beco 4 (OS Campo, dois oks do Jean gastos): o gate do plano só conferia a árvore suja antes do cartão; o ambiente que sumiu, o nome de branch inválido,
+ * a convenção sem branch pedida e a base que não existe só apareciam DEPOIS do clique, quando `criarBranchDaAtividade` falhava. Esta é a mesma conferência
+ * SEM efeito colateral (lê ambientes.json e pergunta ao remoto; não troca de branch, não faz fetch, não grava nada), chamada antes do cartão.
+ * `ok: false` = a recusa já diz a saída. O remoto é rede: se `ls-remote` não responde, vira AVISO no cartão (a base local pode estar velha), nunca bloqueio.
+ * Mantém-se em par com `criarBranchDaAtividade`/`criarBranchesPorRepositorio`: mudou a regra lá, mude aqui.
+ */
+export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): { ok: true; avisos: string[] } | { ok: false; mensagem: string } {
+  const avisos: string[] = []
+  /** A base existe? Recusa só quando o remoto RESPONDEU que não há a ref e o clone também não a tem; sem resposta do remoto, aviso. */
+  const conferirBase = (pasta: string, nome: string, base: string): string | null => {
+    const local = git(pasta, ['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${base}`]).ok
+    const remoto = git(pasta, ['ls-remote', '--heads', 'origin', base], { env: { GIT_TERMINAL_PROMPT: '0' }, timeoutMs: 20_000 })
+    if (remoto.ok && !remoto.saida.trim() && !local) {
+      return `${nome}: a base "${base}" não existe no remoto (origin) nem no clone — a branch da atividade não tem de onde nascer. Confira o nome (git ls-remote --heads origin) ou o branchBase do ambiente, e chame aprovar_plano de novo.`
+    }
+    if (!remoto.ok) avisos.push(`${nome}: não consegui falar com o remoto para conferir a base "${base}" (${remoto.saida.split('\n')[0]?.slice(0, 160) || 'sem resposta'}). ${local ? 'Vale a base que o clone já tem; ela pode estar velha.' : 'O clone também não a tem: o ok pode falhar no fetch.'}`)
+    return null
+  }
+  if (ehMultiRepo(opts.projeto)) {
+    const alvo = repositoriosTocados(opts, a)
+    if (!alvo.length) return { ok: true, avisos }
+    if (a.branchPedida) {
+      const invalido = validarNomeDeBranch(a.branchPedida)
+      if (invalido) return { ok: false, mensagem: `a branch pedida "${a.branchPedida}" é inválida: ${invalido}. Corrija com o campo "branch" de aprovar_plano e chame de novo.` }
+    } else if (a.ambiente) {
+      const comConvencao = alvo.filter((r) => {
+        try {
+          return !!lerAmbientes(r.pasta)[a.ambiente!]?.convencaoBranch
+        } catch {
+          return false
+        }
+      })
+      if (comConvencao.length) return { ok: false, mensagem: `${comConvencao.map((r) => r.nome).join(', ')} declara(m) convenção de nome de branch no ambiente "${a.ambiente}", mas a atividade não tem "branch". Passe "branch" em aprovar_plano com um nome que siga a convenção.` }
+    }
+    const branch = (a.branchPedida ?? branchPadraoDaAtividade(a.slug)).trim()
+    for (const repo of alvo) {
+      if (a.branches?.[repo.nome] === branch) continue // já criada por esta atividade: o ok não a recria
+      const base = origemDaBranch(a, repo)
+      if (!base) return { ok: false, mensagem: `o repositório ${repo.nome} não tem branch base (nem no ambientes.json dele, nem na ficha) — a branch da atividade não tem de onde nascer. Declare a base na ficha ou o ambiente em iniciar_atividade.` }
+      const p = conferirBase(repo.pasta, repo.nome, base)
+      if (p) return { ok: false, mensagem: p }
+    }
+    return { ok: true, avisos }
+  }
+  let nomeAmbiente = a.ambiente
+  if (!nomeAmbiente && opts.integracoes?.politica.deploy === 'autonomo') {
+    let nomes: string[] = []
+    try {
+      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
+    } catch {
+      nomes = []
+    }
+    if (nomes.length === 1) nomeAmbiente = nomes[0]
+    else if (nomes.length > 1) return { ok: false, mensagem: `este projeto publica em produção sozinho (deploy autônomo) e tem mais de um ambiente (${nomes.join(', ')}) — sem saber a base, a branch da atividade não nasce. Declare o ambiente em iniciar_atividade e chame aprovar_plano de novo.` }
+  }
+  if (!nomeAmbiente) return { ok: true, avisos } // sem ambiente a branch nasce do clone (criarBranchSemAmbiente), sem base a conferir
+  let ambientes: ReturnType<typeof lerAmbientes>
+  try {
+    ambientes = lerAmbientes(opts.projeto.pasta)
+  } catch (err) {
+    return { ok: false, mensagem: `não consegui ler os ambientes deste projeto para criar a branch: ${String(err)}. Conserte o ambientes.json e chame aprovar_plano de novo.` }
+  }
+  const amb = ambientes[nomeAmbiente]
+  if (!amb) return { ok: false, mensagem: `o ambiente "${nomeAmbiente}" desta atividade não existe mais em ambientes.json — os configurados são: ${Object.keys(ambientes).join(', ') || '(nenhum)'}. Registre um deles na atividade (iniciar_atividade com "ambiente") ou restaure o ambiente, e chame aprovar_plano de novo.` }
+  let branch: string
+  if (a.branchPedida) {
+    const invalido = validarNomeDeBranch(a.branchPedida)
+    if (invalido) return { ok: false, mensagem: `a branch pedida "${a.branchPedida}" é inválida: ${invalido}. Corrija com o campo "branch" de aprovar_plano e chame de novo.` }
+    branch = a.branchPedida.trim()
+  } else if (amb.convencaoBranch) {
+    return { ok: false, mensagem: `o ambiente "${nomeAmbiente}" declara uma convenção de nome de branch neste projeto: "${amb.convencaoBranch}" — mas a atividade não tem "branch". Passe "branch" em aprovar_plano com um nome que siga essa convenção.` }
+  } else {
+    branch = branchPadraoDaAtividade(a.slug)
+  }
+  // A branch que ESTA atividade já criou não é recriada: nada de base a conferir.
+  if (a.branch === branch && git(opts.projeto.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida.trim() === branch) return { ok: true, avisos }
+  const p = conferirBase(opts.projeto.pasta, opts.projeto.apelido, amb.branchBase)
+  if (p) return { ok: false, mensagem: p }
+  return { ok: true, avisos }
+}
+
+/**
  * A base de um repositório, num projeto com vários: a do `ambientes.json` dele
  * para o ambiente da atividade; sem ambiente (ou sem ele lá), a da ficha.
  */
@@ -3315,6 +3397,12 @@ function refRemotaValida(ref: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/.test(ref) && !ref.includes('..') && !ref.includes('//') && !/[/.]$/.test(ref) && !ref.endsWith('.lock')
 }
 
+/** Beco 7: o ponto fixo da rodada de teste ("Repo <sha curto>, …"), ou null quando a sessão não é de teste ou a referência não traz `inicio`. */
+export function pontoFixoDaRodadaDeTeste(opts: OpcoesArquiteta): string | null {
+  const inicio = Object.entries(opts.teste?.inicio ?? {})
+  return inicio.length ? inicio.map(([nome, sha]) => `${nome} ${String(sha).slice(0, 7)}`).join(', ') : null
+}
+
 /**
  * Bloco 6 (2026-10-24): confere o `partir_de` de `iniciar_atividade`/`assumir_atividade` ANTES de qualquer efeito.
  * Cada chave é um repositório do projeto que pode commitar; cada valor, uma branch que existe no `origin` dele — buscada
@@ -3328,6 +3416,12 @@ export function validarPartirDe(
 ): { ok: true; mapa: Record<string, string> } | { ok: false; mensagem: string } {
   const entradas = Object.entries(bruto ?? {})
   if (!entradas.length) return { ok: true, mapa: {} }
+  // Beco 7: rodada de teste com ponto de partida fixo (`opts.teste.inicio`, do pedido da sessão). Uma rodada de 20/11 pediu `partir_de` numa branch antiga do
+  // remoto (sobra de 15/11) e rodou inteira sobre uma árvore que já tinha a funcionalidade e não tinha as correções do projeto: o ambiente não subiu.
+  const fixo = pontoFixoDaRodadaDeTeste(opts)
+  if (fixo) {
+    return { ok: false, mensagem: `rodada de teste parte do ponto fixo da referência (${fixo}); não continue branch existente (partir_de ${entradas.map(([n, r]) => `${n}: ${r}`).join(', ')}): abra a atividade sem partir_de. A atividade não foi aberta.` }
+  }
   if (!ehMultiRepo(opts.projeto)) {
     return { ok: false, mensagem: 'partir_de é para projeto com vários repositórios. Este tem uma pasta só: ali a branch nasce da base do ambiente declarado (ou do clone, sem ambiente).' }
   }
@@ -3552,6 +3646,7 @@ export function renomearBranchDaAtividade(
  */
 export function branchesDoPedidoSemPartirDe(opts: OpcoesArquiteta, historico: string, branchDaAtividade: string | undefined, ambiente: string | undefined, partirDe: Record<string, string>): string {
   if (!ehMultiRepo(opts.projeto)) return ''
+  if (pontoFixoDaRodadaDeTeste(opts)) return '' // beco 7: rodada de teste não sugere continuar branch do remoto
   const citadas = new Set<string>()
   // Só nome com barra (`feat/web-por-base`): `6.6.0` e `homolog` entre crases são versão e base, e existem como branch em algum remoto.
   for (const linha of linhasDoPedidoRecebido(historico)) for (const m of linha.matchAll(/`([^`\s]{2,100})`/g)) if (m[1].includes('/') && !validarNomeDeBranch(m[1])) citadas.add(m[1])
@@ -9428,6 +9523,10 @@ export function criarFerramentasArquiteta(
   // G.29: a hora (ms) da última resposta do Jean a um `perguntar_ao_jean` NESTE servidor. A triagem com decisão "jean" só vale
   // se o Jean respondeu DEPOIS de ela abrir (`responder_triagem`): sem isto a Arquiteta escreveria "o Jean decidiu" sem ter perguntado.
   let ultimaRespostaDoJeanEm = 0
+  // Beco 5: a hora (ms) da última MEDIÇÃO desta perna — observar_projeto, consultar_ambiente, chamar_api ou ler_legado que chegaram a rodar. Com triagem aberta,
+  // `perguntar_ao_jean` só aceita uma `recomendacao` se houve medição DEPOIS de a triagem abrir (mesma memória de servidor de `ultimaRespostaDoJeanEm`).
+  // A leitura de provas/ pelo Read do SDK não passa por aqui (é do hook da ponte): quem só leu arquivo mede também com uma das quatro.
+  let ultimaMedicaoEm = 0
   const agentes: ContextoDeAgentes = {
     atividades,
     emitir: (e) => opts.emitir(e),
@@ -10316,6 +10415,7 @@ export function criarFerramentasArquiteta(
     completarContratoNoSpecJson,
     semASecaoDoContrato,
     arvoresSujasAntesDoPlano,
+    conferirBranchAntesDoPlano,
     avisoDePublicacaoNoOk: (fases, ler) => avisoDePublicacaoNoOk(fases, ler, coberturaDoAmbienteDe(opts)?.cobertos ?? []),
     criarBranchDaAtividade
   }
@@ -11883,9 +11983,15 @@ export function criarFerramentasArquiteta(
             .describe(
               'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
             ),
+          medido: z
+            .string()
+            .optional()
+            .describe(
+              'Obrigatório quando há triagem aberta e você manda "recomendacao": o que você MEDIU e o resultado (observar_projeto, consultar_ambiente, chamar_api; pelo menos 20 caracteres). Recomendação sem medição vira chute; sem medir, mande as opções sem recomendada.'
+            ),
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ pergunta: perguntaDita, opcoes: opcoesDitas, recomendacao: recomendacaoDita, fraseParaOJean }) => {
+        async ({ pergunta: perguntaDita, opcoes: opcoesDitas, recomendacao: recomendacaoDita, medido, fraseParaOJean }) => {
           // G.25 §12 item 3 — teto/piso de verdade, no handler (ver `validarTetos`).
           const problemaFrase = problemaFraseParaOJean(fraseParaOJean)
           if (problemaFrase) return erro(problemaFrase)
@@ -11937,6 +12043,21 @@ export function criarFerramentasArquiteta(
             if (!rotulos.includes(recomendacao)) {
               return erro(
                 `"recomendacao" precisa ser igual, letra por letra, ao "rotulo" de uma das "opcoes" — recebi "${recomendacao}" e ${rotulos.length ? `os rótulos são: ${rotulos.join(', ')}` : 'você não mandou "opcoes" nenhuma'}. Corrija e chame de novo.`
+              )
+            }
+          }
+          // Beco 5 (OS Campo): 5 de 6 cartões de triagem saíram com a opção recomendada errada — a recomendação era palpite, não medida. Com a triagem
+          // aberta, recomendar exige dizer o que foi medido E que a plataforma tenha visto uma medição depois da abertura.
+          const triagemDaPergunta = !textoDoCheckpoint && recomendacao !== undefined && ativaDaPergunta ? triagemAberta(ativaDaPergunta.pasta) : null
+          if (triagemDaPergunta) {
+            if ((medido ?? '').trim().length < 20) {
+              return erro(
+                `a triagem ${triagemDaPergunta.id} está aberta e você mandou "recomendacao" sem "medido": diga o que MEDIU e o resultado (20 caracteres ou mais). Meça antes de recomendar; sem medição, mande as opções sem recomendada (o Jean escolhe).`
+              )
+            }
+            if (ultimaMedicaoEm < Date.parse(triagemDaPergunta.em)) {
+              return erro(
+                `a triagem ${triagemDaPergunta.id} abriu às ${triagemDaPergunta.em} e esta perna não mediu nada depois (nenhum observar_projeto, consultar_ambiente, chamar_api ou ler_legado): meça antes de recomendar; sem medição, mande as opções sem recomendada. Cada opção tem de ser algo que a plataforma executa (decisões do responder_triagem: fase, pendencia, jean, encerrar).`
               )
             }
           }
@@ -13727,6 +13848,7 @@ ${resp.resultado}`
           // ignora `detalhe`, o índice só grava o que tem toolUseId, o juiz só conta o nome com prefixo mcp__, e a Frequência
           // mostra a ferramenta SÓ a partir do eco (o do stream só troca o ator). Tirar um deles apaga uma dessas telas; o
           // `ferramenta-fim` com a saída só existe na versão `detalhe`. Os testes do índice e do juiz seguram essa convivência.
+          ultimaMedicaoEm = Date.now()
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'observar_projeto', input: { objetivo, comandos, ...(repo ? { repositorio: repo.nome } : {}), ...(cru ? { cru: true } : {}) } })
           let r: Awaited<ReturnType<ObservadorFn>>
           let corteDoCru = false
@@ -13814,6 +13936,7 @@ ${resp.resultado}`
             )
         },
         async ({ ambiente, tipo, texto: consultaTexto }) => {
+          ultimaMedicaoEm = Date.now()
           opts.emitir({
             event: 'ferramenta-inicio',
             ator: atorDaSessao(),
@@ -14680,6 +14803,7 @@ ${resp.resultado}`
           if (!atalho?.semCartao) return erro(`a leitura não cabe no atalho sem cartão de "${nomeAmb}": ${atalho?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
           const envio = mod.envioDeProvaSemCartao?.(opts.projeto.pasta, nomeAmb, destino)
           if (!envio?.semCartao) return erro(`o kit não pode ir sem cartão para "${destino}": ${envio?.motivo ?? 'ponte sem o atalho'}. Nada rodou.`)
+          ultimaMedicaoEm = Date.now()
           opts.emitir({ event: 'ferramenta-inicio', ator: atorDaSessao(), detalhe: true, nome: 'ler_legado', input: { ambiente: nomeAmb, rotas } })
           // O kit vem da provas/ da atividade, fora do projeto: sem a pasta como origem extra o envio recusa (1ª atividade de teste, 14/11).
           const enviado = await enviarKitDeLeitura(mod, opts.projeto.pasta, nomeAmb, local, destino, origensExtrasDoEnvio(atividades))
@@ -14704,6 +14828,7 @@ ${resp.resultado}`
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
           const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
+          ultimaMedicaoEm = Date.now()
           // Avaliação de 30/10 (C4): a chamada que deu certo, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('chamarApi')
           return resposta(r)
@@ -14948,7 +15073,8 @@ ${resp.resultado}`
           if (achados_resolvidos?.length) {
             const rr = atividades.resolverAchadosDoFinal(achados_resolvidos)
             if (!rr.ok) return erro(rr.mensagem)
-            atividades.registrar(
+            // Beco 2 (19/11): tudo o que foi apontado já estava baixado — nada a registrar, e a conclusão segue.
+            if (rr.resolvidos.length) atividades.registrar(
               'O que a Arquiteta decidiu com cada achado',
               'Resolvido(s) nesta atividade, sem atividade nova:\n' +
                 rr.resolvidos.map((x) => `- ${x.arquivo ? `${x.arquivo}${x.linha ? `:${x.linha}` : ''} — ` : ''}${x.texto.slice(0, 200)} → ${x.resolvido?.tipo}: ${x.resolvido?.como}`).join('\n')

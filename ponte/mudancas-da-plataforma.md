@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:35
+Recusas que travavam agora dizem a saída: achado da QA ganha `fase:N` quando a correção abre; apontar achado já baixado não recusa; o techlead junta critérios de mesma causa com `mesma_causa_que`; ambiente, nome e base da branch são conferidos antes do cartão do plano; com triagem aberta só se recomenda depois de medir (campo `medido`); a fumaça aceita o status que o critério pede; rodada de teste não aceita `partir_de`.
+
 ## 2026-11-20 09:32
 Depois de concluir, o documentador só abre sessão por repositório se achar sinal (base cita arquivo tocado, comando mudou, nota pede mudança ou descreve armadilha, fase reexecutada); sem sinal pula sem custo. Base acima do teto entra em modo poda: tem de terminar menor, e poda de mais de 20% guarda o diff em documentacao-pendente.md. O teto de tempo ganha uma retomada. O custo do documentador entra no custo da atividade (papel documentador).
 

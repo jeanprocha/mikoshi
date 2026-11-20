@@ -982,8 +982,36 @@ export type ItemDaFumaca = {
   esperar?: { status?: number; contem?: string }
 }
 
-/** Roda a fumaça em ordem e para na primeira que falha. `chamar` é o `chamar_api` (em `arquiteta.ts`, com o papel da QA). */
-export async function rodarFumaca(itens: readonly ItemDaFumaca[], chamar: (item: ItemDaFumaca) => Promise<Resposta>): Promise<{ ok: boolean; linhas: string[] }> {
+/**
+ * Beco 6 (OS Campo): o critério C2 pedia exatamente 404 em `GET …/exemplos/chamar.sh` (o arquivo tinha de sair da pasta servida) e a fumaça recusou a entrega
+ * porque 404 "é ambiente ou código". O status esperado de uma rota vem de `esperar.status` do próprio item ou, na falta, dos textos da atividade (critério,
+ * `comoProvar`) que citam o caminho da rota e um status perto dele ("…/exemplos/chamar.sh devolve 404"). Sem nenhum dos dois, vale a regra de sempre
+ * (5xx e 404 falham). Só procura status 2xx a 5xx de três dígitos numa janela curta em volta do caminho.
+ */
+export function statusDeclaradoParaARota(url: string, textos: readonly string[]): number | null {
+  let caminho = ''
+  try {
+    caminho = decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '')
+  } catch {
+    return null
+  }
+  const ultimo = caminho.split('/').pop() ?? ''
+  // Caminho inteiro quando tem mais de um trecho; o último trecho só quando parece um arquivo (tem extensão) — "/" ou "/api" soltos casariam com tudo.
+  const chaves = [caminho.length > 6 ? caminho : '', /\.[A-Za-z0-9]{1,6}$/.test(ultimo) && ultimo.length >= 4 ? ultimo : ''].filter(Boolean)
+  for (const texto of textos) {
+    for (const chave of chaves) {
+      const i = texto.indexOf(chave)
+      if (i < 0) continue
+      const janela = texto.slice(Math.max(0, i - 60), i + chave.length + 120)
+      const m = /(?<![\d.\w])([2-5]\d\d)(?![\d\w])/.exec(janela)
+      if (m) return Number(m[1])
+    }
+  }
+  return null
+}
+
+/** Roda a fumaça em ordem e para na primeira que falha. `chamar` é o `chamar_api` (em `arquiteta.ts`, com o papel da QA). `textosDaAtividade`: critérios e `comoProvar`, para o status esperado (beco 6). */
+export async function rodarFumaca(itens: readonly ItemDaFumaca[], chamar: (item: ItemDaFumaca) => Promise<Resposta>, textosDaAtividade: readonly string[] = []): Promise<{ ok: boolean; linhas: string[] }> {
   const linhas: string[] = []
   for (const [i, item] of itens.entries()) {
     const n = i + 1
@@ -999,13 +1027,15 @@ export async function rodarFumaca(itens: readonly ItemDaFumaca[], chamar: (item:
       return { ok: false, linhas }
     }
     const status = Number(/→\s*(\d{3})\b/.exec(r.texto)?.[1] ?? NaN)
-    const statusRuim = Number.isFinite(status) && (status >= 500 || status === 404)
+    // Status declarado (no item ou na atividade): a fumaça compara com ele em vez de exigir sucesso. `r.ok` segue valendo (a conferência de `contem` do item).
+    const declarado = item.esperar?.status ?? (item.metodo === 'POST' ? null : statusDeclaradoParaARota(item.url, textosDaAtividade))
+    const statusRuim = declarado != null ? Number.isFinite(status) && status !== declarado : Number.isFinite(status) && (status >= 500 || status === 404)
     if (!r.ok || statusRuim || !Number.isFinite(status)) {
       const motivo = r.texto.split('\n').slice(0, 3).join(' ').slice(0, 400)
-      linhas.push(`${n}. ${item.metodo} ${item.url} → ${Number.isFinite(status) ? status : '?'} — FALHOU: ${motivo}`)
+      linhas.push(`${n}. ${item.metodo} ${item.url} → ${Number.isFinite(status) ? status : '?'} — FALHOU${declarado != null ? ` (a atividade espera ${declarado})` : ''}: ${motivo}`)
       return { ok: false, linhas }
     }
-    linhas.push(`${n}. ${item.metodo} ${item.url} → ${status}${item.esperar?.contem ? ` (contém "${item.esperar.contem.slice(0, 60)}")` : ''}`)
+    linhas.push(`${n}. ${item.metodo} ${item.url} → ${status}${declarado != null ? ` (esperado ${declarado}, declarado pela atividade)` : ''}${item.esperar?.contem ? ` (contém "${item.esperar.contem.slice(0, 60)}")` : ''}`)
   }
   return { ok: true, linhas }
 }
@@ -1194,7 +1224,9 @@ export async function entregarParaQa(
   }
   if (!vaiAoFechamento && itens.length) {
     if (!deps.chamar) return recusa('a fumaça não tem como rodar nesta ponte (sem chamar_api): entregue sem "fumaca" e diga isso no relato.')
-    const f = await rodarFumaca(itens, deps.chamar)
+    // Beco 6: os textos que podem declarar o status que a rota deve devolver (critério, como provar das fases).
+    const textosDaAtividade = [...(a.criterios ?? []).map((c) => c.texto), ...a.fases.map((f) => f.comoProvar ?? '')].filter(Boolean)
+    const f = await rodarFumaca(itens, deps.chamar, textosDaAtividade)
     linhasDaFumaca = f.linhas
     // Grava só a fumaça que passou, com a assinatura da árvore de agora: se o review recusar em seguida, ela não se perde.
     const assinatura = f.ok ? (ctx.assinaturaDaArvore?.(a) ?? null) : null
@@ -1241,7 +1273,8 @@ export const ESQUEMA_CLASSIFICAR_REPROVACAO = {
             'codigo: o defeito está no código da atividade (abre fase de correção) · ambiente: o servidor não serve o código novo ou está quebrado (publicação, reload, cache, VPN) · massa: o dado que a QA usou não existe ou não serve · criterio: o roteiro da QA ou o texto do critério está errado (contradiz a SPEC ou a decisão do Jean) · prova: a QA errou ou a ferramenta não alcançou (dica, hover, iframe)'
           ),
         evidencia: z.string().describe('O que você VIU e decide a causa: arquivo:linha, a resposta do ambiente, o SELECT, a prova da QA (30 a 1200 caracteres).'),
-        repositorio: z.string().optional().describe('Só em "codigo", quando nenhuma fase de código atende o critério: o repositório do defeito.')
+        repositorio: z.string().optional().describe('Só em "codigo", quando nenhuma fase de código atende o critério: o repositório do defeito.'),
+        mesma_causa_que: z.string().optional().describe('Só em "codigo": o OUTRO critério desta chamada que tem a mesma causa (ex. "C2"). A plataforma abre UMA fase para os dois (atende C2 e este), em vez de uma fase por critério.')
       })
     )
     .min(1)
@@ -1250,7 +1283,7 @@ export const ESQUEMA_CLASSIFICAR_REPROVACAO = {
 
 export function classificarReprovacao(
   ctx: ContextoDeAgentes,
-  args: { criterios: Array<{ id: string; causa: string; evidencia: string; repositorio?: string }> }
+  args: { criterios: Array<{ id: string; causa: string; evidencia: string; repositorio?: string; mesma_causa_que?: string }> }
 ): Resposta {
   const r = ctx.atividades.classificarReprovacao(args.criterios)
   if (!r.ok) return recusa(r.mensagem)
