@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:08
+Ensaio de API: ambiente que nunca subiu, ainda montando no teto ou com sessão da Api indisponível vira aviso ("não rodou por ambiente") e o `julgar_fase` aceita `passou: true`; ambiente que já estava de pé e não sobe com o código da fase segue falha do dev, e dá para `pedir_triagem` já na 1ª falha. No preview, 401 sem sessão manda marcar `nao-testavel-aqui` com o motivo real. Pré-aquecimento que falha avisa a Arquiteta uma vez.
+
 ## 2026-11-20 09:00
 Commit de projeto de cliente não leva mais assinatura de agente: as sessões saem sem o rodapé do Claude Code, o dev não consegue commitar com "Co-Authored-By: Claude" ou "Generated with", e o `concluir_atividade` recusa o cartão de merge se algum commit da branch trouxer isso. Se for o último commit, use `corrigir_commit`; se for mais antigo, pergunte ao Jean.
 

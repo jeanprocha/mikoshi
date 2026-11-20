@@ -7251,7 +7251,7 @@ export function ambienteDaAtividadeTemQuemUse(opts: OpcoesArquiteta, a: Atividad
  * (dump do banco + build) contra 35 s do reinício com a cópia reaproveitada; assim a fase de código ok depois disso faz reinício, não subida do
  * zero. Não bloqueia nada: falha vira só o registro `caiu` (com o motivo) e um evento no diário. Projeto sem `ambienteDaAtividade` não faz nada.
  */
-export function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade): void {
+export function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividade, registrar?: (secao: string, texto: string) => unknown): void {
   try {
     const cobertos = lerConfigPreview(opts.projeto.pasta)?.ambienteDaAtividade?.repositorios
     if (!cobertos?.length) return
@@ -7259,14 +7259,39 @@ export function preAquecerAmbienteNoOkDoPlano(opts: OpcoesArquiteta, a: Atividad
     if (!ambienteDaAtividadeTemQuemUse(opts, a).usa) return
     void ambienteDaSessao(opts)
       .subirAgora(a)
-      .then((r) => {
-        // A parada que a própria plataforma pediu não é falha do ambiente: o motivo diz isso.
-        const queda = r.ok ? null : motivoDaQueda(r.motivo)
-        opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(queda ? { motivo: queda.motivo.slice(0, 260), ...(queda.paradaPelaPlataforma ? { paradaPelaPlataforma: true } : {}) } : {}) })
-      })
+      .then((r) => tratarResultadoDoPreaquecimento(opts, a, r, registrar))
       .catch(() => {})
   } catch {
     // o ambiente é conforto: nunca derruba o ok do plano
+  }
+}
+
+/**
+ * Os avisos de ambiente que a Arquiteta ainda não leu, por atividade (irmão de `AVISOS_DA_SUITE`): `entregar` os anexa ao retorno da próxima ferramenta dela e
+ * esvazia. 20/11: o pré-aquecimento que falhava só deixava o evento `ambiente-preaquecido` no diário; ninguém sabia, e o ensaio e a QA descobriam a queda
+ * fase a fase (o beco de 13 h 49). Sem retentativa automática: quem decide subir de novo é a Arquiteta.
+ */
+const AVISOS_DO_AMBIENTE = new Map<string, string[]>()
+/** Só para o teste (e o retorno das ferramentas): o que `entregar` anexaria agora sobre o ambiente, sem esvaziar. */
+export const avisosPendentesDoAmbiente = (slug: string): string[] => [...(AVISOS_DO_AMBIENTE.get(slug) ?? [])]
+
+/**
+ * O fim do pré-aquecimento: o evento do diário (como sempre) e, com FALHA, um aviso para a Arquiteta e a mesma linha no registro da atividade. A parada que
+ * a própria plataforma pediu não é falha do ambiente (nada a avisar). O mesmo texto não se empilha duas vezes.
+ */
+export function tratarResultadoDoPreaquecimento(opts: Pick<OpcoesArquiteta, 'emitir'>, a: Pick<Atividade, 'slug'>, r: ResultadoDaSubida, registrar?: (secao: string, texto: string) => unknown): void {
+  // A parada que a própria plataforma pediu não é falha do ambiente: o motivo diz isso.
+  const queda = r.ok ? null : motivoDaQueda(r.motivo)
+  opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(queda ? { motivo: queda.motivo.slice(0, 260), ...(queda.paradaPelaPlataforma ? { paradaPelaPlataforma: true } : {}) } : {}) })
+  if (!queda || queda.paradaPelaPlataforma) return
+  const aviso = `Ambiente: o pré-aquecimento no ok do plano FALHOU (${queda.motivo.slice(0, 260)}). Até o ambiente subir, o ensaio de API das fases e a QA no ambiente não rodam (o ensaio vira "não rodou por ambiente", não falha do dev); não há nova tentativa automática: veja o preview.log da atividade e, se for o caso, peça a subida de novo.`
+  const pendentes = AVISOS_DO_AMBIENTE.get(a.slug) ?? []
+  if (pendentes.includes(aviso)) return
+  AVISOS_DO_AMBIENTE.set(a.slug, [...pendentes, aviso])
+  try {
+    registrar?.('Ambiente da atividade', aviso)
+  } catch {
+    // o registro é extra: o aviso da próxima ferramenta já saiu
   }
 }
 
@@ -9452,6 +9477,14 @@ export function criarFerramentasArquiteta(
         AVISOS_DA_SUITE.delete(slugDosAvisos)
         ultimoDoRetorno.text = `${ultimoDoRetorno.text}\n\n---\n\n${avisosDaSuite.join('\n')}`
         opts.emitir({ event: 'suite-avisada', avisos: avisosDaSuite.length })
+      }
+      // 20/11: o pré-aquecimento do ambiente que falhou (mesmo canal da suíte): uma vez só, depois some.
+      const avisosDoAmbiente = AVISOS_DO_AMBIENTE.get(slugDosAvisos)
+      const ultimoDoRetornoAmb = r.content[r.content.length - 1]
+      if (avisosDoAmbiente?.length && ultimoDoRetornoAmb) {
+        AVISOS_DO_AMBIENTE.delete(slugDosAvisos)
+        ultimoDoRetornoAmb.text = `${ultimoDoRetornoAmb.text}\n\n---\n\n⚠ ${avisosDoAmbiente.join('\n⚠ ')}`
+        opts.emitir({ event: 'ambiente-avisado', avisos: avisosDoAmbiente.length })
       }
     }
     let recado: string | null = null
@@ -11718,7 +11751,7 @@ export function criarFerramentasArquiteta(
           const r = await aprovarPlano(ganchosDosGates, args)
           // 15/11 (rodada 2 da REIN, item 2): plano aprovado = o ambiente começa a subir já, para o dump do banco e o build existirem na 1ª fase de código.
           const depois = atividades.obterAtiva()
-          if (antes === 'aguardando-ok' && depois?.estado === 'executando' && !r.isError) preAquecerAmbienteNoOkDoPlano(opts, depois)
+          if (antes === 'aguardando-ok' && depois?.estado === 'executando' && !r.isError) preAquecerAmbienteNoOkDoPlano(opts, depois, (secao, texto) => atividades.registrar(secao, texto))
           return r
         }
       ),

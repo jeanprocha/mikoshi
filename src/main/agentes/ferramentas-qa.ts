@@ -747,7 +747,17 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     const tentativas = tentativasDeSessaoQueFalharam(a.pasta)
     const aceitaPelaTentativa = (c: (typeof semSessao)[number]): boolean =>
       c.resultado === 'nao-testavel-aqui' && tentativas.some((t) => new RegExp(`${t.replace(/\//g, '\\/')}(?!\\d)`).test(c.porque ?? ''))
-    const pendentes = semSessao.filter((c) => !aceitaPelaTentativa(c))
+    // 20/11: o preview não abriu a sessão e a plataforma sabe por quê. A saída é a mesma na 1ª recusa e na última: "nao-testavel-aqui" citando o motivo
+    // (a tentativa por credencial não existe no preview, então "esperar a 3ª recusa" só gastava rodadas).
+    const motivoDoPreview = motivoDaSessaoDoPreview(a.pasta)
+    const citaOMotivo = (c: (typeof semSessao)[number]): boolean => !!motivoDoPreview && c.resultado === 'nao-testavel-aqui' && (c.porque ?? '').toLowerCase().includes(motivoDoPreview.slice(0, 40).toLowerCase())
+    const pendentes = semSessao.filter((c) => (motivoDoPreview ? !citaOMotivo(c) : !aceitaPelaTentativa(c)))
+    if (pendentes.length && motivoDoPreview) {
+      return recusa(
+        `${pendentes.map((c) => c.id).join(', ')} ficou sem prova por falta de sessão NO PREVIEW. A sessão do preview é aberta pela plataforma (a credencial da ficha é recusada ali) e ela não abriu: ${motivoDoPreview}. ` +
+          `Isso é do ambiente: mande o critério como "nao-testavel-aqui" e cite esse motivo no "porque" (ex.: "sem sessão no preview: ${motivoDoPreview.slice(0, 120)}"). Nada foi gravado.`
+      )
+    }
     if (pendentes.length) {
       const ids = pendentes.map((c) => c.id).join(', ')
       const vezes = contarRecusaIgual(`${a.pasta}|${rodada}|${ids}|${tentativas.join(',')}`)
@@ -1062,7 +1072,30 @@ type TokenGuardado = { tipo: 'bearer' | 'cookie'; valor: string; origem: string;
 export const DICA_DE_LOGIN_NA_API =
   'A API pediu SESSÃO (401) — isso não é "não testável". Entre primeiro: `chamar_api` POST na rota de sessão/login da própria Api (ex.: `<base da api>/sessao`), ' +
   'com `credencial: "<um login da ficha>"`, o corpo JSON com {{usuario}} e {{senha}} nos campos que a rota pede, e `guardar_como: "sessao"`; ' +
-  'depois repita a chamada com `usar: "sessao"`. Se o 401 vier do próprio login, aí sim relate o bloqueio literal.'
+  'depois repita a chamada com `usar: "sessao"`. Se o 401 vier do próprio login, aí sim relate o bloqueio literal. (No PREVIEW da atividade a sessão é da plataforma: sem credencial.)'
+/**
+ * 20/11 (beco de 13 h 49): no PREVIEW da atividade a sessão da Api é aberta pela plataforma (`sessaoDaApiDoPreview.ts`), e `chamar_api` recusa `credencial` ali
+ * (a senha real não vai para o código da atividade). A dica acima mandava entrar por credencial e a guarda do veredito só mostrava a saída "nao-testavel-aqui"
+ * na 3ª recusa: duas instruções que se contradizem. Aqui a nota diz a verdade, com o motivo REAL que a plataforma mediu (`motivo` vem de `obterSessaoDoPreview`).
+ */
+export function notaDeSessaoNoPreview(motivo: string | undefined): string {
+  return (
+    'A API pediu SESSÃO (401) no preview da atividade. No preview a sessão é aberta pela plataforma, não por `chamar_api` com `credencial` (a credencial da ficha é recusada ali): ' +
+    (motivo
+      ? `ela NÃO abriu — ${motivo}. Isso é do ambiente, não do código: marque o critério como "nao-testavel-aqui" e cite esse motivo no "porque". Nada a tentar com credencial.`
+      : 'chame de novo SEM token e SEM credencial, que a plataforma põe a sessão; se ela não abrir, a resposta traz o motivo e aí o critério é "nao-testavel-aqui" citando-o.')
+  )
+}
+/**
+ * Por que a sessão do preview não abriu, por atividade (só memória, como o porta-tokens): quem mede é `chamar_api`, que pede a sessão; o veredito lê daqui.
+ * Sessão que abriu apaga o motivo: ele é do momento. `undefined` = a QA não pediu ou não faltou.
+ */
+const MOTIVO_DA_SESSAO_DO_PREVIEW = new Map<string, string>()
+export const motivoDaSessaoDoPreview = (pastaDaAtividade: string): string | undefined => MOTIVO_DA_SESSAO_DO_PREVIEW.get(pastaDaAtividade)
+export function registrarMotivoDaSessaoDoPreview(pastaDaAtividade: string, motivo: string | null): void {
+  if (motivo) MOTIVO_DA_SESSAO_DO_PREVIEW.set(pastaDaAtividade, motivo)
+  else MOTIVO_DA_SESSAO_DO_PREVIEW.delete(pastaDaAtividade)
+}
 /** O porquê de um critério de API dado como impossível por falta de sessão. */
 export const RE_SEM_SESSAO = /\b401\b|unauthenticated|sem sess[ãa]o|n[ãa]o (tem|h[áa]) sess[ãa]o|sess[ãa]o s[óo] (existe|nasce)|autenticar/i
 const PORTA_TOKENS = new Map<string, Map<string, TokenGuardado>>()
@@ -1458,6 +1491,7 @@ async function chamarApiUmaVez(
   let notaDaSessaoDoPreview = ''
   if (deps.sessaoDoPreview && !tokenParaUsar && !nomeParaUsar && !args.credencial?.trim() && !Object.keys(cabecalhos).some((k) => k.toLowerCase() === 'authorization') && hostPermitido(args.url, deps.hostsExtras ?? []).ok) {
     const s = await deps.sessaoDoPreview(interno.renovar)
+    registrarMotivoDaSessaoDoPreview(a.pasta, s.ok ? null : s.motivo)
     if (s.ok) {
       cabecalhos['Authorization'] = `Bearer ${s.token}`
       segredos.push(s.token)
@@ -1640,7 +1674,9 @@ async function chamarApiUmaVez(
       : corpoMascarado
   // 11/11 (7.4 da REIN): duas rodadas deram o C5 como impossível ("chamar_api sem sessão devolve 401"); na terceira a QA entrou pela
   // rota de sessão da Api com credencial + guardar_como e provou. O 401 de uma chamada sem token é o aviso de que falta entrar.
-  const notaDoLogin = resposta.status === 401 && !tokenParaUsar && !args.credencial && !interno.meta.usou ? `\n\n${DICA_DE_LOGIN_NA_API}` : ''
+  // 20/11: no preview a dica é outra (a credencial é recusada lá): ver `notaDeSessaoNoPreview`.
+  const noPreview = hostPermitido(args.url, deps.hostsExtras ?? []).ok
+  const notaDoLogin = resposta.status === 401 && !tokenParaUsar && !args.credencial && !interno.meta.usou ? `\n\n${noPreview ? notaDeSessaoNoPreview(motivoDaSessaoDoPreview(a.pasta)) : DICA_DE_LOGIN_NA_API}` : ''
   const texto2 =
     `${cabeca}${tokenParaUsar ? ` (autenticada com o token "${nomeParaUsar}")` : ''}${notaDaSessaoDoPreview}\nCabeçalhos relevantes:\n${relevantes.length ? relevantes.map(([k, v]) => `  ${k}: ${v}`).join('\n') : '  (nenhum dos acompanhados)'}\n` +
     `Corpo (mascarado):\n\`\`\`\n${corpoCortado || '(vazio)'}\n\`\`\`${notaDoToken}${notaDoLogin}\nGravado em: ${prova.relativa}/ (requisicao.json e resposta.json) — cite essa pasta em "prova" do critério.`

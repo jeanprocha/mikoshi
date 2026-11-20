@@ -124,6 +124,8 @@ export type VerificacaoDaFase = {
   resumo: string
   novas?: { comando: string; codigo: number }[]
   antigas?: { comando: string; codigo: number }[]
+  /** 20/11: o ensaio de API não rodou por causa do AMBIENTE (o motivo medido pela plataforma). Não entra em `novas`; a QA e o fechamento leem daqui. */
+  ensaio_ambiente?: string
 }
 
 /**

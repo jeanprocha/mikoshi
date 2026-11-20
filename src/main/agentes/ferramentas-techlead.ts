@@ -581,12 +581,15 @@ export function julgarFase(
     if (v?.nova_falha) {
       const novas = v.novas?.length ? v.novas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ') : v.resumo
       return recusa(
+        (v.novas?.some((n) => n.comando.startsWith('ensaio de API')) ? 'Ensaio de API vermelho: se ele diz que o ambiente não sobe (ele ESTAVA de pé antes da fase, medido pela plataforma) e você vê no preview.log que NÃO é o código (rede, banco, cota), não gaste tentativas: pedir_triagem (bloqueia: true) com essa evidência, já agora. ' : '') +
         `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ${saidasDoTechleadQuandoFalha(a.correcoesDoTechlead ?? 0)} ` +
           `As últimas linhas da falha vêm no bloco "Verificação do projeto" do pacote, e o JSON está em fases/verificacao-fase-${numero}.depois.json.`
       )
     }
+    // 20/11: o ensaio de API que não rodou por ambiente não recusa (não é falha do dev), mas o techlead precisa saber o que aconteceu e o que fazer.
+    if (v?.ensaio_ambiente) avisoDaVerificacao = `Ensaio de API: não rodou por ambiente (${v.ensaio_ambiente}). Não é falha do dev: siga com o julgamento pelo código e pelo teste da fase; o critério de API fica para a QA (com o ambiente de pé) ou vira pendência.`
     if (v?.antigas?.length)
-      avisoDaVerificacao = `Verificação do projeto: ${v.antigas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
+      avisoDaVerificacao = (avisoDaVerificacao ? `${avisoDaVerificacao} ` : '') + `Verificação do projeto: ${v.antigas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ')} já falhava antes da fase — não é desta fase, e não bloqueou o fechamento.`
     // 04/11: fase de medição não muda código, então não há padrão a conferir no diff (4 recusas nas linhas de base do serviço).
     const aConferir = fase.medicao ? [] : padroesDeFato(fase.padroes)
     if (aConferir.length && !ja_existia && padroes_conferidos !== true) {
@@ -3450,6 +3453,11 @@ export type ResultadoDeVerificacao = {
   estourou?: boolean
   /** 16/11 (rodada 9, item 3): a área nem rodou — o registro do projeto diz que a última medida dela foi cortada (`estourou` junto). */
   pulada?: boolean
+  /**
+   * 20/11: só o ensaio de API. O vermelho é do AMBIENTE (não subiu, sessão da Api indisponível) e a plataforma o mediu: o motivo. Com ele o resultado NÃO é falha
+   * nova (`fecharVerificacao`) e vira a linha "ensaio não rodou por ambiente" da fase; sem ele, o vermelho do ensaio é do código do dev.
+   */
+  ambiente?: string
 }
 
 /** O texto do comando cortado, no arquivo, no evento e ao techlead. */
@@ -4089,8 +4097,11 @@ export function fecharVerificacao(
     return d.vermelhos.filter((v) => !b.vermelhos!.includes(v))
   }
   const areaDe = (comando: string): string | undefined => depois.find((x) => x.comando === comando)?.area
+  const ambienteDe = (comando: string): string | undefined => depois.find((x) => x.comando === comando && x.codigo !== 0)?.ambiente
   const nova = (r: { comando: string; codigo: number; antes: number | null }): boolean => {
     if (r.codigo === 0 || semVeredito(r.comando)) return false
+    // 20/11: ambiente que não serve não é falha do dev (o techlead ficava sem saída: a recusa mandava reexecutar um dev sem o que corrigir).
+    if (ambienteDe(r.comando)) return false
     // 15/11 (C1): área SEM linha de base não bloqueia — a Api da REIN tem vermelhos antigos conhecidos; vira aviso (`semBase`).
     if (r.antes === null && areaDe(r.comando)) return false
     if (r.antes === null || r.antes === 0) return true
@@ -4099,13 +4110,14 @@ export function fecharVerificacao(
   }
   // 16/11 (rodada 8, item 8): o comando cujos testes vermelhos são TODOS antigos (já na lista que o Jean aceitou, ou vermelhos na base) é antigo mesmo sem linha de
   // base do comando; a linha dizia só "1" e duas sessões leram o vermelho aceito (OsFiltroPorAtividadeTest) como falha da fase.
-  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && !semVeredito(r.comando) && !nova(r) && ((r.antes !== null && r.antes !== 0) || antigosDe(r.comando) !== null)
+  const antiga = (r: { comando: string; codigo: number; antes: number | null }): boolean => r.codigo !== 0 && !semVeredito(r.comando) && !ambienteDe(r.comando) && !nova(r) && ((r.antes !== null && r.antes !== 0) || antigosDe(r.comando) !== null)
   const semBase = resultados.filter((r) => r.codigo !== 0 && !r.estourou && r.antes === null && areaDe(r.comando) && antigosDe(r.comando) === null)
   const cortados = depois.filter((r) => r.estourou)
+  const ensaioDeAmbiente = depois.find((r) => r.codigo !== 0 && r.ambiente)?.ambiente
   const novas = resultados.filter(nova).map(({ comando, codigo }) => ({ comando, codigo }))
   const antigas = resultados.filter(antiga).map(({ comando, codigo }) => ({ comando, codigo }))
   const resumo = resultados
-    .map((r) => `\`${rot(r.comando)}\` → ${r.codigo} (antes ${r.antes ?? '?'}${r.estourou ? `, ${r.pulada ? 'não rodou' : textoDoComandoCortado(TETOS_DOS_AGENTES.tempoDaVerificacaoMs)}` : nova(r) ? ', NOVO' : antiga(r) ? (r.antigos?.length ? `, antigo: ${nomesDosAntigos(r.antigos)}` : ', já falhava') : ''})`)
+    .map((r) => `\`${rot(r.comando)}\` → ${r.codigo} (antes ${r.antes ?? '?'}${ambienteDe(r.comando) ? ', não rodou por ambiente' : r.estourou ? `, ${r.pulada ? 'não rodou' : textoDoComandoCortado(TETOS_DOS_AGENTES.tempoDaVerificacaoMs)}` : nova(r) ? ', NOVO' : antiga(r) ? (r.antigos?.length ? `, antigo: ${nomesDosAntigos(r.antigos)}` : ', já falhava') : ''})`)
     .join(' · ')
   try {
     mkdirSync(pastaFases, { recursive: true })
@@ -4129,6 +4141,10 @@ export function fecharVerificacao(
     (novas.length
       ? `\n${linhasDaFalha(novas, 'Falha NOVA:')}\n⚠ passava antes da fase e falha agora: julgar_fase não aceita passou: true. Mande o dev corrigir (passou: false e executar_fase de novo com um complemento na instrução) ou marque falhou.`
       : '') +
+    // 20/11: o ensaio que não rodou por causa do ambiente é AVISO (como a área sem base): não bloqueia `julgar_fase` e diz o que fazer.
+    (ensaioDeAmbiente
+      ? `\n⚠ ensaio não rodou por ambiente: ${ensaioDeAmbiente}. Não é falha do dev e não bloqueia julgar_fase passou: true. Siga: julgue a fase pelo código e pelo teste dela; o critério de API fica para a QA (com o ambiente de pé) ou vira pendência.`
+      : '') +
     semBase
       .map((r) => {
         const d = depois.find((x) => x.comando === r.comando)!
@@ -4147,7 +4163,7 @@ export function fecharVerificacao(
       .join('')
   return {
     resultados,
-    verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}) },
+    verificacao: { nova_falha: novas.length > 0, resumo: resumo.slice(0, 1000), ...(novas.length ? { novas } : {}), ...(antigas.length ? { antigas } : {}), ...(ensaioDeAmbiente ? { ensaio_ambiente: ensaioDeAmbiente.slice(0, 400) } : {}) },
     bloco
   }
 }

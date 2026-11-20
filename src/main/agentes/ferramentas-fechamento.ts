@@ -1455,9 +1455,10 @@ export function conferirCorrecao(
   // A verificação mecânica de cada fase (o harness a rodou antes e depois do dev): falha NOVA barra a conferência.
   const verificacoes = numeros.map((n) => {
     const f = a.fases.find((x) => x.numero === n)!
-    return { numero: n, nova: f.verificacao?.nova_falha === true, resumo: f.verificacao?.resumo ?? 'sem comandosDeVerificacao declarados (nada rodou)' }
+    return { numero: n, nova: f.verificacao?.nova_falha === true, ambiente: f.verificacao?.ensaio_ambiente, resumo: f.verificacao?.resumo ?? 'sem comandosDeVerificacao declarados (nada rodou)' }
   })
-  const linhaDaVerificacao = verificacoes.map((v) => `fase ${v.numero}: ${v.resumo}${v.nova ? ' — FALHA NOVA' : ''}`).join(' · ')
+  // 20/11: o ensaio de API que não rodou por ambiente fica dito na linha (e no REVIEW.md), mas não é falha nova: a correção não se barra por ele.
+  const linhaDaVerificacao = verificacoes.map((v) => `fase ${v.numero}: ${v.resumo}${v.nova ? ' — FALHA NOVA' : ''}${v.ambiente ? ` — ensaio não rodou por ambiente: ${v.ambiente}` : ''}`).join(' · ')
   const conferido = args.conferido?.trim() ?? ''
   if (!conferido) {
     // 1ª chamada: o diff, para ela LER antes de dizer o que conferiu. Nada gravado.
@@ -1493,7 +1494,7 @@ export function conferirCorrecao(
   const comFalhaNova = verificacoes.filter((v) => v.nova)
   if (comFalhaNova.length) {
     return recusa(
-      `a verificação mecânica das fases ${comFalhaNova.map((v) => v.numero).join(', ')} tem falha NOVA (${comFalhaNova.map((v) => v.resumo).join(' · ')}): a correção não se confere com o projeto quebrado. Reabra pelo techlead (acrescentar_fase origem review não cabe: uma rodada por review) ou registre como pendência e diga em nao_confirmado. Nada foi gravado.`
+      `a verificação mecânica das fases ${comFalhaNova.map((v) => v.numero).join(', ')} tem falha NOVA (${comFalhaNova.map((v) => v.resumo).join(' · ')}): a correção não se confere com o projeto quebrado. Saídas: (1) o techlead reexecuta a fase de correção (executar_fase da mesma fase) e a fecha de novo com julgar_fase — acrescentar_fase origem review não cabe, é uma rodada por review; (2) se a falha não é da correção e não dá para consertar, perguntar_ao_jean com o comando e o motivo. Registrar pendência NÃO libera esta conferência (a fase segue com falha nova). Ensaio de API que não rodou por ambiente não entra aqui. Nada foi gravado.`
     )
   }
   const r = ctx.atividades.registrarConferenciaDaCorrecao({ fases: numeros, conferido, achadosResolvidos: args.achados_resolvidos ?? [], verificacao: linhaDaVerificacao })

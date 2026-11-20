@@ -43,6 +43,12 @@ export type ResultadoDoEnsaio = {
   verde: boolean | null
   /** 15/11 (rodada 2, item 1): o ambiente ainda estava montando no teto. Não é resultado, não é falha nova e não recusa `julgar_fase`. */
   adiado?: boolean
+  /**
+   * 20/11 (beco de 13 h 49): o vermelho é do AMBIENTE (não subiu, estado diferente de "de pé", sessão da Api indisponível), não do código do dev. A
+   * plataforma decide isso medindo (o registro do ambiente e a sessão), não o agente declarando. O motivo vem aqui; `fecharVerificacao` tira o ensaio das
+   * falhas novas e `julgar_fase` aceita `passou: true`. Sem este campo o vermelho é do código (5xx, status errado com o ambiente de pé e a sessão aberta).
+   */
+  ambiente?: string
 }
 
 const curto = (t: string, n = 300) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
@@ -73,6 +79,21 @@ async function chamarRota(url: string, metodo: string, token: string | undefined
 
 function vermelhoDe(linhas: string[], ms: number): ResultadoDoEnsaio {
   return { resultado: { comando: COMANDO_DO_ENSAIO, codigo: 1, linhas: linhas.slice(-40).map((l) => curto(l)), ms }, linha: `ensaio de API: VERMELHO — ${curto(linhas[0] ?? '', 200)}`, rotas: 0, verde: false }
+}
+
+/**
+ * 20/11: o ambiente que não serve não é falha do código da fase — o dev não tem o que corrigir e a recusa mandava reexecutá-lo (o beco: 3 falhas de propósito
+ * para chegar à triagem). Continua `codigo: 1` no resultado (o JSON da fase mostra o vermelho), mas com `ambiente` o `fecharVerificacao` não o conta como novo.
+ */
+function vermelhoDeAmbiente(linhas: string[], ms: number): ResultadoDoEnsaio {
+  const motivo = curto(linhas[0] ?? '', 300)
+  const base = vermelhoDe(linhas, ms)
+  return {
+    ...base,
+    resultado: { ...base.resultado!, ambiente: motivo },
+    linha: `ensaio de API: não rodou por ambiente — ${curto(motivo, 200)} (não é falha do código da fase; o critério de API fica para a QA)`,
+    ambiente: motivo
+  }
 }
 
 export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDoEnsaio> {
@@ -109,11 +130,16 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
     const s = Math.round((Date.now() - inicio) / 1000)
     return { resultado: null, linha: `ensaio adiado: o ambiente ainda estava montando (${s} s); roda na próxima verificação, e a entrega à QA exige o ambiente de pé`, rotas: 0, verde: null, adiado: true }
   }
-  if (subida === 'teto') return vermelhoDe([`o ambiente não subiu: passou de ${Math.round((deps.esperaMs ?? ESPERA_DO_REINICIO_MS) / 1000)} s e ainda estava montando (log: preview.log da atividade)`], Date.now() - inicio)
-  if (!subida.ok) return vermelhoDe([`o ambiente não subiu: ${curto(subida.motivo, 400)}`, 'O código desta fase não deixou o ambiente de pé; corrija antes do ensaio (log: preview.log da atividade).'], Date.now() - inicio)
+  if (subida === 'teto') return vermelhoDeAmbiente([`o ambiente não subiu: passou de ${Math.round((deps.esperaMs ?? ESPERA_DO_REINICIO_MS) / 1000)} s e ainda estava montando (log: preview.log da atividade)`], Date.now() - inicio)
+  // A plataforma não sabe dizer se foi o código da fase que derrubou a subida (rede, dump do banco, cota) ou o ambiente; quem confirma é a QA, com o ambiente de pé.
+  // Chegar aqui significa que o registro de ANTES já dizia "esteve de pé" (a primeira subida adiou lá em cima: não é resultado). Então, até prova em contrário, foi o
+  // código desta fase que o derrubou: falha NOVA do dev, com a medida dita. Se não for o código, o techlead pede a triagem já na 1ª falha, com o preview.log.
+  const dePeAntes = registroAntes?.ultimaVezDePe ?? registroAntes?.subidoEm ?? 'hora desconhecida'
+  const medida = `antes desta fase o ambiente estava de pé (subido às ${dePeAntes}); com o código desta fase ele não sobe. Veja o preview.log da atividade; se NÃO for o código (rede, banco, cota), pedir_triagem (bloqueia: true) com a evidência do preview.log, sem precisar falhar a fase três vezes.`
+  if (!subida.ok) return vermelhoDe([`o ambiente não subiu: ${curto(subida.motivo, 400)}`, medida], Date.now() - inicio)
   const registro = lerRegistroDoAmbiente(deps.pasta)
   if (registro && emMontagem(registro.estado)) return { resultado: null, linha: `ensaio adiado: o ambiente ainda estava montando (${Math.round((Date.now() - inicio) / 1000)} s); roda na próxima verificação, e a entrega à QA exige o ambiente de pé`, rotas: 0, verde: null, adiado: true }
-  if (!registro || registro.estado !== 'de-pe') return vermelhoDe([`o ambiente não subiu: o estado dele é "${registro?.estado ?? 'sem registro'}"${registro?.motivo ? ` (${curto(registro.motivo, 200)})` : ''}`], Date.now() - inicio)
+  if (!registro || registro.estado !== 'de-pe') return vermelhoDe([`o ambiente não subiu: o estado dele é "${registro?.estado ?? 'sem registro'}"${registro?.motivo ? ` (${curto(registro.motivo, 200)})` : ''}`, medida], Date.now() - inicio)
 
   const fetchFn = deps.fetchFn ?? fetch
   const opcoes = { config: deps.config, fetchFn }
@@ -123,12 +149,15 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
   const linhas: string[] = []
   const vermelhas: string[] = []
   const avisos: string[] = []
+  // 20/11: motivo da sessão que a Api não deu (abriu no começo e a renovação falhou, ou recusou mesmo renovada) — problema de rota que vem disso é do ambiente.
+  const daSessao: string[] = []
   for (const r of rotas) {
     const url = urlDaApiDoAmbiente(registro.url, deps.config, r.rota)
     const rotulo = `${r.metodo} ${r.rota.replace(/^[a-z]+:\/\/[^/]+/i, '')}`
     let resp: RespostaDaRota
     let nota = ''
     let aviso = ''
+    let motivoDaSessao = ''
     if (semSessao) resp = await chamarRota(url, r.metodo, undefined, fetchFn)
     else {
       const c = await comSessaoDoPreview(deps.pasta, opcoes, async (token) => {
@@ -136,11 +165,18 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
         return chamarRota(url, r.metodo, token, fetchFn)
       })
       resp = c.resultado ?? { erro: c.ok ? '' : c.motivo }
-      if (!c.ok) nota = ` (${c.motivo})`
+      if (!c.ok) {
+        nota = ` (${c.motivo})`
+        // Só 401/403 ou nenhuma resposta vêm da sessão; 5xx e outro status com a sessão que a Api recusou continuam sendo lidos como do código.
+        if (resp.status === undefined ? !c.resultado : (resp.status === 401 || resp.status === 403) && r.esperado !== undefined && resp.status !== r.esperado) motivoDaSessao = c.motivo
+      }
       else if (c.origem === 'renovada') nota = ' (sessão renovada uma vez)'
     }
     let problema = ''
-    if (resp.status === undefined) problema = `${rotulo}: ${resp.erro || 'sem resposta'} — o ambiente de pé não respondeu`
+    if (motivoDaSessao) {
+      daSessao.push(`${rotulo}: ${motivoDaSessao}`)
+      problema = ''
+    } else if (resp.status === undefined) problema = `${rotulo}: ${resp.erro || 'sem resposta'} — o ambiente de pé não respondeu`
     else if (resp.status >= 500) problema = `${rotulo}: devolveu ${resp.status}`
     else if (r.esperado !== undefined && resp.status !== r.esperado) {
       // 15/11 (avaliação de 14/11, sessão no modo ctrle): sem sessão a Api responde 401/403 a tudo; "esperava 422, veio 401" não é defeito do código
@@ -152,13 +188,18 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
     if (aviso) avisos.push(aviso)
     linhas.push(`${problema ? '✗' : aviso ? '⚠' : '✓'} ${rotulo} → ${resp.status ?? 'sem resposta'}${r.esperado !== undefined ? ` (esperado ${r.esperado})` : ' (só não quebrou)'}${nota}`)
   }
+  // Rota que falhou por código (5xx, status errado com a sessão aberta) mantém o vermelho como do dev, mesmo que outra tenha caído por sessão.
+  const soDeAmbiente = !vermelhas.length && daSessao.length > 0
+  if (soDeAmbiente) vermelhas.push(...daSessao)
   const cabeca = `${rotas.length} rota${rotas.length === 1 ? '' : 's'} chamada${rotas.length === 1 ? '' : 's'} no ambiente de pé${semSessao ? `; SEM sessão de Api (${semSessao}): as rotas foram chamadas sem autenticação` : ''}`
   // Defesa em profundidade: nenhum texto sai com o valor de um token, mesmo que um motivo o carregue por engano.
   const mascarar = (t: string) => tokens.reduce((x, tk) => (tk.length >= 4 ? x.split(tk).join('••••') : x), t)
   const todas = [...(avisos.length ? [`${avisos.length} rota${avisos.length === 1 ? '' : 's'} NÃO verificável${avisos.length === 1 ? '' : 'is'} (AVISO, não vermelho):`, ...avisos.map((v) => `  ${v}`)] : []), ...(vermelhas.length ? [`${vermelhas.length} de ${rotas.length} rota${rotas.length === 1 ? '' : 's'} com problema:`, ...vermelhas.map((v) => `  ${v}`)] : []), cabeca, ...linhas].map(mascarar)
+  const motivoDeAmbiente = soDeAmbiente ? mascarar(`a sessão da Api do ambiente não serviu — ${curto(daSessao[0]!, 250)}`) : undefined
   return {
-    resultado: { comando: COMANDO_DO_ENSAIO, codigo: vermelhas.length ? 1 : 0, linhas: todas.slice(-40).map((l) => curto(l)), ms: Date.now() - inicio },
-    linha: vermelhas.length ? `ensaio de API: VERMELHO — ${mascarar(curto(vermelhas[0]!, 200))}` : `ensaio de API: verde — ${rotas.length} rota${rotas.length === 1 ? '' : 's'}, nenhuma quebrou${rotas.some((x) => x.esperado !== undefined) ? ' e os status esperados bateram' : ''}${avisos.length ? `; ${avisos.length} aviso${avisos.length === 1 ? '' : 's'} (não verificável sem sessão)` : ''}`,
+    resultado: { comando: COMANDO_DO_ENSAIO, codigo: vermelhas.length ? 1 : 0, linhas: todas.slice(-40).map((l) => curto(l)), ms: Date.now() - inicio, ...(motivoDeAmbiente ? { ambiente: motivoDeAmbiente } : {}) },
+    ...(motivoDeAmbiente ? { ambiente: motivoDeAmbiente } : {}),
+    linha: motivoDeAmbiente ? `ensaio de API: não rodou por ambiente — ${curto(motivoDeAmbiente, 200)} (não é falha do código da fase; o critério de API fica para a QA)` : vermelhas.length ? `ensaio de API: VERMELHO — ${mascarar(curto(vermelhas[0]!, 200))}` : `ensaio de API: verde — ${rotas.length} rota${rotas.length === 1 ? '' : 's'}, nenhuma quebrou${rotas.some((x) => x.esperado !== undefined) ? ' e os status esperados bateram' : ''}${avisos.length ? `; ${avisos.length} aviso${avisos.length === 1 ? '' : 's'} (não verificável sem sessão)` : ''}`,
     rotas: rotas.length,
     verde: vermelhas.length === 0
   }

@@ -475,6 +475,55 @@ console.log('\n(5) o vermelho do ensaio entra na verificação como falha NOVA')
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(5b) vermelho de AMBIENTE não é falha nova do dev (20/11: beco do julgar_fase)')
+{
+  zerar()
+  const pasta = pastaNova('ensaio-ambiente')
+  registrar(pasta)
+  estadoDoServidor.respostas.set('GET /clientes/623', 200)
+  const cp = 'ensaio: GET /clientes/623 → 200'
+  // 20/11 (ajuste): a plataforma MEDE se o ambiente já esteve de pé nesta atividade (`jaFicouDePe`/`ultimaVezDePe` no registro, gravados quando ele fica de pé).
+  registrar(pasta, 'de-pe', { jaFicouDePe: true, ultimaVezDePe: '2026-11-15T11:30:00.000Z' })
+  const nao = await rodar(pasta, cp, { reiniciar: async () => ({ ok: false, motivo: 'composer install falhou: sem rede' }) })
+  ok('já esteve de pé e com o código desta fase não sobe: falha NOVA do dev (sem `ambiente`), com a medida na mensagem', nao.verde === false && nao.ambiente === undefined && nao.resultado?.ambiente === undefined && nao.resultado.codigo === 1 && texto(nao).includes('antes desta fase o ambiente estava de pé (subido às 2026-11-15T11:30:00.000Z)') && texto(nao).includes('com o código desta fase ele não sobe') && texto(nao).includes('composer install falhou') && texto(nao).includes('preview.log') && texto(nao).includes('pedir_triagem'), JSON.stringify(nao))
+  ok('...e a linha continua VERMELHO', nao.linha.startsWith('ensaio de API: VERMELHO'), nao.linha)
+  const teto = await rodar(pasta, cp, { reiniciar: () => new Promise(() => {}), esperaMs: 60 })
+  ok('teto estourado sem estar montando: de ambiente (não se sabe do código)', typeof teto.ambiente === 'string' && teto.ambiente.includes('ainda estava montando'), JSON.stringify(teto))
+  registrar(pasta, 'caiu', { motivo: 'o contêiner morreu', jaFicouDePe: true })
+  const caiu = await rodar(pasta, cp)
+  ok('estado diferente de "de pé" depois da subida, mas que JÁ esteve de pé: falha do dev, com o estado e a medida', caiu.verde === false && caiu.ambiente === undefined && texto(caiu).includes('"caiu"') && texto(caiu).includes('antes desta fase o ambiente estava de pé'), JSON.stringify(caiu))
+  // nunca esteve de pé (o pré-aquecimento falhou, 1ª subida que não completou): é ambiente — o ensaio adia, sem falha nenhuma
+  registrar(pasta, 'caiu', { motivo: 'o pré-aquecimento falhou' })
+  const nunca = await rodar(pasta, cp, { reiniciar: async () => ({ ok: false, motivo: 'sem rede' }) })
+  ok('NUNCA esteve de pé nesta atividade: nada de falha do dev (ensaio adiado, sem resultado)', nunca.adiado === true && nunca.resultado === null && nunca.verde === null, JSON.stringify(nunca))
+  registrar(pasta)
+  // ambiente de pé e sessão aberta: 5xx e status errado seguem sendo do código
+  estadoDoServidor.respostas.set('GET /clientes/9', 500)
+  const c5xx = await rodar(pasta, 'ensaio: GET /clientes/9 → 200')
+  ok('5xx com o ambiente de pé e a sessão aberta: falha do dev, SEM `ambiente`', c5xx.verde === false && c5xx.ambiente === undefined && c5xx.resultado.ambiente === undefined, JSON.stringify(c5xx))
+  const cStatus = await rodar(pasta, 'depois: GET /clientes/623 → 422')
+  ok('status diferente do esperado com sessão aberta: falha do dev, SEM `ambiente`', cStatus.verde === false && cStatus.ambiente === undefined, JSON.stringify(cStatus))
+  // a sessão que a Api recusa mesmo renovada: a sessão da API está indisponível, e isso é do ambiente
+  const so401 = (url, init) => (String(url).includes('/api/v1/clientes') ? Promise.resolve(new Response('{}', { status: 401 })) : fetch(url, init))
+  const sessaoRecusada = await rodar(pasta, 'depois: GET /clientes/623 → 200', { fetchFn: so401 })
+  ok('sessão recusada (401) mesmo renovada: vermelho de ambiente com o motivo da sessão', sessaoRecusada.verde === false && sessaoRecusada.ambiente?.includes('mesmo depois de renová-la'), JSON.stringify(sessaoRecusada))
+
+  // a verificação da fase: ambiente não entra nas falhas novas e fica registrado na fase
+  const pastaFases = pastaNova('verificacao-ambiente')
+  const lint = { comando: 'npm run lint', codigo: 0, linhas: [], ms: 1 }
+  const amb = { comando: E.COMANDO_DO_ENSAIO, codigo: 1, linhas: ['o ambiente não subiu: sem rede'], ms: 5, ambiente: 'o ambiente não subiu: sem rede' }
+  const v = TL.fecharVerificacao(pastaFases, 1, [lint], [lint, amb])
+  ok('ensaio de ambiente: nova_falha false, sem `novas`', v.verificacao.nova_falha === false && !v.verificacao.novas?.length, JSON.stringify(v.verificacao))
+  ok('...registrado na fase: "ensaio não rodou por ambiente: <motivo>"', v.verificacao.ensaio_ambiente === 'o ambiente não subiu: sem rede', JSON.stringify(v.verificacao))
+  ok('...o bloco avisa (não "Falha NOVA") e diz o que fazer: seguir; o critério de API fica para a QA ou pendência', !v.bloco.includes('Falha NOVA') && v.bloco.includes('ensaio não rodou por ambiente: o ambiente não subiu: sem rede') && v.bloco.includes("Siga") && v.bloco.includes('QA'), v.bloco)
+  const subiu = { comando: E.COMANDO_DO_ENSAIO, codigo: 1, linhas: ['o ambiente não subiu: x', 'antes desta fase o ambiente estava de pé (subido às t)'], ms: 5 }
+  const doDev = TL.fecharVerificacao(pastaFases, 3, [lint], [lint, subiu])
+  ok('ensaio vermelho SEM `ambiente` (o ambiente já estava de pé e o código desta fase o derrubou): falha NOVA, julgar_fase recusa', doDev.verificacao.nova_falha === true && doDev.verificacao.ensaio_ambiente === undefined && doDev.bloco.includes('Falha NOVA:'), JSON.stringify(doDev.verificacao))
+  const novoDeCodigo = TL.fecharVerificacao(pastaFases, 2, [lint], [lint, amb, { comando: 'npm run typecheck', codigo: 1, linhas: ['x'] }].slice(0, 2).concat([{ ...lint, comando: 'tsc', codigo: 1 }]), null)
+  ok('ambiente + falha de código no mesmo pacote: só a de código é nova', novoDeCodigo.verificacao.nova_falha === true && novoDeCodigo.verificacao.novas.length === 1 && novoDeCodigo.verificacao.novas[0].comando === 'tsc', JSON.stringify(novoDeCodigo.verificacao))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n(6) o chamar_api da QA com o alvo no preview usa a sessão')
 {
   zerar()
@@ -511,6 +560,13 @@ console.log('\n(6) o chamar_api da QA com o alvo no preview usa a sessão')
   ok('URL fora do preview: a sessão do preview não é pedida', pediu === 0 && r3.ok)
   const r4 = await QA.chamarApi(ctx, { metodo: 'GET', url }, { hostsExtras: [alvo], sessaoDoPreview: async () => ({ ok: false, motivo: 'o ambiente da atividade não está de pé (estado: caiu)' }) })
   ok('sem sessão possível: a chamada sai sem autenticação e a resposta diz o motivo', r4.texto.includes('sem sessão de Api no preview: o ambiente da atividade não está de pé') && r4.texto.includes('→ 401'), r4.texto)
+  // 20/11: a dica "entre com credencial" é impossível no preview (a credencial é recusada lá): o 401 sem sessão diz a verdade e o motivo real.
+  ok('(20/11) 401 no preview sem sessão: a nota diz que a sessão é da plataforma, traz o motivo e manda marcar nao-testavel-aqui — sem a dica da credencial', r4.texto.includes('A API pediu SESSÃO (401) no preview') && r4.texto.includes('aberta pela plataforma') && r4.texto.includes('o ambiente da atividade não está de pé (estado: caiu)') && r4.texto.includes('nao-testavel-aqui') && !r4.texto.includes('credencial: "<um login da ficha>"'), r4.texto)
+  ok('(20/11) o motivo fica guardado para o veredito (a guarda cita o mesmo motivo)', QA.motivoDaSessaoDoPreview(atividade) === 'o ambiente da atividade não está de pé (estado: caiu)')
+  const r4ok = await QA.chamarApi(ctx, { metodo: 'GET', url, esperar: { status: 200 } }, deps)
+  ok('(20/11) quando a sessão do preview abre, o motivo guardado é esquecido', r4ok.ok && QA.motivoDaSessaoDoPreview(atividade) === undefined, r4ok.texto)
+  const rFicha = await QA.chamarApi(ctx, { metodo: 'GET', url: 'https://api.exemplo.test/v1/x' }, { hostsExtras: [alvo], sessaoDoPreview: async () => ({ ok: false, motivo: 'x' }), fetchFn: async () => new Response('{}', { status: 401 }) })
+  ok('(20/11) 401 em host da ficha (fora do preview) segue com a dica do login por credencial', rFicha.texto.includes('credencial: "<um login da ficha>"') && !rFicha.texto.includes('no preview'), rFicha.texto)
   const sem = await QA.chamarApi(ctx, { metodo: 'GET', url }, { hostsExtras: [alvo] })
   ok('sem a dependência (como era antes), o 401 continua dando a dica de entrar', sem.texto.includes('→ 401') && sem.texto.includes('A API pediu SESSÃO'), sem.texto)
 }

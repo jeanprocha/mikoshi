@@ -1527,6 +1527,61 @@ console.log('\n(19) veredito da QA sem sessão: tentativa de login que falhou va
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(19b) 20/11: a sessão do PREVIEW é da plataforma; sem ela a saída é nao-testavel-aqui com o motivo, já na 1ª recusa')
+{
+  const Q = await empacotar('src/main/agentes/ferramentas-qa.ts', 'ferramentas-qa-19b.mjs')
+  const pasta = mkdtempSync(join(dir, 'ativ-19b-'))
+  writeFileSync(join(pasta, 'spec.json'), JSON.stringify({ tipo: 'desenvolvimento', porte: 'medio', objetivo: 'provar a rota da api', dentro: ['x'], fora: [], criterios: [{ id: 'C5', texto: 'quando chama a rota, então devolve', provaPor: 'api' }], contrato: { muda: false }, decidiSozinha: [], aprovadaEm: new Date().toISOString() }))
+  const ctx = { atividades: { obterAtiva: () => ({ estado: 'qa', pasta, qa: { rodada: 0 }, fases: [] }) } }
+  const chamar = async (resultado, porque) => {
+    try {
+      return await Q.entregarVereditoQa(ctx, { veredito: 'reprovado', criterios: [{ id: 'C5', resultado, porque }] })
+    } catch (e) {
+      return { ok: false, texto: '(seguiu além da guarda: ' + e.message + ')' }
+    }
+  }
+  const SEM = 'a API pediu sessão (401) e não consegui entrar'
+  const MOTIVO = 'o handoff de /api/v1/sessao devolveu 404 (a rota não existe: declare apiDoAmbiente.handoff no preview.json)'
+  Q.esquecerRecusasIguais()
+  Q.registrarMotivoDaSessaoDoPreview(pasta, MOTIVO)
+  const p1 = await chamar('nao-provado', SEM)
+  ok('19b: nao-provado por falta de sessão com o preview sem sessão: a 1ª recusa já traz nao-testavel-aqui e o motivo real, sem mandar entrar com credencial', !p1.ok && p1.texto.includes('nao-testavel-aqui') && p1.texto.includes('o handoff de /api/v1/sessao devolveu 404') && !/credencial: "|com `credencial`|tente entrar de verdade/.test(p1.texto) && !/recusa igual/.test(p1.texto), p1.texto)
+  const p2 = await chamar('nao-testavel-aqui', SEM)
+  ok('19b: nao-testavel-aqui que NÃO cita o motivo do preview: recusa pedindo para citá-lo', !p2.ok && p2.texto.includes('o handoff de /api/v1/sessao devolveu 404'), p2.texto)
+  const p3 = await chamar('nao-testavel-aqui', `${SEM}; sem sessão no preview: ${MOTIVO.slice(0, 60)}`)
+  ok('19b: nao-testavel-aqui citando o motivo do preview passa pela guarda de sessão', !/falta de sessão|nenhuma sessão|cita a pasta|motivo/.test(p3.texto), p3.texto)
+  Q.registrarMotivoDaSessaoDoPreview(pasta, null)
+  Q.esquecerRecusasIguais()
+  const p4 = await chamar('nao-provado', SEM)
+  ok('19b: sem motivo de preview (host da ficha) a recusa segue a de antes, com o caminho do login por credencial', !p4.ok && /nenhuma sessão foi aberta/.test(p4.texto) && p4.texto.includes('credencial'), p4.texto)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(19c) 20/11: o pré-aquecimento que falha avisa a Arquiteta (uma vez) e o registro da atividade')
+{
+  const eventos = []
+  const registros = []
+  const opts = { emitir: (e) => eventos.push(e) }
+  const at = { slug: 'rein-aquece', pasta: '/x' }
+  const registrar = (secao, texto) => registros.push({ secao, texto })
+  ok('19c: antes de qualquer falha não há aviso pendente', A.avisosPendentesDoAmbiente('rein-aquece').length === 0)
+  A.tratarResultadoDoPreaquecimento(opts, at, { ok: false, motivo: 'o comando saiu (código 1) antes de ficar pronto: sem rede para o dump do banco' }, registrar)
+  const av = A.avisosPendentesDoAmbiente('rein-aquece')
+  ok('19c: falha do pré-aquecimento empilha UM aviso com o motivo e o que isso implica (ensaio e QA não rodam até o ambiente subir)', av.length === 1 && av[0].includes('sem rede para o dump do banco') && /ensaio/.test(av[0]) && /QA/.test(av[0]), JSON.stringify(av))
+  ok('19c: o evento ambiente-preaquecido continua saindo (ok false, com o motivo)', eventos.some((e) => e.event === 'ambiente-preaquecido' && e.ok === false && /sem rede/.test(e.motivo)), JSON.stringify(eventos))
+  ok('19c: o mesmo texto vai para o registro da atividade', registros.length === 1 && registros[0].texto === av[0], JSON.stringify(registros))
+  A.tratarResultadoDoPreaquecimento(opts, at, { ok: false, motivo: 'o comando saiu (código 1) antes de ficar pronto: sem rede para o dump do banco' }, registrar)
+  ok('19c: a mesma falha de novo não empilha aviso repetido', A.avisosPendentesDoAmbiente('rein-aquece').length === 1 && registros.length === 1)
+  const outra = { slug: 'rein-parada', pasta: '/y' }
+  A.tratarResultadoDoPreaquecimento(opts, outra, { ok: false, motivo: 'o comando saiu (código -1) antes de ficar pronto: [preview] pedido de parar — derrubando contêiner e build…' }, registrar)
+  ok('19c: parada que a própria plataforma pediu NÃO é falha: sem aviso e sem registro', A.avisosPendentesDoAmbiente('rein-parada').length === 0 && registros.length === 1)
+  A.tratarResultadoDoPreaquecimento(opts, { slug: 'rein-ok', pasta: '/z' }, { ok: true }, registrar)
+  ok('19c: pré-aquecimento que deu certo: nada a avisar', A.avisosPendentesDoAmbiente('rein-ok').length === 0 && registros.length === 1)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('19c: a fiação: o `entregar` esvazia os avisos do ambiente no retorno da Arquiteta (uma vez), e o ok do plano passa o registrar', fonte.includes('AVISOS_DO_AMBIENTE.delete(slugDosAvisos)') && fonte.includes('preAquecerAmbienteNoOkDoPlano(opts, depois, (secao, texto) => atividades.registrar(secao, texto))'))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n(20) Rodada de teste: registrar_pendencias não cria atividade registrada na fila real (rodadas 0 e 1 da REIN, 15/11)')
 {
   const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'ferramentas-fechamento.mjs')

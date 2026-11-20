@@ -646,7 +646,7 @@ console.log('\n(11) rodada 2 da REIN (15/11): pré-aquecer no ok do plano, suít
 {
   const arq = readFileSync('src/main/arquiteta.ts', 'utf8')
   // item 2: pré-aquecer o ambiente no ok do plano
-  ok('o ok do plano sobe o ambiente em segundo plano (pelo ciclo da etapa 1), só se o plano acabou de ser aprovado, e não bloqueia', arq.includes('preAquecerAmbienteNoOkDoPlano(opts, depois)') && arq.includes("antes === 'aguardando-ok' && depois?.estado === 'executando'") && arq.includes('.subirAgora(a)') && arq.includes('.catch(() => {})'))
+  ok('o ok do plano sobe o ambiente em segundo plano (pelo ciclo da etapa 1), só se o plano acabou de ser aprovado, e não bloqueia', arq.includes('preAquecerAmbienteNoOkDoPlano(opts, depois, ') && arq.includes("antes === 'aguardando-ok' && depois?.estado === 'executando'") && arq.includes('.subirAgora(a)') && arq.includes('.catch(() => {})'))
   ok('o pré-aquecimento só vale com ambienteDaAtividade declarado (projeto sem o campo não muda)', /function preAquecerAmbienteNoOkDoPlano[\s\S]{0,400}if \(!cobertos\?\.length\) return/.test(arq))
   const pasta2 = mkdtempSync(join(dir, 'preaquecer-'))
   const chamadas = []

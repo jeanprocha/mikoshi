@@ -1367,7 +1367,13 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     ok('(1) algo mudou no repositório fora da fase (o marcador): a fase 2 mede a base de novo (sem "reaproveitado de"; o lint já sai 1 na base; antesReaproveitado: false)', base2['reaproveitado de'] === undefined && base2.resultados.find((r) => r.comando === CMD_LINT).codigo === 1 && LV.eventos.find((e) => e.event === 'verificacao-da-fase' && e.numero === 2)?.antesReaproveitado === false, JSON.stringify(base2))
     ok('...nem o pacote do techlead pede padroes_conferidos (não há padrão de fato a conferir)', !f2.includes('Padrões desta fase'), f2.slice(-700))
     ok('falha que JÁ existia: o bloco diz "já falhava" (não NOVO) e a fase guarda nova_falha:false com a lista das antigas', f2.includes(`\`${CMD_LINT}\` → 1 (antes 1, já falhava)`) && !f2.includes('NOVO') && f2.includes('já falhava antes da fase') && LV.ativ().fases.find((f) => f.numero === 2).verificacao?.nova_falha === false && LV.ativ().fases.find((f) => f.numero === 2).verificacao?.antigas?.[0]?.comando === CMD_LINT, f2)
+    // 20/11: ensaio de API que não rodou por AMBIENTE não é falha nova (o techlead ficava sem saída): julgar_fase aceita e diz o que fazer.
+    LV.gravarAtividade((x) => {
+      const v = x.fases.find((f) => f.numero === 2).verificacao
+      x.fases.find((f) => f.numero === 2).verificacao = { ...v, ensaio_ambiente: 'o ambiente não subiu: composer install falhou' }
+    })
     const fecha2 = await LV.chamar('julgar_fase', { numero: 2, passou: true, diff_lido: true, veredito: 'node testar.mjs saiu 0; o lint já falhava antes (não é desta fase)' })
+    ok('(20/11) ensaio_ambiente na fase: julgar_fase passou:true ACEITA e diz "não rodou por ambiente", o motivo e o que fazer (a QA ou pendência)', fecha2.includes('fase concluída') && fecha2.includes('Ensaio de API: não rodou por ambiente (o ambiente não subiu: composer install falhou)') && fecha2.includes('fica para a QA'), fecha2)
     ok('julgar_fase passou:true ACEITA e AVISA ("já falhava antes da fase — não é desta fase"); "nenhum: …" não pede padroes_conferidos', fecha2.includes('fase concluída') && fecha2.includes('já falhava antes da fase') && fecha2.includes('não é desta fase') && LV.ativ().fases.find((f) => f.numero === 2).estado === 'ok', fecha2)
 
     // ---- fase 3 pelo MODO ANTIGO (a Arquiteta conduz tudo): o dev recebe o bloco e o resultado traz a verificação -----------------
@@ -2090,6 +2096,15 @@ console.log('\n(18) Itens 13 e 23: uma rodada de correção por review (o anteri
     })
     const comFalhaNova = await LF.chamarCompleto('conferir_correcao', { fases: [2], conferido: 'o cabeçalho entrou na primeira linha do feature1.txt', achados_resolvidos: ['feature1.txt:1'] })
     ok('(13) 2ª chamada com falha NOVA na verificação mecânica da fase de correção: recusa, nada gravado, achado segue em aberto', comFalhaNova.erro && comFalhaNova.texto.includes('tem falha NOVA') && comFalhaNova.texto.includes('node verificar.mjs lint') && !LF.ativ().conferenciaDaCorrecao && LF.ativ().achadosDoFinalAbertos === 1, comFalhaNova.texto)
+    LF.gravarAtividade((a) => {
+      a.fases[1].verificacao = { nova_falha: false, resumo: '`node verificar.mjs lint` → 0 (antes 0)' }
+    })
+    ok('(20/11) a recusa da falha NOVA na conferência diz as saídas reais (reabrir pelo techlead, ou perguntar ao Jean; pendência não libera) sem ficar cortada', comFalhaNova.texto.includes('o techlead reexecuta a fase de correção') && comFalhaNova.texto.includes('perguntar_ao_jean') && comFalhaNova.texto.includes('NÃO libera') && comFalhaNova.texto.trim().endsWith('Nada foi gravado.'), comFalhaNova.texto)
+    LF.gravarAtividade((a) => {
+      a.fases[1].verificacao = { nova_falha: false, resumo: '`ensaio de API` → 1 (antes ?, não rodou por ambiente)', ensaio_ambiente: 'o ambiente não subiu: sem rede' }
+    })
+    const comAmbiente = await LF.chamarCompleto('conferir_correcao', { fases: [2] })
+    ok('(20/11) conferir_correcao com o ensaio de ambiente na fase: nenhuma recusa por falha nova, e a linha da verificação diz que o ensaio não rodou por ambiente', !comAmbiente.erro && comAmbiente.texto.includes('ensaio não rodou por ambiente: o ambiente não subiu: sem rede') && !comAmbiente.texto.includes('FALHA NOVA'), comAmbiente.texto.slice(-900))
     LF.gravarAtividade((a) => {
       a.fases[1].verificacao = { nova_falha: false, resumo: '`node verificar.mjs lint` → 0 (antes 0)' }
     })

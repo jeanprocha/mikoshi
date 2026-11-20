@@ -44,6 +44,11 @@ export type RegistroDoAmbiente = {
    * ensaio da fase adia na hora em vez de esperar 180 s por um banco que leva 5 min. Some quando o ambiente é derrubado de vez (a cópia do banco vai junto).
    */
   jaFicouDePe?: boolean
+  /**
+   * 20/11: a hora da ÚLTIMA vez que o ambiente ficou de pé nesta atividade (gravada onde a subida dá certo). É a medida que separa "o código desta fase derrubou o
+   * ambiente" (ele já esteve de pé e agora não sobe) de "o ambiente nunca serviu" (pré-aquecimento que falhou): `subidoEm` é reescrito a cada tentativa, não serve.
+   */
+  ultimaVezDePe?: string
 }
 
 /** O ambiente já esteve de pé nesta atividade? O registro de antes do campo (`de-pe` sem ele) conta como sim. */
@@ -86,7 +91,8 @@ function registroDePe(preview: PreviewVivo, repositorio: string | undefined, ago
     em: agora,
     foto: preview.refs,
     dono: undefined,
-    jaFicouDePe: true
+    jaFicouDePe: true,
+    ultimaVezDePe: agora
   }
 }
 
@@ -851,7 +857,7 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       if (tinha) {
         try {
           // `jaFicouDePe` sai junto com a cópia do banco: se a atividade voltar (merge devolvido), a próxima subida é de novo a primeira.
-          gravarRegistroDoAmbiente(pasta, { url: '', entrada: '', login: LOGIN, subidoEm: agora() }, { estado: 'encerrado', em: agora(), motivo: undefined, dono: undefined, jaFicouDePe: undefined })
+          gravarRegistroDoAmbiente(pasta, { url: '', entrada: '', login: LOGIN, subidoEm: agora() }, { estado: 'encerrado', em: agora(), motivo: undefined, dono: undefined, jaFicouDePe: undefined, ultimaVezDePe: undefined })
         } catch {
           // rastro
         }
