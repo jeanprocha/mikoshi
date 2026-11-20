@@ -268,7 +268,7 @@ console.log('\n(4b) branch que já existe no clone com commit só nele: recusada
   git(api.pasta, 'branch', 'feat/observacao') // existe, sem commit próprio
   const atv = (extra = {}) => ({ slug: 'a', ambiente: 'homologacao', branchPedida: 'feat/observacao', fases: [], ...extra })
   const mono = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'web', pasta: web.pasta } }, atv())
-  ok(!mono.ok && /já existe neste clone com 1 commit/.test(mono.mensagem) && /outro nome de branch/.test(mono.mensagem), 'projeto de uma pasta: commit só no clone recusa antes do cartão, com a saída', JSON.stringify(mono))
+  ok(!mono.ok && /já existe neste clone com 1 commit/.test(mono.mensagem) && /outro nome de branch/.test(mono.mensagem) && /campo `branch` de aprovar_plano/.test(mono.mensagem), 'projeto de uma pasta: commit só no clone recusa antes do cartão, com a saída', JSON.stringify(mono))
   const semCommit = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv())
   ok(semCommit.ok, 'vizinho: branch existente sem commit próprio segue como hoje', JSON.stringify(semCommit))
   const comum = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv({ branchPedida: undefined }))
@@ -282,7 +282,7 @@ console.log('\n(4b) branch que já existe no clone com commit só nele: recusada
   const uso = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv())
   ok(!uso.ok && /outro worktree/.test(uso.mensagem), 'branch em uso por outro worktree: recusa antes do cartão (o checkout falharia)', JSON.stringify(uso))
   // a criação depois do ok usa a MESMA recusa (texto igual): quem diverge quebra aqui
-  ok(typeof A.recusaDaBranchExistenteComCommitSoNoClone === 'function' && A.recusaDaBranchExistenteComCommitSoNoClone('o projeto', web.pasta, 'feat/observacao', 'homolog') === (mono.mensagem), 'a conferência é a função única da criação')
+  ok(typeof A.recusaDaBranchExistenteComCommitSoNoClone === 'function' && A.recusaDaBranchExistenteComCommitSoNoClone('o projeto', web.pasta, 'feat/observacao', 'homolog', true) === (mono.mensagem), 'a conferência é a função única da criação')
 }
 
 console.log('\n(5) perguntar_ao_jean com triagem aberta: recomendar exige medir')
@@ -403,5 +403,114 @@ console.log('\n(7) rodada de teste com ponto fixo recusa partir_de; atividade co
   ok(Object.keys(A.partirDeDaBranchPedida(teste, 'feat/observacao-do-cliente', undefined, {}).mapa).length === 0 && Object.keys(A.partirDeDaBranchPedida({ projeto }, 'feat/observacao-do-cliente', undefined, {}).mapa).length === 2, 'branch pedida que já existe: continua só em atividade comum')
 }
 
-console.log(falhas ? `\nFALHOU: ${falhas} caso(s)` : '\nOK: os seis becos fechados.')
+console.log('\n(8) rodada 13, defeito 1: a suíte que corre é esperada; a suíte vermelha depois da rodada abre UMA correção a mais')
+{
+  const iso = (min) => new Date(Date.now() + min * 60_000).toISOString()
+  const vermelha = (em, extra = {}) => ({ repositorio: 'Api', em, comando: 'php artisan test', codigo: 1, ms: 342_000, resumo: '6 failed: Resource caracterização', vermelhos: ['Tests\\Resource::chave'], falharam: 1, ...extra })
+  const fase = (extra = {}) => ({ numero: 5, nome: 'Código', estado: 'ok', origem: 'review', repositorio: 'Api', arquivosTocados: ['app/Resource.php'], concluidaEmIso: iso(-30), ...extra })
+  const base = (extra = {}) => ({
+    agente: 'arquiteta',
+    estado: 'revisao',
+    fases: [fase()],
+    conferenciaDaCorrecao: { fases: [5], conferido: 'ok', em: iso(-20), achadosResolvidos: 0 },
+    suiteDoReview: { estado: 'nao-rodada', texto: 'não rodada', em: iso(-60) },
+    suitesMedidas: [vermelha(iso(-10))],
+    ...extra
+  })
+  const temSuite = () => true
+  // a espera: não inicia nada, espera a que corre, e tem teto
+  let fim
+  A.guardarSuiteEmCurso('b8-a', 'Api', new Promise((r) => { fim = r }))
+  const espera = A.esperarSuitesEmCursoAntesDaCorrecao('b8-a')
+  const pendente = await Promise.race([espera.then(() => false), new Promise((r) => setTimeout(() => r(true), 80))])
+  ok(pendente === true, 'a espera fica pendente enquanto a suíte corre')
+  fim()
+  const esperou = await espera
+  ok(esperou && !esperou.estourou && esperou.entradas[0].repositorio === 'Api' && esperou.ms >= 60, 'termina quando a suíte termina, dizendo repositório e quanto esperou', JSON.stringify(esperou))
+  ok((await A.esperarSuitesEmCursoAntesDaCorrecao('b8-a')) === null && (await A.esperarSuitesEmCursoAntesDaCorrecao('sem-suite')) === null, 'depois de terminada (ou sem suíte nenhuma) não espera nada')
+  A.guardarSuiteEmCurso('b8-b', 'Api', new Promise(() => {}))
+  const t0 = Date.now()
+  const teto = await A.esperarSuitesEmCursoAntesDaCorrecao('b8-b', 120)
+  ok(teto?.estourou === true && Date.now() - t0 < 2000, 'suíte que nunca termina: a espera para no teto e segue (não prende a ferramenta)', JSON.stringify(teto))
+
+  // o resultado da suíte esperada
+  const entradas = [{ repositorio: 'Api', comecouEm: Date.now() - 15 * 60_000 }]
+  const r1 = A.resultadoDaSuiteEsperada(base(), entradas)
+  ok(r1.vermelhas.length === 1 && r1.vermelhas[0].repositorio === 'Api', 'medida vermelha gravada depois do início: é vermelha da espera')
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [vermelha(iso(-10), { codigo: 0 })] }), entradas).vermelhas.length === 0, 'verde: nada a mostrar')
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [] }), entradas).vermelhas.length === 0 && A.resultadoDaSuiteEsperada(base({ suitesMedidas: [] }), entradas).porRepositorio[0].medida === null, 'cancelada ou sem medida: segue como hoje')
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [vermelha(iso(-10), { semVeredito: true })] }), entradas).vermelhas.length === 0, 'cortada sem veredito: não é vermelha')
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [vermelha(iso(-10), { aceitaPeloJean: 'ok' })] }), entradas).vermelhas.length === 0, 'aceita pelo Jean: não é mostrada')
+  const em = iso(-10)
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [vermelha(em)], suiteVermelhaMostradaNaCorrecao: [{ repositorio: 'Api', medidaEm: em, em: iso(-5) }] }), entradas).vermelhas.length === 0, 'já mostrada (repositório + hora): a segunda chamada passa')
+  ok(A.resultadoDaSuiteEsperada(base({ suitesMedidas: [vermelha(iso(-900))] }), entradas).vermelhas.length === 0, 'medida de ANTES do início da suíte esperada não vale')
+
+  // a exceção
+  const disp = A.correcaoDaSuiteVermelhaDisponivel(base(), temSuite)
+  ok(disp?.repositorio === 'Api' && disp.medidaEm.length > 10, 'rodada gasta + medida vermelha da árvore atual: a exceção da suíte está disponível, no repositório dela', JSON.stringify(disp))
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ conferenciaDaCorrecao: undefined, fases: [fase({ origem: 'triagem' })] }), temSuite) === null, 'rodada ainda disponível: não há exceção (é a rodada)')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ correcaoDaSuiteVermelha: { em: iso(-1), fases: [6], repositorio: 'Api', medidaEm: 'x' } }), temSuite) === null, 'uma por atividade: com a marca, não abre de novo')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ suitesMedidas: [vermelha(iso(-10), { codigo: 0 })] }), temSuite) === null, 'suíte verde: não abre')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ suitesMedidas: [vermelha(iso(-10), { semVeredito: true })] }), temSuite) === null, 'sem veredito: não abre')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ suitesMedidas: [vermelha(iso(-10), { aceitaPeloJean: 'ok' })] }), temSuite) === null, 'aceita pelo Jean: não abre')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base(), temSuite, () => true) === null, 'vermelhos já conhecidos (o portão não os transforma em cartão): não abre')
+  ok(A.correcaoDaSuiteVermelhaDisponivel(base({ suitesMedidas: [vermelha(iso(-45))] }), temSuite) === null, 'medida de antes da última fase de código: não vale para a árvore atual')
+  ok(A.correcaoDaSuiteVermelhaDisponivel({ ...base(), agente: undefined, totalReviewsFinais: 2 }, temSuite) === null, 'atividade sem agentes: não abre')
+
+  // os textos nos três estados
+  const t1 = A.orientacaoDaSuiteVermelhaNoPortao(base({ conferenciaDaCorrecao: undefined, fases: [fase({ origem: 'triagem' })] }), 'Api')
+  ok(/Falha nova é correção \(acrescentar_fase\)/.test(t1), 'rodada disponível: o texto de sempre ("Falha nova é correção")', t1)
+  const t2 = A.orientacaoDaSuiteVermelhaNoPortao(base(), 'Api')
+  ok(/UMA correção a mais/.test(t2) && /origem "review"/.test(t2) && /UMA fase no repositório `Api`/.test(t2) && /30 caracteres/.test(t2) && !/Falha nova é correção \(acrescentar_fase\)/.test(t2), 'rodada gasta, exceção disponível: diz que há UMA a mais e dá a chamada exata', t2)
+  const t3 = A.orientacaoDaSuiteVermelhaNoPortao(base({ correcaoDaSuiteVermelha: { em: iso(-1), fases: [6], repositorio: 'Api', medidaEm: 'x' } }), 'Api')
+  ok(/Não há mais correção nesta atividade/.test(t3) && /\[bloqueia\]/.test(t3) && /concluir sem merge/.test(t3) && /suite_vermelha_aceita/.test(t3) && !/Falha nova é correção/.test(t3), 'rodada e exceção gastas: diz que não há mais e quais são as saídas reais', t3)
+
+  // as opções do perguntar_ao_jean
+  const opcoes = [
+    { rotulo: 'Devolver o merge p/ corrigir', porque: 'Você devolve o cartão do merge pedindo para atualizar as listas de chaves. Aí eu abro uma fase só para isso, e a suíte é medida de novo.' },
+    { rotulo: 'Aceitar vermelho e seguir', porque: 'Faz o merge com 6 vermelhos só em teste. O comportamento da Api foi provado pela QA. A p-5 corrige as listas logo depois, e até lá a homolog fica com a suíte vermelha.' },
+    { rotulo: 'Devolver ao techlead', porque: 'Você reabre a atividade com o techlead pela plataforma. Ele acrescenta a fase com origem techlead só nas listas de teste, e a suíte é medida de novo.' }
+  ]
+  ok(A.opcaoOferecidaCorrecaoDeCodigo(opcoes[0]) && !A.opcaoOferecidaCorrecaoDeCodigo(opcoes[1]) && A.opcaoOferecidaCorrecaoDeCodigo(opcoes[2]), 'as três opções da rodada 13: a segunda (aceitar o vermelho) NÃO é opção de correção; a primeira e a terceira são')
+  ok(!A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Concluir sem merge', porque: 'A branch fica; a p-5 corrige depois.' }) && !A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Deixar como pendência', porque: 'Registro a pendência que corrige o resto.' }) && !A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Parar aqui', porque: 'Nada corrige agora.' }), 'concluir sem merge, deixar como pendência e parar também não são correção')
+  ok(A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Corrigir agora', porque: 'Abro uma fase.' }) && A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Abrir uma fase', porque: 'Corrige o teste na mesma atividade.' }) && !A.opcaoOferecidaCorrecaoDeCodigo({ rotulo: 'Fase de medição', porque: 'Só roda a suíte, sem código; corrige nada.' }), 'vizinho: "Corrigir agora" e a fase com porquê de correção seguem recusadas; a de medição passa')
+}
+
+console.log('\n(9) rodada 13, defeito 3: rodada de teste põe o sufixo da rodada na branch pedida; atividade de verdade não muda')
+{
+  const teste = { referencia: 'obs', rodada: 13, desde: 'inicio', ate: 'merge', ritmoDoDubleMs: 0, regua: '/x/regua/obs/rodada-13' }
+  const r = A.branchDaRodadaDeTeste({ teste }, 'feat/observacao-do-cliente')
+  ok(r.branch === 'feat/observacao-do-cliente-teste-13' && /Branch da rodada de teste/.test(r.nota) && r.nota.includes('feat/observacao-do-cliente-teste-13'), 'rodada de teste: feat/x vira feat/x-teste-13 e a nota diz', JSON.stringify(r))
+  ok(A.branchDaRodadaDeTeste({ teste }, 'feat/x-teste-13').branch === 'feat/x-teste-13' && A.branchDaRodadaDeTeste({ teste }, 'feat/x-teste-13').nota === '', 'idempotente: o nome que já termina no sufixo não ganha outro')
+  ok(A.branchDaRodadaDeTeste({ teste }, undefined).branch === undefined, 'sem branch pedida: nada a sufixar (vale o padrão do slug, que já leva -teste-N)')
+  const comum = A.branchDaRodadaDeTeste({}, 'feat/observacao-do-cliente')
+  ok(comum.branch === 'feat/observacao-do-cliente' && comum.nota === '', 'atividade de verdade: o nome não muda em nada')
+
+  // pela ferramenta: a atividade grava o nome com sufixo e o retorno diz numa linha
+  const montar = (opts) => {
+    const pastaProjeto = mkdtempSync(join(tmpdir(), 'mikoshi-becos9-p-'))
+    const home = mkdtempSync(join(tmpdir(), 'mikoshi-becos9-h-'))
+    const g = (...args) => execFileSync('git', args, { cwd: pastaProjeto, encoding: 'utf8' })
+    g('init', '-q', '-b', 'master')
+    g('config', 'user.email', 't@t')
+    g('config', 'user.name', 'T')
+    writeFileSync(join(pastaProjeto, 'README.md'), '# p\n')
+    writeFileSync(join(pastaProjeto, '.gitignore'), '.IA/\n')
+    mkdirSync(join(pastaProjeto, '.IA'), { recursive: true })
+    g('add', '.')
+    g('commit', '-q', '-m', 'i')
+    const servidor = A.criarFerramentasArquiteta({ home, base: home, projeto: { apelido: 'becos9', pasta: pastaProjeto }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, observador: async () => ({ resultado: '**Resposta:** ok', custoUsd: 0, leituras: [] }), perguntar: async () => ({ texto: 'ok', aprovado: true }), avisar: () => {}, ...opts })
+    const chamar = async (nome, args) => (await servidor.instance._registeredTools[nome].handler(args, {})).content[0].text
+    const ativ = () => JSON.parse(readFileSync(join(home, 'atividades', readdirSync(join(home, 'atividades'))[0], 'atividade.json'), 'utf8'))
+    return { chamar, ativ }
+  }
+  const T = montar({ teste })
+  const abertura = await T.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Observação do cliente', objetivo: 'a rodada de teste usa o nome do pedido', branch: 'feat/observacao-do-cliente' })
+  ok(T.ativ().branchPedida === 'feat/observacao-do-cliente-teste-13' && abertura.includes('Branch da rodada de teste') && abertura.includes('`feat/observacao-do-cliente-teste-13`'), 'iniciar_atividade em rodada de teste: a branch pedida ganha o sufixo e o retorno diz', `${T.ativ().branchPedida}\n${abertura.slice(0, 400)}`)
+  const V = montar({})
+  const aberturaV = await V.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Observação do cliente', objetivo: 'a atividade de verdade usa o nome pedido', branch: 'feat/observacao-do-cliente' })
+  ok(V.ativ().branchPedida === 'feat/observacao-do-cliente' && !aberturaV.includes('Branch da rodada de teste'), 'vizinho: atividade de verdade (sem teste) guarda o nome pedido, sem nota')
+}
+
+console.log(falhas ? `\nFALHOU: ${falhas} caso(s)` : '\nOK: os becos fechados.')
 process.exit(falhas ? 1 : 0)

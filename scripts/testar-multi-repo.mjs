@@ -2727,6 +2727,26 @@ try {
         }
       }
 
+      // (f2) 20/11 (rodada 13, defeito 2): a conferência da branch antes do cartão do plano lia a atividade de ANTES da troca de nome do próprio `aprovar_plano`
+      {
+        const L = montar()
+        try {
+          await abrirEPlanejar(L, 'feat/observacao-do-cliente')
+          // a rodada anterior deixou a branch local com um commit que não está na base nem no remoto
+          L.g(['checkout', '-q', '-b', 'feat/observacao-do-cliente'], join(L.proj, 'api'))
+          writeFileSync(join(L.proj, 'api', 'sobra.txt'), 'sobra\n')
+          L.g(['add', '.'], join(L.proj, 'api'))
+          L.g(['commit', '-q', '-m', 'sobra da rodada anterior'], join(L.proj, 'api'))
+          L.g(['checkout', '-q', 'homolog'], join(L.proj, 'api'))
+          const sem = await L.chamar('aprovar_plano', APROVAR)
+          ok('f2: sem trocar o nome, a conferência recusa antes do cartão e manda o campo `branch` de aprovar_plano (não iniciar_atividade)', sem.includes('feat/observacao-do-cliente') && sem.includes('campo `branch` de aprovar_plano') && !sem.includes('(iniciar_atividade)') && !L.perguntas.some((p) => p.tipo === 'gate-plano'), sem)
+          const comNovo = await L.chamar('aprovar_plano', { ...APROVAR, branch: 'feat/observacao-do-cliente-no-c7' })
+          ok('f2: aprovar_plano com `branch` novo confere o nome NOVO (a recusa não cita o antigo) e o cartão sai', !comNovo.includes('já existe neste clone') && L.perguntas.some((p) => p.tipo === 'gate-plano') && L.atividade().branchPedida === 'feat/observacao-do-cliente-no-c7', comNovo)
+        } finally {
+          L.limpar()
+        }
+      }
+
       // (g) a regra do item 4 chega ao executor e está na metodologia, com a mesma frase
       {
         const L = montar()

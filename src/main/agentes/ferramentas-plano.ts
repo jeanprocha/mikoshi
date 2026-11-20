@@ -460,7 +460,9 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       if (sujas) return erro(sujas)
       // Beco 4 (OS Campo, dois oks gastos): o resto da criação da branch (ambiente, nome, base) também falhava só depois do clique. Conferido aqui, sem efeito
       // colateral; a recusa diz a saída, e a rede fora do ar vira aviso no cartão, não bloqueio.
-      const daBranch = g.conferirBranchAntesDoPlano?.(opts, a)
+      // 20/11 (rodada 13): `a` foi lida ANTES da troca de nome acima (`obterAtiva()` relê o disco e devolve outro objeto a cada chamada), então a
+      // conferência recusava citando o nome ANTIGO da branch mesmo com `branch` novo no mesmo `aprovar_plano` — duas vezes, e um cartão a mais ao Jean.
+      const daBranch = g.conferirBranchAntesDoPlano?.(opts, atividades.obterAtiva() ?? a)
       if (daBranch && !daBranch.ok) return erro(`antes do ok: ${daBranch.mensagem}\n\nNada foi perguntado ao Jean.`)
       const avisoDaBranch = daBranch?.ok && daBranch.avisos.length ? `\n\n⚠ ${daBranch.avisos.join('\n⚠ ')}` : ''
       // 07/11 (REIN, aceite da 6.2): o Jean não aprova fase de ambiente com comando que a guarda barraria (definir_fases já recusa;

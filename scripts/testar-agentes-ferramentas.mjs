@@ -86,7 +86,7 @@ function bundlar(entrada, nome) {
 }
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase, correcaoDaDevolucaoDoMergeDisponivel } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase, correcaoDaDevolucaoDoMergeDisponivel, guardarSuiteEmCurso } = await import(pathToFileURL(BUNDLE).href)
 const estado = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
 const atividadesMod = await import(bundlar('src/main/atividades.ts', 'atividades'))
 const papeis = await import(bundlar('src/main/agentes/papeis.ts', 'papeis'))
@@ -1058,6 +1058,106 @@ try {
     ok('B3: "não faça o merge, conclua sem merge" NÃO é devolução (é o B4)', puro(comJean('Não faça o merge agora: conclua sem merge')) === null)
     ok('B3: comentário já atendido, sem devolução e atividade sem agentes: nada abre', puro(comJean('Ajuste o texto', { atendido: { em: 'x', como: 'feito' } })) === null && puro({ comentariosDoJean: [] }) === null && puro({ agente: 'arquiteta', conferenciaDoChat: { gate: 'gate-spec', em: 'x', pontos: 'p' } }) === null && puro({ ...comJean('Ajuste o texto'), agente: undefined }) === null)
     ok('B3: marca de uso: a segunda correção não abre', puro({ ...comJean('Ajuste o texto'), correcaoDaDevolucaoDoMerge: { em: 'x', origem: 'jean', pontos: 'p', fases: [7] } }) === null)
+  }
+
+  // 20/11 (rodada 13, defeito 1): a suíte do review que ainda corre é ESPERADA pelo acrescentar_fase, e a suíte vermelha depois da rodada abre UMA correção a mais.
+  // O estado do laboratório é restaurado no fim (como no B3).
+  {
+    const arquivoAtiv = join(L.pastaAtiva(), 'atividade.json')
+    const arquivoPlano = join(L.pastaAtiva(), 'plano.json')
+    const guardado = { ativ: readFileSync(arquivoAtiv, 'utf8'), plano: readFileSync(arquivoPlano, 'utf8') }
+    // O repositório do laboratório não declara comando de suíte; sem ele o portão não tem o que medir (`temSuite`). Declarado só durante o bloco.
+    const caminhoDosAmbientes = join(L.proj, '.IA', 'environment', 'ambientes.json')
+    const ambientesGuardados = readFileSync(caminhoDosAmbientes, 'utf8')
+    const comSuite = JSON.parse(ambientesGuardados)
+    for (const nome of Object.keys(comSuite)) comSuite[nome].comandosDeTeste = ['node testar.mjs']
+    writeFileSync(caminhoDosAmbientes, JSON.stringify(comSuite), 'utf8')
+    const iso = (minutos) => new Date(Date.now() + minutos * 60_000).toISOString()
+    const fase = (nome) => ({ nome, instrucao: 'Corrigir a lista de chaves do teste de caracterização; só ela.', teste: 'rodar `node testar.mjs`: sai 0', depende: [], atende: ['C3'], padroes: [PADRAO_DO_LAB] })
+    const motivo = 'a suíte inteira saiu vermelha: seis testes de caracterização com a chave nova (C1)'
+    const vermelha = (em) => ({ repositorio: '', em, comando: 'node testar.mjs', codigo: 1, ms: 5000, resumo: '1) Resource caracterização: chave nova fora da lista', vermelhos: ['Resource caracterização'], falharam: 1 })
+    const prepara = (mudar) => L.gravarAtividade((a) => {
+      a.suiteDoReview = { estado: 'nao-rodada', texto: 'não rodada (a plataforma mede)', em: iso(-60) }
+      const ultima = a.fases.at(-1)
+      ultima.concluidaEmIso = iso(-30)
+      ultima.arquivosTocados = ['src/feature6.js']
+      a.suitesMedidas = []
+      mudar?.(a)
+    })
+    const volta = () => { writeFileSync(arquivoAtiv, guardado.ativ, 'utf8'); writeFileSync(arquivoPlano, guardado.plano, 'utf8') }
+    try {
+      const n0 = L.ativ().fases.length
+      // (b) rodada gasta + medida vermelha da plataforma para a árvore atual: UMA fase a mais
+      prepara((a) => { a.suitesMedidas = [{ ...vermelha(iso(-10)) }] })
+      const curto = await L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste')], motivo: 'chaves do teste', origem: 'review' })
+      ok('rodada 13 (b): suíte vermelha depois da rodada: o motivo curto (menos de 30 caracteres) é recusado com o resumo da suíte', curto.erro && curto.texto.includes('30 caracteres') && curto.texto.includes('chave nova fora da lista') && L.ativ().fases.length === n0, curto.texto)
+      const duas = await L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste'), fase('Outra')], motivo, origem: 'review' })
+      ok('rodada 13 (b): duas fases de uma vez são recusadas (a exceção é UMA fase)', duas.erro && duas.texto.includes('UMA fase') && L.ativ().fases.length === n0, duas.texto)
+      const aceita = await L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste')], motivo, origem: 'review' })
+      ok('rodada 13 (b): a rodada já rodou + suíte vermelha: acrescenta UMA fase de correção (origem review)', !aceita.erro && L.ativ().fases.length === n0 + 1 && L.ativ().fases.at(-1).origem === 'review', aceita.texto)
+      ok('rodada 13 (b): ...a marca fica (fase, repositório, hora da medida), o motivo gravado cita a suíte vermelha, o final deixa de valer e o evento sai',
+        L.ativ().correcaoDaSuiteVermelha?.fases.join() === String(n0 + 1) && L.ativ().correcaoDaSuiteVermelha.repositorio === '' && !!L.ativ().correcaoDaSuiteVermelha.medidaEm && (L.arquivo('PLAN.md') ?? '').includes('suíte vermelha de o projeto') && !!L.ativ().reviewFinalInvalidado && L.eventos.some((e) => e.event === 'correcao-da-suite-vermelha'), JSON.stringify(L.ativ().correcaoDaSuiteVermelha))
+      ok('rodada 13 (b): ...a resposta diz que é a ÚNICA, manda conferir_correcao e medir a suíte de novo', aceita.texto.includes('ÚNICA correção extra') && aceita.texto.includes(`conferir_correcao (fases: [${n0 + 1}])`), aceita.texto)
+      const segunda = await L.chamarCompleto('acrescentar_fase', { fases: [fase('Outra correção')], motivo, origem: 'review' })
+      ok('rodada 13 (b): a segunda tentativa é recusada e diz que a correção extra da suíte já foi usada', segunda.erro && segunda.texto.includes('que a suíte vermelha abre também já foi usada') && L.ativ().fases.length === n0 + 1, segunda.texto)
+
+      // (d) perguntar_ao_jean com a rodada e a exceção da suíte gastas: a correção é recusada, o aceite do vermelho passa (as três opções da rodada 13)
+      const opcoes = [
+        { rotulo: 'Devolver o merge p/ corrigir', porque: 'Você devolve o cartão do merge pedindo para atualizar as listas de chaves. Aí eu abro uma fase só para isso, e a suíte é medida de novo.' },
+        { rotulo: 'Aceitar vermelho e seguir', porque: 'Faz o merge com 6 vermelhos só em teste. O comportamento da Api foi provado pela QA. A p-5 corrige as listas logo depois, e até lá a homolog fica com a suíte vermelha.' },
+        { rotulo: 'Devolver ao techlead', porque: 'Você reabre a atividade com o techlead pela plataforma. Ele acrescenta a fase com origem techlead só nas listas de teste, e a suíte é medida de novo.' }
+      ]
+      const pergunta = 'A suíte saiu vermelha depois da correção: o que fazemos com os 6 testes?'
+      const p1 = await L.chamarCompleto('perguntar_ao_jean', { pergunta, opcoes: [opcoes[0], opcoes[1]] })
+      ok('rodada 13 (d): sem correção disponível, "Devolver o merge p/ corrigir" é recusada com a saída real', p1.erro && p1.texto.includes('Devolver o merge p/ corrigir') && p1.texto.includes('não existe') && p1.texto.includes('já foi usada'), p1.texto)
+      const p3 = await L.chamarCompleto('perguntar_ao_jean', { pergunta, opcoes: [opcoes[2], opcoes[1]] })
+      ok('rodada 13 (d): sem correção disponível, "Devolver ao techlead" é recusada', p3.erro && p3.texto.includes('Devolver ao techlead'), p3.texto)
+      const p2 = await L.chamarCompleto('perguntar_ao_jean', { pergunta, opcoes: [opcoes[1], { rotulo: 'Concluir sem merge', porque: 'A branch fica e o Jean decide depois.' }] })
+      ok('rodada 13 (d): "Aceitar vermelho e seguir" e "Concluir sem merge" passam (o porquê falar em "corrige" não os torna opção de correção)', !p2.erro, p2.texto)
+      volta()
+
+      // (d) com a exceção da suíte ainda disponível, a opção de corrigir passa (a ferramenta a aceita)
+      prepara((a) => { a.suitesMedidas = [{ ...vermelha(iso(-10)) }] })
+      const pDisponivel = await L.chamarCompleto('perguntar_ao_jean', { pergunta: 'A suíte saiu vermelha depois da rodada: abro a correção extra?', opcoes: [opcoes[0], opcoes[1]] })
+      ok('rodada 13 (d): com a exceção da suíte disponível a opção de corrigir NÃO é recusada por "não existe"', !pDisponivel.erro, pDisponivel.texto)
+      volta()
+
+      // (a) prevenção: o acrescentar_fase espera a suíte que ainda corre. Rodada AINDA disponível (a fase 6 passa a ser da triagem): o vermelho é mostrado uma vez.
+      const slug = L.ativ().slug
+      const emitidos = L.eventos.length
+      prepara((a) => { delete a.conferenciaDaCorrecao; a.fases.at(-1).origem = 'triagem' })
+      let terminar
+      guardarSuiteEmCurso(slug, '', new Promise((resolve) => { terminar = resolve }))
+      const t0 = Date.now()
+      const espera = L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste')], motivo, origem: 'review' })
+      await new Promise((r) => setTimeout(r, 250))
+      const aindaPendente = await Promise.race([espera.then(() => false), new Promise((r) => setTimeout(() => r(true), 50))])
+      ok('rodada 13 (a): enquanto a suíte do review corre, acrescentar_fase espera (não responde nem grava)', aindaPendente === true && L.ativ().fases.length === n0)
+      L.gravarAtividade((a) => { a.suitesMedidas = [vermelha(new Date(t0 + 100).toISOString())] })
+      terminar()
+      const primeira = await espera
+      ok('rodada 13 (a): suíte vermelha ao terminar + rodada disponível: recusa UMA vez, sem gravar fase, com o rabo da saída e a instrução',
+        primeira.erro && primeira.texto.includes('terminou VERMELHA') && primeira.texto.includes('chave nova fora da lista') && primeira.texto.includes('inclua nela a correção') && primeira.texto.includes('já existia antes da atividade') && L.ativ().fases.length === n0, primeira.texto)
+      ok('rodada 13 (a): ...o vermelho mostrado fica gravado (repositório + hora da medida) e o evento diz quanto esperou e o código',
+        L.ativ().suiteVermelhaMostradaNaCorrecao?.length === 1 && L.eventos.slice(emitidos).some((e) => e.event === 'suite-esperada-antes-da-correcao' && e.codigo === 1 && e.ms >= 200 && e.repositorio === ''), JSON.stringify(L.eventos.slice(emitidos).filter((e) => e.event === 'suite-esperada-antes-da-correcao')))
+      const segundaChamada = await L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste')], motivo, origem: 'review' })
+      ok('rodada 13 (a): a segunda chamada passa, sem esperar nem recusar de novo', !segundaChamada.erro && L.ativ().fases.length === n0 + 1, segundaChamada.texto)
+      volta()
+      // suíte que termina VERDE: segue como hoje
+      prepara((a) => { delete a.conferenciaDaCorrecao; a.fases.at(-1).origem = 'triagem' })
+      let terminarVerde
+      guardarSuiteEmCurso(slug, '', new Promise((resolve) => { terminarVerde = resolve }))
+      const t1 = Date.now()
+      const verde = L.chamarCompleto('acrescentar_fase', { fases: [fase('Chaves do teste')], motivo, origem: 'review' })
+      await new Promise((r) => setTimeout(r, 100))
+      L.gravarAtividade((a) => { a.suitesMedidas = [{ ...vermelha(new Date(t1 + 50).toISOString()), codigo: 0, resumo: 'ok', vermelhos: [], falharam: 0 }] })
+      terminarVerde()
+      const rVerde = await verde
+      ok('rodada 13 (a): suíte verde ao terminar: a correção segue como hoje', !rVerde.erro && L.ativ().fases.length === n0 + 1, rVerde.texto)
+    } finally {
+      volta()
+      writeFileSync(caminhoDosAmbientes, ambientesGuardados, 'utf8')
+    }
   }
 
   // Os casos puros do defeito: o que conta como "mudou desde o último final".

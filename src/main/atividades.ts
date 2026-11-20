@@ -1256,6 +1256,16 @@ export type Atividade = {
    * correção do review já ter rodado. O marcador impede a segunda: uma por atividade.
    */
   correcaoDaDevolucaoDoMerge?: { em: string; origem: 'chat' | 'jean'; pontos: string; fases: number[] }
+  /**
+   * 20/11 (rodada 13): a UMA correção a mais que a suíte medida pela plataforma, vermelha depois de a rodada do review ter sido gasta, abre
+   * (`correcaoDaSuiteVermelhaDisponivel`). Uma por atividade; `medidaEm` é a hora da medida vermelha que a motivou.
+   */
+  correcaoDaSuiteVermelha?: { em: string; fases: number[]; repositorio: string; medidaEm: string }
+  /**
+   * 20/11 (rodada 13): o vermelho da suíte que rodava em paralelo ao review e terminou DURANTE a espera do `acrescentar_fase` já foi mostrado à Arquiteta
+   * (a ferramenta recusa uma vez, sem gravar fase). Por repositório + hora da medida: a segunda chamada passa sem recusar de novo.
+   */
+  suiteVermelhaMostradaNaCorrecao?: Array<{ repositorio: string; medidaEm: string; em: string }>
   /** 10/11: a hora em que o cartão de merge foi segurado UMA vez por contrato novo sem base da verdade (`contratoNovoNoDiff`). */
   contratoSemDocumentoAvisadoEm?: string
   /**
@@ -3945,6 +3955,22 @@ export class AtividadeService {
     const a = this.obterAtiva()
     if (!a) return
     a.correcaoDaDevolucaoDoMerge = { em: new Date().toISOString(), origem, pontos: pontos.slice(0, 1500), fases }
+    this.salvar(a)
+  }
+
+  /** 20/11 (rodada 13): a correção única da suíte vermelha foi usada (ver `Atividade.correcaoDaSuiteVermelha`). */
+  registrarCorrecaoDaSuiteVermelha(repositorio: string, medidaEm: string, fases: number[]): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.correcaoDaSuiteVermelha = { em: new Date().toISOString(), fases, repositorio, medidaEm }
+    this.salvar(a)
+  }
+
+  /** 20/11 (rodada 13): o vermelho da suíte esperada pelo `acrescentar_fase` foi mostrado (ver `Atividade.suiteVermelhaMostradaNaCorrecao`). */
+  registrarSuiteVermelhaMostradaNaCorrecao(repositorio: string, medidaEm: string): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.suiteVermelhaMostradaNaCorrecao = [...(a.suiteVermelhaMostradaNaCorrecao ?? []), { repositorio, medidaEm, em: new Date().toISOString() }]
     this.salvar(a)
   }
 

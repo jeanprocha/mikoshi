@@ -296,7 +296,7 @@ console.log('\n(C3) o review não fica parado esperando a suíte')
   // A fiação do handler e do ponto de entrega.
   const fonte = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
   ok('C3.9: a fiação: o handler de revisar_mudanca não espera mais a suíte (nenhum await Promise.all(suitesInteiras)) e anuncia a que ainda roda', !/await Promise\.all\(suitesInteiras\)/.test(fonte) && fonte.includes('s.anunciada = true') && fonte.includes('notaDasSuitesInteiras(medidasInteiras, aindaRodando)'))
-  ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(a\.slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(a\.slug\) \?\? \[\]\), fim\]\)/.test(fonte))
+  ok('C3.10: a fiação: `entregar` (saída de toda ferramenta da Arquiteta) anexa os avisos da suíte; o merge e o consolidar esperam a que ainda roda', /AVISOS_DA_SUITE\.get\(slugDosAvisos\)/.test(fonte) && /await esperarSuitesEmSegundoPlano\(a\.slug\)/.test(fonte) && /guardarSuiteEmCurso\(a\.slug, nome, fim\)/.test(fonte) && /SUITES_ADIANTADAS\.set\(slug, \[\.\.\.\(SUITES_ADIANTADAS\.get\(slug\) \?\? \[\]\), fim\]\)/.test(fonte))
   const descricoes = readFileSync('src/main/agentes/descricoes.ts', 'utf8')
   ok('C3.11: a descrição de revisar_mudanca e o pedido ao revisor não prometem mais a suíte junto do veredito', descricoes.includes('SUÍTE INTEIRA EM SEGUNDO PLANO') && /devolve quando o REVISOR termina/.test(descricoes) && !readFileSync('src/main/agentes/ferramentas-fechamento.ts', 'utf8').includes('entra no veredito quando ela terminar'))
 }

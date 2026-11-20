@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 13:46
+Arquiteta: antes de aceitar a fase de correção do review, `acrescentar_fase` espera a suíte que ainda corre e, se ela sair vermelha, mostra o vermelho uma vez para você incluir na mesma rodada. Gasta a rodada, suíte vermelha medida pela plataforma abre UMA fase a mais no repositório dela; o `concluir_atividade` diz a chamada exata. `aprovar_plano` com `branch` novo confere o nome novo. Rodada de teste: a branch pedida ganha `-teste-N`.
+
 ## 2026-11-20 13:32
 Documentador de fundo: suas notas em `para_documentar` chegam a ele como fato já medido. Ele não reabre o código para reconferir; só procura na base onde o item entra e grava. A plataforma limita as leituras dele fora de `docs/.IA` (8 antes da primeira escrita, mais 3 por escrita). Escreva cada nota com arquivo e linha e com o fato inteiro: nota vaga não vira item.
 

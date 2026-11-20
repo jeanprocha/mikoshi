@@ -3108,11 +3108,16 @@ export function branchPedidaQueJaExiste(pasta: string, branch: string, refDaBase
 }
 
 /** A recusa para a branch que tem commit só no clone: a plataforma não o tira da branch por conta própria. */
-function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos: number): string {
+function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos: number, antesDoOk = false): string {
+  // 20/11 (rodada 13): antes do ok do plano a atividade ainda não tem branch e a saída que funciona é o campo `branch` do próprio `aprovar_plano`
+  // (renomeia sem cancelar); mandar abrir outra atividade com `iniciar_atividade` custou um cartão a mais. Depois do ok o texto de sempre vale.
+  const saida = antesDoOk
+    ? 'ou a atividade usa outro nome de branch: chame aprovar_plano de novo passando outro nome no campo `branch` de aprovar_plano (ele renomeia sem cancelar a atividade).'
+    : 'ou a atividade usa outro nome de branch (iniciar_atividade).'
   return (
     `${onde}: a branch \`${branch}\` já existe neste clone com ${quantos} commit(s) que não estão na base nem no remoto. ` +
     'Criar a branch da atividade por cima os tiraria dela, e a plataforma não faz isso sozinha. Nenhum repositório trocou de branch. ' +
-    'Diga ao Jean: ou ele publica (ou descarta) esses commits, ou a atividade usa outro nome de branch (iniciar_atividade).'
+    `Diga ao Jean: ou ele publica (ou descarta) esses commits, ${saida}`
   )
 }
 
@@ -3121,9 +3126,9 @@ function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos:
  * (antes do cartão), para as duas nunca divergirem. Rodada 12 (20/11): o cartão saiu, o Jean aprovou, e só então veio a recusa — um ok gasto. `null` = pode criar.
  * O único efeito é o `fetch` daquela ref para o remote-tracking (o mesmo que a criação faz); nada troca de branch.
  */
-export function recusaDaBranchExistenteComCommitSoNoClone(onde: string, pasta: string, branch: string, base: string): string | null {
+export function recusaDaBranchExistenteComCommitSoNoClone(onde: string, pasta: string, branch: string, base: string, antesDoOk = false): string | null {
   const existente = branchPedidaQueJaExiste(pasta, branch, `origin/${base}`)
-  return existente.soNoClone > 0 ? recusaDaBranchComCommitSoNoClone(onde, branch, existente.soNoClone) : null
+  return existente.soNoClone > 0 ? recusaDaBranchComCommitSoNoClone(onde, branch, existente.soNoClone, antesDoOk) : null
 }
 
 /** A branch já está em uso por OUTRO worktree deste clone? O `checkout -B` da criação falharia depois do ok; `git worktree list` só lê. */
@@ -3346,10 +3351,10 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
       const p = conferirBase(repo.pasta, repo.nome, base)
       if (p) return { ok: false, mensagem: p }
       // Mesma regra da criação (rodada 12): a branch pedida já existe neste clone com commit só nele (a criação confere contra a mesma origem, `base`).
-      const soNoClone = recusaDaBranchExistenteComCommitSoNoClone(repo.nome, repo.pasta, branch, base)
+      const soNoClone = recusaDaBranchExistenteComCommitSoNoClone(repo.nome, repo.pasta, branch, base, true)
       if (soNoClone) return { ok: false, mensagem: soNoClone }
       const emUso = branchEmOutroWorktree(repo.pasta, branch)
-      if (emUso) return { ok: false, mensagem: `${repo.nome}: a branch \`${branch}\` já está em uso por outro worktree (${emUso}): o checkout da atividade falharia depois do ok. Use outro nome de branch (iniciar_atividade) ou libere aquele worktree.` }
+      if (emUso) return { ok: false, mensagem: `${repo.nome}: a branch \`${branch}\` já está em uso por outro worktree (${emUso}): o checkout da atividade falharia depois do ok. Passe outro nome no campo \`branch\` de aprovar_plano (renomeia sem cancelar a atividade) ou libere aquele worktree.` }
     }
     return { ok: true, avisos }
   }
@@ -3388,10 +3393,10 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
   const p = conferirBase(opts.projeto.pasta, opts.projeto.apelido, amb.branchBase)
   if (p) return { ok: false, mensagem: p }
   // Mesma regra da criação (rodada 12): o nome pedido já existe no clone com commit só nele.
-  const soNoClone = recusaDaBranchExistenteComCommitSoNoClone('o projeto', opts.projeto.pasta, branch, amb.branchBase)
+  const soNoClone = recusaDaBranchExistenteComCommitSoNoClone('o projeto', opts.projeto.pasta, branch, amb.branchBase, true)
   if (soNoClone) return { ok: false, mensagem: soNoClone }
   const emUso = branchEmOutroWorktree(opts.projeto.pasta, branch)
-  if (emUso) return { ok: false, mensagem: `a branch \`${branch}\` já está em uso por outro worktree deste clone (${emUso}): o checkout da atividade falharia depois do ok. Use outro nome de branch (iniciar_atividade) ou libere aquele worktree.` }
+  if (emUso) return { ok: false, mensagem: `a branch \`${branch}\` já está em uso por outro worktree deste clone (${emUso}): o checkout da atividade falharia depois do ok. Passe outro nome no campo \`branch\` de aprovar_plano (renomeia sem cancelar a atividade) ou libere aquele worktree.` }
   // Ambiente herdado (deploy autônomo, sem `ambiente` na atividade): `arvoresSujasAntesDoPlano` só olha quando a atividade declarou ambiente, e a criação recusa árvore suja.
   if (!a.ambiente) {
     const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
@@ -3432,6 +3437,20 @@ function normalizarRefRemota(ref: string): string {
 /** Nome de ref aceitável para `git fetch`: sem opção (`-x`), sem `..`, sem `//`, sem espaço nem caractere de shell. */
 function refRemotaValida(ref: string): boolean {
   return /^[A-Za-z0-9][A-Za-z0-9._/+-]{0,199}$/.test(ref) && !ref.includes('..') && !ref.includes('//') && !/[/.]$/.test(ref) && !ref.endsWith('.lock')
+}
+
+/**
+ * 20/11 (rodada 13, defeito 3): na rodada de teste as fases commitam numa branch LOCAL dos clones e nada é publicado, e a PO abre com o nome que o pedido de
+ * referência pede (`feat/observacao-do-cliente`). A rodada seguinte esbarrava na branch local que a anterior deixou (recusa + cartão, nas rodadas 12 e 13).
+ * Só na rodada de teste, a branch pedida ganha o sufixo `-teste-N` (o mesmo N do slug, `marcarTeste`); se o nome com sufixo também já existir com commit só no
+ * clone, vale a recusa normal. Atividade de verdade não muda em nada. Idempotente: nome que já termina no sufixo não ganha outro. Pura; exportada para o lab.
+ */
+export function branchDaRodadaDeTeste(opts: Pick<OpcoesArquiteta, 'teste'>, branch: string | undefined): { branch: string | undefined; nota: string } {
+  if (!opts.teste || branch === undefined) return { branch, nota: '' }
+  const sufixo = `-teste-${opts.teste.rodada}`
+  const limpa = branch.trim()
+  if (limpa.endsWith(sufixo)) return { branch: limpa, nota: '' }
+  return { branch: `${limpa}${sufixo}`, nota: `\n\nBranch da rodada de teste: o nome pedido \`${limpa}\` ganhou o sufixo da rodada e a branch da atividade é \`${limpa}${sufixo}\` (a rodada anterior pode ter deixado a branch local com o nome sem sufixo).` }
 }
 
 /** Beco 7: o ponto fixo da rodada de teste ("Repo <sha curto>, …"), ou null quando a sessão não é de teste ou a referência não traz `inicio`. */
@@ -7962,6 +7981,110 @@ export function correcaoDaDevolucaoDoMergeDisponivel(
 }
 
 /**
+ * A opção de `perguntar_ao_jean` oferece uma fase de CORREÇÃO DE CÓDIGO (que `acrescentar_fase` recusa depois da rodada)? Pelo RÓTULO primeiro: "Devolver o merge p/ corrigir"
+ * e "Devolver ao techlead" são correção; "Aceitar vermelho e seguir", "Concluir sem merge", "Parar" e "Deixar como pendência" não são, ainda que o porquê diga que algo
+ * "corrige depois" (20/11, rodada 13: o porquê de "Aceitar vermelho e seguir" falava de uma p-5 que corrige as listas, e a opção legítima foi recusada). Rótulo neutro cai
+ * no que valia antes: o rótulo+porquê com a palavra de correção, salvo a opção de MEDIÇÃO (só roda a suíte) e a de pendência. Pura. Exportada para o lab.
+ */
+export function opcaoOferecidaCorrecaoDeCodigo(o: { rotulo: string; porque: string }): boolean {
+  const rotulo = o.rotulo
+  if (/corrig|nova fase|acrescent|devolv|reabr|mais uma fase|nesta atividade/i.test(rotulo)) return true
+  if (/aceit|conclu|encerr|\bpar(?:ar|e)\b|deix|pend[êe]ncia|dispens|descart|ignor|segu|manter|medi[çc][ãa]o|\bmedir\b/i.test(rotulo)) return false
+  const ehDeMedicao = /medi[çc][ãa]o|\bmedir\b|rodar a su[íi]te|s[óo] (?:a )?su[íi]te|pend[êe]ncia/i.test(`${o.rotulo} ${o.porque}`)
+  return /corrig|nova fase|acrescent|nesta atividade|mais uma fase/i.test(`${o.rotulo} ${o.porque}`) && !ehDeMedicao
+}
+
+/**
+ * A rodada de correção do review já rodou? (PENDENCIAS-V3 1.2, decisão AD, 28/10) A MESMA conta serve a `acrescentar_fase`, à pergunta ao Jean e ao portão da
+ * suíte no fechamento, para a pergunta não oferecer o que a regra recusa. A fase de MEDIÇÃO (origem review, sem código) não é a rodada: ela só mede.
+ * 17/11 (Laboratório): a fase de review acrescentada ANTES de o review final rodar (`anteriorAoReview`) também não é a rodada de correção. Pura. Exportada para o lab.
+ */
+export function rodadaDeCorrecaoDoReviewGasta(a: Atividade | null | undefined): boolean {
+  return a?.agente
+    ? !!a.conferenciaDaCorrecao || a.fases.some((f) => f.origem === 'review' && !f.anteriorAoReview && f.estado === 'ok' && !f.documentacao && !f.so_comentario && !f.medicao)
+    : (a?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)
+}
+
+type MedidaDaSuite = NonNullable<Atividade['suitesMedidas']>[number]
+export type SuiteVermelhaDaCorrecao = { repositorio: string; medidaEm: string; comando: string; resumo: string }
+
+/**
+ * 20/11 (rodada 13): a medida de suíte VERMELHA que o portão da conclusão usaria agora, para a árvore atual (a mesma conta do portão: o repositório está em
+ * `reposComSuiteVelha.faltam` e `suiteJaMedida` devolve uma medida com veredito, vermelha, que o Jean não aceitou e que não é "vermelho já conhecido").
+ * `jaConhecida` tira os vermelhos que o Jean já aceitou antes neste repositório (o portão não os transforma em cartão). Pura. Exportada para o lab.
+ */
+export function suiteVermelhaDoPortao(
+  a: Pick<Atividade, 'fases' | 'suiteDoReview' | 'suitesMedidas'>,
+  temSuite: (repositorio: string | undefined) => boolean,
+  jaConhecida?: (medida: MedidaDaSuite, repositorio: string) => boolean
+): SuiteVermelhaDaCorrecao | null {
+  const v = reposComSuiteVelha(a, temSuite)
+  for (const nome of v.faltam) {
+    const m = suiteJaMedida(a, nome, v.ultimas[nome] ?? '')
+    if (!m || m.codigo === 0 || m.semVeredito || m.aceitaPeloJean) continue
+    if (jaConhecida?.(m, nome)) continue
+    return { repositorio: nome, medidaEm: m.em, comando: m.comando, resumo: m.resumo }
+  }
+  return null
+}
+
+/**
+ * 20/11 (rodada 13, defeito 1, saída): a UMA correção a mais que a suíte vermelha abre. O resultado da suíte (a inteira, ~342 s) só chegou DEPOIS de a única
+ * rodada de correção do review ter sido gasta, e o portão da conclusão mandava abrir uma fase que a regra da rodada única recusava: 7 cartões ao Jean em
+ * 5 minutos, todos sem saída. No molde de `correcaoDaDevolucaoDoMergeDisponivel`: atividade com agentes, rodada gasta, exceção ainda não usada
+ * (`correcaoDaSuiteVermelha` é a marca: uma por atividade) e uma medida vermelha que o portão usaria. Pura. Exportada para o lab.
+ */
+export function correcaoDaSuiteVermelhaDisponivel(
+  a: Atividade | null | undefined,
+  temSuite: (repositorio: string | undefined) => boolean,
+  jaConhecida?: (medida: MedidaDaSuite, repositorio: string) => boolean
+): SuiteVermelhaDaCorrecao | null {
+  if (!a?.agente || a.correcaoDaSuiteVermelha || !rodadaDeCorrecaoDoReviewGasta(a)) return null
+  return suiteVermelhaDoPortao(a, temSuite, jaConhecida)
+}
+
+/**
+ * Os estados do texto do portão da conclusão com a suíte vermelha (e da recusa do `acrescentar_fase`): a rodada do review ainda existe; só a exceção
+ * da suíte (ou a da devolução do merge) existe; não existe mais nenhuma. O texto tem de dizer a verdade em cada um — dizer "falha nova é correção" no
+ * último foi o que levou a Arquiteta a perguntar três vezes ao Jean por uma saída que não existia.
+ */
+export function estadoDaCorrecaoDaSuite(a: Atividade): 'rodada' | 'excecao-da-suite' | 'devolucao' | 'esgotada' {
+  if (!rodadaDeCorrecaoDoReviewGasta(a)) return 'rodada'
+  if (a.agente && correcaoDaDevolucaoDoMergeDisponivel(a)) return 'devolucao'
+  if (a.agente && !a.correcaoDaSuiteVermelha) return 'excecao-da-suite'
+  return 'esgotada'
+}
+
+export function orientacaoDaSuiteVermelhaNoPortao(a: Atividade, nome: string): string {
+  const estado = estadoDaCorrecaoDaSuite(a)
+  if (estado === 'rodada') {
+    return 'Compare com a linha de base do review. Falha nova é correção (acrescentar_fase). Falha que já existia vai ao Jean (perguntar_ao_jean); com o ok dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele — a plataforma confere a resposta e não roda a suíte de novo. Não acrescente fase de medição para isso. A atividade continua aberta.'
+  }
+  const jean =
+    'Falha que já existia antes da atividade não se corrige aqui: pergunte ao Jean (perguntar_ao_jean) e, com o ok dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele. Não acrescente fase de medição para isso.'
+  if (estado === 'excecao-da-suite') {
+    return (
+      `A rodada de correção do review já foi gasta, mas a plataforma aceita UMA correção a mais por causa desta medida: chame acrescentar_fase com origem "review", UMA fase no repositório ${nome ? `\`${nome}\`` : 'do projeto'} e "motivo" (30 caracteres ou mais) citando os testes vermelhos acima. ` +
+      `Depois da fase o techlead entrega, você confere com conferir_correcao e a plataforma mede a suíte de novo. ${jean} A atividade continua aberta.`
+    )
+  }
+  if (estado === 'devolucao') {
+    return `A rodada de correção do review já foi gasta, mas o cartão de merge devolvido abre UMA correção: acrescentar_fase com origem "review", uma fase só, citando também estes testes vermelhos no "motivo". ${jean} A atividade continua aberta.`
+  }
+  const usada = a.correcaoDaSuiteVermelha
+  return (
+    `Não há mais correção nesta atividade: a rodada do review e ${usada ? `a correção extra da suíte vermelha (fase ${usada.fases.join(', ')}, ${usada.em.slice(11, 16)} UTC; uma por atividade)` : 'as exceções'} já foram usadas, e acrescentar_fase recusa. ` +
+    'As saídas reais: registrar a pendência com [bloqueia] (registrar_pendencias) e perguntar ao Jean (perguntar_ao_jean) entre concluir sem merge (a branch fica) ou aceitar o vermelho; se ele aceitar, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele. Não ofereça "corrigir agora". A atividade continua aberta.'
+  )
+}
+
+/** Os vermelhos que o Jean já aceitou antes neste repositório, em arquivo que a atividade não tocou: não viram cartão (o mesmo critério do portão). */
+function vermelhoJaConhecidoDaAtividade(atividades: Pick<AtividadeService, 'obterAtiva' | 'vermelhosJaAceitos'>, medida: MedidaDaSuite, nome: string): boolean {
+  const tocados = (atividades.obterAtiva()?.fases ?? []).filter((f) => (f.repositorio ?? '') === nome).flatMap((f) => f.arquivosTocados ?? [])
+  return !!vermelhosJaConhecidos(medida, atividades.vermelhosJaAceitos(nome), tocados)
+}
+
+/**
  * O pedido de "sem merge" do Jean NESTA atividade, pelo que ele escreveu POR ÚLTIMO sobre merge: entre os comentários (`comentariosDoJean`, que
  * já incluem o que ele escreve ao responder `perguntar_ao_jean`) e as respostas a perguntas (`perguntasRespondidas`, resumidas) que falam de
  * merge ("merge", "mergeie", "mergear"), vale o mais novo — e só se ELE pede para não fazer. "Não faça o merge" seguido de "pode fazer o merge
@@ -8171,6 +8294,79 @@ export const avisosPendentesDaSuite = (slug: string): string[] => [...(AVISOS_DA
 const SUITES_ADIANTADAS = new Map<string, Promise<void>[]>()
 
 /**
+ * 20/11 (rodada 13): as mesmas suítes, com o repositório, a hora de início e se já terminaram — para o `acrescentar_fase` do review saber se alguma ainda
+ * corre (e esperar por ela) sem iniciar medida nenhuma. `SUITES_ADIANTADAS` só guarda promessas; promessa resolvida não diz "terminou".
+ */
+type SuiteEmCurso = { repositorio: string; comecouEm: number; terminou: boolean; fim: Promise<void> }
+const SUITES_EM_CURSO = new Map<string, SuiteEmCurso[]>()
+
+/** Registra uma suíte que roda em segundo plano nas duas listas (a de espera do merge e a de "em curso" da correção). Exportada para o lab. */
+export function guardarSuiteEmCurso(slug: string, repositorio: string, fim: Promise<void>, comecouEm = Date.now()): void {
+  const entrada: SuiteEmCurso = { repositorio, comecouEm, terminou: false, fim }
+  fim.then(
+    () => {
+      entrada.terminou = true
+    },
+    () => {
+      entrada.terminou = true
+    }
+  )
+  SUITES_EM_CURSO.set(slug, [...(SUITES_EM_CURSO.get(slug) ?? []), entrada])
+  SUITES_ADIANTADAS.set(slug, [...(SUITES_ADIANTADAS.get(slug) ?? []), fim])
+}
+
+/** Folga sobre o teto da suíte: a que espera na fila (`SUITE_DA_ARVORE` roda uma por vez) começa depois da hora em que foi guardada. */
+const FOLGA_DA_ESPERA_DA_SUITE_MS = 60_000
+
+/**
+ * 20/11 (rodada 13, defeito 1, prevenção): espera a suíte que JÁ corre para esta atividade (a que começou em paralelo ao review, ou a adiantada na QA) terminar,
+ * antes de a correção do review ser aceita. Não inicia medida nova. O teto é o da própria suíte (`TEMPO_DA_SUITE_NO_FECHAMENTO_MS`, contado do início da
+ * mais antiga, mais uma folga): a ferramenta não fica presa para sempre; estourado o teto, `estourou: true` e a correção segue como hoje.
+ * `null` = nada corre. `tetoMs` só existe para o teste.
+ */
+export async function esperarSuitesEmCursoAntesDaCorrecao(
+  slug: string,
+  tetoMs: number = TEMPO_DA_SUITE_NO_FECHAMENTO_MS + FOLGA_DA_ESPERA_DA_SUITE_MS
+): Promise<{ entradas: Array<{ repositorio: string; comecouEm: number }>; ms: number; estourou: boolean } | null> {
+  const emCurso = (SUITES_EM_CURSO.get(slug) ?? []).filter((e) => !e.terminou)
+  if (!emCurso.length) return null
+  const inicio = Date.now()
+  const falta = Math.max(0, Math.min(...emCurso.map((e) => e.comecouEm)) + tetoMs - inicio)
+  let relogio: ReturnType<typeof setTimeout> | undefined
+  const estourou = await Promise.race([
+    Promise.all(emCurso.map((e) => e.fim)).then(() => false),
+    new Promise<boolean>((resolve) => {
+      relogio = setTimeout(() => resolve(true), falta)
+    })
+  ])
+  if (relogio) clearTimeout(relogio)
+  return { entradas: emCurso.map((e) => ({ repositorio: e.repositorio, comecouEm: e.comecouEm })), ms: Date.now() - inicio, estourou }
+}
+
+/**
+ * O que a suíte esperada deixou: por repositório, a medida gravada depois do início dela (ou `null`: cancelada, cortada sem medida, estourou a espera).
+ * `vermelhas` são as de veredito vermelho que o Jean não aceitou, não são "vermelhos já conhecidos" e ainda não foram mostradas à Arquiteta. Pura. Exportada para o lab.
+ */
+export function resultadoDaSuiteEsperada(
+  a: Pick<Atividade, 'suitesMedidas' | 'suiteVermelhaMostradaNaCorrecao'>,
+  entradas: ReadonlyArray<{ repositorio: string; comecouEm: number }>,
+  jaConhecida?: (medida: MedidaDaSuite, repositorio: string) => boolean
+): { porRepositorio: Array<{ repositorio: string; medida: MedidaDaSuite | null }>; vermelhas: Array<{ repositorio: string; medida: MedidaDaSuite }> } {
+  const porRepositorio = [...new Set(entradas.map((e) => e.repositorio))].map((repositorio) => {
+    const desde = Math.min(...entradas.filter((e) => e.repositorio === repositorio).map((e) => e.comecouEm)) - 5_000
+    const medida = (a.suitesMedidas ?? []).filter((m) => m.repositorio === repositorio && Date.parse(m.em) >= desde).slice(-1)[0] ?? null
+    return { repositorio, medida }
+  })
+  const vermelhas = porRepositorio.flatMap(({ repositorio, medida }) => {
+    if (!medida || medida.codigo === 0 || medida.semVeredito || medida.aceitaPeloJean) return []
+    if ((a.suiteVermelhaMostradaNaCorrecao ?? []).some((x) => x.repositorio === repositorio && x.medidaEm === medida.em)) return []
+    if (jaConhecida?.(medida, repositorio)) return []
+    return [{ repositorio, medida }]
+  })
+  return { porRepositorio, vermelhas }
+}
+
+/**
  * 16/11 (C3, decisão do Jean): o aviso "a suíte terminou: verde / vermelhos X" da suíte que o review final deixou rodando em segundo plano, por atividade.
  * `entregar` (o ponto único de saída de toda ferramenta da Arquiteta) o anexa ao retorno da próxima chamada e esvazia a lista.
  */
@@ -8218,7 +8414,7 @@ function adiantarSuitesVelhas(opts: OpcoesArquiteta, atividades: AtividadeServic
         opts.emitir({ event: 'suite-medida', repositorio: nome, comando, codigo, ms, adiantadaNaQa: true, ...campoDaCarga(), ...(cortadaNoTeto ? { semVeredito: true, tetoMin: Math.round(TEMPO_DA_SUITE_NO_FECHAMENTO_MS / 60_000) } : {}), ...(compartilhada ? { compartilhada: true } : {}), ...(repetidaPorTempoEsgotado ? { repetidaPorTempoEsgotado } : {}) })
       })
       .catch(() => undefined)
-    SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), p])
+    guardarSuiteEmCurso(a.slug, nome, p)
   }
 }
 
@@ -8290,7 +8486,7 @@ export function iniciarSuitesInteiras(
         if (suite.anunciada) AVISOS_DA_SUITE.set(a.slug, [...(AVISOS_DA_SUITE.get(a.slug) ?? []), avisoDaSuiteQueTerminou(medida)])
       })
       .catch(() => undefined)
-    SUITES_ADIANTADAS.set(a.slug, [...(SUITES_ADIANTADAS.get(a.slug) ?? []), fim])
+    guardarSuiteEmCurso(a.slug, nome, fim)
     return suite
   })
 }
@@ -8451,6 +8647,7 @@ async function mergeComOkDoJean(
   if (adiantadas?.length) {
     await Promise.all(adiantadas)
     SUITES_ADIANTADAS.delete(a.slug)
+    SUITES_EM_CURSO.delete(a.slug)
   }
   // (C3) A suíte que o review final deixou em segundo plano entra na mesma lista: é esperada aqui, e o que mudou depois dela é medido de novo logo abaixo.
   // 08/11 (6.4 da REIN): a suíte que envelheceu depois do review é medida AQUI, pela plataforma — antes era a fase de medição (uma perna
@@ -8502,7 +8699,8 @@ async function mergeComOkDoJean(
       ok: false,
       mensagem:
         `Antes do cartão de merge: ${reaproveitada ? `a suíte de ${nome || 'o projeto'} medida pela plataforma às ${hora}Z (nada mudou no código depois; não rodei de novo)` : `a plataforma rodou a suíte de ${nome || 'o projeto'} depois das fases ${velha.fases.join(', ')} (\`${comando}\`, ${Math.round(medida.ms / 1000)} s) e ela`} saiu ${medida.codigo}${medida.repetidaPorTempoEsgotado?.length ? ` (repetida uma vez por tempo esgotado, e o que vale é a segunda rodada; na primeira estouraram: ${medida.repetidaPorTempoEsgotado.slice(0, 8).join('; ')})` : ''}:\n\n\`\`\`\n${medida.resumo.slice(-1200)}\n\`\`\`\n\n` +
-        'Compare com a linha de base do review. Falha nova é correção (acrescentar_fase). Falha que já existia vai ao Jean (perguntar_ao_jean); com o ok dele, chame concluir_atividade de novo com `suite_vermelha_aceita` = as palavras da resposta dele — a plataforma confere a resposta e não roda a suíte de novo. Não acrescente fase de medição para isso. A atividade continua aberta.'
+        // 20/11 (rodada 13): o texto diz a verdade nos estados (rodada ainda disponível, só a exceção da suíte, nada mais).
+        orientacaoDaSuiteVermelhaNoPortao(atividades.obterAtiva() ?? a, nome)
     }
   }
   const suiteVelha = suiteVelhaNoMerge(atividades.obterAtiva() ?? a, temSuite)
@@ -10359,12 +10557,7 @@ export function criarFerramentasArquiteta(
   // ao Jean não oferecer o que a regra recusa — na rodada 1 a Arquiteta ofereceu "corrigir agora", o dublê aceitou e o acréscimo
   // foi recusado: um cartão perdido.
   // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (origem review, sem código) não é a rodada — ela só mede.
-  const rodadaDeCorrecaoDoReviewJaRodou = (a: Atividade | null | undefined): boolean =>
-    a?.agente
-      ? // 17/11 (Laboratório): a fase de review acrescentada ANTES de o review final rodar (`anteriorAoReview`) não é a rodada de correção — a
-        // contada era a que trouxe commits por cherry-pick, e o [bloqueia] do review final ficou sem conserto. Fase sem o campo (antiga) conta como sempre.
-        !!a.conferenciaDaCorrecao || a.fases.some((f) => f.origem === 'review' && !f.anteriorAoReview && f.estado === 'ok' && !f.documentacao && !f.so_comentario && !f.medicao)
-      : (a?.totalReviewsFinais ?? 0) >= limiteDeReviewsFinais(a)
+  const rodadaDeCorrecaoDoReviewJaRodou = rodadaDeCorrecaoDoReviewGasta // a conta mora no módulo (o portão da conclusão usa a mesma)
 
   const ganchosDeJulgamento = (jaExistia: boolean | undefined): GanchosDoJulgamento => ({
     // 14/11 (ponto 5): os testes da área da próxima fase vão na resposta do julgamento (`testesDaAreaDaFase` é definida logo abaixo).
@@ -11253,7 +11446,8 @@ export function criarFerramentasArquiteta(
               'O nome COMPLETO da branch a criar quando o plano for aprovado, escolhido por VOCÊ — não é um slug, é o nome pronto para "git checkout -B". Cada projeto tem sua própria convenção de nome de branch (ela NÃO é um nome fixo da ferramenta: cada repositório real já tem o padrão dele). Se `docs/.IA/environment/ambientes.json` (`.IA/environment/ambientes.json` nos projetos antigos) deste projeto declarar "convencaoBranch" no ambiente indicado, ela aparece aqui — e você DEVE segui-la (ex.: convenção "feat/<slug> para funcionalidade, fix/<slug> para correção" pede algo como "feat/pagina-de-suporte" ou "fix/edicao-cliente"). Sem "ambiente" declarado, ou sem "convencaoBranch" naquele ambiente, este campo é opcional e, se omitido, a branch nasce como "feat/<slug>". Nunca ponha "mikoshi" nem nome de agente no nome da branch. Só letras minúsculas, dígitos, "/", ".", "_", "-" — sem espaço, sem "..", sem começar/terminar em "/".'
             )
         },
-        async ({ titulo, objetivo, tipo, porte, ambiente, branch, partir_de }) => {
+        async ({ titulo, objetivo, tipo, porte, ambiente, branch: branchDita, partir_de }) => {
+          let branch = branchDita
           if (ambiente !== undefined && ehMultiRepo(opts.projeto)) {
             // Fase 3 do plano multi-repo: o ambiente vale para os repositórios
             // que o têm; a convenção de nome, a de qualquer um deles.
@@ -11315,6 +11509,9 @@ export function criarFerramentasArquiteta(
             const invalido = validarNomeDeBranch(branch)
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
           }
+          // 20/11 (rodada 13): rodada de teste → a branch pedida ganha o sufixo da rodada, já na abertura (ver `branchDaRodadaDeTeste`).
+          const daRodada = branchDaRodadaDeTeste(opts, branch)
+          branch = daRodada.branch
           // Bloco 6: o `partir_de` é conferido (e a ref buscada) ANTES de abrir qualquer coisa — ref que não existe recusa limpo.
           const partirDe = validarPartirDe(opts, partir_de)
           if (!partirDe.ok) return erro(partirDe.mensagem)
@@ -11332,7 +11529,7 @@ export function criarFerramentasArquiteta(
           if (!r.ok) return erro(r.mensagem)
           atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           atividades.gravarPartirDe({ ...continuada.mapa, ...partirDe.mapa })
-          let mensagem = r.mensagem + continuada.nota
+          let mensagem = r.mensagem + continuada.nota + daRodada.nota
           // 17/11 (noite): a branch que o pedido cita e existe no remoto de um repositório sem partir_de (ver `branchesDoPedidoSemPartirDe`).
           try {
             const pastaDaNova = atividades.obterAtiva()?.pasta
@@ -11689,7 +11886,7 @@ export function criarFerramentasArquiteta(
           // escopo da SPEC vira fase, sem gate e sem atividade nova (o que está fora é pendência). O padrão da origem sai do estado:
           // `revisao`/`aguardando-merge` = review; a perna de triagem da Arquiteta = triagem. Atividade do fluxo antigo (sem origem
           // dita, em `executando`) continua recusando, com o texto de sempre.
-          const ativaAntes = atividades.obterAtiva()
+          let ativaAntes = atividades.obterAtiva()
           const perna = papelDaPerna()
           const origemEfetiva: 'triagem' | 'review' | 'techlead' | undefined =
             origem ?? (perna.papel === 'techlead' ? 'techlead' : ativaAntes?.estado === 'revisao' || ativaAntes?.estado === 'aguardando-merge' ? 'review' : perna.papel === 'arquiteta' && perna.momento === 'triagem' ? 'triagem' : undefined)
@@ -11712,12 +11909,43 @@ export function criarFerramentasArquiteta(
           // PENDENCIAS-V2 item 13 (28/10): na atividade com agentes há UM review final e UMA rodada de correção — a rodada já rodou quando uma
           // fase de correção (origem review, de código) está ok ou a conferência (`conferir_correcao`) foi gravada; daí em diante o que sobrou
           // é pendência ou pergunta ao Jean. Na atividade legada vale a conta de finais de antes (`LIMITE_DE_REVIEWS_FINAIS_LEGADO`).
+          // 20/11 (rodada 13, defeito 1, prevenção): a correção de código do review ESPERA a suíte que já corre (a que começou em paralelo ao review). Na rodada 13 o
+          // resultado dela (vermelho, 6 testes de caracterização quebrados pela própria atividade) só chegou DEPOIS de a única rodada ter sido gasta: a conclusão mandava
+          // abrir uma fase que a regra recusava, e 7 cartões ao Jean saíram sem saída. Não inicia medida: só espera a que corre, até o teto da própria suíte.
+          if (origemEfetiva === 'review' && !soDocumentacao && ativaAntes && (ativaAntes.estado === 'revisao' || ativaAntes.estado === 'aguardando-merge')) {
+            const esperou = await esperarSuitesEmCursoAntesDaCorrecao(ativaAntes.slug)
+            if (esperou) {
+              ativaAntes = atividades.obterAtiva() ?? ativaAntes
+              const conhecida = (m: NonNullable<Atividade['suitesMedidas']>[number], nome: string): boolean => vermelhoJaConhecidoDaAtividade(atividades, m, nome)
+              const resultado = resultadoDaSuiteEsperada(ativaAntes, esperou.entradas, conhecida)
+              for (const { repositorio, medida } of resultado.porRepositorio) {
+                opts.emitir({ event: 'suite-esperada-antes-da-correcao', repositorio, ms: esperou.ms, codigo: medida ? medida.codigo : null, ...(esperou.estourou ? { estourou: true } : {}), ...(medida?.semVeredito ? { semVeredito: true } : {}) })
+              }
+              // Rodada ainda disponível + suíte vermelha agora: recusa UMA vez, sem gravar fase (a segunda chamada passa). Com a rodada já gasta, a exceção da suíte (abaixo) cobre.
+              if (resultado.vermelhas.length && !rodadaDeCorrecaoDoReviewJaRodou(ativaAntes)) {
+                for (const v of resultado.vermelhas) atividades.registrarSuiteVermelhaMostradaNaCorrecao(v.repositorio, v.medida.em)
+                const quais = resultado.vermelhas
+                  .map(({ repositorio, medida }) => `a suíte de ${repositorio || 'o projeto'} (\`${medida.comando}\`, ${Math.round(medida.ms / 1000)} s, medida às ${medida.em.slice(11, 16)}Z):\n\n\`\`\`\n${medida.resumo.slice(-1200)}\n\`\`\``)
+                  .join('\n\n')
+                return erro(
+                  `${quais}\n\nA suíte que rodava em paralelo ao review terminou VERMELHA agora (esperei ${Math.round(esperou.ms / 1000)} s por ela) e nada foi gravado. A rodada de correção é ÚNICA: inclua nela a correção do que é falha NOVA desta atividade e chame acrescentar_fase de novo; esta segunda chamada passa sem esperar nem recusar por isto. Se a falha já existia antes da atividade, diga isso no "motivo" e chame de novo.`
+                )
+              }
+            }
+          }
           const rodadaDeCorrecaoJaRodou = rodadaDeCorrecaoDoReviewJaRodou(ativaAntes)
           // 16/11 (B3): ÚNICA exceção — o cartão de merge DEVOLVIDO (pelo chat na conferência, ou pelo Jean com comentário que pede mudança) abre UMA
           // correção só para os pontos devolvidos. Na atividade da Api a recusa de 00:29 mandou o defeito real (nginx do ddev) virar pergunta ao Jean.
           const devolucaoDoMerge = origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou ? correcaoDaDevolucaoDoMergeDisponivel(ativaAntes) : null
-          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou && !devolucaoDoMerge) {
+          // 20/11 (rodada 13, defeito 1, saída): a segunda exceção. A rodada foi gasta e a suíte medida pela plataforma, para a árvore de agora, está vermelha: UMA correção
+          // a mais, só no repositório dela (a precedência é da devolução do merge, que traz pontos escritos; a da suíte fica para depois dela).
+          const daSuiteVermelha =
+            origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou && !devolucaoDoMerge
+              ? correcaoDaSuiteVermelhaDisponivel(ativaAntes, (nome) => temSuiteNoRepositorio(opts, atividades, nome), (m, nome) => vermelhoJaConhecidoDaAtividade(atividades, m, nome))
+              : null
+          if (origemEfetiva === 'review' && !soDocumentacao && rodadaDeCorrecaoJaRodou && !devolucaoDoMerge && !daSuiteVermelha) {
             const jaUsada = ativaAntes?.correcaoDaDevolucaoDoMerge
+            const suiteJaUsada = ativaAntes?.correcaoDaSuiteVermelha
             return erro(
               `uma rodada de correção por review; o resto é pendência: ${ativaAntes?.agente ? 'a correção do review final já rodou (e a Arquiteta a confere com conferir_correcao, sem segundo revisor)' : `o 2º review final já leu a correção (${ativaAntes?.totalReviewsFinais} finais rodaram, o limite é ${limiteDeReviewsFinais(ativaAntes)}) e não há terceiro`}. ` +
                 'O que sobrou vira registrar_pendencias (o que fica para depois) ou uma pergunta ao Jean (perguntar_ao_jean). Achado de documentação vira nota em para_documentar; comentário em código, fase so_comentario.' +
@@ -11727,12 +11955,26 @@ export function criarFerramentasArquiteta(
                   ? jaUsada
                     ? ` A única correção que a devolução do cartão de merge abre já foi usada (fase ${jaUsada.fases.join(', ')}, ${jaUsada.em.slice(11, 16)} UTC): uma por atividade.`
                     : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos. Esta atividade não tem devolução registrada.'
+                  : '') +
+                // 20/11 (rodada 13): a exceção da suíte vermelha também é dita (existe, ou já foi usada), como a da devolução do merge.
+                (ativaAntes?.agente
+                  ? suiteJaUsada
+                    ? ` A correção extra que a suíte vermelha abre também já foi usada (fase ${suiteJaUsada.fases.join(', ')}, ${suiteJaUsada.em.slice(11, 16)} UTC): uma por atividade.`
+                    : ' Existe também UMA correção quando a suíte medida pela plataforma sai VERMELHA depois da rodada (o concluir_atividade a oferece, com a chamada exata); agora não há medida vermelha pendente para a árvore atual.'
                   : '')
             )
           }
           if (devolucaoDoMerge) {
             if (fases.length !== 1) return erro(`a correção da devolução do cartão de merge é UMA fase só, para os pontos devolvidos (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`)
             if ((motivo ?? '').trim().length < 30) return erro(`a correção da devolução do cartão de merge exige "motivo" (30 caracteres ou mais) que cite os pontos devolvidos — foram estes, de ${devolucaoDoMerge.origem === 'chat' ? 'o chat, na conferência' : 'o Jean'}:\n\n${devolucaoDoMerge.pontos}`)
+          }
+          if (daSuiteVermelha) {
+            if (fases.length !== 1) return erro(`a correção extra da suíte vermelha é UMA fase só, no repositório ${daSuiteVermelha.repositorio || 'do projeto'} (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`)
+            if ((motivo ?? '').trim().length < 30) return erro(`a correção extra da suíte vermelha exige "motivo" (30 caracteres ou mais) que cite os testes vermelhos da suíte de ${daSuiteVermelha.repositorio || 'o projeto'} (medida às ${daSuiteVermelha.medidaEm.slice(11, 16)}Z):\n\n${daSuiteVermelha.resumo.slice(-800)}`)
+            if (daSuiteVermelha.repositorio && fases[0].repositorio && fases[0].repositorio !== daSuiteVermelha.repositorio) {
+              return erro(`a correção extra da suíte vermelha é no repositório da suíte, ${daSuiteVermelha.repositorio} (a fase veio com "${fases[0].repositorio}").`)
+            }
+            if (daSuiteVermelha.repositorio && !fases[0].repositorio) return erro(`a correção extra da suíte vermelha é no repositório da suíte: preencha "repositorio": "${daSuiteVermelha.repositorio}" na fase.`)
           }
           if (ativaAntes?.primeiroReviewFinalEm && !soDocumentacao && !origemEfetiva) {
             return erro(
@@ -11844,12 +12086,17 @@ export function criarFerramentasArquiteta(
           if (ativaAntes && inexistentes.length) return erro(`achados: ${inexistentes.join(', ')} não existe(m) em fases/achados.jsonl (existem: ${[...naFila].join(', ') || 'nenhum'}).`)
           const antes = new Set((ativaAntes?.fases ?? []).map((f) => f.numero))
           // B3: o motivo gravado (PLAN.md, histórico) começa pelos pontos devolvidos — é onde a fase "cita os pontos" para quem lê depois.
-          const motivoGravado = devolucaoDoMerge ? `[devolução do cartão de merge, ${devolucaoDoMerge.origem === 'chat' ? 'conferência do chat' : 'Jean'}: ${truncarNaFrase(devolucaoDoMerge.pontos.replace(/\s+/g, ' ').trim(), 300)}] ${motivo}` : motivo
+          const motivoGravado = devolucaoDoMerge
+            ? `[devolução do cartão de merge, ${devolucaoDoMerge.origem === 'chat' ? 'conferência do chat' : 'Jean'}: ${truncarNaFrase(devolucaoDoMerge.pontos.replace(/\s+/g, ' ').trim(), 300)}] ${motivo}`
+            : daSuiteVermelha
+              ? `[suíte vermelha de ${daSuiteVermelha.repositorio || 'o projeto'}, medida às ${daSuiteVermelha.medidaEm.slice(11, 16)}Z] ${motivo}`
+              : motivo
           const r = atividades.acrescentarFases(fasesParaGravar.map((f) => ({ ...f, ...(origemEfetiva ? { origem: origemEfetiva } : {}) })), motivoGravado, depois_da)
           if (!r.ok) return erro(r.mensagem)
           const depois = atividades.obterAtiva()
           const novos = (depois?.fases ?? []).filter((f) => !antes.has(f.numero)).map((f) => f.numero)
           if (devolucaoDoMerge && novos.length) atividades.registrarCorrecaoDaDevolucaoDoMerge(devolucaoDoMerge.origem, devolucaoDoMerge.pontos, novos)
+          if (daSuiteVermelha && novos.length) atividades.registrarCorrecaoDaSuiteVermelha(daSuiteVermelha.repositorio, daSuiteVermelha.medidaEm, novos)
           // Item 12: as fases novas entram na conta do paralelismo (grupos sem arquivo citado em comum), no atividade.json e no plano.json.
           let notaDoParalelo = ''
           if (depois) {
@@ -11881,6 +12128,10 @@ export function criarFerramentasArquiteta(
           if (devolucaoDoMerge && novos.length) {
             notaDoFinal += ` Esta é a ÚNICA correção que a devolução do cartão de merge abre (marca gravada: uma por atividade) — a fase ${novos[0]} cobre só os pontos devolvidos. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
             opts.emitir({ event: 'correcao-da-devolucao-do-merge', fases: novos, origem: devolucaoDoMerge.origem })
+          }
+          if (daSuiteVermelha && novos.length) {
+            notaDoFinal += ` Esta é a ÚNICA correção extra que a suíte vermelha abre (marca gravada: uma por atividade) — a fase ${novos[0]} cobre só os testes vermelhos da suíte de ${daSuiteVermelha.repositorio || 'o projeto'}. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
+            opts.emitir({ event: 'correcao-da-suite-vermelha', fases: novos, repositorio: daSuiteVermelha.repositorio, medidaEm: daSuiteVermelha.medidaEm })
           }
           if (notaDoTechlead && novos.length) opts.emitir({ event: 'correcao-do-techlead', fases: novos, motivo: motivo.slice(0, TETOS_DOS_AGENTES.motivoDaCorrecao), restantes: Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - (depois?.correcoesDoTechlead ?? 0)) })
           // K: o critério de documentação não entra no "sem fase" (é do `documentar`, no fechamento).
@@ -12057,14 +12308,20 @@ export function criarFerramentasArquiteta(
           // 11/11 (E da 7.3): prova passada ao Jean só depois dos outros caminhos (problemaDeProvaPeloJean).
           const provaPeloJean = ativaDaPergunta?.agente ? problemaDeProvaPeloJean(perguntaDita, opcoesDitas) : null
           if (provaPeloJean) return erro(provaPeloJean)
-          if (ativaDaPergunta?.agente && rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta) && !correcaoDaDevolucaoDoMergeDisponivel(ativaDaPergunta)) {
-            // Avaliação de 30/10 (C2): a fase de MEDIÇÃO (só rodar a suíte/medir, sem código) continua cabendo depois da rodada — a opção que a oferece passa.
-            const ehDeMedicao = (o: { rotulo: string; porque: string }): boolean => /medi[çc][ãa]o|\bmedir\b|rodar a su[íi]te|s[óo] (?:a )?su[íi]te|pend[êe]ncia/i.test(`${o.rotulo} ${o.porque}`)
-            const oferecida = (opcoesDitas ?? []).find((o) => /corrig|nova fase|acrescent|nesta atividade|mais uma fase/i.test(`${o.rotulo} ${o.porque}`) && !ehDeMedicao(o))
+          // 20/11 (rodada 13): a guarda usa a MESMA conta do `acrescentar_fase` — a exceção da suíte vermelha também conta: com ela disponível, a opção de corrigir passa
+          // (a ferramenta a aceita). E o falso positivo: opção de ACEITAR o vermelho, concluir sem merge, parar ou deixar como pendência não é "opção de correção" só
+          // porque o porquê diz que algo "corrige depois" (a rodada 13 teve "Aceitar vermelho e seguir" recusada assim).
+          if (
+            ativaDaPergunta?.agente &&
+            rodadaDeCorrecaoDoReviewJaRodou(ativaDaPergunta) &&
+            !correcaoDaDevolucaoDoMergeDisponivel(ativaDaPergunta) &&
+            !correcaoDaSuiteVermelhaDisponivel(ativaDaPergunta, (nome) => temSuiteNoRepositorio(opts, atividades, nome), (m, nome) => vermelhoJaConhecidoDaAtividade(atividades, m, nome))
+          ) {
+            const oferecida = (opcoesDitas ?? []).find((o) => opcaoOferecidaCorrecaoDeCodigo(o))
             if (oferecida) {
               return erro(
-                `a rodada de correção do review já rodou nesta atividade: a opção "${oferecida.rotulo}" não existe (acrescentar_fase recusa fase de correção agora). ` +
-                  'Ofereça só o que cabe — uma fase de MEDIÇÃO (acrescentar_fase com medicao: true: só rodar a suíte/medir, sem código), registrar como pendência (registrar_pendencias; [bloqueia] nasce atividade) ou descartar com motivo — ou nem pergunte: registre a pendência e siga para concluir_atividade. O achado fica no REVIEW.md e no histórico.'
+                `a rodada de correção do review já rodou nesta atividade${ativaDaPergunta.correcaoDaSuiteVermelha ? ' e a correção extra da suíte vermelha também já foi usada' : ''}: a opção "${oferecida.rotulo}" não existe (acrescentar_fase recusa fase de correção agora). ` +
+                  'Ofereça só o que cabe — uma fase de MEDIÇÃO (acrescentar_fase com medicao: true: só rodar a suíte/medir, sem código), registrar como pendência (registrar_pendencias; [bloqueia] nasce atividade), concluir sem merge (a branch fica), aceitar o vermelho ou descartar com motivo — ou nem pergunte: registre a pendência e siga para concluir_atividade. O achado fica no REVIEW.md e no histórico.'
               )
             }
           }
