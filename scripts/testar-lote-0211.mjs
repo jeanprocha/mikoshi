@@ -185,5 +185,128 @@ console.log('\n(9) O mundo da rodada termina na data da referência (corte)')
   ok('sem corte, aparece como sempre', semCorte.includes('GET /clientes pelos métodos'))
 }
 
+console.log('\n(10) Fechamento à mão: sobras do clone na branch da rodada e a VPN da atividade (git em clones temporários, VPN dublê)')
+{
+  const fs = await import('node:fs')
+  const { execFileSync } = await import('node:child_process')
+  // MIKOSHI_PONTE_ARQ: aponta a ponte-arquiteta de ANTES da correção, para ver estes casos falharem (o teste "antes").
+  const P = await import(pathToFileURL(process.env.MIKOSHI_PONTE_ARQ ?? join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
+  const A = await import(pathToFileURL(join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')).href)
+  const git = (pasta, ...args) => execFileSync('git', ['-C', pasta, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+  const clone = (raiz, nome) => {
+    const origem = join(raiz, `${nome}-origin.git`)
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origem])
+    const pasta = join(raiz, 'projetos', nome)
+    fs.mkdirSync(pasta, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', pasta])
+    git(pasta, 'remote', 'add', 'origin', origem)
+    fs.writeFileSync(join(pasta, 'a.txt'), 'um\n')
+    fs.writeFileSync(join(pasta, 'b.txt'), 'dois\n')
+    git(pasta, 'add', '.')
+    git(pasta, 'commit', '-q', '-m', 'base')
+    git(pasta, 'push', '-q', 'origin', 'main')
+    return pasta
+  }
+  const novo = (opcoes = {}) => {
+    const home = fs.mkdtempSync(join(DIST_TESTE, 'fechar-sobras-'))
+    const base = join(home, 'mikoshi-ponte')
+    fs.mkdirSync(join(base, 'sessoes'), { recursive: true })
+    const api = clone(home, 'api')
+    const web = clone(home, 'web')
+    const slug = 'lab-sobras'
+    const pasta = join(home, 'atividades', slug)
+    fs.mkdirSync(pasta, { recursive: true })
+    const regua = join(home, 'regua', 'ref-lab', 'rodada-4')
+    // criadaEm no passado: o arquivo novo que o teste cria agora é "da rodada"; o que ganha mtime antigo é "de antes".
+    const atividade = { apelido: 'lab', slug, estado: 'dev', criadaEm: new Date(Date.now() - 3600_000).toISOString(), branch: 'feat/sobras', branches: { api: 'feat/sobras', web: 'feat/sobras' }, teste: { referencia: 'ref-lab', rodada: 4, desde: 'inicio', ate: 'merge', regua } }
+    fs.writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(atividade))
+    for (const r of [api, web]) git(r, 'checkout', '-q', '-b', 'feat/sobras')
+    const svc = {
+      concluirRodadaDeTeste: (s) => {
+        const destino = join(home, 'backlog', s)
+        fs.mkdirSync(join(home, 'backlog'), { recursive: true })
+        fs.renameSync(pasta, destino)
+        fs.writeFileSync(join(destino, 'atividade.json'), JSON.stringify({ ...atividade, estado: 'concluida', merge: 'nao-feito-teste' }))
+        return { ok: true, mensagem: `rodada ${s} concluída`, pasta: destino }
+      }
+    }
+    const vpnChamadas = []
+    const vpn = { tipo: () => opcoes.tipoVpn ?? 'openvpn3', derrubar: async (p) => { vpnChamadas.push(p); return { ok: true, saida: 'VPN dublê derrubada' } } }
+    const projeto = { apelido: 'lab', pasta: api, repositorios: [{ nome: 'api', pasta: api, branchBase: 'main' }, { nome: 'web', pasta: web, branchBase: 'main' }] }
+    const parametros = { home, base, projeto, slug, motivo: 'parou no meio da fase', svc, ferramentas: { devolverClonesABase: A.devolverClonesABase }, derrubarAmbiente: async () => ({ limpo: true, resumo: 'ok' }), vpn }
+    return { home, api, web, slug, regua, parametros, vpnChamadas, atividade }
+  }
+  const suja = (x, { velho = false } = {}) => {
+    // preparado + não preparado + novo da rodada + novo de antes
+    fs.writeFileSync(join(x.api, 'a.txt'), 'um\nmudou no preparado\n')
+    git(x.api, 'add', 'a.txt')
+    fs.writeFileSync(join(x.api, 'b.txt'), 'dois\nmudou fora do preparado\n')
+    fs.writeFileSync(join(x.api, 'novo-da-rodada.txt'), 'criado pela rodada\n')
+    if (!velho) return
+    fs.writeFileSync(join(x.api, 'velho.txt'), 'já estava aí\n')
+    const antigo = new Date(Date.now() - 86_400_000)
+    fs.utimesSync(join(x.api, 'velho.txt'), antigo, antigo)
+  }
+  const lerOuNulo = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null)
+  const branchDe = (p) => git(p, 'rev-parse', '--abbrev-ref', 'HEAD')
+  {
+    // A sobra 1: clone sujo NA branch da rodada.
+    const x = novo()
+    suja(x)
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    const patch = join(x.regua, 'api.patch')
+    ok('10.1: clone sujo na branch da rodada: patch gravado na pasta da régua, com o nome do repositório', (lerOuNulo(patch) ?? '').includes('mudou no preparado') && (lerOuNulo(patch) ?? '').includes('mudou fora do preparado'), r.linhas.join('\n'))
+    ok('10.1: a árvore volta ao HEAD e o clone vai para a base', git(x.api, 'diff', 'HEAD', '--name-only') === '' && branchDe(x.api) === 'main' && fs.readFileSync(join(x.api, 'a.txt'), 'utf8') === 'um\n', `${branchDe(x.api)}\n${r.linhas.join('\n')}`)
+    ok('10.1: o patch reaplica limpo sobre o clone devolvido (prova que guarda o que foi desfeito)', (() => { try { git(x.api, 'apply', '--check', patch); return true } catch { return false } })())
+    ok('10.1: arquivo novo da rodada guardado (cópia) e tirado do clone', lerOuNulo(join(x.regua, 'api-novos', 'novo-da-rodada.txt')) === 'criado pela rodada\n' && !fs.existsSync(join(x.api, 'novo-da-rodada.txt')), r.linhas.join('\n'))
+    const v = novo()
+    suja(v, { velho: true })
+    const rv = await P.fecharRodadaDeTesteTravada(v.parametros)
+    ok('10.1: arquivo novo MAIS VELHO que a atividade: não é apagado, a saída avisa e o clone fica na branch (não sei se é da rodada)', fs.existsSync(join(v.api, 'velho.txt')) && rv.linhas.some((l) => l.includes('velho.txt') && l.includes('⚠')) && fs.existsSync(join(v.regua, 'api.patch')) && branchDe(v.api) === 'feat/sobras', rv.linhas.join('\n'))
+    ok('10.1: a saída diz o caminho do patch', r.linhas.some((l) => l.includes(patch) && l.includes('api')), r.linhas.join('\n'))
+  }
+  {
+    // O vizinho: o outro repositório sujo NÃO está na branch da rodada: fica intocado, só avisa.
+    const x = novo()
+    git(x.web, 'checkout', '-q', 'main')
+    fs.writeFileSync(join(x.web, 'a.txt'), 'um\nmexida de outra pessoa\n')
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    ok('10.2: clone sujo FORA da branch da rodada: sem patch, árvore intocada, só o aviso de sempre', !fs.existsSync(join(x.regua, 'web.patch')) && fs.readFileSync(join(x.web, 'a.txt'), 'utf8').includes('mexida de outra pessoa') && branchDe(x.web) === 'main' && r.linhas.some((l) => l.includes('web') && l.includes('não toquei')), r.linhas.join('\n'))
+  }
+  {
+    // Seco não escreve nada e diz o que faria (com o caminho do patch e a VPN).
+    const x = novo()
+    suja(x)
+    const antes = git(x.api, 'status', '--porcelain')
+    const r = await P.fecharRodadaDeTesteTravada({ ...x.parametros, seco: true })
+    ok('10.3: --seco: nada escrito, clone igual, VPN não chamada, tudo com [seco]', r.ok && !fs.existsSync(x.regua) && git(x.api, 'status', '--porcelain') === antes && branchDe(x.api) === 'feat/sobras' && x.vpnChamadas.length === 0 && r.linhas.every((l) => l.startsWith('[seco]')), r.linhas.join('\n'))
+    ok('10.3: --seco diz o caminho do patch e que derrubaria a VPN', r.linhas.some((l) => l.includes(join(x.regua, 'api.patch'))) && r.linhas.some((l) => l.includes('derrubaria a VPN')), r.linhas.join('\n'))
+  }
+  {
+    // Patch que não pode ser escrito: nada se desfaz.
+    const x = novo()
+    suja(x)
+    fs.mkdirSync(join(x.home, 'regua', 'ref-lab'), { recursive: true })
+    fs.writeFileSync(x.regua, 'sou um arquivo, não uma pasta\n')
+    const antes = git(x.api, 'status', '--porcelain')
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    ok('10.4: patch que não escreve: a árvore e o clone ficam como estavam, e o aviso diz isso', git(x.api, 'status', '--porcelain') === antes && branchDe(x.api) === 'feat/sobras' && fs.existsSync(join(x.api, 'novo-da-rodada.txt')) && r.linhas.some((l) => l.includes('api') && l.includes('não desfiz nada')), r.linhas.join('\n'))
+  }
+  {
+    // A sobra 2: a VPN.
+    const x = novo()
+    const r = await P.fecharRodadaDeTesteTravada(x.parametros)
+    ok('10.5: a VPN da atividade é derrubada no fechamento, e a saída diz', x.vpnChamadas.length === 1 && r.linhas.some((l) => l.includes('VPN da atividade derrubada')), r.linhas.join('\n'))
+    const y = novo()
+    fs.mkdirSync(join(y.home, 'atividades', 'lab-outra'), { recursive: true })
+    fs.writeFileSync(join(y.home, 'atividades', 'lab-outra', 'atividade.json'), JSON.stringify({ apelido: 'lab', slug: 'lab-outra', estado: 'dev' }))
+    const r2 = await P.fecharRodadaDeTesteTravada(y.parametros)
+    ok('10.5: com OUTRA atividade aberta do projeto, a VPN fica de pé e a saída diz qual', y.vpnChamadas.length === 0 && r2.linhas.some((l) => l.includes('fica de pé') && l.includes('lab-outra')), r2.linhas.join('\n'))
+    const z = novo({ tipoVpn: 'snx-rs' })
+    const r3 = await P.fecharRodadaDeTesteTravada(z.parametros)
+    ok('10.5: projeto sem VPN de atividade (snx-rs): nada a derrubar', z.vpnChamadas.length === 0 && r3.ok && r3.linhas.some((l) => l.includes('nada a derrubar')), r3.linhas.join('\n'))
+  }
+}
+
 console.log(`\n${falhas ? `${falhas} de ${total} FALHARAM` : `tudo certo (${total} conferências)`}`)
 process.exit(falhas ? 1 : 0)

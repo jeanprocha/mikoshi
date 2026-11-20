@@ -416,8 +416,17 @@ async function carregarParaFechar(base, { home, projeto }) {
   const arquiteta = await importar('arquiteta.bundle.mjs')
   const agentes = await importar('agentes.bundle.mjs')
   if (typeof agentes.AtividadeService !== 'function') throw new Error('agentes.bundle.mjs sem AtividadeService')
+  // A VPN da atividade: o `ambiente.mjs` é o que o fim normal da atividade usa (`vpnFimDaAtividade`). Sem ele (checkout sem a ponte), o fechar avisa em vez de calar.
+  let vpn = null
+  try {
+    const amb = await importar('ambiente.mjs')
+    if (typeof amb.vpnFimDaAtividade === 'function' && typeof amb.vpnDoProjeto === 'function') vpn = { tipo: (pasta) => amb.vpnDoProjeto(pasta).tipo, derrubar: amb.vpnFimDaAtividade }
+  } catch {
+    vpn = null
+  }
   return {
     fecharRodada: ponte.fecharRodadaDeTesteTravada,
+    vpn,
     svc: new agentes.AtividadeService({ home, projeto: { apelido: projeto.apelido, pasta: projeto.pasta }, aoMudar: () => {} }),
     ferramentas: { devolverClonesABase: arquiteta.devolverClonesABase },
     derrubarAmbiente: typeof arquiteta.derrubarAmbienteDaAtividade === 'function' ? arquiteta.derrubarAmbienteDaAtividade : null
@@ -457,6 +466,7 @@ export async function fechar(op, ctx) {
     svc: deps.svc,
     ferramentas: deps.ferramentas,
     derrubarAmbiente: deps.derrubarAmbiente,
+    vpn: deps.vpn ?? null,
     jsonlDaSessao: join(base, 'sessoes', `${chave}.jsonl`),
     arquivoDaPergunta: join(base, 'sessoes', `${chave}.pergunta.json`)
   })

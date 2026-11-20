@@ -32,7 +32,7 @@
  * executa.
  */
 import { createInterface } from 'readline'
-import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from 'fs'
 import { execFileSync } from 'child_process'
 import { dirname, join, resolve as resolverCaminho, sep } from 'path'
 import { fileURLToPath } from 'url'
@@ -3226,15 +3226,161 @@ export function gravarMedicaoDaRodada({ pastas, medicaoJson, medicaoMd }) {
   }
 }
 
+/** git que lança (o `gitLeitura` engole o erro): o guardar-e-desfazer do fechamento precisa saber se cada passo deu certo. Devolve Buffer. */
+function gitOuLanca(pasta, args) {
+  return execFileSync('git', ['-C', pasta, ...args], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 512 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } })
+}
+
+/**
+ * O que a rodada interrompida deixou NO CLONE, na branch dela (medido na rodada interrompida em 20/11: o dev estava no meio de uma edição, 6 arquivos
+ * sujos, e o fechamento só avisava; o clone seguia na branch da rodada e travaria a próxima atividade de verdade do projeto). Roda ANTES de
+ * `devolverClonesABase`, que se recusa a mexer em árvore suja: aqui o que sobrou vira patch na pasta da régua e a árvore volta ao HEAD, e o
+ * `devolverClonesABase` encontra o clone limpo.
+ *
+ * Quem é "da rodada": só o clone que ESTÁ na branch da atividade (`atividade.branches[repo]`, ou `atividade.branch`). Clone em outra branch (ou
+ * repositório que a rodada não tocou, sujo de antes) fica intocado: o `devolverClonesABase` segue só avisando, como sempre.
+ * Arquivo NOVO não rastreado: o registro não diz quem o criou, só o mtime. Os de mtime posterior à `criadaEm` da atividade são da rodada (cópia
+ * conferida byte a byte, depois apagado); os mais velhos ficam e são avisados.
+ * NADA se desfaz sem o patch escrito e conferido (`git apply --check -R`, o que prova que ele reverte o que ele guarda): se qualquer passo falha, o clone fica como está.
+ * Com `seco`, só lê (status) e diz o que faria. Nunca lança.
+ */
+export function guardarSobrasDosClones({ projeto, atividade, pastaDeGuarda, seco = false }) {
+  const linhas = []
+  const prefixo = seco ? '[seco] ' : ''
+  const repos = (projeto?.repositorios?.length ?? 0) >= 2 ? projeto.repositorios.map((r) => ({ nome: r.nome, pasta: r.pasta })) : projeto?.pasta ? [{ nome: 'projeto', pasta: projeto.pasta }] : []
+  const criada = Date.parse(atividade?.criadaEm ?? '')
+  for (const { nome, pasta } of repos) {
+    try {
+      if (!pasta || gitLeitura(pasta, ['rev-parse', '--is-inside-work-tree']) !== 'true') continue
+      const branchDaRodada = atividade?.branches?.[nome] ?? atividade?.branch ?? Object.values(atividade?.branches ?? {})[0]
+      if (!branchDaRodada) continue
+      const atual = gitLeitura(pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
+      if (atual !== branchDaRodada) continue
+      // Rastreados mudados (preparado ou não) e novos não rastreados, separados: `status --porcelain` repete o nome antigo nos renomeados.
+      const nomesMudados = gitOuLanca(pasta, ['diff', 'HEAD', '--name-only', '-z']).toString('utf8').split('\0').filter(Boolean)
+      const novos = gitOuLanca(pasta, ['ls-files', '--others', '--exclude-standard', '-z']).toString('utf8').split('\0').filter(Boolean)
+      if (!nomesMudados.length && !novos.length) continue
+      const rastreadosSujos = nomesMudados.length
+      // Quais não rastreados são da rodada: mtime depois da criação da atividade (sem `criadaEm` legível, nenhum: na dúvida, não apaga).
+      const daRodada = []
+      const deAntes = []
+      for (const rel of novos) {
+        try {
+          const st = lstatSync(join(pasta, rel))
+          if (st.isFile() && Number.isFinite(criada) && st.mtimeMs >= criada) daRodada.push(rel)
+          else deAntes.push(rel)
+        } catch {
+          deAntes.push(rel)
+        }
+      }
+      const arquivoPatch = join(pastaDeGuarda, `${nome}.patch`)
+      const pastaNovos = join(pastaDeGuarda, `${nome}-novos`)
+      if (seco) {
+        if (rastreadosSujos) linhas.push(`${prefixo}${nome}: na branch da rodada \`${atual}\` com ${rastreadosSujos} ${rastreadosSujos === 1 ? 'arquivo modificado' : 'arquivos modificados'}: guardaria o \`git diff HEAD\` em ${arquivoPatch}, conferiria que reverte limpo e devolveria a árvore ao HEAD`)
+        if (daRodada.length) linhas.push(`${prefixo}${nome}: guardaria em ${pastaNovos} e apagaria ${daRodada.length} ${daRodada.length === 1 ? 'arquivo novo' : 'arquivos novos'} criado(s) pela rodada: ${daRodada.slice(0, 5).join(', ')}${daRodada.length > 5 ? ', …' : ''}`)
+        if (deAntes.length) linhas.push(`${prefixo}⚠ ${nome}: ${deAntes.length} arquivo(s) novo(s) mais velho(s) que a atividade ou ilegíveis (${deAntes.slice(0, 5).join(', ')}): não tocaria; o clone continuaria na branch da rodada`)
+        continue
+      }
+      let patchEscrito = null
+      if (rastreadosSujos) {
+        const patch = gitOuLanca(pasta, ['diff', 'HEAD', '--binary'])
+        if (!patch.length) {
+          linhas.push(`- ⚠ ${nome}: \`git diff HEAD\` veio vazio com a árvore suja, não desfiz nada (está em \`${atual}\`)`)
+          continue
+        }
+        let destino = arquivoPatch
+        for (let n = 2; existsSync(destino); n++) destino = join(pastaDeGuarda, `${nome}-${n}.patch`)
+        mkdirSync(pastaDeGuarda, { recursive: true })
+        writeFileSync(destino, patch)
+        if (!readFileSync(destino).equals(patch)) throw new Error(`o patch gravado em ${destino} não confere com o diff`)
+        gitOuLanca(pasta, ['apply', '--check', '-R', destino])
+        patchEscrito = destino
+      }
+      const salvos = []
+      for (const rel of daRodada) {
+        const origem = join(pasta, rel)
+        const copia = join(pastaNovos, rel)
+        mkdirSync(dirname(copia), { recursive: true })
+        cpSync(origem, copia)
+        if (!readFileSync(origem).equals(readFileSync(copia))) throw new Error(`a cópia de ${rel} em ${copia} não confere`)
+        salvos.push(rel)
+      }
+      // Só aqui, com patch e cópias conferidos, a árvore volta ao HEAD (preparado e não preparado) e os novos da rodada saem.
+      if (patchEscrito) gitOuLanca(pasta, ['reset', '--hard', 'HEAD'])
+      for (const rel of salvos) rmSync(join(pasta, rel), { force: true })
+      if (patchEscrito) linhas.push(`- ${nome}: ${rastreadosSujos} ${rastreadosSujos === 1 ? 'arquivo modificado' : 'arquivos modificados'} na branch da rodada \`${atual}\` guardados em ${patchEscrito} (confere com \`git apply --check -R\`); árvore devolvida ao HEAD`)
+      if (salvos.length) linhas.push(`- ${nome}: ${salvos.length} ${salvos.length === 1 ? 'arquivo novo criado' : 'arquivos novos criados'} pela rodada copiado(s) para ${pastaNovos} e apagado(s) do clone`)
+      if (deAntes.length) linhas.push(`- ⚠ ${nome}: ${deAntes.length} arquivo(s) novo(s) mais velho(s) que a atividade ou ilegíveis (${deAntes.slice(0, 5).join(', ')}${deAntes.length > 5 ? ', …' : ''}): não sei se são da rodada, não toquei; o clone fica na branch da rodada até alguém decidir`)
+    } catch (err) {
+      const msg = String(err?.stderr?.toString?.() || err?.message || err).split('\n')[0]
+      linhas.push(`${prefixo}- ⚠ ${nome}: não consegui guardar o que sobrou da rodada (${msg}); não desfiz nada, o clone fica como está`)
+    }
+  }
+  return linhas
+}
+
+/**
+ * A VPN da atividade no fechamento à mão. O fim normal (`derrubarVpnDaAtividade`, src/main/arquiteta.ts, depois de concluir/cancelar) chama
+ * `vpnFimDaAtividade` do ambiente.mjs; o `fechar` não passa por lá (ele nunca tem uma sessão da Arquiteta, que é quem chama aquela função), e
+ * a VPN subida sem timer ficava de pé até o vigia de 5 min (que só roda na ponte viva). `vpn` = `{ tipo(pastaDoProjeto), derrubar(pastaDoProjeto) }`
+ * injetado pelo CLI (ambiente.mjs). Não derruba se OUTRA atividade viva do mesmo projeto existe (a VPN é do projeto). Nunca lança.
+ * @returns {Promise<{ acao: 'sem-dependencia'|'sem-vpn'|'outra-atividade'|'derrubaria'|'derrubada'|'falhou', texto?: string }>}
+ */
+async function tratarVpn({ vpn, projeto, atividade, slug, home, seco }) {
+  if (!vpn) return { acao: 'sem-dependencia' }
+  try {
+    const tipo = vpn.tipo(projeto.pasta)
+    if (tipo !== 'openvpn3') return { acao: 'sem-vpn', texto: `projeto sem VPN de atividade (${tipo})` }
+    const outra = outraAtividadeViva(home, atividade?.apelido, slug)
+    if (outra) return { acao: 'outra-atividade', texto: outra }
+    if (seco) return { acao: 'derrubaria' }
+    const r = await vpn.derrubar(projeto.pasta)
+    return r?.ok === false ? { acao: 'falhou', texto: String(r.saida ?? '').slice(0, 200) } : { acao: 'derrubada', texto: String(r?.saida ?? '').slice(0, 200) }
+  } catch (err) {
+    return { acao: 'falhou', texto: String(err?.message || err).slice(0, 200) }
+  }
+}
+
+function descricaoDaVpn(r) {
+  switch (r.acao) {
+    case 'sem-dependencia':
+      return '⚠ VPN: este fechar não tem como derrubar a VPN (bundle antigo): confira à mão se ela ficou de pé'
+    case 'sem-vpn':
+      return `VPN: ${r.texto}, nada a derrubar`
+    case 'outra-atividade':
+      return `VPN: fica de pé, a atividade \`${r.texto}\` do mesmo projeto ainda está aberta`
+    case 'derrubaria':
+      return 'derrubaria a VPN da atividade (nenhuma outra atividade aberta do projeto)'
+    case 'derrubada':
+      return `VPN da atividade derrubada (${r.texto || 'sem saída'})`
+    default:
+      return `⚠ VPN: não consegui derrubar (${r.texto}); o vigia de 5 min a derruba, ou derrube à mão`
+  }
+}
+
+/** O slug de outra atividade viva (fora registrada/concluida/cancelada) do mesmo projeto em `home/atividades`, ou null. A mesma regra do `atividadeViva` do ambiente.mjs. */
+function outraAtividadeViva(home, apelido, slugDaRodada) {
+  try {
+    for (const d of readdirSync(join(home, 'atividades'), { withFileTypes: true })) {
+      if (!d.isDirectory() || d.name === slugDaRodada) continue
+      const a = lerJsonSeguro(join(home, 'atividades', d.name, 'atividade.json'))
+      if (a?.apelido === apelido && !['registrada', 'concluida', 'cancelada'].includes(a.estado)) return typeof a.slug === 'string' ? a.slug : d.name
+    }
+  } catch {
+    // sem pasta de atividades: nenhuma outra
+  }
+  return null
+}
+
 /**
  * 15/11 (rodada 3 da REIN): FECHA À MÃO uma rodada de teste travada (a Arquiteta num laço de cartões, a sessão da ponte morta), do jeito que
  * o fim da rodada da ponte (`fimDaRodada`) fecharia: derruba o ambiente, copia a sessão, marca `concluida` com `merge: 'nao-feito-teste'` e arquiva
  * (`concluirRodadaDeTeste`), devolve os clones à base (as branches ficam LOCAIS), mede (`medirRodada`), grava MEDICAO.md/medicao.json na pasta e na
  * régua e acrescenta a linha do REGUA.md com "fechada à mão: <motivo>". Chamada por `npm run teste -- fechar` (scripts/teste-regua.mjs), que recusa
- * antes se a sessão tmux da ponte está de pé. Tudo injetável (`svc`, `ferramentas`, `derrubarAmbiente`) para o teste seco; com `seco`, só diz o que faria.
+ * antes se a sessão tmux da ponte está de pé. Tudo injetável (`svc`, `ferramentas`, `derrubarAmbiente`, `vpn`) para o teste seco; com `seco`, só diz o que faria.
  * @returns {Promise<{ ok: boolean, linhas: string[], pasta?: string, erro?: string }>}
  */
-export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, motivo = 'rodada travada', seco = false, svc, ferramentas = {}, derrubarAmbiente = null, jsonlDaSessao = null, arquivoDaPergunta = null, agora = () => new Date() }) {
+export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, motivo = 'rodada travada', seco = false, svc, ferramentas = {}, derrubarAmbiente = null, vpn = null, jsonlDaSessao = null, arquivoDaPergunta = null, agora = () => new Date() }) {
   const linhas = []
   const viva = join(home, 'atividades', slug)
   const arquivada = join(home, 'backlog', slug)
@@ -3259,7 +3405,9 @@ export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, mo
     linhas.push(`[seco] derrubaria o ambiente da atividade (preview, cópia do banco e preview-cache de ${pastaAntes})`)
     linhas.push(jaTemSessao ? '[seco] a sessao.jsonl já está na pasta: não copiaria de novo' : temJsonl ? `[seco] copiaria a sessão de ${jsonlDaSessao} para ${join(pastaAntes, 'sessao.jsonl')} (cortada no início da atividade)` : '[seco] sem jsonl da sessão para copiar')
     linhas.push(pastaAntes === viva ? `[seco] marcaria ${slug} como concluida com merge: nao-feito-teste e a arquivaria em ${arquivada}` : '[seco] a atividade já está no backlog: só marcaria merge: nao-feito-teste')
+    linhas.push(...guardarSobrasDosClones({ projeto, atividade, pastaDeGuarda: teste.regua, seco: true }))
     linhas.push('[seco] devolveria os clones à base (as branches da rodada ficam locais, sem push)')
+    linhas.push(`[seco] ${descricaoDaVpn(await tratarVpn({ vpn, projeto, atividade, slug, home, seco: true }))}`)
     linhas.push(`[seco] mediria (medir --json --gabarito), gravaria MEDICAO.md e medicao.json na pasta e em ${teste.regua}`)
     linhas.push(`[seco] acrescentaria a linha da régua em ${join(home, 'regua', teste.referencia, 'REGUA.md')} com a observação "${nota}"`)
     return { ok: true, linhas, pasta: pastaAntes }
@@ -3295,7 +3443,10 @@ export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, mo
   } catch (err) {
     linhas.push(`- ⚠ não consegui tirar o cartão aberto de sessoes/: ${String(err?.message || err)}`)
   }
-  // 3. os clones voltam à base; as branches ficam (locais).
+  // 3. o que a rodada deixou sujo na branch dela vira patch (e a árvore volta ao HEAD) ANTES de os clones voltarem à base: o `devolverClonesABase` não
+  // mexe em árvore suja e, na rodada interrompida de 20/11, deixou o clone na branch da rodada com 6 arquivos modificados.
+  linhas.push(...guardarSobrasDosClones({ projeto, atividade, pastaDeGuarda: teste.regua }))
+  // os clones voltam à base; as branches ficam (locais).
   if (typeof ferramentas.devolverClonesABase === 'function') {
     try {
       const feitas = ferramentas.devolverClonesABase({ projeto, home, base }, atividade)
@@ -3304,6 +3455,8 @@ export async function fecharRodadaDeTesteTravada({ home, base, projeto, slug, mo
       linhas.push(`- ⚠ não consegui devolver os clones à base: ${String(err?.message || err)}`)
     }
   } else linhas.push('- ⚠ sem devolverClonesABase (bundle antigo): os clones ficaram onde estão')
+  // 3b. a VPN da atividade (sobe sem desligamento automático e só cai no fim dela) cai pelo mesmo caminho do fim normal.
+  linhas.push(`- ${descricaoDaVpn(await tratarVpn({ vpn, projeto, atividade, slug, home, seco: false }))}`)
   // 4. medir e gravar, na atividade e na régua; a linha do REGUA.md.
   const m = medirRodada({ pasta, teste, home, base })
   const em = agora().toISOString()

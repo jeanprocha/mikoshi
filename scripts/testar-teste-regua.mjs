@@ -297,6 +297,8 @@ try {
   // =========================================================================
   {
     const chamadas = []
+    // 20/11: a VPN da atividade que o `fechar` derruba vem das dependências carregadas (ambiente.mjs na VPS); aqui, um dublê que só prova a passagem.
+    const VPN_DUBLE = { tipo: () => 'openvpn3', derrubar: async () => ({ ok: true, saida: 'dublê' }) }
     const fecharFalso = async (params) => {
       chamadas.push(params)
       return { ok: true, linhas: [params.seco ? '[seco] faria tudo' : '- fechou'], pasta: join(home, 'backlog', params.slug) }
@@ -304,7 +306,7 @@ try {
     const rodar = async (argv, { tmux = false } = {}) => {
       saida = ''
       try {
-        const codigo = await cli.executar(argv, { ...ctx, tmuxVivo: (nome) => (tmux ? nome === 'mikoshi-arq-lab' : false), carregarParaFechar: async () => ({ fecharRodada: fecharFalso, svc: {}, ferramentas: {}, derrubarAmbiente: null }) })
+        const codigo = await cli.executar(argv, { ...ctx, tmuxVivo: (nome) => (tmux ? nome === 'mikoshi-arq-lab' : false), carregarParaFechar: async () => ({ fecharRodada: fecharFalso, svc: {}, ferramentas: {}, derrubarAmbiente: null, vpn: VPN_DUBLE }) })
         return { codigo, saida, erro: null }
       } catch (err) {
         return { codigo: 2, saida, erro: String(err?.message || err) }
@@ -330,6 +332,7 @@ try {
     conferir('--seco passa seco: true e o motivo à função de fechar; a saída diz "(seco)"', seco.codigo === 0 && chamadas.length === 1 && chamadas[0].seco === true && chamadas[0].motivo === 'travou no push' && seco.saida.includes('Fechar (seco)') && !seco.saida.includes('Rodada fechada'), `${seco.erro ?? ''}\n${seco.saida}`)
     const real = await rodar(['fechar', '--slug', 'lab-travada-teste-3'])
     conferir('sem --seco: fecha com o projeto do pedido da sessão, o jsonl e o cartão da chave arq-lab, motivo padrão, e avisa que as branches ficam locais', real.codigo === 0 && chamadas.length === 2 && chamadas[1].seco === false && chamadas[1].projeto.pasta === projRaiz && chamadas[1].motivo === 'rodada travada' && chamadas[1].jsonlDaSessao.endsWith('arq-lab.jsonl') && chamadas[1].arquivoDaPergunta.endsWith('arq-lab.pergunta.json') && real.saida.includes('sem push'), `${real.erro ?? ''}\n${real.saida}`)
+    conferir('o fechar entrega à função de fechar a VPN das dependências (para derrubar a da atividade), no seco e no real', chamadas.length === 2 && chamadas[0].vpn === VPN_DUBLE && chamadas[1].vpn === VPN_DUBLE)
     conferir('a ajuda lista o fechar', (await rodarCli(['ajuda'])).codigo === 0 && saida.includes('fechar   --slug'))
     apagarVivas()
   }
