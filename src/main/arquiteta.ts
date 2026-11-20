@@ -3117,6 +3117,28 @@ function recusaDaBranchComCommitSoNoClone(onde: string, branch: string, quantos:
 }
 
 /**
+ * A regra ÚNICA do "nome de branch já existe no clone com commit só nele": usada pela criação da branch (depois do ok) e por `conferirBranchAntesDoPlano`
+ * (antes do cartão), para as duas nunca divergirem. Rodada 12 (20/11): o cartão saiu, o Jean aprovou, e só então veio a recusa — um ok gasto. `null` = pode criar.
+ * O único efeito é o `fetch` daquela ref para o remote-tracking (o mesmo que a criação faz); nada troca de branch.
+ */
+export function recusaDaBranchExistenteComCommitSoNoClone(onde: string, pasta: string, branch: string, base: string): string | null {
+  const existente = branchPedidaQueJaExiste(pasta, branch, `origin/${base}`)
+  return existente.soNoClone > 0 ? recusaDaBranchComCommitSoNoClone(onde, branch, existente.soNoClone) : null
+}
+
+/** A branch já está em uso por OUTRO worktree deste clone? O `checkout -B` da criação falharia depois do ok; `git worktree list` só lê. */
+function branchEmOutroWorktree(pasta: string, branch: string): string | null {
+  const r = git(pasta, ['worktree', 'list', '--porcelain'])
+  if (!r.ok) return null
+  let caminho = ''
+  for (const linha of r.saida.split('\n')) {
+    if (linha.startsWith('worktree ')) caminho = linha.slice(9).trim()
+    else if (linha.trim() === `branch refs/heads/${branch}` && caminho && resolve(caminho) !== resolve(pasta)) return caminho
+  }
+  return null
+}
+
+/**
  * 17/11: na ABERTURA da atividade, a branch pedida que já existe no remoto com trabalho fora da base vira o `partir_de` daquele
  * repositório: o clone fica nela para o discovery (a Arquiteta lia o código por `git show <branch>:arquivo`) e a branch da atividade
  * nasce dela no ok do plano. Só em projeto de vários repositórios (onde `partir_de` existe) e só onde o `partir_de` não foi dito.
@@ -3264,7 +3286,7 @@ export function criarBranchDaAtividade(
 
   // 17/11: o nome pedido já existe? Com trabalho fora da base no remoto, a atividade continua a partir dele; com commit só no clone, recusa.
   const existente = branchPedidaQueJaExiste(opts.projeto.pasta, branch, `origin/${amb.branchBase}`)
-  if (existente.soNoClone > 0) return { ok: false, mensagem: recusaDaBranchComCommitSoNoClone('o projeto', branch, existente.soNoClone) }
+  if (existente.soNoClone > 0) return { ok: false, mensagem: recusaDaBranchComCommitSoNoClone('o projeto', branch, existente.soNoClone) } // mesma regra de recusaDaBranchExistenteComCommitSoNoClone
   const continua = existente.remota && existente.aFrenteDaBase > 0
   const origem = continua ? `origin/${branch}` : `origin/${amb.branchBase}`
   const checkout = trocarParaBranchNova(opts.projeto.pasta, branch, origem)
@@ -3323,6 +3345,11 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
       if (!base) return { ok: false, mensagem: `o repositório ${repo.nome} não tem branch base (nem no ambientes.json dele, nem na ficha) — a branch da atividade não tem de onde nascer. Declare a base na ficha ou o ambiente em iniciar_atividade.` }
       const p = conferirBase(repo.pasta, repo.nome, base)
       if (p) return { ok: false, mensagem: p }
+      // Mesma regra da criação (rodada 12): a branch pedida já existe neste clone com commit só nele (a criação confere contra a mesma origem, `base`).
+      const soNoClone = recusaDaBranchExistenteComCommitSoNoClone(repo.nome, repo.pasta, branch, base)
+      if (soNoClone) return { ok: false, mensagem: soNoClone }
+      const emUso = branchEmOutroWorktree(repo.pasta, branch)
+      if (emUso) return { ok: false, mensagem: `${repo.nome}: a branch \`${branch}\` já está em uso por outro worktree (${emUso}): o checkout da atividade falharia depois do ok. Use outro nome de branch (iniciar_atividade) ou libere aquele worktree.` }
     }
     return { ok: true, avisos }
   }
@@ -3360,6 +3387,16 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
   if (a.branch === branch && git(opts.projeto.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida.trim() === branch) return { ok: true, avisos }
   const p = conferirBase(opts.projeto.pasta, opts.projeto.apelido, amb.branchBase)
   if (p) return { ok: false, mensagem: p }
+  // Mesma regra da criação (rodada 12): o nome pedido já existe no clone com commit só nele.
+  const soNoClone = recusaDaBranchExistenteComCommitSoNoClone('o projeto', opts.projeto.pasta, branch, amb.branchBase)
+  if (soNoClone) return { ok: false, mensagem: soNoClone }
+  const emUso = branchEmOutroWorktree(opts.projeto.pasta, branch)
+  if (emUso) return { ok: false, mensagem: `a branch \`${branch}\` já está em uso por outro worktree deste clone (${emUso}): o checkout da atividade falharia depois do ok. Use outro nome de branch (iniciar_atividade) ou libere aquele worktree.` }
+  // Ambiente herdado (deploy autônomo, sem `ambiente` na atividade): `arvoresSujasAntesDoPlano` só olha quando a atividade declarou ambiente, e a criação recusa árvore suja.
+  if (!a.ambiente) {
+    const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
+    if (sujo.ok && sujo.saida) return { ok: false, mensagem: `a árvore do projeto tem mudança não commitada, e a branch da atividade só nasce de árvore limpa:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo.` }
+  }
   return { ok: true, avisos }
 }
 

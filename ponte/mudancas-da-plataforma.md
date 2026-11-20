@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 11:36
+Arquiteta: antes do cartão do plano a plataforma confere também o nome de branch que já existe no clone com commit fora da base e do remoto, e a branch em uso por outro worktree. A recusa vem ANTES do ok do Jean e diz a saída: escolher outro nome de branch no `iniciar_atividade`, ou o Jean publica ou descarta aqueles commits. Só falha de rede e de disco continuam podendo aparecer depois do ok.
+
 ## 2026-11-20 11:35
 Arquiteta e techlead: a compactação do contexto passa a disparar perto de 180 mil tokens, como rede de segurança para atividade longa, e não mais por volta de 150 mil (medido: a 150 mil ela rodava de 20 em 20 minutos sem economizar). O teto para retomar a sessão na perna seguinte também é 180 mil. Se o contexto voltar a encher logo depois de compactar, a plataforma desliga a compactação automática daquela sessão e registra.
 

@@ -235,6 +235,56 @@ console.log('\n(4) conferirBranchAntesDoPlano: sem efeito colateral, recusa com 
   ok(semAmbiente.ok && !semAmbiente.avisos.length, 'vizinho: atividade sem ambiente (a branch nasce do clone): nada a conferir')
 }
 
+console.log('\n(4b) branch que já existe no clone com commit só nele: recusada ANTES do cartão (rodada 12)')
+{
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+  const raiz = mkdtempSync(join(tmpdir(), 'mikoshi-becos4b-'))
+  const clone = (nome) => {
+    const remoto = join(raiz, `${nome}.git`)
+    mkdirSync(remoto)
+    git(remoto, 'init', '-q', '--bare', '-b', 'homolog')
+    const pasta = join(raiz, nome)
+    mkdirSync(pasta)
+    git(pasta, 'init', '-q', '-b', 'homolog')
+    git(pasta, 'config', 'user.email', 't@t')
+    git(pasta, 'config', 'user.name', 'T')
+    writeFileSync(join(pasta, '.gitignore'), '.IA/\n')
+    writeFileSync(join(pasta, 'a.txt'), 'a\n')
+    git(pasta, 'add', '.')
+    git(pasta, 'commit', '-q', '-m', 'i')
+    git(pasta, 'remote', 'add', 'origin', remoto)
+    git(pasta, 'push', '-q', 'origin', 'homolog')
+    mkdirSync(join(pasta, '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(pasta, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'x', pasta: '/x', branchBase: 'homolog' } }))
+    return { nome, pasta, branchBase: 'homolog' }
+  }
+  const web = clone('Web')
+  const api = clone('Api')
+  git(web.pasta, 'checkout', '-q', '-b', 'feat/observacao')
+  writeFileSync(join(web.pasta, 'w.txt'), 'w\n')
+  git(web.pasta, 'add', '.')
+  git(web.pasta, 'commit', '-q', '-m', 'só no clone')
+  git(web.pasta, 'checkout', '-q', 'homolog')
+  git(api.pasta, 'branch', 'feat/observacao') // existe, sem commit próprio
+  const atv = (extra = {}) => ({ slug: 'a', ambiente: 'homologacao', branchPedida: 'feat/observacao', fases: [], ...extra })
+  const mono = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'web', pasta: web.pasta } }, atv())
+  ok(!mono.ok && /já existe neste clone com 1 commit/.test(mono.mensagem) && /outro nome de branch/.test(mono.mensagem), 'projeto de uma pasta: commit só no clone recusa antes do cartão, com a saída', JSON.stringify(mono))
+  const semCommit = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv())
+  ok(semCommit.ok, 'vizinho: branch existente sem commit próprio segue como hoje', JSON.stringify(semCommit))
+  const comum = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv({ branchPedida: undefined }))
+  ok(comum.ok, 'vizinho: atividade comum sem branch pré-existente não muda')
+  const multi = { apelido: 'rein', pasta: api.pasta, repositorios: [api, web] }
+  const m = A.conferirBranchAntesDoPlano({ projeto: multi }, atv({ fases: [{ numero: 1, repositorio: 'Api' }, { numero: 2, repositorio: 'Web' }] }))
+  ok(!m.ok && /^Web: a branch/.test(m.mensagem), 'multi-repo: recusa citando o repositório que tem o commit só no clone', JSON.stringify(m))
+  const so = A.conferirBranchAntesDoPlano({ projeto: multi }, atv({ fases: [{ numero: 1, repositorio: 'Api' }] }))
+  ok(so.ok, 'multi-repo: repositório sem o problema, fora do plano da Web, passa')
+  git(api.pasta, 'worktree', 'add', '-q', join(raiz, 'outro-wt'), 'feat/observacao')
+  const uso = A.conferirBranchAntesDoPlano({ projeto: { apelido: 'api', pasta: api.pasta } }, atv())
+  ok(!uso.ok && /outro worktree/.test(uso.mensagem), 'branch em uso por outro worktree: recusa antes do cartão (o checkout falharia)', JSON.stringify(uso))
+  // a criação depois do ok usa a MESMA recusa (texto igual): quem diverge quebra aqui
+  ok(typeof A.recusaDaBranchExistenteComCommitSoNoClone === 'function' && A.recusaDaBranchExistenteComCommitSoNoClone('o projeto', web.pasta, 'feat/observacao', 'homolog') === (mono.mensagem), 'a conferência é a função única da criação')
+}
+
 console.log('\n(5) perguntar_ao_jean com triagem aberta: recomendar exige medir')
 {
   const pastaProjeto = mkdtempSync(join(tmpdir(), 'mikoshi-becos-p-'))
