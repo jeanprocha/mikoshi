@@ -378,7 +378,7 @@ console.log('\n(5) A1 e A2 de verdade: a ponte de trabalho rodando contra um SDK
   const ponte = join(dir, 'ponte')
   const sdk = join(ponte, 'node_modules', '@anthropic-ai', 'claude-agent-sdk')
   mkdirSync(sdk, { recursive: true })
-  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs', 'provas-e-conteineres.mjs', 'custo-da-sessao.mjs']) copyFileSync(join(process.cwd(), 'ponte', f), join(ponte, f))
+  for (const f of ['ponte-trabalho.mjs', 'ferramentas-negadas.mjs', 'provas-e-conteineres.mjs', 'custo-da-sessao.mjs', 'sem-atribuicao.mjs']) copyFileSync(join(process.cwd(), 'ponte', f), join(ponte, f))
   writeFileSync(join(sdk, 'package.json'), JSON.stringify({ name: '@anthropic-ai/claude-agent-sdk', type: 'module', main: 'index.js' }))
   // O SDK falso: guarda o `env` que a ponte passou; o revisor diz o veredito e, depois, o hook de parada engole o texto final.
   const registro = join(dir, 'env-do-sdk.json')
