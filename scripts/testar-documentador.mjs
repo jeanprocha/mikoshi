@@ -1679,7 +1679,8 @@ await verificar('(55) 20/11: sinaisDeQueHaAlgoAAprender: cada sinal mensurável,
   assert(sinaisDeQueHaAlgoAAprender({ ...base, notas: 'A ARMADILHAS.md está ótima, nada a fazer.' }).sinais.length === 0, 'citar a base sem pedir mudança não é sinal')
   r = sinaisDeQueHaAlgoAAprender({ ...base, fasesDoRepositorio: [{ tentativa: 1 }, { tentativa: 2 }] })
   assert(nomes(r) === 'fase-reexecutada', `fase reexecutada: ${JSON.stringify(r)}`)
-  assert(sinaisDeQueHaAlgoAAprender({ ...base, recusas: 1 }).sinais.length === 0 && nomes(sinaisDeQueHaAlgoAAprender({ ...base, recusas: 2 })) === 'recusa-repetida', 'a mesma recusa só vale a partir da segunda')
+  // O teto de observações da plataforma não é fato do repositório: `recusas` não é mais sinal (20/11, rodada 12).
+  assert(!SINAIS_PROCURADOS.includes('recusa-repetida') && sinaisDeQueHaAlgoAAprender({ ...base, recusas: 5 }).sinais.length === 0, 'recusa de observação não abre sessão')
   // As notas são por repositório: o pedido da Arquiteta ao Outro não abre sessão para o Repo.
   const duas = 'Outro:\n- Armadilha nova (se couber): coisa do Outro.\n\nRepo:\n- Nada.\n'
   assert(notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro']).includes('Nada') && !notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro']).includes('coisa do Outro'), `bloco do Repo: ${notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro'])}`)
@@ -1755,11 +1756,13 @@ function baseComArmadilhas(c, n) {
 await verificar('(58) 20/11: DEFEITO 2 — o pedido muda quando a base está acima do teto (modo poda) e a segunda chance explica o que fazer', async () => {
   const base = { slug: 's', titulo: 't', repositorio: 'Repo', prefixoIA: 'docs/.IA', notas: 'n', arquivosTocados: [], indice: '' }
   const cheio = promptDoDocumentador({ ...base, tamanhos: { armadilhas: 623, claude: 94, readmeDaIA: 12 } })
-  assert(cheio.includes('## Modo poda') && cheio.includes('623') && /qualquer parte/.test(cheio) && /MENOR/.test(cheio) && cheio.indexOf('Modo poda') < cheio.indexOf('O que a Arquiteta deixou'), `modo poda no pedido:\n${cheio}`)
-  assert(cheio.includes('só então') && cheio.includes('saldo'), 'primeiro consolidar, só então o item novo, saldo menor')
+  assert(cheio.includes('## Modo poda') && cheio.includes('623') && /PEQUENA/.test(cheio) && /MENOR/.test(cheio) && cheio.indexOf('Modo poda') < cheio.indexOf('O que a Arquiteta deixou'), `modo poda no pedido:\n${cheio}`)
+  // 20/11 (rodada 12): poda pequena, limitada ao item novo; sem item novo não poda; critério barato; gravar cedo; nada de conferir testes.
+  assert(cheio.includes('Sem item novo') && cheio.includes('não poda nada') && cheio.includes('uns 10 linhas') && cheio.includes('tornou obsoletos') && /sem varrer o código nem conferir se um teste cobre/.test(cheio) && /Grave cedo/.test(cheio) && !/qualquer parte/.test(cheio), `os cinco pontos do modo poda:\n${cheio}`)
   const leve = promptDoDocumentador({ ...base, tamanhos: { armadilhas: 200, claude: 94, readmeDaIA: 12 } })
   assert(!leve.includes('Modo poda'), 'abaixo do teto o pedido segue como sempre')
-  assert(/MODO PODA/.test(systemPromptDoDocumentador({ repositorio: 'Repo', prefixoIA: 'docs/.IA' })), 'o system prompt explica o modo poda')
+  const sistema = systemPromptDoDocumentador({ repositorio: 'Repo', prefixoIA: 'docs/.IA' })
+  assert(/MODO PODA/.test(sistema) && /GRAVE CEDO/.test(sistema) && /nunca uma reorganização/.test(sistema), 'o system prompt explica o modo poda e manda gravar cedo')
 })
 
 await verificar('(59) 20/11: base acima do teto — terminar IGUAL é recusado (segunda sessão recebe a orientação de podar); terminar MENOR com o item novo é gravado', async () => {
@@ -1775,7 +1778,7 @@ await verificar('(59) 20/11: base acima do teto — terminar IGUAL é recusado (
     }
     const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo' })
     await d.aoConcluir({ slug: c.slug })
-    assert(prompts.length === 2 && /MENOR/.test(prompts[1]) && /qualquer parte/.test(prompts[1]) && prompts[1].includes('ARMADILHAS.md'), `a segunda chance diz para consolidar em qualquer parte:\n${prompts[1]}`)
+    assert(prompts.length === 2 && /MENOR/.test(prompts[1]) && /folga pequena/.test(prompts[1]) && /obsoletos/.test(prompts[1]) && prompts[1].includes('ARMADILHAS.md'), `a segunda chance diz para abrir espaço só para o item novo:\n${prompts[1]}`)
     assert(c.eventos.some((e) => e.event === 'documentador-erro' && /MENOR/.test(e.mensagem)) && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'nada commitado: 300 -> 300 não é saldo menor')
   } finally {
     c.limpar()
@@ -1897,6 +1900,128 @@ await verificar('(62) 20/11: o custo de cada passada com sessão é somado ao da
     assert(somas3.length === 0, 'sem sessão não soma')
   } finally {
     c3.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 20/11 (rodada 12 do modo teste): poda pequena, gravar cedo, retomada sem arquivo, rastro do sinal, limite de segurança
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar('(63) 20/11: sem item novo a sessão não mexe no arquivo acima do teto (nada é gravado nem recusado); com item novo, poda pequena (saldo menor) grava', async () => {
+  const c = montarCenario()
+  try {
+    baseComArmadilhas(c, 300)
+    // A sessão obedece ao pedido: sem item novo, deixa o arquivo como está.
+    const { rodarSessao, chamadas } = sessaoQueEscreve({}, { relato: 'Nada novo.\n\nNão documentei: nada' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && chamadas[0].prompt.includes('Sem item novo') && chamadas[0].prompt.includes('uns 10 linhas'), 'o pedido manda não podar sem item novo')
+    assert(!c.eventos.some((e) => e.event === 'documentador-erro' || e.event === 'documentacao') && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'nada gravado e nenhuma recusa: arquivo intacto')
+  } finally {
+    c.limpar()
+  }
+  const c2 = montarCenario()
+  try {
+    baseComArmadilhas(c2, 300)
+    // Item novo de 12 linhas e poda de 20: saldo -8, 6,7% (não é poda grande).
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhasLocal(292, 'item') })
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c2.slug })
+    const doc = c2.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.commit && doc.linhas['docs/.IA/ARMADILHAS.md'].depois === 292 && !doc.podaGrande, `poda pequena grava: ${JSON.stringify(c2.eventos)}`)
+  } finally {
+    c2.limpar()
+  }
+})
+
+await verificar('(64) 20/11: o evento dos sinais sai quando a triagem ABRE a sessão', async () => {
+  const c = montarCenario()
+  try {
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    const e = c.eventos.find((x) => x.event === 'documentador-sessao-aberta')
+    assert(e && e.slug === c.slug && e.repositorio === 'Repo' && e.sinais.some((x) => x.sinal === 'nota-pede-mudanca-na-base' && x.detalhe), `evento: ${JSON.stringify(c.eventos)}`)
+    assert(c.eventos.findIndex((x) => x.event === 'documentador-sessao-aberta') < c.eventos.findIndex((x) => x.event === 'documentacao'), 'antes de a sessão gravar')
+  } finally {
+    c.limpar()
+  }
+  const c2 = montarCenario({ notas: 'Nada.' })
+  try {
+    const { rodarSessao } = sessaoQueEscreve({})
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c2.slug })
+    assert(!c2.eventos.some((x) => x.event === 'documentador-sessao-aberta'), 'sem sinal não há evento de sessão aberta (há o de sem sinal)')
+  } finally {
+    c2.limpar()
+  }
+})
+
+await verificar('(65) 20/11: estourou o teto SEM escrever nada mas já tendo exposto o que decidiu → a retomada roda com esse texto; sem texto não retoma', async () => {
+  const c = montarCenario()
+  try {
+    const prompts = []
+    const rodar = async (args) => {
+      prompts.push(args.prompt)
+      if (prompts.length === 1) {
+        args.progresso.texto = 'Decidi: o item novo é a armadilha do relógio travado com Carbon::setTestNow antes do seed; ' + 'x'.repeat(220)
+        await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+        return { resultado: 'tarde', custoUsd: 1 }
+      }
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# Armadilhas\n\n## Relógio\n\nSintoma: x.\n', 'utf8')
+      return { resultado: 'ok\n\nNão documentei: nada', custoUsd: 0.03 }
+    }
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 80 }).aoConcluir({ slug: c.slug })
+    const ret = c.eventos.find((e) => e.event === 'documentador-retomada')
+    assert(prompts.length === 2 && ret && ret.semArquivos === true && /NADA foi gravado/.test(prompts[1]) && prompts[1].includes('Carbon::setTestNow') && /JÁ, antes de refinar/.test(prompts[1]), `retomada sem arquivo:\n${prompts[1]}`)
+    assert(c.eventos.some((e) => e.event === 'documentacao' && e.commit && e.retomou === true), 'a retomada gravou')
+  } finally {
+    c.limpar()
+  }
+  const c2 = montarCenario()
+  try {
+    let n = 0
+    const rodar = async (args) => {
+      n++
+      await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+      return { resultado: 'tarde', custoUsd: 1 }
+    }
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 60 }).aoConcluir({ slug: c2.slug })
+    assert(n === 1 && !c2.eventos.some((e) => e.event === 'documentador-retomada') && c2.eventos.some((e) => e.event === 'documentador-erro'), 'sem nada escrito nem decidido não há o que retomar (como antes)')
+  } finally {
+    c2.limpar()
+  }
+})
+
+await verificar('(66) 20/11: limite de segurança — a poda que estoura sem gravar faz a próxima passada do mesmo repositório NESTA atividade não repetir (sem sessão, dívida no recado)', async () => {
+  const c = montarCenario()
+  try {
+    baseComArmadilhas(c, 300)
+    let n = 0
+    const preso = async (args) => {
+      n++
+      await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+      return { resultado: 'tarde', custoUsd: 1 }
+    }
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: preso, deploy: 'autonomo', tetoPorRepositorioMs: 60 }).aoConcluir({ slug: c.slug })
+    assert(n === 1 && existsSync(join(c.pasta, 'observacoes', 'poda-estourou.json')), 'a primeira estourou e deixou a marca')
+    // A segunda passada (outra conclusão da mesma atividade): não abre sessão.
+    c.eventos.length = 0
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhasLocal(290, 'item') })
+    const r = await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    const adiada = c.eventos.find((e) => e.event === 'documentador-poda-adiada')
+    assert(chamadas.length === 0 && adiada && adiada.custoUsd === 0 && r === undefined, `sem sessão: ${JSON.stringify(c.eventos)}`)
+    assert(c.eventos.some((e) => e.event === 'recado-ao-chat' && e.repositorio.includes('poda adiada')) && readFileSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md'), 'utf8').includes('pedido de documentação'), 'a dívida vai no recado ao chat')
+  } finally {
+    c.limpar()
+  }
+  // Base abaixo do teto: a marca não vale (não é modo poda).
+  const c2 = montarCenario()
+  try {
+    mkdirSync(join(c2.pasta, 'observacoes'), { recursive: true })
+    writeFileSync(join(c2.pasta, 'observacoes', 'poda-estourou.json'), JSON.stringify({ repositorios: { Repo: 'x' } }), 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c2.slug })
+    assert(chamadas.length === 1, 'base abaixo do teto: a passada segue normal')
+  } finally {
+    c2.limpar()
   }
 })
 

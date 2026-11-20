@@ -59,16 +59,16 @@ verificar('problemaDeTeto: dentro do teto passa, passou e antes cabia é problem
   assert(problemaDeTeto({ caminho: 'docs/.IA/README.md', prefixoIA: 'docs/.IA', linhasAntes: 30, linhasDepois: 41 }) !== null, 'README 41')
 })
 
-verificar('problemaDeTeto (modo poda, 20/11): acima do teto o arquivo TEM de terminar menor; igual ou maior é problema e a frase manda consolidar em qualquer parte', () => {
+verificar('problemaDeTeto (modo poda, 20/11): acima do teto o arquivo TEM de terminar menor; igual ou maior é problema e a frase manda abrir espaço só para o item novo', () => {
   // Defeito medido: a base do cliente estava com 623 linhas, a sessão só mexia nos itens ligados ao que a atividade tocou e desistia.
   // Antes `linhasDepois <= linhasAntes` passava: o arquivo cheio ficava como estava e nada novo entrava.
   const base = { caminho: 'docs/.IA/ARMADILHAS.md', prefixoIA: 'docs/.IA' }
   assert(problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 280 }) === null, 'diminuiu')
   assert(problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 299 }) === null, 'uma linha a menos já é saldo menor')
   const igual = problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 300 })
-  assert(igual && igual.includes('300') && igual.includes('menor') && igual.includes('qualquer parte'), `igual: ${igual}`)
+  assert(igual && igual.includes('300') && igual.includes('MENOR') && igual.includes('folga pequena') && igual.includes('sem reorganizar'), `igual: ${igual}`)
   const p = problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 310 })
-  assert(p && p.includes('310') && p.includes('300') && p.includes('menor') && p.includes('qualquer parte'), `cresceu: ${p}`)
+  assert(p && p.includes('310') && p.includes('300') && p.includes('MENOR') && p.includes('obsoletos'), `cresceu: ${p}`)
   // O teto do CLAUDE.md e do README da .IA segue a mesma regra.
   assert(problemaDeTeto({ caminho: 'CLAUDE.md', prefixoIA: 'docs/.IA', linhasAntes: 130, linhasDepois: 130 }) !== null, 'CLAUDE.md acima do teto e igual')
   assert(problemaDeTeto({ caminho: 'CLAUDE.md', prefixoIA: 'docs/.IA', linhasAntes: 130, linhasDepois: 125 }) === null, 'CLAUDE.md acima do teto e menor')

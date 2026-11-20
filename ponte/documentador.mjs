@@ -262,7 +262,7 @@ export function naoDocumenteiDoRelato(relato, max = 600) {
  * O que ficou de fora de propósito: pendência nova e achado do review (disparam em 20 de 31 passadas, não separam nada) e a palavra
  * "armadilha" solta nas notas (idem). A triagem não decide o que é conhecimento; só poupa a sessão quando nada aponta para a base.
  */
-export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada', 'recusa-repetida']
+export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada']
 
 /** Nome de arquivo curto ou genérico dá falso positivo na busca na base ("index", "Rota"): só vale com 8 letras ou mais e fora desta lista. */
 const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
@@ -330,10 +330,10 @@ export function notasDoRepositorio(notas, repositorio, nomes = []) {
 /**
  * Os sinais de que a atividade deixou algo a aprender para `repositorio`. Entradas, todas já em disco quando a passada começa:
  * `notas` (as da Arquiteta, inteiras), `arquivosTocados` (das fases do repositório), `fasesDoRepositorio` (do atividade.json, com
- * `tentativa`), `recusas` (quantas vezes o teto de observações recusou) e `base` (o texto da base de conhecimento do repositório).
+ * `tentativa`) e `base` (o texto da base de conhecimento do repositório).
  * Devolve `{ sinais: [{ sinal, detalhe }], procurados }`; `procurados` é sempre a lista inteira (vai no evento quando nada se acha). Pura.
  */
-export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], notas = '', arquivosTocados = [], fasesDoRepositorio = [], recusas = 0, base = '' }) {
+export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], notas = '', arquivosTocados = [], fasesDoRepositorio = [], base = '' }) {
   const sinais = []
   const prefixo = `${repositorio}/`
   const tocados = [...new Set((arquivosTocados ?? []).map((t) => String(t).replace(/\\/g, '/')).map((t) => (t.startsWith(prefixo) ? t.slice(prefixo.length) : t)))]
@@ -356,20 +356,7 @@ export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], not
   if (notaDescreveArmadilha(dasNotas)) sinais.push({ sinal: 'nota-descreve-armadilha', detalhe: 'a nota da Arquiteta para este repositório descreve uma armadilha (com arquivo, comando ou comportamento citado): confira se a base já a tem' })
   const reexecutadas = (fasesDoRepositorio ?? []).filter((f) => Number(f?.tentativa ?? 1) > 1).length
   if (reexecutadas) sinais.push({ sinal: 'fase-reexecutada', detalhe: `${reexecutadas} fase(s) deste repositório precisaram de mais de uma tentativa: o que fez falhar pode virar armadilha` })
-  if (Number(recusas) >= 2) sinais.push({ sinal: 'recusa-repetida', detalhe: `a plataforma recusou observações ${recusas} vezes na atividade (o agente tinha mais a dizer do que o teto aceitou)` })
   return { sinais, procurados: [...SINAIS_PROCURADOS] }
-}
-
-/** Quantas linhas do `sessao.jsonl` da pasta da atividade são do evento `evento` (0 se o arquivo não existe, é ilegível ou passa de 40 MB). */
-function contarEventosNaPasta(pasta, evento) {
-  try {
-    const arquivo = join(pasta, 'sessao.jsonl')
-    if (!existsSync(arquivo) || statSync(arquivo).size > 40 * 1024 * 1024) return 0
-    const marca = `"event":"${evento}"`
-    return readFileSync(arquivo, 'utf8').split('\n').filter((l) => l.includes(marca)).length
-  } catch {
-    return 0
-  }
 }
 
 /** O texto da base de conhecimento de um repositório (a `.IA` fora de `decisoes/` e de `environment/`, mais o `CLAUDE.md` e o `AGENTS.md`): onde a triagem procura os arquivos tocados. */
@@ -551,7 +538,9 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     `- \`${prefixoIA}/ARMADILHAS.md\` até ${TETOS.armadilhas} linhas, \`CLAUDE.md\` até ${TETOS.claude}, README da .IA até ${TETOS.readmeDaIA}.`,
     // 20/11: a base do cliente chegou a 623 linhas (teto 250). "Só nos itens ligados ao que a atividade tocou" nunca bastava ali, e a sessão
     // desistia: a armadilha nova se perdia. No modo poda a sessão consolida em QUALQUER parte antes de pôr o item novo.
-    '- MODO PODA: arquivo que já está acima do teto tem de terminar MENOR do que começou, e a plataforma recusa o que não terminar. Aí as regras de saída acima não se limitam aos itens ligados aos arquivos que a atividade tocou: consolide em QUALQUER parte do arquivo (junte itens repetidos; tire o que o código, um teste ou a base da verdade já dizem), só então ponha o item novo, e só se o saldo do arquivo ficar menor. Poda não é perda: item que ainda quebra algo e que nada mais cobre fica.',
+    '- MODO PODA (poda PEQUENA, só para abrir espaço): arquivo que já está acima do teto tem de terminar MENOR do que começou, e a plataforma recusa o que não terminar. Mas a poda é só do tamanho do item novo mais uma folga de uns 10 linhas, nunca uma reorganização do arquivo (a rodada 12 estourou o tempo podando 600 linhas e não gravou nada). Sem item novo para pôr, não poda e não mexe no arquivo: a poda geral é pedido de documentação à parte, do dono. Critério barato, sem varrer o código nem conferir testes: junte itens que dizem a mesma coisa, e tire itens que esta atividade tornou obsoletos (citam arquivo que ela apagou ou reescreveu).',
+    // 20/11 (rodada 12): sessão que só lê e refina estoura o teto sem ter escrito nada, e a retomada não tem de onde partir.
+    '- GRAVE CEDO: escreva a mudança no arquivo assim que decidir, antes de refinar a redação. Se o teto de tempo estourar, a retomada parte do que já está gravado.',
     '',
     '## Como escrever',
     '',
@@ -612,11 +601,12 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
       ? [
           '## Modo poda (a base está acima do teto)',
           '',
-          `${acima.join('; ')}. A plataforma recusa o arquivo que não terminar MENOR do que começou. A ordem desta passada:`,
+          `${acima.join('; ')}. A plataforma recusa o arquivo que não terminar MENOR do que começou. A poda é PEQUENA e só para abrir espaço; nunca reorganize o arquivo:`,
           '',
-          '1. Primeiro consolide, em qualquer parte do arquivo (não só nos itens ligados aos arquivos que a atividade tocou): junte itens repetidos; tire o que o código, um teste ou a base da verdade (`docs/` fora da `.IA`) já dizem, confirmando com Grep antes de apagar; onde o fato ainda ajuda, deixe uma linha de ponteiro.',
-          '2. Depois, e só então, ponha o item novo, se ele passar nas três perguntas. O saldo do arquivo tem de ficar menor do que era.',
-          '3. Poda não é perda: item que ainda quebra algo e que nada mais cobre fica. Se a passada tirar mais de 20% das linhas, a plataforma guarda o diff do que saiu na pasta da atividade, para alguém conferir.',
+          '1. Sem item novo para pôr nesta passada, não poda nada: deixe o arquivo como está (a poda geral é pedido de documentação à parte, do dono).',
+          '2. Com item novo, tire só o tamanho dele mais uma folga de uns 10 linhas; o saldo do arquivo tem de ficar menor do que era.',
+          '3. Critério barato, sem varrer o código nem conferir se um teste cobre: junte itens que dizem a mesma coisa, e tire itens que esta atividade tornou obsoletos (citam arquivo que ela apagou ou reescreveu: veja a lista de arquivos tocados acima).',
+          '4. Grave cedo: escreva a mudança no arquivo antes de refinar a redação. Poda não é perda: na dúvida o item fica. Se tirar mais de 20% das linhas, a plataforma guarda o diff para conferência.',
           ''
         ]
       : []),
@@ -669,7 +659,7 @@ export function patchDoQueJaFoiGravado(cwd, arquivos, { locais = [], lerDepois =
 }
 
 /** 20/11: o pedido da retomada depois do teto de tempo: o que já estava decidido e escrito vem no patch; a sessão só termina de gravar. Pura. */
-export function promptDeRetomada({ tetoSegundos, patch, arquivos }) {
+export function promptDeRetomada({ tetoSegundos, patch, arquivos, raciocinio = '' }) {
   return [
     '# Retomada: termine de gravar',
     '',
@@ -680,9 +670,15 @@ export function promptDeRetomada({ tetoSegundos, patch, arquivos }) {
     '- Se o patch já está completo, não escreva mais nada.',
     '- Termine com o relato nas três seções (`## Arquivos`, `## Lições para a Mikoshi`, `## Recado ao chat`) e a última linha "Não documentei: …".',
     '',
-    `Arquivos já modificados: ${arquivos.map((a) => `\`${a}\``).join(', ')}`,
-    '',
-    patch || '(o patch não coube aqui: leia os arquivos acima com Read)'
+    ...(arquivos.length
+      ? [`Arquivos já modificados: ${arquivos.map((a) => `\`${a}\``).join(', ')}`, '', patch || '(o patch não coube aqui: leia os arquivos acima com Read)']
+      : [
+          'NADA foi gravado ainda: a sessão anterior gastou o tempo lendo e decidindo. Este é o texto que ela chegou a expor do que decidiu (pode estar incompleto; confira o que citar). Escreva a mudança no arquivo JÁ, antes de refinar:',
+          '',
+          '```',
+          String(raciocinio).trim(),
+          '```'
+        ])
   ].join('\n')
 }
 
@@ -876,7 +872,7 @@ export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias =
  * `MIKOSHI_SESSAO=executor` é o que `ponte-trabalho.mjs` já põe na sessão do `documentar`: os hooks dos repositórios
  * (`docs-protegidos.sh`) leem isso.
  */
-async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever, abortController = new AbortController() }) {
+async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever, abortController = new AbortController(), progresso = { texto: '' } }) {
   const sessao = query({
     prompt,
     options: {
@@ -906,6 +902,11 @@ async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscre
   let resultado = ''
   let custoUsd = 0
   for await (const msg of sessao) {
+    // 20/11 (rodada 12): o texto que a sessão já expôs fica em `progresso`, para a retomada partir do que ela decidiu mesmo quando o teto estoura
+    // antes de qualquer Write. Só os blocos de texto do assistente, os últimos 6 mil caracteres.
+    if (msg.type === 'assistant' && Array.isArray(msg.message?.content)) {
+      for (const b of msg.message.content) if (b?.type === 'text' && typeof b.text === 'string') progresso.texto = `${progresso.texto}\n${b.text}`.slice(-6000)
+    }
     if (msg.type === 'result') {
       if (typeof msg.total_cost_usd === 'number') custoUsd = msg.total_cost_usd
       if (msg.subtype === 'success') resultado = String(msg.result ?? '')
@@ -1256,14 +1257,12 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     // 20/11: TRIAGEM SEM MODELO. Em 17 a 20/11, 21 passadas abriram sessão e terminaram em "não mudou nenhum arquivo" (US$ 10,9). Sem
     // nenhum sinal mensurável de que a atividade deixou algo a aprender para este repositório, a sessão nem abre: evento próprio, custo zero.
     const ativDaPasta = atividadeDaPasta(dados)
-    const pastaDaOrigem = pastaDaAtividade(dados)
     const triagem = sinaisDeQueHaAlgoAAprender({
       repositorio: repo.nome,
       repositorios: (cabecalho.repositorios ?? []).map((r) => r?.nome).filter(Boolean),
       notas,
       arquivosTocados,
       fasesDoRepositorio: (Array.isArray(ativDaPasta?.fases) ? ativDaPasta.fases : cabecalho.fases ?? []).filter((f) => !f.repositorio || f.repositorio === repo.nome),
-      recusas: pastaDaOrigem ? contarEventosNaPasta(pastaDaOrigem, 'observacao-recusada') : 0,
       base: textoDaBaseDeConhecimento(repo.pasta, prefixoIA)
     })
     if (!triagem.sinais.length) {
@@ -1271,6 +1270,47 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       emitir?.({ event: 'documentador-sem-sinal', slug, repositorio: repo.nome, motivo: porque, sinaisProcurados: triagem.procurados, custoUsd: 0 })
       anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não abriu sessão: ${porque}. Custo US$ 0,0000.`])
       return { estado: 'nada', custoUsd: 0, semSinal: true }
+    }
+    // 20/11 (rodada 12): sem rastro de QUAL sinal abriu a sessão, não dava para julgar a triagem. O evento sai quando ela abre, com os sinais.
+    emitir?.({ event: 'documentador-sessao-aberta', slug, repositorio: repo.nome, sinais: triagem.sinais.map((x) => ({ sinal: x.sinal, detalhe: x.detalhe })) })
+    // Limite de segurança do modo poda: se uma passada em modo poda deste repositório, NESTA atividade, terminou sem gravar por teto, a próxima não repete a
+    // poda (não gasta duas vezes para nada): fica sem sessão, com a dívida no recado ao chat (a poda geral é pedido de documentação à parte, do dono).
+    const tamanhosDaBaseAgora = tamanhosDaBase(repo.pasta, prefixoDaIA(repo.pasta))
+    const emModoPoda = tamanhosDaBaseAgora.armadilhas > TETOS.armadilhas || tamanhosDaBaseAgora.claude > TETOS.claude || tamanhosDaBaseAgora.readmeDaIA > TETOS.readmeDaIA
+    const marcaDaPoda = () => {
+      const pasta = pastaDaAtividade(dados)
+      return pasta ? join(pasta, 'observacoes', ensaioAtual ? 'poda-estourou-ensaio.json' : 'poda-estourou.json') : null
+    }
+    const podaJaEstourou = () => {
+      try {
+        const m = marcaDaPoda()
+        return !!m && existsSync(m) && !!JSON.parse(readFileSync(m, 'utf8'))?.repositorios?.[repo.nome]
+      } catch {
+        return false
+      }
+    }
+    const registrarPodaQueEstourou = () => {
+      try {
+        const m = marcaDaPoda()
+        if (!m) return
+        let atual = {}
+        try {
+          atual = JSON.parse(readFileSync(m, 'utf8')) ?? {}
+        } catch {
+          /* arquivo novo */
+        }
+        mkdirSync(dirname(m), { recursive: true })
+        writeFileSync(m, `${JSON.stringify({ ...atual, repositorios: { ...(atual.repositorios ?? {}), [repo.nome]: new Date().toISOString() } }, null, 2)}\n`, 'utf8')
+      } catch {
+        /* a marca nunca derruba a passada */
+      }
+    }
+    if (emModoPoda && podaJaEstourou()) {
+      const porque = `sem sessão: a passada anterior em modo poda de ${repo.nome} nesta atividade estourou o tempo sem gravar; não repito a poda (a base está acima do teto: ${tamanhosDaBaseAgora.armadilhas ?? '-'} linhas no ARMADILHAS.md)`
+      gravarRecado(dados, slug, `${repo.nome} (poda adiada)`, [`A base de conhecimento de ${repo.nome} está acima do teto e a poda estourou o tempo nesta atividade; a poda geral é um pedido de documentação à parte, do dono. Nenhuma armadilha nova entrou nesta passada.`])
+      emitir?.({ event: 'documentador-poda-adiada', slug, repositorio: repo.nome, motivo: porque, custoUsd: 0 })
+      anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não abriu sessão: ${porque}. Custo US$ 0,0000.`])
+      return { estado: 'nada', custoUsd: 0, podaAdiada: true }
     }
     const indice = existsSync(join(repo.pasta, prefixoIA, 'README.md')) ? readFileSync(join(repo.pasta, prefixoIA, 'README.md'), 'utf8') : ''
 
@@ -1320,8 +1360,11 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notas)
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
       // 15/11: a segunda sessão (a da correção da conferência) corre sob o mesmo teto, com o próprio cronômetro.
+      let ultimoProgresso = { texto: '' }
       const rodarComTeto = async (promptDaVez) => {
         const abortController = new AbortController()
+        const progresso = { texto: '' }
+        ultimoProgresso = progresso
         let temporizador = null
         // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
         const teto = new Promise((resolve) => {
@@ -1329,7 +1372,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         })
         try {
           // Uma sessão que perde a corrida e rejeita depois não pode virar rejeição sem dono.
-          const sessao = Promise.resolve().then(() => rodarSessao({ cwd, systemPrompt, prompt: promptDaVez, modelo, podeEscrever, repositorio: repo.nome, slug, abortController }))
+          const sessao = Promise.resolve().then(() => rodarSessao({ cwd, systemPrompt, prompt: promptDaVez, modelo, podeEscrever, repositorio: repo.nome, slug, abortController, progresso }))
           sessao.catch(() => {})
           // 15/11 (ensaio): o teto TOTAL da passada corre junto com o por repositório; quem estourar primeiro aborta a sessão em curso.
           const resposta = await Promise.race(ensaioAtual ? [sessao, teto, ensaioAtual.estouro] : [sessao, teto])
@@ -1348,10 +1391,14 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       if (r === ESTOUROU_O_TETO && !ensaioAtual?.estourou) {
         const status0 = git(cwd, ['status', '--porcelain', '-uall'])
         const jaGravados = [...new Set([...(status0.ok ? caminhosDoPorcelain(status0.saida) : []), ...locaisMudados()])]
-        if (jaGravados.length) {
+        // 20/11 (rodada 12): a sessão do Web gastou os 300 s sem escrever e a retomada não rodou. Sem arquivo, a retomada também vale se a sessão já tinha
+        // EXPOSTO o que decidiu (200 caracteres de texto ou mais, `progresso`): o que ela disse vai no pedido, sem inventar nada além disso.
+        const raciocinio = ultimoProgresso.texto.trim()
+        const decidiuSemEscrever = !jaGravados.length && raciocinio.length >= 200
+        if (jaGravados.length || decidiuSemEscrever) {
           retomou = true
-          emitir?.({ event: 'documentador-retomada', slug, repositorio: repo.nome, arquivosJaGravados: jaGravados, tetoMs })
-          r = await rodarComTeto(promptDeRetomada({ tetoSegundos: Math.round(tetoMs / 1000), patch: patchDoQueJaFoiGravado(cwd, jaGravados, { locais: locaisMudados(), lerDepois }), arquivos: jaGravados }))
+          emitir?.({ event: 'documentador-retomada', slug, repositorio: repo.nome, arquivosJaGravados: jaGravados, tetoMs, ...(decidiuSemEscrever ? { semArquivos: true, caracteresDoQueDecidiu: raciocinio.length } : {}) })
+          r = await rodarComTeto(promptDeRetomada({ tetoSegundos: Math.round(tetoMs / 1000), patch: jaGravados.length ? patchDoQueJaFoiGravado(cwd, jaGravados, { locais: locaisMudados(), lerDepois }) : '', arquivos: jaGravados, raciocinio }))
         }
       }
       if (r === ESTOUROU_O_TETO) {
@@ -1363,6 +1410,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         const destino = worktree
           ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
           : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
+        if (emModoPoda) registrarPodaQueEstourou()
         const dizDaRetomada = retomou ? ' (a retomada, com o patch do que já estava gravado, também estourou)' : ''
         const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado${dizDaRetomada}: a sessão foi abortada e nada foi commitado — ${destino}`
         falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}) })
@@ -1441,7 +1489,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
             '',
             ...problemas.map((p) => `- ${p}`),
             '',
-            'Corrija somente isso, nos arquivos que você já mudou. Para baixar o tamanho, consolide em QUALQUER parte do arquivo, não só nos itens ligados a esta atividade: junte itens repetidos e tire o que o código, um teste ou a base da verdade já dizem (confirme com Grep). Se depois disso o item novo ainda não couber com o arquivo terminando MENOR do que começou, tire o item novo e deixe o fato no "Recado ao chat". Não ponha nada novo além disso. Termine com o relato nas três seções e a última linha "Não documentei: …".'
+            'Corrija somente isso, nos arquivos que você já mudou. Para baixar o tamanho, tire só o necessário para o item novo mais uma folga pequena: junte itens que dizem a mesma coisa ou tire os que esta atividade tornou obsoletos; não varra o código. Se mesmo assim o item novo não couber com o arquivo terminando MENOR do que começou, tire o item novo e deixe o fato no "Recado ao chat". Não ponha nada novo além disso. Termine com o relato nas três seções e a última linha "Não documentei: …".'
           ].join('\n')
           const r2 = await rodarComTeto(promptDeCorrecao)
           const estourou2 = r2 === ESTOUROU_O_TETO

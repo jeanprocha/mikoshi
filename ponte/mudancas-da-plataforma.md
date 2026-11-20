@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 11:30
+Documentador de fundo, ajuste do modo poda: com a base acima do teto, a poda é pequena (só o tamanho do item novo mais uma folga) e sem item novo não poda; manda gravar cedo, e a retomada do teto vale também sem arquivo escrito. Poda que estoura sem gravar não se repete na mesma atividade (vira recado ao chat). A poda geral das bases é pedido de documentação à parte. Ao abrir sessão, o registro diz quais sinais a abriram.
+
 ## 2026-11-20 09:41
 Antes do cartão de merge, o agente de documentação da verdade respeita o "Fora" da SPEC: item que cai nele é descartado com o motivo. Em conclusão sem merge ele escreve só onde há branch da atividade; onde não há, não cria branch e deixa pendência com o documento. O diff dos documentos passa pelas conferências de rastro e de assinatura de agente (achou, desfaz e avisa), e o cartão mostra "prometido e não escrito" e "escrito e não pedido".
 

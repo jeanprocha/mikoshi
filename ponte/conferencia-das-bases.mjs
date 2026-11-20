@@ -46,7 +46,8 @@ export function contarLinhas(texto) {
  * que a atividade tocou", numa base de 620 linhas isso nunca basta, a sessão desistia e a armadilha nova se perdia. Com "igual passa" a
  * sessão podia deixar o arquivo cheio como estava e a dívida nunca encolhia; agora cada passada que toca o arquivo paga um pedaço dela.
  * Estritamente menor, não "até o teto": o que se exige é o saldo da passada, para a poda caber em várias passadas sem a sessão ter de
- * reescrever 400 linhas de uma vez. Pura.
+ * reescrever 400 linhas de uma vez (rodada 12 do modo teste: a poda geral estourou o teto de tempo e não gravou; por isso o pedido limita a poda ao
+ * item novo mais uma folga pequena). Pura.
  */
 export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }) {
   const tipo = tipoDoArquivo(caminho, prefixoIA)
@@ -57,7 +58,7 @@ export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }
   if (jaAcima && linhasDepois < linhasAntes) return null
   if (jaAcima) {
     const quadro = linhasDepois === linhasAntes ? `e não diminuiu (continua com ${linhasDepois})` : `e cresceu para ${linhasDepois}`
-    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) ${quadro}: arquivo acima do teto tem de terminar MENOR do que começou. Consolide em qualquer parte do arquivo, não só nos itens ligados a esta atividade: junte itens repetidos e tire o que o código, um teste ou a base da verdade já dizem. O item novo só entra se o saldo do arquivo ficar menor.`
+    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) ${quadro}: arquivo acima do teto tem de terminar MENOR do que começou. Abra espaço só para o item novo (o tamanho dele mais uma folga pequena), sem reorganizar o arquivo: junte itens que dizem a mesma coisa ou tire os que esta atividade tornou obsoletos. O item novo só entra se o saldo do arquivo ficar menor; sem item novo, não mexa no arquivo.`
   }
   return `${norm(caminho)} passou do teto: ${linhasDepois} linhas, teto ${teto}. Tire um item pelas regras de saída antes de pôr outro, ou deixe o fato para o recado ao chat.`
 }
