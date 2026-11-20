@@ -37,7 +37,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -372,7 +372,7 @@ await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocume
   const sp = systemPromptDoDocumentador({ repositorio: 'Ctrle7Api', prefixoIA: 'docs/.IA' })
   assert(sp.includes('Ctrle7Api') && sp.includes('Sem Bash, sem commit, sem push') && sp.includes('só entra com ok') && sp.includes('## Arquivos') && sp.includes('## Lições para a Mikoshi') && sp.includes('## Recado ao chat') && sp.includes('diário'), 'o system prompt: envelope, pendência de base da verdade, as três seções do relato, sem diário')
   // 15/11: as três perguntas, os tetos (dos números exportados) e o fim do acumulador.
-  assert(sp.includes('1. É sobre o código deste repositório?') && sp.includes('2. O código, um comentário ou um teste ainda NÃO diz isso?') && sp.includes('3. Sem isso, quem monta a SPEC ou o plano erraria?'), 'as três perguntas')
+  assert(sp.includes('1. É sobre o código deste repositório?') && sp.includes('2. Ainda NÃO está dito?') && sp.includes('3. Sem isso, quem monta a SPEC ou o plano erraria?'), 'as três perguntas')
   assert(sp.includes('até 250 linhas') && sp.includes('até 120') && sp.includes('até 40') && sp.includes('MODO PODA') && sp.includes('terminar MENOR'), 'os tetos e a regra de quem já está acima (modo poda, 20/11)')
   assert(sp.includes('(Teste que pega: <caminho>)') && sp.includes('Sintoma: … Causa: … Como evitar: …') && sp.includes('Para onde vai cada fato'), 'regras de saída, formato do item e destinos')
   assert(!sp.includes('PLANO-IA-ENXUTA') && !sp.includes('mapa de onde mora') && !/entra é o que um agente precisaria/.test(sp), 'sem a lista antiga do que entra')
@@ -2023,6 +2023,116 @@ await verificar('(66) 20/11: limite de segurança — a poda que estoura sem gra
   } finally {
     c2.limpar()
   }
+})
+
+await verificar('(67) 20/11 (rodada 13): o pedido diz que as notas chegam MEDIDAS, a ordem de trabalho (Grep na base, gravar o primeiro, o resto, redação) e a frase dos sinais olha a BASE', () => {
+  const sp = systemPromptDoDocumentador({ repositorio: 'Api', prefixoIA: 'docs/.IA' })
+  assert(sp.includes('chegam MEDIDAS') && sp.includes('não reabre o código') && sp.includes('Ordem de trabalho'), 'as notas já medidas: sem reconferir o código')
+  const i1 = sp.indexOf('1. Grep na base'), i2 = sp.indexOf('2. Grave o PRIMEIRO item com Edit'), i3 = sp.indexOf('3. Os demais itens'), i4 = sp.indexOf('4. Só no fim')
+  assert(i1 > 0 && i1 < i2 && i2 < i3 && i3 < i4, 'a ordem: Grep na base, primeiro item, demais, redação')
+  assert(sp.includes('no máximo UMA por item') && sp.includes(`${LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA} antes da primeira escrita`) && sp.includes(`mais ${LEITURAS_FORA_POR_ESCRITA} a cada escrita`), 'o orçamento de leitura aparece com os números exportados')
+  assert(!sp.includes('Confira cada fato no código antes de escrever') && !sp.includes('Confira com Read/Grep'), 'saiu a ordem de reconferir no código')
+  assert(sp.includes('GRAVE CEDO') && sp.includes('MODO PODA') && sp.includes('Não documentei: …'), 'o que já existia fica')
+  const base = { slug: 's', titulo: 'T', repositorio: 'R', prefixoIA: 'docs/.IA', notas: 'n1', arquivosTocados: [], indice: '' }
+  const comSinal = promptDoDocumentador({ ...base, sinais: [{ sinal: 'item-cita-arquivo-tocado', detalhe: 'ARMADILHAS.md:512' }] })
+  assert(comSinal.includes('ponto de partida para olhar a BASE') && comSinal.includes('o fato quem dá é a nota') && !comSinal.includes('confira cada um no código'), 'a frase dos sinais mudou')
+  assert(comSinal.includes('já foram medidas pela atividade: não reabra o código'), 'o fecho do pedido repete a ordem')
+})
+
+await verificar('(68) 20/11 (rodada 13): orçamento de leitura — base livre, N fora antes da primeira escrita, nega na N+1, +M por escrita, contagem por sessão', () => {
+  const cwd = '/tmp/repo-x'
+  const N = LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, M = LEITURAS_FORA_POR_ESCRITA
+  const o = criarOrcamentoDeLeitura({ cwd, prefixoIA: 'docs/.IA' })
+  // Leitura DENTRO da base: sempre livre, em qualquer quantidade e forma (Read, Grep com path, Grep/Glob com filtro na .IA, CLAUDE.md, AGENTS.md).
+  for (let i = 0; i < 40; i++) {
+    assert(o.aoLer('Read', { file_path: `${cwd}/docs/.IA/ARMADILHAS.md` }).permitido, 'Read da .IA')
+    assert(o.aoLer('Read', { file_path: 'docs/.IA/README.md' }).permitido, 'Read relativo da .IA')
+  }
+  assert(o.aoLer('Read', { file_path: `${cwd}/CLAUDE.md` }).permitido && o.aoLer('Read', { file_path: `${cwd}/AGENTS.md` }).permitido, 'CLAUDE.md e AGENTS.md da raiz')
+  assert(o.aoLer('Grep', { pattern: 'x', path: `${cwd}/docs/.IA` }).permitido && o.aoLer('Grep', { pattern: 'x', glob: 'docs/.IA/**' }).permitido && o.aoLer('Glob', { pattern: 'docs/.IA/**/*.md' }).permitido, 'Grep e Glob dentro da .IA')
+  assert(o.passos().leiturasFora === 0 && o.passos().leiturasNaBase >= 80, 'a base não gasta o orçamento')
+  // Fora: Read de código, Grep sem path (a raiz inteira), Glob de testes, e o CLAUDE.md de outra pasta.
+  assert(o.aoLer('Read', { file_path: `${cwd}/docs/OUTRO.md` }).permitido, 'fora 1 (docs/ fora da .IA conta como fora)')
+  assert(o.aoLer('Grep', { pattern: 'x' }).permitido, 'fora 2 (Grep sem path é a raiz)')
+  assert(o.aoLer('Glob', { pattern: 'tests/**/*.php' }).permitido, 'fora 3')
+  assert(o.aoLer('Read', { file_path: `${cwd}/../outro/CLAUDE.md` }).permitido, 'fora 4 (CLAUDE.md de outra pasta não é a base)')
+  for (let i = 4; i < N; i++) assert(o.aoLer('Read', { file_path: `${cwd}/app/F${i}.php` }).permitido, `fora ${i + 1} dentro do orçamento`)
+  const neg = o.aoLer('Read', { file_path: `${cwd}/app/Estoura.php` })
+  assert(!neg.permitido && neg.motivo.includes(`${N} leituras`) && neg.motivo.includes('MEDIDAS') && neg.motivo.includes('primeiro item') && neg.motivo.includes('Edit'), `a leitura N+1 é negada com a mensagem: ${neg.motivo}`)
+  assert(o.passos().leiturasFora === N && o.passos().recusasDoOrcamento === 1 && o.passos().escritas === 0 && o.passos().msAtePrimeiraEscrita === null, 'a recusa não conta como leitura feita')
+  assert(o.aoLer('Read', { file_path: `${cwd}/docs/.IA/ARMADILHAS.md` }).permitido, 'estourado o orçamento, a base segue livre (o Edit exige ler)')
+  // Depois de gravar: mais M.
+  o.aoEscrever()
+  for (let i = 0; i < M; i++) assert(o.aoLer('Grep', { pattern: 'y', path: `${cwd}/app` }).permitido, `+M ${i + 1}`)
+  const neg2 = o.aoLer('Grep', { pattern: 'y', path: `${cwd}/app` })
+  assert(!neg2.permitido && neg2.motivo.includes('próximo item') && neg2.motivo.includes(`${N + M} leituras`), 'a N+M+1 é negada de novo')
+  assert(o.passos().escritas === 1 && o.passos().msAtePrimeiraEscrita >= 0 && o.passos().recusasDoOrcamento === 2, 'o rastro conta escrita, recusas e o tempo até a primeira escrita')
+  // Contagem POR SESSÃO: uma sessão nova (retomada, correção) abre com o orçamento cheio.
+  const outra = criarOrcamentoDeLeitura({ cwd, prefixoIA: 'docs/.IA' })
+  assert(outra.aoLer('Read', { file_path: `${cwd}/app/A.php` }).permitido && outra.passos().leiturasFora === 1 && outra.passos().recusasDoOrcamento === 0, 'a outra sessão não herda a contagem')
+})
+
+await verificar('(68b) 20/11 (rodada 13): o gancho PreToolUse nega no formato do SDK, só para Read/Grep/Glob, e as opções da sessão põem o gancho, o esforço baixo e contam o Edit do canUseTool', async () => {
+  const cwd = '/tmp/repo-y'
+  const o = criarOrcamentoDeLeitura({ cwd, prefixoIA: 'docs/.IA', antes: 1, porEscrita: 1 })
+  const hook = hookDoOrcamentoDeLeitura(o)
+  assert(JSON.stringify(await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: `${cwd}/a.php` } })) === '{}', 'a primeira passa')
+  const negado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Grep', tool_input: { pattern: 'x' } })
+  assert(negado.hookSpecificOutput?.hookEventName === 'PreToolUse' && negado.hookSpecificOutput.permissionDecision === 'deny' && negado.hookSpecificOutput.permissionDecisionReason.includes('Orçamento'), `formato do deny: ${JSON.stringify(negado)}`)
+  assert(JSON.stringify(await hook({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: `${cwd}/docs/.IA/ARMADILHAS.md` } })) === '{}', 'Edit não passa pelo orçamento')
+  const op = opcoesDaSessaoDeDocumentacao({ cwd, systemPrompt: 'sp', modelo: 'm', podeEscrever: (c) => c.includes('docs/.IA'), abortController: new AbortController(), orcamento: o })
+  assert(op.effort === ESFORCO_DO_DOCUMENTADOR && ESFORCO_DO_DOCUMENTADOR === 'low', 'esforço baixo (o pensamento levou ~110 s de 270)')
+  const m = op.hooks?.PreToolUse?.[0]
+  assert(m && m.matcher === 'Read|Grep|Glob' && typeof m.hooks[0] === 'function', 'o gancho PreToolUse está nas opções')
+  assert(op.allowedTools.includes('Read') && !op.allowedTools.includes('Edit') && op.permissionMode === 'default', 'Edit segue fora de allowedTools (passa pelo canUseTool)')
+  const antesE = o.passos().escritas
+  const recusado = await op.canUseTool('Edit', { file_path: `${cwd}/src/a.php` })
+  assert(recusado.behavior === 'deny' && o.passos().escritas === antesE, 'Edit fora da base é negado e não libera leitura')
+  const ok = await op.canUseTool('Edit', { file_path: `${cwd}/docs/.IA/ARMADILHAS.md` })
+  assert(ok.behavior === 'allow' && o.passos().escritas === antesE + 1, 'Edit permitido conta como escrita')
+  assert(JSON.stringify(await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: `${cwd}/b.php` } })) === '{}', 'a escrita liberou mais uma leitura')
+})
+
+await verificar('(69) 20/11 (rodada 13): o campo `passos` sai no evento de sucesso e no documentador-erro do teto, e a sessão recebe o prefixoIA', async () => {
+  const c = montarCenario()
+  try {
+    const vistos = []
+    const rodarSessao = async (args) => {
+      vistos.push(args.prefixoIA)
+      const o = criarOrcamentoDeLeitura({ cwd: args.cwd, prefixoIA: args.prefixoIA })
+      args.progresso.passos = () => o.passos()
+      o.aoLer('Read', { file_path: join(args.cwd, 'docs/.IA/README.md') })
+      o.aoLer('Read', { file_path: join(args.cwd, 'src/a.ts') })
+      o.aoEscrever()
+      writeFileSync(join(args.cwd, 'docs/.IA/ARMADILHAS.md'), '# Armadilhas\n\n- item\n', 'utf8')
+      return { resultado: 'Não documentei: nada', custoUsd: 0.01 }
+    }
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' }).aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'documentacao')
+    assert(vistos[0] === 'docs/.IA', `a sessão recebe o prefixoIA: ${vistos}`)
+    assert(ev?.passos && ev.passos.leiturasNaBase === 1 && ev.passos.leiturasFora === 1 && ev.passos.escritas === 1 && ev.passos.recusasDoOrcamento === 0 && ev.passos.msAtePrimeiraEscrita >= 0, `passos no evento de sucesso: ${JSON.stringify(ev)}`)
+  } finally {
+    c.limpar()
+  }
+  // O teto estoura sem gravar nada: o documentador-erro agora diz o que a sessão fez.
+  const c2 = montarCenario()
+  try {
+    const preso = async (args) => {
+      const o = criarOrcamentoDeLeitura({ cwd: args.cwd, prefixoIA: args.prefixoIA, antes: 2 })
+      args.progresso.passos = () => o.passos()
+      for (let i = 0; i < 4; i++) o.aoLer('Read', { file_path: join(args.cwd, `src/f${i}.ts`) })
+      await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+      return { resultado: 'tarde', custoUsd: 1 }
+    }
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao: preso, deploy: 'autonomo', tetoPorRepositorioMs: 80 }).aoConcluir({ slug: c2.slug })
+    const er = c2.eventos.find((e) => e.event === 'documentador-erro')
+    assert(er?.passos && er.passos.leiturasFora === 2 && er.passos.recusasDoOrcamento === 2 && er.passos.escritas === 0 && er.passos.msAtePrimeiraEscrita === null, `passos no erro do teto: ${JSON.stringify(er)}`)
+  } finally {
+    c2.limpar()
+  }
+  assert(resumoDosPassos([]) === null && resumoDosPassos([{ texto: 'x' }]) === null, 'sem rastro, sem campo')
+  const dois = resumoDosPassos([{ passos: { leiturasNaBase: 1, leiturasFora: 2, escritas: 0, recusasDoOrcamento: 1, msAtePrimeiraEscrita: null, ms: 100 } }, { passos: () => ({ leiturasNaBase: 0, leiturasFora: 1, escritas: 1, recusasDoOrcamento: 0, msAtePrimeiraEscrita: 20, ms: 50 }) }])
+  assert(dois.sessoes === 2 && dois.leiturasFora === 3 && dois.escritas === 1 && dois.msAtePrimeiraEscrita === 120, `a retomada soma e conta o tempo desde a primeira: ${JSON.stringify(dois)}`)
 })
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')

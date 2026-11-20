@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 13:32
+Documentador de fundo: suas notas em `para_documentar` chegam a ele como fato já medido. Ele não reabre o código para reconferir; só procura na base onde o item entra e grava. A plataforma limita as leituras dele fora de `docs/.IA` (8 antes da primeira escrita, mais 3 por escrita). Escreva cada nota com arquivo e linha e com o fato inteiro: nota vaga não vira item.
+
 ## 2026-11-20 11:36
 Arquiteta: antes do cartão do plano a plataforma confere também o nome de branch que já existe no clone com commit fora da base e do remoto, e a branch em uso por outro worktree. A recusa vem ANTES do ok do Jean e diz a saída: escolher outro nome de branch no `iniciar_atividade`, ou o Jean publica ou descarta aqueles commits. Só falha de rede e de disco continuam podendo aparecer depois do ok.
 

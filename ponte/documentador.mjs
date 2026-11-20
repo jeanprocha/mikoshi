@@ -116,6 +116,16 @@ const MAX_TURNOS = 60
 /** As partes da .IA que não são documento nem versionadas (`PARTES_LOCAIS_DA_IA`, `src/main/pastaIA.ts`). */
 const PARTES_LOCAIS_DA_IA = new Set(['environment', 'state', 'rascunho'])
 const MODELO_PADRAO = 'claude-sonnet-5'
+// 20/11 (rodada 13): a sessão da Api fez 46 leituras (40 de código e teste) e nenhuma escrita em 270 s, pela terceira rodada seguida: reconferia no
+// código fatos que a atividade já tinha medido. O pedido manda gravar primeiro; estes dois números são o freio por máquina (leitura nunca passa pelo
+// `canUseTool`, só por um gancho `PreToolUse`). 8 antes da primeira escrita cobrem a leitura do que a nota não nomeia (uma por item, notas de 5 itens
+// ou menos) e 3 a mais por escrita dão a conferência pontual do item seguinte sem reabrir a auditoria. Ler a base é sempre livre.
+export const LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA = 8
+export const LEITURAS_FORA_POR_ESCRITA = 3
+// 20/11 (rodada 13): ~110 s dos 270 foram pensamento entre os lotes de leitura. O SDK instalado NÃO tem teto de tokens de pensamento que valha para o
+// Sonnet 5 (`maxThinkingTokens` está obsoleto e vira liga/desliga; `thinking.budgetTokens` é "de modelos antigos"); o que existe para guiar a
+// profundidade é `effort`. Documentar com nota medida é escrita, não raciocínio: `low`.
+export const ESFORCO_DO_DOCUMENTADOR = 'low'
 /**
  * 02/11 (decisão do Jean): o repositório do projeto não fala da plataforma — nem na mensagem de commit. Saíram o trailer
  * `Documentador-da-Mikoshi: <slug>` e o slug da atividade; a mensagem diz o assunto (o título da atividade).
@@ -518,10 +528,25 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '- Fato de outro repositório que não tem base própria: nunca neste ARMADILHAS. Se é contrato, pendência de base da verdade no "Recado ao chat". Se é detalhe do código de lá, pendência de comentário no código, também no "Recado ao chat".',
     '- O resto: nada.',
     '',
+    '## As notas chegam MEDIDAS: você não reabre o código',
+    '',
+    // 20/11 (rodada 13): a sessão da Api gastou 270 s em 46 leituras, 40 delas de código e teste, para reconferir fatos que o techlead, o revisor, a QA
+    // e a Arquiteta já tinham medido (com arquivo e linha), e não gravou nada. O trabalho dela é ESCREVER o item no lugar certo, sem duplicar.
+    'Cada nota que a Arquiteta deixou já foi medida pela atividade (techlead, revisor, QA e ela), quase sempre com arquivo e linha. O FATO é da nota: você não reabre o código nem os testes para reconferi-lo. O que você confere é a BASE: onde o item entra, se já existe item sobre o assunto (aí atualiza, não acrescenta) e o que ficou velho por causa dele. Nota que não se sustenta sozinha (sem arquivo, sem sintoma, vaga) não vira item: vai para "Não documentei".',
+    '',
+    '## Ordem de trabalho (siga nesta ordem)',
+    '',
+    '1. Grep na base (`ARMADILHAS.md`, `CLAUDE.md`, README da .IA) pelos termos de cada nota: nome do arquivo, da classe, da rota.',
+    '2. Grave o PRIMEIRO item com Edit assim que souber onde ele entra.',
+    '3. Os demais itens, um a um, também com Edit.',
+    '4. Só no fim, se sobrar tempo, o ajuste de redação.',
+    '',
+    `Leitura de código: no máximo UMA por item, e só quando a nota não traz o nome do arquivo ou do símbolo que o item precisa citar. A plataforma limita por máquina as leituras fora da base de conhecimento: ${LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA} antes da primeira escrita e mais ${LEITURAS_FORA_POR_ESCRITA} a cada escrita feita; passou disso, a leitura é recusada. Ler a base (\`${prefixoIA}/\`, \`CLAUDE.md\`, \`AGENTS.md\`) é livre. Concluir "nada a mudar" sem escrever continua permitido.`,
+    '',
     '## Entra só o que passa nas três perguntas',
     '',
     '1. É sobre o código deste repositório?',
-    '2. O código, um comentário ou um teste ainda NÃO diz isso? Confira com Read/Grep.',
+    '2. Ainda NÃO está dito? Procure na base com Grep; o código, um comentário ou um teste que já diz isso a nota costuma apontar (leia só o que ela citar).',
     '3. Sem isso, quem monta a SPEC ou o plano erraria?',
     '',
     'Uma resposta "não" e o fato não entra.',
@@ -546,7 +571,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '',
     '- ATUALIZE, não acumule: cada fato num lugar só. Se a atividade mudou um contrato, corrija a frase que o descrevia, não acrescente uma segunda versão ao lado.',
     '- As leitoras do ARMADILHAS são a PO e a Arquiteta ao montar a SPEC e o plano. Cada item diz o que quebra ao mexer em tal área, de um jeito que vire critério de aceite ou instrução de fase. Formato: título em uma linha, depois "Sintoma: … Causa: … Como evitar: …".',
-    '- Confira cada fato no código antes de escrever (Read/Grep). O que não conseguir confirmar, não escreva.',
+    '- O fato vem da nota medida; a base você confere com Grep. Nota que não sustenta o item sozinha, não vira item.',
     '- Nunca diário, inventário do código, relatório de review, data de incidente, hash de commit nem nome de atividade.',
     '- Decisão já aceita (ADR existente) não se edita.',
     '',
@@ -564,7 +589,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '(uma por linha, começando com "- ", cada uma com a fonte: arquivo ou comando; ou "nada")',
     '',
     // Avaliação de 30/10 (documentador): as notas 4–7 da Api não foram escritas em lugar nenhum e ninguém soube — o que fica de fora é dito.
-    'A ÚLTIMA linha do relato é sempre "Não documentei: …" — o que das notas você decidiu deixar de fora e por quê (já estava na base da verdade, não confirmou no código, não é conhecimento de agente); se não deixou nada de fora, "Não documentei: nada". Essa linha vai para o historico.md da atividade.'
+    'A ÚLTIMA linha do relato é sempre "Não documentei: …" — o que das notas você decidiu deixar de fora e por quê (já estava na base da verdade, a nota não sustenta o item sozinha, não é conhecimento de agente); se não deixou nada de fora, "Não documentei: nada". Essa linha vai para o historico.md da atividade.'
   ].join('\n')
 }
 
@@ -590,7 +615,7 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     // 15/11: os fatos de repositório sem base própria seguem a regra do system prompt; o pedido não manda mais gravá-los no ARMADILHAS.
     ...(semBase.length ? [`## Repositórios sem base própria`, '', `${semBase.join(', ')} não tem(têm) base própria. Os fatos dele(s) seguem a regra "Para onde vai cada fato" do system prompt.`, ''] : []),
     // 20/11: a triagem sem modelo abriu esta sessão por algum motivo mensurável; dizê-lo evita a sessão redescobrir por onde começar.
-    ...(sinais.length ? ['## Por que esta passada abriu', '', 'A triagem da plataforma (sem modelo) achou estes sinais de que a atividade deixou algo a aprender para este repositório. São o ponto de partida: confira cada um no código e na base antes de escrever, e não invente fato que o sinal só sugere.', '', ...sinais.map((x) => `- ${x.sinal}: ${x.detalhe}`), ''] : []),
+    ...(sinais.length ? ['## Por que esta passada abriu', '', 'A triagem da plataforma (sem modelo) achou estes sinais de que a atividade deixou algo a aprender para este repositório. O sinal é ponto de partida para olhar a BASE (o item que cita um arquivo tocado pode ter ficado velho); o fato quem dá é a nota. Sem nota que sustente, não invente fato que o sinal só sugere, e não vá ao código atrás dele.', '', ...sinais.map((x) => `- ${x.sinal}: ${x.detalhe}`), ''] : []),
     '## Tamanho hoje',
     '',
     linhaDoTamanho(`\`${prefixoIA}/ARMADILHAS.md\``, tamanhos.armadilhas, TETOS.armadilhas),
@@ -620,8 +645,34 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     (indice || `(não existe ainda — crie o README.md da .IA com o mapa mínimo, até ${TETOS.readmeDaIA} linhas)`).slice(0, JANELA_DO_INDICE),
     '```',
     '',
-    'Atualize só o que a atividade mudou de verdade, se passar nas três perguntas. Termine com o relato nas três seções (## Arquivos, ## Lições para a Mikoshi, ## Recado ao chat) e a última linha "Não documentei: …".'
+    'As notas acima já foram medidas pela atividade: não reabra o código para reconferi-las. Procure na base (Grep) onde cada item entra, grave o primeiro com Edit logo, depois os demais, e só no fim ajuste a redação. Atualize só o que a atividade mudou de verdade, se passar nas três perguntas. Termine com o relato nas três seções (## Arquivos, ## Lições para a Mikoshi, ## Recado ao chat) e a última linha "Não documentei: …".'
   ].join('\n')
+}
+
+/**
+ * 20/11 (rodada 13): o resumo de passos das sessões de UMA passada, para o `documentador-erro` do teto e o evento de sucesso dizerem o que a
+ * sessão fez sem a transcrição. `progressos` são os objetos que cada sessão recebeu (`progresso.passos`: função ou objeto; o dublê dos testes
+ * pode não pôr nada). Várias sessões (retomada, correção) somam; o tempo até a primeira escrita é contado desde o começo da primeira sessão.
+ */
+export function resumoDosPassos(progressos) {
+  const lista = []
+  for (const p of progressos ?? []) {
+    try {
+      const v = typeof p?.passos === 'function' ? p.passos() : p?.passos
+      if (v && typeof v === 'object') lista.push(v)
+    } catch {
+      /* o rastro nunca derruba a passada */
+    }
+  }
+  if (!lista.length) return null
+  const soma = (campo) => lista.reduce((t, x) => t + (Number(x[campo]) || 0), 0)
+  let msAtePrimeiraEscrita = null
+  let antes = 0
+  for (const x of lista) {
+    if (msAtePrimeiraEscrita == null && x.msAtePrimeiraEscrita != null) msAtePrimeiraEscrita = antes + x.msAtePrimeiraEscrita
+    antes += Number(x.ms) || 0
+  }
+  return { sessoes: lista.length, leiturasNaBase: soma('leiturasNaBase'), leiturasFora: soma('leiturasFora'), escritas: soma('escritas'), recusasDoOrcamento: soma('recusasDoOrcamento'), msAtePrimeiraEscrita, ms: soma('ms') }
 }
 
 /** Quantas linhas os três arquivos da base têm hoje em `raiz` (`null` = não existe): o "Tamanho hoje" do pedido. Pura de leitura. */
@@ -866,39 +917,111 @@ export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias =
 }
 
 /**
- * A sessão de verdade: `query()` do SDK com `cwd` no repositório (ou na worktree), só leitura + Edit/Write, Bash negado, e o
- * `canUseTool` que decide cada escrita pelo caminho. `permissionMode: 'default'` e Edit/Write FORA de `allowedTools` de
- * propósito: é o que faz o SDK perguntar ao `canUseTool` a cada escrita (em `allowedTools` elas passariam sem pergunta).
- * `MIKOSHI_SESSAO=executor` é o que `ponte-trabalho.mjs` já põe na sessão do `documentar`: os hooks dos repositórios
- * (`docs-protegidos.sh`) leem isso.
+ * 20/11 (rodada 13): o ORÇAMENTO DE LEITURA de UMA sessão (um objeto por sessão, nunca global: a retomada e a segunda sessão da conferência abrem
+ * sessões novas, com o orçamento cheio). Leitura DENTRO da base de conhecimento (o prefixo da `.IA`, `CLAUDE.md`, `AGENTS.md` da raiz) é sempre
+ * livre, porque o Edit exige ter lido o arquivo. Leitura FORA dela (código, testes, o resto) conta: `antes` até a primeira escrita e `porEscrita`
+ * a mais a cada escrita permitida. Estourou, `aoLer` devolve `{ permitido: false, motivo }` e a leitura é recusada (não conta como feita).
+ * Concluir "nada a mudar" sem escrever continua possível: o orçamento só limita a conferência. `passos()` é o rastro para diagnosticar sem a transcrição.
  */
-async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever, abortController = new AbortController(), progresso = { texto: '' } }) {
-  const sessao = query({
-    prompt,
-    options: {
-      model: modelo,
-      cwd,
-      systemPrompt,
-      // Avaliação de 30/10: o teto por repositório aborta a sessão por aqui (`documentarRepositorio`), em vez de deixá-la correr até `sair(0)`.
-      abortController,
-      tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
-      allowedTools: ['Read', 'Grep', 'Glob'],
-      disallowedTools: ['Bash', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'NotebookEdit', 'MultiEdit', 'TodoWrite', 'Skill', 'ScheduleWakeup', 'ListAgents'],
-      permissionMode: 'default',
-      maxTurns: MAX_TURNOS,
-      env: { ...process.env, MIKOSHI_SESSAO: 'executor' },
-      canUseTool: async (toolName, input) => {
-        if (toolName === 'Read' || toolName === 'Grep' || toolName === 'Glob') return { behavior: 'allow', updatedInput: input }
-        if (toolName === 'Edit' || toolName === 'Write') {
-          const alvo = String(input?.file_path ?? '')
-          return podeEscrever(alvo)
-            ? { behavior: 'allow', updatedInput: input }
-            : { behavior: 'deny', message: `Fora da base de conhecimento: o documentador de fundo só escreve em docs/.IA/** (fora de environment/, state/, rascunho/), CLAUDE.md e AGENTS.md da raiz — ${alvo} não é. O que precisa de ok humano vai como pendência no seu relato.` }
-        }
-        return { behavior: 'deny', message: `${toolName} não está disponível na sessão de documentação de fundo (só Read, Grep, Glob, Edit, Write).` }
+export function criarOrcamentoDeLeitura({ cwd, prefixoIA, antes = LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, porEscrita = LEITURAS_FORA_POR_ESCRITA, agora = Date.now }) {
+  const inicio = agora()
+  const prefixo = String(prefixoIA).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
+  const c = { leiturasNaBase: 0, leiturasFora: 0, escritas: 0, recusasDoOrcamento: 0, msAtePrimeiraEscrita: null }
+  const limite = () => antes + porEscrita * c.escritas
+  const dentroDaBase = (alvo) => {
+    const bruto = String(alvo ?? '').trim().replace(/^"|"$/g, '')
+    const rel = relative(cwd, resolve(cwd, bruto || '.')).replace(/\\/g, '/').toLowerCase()
+    if (rel.startsWith('..') || isAbsolute(rel)) return false
+    return rel === 'claude.md' || rel === 'agents.md' || rel === prefixo || rel.startsWith(`${prefixo}/`)
+  }
+  const daBase = (ferramenta, entrada) => {
+    const e = entrada && typeof entrada === 'object' ? entrada : {}
+    if (ferramenta === 'Read') return dentroDaBase(e.file_path)
+    // Grep e Glob sem `path` olham a raiz inteira do repositório: é leitura fora. O filtro (`glob` do Grep, `pattern` do Glob) que já nasce na `.IA` a trata como base.
+    const filtro = String(ferramenta === 'Grep' ? e.glob ?? '' : e.pattern ?? '').replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase()
+    if (filtro && (filtro === prefixo || filtro.startsWith(`${prefixo}/`) || filtro === 'claude.md' || filtro === 'agents.md')) return true
+    return e.path ? dentroDaBase(e.path) : false
+  }
+  return {
+    aoLer(ferramenta, entrada) {
+      if (daBase(ferramenta, entrada)) {
+        c.leiturasNaBase++
+        return { permitido: true }
       }
+      if (c.leiturasFora >= limite()) {
+        c.recusasDoOrcamento++
+        return {
+          permitido: false,
+          motivo: `Orçamento de leitura fora da base acabou: já foram ${c.leiturasFora} leituras de código e testes e ${c.escritas} escrita(s). As notas chegaram MEDIDAS pela atividade (com arquivo e linha): não reconfira o fato no código. É hora de gravar${c.escritas ? ' o próximo item' : ' o primeiro item'} com Edit (ler a base, em ${prefixoIA}/, em CLAUDE.md e AGENTS.md, continua livre). Cada escrita libera mais ${porEscrita} leituras. Se concluir que não há nada a mudar, termine o relato com "Não documentei: …".`
+        }
+      }
+      c.leiturasFora++
+      return { permitido: true }
+    },
+    aoEscrever() {
+      c.escritas++
+      if (c.msAtePrimeiraEscrita == null) c.msAtePrimeiraEscrita = agora() - inicio
+    },
+    passos() {
+      return { ...c, ms: agora() - inicio }
     }
-  })
+  }
+}
+
+/** O gancho `PreToolUse` do orçamento: só Read/Grep/Glob passam por ele; recusa pelo formato que o SDK espera (`permissionDecision: 'deny'`). */
+export function hookDoOrcamentoDeLeitura(orcamento) {
+  return async (entrada) => {
+    if (entrada?.hook_event_name !== 'PreToolUse' || !['Read', 'Grep', 'Glob'].includes(entrada.tool_name)) return {}
+    const d = orcamento.aoLer(entrada.tool_name, entrada.tool_input)
+    if (d.permitido) return {}
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: d.motivo } }
+  }
+}
+
+/**
+ * As opções do `query()` da sessão de documentação. Separada para o teste conferir (sem modelo) o gancho do orçamento, o esforço e o `canUseTool`.
+ * `permissionMode: 'default'` e Edit/Write FORA de `allowedTools` de propósito: é o que faz o SDK perguntar ao `canUseTool` a cada escrita
+ * (em `allowedTools` elas passariam sem pergunta). `MIKOSHI_SESSAO=executor` é o que `ponte-trabalho.mjs` já põe na sessão do `documentar`:
+ * os hooks dos repositórios (`docs-protegidos.sh`) leem isso.
+ */
+export function opcoesDaSessaoDeDocumentacao({ cwd, systemPrompt, modelo, podeEscrever, abortController, orcamento }) {
+  return {
+    model: modelo,
+    cwd,
+    systemPrompt,
+    // Avaliação de 30/10: o teto por repositório aborta a sessão por aqui (`documentarRepositorio`), em vez de deixá-la correr até `sair(0)`.
+    abortController,
+    tools: ['Read', 'Grep', 'Glob', 'Edit', 'Write'],
+    allowedTools: ['Read', 'Grep', 'Glob'],
+    disallowedTools: ['Bash', 'Agent', 'Task', 'WebFetch', 'WebSearch', 'NotebookEdit', 'MultiEdit', 'TodoWrite', 'Skill', 'ScheduleWakeup', 'ListAgents'],
+    permissionMode: 'default',
+    maxTurns: MAX_TURNOS,
+    effort: ESFORCO_DO_DOCUMENTADOR,
+    // Leitura aprovada por `allowedTools` nunca chega no `canUseTool`: o orçamento só vale neste gancho.
+    hooks: { PreToolUse: [{ matcher: 'Read|Grep|Glob', hooks: [hookDoOrcamentoDeLeitura(orcamento)] }] },
+    env: { ...process.env, MIKOSHI_SESSAO: 'executor' },
+    canUseTool: async (toolName, input) => {
+      if (toolName === 'Read' || toolName === 'Grep' || toolName === 'Glob') return { behavior: 'allow', updatedInput: input }
+      if (toolName === 'Edit' || toolName === 'Write') {
+        const alvo = String(input?.file_path ?? '')
+        if (!podeEscrever(alvo)) return { behavior: 'deny', message: `Fora da base de conhecimento: o documentador de fundo só escreve em docs/.IA/** (fora de environment/, state/, rascunho/), CLAUDE.md e AGENTS.md da raiz — ${alvo} não é. O que precisa de ok humano vai como pendência no seu relato.` }
+        orcamento.aoEscrever()
+        return { behavior: 'allow', updatedInput: input }
+      }
+      return { behavior: 'deny', message: `${toolName} não está disponível na sessão de documentação de fundo (só Read, Grep, Glob, Edit, Write).` }
+    }
+  }
+}
+
+/**
+ * A sessão de verdade: `query()` do SDK com `cwd` no repositório (ou na worktree), só leitura + Edit/Write, Bash negado, o `canUseTool`
+ * que decide cada escrita pelo caminho e o gancho do orçamento de leitura (`opcoesDaSessaoDeDocumentacao`). O rastro dos passos fica em
+ * `progresso.passos` (uma função que mede na hora), para o teto que aborta a sessão ainda poder dizer o que ela fez.
+ */
+async function rodarSessaoComOSdk({ cwd, systemPrompt, prompt, modelo, podeEscrever, prefixoIA, abortController = new AbortController(), progresso = { texto: '' } }) {
+  const orcamento = criarOrcamentoDeLeitura({ cwd, prefixoIA: prefixoIA ?? prefixoDaIA(cwd) })
+  progresso.passos = () => orcamento.passos()
+  const sessao = query({ prompt, options: opcoesDaSessaoDeDocumentacao({ cwd, systemPrompt, modelo, podeEscrever, abortController, orcamento }) })
   let resultado = ''
   let custoUsd = 0
   for await (const msg of sessao) {
@@ -1361,10 +1484,12 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
       // 15/11: a segunda sessão (a da correção da conferência) corre sob o mesmo teto, com o próprio cronômetro.
       let ultimoProgresso = { texto: '' }
+      const todosOsProgressos = []
       const rodarComTeto = async (promptDaVez) => {
         const abortController = new AbortController()
         const progresso = { texto: '' }
         ultimoProgresso = progresso
+        todosOsProgressos.push(progresso)
         let temporizador = null
         // Sem `unref`: é limpo no `finally` logo abaixo, e precisa segurar o loop enquanto a sessão corre.
         const teto = new Promise((resolve) => {
@@ -1372,7 +1497,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         })
         try {
           // Uma sessão que perde a corrida e rejeita depois não pode virar rejeição sem dono.
-          const sessao = Promise.resolve().then(() => rodarSessao({ cwd, systemPrompt, prompt: promptDaVez, modelo, podeEscrever, repositorio: repo.nome, slug, abortController, progresso }))
+          const sessao = Promise.resolve().then(() => rodarSessao({ cwd, systemPrompt, prompt: promptDaVez, modelo, podeEscrever, prefixoIA, repositorio: repo.nome, slug, abortController, progresso }))
           sessao.catch(() => {})
           // 15/11 (ensaio): o teto TOTAL da passada corre junto com o por repositório; quem estourar primeiro aborta a sessão em curso.
           const resposta = await Promise.race(ensaioAtual ? [sessao, teto, ensaioAtual.estouro] : [sessao, teto])
@@ -1413,7 +1538,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         if (emModoPoda) registrarPodaQueEstourou()
         const dizDaRetomada = retomou ? ' (a retomada, com o patch do que já estava gravado, também estourou)' : ''
         const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado${dizDaRetomada}: a sessão foi abortada e nada foi commitado — ${destino}`
-        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}) })
+        const passosDoTeto = resumoDosPassos(todosOsProgressos)
+        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}), ...(passosDoTeto ? { passos: passosDoTeto } : {}) })
         anotarNoHistorico(dados, repo.nome, [total ? `A sessão de documentação foi abortada pelo teto total do ensaio (${segundos} s); nada foi commitado — ${destino}.` : `A sessão de documentação estourou o teto de ${segundos} s por repositório${dizDaRetomada} e foi abortada; nada foi commitado — ${destino}.`])
         return { estado: total ? 'teto' : 'erro', motivo: mensagem.slice(0, 300) }
       }
@@ -1503,7 +1629,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
             const segundosTotal = Math.round(ensaioAtual.tetoMs / 1000)
             const destinoTeto = guardarRecusado(`teto total do ensaio de ${segundosTotal} s estourado na sessão da correção`, problemas)
             const mensagemTeto = `teto total do ensaio de ${segundosTotal} s estourado na sessão da correção: a sessão foi abortada e nada foi commitado — ${destinoTeto}`
-            falhou({ slug, repositorio: repo.nome, mensagem: mensagemTeto.slice(0, 600), arquivosModificados: mudados, tetoMs: ensaioAtual.tetoMs, teto: true, custoUsd })
+            falhou({ slug, repositorio: repo.nome, mensagem: mensagemTeto.slice(0, 600), arquivosModificados: mudados, tetoMs: ensaioAtual.tetoMs, teto: true, custoUsd, ...(resumoDosPassos(todosOsProgressos) ? { passos: resumoDosPassos(todosOsProgressos) } : {}) })
             anotarNoHistorico(dados, repo.nome, [`A sessão da correção foi abortada pelo teto total do ensaio (${segundosTotal} s); nada foi commitado — ${destinoTeto}.`])
             return { estado: 'teto', motivo: mensagemTeto.slice(0, 300), custoUsd }
           }
@@ -1548,7 +1674,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         if (pg) podas.push({ arquivo: c, ...pg })
       }
       const linhasDaPoda = podas.length ? ['', `Poda grande: ${podas.map((x) => `\`${x.arquivo}\` ${x.de} → ${x.ate} linhas (-${x.pct}%)`).join('; ')}. O diff do que saiu está em \`observacoes/${arquivoDoPatch()}\`, para conferência.`] : []
-      const extras = { linhas: linhasDosTres, nada: false, licoes: licoes.length, recado: recado.length, ...(erroDeRegistro.length ? { erroDeRegistro: erroDeRegistro.join(' | ') } : {}), ...(podas.length ? { podaGrande: podas } : {}), ...(retomou ? { retomou: true } : {}) }
+      const passosDaPassada = resumoDosPassos(todosOsProgressos)
+      const extras = { linhas: linhasDosTres, nada: false, ...(passosDaPassada ? { passos: passosDaPassada } : {}), licoes: licoes.length, recado: recado.length, ...(erroDeRegistro.length ? { erroDeRegistro: erroDeRegistro.join(' | ') } : {}), ...(podas.length ? { podaGrande: podas } : {}), ...(retomou ? { retomou: true } : {}) }
 
       if (fora.length) {
         const destino = guardarRecusado('mudou arquivo fora da base de conhecimento', [`mudou arquivo fora da base de conhecimento: ${fora.join(', ')}`])
