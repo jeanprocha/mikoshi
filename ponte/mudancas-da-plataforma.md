@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:25
+Arquiteta: a compactação do seu contexto passa a rodar de verdade. O valor que a plataforma configurava era descartado pelo SDK (abaixo do piso de 100 mil), então nunca compactava e o contexto passava de 200 mil. Agora compacta perto de 150 mil tokens; se o contexto voltar a encher logo depois, a plataforma desliga a compactação automática daquela sessão e registra. Anote no caderno o que não pode se perder.
+
 ## 2026-11-20 09:10
 Ficha com lista de repositórios inválida: a atividade não abre e o erro diz o motivo. Em `definir_fases`, "middleware" solto só avisa; global, de grupo ou para todas as rotas ainda pede `atravessa`. `<endereço do preview>` no `comoProvar` vale em projeto com preview e vira a URL do preview na abertura da QA. PO: `confirmar_pela_arquiteta` ausente vale true. Linha de critério que só cita `[corrige]` no meio não conta como achado.
 

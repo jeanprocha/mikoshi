@@ -129,14 +129,36 @@ const POLL_DE_RESERVA_MS = 5000
  * `JANELA_AUTOCOMPACT` em `agent.ts`, que este comentário imitou de
  * propósito em vez de inventar um formato novo.
  *
- * 28/10, MEDIDO na atividade de teste da REIN: `autoCompactWindow` NÃO é o gatilho — é a FOLGA que o SDK reserva. A compactação
- * dispara quando o contexto passa de (janela do modelo − autoCompactWindow): com 60 mil, aos ~140 mil (nunca aconteceu nas quatro
- * atividades de 27/10, 0 `contexto-podado` em 1.189 `uso`); com 120 mil (subi por engano, lendo como gatilho), aos ~80 mil — a PO
- * compactou duas vezes em 2,5 min (95 mil → 5,7 mil, 120 s; 89 mil → 6,5 mil, 131 s), porque o rabo preservado reentra e estoura de
- * novo: um LAÇO de 2 min por turno. Voltou a 60 mil. O comentário acima está errado na leitura do número ("compacta cedo demais"
- * = folga pequena), mas a escolha de 60 mil é boa pelo motivo certo: compactar só perto do teto do modelo.
+ * 28/10 (leitura CORRIGIDA em 20/11, ver o bloco abaixo): a atividade de teste da REIN mostrou que o número não é o gatilho: com 120 mil a
+ * PO compactou duas vezes em 2,5 min (95 mil → 5,7 mil, 120 s; 89 mil → 6,5 mil, 131 s), porque o rabo preservado reentra e estoura de
+ * novo: um LAÇO de 2 min por turno. A "folga" que se concluiu ali era engano: o número é a JANELA, e os 60 mil que se mantiveram por isso
+ * eram descartados pelo SDK (abaixo do piso de 100 mil), por isso a compactação nunca rodou (0 `contexto-podado` em 1.189 `uso`).
  */
-const JANELA_AUTOCOMPACT_ARQUITETA = 60_000
+/**
+ * 20/11 (CAUSA DA COMPACTAÇÃO QUE NUNCA RODOU, medida no SDK 0.3.238 instalado — o binário `claude` de
+ * `@anthropic-ai/claude-agent-sdk-linux-x64`, o `sdk.d.ts` só diz "Auto-compact window size"):
+ *  1. o schema da configuração é `autoCompactWindow: int().min(1e5).max(1e6).optional().catch(void 0)`: o piso é 100 mil e valor fora
+ *     da faixa NÃO dá erro, vira `undefined` em silêncio. Os 60 mil de antes eram descartados, a configuração nunca valeu.
+ *  2. sem ela a janela é a do modelo, e o gatilho é janela − 33 mil. Nos registros de 20/11 a Arquiteta passou de 190 mil sem uma poda
+ *     (`contexto-podado` zero, 173/180/182/191 mil em chamadas seguidas): a janela efetiva dela não é de 200 mil (o gatilho seria 167 mil).
+ *  3. e o número NÃO é a folga que o comentário de 28/10 supunha: é a JANELA (`$8()` faz `min(janelaDoModelo, autoCompactWindow)`), e o
+ *     gatilho é janela − min(saídaMáxima, 20 mil) − 13 mil. Os 120 mil de 28/10 valiam (> 100 mil): gatilho 87 mil, e mediu-se 95 e 89 mil.
+ * Logo o valor certo para compactar perto do teto é teto + 33 mil, derivado abaixo, nunca um número solto.
+ */
+export const RESERVA_DA_SAIDA_DO_RESUMO_NO_SDK = 20_000
+export const FOLGA_DO_GATILHO_NO_SDK = 13_000
+export const PISO_DA_JANELA_NO_SDK = 100_000
+/** Onde a compactação automática deve disparar (tokens de contexto), e o teto que decide retomar sessão: é o mesmo número. */
+export const GATILHO_DE_COMPACTACAO_DA_ARQUITETA = 150_000
+/** Depois de compactar, o contexto tem de ficar abaixo disto (fração do gatilho); senão o próximo turno recompacta (laço de 28/10). */
+export const FRACAO_MAXIMA_DEPOIS_DE_COMPACTAR = 0.6
+
+/** O `autoCompactWindow` que faz o SDK compactar em `gatilho` tokens: gatilho + reserva do resumo + folga, nunca abaixo do piso do SDK. */
+export function janelaDeCompactacao(gatilho = GATILHO_DE_COMPACTACAO_DA_ARQUITETA) {
+  return Math.max(PISO_DA_JANELA_NO_SDK, Math.round(gatilho) + RESERVA_DA_SAIDA_DO_RESUMO_NO_SDK + FOLGA_DO_GATILHO_NO_SDK)
+}
+
+const JANELA_AUTOCOMPACT_ARQUITETA = janelaDeCompactacao()
 
 /**
  * O `subtype` de um `result` que não foi `success` chega do SDK em inglês (`error_max_turns`...), e o texto
@@ -461,6 +483,33 @@ export function configCompactacao() {
     // evidência que está processando, o oposto do que este mecanismo quer.
     precomputeCompactionEnabled: true
   })
+}
+
+/**
+ * `configCompactacao()` para a query de uma sessão: igual, salvo se a ponte desligou a compactação automática dela
+ * (`avaliarCompactacao`). Separada de `configCompactacao` para essa manter o `return comSemAtribuicao({...})` que o teste de assinatura confere.
+ */
+export function configCompactacaoDaSessao(desligada = false) {
+  const base = configCompactacao()
+  return desligada ? { ...base, autoCompactEnabled: false, precomputeCompactionEnabled: false } : base
+}
+
+/**
+ * A guarda contra o laço de 28/10 (duas compactações em 2,5 min): depois de cada compactação, o contexto que sobrou tem de ficar bem
+ * abaixo do gatilho. Pura. `meta` é o `compact_metadata`; `compactacoesNoProcesso` já conta esta. Devolve `{ desligar, motivo }`.
+ *  - `post_tokens` conhecido e acima de `FRACAO_MAXIMA_DEPOIS_DE_COMPACTAR` do gatilho: o rabo preservado reentra e recompacta já.
+ *  - `msDesdeAnterior` (tempo desde a compactação anterior da sessão, `null` se não houve): menos de `INTERVALO_MINIMO_ENTRE_COMPACTACOES_MS`
+ *    é o laço de 28/10 (2,5 min entre duas), mesmo com `post_tokens` baixo.
+ *  - `post_tokens` desconhecido: não dá para medir, então a SEGUNDA compactação do mesmo processo já desliga.
+ */
+export const INTERVALO_MINIMO_ENTRE_COMPACTACOES_MS = 10 * 60_000
+export function avaliarCompactacao(meta, { gatilho = GATILHO_DE_COMPACTACAO_DA_ARQUITETA, compactacoesNoProcesso = 1, msDesdeAnterior = null } = {}) {
+  const depois = Number.isFinite(meta?.post_tokens) ? meta.post_tokens : null
+  const limite = Math.round(gatilho * FRACAO_MAXIMA_DEPOIS_DE_COMPACTAR)
+  if (depois !== null && depois >= limite) return { desligar: true, motivo: 'contexto-depois-alto', tokensDepois: depois, limite }
+  if (Number.isFinite(msDesdeAnterior) && msDesdeAnterior < INTERVALO_MINIMO_ENTRE_COMPACTACOES_MS) return { desligar: true, motivo: 'recompactou-logo', tokensDepois: depois, limite }
+  if (depois === null && compactacoesNoProcesso >= 2) return { desligar: true, motivo: 'compactou-de-novo-sem-medida', tokensDepois: null, limite }
+  return { desligar: false, motivo: null, tokensDepois: depois, limite }
 }
 
 /**
@@ -1141,7 +1190,7 @@ export function mesmaPerna(a, b) {
 // 12/11 (análise das 7.6/7.7 da REIN): 100 mil era pouco — a sessão já nasce com ~53 mil (contrato, ferramentas, plano), sobravam
 // ~47 mil e o techlead recomeçava frio a cada 2–3 fases (6 sessões novas na 7.6b; o fechamento da 7.7a entrou sem lembrar da
 // publicação que tinha falhado). Com o cache vivo, retomar 150 mil custa leitura de cache, bem menos que reler o projeto.
-export const TETO_DE_CONTEXTO_DA_ARQUITETA = 150_000
+export const TETO_DE_CONTEXTO_DA_ARQUITETA = GATILHO_DE_COMPACTACAO_DA_ARQUITETA
 /**
  * 04/11 (docs/AVALIACAO-ULTIMAS-3-ATIVIDADES.md): sessão parada há mais que isto retoma fria e reescreve o contexto inteiro no cache (US$ 24,70 no
  * Serviço, com sessões de até 370 mil tokens). Mediu-se acerto até 17 min e erro a partir de 36 min. Fria nasce nova: o que importa está no caderno.
@@ -1169,7 +1218,7 @@ export function criarRastreadorDeContexto() {
   const porSessao = new Map()
   const doId = (id) => {
     let c = porSessao.get(id)
-    if (!c) porSessao.set(id, (c = { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null }))
+    if (!c) porSessao.set(id, (c = { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null, compactacaoDesligada: false, ultimaCompactacaoEm: null }))
     return c
   }
   return {
@@ -1191,8 +1240,12 @@ export function criarRastreadorDeContexto() {
         // resumiu TUDO perde o fio e desqualifica a retomada. Sem o campo (evento antigo), vale o lado conservador: podado.
         doId(sessaoAtual).podado = true
       } else if (e.event === 'contexto-podado-resumiu-tudo') doId(sessaoAtual).podado = true
+      // 20/11: a guarda do laço (`avaliarCompactacao`) desligou a compactação automática DESTA sessão; as queries seguintes (e o processo
+      // relançado, que lê o jsonl) a abrem com ela desligada. `ultimaCompactacaoEm` alimenta o intervalo mínimo entre duas.
+      if (e.event === 'compactacao-desligada') doId(sessaoAtual).compactacaoDesligada = true
+      if (e.event === 'contexto-podado' && typeof e.em === 'string') doId(sessaoAtual).ultimaCompactacaoEm = e.em
     },
-    de: (id) => ({ ...(porSessao.get(id) ?? { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null }) }),
+    de: (id) => ({ ...(porSessao.get(id) ?? { tokens: null, cacheLeitura: null, podado: false, ultimoUsoEm: null, compactacaoDesligada: false, ultimaCompactacaoEm: null }) }),
     limpar() {
       sessaoAtual = null
       porSessao.clear()
@@ -4630,6 +4683,9 @@ export async function main({
 
   // O reforço do item 3 (ver `criarRastreadorDeCompactacao`, acima).
   const rastreadorCompactacao = criarRastreadorDeCompactacao()
+  /** Quantas compactações este processo viu (a guarda do laço, `avaliarCompactacao`). */
+  let compactacoesNoProcesso = 0
+  const janelasVistas = new Set()
 
   /**
    * G.25 §8, trilha de fundo (`ponte/historiador.mjs`) — só existe no ciclo
@@ -5237,7 +5293,7 @@ ${lancado}` : abertura
   const contextoDeSessao = (id) => {
     const memoria = contextoPorSessao.de(id)
     const disco = contextoDaSessaoNoJsonl(lerEventosDoJsonl(join(SESSOES, `${chaveArg}.jsonl`)), id)
-    return { tokens: memoria.tokens ?? disco.tokens, cacheLeitura: memoria.cacheLeitura ?? disco.cacheLeitura, podado: memoria.podado || disco.podado, ultimoUsoEm: memoria.ultimoUsoEm ?? disco.ultimoUsoEm }
+    return { tokens: memoria.tokens ?? disco.tokens, cacheLeitura: memoria.cacheLeitura ?? disco.cacheLeitura, podado: memoria.podado || disco.podado, ultimoUsoEm: memoria.ultimoUsoEm ?? disco.ultimoUsoEm, compactacaoDesligada: memoria.compactacaoDesligada || disco.compactacaoDesligada, ultimaCompactacaoEm: memoria.ultimaCompactacaoEm ?? disco.ultimaCompactacaoEm }
   }
 
   /**
@@ -5449,7 +5505,7 @@ ${lancado}` : abertura
         mcpServers: { arquiteta: servidor, ...(planoAcessos && comIntegracoes ? planoAcessos.mcpServers : {}) },
         // Item 19 (ver o comentário de `JANELA_AUTOCOMPACT_ARQUITETA`, no topo
         // do arquivo, para a conta): liga a poda automática do SDK.
-        settings: configCompactacao(),
+        settings: configCompactacaoDaSessao(!!resumeCorrente && contextoDeSessao(resumeCorrente).compactacaoDesligada),
         // A porta ZERO, e a única que fecha de verdade: `tools: []` esvazia o
         // conjunto BASE de embutidas — nenhuma nasce, então não há o que negar
         // depois. As ferramentas de `mcpServers` não passam por aqui e
@@ -5680,12 +5736,39 @@ ${lancado}` : abertura
           // estão no topo do arquivo, puros, para o teste seco conferir sem
           // montar sessão nenhuma.
           const { evento, alerta } = traduzirContextoPodado(msg.compact_metadata)
+          const idDaSessao = sessionId ?? resumeCorrente
+          const anterior = idDaSessao ? contextoDeSessao(idDaSessao).ultimaCompactacaoEm : null
+          const msDesdeAnterior = anterior ? Date.now() - Date.parse(anterior) : null
           enviar(evento)
           if (alerta) enviar(alerta)
           rastreadorCompactacao.marcarSeResumiuTudo(alerta)
+          // 20/11: um evento por compactação (acima: antes, depois, duração) e, se o que sobrou volta a encher logo, desliga a automática
+          // desta sessão em vez de deixar o laço de 28/10 correr. `applyFlagSettings` só vale em entrada por streaming: se falhar, a
+          // marca no jsonl desliga na próxima `query()` da sessão (e no processo relançado).
+          compactacoesNoProcesso += 1
+          const juizo = avaliarCompactacao(msg.compact_metadata, { compactacoesNoProcesso, msDesdeAnterior: Number.isFinite(msDesdeAnterior) ? msDesdeAnterior : null })
+          if (juizo.desligar) {
+            let aplicado = false
+            try {
+              await queryAtual.applyFlagSettings({ autoCompactEnabled: false, precomputeCompactionEnabled: false })
+              aplicado = true
+            } catch {
+              aplicado = false
+            }
+            enviar({ event: 'compactacao-desligada', motivo: juizo.motivo, tokensDepois: juizo.tokensDepois, limite: juizo.limite, msDesdeAnterior: Number.isFinite(msDesdeAnterior) ? msDesdeAnterior : null, aplicadoAgora: aplicado })
+          }
         } else if (msg.type === 'result') {
           resultadoDaPerna = msg.subtype
           subtype = msg.subtype
+          // 20/11: a janela de contexto que o SDK informa por modelo (`modelUsage[modelo].contextWindow`, sdk.d.ts `ModelUsage`). Fica no
+          // registro uma vez por valor, para a medição conferir a janela efetiva contra o gatilho (`GATILHO_DE_COMPACTACAO_DA_ARQUITETA`).
+          for (const [modeloDaJanela, mu] of Object.entries(msg.modelUsage ?? {})) {
+            const chave = `${modeloDaJanela}:${mu?.contextWindow}`
+            if (Number.isFinite(mu?.contextWindow) && !janelasVistas.has(chave)) {
+              janelasVistas.add(chave)
+              enviar({ event: 'janela-do-modelo', modelo: modeloDaJanela, janela: mu.contextWindow, autoCompactWindow: JANELA_AUTOCOMPACT_ARQUITETA, gatilho: GATILHO_DE_COMPACTACAO_DA_ARQUITETA })
+            }
+          }
           resultadoTexto =
             msg.subtype === 'success' ? msg.result : `(terminou com problema: ${motivoDoFimComProblema(msg.subtype)})`
           // O fork nasce com o gasto da Arquiteta, que não é custo do techlead; o resto é total menos o último visto da mesma sessão.

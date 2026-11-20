@@ -8,7 +8,7 @@
  * G.10.5), mas a arquiteta tem DUAS coisas que a sessão do PC não tem, e as
  * duas são provadas aqui:
  *
- *  - uma JANELA PRÓPRIA (`JANELA_AUTOCOMPACT_ARQUITETA`, 60 mil — não reusa os
+ *  - uma JANELA PRÓPRIA (`JANELA_AUTOCOMPACT_ARQUITETA`, 183 mil derivada do gatilho de 150 mil — não reusa os
  *    80 mil de `agent.ts`, ver o comentário dela em `ponte-arquiteta.mjs`);
  *  - um REFORÇO que `agent.ts`/`conversa.ts` não precisam: quando a
  *    compactação resume A SESSÃO INTEIRA sem preservar rabo nenhum, a próxima
@@ -109,6 +109,11 @@ function bundlar(entrada, externos = []) {
 
 const {
   configCompactacao,
+  configCompactacaoDaSessao,
+  janelaDeCompactacao,
+  avaliarCompactacao,
+  GATILHO_DE_COMPACTACAO_DA_ARQUITETA,
+  PISO_DA_JANELA_NO_SDK,
   traduzirContextoPodado,
   criarRastreadorDeCompactacao,
   classificarTexto,
@@ -184,6 +189,7 @@ function laboratorioArquiteta(extra = {}) {
 /** Dublê de `Query`: captura as opções passadas a `queryFn` e entrega as mensagens escritas à mão. */
 function criarQueryFalsa(mensagens) {
   let optionsCapturadas
+  const flagsAplicadas = []
   const queryFn = (config) => {
     optionsCapturadas = config.options
     return {
@@ -191,10 +197,13 @@ function criarQueryFalsa(mensagens) {
         for (const m of mensagens) yield m
       },
       interrupt: async () => {},
+      applyFlagSettings: async (cfg) => {
+        flagsAplicadas.push(cfg)
+      },
       return: async () => {}
     }
   }
-  return { queryFn, optionsCapturadas: () => optionsCapturadas }
+  return { queryFn, optionsCapturadas: () => optionsCapturadas, flagsAplicadas }
 }
 
 /** Captura tudo que `enviar()` escreve em `process.stdout.write` — o canal real da ponte, não um arquivo. */
@@ -234,20 +243,35 @@ const msgResult = (sessionId = 's-teste') => ({
 })
 
 // ---------------------------------------------------------------------- 1
-await verificar('(1) configCompactacao() liga autoCompact com a janela própria da arquiteta (60 mil)', () => {
+await verificar('(1) configCompactacao() liga autoCompact com a janela derivada do gatilho (183 mil = 150 mil + 33 mil de reserva do SDK)', () => {
   const s = configCompactacao()
   assert(s.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true')
   assert(s.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
   assert(typeof s.autoCompactWindow === 'number', 'autoCompactWindow deveria ser um número')
-  assert(s.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil (é a FOLGA reservada pelo SDK, não o gatilho — medido em 28/10), veio ${s.autoCompactWindow}`)
-  assert(
-    s.autoCompactWindow > 15_000 && s.autoCompactWindow < 200_000,
-    `autoCompactWindow (${s.autoCompactWindow}) deveria ficar acima do custo fixo estimado (14-15 mil) e abaixo do teto do modelo (200 mil)`
-  )
-  assert(
-    s.autoCompactWindow !== 80_000,
-    'a arquiteta lê evidência crua (diff/log) e o custo de estourar é a atividade inteira — não deveria reusar cegamente a janela de agent.ts/conversa.ts'
-  )
+  assert(s.autoCompactWindow === 183_000, `autoCompactWindow deveria ser 183 mil (gatilho 150 mil + 20 mil do resumo + 13 mil de folga), veio ${s.autoCompactWindow}`)
+  // A CAUSA de a compactação nunca ter rodado: o SDK descarta em silêncio valor abaixo de 100 mil (`min(1e5)` + `.catch(undefined)`).
+  assert(s.autoCompactWindow >= PISO_DA_JANELA_NO_SDK, `autoCompactWindow (${s.autoCompactWindow}) abaixo do piso de ${PISO_DA_JANELA_NO_SDK} do SDK: seria ignorado`)
+  assert(s.autoCompactWindow - 33_000 === GATILHO_DE_COMPACTACAO_DA_ARQUITETA, 'o gatilho efetivo (janela − 33 mil) deveria ser o teto de contexto da Arquiteta')
+})
+
+await verificar('(1b) janelaDeCompactacao deriva do gatilho e nunca cai abaixo do piso do SDK', () => {
+  assert(janelaDeCompactacao(150_000) === 183_000, 'gatilho 150 mil → 183 mil')
+  assert(janelaDeCompactacao(100_000) === 133_000, 'gatilho 100 mil → 133 mil')
+  assert(janelaDeCompactacao(30_000) === PISO_DA_JANELA_NO_SDK, 'gatilho baixo é levado ao piso (100 mil), nunca a um valor que o SDK descartaria')
+})
+
+await verificar('(1c) avaliarCompactacao: contexto alto depois, recompactação logo e compactação repetida sem medida desligam; a boa não', () => {
+  assert(avaliarCompactacao({ pre_tokens: 150_000, post_tokens: 6_000 }, { msDesdeAnterior: null }).desligar === false, 'compactação boa (150 mil → 6 mil) não desliga')
+  const alto = avaliarCompactacao({ pre_tokens: 150_000, post_tokens: 95_000 })
+  assert(alto.desligar === true && alto.motivo === 'contexto-depois-alto', `95 mil depois (> 90 mil) deveria desligar: ${JSON.stringify(alto)}`)
+  const logo = avaliarCompactacao({ pre_tokens: 150_000, post_tokens: 6_000 }, { msDesdeAnterior: 150_000 })
+  assert(logo.desligar === true && logo.motivo === 'recompactou-logo', `2,5 min depois da anterior (o laço de 28/10) deveria desligar: ${JSON.stringify(logo)}`)
+  assert(avaliarCompactacao({ pre_tokens: 150_000, post_tokens: 6_000 }, { msDesdeAnterior: 3_600_000 }).desligar === false, 'uma hora depois da anterior é normal')
+  assert(avaliarCompactacao({ pre_tokens: 150_000 }, { compactacoesNoProcesso: 1 }).desligar === false, 'primeira compactação sem post_tokens não desliga')
+  assert(avaliarCompactacao({ pre_tokens: 150_000 }, { compactacoesNoProcesso: 2 }).motivo === 'compactou-de-novo-sem-medida', 'a segunda sem medida desliga')
+  const c = configCompactacaoDaSessao(true)
+  assert(c.autoCompactEnabled === false && c.precomputeCompactionEnabled === false && c.autoCompactWindow === 183_000, 'desligada: só a compactação sai, a atribuição e a janela ficam')
+  assert(configCompactacaoDaSessao(false).autoCompactEnabled === true, 'ligada por padrão')
 })
 
 // ---------------------------------------------------------------------- 2
@@ -369,7 +393,7 @@ await verificar('(5) main() liga a compactação nas options de queryFn e os eve
   const options = optionsCapturadas()
   assert(options.settings, 'options.settings deveria existir')
   assert(options.settings.autoCompactEnabled === true, 'autoCompactEnabled deveria ser true nas options reais de queryFn')
-  assert(options.settings.autoCompactWindow === 60_000, `autoCompactWindow deveria ser 60 mil, veio ${options.settings.autoCompactWindow}`)
+  assert(options.settings.autoCompactWindow === 183_000, `autoCompactWindow deveria ser 183 mil, veio ${options.settings.autoCompactWindow}`)
   assert(options.settings.precomputeCompactionEnabled === true, 'precomputeCompactionEnabled deveria ser true')
 
   const podas = linhas.filter((l) => l.event === 'contexto-podado')
@@ -1130,6 +1154,29 @@ await verificar('G.27 §6 — main() de ponta a ponta: ferramenta-resultado sai 
   assert(!('resumo' in perguntar), 'perguntar_ao_jean NUNCA deveria carregar resumo no evento — só ok/ms')
 
   assert(!resultados.some((l) => l.toolUseId === 't4'), 'ferramenta embutida (Bash) não deveria gerar ferramenta-resultado')
+})
+
+await verificar('(5b) main(): duas compactações seguidas (laço de 28/10) desligam a automática, avisam o SDK e registram o evento; a janela do modelo vai ao registro', async () => {
+  const cb = (n, depois) => ({ type: 'system', subtype: 'compact_boundary', session_id: 's-laco', uuid: `u-cb-${n}`, compact_metadata: { trigger: 'auto', pre_tokens: 150_000, post_tokens: depois, preserved_segment: { head_uuid: 'a', anchor_uuid: 'b', tail_uuid: 'c' } } })
+  const { queryFn, flagsAplicadas } = criarQueryFalsa([msgInit('s-laco'), cb(1, 6_000), cb(2, 6_500), { ...msgResult('s-laco'), modelUsage: { 'claude-opus-5-5': { contextWindow: 1_000_000 } } }])
+  const linhas = await capturarStdout(async () => {
+    await main({
+      pedido: 'x',
+      mensagemJean: 'x',
+      projeto: { apelido: 'teste', pasta: '/x', host: 'local' },
+      home: '/home/jean',
+      queryFn,
+      ferramentas: { criar: () => ({}), estimarCustoUsd: null },
+      contratos: { arquiteta: 'contrato de teste', executor: '', revisor: '', situacionais: {} },
+      sair: () => {}
+    })
+  })
+  assert(linhas.filter((l) => l.event === 'contexto-podado').length === 2, 'um evento contexto-podado por compactação, com antes e depois')
+  const desl = linhas.filter((l) => l.event === 'compactacao-desligada')
+  assert(desl.length === 1 && desl[0].motivo === 'recompactou-logo', `a segunda compactação em segundos deveria desligar: ${JSON.stringify(desl)}`)
+  assert(desl[0].aplicadoAgora === true && flagsAplicadas.length === 1 && flagsAplicadas[0].autoCompactEnabled === false, 'applyFlagSettings deveria ter desligado a automática na query viva')
+  const janela = linhas.find((l) => l.event === 'janela-do-modelo')
+  assert(janela && janela.janela === 1_000_000 && janela.autoCompactWindow === 183_000, `evento janela-do-modelo ausente ou errado: ${JSON.stringify(janela)}`)
 })
 
 rmSync(DIST_TESTE, { recursive: true, force: true })
