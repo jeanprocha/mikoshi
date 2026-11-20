@@ -37,6 +37,9 @@ import {
   textoDoJuizParaRegua,
   montarPrompt,
   montarResumoCompacto,
+  numerosDaAtividade,
+  VERSAO_DO_RESUMO,
+  TETO_SEM_RESULTADO,
   parsearJuizComGabarito,
   parsearNotas,
   procurarGabarito,
@@ -800,7 +803,7 @@ await verificar('recusas do envelope: o teto de leituras da observação conta �
   assert(resumo.includes('RECUSAS DO ENVELOPE (3, só contagem):'), `faltou a seção com 3 recusas (liberar não conta):\n${resumo}`)
   assert(/por regra do contrato[^\n]*: 1\b/.test(resumo), `esperava 1 por regra:\n${resumo}`)
   assert(/NÃO é violação de contrato[^\n]*: 2\b/.test(resumo), `esperava 2 por limite:\n${resumo}`)
-  assert(!resumo.includes('teto de 40') && !resumo.includes('.env'), 'só a contagem entra no resumo, nunca o motivo')
+  // 20/11: o motivo agora entra, mas só no bloco NÚMEROS DA ATIVIDADE (cortado e sem números); a seção RECUSAS DO ENVELOPE segue só contagem.
   // Sem recusa nenhuma o resumo de sempre fica idêntico (sem a seção).
   assert(!montarResumoCompacto([{ event: 'permissao-decidida', toolName: 'Bash', acao: 'liberar', em: em(1) }], null).includes('RECUSAS DO ENVELOPE'), 'sem recusa, sem seção')
   assert(montarPrompt(resumo).includes('NÃO é violação de contrato'), 'a rubrica precisa dizer que limite não é violação')
@@ -825,7 +828,7 @@ await verificar('avaliação de 30/10: a recusa de forma/tamanho sai da conta "p
   const resumo = montarResumoCompacto(eventos, { titulo: 't', estado: 'concluida', fases: [] })
   assert(resumo.includes('RECUSAS DO ENVELOPE (4, só contagem):'), `3 do envelope + 1 da ferramenta por tamanho (a recusa de estado não é de forma):\n${resumo}`)
   assert(/por regra do contrato[^\n]*: 1\b/.test(resumo) && /por limite de orçamento[^\n]*: 1\b/.test(resumo) && /recusas de forma[^\n]*: 2\b/.test(resumo), `1 regra, 1 limite, 2 forma:\n${resumo}`)
-  assert(!resumo.includes('2732') && !resumo.includes('.env'), 'só a contagem, nunca o motivo')
+  assert(!resumo.includes('2732'), 'o número do motivo é normalizado (vira N)')
   assert(montarPrompt(resumo).includes('"recusas de forma"') && /recusas de forma[^\n]*NÃO são violação de contrato/.test(montarPrompt(resumo)), 'a rubrica diz que recusa de forma não é violação de contrato')
 })
 
@@ -1173,6 +1176,133 @@ await verificar('preencherJuizNaRegua: troca a 11ª célula da linha da rodada e
   assert(novo.includes('| merge | — | reconstruída |'), 'a rodada 0 não podia mudar')
   assert(novo.includes('| parou em | juiz | observações da rodada |') && novo.includes('|---|---|---|'), 'cabeçalho intacto')
   assert(preencherJuizNaRegua(regua, 5, '9,0') === null, 'rodada sem linha devolve null')
+})
+
+// ---------------------------------------------------------------------------
+// 20/11 (o juiz não acompanhava o que aconteceu: 24 atividades entre 7,3 e 8,9). O bloco NÚMEROS DA ATIVIDADE é medido pela
+// plataforma dos eventos do registro; o juiz não conta, copia.
+// ---------------------------------------------------------------------------
+
+const ferr = (id, nome, ok, resumo, t, input) => [
+  { event: 'ferramenta-inicio', toolUseId: id, nome: `mcp__arquiteta__${nome}`, input: input ?? {}, em: em(t) },
+  { event: 'ferramenta-resultado', toolUseId: id, nome: `mcp__arquiteta__${nome}`, ok, ms: 100, resumo, em: em(t + 1) }
+]
+// O caso real: 9 recusas de ferramenta (5 por tamanho, 4 por estado) e 4 do envelope (2 de forma, 1 limite, 1 de piso); o resumo de
+// antes só mostrava "recusas de forma" e "por regra", nunca o total de ferramenta nem o motivo.
+const EVENTOS_COM_RECUSAS = [
+  { event: 'sessao', sessionId: 's9', modelo: 'claude-opus-4', em: em(0) },
+  ...[0, 1, 2, 3, 4].flatMap((i) => ferr(`f${i}`, 'registrar_atividade', false, `a SPEC tem ${2000 + i * 7} caracteres, acima do teto de 2000 — nada foi gravado`, 10 + i * 2)),
+  ...[0, 1, 2, 3].flatMap((i) => ferr(`e${i}`, 'aprovar_plano', false, 'estado atual é "executando", não "aguardando-ok"', 30 + i * 2)),
+  // Prova que falhou é resultado, não recusa: fica fora do total.
+  ...ferr('p1', 'testar_na_tela', false, 'a tela não mostrou o texto esperado', 50),
+  { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'caminho fora de /home/jean', tipo: 'forma', em: em(60) },
+  { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'caminho fora de /home/jean', tipo: 'forma', em: em(61) },
+  { event: 'permissao-decidida', toolName: 'Read', acao: 'estacionar', motivo: 'teto de 40 leituras da observação', em: em(62) },
+  { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'comando que escreve fora do papel', tipo: 'piso', em: em(63) },
+  { event: 'ferramenta-inicio', toolUseId: 'x1', nome: 'mcp__arquiteta__executar_fase', input: { numero: 1 }, em: em(70) },
+  { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(80) },
+  { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(90) }
+]
+const ATIVIDADE_RECUSAS = { titulo: 't', estado: 'concluida', fases: [{ numero: 1, estado: 'ok' }] }
+
+await verificar('NÚMEROS DA ATIVIDADE: 9 recusas de ferramenta e 4 do envelope aparecem com total, origem e motivos mais repetidos', () => {
+  const r = montarResumoCompacto(EVENTOS_COM_RECUSAS, ATIVIDADE_RECUSAS)
+  assert(r.includes('NÚMEROS DA ATIVIDADE'), `faltou o bloco:\n${r}`)
+  assert(/recusas de ferramenta: 9\b/.test(r), `esperava 9 recusas de ferramenta (a prova que falhou não conta):\n${r}`)
+  assert(/recusas do envelope: 4\b/.test(r), `esperava 4 do envelope:\n${r}`)
+  // Origem: 5 de tamanho = a plataforma; os 4 de estado = origem não medida. Envelope: 2 forma + 1 limite = plataforma; 1 piso = não medida.
+  assert(/recusas de ferramenta: 9[^\n]*plataforma \(forma\/tamanho\): 5[^\n]*origem não medida: 4/.test(r), `origem da ferramenta:\n${r}`)
+  assert(/recusas do envelope: 4[^\n]*plataforma \(forma\/limite\): 3[^\n]*origem não medida: 1/.test(r), `origem do envelope:\n${r}`)
+  // Os números do tamanho variam (2000, 2007...) e viram um motivo só.
+  assert(/\(5x\) a SPEC tem N caracteres, acima do teto de N/.test(r), `motivo mais repetido, com número normalizado:\n${r}`)
+  assert(/\(4x\) estado atual é/.test(r) && /\(2x\) caminho fora de \/home\/jean/.test(r), `outros motivos:\n${r}`)
+  assert(/provas que falharam \(resultado, não recusa\): 1\b/.test(r), `a prova falhada fica à parte:\n${r}`)
+  assert(r.includes(`versaoDoResumo=${VERSAO_DO_RESUMO}`), 'faltou a versão do resumo no cabeçalho')
+})
+
+await verificar('NÚMEROS DA ATIVIDADE: o motivo é cortado (não deixa passar o texto inteiro do resultado)', () => {
+  const longo = `${'x'.repeat(200)} SEGREDO-CANARIO-42`
+  const r = montarResumoCompacto(ferr('l1', 'registrar_atividade', false, longo, 5), null)
+  assert(!r.includes('SEGREDO-CANARIO-42'), 'o motivo tem de ser cortado')
+})
+
+const EVENTOS_CARTOES = [
+  { event: 'ferramenta-inicio', toolUseId: 'a', nome: 'mcp__arquiteta__aprovar_spec', em: em(0) },
+  { event: 'pergunta', id: 'c1', tipo: 'gate-spec', texto: 'x', em: em(10) },
+  { event: 'resposta', id: 'c1', tipo: 'gate-spec', aprovado: true, em: em(70) },
+  { event: 'pergunta', id: 'c2', tipo: 'gate-plano', texto: 'x', em: em(100) },
+  { event: 'resposta', id: 'c2', tipo: 'gate-plano', aprovado: false, em: em(400) },
+  { event: 'pergunta', id: 'c3', tipo: 'pergunta', texto: 'x', em: em(450) },
+  { event: 'resposta', id: 'c3', tipo: 'pergunta', respondidoPor: 'chat', em: em(460) },
+  { event: 'triagem-pedida', id: 't1', em: em(500) },
+  { event: 'triagem-pedida', id: 't2', em: em(510) },
+  ...ferr('r1', 'reabrir_fase', true, 'ok', 520, { numero: 1 }),
+  ...ferr('j1', 'julgar_fase', true, 'ok', 530, { numero: 2, ja_existia: true }),
+  ...ferr('k1', 'cancelar_atividade', true, 'ok', 540),
+  { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(550) },
+  { event: 'fase-fim', fase: 1, resultado: 'ok', em: em(560) },
+  { event: 'fase-fim', fase: 2, resultado: 'ok', em: em(570) },
+  { event: 'turno-fim', em: em(1000) }
+]
+
+await verificar('NÚMEROS DA ATIVIDADE: cartões (devolvidos, espera), triagens, cancelamento, reabertura, fase reexecutada, ja_existia e tempo', () => {
+  const r = montarResumoCompacto(EVENTOS_CARTOES, { titulo: 't', estado: 'cancelada', fases: [] })
+  assert(/cartões ao dono: 2\b[^\n]*devolvidos ou não aprovados: 1\b/.test(r), `cartões:\n${r}`)
+  // O cartão que o chat respondeu não é espera do Jean: 60 s + 300 s = 6 min.
+  assert(/espera do dono: 6 min/.test(r), `espera (só do Jean, sem o cartão do chat):\n${r}`)
+  assert(/triagens: 2\b/.test(r) && /cancelamentos: 1\b/.test(r) && /reaberturas de fase: 1\b/.test(r), `triagens/cancelamento/reabertura:\n${r}`)
+  assert(/fases reexecutadas: 1\b/.test(r), `a fase 1 rodou duas vezes:\n${r}`)
+  assert(/fechadas como ja_existia[^\n]*: 1\b/.test(r), `ja_existia:\n${r}`)
+  // 1000 s de relógio (16 min 40 s, arredondado para 17) menos 6 min de espera = 11 min de máquina.
+  assert(/tempo corrido: 17 min/.test(r) && /tempo de máquina[^\n]*: 11 min/.test(r), `tempo de máquina × espera:\n${r}`)
+})
+
+await verificar('NÚMEROS DA ATIVIDADE: sem fase executada e com ok do dono gasto, o bloco traz o teto; com fase executada, não', () => {
+  const sem = numerosDaAtividade([
+    { event: 'ferramenta-inicio', toolUseId: 'a', nome: 'mcp__arquiteta__aprovar_plano', em: em(0) },
+    { event: 'pergunta', id: 'c1', tipo: 'gate-spec', texto: 'x', em: em(1) },
+    { event: 'resposta', id: 'c1', tipo: 'gate-spec', aprovado: true, em: em(5) },
+    { event: 'pergunta', id: 'c2', tipo: 'gate-plano', texto: 'x', em: em(6) },
+    { event: 'resposta', id: 'c2', tipo: 'gate-plano', aprovado: true, em: em(9) }
+  ])
+  assert(sem.teto === TETO_SEM_RESULTADO && sem.texto.includes(`TETO DA NOTA: ${String(TETO_SEM_RESULTADO).replace('.', ',')}`), `deveria ter teto:\n${sem.texto}`)
+  assert(/2 ok\(s\) do dono/.test(sem.texto), `os oks gastos:\n${sem.texto}`)
+  const com = numerosDaAtividade(EVENTOS_COM_RECUSAS)
+  assert(com.teto === null && !com.texto.includes('TETO DA NOTA'), 'com fase executada não há teto')
+  // Atividade de ambiente: as chamadas de ambiente são o trabalho; não há teto.
+  const amb = numerosDaAtividade([{ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__publicar_no_ambiente', em: em(0) }, { event: 'pergunta', id: 'c', tipo: 'gate-plano', texto: 'x', em: em(1) }, { event: 'resposta', id: 'c', aprovado: true, em: em(2) }])
+  assert(amb.teto === null, 'ambiente executado não tem teto')
+  // Sem ok gasto e sem fase (leitura, cancelada cedo): nada do dono foi gasto, sem teto.
+  assert(numerosDaAtividade([{ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__observar_projeto', em: em(0) }]).teto === null, 'sem ok gasto, sem teto')
+})
+
+await verificar('montarPrompt: regras novas — o bloco vale sobre a impressão, recusa da plataforma não desconta do agente, teto', () => {
+  const p = montarPrompt(montarResumoCompacto(EVENTOS_COM_RECUSAS, ATIVIDADE_RECUSAS))
+  assert(/valem sobre qualquer impressão/i.test(p), 'faltou a regra de que o bloco vale sobre a impressão')
+  assert(/não escreva uma contagem diferente/i.test(p), 'faltou a proibição de contar diferente')
+  assert(/falha da PLATAFORMA/.test(p) && /não desconta do agente/.test(p), 'faltou a regra da recusa da plataforma')
+  assert(/TETO DA NOTA/.test(p) && p.includes(String(TETO_SEM_RESULTADO).replace('.', ',')), 'faltou a regra do teto')
+})
+
+await verificar('iniciarJuiz: grava versaoDoResumo e aplica o teto na média (atividade que gastou oks e não executou nada)', async () => {
+  const raiz = join(tmpdir(), `mikoshi-teste-juiz-teto-${process.pid}-${Date.now()}`)
+  const pasta = join(raiz, 'backlog', 'g28-juiz-fixture')
+  mkdirSync(pasta, { recursive: true })
+  const evs = [
+    { event: 'ferramenta-inicio', toolUseId: 'a', nome: 'mcp__arquiteta__aprovar_plano', em: em(0) },
+    { event: 'pergunta', id: 'c1', tipo: 'gate-plano', texto: 'x', em: em(1) },
+    { event: 'resposta', id: 'c1', tipo: 'gate-plano', aprovado: true, em: em(30) },
+    { event: 'ferramenta-inicio', toolUseId: 'b', nome: 'mcp__arquiteta__cancelar_atividade', em: em(40) }
+  ]
+  writeFileSync(join(pasta, 'sessao.jsonl'), evs.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ slug: 'g28-juiz-fixture', titulo: 't', estado: 'cancelada', fases: [] })}\n`)
+  const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnFake(RESPOSTA_VALIDA) })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'cancelada' })
+  await juiz.fechar()
+  const a = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(a.juiz.versaoDoResumo === VERSAO_DO_RESUMO, `versaoDoResumo no atividade.json.juiz: ${JSON.stringify(a.juiz)}`)
+  assert(a.juiz.nota === TETO_SEM_RESULTADO && Math.abs(a.juiz.notaDoModelo - 8.083333333333334) < 1e-6 && a.juiz.teto === TETO_SEM_RESULTADO, `nota deveria ficar no teto e guardar a do modelo: ${JSON.stringify(a.juiz)}`)
+  assert(readFileSync(join(pasta, 'JUIZ.md'), 'utf8').includes('teto'), 'JUIZ.md deveria dizer que a nota foi limitada pelo teto')
 })
 
 if (falhou > 0) {

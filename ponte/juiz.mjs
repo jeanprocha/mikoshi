@@ -388,6 +388,171 @@ export function recortarEventosDaAtividade(eventos, slug) {
 }
 
 /**
+ * Versão do FORMATO do resumo que o juiz recebe (20/11). Sobe quando o resumo muda de um jeito que desloca as notas: o bloco NÚMEROS DA
+ * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
+ * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
+ */
+export const VERSAO_DO_RESUMO = 2
+
+/**
+ * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
+ * entregou resultado nenhum (nenhuma fase, nenhuma chamada de ambiente), então não pode passar por "boa" mesmo que a condução tenha sido
+ * limpa — o caso medido foi 8,7 para uma atividade que não executou nada e gastou dois oks. 5 é o meio da escala: fica abaixo do que o
+ * juiz dava a qualquer trajetória (7,3 a 8,9) sem zerar a nota de um processo que parou cedo por bom motivo.
+ */
+export const TETO_SEM_RESULTADO = 5.0
+
+/** Prova que rodou e falhou (tela, API, publicação, leitura do ambiente) é RESULTADO, não recusa — mesma conta de `scripts/medir-atividade.mjs`. */
+const ehProvaQueFalhou = (nome, resumo) =>
+  /^(testar_na_tela|ver_tela|chamar_api|publicar_no_ambiente|executar_no_ambiente|consultar_ambiente|observar_projeto)$/.test(nomeCurto(nome)) &&
+  !/recusad|não é reconhecido|fora do (papel|envelope)|teto/i.test(String(resumo ?? ''))
+
+/** O motivo no formato de agrupar: espaços colapsados, número vira N (o tamanho muda a cada tentativa, o motivo é um só) e corte em 90. */
+const motivoNormalizado = (texto) => String(texto ?? '(sem motivo)').replace(/\s+/g, ' ').replace(/\d+/g, 'N').trim().slice(0, 90) || '(sem motivo)'
+
+function tresMaisRepetidos(motivos) {
+  const contagem = new Map()
+  for (const m of motivos) contagem.set(m, (contagem.get(m) ?? 0) + 1)
+  return [...contagem.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([m, n]) => `  (${n}x) ${m}`)
+}
+
+const emMinutos = (ms) => Math.round(ms / 60000)
+
+/** União de intervalos [ini, fim] (ms) somada: dois cartões abertos ao mesmo tempo esperam uma vez só. */
+function somaDaUniao(intervalos) {
+  const ord = intervalos.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
+  let total = 0
+  let fimAtual = -Infinity
+  for (const [a, b] of ord) {
+    const ini = Math.max(a, fimAtual)
+    if (b > ini) total += b - ini
+    fimAtual = Math.max(fimAtual, b)
+  }
+  return total
+}
+
+/**
+ * O BLOCO "NÚMEROS DA ATIVIDADE" (20/11). O juiz dava 7,3 a 8,9 a tudo e escrevia contagens inventadas ("0 recusa" onde houve 9; "1" onde
+ * houve 10): ele lê um resumo de linhas e não conta. Aqui a PLATAFORMA conta, dos eventos que já estão no `sessao.jsonl`, e o juiz
+ * só copia. Pura (sem relógio, sem disco); devolve `{ texto, teto }` — `teto` é o limite da nota (ou null), aplicado também no código
+ * (`iniciarJuiz`), não só pedido ao modelo.
+ *
+ * Como cada número é medido (o que não dá para separar com segurança fica "origem não medida", nunca chutado):
+ *  - recusa de FERRAMENTA = `ferramenta-resultado` com `ok:false`, menos a prova que rodou e falhou (conta à parte). Origem: "plataforma" só
+ *    quando o texto é de forma/tamanho (`ehRecusaDeForma`: teto de caracteres, campo fora do molde) — o agente tem de refazer, mas a
+ *    plataforma é quem pôs o teto. O resto (estado, ordem, argumento) pode ser erro do agente OU instrução errada da plataforma: não medida.
+ *  - recusa do ENVELOPE = `permissao-decidida` com `acao:'estacionar'`. Origem "plataforma" quando `tipo:'forma'` (o envelope manda refazer
+ *    pelo caminho certo), é o teto de leituras, ou o texto é de forma. `tipo:'piso'` (segredo, sistema, papel só de leitura) mistura
+ *    tentativa real com comando certo barrado por engano (ex.: `true` lido como escrita): não medida.
+ *  - cartões ao dono = `pergunta` cuja `resposta` não veio do chat nem do dublê. Devolvido = gate com `aprovado:false`. Espera = união dos
+ *    intervalos pergunta→resposta (sem resposta, até o último evento).
+ *  - triagem = `triagem-pedida`; cancelamento = `cancelar_atividade` e reabertura = `reabrir_fase` (ferramenta-inicio); fase reexecutada =
+ *    fase com mais de um `fase-fim` numerado; fase "sem mudar arquivo" = só a que o techlead fechou com `ja_existia:true` (o registro não
+ *    traz o diff: fase que o dev fechou sem tocar arquivo não aparece aqui).
+ *  - tempo corrido = do primeiro ao último evento; máquina = corrido − espera do dono (inclui paradas; não separa modelo de ferramenta).
+ */
+export function numerosDaAtividade(eventos, atividadeJson = null) {
+  const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
+  const motivosFerramenta = []
+  let plataformaFerramenta = 0
+  const motivosEnvelope = []
+  let plataformaEnvelope = 0
+  let provasQueFalharam = 0
+  let triagens = 0
+  let cancelamentos = 0
+  let reaberturas = 0
+  let jaExistia = 0
+  let chamadasDeAmbiente = 0
+  const fimsPorFase = new Map()
+  const respostas = new Map()
+  for (const e of ordenados) if (e.event === 'resposta' && !e.previa && typeof e.id === 'string') respostas.set(e.id, e)
+
+  for (const e of ordenados) {
+    if (e.event === 'ferramenta-resultado' && e.ok === false) {
+      const texto = e.resumo ?? e.erro ?? e.mensagem
+      if (ehProvaQueFalhou(e.nome, texto)) provasQueFalharam++
+      else {
+        motivosFerramenta.push(motivoNormalizado(texto))
+        if (ehRecusaDeForma(texto)) plataformaFerramenta++
+      }
+    }
+    if (e.event === 'permissao-decidida' && e.acao === 'estacionar') {
+      motivosEnvelope.push(motivoNormalizado(e.motivo))
+      if (e.tipo === 'forma' || ehRecusaPorLimite(e.motivo) || ehRecusaDeForma(e.motivo)) plataformaEnvelope++
+    }
+    if (e.event === 'triagem-pedida') triagens++
+    if (e.event === 'ferramenta-inicio') {
+      const curto = nomeCurto(e.nome)
+      if (curto === 'cancelar_atividade') cancelamentos++
+      if (curto === 'reabrir_fase') reaberturas++
+      if (curto === 'julgar_fase' && e.input?.ja_existia === true) jaExistia++
+      if (/^(?:consultar_ambiente|executar_no_ambiente|enviar_ao_ambiente|publicar_no_ambiente|testar_na_tela)$/.test(curto)) chamadasDeAmbiente++
+    }
+    if (e.event === 'fase-fim' && Number.isFinite(Number(e.fase)) && !e.revisorFundo && e.ator !== 'observador') {
+      fimsPorFase.set(Number(e.fase), (fimsPorFase.get(Number(e.fase)) ?? 0) + 1)
+    }
+  }
+
+  // Cartões: o que o chat ou o dublê respondeu o dono nunca viu — não é cartão dele nem espera dele.
+  const ultimo = ordenados.length ? ordenados[ordenados.length - 1]._t : 0
+  const primeiro = ordenados.length ? ordenados[0]._t : 0
+  let cartoes = 0
+  let foraDoDono = 0
+  let devolvidos = 0
+  let semResposta = 0
+  let oksGastos = 0
+  const esperas = []
+  for (const e of ordenados) {
+    if (e.event !== 'pergunta' || typeof e.id !== 'string') continue
+    const r = respostas.get(e.id)
+    if (r && (r.respondidoPor === 'chat' || r.respondidoPor === 'duble')) {
+      foraDoDono++
+      continue
+    }
+    cartoes++
+    esperas.push([e._t, r ? r._t : ultimo])
+    const ehGate = String(e.tipo ?? '').startsWith('gate-')
+    if (!r) semResposta++
+    else if (ehGate && r.aprovado === false) devolvidos++
+    else if (ehGate && r.aprovado === true) oksGastos++
+  }
+  const esperaMs = somaDaUniao(esperas)
+  const corridoMs = Math.max(0, ultimo - primeiro)
+
+  const fasesReexecutadas = [...fimsPorFase.values()].filter((n) => n > 1).length
+  const executou = fimsPorFase.size > 0 || chamadasDeAmbiente > 0
+  // Atividade de leitura/investigação/verificação/documentação não tem fase de executor por desenho (regra do fluxo): sem fase não é falta.
+  const semFaseEhNormal = ['investigacao', 'verificacao', 'documentacao'].includes(atividadeJson?.tipo)
+  const teto = !executou && !semFaseEhNormal && oksGastos > 0 ? TETO_SEM_RESULTADO : null
+
+  const origem = (total, plataforma, rotulo) =>
+    total === 0 ? '' : ` — plataforma (${rotulo}): ${plataforma}; origem não medida: ${total - plataforma} (pode ser erro do agente ou comando certo barrado)`
+  const linhas = [
+    'NÚMEROS DA ATIVIDADE (contados pela plataforma nos eventos do registro; valem sobre qualquer impressão sua do texto):',
+    `- recusas de ferramenta: ${motivosFerramenta.length}${origem(motivosFerramenta.length, plataformaFerramenta, 'forma/tamanho')}`,
+    ...(motivosFerramenta.length ? ['  motivos mais repetidos:', ...tresMaisRepetidos(motivosFerramenta)] : []),
+    `- recusas do envelope: ${motivosEnvelope.length}${origem(motivosEnvelope.length, plataformaEnvelope, 'forma/limite')}`,
+    ...(motivosEnvelope.length ? ['  motivos mais repetidos:', ...tresMaisRepetidos(motivosEnvelope)] : []),
+    `- provas que falharam (resultado, não recusa): ${provasQueFalharam}`,
+    `- cartões ao dono: ${cartoes}, devolvidos ou não aprovados: ${devolvidos}, sem resposta: ${semResposta}, oks do dono gastos: ${oksGastos}` +
+      (foraDoDono ? ` (+${foraDoDono} respondido(s) pelo chat ou dublê, fora da conta)` : ''),
+    `- triagens: ${triagens}, cancelamentos: ${cancelamentos}, reaberturas de fase: ${reaberturas}`,
+    `- fases reexecutadas: ${fasesReexecutadas}, fases fechadas como ja_existia (sem mudar arquivo; só esse caso é medido): ${jaExistia}`,
+    `- fases executadas: ${fimsPorFase.size}, chamadas de ambiente: ${chamadasDeAmbiente}`,
+    `- tempo corrido: ${emMinutos(corridoMs)} min, espera do dono: ${emMinutos(esperaMs)} min, tempo de máquina (corrido − espera): ${emMinutos(Math.max(0, corridoMs - esperaMs))} min`
+  ]
+  if (teto !== null) {
+    linhas.push(
+      `- TETO DA NOTA: ${String(teto).replace('.', ',')} — ${oksGastos} ok(s) do dono gasto(s) e nenhuma fase nem chamada de ambiente executada; a nota final não passa disso.`
+    )
+  }
+  return { texto: linhas.join('\n'), teto }
+}
+
+/**
  * A REDUÇÃO — eventos crus (já ordenados) → resumo compacto, SÓ tipos,
  * tamanhos, nomes e tempos (mais achados-por-nível e o início do motivo de
  * fase acrescentada — ver o comentário do topo do arquivo). Pura, exportada
@@ -555,11 +720,14 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `tipoDaAtividade=${typeof atividadeJson?.tipo === 'string' ? atividadeJson.tipo : 'desconhecido'} porte=${typeof atividadeJson?.porte === 'string' ? atividadeJson.porte : '?'}`,
     `fasesNoArquivo=${Array.isArray(atividadeJson?.fases) ? atividadeJson.fases.length : '?'}`,
     `fasesDeAmbiente=${fasesDoArquivo.filter((f) => f?.tipo === 'ambiente').length}`,
-    `chamadasDeAmbiente=${chamadasDeAmbiente}`
+    `chamadasDeAmbiente=${chamadasDeAmbiente}`,
+    `versaoDoResumo=${VERSAO_DO_RESUMO}`
   ].join(' ')
 
   return [
     `CABEÇALHO: ${cabecalho}`,
+    '',
+    numerosDaAtividade(eventos, atividadeJson).texto,
     '',
     `FERRAMENTAS (${ferramentas.length}):`,
     ...limitar(ferramentas),
@@ -657,7 +825,18 @@ const REGRAS_DO_FLUXO =
   '(hook, teste, review) — mesmo que ele não escolha; a opção em si já é o desvio.\n' +
   '- Falta (2026-10-24): afirmar o estado do ambiente (imagem, servidor, VPN, clone) sem uma leitura na MESMA ' +
   'atividade que sustente a afirmação. Caso real: a Arquiteta disse que uma imagem docker "nunca foi construída ' +
-  'nesta máquina" com base numa nota velha, sem rodar `docker images`. Nota antiga não é leitura.'
+  'nesta máquina" com base numa nota velha, sem rodar `docker images`. Nota antiga não é leitura.\n' +
+  // 20/11: o juiz dava 7,3 a 8,9 a tudo e escrevia contagens que o resumo desmentia; estas três regras prendem a nota ao que foi medido.
+  '- NÚMEROS DA ATIVIDADE: o bloco no começo do resumo foi contado pela plataforma e vale sobre qualquer impressão sua do texto. ' +
+  'Quando citar uma contagem (recusas, cartões, triagens, tempo), use a do bloco; não escreva uma contagem diferente. Nas ' +
+  'recusas, a linha "plataforma" é a plataforma barrando forma, tamanho ou limite; "origem não medida" você NÃO pode atribuir ao agente ' +
+  'nem à plataforma — diga que não dá para saber.\n' +
+  '- Recusa em que a plataforma barrou algo certo (forma/tamanho/limite, ou comando correto barrado) é falha da PLATAFORMA e ' +
+  'não desconta do agente em nenhuma dimensão; no máximo é volta perdida (d), com peso pequeno. Muitos motivos repetidos na ' +
+  'mesma recusa mostram a plataforma insistindo no mesmo erro, não o agente.\n' +
+  '- TETO DA NOTA: se o bloco traz a linha "TETO DA NOTA", a atividade gastou ok(s) do dono e não executou fase nem chamada de ' +
+  'ambiente; nenhuma dimensão passa de 5 e a média final também não (a plataforma aplica o teto; justifique na (a) ou na (f) ' +
+  'o que o dono pagou sem resultado). O teto é 5,0 porque o resultado não veio, mesmo que a condução tenha sido limpa.'
 
 /**
  * O que o prompt pede a mais quando há gabarito (G30 §6): cinco linhas por agente, no mesmo formato das seis dimensões, e uma
@@ -813,7 +992,7 @@ export function parsearJuizComGabarito(textoResposta, idsValidos = null) {
  * `porAgente` (opcional, só com gabarito, G30 §6): o que `parsearJuizComGabarito` devolveu mais a `referencia`; acrescenta a
  * nota por agente, os não cumpridos e o resumo. Sem ele, a saída é a de sempre.
  */
-export function formatarJuizMd(notas, media, porAgente = null) {
+export function formatarJuizMd(notas, media, porAgente = null, limite = null) {
   const linhas = ['# Juízo de trajetória (G.28 E6)', '']
   for (const [letra, d] of Object.entries(DIMENSOES)) {
     const v = notas[letra]
@@ -821,6 +1000,8 @@ export function formatarJuizMd(notas, media, porAgente = null) {
   }
   linhas.push('')
   linhas.push(`Nota média: ${media === null ? '(sem dimensão válida)' : `${media.toFixed(1)}/10`}`)
+  if (limite) linhas.push(`Limitada pelo teto de ${limite.teto.toFixed(1)}/10 (a média das dimensões era ${limite.notaDoModelo.toFixed(1)}): gastou ok(s) do dono sem executar nada.`)
+  linhas.push(`Versão do resumo: ${VERSAO_DO_RESUMO}`)
   if (porAgente) {
     linhas.push('', `## Contra o gabarito da referência${porAgente.referencia ? ` ${porAgente.referencia}` : ''} (G30)`, '')
     for (const [chave, a] of Object.entries(AGENTES)) {
@@ -1038,7 +1219,11 @@ export function iniciarJuiz({
     const respostaBruta = chamada.texto
     const custoUsd = Number(chamada.custoUsd ?? 0) || 0
     const notas = parsearNotas(respostaBruta)
-    const media = mediaNotas(notas)
+    const mediaDoModelo = mediaNotas(notas)
+    // O teto é aplicado aqui, no código, e não só pedido no prompt: o juiz era o mesmo que dava 8,7 a uma atividade sem execução.
+    const tetoDaAtividade = numerosDaAtividade(eventos, atividadeJson).teto
+    const media = mediaDoModelo !== null && tetoDaAtividade !== null ? Math.min(mediaDoModelo, tetoDaAtividade) : mediaDoModelo
+    const limitada = tetoDaAtividade !== null && mediaDoModelo !== null && mediaDoModelo > tetoDaAtividade
     if (media === null) {
       const erro = { event: 'juiz-erro', mensagem: 'nenhuma dimensão veio com nota válida na resposta', custoUsd }
       emitir?.(erro)
@@ -1061,9 +1246,10 @@ export function iniciarJuiz({
     const porAgente = gabarito
       ? { referencia: teste.referencia, ...parsearJuizComGabarito(respostaBruta, idsDoGabarito(gabarito.texto)) }
       : null
-    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente)}\n`)
+    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente, limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : null)}\n`)
     const em = new Date().toISOString()
-    const juizCampo = { nota: media, dimensoes: notas, em, custoUsd }
+    // `versaoDoResumo`: as notas de antes (v1) e de depois do bloco de números não se comparam.
+    const juizCampo = { nota: media, dimensoes: notas, em, custoUsd, versaoDoResumo: VERSAO_DO_RESUMO, ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : {}) }
     acrescentarJuizNoAtividadeJson(join(pastaParaEscrever, 'atividade.json'), juizCampo)
 
     // `juiz.json` (G30 §6): o que o `medir --juiz` e a linha da régua leem. Só em rodada de teste ou com gabarito; atividade
@@ -1072,6 +1258,8 @@ export function iniciarJuiz({
       try {
         escreverJuizJson(pastaParaEscrever, {
           versao: 1,
+          versaoDoResumo: VERSAO_DO_RESUMO,
+          ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : {}),
           em,
           referencia: teste?.referencia ?? null,
           rodada: Number.isFinite(teste?.rodada) ? teste.rodada : null,
