@@ -177,7 +177,7 @@ console.log('\n(G2) preços 5.5, legado na triagem, documentação com o contrat
 console.log('\n(G3) teto de contexto, suíte velha, casos, fixture, passos, medição')
 {
   const P = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ponte-arquiteta.mjs')).href)
-  ok('o teto de contexto é 150 mil', P.TETO_DE_CONTEXTO_DA_ARQUITETA === 150_000)
+  ok('o teto de contexto é 180 mil (o mesmo do gatilho da compactação, desde 20/11)', P.TETO_DE_CONTEXTO_DA_ARQUITETA === 180_000)
   const Ff = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento2.mjs')
   const base = { suiteDoReview: { estado: 'rodada', em: '2026-11-12T04:00:00Z' }, suitesMedidas: [] }
   const fase = (extra) => ({ numero: 5, estado: 'ok', repositorio: 'Ctrle7Api', concluidaEmIso: '2026-11-12T04:50:00Z', arquivosTocados: ['app/Data/EnderecoCep.php'], ...extra })

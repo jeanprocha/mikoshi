@@ -8,7 +8,7 @@
  * G.10.5), mas a arquiteta tem DUAS coisas que a sessão do PC não tem, e as
  * duas são provadas aqui:
  *
- *  - uma JANELA PRÓPRIA (`JANELA_AUTOCOMPACT_ARQUITETA`, 213 mil derivada do gatilho de 150 mil — não reusa os
+ *  - uma JANELA PRÓPRIA (`JANELA_AUTOCOMPACT_ARQUITETA`, 213 mil derivada do gatilho de 180 mil — não reusa os
  *    80 mil de `agent.ts`, ver o comentário dela em `ponte-arquiteta.mjs`);
  *  - um REFORÇO que `agent.ts`/`conversa.ts` não precisam: quando a
  *    compactação resume A SESSÃO INTEIRA sem preservar rabo nenhum, a próxima
