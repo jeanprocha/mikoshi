@@ -132,7 +132,7 @@ import {
   TETOS_DOS_AGENTES
 } from './agentes/descricoes'
 import { ehDocumentacao as ehDocumentacaoDoAgente, ehDocumentacaoDeFase, modeloDaDocumentacao, mudancaDeCodigoDesdeOFinal, recusaDeFasesSoDeDocumentacao, type BaseDaDocumentacao } from './agentes/documentacao'
-import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, repositorioDaVerdade, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
+import { blocoDoAvisoDaDocumentacaoDaVerdade, executarSemLancar, foraDoTextoDaSpec, linhaDaDocumentacaoDaVerdade, registrarPendenciaSeAUltimaPassadaFalhou, registrarPendenciasDaDocumentacaoSemBranch, repositorioDaVerdade, rodarDocumentacaoDaVerdade, type RepositorioParaAVerdade } from './agentes/documentacaoDaVerdade'
 import {
   BLOCO_DE_IMPASSE_DO_DEV,
   criarVigiaDeImpasse,
@@ -4962,7 +4962,7 @@ async function executarDocumentacao(
  * o git, o evento). Devolve a linha que a resposta da ferramenta leva. Nunca lança nem bloqueia: a falha vira pendência da atividade e
  * bloco do cartão do merge.
  */
-async function passoDaDocumentacaoDaVerdade(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string }): Promise<string> {
+async function passoDaDocumentacaoDaVerdade(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string; semMerge?: boolean }): Promise<string> {
   // O corpo inteiro (ler a SPEC, mapear os achados, gravar a pendência, registrar na atividade) fica sob o mesmo try: exceção em qualquer
   // ponto vira aviso no cartão e pendência, nunca erro de `concluir_atividade`.
   return executarSemLancar(a.pasta, () => passoDaDocumentacaoDaVerdadeInterno(opts, atividades, a, notas), (falha) => {
@@ -4970,7 +4970,7 @@ async function passoDaDocumentacaoDaVerdade(opts: OpcoesArquiteta, atividades: A
   })
 }
 
-async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string }): Promise<string> {
+async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, atividades: AtividadeService, a: Atividade, notas: { paraDocumentar?: string; documentacao?: string; semMerge?: boolean }): Promise<string> {
   const fresca = (): Atividade => atividades.obterAtiva() ?? a
   const multi = ehMultiRepo(opts.projeto)
   const tocadosPorRepo = (x: Atividade): Record<string, string[]> => {
@@ -4996,12 +4996,31 @@ async function passoDaDocumentacaoDaVerdadeInterno(opts: OpcoesArquiteta, ativid
     : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta, temIndice: existsSync(join(opts.projeto.pasta, 'docs', 'README.md')), tocado: true }]
   const branchDe = (x: Atividade, nome: string): string | undefined => (multi ? x.branches?.[nome] : x.branch)
   const spec = lerSpec(a.pasta)
+  // 20/11: o "Fora" da SPEC (o JSON; sem ele, a seção "Fora" do SPEC.md) e os textos em que a atividade prometeu documento (para a conferência do cartão).
+  const lerArquivo = (nome: string): string => {
+    try {
+      return readFileSync(join(a.pasta, nome), 'utf8')
+    } catch {
+      return ''
+    }
+  }
+  const foraDaSpec = spec.ok && spec.valor ? spec.valor.fora : foraDoTextoDaSpec(lerArquivo('SPEC.md'))
+  const promessas = [
+    ...(spec.ok && spec.valor ? [spec.valor.objetivo, ...spec.valor.dentro, ...spec.valor.criterios.map((c) => c.texto)] : [lerArquivo('SPEC.md')]),
+    lerArquivo('PLAN.md'),
+    notas.paraDocumentar ?? '',
+    notas.documentacao ?? '',
+    documentacaoDitada(a.pasta) ?? ''
+  ]
   const resultado = await rodarDocumentacaoDaVerdade(
     {
       slug: a.slug,
       titulo: a.titulo,
       objetivo: a.objetivo,
       pastaDaAtividade: a.pasta,
+      semMerge: !!notas.semMerge,
+      fora: foraDaSpec,
+      promessas,
       criterios: spec.ok && spec.valor ? spec.valor.criterios.map((c) => ({ id: c.id, texto: c.texto })) : [],
       tocados,
       paraDocumentar: notas.paraDocumentar,
@@ -15260,7 +15279,10 @@ ${resp.resultado}`
           }
           let blocoDaDocumentacaoDaVerdade = ''
           if (a && a.agente && mergeComGate(opts)) {
-            blocoDaDocumentacaoDaVerdade = await passoDaDocumentacaoDaVerdade(opts, atividades, a, { paraDocumentar: para_documentar, documentacao })
+            // 20/11: sem merge = o `sem_producao_motivo` desta chamada, ou o pedido que diz que o merge não acontece (e que o Jean não desfez depois de comentar a conclusão).
+            const pedidoSemMerge = pedidoDoJeanDeConcluirSemMerge(atividades.obterAtiva() ?? a, semMergeNoPedidoDaAtividade(a.pasta))
+            const semMerge = !!sem_producao_motivo?.trim() || (pedidoSemMerge?.origem === 'pedido' && !pedidoSemMerge.depoisDeComentarAConclusao)
+            blocoDaDocumentacaoDaVerdade = await passoDaDocumentacaoDaVerdade(opts, atividades, a, { paraDocumentar: para_documentar, documentacao, semMerge })
           }
           let publicacao = ''
           if (a && ehMultiRepo(opts.projeto)) {
@@ -15349,6 +15371,8 @@ ${resp.resultado}`
           // 15/11: o merge já foi feito (ou a rodada de teste fechou sem ele): a conclusão não volta mais. Só agora a falha da documentação
           // da base da verdade vira pendência, lida do estado da ÚLTIMA passada; uma só, e antes da leitura abaixo para entrar no boletim.
           if (a) registrarPendenciaSeAUltimaPassadaFalhou(a.pasta)
+          // 20/11: conclusão sem merge em repositório sem branch da atividade: o documento que não foi escrito vira pendência, aqui, onde a conclusão não volta.
+          if (a) registrarPendenciasDaDocumentacaoSemBranch(a.pasta)
           const pendenciasLidas = a ? lerPendencias(a.pasta) : null
           const pendenciasDaAtividade = pendenciasLidas?.ok ? pendenciasLidas.valor : (a?.pendencias ?? [])
           const blocoPendencias = textoDasPendencias(pendenciasDaAtividade)

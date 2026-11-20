@@ -1370,6 +1370,7 @@ try {
               ok('B4: o cartão de conclusão cita o id e o texto do Jean', !!conclusao?.texto.includes('cj-1') && conclusao.texto.includes('Não faça o merge agora'), conclusao?.texto.slice(0, 500))
               ok('B4: não houve cartão de merge', !L.perguntas.some((p) => p.tipo === 'gate-merge'))
               ok('B4: a origem fica gravada na atividade (concluída, no backlog)', existsSync(join(L.lab, 'backlog')) && readdirSync(join(L.lab, 'backlog')).some((n) => JSON.parse(readFileSync(join(L.lab, 'backlog', n, 'atividade.json'), 'utf8')).semMergePedidoPeloJean?.origem === 'cj-1'), '')
+              // 20/11: sem merge a documentação RODA no repositório que tem a branch da atividade (o documento viaja com o código); só não cria branch onde não há.
               ok('B4: a documentação rodou (a regra só adianta a recusa, não pula a documentação do que vale)', eventos.some((e) => e.event === 'documentacao-da-verdade'))
             } finally {
               L.limpar()

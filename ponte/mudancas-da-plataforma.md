@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:41
+Antes do cartão de merge, o agente de documentação da verdade respeita o "Fora" da SPEC: item que cai nele é descartado com o motivo. Em conclusão sem merge ele escreve só onde há branch da atividade; onde não há, não cria branch e deixa pendência com o documento. O diff dos documentos passa pelas conferências de rastro e de assinatura de agente (achou, desfaz e avisa), e o cartão mostra "prometido e não escrito" e "escrito e não pedido".
+
 ## 2026-11-20 09:35
 Recusas que travavam agora dizem a saída: achado da QA ganha `fase:N` quando a correção abre; apontar achado já baixado não recusa; o techlead junta critérios de mesma causa com `mesma_causa_que`; ambiente, nome e base da branch são conferidos antes do cartão do plano; com triagem aberta só se recomenda depois de medir (campo `medido`); a fumaça aceita o status que o critério pede; rodada de teste não aceita `partir_de`.
 

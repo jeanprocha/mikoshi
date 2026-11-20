@@ -22,6 +22,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync
 import { dirname, join } from 'path'
 import { ehCaminhoRelativoSeguro, ehDaBaseDeConhecimento, ehDocumentacao } from './documentacao'
 import { acrescentarPendencias, lerPendencias } from './estado'
+import { assinaturaDeAgenteNaMensagem, linhasAcrescentadas, rastrosNoDiff } from '../rastros'
 
 /**
  * Quanto a sessão de DECISÃO pode durar antes de ser abandonada. 15/11: o palpite inicial era 10 min; a primeira medição com modelo de
@@ -121,6 +122,39 @@ export function problemaDoCaminhoDaVerdade(arquivo: string): string | null {
   return 'fora da base da verdade (só docs/ e o README.md da raiz)'
 }
 
+/** Começo do motivo de um item descartado pelo "Fora" da SPEC (a suíte e o resultado reconhecem o descarte por ele). */
+export const PREFIXO_DO_MOTIVO_DO_FORA = 'a SPEC deixou isto de fora do escopo'
+
+const semAcentoEMinuscula = (t: string): string => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+
+/**
+ * 20/11: qual item do "Fora" da SPEC cobre este documento (ou `null`). Cobre quando (a) o item nomeia o arquivo ou a pasta dele
+ * (`docs/integracoes/`), (b) cita o assunto pelo nome do arquivo (`vencidas` em "contrato de vencidas") ou (c) fala de documentação em
+ * geral, sem nomear caminho (o caso medido: "documentação fora do escopo"). Item que só fala da base de conhecimento (.IA, CLAUDE.md,
+ * AGENTS.md) não cobre nada aqui: essa base não é a da verdade. Heurística de propósito larga: o custo de descartar um documento
+ * indevido é um aviso no cartão; o de escrever contra o "Fora" foi documento publicado que o Jean não pediu.
+ */
+export function foraQueCobreOArquivo(arquivo: string, fora: readonly string[]): string | null {
+  const c = caminhoNormal(arquivo)
+  const baixo = c.toLowerCase()
+  const stem = baixo.replace(/^.*\//, '').replace(/\.[^.]+$/, '')
+  for (const item of fora) {
+    const t = String(item ?? '')
+    if (!t.trim()) continue
+    const caminhos = (t.match(/(?:docs\/[^\s`'",;)\]]*|README\.md)/gi) ?? []).map((x) => x.replace(/[.:;,]+$/, '').toLowerCase()).filter((x) => !x.startsWith('docs/.ia'))
+    if (caminhos.length) {
+      if (caminhos.some((x) => (x.endsWith('/') ? baixo.startsWith(x) : baixo === x || baixo.startsWith(`${x}/`)))) return t
+      continue
+    }
+    const n = semAcentoEMinuscula(t)
+    const soConhecimento = /(\.ia\b|claude\.md|agents\.md|base de conhecimento)/.test(n) && !/(base da verdade|\bdocs\/|readme)/.test(n)
+    if (soConhecimento) continue
+    if (stem.length >= 5 && !['readme', 'index'].includes(stem) && new RegExp(`(?<![a-z0-9])${stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![a-z0-9])`).test(n)) return t
+    if (/\bdocumentac|\bdocumentar\b|\bdocs\b|base da verdade|readme|\badrs?\b/.test(n)) return t
+  }
+  return null
+}
+
 /** Entre duas mudanças do mesmo arquivo: o executor lê cada uma como uma mudança, não como a continuação da anterior. */
 export const SEPARADOR_DE_MUDANCAS_NO_MESMO_ARQUIVO = '\n\n--- Outra mudança no MESMO arquivo (faça as duas) ---\n'
 
@@ -129,7 +163,7 @@ export const SEPARADOR_DE_MUDANCAS_NO_MESMO_ARQUIVO = '\n\n--- Outra mudança no
  * primeiro, com a `instrucao` e o `motivo` de cada um — rodada 10 da REIN (16/11): a decisão trouxe duas regras legítimas para o mesmo
  * documento de integração e a segunda, recusada como "repetido", ficou fora da base da verdade. Instrução ou motivo idêntico não duplica.
  */
-export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[]): { aceitos: ItemDeDocumentacao[]; recusados: Array<{ arquivo: string; motivo: string }> } {
+export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[], fora: readonly string[] = []): { aceitos: ItemDeDocumentacao[]; recusados: Array<{ arquivo: string; motivo: string }> } {
   const aceitos: ItemDeDocumentacao[] = []
   const recusados: Array<{ arquivo: string; motivo: string }> = []
   const posicao = new Map<string, number>()
@@ -138,6 +172,12 @@ export function filtrarItensDaVerdade(itens: readonly ItemDeDocumentacao[]): { a
     const problema = problemaDoCaminhoDaVerdade(arquivo)
     if (problema) {
       recusados.push({ arquivo: it.arquivo, motivo: problema })
+      continue
+    }
+    // 20/11: o "Fora" da SPEC vale por conferência da plataforma, não por obediência do modelo (a documentação já passou por cima dele).
+    const doFora = foraQueCobreOArquivo(arquivo, fora)
+    if (doFora) {
+      recusados.push({ arquivo: it.arquivo, motivo: `${PREFIXO_DO_MOTIVO_DO_FORA}: "${doFora.replace(/\s+/g, ' ').trim().slice(0, 160)}"` })
       continue
     }
     const chave = arquivo.toLowerCase()
@@ -324,6 +364,7 @@ export const SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO = [
   // ("Superada em parte por…") sem trocar o `Status: aceita`; o envelope a recusou (era corpo) e o item sumiu em silêncio, deixando duas
   // decisões que se contradizem. A marca é a TROCA da linha `Status:`, e a decisão antiga é um item próprio, com a instrução pronta.
   '- Decisão aceita (uma ADR que já está na base) não se edita: crie outra e marque a antiga como UM item próprio (o arquivo dela), cuja instrução manda TROCAR a linha `Status: aceita` por `Status: superada por <nova>.md` (ou, quando a nova só derruba um trecho, `Status: superada em parte por <nova>.md — <o trecho que caiu>`). É uma linha `Status:` por arquivo e o corpo da antiga não muda. Sem essa marca a base fica com duas decisões que se contradizem.',
+  '- A SPEC tem uma lista "Fora do escopo" e o pedido a repete. Documento ou assunto que ela deixou de fora NÃO se propõe, nem como "só uma linha": a plataforma descarta o item e registra o motivo.',
   '- O que o Jean ditou no pedido da atividade vale como está: se o código de hoje o desmente, diga isso em vez de propor a frase.',
   'Termine com UM bloco ```json, o último da resposta, neste formato exato:',
   '```json',
@@ -339,6 +380,15 @@ export type EntradaDaDocumentacaoDaVerdade = {
   objetivo: string
   /** A pasta da atividade: onde ficam `observacoes/documentacao-da-verdade.json` e as pendências. */
   pastaDaAtividade: string
+  /** A conclusão é SEM merge (pedido ou cartão): onde o repositório não tem branch da atividade o passo não cria uma, deixa pendência. */
+  semMerge?: boolean
+  /** O "Fora do escopo" da SPEC (vazio sem SPEC): o que a decisão não propõe e o filtro da plataforma descarta. */
+  fora?: readonly string[]
+  /**
+   * Os textos em que a atividade PROMETEU documento (objetivo, critérios e decisões da SPEC, o plano, as notas): a conferência do cartão
+   * compara os caminhos que eles citam com o que mudou. Ausente (chamador antigo) = sem conferência.
+   */
+  promessas?: readonly string[]
   /** Os critérios da SPEC (vazio sem PO). */
   criterios: ReadonlyArray<{ id: string; texto: string }>
   /** Os arquivos que as fases tocaram, por repositório (a pasta única usa o apelido do projeto). */
@@ -369,6 +419,16 @@ export function pedidoDaDecisaoDeDocumentacao(e: EntradaDaDocumentacaoDaVerdade,
     '',
     e.criterios.length ? e.criterios.map((c) => `- ${c.id}: ${c.texto.trim()}`).join('\n') : '(a atividade não tem SPEC com critérios)',
     '',
+    ...(e.fora?.length
+      ? [
+          '## O que a SPEC deixou de fora (não proponha)',
+          '',
+          'Documento ou assunto desta lista fica de fora desta atividade: não o proponha. A plataforma descarta o item que cair aqui.',
+          '',
+          ...e.fora.map((f) => `- ${f.trim()}`),
+          ''
+        ]
+      : []),
     '## Arquivos que as fases tocaram',
     '',
     tocados.length ? tocados.map(([nome, l]) => `- ${nome}: ${l.map((x) => `\`${x}\``).join(', ')}`).join('\n') : '(nenhuma fase registrou arquivo tocado; use `git diff` contra a base)',
@@ -444,6 +504,13 @@ export type ResultadoDaDocumentacaoDaVerdade = {
    * como se tivessem sido escritos). Aparece aqui, no evento, na linha da Arquiteta e no cartão do merge.
    */
   naoEscritos: NaoEscrito[]
+  /** 20/11: item que a decisão propôs e o "Fora" da SPEC descartou (com o motivo). Não é falha: é o Fora funcionando. */
+  foraDaSpec: NaoEscrito[]
+  /** 20/11: conclusão sem merge em repositório sem branch da atividade: não escrito, e vira pendência (`registrarPendenciasDaDocumentacaoSemBranch`). */
+  semBranch: NaoEscrito[]
+  /** 20/11: o escrito comparado com o prometido (ver `conferirPromessaDaDocumentacao`); vazio quando não há divergência ou não houve conferência. */
+  prometidoNaoEscrito: string[]
+  escritoNaoPedido: string[]
 }
 
 export type NaoEscrito = { arquivo: string; motivo: string }
@@ -584,11 +651,20 @@ function gravar(pasta: string, r: ResultadoDaDocumentacaoDaVerdade, chave: strin
 export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerdade, deps: DependenciasDaDocumentacaoDaVerdade): Promise<ResultadoDaDocumentacaoDaVerdade> {
   const agora = deps.agora ?? Date.now
   const inicio = agora()
-  const vazio: ResultadoDaDocumentacaoDaVerdade = { estado: 'nada', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha: null, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [] }
+  const vazio: ResultadoDaDocumentacaoDaVerdade = { estado: 'nada', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha: null, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [], foraDaSpec: [], semBranch: [], prometidoNaoEscrito: [], escritoNaoPedido: [] }
   // O que o passo sujou e ainda não foi commitado (definido quando a escrita começa): o `catch` de baixo também o desfaz.
   let desfazerDoPasso: (() => Descarte) | null = null
+  // Os itens que o "Fora" da SPEC descartou: entram em todo resultado a partir da decisão (o `encerrar` os junta).
+  let foraDaSpec: NaoEscrito[] = []
   const encerrar = (r: Partial<ResultadoDaDocumentacaoDaVerdade>, chave?: string): ResultadoDaDocumentacaoDaVerdade => {
-    const final: ResultadoDaDocumentacaoDaVerdade = { ...vazio, ...r, ms: agora() - inicio }
+    const final: ResultadoDaDocumentacaoDaVerdade = { ...vazio, foraDaSpec, ...r, ms: agora() - inicio }
+    // 20/11: o escrito contra o prometido, medido pela plataforma. Só quando a decisão terminou sem falha (com falha o aviso já é maior) e o
+    // chamador passou os textos das promessas.
+    if ((final.estado === 'nada' || final.estado === 'escrito') && e.promessas) {
+      const conf = conferirPromessaDaDocumentacao({ promessas: e.promessas, mudados: [...final.escritos, ...Object.values(e.tocados).flat()] })
+      final.prometidoNaoEscrito = conf.prometidoNaoEscrito
+      final.escritoNaoPedido = conf.escritoNaoPedido
+    }
     if (final.estado !== 'pulado') {
       let c = chave ?? ''
       let codigo = ''
@@ -614,7 +690,11 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
         ms: final.ms,
         reaproveitado: final.reaproveitado,
         falha: final.falha,
-        naoEscritos: final.naoEscritos
+        naoEscritos: final.naoEscritos,
+        foraDaSpec: final.foraDaSpec,
+        semBranch: final.semBranch,
+        prometidoNaoEscrito: final.prometidoNaoEscrito,
+        escritoNaoPedido: final.escritoNaoPedido
       })
     }
     return final
@@ -638,7 +718,7 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
       delete resto.codigo
       delete resto.notas
       const reaproveitado = { ...vazio, ...(resto as Partial<ResultadoDaDocumentacaoDaVerdade>), reaproveitado: true, ms: agora() - inicio, custoUsd: 0 } as ResultadoDaDocumentacaoDaVerdade
-      deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha, naoEscritos: reaproveitado.naoEscritos })
+      deps.emitir({ event: 'documentacao-da-verdade', slug: e.slug, itens: reaproveitado.itens.map((i) => i.arquivo), escritos: reaproveitado.escritos, commit: reaproveitado.commit, nada: reaproveitado.nada, custoUsd: 0, ms: reaproveitado.ms, reaproveitado: true, falha: reaproveitado.falha, naoEscritos: reaproveitado.naoEscritos, foraDaSpec: reaproveitado.foraDaSpec, prometidoNaoEscrito: reaproveitado.prometidoNaoEscrito, escritoNaoPedido: reaproveitado.escritoNaoPedido })
       return reaproveitado
     }
 
@@ -667,7 +747,8 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
 
     const lida = lerDecisaoDaDocumentacao(dita.resultado)
     if (!lida.ok) return encerrar({ estado: 'falhou', repositorio: repo.nome, custoUsd, falha: `a decisão veio inválida: ${lida.motivo}` })
-    const { aceitos, recusados } = filtrarItensDaVerdade(lida.itens)
+    const { aceitos, recusados } = filtrarItensDaVerdade(lida.itens, e.fora ?? [])
+    foraDaSpec = recusados.filter((r) => r.motivo.startsWith(PREFIXO_DO_MOTIVO_DO_FORA))
     const notaDasRecusas = recusados.length ? ` (recusados: ${recusados.map((r) => `${r.arquivo}: ${r.motivo}`).join('; ')})` : ''
     // 17/11: o arquivo de docs/ recusado só por não ser texto não some: sai em `naoEscritos` em toda saída daqui para baixo.
     const porEscrever = recusadosQueFicamPorEscrever(recusados)
@@ -677,6 +758,10 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
 
     // B: a escrita. Antes, a foto do que já estava sujo (o que o subagente muda é a diferença) e a conferência da branch.
     const branchAntes = deps.branchDaAtividade(repo.nome)
+    if (e.semMerge && !branchAntes) {
+      const semBranch = aceitos.map((i) => ({ arquivo: i.arquivo, motivo: `conclusão sem merge e ${repo.nome} não tem branch da atividade: não criei branch só para o documento (ficaria órfã). Documentar quando houver merge: ${i.instrucao.replace(/\s+/g, ' ').trim().slice(0, 260)}` }))
+      return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, naoEscritos: [...semBranch, ...porEscrever], semBranch, nada: `conclusão sem merge: ${repo.nome} não tem branch da atividade, nada foi escrito (pendência registrada)` })
+    }
     if (branchAntes) {
       const atual = deps.git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD'])
       if (!atual.ok || atual.saida.trim() !== branchAntes) {
@@ -731,13 +816,35 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
     const decisoesSemMarca = naoEscritos.filter((n) => ehArquivoDeDecisao(n.arquivo))
     const avisoDasDecisoes = decisoesSemMarca.length ? `decidido e não escrito (decisão): ${listaDosNaoEscritos(decisoesSemMarca)}. Sem isso a base da verdade fica com decisões que se contradizem` : null
     const falhaDoPasso = [avisoDoFora, avisoDasDecisoes].filter(Boolean).join('; ') || null
+    const avisosDeFalha: string[] = []
     if (!paraCommitar.length) {
       if (!falhaDoPasso) return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, naoEscritos, nada: 'a escrita não mudou nenhum arquivo: o documento já dizia isso' })
       return falharLimpando(falhaDoPasso, { foraDoDocumento, naoEscritos })
     }
     const add = deps.git(repo.pasta, ['add', '--', ...paraCommitar])
     if (!add.ok) return falharLimpando(`git add falhou: ${add.saida.slice(0, 300)}`, { foraDoDocumento })
-    const commit = deps.git(repo.pasta, ['commit', '-m', mensagemDoCommitDaVerdade(e.titulo), '--', ...paraCommitar])
+    // 20/11: este passo roda DEPOIS do review final, então o diff dos documentos escritos não passou por conferência nenhuma. Passa aqui, pelas
+    // mesmas réguas mecânicas do diff de código (rastro da plataforma e assinatura de agente), sem chamar modelo: o documento que as trouxer é
+    // desfeito (o `desfazerDoPasso` abaixo o guarda em `fases/doc-verdade-descartado-<n>.diff`) e vira aviso, e os outros seguem.
+    const barrados: NaoEscrito[] = []
+    const aCommitar = paraCommitar.filter((c) => {
+      const motivo = motivoDeBarrarODocumento(deps.git(repo.pasta, ['diff', '--cached', '--', c]).saida)
+      if (motivo) barrados.push({ arquivo: c, motivo })
+      return !motivo
+    })
+    if (barrados.length) {
+      naoEscritos.push(...barrados)
+      // Documento de decisão barrado deixa a base com decisões que se contradizem: é falha, como o decidido e não escrito.
+      const decisoesBarradas = barrados.filter((n) => ehArquivoDeDecisao(n.arquivo))
+      if (decisoesBarradas.length) avisosDeFalha.push(`decisão barrada na conferência do diff (a base fica com decisões que se contradizem): ${listaDosNaoEscritos(decisoesBarradas)}`)
+    }
+    if (!aCommitar.length) {
+      if (avisosDeFalha.length) return falharLimpando([falhaDoPasso, ...avisosDeFalha].filter(Boolean).join('; '), { foraDoDocumento, naoEscritos })
+      const d = desfazerDoPasso!()
+      desfazerDoPasso = null
+      return encerrar({ estado: 'nada', repositorio: repo.nome, itens: aceitos, custoUsd, naoEscritos, descartados: d.arquivos, descartadoEm: d.guardadoEm, nada: `os documentos escritos foram desfeitos pela conferência do diff${d.aviso}` })
+    }
+    const commit = deps.git(repo.pasta, ['commit', '-m', mensagemDoCommitDaVerdade(e.titulo), '--', ...aCommitar])
     if (!commit.ok) return falharLimpando(`git commit falhou: ${commit.saida.slice(0, 300)}`, { foraDoDocumento })
     const sha = deps.git(repo.pasta, ['rev-parse', 'HEAD'])
     // Os documentos estão commitados; o que sobrou sujo POR CAUSA do passo (código, docs/.IA) é desfeito e guardado, não deixado no clone.
@@ -747,13 +854,13 @@ export async function rodarDocumentacaoDaVerdade(e: EntradaDaDocumentacaoDaVerda
       estado: 'escrito',
       repositorio: repo.nome,
       itens: aceitos,
-      escritos: paraCommitar,
+      escritos: aCommitar,
       commit: sha.ok ? sha.saida.trim() : null,
       custoUsd,
       foraDoDocumento,
       descartados: resto.arquivos,
       descartadoEm: resto.guardadoEm,
-      falha: falhaDoPasso ? `${falhaDoPasso}${resto.aviso}` : null,
+      falha: [falhaDoPasso, ...avisosDeFalha].filter(Boolean).length ? `${[falhaDoPasso, ...avisosDeFalha].filter(Boolean).join('; ')}${resto.aviso}` : null,
       naoEscritos,
       nada: notaDasRecusas.trim()
     })
@@ -783,10 +890,109 @@ export function blocoDoAvisoDaDocumentacaoDaVerdade(pastaDaAtividade: string): s
   // 17/11 (REIN): o que foi decidido e não escrito aparece à parte, com destaque, mesmo sem falha (item que não é decisão): o cartão
   // lista só o que foi ESCRITO (`blocoDaDocumentacaoNoCartao`), e o Jean precisa ver o que ficou de fora para não achar que está na base.
   const nao = Array.isArray(g?.naoEscritos) ? (g.naoEscritos as NaoEscrito[]).filter((x) => x && typeof x.arquivo === 'string') : []
+  const fora = Array.isArray(g?.foraDaSpec) ? (g.foraDaSpec as NaoEscrito[]).filter((x) => x && typeof x.arquivo === 'string') : []
+  const lista = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const prometido = lista(g?.prometidoNaoEscrito)
+  const pedido = lista(g?.escritoNaoPedido)
+  const crases = (l: string[]): string => l.slice(0, 8).map((x) => `\`${x}\``).join(', ') + (l.length > 8 ? ` e mais ${l.length - 8}` : '')
   return (
     (falha ? `\n\n**⚠ Documentação da base da verdade pendente:** ${falha}` : '') +
+    // 20/11: AVISOS do cartão, não recusa: o agente pode ter corrigido um documento vizinho de propósito, e o Jean decide ao ver.
+    (prometido.length ? `\n\n**Prometido e não escrito** (a SPEC, o plano ou as notas citam e o documento não mudou): ${crases(prometido)}` : '') +
+    (pedido.length ? `\n\n**Escrito e não pedido** (o documento mudou e nada o citou): ${crases(pedido)}` : '') +
+    (fora.length ? `\n\n**Descartado: a SPEC deixou de fora** (a plataforma não deixou o agente de documentação escrever):\n${fora.map((x) => `- \`${x.arquivo}\` — ${x.motivo}`).join('\n')}` : '') +
     (nao.length ? `\n\n**⚠ Decidido e NÃO escrito pelo agente de documentação** (não está nos commits acima):\n${nao.map((x) => `- \`${x.arquivo}\` — ${x.motivo}`).join('\n')}` : '')
   )
+}
+
+/**
+ * 20/11: o que a conferência mecânica do diff acha num documento ESCRITO depois do review (texto = o motivo de barrar; `null` = limpo): o
+ * rastro da plataforma (as mesmas palavras do diff de código: Mikoshi, fase N, QA, critério CN...) e a assinatura de agente (Co-Authored-By,
+ * "Generated with Claude Code"). Só as linhas ACRESCENTADAS contam: o que o documento já tinha não é do agente.
+ */
+export function motivoDeBarrarODocumento(diff: string): string | null {
+  if (!diff.trim()) return null
+  const motivos: string[] = []
+  const rastros = [...new Set(rastrosNoDiff(diff).map((r) => r.trecho))]
+  if (rastros.length) motivos.push(`cita a plataforma (${rastros.slice(0, 5).map((x) => `"${x}"`).join(', ')}): o documento do cliente não fala da Mikoshi, dos agentes, de fase nem de critério`)
+  const assinatura = assinaturaDeAgenteNaMensagem(linhasAcrescentadas(diff).map((l) => l.linha).join('\n'))
+  if (assinatura.length) motivos.push(`traz assinatura de agente (${assinatura.slice(0, 3).map((x) => `"${x.slice(0, 60)}"`).join(', ')})`)
+  return motivos.length ? `desfeito pela plataforma: ${motivos.join('; ')}` : null
+}
+
+/** O "Fora do escopo" de um SPEC.md sem SPEC.json: as linhas da seção cujo título começa por "Fora" (até o próximo título), uma por item. */
+export function foraDoTextoDaSpec(markdown: string): string[] {
+  const linhas = String(markdown ?? '').split('\n')
+  const itens: string[] = []
+  let dentro = false
+  for (const l of linhas) {
+    const titulo = /^\s{0,3}(?:#{1,6}\s+|\*\*)(.*)$/.exec(l)
+    if (titulo) {
+      dentro = /^\W*fora\b/i.test(titulo[1]!.trim())
+      if (dentro) {
+        // "**Fora do escopo:** texto na mesma linha"
+        const resto = titulo[1]!.replace(/^\W*fora[^:*]*[:*]*\s*/i, '').replace(/\*+$/, '').trim()
+        if (resto) itens.push(resto)
+      }
+      continue
+    }
+    if (dentro && l.trim()) itens.push(l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, '').trim())
+  }
+  return itens
+}
+
+/** Os caminhos de documento da base da verdade que um texto cita (`docs/x.md`, `README.md`), sem repetição e sem a `.IA`. */
+function documentosCitados(texto: string): string[] {
+  const achados = new Set<string>()
+  for (const m of texto.matchAll(/\b(?:docs\/[\w./-]*[\w]\.(?:md|txt|rst)|README\.md)\b/g)) {
+    const c = m[0]
+    if (!problemaDoCaminhoDaVerdade(c)) achados.add(c)
+  }
+  return [...achados]
+}
+
+/**
+ * 20/11: o escrito contra o prometido, sem modelo. `prometidoNaoEscrito`: documento que as promessas (SPEC, plano, notas) citam e que não
+ * mudou; `escritoNaoPedido`: documento que mudou e nenhuma promessa citou. `mudados` junta o que o passo escreveu e o que as fases tocaram.
+ * É AVISO: citar um documento como referência também entra em "prometido", e o agente pode ter corrigido um documento vizinho de propósito.
+ */
+export function conferirPromessaDaDocumentacao(e: { promessas: readonly string[]; mudados: readonly string[] }): { prometidoNaoEscrito: string[]; escritoNaoPedido: string[] } {
+  const prometidos = [...new Set(e.promessas.flatMap((t) => documentosCitados(String(t ?? ''))))]
+  const mudados = [...new Set(e.mudados.map(caminhoNormal).filter((c) => !problemaDoCaminhoDaVerdade(c)))]
+  const minusculo = (l: readonly string[]): Set<string> => new Set(l.map((x) => x.toLowerCase()))
+  const seMudou = minusculo(mudados)
+  const seCitou = minusculo(prometidos)
+  return {
+    prometidoNaoEscrito: prometidos.filter((c) => !seMudou.has(c.toLowerCase())),
+    escritoNaoPedido: mudados.filter((c) => !seCitou.has(c.toLowerCase()))
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Conclusão SEM merge: onde o passo escreve e onde vira pendência
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** O título das pendências que o passo deixa por repositório sem branch da atividade (a atividade as mostra no boletim e no recado do projeto). */
+export const TITULO_DA_PENDENCIA_SEM_BRANCH = 'Documentação da base da verdade sem branch'
+
+/**
+ * 20/11: em conclusão SEM merge o documento só viaja com o código se estiver na branch da atividade, que a atividade seguinte leva à base.
+ * Onde o repositório tem essa branch, o passo escreve nela como sempre. Onde NÃO tem, escrever exigiria CRIAR uma branch a partir da base só
+ * para o documento (era o que `executarDocumentacao` fazia no multi-repo): uma branch lateral que ninguém mergeia (17 e 18/11). O passo
+ * então não escreve nem cria branch: o item vira pendência da atividade, que tem dono e aparece, em vez de um arquivo de dívida sem pagador.
+ * Lida do estado gravado, uma vez só, no ponto em que a conclusão não volta mais (como a pendência de falha). `true` se registrou agora.
+ */
+export function registrarPendenciasDaDocumentacaoSemBranch(pastaDaAtividade: string): boolean {
+  const g = lerGravado(pastaDaAtividade)
+  const itens = Array.isArray(g?.semBranch) ? (g.semBranch as NaoEscrito[]).filter((x) => x && typeof x.arquivo === 'string') : []
+  if (!itens.length) return false
+  const atuais = lerPendencias(pastaDaAtividade)
+  const jaTem = new Set(atuais.ok ? atuais.valor.map((p) => p.titulo) : [])
+  const novas = itens
+    .map((x) => ({ titulo: `${TITULO_DA_PENDENCIA_SEM_BRANCH}: ${x.arquivo}`.slice(0, 120), motivo: x.motivo.slice(0, 450), nivel: 'corrige' as const }))
+    .filter((p) => !jaTem.has(p.titulo))
+  if (!novas.length) return false
+  return acrescentarPendencias(pastaDaAtividade, novas).ok
 }
 
 /**
@@ -823,7 +1029,7 @@ export async function executarSemLancar(pastaDaAtividade: string, corpo: () => P
     return await corpo()
   } catch (err) {
     const falha = `erro inesperado no passo: ${String((err as Error)?.message ?? err).slice(0, 300)}`
-    const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [] }
+    const r: ResultadoDaDocumentacaoDaVerdade = { estado: 'falhou', reaproveitado: false, repositorio: null, itens: [], escritos: [], commit: null, nada: '', custoUsd: 0, ms: 0, falha, foraDoDocumento: [], descartados: [], descartadoEm: null, naoEscritos: [], foraDaSpec: [], semBranch: [], prometidoNaoEscrito: [], escritoNaoPedido: [] }
     gravar(pastaDaAtividade, r, '', new Date().toISOString())
     // 15/11: sem pendência aqui (ver `registrarPendenciaSeAUltimaPassadaFalhou`): ela nasce na conclusão, lendo o estado gravado acima.
     try {

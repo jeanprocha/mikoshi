@@ -785,6 +785,111 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
   }
 }
 
+// (7) 20/11: o "Fora" da SPEC, a dívida da conclusão sem merge e a conferência do que foi escrito depois do review
+{
+  // (7a) o filtro mecânico do "Fora": não depende de o modelo obedecer
+  const itens = [item('docs/integracoes/vencidas.md'), item('docs/produto/regras.md'), item('README.md')]
+  const semFora = M.filtrarItensDaVerdade(itens, [])
+  ok('Fora vazio: nada muda no filtro', semFora.aceitos.length === 3 && semFora.recusados.length === 0)
+  const geral = M.filtrarItensDaVerdade(itens, ['Documentação: nenhum documento da base da verdade muda nesta atividade'])
+  ok('Fora "documentação" sem arquivo: descarta tudo, com o motivo do Fora', geral.aceitos.length === 0 && geral.recusados.length === 3 && /deixou isto de fora/.test(geral.recusados[0].motivo) && /Documentação/.test(geral.recusados[0].motivo), JSON.stringify(geral.recusados))
+  const caminho = M.filtrarItensDaVerdade(itens, ['Atualizar `docs/integracoes/vencidas.md`'])
+  ok('Fora que nomeia um arquivo: só esse sai', caminho.aceitos.map((i) => i.arquivo).join() === 'docs/produto/regras.md,README.md' && caminho.recusados.length === 1, JSON.stringify(caminho))
+  const pasta = M.filtrarItensDaVerdade(itens, ['Nada em docs/integracoes/'])
+  ok('Fora que nomeia uma pasta: sai o que está nela', pasta.aceitos.length === 2 && pasta.recusados[0].arquivo === 'docs/integracoes/vencidas.md', JSON.stringify(pasta))
+  const so_ia = M.filtrarItensDaVerdade(itens, ['Documentação da .IA e do CLAUDE.md fica para o documentador'])
+  ok('Fora que só fala da base de conhecimento (.IA) não trava a base da verdade', so_ia.aceitos.length === 3, JSON.stringify(so_ia))
+  const outro = M.filtrarItensDaVerdade(itens, ['Mudar o layout da tela de login', 'Nova rota de exportação'])
+  ok('Fora de outro assunto: não trava documento', outro.aceitos.length === 3, JSON.stringify(outro))
+
+  const md = '# SPEC\n\n## Dentro\n- a rota\n\n## Fora do escopo\n- Documentação (docs/)\n- Tela nova\n\n## Critérios\n- C1: x\n'
+  ok('SPEC.md sem JSON: o Fora sai da seção "Fora"', M.foraDoTextoDaSpec(md).join('|') === 'Documentação (docs/)|Tela nova', JSON.stringify(M.foraDoTextoDaSpec(md)))
+  ok('SPEC.md com "**Fora do escopo:** texto" na mesma linha', M.foraDoTextoDaSpec('**Fora do escopo:** nada de documentação\n\n**Dentro:** x').join('|') === 'nada de documentação', JSON.stringify(M.foraDoTextoDaSpec('**Fora do escopo:** nada de documentação\n\n**Dentro:** x')))
+
+  // (7b) o pedido lista o Fora e a orquestração descarta o item, sem escrever
+  const c = montar()
+  try {
+    const fora = ['Documentação: nenhum documento da base da verdade muda nesta atividade']
+    const pedido = M.pedidoDaDecisaoDeDocumentacao(c.entrada({ fora }), { nome: 'app', pasta: c.repo, temIndice: true })
+    ok('o pedido lista "o que a SPEC deixou de fora: não proponha"', /o que a SPEC deixou de fora/i.test(pedido) && pedido.includes('nenhum documento da base da verdade muda') && /não proponha/i.test(pedido), pedido)
+    ok('o prompt da decisão manda respeitar o Fora', /deixou de fora/i.test(M.SYSTEM_PROMPT_DA_DECISAO_DE_DOCUMENTACAO))
+    const r = await M.rodarDocumentacaoDaVerdade(c.entrada({ fora }), c.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/vencidas.md')], nada: '' })}`, escreve(c, { 'docs/integracoes/vencidas.md': '# V\n' })))
+    ok('o modelo propôs documento que o Fora proíbe: nada é escrito nem commitado', r.estado === 'nada' && c.chamadas.escrever === 0 && git(c.repo, ['status', '--porcelain']) === '', JSON.stringify(r))
+    ok('o descarte fica registrado com o motivo (no resultado, no evento e no aviso do cartão)', r.foraDaSpec?.length === 1 && /deixou isto de fora/.test(r.foraDaSpec[0].motivo) && /nenhum documento/.test(r.nada) && c.eventos.at(-1).foraDaSpec?.length === 1 && /deixou de fora/.test(M.blocoDoAvisoDaDocumentacaoDaVerdade(c.atividade)), JSON.stringify(r))
+  } finally {
+    c.limpar()
+  }
+
+  // (7c) conclusão SEM merge: onde há branch da atividade, escreve nela como sempre; onde não há, não cria branch e deixa pendência
+  const d = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(d.entrada({ semMerge: true }), d.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md')], nada: '' })}`, escreve(d, { 'docs/integracoes/a.md': '# A\n' })))
+    ok('sem merge, repositório COM a branch da atividade: escreve e commita nela (o documento viaja com o código)', r.estado === 'escrito' && r.escritos.join() === 'docs/integracoes/a.md' && git(d.repo, ['rev-parse', '--abbrev-ref', 'HEAD']) === 'feat/vencidas' && r.semBranch.length === 0, JSON.stringify(r))
+  } finally {
+    d.limpar()
+  }
+  const g = montar()
+  try {
+    const antes = git(g.repo, ['branch', '--list']).split('\n').length
+    const r = await M.rodarDocumentacaoDaVerdade(g.entrada({ semMerge: true }), g.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md')], nada: '' })}`, escreve(g, { 'docs/integracoes/a.md': '# A\n' }), { branchDaAtividade: () => undefined }))
+    ok('sem merge, repositório SEM branch da atividade: não escreve nem cria branch', r.estado === 'nada' && g.chamadas.escrever === 0 && git(g.repo, ['branch', '--list']).split('\n').length === antes && git(g.repo, ['status', '--porcelain']) === '', JSON.stringify(r))
+    ok('o item fica em semBranch e em naoEscritos, com o repositório e o que faltou', r.semBranch.length === 1 && r.semBranch[0].arquivo === 'docs/integracoes/a.md' && /app/.test(r.semBranch[0].motivo) && /Escreva o contrato/.test(r.semBranch[0].motivo) && r.naoEscritos.length === 1, JSON.stringify(r.semBranch))
+    ok('o cartão avisa o que não foi escrito', /a\.md/.test(M.blocoDoAvisoDaDocumentacaoDaVerdade(g.atividade)))
+    ok('a pendência da atividade nasce uma vez, com o documento no título', M.registrarPendenciasDaDocumentacaoSemBranch(g.atividade) === true && M.registrarPendenciasDaDocumentacaoSemBranch(g.atividade) === false)
+    const pend = JSON.parse(readFileSync(join(g.atividade, 'pendencias.json'), 'utf8')).pendencias
+    ok('pendencias.json: uma, com o título e o motivo', pend.length === 1 && pend[0].titulo.includes('docs/integracoes/a.md') && pend[0].titulo.startsWith(M.TITULO_DA_PENDENCIA_SEM_BRANCH) && /sem merge/.test(pend[0].motivo), JSON.stringify(pend))
+    ok('não existe arquivo de dívida sem pagador', !existsSync(join(g.atividade, 'observacoes', 'documentacao-da-verdade-devida.json')))
+  } finally {
+    g.limpar()
+  }
+  const h = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(h.entrada(), h.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md')], nada: '' })}`, escreve(h, { 'docs/integracoes/a.md': '# A\n' }), { branchDaAtividade: () => undefined }))
+    ok('com merge e sem branch: segue como antes (a escrita cria a branch no caminho real)', h.chamadas.escrever === 1 && r.semBranch.length === 0, JSON.stringify(r))
+  } finally {
+    h.limpar()
+  }
+
+  // (7d) o diff do documento escrito passa pelo rastro e pela assinatura de agente: achou, o documento é desfeito e vira aviso
+  const e = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(
+      e.entrada(),
+      e.deps(
+        `Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md'), item('docs/integracoes/b.md'), item('docs/integracoes/c.md')], nada: '' })}`,
+        escreve(e, {
+          'docs/integracoes/a.md': '# A\n\nO contrato devolve a data.\n',
+          'docs/integracoes/b.md': '# B\n\nO critério C2 da SPEC pediu isto na fase 3 pela Mikoshi.\n',
+          'docs/integracoes/c.md': '# C\n\nGenerated with [Claude Code](https://claude.com/claude-code)\n'
+        })
+      )
+    )
+    ok('rastro e assinatura no diff: só o documento limpo é commitado', r.estado === 'escrito' && r.escritos.join() === 'docs/integracoes/a.md', JSON.stringify(r))
+    ok('os dois desfeitos viram aviso com o motivo e saem do clone', r.naoEscritos.length === 2 && r.naoEscritos.every((n) => /desfeit/i.test(n.motivo)) && /rastro|plataforma/i.test(r.naoEscritos.find((n) => n.arquivo.endsWith('b.md')).motivo) && /assinatura/i.test(r.naoEscritos.find((n) => n.arquivo.endsWith('c.md')).motivo), JSON.stringify(r.naoEscritos))
+    ok('o clone fica limpo e o commit leva só o documento limpo', git(e.repo, ['status', '--porcelain']) === '' && git(e.repo, ['show', '--name-only', '--format=', 'HEAD']) === 'docs/integracoes/a.md' && !existsSync(join(e.repo, 'docs/integracoes/b.md')))
+    ok('o aviso do cartão lista os desfeitos', /b\.md/.test(M.blocoDoAvisoDaDocumentacaoDaVerdade(e.atividade)) && /c\.md/.test(M.blocoDoAvisoDaDocumentacaoDaVerdade(e.atividade)))
+  } finally {
+    e.limpar()
+  }
+
+  // (7e) as duas linhas medidas do cartão: prometido e não escrito, escrito e não pedido
+  const conf = M.conferirPromessaDaDocumentacao({ promessas: ['A SPEC pede atualizar docs/integracoes/a.md e o docs/infra/redes.md.', 'ver README.md'], mudados: ['docs/integracoes/a.md', 'docs/produto/extra.md'] })
+  ok('prometido e não escrito: o documento citado que não mudou', conf.prometidoNaoEscrito.join() === 'docs/infra/redes.md,README.md', JSON.stringify(conf))
+  ok('escrito e não pedido: o documento que mudou e ninguém citou', conf.escritoNaoPedido.join() === 'docs/produto/extra.md', JSON.stringify(conf))
+  const f = montar()
+  try {
+    const r = await M.rodarDocumentacaoDaVerdade(
+      f.entrada({ promessas: ['SPEC: documentar em docs/infra/redes.md e docs/integracoes/a.md'], tocados: { app: ['src/a.ts'] } }),
+      f.deps(`Conferi.\n${bloco({ itens: [item('docs/integracoes/a.md'), item('docs/produto/extra.md')], nada: '' })}`, escreve(f, { 'docs/integracoes/a.md': '# A\n', 'docs/produto/extra.md': '# E\n' }))
+    )
+    const av = M.blocoDoAvisoDaDocumentacaoDaVerdade(f.atividade)
+    ok('o cartão leva as duas linhas medidas, como aviso (não é falha do passo)', r.estado === 'escrito' && r.falha === null && /Prometido e não escrito[^\n]*redes\.md/.test(av) && /Escrito e não pedido[^\n]*extra\.md/.test(av), av)
+    ok('sem divergência, o cartão não leva as linhas', (() => { const g = M.conferirPromessaDaDocumentacao({ promessas: ['docs/a.md'], mudados: ['docs/a.md'] }); return g.prometidoNaoEscrito.length === 0 && g.escritoNaoPedido.length === 0 })())
+  } finally {
+    f.limpar()
+  }
+}
+
 // (6) o dublê da simulação (scripts/lib/simulacao-dev-falso.mjs) responde à sessão de decisão: "nada" por padrão, um item por variável de ambiente
 {
   const pasta = mkdtempSync(join(tmpdir(), 'mikoshi-docverdade-falso-'))
