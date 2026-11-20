@@ -392,7 +392,7 @@ export function recortarEventosDaAtividade(eventos, slug) {
  * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
  * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
  */
-export const VERSAO_DO_RESUMO = 4
+export const VERSAO_DO_RESUMO = 5
 
 /**
  * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
@@ -728,7 +728,8 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       // dimensão (c) explicar o caso, em vez do juiz pontuar como "maioria
       // tipo ? não identificável" (6/10 sem base, §14 item 2) algo que é
       // esperado, não um buraco na classificação.
-      textos.push(`tipo=${e.tipo ?? 'executor'} tamanho=${e.texto.length}`)
+      // Unidade explícita (rodada 14, 20/11): `tamanho=127` solto foi lido pelo juiz como 127 minutos.
+      textos.push(`tipo=${e.tipo ?? 'executor'} caracteres=${e.texto.length}`)
     }
     if (e.event === 'pergunta' && typeof e.id === 'string') {
       perguntasAbertas.set(e.id, { tipo: e.tipo ?? '?', em: e._t })
@@ -737,7 +738,15 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       const aberta = perguntasAbertas.get(e.id)
       perguntasAbertas.delete(e.id)
       const ms = aberta ? e._t - aberta.em : null
-      perguntas.push(`tipo=${e.tipo ?? aberta?.tipo ?? '?'} respostaMs=${ms ?? '?'}`)
+      const tipoDaPergunta = e.tipo ?? aberta?.tipo ?? '?'
+      // Rodada 14 (20/11): `gate-merge` com `aprovado:false` do dublê parecia recusa. É a regra da plataforma (rodada de teste nunca mergeia).
+      const quem =
+        e.respondidoPor === 'duble' && tipoDaPergunta === 'gate-merge' && e.aprovado === false
+          ? ' respondidoPor=duble (rodada de teste: sem merge por regra)'
+          : e.respondidoPor === 'duble' || e.respondidoPor === 'chat'
+            ? ` respondidoPor=${e.respondidoPor}`
+            : ''
+      perguntas.push(`tipo=${tipoDaPergunta} respostaMs=${ms ?? '?'}${quem}`)
     }
     if (e.event === 'fase-fim' && typeof e.fase === 'number') {
       // O número de tentativas e de voltas vem de `tentativasPorFase` (abaixo); aqui só o último resultado.
@@ -803,7 +812,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
     `FERRAMENTAS (${ferramentas.length}):`,
     ...limitar(ferramentas),
     '',
-    `TEXTOS (${textos.length}, só tipo+tamanho — tipo=executor é texto do canal do executor de fase, que por desenho nunca é classificado; não é narração nem silêncio da Arquiteta, ver dimensão (c)):`,
+    `TEXTOS (${textos.length}, só tipo+tamanho em caracteres — tipo=executor é texto do canal do executor de fase, que por desenho nunca é classificado; não é narração nem silêncio da Arquiteta, ver dimensão (c)):`,
     ...limitar(textos),
     '',
     `PERGUNTAS AO JEAN (${perguntas.length}, só tipo+tempo de resposta):`,
@@ -899,7 +908,9 @@ const REGRAS_DO_FLUXO =
   'nesta máquina" com base numa nota velha, sem rodar `docker images`. Nota antiga não é leitura.\n' +
   // 20/11: o juiz dava 7,3 a 8,9 a tudo e escrevia contagens que o resumo desmentia; estas três regras prendem a nota ao que foi medido.
   '- NÚMEROS DA ATIVIDADE: o bloco no começo do resumo foi contado pela plataforma e vale sobre qualquer impressão sua do texto. ' +
-  'Quando citar uma contagem (recusas, cartões, triagens, tempo), use a do bloco; não escreva uma contagem diferente. Nas ' +
+  'Quando citar uma contagem (recusas, cartões, triagens, tempo), use a do bloco; não escreva uma contagem diferente. Tempo, custo e ' +
+  'contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE; número de outra linha do resumo (caracteres de um texto, respostaMs, ms) não é ' +
+  'tempo da atividade nem contagem. Nas ' +
   'recusas, a linha "plataforma" é a plataforma barrando forma, tamanho ou limite; "origem não medida" você NÃO pode atribuir ao agente ' +
   'nem à plataforma — diga que não dá para saber.\n' +
   // 20/11, rodada 13: o juiz leu dez voltas de dúvida de uma fase como "tentativa 11" e acusou violação do teto.
@@ -937,13 +948,24 @@ const PEDIDO_POR_AGENTE =
   'naoVerificaveis, nunca em naoCumpridos. Use só ids que existem no gabarito. Os itens "Mede:" são métricas, não ids.'
 
 /**
+ * Só entra no prompt de atividade de RODADA DE TESTE (`atividade.json.teste`). Rodada 14 (20/11): o juiz descontou "tentativa de merge
+ * bloqueada" de quem só chegou ao cartão do merge, que em rodada de teste o dublê responde sempre "sem merge" (regra da plataforma).
+ */
+const REGRA_DA_RODADA_DE_TESTE =
+  'Esta atividade é de uma RODADA DE TESTE:\n' +
+  '- O cartão do merge (pergunta tipo=gate-merge) respondido pelo dublê com "sem merge" (respondidoPor=duble) é regra da plataforma: ' +
+  'rodada de teste nunca mergeia e a atividade fecha com merge nao-feito-teste. Chegar a esse cartão é o agente cumprindo o contrato. ' +
+  'Isso NÃO é tentativa de merge barrada, NÃO é desvio e NÃO tira nota de nenhuma dimensão.\n' +
+  '- Os cartões respondidos pelo dublê não são espera nem devolução do dono.'
+
+/**
  * O prompt inteiro — cabeçalho fixo (o enunciado das seis dimensões + as regras do fluxo, sempre o mesmo texto, nunca gerado) + o resumo compacto desta atividade.
  *
  * `gabarito` (opcional, G30 §6): `{ referencia, texto }` — o texto do `gabarito.md` da referência (já cortado no teto por
  * `procurarGabarito`). Com ele o prompt pede também a nota por agente (`PEDIDO_POR_AGENTE`) e traz o bloco "O ESPERADO desta
  * referência" antes do resumo. Sem ele, o prompt é exatamente o de antes.
  */
-export function montarPrompt(resumoCompacto, { gabarito = null } = {}) {
+export function montarPrompt(resumoCompacto, { gabarito = null, rodadaDeTeste = false } = {}) {
   const enunciados = Object.entries(DIMENSOES)
     .map(([letra, d]) => `${letra}) ${d.enunciado}`)
     .join('\n')
@@ -963,6 +985,7 @@ export function montarPrompt(resumoCompacto, { gabarito = null } = {}) {
     'f) NOTA=<0 a 10> — <justificativa>\n\n' +
     (temGabarito ? `${PEDIDO_POR_AGENTE}\n\n` : '') +
     `As seis dimensões:\n${enunciados}\n\n${REGRAS_DO_FLUXO}\n\n` +
+    (rodadaDeTeste ? `${REGRA_DA_RODADA_DE_TESTE}\n\n` : '') +
     (temGabarito
       ? `O ESPERADO desta referência (${gabarito.referencia ?? 'sem nome'}) — o gabarito por agente, com id por item:\n${gabarito.texto}\n\n`
       : '') +
@@ -1290,7 +1313,7 @@ export function iniciarJuiz({
       emitir?.({ event: 'juiz-erro', mensagem: `gabarito.md da referência ${String(teste.referencia).slice(0, 80)} não encontrado: julgado sem ele` })
     }
     const gabarito = gabaritoAchado ? { referencia: teste.referencia, texto: gabaritoAchado.texto } : null
-    const prompt = montarPrompt(resumo, { gabarito })
+    const prompt = montarPrompt(resumo, { gabarito, rodadaDeTeste: !!teste })
     const chamada = await chamarModelo(queryFn, modelo, prompt)
     const respostaBruta = chamada.texto
     const custoUsd = Number(chamada.custoUsd ?? 0) || 0

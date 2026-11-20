@@ -136,7 +136,7 @@ await verificar('montarResumoCompacto: perguntas aparecem só por tipo + tempo d
 })
 
 await verificar('montarResumoCompacto: textos aparecem só por tipo + tamanho, nunca o texto em si', () => {
-  assert(resumo.includes('tipo=narracao tamanho='), 'faltou a linha de texto por tipo+tamanho')
+  assert(resumo.includes('tipo=narracao caracteres='), 'faltou a linha de texto por tipo+tamanho')
   assert(!resumo.includes('Uma narração qualquer'), 'o texto da narração vazou')
 })
 
@@ -323,8 +323,8 @@ await verificar('montarResumoCompacto: texto sem tipo vira tipo=executor no resu
     { event: 'ferramenta-resultado', toolUseId: 'x1', nome: 'mcp__arquiteta__executar_fase', ok: true, ms: 10, em: em(3) }
   ]
   const r = montarResumoCompacto(eventos, null)
-  assert(r.includes('tipo=executor tamanho='), `esperava tipo=executor para o texto sem tipo, resumo:\n${r}`)
-  assert(!r.includes('tipo=? tamanho='), 'não deveria mais rotular como "?" — vira "executor", explicável na dimensão (c)')
+  assert(r.includes('tipo=executor caracteres='), `esperava tipo=executor para o texto sem tipo, resumo:\n${r}`)
+  assert(!r.includes('tipo=? caracteres='), 'não deveria mais rotular como "?" — vira "executor", explicável na dimensão (c)')
   assert(!r.includes('Vou implementar a função pedida'), 'o texto em si não deveria vazar para o resumo')
 })
 
@@ -1346,6 +1346,58 @@ await verificar('iniciarJuiz: grava versaoDoResumo e aplica o teto na média (at
   assert(a.juiz.versaoDoResumo === VERSAO_DO_RESUMO, `versaoDoResumo no atividade.json.juiz: ${JSON.stringify(a.juiz)}`)
   assert(a.juiz.nota === TETO_SEM_RESULTADO && Math.abs(a.juiz.notaDoModelo - 8.083333333333334) < 1e-6 && a.juiz.teto === TETO_SEM_RESULTADO, `nota deveria ficar no teto e guardar a do modelo: ${JSON.stringify(a.juiz)}`)
   assert(readFileSync(join(pasta, 'JUIZ.md'), 'utf8').includes('teto'), 'JUIZ.md deveria dizer que a nota foi limitada pelo teto')
+})
+
+// Rodada 14 (20/11): o juiz descontou "tentativa de merge bloqueada" do cartão que o dublê responde sempre "sem merge" e leu
+// `tamanho=127` (caracteres) como 127 minutos. Fixture genérica: um gate-merge respondido pelo dublê, texto de 127 caracteres.
+const EVENTOS_RODADA_DE_TESTE = [
+  { event: 'ferramenta-inicio', toolUseId: 'r1', nome: 'mcp__arquiteta__concluir_atividade', em: em(0) },
+  { event: 'texto', texto: 'x'.repeat(127), tipo: 'narracao', em: em(1) },
+  { event: 'pergunta', id: 'm1', tipo: 'gate-merge', texto: 'merge?', em: em(10) },
+  { event: 'resposta', id: 'm1', tipo: 'gate-merge', aprovado: false, respondidoPor: 'duble', texto: 'rodada de teste: sem merge (regra da plataforma)', em: em(11) }
+]
+
+await verificar('rodada de teste: a regra do gate-merge do dublê vai ao prompt só quando a atividade é de rodada de teste (em atividade real o texto não muda)', () => {
+  const resumo = montarResumoCompacto(EVENTOS_RODADA_DE_TESTE, { ...ATIVIDADE_JSON, teste: { referencia: 'ref-fixture' } })
+  const com = montarPrompt(resumo, { rodadaDeTeste: true })
+  assert(com.includes('RODADA DE TESTE') && /NÃO é tentativa de merge barrada/.test(com) && /NÃO tira nota de nenhuma dimensão/.test(com), 'faltou a regra da rodada de teste')
+  assert(/não são espera nem devolução do dono/.test(com), 'faltou: cartão do dublê não é espera nem devolução')
+  const sem = montarPrompt(resumo)
+  assert(!sem.includes('RODADA DE TESTE') && !/tentativa de merge barrada/.test(sem), 'atividade real não pode receber a regra')
+  assert(montarPrompt(resumo, { rodadaDeTeste: false }) === sem, 'rodadaDeTeste:false = prompt de antes')
+})
+
+await verificar('rodada de teste: a linha da pergunta do gate-merge mostra o dublê e a regra, não só a recusa', () => {
+  const resumo = montarResumoCompacto(EVENTOS_RODADA_DE_TESTE, ATIVIDADE_JSON)
+  assert(/tipo=gate-merge respostaMs=\d+ respondidoPor=duble \(rodada de teste: sem merge por regra\)/.test(resumo), `linha do gate-merge:\n${resumo}`)
+})
+
+await verificar('iniciarJuiz: o prompt que vai ao modelo traz a regra com `teste` no atividade.json e não traz sem ele', async () => {
+  const prompts = []
+  const queryFnCapturando = (args) => {
+    prompts.push(args.prompt)
+    return queryFnFake(RESPOSTA_VALIDA)(args)
+  }
+  for (const [nome, teste] of [['com', { referencia: 'ref-inexistente' }], ['sem', undefined]]) {
+    const { pasta } = pastaDeTeste(`regra-${nome}`, teste)
+    writeFileSync(join(pasta, 'sessao.jsonl'), EVENTOS_RODADA_DE_TESTE.map((e) => JSON.stringify(e)).join('\n') + '\n')
+    const juiz = iniciarJuiz({ home: null, emitir: () => {}, queryFn: queryFnCapturando })
+    await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-fixture', estado: 'concluida' })
+    await juiz.fechar()
+  }
+  assert(prompts.length === 2, `esperava 2 chamadas, veio ${prompts.length}`)
+  assert(prompts[0].includes('RODADA DE TESTE'), 'com teste: faltou a regra no prompt')
+  assert(!prompts[1].includes('RODADA DE TESTE'), 'sem teste: a regra não pode entrar')
+})
+
+await verificar('resumo: nenhum número de tamanho sem unidade (tamanho= virou caracteres=) e a regra dos números está no prompt', () => {
+  for (const evs of [EVENTOS_RODADA_DE_TESTE, EVENTOS]) {
+    const resumo = montarResumoCompacto(evs, ATIVIDADE_JSON)
+    assert(!/tamanho=/.test(resumo), `sobrou tamanho= no resumo:\n${resumo}`)
+  }
+  const p = montarPrompt('resumo qualquer')
+  assert(/Tempo, custo e contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE/.test(p) && /não é tempo da atividade nem contagem/.test(p), 'faltou a frase dos números')
+  assert(VERSAO_DO_RESUMO === 5, `o formato do resumo mudou: a versão deveria ser 5, é ${VERSAO_DO_RESUMO}`)
 })
 
 if (falhou > 0) {
