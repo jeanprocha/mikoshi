@@ -49,6 +49,13 @@
  * marca todo evento com `ensaio: true` e devolve uma promessa com o resultado por repositório, que só resolve com tudo gravado e nunca rejeita.
  * Sem `ensaio` nada muda.
  *
+ * 20/11 (medido em 17 a 20/11: US$ 7,46 depois de fechar, US$ 4,73 só para concluir "nada a mudar", 4 estouros do teto, e uma base de 623 linhas que
+ * não aceitava item novo): (1) TRIAGEM SEM MODELO antes da sessão (`sinaisDeQueHaAlgoAAprender`): sem nenhum sinal mensurável o repositório é pulado
+ * sem sessão (`documentador-sem-sinal`, custo zero); com sinal, o pedido leva a lista deles; (2) MODO PODA: base acima do teto → o pedido manda
+ * consolidar em qualquer parte antes de pôr o item novo, `problemaDeTeto` exige que o arquivo termine MENOR, e poda de mais de 20% guarda o diff
+ * em `documentacao-pendente.md`; (3) UMA RETOMADA quando o teto de tempo estoura com algo já escrito (recebe o patch e só termina de gravar);
+ * (4) o custo de cada passada é somado ao da atividade (`somarCusto`, injetado pela ponte).
+ *
  * Regras para não sair do trilho (FLUXO-V3 §4): teto por arquivo, atualiza e não acumula; o que precisa de ok humano (ADR, base da verdade) nunca vai por aqui — o documentador
  * lista como pendência no relato; o commit fica restrito à base de conhecimento por guarda dupla (o `canUseTool` na hora
  * de escrever e o `git status` antes de commitar).
@@ -61,7 +68,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
-import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -246,6 +253,141 @@ export function naoDocumenteiDoRelato(relato, max = 600) {
 }
 
 /**
+ * TRIAGEM SEM MODELO (20/11): antes de abrir a sessão de um repositório, a plataforma procura SINAIS mensuráveis de que a atividade deixou
+ * algo a aprender para ele. Sem nenhum, o repositório é pulado sem sessão e sem custo.
+ *
+ * O defeito medido: em 17 a 20/11, 21 passadas com sessão terminaram em "a sessão não mudou nenhum arquivo da base de conhecimento"
+ * (US$ 10,9, contra 7 passadas que gravaram). Cada uma dessas abriu o modelo só para concluir "nada". A regra abaixo foi desenhada contra
+ * as 28 passadas desse período (a tabela está no relatório do commit): preserva as 7 que gravaram e pula 11 das 20 "nada" com custo.
+ * O que ficou de fora de propósito: pendência nova e achado do review (disparam em 20 de 31 passadas, não separam nada) e a palavra
+ * "armadilha" solta nas notas (idem). A triagem não decide o que é conhecimento; só poupa a sessão quando nada aponta para a base.
+ */
+export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada', 'recusa-repetida']
+
+/** Nome de arquivo curto ou genérico dá falso positivo na busca na base ("index", "Rota"): só vale com 8 letras ou mais e fora desta lista. */
+const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
+/** Arquivo de build, teste ou ambiente: mudou, o comando ou o ambiente que o `CLAUDE.md` descreve pode ter mudado. */
+const ARQUIVO_DE_COMANDO = /(^|\/)(package\.json|composer\.json|phpunit[^/]*\.xml|vite\.config[^/]*|vitest\.config[^/]*|playwright\.config[^/]*|Makefile|Dockerfile|docker-compose[^/]*|\.github\/|\.env\.example|pint\.json|phpstan[^/]*|\.husky\/)/i
+/** A nota da Arquiteta nomeia a base de conhecimento e diz o que mudar (linha, "deixou de ser verdade", "corrija"...). */
+const NOTA_NOMEIA_E_PEDE = /(ARMADILHAS(?:\.md)?|CLAUDE\.md|docs\/\.IA\/[\w./-]+)[^\n]{0,60}(:\d+|deixou de ser|corrij|retir|acrescent|troque|supera|desatualiz|n[aã]o vale|ainda (?:diz|cita|fala))/i
+/** A nota da Arquiteta pede explicitamente uma armadilha ou uma regra do CLAUDE.md. */
+const NOTA_PEDE_ARMADILHA = /armadilha(?:s)? (?:nova|para a \.?IA|da \.?IA|para docs)|CLAUDE\.md, regra/i
+
+/** Um fato concreto numa frase: trecho entre crases, caminho, `Classe::metodo`, `funcao()`, identificador camelCase/PascalCase, CONSTANTE, arquivo com extensão ou `arquivo:linha`. */
+const REFERENCIA_CONCRETA = /`[^`\n]+`|[\w.-]+\/[\w./-]+|\w+::\w+|\w+\(\)|\b[a-z]+[A-Z]\w+|\b[A-Z][a-z0-9]+[A-Z]\w*|\b[A-Z][A-Z0-9_]{3,}\b|\.(?:php|ts|js|mjs|vue|md|json|sh|sql)\b|:\d+/
+const NEGA_ARMADILHA = /(?:nenhuma|sem|nada (?:de|para|a)[^.\n]{0,40})\s+armadilha|armadilha[^.\n]{0,30}\b(?:nenhuma|nada)\b/i
+
+/**
+ * 20/11 (ajuste): a nota DESCREVE uma armadilha? Conteúdo, não a palavra solta. Vale a linha que traz "armadilha" seguida de pelo menos 40
+ * caracteres com um fato concreto (ver `REFERENCIA_CONCRETA`); se a linha é só um título ("Armadilhas para a .IA da Api:"), valem os itens
+ * não vazios logo abaixo, até a linha em branco, que tenham o mesmo tamanho e um fato concreto. Negação ("nenhuma armadilha", "nada para a .IA ...
+ * armadilha") não conta. Foi o que faltava: a armadilha de teste do Kernel do Artisan (20/11) estava descrita e a triagem a pulava. Pura.
+ */
+export function notaDescreveArmadilha(texto) {
+  const linhas = String(texto ?? '').replace(/\r\n/g, '\n').split('\n')
+  const conta = (l) => l.trim().length >= 40 && REFERENCIA_CONCRETA.test(l)
+  for (let i = 0; i < linhas.length; i++) {
+    // O nome do arquivo (`ARMADILHAS.md`) não é a palavra: é o pedido de mudança, que tem sinal próprio.
+    const l = linhas[i].replace(/ARMADILHAS\.md/gi, 'a base')
+    const m = /armadilha/i.exec(l)
+    if (!m || NEGA_ARMADILHA.test(l)) continue
+    const depoisDaPalavra = l.slice(m.index + m[0].length)
+    if (conta(depoisDaPalavra)) return true
+    // Só um título: os itens abaixo.
+    if (depoisDaPalavra.trim().length < 40) {
+      for (const seguinte of linhas.slice(i + 1)) {
+        if (!seguinte.trim()) break
+        if (conta(seguinte)) return true
+      }
+    }
+  }
+  return false
+}
+
+const escaparRegex = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * As notas da Arquiteta que valem para `repositorio`: as notas vêm em blocos que começam pelo nome do repositório ("Ctrle7Api:",
+ * "Ctrle7Web: …"); o que vem antes do primeiro bloco vale para todos. Sem nenhum bloco por repositório, o texto inteiro vale. Sem isso,
+ * o pedido da Arquiteta ao Api abria sessão também para o Web. Pura.
+ */
+export function notasDoRepositorio(notas, repositorio, nomes = []) {
+  const texto = String(notas ?? '')
+  const lista = [...new Set([repositorio, ...nomes].filter(Boolean))]
+  const cabecas = lista.map((n) => ({ nome: n, rx: new RegExp(`^\\s*${escaparRegex(n)}(?=[\\s:,(]|$)`, 'i') }))
+  const porDono = new Map()
+  let atual = '*'
+  for (const linha of texto.split(/\r?\n/)) {
+    const dono = cabecas.find((c) => c.rx.test(linha))
+    if (dono) atual = dono.nome
+    if (!porDono.has(atual)) porDono.set(atual, [])
+    porDono.get(atual).push(linha)
+  }
+  if (![...porDono.keys()].some((k) => k !== '*')) return texto
+  return [...(porDono.get('*') ?? []), ...(porDono.get(repositorio) ?? [])].join('\n').trim()
+}
+
+/**
+ * Os sinais de que a atividade deixou algo a aprender para `repositorio`. Entradas, todas já em disco quando a passada começa:
+ * `notas` (as da Arquiteta, inteiras), `arquivosTocados` (das fases do repositório), `fasesDoRepositorio` (do atividade.json, com
+ * `tentativa`), `recusas` (quantas vezes o teto de observações recusou) e `base` (o texto da base de conhecimento do repositório).
+ * Devolve `{ sinais: [{ sinal, detalhe }], procurados }`; `procurados` é sempre a lista inteira (vai no evento quando nada se acha). Pura.
+ */
+export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], notas = '', arquivosTocados = [], fasesDoRepositorio = [], recusas = 0, base = '' }) {
+  const sinais = []
+  const prefixo = `${repositorio}/`
+  const tocados = [...new Set((arquivosTocados ?? []).map((t) => String(t).replace(/\\/g, '/')).map((t) => (t.startsWith(prefixo) ? t.slice(prefixo.length) : t)))]
+  // A base da verdade (`docs/` fora da `.IA`) e o README da raiz não são "código que a .IA descreve": o nome `publicacao` casava com tudo.
+  const codigo = tocados.filter((t) => !/^docs\/(?!\.IA\/)/i.test(t) && !/^readme\.md$/i.test(t))
+  const doTexto = String(base ?? '')
+  if (doTexto) {
+    const achados = new Set()
+    for (const t of codigo) {
+      const nome = t.split('/').pop().replace(/\.[A-Za-z0-9]+$/, '')
+      if (t.split('/').length >= 2 && doTexto.includes(t)) achados.add(t)
+      else if (nome.length >= 8 && !NOMES_GENERICOS.has(nome.toLowerCase()) && doTexto.includes(nome)) achados.add(nome)
+    }
+    if (achados.size) sinais.push({ sinal: 'base-cita-arquivo-tocado', detalhe: `a base de conhecimento cita ${[...achados].slice(0, 4).map((a) => `\`${a}\``).join(', ')}, que a atividade tocou: o item pode ter ficado velho` })
+  }
+  const deComando = codigo.filter((t) => ARQUIVO_DE_COMANDO.test(t))
+  if (deComando.length) sinais.push({ sinal: 'comando-ou-ambiente-mudou', detalhe: `a atividade tocou ${deComando.slice(0, 4).map((a) => `\`${a}\``).join(', ')}: o comando ou o ambiente que o CLAUDE.md descreve pode ter mudado` })
+  const dasNotas = notasDoRepositorio(notas, repositorio, repositorios)
+  if (NOTA_NOMEIA_E_PEDE.test(dasNotas) || NOTA_PEDE_ARMADILHA.test(dasNotas)) sinais.push({ sinal: 'nota-pede-mudanca-na-base', detalhe: 'a nota da Arquiteta para este repositório nomeia a base de conhecimento e pede uma mudança (ou uma armadilha nova)' })
+  if (notaDescreveArmadilha(dasNotas)) sinais.push({ sinal: 'nota-descreve-armadilha', detalhe: 'a nota da Arquiteta para este repositório descreve uma armadilha (com arquivo, comando ou comportamento citado): confira se a base já a tem' })
+  const reexecutadas = (fasesDoRepositorio ?? []).filter((f) => Number(f?.tentativa ?? 1) > 1).length
+  if (reexecutadas) sinais.push({ sinal: 'fase-reexecutada', detalhe: `${reexecutadas} fase(s) deste repositório precisaram de mais de uma tentativa: o que fez falhar pode virar armadilha` })
+  if (Number(recusas) >= 2) sinais.push({ sinal: 'recusa-repetida', detalhe: `a plataforma recusou observações ${recusas} vezes na atividade (o agente tinha mais a dizer do que o teto aceitou)` })
+  return { sinais, procurados: [...SINAIS_PROCURADOS] }
+}
+
+/** Quantas linhas do `sessao.jsonl` da pasta da atividade são do evento `evento` (0 se o arquivo não existe, é ilegível ou passa de 40 MB). */
+function contarEventosNaPasta(pasta, evento) {
+  try {
+    const arquivo = join(pasta, 'sessao.jsonl')
+    if (!existsSync(arquivo) || statSync(arquivo).size > 40 * 1024 * 1024) return 0
+    const marca = `"event":"${evento}"`
+    return readFileSync(arquivo, 'utf8').split('\n').filter((l) => l.includes(marca)).length
+  } catch {
+    return 0
+  }
+}
+
+/** O texto da base de conhecimento de um repositório (a `.IA` fora de `decisoes/` e de `environment/`, mais o `CLAUDE.md` e o `AGENTS.md`): onde a triagem procura os arquivos tocados. */
+function textoDaBaseDeConhecimento(pastaRepositorio, prefixoIA) {
+  const partes = []
+  for (const [rel, texto] of Object.entries(arquivosDaIA(pastaRepositorio, prefixoIA))) if (!rel.startsWith('decisoes/')) partes.push(texto)
+  for (const nome of ['CLAUDE.md', 'AGENTS.md']) {
+    try {
+      const alvo = join(pastaRepositorio, nome)
+      if (existsSync(alvo)) partes.push(readFileSync(alvo, 'utf8'))
+    } catch {
+      /* ilegível: fica de fora */
+    }
+  }
+  return partes.join('\n')
+}
+
+/**
  * Onde a `.IA` deste repositório mora, relativo à raiz: `docs/.IA` (o padrão desde 17/10); a `.IA` da raiz só quando ela existe
  * e a nova não (`pastaIA`, `src/main/pastaIA.ts` — copiado porque este arquivo roda solto na VPS).
  */
@@ -407,7 +549,9 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '## Tetos (a plataforma confere antes de gravar e recusa)',
     '',
     `- \`${prefixoIA}/ARMADILHAS.md\` até ${TETOS.armadilhas} linhas, \`CLAUDE.md\` até ${TETOS.claude}, README da .IA até ${TETOS.readmeDaIA}.`,
-    '- Arquivo que já está acima do teto só pode diminuir: para pôr um item, tire outro pelas regras de saída.',
+    // 20/11: a base do cliente chegou a 623 linhas (teto 250). "Só nos itens ligados ao que a atividade tocou" nunca bastava ali, e a sessão
+    // desistia: a armadilha nova se perdia. No modo poda a sessão consolida em QUALQUER parte antes de pôr o item novo.
+    '- MODO PODA: arquivo que já está acima do teto tem de terminar MENOR do que começou, e a plataforma recusa o que não terminar. Aí as regras de saída acima não se limitam aos itens ligados aos arquivos que a atividade tocou: consolide em QUALQUER parte do arquivo (junte itens repetidos; tire o que o código, um teste ou a base da verdade já dizem), só então ponha o item novo, e só se o saldo do arquivo ficar menor. Poda não é perda: item que ainda quebra algo e que nada mais cobre fica.',
     '',
     '## Como escrever',
     '',
@@ -435,9 +579,16 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
   ].join('\n')
 }
 
-export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [], tamanhos = {} }) {
+export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [], tamanhos = {}, sinais = [] }) {
   const tocados = arquivosTocados.length ? arquivosTocados.map((a) => `- \`${a}\``).join('\n') : '- (nenhum arquivo medido nas fases)'
-  const linhaDoTamanho = (rotulo, linhas, teto) => `- ${rotulo}: ${linhas == null ? 'não existe' : `${linhas} linhas`} (teto ${teto}${linhas != null && linhas > teto ? '; acima do teto, só pode diminuir' : ''})`
+  const acima = [
+    [`\`${prefixoIA}/ARMADILHAS.md\``, tamanhos.armadilhas, TETOS.armadilhas],
+    ['`CLAUDE.md`', tamanhos.claude, TETOS.claude],
+    ['o README da .IA', tamanhos.readmeDaIA, TETOS.readmeDaIA]
+  ]
+    .filter(([, linhas, teto]) => linhas != null && linhas > teto)
+    .map(([rotulo, linhas, teto]) => `${rotulo} tem ${linhas} linhas (teto ${teto})`)
+  const linhaDoTamanho = (rotulo, linhas, teto) => `- ${rotulo}: ${linhas == null ? 'não existe' : `${linhas} linhas`} (teto ${teto}${linhas != null && linhas > teto ? '; acima do teto: tem de terminar menor' : ''})`
   return [
     `# Documentar a atividade \`${slug}\` — ${titulo}`,
     '',
@@ -449,12 +600,26 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
     '',
     // 15/11: os fatos de repositório sem base própria seguem a regra do system prompt; o pedido não manda mais gravá-los no ARMADILHAS.
     ...(semBase.length ? [`## Repositórios sem base própria`, '', `${semBase.join(', ')} não tem(têm) base própria. Os fatos dele(s) seguem a regra "Para onde vai cada fato" do system prompt.`, ''] : []),
+    // 20/11: a triagem sem modelo abriu esta sessão por algum motivo mensurável; dizê-lo evita a sessão redescobrir por onde começar.
+    ...(sinais.length ? ['## Por que esta passada abriu', '', 'A triagem da plataforma (sem modelo) achou estes sinais de que a atividade deixou algo a aprender para este repositório. São o ponto de partida: confira cada um no código e na base antes de escrever, e não invente fato que o sinal só sugere.', '', ...sinais.map((x) => `- ${x.sinal}: ${x.detalhe}`), ''] : []),
     '## Tamanho hoje',
     '',
     linhaDoTamanho(`\`${prefixoIA}/ARMADILHAS.md\``, tamanhos.armadilhas, TETOS.armadilhas),
     linhaDoTamanho('`CLAUDE.md`', tamanhos.claude, TETOS.claude),
     linhaDoTamanho('README da .IA', tamanhos.readmeDaIA, TETOS.readmeDaIA),
     '',
+    ...(acima.length
+      ? [
+          '## Modo poda (a base está acima do teto)',
+          '',
+          `${acima.join('; ')}. A plataforma recusa o arquivo que não terminar MENOR do que começou. A ordem desta passada:`,
+          '',
+          '1. Primeiro consolide, em qualquer parte do arquivo (não só nos itens ligados aos arquivos que a atividade tocou): junte itens repetidos; tire o que o código, um teste ou a base da verdade (`docs/` fora da `.IA`) já dizem, confirmando com Grep antes de apagar; onde o fato ainda ajuda, deixe uma linha de ponteiro.',
+          '2. Depois, e só então, ponha o item novo, se ele passar nas três perguntas. O saldo do arquivo tem de ficar menor do que era.',
+          '3. Poda não é perda: item que ainda quebra algo e que nada mais cobre fica. Se a passada tirar mais de 20% das linhas, a plataforma guarda o diff do que saiu na pasta da atividade, para alguém conferir.',
+          ''
+        ]
+      : []),
     '## O que a Arquiteta deixou para você',
     '',
     (notas || '(a Arquiteta não deixou notas — decida pelo diff: leia os arquivos tocados e compare com o que a .IA diz deles)').slice(0, JANELA_DAS_NOTAS),
@@ -480,6 +645,45 @@ export function tamanhosDaBase(raiz, prefixoIA) {
     }
   }
   return { armadilhas: linhas(`${prefixoIA}/ARMADILHAS.md`), claude: linhas('CLAUDE.md'), readmeDaIA: linhas(`${prefixoIA}/README.md`) }
+}
+
+/**
+ * 20/11: o patch do que a sessão abortada já tinha gravado, para a retomada. Não desfaz nada: o `add -A` só é preciso para o arquivo NOVO
+ * aparecer no `diff --cached`, e o `reset` logo depois o devolve ao estado de antes (o clone segue como a sessão o deixou). A parte da
+ * `.IA` fora do git não passa pelo git: entra o arquivo inteiro. Cortado em 30 mil caracteres; se o diff não couber no buffer do git, a
+ * retomada lê os arquivos com Read (a lista deles vai no pedido de qualquer jeito). Exportada para o teste.
+ */
+export function patchDoQueJaFoiGravado(cwd, arquivos, { locais = [], lerDepois = () => null } = {}) {
+  const versionados = arquivos.filter((a) => !locais.includes(a))
+  let diff = ''
+  if (versionados.length) {
+    const add = git(cwd, ['add', '-A', '--', ...versionados])
+    if (add.ok) {
+      const d = git(cwd, ['diff', '--cached'])
+      diff = d.ok ? d.saida : ''
+    }
+    git(cwd, ['reset', '-q', '--', ...versionados])
+  }
+  const blocos = locais.map((c) => `### \`${c}\` (fora do git; o arquivo inteiro)\n\n\`\`\`\`markdown\n${lerDepois(c) ?? ''}\n\`\`\`\``)
+  return [diff ? `\`\`\`diff\n${diff}\n\`\`\`` : '', ...blocos].filter(Boolean).join('\n\n').slice(0, 30_000)
+}
+
+/** 20/11: o pedido da retomada depois do teto de tempo: o que já estava decidido e escrito vem no patch; a sessão só termina de gravar. Pura. */
+export function promptDeRetomada({ tetoSegundos, patch, arquivos }) {
+  return [
+    '# Retomada: termine de gravar',
+    '',
+    `A sessão anterior deste repositório estourou o teto de tempo (${tetoSegundos} s) e foi abortada antes de terminar. O que ela JÁ tinha decidido e escrito continua nos arquivos do clone: o patch abaixo é o estado de agora contra o que estava na base.`,
+    '',
+    '- Não refaça a análise nem reabra as decisões que o patch mostra: leia os arquivos (Read) e termine de gravar o que ficou pela metade ou faltou (item cortado, frase sem fim, o ponteiro que o item pede).',
+    '- Respeite os tetos e o modo poda: arquivo acima do teto tem de terminar MENOR do que começou.',
+    '- Se o patch já está completo, não escreva mais nada.',
+    '- Termine com o relato nas três seções (`## Arquivos`, `## Lições para a Mikoshi`, `## Recado ao chat`) e a última linha "Não documentei: …".',
+    '',
+    `Arquivos já modificados: ${arquivos.map((a) => `\`${a}\``).join(', ')}`,
+    '',
+    patch || '(o patch não coube aqui: leia os arquivos acima com Read)'
+  ].join('\n')
 }
 
 /**
@@ -743,7 +947,7 @@ function jaTemMarcador(caminho, marcador) {
  * `deploy` é o `ModoDeDeploy` da ficha de acessos (`src/main/acessos.ts`: 'jean' | 'autonomo'); sem ficha vale 'jean', o degrau
  * seguro (nada é commitado na base de um projeto cujo merge é do Jean).
  */
-export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = null, pastaDasConversas = null, agora = () => new Date(), subirChat = subirChatPeloSystemd }) {
+export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO_PADRAO, rodarSessao = rodarSessaoComOSdk, deploy = 'jean', tetoPorRepositorioMs = null, pastaDasConversas = null, agora = () => new Date(), subirChat = subirChatPeloSystemd, somarCusto = null }) {
   let fila = Promise.resolve()
   let pendentes = 0
   /**
@@ -1021,7 +1225,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
    * 15/11: devolve `{ estado, commit?, arquivos?, custoUsd?, motivo? }` — fora do ensaio ninguém lê (a promessa da fila resolve `undefined`
    * como sempre); no ensaio vira a linha do repositório no resultado. `estado`: 'escrito' | 'nada' | 'pulou' | 'erro' | 'teto'.
    */
-  async function documentarRepositorio(dados, cabecalho, notas, repo) {
+  async function documentarRepositorioSemConta(dados, cabecalho, notas, repo) {
     const slug = cabecalho.slug
     const motivo = motivoParaPular(repo)
     if (motivo) {
@@ -1049,6 +1253,25 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     const base = repo.base || git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida
     const prefixoIA = prefixoDaIA(repo.pasta)
     const arquivosTocados = [...new Set((cabecalho.fases ?? []).filter((f) => !f.repositorio || f.repositorio === repo.nome).flatMap((f) => f.arquivosTocados ?? []))]
+    // 20/11: TRIAGEM SEM MODELO. Em 17 a 20/11, 21 passadas abriram sessão e terminaram em "não mudou nenhum arquivo" (US$ 10,9). Sem
+    // nenhum sinal mensurável de que a atividade deixou algo a aprender para este repositório, a sessão nem abre: evento próprio, custo zero.
+    const ativDaPasta = atividadeDaPasta(dados)
+    const pastaDaOrigem = pastaDaAtividade(dados)
+    const triagem = sinaisDeQueHaAlgoAAprender({
+      repositorio: repo.nome,
+      repositorios: (cabecalho.repositorios ?? []).map((r) => r?.nome).filter(Boolean),
+      notas,
+      arquivosTocados,
+      fasesDoRepositorio: (Array.isArray(ativDaPasta?.fases) ? ativDaPasta.fases : cabecalho.fases ?? []).filter((f) => !f.repositorio || f.repositorio === repo.nome),
+      recusas: pastaDaOrigem ? contarEventosNaPasta(pastaDaOrigem, 'observacao-recusada') : 0,
+      base: textoDaBaseDeConhecimento(repo.pasta, prefixoIA)
+    })
+    if (!triagem.sinais.length) {
+      const porque = `sem sessão: nenhum sinal de que a atividade deixou algo a aprender para ${repo.nome} (procurei: ${triagem.procurados.join(', ')})`
+      emitir?.({ event: 'documentador-sem-sinal', slug, repositorio: repo.nome, motivo: porque, sinaisProcurados: triagem.procurados, custoUsd: 0 })
+      anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não abriu sessão: ${porque}. Custo US$ 0,0000.`])
+      return { estado: 'nada', custoUsd: 0, semSinal: true }
+    }
     const indice = existsSync(join(repo.pasta, prefixoIA, 'README.md')) ? readFileSync(join(repo.pasta, prefixoIA, 'README.md'), 'utf8') : ''
 
     // (d) deploy do Jean (DKT): a sessão roda numa WORKTREE temporária da base — o clone de verdade não ganha arquivo solto nem
@@ -1077,7 +1300,23 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
       const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA })
       const semBase = (cabecalho.repositorios ?? []).filter((r) => r?.nome && r.nome !== repo.nome && r.escritaSoEm?.length).map((r) => r.nome)
-      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA) })
+      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA), sinais: triagem.sinais })
+      // 15/11: a conferência por máquina (tetos, ADR reescrita, ponteiro novo quebrado) roda DEPOIS da checagem de caminhos. A `.IA` fora
+      // do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e entra na conferência junto.
+      const locaisMudados = () => (iaLocal ? Object.entries(arquivosDaIA(cwd, prefixoIA)).filter(([rel, t]) => iaAntes[rel] !== t).map(([rel]) => `${prefixoIA}/${rel}`) : [])
+      const lerAntes = (c) => {
+        if (iaLocal && c.startsWith(`${prefixoIA}/`)) return iaAntes[c.slice(prefixoIA.length + 1)] ?? null
+        // Leitor próprio (sem trim, buffer grande): `null` só quando o git confirma que o arquivo não existia; falha de leitura lança
+        // `ErroDeLeituraDoGit` e aborta a passada deste repositório (capturado no fim da passada).
+        return lerDoHead(cwd, c)
+      }
+      const lerDepois = (c) => {
+        try {
+          return existsSync(join(cwd, c)) ? readFileSync(join(cwd, c), 'utf8') : null
+        } catch {
+          return null
+        }
+      }
       const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notas)
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
       // 15/11: a segunda sessão (a da correção da conferência) corre sob o mesmo teto, com o próprio cronômetro.
@@ -1100,7 +1339,21 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           clearTimeout(temporizador)
         }
       }
-      const r = await rodarComTeto(prompt)
+      let r = await rodarComTeto(prompt)
+      // 20/11: o teto de tempo estourou e a sessão tinha decidido e escrito algo. Em vez de desfazer tudo e pôr a documentação na pasta
+      // de pendências (3 estouros em 17 a 20/11, sem nova tentativa), UMA retomada recebe o patch do que já estava gravado e só termina
+      // de gravar. Sem nada escrito não há o que retomar (seria refazer do zero, o dobro do custo, com a mesma chance de estourar), e o teto
+      // TOTAL do ensaio não se retoma: o orçamento da passada inteira acabou. Se a retomada também estourar, vale o desfazer de sempre.
+      let retomou = false
+      if (r === ESTOUROU_O_TETO && !ensaioAtual?.estourou) {
+        const status0 = git(cwd, ['status', '--porcelain', '-uall'])
+        const jaGravados = [...new Set([...(status0.ok ? caminhosDoPorcelain(status0.saida) : []), ...locaisMudados()])]
+        if (jaGravados.length) {
+          retomou = true
+          emitir?.({ event: 'documentador-retomada', slug, repositorio: repo.nome, arquivosJaGravados: jaGravados, tetoMs })
+          r = await rodarComTeto(promptDeRetomada({ tetoSegundos: Math.round(tetoMs / 1000), patch: patchDoQueJaFoiGravado(cwd, jaGravados, { locais: locaisMudados(), lerDepois }), arquivos: jaGravados }))
+        }
+      }
       if (r === ESTOUROU_O_TETO) {
         const status = git(cwd, ['status', '--porcelain', '-uall'])
         const modificados = status.ok ? caminhosDoPorcelain(status.saida) : []
@@ -1110,9 +1363,10 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         const destino = worktree
           ? modificados.length ? `os arquivos (${modificados.join(', ')}) ficaram na worktree temporária, que foi descartada` : 'nenhum arquivo ficou modificado'
           : guardarEDesfazer(dados, repo, cwd, modificados, `teto de ${segundos} s estourado`)
-        const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado: a sessão foi abortada e nada foi commitado — ${destino}`
-        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}) })
-        anotarNoHistorico(dados, repo.nome, [total ? `A sessão de documentação foi abortada pelo teto total do ensaio (${segundos} s); nada foi commitado — ${destino}.` : `A sessão de documentação estourou o teto de ${segundos} s por repositório e foi abortada; nada foi commitado — ${destino}.`])
+        const dizDaRetomada = retomou ? ' (a retomada, com o patch do que já estava gravado, também estourou)' : ''
+        const mensagem = total ? `teto total do ensaio de ${segundos} s estourado: a sessão foi abortada e nada foi commitado — ${destino}` : `teto de ${segundos} s por repositório estourado${dizDaRetomada}: a sessão foi abortada e nada foi commitado — ${destino}`
+        falhou({ slug, repositorio: repo.nome, mensagem: mensagem.slice(0, 600), arquivosModificados: modificados, tetoMs: total ? ensaioAtual.tetoMs : tetoMs, ...(total ? { teto: true } : {}), ...(retomou ? { retomou: true } : {}) })
+        anotarNoHistorico(dados, repo.nome, [total ? `A sessão de documentação foi abortada pelo teto total do ensaio (${segundos} s); nada foi commitado — ${destino}.` : `A sessão de documentação estourou o teto de ${segundos} s por repositório${dizDaRetomada} e foi abortada; nada foi commitado — ${destino}.`])
         return { estado: total ? 'teto' : 'erro', motivo: mensagem.slice(0, 300) }
       }
       let custoUsd = Number(r?.custoUsd ?? 0) || 0
@@ -1126,22 +1380,6 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         if (!status.ok) throw new Error(`não consegui medir o que a sessão mudou: ${status.saida.split('\n')[0]}`)
         const lista = caminhosDoPorcelain(status.saida)
         return { mudados: lista, fora: lista.filter((c) => !caminhoPermitido(cwd, prefixoIA, c)) }
-      }
-      // 15/11: a conferência por máquina (tetos, ADR reescrita, ponteiro novo quebrado) roda DEPOIS da checagem de caminhos. A `.IA` fora
-      // do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e entra na conferência junto.
-      const locaisMudados = () => (iaLocal ? Object.entries(arquivosDaIA(cwd, prefixoIA)).filter(([rel, t]) => iaAntes[rel] !== t).map(([rel]) => `${prefixoIA}/${rel}`) : [])
-      const lerAntes = (c) => {
-        if (iaLocal && c.startsWith(`${prefixoIA}/`)) return iaAntes[c.slice(prefixoIA.length + 1)] ?? null
-        // Leitor próprio (sem trim, buffer grande): `null` só quando o git confirma que o arquivo não existia; falha de leitura lança
-        // `ErroDeLeituraDoGit` e aborta a passada deste repositório (capturado no fim da passada).
-        return lerDoHead(cwd, c)
-      }
-      const lerDepois = (c) => {
-        try {
-          return existsSync(join(cwd, c)) ? readFileSync(join(cwd, c), 'utf8') : null
-        } catch {
-          return null
-        }
       }
       // O caminho citado é procurado, nesta ordem, na pasta em que a sessão rodou, no clone REAL, na pasta da `.IA` e em `docs/` dos dois e
       // na pasta-mãe do repositório (os irmãos: caminho que começa pelo nome de outro repositório do projeto). No modo `jean` a sessão roda
@@ -1203,7 +1441,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
             '',
             ...problemas.map((p) => `- ${p}`),
             '',
-            'Corrija somente isso, nos arquivos que você já mudou. Para baixar o tamanho, tire itens pelas regras de saída; não ponha nada novo. Termine com o relato nas três seções e a última linha "Não documentei: …".'
+            'Corrija somente isso, nos arquivos que você já mudou. Para baixar o tamanho, consolide em QUALQUER parte do arquivo, não só nos itens ligados a esta atividade: junte itens repetidos e tire o que o código, um teste ou a base da verdade já dizem (confirme com Grep). Se depois disso o item novo ainda não couber com o arquivo terminando MENOR do que começou, tire o item novo e deixe o fato no "Recado ao chat". Não ponha nada novo além disso. Termine com o relato nas três seções e a última linha "Não documentei: …".'
           ].join('\n')
           const r2 = await rodarComTeto(promptDeCorrecao)
           const estourou2 = r2 === ESTOUROU_O_TETO
@@ -1251,7 +1489,18 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         const depois = lerDepois(c)
         linhasDosTres[c] = { antes: antes == null ? null : contarLinhas(antes), depois: depois == null ? null : contarLinhas(depois) }
       }
-      const extras = { linhas: linhasDosTres, nada: false, licoes: licoes.length, recado: recado.length, ...(erroDeRegistro.length ? { erroDeRegistro: erroDeRegistro.join(' | ') } : {}) }
+      // 20/11: poda grande (mais de 20% das linhas de um arquivo numa passada só) pode ser conhecimento perdido por engano; a conferência só mede
+      // tamanho, ADR e ponteiro. A passada vale (a base cheia precisa mesmo de poda), mas o diff do que saiu fica guardado para conferência.
+      const podas = []
+      for (const c of [...new Set([...mudados, ...locaisMudados()])]) {
+        const antes = lerAntes(c)
+        const depois = lerDepois(c)
+        if (antes == null || depois == null) continue
+        const pg = podaGrande({ linhasAntes: contarLinhas(antes), linhasDepois: contarLinhas(depois) })
+        if (pg) podas.push({ arquivo: c, ...pg })
+      }
+      const linhasDaPoda = podas.length ? ['', `Poda grande: ${podas.map((x) => `\`${x.arquivo}\` ${x.de} → ${x.ate} linhas (-${x.pct}%)`).join('; ')}. O diff do que saiu está em \`observacoes/${arquivoDoPatch()}\`, para conferência.`] : []
+      const extras = { linhas: linhasDosTres, nada: false, licoes: licoes.length, recado: recado.length, ...(erroDeRegistro.length ? { erroDeRegistro: erroDeRegistro.join(' | ') } : {}), ...(podas.length ? { podaGrande: podas } : {}), ...(retomou ? { retomou: true } : {}) }
 
       if (fora.length) {
         const destino = guardarRecusado('mudou arquivo fora da base de conhecimento', [`mudou arquivo fora da base de conhecimento: ${fora.join(', ')}`])
@@ -1266,11 +1515,31 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         anotarNoHistorico(dados, repo.nome, ['A conferência das bases recusou o que a sessão de documentação escreveu, mesmo depois de uma segunda sessão; nada foi commitado:', '', ...problemas.map((p) => `- ${p}`), '', `${destino}. Custo: US$ ${custoUsd.toFixed(4)}.`])
         return { estado: 'erro', motivo: `a conferência das bases recusou: ${problemas.join(' | ')}`.slice(0, 300), custoUsd }
       }
+      if (podas.length && !pendenteSemCommit) {
+        try {
+          const pastaDaPoda = pastaDaAtividade(dados)
+          if (pastaDaPoda) {
+            mkdirSync(join(pastaDaPoda, 'observacoes'), { recursive: true })
+            for (const x of podas) {
+              // Versionado: o diff do git. `.IA` fora do git (o git não a enxerga): as linhas que sumiram, que é o que importa conferir.
+              const doGit = mudados.includes(x.arquivo) ? git(cwd, ['diff', '--', x.arquivo]) : { ok: false, saida: '' }
+              const sumiram = () => {
+                const ficou = new Set(String(lerDepois(x.arquivo) ?? '').split('\n'))
+                return String(lerAntes(x.arquivo) ?? '').split('\n').filter((l) => !ficou.has(l)).map((l) => `-${l}`).join('\n')
+              }
+              const corpo = doGit.ok && doGit.saida ? doGit.saida : sumiram()
+              appendFileSync(join(pastaDaPoda, 'observacoes', arquivoDoPatch()), `\n## ${repo.nome} — poda grande: ${x.arquivo} ${x.de} → ${x.ate} linhas (-${x.pct}%) (${new Date().toISOString()})\n\nA passada FOI gravada (a base estava acima do teto e precisava de poda); este é o diff do que saiu, para alguém conferir que nenhum conhecimento se perdeu por engano.\n\n\`\`\`diff\n${corpo.slice(0, 200_000)}\n\`\`\`\n`, 'utf8')
+            }
+          }
+        } catch {
+          /* guardar o diff nunca derruba a passada */
+        }
+      }
       // A `.IA` fora do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e vai para o clone (sem commit).
       const iaGravada = iaLocal ? copiarIAMudada(iaAntes, arquivosDaIA(cwd, prefixoIA), repo.pasta, prefixoIA) : []
       if (iaGravada.length) {
         emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: iaGravada, commit: null, push: false, local: true, custoUsd: mudados.length ? 0 : custoUsd, naoDocumentei, ...extras })
-        anotarNoHistorico(dados, repo.nome, [`${iaGravada.length} arquivo(s) da \`${prefixoIA}\` gravados direto no clone (a \`${prefixoIA}\` deste repositório não é versionada, então não há commit): ${iaGravada.map((m) => `\`${m}\``).join(', ')}.`])
+        anotarNoHistorico(dados, repo.nome, [`${iaGravada.length} arquivo(s) da \`${prefixoIA}\` gravados direto no clone (a \`${prefixoIA}\` deste repositório não é versionada, então não há commit): ${iaGravada.map((m) => `\`${m}\``).join(', ')}.`, ...linhasDaPoda])
         if (!mudados.length) return { estado: 'escrito', commit: null, arquivos: iaGravada, custoUsd }
       }
       if (!mudados.length) {
@@ -1295,7 +1564,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         }
         emitir?.({ event: 'documentador-pendente', slug, repositorio: repo.nome, arquivos: mudados, base, custoUsd })
         emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: null, push: false, pendente: true, custoUsd, naoDocumentei, ...extras })
-        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Sem commit: o merge deste projeto é do Jean — o diff está em \`observacoes/${ARQUIVO_PENDENTE}\`. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei])
+        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Sem commit: o merge deste projeto é do Jean — o diff está em \`observacoes/${ARQUIVO_PENDENTE}\`. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei, ...linhasDaPoda])
         return { estado: 'escrito', commit: null, arquivos: mudados, custoUsd }
       }
 
@@ -1314,7 +1583,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       if (ensaioAtual) {
         // Ensaio: o commit é LOCAL na cópia; nunca há push, qualquer que seja o modo de deploy.
         emitir?.({ event: 'documentacao', slug, repositorio: repo.nome, arquivos: mudados, commit: sha, base, push: false, custoUsd, naoDocumentei, ...extras })
-        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Commit \`${sha}\` na cópia de ensaio (base \`${base}\`), só local: ensaio nunca faz push. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei])
+        anotarNoHistorico(dados, repo.nome, [`${mudados.length} arquivo(s) de \`${prefixoIA}\` escritos pelo documentador de fundo: ${mudados.map((m) => `\`${m}\``).join(', ')}.`, '', `Commit \`${sha}\` na cópia de ensaio (base \`${base}\`), só local: ensaio nunca faz push. Custo: US$ ${custoUsd.toFixed(4)}.`, '', linhaDoNaoDocumentei, ...linhasDaPoda])
         return { estado: 'escrito', commit: sha, arquivos: mudados, custoUsd }
       }
       const push = git(cwd, ['push', 'origin', base], { timeoutMs: 120_000 })
@@ -1324,7 +1593,8 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         '',
         `Commit \`${sha}\` na base \`${base}\`${push.ok ? ', publicado' : ` — ⚠ o push falhou (${push.saida.split('\n')[0].slice(0, 160)}); o commit está no clone`}. Custo: US$ ${custoUsd.toFixed(4)}.`,
         '',
-        linhaDoNaoDocumentei
+        linhaDoNaoDocumentei,
+        ...linhasDaPoda
       ])
       return { estado: 'escrito', commit: sha, arquivos: mudados, custoUsd }
       } catch (err) {
@@ -1341,6 +1611,32 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         git(repo.pasta, ['worktree', 'prune'])
       }
     }
+  }
+
+  /**
+   * 20/11 (item 4): o custo do documentador cai DEPOIS de a atividade fechar a conta (`custo-final`), e por isso nunca entrava no custo
+   * gravado dela: a atividade da CPF/CNPJ gravou US$ 5,00 e o fundo gastou mais US$ 1,01 em duas sessões. Cada passada que gastou soma o
+   * seu custo ao `atividade.json` já arquivado, pelo slug de ORIGEM (a dívida de uma atividade sem merge soma na atividade antiga, não na
+   * de agora). `somarCusto` é injetado pela ponte (`somarCustoNaArquivada`); sem ele, ou no ensaio (cópia descartável), nada se soma.
+   * Sessão abortada pelo teto não devolve custo: o que ela gastou não é medido, e o evento de erro já diz isso.
+   */
+  function somarOCustoDaPassada(dados, cabecalho, repo, r) {
+    const usd = Number(r?.custoUsd ?? 0)
+    if (ensaioAtual || typeof somarCusto !== 'function' || !(usd > 0)) return
+    const slugDeOrigem = dados?.slug ?? cabecalho?.slug ?? null
+    try {
+      const somado = somarCusto({ slug: slugDeOrigem, repositorio: repo.nome, usd, estado: r?.estado ?? null })
+      if (somado) emitir?.({ event: 'documentador-custo-somado', slug: slugDeOrigem, repositorio: repo.nome, usd: Math.round(usd * 1e6) / 1e6, totalUsd: somado.totalUsd ?? null })
+      else emitir?.({ event: 'documentador-custo-nao-somado', slug: slugDeOrigem, repositorio: repo.nome, usd: Math.round(usd * 1e6) / 1e6, motivo: 'a atividade ainda não está no backlog (ou o slug não vale): o custo fica só no evento da passada' })
+    } catch (err) {
+      emitir?.({ event: 'documentador-custo-nao-somado', slug: slugDeOrigem, repositorio: repo.nome, usd, motivo: String(err?.message || err).slice(0, 160) })
+    }
+  }
+
+  async function documentarRepositorio(dados, cabecalho, notas, repo) {
+    const r = await documentarRepositorioSemConta(dados, cabecalho, notas, repo)
+    somarOCustoDaPassada(dados, cabecalho, repo, r)
+    return r
   }
 
   async function processarUmaConclusao(dados) {

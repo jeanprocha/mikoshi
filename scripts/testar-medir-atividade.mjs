@@ -1036,6 +1036,21 @@ igual(
   }).cabecalho.custo.fundoUsd,
   null
 )
+// 20/11: com o papel `documentador` gravado, o documentador já está no total e não entra de novo no fundo.
+{
+  const comPapel = analisar({
+    atividade: { ...ATIVIDADE, custoPorPapelUsd: { ...(ATIVIDADE.custoPorPapelUsd ?? {}), documentador: 0.08 } },
+    eventos: eventos.map((v, i) => ({ ...v, seq: i })),
+    spec: SPEC,
+    plano: PLANO,
+    qa: QA,
+    pendencias: PENDENCIAS
+  })
+  perto('com o papel documentador no atividade.json, o fundo é só historiador + juiz (0,07)', comPapel.cabecalho.custo.fundoUsd, 0.07)
+  perto('e o documentador aparece como já incluído no total', comPapel.cabecalho.custo.documentadorNoTotalUsd, 0.08)
+  confere('o texto diz "já incluído no total"', formatarTexto(comPapel).split('\n').some((l) => l.startsWith('fundo') && l.includes('já incluído no total')), formatarTexto(comPapel).split('\n').find((l) => l.startsWith('fundo')))
+  igual('atividade antiga, sem o papel, segue como hoje', [c.custo.documentadorNoTotalUsd, c.custo.fundoUsd], [null, 0.15])
+}
 confere(
   'a seção de custo da tela traz a linha do fundo',
   formatarTexto(r).split('\n').some((l) => l.startsWith('fundo') && l.includes('US$ 0,15')),

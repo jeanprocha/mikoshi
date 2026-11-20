@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-20 09:32
+Depois de concluir, o documentador só abre sessão por repositório se achar sinal (base cita arquivo tocado, comando mudou, nota pede mudança ou descreve armadilha, fase reexecutada); sem sinal pula sem custo. Base acima do teto entra em modo poda: tem de terminar menor, e poda de mais de 20% guarda o diff em documentacao-pendente.md. O teto de tempo ganha uma retomada. O custo do documentador entra no custo da atividade (papel documentador).
+
 ## 2026-11-20 09:28
 O retorno do `concluir_atividade` traz a suíte medida de cada repositório (comando, saída, falhas, hora). Fase de código cancela só a suíte do próprio repositório, e o techlead recebe o aviso de que ele ficou sem medida até o cartão do merge. O cartão avisa "mudou e a receita não leva: <arquivos>". `consolidar` aceita arquivo já apagado. Devolver o cartão do merge não derruba mais o preview.
 

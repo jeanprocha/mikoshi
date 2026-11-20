@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * TESTE SECO da CONFERÊNCIA DAS BASES (15/11/2026) — `ponte/conferencia-das-bases.mjs`. Só funções puras: sem git, sem modelo.
- * Cobre cada função, em especial a regra do teto (arquivo que já estava acima só pode diminuir).
+ * Cobre cada função, em especial a regra do teto (arquivo que já estava acima tem de terminar menor, 20/11) e a poda grande.
  *
  * Rode com `node scripts/testar-conferencia-das-bases.mjs`.
  */
@@ -12,7 +12,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { TETOS, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos, titulosQueSumiram, titulosSumidosCitados, lerArquivosRastreados } = await import(url('ponte/conferencia-das-bases.mjs'))
+const { TETOS, podaGrande, LIMITE_DA_PODA_GRANDE, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos, titulosQueSumiram, titulosSumidosCitados, lerArquivosRastreados } = await import(url('ponte/conferencia-das-bases.mjs'))
 
 let falhou = 0
 function verificar(nome, fn) {
@@ -59,12 +59,31 @@ verificar('problemaDeTeto: dentro do teto passa, passou e antes cabia é problem
   assert(problemaDeTeto({ caminho: 'docs/.IA/README.md', prefixoIA: 'docs/.IA', linhasAntes: 30, linhasDepois: 41 }) !== null, 'README 41')
 })
 
-verificar('problemaDeTeto: já estava acima do teto e diminuiu passa; ficou igual passa; cresceu é problema', () => {
+verificar('problemaDeTeto (modo poda, 20/11): acima do teto o arquivo TEM de terminar menor; igual ou maior é problema e a frase manda consolidar em qualquer parte', () => {
+  // Defeito medido: a base do cliente estava com 623 linhas, a sessão só mexia nos itens ligados ao que a atividade tocou e desistia.
+  // Antes `linhasDepois <= linhasAntes` passava: o arquivo cheio ficava como estava e nada novo entrava.
   const base = { caminho: 'docs/.IA/ARMADILHAS.md', prefixoIA: 'docs/.IA' }
   assert(problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 280 }) === null, 'diminuiu')
-  assert(problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 300 }) === null, 'igual')
+  assert(problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 299 }) === null, 'uma linha a menos já é saldo menor')
+  const igual = problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 300 })
+  assert(igual && igual.includes('300') && igual.includes('menor') && igual.includes('qualquer parte'), `igual: ${igual}`)
   const p = problemaDeTeto({ ...base, linhasAntes: 300, linhasDepois: 310 })
-  assert(p && p.includes('310') && p.includes('300') && p.includes('só pode diminuir'), `cresceu: ${p}`)
+  assert(p && p.includes('310') && p.includes('300') && p.includes('menor') && p.includes('qualquer parte'), `cresceu: ${p}`)
+  // O teto do CLAUDE.md e do README da .IA segue a mesma regra.
+  assert(problemaDeTeto({ caminho: 'CLAUDE.md', prefixoIA: 'docs/.IA', linhasAntes: 130, linhasDepois: 130 }) !== null, 'CLAUDE.md acima do teto e igual')
+  assert(problemaDeTeto({ caminho: 'CLAUDE.md', prefixoIA: 'docs/.IA', linhasAntes: 130, linhasDepois: 125 }) === null, 'CLAUDE.md acima do teto e menor')
+  // Abaixo do teto nada muda: crescer sem passar do teto é permitido.
+  assert(problemaDeTeto({ ...base, linhasAntes: 100, linhasDepois: 120 }) === null, 'abaixo do teto cresce à vontade até o teto')
+})
+
+verificar('podaGrande: tirou mais de 20% das linhas é aviso; 20% exato, crescer ou arquivo novo não', () => {
+  assert(LIMITE_DA_PODA_GRANDE === 0.2, 'o limite é 20%')
+  const g = podaGrande({ linhasAntes: 600, linhasDepois: 400 })
+  assert(g && g.tirou === 200 && g.de === 600 && g.ate === 400 && g.pct === 33, `33%: ${JSON.stringify(g)}`)
+  assert(podaGrande({ linhasAntes: 600, linhasDepois: 480 }) === null, '20% exato não passa do limite')
+  assert(podaGrande({ linhasAntes: 600, linhasDepois: 479 }) !== null, '20,2% passa')
+  assert(podaGrande({ linhasAntes: 100, linhasDepois: 130 }) === null && podaGrande({ linhasAntes: null, linhasDepois: 10 }) === null && podaGrande({ linhasAntes: 0, linhasDepois: 0 }) === null, 'crescer, arquivo novo e vazio não contam')
+  assert(podaGrande({ linhasAntes: 100, linhasDepois: 0 })?.pct === 100, 'apagar tudo é 100%')
 })
 
 verificar('caminhosCitados: só crases com / e extensão de 2 a 5 letras, sem repetir', () => {
@@ -211,5 +230,5 @@ verificar('lerArquivosRastreados: só extensões de texto rastreadas, pula arqui
   }
 })
 
-console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima só diminui), ponteiros novos quebrados e ADR reescrita')
+console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: a conferência das bases mede teto (arquivo acima do teto tem de terminar menor), poda grande, ponteiros novos quebrados e ADR reescrita')
 process.exit(falhou ? 1 : 0)

@@ -4882,7 +4882,17 @@ export async function main({
           : iniciarDocumentador({
               home,
               emitir: enviar,
-              deploy: estadoFicha.estado === 'ok' ? estadoFicha.politica.deploy : 'jean'
+              deploy: estadoFicha.estado === 'ok' ? estadoFicha.politica.deploy : 'jean',
+              // 20/11: o custo do documentador cai DEPOIS do `custo-final` e nunca entrava no custo gravado da atividade (US$ 7,46 em 17 a 20/11).
+              // Soma no `atividade.json` já arquivado, pelo slug de origem da passada, com o papel `documentador` (a conta por papel mostra o fundo
+              // à parte da Arquiteta). `atividadesSvc` e `registrar` nascem abaixo: só são lidos quando uma passada termina, bem depois.
+              somarCusto: ({ slug, usd }) => {
+                let somado = null
+                registrar((svc) => {
+                  somado = svc?.somarCustoNaArquivada?.(slug, 'documentador', usd) ?? null
+                })
+                return somado
+              }
             })
 
   /**

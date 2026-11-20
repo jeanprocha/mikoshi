@@ -39,8 +39,14 @@ export function contarLinhas(texto) {
 
 /**
  * O arquivo passou do teto? `null` = ok, ou a frase que diz o arquivo, as linhas, o teto e o que fazer. `linhasAntes` é `null`
- * quando o arquivo não existia. Arquivo que já estava ACIMA do teto só pode diminuir (senão a sessão ficaria presa a uma dívida
- * antiga que ela não criou, mas também não pode aumentá-la). Pura.
+ * quando o arquivo não existia.
+ *
+ * MODO PODA (20/11): arquivo que já estava ACIMA do teto tem de terminar MENOR do que começou (antes bastava não crescer). Medido na
+ * REIN: o ARMADILHAS.md do Api estava com 623 linhas (teto 250) e o do Web com 616; o pedido só mandava tirar item "ligado aos arquivos
+ * que a atividade tocou", numa base de 620 linhas isso nunca basta, a sessão desistia e a armadilha nova se perdia. Com "igual passa" a
+ * sessão podia deixar o arquivo cheio como estava e a dívida nunca encolhia; agora cada passada que toca o arquivo paga um pedaço dela.
+ * Estritamente menor, não "até o teto": o que se exige é o saldo da passada, para a poda caber em várias passadas sem a sessão ter de
+ * reescrever 400 linhas de uma vez. Pura.
  */
 export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }) {
   const tipo = tipoDoArquivo(caminho, prefixoIA)
@@ -48,11 +54,27 @@ export function problemaDeTeto({ caminho, prefixoIA, linhasAntes, linhasDepois }
   const teto = TETOS[tipo]
   if (linhasDepois <= teto) return null
   const jaAcima = linhasAntes != null && linhasAntes > teto
-  if (jaAcima && linhasDepois <= linhasAntes) return null
+  if (jaAcima && linhasDepois < linhasAntes) return null
   if (jaAcima) {
-    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) e cresceu para ${linhasDepois}: arquivo acima do teto só pode diminuir. Tire um item pelas regras de saída antes de pôr outro.`
+    const quadro = linhasDepois === linhasAntes ? `e não diminuiu (continua com ${linhasDepois})` : `e cresceu para ${linhasDepois}`
+    return `${norm(caminho)} já estava acima do teto (${linhasAntes} linhas, teto ${teto}) ${quadro}: arquivo acima do teto tem de terminar MENOR do que começou. Consolide em qualquer parte do arquivo, não só nos itens ligados a esta atividade: junte itens repetidos e tire o que o código, um teste ou a base da verdade já dizem. O item novo só entra se o saldo do arquivo ficar menor.`
   }
   return `${norm(caminho)} passou do teto: ${linhasDepois} linhas, teto ${teto}. Tire um item pelas regras de saída antes de pôr outro, ou deixe o fato para o recado ao chat.`
+}
+
+/** Passou disto de linhas tiradas de um arquivo numa passada só: o diff do que saiu é guardado em `documentacao-pendente.md` (20/11). */
+export const LIMITE_DA_PODA_GRANDE = 0.2
+
+/**
+ * A passada tirou mais de `LIMITE_DA_PODA_GRANDE` das linhas do arquivo? `{ tirou, de, ate, pct }` ou `null`. Poda grande pode ser
+ * conhecimento perdido por engano (a conferência só mede tamanho, ADR e ponteiro), então quem chama guarda o diff para alguém conferir
+ * depois, sem desfazer a passada. Crescer, arquivo novo (`linhasAntes` null) e vazio não contam. Pura.
+ */
+export function podaGrande({ linhasAntes, linhasDepois }) {
+  if (linhasAntes == null || linhasAntes <= 0 || linhasDepois >= linhasAntes) return null
+  const tirou = linhasAntes - linhasDepois
+  if (tirou / linhasAntes <= LIMITE_DA_PODA_GRANDE) return null
+  return { tirou, de: linhasAntes, ate: linhasDepois, pct: Math.round((tirou / linhasAntes) * 100) }
 }
 
 /** Os trechos entre crases que parecem caminho de arquivo (têm `/` e terminam em extensão de 2 a 5 letras), sem repetir. Pura. */

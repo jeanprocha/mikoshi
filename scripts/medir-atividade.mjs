@@ -1316,8 +1316,13 @@ export function analisar({
   // fases e fora da condução, então o custo deles não entra em `custoFasesUsd` nem em `custoPorPapelUsd` — só existe nos
   // próprios eventos. Sem esta soma, o medir não sabia quanto custa o fundo. `documentador-pulou` às vezes vem sem custo
   // (pulou antes de chamar a sessão): entra só quando traz o número.
+  // 20/11: a ponte passou a SOMAR o custo do documentador ao `atividade.json` (papel `documentador` em `custoPorPapelUsd`, que entra na condução e no
+  // total). Quando esse papel está lá, os eventos do documentador NÃO entram de novo no fundo (seria o terceiro custo em dobro do projeto);
+  // atividade antiga, sem o papel, segue como era: o documentador é custo a mais, somado dos eventos.
+  const documentadorNoTotalUsd = Number(conducaoPorPapel?.documentador) > 0 ? arredonda(Number(conducaoPorPapel.documentador)) : null
+  const EVENTOS_DO_DOCUMENTADOR = ['documentacao', 'documentador-pulou']
   const doFundo = eventos.filter(
-    (e) => EVENTOS_DO_FUNDO.includes(e.event) && Number.isFinite(e.custoUsd)
+    (e) => EVENTOS_DO_FUNDO.includes(e.event) && Number.isFinite(e.custoUsd) && !(documentadorNoTotalUsd !== null && EVENTOS_DO_DOCUMENTADOR.includes(e.event))
   )
   const fundoUsd = doFundo.length ? arredonda(somar(doFundo.map((e) => e.custoUsd))) : null
   const cabecalho = {
@@ -1362,6 +1367,8 @@ export function analisar({
       dosFilhosNosEventosUsd: fasesFim.length ? arredonda(custoDosFilhos) : null,
       // O fundo (historiador, juiz, documentador): fora do total, das fases e da condução — é custo a mais, não parcela.
       fundoUsd,
+      // O documentador já está no total (papel `documentador`): `null` na atividade antiga, onde ele ainda é custo a mais dentro do `fundoUsd`.
+      documentadorNoTotalUsd,
       chat
     },
     fases: {
@@ -1810,7 +1817,9 @@ export function formatarTexto(r, gabarito = null) {
   if (c.custo.conducaoFonte && !c.custo.porPapel.length) kv('', `fonte: ${c.custo.conducaoFonte}`)
   kv(
     'fundo',
-    `${fmtUsd(c.custo.fundoUsd)} (historiador, juiz e documentador de fundo, somados dos eventos deles: custo A MAIS, fora do total acima)`
+    c.custo.documentadorNoTotalUsd !== null
+      ? `${fmtUsd(c.custo.fundoUsd)} (historiador e juiz, somados dos eventos deles: custo A MAIS, fora do total acima) · documentador ${fmtUsd(c.custo.documentadorNoTotalUsd)}: já incluído no total`
+      : `${fmtUsd(c.custo.fundoUsd)} (historiador, juiz e documentador de fundo, somados dos eventos deles: custo A MAIS, fora do total acima)`
   )
   if (c.custo.chat) {
     kv('chat', `${fmtUsd(c.custo.chat.custoUsd)} em ${c.custo.chat.turnos} turnos · maior contexto ${fmtTokens(c.custo.chat.maiorContexto)} · ${c.custo.chat.renovacoes} renovação(ões) (custo A MAIS, fora do total acima)`)

@@ -24,16 +24,20 @@
  *  (7) `criarOuvinteDoDocumentador` (ponte-arquiteta.mjs): dispara no `ferramenta-resultado` de `concluir_atividade` com `ok`, e
  *      NÃO no `ferramenta-inicio`, no resultado com erro nem em outra ferramenta; leva o slug do evento `atividade`.
  *
+ *  (20/11) (55)-(62): a triagem sem modelo (sinais, pulo sem sessão, sinais no pedido), o modo poda (pedido, teto que exige terminar menor, poda grande
+ *      que guarda o diff), a retomada depois do teto de tempo e a soma do custo da passada ao da atividade. Os cenários de antes ganharam um sinal
+ *      (a nota pede "Armadilha nova") porque, sem nenhum, a sessão já nem abre.
+ *
  * Rode com `node scripts/testar-documentador.mjs`.
  */
 import { execFileSync } from 'child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto } = await import(url('ponte/documentador.mjs'))
+const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -60,7 +64,7 @@ const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.e
  * `Repo` com `docs/.IA/README.md` commitado na base `develop` e publicado num `origin` bare, e o `para-documentar.md` que
  * `concluir_atividade` grava (com o bloco json do cabeçalho).
  */
-function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em vez de 500. Armadilha: o seeder exige APP_KEY.', base = 'develop', somenteLeitura = false } = {}) {
+function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em vez de 500. Armadilha nova (se couber): o seeder exige APP_KEY.', base = 'develop', somenteLeitura = false } = {}) {
   const raiz = mkdtempSync(join(tmpdir(), 'documentador-teste-'))
   const home = join(raiz, 'home')
   const slug = 'busca-de-peca'
@@ -138,7 +142,7 @@ await verificar('(0a) 04/11: commit recusado por hook: nada fica em stage, o Jea
 })
 
 await verificar('(0b) 04/11: repositório com escrita restrita não abre sessão, e o dono recebe o que é dele mesmo sem ser citado', async () => {
-  const c = montarCenario({ notas: 'Armadilha do Legado: idos não é numtemp.' })
+  const c = montarCenario({ notas: 'Armadilha nova (se couber) do Legado: idos não é numtemp.' })
   try {
     const caminho = join(c.pasta, 'observacoes', 'para-documentar.md')
     const texto = readFileSync(caminho, 'utf8')
@@ -369,7 +373,7 @@ await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocume
   assert(sp.includes('Ctrle7Api') && sp.includes('Sem Bash, sem commit, sem push') && sp.includes('só entra com ok') && sp.includes('## Arquivos') && sp.includes('## Lições para a Mikoshi') && sp.includes('## Recado ao chat') && sp.includes('diário'), 'o system prompt: envelope, pendência de base da verdade, as três seções do relato, sem diário')
   // 15/11: as três perguntas, os tetos (dos números exportados) e o fim do acumulador.
   assert(sp.includes('1. É sobre o código deste repositório?') && sp.includes('2. O código, um comentário ou um teste ainda NÃO diz isso?') && sp.includes('3. Sem isso, quem monta a SPEC ou o plano erraria?'), 'as três perguntas')
-  assert(sp.includes('até 250 linhas') && sp.includes('até 120') && sp.includes('até 40') && sp.includes('só pode diminuir'), 'os tetos e a regra de quem já está acima')
+  assert(sp.includes('até 250 linhas') && sp.includes('até 120') && sp.includes('até 40') && sp.includes('MODO PODA') && sp.includes('terminar MENOR'), 'os tetos e a regra de quem já está acima (modo poda, 20/11)')
   assert(sp.includes('(Teste que pega: <caminho>)') && sp.includes('Sintoma: … Causa: … Como evitar: …') && sp.includes('Para onde vai cada fato'), 'regras de saída, formato do item e destinos')
   assert(!sp.includes('PLANO-IA-ENXUTA') && !sp.includes('mapa de onde mora') && !/entra é o que um agente precisaria/.test(sp), 'sem a lista antiga do que entra')
   assert(/NÃO escreve\. É da base da verdade/.test(sp) && sp.indexOf('regra de negócio') > sp.indexOf('Para onde vai cada fato'), '"regra de negócio" só aparece como coisa que NÃO se escreve')
@@ -411,7 +415,7 @@ await verificar('(8) avaliação de 30/10: teto POR repositório — estourou: a
   g(repo2, ['push', '-q', '-u', 'origin', 'develop'])
   const cab = JSON.parse(/```json\n([\s\S]*?)```/.exec(readFileSync(join(c.pasta, 'observacoes', 'para-documentar.md'), 'utf8'))[1])
   cab.repositorios.push({ nome: 'Repo2', pasta: repo2, base: 'develop' })
-  writeFileSync(join(c.pasta, 'observacoes', 'para-documentar.md'), `# x\n\n## Notas da Arquiteta\n\nnotas sem nome de repositório\n\n\`\`\`json\n${JSON.stringify(cab, null, 2)}\n\`\`\`\n`, 'utf8')
+  writeFileSync(join(c.pasta, 'observacoes', 'para-documentar.md'), `# x\n\n## Notas da Arquiteta\n\nArmadilha nova (se couber): notas sem nome de repositório\n\n\`\`\`json\n${JSON.stringify(cab, null, 2)}\n\`\`\`\n`, 'utf8')
   try {
     const chamadas = []
     const rodarSessao = async (args) => {
@@ -435,7 +439,7 @@ await verificar('(8) avaliação de 30/10: teto POR repositório — estourou: a
     assert(readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8').includes('ARMADILHAS.md'), 'o que a sessão escreveu ficou como patch em observacoes/')
     assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('estourou o teto') && readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('documentacao-pendente.md'), 'o historico.md diz onde ficou o patch')
     const doc = c.eventos.find((e) => e.event === 'documentacao' && e.repositorio === 'Repo2')
-    assert(chamadas.length === 2 && doc && doc.push === true && g(repo2, ['rev-list', '--count', 'HEAD']) === '2' && g(repo2, ['log', '-1', '--pretty=%s']).startsWith('docs(.IA): armadilhas e decisões'), `o Repo2 ainda foi documentado e commitado: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas.length === 3 && doc && doc.push === true && g(repo2, ['rev-list', '--count', 'HEAD']) === '2' && g(repo2, ['log', '-1', '--pretty=%s']).startsWith('docs(.IA): armadilhas e decisões'), `o Repo (sessão + a retomada que também estourou) e o Repo2 ainda foi documentado e commitado: ${JSON.stringify(c.eventos)}`)
     assert(doc.naoDocumentei === 'nada', 'o "Não documentei: nada" chega inteiro')
   } finally {
     c.limpar()
@@ -517,7 +521,7 @@ await verificar('(12) 15/11: ARMADILHAS.md que já tinha 300 linhas e a sessão 
     const d1 = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: cresce.rodarSessao, deploy: 'autonomo' })
     await d1.aoConcluir({ slug: c.slug })
     const erro = c.eventos.find((e) => e.event === 'documentador-erro')
-    assert(erro && erro.mensagem.includes('só pode diminuir') && cresce.chamadas.length === 2, `310 recusado: ${JSON.stringify(c.eventos)}`)
+    assert(erro && erro.mensagem.includes('MENOR') && cresce.chamadas.length === 2, `310 recusado: ${JSON.stringify(c.eventos)}`)
     assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '2' && g(c.repo, ['status', '--porcelain']) === '' && readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').replace(/\r\n/g, '\n') === nLinhas(300), 'nada commitado e o arquivo voltou aos 300')
     // 280: acima do teto, mas menor que antes → passa de primeira.
     c.eventos.length = 0
@@ -526,7 +530,7 @@ await verificar('(12) 15/11: ARMADILHAS.md que já tinha 300 linhas e a sessão 
     await d2.aoConcluir({ slug: c.slug })
     const ev = c.eventos.find((e) => e.event === 'documentacao')
     assert(diminui.chamadas.length === 1 && ev && /^[0-9a-f]{7,}$/.test(ev.commit) && ev.linhas['docs/.IA/ARMADILHAS.md'].antes === 300 && ev.linhas['docs/.IA/ARMADILHAS.md'].depois === 280, `280 passa: ${JSON.stringify(c.eventos)}`)
-    assert(diminui.chamadas[0].prompt.includes('300 linhas (teto 250; acima do teto, só pode diminuir)'), 'o pedido avisa que o arquivo já está acima do teto')
+    assert(diminui.chamadas[0].prompt.includes('300 linhas (teto 250; acima do teto: tem de terminar menor)') && diminui.chamadas[0].prompt.includes('## Modo poda'), 'o pedido avisa que o arquivo já está acima do teto e entra em modo poda')
   } finally {
     c.limpar()
   }
@@ -1009,7 +1013,8 @@ function montarEnsaio(c, { nomes = ['RepoA', 'RepoB'], subpasta = '' } = {}) {
     g(pasta, ['config', 'user.name', 'teste'])
     g(pasta, ['config', 'user.email', 'teste@mikoshi.local'])
     writeFileSync(join(pasta, 'docs', '.IA', 'README.md'), '# .IA\n\n- ARMADILHAS.md — o que já quebrou\n', 'utf8')
-    writeFileSync(join(pasta, 'CLAUDE.md'), '# Copia\n\nRegras.\n', 'utf8')
+    // 20/11: a base da cópia cita os arquivos que as fases dos testes tocam (sinal `base-cita-arquivo-tocado` da triagem sem modelo).
+    writeFileSync(join(pasta, 'CLAUDE.md'), '# Copia\n\nRegras. Cuidado com `src/a.ts`, `src/rota.ts`, `src/prefixado.ts` e `src/tela.vue`.\n', 'utf8')
     mkdirSync(join(pasta, 'src'))
     writeFileSync(join(pasta, 'src', 'a.ts'), 'export const a = 1\n', 'utf8')
     g(pasta, ['add', '.'])
@@ -1238,6 +1243,8 @@ await verificar('(38) 15/11 ensaio: sem para-documentar.md a passada roda mesmo 
   try {
     const e = montarEnsaio(c, { nomes: ['RepoA'] })
     rmSync(join(c.pasta, 'observacoes', 'para-documentar.md'))
+    // Sem notas, as fases vêm do atividade.json; a base da cópia cita `src/a.ts` (sinal da triagem, 20/11).
+    writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify({ slug: c.slug, titulo: 'Busca de peça', fases: [{ numero: 1, nome: 'Rota', estado: 'ok', repositorio: 'RepoA', arquivosTocados: ['src/a.ts'] }] }), 'utf8')
     const ordem = []
     const rodarSessao = async (args) => {
       ordem.push(`inicio ${args.repositorio ?? args.cwd}`)
@@ -1489,7 +1496,7 @@ function dividaAntiga(c, nome, sha, { paga = false } = {}) {
   mkdirSync(join(pasta, 'observacoes'), { recursive: true })
   writeFileSync(join(pasta, 'historico.md'), '# Pedido recebido\n', 'utf8')
   const cab = { slug: nome, titulo: `Antiga ${nome}`, data: '2026-11-10T12:00:00.000Z', repositorios: [{ nome: 'Repo', pasta: c.repo, base: c.base }], fases: [{ numero: 1, nome: 'Rota', repositorio: 'Repo', arquivosTocados: ['src/b.ts'] }] }
-  writeFileSync(join(pasta, 'observacoes', 'para-documentar.md'), `# Para documentar\n\n## Notas da Arquiteta\n\nNota ANTIGA de ${nome}: a rota /b exige o header X.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`, 'utf8')
+  writeFileSync(join(pasta, 'observacoes', 'para-documentar.md'), `# Para documentar\n\n## Notas da Arquiteta\n\nNota ANTIGA de ${nome}: a rota /b exige o header X. Armadilha nova (se couber): o header.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`, 'utf8')
   writeFileSync(join(pasta, 'observacoes', 'documentacao-devida.json'), JSON.stringify({ dividas: [{ repositorio: 'Repo', pasta: c.repo, base: c.base, branch: 'feat/x', commit: sha, desde: '2026-11-10T12:00:00.000Z', paga }] }), 'utf8')
   return pasta
 }
@@ -1645,6 +1652,251 @@ await verificar('(54) 16/11: no máximo duas dívidas por conclusão; a terceira
     assert(ch2.length === 2 && lerDividasDe(pastas[2])[0].paga === true, `a terceira é paga na conclusão seguinte (sessões: ${ch2.length})`)
   } finally {
     c.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 20/11: TRIAGEM SEM MODELO — sem sinal de que haja algo a aprender, o repositório é pulado sem abrir sessão (custo zero)
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar('(55) 20/11: sinaisDeQueHaAlgoAAprender: cada sinal mensurável, e nenhum quando nada indica que haja o que aprender', async () => {
+  const base = { repositorio: 'Repo', repositorios: ['Repo', 'Outro'], notas: 'Nada a registrar.', arquivosTocados: ['Repo/src/Foo/BarService.php'], base: '# Armadilhas\n\n- nada relevante\n' }
+  const nomes = (r) => r.sinais.map((x) => x.sinal).join()
+  let r = sinaisDeQueHaAlgoAAprender(base)
+  assert(r.sinais.length === 0 && r.procurados.length === SINAIS_PROCURADOS.length && SINAIS_PROCURADOS.length >= 5, `sem sinal: ${JSON.stringify(r)}`)
+  r = sinaisDeQueHaAlgoAAprender({ ...base, base: 'Cuidado com `src/Foo/BarService.php` ao mexer na rota.' })
+  assert(nomes(r) === 'base-cita-arquivo-tocado' && r.sinais[0].detalhe.includes('src/Foo/BarService.php'), `caminho citado na base (sem o prefixo do repositório): ${JSON.stringify(r)}`)
+  r = sinaisDeQueHaAlgoAAprender({ ...base, base: 'O BarService devolve 500 quando falta o header.' })
+  assert(nomes(r) === 'base-cita-arquivo-tocado', `nome de arquivo (8+ letras) citado na base: ${JSON.stringify(r)}`)
+  r = sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: ['Repo/src/index.ts', 'Repo/src/Rota.ts', 'Repo/docs/infra/publicacao.md', 'Repo/README.md'], base: 'index Rota publicacao README docs/infra/publicacao.md' })
+  assert(r.sinais.length === 0, `nome genérico, curto, documento de docs/ e README não contam como arquivo que a base descreve: ${JSON.stringify(r)}`)
+  for (const cfg of ['Repo/package.json', 'composer.json', 'Repo/.env.example', 'Repo/vite.config.ts', 'Repo/phpunit.xml', 'Repo/.github/workflows/ci.yml']) {
+    assert(nomes(sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: [cfg] })) === 'comando-ou-ambiente-mudou', `${cfg} muda comando ou ambiente`)
+  }
+  for (const nota of ['docs/.IA/ARMADILHAS.md:488 deixou de ser verdade. Reescreva.', 'ARMADILHAS.md, item "Rota com where": corrija a frase', 'CLAUDE.md, regra "Tabela nova": acrescentar a exceção', 'Armadilha nova (se couber): o relógio.', 'Armadilhas para a .IA da Repo:\n- x']) {
+    assert(nomes(sinaisDeQueHaAlgoAAprender({ ...base, notas: nota })) === 'nota-pede-mudanca-na-base', `a nota pede mudança na base: ${nota}`)
+  }
+  assert(sinaisDeQueHaAlgoAAprender({ ...base, notas: 'A ARMADILHAS.md está ótima, nada a fazer.' }).sinais.length === 0, 'citar a base sem pedir mudança não é sinal')
+  r = sinaisDeQueHaAlgoAAprender({ ...base, fasesDoRepositorio: [{ tentativa: 1 }, { tentativa: 2 }] })
+  assert(nomes(r) === 'fase-reexecutada', `fase reexecutada: ${JSON.stringify(r)}`)
+  assert(sinaisDeQueHaAlgoAAprender({ ...base, recusas: 1 }).sinais.length === 0 && nomes(sinaisDeQueHaAlgoAAprender({ ...base, recusas: 2 })) === 'recusa-repetida', 'a mesma recusa só vale a partir da segunda')
+  // As notas são por repositório: o pedido da Arquiteta ao Outro não abre sessão para o Repo.
+  const duas = 'Outro:\n- Armadilha nova (se couber): coisa do Outro.\n\nRepo:\n- Nada.\n'
+  assert(notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro']).includes('Nada') && !notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro']).includes('coisa do Outro'), `bloco do Repo: ${notasDoRepositorio(duas, 'Repo', ['Repo', 'Outro'])}`)
+  assert(sinaisDeQueHaAlgoAAprender({ ...base, notas: duas }).sinais.length === 0 && nomes(sinaisDeQueHaAlgoAAprender({ ...base, repositorio: 'Outro', notas: duas, arquivosTocados: [] })) === 'nota-pede-mudanca-na-base', 'cada repositório lê o próprio bloco')
+  assert(notasDoRepositorio('Nota solta sem nome de repositório.', 'Repo', ['Repo', 'Outro']).includes('Nota solta'), 'sem bloco por repositório, vale o texto todo')
+})
+
+await verificar('(55b) 20/11 (ajuste): notaDescreveArmadilha separa a armadilha DESCRITA da palavra solta', async () => {
+  // Descreve: a frase com a palavra e um fato concreto (a de 20/11 que a triagem pulava).
+  assert(notaDescreveArmadilha('Ctrle7Api, armadilha de teste: o Kernel do console monta todos os comandos na primeira chamada ao Artisan (Kernel::getArtisan), antes do caso.'), 'frase com a palavra e Classe::metodo')
+  assert(notaDescreveArmadilha('- Armadilha: na recusa por obrigatório, os GET já saíram. O teste usa Http::assertNotSent(PUT), e não assertNothingSent.'), 'bullet com identificadores')
+  assert(notaDescreveArmadilha('Armadilhas para a .IA da Api:\n- O Auth::getAddress do Ctrle guarda a resposta no memcache por 24 dias (Auth.php:37-53).\n\nOutra coisa.'), 'título + item concreto logo abaixo')
+  // Só menciona: título vazio, modelo, negação, frase curta ou sem fato concreto.
+  assert(!notaDescreveArmadilha('Armadilhas para a .IA da Api:\n\nOutro parágrafo com `src/a.ts` e bastante texto para passar de quarenta caracteres.'), 'título sem itens (a linha em branco corta)')
+  assert(!notaDescreveArmadilha('Armadilha: (nenhuma nesta atividade, nada com `src/a.ts` a registrar aqui).') && !notaDescreveArmadilha('Nenhuma armadilha nova nesta atividade, o código de `src/a.ts` ficou como estava e o resto também.'), 'negação')
+  assert(!notaDescreveArmadilha('Armadilha nova (se couber): o relógio.') && !notaDescreveArmadilha('Tem armadilha em toda essa parte do sistema, é uma coisa bem difícil de explicar direito.'), 'curta ou sem fato concreto')
+  assert(nomesDoSinal(sinaisDeQueHaAlgoAAprender({ repositorio: 'Repo', notas: 'Repo, armadilha de teste: o Kernel monta tudo em Kernel::getArtisan antes do caso rodar.', arquivosTocados: [], base: '' })) === 'nota-descreve-armadilha', 'vira sinal')
+})
+function nomesDoSinal(r) {
+  return r.sinais.map((x) => x.sinal).join()
+}
+
+await verificar('(56) 20/11: DEFEITO 1 — sem nenhum sinal o repositório é pulado SEM sessão: evento próprio, custo zero, sinais procurados, clone intacto', async () => {
+  const c = montarCenario({ notas: 'Decisão: a rota /x passou a devolver 404 em vez de 500.' })
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 0, `nenhuma sessão (houve ${chamadas.length})`)
+    const e = c.eventos.find((x) => x.event === 'documentador-sem-sinal')
+    assert(e && e.repositorio === 'Repo' && e.custoUsd === 0 && Array.isArray(e.sinaisProcurados) && e.sinaisProcurados.length === SINAIS_PROCURADOS.length && /sem sessão/.test(e.motivo), `evento próprio: ${JSON.stringify(c.eventos)}`)
+    assert(!c.eventos.some((x) => x.event === 'documentacao' || x.event === 'documentador-erro' || (x.event === 'documentador-pulou' && x.custoUsd > 0)), 'nada gravado, nenhum pulou com custo')
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c.repo, ['status', '--porcelain']) === '', 'sem commit e clone limpo')
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('sem sessão') && readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('nota-pede-mudanca-na-base'), 'o historico.md diz que foi pulado e quais sinais foram procurados')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(57) 20/11: com sinal a sessão abre e o pedido leva a lista dos sinais como ponto de partida', async () => {
+  const c = montarCenario({ notas: 'Decisão: a rota /x passou a devolver 404.' })
+  try {
+    // A base descreve `src/a.ts` e a atividade o tocou: o item pode ter ficado velho.
+    writeFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), '# Armadilhas\n\n## Rota /x\n\nSintoma: 500. Causa: `src/a.ts` não trata o vazio.\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'armadilhas'])
+    g(c.repo, ['push', '-q', 'origin', c.base])
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n## Rota /x\n\nSintoma: 404.\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && chamadas[0].prompt.includes('## Por que esta passada abriu') && chamadas[0].prompt.includes('base-cita-arquivo-tocado') && chamadas[0].prompt.includes('src/a.ts'), `o pedido leva os sinais:\n${chamadas[0]?.prompt}`)
+    assert(!c.eventos.some((x) => x.event === 'documentador-sem-sinal') && c.eventos.some((x) => x.event === 'documentacao' && x.commit), 'sessão rodou e gravou')
+  } finally {
+    c.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 20/11: MODO PODA — base acima do teto: consolidar em qualquer parte, terminar menor; poda grande guarda o diff
+// ---------------------------------------------------------------------------------------------------------------------
+
+function nLinhasLocal(n, p = 'linha') {
+  return Array.from({ length: n }, (_, i) => `${p} ${i + 1}`).join('\n') + '\n'
+}
+/** Põe na base do cenário um ARMADILHAS.md de `n` linhas (itens numerados) commitado e publicado. */
+function baseComArmadilhas(c, n) {
+  writeFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), nLinhasLocal(n, 'item'), 'utf8')
+  g(c.repo, ['add', '.'])
+  g(c.repo, ['commit', '-q', '-m', 'armadilhas cheias'])
+  g(c.repo, ['push', '-q', 'origin', c.base])
+}
+
+await verificar('(58) 20/11: DEFEITO 2 — o pedido muda quando a base está acima do teto (modo poda) e a segunda chance explica o que fazer', async () => {
+  const base = { slug: 's', titulo: 't', repositorio: 'Repo', prefixoIA: 'docs/.IA', notas: 'n', arquivosTocados: [], indice: '' }
+  const cheio = promptDoDocumentador({ ...base, tamanhos: { armadilhas: 623, claude: 94, readmeDaIA: 12 } })
+  assert(cheio.includes('## Modo poda') && cheio.includes('623') && /qualquer parte/.test(cheio) && /MENOR/.test(cheio) && cheio.indexOf('Modo poda') < cheio.indexOf('O que a Arquiteta deixou'), `modo poda no pedido:\n${cheio}`)
+  assert(cheio.includes('só então') && cheio.includes('saldo'), 'primeiro consolidar, só então o item novo, saldo menor')
+  const leve = promptDoDocumentador({ ...base, tamanhos: { armadilhas: 200, claude: 94, readmeDaIA: 12 } })
+  assert(!leve.includes('Modo poda'), 'abaixo do teto o pedido segue como sempre')
+  assert(/MODO PODA/.test(systemPromptDoDocumentador({ repositorio: 'Repo', prefixoIA: 'docs/.IA' })), 'o system prompt explica o modo poda')
+})
+
+await verificar('(59) 20/11: base acima do teto — terminar IGUAL é recusado (segunda sessão recebe a orientação de podar); terminar MENOR com o item novo é gravado', async () => {
+  const c = montarCenario()
+  try {
+    baseComArmadilhas(c, 300)
+    // Sessão que "põe o item novo" sem tirar nada de outro lugar: 301 linhas e depois 300. Recusada duas vezes.
+    const prompts = []
+    const rodar = async (args) => {
+      prompts.push(args.prompt)
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), nLinhasLocal(prompts.length === 1 ? 301 : 300, 'novo'), 'utf8')
+      return { resultado: 'ok\n\nNão documentei: nada', custoUsd: 0.05 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(prompts.length === 2 && /MENOR/.test(prompts[1]) && /qualquer parte/.test(prompts[1]) && prompts[1].includes('ARMADILHAS.md'), `a segunda chance diz para consolidar em qualquer parte:\n${prompts[1]}`)
+    assert(c.eventos.some((e) => e.event === 'documentador-erro' && /MENOR/.test(e.mensagem)) && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'nada commitado: 300 -> 300 não é saldo menor')
+  } finally {
+    c.limpar()
+  }
+  const c2 = montarCenario()
+  try {
+    baseComArmadilhas(c2, 300)
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhasLocal(290, 'item') })
+    const d = iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c2.slug })
+    const doc = c2.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.commit && doc.linhas['docs/.IA/ARMADILHAS.md'].antes === 300 && doc.linhas['docs/.IA/ARMADILHAS.md'].depois === 290, `300 -> 290 grava: ${JSON.stringify(c2.eventos)}`)
+    assert(!doc.podaGrande && !existsSync(join(c2.pasta, 'observacoes', 'documentacao-pendente.md')), '3% não é poda grande')
+  } finally {
+    c2.limpar()
+  }
+})
+
+await verificar('(60) 20/11: poda que tira mais de 20% das linhas grava e guarda o diff do que saiu em documentacao-pendente.md', async () => {
+  const c = montarCenario()
+  try {
+    baseComArmadilhas(c, 300)
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhasLocal(200, 'item') })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const doc = c.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.commit && doc.push === true && doc.podaGrande?.[0]?.arquivo === 'docs/.IA/ARMADILHAS.md' && doc.podaGrande[0].pct === 33, `a passada é gravada e marcada como poda grande: ${JSON.stringify(doc)}`)
+    const pend = readFileSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8')
+    assert(pend.includes('poda grande') && pend.includes('33%') && pend.includes('-item 201') && pend.includes('-item 300') && !pend.includes('RECUSADO'), `o diff do que saiu ficou guardado:\n${pend.slice(0, 600)}`)
+    assert(g(c.repo, ['rev-list', '--count', 'HEAD']) === '3' && g(c.repo, ['status', '--porcelain']) === '', 'o commit existe (a poda não é desfeita) e o clone está limpo')
+    assert(readFileSync(join(c.pasta, 'historico.md'), 'utf8').includes('Poda grande'), 'o historico.md diz que foi poda grande')
+  } finally {
+    c.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 20/11: RETOMADA — o teto de tempo estoura uma vez, a retomada recebe o patch e só termina de gravar
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar('(61) 20/11: estourou o teto de tempo → UMA retomada com o que já estava gravado; terminando, comita; estourando de novo, fica pendente como antes', async () => {
+  const c = montarCenario()
+  try {
+    const prompts = []
+    const rodar = async (args) => {
+      prompts.push(args.prompt)
+      if (prompts.length === 1) {
+        // Decidiu e escreveu o item, e ficou presa antes de terminar (o teto de 80 ms aborta).
+        writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), '# Armadilhas\n\n## Item decidido\n\nSintoma: x.\n', 'utf8')
+        await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+        return { resultado: 'tarde', custoUsd: 1 }
+      }
+      appendFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), 'Causa: y.\n', 'utf8')
+      return { resultado: 'Completei.\n\nNão documentei: nada', custoUsd: 0.04 }
+    }
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 80 })
+    await d.aoConcluir({ slug: c.slug })
+    assert(prompts.length === 2 && /Retomada/.test(prompts[1]) && prompts[1].includes('Item decidido') && /termine de gravar/i.test(prompts[1]), `a retomada recebe o patch:\n${prompts[1]}`)
+    const retomada = c.eventos.find((e) => e.event === 'documentador-retomada')
+    assert(retomada && retomada.repositorio === 'Repo' && retomada.arquivosJaGravados?.join() === 'docs/.IA/ARMADILHAS.md', `evento da retomada: ${JSON.stringify(c.eventos)}`)
+    const doc = c.eventos.find((e) => e.event === 'documentacao')
+    assert(doc && doc.commit && doc.retomou === true && !c.eventos.some((e) => e.event === 'documentador-erro'), `gravou depois da retomada: ${JSON.stringify(c.eventos)}`)
+    assert(readFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), 'utf8').includes('Causa: y.') && g(c.repo, ['rev-list', '--count', 'HEAD']) === '2', 'o que a retomada terminou foi commitado')
+  } finally {
+    c.limpar()
+  }
+  const c2 = montarCenario()
+  try {
+    let chamadas = 0
+    const rodar = async (args) => {
+      chamadas++
+      writeFileSync(join(args.cwd, 'docs', '.IA', 'ARMADILHAS.md'), `# meio ${chamadas}\n`, 'utf8')
+      await new Promise((resolve) => args.abortController.signal.addEventListener('abort', resolve, { once: true }))
+      return { resultado: 'tarde', custoUsd: 1 }
+    }
+    const d = iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao: rodar, deploy: 'autonomo', tetoPorRepositorioMs: 60 })
+    await d.aoConcluir({ slug: c2.slug })
+    assert(chamadas === 2, `exatamente UMA retomada (sessões: ${chamadas})`)
+    const erro = c2.eventos.find((e) => e.event === 'documentador-erro')
+    assert(erro && /teto de/.test(erro.mensagem) && /retomada/.test(erro.mensagem), `estourou de novo: pendente como hoje, dizendo que a retomada também estourou: ${JSON.stringify(c2.eventos)}`)
+    assert(g(c2.repo, ['rev-list', '--count', 'HEAD']) === '1' && g(c2.repo, ['status', '--porcelain']) === '' && readFileSync(join(c2.pasta, 'observacoes', 'documentacao-pendente.md'), 'utf8').includes('meio'), 'nada commitado, clone limpo, patch guardado')
+  } finally {
+    c2.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 20/11: o custo da passada entra no custo da atividade (some no ponto em que a passada termina)
+// ---------------------------------------------------------------------------------------------------------------------
+
+await verificar('(62) 20/11: o custo de cada passada com sessão é somado ao da atividade (pelo slug de origem); sem sessão e custo zero não somam', async () => {
+  const c = montarCenario()
+  try {
+    const somas = []
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' }, { custoUsd: 0.31 })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', somarCusto: (x) => { somas.push(x); return { totalUsd: 9 } } })
+    await d.aoConcluir({ slug: c.slug })
+    assert(somas.length === 1 && somas[0].slug === c.slug && somas[0].repositorio === 'Repo' && Math.abs(somas[0].usd - 0.31) < 1e-9, `uma soma: ${JSON.stringify(somas)}`)
+    assert(c.eventos.some((e) => e.event === 'documentador-custo-somado' && e.slug === c.slug && e.totalUsd === 9), 'evento do que foi somado')
+  } finally {
+    c.limpar()
+  }
+  // Sessão que não muda nada (pulou com custo) também gasta: soma.
+  const c2 = montarCenario()
+  try {
+    const somas2 = []
+    const { rodarSessao: r2 } = sessaoQueEscreve({}, { custoUsd: 0.2 })
+    await iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao: r2, deploy: 'autonomo', somarCusto: (x) => { somas2.push(x) } }).aoConcluir({ slug: c2.slug })
+    assert(somas2.length === 1 && Math.abs(somas2[0].usd - 0.2) < 1e-9, `pulou com custo soma também: ${JSON.stringify(somas2)}`)
+  } finally {
+    c2.limpar()
+  }
+  // Sem sinal: nenhuma sessão, nada a somar.
+  const c3 = montarCenario({ notas: 'Nada.' })
+  try {
+    const somas3 = []
+    const { rodarSessao: r3 } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    await iniciarDocumentador({ home: c3.home, emitir: c3.emitir, rodarSessao: r3, deploy: 'autonomo', somarCusto: (x) => { somas3.push(x) } }).aoConcluir({ slug: c3.slug })
+    assert(somas3.length === 0, 'sem sessão não soma')
+  } finally {
+    c3.limpar()
   }
 })
 
