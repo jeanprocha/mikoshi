@@ -1171,8 +1171,41 @@ export async function abrirPelaPassagemDaSpec({ agentes, texto, projeto, estadoD
     })
     if (aberta.isError) return cai('iniciar_atividade', [aberta.texto.slice(0, 600)], { motivoEmPalavras: 'a abertura da atividade foi recusada' })
     aoAbrir()
-    emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte, ...(leitura.ignorados?.length ? { ignorados: leitura.ignorados.length } : {}) })
-    return { destino: 'bola' }
+    // 21/11 (primeira atividade real pela passagem, documento 100% no padrão): a Arquiteta redigitou a SPEC inteira em 10 chamadas de
+    // `registrar_atividade`. Sem problema da SPEC, a plataforma grava a SPEC do dono pelo MESMO caminho. Nunca pela metade: os tamanhos são
+    // conferidos antes da primeira gravação e, se uma chamada recusar mesmo assim, o SPEC.md e o estado voltam ao que eram.
+    let specGravada = false
+    let porque
+    if (leitura.spec && typeof agentes.registrosDaSpecSemPo === 'function') {
+      const reg = agentes.registrosDaSpecSemPo(leitura.spec)
+      if (!reg.ok) porque = reg.porque
+      else {
+        const pasta = pastaDaViva()
+        const guardado = {}
+        if (pasta) for (const arq of ['SPEC.md', 'atividade.json']) guardado[arq] = existsSync(join(pasta, arq)) ? readFileSync(join(pasta, arq), 'utf8') : null
+        let recusa = pasta ? null : 'a plataforma não achou a pasta da atividade'
+        for (const r of recusa ? [] : reg.registros) {
+          const g = await chamar('registrar_atividade', { secao: r.secao, texto: r.texto })
+          if (g.isError) {
+            recusa = `"${r.secao}": ${g.texto.slice(0, 200)}`
+            break
+          }
+        }
+        if (recusa) {
+          porque = `a gravação foi recusada (${recusa}); o que entrou foi desfeito`
+          for (const [arq, conteudo] of Object.entries(guardado)) {
+            try {
+              if (conteudo === null) rmSync(join(pasta, arq), { force: true })
+              else writeFileSync(join(pasta, arq), conteudo, 'utf8')
+            } catch {
+              porque += ` (não consegui restaurar ${arq})`
+            }
+          }
+        } else specGravada = true
+      }
+    }
+    emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte, specGravada, ...(porque ? { porque: porque.slice(0, 300) } : {}), ...(leitura.ignorados?.length ? { ignorados: leitura.ignorados.length } : {}) })
+    return { destino: 'bola', ...(specGravada ? { blocoParaArquiteta: agentes.BLOCO_DA_SPEC_JA_GRAVADA } : {}) }
   }
   if (!leitura.ok) {
     return cai(leitura.motivo, leitura.problemas, {
@@ -5817,7 +5850,7 @@ ${lancado}` : abertura
           trocasDePerna++
           const anterior = pernaCorrente
           const d = escolherSessao(alvo, { anterior })
-          promptCorrente = promptDaSessao(alvo, d, { anterior })
+          promptCorrente = promptDaSessao(alvo, d, { anterior }) + (passagem.blocoParaArquiteta ? `\n\n---\n\n${passagem.blocoParaArquiteta}` : '')
           motivoDaPerna = 'troca'
           pernaPendente = alvo
           continue

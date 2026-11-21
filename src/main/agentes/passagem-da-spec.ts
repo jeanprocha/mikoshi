@@ -28,7 +28,9 @@ import { join } from 'path'
 import { separarComandoExec } from '../comandosDeBarra'
 import { pastaIA } from '../pastaIA'
 import { TIPOS_DA_SPEC, PORTES_DA_SPEC } from './estado'
-import { validarEntradaDaSpec, type EntradaEscreverSpec } from './ferramentas-spec'
+import { extrairCriteriosDoRegistro } from '../atividades'
+import { TETOS_DOS_AGENTES } from './descricoes'
+import { gerarSpecMd, validarEntradaDaSpec, type EntradaEscreverSpec } from './ferramentas-spec'
 import { semPoPeloPerfil } from './papeis'
 
 // --- a chave para desligar --------------------------------------------------------------------------------------------------------
@@ -148,8 +150,13 @@ export type LeituraDaSpec =
         ambiente?: string
         branch?: string
       }
-      /** Só em `perfil-sem-po`: os problemas DA SPEC que ficaram de lado (a plataforma não grava a SPEC desse perfil). Só para a ponte registrar; não vai ao agente. */
+      /** Só em `perfil-sem-po`: os problemas DA SPEC que ficaram de lado. Só para a ponte registrar; não vai ao agente. */
       ignorados?: string[]
+      /**
+       * Só em `perfil-sem-po` SEM `ignorados` (21/11): o documento inteiro lido, para a plataforma gravar a SPEC do dono em vez de a Arquiteta
+       * a redigitar. Sem as validações da PO (a trava da tela e afins servem a quem grava a SPEC com `escrever_spec`).
+       */
+      spec?: SpecLida
     }
 
 const sem = (t: string): string =>
@@ -546,7 +553,24 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
       problemas: [
         `o documento diz tipo ${tipoDito}, porte ${porteDito}: esse perfil não tem PO (SPEC e plano num ok só, da Arquiteta).`
       ],
-      ...(ignorados.length ? { ignorados } : {})
+      ...(ignorados.length ? { ignorados } : {}),
+      // Medido em 21/11 (primeira atividade real aberta pela passagem, documento 100% no padrão): a Arquiteta redigitou a SPEC inteira em 10
+      // chamadas de `registrar_atividade` (uma recusada por tamanho). Sem problema nenhum no documento, a ponte grava a SPEC dele.
+      ...(ignorados.length
+        ? {}
+        : {
+            spec: {
+              titulo,
+              entrada,
+              tipo: tipoDito as SpecLida['tipo'],
+              porte: porteDito as SpecLida['porte'],
+              ...(chaves.ambiente ? { ambiente: chaves.ambiente } : {}),
+              ...(chaves.branch ? { branch: chaves.branch } : {}),
+              ...(contrato ? { contrato } : {}),
+              provaPorDeduzida,
+              avisos
+            }
+          })
     }
   }
 
@@ -639,6 +663,69 @@ export function chamadasDaPassagem(
   }
   return { iniciar, escrever: e, aprovar }
 }
+
+// --- a SPEC do dono no perfil sem PO ---------------------------------------------------------------------------------------------------
+
+/** O que `registrar_atividade` recebe, uma chamada por seção, na ordem em que a Arquiteta as grava. */
+export type RegistroDaSpec = { secao: string; texto: string }
+
+/**
+ * Os registros que gravam o SPEC.md do documento pelo caminho da Arquiteta (`registrar_atividade`, seções "SPEC — escopo", "SPEC — decisoes",
+ * "SPEC — criterios", "SPEC — experiencia", "SPEC — contexto", "SPEC — perguntas"; o "Objetivo" já nasce em `iniciar_atividade`). O corpo de
+ * cada seção sai de `gerarSpecMd`, o mesmo formato que os leitores já entendem, para não haver segundo formato.
+ *
+ * Valida TUDO antes da primeira gravação: `registrar_atividade` acrescenta ao arquivo e não desfaz, então tamanho acima do teto da seção
+ * ou critério que o leitor não reconheceria devolvem `ok: false` e nada é gravado (nunca SPEC pela metade). Nunca corta o texto do dono.
+ *
+ * O perfil sem PO não tem campo de prova por critério (ela vai em `definir_fases`/`atende`): a marca "(prova: …)" que o dono escreveu fica no
+ * texto do critério; a deduzida pela plataforma não entra, porque o dono não a escreveu.
+ *
+ * "contexto" vem DEPOIS dos critérios de propósito: uma seção sem nome de parte que fala de "critério" é recusada antes de a atividade ter
+ * critérios (guarda de `registrar_atividade`).
+ */
+export function registrosDaSpecSemPo(
+  spec: SpecLida
+): { ok: true; registros: RegistroDaSpec[] } | { ok: false; porque: string } {
+  const e = spec.entrada
+  const deduzidos = new Set(spec.provaPorDeduzida.map((d) => d.id))
+  const entrada: EntradaEscreverSpec = {
+    ...e,
+    decidiSozinha: (e.decidiSozinha ?? []).map((d) => `Do Jean, na SPEC (não reabrir): ${d}`),
+    criterios: e.criterios.map((c) => ({
+      ...c,
+      texto: deduzidos.has(c.id) ? c.texto : `${c.texto} (prova: ${c.provaPor})`
+    }))
+  }
+  const blocos = new Map<string, string>()
+  for (const parte of gerarSpecMd(spec.titulo, entrada).split(/^## /m).slice(1)) {
+    const [cab, ...resto] = parte.split('\n')
+    blocos.set(cab!.trim(), resto.join('\n').trim())
+  }
+  const registros: RegistroDaSpec[] = []
+  const poe = (secao: string, cabecalho: string, prefixo = ''): void => {
+    const corpo = blocos.get(cabecalho)
+    if (corpo) registros.push({ secao, texto: `${prefixo}${corpo}` })
+  }
+  poe('SPEC — escopo', 'Escopo')
+  poe('SPEC — decisoes', 'Decidi sozinha')
+  poe('SPEC — criterios', 'Como saber que ficou certo', '### Como saber que ficou certo\n')
+  poe('SPEC — experiencia', 'Experiência')
+  poe('SPEC — contexto', 'Contexto')
+  poe('SPEC — perguntas', 'Perguntas para a Arquiteta')
+  const teto = TETOS_DOS_AGENTES.secaoDoRegistro
+  for (const r of registros)
+    if (r.texto.length > teto)
+      return { ok: false, porque: `a seção "${r.secao}" tem ${r.texto.length} caracteres e o limite é ${teto}` }
+  const criterios = registros.find((r) => r.secao === 'SPEC — criterios')
+  const lidos = criterios ? extrairCriteriosDoRegistro(criterios.secao, criterios.texto).map((c) => c.id).join() : ''
+  if (lidos !== e.criterios.map((c) => c.id).join())
+    return { ok: false, porque: 'os critérios não saem no formato que o leitor do SPEC.md reconhece' }
+  return { ok: true, registros }
+}
+
+/** O que a Arquiteta lê no começo da perna quando a passagem gravou a SPEC do dono. */
+export const BLOCO_DA_SPEC_JA_GRAVADA =
+  'O Jean abriu com /exec-spec e a SPEC dele já está gravada como ele escreveu (SPEC.md). Não regrave nem reescreva a SPEC: leia, faça o discovery e escreva o plano. Se algo da SPEC impedir o plano, diga no cartão em vez de mudar o texto dele.'
 
 // --- o que a PO recebe quando a passagem não fecha ----------------------------------------------------------------------------------------
 

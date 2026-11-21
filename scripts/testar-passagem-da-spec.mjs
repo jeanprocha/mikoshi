@@ -324,7 +324,7 @@ console.log('\n(c) Documento fora do padrão cai na PO')
     const lab = laboratorio()
     try {
       const r = await lab.passar(SPEC_MD.replace('tipo: desenvolvimento', `tipo: ${tipo}`).replace('porte: medio', `porte: ${porte}`))
-      ok(`${tipo} ${porte} (sem PO): só iniciar_atividade, sem SPEC da PO e sem cartão; a bola vai à Arquiteta`, r.destino === 'bola' && lab.chamadas.join() === 'iniciar_atividade' && lab.perguntas.length === 0 && lab.estado().tipo === tipo && lab.estado().porte === porte && lab.eventosDePassagem[0]?.resultado === 'aberta-sem-po', JSON.stringify(lab.eventosDePassagem))
+      ok(`${tipo} ${porte} (sem PO): abre, grava a SPEC do dono pelo registrar_atividade, sem cartão; a bola vai à Arquiteta`, r.destino === 'bola' && lab.chamadas[0] === 'iniciar_atividade' && lab.chamadas.slice(1).every((c) => c === 'registrar_atividade') && !lab.chamadas.includes('escrever_spec') && lab.perguntas.length === 0 && lab.estado().tipo === tipo && lab.estado().porte === porte && lab.eventosDePassagem[0]?.resultado === 'aberta-sem-po' && lab.eventosDePassagem[0]?.specGravada === true, JSON.stringify(lab.eventosDePassagem))
     } finally {
       lab.limpar()
     }
@@ -355,6 +355,77 @@ console.log('\n(c) Documento fora do padrão cai na PO')
     } finally {
       lab.limpar()
     }
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------- SPEC do dono, sem PO
+console.log('\nPerfil sem PO: a plataforma grava a SPEC do dono (22/11; a Arquiteta redigitava a SPEC inteira, 10 chamadas medidas em 21/11)')
+{
+  const doc = (tipo, porte, md = SPEC_MD) => md.replace('tipo: desenvolvimento', `tipo: ${tipo}`).replace('porte: medio', `porte: ${porte}`)
+  const lab = laboratorio()
+  try {
+    const r = await lab.passar(doc('documentacao', 'medio'))
+    const ev = lab.eventosDePassagem[0]
+    ok('só as chamadas esperadas: iniciar_atividade e uma registrar_atividade por seção, na ordem', lab.chamadas.join() === 'iniciar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade,registrar_atividade', lab.chamadas.join())
+    ok('o destino é a bola (a Arquiteta), com o bloco de "SPEC já gravada"', r.destino === 'bola' && r.blocoParaArquiteta === agentes.BLOCO_DA_SPEC_JA_GRAVADA && /já está gravada como ele escreveu/.test(r.blocoParaArquiteta) && /Não regrave nem reescreva a SPEC/.test(r.blocoParaArquiteta), JSON.stringify(r))
+    ok('o evento: aberta-sem-po com specGravada true e sem "porque"', ev?.resultado === 'aberta-sem-po' && ev.specGravada === true && !('porque' in ev), JSON.stringify(ev))
+    const md = lab.ler('SPEC.md')
+    const cab = [...md.matchAll(/^## (.+?)(?: \(\d\d:\d\d\))?$/gm)].map((m) => m[1]).join(' | ')
+    ok('o SPEC.md tem as seções do caminho da Arquiteta, nessa ordem', cab === 'Objetivo | SPEC — escopo | SPEC — decisoes | SPEC — criterios | SPEC — experiencia | SPEC — contexto | SPEC — perguntas', cab)
+    const e = lidoMd.spec.entrada
+    const faltando = [e.objetivo, ...e.dentro, ...e.fora, ...e.criterios.map((c) => c.texto), ...e.perguntasParaArquiteta, e.contexto, ...e.experiencia.fluxo, ...e.experiencia.muda, ...e.criterios.filter((c) => c.cenario).map((c) => c.cenario)].filter((t) => !md.includes(t))
+    ok('100% do conteúdo do dono: objetivo, cada Dentro e Fora, critério, pergunta, o pedido e a Experiência', faltando.length === 0, JSON.stringify(faltando))
+    ok('cada decisão com o prefixo "Do Jean, na SPEC (não reabrir)"', e.decidiSozinha.every((d) => md.includes(`- Do Jean, na SPEC (não reabrir): ${d}`)))
+    ok('os critérios C1 a C3 saem de "Como saber que ficou certo" e estão no estado da atividade', lab.estado().criterios.map((c) => c.id).join() === 'C1,C2,C3' && md.includes('### Como saber que ficou certo'), JSON.stringify(lab.estado().criterios))
+    ok('a marca "(prova: …)" não é inventada: a prova deduzida não entra no texto', !/\(prova:/.test(md))
+    ok('sem escrever_spec, sem spec-proposta.json, sem cartão e sem marca da passagem', !existsSync(join(lab.viva(), 'spec-proposta.json')) && lab.perguntas.length === 0)
+  } finally {
+    lab.limpar()
+  }
+  // A prova que o dono escreveu fica no texto (o perfil sem PO não tem campo de prova por critério).
+  const comProva = laboratorio()
+  try {
+    await comProva.passar(doc('documentacao', 'medio', SPEC_MD.replace('- C3: quando se roda a suíte, ela passa sem falha', '- C3: quando se roda a suíte, ela passa sem falha (prova: codigo)')))
+    ok('"(prova: codigo)" escrito pelo dono continua no critério', /- C3: quando se roda a suíte, ela passa sem falha \(prova: codigo\)/.test(comProva.ler('SPEC.md')) && comProva.eventosDePassagem[0]?.specGravada === true)
+  } finally {
+    comProva.limpar()
+  }
+  // Com problema da SPEC (`ignorados`): como antes, só abre.
+  const ig = laboratorio()
+  try {
+    const r = await ig.passar(doc('documentacao', 'medio', SPEC_MD.replace(/## Experiência[\s\S]*?(?=## Perguntas)/, '')))
+    const ev = ig.eventosDePassagem[0]
+    ok('documento com problema da SPEC (ignorados): só iniciar_atividade, nada de SPEC, specGravada false, sem bloco', r.destino === 'bola' && !r.blocoParaArquiteta && ig.chamadas.join() === 'iniciar_atividade' && ev?.specGravada === false && ev.ignorados >= 1 && !/^## SPEC — /m.test(ig.ler('SPEC.md')), JSON.stringify(ev))
+  } finally {
+    ig.limpar()
+  }
+  // Seção acima do limite: nada gravado da SPEC, atividade aberta.
+  const grande = laboratorio()
+  try {
+    const longo = SPEC_MD.replace('- Onde o estado do botão fica guardado.', `- ${'Onde o estado do botão fica guardado e por quanto tempo. '.repeat(50)}`)
+    const r = await grande.passar(doc('documentacao', 'medio', longo))
+    const ev = grande.eventosDePassagem[0]
+    ok('seção acima do limite: só iniciar_atividade, SPEC.md sem seção nenhuma, specGravada false com o porquê', r.destino === 'bola' && !r.blocoParaArquiteta && grande.chamadas.join() === 'iniciar_atividade' && ev?.specGravada === false && /SPEC — perguntas/.test(ev.porque) && /limite é 2000/.test(ev.porque) && !/^## SPEC — /m.test(grande.ler('SPEC.md')), JSON.stringify(ev))
+  } finally {
+    grande.limpar()
+  }
+  // Recusa no meio da gravação: o que entrou é desfeito (SPEC.md e critérios voltam ao que eram).
+  const meio = laboratorio()
+  try {
+    let n = 0
+    const r = await meio.passar(doc('documentacao', 'medio'), { chamar: async (nome, args) => (nome === 'registrar_atividade' && ++n === 4 ? { texto: 'recusado de propósito', isError: true } : meio.chamar(nome, args)) })
+    const ev = meio.eventosDePassagem[0]
+    ok('recusa na 4ª seção: tudo desfeito (sem seção da SPEC, sem critérios), atividade aberta, specGravada false com o porquê', r.destino === 'bola' && !r.blocoParaArquiteta && ev?.specGravada === false && /desfeito/.test(ev.porque) && !/^## SPEC — /m.test(meio.ler('SPEC.md')) && (meio.estado().criterios ?? []).length === 0, JSON.stringify(ev))
+  } finally {
+    meio.limpar()
+  }
+  // Perfil com PO: inalterado.
+  const comPo = laboratorio()
+  try {
+    await comPo.passar(SPEC_MD)
+    ok('perfil com PO (desenvolvimento médio): iniciar, escrever_spec e aprovar_spec, sem registrar_atividade', comPo.chamadas.join() === 'iniciar_atividade,escrever_spec,aprovar_spec' && comPo.eventosDePassagem.map((x) => x.resultado).join() === 'gravada,aprovada')
+  } finally {
+    comPo.limpar()
   }
 }
 
@@ -629,6 +700,16 @@ console.log('\nA ponte de ponta a ponta (main() com as ferramentas de verdade e 
     const p = r.chamadasAoModelo[0]
     ok('devolvida: a PO abre depois do cartão, com a devolução do Jean no prompt e a SPEC já gravada', r.cartao?.tipo === 'gate-spec' && r.chamadasAoModelo.length === 1 && p.options.systemPrompt.includes('Você é a PO') && p.prompt.includes('Troque o botão por um link') && p.prompt.includes('JÁ foi gravada'), p?.prompt.slice(-700))
     ok('o evento: gravada → devolvida (e não "caiu na PO")', r.eventos.filter((e) => e.event === 'spec-de-passagem').map((e) => e.resultado).join() === 'gravada,devolvida')
+  }
+  // 6. Perfil sem PO com a SPEC gravada pela plataforma: a Arquiteta abre sabendo (e só nesse caso).
+  {
+    const sem = SPEC_MD.replace('tipo: desenvolvimento', 'tipo: documentacao')
+    const r = await rodarMain({ pedido: sem })
+    const p = r.chamadasAoModelo[0]
+    ok('sem PO, SPEC gravada: o prompt da Arquiteta traz o bloco "já está gravada" e nenhuma sessão de PO abriu', r.chamadasAoModelo.length === 1 && p?.prompt.includes('a SPEC dele já está gravada como ele escreveu (SPEC.md). Não regrave nem reescreva a SPEC') && p.options.systemPrompt.includes('Você é a arquiteta'), `${r.chamadasAoModelo.length}: ${p?.prompt.slice(-400)}`)
+    ok('...e o evento diz specGravada true', r.eventos.some((e) => e.event === 'spec-de-passagem' && e.resultado === 'aberta-sem-po' && e.specGravada === true))
+    const r2 = await rodarMain({ pedido: sem.replace(/## Experiência[\s\S]*?(?=## Perguntas)/, '') })
+    ok('sem PO, documento com problema da SPEC: o prompt da Arquiteta NÃO traz o bloco', r2.chamadasAoModelo.length === 1 && !r2.chamadasAoModelo[0].prompt.includes('já está gravada como ele escreveu'))
   }
 }
 

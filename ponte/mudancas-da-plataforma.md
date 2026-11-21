@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-21 13:51
+Arquiteta: quando o Jean abre com `/exec-spec` um documento no padrão, de perfil sem PO (documentação, verificação, investigação ou desenvolvimento pequeno), a plataforma já grava a SPEC dele no SPEC.md antes da sua perna, e o prompt avisa. Não regrave a SPEC: leia, faça o discovery e escreva o plano. Se algo dela impedir o plano, diga no cartão em vez de mudar o texto dele.
+
 ## 2026-11-21 13:47
 Arquiteta: quando o review disser que algo "não existe", a plataforma confere por `git ls-files` e, se achar o arquivo, acrescenta abaixo do veredito o bloco "CONFERÊNCIA DA PLATAFORMA" com o caminho: confira antes de decidir o achado. O "prometido e não escrito" do cartão de merge só acusa documento que a SPEC ou o plano prometeram escrever; pendência, achado e "fica para" não contam.
 
