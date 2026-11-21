@@ -1,0 +1,1551 @@
+/**
+ * A BASE DAS TASKS (decisão do Jean, 21/11/2026).
+ *
+ * Para o dono, task e atividade são a mesma coisa. No disco, a TASK é o registro durável (identidade, origem, SPEC, comentários) e a pasta da
+ * atividade (`<home>/atividades/<slug>` viva, `<home>/backlog/<slug>` fechada) é uma EXECUÇÃO dela: uma task pode ter mais de uma (rodada
+ * cancelada e refeita). Este módulo guarda, valida e indexa as tasks de cada projeto; `task.md`, `pendencia.md` e `feitas.md` da memória do
+ * projeto passam a ser ÍNDICE escrito por aqui, e ninguém mais os edita à mão. Toda gravação passa por este módulo (trava, validação, histórico).
+ *
+ * Mora em `<home>/tasks/<apelido>/<id>/{task.json, SPEC.md, eventos.jsonl}`, mais `.contador.json`, `.trava/`, `.feitas-antigas.md` e
+ * `.antes/<carimbo>/` (a cópia que as migrações tiram antes de mexer na memória).
+ *
+ * Todas as operações são síncronas (exceto `gravarSpec`, que lê a SPEC por `import()`), devolvem `{ ok: true, ... }` ou `{ ok: false, erro }` e
+ * NUNCA lançam: um `task.json` corrompido vira `erro`, porque um índice quebrado não pode derrubar o chat nem a ponte.
+ *
+ * Este arquivo roda solto na VPS: só importa do Node e de vizinhos. NÃO importar `conversa-projeto.mjs` (ele puxa o SDK) — por isso a leitura
+ * de `projetos.json` e de `atividade.json` está reimplementada aqui em miniatura. O leitor da SPEC (`lerSpecPronta`) vem do bundle dos agentes
+ * por `import()` dinâmico: sem o bundle, só `gravarSpec` fica indisponível.
+ */
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
+import { createHash } from 'node:crypto'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { pastaDaMemoria } from './memoria-do-projeto.mjs'
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Contratos e limites
+// ---------------------------------------------------------------------------------------------------------------------
+
+export const APELIDO_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
+export const ID_RE = /^(?:[TP][1-9]\d{0,4}|[1-9]\d{2,8})(?:\.[1-9]\d{0,2})?$/
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,199}$/
+
+export const STATUS = [
+  'nova',
+  'aberta',
+  'espera-voce',
+  'pendencia',
+  'bloqueada',
+  'erro',
+  'cancelada',
+  'finalizada'
+]
+const ORIGENS = ['jean', 'chat', 'azure', 'pendencia', 'atividade', 'po']
+const AUTORES_DE_COMENTARIO = ['jean', 'chat', 'po', 'arquiteta']
+const AUTORES_DE_SPEC = ['po', 'jean', 'chat']
+
+const MAX_TITULO = 160
+const MAX_PEDIDO = 6000
+const MAX_REF = 200
+const MAX_NOTA = 300
+const MAX_MOTIVO = 300
+const MAX_PERGUNTAS = 10
+const MAX_PERGUNTA = 400
+const MAX_COMENTARIO = 2000
+
+/**
+ * CONTRATO COM A WEB: os estados em que a atividade ainda corre (a que pode ser dona do cartão aberto do projeto). É cópia de
+ * `ESTADOS_ATIVOS` em `mikoshi-web/compartilhado/tipos.ts`; se um mudar sem o outro, `espera você` e `executando` saem trocados na tela.
+ */
+const ESTADOS_ATIVOS = [
+  'recebida',
+  'spec',
+  'plano',
+  'aguardando-ok',
+  'executando',
+  'qa',
+  'revisao',
+  'aguardando-merge'
+]
+
+/**
+ * A tabela de transições de `mudarStatus`. `nova → aberta` não está aqui de propósito: só `gravarSpec` abre uma task (a SPEC é o que a abre).
+ * `bloqueada` volta só ao `statusAntes` (tratada à parte) e `aberta` exige `spec` (conferido à parte).
+ */
+const TRANSICOES = {
+  nova: ['espera-voce', 'bloqueada', 'cancelada', 'pendencia'],
+  pendencia: ['nova', 'cancelada', 'finalizada'],
+  aberta: ['nova', 'espera-voce', 'bloqueada', 'erro', 'cancelada', 'finalizada'],
+  'espera-voce': ['nova', 'aberta', 'bloqueada', 'cancelada'],
+  bloqueada: ['cancelada'],
+  erro: ['nova', 'aberta', 'cancelada'],
+  finalizada: ['nova'],
+  cancelada: ['nova']
+}
+
+const ROTULO = {
+  nova: 'nova',
+  aberta: 'aberta',
+  executando: 'executando',
+  'espera-voce': 'espera você',
+  bloqueada: 'bloqueada',
+  erro: 'erro',
+  pendencia: 'pendência',
+  finalizada: 'finalizada',
+  cancelada: 'cancelada'
+}
+/** Quanto menor, mais urgente (ordem do índice `task.md`). */
+const URGENCIA = { 'espera-voce': 0, erro: 1, executando: 2, aberta: 3, nova: 4, bloqueada: 5 }
+const SEM_URGENCIA = 9
+
+const falha = (erro, extra = {}) => ({ ok: false, erro, ...extra })
+const ehTexto = (v) => typeof v === 'string'
+const mensagem = (err) => String(err?.message || err).slice(0, 300)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Utilitários: hora, arquivos, trava
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** `agora` (função, `Date` ou ms) existe para o teste fixar a hora; o padrão é o relógio. */
+function dataDe(agora) {
+  const v = typeof agora === 'function' ? agora() : agora
+  const d = v === undefined || v === null ? new Date() : v instanceof Date ? v : new Date(v)
+  return Number.isNaN(d.getTime()) ? new Date() : d
+}
+const isoDe = (agora) => dataDe(agora).toISOString()
+
+const raizDasTasks = (home) => join(home, 'tasks')
+const pastaDoProjeto = (home, apelido) => join(raizDasTasks(home), apelido)
+const pastaDaTask = (home, apelido, id) => join(pastaDoProjeto(home, apelido), id)
+
+/** Grava em temporário no MESMO diretório e renomeia: quem lê nunca vê o arquivo pela metade. */
+function escreverAtomico(caminho, texto) {
+  const tmp = `${caminho}.${process.pid}.tmp`
+  try {
+    writeFileSync(tmp, texto, 'utf8')
+    renameSync(tmp, caminho)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+function lerJson(caminho) {
+  try {
+    return JSON.parse(readFileSync(caminho, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+const ehObjeto = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** Espera sem ocupar a CPU e sem tornar a função assíncrona. */
+function dormir(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+const IDADE_DA_TRAVA_MS = 30_000
+
+/**
+ * A trava do projeto: um diretório criado com `mkdirSync`, que é atômico. Duas sessões do mesmo projeto (o chat do projeto e o da atividade)
+ * gravam tasks ao mesmo tempo, e o contador de números não suporta corrida. Trava com mais de 30 s é de um processo que morreu: sai e tenta de novo.
+ * Sempre solta no `finally`.
+ */
+function comTrava(home, apelido, fn, esperaMs = 5000) {
+  const pasta = pastaDoProjeto(home, apelido)
+  const trava = join(pasta, '.trava')
+  mkdirSync(pasta, { recursive: true })
+  const limite = Date.now() + esperaMs
+  for (;;) {
+    try {
+      mkdirSync(trava)
+      break
+    } catch (err) {
+      if (err?.code !== 'EEXIST')
+        return falha(`não consegui travar as tasks do projeto: ${mensagem(err)}`)
+      let velha = false
+      try {
+        velha = Date.now() - statSync(trava).mtimeMs > IDADE_DA_TRAVA_MS
+      } catch {
+        continue // a trava sumiu entre o mkdir e o stat: tenta de novo já
+      }
+      if (velha) {
+        rmSync(trava, { recursive: true, force: true })
+        continue
+      }
+      if (Date.now() >= limite)
+        return falha(
+          'as tasks deste projeto estão sendo gravadas por outro processo; tente de novo'
+        )
+      dormir(50)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    rmSync(trava, { recursive: true, force: true })
+  }
+}
+
+/** Embrulha uma operação: nada que dê errado dentro dela chega ao chamador como exceção. */
+const seguro = (fn) => {
+  try {
+    return fn()
+  } catch (err) {
+    return falha(mensagem(err))
+  }
+}
+const seguroAsync = async (fn) => {
+  try {
+    return await fn()
+  } catch (err) {
+    return falha(mensagem(err))
+  }
+}
+
+/** `tipo` é do evento: um dado com o mesmo nome o sobrescreveria no JSON (já aconteceu com o tipo da SPEC), por isso os dados não usam `em` nem `tipo`. */
+function registrar(home, apelido, id, tipo, dados = {}, agora) {
+  appendFileSync(
+    join(pastaDaTask(home, apelido, id), 'eventos.jsonl'),
+    `${JSON.stringify({ em: isoDe(agora), tipo, ...dados })}\n`,
+    'utf8'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ids
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Ordem natural: cards (pelo número), depois `P`, depois `T`; dentro do número, o pai antes das filhas, e a filha pelo número (T2 < T10). */
+function chaveDoId(id) {
+  const m = /^([TP])?(\d+)(?:\.(\d+))?$/.exec(id)
+  if (!m) return [9, 0, 0]
+  return [
+    m[1] === 'T' ? 2 : m[1] === 'P' ? 1 : 0,
+    Number(m[2]),
+    m[3] === undefined ? 0 : Number(m[3])
+  ]
+}
+export function compararIds(a, b) {
+  const x = chaveDoId(a)
+  const y = chaveDoId(b)
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]
+  return 0
+}
+const ehFilha = (id) => id.includes('.')
+const paiDoId = (id) => (ehFilha(id) ? id.split('.')[0] : null)
+
+function idsEmDisco(home, apelido) {
+  try {
+    return readdirSync(pastaDoProjeto(home, apelido), { withFileTypes: true })
+      .filter((e) => e.isDirectory() && ID_RE.test(e.name))
+      .map((e) => e.name)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * A task só EXISTE com o `task.json`. Pasta com nome de id e sem ele é criação interrompida (o processo morreu entre o `mkdir` e a gravação):
+ * o número continua reservado (`idsEmDisco` o conta), mas ela não é task. Sem esta distinção, uma pasta vazia derrubava a lista inteira do
+ * projeto e, sendo o número de um card do Azure, travava a sincronização daquele card para sempre.
+ */
+const temRegistro = (home, apelido, id) =>
+  existsSync(join(pastaDaTask(home, apelido, id), 'task.json'))
+
+/**
+ * O próximo número de `T` ou `P`: o do contador, mas nunca abaixo do maior que já existe em disco. O contador sozinho não basta (apagar o
+ * arquivo faria reusar número); o disco sozinho também não (apagar a pasta da última task faria reusar o dela).
+ */
+function proximoNumero(home, apelido, letra) {
+  const pasta = pastaDoProjeto(home, apelido)
+  const c = lerJson(join(pasta, '.contador.json'))
+  let maior = ehObjeto(c) && Number.isInteger(c[letra]) && c[letra] > 0 ? c[letra] : 0
+  for (const id of idsEmDisco(home, apelido)) {
+    const m = new RegExp(`^${letra}(\\d+)$`).exec(id)
+    if (m) maior = Math.max(maior, Number(m[1]))
+  }
+  return maior + 1
+}
+
+function gravarContador(home, apelido, letra, numero) {
+  const arq = join(pastaDoProjeto(home, apelido), '.contador.json')
+  const c = lerJson(arq)
+  const atual = ehObjeto(c) ? c : {}
+  const novo = {
+    T: Number.isInteger(atual.T) ? atual.T : 0,
+    P: Number.isInteger(atual.P) ? atual.P : 0
+  }
+  novo[letra] = Math.max(novo[letra], numero)
+  escreverAtomico(arq, `${JSON.stringify(novo)}\n`)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leitura de task
+// ---------------------------------------------------------------------------------------------------------------------
+
+function lerTaskInterno(home, apelido, id) {
+  if (!ehTexto(apelido) || !APELIDO_RE.test(apelido))
+    return falha(`apelido inválido: ${JSON.stringify(apelido)}`)
+  if (!ehTexto(id) || !ID_RE.test(id)) return falha(`id de task inválido: ${JSON.stringify(id)}`)
+  const arq = join(pastaDaTask(home, apelido, id), 'task.json')
+  if (!existsSync(arq)) return falha(`a task ${id} não existe em ${apelido}`)
+  let t
+  try {
+    t = JSON.parse(readFileSync(arq, 'utf8'))
+  } catch (err) {
+    return falha(`o task.json de ${id} está corrompido (${mensagem(err)})`)
+  }
+  if (
+    !ehObjeto(t) ||
+    t.id !== id ||
+    !STATUS.includes(t.status) ||
+    !ehTexto(t.titulo) ||
+    !Array.isArray(t.atividades)
+  )
+    return falha(`o task.json de ${id} está corrompido (campos fora do contrato)`)
+  return { ok: true, task: t }
+}
+
+function listarInterno(home, apelido) {
+  if (!ehTexto(apelido) || !APELIDO_RE.test(apelido))
+    return falha(`apelido inválido: ${JSON.stringify(apelido)}`)
+  const tasks = []
+  for (const id of idsEmDisco(home, apelido).sort(compararIds)) {
+    if (!temRegistro(home, apelido, id)) continue
+    const r = lerTaskInterno(home, apelido, id)
+    if (!r.ok) return r
+    tasks.push(r.task)
+  }
+  return { ok: true, tasks }
+}
+
+export function lerTask(args) {
+  return seguro(() => lerTaskInterno(args.home, args.apelido, args.id))
+}
+
+export function listarTasks(args) {
+  return seguro(() => listarInterno(args.home, args.apelido))
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Projeto e atividade (reimplementação mínima de `lerProjeto`/`lerAtividade` de `conversa-projeto.mjs`, que não se importa aqui: puxa o SDK)
+// ---------------------------------------------------------------------------------------------------------------------
+
+function lerProjeto(home, apelido) {
+  const lista = lerJson(join(home, 'mikoshi-web', 'projetos.json'))
+  const p = Array.isArray(lista) ? lista.find((x) => x && x.apelido === apelido) : null
+  if (!p || !ehTexto(p.pasta)) return null
+  return { apelido, pasta: p.pasta, nome: ehTexto(p.nome) && p.nome ? p.nome : apelido }
+}
+
+function lerAtividadeEm(raiz, slug) {
+  const a = lerJson(join(raiz, slug, 'atividade.json'))
+  return ehObjeto(a) ? a : null
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Status exibido
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Quem é a dona do cartão aberto do projeto, pela MESMA regra de `donasDasPerguntas` da web: entre as atividades vivas do apelido em estado
+ * ativo, a de `criadaEm` mais recente; e só vale se o arquivo de pergunta do projeto existe e tem `id` e `texto` em texto. Calculado uma vez
+ * por varredura (`reindexar`) e não por task, para o índice não reler a pasta de atividades a cada linha.
+ */
+export function contextoDasAtividades(home, apelido) {
+  let dona = null
+  let donaEm = ''
+  try {
+    for (const slug of readdirSync(join(home, 'atividades')).sort()) {
+      const a = lerAtividadeEm(join(home, 'atividades'), slug)
+      if (!a || a.apelido !== apelido || !ESTADOS_ATIVOS.includes(a.estado)) continue
+      const em = ehTexto(a.criadaEm) ? a.criadaEm : ''
+      if (dona === null || em > donaEm) {
+        dona = slug
+        donaEm = em
+      }
+    }
+  } catch {
+    // sem a pasta de atividades: ninguém é dono
+  }
+  const p = lerJson(join(home, 'mikoshi-ponte', 'sessoes', `arq-${apelido}.pergunta.json`))
+  const temPergunta = ehObjeto(p) && ehTexto(p.id) && ehTexto(p.texto)
+  return { dona, temPergunta }
+}
+
+/**
+ * O status que a tela mostra, derivado sem gravar (a atividade é quem sabe se está correndo, esperando o Jean ou concluída). Olha a ÚLTIMA
+ * atividade ligada; sem atividade, ou com a pasta sumida, vale o status gravado.
+ */
+export function statusAtual(task, { home, contexto } = {}) {
+  try {
+    const slug = task.atividades?.[task.atividades.length - 1]
+    if (!slug || !ehTexto(slug) || !SLUG_RE.test(slug)) return task.status
+    if (existsSync(join(home, 'atividades', slug))) {
+      // Pasta viva fora de estado ativo é a atividade só REGISTRADA: a Arquiteta anotou para depois e nada rodou (na REIN eram 55 em 21/11/2026).
+      // Dizer "executando" delas encheria a lista de trabalho que não existe; vale o status gravado.
+      const a = lerAtividadeEm(join(home, 'atividades'), slug)
+      if (!a || !ESTADOS_ATIVOS.includes(a.estado)) return task.status
+      const ctx = contexto ?? contextoDasAtividades(home, task.apelido)
+      return ctx.dona === slug && ctx.temPergunta ? 'espera-voce' : 'executando'
+    }
+    if (existsSync(join(home, 'backlog', slug))) {
+      const a = lerAtividadeEm(join(home, 'backlog'), slug)
+      return a?.estado === 'concluida' ? 'finalizada' : task.status
+    }
+    return task.status
+  } catch {
+    return task.status
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Validação de campos
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Um texto de uma linha, 1 a `max`. Devolve `{ valor }` ou `{ erro }` com o nome do campo e o limite (nunca corta em silêncio). */
+function umaLinha(nome, v, max) {
+  if (!ehTexto(v)) return { erro: `${nome}: tem de ser texto` }
+  const t = v.trim()
+  if (!t) return { erro: `${nome}: não pode ficar vazio` }
+  if (/[\r\n]/.test(t)) return { erro: `${nome}: tem de ser uma linha só, sem quebra` }
+  if (t.length > max)
+    return { erro: `${nome}: passa do limite de ${max} caracteres (tem ${t.length})` }
+  return { valor: t }
+}
+
+/** Corta num limite (para as entradas de fora que não são do dono: Azure, migrações): uma linha só, com `…` se cortou. */
+function cortarLinha(texto, max) {
+  const t = String(texto ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return t.length <= max ? t : `${t.slice(0, max - 1).trimEnd()}…`
+}
+
+function validarOrigem(o) {
+  if (!ehObjeto(o) || !ORIGENS.includes(o.tipo))
+    return { erro: `origem.tipo: tem de ser um de ${ORIGENS.join(', ')}` }
+  const r = { tipo: o.tipo }
+  if (o.ref !== undefined) {
+    if (!ehTexto(o.ref) || !o.ref.trim()) return { erro: 'origem.ref: tem de ser texto não vazio' }
+    if (o.ref.length > MAX_REF)
+      return { erro: `origem.ref: passa do limite de ${MAX_REF} caracteres (tem ${o.ref.length})` }
+    r.ref = o.ref
+  }
+  if (o.nota !== undefined) {
+    if (!ehTexto(o.nota) || !o.nota.trim())
+      return { erro: 'origem.nota: tem de ser texto não vazio' }
+    if (o.nota.length > MAX_NOTA)
+      return {
+        erro: `origem.nota: passa do limite de ${MAX_NOTA} caracteres (tem ${o.nota.length})`
+      }
+    r.nota = o.nota
+  }
+  return { valor: r }
+}
+
+const ehIdDeCard = (n) => Number.isInteger(n) && /^[1-9]\d{2,8}$/.test(String(n))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// criarTask
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Cria a task, sem trava (quem chama já a segura). `extras` (`criadaEm`, `mudouEm`, `atividades`) são só das migrações: a API pública
+ * (`criarTask`) não os aceita, para ninguém forjar data nem ligar atividade na criação.
+ */
+function criarInterno(args, extras = {}) {
+  const { home, apelido, titulo, pedido, origem, pai, azure, pendencia, idDado, status } = args
+  const agora = args.agora
+  if (!ehTexto(apelido) || !APELIDO_RE.test(apelido))
+    return falha(`apelido inválido: ${JSON.stringify(apelido)}`)
+  const t = umaLinha('titulo', titulo, MAX_TITULO)
+  if (t.erro) return falha(t.erro)
+  if (pedido !== undefined) {
+    if (!ehTexto(pedido)) return falha('pedido: tem de ser texto')
+    if (pedido.length > MAX_PEDIDO)
+      return falha(`pedido: passa do limite de ${MAX_PEDIDO} caracteres (tem ${pedido.length})`)
+  }
+  const o = validarOrigem(origem)
+  if (o.erro) return falha(o.erro)
+  if (status !== undefined && !['finalizada', 'cancelada', 'nova'].includes(status))
+    return falha(
+      `status: só as migrações criam em finalizada, cancelada ou nova (veio ${JSON.stringify(status)})`
+    )
+  if (status !== undefined && pendencia) return falha('status: não combina com pendencia: true')
+
+  let azureObj = null
+  if (azure !== undefined && azure !== null) {
+    const card = typeof azure === 'number' ? { id: azure } : azure
+    if (!ehObjeto(card) || !ehIdDeCard(card.id))
+      return falha('azure: tem de ser o número do card (3 a 9 dígitos)')
+    azureObj = { id: card.id }
+    if (card.titulo !== undefined) azureObj.titulo = cortarLinha(card.titulo, MAX_TITULO)
+    if (ehTexto(card.estado) && card.estado.trim()) azureObj.estado = cortarLinha(card.estado, 100)
+    if (card.pai !== undefined && card.pai !== null) {
+      if (!ehIdDeCard(card.pai)) return falha('azure.pai: tem de ser o número do card pai')
+      azureObj.pai = card.pai
+    }
+    azureObj.lidoEm = isoDe(agora)
+  }
+
+  // O id. Cada caminho tem a sua regra; o `idDado` (só das migrações) passa pela mesma regex.
+  let id
+  let paiId = null
+  let numeroDe = null
+  if (idDado !== undefined) {
+    if (!ehTexto(idDado) || !ID_RE.test(idDado))
+      return falha(`idDado: id inválido (${JSON.stringify(idDado)})`)
+    id = idDado
+    paiId = paiDoId(id)
+    if (pai !== undefined && pai !== null && pai !== paiId)
+      return falha(`idDado ${id} não combina com o pai ${pai}`)
+    const m = /^([TP])(\d+)$/.exec(id)
+    if (m) numeroDe = { letra: m[1], numero: Number(m[2]) }
+  } else if (pai !== undefined && pai !== null) {
+    if (pendencia) return falha('pai: pendência não tem filhas')
+    paiId = String(pai)
+    if (!ID_RE.test(paiId)) return falha(`pai: id inválido (${JSON.stringify(pai)})`)
+    if (ehFilha(paiId)) return falha(`pai: ${paiId} já é filha; task só tem um nível de filhas`)
+    let maior = 0
+    for (const outro of idsEmDisco(home, apelido)) {
+      if (paiDoId(outro) === paiId) maior = Math.max(maior, Number(outro.split('.')[1]))
+    }
+    if (maior + 1 > 999) return falha(`pai: ${paiId} já tem 999 filhas`)
+    id = `${paiId}.${maior + 1}`
+  } else if (azureObj) {
+    id = String(azureObj.id)
+  } else if (pendencia) {
+    const n = proximoNumero(home, apelido, 'P')
+    if (n > 99999) return falha('o contador de pendências (P) esgotou')
+    id = `P${n}`
+    numeroDe = { letra: 'P', numero: n }
+  } else {
+    const n = proximoNumero(home, apelido, 'T')
+    if (n > 99999) return falha('o contador de tasks (T) esgotou')
+    id = `T${n}`
+    numeroDe = { letra: 'T', numero: n }
+  }
+  if (!ID_RE.test(id)) return falha(`id inválido: ${id}`)
+  if (paiId !== null) {
+    const rp = lerTaskInterno(home, apelido, paiId)
+    if (!rp.ok) return falha(`pai ${paiId}: ${rp.erro}`)
+  }
+  if (temRegistro(home, apelido, id)) return falha(`a task ${id} já existe em ${apelido}`)
+
+  const criadaEm = extras.criadaEm ?? isoDe(agora)
+  const task = {
+    v: 1,
+    id,
+    apelido,
+    titulo: t.valor,
+    ...(pedido !== undefined ? { pedido } : {}),
+    status: status ?? (pendencia ? 'pendencia' : 'nova'),
+    origem: o.valor,
+    pai: paiId,
+    azure: azureObj,
+    atividades: extras.atividades ?? [],
+    spec: null,
+    criadaEm,
+    mudouEm: extras.mudouEm ?? criadaEm
+  }
+  mkdirSync(pastaDaTask(home, apelido, id), { recursive: true })
+  escreverAtomico(
+    join(pastaDaTask(home, apelido, id), 'task.json'),
+    `${JSON.stringify(task, null, 2)}\n`
+  )
+  registrar(
+    home,
+    apelido,
+    id,
+    'criada',
+    { por: o.valor.tipo, status: task.status, ...(paiId ? { pai: paiId } : {}) },
+    agora
+  )
+  if (numeroDe) gravarContador(home, apelido, numeroDe.letra, numeroDe.numero)
+  return { ok: true, task }
+}
+
+export function criarTask(args) {
+  return seguro(() => {
+    if (!ehObjeto(args) || !ehTexto(args.apelido) || !APELIDO_RE.test(args.apelido))
+      return falha('apelido inválido')
+    return comTrava(args.home, args.apelido, () => criarInterno(args), args.esperaMs)
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Alterações de uma task (todas dentro da trava)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Lê, deixa `mudar` alterar a cópia (devolvendo `{erro}` para recusar) e grava com `mudouEm` novo. Tudo dentro da trava do projeto. */
+function alterar({ home, apelido, id, esperaMs, agora }, mudar) {
+  if (!ehTexto(apelido) || !APELIDO_RE.test(apelido))
+    return falha(`apelido inválido: ${JSON.stringify(apelido)}`)
+  return comTrava(
+    home,
+    apelido,
+    () => {
+      const r = lerTaskInterno(home, apelido, id)
+      if (!r.ok) return r
+      const task = structuredClone(r.task)
+      const m = mudar(task)
+      if (m?.erro) return falha(m.erro, m.extra ?? {})
+      task.mudouEm = isoDe(agora)
+      escreverAtomico(
+        join(pastaDaTask(home, apelido, id), 'task.json'),
+        `${JSON.stringify(task, null, 2)}\n`
+      )
+      if (m?.evento) registrar(home, apelido, id, m.evento.tipo, m.evento.dados, agora)
+      return { ok: true, task, ...(m?.extra ?? {}) }
+    },
+    esperaMs
+  )
+}
+
+export function comentar(args) {
+  return seguro(() => {
+    const { texto, de } = args
+    if (!AUTORES_DE_COMENTARIO.includes(de))
+      return falha(`de: tem de ser um de ${AUTORES_DE_COMENTARIO.join(', ')}`)
+    if (!ehTexto(texto) || !texto.trim()) return falha('texto: não pode ficar vazio')
+    if (texto.length > MAX_COMENTARIO)
+      return falha(`texto: passa do limite de ${MAX_COMENTARIO} caracteres (tem ${texto.length})`)
+    return alterar(args, () => ({ evento: { tipo: 'comentario', dados: { por: de, texto } } }))
+  })
+}
+
+export function mudarStatus(args) {
+  return seguro(() => {
+    const { para, motivo, perguntas } = args
+    if (!STATUS.includes(para)) return falha(`para: status desconhecido (${JSON.stringify(para)})`)
+    let motivoOk
+    if (motivo !== undefined) {
+      if (!ehTexto(motivo) || !motivo.trim()) return falha('motivo: tem de ser texto não vazio')
+      if (motivo.length > MAX_MOTIVO)
+        return falha(`motivo: passa do limite de ${MAX_MOTIVO} caracteres (tem ${motivo.length})`)
+      if (!['bloqueada', 'cancelada', 'erro'].includes(para))
+        return falha('motivo: só vale para bloqueada, cancelada ou erro')
+      motivoOk = motivo.trim()
+    }
+    let perguntasOk
+    if (para === 'espera-voce') {
+      if (!Array.isArray(perguntas) || !perguntas.length)
+        return falha('perguntas: espera-voce pede ao menos uma pergunta')
+      if (perguntas.length > MAX_PERGUNTAS)
+        return falha(`perguntas: passa do limite de ${MAX_PERGUNTAS} (tem ${perguntas.length})`)
+      for (const p of perguntas) {
+        if (!ehTexto(p) || !p.trim())
+          return falha('perguntas: cada pergunta tem de ser um texto não vazio')
+        if (p.length > MAX_PERGUNTA)
+          return falha(
+            `perguntas: cada pergunta passa do limite de ${MAX_PERGUNTA} caracteres (uma tem ${p.length})`
+          )
+      }
+      perguntasOk = perguntas.map((p) => p.trim())
+    } else if (perguntas !== undefined && !(Array.isArray(perguntas) && !perguntas.length)) {
+      return falha('perguntas: só entram com espera-voce')
+    }
+    return alterar(args, (task) => {
+      const de = task.status
+      const aceitas =
+        de === 'bloqueada'
+          ? [...(task.statusAntes ? [task.statusAntes] : []), 'cancelada']
+          : TRANSICOES[de]
+      if (!aceitas.includes(para))
+        return {
+          erro: `transição recusada: de ${de} para ${para}; de ${de} só vai para ${aceitas.join(', ') || '(nada)'}`
+        }
+      if (para === 'aberta' && !task.spec)
+        return {
+          erro: `transição recusada: ${task.id} não tem SPEC, e só a SPEC abre a task (use gravarSpec)`
+        }
+      if (para === 'bloqueada') task.statusAntes = de
+      else delete task.statusAntes
+      if (para === 'espera-voce') task.perguntas = perguntasOk
+      else delete task.perguntas
+      if (motivoOk !== undefined) task.motivo = motivoOk
+      else delete task.motivo
+      task.status = para
+      return {
+        evento: {
+          tipo: 'status',
+          dados: {
+            de,
+            para,
+            ...(motivoOk ? { motivo: motivoOk } : {}),
+            ...(perguntasOk ? { perguntas: perguntasOk.length } : {})
+          }
+        }
+      }
+    })
+  })
+}
+
+/** O leitor da SPEC vem do bundle dos agentes (que não vai para o git) só quando alguém grava SPEC: o resto do módulo não depende dele. */
+async function leitorDeSpecPadrao() {
+  try {
+    const m = await import('./agentes.bundle.mjs')
+    if (typeof m.lerSpecPronta !== 'function') throw new Error('o bundle não exporta lerSpecPronta')
+    return m.lerSpecPronta
+  } catch (err) {
+    throw new Error(
+      `não consegui carregar o leitor da SPEC (ponte/agentes.bundle.mjs): rode \`npm run build:ponte:agentes\` (${mensagem(err)})`
+    )
+  }
+}
+
+export async function gravarSpec(args) {
+  return seguroAsync(async () => {
+    const { home, apelido, por, lerSpec } = args
+    if (!AUTORES_DE_SPEC.includes(por))
+      return falha(`por: tem de ser um de ${AUTORES_DE_SPEC.join(', ')}`)
+    if (!ehTexto(args.documento) || !args.documento.trim())
+      return falha('documento: não pode ficar vazio')
+    // Quem cola o pedido inteiro traz a linha `/exec-spec <apelido>` na frente: ela é comando, não é SPEC, e o leitor não a espera.
+    const documento = args.documento.replace(/^\s*\/exec-spec[^\n]*\n/, '')
+    const leitor = lerSpec ?? (await leitorDeSpecPadrao())
+    const r = await leitor(documento)
+    // O perfil que dispensa a PO (`perfil-sem-po`) não é defeito do documento: a SPEC foi lida inteira (`spec` presente, sem `ignorados`).
+    const vale = r?.ok === true || (r?.motivo === 'perfil-sem-po' && r.spec && !r.ignorados?.length)
+    if (!vale)
+      return falha(
+        'a SPEC não vale: ' +
+          ((r?.problemas ?? []).join(' | ') || 'o leitor não reconheceu o documento'),
+        { problemas: r?.problemas ?? [] }
+      )
+    const lida = r.spec
+    const criterios = Array.isArray(lida?.entrada?.criterios) ? lida.entrada.criterios.length : 0
+    const sha256 = createHash('sha256').update(documento).digest('hex')
+    return alterar(args, (task) => {
+      if (!['nova', 'espera-voce', 'erro', 'aberta'].includes(task.status))
+        return {
+          erro: `a task ${task.id} está em ${task.status}: só nova, espera-voce, erro ou aberta recebem SPEC`
+        }
+      const de = task.status
+      escreverAtomico(
+        join(pastaDaTask(home, apelido, task.id), 'SPEC.md'),
+        documento.endsWith('\n') ? documento : `${documento}\n`
+      )
+      task.spec = {
+        em: isoDe(args.agora),
+        por,
+        tipo: lida.tipo,
+        porte: lida.porte,
+        criterios,
+        sha256
+      }
+      task.status = 'aberta'
+      delete task.perguntas
+      delete task.motivo
+      delete task.statusAntes
+      return {
+        evento: {
+          tipo: 'spec-gravada',
+          dados: { por, de, tipoDaSpec: lida.tipo, porte: lida.porte, criterios, sha256 }
+        }
+      }
+    })
+  })
+}
+
+export function ligarAtividade(args) {
+  return seguro(() => {
+    const { home, apelido, slug } = args
+    if (!ehTexto(slug) || !SLUG_RE.test(slug))
+      return falha(`slug inválido: ${JSON.stringify(slug)}`)
+    const raiz = existsSync(join(home, 'atividades', slug))
+      ? join(home, 'atividades')
+      : existsSync(join(home, 'backlog', slug))
+        ? join(home, 'backlog')
+        : null
+    if (!raiz) return falha(`a atividade ${slug} não existe em atividades nem em backlog`)
+    const a = lerAtividadeEm(raiz, slug)
+    if (!a) return falha(`não consegui ler o atividade.json de ${slug}`)
+    if (a.apelido !== apelido)
+      return falha(
+        `a atividade ${slug} é do projeto ${a.apelido ?? '(sem projeto)'}, não de ${apelido}`
+      )
+    return alterar(args, (task) => {
+      if (task.atividades.includes(slug))
+        return { erro: `a task ${task.id} já está ligada à atividade ${slug}` }
+      task.atividades.push(slug)
+      return { evento: { tipo: 'atividade-ligada', dados: { slug } } }
+    })
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// reconciliar
+// ---------------------------------------------------------------------------------------------------------------------
+
+function gravarStatusFinal(home, apelido, task, tipoDoEvento, dados, agora) {
+  const antes = task.status
+  task.status = 'finalizada'
+  delete task.perguntas
+  delete task.motivo
+  delete task.statusAntes
+  task.mudouEm = isoDe(agora)
+  escreverAtomico(
+    join(pastaDaTask(home, apelido, task.id), 'task.json'),
+    `${JSON.stringify(task, null, 2)}\n`
+  )
+  registrar(home, apelido, task.id, tipoDoEvento, { de: antes, ...dados }, agora)
+}
+
+function reconciliarInterno({ home, apelido, agora }) {
+  const l = listarInterno(home, apelido)
+  if (!l.ok) return l
+  const contexto = contextoDasAtividades(home, apelido)
+  const mudou = []
+  // 1) a atividade que fechou como concluída finaliza a task (o status gravado ficou para trás)
+  for (const t of l.tasks) {
+    if (t.status !== 'finalizada' && statusAtual(t, { home, contexto }) === 'finalizada') {
+      gravarStatusFinal(
+        home,
+        apelido,
+        t,
+        'finalizada-pela-atividade',
+        { slug: t.atividades[t.atividades.length - 1] },
+        agora
+      )
+      mudou.push(t.id)
+    }
+  }
+  // 2) o pai fecha quando as filhas fecham (com o passo 1 já aplicado, na memória): todas finalizadas/canceladas e ao menos uma finalizada
+  for (const pai of l.tasks) {
+    if (ehFilha(pai.id) || pai.status === 'finalizada' || pai.status === 'cancelada') continue
+    const filhas = l.tasks.filter((f) => f.pai === pai.id)
+    if (
+      !filhas.length ||
+      !filhas.every((f) => f.status === 'finalizada' || f.status === 'cancelada') ||
+      !filhas.some((f) => f.status === 'finalizada')
+    )
+      continue
+    gravarStatusFinal(
+      home,
+      apelido,
+      pai,
+      'finalizada-pelas-filhas',
+      { filhas: filhas.map((f) => f.id) },
+      agora
+    )
+    mudou.push(pai.id)
+  }
+  return { ok: true, mudou }
+}
+
+export function reconciliar(args) {
+  return seguro(() => {
+    if (!ehObjeto(args) || !ehTexto(args.apelido) || !APELIDO_RE.test(args.apelido))
+      return falha('apelido inválido')
+    return comTrava(args.home, args.apelido, () => reconciliarInterno(args), args.esperaMs)
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// sincronizarAzure
+// ---------------------------------------------------------------------------------------------------------------------
+
+export function sincronizarAzure(args) {
+  return seguro(() => {
+    const { home, apelido, cards, agora } = args
+    if (!ehTexto(apelido) || !APELIDO_RE.test(apelido)) return falha('apelido inválido')
+    if (!Array.isArray(cards)) return falha('cards: tem de ser uma lista')
+    // Valida a lista inteira antes de gravar: um card torto no meio não pode deixar metade da sincronização feita.
+    const limpos = []
+    for (const [i, c] of cards.entries()) {
+      if (!ehObjeto(c) || !ehIdDeCard(c.id))
+        return falha(`cards[${i}].id: tem de ser o número do card (3 a 9 dígitos)`)
+      if (!ehTexto(c.titulo) || !c.titulo.trim())
+        return falha(`cards[${i}].titulo: não pode ficar vazio`)
+      if (c.pai !== undefined && c.pai !== null && !ehIdDeCard(c.pai))
+        return falha(`cards[${i}].pai: tem de ser o número do card pai`)
+      limpos.push({
+        id: c.id,
+        titulo: cortarLinha(c.titulo, MAX_TITULO),
+        ...(ehTexto(c.estado) && c.estado.trim() ? { estado: cortarLinha(c.estado, 100) } : {}),
+        ...(c.pai ? { pai: c.pai } : {})
+      })
+    }
+    return comTrava(
+      home,
+      apelido,
+      () => {
+        const criadas = []
+        const atualizadas = []
+        for (const c of limpos) {
+          const id = String(c.id)
+          if (!temRegistro(home, apelido, id)) {
+            // O `pai` do Azure é só informação: a task do card nasce solta (filha é decisão do dono, e a filha é `<pai>.<n>`, não o número do card).
+            const r = criarInterno({
+              home,
+              apelido,
+              titulo: c.titulo,
+              origem: { tipo: 'azure', ref: id },
+              azure: c,
+              agora
+            })
+            if (!r.ok) return r
+            criadas.push(id)
+            continue
+          }
+          const r = lerTaskInterno(home, apelido, id)
+          if (!r.ok) return r
+          const task = r.task
+          const antes = task.azure ?? {}
+          const novo = { ...antes, id: c.id }
+          if (c.titulo !== undefined) novo.titulo = c.titulo
+          if (c.estado !== undefined) novo.estado = c.estado
+          if (c.pai !== undefined) novo.pai = c.pai
+          // Só grava se algo além do `lidoEm` mudou: a segunda sincronização igual não pode mexer em `mudouEm` nem no disco.
+          if (task.azure && ['id', 'titulo', 'estado', 'pai'].every((k) => antes[k] === novo[k]))
+            continue
+          novo.lidoEm = isoDe(agora)
+          task.azure = novo
+          task.mudouEm = isoDe(agora)
+          escreverAtomico(
+            join(pastaDaTask(home, apelido, id), 'task.json'),
+            `${JSON.stringify(task, null, 2)}\n`
+          )
+          registrar(
+            home,
+            apelido,
+            id,
+            'azure-atualizada',
+            {
+              ...(c.estado !== undefined && c.estado !== antes.estado ? { estado: c.estado } : {})
+            },
+            agora
+          )
+          atualizadas.push(id)
+        }
+        return { ok: true, criadas, atualizadas }
+      },
+      args.esperaMs
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Índices
+// ---------------------------------------------------------------------------------------------------------------------
+
+const dia = (iso) => String(iso).slice(0, 10)
+
+function textoDoTaskMd({ home, apelido, nome, tasks, exibido }) {
+  const urg = (t) => URGENCIA[exibido.get(t.id)] ?? SEM_URGENCIA
+  const filhasDe = (id) => tasks.filter((t) => t.pai === id)
+  const porUrgencia = (a, b) => urg(a) - urg(b) || compararIds(a.id, b.id)
+  const sufixos = (t) => {
+    const e = exibido.get(t.id)
+    let s = ''
+    if (t.azure?.estado) s += ` (Azure: ${t.azure.estado})`
+    const slug = t.atividades[t.atividades.length - 1]
+    if (slug && (e === 'executando' || e === 'espera-voce')) s += ` · atividade ${slug}`
+    if (t.perguntas?.length)
+      s += ` · ${t.perguntas.length} ${t.perguntas.length === 1 ? 'pergunta' : 'perguntas'}`
+    if ((e === 'bloqueada' || e === 'erro') && t.motivo) s += ` · ${t.motivo}`
+    return s
+  }
+  const topo = tasks
+    .filter(
+      (t) => !ehFilha(t.id) && !['pendencia', 'finalizada', 'cancelada'].includes(exibido.get(t.id))
+    )
+    .map((t) => ({ t, filhas: filhasDe(t.id) }))
+    .map((x) => ({ ...x, u: Math.min(urg(x.t), ...x.filhas.map(urg)) }))
+    .sort((a, b) => a.u - b.u || compararIds(a.t.id, b.t.id))
+  const linhas = []
+  for (const { t, filhas } of topo) {
+    if (!filhas.length) {
+      linhas.push(`- ${t.id} [${ROTULO[exibido.get(t.id)]}] ${t.titulo}${sufixos(t)}`)
+      continue
+    }
+    // As canceladas não contam no "N de M": cancelar uma filha não pode deixar o pai preso em "2 de 6" para sempre.
+    const validas = filhas.filter((f) => exibido.get(f.id) !== 'cancelada')
+    const feitas = validas.filter((f) => exibido.get(f.id) === 'finalizada')
+    linhas.push(
+      `- ${t.id} [pai · ${feitas.length} de ${validas.length} finalizadas] ${t.titulo}${sufixos(t)}`
+    )
+    for (const f of filhas
+      .filter((x) => !['finalizada', 'cancelada'].includes(exibido.get(x.id)))
+      .sort(porUrgencia))
+      linhas.push(`  - ${f.id} [${ROTULO[exibido.get(f.id)]}] ${f.titulo}${sufixos(f)}`)
+    if (feitas.length) linhas.push(`  - finalizadas: ${feitas.map((f) => f.id).join(', ')}`)
+  }
+  return [
+    `# Tasks — ${nome}`,
+    '',
+    `Índice escrito pela plataforma a partir de \`${join(home, 'tasks', apelido)}/\`. Não edite: ele é refeito a cada mudança. O pedido, a SPEC e os comentários de cada task estão em \`${join(home, 'tasks', apelido)}/<id>/\`.`,
+    '',
+    'Status: nova (sem SPEC) · aberta (SPEC pronta, falta entregar) · executando · espera você · bloqueada · erro.',
+    '',
+    ...(linhas.length ? linhas : ['Nenhuma task aberta.']),
+    ''
+  ].join('\n')
+}
+
+function textoDoPendenciaMd({ home, apelido, nome, tasks, exibido }) {
+  const linhas = tasks
+    .filter((t) => exibido.get(t.id) === 'pendencia')
+    .map((t) => `- ${t.id} (${t.origem?.nota ?? dia(t.criadaEm)}) ${t.titulo}`)
+  return [
+    `# Pendências — ${nome}`,
+    '',
+    `Achados ainda sem decisão do Jean. Índice escrito pela plataforma; não edite. Priorizada, a pendência vira task nova, com o mesmo número. O texto inteiro de cada uma está em \`${join(home, 'tasks', apelido)}/<id>/task.json\`.`,
+    '',
+    ...(linhas.length ? linhas : ['Nenhuma pendência.']),
+    ''
+  ].join('\n')
+}
+
+function textoDoFeitasMd({ nome, tasks, exibido, antigas }) {
+  const linhas = tasks
+    .filter((t) => ['finalizada', 'cancelada'].includes(exibido.get(t.id)))
+    .sort((a, b) =>
+      a.mudouEm < b.mudouEm ? 1 : a.mudouEm > b.mudouEm ? -1 : compararIds(a.id, b.id)
+    )
+    .map((t) => {
+      const slug = t.atividades[t.atividades.length - 1]
+      return `- ${dia(t.mudouEm)} · ${t.id} · ${exibido.get(t.id)} · ${t.titulo}${slug ? ` · ${slug}` : ''}`
+    })
+  const partes = [
+    `# Feitas — ${nome}`,
+    '',
+    'Tasks finalizadas e canceladas, a mais recente primeiro. Índice escrito pela plataforma; não edite. Este arquivo não é carregado na conversa.',
+    ''
+  ]
+  if (linhas.length) partes.push(...linhas, '')
+  if (antigas !== null) partes.push('## Antes das tasks', '', antigas.replace(/\s+$/, ''), '')
+  return partes.join('\n')
+}
+
+function reindexarInterno({ home, apelido, agora }) {
+  const projeto = lerProjeto(home, apelido)
+  if (!projeto)
+    return falha(`o projeto ${apelido} não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
+  const rc = reconciliarInterno({ home, apelido, agora })
+  if (!rc.ok) return rc
+  const l = listarInterno(home, apelido)
+  if (!l.ok) return l
+  const contexto = contextoDasAtividades(home, apelido)
+  const exibido = new Map(l.tasks.map((t) => [t.id, statusAtual(t, { home, contexto })]))
+  const arqAntigas = join(pastaDoProjeto(home, apelido), '.feitas-antigas.md')
+  const antigas = existsSync(arqAntigas) ? readFileSync(arqAntigas, 'utf8') : null
+  const base = { home, apelido, nome: projeto.nome, tasks: l.tasks, exibido, antigas }
+  const pasta = pastaDaMemoria(home, projeto.pasta)
+  mkdirSync(pasta, { recursive: true })
+  const arquivos = []
+  for (const [nomeDoArquivo, texto] of [
+    ['task.md', textoDoTaskMd(base)],
+    ['pendencia.md', textoDoPendenciaMd(base)],
+    ['feitas.md', textoDoFeitasMd(base)]
+  ]) {
+    const caminho = join(pasta, nomeDoArquivo)
+    // Só reescreve quando o texto mudou: o histórico em git da memória e o mtime não ganham ruído à toa.
+    if (existsSync(caminho) && readFileSync(caminho, 'utf8') === texto) continue
+    escreverAtomico(caminho, texto)
+    arquivos.push(nomeDoArquivo)
+  }
+  return { ok: true, arquivos, tasks: l.tasks.length }
+}
+
+export function reindexar(args) {
+  return seguro(() => {
+    if (!ehObjeto(args) || !ehTexto(args.apelido) || !APELIDO_RE.test(args.apelido))
+      return falha('apelido inválido')
+    return comTrava(args.home, args.apelido, () => reindexarInterno(args), args.esperaMs)
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Migrações (rodam uma vez por projeto; por padrão só dizem o que fariam)
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * `- P5 (nota) texto`. No arquivo real da REIN (21/11/2026) o chat também repetia o número a cada atualização de uma pendência que já existia e
+ * juntava duas numa linha (`- P4/P20 (21/11) Cobertas pela atividade…`): das 35 linhas, 10 eram assim. Por isso o grupo aceita vários ids.
+ */
+const ITEM_DE_PENDENCIA =
+  /^- (P[1-9]\d{0,4}(?:\/P[1-9]\d{0,4})*)(?![\w/])\s*(?:\(([^)]*)\))?\s*(.+)$/
+/** O marcador que o `reindexar` escreve: arquivo com ele é índice da plataforma, não texto escrito à mão (a segunda migração não pode se barrar no que ela mesma gerou). */
+const MARCA_DO_INDICE = 'Índice escrito pela plataforma'
+
+const linhasDeItem = (texto) =>
+  String(texto)
+    .split(/\r?\n/)
+    .filter((l) => l.startsWith('- '))
+const lerOuVazio = (caminho) => {
+  try {
+    return readFileSync(caminho, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/** Para a migração não repetir comentário quando roda de novo depois de uma rodada interrompida. */
+function jaTemComentario(home, apelido, id, texto) {
+  return lerOuVazio(join(pastaDaTask(home, apelido, id), 'eventos.jsonl'))
+    .split('\n')
+    .some((l) => {
+      try {
+        const e = JSON.parse(l)
+        return e.tipo === 'comentario' && e.texto === texto
+      } catch {
+        return false
+      }
+    })
+}
+
+/** Há pendência numerada escrita à mão na memória (o `pendencia.md` ainda não é o índice da plataforma)? */
+const temPendenciaEscritaAMao = (texto) =>
+  !texto.includes(MARCA_DO_INDICE) && linhasDeItem(texto).some((l) => ITEM_DE_PENDENCIA.test(l))
+
+/** Até 110 caracteres, no limite de uma palavra, com `…` se cortou. */
+function tituloDaPendencia(texto) {
+  const t = texto.replace(/\s+/g, ' ').trim()
+  if (t.length <= 110) return t
+  let corte = t.slice(0, 110)
+  if (t[110] !== ' ') {
+    const i = corte.lastIndexOf(' ')
+    if (i > 0) corte = corte.slice(0, i)
+  }
+  return `${corte.replace(/[\s,;:]+$/, '')}…`
+}
+
+const carimbo = (agora) => isoDe(agora).replace(/[-:]/g, '').replace('T', '-').slice(0, 15)
+
+export function migrarPendencias(args) {
+  return seguro(() => {
+    const { home, apelido, aplicar = false, forcar = false, agora } = args
+    if (!ehTexto(apelido) || !APELIDO_RE.test(apelido)) return falha('apelido inválido')
+    const projeto = lerProjeto(home, apelido)
+    if (!projeto)
+      return falha(`o projeto ${apelido} não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
+    const pasta = pastaDaMemoria(home, projeto.pasta)
+    const textos = Object.fromEntries(
+      ['task.md', 'pendencia.md', 'feitas.md'].map((n) => [n, lerOuVazio(join(pasta, n))])
+    )
+    // Já migrado: o `pendencia.md` é o índice que o `reindexar` escreve. Ler as linhas dele como itens faria o título cortado passar por pedido.
+    if (textos['pendencia.md'].includes(MARCA_DO_INDICE)) {
+      return {
+        ok: true,
+        jaMigrado: true,
+        ...(aplicar ? { criadas: [] } : { criaria: [] }),
+        jaExistiam: [],
+        atualizacoes: [],
+        conflitos: [],
+        naoReconhecidas: [],
+        tarefasEscritasAMao: []
+      }
+    }
+    const itens = []
+    const naoReconhecidas = []
+    const resto = []
+    const definidos = new Set()
+    // 1ª passada: a primeira linha de cada número sozinho DEFINE a pendência. Nota maior que o limite não se corta em silêncio: a linha fica de fora.
+    for (const linha of linhasDeItem(textos['pendencia.md'])) {
+      const m = ITEM_DE_PENDENCIA.exec(linha)
+      if (!m) {
+        naoReconhecidas.push(linha)
+        continue
+      }
+      const ids = m[1].split('/')
+      if (ids.length > 1 || definidos.has(ids[0])) {
+        resto.push({ linha, ids })
+        continue
+      }
+      const nota = m[2]?.trim()
+      if (nota && nota.length > MAX_NOTA) {
+        naoReconhecidas.push(linha)
+        continue
+      }
+      const texto = m[3].trim()
+      if (texto.length > MAX_PEDIDO)
+        return falha(
+          `a pendência ${ids[0]} tem ${texto.length} caracteres e o limite do pedido é ${MAX_PEDIDO}: encurte a linha antes de migrar`
+        )
+      definidos.add(ids[0])
+      itens.push({ id: ids[0], nota: nota || undefined, texto, titulo: tituloDaPendencia(texto) })
+    }
+    // 2ª passada: número repetido, ou vários numa linha, é ATUALIZAÇÃO de pendência que já existe e vira comentário nela (nada se perde, e a
+    // pendência não nasce duas vezes). Linha que cita número que nunca foi definido não tem dona: fica como não reconhecida.
+    const atualizacoes = []
+    for (const { linha, ids } of resto) {
+      const texto = linha.slice(2).trim()
+      if (!ids.every((id) => definidos.has(id)) || texto.length > MAX_COMENTARIO) {
+        naoReconhecidas.push(linha)
+        continue
+      }
+      for (const id of new Set(ids)) atualizacoes.push({ id, texto })
+    }
+    const tarefasEscritasAMao = textos['task.md'].includes(MARCA_DO_INDICE)
+      ? []
+      : linhasDeItem(textos['task.md'])
+    const existentes = new Set(
+      idsEmDisco(home, apelido).filter((id) => temRegistro(home, apelido, id))
+    )
+    const jaExistiam = []
+    const conflitos = []
+    const criar = []
+    for (const i of itens) {
+      if (!existentes.has(i.id)) {
+        criar.push(i)
+        continue
+      }
+      // O número já está em disco. Se é esta mesma pendência (rodada anterior interrompida), pula; se é outra coisa (uma pendência que a
+      // adoção de atividades numerou antes da migração), pular perderia a pendência escrita à mão: é conflito e barra.
+      const r = lerTaskInterno(home, apelido, i.id)
+      if (r.ok && r.task.pedido === i.texto) jaExistiam.push(i.id)
+      else conflitos.push(i.id)
+    }
+    if (!aplicar)
+      return {
+        ok: true,
+        criaria: criar.map((i) => ({ id: i.id, titulo: i.titulo })),
+        jaExistiam,
+        atualizacoes,
+        conflitos,
+        naoReconhecidas,
+        tarefasEscritasAMao
+      }
+    if (conflitos.length) {
+      return falha(
+        `os números ${conflitos.join(', ')} já são de outra task deste projeto: a migração das pendências tem de rodar antes de qualquer outra criação de pendência (antes de adotar-atividades, por exemplo)`,
+        { conflitos }
+      )
+    }
+    if ((naoReconhecidas.length || tarefasEscritasAMao.length) && !forcar) {
+      return falha(
+        'há linhas que a migração não reconhece ou tarefas escritas à mão em task.md: nada pode se perder em silêncio. Confira e rode de novo com forcar',
+        { naoReconhecidas, tarefasEscritasAMao }
+      )
+    }
+    return comTrava(
+      home,
+      apelido,
+      () => {
+        // A cópia ANTES de mexer: os três arquivos como estavam, para o Jean desfazer.
+        const antes = join(pastaDoProjeto(home, apelido), '.antes', carimbo(agora))
+        mkdirSync(antes, { recursive: true })
+        for (const n of ['task.md', 'pendencia.md', 'feitas.md'])
+          if (existsSync(join(pasta, n))) copyFileSync(join(pasta, n), join(antes, n))
+        const criadas = []
+        for (const i of criar) {
+          const r = criarInterno({
+            home,
+            apelido,
+            titulo: i.titulo,
+            pedido: i.texto,
+            origem: { tipo: 'pendencia', ...(i.nota ? { nota: i.nota } : {}) },
+            pendencia: true,
+            idDado: i.id,
+            agora
+          })
+          if (!r.ok) return falha(`não consegui criar ${i.id}: ${r.erro}`, { criadas })
+          criadas.push(i.id)
+        }
+        let comentarios = 0
+        for (const u of atualizacoes) {
+          if (jaTemComentario(home, apelido, u.id, u.texto)) continue
+          registrar(
+            home,
+            apelido,
+            u.id,
+            'comentario',
+            { por: 'chat', texto: u.texto, fonte: 'pendencia.md de antes das tasks' },
+            agora
+          )
+          comentarios++
+        }
+        // O que o `feitas.md` tinha (histórico de antes das tasks) vai para um arquivo à parte, que o índice novo reproduz; só na primeira vez.
+        const arqAntigas = join(pastaDoProjeto(home, apelido), '.feitas-antigas.md')
+        const antigas = textos['feitas.md'].includes(MARCA_DO_INDICE)
+          ? []
+          : linhasDeItem(textos['feitas.md'])
+        if (!existsSync(arqAntigas) && antigas.length)
+          escreverAtomico(arqAntigas, `${antigas.join('\n')}\n`)
+        const r = reindexarInterno({ home, apelido, agora })
+        if (!r.ok) return r
+        return {
+          ok: true,
+          criadas,
+          jaExistiam,
+          comentarios,
+          copiaEm: antes,
+          naoReconhecidas,
+          tarefasEscritasAMao,
+          arquivos: r.arquivos,
+          tasks: r.tasks
+        }
+      },
+      args.esperaMs
+    )
+  })
+}
+
+/** As atividades do projeto, vivas e fechadas, na ordem de criação: `[{ slug, local, a }]`. */
+function atividadesDoProjeto(home, apelido) {
+  const r = []
+  for (const local of ['atividades', 'backlog']) {
+    let slugs = []
+    try {
+      slugs = readdirSync(join(home, local))
+    } catch {
+      continue
+    }
+    for (const slug of slugs.sort()) {
+      if (!SLUG_RE.test(slug)) continue
+      const a = lerAtividadeEm(join(home, local), slug)
+      if (a && a.apelido === apelido) r.push({ slug, local, a })
+    }
+  }
+  return r.sort((x, y) => String(x.a.criadaEm ?? '').localeCompare(String(y.a.criadaEm ?? '')))
+}
+
+export function adotarAtividades(args) {
+  return seguro(() => {
+    const { home, apelido, aplicar = false, agora } = args
+    if (!ehTexto(apelido) || !APELIDO_RE.test(apelido)) return falha('apelido inválido')
+    const planejar = (tasks) => {
+      const ligadas = new Set(tasks.flatMap((t) => t.atividades))
+      return atividadesDoProjeto(home, apelido)
+        .filter(({ slug, a }) => !a.teste && a.respondida !== true && !ligadas.has(slug))
+        .map(({ slug, local, a }) => {
+          // A atividade só REGISTRADA (a Arquiteta anotou para depois; nada rodou) é sobra sem decisão do dono: entra como PENDÊNCIA (`P<n>`), não
+          // como task nova. Na REIN eram 55 em 21/11/2026; como task nova, cada uma pediria uma SPEC à PO sem ninguém ter priorizado. Só a que
+          // está correndo de verdade (pasta viva em estado ativo) nasce `nova`, e o status exibido dela vem da atividade.
+          const correndo = local === 'atividades' && ESTADOS_ATIVOS.includes(a.estado)
+          const status =
+            a.estado === 'concluida'
+              ? 'finalizada'
+              : a.estado === 'cancelada'
+                ? 'cancelada'
+                : correndo
+                  ? 'nova'
+                  : 'pendencia'
+          const criadaEm =
+            ehTexto(a.criadaEm) && !Number.isNaN(Date.parse(a.criadaEm)) ? a.criadaEm : isoDe(agora)
+          const fim =
+            status === 'finalizada' &&
+            ehTexto(a.concluidaEm) &&
+            !Number.isNaN(Date.parse(a.concluidaEm))
+              ? a.concluidaEm
+              : criadaEm
+          // O objetivo da atividade é o que sobra dela para quem perguntar "já temos algo sobre isso?"; maior que o limite do pedido, fica de fora (a pasta continua lá).
+          const pedido =
+            ehTexto(a.objetivo) && a.objetivo.trim() && a.objetivo.length <= MAX_PEDIDO
+              ? a.objetivo
+              : undefined
+          return {
+            slug,
+            titulo: cortarLinha(ehTexto(a.titulo) && a.titulo.trim() ? a.titulo : slug, MAX_TITULO),
+            status,
+            criadaEm,
+            mudouEm: fim,
+            ...(pedido ? { pedido } : {})
+          }
+        })
+    }
+    const projeto = lerProjeto(home, apelido)
+    if (!projeto)
+      return falha(`o projeto ${apelido} não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
+    // A ORDEM das duas migrações importa. A adoção numera pendências novas (P1, P2…); rodando antes da migração das pendências escritas à mão,
+    // tomaria os números delas (no ensaio com os dados da REIN, as 55 registradas viraram P1 a P55 por cima das P1 a P25 do chat).
+    const faltaMigrar = temPendenciaEscritaAMao(
+      lerOuVazio(join(pastaDaMemoria(home, projeto.pasta), 'pendencia.md'))
+    )
+    const aviso =
+      'há pendências numeradas escritas à mão em pendencia.md: rode migrar-pendencias --aplicar ANTES, ou a adoção toma os números delas'
+    const l = listarInterno(home, apelido)
+    if (!l.ok) return l
+    if (!aplicar) {
+      const p = planejar(l.tasks)
+      return {
+        ok: true,
+        adotaria: p.length,
+        primeiras: p.slice(0, 20).map(({ slug, titulo, status }) => ({ slug, titulo, status })),
+        ...(faltaMigrar ? { aviso } : {})
+      }
+    }
+    if (faltaMigrar) return falha(aviso)
+    return comTrava(
+      home,
+      apelido,
+      () => {
+        // Relê sob a trava: o plano de cima pode ter ficado velho se outro processo ligou atividades nesse meio-tempo.
+        const l2 = listarInterno(home, apelido)
+        if (!l2.ok) return l2
+        const adotadas = []
+        for (const p of planejar(l2.tasks)) {
+          const r = criarInterno(
+            {
+              home,
+              apelido,
+              titulo: p.titulo,
+              ...(p.pedido ? { pedido: p.pedido } : {}),
+              origem: { tipo: 'atividade', ref: p.slug },
+              ...(p.status === 'pendencia' ? { pendencia: true } : { status: p.status }),
+              agora
+            },
+            { atividades: [p.slug], criadaEm: p.criadaEm, mudouEm: p.mudouEm }
+          )
+          if (!r.ok) return falha(`não consegui adotar ${p.slug}: ${r.erro}`, { adotadas })
+          adotadas.push({ id: r.task.id, slug: p.slug })
+        }
+        const r = reindexarInterno({ home, apelido, agora })
+        if (!r.ok) return { ...r, adotadas }
+        return { ok: true, adotadas, arquivos: r.arquivos, tasks: r.tasks }
+      },
+      args.esperaMs
+    )
+  })
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// CLI: `node ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] ...`
+// ---------------------------------------------------------------------------------------------------------------------
+
+const USO = `uso: node ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] ...
+  criar --titulo T [--pedido P | --pedido-arquivo A] --origem tipo[:ref] [--pai ID] [--azure N] [--pendencia]
+  listar [--status S]           ver --id ID
+  comentar --id ID --de jean|chat|po|arquiteta (--texto T | --texto-arquivo A)
+  status --id ID --para S [--motivo M] [--pergunta P ...]
+  spec --id ID --arquivo A --por po|jean|chat
+  ligar --id ID --atividade SLUG
+  azure --arquivo cards.json    reindexar
+  migrar-pendencias [--aplicar] [--forcar]    adotar-atividades [--aplicar]`
+
+const BOOLEANAS = new Set(['pendencia', 'aplicar', 'forcar'])
+
+function lerArgumentos(argv) {
+  const o = { _: [], pergunta: [] }
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (!a.startsWith('--')) {
+      o._.push(a)
+      continue
+    }
+    const nome = a.slice(2)
+    if (BOOLEANAS.has(nome)) o[nome] = true
+    else if (nome === 'pergunta') o.pergunta.push(argv[++i] ?? '')
+    else o[nome] = argv[++i]
+  }
+  return o
+}
+
+const lerArquivoDoCli = (caminho) => readFileSync(caminho, 'utf8')
+
+async function executarComando(argv) {
+  const o = lerArgumentos(argv)
+  const comando = o._[0]
+  const home = o.home ?? homedir()
+  const apelido = o.projeto
+  const base = { home, apelido }
+  const preciso = (...nomes) => nomes.find((n) => o[n] === undefined)
+  const faltou = (n) => falha(`falta --${n}`)
+  switch (comando) {
+    case 'criar': {
+      if (!o.titulo) return faltou('titulo')
+      if (!o.origem) return faltou('origem')
+      const [tipo, ...resto] = o.origem.split(':')
+      const pedido = o['pedido-arquivo'] ? lerArquivoDoCli(o['pedido-arquivo']) : o.pedido
+      return criarTask({
+        ...base,
+        titulo: o.titulo,
+        ...(pedido !== undefined ? { pedido } : {}),
+        origem: { tipo, ...(resto.length ? { ref: resto.join(':') } : {}) },
+        ...(o.pai ? { pai: o.pai } : {}),
+        ...(o.azure ? { azure: Number(o.azure) } : {}),
+        ...(o.pendencia ? { pendencia: true } : {})
+      })
+    }
+    case 'listar': {
+      const r = listarTasks(base)
+      if (!r.ok) return r
+      const contexto = contextoDasAtividades(home, apelido)
+      const tasks = r.tasks
+        .map((t) => ({ ...t, statusAtual: statusAtual(t, { home, contexto }) }))
+        .filter((t) => !o.status || t.statusAtual === o.status)
+      return { ok: true, tasks }
+    }
+    case 'ver': {
+      if (!o.id) return faltou('id')
+      const r = lerTask({ ...base, id: o.id })
+      return r.ok
+        ? { ok: true, task: { ...r.task, statusAtual: statusAtual(r.task, { home }) } }
+        : r
+    }
+    case 'comentar': {
+      if (preciso('id', 'de')) return faltou(preciso('id', 'de'))
+      const texto = o['texto-arquivo'] ? lerArquivoDoCli(o['texto-arquivo']) : o.texto
+      return comentar({ ...base, id: o.id, de: o.de, texto })
+    }
+    case 'status':
+      if (preciso('id', 'para')) return faltou(preciso('id', 'para'))
+      return mudarStatus({
+        ...base,
+        id: o.id,
+        para: o.para,
+        ...(o.motivo !== undefined ? { motivo: o.motivo } : {}),
+        ...(o.pergunta.length ? { perguntas: o.pergunta } : {})
+      })
+    case 'spec':
+      if (preciso('id', 'arquivo', 'por')) return faltou(preciso('id', 'arquivo', 'por'))
+      return gravarSpec({ ...base, id: o.id, documento: lerArquivoDoCli(o.arquivo), por: o.por })
+    case 'ligar':
+      if (preciso('id', 'atividade')) return faltou(preciso('id', 'atividade'))
+      return ligarAtividade({ ...base, id: o.id, slug: o.atividade })
+    case 'azure': {
+      if (!o.arquivo) return faltou('arquivo')
+      return sincronizarAzure({ ...base, cards: JSON.parse(lerArquivoDoCli(o.arquivo)) })
+    }
+    case 'reindexar':
+      return reindexar(base)
+    case 'migrar-pendencias':
+      return migrarPendencias({ ...base, aplicar: !!o.aplicar, forcar: !!o.forcar })
+    case 'adotar-atividades':
+      return adotarAtividades({ ...base, aplicar: !!o.aplicar })
+    default:
+      return null
+  }
+}
+
+async function principal() {
+  const argv = process.argv.slice(2)
+  let r
+  try {
+    r = argv.length ? (argv[0].startsWith('--') ? null : await executarComando(argv)) : null
+  } catch (err) {
+    r = falha(mensagem(err))
+  }
+  if (r === null) {
+    console.error(USO)
+    process.exit(2)
+  }
+  console.log(JSON.stringify(r))
+  process.exit(r.ok ? 0 : 1)
+}
+
+// Só roda como comando quando é o arquivo executado (importado pelos testes ou pela ponte, não faz nada).
+try {
+  if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href)
+    await principal()
+} catch {
+  // sem argv[1] (REPL) ou caminho inexistente: é importação
+}
