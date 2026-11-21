@@ -78,6 +78,25 @@ const CASOS = [
   cru('1a', 'md5sum /etc/passwd', BARRA),
   cru('1a', 'sha256sum app/x.php', PASSA),
 
+  // ---- 1a2 (21/11): awk de leitura no cru (o auditor de formato da ARMADILHAS.md); o que escreve ou executa segue barrado ------------------------
+  cru('1a2', `awk '/^## /{getline b; if (b !~ /^Sintoma: .*Causa: .*Como evitar: /) print NR": "$0}' docs/.IA/ARMADILHAS.md`, PASSA),
+  cru('1a2', `awk '{print $1}' app/x.php`, PASSA),
+  cru('1a2', `awk -F: '$3 > 100 {print $1}' app/x.php`, PASSA),
+  cru('1a2', `awk -v n=3 'NR > n {print ($1 > 5)}' app/x.php`, PASSA),
+  cru('1a2', `grep -n x app/x.php | awk '{print $1}'`, PASSA),
+  cru('1a2', `awk 'BEGIN{system("touch x")}'`, BARRA),
+  cru('1a2', `awk '{print > "x.txt"}' app/x.php`, BARRA),
+  cru('1a2', `awk '{print >> "x.txt"}' app/x.php`, BARRA),
+  cru('1a2', `awk '{printf "%s\\n", $1 > "x.txt"}' app/x.php`, BARRA),
+  cru('1a2', `awk '{print $1 | "sort"}' app/x.php`, BARRA),
+  cru('1a2', `awk '{print $1 |& "cat"}' app/x.php`, BARRA),
+  cru('1a2', `awk 'BEGIN{while ((getline l < "/etc/passwd") > 0) print l}'`, BARRA),
+  cru('1a2', `awk 'BEGIN{"date" | getline d; print d}'`, BARRA),
+  cru('1a2', `awk -f prog.awk app/x.php`, BARRA),
+  cru('1a2', `awk -i inplace '{print}' app/x.php`, BARRA),
+  cru('1a2', `awk -v 'c=ls | sh' '{print}' app/x.php`, BARRA),
+  cru('1a2', `awk '{print}' /etc/passwd`, BARRA),
+
   // ---- 1b: true / false / : sem efeito, em forma exata -------------------------------------------------------------------------------------
   risco('1b', '(git diff --cached --name-only | grep -c x; true)', PASSA),
   risco('1b', 'true', PASSA),

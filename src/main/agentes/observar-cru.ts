@@ -17,8 +17,8 @@ import { classificar } from '../risco'
 /** Teto da saída crua devolvida (todos os comandos juntos), em caracteres. */
 export const TETO_DA_SAIDA_CRUA = 12_000
 
-/** Programas de leitura aceitos no cru. 16/11 (rodada 7 da REIN, achado 2): `cut`, `sort` e `uniq` entram — a contagem de ocorrências (`grep … | cut -d: -f1 | sort | uniq -c`) os usa; escrita por `-o`/`>`/`tee`/arquivo de saída do `uniq` segue barrada abaixo. O resto (find, awk, xargs, interpretadores, teste) vai pelo modo normal. */
-const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'git', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum'])
+/** Programas de leitura aceitos no cru. 16/11 (rodada 7 da REIN, achado 2): `cut`, `sort` e `uniq` entram — a contagem de ocorrências (`grep … | cut -d: -f1 | sort | uniq -c`) os usa; escrita por `-o`/`>`/`tee`/arquivo de saída do `uniq` segue barrada abaixo. 21/11: `awk` entra SÓ como leitura (ver `recusaDoAwkNoCru`). O resto (find, xargs, interpretadores, teste) vai pelo modo normal. */
+const PROGRAMAS_DO_CRU = new Set(['grep', 'egrep', 'fgrep', 'rg', 'sed', 'cat', 'head', 'tail', 'ls', 'wc', 'cut', 'sort', 'uniq', 'awk', 'git', 'md5sum', 'sha1sum', 'sha256sum', 'sha512sum'])
 
 /**
  * Subcomandos do git que só leem. `-C <pasta>`, `--no-pager` e `-P` valem antes do subcomando.
@@ -45,6 +45,62 @@ export function recusaDoGitBranchNoCru(resto: readonly string[]): string | null 
   const fora = opcoes.find((a) => !OPCAO_DE_LISTAGEM_DO_BRANCH.test(a))
   if (fora) return `git branch ${fora} não é leitura: no cru o git branch só lista (--show-current, -a, -r, -v, --list <padrão>, --contains, --merged)`
   if (outros.length && !opcoes.some((a) => BRANCH_QUE_ACEITA_ARGUMENTO.has(a))) return `git branch ${outros[0]} criaria a branch: no cru o git branch só lista (para filtrar por nome, git branch --list '${outros[0]}')`
+  return null
+}
+
+/**
+ * 21/11: o teste de uma fase de documentação era `awk '/^## /{getline b; if (b !~ /…/) print NR": "$0}' docs/.IA/ARMADILHAS.md` e o techlead
+ * levou duas recusas do cru ("awk" fora da lista) — o auditor de formato por awk é a leitura que ele mais precisa. O `risco.ts` aqui vê o
+ * comando com as aspas neutralizadas, então NÃO enxerga o programa do awk: a recusa do que escreve ou executa tem de ser feita aqui, nos
+ * argumentos já sem aspas. Barra: programa em arquivo (`-f`), `-i inplace`, extensões e opções que gravam (`-l`, `-E`, `-o`, `-p`, `-d`, `-e`),
+ * `-v` com cara de comando, e no programa `system(`, `| "cmd"`, `|&`, `| getline`, `getline <` e `print`/`printf` redirecionado (`>`, `>>`, `|`).
+ * `getline var` simples (a próxima linha da entrada) e comparação com `>` dentro de condição ou de parênteses seguem leitura.
+ */
+export function recusaDoAwkNoCru(args: readonly string[]): string | null {
+  let programa: string | null = null
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!
+    if (programa !== null) break
+    if (a === '--') {
+      programa = args[i + 1] ?? null
+      break
+    }
+    if (a === '-F') {
+      i++
+      continue
+    }
+    if (/^-F./.test(a)) continue
+    if (a === '-v' || a === '--assign' || /^-v./.test(a) || /^--assign=/.test(a)) {
+      const valor = a === '-v' || a === '--assign' ? (args[++i] ?? '') : a.replace(/^-v|^--assign=/, '')
+      if (/[|><;`]|\bsystem\b/.test(valor)) return 'awk -v com cara de comando (| > < ; crase, system): o valor monta comando'
+      continue
+    }
+    if (a === '-f' || /^--file\b/.test(a) || /^-f./.test(a)) return 'awk sem -f (programa em arquivo: não dá para ler o que ele faz)'
+    if (/^-i/.test(a) || /^--(?:in-place|include)\b/.test(a)) return 'awk sem -i/--in-place (grava no arquivo)'
+    if (a.startsWith('-') && a !== '-') return `awk sem a opção ${a} (só -F e -v no cru)`
+    programa = a
+  }
+  if (programa === null) return 'awk sem programa'
+  if (/\bsystem\s*\(/.test(programa) || /\|\s*&|\|\s*getline\b|\|\s*"/.test(programa) || /\bgetline\b[^;{}\n]*</.test(programa) || /@(?:load|include)\b/.test(programa)) return 'o programa do awk executa comando ou lê arquivo (system, | "cmd", |&, getline <): no cru o awk só lê a entrada'
+  for (const m of programa.matchAll(/\bprintf?\b/g)) {
+    let nivel = 0
+    let texto = false
+    for (let i = m.index! + m[0].length; i < programa.length; i++) {
+      const c = programa[i]!
+      if (texto) {
+        if (c === '\\') i++
+        else if (c === '"') texto = false
+        continue
+      }
+      if (c === '"') texto = true
+      else if (c === '(') nivel++
+      else if (c === ')') {
+        if (nivel === 0) break
+        nivel--
+      } else if (c === ';' || c === '}' || c === '\n') break
+      else if (nivel === 0 && (c === '>' || c === '|')) return 'o print do awk redireciona a saída (> >> |): no cru o awk só imprime na saída'
+    }
+  }
   return null
 }
 
@@ -143,6 +199,10 @@ export function motivoDeRecusaDoCru(comando: string, cwd: string, raizes: readon
       const naoOpcoes = args.filter((a) => !a.startsWith('-'))
       const script = naoOpcoes[0] ?? ''
       if (!script.split(';').every((p) => PARTE_DE_SED.test(p))) return 'o script do sed só pode ser endereço + p (ex.: \'10,40p\' ou \'/padrão/p\')'
+    }
+    if (seg.nome === 'awk') {
+      const recusa = recusaDoAwkNoCru(args)
+      if (recusa) return recusa
     }
     // `sort -o arq` / `--output` grava; `--compress-program`/`-T` executam ou escrevem fora; `uniq entrada saida` grava no 2º argumento.
     if (seg.nome === 'sort' && args.some((a) => /^--(?:output|compress-program|temporary-directory)/.test(a) || /^-[a-zA-Z]*[oT]/.test(a) && !a.startsWith('--'))) return 'sort sem -o/--output, -T nem --compress-program (gravam ou executam)'

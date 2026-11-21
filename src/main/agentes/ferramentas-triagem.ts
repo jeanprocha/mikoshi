@@ -1715,12 +1715,53 @@ export function gravarPlanoJson(
 }
 
 /**
+ * 21/11: uma fase "Podar o ARMADILHAS.md" foi recusada como "review ou conferência visual" porque a INSTRUÇÃO citava, como exemplos de itens do
+ * arquivo, a conferência visual. A fase é de review pelo que FAZ: o nome diz (checado fora daqui) ou a instrução MANDA (verbo no começo da frase ou da oração: "rode…", "depois execute…", não "como rodar…") rodar a conferência / o
+ * code review da casa. Citar a palavra num exemplo, ou numa fase de documentação, não é fase de review.
+ */
+function mandaRodarReviewOuConferenciaVisual(instrucao: string): boolean {
+  return /(?:^|[.;:\n]\s*|\b(?:e|depois|então)\s+)(?:rod(?:ar|e)|execut(?:ar|e)|fa(?:zer|ça)|realiz(?:ar|e)|pe(?:dir|ça))\s+[^.\n;]{0,30}?(?:conferir:telas|code\s+review\s+da\s+casa|confer[eê]ncia\s+visual)/i.test(instrucao)
+}
+
+const VERBO_DE_ESCRITA = /\b(?:grav(?:ar|e|ando|a)|escrev(?:er|a|endo)|cri(?:ar|e|ando)|salv(?:ar|e|ando)|produz(?:ir|a)|ger(?:ar|e|ando)|export(?:ar|e)|anex(?:ar|e)|acrescent(?:ar|e))\b/gi
+const PALAVRA_DE_LEITURA = /\b(?:l(?:er|eia|endo|ê)|consult(?:ar|e)|confer(?:ir|a)|abr(?:ir|a)|compar(?:ar|e)|basead[ao]s?\s+(?:em|no|na)|conforme|segundo|de\s+acordo\s+com|a\s+partir\s+d[oae])\b/i
+
+/**
+ * 21/11: o plano mandava "Grave a lista em /home/<x>/atividades/<slug>/podas/<repo>.md". O envelope só deixa o executor escrever, na pasta da
+ * atividade, dentro de `provas/`; deu três recusas, duas dúvidas ao techlead e uma volta, e o `simular_guarda` passou oito vezes. Só a ESCRITA
+ * conta (ler SPEC.md, PLAN.md e o caderno é livre): é escrita quando um verbo de gravar vem antes do caminho na mesma frase, sem palavra de
+ * leitura no meio ("grave X conforme /…/SPEC.md" lê), ou quando há `>`/`>>`/`tee` direto no caminho. Na dúvida, não recusa: falso positivo custa
+ * uma volta de plano em Opus. Reconhece o caminho absoluto, o `~/atividades/<slug>/…` e "pasta da atividade, em `<subpasta>/`".
+ */
+export function escritaNaPastaDaAtividadeForaDeProvas(texto: string): { citado: string; certo: string } | null {
+  const eEscrita = (indice: number): boolean => {
+    let antes = texto.slice(Math.max(0, indice - 120), indice)
+    antes = antes.slice(Math.max(antes.lastIndexOf('\n'), antes.lastIndexOf('; '), antes.search(/\.\s+(?=[^.]*$)/)) + 1)
+    if (/(?:>>?|\btee(?:\s+-a)?)\s*[`"']?$/.test(antes)) return true
+    let ultimo = -1
+    for (const v of antes.matchAll(VERBO_DE_ESCRITA)) ultimo = v.index! + v[0].length
+    return ultimo >= 0 && !PALAVRA_DE_LEITURA.test(antes.slice(ultimo))
+  }
+  for (const m of texto.matchAll(/(?:\/home\/[^/\s`'"]+|~)\/atividades\/[^/\s`'"]+\/([^\s`'")]+)/g)) {
+    const resto = m[1]!.replace(/[.,;:]+$/, '')
+    if (resto === 'provas' || resto.startsWith('provas/')) continue
+    if (!eEscrita(m.index!)) continue
+    return { citado: `\`${m[0].replace(/[.,;:]+$/, '')}\``, certo: `\`<pasta da atividade>/provas/${resto.split('/').pop()}\`` }
+  }
+  for (const m of texto.matchAll(/pasta\s+da\s+atividade[^\n]{0,40}?\b(?:em|dentro\s+de|na\s+subpasta|sob)\s+[`"']?([\w.-]+)\//gi)) {
+    if (m[1]!.toLowerCase() === 'provas' || !eEscrita(m.index!)) continue
+    return { citado: `\`${m[1]}/\` da pasta da atividade`, certo: `\`<pasta da atividade>/provas/<arquivo>\`` }
+  }
+  return null
+}
+
+/**
  * O que o plano NÃO pode conter (docs/G29-REGRAS-PARA-FERRAMENTAS.md §3 e §5): fase de "atualizar documentação", de registrar
  * no ANDAMENTO, de relatório de review em arquivo, de "code review da casa" e de conferência visual — documentar é da Arquiteta, no
  * fechamento (`documentar`, sem fase) e o review é o final, em Opus. Devolve as recusas, uma por fase.
  */
 export function problemasDoPlano(
-  fases: Array<{ nome: string; instrucao?: string; documentacao?: boolean }>
+  fases: Array<{ nome: string; instrucao?: string; documentacao?: boolean; teste?: string }>
 ): string[] {
   const problemas: string[] = []
   for (const [i, f] of fases.entries()) {
@@ -1740,7 +1781,7 @@ export function problemasDoPlano(
       problemas.push(
         `${rotulo} pede relatório de review em arquivo do repositório — o relatório é o veredito do review final (REVIEW.md, na pasta da atividade), nunca um arquivo do repositório.`
       )
-    } else if (/code\s+review\s+da\s+casa|conferir:telas/i.test(tudo)) {
+    } else if (/code\s+review\s+da\s+casa|conferir:telas/i.test(nome) || (!f.documentacao && mandaRodarReviewOuConferenciaVisual(f.instrucao ?? ''))) {
       problemas.push(
         `${rotulo} é review ou conferência visual — o review é o FINAL (revisar_mudanca, Opus) e a conferência visual (conferir:telas) só vale dentro dele; não é fase de plano.`
       )
@@ -1752,6 +1793,11 @@ export function problemasDoPlano(
         `${rotulo} é "atualizar documentação" — documentar é da arquiteta, no fechamento (\`documentar\`, sem fase — decisão 9 do G29), não fase de implementação.`
       )
     }
+    const escritaFora = escritaNaPastaDaAtividadeForaDeProvas(`${f.instrucao ?? ''}\n${f.teste ?? ''}`)
+    if (escritaFora)
+      problemas.push(
+        `${rotulo} manda gravar em ${escritaFora.citado}, na pasta da atividade fora de \`provas/\`: o envelope só deixa o executor escrever ali dentro de \`provas/\` (o resto da pasta é da plataforma). Grave em ${escritaFora.certo}.`
+      )
   }
   return problemas
 }

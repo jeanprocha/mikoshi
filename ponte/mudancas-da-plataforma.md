@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-21 13:52
+Arquiteta: o gate do plano agora recusa a fase que manda gravar na pasta da atividade fora de `provas/` (o envelope só deixa o executor escrever ali) e diz o caminho certo; ler SPEC e PLAN segue livre. A recusa "é review ou conferência visual" só pega pelo que a fase faz (o nome, ou a instrução mandando rodar), não por citar a palavra. No `observar_projeto` cru, `awk` só de leitura passa.
+
 ## 2026-11-21 13:51
 Arquiteta: quando o Jean abre com `/exec-spec` um documento no padrão, de perfil sem PO (documentação, verificação, investigação ou desenvolvimento pequeno), a plataforma já grava a SPEC dele no SPEC.md antes da sua perna, e o prompt avisa. Não regrave a SPEC: leia, faça o discovery e escreva o plano. Se algo dela impedir o plano, diga no cartão em vez de mudar o texto dele.
 
