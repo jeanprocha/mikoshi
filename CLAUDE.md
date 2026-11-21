@@ -17,7 +17,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - O prompt dos agentes mora em `ponte/metodologia.md` (a semente). O que a Arquiteta lê é o vivo `/home/jean/metodologia.md`, e o implantador atualiza os dois. As regras operacionais ficam nas descrições das ferramentas em `src/main/agentes/descricoes.ts`.
 - Mudou o que a Arquiteta vê ou pode fazer? No mesmo commit, uma entrada `## AAAA-MM-DD HH:MM` (Brasília) em `ponte/mudancas-da-plataforma.md`, escrita do ponto de vista dela, de 1 a 3 linhas e até 450 caracteres — garantido por `npm run test:contexto-arquiteta` (confere as 8 mais recentes).
 - Regra de permissão de sessão do SDK precisa valer no hook `PreToolUse` (`hookDoEnvelope`, em `ponte/ponte-trabalho.mjs`), não só no `canUseTool`: comando que o Claude Code vê como leitura (`cat`, `ls`, `Read`) nunca chega no `canUseTool`. Suítes: `npm run test:envelope`, `npm run test:permitidas`.
-- Projeto REIN só roda em modo teste (sem merge). Atividade de verdade, merge e chat de verdade só no projeto Laboratório. Nunca proponha atividade real na REIN.
+- A REIN roda atividade de verdade, com merge na `homolog`, desde 17/11. Quem abre a atividade e dá os oks (SPEC, plano, merge, conclusão) é o Jean, pela web: uma sessão daqui prepara o texto do pedido e acompanha pelo registro, sem abrir atividade nem responder cartão. Para provar a plataforma sem merge no cliente, use o modo teste (`node scripts/teste-regua.mjs`) ou o projeto Laboratório.
 - Este arquivo segue `docs/PADRAO-IA.md`: até 120 linhas, só o que o código não diz e faria um agente errar. Relatório de review nunca fica no repositório.
 
 ## Armadilhas que mais pegam
