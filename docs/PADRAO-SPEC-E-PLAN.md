@@ -4,7 +4,7 @@ Este é o formato que um SPEC e um PLAN escritos por você precisam ter para a M
 
 Os dois comandos (G.21, `docs/G21-EXEC-SPEC-E-PLAN.md`):
 
-- `/exec-spec [projeto]` + o SPEC.md (anexo `.md` pelo clipe, ou o texto colado nas linhas abaixo do comando). A Arquiteta cria a atividade com a sua SPEC como está, **não interroga nem reescreve**, faz o discovery, monta o plano e **o gate do plano continua**: você aprova o PLAN dela.
+- `/exec-spec [projeto]` + o SPEC.md (anexo `.md` pelo clipe, ou o texto colado nas linhas abaixo do comando). Com a SPEC neste padrão, dizendo tipo, porte e a prova de cada critério (§1), a plataforma abre a atividade **sem a PO** (a "SPEC de passagem", `src/main/agentes/passagem-da-spec.ts`, ligada pelo arquivo `spec-de-passagem.ligada` na pasta da ponte): em desenvolvimento médio ou grande a sua SPEC vai ao cartão do ok **como você escreveu**, sem ninguém reescrever; nos outros perfis a atividade abre direto com a Arquiteta, que faz SPEC e plano num ok só. SPEC fora do padrão não é recusada: cai na PO, com a lista do que faltou. Depois vem o discovery, o plano e **o gate do plano continua**: você aprova o PLAN dela.
 - `/exec-plan [projeto]` + o PLAN.md (que carrega a SPEC dentro). A Arquiteta cria a atividade, grava a SPEC e as fases exatamente como você escreveu, e **o gate já nasce aprovado**: ela vai direto para a execução. A partir daí a metodologia segue igual: review por fase quando pedido, review final, conclusão, backlog.
 
 Nos dois, o projeto é obrigatório. Se você não escrever o apelido, a Mikoshi usa o assunto em foco (quando é um projeto), a única atividade viva ou o único projeto remoto. Sem como inferir, ela pede.
@@ -30,19 +30,31 @@ A frase original, do seu jeito. Uma linha.
 - cada decisão que a Arquiteta não deve reabrir, com o motivo em meia frase
 
 ## Como saber que ficou certo
-- C1: quando <evento/condição>, <o que deve acontecer>
-- C2: quando <evento/condição>, <o que deve acontecer>
+- C1: quando <evento/condição>, <o que deve acontecer> (prova: tela)
+- C2: quando <evento/condição>, <o que deve acontecer> (prova: api)
+- C3: quando <evento/condição>, <o que deve acontecer> (prova: codigo)
 
-## Experiência (opcional)
-Fluxo: 1. <o que a pessoa faz> 2. <o que ela faz em seguida> 3. <o que ela vê>
-O que ela lê: "<rótulo>", "<mensagem>", "<estado vazio>"
-O que muda em cada tela: <tela> — <o que muda>
-Cenários: C1: quando <quem faz o quê>, então <o que ela vê>.
+## Experiência
+Fluxo:
+1. <o que a pessoa faz>
+2. <o que ela faz em seguida e o que vê>
+O que ela lê: "<rótulo>"; "<mensagem>"; "<estado vazio>"
+O que muda em cada tela:
+- <tela>: <o que muda>
+Cenários:
+- C1: quando <quem faz o quê>, então <o que ela vê>
+- C2: quando <quem faz o quê>, então <o que ela vê>
 
 ## Perguntas para a Arquiteta (opcional)
 - <o como que a SPEC deixa para a Arquiteta decidir, uma pergunta por linha>
 
-## Ambiente (opcional)
+## Contrato (opcional)
+muda: <sim | não>
+o que: <a rota, o campo ou o formato que outro repositório consome>
+
+## Ambiente
+tipo: <investigacao | verificacao | documentacao | desenvolvimento>
+porte: <pequeno | medio | grande>
 ambiente: <nome do ambiente da .IA, se houver>
 branch: <nome, se quiser fixar>
 ```
@@ -52,7 +64,11 @@ Regras:
 - **O título é a primeira linha `# `.** Vira o nome da atividade e o slug da pasta. Curto e concreto: "Esconder tarefas concluídas por padrão", não "Ajustes na listagem".
 - **`## Objetivo` é obrigatório** e é o que `iniciar_atividade` recebe como `objetivo`. O resto do arquivo vai inteiro para o `SPEC.md` da atividade, como você escreveu.
 - **`## Como saber que ficou certo` é obrigatório, e é uma LISTA NUMERADA de critérios testáveis** (G.28 §3 E5) — um por linha, cada um com identificador `C1`, `C2`… no início, na forma EARS simplificada **"quando X, Y deve acontecer"**: `- C1: quando o campo vier vazio, o formulário deve recusar com a mensagem "obrigatório"`. Um critério não é "o formulário valida direito" (não dá para testar); é "quando X, Y" (dá). Uma SPEC aprovada não tem pergunta em aberto: se você ainda não sabe dizer o critério em forma testável, ela não está pronta para `/exec-spec`. **Compatibilidade:** uma SPEC escrita antes desta mudança, com bullets soltos sem `Cn`, continua válida — a Mikoshi numera por posição (o primeiro bullet vira `C1`, o segundo `C2`…) — mas prefira o formato novo em toda SPEC nova.
-- **`## Experiência` é opcional** na SPEC que você traz, e é **obrigatória na que a PO da Mikoshi escreve** quando algum critério se prova por tela ou API (G.29 melhorias por agente, §1; `aprovar_spec` exige e recusa dizendo o que falta): o fluxo do usuário passo a passo (lista numerada), os textos que ele lê entre aspas (rótulos, mensagens de erro, estados vazios), o que muda em cada tela e um cenário "quando … então …" por critério de tela ou API. É o que a QA prova depois. Com ela, o critério pode ficar na língua do usuário ("quando a Maria arquiva a tarefa, ela some da lista"); o detalhe técnico (código de saída, o que foi gravado, arquivo, função) fica para o plano como prova.
+- **Todo critério termina dizendo por onde se prova: `(prova: tela)`, `(prova: api)` ou `(prova: codigo)`.** É por onde alguém que não leu o código provaria que ficou certo: `tela` é usando a tela, `api` é chamando a API, `codigo` é o que só se confere por teste, diff ou leitura do documento (fica com o review final). Critério de tela ou de API vai para a QA; critério de regressão ("continua funcionando") é sempre `codigo`, porque é da suíte. Não deixe para a plataforma deduzir: sem a marca ela decide pelo texto, e uma palavra como "lista", "campo" ou "mostra" num critério de código ou de documento derruba a passagem (medido em 21/11: 27 de 28 SPECs reais caíram na PO por isso).
+- **`## Experiência` é obrigatória quando algum critério se prova por tela ou API**, na SPEC que você traz e na que a PO da Mikoshi escreve (G.29 melhorias por agente, §1; `aprovar_spec` exige e recusa dizendo o que falta), e dispensada quando todos são `codigo`. Os quatro rótulos, com estes nomes: `Fluxo:` com pelo menos dois passos numerados, `O que ela lê:` com os textos entre aspas (rótulos, mensagens de erro, estados vazios), `O que muda em cada tela:` e `Cenários:` com um `Cn: quando <quem faz o quê>, então <o que ela vê>` para cada critério de tela ou API (com "quando" e "então"). É o que a QA prova depois. Com ela, o critério pode ficar na língua do usuário ("quando a Maria arquiva a tarefa, ela some da lista"); o detalhe técnico (código de saída, o que foi gravado, arquivo, função) fica para o plano como prova.
+- **`## Ambiente` traz `tipo` e `porte`**, uma chave por linha. São eles que decidem o caminho da atividade, e sem os dois quem escolhe é a PO, como antes. Tipo: `investigacao`, `verificacao`, `documentacao` ou `desenvolvimento` (o que muda código). Porte: `pequeno` é um ou dois arquivos sem decisão de desenho; `medio` é trabalho de verdade, de 3 a 5 fases; `grande` atravessa o sistema. Só `desenvolvimento` de porte `medio` ou `grande` tem SPEC no cartão; os outros perfis abrem direto com a Arquiteta, e para eles bastam título, objetivo, tipo e porte. `ambiente` e `branch` continuam opcionais.
+- **Tamanhos que a plataforma confere** (os mesmos de `escrever_spec`, com 10% de folga): objetivo até 800 caracteres; "O pedido" mais o contexto até 1.500; cada item de Dentro, Fora e Decisões até 400; cada critério e cada cenário até 400; no máximo 15 critérios; a Experiência inteira até 2.000. `Dentro` tem pelo menos um item.
+- **Só as seções deste padrão, com o título exato.** Além das do molde vale `## Contexto` (o que a Arquiteta precisa saber e não é pedido nem decisão). `## Contrato` é para projeto de vários repositórios: diz se a atividade muda algo que outro repositório consome. O título aceita no fim só `(opcional)` ou `(obrigatória)`; outro texto entre parênteses, um título `##` com outro nome ou texto solto fora de seção derrubam a passagem.
 - **`## Perguntas para a Arquiteta` é opcional** e é outra coisa que "Perguntas em aberto": são decisões de COMO (estrutura de dados, arquivo, função) que a SPEC deixa para a Arquiteta em vez de decidir — a PO decide o que o usuário vê e faz, nunca como o sistema guarda ou calcula. Vira `perguntasParaArquiteta` no `spec.json`.
 - Sem seção "Perguntas em aberto". Se existir, a Mikoshi recusa e diz por quê.
 - Prosa em português, direta. A Arquiteta lê isso como contrato: o que estiver em "Decisões já tomadas" ela não reabre; o que estiver em "Fora" ela não faz.
@@ -122,11 +138,55 @@ Regras (as mesmas que a Arquiteta segue no item 2 da metodologia):
 
 - SPEC: `# título` presente; `## Objetivo` com texto; `## Como saber que ficou certo` com texto, em lista — cada item numerado `C1`, `C2`… (uma SPEC anterior a este padrão, sem identificador, continua válida: os critérios saem numerados por posição); nenhuma seção de perguntas em aberto.
 - PLAN: tudo da SPEC (sob `## SPEC`); pelo menos uma fase; toda fase com os quatro campos, `atende` incluso; `instrução` até 800 caracteres e `teste` até 300 (o limite da Arquiteta, G.25 §8); `depende de` só com números de fases anteriores ou `nada`; **todo critério `Cn` da SPEC atendido por ao menos uma fase, e toda fase atendendo a pelo menos um critério** (ou `nada`, só para fase de infraestrutura); `## Teste final` e `## Critérios de aceite` preenchidos e sem marcador de indefinição. Um PLAN escrito antes desta mudança, sem `atende` em nenhuma fase, recusa com UMA nota só, pedindo o formato novo — não uma por fase.
+- SPEC de passagem (o `/exec-spec` que abre sem a PO): além do acima, `tipo` e `porte` válidos no `## Ambiente`. Em desenvolvimento médio ou grande, também: a prova de cada critério (`tela`, `api` ou `codigo`), a Experiência completa quando há critério de tela ou API, os tamanhos do §1 e nenhuma seção fora do padrão. O que não bater vai para a PO como lista, e ela corrige só o que a lista aponta.
 - Projeto conhecido (explícito ou inferido) e remoto.
 
 O que falhar vira uma nota no chat com a lista do que faltou. Nada é entregue pela metade.
 
-## 4. Exemplo curto
+## 4. Exemplos curtos
+
+Uma `SPEC.md` que abre sem a PO (desenvolvimento médio, com critério de tela, de API e de código):
+
+```md
+# Arquivar tarefa pela lista
+
+## Objetivo
+Deixar a pessoa arquivar uma tarefa direto da lista, sem abrir o detalhe, para limpar a lista em um clique. Hoje só dá para arquivar dentro do detalhe, e a lista fica cheia de tarefa encerrada.
+
+## O pedido
+"Quero arquivar a tarefa direto na lista."
+
+## Escopo
+### Dentro
+- botão "Arquivar" em cada linha da lista de tarefas
+- a rota que arquiva passa a aceitar o pedido vindo da lista
+### Fora
+- desarquivar pela lista
+
+## Decisões já tomadas
+- arquivar não pede confirmação: dá para desfazer no detalhe
+
+## Como saber que ficou certo
+- C1: quando a pessoa clica em "Arquivar" numa linha, a tarefa deve sumir da lista (prova: tela)
+- C2: quando a tarefa já está arquivada, a rota deve responder 409 sem mudar nada (prova: api)
+- C3: quando a suíte roda, os testes antigos da lista devem continuar passando (prova: codigo)
+
+## Experiência
+Fluxo:
+1. A pessoa abre a lista de tarefas.
+2. Clica em "Arquivar" na linha da tarefa.
+3. A linha some e aparece o aviso.
+O que ela lê: "Arquivar"; "Tarefa arquivada"
+O que muda em cada tela:
+- Lista de tarefas: cada linha ganha o botão "Arquivar"
+Cenários:
+- C1: quando a Maria clica em "Arquivar" na linha da tarefa, então a linha some e ela vê "Tarefa arquivada"
+- C2: quando o sistema recebe o pedido de arquivar uma tarefa já arquivada, então responde 409 e a lista não muda
+
+## Ambiente
+tipo: desenvolvimento
+porte: medio
+```
 
 Um `PLAN.md` mínimo e válido, para um projeto de linha de comando:
 
