@@ -122,6 +122,7 @@
     "test:memoria-do-projeto": "node scripts/testar-memoria-do-projeto.mjs",
     "test:tasks": "node scripts/testar-tasks.mjs",
     "test:po-das-tasks": "node scripts/testar-po-das-tasks.mjs",
+    "prova:po-das-tasks": "node scripts/prova-real-da-po.mjs",
     "test:indice": "node scripts/testar-indice.mjs",
     "test:juiz": "node scripts/testar-juiz.mjs",
     "test:sessao-por-atividade": "node scripts/testar-sessao-por-atividade.mjs",
