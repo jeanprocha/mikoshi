@@ -181,6 +181,7 @@
     "test:comandos": "node scripts/testar-comandos.mjs",
     "instalar:padrao": "node scripts/instalar-padroes.mjs",
     "test:contexto-projeto": "node scripts/testar-contexto-projeto.mjs",
+    "test:chats-codigo-antigo": "node scripts/testar-chats-com-codigo-antigo.mjs",
     "test:contexto-arquiteta": "node scripts/testar-contexto-arquiteta.mjs",
     "test:texto-vira-pergunta": "node scripts/testar-texto-vira-pergunta.mjs",
     "test:agentes-estado": "node scripts/testar-agentes-estado.mjs",

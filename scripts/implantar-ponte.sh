@@ -10,6 +10,10 @@
 # `ponte/metodologia.md` (a SEMENTE — e o VIVO `/home/jean/metodologia.md`, que é o que a Arquiteta lê: lição do g29ae, 30/10),
 # `ponte/mudancas-da-plataforma.md`, `scripts/medir-atividade.mjs` e `docs/referencias/*` (→ `referencias/`). O que NUNCA vai:
 # `LEIA-ME-MESA.md` e `persona.md` (vivos da VPS que não se tocam sem ok).
+#
+# No fim (e nos dois atalhos que saem antes) AVISA quais chats de projeto (`mikoshi-conversa@*`) rodam código anterior ao da ponte:
+# em 21/11 os quatro rodavam desde 15/11 sem duas correções já implantadas, porque Node não recarrega módulo e este script não
+# reinicia serviço. Só avisa; reiniciar é com o ok do Jean e o chat parado (`scripts/chats-com-codigo-antigo.mjs`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PONTE="${MIKOSHI_PONTE:-$HOME/mikoshi-ponte}"
@@ -49,6 +53,11 @@ if [ "$ACAO" = "implantar" ]; then
   fi
 fi
 
+# Aviso, nunca falha: o `|| true` e o próprio script (sai sempre 0) garantem que ele não derruba a implantação.
+avisar_chats_atrasados() {
+  node scripts/chats-com-codigo-antigo.mjs "$PONTE" || true
+}
+
 md5de() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
 
 # origem relativa ao repositório → destino relativo à ponte
@@ -81,10 +90,14 @@ if [ -f "$VIVO" ] && [ "$(md5de ponte/metodologia.md)" != "$(md5de "$VIVO")" ]; 
 if [ ${#MUDAM[@]} -eq 0 ] && [ $VIVO_DIFERE -eq 0 ]; then
   echo "== nada difere: a ponte viva já é o commit $COMMIT (${#LISTA[@]} arquivos conferidos)"
   [ "$ACAO" = "implantar" ] && echo "$COMMIT" > "$PONTE/COMMIT"
+  avisar_chats_atrasados
   exit 0
 fi
 echo "== ${#MUDAM[@]} arquivo(s) diferem do vivo (commit do clone: $COMMIT)"
-[ "$ACAO" = "conferir" ] && exit 0
+if [ "$ACAO" = "conferir" ]; then
+  avisar_chats_atrasados
+  exit 0
+fi
 
 echo "== sessões de pé?"
 tmux ls 2>/dev/null || echo "(nenhuma sessão tmux)"
@@ -144,3 +157,5 @@ for par in "${MUDAM[@]}"; do
 done
 echo "$COMMIT" > "$PONTE/COMMIT"
 echo "== pronto: COMMIT=$COMMIT · backup em $BACKUP"
+# Depois da troca: compara os chats com o arquivo recém-copiado.
+avisar_chats_atrasados
