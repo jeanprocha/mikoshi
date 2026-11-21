@@ -65,6 +65,16 @@ const MAX_MOTIVO = 300
 const MAX_PERGUNTAS = 10
 const MAX_PERGUNTA = 400
 const MAX_COMENTARIO = 2000
+const RESULTADOS_DA_PO = [
+  'spec',
+  'perguntas',
+  'divisao-proposta',
+  'filhas-criadas',
+  'spec-invalida',
+  'erro'
+]
+const MAX_ITEM_DA_PROPOSTA = 2000
+const MAX_DETALHE_DA_PO = 300
 
 /**
  * CONTRATO COM A WEB: os estados em que a atividade ainda corre (a que pode ser dona do cartão aberto do projeto). É cópia de
@@ -86,7 +96,8 @@ const ESTADOS_ATIVOS = [
  * `bloqueada` volta só ao `statusAntes` (tratada à parte) e `aberta` exige `spec` (conferido à parte).
  */
 const TRANSICOES = {
-  nova: ['espera-voce', 'bloqueada', 'cancelada', 'pendencia'],
+  // `nova → erro` (21/11): a PO em segundo plano desiste de uma task nova depois de duas tentativas sem SPEC e a põe em erro, para o dono ver e a fila parar de gastar.
+  nova: ['espera-voce', 'bloqueada', 'cancelada', 'pendencia', 'erro'],
   pendencia: ['nova', 'cancelada', 'finalizada'],
   aberta: ['nova', 'espera-voce', 'bloqueada', 'erro', 'cancelada', 'finalizada'],
   'espera-voce': ['nova', 'aberta', 'bloqueada', 'cancelada'],
@@ -687,6 +698,9 @@ export function mudarStatus(args) {
         return {
           erro: `transição recusada: ${task.id} não tem SPEC, e só a SPEC abre a task (use gravarSpec)`
         }
+      // Voltar de `erro` para `nova` é o dono mandando tentar de novo: a PO em segundo plano só pega task com menos de duas tentativas, e sem
+      // zerar o contador a task ficaria nova para sempre, fora da fila.
+      if (de === 'erro' && para === 'nova' && task.po) task.po = { ...task.po, tentativas: 0 }
       if (para === 'bloqueada') task.statusAntes = de
       else delete task.statusAntes
       if (para === 'espera-voce') task.perguntas = perguntasOk
@@ -702,6 +716,82 @@ export function mudarStatus(args) {
             para,
             ...(motivoOk ? { motivo: motivoOk } : {}),
             ...(perguntasOk ? { perguntas: perguntasOk.length } : {})
+          }
+        }
+      }
+    })
+  })
+}
+
+/**
+ * O que a PO em segundo plano (`po-das-tasks.mjs`) fez na última rodada, guardado em `task.po` (`tentativas`, `ultimaEm`, `resultado` e,
+ * quando propôs dividir, a `proposta` que espera o sim do dono). NÃO muda o `status`: quem muda é `gravarSpec` ou `mudarStatus`. Vale a
+ * regra da PO de que dividir é decisão do dono, então a proposta fica guardada aqui até ele responder. `proposta: null` apaga a guardada;
+ * ausente a mantém. `contaTentativa: false` é para a rodada que não falhou (perguntas, proposta): só as que falham gastam das duas tentativas.
+ * Task sem `po` continua válida em toda leitura.
+ */
+export function anotarPo(args) {
+  return seguro(() => {
+    const {
+      resultado,
+      custoUsd,
+      duracaoMs,
+      modelo,
+      proposta,
+      detalhe,
+      contaTentativa = true
+    } = args
+    if (!RESULTADOS_DA_PO.includes(resultado))
+      return falha(`resultado: tem de ser um de ${RESULTADOS_DA_PO.join(', ')}`)
+    let propostaOk
+    if (proposta !== undefined && proposta !== null) {
+      if (!Array.isArray(proposta) || proposta.length < 2 || proposta.length > 12)
+        return falha('proposta: tem de ser uma lista de 2 a 12 itens')
+      propostaOk = []
+      for (const [i, item] of proposta.entries()) {
+        if (!ehObjeto(item)) return falha(`proposta[${i}]: tem de ser um objeto com titulo`)
+        const t = umaLinha(`proposta[${i}].titulo`, item.titulo, MAX_TITULO)
+        if (t.erro) return falha(t.erro)
+        const novo = { titulo: t.valor }
+        if (item.pedido !== undefined) {
+          if (!ehTexto(item.pedido)) return falha(`proposta[${i}].pedido: tem de ser texto`)
+          if (item.pedido.length > MAX_ITEM_DA_PROPOSTA)
+            return falha(
+              `proposta[${i}].pedido: passa do limite de ${MAX_ITEM_DA_PROPOSTA} caracteres (tem ${item.pedido.length})`
+            )
+          novo.pedido = item.pedido
+        }
+        propostaOk.push(novo)
+      }
+    }
+    for (const [nome, v] of [
+      ['custoUsd', custoUsd],
+      ['duracaoMs', duracaoMs]
+    ])
+      if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && v >= 0))
+        return falha(`${nome}: tem de ser um número maior ou igual a zero`)
+    if (modelo !== undefined && !ehTexto(modelo)) return falha('modelo: tem de ser texto')
+    if (detalhe !== undefined && !ehTexto(detalhe)) return falha('detalhe: tem de ser texto')
+    return alterar(args, (task) => {
+      const antes = ehObjeto(task.po) ? task.po : {}
+      const po = {
+        tentativas:
+          (Number.isInteger(antes.tentativas) ? antes.tentativas : 0) + (contaTentativa ? 1 : 0),
+        ultimaEm: isoDe(args.agora),
+        resultado
+      }
+      const guardada = proposta === null ? undefined : (propostaOk ?? antes.proposta)
+      if (guardada !== undefined) po.proposta = guardada
+      task.po = po
+      return {
+        evento: {
+          tipo: 'po-rodou',
+          dados: {
+            resultado,
+            ...(custoUsd !== undefined ? { custoUsd } : {}),
+            ...(duracaoMs !== undefined ? { duracaoMs } : {}),
+            ...(modelo !== undefined ? { modelo } : {}),
+            ...(detalhe ? { detalhe: detalhe.slice(0, MAX_DETALHE_DA_PO) } : {})
           }
         }
       }

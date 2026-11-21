@@ -1371,6 +1371,140 @@ console.log('\n12) Trava, task corrompido e nunca lançar')
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n12b) anotarPo (a PO em segundo plano)')
+{
+  const c = cena('anotar-po')
+  const id = criar(c).task.id
+  const semPo = tk(c, id)
+  ok(
+    'task sem `po` segue lida e listada',
+    semPo.po === undefined && T.lerTask({ ...c.base, id }).ok && T.listarTasks(c.base).ok
+  )
+  const a = T.anotarPo({
+    ...c.base,
+    id,
+    resultado: 'perguntas',
+    custoUsd: 0.42,
+    duracaoMs: 1500,
+    modelo: 'm1',
+    detalhe: 'x'.repeat(400),
+    agora: dia(11)
+  })
+  const t = tk(c, id)
+  ok(
+    'grava tentativas, ultimaEm e resultado em task.po, sem mudar o status',
+    a.ok &&
+      t.po.tentativas === 1 &&
+      t.po.ultimaEm === '2026-11-11T12:00:00.000Z' &&
+      t.po.resultado === 'perguntas' &&
+      t.po.proposta === undefined &&
+      t.status === 'nova' &&
+      t.mudouEm === '2026-11-11T12:00:00.000Z',
+    j(t)
+  )
+  const ev = eventos(c, id).at(-1)
+  ok(
+    'registra po-rodou com resultado, custo, duração, modelo e o detalhe cortado em 300',
+    ev.tipo === 'po-rodou' &&
+      ev.resultado === 'perguntas' &&
+      ev.custoUsd === 0.42 &&
+      ev.duracaoMs === 1500 &&
+      ev.modelo === 'm1' &&
+      ev.detalhe.length === 300,
+    j(ev)
+  )
+  ok('task.po ausente continua válida na leitura da task e do índice', T.reindexar(c.base).ok)
+  ok(
+    'os seis resultados da lista fechada valem',
+    ['spec', 'perguntas', 'divisao-proposta', 'filhas-criadas', 'spec-invalida', 'erro'].every(
+      (r) => T.anotarPo({ ...c.base, id, resultado: r, contaTentativa: false }).ok
+    )
+  )
+  ok(
+    'resultado fora da lista é recusado',
+    !T.anotarPo({ ...c.base, id, resultado: 'talvez' }).ok && !T.anotarPo({ ...c.base, id }).ok
+  )
+  const antes = tk(c, id).po.tentativas
+  T.anotarPo({ ...c.base, id, resultado: 'erro', contaTentativa: false })
+  ok('contaTentativa: false não soma', tk(c, id).po.tentativas === antes)
+  T.anotarPo({ ...c.base, id, resultado: 'erro' })
+  ok('contaTentativa (padrão) soma 1', tk(c, id).po.tentativas === antes + 1)
+
+  const prop = [{ titulo: 'Cadastro', pedido: 'só o cadastro' }, { titulo: 'Relatório' }]
+  ok(
+    'proposta de 2 itens é guardada',
+    T.anotarPo({
+      ...c.base,
+      id,
+      resultado: 'divisao-proposta',
+      proposta: prop,
+      contaTentativa: false
+    }).ok && j(tk(c, id).po.proposta) === j(prop)
+  )
+  T.anotarPo({ ...c.base, id, resultado: 'erro', contaTentativa: false })
+  ok('proposta ausente mantém a guardada', j(tk(c, id).po.proposta) === j(prop))
+  const um = T.anotarPo({
+    ...c.base,
+    id,
+    resultado: 'divisao-proposta',
+    proposta: [{ titulo: 'só um' }]
+  })
+  const treze = T.anotarPo({
+    ...c.base,
+    id,
+    resultado: 'divisao-proposta',
+    proposta: Array.from({ length: 13 }, (_, i) => ({ titulo: `t${i}` }))
+  })
+  ok(
+    'proposta com 1 ou 13 itens é recusada, e a guardada não muda',
+    !um.ok && !treze.ok && j(tk(c, id).po.proposta) === j(prop)
+  )
+  const doze = T.anotarPo({
+    ...c.base,
+    id,
+    resultado: 'divisao-proposta',
+    proposta: Array.from({ length: 12 }, (_, i) => ({ titulo: `t${i}` }))
+  })
+  ok('proposta com 12 itens vale', doze.ok && tk(c, id).po.proposta.length === 12)
+  const ruim = (item) =>
+    T.anotarPo({ ...c.base, id, resultado: 'divisao-proposta', proposta: [{ titulo: 'ok' }, item] })
+  ok(
+    'título: 160 passa; 161, vazio, com quebra de linha e ausente são recusados',
+    ruim({ titulo: 'x'.repeat(160) }).ok &&
+      !ruim({ titulo: 'x'.repeat(161) }).ok &&
+      !ruim({ titulo: ' ' }).ok &&
+      !ruim({ titulo: 'a\nb' }).ok &&
+      !ruim({}).ok
+  )
+  ok(
+    'pedido: 2000 passa, 2001 e não-texto são recusados',
+    ruim({ titulo: 'a', pedido: 'p'.repeat(2000) }).ok &&
+      !ruim({ titulo: 'a', pedido: 'p'.repeat(2001) }).ok &&
+      !ruim({ titulo: 'a', pedido: 3 }).ok
+  )
+  ok(
+    'proposta: null apaga a guardada',
+    T.anotarPo({ ...c.base, id, resultado: 'filhas-criadas', proposta: null }).ok &&
+      tk(c, id).po.proposta === undefined
+  )
+  ok(
+    'custo negativo, duração não numérica e modelo não texto são recusados',
+    !T.anotarPo({ ...c.base, id, resultado: 'erro', custoUsd: -1 }).ok &&
+      !T.anotarPo({ ...c.base, id, resultado: 'erro', duracaoMs: 'rápido' }).ok &&
+      !T.anotarPo({ ...c.base, id, resultado: 'erro', modelo: 4 }).ok
+  )
+  ok(
+    'task que não existe é recusada, sem lançar',
+    !T.anotarPo({ ...c.base, id: 'T77', resultado: 'erro' }).ok
+  )
+  ok(
+    'nova → erro é aceita (a PO desiste da task nova) e guarda o motivo',
+    T.mudarStatus({ ...c.base, id, para: 'erro', motivo: 'a PO desistiu' }).ok &&
+      tk(c, id).status === 'erro'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n13) CLI de ponta a ponta')
 {
   const c = cena('cli')
