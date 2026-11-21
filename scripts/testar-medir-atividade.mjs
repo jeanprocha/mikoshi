@@ -1765,6 +1765,26 @@ console.log('(13) a rodada 0 em miniatura')
     igual('resposta sem respondidoPor é do Jean', esperasDoJean([{ event: 'pergunta', id: 'a', em: em(0), tipo: 'pergunta' }, { event: 'resposta', id: 'a', em: em(1) }], 0).lista[0].respondidoPor, 'jean')
   }
 
+  console.log('(13e2) 21/11: o cartão devolvido pela conferência do chat não é cartão do dono')
+  {
+    const base = ev2.length
+    const T = (m, s) => new Date(T0 + (m * 60 + s) * 1000).toISOString()
+    ev2.push({ em: T(16, 0), event: 'pergunta', ator: 'arquiteta', id: 'cx1', tipo: 'gate-merge', texto: 'Posso fazer o merge? (devolvido pelo chat)' })
+    ev2.push({ em: T(17, 30), event: 'resposta', id: 'cx1', aprovado: false, respondidoPor: 'chat' })
+    try {
+      const rc = montar()
+      const linha = rc.esperas.lista.find((v) => v.id === 'cx1')
+      igual('a linha é do chat', linha.respondidoPor, 'chat')
+      igual('o total de espera não soma o 1,5 min do chat', [linha.ms, rc.esperas.totalMs], [90000, rc.esperas.lista.filter((v) => v.respondidoPor === 'jean').reduce((t, v) => t + v.ms, 0)])
+      igual('o cabeçalho conta um cartão a menos que a lista, e o chat à parte', [rc.cabecalho.cartoesAoJean.total, rc.cabecalho.cartoesAoJean.respondidosPeloChat, rc.cabecalho.cartoesAoJean.porTipo['gate-merge']], [r2.cabecalho.cartoesAoJean.total, 1, r2.cabecalho.cartoesAoJean.porTipo['gate-merge']])
+      const tc = formatarTexto(rc)
+      confere('a coluna diz "chat (conferência)" e não "Jean" para ele', /gate-merge[^\n]*chat \(conferência\)\s+não aprovou/.test(tc), tc.split('\n').filter((l) => l.includes('devolvido pelo chat')).join('|'))
+      confere('o total fala só dos cartões do dono', tc.includes(`esperando o Jean em ${rc.esperas.lista.length - 1 - rc.esperas.lista.filter((v) => v.respondidoPor === 'duble').length} cartão(ões)`))
+    } finally {
+      ev2.length = base
+    }
+  }
+
   console.log('(13f) números do cabeçalho que o gabarito lê')
   {
     const c = r2.cabecalho

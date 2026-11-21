@@ -1308,7 +1308,12 @@ export function analisar({
   const reviewsFinaisTodos = eventos.filter((e) => e.event === 'review-veredito' && e.tipo === 'final')
   const reviewsFinais = reviewsFinaisTodos.filter((e) => !e.semVeredito)
   const duracao = inicioMs !== null && fimMs !== null ? Math.max(0, fimMs - inicioMs) : null
-  const cartoes = contar(eventos.filter((e) => e.event === 'pergunta').map(tipoDoCartao))
+  // 21/11: o cartão que a conferência do chat devolveu o dono nunca viu — saiu como "cartões ao Jean 3" quando ele viu 2 (o total da espera já
+  // o excluía, o cabeçalho e a tabela não). O do dublê segue contado (a rodada de teste mede o cartão que ele respondeu).
+  const idsDoChat = new Set(esperas.lista.filter((x) => x.respondidoPor === 'chat').map((x) => x.id))
+  const cartoes = contar(
+    eventos.filter((e) => e.event === 'pergunta' && !idsDoChat.has(String(e.id))).map(tipoDoCartao)
+  )
   const permissoesPedidas = eventos.filter((e) => e.event === 'permissao-pedido').length
   const listaDePendencias = Array.isArray(pendencias?.pendencias)
     ? pendencias.pendencias
@@ -1446,6 +1451,7 @@ export function analisar({
         permissoesPedidas -
         (cartoes['comando-no-ambiente'] ?? 0),
       respondidosPeloDuble: esperas.lista.filter((x) => x.respondidoPor === 'duble').length,
+      respondidosPeloChat: idsDoChat.size,
       respostasPrevias: esperas.previas
     },
     observacoes: {
@@ -1989,7 +1995,8 @@ export function formatarTexto(r, gabarito = null) {
           hora(e.inicio),
           fmtMin(e.ms).replace(' min', ''),
           // a resposta do dublê (rodada de teste) é o ritmo dele, não espera pelo Jean: a coluna separa as duas
-          e.respondida ? (e.respondidoPor === 'duble' ? 'dublê' : 'Jean') : '-',
+          // 21/11: a devolução da conferência do chat também não é do dono (a coluna dizia "Jean" para ela)
+          e.respondida ? (e.respondidoPor === 'duble' ? 'dublê' : e.respondidoPor === 'chat' ? 'chat (conferência)' : 'Jean') : '-',
           e.respondida
             ? e.tipo.startsWith('gate-')
               ? e.aprovado === true
@@ -2002,8 +2009,9 @@ export function formatarTexto(r, gabarito = null) {
       )
     )
     const doDuble = r.esperas.lista.filter((e) => e.respondidoPor === 'duble')
+    const doChat = r.esperas.lista.filter((e) => e.respondidoPor === 'chat')
     L.push(
-      `  total: ${fmtMin(r.esperas.totalMs)} esperando o Jean em ${r.esperas.lista.length - doDuble.length} cartão(ões)` +
+      `  total: ${fmtMin(r.esperas.totalMs)} esperando o Jean em ${r.esperas.lista.length - doDuble.length - doChat.length} cartão(ões)` +
         (doDuble.length
           ? ` · ritmo do dublê: ${fmtMin(r.esperas.dubleMs)} em ${doDuble.length} cartão(ões) (fora da espera pelo Jean)`
           : '')

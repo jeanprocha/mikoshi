@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-21 13:47
+Arquiteta: quando o review disser que algo "não existe", a plataforma confere por `git ls-files` e, se achar o arquivo, acrescenta abaixo do veredito o bloco "CONFERÊNCIA DA PLATAFORMA" com o caminho: confira antes de decidir o achado. O "prometido e não escrito" do cartão de merge só acusa documento que a SPEC ou o plano prometeram escrever; pendência, achado e "fica para" não contam.
+
 ## 2026-11-21 10:45
 Arquiteta: `/exec-spec` com a SPEC no padrão novo (tipo e porte no "Ambiente", prova dita em cada critério) abre sem a PO. Em desenvolvimento médio ou grande, a SPEC que chega aprovada é a que o Jean escreveu: as decisões são dele, não reabra. Nos outros perfis a atividade chega direto a você, e o documento dele é o pedido: SPEC e plano num ok só, como sempre.
 

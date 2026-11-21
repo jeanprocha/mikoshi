@@ -1,5 +1,6 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk'
 import { execFile, execFileSync, spawn } from 'child_process'
+import { blocoDaConferenciaDoReview, conferirInexistenciasDoReview } from './conferenciaDoReview'
 import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { createHash } from 'crypto'
 import { createInterface } from 'readline'
@@ -13993,6 +13994,10 @@ ${resp.resultado}`
             // Arquiteta; `bloqueia`/`corrige` voltam na instrução, para ELA
             // decidir o destino (item 5 da metodologia — o código só ajuda).
             const achadosDoVeredito = extrairAchados(r.resultado, fase ?? 0)
+            // 21/11: afirmação de inexistência do revisor conferida por máquina (ver `conferenciaDoReview.ts`); só acrescenta, nunca altera o veredito.
+            const desmentidos = await conferirInexistenciasDoReview(r.resultado, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((x) => ({ nome: x.nome, pasta: x.pasta })) : [{ nome: opts.projeto.apelido, pasta: opts.projeto.pasta }])
+            for (const d of desmentidos) opts.emitir({ event: 'review-inexistencia-desmentida', nome: d.nome, caminho: d.caminho, repositorio: d.repositorio })
+            const notaDaConferencia = blocoDaConferenciaDoReview(desmentidos)
             const { instrucao, nits, endurecimentos } = agruparAchadosPorNivel(achadosDoVeredito, atividades.profundidadeDaCadeia())
             if (tipo === 'final') atividades.registrarAchadosDoFinal(achadosDoVeredito.filter((x) => x.gravidade === 'bloqueia' || x.gravidade === 'corrige'))
             const gravadoNits = atividades.registrarPolimento(nits)
@@ -14031,7 +14036,7 @@ ${resp.resultado}`
             const soDeDocumentacao = !deCodigo.length && achadosDoVeredito.some((x) => (x.gravidade === 'bloqueia' || x.gravidade === 'corrige') && x.arquivo && ehDocumentacaoDoAgente(x.arquivo))
             if (soDeDocumentacao) {
               return texto(
-                `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n${instrucao}\n\n` +
+                `${r.resultado}${notaDaConferencia}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n${instrucao}\n\n` +
                   `(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Todos os achados [bloqueia]/[corrige] são de documentação: viram nota em \`para_documentar\`, ` +
                   `sem fase, sem pergunta ao Jean e sem novo review — o agente de documentação os trata no concluir_atividade.${notaPolimento} ` +
                   'O que ele disse não ter conseguido verificar não conta como aprovado.)' +
@@ -14039,7 +14044,7 @@ ${resp.resultado}`
               )
             }
             return texto(
-              `${r.resultado}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n` +
+              `${r.resultado}${notaDaConferencia}${cobertura}${avisoModeloIgnorado}${notaReview}${notaDaSuite}${notaDasInteiras}\n\n` +
                 `${instrucao ? `${instrucao}\n\n` : ''}` +
                 '(Isto é o veredito do REVISOR, que não viu a atividade nem pôde mexer em nada. Os achados acima ' +
                 'já vêm agrupados por nível, e nenhum vira fase (decisão do Jean, 2026-10-22): bloqueia e corrige ' +

@@ -43,7 +43,7 @@
  * Rode com `npm run test:review-md`.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -75,6 +75,8 @@ const { ordenarDocumentosDaAtividade } = await import(
 const { construirScriptLeituraAtividade } = await import(
   pathToFileURL(bundlar('src/main/historicoProjeto.ts', 'historico')).href
 )
+
+const CONF = await import(pathToFileURL(bundlar('src/main/conferenciaDoReview.ts', 'conferencia')).href)
 
 let falhas = 0
 function ok(condicao, descricao) {
@@ -381,6 +383,37 @@ console.log('\n9. registrarPolimento (G.27 §3): grava "## Polimento (nits guard
   ok(r4.ok && r4.total === 0, `só espaço: ok sem gravar nada, veio ${JSON.stringify(r4)}`)
   const ativa3 = svc.obterAtiva()
   ok(ativa3?.nitsGuardados === 3, `nitsGuardados não deveria mudar com lista vazia/só espaço, veio ${ativa3?.nitsGuardados}`)
+}
+
+
+console.log('\n10. 21/11: a plataforma desmente por máquina o review que diz que um arquivo não existe')
+{
+  const { execFileSync } = await import('node:child_process')
+  const repo = join(dir, 'repo-conferencia')
+  mkdirSync(join(repo, 'tests', 'Arquitetura'), { recursive: true })
+  // Um arquivo de teste SEM `class`, como o caso medido: só o nome do arquivo o revela.
+  writeFileSync(join(repo, 'tests', 'Arquitetura', 'TravasGenericasTest.php'), '<?php\n// sem class\n')
+  writeFileSync(join(repo, 'README.md'), '# r\n')
+  execFileSync('git', ['init', '-q'], { cwd: repo })
+  execFileSync('git', ['add', '.'], { cwd: repo })
+  const repos = [{ nome: 'Api', pasta: repo }]
+  const texto = '[corrige] docs/a.md: dizem que as travas são pegas pelo `TravasGenericasTest`, que não existe.\n[nit] x'
+  ok(CONF.nomesDadosComoInexistentes(texto).join() === 'TravasGenericasTest', `nome achado perto de "não existe": ${CONF.nomesDadosComoInexistentes(texto)}`)
+  const d = await CONF.conferirInexistenciasDoReview(texto, repos)
+  ok(d.length === 1 && d[0].nome === 'TravasGenericasTest' && d[0].caminho === 'tests/Arquitetura/TravasGenericasTest.php' && d[0].repositorio === 'Api', JSON.stringify(d))
+  const bloco = CONF.blocoDaConferenciaDoReview(d)
+  ok(bloco.includes('CONFERÊNCIA DA PLATAFORMA: o review diz que `TravasGenericasTest` não existe; `git ls-files` acha `tests/Arquitetura/TravasGenericasTest.php` em `Api`. Confira antes de decidir este achado.'), bloco)
+  ok((await CONF.conferirInexistenciasDoReview('o `TravasInventadasTest` não existe.', repos)).length === 0, 'nome que de fato não existe: nada muda')
+  ok((await CONF.conferirInexistenciasDoReview('o `TravasGenericasTest` cobre isto.', repos)).length === 0, 'sem frase de inexistência: nada muda')
+  ok(CONF.blocoDaConferenciaDoReview([]) === '', 'sem ocorrência, bloco vazio')
+  const porCaminho = await CONF.conferirInexistenciasDoReview('o arquivo `tests/Arquitetura/TravasGenericasTest.php` não existe', repos)
+  ok(porCaminho.length === 1, 'caminho exato também é conferido')
+  ok(CONF.nomesDadosComoInexistentes('`config` não existe e `git` não há').length === 0, 'palavra minúscula solta não é nome de arquivo')
+  const semGit = await CONF.conferirInexistenciasDoReview(texto, [{ nome: 'X', pasta: join(dir, 'nao-existe') }])
+  ok(semGit.length === 0, 'erro do git não derruba: sem lista, sem bloco')
+  let chamadas = 0
+  await CONF.conferirInexistenciasDoReview('`AaaTest` e `BbbTest` não existem', repos, async () => { chamadas++; return [] })
+  ok(chamadas === 1, `uma listagem por repositório (guardada em memória): ${chamadas}`)
 }
 
 rmSync(dir, { recursive: true, force: true })

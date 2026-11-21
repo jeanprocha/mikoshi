@@ -901,6 +901,23 @@ const descartados = (c) => (existsSync(join(c.atividade, 'fases')) ? readdirSync
   const conf = M.conferirPromessaDaDocumentacao({ promessas: ['A SPEC pede atualizar docs/integracoes/a.md e o docs/infra/redes.md.', 'ver README.md'], mudados: ['docs/integracoes/a.md', 'docs/produto/extra.md'] })
   ok('prometido e não escrito: o documento citado que não mudou', conf.prometidoNaoEscrito.join() === 'docs/infra/redes.md,README.md', JSON.stringify(conf))
   ok('escrito e não pedido: o documento que mudou e ninguém citou', conf.escritoNaoPedido.join() === 'docs/produto/extra.md', JSON.stringify(conf))
+  // (7h) 21/11 (A5): falsos positivos medidos do "prometido e não escrito"
+  const a5a = M.conferirPromessaDaDocumentacao({ promessas: ['Atualizar docs/.IA/README.md com o índice podado.'], mudados: ['docs/.IA/README.md', 'docs/.IA/ARMADILHAS.md'] })
+  ok('A5: docs/.IA/README.md citado e escrito não acusa o README.md da raiz', a5a.prometidoNaoEscrito.length === 0, JSON.stringify(a5a))
+  const a5b = M.conferirPromessaDaDocumentacao({ promessas: ['Atualizar docs/.IA/README.md.'], mudados: ['docs/produto/a.md'] })
+  ok('A5: citação com pasta (docs/.IA/README.md) nunca vira o README.md da raiz', !a5b.prometidoNaoEscrito.includes('README.md'), JSON.stringify(a5b))
+  const a5c = M.conferirPromessaDaDocumentacao({ promessas: ['ver README.md'], mudados: ['docs/.IA/README.md'] })
+  ok('A5: nome solto com um README mudado em outra pasta é dúvida: não acusa', a5c.prometidoNaoEscrito.length === 0, JSON.stringify(a5c))
+  const a5d = M.conferirPromessaDaDocumentacao({ promessas: ['ver README.md'], mudados: ['README.md'] })
+  ok('A5: nome solto cobre-se com o README.md da raiz escrito', a5d.prometidoNaoEscrito.length === 0, JSON.stringify(a5d))
+  const pend = 'Pendência: o docs/infra/publicacao.md não diz que a publicação é manual.'
+  const a5e = M.conferirPromessaDaDocumentacao({ promessas: [pend, 'Achado do review: docs/infra/redes.md está velho.', 'Isso fica para depois: docs/infra/outro.md.', 'O docs/infra/x.md não entra nesta atividade.'], mudados: ['docs/a.md'] })
+  ok('A5: pendência, achado, "fica para" e "não entra" não são promessa', a5e.prometidoNaoEscrito.length === 0, JSON.stringify(a5e))
+  const a5f = M.conferirPromessaDaDocumentacao({ promessas: ['## Fora\n- docs/infra/fora.md\n## Dentro\n- docs/infra/dentro.md'], mudados: ['docs/a.md'] })
+  ok('A5: título "Fora" tira a seção; a seção seguinte volta a valer', a5f.prometidoNaoEscrito.join() === 'docs/infra/dentro.md', JSON.stringify(a5f))
+  const a5g = M.conferirPromessaDaDocumentacao({ promessas: [pend + ' Atualizar docs/infra/redes.md com o novo fluxo.'], mudados: ['docs/a.md'] })
+  ok('A5: promessa na frase ao lado da pendência continua pega', a5g.prometidoNaoEscrito.join() === 'docs/infra/redes.md', JSON.stringify(a5g))
+
   const f = montar()
   try {
     const r = await M.rodarDocumentacaoDaVerdade(

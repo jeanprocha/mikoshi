@@ -993,11 +993,41 @@ function pastasCitadas(texto: string): string[] {
   return [...achados]
 }
 
+/**
+ * 21/11 (A5): o trecho que NÃO é promessa de escrever. O cartão acusou "prometido e não escrito" para um documento que só aparecia no texto de
+ * uma pendência ("...publicacao.md não diz que...") — o registro de que ele NÃO seria escrito agora. Fora da conta: trecho (linha ou frase) de
+ * pendência, de achado, que diz que fica para depois / não entra / não será escrito, e o que está sob um título "Fora", "Pendências" ou "Achados".
+ * Quem promete escrever continua pego: só o trecho com o marcador sai, não a promessa da frase ao lado.
+ */
+const MARCA_DE_NAO_PROMESSA = /\b(?:fica(?:m)? para|ficou para|ficara(?:o)? para|pendencias?|achados?|nao entra(?:m)?|nao (?:sera|serao|vai|vao) (?:ser )?(?:escrit|document|alterad|atualizad|mudad|tocad|criad)\w*|nao (?:vamos|iremos) (?:escrever|documentar|atualizar|alterar|mudar|tocar)|fora do escopo|fica(?:m)? (?:de )?fora|deixa(?:r|do|m)?\b[^.\n]{0,30}\bde fora)\b|^\W*fora\b/
+const TITULO_DE_NAO_PROMESSA = /^\s*#{1,6}\s*(?:fora\b|pendencias?\b|achados?\b)/
+
+function trechosDePromessa(texto: string): string[] {
+  const saida: string[] = []
+  let sobTituloDeFora = false
+  for (const linha of texto.split(/\r?\n/)) {
+    const sem = semAcentoEMinuscula(linha)
+    if (/^\s*#{1,6}\s/.test(sem)) sobTituloDeFora = TITULO_DE_NAO_PROMESSA.test(sem)
+    if (sobTituloDeFora) continue
+    // Frase a frase: o ponto só separa quando vem espaço e maiúscula depois (um `a.md ` no meio do caminho não corta).
+    for (const frase of linha.split(/(?<=[.!?;])\s+(?=[A-ZÀ-Ú])/)) {
+      if (!MARCA_DE_NAO_PROMESSA.test(semAcentoEMinuscula(frase))) saida.push(frase)
+    }
+  }
+  return saida
+}
+
 function documentosCitados(texto: string): string[] {
   const achados = new Set<string>()
-  for (const m of texto.matchAll(/\b(?:docs\/[\w./-]*[\w]\.(?:md|txt|rst)|README\.md)\b/g)) {
-    const c = m[0]
-    if (!problemaDoCaminhoDaVerdade(c)) achados.add(c)
+  for (const trecho of trechosDePromessa(texto)) {
+    for (const m of trecho.matchAll(/(?<![\w./-])docs\/[\w./-]*[\w]\.(?:md|txt|rst)\b/g)) {
+      const c = m[0]
+      if (!problemaDoCaminhoDaVerdade(c)) achados.add(c)
+    }
+    // 21/11 (A5): `docs/.IA/README.md` ou `src/README.md` não são o README da raiz; só o nome SOLTO (sem pasta antes) pode ser ele.
+    for (const m of trecho.matchAll(/(?<![\w./-])((?:[\w.-]+\/)*)README\.md\b/g)) {
+      if (!m[1]) achados.add('README.md')
+    }
   }
   return [...achados]
 }
@@ -1016,8 +1046,10 @@ export function conferirPromessaDaDocumentacao(e: { promessas: readonly string[]
   // 20/11 (rodada 12): as notas citavam as PASTAS ("docs/arquitetura e docs/integracoes"), não o arquivo: documento dentro de pasta citada é pedido.
   const pastas = [...new Set(e.promessas.flatMap((t) => pastasCitadas(String(t ?? ''))))]
   const naPastaCitada = (c: string): boolean => pastas.some((p) => c.toLowerCase().startsWith(`${p}/`))
+  // 21/11 (A5): nome solto `README.md` na promessa: com dúvida de qual é (algum README mudou, mesmo o da .IA, que `mudados` filtra), não acusa.
+  const algumReadmeMudou = e.mudados.some((m) => /(^|\/)readme\.md$/i.test(caminhoNormal(m)))
   return {
-    prometidoNaoEscrito: prometidos.filter((c) => !seMudou.has(c.toLowerCase())),
+    prometidoNaoEscrito: prometidos.filter((c) => !seMudou.has(c.toLowerCase()) && !(c === 'README.md' && algumReadmeMudou)),
     escritoNaoPedido: mudados.filter((c) => !seCitou.has(c.toLowerCase()) && !naPastaCitada(c))
   }
 }

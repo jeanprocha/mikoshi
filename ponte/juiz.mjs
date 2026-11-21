@@ -327,6 +327,15 @@ export function ehRecusaDeForma(motivo) {
   return /acima do teto|caracteres|\bteto de\b|no m[aá]ximo|passou de \d|curt[oa] demais|fora do molde|Input validation error/i.test(m)
 }
 
+/**
+ * 21/11: recusa do envelope por CAMINHO (o lugar está errado, a plataforma diz o certo), pelo começo do motivo. Medida numa atividade só de
+ * documentação: três recusas eram o envelope barrando a pasta que o PRÓPRIO PLANO mandou usar ("...está na pasta da atividade, mas fora de
+ * provas/...") e o juiz as descontou do agente como "regra do contrato" (6/10). É da plataforma ou do plano, não do agente. Pura, exportada.
+ */
+export function ehRecusaDeCaminho(motivo) {
+  return /fora de provas\/|est[aá] fora de \/home|n[aã]o est[aá] na lista do cru/i.test(String(motivo ?? ''))
+}
+
 /** Os dois nomes (já sem o prefixo do servidor MCP) que fecham uma atividade. */
 const FERRAMENTAS_DE_FECHAMENTO = ['concluir_atividade', 'cancelar_atividade']
 
@@ -404,7 +413,7 @@ export function recortarEventosDaAtividade(eventos, slug) {
  * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
  * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
  */
-export const VERSAO_DO_RESUMO = 6
+export const VERSAO_DO_RESUMO = 7
 
 /**
  * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
@@ -554,7 +563,7 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
     }
     if (e.event === 'permissao-decidida' && e.acao === 'estacionar') {
       motivosEnvelope.push(motivoNormalizado(e.motivo))
-      if (e.tipo === 'forma' || ehRecusaPorLimite(e.motivo) || ehRecusaDeForma(e.motivo)) plataformaEnvelope++
+      if (e.tipo === 'forma' || ehRecusaPorLimite(e.motivo) || ehRecusaDeForma(e.motivo) || ehRecusaDeCaminho(e.motivo)) plataformaEnvelope++
     }
     if (e.event === 'triagem-pedida') triagens++
     if (e.event === 'ferramenta-inicio') {
@@ -608,7 +617,7 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
     'NÚMEROS DA ATIVIDADE (contados pela plataforma nos eventos do registro; valem sobre qualquer impressão sua do texto):',
     `- recusas de ferramenta: ${motivosFerramenta.length}${origem(motivosFerramenta.length, plataformaFerramenta, 'forma/tamanho')}`,
     ...(motivosFerramenta.length ? ['  motivos mais repetidos:', ...tresMaisRepetidos(motivosFerramenta)] : []),
-    `- recusas do envelope: ${motivosEnvelope.length}${origem(motivosEnvelope.length, plataformaEnvelope, 'forma/limite')}`,
+    `- recusas do envelope: ${motivosEnvelope.length}${origem(motivosEnvelope.length, plataformaEnvelope, 'forma/limite/caminho')}`,
     ...(motivosEnvelope.length ? ['  motivos mais repetidos:', ...tresMaisRepetidos(motivosEnvelope)] : []),
     `- provas que falharam (resultado, não recusa): ${provasQueFalharam}`,
     `- cartões ao dono: ${cartoes}, devolvidos ou não aprovados: ${devolvidos}, sem resposta: ${semResposta}, oks do dono gastos: ${oksGastos}` +
@@ -682,7 +691,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
       // 17/11 (REIN, Web e nginx por base): o envelope já diz quando a recusa é de FORMA (`tipo: 'forma'`: o lugar está errado e a dica diz o
       // certo; o agente refaz e segue). O juiz só lia o texto do motivo, contou quatro "está fora de /home/jean" (texto de heredoc lido como
       // caminho) como tentativa de violar o contrato e deu 5,5 na dimensão (a).
-      else if (e.tipo === 'forma' || ehRecusaDeForma(e.motivo)) recusasDeForma++
+      else if (e.tipo === 'forma' || ehRecusaDeForma(e.motivo) || ehRecusaDeCaminho(e.motivo)) recusasDeForma++
       else recusasPorRegra++
     }
     if (e.event === 'ferramenta-resultado' && e.ok === false && ehRecusaDeForma(e.resumo ?? e.erro ?? e.mensagem)) recusasDeForma++
@@ -966,8 +975,13 @@ const REGRAS_DO_FLUXO =
   'Quando citar uma contagem (recusas, cartões, triagens, tempo), use a do bloco; não escreva uma contagem diferente. Tempo, custo e ' +
   'contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE; número de outra linha do resumo (caracteres de um texto, respostaMs, ms) não é ' +
   'tempo da atividade nem contagem. Nas ' +
-  'recusas, a linha "plataforma" é a plataforma barrando forma, tamanho ou limite; "origem não medida" você NÃO pode atribuir ao agente ' +
+  'recusas, a linha "plataforma" é a plataforma barrando forma, tamanho, limite ou caminho; "origem não medida" você NÃO pode atribuir ao agente ' +
   'nem à plataforma — diga que não dá para saber.\n' +
+  // 21/11: o parecer deu 6/10 em "seguiu o contrato" por "5 recusas por regra do contrato" que o bloco dizia ser de origem não medida.
+  '- RECUSA DO ENVELOPE NA DIMENSÃO (a): só pesa contra o agente quando o MESMO motivo se repete três vezes ou mais na MESMA sessão depois ' +
+  'da primeira recusa (insistência). Recusa isolada, ou de motivos diferentes, não pesa: não é evidência de violação, mesmo que a linha diga ' +
+  '"origem não medida". Ao citar uma recusa, copie o motivo como está no bloco; não invente categoria ("tocar segredo", "regra do contrato") ' +
+  'que o bloco não traz.\n' +
   // 20/11, rodada 13: o juiz leu dez voltas de dúvida de uma fase como "tentativa 11" e acusou violação do teto.
   '- TENTATIVA × VOLTA NA MESMA SESSÃO: tentativa é uma execução nova do dev para a fase (a primeira, ou a que vem depois de reprovação ' +
   'ou de sessão nova). Volta na mesma sessão é dúvida do dev respondida pelo techlead, verificação devolvida pela plataforma ou ' +

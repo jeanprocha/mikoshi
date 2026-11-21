@@ -26,6 +26,7 @@ import {
   LIMITE_GABARITO_CARACTERES,
   criarOuvinteDoJuiz,
   ehRecusaDeForma,
+  ehRecusaDeCaminho,
   ehRecusaPorLimite,
   expandirHome,
   formatarJuizMd,
@@ -1205,6 +1206,26 @@ const EVENTOS_COM_RECUSAS = [
 ]
 const ATIVIDADE_RECUSAS = { titulo: 't', estado: 'concluida', fases: [{ numero: 1, estado: 'ok' }] }
 
+// 21/11: três recusas eram o envelope barrando a pasta que o plano mandou usar; o juiz as descontou do agente (6/10).
+await verificar('NÚMEROS DA ATIVIDADE: recusa do envelope por caminho (fora de provas/, fora de /home, fora da lista do cru) é da plataforma', () => {
+  assert(ehRecusaDeCaminho('o arquivo está na pasta da atividade, mas fora de provas/ (o dev só lê aí)') && ehRecusaDeCaminho('caminho está fora de /home/jean') && ehRecusaDeCaminho('o arquivo não está na lista do cru'), 'os três começos de caminho')
+  assert(!ehRecusaDeCaminho('toca segredo (.env)') && !ehRecusaDeCaminho('esta sessão é de REVISÃO e só lê') && !ehRecusaDeCaminho(undefined), 'segredo, papel e vazio ficam como origem não medida')
+  const ev = [
+    { event: 'sessao', sessionId: 's1', modelo: 'claude-opus-4', em: em(0) },
+    { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'o arquivo está na pasta da atividade, mas fora de provas/', em: em(5) },
+    { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'o arquivo está na pasta da atividade, mas fora de provas/', em: em(6) },
+    { event: 'permissao-decidida', toolName: 'Bash', acao: 'estacionar', motivo: 'toca segredo (.env, chave SSH ou credencial)', tipo: 'piso', em: em(7) }
+  ]
+  const r = montarResumoCompacto(ev, ATIVIDADE_RECUSAS)
+  assert(/recusas do envelope: 3[^\n]*plataforma \(forma\/limite\/caminho\): 2[^\n]*origem não medida: 1/.test(r), `origem do envelope:\n${r}`)
+})
+
+await verificar('REGRAS_DO_FLUXO: recusa do envelope só pesa com o mesmo motivo três vezes ou mais, e o motivo é citado como está', () => {
+  const p = montarPrompt(montarResumoCompacto(EVENTOS_COM_RECUSAS, ATIVIDADE_RECUSAS))
+  const t = typeof p === 'string' ? p : JSON.stringify(p)
+  assert(/MESMO motivo se repete três vezes ou mais/.test(t) && /não invente categoria/.test(t), 'faltou a regra da insistência no prompt')
+})
+
 await verificar('NÚMEROS DA ATIVIDADE: 9 recusas de ferramenta e 4 do envelope aparecem com total, origem e motivos mais repetidos', () => {
   const r = montarResumoCompacto(EVENTOS_COM_RECUSAS, ATIVIDADE_RECUSAS)
   assert(r.includes('NÚMEROS DA ATIVIDADE'), `faltou o bloco:\n${r}`)
@@ -1212,7 +1233,7 @@ await verificar('NÚMEROS DA ATIVIDADE: 9 recusas de ferramenta e 4 do envelope 
   assert(/recusas do envelope: 4\b/.test(r), `esperava 4 do envelope:\n${r}`)
   // Origem: 5 de tamanho = a plataforma; os 4 de estado = origem não medida. Envelope: 2 forma + 1 limite = plataforma; 1 piso = não medida.
   assert(/recusas de ferramenta: 9[^\n]*plataforma \(forma\/tamanho\): 5[^\n]*origem não medida: 4/.test(r), `origem da ferramenta:\n${r}`)
-  assert(/recusas do envelope: 4[^\n]*plataforma \(forma\/limite\): 3[^\n]*origem não medida: 1/.test(r), `origem do envelope:\n${r}`)
+  assert(/recusas do envelope: 4[^\n]*plataforma \(forma\/limite\/caminho\): 3[^\n]*origem não medida: 1/.test(r), `origem do envelope:\n${r}`)
   // Os números do tamanho variam (2000, 2007...) e viram um motivo só.
   assert(/\(5x\) a SPEC tem N caracteres, acima do teto de N/.test(r), `motivo mais repetido, com número normalizado:\n${r}`)
   assert(/\(4x\) estado atual é/.test(r) && /\(2x\) caminho fora de \/home\/jean/.test(r), `outros motivos:\n${r}`)
@@ -1397,7 +1418,7 @@ await verificar('resumo: nenhum número de tamanho sem unidade (tamanho= virou c
   }
   const p = montarPrompt('resumo qualquer')
   assert(/Tempo, custo e contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE/.test(p) && /não é tempo da atividade nem contagem/.test(p), 'faltou a frase dos números')
-  assert(VERSAO_DO_RESUMO === 6, `o formato do resumo mudou: a versão deveria ser 6, é ${VERSAO_DO_RESUMO}`)
+  assert(VERSAO_DO_RESUMO === 7, `o formato do resumo mudou: a versão deveria ser 7, é ${VERSAO_DO_RESUMO}`)
 })
 
 // Rodada 14 (20/11): o recorte parava no `ferramenta-inicio` do concluir_atividade e o juiz não via o fechamento (documentação, cartão do
