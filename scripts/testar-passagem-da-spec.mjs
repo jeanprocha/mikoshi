@@ -329,6 +329,33 @@ console.log('\n(c) Documento fora do padrão cai na PO')
       lab.limpar()
     }
   }
+  // 21/11: o perfil vem ANTES dos problemas da SPEC. Medido nas 28 SPECs reais: 11 de perfil sem PO caíam na PO por regra que só serve a quem
+  // grava a SPEC (a trava da tela, em 27 das 28). Só o que impede ABRIR a atividade (título, objetivo, tipo, porte) barra o perfil sem PO.
+  console.log('\nO perfil antes dos problemas da SPEC: sem PO, só o que impede abrir a atividade barra')
+  {
+    const semExperiencia = SPEC_MD.replace(/## Experiência[\s\S]*?(?=## Perguntas)/, '')
+    const comPerfil = (md, tipo, porte) => md.replace('tipo: desenvolvimento', `tipo: ${tipo}`).replace('porte: medio', `porte: ${porte}`)
+    const docTela = comPerfil(semComandos(semExperiencia), 'documentacao', 'pequeno')
+    const l1 = agentes.lerSpecPronta(docTela)
+    ok('documentação pequeno com critério que "fala de tela", sem cenário e sem prova: perfil-sem-po', !l1.ok && l1.motivo === 'perfil-sem-po' && !!l1.abertura && l1.ignorados?.some((x) => /fala de tela/.test(x)), JSON.stringify(l1).slice(0, 400))
+    const l2 = agentes.lerSpecPronta(comPerfil(semComandos(SPEC_MD).replace('## Decisões já tomadas', '## Riscos\n- vários\n\n## Decisões já tomadas').replace(/### Dentro[\s\S]*?### Fora/, '### Fora'), 'desenvolvimento', 'pequeno'))
+    ok('desenvolvimento pequeno com seção desconhecida e sem "Dentro": perfil-sem-po, com os problemas em ignorados', !l2.ok && l2.motivo === 'perfil-sem-po' && (l2.ignorados?.length ?? 0) >= 2 && l2.ignorados.some((x) => /Riscos/.test(x)) && l2.ignorados.some((x) => /Dentro/.test(x)), JSON.stringify(l2).slice(0, 500))
+    const l3 = agentes.lerSpecPronta(comPerfil(semComandos(SPEC_MD).replace(/## Objetivo\n[^\n]*\n\n/, ''), 'verificacao', 'medio'))
+    ok('verificação médio sem "Objetivo" continua barrada (problema de abertura)', !l3.ok && l3.motivo !== 'perfil-sem-po' && l3.problemas.some((x) => /Objetivo/.test(x)), JSON.stringify(l3).slice(0, 300))
+    const l4 = agentes.lerSpecPronta(comPerfil(semComandos(SPEC_MD).replace('# Esconder tarefas concluídas por padrão\n\n', ''), 'documentacao', 'pequeno'))
+    ok('documentação pequeno sem título continua barrada', !l4.ok && l4.motivo !== 'perfil-sem-po' && l4.problemas.some((x) => /sem título/.test(x)), JSON.stringify(l4).slice(0, 300))
+    const l5 = agentes.lerSpecPronta(semComandos(semExperiencia))
+    ok('desenvolvimento médio com o mesmo critério de tela sem cenário continua nao-reconhecido (a trava vale para quem tem PO)', !l5.ok && l5.motivo === 'nao-reconhecido' && l5.problemas.some((x) => /fala de tela/.test(x)), JSON.stringify(l5).slice(0, 300))
+    ok('perfil que não existe continua barrando mesmo com tipo e porte ditos', !agentes.lerSpecPronta(comPerfil(semComandos(semExperiencia), 'ajuste', 'pequeno')).ok && agentes.lerSpecPronta(comPerfil(semComandos(semExperiencia), 'documentacao', 'enorme')).motivo !== 'perfil-sem-po')
+    const lab = laboratorio()
+    try {
+      const r = await lab.passar(comPerfil(semExperiencia, 'documentacao', 'medio'))
+      const ev = lab.eventosDePassagem[0]
+      ok('o caminho inteiro com problema da SPEC: só iniciar_atividade, sem cartão, aberta-sem-po com a contagem dos ignorados', r.destino === 'bola' && lab.chamadas.join() === 'iniciar_atividade' && lab.perguntas.length === 0 && ev?.resultado === 'aberta-sem-po' && ev.ignorados >= 1, JSON.stringify(lab.eventosDePassagem))
+    } finally {
+      lab.limpar()
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- d

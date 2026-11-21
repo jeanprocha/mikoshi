@@ -1171,7 +1171,7 @@ export async function abrirPelaPassagemDaSpec({ agentes, texto, projeto, estadoD
     })
     if (aberta.isError) return cai('iniciar_atividade', [aberta.texto.slice(0, 600)], { motivoEmPalavras: 'a abertura da atividade foi recusada' })
     aoAbrir()
-    emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte })
+    emitir({ event: 'spec-de-passagem', resultado: 'aberta-sem-po', tipo: leitura.abertura.tipo, porte: leitura.abertura.porte, ...(leitura.ignorados?.length ? { ignorados: leitura.ignorados.length } : {}) })
     return { destino: 'bola' }
   }
   if (!leitura.ok) {

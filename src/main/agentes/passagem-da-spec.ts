@@ -15,6 +15,10 @@
  * perde os `#` e os `-` (títulos viram linha solta: "Objetivo", "Dentro", "Fora"; a Experiência vem achatada numa linha só). Das 28
  * atividades `/exec-spec` do backlog da REIN, 16 chegaram assim. O leitor entende as duas.
  *
+ * O perfil decide quais problemas valem (medição de 21/11, nas 28 SPECs reais de `/exec-spec`: 11 eram de perfil sem PO e 27 das 28 caíam
+ * na trava "o critério fala de tela e não tem cenário"): só a SPEC de perfil COM PO é gravada pela plataforma, então só nela importam
+ * seção, critério, prova e Experiência. Perfil sem PO barra apenas o que impede ABRIR a atividade (título, objetivo, tipo e porte).
+ *
  * Este módulo é PURO (só lê o texto, as variáveis e a ficha); quem chama as ferramentas e emite os eventos é `ponte-arquiteta.mjs`
  * (`abrirPelaPassagemDaSpec`). Qualquer dúvida devolve `ok: false` com a LISTA do que não bateu, e a ponte entrega essa lista à PO como
  * ponto de partida: a passagem nunca impede uma atividade de abrir.
@@ -144,6 +148,8 @@ export type LeituraDaSpec =
         ambiente?: string
         branch?: string
       }
+      /** Só em `perfil-sem-po`: os problemas DA SPEC que ficaram de lado (a plataforma não grava a SPEC desse perfil). Só para a ponte registrar; não vai ao agente. */
+      ignorados?: string[]
     }
 
 const sem = (t: string): string =>
@@ -326,9 +332,17 @@ const RE_PROVA_EXPLICITA = /\s*[[(]\s*prova(?:\s*por)?\s*[:=]?\s*(tela|api|c[óo
  * Lê o documento colado depois do `/exec-spec` nos campos de `escrever_spec` e confere tudo o que dá para conferir ANTES de qualquer
  * efeito (nada é gravado aqui). `ok: false` traz a lista dos problemas: documento fora do padrão, campo obrigatório ausente ou validação
  * de conteúdo que reprova (`validarEntradaDaSpec`, com os mesmos tetos que a PO enfrenta). A ponte entrega a lista à PO.
+ *
+ * Os problemas são de dois tipos (21/11): de ABERTURA (documento vazio, título, objetivo, tipo e porte ausentes ou inexistentes) barram
+ * qualquer perfil; os DA SPEC (o resto) só barram o perfil com PO, porque no sem PO a plataforma não grava a SPEC — vão em `ignorados`.
  */
 export function lerSpecPronta(documento: string): LeituraDaSpec {
-  const problemas: string[] = []
+  // Dois tipos de problema, na ordem em que aparecem: o de ABERTURA barra qualquer perfil (sem título, objetivo e perfil a plataforma nem
+  // consegue abrir a atividade); o da SPEC só importa a quem a plataforma grava a SPEC (perfil com PO) — no perfil sem PO a Arquiteta escreve
+  // a SPEC e o plano, e o do documento é só o pedido.
+  const todos: Array<{ texto: string; deAbertura: boolean }> = []
+  const deAbertura = (texto: string): void => void todos.push({ texto, deAbertura: true })
+  const daSpec = (texto: string): void => void todos.push({ texto, deAbertura: false })
   const avisos: string[] = []
   const linhas = String(documento ?? '')
     .replace(/^\uFEFF/, '')
@@ -342,7 +356,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
   const cabPrimeira = cabecalhoDaLinha(primeira)
   let titulo = ''
   if (cabPrimeira?.chave)
-    problemas.push(
+    deAbertura(
       `sem título: o documento começa em "${cabPrimeira.nome}"; a primeira linha tem de ser o título da atividade ("# Título").`
     )
   else {
@@ -353,7 +367,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
     i++
   }
   if (titulo && (titulo.length < 3 || titulo.length > 140))
-    problemas.push(`título com ${titulo.length} caracteres: de 3 a 140, curto e concreto.`)
+    deAbertura(`título com ${titulo.length} caracteres: de 3 a 140, curto e concreto.`)
 
   // Fatia em seções. O que vem antes da primeira seção reconhecida é texto solto (problema), exceto linhas em branco.
   const secoes: Record<string, string[]> = {}
@@ -365,7 +379,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
     if (/^\s*```/.test(l)) cerca = !cerca
     const cab = cerca ? null : cabecalhoDaLinha(l)
     if (cab && cab.marcado && !cab.chave) {
-      problemas.push(
+      daSpec(
         `seção "${cab.nome}" não reconhecida (as do padrão: Objetivo, O pedido, Escopo/Dentro/Fora, Decisões já tomadas, Como saber que ficou certo, Experiência, Perguntas para a Arquiteta, Ambiente).`
       )
       atual = null
@@ -380,20 +394,20 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
     else if (l.trim()) soltas.push(l.trim())
   }
   if (soltas.length)
-    problemas.push(
+    daSpec(
       `texto fora de qualquer seção: "${soltas[0]!.slice(0, 80)}${soltas[0]!.length > 80 ? '…' : ''}".`
     )
   if (secoes['em-aberto'])
-    problemas.push(
+    daSpec(
       'a seção "Perguntas em aberto" não vale numa SPEC pronta: uma SPEC aprovada não tem pergunta em aberto (o como vai em "Perguntas para a Arquiteta").'
     )
   if (secoes.escopo?.some((l) => l.trim()))
-    problemas.push('há texto solto em "Escopo": ponha-o em "Dentro" ou "Fora".')
+    daSpec('há texto solto em "Escopo": ponha-o em "Dentro" ou "Fora".')
 
   const objetivo = paragrafo(secoes.objetivo ?? [])
-  if (!objetivo) problemas.push('falta a seção "Objetivo" (obrigatória).')
+  if (!objetivo) deAbertura('falta a seção "Objetivo" (obrigatória).')
   const dentro = itensDe(secoes.dentro ?? [])
-  if (!dentro.length) problemas.push('falta o "Dentro" do Escopo (ao menos um item).')
+  if (!dentro.length) daSpec('falta o "Dentro" do Escopo (ao menos um item).')
   const fora = itensDe(secoes.fora ?? []).filter((x) => !/^(nada|nenhuma?)\b[.!]?$/i.test(x))
   const decisoes = itensDe(secoes.decisoes ?? [])
   const perguntas = itensDe(secoes.perguntas ?? [])
@@ -403,16 +417,14 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
   // Os critérios: "C1: quando…". Sem nenhum identificador a plataforma numera por posição (compatibilidade do padrão); misturar é problema.
   const brutosDosCriterios = itensDe(secoes.criterios ?? [])
   if (!brutosDosCriterios.length)
-    problemas.push('falta "Como saber que ficou certo" (obrigatória) com ao menos um critério.')
+    daSpec('falta "Como saber que ficou certo" (obrigatória) com ao menos um critério.')
   const comId = brutosDosCriterios.map((b) => /^C(\d+)\s*[:.)\-–—]\s*([\s\S]+)$/i.exec(b))
   const algumComId = comId.some(Boolean)
   if (algumComId && comId.some((m) => !m))
-    problemas.push(
-      'os critérios misturam itens com "Cn:" e sem: todos levam o identificador (C1, C2…).'
-    )
+    daSpec('os critérios misturam itens com "Cn:" e sem: todos levam o identificador (C1, C2…).')
   const experiencia = lerExperiencia(secoes.experiencia ?? [])
   if ((secoes.experiencia ?? []).some((l) => l.trim()) && !experiencia)
-    problemas.push(
+    daSpec(
       'a Experiência não traz nenhum dos rótulos do padrão (Fluxo:, O que ela lê:, O que muda em cada tela:, Cenários:).'
     )
   const criterios: NonNullable<EntradaEscreverSpec['criterios']> = []
@@ -432,7 +444,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
       provaPor = d.provaPor
       // TRAVA: critério que fala de tela e ficaria como código por falta de cenário abriria a atividade PULANDO a QA. Quem decide é a PO.
       if (d.falaDeTela)
-        problemas.push(
+        daSpec(
           `${id} fala de tela (o que a pessoa vê ou faz) e não tem cenário na Experiência, então ficaria como critério de código e a QA não o provaria: acrescente o cenário ("${id}: quando …, então …") ou marque "(prova: codigo)" se é mesmo de código.`
         )
       provaPorDeduzida.push({
@@ -446,7 +458,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
   })
   for (const id of experiencia?.cenarios.keys() ?? [])
     if (!criterios.some((c) => c.id === id))
-      problemas.push(`a Experiência traz um cenário de "${id}", e a SPEC não tem esse critério.`)
+      daSpec(`a Experiência traz um cenário de "${id}", e a SPEC não tem esse critério.`)
 
   // Ambiente (opcional): `chave: valor`, uma por linha.
   const chaves: Record<string, string> = {}
@@ -462,14 +474,14 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
   const porteDito = chaves.porte ? sem(chaves.porte) : ''
   const perfilIndeterminado = !chaves.tipo || !chaves.porte
   if (perfilIndeterminado)
-    problemas.push(
+    deAbertura(
       `tipo ou porte não determinado: o documento não diz ${!chaves.tipo && !chaves.porte ? 'um nem outro' : !chaves.tipo ? 'o tipo' : 'o porte'} no "Ambiente" ("tipo: desenvolvimento" e "porte: medio", por exemplo). Quem escolhe é a PO.`
     )
   else {
     if (!(TIPOS_DA_SPEC as readonly string[]).includes(tipoDito))
-      problemas.push(`tipo "${chaves.tipo}" não existe (${TIPOS_DA_SPEC.join(', ')}).`)
+      deAbertura(`tipo "${chaves.tipo}" não existe (${TIPOS_DA_SPEC.join(', ')}).`)
     if (!(PORTES_DA_SPEC as readonly string[]).includes(porteDito))
-      problemas.push(`porte "${chaves.porte}" não existe (${PORTES_DA_SPEC.join(', ')}).`)
+      deAbertura(`porte "${chaves.porte}" não existe (${PORTES_DA_SPEC.join(', ')}).`)
   }
   for (const k of Object.keys(chaves))
     if (!['ambiente', 'branch', 'tipo', 'porte'].includes(k))
@@ -481,7 +493,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
     const t = secoes.contrato.join('\n')
     const muda = /muda[^:\n]*:\s*(sim|n[aã]o|true|false)/i.exec(t)?.[1]
     const oQue = /o que[^:\n]*:\s*(.+)/i.exec(t)?.[1]?.trim()
-    if (!muda) problemas.push('a seção "Contrato" não diz "muda: sim" ou "muda: não".')
+    if (!muda) daSpec('a seção "Contrato" não diz "muda: sim" ou "muda: não".')
     else contrato = { muda: /^(sim|true)$/i.test(muda), ...(oQue ? { oQue } : {}) }
   }
 
@@ -509,19 +521,17 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
     ...(contrato ? { contrato } : {})
   }
 
-  // Nada mais a ler com o documento torto: a lista de problemas já é o ponto de partida da PO.
-  if (problemas.length)
-    return {
-      ok: false,
-      motivo:
-        perfilIndeterminado && problemas.length === 1 ? 'perfil-indeterminado' : 'nao-reconhecido',
-      problemas
-    }
+  const problemas = todos.map((t) => t.texto)
+  const problemasDeAbertura = todos.filter((t) => t.deAbertura)
 
-  // O PERFIL: só desenvolvimento médio ou grande tem PO. Outro perfil não é problema do documento: a PO nem existiria, e a Arquiteta segue.
+  // O PERFIL vem ANTES dos problemas da SPEC: só desenvolvimento médio ou grande tem PO. Outro perfil não é problema do documento: a PO nem
+  // existiria, e a Arquiteta segue. Medido em 21/11 nas 28 SPECs reais de `/exec-spec`: 11 eram de perfil sem PO e a regra que só serve a
+  // quem grava a SPEC (a trava da tela, em 27 das 28) as derrubava na PO à toa.
   if (
+    !problemasDeAbertura.length &&
     semPoPeloPerfil({ tipo: tipoDito, porte: porteDito } as Parameters<typeof semPoPeloPerfil>[0])
   ) {
+    const ignorados = todos.filter((t) => !t.deAbertura).map((t) => t.texto)
     return {
       ok: false,
       motivo: 'perfil-sem-po',
@@ -535,9 +545,19 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
       },
       problemas: [
         `o documento diz tipo ${tipoDito}, porte ${porteDito}: esse perfil não tem PO (SPEC e plano num ok só, da Arquiteta).`
-      ]
+      ],
+      ...(ignorados.length ? { ignorados } : {})
     }
   }
+
+  // Perfil com PO (ou indeterminado) e o documento torto: a lista de problemas já é o ponto de partida da PO.
+  if (problemas.length)
+    return {
+      ok: false,
+      motivo:
+        perfilIndeterminado && problemas.length === 1 ? 'perfil-indeterminado' : 'nao-reconhecido',
+      problemas
+    }
 
   // As MESMAS validações de conteúdo da PO. O vocabulário do pedido é o título e o objetivo, como em `escrever_spec`; as decisões são do
   // Jean (`decisoesDoJean`), então a régua "a PO não decide estrutura" não vale — ver o comentário em `validarEntradaDaSpec`.
