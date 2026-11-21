@@ -232,13 +232,18 @@ export function linhaComAspas(nome: string, argumentos: readonly string[]): stri
  * negativo, que é o pior dos dois lados.
  */
 function montar(
-  palavras: string[],
+  palavrasDoTrecho: string[],
   redirs: Redirecionamento[],
   derivado: boolean,
   profundidade: number,
   pipe: boolean,
   escopo: Escopo
 ): Segmento[] {
+  // 21/11: a palavra de controle do shell (`do`, `then`, `else`, `elif`, `if`, `while`, `until`, `!`) colada na frente do comando
+  // (`do awk '…' f`, `then echo x`, `elif git -C ../b ls-files …`) não é o comando: com ela como `nome`, o programa do `awk`/`sed` do laço
+  // não era reconhecido como script e virava "caminho" (`"/^## /{print $0}" está fora de /home/jean`). Sozinha (`do`, `fi`), fica como estava.
+  let palavras = palavrasDoTrecho
+  while (palavras.length > 1 && /^(?:do|then|else|elif|if|while|until|!)$/.test(palavras[0]!)) palavras = palavras.slice(1)
   // `FOO=bar cmd` — a atribuição é prefixo, não o comando. Ela continua entre
   // os argumentos para a análise de caminho ver (`PATH=/etc/x cmd`).
   let i = 0
@@ -639,7 +644,10 @@ function corpoDeHeredocSoDado(
   }
   const corpo = texto.slice(inicio, fim)
   // O código de outra linguagem só é pulado com o delimitador entre aspas: sem elas o shell expande `$(…)`, `$X` e crase dentro dele.
-  if (deInterprete ? !citado : /\$\(|`/.test(corpo)) return null
+  // 21/11: a crase e o `$(` só executam com o delimitador SEM aspas. Com ele entre aspas (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) o shell não expande nada e o
+  // corpo é texto de verdade — antes a crase de um markdown ("o `ui/` de raiz") fazia o corpo ser varrido como shell, e a barra solta virava
+  // o caminho `"/" está fora de /home/jean` num `cat > $P/titulos.txt <<'EOF'` que escrevia no lugar certo.
+  if (deInterprete ? !citado : !citado && /\$\(|`/.test(corpo)) return null
   return { delimitador, depoisDoDelimitador: p, inicio, fim }
 }
 

@@ -767,14 +767,61 @@ export function classificar(
   return { classe: 'irreversivel', motivo: `não sei avaliar a ferramenta ${ferramenta}` }
 }
 
+/**
+ * 21/11: os programas que só leem ou imprimem texto (o conjunto fechado em que a palavra entre aspas é dado, não comando). Conjunto NOVO (não havia um de nomes: o `LEITURA_PURA` é regex): o
+ * `ehLeitura` já julga cada trecho adiante; aqui só se decide se o texto entre aspas pode ser mascarado para a regra do formatar.
+ */
+const PROGRAMAS_DE_TEXTO = new Set(['awk', 'gawk', 'mawk', 'grep', 'egrep', 'fgrep', 'rg', 'echo', 'printf', 'cat', 'head', 'tail', 'sort', 'uniq', 'wc', 'cut', 'tr', 'ls', 'test', '[', 'read', 'true', 'false', ':', 'cd', 'git', 'done', 'fi'])
+/** `git` só entra com subcomando de leitura desta lista (o `-c alias.x=!…` e o `core.pager` executam o texto entre aspas). */
+const GIT_DE_TEXTO = new Set(['ls-files', 'log', 'show', 'diff', 'status', 'grep', 'rev-parse', 'cat-file', 'branch', 'rev-list', 'merge-base'])
+function gitSoDeTexto(palavras: string[], trecho: string): boolean {
+  if (trecho.includes('!')) return false
+  let k = 1
+  for (; k < palavras.length; k++) {
+    const a = palavras[k]!
+    if (a === '-C') k++
+    else if (a === '--no-pager' || a === '-P' || a === '--no-optional-locks') continue
+    else break
+  }
+  return GIT_DE_TEXTO.has(palavras[k] ?? '')
+}
+function soProgramasDeTexto(comando: string): boolean {
+  // `2>&1` e `&>` não são separadores; o `&` sozinho (segundo plano) é.
+  const neutro = comando.replace(/(\d*)>&(\d*|-)/g, '$1>_').replace(/&>/g, '>_')
+  const trechos = dividirForaDeAspas(neutro, ['&&', '||', ';', '\n', '|', '&']).map((t) => t.trim()).filter(Boolean)
+  if (!trechos.length) return false
+  for (const trecho of trechos) {
+    let t = trecho
+    for (let n = 0; n < 4; n++) t = t.replace(/^(?:do|then|else|elif|if|while|until|!)\s+/, '')
+    if (/^for\s+\w+\s+in\b/.test(t)) continue
+    const palavras = palavrasDeShell(t)
+    if (!palavras) return false
+    // prefixo `X=1 cmd`: vale o comando depois das atribuições (uma atribuição sozinha não roda nada)
+    let i = 0
+    while (i < palavras.length && /^[A-Za-z_]\w*=/.test(palavras[i]!)) i++
+    if (i >= palavras.length) continue
+    const programa = palavras[i]!
+    if (!PROGRAMAS_DE_TEXTO.has(programa)) return false
+    // O que EXECUTA o texto entre aspas fica de fora: `awk` com `system`, pipe dentro do programa (`print | "cmd"`, `"cmd" | getline`, `|&`) ou
+    // `-f`; `sed` nem entra no conjunto (`1e cmd` e a flag `e` do `s` executam); `git` só com subcomando de leitura e sem `-c`/`!`.
+    if (/^(?:g|m)?awk$/.test(programa) && /\||\bsystem\b|(?:^|\s)-f\b|--file/.test(t)) return false
+    if (programa === 'git' && !gitSoDeTexto(palavras.slice(i), t)) return false
+  }
+  return true
+}
+
 function classificarComando(comando: string, opcoes: OpcoesRisco = {}): Classe {
   const limpo = comando.trim()
   if (!limpo) return { classe: 'irreversivel', motivo: 'comando vazio' }
 
   // Sempre checar o irreversível primeiro: um trecho perigoso em qualquer
   // ponto da linha contamina o comando inteiro.
+  // 21/11: a palavra "format" ENTRE ASPAS é texto quando o comando só roda programas que leem ou imprimem (o `print "FORMAT:", t` de um awk de
+  // conferência de formato levou "formata disco" em sessão de revisão). Lista de PERMISSÃO, não de negação: qualquer programa fora do conjunto
+  // fechado (`su -c`, `ssh host "…"`, `watch`, `python -c`, `docker exec`, `nohup sh -c`…), ou trecho de nome indeterminável, deixa o texto CRU.
+  const foraDeAspas = soProgramasDeTexto(limpo) ? mascararAspas(limpo) : limpo
   for (const { re, motivo } of IRREVERSIVEL) {
-    if (re.test(limpo)) return { classe: 'irreversivel', motivo }
+    if (re.test(motivo === 'formata disco' ? foraDeAspas : limpo)) return { classe: 'irreversivel', motivo }
   }
   if (psComOpcaoDeAmbiente(limpo)) {
     return {
@@ -1518,13 +1565,30 @@ function ehXargsLeitura(t: string, opcoes: OpcoesRisco): boolean {
  *
  * Devolve onde o laço termina (índice da parte `done`) ou `null` quando não é um laço de leitura reconhecido.
  */
+/**
+ * 21/11: o `while read p` (e `until`) também abre laço de leitura, inclusive depois de um pipe de leitura (`grep -o x f | sort -u | while read p`) —
+ * a forma que o revisor escreve para conferir uma lista de caminhos. Só a condição `read` ou um comando de leitura vale.
+ */
+const ABRE_FOR = /^(?:do\s+)?for\s+\w+\s+in\b/
+const ABRE_WHILE = /(?:^|\|\s*)(?:do\s+)?(?:while|until)\s/
+const abreLaco = (parte: string): boolean => ABRE_FOR.test(parte) || ABRE_WHILE.test(parte)
+function cabecalhoDeWhileSoLe(parte: string, opcoes: OpcoesRisco): boolean {
+  const estagios = dividirForaDeAspas(parte, ['|']).map((e) => e.trim())
+  const ultimo = estagios.pop() ?? ''
+  const m = /^(?:do\s+)?(?:while|until)\s+(.+)$/s.exec(ultimo)
+  if (!m || /[<>]/.test(mascararAspas(parte).replace(/\d*>\s*\/dev\/null|\d*>&\d/g, ''))) return false
+  const cond = m[1]!.trim()
+  const condicaoOk = /^read(?:\s+-[A-Za-z]+)*(?:\s+[A-Za-z_]\w*)*$/.test(cond) || ehLeitura(cond, opcoes)
+  return condicaoOk && estagios.every((e) => ehLeitura(e, opcoes) && substituicoesSoDeLeitura(e, opcoes))
+}
+
 function lerLacoDeLeitura(partes: string[], inicio: number, opcoes: OpcoesRisco): { fim: number } | null {
-  if (!/^for\s+\w+\s+in\b/.test(partes[inicio] ?? '')) return null
+  if (!abreLaco(partes[inicio] ?? '')) return null
   let nivel = 0
   let fim = -1
   for (let k = inicio; k < partes.length; k++) {
     // `do for g in c`: o `do` do laço de fora vem colado no `for` do laço de dentro
-    if (/^(?:do\s+)?for\s+\w+\s+in\b/.test(partes[k]!)) nivel++
+    if (abreLaco(partes[k]!)) nivel++
     else if (/^done\b/.test(partes[k]!)) {
       nivel--
       if (nivel === 0) {
@@ -1535,7 +1599,7 @@ function lerLacoDeLeitura(partes: string[], inicio: number, opcoes: OpcoesRisco)
   }
   if (fim < 0) return null
   const cabecalho = partes[inicio]!
-  if (!substituicoesSoDeLeitura(cabecalho, opcoes) || /[<>]/.test(cabecalho)) return null
+  if (ABRE_FOR.test(cabecalho) ? !substituicoesSoDeLeitura(cabecalho, opcoes) || /[<>]/.test(cabecalho) : !cabecalhoDeWhileSoLe(cabecalho, opcoes)) return null
   const cauda = partes[fim]!.replace(/^done\b/, '').trim()
   if (cauda) {
     // `done | head` ou `done 2>&1`: só pipe de leitura e descarte de erro
@@ -1555,7 +1619,12 @@ function corpoSoDeLeitura(partes: string[], opcoes: OpcoesRisco): boolean {
       i = laco.fim
       continue
     }
-    const parte = partes[i]!
+    // 21/11: o `if`/`elif`/`else`/`then` do corpo (`if git ls-files --error-unmatch "$p"; then :; elif …; then echo …; else echo …; fi`) é só a
+    // palavra de controle na frente do comando, que segue julgado pela mesma régua; `:` e `fi` não fazem nada.
+    let parte = partes[i]!
+    for (let n = 0; n < 4; n++) parte = parte.replace(/^(?:do|then|else|elif|if|!)\s+/, '')
+    parte = parte.trim()
+    if (!parte || parte === ':' || parte === 'fi' || parte === 'then' || parte === 'else' || parte === 'do') continue
     // 14/11 (E4): o que está entre aspas é texto — a mesma máscara de `classificarComando`.
     const mascarada = mascararAspas(parte)
     const redirecionado = mascarada.match(REDIRECIONA)

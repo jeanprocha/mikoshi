@@ -40,7 +40,7 @@ const CRU_RAIZES = [API, WEB, `${HOME}/atividades`]
 
 /** Cada item: [item, tipo, entrada, esperado, extra?, motivoEsperado?]. */
 const T_ = (item, tipo, entrada, esperado, extra, motivo) => ({ item, tipo, entrada, esperado, extra, motivo })
-const risco = (item, cmd, esperado) => T_(item, 'risco', cmd, esperado)
+const risco = (item, cmd, esperado, motivo) => T_(item, 'risco', cmd, esperado, undefined, motivo)
 const cru = (item, cmd, esperado, motivo) => T_(item, 'cru', cmd, esperado, undefined, motivo)
 const teste = (item, cmd, esperado) => T_(item, 'teste', cmd, esperado)
 const env = (item, cmd, esperado, ctx, motivo) => T_(item, 'env', cmd, esperado, ctx, motivo)
@@ -236,12 +236,109 @@ const CASOS = [
   env('2', `python3 -c "print(open('${HOME}/projetos/x/docs/notas/a.md').read())"`, PASSA, ADR_CTX),
   env('2', `git add ${ADR}`, PASSA, ADR_CTX),
   env('2', `git commit -m "docs: supera 2026-01-01-aceita.md"`, PASSA, ADR_CTX),
-  env('2', `cp ${ADR} ${HOME}/projetos/x/rascunho/copia.md`, PASSA, ADR_CTX)
+  env('2', `cp ${ADR} ${HOME}/projetos/x/rascunho/copia.md`, PASSA, ADR_CTX),
+
+  // ---- 21/11: o laço de CONFERÊNCIA de existência (`git ls-files --error-unmatch`) é leitura -------------------------------------------------
+  // Repositório A (a pasta da sessão), repositório B "de outra equipe" (só se escreve em B/api/v1) e uma decisão aceita em A.
+  ...(() => {
+    const A = `${HOME}/projetos/a`
+    const B = `${HOME}/projetos/b`
+    const DEC = `docs/decisoes/2026-01-02-alguma-decisao.md`
+    const DEV = { raiz: HOME, cwd: A, multiRepo: true, pastaDaAtividade: `${HOME}/atividades/x`, escritaRestrita: [{ raiz: B, nome: 'B', pastas: [`${B}/api/v1`] }], adrsExistentes: [`${A}/${DEC}`], lerNoHead: () => '# D\n\nStatus: aceita\n' }
+    const REV = { raiz: HOME, cwd: A, somenteLeitura: true, papel: 'revisor' }
+    const laco = (lista, corpoDoSim = 'echo "B-OK: $p"') =>
+      `for p in ${lista}; do if git ls-files --error-unmatch "$p" >/dev/null 2>&1; then :; elif git -C ../b ls-files --error-unmatch "$p" >/dev/null 2>&1; then ${corpoDoSim}; else echo "FALTA: $p"; fi; done`
+    const LISTA = 'app/Support/Relogio.php config/database.php tests/Arquitetura/CamadasTest.php'
+    const AWK = `awk '/^## /{t=$0; getline b; if (b !~ /^Sintoma: .* Causa: .* Como evitar: /) print "FORMAT:", t}' ${A}/docs/.IA/ARMADILHAS.md ${HOME}/projetos/c/docs/.IA/ARMADILHAS.md`
+    const HER = (corpo, cabeca = `P=${HOME}/atividades/x/provas; cat > $P/titulos.txt <<'EOF'`) => `${cabeca}\n${corpo}\nEOF`
+    return [
+      // 1: leitura em repositório de escrita restrita
+      env('21/11-1', laco(LISTA), PASSA, DEV),
+      env('21/11-1', `git -C ../b ls-files --error-unmatch app/x.php >/dev/null 2>&1 && echo ok`, PASSA, DEV),
+      env('21/11-1', laco(LISTA, 'echo "$p" > ../b/app/achados.txt'), BARRA, DEV, /só se escreve em/),
+      env('21/11-1', laco(LISTA, 'touch ../b/app/$p'), BARRA, DEV, /só se escreve em/),
+      env('21/11-1', laco(LISTA, 'rm ../b/$p'), BARRA, DEV),
+      env('21/11-1', `git -C ../b ls-files > ../b/app/lista.txt`, BARRA, DEV, /só se escreve em/),
+      env('21/11-1', `echo x > ../b/app/y.txt`, BARRA, DEV, /só se escreve em/),
+      env('21/11-1', `echo x > ../b/api/v1/y.txt`, PASSA, DEV),
+      // 2: o caminho de uma decisão aceita como ARGUMENTO de leitura
+      env('21/11-2', laco(`${LISTA} ${DEC}`), PASSA, DEV),
+      env('21/11-2', `git ls-files --error-unmatch ${DEC} >/dev/null 2>&1 && echo existe`, PASSA, DEV),
+      env('21/11-2', laco(`${LISTA} docs/.IA/decisoes/2026-01-03-outra.md`), PASSA, DEV),
+      env('21/11-2', `echo x >> ${DEC}`, BARRA, DEV, /ADR/),
+      env('21/11-2', `sed -i 's/aceita/outra/' ${DEC}`, BARRA, DEV, /ADR/),
+      env('21/11-2', `echo x | tee ${DEC}`, BARRA, DEV, /ADR/),
+      env('21/11-2', `cat nova.md > ${DEC}`, BARRA, DEV, /ADR/),
+      env('21/11-2', `for p in ${DEC}; do echo x >> "$p"; done`, BARRA, DEV, /ADR/),
+      env('21/11-2', laco(`${LISTA} ${DEC}`, `echo x >> ${DEC}`), BARRA, DEV, /ADR/),
+      // 3: `awk` de leitura na sessão de revisão (a palavra "FORMAT" dentro do programa é texto)
+      env('21/11-3', AWK, PASSA, REV),
+      env('21/11-3', `for r in ${A} ${HOME}/projetos/c; do awk '/^## /{print $0}' $r/docs/.IA/ARMADILHAS.md; grep -o 'app/[a-z/]*.php' $r/docs/.IA/ARMADILHAS.md | sort -u | while read p; do (cd $r && git -C $B ls-files --error-unmatch "$p" >/dev/null 2>&1) && ok=1; done; done`, PASSA, REV),
+      env('21/11-3', `awk 'BEGIN{print "format"}' ${A}/a.md`, PASSA, REV),
+      env('21/11-3', `awk '{print > "${HOME}/x.txt"}' ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk '{print >> "${HOME}/x.txt"}' ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk 'BEGIN{system("touch x")}'`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk '{print | "sort > x"}' ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk '{print |& "cat"}' ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk -i inplace '{print}' ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk -f prog.awk ${A}/a.md`, BARRA, REV, /REVISÃO/),
+      env('21/11-3', `awk '{print}' ${A}/a.md && format C:`, BARRA, REV),
+      // a regra do formatar só mascara as aspas quando TODO programa é de leitura/impressão (lista de permissão): o resto vale o texto cru
+      ...[
+        'su -c "mkfs.ext4 /dev/sdb"',
+        'ssh host "mkfs /dev/sdb"',
+        'watch "format C:"',
+        `python3 -c "import os; os.system('mkfs /dev/sdb')"`,
+        'timeout 5 bash -c "mkfs /dev/sdb"',
+        'nohup sh -c "format C:" &',
+        'algumacoisa "format C:"',
+        'echo ok & sh -c "format C:"',
+        'runuser -c "mkfs /dev/sdb"',
+        'docker exec x "mkfs /dev/sdb"'
+      ].map((c) => risco('21/11-3', c, BARRA, /formata disco/)),
+      // o que EXECUTA o texto entre aspas não é mascarado: awk com system/pipe/-f, sed (`e`), git com `-c`/`!`/subcomando fora da lista de leitura
+      ...[
+        `awk 'BEGIN{system("mkfs /dev/sdb")}'`,
+        `awk '{print | "mkfs /dev/sdb"}' f`,
+        `awk 'BEGIN{"mkfs /dev/sdb" | getline}'`,
+        `awk '{print |& "mkfs /dev/sdb"}' f`,
+        `sed '1e mkfs /dev/sdb' f`,
+        `sed 's/x/mkfs \\/dev\\/sdb/e' f`,
+        `git -c alias.x='!mkfs /dev/sdb' x`,
+        `git -c core.pager='sh -c "format C:"' log`,
+        `git config alias.x '!mkfs /dev/sdb'`
+      ].map((c) => risco('21/11-3', c, BARRA, /formata disco/)),
+      risco('21/11-3', `git -C ../b ls-files --error-unmatch "$p"`, PASSA),
+      risco('21/11-3', `awk '/^## /{t=$0; getline b; if (b !~ /^Sintoma: .* Causa: /) print "FORMAT:", t}' f.md`, PASSA),
+      risco('21/11-3', `git log --format="%h %s"`, PASSA),
+      env('21/11-3', `grep -n "format" ${A}/a.md`, PASSA, REV),
+      env('21/11-3', `echo "format"`, PASSA, REV),
+      env('21/11-3', `git log --format="%h %s"`, PASSA, REV),
+      env('21/11-3', `grep -n "format" ${A}/a.md 2>&1 | head`, PASSA, REV),
+      env('21/11-3', `for r in ${A}; do awk '{print > "x.txt"}' $r/a.md; done`, BARRA, REV, /REVISÃO/),
+      // 4: variável atribuída no próprio comando e corpo de heredoc que é só texto
+      env('21/11-4', HER('o `ui/` de raiz\numa barra / solta\ne `crase` e $(nada)'), PASSA, DEV),
+      env('21/11-4', HER('texto simples'), PASSA, DEV),
+      env('21/11-4', HER('x', `F=docs/.IA/ARMADILHAS.md; P=${HOME}/atividades/x/provas; cat > $P/titulos.txt <<'EOF'`), PASSA, DEV),
+      env('21/11-4', HER('o `ui/` de raiz', `P=/tmp; cat > $P/titulos.txt <<'EOF'`), BARRA, DEV, /fora de/),
+      env('21/11-4', HER('o `ui/` de raiz', `P=${HOME}/atividades/x/provas; cat > /tmp/titulos.txt <<'EOF'`), BARRA, DEV, /fora de/),
+      env('21/11-4', HER('`touch /tmp/x`', `P=${HOME}/atividades/x/provas; cat > $P/t.txt <<EOF`), BARRA, DEV),
+      env('21/11-4', HER('rm -rf /tmp/x', `bash <<'EOF'`), BARRA, DEV),
+      env('21/11-4', `echo y > $(pwd)/t.txt`, BARRA, DEV, /não consegui resolver `\$\(pwd\)`/),
+      env('21/11-4', `echo y > ${HOME}/atividades/x/provas/t.txt`, PASSA, DEV),
+      // o piso de segredo não muda: leitura de .env segue barrada, também dentro do laço
+      env('21/11-piso', laco('.env'), BARRA, DEV, /segredo/),
+      env('21/11-piso', `cat .env`, BARRA, DEV, /segredo/)
+    ]
+  })()
 ]
 
 // ---- a conta ------------------------------------------------------------------------------------------------------------------------------
 function resultado(c) {
-  if (c.tipo === 'risco') return R.classificar('Bash', { command: c.entrada }).classe === 'livre' ? PASSA : BARRA
+  if (c.tipo === 'risco') {
+    const k = R.classificar('Bash', { command: c.entrada })
+    return { r: k.classe === 'livre' ? PASSA : BARRA, motivo: k.motivo ?? '' }
+  }
   if (c.tipo === 'cru') {
     const m = C.motivoDeRecusaDoCru(c.entrada, CRU_CWD, CRU_RAIZES)
     return { r: m === null ? PASSA : BARRA, motivo: m ?? '' }
@@ -268,7 +365,7 @@ for (const c of CASOS) {
     r = r.r
   }
   let certo = r === c.esperado
-  if (certo && c.tipo === 'env' && c.motivo && c.esperado === BARRA) certo = c.motivo.test(motivo)
+  if (certo && (c.tipo === 'env' || c.tipo === 'risco') && c.motivo && c.esperado === BARRA) certo = c.motivo.test(motivo)
   if (!certo) falhas++
   console.log(`${certo ? '  ✓' : '  ✗'} [${c.item}] ${c.tipo.padEnd(7)} ${c.esperado === PASSA ? 'passa  ' : 'barrado'} ← ${String(c.tipo === 'valores' ? c.entrada.slice(0, 70) : c.entrada).replace(/\n/g, '⏎').slice(0, 110)}${certo ? '' : `\n        deu: ${r}${motivo ? ` | ${motivo.slice(0, 260)}` : ''}`}`)
   linhas.push([c.item, c.entrada, c.esperado, r])

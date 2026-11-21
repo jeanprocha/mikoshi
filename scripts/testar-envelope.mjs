@@ -32,7 +32,7 @@ if (!bundle) {
   execSync('npm run --silent build:ponte:envelope', { stdio: 'inherit' })
 }
 
-const { decidir } = await import(pathToFileURL(resolve(bundle ?? 'ponte/envelope.bundle.mjs')).href)
+const { decidir, registroDaRecusa } = await import(pathToFileURL(resolve(bundle ?? 'ponte/envelope.bundle.mjs')).href)
 
 const RAIZ = '/home/jean'
 
@@ -1306,10 +1306,34 @@ for (const [rotulo, [ferramenta, entrada], esperado, ctxExtra] of CASOS) {
   }
 }
 
+// 21/11: o que o evento `permissao-decidida` guarda do que foi recusado (`registroDaRecusa`): o comando, mascarado e cortado, ou o caminho.
+// Cada item: [rotulo, ferramenta/entrada, acao, esperado (função que julga o retorno)].
+const REGISTRO = [
+  ['registro: comando recusado vai inteiro (espaços colapsados)', { command: 'cat   a.txt\n  > /etc/x' }, 'estacionar', (r) => r.comando === 'cat a.txt > /etc/x'],
+  ['registro: liberar não guarda nada', { command: 'ls' }, 'liberar', (r) => Object.keys(r).length === 0],
+  ['registro: liberar com cópia não guarda nada', { command: 'rm a' }, 'liberar-com-copia', (r) => Object.keys(r).length === 0],
+  ['registro: corta em 600', { command: 'echo ' + 'a'.repeat(900) }, 'estacionar', (r) => r.comando.length === 600],
+  ['registro: codigo=', { command: 'curl "https://x.test/cb?codigo=abc123&y=1"' }, 'estacionar', (r) => !r.comando.includes('abc123') && r.comando.includes('codigo=***')],
+  ['registro: token=', { command: 'TOKEN=zzz9 curl x; token=segredo123 ls' }, 'estacionar', (r) => !r.comando.includes('segredo123') && !r.comando.includes('zzz9')],
+  ['registro: senha= e password=', { command: 'x --senha=s3nh4 --password hunter2 password=p4ss' }, 'estacionar', (r) => !/s3nh4|hunter2|p4ss/.test(r.comando)],
+  ['registro: cabeçalho Authorization', { command: `curl -H "Authorization: Bearer abc.def-ghi" https://x.test` }, 'estacionar', (r) => !r.comando.includes('abc.def') && r.comando.includes('https://x.test')],
+  ['registro: segredo no fim do corte não escapa', { command: 'echo ' + 'a'.repeat(590) + ' token=SEGREDOLONGO123' }, 'estacionar', (r) => !r.comando.includes('SEGREDO')],
+  ['registro: Write guarda o caminho', { file_path: '/home/jean/x/.env', content: 'SEGREDO=1' }, 'estacionar', (r) => r.caminho === '/home/jean/x/.env' && !('comando' in r)],
+  ['registro: sem comando nem caminho', {}, 'estacionar', (r) => Object.keys(r).length === 0]
+]
+for (const [rotulo, entrada, acao, julga] of REGISTRO) {
+  const r = registroDaRecusa(entrada, acao)
+  if (!julga(r)) {
+    falhou++
+    console.log(`FALHOU  ${rotulo}\n        veio: ${JSON.stringify(r)}`)
+  }
+}
+const TOTAL = CASOS.length + REGISTRO.length
+
 /** Os motivos tem acento e o console do Windows nem sempre; comparar sem. */
 function semAcento(t) {
   return t.normalize('NFD').replace(/[̀-ͯ]/g, '')
 }
 
-console.log(`${CASOS.length - falhou}/${CASOS.length} casos passaram`)
+console.log(`${TOTAL - falhou}/${TOTAL} casos passaram`)
 if (falhou) process.exit(1)

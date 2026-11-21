@@ -133,6 +133,7 @@ async function carregarEnvelope() {
   try {
     const mod = await import('./envelope.bundle.mjs')
     if (typeof mod.decidir !== 'function') throw new Error('bundle sem `decidir`')
+    if (typeof mod.registroDaRecusa === 'function') registroDaRecusa = mod.registroDaRecusa
     return mod.decidir
   } catch (err) {
     enviar({
@@ -343,6 +344,8 @@ createInterface({ input: process.stdin }).on('line', (linha) => {
 
 /** Preenchido no `main` quando o modo é destacado; `null` no modo local. */
 let decidirLocalmente = null
+/** 21/11: `registroDaRecusa` do bundle do envelope (o comando recusado, mascarado e cortado, para o evento `permissao-decidida`); sem ele o evento sai como sempre. */
+let registroDaRecusa = () => ({})
 
 /**
  * Esta sessão é um REVIEW (etapa 8.7a): mesmo envelope, sem escrever nada.
@@ -562,7 +565,7 @@ function hookDoEnvelope() {
     const toolName = entrada.tool_name
     const input = entrada.tool_input ?? {}
     if (limiteDeFerramentas && ++ferramentasUsadas > limiteDeFerramentas) {
-      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${limiteDeFerramentas} leituras da observação`, via: 'hook', guardados: 0 })
+      enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: `teto de ${limiteDeFerramentas} leituras da observação`, via: 'hook', guardados: 0, ...registroDaRecusa(input, 'estacionar') })
       return {
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
@@ -579,7 +582,7 @@ function hookDoEnvelope() {
     // `git worktree list` ao revisor (sub-atividade do ctrle2, 2026-09-13).
     const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), somenteLeitura: false })
     if (decisao.acao !== 'estacionar') return {}
-    enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, tipo: decisao.tipo, via: 'hook', guardados: 0 })
+    enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, tipo: decisao.tipo, via: 'hook', guardados: 0, ...registroDaRecusa(input, 'estacionar') })
     return {
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
@@ -729,7 +732,9 @@ function decidirNaVps(toolName, input) {
     motivo: decisao.motivo,
     ...(decisao.acao === 'estacionar' && decisao.tipo ? { tipo: decisao.tipo } : {}),
     caminhos: decisao.acao === 'liberar-com-copia' ? decisao.caminhos : undefined,
-    guardados
+    guardados,
+    // 21/11: o comando recusado (ou o caminho do Write/Edit), mascarado e cortado — ver `registroDaRecusa` em envelope.ts.
+    ...registroDaRecusa(input, decisao.acao)
   })
 
   if (decisao.acao === 'estacionar') {

@@ -956,6 +956,17 @@ export function decidir(
     if (dentro(alvo, raiz)) continue
     const numaExtra = (ctx.raizesExtras ?? []).some((extra) => dentro(alvo, normalizar(extra)))
     if (numaExtra) continue
+    // 21/11: o caminho que começa numa variável ou substituição que a plataforma não resolveu (`$(pwd)/x`, `${P}/x` com `P` vindo de `read`, do
+    // ambiente ou de `$(…)`) chega aqui só com a cauda (`/x`), e a recusa "fora de /home/jean" não deixava ver a causa. Diz-se qual é.
+    const origem = new RegExp(`(\\$\\{[^}]*\\}|\\$[A-Za-z_]\\w*|\\$\\([^)]*\\)|\`[^\`]*\`)["']?${escaparRegex(bruto)}`).exec(tudo)?.[1]
+    if (origem) {
+      return estacionar(
+        recusaDeForma(
+          `não consegui resolver \`${origem}\` no caminho "${origem}${bruto}": a plataforma só resolve \`NOME=valor;\` literal no começo do mesmo comando, e o resto da linha ficou como "${bruto}", que está fora de ${raiz}`,
+          `escreva o caminho por extenso (${provasDaAtividade ?? `${raiz}/…`}…) em vez de ${origem}`
+        )
+      )
+    }
     return estacionar(recusaDeForma(`"${bruto}" está fora de ${raiz}`, dicaDoChao))
   }
 
@@ -1811,6 +1822,35 @@ export function trechoQueNaoELeitura(comando: string, opcoes: { gitFetch?: boole
     if (linha && classificar('Bash', { command: linha }, opcoes).classe !== 'livre') return linha.slice(0, 160)
   }
   return ''
+}
+
+/**
+ * 21/11: o que o registro (`permissao-decidida`) guarda do que foi RECUSADO, para quem lê o JSONL ver o comando sem ir à transcrição da sessão:
+ * `comando` (ferramenta de shell) ou `caminho` (Write/Edit e parentes). Sem isto, montar um caso de regressão a partir de uma recusa exigia abrir
+ * a transcrição. Só recusa entra; o que foi liberado já tem o `ferramenta-inicio`.
+ *
+ * O comando vai com os espaços em branco colapsados, cortado em 600 caracteres e com o segredo MASCARADO ANTES do corte (cortar primeiro deixaria a
+ * metade de um token à mostra): `codigo=`, `token=`, `senha=`/`password=`/`secret=`/`api_key=` (também `--password x`), cabeçalho `Authorization:`,
+ * `Bearer <x>` e o par JSON `"token": "x"`. O registro não tinha máscara nenhuma até aqui (o `ferramenta-inicio` grava o `input` cru), então esta é a régua.
+ */
+const SEGREDO_NO_COMANDO = '(?:c[oó]digo|code|token|senha|password|passwd|secret|api[_-]?key|apikey|chave)'
+export function mascararSegredoDeComando(texto: string): string {
+  return texto
+    .replace(/(Authorization\s*:\s*)[^"'\n]+/gi, '$1***')
+    .replace(/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 ***')
+    .replace(new RegExp(`(["']?${SEGREDO_NO_COMANDO}["']?\\s*[=:]\\s*)("[^"]*"|'[^']*'|[^\\s"';&|]+)`, 'gi'), '$1***')
+    .replace(new RegExp(`(--${SEGREDO_NO_COMANDO}\\s+)("[^"]*"|'[^']*'|[^\\s"';&|]+)`, 'gi'), '$1***')
+}
+const TAMANHO_DO_COMANDO_NO_REGISTRO = 600
+export function registroDaRecusa(entrada: Record<string, unknown> | null | undefined, acao: string): { comando?: string; caminho?: string } {
+  if (acao === 'liberar' || acao === 'liberar-com-copia') return {}
+  const e = entrada ?? {}
+  if (typeof e.command === 'string' && e.command.trim()) {
+    const limpo = mascararSegredoDeComando(e.command.replace(/\s+/g, ' ').trim())
+    return { comando: limpo.length > TAMANHO_DO_COMANDO_NO_REGISTRO ? limpo.slice(0, TAMANHO_DO_COMANDO_NO_REGISTRO) : limpo }
+  }
+  const caminho = [e.file_path, e.notebook_path, e.path].find((c): c is string => typeof c === 'string' && !!c.trim())
+  return caminho ? { caminho: caminho.trim().slice(0, TAMANHO_DO_COMANDO_NO_REGISTRO) } : {}
 }
 
 function ehTesteDoProjeto(
