@@ -104,7 +104,12 @@ const diario = (c) =>
         .map((l) => JSON.parse(l))
     : []
 
-/** O `query` falso: devolve as respostas preparadas, na ordem, e guarda o que recebeu. Resposta: texto, `{ texto, custo, subtype }` ou um Error. */
+/**
+ * O `query` falso: devolve as respostas preparadas, na ordem, e guarda o que recebeu. Resposta: texto, `{ texto, custo, subtype }` ou um Error.
+ * `{ apiErro, texto, custo, lanca }` imita a RECUSA DA API como o SDK 0.3.238 a entrega (medido em 21/11 com o login caído): uma mensagem
+ * `assistant` com `error`, um `result` `success` com `is_error: true` e o texto do erro, e por fim a exceção. `apiErro: null` é a recusa
+ * sem tipo; `lanca: false`, a que não lança.
+ */
 function falso(respostas) {
   const fila = [...respostas]
   const q = ({ prompt, options }) => {
@@ -114,6 +119,19 @@ function falso(respostas) {
       if (r instanceof Error) throw r
       if (r === undefined) throw new Error('o falso ficou sem resposta preparada')
       const o = typeof r === 'string' ? { texto: r } : r
+      if ('apiErro' in o) {
+        if (o.apiErro) yield { type: 'assistant', error: o.apiErro }
+        yield {
+          type: 'result',
+          subtype: 'success',
+          is_error: true,
+          result: o.texto ?? 'Failed',
+          total_cost_usd: o.custo ?? 0
+        }
+        if (o.lanca !== false)
+          throw new Error(`Claude Code returned an error result: ${o.texto ?? 'Failed'}`)
+        return
+      }
       yield {
         type: 'result',
         subtype: o.subtype ?? 'success',
@@ -1064,6 +1082,183 @@ console.log('\n11) A CLI')
       volta.task.po.tentativas === 0 &&
       PO.candidatas(base).some((c) => c.id === e),
     JSON.stringify(volta)
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\nA API recusa a sessão: a task não paga, a fila pausa')
+{
+  const meioDia = em(20, 12)
+  const c = cena('sem-login')
+  c.ligar()
+  const id = criar(c).task.id
+  const antes = j(tk(c, id))
+  const nEventos = eventos(c, id).length
+  const semLogin = { apiErro: 'authentication_failed', texto: 'Failed to authenticate' }
+  const r = await P.proxima({ home: c.home, queryFn: falso([semLogin]), agora: meioDia })
+  ok(
+    'login caído: a rodada sai como sem-modelo, sem custo, com o motivo em português e a hora em que a pausa acaba',
+    r.ok &&
+      r.rodou === true &&
+      r.resultado === 'sem-modelo' &&
+      r.custoUsd === 0 &&
+      /login/.test(r.detalhe) &&
+      r.detalhe.includes('authentication_failed') &&
+      r.pausaAte === '2026-11-20T12:30:00.000Z',
+    j(r)
+  )
+  ok(
+    'a task fica exatamente como estava: nem tentativa, nem evento, nem erro',
+    j(tk(c, id)) === antes && eventos(c, id).length === nEventos,
+    j(tk(c, id))
+  )
+  const d = diario(c)
+  ok(
+    'o diário guarda a rodada com o tipo da recusa, e ela não gasta o teto de rodadas do dia',
+    d.length === 1 &&
+      d[0].resultado === 'sem-modelo' &&
+      d[0].tipo === 'authentication_failed' &&
+      P.gastoDeHoje({ home: c.home, agora: meioDia }).rodadas === 0,
+    j(d)
+  )
+  const e = P.estado({ home: c.home, agora: meioDia })
+  ok(
+    'estado mostra a pausa e a task segue na fila',
+    e.pausa?.tipo === 'authentication_failed' &&
+      e.pausa.ate === '2026-11-20T12:30:00.000Z' &&
+      e.fila[0]?.ids.includes(id),
+    j(e)
+  )
+  const q2 = falso([doc(SPEC_BOA)])
+  const r2 = await P.proxima({ home: c.home, queryFn: q2, agora: em(20, 12) })
+  ok(
+    'na pausa, o próximo tique não chama o modelo e diz por quê',
+    r2.ok &&
+      r2.rodou === false &&
+      r2.porque.startsWith('pausada até') &&
+      /login/.test(r2.porque) &&
+      q2.chamadas.length === 0,
+    j(r2)
+  )
+  const r3 = await P.proxima({ home: c.home, queryFn: q2, agora: em(20, 13) })
+  ok(
+    'vencida a pausa, a mesma task ganha a SPEC na primeira tentativa',
+    r3.resultado === 'spec' && tk(c, id).status === 'aberta' && tk(c, id).po.tentativas === 0,
+    j(r3)
+  )
+
+  // retomar: o dono consertou e não quer esperar
+  const c2 = cena('retomar')
+  c2.ligar()
+  const id2 = criar(c2).task.id
+  await P.proxima({ home: c2.home, queryFn: falso([semLogin]), agora: meioDia })
+  const volta = P.retomar({ home: c2.home, agora: meioDia })
+  const q4 = falso([doc(SPEC_BOA)])
+  const r4 = await P.proxima({ home: c2.home, queryFn: q4, agora: meioDia })
+  ok(
+    'retomar tira a pausa e a rodada seguinte acontece na hora',
+    volta.ok &&
+      volta.havia === true &&
+      P.pausa({ home: c2.home, agora: meioDia }) === null &&
+      r4.resultado === 'spec' &&
+      tk(c2, id2).status === 'aberta',
+    j({ volta, r4 })
+  )
+  const cli = spawnSync(
+    process.execPath,
+    [resolve('ponte/po-das-tasks.mjs'), 'retomar', '--home', c2.home],
+    { encoding: 'utf8' }
+  )
+  ok(
+    'o comando retomar existe e, sem pausa, diz que não havia',
+    cli.status === 0 && JSON.parse(cli.stdout).havia === false,
+    cli.stdout + cli.stderr
+  )
+
+  // serviço fora: pausa curta
+  const c3 = cena('sobrecarga')
+  c3.ligar()
+  criar(c3)
+  const r5 = await P.proxima({
+    home: c3.home,
+    queryFn: falso([{ apiErro: 'overloaded', texto: 'Overloaded' }]),
+    agora: meioDia
+  })
+  ok(
+    'serviço sobrecarregado pausa só 5 minutos',
+    r5.resultado === 'sem-modelo' && r5.pausaAte === '2026-11-20T12:05:00.000Z',
+    j(r5)
+  )
+
+  // recusa que NÃO está na lista conta contra a task, e o texto do erro nunca é lido como resposta
+  const c4 = cena('recusa-da-task')
+  c4.ligar()
+  const id4 = criar(c4).task.id
+  const r6 = await P.proxima({
+    home: c4.home,
+    queryFn: falso([{ apiErro: 'invalid_request', texto: 'Prompt is too long' }]),
+    agora: meioDia
+  })
+  ok(
+    'recusa fora da lista (invalid_request) conta tentativa e não pausa a fila',
+    r6.resultado === 'erro' &&
+      r6.detalhe.includes('a API recusou: Prompt is too long') &&
+      tk(c4, id4).po.tentativas === 1 &&
+      P.pausa({ home: c4.home, agora: meioDia }) === null,
+    j(r6)
+  )
+  const r7 = await P.proxima({
+    home: c4.home,
+    queryFn: falso([{ apiErro: null, texto: doc(SPEC_BOA), lanca: false }]),
+    agora: meioDia
+  })
+  ok(
+    'resultado com is_error nunca vira a resposta da PO, nem quando o texto do erro é uma SPEC válida',
+    r7.resultado === 'erro' && !tk(c4, id4).spec && tk(c4, id4).status === 'erro',
+    j({ r7, t: tk(c4, id4) })
+  )
+
+  // a recusa na SEGUNDA chamada (a correção): a primeira já custou
+  const c5 = cena('limite-na-correcao')
+  c5.ligar()
+  const id5 = criar(c5).task.id
+  const antes5 = j(tk(c5, id5))
+  const r8 = await P.proxima({
+    home: c5.home,
+    queryFn: falso([
+      { texto: doc(SPEC_RUIM), custo: 0.5 },
+      { apiErro: 'rate_limit', texto: 'Usage limit reached' }
+    ]),
+    agora: meioDia
+  })
+  const g5 = P.gastoDeHoje({ home: c5.home, agora: meioDia })
+  ok(
+    'limite do plano no meio da rodada: a task fica intacta e o que a primeira chamada custou entra no teto de dólares',
+    r8.resultado === 'sem-modelo' &&
+      r8.custoUsd === 0.5 &&
+      j(tk(c5, id5)) === antes5 &&
+      g5.rodadas === 0 &&
+      g5.usd === 0.5,
+    j({ r8, g5 })
+  )
+
+  // arquivo de pausa torto ou vencido não pausa nada
+  const arquivo = join(c5.home, 'tasks', '.po-pausa.json')
+  writeFileSync(arquivo, '{"ate": 5}')
+  const torto = P.pausa({ home: c5.home, agora: meioDia })
+  writeFileSync(arquivo, 'isto não é json')
+  const lixo = P.pausa({ home: c5.home, agora: meioDia })
+  writeFileSync(arquivo, j({ ate: '2026-11-20T11:59:00.000Z', motivo: 'x' }))
+  const vencida = P.pausa({ home: c5.home, agora: meioDia })
+  ok(
+    'pausa torta, ilegível ou vencida não vale',
+    torto === null && lixo === null && vencida === null
+  )
+  ok(
+    'a lista de falhas da plataforma não tem recusa que seja culpa do pedido',
+    !('invalid_request' in P.FALHAS_DA_PLATAFORMA) &&
+      !('max_output_tokens' in P.FALHAS_DA_PLATAFORMA) &&
+      !('unknown' in P.FALHAS_DA_PLATAFORMA)
   )
 }
 

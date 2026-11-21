@@ -10,8 +10,12 @@
  * Cada rodada custa uma sessão de modelo: UMA por vez em toda a ponte (trava global), com teto por dia (rodadas e dólares), e DESLIGADA por
  * padrão (só roda com o arquivo `<home>/mikoshi-ponte/po-das-tasks.ligada`). Este arquivo roda solto na VPS: só importa Node, vizinhos e o SDK.
  *
+ * Quando o modelo nem chega a trabalhar (login, conta, limite do plano, serviço fora), a culpa não é da task: a fila PAUSA sozinha por um
+ * tempo e a task fica como estava (`FALHAS_DA_PLATAFORMA`).
+ *
  *   node ponte/po-das-tasks.mjs proxima [--projeto <apelido>] [--home <dir>]
  *   node ponte/po-das-tasks.mjs estado [--home <dir>]
+ *   node ponte/po-das-tasks.mjs retomar [--home <dir>]
  */
 import {
   appendFileSync,
@@ -51,11 +55,37 @@ export const TENTATIVAS_MAXIMAS = 2
 const IDADE_DA_TRAVA_MS = 20 * 60_000
 const FERRAMENTAS = ['Read', 'Grep', 'Glob']
 const CORTE_DO_AZURE = 6000
+/**
+ * Falhas que não são da task: a API recusou antes de o modelo trabalhar. Medido em 21/11, na primeira rodada com o SDK de verdade: sem
+ * login, a recusa contava como tentativa da task, e com o tique de 2 minutos a fila inteira iria parar em `erro` em pouco tempo, cada task
+ * esperando o dono mandar tentar de novo. Aqui a rodada não toca na task e a fila pausa pelos minutos da linha.
+ *
+ * É lista de PERMISSÃO: o que não está nela segue contando contra a task (o pior caso é visível e tem saída: ela vai a `erro` com o motivo).
+ * Se o padrão fosse pausar, uma task que sempre quebra a sessão pararia a fila de todos os projetos sem ninguém ver. As chaves são os
+ * valores do campo `error` da mensagem `assistant` do SDK.
+ */
+export const FALHAS_DA_PLATAFORMA = {
+  authentication_failed: { minutos: 30, motivo: 'o login do Claude Code expirou ou não existe' },
+  oauth_org_not_allowed: {
+    minutos: 30,
+    motivo: 'a conta do Claude não tem permissão nesta organização'
+  },
+  account_on_hold: { minutos: 30, motivo: 'a conta do Claude está suspensa' },
+  billing_error: { minutos: 30, motivo: 'a conta do Claude está com problema de cobrança' },
+  model_not_found: {
+    minutos: 30,
+    motivo: 'o modelo configurado não existe ou não está liberado na conta'
+  },
+  rate_limit: { minutos: 30, motivo: 'o limite de uso do plano foi atingido' },
+  overloaded: { minutos: 5, motivo: 'o serviço do Claude está sobrecarregado' },
+  server_error: { minutos: 5, motivo: 'o serviço do Claude respondeu com erro' }
+}
 
 const pastaDaPonte = (home) => join(home, 'mikoshi-ponte')
 const arquivoLigado = (home) => join(pastaDaPonte(home), 'po-das-tasks.ligada')
 const arquivoDosLimites = (home) => join(pastaDaPonte(home), 'po-das-tasks.json')
 const arquivoDoDiario = (home) => join(home, 'tasks', '.po-diario.jsonl')
+const arquivoDaPausa = (home) => join(home, 'tasks', '.po-pausa.json')
 const pastaDaTrava = (home) => join(home, 'tasks', '.po-trava')
 
 const mensagem = (err) => String(err?.message || err).slice(0, 300)
@@ -118,7 +148,8 @@ export function gastoDeHoje({ home, agora }) {
       continue
     }
     if (!ehObjeto(r) || typeof r.em !== 'string' || r.em.slice(0, 10) !== hoje) continue
-    rodadas++
+    // A rodada em que a API recusou não gasta o teto de rodadas (senão um login caído comeria o dia); o que ela custou, se custou, conta.
+    if (r.resultado !== 'sem-modelo') rodadas++
     if (typeof r.custoUsd === 'number' && Number.isFinite(r.custoUsd)) usd += r.custoUsd
   }
   return { rodadas, usd }
@@ -127,6 +158,45 @@ export function gastoDeHoje({ home, agora }) {
 function escreverNoDiario(home, linha) {
   mkdirSync(join(home, 'tasks'), { recursive: true })
   appendFileSync(arquivoDoDiario(home), `${JSON.stringify(linha)}\n`, 'utf8')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A pausa: a fila para sozinha quando a API recusa, e volta sozinha
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A pausa que vale agora (`{ desde, ate, tipo, motivo }`) ou `null`. Arquivo torto ou vencido não pausa nada. */
+export function pausa({ home, agora }) {
+  const p = lerJson(arquivoDaPausa(home))
+  if (!ehObjeto(p) || typeof p.ate !== 'string') return null
+  const ate = Date.parse(p.ate)
+  if (Number.isNaN(ate) || ate <= dataDe(agora).getTime()) return null
+  return {
+    desde: typeof p.desde === 'string' ? p.desde : null,
+    ate: p.ate,
+    tipo: typeof p.tipo === 'string' ? p.tipo : 'desconhecido',
+    motivo: typeof p.motivo === 'string' && p.motivo ? p.motivo.slice(0, 200) : 'a API recusou'
+  }
+}
+
+function pausar({ home, tipo, agora }) {
+  const f = FALHAS_DA_PLATAFORMA[tipo]
+  const desde = dataDe(agora)
+  const p = {
+    desde: desde.toISOString(),
+    ate: new Date(desde.getTime() + f.minutos * 60_000).toISOString(),
+    tipo,
+    motivo: f.motivo
+  }
+  mkdirSync(join(home, 'tasks'), { recursive: true })
+  writeFileSync(arquivoDaPausa(home), `${JSON.stringify(p)}\n`, 'utf8')
+  return p
+}
+
+/** O dono consertou o que faltava e não quer esperar a pausa vencer. Devolve se havia pausa valendo. */
+export function retomar({ home, agora }) {
+  const havia = pausa({ home, agora }) !== null
+  rmSync(arquivoDaPausa(home), { force: true })
+  return { ok: true, havia }
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -561,21 +631,36 @@ async function carregarQuery() {
   return m.query
 }
 
-/** Uma chamada: devolve `{ texto, custoUsd }` ou lança com o motivo (turnos estourados, erro do SDK). O custo de uma chamada que falha também conta. */
+/**
+ * Uma chamada: devolve o texto da resposta ou lança com o motivo (turnos estourados, recusa da API, erro do SDK). O custo de uma chamada
+ * que falha também conta. Quando a API recusa, o SDK manda uma mensagem `assistant` com `error` (o tipo da recusa), depois um `result`
+ * `success` com `is_error: true` e o TEXTO DO ERRO em `result`, e só então lança: esse texto nunca é a resposta da PO, e o erro que sai
+ * daqui leva o tipo em `falhaDaApi` para a rodada saber se a culpa é da task ou da plataforma.
+ */
 async function chamar(queryFn, prompt, opcoes, custo) {
   let texto = ''
-  for await (const msg of queryFn({ prompt, options: opcoes })) {
-    if (msg?.type !== 'result') continue
-    if (typeof msg.total_cost_usd === 'number') custo.usd += msg.total_cost_usd
-    if (msg.subtype === 'success') texto = String(msg.result ?? '')
-    else
-      throw new Error(
-        msg.subtype === 'error_max_turns'
-          ? `a PO estourou o limite de ${opcoes.maxTurns} turnos`
-          : `o SDK terminou com ${msg.subtype}`
-      )
+  let falhaDaApi = null
+  let recusa = null
+  try {
+    for await (const msg of queryFn({ prompt, options: opcoes })) {
+      if (msg?.type === 'assistant' && typeof msg.error === 'string') falhaDaApi = msg.error
+      if (msg?.type !== 'result') continue
+      if (typeof msg.total_cost_usd === 'number') custo.usd += msg.total_cost_usd
+      if (msg.subtype === 'success' && msg.is_error !== true) texto = String(msg.result ?? '')
+      else if (msg.subtype === 'error_max_turns')
+        recusa = `a PO estourou o limite de ${opcoes.maxTurns} turnos`
+      else if (msg.subtype === 'success')
+        recusa = `a API recusou: ${String(msg.result ?? '').slice(0, 200) || 'sem motivo'}`
+      else recusa = `o SDK terminou com ${msg.subtype}`
+    }
+  } catch (err) {
+    // O SDK lança DEPOIS de entregar o resultado com erro: o motivo que vale é o que ele já tinha dito.
+    recusa = recusa ?? mensagem(err)
   }
-  return texto
+  if (recusa === null) return texto
+  const erro = new Error(recusa)
+  if (falhaDaApi) erro.falhaDaApi = falhaDaApi
+  throw erro
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -615,7 +700,8 @@ function reindexarDoProjeto(home, apelido) {
 /**
  * Uma rodada da PO numa task. Nunca lança: o que der errado vira `resultado: 'erro'` na task, no diário e na saída. Só `anotarPo` conta
  * tentativa nas rodadas que FALHAM (erro e spec-invalida): perguntas, proposta e SPEC gravada são andamento, e a task que o dono responde
- * não pode ficar sem a próxima rodada por já ter perguntado duas vezes.
+ * não pode ficar sem a próxima rodada por já ter perguntado duas vezes. A recusa da API que está em `FALHAS_DA_PLATAFORMA` é o quarto
+ * caso: `resultado: 'sem-modelo'` só no diário e na saída, a task intocada e a fila pausada.
  */
 export async function rodarPo({ home, apelido, id, queryFn, agora, lerSpec }) {
   const inicio = Date.now()
@@ -634,6 +720,7 @@ export async function rodarPo({ home, apelido, id, queryFn, agora, lerSpec }) {
   let resultado = 'erro'
   let detalhe
   let proposta
+  let falhaDaPlataforma = null
   try {
     const eventos = lerEventos(home, apelido, id)
     const projeto = projetosDoHome(home).find((p) => p.apelido === apelido)
@@ -777,10 +864,49 @@ export async function rodarPo({ home, apelido, id, queryFn, agora, lerSpec }) {
   } catch (err) {
     resultado = 'erro'
     detalhe = mensagem(err)
+    if (typeof err?.falhaDaApi === 'string' && Object.hasOwn(FALHAS_DA_PLATAFORMA, err.falhaDaApi))
+      falhaDaPlataforma = err.falhaDaApi
   }
 
   const duracaoMs = Date.now() - inicio
   const custoUsd = Number(custo.usd.toFixed(6))
+  if (falhaDaPlataforma) {
+    // A API recusou a sessão: a task fica exatamente como estava (nem tentativa, nem evento) e a fila pausa. As duas chamadas ao modelo
+    // acontecem antes de qualquer gravação na task, então não há meia rodada para desfazer.
+    const f = FALHAS_DA_PLATAFORMA[falhaDaPlataforma]
+    let pausaAte
+    let aviso
+    try {
+      pausaAte = pausar({ home, tipo: falhaDaPlataforma, agora }).ate
+    } catch (err) {
+      aviso = `não consegui gravar a pausa: ${mensagem(err)}`
+    }
+    try {
+      escreverNoDiario(home, {
+        em: dataDe(agora).toISOString(),
+        apelido,
+        id,
+        resultado: 'sem-modelo',
+        tipo: falhaDaPlataforma,
+        custoUsd,
+        duracaoMs,
+        modelo: lim.modelo
+      })
+    } catch {
+      // o diário é só o contador do teto
+    }
+    return {
+      ok: true,
+      apelido,
+      id,
+      resultado: 'sem-modelo',
+      custoUsd,
+      duracaoMs,
+      detalhe: `${f.motivo} (${falhaDaPlataforma})`,
+      ...(pausaAte ? { pausaAte } : {}),
+      ...(aviso ? { aviso } : {})
+    }
+  }
   const contaTentativa = resultado === 'erro' || resultado === 'spec-invalida'
   const a = anotarPo({
     home,
@@ -871,6 +997,14 @@ function maisAntiga({ home, apelido }) {
 export async function proxima({ home, apelido, queryFn, agora, lerSpec } = {}) {
   try {
     if (!ligada({ home })) return { ok: true, rodou: false, porque: 'desligada' }
+    const parada = pausa({ home, agora })
+    if (parada)
+      return {
+        ok: true,
+        rodou: false,
+        porque: `pausada até ${parada.ate}: ${parada.motivo}`,
+        pausa: parada
+      }
     const teto = tetoDoDia({ home, agora })
     if (teto) return { ok: true, rodou: false, porque: teto }
     if (!pegarTrava({ home, apelido: apelido ?? null, id: null, agora }))
@@ -912,6 +1046,7 @@ export function estado({ home, agora }) {
     limites: limites({ home }),
     hoje: gastoDeHoje({ home, agora }),
     rodando: quemTemATrava({ home }),
+    pausa: pausa({ home, agora }),
     fila
   }
 }
@@ -922,7 +1057,8 @@ export function estado({ home, agora }) {
 
 const USO = `uso: node ponte/po-das-tasks.mjs <comando> [--home <dir>]
   proxima [--projeto <apelido>]   pega UMA task nova (a mais antiga) e roda a PO nela; só com ${'`po-das-tasks.ligada`'} na pasta da ponte
-  estado                          liga/desliga, limites, gasto de hoje, rodada em curso e fila
+  estado                          liga/desliga, limites, gasto de hoje, rodada em curso, pausa e fila
+  retomar                         tira a pausa que a fila pôs sozinha quando a API recusou (login, limite do plano, serviço fora)
 Saída: uma linha de JSON. Código 0 se ok, 1 se não, 2 sem comando.`
 
 function lerArgumentos(argv) {
@@ -942,6 +1078,7 @@ async function principal() {
     if (o._[0] === 'proxima')
       r = await proxima({ home, ...(o.projeto ? { apelido: o.projeto } : {}) })
     else if (o._[0] === 'estado') r = estado({ home })
+    else if (o._[0] === 'retomar') r = retomar({ home })
   } catch (err) {
     r = { ok: false, erro: mensagem(err) }
   }
