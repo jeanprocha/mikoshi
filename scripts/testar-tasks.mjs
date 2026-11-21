@@ -1123,8 +1123,9 @@ Achados ainda sem decisão.
   )
 
   const cf = cena('migrar-conflito')
-  writeFileSync(join(cf.memoria, 'pendencia.md'), '- P1 (01/11) A pendência escrita à mão\n')
+  // A task toma o P1 ANTES do arquivo à mão existir: com ele, o `criar --pendencia` agora recusa (caso novo, na seção 14).
   criar(cf, { pendencia: true, titulo: 'Outra coisa que tomou o P1' })
+  writeFileSync(join(cf.memoria, 'pendencia.md'), '- P1 (01/11) A pendência escrita à mão\n')
   const cs = T.migrarPendencias({ ...cf.base, agora: dia(21) })
   const ca = T.migrarPendencias({ ...cf.base, aplicar: true, forcar: true, agora: dia(21) })
   ok(
@@ -1481,8 +1482,8 @@ console.log('\n13) CLI de ponta a ponta')
     j(cli('azure', ...comum, '--arquivo', join(c.home, 'cards.json')).saida.criadas) === '["22143"]'
   )
   ok(
-    'reindexar pela CLI escreve o índice',
-    cli('reindexar', ...comum).saida.arquivos.length === 3 && existsSync(join(c.memoria, 'task.md'))
+    'reindexar pela CLI funciona (as escritas anteriores já refizeram o índice, então não há o que reescrever)',
+    cli('reindexar', ...comum).saida.ok === true && existsSync(join(c.memoria, 'task.md'))
   )
   ok(
     'migrar-pendencias e adotar-atividades pela CLI (secos)',
@@ -1497,6 +1498,227 @@ console.log('\n13) CLI de ponta a ponta')
   )
   ok('comando desconhecido: código 2', cli('dancar', ...comum).codigo === 2)
   ok('falta de argumento obrigatório: código 1 com JSON', cli('ver', ...comum).codigo === 1)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log(
+  '\n14) as tasks nos chats (21/11): tasksAtivas, ativarSeVazio, criar --pendencia antes da migração, CLI que reindexa, USO'
+)
+{
+  const c = cena('ativas')
+  ok('tasksAtivas: antes do primeiro índice é falso', T.tasksAtivas(c.base) === false)
+  ok(
+    'tasksAtivas: projeto fora do cadastro e argumento ausente são falsos, sem lançar',
+    T.tasksAtivas({ home: c.home, apelido: 'nao-existe' }) === false && T.tasksAtivas() === false
+  )
+  T.reindexar({ ...c.base, agora: dia(21) })
+  ok('tasksAtivas: depois do reindexar é verdadeiro', T.tasksAtivas(c.base) === true)
+
+  // só as sementes (nenhuma linha `- `) → ativa
+  const v = cena('ativar-vazio')
+  writeFileSync(join(v.memoria, 'task.md'), '# Tarefas — REIN\n\n## Agora\n\n## Depois\n')
+  writeFileSync(join(v.memoria, 'pendencia.md'), '# Pendências — REIN\n\nAchados sem decisão.\n')
+  const av = T.ativarSeVazio({ ...v.base, agora: dia(21) })
+  ok(
+    'ativarSeVazio: só sementes ativa o projeto e escreve os três índices',
+    av.ok &&
+      av.ativou === true &&
+      T.tasksAtivas(v.base) &&
+      ['task.md', 'pendencia.md', 'feitas.md'].every((n) =>
+        ler(join(v.memoria, n)).includes('Índice escrito pela plataforma')
+      ),
+    j(av)
+  )
+  const av2 = T.ativarSeVazio({ ...v.base, agora: dia(21) })
+  ok(
+    'ativarSeVazio: já ativo devolve ativou:false sem porquê e não reescreve',
+    av2.ok && av2.ativou === false && av2.porque === undefined,
+    j(av2)
+  )
+
+  // uma linha `- ` em qualquer dos três arquivos → não ativa e não escreve
+  for (const nome of ['pendencia.md', 'task.md', 'feitas.md']) {
+    const m = cena(`ativar-mao-${nome}`)
+    const texto = `# x\n\n- um item escrito à mão\n`
+    writeFileSync(join(m.memoria, nome), texto)
+    const r = T.ativarSeVazio({ ...m.base, agora: dia(21) })
+    ok(
+      `ativarSeVazio: linha "- " em ${nome} não ativa e não escreve nada`,
+      r.ok &&
+        r.ativou === false &&
+        /à mão/.test(r.porque ?? '') &&
+        ler(join(m.memoria, nome)) === texto &&
+        !T.tasksAtivas(m.base) &&
+        !existsSync(join(m.memoria, nome === 'task.md' ? 'feitas.md' : 'task.md')),
+      j(r)
+    )
+  }
+  const fora = T.ativarSeVazio({ home: c.home, apelido: 'nao-existe' })
+  ok(
+    'ativarSeVazio: projeto fora do cadastro não ativa e não falha',
+    fora.ok && fora.ativou === false && /projetos\.json/.test(fora.porque),
+    j(fora)
+  )
+
+  // criar --pendencia antes e depois da migração
+  const m = cena('pendencia-a-mao')
+  writeFileSync(join(m.memoria, 'pendencia.md'), '- P1 (01/11) A pendência escrita à mão\n')
+  const recusa = criar(m, { pendencia: true, titulo: 'Nova pendência' })
+  ok(
+    'criar --pendencia recusa com pendência numerada escrita à mão e não grava nada',
+    !recusa.ok &&
+      /migrar-pendencias --aplicar antes/.test(recusa.erro) &&
+      !existsSync(join(m.tasks, 'P1')) &&
+      !existsSync(join(m.tasks, 'P2')),
+    j(recusa)
+  )
+  const normal = criar(m, { titulo: 'Task comum' })
+  ok('a recusa é só da pendência: task comum segue', normal.ok, j(normal))
+  T.migrarPendencias({ ...m.base, aplicar: true, agora: dia(21) })
+  const depois = criar(m, { pendencia: true, titulo: 'Nova pendência' })
+  ok(
+    'depois da migração a pendência nova é aceita e toma o número seguinte',
+    depois.ok && depois.task.id === 'P2',
+    j(depois)
+  )
+  const livre = cena('pendencia-sem-arquivo')
+  ok('projeto sem pendencia.md segue como hoje', criar(livre, { pendencia: true, titulo: 'x' }).ok)
+  ok(
+    'projeto fora do cadastro segue como hoje',
+    T.criarTask({
+      home: livre.home,
+      apelido: 'sem-cadastro',
+      titulo: 'x',
+      origem: { tipo: 'chat' },
+      pendencia: true,
+      agora: dia(10)
+    }).ok
+  )
+
+  // a CLI reindexa sozinha
+  const k = cena('cli-indice')
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [resolve('ponte/tasks.mjs'), ...args], {
+      encoding: 'utf8'
+    })
+    let saida = null
+    try {
+      saida = JSON.parse(r.stdout.trim())
+    } catch {
+      // uso em texto
+    }
+    return { codigo: r.status, saida, stderr: r.stderr }
+  }
+  const comum = ['--projeto', 'rein', '--home', k.home]
+  const p1 = cli('criar', ...comum, '--titulo', 'Achado', '--origem', 'chat', '--pendencia')
+  ok(
+    'CLI: criar --pendencia reindexa sozinha: o pendencia.md muda sem ninguém chamar reindexar, e a saída traz indice',
+    p1.codigo === 0 &&
+      p1.saida.indice?.ok === true &&
+      p1.saida.indice.arquivos.includes('pendencia.md') &&
+      /P1/.test(ler(join(k.memoria, 'pendencia.md'))),
+    j(p1.saida)
+  )
+  const p2 = cli(
+    'criar',
+    ...comum,
+    '--titulo',
+    'Outro achado',
+    '--origem',
+    'chat',
+    '--pendencia',
+    '--sem-indice'
+  )
+  ok(
+    'CLI: --sem-indice pula o índice (o arquivo não muda e a saída não traz indice)',
+    p2.codigo === 0 &&
+      p2.saida.indice === undefined &&
+      !/P2/.test(ler(join(k.memoria, 'pendencia.md'))),
+    j(p2.saida)
+  )
+  const cm = cli('comentar', ...comum, '--id', 'P1', '--de', 'chat', '--texto', 'um comentário')
+  const st = cli('status', ...comum, '--id', 'P1', '--para', 'cancelada')
+  ok(
+    'CLI: comentar e status também trazem indice, e o feitas.md ganha a cancelada',
+    cm.saida.indice?.ok === true &&
+      st.saida.indice?.ok === true &&
+      /P1/.test(ler(join(k.memoria, 'feitas.md'))),
+    j(st.saida)
+  )
+  ok(
+    'CLI: leitura (listar, ver) não reindexa nem traz indice',
+    cli('listar', ...comum).saida.indice === undefined &&
+      cli('ver', ...comum, '--id', 'P1').saida.indice === undefined
+  )
+  const erro = cli('status', ...comum, '--id', 'P1', '--para', 'aberta')
+  ok(
+    'CLI: gravação recusada sai com 1 e sem indice',
+    erro.codigo === 1 && erro.saida.indice === undefined,
+    j(erro.saida)
+  )
+  // o índice falha (projeto fora do cadastro) mas a gravação vale e o código é 0
+  const sem = cli(
+    'criar',
+    '--projeto',
+    'sem-cadastro',
+    '--home',
+    k.home,
+    '--titulo',
+    'x',
+    '--origem',
+    'chat'
+  )
+  ok(
+    'CLI: índice que falha vira aviso (indice.ok false), a gravação vale e o código é 0',
+    sem.codigo === 0 &&
+      sem.saida.ok === true &&
+      sem.saida.indice?.ok === false &&
+      /projetos\.json/.test(sem.saida.indice.erro),
+    j(sem.saida)
+  )
+
+  // projeto com texto à mão e fora das tasks: a CLI grava a task mas NÃO reindexa (apagaria o texto do chat)
+  const l = cena('cli-legado')
+  const aMao = '# Pendências\n\n- P1 (01/11) escrita à mão\n'
+  writeFileSync(join(l.memoria, 'pendencia.md'), aMao)
+  const leg = cli(
+    'criar',
+    '--projeto',
+    'rein',
+    '--home',
+    l.home,
+    '--titulo',
+    'x',
+    '--origem',
+    'chat'
+  )
+  ok(
+    'CLI: projeto não migrado com texto à mão grava a task, avisa em indice.erro e deixa o pendencia.md intacto',
+    leg.codigo === 0 &&
+      leg.saida.ok &&
+      leg.saida.indice?.ok === false &&
+      /à mão/.test(leg.saida.indice.erro) &&
+      ler(join(l.memoria, 'pendencia.md')) === aMao,
+    j(leg.saida)
+  )
+
+  const uso = cli()
+  const linhas = uso.stderr.trimEnd().split('\n').length
+  ok(
+    'USO: as três frases-chave (criar --origem chat, comentar --de chat, status --para) e "são índice: não se editam"',
+    /criar --projeto \w+ --titulo ".+" --origem chat/.test(uso.stderr) &&
+      /comentar --projeto \w+ --id \S+ --de chat/.test(uso.stderr) &&
+      /status --projeto \w+ --id \S+ --para \S+/.test(uso.stderr) &&
+      uso.stderr.includes('task.md, pendencia.md e feitas.md são índice: não se editam'),
+    uso.stderr
+  )
+  ok(
+    `USO: tem a lista de status e a de transições e até 30 linhas (tem ${linhas})`,
+    linhas <= 30 &&
+      /Status: nova, aberta/.test(uso.stderr) &&
+      /Transições: nova -> /.test(uso.stderr),
+    String(linhas)
+  )
 }
 
 rmSync(raiz, { recursive: true, force: true })

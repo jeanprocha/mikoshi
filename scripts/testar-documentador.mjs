@@ -1382,6 +1382,33 @@ await verificar('(43) 16/11: textoDoRecadoAoProjeto sem o parâmetro novo devolv
   assert(cortado.length <= 6000 && cortado.includes(SEM_CODIGO.motivo) && cortado.includes(SEM_CODIGO.evidencia) && cortado.includes('ficaram de fora por tamanho'), `teto: ${cortado.length}`)
 })
 
+await verificar('(43b) 21/11: o recado ao chat do projeto manda a sobra para o comando das tasks quando o projeto é das tasks; sem elas, o texto de sempre; o teto continua valendo', async () => {
+  const base = { slug: 'busca', titulo: 'T', recado: [{ repositorio: 'R', itens: ['um'] }], pendencias: [{ titulo: 'P', motivo: 'm' }], pastaDaAtividade: '/p' }
+  const sem = textoDoRecadoAoProjeto(base)
+  const com = textoDoRecadoAoProjeto({ ...base, comTasks: { home: '/home/jean', apelido: 'lab' } })
+  assert(sem.includes('sobra sem decisão vai para `pendencia.md`.') && !sem.includes('tasks.mjs') && textoDoRecadoAoProjeto({ ...base, comTasks: null }) === sem, `sem as tasks é o de sempre:\n${sem}`)
+  assert(com.includes('sobra sem decisão vira pendência pelo comando `node /home/jean/mikoshi-ponte/tasks.mjs criar --projeto lab --pendencia --origem atividade:busca --titulo "…"`; não edite o `pendencia.md`. Não repita o que já está registrado') && !com.includes('vai para `pendencia.md`'), `com as tasks:\n${com}`)
+  assert(com.replace(/sobra sem decisão vira pendência pelo comando `[^`]+`; não edite o `pendencia.md`/, 'sobra sem decisão vai para `pendencia.md`') === sem, 'o resto do recado não muda')
+  const muitas = Array.from({ length: 40 }, (_, i) => ({ titulo: `Pendência ${i}`, motivo: 'y'.repeat(190) }))
+  assert(textoDoRecadoAoProjeto({ ...base, pendencias: muitas, comTasks: { home: '/home/jean', apelido: 'lab' } }).length <= 6000, 'o teto vale com o texto novo')
+  // a fiação: o `aoConcluir` decide pelo `tasksAtivas` do projeto da atividade
+  const c = montarCenario()
+  try {
+    const { pastaDaMemoria } = await import(url('ponte/memoria-do-projeto.mjs'))
+    mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+    writeFileSync(join(c.home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta: '/proj/lab', nome: 'Lab' }]), 'utf8')
+    const memoria = pastaDaMemoria(c.home, '/proj/lab')
+    mkdirSync(memoria, { recursive: true })
+    writeFileSync(join(memoria, 'task.md'), '# Tarefas — Lab\n\nÍndice escrito pela plataforma; não edite.\n', 'utf8')
+    const p = prepararRecado(c)
+    await p.abrir().aoConcluir({ slug: c.slug })
+    const t = p.fila()[0]?.texto ?? ''
+    assert(t.includes(`node ${c.home}/mikoshi-ponte/tasks.mjs criar --projeto lab --pendencia --origem atividade:${c.slug}`) && t.includes('não edite o `pendencia.md`'), `projeto das tasks: ${t}`)
+  } finally {
+    c.limpar()
+  }
+})
+
 await verificar('(44) 16/11: em ensaio a encerrada sem código não roda a passada: repositórios em "nada" com motivo, e o texto do recado vai para recado-ensaio.md', async () => {
   const c = montarCenario()
   try {

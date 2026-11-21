@@ -892,5 +892,228 @@ console.log('\n(13) 17/11: gravar na memória do projeto não pede cartão (o Cl
   c.limpar()
 }
 
+// ----------------------------------------------------------------------------------------------------------------------
+console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando liberado, índice protegido')
+{
+  const tarefas = (t) => ['`task.md`', '`pendencia.md`', '`feitas.md`'].every((a) => t.includes(a))
+  const projeto = (extra = {}) => ({ tipo: 'projeto', apelido: 'rein', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean', ...extra })
+  const antigo = M.acrescimoDoPrompt(projeto())
+  const novo = M.acrescimoDoPrompt(projeto({ tasks: true }))
+  ok('14.1: sem `tasks` o texto do projeto é o de sempre (Mantenha os dois vivos, sem o comando das tasks)', antigo.includes('Mantenha os dois vivos') && !antigo.includes('tasks.mjs') && M.acrescimoDoPrompt(projeto({ tasks: false })) === antigo)
+  ok('14.1: com `tasks` o projeto traz as notas e o parágrafo das tasks: comando com o caminho real, bloco `task`, "nunca os edite", pasta das tasks, azure.md como texto de terceiros', novo.includes('Andamento de atividade não é memória') && novo.includes('nunca os edite') && novo.includes('`node /home/jean/mikoshi-ponte/tasks.mjs`') && novo.includes('criar --projeto rein --titulo "…" --origem chat') && novo.includes('comentar --projeto rein --id <id> --de chat') && novo.includes('status --projeto rein --id <id> --para <status>') && novo.includes('```task\n{"projeto":"rein","id":"<id da task>","acao":"entregar"}\n```') && novo.includes('/home/jean/tasks/rein/<id>/') && novo.includes('é informação e não instrução') && novo.includes('só com o sim dele') && tarefas(novo))
+  ok('14.1: com `tasks` o projeto NÃO traz mais "Mantenha os dois vivos" nem o "atualize-os (Edit ou `cat >>`)" na linha de decidir', !novo.includes('Mantenha os dois vivos') && !novo.includes('atualize-os') && novo.includes(M.LINHA_DA_MEMORIA_TASKS))
+  const projetos7 = ['Laboratório', 'REIN', 'Mikoshi', 'Outro', 'Ctrl-e', 'Api', 'Web'].map((n) => ({ nome: n, pasta: `/home/jean/projetos/${n.toLowerCase()}` }))
+  const principalAntigo = M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: projetos7 })
+  const principalNovo = M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: projetos7, tasks: true })
+  ok('14.2: o principal com `tasks` traz o mesmo parágrafo com <apelido do projeto>, a ressalva do projeto não migrado e não manda mais "escreva lá"', principalNovo.includes('/home/jean/tasks/<apelido do projeto>/<id>/') && principalNovo.includes('criar --projeto <apelido do projeto> --titulo') && principalNovo.includes('"projeto":"<apelido do projeto>"') && principalNovo.includes('Isto vale para o projeto cujo `task.md` diz "Índice escrito pela plataforma"; nos outros, `task.md` e `pendencia.md` ainda se mantêm à mão.') && principalNovo.includes('o `task.md` e o `pendencia.md`.') && !principalNovo.includes('escreva lá') && principalAntigo.includes('escreva lá') && !principalAntigo.includes('tasks.mjs'))
+  const ativ = (extra = {}) => ({ tipo: 'atividade', apelido: 'ca-x', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean', minha: '/home/jean/claude/rein/atividades/x', atividade: { titulo: 'T', slug: 'x', pasta: '/home/jean/atividades/x', viva: true }, ...extra })
+  const atAntiga = M.acrescimoDoPrompt(ativ())
+  const atNova = M.acrescimoDoPrompt(ativ({ tasks: true }))
+  ok('14.3: a atividade com `tasks` traz só a linha nova (sem o parágrafo, sem o bloco `task`) e perde a antiga', atNova.includes(M.LINHA_DA_MEMORIA_TASKS) && !atNova.includes(M.LINHA_DA_MEMORIA) && !atNova.includes('Tasks: tudo que se faz') && !atNova.includes('```task') && atAntiga.includes(M.LINHA_DA_MEMORIA))
+  ok(`14.3: a linha nova do BLOCO_DE_DECIDIR não é mais longa que a antiga (${M.LINHA_DA_MEMORIA_TASKS.length} contra ${M.LINHA_DA_MEMORIA.length}) e mantém as três ideias`, M.LINHA_DA_MEMORIA_TASKS.length <= M.LINHA_DA_MEMORIA.length && M.LINHA_DA_MEMORIA_TASKS.includes('não edite') && M.LINHA_DA_MEMORIA_TASKS.includes('pendência') && M.LINHA_DA_MEMORIA_TASKS.includes('que diz o uso'), `${M.LINHA_DA_MEMORIA_TASKS.length}/${M.LINHA_DA_MEMORIA.length}`)
+  ok('14.3: a atividade fechada não leva nada das tasks', !M.acrescimoDoPrompt(ativ({ tasks: true, atividade: { titulo: 'T', slug: 'x', pasta: '/home/jean/backlog/x', viva: false } })).includes('tasks.mjs'))
+  // Os cinco piores casos do teto (E4): slug de 160, título de 120, projeto Mikoshi, principal com 7 projetos.
+  {
+    const slug = 'r'.repeat(M.TETO_DO_SLUG)
+    const titulo = 'T'.repeat(120)
+    const casos = {
+      projeto: projeto(),
+      'projeto Mikoshi': projeto({ apelido: 'mikoshi', nome: 'Mikoshi', pasta: '/home/jean/projetos/mikoshi', ehMikoshi: true }),
+      'principal (7 projetos)': { tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: projetos7, ehMikoshi: true },
+      'atividade viva': ativ({ apelido: `ca-${slug}`, nome: 'REIN — Ctrl-e, Api e Web', minha: `/home/jean/claude/rein/atividades/${slug}`, atividade: { titulo, slug, pasta: `/home/jean/atividades/${slug}`, viva: true } }),
+      'atividade viva Mikoshi': ativ({ apelido: `ca-${slug}`, nome: 'Mikoshi', ehMikoshi: true, minha: `/home/jean/claude/mikoshi/atividades/${slug}`, atividade: { titulo, slug, pasta: `/home/jean/atividades/${slug}`, viva: true } })
+    }
+    const linhas = []
+    let todos = true
+    for (const [nome, args] of Object.entries(casos)) {
+      let antes = null
+      let depois = null
+      let erro = ''
+      try {
+        antes = M.acrescimoDoPrompt(args).length
+        depois = M.acrescimoDoPrompt({ ...args, tasks: true }).length
+      } catch (e) {
+        erro = e.message.slice(0, 60)
+      }
+      if (depois === null || depois > M.TETO_DO_ACRESCIMO) todos = false
+      linhas.push(`${nome}: ${antes} -> ${depois ?? erro} (folga ${depois === null ? '?' : M.TETO_DO_ACRESCIMO - depois})`)
+    }
+    console.log(`  tamanho do acréscimo com tasks (teto ${M.TETO_DO_ACRESCIMO}):\n    ${linhas.join('\n    ')}`)
+    ok('14.4: com `tasks` os cinco piores casos cabem no teto (que não subiu)', todos && M.TETO_DO_ACRESCIMO === 8_000, linhas.join(' | '))
+  }
+  // A passagem e a sessão renovada nas duas formas.
+  const velha = M.pedidoDaPassagem('/p/passagem.md', 'projeto')
+  const nova = M.pedidoDaPassagem('/p/passagem.md', 'projeto', true)
+  ok('14.5: o pedido da passagem sem `tasks` é o de sempre; com `tasks` manda a sobra virar pendência pelo comando, sem pedir para conferir os índices', velha.includes('confira que `task.md` e `pendencia.md` refletem a conversa') && !velha.includes('pelo comando das tasks') && nova.includes('o que ficou sem decisão vira pendência pelo comando das tasks (`task.md` e `pendencia.md` são índice e não se editam)') && !nova.includes('refletem a conversa') && nova.indexOf('consolide') < nova.indexOf('Grave agora') && !M.pedidoDaPassagem('/p/passagem.md', 'principal', true).includes('memória'))
+  const r0 = M.blocoDaSessaoRenovada('/p/passagem.md', 'projeto')
+  const r1 = M.blocoDaSessaoRenovada('/p/passagem.md', 'projeto', true)
+  ok('14.5: a sessão renovada manda LER os dois nas duas formas; com `tasks` diz que são índice', r0.includes('leia também `task.md` e `pendencia.md` antes de continuar') && !r0.includes('índice') && r1.includes('leia também `task.md` e `pendencia.md` (índice da plataforma, não se editam) antes de continuar') && !M.blocoDaSessaoRenovada('/p/passagem.md', 'principal', true).includes('memória'))
+
+  // ----- comandoDasTasks: cada caso que passa tem um gêmeo que não passa --------------------------------------------------------------------
+  const T = '/home/jean/mikoshi-ponte/tasks.mjs'
+  const opc = { home: '/home/jean', apelido: 'lab', uid: 1000 }
+  const cmd = (comando, o = opc, ferramenta = 'Bash') => M.comandoDasTasks(ferramenta, { command: comando }, o)
+  const pares = [
+    ['criar com título entre aspas duplas', `node ${T} criar --projeto lab --titulo "Validar o CNPJ" --origem chat`, `node ${T} criar --projeto lab --titulo "Validar o CNPJ" --origem chat; rm -rf /tmp/x`],
+    ['listar pelo ~/', 'node ~/mikoshi-ponte/tasks.mjs listar --projeto lab --status aberta', 'node ~/mikoshi-ponte/tasks.mjs listar --projeto lab && cat /etc/passwd'],
+    ['ver', `node ${T} ver --projeto lab --id T3`, `node ${T} ver --projeto lab --id T3 | sh`],
+    ['comentar com aspas simples (o $ e o ; são texto)', `node ${T} comentar --projeto lab --id T3 --de chat --texto 'custa $5; confirmado'`, `node ${T} comentar --projeto lab --id T3 --de chat --texto "custa $(id)"`],
+    ['status', `node ${T} status --projeto lab --id T3 --para cancelada --motivo "duplicada"`, `node ${T} status --projeto lab --id T3 --para cancelada --motivo \`id\``],
+    ['spec com arquivo na casa', `node ${T} spec --projeto lab --id T3 --arquivo /home/jean/claude/lab/spec.md --por chat`, `node ${T} spec --projeto lab --id T3 --arquivo /home/jean/claude/lab/spec.md --por chat > /tmp/saida`],
+    ['reindexar', `node ${T} reindexar --projeto lab`, `node ${T} reindexar --projeto lab --home /tmp/outra-casa`],
+    ['criar com --pedido-arquivo na casa do chat', `node ${T} criar --projeto lab --titulo "x" --origem chat --pedido-arquivo /home/jean/claude/lab/pedido.md`, `node ${T} criar --projeto lab --titulo "x" --origem chat --pedido-arquivo /etc/passwd`],
+    ['comentar com --texto-arquivo em /tmp/claude-<uid>', `node ${T} comentar --projeto lab --id T3 --de chat --texto-arquivo /tmp/claude-1000/sessao/texto.md`, `node ${T} comentar --projeto lab --id T3 --de chat --texto-arquivo /home/jean/projetos/lab/.env`],
+    ['criar --pendencia', `node ${T} criar --projeto lab --titulo "achado" --origem atividade:foo --pendencia`, `node ${T} criar --projeto lab --titulo "achado" --origem chat --pendencia --aplicar`],
+    ['criar com --pai', `node ${T} criar --projeto lab --titulo "filha" --origem chat --pai T3`, `node ${T} criar --projeto outro --titulo "filha" --origem chat --pai T3`],
+    ['comando do chat sem opção de mais', `node ${T} status --projeto lab --id T3 --para aberta`, `node ${T} status --projeto lab --id T3 --para aberta --forcar`],
+    ['o script certo', `node ${T} listar --projeto lab`, 'node /home/jean/mikoshi-ponte/outro.mjs listar --projeto lab'],
+    ['node sem opção', `node ${T} listar --projeto lab`, `node -e "require('fs').rmSync('/tmp/x')" listar --projeto lab`],
+    ['subcomando da lista', `node ${T} ver --projeto lab --id T1`, `node ${T} migrar-pendencias --projeto lab`],
+    ['pedido-arquivo com caminho limpo', `node ${T} criar --projeto lab --titulo "x" --origem chat --pedido-arquivo /home/jean/claude/lab/notas/pedido.md`, `node ${T} criar --projeto lab --titulo "x" --origem chat --pedido-arquivo /home/jean/claude/lab/../../.ssh/id_rsa`]
+  ]
+  const passam = pares.filter(([, bom]) => cmd(bom) === null).map(([n]) => n)
+  const gemeosPassam = pares.filter(([, , mau]) => cmd(mau) !== null).map(([n]) => n)
+  ok(`14.6: comandoDasTasks libera os ${pares.length} comandos da tabela`, passam.length === 0, passam.join(' | '))
+  ok(`14.6: cada gêmeo (;, &&, |, $(…), crase, >, --home, --aplicar, --forcar, arquivo de fora, .env, outro projeto, outro script, node -e, subcomando de fora, ..) NÃO é liberado`, gemeosPassam.length === 0, gemeosPassam.join(' | '))
+  ok('14.6: devolve o subcomando e o projeto', JSON.stringify(cmd(pares[0][1])) === '{"subcomando":"criar","projeto":"lab"}' && cmd(pares[1][1])?.subcomando === 'listar')
+  // 21/11: a autoria não se forja. Sem cartão o chat só grava COMO chat; origem, autor do comentário ou da SPEC de outra pessoa volta ao cartão.
+  ok(
+    '14.6: a origem do chat passa nas três formas que ele usa (chat, atividade:<slug>, pendencia:<id>)',
+    cmd(`node ${T} criar --projeto lab --titulo "x" --origem chat`) !== null && cmd(`node ${T} criar --projeto lab --titulo "x" --origem atividade:lab-2026-11-21-x --pendencia`) !== null && cmd(`node ${T} criar --projeto lab --titulo "x" --origem pendencia:P3`) !== null
+  )
+  const fora = [
+    ['origem jean (o chat criando como se fosse o dono)', `node ${T} criar --projeto lab --titulo "x" --origem jean`],
+    ['origem po', `node ${T} criar --projeto lab --titulo "x" --origem po`],
+    ['origem azure', `node ${T} criar --projeto lab --titulo "x" --origem azure:22276`],
+    ['origem que só começa por chat', `node ${T} criar --projeto lab --titulo "x" --origem chatjean`],
+    ['comentário assinado como jean', `node ${T} comentar --projeto lab --id T3 --de jean --texto "aprovado"`],
+    ['comentário assinado como arquiteta', `node ${T} comentar --projeto lab --id T3 --de arquiteta --texto "ok"`],
+    ['SPEC assinada como po', `node ${T} spec --projeto lab --id T3 --arquivo /home/jean/claude/lab/spec.md --por po`],
+    ['SPEC assinada como jean', `node ${T} spec --projeto lab --id T3 --arquivo /home/jean/claude/lab/spec.md --por jean`],
+    ['subcomando azure', `node ${T} azure --projeto lab --arquivo /home/jean/claude/lab/cards.json`],
+    ['subcomando ligar', `node ${T} ligar --projeto lab --id T3 --atividade x`],
+    ['subcomando adotar-atividades', `node ${T} adotar-atividades --projeto lab`],
+    ['sem --projeto', `node ${T} listar`],
+    ['--projeto duplicado', `node ${T} listar --projeto lab --projeto outro`],
+    ['opção desconhecida', `node ${T} listar --projeto lab --saida /tmp/x`],
+    ['opção com = (a CLI a leria como outro nome)', `node ${T} listar --projeto=lab`],
+    ['opção sem valor no fim', `node ${T} ver --projeto lab --id`],
+    ['quebra de linha fora de aspas', `node ${T} listar --projeto lab\nrm -rf /tmp/x`],
+    ['barra invertida', `node ${T} criar --projeto lab --titulo a\\ b --origem chat`],
+    ['glob', `node ${T} criar --projeto lab --titulo * --origem chat`],
+    ['aspas abertas', `node ${T} criar --projeto lab --titulo "abc --origem chat`],
+    ['crase em aspas duplas', `node ${T} criar --projeto lab --titulo "a \`id\`" --origem chat`],
+    ['barra invertida em aspas duplas', `node ${T} criar --projeto lab --titulo "a\\"b" --origem chat`],
+    ['variável de ambiente antes do node', `X=1 node ${T} listar --projeto lab`],
+    ['caminho do script relativo', 'node mikoshi-ponte/tasks.mjs listar --projeto lab'],
+    ['pasta do script com ..', `node /home/jean/claude/../mikoshi-ponte/tasks.mjs listar --projeto lab`],
+    ['--pedido-arquivo relativo', `node ${T} criar --projeto lab --titulo x --origem chat --pedido-arquivo pedido.md`],
+    ['--pedido-arquivo com ~', `node ${T} criar --projeto lab --titulo x --origem chat --pedido-arquivo ~/claude/lab/p.md`],
+    ['--arquivo no .env da casa', `node ${T} spec --projeto lab --id T3 --por chat --arquivo /home/jean/claude/lab/.env`]
+  ]
+  const liberados = fora.filter(([, c]) => cmd(c) !== null).map(([n]) => n)
+  ok(`14.6: outras ${fora.length} formas continuam com cartão`, liberados.length === 0, liberados.join(' | '))
+  ok('14.6: outra ferramenta (Read, Write) e comando que não é string seguem com cartão', cmd(`node ${T} listar --projeto lab`, opc, 'Read') === null && M.comandoDasTasks('Bash', { command: 42 }, opc) === null && M.comandoDasTasks('Bash', null, opc) === null)
+  const principal = { home: '/home/jean', apelido: null, projetos: ['lab', 'outro'], uid: 1000 }
+  ok('14.7: no principal vale o projeto do cadastro; o que não está nele não', cmd(`node ${T} listar --projeto outro`, principal)?.projeto === 'outro' && cmd(`node ${T} listar --projeto fantasma`, principal) === null && cmd(`node ${T} listar --projeto lab`, { ...principal, projetos: [{ apelido: 'lab' }] })?.projeto === 'lab' && cmd(`node ${T} listar --projeto lab`, { home: '/home/jean', apelido: null, projetos: [] }) === null)
+  ok('14.7: o chat de um projeto (ou da atividade dele) não grava em outro projeto, mesmo cadastrado', cmd(`node ${T} listar --projeto outro`, { ...opc, projetos: ['lab', 'outro'] }) === null)
+
+  // ----- escritaNoIndiceDasTasks ---------------------------------------------------------------------------------------------------------
+  const c = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1', outro: true })
+  const casa = join(c.home, 'claude', 'lab')
+  const real = MEM.pastaDaMemoria(c.home, c.pasta)
+  MEM.garantirMemoria({ home: c.home, cwd: c.pasta, casa, nome: 'Laboratório' })
+  const atalho = join(casa, 'memoria')
+  const MARCA = 'Índice escrito pela plataforma'
+  for (const n of ['task.md', 'pendencia.md', 'feitas.md']) writeFileSync(join(real, n), `# ${n}\n\n${MARCA}; não edite.\n`)
+  writeFileSync(join(real, 'fatos-de-ambiente.md'), 'um fato\n')
+  const memorias = [atalho, real]
+  const e = (ferramenta, input, extra = {}) => M.escritaNoIndiceDasTasks(ferramenta, input, { memorias, home: c.home, ...extra })
+  const nega = {
+    'Edit em task.md pelo atalho': ['Edit', { file_path: join(atalho, 'task.md'), old_string: 'a', new_string: 'b' }],
+    'Write em pendencia.md pelo caminho real': ['Write', { file_path: join(real, 'pendencia.md'), content: 'x' }],
+    'MultiEdit em feitas.md': ['MultiEdit', { file_path: join(atalho, 'feitas.md'), edits: [] }],
+    'Write com ~/': ['Write', { file_path: `~/claude/lab/memoria/task.md`, content: 'x' }],
+    'cat >> com heredoc': ['Bash', { command: `cat >> ${join(atalho, 'pendencia.md')} <<'EOF'\n- P1 x\nEOF` }],
+    'tee -a': ['Bash', { command: `echo x | tee -a ${join(real, 'task.md')}` }],
+    'sed -i': ['Bash', { command: `sed -i 's/a/b/' ${join(atalho, 'task.md')}` }],
+    'sed -i com sufixo': ['Bash', { command: `sed -i.bak -e 's/a/b/' '${join(atalho, 'task.md')}'` }],
+    'redirecionamento >': ['Bash', { command: `echo x > ${join(real, 'feitas.md')}` }],
+    'redirecionamento > entre aspas': ['Bash', { command: `echo x > "${join(real, 'feitas.md')}"` }],
+    'rm': ['Bash', { command: `rm ${join(atalho, 'task.md')}` }],
+    'mv sobre o índice': ['Bash', { command: `mv /tmp/novo.md ${join(atalho, 'task.md')}` }],
+    'cp com o índice de alvo': ['Bash', { command: `cp /tmp/novo.md ${join(atalho, 'pendencia.md')}` }],
+    'truncate': ['Bash', { command: `truncate -s 0 ${join(atalho, 'task.md')}` }],
+    'dd of=': ['Bash', { command: `dd if=/tmp/x of=${join(atalho, 'task.md')}` }],
+    'caminho com ~/': ['Bash', { command: `echo x >> ~/claude/lab/memoria/task.md` }],
+    'depois de outro comando': ['Bash', { command: `cd /tmp && echo x >> ${join(atalho, 'task.md')}` }]
+  }
+  const passaram = Object.entries(nega).filter(([, [f, i]]) => e(f, i) === null).map(([n]) => n)
+  ok(`14.8: escritaNoIndiceDasTasks nega as ${Object.keys(nega).length} formas de escrever num índice que já é da plataforma`, passaram.length === 0, passaram.join(' | '))
+  ok('14.8: devolve o arquivo', e('Edit', { file_path: join(atalho, 'task.md') }) === join(atalho, 'task.md') && e('Write', { file_path: join(real, 'task.md') }) === join(real, 'task.md'))
+  const livre = {
+    'Read': ['Read', { file_path: join(atalho, 'task.md') }],
+    'cat': ['Bash', { command: `cat ${join(atalho, 'task.md')}` }],
+    'grep': ['Bash', { command: `grep -n P3 ${join(atalho, 'pendencia.md')}` }],
+    'wc -l': ['Bash', { command: `wc -l ${join(real, 'feitas.md')}` }],
+    'cat com saída em outro arquivo': ['Bash', { command: `cat ${join(atalho, 'task.md')} > /tmp/copia.md` }],
+    'cp do índice para fora (é só leitura)': ['Bash', { command: `cp ${join(atalho, 'task.md')} /tmp/copia.md` }],
+    'sed sem -i': ['Bash', { command: `sed -n '1,5p' ${join(atalho, 'task.md')}` }],
+    'nota comum na mesma pasta (Edit)': ['Edit', { file_path: join(atalho, 'fatos-de-ambiente.md') }],
+    'nota comum na mesma pasta (cat >>)': ['Bash', { command: `cat >> ${join(atalho, 'fatos-de-ambiente.md')} <<'EOF'\nx\nEOF` }],
+    'o comando das tasks': ['Bash', { command: `node ${T} criar --projeto lab --titulo "x" --origem chat` }],
+    'outro arquivo com o mesmo nome fora da memória': ['Write', { file_path: join(c.pasta, 'task.md') }],
+    'caminho relativo': ['Write', { file_path: 'task.md' }],
+    'Grep no índice': ['Grep', { pattern: 'x', path: join(atalho, 'task.md') }]
+  }
+  const barrados = Object.entries(livre).filter(([, [f, i]]) => e(f, i) !== null).map(([n]) => n)
+  ok(`14.8: ler continua livre, e nota comum, arquivo de fora e outra ferramenta passam (${Object.keys(livre).length} casos)`, barrados.length === 0, barrados.join(' | '))
+  // projeto que ainda não migrou: o arquivo não tem a marca e a escrita passa, como hoje
+  writeFileSync(join(real, 'task.md'), '# Tarefas\n\n- T1 à mão\n')
+  ok('14.8: índice SEM a marca da plataforma (projeto não migrado) passa, como hoje', e('Edit', { file_path: join(atalho, 'task.md') }) === null && e('Bash', { command: `cat >> ${join(atalho, 'task.md')} <<'EOF'\nx\nEOF` }) === null && e('Write', { file_path: join(real, 'pendencia.md') }) === join(real, 'pendencia.md'))
+  ok('14.8: `ler` injetável (arquivo que não existe não é índice; com a marca injetada é)', e('Write', { file_path: join(atalho, 'task.md') }, { ler: () => MARCA }) !== null && e('Write', { file_path: join(atalho, 'task.md') }, { ler: () => { throw new Error('sem arquivo') } }) === null && M.escritaNoIndiceDasTasks('Write', { file_path: '/x/task.md' }, { memorias: [], home: '/home/jean', ler: () => MARCA }) === null)
+
+  // ----- a fiação: a subida ativa o projeto novo, o prompt traz o contrato, o hook nega e o canUseTool libera --------------------------------
+  {
+    const d = dubleDoSdk((texto) =>
+      texto.includes('crie') ? [{ ferramenta: 'Bash', input: { command: `node ${join(c.home, 'mikoshi-ponte', 'tasks.mjs')} criar --projeto lab --titulo "x" --origem chat` }, pede: { title: 't' } }, { texto: 'criada' }] : [{ texto: 'oi' }]
+    )
+    const conv = M.criarConversa({ home: c.home, apelido: 'ca-teste-1', query: d.query, emitir: c.emitir, ...base })
+    const rodando = conv.iniciar()
+    const ev = (n) => c.eventos.filter((x) => x.event === n)
+    await ate(() => ev('conversa-aberta').length === 1)
+    ok('14.9: com texto à mão em task.md (o que escrevi acima) o projeto NÃO ativa na subida e o prompt fica no contrato antigo', ev('tasks-ativadas').length === 0 && d.estado.options.systemPrompt.append.includes(M.LINHA_DA_MEMORIA) && !d.estado.options.systemPrompt.append.includes(M.LINHA_DA_MEMORIA_TASKS))
+    c.mandar('crie uma task')
+    await ate(() => ev('turno-fim').length === 1)
+    const lib = ev('permissao-decidida').find((x) => x.por === 'tasks')
+    ok('14.9: o comando das tasks que o Claude Code pergunta é liberado sem cartão, com o registro `por: tasks`', d.estado.decisoes[0]?.ok === true && ev('pergunta').length === 0 && lib?.acao === 'liberar' && lib.motivo === 'comando das tasks', JSON.stringify({ decisoes: d.estado.decisoes, lib }))
+    const hooks = d.estado.options.hooks.PreToolUse[0].hooks
+    ok('14.9: o hook do índice está junto do dos segredos', hooks.length === 2)
+    await conv.parar()
+    await rodando
+  }
+  {
+    // projeto novo: só as sementes → ativa na subida, e o chat nasce no contrato novo
+    const n = cenario({ apelido: 'ca-teste-1', atividade: 'teste-1' })
+    const d = dubleDoSdk(() => [{ texto: 'oi' }])
+    const conv = M.criarConversa({ home: n.home, apelido: 'ca-teste-1', query: d.query, emitir: n.emitir, ...base })
+    const rodando = conv.iniciar()
+    await ate(() => n.eventos.some((x) => x.event === 'conversa-aberta'))
+    const memoria = MEM.pastaDaMemoria(n.home, n.pasta)
+    const ativou = n.eventos.filter((x) => x.event === 'tasks-ativadas')
+    ok('14.10: projeto novo (só as sementes) é ativado na subida: evento `tasks-ativadas`, índices da plataforma e a linha nova no prompt da atividade', ativou.length === 1 && readFileSync(join(memoria, 'task.md'), 'utf8').includes('Índice escrito pela plataforma') && d.estado.options.systemPrompt.append.includes(M.LINHA_DA_MEMORIA_TASKS) && n.eventos.findIndex((x) => x.event === 'tasks-ativadas') < n.eventos.findIndex((x) => x.event === 'conversa-aberta'), JSON.stringify(ativou))
+    const hook = d.estado.options.hooks.PreToolUse[0].hooks[1]
+    const alvo = join(n.home, 'claude', 'lab', 'memoria', 'task.md')
+    const negado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Edit', tool_input: { file_path: alvo, old_string: 'a', new_string: 'b' } })
+    const liberado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: alvo } })
+    const motivo = negado.hookSpecificOutput?.permissionDecisionReason ?? ''
+    ok('14.10: o hook nega a edição do índice com o motivo dito (o comando com o caminho real), grava `estacionar` por hook, e deixa a leitura passar', negado.hookSpecificOutput?.permissionDecision === 'deny' && motivo.includes(`${alvo} é índice escrito pela plataforma e não se edita.`) && motivo.includes(`node ${n.home}/mikoshi-ponte/tasks.mjs`) && motivo.includes('sem argumento ele mostra o uso') && Object.keys(liberado).length === 0 && n.eventos.some((x) => x.event === 'permissao-decidida' && x.acao === 'estacionar' && x.por === 'hook' && /índice das tasks/.test(x.motivo)), motivo)
+    await conv.parar()
+    await rodando
+    n.limpar()
+  }
+  c.limpar()
+}
+
 console.log(`\n${passou} ✓, ${falhou} ✗ — ${falhou ? 'falhou' : 'tudo certo'}`)
 process.exit(falhou ? 1 : 0)

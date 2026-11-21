@@ -68,6 +68,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
+import { tasksAtivas } from './tasks.mjs'
 import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
@@ -926,7 +927,7 @@ export function pendenciasDoArquivo(texto) {
  * ponte do chat tratá-la como "não é o Jean"; a primeira linha repete isso em palavras porque o modelo lê o texto, não o campo.
  * Passou de `TETO_DO_RECADO_AO_PROJETO`: corta os itens do fim (recado primeiro, sobras depois) e diz quantos ficaram de fora. Pura.
  */
-export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias = [], pastaDaAtividade = '', teto = TETO_DO_RECADO_AO_PROJETO, encerradaSemCodigo = null }) {
+export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias = [], pastaDaAtividade = '', teto = TETO_DO_RECADO_AO_PROJETO, encerradaSemCodigo = null, comTasks = null }) {
   // 16/11: o bloco do encerramento (o que a prova descobriu) é o recado principal e nunca é cortado por tamanho — o motivo e a evidência já vêm
   // limitados pela plataforma (800 e 1500); quem cede ao teto são as pendências e o recado, item a item.
   const bloco = encerradaSemCodigo ? `Encerrada sem código\nMotivo: ${encerradaSemCodigo.motivo}${encerradaSemCodigo.evidencia ? `\nEvidência: ${encerradaSemCodigo.evidencia}` : ''}` : ''
@@ -955,7 +956,9 @@ export function textoDoRecadoAoProjeto({ slug, titulo, recado = [], pendencias =
     if (quantos < itens.length) partes.push(`(${itens.length - quantos} item(ns) ficaram de fora por tamanho; o detalhe está na pasta da atividade.)`)
     partes.push(
       [
-        'O que fazer: guarde na memória do projeto só o que vale para as próximas atividades e ainda não está lá. Fato de ambiente ou de massa de teste vira nota com data e fonte; sobra sem decisão vai para `pendencia.md`. Não repita o que já está registrado, não abra cartão e não peça decisão ao Jean por causa deste aviso.',
+        // 21/11 (as tasks): com o projeto no contrato das tasks o `pendencia.md` é índice escrito pela plataforma e o hook do chat recusa a edição; a sobra vira
+        // pendência pelo comando. `comTasks` ({home, apelido}) só vem quando `tasksAtivas`: projeto ainda à mão segue com o texto de sempre.
+        `O que fazer: guarde na memória do projeto só o que vale para as próximas atividades e ainda não está lá. Fato de ambiente ou de massa de teste vira nota com data e fonte; ${comTasks ? `sobra sem decisão vira pendência pelo comando \`node ${comTasks.home}/mikoshi-ponte/tasks.mjs criar --projeto ${comTasks.apelido} --pendencia --origem atividade:${slug} --titulo "…"\`; não edite o \`pendencia.md\`` : 'sobra sem decisão vai para `pendencia.md`'}. Não repita o que já está registrado, não abra cartão e não peça decisão ao Jean por causa deste aviso.`,
         'Responda com UMA linha dizendo o que guardou.',
         pastaDaAtividade ? `Detalhe, se quiser: ${pastaDaAtividade} (observacoes/recado-ao-chat.md e pendencias.json).` : ''
       ]
@@ -1983,7 +1986,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       // sobras não há arquivo, mas o evento sai com as contagens em zero.
       if (ensaioAtual) {
         if (nRecado || pendencias.length || semCodigo) {
-          const textoDoEnsaio = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo })
+          const textoDoEnsaio = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo, comTasks: tasksAtivas({ home, apelido }) ? { home, apelido } : null })
           mkdirSync(join(pasta, 'observacoes'), { recursive: true })
           writeFileSync(join(pasta, 'observacoes', 'recado-ensaio.md'), textoDoEnsaio, 'utf8')
         }
@@ -1995,7 +1998,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       if (existsSync(marca)) return emitir?.({ ...evento, motivo: 'já entregue' })
       const pastaConversas = pastaDasConversas ?? [join(home, 'mikoshi-ponte', 'conversas'), join(homedir(), 'mikoshi-ponte', 'conversas')].find((p) => existsSync(p)) ?? join(home, 'mikoshi-ponte', 'conversas')
       if (!existsSync(join(pastaConversas, apelido))) return emitir?.({ ...evento, motivo: `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um` })
-      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo })
+      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo, comTasks: tasksAtivas({ home, apelido }) ? { home, apelido } : null })
       appendFileSync(join(pastaConversas, apelido, 'entrada.jsonl'), `${JSON.stringify({ em: agora().toISOString(), texto, origem: 'acompanhamento' })}\n`, 'utf8')
       mkdirSync(join(pasta, 'observacoes'), { recursive: true })
       writeFileSync(marca, `${JSON.stringify({ em: agora().toISOString(), tamanho: texto.length })}\n`, 'utf8')

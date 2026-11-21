@@ -488,6 +488,18 @@ function criarInterno(args, extras = {}) {
       `status: só as migrações criam em finalizada, cancelada ou nova (veio ${JSON.stringify(status)})`
     )
   if (status !== undefined && pendencia) return falha('status: não combina com pendencia: true')
+  // O `pendencia.md` à mão tem P1, P2… que o contador ainda não conhece: a pendência nova tomaria o número de uma delas (e o índice
+  // apagaria a antiga). Só as migrações (`idDado`) criam sem esta conferência.
+  if (pendencia && idDado === undefined) {
+    const proj = lerProjeto(home, apelido)
+    if (
+      proj &&
+      temPendenciaEscritaAMao(lerOuVazio(join(pastaDaMemoria(home, proj.pasta), 'pendencia.md')))
+    )
+      return falha(
+        'há pendências numeradas escritas à mão em pendencia.md: rode migrar-pendencias --aplicar antes, ou a pendência nova toma o número de uma delas'
+      )
+  }
 
   let azureObj = null
   if (azure !== undefined && azure !== null) {
@@ -1116,6 +1128,49 @@ function jaTemComentario(home, apelido, id, texto) {
 const temPendenciaEscritaAMao = (texto) =>
   !texto.includes(MARCA_DO_INDICE) && linhasDeItem(texto).some((l) => ITEM_DE_PENDENCIA.test(l))
 
+/**
+ * O projeto já vive no contrato das tasks? Sim quando ele está no `projetos.json` E o `task.md` da memória já é índice da plataforma. É o
+ * que decide qual contrato os chats recebem (21/11/2026): projeto com pendências escritas à mão fica no contrato antigo até a migração
+ * rodar, porque o `reindexar` sobrescreve o `pendencia.md` e o chat que escrevesse à mão perderia o texto. Nunca lança.
+ */
+export function tasksAtivas({ home, apelido } = {}) {
+  try {
+    const projeto = lerProjeto(home, apelido)
+    if (!projeto) return false
+    return lerOuVazio(join(pastaDaMemoria(home, projeto.pasta), 'task.md')).includes(
+      MARCA_DO_INDICE
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Projeto novo (só as sementes da memória) nasce no contrato das tasks sem migração: escreve os três índices vazios. Com QUALQUER linha
+ * `- ` escrita à mão em um dos três arquivos não faz nada (a migração é decisão do dono, e o índice apagaria o texto).
+ */
+export function ativarSeVazio(args) {
+  return seguro(() => {
+    const { home, apelido } = args ?? {}
+    if (!ehTexto(apelido) || !APELIDO_RE.test(apelido)) return falha('apelido inválido')
+    const projeto = lerProjeto(home, apelido)
+    if (!projeto) return { ok: true, ativou: false, porque: 'o projeto não está no projetos.json' }
+    if (tasksAtivas({ home, apelido })) return { ok: true, ativou: false }
+    const pasta = pastaDaMemoria(home, projeto.pasta)
+    const aMao = ['pendencia.md', 'task.md', 'feitas.md'].filter(
+      (n) => linhasDeItem(lerOuVazio(join(pasta, n))).length > 0
+    )
+    if (aMao.length)
+      return {
+        ok: true,
+        ativou: false,
+        porque: `há texto escrito à mão em ${aMao.join(', ')}: rode migrar-pendencias antes`
+      }
+    const r = reindexar({ ...args, home, apelido })
+    return r.ok ? { ok: true, ativou: true, arquivos: r.arquivos } : r
+  })
+}
+
 /** Até 110 caracteres, no limite de uma palavra, com `…` se cortou. */
 function tituloDaPendencia(texto) {
   const t = texto.replace(/\s+/g, ' ').trim()
@@ -1421,7 +1476,7 @@ export function adotarAtividades(args) {
 // CLI: `node ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] ...`
 // ---------------------------------------------------------------------------------------------------------------------
 
-const USO = `uso: node ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] ...
+const USO = `uso: node <home>/mikoshi-ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] [--sem-indice]
   criar --titulo T [--pedido P | --pedido-arquivo A] --origem tipo[:ref] [--pai ID] [--azure N] [--pendencia]
   listar [--status S]           ver --id ID
   comentar --id ID --de jean|chat|po|arquiteta (--texto T | --texto-arquivo A)
@@ -1429,9 +1484,19 @@ const USO = `uso: node ponte/tasks.mjs <comando> --projeto <apelido> [--home <di
   spec --id ID --arquivo A --por po|jean|chat
   ligar --id ID --atividade SLUG
   azure --arquivo cards.json    reindexar
-  migrar-pendencias [--aplicar] [--forcar]    adotar-atividades [--aplicar]`
+  migrar-pendencias [--aplicar] [--forcar]    adotar-atividades [--aplicar]
+Os três que o chat usa:
+  criar --projeto laboratorio --titulo "Validar o CNPJ no cadastro" --origem chat
+  comentar --projeto laboratorio --id T3 --de chat --texto "O Jean quer a regra também no app."
+  status --projeto laboratorio --id T3 --para cancelada --motivo "duplicada da T1"
+Status: ${STATUS.join(', ')}.
+Transições: ${Object.entries(TRANSICOES)
+  .map(([de, para]) => `${de} -> ${para.join('|')}`)
+  .join('; ')} (nova -> aberta só pela spec; bloqueada volta ao status de antes).
+Depois de gravar, o comando refaz o índice sozinho (--sem-indice pula).
+task.md, pendencia.md e feitas.md são índice: não se editam.`
 
-const BOOLEANAS = new Set(['pendencia', 'aplicar', 'forcar'])
+const BOOLEANAS = new Set(['pendencia', 'aplicar', 'forcar', 'sem-indice'])
 
 function lerArgumentos(argv) {
   const o = { _: [], pergunta: [] }
@@ -1451,7 +1516,26 @@ function lerArgumentos(argv) {
 
 const lerArquivoDoCli = (caminho) => readFileSync(caminho, 'utf8')
 
+/** Os comandos que gravam numa task: depois de cada um o índice da memória é refeito, para ninguém (nem o chat) esquecer de rodar `reindexar`. */
+const COMANDOS_DE_ESCRITA = new Set(['criar', 'comentar', 'status', 'spec', 'ligar', 'azure'])
+
 async function executarComando(argv) {
+  const r = await executarSemIndice(argv)
+  const o = lerArgumentos(argv)
+  if (!r || !r.ok || !COMANDOS_DE_ESCRITA.has(o._[0]) || o['sem-indice']) return r
+  // A gravação já valeu: índice que falha vira aviso na saída, nunca muda o código de saída.
+  // Projeto que ainda não é das tasks e tem texto escrito à mão no `pendencia.md`/`task.md`/`feitas.md` NÃO é reindexado aqui: o índice
+  // sobrescreve os três arquivos e apagaria o que o chat escreveu. `ativarSeVazio` decide (reindexa quando o projeto já é das tasks ou está vazio).
+  const base = { home: o.home ?? homedir(), apelido: o.projeto }
+  const i = tasksAtivas(base) ? reindexar(base) : ativarSeVazio(base)
+  if (i.ok && i.ativou === false && i.porque) return { ...r, indice: { ok: false, erro: i.porque } }
+  return {
+    ...r,
+    indice: i.ok ? { ok: true, arquivos: i.arquivos ?? [] } : { ok: false, erro: i.erro }
+  }
+}
+
+async function executarSemIndice(argv) {
   const o = lerArgumentos(argv)
   const comando = o._[0]
   const home = o.home ?? homedir()
