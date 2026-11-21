@@ -318,7 +318,11 @@ import {
   type VerificacaoJaRodada,
   respostaQueAceitaVermelho,
   suiteDoVeredito,
-  type RepositorioParaDocumentar
+  type RepositorioParaDocumentar,
+  ESQUEMA_RECADOS_DA_CONCLUSAO,
+  validarRecadosDaConclusao,
+  gravarRecadosDaConclusao,
+  gravarLicoesDaConclusao
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
@@ -15374,10 +15378,11 @@ ${resp.resultado}`
             .describe(
               'O que foi feito com cada comentário do Jean nos cartões desta atividade (os de devolução de um ok que ele depois aprovou já estão atendidos). Os que ficarem sem destino aparecem no cartão do merge como "em aberto". A plataforma cobra uma vez só.'
             ),
+          ...ESQUEMA_RECADOS_DA_CONCLUSAO,
           conferencia: campoConferencia,
           fraseParaOJean: campoFraseParaOJean
         },
-        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar, suite_vermelha_aceita, comentarios_atendidos, conferencia }) => {
+        async ({ resultado, consolidacao, nao_confirmado, producao, sem_producao_motivo, documentacao, roteiro_teste, fraseParaOJean, achados_descartados, achados_resolvidos, para_documentar, suite_vermelha_aceita, comentarios_atendidos, conferencia, recados_ao_chat, licoes_da_plataforma }) => {
           // 26/10 (REIN): antes de cobrar o destino dos achados, dá baixa nos que JÁ foram resolvidos aqui — o de comentário que
           // uma fase `so_comentario` corrigiu (sozinho, pelo que a plataforma mediu no diff) e os que a Arquiteta declara em
           // `achados_resolvidos` com a prova. Só o que sobra pede atividade nova.
@@ -15481,6 +15486,12 @@ ${resp.resultado}`
             }
           )
           if (problema) return erro(problema)
+          // 21/11: recado e lição da Arquiteta; caminho fora da pasta ou inexistente é recusado AQUI, antes de qualquer gasto.
+          const pastaDosRecados = atividades.obterAtiva()?.pasta ?? ''
+          const recadosValidos = validarRecadosDaConclusao('recados_ao_chat', recados_ao_chat, pastaDosRecados)
+          if (!recadosValidos.ok) return erro(recadosValidos.texto)
+          const licoesValidas = validarRecadosDaConclusao('licoes_da_plataforma', licoes_da_plataforma, pastaDosRecados)
+          if (!licoesValidas.ok) return erro(licoesValidas.texto)
           // Avaliação de 30/10 (C6): "md5 conferido" sem prova na atividade não entra na conclusão (a sexta atividade da REIN fez isso).
           {
             const ativaDaProva = atividades.obterAtiva()
@@ -15662,6 +15673,17 @@ ${resp.resultado}`
 
           // O que o fechamento deixa para o documentador de fundo (a mesma gravação da rodada de teste, que recusa antes de chegar aqui).
           if (a) gravarParaDocumentar(opts, a, para_documentar)
+          // 21/11: o recado e a lição da Arquiteta entram nos arquivos que o `recado-ao-projeto` e a fila da régua já leem. A pasta vai ao
+          // backlog na conclusão, então o caminho escrito no recado é o do backlog. Falha de disco vira aviso: não derruba a conclusão.
+          if (a && (recadosValidos.itens.length || licoesValidas.itens.length)) {
+            const noBacklog = join(opts.home, 'backlog', a.slug)
+            try {
+              if (gravarRecadosDaConclusao(a.pasta, noBacklog, recadosValidos.itens)) opts.emitir({ event: 'recado-ao-chat', slug: a.slug, repositorio: 'atividade (Arquiteta)', itens: recadosValidos.itens.map((i) => (i.tipo === 'texto' ? i.texto : i.relativo)) })
+              gravarLicoesDaConclusao({ home: opts.home, apelido: opts.projeto.apelido, slug: a.slug, pastaViva: a.pasta, pastaNoBacklog: noBacklog, teste: !!a.teste, itens: licoesValidas.itens })
+            } catch (err) {
+              opts.emitir({ event: 'aviso', tipo: 'recado-da-conclusao', texto: `não gravei o recado/a lição da conclusão: ${String((err as Error)?.message ?? err)}` })
+            }
+          }
 
           // docs/PLANO-IA-ENXUTA.md: a decisão de documentar fica no histórico. Ausente
           // é aceito (como `nao_confirmado`), mas fica dito que não foi declarada.

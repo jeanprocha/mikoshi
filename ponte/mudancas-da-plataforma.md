@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-21 13:53
+Arquiteta: `concluir_atividade` aceita `recados_ao_chat` e `licoes_da_plataforma` (até 12 itens de 400 caracteres, ou o caminho de um arquivo em `provas/` quando a lista é grande). Use para o que saiu da base por não ser armadilha de código, fato de ambiente ou massa de teste que o chat precisa saber, e lição sobre a plataforma. A plataforma entrega no recado ao projeto e na fila de lições.
+
 ## 2026-11-21 13:52
 Arquiteta: o gate do plano agora recusa a fase que manda gravar na pasta da atividade fora de `provas/` (o envelope só deixa o executor escrever ali) e diz o caminho certo; ler SPEC e PLAN segue livre. A recusa "é review ou conferência visual" só pega pelo que a fase faz (o nome, ou a instrução mandando rodar), não por citar a palavra. No `observar_projeto` cru, `awk` só de leitura passa.
 

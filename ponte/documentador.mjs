@@ -282,6 +282,15 @@ const ARQUIVO_DE_COMANDO = /(^|\/)(package\.json|composer\.json|phpunit[^/]*\.xm
 const NOTA_NOMEIA_E_PEDE = /(ARMADILHAS(?:\.md)?|CLAUDE\.md|docs\/\.IA\/[\w./-]+)[^\n]{0,60}(:\d+|deixou de ser|corrij|retir|acrescent|troque|supera|desatualiz|n[aã]o vale|ainda (?:diz|cita|fala))/i
 /** A nota da Arquiteta pede explicitamente uma armadilha ou uma regra do CLAUDE.md. */
 const NOTA_PEDE_ARMADILHA = /armadilha(?:s)? (?:nova|para a \.?IA|da \.?IA|para docs)|CLAUDE\.md, regra/i
+/** 21/11: a nota que NEGA a mudança ("esta atividade JÁ É a poda; não reescreva nem volte a podar") nomeia a base e casava como pedido. */
+const NOTA_NEGA_MUDANCA = /n[aã]o (?:reescrev|volt[ae]\b|mex|alter|pod|toqu)|j[aá] [eé] (?:a |o )|sem (?:mexer|mudar|reescrever)/i
+/** Arquivo da base de conhecimento (relativo à raiz do repositório): `docs/.IA/**`, `CLAUDE.md`, `AGENTS.md`. */
+const ARQUIVO_DA_BASE = /^(?:docs\/\.IA\/|CLAUDE\.md$|AGENTS\.md$)/i
+
+/** A nota pede mudança na base? Por linha: a linha que nega a mudança não conta. Pura. */
+export function notaPedeMudancaNaBase(texto) {
+  return String(texto ?? '').replace(/\r\n/g, '\n').split('\n').some((l) => (NOTA_NOMEIA_E_PEDE.test(l) || NOTA_PEDE_ARMADILHA.test(l)) && !NOTA_NEGA_MUDANCA.test(l))
+}
 
 /** Um fato concreto numa frase: trecho entre crases, caminho, `Classe::metodo`, `funcao()`, identificador camelCase/PascalCase, CONSTANTE, arquivo com extensão ou `arquivo:linha`. */
 const REFERENCIA_CONCRETA = /`[^`\n]+`|[\w.-]+\/[\w./-]+|\w+::\w+|\w+\(\)|\b[a-z]+[A-Z]\w+|\b[A-Z][a-z0-9]+[A-Z]\w*|\b[A-Z][A-Z0-9_]{3,}\b|\.(?:php|ts|js|mjs|vue|md|json|sh|sql)\b|:\d+/
@@ -349,10 +358,15 @@ export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], not
   const tocados = [...new Set((arquivosTocados ?? []).map((t) => String(t).replace(/\\/g, '/')).map((t) => (t.startsWith(prefixo) ? t.slice(prefixo.length) : t)))]
   // A base da verdade (`docs/` fora da `.IA`) e o README da raiz não são "código que a .IA descreve": o nome `publicacao` casava com tudo.
   const codigo = tocados.filter((t) => !/^docs\/(?!\.IA\/)/i.test(t) && !/^readme\.md$/i.test(t))
+  // 21/11: a atividade que SÓ tocou a base (a própria poda da ARMADILHAS) abriu duas sessões inúteis (US$ 0,33): o sinal "a base cita o arquivo
+  // tocado" era autorreferente. Nada a aprender: nenhum sinal, e o motivo diz por quê.
+  if (tocados.length && tocados.every((t) => ARQUIVO_DA_BASE.test(t))) {
+    return { sinais: [], procurados: [...SINAIS_PROCURADOS], motivo: 'a atividade já é a mudança da base de conhecimento deste repositório' }
+  }
   const doTexto = String(base ?? '')
   if (doTexto) {
     const achados = new Set()
-    for (const t of codigo) {
+    for (const t of codigo.filter((c) => !ARQUIVO_DA_BASE.test(c))) {
       const nome = t.split('/').pop().replace(/\.[A-Za-z0-9]+$/, '')
       if (t.split('/').length >= 2 && doTexto.includes(t)) achados.add(t)
       else if (nome.length >= 8 && !NOMES_GENERICOS.has(nome.toLowerCase()) && doTexto.includes(nome)) achados.add(nome)
@@ -362,7 +376,7 @@ export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], not
   const deComando = codigo.filter((t) => ARQUIVO_DE_COMANDO.test(t))
   if (deComando.length) sinais.push({ sinal: 'comando-ou-ambiente-mudou', detalhe: `a atividade tocou ${deComando.slice(0, 4).map((a) => `\`${a}\``).join(', ')}: o comando ou o ambiente que o CLAUDE.md descreve pode ter mudado` })
   const dasNotas = notasDoRepositorio(notas, repositorio, repositorios)
-  if (NOTA_NOMEIA_E_PEDE.test(dasNotas) || NOTA_PEDE_ARMADILHA.test(dasNotas)) sinais.push({ sinal: 'nota-pede-mudanca-na-base', detalhe: 'a nota da Arquiteta para este repositório nomeia a base de conhecimento e pede uma mudança (ou uma armadilha nova)' })
+  if (notaPedeMudancaNaBase(dasNotas)) sinais.push({ sinal: 'nota-pede-mudanca-na-base', detalhe: 'a nota da Arquiteta para este repositório nomeia a base de conhecimento e pede uma mudança (ou uma armadilha nova)' })
   if (notaDescreveArmadilha(dasNotas)) sinais.push({ sinal: 'nota-descreve-armadilha', detalhe: 'a nota da Arquiteta para este repositório descreve uma armadilha (com arquivo, comando ou comportamento citado): confira se a base já a tem' })
   const reexecutadas = (fasesDoRepositorio ?? []).filter((f) => Number(f?.tentativa ?? 1) > 1).length
   if (reexecutadas) sinais.push({ sinal: 'fase-reexecutada', detalhe: `${reexecutadas} fase(s) deste repositório precisaram de mais de uma tentativa: o que fez falhar pode virar armadilha` })
@@ -1432,7 +1446,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       base: textoDaBaseDeConhecimento(repo.pasta, prefixoIA)
     })
     if (!triagem.sinais.length) {
-      const porque = `sem sessão: nenhum sinal de que a atividade deixou algo a aprender para ${repo.nome} (procurei: ${triagem.procurados.join(', ')})`
+      const porque = triagem.motivo ? `sem sessão: ${triagem.motivo}` : `sem sessão: nenhum sinal de que a atividade deixou algo a aprender para ${repo.nome} (procurei: ${triagem.procurados.join(', ')})`
       emitir?.({ event: 'documentador-sem-sinal', slug, repositorio: repo.nome, motivo: porque, sinaisProcurados: triagem.procurados, custoUsd: 0 })
       anotarNoHistorico(dados, repo.nome, [`O documentador de fundo não abriu sessão: ${porque}. Custo US$ 0,0000.`])
       return { estado: 'nada', custoUsd: 0, semSinal: true }

@@ -8,8 +8,8 @@
  * Parar aqui" seguida de `registrar_sub_atividade`: a decisão de escopo já foi tomada (fase de correção, ou pendência), e o
  * Jean só entra se uma pendência de nível `bloqueia` precisa dele.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs'
+import { isAbsolute, join, relative, resolve } from 'path'
 import { z } from 'zod'
 import { indiceDoAchadoAberto, listaDosAchadosAbertos, type Atividade, type AtividadeService } from '../atividades'
 import {
@@ -1546,4 +1546,117 @@ export function blocoParaDocumentarNoCartao(notas: string | undefined): string {
   if (!t) return '\n\n**Para a documentação de fundo** (.IA e CLAUDE.md, depois do merge): sem notas da Arquiteta — o documentador decide pelo diff.'
   const corpo = t.length > TETO_PARA_DOCUMENTAR_NO_CARTAO ? `${t.slice(0, TETO_PARA_DOCUMENTAR_NO_CARTAO).trimEnd()}… _(cortado; o inteiro vai ao documentador)_` : t
   return `\n\n**Para a documentação de fundo** (o documentador grava na .IA e no CLAUDE.md DEPOIS do merge, num commit próprio; não está nos commits acima):\n${corpo}`
+}
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// concluir_atividade: `recados_ao_chat` e `licoes_da_plataforma`
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * 21/11: numa atividade que era a poda da base, quem tirou 35 itens da `.IA` por serem de máquina, de ambiente ou de massa de teste foi uma
+ * FASE de documentação, e a Arquiteta não tinha por onde entregar o recado: os textos ficaram em `provas/<repo>-podas.md`, o
+ * `recado-ao-projeto` saiu com `recado: 0` e o dono teve de pedir ao chat, à mão, que lesse os arquivos. Estes dois campos entregam o
+ * recado e a lição pelos mesmos arquivos que o documentador de fundo já usa (`observacoes/recado-ao-chat.md` e a fila de lições da régua).
+ */
+export const TETOS_DOS_RECADOS_DA_CONCLUSAO = { itens: 12, caracteres: 400 }
+
+export type ItemDeRecadoDaConclusao = { tipo: 'texto'; texto: string } | { tipo: 'arquivo'; relativo: string }
+
+/** Sem espaço e com barra (ou só um nome com extensão): é caminho de arquivo, não frase. */
+function pareceCaminho(item: string): boolean {
+  return /^\S+$/.test(item) && (item.includes('/') || /^[^/]+\.[A-Za-z0-9]{1,8}$/.test(item))
+}
+
+/** Recusa na hora, dizendo qual item e por quê; caminho tem de existir como arquivo DENTRO da pasta da atividade. Pura além de ler o disco. */
+export function validarRecadosDaConclusao(campo: string, itens: string[] | undefined, pastaDaAtividade: string): { ok: true; itens: ItemDeRecadoDaConclusao[] } | { ok: false; texto: string } {
+  if (!itens?.length) return { ok: true, itens: [] }
+  const { itens: maxItens, caracteres } = TETOS_DOS_RECADOS_DA_CONCLUSAO
+  if (itens.length > maxItens) return { ok: false, texto: `${campo}: ${itens.length} itens; o teto é ${maxItens}. Lista grande vai num arquivo em provas/ da atividade, e o item é o caminho dele.` }
+  const saida: ItemDeRecadoDaConclusao[] = []
+  for (const [i, bruto] of itens.entries()) {
+    const item = String(bruto ?? '').trim()
+    if (!item) return { ok: false, texto: `${campo}: o item ${i + 1} está vazio.` }
+    if (!pareceCaminho(item)) {
+      if (item.length > caracteres) return { ok: false, texto: `${campo}: o item ${i + 1} tem ${item.length} caracteres; o teto é ${caracteres}. Texto longo vai num arquivo em provas/ da atividade, e o item é o caminho dele.` }
+      saida.push({ tipo: 'texto', texto: item.replace(/\s+/g, ' ') })
+      continue
+    }
+    const absoluto = resolve(pastaDaAtividade, item)
+    let relativo = relative(pastaDaAtividade, absoluto)
+    if (relativo.startsWith('..') || isAbsolute(relativo)) return { ok: false, texto: `${campo}: "${item}" está fora da pasta da atividade; só vale arquivo de dentro dela (provas/…).` }
+    let ehArquivo = false
+    try {
+      ehArquivo = statSync(absoluto).isFile()
+      // Link simbólico que escapa da pasta também é "fora".
+      const real = relative(realpathSync(pastaDaAtividade), realpathSync(absoluto))
+      if (real.startsWith('..') || isAbsolute(real)) return { ok: false, texto: `${campo}: "${item}" aponta para fora da pasta da atividade.` }
+    } catch {
+      ehArquivo = false
+    }
+    if (!ehArquivo) return { ok: false, texto: `${campo}: "${item}" não existe como arquivo na pasta da atividade. Escreva o arquivo antes de chamar concluir_atividade (ou ponha o texto no item, até ${caracteres} caracteres).` }
+    relativo = relativo.replace(/\\/g, '/')
+    saida.push({ tipo: 'arquivo', relativo })
+  }
+  return { ok: true, itens: saida }
+}
+
+/** A linha do item na fila: o texto, ou o aviso para ler o arquivo no lugar onde ele vai estar DEPOIS da conclusão (o backlog). */
+export function linhaDoRecadoDaConclusao(item: ItemDeRecadoDaConclusao, pastaNoBacklog: string, secao: 'recados' | 'lições'): string {
+  return item.tipo === 'texto' ? item.texto : `A atividade deixou ${secao} em \`${join(pastaNoBacklog, item.relativo)}\` (seção de ${secao}): leia e guarde na sua memória o que ainda servir.`
+}
+
+const ROTULO_DO_RECADO_DA_CONCLUSAO = 'atividade (Arquiteta)'
+
+/**
+ * Grava os itens em `observacoes/recado-ao-chat.md` da pasta VIVA da atividade (a pasta vai ao backlog inteira; o `recado-ao-projeto` lê de lá).
+ * Uma seção só, com marcador: concluir_atividade pode ser chamado de novo depois de uma recusa ou do gate do merge, e a seção é refeita, não duplicada.
+ * Devolve `true` quando a seção é nova (quem chama emite o evento `recado-ao-chat` uma vez). Lança em erro de disco: quem chama avisa.
+ */
+export function gravarRecadosDaConclusao(pastaViva: string, pastaNoBacklog: string, itens: ItemDeRecadoDaConclusao[]): boolean {
+  if (!itens.length) return false
+  mkdirSync(join(pastaViva, 'observacoes'), { recursive: true })
+  const caminho = join(pastaViva, 'observacoes', 'recado-ao-chat.md')
+  const marcador = `<!-- recado: ${ROTULO_DO_RECADO_DA_CONCLUSAO} -->`
+  const secao = `\n### ${ROTULO_DO_RECADO_DA_CONCLUSAO}\n\n${marcador}\n\n${itens.map((i) => `- ${linhaDoRecadoDaConclusao(i, pastaNoBacklog, 'recados')}`).join('\n')}\n`
+  let atual = existsSync(caminho) ? readFileSync(caminho, 'utf8') : ''
+  const nova = !atual.includes(marcador)
+  if (!nova) {
+    // Refaz a seção: do título dela até o próximo `### ` (ou o fim).
+    const ini = atual.lastIndexOf(`### ${ROTULO_DO_RECADO_DA_CONCLUSAO}`, atual.indexOf(marcador))
+    const resto = atual.indexOf('\n### ', atual.indexOf(marcador))
+    atual = atual.slice(0, Math.max(0, ini)).replace(/\n+$/, '\n') + (resto >= 0 ? atual.slice(resto) : '')
+  }
+  writeFileSync(caminho, atual + secao, 'utf8')
+  return nova
+}
+
+/**
+ * Grava as lições da plataforma na MESMA fila do `## Lições para a Mikoshi` do documentador de fundo (`ponte/documentador.mjs`, `gravarLicoes`):
+ * `<home>/regua/licoes/<apelido>.md`, uma linha `- AAAA-MM-DD · slug · repositório: texto`, sem repetir a linha do mesmo dia. Em rodada de teste
+ * a fila de verdade não é tocada: a linha fica em `observacoes/licoes-ensaio.md` da atividade, como no documentador. Lança em erro de disco.
+ */
+export function gravarLicoesDaConclusao(args: { home: string; apelido: string; slug: string; pastaViva: string; pastaNoBacklog: string; teste: boolean; itens: ItemDeRecadoDaConclusao[]; agora?: Date }): void {
+  if (!args.itens.length) return
+  const pasta = args.teste ? join(args.pastaViva, 'observacoes') : join(args.home, 'regua', 'licoes')
+  const arquivo = join(pasta, args.teste ? 'licoes-ensaio.md' : `${args.apelido.replace(/[^\p{L}\p{N}_.-]+/gu, '-').replace(/^-+|-+$/g, '') || 'geral'}.md`)
+  mkdirSync(pasta, { recursive: true })
+  const d = args.agora ?? new Date()
+  const dois = (n: number): string => String(n).padStart(2, '0')
+  const hoje = `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`
+  const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
+  const novas = args.itens.map((i) => `- ${hoje} · ${args.slug} · fechamento: ${linhaDoRecadoDaConclusao(i, args.pastaNoBacklog, 'lições')}`).filter((l) => !atual.includes(l))
+  if (novas.length) appendFileSync(arquivo, `${atual && !atual.endsWith('\n') ? '\n' : ''}${novas.join('\n')}\n`, 'utf8')
+}
+
+/** O schema dos dois campos (sem `.max()`: o teto é checado no handler, com mensagem que diz o item — G.25 §12). */
+export const ESQUEMA_RECADOS_DA_CONCLUSAO = {
+  recados_ao_chat: z
+    .array(z.string())
+    .optional()
+    .describe(`Até ${TETOS_DOS_RECADOS_DA_CONCLUSAO.itens} itens de até ${TETOS_DOS_RECADOS_DA_CONCLUSAO.caracteres} caracteres, ou caminhos de arquivo da pasta da atividade ("provas/…") quando a lista é grande. Fato de ambiente ou de massa de teste, ou o que saiu da base por não ser armadilha de código, que o chat do projeto precisa guardar.`),
+  licoes_da_plataforma: z
+    .array(z.string())
+    .optional()
+    .describe(`Mesma forma de recados_ao_chat, para lição sobre o processo ou as ferramentas da plataforma (vai para a fila de lições da Mikoshi).`)
 }

@@ -37,7 +37,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada } = await import(url('ponte/documentador.mjs'))
+const { notaPedeMudancaNaBase, lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -64,7 +64,7 @@ const g = (cwd, args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.e
  * `Repo` com `docs/.IA/README.md` commitado na base `develop` e publicado num `origin` bare, e o `para-documentar.md` que
  * `concluir_atividade` grava (com o bloco json do cabeçalho).
  */
-function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em vez de 500. Armadilha nova (se couber): o seeder exige APP_KEY.', base = 'develop', somenteLeitura = false } = {}) {
+function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em vez de 500. Armadilha nova (se couber): o seeder exige APP_KEY.', base = 'develop', somenteLeitura = false, arquivosTocados = ['src/a.ts'] } = {}) {
   const raiz = mkdtempSync(join(tmpdir(), 'documentador-teste-'))
   const home = join(raiz, 'home')
   const slug = 'busca-de-peca'
@@ -95,7 +95,7 @@ function montarCenario({ notas = 'Decisão: a rota /x passou a devolver 404 em v
     titulo: 'Busca de peça',
     data: '2026-10-30T12:00:00.000Z',
     repositorios: [{ nome: 'Repo', pasta: repo, base, ...(somenteLeitura ? { somenteLeitura: true } : {}) }],
-    fases: [{ numero: 1, nome: 'Rota', repositorio: 'Repo', arquivosTocados: ['src/a.ts'] }]
+    fases: [{ numero: 1, nome: 'Rota', repositorio: 'Repo', arquivosTocados }]
   }
   writeFileSync(
     join(pasta, 'observacoes', 'para-documentar.md'),
@@ -2204,6 +2204,52 @@ await verificar('(71) 20/11 (rodada 13): retomada sem problema medido — pedido
   })
   assert(semMedir.problemas.length === 0, 'medição que lança: sem seção')
   assert(systemPromptDoDocumentador({ repositorio: 'R', prefixoIA: 'docs/.IA' }).includes('Linha em branco antes de cada título'), 'o system prompt manda linha em branco antes dos títulos')
+})
+
+await verificar('(72) 21/11 A8: atividade que só tocou a base de conhecimento não abre sessão por sinal nenhum; arquivo da base não conta como "tocado que a base cita"', async () => {
+  const base = { repositorio: 'Repo', repositorios: ['Repo'], notas: 'Nada a registrar.', base: '# Armadilhas\n\nVeja docs/.IA/ARMADILHAS.md e docs/.IA/README.md e o CLAUDE.md.\n' }
+  // (1) a base cita o próprio arquivo tocado: autorreferente, não é sinal.
+  let r = sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: ['Repo/docs/.IA/ARMADILHAS.md', 'src/Servico/Exemplo.ts'] })
+  assert(!r.sinais.some((x) => x.sinal === 'base-cita-arquivo-tocado'), `ARMADILHAS.md tocado não é "arquivo que a base cita": ${JSON.stringify(r)}`)
+  // O código tocado que a base cita segue valendo, mesmo ao lado de um arquivo da base.
+  r = sinaisDeQueHaAlgoAAprender({ ...base, base: 'Cuidado com `src/Servico/Exemplo.ts`.', arquivosTocados: ['docs/.IA/ARMADILHAS.md', 'src/Servico/Exemplo.ts'] })
+  assert(nomesDoSinal(r) === 'base-cita-arquivo-tocado', `código citado continua sinal: ${JSON.stringify(r)}`)
+  // (2) tudo o que a atividade tocou é da base: nenhum sinal (nem o da nota) e o motivo diz por quê.
+  r = sinaisDeQueHaAlgoAAprender({ ...base, notas: 'docs/.IA/ARMADILHAS.md:12 deixou de ser verdade. Corrija.', arquivosTocados: ['Repo/docs/.IA/ARMADILHAS.md', 'docs/.IA/README.md', 'CLAUDE.md'] })
+  assert(r.sinais.length === 0 && /já é a mudança da base de conhecimento/.test(r.motivo) && r.procurados.length === SINAIS_PROCURADOS.length, `só base: ${JSON.stringify(r)}`)
+  r = sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: ['AGENTS.md'], fasesDoRepositorio: [{ tentativa: 2 }] })
+  assert(r.sinais.length === 0 && r.motivo, 'AGENTS.md também é base, até com fase reexecutada')
+  // Um arquivo de código junto e a regra não vale; sem arquivo nenhum tocado também não (nada a concluir).
+  r = sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: ['CLAUDE.md', 'package.json'] })
+  assert(nomesDoSinal(r) === 'comando-ou-ambiente-mudou' && !r.motivo, `com código junto a triagem segue: ${JSON.stringify(r)}`)
+  assert(!sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: [] }).motivo, 'sem arquivo tocado, o motivo especial não aparece')
+  // docs/ fora da .IA (base da verdade) não é base de conhecimento.
+  assert(!sinaisDeQueHaAlgoAAprender({ ...base, arquivosTocados: ['docs/produto/visao.md'] }).motivo, 'docs/ fora da .IA não conta')
+  // (3) nota que NEGA a mudança não é pedido; a que pede segue sendo.
+  for (const nota of ['Esta atividade JÁ É a poda do docs/.IA/ARMADILHAS.md: não reescreva nem volte a podar.', 'ARMADILHAS.md, item 3: corrija, e não mexa no resto.']) {
+    assert(!notaPedeMudancaNaBase(nota), `a nota nega: ${nota}`)
+  }
+  for (const nota of ['docs/.IA/ARMADILHAS.md:488 deixou de ser verdade. Reescreva.', 'ARMADILHAS.md, item "Rota": corrija a frase', 'Nada a mexer em CLAUDE.md.\nCLAUDE.md, regra "Tabela nova": acrescentar a exceção']) {
+    assert(notaPedeMudancaNaBase(nota), `a nota pede: ${nota}`)
+  }
+  assert(nomesDoSinal(sinaisDeQueHaAlgoAAprender({ ...base, notas: 'Esta atividade JÁ É a poda do docs/.IA/ARMADILHAS.md: não reescreva nem volte a podar.', arquivosTocados: ['src/x.ts'] })) === '', 'a nota que nega não abre sessão')
+})
+
+await verificar('(73) 21/11 A8: ponta a ponta — atividade só na base: sem sessão, evento "sem sinal" com o motivo novo, custo zero', async () => {
+  const c = montarCenario({ arquivosTocados: ['docs/.IA/ARMADILHAS.md', 'docs/.IA/README.md', 'CLAUDE.md'], notas: 'docs/.IA/ARMADILHAS.md:3 deixou de ser verdade. Corrija.' })
+  try {
+    writeFileSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md'), '# Armadilhas\n\nVeja docs/.IA/README.md.\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'armadilhas'])
+    g(c.repo, ['push', '-q', 'origin', c.base])
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const e = c.eventos.find((x) => x.event === 'documentador-sem-sinal')
+    assert(chamadas.length === 0 && e && e.custoUsd === 0 && /já é a mudança da base de conhecimento deste repositório/.test(e.motivo), `sem sessão e com o motivo: ${JSON.stringify(c.eventos)}`)
+  } finally {
+    c.limpar()
+  }
 })
 
 console.log(falhou ? `\nFALHOU: ${falhou} caso(s)` : '\nOK: o documentador de fundo commita só a .IA depois do merge, pula clone sujo, aborta fora do envelope (patch e clone limpo), deixa pendência no deploy do Jean e drena a fila em fechar()')

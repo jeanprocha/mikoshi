@@ -36,7 +36,7 @@
 import { execFileSync } from 'node:child_process'
 import { buildSync } from 'esbuild'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { comSpecAprovada } from './apoio-spec-aprovada.mjs'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -731,6 +731,57 @@ console.log(
       !resposta.includes('"code"') && !resposta.includes('too_big') && !resposta.includes('"maximum"'),
       `a recusa NÃO deveria ser o JSON cru do validador MCP, veio "${resposta.slice(0, 200)}"`
     )
+  } finally {
+    lab.limpar()
+  }
+}
+
+// =============================================================================
+console.log('\n12. concluir_atividade: recados_ao_chat e licoes_da_plataforma (21/11) — recusa na hora, gravação nos arquivos que o fluxo já lê, caminho do backlog')
+// =============================================================================
+{
+  const lab = laboratorioComAviso('recados')
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Atividade de recados', objetivo: 'Objetivo qualquer, suficientemente longo para o teste.' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Como saber que ficou certo\n\n- C1: quando X acontece, Y deve acontecer\n' })
+    await lab.chamar('definir_fases', {
+      fases: [{ nome: 'Única fase', instrucao: 'faça a coisa', teste: 'a coisa está feita', depende: [], atende: ['C1'] }],
+      escopo_de_teste: 'os testes da área que muda, mais a arquitetura', teste_final: 'teste final com conteúdo suficiente para passar na trava',
+      criterios_aceite: 'critérios de aceite com conteúdo suficiente para passar na trava'
+    })
+    await lab.chamar('aprovar_plano', { resumo: 'Uma fase só, para provar os recados da conclusão.', decisoes: 'nada', fraseParaOJean: 'Plano de uma fase pronto.' })
+    await lab.chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+    await lab.chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git status --short'] })
+    await lab.chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'evidência ok', achados: 'nada' })
+    const viva = join(lab.base, 'atividades', readdirSync(join(lab.base, 'atividades')).find((n) => !n.startsWith('.')))
+    mkdirSync(join(viva, 'provas'), { recursive: true })
+    writeFileSync(join(viva, 'provas', 'repo-podas.md'), '## Recados ao chat\n- fato de ambiente 1\n', 'utf8')
+    const base = { resultado: 'Resultado final com conteúdo suficiente para passar na trava.', consolidacao: 'Nada a commitar — laboratório de teste seco.', nao_confirmado: 'nada', fraseParaOJean: 'A atividade de recados foi concluída.' }
+
+    // Recusas na hora, dizendo qual item.
+    let r = await lab.chamar('concluir_atividade', { ...base, recados_ao_chat: ['provas/nao-existe.md'] })
+    ok(r.includes('recados_ao_chat') && r.includes('provas/nao-existe.md') && r.includes('não existe'), `caminho inexistente é recusado dizendo qual: "${r.slice(0, 200)}"`)
+    r = await lab.chamar('concluir_atividade', { ...base, licoes_da_plataforma: ['../fora.md'] })
+    ok(r.includes('licoes_da_plataforma') && r.includes('../fora.md') && r.includes('fora da pasta'), `caminho fora da pasta é recusado dizendo qual: "${r.slice(0, 200)}"`)
+    r = await lab.chamar('concluir_atividade', { ...base, recados_ao_chat: Array.from({ length: 13 }, (_, i) => `item ${i}`) })
+    ok(r.includes('13 itens') && r.includes('12'), `mais de 12 itens é recusado: "${r.slice(0, 200)}"`)
+    r = await lab.chamar('concluir_atividade', { ...base, recados_ao_chat: ['x '.repeat(250)] })
+    ok(r.includes('o item 1') && r.includes('400'), `item de mais de 400 caracteres é recusado: "${r.slice(0, 200)}"`)
+    ok(!existsSync(join(viva, 'observacoes', 'recado-ao-chat.md')), 'recusa não grava nada')
+
+    // Aceita: texto e caminho. Rodada de teste (a atividade do laboratório é local): a fila real da régua não é tocada.
+    r = await lab.chamar('concluir_atividade', { ...base, recados_ao_chat: ['O seeder exige APP_KEY.', 'provas/repo-podas.md'], licoes_da_plataforma: ['a QA não lê o log do seeder', 'provas/repo-podas.md'] })
+    const slug = basename(viva)
+    const noBacklog = join(lab.base, 'backlog', slug)
+    ok(!r.startsWith('Recusado') && existsSync(noBacklog), `a conclusão passou e a pasta foi ao backlog: "${r.slice(0, 200)}"`)
+    const recado = readFileSync(join(noBacklog, 'observacoes', 'recado-ao-chat.md'), 'utf8')
+    ok(recado.includes('### atividade (Arquiteta)') && recado.includes('- O seeder exige APP_KEY.'), `o texto foi para recado-ao-chat.md: ${recado}`)
+    ok(recado.includes(`- A atividade deixou recados em \`${join(noBacklog, 'provas', 'repo-podas.md')}\` (seção de recados): leia e guarde na sua memória o que ainda servir.`), `o caminho virou o do BACKLOG: ${recado}`)
+    ok(!recado.includes(join(lab.base, 'atividades')), 'nenhum caminho da pasta viva no recado')
+    const fila = join(lab.base, 'regua', 'licoes', 'teste-boletim-recados.md')
+    const licoes = existsSync(fila) ? readFileSync(fila, 'utf8') : ''
+    ok(licoes.includes(`${slug} · fechamento: a QA não lê o log do seeder`) && licoes.includes(join(noBacklog, 'provas', 'repo-podas.md')), `a lição vai para a fila da régua (a mesma das lições do documentador): ${licoes}`)
+    ok(lab.avisos.some((a) => a.tipo === 'concluida'), 'a conclusão seguiu')
   } finally {
     lab.limpar()
   }

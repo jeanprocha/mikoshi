@@ -1196,7 +1196,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_DECIDIR_TESTE: 3185,
     ACRESCIMO_APROVAR_SPEC_DA_PO: 2214,
     DESCRICAO_CHAMAR_API: 2063,
-    ACRESCIMO_CONCLUIR_ATIVIDADE: 1962,
+    // 21/11: +252 para `recados_ao_chat` e `licoes_da_plataforma` (1962 para 2214): sem eles a fase de documentação não tinha como entregar recado e lição ao chat.
+    ACRESCIMO_CONCLUIR_ATIVIDADE: 2214,
     DESCRICAO_DOCUMENTAR: 1920,
     DESCRICAO_VER_TELA: 1850,
     DESCRICAO_ESCREVER_SPEC: 973,
