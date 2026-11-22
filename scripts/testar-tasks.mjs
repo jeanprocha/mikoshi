@@ -983,6 +983,26 @@ console.log('\n9c) As opções das perguntas (22/11)')
         ]),
     j(tk(c, id))
   )
+  T.mudarStatus({ ...c.base, id, para: 'nova', agora: dia(20) })
+  ok(
+    'sem opções, recomendação vazia ou com mais de 200 caracteres é recusada',
+    !espera({ perguntas: ['Q?'], perguntasComOpcoes: [{ recomendacao: ' ' }] }).ok &&
+      !espera({ perguntas: ['Q?'], perguntasComOpcoes: [{ recomendacao: 'x'.repeat(201) }] }).ok
+  )
+  const soRec = espera({
+    perguntas: duas,
+    perguntasComOpcoes: [{ recomendacao: ' o listar ' }, {}]
+  })
+  ok(
+    'pergunta aberta com recomendação: o campo é gravado mesmo sem opção nenhuma',
+    soRec.ok &&
+      j(tk(c, id).perguntasComOpcoes) ===
+        j([
+          { texto: 'Ordena por quê?', opcoes: [], recomendacao: 'o listar' },
+          { texto: 'E as concluídas?', opcoes: [] }
+        ]),
+    j(tk(c, id))
+  )
   ok(
     'opções fora de espera-voce são recusadas',
     !T.mudarStatus({ ...c.base, id, para: 'nova', perguntasComOpcoes: [{}], agora: dia(20) }).ok

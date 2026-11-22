@@ -659,7 +659,8 @@ export function comentar(args) {
 
 /**
  * As opções de cada pergunta, na mesma ordem de `perguntas`: `[{ opcoes: [{ rotulo, porque? }], recomendacao? }]`. O texto de cada item é
- * sempre o de `perguntas` (uma fonte só). Devolve `valor: undefined` quando nenhuma pergunta traz opção: aí o campo nem é gravado.
+ * sempre o de `perguntas` (uma fonte só). Devolve `valor: undefined` quando nenhuma pergunta traz opção nem recomendação: aí o campo nem é
+ * gravado.
  */
 function validarOpcoesDasPerguntas(lista, textos) {
   if (!Array.isArray(lista) || lista.length !== textos.length)
@@ -689,15 +690,24 @@ function validarOpcoesDasPerguntas(lista, textos) {
         return { erro: `${onde}.opcoes: o rótulo "${rotulo}" aparece duas vezes` }
       limpas.push({ rotulo, ...(o.porque?.trim() ? { porque: o.porque.trim() } : {}) })
     }
+    // Com opções, a recomendação é o rótulo de uma delas; na pergunta aberta (sem opções), é a resposta que a PO daria, em texto curto: o
+    // dono pediu ver a recomendação em toda pergunta (22/11).
     let recomendacao
     if (x.recomendacao !== undefined) {
-      if (!ehTexto(x.recomendacao) || !limpas.some((l) => l.rotulo === x.recomendacao.trim()))
+      if (!ehTexto(x.recomendacao) || !x.recomendacao.trim())
+        return { erro: `${onde}.recomendacao: tem de ser um texto não vazio` }
+      const rec = x.recomendacao.trim()
+      if (limpas.length && !limpas.some((l) => l.rotulo === rec))
         return { erro: `${onde}.recomendacao: tem de ser o rótulo de uma das opções` }
-      recomendacao = x.recomendacao.trim()
+      if (!limpas.length && rec.length > MAX_PORQUE)
+        return {
+          erro: `${onde}.recomendacao: sem opções, é um texto de até ${MAX_PORQUE} caracteres`
+        }
+      recomendacao = rec
     }
     valor.push({ texto: textos[i], opcoes: limpas, ...(recomendacao ? { recomendacao } : {}) })
   }
-  return { valor: valor.some((v) => v.opcoes.length) ? valor : undefined }
+  return { valor: valor.some((v) => v.opcoes.length || v.recomendacao) ? valor : undefined }
 }
 
 export function mudarStatus(args) {

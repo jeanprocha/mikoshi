@@ -584,6 +584,30 @@ console.log('\n7) lerRespostaDaPo')
     muitas.comOpcoes[0].opcoes.length === 4 && muitas.comOpcoes[0].recomendacao === undefined,
     j(muitas)
   )
+  const aberta = L(
+    j({
+      perguntas: [
+        {
+          texto: 'Qual comando deve mudar?',
+          recomendacao: '  o   listar, que é o único que mostra a lista '
+        },
+        { texto: 'E o resumo?', opcoes: [], recomendacao: 'x'.repeat(260) },
+        { texto: 'Com opção, a recomendação solta cai', opcoes: ['sim'], recomendacao: 'talvez' }
+      ]
+    })
+  )
+  ok(
+    'pergunta aberta: sem opções, a recomendação é a resposta que a PO daria (uma linha, até 200 caracteres)',
+    j(aberta.comOpcoes[0]) ===
+      j({
+        texto: 'Qual comando deve mudar?',
+        opcoes: [],
+        recomendacao: 'o listar, que é o único que mostra a lista'
+      }) &&
+      aberta.comOpcoes[1].recomendacao.length === 200 &&
+      aberta.comOpcoes[2].recomendacao === undefined,
+    j(aberta)
+  )
   ok(
     'pergunta em objeto sem texto continua inválida',
     L(j({ perguntas: [{ opcoes: ['a'] }] })).tipo === 'invalida'
@@ -593,7 +617,8 @@ console.log('\n7) lerRespostaDaPo')
     P.INSTRUCOES.includes('LEIA o projeto') &&
       P.INSTRUCOES.includes('"opcoes"') &&
       P.INSTRUCOES.includes('"recomendacao"') &&
-      P.INSTRUCOES.includes('Proposta da PO:')
+      P.INSTRUCOES.includes('Proposta da PO:') &&
+      P.INSTRUCOES.includes('toda pergunta leva a sua recomendação')
   )
   const dv = L(
     '{"dividir":[{"titulo":"A","pedido":"pa"},{"titulo":"B"}],"porque":"são dois módulos"}'
@@ -897,6 +922,28 @@ console.log('\n9) Uma rodada: perguntas e divisão')
         e.texto.includes('2. E as concluídas?')
     ),
     j(eventos(co, idc))
+  )
+  // Só recomendação, sem opção nenhuma: o campo também é gravado e o comentário leva o "Recomendo".
+  const so = cena('perguntas-so-com-recomendacao')
+  const ids = criar(so).task.id
+  await P.rodarPo({
+    ...so.base,
+    id: ids,
+    queryFn: falso([
+      j({ perguntas: [{ texto: 'Qual comando deve mudar?', recomendacao: 'o listar' }] })
+    ]),
+    agora: em(20)
+  })
+  ok(
+    'pergunta aberta com recomendação: a task guarda a recomendação e o comentário a leva em texto',
+    j(tk(so, ids).perguntasComOpcoes) ===
+      j([{ texto: 'Qual comando deve mudar?', opcoes: [], recomendacao: 'o listar' }]) &&
+      eventos(so, ids).some(
+        (e) =>
+          e.tipo === 'comentario' &&
+          e.texto.includes('1. Qual comando deve mudar? Recomendo: o listar.')
+      ),
+    j(tk(so, ids))
   )
   T.comentar({ ...co.base, id: idc, de: 'jean', texto: '1. prazo 2. ficam de fora', agora: em(21) })
   T.mudarStatus({ ...co.base, id: idc, para: 'nova', agora: em(21) })

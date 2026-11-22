@@ -372,7 +372,7 @@ export const INSTRUCOES = [
   '',
   'Decida nesta ordem:',
   '1. Cabe numa atividade só? Uma atividade é uma mudança que se prova de uma vez, com até 5 fases de código. Se o pedido é um produto ou um módulo inteiro, NÃO escreva SPEC: proponha a divisão em tasks menores, cada uma entregável e provável sozinha, na ordem em que fazem sentido. Task que já é filha de outra (o id tem ponto, como 22276.3) não se divide de novo: escreva a SPEC do pedaço que cabe e ponha o resto em Fora, ou pergunte ao dono o que entra.',
-  '2. Você sabe O QUE a pessoa deve ver e fazer? O COMO (arquivo, função, tabela) você descobre lendo o código ou deixa em "Perguntas para a Arquiteta". Se falta uma decisão de produto que só o dono toma e que muda o que será entregue, NÃO invente: devolva as perguntas. Antes de perguntar, LEIA o projeto (o README e o comando, a tela ou a rota de que o pedido fala): a pergunta e as opções têm de falar do que existe AQUI, com os nomes daqui, nunca de um sistema genérico (num programa de linha de comando não se pergunta de "tela" nem de "coluna"). De 1 a 4 perguntas, só as que mudam o que a pessoa vê ou faz; cada uma curta, com 2 a 4 opções concretas tiradas do que você leu e a que você recomenda. O dono pode marcar uma opção ou escrever outra resposta.',
+  '2. Você sabe O QUE a pessoa deve ver e fazer? O COMO (arquivo, função, tabela) você descobre lendo o código ou deixa em "Perguntas para a Arquiteta". Se falta uma decisão de produto que só o dono toma e que muda o que será entregue, NÃO invente: devolva as perguntas. Antes de perguntar, LEIA o projeto (o README e o comando, a tela ou a rota de que o pedido fala): a pergunta e as opções têm de falar do que existe AQUI, com os nomes daqui, nunca de um sistema genérico (num programa de linha de comando não se pergunta de "tela" nem de "coluna"). De 1 a 4 perguntas, só as que mudam o que a pessoa vê ou faz; cada uma curta, com 2 a 4 opções concretas tiradas do que você leu e a que você recomenda. Pergunta aberta, que não cabe em opções, vai com "opcoes" vazio e, em "recomendacao", a resposta que você daria: toda pergunta leva a sua recomendação. O dono pode aceitar a recomendação, marcar outra opção ou escrever outra resposta.',
   '3. Cabe e você sabe? Escreva a SPEC no padrão abaixo.',
   '',
   'O molde da SPEC (os títulos são exatos; o leitor recusa título com outro nome):',
@@ -395,7 +395,7 @@ export const INSTRUCOES = [
   '',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois, numa destas formas:',
   '- {"spec": "<a SPEC em markdown>"}',
-  '- {"perguntas": [{"texto": "<a pergunta, curta>", "opcoes": [{"rotulo": "<uma resposta possível, em poucas palavras>", "porque": "<o que muda se for esta>"}], "recomendacao": "<o rótulo da opção que você recomenda>"}]}',
+  '- {"perguntas": [{"texto": "<a pergunta, curta>", "opcoes": [{"rotulo": "<uma resposta possível, em poucas palavras>", "porque": "<o que muda se for esta>"}], "recomendacao": "<o rótulo da opção que você recomenda; sem opções, a resposta que você daria>"}]}',
   '- {"dividir": [{"titulo": "<uma linha>", "pedido": "<o pedido dessa task>"}], "porque": "<uma frase>"}',
   '- {"criarFilhas": [{"titulo": "<uma linha>", "pedido": "<o pedido dessa task>"}]}, SÓ quando o texto da task trouxer uma proposta de divisão anterior E a resposta do dono a ela; a lista é a que ele aprovou ou ajustou. Sem essa resposta, nunca crie filhas: proponha com "dividir".'
 ].join('\n')
@@ -512,22 +512,30 @@ function listaDeTasks(v, nome) {
 }
 
 /**
- * As opções de UMA pergunta, saneadas: rótulo de uma linha, sem repetido, até quatro; a recomendação só vale se for o rótulo de uma delas.
+ * As opções de UMA pergunta, saneadas: rótulo de uma linha, sem repetido, até quatro; com opções, a recomendação só vale se for o rótulo de
+ * uma delas; sem opções, é a resposta que a PO daria, em texto curto.
  * O que vier torto sai em silêncio em vez de invalidar a resposta: a pergunta sem sugestão ainda serve, e a rodada custou dinheiro.
  */
 function opcoesDaPergunta(x) {
-  if (!ehObjeto(x) || !Array.isArray(x.opcoes)) return { opcoes: [] }
+  if (!ehObjeto(x)) return { opcoes: [] }
   const umaLinha = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
   const opcoes = []
-  for (const o of x.opcoes) {
+  for (const o of Array.isArray(x.opcoes) ? x.opcoes : []) {
     const rotulo = umaLinha(ehObjeto(o) ? o.rotulo : o).slice(0, MAX_ROTULO_DA_PO)
     if (!rotulo || opcoes.some((l) => l.rotulo === rotulo)) continue
     const porque = ehObjeto(o) ? umaLinha(o.porque).slice(0, MAX_PORQUE_DA_PO) : ''
     opcoes.push({ rotulo, ...(porque ? { porque } : {}) })
     if (opcoes.length === MAX_OPCOES_DA_PO) break
   }
-  const rec = umaLinha(x.recomendacao).slice(0, MAX_ROTULO_DA_PO)
-  return { opcoes, ...(rec && opcoes.some((l) => l.rotulo === rec) ? { recomendacao: rec } : {}) }
+  // Pergunta aberta (sem opções) também pode trazer a resposta que a PO daria: o dono pediu ver a recomendação em toda pergunta (22/11).
+  // Com opções ela é o rótulo de uma delas; sem opções, um texto curto.
+  const cru = umaLinha(x.recomendacao)
+  const rec = opcoes.length
+    ? opcoes.some((l) => l.rotulo === cru.slice(0, MAX_ROTULO_DA_PO))
+      ? cru.slice(0, MAX_ROTULO_DA_PO)
+      : ''
+    : cru.slice(0, MAX_PORQUE_DA_PO)
+  return { opcoes, ...(rec ? { recomendacao: rec } : {}) }
 }
 
 /** Valida a forma e os limites da resposta. Devolve `{ tipo, ... }` ou `{ tipo: 'invalida', porque }`. Pura. */
@@ -707,7 +715,7 @@ function lerEventos(home, apelido, id) {
 
 /** As sugestões de uma pergunta, numa linha, para o comentário: ` Opções: a | b. Recomendo: a.` (vazio quando ela não tem opção). */
 function sugestoesEmTexto(q) {
-  if (!q?.opcoes?.length) return ''
+  if (!q?.opcoes?.length) return q?.recomendacao ? ` Recomendo: ${q.recomendacao}.` : ''
   return ` Opções: ${q.opcoes.map((o) => o.rotulo).join(' | ')}.${q.recomendacao ? ` Recomendo: ${q.recomendacao}.` : ''}`
 }
 
