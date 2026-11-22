@@ -1021,6 +1021,43 @@ Achados ainda sem decisão.
       ) &&
       tk(d, 'P1').status === 'pendencia'
   )
+  // o formato do Laboratório (22/11): o número em negrito e um travessão antes do texto; a migração em seco não reconhecia nenhuma linha
+  const lab = cena('migrar-negrito')
+  writeFileSync(
+    join(lab.memoria, 'pendencia.md'),
+    [
+      '# Pendências',
+      '',
+      '- **P1** (2026-11-15, Review final da atividade "Resumo da lista") — `resumo --etiqueta` com nome em branco diz "undefined". Classe: endurece.',
+      '- **P2** — README sem as três seções do C10',
+      '- **P3**: `testar.mjs:419` repete a montagem do cenário',
+      '- P4 (17/11) --arquivo sem valor não avisa',
+      '- **P1/P3** (18/11) — Cobertas pela mesma atividade',
+      '- **Importante** não é pendência',
+      ''
+    ].join('\n')
+  )
+  const ls = T.migrarPendencias({ ...lab.base, agora: dia(21) })
+  ok(
+    'número em negrito e travessão são forma: as quatro pendências são reconhecidas, a linha dupla vira atualização e o negrito sem número fica de fora',
+    j(ls.criaria.map((x) => x.id)) === '["P1","P2","P3","P4"]' &&
+      j(ls.naoReconhecidas) === '["- **Importante** não é pendência"]' &&
+      j(ls.atualizacoes.map((a) => a.id)) === '["P1","P3"]',
+    j(ls)
+  )
+  const la = T.migrarPendencias({ ...lab.base, aplicar: true, forcar: true, agora: dia(21) })
+  ok(
+    'o pedido sai sem o travessão nem os dois-pontos, a nota sai dos parênteses, e o texto que começa por opção de comando fica inteiro',
+    la.ok &&
+      tk(lab, 'P1').pedido ===
+        '`resumo --etiqueta` com nome em branco diz "undefined". Classe: endurece.' &&
+      tk(lab, 'P1').origem.nota === '2026-11-15, Review final da atividade "Resumo da lista"' &&
+      tk(lab, 'P2').pedido === 'README sem as três seções do C10' &&
+      tk(lab, 'P2').origem.nota === undefined &&
+      tk(lab, 'P3').pedido === '`testar.mjs:419` repete a montagem do cenário' &&
+      tk(lab, 'P4').pedido === '--arquivo sem valor não avisa',
+    j([la, tk(lab, 'P1'), tk(lab, 'P4')])
+  )
   const e = cena('migrar-mao')
   writeFileSync(join(e.memoria, 'task.md'), '# Tarefas\n\n## Agora\n- T1 fazer isto à mão\n')
   const mao = T.migrarPendencias({ ...e.base, aplicar: true, agora: dia(21) })

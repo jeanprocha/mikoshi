@@ -1182,9 +1182,14 @@ export function reindexar(args) {
 /**
  * `- P5 (nota) texto`. No arquivo real da REIN (21/11/2026) o chat também repetia o número a cada atualização de uma pendência que já existia e
  * juntava duas numa linha (`- P4/P20 (21/11) Cobertas pela atividade…`): das 35 linhas, 10 eram assim. Por isso o grupo aceita vários ids.
+ *
+ * No Laboratório (22/11) o chat escrevia de outro jeito, `- **P1** (nota) — texto`: o número em negrito e um travessão antes do texto. A
+ * migração em seco não reconhecia nenhuma das três linhas, e o projeto ficava preso no contrato antigo. O negrito em volta do número e o
+ * travessão (ou dois-pontos) logo depois são forma, não conteúdo: saem. O hífen comum NÃO é aceito como separador, porque o texto de uma
+ * pendência pode começar por uma opção de comando (`--arquivo`).
  */
 const ITEM_DE_PENDENCIA =
-  /^- (P[1-9]\d{0,4}(?:\/P[1-9]\d{0,4})*)(?![\w/])\s*(?:\(([^)]*)\))?\s*(.+)$/
+  /^- (?:\*\*)?(P[1-9]\d{0,4}(?:\/P[1-9]\d{0,4})*)(?![\w/])(?:\*\*)?\s*(?:\(([^)]*)\))?\s*(?:[—–:]\s*)?(.+)$/
 /** O marcador que o `reindexar` escreve: arquivo com ele é índice da plataforma, não texto escrito à mão (a segunda migração não pode se barrar no que ela mesma gerou). */
 const MARCA_DO_INDICE = 'Índice escrito pela plataforma'
 
