@@ -516,6 +516,13 @@ function criarInterno(args, extras = {}) {
       )
   }
 
+  // Projeto com a memória do chat ainda escrita à mão não ganha task antes da migração (ver `escritosAMao`). Só a migração, que
+  // traz o número pronto (`idDado`), cria sem esta conferência: é ela que leva o texto escrito à mão para dentro das tasks.
+  if (idDado === undefined) {
+    const aMao = escritosAMao(home, apelido)
+    if (aMao.length) return falha(recusaDaMemoria(apelido, aMao))
+  }
+
   let azureObj = null
   if (azure !== undefined && azure !== null) {
     const card = typeof azure === 'number' ? { id: azure } : azure
@@ -1055,6 +1062,9 @@ export function sincronizarAzure(args) {
         ...(c.pai ? { pai: c.pai } : {})
       })
     }
+    // Nenhum card entra enquanto a memória do chat é escrita à mão: a task nova e o índice que vem depois apagariam o texto.
+    const aMao = escritosAMao(home, apelido)
+    if (aMao.length) return falha(recusaDaMemoria(apelido, aMao))
     return comTrava(
       home,
       apelido,
@@ -1207,10 +1217,16 @@ function textoDoFeitasMd({ nome, tasks, exibido, antigas }) {
   return partes.join('\n')
 }
 
-function reindexarInterno({ home, apelido, agora }) {
+function reindexarInterno({ home, apelido, agora, daMigracao = false }) {
   const projeto = lerProjeto(home, apelido)
   if (!projeto)
     return falha(`o projeto ${apelido} não está em ${join(home, 'mikoshi-web', 'projetos.json')}`)
+  // A última guarda: o índice nunca passa por cima de arquivo escrito à mão. Quem chama `reindexar` direto (a web, depois de cada
+  // gravação) recebe a recusa com o que fazer, e os três arquivos ficam como estavam.
+  if (!daMigracao) {
+    const aMao = escritosAMao(home, apelido)
+    if (aMao.length) return falha(recusaDaMemoria(apelido, aMao))
+  }
   const rc = reconciliarInterno({ home, apelido, agora })
   if (!rc.ok) return rc
   const l = listarInterno(home, apelido)
@@ -1288,6 +1304,27 @@ function jaTemComentario(home, apelido, id, texto) {
       }
     })
 }
+
+/**
+ * Os arquivos da memória do chat que ainda são ESCRITOS À MÃO: sem a marca do índice e com pelo menos uma linha de item. A semente
+ * (só o título e a explicação) não conta: projeto novo vira índice sem migração.
+ *
+ * 22/11/2026: é a guarda de tudo o que cria task ou refaz o índice. O índice substitui `task.md`, `pendencia.md` e `feitas.md`; o
+ * comando `reindexar` não conferia nada, e a web o chama depois de cada gravação. Ligar o Azure na REIN, que ainda não tinha migrado,
+ * apagou assim 36 linhas de pendência do chat (voltaram do histórico em git da memória). Só a migração passa por cima, porque é ela que leva o
+ * texto escrito à mão para dentro das tasks e guarda a cópia de antes.
+ */
+function escritosAMao(home, apelido) {
+  const projeto = lerProjeto(home, apelido)
+  if (!projeto) return []
+  const pasta = pastaDaMemoria(home, projeto.pasta)
+  return ['task.md', 'pendencia.md', 'feitas.md'].filter((n) => {
+    const texto = lerOuVazio(join(pasta, n))
+    return !texto.includes(MARCA_DO_INDICE) && linhasDeItem(texto).length > 0
+  })
+}
+const recusaDaMemoria = (apelido, arquivos) =>
+  `a memória do chat de ${apelido} ainda é escrita à mão (${arquivos.join(', ')}): rode "migrar-pendencias --projeto ${apelido} --aplicar" antes. O índice das tasks substitui esses arquivos, e sem a migração o que está escrito neles se perderia`
 
 /** Há pendência numerada escrita à mão na memória (o `pendencia.md` ainda não é o índice da plataforma)? */
 const temPendenciaEscritaAMao = (texto) =>
@@ -1500,7 +1537,7 @@ export function migrarPendencias(args) {
           : linhasDeItem(textos['feitas.md'])
         if (!existsSync(arqAntigas) && antigas.length)
           escreverAtomico(arqAntigas, `${antigas.join('\n')}\n`)
-        const r = reindexarInterno({ home, apelido, agora })
+        const r = reindexarInterno({ home, apelido, agora, daMigracao: true })
         if (!r.ok) return r
         return {
           ok: true,
@@ -1659,6 +1696,7 @@ Transições: ${Object.entries(TRANSICOES)
   .map(([de, para]) => `${de} -> ${para.join('|')}`)
   .join('; ')} (nova -> aberta só pela spec; bloqueada volta ao status de antes).
 Depois de gravar, o comando refaz o índice sozinho (--sem-indice pula).
+Projeto com a memória do chat ainda escrita à mão: criar, azure e reindexar recusam até rodar migrar-pendencias --aplicar.
 task.md, pendencia.md e feitas.md são índice: não se editam.`
 
 const BOOLEANAS = new Set(['pendencia', 'aplicar', 'forcar', 'sem-indice'])

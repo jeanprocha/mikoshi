@@ -1840,8 +1840,17 @@ console.log(
       !existsSync(join(m.tasks, 'P2')),
     j(recusa)
   )
+  // 22/11: a task comum também espera a migração. Antes ela era aceita, e o índice que vinha depois (a web chama `reindexar` a cada
+  // gravação) apagava o que o chat tinha escrito à mão.
   const normal = criar(m, { titulo: 'Task comum' })
-  ok('a recusa é só da pendência: task comum segue', normal.ok, j(normal))
+  ok(
+    'task comum também recusa com a memória escrita à mão, diz o que rodar e não grava nada',
+    !normal.ok &&
+      /escrita à mão \(pendencia\.md\)/.test(normal.erro) &&
+      /migrar-pendencias --projeto rein --aplicar/.test(normal.erro) &&
+      !existsSync(join(m.tasks, 'T1')),
+    j(normal)
+  )
   T.migrarPendencias({ ...m.base, aplicar: true, agora: dia(21) })
   const depois = criar(m, { pendencia: true, titulo: 'Nova pendência' })
   ok(
@@ -1961,11 +1970,12 @@ console.log(
     'chat'
   )
   ok(
-    'CLI: projeto não migrado com texto à mão grava a task, avisa em indice.erro e deixa o pendencia.md intacto',
-    leg.codigo === 0 &&
-      leg.saida.ok &&
-      leg.saida.indice?.ok === false &&
-      /à mão/.test(leg.saida.indice.erro) &&
+    'CLI: projeto não migrado com texto à mão recusa criar (código 1), diz o que rodar e deixa o pendencia.md intacto',
+    leg.codigo === 1 &&
+      leg.saida.ok === false &&
+      /escrita à mão/.test(leg.saida.erro) &&
+      /migrar-pendencias/.test(leg.saida.erro) &&
+      !existsSync(join(l.tasks, 'T1')) &&
       ler(join(l.memoria, 'pendencia.md')) === aMao,
     j(leg.saida)
   )
@@ -1986,6 +1996,103 @@ console.log(
       /Status: nova, aberta/.test(uso.stderr) &&
       /Transições: nova -> /.test(uso.stderr),
     String(linhas)
+  )
+}
+
+console.log(
+  '\n15) a guarda da memória escrita à mão (22/11): reindexar, azure e criar não passam por cima; só a migração'
+)
+{
+  // O caso da REIN: o projeto JÁ tem tasks (criadas antes de alguém escrever à mão, ou por uma versão antiga) e a memória do chat é
+  // escrita à mão. A web chama `reindexar` direto depois de cada gravação; ele tem de recusar e deixar os três arquivos como estão.
+  const g = cena('guarda-reindexar')
+  criar(g, { titulo: 'Task que já existia' })
+  const aMao = {
+    'pendencia.md':
+      '# Pendências — REIN\n\n- P1 (01/11) Uma pendência do chat\n- P2 (02/11) Outra\n',
+    'feitas.md': '# Feitas — REIN\n\n- 2026-11-01: uma coisa feita\n',
+    'task.md': '# Tarefas — REIN\n\nSó a semente, sem item.\n'
+  }
+  for (const [n, texto] of Object.entries(aMao)) writeFileSync(join(g.memoria, n), texto)
+  const intactos = () =>
+    Object.entries(aMao).every(([n, texto]) => ler(join(g.memoria, n)) === texto)
+  const ri = T.reindexar({ ...g.base, agora: dia(22) })
+  ok(
+    'reindexar recusa com arquivo escrito à mão, cita os arquivos e o comando, e não toca em nenhum dos três',
+    !ri.ok &&
+      /escrita à mão \(pendencia\.md, feitas\.md\)/.test(ri.erro) &&
+      /migrar-pendencias --projeto rein --aplicar/.test(ri.erro) &&
+      intactos(),
+    j(ri)
+  )
+  // O mesmo ajudante das seções 13 e 14 (cada bloco tem o seu): roda a CLI de verdade e lê o JSON da saída.
+  const cli = (...args) => {
+    const r = spawnSync(process.execPath, [resolve('ponte/tasks.mjs'), ...args], {
+      encoding: 'utf8'
+    })
+    let saida = null
+    try {
+      saida = JSON.parse(r.stdout.trim())
+    } catch {
+      // sem JSON (uso em texto)
+    }
+    return { codigo: r.status, saida, stderr: r.stderr, stdout: r.stdout }
+  }
+  const cliRi = cli('reindexar', '--projeto', 'rein', '--home', g.home)
+  ok(
+    'CLI reindexar (o que a web chama): código 1, a mesma recusa, arquivos intactos',
+    cliRi.codigo === 1 &&
+      cliRi.saida.ok === false &&
+      /escrita à mão/.test(cliRi.saida.erro) &&
+      intactos(),
+    j(cliRi.saida)
+  )
+  const az = T.sincronizarAzure({
+    ...g.base,
+    cards: [{ id: 22143, titulo: 'Card do board', estado: 'New', pai: 22068 }],
+    agora: dia(22)
+  })
+  ok(
+    'azure recusa inteiro: nenhum card vira task e os arquivos ficam intactos',
+    !az.ok && /escrita à mão/.test(az.erro) && !existsSync(join(g.tasks, '22143')) && intactos(),
+    j(az)
+  )
+  // Comentar e mudar status de task que já existe continuam valendo (não criam nada nem reescrevem a memória).
+  const co = T.comentar({ ...g.base, id: 'T1', de: 'chat', texto: 'segue valendo', agora: dia(22) })
+  ok(
+    'comentar numa task que já existe continua aceito, sem tocar na memória',
+    co.ok && intactos(),
+    j(co)
+  )
+  // A migração é quem passa: leva as pendências para dentro das tasks, guarda a cópia de antes e aí o índice é escrito.
+  const mi = T.migrarPendencias({ ...g.base, aplicar: true, agora: dia(22) })
+  ok(
+    'a migração passa pela guarda: cria P1 e P2, guarda a cópia de antes e escreve o índice',
+    mi.ok &&
+      j(mi.criadas) === '["P1","P2"]' &&
+      ler(join(mi.copiaEm, 'pendencia.md')) === aMao['pendencia.md'] &&
+      ler(join(g.memoria, 'pendencia.md')).includes('Índice escrito pela plataforma'),
+    j(mi)
+  )
+  ok(
+    'depois da migração: reindexar, azure e criar voltam a valer',
+    T.reindexar({ ...g.base, agora: dia(23) }).ok &&
+      T.sincronizarAzure({
+        ...g.base,
+        cards: [{ id: 22143, titulo: 'Card do board', estado: 'New' }],
+        agora: dia(23)
+      }).ok &&
+      criar(g, { titulo: 'Depois da migração' }).ok
+  )
+  // A semente (sem linha de item) não é texto escrito à mão: projeto novo segue virando índice sem migração.
+  const s = cena('guarda-semente')
+  writeFileSync(
+    join(s.memoria, 'pendencia.md'),
+    '# Pendências — REIN\n\nAchados e sobras ainda sem decisão do Jean.\n'
+  )
+  ok(
+    'só a semente não barra: criar e reindexar valem',
+    criar(s, { titulo: 'Primeira' }).ok && T.reindexar({ ...s.base, agora: dia(22) }).ok
   )
 }
 
