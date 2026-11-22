@@ -64,6 +64,10 @@ const MAX_NOTA = 300
 const MAX_MOTIVO = 300
 const MAX_PERGUNTAS = 10
 const MAX_PERGUNTA = 400
+// As opções de cada pergunta da PO (22/11): o dono pediu as sugestões clicáveis do cartão da atividade em vez de texto corrido.
+const MAX_OPCOES = 4
+const MAX_ROTULO = 80
+const MAX_PORQUE = 200
 const MAX_COMENTARIO = 2000
 const RESULTADOS_DA_PO = [
   'spec',
@@ -653,9 +657,52 @@ export function comentar(args) {
   })
 }
 
+/**
+ * As opções de cada pergunta, na mesma ordem de `perguntas`: `[{ opcoes: [{ rotulo, porque? }], recomendacao? }]`. O texto de cada item é
+ * sempre o de `perguntas` (uma fonte só). Devolve `valor: undefined` quando nenhuma pergunta traz opção: aí o campo nem é gravado.
+ */
+function validarOpcoesDasPerguntas(lista, textos) {
+  if (!Array.isArray(lista) || lista.length !== textos.length)
+    return { erro: 'perguntasComOpcoes: tem de ser uma lista do mesmo tamanho de perguntas' }
+  const valor = []
+  for (const [i, x] of lista.entries()) {
+    const onde = `perguntasComOpcoes[${i}]`
+    if (!ehObjeto(x)) return { erro: `${onde}: tem de ser um objeto` }
+    const opcoes = x.opcoes ?? []
+    if (!Array.isArray(opcoes) || opcoes.length > MAX_OPCOES)
+      return { erro: `${onde}.opcoes: uma lista de até ${MAX_OPCOES} opções` }
+    const limpas = []
+    for (const o of opcoes) {
+      if (
+        !ehObjeto(o) ||
+        !ehTexto(o.rotulo) ||
+        !o.rotulo.trim() ||
+        o.rotulo.trim().length > MAX_ROTULO
+      )
+        return {
+          erro: `${onde}.opcoes: cada opção precisa de rotulo de 1 a ${MAX_ROTULO} caracteres`
+        }
+      if (o.porque !== undefined && (!ehTexto(o.porque) || o.porque.length > MAX_PORQUE))
+        return { erro: `${onde}.opcoes: porque é um texto de até ${MAX_PORQUE} caracteres` }
+      const rotulo = o.rotulo.trim()
+      if (limpas.some((l) => l.rotulo === rotulo))
+        return { erro: `${onde}.opcoes: o rótulo "${rotulo}" aparece duas vezes` }
+      limpas.push({ rotulo, ...(o.porque?.trim() ? { porque: o.porque.trim() } : {}) })
+    }
+    let recomendacao
+    if (x.recomendacao !== undefined) {
+      if (!ehTexto(x.recomendacao) || !limpas.some((l) => l.rotulo === x.recomendacao.trim()))
+        return { erro: `${onde}.recomendacao: tem de ser o rótulo de uma das opções` }
+      recomendacao = x.recomendacao.trim()
+    }
+    valor.push({ texto: textos[i], opcoes: limpas, ...(recomendacao ? { recomendacao } : {}) })
+  }
+  return { valor: valor.some((v) => v.opcoes.length) ? valor : undefined }
+}
+
 export function mudarStatus(args) {
   return seguro(() => {
-    const { para, motivo, perguntas } = args
+    const { para, motivo, perguntas, perguntasComOpcoes } = args
     if (!STATUS.includes(para)) return falha(`para: status desconhecido (${JSON.stringify(para)})`)
     let motivoOk
     if (motivo !== undefined) {
@@ -667,6 +714,7 @@ export function mudarStatus(args) {
       motivoOk = motivo.trim()
     }
     let perguntasOk
+    let comOpcoesOk
     if (para === 'espera-voce') {
       if (!Array.isArray(perguntas) || !perguntas.length)
         return falha('perguntas: espera-voce pede ao menos uma pergunta')
@@ -681,8 +729,15 @@ export function mudarStatus(args) {
           )
       }
       perguntasOk = perguntas.map((p) => p.trim())
+      if (perguntasComOpcoes !== undefined) {
+        const v = validarOpcoesDasPerguntas(perguntasComOpcoes, perguntasOk)
+        if (v.erro) return falha(v.erro)
+        comOpcoesOk = v.valor
+      }
     } else if (perguntas !== undefined && !(Array.isArray(perguntas) && !perguntas.length)) {
       return falha('perguntas: só entram com espera-voce')
+    } else if (perguntasComOpcoes !== undefined) {
+      return falha('perguntasComOpcoes: só entram com espera-voce')
     }
     return alterar(args, (task) => {
       const de = task.status
@@ -705,6 +760,9 @@ export function mudarStatus(args) {
       else delete task.statusAntes
       if (para === 'espera-voce') task.perguntas = perguntasOk
       else delete task.perguntas
+      // As opções só existem junto das perguntas: saem com elas, senão a tela mostraria sugestão de pergunta que já foi respondida.
+      if (para === 'espera-voce' && comOpcoesOk) task.perguntasComOpcoes = comOpcoesOk
+      else delete task.perguntasComOpcoes
       if (motivoOk !== undefined) task.motivo = motivoOk
       else delete task.motivo
       task.status = para
@@ -854,6 +912,7 @@ export async function gravarSpec(args) {
       }
       task.status = 'aberta'
       delete task.perguntas
+      delete task.perguntasComOpcoes
       delete task.motivo
       delete task.statusAntes
       return {
@@ -900,6 +959,7 @@ function gravarStatusFinal(home, apelido, task, tipoDoEvento, dados, agora) {
   const antes = task.status
   task.status = 'finalizada'
   delete task.perguntas
+  delete task.perguntasComOpcoes
   delete task.motivo
   delete task.statusAntes
   task.mudouEm = isoDe(agora)

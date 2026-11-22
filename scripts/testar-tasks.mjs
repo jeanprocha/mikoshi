@@ -912,6 +912,83 @@ Tasks finalizadas e canceladas, a mais recente primeiro. Índice escrito pela pl
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n9c) As opções das perguntas (22/11)')
+{
+  const c = cena('opcoes-das-perguntas')
+  const id = T.criarTask({
+    ...c.base,
+    titulo: 'Com opções',
+    origem: { tipo: 'jean' },
+    agora: dia(20)
+  }).task.id
+  const espera = (extra) =>
+    T.mudarStatus({ ...c.base, id, para: 'espera-voce', agora: dia(20), ...extra })
+  const duas = ['Ordena por quê?', 'E as concluídas?']
+  ok(
+    'lista de opções de outro tamanho é recusada',
+    !espera({ perguntas: duas, perguntasComOpcoes: [{ opcoes: [] }] }).ok
+  )
+  ok(
+    'recomendação que não é uma das opções é recusada',
+    !espera({
+      perguntas: duas,
+      perguntasComOpcoes: [{ opcoes: [{ rotulo: 'prazo' }], recomendacao: 'data' }, {}]
+    }).ok
+  )
+  ok(
+    'mais de quatro opções, rótulo vazio e rótulo repetido são recusados',
+    !espera({
+      perguntas: ['Q?'],
+      perguntasComOpcoes: [{ opcoes: ['a', 'b', 'c', 'd', 'e'].map((rotulo) => ({ rotulo })) }]
+    }).ok &&
+      !espera({ perguntas: ['Q?'], perguntasComOpcoes: [{ opcoes: [{ rotulo: ' ' }] }] }).ok &&
+      !espera({
+        perguntas: ['Q?'],
+        perguntasComOpcoes: [{ opcoes: [{ rotulo: 'a' }, { rotulo: 'a' }] }]
+      }).ok
+  )
+  ok(
+    'nada foi gravado pelas recusas',
+    tk(c, id).status === 'nova' && tk(c, id).perguntas === undefined
+  )
+  const semOpcao = espera({ perguntas: duas, perguntasComOpcoes: [{}, { opcoes: [] }] })
+  ok(
+    'quando nenhuma pergunta tem opção, o campo nem é gravado',
+    semOpcao.ok && tk(c, id).perguntasComOpcoes === undefined && tk(c, id).perguntas.length === 2,
+    j(semOpcao)
+  )
+  T.mudarStatus({ ...c.base, id, para: 'nova', agora: dia(20) })
+  const comOpcao = espera({
+    perguntas: duas,
+    perguntasComOpcoes: [
+      {
+        texto: 'outro texto que não vale',
+        opcoes: [{ rotulo: ' prazo ', porque: ' é o que vence ' }, { rotulo: 'data' }],
+        recomendacao: 'prazo'
+      },
+      {}
+    ]
+  })
+  ok(
+    'com opção: o texto é sempre o de perguntas, rótulo e porquê saem aparados, e a pergunta sem opção fica com lista vazia',
+    comOpcao.ok &&
+      j(tk(c, id).perguntasComOpcoes) ===
+        j([
+          {
+            texto: 'Ordena por quê?',
+            opcoes: [{ rotulo: 'prazo', porque: 'é o que vence' }, { rotulo: 'data' }],
+            recomendacao: 'prazo'
+          },
+          { texto: 'E as concluídas?', opcoes: [] }
+        ]),
+    j(tk(c, id))
+  )
+  ok(
+    'opções fora de espera-voce são recusadas',
+    !T.mudarStatus({ ...c.base, id, para: 'nova', perguntasComOpcoes: [{}], agora: dia(20) }).ok
+  )
+}
+
 console.log('\n10) migrarPendencias')
 {
   const c = cena('migrar')

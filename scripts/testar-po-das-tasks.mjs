@@ -524,8 +524,76 @@ console.log('\n7) lerRespostaDaPo')
   const t = (x) => L(x).tipo
   ok('spec', L(doc('# X')).tipo === 'spec' && L(doc('# X')).spec === '# X')
   ok(
-    'perguntas',
-    j(L('{"perguntas":["a?","b?"]}')) === j({ tipo: 'perguntas', perguntas: ['a?', 'b?'] })
+    'perguntas em texto: a lista de textos segue igual e cada uma sai sem opção',
+    j(L('{"perguntas":["a?","b?"]}')) ===
+      j({
+        tipo: 'perguntas',
+        perguntas: ['a?', 'b?'],
+        comOpcoes: [
+          { texto: 'a?', opcoes: [] },
+          { texto: 'b?', opcoes: [] }
+        ]
+      })
+  )
+  const comOp = L(
+    j({
+      perguntas: [
+        {
+          texto: ' O listar ordena por quê? ',
+          opcoes: [
+            { rotulo: 'data de criação', porque: 'é a ordem de hoje' },
+            { rotulo: 'prazo' },
+            'título',
+            { rotulo: 'prazo', porque: 'repetida' },
+            { rotulo: '' }
+          ],
+          recomendacao: 'prazo'
+        },
+        { texto: 'Vale para --todas?', opcoes: ['sim', 'não'], recomendacao: 'talvez' },
+        'E as concluídas?'
+      ]
+    })
+  )
+  ok(
+    'perguntas com opções: rótulo limpo, repetida e vazia saem, texto puro vira opção, e a recomendação só vale se for uma das opções',
+    j(comOp.perguntas) ===
+      j(['O listar ordena por quê?', 'Vale para --todas?', 'E as concluídas?']) &&
+      j(comOp.comOpcoes) ===
+        j([
+          {
+            texto: 'O listar ordena por quê?',
+            opcoes: [
+              { rotulo: 'data de criação', porque: 'é a ordem de hoje' },
+              { rotulo: 'prazo' },
+              { rotulo: 'título' }
+            ],
+            recomendacao: 'prazo'
+          },
+          { texto: 'Vale para --todas?', opcoes: [{ rotulo: 'sim' }, { rotulo: 'não' }] },
+          { texto: 'E as concluídas?', opcoes: [] }
+        ]),
+    j(comOp)
+  )
+  const muitas = L(
+    j({
+      perguntas: [{ texto: 'Qual?', opcoes: ['a', 'b', 'c', 'd', 'e', 'f'], recomendacao: 'e' }]
+    })
+  )
+  ok(
+    'mais de quatro opções: ficam as quatro primeiras, e a recomendação que ficou de fora cai',
+    muitas.comOpcoes[0].opcoes.length === 4 && muitas.comOpcoes[0].recomendacao === undefined,
+    j(muitas)
+  )
+  ok(
+    'pergunta em objeto sem texto continua inválida',
+    L(j({ perguntas: [{ opcoes: ['a'] }] })).tipo === 'invalida'
+  )
+  ok(
+    'as instruções mandam ler o projeto antes de perguntar, pedem opções por pergunta e a escolha da PO como proposta',
+    P.INSTRUCOES.includes('LEIA o projeto') &&
+      P.INSTRUCOES.includes('"opcoes"') &&
+      P.INSTRUCOES.includes('"recomendacao"') &&
+      P.INSTRUCOES.includes('Proposta da PO:')
   )
   const dv = L(
     '{"dividir":[{"titulo":"A","pedido":"pa"},{"titulo":"B"}],"porque":"são dois módulos"}'
@@ -781,6 +849,62 @@ console.log('\n9) Uma rodada: perguntas e divisão')
     )
   )
   ok('espera-voce não é candidata', P.candidatas({ ...c.base }).length === 0)
+  ok('pergunta só em texto não grava o campo das opções', t.perguntasComOpcoes === undefined)
+  // Com opções (22/11): a task guarda as sugestões na ordem das perguntas e o comentário da PO as leva em texto.
+  const co = cena('perguntas-com-opcoes')
+  const idc = criar(co).task.id
+  const qc = falso([
+    j({
+      perguntas: [
+        {
+          texto: 'O listar ordena por quê?',
+          opcoes: [{ rotulo: 'data de criação', porque: 'é a ordem de hoje' }, { rotulo: 'prazo' }],
+          recomendacao: 'prazo'
+        },
+        'E as concluídas?'
+      ]
+    })
+  ])
+  const rc = await P.rodarPo({ ...co.base, id: idc, queryFn: qc, agora: em(20) })
+  const tc = tk(co, idc)
+  ok(
+    'perguntas com opções: a task guarda os textos em perguntas e as sugestões em perguntasComOpcoes, na mesma ordem',
+    rc.resultado === 'perguntas' &&
+      j(tc.perguntas) === j(['O listar ordena por quê?', 'E as concluídas?']) &&
+      j(tc.perguntasComOpcoes) ===
+        j([
+          {
+            texto: 'O listar ordena por quê?',
+            opcoes: [
+              { rotulo: 'data de criação', porque: 'é a ordem de hoje' },
+              { rotulo: 'prazo' }
+            ],
+            recomendacao: 'prazo'
+          },
+          { texto: 'E as concluídas?', opcoes: [] }
+        ]),
+    j(tc)
+  )
+  ok(
+    'o comentário da PO leva as opções e a recomendação em texto',
+    eventos(co, idc).some(
+      (e) =>
+        e.tipo === 'comentario' &&
+        e.por === 'po' &&
+        e.texto.includes(
+          '1. O listar ordena por quê? Opções: data de criação | prazo. Recomendo: prazo.'
+        ) &&
+        e.texto.includes('2. E as concluídas?')
+    ),
+    j(eventos(co, idc))
+  )
+  T.comentar({ ...co.base, id: idc, de: 'jean', texto: '1. prazo 2. ficam de fora', agora: em(21) })
+  T.mudarStatus({ ...co.base, id: idc, para: 'nova', agora: em(21) })
+  ok(
+    'respondida, a task volta a nova sem perguntas e sem as opções',
+    tk(co, idc).perguntas === undefined && tk(co, idc).perguntasComOpcoes === undefined,
+    j(tk(co, idc))
+  )
   // O dono responde pela tela: comentário dele e a task volta a nova; a PO roda com a resposta.
   T.comentar({ ...c.base, id, de: 'jean', texto: 'Só o admin, sem CSV.', agora: em(21) })
   T.mudarStatus({ ...c.base, id, para: 'nova', agora: em(21) })

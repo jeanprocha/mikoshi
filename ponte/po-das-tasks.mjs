@@ -372,7 +372,7 @@ export const INSTRUCOES = [
   '',
   'Decida nesta ordem:',
   '1. Cabe numa atividade só? Uma atividade é uma mudança que se prova de uma vez, com até 5 fases de código. Se o pedido é um produto ou um módulo inteiro, NÃO escreva SPEC: proponha a divisão em tasks menores, cada uma entregável e provável sozinha, na ordem em que fazem sentido. Task que já é filha de outra (o id tem ponto, como 22276.3) não se divide de novo: escreva a SPEC do pedaço que cabe e ponha o resto em Fora, ou pergunte ao dono o que entra.',
-  '2. Você sabe O QUE a pessoa deve ver e fazer? O COMO (arquivo, função, tabela) você descobre lendo o código ou deixa em "Perguntas para a Arquiteta". Se falta uma decisão de produto que só o dono toma e que muda o que será entregue, NÃO invente: devolva as perguntas (até 5; em cada uma, as opções que você vê e a que recomenda).',
+  '2. Você sabe O QUE a pessoa deve ver e fazer? O COMO (arquivo, função, tabela) você descobre lendo o código ou deixa em "Perguntas para a Arquiteta". Se falta uma decisão de produto que só o dono toma e que muda o que será entregue, NÃO invente: devolva as perguntas. Antes de perguntar, LEIA o projeto (o README e o comando, a tela ou a rota de que o pedido fala): a pergunta e as opções têm de falar do que existe AQUI, com os nomes daqui, nunca de um sistema genérico (num programa de linha de comando não se pergunta de "tela" nem de "coluna"). De 1 a 4 perguntas, só as que mudam o que a pessoa vê ou faz; cada uma curta, com 2 a 4 opções concretas tiradas do que você leu e a que você recomenda. O dono pode marcar uma opção ou escrever outra resposta.',
   '3. Cabe e você sabe? Escreva a SPEC no padrão abaixo.',
   '',
   'O molde da SPEC (os títulos são exatos; o leitor recusa título com outro nome):',
@@ -385,7 +385,7 @@ export const INSTRUCOES = [
   '- A seção Experiência é obrigatória quando algum critério é de tela ou de api, com os quatro rótulos (Fluxo com pelo menos 2 passos numerados, O que ela lê com os textos entre aspas, O que muda em cada tela, Cenários) e um cenário "Cn: quando <quem faz o quê>, então <o que ela vê>" para cada critério de tela ou api. Se todos os critérios são de codigo, não escreva a seção.',
   '- A seção Ambiente traz tipo e porte, um por linha. Porte pequeno: um ou dois arquivos sem decisão de desenho (até 2 fases de código); medio: até 3; grande: atravessa o sistema (até 5).',
   '- Tetos: objetivo até 800 caracteres; "O pedido" até 1.500; cada item de Dentro, Fora e Decisões até 400; cada critério e cada cenário até 400; a Experiência inteira até 2.000; Dentro com pelo menos um item.',
-  '- Nenhuma seção de perguntas em aberto: se você ainda não sabe dizer um critério testável, a resposta é a lista de perguntas ao dono, não uma SPEC. "Decisões já tomadas" leva só o que o pedido, os comentários ou o código já decidem. Só as seções do molde, com o título exato, e nenhum texto solto fora de seção.',
+  '- Nenhuma seção de perguntas em aberto: se você ainda não sabe dizer um critério testável, a resposta é a lista de perguntas ao dono, não uma SPEC. "Decisões já tomadas" leva o que o pedido, os comentários ou o código já decidem; a escolha que é SUA (o pedido não disse e o código não decide, mas é pequena demais para parar a task numa pergunta) entra ali começando por "Proposta da PO:", para o dono ver o que foi você que escolheu e trocar antes de entregar. Só as seções do molde, com o título exato, e nenhum texto solto fora de seção.',
   '- Escreva em português do Brasil, direto, na língua de quem usa o produto; o detalhe técnico fica para a Arquiteta.',
   '',
   'Um exemplo que o leitor aceita:',
@@ -395,7 +395,7 @@ export const INSTRUCOES = [
   '',
   'Responda SÓ com um objeto JSON, sem nada antes nem depois, numa destas formas:',
   '- {"spec": "<a SPEC em markdown>"}',
-  '- {"perguntas": ["<pergunta com as opções e a sua recomendação>"]}',
+  '- {"perguntas": [{"texto": "<a pergunta, curta>", "opcoes": [{"rotulo": "<uma resposta possível, em poucas palavras>", "porque": "<o que muda se for esta>"}], "recomendacao": "<o rótulo da opção que você recomenda>"}]}',
   '- {"dividir": [{"titulo": "<uma linha>", "pedido": "<o pedido dessa task>"}], "porque": "<uma frase>"}',
   '- {"criarFilhas": [{"titulo": "<uma linha>", "pedido": "<o pedido dessa task>"}]}, SÓ quando o texto da task trouxer uma proposta de divisão anterior E a resposta do dono a ela; a lista é a que ele aprovou ou ajustou. Sem essa resposta, nunca crie filhas: proponha com "dividir".'
 ].join('\n')
@@ -444,6 +444,9 @@ export function promptDaTask({ task, eventos = [], azureMd, projeto }) {
 
 const MAX_PERGUNTAS_DA_PO = 5
 const MAX_PERGUNTA_DA_PO = 400
+const MAX_OPCOES_DA_PO = 4
+const MAX_ROTULO_DA_PO = 80
+const MAX_PORQUE_DA_PO = 200
 const MAX_FILHAS = 12
 const MAX_TITULO_DA_FILHA = 160
 const MAX_PEDIDO_DA_FILHA = 2000
@@ -508,6 +511,25 @@ function listaDeTasks(v, nome) {
   return { itens }
 }
 
+/**
+ * As opções de UMA pergunta, saneadas: rótulo de uma linha, sem repetido, até quatro; a recomendação só vale se for o rótulo de uma delas.
+ * O que vier torto sai em silêncio em vez de invalidar a resposta: a pergunta sem sugestão ainda serve, e a rodada custou dinheiro.
+ */
+function opcoesDaPergunta(x) {
+  if (!ehObjeto(x) || !Array.isArray(x.opcoes)) return { opcoes: [] }
+  const umaLinha = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
+  const opcoes = []
+  for (const o of x.opcoes) {
+    const rotulo = umaLinha(ehObjeto(o) ? o.rotulo : o).slice(0, MAX_ROTULO_DA_PO)
+    if (!rotulo || opcoes.some((l) => l.rotulo === rotulo)) continue
+    const porque = ehObjeto(o) ? umaLinha(o.porque).slice(0, MAX_PORQUE_DA_PO) : ''
+    opcoes.push({ rotulo, ...(porque ? { porque } : {}) })
+    if (opcoes.length === MAX_OPCOES_DA_PO) break
+  }
+  const rec = umaLinha(x.recomendacao).slice(0, MAX_ROTULO_DA_PO)
+  return { opcoes, ...(rec && opcoes.some((l) => l.rotulo === rec) ? { recomendacao: rec } : {}) }
+}
+
 /** Valida a forma e os limites da resposta. Devolve `{ tipo, ... }` ou `{ tipo: 'invalida', porque }`. Pura. */
 export function lerRespostaDaPo(texto) {
   const invalida = (porque) => ({ tipo: 'invalida', porque })
@@ -532,13 +554,18 @@ export function lerRespostaDaPo(texto) {
       if (!Array.isArray(p) || p.length < 1 || p.length > MAX_PERGUNTAS_DA_PO)
         return invalida(`perguntas: de 1 a ${MAX_PERGUNTAS_DA_PO} itens`)
       const limpas = []
+      const comOpcoes = []
       for (const x of p) {
-        const t = typeof x === 'string' ? x.trim() : ''
+        const cru =
+          typeof x === 'string' ? x : ehObjeto(x) && typeof x.texto === 'string' ? x.texto : ''
+        const t = cru.trim()
         if (!t || t.length > MAX_PERGUNTA_DA_PO)
           return invalida(`perguntas: cada uma é um texto de 1 a ${MAX_PERGUNTA_DA_PO} caracteres`)
         limpas.push(t)
+        comOpcoes.push({ texto: t, ...opcoesDaPergunta(x) })
       }
-      return { tipo: 'perguntas', perguntas: limpas }
+      // `perguntas` segue sendo a lista de textos (o que a task, a CLI e o índice já usam); `comOpcoes` leva as sugestões, na mesma ordem.
+      return { tipo: 'perguntas', perguntas: limpas, comOpcoes }
     }
     case 'dividir': {
       const r = listaDeTasks(o.dividir, 'dividir')
@@ -678,6 +705,12 @@ function lerEventos(home, apelido, id) {
   }
 }
 
+/** As sugestões de uma pergunta, numa linha, para o comentário: ` Opções: a | b. Recomendo: a.` (vazio quando ela não tem opção). */
+function sugestoesEmTexto(q) {
+  if (!q?.opcoes?.length) return ''
+  return ` Opções: ${q.opcoes.map((o) => o.rotulo).join(' | ')}.${q.recomendacao ? ` Recomendo: ${q.recomendacao}.` : ''}`
+}
+
 /** O sim do dono: um comentário `por: 'jean'` POSTERIOR à proposta guardada. Sem ele, `criarFilhas` do modelo não vale. */
 function donoRespondeuAProposta(task, eventos) {
   if (!Array.isArray(task.po?.proposta) || !task.po.proposta.length) return false
@@ -807,7 +840,7 @@ export async function rodarPo({ home, apelido, id, queryFn, agora, lerSpec }) {
         id,
         de: 'po',
         texto:
-          `Perguntas para o dono:\n${r.perguntas.map((p, i) => `${i + 1}. ${p}`).join('\n')}`.slice(
+          `Perguntas para o dono:\n${r.perguntas.map((p, i) => `${i + 1}. ${p}${sugestoesEmTexto(r.comOpcoes?.[i])}`).join('\n')}`.slice(
             0,
             2000
           ),
@@ -819,6 +852,7 @@ export async function rodarPo({ home, apelido, id, queryFn, agora, lerSpec }) {
         id,
         para: 'espera-voce',
         perguntas: r.perguntas,
+        ...(r.comOpcoes ? { perguntasComOpcoes: r.comOpcoes } : {}),
         agora
       })
       if (m.ok) resultado = 'perguntas'
