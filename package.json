@@ -123,6 +123,8 @@
     "test:tasks": "node scripts/testar-tasks.mjs",
     "test:po-das-tasks": "node scripts/testar-po-das-tasks.mjs",
     "prova:po-das-tasks": "node scripts/prova-real-da-po.mjs",
+    "test:prova-do-chat": "node scripts/testar-prova-do-chat.mjs",
+    "prova:chat": "node scripts/prova-real-do-chat.mjs",
     "test:indice": "node scripts/testar-indice.mjs",
     "test:juiz": "node scripts/testar-juiz.mjs",
     "test:sessao-por-atividade": "node scripts/testar-sessao-por-atividade.mjs",
