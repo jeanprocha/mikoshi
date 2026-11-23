@@ -14,6 +14,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -159,6 +160,50 @@ const c = await montarCenario({ raiz: join(raiz, 'a'), ponte: resolve('ponte') }
     existsSync(join(c.home, 'mikoshi-ponte', 'tasks.mjs')) &&
       existsSync(join(c.home, 'mikoshi-ponte', 'memoria-do-projeto.mjs'))
   )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+{
+  // O comando que o chat chama, sem `--home` e com a HOME em outro lugar: tem de gravar na casa de mentira, como no ar.
+  const fora = mkdtempSync(join(tmpdir(), 'prova-do-chat-outra-casa-'))
+  const sai = spawnSync(
+    process.execPath,
+    [
+      join(c.home, 'mikoshi-ponte', 'tasks.mjs'),
+      'comentar',
+      '--projeto',
+      APELIDO,
+      '--id',
+      '30113',
+      '--de',
+      'chat',
+      '--texto',
+      'comentário do teste'
+    ],
+    { encoding: 'utf8', env: { ...process.env, HOME: fora } }
+  )
+  const ultimo = readFileSync(join(c.tasks, '30113', 'eventos.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .at(-1)
+  ok(
+    'o tasks.mjs da casa de mentira grava nela sem --home, com a HOME em outro lugar',
+    sai.status === 0 &&
+      JSON.parse(sai.stdout.trim().split('\n').at(-1)).ok === true &&
+      /"tipo":"comentario"/.test(ultimo) &&
+      /comentário do teste/.test(ultimo) &&
+      !existsSync(join(fora, 'tasks')),
+    `${sai.status} ${sai.stdout} ${sai.stderr}`
+  )
+  const uso = spawnSync(process.execPath, [join(c.home, 'mikoshi-ponte', 'tasks.mjs')], {
+    encoding: 'utf8'
+  })
+  ok(
+    'sem argumento, o atalho mostra o uso do comando de verdade',
+    uso.status === 2 && /uso: node <home>\/mikoshi-ponte\/tasks\.mjs/.test(uso.stderr),
+    `${uso.status} ${uso.stderr.slice(0, 200)}`
+  )
+  rmSync(fora, { recursive: true, force: true })
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

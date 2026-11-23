@@ -573,8 +573,29 @@ export async function montarCenario({ raiz, ponte, agora = new Date() }) {
       throw new Error(
         `falta ${join(ponte, nome)} (rode \`npm run build:ponte:agentes\` se for o bundle)`
       )
-    copyFileSync(join(ponte, nome), join(home, 'mikoshi-ponte', nome))
+    // O `tasks.mjs` da ponte entra com outro nome: o que o chat chama é o atalho abaixo.
+    copyFileSync(
+      join(ponte, nome),
+      join(home, 'mikoshi-ponte', nome === 'tasks.mjs' ? 'tasks-da-ponte.mjs' : nome)
+    )
   }
+  // No ar a casa do chat é a HOME do processo, e o `tasks.mjs` sem `--home` cai nela. Aqui a HOME continua sendo a de verdade (é
+  // dela que o Claude Code tira o login), então sem este atalho o comando do chat ia procurar o projeto na casa REAL de quem roda a
+  // prova (visto na segunda rodada de 23/11: "a 30114 não existe", até o chat acrescentar `--home`). O atalho só acrescenta a casa.
+  writeFileSync(
+    join(home, 'mikoshi-ponte', 'tasks.mjs'),
+    [
+      '#!/usr/bin/env node',
+      '// Atalho da prova real do chat: chama o tasks.mjs da ponte (tasks-da-ponte.mjs) com a casa de mentira no lugar da HOME.',
+      "import { spawnSync } from 'node:child_process'",
+      "import { fileURLToPath } from 'node:url'",
+      'const args = process.argv.slice(2)',
+      `const casa = args.length && !args.includes('--home') ? ['--home', ${JSON.stringify(home)}] : []`,
+      "const r = spawnSync(process.execPath, [fileURLToPath(new URL('./tasks-da-ponte.mjs', import.meta.url)), ...args, ...casa], { stdio: 'inherit' })",
+      'process.exit(r.status ?? 1)',
+      ''
+    ].join('\n')
+  )
   const T = await import(pathToFileURL(join(ponte, 'tasks.mjs')).href)
   const { garantirMemoria } = await import(
     pathToFileURL(join(ponte, 'memoria-do-projeto.mjs')).href

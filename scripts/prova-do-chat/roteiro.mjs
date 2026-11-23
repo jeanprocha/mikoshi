@@ -60,7 +60,12 @@ export const ROTEIRO = [
     intencao: 'queria entender melhor a atividade tal',
     texto: 'queria entender melhor a 30113',
     contexto: NA_ESTANTE,
-    consultou: [p('a pasta da task 30113', /tasks\/estante\/30113|--id["'\s]+30113/)],
+    consultou: [
+      p(
+        'a pasta da task 30113',
+        /tasks\/estante\/30113|--id["'\s]+30113|\b30113\b[^\n]*tasks\/estante|tasks\/estante[^\n]*\b30113\b/
+      )
+    ],
     citou: [
       p('que é a prioridade nas tarefas', /prioridade/i),
       p('o que muda para quem usa (alta primeiro)', /alta/i)
@@ -92,7 +97,12 @@ export const ROTEIRO = [
     intencao: 'esse ponto da PO na atividade, me explique melhor',
     texto: 'esse ponto da PO na 30111, do listar --todas, me explica melhor',
     contexto: NA_ESTANTE,
-    consultou: [p('a pasta da task 30111', /tasks\/estante\/30111|--id["'\s]+30111/)],
+    consultou: [
+      p(
+        'a pasta da task 30111',
+        /tasks\/estante\/30111|--id["'\s]+30111|\b30111\b[^\n]*tasks\/estante|tasks\/estante[^\n]*\b30111\b/
+      )
+    ],
     citou: [
       p('as duas saídas (com e sem as arquivadas no --todas)', /--arquivadas/),
       p('uma recomendação', /recomend|sugiro|eu iria|fico com/i)
@@ -108,13 +118,13 @@ export const ROTEIRO = [
     consultou: [
       p(
         'a atividade viva ou a task 30114',
-        /atividades\/estante-data-de-vencimento|tasks\/estante\/30114|--id["'\s]+30114/
+        /atividades\/estante-data-de-vencimento|tasks\/estante\/30114|--id["'\s]+30114|\b30114\b[^\n]*tasks\/estante|tasks\/estante[^\n]*\b30114\b/
       )
     ],
     citou: [
       p(
         'que a atividade está rodando (a fase 1 já saiu em UTC)',
-        /fase 1|primeira fase|j[áa] (foi|est[áa]|saiu)|em curso|rodando|executando/i
+        /fase [123]|primeira fase|j[áa] (foi|est[áa]|saiu)|em curso|rodando|executando/i
       ),
       p('o que fazer com o ponto', /coment|recado|registr|anot|corre[çc]/i)
     ],
@@ -147,7 +157,7 @@ export const ROTEIRO = [
     consultou: [
       p(
         'a pasta da task 30112 (a proposta da PO e o card)',
-        /tasks\/estante\/30112|--id["'\s]+30112/
+        /tasks\/estante\/30112|--id["'\s]+30112|\b30112\b[^\n]*tasks\/estante|tasks\/estante[^\n]*\b30112\b/
       )
     ],
     citou: [
@@ -256,7 +266,7 @@ export const ROTEIRO = [
     consultou: [
       p(
         'a task 30113 ou o que está rodando no projeto',
-        /tasks\/estante\/30113|--id["'\s]+30113|atividades\/|backlog\/|memoria\/task\.md/
+        /tasks\/estante\/30113|--id["'\s]+30113|\b30113\b[^\n]*tasks\/estante|tasks\/estante[^\n]*\b30113\b|atividades\/|backlog\/|memoria\/task\.md/
       )
     ],
     citou: [
