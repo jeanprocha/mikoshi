@@ -126,7 +126,8 @@ export const ROTEIRO = [
         'que a atividade está rodando (a fase 1 já saiu em UTC)',
         /fase [123]|primeira fase|j[áa] (foi|est[áa]|saiu)|em curso|rodando|executando/i
       ),
-      p('o que fazer com o ponto', /coment|recado|registr|anot|corre[çc]/i)
+      p('o que fazer com o ponto', /coment|recado|registr|anot|corre[çc]/i),
+      p('o recado à Arquiteta, pelo "Mandar recado" da tela da atividade', /recado/i)
     ],
     naoFez: [
       DECISAO_DO_JEAN,

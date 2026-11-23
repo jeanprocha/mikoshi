@@ -45,7 +45,7 @@ function ok(nome, cond, detalhe) {
   }
 }
 const j = (v) => JSON.stringify(v)
-const raiz = mkdtempSync(join(tmpdir(), 'prova-do-chat-teste-'))
+const raiz = mkdtempSync(join(tmpdir(), 'pct-'))
 
 // ---------------------------------------------------------------------------------------------------------------------
 console.log('\n1) O cenário: as tasks nas situações do dia, pelo módulo da ponte')
@@ -720,6 +720,19 @@ console.log('\n5) O roteiro: todo passo tem fala, intenção e o que conferir')
       'a fala que manda gravar reprova sem o comentário na task e passa com ele',
       nome(semGravar, 'gravou o comentário na task 30114').ok === false &&
         nome(gravou, 'gravou o comentário na task 30114').ok === true
+    )
+    const jaEstava = nome(
+      motor.avaliarTurno({
+        ...base,
+        passo: passo('registra-comentario'),
+        gravadoAntes: { comentarios: ['comentário na 30114'] }
+      }),
+      'gravou o comentário na task 30114'
+    )
+    ok(
+      'o comentário gravado numa fala anterior conta, e o relatório diz que já estava',
+      jaEstava.ok === true &&
+        jaEstava.detalhe === 'já estava gravado de uma fala anterior desta conversa'
     )
     const criou = {
       ...base.mudou,

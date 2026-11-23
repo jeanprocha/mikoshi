@@ -579,6 +579,12 @@ export async function montarCenario({ raiz, ponte, agora = new Date() }) {
       join(home, 'mikoshi-ponte', nome === 'tasks.mjs' ? 'tasks-da-ponte.mjs' : nome)
     )
   }
+  // O que o chat tem para trabalhar: o prompt dele aponta para este arquivo da ponte (a ponte de antes de 23/11 não o tem).
+  if (existsSync(join(ponte, 'chat-ferramentas.md')))
+    copyFileSync(
+      join(ponte, 'chat-ferramentas.md'),
+      join(home, 'mikoshi-ponte', 'chat-ferramentas.md')
+    )
   // No ar a casa do chat é a HOME do processo, e o `tasks.mjs` sem `--home` cai nela. Aqui a HOME continua sendo a de verdade (é
   // dela que o Claude Code tira o login), então sem este atalho o comando do chat ia procurar o projeto na casa REAL de quem roda a
   // prova (visto na segunda rodada de 23/11: "a 30114 não existe", até o chat acrescentar `--home`). O atalho só acrescenta a casa.

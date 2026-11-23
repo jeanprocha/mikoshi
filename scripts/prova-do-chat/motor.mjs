@@ -322,7 +322,8 @@ export function avaliarTurno({
   mudou,
   cartoes = [],
   indiceEscritoAMao = false,
-  consultadoAntes = ''
+  consultadoAntes = '',
+  gravadoAntes = {}
 }) {
   const c = []
   const por = (tipo, nome, ok, detalhe = '') =>
@@ -345,13 +346,17 @@ export function avaliarTurno({
       antes ? 'tinha lido numa fala anterior desta conversa' : ''
     )
   }
+  // O que já estava gravado de uma fala anterior conta: na terceira rodada (23/11) o chat registrou a decisão por conta própria, e na fala
+  // seguinte ("registra esse ponto") respondeu, com razão, que já estava lá e não repetiu.
   for (const x of passo.gravou ?? []) {
     const lista = mudou[x.onde] ?? []
+    const agora = lista.some((m) => x.padrao.test(m))
+    const antes = !agora && (gravadoAntes[x.onde] ?? []).some((m) => x.padrao.test(m))
     por(
       'esperado',
       `gravou ${x.oQue}`,
-      lista.some((m) => x.padrao.test(m)),
-      lista.join('; ')
+      agora || antes,
+      antes ? 'já estava gravado de uma fala anterior desta conversa' : lista.join('; ')
     )
   }
   for (const x of passo.citou ?? [])

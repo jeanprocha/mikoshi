@@ -131,6 +131,7 @@ const resultados = []
 let antes = fotografar(cenario)
 let totalAnterior = null
 let consultadoAntes = ''
+const gravadoAntes = { comentarios: [], tasks: [], pendencias: [] }
 let numero = 0
 const r = await conversar({
   M,
@@ -169,8 +170,10 @@ const r = await conversar({
       mudou,
       cartoes: turno.cartoes,
       indiceEscritoAMao,
-      consultadoAntes
+      consultadoAntes,
+      gravadoAntes
     })
+    for (const onde of Object.keys(gravadoAntes)) gravadoAntes[onde].push(...mudou[onde])
     consultadoAntes += `${medida.ferramentas.map((f) => f.texto).join('\n')}\n`
     resultados.push({
       passo: turno.passo,
