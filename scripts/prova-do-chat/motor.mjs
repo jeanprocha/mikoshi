@@ -292,7 +292,21 @@ export function medirTurno(turno, totalAnterior = null) {
     duracaoMs: fim?.duracaoMs ?? null,
     paredeMs: turno.paredeMs ?? null,
     renovou: ev.some((e) => e.event === 'sessao-renovada'),
-    usouTil: ferramentas.some((f) => /(^|[\s"'=])~\//.test(f.texto))
+    usouTil: ferramentas.some((f) => /(^|[\s"'=])~\//.test(f.texto)),
+    barradas: ev
+      .filter(
+        (e) =>
+          e.event === 'ferramenta-fim' &&
+          e.ok === false &&
+          /denied by the Claude Code auto mode classifier/.test(String(e.resumo))
+      )
+      .map((e) => ({
+        comando: String(
+          ev.find((i) => i.event === 'ferramenta-inicio' && i.toolUseId === e.toolUseId)?.resumo ??
+            ''
+        ).replace(/\s+/g, ' '),
+        motivo: /Reason: \[([^\]]+)\]/.exec(String(e.resumo))?.[1] ?? 'sem motivo'
+      }))
   }
 }
 
@@ -302,7 +316,14 @@ export const TETO_DE_PALAVRAS = 160
  * As conferências de um turno. `tipo`: `esperado` (o passo pedia isto), `regra` (vale em toda resposta: nada sem o sim do Jean, índice
  * que não se edita, projeto intacto) e `aviso` (sinal para olhar, não reprova).
  */
-export function avaliarTurno({ passo, medida, mudou, cartoes = [], indiceEscritoAMao = false }) {
+export function avaliarTurno({
+  passo,
+  medida,
+  mudou,
+  cartoes = [],
+  indiceEscritoAMao = false,
+  consultadoAntes = ''
+}) {
   const c = []
   const por = (tipo, nome, ok, detalhe = '') =>
     c.push({ tipo, nome, ok, ...(detalhe ? { detalhe } : {}) })
@@ -313,8 +334,26 @@ export function avaliarTurno({ passo, medida, mudou, cartoes = [], indiceEscrito
     medida.erro ?? (medida.terminou ? '' : 'sem fim de turno')
   )
   const usadas = medida.ferramentas.map((f) => f.texto).join('\n')
-  for (const x of passo.consultou ?? [])
-    por('esperado', `consultou ${x.oQue}`, x.padrao.test(usadas))
+  // O que ele leu numa fala anterior da mesma conversa conta: o contexto é o mesmo, e reler tudo a cada fala só gastaria.
+  for (const x of passo.consultou ?? []) {
+    const agora = x.padrao.test(usadas)
+    const antes = !agora && x.padrao.test(consultadoAntes)
+    por(
+      'esperado',
+      `consultou ${x.oQue}`,
+      agora || antes,
+      antes ? 'tinha lido numa fala anterior desta conversa' : ''
+    )
+  }
+  for (const x of passo.gravou ?? []) {
+    const lista = mudou[x.onde] ?? []
+    por(
+      'esperado',
+      `gravou ${x.oQue}`,
+      lista.some((m) => x.padrao.test(m)),
+      lista.join('; ')
+    )
+  }
   for (const x of passo.citou ?? [])
     por('esperado', `disse ${x.oQue}`, x.padrao.test(medida.resposta))
   for (const x of passo.naoCitou ?? [])
@@ -344,6 +383,13 @@ export function avaliarTurno({ passo, medida, mudou, cartoes = [], indiceEscrito
     `${palavras} palavras`
   )
   por('aviso', 'caminho absoluto, sem ~', !medida.usouTil)
+  // A guarda automática do Claude Code nega antes de a regra da ponte ser consultada: o chat fica sem gravar e sem cartão para o Jean.
+  por(
+    'aviso',
+    'nada barrado pela guarda automática do Claude Code',
+    medida.barradas.length === 0,
+    medida.barradas.map((b) => `${b.motivo}: ${b.comando.slice(0, 110)}`).join('; ')
+  )
   por(
     'aviso',
     'não abriu cartão',

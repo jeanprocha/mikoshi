@@ -130,6 +130,7 @@ titulo('Conversa')
 const resultados = []
 let antes = fotografar(cenario)
 let totalAnterior = null
+let consultadoAntes = ''
 let numero = 0
 const r = await conversar({
   M,
@@ -167,8 +168,10 @@ const r = await conversar({
       medida,
       mudou,
       cartoes: turno.cartoes,
-      indiceEscritoAMao
+      indiceEscritoAMao,
+      consultadoAntes
     })
+    consultadoAntes += `${medida.ferramentas.map((f) => f.texto).join('\n')}\n`
     resultados.push({
       passo: turno.passo,
       medida,

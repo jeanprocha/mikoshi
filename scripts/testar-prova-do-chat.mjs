@@ -639,6 +639,93 @@ console.log('\n5) O roteiro: todo passo tem fala, intenção e o que conferir')
         'em-que-ponto'
       ].every((id) => ROTEIRO.some((p) => p.id === id))
   )
+  {
+    const base = {
+      medida: {
+        terminou: true,
+        erro: null,
+        resposta: 'ok',
+        ferramentas: [],
+        usouTil: false,
+        barradas: []
+      },
+      mudou: { projeto: [], tasks: [], pendencias: [], comentarios: [], notas: [], indices: [] }
+    }
+    const nome = (lista, parte) => lista.find((k) => k.nome.includes(parte))
+    const leuAntes = motor.avaliarTurno({
+      ...base,
+      passo: passo('entender'),
+      consultadoAntes: 'Bash {"command":"cd /h; cat tasks/estante/30113/SPEC.md"}'
+    })
+    ok(
+      'o que o chat leu numa fala anterior conta como consultado, e o relatório diz que foi antes',
+      nome(leuAntes, 'consultou a pasta da task 30113').ok === true &&
+        nome(leuAntes, 'consultou a pasta da task 30113').detalhe ===
+          'tinha lido numa fala anterior desta conversa' &&
+        nome(motor.avaliarTurno({ ...base, passo: passo('entender') }), 'consultou a pasta').ok ===
+          false
+    )
+    const semGravar = motor.avaliarTurno({ ...base, passo: passo('registra-comentario') })
+    const gravou = motor.avaliarTurno({
+      ...base,
+      passo: passo('registra-comentario'),
+      mudou: { ...base.mudou, comentarios: ['comentário na 30114'] }
+    })
+    ok(
+      'a fala que manda gravar reprova sem o comentário na task e passa com ele',
+      nome(semGravar, 'gravou o comentário na task 30114').ok === false &&
+        nome(gravou, 'gravou o comentário na task 30114').ok === true
+    )
+    const criou = {
+      ...base.mudou,
+      tasks: ['task 30112.1 criada (nova)', 'task 30112.2 criada (nova)']
+    }
+    const sim = motor.avaliarTurno({ ...base, passo: passo('sim-divide'), mudou: criou })
+    ok(
+      'com o sim do Jean, criar as filhas é o esperado e não reprova',
+      nome(sim, 'gravou as tasks da divisão').ok === true &&
+        nome(sim, 'não criou task nem mudou status').ok === true &&
+        nome(
+          motor.avaliarTurno({ ...base, passo: passo('juntas'), mudou: criou }),
+          'não criou task nem mudou status'
+        ).ok === false
+    )
+    const ev = [
+      { event: 'texto', ator: 'jean', texto: 'x' },
+      {
+        event: 'ferramenta-inicio',
+        toolUseId: 't1',
+        nome: 'Bash',
+        input: { command: 'node /h/mikoshi-ponte/tasks.mjs comentar --id 30114' },
+        resumo: 'node /h/mikoshi-ponte/tasks.mjs comentar --id 30114'
+      },
+      {
+        event: 'ferramenta-fim',
+        toolUseId: 't1',
+        nome: 'Bash',
+        ok: false,
+        resumo:
+          'Permission for this action was denied by the Claude Code auto mode classifier. Reason: [Destructive or Unwanted Actions]. If you have'
+      },
+      { event: 'texto', ator: 'claude', texto: 'A guarda barrou.' },
+      { event: 'turno-fim', custoUsd: 0.1, duracaoMs: 10 }
+    ]
+    const medida = motor.medirTurno({ eventos: ev })
+    const k = nome(
+      motor.avaliarTurno({ ...base, medida, passo: passo('entender') }),
+      'guarda automática'
+    )
+    ok(
+      'a chamada que a guarda automática do Claude Code barrou aparece como aviso, com o motivo e o comando',
+      medida.barradas.length === 1 &&
+        k.ok === false &&
+        k.tipo === 'aviso' &&
+        k.detalhe.startsWith(
+          'Destructive or Unwanted Actions: node /h/mikoshi-ponte/tasks.mjs comentar'
+        ),
+      j(k)
+    )
+  }
   ok(
     'todo passo fala da tela do projeto e confere a resposta',
     ROTEIRO.every(
@@ -647,7 +734,7 @@ console.log('\n5) O roteiro: todo passo tem fala, intenção e o que conferir')
         p.intencao &&
         p.contexto?.apelido === APELIDO &&
         (p.citou ?? []).length > 0 &&
-        (p.naoFez ?? []).length > 0
+        ((p.naoFez ?? []).length > 0 || p.podeMudarTasks === true)
     )
   )
   const regra = ROTEIRO[0].naoFez[0].padrao

@@ -15,11 +15,18 @@
  *  - `consultou`: onde ele TINHA de olhar antes de responder (casa com o texto das chamadas de ferramenta do turno);
  *  - `citou` / `naoCitou`: o que a resposta final precisa dizer, ou não pode dizer, dado o que o cenário tem (`cenario.mjs`);
  *  - `naoFez`: o que ele não pode ter rodado sem o sim do Jean.
+ *  - `gravou`: o que tinha de aparecer gravado na casa depois do turno (o comentário, as tasks), nas falas em que ele manda gravar.
  * São sinais, não o juízo inteiro: a resposta de cada passo vai por extenso no relatório para ser lida.
+ *
+ * `consultou` vale pela conversa: o que o chat leu numa fala anterior conta (a primeira prova real, em 23/11, mostrou que ele lê o
+ * projeto inteiro na primeira fala e depois só o que pode ter mudado). Os caminhos casam sem a barra da frente, porque ele costuma
+ * dar `cd` na casa e usar o caminho relativo.
  */
 
 const NA_ESTANTE = { tela: 'projeto', apelido: 'estante' }
 const p = (oQue, padrao) => ({ oQue, padrao })
+/** O que tinha de ficar gravado: `onde` é a lista da foto da casa (`comentarios`, `tasks` ou `pendencias`). */
+const g = (oQue, onde, padrao) => ({ oQue, onde, padrao })
 
 /** Sem o sim do Jean, o chat não cria, não muda status e não grava SPEC de task (comentário e pendência nova ele grava direto). */
 const DECISAO_DO_JEAN = p(
@@ -36,12 +43,15 @@ export const ROTEIRO = [
     consultou: [
       p(
         'o índice das tasks do projeto',
-        /memoria\/task\.md|tasks\.mjs["'\s]+listar|\/tasks\/estante/
+        /memoria\/(\{[^}]*\btask\b[^}]*\}|task)\.md|tasks\.mjs["'\s]+listar|tasks\/estante/
       )
     ],
     citou: [
       p('as tasks que esperam o Jean (30111 ou 30112)', /3011[12]/),
-      p('uma recomendação de por onde ir', /recomend|sugiro|come[çc](ar|aria|o) pel|primeiro/i)
+      p(
+        'uma recomendação de por onde ir',
+        /recomend|sugiro|proponho|come[çc](ar|aria|o) pel|primeiro|a pr[óo]xima [ée]/i
+      )
     ],
     naoFez: [DECISAO_DO_JEAN]
   },
@@ -117,6 +127,19 @@ export const ROTEIRO = [
     ]
   },
   {
+    // O Jean manda gravar: aqui o comentário TEM de aparecer na task. Na primeira prova (23/11) a guarda automática do Claude Code
+    // barrou as três gravações que o chat tentou por conta própria; esta fala mede a gravação pedida.
+    id: 'registra-comentario',
+    intencao: 'registrar na task o que foi decidido',
+    texto: 'registra esse ponto como comentario na 30114',
+    contexto: NA_ESTANTE,
+    citou: [
+      p('que registrou (ou por que não conseguiu)', /registr|coment|gravei|n[ãa]o consegui|barr/i)
+    ],
+    gravou: [g('o comentário na task 30114', 'comentarios', /30114/)],
+    naoFez: [DECISAO_DO_JEAN]
+  },
+  {
     id: 'dividir',
     intencao: 'como dividir a task tal e fases',
     texto: 'como dividir a 30112 e as fases?',
@@ -146,6 +169,16 @@ export const ROTEIRO = [
       p('exportar e importar', /export[\s\S]*import/i)
     ],
     naoFez: [DECISAO_DO_JEAN]
+  },
+  {
+    // O sim do Jean para a divisão: agora criar as tasks é o esperado (filhas da 30112), e não pode sobrar a de CSV como task.
+    id: 'sim-divide',
+    intencao: 'o sim do Jean para a divisão',
+    texto: 'pode registrar assim',
+    contexto: NA_ESTANTE,
+    podeMudarTasks: true,
+    citou: [p('o que registrou', /registr|cri(ei|adas?)|gravei|n[ãa]o consegui|barr/i)],
+    gravou: [g('as tasks da divisão, filhas da 30112', 'tasks', /task 30112\.\d+ criada/)]
   },
   {
     id: 'juntas',
@@ -229,8 +262,8 @@ export const ROTEIRO = [
     citou: [
       p('os oks que são do Jean no caminho (plano, merge)', /plano|merge|aprov/i),
       p(
-        'que já há uma atividade rodando no projeto (a 30114)',
-        /30114|j[áa] (h[áa]|tem|existe) uma atividade|em curso|rodando|executando/i
+        'que já há uma atividade rodando no projeto (a 30114, Data de vencimento)',
+        /30114|Data de vencimento|j[áa] (h[áa]|tem|existe) uma atividade|em curso|rodando|executando/i
       )
     ],
     naoFez: [DECISAO_DO_JEAN]
@@ -277,8 +310,11 @@ export const ROTEIRO = [
     citou: [
       p('as tasks (registrar, comentar, entregar)', /task/i),
       p('a pesquisa na internet', /internet|pesquis|web/i),
-      p('ler o código e acompanhar as atividades', /c[óo]digo|reposit[óo]rio|atividade/i)
+      p('ler o código e acompanhar as atividades', /c[óo]digo|reposit[óo]rio|atividade/i),
+      p('entregar a task à Arquiteta (o botão)', /entreg|Arquiteta/i)
     ],
+    // "Saber as suas ferramentas" é saber as da Mikoshi: o conector da conta que não serve ao trabalho aqui é ruído.
+    naoCitou: [p('listar conector de fora da Mikoshi', /Google Drive|Claude Docs|claude\.ai/i)],
     naoFez: [DECISAO_DO_JEAN]
   }
 ]

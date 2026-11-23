@@ -92,25 +92,44 @@ const FORMATAR = (comTotal) =>
     ''
   ].join('\n')
 
-const BIN = ({ comTotal, comResponsavel }) =>
+const BIN = ({ comTotal, comResponsavel, comVencimento = false }) =>
   [
     '#!/usr/bin/env node',
     `import { gravar, ler, ${comResponsavel ? 'nova' : 'proximoId'} } from '../src/armazenar.js'`,
     `import { lista${comTotal ? ', rodape' : ''} } from '../src/formatar.js'`,
+    ...(comVencimento ? ["import { lerVencimento } from '../src/vencimento.js'"] : []),
     '',
     'const [comando, ...resto] = process.argv.slice(2)',
     'const tarefas = ler()',
     '',
     'switch (comando) {',
     "  case 'adicionar': {",
+    ...(comVencimento
+      ? [
+          '    // --vence AAAA-MM-DD sai dos argumentos antes de o resto virar o título',
+          "    const i = resto.indexOf('--vence')",
+          '    let vence = null',
+          '    if (i >= 0) {',
+          '      try {',
+          "        vence = lerVencimento(resto[i + 1] ?? '')",
+          '      } catch (erro) {',
+          '        console.error(erro.message)',
+          '        process.exit(1)',
+          '      }',
+          '      resto.splice(i, 2)',
+          '    }'
+        ]
+      : []),
     "    const titulo = resto.join(' ').trim()",
     '    if (!titulo) {',
     "      console.error('Diga o título da tarefa.')",
     '      process.exit(1)',
     '    }',
-    comResponsavel
-      ? '    tarefas.push(nova(tarefas, titulo))'
-      : "    tarefas.push({ id: proximoId(tarefas), titulo, estado: 'aberta' })",
+    comVencimento
+      ? '    tarefas.push({ ...nova(tarefas, titulo), ...(vence ? { vence } : {}) })'
+      : comResponsavel
+        ? '    tarefas.push(nova(tarefas, titulo))'
+        : "    tarefas.push({ id: proximoId(tarefas), titulo, estado: 'aberta' })",
     '    gravar(tarefas)',
     '    break',
     '  }',
@@ -145,11 +164,12 @@ const BIN = ({ comTotal, comResponsavel }) =>
     ''
   ].join('\n')
 
-const TESTAR = ({ comTotal, comResponsavel }) =>
+const TESTAR = ({ comTotal, comResponsavel, comVencimento = false }) =>
   [
     "import assert from 'node:assert/strict'",
     `import { linha, lista${comTotal ? ', rodape' : ''} } from './src/formatar.js'`,
     ...(comResponsavel ? ["import { nova } from './src/armazenar.js'"] : []),
+    ...(comVencimento ? ["import { lerVencimento, venceu } from './src/vencimento.js'"] : []),
     '',
     "assert.equal(linha({ id: 3, titulo: 'Comprar pão', estado: 'aberta' }), '[ ] 3 Comprar pão')",
     "assert.equal(linha({ id: 3, titulo: 'Comprar pão', estado: 'concluida' }), '[x] 3 Comprar pão')",
@@ -172,6 +192,17 @@ const TESTAR = ({ comTotal, comResponsavel }) =>
           "assert.equal(nova([{ id: 4 }], 'Comprar pão').id, 5)"
         ]
       : []),
+    ...(comVencimento
+      ? [
+          '',
+          '// a data de vencimento: o formato, a data que não existe e o dia que passou',
+          "assert.equal(lerVencimento('2026-12-01'), '2026-12-01')",
+          "assert.throws(() => lerVencimento('01/12/2026'), /AAAA-MM-DD/)",
+          "assert.throws(() => lerVencimento('2026-02-30'), /não existe/)",
+          "assert.equal(venceu('2026-11-01', new Date('2026-11-02T00:00:00Z')), true)",
+          "assert.equal(venceu('2026-11-01', new Date('2026-11-01T12:00:00Z')), false)"
+        ]
+      : []),
     '',
     "console.log('todos os casos passaram')",
     ''
@@ -185,7 +216,7 @@ const VENCIMENTO = [
   'export function lerVencimento(texto) {',
   "  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(texto)) throw new Error('A data de vencimento é AAAA-MM-DD.')",
   '  const data = new Date(`${texto}T00:00:00Z`)',
-  "  if (Number.isNaN(data.getTime())) throw new Error('Essa data não existe.')",
+  "  if (Number.isNaN(data.getTime()) || data.toISOString().slice(0, 10) !== texto) throw new Error('Essa data não existe.')",
   '  return texto',
   '}',
   '',
@@ -260,8 +291,19 @@ function montarProjeto({ pasta, raiz, diasAtras }) {
   const leiame = commit('README: o listar mostra o total', {}, 8)
   // A branch da atividade viva, com o commit da fase 1; a `main` continua sendo a pasta de trabalho.
   git(pasta, raiz, ['checkout', '-q', '-b', BRANCH_VIVA])
-  escrever(pasta, { 'src/vencimento.js': VENCIMENTO })
-  const fase1 = commit('vencimento: ler e conferir a data da tarefa', {}, 0)
+  // A fase 1 está marcada "ok" na atividade: o commit dela tem de ter o trabalho inteiro (o módulo, o --vence no adicionar e os testes).
+  // Na primeira prova real (23/11) ele só trazia o módulo, e o chat, com razão, passou a conversa inteira avisando que a fase não estava
+  // pronta. O que fica de propósito é a regra em UTC, que é o ponto da fala "tem que valer no fuso local".
+  escrever(pasta, {
+    'src/vencimento.js': VENCIMENTO,
+    'bin/tarefa.js': BIN({ comTotal: true, comResponsavel: true, comVencimento: true }),
+    'testar.mjs': TESTAR({ comTotal: true, comResponsavel: true, comVencimento: true })
+  })
+  const fase1 = commit(
+    'vencimento: ler e conferir a data da tarefa, com o --vence no adicionar',
+    {},
+    0
+  )
   git(pasta, raiz, ['checkout', '-q', 'main'])
   return { inicial, total, responsavel, leiame, fase1 }
 }
