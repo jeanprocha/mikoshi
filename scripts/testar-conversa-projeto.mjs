@@ -22,7 +22,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { join } from 'path'
+import { join, resolve } from 'path'
 import { pathToFileURL } from 'url'
 
 process.env.MIKOSHI_CONVERSA_SEM_MAIN = '1'
@@ -908,6 +908,15 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
   const principalNovo = M.acrescimoDoPrompt({ tipo: 'principal', apelido: 'principal', nome: 'Mikoshi', pasta: '/home/jean', home: '/home/jean', projetos: projetos7, tasks: true })
   ok('14.2: o principal com `tasks` traz o mesmo parágrafo com <apelido do projeto>, a ressalva do projeto não migrado e não manda mais "escreva lá"', principalNovo.includes('/home/jean/tasks/<apelido do projeto>/<id>/') && principalNovo.includes('criar --projeto <apelido do projeto> --titulo') && principalNovo.includes('"projeto":"<apelido do projeto>"') && principalNovo.includes('Isto vale para o projeto cujo `task.md` diz "Índice escrito pela plataforma"; nos outros, `task.md` e `pendencia.md` ainda se mantêm à mão.') && principalNovo.includes('o `task.md` e o `pendencia.md`.') && !principalNovo.includes('escreva lá') && principalAntigo.includes('escreva lá') && !principalAntigo.includes('tasks.mjs'))
   ok('14.2: 23/11, o principal traz o caminho da referência do Azure com <apelido do projeto>; sem `tasks`, não', principalNovo.includes('`/home/jean/tasks/<apelido do projeto>/referencia-do-azure/<número>.md`') && !principalAntigo.includes('referencia-do-azure'))
+  {
+    const recado = 'Atividade EM CURSO: decisão ou correção vai por "Mandar recado", na tela da atividade, sem esperar o merge nem virar task filha (você redige, o Jean manda).'
+    const ponteiro = 'Suas ferramentas (tasks, entregar, recado, cabine, pesquisa): `/home/jean/mikoshi-ponte/chat-ferramentas.md`. Leia antes de dizer o que pode fazer ou que não sabe como se faz algo aqui.'
+    ok('14.2: 23/11, o principal e o projeto sabem do recado para a atividade em curso e de onde ler as próprias ferramentas, com ou sem tasks', [principalNovo, principalAntigo, novo, antigo].every((x) => x.includes(recado) && x.includes(ponteiro)))
+    ok('14.2: 23/11, o comando das tasks vai sozinho e com o caminho inteiro', novo.includes('sozinho e com este caminho inteiro (com `cd`, `&&` ou caminho relativo a guarda barra') && principalNovo.includes('sozinho e com este caminho inteiro'))
+    const guia = readFileSync(resolve('ponte', M.ARQUIVO_DAS_FERRAMENTAS), 'utf8')
+    ok('14.2: o arquivo das ferramentas existe na ponte e fala do que é da Mikoshi: tasks, entregar, recado, cabine e pesquisa; e manda não listar conector da conta', ['comentar … --de chat', 'criar … --pendencia', 'bloco `task`', '"Mandar recado"', 'navegador.mjs', 'Pesquisa na internet', 'referencia-do-azure', '2.000 caracteres', 'Não liste conector'].every((x) => guia.includes(x)), guia.slice(0, 300))
+    ok('14.2: o implantador leva o arquivo das ferramentas', readFileSync(resolve('scripts/implantar-ponte.sh'), 'utf8').includes('ponte/mudancas-da-plataforma.md ponte/chat-ferramentas.md; do'))
+  }
   const ativ = (extra = {}) => ({ tipo: 'atividade', apelido: 'ca-x', nome: 'REIN', pasta: '/home/jean/projetos/rein', home: '/home/jean', minha: '/home/jean/claude/rein/atividades/x', atividade: { titulo: 'T', slug: 'x', pasta: '/home/jean/atividades/x', viva: true }, ...extra })
   const atAntiga = M.acrescimoDoPrompt(ativ())
   const atNova = M.acrescimoDoPrompt(ativ({ tasks: true }))
@@ -1015,6 +1024,11 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
   ]
   const liberados = fora.filter(([, c]) => cmd(c) !== null).map(([n]) => n)
   ok(`14.6: outras ${fora.length} formas continuam com cartão`, liberados.length === 0, liberados.join(' | '))
+  {
+    const direta = (comando) => M.gravacaoDiretaDasTasks('Bash', { command: comando }, opc)
+    ok('14.6: gravação direta (23/11): ler, comentar como chat e a pendência nova; criar task, status e SPEC não', ['listar --projeto lab', 'ver --projeto lab --id T1', 'comentar --projeto lab --id T1 --de chat --texto "x"', 'criar --projeto lab --titulo "x" --origem chat --pendencia'].every((x) => direta(`node ${T} ${x}`)) && ['criar --projeto lab --titulo "x" --origem chat', 'status --projeto lab --id T1 --para aberta', 'reindexar --projeto lab'].every((x) => direta(`node ${T} ${x}`) === null))
+    ok('14.6: `--pendencia` só vale como opção: um título chamado "--pendencia" continua sendo task de verdade', direta(`node ${T} criar --projeto lab --titulo "--pendencia" --origem chat`) === null && cmd(`node ${T} criar --projeto lab --titulo "x" --origem chat --pendencia`).pendencia === true && cmd(`node ${T} criar --projeto lab --titulo "x" --origem chat`).pendencia === undefined)
+  }
   ok('14.6: outra ferramenta (Read, Write) e comando que não é string seguem com cartão', cmd(`node ${T} listar --projeto lab`, opc, 'Read') === null && M.comandoDasTasks('Bash', { command: 42 }, opc) === null && M.comandoDasTasks('Bash', null, opc) === null)
   const principal = { home: '/home/jean', apelido: null, projetos: ['lab', 'outro'], uid: 1000 }
   ok('14.7: no principal vale o projeto do cadastro; o que não está nele não', cmd(`node ${T} listar --projeto outro`, principal)?.projeto === 'outro' && cmd(`node ${T} listar --projeto fantasma`, principal) === null && cmd(`node ${T} listar --projeto lab`, { ...principal, projetos: [{ apelido: 'lab' }] })?.projeto === 'lab' && cmd(`node ${T} listar --projeto lab`, { home: '/home/jean', apelido: null, projetos: [] }) === null)
@@ -1090,7 +1104,7 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
     const lib = ev('permissao-decidida').find((x) => x.por === 'tasks')
     ok('14.9: o comando das tasks que o Claude Code pergunta é liberado sem cartão, com o registro `por: tasks`', d.estado.decisoes[0]?.ok === true && ev('pergunta').length === 0 && lib?.acao === 'liberar' && lib.motivo === 'comando das tasks', JSON.stringify({ decisoes: d.estado.decisoes, lib }))
     const hooks = d.estado.options.hooks.PreToolUse[0].hooks
-    ok('14.9: o hook do índice está junto do dos segredos', hooks.length === 2)
+    ok('14.9: os três hooks, na ordem: os dois que negam (segredo, índice) e o que libera o comando das tasks', hooks.length === 3)
     await conv.parar()
     await rodando
   }
@@ -1110,6 +1124,28 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
     const liberado = await hook({ hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: alvo } })
     const motivo = negado.hookSpecificOutput?.permissionDecisionReason ?? ''
     ok('14.10: o hook nega a edição do índice com o motivo dito (o comando com o caminho real), grava `estacionar` por hook, e deixa a leitura passar', negado.hookSpecificOutput?.permissionDecision === 'deny' && motivo.includes(`${alvo} é índice escrito pela plataforma e não se edita.`) && motivo.includes(`node ${n.home}/mikoshi-ponte/tasks.mjs`) && motivo.includes('sem argumento ele mostra o uso') && Object.keys(liberado).length === 0 && n.eventos.some((x) => x.event === 'permissao-decidida' && x.acao === 'estacionar' && x.por === 'hook' && /índice das tasks/.test(x.motivo)), motivo)
+    // 23/11 (prova real do chat): o classificador do modo auto negou as gravações que o chat tentou por conta própria, sem consultar o canUseTool.
+    const hookDasTasks = d.estado.options.hooks.PreToolUse[0].hooks[2]
+    const T2 = `node ${n.home}/mikoshi-ponte/tasks.mjs`
+    const pedir = (command) => hookDasTasks({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command } })
+    const antesDoHook = n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').length
+    const comentar = await pedir(`${T2} comentar --projeto lab --id T1 --de chat --texto "medido hoje"`)
+    const pendencia = await pedir(`${T2} criar --projeto lab --titulo "achado" --origem chat --pendencia`)
+    const liberados = n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').slice(antesDoHook)
+    ok('14.11: o hook LIBERA o comentário como chat e a pendência nova (permissionDecision allow), com o registro `por: tasks`', comentar.hookSpecificOutput?.permissionDecision === 'allow' && pendencia.hookSpecificOutput?.permissionDecision === 'allow' && liberados.length === 2 && liberados.every((x) => x.acao === 'liberar' && x.motivo === 'comando das tasks'), JSON.stringify({ comentar, pendencia, liberados }))
+    const deFora = [
+      `${T2} criar --projeto lab --titulo "task de verdade" --origem chat`,
+      `${T2} status --projeto lab --id T1 --para cancelada --motivo "x"`,
+      `${T2} spec --projeto lab --id T1 --arquivo ${n.home}/claude/lab/spec.md --por chat`,
+      `${T2} comentar --projeto lab --id T1 --de jean --texto "decisão do Jean"`,
+      `cd ${n.home} && node mikoshi-ponte/tasks.mjs comentar --projeto lab --id T1 --de chat --texto "x"`,
+      `node mikoshi-ponte/tasks.mjs comentar --projeto lab --id T1 --de chat --texto "x"`,
+      `${T2} comentar --projeto outro --id T1 --de chat --texto "x"`
+    ]
+    const respostas = []
+    for (const comando of deFora) respostas.push(await pedir(comando))
+    ok('14.11: o hook NÃO decide o que é do Jean nem o comando fora da forma: criar task, status, SPEC, comentário assinado como jean, com cd ou caminho relativo, outro projeto', respostas.every((r) => Object.keys(r).length === 0) && n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').length === antesDoHook + 2, JSON.stringify(respostas))
+    ok('14.11: outra ferramenta não passa pelo hook das tasks', Object.keys(await hookDasTasks({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `${n.home}/mikoshi-ponte/tasks.mjs` } })).length === 0)
     await conv.parar()
     await rodando
     n.limpar()

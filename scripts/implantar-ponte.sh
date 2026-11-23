@@ -8,7 +8,8 @@
 #
 # O que vai: os bundles gerados aqui (`build:ponte:*` do package.json, por `npx esbuild`), os `ponte/*.mjs` e `ponte/*.sh` soltos,
 # `ponte/metodologia.md` (a SEMENTE — e o VIVO `/home/jean/metodologia.md`, que é o que a Arquiteta lê: lição do g29ae, 30/10),
-# `ponte/mudancas-da-plataforma.md`, `scripts/medir-atividade.mjs` e `docs/referencias/*` (→ `referencias/`). O que NUNCA vai:
+# `ponte/mudancas-da-plataforma.md`, `ponte/chat-ferramentas.md` (o que o chat tem para trabalhar; o prompt dele aponta para lá),
+# `scripts/medir-atividade.mjs` e `docs/referencias/*` (→ `referencias/`). O que NUNCA vai:
 # `LEIA-ME-MESA.md` e `persona.md` (vivos da VPS que não se tocam sem ok).
 #
 # No fim (e nos dois atalhos que saem antes) AVISA quais chats de projeto (`mikoshi-conversa@*`) rodam código anterior ao da ponte:
@@ -64,7 +65,7 @@ md5de() { tr -d '\r' < "$1" | md5sum | cut -c1-32; }
 # `ponte/*.mjs` já inclui os bundles. A PERSONA (conversa.mjs, conversa.bundle.mjs, conversa.sh, mesa.bundle.mjs) tem instalador
 # próprio (`conversa.sh instalar`) e um serviço de pé: não vai por esta receita.
 LISTA=()
-for f in ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataforma.md; do
+for f in ponte/*.mjs ponte/*.sh ponte/metodologia.md ponte/mudancas-da-plataforma.md ponte/chat-ferramentas.md; do
   [ -f "$f" ] || continue
   case "$(basename "$f")" in LEIA-ME-MESA.md|persona.md|conversa.mjs|conversa.bundle.mjs|conversa.sh|mesa.bundle.mjs) continue ;; esac
   LISTA+=("$f:$(basename "$f")")
