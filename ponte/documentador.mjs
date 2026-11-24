@@ -279,18 +279,41 @@ export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambien
 const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
 /** Arquivo de build, teste ou ambiente: mudou, o comando ou o ambiente que o `CLAUDE.md` descreve pode ter mudado. */
 const ARQUIVO_DE_COMANDO = /(^|\/)(package\.json|composer\.json|phpunit[^/]*\.xml|vite\.config[^/]*|vitest\.config[^/]*|playwright\.config[^/]*|Makefile|Dockerfile|docker-compose[^/]*|\.github\/|\.env\.example|pint\.json|phpstan[^/]*|\.husky\/)/i
-/** A nota da Arquiteta nomeia a base de conhecimento e diz o que mudar (linha, "deixou de ser verdade", "corrija"...). */
-const NOTA_NOMEIA_E_PEDE = /(ARMADILHAS(?:\.md)?|CLAUDE\.md|docs\/\.IA\/[\w./-]+)[^\n]{0,60}(:\d+|deixou de ser|corrij|retir|acrescent|troque|supera|desatualiz|n[aã]o vale|ainda (?:diz|cita|fala))/i
+/**
+ * A nota da Arquiteta nomeia a base de conhecimento e diz o que mudar (linha, "deixou de ser verdade", "corrija"...).
+ * 24/11 (a Api do C7 usa o fuso da sessão): a nota real tinha três pedidos e nenhum sinal disparou. O marcador só valia até 60 caracteres DEPOIS
+ * do nome (e o verbo vinha antes: "Resolva ... no CLAUDE.md"), e a base nomeada como "a .IA do Web" não era caminho. Agora a linha pede quando
+ * NOMEIA a base (arquivo, `docs/.IA/...` ou o `.IA` solto) e traz um marcador de pedido EM QUALQUER PONTO dela.
+ */
+const NOTA_NOMEIA_A_BASE = /ARMADILHAS(?:\.md)?|CLAUDE\.md|AGENTS\.md|docs\/\.IA\/[\w./-]+|(?<![\w/])\.IA\b/i
+/** Os marcadores de antes (até 60 caracteres DEPOIS do nome da base), sem o `:\d+` solto: "127.0.0.1:8000" e "14:30" não são linha de arquivo. */
+const NOTA_NOMEIA_E_MARCA = /(?:ARMADILHAS(?:\.md)?|CLAUDE\.md|AGENTS\.md|docs\/\.IA\/[\w./-]+|(?<![\w/])\.IA\b)[^\n]{0,60}(?:deixou de ser|corrij|retir|acrescent|troque|supera|desatualiz|n[aã]o vale|ainda (?:diz|cita|fala))/i
+/** `arquivo:linha` colado ao nome da base ("docs/.IA/x.md:115"). */
+const NOTA_LINHA_DA_BASE = /(?:ARMADILHAS\.md|CLAUDE\.md|AGENTS\.md|docs\/\.IA\/\S*?):\d+/i
+/** O pedido explícito, no imperativo (só o imperativo: "atualizada", "alinhado", "removido" são relato): com ele, a negação fraca não cancela a oração. */
+const NOTA_PEDIDO_IMPERATIVO = /\b(?:aponte|corrija|atualize|troque|acrescente|retire|tire|resolva|alinhe|inclua|remova)\b/i
 /** A nota da Arquiteta pede explicitamente uma armadilha ou uma regra do CLAUDE.md. */
 const NOTA_PEDE_ARMADILHA = /armadilha(?:s)? (?:nova|para a \.?IA|da \.?IA|para docs)|CLAUDE\.md, regra/i
 /** 21/11: a nota que NEGA a mudança ("esta atividade JÁ É a poda; não reescreva nem volte a podar") nomeia a base e casava como pedido. */
-const NOTA_NEGA_MUDANCA = /n[aã]o (?:reescrev|volt[ae]\b|mex|alter|pod|toqu)|j[aá] [eé] (?:a |o )|sem (?:mexer|mudar|reescrever)/i
+const NOTA_NEGA_MUDANCA = /n[aã]o (?:reescrev|volt[ae]\b|mex|alter|pod|toqu)|j[aá] [eé] (?:a |o )/i
+/** 24/11: negações de uma oração só ("aponte a origem, sem reescrever o registro"; "nada a mudar"; "a .IA fica como está"): só cancelam a oração sem imperativo. */
+const NOTA_NEGA_SO_DO_TRECHO = /sem (?:mexer|mudar|reescrever)|nada a (?:mudar|fazer)|j[aá] (?:est[aá]|foi)\b|n[aã]o precisa|fica como est[aá]|segue certo/i
 /** Arquivo da base de conhecimento (relativo à raiz do repositório): `docs/.IA/**`, `CLAUDE.md`, `AGENTS.md`. */
 const ARQUIVO_DA_BASE = /^(?:docs\/\.IA\/|CLAUDE\.md$|AGENTS\.md$)/i
 
-/** A nota pede mudança na base? Por linha: a linha que nega a mudança não conta. Pura. */
+/**
+ * A nota pede mudança na base? Por linha, e dentro dela por oração (separada por `;`): a oração conta quando NOMEIA a base e traz um pedido
+ * (marcador de antes depois do nome, `arquivo:linha` colado ao nome, ou verbo no imperativo em qualquer ponto dela) e não é negada. A negação
+ * forte cancela sempre; a fraca só cancela a oração sem imperativo. Pura.
+ */
 export function notaPedeMudancaNaBase(texto) {
-  return String(texto ?? '').replace(/\r\n/g, '\n').split('\n').some((l) => (NOTA_NOMEIA_E_PEDE.test(l) || NOTA_PEDE_ARMADILHA.test(l)) && !NOTA_NEGA_MUDANCA.test(l))
+  const pede = (o) => {
+    if (NOTA_NEGA_MUDANCA.test(o)) return false
+    if (!NOTA_NOMEIA_A_BASE.test(o)) return false
+    if (!(NOTA_NOMEIA_E_MARCA.test(o) || NOTA_LINHA_DA_BASE.test(o) || NOTA_PEDIDO_IMPERATIVO.test(o))) return false
+    return !(NOTA_NEGA_SO_DO_TRECHO.test(o) && !NOTA_PEDIDO_IMPERATIVO.test(o))
+  }
+  return String(texto ?? '').replace(/\r\n/g, '\n').split('\n').some((l) => NOTA_PEDE_ARMADILHA.test(l) && !NOTA_NEGA_MUDANCA.test(l) || l.split(';').some(pede))
 }
 
 /** Um fato concreto numa frase: trecho entre crases, caminho, `Classe::metodo`, `funcao()`, identificador camelCase/PascalCase, CONSTANTE, arquivo com extensão ou `arquivo:linha`. */

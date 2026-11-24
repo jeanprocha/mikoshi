@@ -274,7 +274,8 @@ import {
   fasesNovasDeApiSemEnsaio,
   rotasDoEnsaioDaFase,
   responderTriagem,
-  textoDosGrupos
+  textoDosGrupos,
+  specComCriteriosVigentes
 } from './agentes/ferramentas-triagem'
 import {
   achadosDaFilaSemDestino,
@@ -6878,7 +6879,7 @@ function mergeComGate(opts: OpcoesArquiteta): boolean {
  * repositório-dono com `docs/README.md`): `definir_fases` a consulta para só dispensar de fase o critério de documentação que alguém escreve no fechamento.
  * Sem cartão de merge (o Laboratório, projeto de uma pasta sem Azure) o passo não roda, e o README do pedido ficou sem dono.
  */
-function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean } {
+function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean; acha?: (nomeDoArquivo: string) => string[] } {
   if (!mergeComGate(opts)) return { roda: false, motivo: 'o projeto não tem cartão de merge, e o passo da base da verdade só roda antes dele' }
   const repositorios: RepositorioParaAVerdade[] = ehMultiRepo(opts.projeto)
     ? (opts.projeto.repositorios ?? []).map((r) => ({
@@ -6894,7 +6895,32 @@ function passoDaVerdadeNoFechamento(opts: OpcoesArquiteta): { roda: boolean; mot
   if (!alvo.ok) return { roda: false, motivo: alvo.motivo }
   // 17/11 (noite): o critério que cita o documento sem o `docs/` na frente ("infra/ambientes.md") é conferido contra o repositório-dono.
   const pastaDoDono = alvo.repo.pasta
-  return { roda: true, motivo: '', ...(pastaDoDono ? { existe: (c: string) => existsSync(join(pastaDoDono, c)) } : {}) }
+  // 24/11: o critério que cita só o nome do arquivo ("publicacao.md") é achado por uma varredura limitada de `docs/` (sem a `.IA`, sem pasta de ponto
+  // nem node_modules, no máximo 2000 entradas), feita só na primeira vez que alguém pergunta.
+  let todos: string[] | null = null
+  const varrer = (): string[] => {
+    if (todos) return todos
+    const achados: string[] = []
+    let vistos = 0
+    let passouDoTeto = false
+    const andar = (rel: string): void => {
+      let nomes: import('fs').Dirent[]
+      try { nomes = readdirSync(join(pastaDoDono!, rel), { withFileTypes: true }) } catch { return }
+      for (const d of nomes) {
+        if (++vistos > 2000) { passouDoTeto = true; return }
+        if (d.name.startsWith('.') || d.name === 'node_modules') continue
+        const caminho = `${rel}/${d.name}`
+        if (d.isDirectory()) andar(caminho)
+        else achados.push(caminho)
+      }
+    }
+    if (pastaDoDono) andar('docs')
+    // Estourou o teto: a lista é incompleta, e um único achado nela poderia ser falso (o "outro" ficou sem ser visto). Sem lista, o critério segue
+    // lido como antes (fora de `docs/`), que é a recusa segura.
+    return (todos = passouDoTeto ? [] : achados)
+  }
+  const acha = (nome: string): string[] => varrer().filter((c) => c.slice(c.lastIndexOf('/') + 1).toLowerCase() === nome.toLowerCase())
+  return { roda: true, motivo: '', ...(pastaDoDono ? { existe: (c: string) => existsSync(join(pastaDoDono, c)), acha } : {}) }
 }
 
 /** Até quantos commits por repositório o cartão do merge lista. */
@@ -11711,7 +11737,8 @@ export function criarFerramentasArquiteta(
           // SPEC.md ficou com dois blocos "## SPEC". Agora a recusa vem ANTES de gravar, com o formato que a extração
           // entende; o gatilho é o mesmo do aviso (a SPEC fala de critérios e a atividade ainda não tem nenhum).
           // Atividade que já tem critérios válidos (revisão parcial, devolução do gate, `/exec-spec` com `Cn`
-          // estruturados) não cai aqui: a revisão que não repete a lista continua passando e `registrar` mescla por id.
+          // estruturados) não cai aqui: a revisão que não repete a lista continua passando e `registrar` mescla por id (24/11: só a lista que começa no C1
+          // e vai até o maior id de agora, numa seção que se diz lista de critérios, SUBSTITUI — é como se tira um critério).
           // Cabeçalho `#` não recusa: `localizarSecaoComoSaber` e `extrairObjetivoDaSpec` aceitam `#` a `######`.
           // Rodada 1 da REIN (28/10): a reescrita por seção (H) de "SPEC — decisoes" citava um critério e caiu aqui antes de a
           // lista existir. A regra só vale para a SPEC inteira ou para a parte dos critérios: outra parte não traz lista nenhuma.
@@ -12049,7 +12076,8 @@ export function criarFerramentasArquiteta(
           // 16/11 (rodada 8 da REIN, item 4): a fase de código de API que o review ou a triagem acrescenta leva a linha `ensaio:`/`depois:`, como a do plano.
           if (origemEfetiva === 'review' || origemEfetiva === 'triagem') {
             const specDoEnsaio = lerSpec(ativaAntes?.pasta ?? '')
-            const semEnsaio = fasesNovasDeApiSemEnsaio(fases, specDoEnsaio.ok ? specDoEnsaio.valor : null, coberturaDoAmbienteDe(opts), Math.max(0, ...(ativaAntes?.fases ?? []).map((f) => f.numero)) + 1)
+            // 24/11: critério revisto depois do ok: vale a lista vigente da atividade (o spec.json só é regravado no ok do plano).
+            const semEnsaio = fasesNovasDeApiSemEnsaio(fases, specDoEnsaio.ok ? specComCriteriosVigentes(specDoEnsaio.valor, ativaAntes) : null, coberturaDoAmbienteDe(opts), Math.max(0, ...(ativaAntes?.fases ?? []).map((f) => f.numero)) + 1)
             if (semEnsaio.length) return erro(`fase recusada, nada foi acrescentado:\n${semEnsaio.map((p) => `- ${p}`).join('\n')}`)
           }
           // Decisão 9 do Jean (G29): fase cujo alvo é só documentação não existe — nem a do techlead, nem a da triagem, nem a do review. A
@@ -12084,7 +12112,9 @@ export function criarFerramentasArquiteta(
           // para a correção do techlead (pequena, dentro de fase que já tem o roteiro) nem para fase só de documentação/comentário.
           let avisosDoPreview: string[] = []
           if (perna.papel !== 'techlead' && ativaAntes && !soDocumentacao) {
-            const specDaAtiva = lerSpec(ativaAntes.pasta)
+            const specLidaDaAtiva = lerSpec(ativaAntes.pasta)
+            // 24/11: idem, com os critérios vigentes quando a atividade os revisou depois do ok.
+            const specDaAtiva = specLidaDaAtiva.ok ? { ...specLidaDaAtiva, valor: specComCriteriosVigentes(specLidaDaAtiva.valor, ativaAntes) } : specLidaDaAtiva
             if (specDaAtiva.ok && specDaAtiva.valor) {
               const proximo = Math.max(0, ...ativaAntes.fases.map((f) => f.numero)) + 1
               const temPreview = projetoTemPreview(opts, ativaAntes.pasta)

@@ -55,7 +55,7 @@ export type GanchosDosGates = {
   fluxoComAgentes: () => boolean
   lerClaudeMdDoRepositorio: (repositorio: string | undefined) => string
   /** 17/11: o passo da base da verdade (agente de documentação do fechamento) roda neste projeto? Mesma condição de `concluir_atividade`. */
-  passoDaVerdadeNoFechamento: () => { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean }
+  passoDaVerdadeNoFechamento: () => { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean; acha?: (nomeDoArquivo: string) => string[] }
   /** Os comandos de ambiente de um plano (a guarda do servidor); '' = nada a recusar. */
   recusaDosComandosDeAmbienteDoPlano: (
     fases: ReadonlyArray<{ numero?: number; nome?: string; tipo?: string; instrucao?: string; padroes?: readonly string[]; repositorio?: string | null }>,

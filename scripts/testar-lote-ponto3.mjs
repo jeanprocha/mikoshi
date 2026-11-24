@@ -161,6 +161,27 @@ console.log('\n(4) o critério revisto segue até o spec.json')
   y.svc.registrar('SPEC — Como saber que ficou certo', `- C1: ${C1}`)
   ok('a revisão que volta ao critério aprovado apaga a marca', marcado && !y.ler().criteriosRevistosEm)
 
+  // 24/11: tirar um critério depois do ok. A lista inteira (C1..C6,C8, com buraco) em "SPEC — criterios" substitui; antes `mesclarCriterios` mantinha o C7.
+  const oito = Array.from({ length: 8 }, (_, i) => ({ id: `C${i + 1}`, texto: `critério número ${i + 1} do fuso` }))
+  const linhas = (lista) => lista.map((c) => `- ${c.id}: ${c.texto}`).join('\n')
+  const t = atividade('tirar-criterio', { estado: 'plano', specAprovadaEm: '2026-11-24T10:00:00.000Z', criterios: oito, criteriosAprovados: oito.map((c) => `${c.id}: ${c.texto}`) })
+  t.svc.registrar('SPEC — criterios', linhas(oito.filter((c) => c.id !== 'C7')))
+  const tirado = t.ler()
+  ok('a lista inteira em "SPEC — criterios" TIRA o C7 (C1..C6, C8) e marca a revisão', tirado.criterios.map((c) => c.id).join() === 'C1,C2,C3,C4,C5,C6,C8' && !!tirado.criteriosRevistosEm, JSON.stringify(tirado.criterios.map((c) => c.id)))
+  const m = atividade('mescla-secao-longa', { estado: 'plano', specAprovadaEm: '2026-11-24T10:00:00.000Z', criterios: oito, criteriosAprovados: oito.map((c) => `${c.id}: ${c.texto}`) })
+  m.svc.registrar('SPEC — Experiência', `texto\n\n### Como saber que ficou certo\n\n- C1: critério um revisto\n- C3: critério três revisto`)
+  ok('seção que não é a lista (critérios dentro de um texto longo) segue mesclando: nada some', m.ler().criterios.length === 8 && m.ler().criterios[0].texto === 'critério um revisto', JSON.stringify(m.ler().criterios.map((c) => c.id)))
+  // Revisão PARCIAL (C4 revisto, C6 novo) sob os nomes que se dizem lista: mescla, não apaga C1..C5.
+  const cinco = oito.slice(0, 5)
+  for (const nome of ['SPEC — Critérios revisados', 'SPEC — Como saber que ficou certo (revisão)']) {
+    const q = atividade('parcial-' + nome.length, { estado: 'plano', specAprovadaEm: '2026-11-24T10:00:00.000Z', criterios: cinco, criteriosAprovados: cinco.map((c) => `${c.id}: ${c.texto}`) })
+    q.svc.registrar(nome, '- C4: critério quatro revisto\n- C6: critério seis novo')
+    ok(`revisão parcial em "${nome}" mescla (C1..C6 ficam, C4 revisto)`, q.ler().criterios.map((c) => c.id).join() === 'C1,C2,C3,C4,C5,C6' && q.ler().criterios[3].texto === 'critério quatro revisto', JSON.stringify(q.ler().criterios.map((c) => c.id)))
+  }
+  // O `definir_fases` confere o plano contra os critérios vigentes, sem regravar o spec.json.
+  const vig = G.criteriosVigentes([{ id: 'C1', texto: 'a', provaPor: 'tela' }, { id: 'C2', texto: 'b', provaPor: 'api' }, { id: 'C3', texto: 'c', provaPor: 'tela' }], [{ id: 'C1', texto: 'a revisto' }, { id: 'C3', texto: 'c' }, { id: 'C4', texto: 'GET /x devolve 422' }])
+  ok('criteriosVigentes: o id tirado sai, o mantido herda o provaPor com o texto novo, o novo ganha o inferido', vig.map((c) => c.id).join() === 'C1,C3,C4' && vig[0].provaPor === 'tela' && vig[0].texto === 'a revisto' && vig[2].provaPor === 'api', JSON.stringify(vig))
+
   // Uma versão por seção no SPEC.md, antes do ok.
   const z = atividade('versoes', { estado: 'spec' })
   z.svc.registrar('SPEC — Experiência', 'versão um da experiência')

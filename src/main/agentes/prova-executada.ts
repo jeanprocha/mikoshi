@@ -119,14 +119,20 @@ export function problemasDeProvaExecutada(
  * `existe` (17/11): o caminho relativo existe no repositório-dono da base da verdade? Serve para reconhecer o documento que o critério cita
  * SEM o `docs/` na frente (ver `documentosDoCriterio`).
  */
-export type PassoDaVerdade = { roda: boolean; motivo: string; existe?: (caminhoRelativo: string) => boolean }
+export type PassoDaVerdade = {
+  roda: boolean
+  motivo: string
+  existe?: (caminhoRelativo: string) => boolean
+  /** 24/11: os caminhos (a partir da raiz) dos arquivos de `docs/` com este nome de arquivo, fora da `.IA`. Serve ao critério que cita só `publicacao.md`. */
+  acha?: (nomeDoArquivo: string) => string[]
+}
 
 /**
  * Os documentos que o texto de um critério cita, e se o passo da base da verdade os escreve. `escreve: null` = o texto não cita nenhum documento
  * que se reconheça (o critério só diz "documentar"): não dá para saber quem o escreve. "Base da verdade" e "catálogo" sem caminho valem como `docs/`
  * (é onde o passo escreve); `CLAUDE.md`, `AGENTS.md` e `.IA` são da base de conhecimento, que o passo não escreve.
  */
-export function documentosDoCriterio(texto: string, existe?: (caminhoRelativo: string) => boolean): { citados: string[]; escreve: boolean | null } {
+export function documentosDoCriterio(texto: string, existe?: (caminhoRelativo: string) => boolean, acha?: (nomeDoArquivo: string) => string[]): { citados: string[]; escreve: boolean | null } {
   const t = String(texto ?? '')
   const citados: string[] = []
   const por = (c: string): void => { if (!citados.some((x) => x.toLowerCase() === c.toLowerCase())) citados.push(c) }
@@ -141,8 +147,17 @@ export function documentosDoCriterio(texto: string, existe?: (caminhoRelativo: s
   // numa fase de código, onde o envelope barra `docs/`: dev parado, triagem e um cartão de pergunta ao Jean. O caminho que existe como
   // `docs/<caminho>` e não como `<caminho>` no repositório é o documento de `docs/`.
   const comODocs = (n: string): string => (existe && !/^docs\//i.test(n) && !/^readme(\.md)?$/i.test(n) && /\.[a-z0-9]+$/i.test(n) && existe(`docs/${n}`) && !existe(n) ? `docs/${n}` : n)
+  // 24/11 (a Api do C7 usa o fuso da sessão): o critério citava `publicacao.md` e `ctrle-legado-api.md`, só o nome do arquivo, e o documento
+  // mora numa subpasta (`docs/infra/`, `docs/integracoes/`). `docs/<n>` não existe, o nome foi lido como "fora de `docs/`" e o plano foi recusado.
+  // Nome sem pasta que existe UMA vez em `docs/` (fora da `.IA`) é esse documento; zero ou vários, não dá para saber: fica como estava.
+  const comODocsOuAcha = (n: string): string => {
+    const r = comODocs(n)
+    if (r !== n || !existe || !acha || n.includes('/') || !/\.[a-z0-9]+$/i.test(n) || /^readme(\.md)?$/i.test(n) || existe(n) || existe(`docs/${n}`)) return r
+    const achados = acha(n)
+    return achados.length === 1 ? achados[0] : n
+  }
   const escreveEste = (c: string): boolean => {
-    const n = comODocs(c.replace(/\\/g, '/'))
+    const n = comODocsOuAcha(c.replace(/\\/g, '/'))
     if (/(^|\/)(claude|agents)\.md$/i.test(n) || /(^|\/)\.ia(\/|$)/i.test(n)) return false
     if (/^readme(\.md)?$/i.test(n)) return problemaDoCaminhoDaVerdade('README.md') === null
     // `docs/` é pasta (sem extensão): o passo escreve nela; com extensão, o filtro de caminhos do próprio passo decide.
@@ -173,7 +188,7 @@ export function problemasDeDocumentacaoSemFase(
     const id = c.id.toUpperCase()
     if (!ehDoc.has(id)) continue
     if (fases.some((f) => f.tipo !== 'ambiente' && comoLista(f.atende).map((x) => x.toUpperCase()).includes(id))) continue
-    const { citados, escreve } = documentosDoCriterio(c.texto, passo.existe)
+    const { citados, escreve } = documentosDoCriterio(c.texto, passo.existe, passo.acha)
     const lista = citados.map((x) => `\`${x}\``).join(', ')
     // 17/11 (noite): a saída "ponha numa fase de código" só vale para o documento que uma fase de código PODE escrever. A `.IA`, o CLAUDE.md
     // e o AGENTS.md são barrados pelo envelope em toda fase comum: mandar pô-los numa fase levava o plano a um dev que não podia cumpri-lo.

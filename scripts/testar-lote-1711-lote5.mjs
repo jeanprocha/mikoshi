@@ -250,6 +250,16 @@ console.log('\n(5) o critério de documentação: caminho sem o docs/ e a saída
   const fases = [{ nome: 'Código', instrucao: 'x', teste: 'y', atende: ['C1'] }]
   ok('5.2: o plano real deixa de ser recusado: o C10 fica para o `documentar` do fechamento', PE.problemasDeDocumentacaoSemFase(fases, criterios, ['C10'], { roda: true, motivo: '', existe }).length === 0, PE.problemasDeDocumentacaoSemFase(fases, criterios, ['C10'], { roda: true, motivo: '', existe }).join(' | '))
   ok('5.2: o arquivo que existe nos dois lugares (ou só fora de `docs/`) não é tratado como de `docs/`', PE.documentosDoCriterio('atualiza `infra/rede.md`', (c) => c === 'infra/rede.md' || c === 'docs/infra/rede.md').escreve === false && PE.documentosDoCriterio('atualiza `infra/rede.md`', (c) => c === 'infra/rede.md').escreve === false)
+  // 24/11: o critério cita só o nome do arquivo (`publicacao.md`); o `acha` diz onde ele mora em `docs/`.
+  const C7 = 'quando se lê o `publicacao.md`, a seção 3 não cita o OS3_FUSO; e o `ctrle-legado-api.md` descreve a chave fuso'
+  const mora = { 'publicacao.md': ['docs/infra/publicacao.md'], 'ctrle-legado-api.md': ['docs/integracoes/ctrle-legado-api.md'] }
+  const achaFalso = (n) => mora[n] ?? []
+  const semDocs = () => false
+  ok('5.4: o nome do arquivo sem pasta que existe uma vez em `docs/` é da base da verdade: escreve', PE.documentosDoCriterio(C7, semDocs, achaFalso).escreve === true)
+  ok('5.4: (controle) sem o `acha`, o mesmo critério segue lido como fora de `docs/`', PE.documentosDoCriterio(C7, semDocs).escreve === false)
+  ok('5.4: nome ambíguo (dois arquivos em `docs/`) segue como estava: não escreve', PE.documentosDoCriterio('lê o `publicacao.md`', semDocs, () => ['docs/infra/publicacao.md', 'docs/outro/publicacao.md']).escreve === false)
+  ok('5.4: nome da `.IA` (o `acha` não a devolve) segue não escrevendo', PE.documentosDoCriterio('lê o `ARMADILHAS.md`', semDocs, () => []).escreve === false)
+  ok('5.4: o plano com o C7 real deixa de ser recusado', PE.problemasDeDocumentacaoSemFase(fases, [{ id: 'C7', texto: C7 }], ['C7'], { roda: true, motivo: '', existe: semDocs, acha: achaFalso }).length === 0)
   const daIA = PE.problemasDeDocumentacaoSemFase(fases, [{ id: 'C11', texto: 'a armadilha fica registrada em `docs/.IA/ARMADILHAS.md`' }], ['C11'], { roda: true, motivo: '', existe })
   ok('5.3: critério que pede a `.IA`: a recusa não manda mais pôr numa fase de código (o envelope barra) e aponta o `para_documentar`', daIA.length === 1 && /uma fase de código também não escreve nela/.test(daIA[0]) && /para_documentar/.test(daIA[0]) && !/ponha o documento numa fase/.test(daIA[0]), daIA.join(' | '))
   const deFora = PE.problemasDeDocumentacaoSemFase(fases, [{ id: 'C12', texto: 'o passo a passo fica em `infra/rede.md`' }], ['C12'], { roda: true, motivo: '', existe: (c) => c === 'infra/rede.md' })

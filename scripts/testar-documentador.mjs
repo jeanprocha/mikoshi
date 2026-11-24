@@ -2259,6 +2259,23 @@ await verificar('(72) 21/11 A8: atividade que só tocou a base de conhecimento n
   for (const nota of ['docs/.IA/ARMADILHAS.md:488 deixou de ser verdade. Reescreva.', 'ARMADILHAS.md, item "Rota": corrija a frase', 'Nada a mexer em CLAUDE.md.\nCLAUDE.md, regra "Tabela nova": acrescentar a exceção']) {
     assert(notaPedeMudancaNaBase(nota), `a nota pede: ${nota}`)
   }
+  // 24/11: as três linhas da nota real da Ctrle7Web (cada uma sozinha) pedem; a linha que nomeia a base sem pedido nenhum, não.
+  for (const nota of [
+    'docs/.IA/decisoes/2026-09-26-post-sem-resposta-reconcilia-antes-de-repetir.md:115 diz "hora de parede de OS3_FUSO". Desde 24/11 o fuso vem da sessão (fuso do estoque do usuário no Ctrl-e, padrão America/Sao_Paulo), decisão Ctrle7Api docs/decisoes/2026-11-24-fuso-vem-da-sessao-do-ctrle.md. Como é registro de decisão, aponte a origem atual pelo padrão da base (nota ou status), sem reescrever o registro.',
+    'A conexão ctrle da Api usa só DB_USERNAME/DB_PASSWORD (as CTRLE_DB_* saíram em 24/11). Se a .IA do Web citar CTRLE_DB_*, corrija.',
+    'Pendência p-1 (nit): o CLAUDE.md do Web pede Co-Authored-By no commit, mas o hook de commit recusa mensagem com assinatura de agente. Resolva a contradição no CLAUDE.md, alinhando a regra com o hook.'
+  ]) assert(notaPedeMudancaNaBase(nota), `a nota pede: ${nota}`)
+  // 24/11 (revisão): relato, "nada a fazer" e pedido para outro arquivo não abrem sessão paga.
+  for (const nota of [
+    'A .IA do Web já está atualizada (fase 3), nada a fazer.',
+    'O CLAUDE.md já foi alinhado com o hook na fase 2.',
+    'A Api sobe em 127.0.0.1:8000, como o CLAUDE.md descreve.',
+    'Às 14:30 conferi o CLAUDE.md: segue certo.',
+    'O ARMADILHAS.md não precisa mudar; o C7 foi removido do escopo.',
+    'CLAUDE.md: nada a mudar, a regra já está atualizada.',
+    'Ctrle7Web: atualize o README; a .IA fica como está.'
+  ]) assert(!notaPedeMudancaNaBase(nota), `a nota não pede: ${nota}`)
+  assert(!notaPedeMudancaNaBase('O CLAUDE.md descreve o fluxo de commit da Api e o da Web.'), 'nomear a base sem pedido nenhum não é pedido')
   assert(nomesDoSinal(sinaisDeQueHaAlgoAAprender({ ...base, notas: 'Esta atividade JÁ É a poda do docs/.IA/ARMADILHAS.md: não reescreva nem volte a podar.', arquivosTocados: ['src/x.ts'] })) === '', 'a nota que nega não abre sessão')
 })
 

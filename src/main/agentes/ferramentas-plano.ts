@@ -16,7 +16,7 @@ import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, probl
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
-import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, avisosDeKitDeProvaSemFaseDeDev, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
+import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, criteriosVigentes, specComCriteriosVigentes, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, avisosDeKitDeProvaSemFaseDeDev, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 
 /**
@@ -208,8 +208,14 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
       // G.29: a QA. Calculada do `spec.json` (o `provaPor` de cada critério) e da ficha (há onde provar?); a recusa vem antes de gravar.
       const ativaAgora = atividades.obterAtiva()
       if (!ativaAgora) return erro('sem atividade ativa')
-      const spec = lerSpec(ativaAgora.pasta)
-      if (!spec.ok) return erro(spec.erro)
+      const specLido = lerSpec(ativaAgora.pasta)
+      if (!specLido.ok) return erro(specLido.erro)
+      // 24/11 (a Api do C7 usa o fuso da sessão): depois do ok da SPEC, o `spec.json` só é regravado no ok do plano. Com critério revisto (um
+      // tirado, um novo), conferir o plano contra ele recusava o plano pelo critério que já saiu, e o ok do plano não vem sem um plano gravado.
+      // Os critérios vigentes da atividade valem aqui; o `spec.json` não é escrito.
+      const spec = ativaAgora.criteriosRevistosEm && specLido.valor
+        ? { ...specLido, valor: { ...specLido.valor, criterios: criteriosVigentes(specLido.valor.criterios, ativaAgora.criterios ?? []) } }
+        : specLido
       // G29 melhorias por agente, item 19 (docs/G29-MELHORIAS-POR-AGENTE.md §5 item 2): fase que deixa observável critério de tela ou API
       // precisa dizer COMO a QA o prova. Na atividade de 27/10 o `comoProvar` ficou vazio e a QA teria improvisado o roteiro. Sem PO (tudo
       // `codigo`) nada muda. Recusa reparadora ANTES de gravar.
@@ -393,7 +399,9 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       // 15/11 (etapa 2): a forma da linha opcional "depois:" também é conferida no ok (o plano pode ter vindo de acrescentar_fase).
       recusas.push(...problemasDeLinhaDepois(a.fases))
       {
-        const specDoEnsaio = lerSpec(a.pasta)
+        const specLidoDoEnsaio = lerSpec(a.pasta)
+        // 24/11: com critério revisto depois do ok, vale a lista vigente (o spec.json só é regravado no ok deste plano).
+        const specDoEnsaio = specLidoDoEnsaio.ok ? { ...specLidoDoEnsaio, valor: specComCriteriosVigentes(specLidoDoEnsaio.valor, a) } : specLidoDoEnsaio
         if (specDoEnsaio.ok && specDoEnsaio.valor?.criterios.some((c) => c.provaPor === 'api')) {
           if (hostsDeProvaDoProjeto(opts.projeto.pasta, hostsDoPreviewVivo(a.pasta)).length === 0) {
             avisoDoEnsaio = `\n\n⚠ o roteiro de API não foi ensaiado: o projeto não declara host de prova (navegador.json/ambientes.json), então não há onde rodar a primeira chamada.`

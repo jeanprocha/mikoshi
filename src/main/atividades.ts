@@ -2717,7 +2717,16 @@ export class AtividadeService {
       // lista, sem cabeçalho próprio.
       const criterios = extrairCriteriosDoRegistro(secao, texto)
       if (criterios.length > 0) {
-        a.criterios = mesclarCriterios(a.criterios, criterios)
+        // 24/11 (a Api do C7 usa o fuso da sessão): a seção "SPEC — criterios" (ou "Como saber…") traz a lista INTEIRA, como o protocolo manda.
+        // `mesclarCriterios` só substitui quando os ids são C1..Cn sem buraco; tirado o C7, a lista C1..C6,C8 era mesclada e o C7 ficava para sempre.
+        // Quando o NOME da seção declara a lista E ela parece inteira (começa no C1 e o maior id não é menor que o maior de agora), ela substitui
+        // (tirar critério vale). A revisão parcial ("- C4: revisto", "- C6: novo" em "Critérios revisados") e o texto de SPEC longa seguem mesclando.
+        const nomeDaSecao = normalizarSecao(secao)
+        const numero = (id: string): number => Number(id.slice(1))
+        const maiorAtual = Math.max(0, ...(a.criterios ?? []).map((c) => numero(c.id)))
+        const parecInteira = criterios[0].id === 'C1' && Math.max(...criterios.map((c) => numero(c.id))) >= maiorAtual
+        const listaInteira = (nomeDaSecao.includes('como saber') || /\bcriterio/.test(nomeDaSecao)) && parecInteira
+        a.criterios = listaInteira ? criterios : mesclarCriterios(a.criterios, criterios)
         this.salvar(a)
       }
     }

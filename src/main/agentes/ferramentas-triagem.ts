@@ -207,20 +207,40 @@ export function criteriosRevistosNoSpecJson(
   const s = lerSpec(pasta)
   if (!s.ok) return s
   if (!s.valor) return { ok: true, valor: null }
-  const antes = new Map(s.valor.criterios.map((c) => [c.id.toUpperCase(), c]))
-  const novos: Array<{ id: string; provaPor: ProvaPor }> = []
-  const lista = criterios.map((c) => {
-    const velho = antes.get(c.id.toUpperCase())
-    if (velho) return { ...velho, id: c.id, texto: c.texto }
-    const provaPor = provaPorInferida(c.texto)
-    novos.push({ id: c.id, provaPor })
-    return { id: c.id, texto: c.texto, provaPor }
-  })
+  const antes = new Set(s.valor.criterios.map((c) => c.id.toUpperCase()))
+  const lista = criteriosVigentes(s.valor.criterios, criterios)
+  const novos = lista.filter((c) => !antes.has(c.id.toUpperCase())).map((c) => ({ id: c.id, provaPor: c.provaPor }))
   const ids = new Set(criterios.map((c) => c.id.toUpperCase()))
   const sairam = s.valor.criterios.filter((c) => !ids.has(c.id.toUpperCase())).map((c) => c.id)
   const g = escreverSpec(pasta, { ...s.valor, criterios: lista })
   if (!g.ok) return g
   return { ok: true, valor: { novos, sairam } }
+}
+
+/**
+ * 24/11: os critérios do `spec.json` como ficam com a lista vigente da atividade (`a.criterios`): mesmo id herda os campos (o `provaPor`) com o
+ * texto novo, id novo ganha o `provaPor` inferido pelo texto, id que a lista não tem sai. Pura: o `definir_fases` a usa para checar o plano
+ * contra a lista revista SEM regravar o `spec.json` (que só é regravado no ok do plano, e o ok não vem sem um plano registrado).
+ */
+export function criteriosVigentes<C extends { id: string; texto: string; provaPor: ProvaPor }>(
+  specCriterios: readonly C[],
+  criterios: ReadonlyArray<{ id: string; texto: string }>
+): C[] {
+  const antes = new Map(specCriterios.map((c) => [c.id.toUpperCase(), c]))
+  return criterios.map((c) => {
+    const velho = antes.get(c.id.toUpperCase())
+    if (velho) return { ...velho, id: c.id, texto: c.texto }
+    return { id: c.id, texto: c.texto, provaPor: provaPorInferida(c.texto) } as C
+  })
+}
+
+/** 24/11: o `spec.json` lido, com os critérios vigentes da atividade quando ela os revisou depois do ok (ver `criteriosVigentes`); sem revisão, ele mesmo. */
+export function specComCriteriosVigentes<S extends { criterios: Array<{ id: string; texto: string; provaPor: ProvaPor }> }>(
+  spec: S | null | undefined,
+  a: { criteriosRevistosEm?: string; criterios?: ReadonlyArray<{ id: string; texto: string }> } | null | undefined
+): S | null {
+  if (!spec) return null
+  return a?.criteriosRevistosEm ? { ...spec, criterios: criteriosVigentes(spec.criterios, a.criterios ?? []) } : spec
 }
 
 type FaseDaTriagem = z.infer<typeof FASE_DA_TRIAGEM>
