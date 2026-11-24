@@ -4392,7 +4392,7 @@ type ConferenciaDoPlano = { comando?: string; url?: string; esperado_texto?: str
 type ItemAvaliadoDoPlano = { n: number; tipo: string; rotulo: string; comando?: string; origem?: string; destino?: string; repositorio?: string; pasta?: string; url?: string; esperadoTexto?: string; esperadoStatus?: number; esperadoVazio?: boolean; previa?: { origem?: string; arquivos?: number; bytes?: number } }
 type ResultadoDoItem = { n: number; tipo: string; rotulo: string; estado: 'rodou' | 'falhou' | 'nao-rodou'; ok: boolean; saida: string; truncado?: boolean; duracaoMs: number }
 /** O que a Arquiteta passa à ponte e ela não sabe sozinha: os repositórios do projeto (nome → pasta nesta VPS), para o passo `build`. */
-type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean; backupsProtegidos?: string[]; semBackupAoFim?: boolean }
+type OpcoesDoPlano = { repositorios: Record<string, string>; reloadDepoisDosPassos?: boolean }
 type ModuloDoPlano = {
   avaliarPlano: (p: string, a: string, passos: unknown[], conferencias: unknown[], origensExtras?: string[], opcoes?: OpcoesDoPlano) => { ok: boolean; problemas: string[]; itens: ItemAvaliadoDoPlano[]; conferencias: ItemAvaliadoDoPlano[]; pasta?: string; reloadAposPublicar?: string; escritaExtra?: string[]; publicaNoOkDoPlano?: boolean; reloadAutomatico?: { servico: string; comando: string } }
   /** Opcional: a ponte antiga não tem. A impressão digital de uma pasta desta VPS (04/11, item 13). */
@@ -11316,11 +11316,14 @@ export function criarFerramentasArquiteta(
       return texto(mensagem)
     }
     const trocaCodigo = planoTrocaCodigoDoServidor(lista, avaliado.escritaExtra ?? [])
-    // 14/11 (REIN, task 22462): a ponte apaga os `.pubNN` velhos depois de um plano conferido; os desta atividade ficam (o volta-atrás dela).
-    // 19/11 (task 22462, zero backup): no plano depois do merge não fica nenhum — a volta é publicar de novo o commit anterior da base.
-    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo, backupsProtegidos: backupsDaAtividade(a), semBackupAoFim: aposOMerge === true })
+    // 14/11 (REIN, task 22462): a ponte apaga os `.pub` da troca. 24/11 (quarta vez): nenhum fica no servidor, nem durante a atividade nem
+    // depois do merge, e a limpeza não espera as conferências — o backup é o git (voltar = publicar de novo o commit anterior). Só quando um
+    // passo falha a `.pub` fica (pode ser a única cópia servível), e o resultado diz quais são.
+    const r = await mod.executarPlano(opts.projeto.pasta, ambiente, lista, conferenciasParaAPonte(conferencias), origensExtrasDoEnvio(atividades), { repositorios: repositoriosParaOPlano(opts.projeto), reloadDepoisDosPassos: trocaCodigo })
     let faseAbertaPelaPublicacao = ''
     let avisoDeReload = ''
+    let pubQueFicaram: string[] = []
+    let todosOsPassosRodaram = false
     if (!r.recusado) {
       const primeiro = lista[0]?.tipo === 'enviar' ? `${lista[0].origem} → ${lista[0].destino}` : lista[0]?.tipo === 'build' ? `build ${lista[0].repositorio}` : (lista[0]?.comando ?? '?')
       // B2 (Frente B): os repositórios do plano (build e origens dos envios) e a impressão digital; um passo DIFERENTE pesa mais que os demais.
@@ -11330,6 +11333,7 @@ export function criarFerramentasArquiteta(
       // 04/11 (item 12): o "ok" do índice é "os passos rodaram". A conferência que falha não desfaz a troca: a publicação das 00:25 ficou fora do
       // "No ar agora" do cartão de merge porque o grep da conferência saiu com código 1. Quem lê o resultado da conferência é o relato, abaixo.
       const passosRodaram = (r.passos as Array<{ ok?: unknown }>).every((p) => p.ok === true)
+      todosOsPassosRodaram = passosRodaram
       if (passosRodaram && a) guardarPlanoAprovado(a.pasta, ambiente, { passos: lista, conferir: conferencias, porque, em: new Date().toISOString() })
       const digitais = digitaisDosEnvios(lista.flatMap((p, i) => (p.tipo === 'enviar' ? [{ destino: p.destino ?? '', saida: String((r.passos as Array<{ saida?: unknown }>)[i]?.saida ?? '') }] : [])))
       registrarEscritaNoIndice(opts, atividades, ambiente, 'publicação', `${lista.length} passo(s), começando por: ${primeiro}`, passosRodaram, { ...(repositoriosDoPlano.length ? { repositorios: repositoriosDoPlano } : {}), ...(impressaoDoPlano ? { impressao: impressaoDoPlano } : {}), ...(noAr ? { noAr } : {}), ...(Object.keys(digitais).length ? { digitais } : {}) })
@@ -11347,28 +11351,35 @@ export function criarFerramentasArquiteta(
       faseAbertaPelaPublicacao = abrirFaseDeAmbienteDaChamada()
       atividades.registrarObservacao()
       // BF (1.31): os backups que os `mv` deste plano criaram (os passos que RODARAM) ficam lembrados — ninguém os apaga nesta atividade.
-      const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
-      lembrarBackups(a, backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1))))
+      // 24/11: com todos os passos rodados a ponte já apagou as `.pub`; só as de um plano que parou no meio ainda existem e precisam da guarda.
+      if (!passosRodaram) {
+        const rodaram = new Set(r.passos.filter((p) => p.estado === 'rodou').map((p) => p.n))
+        pubQueFicaram = backupsDoPlano(lista.filter((_, i) => rodaram.has(i + 1)))
+        lembrarBackups(a, pubQueFicaram)
+      }
     }
     const avisoDaLimpeza = !r.limpeza
       ? ''
       : !r.limpeza.ok
-        ? `\n\n⚠ A limpeza dos backups antigos falhou (a publicação não foi afetada; a próxima tenta de novo): ${r.limpeza.saida.slice(0, 300)}`
+        ? `\n\n⚠ A limpeza das pastas da troca (\`.pub\`) falhou (a publicação não foi afetada; a próxima tenta de novo): ${r.limpeza.saida.slice(0, 300)}`
         : r.limpeza.apagados.length
-          ? `\n\nBackups antigos apagados pela plataforma (fica um por publicação): ${r.limpeza.apagados.map((b) => `\`${b}\``).join(', ')}.`
+          ? `\n\nPastas da troca apagadas pela plataforma (nenhum backup fica no servidor; voltar é publicar de novo o commit anterior): ${r.limpeza.apagados.map((b) => `\`${b}\``).join(', ')}.`
           : ''
-    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoMerge ? 'merge' : aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}`
+    // 24/11: plano que parou no meio não apaga nada; o resultado diz quais `.pub` ficaram, para ninguém ter de descobrir no servidor.
+    const avisoDasPubQueFicaram = pubQueFicaram.length ? `\n\nPastas \`.pub\` que ficaram no servidor porque um passo falhou (podem ser a única cópia servível; saem na próxima publicação que rodar todos os passos): ${pubQueFicaram.map((b) => `\`${b}\``).join(', ')}.` : ''
+    const corpo = r.recusado ? `A guarda da ponte recusou o plano na hora de rodar (a ficha do ambiente mudou depois da pergunta?), e nada rodou: ${r.saida}` : `${textoDoResultadoDaPublicacao(ambiente, r, aprovadoNoMerge ? 'merge' : aprovadoNoPlano)}${faseAbertaPelaPublicacao}${avisoDeReload}${avisoDaLimpeza}${avisoDasPubQueFicaram}`
     const detalhado = (c: ResultadoDoItem): string => `### ${c.n}. ${c.estado === 'rodou' ? 'rodou' : c.estado === 'falhou' ? 'FALHOU' : 'NÃO RODOU'} (${segundos(c.duracaoMs)}) — ${c.rotulo}\n\n\`\`\`\n${c.saida.slice(-3000)}\n\`\`\`\n`
     const gravada = gravarProvaDaPublicacao(
       pastaDaProva,
-      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}`}\n`
+      `${cabecalho}\n## Resultado\n\n${r.recusado ? corpo : `${r.passos.map(detalhado).join('\n')}${r.conferencias.length ? `\n## Conferências\n\n${r.conferencias.map(detalhado).join('\n')}` : ''}${avisoDaLimpeza}${avisoDasPubQueFicaram}`}\n`
     )
     const nota = !a ? '\n\n(sem atividade ativa: a prova não foi gravada em pasta nenhuma)' : gravada ? `\n\nPlano, ok e resultado gravados em ${pastaDaProva} (publicacao.md): cite essa pasta na evidência da fase.` : '\n\n(não consegui gravar a prova na pasta da atividade)'
     // 14/11 (ponto 4): a publicação não provada vira alarme na web (o resultado da ferramenta não vira linha do chat).
     const naoProvada = motivoDaPublicacaoNaoProvada(r)
     if (naoProvada) opts.emitir({ event: 'publicacao-nao-provada', ator: atorDaSessao(), ambiente, motivo: naoProvada })
     opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: corpo.slice(0, 4000), erro: !r.ok })
-    return r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)
+    // 24/11: `passosRodaram` é o campo estruturado de quem precisa distinguir "a troca foi feita, a conferência falhou" de "a troca não terminou" (o boletim do merge).
+    return { ...(r.ok ? texto(`${corpo}${nota}`) : erro(`${corpo}${nota}`)), passosRodaram: todosOsPassosRodaram }
   }
 
   /**
@@ -11376,6 +11387,8 @@ export function criarFerramentasArquiteta(
    * cartão). Devolve o bloco do boletim. Qualquer coisa que não termine provada — ficha sem `aposMerge`, clone fora do commit do merge, plano
    * recusado, passo ou conferência que falha, Jean que não aprova — registra o ambiente fora da base (alerta no topo do boletim) e, se a ficha
    * declara `voltar`, devolve a homologação pelo backup da troca por pasta. O merge já foi feito: o defeito vira atividade nova.
+   * 24/11: se todos os passos rodaram e só a conferência falhou, a troca foi feita (e as `.pub` já foram apagadas): o boletim diz que o build novo
+   * está no ar, com a conferência em alerta, e não tenta voltar.
    */
   const publicarHomologacaoDepoisDoMerge = (p: PublicacaoDaHomologacao): Promise<string> =>
     publicarDepoisDoMerge(p, {
@@ -11387,7 +11400,7 @@ export function criarFerramentasArquiteta(
       },
       publicar: async (plano) => {
         const r = await publicarNoAmbienteComOk({ ambiente: plano.ambiente, porque: plano.porque, passos: plano.passos as PassoDoPlano[], conferir: plano.conferir, aposOMerge: true })
-        return { saida: r.content.map((c) => ('text' in c ? c.text : '')).join('\n').trim(), erro: !!(r as { isError?: boolean }).isError }
+        return { saida: r.content.map((c) => ('text' in c ? c.text : '')).join('\n').trim(), erro: !!(r as { isError?: boolean }).isError, passosRodaram: (r as { passosRodaram?: boolean }).passosRodaram === true }
       },
       registrarForaDaBase: (ambiente, base, saida) => atividades.registrarAmbienteForaDaBase(ambiente, base, saida, 'publicacao'),
       registrarNaBase: (ambiente) => atividades.registrarAmbienteNaBase(ambiente),

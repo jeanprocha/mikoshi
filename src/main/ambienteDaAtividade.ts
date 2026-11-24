@@ -568,7 +568,7 @@ export function planoDePublicarDepoisDoMerge(p: PublicacaoDaHomologacao, ficha: 
   const voltar = decl.voltar?.filter(vale).map(passo)
   if (problemas.length) return { ok: false, motivo: `a ficha de "${p.ambiente}" usa ${[...new Set(problemas)].join(', ')} em \`publicacao.aposMerge\`, e o merge não tem esse repositório (ou há mais de um e o texto não diz qual: use \`{sha7:Repo}\`)` }
   const lista = p.repositorios.map((r) => `${r.repositorio} \`${r.base}\` (${r.sha.slice(0, 7)})`).join(', ')
-  const porque = `Ok do merge: publico em ${p.ambiente} a partir da base mergeada — ${lista}. Build, envio, troca por pasta e conferência da ficha; falhando, o ambiente volta pelo backup da troca e fica registrado fora da base.`
+  const porque = `Ok do merge: publico em ${p.ambiente} a partir da base mergeada — ${lista}. Build, envio, troca por pasta e conferência da ficha; passo que falhe no meio da troca volta pela pasta da troca; conferência que falhe com a troca feita deixa o build novo no ar, com alerta. Em qualquer falha fica registrado fora da base, e nenhum backup fica no servidor.`
   return { ok: true, plano: { ambiente: p.ambiente, porque: porque.slice(0, 600), passos, conferir, ...(voltar?.length ? { voltar } : {}) } }
 }
 
@@ -576,8 +576,11 @@ export type DepsDaPublicacaoPosMerge = {
   ficha: (ambiente: string) => FichaDaPublicacaoPosMerge | undefined
   /** O commit em que o clone do repositório está agora (`git rev-parse HEAD`); `null` se não dá para ler. */
   cabecaDoClone: (repositorio: string) => string | null
-  /** Roda o plano pelo `publicarNoAmbienteComOk` (com o ok do merge como autorização); `erro` = a ferramenta recusou ou o plano falhou/foi negado. */
-  publicar: (plano: { ambiente: string; porque: string; passos: PlanoDaPublicacaoPosMerge['passos']; conferir: ConferenciaDaFicha[] }) => Promise<{ saida: string; erro: boolean }>
+  /**
+   * Roda o plano pelo `publicarNoAmbienteComOk` (com o ok do merge como autorização); `erro` = a ferramenta recusou ou o plano falhou/foi negado.
+   * 24/11: `passosRodaram` = TODOS os passos rodaram (a troca foi feita); sem ele (ausente = false) a troca é tida como não terminada.
+   */
+  publicar: (plano: { ambiente: string; porque: string; passos: PlanoDaPublicacaoPosMerge['passos']; conferir: ConferenciaDaFicha[] }) => Promise<{ saida: string; erro: boolean; passosRodaram?: boolean }>
   registrarForaDaBase: (ambiente: string, base: string, saida: string) => void
   registrarNaBase: (ambiente: string) => void
   /** 16/11 (rodada 10, item 10): o evento `publicacao-depois-do-merge`, emitido nos dois desfechos (o resultado só existia dentro do texto do aviso de conclusão). Ausente = não emite. */
@@ -592,6 +595,8 @@ export const SAIDA_DE_PUBLICACAO_QUE_FALHOU = /\bFALHOU\b|NÃO RODOU|NÃO aprovo
  * A publicação da homologação depois do merge, do começo ao boletim. Qualquer coisa que não termine provada — ficha sem `aposMerge`, clone fora do
  * commit do merge, plano recusado, passo ou conferência que falha, Jean que não aprova — registra o ambiente fora da base (alerta no topo do boletim)
  * e, se a ficha declara `voltar`, devolve a homologação pelo backup da troca por pasta. O merge já foi feito: o defeito vira atividade nova.
+ * 24/11: exceção — todos os passos rodaram e só a conferência falhou: a troca foi feita, o build novo está no ar, não se volta (as `.pub` já
+ * foram apagadas) e o boletim diz isso, com o ambiente ainda registrado fora da base (a publicação não ficou provada).
  */
 export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: DepsDaPublicacaoPosMerge): Promise<string> {
   const base = p.repositorios[0]?.base ?? ''
@@ -611,6 +616,13 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
     deps.registrarForaDaBase(p.ambiente, base, deps.truncar(porque, 400))
     return `\n\n**⚠ ${p.ambiente} NÃO foi publicado a partir da \`${base}\`** (${quem}) — o merge já entrou, e o ambiente continua com o build de antes. O defeito vira atividade nova.\n${deps.truncar(porque, 1500)}`
   }
+  // 24/11 (task 22462): conferência vermelha com a troca feita (caso de 22/11: `/api/v1/versao` deu 409 por motivo externo). O build novo ESTÁ no ar
+  // e as `.pub` já foram apagadas pela ponte: não há para onde voltar pela pasta, e dizer "continua com o build de antes" seria falso.
+  const conferenciaFalhou = (porque: string): string => {
+    evento(false, porque)
+    deps.registrarForaDaBase(p.ambiente, base, deps.truncar(`a troca foi feita (o build novo está no ar), mas a conferência falhou: ${porque}`, 400))
+    return `\n\n**⚠ ${p.ambiente} publicado a partir da \`${base}\`, mas a conferência falhou** (${quem}) — o build novo já está no ar; o que não passou foi a conferência abaixo. Confira à mão; voltar é publicar de novo o commit anterior.\n${deps.truncar(porque, 1500)}`
+  }
   const montado = planoDePublicarDepoisDoMerge(p, deps.ficha(p.ambiente))
   if (!montado.ok) return fora(montado.motivo)
   // "A partir da base mergeada": o clone onde o build roda tem de estar no commit que entrou na base (no fast-forward é o tip da branch da atividade).
@@ -627,12 +639,13 @@ export async function publicarDepoisDoMerge(p: PublicacaoDaHomologacao, deps: De
     deps.registrarNaBase(p.ambiente)
     return `\n\n**${p.ambiente} igual à \`${base}\`** (${quem}) — publicado a partir da base mergeada, pelo ok do merge: ${deps.truncar(r.saida, 1500)}`
   }
+  if (r.passosRodaram === true) return conferenciaFalhou(deps.truncar(r.saida, 1200))
   let volta: string
   if (plano.voltar?.length) {
     const v = await deps.publicar({ ambiente: plano.ambiente, porque: `Volto o ${plano.ambiente} pelo backup da troca por pasta: a publicação depois do merge de ${quem} falhou.`, passos: plano.voltar, conferir: [] })
     volta = v.erro || SAIDA_DE_PUBLICACAO_QUE_FALHOU.test(v.saida) ? `\n\nA volta pelo backup da troca por pasta TAMBÉM falhou — o ${p.ambiente} pode estar parcial: ${deps.truncar(v.saida, 600)}` : `\n\nA volta pelo backup da troca por pasta rodou: o ${p.ambiente} ficou no build de antes do merge.`
   } else {
-    volta = '\n\nA ficha não declara `publicacao.aposMerge.voltar`: nada foi desfeito sozinho; o backup da troca por pasta está no servidor.'
+    volta = '\n\nA ficha não declara `publicacao.aposMerge.voltar`: nada foi desfeito sozinho. Se a troca parou no meio, as pastas `.pub` que ficaram estão nomeadas na saída acima (se não houver nome, a próxima publicação que rodar todos os passos as apaga); voltar é publicar de novo o commit anterior.'
   }
   return fora(`${deps.truncar(r.saida, 700)}${volta}`)
 }
@@ -678,7 +691,7 @@ export function blocoDoCartaoDoMergeComAPublicacao(
     const aviso = (naoLevados ?? []).filter((n) => n.arquivos.length).map((n) => `\n  ⚠ ${n.repositorio}: mudou e a receita não leva: ${n.arquivos.slice(0, 8).map((f) => `\`${f}\``).join(', ')}${n.arquivos.length > 8 ? ` e mais ${n.arquivos.length - 8}` : ''}`).join('')
     return `- ${quem} → \`${p.ambiente}\`: ${partes.join('; ')}.${autorizada ? '' : ' (esta publicação pedirá um cartão à parte)'}${aviso}`
   })
-  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}${deFora}\nSe a publicação falhar, o ambiente volta pelo backup da troca por pasta e fica registrado fora da base, com alerta; o defeito vira atividade nova, porque o merge já terá sido feito.`
+  return `\n\n**Com o seu ok, a plataforma publica depois do merge, a partir da base mergeada** (um clique só${comVoltaDoTesteNoCartao ? '; a volta do teste05 à base segue a regra da ficha dele, dita acima: pelo ok do plano ou pelo seu "Executar"' : ''}):\n${linhas.join('\n')}${deFora}\nSe um passo falhar no meio da troca, o ambiente volta pela pasta da troca; se só a conferência falhar, o build novo fica no ar, com alerta e a conferência à vista. Nenhum backup fica no servidor (o backup é o git: voltar é publicar de novo o commit anterior). Em qualquer falha o ambiente fica registrado fora da base, e o defeito vira atividade nova, porque o merge já terá sido feito.`
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

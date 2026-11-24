@@ -347,6 +347,11 @@ try {
     limparLog()
     const primeiro = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [{ tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/JA_EXISTE' }, PASSOS_BONS[1], PASSOS_BONS[2]] })
     ok('falha no passo 1: os outros dois "NÃO RODOU" e o SSH só viu o envio', primeiro.erro && /1\. FALHOU/.test(primeiro.texto) && /2\. NÃO RODOU/.test(primeiro.texto) && /3\. NÃO RODOU/.test(primeiro.texto) && chamadasAoSsh().length === 1 && primeiro.texto.includes('File exists'), primeiro.texto)
+    // 24/11 (task 22462): plano que para depois de um `mv` para `.pub`: o resultado nomeia a pasta que ficou e não apaga nada.
+    L.cartoes.push({ texto: DEUS_OK })
+    limparLog()
+    const comPub = await L.chamarCru('publicar_no_ambiente', { ambiente: 'homologacao', porque: PORQUE, passos: [{ tipo: 'enviar', origem: 'dist', destino: '/var/www/html/c7/web/6.6.0.novo' }, { tipo: 'comando', comando: 'mv /var/www/html/c7/web/6.6.0 /var/www/html/c7/web/6.6.0.pub9' }, { tipo: 'comando', comando: 'touch FALHA' }], conferir: CONFERIR_BOM })
+    ok('passo que falha depois do mv para .pub: o resultado diz que a `.pub9` ficou no servidor e que sai na próxima publicação completa; nada foi apagado', comPub.erro && comPub.texto.includes('que ficaram no servidor') && comPub.texto.includes('6.6.0.pub9') && !comPub.texto.includes('apagadas pela plataforma') && !chamadasAoSsh().some((l) => l.includes('rm -rf')), comPub.texto)
   }
 
   // ============================================================================================ 4
@@ -1265,8 +1270,9 @@ try {
 
   // ============================================================================================ 14/11
   // REIN, task 22462: a receita guarda um backup por publicação, mas ninguém apagava os anteriores (20 na web, 33 na api). A ponte
-  // limpa os `<pasta>.pubNN` velhos depois de um plano rodado e conferido; ficam o recém-criado e os da atividade em curso.
-  console.log('\n14/11) a ponte apaga os backups .pubNN velhos depois da publicação')
+  // limpa os `<pasta>.pubNN`. 24/11 (quarta vez): nenhum `.pub` fica no servidor (nem o recém-criado, nem os da atividade), e a limpeza
+  // roda assim que todos os passos rodam, sem esperar as conferências; passo que falha não apaga nada.
+  console.log('\n14/11 e 24/11) a ponte apaga todas as pastas .pub da troca, sem depender das conferências')
   {
     const { backupsPubDoPlano, backupsVelhos, executarPlano } = await import(pathToFileURL(join(process.cwd(), 'ponte', 'ambiente.mjs')).href)
     const W = '/var/www/html/c7/web'
@@ -1299,16 +1305,35 @@ try {
     const r = await executarPlano(L.proj, 'homologacao', PASSOS_PUB, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {}, backupsProtegidos: [`${W}/6.6.0.pub2`] })
     const rm = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
     ok(
-      'executarPlano conferido: lista os backups e apaga só o velho que não é da atividade (pub1); ficam o recém-criado (pub3) e o protegido (pub2)',
-      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.pub1`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.pub1'`),
+      '(iii) executarPlano (durante a atividade, com `backupsProtegidos` ignorado): apaga pub1, pub2 e pub3 — nem o recém-criado nem o protegido ficam; o .anterior-x feito à mão fica',
+      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.pub1`, `${W}/6.6.0.pub2`, `${W}/6.6.0.pub3`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.pub1' '${W}/6.6.0.pub2' '${W}/6.6.0.pub3'`),
       `${JSON.stringify(r.limpeza)}\n${chamadasAoSsh().join('\n')}`
     )
     limparLog()
     const conferenciaFalha = await executarPlano(L.proj, 'homologacao', PASSOS_PUB, [{ comando: 'cat versao.txt', esperadoTexto: '9.9.9' }], [], { repositorios: {} })
-    ok('conferência que falha: nada é apagado (os backups ficam para a próxima publicação que der certo)', !conferenciaFalha.ok && !conferenciaFalha.limpeza && !chamadasAoSsh().some((l) => l.includes('rm -rf') || l.includes('ls -1d')), chamadasAoSsh().join('\n'))
+    const iRm = chamadasAoSsh().findIndex((l) => l.includes('rm -rf'))
+    ok(
+      '(i) todos os passos rodaram e a conferência falha: os .pub são apagados mesmo assim (a troca foi feita) e a limpeza roda antes da conferência',
+      !conferenciaFalha.ok && conferenciaFalha.limpeza?.ok && conferenciaFalha.limpeza.apagados.length === 3 && iRm >= 0 && iRm < chamadasAoSsh().findIndex((l) => l.includes('cat versao.txt')),
+      chamadasAoSsh().join('\n')
+    )
+    limparLog()
+    const passoFalha = await executarPlano(
+      L.proj,
+      'homologacao',
+      [PASSOS_PUB[0], PASSOS_PUB[1], { tipo: 'comando', comando: 'touch FALHA' }, PASSOS_PUB[2]],
+      [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }],
+      [],
+      { repositorios: {} }
+    )
+    ok(
+      '(ii) passo que falha: nada é apagado nem listado (a .pub pode ser a única cópia servível) e a conferência não roda',
+      !passoFalha.ok && !passoFalha.limpeza && passoFalha.passos[2].estado === 'falhou' && !chamadasAoSsh().some((l) => l.includes('rm -rf') || l.includes('ls -1d')),
+      chamadasAoSsh().join('\n')
+    )
     limparLog()
     const semPub = await executarPlano(L.proj, 'homologacao', PASSOS_BONS, [], [], { repositorios: {} })
-    ok('plano sem backup .pubNN (o .anterior dos testes antigos): nenhuma listagem nem limpeza', semPub.ok && !semPub.limpeza && !chamadasAoSsh().some((l) => l.includes('ls -1d') || l.includes('rm -rf')), chamadasAoSsh().join('\n'))
+    ok('plano sem backup .pub (o .anterior dos testes antigos): nenhuma listagem nem limpeza', semPub.ok && !semPub.limpeza && !chamadasAoSsh().some((l) => l.includes('ls -1d') || l.includes('rm -rf')), chamadasAoSsh().join('\n'))
   }
 
   // ============================================================================================ 18/11
@@ -1353,25 +1378,19 @@ try {
     const r = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {} })
     const rm = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
     ok(
-      'executarPlano conferido com backup pelo commit: apaga o .pub70 e o .pub-fcbb336; ficam o .pub-7c5ecb8 deste plano e o .pub-backup',
-      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`]) && rm.length === 1 && rm[0].endsWith(`rm -rf -- '${W}/6.6.0.1.pub70' '${W}/6.6.0.1.pub-fcbb336'`),
+      'executarPlano com backup pelo commit: apaga o .pub70, o .pub-fcbb336 e o .pub-7c5ecb8 deste plano; só o .pub-backup feito à mão fica',
+      r.ok && r.limpeza?.ok && JSON.stringify(r.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`, `${W}/6.6.0.1.pub-7c5ecb8`]) && rm.length === 1,
       `${JSON.stringify(r.limpeza)}\n${chamadasAoSsh().join('\n')}`
     )
 
-    // 19/11 (task 22462, zero backup): no plano depois do merge (`semBackupAoFim`) sai também o backup deste plano e o da
-    // atividade; o nome feito à mão (.pub-backup) continua de fora.
+    // 24/11: `semBackupAoFim` e `backupsProtegidos` não existem mais — nenhum caminho mantém `.pub`. Passados por um chamador antigo, são ignorados.
     limparLog()
-    const zero = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {}, backupsProtegidos: [`${W}/6.6.0.1.pub70`], semBackupAoFim: true })
-    const rmZero = chamadasAoSsh().filter((l) => l.includes('rm -rf'))
-    ok(
-      'semBackupAoFim: apaga o .pub70 (mesmo protegido), o .pub-fcbb336 e o .pub-7c5ecb8 deste plano; o .pub-backup fica',
-      zero.ok && zero.limpeza?.ok && JSON.stringify(zero.limpeza.apagados) === JSON.stringify([`${W}/6.6.0.1.pub70`, `${W}/6.6.0.1.pub-fcbb336`, `${W}/6.6.0.1.pub-7c5ecb8`]) && rmZero.length === 1,
-      `${JSON.stringify(zero.limpeza)}\n${chamadasAoSsh().join('\n')}`
-    )
+    const antigo = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: '6.6.0.1' }], [], { repositorios: {}, backupsProtegidos: [`${W}/6.6.0.1.pub70`], semBackupAoFim: false })
+    ok('opções antigas (`backupsProtegidos`, `semBackupAoFim: false`) não seguram nenhum .pub', antigo.ok && antigo.limpeza?.apagados.length === 3, JSON.stringify(antigo.limpeza))
 
     limparLog()
-    const zeroFalha = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: 'outra' }], [], { repositorios: {}, semBackupAoFim: true })
-    ok('semBackupAoFim com conferência que falha: nada é apagado (o backup fica para a volta)', !zeroFalha.ok && !zeroFalha.limpeza && !chamadasAoSsh().some((l) => l.includes('rm -rf')), chamadasAoSsh().join('\n'))
+    const falhaComConferencia = await executarPlano(L.proj, 'homologacao', PASSOS_SHA, [{ comando: 'cat versao.txt', esperadoTexto: 'outra' }], [], { repositorios: {} })
+    ok('depois do merge, conferência que falha: os .pub saem do mesmo jeito (backup é o git)', !falhaComConferencia.ok && falhaComConferencia.limpeza?.apagados.length === 3, JSON.stringify(falhaComConferencia.limpeza))
   }
 } finally {
   site.closeAllConnections?.()
