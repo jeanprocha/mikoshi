@@ -664,6 +664,56 @@ async function parteArvoreSujaRecusa() {
   }
 }
 
+async function parteLixoDeEditorNaArvore() {
+  console.log('\n6b) lixo de editor não rastreado não barra o ok nem entra em commit (28/11, o .swp do vim na Ctrle7Api); o resto continua barrando')
+  const abrir = async (lab) => {
+    await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Corrigir Y visto em homologação', objetivo: 'consertar o que quebrou em homologação', ambiente: 'homologacao' })
+    await lab.chamar('definir_fases', { fases: [fase('a única', 'nada a testar, é teste seco')], ...PLANO_PRONTO })
+    return lab.chamar('aprovar_plano', { resumo: 'plano de teste seco — nenhuma fase faz nada', decisoes: 'nada' })
+  }
+  // 1) só lixo de editor não rastreado: o ok passa, a branch nasce, e `git add -A` não leva nada deles
+  let lab = laboratorioGit()
+  try {
+    mkdirSync(join(lab.pastaProjeto, 'docs'), { recursive: true })
+    for (const nome of ['docs/.publicacao.md.swp', 'docs/.publicacao.md.swo', 'nota.md~', '.#nota.md', '#nota.md#', '.DS_Store', 'Thumbs.db']) writeFileSync(join(lab.pastaProjeto, nome), 'lixo\n', 'utf8')
+    const r = await abrir(lab)
+    ok('lixo de editor não rastreado não barra o ok do plano', !/mudança não commitada/.test(r), r.slice(0, 300))
+    ok('a branch da atividade nasceu', /^feat\//.test(lab.git(['rev-parse', '--abbrev-ref', 'HEAD'])), lab.git(['rev-parse', '--abbrev-ref', 'HEAD']))
+    writeFileSync(join(lab.pastaProjeto, 'real.txt'), 'trabalho\n', 'utf8')
+    lab.git(['add', '-A'])
+    const noIndice = lab.git(['diff', '--cached', '--name-only'])
+    ok('git add -A leva o arquivo de verdade e nenhum lixo de editor', noIndice === 'real.txt', noIndice)
+  } finally { lab.limpar() }
+  // 2) arquivo comum não rastreado, junto de um .swp: barra, e a recusa só mostra o comum e avisa do ignorado
+  lab = laboratorioGit()
+  try {
+    writeFileSync(join(lab.pastaProjeto, '.a.md.swp'), 'lixo\n', 'utf8')
+    writeFileSync(join(lab.pastaProjeto, 'comum.txt'), 'x\n', 'utf8')
+    const r = await abrir(lab)
+    ok('arquivo comum não rastreado continua barrando', /mudança não commitada/.test(r) && r.includes('comum.txt'), r.slice(0, 300))
+    ok('a recusa não lista o .swp como sujo', !/\?\? \.a\.md\.swp/.test(r), r)
+    ok('a recusa diz que o temporário de editor é ignorado', /a plataforma ignora: não aparece acima nem entra em commit/.test(r), r)
+    ok('a recusa diz a saída: perguntar ao Jean UMA vez, com o comando exato', /não tem ferramenta que apague/.test(r) && /UMA vez/.test(r) && /comando exato/.test(r) && !/git stash/.test(r.split('Você não tem ferramenta')[1] ?? ''), r)
+  } finally { lab.limpar() }
+  // 3) rastreado modificado barra
+  lab = laboratorioGit()
+  try {
+    writeFileSync(join(lab.pastaProjeto, 'README.md'), '# projeto mudado\n', 'utf8')
+    const r = await abrir(lab)
+    ok('arquivo rastreado modificado continua barrando', /mudança não commitada/.test(r) && r.includes('README.md'), r.slice(0, 300))
+  } finally { lab.limpar() }
+  // 4) um .swp RASTREADO e modificado também barra (o ignorar só vale para o não rastreado)
+  lab = laboratorioGit()
+  try {
+    writeFileSync(join(lab.pastaProjeto, '.velho.md.swp'), 'v1\n', 'utf8')
+    lab.git(['add', '-f', '.velho.md.swp'])
+    lab.git(['commit', '-m', 'swp rastreado de propósito'])
+    writeFileSync(join(lab.pastaProjeto, '.velho.md.swp'), 'v2\n', 'utf8')
+    const r = await abrir(lab)
+    ok('.swp rastreado e modificado continua barrando', /mudança não commitada/.test(r) && r.includes('.velho.md.swp'), r.slice(0, 300))
+  } finally { lab.limpar() }
+}
+
 async function parteSemAmbienteNaoMexeEmBranch() {
   console.log('\n7) sem ambiente, aprovar_plano não mexe em branch nenhuma (comportamento de sempre, deliberado)')
   const lab = laboratorioGit()
@@ -1200,6 +1250,7 @@ await parteDependenciaNaMesmaChamada()
 await parteParserDoCheckpoint()
 await parteAmbienteCriaBranch()
 await parteArvoreSujaRecusa()
+await parteLixoDeEditorNaArvore()
 await parteSemAmbienteNaoMexeEmBranch()
 await parteAmbienteInvalidoRecusaNaAbertura()
 await parteBranchInformadaEUsadaTalQual()

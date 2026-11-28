@@ -327,6 +327,7 @@ import {
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
 import type { PoliticaDeAcessos } from './acessos'
+import { AVISO_LIXO_DE_EDITOR, SAIDA_DA_ARVORE_SUJA, ignorarLixoDeEditor } from './lixoDeEditor'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
 // oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
 import type { Boletim, OpcaoDaArquiteta } from '../shared/types'
@@ -2908,6 +2909,8 @@ export async function verificarProducaoAoConcluir(
  * tempo é a corrida que esta etapa existe para evitar, não para criar.
  */
 function git(pasta: string, args: string[], extra: { env?: Record<string, string>; entrada?: string; timeoutMs?: number } = {}): { ok: boolean; saida: string } {
+  // 28/11: `status` e `add` são os dois pontos por onde árvore suja trava o fluxo ou arquivo entra em commit; o lixo de editor sai dos dois aqui, num lugar só.
+  if (args.includes('status') || args.includes('add')) ignorarLixoDeEditor(pasta)
   try {
     const saida = execFileSync('git', args, {
       cwd: pasta,
@@ -3291,7 +3294,7 @@ export function criarBranchDaAtividade(
     return {
       ok: false,
       mensagem:
-        `a árvore do projeto tem mudança não commitada — a branch da atividade nasce de origin/${amb.branchBase} limpa, e criar sobre árvore suja misturaria isso com o que está pendente:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo.`
+        `a árvore do projeto tem mudança não commitada — a branch da atividade nasce de origin/${amb.branchBase} limpa, e criar sobre árvore suja misturaria isso com o que está pendente:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo. ${SAIDA_DA_ARVORE_SUJA}\n\n${AVISO_LIXO_DE_EDITOR}`
     }
   }
 
@@ -3406,7 +3409,7 @@ export function conferirBranchAntesDoPlano(opts: OpcoesArquiteta, a: Atividade):
   // Ambiente herdado (deploy autônomo, sem `ambiente` na atividade): `arvoresSujasAntesDoPlano` só olha quando a atividade declarou ambiente, e a criação recusa árvore suja.
   if (!a.ambiente) {
     const sujo = git(opts.projeto.pasta, ['status', '--porcelain'])
-    if (sujo.ok && sujo.saida) return { ok: false, mensagem: `a árvore do projeto tem mudança não commitada, e a branch da atividade só nasce de árvore limpa:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo.` }
+    if (sujo.ok && sujo.saida) return { ok: false, mensagem: `a árvore do projeto tem mudança não commitada, e a branch da atividade só nasce de árvore limpa:\n\n${sujo.saida}\n\nResolva (commit, stash ou descarte) e chame aprovar_plano de novo. ${SAIDA_DA_ARVORE_SUJA}\n\n${AVISO_LIXO_DE_EDITOR}` }
   }
   return { ok: true, avisos }
 }
@@ -3595,7 +3598,7 @@ export function criarBranchesPorRepositorio(
       mensagem:
         `a árvore de ${sujos.map(({ repo }) => repo.nome).join(', ')} tem mudança não commitada (ou o git não respondeu) — a branch da atividade nasce limpa da base, e criar sobre árvore suja misturaria isso com o que está pendente:\n\n` +
         sujos.map(({ repo, s }) => `${repo.nome}:\n${s.saida}`).join('\n\n') +
-        '\n\nNenhum repositório trocou de branch. Resolva (commit, stash ou descarte) e chame aprovar_plano de novo.'
+        '\n\nNenhum repositório trocou de branch. Resolva (commit, stash ou descarte) e chame aprovar_plano de novo. ' + SAIDA_DA_ARVORE_SUJA + '\n\n' + AVISO_LIXO_DE_EDITOR
     }
   }
   // 3. Troca, com volta atrás se um falhar — inclusive o que falhou, se a
@@ -7873,7 +7876,7 @@ export function arvoresSujasAntesDoPlano(opts: OpcoesArquiteta, a: Atividade): s
   return (
     `antes do ok: a árvore de ${sujas.map((r) => r.nome).join(', ')} tem mudança não commitada, e a branch da atividade só nasce de árvore limpa — o ok viraria um erro:\n\n` +
     sujas.map((r) => `${r.nome}:\n${r.s.saida}`).join('\n\n') +
-    '\n\nNada foi perguntado ao Jean. Descubra de onde veio (git log, o historico.md da atividade anterior: documentação de fundo que abortou?) e pergunte ao Jean (perguntar_ao_jean) o que fazer — guardar num ramo à parte, descartar —, com o diff resumido. Depois chame aprovar_plano de novo.'
+    `\n\nNada foi perguntado ao Jean. Descubra de onde veio (git log, o historico.md da atividade anterior: documentação de fundo que abortou?) e junte o diff resumido. ${SAIDA_DA_ARVORE_SUJA}\n\n${AVISO_LIXO_DE_EDITOR}`
   )
 }
 

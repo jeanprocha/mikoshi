@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 15:06
+Arquiteta: arquivo temporário de editor não rastreado (`.swp`, `~`, `.DS_Store` e parecidos) não trava mais o ok do plano nem a criação da branch, e não entra em commit: a plataforma o ignora. Quando a árvore estiver suja de verdade, a recusa diz a saída: perguntar ao Jean UMA vez, com o caminho, as opções (guardar num ramo à parte ou descartar) e o comando exato que ele roda no terminal.
+
 ## 2026-11-21 13:55
 Arquiteta: o envelope deixou de barrar quatro leituras: laço de conferência com `if`/`while read` (inclusive `git -C ../outro ls-files` em repositório de escrita restrita e caminho de decisão como argumento), `awk` de leitura com a palavra "format" entre aspas, e heredoc `<<'EOF'` com crase no corpo. Variável que a plataforma não resolve agora diz isso na recusa. O piso de segredo não mudou.
 
