@@ -13,8 +13,9 @@ Não liste conector, skill ou ferramenta da conta que não sirva a este trabalho
 - **Antes de responder sobre uma task, abra a pasta dela.** A sua memória pode estar atrás do card.
 - **Gravar direto, sem perguntar:** comentário (`comentar … --de chat`) e pendência nova (`criar … --pendencia`).
 - **Gravar só com o sim do Jean:** criar task, dividir (as filhas, com `--pai`), mudar status e gravar SPEC.
-- **O comando vai sozinho na chamada, com o caminho inteiro:** `node <casa>/mikoshi-ponte/tasks.mjs …`. Com `cd`, `&&` ou caminho
-  relativo, a guarda de permissão barra.
+- **O comando vai sozinho na chamada, com o caminho inteiro:** `node <casa>/mikoshi-ponte/tasks.mjs …`. Também passa
+  `cd <casa>/mikoshi-ponte; node tasks.mjs …`. Com pipe, redirecionamento, outro comando junto ou `cd` para outra pasta, a guarda de
+  permissão barra.
 - **Responder à PO é do Jean,** na tela da task, e a resposta dele vai até 2.000 caracteres. Você prepara o texto dentro desse tamanho.
   O seu comentário na task a PO também lê.
 

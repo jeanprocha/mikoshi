@@ -912,7 +912,7 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
     const recado = 'Atividade EM CURSO: decisão ou correção vai por "Mandar recado", na tela da atividade, sem esperar o merge nem virar task filha (você redige, o Jean manda).'
     const ponteiro = 'Suas ferramentas (tasks, entregar, recado, cabine, pesquisa): `/home/jean/mikoshi-ponte/chat-ferramentas.md`. Leia antes de dizer o que pode fazer ou que não sabe como se faz algo aqui.'
     ok('14.2: 23/11, o principal e o projeto sabem do recado para a atividade em curso e de onde ler as próprias ferramentas, com ou sem tasks', [principalNovo, principalAntigo, novo, antigo].every((x) => x.includes(recado) && x.includes(ponteiro)))
-    ok('14.2: 23/11, o comando das tasks vai sozinho e com o caminho inteiro', novo.includes('sozinho e com este caminho inteiro (com `cd`, `&&` ou caminho relativo a guarda barra') && principalNovo.includes('sozinho e com este caminho inteiro'))
+    ok('14.2: 23/11, o comando das tasks vai sozinho e com o caminho inteiro', novo.includes('sozinho e com este caminho inteiro (com pipe, `>` ou outro comando junto a guarda barra') && principalNovo.includes('sozinho e com este caminho inteiro'))
     const guia = readFileSync(resolve('ponte', M.ARQUIVO_DAS_FERRAMENTAS), 'utf8')
     ok('14.2: o arquivo das ferramentas existe na ponte e fala do que é da Mikoshi: tasks, entregar, recado, cabine e pesquisa; e manda não listar conector da conta', ['comentar … --de chat', 'criar … --pendencia', 'bloco `task`', '"Mandar recado"', 'navegador.mjs', 'Pesquisa na internet', 'referencia-do-azure', '2.000 caracteres', 'Não liste conector'].every((x) => guia.includes(x)), guia.slice(0, 300))
     ok('14.2: o implantador leva o arquivo das ferramentas', readFileSync(resolve('scripts/implantar-ponte.sh'), 'utf8').includes('ponte/mudancas-da-plataforma.md ponte/chat-ferramentas.md; do'))
@@ -1029,6 +1029,54 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
     ok('14.6: gravação direta (23/11): ler, comentar como chat e a pendência nova; criar task, status e SPEC não', ['listar --projeto lab', 'ver --projeto lab --id T1', 'comentar --projeto lab --id T1 --de chat --texto "x"', 'criar --projeto lab --titulo "x" --origem chat --pendencia'].every((x) => direta(`node ${T} ${x}`)) && ['criar --projeto lab --titulo "x" --origem chat', 'status --projeto lab --id T1 --para aberta', 'reindexar --projeto lab'].every((x) => direta(`node ${T} ${x}`) === null))
     ok('14.6: `--pendencia` só vale como opção: um título chamado "--pendencia" continua sendo task de verdade', direta(`node ${T} criar --projeto lab --titulo "--pendencia" --origem chat`) === null && cmd(`node ${T} criar --projeto lab --titulo "x" --origem chat --pendencia`).pendencia === true && cmd(`node ${T} criar --projeto lab --titulo "x" --origem chat`).pendencia === undefined)
   }
+  {
+    // 28/11: o chat da REIN escreveu 25 vezes `cd <casa>/mikoshi-ponte; node tasks.mjs …` e nenhuma passou. Só ESSE `cd` vale, e só com a pasta da ponte no disco.
+    const comPonte = { ...opc, real: (c) => c }
+    const P = '/home/jean/mikoshi-ponte'
+    const passamComCd = [
+      `cd ${P}; node tasks.mjs listar --projeto lab`,
+      `cd ${P} && node tasks.mjs ver --projeto lab --id T3`,
+      `cd ${P}/ ; node ./tasks.mjs comentar --projeto lab --id T3 --de chat --texto "decidido; segue"`,
+      `cd ${P}\nnode tasks.mjs listar --projeto lab`,
+      'cd ~/mikoshi-ponte && node tasks.mjs listar --projeto lab',
+      'cd /home/jean && node mikoshi-ponte/tasks.mjs listar --projeto lab',
+      'cd ~; node ./mikoshi-ponte/tasks.mjs listar --projeto lab',
+      `cd ${P}; node ${T} listar --projeto lab`
+    ]
+    const naoPassamComCd = [
+      ['cd para a casa do chat', 'cd /home/jean/claude/lab; node tasks.mjs listar --projeto lab'],
+      ['cd para /tmp', 'cd /tmp && node tasks.mjs listar --projeto lab'],
+      ['cd para a ponte com ..', `cd ${P}/../claude/lab; node tasks.mjs listar --projeto lab`],
+      ['cd com aspas', `cd "${P}"; node tasks.mjs listar --projeto lab`],
+      ['cd com variável', 'cd $HOME/mikoshi-ponte; node tasks.mjs listar --projeto lab'],
+      ['nome relativo da casa depois do cd para a ponte', `cd ${P}; node mikoshi-ponte/tasks.mjs listar --projeto lab`],
+      ['nome relativo da ponte depois do cd para a casa', 'cd /home/jean; node tasks.mjs listar --projeto lab'],
+      ['outro script depois do cd', `cd ${P}; node outro.mjs listar --projeto lab`],
+      ['terceiro comando depois', `cd ${P}; node tasks.mjs listar --projeto lab; rm -rf /tmp/x`],
+      ['pipe depois', `cd ${P} && node tasks.mjs listar --projeto lab | head`],
+      ['dois cd', `cd ${P}; cd /tmp; node tasks.mjs listar --projeto lab`],
+      ['separador ||', `cd ${P} || node tasks.mjs listar --projeto lab`],
+      ['separador & (segundo plano)', `cd ${P} & node tasks.mjs listar --projeto lab`],
+      ['outro comando antes', `ls; cd ${P}; node tasks.mjs listar --projeto lab`],
+      ['opção fora da lista continua fora', `cd ${P}; node tasks.mjs listar --projeto lab --home /tmp/outra`],
+      ['outro projeto continua fora', `cd ${P}; node tasks.mjs listar --projeto outro`]
+    ]
+    const barrados = passamComCd.filter((c) => cmd(c, comPonte) === null)
+    const soltos = naoPassamComCd.filter(([, c]) => cmd(c, comPonte) !== null).map(([n]) => n)
+    const semAPasta = {
+      ...opc,
+      real: () => {
+        throw new Error('ENOENT')
+      }
+    }
+    ok(`14.6: 28/11, o cd para a pasta da ponte (ou para a casa) antes do comando das tasks passa nas ${passamComCd.length} formas`, barrados.length === 0, barrados.join(' | '))
+    ok(`14.6: 28/11, ${naoPassamComCd.length} formas com cd continuam com cartão (outra pasta, aspas, variável, nome relativo trocado, terceiro comando, pipe)`, soltos.length === 0, soltos.join(' | '))
+    ok('14.6: 28/11, sem a pasta da ponte no disco o nome relativo não vale (com ; o node rodaria o tasks.mjs de onde o chat está)', cmd(`cd ${P}; node tasks.mjs listar --projeto lab`, semAPasta) === null)
+    ok(
+      '14.6: 28/11, a gravação direta vale igual depois do cd: comentar como chat passa, mudar status não',
+      M.gravacaoDiretaDasTasks('Bash', { command: `cd ${P}; node tasks.mjs comentar --projeto lab --id T3 --de chat --texto "x"` }, comPonte)?.subcomando === 'comentar' && M.gravacaoDiretaDasTasks('Bash', { command: `cd ${P}; node tasks.mjs status --projeto lab --id T3 --para cancelada` }, comPonte) === null
+    )
+  }
   ok('14.6: outra ferramenta (Read, Write) e comando que não é string seguem com cartão', cmd(`node ${T} listar --projeto lab`, opc, 'Read') === null && M.comandoDasTasks('Bash', { command: 42 }, opc) === null && M.comandoDasTasks('Bash', null, opc) === null)
   const principal = { home: '/home/jean', apelido: null, projetos: ['lab', 'outro'], uid: 1000 }
   ok('14.7: no principal vale o projeto do cadastro; o que não está nele não', cmd(`node ${T} listar --projeto outro`, principal)?.projeto === 'outro' && cmd(`node ${T} listar --projeto fantasma`, principal) === null && cmd(`node ${T} listar --projeto lab`, { ...principal, projetos: [{ apelido: 'lab' }] })?.projeto === 'lab' && cmd(`node ${T} listar --projeto lab`, { home: '/home/jean', apelido: null, projetos: [] }) === null)
@@ -1138,13 +1186,20 @@ console.log('\n(14) 21/11: as tasks nos três chats — contrato, comando libera
       `${T2} status --projeto lab --id T1 --para cancelada --motivo "x"`,
       `${T2} spec --projeto lab --id T1 --arquivo ${n.home}/claude/lab/spec.md --por chat`,
       `${T2} comentar --projeto lab --id T1 --de jean --texto "decisão do Jean"`,
-      `cd ${n.home} && node mikoshi-ponte/tasks.mjs comentar --projeto lab --id T1 --de chat --texto "x"`,
+      // 28/11: o cd para a ponte ou para a casa passou a valer (caso logo abaixo); o cd para OUTRA pasta e o nome relativo solto continuam fora.
+      `cd ${n.home}/claude/lab && node mikoshi-ponte/tasks.mjs comentar --projeto lab --id T1 --de chat --texto "x"`,
+      `cd ${n.home}/mikoshi-ponte; node tasks.mjs status --projeto lab --id T1 --para cancelada --motivo "x"`,
       `node mikoshi-ponte/tasks.mjs comentar --projeto lab --id T1 --de chat --texto "x"`,
       `${T2} comentar --projeto outro --id T1 --de chat --texto "x"`
     ]
     const respostas = []
     for (const comando of deFora) respostas.push(await pedir(comando))
-    ok('14.11: o hook NÃO decide o que é do Jean nem o comando fora da forma: criar task, status, SPEC, comentário assinado como jean, com cd ou caminho relativo, outro projeto', respostas.every((r) => Object.keys(r).length === 0) && n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').length === antesDoHook + 2, JSON.stringify(respostas))
+    ok('14.11: o hook NÃO decide o que é do Jean nem o comando fora da forma: criar task, status, SPEC, comentário assinado como jean, com cd para outra pasta ou caminho relativo solto, outro projeto', respostas.every((r) => Object.keys(r).length === 0) && n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').length === antesDoHook + 2, JSON.stringify(respostas))
+    {
+      // 28/11: a forma que o chat da REIN escreveu 25 vezes na semana de 22 a 27/11 e que nunca chegou a esta liberação.
+      const comCd = [await pedir(`cd ${n.home}/mikoshi-ponte; node tasks.mjs comentar --projeto lab --id T1 --de chat --texto "medido hoje"`), await pedir(`cd ${n.home} && node mikoshi-ponte/tasks.mjs listar --projeto lab`)]
+      ok('14.11: 28/11, o hook LIBERA o comando das tasks depois do cd para a pasta da ponte ou para a casa', comCd.every((r) => r.hookSpecificOutput?.permissionDecision === 'allow') && n.eventos.filter((x) => x.event === 'permissao-decidida' && x.por === 'tasks').length === antesDoHook + 4, JSON.stringify(comCd))
+    }
     ok('14.11: outra ferramenta não passa pelo hook das tasks', Object.keys(await hookDasTasks({ hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: `${n.home}/mikoshi-ponte/tasks.mjs` } })).length === 0)
     await conv.parar()
     await rodando
