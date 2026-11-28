@@ -15,6 +15,7 @@
 import { ambienteJaFicouDePe, lerRegistroDoAmbiente, type ResultadoDaSubida } from './ambienteDaAtividade'
 import { rotasDoEnsaioDaFase, type RotaDoEnsaio } from './agentes/ferramentas-triagem'
 import type { ResultadoDeVerificacao } from './agentes/ferramentas-techlead'
+import { classificarFalhaDeSubida, fraseDaCausa } from './ambienteDoProjeto'
 import { comSessaoDoPreview, obterSessaoDoPreview, urlDaApiDoAmbiente, type ApiDoAmbiente } from './sessaoDaApiDoPreview'
 
 export const COMANDO_DO_ENSAIO = 'ensaio de API no ambiente da atividade'
@@ -136,6 +137,12 @@ export async function rodarEnsaioDaFase(deps: DepsDoEnsaio): Promise<ResultadoDo
   // código desta fase que o derrubou: falha NOVA do dev, com a medida dita. Se não for o código, o techlead pede a triagem já na 1ª falha, com o preview.log.
   const dePeAntes = registroAntes?.ultimaVezDePe ?? registroAntes?.subidoEm ?? 'hora desconhecida'
   const medida = `antes desta fase o ambiente estava de pé (subido às ${dePeAntes}); com o código desta fase ele não sobe. Veja o preview.log da atividade; se NÃO for o código (rede, banco, cota), pedir_triagem (bloqueia: true) com a evidência do preview.log, sem precisar falhar a fase três vezes.`
+  // 28/11 (semana de 22 a 27/11): a subida que falha por causa do AMBIENTE (o `composer` ausente na imagem do contêiner, o dump do banco, a rede, o docker) não é do código
+  // desta fase, mesmo com o ambiente já tendo estado de pé: culpar o dev gastava voltas e mandava corrigir o que ele não escreveu. Mesmo caminho do vermelho de ambiente.
+  if (!subida.ok) {
+    const falha = classificarFalhaDeSubida(subida.motivo)
+    if (falha.doAmbiente) return vermelhoDeAmbiente([`o ambiente não subiu: ${fraseDaCausa(falha)} (${curto(subida.motivo, 150)})`], Date.now() - inicio)
+  }
   if (!subida.ok) return vermelhoDe([`o ambiente não subiu: ${curto(subida.motivo, 400)}`, medida], Date.now() - inicio)
   const registro = lerRegistroDoAmbiente(deps.pasta)
   if (registro && emMontagem(registro.estado)) return { resultado: null, linha: `ensaio adiado: o ambiente ainda estava montando (${Math.round((Date.now() - inicio) / 1000)} s); roda na próxima verificação, e a entrega à QA exige o ambiente de pé`, rotas: 0, verde: null, adiado: true }

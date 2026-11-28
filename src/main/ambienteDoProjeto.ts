@@ -215,7 +215,8 @@ export function avisoDoAmbienteDoProjeto(r: AmbienteDoProjetoFora | null): strin
 
 /**
  * O que a recusa da subida diz quando a causa é do ambiente: de quem é, se repetir adianta e a saída. `r` é o registro do projeto já com esta falha
- * (para dizer há quanto tempo e em quantas atividades); sem ele, vale só a classificação.
+ * (para dizer há quanto tempo e em quantas atividades); sem ele, vale só a classificação. O texto serve aos dois papéis que o leem: o techlead (na
+ * recusa da entrega, no subir_preview e no aviso do pré-aquecimento) e a Arquiteta (no aviso e no cartão do merge).
  */
 export function saidaDaFalhaDoAmbiente(c: FalhaDeSubida, r: AmbienteDoProjetoFora | null): string {
   if (!c.doAmbiente) return ''
@@ -225,6 +226,6 @@ export function saidaDaFalhaDoAmbiente(c: FalhaDeSubida, r: AmbienteDoProjetoFor
     (c.repetirNaoAdianta
       ? 'Subir de novo dá o mesmo resultado: NÃO chame subir_preview outra vez. '
       : 'Pode ser passageiro: tente subir_preview UMA vez mais; se repetir, pare. ') +
-    `A saída é pedir_triagem (bloqueia: true) com esta mensagem, para o Jean escolher entre provar pelo código e esperar o conserto (${consertoDaCausa(c)}).`
+    `A escolha é do Jean: provar pelo código ou esperar o conserto (${consertoDaCausa(c)}). Techlead: pedir_triagem (bloqueia: true) com esta mensagem. Arquiteta: pergunte a ele agora (perguntar_ao_jean), sem esperar a QA travar.`
   )
 }

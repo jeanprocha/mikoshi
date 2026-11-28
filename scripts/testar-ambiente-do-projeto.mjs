@@ -110,8 +110,8 @@ console.log('\n(3) os textos: o aviso cedo (contexto e cartão do plano) e a sa�
   const c = A.classificarFalhaDeSubida(SEM_PROGRAMA)
   const saida1 = A.saidaDaFalhaDoAmbiente(c, r)
   ok(
-    'a saída da recusa: é do ambiente, é a mesma falha desde tal hora, NÃO subir de novo, pedir_triagem com as duas escolhas do dono',
-    saida1.includes('Isto é do AMBIENTE, não do código da atividade') && saida1.includes('É a mesma falha desde 2026-11-25 17:48Z') && saida1.includes('NÃO chame subir_preview outra vez') && saida1.includes('pedir_triagem (bloqueia: true)') && saida1.includes('provar pelo código e esperar o conserto'),
+    'a saída da recusa: é do ambiente, é a mesma falha desde tal hora, NÃO subir de novo, a escolha é do dono e cada papel sabe como levá-la a ele',
+    saida1.includes('Isto é do AMBIENTE, não do código da atividade') && saida1.includes('É a mesma falha desde 2026-11-25 17:48Z') && saida1.includes('NÃO chame subir_preview outra vez') && saida1.includes('Techlead: pedir_triagem (bloqueia: true)') && saida1.includes('Arquiteta: pergunte a ele agora (perguntar_ao_jean)') && saida1.includes('A escolha é do Jean: provar pelo código ou esperar o conserto'),
     saida1
   )
   const primeira = A.saidaDaFalhaDoAmbiente(c, { ...r, vezes: 1, atividades: ['lab-a1'] })

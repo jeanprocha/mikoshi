@@ -41,6 +41,7 @@ const empacotar = (entrada, nome) => {
 const P = await empacotar('src/main/preview.ts', 'preview.mjs')
 const M = await empacotar('src/main/ambienteDaAtividade.ts', 'ambiente.mjs')
 const N = await empacotar('src/main/navegador.ts', 'navegador.mjs')
+const AP = await empacotar('src/main/ambienteDoProjeto.ts', 'ambiente-do-projeto.mjs')
 
 const pastaNova = (nome) => {
   const p = join(dir, nome)
@@ -218,6 +219,61 @@ const subiu = (sha) => ({ ok: true, preview: preview(sha), origens: [], reinicia
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(3b) 28/11: a falha de subida DO AMBIENTE vai para a memória do projeto no ponto único (volta), e a subida que dá certo a apaga')
+{
+  const SEMCOMPOSER = 'o comando saiu (código 127) antes de ficar pronto: OCI runtime exec failed: exec: "composer": executable file not found in $PATH'
+  const home = pastaNova('home-memoria')
+  const ficam = { home, apelido: 'empacotador' }
+  const sobe = (motivo) => ({ subir: async () => (motivo ? { ok: false, motivo } : subiu('zzz')), derrubar: async () => {} })
+  const fases = { pendentes: true }
+  const montar = (motivo) => M.criarAmbienteDaAtividade({ ...sobe(motivo), memoriaDoProjeto: { ...ficam, antesDoCodigo: () => fases.pendentes } })
+  const nova = (nome) => ({ pasta: pastaNova(nome), slug: nome })
+
+  // falha do ambiente: grava no projeto e guarda a classificação no registro da atividade
+  const a1 = nova('lab-preview-1')
+  const r1 = await montar(SEMCOMPOSER).subirAgora(a1)
+  const fora1 = AP.ambienteDoProjetoFora(home, 'empacotador')
+  ok('subida que falha por falta do `composer` grava a memória do projeto (causa, ferramenta, atividade)', !r1.ok && fora1?.causa === 'ferramenta-ausente' && fora1.ferramenta === 'composer' && fora1.atividade === 'lab-preview-1' && fora1.vezes === 1, JSON.stringify(fora1))
+  const reg1 = lerEstado(a1.pasta)
+  ok('...e o registro da atividade guarda o que a classificação disse (do ambiente, causa, ferramenta, repetir não adianta)', reg1.estado === 'caiu' && reg1.falha?.doAmbiente === true && reg1.falha.causa === 'ferramenta-ausente' && reg1.falha.ferramenta === 'composer' && reg1.falha.repetirNaoAdianta === true, JSON.stringify(reg1))
+  // a mesma causa em outra atividade continua a sequência
+  const a2 = nova('lab-preview-2')
+  await montar(SEMCOMPOSER).subirAgora(a2)
+  const fora2 = AP.ambienteDoProjetoFora(home, 'empacotador')
+  ok('a mesma causa em outra atividade continua a sequência (2 subidas, 2 atividades)', fora2?.vezes === 2 && fora2.atividades.join() === 'lab-preview-1,lab-preview-2', JSON.stringify(fora2))
+  // subida que dá certo apaga, e o registro da atividade perde a classificação
+  const rOk = await montar(null).subirAgora(a2)
+  ok('subida que dá certo apaga a memória do projeto', rOk.ok && AP.ambienteDoProjetoFora(home, 'empacotador') === null)
+  ok('...e o registro da atividade volta a "de pé" sem a classificação da falha', lerEstado(a2.pasta).estado === 'de-pe' && lerEstado(a2.pasta).falha === undefined)
+
+  // parada pedida pela plataforma: não grava (nem classificação na atividade)
+  const a3 = nova('lab-preview-3')
+  await montar('o comando saiu (código -1) antes de ficar pronto: [preview] pedido de parar — derrubando contêiner e build…').subirAgora(a3)
+  ok('a parada pedida pela plataforma NÃO grava a memória do projeto nem a classificação', AP.ambienteDoProjetoFora(home, 'empacotador') === null && lerEstado(a3.pasta).estado === 'caiu' && lerEstado(a3.pasta).falha === undefined && lerEstado(a3.pasta).motivo.includes('não é falha do ambiente'), JSON.stringify(lerEstado(a3.pasta)))
+
+  // falha que pode ser do código (texto desconhecido, depois de fase de código): não grava; a classificação na atividade diz "não é do ambiente"
+  const a4 = nova('lab-preview-4')
+  fases.pendentes = false
+  await montar('o build do front falhou: TS2304 Cannot find name x').subirAgora(a4)
+  ok('falha que pode ser do código (texto desconhecido, com fase de código começada) NÃO grava a memória do projeto', AP.ambienteDoProjetoFora(home, 'empacotador') === null && lerEstado(a4.pasta).falha?.doAmbiente === false, JSON.stringify(lerEstado(a4.pasta)))
+
+  // texto desconhecido ANTES do código (pré-aquecimento: nenhuma fase começou, ambiente nunca de pé, nenhum pedido de fase): conta como do ambiente
+  const a5 = nova('lab-preview-5')
+  fases.pendentes = true
+  await montar('o comando saiu (código 1) antes de ficar pronto: algo que ninguém previu').subirAgora(a5)
+  ok('texto desconhecido na subida ANTES de qualquer fase de código conta como do ambiente (causa antes-do-codigo)', AP.ambienteDoProjetoFora(home, 'empacotador')?.causa === 'antes-do-codigo')
+  AP.registrarSubidaDoAmbienteDoProjeto(home, 'empacotador')
+  // ...mas a subida pedida por uma fase (reiniciarDaFase) nunca é "antes do código", mesmo com as fases pendentes no retrato
+  const a6 = nova('lab-preview-6')
+  await montar('o comando saiu (código 1) antes de ficar pronto: algo que ninguém previu').reiniciarDaFase(a6)
+  ok('...mas a subida pedida por uma fase de código NÃO é "antes do código": texto desconhecido não grava', AP.ambienteDoProjetoFora(home, 'empacotador') === null)
+  // sem a dependência (testes antigos, derrubada avulsa) nada se grava
+  const a7 = nova('lab-preview-7')
+  await M.criarAmbienteDaAtividade({ ...sobe(SEMCOMPOSER) }).subirAgora(a7)
+  ok('sem `memoriaDoProjeto` o ciclo é o de sempre: nada gravado', AP.ambienteDoProjetoFora(home, 'empacotador') === null && lerEstado(a7.pasta).estado === 'caiu')
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n(4) a prova de tela espera o ambiente subindo/reiniciando, com teto, e só recusa o velho se ele estiver de pé')
 {
   const pasta = pastaNova('ativ-espera')
@@ -373,7 +429,7 @@ console.log('\n(5) a fiação em arquiteta.ts: onde dispara, onde derruba, e a d
   ok('a entrega à QA reinicia o ambiente só quando a atividade foi para a QA', /if \(depois\?\.estado === 'qa'\) \{[^}]*reiniciarAmbienteNaEntregaAQa\(opts, depois\)/s.test(fonte))
   ok('gate do merge, conclusão e cancelamento derrubam pelo controlador (e o que sobrar vai ao diário)', conta(/await fecharAmbienteDaAtividade\(opts, a\.pasta\)/g) === 3 && /const r = await ambienteDaSessao\(opts\)\.fechar\(pasta\)/.test(fonte))
   ok('nenhuma derrubada direta sobrou fora do subidor (derrubarPreview só no controlador)', conta(/await derrubarPreview\(a\.pasta\)/g) === 0 && /return derrubarPreview\(pasta, opcoesDaDerrubada\(opts, o\)\)/.test(fonte) && /return derrubarPreview\(pasta, \{ \.\.\.opcoes,/.test(fonte))
-  ok('o cartão do merge reusa o ambiente de pé em vez de varrer e subir outro', /ambienteDaAtividade\?\.repositorios\.length\) \{\n\s+const espera = await esperarAmbiente\(a\.pasta/.test(fonte))
+  ok('o cartão do merge reusa o ambiente de pé em vez de varrer e subir outro', /ambienteDaAtividade\?\.repositorios\.length\) \{[\s\S]*?const espera = await esperarAmbiente\(a\.pasta/.test(fonte))
   ok('a prova de tela, ver_tela e chamar_api esperam o ambiente antes de decidir login e hosts', conta(/aguardarAmbienteDaUrl\(/g) === 3)
   ok('subir_preview diz, numa frase, que é o caso raro', /Caso raro: nos repositórios que o projeto declara como ambiente da atividade/.test(fonte))
   const ponte = readFileSync('ponte/mudancas-da-plataforma.md', 'utf8').replace(/\r\n/g, '\n')

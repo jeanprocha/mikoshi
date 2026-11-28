@@ -1584,6 +1584,39 @@ console.log('\n(19c) 20/11: o pré-aquecimento que falha avisa a Arquiteta (uma 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(19d) 28/11: a falha do ambiente diz de quem é e a saída (aviso do pré-aquecimento, subir_preview, cartão do merge) e o aviso chega ao techlead')
+{
+  const SEMCOMPOSER = 'o comando saiu (código 127) antes de ficar pronto: OCI runtime exec failed: exec: "composer": executable file not found in $PATH'
+  const eventos = []
+  const registros = []
+  A.tratarResultadoDoPreaquecimento({ emitir: (e) => eventos.push(e) }, { slug: 'lab-preview-aviso' }, { ok: false, motivo: SEMCOMPOSER }, (secao, texto) => registros.push({ secao, texto }))
+  const av = A.avisosPendentesDoAmbiente('lab-preview-aviso')
+  ok('19d: aviso do pré-aquecimento com causa do ambiente: diz que é do ambiente, o programa que falta, que repetir não adianta e a saída (pedir_triagem); sem "peça a subida de novo"', av.length === 1 && av[0].includes('do AMBIENTE') && av[0].includes('`composer`') && av[0].includes('NÃO chame subir_preview') && av[0].includes('pedir_triagem') && !/peça a subida de novo/.test(av[0]), JSON.stringify(av))
+  ok('19d: o evento ambiente-preaquecido continua saindo, com o motivo', eventos.some((e) => e.event === 'ambiente-preaquecido' && e.ok === false && /composer/.test(e.motivo)))
+  const t1 = A.textoDaFalhaDoSubirPreview(SEMCOMPOSER, '/x/preview.log', false, null)
+  ok('19d: subir_preview que falha por causa do ambiente: o motivo, a saída (de quem é, não repetir, pedir_triagem) e o caminho do log', t1.startsWith('Preview: falhou: ') && t1.includes('Isto é do AMBIENTE') && t1.includes('NÃO chame subir_preview') && t1.includes('pedir_triagem') && t1.includes('/x/preview.log'), t1)
+  const t2 = A.textoDaFalhaDoSubirPreview('o build do front falhou: TS2304 Cannot find name x', '/x/preview.log', false, null)
+  ok('19d: subir_preview que falha por causa que pode ser do código: como era (motivo e log, sem acusar o ambiente)', t2 === 'Preview: falhou: o build do front falhou: TS2304 Cannot find name x\nLog: `/x/preview.log`', t2)
+  const fonte = readFileSync(join(process.cwd(), 'src', 'main', 'arquiteta.ts'), 'utf8')
+  ok('19d: a fiação: o `entregar` leva o aviso do ambiente também à perna do techlead (e o evento ambiente-avisado segue saindo)', /papelDosAvisos === 'arquiteta' \|\| papelDosAvisos === 'techlead'/.test(fonte) && fonte.includes("opts.emitir({ event: 'ambiente-avisado'") && fonte.includes('AVISOS_DO_AMBIENTE.delete(slugDosAvisos)'))
+  // o cartão do merge: ambiente que caiu por causa dele, e repetir não adianta, não sobe de novo a cada cartão
+  const projeto = mkdtempSync(join(dir, 'proj19d-'))
+  mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify({ comando: 'false', ambienteDaAtividade: { repositorios: ['Empacotador'] } }))
+  const home = mkdtempSync(join(dir, 'home19d-'))
+  const pasta = join(home, 'atividades', 'lab-preview-cartao')
+  mkdirSync(pasta, { recursive: true })
+  const at = { slug: 'lab-preview-cartao', apelido: 'lab', titulo: 't', objetivo: 'o', estado: 'aguardando-merge', pasta, criadaEm: new Date().toISOString(), custoFasesUsd: 0, fases: [{ numero: 1, nome: 'f', instrucao: 'x', teste: 'x', depende: [], tentativa: 1, estado: 'ok', repositorio: 'Empacotador', arquivosTocados: ['app/X.php'] }], qa: { exigida: false, rodada: 0 } }
+  writeFileSync(join(pasta, 'atividade.json'), JSON.stringify(at))
+  const falha = { doAmbiente: true, causa: 'ferramenta-ausente', ferramenta: 'composer', repetirNaoAdianta: true }
+  writeFileSync(join(pasta, 'preview-ativo.json'), JSON.stringify({ url: 'http://x/', entrada: 'http://x/', login: 'preview', subidoEm: 'x', estado: 'caiu', motivo: SEMCOMPOSER, em: 'x', falha }))
+  const opts = { home, projeto: { apelido: 'lab', pasta: projeto }, emitir: () => {} }
+  const inicio = Date.now()
+  const cartao = await A.previewParaOGate(opts, at)
+  ok('19d: cartão do merge com o ambiente caído por causa dele (repetir não adianta): "não subiu" com a causa, na hora, sem subir de novo', cartao.startsWith('\n\n**Preview:** não subiu — falta o programa `composer`') && Date.now() - inicio < 3000 && JSON.parse(readFileSync(join(pasta, 'preview-ativo.json'), 'utf8')).estado === 'caiu' && !existsSync(join(pasta, 'preview.log')), cartao)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n(20) Rodada de teste: registrar_pendencias não cria atividade registrada na fila real (rodadas 0 e 1 da REIN, 15/11)')
 {
   const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'ferramentas-fechamento.mjs')

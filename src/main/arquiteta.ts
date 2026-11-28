@@ -81,6 +81,7 @@ import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPr
 import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { publicacoesDispensadasDoMerge, type RepositorioMergeado, ambienteTemQuemUse, ESPERA_DO_AMBIENTE_MS, motivoDaQueda, faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
+import { ambienteDoProjetoFora, classificarFalhaDeSubida, fraseDaCausa, saidaDaFalhaDoAmbiente } from './ambienteDoProjeto'
 import { criarServidorEstrito, LIMITE_FRASE_PARA_O_JEAN } from './ferramentaEstrita'
 import { avisoDeValoresAusentes, blocoDosCasosDaInstrucao, casosDaInstrucao, valoresAusentesDoDiff, valoresParaConferir } from './valoresDoTeste'
 import { classificar } from './risco'
@@ -229,7 +230,6 @@ import { campoDaCarga } from './cargaDaMaquina'
 import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
-import { ambienteDoProjetoFora } from './ambienteDoProjeto'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
@@ -7224,6 +7224,13 @@ export async function previewParaOGate(opts: OpcoesArquiteta, a: Atividade, espe
   }
   // 15/11 (ambiente por atividade): com o ambiente da atividade de pé, o cartão do merge usa ELE — varrer e subir de novo derrubaria o que a QA provou.
   if (config.ambienteDaAtividade?.repositorios.length) {
+    // 28/11: a atividade já registrou que o ambiente caiu por causa DELE e repetir não adianta: o cartão diz o que se sabe, sem subir de novo (cada subida custava minutos
+    // e repetia a mesma falha; a tentativa nova é a de `subir_preview` ou da próxima fase, que apaga a memória se der certo).
+    const registroDoAmbiente = lerRegistroDoAmbiente(a.pasta)
+    if (registroDoAmbiente?.estado === 'caiu') {
+      const falha = registroDoAmbiente.falha ?? (registroDoAmbiente.motivo ? classificarFalhaDeSubida(registroDoAmbiente.motivo) : null)
+      if (falha?.doAmbiente && falha.repetirNaoAdianta) return `\n\n**Preview:** não subiu — ${fraseDaCausa(falha)}; é do ambiente, não do código desta atividade (log: \`${join(a.pasta, 'preview.log')}\`).`
+    }
     const espera = await esperarAmbiente(a.pasta, esperaDoAmbienteMs ? { tetoMs: esperaDoAmbienteMs } : {})
     let noAr = previewDePe(a.pasta)
     if (noAr && lerRegistroDoAmbiente(a.pasta)?.estado === 'de-pe') {
@@ -7272,8 +7279,18 @@ function repositoriosDoPreviewDaArvore(opts: OpcoesArquiteta, a: Atividade): Rep
   return (opts.projeto.repositorios ?? []).map((r) => (daAtividade.has(r.nome) ? { nome: r.nome, pasta: r.pasta } : { nome: r.nome, ref: a.branches?.[r.nome] ?? baseDoRepositorio(a, r) ?? 'HEAD' }))
 }
 
+/**
+ * 28/11: o que `subir_preview` diz quando a subida falha. A falha que é do ambiente (a imagem do contêiner sem `composer`, o dump do banco) diz de quem é e a saída, em vez de
+ * só `Preview: falhou: <motivo>`: na semana de 22 a 27/11 o techlead repetiu a subida duas vezes por atividade (6 chamadas falhas) até pedir a triagem. Pura, para o teste.
+ */
+export function textoDaFalhaDoSubirPreview(motivo: string, log: string, antesDoCodigo: boolean, memoria: ReturnType<typeof ambienteDoProjetoFora>): string {
+  const falha = classificarFalhaDeSubida(motivo, { antesDoCodigo })
+  const saida = falha.doAmbiente ? `\n${saidaDaFalhaDoAmbiente(falha, memoria)}` : ''
+  return `Preview: falhou: ${truncarNaFrase(motivo, 300)}${saida}\nLog: \`${log}\``
+}
+
 /** O que `subir_preview` devolve à Arquiteta: o estado ("de pé" ou "falhou: motivo curto") e a URL. */
-async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): Promise<{ ok: boolean; texto: string }> {
+export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): Promise<{ ok: boolean; texto: string }> {
   const log = join(a.pasta, 'preview.log')
   let config: ReturnType<typeof lerConfigPreview>
   try {
@@ -7286,7 +7303,10 @@ async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): 
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // 15/11: passa pelo mesmo ciclo do ambiente automático (um subidor só por atividade): se um reinício da plataforma está em curso, este espera por ele.
   const r = await ambienteDaSessao(opts).subirAgora(a)
-  if (!r.ok) return { ok: false, texto: `Preview: falhou: ${truncarNaFrase(r.motivo, 300)}\nLog: \`${log}\`` }
+  if (!r.ok) {
+    const antesDoCodigo = !ambienteJaFicouDePe(lerRegistroDoAmbiente(a.pasta)) && a.fases.every((f) => f.estado === 'pendente')
+    return { ok: false, texto: textoDaFalhaDoSubirPreview(r.motivo, log, antesDoCodigo, ambienteDoProjetoFora(opts.home, opts.projeto.apelido)) }
+  }
   const horas = Math.round(r.preview.ttlMin / 60)
   // PENDENCIAS-V2 D1 (rodada 0 da REIN, 28/10): a QA foi parar na tela "Entrar" do Ctrl-e porque o comoProvar mandava o login da ficha e o
   // preview só abre pela entrada de demonstração. O registro vai em `preview-ativo.json` da pasta da atividade (a ponte lê o mesmo nome):
@@ -7323,7 +7343,10 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
         return derrubarPreview(pasta, opcoesDaDerrubada(opts, o))
       },
       limparCache: apagarCacheDaAtividade,
-      emDia: (a) => previewEmDiaComAArvore(a.pasta)
+      emDia: (a) => previewEmDiaComAArvore(a.pasta),
+      // 28/11: a memória do ambiente do PROJETO (entre atividades) é gravada no ponto único da subida. `antesDoCodigo`: nenhuma fase da atividade começou (o pré-aquecimento
+      // do ok do plano); a foto da atividade pode ser a de alguns instantes atrás, e fase começada depois dela só faz o texto desconhecido NÃO contar (o lado seguro).
+      memoriaDoProjeto: { home: opts.home, apelido: opts.projeto.apelido, antesDoCodigo: (a) => a.fases.every((f) => f.estado === 'pendente') }
     })
     AMBIENTES_DA_SESSAO.set(opts, x)
   }
@@ -7532,12 +7555,24 @@ export const avisosPendentesDoAmbiente = (slug: string): string[] => [...(AVISOS
  * O fim do pré-aquecimento: o evento do diário (como sempre) e, com FALHA, um aviso para a Arquiteta e a mesma linha no registro da atividade. A parada que
  * a própria plataforma pediu não é falha do ambiente (nada a avisar). O mesmo texto não se empilha duas vezes.
  */
-export function tratarResultadoDoPreaquecimento(opts: Pick<OpcoesArquiteta, 'emitir'>, a: Pick<Atividade, 'slug'>, r: ResultadoDaSubida, registrar?: (secao: string, texto: string) => unknown): void {
+export function tratarResultadoDoPreaquecimento(opts: Pick<OpcoesArquiteta, 'emitir'> & Partial<Pick<OpcoesArquiteta, 'home' | 'projeto'>>, a: Pick<Atividade, 'slug'>, r: ResultadoDaSubida, registrar?: (secao: string, texto: string) => unknown): void {
   // A parada que a própria plataforma pediu não é falha do ambiente: o motivo diz isso.
   const queda = r.ok ? null : motivoDaQueda(r.motivo)
   opts.emitir({ event: 'ambiente-preaquecido', ok: r.ok, ...(queda ? { motivo: queda.motivo.slice(0, 260), ...(queda.paradaPelaPlataforma ? { paradaPelaPlataforma: true } : {}) } : {}) })
   if (!queda || queda.paradaPelaPlataforma) return
-  const aviso = `Ambiente: o pré-aquecimento no ok do plano FALHOU (${queda.motivo.slice(0, 260)}). Até o ambiente subir, o ensaio de API das fases e a QA no ambiente não rodam (o ensaio vira "não rodou por ambiente", não falha do dev); não há nova tentativa automática: veja o preview.log da atividade e, se for o caso, peça a subida de novo.`
+  // 28/11: o pré-aquecimento roda antes de qualquer fase de código, então a árvore é a da base e a falha não é do código. Com causa do ambiente o aviso diz de quem é e a
+  // saída (e o techlead, que é quem age, o recebe: ver `entregar`), em vez de "peça a subida de novo", que na semana de 22 a 27/11 repetiu a mesma falha duas vezes por atividade.
+  const falha = classificarFalhaDeSubida(queda.motivo, { antesDoCodigo: true })
+  let memoria: ReturnType<typeof ambienteDoProjetoFora> = null
+  try {
+    memoria = opts.home && opts.projeto?.apelido ? ambienteDoProjetoFora(opts.home, opts.projeto.apelido) : null
+  } catch {
+    memoria = null
+  }
+  const efeito = 'Até o ambiente subir, o ensaio de API das fases e a QA no ambiente não rodam (o ensaio vira "não rodou por ambiente", não falha do dev)'
+  const aviso = falha.doAmbiente
+    ? `Ambiente: o pré-aquecimento no ok do plano FALHOU (${queda.motivo.slice(0, 260)}). ${saidaDaFalhaDoAmbiente(falha, memoria)} ${efeito}.`
+    : `Ambiente: o pré-aquecimento no ok do plano FALHOU (${queda.motivo.slice(0, 260)}). ${efeito}; não há nova tentativa automática: veja o preview.log da atividade e, se for o caso, peça a subida de novo.`
   const pendentes = AVISOS_DO_AMBIENTE.get(a.slug) ?? []
   if (pendentes.includes(aviso)) return
   AVISOS_DO_AMBIENTE.set(a.slug, [...pendentes, aviso])
@@ -7613,7 +7648,7 @@ function entregaTocaRepositorioCoberto(opts: OpcoesArquiteta, a: Atividade): boo
 async function situacaoDoAmbienteDaEntrega(opts: OpcoesArquiteta, a: Atividade): Promise<SituacaoDoAmbienteNaEntrega> {
   if (!entregaTocaRepositorioCoberto(opts, a)) return { coberta: false }
   await esperarAmbiente(a.pasta)
-  return situacaoDoAmbienteNaEntrega(lerRegistroDoAmbiente(a.pasta), previewDePe(a.pasta) !== null, true)
+  return situacaoDoAmbienteNaEntrega(lerRegistroDoAmbiente(a.pasta), previewDePe(a.pasta) !== null, true, ambienteDoProjetoFora(opts.home, opts.projeto.apelido))
 }
 
 /**
@@ -9943,7 +9978,8 @@ export function criarFerramentasArquiteta(
     // 16/11 (C3): a suíte inteira que o review final deixou rodando terminou: o resultado vai no fim do retorno da próxima ferramenta da Arquiteta (a que conduz;
     // nas outras pernas ele ficaria sem destinatário). Vale para recusa também: o aviso não depende de a chamada ter dado certo.
     const slugDosAvisos = atividades.obterAtiva()?.slug
-    if (slugDosAvisos && papelDaPerna().papel === 'arquiteta') {
+    const papelDosAvisos = papelDaPerna().papel
+    if (slugDosAvisos && papelDosAvisos === 'arquiteta') {
       const avisosDaSuite = AVISOS_DA_SUITE.get(slugDosAvisos)
       const ultimoDoRetorno = r.content[r.content.length - 1]
       if (avisosDaSuite?.length && ultimoDoRetorno) {
@@ -9951,7 +9987,10 @@ export function criarFerramentasArquiteta(
         ultimoDoRetorno.text = `${ultimoDoRetorno.text}\n\n---\n\n${avisosDaSuite.join('\n')}`
         opts.emitir({ event: 'suite-avisada', avisos: avisosDaSuite.length })
       }
-      // 20/11: o pré-aquecimento do ambiente que falhou (mesmo canal da suíte): uma vez só, depois some.
+    }
+    // 20/11: o pré-aquecimento do ambiente que falhou (mesmo canal da suíte): uma vez só, depois some. 28/11: também o techlead o recebe, e quem chamar ferramenta primeiro
+    // leva (o mapa esvazia): o aviso ia só à Arquiteta e o techlead, que é quem age, descobria o ambiente caído na recusa da entrega, minutos depois.
+    if (slugDosAvisos && (papelDosAvisos === 'arquiteta' || papelDosAvisos === 'techlead')) {
       const avisosDoAmbiente = AVISOS_DO_AMBIENTE.get(slugDosAvisos)
       const ultimoDoRetornoAmb = r.content[r.content.length - 1]
       if (avisosDoAmbiente?.length && ultimoDoRetornoAmb) {

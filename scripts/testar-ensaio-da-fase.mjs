@@ -492,6 +492,10 @@ console.log('\n(5b) vermelho de AMBIENTE não é falha nova do dev (20/11: beco 
   registrar(pasta, 'caiu', { motivo: 'o contêiner morreu', jaFicouDePe: true })
   const caiu = await rodar(pasta, cp)
   ok('estado diferente de "de pé" depois da subida, mas que JÁ esteve de pé: falha do dev, com o estado e a medida', caiu.verde === false && caiu.ambiente === undefined && texto(caiu).includes('"caiu"') && texto(caiu).includes('antes desta fase o ambiente estava de pé'), JSON.stringify(caiu))
+  // 28/11: já esteve de pé e a subida falha por causa do AMBIENTE (o `composer` ausente na imagem do contêiner): não culpa o dev, vai pelo vermelho de ambiente.
+  registrar(pasta, 'de-pe', { jaFicouDePe: true, ultimaVezDePe: '2026-11-15T11:30:00.000Z' })
+  const semComposer = await rodar(pasta, cp, { reiniciar: async () => ({ ok: false, motivo: 'o comando saiu (código 127) antes de ficar pronto: OCI runtime exec failed: exec: "composer": executable file not found in $PATH' }) })
+  ok('(28/11) subida que falha por causa do AMBIENTE (falta `composer` no contêiner) depois de ter estado de pé: vermelho de ambiente, não falha nova do dev', semComposer.verde === false && typeof semComposer.ambiente === 'string' && semComposer.ambiente.includes('composer') && semComposer.resultado?.ambiente === semComposer.ambiente && semComposer.linha.includes('não rodou por ambiente') && !texto(semComposer).includes('com o código desta fase ele não sobe'), JSON.stringify(semComposer))
   // nunca esteve de pé (o pré-aquecimento falhou, 1ª subida que não completou): é ambiente — o ensaio adia, sem falha nenhuma
   registrar(pasta, 'caiu', { motivo: 'o pré-aquecimento falhou' })
   const nunca = await rodar(pasta, cp, { reiniciar: async () => ({ ok: false, motivo: 'sem rede' }) })

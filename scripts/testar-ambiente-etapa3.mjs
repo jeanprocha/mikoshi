@@ -176,7 +176,16 @@ console.log('\n(3) a entrega à QA: o ambiente de pé no lugar da publicação')
   const reg = (estado, extra = {}) => ({ url: 'http://127.0.0.1:1/preview/x/', entrada: 'http://127.0.0.1:1/preview/x/entrar', login: 'preview', subidoEm: 'agora', estado, ...extra })
   ok('situação: de pé e processo vivo', M.situacaoDoAmbienteNaEntrega(reg('de-pe'), true, true).dePe === true)
   ok('situação: de pé no registro mas processo morto = fora', M.situacaoDoAmbienteNaEntrega(reg('de-pe'), false, true).dePe === false)
-  ok('situação: caiu = fora, com o motivo', /caiu \(build falhou\)/.test(M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: 'build falhou' }), false, true).motivo ?? ''))
+  // 28/11: "caiu" só vale para o ambiente que JÁ esteve de pé (jaFicouDePe); sem isso a frase é "não subiu" (antes dizia "caiu" de um ambiente que nunca subiu e mandava repetir).
+  ok('situação: caiu (já esteve de pé), causa que não é do ambiente = "caiu", com o motivo e o caminho antigo (subir_preview)', /caiu \(build falhou\)/.test(M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: 'build falhou', jaFicouDePe: true }), false, true).motivo ?? '') && /subir_preview/.test(M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: 'build falhou', jaFicouDePe: true }), false, true).motivo ?? ''))
+  const SEMCOMPOSER = 'o comando saiu (código 127) antes de ficar pronto: OCI runtime exec failed: exec: "composer": executable file not found in $PATH'
+  const doAmb = { doAmbiente: true, causa: 'ferramenta-ausente', ferramenta: 'composer', repetirNaoAdianta: true }
+  const nuncaSubiuNaoAmb = M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: 'build falhou' }), false, true).motivo ?? ''
+  ok('situação: nunca subiu, causa que não é do ambiente = "não subiu" (não "caiu"), ainda com a saída subir_preview', /não subiu \(build falhou\)/.test(nuncaSubiuNaoAmb) && !/caiu/.test(nuncaSubiuNaoAmb) && /subir_preview/.test(nuncaSubiuNaoAmb), nuncaSubiuNaoAmb)
+  const nuncaSubiuDoAmb = M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: SEMCOMPOSER, falha: doAmb }), false, true).motivo ?? ''
+  ok('situação: nunca subiu, causa do ambiente = "não subiu" e termina na saída (de quem é, não repetir, pedir_triagem), sem mandar chamar subir_preview', /não subiu/.test(nuncaSubiuDoAmb) && !/caiu/.test(nuncaSubiuDoAmb) && nuncaSubiuDoAmb.includes('do AMBIENTE') && nuncaSubiuDoAmb.includes('`composer`') && nuncaSubiuDoAmb.includes('NÃO chame subir_preview') && nuncaSubiuDoAmb.includes('pedir_triagem') && !/se ele (caiu|não subiu), chame/.test(nuncaSubiuDoAmb), nuncaSubiuDoAmb)
+  const esteveDoAmb = M.situacaoDoAmbienteNaEntrega(reg('caiu', { motivo: SEMCOMPOSER, jaFicouDePe: true }), false, true, { desde: '2026-11-25T10:00:00.000Z', em: '2026-11-27T10:00:00.000Z', causa: 'ferramenta-ausente', ferramenta: 'composer', repetirNaoAdianta: true, motivo: SEMCOMPOSER, atividade: 'b', atividades: ['a', 'b'], vezes: 3 }).motivo ?? ''
+  ok('situação: já esteve de pé e a causa é do ambiente (registro antigo, sem `falha`: classifica o motivo) = "caiu" + saída com o histórico do projeto', /caiu/.test(esteveDoAmb) && esteveDoAmb.includes('NÃO chame subir_preview') && esteveDoAmb.includes('3 subidas falhas em 2 atividades'), esteveDoAmb)
   ok('situação: nunca subiu = fora, dizendo isso', /nunca subiu/.test(M.situacaoDoAmbienteNaEntrega(null, false, true).motivo ?? ''))
   ok('situação: atividade que não toca coberto = não coberta', M.situacaoDoAmbienteNaEntrega(null, false, false).coberta === false)
 }

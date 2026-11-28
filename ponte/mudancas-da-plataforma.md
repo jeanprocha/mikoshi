@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 17:45
+Techlead e Arquiteta: quando o ambiente da atividade não sobe por causa do AMBIENTE, a recusa da entrega, o `subir_preview`, o aviso do ok do plano e o cartão do merge dizem de quem é a falha e a saída (a escolha é do Jean: provar pelo código ou esperar o conserto), em vez de mandar subir de novo. O aviso do ok do plano chega também ao techlead. "Não subiu" é o ambiente que nunca ficou de pé; "caiu", o que já esteve.
+
 ## 2026-11-28 17:36
 Arquiteta: quando o ambiente de teste do projeto não sobe por causa do AMBIENTE (programa ausente na imagem, dump do banco, rede), a plataforma guarda isso por projeto. Você recebe o aviso no contexto ao abrir a atividade, e o cartão do plano já o diz ao Jean, com os critérios de tela ou API que ficariam sem prova. Não gaste `subir_preview` para confirmar: a plataforma tenta uma vez no ok do plano e apaga o aviso se subir.
 

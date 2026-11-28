@@ -14,6 +14,7 @@ import { ehFaseDeCodigoOk } from './publicacaoNoAr'
 import { ehDocumentacao } from './agentes/documentacao'
 import { citaOAmbiente, ehFaseDePublicacao } from './receitaDePublicacao'
 import { previewDePe, raizDoPreview, type PreviewVivo } from './preview'
+import { classificarFalhaDeSubida, registrarFalhaDoAmbienteDoProjeto, registrarSubidaDoAmbienteDoProjeto, saidaDaFalhaDoAmbiente, type AmbienteDoProjetoFora, type FalhaDeSubida } from './ambienteDoProjeto'
 
 /** O mesmo nome que `navegador.ts` exporta como `ARQUIVO_PREVIEW_ATIVO` (a web e a ponte leem por ele). */
 const ARQUIVO = 'preview-ativo.json'
@@ -49,6 +50,12 @@ export type RegistroDoAmbiente = {
    * ambiente" (ele já esteve de pé e agora não sobe) de "o ambiente nunca serviu" (pré-aquecimento que falhou): `subidoEm` é reescrito a cada tentativa, não serve.
    */
   ultimaVezDePe?: string
+  /**
+   * 28/11: o que a classificação da falha disse (só no estado `caiu`; some quando o ambiente volta a subir). Sem isto, `entregar_para_qa` e o cartão do merge só
+   * tinham o texto cortado e mandavam repetir `subir_preview` num ambiente que NUNCA tinha subido (a imagem do contêiner sem `composer`, 4 atividades da semana de
+   * 22 a 27/11). Registro antigo sem o campo segue valendo: quem lê classifica o `motivo`.
+   */
+  falha?: FalhaDeSubida
 }
 
 /** O ambiente já esteve de pé nesta atividade? O registro de antes do campo (`de-pe` sem ele) conta como sim. */
@@ -92,7 +99,8 @@ function registroDePe(preview: PreviewVivo, repositorio: string | undefined, ago
     foto: preview.refs,
     dono: undefined,
     jaFicouDePe: true,
-    ultimaVezDePe: agora
+    ultimaVezDePe: agora,
+    falha: undefined
   }
 }
 
@@ -258,14 +266,29 @@ export type SituacaoDoAmbienteNaEntrega = { coberta: false } | { coberta: true; 
 
 /**
  * A entrega à QA numa atividade que toca repositório coberto exige o ambiente de pé no código final (a etapa 1 reinicia na entrega e grava a
- * foto). Pura sobre o registro, o processo e o "ainda montando" (quem chama já esperou a montagem acabar).
+ * foto dele). Pura sobre o registro, o processo e o "ainda montando" (quem chama já esperou a montagem acabar).
+ *
+ * 28/11 (semana de 22 a 27/11 da REIN): a frase dizia "caiu" de um ambiente que nunca subiu e mandava "chamar subir_preview" mesmo quando a causa era a imagem do
+ * contêiner sem `composer`: o techlead repetia a subida duas vezes, recebia a mesma falha e só então pedia a triagem. Agora (a) "não subiu" quando o ambiente nunca
+ * ficou de pé nesta atividade e "caiu" só quando já esteve; (b) com causa do ambiente, a frase termina na saída da recusa do projeto (`saidaDaFalhaDoAmbiente`: de quem
+ * é, se repetir adianta, pedir_triagem). `memoriaDoProjeto` é o registro do projeto (`ambienteDoProjetoFora`), para a saída dizer há quanto tempo; opcional.
  */
-export function situacaoDoAmbienteNaEntrega(registro: RegistroDoAmbiente | null, processoVivo: boolean, coberta: boolean): SituacaoDoAmbienteNaEntrega {
+export function situacaoDoAmbienteNaEntrega(registro: RegistroDoAmbiente | null, processoVivo: boolean, coberta: boolean, memoriaDoProjeto: AmbienteDoProjetoFora | null = null): SituacaoDoAmbienteNaEntrega {
   if (!coberta) return { coberta: false }
-  const como = 'a plataforma o sobe na primeira fase de código ok e o reinicia a cada fase; se ele caiu, chame subir_preview (reinicia sobre o código atual) e entregue de novo'
+  const jaEsteve = ambienteJaFicouDePe(registro)
+  const como = jaEsteve
+    ? 'a plataforma o sobe na primeira fase de código ok e o reinicia a cada fase; se ele caiu, chame subir_preview (reinicia sobre o código atual) e entregue de novo'
+    : 'a plataforma o sobe na primeira fase de código ok e o reinicia a cada fase; se ele não subiu, chame subir_preview (sobe sobre o código atual) e entregue de novo'
   if (!registro || !registro.estado) return { coberta: true, dePe: false, motivo: `o ambiente da atividade nunca subiu (nenhuma fase de código ok subiu o ambiente): ${como}.` }
   if (registro.estado !== 'de-pe') {
-    const por = registro.estado === 'caiu' ? `caiu${registro.motivo ? ` (${registro.motivo})` : ''}` : registro.estado === 'encerrado' ? 'foi encerrado' : `está "${registro.estado}"`
+    if (registro.estado === 'caiu') {
+      const falha = registro.falha ?? (registro.motivo ? classificarFalhaDeSubida(registro.motivo) : null)
+      const verbo = jaEsteve ? 'caiu' : 'não subiu'
+      const quadro = `o ambiente da atividade ${verbo}${registro.motivo ? ` (${registro.motivo})` : ''}, e a QA prova nele`
+      if (falha?.doAmbiente) return { coberta: true, dePe: false, motivo: `${quadro}: ${saidaDaFalhaDoAmbiente(falha, memoriaDoProjeto)}` }
+      return { coberta: true, dePe: false, motivo: `${quadro}: ${como}.` }
+    }
+    const por = registro.estado === 'encerrado' ? 'foi encerrado' : `está "${registro.estado}"`
     return { coberta: true, dePe: false, motivo: `o ambiente da atividade ${por}, e a QA prova nele: ${como}.` }
   }
   if (!processoVivo) return { coberta: true, dePe: false, motivo: `o registro diz que o ambiente da atividade está de pé, mas o processo não responde: ${como}.` }
@@ -717,6 +740,13 @@ export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
    * de tela da QA e custou uma rodada.
    */
   emDia?: (alvo: A) => boolean
+  /**
+   * 28/11: a memória do ambiente DO PROJETO (`ambienteDoProjeto.ts`, entre atividades). Toda subida passa por `volta()`, então é aqui, no ponto único, que a falha
+   * do ambiente é gravada e a subida bem-sucedida a apaga. Sem isto (testes antigos, `derrubarAmbienteDaAtividade`) nada se grava e o ciclo é o de sempre.
+   * `antesDoCodigo`: nenhuma fase de código da atividade começou (quem conhece as fases responde); sem a função, nunca é "antes do código" (o texto desconhecido
+   * então não conta como do ambiente: o lado seguro é não culpar o ambiente).
+   */
+  memoriaDoProjeto?: { home: string; apelido: string; antesDoCodigo?: (alvo: A) => boolean }
   agora?: () => Date
 }
 
@@ -746,7 +776,7 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
   function marcarMontagem(alvo: A): void {
     const antes = lerRegistroDoAmbiente(alvo.pasta)
     const estado: EstadoDoAmbiente = antes?.estado === 'de-pe' || antes?.estado === 'reiniciando' ? 'reiniciando' : 'subindo'
-    gravarRegistroDoAmbiente(alvo.pasta, base(alvo), { estado, em: agora(), motivo: undefined, dono: process.pid })
+    gravarRegistroDoAmbiente(alvo.pasta, base(alvo), { estado, em: agora(), motivo: undefined, dono: process.pid, falha: undefined })
   }
 
   async function volta(c: Ciclo<A>): Promise<ResultadoDaSubida> {
@@ -769,7 +799,17 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
         continue
       }
       try {
+        const memoria = deps.memoriaDoProjeto
+        // O registro da atividade lido ANTES de gravar `caiu`/`de-pe`: `jaFicouDePe` é o que separa a primeira subida (a árvore ainda é a da base) das seguintes.
+        const antes = lerRegistroDoAmbiente(c.alvo.pasta)
         if (ultimo.ok) {
+          if (memoria) {
+            try {
+              registrarSubidaDoAmbienteDoProjeto(memoria.home, memoria.apelido)
+            } catch {
+              // memória da plataforma: nunca derruba o ciclo
+            }
+          }
           const t = agora()
           gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), {
             ...registroDePe(ultimo.preview, ultimo.repositorio, t),
@@ -777,7 +817,19 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
             ...(daEntrega ? { entrega: { em: t, foto: ultimo.preview.refs } } : daFase ? { entrega: undefined } : {})
           })
         } else {
-          gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), { estado: 'caiu', motivo: curto(motivoDaQueda(ultimo.motivo).motivo), em: agora(), dono: undefined })
+          const queda = motivoDaQueda(ultimo.motivo)
+          // `antesDoCodigo` só vale na subida que nenhuma fase pediu (nem a entrega), com o ambiente que nunca ficou de pé e com a atividade ainda sem fase de código
+          // começada: o pré-aquecimento do ok do plano. Em qualquer outra subida a árvore pode ter o código do dev, e um texto desconhecido não é do ambiente.
+          const antesDoCodigo = !daFase && !daEntrega && !ambienteJaFicouDePe(antes) && memoria?.antesDoCodigo?.(c.alvo) === true
+          const falha = queda.paradaPelaPlataforma ? undefined : classificarFalhaDeSubida(ultimo.motivo, { antesDoCodigo })
+          gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), { estado: 'caiu', motivo: curto(queda.motivo), em: agora(), dono: undefined, falha })
+          if (memoria && falha) {
+            try {
+              registrarFalhaDoAmbienteDoProjeto(memoria.home, memoria.apelido, { em: agora(), atividade: c.alvo.slug, motivo: ultimo.motivo, antesDoCodigo })
+            } catch {
+              // idem
+            }
+          }
         }
       } catch {
         // o registro é rastro: não derruba o ciclo
