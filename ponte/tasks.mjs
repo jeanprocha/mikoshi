@@ -1146,7 +1146,173 @@ function linhaDaReferenciaDoAzure(home, apelido) {
   ]
 }
 
-function textoDoTaskMd({ home, apelido, nome, tasks, exibido }) {
+// ---------------------------------------------------------------------------------------------------------------------
+// Citações: quais atividades falam de qual task (só leitura)
+// ---------------------------------------------------------------------------------------------------------------------
+
+const VERSAO_DAS_CITACOES = 1
+const NOME_DAS_CITACOES = '.citacoes.json'
+// "task 22276", "tasks #22276", "card22276", "tarefa 22276" ou, solto, "#22276". Mínimo de 3 dígitos com a palavra e de 5 sem ela: "#12" e
+// "tarefa 1" são numeração de lista, não card. Depois da palavra vale a lista ("tasks 22460, 22461 e 22462", "tasks 22460/22461"): quem
+// escreve o pedido junta os cards numa frase só.
+const CITACAO_COM_PALAVRA_RE =
+  /\b(?:tasks?|tarefas?|cards?)\s*#?\s*(\d{3,9}(?:\s*(?:,|\/|\be\b|\bou\b)\s*#?\d{3,9})*)(?!\d)/gi
+const CITACAO_COM_CERCA_RE = /(?<![\w#])#(\d{5,9})(?!\d)/g
+
+/** Os ids citados num texto (sem repetir; quem filtra os que são task do projeto é quem chama). */
+export function idsCitadosNoTexto(texto) {
+  const ids = new Set()
+  if (!ehTexto(texto)) return []
+  for (const re of [CITACAO_COM_PALAVRA_RE, CITACAO_COM_CERCA_RE])
+    for (const m of texto.matchAll(re)) for (const n of m[1].match(/\d{3,9}/g) ?? []) ids.add(n)
+  return [...ids]
+}
+
+function assinaturaDe(caminho) {
+  try {
+    const st = statSync(caminho)
+    return `${Math.trunc(st.mtimeMs)}:${st.size}`
+  } catch {
+    return '-'
+  }
+}
+
+/**
+ * 28/11/2026, REIN: na semana de 22 a 27/11 o dono abriu 25 atividades e nenhuma foi ligada à task do Azure que ela implementa (23 citavam o
+ * número no objetivo ou na SPEC). Ligar por `task.atividades` seria errado: o card 22276 sai em oito atividades, e a primeira concluída
+ * finalizaria a task inteira. Aqui é só leitura: "estas atividades citam esta task", gravada em `.citacoes.json` para a web e a PO lerem.
+ *
+ * O backlog da REIN tem ~250 pastas e o `reindexar` roda a cada rodada da PO e a cada comando das tasks: cada pasta leva uma assinatura (mtime+tamanho do
+ * `atividade.json` e do `SPEC.md`) e só é relida quando ela muda. `lerPasta` é injetável para o teste contar as leituras.
+ */
+export function calcularCitacoes({ home, apelido, tasks, lerPasta = lerPastaDeAtividade }) {
+  const raizTasks = pastaDoProjeto(home, apelido)
+  const ids = new Set(idsEmDisco(home, apelido).filter((id) => temRegistro(home, apelido, id)))
+  const ligadas = new Map()
+  for (const t of tasks ?? []) ligadas.set(t.id, new Set(t.atividades ?? []))
+  const arquivo = join(raizTasks, NOME_DAS_CITACOES)
+  const antes = lerJson(arquivo)
+  const cache =
+    ehObjeto(antes) && antes.v === VERSAO_DAS_CITACOES && ehObjeto(antes.pastas) ? antes.pastas : {}
+  const pastas = {}
+  for (const local of ['atividades', 'backlog']) {
+    let nomes = []
+    try {
+      nomes = readdirSync(join(home, local)).sort()
+    } catch {
+      // sem a pasta
+    }
+    for (const slug of nomes) {
+      if (!SLUG_RE.test(slug)) continue
+      const dir = join(home, local, slug)
+      const m = `${assinaturaDe(join(dir, 'atividade.json'))}|${assinaturaDe(join(dir, 'SPEC.md'))}`
+      const chave = `${local}/${slug}`
+      const velha = cache[chave]
+      if (ehObjeto(velha) && velha.m === m && Array.isArray(velha.ids)) {
+        pastas[chave] = velha
+        continue
+      }
+      const lida = lerPasta(dir, apelido)
+      if (!lida || lida.apelido !== apelido) {
+        // A pasta de OUTRO projeto (ou ilegível) também fica no cache, só com a assinatura: `backlog/` é de todos os projetos, e sem isto
+        // o reindexar de um projeto pequeno relia as ~250 pastas da REIN a cada rodada.
+        pastas[chave] = { m, ids: [], fora: true }
+        continue
+      }
+      pastas[chave] = {
+        m,
+        ids: idsCitadosNoTexto(lida.texto),
+        titulo: lida.titulo,
+        estado: lida.estado,
+        criadaEm: lida.criadaEm,
+        fechadaEm: lida.fechadaEm
+      }
+    }
+  }
+  const porTask = {}
+  for (const [chave, p] of Object.entries(pastas)) {
+    const slug = chave.slice(chave.indexOf('/') + 1)
+    if (p.fora) continue
+    for (const id of p.ids) {
+      if (!ids.has(id) || ligadas.get(id)?.has(slug)) continue
+      ;(porTask[id] ??= []).push({
+        slug,
+        titulo: p.titulo,
+        estado: p.estado,
+        viva: chave.startsWith('atividades/'),
+        criadaEm: p.criadaEm,
+        fechadaEm: p.fechadaEm
+      })
+    }
+  }
+  for (const lista of Object.values(porTask))
+    lista.sort(
+      (a, b) => (b.criadaEm ?? '').localeCompare(a.criadaEm ?? '') || a.slug.localeCompare(b.slug)
+    )
+  return { v: VERSAO_DAS_CITACOES, porTask: ordenarChaves(porTask), pastas: ordenarChaves(pastas) }
+}
+
+const ordenarChaves = (o) =>
+  Object.fromEntries(Object.entries(o).sort(([a], [b]) => (a < b ? -1 : 1)))
+
+function lerPastaDeAtividade(dir, apelido) {
+  const a = lerJson(join(dir, 'atividade.json'))
+  if (!ehObjeto(a)) return null
+  // De outro projeto: basta saber de quem é, sem abrir a SPEC.
+  if (apelido !== undefined && a.apelido !== apelido) return { apelido: a.apelido }
+  let spec = ''
+  try {
+    spec = readFileSync(join(dir, 'SPEC.md'), 'utf8')
+  } catch {
+    // sem SPEC
+  }
+  const texto = [a.titulo, a.objetivo, spec].filter(ehTexto).join('\n')
+  const fim = [a.concluidaEm, a.canceladaEm].find((x) => ehTexto(x) && x) ?? null
+  return {
+    apelido: a.apelido,
+    texto,
+    titulo: ehTexto(a.titulo) ? a.titulo : '',
+    estado: ehTexto(a.estado) ? a.estado : '',
+    criadaEm: ehTexto(a.criadaEm) ? a.criadaEm : null,
+    fechadaEm: fim
+  }
+}
+
+/** Calcula e grava `.citacoes.json` (atômico, só se o conteúdo mudou). Devolve o objeto gravado. Pode lançar: quem chama decide. */
+export function gravarCitacoes({ home, apelido, tasks, lerPasta }) {
+  const novo = calcularCitacoes({ home, apelido, tasks, lerPasta })
+  const texto = `${JSON.stringify(novo, null, 2)}\n`
+  const arquivo = join(pastaDoProjeto(home, apelido), NOME_DAS_CITACOES)
+  let atual = null
+  try {
+    atual = readFileSync(arquivo, 'utf8')
+  } catch {
+    // ainda não existe
+  }
+  if (atual !== texto) escreverAtomico(arquivo, texto)
+  return novo
+}
+
+/** As atividades do projeto que citam a task, da mais nova para a mais antiga; vazia sem arquivo, corrompido ou sem citação. Nunca lança. */
+export function lerCitacoes({ home, apelido, id }) {
+  try {
+    const c = lerJson(join(pastaDoProjeto(home, apelido), NOME_DAS_CITACOES))
+    const lista =
+      ehObjeto(c) && c.v === VERSAO_DAS_CITACOES && ehObjeto(c.porTask) ? c.porTask[id] : null
+    return Array.isArray(lista) ? lista : []
+  } catch {
+    return []
+  }
+}
+
+const sufixoDaCitacao = (lista) => {
+  if (!lista?.length) return ''
+  const n = lista.length
+  const m = lista.filter((x) => x.estado === 'concluida').length
+  return ` · ${n} ${n === 1 ? 'atividade a cita' : 'atividades a citam'} (${m} ${m === 1 ? 'concluída' : 'concluídas'})`
+}
+
+function textoDoTaskMd({ home, apelido, nome, tasks, exibido, citacoes = {} }) {
   const urg = (t) => URGENCIA[exibido.get(t.id)] ?? SEM_URGENCIA
   const filhasDe = (id) => tasks.filter((t) => t.pai === id)
   const porUrgencia = (a, b) => urg(a) - urg(b) || compararIds(a.id, b.id)
@@ -1159,6 +1325,7 @@ function textoDoTaskMd({ home, apelido, nome, tasks, exibido }) {
     if (t.perguntas?.length)
       s += ` · ${t.perguntas.length} ${t.perguntas.length === 1 ? 'pergunta' : 'perguntas'}`
     if ((e === 'bloqueada' || e === 'erro') && t.motivo) s += ` · ${t.motivo}`
+    s += sufixoDaCitacao(citacoes[t.id])
     return s
   }
   const topo = tasks
@@ -1234,6 +1401,12 @@ function textoDoFeitasMd({ nome, tasks, exibido, antigas }) {
   return partes.join('\n')
 }
 
+// Gancho só do teste (falha injetada no cálculo das citações).
+let lerPastaDasCitacoes = lerPastaDeAtividade
+export function _trocarLeitorDeCitacoes(fn) {
+  lerPastaDasCitacoes = fn ?? lerPastaDeAtividade
+}
+
 function reindexarInterno({ home, apelido, agora, daMigracao = false }) {
   const projeto = lerProjeto(home, apelido)
   if (!projeto)
@@ -1252,7 +1425,19 @@ function reindexarInterno({ home, apelido, agora, daMigracao = false }) {
   const exibido = new Map(l.tasks.map((t) => [t.id, statusAtual(t, { home, contexto })]))
   const arqAntigas = join(pastaDoProjeto(home, apelido), '.feitas-antigas.md')
   const antigas = existsSync(arqAntigas) ? readFileSync(arqAntigas, 'utf8') : null
-  const base = { home, apelido, nome: projeto.nome, tasks: l.tasks, exibido, antigas }
+  // Uma falha ao calcular as citações (pasta ilegível, arquivo preso) não derruba o índice: ele sai sem o sufixo.
+  let citacoes = {}
+  try {
+    citacoes = gravarCitacoes({
+      home,
+      apelido,
+      tasks: l.tasks,
+      lerPasta: lerPastaDasCitacoes
+    }).porTask
+  } catch {
+    citacoes = {}
+  }
+  const base = { home, apelido, nome: projeto.nome, tasks: l.tasks, exibido, antigas, citacoes }
   const pasta = pastaDaMemoria(home, projeto.pasta)
   mkdirSync(pasta, { recursive: true })
   const arquivos = []

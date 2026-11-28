@@ -375,6 +375,39 @@ console.log('\n5) As opções da sessão e o piso de segredo')
   const id = criar(c).task.id
   const q = falso([doc(SPEC_BOA)])
   await P.rodarPo({ ...c.base, id, queryFn: q, agora: HOJE })
+  // Citações (28/11/2026): o rodarPo lê o .citacoes.json do projeto e as põe no prompt; sem arquivo, o prompt não tem a parte.
+  const semArquivo = q.chamadas[0].prompt
+  ok(
+    'sem .citacoes.json o prompt da rodada não tem a parte das citações',
+    !String(semArquivo).includes('citam a task')
+  )
+  const c2 = cena('com-citacoes')
+  const id2 = criar(c2).task.id
+  writeFileSync(
+    join(c2.home, 'tasks', 'rein', '.citacoes.json'),
+    j({
+      v: 1,
+      porTask: {
+        [id2]: [
+          {
+            slug: 'x',
+            titulo: 'Primeira entrega',
+            estado: 'concluida',
+            viva: false,
+            criadaEm: '2026-11-20T10:00:00Z',
+            fechadaEm: '2026-11-21T10:00:00Z'
+          }
+        ]
+      },
+      pastas: {}
+    })
+  )
+  const q2c = falso([doc(SPEC_BOA)])
+  await P.rodarPo({ ...c2.base, id: id2, queryFn: q2c, agora: HOJE })
+  ok(
+    'com .citacoes.json a rodada manda a atividade citada no prompt',
+    String(q2c.chamadas[0].prompt).includes('- Primeira entrega (concluida, 2026-11-21)')
+  )
   const o = q.chamadas[0].options
   ok(
     'tools e allowedTools: Read, Grep e Glob e só elas',
@@ -514,6 +547,50 @@ console.log('\n6) promptDaTask')
   ok(
     'proposta sem resposta posterior do dono: manda não criar filhas',
     /ainda não respondeu/.test(aindaNao)
+  )
+  // Citações (28/11/2026): atividades que citam a task entram no prompt, no máximo 12, e a PO é mandada dizer o que falta.
+  const cit = (n) => ({
+    slug: `ativ-${n}`,
+    titulo: `Entrega ${n}`,
+    estado: n % 2 ? 'concluida' : 'cancelada',
+    viva: false,
+    criadaEm: '2026-11-20T10:00:00Z',
+    fechadaEm: `2026-11-${String(10 + (n % 15)).padStart(2, '0')}T12:00:00Z`
+  })
+  const semCit = P.promptDaTask({ task, eventos, azureMd: '', projeto: null })
+  const vazia = P.promptDaTask({ task, eventos, azureMd: '', projeto: null, citacoes: [] })
+  ok(
+    'sem citações o prompt não ganha a parte (nem com lista vazia)',
+    !semCit.includes('citam a task') && vazia === semCit
+  )
+  const duas = P.promptDaTask({
+    task,
+    eventos,
+    azureMd: '',
+    projeto: null,
+    citacoes: [cit(1), cit(2)]
+  })
+  ok(
+    'com citações: título, estado e data, uma por linha, e a instrução de não refazer',
+    duas.includes('citam a task T7') &&
+      duas.includes('- Entrega 1 (concluida, 2026-11-11)') &&
+      duas.includes('- Entrega 2 (cancelada, 2026-11-12)') &&
+      /Não escreva SPEC nem proponha divisão do que essas atividades já entregaram/.test(duas) &&
+      /pergunte ao dono se a task já pode ser fechada/.test(duas) &&
+      !duas.includes('e mais')
+  )
+  const treze = P.promptDaTask({
+    task,
+    eventos,
+    azureMd: '',
+    projeto: null,
+    citacoes: Array.from({ length: 15 }, (_, i) => cit(i + 1))
+  })
+  ok(
+    'teto de 12 linhas, com "e mais 3" quando passa',
+    (treze.match(/^- Entrega /gm) || []).length === 12 &&
+      treze.includes('- e mais 3') &&
+      !treze.includes('Entrega 13')
   )
 }
 

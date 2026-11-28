@@ -2146,6 +2146,233 @@ console.log(
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n14) citações: atividades que falam de uma task (só leitura, 28/11/2026)')
+{
+  const c = cena('citacoes')
+  T.sincronizarAzure({
+    ...c.base,
+    cards: [
+      { id: 22276, titulo: 'Tela de ordens', estado: 'Active' },
+      { id: 22461, titulo: 'Filtro de datas', estado: 'Active' },
+      { id: 22300, titulo: 'Já ligada', estado: 'Active' }
+    ],
+    agora: dia(25)
+  })
+  const arq = join(c.tasks, '.citacoes.json')
+  ativ(c, 'backlog', 'a1', {
+    objetivo: 'Implementar a task 22276 (parte 1)',
+    estado: 'concluida',
+    criadaEm: '2026-11-20T10:00:00Z',
+    concluidaEm: '2026-11-20T12:00:00Z'
+  })
+  // mtime em segundo inteiro: restaurar depois sem erro de ponto flutuante (a prova da não releitura abaixo depende de a assinatura ser idêntica)
+  utimesSync(join(c.home, 'backlog', 'a1', 'atividade.json'), 1700000000, 1700000000)
+  ativ(c, 'backlog', 'a2', {
+    objetivo: 'Sem número aqui',
+    estado: 'concluida',
+    criadaEm: '2026-11-22T10:00:00Z',
+    canceladaEm: '2026-11-22T11:00:00Z'
+  })
+  writeFileSync(
+    join(c.home, 'backlog', 'a2', 'SPEC.md'),
+    '# SPEC\nRefaz o card #22276 inteiro e também a task 99999 que não existe.'
+  )
+  ativ(c, 'atividades', 'a3', {
+    titulo: 'Tarefa 22276 e task 22461',
+    estado: 'executando',
+    criadaEm: '2026-11-24T10:00:00Z'
+  })
+  ativ(c, 'backlog', 'a4', {
+    objetivo: 'Ver #22461 e item #12',
+    estado: 'cancelada',
+    criadaEm: '2026-11-21T10:00:00Z'
+  })
+  ativ(c, 'backlog', 'a5', {
+    objetivo: 'task 22276 no outro projeto',
+    apelido: 'outro',
+    estado: 'concluida'
+  })
+  ativ(c, 'backlog', 'a6', {
+    objetivo: 'tarefa 22300 e task 22276, já ligada à 22300',
+    estado: 'concluida',
+    criadaEm: '2026-11-23T10:00:00Z'
+  })
+  const lig = T.ligarAtividade({ ...c.base, id: '22300', slug: 'a6', agora: dia(25) })
+  const r1 = T.reindexar({ ...c.base, agora: dia(25) })
+  const cit = lerJ(arq)
+  const slugs = (id) => (cit.porTask[id] ?? []).map((x) => x.slug).join(',')
+  ok('reindexar grava o .citacoes.json na versão 1', r1.ok && cit.v === 1, j(r1) + j(lig))
+  ok(
+    'cita no objetivo, só no SPEC.md, no título e com # (a mais nova primeiro)',
+    slugs('22276') === 'a3,a6,a2,a1',
+    slugs('22276')
+  )
+  ok(
+    'o # de 2 dígitos e o id de outro projeto ficam de fora',
+    slugs('22461') === 'a3,a4',
+    slugs('22461')
+  )
+  ok('id que não é task (99999) não aparece', cit.porTask['99999'] === undefined)
+  ok(
+    'atividade já ligada à task (a6 na 22300) não vira citação dela, mas cita a 22276',
+    slugs('22300') === '' && slugs('22276').includes('a6')
+  )
+  const a3 = cit.porTask['22276'][0]
+  const a2 = cit.porTask['22276'][2]
+  ok(
+    'campos: viva, estado, criadaEm e fechadaEm (cancelada também fecha)',
+    a3.viva === true &&
+      a3.estado === 'executando' &&
+      a3.fechadaEm === null &&
+      a2.viva === false &&
+      a2.fechadaEm === '2026-11-22T11:00:00Z' &&
+      a2.titulo === 'Título de a2',
+    j([a3, a2])
+  )
+  ok(
+    'o cache guarda uma entrada por pasta, com assinatura; a5, de outro projeto, entra só marcada como de fora, sem id e sem citar nada',
+    Object.keys(cit.pastas).join(',') ===
+      'atividades/a3,backlog/a1,backlog/a2,backlog/a4,backlog/a5,backlog/a6' &&
+      typeof cit.pastas['backlog/a1'].m === 'string' &&
+      cit.pastas['backlog/a5'].fora === true &&
+      cit.pastas['backlog/a5'].ids.length === 0 &&
+      !j(cit.porTask).includes('"a5"'),
+    j(cit.pastas)
+  )
+  {
+    // `backlog/` é de todos os projetos: sem a de outro projeto no cache, cada rodada relia as pastas dos vizinhos (na REIN, ~250).
+    let leituras = 0
+    const de_novo = T.calcularCitacoes({
+      ...c.base,
+      tasks: T.listarTasks(c.base).tasks,
+      lerPasta: () => {
+        leituras++
+        return null
+      }
+    })
+    ok(
+      'com o cache em dia nenhuma pasta é relida, nem a do outro projeto, e o resultado é o mesmo',
+      leituras === 0 && j(de_novo) === j(cit),
+      `${leituras} leituras`
+    )
+  }
+  ok(
+    'a lista depois da palavra vale inteira ("tasks 22460, 22461 e 22462", "cards 300/301"), e o número solto ou curto não',
+    T.idsCitadosNoTexto(
+      'Fecha as tasks 22460, 22461 e 22462; cards 300/301; tarefa 7; item #12; ver #55555 e 99 testes.'
+    ).join(',') === '22460,22461,22462,300,301,55555',
+    T.idsCitadosNoTexto(
+      'Fecha as tasks 22460, 22461 e 22462; cards 300/301; tarefa 7; item #12; ver #55555 e 99 testes.'
+    ).join(',')
+  )
+  const md = ler(join(c.memoria, 'task.md'))
+  ok(
+    'task.md: sufixo no plural (22276: 4 atividades, 3 concluídas; 22461: 2, 0 concluídas)',
+    md.includes('4 atividades a citam (3 concluídas)') &&
+      md.includes('2 atividades a citam (0 concluídas)'),
+    md
+  )
+  const u = cena('citacoes-uma')
+  T.sincronizarAzure({
+    ...u.base,
+    cards: [
+      { id: 30001, titulo: 'Solo', estado: 'Active' },
+      { id: 30002, titulo: 'Sem citação', estado: 'Active' }
+    ],
+    agora: dia(25)
+  })
+  ativ(u, 'backlog', 'u1', {
+    objetivo: 'card 30001',
+    estado: 'concluida',
+    criadaEm: '2026-11-20T10:00:00Z'
+  })
+  T.reindexar({ ...u.base, agora: dia(25) })
+  const mdu = ler(join(u.memoria, 'task.md'))
+  ok(
+    'task.md no singular, e a linha sem citação não muda',
+    mdu.includes('Solo (Azure: Active) · 1 atividade a cita (1 concluída)') &&
+      /- 30002 \[[^\]]+\] Sem citação \(Azure: Active\)\n/.test(mdu),
+    mdu
+  )
+  // Segunda chamada sem mudança: não regrava e não relê. Prova da não releitura: troca o texto SEM mudar mtime nem tamanho; se a pasta fosse
+  // relida, a1 passaria a citar a 22461.
+  const antes = statSync(arq).mtimeMs
+  const conteudo = ler(arq)
+  const bj = join(c.home, 'backlog', 'a1', 'atividade.json')
+  const trocado = ler(bj).replace('task 22276', 'task 22461')
+  ok('o texto trocado tem o mesmo tamanho (premissa do teste)', trocado.length === ler(bj).length)
+  writeFileSync(bj, trocado)
+  utimesSync(bj, 1700000000, 1700000000)
+  T.reindexar({ ...c.base, agora: dia(26) })
+  ok(
+    'segunda chamada sem mudança de assinatura: não regrava e não relê a pasta',
+    ler(arq) === conteudo && statSync(arq).mtimeMs === antes
+  )
+  // Pasta que mudou (tamanho diferente) é relida.
+  writeFileSync(bj, `${trocado} `)
+  T.reindexar({ ...c.base, agora: dia(26) })
+  const cit2 = lerJ(arq)
+  ok(
+    'pasta que mudou é relida: a1 passa a citar a 22461',
+    !cit2.porTask['22276'].some((x) => x.slug === 'a1') &&
+      cit2.porTask['22461'].some((x) => x.slug === 'a1'),
+    j(cit2.porTask)
+  )
+  rmSync(join(c.home, 'backlog', 'a4'), { recursive: true })
+  T.reindexar({ ...c.base, agora: dia(26) })
+  ok(
+    'pasta que sumiu sai do cache e das citações',
+    !('backlog/a4' in lerJ(arq).pastas) && !lerJ(arq).porTask['22461'].some((x) => x.slug === 'a4')
+  )
+  writeFileSync(arq, '{ isso não é json')
+  const rc = T.reindexar({ ...c.base, agora: dia(26) })
+  ok(
+    'arquivo corrompido: recalcula tudo, sem falhar',
+    rc.ok && lerJ(arq).v === 1 && lerJ(arq).porTask['22276'].length === 3,
+    j(rc)
+  )
+  writeFileSync(
+    arq,
+    j({ v: 99, porTask: { 22276: [] }, pastas: { 'backlog/a1': { m: 'x', ids: [] } } })
+  )
+  T.reindexar({ ...c.base, agora: dia(26) })
+  ok(
+    'arquivo de outra versão: recalcula',
+    lerJ(arq).v === 1 && lerJ(arq).porTask['22276'].length === 3
+  )
+  ok(
+    'lerCitacoes devolve a lista da task, e vazia sem citação, sem arquivo ou com id desconhecido',
+    T.lerCitacoes({ ...c.base, id: '22276' }).length === 3 &&
+      T.lerCitacoes({ ...c.base, id: '22461' }).length === 2 &&
+      T.lerCitacoes({ ...c.base, id: '1234' }).length === 0 &&
+      T.lerCitacoes({ home: u.home, apelido: 'nada', id: '1' }).length === 0
+  )
+  ok(
+    'o arquivo novo não vira task nem id: listarTasks segue com 3 tasks',
+    T.listarTasks(c.base).tasks.length === 3 && !T.ID_RE.test('.citacoes.json')
+  )
+  // Falha no cálculo não derruba o índice.
+  const f = cena('citacoes-falha')
+  T.sincronizarAzure({
+    ...f.base,
+    cards: [{ id: 40001, titulo: 'Tarefa', estado: 'Active' }],
+    agora: dia(25)
+  })
+  ativ(f, 'backlog', 'f1', { objetivo: 'task 40001', estado: 'concluida' })
+  T._trocarLeitorDeCitacoes(() => {
+    throw new Error('disco preso')
+  })
+  const rf = T.reindexar({ ...f.base, agora: dia(25) })
+  T._trocarLeitorDeCitacoes(null)
+  const mdf = ler(join(f.memoria, 'task.md'))
+  ok(
+    'falha ao calcular as citações: o índice sai, sem o sufixo',
+    rf.ok && mdf.includes('40001') && !mdf.includes('citam') && !mdf.includes('a cita'),
+    j(rf) + mdf
+  )
+}
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} conferências ok${falhas ? `, ${falhas} FALHARAM` : ''}`)
 process.exit(falhas ? 1 : 0)
