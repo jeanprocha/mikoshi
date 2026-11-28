@@ -229,6 +229,7 @@ import { campoDaCarga } from './cargaDaMaquina'
 import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
+import { ambienteDoProjetoFora } from './ambienteDoProjeto'
 import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
@@ -10701,6 +10702,8 @@ export function criarFerramentasArquiteta(
     arvoresSujasAntesDoPlano,
     conferirBranchAntesDoPlano,
     avisoDePublicacaoNoOk: (fases, ler) => avisoDePublicacaoNoOk(fases, ler, coberturaDoAmbienteDe(opts)?.cobertos ?? []),
+    // 28/11: o cartão do plano avisa o dono, ANTES do ok, que o ambiente de teste do projeto não sobe (ver `blocoDoAmbienteForaNoCartao`).
+    ambienteDoProjetoFora: () => ambienteDoProjetoFora(opts.home, opts.projeto.apelido),
     criarBranchDaAtividade
   }
   const ganchosDaDecisaoDeTeste = {

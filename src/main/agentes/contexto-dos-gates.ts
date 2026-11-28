@@ -8,6 +8,7 @@
  * Comportamento idêntico ao de antes: as funções passadas são as mesmas que o handler chamava no fecho.
  */
 import type { AtividadeService } from '../atividades'
+import type { AmbienteDoProjetoFora } from '../ambienteDoProjeto'
 import type {
   arquivosCitados,
   arvoresSujasAntesDoPlano,
@@ -88,6 +89,8 @@ export type GanchosDosGates = {
   /** Beco 4: a conferência da branch sem efeito colateral, antes do cartão do plano (opcional: contextos de teste antigos não a trazem). */
   conferirBranchAntesDoPlano?: typeof conferirBranchAntesDoPlano
   avisoDePublicacaoNoOk: typeof avisoDePublicacaoNoOk
+  /** 28/11: o registro do ambiente de teste do PROJETO fora do ar (opcional: contextos de teste antigos não o trazem; sem ele o cartão do plano não muda). */
+  ambienteDoProjetoFora?: () => AmbienteDoProjetoFora | null
   criarBranchDaAtividade: typeof criarBranchDaAtividade
 }
 

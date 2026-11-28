@@ -504,5 +504,24 @@ console.log('\n(ajustar_plano) aceita os campos novos do plano')
   ok('o esquema do ajustar_plano aceita os campos e reusa os do definir_fases (mesmas validações, que rodam no definirFasesCore)', fonte.includes('atravessa: z.boolean().nullable().optional()') && fonte.includes('migra_testes_antigos: z.boolean().nullable().optional()') && fonte.includes('testes_antigos: esquemaDefinirFases(camposDosGates).testes_antigos') && fonte.includes('sem_prova_executada: esquemaDefinirFases(camposDosGates).sem_prova_executada'))
 }
 
+// 28/11: o ambiente de teste do PROJETO fora do ar, dito no cartão do plano (onde o dono decide) e não só depois do ok.
+console.log('\n(28/11) cartão do plano: aviso do ambiente de teste do projeto fora do ar')
+{
+  const PL = await empacotar('src/main/agentes/ferramentas-plano.ts', 'ferramentas-plano.mjs')
+  const fixa = { desde: '2026-11-25T10:00:00Z', em: '2026-11-27T09:00:00Z', causa: 'ferramenta-ausente', ferramenta: 'composer', repetirNaoAdianta: true, motivo: 'x', atividade: 'lab-a', atividades: ['lab-a'], vezes: 3 }
+  const b = PL.blocoDoAmbienteForaNoCartao(fixa, ['C2', 'C4'], true)
+  ok('com registro, critério de tela/API e QA exigida: o bloco diz desde quando, a causa, o conserto, os ids e o que o ok faz', b.includes('não sobe desde 2026-11-25 10:00Z') && b.includes('`composer`') && b.includes('instalar `composer`') && b.includes('C2, C4') && b.includes('tenta subir o ambiente uma vez') && b.includes('provar pelo código') && !b.includes('passageira'), b)
+  const p = PL.blocoDoAmbienteForaNoCartao({ ...fixa, causa: 'rede', ferramenta: undefined, repetirNaoAdianta: false, vezes: 1 }, ['C1'], true)
+  ok('causa passageira: diz que costuma passar e fala no singular', p.includes('costuma ser passageira') && p.includes('1 tentativa falha') && p.includes('rede'), p)
+  ok('a frase dos critérios concorda: dois ficam, um fica', b.includes('C2, C4 (critérios de tela ou de API) ficam sem prova executada') && p.includes('C1 (critério de tela ou de API) fica sem prova executada'), `${b}\n${p}`)
+  ok('sem registro: vazio (o cartão fica idêntico ao de antes)', PL.blocoDoAmbienteForaNoCartao(null, ['C1'], true) === '' && PL.blocoDoAmbienteForaNoCartao(undefined, ['C1'], true) === '')
+  ok('plano sem critério de tela nem API: sem bloco', PL.blocoDoAmbienteForaNoCartao(fixa, [], true) === '')
+  ok('QA não exigida: sem bloco', PL.blocoDoAmbienteForaNoCartao(fixa, ['C1'], false) === '')
+  const fonte = readFileSync('src/main/agentes/ferramentas-plano.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('o aprovar_plano usa o gancho opcional (ausente não quebra) e põe o bloco no texto do cartão, depois do aviso de publicação', fonte.includes('g.ambienteDoProjetoFora?.() ?? null') && fonte.includes('${avisoDePublicacao}${avisoDoAmbienteFora}${avisoDoEnsaio}'))
+  const arq = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('o arquiteta.ts preenche o gancho com o home e o apelido do projeto', arq.includes('ambienteDoProjetoFora: () => ambienteDoProjetoFora(opts.home, opts.projeto.apelido)'))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

@@ -286,6 +286,37 @@ try {
       rmSync(home2, { recursive: true, force: true })
     }
   }
+  // 28/11: o ambiente de teste do projeto fora do ar vira seção do contexto (a causa do ambiente se repetiu em 4 atividades seguidas da REIN).
+  {
+    const home3 = mkdtempSync(join(tmpdir(), 'contexto-ambiente-'))
+    try {
+      const pasta3 = join(home3, 'projetos', 'lab')
+      mkdirSync(pasta3, { recursive: true })
+      writeFileSync(join(pasta3, 'CLAUDE.md'), '# Lab\n\n- regra qualquer.\n')
+      const antes = blocoContextoDoProjeto({ apelido: 'lab', pasta: pasta3 }, home3, fs)
+      const registro = { desde: '2026-11-25T10:00:00Z', em: '2026-11-27T09:00:00Z', causa: 'ferramenta-ausente', ferramenta: 'composer', repetirNaoAdianta: true, motivo: 'exec: "composer": executable file not found', atividade: 'lab-a', atividades: ['lab-a', 'lab-b'], vezes: 3 }
+      mkdirSync(join(home3, 'atividades'), { recursive: true })
+      writeFileSync(join(home3, 'atividades', '.ambiente-do-projeto.json'), JSON.stringify({ outro: registro }))
+      conferir('registro de OUTRO projeto: o bloco fica idêntico', blocoContextoDoProjeto({ apelido: 'lab', pasta: pasta3 }, home3, fs) === antes)
+      writeFileSync(join(home3, 'atividades', '.ambiente-do-projeto.json'), JSON.stringify({ lab: registro }))
+      const com = blocoContextoDoProjeto({ apelido: 'lab', pasta: pasta3 }, home3, fs)
+      conferir('com registro: seção própria com o aviso e a instrução', com.includes('### Ambiente de teste do projeto fora do ar') && com.includes('não sobe') && com.includes('`composer`') && com.includes('JÁ no cartão do plano') && com.includes('Não gaste `subir_preview`'), com)
+      conferir('com registro: o resto do bloco segue igual (a seção só acrescenta)', com.startsWith(antes))
+      conferir('a seção é curta (o contexto vai ao prompt a cada perna)', com.length - antes.length < 1300, String(com.length - antes.length))
+      writeFileSync(join(home3, 'atividades', '.ambiente-do-projeto.json'), JSON.stringify({ lab: { ...registro, causa: 'rede', ferramenta: undefined, repetirNaoAdianta: false } }))
+      conferir('causa passageira: a seção aparece e diz que pode ter sido passageiro', blocoContextoDoProjeto({ apelido: 'lab', pasta: pasta3 }, home3, fs).includes('Pode ter sido passageiro'))
+      writeFileSync(join(home3, 'atividades', '.ambiente-do-projeto.json'), '{ quebrado')
+      conferir('arquivo ilegível: o bloco fica idêntico ao de antes', blocoContextoDoProjeto({ apelido: 'lab', pasta: pasta3 }, home3, fs) === antes)
+      const vazio = mkdtempSync(join(tmpdir(), 'contexto-ambiente-vazio-'))
+      try {
+        conferir('projeto sem nada e sem registro: bloco vazio como sempre', blocoContextoDoProjeto({ apelido: 'lab', pasta: join(vazio, 'projetos', 'lab') }, vazio, fs) === '')
+      } finally {
+        rmSync(vazio, { recursive: true, force: true })
+      }
+    } finally {
+      rmSync(home3, { recursive: true, force: true })
+    }
+  }
 } finally {
   rmSync(home, { recursive: true, force: true })
 }

@@ -16,6 +16,7 @@ import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, probl
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
 import { arquivosDeTesteDoPlano, fasesDeAmbienteComLogin, gruposEntreRepositorios, problemaDosPadroes } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
+import { consertoDaCausa, fraseDaCausa, type AmbienteDoProjetoFora } from '../ambienteDoProjeto'
 import { chamadasDeApiDaAtividade, criteriosRevistosNoSpecJson, criteriosVigentes, specComCriteriosVigentes, ensaiosNaoFeitosDoPlano, gravarSpecJson, montarSpecJson, problemasDeEnsaioDeApi, avisoDoCorteDoPlano, faseSoDePontosDeProva, recusaDeFaseSoDePontosDeProva, recusaDoCorteDoPlano, avisosDoPlano, avisosDeProvaDeEscritaSemEnvelope, avisosDeKitDeProvaSemFaseDeDev, decidirQa, jeanFoiPerguntadoSobreAQa, gravarPlanoJson, paralelizavelDoPlano, avisosDePadroesExigidosPeloClaudeMd, ajustarAvisoDeCriteriosSemFase, avisosDeLoginDaFichaNoPreview, criteriosDeDocumentacao, criteriosDeApiSemLinhaDeEnsaio, fasesComMassaConcreta, problemasDeComoProvar, problemasDeLinhaDepois, problemasDoPlano, recusaDeMassaSemConsulta, textoDosGrupos } from './ferramentas-triagem'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 
@@ -160,6 +161,24 @@ export function esquemaDefinirFases(c: CamposDosGates) {
   }
 }
 export type ArgsDefinirFases = z.infer<z.ZodObject<ReturnType<typeof esquemaDefinirFases>>>
+
+/**
+ * 28/11 (semana de 22 a 27/11 da REIN): o ambiente de teste não subiu em 4 atividades seguidas pela mesma causa do AMBIENTE, e cada uma descobriu
+ * sozinha DEPOIS do ok do plano (um cartão ficou aberto 1 h 32 e a QA foi dispensada). O dono decide no cartão do plano, então o aviso vai aqui:
+ * só quando o projeto tem o registro E o plano depende do ambiente (critério de tela ou de API com QA exigida). Só avisa: não bloqueia o ok
+ * nem muda o que o plano exige. Vazio sem registro ou sem dependência, para o cartão ficar idêntico ao de antes.
+ */
+export function blocoDoAmbienteForaNoCartao(registro: AmbienteDoProjetoFora | null | undefined, idsDosCriteriosDeProva: readonly string[], qaExigida: boolean): string {
+  if (!registro || !qaExigida || !idsDosCriteriosDeProva.length) return ''
+  const desde = `${registro.desde.slice(0, 16).replace('T', ' ')}Z`
+  const passageira = !registro.repetirNaoAdianta
+  return (
+    `\n\n⚠ **O ambiente de teste do projeto não sobe desde ${desde}**: ${fraseDaCausa(registro)} (${registro.vezes} ${registro.vezes === 1 ? 'tentativa falha' : 'tentativas falhas'}). ` +
+    `A causa é do ambiente, não do código desta atividade. Conserto, fora da atividade: ${consertoDaCausa(registro)}. ` +
+    `Sem ele, ${idsDosCriteriosDeProva.join(', ')} (${idsDosCriteriosDeProva.length === 1 ? 'critério de tela ou de API) fica' : 'critérios de tela ou de API) ficam'} sem prova executada pela QA. ` +
+    `Com o seu ok a plataforma tenta subir o ambiente uma vez${passageira ? ' (esta causa costuma ser passageira)' : ''}; se não subir, você escolhe entre provar pelo código e esperar o conserto.`
+  )
+}
 
 /** O núcleo de `definir_fases` (o `ajustar_plano` chama o mesmo caminho): movido de arquiteta.ts sem mudar o comportamento; o fecho entra por `g`. */
 export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): Promise<BlocoDeResposta> {
@@ -478,6 +497,20 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
       const doServidorNoOk = await recusaDosComandosDeAmbienteDoPlano(a.fases)
       if (doServidorNoOk) return erro(`o plano não foi ao Jean — corrija com definir_fases:\n${doServidorNoOk}`)
       const avisoDePublicacao = avisoDePublicacaoNoOk(a.fases, () => lerAmbientes(opts.projeto.pasta))
+      // 28/11: o ambiente de teste do projeto fora do ar, dito aqui e não só depois do ok. Só com critério de tela/API e QA exigida; falha de leitura não derruba o cartão.
+      let avisoDoAmbienteFora = ''
+      try {
+        const registroFora = g.ambienteDoProjetoFora?.() ?? null
+        if (registroFora) {
+          const specDoAviso = lerSpec(a.pasta)
+          const doAviso = specDoAviso.ok ? specComCriteriosVigentes(specDoAviso.valor, a) : null
+          const ids = (doAviso?.criterios ?? []).filter((c) => c.provaPor === 'tela' || c.provaPor === 'api').map((c) => c.id)
+          const planoDoAviso = lerPlano(a.pasta)
+          avisoDoAmbienteFora = blocoDoAmbienteForaNoCartao(registroFora, ids, planoDoAviso.ok && planoDoAviso.valor?.qa.exigida === true)
+        }
+      } catch {
+        // só aviso: sem ele o cartão sai como antes
+      }
       // 14/11 (ponto 3, mudança 1): o chat confere antes do Jean (uma volta só).
       const conf = preparoDaConferencia(a, 'gate-plano', conferencia, 'a Arquiteta')
       if (!conf.ok) return erro(conf.mensagem)
@@ -486,7 +519,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
         tipo: 'gate-plano',
         natureza: 'aprovacao',
         rotulo: fundida ? 'Aprovação · SPEC e plano' : 'Aprovação · plano',
-        texto: `${specJunto}${resumo}${nomeDaBranch}${avisoDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoEnsaio}${blocoDosTestesAntigos(a.testesAntigos, a.fases)}${blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
+        texto: `${specJunto}${resumo}${nomeDaBranch}${avisoDaBranch}${blocoDoContrato}${avisoDePublicacao}${avisoDoAmbienteFora}${avisoDoEnsaio}${blocoDosTestesAntigos(a.testesAntigos, a.fases)}${blocoDoPlanoComCriteriosSemProva(a.semProvaExecutada)}\n\n---\n\n**O que eu decidi por conta própria:** ${decisoes.trim()}${linhaDoCorteNoCartao ? `\n\n⚠ ${linhaDoCorteNoCartao}` : ''}${blocoRevistos}${specMudou}`,
         frase: fraseParaOJean,
         // G.24 §3.D: as fases ESTRUTURADAS, direto do `atividade.json` — o
         // cartão do gate (`CartaoDecisao.tsx`) monta o checklist a partir

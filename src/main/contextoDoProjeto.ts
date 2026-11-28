@@ -38,6 +38,7 @@
 import { join } from 'path'
 import { chamadasRecentes, linhaDoIndice, DIAS_DO_INDICE, MAX_NO_CONTEXTO } from './indiceDoAmbiente'
 import { ambientesForaDaBase, avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
+import { ambienteDoProjetoFora, avisoDoAmbienteDoProjeto } from './ambienteDoProjeto'
 
 export type DecisaoDoProjeto = {
   id: string
@@ -524,6 +525,14 @@ export function blocoContextoDoProjeto(
   // aqui ele vê que precisa conferir antes.
   const fora = avisoDosAmbientesForaDaBase(ambientesForaDaBase(home, projeto.apelido))
   if (fora) partes.push(`### Ambiente fora da base\n\n${fora}`)
+
+  // 28/11 (REIN, 4 atividades seguidas sem ambiente de teste pela mesma causa): o registro mora no projeto e não na atividade, para a próxima já saber.
+  const ambienteFora = avisoDoAmbienteDoProjeto(ambienteDoProjetoFora(home, projeto.apelido))
+  if (ambienteFora) {
+    partes.push(
+      `### Ambiente de teste do projeto fora do ar\n\n${ambienteFora}\n\nSe a SPEC ou o plano tem critério de tela ou de API, diga isso ao Jean JÁ no cartão do plano, com a escolha dele (provar pelo código, ou esperar o conserto), em vez de descobrir depois do ok. Não gaste \`subir_preview\` para confirmar o que já se sabe: a plataforma tenta uma vez no ok do plano.`
+    )
+  }
 
   const chamadas = extras.base && !temCorte ? chamadasRecentes(extras.base, projeto.apelido, extras.agora ?? Date.now(), fs) : []
   if (chamadas.length) {

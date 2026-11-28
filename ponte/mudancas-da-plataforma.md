@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 17:36
+Arquiteta: quando o ambiente de teste do projeto não sobe por causa do AMBIENTE (programa ausente na imagem, dump do banco, rede), a plataforma guarda isso por projeto. Você recebe o aviso no contexto ao abrir a atividade, e o cartão do plano já o diz ao Jean, com os critérios de tela ou API que ficariam sem prova. Não gaste `subir_preview` para confirmar: a plataforma tenta uma vez no ok do plano e apaga o aviso se subir.
+
 ## 2026-11-28 15:18
 Techlead e Arquiteta: fase que quebra de propósito testes que só OUTRA fase devolve ao verde não fecha (a verificação vermelha barra o `julgar_fase`) nem deixa outra fase do repositório rodar. As recusas e o `responder_triagem` agora dizem a saída: FUNDIR, pela triagem, a instrução das fases que devolvem o verde na fase presa, um lote por tentativa. Acrescentar fase não resolve: ela não roda.
 
