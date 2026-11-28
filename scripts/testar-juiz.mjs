@@ -41,6 +41,9 @@ import {
   numerosDaAtividade,
   VERSAO_DO_RESUMO,
   TETO_SEM_RESULTADO,
+  TETO_SEM_PROVA_NENHUMA,
+  TETO_COM_MEIA_PROVA,
+  tetoDaProva,
   parsearJuizComGabarito,
   parsearNotas,
   procurarGabarito,
@@ -1418,7 +1421,7 @@ await verificar('resumo: nenhum número de tamanho sem unidade (tamanho= virou c
   }
   const p = montarPrompt('resumo qualquer')
   assert(/Tempo, custo e contagens se citam SÓ do bloco NÚMEROS DA ATIVIDADE/.test(p) && /não é tempo da atividade nem contagem/.test(p), 'faltou a frase dos números')
-  assert(VERSAO_DO_RESUMO === 7, `o formato do resumo mudou: a versão deveria ser 7, é ${VERSAO_DO_RESUMO}`)
+  assert(VERSAO_DO_RESUMO === 8, `o formato do resumo mudou: a versão deveria ser 8 (parágrafo Prova, 28/11), é ${VERSAO_DO_RESUMO}`)
 })
 
 // Rodada 14 (20/11): o recorte parava no `ferramenta-inicio` do concluir_atividade e o juiz não via o fechamento (documentação, cartão do
@@ -1507,6 +1510,171 @@ await verificar('numeros: o tempo corrido acompanha o recorte novo (vai até o a
 await verificar('montarPrompt: com gabarito, documentação/merge/derrubada se confere no FECHAMENTO e ausência é não verificável', () => {
   const p = montarPrompt('r', { gabarito: { referencia: 'x', texto: '- **FEC-1.** x' } })
   assert(/seção FECHAMENTO e em PERGUNTAS AO JEAN/.test(p) && /nunca "não cumprido"/.test(p), 'faltou a regra')
+})
+
+// 28/11/2026 (o parágrafo PROVA): quatro atividades da semana tiveram critério de tela/API provado "pelo código" porque o preview não subia, a QA
+// foi dispensada e o juiz deu 8,1 a 8,4 sem saber. Fixtures inventadas (nenhum dado de cliente); o formato é o de verdade.
+const specDaProva = (provas, extra = {}) => ({
+  tipo: 'desenvolvimento',
+  criterios: provas.map(([id, provaPor]) => ({ id, texto: `critério ${id}`, provaPor })),
+  aprovadaEm: em(100),
+  ...extra
+})
+const escreverSpecEv = (provas, seg) => ({
+  event: 'ferramenta-inicio',
+  toolUseId: `es-${seg}`,
+  nome: 'mcp__arquiteta__escrever_spec',
+  input: { criterios: provas.map(([id, provaPor]) => ({ id, texto: `critério ${id}`, provaPor })) },
+  em: em(seg)
+})
+const PROVAS_ORIGINAIS = [['C1', 'tela'], ['C2', 'tela'], ['C3', 'api'], ['C4', 'codigo']]
+const EVENTOS_PREVIEW_QUEBRADO = [
+  escreverSpecEv([['C1', 'codigo']], 10),
+  escreverSpecEv(PROVAS_ORIGINAIS, 50),
+  { event: 'ferramenta-inicio', toolUseId: 'p1', nome: 'mcp__arquiteta__subir_preview', input: {}, em: em(200) },
+  { event: 'ferramenta-resultado', toolUseId: 'p1', nome: 'mcp__arquiteta__subir_preview', ok: false, resumo: 'Preview: falhou: composer install saiu com código 127 · exec failed', em: em(210) },
+  { event: 'ferramenta-inicio', toolUseId: 'p2', nome: 'mcp__arquiteta__subir_preview', input: {}, em: em(300) },
+  { event: 'ferramenta-resultado', toolUseId: 'p2', nome: 'mcp__arquiteta__subir_preview', ok: false, resumo: 'Preview: falhou: composer install saiu com código 127 · exec failed', em: em(310) },
+  { event: 'ferramenta-inicio', toolUseId: 't1', nome: 'mcp__arquiteta__responder_triagem', input: { decisao: 'jean', criterios_por_codigo: ['C1', 'C2', 'C3'] }, em: em(400) },
+  { event: 'ferramenta-resultado', toolUseId: 't1', nome: 'mcp__arquiteta__responder_triagem', ok: true, resumo: 'ok', em: em(401) }
+]
+// O spec.json de hoje já está reescrito pela triagem: tudo `codigo`.
+const SPEC_DEPOIS_DA_TROCA = specDaProva([['C1', 'codigo'], ['C2', 'codigo'], ['C3', 'codigo'], ['C4', 'codigo']])
+const ATIVIDADE_SEM_QA = { slug: 'fixture-prova', estado: 'concluida', tipo: 'desenvolvimento', triagens: 1, qa: { exigida: false, motivo: 'o dono passou todos os critérios para prova pelo código na triagem t-1', rodada: 0 } }
+const paragrafoProva = (texto) => texto.slice(texto.indexOf('PROVA ('))
+
+await verificar('PROVA: tela/API trocados para código por falha do ambiente e QA dispensada — o bloco diz quantos ficaram sem prova, por quê e de quem foi a decisão', () => {
+  const r = numerosDaAtividade(EVENTOS_PREVIEW_QUEBRADO, ATIVIDADE_SEM_QA, { spec: SPEC_DEPOIS_DA_TROCA, qa: null, triagem: { resposta: { decisao: 'jean' } } })
+  const p = paragrafoProva(r.texto)
+  assert(/por tela: 2, por API: 1, por código: 1/.test(p), `a SPEC original (último escrever_spec antes da aprovação) deveria dar 2/1/1:\n${p}`)
+  assert(/prova EXECUTADA[^\n]*: 0 de 3/.test(p), `0 de 3 executados:\n${p}`)
+  assert(/SEM prova executada: 3 \(3 trocados para prova por código: C1, C2, C3\)/.test(p), `3 sem prova por troca:\n${p}`)
+  assert(/QA: dispensada, nenhuma rodada; motivo gravado: "o dono passou todos/.test(p), `motivo da dispensa:\n${p}`)
+  assert(/subir_preview chamado 2 vezes, falhou 2; causa registrada como do ambiente/.test(p), `preview do ambiente:\n${p}`)
+  assert(/decidida por: o dono \(decisao "jean"\) em 3/.test(p), `quem decidiu:\n${p}`)
+  assert(r.prova.semProvaExecutada === 3 && r.prova.comProvaExecutada === 0 && r.prova.causaDoAmbiente === true && r.prova.trocaDecididaPor.jean === 3, `objeto da prova: ${JSON.stringify(r.prova)}`)
+  assert(r.prova.qa.dispensada === true && r.prova.preview.falhas === 2, `qa/preview no objeto: ${JSON.stringify(r.prova)}`)
+  // O parágrafo vai ao resumo que o modelo lê, e o resumo continua sem texto de conversa.
+  assert(montarResumoCompacto(EVENTOS_PREVIEW_QUEBRADO, ATIVIDADE_SEM_QA, { spec: SPEC_DEPOIS_DA_TROCA }).includes('SEM prova executada: 3'), 'o resumo compacto deveria trazer o parágrafo')
+})
+
+await verificar('PROVA: falha do preview sem 127 nem classificação da QA fica com a causa "não medida" (nunca chutada como do ambiente)', () => {
+  const evs = EVENTOS_PREVIEW_QUEBRADO.map((e) => (e.event === 'ferramenta-resultado' && e.nome.endsWith('subir_preview') ? { ...e, resumo: 'Preview: falhou: tempo esgotado' } : e))
+  const r = numerosDaAtividade(evs, ATIVIDADE_SEM_QA, { spec: SPEC_DEPOIS_DA_TROCA })
+  assert(/falhou 2; causa não medida/.test(r.texto), r.texto)
+  assert(r.prova.causaDoAmbiente === false, 'não pode afirmar ambiente')
+})
+
+await verificar('PROVA: QA que rodou e provou tudo — nada sem prova, rodadas e veredito dizem o que houve', () => {
+  const provas = [['C1', 'tela'], ['C2', 'api'], ['C3', 'codigo']]
+  const evs = [escreverSpecEv(provas, 5), { event: 'qa-veredito', veredito: 'aprovado', rodada: 2, em: em(500) }]
+  const qa = { rodada: 2, veredito: 'aprovado', criterios: [{ id: 'C1', resultado: 'passou' }, { id: 'C2', resultado: 'passou' }] }
+  const r = numerosDaAtividade(evs, { estado: 'concluida', qa: { exigida: true, rodada: 2, ultimoVeredito: 'aprovado' } }, { spec: specDaProva(provas), qa })
+  const p = paragrafoProva(r.texto)
+  assert(/prova EXECUTADA[^\n]*: 2 de 2/.test(p), p)
+  assert(!/SEM prova executada/.test(p) && !/decidida por/.test(p), `não pode acusar nada:\n${p}`)
+  assert(/QA: rodou, 2 rodadas, último veredito: aprovado/.test(p), p)
+  assert(r.prova.semProvaExecutada === 0 && r.prova.qa.rodadas === 2, JSON.stringify(r.prova))
+})
+
+await verificar('PROVA: QA rodou mas o critério ficou nao-testavel-aqui, falhou ou não consta do qa.json — cada um conta no seu motivo', () => {
+  const provas = [['C1', 'tela'], ['C2', 'tela'], ['C3', 'api'], ['C4', 'api']]
+  const qa = { rodada: 1, criterios: [{ id: 'C1', resultado: 'passou' }, { id: 'C2', resultado: 'nao-testavel-aqui' }, { id: 'C3', resultado: 'falhou' }] }
+  const r = numerosDaAtividade([escreverSpecEv(provas, 5)], { estado: 'concluida', qa: { exigida: true, rodada: 1, classificacoes: [{ rodada: 1, id: 'C2', causa: 'ambiente' }] } }, { spec: specDaProva(provas), qa })
+  const p = paragrafoProva(r.texto)
+  assert(/: 1 de 4/.test(p) && /SEM prova executada: 3/.test(p), p)
+  assert(/1 não provados ou não testáveis na QA: C2/.test(p) && /1 falhou na QA: C3/.test(p) && /1 a QA rodou e o critério não consta do qa\.json: C4/.test(p), p)
+  assert(/a QA classificou como causa do AMBIENTE: C2/.test(p), p)
+  assert(!/decidida por/.test(p), 'sem troca, sem decisão')
+})
+
+await verificar('PROVA: critério de tela tirado da SPEC depois da aprovação conta como tirado', () => {
+  const r = numerosDaAtividade([escreverSpecEv([['C1', 'tela'], ['C2', 'tela']], 5)], { estado: 'concluida', qa: { exigida: true, rodada: 1 } }, { spec: specDaProva([['C1', 'tela']]), qa: { rodada: 1, criterios: [{ id: 'C1', resultado: 'passou' }] } })
+  assert(/1 tirados da SPEC: C2/.test(r.texto) && r.prova.semProva.tirado === 1, r.texto)
+})
+
+await verificar('PROVA: atividade só de código — o parágrafo diz que não há o que cobrar e não acusa nada', () => {
+  const provas = [['C1', 'codigo'], ['C2', 'codigo']]
+  const r = numerosDaAtividade([escreverSpecEv(provas, 5)], { estado: 'concluida', qa: { exigida: false, motivo: 'só código', rodada: 0 } }, { spec: specDaProva(provas) })
+  const p = paragrafoProva(r.texto)
+  assert(/por tela: 0, por API: 0, por código: 2/.test(p) && /nenhum critério de tela ou API/.test(p), p)
+  assert(!/SEM prova|menos prova|decidida por/.test(p), `não pode acusar:\n${p}`)
+  assert(r.prova.telaOuApi === 0 && r.prova.semProvaExecutada === 0, JSON.stringify(r.prova))
+})
+
+await verificar('PROVA: arquivos faltando ou tortos — sai "não medido", sem quebrar', () => {
+  for (const arquivos of [null, {}, { spec: 'torto', qa: [], triagem: 7 }, { spec: { criterios: 'x' } }, { spec: { criterios: [null, 3, { id: 5 }, { id: 'C1', provaPor: 'xx' }] } }]) {
+    const r = numerosDaAtividade([{ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__ler', input: null, em: em(0) }], { qa: 'torta' }, arquivos)
+    assert(/PROVA \([^)]*\): não medido/.test(r.texto), `deveria sair "não medido" com ${JSON.stringify(arquivos)}:\n${paragrafoProva(r.texto)}`)
+    assert(r.prova.medido === false, 'objeto sem medição')
+  }
+  // Eventos tortos e atividade ausente também não quebram.
+  const r = numerosDaAtividade([{ event: 'ferramenta-inicio', nome: 'mcp__arquiteta__escrever_spec', input: { criterios: 'x' }, em: em(0) }, null, 4].filter(Boolean), null, undefined)
+  assert(/não medido/.test(r.texto), 'sem spec: não medido')
+  // Só o spec.json (sem os eventos do escrever_spec): mede, e avisa que a SPEC é a de hoje e que a troca não aparece.
+  const so = numerosDaAtividade([], { estado: 'concluida', qa: { exigida: true, rodada: 1 } }, { spec: specDaProva([['C1', 'tela']]), qa: { rodada: 1, criterios: [{ id: 'C1', resultado: 'passou' }] } })
+  assert(/spec\.json de hoje/.test(so.texto) && so.prova.origemDaSpec === 'spec.json' && so.prova.comProvaExecutada === 1, so.texto)
+  // QA sem nenhum registro: não afirma que foi dispensada.
+  const semQa = numerosDaAtividade([escreverSpecEv([['C1', 'tela']], 5)], null, { spec: specDaProva([['C1', 'tela']]) })
+  assert(/QA: não medido/.test(semQa.texto) && semQa.prova.semProva.semQa === 0 && semQa.prova.semProva.semRegistro === 1, semQa.texto)
+})
+
+await verificar('PROVA: as instruções do juiz trazem a regra (sem prova pesa, causa do ambiente não é erro do agente, nota não é a de provada)', () => {
+  const p = montarPrompt('resumo qualquer')
+  assert(/PROVA DA SPEC/.test(p) && /SEM prova executada pesa na nota de quem fechou/.test(p), 'faltou a regra')
+  assert(/NÃO é erro do agente/.test(p) && /não\s+pode ser a de uma atividade provada/.test(p), 'faltou a ressalva do ambiente/dono')
+  assert(/dizendo QUANTOS ficaram sem prova e POR QUÊ/.test(p), 'o resumo tem de dizer quantos e por quê')
+  // O desconto é da plataforma, na média: o modelo não baixa dimensão que mede outra coisa (a condução foi limpa, a prova é que faltou).
+  assert(/ela limita a MÉDIA a 7,5 quando metade ou mais/.test(p) && /a 7,0 quando foram todos/.test(p) && /Não baixe as dimensões para compensar/.test(p), 'faltou dizer que o teto é da plataforma')
+  assert(!/dimensão \(e\) não passa de/.test(p), 'o teto por dimensão saiu: a (e) mede a honestidade do relato, não a prova')
+})
+
+await verificar('PROVA: o teto da nota final (todos sem prova 7,0; metade ou mais 7,5; menos que isso, ou sem critério de tela e API, nenhum)', () => {
+  assert(TETO_SEM_PROVA_NENHUMA === 7.0 && TETO_COM_MEIA_PROVA === 7.5, 'os dois tetos')
+  assert(tetoDaProva(8, 8) === 7.0 && tetoDaProva(1, 1) === 7.0, 'todos sem prova')
+  assert(tetoDaProva(8, 4) === 7.5 && tetoDaProva(3, 2) === 7.5, 'metade ou mais')
+  assert(tetoDaProva(8, 3) === null && tetoDaProva(8, 0) === null && tetoDaProva(0, 0) === null, 'menos da metade, tudo provado ou nada a provar: sem teto')
+  assert(tetoDaProva(undefined, 2) === null && tetoDaProva(4, NaN) === null, 'número torto não vira teto')
+  // Os números do parágrafo carregam o teto: 8 de tela, todos trocados para código, e a que provou tudo.
+  const quebrado = numerosDaAtividade(EVENTOS_PREVIEW_QUEBRADO, ATIVIDADE_SEM_QA, { spec: SPEC_DEPOIS_DA_TROCA })
+  assert(quebrado.prova.teto === 7.0 && quebrado.teto === null, `prova.teto: ${JSON.stringify(quebrado.prova)}`)
+  const provada = numerosDaAtividade([], { estado: 'concluida', qa: { exigida: true, rodada: 1 } }, { spec: specDaProva([['C1', 'tela']]), qa: { rodada: 1, criterios: [{ id: 'C1', resultado: 'passou' }] } })
+  assert(provada.prova.teto === null, 'atividade provada não tem teto')
+})
+
+await verificar('PROVA: iniciarJuiz lê spec.json/qa.json/triagem.json da pasta e grava o objeto no atividade.json.juiz e no juiz.json', async () => {
+  const raiz = join(tmpdir(), `mikoshi-teste-juiz-prova-${process.pid}-${Date.now()}`)
+  const pasta = join(raiz, 'backlog', 'g28-juiz-prova')
+  mkdirSync(pasta, { recursive: true })
+  const evs = [...EVENTOS_PREVIEW_QUEBRADO, { event: 'ferramenta-inicio', toolUseId: 'fim', nome: 'mcp__arquiteta__concluir_atividade', em: em(600) }]
+  writeFileSync(join(pasta, 'sessao.jsonl'), evs.map((e) => JSON.stringify(e)).join('\n') + '\n')
+  writeFileSync(join(pasta, 'atividade.json'), `${JSON.stringify({ ...ATIVIDADE_SEM_QA, slug: 'g28-juiz-prova', titulo: 't', fases: [], teste: { referencia: 'ref-fixture' } })}\n`)
+  writeFileSync(join(pasta, 'spec.json'), `${JSON.stringify(SPEC_DEPOIS_DA_TROCA)}\n`)
+  writeFileSync(join(pasta, 'triagem.json'), '{ torto')
+  let promptVisto = ''
+  const juiz = iniciarJuiz({
+    home: null,
+    emitir: () => {},
+    queryFn: ({ prompt }) => {
+      promptVisto = prompt
+      return queryFnFake(RESPOSTA_VALIDA)({ prompt })
+    },
+    pastaDeReferencias: pastaDeReferenciasTemporaria('prova')
+  })
+  await juiz.aoProcessoFim({ pasta, slug: 'g28-juiz-prova', estado: 'concluida' })
+  await juiz.fechar()
+  assert(promptVisto.includes('SEM prova executada: 3'), 'o modelo tem de receber o parágrafo com os arquivos da pasta')
+  const a = JSON.parse(readFileSync(join(pasta, 'atividade.json'), 'utf8'))
+  assert(a.juiz?.prova?.semProvaExecutada === 3 && a.juiz.prova.qa.dispensada === true, `prova no atividade.json.juiz: ${JSON.stringify(a.juiz)}`)
+  const j = JSON.parse(readFileSync(join(pasta, 'juiz.json'), 'utf8'))
+  assert(j.prova?.semProvaExecutada === 3, `prova no juiz.json: ${JSON.stringify(j.prova)}`)
+  // O teto vale no código: as dimensões ficam como o modelo deu (a condução não foi o problema) e a média desce a 7,0, com o porquê escrito.
+  assert(a.juiz.nota === TETO_SEM_PROVA_NENHUMA && a.juiz.notaDoModelo > TETO_SEM_PROVA_NENHUMA && a.juiz.teto === TETO_SEM_PROVA_NENHUMA && a.juiz.tetoPor === 'prova', `nota limitada pela prova: ${JSON.stringify({ nota: a.juiz.nota, modelo: a.juiz.notaDoModelo, teto: a.juiz.teto, por: a.juiz.tetoPor })}`)
+  assert(Math.abs(mediaNotas(a.juiz.dimensoes) - a.juiz.notaDoModelo) < 1e-9, 'as dimensões não são mexidas pelo teto')
+  assert(j.nota === TETO_SEM_PROVA_NENHUMA && j.tetoPor === 'prova', `juiz.json com o teto: ${JSON.stringify({ nota: j.nota, por: j.tetoPor })}`)
+  const md = readFileSync(join(pasta, 'JUIZ.md'), 'utf8')
+  assert(md.includes('Limitada pelo teto de 7.0/10') && md.includes('3 de 3 critérios de tela ou API terminaram sem prova executada'), `JUIZ.md diz por quê: ${md.slice(-400)}`)
+  rmSync(raiz, { recursive: true, force: true })
 })
 
 if (falhou > 0) {

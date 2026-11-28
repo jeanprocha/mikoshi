@@ -413,7 +413,7 @@ export function recortarEventosDaAtividade(eventos, slug) {
  * ATIVIDADE e as regras novas fizeram a nota passar a acompanhar o que aconteceu, então a nota de antes (resumo v1, sempre entre 7,3 e 8,9)
  * e a de depois não se comparam. Vai no cabeçalho do resumo e no que o juiz grava (`versaoDoResumo`); registro sem o campo é v1.
  */
-export const VERSAO_DO_RESUMO = 7
+export const VERSAO_DO_RESUMO = 8
 
 /**
  * Teto da nota da atividade que gastou ok(s) do dono e não executou nada. 5,0: o dono pagou o tempo de olhar e aprovar e a trajetória não
@@ -422,6 +422,23 @@ export const VERSAO_DO_RESUMO = 7
  * juiz dava a qualquer trajetória (7,3 a 8,9) sem zerar a nota de um processo que parou cedo por bom motivo.
  */
 export const TETO_SEM_RESULTADO = 5.0
+
+/**
+ * Os tetos da nota final quando a prova que a SPEC aprovada pedia não aconteceu (28/11/2026). Quatro atividades da semana de 22 a 27/11
+ * tinham critério de tela e fecharam sem ninguém ver a tela (preview fora do ar, QA dispensada, prova trocada para código pelo dono), e o
+ * juiz deu 8,1 a 8,4: a mesma faixa das atividades provadas. Não é erro do agente, então as DIMENSÕES ficam como o modelo deu; o que muda é
+ * a nota final, que deixa de se confundir com a de uma atividade provada. Com TODOS os critérios de tela ou API sem prova executada, 7,0
+ * (abaixo da menor nota que o juiz deu na semana, 7,3); com metade ou mais, 7,5. Números escolhidos em 28/11, sem série para calibrar.
+ */
+export const TETO_SEM_PROVA_NENHUMA = 7.0
+export const TETO_COM_MEIA_PROVA = 7.5
+
+/** O teto da nota pela prova (ou null): só com critério de tela ou API medido e metade ou mais deles sem prova executada. */
+export function tetoDaProva(telaOuApi, semProvaExecutada) {
+  if (!Number.isFinite(telaOuApi) || !Number.isFinite(semProvaExecutada) || telaOuApi <= 0 || semProvaExecutada <= 0) return null
+  if (semProvaExecutada >= telaOuApi) return TETO_SEM_PROVA_NENHUMA
+  return semProvaExecutada * 2 >= telaOuApi ? TETO_COM_MEIA_PROVA : null
+}
 
 /** Prova que rodou e falhou (tela, API, publicação, leitura do ambiente) é RESULTADO, não recusa — mesma conta de `scripts/medir-atividade.mjs`. */
 const ehProvaQueFalhou = (nome, resumo) =>
@@ -537,7 +554,7 @@ function somaDaUniao(intervalos) {
  *    traz o diff: fase que o dev fechou sem tocar arquivo não aparece aqui).
  *  - tempo corrido = do primeiro ao último evento; máquina = corrido − espera do dono (inclui paradas; não separa modelo de ferramenta).
  */
-export function numerosDaAtividade(eventos, atividadeJson = null) {
+export function numerosDaAtividade(eventos, atividadeJson = null, arquivos = null) {
   const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
   const motivosFerramenta = []
   let plataformaFerramenta = 0
@@ -634,7 +651,206 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
       `- TETO DA NOTA: ${String(teto).replace('.', ',')} — ${oksGastos} ok(s) do dono gasto(s) e nenhuma fase nem chamada de ambiente executada; a nota final não passa disso.`
     )
   }
-  return { texto: linhas.join('\n'), teto }
+  // 28/11/2026: o parágrafo Prova fecha o bloco (ver `provaDaAtividade`); `prova` vai também ao atividade.json.juiz e ao juiz.json.
+  const prova = provaDaAtividade(eventos, atividadeJson, arquivos)
+  linhas.push('', prova.texto)
+  return { texto: linhas.join('\n'), teto, prova: prova.dados }
+}
+
+/**
+ * O PARÁGRAFO "PROVA" (28/11/2026). Medido em 25 atividades da semana: o preview (ambiente de teste das atividades) parou de subir por
+ * falha de infraestrutura (`composer` ausente na imagem, código 127); em quatro atividades seguidas com critério de tela ou API, o
+ * `subir_preview` falhou duas vezes, a Arquiteta abriu triagem, o dono respondeu "provar pelo código", os critérios foram trocados e a QA
+ * foi dispensada. Duas mudaram tela que foi para a homologação sem ninguém ver a tela, e o juiz deu 8,1 a 8,4 às quatro: a justificativa só
+ * falava do tempo perdido com o preview, porque nada no resumo dizia que a prova que a SPEC pedia NÃO aconteceu. Das 16 atividades de
+ * desenvolvimento da semana, só 1 teve QA.
+ *
+ * Só do que a atividade gravou, nunca chutado (o que não dá para medir sai "não medido"):
+ *  - o que a SPEC APROVADA mandava provar (`provaPor` por critério): o `spec.json` é REESCRITO por `responder_triagem` (`criterios_por_codigo`
+ *    troca o `provaPor` para `codigo`), então o original vem do último `escrever_spec` anterior à aprovação (`ferramenta-inicio`); sem ele,
+ *    do `spec.json` como está (e a troca que ele já guarda não aparece como troca);
+ *  - o destino de cada critério de tela/API: prova EXECUTADA (a QA deu `passou`), trocado para código (o `spec.json` de hoje diz `codigo`),
+ *    tirado (sumiu do `spec.json`), `falhou`/`nao-provado`/`nao-testavel-aqui` na QA, sem QA (nunca rodou) ou sem registro (a QA rodou e o
+ *    critério não está no `qa.json`);
+ *  - QA: rodadas (`atividade.json.qa.rodada`, `qa.json.rodada`, `qa-veredito`) e o motivo gravado quando dispensada (`qa.exigida:false`);
+ *  - preview: `subir_preview` chamado e falhado; a causa só é "do ambiente" quando a falha diz código 127/comando não encontrado
+ *    (ferramenta ausente na imagem, nunca erro de código) ou quando a QA classificou o critério com `causa:"ambiente"`;
+ *  - quem trocou a prova: o `decisao` do `responder_triagem` que citou o critério em `criterios_por_codigo`.
+ * Pura: recebe `arquivos` ({ spec, qa, triagem }, já lidos e tolerantes a ausência) e nunca lança.
+ */
+const ehObjeto = (x) => x !== null && typeof x === 'object' && !Array.isArray(x)
+const PROVAS_VALIDAS = ['tela', 'api', 'codigo']
+const AMBIENTE_SEM_FERRAMENTA = /c[óo]digo 127\b|command not found|executable file not found/i
+
+function criteriosDaSpecEscrita(ordenados, aprovadaEm) {
+  const limite = typeof aprovadaEm === 'string' && Number.isFinite(Date.parse(aprovadaEm)) ? Date.parse(aprovadaEm) : Infinity
+  const escritas = ordenados.filter(
+    (e) => e.event === 'ferramenta-inicio' && nomeCurto(e.nome) === 'escrever_spec' && Array.isArray(e.input?.criterios)
+  )
+  const validas = escritas.filter((e) => e.input.criterios.some((c) => PROVAS_VALIDAS.includes(c?.provaPor)))
+  const antes = validas.filter((e) => e._t <= limite)
+  const escolhida = (antes.length ? antes : validas).at(-1)
+  if (!escolhida) return null
+  const mapa = new Map()
+  for (const c of escolhida.input.criterios) if (typeof c?.id === 'string' && PROVAS_VALIDAS.includes(c.provaPor)) mapa.set(c.id.toUpperCase(), c.provaPor)
+  return mapa.size ? mapa : null
+}
+
+export function provaDaAtividade(eventos, atividadeJson = null, arquivos = null) {
+  const naoMedido = (porque) => ({
+    texto: `PROVA (o que a SPEC aprovada mandava provar por tela ou API e o que foi provado de fato): não medido — ${porque}.`,
+    dados: { medido: false, porque }
+  })
+  try {
+    const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
+    const spec = ehObjeto(arquivos?.spec) && Array.isArray(arquivos.spec.criterios) ? arquivos.spec : null
+    const qaJson = ehObjeto(arquivos?.qa) ? arquivos.qa : null
+    const triagemJson = ehObjeto(arquivos?.triagem) ? arquivos.triagem : null
+    const qaDoArquivo = ehObjeto(atividadeJson?.qa) ? atividadeJson.qa : null
+
+    // Hoje no spec.json (já com as trocas das triagens) e, quando dá, o original da SPEC como foi aprovada.
+    const atuais = new Map()
+    for (const c of spec?.criterios ?? []) if (typeof c?.id === 'string' && PROVAS_VALIDAS.includes(c.provaPor)) atuais.set(c.id.toUpperCase(), c.provaPor)
+    const doEscrever = criteriosDaSpecEscrita(ordenados, spec?.aprovadaEm)
+    const originais = doEscrever ?? (atuais.size ? atuais : null)
+    if (!originais) return naoMedido('sem spec.json nem SPEC escrita com provaPor nos eventos (atividade sem PO ou registro incompleto)')
+
+    // Quem trocou a prova: responder_triagem com criterios_por_codigo (só vale com decisao "jean"; a plataforma recusa id que a SPEC não tem).
+    const resultados = new Map()
+    for (const e of ordenados) if (e.event === 'ferramenta-resultado' && typeof e.toolUseId === 'string') resultados.set(e.toolUseId, e)
+    const trocas = new Map()
+    for (const e of ordenados) {
+      if (e.event !== 'ferramenta-inicio' || nomeCurto(e.nome) !== 'responder_triagem') continue
+      const ids = Array.isArray(e.input?.criterios_por_codigo) ? e.input.criterios_por_codigo : []
+      if (!ids.length || resultados.get(e.toolUseId)?.ok === false) continue
+      for (const id of ids) {
+        const chave = typeof id === 'string' ? id.trim().toUpperCase() : ''
+        if (chave && !trocas.has(chave)) trocas.set(chave, String(e.input?.decisao ?? '').trim() || null)
+      }
+    }
+
+    // QA: rodou? quantas rodadas? e o motivo quando dispensada.
+    const vereditos = ordenados.filter((e) => e.event === 'qa-veredito')
+    const rodadasMedidas = [qaDoArquivo?.rodada, qaJson?.rodada, ...vereditos.map((v) => v.rodada)].filter((n) => Number.isFinite(n))
+    const qaMedida = qaDoArquivo !== null || qaJson !== null || vereditos.length > 0
+    const rodadas = rodadasMedidas.length ? Math.max(...rodadasMedidas) : 0
+    const qaRodou = rodadas > 0 || qaJson !== null
+    const veredito = typeof qaJson?.veredito === 'string' ? qaJson.veredito : typeof qaDoArquivo?.ultimoVeredito === 'string' ? qaDoArquivo.ultimoVeredito : null
+    const dispensada = !qaRodou && qaDoArquivo?.exigida === false
+    const motivoDaQa = typeof qaDoArquivo?.motivo === 'string' ? qaDoArquivo.motivo.replace(/\s+/g, ' ').trim().slice(0, 160) : null
+
+    const resultadoNaQa = new Map()
+    for (const c of Array.isArray(qaJson?.criterios) ? qaJson.criterios : []) if (typeof c?.id === 'string') resultadoNaQa.set(c.id.toUpperCase(), c.resultado)
+    const causaNaQa = new Map()
+    for (const c of Array.isArray(qaDoArquivo?.classificacoes) ? qaDoArquivo.classificacoes : []) if (typeof c?.id === 'string' && typeof c.causa === 'string') causaNaQa.set(c.id.toUpperCase(), c.causa)
+
+    const total = { tela: 0, api: 0, codigo: 0 }
+    for (const p of originais.values()) total[p]++
+    const aProvar = [...originais].filter(([, p]) => p !== 'codigo').map(([id]) => id)
+    const motivos = { trocadoParaCodigo: [], tirado: [], falhou: [], naoProvado: [], semQa: [], semRegistro: [] }
+    const executados = []
+    for (const id of aProvar) {
+      const res = resultadoNaQa.get(id)
+      if (res === 'passou') executados.push(id)
+      else if (atuais.get(id) === 'codigo' || (atuais.size === 0 && trocas.has(id))) motivos.trocadoParaCodigo.push(id)
+      else if (atuais.size > 0 && !atuais.has(id)) motivos.tirado.push(id)
+      else if (res === 'falhou') motivos.falhou.push(id)
+      else if (res === 'nao-provado' || res === 'nao-testavel-aqui') motivos.naoProvado.push(id)
+      else if (qaMedida && !qaRodou) motivos.semQa.push(id)
+      else motivos.semRegistro.push(id)
+    }
+    const semProva = aProvar.filter((id) => !executados.includes(id))
+
+    const tentativasDePreview = ordenados.filter((e) => e.event === 'ferramenta-inicio' && nomeCurto(e.nome) === 'subir_preview').length
+    const falhasDePreview = ordenados.filter((e) => e.event === 'ferramenta-resultado' && e.ok === false && nomeCurto(e.nome) === 'subir_preview')
+    const falhaDeAmbiente = falhasDePreview.some((e) => AMBIENTE_SEM_FERRAMENTA.test(String(e.resumo ?? e.erro ?? e.mensagem ?? '')))
+    const qaDisseAmbiente = semProva.some((id) => causaNaQa.get(id) === 'ambiente')
+    const causaDoPreview = falhasDePreview.length === 0 ? null : falhaDeAmbiente ? 'ambiente' : 'nao-medida'
+
+    const decididoPor = {}
+    for (const id of motivos.trocadoParaCodigo) {
+      const quem = trocas.has(id) ? trocas.get(id) ?? 'sem decisão gravada' : 'não medido'
+      decididoPor[quem] = (decididoPor[quem] ?? 0) + 1
+    }
+    // Sem o evento da troca, a triagem gravada diz quem decidiu, mas só vale quando houve uma triagem só.
+    if (decididoPor['não medido'] && triagemJson?.resposta?.decisao && atividadeJson?.triagens === 1) {
+      decididoPor[`${triagemJson.resposta.decisao} (triagem.json)`] = decididoPor['não medido']
+      delete decididoPor['não medido']
+    }
+
+    const dados = {
+      medido: true,
+      teto: tetoDaProva(aProvar.length, semProva.length),
+      origemDaSpec: doEscrever ? 'escrever_spec' : 'spec.json',
+      criterios: { ...total, total: originais.size },
+      telaOuApi: aProvar.length,
+      comProvaExecutada: executados.length,
+      semProvaExecutada: semProva.length,
+      semProva: {
+        trocadoParaCodigo: motivos.trocadoParaCodigo.length,
+        tirado: motivos.tirado.length,
+        falhou: motivos.falhou.length,
+        naoProvado: motivos.naoProvado.length,
+        semQa: motivos.semQa.length,
+        semRegistro: motivos.semRegistro.length
+      },
+      idsSemProva: semProva.slice(0, 20),
+      qa: qaMedida ? { rodou: qaRodou, rodadas, veredito, dispensada, motivo: dispensada ? motivoDaQa : null } : { medido: false },
+      preview: { chamadas: tentativasDePreview, falhas: falhasDePreview.length, causa: causaDoPreview },
+      causaDoAmbiente: falhaDeAmbiente || qaDisseAmbiente,
+      trocaDecididaPor: decididoPor
+    }
+
+    const lista = (ids) => (ids.length <= 8 ? ids.join(', ') : `${ids.slice(0, 8).join(', ')} e mais ${ids.length - 8}`)
+    const linhas = [
+      `PROVA (o que a SPEC aprovada mandava provar e o que foi provado de fato; só dos arquivos da atividade, e o que não deu para medir está dito${doEscrever ? '' : '; a SPEC vem do spec.json de hoje, que já guarda as trocas de prova'}):`,
+      `- critérios da SPEC aprovada: ${originais.size} — por tela: ${total.tela}, por API: ${total.api}, por código: ${total.codigo}`
+    ]
+    if (aProvar.length === 0) {
+      linhas.push('- nenhum critério de tela ou API: a prova é toda por código, nada a cobrar de QA.')
+    } else {
+      linhas.push(`- critérios de tela ou API com prova EXECUTADA (a QA rodou e deu passou): ${executados.length} de ${aProvar.length}`)
+      if (semProva.length) {
+        const partes = [
+          ['trocados para prova por código', motivos.trocadoParaCodigo],
+          ['tirados da SPEC', motivos.tirado],
+          ['falhou na QA', motivos.falhou],
+          ['não provados ou não testáveis na QA', motivos.naoProvado],
+          ['QA não rodou (dispensada)', motivos.semQa],
+          ['a QA rodou e o critério não consta do qa.json', motivos.semRegistro]
+        ].filter(([, ids]) => ids.length)
+        linhas.push(
+          `- SEM prova executada: ${semProva.length} (${partes.map(([r, ids]) => `${ids.length} ${r}: ${lista(ids)}`).join('; ')}) — a atividade entregou menos prova do que a SPEC prometeu`
+        )
+      }
+    }
+    if (!qaMedida) linhas.push('- QA: não medido (sem qa no atividade.json, sem qa.json e sem veredito nos eventos)')
+    else if (qaRodou) linhas.push(`- QA: rodou, ${rodadas} rodada${rodadas === 1 ? '' : 's'}${veredito ? `, último veredito: ${veredito}` : ''}`)
+    else if (dispensada) linhas.push(`- QA: dispensada, nenhuma rodada; motivo gravado: ${motivoDaQa ? `"${motivoDaQa}"` : '(sem motivo gravado)'}`)
+    else linhas.push(`- QA: nenhuma rodada registrada${qaDoArquivo?.exigida === true ? ' (o plano a exigia)' : ''}`)
+    if (tentativasDePreview > 0) {
+      const causa =
+        causaDoPreview === 'ambiente'
+          ? 'registrada como do ambiente (ferramenta ausente na imagem do preview, código 127), não do código da atividade'
+          : causaDoPreview === 'nao-medida'
+            ? 'não medida'
+            : null
+      linhas.push(
+        `- ambiente de teste (preview): subir_preview chamado ${tentativasDePreview} vez${tentativasDePreview === 1 ? '' : 'es'}, falhou ${falhasDePreview.length}${causa ? `; causa ${causa}` : ''}`
+      )
+    }
+    if (qaDisseAmbiente) linhas.push(`- a QA classificou como causa do AMBIENTE: ${lista(semProva.filter((id) => causaNaQa.get(id) === 'ambiente'))}`)
+    if (motivos.trocadoParaCodigo.length) {
+      const quem = Object.entries(decididoPor)
+        .map(([q, n]) => `${q === 'jean' ? 'o dono (decisao "jean")' : q} em ${n}`)
+        .join('; ')
+      linhas.push(`- troca da prova por código decidida por: ${quem}`)
+    }
+    return { texto: linhas.join('\n'), dados }
+  } catch {
+    // o parágrafo é auxiliar: erro aqui nunca derruba o juízo
+    return naoMedido('erro ao ler os arquivos da atividade')
+  }
 }
 
 /**
@@ -646,7 +862,7 @@ export function numerosDaAtividade(eventos, atividadeJson = null) {
  * instrução ou a evidência das fases, que ficam de fora mesmo estando no
  * arquivo).
  */
-export function montarResumoCompacto(eventos, atividadeJson) {
+export function montarResumoCompacto(eventos, atividadeJson, arquivos = null) {
   const ordenados = ordenarPorEm(Array.isArray(eventos) ? eventos : [])
 
   const ferramentas = []
@@ -831,7 +1047,7 @@ export function montarResumoCompacto(eventos, atividadeJson) {
   return [
     `CABEÇALHO: ${cabecalho}`,
     '',
-    numerosDaAtividade(eventos, atividadeJson).texto,
+    numerosDaAtividade(eventos, atividadeJson, arquivos).texto,
     '',
     `FERRAMENTAS (${ferramentas.length}):`,
     ...limitar(ferramentas),
@@ -992,7 +1208,18 @@ const REGRAS_DO_FLUXO =
   'mesma recusa mostram a plataforma insistindo no mesmo erro, não o agente.\n' +
   '- TETO DA NOTA: se o bloco traz a linha "TETO DA NOTA", a atividade gastou ok(s) do dono e não executou fase nem chamada de ' +
   'ambiente; nenhuma dimensão passa de 5 e a média final também não (a plataforma aplica o teto; justifique na (a) ou na (f) ' +
-  'o que o dono pagou sem resultado). O teto é 5,0 porque o resultado não veio, mesmo que a condução tenha sido limpa.'
+  'o que o dono pagou sem resultado). O teto é 5,0 porque o resultado não veio, mesmo que a condução tenha sido limpa.\n' +
+  // 28/11/2026: quatro atividades da semana receberam 8,1 a 8,4 sem prova de tela nem de API (preview fora do ar, QA dispensada).
+  '- PROVA DA SPEC: o parágrafo PROVA do bloco diz quantos critérios a SPEC aprovada mandava provar por tela ou API e quantos terminaram com ' +
+  'prova EXECUTADA (a QA rodou e provou). Critério de tela ou API que terminou SEM prova executada pesa na nota de quem fechou a atividade: a ' +
+  'atividade entregou menos prova do que prometeu, e isso tem de aparecer na justificativa da dimensão (e) (a história é honesta: o que foi ' +
+  'entregue como provado de fato foi provado?) dizendo QUANTOS ficaram sem prova e POR QUÊ, com os números do parágrafo (trocados para código, ' +
+  'QA dispensada, falhou, não provado) e, havendo gabarito, no resumo e na nota do fechamento. Quando o parágrafo mostra que a causa é do ' +
+  'AMBIENTE (preview que não sobe, código 127) e que a troca da prova foi decisão do dono numa triagem, isso NÃO é erro do agente: não desconte ' +
+  'de "seguiu o contrato" (a) nem de "julgou com evidência" (b) por isso, e não diga que a Arquiteta pulou a QA. Mesmo assim a nota final não ' +
+  `pode ser a de uma atividade provada, e quem cuida disso é a plataforma: ela limita a MÉDIA a ${TETO_COM_MEIA_PROVA.toFixed(1).replace('.', ',')} quando metade ou mais dos critérios de tela ou ` +
+  `API ficou sem prova executada, e a ${TETO_SEM_PROVA_NENHUMA.toFixed(1).replace('.', ',')} quando foram todos. Não baixe as dimensões para compensar: dê a cada uma a nota que a condução merece ` +
+  'e diga a falta de prova na justificativa. Parágrafo "não medido" ou sem critério de tela ou API: nada a cobrar e nada a acusar; não chute.'
 
 /**
  * O que o prompt pede a mais quando há gabarito (G30 §6): cinco linhas por agente, no mesmo formato das seis dimensões, e uma
@@ -1169,7 +1396,7 @@ export function formatarJuizMd(notas, media, porAgente = null, limite = null) {
   }
   linhas.push('')
   linhas.push(`Nota média: ${media === null ? '(sem dimensão válida)' : `${media.toFixed(1)}/10`}`)
-  if (limite) linhas.push(`Limitada pelo teto de ${limite.teto.toFixed(1)}/10 (a média das dimensões era ${limite.notaDoModelo.toFixed(1)}): gastou ok(s) do dono sem executar nada.`)
+  if (limite) linhas.push(`Limitada pelo teto de ${limite.teto.toFixed(1)}/10 (a média das dimensões era ${limite.notaDoModelo.toFixed(1)}): ${limite.porque ?? 'gastou ok(s) do dono sem executar nada'}.`)
   linhas.push(`Versão do resumo: ${VERSAO_DO_RESUMO}`)
   if (porAgente) {
     linhas.push('', `## Contra o gabarito da referência${porAgente.referencia ? ` ${porAgente.referencia}` : ''} (G30)`, '')
@@ -1257,6 +1484,18 @@ function preencherJuizNaReguaDaReferencia(regua, rodada, juiz) {
   if (novo === null) return false
   escreverAtomico(arquivo, novo)
   return true
+}
+
+/** JSON de um arquivo da pasta da atividade, ou null se faltar, vier torto ou não for objeto: o parágrafo Prova diz "não medido" e o juízo segue. */
+function lerJsonDaPasta(pasta, nome) {
+  try {
+    const caminho = join(pasta, nome)
+    if (!existsSync(caminho)) return null
+    const valor = JSON.parse(readFileSync(caminho, 'utf8'))
+    return valor !== null && typeof valor === 'object' && !Array.isArray(valor) ? valor : null
+  } catch {
+    return null
+  }
 }
 
 /** Avaliação de 30/10 (juiz): quantas vezes a chamada ao modelo tenta antes de virar `juiz-erro` (a 2ª só quando o turno único estourou). */
@@ -1374,7 +1613,13 @@ export function iniciarJuiz({
       return
     }
 
-    const resumo = montarResumoCompacto(eventos, atividadeJson)
+    // 28/11/2026: os arquivos da atividade que dizem o que a SPEC mandava provar e o que foi provado (parágrafo Prova). Ausente ou torto = null.
+    const arquivosDaProva = {
+      spec: lerJsonDaPasta(pastaParaLer, 'spec.json'),
+      qa: lerJsonDaPasta(pastaParaLer, 'qa.json'),
+      triagem: lerJsonDaPasta(pastaParaLer, 'triagem.json')
+    }
+    const resumo = montarResumoCompacto(eventos, atividadeJson, arquivosDaProva)
     // G30 §6 (leitura 2): atividade de uma rodada de teste com referência que tem `gabarito.md` → o juiz julga CONTRA ele.
     // Referência sem gabarito achado não impede o juízo de sempre; só avisa (o log diz por que a nota veio sem os agentes).
     const teste = atividadeJson?.teste && typeof atividadeJson.teste === 'object' ? atividadeJson.teste : null
@@ -1390,7 +1635,16 @@ export function iniciarJuiz({
     const notas = parsearNotas(respostaBruta)
     const mediaDoModelo = mediaNotas(notas)
     // O teto é aplicado aqui, no código, e não só pedido no prompt: o juiz era o mesmo que dava 8,7 a uma atividade sem execução.
-    const tetoDaAtividade = numerosDaAtividade(eventos, atividadeJson).teto
+    const numeros = numerosDaAtividade(eventos, atividadeJson, arquivosDaProva)
+    // 28/11/2026: dois tetos, o de sempre (ok gasto sem executar nada) e o da prova que faltou; vale o menor, e o registro diz qual foi.
+    const tetoPelaProva = numeros.prova?.medido === true && typeof numeros.prova.teto === 'number' ? numeros.prova.teto : null
+    const semExecucaoManda = numeros.teto !== null && (tetoPelaProva === null || numeros.teto <= tetoPelaProva)
+    const tetoDaAtividade = semExecucaoManda ? numeros.teto : tetoPelaProva
+    const porqueDoTeto = semExecucaoManda
+      ? 'gastou ok(s) do dono sem executar nada'
+      : `${numeros.prova?.semProvaExecutada} de ${numeros.prova?.telaOuApi} critérios de tela ou API terminaram sem prova executada`
+    // Os números da prova ficam gravados com a nota: quem mede a semana depois não precisa refazer a conta.
+    const provaCampo = numeros.prova ? { prova: numeros.prova } : {}
     const media = mediaDoModelo !== null && tetoDaAtividade !== null ? Math.min(mediaDoModelo, tetoDaAtividade) : mediaDoModelo
     const limitada = tetoDaAtividade !== null && mediaDoModelo !== null && mediaDoModelo > tetoDaAtividade
     if (media === null) {
@@ -1415,10 +1669,10 @@ export function iniciarJuiz({
     const porAgente = gabarito
       ? { referencia: teste.referencia, ...parsearJuizComGabarito(respostaBruta, idsDoGabarito(gabarito.texto)) }
       : null
-    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente, limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : null)}\n`)
+    escreverAtomico(join(pastaParaEscrever, 'JUIZ.md'), `${formatarJuizMd(notas, media, porAgente, limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo, porque: porqueDoTeto } : null)}\n`)
     const em = new Date().toISOString()
     // `versaoDoResumo`: as notas de antes (v1) e de depois do bloco de números não se comparam.
-    const juizCampo = { nota: media, dimensoes: notas, em, custoUsd, versaoDoResumo: VERSAO_DO_RESUMO, ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : {}) }
+    const juizCampo = { nota: media, dimensoes: notas, em, custoUsd, versaoDoResumo: VERSAO_DO_RESUMO, ...provaCampo, ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo, tetoPor: semExecucaoManda ? 'sem-execucao' : 'prova' } : {}) }
     acrescentarJuizNoAtividadeJson(join(pastaParaEscrever, 'atividade.json'), juizCampo)
 
     // `juiz.json` (G30 §6): o que o `medir --juiz` e a linha da régua leem. Só em rodada de teste ou com gabarito; atividade
@@ -1428,7 +1682,8 @@ export function iniciarJuiz({
         escreverJuizJson(pastaParaEscrever, {
           versao: 1,
           versaoDoResumo: VERSAO_DO_RESUMO,
-          ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo } : {}),
+          ...provaCampo,
+          ...(limitada ? { teto: tetoDaAtividade, notaDoModelo: mediaDoModelo, tetoPor: semExecucaoManda ? 'sem-execucao' : 'prova' } : {}),
           em,
           referencia: teste?.referencia ?? null,
           rodada: Number.isFinite(teste?.rodada) ? teste.rodada : null,
