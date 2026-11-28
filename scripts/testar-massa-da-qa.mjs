@@ -11,7 +11,7 @@
  *      chamada de escrita) ou a declaração do techlead dispensa a recusa.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -213,6 +213,83 @@ console.log('\n(4) rodada 4 da REIN (15/11), item 5: massa_impossivel não vale 
   ok('QA: nao-testavel-aqui por "o Salvar não disparou POST" num critério do ambiente: pego', QA.naoTestavelPorTelaQueNaoFaz(lista, dosAmbiente).map((c) => c.id).join() === 'C6')
   ok('QA: nao-testavel-aqui legítimo (CAPTCHA) e critério fora do ambiente da atividade: não pego', QA.naoTestavelPorTelaQueNaoFaz([lista[1]], new Set(['C1'])).length === 0 && QA.naoTestavelPorTelaQueNaoFaz([lista[0]], new Set(['C9'])).length === 0)
   ok('QA: o mesmo texto em falhou não é pego (só o "não testável" disfarça defeito)', QA.naoTestavelPorTelaQueNaoFaz([{ id: 'C6', resultado: 'falhou', porque: 'o Salvar não disparou POST' }], dosAmbiente).length === 0)
+}
+
+console.log('\n(5) 28/11 (atividade de 25/11, rodada 3 da QA): critério de código "nao-provado" tem saída dita antes de gravar, e os textos do veredito dizem a mesma regra')
+{
+  // O caso: C2 era de API e a triagem o passou para prova por código; a QA, na rodada seguinte, ainda o entregou "nao-provado".
+  const pasta = mkdtempSync(join(dir, 'ativ-codigo-'))
+  const criterios = [
+    { id: 'C1', texto: 'a lista aparece', provaPor: 'api' },
+    { id: 'C2', texto: 'a leitura mostra o que o legado gravou', provaPor: 'codigo' },
+    { id: 'C3', texto: 'o total confere', provaPor: 'codigo' }
+  ]
+  writeFileSync(join(pasta, 'spec.json'), JSON.stringify({ tipo: 'desenvolvimento', porte: 'medio', objetivo: 'a leitura vê o legado', dentro: ['x'], fora: [], criterios, contrato: { muda: false }, decidiSozinha: [], aprovadaEm: new Date().toISOString() }))
+  mkdirSync(join(pasta, 'provas', 'qa', '1'), { recursive: true })
+  writeFileSync(join(pasta, 'provas', 'qa', '1', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: 'https://amb.exemplo/api/v1/os' }))
+  const fases = [{ numero: 1, nome: 'f', estado: 'ok', sessionId: 's1', repositorio: 'Api', atende: ['C1', 'C2', 'C3'] }]
+  let chamadas = []
+  const svc = {
+    obterAtiva: () => ({ estado: 'qa', pasta, slug: 'lab-codigo', qa: { rodada: 0, rodadaAbertaEm: new Date(Date.now() - 60_000).toISOString() }, fases }),
+    registrarVereditoQa: (vd) => {
+      chamadas.push(vd)
+      return { ok: true, rodada: 1, mensagem: 'ok' }
+    }
+  }
+  const ctx2 = { atividades: svc, emitir: () => {}, pastaDoProjeto: pasta, coberturaDoAmbiente: () => ({ cobertos: ['Api'], multi: true, nomeDaPasta: 'proj' }) }
+  const entregar = (veredito, lista) => Promise.resolve().then(() => QA.entregarVereditoQa(ctx2, { veredito, criterios: lista })).catch((e) => ({ ok: false, texto: String(e.message) }))
+  const c1 = { id: 'C1', resultado: 'passou', prova: 'provas/qa/1', como: 'GET' }
+  const SEM_MASSA = 'não achei o cliente no preview. Massa a reusar na próxima rodada: cliente 31649'
+
+  QA.esquecerRecusasIguais()
+  const um = await entregar('reprovado', [c1, { id: 'C2', resultado: 'nao-provado', porque: SEM_MASSA }])
+  ok(
+    'critério de código "nao-provado": recusado ANTES da guarda da massa, com a saída (nao-testavel-aqui, o veredito sai dos de tela e API)',
+    !um.ok && /C2 se prova pelo CÓDIGO/.test(um.texto) && /"nao-testavel-aqui"/.test(um.texto) && /"aprovado" se nenhum deles falhou/.test(um.texto) && !/falta de massa/.test(um.texto) && /Nada foi gravado/.test(um.texto),
+    um.texto
+  )
+  ok('...e nada foi gravado nem chegou à troca de estado (era o beco: qa.json gravado e a rodada aberta)', chamadas.length === 0 && !existsSync(join(pasta, 'qa.json')))
+  const dois = await entregar('reprovado', [c1, { id: 'C2', resultado: 'nao-provado', porque: 'x' }, { id: 'C3', resultado: 'nao-provado', porque: 'y' }])
+  ok('com dois, a frase vai no plural e cita os dois', !dois.ok && /C2, C3 se provam pelo CÓDIGO/.test(dois.texto) && /não são seus de provar/.test(dois.texto), dois.texto)
+  ok('a recusa não se esgota: repetir o mesmo veredito segue recusado (não é a guarda de "uma vez só")', !(await entregar('reprovado', [c1, { id: 'C2', resultado: 'nao-provado', porque: 'x' }])).ok)
+
+  // A saída dita funciona: os de código como "nao-testavel-aqui" e o veredito pelos de tela e API.
+  chamadas = []
+  const saida = await entregar('aprovado', [c1, { id: 'C2', resultado: 'nao-testavel-aqui', porque: 'prova por código' }, { id: 'C3', resultado: 'nao-testavel-aqui', porque: 'prova por código' }])
+  ok('a saída dita passa: aprovado, com os de código como "nao-testavel-aqui"', saida.ok && chamadas.length === 1 && chamadas[0].veredito === 'aprovado', saida.texto)
+  ok('...e a troca de estado recebe só o critério de API (os de código não contam)', chamadas[0]?.criterios.map((c) => c.id).join() === 'C1')
+
+  // "falhou" num critério de código continua valendo: defeito visto pela interface é correção a abrir.
+  const pasta2 = mkdtempSync(join(dir, 'ativ-codigo-falhou-'))
+  writeFileSync(join(pasta2, 'spec.json'), readFileSync(join(pasta, 'spec.json'), 'utf8'))
+  mkdirSync(join(pasta2, 'provas', 'qa', '1'), { recursive: true })
+  writeFileSync(join(pasta2, 'provas', 'qa', '1', 'requisicao.json'), JSON.stringify({ metodo: 'GET', url: 'https://amb.exemplo/api/v1/os' }))
+  let chamadas2 = []
+  const ctx3 = { ...ctx2, pastaDoProjeto: pasta2, atividades: { obterAtiva: () => ({ estado: 'qa', pasta: pasta2, slug: 'lab-codigo-2', qa: { rodada: 0, rodadaAbertaEm: new Date(Date.now() - 60_000).toISOString() }, fases }), registrarVereditoQa: (vd) => (chamadas2.push(vd), { ok: true, rodada: 1, mensagem: 'ok' }) } }
+  const falhou = await Promise.resolve()
+    .then(() => QA.entregarVereditoQa(ctx3, { veredito: 'reprovado', criterios: [c1, { id: 'C2', resultado: 'falhou', como: 'GET /os/1', oQueVi: 'o nome antigo', esperava: 'o nome novo' }, { id: 'C3', resultado: 'nao-testavel-aqui', porque: 'prova por código' }] }))
+    .catch((e) => ({ ok: false, texto: String(e.message) }))
+  ok('critério de código que FALHOU pela interface segue indo à plataforma, como antes', falhou.ok && chamadas2[0]?.criterios.some((c) => c.id === 'C2' && c.resultado === 'falhou'), falhou.texto)
+
+  // As três combinações do veredito na troca de estado, e os textos dizendo a mesma regra.
+  const crit2 = [{ id: 'C1', texto: 'a lista aparece' }, { id: 'C2', texto: 'o detalhe abre' }]
+  const nova = (nome) => atividade(nome, { estado: 'qa', qa: { exigida: true, rodada: 0 }, criterios: crit2, fases: [faseOk(1, { atende: ['C1', 'C2'] })] })
+  const passou = { id: 'C1', resultado: 'passou', prova: 'provas/qa/1', como: 'GET /os' }
+  const a1 = nova('combo-aprovado')
+  ok('nada falhou e nada ficou sem prova: aprovado vai ao fechamento (revisao)', a1.svc.registrarVereditoQa({ veredito: 'aprovado', criterios: [passou, { id: 'C2', resultado: 'passou', prova: 'provas/qa/2', como: 'GET /os/1' }] }).ok && a1.ler().estado === 'revisao')
+  const a2 = nova('combo-reprovado-vazio')
+  const rv = a2.svc.registrarVereditoQa({ veredito: 'reprovado', criterios: [passou, { id: 'C2', resultado: 'passou', prova: 'provas/qa/2', como: 'GET /os/1' }] })
+  ok('...e "reprovado" assim é recusado com a regra inteira e a saída (aprovado; o de código como nao-testavel-aqui)', !rv.ok && /"falhou" ou "nao-provado"/.test(rv.mensagem) && /o veredito é "aprovado"/.test(rv.mensagem) && /"nao-testavel-aqui"/.test(rv.mensagem) && a2.ler().estado === 'qa', rv.mensagem)
+  const b = nova('combo-falhou')
+  const rb = b.svc.registrarVereditoQa({ veredito: 'reprovado', criterios: [passou, { id: 'C2', resultado: 'falhou', como: 'GET', oQueVi: 'lista vazia', esperava: 'a OS' }] })
+  ok('algum falhou: reprovado volta ao techlead para classificar', rb.ok && rb.aClassificar?.join() === 'C2' && b.ler().agente === 'techlead')
+  const c = nova('combo-nao-provado')
+  const rc = c.svc.registrarVereditoQa({ veredito: 'reprovado', criterios: [passou, { id: 'C2', resultado: 'nao-provado', porque: 'o teto de tentativas da tela acabou' }] })
+  ok('nenhum falhou e um de tela ficou sem prova: reprovado FECHA a rodada, sem fase de código, e a bola volta ao techlead', rc.ok && c.ler().estado === 'executando' && c.ler().agente === 'techlead' && c.ler().qa.rodadasSemDefeito === 1, rc.mensagem)
+  const v = (veredito, lista) => E.validarQa({ rodada: 1, em: new Date().toISOString(), veredito, criterios: lista, notas: [] })
+  ok('o qa.json diz a mesma regra: reprovado sem falhou nem nao-provado é recusado, e só com nao-provado é válido', /"falhou" ou "nao-provado"/.test(v('reprovado', [{ id: 'C1', resultado: 'nao-testavel-aqui', porque: 'x' }]).erro ?? '') && v('reprovado', [{ id: 'C1', resultado: 'nao-provado', porque: 'o teto de tentativas acabou' }]).ok)
+  const desc = (await empacotar('src/main/agentes/descricoes.ts', 'descricoes.mjs')).DESCRICAO_ENTREGAR_VEREDITO_QA
+  ok('a descrição da ferramenta diz a mesma regra e o destino do critério de código', /`reprovado` exige ao menos um dos dois/.test(desc) && /nem ficou `nao-provado`/.test(desc) && /Critério de prova por código nunca é `nao-provado`: use `nao-testavel-aqui`/.test(desc), desc.slice(0, 400))
 }
 
 console.log(`\n${total - falhas}/${total} passaram`)

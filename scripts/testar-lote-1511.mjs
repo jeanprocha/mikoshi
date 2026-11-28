@@ -1186,7 +1186,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     ACRESCIMO_ACRESCENTAR_FASE: 3993, // 16/11: +226 da exceção da devolução do cartão de merge (B3); 20/11 (rodada 13): +174 da correção extra da suíte vermelha e da espera
     // 15/11 (massa de teste): +165 para a frase da massa que falta (a QA cria o dado no ambiente da atividade antes do nao-provado; sem tentativa, recusa uma vez) — regra nova que a QA precisa conhecer.
     // 15/11 (rodada 4 da REIN): +99 para "a tela não salva" ser falhou, não nao-testavel-aqui (recusado) — regra nova que a QA precisa conhecer.
-    DESCRICAO_ENTREGAR_VEREDITO_QA: 3389,
+    // 28/11: +101 para a regra inteira do veredito (reprovado vale com `falhou` ou `nao-provado`) e para o critério de código, que nunca é `nao-provado` — a descrição dizia só metade, e a QA ficou presa entre duas recusas.
+    DESCRICAO_ENTREGAR_VEREDITO_QA: 3490,
     ACRESCIMO_REVISAR_MUDANCA: 3124, // 16/11 (C3): +316 da frase "SUÍTE INTEIRA EM SEGUNDO PLANO" (o review não espera a suíte)
     // 15/11 (Onda 1-A, 1.7): +158 para o aviso da evidência da prova sem caso que a cubra — regra nova que o techlead precisa conhecer.
     // 16/11 (rodada 8 da REIN, item 2): +110 para o `em_caso_existente` do item de `outros_casos` — regra nova que o techlead precisa conhecer.

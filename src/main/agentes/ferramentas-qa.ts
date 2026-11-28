@@ -87,7 +87,7 @@ export const ESQUEMA_ENTREGAR_VEREDITO_QA = {
   veredito: z
     .enum(['aprovado', 'reprovado'])
     .describe(
-      'aprovado só se NENHUM critério falhou (a QA não aprova parcialmente); reprovado exige ao menos um "falhou".'
+      'aprovado só se NENHUM critério falhou nem ficou nao-provado (a QA não aprova parcialmente); reprovado exige ao menos um "falhou" ou "nao-provado".'
     ),
   criterios: z
     .array(
@@ -833,6 +833,20 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     )
   }
   const provaPorDe = (id: string): string | undefined => spec.valor!.criterios.find((x) => x.id.toUpperCase() === id.trim().toUpperCase())?.provaPor
+  // 28/11 (atividade de 25/11, rodada 3 da QA): o dono tinha passado C4 e C9 para prova por código na triagem, e a QA ainda os entregou
+  // "nao-provado", com veredito reprovado. Vieram duas recusas que não diziam isso (a de falta de massa e "reprovado sem nenhum critério falhou",
+  // esta com o qa.json já gravado e a rodada aberta) e um cartão ao dono. Critério de código não é da QA provar: a saída é dita AQUI, antes das
+  // outras guardas e antes de gravar. "falhou" num deles continua valendo (defeito visto pela interface é correção a abrir).
+  const deCodigoSemProva = args.criterios.filter((c) => c.resultado === 'nao-provado' && provaPorDe(c.id) === 'codigo')
+  if (deCodigoSemProva.length) {
+    const ids = deCodigoSemProva.map((c) => c.id).join(', ')
+    const um = deCodigoSemProva.length === 1
+    return recusa(
+      `${ids} ${um ? 'se prova' : 'se provam'} pelo CÓDIGO (spec.json, provaPor "codigo"; a triagem pode ter trocado a prova depois da rodada anterior), não pela interface: não ${um ? 'é' : 'são'} seu${um ? '' : 's'} de provar, e "nao-provado" ${um ? 'nele' : 'neles'} não fecha a rodada. ` +
+        `Entregue de novo com ${um ? 'ele' : 'eles'} como "nao-testavel-aqui" (porque: "prova por código"); quem responde por ${um ? 'ele' : 'eles'} é o review. ` +
+        'O veredito sai só dos critérios de tela e de API: "aprovado" se nenhum deles falhou nem ficou sem prova, "reprovado" se algum falhou ou ficou "nao-provado". Nada foi gravado.'
+    )
+  }
   // Rodada 1 da rein-vendedores (08/11): prova no sistema hospedado não prova a branch. Só quando uma fase de código RODOU (sessionId):
   // numa atividade de verificação, sem código, o hospedado roda o mesmo código e vale.
   const previewDePe = lerPreviewAtivo(a.pasta)

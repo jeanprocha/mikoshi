@@ -5073,7 +5073,8 @@ export class AtividadeService {
       return { ok: false, mensagem: `veredito "aprovado" com ${falhados.length} critério(s) "falhou" (${falhados.map((c) => c.id).join(', ')}) — a QA não aprova parcialmente` }
     }
     if (veredito.veredito === 'reprovado' && falhados.length === 0 && naoProvados.length === 0) {
-      return { ok: false, mensagem: 'veredito "reprovado" sem nenhum critério "falhou" — reprovar é por critério da SPEC; o que a QA achou fora deles vai em notas' }
+      // 28/11: dizia só "sem nenhum critério falhou", metade da regra (a validação do qa.json e o ramo logo abaixo aceitam o nao-provado).
+      return { ok: false, mensagem: 'veredito "reprovado" sem nenhum critério de tela ou API "falhou" ou "nao-provado" — reprovar é por critério da SPEC; se os de tela e API passaram, o veredito é "aprovado" (critério de código vai como "nao-testavel-aqui"), e o que a QA achou fora deles vai em notas' }
     }
     const { aProvarDeNovo: _refeitos, ...base } = a.qa ?? { exigida: true, rodada: 0 } // a prova refeita foi entregue: a marca sai
     const provados = veredito.criterios.filter((c) => c.resultado === 'passou').length
