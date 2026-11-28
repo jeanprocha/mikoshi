@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 15:18
+Techlead e Arquiteta: fase que quebra de propósito testes que só OUTRA fase devolve ao verde não fecha (a verificação vermelha barra o `julgar_fase`) nem deixa outra fase do repositório rodar. As recusas e o `responder_triagem` agora dizem a saída: FUNDIR, pela triagem, a instrução das fases que devolvem o verde na fase presa, um lote por tentativa. Acrescentar fase não resolve: ela não roda.
+
 ## 2026-11-28 15:12
 QA: critério que a SPEC prova por código (inclusive o que a triagem trocou no meio da atividade) não é seu de provar: entregue-o como `nao-testavel-aqui`; `nao-provado` nele é recusado antes de gravar, com a saída. O veredito sai só dos critérios de tela e API: `aprovado` se nenhum falhou nem ficou sem prova, `reprovado` com ao menos um `falhou` ou `nao-provado` (só `nao-provado` fecha a rodada sem fase de código e volta ao techlead).
 

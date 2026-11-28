@@ -35,7 +35,7 @@ import {
 } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
-import { problemaDosPadroes, type ContextoDeAgentes, type Resposta } from './ferramentas-techlead'
+import { avisoDaFasePresaNoVermelho, problemaDosPadroes, type ContextoDeAgentes, type Resposta } from './ferramentas-techlead'
 import { hostsDeProvaDoProjeto } from './ferramentas-qa'
 
 const recusa = (texto: string): Resposta => ({ ok: false, texto })
@@ -698,6 +698,8 @@ export function responderTriagem(
         'A atividade encerra sem código: o techlead NÃO chama executar_fase nem entregar_*, e o fechamento é da Arquiteta (a ponte troca a perna sozinha). Encerre o seu trabalho nesta sessão: o fechamento conclui com o resultado honesto ("parou na prova: …") e as pendências.'
     )
   }
+  // 28/11: fase acrescentada com outra presa na verificação vermelha não roda; o aviso sai na própria resposta (ver `avisoDaFasePresaNoVermelho`).
+  const avisoDoVermelho = avisoDaFasePresaNoVermelho(ctx.atividades.obterAtiva()?.fases ?? [], numeros)
   const fechou = ctx.atividades.fecharTriagem()
   if (!fechou.ok)
     return recusa(
@@ -716,7 +718,7 @@ export function responderTriagem(
       `${porCodigo.length ? ` ${porCodigo.join(', ')} passa(m) a se provar pelo código (spec.json): a QA não os testa mais. Fase pendente que só servia a eles fecha SEM executor (julgar_fase com ja_existia: true).` : ''}` +
       `${reescritos.length ? ` Critério(s) reescrito(s) no spec.json, como o Jean decidiu: ${reescritos.map((c) => c.id).join(', ')} — a QA prova o texto novo.` : ''}` +
       `${qaDispensada ? ' Nenhum critério ficou com tela ou API: a QA foi DISPENSADA (qa.exigida: false), e o entregar_para_qa vai direto ao fechamento.' : ''}` +
-      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
+      `${marcados.length ? ` Destino dos achados: ${marcados.join(', ')}.` : ''}${avisoDoPlano ? ` ${avisoDoPlano}` : ''}${avisoDoVermelho ? ` ${avisoDoVermelho}` : ''}\n\nA bola voltou ao techlead (resume com a decisão em triagem.json; se a decisão fechou a fase que estava travada, ele a fecha com julgar_fase e ja_existia: true — marcar_fase não é dele): encerre o seu trabalho nesta sessão.`
   )
 }
 

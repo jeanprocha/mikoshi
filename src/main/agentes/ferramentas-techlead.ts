@@ -115,6 +115,23 @@ const sucesso = (texto: string): Resposta => ({ ok: true, texto })
  * (README) ficou presa e o techlead só conhecia a triagem: duas triagens e 15 minutos por um problema pequeno. A triagem é o
  * ÚLTIMO degrau, não o primeiro.
  */
+/**
+ * 28/11 (atividade de 25/11, porte grande): a fase 2 tirava duas tabelas e quebrava de propósito 309 testes que só as fases 10 a 15 devolviam ao
+ * verde. `julgar_fase` não aceita a verificação vermelha, e `executar_fase` não roda outra fase do repositório antes de a que está em curso ser
+ * julgada: as duas regras juntas travavam o plano, e a saída ("fundir" o que devolve o verde na própria fase) só apareceu na terceira triagem,
+ * 55 minutos e 12 fases criadas à toa depois. Não há regra nova aqui: as três mensagens do caminho passam a dizer a saída que já existia.
+ */
+export const SAIDA_DA_FASE_QUE_QUEBRA_DE_PROPOSITO =
+  'Se a fase quebra de propósito testes que só OUTRA fase do plano devolve ao verde (migração em etapas), reexecutar não resolve e acrescentar fase também não: a plataforma não julga fase com a verificação vermelha nem roda outra fase do repositório antes desta. A saída é FUNDIR: pedir_triagem (bloqueia: true) dizendo quais fases devolvem o verde, para a Arquiteta trazer a instrução delas para esta fase (um lote por tentativa) e dispensar as que sobrarem.'
+
+/** O aviso de `responder_triagem` quando ela acrescenta fase com outra fase presa na verificação vermelha (ver a constante acima). */
+export function avisoDaFasePresaNoVermelho(fases: ReadonlyArray<{ numero: number; estado: string; verificacao?: { nova_falha?: boolean } | null }>, acrescentadas: readonly number[]): string {
+  if (!acrescentadas.length) return ''
+  const presa = fases.find((f) => f.estado === 'em-curso' && f.verificacao?.nova_falha === true && !acrescentadas.includes(f.numero))
+  if (!presa) return ''
+  return `ATENÇÃO: a fase ${presa.numero} segue em curso com a verificação do projeto vermelha. Ela não fecha assim, e fase nova do mesmo repositório não roda antes de ela ser julgada. Se as fases que você acrescentou é que devolvem o verde, elas não vão rodar: o caminho é fundir (nova resposta com a instrução delas na fase ${presa.numero}, um lote por tentativa, e \`substitui\` para dispensá-las).`
+}
+
 export function saidasDoTechleadQuandoFalha(correcoesJaAbertas: number): string {
   const restam = Math.max(0, TETO_DE_CORRECOES_DO_TECHLEAD - correcoesJaAbertas)
   return (
@@ -582,7 +599,7 @@ export function julgarFase(
       const novas = v.novas?.length ? v.novas.map((n) => `\`${comandoDeDentroDoEmbrulho(n.comando)}\` → ${n.codigo}`).join(', ') : v.resumo
       return recusa(
         (v.novas?.some((n) => n.comando.startsWith('ensaio de API')) ? 'Ensaio de API vermelho: se ele diz que o ambiente não sobe (ele ESTAVA de pé antes da fase, medido pela plataforma) e você vê no preview.log que NÃO é o código (rede, banco, cota), não gaste tentativas: pedir_triagem (bloqueia: true) com essa evidência, já agora. ' : '') +
-        `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ${saidasDoTechleadQuandoFalha(a.correcoesDoTechlead ?? 0)} ` +
+        `a verificação do projeto que passava antes da fase ${numero} falha agora: ${novas}; mande o dev corrigir (julgue passou: false — abre a tentativa seguinte — e rode executar_fase de novo com o complemento na instrução, ex.: "o lint falha em X: corrija") ou marque falhou. ${saidasDoTechleadQuandoFalha(a.correcoesDoTechlead ?? 0)} ${SAIDA_DA_FASE_QUE_QUEBRA_DE_PROPOSITO} ` +
           `As últimas linhas da falha vêm no bloco "Verificação do projeto" do pacote, e o JSON está em fases/verificacao-fase-${numero}.depois.json.`
       )
     }

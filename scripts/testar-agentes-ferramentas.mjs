@@ -1445,6 +1445,24 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     ok('o techlead recebe também o bloco dos padrões a conferir (padroes_conferidos)', f1.includes('Padrões desta fase') && f1.includes('padroes_conferidos'))
     const recusaNova = await LV.chamarCompleto('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; diff bate' })
     ok('julgar_fase passou:true com falha NOVA da verificação: recusa, dizendo o comando e o código, e o caminho (corrigir ou falhou)', recusaNova.erro && recusaNova.texto.includes('que passava antes da fase 1 falha agora') && recusaNova.texto.includes(`\`${CMD_TIPOS}\` → 1`) && recusaNova.texto.includes('mande o dev corrigir') && recusaNova.texto.includes('marque falhou') && LV.ativ().fases.find((f) => f.numero === 1).estado === 'em-curso', recusaNova.texto)
+    // 28/11 (atividade de 25/11): a fase que quebra de propósito o que só outra fase conserta ficava presa entre duas regras, e a saída só apareceu na
+    // terceira triagem. As três mensagens do caminho passam a dizê-la.
+    ok('28/11: a recusa da verificação vermelha diz a saída da fase que quebra de propósito (fundir, pela triagem)', recusaNova.texto.includes('A saída é FUNDIR') && recusaNova.texto.includes('pedir_triagem (bloqueia: true)'), recusaNova.texto)
+    const outraComAVermelha = await LV.chamarCompleto('executar_fase', { numero: 2 })
+    ok(
+      '28/11: executar_fase de outra fase do repositório com a 1 em curso e vermelha: a recusa diz que a 1 só fecha verde, e a saída',
+      outraComAVermelha.erro && outraComAVermelha.texto.includes('ainda está rodando ou sem julgamento') && outraComAVermelha.texto.includes('A fase 1 está com a verificação do projeto vermelha e só fecha verde') && outraComAVermelha.texto.includes('A saída é FUNDIR') && LV.ativ().fases.find((f) => f.numero === 2).estado === 'pendente',
+      outraComAVermelha.texto
+    )
+    {
+      const presas = [{ numero: 2, estado: 'em-curso', verificacao: { nova_falha: true } }, { numero: 3, estado: 'pendente' }, { numero: 10, estado: 'pendente' }]
+      const av = techleadMod.avisoDaFasePresaNoVermelho(presas, [10, 11])
+      ok('28/11: responder_triagem que acrescenta fase com outra presa no vermelho avisa que elas não rodam, e o caminho (fundir, com substitui)', av.includes('a fase 2 segue em curso com a verificação do projeto vermelha') && av.includes('elas não vão rodar') && av.includes('fundir') && av.includes('`substitui`'), av)
+      ok(
+        '28/11: sem fase acrescentada, sem fase em curso vermelha, ou com a vermelha já julgada: nenhum aviso',
+        techleadMod.avisoDaFasePresaNoVermelho(presas, []) === '' && techleadMod.avisoDaFasePresaNoVermelho([{ numero: 2, estado: 'em-curso', verificacao: { nova_falha: false } }], [3]) === '' && techleadMod.avisoDaFasePresaNoVermelho([{ numero: 2, estado: 'ok', verificacao: { nova_falha: true } }], [3]) === '' && techleadMod.avisoDaFasePresaNoVermelho([{ numero: 2, estado: 'em-curso' }], [3]) === ''
+      )
+    }
     const reprova1 = await LV.chamarCompleto('julgar_fase', { numero: 1, passou: false, veredito: 'o typecheck do projeto passou a falhar nesta fase' })
     ok('passou:false continua LIVRE com a verificação vermelha (abre a tentativa 2)', !reprova1.erro && reprova1.texto.includes('tentativa 2') && LV.ativ().fases.find((f) => f.numero === 1).tentativa === 2, reprova1.texto)
     // tentativa 2: o dev recebe um complemento e remove o marcador. A base desta tentativa já nasce com o defeito da anterior dentro,

@@ -216,6 +216,7 @@ import {
   areasDaFaseParaRodar,
   arquivosMudadosEntreFotos,
   resumirRelatoDoDev,
+  SAIDA_DA_FASE_QUE_QUEBRA_DE_PROPOSITO,
   statDoDiff,
   statusParaODev,
   type ContextoDeAgentes,
@@ -12607,7 +12608,7 @@ export function criarFerramentasArquiteta(
           const outraEmCurso = doTechleadAqui ? check.atividade.fases.find((f) => f.numero !== numero && f.estado === 'em-curso' && f.tipo !== 'ambiente' && mesmoRepositorio(f)) : undefined
           if ((doTechleadAqui && faseRodandoAgora !== null) || outraEmCurso) {
             const qual = faseRodandoAgora ?? outraEmCurso!.numero
-            return erro(`a fase ${qual} ainda está rodando ou sem julgamento${outraEmCurso ? ` no mesmo repositório (${outraEmCurso.repositorio ?? 'o projeto'})` : ''}: julgue-a primeiro (julgar_fase ${qual}) — duas na mesma pasta se misturam e a conferência de uma vê o código da outra. Para rodar fases ao mesmo tempo, use executar_fases.`)
+            return erro(`a fase ${qual} ainda está rodando ou sem julgamento${outraEmCurso ? ` no mesmo repositório (${outraEmCurso.repositorio ?? 'o projeto'})` : ''}: julgue-a primeiro (julgar_fase ${qual}) — duas na mesma pasta se misturam e a conferência de uma vê o código da outra. Para rodar fases ao mesmo tempo, use executar_fases.${outraEmCurso?.verificacao?.nova_falha ? ` A fase ${qual} está com a verificação do projeto vermelha e só fecha verde. ${SAIDA_DA_FASE_QUE_QUEBRA_DE_PROPOSITO}` : ''}`)
           }
           faseRodandoAgora = numero
           // 17/11: medido ANTES do disparo (ele guarda `instrucaoDoPlano`): a resposta diz ao techlead que o plano foi junto do ajuste dele.
