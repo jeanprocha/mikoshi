@@ -489,8 +489,11 @@ console.log('\n(8) 28/11/2026: `copiaDoBanco` e `copia_nova` (refazer a cópia d
   ok('8.4: subida normal: o comando recebe só o `env` do projeto', normal.ok && normal.preview.url.endsWith('prazo=720'), JSON.stringify(normal))
   const nova = await P.subirPreviewDaArvore({ ...base, copiaNova: true })
   ok('8.5: subida com copiaNova: as variáveis de refazer vão por cima do `env`, e o log diz que a cópia foi refeita', nova.ok && nova.preview.url.endsWith('prazo=0') && /cópia do banco REFEITA/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), JSON.stringify(nova))
+  // 29/11 (rodada de teste 18): a subida com cópia nova refaz o banco, como a primeira; com o teto de 6 min do reinício a segunda da rodada estourou.
+  ok('8.5b: a subida com copiaNova leva o teto da primeira subida (12 min), e o log diz por quê', P.tetoDaSubida({ copiaNova: true }).ms === P.PRAZO_PRIMEIRA_SUBIDA_MS && P.PRAZO_PRIMEIRA_SUBIDA_MS === 12 * 60_000 && /\(reinício com a cópia do banco refeita\)/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), readFileSync(join(pasta, 'preview.log'), 'utf8').slice(0, 600))
   const seguinte = await P.subirPreviewDaArvore({ ...base })
   ok('8.6: a subida seguinte, sem o pedido, volta ao normal (não é estado)', seguinte.ok && seguinte.preview.url.endsWith('prazo=720') && !/REFEITA/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), JSON.stringify(seguinte))
+  ok('8.6b: ...e volta ao teto do reinício (6 min); a primeira subida segue com 12', P.tetoDaSubida({}).ms === P.PRAZO_PREVIEW_DA_ARVORE_MS && P.PRAZO_PREVIEW_DA_ARVORE_MS === 6 * 60_000 && P.tetoDaSubida({ primeiraSubida: true, copiaNova: true }).rotulo.startsWith('primeira subida') && /\(reinício\)/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), readFileSync(join(pasta, 'preview.log'), 'utf8').slice(0, 600))
   await P.derrubarPreview(pasta)
   const semCampo = await P.subirPreviewDaArvore({ ...base, config: { comando, env: config.env }, copiaNova: true })
   ok('8.7: copiaNova num projeto sem o campo: recusa dizendo que não declara, e nada sobe', !semCampo.ok && /não declara como refazer a cópia/.test(semCampo.motivo) && P.previewDePe(pasta) === null, JSON.stringify(semCampo))

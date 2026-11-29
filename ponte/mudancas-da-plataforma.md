@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-29 02:37
+QA e techlead: `subir_preview` com `copia_nova: true` agora tem o teto da primeira subida (12 min), porque refaz a cópia e a restauração do banco; com o teto de 6 min do reinício a subida estourava com o banco ainda montando. Cada cópia nova leva perto de 6 min: grave primeiro tudo o que precisa aparecer e peça UMA cópia nova antes de ler.
+
 ## 2026-11-29 00:06
 QA: quando você entrega a rodada seguinte sem um critério que tinha ficado `nao-provado`, a recusa agora diz que ele ficou sem prova e o que impediu, em vez de dizer que "falhou" com "sem relato". A regra não mudou: critério que falhou ou ficou sem prova tem de vir na rodada seguinte; só o que passou herda a prova.
 

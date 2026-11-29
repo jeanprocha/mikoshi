@@ -702,6 +702,17 @@ export const PRAZO_PREVIEW_DA_ARVORE_MS = 6 * 60_000
  */
 export const PRAZO_PRIMEIRA_SUBIDA_MS = 12 * 60_000
 
+/**
+ * O teto de uma subida e o porquê dele, para o log. A primeira subida monta o banco do zero e leva o teto longo. 29/11 (rodada de teste 18 da REIN): a subida com
+ * cópia nova também refaz o dump e a restauração do banco; com o teto de 6 min do reinício a primeira cópia nova da rodada passou raspando e a segunda estourou
+ * ("não ficou pronto em 6 min"), com o ambiente ainda montando o banco. Ela passa a levar o mesmo teto da primeira.
+ */
+export function tetoDaSubida(args: { primeiraSubida?: boolean; copiaNova?: boolean }): { ms: number; rotulo: string } {
+  if (args.primeiraSubida) return { ms: PRAZO_PRIMEIRA_SUBIDA_MS, rotulo: 'primeira subida da atividade, com o banco' }
+  if (args.copiaNova) return { ms: PRAZO_PRIMEIRA_SUBIDA_MS, rotulo: 'reinício com a cópia do banco refeita' }
+  return { ms: PRAZO_PREVIEW_DA_ARVORE_MS, rotulo: 'reinício' }
+}
+
 function gitDaArvore(pasta: string, args: string[], env: Record<string, string> = {}): { ok: boolean; saida: string } {
   try {
     const saida = execFileSync('git', args, { cwd: pasta, env: { ...process.env, ...env }, encoding: 'utf8', timeout: 120_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -949,8 +960,10 @@ export async function subirPreviewDaArvore(args: {
       refs,
       arvores,
       ...(args.origem ? { origem: args.origem } : {}),
-      prazoMs: args.prazoMs ?? (args.primeiraSubida ? PRAZO_PRIMEIRA_SUBIDA_MS : PRAZO_PREVIEW_DA_ARVORE_MS),
-      rotuloDoTeto: args.primeiraSubida ? 'primeira subida da atividade, com o banco' : 'reinício',
+      // 29/11 (rodada de teste 18 da REIN): a subida com cópia nova refaz o dump e a restauração do banco, como a primeira. Com o teto de 6 min do reinício a
+      // primeira cópia nova da rodada passou raspando e a segunda estourou ("não ficou pronto em 6 min"), com o ambiente ainda montando o banco.
+      prazoMs: args.prazoMs ?? tetoDaSubida(args).ms,
+      rotuloDoTeto: tetoDaSubida(args).rotulo,
       envExtra,
       notaDoLog: `[ponte] preview sobre a árvore de trabalho${reiniciado ? ' (reinício)' : ''}:\n${origens.map((o) => `[ponte]   ${o}`).join('\n')}${notaDoCache}`
     })
