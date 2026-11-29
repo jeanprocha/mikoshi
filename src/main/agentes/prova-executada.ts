@@ -168,6 +168,24 @@ export function documentosDoCriterio(texto: string, existe?: (caminhoRelativo: s
 }
 
 /**
+ * 28/11/2026 (rodada de teste; antes, a atividade real de 24/11): a PO escreveu o C9 de documentação sem dizer EM QUAL documento, o `aprovar_spec` aceitou, o
+ * dono aprovou, e só no `definir_fases` a Arquiteta recebeu a recusa daqui de baixo. Mudar o texto de um critério reabre o ok da SPEC: dois cartões a mais ao
+ * dono e doze minutos de plano em vez de quatro. A MESMA regra (`documentosDoCriterio` → `escreve === null`) agora vale também quando a PO grava a SPEC
+ * (`escrever_spec`), onde a recusa chega à PO antes do cartão. Só o caso "não diz o documento" sobe para a SPEC: "o passo não o escreve" e "o passo não roda"
+ * dependem das fases e do projeto, e a Arquiteta ainda resolve no plano.
+ * Devolve uma recusa por critério de documentação (`idsDeDocumentacao`, de `criteriosDeDocumentacao`) cujo texto não cita documento nenhum.
+ */
+export function problemasDeDocumentacaoSemDocumentoNaSpec(criterios: ReadonlyArray<{ id: string; texto: string }>, idsDeDocumentacao: readonly string[]): string[] {
+  const ehDoc = new Set(idsDeDocumentacao.map((x) => x.toUpperCase()))
+  return criterios
+    .filter((c) => ehDoc.has(c.id.toUpperCase()) && documentosDoCriterio(c.texto).escreve === null)
+    .map((c) =>
+      `${c.id} é critério de documentação, mas não diz em qual documento a mudança entra (README.md, \`docs/…\`): sem isso o plano é recusado depois do ok do dono e a SPEC reabre. ` +
+      'Diga o documento no texto do critério (ex.: "…o README.md explica…", "…`docs/infra/publicacao.md` registra…") ou tire o critério — a documentação do fechamento escreve a base da verdade de qualquer jeito.'
+    )
+}
+
+/**
  * 17/11 (atividade do CLI de tarefas, Laboratório): o pedido dizia "Documente os três no README" e a SPEC tinha o C10 (`provaPor: "codigo"`: "quando a
  * pessoa abre o README, encontra como usar --arquivo…"). Nenhuma fase o atendia e a plataforma respondeu "C10 é documentação: `documentar` no fechamento" e
  * aceitou: mas o projeto não tem cartão de merge, o passo da base da verdade só roda antes dele (e só com `docs/README.md`), e o documentador de fundo só

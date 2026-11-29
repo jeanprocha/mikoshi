@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 21:54
+PO e Arquiteta: `escrever_spec` agora recusa, antes do cartão da SPEC, o critério de documentação que não diz em qual documento a mudança entra (README.md, `docs/…`): diga o documento no texto do critério ou tire o critério. Antes a recusa só vinha ao gravar o plano, e mudar o critério reabria o ok da SPEC. A SPEC que o Jean traz pronta só recebe aviso; o plano segue conferindo.
+
 ## 2026-11-28 17:45
 Techlead e Arquiteta: quando o ambiente da atividade não sobe por causa do AMBIENTE, a recusa da entrega, o `subir_preview`, o aviso do ok do plano e o cartão do merge dizem de quem é a falha e a saída (a escolha é do Jean: provar pelo código ou esperar o conserto), em vez de mandar subir de novo. O aviso do ok do plano chega também ao techlead. "Não subiu" é o ambiente que nunca ficou de pé; "caiu", o que já esteve.
 

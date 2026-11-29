@@ -26,6 +26,8 @@ import { DESCRICAO_ESCREVER_SPEC, TETOS_DOS_AGENTES } from './descricoes'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
 import { PROVAS_POR, validarSpec, type SpecJson } from './estado'
 import { avisosDeCriteriosTecnicos, avaliarExperiencia, criteriosDeRegressaoNaTela, decisoesDaSecaoDecidiSozinha, experienciaDaSpec, motivosDeEstrutura, perguntasParaArquitetaDaSpec, problemaDeEstruturaNasDecisoes, TETO_DA_EXPERIENCIA_NO_SPEC_JSON, textoDaRecusaDeRegressao, TETO_DAS_PERGUNTAS_PARA_ARQUITETA, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA, textoDoAvisoDeCriterios } from './ferramentas-po'
+import { criteriosDeDocumentacao } from './ferramentas-triagem'
+import { problemasDeDocumentacaoSemDocumentoNaSpec } from './prova-executada'
 import { mascararSegredosConhecidos, segredosDoProjeto } from './ferramentas-qa'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
 import { gravarSpecJson, montarSpecJson } from './ferramentas-triagem'
@@ -302,6 +304,11 @@ export function validarEntradaDaSpec(
       if (!exp.ok) problemas.push(exp.mensagem.split('\n\n')[0]!)
     }
   }
+  // 28/11/2026: critério de documentação sem o documento é recusado AQUI, antes do cartão da SPEC (ver `problemasDeDocumentacaoSemDocumentoNaSpec`).
+  // SPEC de passagem (`decisoesDoJean`): é a SPEC do Jean, que a PO não reescreve; a recusa viraria beco, então vira aviso e o plano segue recusando como antes.
+  const semDocumento = problemasDeDocumentacaoSemDocumentoNaSpec(criterios, criteriosDeDocumentacao({ criterios: criterios as Array<{ id: string; texto: string; provaPor: string }> }))
+  if (opcoes.decisoesDoJean) avisos.push(...semDocumento.map((p) => `⚠ ${p}`))
+  else problemas.push(...semDocumento)
   const tecnicos = avisosDeCriteriosTecnicos(criterios)
   if (tecnicos.length) avisos.push(textoDoAvisoDeCriterios(tecnicos).trim())
   return problemas.length ? { ok: false, problemas } : { ok: true, entrada, avisos }

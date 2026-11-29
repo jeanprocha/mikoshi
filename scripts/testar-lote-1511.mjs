@@ -2456,6 +2456,24 @@ console.log('\n(33) Rodada 7 da REIN (16/11): a observação recusada sem rodar 
   const rtab = FS33.validarEntradaDaSpec(tabela, 'Gravar o campo Observação no cliente')
   ok('33.3: "tabela" que o pedido não citou segue barrada, mesmo com "campo" no pedido', !rtab.ok && rtab.problemas.some((p) => p.includes('"tabela"')), JSON.stringify(rtab.problemas))
   ok('33.3: a exceção é só das palavras do modelo de dados: arquivo e função seguem barrados mesmo citados no pedido', PO33.motivosDeEstrutura('mexer em src/lib/x.ts e chamar salvar()', 'src/lib/x.ts salvar()').length >= 2)
+
+  // 28/11/2026: critério de documentação sem o documento é recusado na SPEC (antes só no plano, depois do ok do dono).
+  const comDoc = (texto, extra = {}) => { const s = BASE(); s.criterios = [...s.criterios, { id: 'C2', texto, provaPor: 'codigo', ...extra }]; return s }
+  const semDoc = FS33.validarEntradaDaSpec(comDoc('quando a atividade fecha, a documentação do novo campo fica registrada'))
+  ok('33.4: critério de documentação sem documento é recusado na SPEC, com o critério, o que falta e a saída', !semDoc.ok && semDoc.problemas.length === 1 && semDoc.problemas[0].startsWith('C2 é critério de documentação') && semDoc.problemas[0].includes('não diz em qual documento') && semDoc.problemas[0].includes('ou tire o critério'), JSON.stringify(semDoc.problemas))
+  const nomeado = FS33.validarEntradaDaSpec(comDoc('quando a atividade fecha, o `docs/infra/publicacao.md` registra o novo campo'))
+  ok('33.4: com o documento nomeado a SPEC passa', nomeado.ok === true, JSON.stringify(nomeado.problemas))
+  const soReadme = FS33.validarEntradaDaSpec(comDoc('quando a atividade fecha, o README explica o novo campo'))
+  ok('33.4: README citado conta como documento', soReadme.ok === true, JSON.stringify(soReadme.problemas))
+  const naoDoc = FS33.validarEntradaDaSpec(comDoc('quando a pessoa salva a observação, o sistema grava o texto no cliente'))
+  ok('33.4: critério que não é de documentação não é afetado', naoDoc.ok === true, JSON.stringify(naoDoc.problemas))
+  const passagem = FS33.validarEntradaDaSpec(comDoc('quando a atividade fecha, a documentação do novo campo fica registrada'), '', { decisoesDoJean: true })
+  ok('33.4: SPEC de passagem (do Jean, sem PO para reescrever) não é recusada: vira aviso', passagem.ok === true && passagem.avisos.some((a) => a.includes('C2 é critério de documentação')), JSON.stringify(passagem))
+  // a conferência do plano segue recusando o que chegar sem documento (SPEC de fora)
+  const PE33 = await empacotar('src/main/agentes/prova-executada.ts', 'prova-executada-33.mjs')
+  const fasesSem = [{ numero: 1, nome: 'Código', instrucao: 'x', teste: 'npm test', depende: [], estado: 'pendente', tentativa: 1, atende: ['C1'] }]
+  const noPlano = PE33.problemasDeDocumentacaoSemFase(fasesSem, [{ id: 'C2', texto: 'quando a atividade fecha, a documentação do novo campo fica registrada' }], ['C2'], { roda: true, motivo: '' })
+  ok('33.4: o plano continua recusando critério de documentação sem documento', noPlano.length === 1 && noPlano[0].includes('não diz em qual documento'), JSON.stringify(noPlano))
 }
 
 
