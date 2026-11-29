@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-29 17:38
+PO: a palavra que o pedido do Jean usa ("campo", "coluna") não é mais barrada nas suas decisões. A exceção já existia, mas olhava só o título e o objetivo da atividade; agora lê o pedido como ele escreveu, guardado no `historico.md` (a atividade que nasce sem a casca da web também passa a guardá-lo). O que o pedido não cita continua barrado.
+
 ## 2026-11-29 16:12
 Plano: fase que cita middleware global, `bootstrap/app` ou prefixo de rota declara `atravessa`. Fechamento: "nenhum md5 foi conferido" passa. QA: `nao-provado` só leva a recusa da cópia se o relato fala de leitura que não mostra o gravado. Techlead: `subir_preview` diz a raiz do ambiente, que é a URL da fumaça.
 

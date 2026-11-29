@@ -953,6 +953,24 @@ export function dadosCriadosPelaQa(pasta: string): Array<DadoCriadoPelaQa & { ro
   return saida
 }
 
+/** O cabeçalho do pedido do Jean no `historico.md` da atividade (quem grava: a web, na casca `recebida`; e `iniciar_atividade`, quando a atividade nasce sem a casca). */
+export const CABECALHO_DO_PEDIDO_RECEBIDO = '# Pedido recebido'
+
+/**
+ * As linhas do pedido do Jean, como ele escreveu: a citação (`> `) logo abaixo do `# Pedido recebido` do `historico.md` da atividade.
+ * Vazio quando o histórico não tem o pedido. Quem lê o pedido (a documentação ditada, o "sem merge", o vocabulário da régua da SPEC) parte daqui.
+ */
+export function linhasDoPedidoRecebido(historico: string): string[] {
+  const ini = historico.indexOf(CABECALHO_DO_PEDIDO_RECEBIDO)
+  if (ini < 0) return []
+  const linhas: string[] = []
+  for (const l of historico.slice(ini).split(/\r?\n/).slice(1)) {
+    if (/^\s*>/.test(l)) linhas.push(l.replace(/^\s*>\s?/, ''))
+    else if (linhas.length && l.trim()) break // a citação acabou: o resto do histórico não é pedido
+  }
+  return linhas
+}
+
 /**
  * O bloco do prompt/estado da QA da rodada seguinte: o que a anterior criou, para REUSAR, e a regra de criação em ambiente hospedado.
  * Vazio quando nenhuma rodada declarou dado. Quinta atividade da REIN (30/10): a rodada 1 criou a OS 17 e a rodada 2 a 1018.

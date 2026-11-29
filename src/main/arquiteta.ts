@@ -97,7 +97,7 @@ import { REGRA_DE_IDIOMA } from './metodologia'
 // G.29 (PLANO-G29 §0.4): o código novo dos agentes nasce em módulos próprios e entra aqui por fiação mínima — handlers
 // (`ferramentas-*.ts`), descrições (`descricoes.ts`) e o estado em arquivos (`estado.ts`). Nada deles importa este arquivo.
 import type { Momento, Papel } from './agentes/papeis'
-import { blocoDosDadosCriados, escreverSpec, lerPendencias, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, triagemAberta, type TesteJson } from './agentes/estado'
+import { blocoDosDadosCriados, CABECALHO_DO_PEDIDO_RECEBIDO, escreverSpec, lerPendencias, lerQa, lerSpec, listarAchados, marcarDestinoDoAchado, triagemAberta, type TesteJson } from './agentes/estado'
 import {
   ACRESCIMO_ACRESCENTAR_FASE,
   ACRESCIMO_APROVAR_SPEC,
@@ -1606,6 +1606,11 @@ export type OpcoesArquiteta = {
    * (`mergeComOkDoJean`), mesmo com "aprovado" no cartão. Ausente é o caso comum: atividade de verdade.
    */
   teste?: TesteJson
+  /**
+   * 29/11/2026: o pedido como o Jean escreveu (o `mensagemJean` do `pedido.json`, que a ponte lê). Na atividade aberta pela web ele já está no `historico.md`
+   * (a casca `recebida`); na que nasce sem a casca (rodada de teste lançada por comando), `iniciar_atividade` o grava, para a régua da SPEC e o fechamento o lerem.
+   */
+  pedidoDoJean?: string
 }
 
 function blocoTexto(t: string): { content: Array<{ type: 'text'; text: string }> } {
@@ -7822,6 +7827,24 @@ export const MENSAGEM_SEM_MERGE_NO_TESTE =
   'as branches ficam só nos clones da VPS, sem push. NÃO chame concluir_atividade de novo nem cancele: encerre o turno.'
 
 /**
+ * Grava o pedido do Jean no topo do `historico.md` da atividade, no formato que a web usa na casca `recebida` (`# Pedido recebido` e a citação com `> `).
+ * Não faz nada sem texto ou quando o histórico já traz o pedido (a web chegou antes). Devolve `true` quando gravou. Nunca lança: é rastro, não condição.
+ */
+export function gravarPedidoRecebido(pasta: string | undefined, pedido: string | undefined): boolean {
+  const texto = String(pedido ?? '').trim()
+  if (!pasta || !texto) return false
+  try {
+    const arquivo = join(pasta, 'historico.md')
+    const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
+    if (atual.includes(CABECALHO_DO_PEDIDO_RECEBIDO)) return false
+    writeFileSync(arquivo, `${CABECALHO_DO_PEDIDO_RECEBIDO}\n\n> ${texto.replace(/\r?\n/g, '\n> ')}\n${atual ? `\n${atual}` : ''}`, 'utf8')
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
  * G30 §3: a marca de teste entra na atividade logo depois de `iniciar`/`assumir`, quando a sessão nasceu com `opts.teste`.
  * Devolve o bloco para a resposta da ferramenta (vazio fora do modo teste), ou o motivo da falha.
  *
@@ -11669,6 +11692,8 @@ export function criarFerramentasArquiteta(
             return erro(textoDaRodadaDeTesteNaoAberta(marca.motivo, desfeita))
           }
           mensagem += marca.bloco
+          // 29/11: atividade que nasceu sem a casca da web (rodada de teste lançada por comando) guarda aqui o pedido do Jean; com a casca, ele já está lá.
+          gravarPedidoRecebido(atividades.obterAtiva()?.pasta, opts.pedidoDoJean)
           mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
             ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
             : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`

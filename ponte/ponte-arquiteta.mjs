@@ -5265,7 +5265,10 @@ export async function main({
     // em código, sem depender de a arquiteta reescrever o que já leu.
     ...(modo === 'exec-spec' || modo === 'exec-plan' ? { modo, documento } : {}),
     // G30 §3: a marca de teste completada, para `iniciar_atividade`/`assumir_atividade` copiarem (as ferramentas não leem o pedido).
-    ...(testeDaSessao ? { teste: testeDaSessao } : {})
+    ...(testeDaSessao ? { teste: testeDaSessao } : {}),
+    // 29/11/2026: o pedido como o Jean escreveu, para `iniciar_atividade` guardá-lo no `historico.md` quando a atividade nasce sem a casca da web.
+    // Só o `mensagemJean` (o campo que nenhum modelo escreve): o `pedido` pode ter sido redigido por um modelo, e gravá-lo como palavra do Jean seria mentira.
+    ...(String(mensagemJean ?? '').trim() ? { pedidoDoJean: String(mensagemJean) } : {})
   })
 
   // Só o ciclo de atividade (§A da 8.4b): a arquiteta NÃO edita arquivo nem

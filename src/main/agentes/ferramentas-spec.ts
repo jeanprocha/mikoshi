@@ -24,7 +24,7 @@ import type { SpecDoGate } from '../arquiteta'
 import { juntarProblemas } from '../consumidores'
 import { DESCRICAO_ESCREVER_SPEC, TETOS_DOS_AGENTES } from './descricoes'
 import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './contexto-dos-gates'
-import { PROVAS_POR, validarSpec, type SpecJson } from './estado'
+import { linhasDoPedidoRecebido, PROVAS_POR, validarSpec, type SpecJson } from './estado'
 import { avisosDeCriteriosTecnicos, avaliarExperiencia, criteriosDeRegressaoNaTela, decisoesDaSecaoDecidiSozinha, experienciaDaSpec, motivosDeEstrutura, perguntasParaArquitetaDaSpec, problemaDeEstruturaNasDecisoes, TETO_DA_EXPERIENCIA_NO_SPEC_JSON, textoDaRecusaDeRegressao, TETO_DAS_PERGUNTAS_PARA_ARQUITETA, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA, textoDoAvisoDeCriterios } from './ferramentas-po'
 import { criteriosDeDocumentacao } from './ferramentas-triagem'
 import { problemasDeDocumentacaoSemDocumentoNaSpec } from './prova-executada'
@@ -192,6 +192,21 @@ export type OpcoesDaValidacaoDaSpec = { decisoesDoJean?: boolean }
  * Valida a entrada INTEIRA e devolve todos os problemas juntos (a recusa em lote do `aprovar_spec`: cada volta custa uma regeração da
  * SPEC). Sem problema, devolve a entrada normalizada (ids em maiúsculas, textos aparados).
  */
+/**
+ * O texto em que a régua de estrutura procura as palavras que o PRÓPRIO Jean usou ("campo", "coluna"): o título e o objetivo da atividade e, desde
+ * 29/11/2026, o pedido como ele escreveu (o `# Pedido recebido` do `historico.md`). Só o título e o objetivo não bastavam: quem os escreve é a PO, e a
+ * exceção de 16/11 ("a palavra que o pedido usa não é estrutura vazada") não disparou em duas atividades cujo pedido falava em campo e em coluna de tela.
+ */
+export function vocabularioDoPedidoDaAtividade(a: { titulo?: string; objetivo?: string; pasta?: string }): string {
+  let pedido = ''
+  try {
+    if (a.pasta) pedido = linhasDoPedidoRecebido(readFileSync(join(a.pasta, 'historico.md'), 'utf8')).join('\n')
+  } catch {
+    // sem histórico (ou ilegível): fica o título e o objetivo, como antes
+  }
+  return `${a.titulo ?? ''}\n${a.objetivo ?? ''}${pedido ? `\n${pedido}` : ''}`
+}
+
 export function validarEntradaDaSpec(
   e: EntradaEscreverSpec,
   vocabularioDoPedido = '',
@@ -341,8 +356,7 @@ export function escreverSpecEstruturada(ctx: ContextoDeAgentes, args: EntradaEsc
   // SPEC de passagem: a ponte marcou (`ARQUIVO_DA_PASSAGEM`) que ESTA chamada grava a SPEC do Jean sem a PO.
   const marcaDaPassagem = lerMarcaDaPassagem(a.pasta)
   const daPassagem = marcaDaPassagem?.aguardando === true
-  const v = validarEntradaDaSpec(entradaBruta, `${a.titulo}
-${a.objetivo}`, { decisoesDoJean: daPassagem })
+  const v = validarEntradaDaSpec(entradaBruta, vocabularioDoPedidoDaAtividade(a), { decisoesDoJean: daPassagem })
   if (!v.ok) {
     return recusa(`SPEC NÃO gravada (nada mudou): ${v.problemas.length} problema(s) de uma vez, corrija todos e chame escrever_spec de novo.\n${v.problemas.map((p) => `- ${p}`).join('\n')}`)
   }
@@ -581,8 +595,7 @@ export async function aprovarSpec(g: GanchosDosGates, args: ArgsAprovarSpec): Pr
         } catch {
           specMd = ''
         }
-        const vocabularioDoPedido = `${a.titulo}
-${a.objetivo}`
+        const vocabularioDoPedido = vocabularioDoPedidoDaAtividade(a)
         const estrutura = veioPronta
           ? null
           : problemaDeEstruturaNasDecisoes(semNada(decisoes), undefined, vocabularioDoPedido) ??

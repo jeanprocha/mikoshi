@@ -8,7 +8,9 @@
  *  (2) a guarda do md5 lê a negação com "nenhum/nada" ("nenhum md5 foi conferido" recusava a conclusão);
  *  (3) o "nao-provado" só entra na guarda da cópia do banco quando o relato fala de leitura que não mostra o gravado;
  *  (4) a subida do ambiente diz qual URL serve à fumaça da entrega (a entrada responde 302);
- *  (5) a descrição do plano diz a regra do `atravessa` antes da recusa.
+ *  (5) a descrição do plano diz a regra do `atravessa` antes da recusa;
+ *  (6) a régua de estrutura da PO lê o PEDIDO guardado na atividade (a exceção "a palavra que o próprio pedido usa" só olhava título e objetivo), e a abertura
+ *      guarda o pedido quando a atividade nasce sem a casca da web.
  * Os textos de exemplo são os das rodadas, sem nome de pessoa nem dado de cliente.
  */
 import { buildSync } from 'esbuild'
@@ -41,6 +43,9 @@ const ARQ = await empacotar('src/main/arquiteta.ts', 'arquiteta.mjs')
 const F = await empacotar('src/main/agentes/ferramentas-fechamento.ts', 'fechamento.mjs')
 const QA = await empacotar('src/main/agentes/ferramentas-qa.ts', 'qa.mjs')
 const D = await empacotar('src/main/agentes/descricoes.ts', 'descricoes.mjs')
+const PO = await empacotar('src/main/agentes/ferramentas-po.ts', 'po.mjs')
+const FS = await empacotar('src/main/agentes/ferramentas-spec.ts', 'spec.mjs')
+const E = await empacotar('src/main/agentes/estado.ts', 'estado.mjs')
 const fonteDaArquiteta = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
 
 /** Um serviço com UMA atividade viva (sem a marca) e, se pedido, pastas já ocupando nomes no arquivo. */
@@ -150,6 +155,43 @@ console.log('\n(4) a subida do ambiente diz qual URL serve à fumaça da entrega
 console.log('\n(5) a descrição do plano diz a regra do `atravessa` antes da recusa')
 {
   ok('5.1: definir_fases avisa que a fase que cita middleware global, bootstrap/app ou prefixo de rota DECLARA atravessa, senão o plano é recusado', D.ACRESCIMO_DEFINIR_FASES.includes('DECLARA `atravessa` (true ou false), senão o plano é recusado') && D.ACRESCIMO_DEFINIR_FASES.includes('`bootstrap/app`'))
+}
+
+console.log('\n(6) a régua de estrutura da PO lê o pedido guardado na atividade')
+{
+  const nova = () => mkdtempSync(join(dir, 'ativ-pedido-'))
+  const PEDIDO = 'Descrição da etiqueta: cada etiqueta ganha uma descrição curta.\n\nFaça:\n1. O formulário ganha o campo "Descrição", com contador.\n2. A lista de OS ganha a coluna "Condição".'
+
+  // A abertura guarda o pedido no formato da casca da web, e quem lê o recupera linha a linha.
+  const p1 = nova()
+  ok('6.1: atividade sem histórico: o pedido é gravado no topo, com o cabeçalho e a citação', ARQ.gravarPedidoRecebido(p1, PEDIDO) === true && readFileSync(join(p1, 'historico.md'), 'utf8').startsWith('# Pedido recebido\n\n> Descrição da etiqueta'))
+  ok('6.2: ...e as linhas voltam como o Jean escreveu, com a linha em branco no meio', JSON.stringify(E.linhasDoPedidoRecebido(readFileSync(join(p1, 'historico.md'), 'utf8'))) === JSON.stringify(PEDIDO.split('\n')), JSON.stringify(E.linhasDoPedidoRecebido(readFileSync(join(p1, 'historico.md'), 'utf8'))))
+  ok('6.3: segunda gravação não duplica (a web, ou a própria abertura, já gravou)', ARQ.gravarPedidoRecebido(p1, 'outro texto') === false && readFileSync(join(p1, 'historico.md'), 'utf8').split('# Pedido recebido').length === 2)
+  const p2 = nova()
+  writeFileSync(join(p2, 'historico.md'), '\n### Fase 1 · tentativa 1 (11:03)\n\nalgo que já estava lá\n')
+  ok('6.4: histórico que já existe sem o pedido: o pedido entra no topo e o que havia continua', ARQ.gravarPedidoRecebido(p2, 'pedido curto') === true && /^# Pedido recebido\n\n> pedido curto\n/.test(readFileSync(join(p2, 'historico.md'), 'utf8')) && readFileSync(join(p2, 'historico.md'), 'utf8').includes('algo que já estava lá'))
+  ok('6.5: sem texto ou sem pasta, nada é gravado', ARQ.gravarPedidoRecebido(nova(), '   ') === false && ARQ.gravarPedidoRecebido(undefined, 'x') === false)
+
+  // O vocabulário: título e objetivo, mais o pedido guardado.
+  const semPedido = FS.vocabularioDoPedidoDaAtividade({ titulo: 'Descrição da etiqueta da OS', objetivo: 'Cada etiqueta ganha uma descrição curta', pasta: nova() })
+  const comPedido = FS.vocabularioDoPedidoDaAtividade({ titulo: 'Descrição da etiqueta da OS', objetivo: 'Cada etiqueta ganha uma descrição curta', pasta: p1 })
+  ok('6.6: sem pedido guardado o vocabulário é título e objetivo (como antes); com ele, traz as linhas do pedido', !/campo/.test(semPedido) && /campo "Descrição"/.test(comPedido) && /coluna "Condição"/.test(comPedido))
+
+  const DECISAO_CAMPO = 'Escolhi que o campo Descrição pare de aceitar texto aos 120 caracteres, em vez de deixar passar e mostrar erro ao salvar'
+  const DECISAO_COLUNA = 'Escolhi "—" na coluna da lista para OS sem condição e "Não combinada" no detalhe'
+  ok('6.7: as duas decisões das atividades de 29/11 eram barradas com o vocabulário antigo', PO.motivosDeEstrutura(DECISAO_CAMPO, semPedido).some((m) => /campo/.test(m)) && PO.motivosDeEstrutura(DECISAO_COLUNA, semPedido).some((m) => /coluna/.test(m)))
+  ok('6.8: ...e passam quando o pedido do Jean usa as mesmas palavras', PO.motivosDeEstrutura(DECISAO_CAMPO, comPedido).length === 0 && PO.motivosDeEstrutura(DECISAO_COLUNA, comPedido).length === 0, JSON.stringify([PO.motivosDeEstrutura(DECISAO_CAMPO, comPedido), PO.motivosDeEstrutura(DECISAO_COLUNA, comPedido)]))
+  ok('6.9: a regra de outubro segue de pé: a palavra que o pedido NÃO usa continua barrada', PO.motivosDeEstrutura('uma tabela nova guarda as condições', comPedido).some((m) => /tabela/.test(m)) && PO.motivosDeEstrutura('a coluna Arquivadas fica à direita', semPedido).some((m) => /coluna/.test(m)))
+
+  const fonteDaSpec = readFileSync('src/main/agentes/ferramentas-spec.ts', 'utf8').replace(/\r\n/g, '\n')
+  const fonteDaPonte = readFileSync('ponte/ponte-arquiteta.mjs', 'utf8').replace(/\r\n/g, '\n')
+  ok(
+    '6.10: a fiação: escrever_spec e aprovar_spec usam o vocabulário novo; iniciar_atividade guarda o pedido; a ponte passa só o texto que o Jean escreveu',
+    (fonteDaSpec.match(/vocabularioDoPedidoDaAtividade\(a\)/g) ?? []).length >= 2 &&
+      /gravarPedidoRecebido\(atividades\.obterAtiva\(\)\?\.pasta, opts\.pedidoDoJean\)/.test(fonteDaArquiteta) &&
+      /pedidoDoJean: String\(mensagemJean\)/.test(fonteDaPonte) &&
+      !/pedidoDoJean: String\(mensagemJean \|\| pedido\)/.test(fonteDaPonte)
+  )
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
