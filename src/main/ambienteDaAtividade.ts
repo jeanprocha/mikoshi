@@ -726,7 +726,7 @@ export type AlvoDoAmbiente = { pasta: string; slug: string }
 
 export type DepsDoAmbiente<A extends AlvoDoAmbiente> = {
   /** Sobe (ou reinicia) sobre a árvore de trabalho — nunca lança (o controlador também aguenta se lançar). */
-  subir: (alvo: A) => Promise<ResultadoDaSubida>
+  subir: (alvo: A, opcoes?: { copiaNova?: boolean }) => Promise<ResultadoDaSubida>
   /**
    * Derruba o que está de pé ou subindo. `final` = derrubada de vez (a cópia guardada do banco também sai). Pode devolver o relato da
    * derrubada (`{ limpo, resumo }`): o fechamento só diz "derrubado" com a conferência feita.
@@ -755,7 +755,8 @@ export type RelatoDoFechamento = { limpo: boolean; resumo: string }
 
 const ehRelatoDoFechamento = (r: unknown): r is RelatoDoFechamento => !!r && typeof r === 'object' && typeof (r as RelatoDoFechamento).limpo === 'boolean' && typeof (r as RelatoDoFechamento).resumo === 'string'
 
-type Ciclo<A> = { alvo: A; andamento: Promise<ResultadoDaSubida>; denovo: boolean; entrega: boolean; daFase: boolean; fechado: boolean }
+/** `copiaNova`: pedido de uma vez (28/11/2026) de refazer a cópia do banco; a próxima volta o consome, e as seguintes voltam ao normal. */
+type Ciclo<A> = { alvo: A; andamento: Promise<ResultadoDaSubida>; denovo: boolean; entrega: boolean; daFase: boolean; fechado: boolean; copiaNova?: boolean }
 
 const curto = (t: string, n = 300) => (t.length > n ? `${t.slice(0, n - 1)}…` : t)
 
@@ -787,8 +788,10 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       c.entrega = false
       c.daFase = false
       c.denovo = false
+      const copiaNova = c.copiaNova === true
+      c.copiaNova = false
       try {
-        ultimo = await deps.subir(c.alvo)
+        ultimo = await deps.subir(c.alvo, copiaNova ? { copiaNova: true } : undefined)
       } catch (err) {
         ultimo = { ok: false, motivo: `erro ao subir o ambiente: ${String(err)}` }
       }
@@ -838,16 +841,18 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
     return ultimo
   }
 
-  function disparar(alvo: A, daEntrega: boolean, daFase = false): Promise<ResultadoDaSubida> {
+  function disparar(alvo: A, daEntrega: boolean, daFase = false, copiaNova = false): Promise<ResultadoDaSubida> {
     const em = ciclos.get(alvo.pasta)
     if (em) {
       em.alvo = alvo
+      // O pedido de cópia nova não se perde ao entrar num ciclo em andamento: vale para a volta que ele ainda vai rodar.
+      if (copiaNova) em.copiaNova = true
       em.denovo = true
       if (daEntrega) em.entrega = true
       if (daFase) em.daFase = true
       return em.andamento
     }
-    const c: Ciclo<A> = { alvo, andamento: Promise.resolve({ ok: false, motivo: '' }), denovo: false, entrega: daEntrega, daFase, fechado: false }
+    const c: Ciclo<A> = { alvo, andamento: Promise.resolve({ ok: false, motivo: '' }), denovo: false, entrega: daEntrega, daFase, fechado: false, ...(copiaNova ? { copiaNova: true } : {}) }
     ciclos.set(alvo.pasta, c)
     try {
       marcarMontagem(alvo)
@@ -887,8 +892,9 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       return disparar(alvo, false, true)
     },
     /** `subir_preview` (o caso raro): pelo mesmo ciclo, para não haver dois subidores; espera terminar e devolve o resultado. */
-    subirAgora(alvo: A): Promise<ResultadoDaSubida> {
-      return disparar(alvo, false)
+    subirAgora(alvo: A, opcoes?: { copiaNova?: boolean }): Promise<ResultadoDaSubida> {
+      // Nunca passa pela dispensa "já está em dia" da entrega à QA: quem chama aqui quer subir (e, com `copiaNova`, refazer a cópia do banco).
+      return disparar(alvo, false, false, opcoes?.copiaNova === true)
     },
     emAndamento(pasta: string): boolean {
       return ciclos.has(pasta)

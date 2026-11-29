@@ -52,6 +52,7 @@ import {
 } from '../navegador'
 import { criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
+import { lerConfigPreview } from '../preview'
 import {
   acrescentarAchado,
   escreverQa,
@@ -210,6 +211,19 @@ type EntradaDoVeredito = {
  */
 export function pedacosDaProva(prova: string): string[] {
   return prova.split(/\s*(?:,|;|\s\+\s|\se\s)\s*/).map((x) => x.trim()).filter(Boolean)
+}
+
+/**
+ * 28/11/2026 (rodada de teste do lab; igual na atividade de 25/11): o ambiente LÊ de uma cópia do banco e a gravação da QA vai ao sistema de origem, então "gravar e ver
+ * depois de recarregar" não aparecia e duas rodadas foram reprovadas por isso. Só quando o projeto declara `copiaDoBanco` (sem o campo o texto é o de antes).
+ */
+export function textoDaCopiaDoBanco(ctx: { pastaDoProjeto?: string }): string {
+  try {
+    if (typeof ctx.pastaDoProjeto !== 'string' || !lerConfigPreview(ctx.pastaDoProjeto)?.copiaDoBanco) return ''
+  } catch {
+    return ''
+  }
+  return 'ATENÇÃO: o que se grava pelo sistema de origem só aparece nas LEITURAS do ambiente depois de refazer a cópia do banco: chame subir_preview com copia_nova: true e leia de novo antes de dar "nao-provado" ou "falhou" por não ver o dado gravado. '
 }
 
 function provaExiste(pastaDaAtividade: string, prova: string): boolean {
@@ -873,10 +887,22 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
     const vezes = contarRecusaIgual(`massa|${a.pasta}|${rodada}|${semMassa.map((c) => c.id).join(',')}`)
     if (vezes < 2) {
       return recusa(
-        `${semMassa.map((c) => c.id).join(', ')} ficou "nao-provado" por falta de massa, e você não criou nada nesta rodada. O ambiente da atividade tem cópia própria do banco: criar o dado que falta (a OS, o cliente) pela tela ou por chamar_api (POST) é seguro, e a escrita no legado vai ao Ctrl-e do teste05, que é de teste. ` +
+        `${semMassa.map((c) => c.id).join(', ')} ficou "nao-provado" por falta de massa, e você não criou nada nesta rodada. O ambiente da atividade tem cópia própria do banco: criar o dado que falta (a OS, o cliente) pela tela ou por chamar_api (POST) é seguro, e a escrita no sistema de origem do ambiente é de teste. ` +
+          textoDaCopiaDoBanco(ctx) +
           'Crie a massa, prove com ela e declare em "dados_criados" (o_que, id, onde). Se criar não é possível (a API recusa, a tela não deixa), repita o veredito com o que o ambiente respondeu no "porque" — na segunda vez ele é aceito. Nada foi gravado.'
       )
     }
+  }
+  // 28/11 (rodada de teste 16; igual na atividade de 25/11): o C1 saiu "falhou" porque o card não mostrava, depois de recarregar, a observação que a QA tinha acabado de
+  // gravar. O ambiente lê de uma cópia do banco e a gravação vai ao sistema de origem: não era defeito, e as duas rodadas contaram como rodada com defeito de código.
+  // Em projeto que declara a cópia, o "falhou" de critério de tela ou de API é recusado UMA vez por rodada com o caminho (cópia nova e ler de novo); repetido, é aceito.
+  const avisoDaCopia = textoDaCopiaDoBanco(ctx)
+  const falhadosNaInterface = avisoDaCopia ? args.criterios.filter((c) => c.resultado === 'falhou' && provaPorDe(c.id) !== 'codigo') : []
+  if (falhadosNaInterface.length && contarRecusaIgual(`copia|${a.pasta}|${rodada}`) < 2) {
+    return recusa(
+      `${falhadosNaInterface.map((c) => c.id).join(', ')}: antes de reprovar, confira a cópia do banco. ${avisoDaCopia}` +
+        'Se a falha é não ver numa leitura o que foi gravado nesta rodada, refaça a cópia e prove de novo. Se não é esse o caso, ou você já refez a cópia, repita o veredito como está: na segunda vez ele é aceito. Nada foi gravado.'
+    )
   }
   // 15/11 (rodada 4 da REIN, item 5): o C6 saiu "nao-testavel-aqui" porque "o Salvar não disparou POST nem mostrou erro". Num critério de tela da
   // própria atividade isso é o defeito, não limite da interface: recusado sempre (não só uma vez), com a saída certa.

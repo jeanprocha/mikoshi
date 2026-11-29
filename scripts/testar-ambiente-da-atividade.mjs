@@ -462,5 +462,73 @@ console.log('\n(7) 20/11 — o cartão do merge: preview que sobrevive à devolu
   ok('7.10: a fiação: o cartão calcula o aviso do plano montado com o diff do merge', /arquivosQueAReceitaNaoLeva\(r\.arquivos \?\? \[\], montado\.plano\.passos, r\.repositorio\)/.test(fonteA))
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n(8) 28/11/2026: `copiaDoBanco` e `copia_nova` (refazer a cópia do banco do ambiente, uma vez, pelo comando do projeto)')
+{
+  const projeto = pastaNova('proj-copia')
+  mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  const grava = (obj) => writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify(obj), 'utf8')
+  grava({ comando: 'x', copiaDoBanco: { envParaRefazer: { LAB_COPIA_PRAZO_MIN: '0', minuscula: '1', LAB_NUM: 3, LAB_QUEBRA: 'a\nb' } } })
+  ok('8.1: o campo válido entra; nome torto, valor que não é texto e valor com quebra de linha ficam fora', JSON.stringify(P.lerConfigPreview(projeto).copiaDoBanco) === '{"envParaRefazer":{"LAB_COPIA_PRAZO_MIN":"0"}}', JSON.stringify(P.lerConfigPreview(projeto)))
+  grava({ comando: 'x' })
+  ok('8.2: sem o campo, nada muda', P.lerConfigPreview(projeto).copiaDoBanco === undefined)
+  for (const torto of [{ envParaRefazer: [] }, { envParaRefazer: 'LAB=1' }, { envParaRefazer: {} }, { envParaRefazer: { a: 'b' } }, 'x', 7, null]) {
+    grava({ comando: 'x', copiaDoBanco: torto })
+    if (P.lerConfigPreview(projeto).copiaDoBanco !== undefined) ok(`8.3: campo torto ${JSON.stringify(torto)} equivale a não declarar`, false, JSON.stringify(P.lerConfigPreview(projeto)))
+  }
+  ok('8.3: campo torto (lista, texto, vazio, nome minúsculo, número, nulo) equivale a não declarar', true)
+
+  // O comando de verdade: um processo que devolve, na entrada, o valor que LAB_COPIA_PRAZO_MIN tinha no ambiente dele.
+  const script = join(dir, 'sobe-lab.mjs')
+  writeFileSync(script, `console.log('MIKOSHI-PREVIEW ' + JSON.stringify({ rotas: [{ prefixo: '/' }], entrada: 'prazo=' + (process.env.LAB_COPIA_PRAZO_MIN ?? 'ausente') }))\nsetInterval(() => {}, 1000)\n`, 'utf8')
+  const comando = `"${process.execPath}" "${script}"`
+  const config = { comando, env: { LAB_COPIA_PRAZO_MIN: '720' }, copiaDoBanco: { envParaRefazer: { LAB_COPIA_PRAZO_MIN: '0' } } }
+  const pasta = pastaNova('ativ-copia-nova')
+  const base = { config, cwd: dir, pastaAtividade: pasta, slug: 'ativ', repos: [{ nome: 'web', pasta: '/x/web' }], fotografar: () => ({ ok: true, sha: 'aaa', limpa: true, arquivos: 0 }), prepararCache: () => ({ dir: join(pasta, 'preview-cache'), buildCompartilhado: true }), prazoMs: 10_000 }
+  const normal = await P.subirPreviewDaArvore({ ...base })
+  ok('8.4: subida normal: o comando recebe só o `env` do projeto', normal.ok && normal.preview.url.endsWith('prazo=720'), JSON.stringify(normal))
+  const nova = await P.subirPreviewDaArvore({ ...base, copiaNova: true })
+  ok('8.5: subida com copiaNova: as variáveis de refazer vão por cima do `env`, e o log diz que a cópia foi refeita', nova.ok && nova.preview.url.endsWith('prazo=0') && /cópia do banco REFEITA/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), JSON.stringify(nova))
+  const seguinte = await P.subirPreviewDaArvore({ ...base })
+  ok('8.6: a subida seguinte, sem o pedido, volta ao normal (não é estado)', seguinte.ok && seguinte.preview.url.endsWith('prazo=720') && !/REFEITA/.test(readFileSync(join(pasta, 'preview.log'), 'utf8')), JSON.stringify(seguinte))
+  await P.derrubarPreview(pasta)
+  const semCampo = await P.subirPreviewDaArvore({ ...base, config: { comando, env: config.env }, copiaNova: true })
+  ok('8.7: copiaNova num projeto sem o campo: recusa dizendo que não declara, e nada sobe', !semCampo.ok && /não declara como refazer a cópia/.test(semCampo.motivo) && P.previewDePe(pasta) === null, JSON.stringify(semCampo))
+
+  // O ciclo: o pedido chega ao subidor SÓ naquela volta; subirAgora nunca é dispensado por "árvore em dia"; o pedido não se perde se entra num ciclo em andamento.
+  const opcoesVistas = []
+  const pend = []
+  const subidor = (alvo, opcoes) => new Promise((resolve) => (opcoesVistas.push(opcoes ?? null), pend.push(resolve)))
+  const alvoC = { pasta: pastaNova('ativ-ciclo-copia'), slug: 'ativ' }
+  const amb = M.criarAmbienteDaAtividade({ subir: subidor, derrubar: async () => {}, emDia: () => true })
+  const p1 = amb.subirAgora(alvoC)
+  await soltar()
+  pend.shift()(subiu('aaa'))
+  await p1
+  const p2 = amb.subirAgora(alvoC, { copiaNova: true })
+  await soltar()
+  ok('8.8: com o ambiente de pé e "em dia", subirAgora com copiaNova sobe mesmo assim, levando o pedido', opcoesVistas.length === 2 && opcoesVistas[0] === null && opcoesVistas[1]?.copiaNova === true, JSON.stringify(opcoesVistas))
+  pend.shift()(subiu('bbb'))
+  await p2
+  const p3 = amb.subirAgora(alvoC)
+  await soltar()
+  ok('8.9: a subida seguinte não leva o pedido', opcoesVistas.length === 3 && opcoesVistas[2] === null, JSON.stringify(opcoesVistas))
+  const p4 = amb.subirAgora(alvoC, { copiaNova: true })
+  await soltar()
+  pend.shift()(subiu('ccc'))
+  await soltar()
+  ok('8.10: o pedido que entra num ciclo em andamento vale para a volta seguinte dele (não se perde)', opcoesVistas.length === 4 && opcoesVistas[3]?.copiaNova === true, JSON.stringify(opcoesVistas))
+  pend.shift()(subiu('ddd'))
+  await Promise.all([p3, p4])
+
+  // A ferramenta: recusa antes de derrubar qualquer coisa, e o texto/parâmetro estão na fiação.
+  const ARQ2 = await empacotar('src/main/arquiteta.ts', 'arquiteta-copia.mjs')
+  grava({ comando: 'x' })
+  const r = await ARQ2.subirPreviewParaAArquiteta({ projeto: { pasta: projeto, apelido: 'lab' } }, { pasta: pastaNova('ativ-ferramenta') }, { copiaNova: true })
+  ok('8.11: subir_preview com copia_nova num projeto sem o campo: recusa com o motivo', r.ok === false && /não declara como refazer a cópia do banco/.test(r.texto), r.texto)
+  const fonteF = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
+  ok('8.12: a fiação: o parâmetro copia_nova da ferramenta chega a subirPreviewParaAArquiteta', /copia_nova: z\.boolean\(\)\.optional\(\)/.test(fonteF) && /subirPreviewParaAArquiteta\(opts, a, \{ copiaNova: args\.copia_nova === true \}\)/.test(fonteF))
+}
+
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)
 process.exit(falhas ? 1 : 0)

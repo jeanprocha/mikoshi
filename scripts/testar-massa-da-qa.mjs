@@ -155,6 +155,54 @@ console.log('\n(2) a QA que dá nao-provado por falta de massa sem criar nada')
     r7 = { ok: false, texto: String(e.message) }
   }
   ok('sem ambiente da atividade cobrindo o critério (legado): a guarda não age', !/falta de massa/.test(r7.texto), r7.texto)
+
+  // 28/11/2026: a recusa fala da cópia do banco só quando o projeto a declara, e não cita mais o nome de um sistema de projeto.
+  const projeto = mkdtempSync(join(dir, 'proj-'))
+  mkdirSync(join(projeto, 'docs', '.IA', 'environment'), { recursive: true })
+  const gravaPreview = (obj) => writeFileSync(join(projeto, 'docs', '.IA', 'environment', 'preview.json'), JSON.stringify(obj), 'utf8')
+  // Pasta de atividade nova: a anterior já tem a massa_impossivel do techlead gravada, que dispensaria a guarda.
+  const pasta2 = mkdtempSync(join(dir, 'ativ-'))
+  writeFileSync(join(pasta2, 'spec.json'), readFileSync(join(pasta, 'spec.json'), 'utf8'))
+  const ctx2 = { ...ctx, atividades: { obterAtiva: () => ({ estado: 'qa', pasta: pasta2, qa: { rodada: 0, rodadaAbertaEm: new Date(Date.now() - 60_000).toISOString() }, fases }) } }
+  const comProjeto = { ...ctx2, pastaDoProjeto: projeto }
+  const recusaDe = async (c) => {
+    QA.esquecerRecusasIguais()
+    try {
+      return await QA.entregarVereditoQa(c, { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: MASSA }, { id: 'C2', resultado: 'nao-provado', porque: 'teto' }] })
+    } catch (e) {
+      return { ok: false, texto: String(e.message) }
+    }
+  }
+  gravaPreview({ comando: 'x', copiaDoBanco: { envParaRefazer: { LAB_COPIA_PRAZO_MIN: '0' } } })
+  const comCopia = await recusaDe(comProjeto)
+  ok('com `copiaDoBanco` no projeto: a recusa diz que o gravado no sistema de origem só aparece na leitura depois de subir_preview com copia_nova: true', /falta de massa/.test(comCopia.texto) && /sistema de origem/.test(comCopia.texto) && /subir_preview com copia_nova: true/.test(comCopia.texto) && /leia de novo/.test(comCopia.texto), comCopia.texto)
+  ok('o texto não cita o nome de sistema de projeto (Ctrl-e, teste05)', !/Ctrl-e|teste05/.test(comCopia.texto), comCopia.texto)
+  gravaPreview({ comando: 'x' })
+  const semCopia = await recusaDe(comProjeto)
+  ok('projeto sem `copiaDoBanco`: a recusa fica como era, sem falar de cópia nova', /falta de massa/.test(semCopia.texto) && !/copia_nova/.test(semCopia.texto) && !/Ctrl-e|teste05/.test(semCopia.texto), semCopia.texto)
+  const semPasta = await recusaDe(ctx2)
+  {
+    // 28/11 (rodada de teste 16): "falhou" por não ver na leitura o que acabou de gravar. Com a cópia declarada, uma recusa por rodada com o caminho; repetido, passa.
+    const falhou = { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'falhou', como: 'recarreguei a tela', oQueVi: 'o campo vazio', esperava: 'o texto gravado' }, { id: 'C2', resultado: 'nao-testavel-aqui', porque: 'a interface não mostra este dado' }] }
+    const entregar = async (c) => {
+      try {
+        return await QA.entregarVereditoQa(c, falhou)
+      } catch (e) {
+        return { ok: false, texto: String(e.message) }
+      }
+    }
+    gravaPreview({ comando: 'x', copiaDoBanco: { envParaRefazer: { LAB_COPIA_PRAZO_MIN: '0' } } })
+    QA.esquecerRecusasIguais()
+    const primeira = await entregar(comProjeto)
+    ok('projeto com cópia declarada: o "falhou" de tela ou API é recusado uma vez, com o caminho da cópia nova', !primeira.ok && /C1: antes de reprovar, confira a cópia do banco/.test(primeira.texto) && /subir_preview com copia_nova: true/.test(primeira.texto) && /na segunda vez ele é aceito/.test(primeira.texto), primeira.texto)
+    const segunda = await entregar(comProjeto)
+    ok('...e o mesmo veredito repetido não é mais barrado por essa guarda', !/confira a cópia do banco/.test(segunda.texto ?? ''), segunda.texto)
+    gravaPreview({ comando: 'x' })
+    QA.esquecerRecusasIguais()
+    const semCampo = await entregar(comProjeto)
+    ok('projeto sem a cópia declarada: o "falhou" não ganha essa recusa', !/confira a cópia do banco/.test(semCampo.texto ?? ''), semCampo.texto)
+  }
+  ok('contexto sem pasta do projeto (ponte de teste): a recusa fica como era', /falta de massa/.test(semPasta.texto) && !/copia_nova/.test(semPasta.texto), semPasta.texto)
 }
 
 console.log('\n(3) rodada 4 da REIN (15/11), item 4: a exigência da massa vale também com só nao-provado por falta de massa')

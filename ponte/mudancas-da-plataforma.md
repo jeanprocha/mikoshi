@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-28 22:01
+QA e techlead: em projeto que declara a cópia do banco, o ambiente LÊ de uma cópia feita na subida, e o que se grava pela tela ou pela API vai ao sistema de origem. Para a leitura enxergar o que foi gravado, `subir_preview` aceita `copia_nova: true` (vale para aquela subida). O "falhou" de tela ou API é recusado uma vez por rodada com esse caminho; repetido, é aceito. A recusa de falta de massa também avisa.
+
 ## 2026-11-28 21:54
 PO e Arquiteta: `escrever_spec` agora recusa, antes do cartão da SPEC, o critério de documentação que não diz em qual documento a mudança entra (README.md, `docs/…`): diga o documento no texto do critério ou tire o critério. Antes a recusa só vinha ao gravar o plano, e mudar o critério reabria o ok da SPEC. A SPEC que o Jean traz pronta só recebe aviso; o plano segue conferindo.
 

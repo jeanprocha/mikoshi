@@ -50,6 +50,14 @@ export type ConfigPreview = {
    * (ou de um processo que não existe mais). Nome sem pid no formato (como o da cópia guardada) nunca é tocado por aqui.
    */
   conteineres?: { prefixos: string[]; fixos?: string[] }
+  /**
+   * 28/11/2026 (rodada de teste do lab e atividade de 25/11): o ambiente lê de uma CÓPIA local do banco feita quando sobe, e o que a QA grava pela tela vai ao
+   * sistema de origem, não à cópia: "gravar e recarregar" nunca aparecia, e duas rodadas foram reprovadas por isso. O projeto declara aqui as variáveis que,
+   * somadas às de `env` numa subida, fazem o comando dele refazer a cópia (o nome e o valor são do projeto; a plataforma não conhece nenhum). Quem pede é
+   * `subir_preview` com `copia_nova`, e vale só para aquela subida. Ex.: `"copiaDoBanco": { "envParaRefazer": { "LAB_COPIA_PRAZO_MIN": "0" } }`.
+   * Sem o campo (ou com `envParaRefazer` vazio ou torto), o projeto não declara cópia e nada muda.
+   */
+  copiaDoBanco?: { envParaRefazer: Record<string, string> }
 }
 
 export type RotaDoPreview = { prefixo: string; porta?: number; pasta?: string }
@@ -93,6 +101,12 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
   const fixos = Array.isArray(fixosBrutos) ? fixosBrutos.filter((p): p is string => typeof p === 'string' && FORMA_DO_NOME_DE_CONTEINER.test(p.trim())).map((p) => p.trim()) : []
   const prefixos = Array.isArray(prefixosBrutos) ? prefixosBrutos.filter((p): p is string => typeof p === 'string' && FORMA_DO_NOME_DE_CONTEINER.test(p.trim())).map((p) => p.trim()) : []
   const env = bruto.env && typeof bruto.env === 'object' ? Object.fromEntries(Object.entries(bruto.env).filter((e): e is [string, string] => /^[A-Z][A-Z0-9_]*$/.test(e[0]) && typeof e[1] === 'string')) : {}
+  // Mesmo cuidado do `env`: nome de variável e valor de texto, e valor curto e sem quebra de linha (vai direto ao ambiente do processo do comando).
+  const refazerBruto = (bruto as { copiaDoBanco?: { envParaRefazer?: unknown } }).copiaDoBanco?.envParaRefazer
+  const envParaRefazer =
+    refazerBruto && typeof refazerBruto === 'object' && !Array.isArray(refazerBruto)
+      ? Object.fromEntries(Object.entries(refazerBruto).filter((e): e is [string, string] => /^[A-Z][A-Z0-9_]*$/.test(e[0]) && typeof e[1] === 'string' && e[1].length <= 200 && !/[\r\n\0]/.test(e[1])))
+      : {}
   return {
     comando: bruto.comando,
     ...(typeof bruto.repositorio === 'string' ? { repositorio: bruto.repositorio } : {}),
@@ -101,7 +115,8 @@ export function lerConfigPreview(pastaProjeto: string): ConfigPreview | null {
     ...(bruto.vpn === true ? { vpn: true } : {}),
     ...(repositoriosDoAmbiente.length ? { ambienteDaAtividade: { repositorios: repositoriosDoAmbiente } } : {}),
     ...(apiDoAmbiente && Object.keys(apiDoAmbiente).length ? { apiDoAmbiente } : {}),
-    ...(prefixos.length || fixos.length ? { conteineres: { prefixos, ...(fixos.length ? { fixos } : {}) } } : {})
+    ...(prefixos.length || fixos.length ? { conteineres: { prefixos, ...(fixos.length ? { fixos } : {}) } } : {}),
+    ...(Object.keys(envParaRefazer).length ? { copiaDoBanco: { envParaRefazer } } : {})
   }
 }
 
@@ -852,6 +867,9 @@ export function apagarCacheDaAtividade(pastaAtividade: string): boolean {
 
 export type ResultadoPreviewDaArvore ={ ok: true; preview: PreviewVivo; reiniciado: boolean; origens: string[] } | { ok: false; motivo: string }
 
+/** A recusa de `copia_nova` num projeto que não diz como se refaz a cópia do banco (sem isto a plataforma adivinharia uma variável). */
+export const SEM_COPIA_DECLARADA = 'este projeto não declara como refazer a cópia do banco do ambiente (`copiaDoBanco` no preview.json); copia_nova não se aplica.'
+
 /**
  * Sobe (ou reinicia) o preview da atividade sobre a árvore de trabalho dos
  * repositórios dela. Se a atividade já tem um preview de pé, ele cai antes —
@@ -871,6 +889,11 @@ export async function subirPreviewDaArvore(args: {
   prazoMs?: number
   /** A atividade ainda não teve nenhum ambiente de pé (o banco vem do zero): teto de `PRAZO_PRIMEIRA_SUBIDA_MS` em vez dos 6 min do reinício. */
   primeiraSubida?: boolean
+  /**
+   * 28/11/2026: esta subida refaz a cópia do banco (`config.copiaDoBanco.envParaRefazer` por cima do `env`), UMA vez: quem chama de novo sem a opção volta ao normal.
+   * Sem `copiaDoBanco` na configuração a subida é recusada, em vez de subir com a cópia velha e dizer que refez.
+   */
+  copiaNova?: boolean
   fotografar?: (pasta: string) => FotoDaArvore
   subir?: typeof subirPreview
   /** Falso do teste: prepara o cache da atividade sem tocar em disco. */
@@ -879,6 +902,7 @@ export async function subirPreviewDaArvore(args: {
   const fotografar = args.fotografar ?? fotografarArvore
   const subir = args.subir ?? subirPreview
   const reiniciado = previewDePe(args.pastaAtividade) !== null
+  if (args.copiaNova && !args.config.copiaDoBanco) return { ok: false, motivo: SEM_COPIA_DECLARADA }
   try {
     // Reiniciar é derrubar e subir: dois processos do mesmo preview nunca convivem.
     await derrubarPreview(args.pastaAtividade, args.config.conteineres ? { prefixos: args.config.conteineres.prefixos, ...(args.config.conteineres.fixos ? { fixos: args.config.conteineres.fixos } : {}) } : {})
@@ -896,6 +920,11 @@ export async function subirPreviewDaArvore(args: {
       } catch {
         // sem cache próprio o preview sobe como antes (cache comum)
       }
+    }
+    // Depois do prazo padrão de cima, de propósito: se o projeto refaz a cópia por essa mesma variável, o pedido vence o padrão da plataforma.
+    if (args.copiaNova && args.config.copiaDoBanco) {
+      Object.assign(envExtra, args.config.copiaDoBanco.envParaRefazer)
+      notaDoCache += '\n[ponte] cópia do banco REFEITA nesta subida (pedido de copia_nova)'
     }
     const arvores: Record<string, string> = {}
     for (const r of args.repos) {

@@ -77,7 +77,7 @@ import {
 import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
+import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, SEM_COPIA_DECLARADA, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
 import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { publicacoesDispensadasDoMerge, type RepositorioMergeado, ambienteTemQuemUse, ESPERA_DO_AMBIENTE_MS, motivoDaQueda, faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
@@ -7290,7 +7290,7 @@ export function textoDaFalhaDoSubirPreview(motivo: string, log: string, antesDoC
 }
 
 /** O que `subir_preview` devolve à Arquiteta: o estado ("de pé" ou "falhou: motivo curto") e a URL. */
-export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade): Promise<{ ok: boolean; texto: string }> {
+export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade, opcoes: { copiaNova?: boolean } = {}): Promise<{ ok: boolean; texto: string }> {
   const log = join(a.pasta, 'preview.log')
   let config: ReturnType<typeof lerConfigPreview>
   try {
@@ -7301,8 +7301,10 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
   if (!config) return { ok: false, texto: 'Preview: este projeto não declarou como sobe o sistema (`<.IA>/environment/preview.json`). Sem isso não há preview — prove a mudança pelos testes e diga ao Jean que a tela não foi vista.' }
   const repo = config.repositorio ? repositorioPorNome(opts.projeto, config.repositorio) : undefined
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
+  // 28/11/2026: `copia_nova` só vale onde o projeto diz como refazer a cópia; antes de derrubar o ambiente de pé, para a recusa não custar uma subida.
+  if (opcoes.copiaNova && !config.copiaDoBanco) return { ok: false, texto: `Preview: não subiu: ${SEM_COPIA_DECLARADA}` }
   // 15/11: passa pelo mesmo ciclo do ambiente automático (um subidor só por atividade): se um reinício da plataforma está em curso, este espera por ele.
-  const r = await ambienteDaSessao(opts).subirAgora(a)
+  const r = await ambienteDaSessao(opts).subirAgora(a, opcoes.copiaNova ? { copiaNova: true } : undefined)
   if (!r.ok) {
     const antesDoCodigo = !ambienteJaFicouDePe(lerRegistroDoAmbiente(a.pasta)) && a.fases.every((f) => f.estado === 'pendente')
     return { ok: false, texto: textoDaFalhaDoSubirPreview(r.motivo, log, antesDoCodigo, ambienteDoProjetoFora(opts.home, opts.projeto.apelido)) }
@@ -7317,7 +7319,7 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
   return {
     ok: true,
     texto:
-      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}\nURL: ${r.preview.url}\n` +
+      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}${opcoes.copiaNova ? '; a CÓPIA DO BANCO foi refeita nesta subida (o que se gravou no sistema de origem até agora já aparece nas leituras do ambiente; as subidas seguintes voltam a reaproveitar a cópia)' : ''}\nURL: ${r.preview.url}\n` +
       (previewAtivo
         ? `Entrada de demonstração: ${previewAtivo.entrada}\nLOGIN DO PREVIEW: a ficha desta atividade ganhou o login "${LOGIN_DO_PREVIEW}" (abre a entrada acima e espera "${TEXTO_DE_ENTRADA_DO_PREVIEW}"; sem usuário nem senha). Numa URL do preview ele é o padrão de testar_na_tela/ver_tela, e o login da ficha hospedada é recusado lá — o preview não é o sistema de teste. Registrado em ${ARQUIVO_PREVIEW_ATIVO}.\n\n`
         : '\n') +
@@ -7337,7 +7339,7 @@ function ambienteDaSessao(opts: OpcoesArquiteta): AmbienteDaAtividade<Atividade>
   let x = AMBIENTES_DA_SESSAO.get(opts)
   if (!x) {
     x = criarAmbienteDaAtividade<Atividade>({
-      subir: (a) => subirAmbienteDaAtividade(opts, a),
+      subir: (a, o) => subirAmbienteDaAtividade(opts, a, o?.copiaNova === true),
       derrubar: (pasta, o) => {
         esquecerSessaoDoPreview(pasta)
         return derrubarPreview(pasta, opcoesDaDerrubada(opts, o))
@@ -7394,7 +7396,7 @@ async function fecharAmbienteDaAtividade(opts: OpcoesArquiteta, pasta: string): 
 }
 
 /** O subidor de verdade do ambiente: derruba o de outra atividade, liga a VPN do projeto e sobe sobre a árvore de trabalho. Nunca lança. */
-async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Promise<ResultadoDaSubida> {
+async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade, copiaNova = false): Promise<ResultadoDaSubida> {
   let config: ReturnType<typeof lerConfigPreview>
   try {
     config = lerConfigPreview(opts.projeto.pasta)
@@ -7410,7 +7412,7 @@ async function subirAmbienteDaAtividade(opts: OpcoesArquiteta, a: Atividade): Pr
   if (semVpn) return { ok: false, motivo: semVpn }
   // 15/11 (Onda 0, item 0.2): a atividade que ainda não teve ambiente de pé monta o banco do zero (~5 min): teto de 12 min, não os 6 do reinício.
   const primeiraSubida = !ambienteJaFicouDePe(lerRegistroDoAmbiente(a.pasta))
-  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a), primeiraSubida })
+  const r = await subirPreviewDaArvore({ config, cwd: repo?.pasta ?? opts.projeto.pasta, pastaAtividade: a.pasta, slug: a.slug, repos: repositoriosDoPreviewDaArvore(opts, a), primeiraSubida, ...(copiaNova ? { copiaNova: true } : {}) })
   return r.ok ? { ok: true, preview: r.preview, origens: r.origens, reiniciado: r.reiniciado, ...(config.repositorio ? { repositorio: config.repositorio } : {}) } : { ok: false, motivo: r.motivo }
 }
 
@@ -14893,8 +14895,8 @@ ${resp.resultado}`
       tool(
         'subir_preview',
         'Caso raro: nos repositórios que o projeto declara como ambiente da atividade, a plataforma sobe e reinicia o ambiente sozinha (fase ok, entrega à QA) e ninguém precisa chamar esta ferramenta; use-a só onde isso não vale ou se o ambiente caiu. Sobe o sistema desta atividade (Web + Api com dados de demonstração) SOBRE A ÁRVORE DE TRABALHO de agora — inclusive o que a fase ainda não commitou — e devolve a URL e o estado ("de pé" ou "falhou: motivo curto"). Use depois do ok do plano, a qualquer momento: ao fim de uma fase que mexe em interface, para provar a tela com `testar_na_tela` antes de marcar a fase, e de novo sempre que o código mudar (se já houver preview da atividade de pé, ele reinicia sobre o código atual). Só dados de demonstração e portas locais da VPS; nada do banco do cliente. Cai sozinho no prazo, no merge, na conclusão e no cancelamento. Pode levar alguns minutos. O projeto precisa declarar o preview (`preview.json`); sem isso a ferramenta diz que não há.' + ACRESCIMO_SUBIR_PREVIEW,
-        {},
-        async () => {
+        { copia_nova: z.boolean().optional().describe('Refaz a cópia do banco do ambiente nesta subida (só em projeto que declara como). Uma vez só: a subida seguinte volta ao normal.') },
+        async (args) => {
           const a = atividades.obterAtiva()
           if (!a) return erro('sem atividade ativa')
           // G.29: a QA também sobe o preview (a atividade está em "qa"); a prova de tela dela é sobre a árvore de agora.
@@ -14903,7 +14905,7 @@ ${resp.resultado}`
           if (subindoPreview) return erro('já há um preview subindo nesta atividade — espere ele terminar')
           subindoPreview = true
           try {
-            const r = await subirPreviewParaAArquiteta(opts, a)
+            const r = await subirPreviewParaAArquiteta(opts, a, { copiaNova: args.copia_nova === true })
             return r.ok ? texto(r.texto) : erro(r.texto)
           } finally {
             subindoPreview = false

@@ -1222,7 +1222,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_PEDIR_TRIAGEM: 978,
     DESCRICAO_CLASSIFICAR_REPROVACAO: 970,
     DESCRICAO_REGISTRAR_ACHADO: 812,
-    ACRESCIMO_SUBIR_PREVIEW: 734,
+    // 28/11/2026: +172 para a frase de `copia_nova` (a QA gravava pela tela e a leitura do ambiente, que lê uma cópia do banco, nunca via o dado).
+    ACRESCIMO_SUBIR_PREVIEW: 906,
     DESCRICAO_ENTREGAR_PARA_REVISAO: 723,
     ACRESCIMO_APROVAR_SPEC: 706,
     DESCRICAO_LER_DIFF_DA_FASE: 411,
