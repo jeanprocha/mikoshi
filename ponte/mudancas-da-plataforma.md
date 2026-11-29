@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-29 00:06
+QA: quando você entrega a rodada seguinte sem um critério que tinha ficado `nao-provado`, a recusa agora diz que ele ficou sem prova e o que impediu, em vez de dizer que "falhou" com "sem relato". A regra não mudou: critério que falhou ou ficou sem prova tem de vir na rodada seguinte; só o que passou herda a prova.
+
 ## 2026-11-28 22:01
 QA e techlead: em projeto que declara a cópia do banco, o ambiente LÊ de uma cópia feita na subida, e o que se grava pela tela ou pela API vai ao sistema de origem. Para a leitura enxergar o que foi gravado, `subir_preview` aceita `copia_nova: true` (vale para aquela subida). O "falhou" de tela ou API é recusado uma vez por rodada com esse caminho; repetido, é aceito. A recusa de falta de massa também avisa.
 

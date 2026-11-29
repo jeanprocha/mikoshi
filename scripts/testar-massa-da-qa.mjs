@@ -340,5 +340,18 @@ console.log('\n(5) 28/11 (atividade de 25/11, rodada 3 da QA): critério de cód
   ok('a descrição da ferramenta diz a mesma regra e o destino do critério de código', /`reprovado` exige ao menos um dos dois/.test(desc) && /nem ficou `nao-provado`/.test(desc) && /Critério de prova por código nunca é `nao-provado`: use `nao-testavel-aqui`/.test(desc), desc.slice(0, 400))
 }
 
+console.log('\n(6) 29/11: a recusa da herança diz "ficou sem prova" do critério que não foi provado, em vez de "falhou … sem relato"')
+{
+  // 29/11 (rodadas de teste 16 e 17): o critério que ficou "nao-provado" não "falhou": a recusa diz que ficou sem prova e o que impediu, sem "viu: sem relato".
+  const anterior2 = { rodada: 1, criterios: [{ id: 'C1', resultado: 'nao-provado', porque: 'o teto de tentativas\n da tela acabou' }, { id: 'C2', resultado: 'falhou', prova: 'provas/tela-1', oQueVi: 'lista vazia', esperava: 'a OS' }, { id: 'C3', resultado: 'nao-provado' }, { id: 'C4', resultado: 'passou', prova: 'provas/tela-4' }] }
+  const h3 = QA.herdarDaRodadaAnterior(anterior2, [{ id: 'C4', resultado: 'passou', prova: 'provas/tela-9', como: 'abriu' }], ['C1', 'C2', 'C3', 'C4'])
+  ok(
+    'critério sem prova que não veio: "ficou sem prova … (o que impediu: …)", e o que falhou segue com o que a rodada viu',
+    !h3.ok && h3.texto.includes('C1 ficou sem prova na rodada 1 e não veio: prove-o (o que impediu: o teto de tentativas da tela acabou)') && h3.texto.includes('C2 falhou na rodada 1 e não veio: prove-o (a rodada 1 viu: lista vazia; esperava: a OS)') && h3.texto.includes('C3 ficou sem prova na rodada 1 e não veio: prove-o. Na rodada 2') && !/C1 falhou|C3 falhou|C1[^;]*sem relato|C3[^;]*sem relato/.test(h3.texto),
+    h3.ok ? '' : h3.texto
+  )
+  ok('...e o fecho da frase fala dos dois casos', !h3.ok && h3.texto.includes('você entrega os critérios que falharam ou ficaram sem prova; só os que passaram herdam a prova da rodada 1'), h3.ok ? '' : h3.texto)
+}
+
 console.log(`\n${total - falhas}/${total} passaram`)
 process.exit(falhas ? 1 : 0)

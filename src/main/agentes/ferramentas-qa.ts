@@ -499,9 +499,15 @@ export function herdarDaRodadaAnterior(
       ok: false,
       texto:
         faltaramQueFalharam
-          .map((c) => `${c.id} falhou na rodada ${anterior.rodada} e não veio: prove-o (a rodada ${anterior.rodada} viu: ${(c.oQueVi ?? '').slice(0, 160) || 'sem relato'}; esperava: ${(c.esperava ?? '').slice(0, 120) || 'sem relato'})`)
+          // 29/11 (rodadas de teste 16 e 17 da REIN): o critério que ficou "nao-provado" saía aqui como "falhou … viu: sem relato; esperava: sem relato" (4 recusas nas
+          // duas rodadas). Quem não provou não viu defeito: a frase diz o que aconteceu e o que impediu, em vez de inventar uma falha sem relato.
+          .map((c) =>
+            c.resultado === 'falhou'
+              ? `${c.id} falhou na rodada ${anterior.rodada} e não veio: prove-o (a rodada ${anterior.rodada} viu: ${(c.oQueVi ?? '').slice(0, 160) || 'sem relato'}; esperava: ${(c.esperava ?? '').slice(0, 120) || 'sem relato'})`
+              : `${c.id} ficou sem prova na rodada ${anterior.rodada} e não veio: prove-o${(c.porque ?? '').trim() ? ` (o que impediu: ${(c.porque ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)})` : ''}`
+          )
           .join('; ') +
-        `. Na rodada ${anterior.rodada + 1} você entrega os critérios que falharam; só os que passaram herdam a prova da rodada ${anterior.rodada}. Nada foi gravado.`
+        `. Na rodada ${anterior.rodada + 1} você entrega os critérios que falharam ou ficaram sem prova; só os que passaram herdam a prova da rodada ${anterior.rodada}. Nada foi gravado.`
     }
   }
   const herdados: EntradaDoVeredito['criterios'] = []
