@@ -511,8 +511,19 @@ console.log('\n(8) 28/11/2026: `copiaDoBanco` e `copia_nova` (refazer a cópia d
   const p2 = amb.subirAgora(alvoC, { copiaNova: true })
   await soltar()
   ok('8.8: com o ambiente de pé e "em dia", subirAgora com copiaNova sobe mesmo assim, levando o pedido', opcoesVistas.length === 2 && opcoesVistas[0] === null && opcoesVistas[1]?.copiaNova === true, JSON.stringify(opcoesVistas))
+  const antesDaCopia = M.lerRegistroDoAmbiente(alvoC.pasta)?.copiaRefeitaEm
   pend.shift()(subiu('bbb'))
   await p2
+  const depoisDaCopia = M.lerRegistroDoAmbiente(alvoC.pasta)?.copiaRefeitaEm
+  ok('8.8b: a subida comum não grava hora de cópia; a que refez a cópia grava `copiaRefeitaEm` no registro', antesDaCopia === undefined && typeof depoisDaCopia === 'string' && !Number.isNaN(Date.parse(depoisDaCopia)), JSON.stringify({ antesDaCopia, depoisDaCopia }))
+  ok(
+    '8.8c: copiaRefeitaDesde: sim para a rodada aberta antes da cópia, não para a aberta depois, e não sem um dos dois lados',
+    M.copiaRefeitaDesde({ copiaRefeitaEm: '2026-11-29T05:04:25.000Z' }, '2026-11-29T04:56:33.000Z') === true &&
+      M.copiaRefeitaDesde({ copiaRefeitaEm: '2026-11-29T04:36:33.000Z' }, '2026-11-29T04:56:33.000Z') === false &&
+      M.copiaRefeitaDesde({}, '2026-11-29T04:56:33.000Z') === false &&
+      M.copiaRefeitaDesde({ copiaRefeitaEm: '2026-11-29T05:04:25.000Z' }, undefined) === false &&
+      M.copiaRefeitaDesde(null, undefined) === false
+  )
   const p3 = amb.subirAgora(alvoC)
   await soltar()
   ok('8.9: a subida seguinte não leva o pedido', opcoesVistas.length === 3 && opcoesVistas[2] === null, JSON.stringify(opcoesVistas))
@@ -523,14 +534,36 @@ console.log('\n(8) 28/11/2026: `copiaDoBanco` e `copia_nova` (refazer a cópia d
   ok('8.10: o pedido que entra num ciclo em andamento vale para a volta seguinte dele (não se perde)', opcoesVistas.length === 4 && opcoesVistas[3]?.copiaNova === true, JSON.stringify(opcoesVistas))
   pend.shift()(subiu('ddd'))
   await Promise.all([p3, p4])
+  ok('8.10b: a hora da cópia continua no registro depois de uma subida comum (o campo é a ÚLTIMA cópia refeita)', typeof M.lerRegistroDoAmbiente(alvoC.pasta)?.copiaRefeitaEm === 'string')
 
   // A ferramenta: recusa antes de derrubar qualquer coisa, e o texto/parâmetro estão na fiação.
   const ARQ2 = await empacotar('src/main/arquiteta.ts', 'arquiteta-copia.mjs')
   grava({ comando: 'x' })
   const r = await ARQ2.subirPreviewParaAArquiteta({ projeto: { pasta: projeto, apelido: 'lab' } }, { pasta: pastaNova('ativ-ferramenta') }, { copiaNova: true })
   ok('8.11: subir_preview com copia_nova num projeto sem o campo: recusa com o motivo', r.ok === false && /não declara como refazer a cópia do banco/.test(r.texto), r.texto)
+  // 29/11 (rodada de teste 18): cinco cópias de ~6 min, uma só útil. A cópia pedida fora da prova da QA é recusada uma vez por rodada; a ordem vai na entrada da QA.
+  grava({ comando: 'x', copiaDoBanco: { envParaRefazer: { LAB_COPIA_PRAZO_MIN: '0' } } })
+  const entreRodadas = { pasta: pastaNova('ativ-entre-rodadas'), estado: 'executando', qa: { exigida: true, rodada: 1 } }
+  const r1 = await ARQ2.subirPreviewParaAArquiteta({ projeto: { pasta: projeto, apelido: 'lab' } }, entreRodadas, { copiaNova: true })
+  ok(
+    '8.13: copia_nova pedida entre as rodadas da QA (atividade "executando", com QA): recusada na primeira vez, sem derrubar nada, dizendo por quê e o caso que vale',
+    r1.ok === false && /fora da prova da QA/.test(r1.texto) && /grava de novo/.test(r1.texto) && /massa/.test(r1.texto) && /na segunda vez ela sobe/.test(r1.texto) && /Nada foi derrubado/.test(r1.texto),
+    r1.texto
+  )
+  ok('8.14: a mesma chamada repetida na mesma rodada não é mais recusada', ARQ2.recusaDaCopiaNovaForaDaProva(entreRodadas) === null)
+  ok('8.15: na rodada seguinte a recusa volta uma vez', typeof ARQ2.recusaDaCopiaNovaForaDaProva({ ...entreRodadas, qa: { exigida: true, rodada: 2 } }) === 'string')
+  ok('8.16: na prova da QA (atividade "qa") a cópia nova não é recusada', ARQ2.recusaDaCopiaNovaForaDaProva({ pasta: pastaNova('ativ-na-prova'), estado: 'qa', qa: { exigida: true, rodada: 1 } }) === null)
+  ok('8.17: atividade sem QA exigida: quem prova é a Arquiteta, e a cópia nova não é recusada', ARQ2.recusaDaCopiaNovaForaDaProva({ pasta: pastaNova('ativ-sem-qa'), estado: 'executando', qa: { exigida: false } }) === null && ARQ2.recusaDaCopiaNovaForaDaProva({ pasta: pastaNova('ativ-sem-qa-2'), estado: 'executando' }) === null)
+  ok(
+    '8.18: o roteiro da QA diz a ordem (gravar, refazer a cópia, ler, devolver) e que devolver antes apaga o que se ia ler; sem nome de sistema de projeto',
+    /1\) grave/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA) && /2\) chame subir_preview com copia_nova: true/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA) && /3\) leia e prove/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA) && /4\) só então devolva/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA) && /Devolver o original antes de refazer a cópia apaga/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA) && !/Ctrl-e|teste05|REIN/.test(P.ROTEIRO_DA_COPIA_PARA_A_QA + P.COPIA_ENTRE_RODADAS_PARA_O_TECHLEAD + P.COPIA_NOVA_FORA_DA_PROVA)
+  )
   const fonteF = readFileSync('src/main/arquiteta.ts', 'utf8').replace(/\r\n/g, '\n')
   ok('8.12: a fiação: o parâmetro copia_nova da ferramenta chega a subirPreviewParaAArquiteta', /copia_nova: z\.boolean\(\)\.optional\(\)/.test(fonteF) && /subirPreviewParaAArquiteta\(opts, a, \{ copiaNova: args\.copia_nova === true \}\)/.test(fonteF))
+  ok(
+    '8.19: a fiação: em projeto que declara a cópia, estado_da_atividade leva o roteiro à QA e o aviso ao techlead, e a subida que refez a cópia manda ler antes de devolver',
+    /papelDaPerna\(\)\.papel === 'qa' \? ROTEIRO_DA_COPIA_PARA_A_QA : COPIA_ENTRE_RODADAS_PARA_O_TECHLEAD/.test(fonteF) && /leia e prove ANTES de devolver o dado original/.test(fonteF)
+  )
 }
 
 console.log(falhas ? `\n${falhas} falha(s) de ${total}` : `\ntudo certo (${total} casos)`)

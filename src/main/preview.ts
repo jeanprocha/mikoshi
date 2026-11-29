@@ -882,6 +882,25 @@ export type ResultadoPreviewDaArvore ={ ok: true; preview: PreviewVivo; reinicia
 export const SEM_COPIA_DECLARADA = 'este projeto não declara como refazer a cópia do banco do ambiente (`copiaDoBanco` no preview.json); copia_nova não se aplica.'
 
 /**
+ * 29/11/2026 (rodada de teste 18): cinco subidas com cópia nova, de ~6 min cada, e só a última serviu à prova. A QA gravava, DEVOLVIA o dado original e só então a recusa
+ * do veredito a mandava refazer a cópia, que saía sem o que ela ia ler; o techlead refazia a cópia entre as rodadas, antes de a QA seguinte (sessão nova) gravar de novo.
+ * A ordem vai dita na ENTRADA de quem prova (`estado_da_atividade`), e não só na recusa, que chega tarde. Só em projeto que declara `copiaDoBanco`.
+ */
+export const ROTEIRO_DA_COPIA_PARA_A_QA =
+  'CÓPIA DO BANCO: este ambiente LÊ de uma cópia do banco, e o que você grava (pela tela ou pela API) vai ao sistema de origem: uma leitura só mostra o gravado depois de refazer a cópia, e refazer leva minutos. ' +
+  'Nos critérios de "gravar e ver depois", nesta ordem: 1) grave o que eles pedem, todos de uma vez, e deixe gravado; 2) chame subir_preview com copia_nova: true (uma cópia por rodada costuma bastar); 3) leia e prove; 4) só então devolva o dado original, o que não pede outra cópia. ' +
+  'Devolver o original antes de refazer a cópia apaga o que você ia ler. O que a resposta da própria gravação já prova (o corpo de um PUT, a mensagem da tela) não precisa de cópia.'
+
+/** O mesmo fato para o techlead, que volta depois de uma rodada sem prova: a cópia que ele refaz ali não serve à QA seguinte. */
+export const COPIA_ENTRE_RODADAS_PARA_O_TECHLEAD =
+  'CÓPIA DO BANCO: este ambiente lê de uma cópia do banco. Refazê-la entre as rodadas da QA (subir_preview com copia_nova) não resolve o que a QA gravou e não viu: a QA da rodada seguinte é uma sessão nova, grava de novo e refaz a cópia ela mesma, depois de gravar. Refazer leva minutos; só o faça se VOCÊ criou, no sistema de origem, massa que a QA precisa achar numa leitura.'
+
+/** A recusa (uma vez por rodada) de `copia_nova` pedida fora da prova da QA numa atividade que tem QA. Repetida, a chamada sobe: criar massa no sistema de origem é o caso que vale. */
+export const COPIA_NOVA_FORA_DA_PROVA =
+  'copia_nova fora da prova da QA quase nunca adianta, e refazer a cópia leva minutos: o que a QA gravou e não viu não se resolve agora, porque a QA da próxima rodada é uma sessão nova, grava de novo e refaz a cópia ela mesma, depois de gravar. ' +
+  'Só vale se você criou agora, no sistema de origem, massa que a QA precisa achar numa leitura: nesse caso repita a chamada, que na segunda vez ela sobe. Para só subir ou reiniciar o ambiente, chame sem copia_nova. Nada foi derrubado.'
+
+/**
  * Sobe (ou reinicia) o preview da atividade sobre a árvore de trabalho dos
  * repositórios dela. Se a atividade já tem um preview de pé, ele cai antes —
  * a mesma base `/preview/<slug>/` serve o novo. Nunca lança: o resultado é

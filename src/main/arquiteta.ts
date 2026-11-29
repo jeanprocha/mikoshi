@@ -77,7 +77,7 @@ import {
 import { aguardarAmbienteDaUrl, apagarSessoesDeTela, ARQUIVO_PREVIEW_ATIVO, avaliarLimiteDeProvas, blocoDeProvasDeTela, carimboDaPasta, decidirLoginDaChamada, executarNaTela, fichaComPreview, gravarHistoricoDeProvas, lerConfigNavegador, lerHistoricoDeProvas, lerPreviewAtivo, LOGIN_DO_PREVIEW, somarProvaAoHistorico, TEXTO_DE_ENTRADA_DO_PREVIEW, type ConfigNavegador, type PreviewAtivo, type ResultadoDeTela } from './navegador'
 import { prepararEnvDeTesteDosClones } from './envDeTeste'
 import { paragrafoDasProvasDeTeste, provasDaSessao, rotuloDaFase, type ProvasDaSessao } from './provasDeTeste'
-import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, lerConfigPreview, previewDePe, previewEmDiaComAArvore, SEM_COPIA_DECLARADA, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
+import { apagarCacheDaAtividade, derrubarPreview, faseTocaInterface, COPIA_ENTRE_RODADAS_PARA_O_TECHLEAD, COPIA_NOVA_FORA_DA_PROVA, lerConfigPreview, previewDePe, previewEmDiaComAArvore, ROTEIRO_DA_COPIA_PARA_A_QA, SEM_COPIA_DECLARADA, subirPreview, subirPreviewDaArvore, urlDoPreviewParaOCartao, varrerPreviews, type OpcoesDaDerrubada, type RepoParaOPreview } from './preview'
 import { COMANDO_DO_ENSAIO, rodarEnsaioDaFase, type ResultadoDoEnsaio } from './ensaioDaFase'
 import { esquecerSessaoDoPreview, obterSessaoDoPreview } from './sessaoDaApiDoPreview'
 import { publicacoesDispensadasDoMerge, type RepositorioMergeado, ambienteTemQuemUse, ESPERA_DO_AMBIENTE_MS, motivoDaQueda, faseComOsArquivosDaFaseInteira, textoDaVoltaDoTeste, blocoDoCartaoDoMergeComAPublicacao, criarAmbienteDaAtividade, esperarAmbiente, faseDisparaAmbiente, faseTocaRepositorioCoberto, fasesForaDoAmbiente, motivoDeNaoDispararAmbiente, hostsDoAmbienteDePe, ambienteJaFicouDePe, lerRegistroDoAmbiente, origemDaAutorizacaoDaPublicacao, planoDePublicarDepoisDoMerge, provasInvalidadasPelaMudanca, publicarDepoisDoMerge, publicacoesDepoisDoMerge, recusaDePublicacaoDeRepositorioCoberto, situacaoDoAmbienteNaEntrega, type AmbienteDaAtividade, type CoberturaDoAmbiente, type PublicacaoDaHomologacao, type RelatoDoFechamento, type ResultadoDaSubida, type SituacaoDoAmbienteNaEntrega } from './ambienteDaAtividade'
@@ -230,7 +230,7 @@ import { campoDaCarga } from './cargaDaMaquina'
 import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
-import { chamarApi, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { chamarApi, contarRecusaIgual, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   primeiroComandoQueLeCodigo,
@@ -7289,6 +7289,16 @@ export function textoDaFalhaDoSubirPreview(motivo: string, log: string, antesDoC
   return `Preview: falhou: ${truncarNaFrase(motivo, 300)}${saida}\nLog: \`${log}\``
 }
 
+/**
+ * 29/11 (rodada de teste 18): o techlead refez a cópia do banco três vezes entre as rodadas da QA (17 min), e nenhuma serviu: a QA seguinte grava de novo. Numa atividade com
+ * QA, `copia_nova` pedida fora da prova dela é recusada UMA vez por rodada, com o motivo; repetida, sobe (criar massa no sistema de origem é o caso que vale).
+ * Sem QA exigida quem prova é a própria Arquiteta, e a cópia é dela.
+ */
+export function recusaDaCopiaNovaForaDaProva(a: { pasta: string; estado?: string; qa?: { exigida?: boolean; rodada?: number } }): string | null {
+  if (a.estado === 'qa' || a.qa?.exigida !== true) return null
+  return contarRecusaIgual(`copia-fora-da-prova|${a.pasta}|${a.qa.rodada ?? 0}`) < 2 ? COPIA_NOVA_FORA_DA_PROVA : null
+}
+
 /** O que `subir_preview` devolve à Arquiteta: o estado ("de pé" ou "falhou: motivo curto") e a URL. */
 export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Atividade, opcoes: { copiaNova?: boolean } = {}): Promise<{ ok: boolean; texto: string }> {
   const log = join(a.pasta, 'preview.log')
@@ -7303,6 +7313,8 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
   if (config.repositorio && !repo) return { ok: false, texto: `Preview: falhou: o repositório "${config.repositorio}" do preview.json não existe neste projeto` }
   // 28/11/2026: `copia_nova` só vale onde o projeto diz como refazer a cópia; antes de derrubar o ambiente de pé, para a recusa não custar uma subida.
   if (opcoes.copiaNova && !config.copiaDoBanco) return { ok: false, texto: `Preview: não subiu: ${SEM_COPIA_DECLARADA}` }
+  const foraDaProva = opcoes.copiaNova ? recusaDaCopiaNovaForaDaProva(a) : null
+  if (foraDaProva) return { ok: false, texto: `Preview: não subiu: ${foraDaProva}` }
   // 15/11: passa pelo mesmo ciclo do ambiente automático (um subidor só por atividade): se um reinício da plataforma está em curso, este espera por ele.
   const r = await ambienteDaSessao(opts).subirAgora(a, opcoes.copiaNova ? { copiaNova: true } : undefined)
   if (!r.ok) {
@@ -7319,7 +7331,7 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
   return {
     ok: true,
     texto:
-      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}${opcoes.copiaNova ? '; a CÓPIA DO BANCO foi refeita nesta subida (o que se gravou no sistema de origem até agora já aparece nas leituras do ambiente; as subidas seguintes voltam a reaproveitar a cópia)' : ''}\nURL: ${r.preview.url}\n` +
+      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}${opcoes.copiaNova ? '; a CÓPIA DO BANCO foi refeita nesta subida (o que se gravou no sistema de origem até agora já aparece nas leituras do ambiente; leia e prove ANTES de devolver o dado original, porque o que for gravado daqui em diante só aparece com outra cópia; as subidas seguintes voltam a reaproveitar esta)' : ''}\nURL: ${r.preview.url}\n` +
       (previewAtivo
         ? `Entrada de demonstração: ${previewAtivo.entrada}\nLOGIN DO PREVIEW: a ficha desta atividade ganhou o login "${LOGIN_DO_PREVIEW}" (abre a entrada acima e espera "${TEXTO_DE_ENTRADA_DO_PREVIEW}"; sem usuário nem senha). Numa URL do preview ele é o padrão de testar_na_tela/ver_tela, e o login da ficha hospedada é recusado lá — o preview não é o sistema de teste. Registrado em ${ARQUIVO_PREVIEW_ATIVO}.\n\n`
         : '\n') +
@@ -13362,6 +13374,15 @@ ${resp.resultado}`
               linhasDosAgentes.push(
                 `Kit de prova de "${k.ambiente}"${k.descricao ? ` (${k.descricao})` : ''}, já copiado em ${k.pasta}/: ${k.arquivos.join(', ')}. Use-o em vez de escrever script novo: envie com enviar_ao_ambiente (ou num plano de publicar_no_ambiente) e rode.${k.leia ? `\n${k.leia.slice(0, 1400)}` : ''}`
               )
+            }
+          }
+          // 29/11 (rodada de teste 18): a ordem da cópia do banco chegava só na recusa do veredito, depois de a QA já ter devolvido o dado original. Vai na entrada.
+          // O techlead só recebe o aviso depois de uma rodada da QA: antes disso não há gravação dela para ele querer "consertar" com outra cópia.
+          if ((papelDaPerna().papel === 'qa' || (papelDaPerna().papel === 'techlead' && (a.qa?.rodada ?? 0) >= 1)) && a.qa?.exigida) {
+            try {
+              if (lerConfigPreview(opts.projeto.pasta)?.copiaDoBanco) linhasDosAgentes.push(papelDaPerna().papel === 'qa' ? ROTEIRO_DA_COPIA_PARA_A_QA : COPIA_ENTRE_RODADAS_PARA_O_TECHLEAD)
+            } catch {
+              // preview.json ilegível: a subida diz o que há de errado nele; aqui só fica sem a linha
             }
           }
           if (papelDaPerna().papel === 'qa' && a.qa?.classificacoes?.length) {

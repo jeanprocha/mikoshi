@@ -50,9 +50,10 @@ import {
   type ResultadoDeTela,
   type RoteiroDeTela
 } from '../navegador'
-import { criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
+import { copiaRefeitaDesde, criteriosDoAmbiente, faseEhDeRepositorioCoberto, fotoDaProva, lerRegistroDoAmbiente } from '../ambienteDaAtividade'
 import { pastaIA } from '../pastaIA'
 import { lerConfigPreview } from '../preview'
+import { horaLocal } from '../publicacaoNoAr'
 import {
   acrescentarAchado,
   escreverQa,
@@ -223,7 +224,8 @@ export function textoDaCopiaDoBanco(ctx: { pastaDoProjeto?: string }): string {
   } catch {
     return ''
   }
-  return 'ATENÇÃO: o que se grava pelo sistema de origem só aparece nas LEITURAS do ambiente depois de refazer a cópia do banco: chame subir_preview com copia_nova: true e leia de novo antes de dar "nao-provado" ou "falhou" por não ver o dado gravado. '
+  // 29/11 (rodada 18): a ordem entra no texto. A QA devolvia o dado original ANTES de refazer a cópia, e a cópia saía sem o que ela ia ler (uma cópia de ~6 min perdida).
+  return 'ATENÇÃO: o que se grava pelo sistema de origem só aparece nas LEITURAS do ambiente depois de refazer a cópia do banco. Nesta ordem: grave (de novo, se você já devolveu o dado original), chame subir_preview com copia_nova: true, leia de novo e só depois devolva o original; não dê "nao-provado" nem "falhou" por não ver o dado gravado antes disso. '
 }
 
 function provaExiste(pastaDaAtividade: string, prova: string): boolean {
@@ -892,6 +894,8 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   if (semMassa.length) {
     const vezes = contarRecusaIgual(`massa|${a.pasta}|${rodada}|${semMassa.map((c) => c.id).join(',')}`)
     if (vezes < 2) {
+      // Esta recusa já leva o aviso da cópia: a guarda da cópia, logo abaixo, não repete o mesmo aviso na tentativa seguinte.
+      if (textoDaCopiaDoBanco(ctx)) contarRecusaIgual(`copia|${a.pasta}|${rodada}`)
       return recusa(
         `${semMassa.map((c) => c.id).join(', ')} ficou "nao-provado" por falta de massa, e você não criou nada nesta rodada. O ambiente da atividade tem cópia própria do banco: criar o dado que falta (a OS, o cliente) pela tela ou por chamar_api (POST) é seguro, e a escrita no sistema de origem do ambiente é de teste. ` +
           textoDaCopiaDoBanco(ctx) +
@@ -902,12 +906,19 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // 28/11 (rodada de teste 16; igual na atividade de 25/11): o C1 saiu "falhou" porque o card não mostrava, depois de recarregar, a observação que a QA tinha acabado de
   // gravar. O ambiente lê de uma cópia do banco e a gravação vai ao sistema de origem: não era defeito, e as duas rodadas contaram como rodada com defeito de código.
   // Em projeto que declara a cópia, o "falhou" de critério de tela ou de API é recusado UMA vez por rodada com o caminho (cópia nova e ler de novo); repetido, é aceito.
+  // 29/11 (rodada de teste 18): (a) o "nao-provado" pelo mesmo motivo passava direto, e a rodada 1 inteira se perdeu assim; (b) a recusa diz o FATO da rodada — a cópia
+  // ainda não foi refeita, ou foi refeita a tal hora — porque o texto genérico foi repetido 6 s depois, sem cópia nenhuma, na rodada 2.
   const avisoDaCopia = textoDaCopiaDoBanco(ctx)
-  const falhadosNaInterface = avisoDaCopia ? args.criterios.filter((c) => c.resultado === 'falhou' && provaPorDe(c.id) !== 'codigo') : []
-  if (falhadosNaInterface.length && contarRecusaIgual(`copia|${a.pasta}|${rodada}`) < 2) {
+  const semVerNaInterface = avisoDaCopia ? args.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && provaPorDe(c.id) !== 'codigo') : []
+  if (semVerNaInterface.length && contarRecusaIgual(`copia|${a.pasta}|${rodada}`) < 2) {
+    const registroDoAmbiente = lerRegistroDoAmbiente(a.pasta)
+    const ids = semVerNaInterface.map((c) => c.id).join(', ')
     return recusa(
-      `${falhadosNaInterface.map((c) => c.id).join(', ')}: antes de reprovar, confira a cópia do banco. ${avisoDaCopia}` +
-        'Se a falha é não ver numa leitura o que foi gravado nesta rodada, refaça a cópia e prove de novo. Se não é esse o caso, ou você já refez a cópia, repita o veredito como está: na segunda vez ele é aceito. Nada foi gravado.'
+      copiaRefeitaDesde(registroDoAmbiente, a.qa?.rodadaAbertaEm)
+        ? `${ids}: antes de reprovar, confira a cópia do banco. Você a refez às ${horaLocal(registroDoAmbiente!.copiaRefeitaEm!)} nesta rodada, e ela só mostra o que estava gravado no sistema de origem ATÉ essa hora. ` +
+            'Se gravou depois dela, ou devolveu o dado original antes dela, a leitura não mostra: grave de novo, chame subir_preview com copia_nova: true e leia. Se a leitura veio depois da gravação e da cópia, repita o veredito como está: na segunda vez ele é aceito. Nada foi gravado.'
+        : `${ids}: antes de reprovar, confira a cópia do banco. Nesta rodada você ainda NÃO refez a cópia. ${avisoDaCopia}` +
+            'Se o motivo é não ver numa leitura o que foi gravado nesta rodada, faça isso e prove de novo. Se não é esse o caso, repita o veredito como está: na segunda vez ele é aceito. Nada foi gravado.'
     )
   }
   // 15/11 (rodada 4 da REIN, item 5): o C6 saiu "nao-testavel-aqui" porque "o Salvar não disparou POST nem mostrou erro". Num critério de tela da
@@ -1251,7 +1262,7 @@ export function tentativasDeSessaoQueFalharam(pastaDaAtividade: string): string[
 
 /** Recusas idênticas do veredito (mesma atividade, rodada e critérios): a 3ª muda de texto. Só em memória. */
 const RECUSAS_IGUAIS = new Map<string, number>()
-function contarRecusaIgual(chave: string): number {
+export function contarRecusaIgual(chave: string): number {
   const n = (RECUSAS_IGUAIS.get(chave) ?? 0) + 1
   RECUSAS_IGUAIS.set(chave, n)
   return n

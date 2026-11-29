@@ -11,7 +11,7 @@
  *      chamada de escrita) ou a declaração do techlead dispensa a recusa.
  */
 import { buildSync } from 'esbuild'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -177,6 +177,15 @@ console.log('\n(2) a QA que dá nao-provado por falta de massa sem criar nada')
   const comCopia = await recusaDe(comProjeto)
   ok('com `copiaDoBanco` no projeto: a recusa diz que o gravado no sistema de origem só aparece na leitura depois de subir_preview com copia_nova: true', /falta de massa/.test(comCopia.texto) && /sistema de origem/.test(comCopia.texto) && /subir_preview com copia_nova: true/.test(comCopia.texto) && /leia de novo/.test(comCopia.texto), comCopia.texto)
   ok('o texto não cita o nome de sistema de projeto (Ctrl-e, teste05)', !/Ctrl-e|teste05/.test(comCopia.texto), comCopia.texto)
+  {
+    let depoisDaMassa
+    try {
+      depoisDaMassa = await QA.entregarVereditoQa(comProjeto, { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: MASSA }, { id: 'C2', resultado: 'nao-provado', porque: 'teto' }] })
+    } catch (e) {
+      depoisDaMassa = { ok: false, texto: String(e.message) }
+    }
+    ok('a recusa de massa já levou o aviso da cópia: o mesmo veredito repetido não ganha a recusa da cópia por cima (uma recusa só)', !/falta de massa/.test(depoisDaMassa.texto ?? '') && !/confira a cópia do banco/.test(depoisDaMassa.texto ?? ''), depoisDaMassa.texto)
+  }
   gravaPreview({ comando: 'x' })
   const semCopia = await recusaDe(comProjeto)
   ok('projeto sem `copiaDoBanco`: a recusa fica como era, sem falar de cópia nova', /falta de massa/.test(semCopia.texto) && !/copia_nova/.test(semCopia.texto) && !/Ctrl-e|teste05/.test(semCopia.texto), semCopia.texto)
@@ -197,6 +206,34 @@ console.log('\n(2) a QA que dá nao-provado por falta de massa sem criar nada')
     ok('projeto com cópia declarada: o "falhou" de tela ou API é recusado uma vez, com o caminho da cópia nova', !primeira.ok && /C1: antes de reprovar, confira a cópia do banco/.test(primeira.texto) && /subir_preview com copia_nova: true/.test(primeira.texto) && /na segunda vez ele é aceito/.test(primeira.texto), primeira.texto)
     const segunda = await entregar(comProjeto)
     ok('...e o mesmo veredito repetido não é mais barrado por essa guarda', !/confira a cópia do banco/.test(segunda.texto ?? ''), segunda.texto)
+    ok('a recusa diz o fato da rodada (a cópia ainda não foi refeita) e a ordem: gravar de novo se já devolveu o original, refazer, ler, devolver', /ainda NÃO refez a cópia/.test(primeira.texto) && /grave \(de novo, se você já devolveu o dado original\)/.test(primeira.texto) && /só depois devolva o original/.test(primeira.texto), primeira.texto)
+    {
+      // 29/11 (rodada de teste 18): a rodada 1 inteira se perdeu com "nao-provado" por não ver o gravado, que passava direto pela guarda.
+      const soSemProva = { veredito: 'reprovado', criterios: [{ id: 'C1', resultado: 'nao-provado', porque: 'gravei pela tela e o card não mostra o texto novo depois de recarregar' }, { id: 'C2', resultado: 'nao-testavel-aqui', porque: 'a interface não mostra este dado' }] }
+      const entregarSemProva = async () => {
+        try {
+          return await QA.entregarVereditoQa(comProjeto, soSemProva)
+        } catch (e) {
+          return { ok: false, texto: String(e.message) }
+        }
+      }
+      QA.esquecerRecusasIguais()
+      const np1 = await entregarSemProva()
+      ok('o "nao-provado" de tela ou API também é recusado uma vez, com o caminho da cópia', !np1.ok && /C1: antes de reprovar, confira a cópia do banco/.test(np1.texto) && /ainda NÃO refez a cópia/.test(np1.texto), np1.texto)
+      const np2 = await entregarSemProva()
+      ok('...e repetido não é mais barrado por essa guarda', !/confira a cópia do banco/.test(np2.texto ?? ''), np2.texto)
+      // A cópia já refeita NESTA rodada: a recusa diz a hora e o que pode ter dado errado (gravou depois, ou devolveu antes), em vez de mandar refazer às cegas.
+      writeFileSync(join(pasta2, 'preview-ativo.json'), JSON.stringify({ url: 'http://127.0.0.1:1/preview/x/', entrada: 'http://127.0.0.1:1/preview/x/', login: 'preview', subidoEm: new Date().toISOString(), estado: 'de-pe', copiaRefeitaEm: new Date().toISOString() }))
+      QA.esquecerRecusasIguais()
+      const jaRefeita = await entregar(comProjeto)
+      ok('com a cópia refeita nesta rodada: a recusa diz a hora dela e os dois enganos (gravou depois, devolveu antes), sem o "ainda NÃO refez"', !jaRefeita.ok && /Você a refez às \d\d:\d\d nesta rodada/.test(jaRefeita.texto) && /devolveu o dado original antes dela/.test(jaRefeita.texto) && !/ainda NÃO refez/.test(jaRefeita.texto) && /na segunda vez ele é aceito/.test(jaRefeita.texto), jaRefeita.texto)
+      // Cópia refeita ANTES da abertura da rodada (o techlead, entre as rodadas): não conta como desta rodada.
+      writeFileSync(join(pasta2, 'preview-ativo.json'), JSON.stringify({ url: 'http://127.0.0.1:1/preview/x/', entrada: 'http://127.0.0.1:1/preview/x/', login: 'preview', subidoEm: new Date().toISOString(), estado: 'de-pe', copiaRefeitaEm: new Date(Date.now() - 3_600_000).toISOString() }))
+      QA.esquecerRecusasIguais()
+      const deAntes = await entregar(comProjeto)
+      ok('cópia refeita antes de a rodada abrir (entre as rodadas) não conta: a recusa diz que nesta rodada ela não foi refeita', !deAntes.ok && /ainda NÃO refez a cópia/.test(deAntes.texto), deAntes.texto)
+      rmSync(join(pasta2, 'preview-ativo.json'), { force: true })
+    }
     gravaPreview({ comando: 'x' })
     QA.esquecerRecusasIguais()
     const semCampo = await entregar(comProjeto)

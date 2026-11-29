@@ -56,6 +56,16 @@ export type RegistroDoAmbiente = {
    * 22 a 27/11). Registro antigo sem o campo segue valendo: quem lê classifica o `motivo`.
    */
   falha?: FalhaDeSubida
+  /**
+   * 29/11 (rodada de teste 18): a hora da última subida que REFEZ a cópia do banco (`copia_nova`). A recusa do veredito da QA diz com ela o fato da rodada: a cópia
+   * ainda não foi refeita, ou foi refeita a tal hora. Nasceu de cinco cópias de ~6 min numa atividade só, quatro delas sem servir à prova.
+   */
+  copiaRefeitaEm?: string
+}
+
+/** A cópia do banco foi refeita depois de `desde` (a abertura da rodada da QA)? Sem um dos dois lados a resposta é não. */
+export function copiaRefeitaDesde(r: RegistroDoAmbiente | null | undefined, desde: string | undefined): boolean {
+  return !!r?.copiaRefeitaEm && !!desde && r.copiaRefeitaEm >= desde
 }
 
 /** O ambiente já esteve de pé nesta atividade? O registro de antes do campo (`de-pe` sem ele) conta como sim. */
@@ -782,6 +792,8 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
 
   async function volta(c: Ciclo<A>): Promise<ResultadoDaSubida> {
     let ultimo: ResultadoDaSubida = { ok: false, motivo: 'não rodou' }
+    // A cópia refeita numa volta que outro pedido atropelou (`denovo`) continua refeita: a hora é gravada na volta que fecha o ciclo.
+    let copiaRefeitaEm: string | undefined
     do {
       const daEntrega = c.entrega
       const daFase = c.daFase
@@ -795,6 +807,7 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
       } catch (err) {
         ultimo = { ok: false, motivo: `erro ao subir o ambiente: ${String(err)}` }
       }
+      if (copiaNova && ultimo.ok) copiaRefeitaEm = agora()
       if (c.fechado) break
       if (c.denovo) {
         // Chegou mais um pedido durante a volta: a foto que acabou de subir já nasceu velha. Fica `reiniciando` e roda de novo.
@@ -817,7 +830,8 @@ export function criarAmbienteDaAtividade<A extends AlvoDoAmbiente>(deps: DepsDoA
           gravarRegistroDoAmbiente(c.alvo.pasta, base(c.alvo), {
             ...registroDePe(ultimo.preview, ultimo.repositorio, t),
             // A foto da entrega é o código que a QA prova; uma fase que mexe no código depois dela a invalida.
-            ...(daEntrega ? { entrega: { em: t, foto: ultimo.preview.refs } } : daFase ? { entrega: undefined } : {})
+            ...(daEntrega ? { entrega: { em: t, foto: ultimo.preview.refs } } : daFase ? { entrega: undefined } : {}),
+            ...(copiaRefeitaEm ? { copiaRefeitaEm } : {})
           })
         } else {
           const queda = motivoDaQueda(ultimo.motivo)

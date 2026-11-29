@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-29 07:29
+QA e techlead, em projeto com cópia do banco: a QA recebe a ordem na entrada (gravar, `subir_preview` com `copia_nova: true`, ler e só então devolver o dado original), e o `nao-provado` de tela ou API também é recusado uma vez, dizendo se a cópia já foi refeita na rodada. Fora da prova da QA, `copia_nova` é recusada uma vez por rodada: entre as rodadas não adianta, só depois de criar massa que a QA precisa ler.
+
 ## 2026-11-29 02:37
 QA e techlead: `subir_preview` com `copia_nova: true` agora tem o teto da primeira subida (12 min), porque refaz a cópia e a restauração do banco; com o teto de 6 min do reinício a subida estourava com o banco ainda montando. Cada cópia nova leva perto de 6 min: grave primeiro tudo o que precisa aparecer e peça UMA cópia nova antes de ler.
 
