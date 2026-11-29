@@ -84,7 +84,7 @@ const MAX_DETALHE_DA_PO = 300
  * CONTRATO COM A WEB: os estados em que a atividade ainda corre (a que pode ser dona do cartão aberto do projeto). É cópia de
  * `ESTADOS_ATIVOS` em `mikoshi-web/compartilhado/tipos.ts`; se um mudar sem o outro, `espera você` e `executando` saem trocados na tela.
  */
-const ESTADOS_ATIVOS = [
+export const ESTADOS_ATIVOS = [
   'recebida',
   'spec',
   'plano',

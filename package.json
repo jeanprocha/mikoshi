@@ -124,6 +124,7 @@
     "test:memoria-do-projeto": "node scripts/testar-memoria-do-projeto.mjs",
     "test:tasks": "node scripts/testar-tasks.mjs",
     "test:po-das-tasks": "node scripts/testar-po-das-tasks.mjs",
+    "test:mcp": "node scripts/testar-mcp.mjs",
     "prova:po-das-tasks": "node scripts/prova-real-da-po.mjs",
     "test:prova-do-chat": "node scripts/testar-prova-do-chat.mjs",
     "prova:chat": "node scripts/prova-real-do-chat.mjs",
