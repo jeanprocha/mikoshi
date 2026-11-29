@@ -760,6 +760,54 @@ await verificar('recortarEventosDaAtividade: log sem aviso cai no ferramenta-ini
   assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(log, 'b-2'))) === JSON.stringify(['registrar_atividade']), 'b-2 não herda nada')
 })
 
+// 28/11/2026 (rodada de teste 16): a cauda da atividade anterior (publicação depois do merge, juiz) levava o começo do recorte para 40 h antes.
+const HORA = 3600
+const caudaDeA = (base) => [
+  ini('pa', 'publicar_no_ambiente', base),
+  res('pa', 'publicar_no_ambiente', base + 5),
+  { event: 'juiz-avaliou', em: em(base + 20) }
+]
+const abrirB = (base) => [
+  { event: 'agente', papel: 'po', motivo: 'inicio', em: em(base) },
+  ini('e0', 'estado_da_atividade', base + 5),
+  res('e0', 'estado_da_atividade', base + 6),
+  atv('b-2', 'spec', base + 10)
+]
+const fechada = (slug, base) => [atv(slug, 'spec', base), ini('f' + slug, 'executar_fase', base + 1), res('f' + slug, 'executar_fase', base + 2), ini('c' + slug, 'concluir_atividade', base + 3), aviso('concluida', slug, base + 4), res('c' + slug, 'concluir_atividade', base + 5)]
+
+await verificar('recortarEventosDaAtividade: B depois da cauda de A e de um vazio de horas começa na abertura de B (agente inicio), sem a cauda', () => {
+  const log = [...fechada('a-1', 0), ...caudaDeA(10), ...abrirB(40 * HORA), ini('t9', 'registrar_atividade', 40 * HORA + 20), res('t9', 'registrar_atividade', 40 * HORA + 21)]
+  const r = recortarEventosDaAtividade(log, 'b-2')
+  assert(r[0].event === 'agente' && r[0].motivo === 'inicio', `o primeiro evento era ${r[0].event}`)
+  assert(!r.some((e) => e.event === 'juiz-avaliou' || String(e.nome ?? '').endsWith('publicar_no_ambiente')), 'a cauda de A não pode entrar')
+  assert(nomesDe(r).includes('estado_da_atividade'), 'a abertura de B (antes do primeiro evento atividade) é dela')
+  const n = numerosDaAtividade(r).texto
+  assert(/tempo corrido: 1 min/.test(n) || /tempo corrido: 0 min/.test(n), `a duração tinha de ser a de B, veio: ${n.match(/tempo corrido: \d+ min/)?.[0]}`)
+})
+
+await verificar('recortarEventosDaAtividade: sem agente inicio, o vazio de 6 h ou mais separa a cauda de A; vazio curto não separa', () => {
+  const semMarca = [...fechada('a-1', 0), ...caudaDeA(10), atv('b-2', 'spec', 40 * HORA), ini('t9', 'registrar_atividade', 40 * HORA + 5)]
+  const r = recortarEventosDaAtividade(semMarca, 'b-2')
+  assert(r[0].event === 'atividade' && r.length === 2, `veio ${r.length} eventos, o primeiro ${r[0].event}`)
+  const curto = [...fechada('a-1', 0), ...caudaDeA(10), atv('b-2', 'spec', 2 * HORA), ini('t9', 'registrar_atividade', 2 * HORA + 5)]
+  assert(recortarEventosDaAtividade(curto, 'b-2').length === 2 + 3, 'vazio de 2 h: a cauda continua vindo (como antes), é a única regra possível sem marca')
+})
+
+await verificar('recortarEventosDaAtividade: B colada em A (segundos) com agente inicio começa nele; sem marca, logo depois do fechamento de A', () => {
+  const colada = [...fechada('a-1', 0), { event: 'agente', papel: 'po', motivo: 'inicio', em: em(8) }, ini('d1', 'observar_projeto', 9), res('d1', 'observar_projeto', 10), atv('b-2', 'spec', 11)]
+  const r = recortarEventosDaAtividade(colada, 'b-2')
+  assert(r[0].event === 'agente' && r.length === 4, `colada: ${r.length} eventos, primeiro ${r[0].event}`)
+  assert(!r.some((e) => e.event === 'ferramenta-resultado' && e.toolUseId === 'ca-1'), 'o resultado do concluir de A fica em A')
+  const semMarca = [...fechada('a-1', 0), ini('d1', 'observar_projeto', 9), res('d1', 'observar_projeto', 10), atv('b-2', 'spec', 11)]
+  assert(JSON.stringify(nomesDe(recortarEventosDaAtividade(semMarca, 'b-2'))) === JSON.stringify(['observar_projeto']), 'sem marca o discovery do meio segue sendo de B')
+})
+
+await verificar('recortarEventosDaAtividade: atividade única no arquivo não perde a abertura (agente inicio antes do primeiro evento atividade)', () => {
+  const log = [...abrirB(0), ini('t9', 'registrar_atividade', 20), res('t9', 'registrar_atividade', 21), ini('cb', 'concluir_atividade', 30), aviso('concluida', 'b-2', 31), res('cb', 'concluir_atividade', 32)]
+  const r = recortarEventosDaAtividade(log, 'b-2')
+  assert(r.length === log.length && r[0].event === 'agente', `única: ${r.length} de ${log.length}`)
+})
+
 await verificar('iniciarJuiz: o resumo que o modelo recebe é só o da atividade julgada (duas atividades no mesmo jsonl)', async () => {
   const { pasta, raiz } = pastaTemporaria('duas-atividades')
   const arquivoSessao = join(raiz, 'sessao-viva.jsonl')

@@ -404,7 +404,24 @@ export function recortarEventosDaAtividade(eventos, slug) {
 
   // Começo: logo depois do último fechamento de OUTRA atividade que antecede o começo desta.
   const anteriores = fins.filter((f) => f.slug !== slug && f.i < inicio)
-  const inicioDoRecorte = anteriores.length ? Math.min(ate(anteriores.at(-1).i, anteriores.at(-1).toolUseId, anteriores.at(-1).slug) + 1, inicio) : 0
+  let inicioDoRecorte = 0
+  if (anteriores.length) {
+    // Depois do fechamento da anterior ainda vem a CAUDA dela (publicação depois do merge, `juiz-avaliou`, documentador de fundo, pulsos).
+    // Caso de 28/11/2026 (rodada de teste 16 da REIN): a atividade durou 123 min e o juiz escreveu "2510 min e 194 chamadas", porque o recorte
+    // começava logo depois do `concluida` da anterior, 40 h antes, e levava a cauda junto. O que é da atividade nova começa no último
+    // `agente` `inicio` (a sessão da PO que a plataforma abre para ela) ou, sem ele, depois do último vazio de 6 h ou mais entre dois
+    // eventos; sem nenhum dos dois (uma colada na outra, sem marca), vale o de antes: logo depois do fechamento.
+    const depoisDoFim = Math.min(ate(anteriores.at(-1).i, anteriores.at(-1).toolUseId, anteriores.at(-1).slug) + 1, inicio)
+    inicioDoRecorte = depoisDoFim
+    const VAZIO_MS = 6 * 3600 * 1000
+    for (let k = inicio; k >= depoisDoFim; k--) {
+      const e = eventos[k]
+      if (e?.event === 'agente' && e.motivo === 'inicio') { inicioDoRecorte = k; break }
+      const ant = Date.parse(eventos[k - 1]?.em)
+      const este = Date.parse(e?.em)
+      if (k > depoisDoFim && Number.isFinite(ant) && Number.isFinite(este) && este - ant >= VAZIO_MS) { inicioDoRecorte = k; break }
+    }
+  }
   return eventos.slice(inicioDoRecorte, fim + 1)
 }
 
