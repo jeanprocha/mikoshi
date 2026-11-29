@@ -228,6 +228,16 @@ export function textoDaCopiaDoBanco(ctx: { pastaDoProjeto?: string }): string {
   return 'ATENÇÃO: o que se grava pelo sistema de origem só aparece nas LEITURAS do ambiente depois de refazer a cópia do banco. Nesta ordem: grave (de novo, se você já devolveu o dado original), chame subir_preview com copia_nova: true, leia de novo e só depois devolva o original; não dê "nao-provado" nem "falhou" por não ver o dado gravado antes disso. '
 }
 
+/**
+ * O relato do critério fala de uma leitura que não trouxe o que foi gravado? São os sintomas vistos na rodada de teste 18 ("o card não mostra o texto novo depois
+ * de recarregar", "o POST devolveu 404"), mais a própria cópia e o sistema de origem citados pela QA. Outro motivo (teto de tentativas, tela que não foi aberta) não entra.
+ */
+const RE_LEITURA_VELHA =
+  /n[ãa]o\s+(?:aparec|mostr|exib|reflet|atualiz|veio|trou[xs])|continu[ao]u?\s+(?:com|mostrando|igual|o mesmo|a mesma)|\b(?:antig[oa]s?|velh[oa]s?|desatualizad[oa]s?)\b|\b404\b|\bc[óo]pias?\b|sistema de origem|recarreg|\brel(?:er|eitura|i\b)/i
+export function relatoDeLeituraVelha(c: { porque?: string; oQueVi?: string; como?: string; esperava?: string }): boolean {
+  return RE_LEITURA_VELHA.test(`${c.porque ?? ''} ${c.oQueVi ?? ''} ${c.como ?? ''} ${c.esperava ?? ''}`)
+}
+
 function provaExiste(pastaDaAtividade: string, prova: string): boolean {
   const pedacos = pedacosDaProva(prova)
   return pedacos.length > 0 && pedacos.every((x) => umaProvaExiste(pastaDaAtividade, x))
@@ -909,7 +919,11 @@ export function entregarVereditoQa(ctx: ContextoDeAgentes, args: EntradaDoVeredi
   // 29/11 (rodada de teste 18): (a) o "nao-provado" pelo mesmo motivo passava direto, e a rodada 1 inteira se perdeu assim; (b) a recusa diz o FATO da rodada — a cópia
   // ainda não foi refeita, ou foi refeita a tal hora — porque o texto genérico foi repetido 6 s depois, sem cópia nenhuma, na rodada 2.
   const avisoDaCopia = textoDaCopiaDoBanco(ctx)
-  const semVerNaInterface = avisoDaCopia ? args.criterios.filter((c) => (c.resultado === 'falhou' || c.resultado === 'nao-provado') && provaPorDe(c.id) !== 'codigo') : []
+  // 29/11 (tarde, atividade de teste complexa): o "nao-provado" entra só quando o relato fala de leitura que não mostra o gravado. Sem isso a guarda mandou conferir a
+  // cópia num critério de impressão, que não tinha relação nenhuma com ela.
+  const semVerNaInterface = avisoDaCopia
+    ? args.criterios.filter((c) => provaPorDe(c.id) !== 'codigo' && (c.resultado === 'falhou' || (c.resultado === 'nao-provado' && relatoDeLeituraVelha(c))))
+    : []
   if (semVerNaInterface.length && contarRecusaIgual(`copia|${a.pasta}|${rodada}`) < 2) {
     const registroDoAmbiente = lerRegistroDoAmbiente(a.pasta)
     const ids = semVerNaInterface.map((c) => c.id).join(', ')

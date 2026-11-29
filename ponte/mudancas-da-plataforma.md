@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-11-29 16:12
+Plano: fase que cita middleware global, `bootstrap/app` ou prefixo de rota declara `atravessa`. Fechamento: "nenhum md5 foi conferido" passa. QA: `nao-provado` só leva a recusa da cópia se o relato fala de leitura que não mostra o gravado. Techlead: `subir_preview` diz a raiz do ambiente, que é a URL da fumaça.
+
 ## 2026-11-29 07:29
 QA e techlead, em projeto com cópia do banco: a QA recebe a ordem na entrada (gravar, `subir_preview` com `copia_nova: true`, ler e só então devolver o dado original), e o `nao-provado` de tela ou API também é recusado uma vez, dizendo se a cópia já foi refeita na rodada. Fora da prova da QA, `copia_nova` é recusada uma vez por rodada: entre as rodadas não adianta, só depois de criar massa que a QA precisa ler.
 

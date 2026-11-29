@@ -1176,7 +1176,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     // 15/11 (rodada 4 da REIN): +144 para a frase da prova de ESCRITA no legado (o envelope inteiro, senão avisa) — regra nova que o plano precisa conhecer.
     // 15/11 (Onda 1-A, 1.6): +93 para a fonte do envelope (chamada que já funciona) e o aviso do kit de provas/ sem fase de dev — regra nova que o plano precisa conhecer.
     // 16/11 (Api por base, A1 e D1): +390 para a prova executada (`sem_prova_executada`) e o `atravessa` com a contagem dos testes antigos e a fase que os migra — duas recusas novas que a Arquiteta precisa conhecer.
-    ACRESCIMO_DEFINIR_FASES: 6548,
+    // 29/11/2026: +176 para dizer ANTES da recusa que a fase que cita middleware global, bootstrap/app ou prefixo de rota declara `atravessa` (o plano foi recusado por isso na primeira tentativa das duas atividades de teste do dia).
+    ACRESCIMO_DEFINIR_FASES: 6724,
     // 16/11 (rodada 8 da REIN, item 2): +164 para a saída da asserção em teste existente (`casos_em_teste_existente`) — regra nova que o techlead precisa conhecer.
     DESCRICAO_JULGAR_FASE: 4745,
     // 15/11 (Onda 1-A, 1.1): +121 para a barreira da fase de ambiente que outra espera — regra nova que o techlead precisa conhecer.

@@ -4621,10 +4621,16 @@ export class AtividadeService {
     if (!a) return { ok: false, mensagem: 'sem atividade ativa' }
     const sufixo = `-teste-${teste.rodada}`
     if (!a.slug.endsWith(sufixo)) {
-      const novoSlug = `${a.slug.replace(/-teste-\d+$/, '')}${sufixo}`
+      // 29/11/2026: o nome ocupado NÃO recusa mais a marca; ganha um número antes do sufixo (`-2-teste-N`), como `novoSlug` faz. Uma rodada cancelada cedo não
+      // escreve a régua, então a rodada seguinte da mesma referência (ou de outra, com o mesmo título) recebia o MESMO número e o mesmo nome: a marca falhava e a
+      // atividade seguia como atividade de verdade, com os cartões indo ao Jean no lugar do dublê. O sufixo `-teste-N` continua no fim, que é o que a régua lê.
+      const base = a.slug.replace(/-teste-\d+$/, '')
+      const ocupado = (s: string): boolean => existsSync(join(this.raizAtividades, s)) || existsSync(join(this.raizBacklog, s))
+      let novoSlug = `${base}${sufixo}`
+      for (let n = 2; n <= 99 && ocupado(novoSlug); n++) novoSlug = `${base}-${n}${sufixo}`
       const novaPasta = join(this.raizAtividades, novoSlug)
-      if (existsSync(novaPasta) || existsSync(join(this.raizBacklog, novoSlug))) {
-        return { ok: false, mensagem: `já existe uma atividade com o slug "${novoSlug}" — a rodada ${teste.rodada} da referência "${teste.referencia}" já foi aberta neste projeto` }
+      if (ocupado(novoSlug)) {
+        return { ok: false, mensagem: `não achei um nome livre para a rodada ${teste.rodada} da referência "${teste.referencia}" (de "${base}${sufixo}" a "${novoSlug}" já existem)` }
       }
       this.marcarNoSession(a, false)
       try {

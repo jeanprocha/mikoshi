@@ -699,7 +699,10 @@ const AFIRMA_CONFERENCIA = new RegExp(
   `\\b(?:conferi(?:d[oa]s?|mos)?|confirmad[oa]s?|validad[oa]s?|verificad[oa]s?|bate(?:u|m|ndo)?)\\b[^.;\\n]{0,80}\\b${TERMO_DE_IMPRESSAO}\\b|\\b${TERMO_DE_IMPRESSAO}\\b[^.;\\n]{0,80}\\b(?:conferi(?:d[oa]s?|mos)?|confirmad[oa]s?|validad[oa]s?|verificad[oa]s?|bate(?:u|m|ndo)?|igua(?:l|is))\\b`,
   'i'
 )
-const NEGA_CONFERENCIA = /n[ãa]o\s+(?:foi\s+|foram\s+|est[áa]\s+|ficou\s+)?(?:conferid|confirmad|validad|verificad|bate)|sem\s+(?:conferir|confirmar|validar|conferência)|n[ãa]o\s+conferi|n[ãa]o\s+bate/i
+// 29/11/2026: "nenhum md5 foi conferido" (a Arquiteta dizendo que NÃO houve publicação) era lido como afirmação e recusava a conclusão: a negação por
+// "nenhum/nenhuma/nada/nem" entra na lista, na mesma frase da conferência.
+const NEGA_CONFERENCIA =
+  /n[ãa]o\s+(?:foi\s+|foram\s+|est[áa]\s+|ficou\s+)?(?:conferid|confirmad|validad|verificad|bate)|sem\s+(?:conferir|confirmar|validar|conferência)|n[ãa]o\s+conferi|n[ãa]o\s+bate|\b(?:nenhuma?|nada|nem)\b[^.:;!?\n]{0,40}?(?:conferid|confirmad|validad|verificad)/i
 
 /** O trecho que afirma a conferência (sem a negação por perto), ou `null`. */
 export function afirmacaoDeConferenciaDeImpressao(texto: string): string | null {

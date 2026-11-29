@@ -7327,11 +7327,15 @@ export async function subirPreviewParaAArquiteta(opts: OpcoesArquiteta, a: Ativi
   // `url` é a raiz do preview, `entrada` a URL de demonstração completa, e o login `preview` ("abrir <entrada>; esperar 'Início'") passa a
   // existir na ficha DA ATIVIDADE para testar_na_tela/ver_tela. Rastro, não condição: falhar aqui não derruba o preview.
   // 15/11: quem grava agora é o ciclo (`ambienteDaAtividade.ts`), com o estado `de-pe` e a foto das árvores.
-  const previewAtivo = lerRegistroDoAmbiente(a.pasta) ? { entrada: r.preview.url } : null
+  const registroDaSubida = lerRegistroDoAmbiente(a.pasta)
+  const previewAtivo = registroDaSubida ? { entrada: r.preview.url } : null
+  // 29/11 (atividades de teste média e complexa): depois desta subida o techlead usou a "URL:" abaixo (a entrada) na fumaça de entregar_para_qa, e ela responde 302:
+  // a entrega foi recusada nas duas atividades. A raiz, que responde 200, vai dita aqui com o uso dela.
+  const linhaDaRaiz = registroDaSubida?.url && registroDaSubida.url !== r.preview.url ? `Raiz do ambiente (é a URL da fumaça de entregar_para_qa; a entrada responde 302): ${registroDaSubida.url}\n` : ''
   return {
     ok: true,
     texto:
-      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}${opcoes.copiaNova ? '; a CÓPIA DO BANCO foi refeita nesta subida (o que se gravou no sistema de origem até agora já aparece nas leituras do ambiente; leia e prove ANTES de devolver o dado original, porque o que for gravado daqui em diante só aparece com outra cópia; as subidas seguintes voltam a reaproveitar esta)' : ''}\nURL: ${r.preview.url}\n` +
+      `Preview: de pé${r.reiniciado ? ' (reiniciado sobre o código atual)' : ''}${opcoes.copiaNova ? '; a CÓPIA DO BANCO foi refeita nesta subida (o que se gravou no sistema de origem até agora já aparece nas leituras do ambiente; leia e prove ANTES de devolver o dado original, porque o que for gravado daqui em diante só aparece com outra cópia; as subidas seguintes voltam a reaproveitar esta)' : ''}\nURL: ${r.preview.url}\n${linhaDaRaiz}` +
       (previewAtivo
         ? `Entrada de demonstração: ${previewAtivo.entrada}\nLOGIN DO PREVIEW: a ficha desta atividade ganhou o login "${LOGIN_DO_PREVIEW}" (abre a entrada acima e espera "${TEXTO_DE_ENTRADA_DO_PREVIEW}"; sem usuário nem senha). Numa URL do preview ele é o padrão de testar_na_tela/ver_tela, e o login da ficha hospedada é recusado lá — o preview não é o sistema de teste. Registrado em ${ARQUIVO_PREVIEW_ATIVO}.\n\n`
         : '\n') +
@@ -7819,15 +7823,29 @@ export const MENSAGEM_SEM_MERGE_NO_TESTE =
 
 /**
  * G30 §3: a marca de teste entra na atividade logo depois de `iniciar`/`assumir`, quando a sessão nasceu com `opts.teste`.
- * Devolve o bloco para a resposta da ferramenta (vazio fora do modo teste). Falha aqui NÃO desfaz a abertura: a atividade
- * segue aberta, sem a marca, e o aviso diz por quê — a ponte, sem a marca no disco, conduz como atividade de verdade.
+ * Devolve o bloco para a resposta da ferramenta (vazio fora do modo teste), ou o motivo da falha.
+ *
+ * 29/11/2026: a falha NÃO deixa mais a atividade seguir "como atividade de verdade". Era o que acontecia, e o aviso ia só no texto de uma resposta de ferramenta
+ * que o registro corta em 300 caracteres (e que, na abertura feita pela plataforma, nenhum modelo lê): uma rodada de teste abriu atividade de verdade na REIN,
+ * com os cartões a caminho do Jean. Quem pediu uma rodada de teste nunca pediu uma atividade de verdade; quem chama decide como desfazer.
  */
-function blocoDaMarcaDeTeste(opts: OpcoesArquiteta, atividades: AtividadeService): string {
-  if (!opts.teste) return ''
+export function marcaDeTesteNaAbertura(opts: Pick<OpcoesArquiteta, 'teste'>, atividades: Pick<AtividadeService, 'marcarTeste'>): { ok: true; bloco: string } | { ok: false; motivo: string } {
+  if (!opts.teste) return { ok: true, bloco: '' }
   const m = atividades.marcarTeste(opts.teste)
   return m.ok
-    ? `\n\nMODO TESTE (G30): ${m.mensagem}. Conduza como numa atividade de verdade; quem responde os cartões é o dublê do Jean.`
-    : `\n\n⚠ MODO TESTE (G30): não consegui marcar a rodada de teste na atividade — ${m.mensagem}. A atividade segue como atividade de verdade (com o Jean nos cartões).`
+    ? { ok: true, bloco: `\n\nMODO TESTE (G30): ${m.mensagem}. Conduza como numa atividade de verdade; quem responde os cartões é o dublê do Jean.` }
+    : { ok: false, motivo: m.mensagem }
+}
+
+/** O texto da recusa quando a marca de teste não entrou: diz o que foi desfeito e manda parar. Puro, para o teste. */
+export function textoDaRodadaDeTesteNaoAberta(motivo: string, desfeita: { ok: boolean; mensagem?: string } | null): string {
+  const oQueFicou =
+    desfeita === null
+      ? 'A atividade assumida ficou aberta SEM a marca de teste: não a conduza, porque sem a marca os cartões vão ao Jean.'
+      : desfeita.ok
+        ? 'A abertura foi desfeita: a atividade foi cancelada e arquivada.'
+        : `E não consegui desfazer a abertura (${String(desfeita.mensagem ?? '').slice(0, 200)}): a atividade ficou aberta SEM a marca de teste, e sem a marca os cartões vão ao Jean.`
+  return `RODADA DE TESTE NÃO ABERTA: não consegui marcar a atividade como rodada de teste (${motivo}). ${oQueFicou} Numa sessão de teste nada segue como atividade de verdade: encerre o turno, sem abrir outra.`
 }
 
 /** Um ambiente de teste que volta para a base depois do merge (repositório de outra equipe, merge pela plataforma). */
@@ -11643,7 +11661,14 @@ export function criarFerramentasArquiteta(
           }
           // G30 §3: a sessão nasceu como rodada de teste (o `pedido.json` trouxe `teste`) — a marca vai para a atividade AGORA, na
           // abertura, e o slug ganha `-teste-N`. É a ponte quem lê a marca do disco depois (dublê, instantâneos, fim sem merge).
-          mensagem += blocoDaMarcaDeTeste(opts, atividades)
+          const marca = marcaDeTesteNaAbertura(opts, atividades)
+          if (!marca.ok) {
+            // 29/11: sem a marca, desfaz o que acabou de abrir (nada rodou ainda: nem branch, nem ambiente, nem SPEC).
+            const desfeita = atividades.cancelar(`rodada de teste que não pôde ser marcada (${marca.motivo.slice(0, 200)}): abertura desfeita para não seguir como atividade de verdade`)
+            opts.emitir({ event: 'modo-teste-sem-marca', onde: 'iniciar_atividade', motivo: marca.motivo.slice(0, 300), desfeita: desfeita.ok })
+            return erro(textoDaRodadaDeTesteNaoAberta(marca.motivo, desfeita))
+          }
+          mensagem += marca.bloco
           mensagem += gateUnico({ tipo: tipo as (typeof TIPOS_ATIVIDADE)[number], porte: porte as (typeof PORTES_ATIVIDADE)[number] })
             ? `\n\nTipo ${tipo}, porte ${porte}: SPEC e plano vão num ok só (definir_fases com spec_trivial: true e aprovar_plano). Fase de teste no fim, no tamanho do tipo.`
             : `\n\nTipo ${tipo}, porte ${porte}: fluxo completo — aprovar_spec, depois definir_fases (com escopo_de_teste) e aprovar_plano.`
@@ -12315,7 +12340,13 @@ export function criarFerramentasArquiteta(
           if (r.ok) atividades.definirPerfil(tipo as (typeof TIPOS_ATIVIDADE)[number], porte as (typeof PORTES_ATIVIDADE)[number])
           if (r.ok) atividades.gravarPartirDe(partirDe.mapa)
           // G30 §3: mesma marca de `iniciar_atividade` — a registrada assumida numa rodada de teste também vira `-teste-N`.
-          const marcaDeTeste = r.ok ? blocoDaMarcaDeTeste(opts, atividades) : ''
+          const marcaDaAssumida = r.ok ? marcaDeTesteNaAbertura(opts, atividades) : null
+          if (marcaDaAssumida && !marcaDaAssumida.ok) {
+            // 29/11: a assumida é uma pendência registrada de verdade, então não se cancela aqui; a ferramenta recusa e manda parar.
+            opts.emitir({ event: 'modo-teste-sem-marca', onde: 'assumir_atividade', motivo: marcaDaAssumida.motivo.slice(0, 300), desfeita: false })
+            return erro(textoDaRodadaDeTesteNaoAberta(marcaDaAssumida.motivo, null))
+          }
+          const marcaDeTeste = marcaDaAssumida?.ok ? marcaDaAssumida.bloco : ''
           // Mesma regra de iniciar_atividade: o discovery de uma atividade assumida também lê clones em dia.
           const assumida = r.ok ? atividades.obterAtiva() ?? undefined : undefined
           const clones = r.ok ? blocoDosClonesAtualizados(opts, assumida) : ''
