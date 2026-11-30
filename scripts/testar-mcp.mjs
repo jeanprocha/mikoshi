@@ -1136,10 +1136,22 @@ function conversar(arquivo, linhas, ambiente = {}) {
       anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 7,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
+  // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
+  ok(
+    'stdio: só as duas que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    j(
+      anunciadas
+        .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
+        .map((t) => t.name)
+    ) === j(['responder_po', 'comentar_task']) &&
+      anunciadas.filter((t) => '_meta' in t).length === 2,
+    j(anunciadas.map((t) => [t.name, t._meta]))
+  )
   ok(
     'stdio: as instruções trazem as regras de leitura e as de quem grava',
     msgs[0]?.result?.instructions.includes('ÍNDICE') &&
-      msgs[0].result.instructions.includes('cartão de permissão'),
+      msgs[0].result.instructions.includes('cartão de permissão') &&
+      msgs[0].result.instructions.includes('escreva antes o texto exato'),
     msgs[0]?.result?.instructions
   )
 
@@ -1216,6 +1228,18 @@ function conversar(arquivo, linhas, ambiente = {}) {
       ) &&
       lista.result.tools.length === 9,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
+  )
+  // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
+  // obriga o cartão, em qualquer modo, é esta marca: sem ela a gravação em nome do Jean pode passar sem ele ver.
+  ok(
+    'quem grava obriga o cartão de permissão do cliente em qualquer modo; quem só lê não leva a marca',
+    lista.result.tools.every(
+      (t) =>
+        (t._meta?.['anthropic/requiresUserInteraction'] === true) ===
+          (t.annotations.readOnlyHint === false) &&
+        '_meta' in t === (t.annotations.readOnlyHint === false)
+    ),
+    j(lista.result.tools.map((t) => [t.name, t._meta]))
   )
   ok(
     'a descrição de quem grava começa dizendo que GRAVA',

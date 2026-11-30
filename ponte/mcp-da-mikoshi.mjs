@@ -117,7 +117,14 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
                 idempotentHint: false,
                 openWorldHint: false
               }
-            : { readOnlyHint: true, openWorldHint: false }
+            : { readOnlyHint: true, openWorldHint: false },
+          // A anotação acima não segura nada: no modo `auto` do Claude Code (o padrão das sessões do controle
+          // remoto) a chamada de ferramenta MCP vai a um classificador, que aprova sem perguntar. Esta marca é
+          // a que obriga o cartão de permissão a cada chamada, em qualquer modo, sem "não perguntar de novo" e
+          // por cima de regra de permissão; onde ninguém pode responder, a chamada é negada. O cartão é o ok
+          // do Jean para gravar em nome dele, então quem grava não pode depender do modo da sessão. Tem de
+          // ser o booleano `true`: outro valor o cliente ignora.
+          ...(f.grava ? { _meta: { 'anthropic/requiresUserInteraction': true } } : {})
         }))
       })
     }

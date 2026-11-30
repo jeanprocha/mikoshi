@@ -33,7 +33,10 @@ const MAX_TEXTO = 2000
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
-  'As ferramentas responder_po e comentar_task GRAVAM na plataforma. O Jean vê o texto exato no cartão de permissão antes de cada gravação: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'As ferramentas responder_po e comentar_task GRAVAM na plataforma, e o cliente pede o ok do Jean num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
+  // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
+  'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
   'Só grave como do Jean o que ele disse nesta conversa, nas palavras dele. Uma nota sua (análise, achado) vai com autor "chat". Nunca responda à PO por ele nem complete o que ele não disse: pergunte.',
   'Antes de responder à PO, leia a task (ver_task) e confira com o Jean a resposta de cada pergunta.'
 ].join('\n')
