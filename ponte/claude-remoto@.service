@@ -1,0 +1,35 @@
+# O servidor de controle remoto do Claude Code na pasta de um projeto: é por ele que o Jean abre, do aplicativo, do
+# navegador e do celular, as sessões de trabalho que moram na VPS (decisão de 29/11/2026: ele conversa só com o
+# Claude Code; a Mikoshi é motor e painel). As sessões que nascem daqui carregam o MCP da Mikoshi registrado para a
+# pasta (`claude mcp add -s local mikoshi -- node ~/mikoshi-ponte/mcp-da-mikoshi.mjs`, rodado dentro dela).
+#
+# Este arquivo é a referência; o implantador da ponte NÃO o copia. Instalar, na VPS:
+#   cp ponte/claude-remoto@.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now claude-remoto@<apelido>.service      # a pasta é ~/projetos/<apelido>
+# Antes da primeira vez o dono precisa, num terminal de verdade e uma vez só por pasta:
+#   cd ~/projetos/<apelido> && claude                  # aceitar a confiança da pasta
+#   cd ~/projetos/<apelido> && claude remote-control   # responder "y" a "Enable Remote Control?" e parar com Ctrl+C
+# Os dois são consentimentos dele: sem terminal o primeiro sai com erro e o segundo encerra com código 0.
+# Uma pasta aceita UM servidor por máquina (o segundo recebe 409).
+[Unit]
+Description=Claude Code — controle remoto na pasta do projeto %i (sessões pelo aplicativo, navegador e celular)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/jean/projetos/%i
+# Pelo bash de login: as sessões que nascem daqui precisam do mesmo PATH de um terminal (node, git, php, docker).
+ExecStart=/bin/bash -lc 'exec claude remote-control --name "%i na VPS"'
+# A tela de estado é redesenhada a cada segundo e, sem terminal, vira umas 430 linhas por minuto no diário,
+# o que empurraria para fora o registro da Mikoshi. Os erros saem pelo stderr (medido com o 409), e esse fica.
+# O custo: "Connected" e a contagem de sessões não aparecem no diário; o estado se vê pelo celular.
+StandardOutput=null
+StandardError=journal
+# Sem a confiança da pasta aceita o comando sai com erro na hora; o intervalo evita um laço apertado.
+Restart=on-failure
+RestartSec=30
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

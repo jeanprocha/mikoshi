@@ -6,8 +6,9 @@
 // painel. Sem esta porta a sessão dele teria de adivinhar onde a plataforma guarda as coisas e ler arquivo
 // por arquivo, e cada sessão adivinharia de um jeito.
 //
-// Nesta versão é SÓ LEITURA, de propósito: nenhuma ferramenta daqui grava, abre atividade ou responde
-// cartão. O que age vem depois, uma ferramenta por vez, e responder cartão só com as palavras do Jean.
+// As ferramentas de leitura estão em mcp-leitura.mjs e as que gravam, em mcp-escrita.mjs: separadas para a
+// regra "nada aqui grava" de um arquivo não depender de quem lê o outro. O que grava entra uma ferramenta
+// por vez; abrir atividade e responder cartão ainda não existem aqui.
 //
 // É stdio puro escrito à mão (JSON-RPC por linha), sem o pacote do MCP: os .mjs soltos da ponte só importam
 // vizinhos, o Node e o SDK, e o pacote só existe aqui como dependência indireta do SDK (some num upgrade).
@@ -107,8 +108,16 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
           name: f.name,
           description: f.description,
           inputSchema: f.inputSchema,
-          // Diz ao cliente que a chamada não muda nada e não sai da máquina. O cliente decide o que faz com isso.
-          annotations: { readOnlyHint: true, openWorldHint: false }
+          // Diz ao cliente se a chamada muda alguma coisa (`grava` na definição) e que não sai da máquina. O
+          // cliente decide o que faz com isso; a ferramenta que grava nunca se anuncia como leitura.
+          annotations: f.grava
+            ? {
+                readOnlyHint: false,
+                destructiveHint: false,
+                idempotentHint: false,
+                openWorldHint: false
+              }
+            : { readOnlyHint: true, openWorldHint: false }
         }))
       })
     }
@@ -170,10 +179,13 @@ try {
 }
 if (rodandoDireto) {
   const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
+  const { ferramentasDeEscrita, INSTRUCOES_DA_ESCRITA } = await import('./mcp-escrita.mjs')
   // A casa é onde moram `tasks/`, `atividades/`, `backlog/` e `mikoshi-ponte/`; MIKOSHI_HOME existe para a suíte e
   // para provar contra uma cópia. Nada além do protocolo pode sair no stdout; aviso e erro vão para o stderr.
   const casa = process.env.MIKOSHI_HOME || process.env.HOME
   await servirPorStdio(
-    criarServidor(ferramentasDeLeitura({ casa }), { instrucoes: INSTRUCOES_DO_SERVIDOR })
+    criarServidor([...ferramentasDeLeitura({ casa }), ...ferramentasDeEscrita({ casa })], {
+      instrucoes: `${INSTRUCOES_DO_SERVIDOR}\n${INSTRUCOES_DA_ESCRITA}`
+    })
   )
 }

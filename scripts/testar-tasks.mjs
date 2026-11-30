@@ -251,7 +251,44 @@ console.log('\n2) Limites de campo (recusa com o nome do campo, nunca corta)')
     'comentário de autor desconhecido é recusado',
     !T.comentar({ ...c.base, id: t.id, de: 'fulano', texto: 'oi' }).ok
   )
+  ok(
+    'comentário com `via` fora do formato é recusado',
+    /via/.test(
+      T.comentar({ ...c.base, id: t.id, de: 'jean', texto: 'oi', via: 'Claude Code' }).erro ?? ''
+    ) &&
+      !T.comentar({ ...c.base, id: t.id, de: 'jean', texto: 'oi', via: '' }).ok &&
+      !T.comentar({ ...c.base, id: t.id, de: 'jean', texto: 'oi', via: 7 }).ok
+  )
   ok('a task não mudou com as recusas', tk(c, t.id).status === 'nova' && !tk(c, t.id).perguntas)
+
+  // 29/11: a marca de por onde o comentário chegou (o MCP do Claude Code grava em nome do Jean com `via: claude-code`).
+  const eventosDe = (id) =>
+    ler(join(c.tasks, id, 'eventos.jsonl'))
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+  T.comentar({
+    ...c.base,
+    id: t.id,
+    de: 'jean',
+    texto: 'pela conversa',
+    via: 'claude-code',
+    agora: dia(12)
+  })
+  T.comentar({ ...c.base, id: t.id, de: 'jean', texto: 'pela tela', agora: dia(12) })
+  const [pelaConversa, pelaTela] = eventosDe(t.id).filter((e) => e.tipo === 'comentario')
+  ok(
+    'comentário com `via`: o evento guarda a marca, e o autor continua sendo o de sempre',
+    pelaConversa.via === 'claude-code' &&
+      pelaConversa.por === 'jean' &&
+      pelaConversa.texto === 'pela conversa',
+    j(pelaConversa)
+  )
+  ok(
+    'comentário sem `via`: o evento sai como antes, sem o campo',
+    !('via' in pelaTela) && pelaTela.por === 'jean',
+    j(pelaTela)
+  )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

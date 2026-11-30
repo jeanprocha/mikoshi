@@ -652,15 +652,28 @@ function alterar({ home, apelido, id, esperaMs, agora }, mudar) {
   )
 }
 
+/**
+ * `via` (opcional) diz por ONDE o comentário chegou quando não foi pela tela: `claude-code` é a sessão do Claude Code do dono, pelo MCP
+ * (29/11). O autor continua sendo `de`; a marca existe para dar para auditar depois o que foi gravado em nome do Jean por uma conversa e
+ * o que ele escreveu na web. Quem lê `por` (a PO, a tela) não precisa saber dela.
+ */
+const VIA_RE = /^[a-z][a-z0-9-]{0,29}$/
+
 export function comentar(args) {
   return seguro(() => {
-    const { texto, de } = args
+    const { texto, de, via } = args
     if (!AUTORES_DE_COMENTARIO.includes(de))
       return falha(`de: tem de ser um de ${AUTORES_DE_COMENTARIO.join(', ')}`)
     if (!ehTexto(texto) || !texto.trim()) return falha('texto: não pode ficar vazio')
     if (texto.length > MAX_COMENTARIO)
       return falha(`texto: passa do limite de ${MAX_COMENTARIO} caracteres (tem ${texto.length})`)
-    return alterar(args, () => ({ evento: { tipo: 'comentario', dados: { por: de, texto } } }))
+    if (via !== undefined && (!ehTexto(via) || !VIA_RE.test(via)))
+      return falha(
+        'via: um nome curto em minúsculas, com letras, números e hífen (ex.: claude-code)'
+      )
+    return alterar(args, () => ({
+      evento: { tipo: 'comentario', dados: { por: de, texto, ...(via ? { via } : {}) } }
+    }))
   })
 }
 

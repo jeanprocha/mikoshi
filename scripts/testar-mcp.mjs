@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * Teste do SERVIDOR MCP DA MIKOSHI (`ponte/mcp-da-mikoshi.mjs`, o protocolo, e `ponte/mcp-leitura.mjs`, as ferramentas de leitura):
+ * Teste do SERVIDOR MCP DA MIKOSHI (`ponte/mcp-da-mikoshi.mjs`, o protocolo; `ponte/mcp-leitura.mjs`, as ferramentas de leitura; e
+ * `ponte/mcp-escrita.mjs`, as que gravam em nome do Jean):
  * o que o Claude Code do Jean enxerga da plataforma. Confere o protocolo (inicialização, lista, chamada, erros), cada ferramenta
  * contra uma casa de mentira, que nenhuma chamada grava, que nenhum nome vira caminho para fora, e o stdio de verdade num processo filho.
  * As tasks nascem pelo `ponte/tasks.mjs` DE VERDADE; sem rede e sem modelo.
@@ -25,6 +26,8 @@ import { pathToFileURL } from 'node:url'
 const ARQUIVO_DO_SERVIDOR = resolve('ponte/mcp-da-mikoshi.mjs')
 const M = await import(pathToFileURL(ARQUIVO_DO_SERVIDOR).href)
 const L = await import(pathToFileURL(resolve('ponte/mcp-leitura.mjs')).href)
+const E = await import(pathToFileURL(resolve('ponte/mcp-escrita.mjs')).href)
+const { pastaDaMemoria } = await import(pathToFileURL(resolve('ponte/memoria-do-projeto.mjs')).href)
 const T = await import(pathToFileURL(resolve('ponte/tasks.mjs')).href)
 
 let falhas = 0
@@ -60,6 +63,9 @@ writeFileSync(
     { apelido: 'Nome Invalido', pasta: '/x' }
   ])
 )
+
+const MEMORIA = pastaDaMemoria(casa, '/proj/rein')
+mkdirSync(MEMORIA, { recursive: true })
 
 const VIVA = 'rein-2026-11-29-condicao-de-pagamento-na-os'
 const REGISTRADA = 'rein-2026-11-25-documento-usado-ainda-resolve'
@@ -1121,6 +1127,22 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(msgs[4]).slice(0, 300)
   )
 
+  const anunciadas = msgs[1]?.result?.tools ?? []
+  ok(
+    'stdio: o arquivo de verdade anuncia as sete de leitura e as duas que gravam, cada uma com a marca certa',
+    anunciadas.length === 9 &&
+      j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
+        j(['responder_po', 'comentar_task']) &&
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 7,
+    j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
+  )
+  ok(
+    'stdio: as instruções trazem as regras de leitura e as de quem grava',
+    msgs[0]?.result?.instructions.includes('ÍNDICE') &&
+      msgs[0].result.instructions.includes('cartão de permissão'),
+    msgs[0]?.result?.instructions
+  )
+
   // Chamado por um link (é como um cliente pode ter guardado o caminho): tem de servir igual.
   const link = join(raiz, 'link-para-o-servidor.mjs')
   symlinkSync(ARQUIVO_DO_SERVIDOR, link)
@@ -1145,6 +1167,349 @@ function conversar(arquivo, linhas, ambiente = {}) {
     'importar os dois arquivos não serve, não imprime e sai com 0',
     imp.status === 0 && String(imp.stdout) === '' && String(imp.stderr) === '',
     `status ${imp.status} out ${imp.stdout} err ${imp.stderr}`
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 7. As ferramentas que gravam (decisão do Jean, 29/11: em nome dele, com o cartão de permissão do cliente)
+// ---------------------------------------------------------------------------------------------------------------------
+
+{
+  const completo = M.criarServidor(
+    [...L.ferramentasDeLeitura({ casa }), ...E.ferramentasDeEscrita({ casa })],
+    {
+      instrucoes: `${L.INSTRUCOES_DO_SERVIDOR}\n${E.INSTRUCOES_DA_ESCRITA}`
+    }
+  )
+  let n = 1000
+  async function gravar(name, args) {
+    const r = await completo.atender({
+      jsonrpc: '2.0',
+      id: ++n,
+      method: 'tools/call',
+      params: { name, arguments: args }
+    })
+    const texto = r.result?.content?.[0]?.text
+    let dados = null
+    try {
+      dados = JSON.parse(texto)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { texto, dados, erro: r.result?.isError === true }
+  }
+  const eventos = (id) =>
+    readFileSync(join(casa, 'tasks', 'rein', id, 'eventos.jsonl'), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l))
+  const comentarios = (id) => eventos(id).filter((e) => e.tipo === 'comentario')
+  const task = (id) => lerJ(join(casa, 'tasks', 'rein', id, 'task.json'))
+
+  const lista = await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+  const quemGrava = lista.result.tools.filter((t) => t.annotations.readOnlyHint === false)
+  ok(
+    'só responder_po e comentar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
+    j(quemGrava.map((t) => t.name)) === j(['responder_po', 'comentar_task']) &&
+      quemGrava.every(
+        (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
+      ) &&
+      lista.result.tools.length === 9,
+    j(lista.result.tools.map((t) => [t.name, t.annotations]))
+  )
+  ok(
+    'a descrição de quem grava começa dizendo que GRAVA',
+    quemGrava.every((t) => t.description.startsWith('GRAVA')),
+    j(quemGrava.map((t) => t.description.slice(0, 30)))
+  )
+
+  const antesDeGravar = retrato(casa)
+
+  // --- recusas: nada disto pode gravar ---
+  const recusas = [
+    [
+      'responder_po numa task nova',
+      'responder_po',
+      { projeto: 'rein', id: NOVA, resposta: 'sim' },
+      'o status dela é "nova"'
+    ],
+    [
+      'responder_po numa task em erro',
+      'responder_po',
+      { projeto: 'rein', id: EM_ERRO, resposta: 'sim' },
+      'o status dela é "erro"'
+    ],
+    [
+      'responder_po numa task finalizada',
+      'responder_po',
+      { projeto: 'rein', id: COM_SPEC, resposta: 'sim' },
+      'não está esperando resposta à PO'
+    ],
+    [
+      'responder_po quando o "espera você" é um cartão da atividade',
+      'responder_po',
+      { projeto: 'rein', id: EXECUTANDO, resposta: 'aprovo' },
+      `atividade ${VIVA} correndo`
+    ],
+    [
+      'responder_po em task que não existe',
+      'responder_po',
+      { projeto: 'rein', id: 'T999', resposta: 'sim' },
+      'não existe'
+    ],
+    [
+      'responder_po com id que tenta sair da pasta',
+      'responder_po',
+      { projeto: 'rein', id: '../../x', resposta: 'sim' },
+      'id de task inválido'
+    ],
+    [
+      'responder_po em projeto desconhecido',
+      'responder_po',
+      { projeto: 'naoexiste', id: COM_PERGUNTAS, resposta: 'sim' },
+      'projeto desconhecido'
+    ],
+    [
+      'responder_po com resposta vazia',
+      'responder_po',
+      { projeto: 'rein', id: COM_PERGUNTAS, resposta: '   ' },
+      'não pode ficar vazio'
+    ],
+    [
+      'responder_po com resposta de 2001 caracteres',
+      'responder_po',
+      { projeto: 'rein', id: COM_PERGUNTAS, resposta: 'r'.repeat(2001) },
+      'passa do limite de 2000'
+    ],
+    [
+      'responder_po sem a resposta',
+      'responder_po',
+      { projeto: 'rein', id: COM_PERGUNTAS },
+      'falta: resposta'
+    ],
+    [
+      'responder_po com argumento chutado',
+      'responder_po',
+      { projeto: 'rein', id: COM_PERGUNTAS, texto: 'sim' },
+      'argumento desconhecido: texto'
+    ],
+    [
+      'comentar_task com texto vazio',
+      'comentar_task',
+      { projeto: 'rein', id: NOVA, texto: '' },
+      'não pode ficar vazio'
+    ],
+    [
+      'comentar_task se passando pela PO',
+      'comentar_task',
+      { projeto: 'rein', id: NOVA, texto: 'oi', autor: 'po' },
+      'autor inválido'
+    ],
+    [
+      'comentar_task se passando pela Arquiteta',
+      'comentar_task',
+      { projeto: 'rein', id: NOVA, texto: 'oi', autor: 'arquiteta' },
+      'autor inválido'
+    ],
+    [
+      'comentar_task em task que não existe',
+      'comentar_task',
+      { projeto: 'rein', id: 'P999', texto: 'oi' },
+      'não existe'
+    ]
+  ]
+  for (const [nome, ferramenta, args, trecho] of recusas) {
+    const r = await gravar(ferramenta, args)
+    ok(`${nome}: recusa dizendo o porquê`, r.erro && r.texto.includes(trecho), r.texto)
+  }
+  ok('nenhuma recusa gravou: a casa está idêntica', j(retrato(casa)) === j(antesDeGravar))
+
+  // --- responder_po ---
+  const RESPOSTA =
+    'Ordene pela data, a mais nova primeiro.\nArquivadas só a pedido — foi o que combinamos.'
+  const r = await gravar('responder_po', {
+    projeto: 'rein',
+    id: COM_PERGUNTAS,
+    resposta: `  ${RESPOSTA}\n`
+  })
+  ok(
+    'responder_po: grava e diz o que gravou, em nome de quem e por onde',
+    !r.erro &&
+      r.dados?.gravado === true &&
+      r.dados.autor === 'jean' &&
+      r.dados.via === 'claude-code' &&
+      r.dados.resposta === RESPOSTA &&
+      r.dados.status === 'nova',
+    r.texto
+  )
+  const ultimo = comentarios(COM_PERGUNTAS).at(-1)
+  ok(
+    'responder_po: o comentário fica como do Jean, com a marca do Claude Code e o texto exato (acentos e quebra de linha)',
+    ultimo?.por === 'jean' && ultimo.via === 'claude-code' && ultimo.texto === RESPOSTA,
+    j(ultimo)
+  )
+  const depois = task(COM_PERGUNTAS)
+  ok(
+    'responder_po: a task volta a nova, sem as perguntas respondidas, e o histórico registra a volta',
+    depois.status === 'nova' &&
+      !('perguntas' in depois) &&
+      !('perguntasComOpcoes' in depois) &&
+      eventos(COM_PERGUNTAS).at(-1).tipo === 'status' &&
+      eventos(COM_PERGUNTAS).at(-1).de === 'espera-voce' &&
+      eventos(COM_PERGUNTAS).at(-1).para === 'nova',
+    j([depois.status, eventos(COM_PERGUNTAS).at(-1)])
+  )
+  ok(
+    'responder_po: o índice da memória do projeto é refeito e a task aparece nele',
+    readFileSync(join(MEMORIA, 'task.md'), 'utf8').includes(COM_PERGUNTAS) &&
+      !('avisoDoIndice' in r.dados),
+    r.texto
+  )
+  const quantos = comentarios(COM_PERGUNTAS).length
+  const dupla = await gravar('responder_po', {
+    projeto: 'rein',
+    id: COM_PERGUNTAS,
+    resposta: RESPOSTA
+  })
+  ok(
+    'responder_po de novo na mesma task: recusa e NÃO grava o comentário duas vezes',
+    dupla.erro &&
+      dupla.texto.includes('o status dela é "nova"') &&
+      comentarios(COM_PERGUNTAS).length === quantos,
+    dupla.texto
+  )
+  const some = await completo.atender({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: { name: 'esperando_voce', arguments: { projeto: 'rein' } }
+  })
+  ok(
+    'depois de respondida, a task sai de esperando_voce',
+    !JSON.parse(some.result.content[0].text).tasks.some((t) => t.id === COM_PERGUNTAS),
+    some.result.content[0].text.slice(0, 300)
+  )
+
+  // --- comentar_task ---
+  const c1 = await gravar('comentar_task', {
+    projeto: 'rein',
+    id: NOVA,
+    texto: 'Quero isso antes do fim do mês.'
+  })
+  ok(
+    'comentar_task: sem autor, é do Jean, com a marca do Claude Code, e devolve o status sem mudá-lo',
+    !c1.erro &&
+      c1.dados?.autor === 'jean' &&
+      c1.dados.status === 'nova' &&
+      comentarios(NOVA).at(-1).por === 'jean' &&
+      comentarios(NOVA).at(-1).via === 'claude-code' &&
+      task(NOVA).status === 'nova',
+    c1.texto
+  )
+  const c2 = await gravar('comentar_task', {
+    projeto: 'rein',
+    id: NOVA,
+    texto: 'Nota: a 22461 cobre parte disto.',
+    autor: 'chat'
+  })
+  ok(
+    'comentar_task com autor chat: a nota do assistente não é atribuída ao Jean',
+    !c2.erro &&
+      c2.dados?.autor === 'chat' &&
+      comentarios(NOVA).at(-1).por === 'chat' &&
+      comentarios(NOVA).at(-1).texto === 'Nota: a 22461 cobre parte disto.',
+    j(comentarios(NOVA).at(-1))
+  )
+  const c3 = await gravar('comentar_task', {
+    projeto: 'rein',
+    id: EXECUTANDO,
+    texto: 'Vi o plano.'
+  })
+  ok(
+    'comentar_task numa task com atividade correndo: grava e devolve o status exibido',
+    !c3.erro && c3.dados?.status === 'espera-voce' && task(EXECUTANDO).status === 'aberta',
+    c3.texto
+  )
+  const v = await completo.atender({
+    jsonrpc: '2.0',
+    id: 3,
+    method: 'tools/call',
+    params: { name: 'ver_task', arguments: { projeto: 'rein', id: NOVA } }
+  })
+  ok(
+    'o que foi gravado aparece em ver_task',
+    JSON.parse(v.result.content[0].text).comentarios.length === 2,
+    v.result.content[0].text.slice(0, 400)
+  )
+
+  // --- o que mudou no disco ---
+  const agora = retrato(casa)
+  const mudou = [...new Set([...Object.keys(agora), ...Object.keys(antesDeGravar)])].filter(
+    (k) => agora[k] !== antesDeGravar[k]
+  )
+  const permitido = (k) =>
+    [COM_PERGUNTAS, NOVA, EXECUTANDO].some(
+      (id) => k === `tasks/rein/${id}/task.json` || k === `tasks/rein/${id}/eventos.jsonl`
+    ) ||
+    k.startsWith('.claude/projects/-proj-rein/memory/') ||
+    k === 'tasks/rein/.citacoes.json'
+  ok(
+    'as gravações só tocaram as três tasks, o índice da memória e as citações (e a trava não ficou para trás)',
+    mudou.length > 0 &&
+      mudou.every(permitido) &&
+      !Object.keys(agora).some((k) => k.includes('.trava')),
+    j(mudou)
+  )
+
+  // --- projeto ainda escrito à mão: grava a task e NÃO passa por cima do texto do chat ---
+  const amao = join(raiz, 'casa-a-mao')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes')])
+    mkdirSync(join(amao, p), { recursive: true })
+  writeFileSync(
+    join(amao, 'mikoshi-web', 'projetos.json'),
+    j([{ apelido: 'rein', pasta: '/proj/rein' }])
+  )
+  const memoriaAMao = pastaDaMemoria(amao, '/proj/rein')
+  mkdirSync(memoriaAMao, { recursive: true })
+  const t1 = T.criarTask({
+    home: amao,
+    apelido: 'rein',
+    titulo: 'Task do projeto antigo',
+    origem: { tipo: 'jean' },
+    agora: dia(22)
+  })
+  const ESCRITO = '# Pendências\n\n- P1 (20/11) uma pendência que o chat escreveu à mão\n'
+  writeFileSync(join(memoriaAMao, 'pendencia.md'), ESCRITO)
+  const sAMao = M.criarServidor(E.ferramentasDeEscrita({ casa: amao }))
+  const ra = await sAMao.atender({
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'tools/call',
+    params: {
+      name: 'comentar_task',
+      arguments: { projeto: 'rein', id: t1.task.id, texto: 'um comentário' }
+    }
+  })
+  const da = JSON.parse(ra.result.content[0].text)
+  ok(
+    'projeto com pendência escrita à mão: o comentário é gravado, o texto do chat fica intacto e o índice que não saiu vira aviso',
+    da.gravado === true &&
+      readFileSync(join(memoriaAMao, 'pendencia.md'), 'utf8') === ESCRITO &&
+      typeof da.avisoDoIndice === 'string' &&
+      da.avisoDoIndice.length > 10,
+    j(da)
+  )
+
+  ok(
+    'ferramentasDeEscrita sem casa: recusa na montagem',
+    (() => {
+      try {
+        E.ferramentasDeEscrita({})
+        return false
+      } catch {
+        return true
+      }
+    })()
   )
 }
 
