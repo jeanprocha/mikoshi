@@ -19,7 +19,10 @@ After=network-online.target
 Type=simple
 WorkingDirectory=/home/jean/projetos/%i
 # Pelo bash de login: as sessões que nascem daqui precisam do mesmo PATH de um terminal (node, git, php, docker).
-ExecStart=/bin/bash -lc 'exec claude remote-control --name "%i na VPS"'
+# `--permission-mode auto`: sem ele, a sessão aberta pelo aplicativo do computador começa em Manual (a do celular
+# já começa em Auto), e quase todo comando de leitura do modelo vira cartão. Em Auto, as ferramentas da Mikoshi
+# que gravam continuam pedindo cartão a cada chamada (a marca delas vale em qualquer modo).
+ExecStart=/bin/bash -lc 'exec claude remote-control --permission-mode auto --name "%i na VPS"'
 # A tela de estado é redesenhada a cada segundo e, sem terminal, vira umas 430 linhas por minuto no diário,
 # o que empurraria para fora o registro da Mikoshi. Os erros saem pelo stderr (medido com o 409), e esse fica.
 # O custo: "Connected" e a contagem de sessões não aparecem no diário; o estado se vê pelo celular.
