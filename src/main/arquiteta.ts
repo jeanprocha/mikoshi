@@ -328,7 +328,7 @@ import {
   gravarLicoesDaConclusao
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
-import type { PoliticaDeAcessos } from './acessos'
+import { mergePeloCartao, type PoliticaDeAcessos } from './acessos'
 import { AVISO_LIXO_DE_EDITOR, SAIDA_DA_ARVORE_SUJA, ignorarLixoDeEditor } from './lixoDeEditor'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
 // oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
@@ -6807,7 +6807,8 @@ function blocoDosClonesAtualizados(opts: OpcoesArquiteta, a: Atividade | undefin
 
 // ------------------------------------------------------------------ merge na base com o ok do Jean
 // docs/PLANO-MERGE-MULTI-REPO.md. Projeto de deploy autônomo com vários
-// repositórios, ou de uma pasta só no Azure DevOps (onde a ponte não abre PR):
+// repositórios, de uma pasta só no Azure DevOps (onde a ponte não abre PR), ou
+// marcado como de trabalho na ficha (02/12, DKT: um repositório só no GitHub):
 // o concluir pede o ok do Jean (`gate-merge`, como o ok do plano) listando o
 // que entra em cada base, e só então faz o merge — por fast-forward, com
 // `git push origin <sha>:refs/heads/<base>`, que o remoto recusa se não for.
@@ -6878,10 +6879,17 @@ function recusaPorConflito(nome: string, branch: string, base: string, m: Extrac
   return `${nome}: o merge de \`${branch}\` em \`origin/${base}\` dá CONFLITO em ${lista || '(arquivos não listados)'}. Nada foi empurrado e o clone não foi tocado (o merge é simulado fora da árvore de trabalho). A base de ${nome} anda por conta de outra equipe: resolver o conflito é do Jean, à mão — a atividade continua aberta e a branch está publicada.`
 }
 
-/** O merge desta conclusão passa pelo `gate-merge`? */
+/**
+ * O merge desta conclusão passa pelo `gate-merge`?
+ *
+ * 02/12 (DKT, decisão do Jean): projeto de TRABALHO na ficha nunca mergeia sem o ok dele. Com um repositório só no GitHub, o
+ * `deploy: "autonomo"` caía no merge por PR (`merge_pull_request`), sem cartão, que é o caminho dos projetos pessoais. Na ficha
+ * de trabalho ele passa a valer como na REIN: a plataforma mergeia na base, por fast-forward, depois do ok no cartão.
+ */
 function mergeComGate(opts: OpcoesArquiteta): boolean {
-  if (opts.integracoes?.politica.deploy !== 'autonomo') return false
-  return ehMultiRepo(opts.projeto) || remotoAzure(opts.projeto.pasta)
+  const politica = opts.integracoes?.politica
+  if (politica?.deploy !== 'autonomo') return false
+  return mergePeloCartao(politica) || ehMultiRepo(opts.projeto) || remotoAzure(opts.projeto.pasta)
 }
 
 /**

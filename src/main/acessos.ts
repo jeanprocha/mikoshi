@@ -244,13 +244,21 @@ function nivelEfetivo(nivel: NivelIntegracao, consulta: boolean): NivelIntegraca
   return consulta ? 'leitura' : nivel
 }
 
-function permitidasGitHub(nivel: NivelIntegracao, deploy: ModoDeDeploy, criar: boolean): Set<string> {
+/**
+ * Projeto de trabalho com merge autônomo: o merge é o da plataforma, com o ok do Jean no cartão (`mergeComGate`, em arquiteta.ts).
+ * Com a ficha assim, o merge por PR não é liberado nem descrito: seria um caminho para a base que não passa pelo cartão.
+ */
+export function mergePeloCartao(politica: Pick<PoliticaDeAcessos, 'tipo' | 'deploy'>): boolean {
+  return politica.tipo === 'trabalho' && politica.deploy === 'autonomo'
+}
+
+function permitidasGitHub(nivel: NivelIntegracao, deploy: ModoDeDeploy, criar: boolean, tipo: TipoDeProjeto): Set<string> {
   const s = new Set<string>()
   if (nivel === 'nenhum') return s
   GITHUB_LEITURA.forEach((n) => s.add(n))
   if (nivel === 'total') {
     GITHUB_TOTAL_EXTRA.forEach((n) => s.add(n))
-    if (deploy === 'autonomo') GITHUB_AUTONOMO.forEach((n) => s.add(n))
+    if (deploy === 'autonomo' && !mergePeloCartao({ tipo, deploy })) GITHUB_AUTONOMO.forEach((n) => s.add(n))
     if (criar) GITHUB_CRIAR.forEach((n) => s.add(n))
   }
   return s
@@ -319,7 +327,7 @@ export function planoDeIntegracoes(opts: OpcoesPlano): PlanoDeIntegracoes {
 
   // GitHub
   const ghNivel = nivelEfetivo(politica.integracoes.github.nivel, consulta)
-  const ghPermitidas = permitidasGitHub(ghNivel, deploy, criar)
+  const ghPermitidas = permitidasGitHub(ghNivel, deploy, criar, politica.tipo)
   if (ghNivel !== 'nenhum') {
     mcpServers.github = {
       command: `${opts.ponteDir}/integracoes/mcp-github.sh`,
@@ -377,6 +385,11 @@ function montarBlocoPrompt(politica: PoliticaDeAcessos, documento: string, modo:
     'Apagar recurso (repositório, serviço, volume, domínio…) e comprar qualquer coisa: nunca autônomo — peça ao Jean por perguntar_ao_jean.',
     'Valor de segredo (token, senha, chave) nunca vai para texto — nem no seu raciocínio, nem no resultado de uma ferramenta.'
   ]
+  // 02/12: no projeto de trabalho o texto do merge por PR mandaria a Arquiteta por um caminho que a ficha não libera.
+  if (mergePeloCartao(politica)) {
+    regras[0] =
+      'Projeto de trabalho: o merge na base é feito pela plataforma, com o ok do Jean. Você não abre PR para mergear, não chama merge_pull_request e não empurra para a base: concluir_atividade publica a branch da atividade e abre o cartão de merge; com o ok dele a plataforma faz o merge por fast-forward. Se a base andou, traga-a para dentro da branch numa fase antes de concluir. Publicar em servidor só pelo que o ambiente declarar; fora disso é do Jean.'
+  }
   const avisoConsulta = modo === 'consulta' ? '\n\n(modo consulta: só leitura, mesmo que a ficha libere mais.)' : ''
   return (
     `\n\n## ACESSOS DESTE PROJETO\n\n${documento.trim()}\n\n` +

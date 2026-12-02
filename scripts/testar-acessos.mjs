@@ -35,7 +35,7 @@ function bundlar(entrada) {
   return outfile
 }
 
-const { interpretarFicha, caminhoDaFicha, lerFicha, planoDeIntegracoes } = await import(
+const { interpretarFicha, caminhoDaFicha, lerFicha, planoDeIntegracoes, mergePeloCartao } = await import(
   pathToFileURL(bundlar('src/main/acessos.ts')).href
 )
 const { criarClienteVercel } = await import(pathToFileURL(bundlar('src/main/vercel.ts')).href)
@@ -337,6 +337,37 @@ verificar('planoDeIntegracoes: modo consulta com ficha TOTAL → capa tudo em le
   assert(!plano.permitidas.includes('mcp__arquiteta__vercel_env_definir'), 'consulta NUNCA libera vercel total')
   assert(plano.publicarBranch === false, 'consulta NUNCA libera publicar_branch')
   assert(!plano.permitidas.includes('mcp__arquiteta__publicar_branch'), 'publicar_branch não deveria estar em permitidas em consulta')
+})
+
+// 02/12 (DKT): projeto de trabalho com merge autônomo mergeia pelo cartão da plataforma. O merge por PR seria um caminho para a
+// base que não passa pelo ok do Jean, então não é liberado nem descrito, mesmo com o GitHub em "total".
+verificar('planoDeIntegracoes: trabalho + autonomo + github total → sem merge_pull_request, e o prompt manda pelo cartão', () => {
+  const politica = { ...POLITICA_TOTAL_AUTONOMO_CRIAR, tipo: 'trabalho', criar: false }
+  const plano = planoDeIntegracoes({ politica, documento: 'doc', ponteDir: '/home/jean/mikoshi-ponte' })
+  checarSemVazamento(plano, 'trabalho+autonomo+total')
+  assert(mergePeloCartao(politica) === true, 'trabalho + autonomo é merge pelo cartão')
+  assert(!plano.permitidas.includes('mcp__github__merge_pull_request'), 'trabalho NUNCA libera merge_pull_request, mesmo com deploy autonomo')
+  assert(plano.negadas.includes('mcp__github__merge_pull_request'), 'merge_pull_request deveria estar em negadas no projeto de trabalho')
+  assert(plano.permitidas.includes('mcp__github__create_pull_request'), 'abrir PR continua liberado com github total')
+  assert(plano.blocoPrompt.includes('o merge na base é feito pela plataforma, com o ok do Jean'), 'o prompt deveria dizer que o merge é pelo cartão')
+  assert(!plano.blocoPrompt.includes('→ merge_pull_request →'), 'o prompt não deveria descrever o merge por PR')
+})
+
+verificar('planoDeIntegracoes: trabalho + autonomo sem GitHub (a ficha da DKT) → nenhum servidor, e o prompt manda pelo cartão', () => {
+  const politica = { ...POLITICA_NENHUM, tipo: 'trabalho', deploy: 'autonomo' }
+  const plano = planoDeIntegracoes({ politica, documento: 'doc', ponteDir: '/home/jean/mikoshi-ponte' })
+  checarSemVazamento(plano, 'trabalho+autonomo+nenhum')
+  assert(Object.keys(plano.mcpServers).length === 0, 'sem integração, nenhum servidor MCP sobe')
+  assert(plano.publicarBranch === false, 'sem GitHub total não há publicar_branch (o concluir publica a branch sozinho)')
+  assert(plano.blocoPrompt.includes('concluir_atividade publica a branch da atividade e abre o cartão de merge'), 'o prompt deveria explicar o caminho do cartão')
+})
+
+verificar('mergePeloCartao: só trabalho com deploy autônomo; pessoal segue no caminho do PR', () => {
+  assert(mergePeloCartao({ tipo: 'trabalho', deploy: 'autonomo' }) === true, 'trabalho + autonomo')
+  assert(mergePeloCartao({ tipo: 'trabalho', deploy: 'jean' }) === false, 'trabalho com deploy do Jean não tem merge pela plataforma')
+  assert(mergePeloCartao({ tipo: 'pessoal', deploy: 'autonomo' }) === false, 'pessoal + autonomo continua no merge por PR')
+  const pessoal = planoDeIntegracoes({ politica: POLITICA_TOTAL_AUTONOMO_CRIAR, documento: 'doc', ponteDir: '/home/jean/mikoshi-ponte' })
+  assert(pessoal.blocoPrompt.includes('→ merge_pull_request →'), 'o prompt do projeto pessoal não muda')
 })
 
 verificar('planoDeIntegracoes: nenhum em tudo → mcpServers vazio, nada permitido', () => {

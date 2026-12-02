@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-02 00:20
+Merge: projeto marcado como de trabalho na ficha, com `deploy: "autonomo"`, mergeia pelo cartão mesmo com um repositório só fora do Azure (a DKT). `concluir_atividade` publica a branch e pede o ok do Jean; com o ok, a plataforma faz o merge na base por fast-forward. Nesses projetos `merge_pull_request` não é liberado. Projeto pessoal não muda.
+
 ## 2026-11-29 17:38
 PO: a palavra que o pedido do Jean usa ("campo", "coluna") não é mais barrada nas suas decisões. A exceção já existia, mas olhava só o título e o objetivo da atividade; agora lê o pedido como ele escreveu, guardado no `historico.md` (a atividade que nasce sem a casca da web também passa a guardá-lo). O que o pedido não cita continua barrado.
 

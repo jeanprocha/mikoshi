@@ -1733,6 +1733,63 @@ try {
         }
       }
 
+      // (c2) 02/12 (DKT): projeto de uma pasta só, com o remoto FORA do Azure (o GitHub da DKT), base `develop` e a `.IA` na raiz.
+      // Marcado como de trabalho na ficha, o merge autônomo passa pelo cartão, como na REIN; pessoal continua sem cartão (merge por PR).
+      {
+        const umaPastaForaDoAzure = async (tipo) => {
+          const lab = mkdtempSync(join(tmpdir(), 'mikoshi-merge-trabalho-'))
+          try {
+            const g = (args, cwd) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString().trim()
+            const bare = join(lab, 'remotos', 'portal.git')
+            const proj = join(lab, 'portal')
+            const t = join(lab, 'tmp')
+            mkdirSync(t, { recursive: true })
+            mkdirSync(join(lab, 'remotos'), { recursive: true })
+            g(['init', '-q', '--bare', '-b', 'develop', bare])
+            g(['init', '-q', '-b', 'develop'], t)
+            writeFileSync(join(t, 'README.md'), '# portal\n')
+            g(['add', '.'], t)
+            g(['commit', '-q', '-m', 'um'], t)
+            g(['push', '-q', bare, 'develop'], t)
+            g(['clone', '-q', bare, proj])
+            g(['config', 'user.name', 'Teste'], proj)
+            g(['config', 'user.email', 'teste@mikoshi.local'], proj)
+            writeFileSync(join(proj, '.git', 'info', 'exclude'), '/.IA/\n')
+            mkdirSync(join(proj, '.IA', 'environment'), { recursive: true })
+            writeFileSync(join(proj, '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'x', pasta: proj, branchBase: 'develop' } }))
+            const base = join(lab, 'base')
+            mkdirSync(base, { recursive: true })
+            writeFileSync(join(base, 'ponte-trabalho.mjs'), "process.stdin.on('data', () => {}).on('end', () => console.log(JSON.stringify({ event: 'turno-fim', sessionId: 's', resultado: 'feito' })))\n", 'utf8')
+            const perguntas = []
+            const ficha = { integracoes: { ...AUTONOMO.integracoes, politica: { ...AUTONOMO.integracoes.politica, tipo }, publicarBranch: false } }
+            const s = criarFerramentasArquiteta({ home: lab, base, projeto: { apelido: 'portal', pasta: proj }, contratoExecutor: '', contratoRevisor: '', emitir: () => {}, perguntar: async (p) => (perguntas.push(p), { texto: 'pode', aprovado: true }), avisar: () => {}, ...ficha })
+            const chamar = comSpecAprovada(lab, async (nome, args = {}) => (await s.instance._registeredTools[nome].handler(args, {})).content[0].text)
+            await chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Pasta única', objetivo: 'merge na develop com uma pasta só', branch: 'feat/unica' })
+            await chamar('definir_fases', { fases: [{ nome: 'readme', instrucao: 'teste seco: readme', teste: 'nada a testar, é teste seco', depende: [] }], ...PRONTO })
+            await chamar('aprovar_plano', APROVAR)
+            writeFileSync(join(proj, 'README.md'), '# portal mudou\n')
+            await chamar('consolidar', { mensagem: 'docs: readme', arquivos: ['README.md'] })
+            await chamar('executar_fase', { numero: 1, modelo: 'claude-haiku-5' })
+            await chamar('observar_projeto', { objetivo: 'evidência do teste', comandos: ['git log --oneline -1'] })
+            await chamar('marcar_fase', { numero: 1, resultado: 'ok', evidencia: 'o README mudou, visto no git log do projeto', achados: 'nada' })
+            const antes = execFileSync('git', ['--git-dir', bare, 'rev-parse', 'refs/heads/develop'], { stdio: 'pipe' }).toString().trim()
+            const sha = g(['rev-parse', 'feat/unica'], proj)
+            const r = await chamar('concluir_atividade', { ...CONCLUIR, consolidacao: 'feat/unica' })
+            const naBase = execFileSync('git', ['--git-dir', bare, 'rev-parse', 'refs/heads/develop'], { stdio: 'pipe' }).toString().trim()
+            const publicada = execFileSync('git', ['--git-dir', bare, 'for-each-ref', '--format=%(objectname)', 'refs/heads/feat/unica'], { stdio: 'pipe' }).toString().trim()
+            return { gate: perguntas.find((p) => p.tipo === 'gate-merge'), r, sha, antes, naBase, publicada }
+          } finally {
+            rmSync(lab, { recursive: true, force: true })
+          }
+        }
+        const trabalho = await umaPastaForaDoAzure('trabalho')
+        ok('pasta única de trabalho, fora do Azure: o Jean é perguntado sobre o merge na develop', trabalho.gate?.repositorios?.length === 1 && trabalho.gate.repositorios[0].nome === 'portal' && trabalho.gate.repositorios[0].base === 'develop', trabalho.r.slice(0, 400))
+        ok('pasta única de trabalho: com o ok, a develop do remoto é a ponta da branch', trabalho.naBase === trabalho.sha && trabalho.antes !== trabalho.sha, trabalho.r.slice(0, 400))
+        const pessoal = await umaPastaForaDoAzure('pessoal')
+        ok('pasta única pessoal, fora do Azure: continua sem cartão de merge', !pessoal.gate, pessoal.r.slice(0, 400))
+        ok('pasta única pessoal: a plataforma não mexe na develop do remoto', pessoal.naBase === pessoal.antes, pessoal.r.slice(0, 400))
+      }
+
       // (z) 2026-10-22, achados da fase 0 da REIN: a fase de ambiente (sem executor) e o ok de concluir
       // quando não há nada a mergear (antes a atividade fechava sozinha).
       {
