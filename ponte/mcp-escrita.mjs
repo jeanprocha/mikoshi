@@ -12,13 +12,18 @@
 // - O que o assistente escreve por conta própria vai como `chat`, nunca como `jean`: autoria não se forja.
 // - Toda gravação passa pelo módulo das tasks (trava, validação, histórico) e refaz o índice como a CLI dele faz.
 //   Nada aqui escreve arquivo por conta própria.
-// - Nada aqui abre atividade nem responde cartão de atividade.
+// - Nada aqui abre atividade nem responde cartão de atividade. Registrar uma task (02/12) não abre atividade: ela
+//   nasce em "nova", para a PO, e quem abre a atividade continua sendo o Jean, na web.
 
 import {
   ID_RE,
+  MAX_PEDIDO,
+  MAX_TITULO,
   ativarSeVazio,
   comentar,
+  criarTask,
   lerTask,
+  listarTasks,
   mudarStatus,
   reindexar,
   statusAtual,
@@ -33,12 +38,13 @@ const MAX_TEXTO = 2000
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
-  'As ferramentas responder_po e comentar_task GRAVAM na plataforma, e o cliente pede o ok do Jean num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'As ferramentas responder_po, comentar_task e registrar_task GRAVAM na plataforma, e o cliente pede o ok do Jean num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
   'Só grave como do Jean o que ele disse nesta conversa, nas palavras dele. Uma nota sua (análise, achado) vai com autor "chat". Nunca responda à PO por ele nem complete o que ele não disse: pergunte.',
-  'Antes de responder à PO, leia a task (ver_task) e confira com o Jean a resposta de cada pergunta.'
+  'Antes de responder à PO, leia a task (ver_task) e confira com o Jean a resposta de cada pergunta.',
+  'Só registre task quando o Jean pedir para registrar, com o título e o pedido nas palavras dele. Achado ou ideia sua não vira task por conta própria: diga a ele e deixe que ele peça.'
 ].join('\n')
 
 const ehTexto = (v) => typeof v === 'string'
@@ -183,6 +189,81 @@ export function ferramentasDeEscrita({ casa }) {
           via: VIA,
           texto: corpo,
           status: statusAtual(comentou.task, { home: casa }),
+          ...refazerIndice({ home: casa, apelido })
+        }
+      }
+    },
+    {
+      // 02/12 (DKT): projeto sem Azure não ganha task sozinho, e o Jean registra as dele "à mão". Pela conversa, é esta
+      // ferramenta. A origem é `jean`, como na tela ("quem usa a tela é o dono"), com a marca de por onde chegou.
+      name: 'registrar_task',
+      grava: true,
+      description:
+        'GRAVA em nome do Jean. Registra uma task nova num projeto: o que o Jean pediu nesta conversa para registrar. `titulo` é uma linha com o que fazer; `pedido` (opcional) é o pedido dele inteiro, nas palavras dele, com o que ele contou do contexto (onde aparece, um exemplo, o número do chamado). A task nasce em "nova" e a PO a pega sozinha para escrever a SPEC ou perguntar. Não abre atividade: isso continua sendo do Jean, na web. Só chame quando ele pedir para registrar; achado ou ideia sua não vira task por conta própria. Antes, confira com listar_tasks se já não existe uma task aberta para o mesmo assunto.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'Apelido do projeto (ex.: dkt, rein).' },
+          titulo: {
+            type: 'string',
+            description: `O que fazer, numa linha só, de 1 a ${MAX_TITULO} caracteres.`
+          },
+          pedido: {
+            type: 'string',
+            description: `O pedido do Jean, nas palavras dele, com até ${MAX_PEDIDO} caracteres. Deixe de fora se ele só deu o título.`
+          },
+          pai: {
+            type: 'string',
+            description: 'Id da task-mãe, quando o Jean pediu uma subtarefa (ex.: T3, 22143).'
+          }
+        },
+        required: ['projeto', 'titulo'],
+        additionalProperties: false
+      },
+      executar({ projeto, titulo, pedido, pai } = {}) {
+        const apelido = exigirProjeto(casa, projeto)
+        const base = { home: casa, apelido }
+        if (!ehTexto(titulo) || !titulo.trim()) throw new Error('titulo: não pode ficar vazio')
+        const linha = titulo.trim()
+        if (pedido !== undefined && !ehTexto(pedido)) throw new Error('pedido: tem de ser texto')
+        // Pedido em branco é pedido que não veio: a task nasce só com o título, como na tela.
+        const corpo = pedido?.trim() ? pedido.trim() : undefined
+        const mae = pai === undefined ? undefined : exigirId(pai)
+        // A conversa pode repetir a chamada (o cartão demorou, o modelo tentou de novo): duas tasks iguais abertas
+        // fariam a PO escrever duas SPECs. A tela não tem esta guarda porque lá o Jean vê a lista ao criar.
+        const existentes = listarTasks(base)
+        if (!existentes.ok)
+          throw new Error(`não consegui ler as tasks de ${apelido}: ${existentes.erro}`)
+        const igual = (t) => t.replace(/\s+/g, ' ').trim().toLowerCase()
+        const repetida = existentes.tasks.find(
+          (t) => !['finalizada', 'cancelada'].includes(t.status) && igual(t.titulo) === igual(linha)
+        )
+        if (repetida) {
+          throw new Error(
+            `Já existe uma task aberta com este título em ${apelido}: ${repetida.id} (status "${statusAtual(repetida, { home: casa })}"). Não gravei outra. Se é o mesmo assunto, use comentar_task nela; se é outro, mude o título.`
+          )
+        }
+        const criada = criarTask({
+          ...base,
+          titulo: linha,
+          ...(corpo !== undefined ? { pedido: corpo } : {}),
+          origem: { tipo: 'jean' },
+          ...(mae !== undefined ? { pai: mae } : {}),
+          via: VIA
+        })
+        if (!criada.ok) throw new Error(`não gravei a task: ${criada.erro}`)
+        return {
+          gravado: true,
+          projeto: apelido,
+          id: criada.task.id,
+          titulo: criada.task.titulo,
+          ...(corpo !== undefined ? { pedido: corpo } : {}),
+          ...(criada.task.pai ? { pai: criada.task.pai } : {}),
+          autor: 'jean',
+          via: VIA,
+          status: criada.task.status,
+          oQueAconteceAgora:
+            'A task está em "nova". Com a PO ligada, ela pega a task sozinha (a fila roda de poucos em poucos minutos): a task vai a "aberta" com a SPEC, ou a "espera você" se sobrar pergunta. Abrir a atividade continua sendo do Jean, na web. Confira depois com ver_task.',
           ...refazerIndice({ home: casa, apelido })
         }
       }

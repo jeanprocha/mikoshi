@@ -1129,29 +1129,30 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as sete de leitura e as duas que gravam, cada uma com a marca certa',
-    anunciadas.length === 9 &&
+    'stdio: o arquivo de verdade anuncia as sete de leitura e as três que gravam, cada uma com a marca certa',
+    anunciadas.length === 10 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
-        j(['responder_po', 'comentar_task']) &&
+        j(['responder_po', 'comentar_task', 'registrar_task']) &&
       anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 7,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as duas que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as três que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
         .map((t) => t.name)
-    ) === j(['responder_po', 'comentar_task']) &&
-      anunciadas.filter((t) => '_meta' in t).length === 2,
+    ) === j(['responder_po', 'comentar_task', 'registrar_task']) &&
+      anunciadas.filter((t) => '_meta' in t).length === 3,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
     'stdio: as instruções trazem as regras de leitura e as de quem grava',
     msgs[0]?.result?.instructions.includes('ÍNDICE') &&
       msgs[0].result.instructions.includes('cartão de permissão') &&
-      msgs[0].result.instructions.includes('escreva antes o texto exato'),
+      msgs[0].result.instructions.includes('escreva antes o texto exato') &&
+      msgs[0].result.instructions.includes('Só registre task quando o Jean pedir'),
     msgs[0]?.result?.instructions
   )
 
@@ -1221,12 +1222,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const lista = await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const quemGrava = lista.result.tools.filter((t) => t.annotations.readOnlyHint === false)
   ok(
-    'só responder_po e comentar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
-    j(quemGrava.map((t) => t.name)) === j(['responder_po', 'comentar_task']) &&
+    'só responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
+    j(quemGrava.map((t) => t.name)) === j(['responder_po', 'comentar_task', 'registrar_task']) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 9,
+      lista.result.tools.length === 10,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1340,6 +1341,68 @@ function conversar(arquivo, linhas, ambiente = {}) {
       'comentar_task',
       { projeto: 'rein', id: 'P999', texto: 'oi' },
       'não existe'
+    ],
+    [
+      'registrar_task em projeto desconhecido',
+      'registrar_task',
+      { projeto: 'naoexiste', titulo: 'Uma task' },
+      'projeto desconhecido'
+    ],
+    ['registrar_task sem o título', 'registrar_task', { projeto: 'rein' }, 'falta: titulo'],
+    [
+      'registrar_task com título em branco',
+      'registrar_task',
+      { projeto: 'rein', titulo: '   ' },
+      'não pode ficar vazio'
+    ],
+    [
+      'registrar_task com título de duas linhas',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Uma linha\noutra linha' },
+      'uma linha só'
+    ],
+    [
+      'registrar_task com título de 161 caracteres',
+      'registrar_task',
+      { projeto: 'rein', titulo: 't'.repeat(161) },
+      'passa do limite de 160'
+    ],
+    [
+      'registrar_task com pedido de 6001 caracteres',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Pedido comprido demais', pedido: 'p'.repeat(6001) },
+      'passa do limite de 6000'
+    ],
+    [
+      'registrar_task com pai que tenta sair da pasta',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Filha de ninguém', pai: '../../x' },
+      'id de task inválido'
+    ],
+    [
+      'registrar_task com pai que não existe',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Filha de task que não existe', pai: 'T999' },
+      'pai T999'
+    ],
+    [
+      'registrar_task tentando escolher o status',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Já aberta', status: 'aberta' },
+      'argumento desconhecido: status'
+    ],
+    [
+      'registrar_task tentando se passar por outra origem',
+      'registrar_task',
+      { projeto: 'rein', titulo: 'Da PO', origem: 'po' },
+      'argumento desconhecido: origem'
+    ],
+    [
+      // O mesmo título de uma task aberta, com outra caixa e espaços a mais: é a mesma task.
+      'registrar_task repetindo o título de uma task aberta',
+      'registrar_task',
+      { projeto: 'rein', titulo: '  AINDA   sem spec ' },
+      `Já existe uma task aberta com este título em rein: ${NOVA}`
     ]
   ]
   for (const [nome, ferramenta, args, trecho] of recusas) {
@@ -1466,6 +1529,97 @@ function conversar(arquivo, linhas, ambiente = {}) {
     v.result.content[0].text.slice(0, 400)
   )
 
+  // --- registrar_task (02/12: projeto sem Azure, o Jean registra as tasks dele pela conversa) ---
+  const PEDIDO =
+    'No cadastro de cliente, o CNPJ aceita letra.\nQuero a validação também no app — chamado 2026110626000211.'
+  const n1 = await gravar('registrar_task', {
+    projeto: 'rein',
+    titulo: '  Validar o CNPJ no cadastro de cliente ',
+    pedido: `\n${PEDIDO}  `
+  })
+  const ID_NOVA = n1.dados?.id
+  ok(
+    'registrar_task: grava e diz o que gravou, em nome de quem, por onde e com que número',
+    !n1.erro &&
+      n1.dados?.gravado === true &&
+      /^T\d+$/.test(ID_NOVA ?? '') &&
+      n1.dados.titulo === 'Validar o CNPJ no cadastro de cliente' &&
+      n1.dados.pedido === PEDIDO &&
+      n1.dados.autor === 'jean' &&
+      n1.dados.via === 'claude-code' &&
+      n1.dados.status === 'nova',
+    n1.texto
+  )
+  const gravada = ID_NOVA ? task(ID_NOVA) : {}
+  ok(
+    'registrar_task: no disco a task é do Jean, nasce em nova, com o pedido exato (acentos e quebra de linha)',
+    gravada.titulo === 'Validar o CNPJ no cadastro de cliente' &&
+      gravada.pedido === PEDIDO &&
+      gravada.status === 'nova' &&
+      gravada.origem?.tipo === 'jean' &&
+      gravada.pai === null &&
+      gravada.atividades?.length === 0,
+    j(gravada)
+  )
+  ok(
+    'registrar_task: o histórico registra a criação pelo Jean, com a marca do Claude Code',
+    !!ID_NOVA &&
+      eventos(ID_NOVA).length === 1 &&
+      eventos(ID_NOVA)[0].tipo === 'criada' &&
+      eventos(ID_NOVA)[0].por === 'jean' &&
+      eventos(ID_NOVA)[0].via === 'claude-code',
+    ID_NOVA ? j(eventos(ID_NOVA)) : 'sem id'
+  )
+  ok(
+    'registrar_task: o índice da memória do projeto é refeito e a task nova aparece nele',
+    !!ID_NOVA &&
+      readFileSync(join(MEMORIA, 'task.md'), 'utf8').includes(ID_NOVA) &&
+      !('avisoDoIndice' in n1.dados),
+    n1.texto
+  )
+  const antesDaRepetida = retrato(casa)
+  const n2 = await gravar('registrar_task', {
+    projeto: 'rein',
+    titulo: 'Validar o CNPJ no cadastro de cliente',
+    pedido: PEDIDO
+  })
+  ok(
+    'registrar_task de novo com o mesmo título: recusa apontando a task que já existe e NÃO grava outra',
+    n2.erro && n2.texto.includes(`${ID_NOVA}`) && j(retrato(casa)) === j(antesDaRepetida),
+    n2.texto
+  )
+  const n3 = await gravar('registrar_task', { projeto: 'rein', titulo: 'Só o título' })
+  ok(
+    'registrar_task só com o título: grava sem o campo pedido',
+    !n3.erro && !('pedido' in n3.dados) && !('pedido' in task(n3.dados.id)),
+    n3.texto
+  )
+  const n4 = await gravar('registrar_task', {
+    projeto: 'rein',
+    titulo: 'A parte do app',
+    pai: ID_NOVA
+  })
+  ok(
+    'registrar_task com pai: nasce como filha, numerada debaixo da mãe',
+    !n4.erro &&
+      n4.dados?.id === `${ID_NOVA}.1` &&
+      n4.dados.pai === ID_NOVA &&
+      task(n4.dados.id).pai === ID_NOVA,
+    n4.texto
+  )
+  const lt = await completo.atender({
+    jsonrpc: '2.0',
+    id: 4,
+    method: 'tools/call',
+    params: { name: 'listar_tasks', arguments: { projeto: 'rein' } }
+  })
+  ok(
+    'a task registrada aparece em listar_tasks',
+    JSON.parse(lt.result.content[0].text).tasks.some((t) => t.id === ID_NOVA),
+    lt.result.content[0].text.slice(0, 300)
+  )
+  const REGISTRADAS = [ID_NOVA, n3.dados?.id, n4.dados?.id]
+
   // --- o que mudou no disco ---
   const agora = retrato(casa)
   const mudou = [...new Set([...Object.keys(agora), ...Object.keys(antesDeGravar)])].filter(
@@ -1475,10 +1629,18 @@ function conversar(arquivo, linhas, ambiente = {}) {
     [COM_PERGUNTAS, NOVA, EXECUTANDO].some(
       (id) => k === `tasks/rein/${id}/task.json` || k === `tasks/rein/${id}/eventos.jsonl`
     ) ||
+    // As três que o registrar_task criou: a pasta, o registro e o histórico de cada uma, e o contador dos números.
+    REGISTRADAS.some(
+      (id) =>
+        k === `tasks/rein/${id}/` ||
+        k === `tasks/rein/${id}/task.json` ||
+        k === `tasks/rein/${id}/eventos.jsonl`
+    ) ||
+    k === 'tasks/rein/.contador.json' ||
     k.startsWith('.claude/projects/-proj-rein/memory/') ||
     k === 'tasks/rein/.citacoes.json'
   ok(
-    'as gravações só tocaram as três tasks, o índice da memória e as citações (e a trava não ficou para trás)',
+    'as gravações só tocaram as tasks mexidas e as três registradas, o índice da memória e as citações (e a trava não ficou para trás)',
     mudou.length > 0 &&
       mudou.every(permitido) &&
       !Object.keys(agora).some((k) => k.includes('.trava')),
@@ -1522,6 +1684,24 @@ function conversar(arquivo, linhas, ambiente = {}) {
       typeof da.avisoDoIndice === 'string' &&
       da.avisoDoIndice.length > 10,
     j(da)
+  )
+  // Ali o módulo das tasks recusa criar (a task nova tomaria o número de uma pendência escrita à mão): a ferramenta repassa a recusa.
+  const antesNoAMao = retrato(amao)
+  const rn = await sAMao.atender({
+    jsonrpc: '2.0',
+    id: 2,
+    method: 'tools/call',
+    params: {
+      name: 'registrar_task',
+      arguments: { projeto: 'rein', titulo: 'Task em projeto ainda à mão' }
+    }
+  })
+  ok(
+    'projeto com pendência escrita à mão: registrar_task recusa mandando migrar, e nada muda no disco',
+    rn.result.isError === true &&
+      rn.result.content[0].text.includes('migrar-pendencias') &&
+      j(retrato(amao)) === j(antesNoAMao),
+    rn.result.content[0].text
   )
 
   ok(

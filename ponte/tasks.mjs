@@ -57,8 +57,9 @@ const ORIGENS = ['jean', 'chat', 'azure', 'pendencia', 'atividade', 'po']
 const AUTORES_DE_COMENTARIO = ['jean', 'chat', 'po', 'arquiteta']
 const AUTORES_DE_SPEC = ['po', 'jean', 'chat']
 
-const MAX_TITULO = 160
-const MAX_PEDIDO = 6000
+// Exportados para quem descreve a entrada a um modelo (o MCP) dizer o mesmo número que aqui se valida.
+export const MAX_TITULO = 160
+export const MAX_PEDIDO = 6000
 const MAX_REF = 200
 const MAX_NOTA = 300
 const MAX_MOTIVO = 300
@@ -485,12 +486,15 @@ const ehIdDeCard = (n) => Number.isInteger(n) && /^[1-9]\d{2,8}$/.test(String(n)
  * (`criarTask`) não os aceita, para ninguém forjar data nem ligar atividade na criação.
  */
 function criarInterno(args, extras = {}) {
-  const { home, apelido, titulo, pedido, origem, pai, azure, pendencia, idDado, status } = args
+  const { home, apelido, titulo, pedido, origem, pai, azure, pendencia, idDado, status, via } = args
   const agora = args.agora
   if (!ehTexto(apelido) || !APELIDO_RE.test(apelido))
     return falha(`apelido inválido: ${JSON.stringify(apelido)}`)
   const t = umaLinha('titulo', titulo, MAX_TITULO)
   if (t.erro) return falha(t.erro)
+  // A mesma marca do comentário (`comentar`): por ONDE a task chegou quando não foi pela tela. A origem continua dizendo de quem ela é.
+  if (via !== undefined && (!ehTexto(via) || !VIA_RE.test(via)))
+    return falha('via: um nome curto em minúsculas, com letras, números e hífen (ex.: claude-code)')
   if (pedido !== undefined) {
     if (!ehTexto(pedido)) return falha('pedido: tem de ser texto')
     if (pedido.length > MAX_PEDIDO)
@@ -608,7 +612,12 @@ function criarInterno(args, extras = {}) {
     apelido,
     id,
     'criada',
-    { por: o.valor.tipo, status: task.status, ...(paiId ? { pai: paiId } : {}) },
+    {
+      por: o.valor.tipo,
+      status: task.status,
+      ...(paiId ? { pai: paiId } : {}),
+      ...(via ? { via } : {})
+    },
     agora
   )
   if (numeroDe) gravarContador(home, apelido, numeroDe.letra, numeroDe.numero)
