@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-05 18:36
+SPEC e plano num ok só: `decisoes_da_spec` do `aprovar_plano` passou a ser lista, uma decisão por item, na forma "escolhi X em vez de Y, porque Z" (`["nada"]` se nenhuma). Cada item vira uma linha do cartão do Jean e uma entrada do `spec.json` com o seu porquê; antes tudo virava uma entrada só, com o porquê perdido. Texto solto ainda é aceito.
+
 ## 2026-12-05 17:28
 SPEC e plano num ok só: `aprovar_plano` passou a exigir o escopo da SPEC em itens, em `dentro_da_spec` (ao menos um) e `fora_da_spec` (`[]` se nada ficou de fora). Os dois aparecem no cartão do Jean e vão para o `spec.json`; antes o escopo ficava só na prosa do SPEC.md e o cartão saía sem ele. Sem os campos a ferramenta recusa, na mesma volta das outras faltas do pedido.
 

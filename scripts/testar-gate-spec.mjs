@@ -221,6 +221,10 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
     ok('definir_fases com spec_trivial passa', lab.estado().estado === 'aguardando-ok' && lab.estado().specFundida === true, gravado)
     const semNada = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'escolhi o rodapé novo' })
     ok('decisoes_da_spec diferente de "nada" recusa sem perguntar', semNada.includes('aprovar_spec') && lab.perguntas.length === 0, semNada)
+    const emLista = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: ['escolhi o rodapé novo'], ...ESCOPO_DA_SPEC })
+    ok('SPEC trivial: decisão em lista também recusa, mostrando o que veio', emLista.includes('aprovar_spec') && emLista.includes('escolhi o rodapé novo') && lab.perguntas.length === 0, emLista)
+    const semDizer = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', ...ESCOPO_DA_SPEC })
+    ok('SPEC trivial: o "nada" tem de ser dito; campo ausente recusa', semDizer.includes('precisa ser "nada" (veio vazio)') && lab.perguntas.length === 0, semDizer)
     const aprovado = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     const p = lab.perguntas.at(-1)
     ok('o gate do plano leva a SPEC', p?.tipo === 'gate-plano' && p.texto.includes('A SPEC vai junto') && p.spec?.criterios.length === 2, JSON.stringify(p))
@@ -243,7 +247,8 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
     await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Trivial devolvida', objetivo: 'trocar um texto do rodapé' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(1) })
     await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...PLANO, spec_trivial: true })
-    const devolvido = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
+    // O "nada" em lista vale como o "nada" em texto.
+    const devolvido = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: ['nada'], ...ESCOPO_DA_SPEC })
     ok('devolvido manda voltar à SPEC', devolvido.includes('a SPEC ia junto'), devolvido)
     ok('o SPEC.md tem a devolução', lab.spec().includes('Devolução do Jean (SPEC e plano)') && lab.spec().includes('o do painel'), lab.spec())
     ok('nada aprovado', lab.estado().estado === 'aguardando-ok' && !lab.estado().specAprovadaEm, JSON.stringify(lab.estado()))
@@ -541,6 +546,68 @@ console.log('\nNíveis de atividade (2026-10-23): o tipo e o porte decidem o cam
       'ok único: depois do ok, o spec.json guarda o escopo que o Jean aprovou (é o "Fora" que o fechamento respeita)',
       JSON.stringify(specGravada.dentro) === '["a rota de versões da api/v1"]' && JSON.stringify(specGravada.fora) === '["as rotas da v2"]',
       JSON.stringify(specGravada)
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+// 05/12 (Laboratório, "renomear tarefa"): as decisões da SPEC do ok único eram um texto só e viravam UMA entrada do spec.json.
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'medio', titulo: 'Decisões em itens', objetivo: 'entender como a rota chama o método do legado' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(2) })
+    const SEM_ESCOPO = Object.fromEntries(Object.entries(PLANO).filter(([campo]) => campo !== 'escopo_de_teste'))
+    const gravado = await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2'])], ...SEM_ESCOPO, spec_trivial: true })
+    ok('ok único: o definir_fases diz que as decisões da SPEC vão uma por item', gravado.includes('uma decisão por item') && !gravado.includes('precisa ser "nada"'), gravado)
+    const PEDIDO = { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', ...ESCOPO_DA_SPEC }
+    const longa = await lab.chamar('aprovar_plano', { ...PEDIDO, decisoes_da_spec: ['x'.repeat(401)] })
+    ok('ok único: decisão acima do teto de um item recusa dizendo qual, sem acordar o Jean', longa.includes('decisoes_da_spec[0]: 401 caracteres') && lab.perguntas.length === 0, longa)
+    const LONGA = 'escolhi manter o nome antigo da rota enquanto os dois consumidores não migram para a versão nova, porque trocar agora quebra o painel'
+    await lab.chamar('aprovar_plano', { ...PEDIDO, decisoes_da_spec: ['escolhi ler só a api/v1, porque a v2 ainda não está no ar', '  renomear vale   em qualquer estado ', 'nada', LONGA] })
+    const cartao = lab.perguntas.at(-1)
+    ok(
+      'ok único: várias decisões saem em lista no texto do cartão, uma por linha',
+      cartao?.texto.includes('**O que eu decidi sozinha na SPEC:**\n- escolhi ler só a api/v1, porque a v2 ainda não está no ar\n- renomear vale em qualquer estado\n- escolhi manter'),
+      cartao?.texto.slice(0, 900)
+    )
+    ok('ok único: a SPEC estruturada do cartão leva as decisões em itens (sem o "nada")', cartao?.spec?.decisoes.length === 3 && cartao.spec.decisoes[1] === 'renomear vale em qualquer estado', JSON.stringify(cartao?.spec?.decisoes))
+    const gravada = JSON.parse(readFileSync(join(lab.ativa(), 'spec.json'), 'utf8'))
+    ok(
+      'ok único: o spec.json guarda uma entrada por decisão, cada uma com o seu porquê',
+      gravada.decidiSozinha.length === 3 &&
+        gravada.decidiSozinha[0].decisao === 'escolhi ler só a api/v1' &&
+        gravada.decidiSozinha[0].porque === 'a v2 ainda não está no ar' &&
+        gravada.decidiSozinha[1].porque === 'dito no cartão do gate da SPEC',
+      JSON.stringify(gravada.decidiSozinha)
+    )
+    ok(
+      'spec.json: o tema de uma decisão longa corta na última palavra inteira, com reticências',
+      gravada.decidiSozinha[2].tema.length <= 81 && gravada.decidiSozinha[2].tema.endsWith('…') && LONGA.startsWith(gravada.decidiSozinha[2].tema.slice(0, -1) + ' ') && gravada.decidiSozinha[1].tema === 'renomear vale em qualquer estado',
+      JSON.stringify(gravada.decidiSozinha.map((d) => d.tema))
+    )
+  } finally {
+    lab.limpar()
+  }
+}
+{
+  const lab = laboratorio()
+  try {
+    await lab.chamar('iniciar_atividade', { tipo: 'investigacao', porte: 'medio', titulo: 'Decisões em texto', objetivo: 'entender como a rota chama o método do legado' })
+    await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(1) })
+    const SEM_ESCOPO = Object.fromEntries(Object.entries(PLANO).filter(([campo]) => campo !== 'escopo_de_teste'))
+    await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...SEM_ESCOPO, spec_trivial: true })
+    await lab.chamar('aprovar_plano', {
+      resumo: 'uma fase só, teste seco de ponta a ponta',
+      decisoes: 'nada',
+      ...ESCOPO_DA_SPEC,
+      decisoes_da_spec: '- escolhi ler só a api/v1,\n  porque a v2 não está no ar\n- o total conta todas as tarefas\n\n2. sem arquivo, imprime zeros'
+    })
+    const cartao = lab.perguntas.at(-1)
+    ok(
+      'ok único: o texto com marcadores (o que ela mandava até hoje) vira um item por marcador, com a linha de continuação junto',
+      JSON.stringify(cartao?.spec?.decisoes) === JSON.stringify(['escolhi ler só a api/v1, porque a v2 não está no ar', 'o total conta todas as tarefas', 'sem arquivo, imprime zeros']),
+      JSON.stringify(cartao?.spec?.decisoes)
     )
   } finally {
     lab.limpar()

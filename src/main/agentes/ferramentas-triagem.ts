@@ -732,7 +732,8 @@ function decisaoEstruturada(texto: string): { tema: string; decisao: string; por
   const m = /^(.*?)[,;.]?\s+porque\s+(.+)$/i.exec(limpa)
   const decisao = (m ? m[1] : limpa) || limpa
   return {
-    tema: decisao.slice(0, 80),
+    // 05/12: o corte seco aos 80 deixava o tema no meio de uma palavra ("…tira os espa"); corta na última palavra inteira.
+    tema: decisao.length <= 80 ? decisao : `${decisao.slice(0, 80).replace(/\s+\S*$/, '')}…`,
     decisao,
     porque: m ? m[2] : 'dito no cartão do gate da SPEC'
   }
