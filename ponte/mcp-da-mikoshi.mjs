@@ -106,6 +106,8 @@ export function criarServidor(ferramentas, { instrucoes } = {}) {
       return resposta(id, {
         tools: ferramentas.map((f) => ({
           name: f.name,
+          // O nome de exibição (opcional): o cliente pode mostrá-lo no cartão de permissão no lugar do nome técnico.
+          ...(f.title ? { title: f.title } : {}),
           description: f.description,
           inputSchema: f.inputSchema,
           // Diz ao cliente se a chamada muda alguma coisa (`grava` na definição) e que não sai da máquina. O

@@ -1289,22 +1289,22 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as oito de leitura e as três que gravam, cada uma com a marca certa',
-    anunciadas.length === 11 &&
+    'stdio: o arquivo de verdade anuncia as oito de leitura e as quatro que gravam, cada uma com a marca certa',
+    anunciadas.length === 12 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
-        j(['responder_po', 'comentar_task', 'registrar_task']) &&
+        j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
       anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 8,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as três que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as quatro que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
         .map((t) => t.name)
-    ) === j(['responder_po', 'comentar_task', 'registrar_task']) &&
-      anunciadas.filter((t) => '_meta' in t).length === 3,
+    ) === j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
+      anunciadas.filter((t) => '_meta' in t).length === 4,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1312,8 +1312,29 @@ function conversar(arquivo, linhas, ambiente = {}) {
     msgs[0]?.result?.instructions.includes('ÍNDICE') &&
       msgs[0].result.instructions.includes('cartão de permissão') &&
       msgs[0].result.instructions.includes('escreva antes o texto exato') &&
-      msgs[0].result.instructions.includes('Só registre task quando o Jean pedir'),
+      msgs[0].result.instructions.includes('Só registre task quando o Jean pedir') &&
+      // 02/12 (decisão do Jean): a conversa escreve o PEDIDO e abre a atividade; a SPEC é da PO, e o /exec-spec saiu de uso.
+      msgs[0].result.instructions.includes('escreva o PEDIDO, não a SPEC') &&
+      msgs[0].result.instructions.includes('Nunca use /exec-spec') &&
+      !msgs[0].result.instructions.includes('Nada aqui abre atividade'),
     msgs[0]?.result?.instructions
+  )
+  // O Claude Code corta em 2048 caracteres as instruções de um servidor MCP e a descrição de cada ferramenta
+  // (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`): o que passar disso o modelo não lê, e a regra cortada é a do fim.
+  ok(
+    'stdio: as instruções e cada descrição cabem no que o cliente mostra ao modelo (2048 caracteres)',
+    msgs[0]?.result?.instructions.length <= 2048 &&
+      anunciadas.every((t) => t.description.length <= 2048),
+    j([
+      msgs[0]?.result?.instructions.length,
+      ...anunciadas.map((t) => [t.name, t.description.length])
+    ])
+  )
+  ok(
+    'stdio: iniciar_atividade sai com o nome de exibição "Iniciar atividade" (o botão do Jean); as outras, sem título',
+    anunciadas.find((t) => t.name === 'iniciar_atividade')?.title === 'Iniciar atividade' &&
+      anunciadas.filter((t) => 'title' in t).length === 1,
+    j(anunciadas.map((t) => [t.name, t.title]))
   )
 
   // Chamado por um link (é como um cliente pode ter guardado o caminho): tem de servir igual.
@@ -1348,8 +1369,33 @@ function conversar(arquivo, linhas, ambiente = {}) {
 // ---------------------------------------------------------------------------------------------------------------------
 
 {
+  // A web de mentira para `iniciar_atividade` (05/12): a ferramenta não abre a atividade, chama a rota da web. Aqui se anota o que
+  // ela mandou e se escolhe o que a web responde. A sessão roda "dentro" da pasta do projeto rein, e a chave é a de mentira.
+  const CHAVE_DA_CONVERSA = 'c0de'.repeat(16)
+  const web = {
+    chamadas: [],
+    chave: CHAVE_DA_CONVERSA,
+    responder: () =>
+      new Response(
+        j({
+          ok: true,
+          em: '2026-12-05T12:00:00.000Z',
+          onboarding: false,
+          slug: 'rein-2026-12-05-duplicar-tarefa'
+        }),
+        { status: 202 }
+      )
+  }
+  const depsDaWeb = {
+    fetchFn: async (url, init) => {
+      web.chamadas.push({ url, init })
+      return web.responder(url, init)
+    },
+    pastaDaSessao: '/proj/rein/Ctrle7Api',
+    chaveDaConversa: () => web.chave
+  }
   const completo = M.criarServidor(
-    [...L.ferramentasDeLeitura({ casa }), ...E.ferramentasDeEscrita({ casa })],
+    [...L.ferramentasDeLeitura({ casa }), ...E.ferramentasDeEscrita({ casa, ...depsDaWeb })],
     {
       instrucoes: `${L.INSTRUCOES_DO_SERVIDOR}\n${E.INSTRUCOES_DA_ESCRITA}`
     }
@@ -1382,12 +1428,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const lista = await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const quemGrava = lista.result.tools.filter((t) => t.annotations.readOnlyHint === false)
   ok(
-    'só responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
-    j(quemGrava.map((t) => t.name)) === j(['responder_po', 'comentar_task', 'registrar_task']) &&
+    'só iniciar_atividade, responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
+    j(quemGrava.map((t) => t.name)) ===
+      j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 11,
+      lista.result.tools.length === 12,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1409,6 +1456,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
 
   const antesDeGravar = retrato(casa)
+  const PEDIDO_DA_ATIVIDADE =
+    'Duplicar tarefa pela lista\n\nQuero duplicar uma tarefa direto na lista, sem abrir o detalhe. Card 22460, endereço do cliente na OS.'
 
   // --- recusas: nada disto pode gravar ---
   const recusas = [
@@ -1563,13 +1612,240 @@ function conversar(arquivo, linhas, ambiente = {}) {
       'registrar_task',
       { projeto: 'rein', titulo: '  AINDA   sem spec ' },
       `Já existe uma task aberta com este título em rein: ${NOVA}`
+    ],
+    // --- iniciar_atividade (05/12): todas estas recusas saem ANTES de qualquer chamada à web ---
+    [
+      'iniciar_atividade em projeto que não existe',
+      'iniciar_atividade',
+      { projeto: 'naoexiste', pedido: PEDIDO_DA_ATIVIDADE },
+      'projeto desconhecido'
+    ],
+    ['iniciar_atividade sem o pedido', 'iniciar_atividade', { projeto: 'rein' }, 'falta: pedido'],
+    [
+      'iniciar_atividade com o pedido em branco',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: '  \n ' },
+      'pedido: não pode ficar vazio'
+    ],
+    [
+      'iniciar_atividade com pedido curto demais para a PO',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: 'Arruma o login' },
+      'curto demais'
+    ],
+    [
+      'iniciar_atividade com pedido maior que o que a web aceita',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: `Título\n\n${'x'.repeat(20_000)}` },
+      'passa do limite de 20000 caracteres'
+    ],
+    [
+      // 02/12 (decisão do Jean): a conversa manda o PEDIDO; a SPEC é da PO, e o /exec-spec saiu de uso.
+      'iniciar_atividade com /exec-spec na frente',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: `/exec-spec rein\n\n# Duplicar tarefa\n\n${PEDIDO_DA_ATIVIDADE}` },
+      'quem escreve a SPEC é a PO'
+    ],
+    [
+      'iniciar_atividade com /exec-plan na frente',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: `/EXEC-PLAN rein\n\n${PEDIDO_DA_ATIVIDADE}` },
+      'não comece com /exec-spec nem /exec-plan'
+    ],
+    [
+      // A sessão roda numa subpasta do projeto rein: atividade pedida para outro projeto não abre sem a confirmação do Jean.
+      'iniciar_atividade para um projeto que não é o da pasta da sessão',
+      'iniciar_atividade',
+      { projeto: 'outro', pedido: PEDIDO_DA_ATIVIDADE },
+      'Esta sessão roda na pasta do projeto rein e o pedido é para outro'
+    ],
+    [
+      'iniciar_atividade tentando escolher o tipo da atividade',
+      'iniciar_atividade',
+      { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE, teste: { referencia: 'x' } },
+      'argumento desconhecido: teste'
     ]
   ]
   for (const [nome, ferramenta, args, trecho] of recusas) {
     const r = await gravar(ferramenta, args)
     ok(`${nome}: recusa dizendo o porquê`, r.erro && r.texto.includes(trecho), r.texto)
   }
+  ok('nenhuma recusa de iniciar_atividade chegou à web', web.chamadas.length === 0, j(web.chamadas))
+  // Sem a chave liberada pelo Jean: recusa com o comando que SÓ ELE roda, e nada vai à web.
+  web.chave = null
+  const semChave = await gravar('iniciar_atividade', {
+    projeto: 'rein',
+    pedido: PEDIDO_DA_ATIVIDADE
+  })
+  web.chave = CHAVE_DA_CONVERSA
+  ok(
+    'iniciar_atividade sem a chave da conversa: diz que quem libera é o Jean, com o comando, e não chama a web',
+    semChave.erro &&
+      semChave.texto.includes('chave.ts conversa') &&
+      semChave.texto.includes('nada foi aberto') &&
+      web.chamadas.length === 0,
+    semChave.texto
+  )
   ok('nenhuma recusa gravou: a casa está idêntica', j(retrato(casa)) === j(antesDeGravar))
+
+  // --- iniciar_atividade (decisão do Jean, 02/12: a conversa abre a atividade, com o ok dele no cartão do Claude) ---
+  const i1 = await gravar('iniciar_atividade', {
+    projeto: 'rein',
+    pedido: `\n  ${PEDIDO_DA_ATIVIDADE}  \n`
+  })
+  const mandado = web.chamadas[0]
+  ok(
+    'iniciar_atividade: chama a rota de abrir da web, com a chave no cabeçalho, sem Origin, e o pedido como o Jean leu',
+    web.chamadas.length === 1 &&
+      mandado.url === 'http://127.0.0.1:47840/api/projetos/rein/atividades' &&
+      mandado.init.method === 'POST' &&
+      mandado.init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA &&
+      mandado.init.headers['content-type'] === 'application/json' &&
+      !Object.keys(mandado.init.headers).some((k) => k.toLowerCase() === 'origin') &&
+      j(JSON.parse(mandado.init.body)) === j({ pedido: PEDIDO_DA_ATIVIDADE }),
+    j(web.chamadas)
+  )
+  ok(
+    'iniciar_atividade: devolve o nome da atividade aberta, em nome de quem, e manda acompanhar; a chave não aparece',
+    !i1.erro &&
+      i1.dados?.iniciada === true &&
+      i1.dados.atividade === 'rein-2026-12-05-duplicar-tarefa' &&
+      i1.dados.titulo === 'Duplicar tarefa pela lista' &&
+      i1.dados.autor === 'jean' &&
+      i1.dados.via === 'claude-code' &&
+      i1.dados.oQueAconteceAgora.includes('ver_atividade') &&
+      !i1.texto.includes(CHAVE_DA_CONVERSA),
+    i1.texto
+  )
+  const casosDaWeb = [
+    [
+      'a Arquiteta ocupada no projeto',
+      () =>
+        new Response(
+          j({
+            erro: 'arquiteta-ocupada',
+            mensagem:
+              'A Arquiteta já está trabalhando no rein. Espere ela terminar ou responda o que ela perguntou.'
+          }),
+          { status: 409 }
+        ),
+      ['A Arquiteta já está trabalhando no rein', 'Nada foi aberto']
+    ],
+    [
+      'a chave recusada pela web (revogada)',
+      () =>
+        new Response(
+          j({
+            erro: 'sem-chave',
+            mensagem: 'Este navegador ainda não está liberado para escrever.'
+          }),
+          { status: 401 }
+        ),
+      ['recusou a chave da conversa', 'chave.ts conversa']
+    ],
+    [
+      'a web fora do ar',
+      () => {
+        throw new TypeError(`fetch failed ${CHAVE_DA_CONVERSA}`)
+      },
+      ['não respondeu', 'NÃO chame de novo sem conferir', 'listar_atividades']
+    ],
+    [
+      'a web respondendo sem JSON',
+      () => new Response('<html>502</html>', { status: 502 }),
+      ['a web respondeu 502', 'Nada foi aberto']
+    ]
+  ]
+  for (const [nome, responder, trechos] of casosDaWeb) {
+    const padrao = web.responder
+    web.responder = responder
+    const r = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE })
+    web.responder = padrao
+    ok(
+      `iniciar_atividade com ${nome}: erro dizendo o que houve, sem a chave no texto`,
+      r.erro && trechos.every((t) => r.texto.includes(t)) && !r.texto.includes(CHAVE_DA_CONVERSA),
+      r.texto
+    )
+  }
+  const padraoDaWeb = web.responder
+  web.responder = () => new Response(j({ ok: true, em: 'x', onboarding: true }), { status: 202 })
+  const i2 = await gravar('iniciar_atividade', { projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE })
+  web.responder = padraoDaWeb
+  ok(
+    'iniciar_atividade em projeto sem a documentação: diz que o pedido ficou na fila atrás do onboarding',
+    !i2.erro &&
+      i2.dados?.iniciada === false &&
+      i2.dados.naFila === true &&
+      i2.dados.oQueAconteceAgora.includes('onboarding'),
+    i2.texto
+  )
+  const antesDoOutro = web.chamadas.length
+  const i3 = await gravar('iniciar_atividade', {
+    projeto: 'outro',
+    pedido: PEDIDO_DA_ATIVIDADE,
+    confirmar_outro_projeto: true
+  })
+  ok(
+    'iniciar_atividade em outro projeto com a confirmação do Jean: abre lá',
+    !i3.erro &&
+      web.chamadas.length === antesDoOutro + 1 &&
+      web.chamadas.at(-1).url.endsWith('/api/projetos/outro/atividades'),
+    i3.texto
+  )
+  // O leitor de verdade da chave: o arquivo do cofre, e só ele. Sem o arquivo, ou com lixo nele, não há chave.
+  {
+    const cofre = join(raiz, 'casa-do-cofre')
+    mkdirSync(join(cofre, 'mikoshi-web'), { recursive: true })
+    writeFileSync(
+      join(cofre, 'mikoshi-web', 'projetos.json'),
+      j([{ apelido: 'rein', pasta: '/proj/rein', nome: 'REIN' }])
+    )
+    const vistas = []
+    const deVerdade = (extra = {}) =>
+      E.ferramentasDeEscrita({
+        casa: cofre,
+        pastaDaSessao: '/tmp/fora-de-qualquer-projeto',
+        fetchFn: async (url, init) => {
+          vistas.push(init.headers['x-mikoshi-chave'])
+          return new Response(j({ ok: true, slug: 'rein-x' }), { status: 202 })
+        },
+        ...extra
+      }).find((f) => f.name === 'iniciar_atividade')
+    const tentar = async () => {
+      try {
+        return {
+          ok: true,
+          r: await deVerdade().executar({ projeto: 'rein', pedido: PEDIDO_DA_ATIVIDADE })
+        }
+      } catch (e) {
+        return { ok: false, texto: e.message }
+      }
+    }
+    const semArquivo = await tentar()
+    mkdirSync(join(cofre, 'acessos', '_web'), { recursive: true })
+    writeFileSync(join(cofre, 'acessos', '_web', 'chave-do-claude-code'), 'isto não é uma chave\n')
+    const comLixo = await tentar()
+    writeFileSync(join(cofre, 'acessos', '_web', 'chave-do-claude-code'), `${'ab12'.repeat(16)}\n`)
+    const comChave = await tentar()
+    ok(
+      'a chave vem do arquivo do cofre: sem ele ou com lixo a ferramenta recusa sem chamar a web; com ele, é o que vai no cabeçalho',
+      !semArquivo.ok &&
+        semArquivo.texto.includes('chave.ts conversa') &&
+        !comLixo.ok &&
+        comChave.ok &&
+        comChave.r.iniciada === true &&
+        j(vistas) === j(['ab12'.repeat(16)]),
+      j([semArquivo, comLixo, comChave, vistas])
+    )
+    ok(
+      'sessão fora da pasta de qualquer projeto: não há projeto da sessão para contrariar, e o pedido segue',
+      comChave.ok
+    )
+  }
+  ok(
+    'iniciar_atividade não grava nada na casa: quem abre a atividade é a web',
+    j(retrato(casa)) === j(antesDeGravar)
+  )
 
   // --- responder_po ---
   const RESPOSTA =
@@ -1709,6 +1985,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
       n1.dados.via === 'claude-code' &&
       n1.dados.status === 'nova',
     n1.texto
+  )
+  // 02/12: a PO das tasks foi desligada (decisão do Jean). A resposta não pode prometer SPEC que ninguém vai escrever.
+  ok(
+    'registrar_task com a PO das tasks desligada: diz que a task fica parada e aponta iniciar_atividade',
+    n1.dados?.oQueAconteceAgora.includes('PO das tasks está desligada') &&
+      n1.dados.oQueAconteceAgora.includes('iniciar_atividade'),
+    n1.dados?.oQueAconteceAgora
   )
   const gravada = ID_NOVA ? task(ID_NOVA) : {}
   ok(
