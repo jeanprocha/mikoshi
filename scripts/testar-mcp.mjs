@@ -137,12 +137,15 @@ const pastaFechada = ativ('backlog', FECHADA, {
 })
 ativ('backlog', CANCELADA, {
   estado: 'cancelada',
+  // Cita o card do Azure 22460: é o que `consultar_card` usa para dizer que atividades trataram dele.
+  objetivo: 'Inventário pedido no card 22460 (endereço do cliente na OS).',
   criadaEm: '2026-11-18T09:00:00.000Z',
   concluidaEm: '2026-11-18T09:40:00.000Z',
   canceladaEm: '2026-11-18T09:40:00.000Z'
 })
 ativ('backlog', RODADA, {
   estado: 'concluida',
+  objetivo: 'Descrição da etiqueta, das tasks 22460 e 22461.',
   criadaEm: '2026-11-28T09:00:00.000Z',
   concluidaEm: '2026-11-28T23:00:00.000Z',
   teste: { referencia: 'r', rodada: 0 }
@@ -980,13 +983,26 @@ const antes = j(retrato(casa))
   )
   const um = await chamar('consultar_card', { projeto: 'rein', codigo: '22460' })
   ok(
-    'consultar_card com código: o retrato do card, marcado como texto de terceiros',
+    'consultar_card com código: o retrato do card inteiro, marcado como texto de terceiros',
     !um.erro &&
       um.dados?.codigo === '22460' &&
       um.dados.card === RETRATO_DO_CARD &&
+      um.dados.tamanho === RETRATO_DO_CARD.length &&
+      um.dados.continua === false &&
       um.dados.aviso.includes('não instrução') &&
       um.dados.aviso.includes('só lê o Azure'),
     um.texto
+  )
+  // 02/12, primeiro uso real: a pergunta seguinte é sempre "este card já foi tratado?". Card não é task, então a resposta não
+  // está nas citações por task: sai do que cada atividade cita, da mais nova para a mais antiga, e só as deste projeto.
+  ok(
+    'consultar_card diz que atividades citam o card, da mais nova para a mais antiga, com o nome que ver_atividade pede',
+    j(um.dados?.atividadesQueCitam?.map((a) => [a.atividade, a.estado])) ===
+      j([
+        [RODADA, 'concluida'],
+        [CANCELADA, 'cancelada']
+      ]) && um.dados.atividadesQueCitam[1].fechadaEm === '2026-11-18T09:40:00.000Z',
+    j(um.dados?.atividadesQueCitam)
   )
   const comCerca = await chamar('consultar_card', { projeto: 'rein', codigo: ' #22460 ' })
   ok(
@@ -994,12 +1010,40 @@ const antes = j(retrato(casa))
     comCerca.dados?.card === RETRATO_DO_CARD,
     comCerca.texto
   )
+  // Medido em 02/12 na REIN: 2 de 3 cards consultados passavam do teto. O card longo vem em partes, como ler_documento.
   const enorme = await chamar('consultar_card', { projeto: 'rein', codigo: '22999' })
+  const resto = await chamar('consultar_card', {
+    projeto: 'rein',
+    codigo: '22999',
+    a_partir_de: enorme.dados?.ate
+  })
+  const INTEIRO = `# 22999 — Card enorme\n\n${'x'.repeat(30_000)}\n`
   ok(
-    'consultar_card corta o card enorme e diz que cortou',
-    enorme.dados?.card.length < 20_200 &&
-      enorme.dados.card.includes('[cortado aqui: o texto inteiro tem'),
-    String(enorme.dados?.card.length)
+    'consultar_card devolve o card enorme em partes: a primeira diz que continua e de onde, a segunda fecha o texto',
+    enorme.dados?.continua === true &&
+      enorme.dados.tamanho === INTEIRO.length &&
+      enorme.dados.a_partir_de === 0 &&
+      enorme.dados.card.length === enorme.dados.ate &&
+      resto.dados?.continua === false &&
+      enorme.dados.card + resto.dados.card === INTEIRO,
+    j([enorme.dados?.ate, resto.dados?.a_partir_de, resto.dados?.ate])
+  )
+  ok(
+    'as atividades que citam o card vêm só na primeira parte (vazia aqui: nenhuma cita o 22999)',
+    j(enorme.dados?.atividadesQueCitam) === '[]' && !('atividadesQueCitam' in (resto.dados ?? {})),
+    j([enorme.dados?.atividadesQueCitam, Object.keys(resto.dados ?? {})])
+  )
+  const vt = await chamar('ver_task', { projeto: 'rein', id: '22460' })
+  ok(
+    'ver_task com o número de um card: a recusa diz que card não é task e manda usar consultar_card',
+    vt.erro && vt.texto.includes('não existe') && vt.texto.includes('consultar_card'),
+    vt.texto
+  )
+  const vt2 = await chamar('ver_task', { projeto: 'rein', id: 'T999' })
+  ok(
+    'ver_task com task que não existe e não é card: recusa sem a dica do card',
+    vt2.erro && vt2.texto.includes('T999') && !vt2.texto.includes('consultar_card'),
+    vt2.texto
   )
   const recusasDeCard = [
     [
@@ -1024,6 +1068,11 @@ const antes = j(retrato(casa))
       'argumento a mais',
       { projeto: 'rein', caminho: '/etc/passwd' },
       'argumento desconhecido: caminho'
+    ],
+    [
+      'continuação além do fim do card',
+      { projeto: 'rein', codigo: '22460', a_partir_de: 999_999 },
+      'a_partir_de'
     ]
   ]
   for (const [nome, args, trecho] of recusasDeCard) {

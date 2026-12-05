@@ -29,7 +29,7 @@ import {
   statusAtual,
   tasksAtivas
 } from './tasks.mjs'
-import { exigirProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
+import { dicaDeCard, exigirProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
 
 /** A marca de por onde a gravação chegou (ver `comentar` em tasks.mjs). */
 const VIA = 'claude-code'
@@ -98,7 +98,7 @@ export function ferramentasDeEscrita({ casa }) {
         type: 'object',
         properties: {
           projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
-          id: { type: 'string', description: 'Id da task que espera a resposta (ex.: 22465).' },
+          id: { type: 'string', description: 'Id da task que espera a resposta (ex.: T3).' },
           resposta: {
             type: 'string',
             description: `A resposta do Jean, nas palavras dele, de 1 a ${MAX_TEXTO} caracteres.`
@@ -112,7 +112,7 @@ export function ferramentasDeEscrita({ casa }) {
         const base = { home: casa, apelido, id: exigirId(id) }
         const texto = exigirTexto(resposta, 'resposta')
         const lida = lerTask(base)
-        if (!lida.ok) throw new Error(lida.erro)
+        if (!lida.ok) throw new Error(`${lida.erro}.${dicaDeCard(casa, apelido, id)}`)
         const task = lida.task
         const exibido = statusAtual(task, { home: casa })
         // A mesma regra da web (`responderAPo`): só a task parada NA PO. O "espera você" que vem de uma atividade
@@ -160,7 +160,10 @@ export function ferramentasDeEscrita({ casa }) {
         type: 'object',
         properties: {
           projeto: { type: 'string', description: 'Apelido do projeto (ex.: rein).' },
-          id: { type: 'string', description: 'Id da task (ex.: 22461, T3, P4).' },
+          id: {
+            type: 'string',
+            description: 'Id da task (ex.: T3, P4). Card do Azure não é task.'
+          },
           texto: { type: 'string', description: `O comentário, de 1 a ${MAX_TEXTO} caracteres.` },
           autor: {
             type: 'string',
@@ -180,7 +183,10 @@ export function ferramentasDeEscrita({ casa }) {
           )
         const corpo = exigirTexto(texto, 'texto')
         const comentou = comentar({ ...base, de: autor, texto: corpo, via: VIA })
-        if (!comentou.ok) throw new Error(`não gravei o comentário: ${comentou.erro}`)
+        if (!comentou.ok)
+          throw new Error(
+            `não gravei o comentário: ${comentou.erro}.${dicaDeCard(casa, apelido, id)}`
+          )
         return {
           gravado: true,
           projeto: apelido,
