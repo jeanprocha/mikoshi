@@ -230,7 +230,7 @@ import { campoDaCarga } from './cargaDaMaquina'
 import { camposDoVeredito, linhasDaSuiteNoRetorno } from './suiteDaArvore'
 import { soTempoEsgotado, vermelhosAceitos, vermelhosJaConhecidos } from './vermelhosDaSuite'
 import { avisoDosAmbientesForaDaBase } from './ambientesForaDaBase'
-import { chamarApi, contarRecusaIgual, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
+import { type VpnDaChamada, chamarApi, contarRecusaIgual, dadosDeTeste, DESCRICAO_LER_TELA_NO_CODIGO, ESQUEMA_CHAMAR_API, ESQUEMA_DADOS_DE_TESTE, ESQUEMA_ENTREGAR_VEREDITO_QA, ESQUEMA_LER_TELA_NO_CODIGO, ESQUEMA_VER_TELA, entregarVereditoQa, lerTelaNoCodigo, linhaDaFichaDeQa, linhasDosCriteriosParaAQa, mascararSegredosConhecidos, problemaDeProvaPeloJean, segredosDoProjeto, verTela } from './agentes/ferramentas-qa'
 // G.29 melhorias por agente, bloco 4 (itens 14 a 17): as travas da PO no `aprovar_spec` e o discovery dela sem código (`observar_projeto`).
 import {
   primeiroComandoQueLeCodigo,
@@ -7186,6 +7186,31 @@ async function garantirVpnDoPreview(opts: OpcoesArquiteta, config: ReturnType<ty
   if (typeof mod.garantirVpnDaAtividade !== 'function') return ''
   const r = await mod.garantirVpnDaAtividade(opts.projeto.pasta)
   return r.ok ? '' : `a VPN do projeto não subiu: ${truncarNaFrase(r.saida, 200)}`
+}
+
+/**
+ * VPN da atividade para `chamar_api` e as ferramentas de tela (05/12, decisão do Jean: "ela precisa estar ativa durante toda a
+ * atividade"). Antes só as ferramentas de ambiente e o preview com `"vpn": true` a ligavam; a atividade que só chama uma API atrás da VPN
+ * parava a cada fase pedindo o botão ao Jean. Quem decide se sobe é `garantirVpnParaUrl` (ponte/ambiente.mjs): host declarado como alvo
+ * da VPN, ou conexão que falhou com ela fora. Sem a ponte de ambientes (PC, teste) ou sem ficha de VPN, nada muda.
+ */
+function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
+  const nada = { ok: true, ligou: false, saida: '' }
+  return async (url, depoisDeFalha) => {
+    // Só projeto com ficha de VPN: carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
+    const fichaDaVpn = join(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido, 'vpn', 'config.json')
+    if (!existsSync(fichaDaVpn)) return nada
+    try {
+      const mod = (await import(CAMINHO_AMBIENTE_MJS)) as {
+        garantirVpnParaUrl?: (pasta: string, url: string, o: { depoisDeFalha: boolean }) => Promise<{ ok: boolean; ligou: boolean; saida: string }>
+      }
+      if (typeof mod.garantirVpnParaUrl !== 'function') return nada
+      const r = await mod.garantirVpnParaUrl(opts.projeto.pasta, url, { depoisDeFalha })
+      return { ok: r.ok, ligou: r.ligou, saida: truncarNaFrase(r.saida, 200) }
+    } catch {
+      return nada
+    }
+  }
 }
 
 /**
@@ -14548,6 +14573,11 @@ ${resp.resultado}`
           const daQa = papelDaPerna().papel === 'qa' && a.estado === 'qa'
           const rodadaDaQa = (a.qa?.rodada ?? 0) + 1
           const historicoDaRodada = daQa ? lerHistoricoDeProvas(a.pasta, rodadaDaQa) : null
+          // 05/12: tela atrás da VPN do projeto (host declarado como alvo): a VPN da atividade sobe antes de o navegador abrir.
+          if (primeiraUrl) {
+            const vpn = await vpnDaChamadaDe(opts)(primeiraUrl, false)
+            if (!vpn.ok) return fim(`Recusado, nada foi aberto: a tela fica atrás da VPN do projeto e ela não subiu (${vpn.saida.trim() || 'sem saída'}). Relate este bloqueio literal.`, true)
+          }
           const r = await executarNaTela({
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             pastaDaAtividade: a.pasta,
@@ -15163,7 +15193,7 @@ ${resp.resultado}`
         const ativa = atividades.obterAtiva()
         const comoQa: ContextoDeAgentes = { ...agentes, papelAtual: () => ({ papel: 'qa' }) }
         const r = await entregarParaQaDoTechlead(agentes, args, {
-          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
+          chamar: (item) => chamarApi(comoQa, { ...item }, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
         })
         const depois = atividades.obterAtiva()
         if (depois?.estado === 'qa') {
@@ -15325,7 +15355,7 @@ ${resp.resultado}`
           // 15/11: o ambiente reinicia sozinho a cada fase; a chamada ao preview espera ele ficar de pé em vez de cair em "host não permitido".
           const espera = ativa ? await aguardarAmbienteDaUrl(ativa.pasta, [args.url]) : null
           if (espera?.esgotou) return erro(`o ambiente da atividade ainda está ${espera.estado === 'reiniciando' ? 'reiniciando' : 'subindo'} depois de 150 s de espera; repita a chamada daqui a pouco.`)
-          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
+          const r = await chamarApi(agentes, args, { hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [], vpn: vpnDaChamadaDe(opts), ...(ativa ? { sessaoDoPreview: sessaoDaApiDoPreviewDe(opts, ativa) } : {}) })
           ultimaMedicaoEm = Date.now()
           // Avaliação de 30/10 (C4): a chamada que deu certo, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).
           if (r.ok && papelDaPerna().papel === 'po') atividades.registrarOlhadaNaExperiencia('chamarApi')
@@ -15346,6 +15376,7 @@ ${resp.resultado}`
           const r = await verTela(agentes, args, {
             navegadorMjs: join(opts.base, 'navegador.mjs'),
             hostsExtras: ativa ? hostsDoPreviewVivo(ativa.pasta) : [],
+            vpn: vpnDaChamadaDe(opts),
             aoTerminar: (t) => opts.emitir({ event: 'tela', ator: atorDaSessao(), ...resumoDoEventoDeTela(t) })
           })
           // Avaliação de 30/10 (C4): a tela que abriu, na perna da PO, conta como "olhou a experiência" (aprovar_spec cobra).

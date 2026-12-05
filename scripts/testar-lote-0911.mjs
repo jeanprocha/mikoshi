@@ -15,7 +15,7 @@
  *  (6) a QA cujo preview não subiu: `motivoDoPreviewQueNaoSubiu` e a rodada que não conta no teto.
  */
 import { buildSync } from 'esbuild'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
@@ -56,7 +56,7 @@ console.log('(1) VPN da atividade — ponte/ambiente.mjs')
   const log = join(raiz, 'vpn.log')
   writeFileSync(log, '')
   const duble = join(raiz, 'vpn-duble.mjs')
-  writeFileSync(duble, "// SEM_LIMITE (o script novo conhece VPN_LIMITE=0)\nimport { appendFileSync } from 'node:fs'\nconst [perfil, sub] = process.argv.slice(2)\nappendFileSync(process.env.FAKE_VPN_LOG, `${sub} ${perfil} LIMITE=${process.env.VPN_LIMITE ?? ''}\\n`)\nif (sub === 'estado') process.stdout.write('VPN ' + perfil + ': fora.\\n')\nelse process.stdout.write('VPN ' + perfil + ': ok\\n')\n")
+  writeFileSync(duble, "// SEM_LIMITE (o script novo conhece VPN_LIMITE=0)\nimport { appendFileSync } from 'node:fs'\nconst [perfil, sub] = process.argv.slice(2)\nappendFileSync(process.env.FAKE_VPN_LOG, `${sub} ${perfil} LIMITE=${process.env.VPN_LIMITE ?? ''}\\n`)\nif (sub === 'estado') process.stdout.write('VPN ' + perfil + (process.env.FAKE_VPN_DE_PE === '1' ? ': de pé.' : ': fora.') + '\\n')\nelse process.stdout.write('VPN ' + perfil + ': ok\\n')\n")
   const ssh = join(raiz, 'ssh-duble.mjs')
   writeFileSync(ssh, "process.stdout.write('servidor\\n')\n")
   Object.assign(process.env, {
@@ -107,9 +107,74 @@ console.log('(1) VPN da atividade — ponte/ambiente.mjs')
   const feitos = await A.fecharVpnsSemAtividade()
   ok('...com a marca e sem atividade viva: derruba (a garantia do vigia)', feitos.length === 1 && feitos[0].apelido === 'rein' && chamadas().join(' | ') === 'descer ReinVPN LIMITE=', JSON.stringify(feitos))
 
+  // --- 05/12: a VPN é do PERFIL. REIN e Reforma Tributária usam o mesmo, e em 04/12 o vigia a derrubou 22 vezes "em nome" da
+  // Reforma (sem atividade) enquanto atividades da REIN rodavam nela.
+  const reforma = join(raiz, 'projetos', 'reforma')
+  const outra = join(raiz, 'projetos', 'outra')
+  for (const [apelido, perfil] of [['reforma', 'ReinVPN'], ['outra', 'OutraVPN']]) {
+    mkdirSync(join(acessos, apelido, 'vpn'), { recursive: true })
+    writeFileSync(join(acessos, apelido, 'vpn', 'config.json'), JSON.stringify({ tipo: 'openvpn3', perfil }))
+  }
+  // A Reforma vem ANTES na lista, de propósito: era olhando o projeto parado primeiro que o vigia derrubava a VPN do outro.
+  writeFileSync(join(acessos, 'projetos.json'), JSON.stringify([{ apelido: 'reforma', pasta: reforma }, { apelido: 'rein', pasta: projeto }, { apelido: 'outra', pasta: outra }]))
+  gravarAtiv('executando')
+  ok('atividadeVivaNoPerfil: acha a atividade viva do OUTRO projeto que usa o mesmo perfil', JSON.stringify(A.atividadeVivaNoPerfil('ReinVPN', 'reforma')) === JSON.stringify({ apelido: 'rein', slug: 'rein-2026-11-09-x' }), JSON.stringify(A.atividadeVivaNoPerfil('ReinVPN', 'reforma')))
+  ok('...e perfil diferente não segura ninguém', A.atividadeVivaNoPerfil('OutraVPN', 'outra') === null)
+  writeFileSync(A.marcaSemLimite('ReinVPN'), 'x')
+  limpar()
+  const comOutroVivo = await A.fecharVpnsSemAtividade()
+  ok('o vigia NÃO derruba a VPN compartilhada: a Reforma está parada, mas a REIN tem atividade viva no mesmo perfil', comOutroVivo.length === 0 && chamadas().length === 0, `${JSON.stringify(comOutroVivo)} | ${chamadas().join(' | ')}`)
+  const fimDaReforma = await A.vpnFimDaAtividade(reforma)
+  ok('o fim de uma atividade da Reforma também não derruba, e diz quem a segura', chamadas().length === 0 && fimDaReforma.saida.includes('em rein, que usa a mesma VPN'), `${fimDaReforma.saida} | ${chamadas().join(' | ')}`)
+  gravarAtiv('concluida')
+  limpar()
+  const semNinguem = await A.fecharVpnsSemAtividade()
+  ok('sem atividade viva em NENHUM projeto do perfil: o vigia derruba, e UMA vez só (não uma por projeto)', semNinguem.length === 1 && chamadas().join(' | ') === 'descer ReinVPN LIMITE=', `${JSON.stringify(semNinguem)} | ${chamadas().join(' | ')}`)
+  writeFileSync(A.marcaSemLimite('OutraVPN'), 'x')
+  gravarAtiv('executando')
+  limpar()
+  const doisPerfis = await A.fecharVpnsSemAtividade()
+  ok('cada perfil é decidido à parte: o que tem atividade fica, o que não tem cai', doisPerfis.length === 1 && doisPerfis[0].apelido === 'outra' && chamadas().join(' | ') === 'descer OutraVPN LIMITE=', `${JSON.stringify(doisPerfis)} | ${chamadas().join(' | ')}`)
+  rmSync(A.marcaSemLimite('OutraVPN'), { force: true })
+  rmSync(A.marcaSemLimite('ReinVPN'), { force: true })
+
+  // --- 05/12: a VPN da atividade para a chamada de API e de tela (`garantirVpnParaUrl`)
+  writeFileSync(join(acessos, 'rein', 'vpn', 'config.json'), JSON.stringify({ tipo: 'openvpn3', perfil: 'ReinVPN', alvos: ['interno.exemplo.test:8080', 'Banco.Exemplo.Test:3306'] }))
+  const U = (r) => `${r.ok}/${r.ligou}`
+  gravarAtiv('executando')
+  limpar()
+  const naoAlvo = await A.garantirVpnParaUrl(projeto, 'https://publico.exemplo.test/v1')
+  ok('host que não é alvo declarado: a VPN não sobe antes da chamada (subir na VPS derruba a do Jean)', U(naoAlvo) === 'true/false' && chamadas().length === 0, `${U(naoAlvo)} | ${chamadas().join(' | ')}`)
+  const alvo = await A.garantirVpnParaUrl(projeto, 'http://interno.exemplo.test:8080/api/x')
+  ok('host declarado como alvo (com qualquer porta e caminho): sobe ANTES, sem limite, e diz que ligou', U(alvo) === 'true/true' && chamadas().join(' | ') === 'estado ReinVPN LIMITE= | subir ReinVPN LIMITE=0', `${U(alvo)} | ${chamadas().join(' | ')}`)
+  limpar()
+  const alvoEmOutraCaixa = await A.garantirVpnParaUrl(projeto, 'http://BANCO.exemplo.test/')
+  ok('o host do alvo casa sem diferença de caixa e sem olhar a porta', U(alvoEmOutraCaixa) === 'true/true', U(alvoEmOutraCaixa))
+  limpar()
+  const depois = await A.garantirVpnParaUrl(projeto, 'https://publico.exemplo.test/v1', { depoisDeFalha: true })
+  ok('a conexão falhou e a VPN estava FORA: sobe mesmo sem ser alvo, e quem chamou repete', U(depois) === 'true/true' && chamadas().join(' | ') === 'estado ReinVPN LIMITE= | subir ReinVPN LIMITE=0', `${U(depois)} | ${chamadas().join(' | ')}`)
+  process.env.FAKE_VPN_DE_PE = '1'
+  limpar()
+  const depoisDePe = await A.garantirVpnParaUrl(projeto, 'https://publico.exemplo.test/v1', { depoisDeFalha: true })
+  ok('a conexão falhou com a VPN JÁ de pé: a falha não é dela, nada sobe e ninguém repete', U(depoisDePe) === 'true/false' && chamadas().join(' | ') === 'estado ReinVPN LIMITE=', `${U(depoisDePe)} | ${chamadas().join(' | ')}`)
+  limpar()
+  const dePeComTimer = await A.garantirVpnParaUrl(projeto, 'http://interno.exemplo.test:8080/api/x')
+  ok('alvo com a VPN de pé pelo BOTÃO (com timer, sem a marca): vira VPN da atividade, para não cair no meio dela', U(dePeComTimer) === 'true/false' && chamadas().join(' | ') === 'estado ReinVPN LIMITE= | subir ReinVPN LIMITE=0', `${U(dePeComTimer)} | ${chamadas().join(' | ')}`)
+  writeFileSync(A.marcaSemLimite('ReinVPN'), 'x')
+  limpar()
+  const jaDaAtividade = await A.garantirVpnParaUrl(projeto, 'http://interno.exemplo.test:8080/api/x')
+  ok('alvo com a VPN da atividade já de pé: só confere, não chama o subir a cada chamada de API', U(jaDaAtividade) === 'true/false' && chamadas().join(' | ') === 'estado ReinVPN LIMITE=', `${U(jaDaAtividade)} | ${chamadas().join(' | ')}`)
+  rmSync(A.marcaSemLimite('ReinVPN'), { force: true })
+  delete process.env.FAKE_VPN_DE_PE
+  gravarAtiv('concluida')
+  limpar()
+  const semAtividade = await A.garantirVpnParaUrl(projeto, 'http://interno.exemplo.test:8080/api/x', { depoisDeFalha: true })
+  ok('sem atividade viva do projeto a VPN da atividade não se aplica', U(semAtividade) === 'true/false' && chamadas().length === 0, `${U(semAtividade)} | ${chamadas().join(' | ')}`)
+
   writeFileSync(join(acessos, 'rein', 'vpn', 'config.json'), JSON.stringify({ tipo: 'nenhuma' }))
   gravarAtiv('executando')
   limpar()
+  ok('projeto sem VPN: garantirVpnParaUrl não chama o script nem depois de falha', U(await A.garantirVpnParaUrl(projeto, 'http://interno.exemplo.test:8080/', { depoisDeFalha: true })) === 'true/false' && chamadas().length === 0)
   ok('projeto sem VPN: garantirVpnDaAtividade não chama o script', (await A.garantirVpnDaAtividade(projeto)).ok && chamadas().length === 0)
   const antigo = join(raiz, 'vpn-antigo.sh')
   writeFileSync(antigo, '#!/usr/bin/env bash\nLIMITE="${VPN_LIMITE:-300}"\n')

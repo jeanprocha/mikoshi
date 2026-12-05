@@ -102,6 +102,72 @@ console.log('\n(3) Sem credencial, nada muda')
   ok('o marcador vai literal', r.ok && JSON.parse(enviados.at(-1).init.body).texto === '{{senha}}', enviados.at(-1).init.body)
 }
 
+// 05/12 (decisão do Jean: a VPN fica ativa durante toda a atividade). `chamar_api` não ligava a VPN: na primeira atividade da Reforma
+// Tributária a QA parou duas vezes em "fetch failed" esperando o botão. Quem decide se a VPN sobe é a ponte (`garantirVpnParaUrl`); aqui
+// se confere só o que a chamada faz com a resposta dela.
+console.log('\n(4) A VPN da atividade na chamada')
+{
+  const GET = { metodo: 'GET', url: 'https://api.exemplo.test/v1/clientes/1' }
+  const contarProvas = () => {
+    let n = 0
+    while (existsSync(join(atividade, 'provas', 'qa', String(n + 1)))) n++
+    return n
+  }
+  /** Uma rede que falha as `falhas` primeiras vezes e depois responde 200, anotando a ordem do que aconteceu. */
+  const cenario = (falhas, respostaDaVpn) => {
+    const ordem = []
+    let n = 0
+    const rede = async () => {
+      ordem.push('rede')
+      if (n++ < falhas) throw new TypeError('fetch failed')
+      return new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    const vpn = async (url, depoisDeFalha) => {
+      ordem.push(depoisDeFalha ? 'vpn-depois' : 'vpn-antes')
+      return typeof respostaDaVpn === 'function' ? respostaDaVpn(depoisDeFalha) : respostaDaVpn
+    }
+    return { ordem, rede, vpn }
+  }
+  const semMexer = { ok: true, ligou: false, saida: '' }
+
+  const a = cenario(0, semMexer)
+  const ra = await chamarApi(ctx, GET, { fetchFn: a.rede, vpn: a.vpn })
+  ok('a VPN é consultada ANTES de a chamada sair (o alvo declarado sobe antes), e a chamada que deu certo não a consulta de novo', ra.ok && a.ordem.join(' ') === 'vpn-antes rede' && !ra.texto.includes('plataforma:'), `${a.ordem.join(' ')} | ${ra.texto}`)
+
+  const antes = contarProvas()
+  const b = cenario(1, (depois) => (depois ? { ok: true, ligou: true, saida: 'VPN: de pé' } : semMexer))
+  const rb = await chamarApi(ctx, GET, { fetchFn: b.rede, vpn: b.vpn })
+  ok('sem conexão e a VPN estava fora: a plataforma liga, repete UMA vez e devolve o resultado da repetição', rb.ok && b.ordem.join(' ') === 'vpn-antes rede vpn-depois rede', `${b.ordem.join(' ')} | ${rb.texto}`)
+  ok('...dizendo ao agente o que fez, para ele não pedir a VPN ao Jean', rb.texto.includes('plataforma:') && rb.texto.includes('Liguei a VPN') && rb.texto.includes('até o fim da atividade'), rb.texto)
+  ok('...e as duas tentativas ficam em pastas de prova separadas', contarProvas() === antes + 2, String(contarProvas() - antes))
+
+  const c = cenario(9, semMexer)
+  const rc = await chamarApi(ctx, GET, { fetchFn: c.rede, vpn: c.vpn })
+  ok('sem conexão com a VPN já de pé: a falha não é dela, não repete e não põe nota', !rc.ok && c.ordem.join(' ') === 'vpn-antes rede vpn-depois' && rc.texto.includes('a conexão falhou') && !rc.texto.includes('plataforma:'), `${c.ordem.join(' ')} | ${rc.texto}`)
+
+  const d = cenario(9, (depois) => (depois ? { ok: false, ligou: false, saida: 'VPN ReinVPN: não conectou em 60 s.' } : semMexer))
+  const rd = await chamarApi(ctx, GET, { fetchFn: d.rede, vpn: d.vpn })
+  ok('sem conexão e a VPN não sobe: a recusa leva o motivo da VPN como o bloqueio a relatar', !rd.ok && d.ordem.join(' ') === 'vpn-antes rede vpn-depois' && rd.texto.includes('ela não subiu (VPN ReinVPN: não conectou em 60 s.)'), `${d.ordem.join(' ')} | ${rd.texto}`)
+
+  const e = cenario(9, { ok: false, ligou: false, saida: 'perfil não importado' })
+  const re = await chamarApi(ctx, GET, { fetchFn: e.rede, vpn: e.vpn })
+  ok('a VPN do alvo já não tinha subido ANTES: a chamada é tentada mesmo assim, e a nota diz o motivo sem pedir a VPN duas vezes', !re.ok && e.ordem.join(' ') === 'vpn-antes rede' && re.texto.includes('ela não subiu (perfil não importado)'), `${e.ordem.join(' ')} | ${re.texto}`)
+
+  const f = cenario(9, semMexer)
+  const rf = await chamarApi(ctx, GET, { fetchFn: f.rede })
+  ok('sem a dependência da VPN (PC, teste) nada muda: a falha de conexão volta como sempre', !rf.ok && f.ordem.join(' ') === 'rede' && !rf.texto.includes('plataforma:'), rf.texto)
+
+  const g = cenario(1, () => { throw new Error('a ponte de ambientes caiu') })
+  const rg = await chamarApi(ctx, GET, { fetchFn: g.rede, vpn: g.vpn })
+  ok('a dependência da VPN que lança não derruba a chamada', !rg.ok && rg.texto.includes('a conexão falhou'), rg.texto)
+
+  const h = { n: 0 }
+  const lenta = () => new Promise((_, falha) => { h.n++; const err = new Error('aborted'); err.name = 'AbortError'; falha(err) })
+  const vpnH = cenario(0, (depois) => (depois ? { ok: true, ligou: true, saida: '' } : semMexer))
+  const rh = await chamarApi(ctx, GET, { fetchFn: lenta, vpn: vpnH.vpn })
+  ok('tempo esgotado também é falta de conexão: com a VPN fora, liga e repete uma vez (e só uma)', !rh.ok && h.n === 2 && vpnH.ordem.join(' ') === 'vpn-antes vpn-depois' && rh.texto.includes('Liguei a VPN'), `${h.n} | ${vpnH.ordem.join(' ')} | ${rh.texto}`)
+}
+
 rmSync(base, { recursive: true, force: true })
 rmSync(dirBundle, { recursive: true, force: true })
 console.log(`\n${falhas === 0 ? `OK — ${total} verificações` : `${falhas} FALHA(S) em ${total} verificações`}`)

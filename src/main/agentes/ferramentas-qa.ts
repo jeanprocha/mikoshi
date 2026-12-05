@@ -1469,10 +1469,25 @@ export type DependenciasDaApi = {
    * recusa 401 renova UMA vez. `arquiteta.ts` liga; sem ela nada muda.
    */
   sessaoDoPreview?: (renovar: boolean) => Promise<{ ok: true; token: string } | { ok: false; motivo: string }>
+  /** 05/12: a VPN da atividade para esta URL (ver `VpnDaChamada`). `arquiteta.ts` liga; sem ela nada muda. */
+  vpn?: VpnDaChamada
 }
 
-/** O que a chamada contou sobre a sessão automática do preview: o invólucro de renovação precisa saber se ela foi usada e o que a Api disse. */
-type MetaDaSessaoDoPreview = { usou?: boolean; status?: number }
+/**
+ * 05/12 (decisão do Jean: a VPN fica ativa durante toda a atividade): quem liga a VPN do projeto para uma chamada de API ou de tela
+ * (`garantirVpnParaUrl`, ponte/ambiente.mjs). `depoisDeFalha: false` é o pedido de ANTES da chamada (só sobe se o host é um alvo declarado
+ * da VPN); `true` é o de depois de a conexão falhar (sobe se ela estava fora). `ligou` diz que estava fora e subiu: vale repetir a chamada.
+ */
+export type VpnDaChamada = (url: string, depoisDeFalha: boolean) => Promise<{ ok: boolean; ligou: boolean; saida: string }>
+
+/**
+ * O que a chamada contou a quem a envolve: a sessão automática do preview (se foi usada e o que a Api disse, para a renovação) e, desde
+ * 05/12, se ela nem chegou a ter resposta (`semConexao`), que é quando a VPN desligada entra em questão.
+ */
+type MetaDaSessaoDoPreview = { usou?: boolean; status?: number; semConexao?: boolean }
+
+/** A resposta com uma nota da plataforma no fim (o que ela fez por conta própria nesta chamada: ligar a VPN, repetir). */
+const comNota = (r: Resposta, nota: string): Resposta => ({ ...r, texto: `${r.texto}\n\n${nota}` })
 
 /**
  * O corpo da API com o JSON decodificado: o legado devolve "não" como ão, e o `contem` comparado com o texto cru dava falso
@@ -1493,12 +1508,27 @@ export function corpoContemTexto(corpo: string, texto: string): boolean {
 }
 
 export async function chamarApi(ctx: ContextoDeAgentes, args: Parameters<typeof chamarApiUmaVez>[1], deps: DependenciasDaApi = {}): Promise<Resposta> {
+  // 05/12: o host é um alvo declarado da VPN do projeto? Ela sobe ANTES da chamada e fica até o fim da atividade. Falha da VPN não
+  // impede a tentativa: a chamada diz o que aconteceu, e a nota abaixo diz por quê.
+  const vpnAntes = deps.vpn ? await deps.vpn(args.url, false).catch(() => null) : null
   const meta: MetaDaSessaoDoPreview = {}
   const r = await chamarApiUmaVez(ctx, args, deps, { renovar: false, meta })
   // 15/11: a Api recusou (401) a sessão do preview — ela pode ter morrido com o reinício do ambiente. Renova UMA vez e repete (nova pasta provas/qa/<n>).
   if (meta.usou && meta.status === 401) return chamarApiUmaVez(ctx, args, deps, { renovar: true, meta: {} })
+  if (!meta.semConexao || !deps.vpn) return r
+  if (vpnAntes && !vpnAntes.ok) return comNota(r, NOTA_VPN_NAO_SUBIU(vpnAntes.saida))
+  // A conexão falhou. Se a VPN do projeto estava FORA, a plataforma a liga e repete a chamada UMA vez (nova pasta provas/qa/<n>): na
+  // primeira atividade da Reforma Tributária (04/12) a QA parou duas vezes em "fetch failed" esperando o Jean ligar a VPN pelo botão.
+  const vpnDepois = await deps.vpn(args.url, true).catch(() => null)
+  if (vpnDepois?.ligou) return comNota(await chamarApiUmaVez(ctx, args, deps, { renovar: false, meta: {} }), NOTA_VPN_LIGADA)
+  if (vpnDepois && !vpnDepois.ok) return comNota(r, NOTA_VPN_NAO_SUBIU(vpnDepois.saida))
   return r
 }
+
+const NOTA_VPN_LIGADA =
+  'plataforma: a primeira tentativa não teve conexão e a VPN do projeto estava desligada. Liguei a VPN (ela fica de pé até o fim da atividade, sem pedir nada ao Jean) e repeti a chamada; o resultado acima é o da repetição, e a tentativa sem VPN ficou na pasta de prova anterior.'
+const NOTA_VPN_NAO_SUBIU = (saida: string): string =>
+  `plataforma: tentei ligar a VPN do projeto para esta chamada e ela não subiu (${saida.trim() || 'sem saída'}). Este é o bloqueio a relatar: não peça ao Jean para ligar pelo botão sem dizer este motivo.`
 
 async function chamarApiUmaVez(
   ctx: ContextoDeAgentes,
@@ -1639,6 +1669,8 @@ async function chamarApiUmaVez(
     })
   } catch (err) {
     clearTimeout(timer)
+    // Sem resposta nenhuma (recusa, DNS, tempo esgotado): é o caso em que a VPN desligada entra em questão (ver `chamarApi`).
+    interno.meta.semConexao = true
     const abortou = (err as Error)?.name === 'AbortError'
     const motivo = abortou
       ? `sem resposta em ${TETOS_DOS_AGENTES.timeoutDaApiMs / 1000} s`
@@ -1792,6 +1824,8 @@ export type DependenciasDaTela = {
   executar?: typeof executarNaTela
   /** O evento `tela` do log (números, nunca o texto da tela): quem sabe montá-lo é `arquiteta.ts`. */
   aoTerminar?: (r: RespostaDaTela) => void
+  /** 05/12: a VPN da atividade para a URL (ver `VpnDaChamada`). Na tela vale só o pedido de antes: o host é alvo declarado da VPN. */
+  vpn?: VpnDaChamada
 }
 
 /**
@@ -1849,6 +1883,9 @@ export async function verTela(
     { acao: 'ler' },
     { acao: 'foto', nome: 'tela' }
   ]
+  // 05/12: tela atrás da VPN do projeto (host declarado como alvo): a VPN da atividade sobe antes de o navegador abrir.
+  const vpn = deps.vpn ? await deps.vpn(args.url, false).catch(() => null) : null
+  if (vpn && !vpn.ok) return recusa(`Recusado, nada foi aberto: a tela fica atrás da VPN do projeto e ela não subiu (${vpn.saida.trim() || 'sem saída'}). Relate este bloqueio literal.`)
   const r = await (deps.executar ?? executarNaTela)({
     navegadorMjs: deps.navegadorMjs,
     pastaDaAtividade: a.pasta,

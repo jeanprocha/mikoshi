@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-05 09:58
+VPN: `chamar_api`, `ver_tela` e `testar_na_tela` ligam a VPN do projeto sozinhas: antes da chamada, quando o host é um alvo declarado da VPN; ou depois de a conexão falhar com ela desligada, e aí a plataforma repete a chamada uma vez. Ela fica de pé até o fim da atividade, mesmo com outro projeto no mesmo perfil. Não peça ao Jean para ligar a VPN: se ela não subir, a resposta traz o motivo, que é o bloqueio a relatar.
+
 ## 2026-12-02 00:20
 Merge: projeto marcado como de trabalho na ficha, com `deploy: "autonomo"`, mergeia pelo cartão mesmo com um repositório só fora do Azure (a DKT). `concluir_atividade` publica a branch e pede o ok do Jean; com o ok, a plataforma faz o merge na base por fast-forward. Nesses projetos `merge_pull_request` não é liberado. Projeto pessoal não muda.
 

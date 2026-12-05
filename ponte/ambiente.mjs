@@ -249,7 +249,10 @@ export function vpnDoProjeto(pastaProjeto) {
   }
   if (cfg?.tipo === 'nenhuma' || cfg?.tipo === 'snx-rs') return { tipo: cfg.tipo, apelido }
   if (cfg?.tipo === 'openvpn3') {
-    if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido }
+    // `alvos` (05/12): os endereços que o Jean declarou como "atrás desta VPN" na tela Rede (host ou host:porta). Até aqui só o botão
+    // "Testar conexão" os usava; agora dizem também quando uma chamada de API ou de tela precisa da VPN da atividade.
+    const alvos = Array.isArray(cfg.alvos) ? cfg.alvos.filter((a) => typeof a === 'string' && a.trim()) : []
+    if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido, alvos }
     return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} é openvpn3 sem um perfil válido` }
   }
   return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} tem um tipo desconhecido: ${JSON.stringify(cfg?.tipo)}` }
@@ -325,6 +328,36 @@ export function atividadeViva(apelido) {
 }
 
 /**
+ * A atividade viva de QUALQUER projeto que usa este perfil openvpn3 (`{ apelido, slug }`), ou null.
+ *
+ * 05/12: REIN e Reforma Tributária usam o mesmo perfil, e a VPN é uma só. Quem decidia derrubar olhava só o projeto da vez: em 04/12 o
+ * vigia derrubou a VPN 22 vezes "em nome" da Reforma (sem atividade) enquanto atividades da REIN rodavam nela. A VPN é do PERFIL: só cai
+ * quando nenhum projeto que a usa tem atividade viva. Sem a lista de projetos (máquina sem mikoshi-web), vale só o projeto de quem pergunta.
+ */
+export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
+  let lista = []
+  try {
+    lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
+  } catch {
+    // sem a lista: cai no projeto de quem pergunta, abaixo
+  }
+  const vistos = new Set()
+  for (const p of Array.isArray(lista) ? lista : []) {
+    if (!p?.pasta || typeof p.apelido !== 'string' || vistos.has(p.apelido)) continue
+    vistos.add(p.apelido)
+    const vpn = vpnDoProjeto(p.pasta)
+    if (vpn.tipo !== 'openvpn3' || vpn.perfil !== perfil) continue
+    const slug = atividadeViva(vpn.apelido)
+    if (slug) return { apelido: vpn.apelido, slug }
+  }
+  if (apelidoDeQuemPergunta && !vistos.has(apelidoDeQuemPergunta)) {
+    const slug = atividadeViva(apelidoDeQuemPergunta)
+    if (slug) return { apelido: apelidoDeQuemPergunta, slug }
+  }
+  return null
+}
+
+/**
  * Sobe (ou confirma) a VPN openvpn3 do projeto SEM desligamento automático (`VPN_LIMITE=0`: o script desarma o timer e
  * grava a marca "sem limite", que faz o botão da tela Conexão não rearmar os 5 min enquanto ela valer). Chamar de novo é
  * barato e idempotente: com a VPN de pé, o script só desarma um timer que o botão tenha armado.
@@ -343,6 +376,44 @@ export async function garantirVpnDaAtividade(pastaProjeto) {
   return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
 }
 
+/** O host de um endereço declarado (`host`, `host:porta` ou uma URL), em minúsculas; '' se não der para ler. */
+function hostDoEndereco(endereco) {
+  const t = String(endereco ?? '').trim().toLowerCase()
+  if (!t) return ''
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(t) ? t : `http://${t}`).hostname
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * A VPN da atividade para a chamada que NÃO passa pelas ferramentas de ambiente: `chamar_api` e as de tela (05/12, o Jean: "ela precisa
+ * estar ativa durante toda a atividade"). Até aqui só `comVpn` e o preview com `"vpn": true` a ligavam; o projeto que só tem um endereço
+ * HTTP atrás da VPN dependia do botão da tela, que cai sozinho, e a atividade parava a cada fase pedindo "ligue a VPN".
+ *
+ * Dois gatilhos, para ela não subir à toa (o perfil aceita uma conexão por vez: subir na VPS derruba a do Jean):
+ *  - o host da URL é um dos ALVOS declarados na Rede do projeto: sobe antes da chamada, e desarma o timer que o botão tenha armado;
+ *  - `depoisDeFalha`: a conexão falhou e a VPN estava FORA: sobe, e quem chamou repete a chamada uma vez. Com ela já de pé a falha não é
+ *    dela, e nada muda.
+ * Só com atividade viva do projeto e só openvpn3 (a snx-rs do DKT segue o ciclo de cada operação). `ligou` diz que ela estava fora e subiu.
+ */
+export async function garantirVpnParaUrl(pastaProjeto, url, { depoisDeFalha = false } = {}) {
+  const nada = (saida) => ({ ok: true, ligou: false, saida })
+  const vpn = vpnDoProjeto(pastaProjeto)
+  if (vpn.tipo !== 'openvpn3') return nada('sem VPN de atividade neste projeto')
+  if (!atividadeViva(vpn.apelido)) return nada('sem atividade viva: a VPN da atividade não se aplica')
+  const host = hostDoEndereco(url)
+  const ehAlvo = !!host && vpn.alvos.some((a) => hostDoEndereco(a) === host)
+  if (!ehAlvo && !depoisDeFalha) return nada('o endereço não é um alvo declarado da VPN')
+  const jaEstava = await vpnJaConectada(vpn)
+  if (jaEstava && !ehAlvo) return nada('a VPN já estava de pé: a falha não é dela')
+  // De pé e já sem limite: é a VPN da atividade; chamar o `subir` de novo só gastaria um processo a cada chamada de API.
+  if (jaEstava && existsSync(marcaSemLimite(vpn.perfil))) return nada('a VPN da atividade já estava de pé')
+  const r = await garantirVpnDaAtividade(pastaProjeto)
+  return { ok: r.ok, ligou: r.ok && !jaEstava, saida: r.saida }
+}
+
 /** Com o script antigo (sem `VPN_LIMITE=0`), o limite que a VPN da atividade usa: 12 h. O fim da atividade continua derrubando. */
 const LIMITE_COM_SCRIPT_ANTIGO_S = 12 * 3600
 
@@ -359,7 +430,12 @@ export function scriptConheceSemLimite(caminho = OPENVPN3_SH) {
 export async function vpnFimDaAtividade(pastaProjeto) {
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'sem VPN de atividade neste projeto', truncado: false, duracaoMs: 0 }
-  if (atividadeViva(vpn.apelido)) return { ok: true, saida: 'ainda há atividade viva neste projeto: a VPN fica', truncado: false, duracaoMs: 0 }
+  // A VPN é do perfil, não do projeto: a atividade de outro projeto que usa o mesmo perfil a segura (ver `atividadeVivaNoPerfil`).
+  const viva = atividadeVivaNoPerfil(vpn.perfil, vpn.apelido)
+  if (viva) {
+    const onde = viva.apelido === vpn.apelido ? 'neste projeto' : `em ${viva.apelido}, que usa a mesma VPN`
+    return { ok: true, saida: `ainda há atividade viva ${onde}: a VPN fica`, truncado: false, duracaoMs: 0 }
+  }
   return vpnDescer(pastaProjeto)
 }
 
@@ -382,12 +458,17 @@ export async function fecharVpnsSemAtividade() {
   } catch {
     return feitos
   }
+  // Um perfil compartilhado por dois projetos é UMA VPN: decide-se por perfil, uma vez, e só cai se nenhum projeto que o usa tem
+  // atividade viva (05/12; antes o laço olhava projeto a projeto e o que estava parado derrubava a VPN do que estava rodando).
+  const perfisVistos = new Set()
   for (const p of Array.isArray(lista) ? lista : []) {
     if (!p?.pasta || !p?.apelido) continue
     const vpn = vpnDoProjeto(p.pasta)
     if (vpn.tipo !== 'openvpn3') continue
+    if (perfisVistos.has(vpn.perfil)) continue
+    perfisVistos.add(vpn.perfil)
     if (!existsSync(marcaSemLimite(vpn.perfil))) continue
-    if (atividadeViva(vpn.apelido)) continue
+    if (atividadeVivaNoPerfil(vpn.perfil, vpn.apelido)) continue
     const r = await vpnDescer(p.pasta)
     feitos.push({ apelido: vpn.apelido, ok: r.ok, saida: r.saida })
   }
