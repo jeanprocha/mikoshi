@@ -2228,21 +2228,46 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(web.chamadas.at(-1))
   )
   {
-    const qs = s1?.perguntarAssim?.chamadas?.[0]?.questions ?? []
+    const pa = s1?.perguntarAssim
+    const qs = pa?.chamadas?.[0]?.questions ?? []
     ok(
-      'ok da SPEC com perguntas da PO: um cartão só, uma aba por pergunta e a do ok por último, com a SPEC no painel de "Aprovar"',
-      s1?.perguntarAssim?.chamadas.length === 1 &&
-        j(qs.map((q) => q.header)) === j(['Pergunta 1', 'Pergunta 2', 'Ok da SPEC']) &&
-        j(s1.perguntarAssim.ordem) === j(['q1', 'q2', 'ok']) &&
+      'ok da SPEC com perguntas da PO: um cartão só com uma aba por pergunta, e a do ok fora dele, para a sessão escolher a versão',
+      pa?.chamadas.length === 1 &&
+        j(qs.map((q) => q.header)) === j(['Pergunta 1', 'Pergunta 2']) &&
+        j(pa.ordem) === j(['q1', 'q2', 'ok']) &&
         j(qs[0].options.map((o) => o.label)) === j(['Data (Recomendado)', 'Nome']) &&
         qs[0].options[0].description === 'a tela já usa' &&
-        j(qs[2].options.map((o) => o.label)) === j(['Aprovar', 'Devolver com comentário']) &&
-        qs[2].question.startsWith('O ok da SPEC: aprova') &&
-        qs[2].options[0].preview.includes('OBJETIVO\nListar por data.') &&
-        !('preview' in qs[2].options[1]) &&
-        s1.perguntarAssim.comoGravar.includes('PERGUNTE o que mudar') &&
-        !('perguntarEmTexto' in s1.perguntarAssim),
-      j(s1?.perguntarAssim)
+        pa.ok.ondeEntra.includes('última chamada') &&
+        !('perguntarEmTexto' in pa),
+      j(pa)
+    )
+    // 05/12 ("apagar tarefa"): a sessão recomendou devolver e o cartão abriu com "Aprovar" em cima. O ok vem nas duas versões.
+    const aprova = pa?.ok?.seVoceRecomendaAprovar
+    const devolve = pa?.ok?.seVoceRecomendaDevolver
+    ok(
+      'o ok vem em duas versões: a resposta que a sessão recomenda fica primeiro e marcada, e a SPEC vai no painel de "Aprovar" nas duas',
+      j(aprova?.options.map((o) => o.label)) ===
+        j(['Aprovar (Recomendado)', 'Devolver com comentário']) &&
+        j(devolve?.options.map((o) => o.label)) ===
+          j(['Devolver com comentário (Recomendado)', 'Aprovar']) &&
+        aprova.header === 'Ok da SPEC' &&
+        devolve.header === 'Ok da SPEC' &&
+        aprova.question.startsWith('O ok da SPEC: aprova') &&
+        aprova.options[0].preview.includes('OBJETIVO\nListar por data.') &&
+        devolve.options[1].preview === aprova.options[0].preview &&
+        !('preview' in aprova.options[1]),
+      j(pa?.ok)
+    )
+    ok(
+      'ao recomendar devolver, o comentário sugerido vai INTEIRO na opção (no lugar marcado), e sem ele mostrado a sessão tem de perguntar',
+      devolve?.options[0].description.includes('Comentário sugerido: "{{comentario}}"') &&
+        devolve.options[0].description.includes('Sem nota, é este o texto que vai') &&
+        pa.comoGravar.includes('SE a opção que ele escolheu o mostrava inteiro') &&
+        pa.comoGravar.includes('PERGUNTE o que mudar') &&
+        s1.comoResponder.includes('ok.seVoceRecomendaDevolver') &&
+        s1.comoResponder.includes('{{comentario}}') &&
+        s1.comoResponder.includes('INTEIRAS (label, description e preview)'),
+      j([devolve?.options[0], s1?.comoResponder])
     )
     const comMarca = await gravar('responder_cartao', {
       porque: PORQUE,
@@ -2262,6 +2287,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
   // O formato do cartão do Claude, caso a caso (os limites dele: 4 perguntas por cartão, de 2 a 4 opções cada).
   {
     const duas = [{ rotulo: 'Sim' }, { rotulo: 'Não' }]
+    // O cartão como a sessão o abre: as chamadas, com o ok acrescentado no fim da última.
+    const comoAbre = (c, versao = 'seVoceRecomendaAprovar') =>
+      c.chamadas.map((ch, i) => ({
+        questions:
+          i === c.chamadas.length - 1 && c.ok ? [...ch.questions, c.ok[versao]] : ch.questions
+      }))
     ok(
       'ok simples (sem perguntas da PO) não vira cartão de pergunta: o cartão de permissão já é o botão',
       L.cartaoComoPergunta(CARTAO) === null &&
@@ -2278,25 +2309,32 @@ function conversar(arquivo, linhas, ambiente = {}) {
           opcoes: ['A', 'B', 'C', 'D', 'E']
         }) === null
     )
-    const cinco = L.cartaoComoPergunta({
+    const perguntasDaPo = (n) => ({
       tipo: 'gate-spec',
       texto: 'SPEC.',
       spec: {
-        perguntas: [1, 2, 3, 4, 5].map((n) => ({
-          id: `q${n}`,
-          texto: `Pergunta ${n}?`,
+        perguntas: Array.from({ length: n }, (_, i) => ({
+          id: `q${i + 1}`,
+          texto: `Pergunta ${i + 1}?`,
           opcoes: duas
         }))
       }
     })
+    const tres = L.cartaoComoPergunta(perguntasDaPo(3))
+    const quatro = L.cartaoComoPergunta(perguntasDaPo(4))
+    const cinco = L.cartaoComoPergunta(perguntasDaPo(5))
     ok(
-      'ok da SPEC com mais perguntas do que cabem: dois cartões em sequência, o ok no último',
-      cinco.chamadas.length === 2 &&
-        cinco.chamadas[0].questions.length === 4 &&
-        cinco.chamadas[1].questions.length === 2 &&
-        cinco.chamadas[1].questions[1].header === 'Ok da SPEC' &&
+      'a última chamada guarda uma vaga para o ok: 3 perguntas dão um cartão de 4 abas; 4 dão um cartão cheio e outro só com o ok; 5 dão 4 + (1 e o ok)',
+      j(comoAbre(tres).map((ch) => ch.questions.length)) === j([4]) &&
+        j(comoAbre(quatro).map((ch) => ch.questions.length)) === j([4, 1]) &&
+        j(comoAbre(cinco).map((ch) => ch.questions.length)) === j([4, 2]) &&
+        comoAbre(cinco).at(-1).questions.at(-1).header === 'Ok da SPEC' &&
         j(cinco.ordem) === j(['q1', 'q2', 'q3', 'q4', 'q5', 'ok']),
-      j(cinco)
+      j(
+        [tres.chamadas, quatro.chamadas, cinco.chamadas].map((cs) =>
+          cs.map((ch) => ch.questions.length)
+        )
+      )
     )
     const mista = L.cartaoComoPergunta({
       tipo: 'gate-spec',
@@ -2308,12 +2346,20 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ]
       }
     })
+    const soAbertas = L.cartaoComoPergunta({
+      tipo: 'gate-spec',
+      texto: 'SPEC.',
+      spec: { perguntas: [{ id: 'q1', texto: 'Aberta: qual o nome do comando?' }] }
+    })
     ok(
-      'pergunta da PO sem opções sai do cartão e vai em perguntarEmTexto; as outras seguem no cartão',
+      'pergunta da PO sem opções sai do cartão e vai em perguntarEmTexto; se todas são abertas, o cartão fica só com o ok',
       j(mista.perguntarEmTexto) === j([{ id: 'q1', texto: 'Aberta: qual o nome do comando?' }]) &&
         j(mista.ordem) === j(['q2', 'ok']) &&
-        mista.chamadas[0].questions.length === 2,
-      j(mista)
+        j(comoAbre(mista).map((ch) => ch.questions.length)) === j([2]) &&
+        j(comoAbre(soAbertas).map((ch) => ch.questions.map((q) => q.header))) ===
+          j([['Ok da SPEC']]) &&
+        j(soAbertas.ordem) === j(['ok']),
+      j([mista, soAbertas])
     )
     const comando = L.cartaoComoPergunta({
       tipo: 'pergunta',
@@ -2323,11 +2369,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
       opcoes: [{ rotulo: 'Executar', porque: 'só leitura' }, { rotulo: 'Não executar' }]
     })
     ok(
-      'permissão de comando: título próprio e o comando no painel de todas as opções',
+      'permissão de comando: título próprio, o comando no painel de todas as opções, e nenhuma pergunta de ok (não é aprovação)',
       comando.chamadas[0].questions[0].header === 'Permissão' &&
         comando.chamadas[0].questions[0].options.every(
           (o) => o.preview === 'php artisan migrate --pretend'
-        ),
+        ) &&
+        !('ok' in comando),
       j(comando)
     )
     const longa = L.cartaoComoPergunta({
@@ -2343,14 +2390,27 @@ function conversar(arquivo, linhas, ambiente = {}) {
         )
     )
     ok(
-      'os títulos das abas cabem no limite do cartão do Claude (12 caracteres)',
-      [cinco, mista, comando, longa, s1.perguntarAssim, p1.perguntarAssim].every((c) =>
-        c.chamadas.every(
-          (ch) =>
-            ch.questions.length <= 4 &&
-            ch.questions.every(
-              (q) => q.header.length <= 12 && q.options.length >= 2 && q.options.length <= 4
-            )
+      'como a sessão o abre, nas duas versões do ok, todo cartão cabe nos limites do Claude (4 perguntas, 2 a 4 opções, título de 12)',
+      [
+        tres,
+        quatro,
+        cinco,
+        mista,
+        soAbertas,
+        comando,
+        longa,
+        s1.perguntarAssim,
+        p1.perguntarAssim
+      ].every((c) =>
+        ['seVoceRecomendaAprovar', 'seVoceRecomendaDevolver'].every((versao) =>
+          comoAbre(c, versao).every(
+            (ch) =>
+              ch.questions.length >= 1 &&
+              ch.questions.length <= 4 &&
+              ch.questions.every(
+                (q) => q.header.length <= 12 && q.options.length >= 2 && q.options.length <= 4
+              )
+          )
         )
       )
     )

@@ -373,6 +373,8 @@ const MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE = 4
 const MIN_OPCOES_NO_CARTAO_DO_CLAUDE = 2
 const MAX_OPCOES_NO_CARTAO_DO_CLAUDE = 4
 const MARCA_DA_RECOMENDADA = ' (Recomendado)'
+/** Onde a sessão põe, na opção de devolver, o comentário que ela sugere (inteiro, como seria gravado). */
+const LUGAR_DO_COMENTARIO = '{{comentario}}'
 const TITULO_DA_NATUREZA = {
   permissao: 'Permissão',
   confirmacao: 'Confirmação',
@@ -486,32 +488,61 @@ export function cartaoComoPergunta(p) {
       })
     })
     ordem.push('ok')
-    perguntas.push({
-      question: `${(O_QUE_PEDE[p.tipo] ?? 'o ok').replace(/^./, (c) => c.toUpperCase())}: aprova com as respostas acima, ou devolve dizendo o que mudar?`,
-      header: TITULO_DO_OK[p.tipo] ?? 'Ok',
-      multiSelect: false,
-      options: [
-        soOQueTem({
-          label: 'Aprovar',
-          description: 'Libera o passo seguinte. As respostas acima vão junto com o ok.',
-          preview: resumoDaSpecParaOPainel(p.spec)
-        }),
-        {
-          label: 'Devolver com comentário',
-          description:
-            'Volta para quem escreveu. Diga o que mudar nas notas desta opção ou em "Outra".'
-        }
-      ]
-    })
+    // A pergunta do ok fica FORA de `chamadas`, em duas versões, e a sessão acrescenta a que corresponde à recomendação DELA.
+    // 05/12 (primeiro ok de SPEC respondido pela conversa, "apagar tarefa"): a pergunta do ok vinha pronta com "Aprovar" em cima; a
+    // sessão recomendou DEVOLVER na fala e o cartão abriu com "Aprovar" primeiro e já selecionado. O Jean aprovou uma SPEC que
+    // citava um estado que a master não tem. Com as duas versões não existe cartão do ok sem a sessão dizer o que recomenda, e o
+    // comentário que ela sugere vai inteiro na opção: escolher "devolver" sem nota é aprovar um texto que ele leu.
+    const pergunta = `${(O_QUE_PEDE[p.tipo] ?? 'o ok').replace(/^./, (c) => c.toUpperCase())}: aprova com as respostas acima, ou devolve dizendo o que mudar?`
+    const header = TITULO_DO_OK[p.tipo] ?? 'Ok'
+    const painel = resumoDaSpecParaOPainel(p.spec)
+    const aprovar = (recomendada) =>
+      soOQueTem({
+        label: `Aprovar${recomendada ? MARCA_DA_RECOMENDADA : ''}`,
+        description: 'Libera o passo seguinte. As respostas acima vão junto com o ok.',
+        preview: painel
+      })
+    const ok = {
+      ondeEntra: 'no fim da última chamada de `chamadas`',
+      seVoceRecomendaAprovar: {
+        question: pergunta,
+        header,
+        multiSelect: false,
+        options: [
+          aprovar(true),
+          {
+            label: 'Devolver com comentário',
+            description:
+              'Volta para quem escreveu. Diga o que mudar nas notas desta opção ou em "Outra".'
+          }
+        ]
+      },
+      seVoceRecomendaDevolver: {
+        question: pergunta,
+        header,
+        multiSelect: false,
+        options: [
+          {
+            label: `Devolver com comentário${MARCA_DA_RECOMENDADA}`,
+            description: `Comentário sugerido: "${LUGAR_DO_COMENTARIO}" Sem nota, é este o texto que vai; com nota ou em "Outra", vai o que você escrever.`
+          },
+          aprovar(false)
+        ]
+      }
+    }
+    // As perguntas da PO em grupos de 4; o ok entra no fim do último grupo, então esse grupo guarda uma vaga para ele.
     const chamadas = []
     for (let i = 0; i < perguntas.length; i += MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE)
       chamadas.push({ questions: perguntas.slice(i, i + MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE) })
+    if (!chamadas.length || chamadas.at(-1).questions.length === MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE)
+      chamadas.push({ questions: [] })
     return soOQueTem({
       chamadas,
+      ok,
       ordem,
       perguntarEmTexto: emTexto.length ? emTexto : undefined,
       comoGravar:
-        'Em responder_cartao: respostas = {"<id>": "<rótulo escolhido>"} para cada pergunta (os ids estão em `ordem`, na ordem das perguntas; resposta escrita em "Outra" vai como o texto dele); decisao = "aprovar" ou "devolver" conforme a última pergunta. Ao devolver, comentario é o que ele escreveu nas notas ou em "Outra"; se não escreveu, PERGUNTE o que mudar antes de gravar, não invente.'
+        'Em responder_cartao: respostas = {"<id>": "<rótulo escolhido>"} para cada pergunta (os ids estão em `ordem`, na ordem das perguntas; resposta escrita em "Outra" vai como o texto dele); decisao = "aprovar" ou "devolver" conforme a resposta do ok. Ao devolver: comentario é a nota dele ou o que ele escreveu em "Outra"; sem nota, vale o comentário sugerido SE a opção que ele escolheu o mostrava inteiro; fora disso, PERGUNTE o que mudar antes de gravar, não invente.'
     })
   }
   // Permissão de comando: o comando vai no painel de todas as opções, para estar à vista qualquer que seja a escolhida.
@@ -604,7 +635,11 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
       ? 'Este cartão é do projeto, sem atividade: responde-se na web da Mikoshi.'
       : `${
           comoPergunta
-            ? 'Antes de gravar, abra o cartão de pergunta do Claude com o que está em perguntarAssim: uma chamada de AskUserQuestion por item de `chamadas`, com as perguntas e as opções como vieram (pode trocar cada `header` por uma palavra do assunto, até 12 caracteres). O que estiver em `perguntarEmTexto` você pergunta na fala. Depois: '
+            ? `Antes de gravar, abra o cartão de pergunta do Claude com o que está em perguntarAssim: uma chamada de AskUserQuestion por item de \`chamadas\`, copiando cada pergunta e cada opção INTEIRAS (label, description e preview); só o \`header\` pode virar uma palavra do assunto (até 12 caracteres).${
+                comoPergunta.ok
+                  ? ` No fim da última chamada entra a pergunta do ok: \`ok.seVoceRecomendaAprovar\` ou \`ok.seVoceRecomendaDevolver\`, conforme a SUA recomendação; na de devolver, troque ${LUGAR_DO_COMENTARIO} pelo comentário inteiro que você sugere, como seria gravado.`
+                  : ''
+              } O que estiver em \`perguntarEmTexto\` você pergunta na fala. Depois: `
             : ''
         }${
           gate
