@@ -11,7 +11,15 @@
 // - Texto escrito por terceiros (o card do Azure) só sai a pedido e marcado como dado, nunca como instrução.
 // - Toda resposta tem teto de tamanho e diz quando cortou: o cliente descarta resposta grande demais sem avisar o porquê.
 
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync
+} from 'node:fs'
 import { join } from 'node:path'
 import {
   APELIDO_RE,
@@ -239,19 +247,126 @@ const O_QUE_PEDE = {
 /** Quanto a web segura o cartão para a conferência do chat dela (`ESPERA_MAXIMA_DO_CARTAO_MS`, mikoshi-web/servidor/acompanhamento.ts). */
 const JANELA_DA_CONFERENCIA_NA_WEB_MS = 3 * 60_000
 
-/**
- * O cartão ainda está na conferência do chat da web? O primeiro cartão de cada ok sai com `conferencia: 'pedir'`, e a web o segura por
- * até 3 min enquanto o chat DA ATIVIDADE o confere (ele pode devolvê-lo sozinho ao emissor). Só vale para a atividade que tem esse chat
- * (`conversas/ca-<slug>`): a aberta pela conversa do Claude Code nasce sem ele (05/12), e o cartão dela é do Jean na hora.
- */
-export function emConferenciaNaWeb(casa, slug, p, agora = Date.now()) {
-  if (!ehObjeto(p) || p.conferencia !== 'pedir' || !ehTexto(slug)) return false
-  const nasceu = ehTexto(p.em) ? Date.parse(p.em) : Number.NaN
-  if (Number.isNaN(nasceu) || agora - nasceu >= JANELA_DA_CONFERENCIA_NA_WEB_MS) return false
-  return existsSync(join(casa, 'mikoshi-ponte', 'conversas', `ca-${slug}`))
+/** Quanto do fim do transcrito do chat ler: o aviso do cartão e o turno dele são as últimas linhas (a web lê o mesmo tanto). */
+const CAUDA_DO_CHAT_DA_WEB = 256 * 1024
+
+function caudaDoArquivo(arquivo, teto) {
+  let fd
+  try {
+    fd = openSync(arquivo, 'r')
+    const tamanho = fstatSync(fd).size
+    const ler = Math.min(tamanho, teto)
+    const buf = Buffer.alloc(ler)
+    readSync(fd, buf, 0, ler, tamanho - ler)
+    return buf.toString('utf8')
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
 }
 
 const ehGate = (tipo) => ehTexto(tipo) && /^gate-(spec|plano|merge|conclusao)$/.test(tipo)
+
+/** O bloco em que o chat da web recomenda a resposta a um cartão (`BLOCO_ACAO`, mikoshi-web/compartilhado/cartao.ts). */
+const BLOCO_ACAO_DO_CHAT = /```acao(?:[^\S\n]+|[^\S\n]*\n)([\s\S]*?)\n?```/g
+const DEVOLVER_NA_CONFERENCIA = 'Devolver com comentário'
+
+/** O chat recomendou devolver o cartão `id` com comentário nas falas deste turno? Vale a última ação que ele deu para o cartão. */
+function chatDevolveu(linhasDoTurno, id) {
+  let ultima = null
+  for (const l of linhasDoTurno) {
+    if (!l.includes('"event":"texto"')) continue
+    try {
+      const e = JSON.parse(l)
+      if (
+        e.event !== 'texto' ||
+        (e.ator !== undefined && e.ator !== 'claude') ||
+        e.subagente ||
+        !ehTexto(e.texto)
+      )
+        continue
+      for (const m of e.texto.matchAll(BLOCO_ACAO_DO_CHAT)) {
+        try {
+          const a = JSON.parse(m[1])
+          if (ehObjeto(a) && ehTexto(a.cartao) && a.cartao.trim() === id && ehTexto(a.resposta))
+            ultima = a
+        } catch {
+          // JSON torto: a web também não faz botão dele
+        }
+      }
+    } catch {
+      // linha cortada no começo da cauda
+    }
+  }
+  return Boolean(
+    ultima &&
+    ultima.resposta.trim() === DEVOLVER_NA_CONFERENCIA &&
+    ehTexto(ultima.comentario) &&
+    ultima.comentario.trim()
+  )
+}
+
+/**
+ * A web ainda está segurando este cartão? Espelha `cartaoRetido` (mikoshi-web/servidor/acompanhamento.ts): a tela só mostra o cartão da
+ * atividade que TEM o chat da web quando o turno em que esse chat o conferiu termina, ou aos 3 minutos. A atividade aberta pela conversa
+ * do Claude Code nasce sem esse chat (05/12), e o cartão dela é do Jean na hora.
+ *
+ * 05/12 (primeira resposta pela conversa, Laboratório): a regra daqui era só "marca `pedir` + menos de 3 min", e a marca não muda quando
+ * o chat termina de conferir. O chat levou 12 s, a web mostrou o cartão, e o despertador da sessão ficou mais 2 min 48 s esperando. Agora
+ * lê o mesmo transcrito que a web lê, na mesma ordem de regras. Se a web mudar a regra dela, é esta função que acompanha.
+ */
+export function emConferenciaNaWeb(casa, slug, p, agora = Date.now()) {
+  if (!ehObjeto(p) || !ehTexto(p.id) || !ehTexto(slug)) return false
+  const nasceu = ehTexto(p.em) ? Date.parse(p.em) : Number.NaN
+  if (Number.isNaN(nasceu) || agora - nasceu >= JANELA_DA_CONFERENCIA_NA_WEB_MS) return false
+  const ponte = join(casa, 'mikoshi-ponte')
+  // Só a conversa acompanhada segura cartão: o estado do acompanhamento nasce com o chat da atividade e ganha `encerrado` no fim.
+  const estado = lerJson(join(ponte, 'conversas', `ca-${slug}`, 'acompanhamento.json'))
+  if (
+    !ehObjeto(estado) ||
+    !ehTexto(estado.desde) ||
+    !Array.isArray(estado.vistos) ||
+    !Array.isArray(estado.pendentes) ||
+    estado.encerrado
+  )
+    return false
+  const doChat = join(ponte, 'sessoes', `cp-ca-${slug}`)
+  // O chat parado num cartão DELE (permissão) não termina o turno sozinho: a web solta o cartão da atividade na hora, e não o esconde mais.
+  const cartaoDoChat = lerJson(`${doChat}.pergunta.json`)
+  if (ehObjeto(cartaoDoChat) && ehTexto(cartaoDoChat.id) && ehTexto(cartaoDoChat.texto))
+    return false
+  const linhas = (caudaDoArquivo(`${doChat}.jsonl`, CAUDA_DO_CHAT_DA_WEB) ?? '').split('\n')
+  for (const l of linhas) {
+    if (!l.includes('"event":"pergunta"') && !l.includes('"event":"resposta"')) continue
+    try {
+      const e = JSON.parse(l)
+      if (
+        (e.event === 'pergunta' || e.event === 'resposta') &&
+        ehTexto(e.em) &&
+        Date.parse(e.em) >= nasceu
+      )
+        return false
+    } catch {
+      // linha cortada no começo da cauda
+    }
+  }
+  // O turno do cartão: do aviso que o levou ao chat até o `turno-fim` seguinte. Conta a ordem do arquivo, não a hora.
+  const marca = JSON.stringify(`Cartão aberto: id \`${p.id}\``).slice(1, -1)
+  let aviso = -1
+  for (let i = linhas.length - 1; i >= 0; i--) {
+    if (linhas[i].includes('"event":"texto"') && linhas[i].includes(marca)) {
+      aviso = i
+      break
+    }
+  }
+  if (aviso < 0) return true
+  const depois = linhas.slice(aviso + 1)
+  const fim = depois.findIndex((l) => l.includes('"event":"turno-fim"'))
+  if (fim < 0) return true
+  // Terminou. Só segue escondido o ok que o chat devolveu na conferência: a web o tira da tela e o emissor o refaz.
+  return p.conferencia === 'pedir' && ehGate(p.tipo) && chatDevolveu(depois.slice(0, fim), p.id)
+}
 
 /**
  * O cartão aberto do projeto, inteiro: o que pede, o texto, as opções com o porquê, a recomendação de quem perguntou, as perguntas da PO

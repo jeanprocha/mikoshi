@@ -63,11 +63,14 @@ const ENDERECO_DA_WEB = `http://127.0.0.1:${process.env.MIKOSHI_PORTA || 47840}`
 const ESPERA_DA_WEB_MS = 60_000
 // O comentário e o texto livre de uma resposta de cartão vão até 4000 caracteres na web (`LIMITE_TEXTO`, servidor/respostas.ts).
 const MAX_RESPOSTA_DO_CARTAO = 4000
+// O porquê que vai no cartão de permissão: curto o bastante para caber no cartão do celular, longo o bastante para dizer algo.
+const MIN_PORQUE_DO_CARTAO = 30
+const MAX_PORQUE_DO_CARTAO = 600
 const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
 /** O script que espera o próximo cartão de uma atividade (vizinho deste arquivo na ponte): é o que acorda a sessão sem o Jean perguntar. */
 const ESPERAR_CARTAO = fileURLToPath(new URL('./esperar-cartao.mjs', import.meta.url))
 const comoEsperarOCartao = (slug) =>
-  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`node ${ESPERAR_CARTAO} ${slug}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade, diga o que ele pede e a sua recomendação, e responda com responder_cartao.`
+  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`node ${ESPERAR_CARTAO} ${slug}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar responder_cartao.`
 /** O comando que só o Jean roda, no terminal dele (pede um "sim" digitado): libera a conversa para abrir atividade. */
 const COMANDO_DA_CHAVE = 'ssh -t mikoshi node --no-warnings mikoshi-web/servidor/chave.ts conversa'
 
@@ -305,7 +308,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Responder cartão',
       grava: true,
       description:
-        'GRAVA em nome do Jean a resposta ao cartão aberto de uma atividade (ok de SPEC, plano, merge ou conclusão, ou uma pergunta). Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento), e diga ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação com o porquê. Se o cartão só pede aprovar ou devolver, chame já com a resposta que você recomenda: o cartão de permissão é o botão dele, e se ele negar, pergunte o que ele quer. Se há opções ou perguntas da SPEC, pergunte antes com AskUserQuestion (as opções do cartão, a recomendada primeiro; ele pode escrever outra) e grave o que ele escolheu. `cartao` é o `id` do cartão que você leu: se outro abriu no lugar, a ferramenta recusa. Ok (tipo gate-*): `decisao` "aprovar" ou "devolver"; devolver exige `comentario` dizendo o que mudar; `respostas` leva a opção de cada pergunta da SPEC ({"<id>": "<rótulo>"}). Pergunta: `opcao` (o rótulo exato) e/ou `texto`. Nunca aprove merge ou conclusão sem ter lido o cartão inteiro. Depois de responder, siga o `proximoPasso`.',
+        'GRAVA em nome do Jean a resposta ao cartão aberto de uma atividade (ok de SPEC, plano, merge ou conclusão, ou uma pergunta). Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento). Na MESMA fala da chamada, e antes dela, escreva ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação com o porquê, também quando foi a espera em segundo plano que acordou você: sem isso ele só vê o cartão de permissão. `porque` repete isso em 1 a 3 frases: é o que ele lê no cartão de permissão, e não é gravado. Se o cartão só pede aprovar ou devolver, chame já com a resposta que você recomenda: o cartão de permissão é o botão dele, e se ele negar, pergunte o que ele quer. Se há opções ou perguntas da SPEC, pergunte antes com AskUserQuestion (as opções do cartão, a recomendada primeiro; ele pode escrever outra) e grave o que ele escolheu. `cartao` é o `id` do cartão que você leu: se outro abriu no lugar, a ferramenta recusa. Ok (tipo gate-*): `decisao` "aprovar" ou "devolver"; devolver exige `comentario` dizendo o que mudar; `respostas` leva a opção de cada pergunta da SPEC ({"<id>": "<rótulo>"}). Pergunta: `opcao` (o rótulo exato) e/ou `texto`. Nunca aprove merge ou conclusão sem ter lido o cartão inteiro. Depois de responder, siga o `proximoPasso`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -313,6 +316,10 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           cartao: {
             type: 'string',
             description: 'O `id` do cartão, como ver_atividade o devolve.'
+          },
+          porque: {
+            type: 'string',
+            description: `O que o cartão pede e por que esta resposta, em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres). É o que o Jean lê no cartão de permissão antes de clicar; não vai para a atividade.`
           },
           decisao: {
             type: 'string',
@@ -338,10 +345,19 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             description: `Só para pergunta: a resposta do Jean em texto, sozinha ou junto da opção. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
           }
         },
-        required: ['atividade', 'cartao'],
+        required: ['atividade', 'cartao', 'porque'],
         additionalProperties: false
       },
-      async executar({ atividade, cartao, decisao, comentario, respostas, opcao, texto } = {}) {
+      async executar({
+        atividade,
+        cartao,
+        porque,
+        decisao,
+        comentario,
+        respostas,
+        opcao,
+        texto
+      } = {}) {
         if (!ehTexto(atividade) || !SLUG_DE_ATIVIDADE_RE.test(atividade))
           throw new Error(
             `atividade inválida: ${JSON.stringify(atividade)}. Use o nome que ver_atividade devolve`
@@ -361,6 +377,14 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
         if (aberto.id !== cartao.trim())
           throw new Error(
             `O cartão aberto de ${atividade} não é mais o ${cartao.trim()}: agora é o ${aberto.id} (${aberto.pede ?? aberto.tipo}). Nada foi gravado. Leia o cartão novo com ver_atividade e apresente-o ao Jean antes de responder.`
+          )
+        // 05/12 (segundo cartão do Laboratório): acordada pela espera, a sessão chamou a ferramenta sem escrever nada antes, e o
+        // cartão de permissão mostrava só "decisao: aprovar". O porquê vai na entrada para o cartão de permissão se explicar sozinho.
+        // Fica só nele: a resposta gravada é do Jean, e a razão é da sessão.
+        const razao = ehTexto(porque) ? porque.trim() : ''
+        if (razao.length < MIN_PORQUE_DO_CARTAO || razao.length > MAX_PORQUE_DO_CARTAO)
+          throw new Error(
+            `porque: diga em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres) o que o cartão pede e por que esta resposta; é o que o Jean lê no cartão de permissão. Nada foi gravado.`
           )
         const limpo = (v, nome) => {
           if (v === undefined || v === null) return undefined

@@ -54,7 +54,7 @@ export function olhar({ casa, slug, agora = Date.now() }) {
       desde: cartao.desde
     },
     oQueFazer:
-      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade (e o que ele cita, com ler_documento), diga ao Jean o que ele pede e a sua recomendação, e responda com responder_cartao.'
+      'Há um cartão esperando o Jean. Leia-o inteiro com ver_atividade (e o que ele cita, com ler_documento). Depois, na mesma fala e ANTES de chamar responder_cartao, escreva ao Jean o que o cartão pede e a sua recomendação com o porquê: sem isso ele só vê o cartão de permissão.'
   }
 }
 

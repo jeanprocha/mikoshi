@@ -1880,6 +1880,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       !('emConferenciaNaWeb' in lido),
     j(lido)
   )
+  // O porquê que a sessão dá no cartão de permissão. Não vai para a web: as conferências do corpo enviado abaixo são exatas.
+  const PORQUE =
+    'O plano cobre os dois critérios do pedido e o teste final os prova; recomendo aprovar.'
   const recusasDeCartao = [
     [
       'atividade que tenta virar caminho',
@@ -1933,11 +1936,27 @@ function conversar(arquivo, linhas, ambiente = {}) {
       'argumento a mais',
       { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', aprovado: true },
       'argumento desconhecido: aprovado'
+    ],
+    // 05/12: acordada pela espera, a sessão respondeu sem apresentar o cartão. O porquê é obrigatório e vai no cartão de permissão.
+    [
+      'sem o porquê',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: undefined },
+      'falta: porque'
+    ],
+    [
+      'porquê que não diz nada',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: '  ok, aprovar  ' },
+      'porque: diga em 1 a 3 frases'
+    ],
+    [
+      'porquê que não cabe no cartão de permissão',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', porque: 'x'.repeat(601) },
+      'porque: diga em 1 a 3 frases'
     ]
   ]
   const antesDasRecusasDeCartao = web.chamadas.length
   for (const [nome, args, trecho] of recusasDeCartao) {
-    const r = await gravar('responder_cartao', args)
+    const r = await gravar('responder_cartao', { porque: PORQUE, ...args })
     ok(
       `responder_cartao, ${nome}: recusa dizendo o porquê`,
       r.erro && r.texto.includes(trecho),
@@ -1952,6 +1971,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const respostaDaWeb = web.responder
   web.responder = () => new Response(j({ ok: true }), { status: 202 })
   const a1 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: ' cartao-1 ',
     decisao: 'aprovar'
@@ -1978,6 +1998,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     a1.texto
   )
   const a2 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-1',
     decisao: 'devolver',
@@ -2002,6 +2023,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       { status: 409 }
     )
   const a3 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-1',
     decisao: 'aprovar'
@@ -2017,6 +2039,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     throw new TypeError('fetch failed')
   }
   const a4 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-1',
     decisao: 'aprovar'
@@ -2063,7 +2086,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ]
   const antesDasDePergunta = web.chamadas.length
   for (const [nome, args, trecho] of recusasDePergunta) {
-    const r = await gravar('responder_cartao', { atividade: VIVA, cartao: 'cartao-2', ...args })
+    const r = await gravar('responder_cartao', {
+      porque: PORQUE,
+      atividade: VIVA,
+      cartao: 'cartao-2',
+      ...args
+    })
     ok(
       `responder_cartao numa pergunta, ${nome}: recusa sem chamar a web`,
       r.erro && r.texto.includes(trecho) && web.chamadas.length === antesDasDePergunta,
@@ -2071,6 +2099,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     )
   }
   const p2 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-2',
     opcao: 'No banco',
@@ -2090,6 +2119,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(web.chamadas.at(-1))
   )
   const p3 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-2',
     texto: 'Nenhuma das duas: variável de ambiente.'
@@ -2146,6 +2176,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(s1)
   )
   const s2 = await gravar('responder_cartao', {
+    porque: PORQUE,
     atividade: VIVA,
     cartao: 'cartao-3',
     decisao: 'aprovar',
@@ -2166,24 +2197,153 @@ function conversar(arquivo, linhas, ambiente = {}) {
   writeFileSync(arquivoDoCartao, j(CARTAO))
   web.responder = respostaDaWeb
 
-  // A conferência do chat da web: só segura o cartão da atividade que TEM esse chat, e só nos 3 primeiros minutos.
+  // A conferência do chat da web: o MCP segue a regra da tela (`cartaoRetido`, na web). Só segura o cartão da atividade que TEM o chat
+  // acompanhado, e só até o turno em que esse chat o conferiu terminar (ou 3 minutos).
   {
     const c = join(raiz, 'casa-da-conferencia')
-    mkdirSync(join(c, 'mikoshi-ponte', 'conversas', 'ca-rein-com-chat'), { recursive: true })
+    const pastaDoChat = join(c, 'mikoshi-ponte', 'conversas', 'ca-rein-com-chat')
+    const sessoesDaConferencia = join(c, 'mikoshi-ponte', 'sessoes')
+    mkdirSync(pastaDoChat, { recursive: true })
+    mkdirSync(sessoesDaConferencia, { recursive: true })
+    const estadoDoChat = join(pastaDoChat, 'acompanhamento.json')
+    const transcrito = join(sessoesDaConferencia, 'cp-ca-rein-com-chat.jsonl')
+    const cartaoDoChat = join(sessoesDaConferencia, 'cp-ca-rein-com-chat.pergunta.json')
+    const ESTADO = {
+      desde: '2026-12-05T11:00:00.000Z',
+      vistos: [],
+      pendentes: [],
+      ultimoEnvio: null
+    }
     const T0 = Date.parse('2026-12-05T12:00:00.000Z')
-    const pedir = { conferencia: 'pedir', em: '2026-12-05T12:00:00.000Z' }
+    const pedir = {
+      id: 'c-9',
+      tipo: 'gate-plano',
+      conferencia: 'pedir',
+      em: '2026-12-05T12:00:00.000Z'
+    }
+    const retido = (p = pedir, quando = T0 + 60_000, slug = 'rein-com-chat') =>
+      L.emConferenciaNaWeb(c, slug, p, quando)
+    const linha = (o) => JSON.stringify(o)
+    const aviso = (id = 'c-9') =>
+      linha({
+        em: '2026-12-05T12:00:01.000Z',
+        ator: 'jean',
+        event: 'texto',
+        texto: `Cartão aberto: id \`${id}\` (o ok do plano)`
+      })
+    const fala = (texto) =>
+      linha({ em: '2026-12-05T12:00:10.000Z', ator: 'claude', event: 'texto', texto })
+    const FIM = linha({
+      em: '2026-12-05T12:00:12.000Z',
+      ator: 'claude',
+      event: 'turno-fim',
+      subtype: 'success'
+    })
+    const acao = (o) => `Li o plano.\n\n\`\`\`acao\n${JSON.stringify(o)}\n\`\`\`\n`
+    const gravar = (...linhas) => writeFileSync(transcrito, `${linhas.join('\n')}\n`)
+
     ok(
-      'cartão em conferência na web: só com o chat da atividade, com a marca "pedir" e dentro de 3 minutos',
-      L.emConferenciaNaWeb(c, 'rein-com-chat', pedir, T0 + 60_000) === true &&
-        L.emConferenciaNaWeb(c, 'rein-com-chat', pedir, T0 + 3 * 60_000) === false &&
-        L.emConferenciaNaWeb(c, 'rein-sem-chat', pedir, T0 + 60_000) === false &&
-        L.emConferenciaNaWeb(
-          c,
-          'rein-com-chat',
-          { ...pedir, conferencia: 'feita' },
-          T0 + 60_000
-        ) === false &&
-        L.emConferenciaNaWeb(c, 'rein-com-chat', { conferencia: 'pedir' }, T0 + 60_000) === false
+      'conferência na web: pasta do chat sem o estado do acompanhamento não segura (conversa de antes, ou atividade sem chat)',
+      retido() === false && retido(pedir, T0 + 60_000, 'rein-sem-chat') === false
+    )
+    writeFileSync(estadoDoChat, j(ESTADO))
+    ok(
+      'conferência na web: com o chat acompanhado e o aviso ainda fora do transcrito, o cartão segue retido até os 3 minutos',
+      retido() === true && retido(pedir, T0 + 3 * 60_000) === false,
+      j([retido(), retido(pedir, T0 + 3 * 60_000)])
+    )
+    ok(
+      'conferência na web: cartão sem id ou sem hora não é retido',
+      retido({ ...pedir, id: undefined }) === false && retido({ ...pedir, em: undefined }) === false
+    )
+    writeFileSync(estadoDoChat, j({ ...ESTADO, encerrado: true }))
+    ok('conferência na web: acompanhamento encerrado não segura', retido() === false)
+    writeFileSync(estadoDoChat, j(ESTADO))
+
+    gravar(aviso(), fala('Estou lendo o plano.'))
+    ok('conferência na web: o chat ainda está no turno do cartão: retido', retido() === true)
+    gravar(FIM, aviso(), fala('Estou lendo o plano.'))
+    ok(
+      'conferência na web: o fim de um turno ANTERIOR ao aviso não solta (conta a ordem do arquivo)',
+      retido() === true
+    )
+    gravar(aviso(), fala(acao({ cartao: 'c-9', resposta: 'Aprovar' })), FIM)
+    ok(
+      'conferência na web: o turno do cartão terminou recomendando aprovar: solto na hora, sem esperar os 3 minutos (Laboratório, 05/12)',
+      retido(pedir, T0 + 13_000) === false,
+      j(retido(pedir, T0 + 13_000))
+    )
+    gravar(aviso('outro-cartao'), fala('Conferi.'), FIM)
+    ok(
+      'conferência na web: o turno que terminou era de OUTRO cartão: segue retido',
+      retido() === true
+    )
+
+    gravar(
+      aviso(),
+      fala(
+        acao({
+          cartao: 'c-9',
+          resposta: 'Devolver com comentário',
+          comentario: 'Falta o caso vazio.'
+        })
+      ),
+      FIM
+    )
+    ok(
+      'conferência na web: o chat devolveu o ok na conferência: segue escondido (a web o tira e o emissor refaz)',
+      retido() === true
+    )
+    ok(
+      'conferência na web: a devolução só esconde o ok com a marca "pedir"; pergunta e cartão já conferido aparecem',
+      retido({ ...pedir, conferencia: 'feita' }) === false &&
+        retido({ ...pedir, tipo: 'pergunta' }) === false
+    )
+    gravar(
+      aviso(),
+      fala(acao({ cartao: 'c-9', resposta: 'Devolver com comentário', comentario: '  ' })),
+      FIM
+    )
+    ok('conferência na web: devolver sem comentário não é devolução: solto', retido() === false)
+    gravar(
+      aviso(),
+      fala(
+        acao({
+          cartao: 'c-9',
+          resposta: 'Devolver com comentário',
+          comentario: 'Primeira leitura.'
+        })
+      ),
+      fala(acao({ cartao: 'c-9', resposta: 'Aprovar' })),
+      FIM
+    )
+    ok('conferência na web: vale a ÚLTIMA ação que o chat deu para o cartão', retido() === false)
+
+    gravar(aviso(), fala('Preciso de uma permissão.'))
+    writeFileSync(cartaoDoChat, j({ id: 'p-1', texto: 'Permitir o comando?' }))
+    ok(
+      'conferência na web: o chat parado num cartão DELE não segura o da atividade',
+      retido() === false
+    )
+    rmSync(cartaoDoChat)
+    gravar(
+      aviso(),
+      linha({ em: '2026-12-05T12:00:20.000Z', event: 'pergunta', id: 'p-1' }),
+      linha({ em: '2026-12-05T12:00:40.000Z', event: 'resposta', id: 'p-1' }),
+      fala('Sigo conferindo.')
+    )
+    ok(
+      'conferência na web: o chat parou num cartão dele depois de o da atividade nascer: o que apareceu não volta a se esconder',
+      retido() === false
+    )
+    gravar(
+      linha({ em: '2026-12-05T11:59:00.000Z', event: 'resposta', id: 'p-0' }),
+      aviso(),
+      fala('Conferindo.')
+    )
+    ok(
+      'conferência na web: cartão do chat respondido ANTES de o da atividade nascer não conta',
+      retido() === true
     )
   }
 
@@ -2213,6 +2373,38 @@ function conversar(arquivo, linhas, ambiente = {}) {
       W.olhar({ casa, slug: REGISTRADA }) === null,
       j(W.olhar({ casa, slug: REGISTRADA }))
     )
+    // Atividade que tem o chat da web: o despertador só conta o cartão quando a tela também o mostra.
+    {
+      // A casa da suíte não tem `conversas/`: a pasta nasce e some aqui, senão o retrato da casa acusa uma gravação que não houve.
+      const conversasDaCasa = join(casa, 'mikoshi-ponte', 'conversas')
+      const pastaDoChat = join(conversasDaCasa, `ca-${VIVA}`)
+      const transcritoDoChat = join(casa, 'mikoshi-ponte', 'sessoes', `cp-ca-${VIVA}.jsonl`)
+      const nasceu = Date.parse(CARTAO.em)
+      mkdirSync(pastaDoChat, { recursive: true })
+      writeFileSync(
+        join(pastaDoChat, 'acompanhamento.json'),
+        j({ desde: CARTAO.em, vistos: [], pendentes: [], ultimoEnvio: null })
+      )
+      const avisoDoCartao = JSON.stringify({
+        ator: 'jean',
+        event: 'texto',
+        texto: `Cartão aberto: id \`${CARTAO.id}\``
+      })
+      writeFileSync(transcritoDoChat, `${avisoDoCartao}\n`)
+      const retido = W.olhar({ casa, slug: VIVA, agora: nasceu + 10_000 })
+      writeFileSync(
+        transcritoDoChat,
+        `${avisoDoCartao}\n${JSON.stringify({ ator: 'claude', event: 'turno-fim' })}\n`
+      )
+      const solto = W.olhar({ casa, slug: VIVA, agora: nasceu + 13_000 })
+      ok(
+        'esperar-cartao: com o chat da web conferindo o cartão, segue esperando; quando o turno dele termina, avisa na hora',
+        retido === null && solto?.evento === 'cartao' && solto.cartao.id === CARTAO.id,
+        j([retido, solto])
+      )
+      rmSync(conversasDaCasa, { recursive: true })
+      rmSync(transcritoDoChat)
+    }
     // O relógio de mentira anda 1 minuto a cada espera; o cartão some e volta na terceira.
     rmSync(arquivoDoCartao)
     let t = 0
