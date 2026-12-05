@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-05 17:28
+SPEC e plano num ok só: `aprovar_plano` passou a exigir o escopo da SPEC em itens, em `dentro_da_spec` (ao menos um) e `fora_da_spec` (`[]` se nada ficou de fora). Os dois aparecem no cartão do Jean e vão para o `spec.json`; antes o escopo ficava só na prosa do SPEC.md e o cartão saía sem ele. Sem os campos a ferramenta recusa, na mesma volta das outras faltas do pedido.
+
 ## 2026-12-05 09:58
 VPN: `chamar_api`, `ver_tela` e `testar_na_tela` ligam a VPN do projeto sozinhas: antes da chamada, quando o host é um alvo declarado da VPN; ou depois de a conexão falhar com ela desligada, e aí a plataforma repete a chamada uma vez. Ela fica de pé até o fim da atividade, mesmo com outro projeto no mesmo perfil. Não peça ao Jean para ligar a VPN: se ela não subir, a resposta traz o motivo, que é o bloqueio a relatar.
 

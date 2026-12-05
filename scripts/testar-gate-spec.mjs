@@ -29,6 +29,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// 05/12: no ok único (SPEC junto do plano) o escopo da SPEC é campo obrigatório do aprovar_plano; fora do ok único os campos são ignorados.
+const ESCOPO_DA_SPEC = { dentro_da_spec: ['o que a atividade de teste entrega'], fora_da_spec: [] }
+
 let falhas = 0
 function ok(nome, condicao, detalhe = '') {
   if (condicao) {
@@ -218,11 +221,16 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
     ok('definir_fases com spec_trivial passa', lab.estado().estado === 'aguardando-ok' && lab.estado().specFundida === true, gravado)
     const semNada = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'escolhi o rodapé novo' })
     ok('decisoes_da_spec diferente de "nada" recusa sem perguntar', semNada.includes('aprovar_spec') && lab.perguntas.length === 0, semNada)
-    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const aprovado = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     const p = lab.perguntas.at(-1)
     ok('o gate do plano leva a SPEC', p?.tipo === 'gate-plano' && p.texto.includes('A SPEC vai junto') && p.spec?.criterios.length === 2, JSON.stringify(p))
     // Bloco 5: o objetivo do cartão da SPEC fundida também sai do SPEC.md (aqui: a seção 'Objetivo' da specCom), não do estado.
     ok('SPEC fundida: o objetivo do cartão sai da seção do SPEC.md', p?.spec?.objetivo === 'mostrar as versões' && p.texto.includes('**Objetivo:** mostrar as versões\n'), JSON.stringify(p?.spec?.objetivo))
+    ok(
+      'SPEC fundida com "fora" vazio: o cartão diz "nada" no texto e a lista estruturada fica vazia',
+      p?.texto.includes('**Fora do escopo:**\n- nada\n') && p.spec?.dentro.length === 1 && p.spec?.fora.length === 0,
+      JSON.stringify(p?.spec)
+    )
     ok('aprovar marca as duas', lab.estado().estado === 'executando' && !!lab.estado().specAprovadaEm, aprovado)
     ok('o SPEC.md diz que foi junto', lab.spec().includes('SPEC aprovada pelo Jean (junto com o plano)'), lab.spec())
   } finally {
@@ -235,7 +243,7 @@ console.log('\n5) D1(b): SPEC trivial vai junto no gate do plano')
     await lab.chamar('iniciar_atividade', { tipo: 'desenvolvimento', porte: 'medio', titulo: 'Trivial devolvida', objetivo: 'trocar um texto do rodapé' })
     await lab.chamar('registrar_atividade', { secao: 'SPEC', texto: specCom(1) })
     await lab.chamar('definir_fases', { fases: [fase(['C1'])], ...PLANO, spec_trivial: true })
-    const devolvido = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const devolvido = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('devolvido manda voltar à SPEC', devolvido.includes('a SPEC ia junto'), devolvido)
     ok('o SPEC.md tem a devolução', lab.spec().includes('Devolução do Jean (SPEC e plano)') && lab.spec().includes('o do painel'), lab.spec())
     ok('nada aprovado', lab.estado().estado === 'aguardando-ok' && !lab.estado().specAprovadaEm, JSON.stringify(lab.estado()))
@@ -498,8 +506,42 @@ console.log('\nNíveis de atividade (2026-10-23): o tipo e o porte decidem o cam
     const { escopo_de_teste: _sem, ...SEM_ESCOPO } = PLANO
     const fundida = await lab.chamar('definir_fases', { fases: [fase(['C1', 'C2', 'C3', 'C4', 'C5'])], ...SEM_ESCOPO, spec_trivial: true })
     ok('investigação: SPEC e plano num ok só, mesmo com 5 critérios e sem escopo de teste', lab.estado().specFundida === true && lab.estado().estado === 'aguardando-ok', fundida)
-    const gate = await lab.chamar('aprovar_plano', { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'escolhi ler só a api/v1' })
+    ok('ok único: o definir_fases já avisa que o aprovar_plano leva o escopo da SPEC em itens', fundida.includes('dentro_da_spec') && fundida.includes('fora_da_spec'), fundida)
+    // 05/12 (Laboratório): o cartão e o spec.json do ok único saíam com "dentro" e "fora" vazios. O escopo virou campo obrigatório do aprovar_plano.
+    const PEDIDO = { resumo: 'uma fase só, teste seco de ponta a ponta', decisoes: 'nada', decisoes_da_spec: 'escolhi ler só a api/v1' }
+    const semEscopo = await lab.chamar('aprovar_plano', PEDIDO)
+    ok(
+      'ok único sem o escopo da SPEC: recusa pedindo dentro_da_spec e fora_da_spec numa volta só, sem acordar o Jean',
+      semEscopo.includes('dentro_da_spec:') && semEscopo.includes('fora_da_spec:') && semEscopo.includes('NADA foi enviado ao Jean') && lab.perguntas.length === 0,
+      semEscopo
+    )
+    const semFora = await lab.chamar('aprovar_plano', { ...PEDIDO, dentro_da_spec: ['a rota de versões'] })
+    ok(
+      'ok único: fora_da_spec ausente recusa (lista vazia é resposta, ausência não)',
+      semFora.includes('fora_da_spec:') && !semFora.includes('dentro_da_spec:') && lab.perguntas.length === 0,
+      semFora
+    )
+    const itemLongo = await lab.chamar('aprovar_plano', { ...PEDIDO, dentro_da_spec: ['x'.repeat(401)], fora_da_spec: [] })
+    ok('ok único: item do escopo acima do teto recusa dizendo qual', itemLongo.includes('dentro_da_spec[0]: 401 caracteres') && lab.perguntas.length === 0, itemLongo)
+    const gate = await lab.chamar('aprovar_plano', { ...PEDIDO, dentro_da_spec: ['  a rota  de versões da api/v1 ', ''], fora_da_spec: ['as rotas da v2', 'nada'] })
     ok('investigação: decisão sobre a SPEC vai no cartão, sem recusa', lab.perguntas.at(-1)?.texto.includes('escolhi ler só a api/v1') && !gate.includes('precisa ser "nada"'), gate.slice(0, 200))
+    const cartaoDoOkUnico = lab.perguntas.at(-1)
+    ok(
+      'ok único: o cartão traz o escopo no texto (para quem lê pela conversa), antes dos critérios',
+      cartaoDoOkUnico?.texto.includes('**Dentro do escopo:**\n- a rota de versões da api/v1\n\n**Fora do escopo:**\n- as rotas da v2\n\n**Como saber que ficou certo:**'),
+      cartaoDoOkUnico?.texto.slice(0, 600)
+    )
+    ok(
+      'ok único: a SPEC estruturada do cartão (o que a web desenha) leva o escopo limpo: sem item vazio e sem "nada"',
+      JSON.stringify(cartaoDoOkUnico?.spec?.dentro) === '["a rota de versões da api/v1"]' && JSON.stringify(cartaoDoOkUnico?.spec?.fora) === '["as rotas da v2"]',
+      JSON.stringify(cartaoDoOkUnico?.spec)
+    )
+    const specGravada = JSON.parse(readFileSync(join(lab.ativa(), 'spec.json'), 'utf8'))
+    ok(
+      'ok único: depois do ok, o spec.json guarda o escopo que o Jean aprovou (é o "Fora" que o fechamento respeita)',
+      JSON.stringify(specGravada.dentro) === '["a rota de versões da api/v1"]' && JSON.stringify(specGravada.fora) === '["as rotas da v2"]',
+      JSON.stringify(specGravada)
+    )
   } finally {
     lab.limpar()
   }

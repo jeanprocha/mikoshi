@@ -11,6 +11,7 @@ import { juntarProblemas, textoDoContrato, TITULO_DA_SECAO_DO_CONTRATO, validarC
 import { LOGIN_DO_PREVIEW } from '../navegador'
 import { lerPlano, lerSpec, marcarPlanoAprovado } from './estado'
 import { TETOS_DOS_AGENTES } from './descricoes'
+import { TETOS_DA_SPEC_ESTRUTURADA } from './ferramentas-spec'
 import { avisosDeAtravessa, blocoDosTestesAntigos, problemasDeAtravessa } from './atravessa-o-sistema'
 import { blocoDoPlanoComCriteriosSemProva, problemasDeDocumentacaoSemFase, problemasDeProvaExecutada } from './prova-executada'
 import { recusaDeFasesSoDeDocumentacao } from './documentacao'
@@ -317,6 +318,34 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
 /** `aprovar_plano` (D5): quanto do "a SPEC mudou depois do seu ok" vai no gate; o resto fica no SPEC.md. */
 const LIMITE_SPEC_MUDOU_NO_GATE = 4000
 
+/**
+ * O escopo da SPEC que vai JUNTO com o plano (um ok só), em itens: `dentro` (ao menos um) e `fora` (lista, vazia se nada ficou de fora).
+ *
+ * 05/12 (Laboratório, "comando contar"): nesse caminho não há `escrever_spec`, e o cartão e o `spec.json` saíam com `dentro: []` e
+ * `fora: []` fixos. O Jean aprovava a SPEC sem ver o escopo, a web dizia "Nada fica de fora", e quem impede documentar o "Fora" da SPEC
+ * lia uma lista vazia (38 das 145 atividades de novembro). O escopo ficava só na prosa do SPEC.md, que nenhuma máquina lê. Campo, e não
+ * prosa, pela mesma lei dos outros gates: prosa se esquece.
+ */
+export function escopoDaSpecJunta(dentro: unknown, fora: unknown): { dentro: string[]; fora: string[]; problemas: string[] } {
+  const limpar = (v: unknown): string[] =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean) : []
+  const itensDeDentro = limpar(dentro)
+  // "nada" como item de `fora` é o jeito de dizer lista vazia (a SPEC de passagem lê igual).
+  const itensDeFora = limpar(fora).filter((x) => !ehNada(x))
+  const problemas: string[] = []
+  if (!itensDeDentro.length)
+    problemas.push('dentro_da_spec: a SPEC vai junto neste gate — diga em itens curtos o que a atividade entrega (ao menos um). É o escopo que o Jean lê no cartão e o que vai para o spec.json.')
+  if (!Array.isArray(fora))
+    problemas.push('fora_da_spec: diga em itens curtos o que fica de fora de propósito, ou [] se nada ficou de fora. Sem ele o cartão não mostra o que a SPEC deixou de fora, e a documentação não sabe o que ela proibiu.')
+  const teto = TETOS_DA_SPEC_ESTRUTURADA.item
+  for (const [campo, itens] of [['dentro_da_spec', itensDeDentro], ['fora_da_spec', itensDeFora]] as const) {
+    itens.forEach((s, i) => {
+      if (s.length > teto) problemas.push(`${campo}[${i}]: ${s.length} caracteres; o teto de um item é ${teto}.`)
+    })
+  }
+  return { dentro: itensDeDentro, fora: itensDeFora, problemas }
+}
+
 /** O esquema de `aprovar_plano` (movido de arquiteta.ts em 15/11, avaliação de 14/11, foco 7.1). */
 export function esquemaAprovarPlano(c: CamposDosGates) {
   return {
@@ -338,6 +367,18 @@ export function esquemaAprovarPlano(c: CamposDosGates) {
             .describe(
               'Só quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que você decidiu sozinha sobre a SPEC. No gate único do tipo (investigação, verificação, documentação, desenvolvimento pequeno), diga o que decidiu — vai no cartão; nos outros casos precisa ser "nada", senão a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.'
             ),
+          dentro_da_spec: z
+            .array(z.string())
+            .optional()
+            .describe(
+              `OBRIGATÓRIO quando o plano foi gravado com spec_trivial (a SPEC vai junto neste gate): o que a atividade entrega, em itens curtos (ao menos um, até ${TETOS_DA_SPEC_ESTRUTURADA.item} caracteres cada). É o "Dentro" do escopo: o Jean lê no cartão e vai para o spec.json.`
+            ),
+          fora_da_spec: z
+            .array(z.string())
+            .optional()
+            .describe(
+              'OBRIGATÓRIO quando a SPEC vai junto neste gate: o que fica de FORA de propósito, em itens curtos; [] se nada ficou de fora. O Jean lê no cartão, e o que estiver aqui o fechamento não documenta nem entrega.'
+            ),
           contrato: c.contrato,
           conferencia: c.conferencia,
           fraseParaOJean: c.fraseParaOJean,
@@ -351,7 +392,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
   const { opts, atividades, texto, erro, primeiraVez, comSituacional, recusaDosComandosDeAmbienteDoPlano } = g
   const { problemaFraseParaOJean, validarTetos, exigeContrato, renomearBranchDaAtividade, objetivoParaOCartao, preparoDaConferencia, textoDaDevolucaoDoChat } = g
   const { procurarConsumidoresPelaPlataforma, hostsDoPreviewVivo, completarContratoNoSpecJson, semASecaoDoContrato, arvoresSujasAntesDoPlano, avisoDePublicacaoNoOk, criarBranchDaAtividade } = g
-  const { resumo, decisoes, decisoes_da_spec, contrato, fraseParaOJean, branch, conferencia } = args
+  const { resumo, decisoes, decisoes_da_spec, dentro_da_spec, fora_da_spec, contrato, fraseParaOJean, branch, conferencia } = args
       // AJ (REIN, 28/10): os problemas do pedido (frase, tetos, contrato) voltam numa recusa só. Cada recusa custa à
       // Arquiteta regerar o pedido inteiro (~10 mil caracteres, ~35 s de Opus), e a primeira atividade real levou três
       // voltas, uma por campo. O estado da atividade continua recusando sozinho: sem ele, o resto não faz sentido.
@@ -393,6 +434,9 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
           `o plano foi gravado com spec_trivial, então a SPEC vai junto neste gate — e isso só vale sem decisão sua sobre ela: decisoes_da_spec precisa ser "nada" (veio ${decisoes_da_spec ? `"${decisoes_da_spec.slice(0, 200)}"` : 'vazio'}). Se você decidiu algo, a SPEC não é trivial: chame aprovar_spec e depois aprovar_plano de novo.`
         )
       }
+      // 05/12: o escopo da SPEC que vai junto é campo, não prosa (ver `escopoDaSpecJunta`); a falta dele volta na mesma recusa dos outros campos (AJ).
+      const escopoDaSpec = fundida ? escopoDaSpecJunta(dentro_da_spec, fora_da_spec) : null
+      if (escopoDaSpec) recusas.push(...escopoDaSpec.problemas)
       // Item 4 da reavaliação (2026-10-25): quando a SPEC vai ao Jean JUNTO com o plano (spec_trivial, ou o gate único do
       // desenvolvimento pequeno), este é o único gate dela — a declaração de contrato é exigida aqui, e não só em
       // aprovar_spec. Quando a SPEC já foi aprovada à parte, a declaração foi dada lá e o campo é ignorado.
@@ -450,7 +494,7 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
         nomeDaBranch = `\n\n**Branch da atividade:** \`${branch}\` (renomeada antes do seu ok).`
       }
       const specJunto = fundida
-        ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
+        ? `**A SPEC vai junto com o plano** (${gateUnico(a) ? `atividade de ${a.tipo}, porte ${a.porte}: um ok só` : 'é trivial'}: aprovar marca as duas, devolver volta para a SPEC).\n\n**Objetivo:** ${objetivoParaOCartao(a)}\n\n**Dentro do escopo:**\n${(escopoDaSpec?.dentro ?? []).map((x) => `- ${x}`).join('\n')}\n\n**Fora do escopo:**\n${escopoDaSpec?.fora.length ? escopoDaSpec.fora.map((x) => `- ${x}`).join('\n') : '- nada'}\n\n**Como saber que ficou certo:**\n${(a.criterios ?? []).map((c) => `- ${c.id}: ${c.texto}`).join('\n')}${declarado?.ok ? `\n\n**Contrato e consumidores nos outros repositórios:**\n${textoDoContrato(declarado.contrato)}` : ''}${gateUnico(a) && decisoes_da_spec && !ehNada(decisoes_da_spec) ?`\n\n**O que eu decidi sozinha na SPEC:** ${decisoes_da_spec.trim()}` : ''}\n\n---\n\n`
         : ''
       // D5: a SPEC mudou depois do ok (o Jean devolveu o plano e ela voltou
       // ao discovery) — o que entrou no SPEC.md depois vai junto, à vista.
@@ -530,8 +574,8 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
           ? {
               spec: {
                 objetivo: objetivoParaOCartao(a),
-                dentro: [],
-                fora: [],
+                dentro: escopoDaSpec?.dentro ?? [],
+                fora: escopoDaSpec?.fora ?? [],
                 criterios: (a.criterios ?? []).map((c) => ({ id: c.id, texto: c.texto })),
                 decisoes: [],
                 lido: [],
@@ -580,8 +624,8 @@ export async function aprovarPlano(g: GanchosDosGates, args: ArgsAprovarPlano): 
             { ...comSpec, comPo: false },
             {
               objetivo: objetivoParaOCartao(comSpec),
-              dentro: [],
-              fora: [],
+              dentro: escopoDaSpec?.dentro ?? [],
+              fora: escopoDaSpec?.fora ?? [],
               decisoes: decisoes_da_spec && !ehNada(decisoes_da_spec) ? [decisoes_da_spec.trim()] : [],
               contrato: declarado?.ok ? { muda: declarado.contrato.muda, oQue: declarado.contrato.oQue } : null,
               aprovadaEm: comSpec.specAprovadaEm ?? new Date().toISOString()

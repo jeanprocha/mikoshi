@@ -26,6 +26,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// 05/12: no ok único (SPEC junto do plano) o escopo da SPEC é campo obrigatório do aprovar_plano; fora do ok único os campos são ignorados.
+const ESCOPO_DA_SPEC = { dentro_da_spec: ['o que a atividade de teste entrega'], fora_da_spec: [] }
+
 let falhas = 0
 let total = 0
 function ok(nome, condicao, detalhe = '') {
@@ -299,7 +302,7 @@ try {
   console.log('\n3) o gate do plano quando a SPEC vai junto (spec_trivial e desenvolvimento pequeno)')
   {
     const fase = { nome: 'trocar o campo', instrucao: 'teste seco: nada a fazer', teste: 'nada a testar, é teste seco', depende: [], repositorio: 'api', atende: ['C1'] }
-    const APROVAR = { resumo: 'uma fase de teste seco, na api', decisoes: 'nenhuma decisão: é teste seco', decisoes_da_spec: 'nada' }
+    const APROVAR = { resumo: 'uma fase de teste seco, na api', decisoes: 'nenhuma decisão: é teste seco', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC }
     const { proj, repositorios } = projetoComVizinhos('rein3')
     // O Jean devolve sempre: assim nada passa da pergunta (a branch por repositório não é o que este teste prova).
     const L = laboratorio({ apelido: 'rein', pasta: proj, repositorios }, [{ texto: 'devolvo para ver o cartão', aprovado: false }, { texto: 'devolvo de novo', aprovado: false }, { texto: 'devolvo a terceira', aprovado: false }])

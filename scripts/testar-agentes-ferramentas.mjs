@@ -64,6 +64,9 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EXTERNOS_DE_TESTE } from './lib/externos-de-teste.mjs'
 
+// 05/12: no ok único (SPEC junto do plano) o escopo da SPEC é campo obrigatório do aprovar_plano; fora do ok único os campos são ignorados.
+const ESCOPO_DA_SPEC = { dentro_da_spec: ['o que a atividade de teste entrega'], fora_da_spec: [] }
+
 let falhas = 0
 function ok(nome, condicao, detalhe = '') {
   if (condicao) console.log(`  ✓ ${nome}`)
@@ -1360,7 +1363,7 @@ console.log('\n(9) Fases em paralelo (techlead): o pacote por fase e a seção s
     await L5.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nrodar duas fases juntas\n\n### Como saber que ficou certo\n\n- C1: quando as duas fases rodam, os dois arquivos existem\n' })
     const semPo = await L5.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] }), fase(2, { atende: ['C1'] }), fase(3, { atende: ['C1'], depende: [1, 2] })], teste_final: 'os dois arquivos existem na árvore do projeto', criterios_aceite: 'as duas fases juntas entregam os dois arquivos', spec_trivial: true })
     ok('sem PO (verificação, pequeno): SPEC trivial e plano num ok só; QA não exigida, com o motivo escrito', semPo.includes('QA: não exigida') && semPo.includes('sem spec.json'), semPo)
-    await L5.chamar('aprovar_plano', { resumo: 'Três fases: duas independentes e uma que junta as duas. Cada uma entrega um arquivo.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await L5.chamar('aprovar_plano', { resumo: 'Três fases: duas independentes e uma que junta as duas. Cada uma entrega um arquivo.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('o ok único leva a atividade a "executando" (sem passar por "plano": não há PO)', L5.ativ().estado === 'executando' && L5.ativ().comPo === false, L5.ativ().estado)
     const specFundida = estado.validarSpec(L5.json('spec.json'))
     ok('a SPEC que foi junto no gate do plano também vira spec.json, tudo "codigo" (não há PO para dizer provaPor)', specFundida.ok && specFundida.valor.criterios.every((c) => c.provaPor === 'codigo'), JSON.stringify(specFundida))
@@ -1411,7 +1414,7 @@ console.log('\n(10) Padrões por fase e verificação mecânica do projeto (coma
     ok('definir_fases: fase de documentação e fase de ambiente dispensam padroes (o plano com as duas passa)', plano.includes('plano') && LV.ativ().fases.length === 5 && LV.ativ().fases[3].padroes === undefined && LV.ativ().fases[4].padroes === undefined, plano)
     ok('...e "nenhum: <porquê>" ficou registrado no plano.json', estado.validarPlano(LV.json('plano.json')).valor?.fases[1].padroes?.join() === 'nenhum: a fase só cria um arquivo de texto, sem convenção aplicável', JSON.stringify(LV.json('plano.json').fases[1]))
     ok('...o PLAN.md mostra os padrões da fase 1 numa linha', (LV.arquivo('PLAN.md') ?? '').includes(`- padrões: ${PADRAO_DO_LAB} · como bin/tarefa.js faz com o comando prazo: caso de CLI em testar.mjs`), (LV.arquivo('PLAN.md') ?? '').slice(0, 900))
-    await LV.chamar('aprovar_plano', { resumo: 'Cinco fases que provam os padrões e a verificação do projeto: dois arquivos de texto e uma fase com marcador.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LV.chamar('aprovar_plano', { resumo: 'Cinco fases que provam os padrões e a verificação do projeto: dois arquivos de texto e uma fase com marcador.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('o ok único leva a atividade a "executando"', LV.ativ().estado === 'executando', LV.ativ().estado)
 
     // acrescentar_fase também exige padroes (o repositório tem CLAUDE.md). Pela Arquiteta única (modo antigo, sem momento): a correção do
@@ -1531,7 +1534,7 @@ console.log('\n(11) Fases em paralelo: padrões no pedido e verificação na wor
       fases: [fase(1, { atende: ['C1'], padroes: ['CLAUDE.md: um arquivo por fase, com o texto da fase'] }), fase(2, { atende: ['C1'], instrucao: 'Criar o arquivo `feature2.txt` com o texto da fase 2 e o marcador CRIAR-MARCADOR:tipos; só eles.', padroes: ['nenhum: prova da verificação na worktree'] })],
       teste_final: 'os dois arquivos existem na árvore do projeto', criterios_aceite: 'as duas fases juntas entregam os dois arquivos', escopo_de_teste: 'node testar.mjs, só', spec_trivial: true
     })
-    await LP.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra a verificação.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LP.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra a verificação.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LP.papel({ papel: 'techlead' })
     const juntas = await LP.chamar('executar_fases', { numeros: [1, 2] })
     // 15/11 (1.2): a falha nova da fase 2 volta ao dev dela (resume) — os pedidos das fases são os das PRIMEIRAS execuções
@@ -1571,7 +1574,7 @@ console.log('\n(11b) 17/11 (Laboratório): a junção das fases paralelas traz o
       ],
       ...PLANO_BASE, spec_trivial: true
     })
-    await LJ.chamar('aprovar_plano', { resumo: 'Cinco fases independentes: provam a junção das paralelas com commit do dev, mudança solta, nada e as duas juntas.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LJ.chamar('aprovar_plano', { resumo: 'Cinco fases independentes: provam a junção das paralelas com commit do dev, mudança solta, nada e as duas juntas.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LJ.gravarAtividade((a) => { a.fases.find((f) => f.numero === 5).medicao = true })
     LJ.papel({ papel: 'techlead' })
     const juntas = await LJ.chamar('executar_fases', { numeros: [1, 2, 3, 4, 5] })
@@ -1625,7 +1628,7 @@ console.log('\n(11c) 17/11 (Laboratório): a rodada de correção do review só 
     await LR.chamar('iniciar_atividade', { titulo: 'Rodada do review', objetivo: 'provar que a fase de review acrescentada antes do review final não gasta a rodada', tipo: 'desenvolvimento', porte: 'pequeno' })
     await LR.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que a fase de review acrescentada antes do review final não gasta a rodada\n\n### Como saber que ficou certo\n\n- C1: o trabalho que ficou de fora do plano entra antes do review final\n' })
     await LR.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
-    await LR.chamar('aprovar_plano', { resumo: 'Uma fase: prova a conta da rodada de correção do review.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LR.chamar('aprovar_plano', { resumo: 'Uma fase: prova a conta da rodada de correção do review.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LR.papel({ papel: 'techlead' })
     await LR.chamar('executar_fase', { numero: 1 })
     await LR.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
@@ -1688,7 +1691,7 @@ console.log('(13) Decisão 9: documentar (subagente de documentação, sem fase)
     await LC.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a correção autônoma do techlead e o documentar\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n- C2: quando a fase 2 entrega, o arquivo dela existe\n' })
     LC.papel({ papel: 'arquiteta', momento: 'plano' })
     await LC.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] }), fase(2, { atende: ['C2'], depende: [1] })], ...PLANO_BASE, spec_trivial: true })
-    await LC.chamar('aprovar_plano', { resumo: 'Duas fases em cadeia: cada uma entrega um arquivo, para provar a correção autônoma do techlead.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LC.chamar('aprovar_plano', { resumo: 'Duas fases em cadeia: cada uma entrega um arquivo, para provar a correção autônoma do techlead.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('(setup) plano aprovado: executando, duas fases aprovadas', LC.ativ().estado === 'executando' && LC.ativ().fases.length === 2, LC.ativ().estado)
     const perguntasDoSetup = LC.perguntas.length
 
@@ -1986,7 +1989,7 @@ console.log('\n(16) Itens 11 e 12 (e FLUXO-V3 §3): fase por entrega (o teto de 
     const quatroDeNovo = await LP.chamarCompleto('definir_fases', { fases: quatro, ...PLANO_BASE, spec_trivial: true })
     ok('(11) refeito com 4 fases: aceito, sem aviso (e o plano.json guarda os grupos outra vez)', !quatroDeNovo.erro && LP.ativ().avisoDoCorte === undefined && JSON.stringify(LP.json('plano.json').paralelizavel) === '[[2,3]]', quatroDeNovo.texto)
     // O cartão do gate: a linha do aviso vai em `decisoes` (o campo que o Jean lê) e no texto.
-    const aprovada = await LP.chamar('aprovar_plano', { resumo: 'Quatro fases: cada uma entrega um arquivo; a 2 e a 3 podem rodar juntas, a 4 fecha. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const aprovada = await LP.chamar('aprovar_plano', { resumo: 'Quatro fases: cada uma entrega um arquivo; a 2 e a 3 podem rodar juntas, a 4 fecha. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     const cartao = LP.perguntas.at(-1)
     ok('(11, FLUXO-V3) o cartão do gate sai sem a linha do aviso (o plano cabe no porte) e com a natureza declarada', cartao?.tipo === 'gate-plano' && cartao.decisoes === 'nada' && !cartao.texto.includes('aviso do corte:') && cartao.natureza === 'aprovacao' && cartao.rotulo === 'Aprovação · SPEC e plano' && aprovada.includes('O Jean aprovou'), JSON.stringify({ decisoes: cartao?.decisoes, natureza: cartao?.natureza, rotulo: cartao?.rotulo, aviso: cartao?.texto?.includes('aviso do corte'), aprovada: aprovada.slice(0, 200) }))
 
@@ -2034,7 +2037,7 @@ console.log('\n(17) Item 22: trechos citados no plano, já lidos pelo harness no
     LT.papel({ papel: 'arquiteta', momento: 'plano' })
     const instrucao = 'Em `src/exemplo.js:30` e em `src/exemplo.js:60-61` acrescentar a linha nova, como `src/molde.js` faz (e não como `src/medio.js`); `src/sumiu.js:5` já não existe e `../fora.js:3` não conta; os casos de teste novos vão em `testes/grande.test.js`.'
     await LT.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'], instrucao }), fase(2, { atende: ['C1'], depende: [1], instrucao })], ...PLANO_BASE, spec_trivial: true })
-    await LT.chamar('aprovar_plano', { resumo: 'Duas fases com a mesma instrução, para ver o pacote do dev com e sem techlead. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LT.chamar('aprovar_plano', { resumo: 'Duas fases com a mesma instrução, para ver o pacote do dev com e sem techlead. Cada uma tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LT.papel({ papel: 'techlead' })
     await LT.chamar('executar_fase', { numero: 1 })
     const pedido = LT.execucoes().at(-1).pedido
@@ -2092,7 +2095,7 @@ console.log('\n(A3) 15/11, avaliação de 14/11: review final SEM veredito não 
     await LS3.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o revisor sem veredito não conta como review\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n' })
     LS3.papel({ papel: 'arquiteta', momento: 'plano' })
     await LS3.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
-    await LS3.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar o review sem veredito. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LS3.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar o review sem veredito. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LS3.papel({ papel: 'techlead' })
     await LS3.chamar('executar_fase', { numero: 1 })
     await LS3.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
@@ -2130,7 +2133,7 @@ console.log('\n(18) Itens 13 e 23: uma rodada de correção por review (o anteri
     await LF.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar que o review final roda no máximo duas vezes\n\n### Como saber que ficou certo\n\n- C1: quando a fase 1 entrega, o arquivo dela existe\n' })
     LF.papel({ papel: 'arquiteta', momento: 'plano' })
     await LF.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
-    await LF.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar as regras do review final. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LF.chamar('aprovar_plano', { resumo: 'Uma fase que entrega um arquivo, para provar as regras do review final. A fase tem o seu teste.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LF.papel({ papel: 'techlead' })
     await LF.chamar('executar_fase', { numero: 1 })
     await LF.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
@@ -2297,7 +2300,7 @@ console.log('\n(19) Item 14: executar_fases num projeto com vários repositório
     await LM.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nrodar a fase da api e a do web juntas\n\n### Como saber que ficou certo\n\n- C1: quando as fases rodam, cada repositório tem o seu arquivo\n' })
     const plano = await LM.chamarCompleto('definir_fases', { fases: [faseMR(1, 'api'), faseMR(2, 'web'), faseMR(3, 'api'), faseMR(4, 'web', { depende: [1, 2] })], teste_final: 'cada repositório tem o seu arquivo', criterios_aceite: 'api e web entregam juntos', escopo_de_teste: 'nada: teste seco', spec_trivial: true })
     ok('(14) o plano multi-repositório é gravado (4 fases: api, web, api, web)', !plano.erro && LM.ativ().fases.length === 4, plano.texto)
-    const aprovado = await LM.chamar('aprovar_plano', { resumo: 'Quatro fases: api e web independentes, mais uma da api e uma que fecha. Cada uma entrega um arquivo.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const aprovado = await LM.chamar('aprovar_plano', { resumo: 'Quatro fases: api e web independentes, mais uma da api e uma que fecha. Cada uma entrega um arquivo.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('(14) o ok do plano leva a "executando" com a branch da atividade em cada repositório', aprovado.includes('O Jean aprovou') && LM.ativ().estado === 'executando' && !!LM.ativ().branches?.api && !!LM.ativ().branches?.web, aprovado)
     LM.papel({ papel: 'techlead' })
     const mesmoRepo = await LM.chamarCompleto('executar_fases', { numeros: [1, 3] })
@@ -3072,7 +3075,7 @@ writeFileSync(join(entrada.pasta, 'resumo.md'), 'resumo do navegador falso\\n')
     ok('(6) fase que não toca .vue: sem aviso', !semVue.erro && !semVue.texto.includes('CLAUDE.md exige'), semVue.texto)
     const comOPadrao = await LC.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C1'], instrucao: instrucaoVue, padroes: [PADRAO_DO_LAB, 'CLAUDE.md: toda mudança em .vue roda `npm run conferir:telas`'] })], ...PLANO_BASE, spec_trivial: true })
     ok('(6) com o comando nos padroes: sem aviso', !comOPadrao.erro && !comOPadrao.texto.includes('CLAUDE.md exige'), comOPadrao.texto)
-    await LC.chamar('aprovar_plano', { resumo: 'Uma fase que mostra a versão no Sobre.vue e entrega o arquivo da fase, com o teste da fase.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LC.chamar('aprovar_plano', { resumo: 'Uma fase que mostra a versão no Sobre.vue e entrega o arquivo da fase, com o teste da fase.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LC.papel({ papel: 'techlead' })
     await LC.chamar('executar_fase', { numero: 1 })
     await LC.chamar('julgar_fase', { numero: 1, passou: true, diff_lido: true, padroes_conferidos: true, veredito: 'node testar.mjs saiu 0; feature1.txt criado' })
@@ -3177,7 +3180,7 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
       ...PLANO_BASE,
       spec_trivial: true
     })
-    await LR.chamar('aprovar_plano', { resumo: 'Duas fases de código e uma de ambiente: cada fase de código entrega um arquivo e prova com um caso de teste decidido pelo techlead.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LR.chamar('aprovar_plano', { resumo: 'Duas fases de código e uma de ambiente: cada fase de código entrega um arquivo e prova com um caso de teste decidido pelo techlead.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('(R setup) plano aprovado com 3 fases (duas de código, uma de ambiente)', LR.ativ().estado === 'executando' && LR.ativ().fases.length === 3, LR.ativ().estado)
 
     // ---- a recusa reparadora: executar_fase sem decidir_teste traz os testes da área (mapa + git grep), e nenhum dev abre --------------
@@ -3639,7 +3642,7 @@ console.log('\n(BG) O que está no ar: entregar_para_qa e concluir_atividade rec
     await LG.chamar('iniciar_atividade', { titulo: 'No ar', objetivo: 'provar a recusa de publicação defasada', tipo: 'verificacao', porte: 'pequeno' })
     await LG.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a recusa\n\n### Como saber que ficou certo\n\n- C1: quando as duas fases rodam, os dois arquivos existem\n' })
     await LG.chamar('definir_fases', { fases: [fase(1, { atende: ['C1'] }), fase(2, { atende: ['C1'] })], ...PLANO_BASE, spec_trivial: true })
-    await LG.chamar('aprovar_plano', { resumo: 'Duas fases independentes; entre elas entra uma publicação no índice do ambiente.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LG.chamar('aprovar_plano', { resumo: 'Duas fases independentes; entre elas entra uma publicação no índice do ambiente.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     const slug = LG.ativ().slug
     const publicar = (extra = {}) => registrarNoIndiceDoAmbiente(LG.base, 'lab-agentes', { atividade: slug, ambiente: 'homologacao', tipo: 'publicação', comando: '2 passo(s), começando por: npm run build', ok: true, ...extra })
     LG.papel({ papel: 'techlead' })
@@ -3697,7 +3700,7 @@ console.log('\n(BF/BE) Receita de publicação na ficha e teto de escritas solta
     await LB.chamar('registrar_atividade', { secao: 'SPEC', texto: '## Objetivo\n\nprovar a receita\n\n### Como saber que ficou certo\n\n- C1: quando a fase roda, o arquivo existe e a publicação foi feita\n' })
     const plano = await LB.chamarCompleto('definir_fases', { fases: [fase(1, { atende: ['C1'] }), { nome: 'Publicar em homologação', instrucao: 'Publicar por troca de pastas, conforme a receita da ficha, e conferir o site.', teste: 'o site responde com a versão nova', depende: [1], atende: ['C1'], tipo: 'ambiente', comoProvar: 'ver a versão na tela' }], ...PLANO_BASE, spec_trivial: true })
     ok('(BF) o plano com fase de ambiente de publicação é aceito (ficha sem build: a regra do build é inerte)', !plano.erro, plano.texto)
-    const aprovacao = await LB.chamarCompleto('aprovar_plano', { resumo: 'Uma fase de código e a publicação.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const aprovacao = await LB.chamarCompleto('aprovar_plano', { resumo: 'Uma fase de código e a publicação.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('(BF) o plano é aprovado e a atividade vai para executando', !aprovacao.erro && LB.ativ().estado === 'executando', aprovacao.texto)
     LB.papel({ papel: 'techlead' })
     await LB.chamar('executar_fase', { numero: 1 })
@@ -3750,7 +3753,7 @@ console.log('\n(BH) Teto de impasse do dev: a sessão é interrompida, o fase-fi
       spec_trivial: true
     })
     ok('(BH) o plano das quatro fases do impasse é aceito', !plano.erro, plano.texto)
-    const aprov = await LI.chamarCompleto('aprovar_plano', { resumo: 'Quatro fases que simulam o dev.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    const aprov = await LI.chamarCompleto('aprovar_plano', { resumo: 'Quatro fases que simulam o dev.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     ok('(BH) o plano é aprovado e a atividade vai para executando', !aprov.erro && LI.ativ().estado === 'executando', aprov.texto)
     LI.papel({ papel: 'techlead' })
     const fim = (n) => LI.eventos.filter((e) => e.event === 'fase-fim' && e.fase === n).at(-1)
@@ -3856,7 +3859,7 @@ console.log('\n(F1) Review antes da publicação: entregar_para_revisao → revi
       spec_trivial: true
     })
     ok('(F1) plano com fase de código e fase de publicação gravado', !plano.erro && LR1.ativ().fases.length === 2, plano.texto)
-    await LR1.chamar('aprovar_plano', { resumo: 'Uma fase de código e a publicação.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LR1.chamar('aprovar_plano', { resumo: 'Uma fase de código e a publicação.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LR1.papel({ papel: 'techlead' })
     const cedo = await LR1.chamarCompleto('entregar_para_revisao')
     ok('(F1) entregar_para_revisao com a fase de código pendente: recusa cita a fase 1', cedo.erro && cedo.texto.includes('fase 1'), cedo.texto)
@@ -4558,7 +4561,7 @@ console.log('\n(V1) Onda 1-B (15/11, avaliação das rodadas da REIN, 1.2 e 1.5)
       ...PLANO_BASE,
       spec_trivial: true
     })
-    await LV.chamar('aprovar_plano', { resumo: 'Quatro fases que provam a volta da verificação ao dev e o ajuste de um ponto na mesma sessão.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LV.chamar('aprovar_plano', { resumo: 'Quatro fases que provam a volta da verificação ao dev e o ajuste de um ponto na mesma sessão.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LV.papel({ papel: 'techlead' })
     const fasesDe = (n) => LV.execucoes().filter((e) => Number(e.n) === n)
     const faseAtiva = (n) => LV.ativ().fases.find((f) => f.numero === n)
@@ -4631,7 +4634,7 @@ console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases 
       ],
       teste_final: 'os dois arquivos existem na árvore do projeto', criterios_aceite: 'as duas fases juntas entregam os dois arquivos', escopo_de_teste: 'node testar.mjs, só', spec_trivial: true
     })
-    await LV.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra os tipos e conserta na volta.', decisoes: 'nada', decisoes_da_spec: 'nada' })
+    await LV.chamar('aprovar_plano', { resumo: 'Duas fases independentes: cada uma entrega um arquivo, e a segunda quebra os tipos e conserta na volta.', decisoes: 'nada', decisoes_da_spec: 'nada', ...ESCOPO_DA_SPEC })
     LV.papel({ papel: 'techlead' })
     writeFileSync(join(LV.base, 'volta-conserta.txt'), 'sim\n', 'utf8')
     const juntas = await LV.chamar('executar_fases', { numeros: [1, 2] })

@@ -3678,7 +3678,10 @@ export class AtividadeService {
       ok: true,
       mensagem:
         `plano${revisao ? ' revisado' : ''} com ${a.fases.length} fase(s) gravado em ${ARQUIVO_PLANO}. A atividade está em "aguardando-ok" e só sai daí por aprovar_plano.${avisoCriterios}` +
-        (fundida ? ' SPEC trivial: o gate do plano leva a SPEC junto — em aprovar_plano, decisoes_da_spec precisa ser "nada".' : '')
+        // 05/12: o escopo da SPEC que vai junto é campo do aprovar_plano; dito aqui, ela já chega lá com ele (cada recusa regera o pedido inteiro).
+        (fundida
+          ? ' SPEC trivial: o gate do plano leva a SPEC junto — em aprovar_plano, decisoes_da_spec precisa ser "nada". Passe também o escopo da SPEC em itens: dentro_da_spec (ao menos um) e fora_da_spec ([] se nada ficou de fora).'
+          : '')
     }
   }
 
