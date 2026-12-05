@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-05 20:29
+Contexto do projeto: cada linha de "As últimas atividades" agora diz onde o código dela ficou: "NA BASE: merge em `<base>` (data)" ou "FORA da base" (cancelada, merge recusado, sem merge gravado, rodada de teste). Só o que está na base existe no código de hoje: a SPEC e o resultado de atividade fora da base descrevem código que a base não tem; confira na base antes de contar com comando, estado, campo ou tela dela.
+
 ## 2026-12-05 18:36
 SPEC e plano num ok só: `decisoes_da_spec` do `aprovar_plano` passou a ser lista, uma decisão por item, na forma "escolhi X em vez de Y, porque Z" (`["nada"]` se nenhuma). Cada item vira uma linha do cartão do Jean e uma entrada do `spec.json` com o seu porquê; antes tudo virava uma entrada só, com o porquê perdido. Texto solto ainda é aceito.
 

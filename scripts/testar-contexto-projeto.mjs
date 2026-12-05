@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
-const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, recusaDoMundoDaRodada, resultadoDoHistorico, rodadasEscondidas, ultimasAtividades } = await import(
+const { blocoContextoDoProjeto, fechadaRecenteComDiscovery, discoveryDaMaeDaEmCurso, discoveryDoHistorico, lerDecisoes, recusaDoMundoDaRodada, resultadoDoHistorico, rodadasEscondidas, situacaoNaBase, ultimasAtividades } = await import(
   pathToFileURL(resolve(process.env.ARQUITETA_BUNDLE ?? 'ponte/arquiteta.bundle.mjs')).href
 )
 
@@ -112,10 +112,93 @@ try {
   )
   conferir(
     'bloco: traz as últimas atividades com o resultado e a pasta',
-    bloco.includes('**Atividade 8** — concluida, 2026-10-18. Resultado da 8.') && bloco.includes(join(backlog, 'rein-2026-10-18-atividade-8')),
+    bloco.includes('**Atividade 8** — concluida, 2026-10-18 — de antes de a plataforma registrar merges: confira no código o que entrou. Resultado da 8.') &&
+      bloco.includes(join(backlog, 'rein-2026-10-18-atividade-8')),
     bloco
   )
   conferir('bloco: cabe num custo fixo razoável (menos de 8 mil caracteres aqui)', bloco.length < 8000, `${bloco.length} caracteres`)
+
+  // 05/12 (Laboratório, "apagar tarefa"): a lista dizia "concluída" e mandava tratar como evidência; a PO leu a SPEC de atividades que
+  // nunca foram mergeadas e prometeu um estado que a master não tem. Cada linha diz onde o código da atividade ficou.
+  {
+    const s = (a) => situacaoNaBase(a)
+    conferir(
+      'situacaoNaBase: com merge gravado, NA BASE, com a base e a data; em vários repositórios, um por um',
+      JSON.stringify(s({ estado: 'concluida', merges: { Ctrle7Web: { base: 'homolog', sha: 'a2f3', em: '2026-12-04T11:01:09.084Z' } } })) ===
+        JSON.stringify({ fora: false, texto: 'NA BASE: merge em `homolog` (2026-12-04)' }) &&
+        s({ estado: 'concluida', merges: { Api: { base: 'homolog', em: '2026-11-30T10:00:00Z' }, Web: { base: 'homolog', em: '2026-12-01T10:00:00Z' } } }).texto ===
+          'NA BASE: merge em Api → `homolog`, Web → `homolog` (2026-12-01)',
+      JSON.stringify(s({ estado: 'concluida', merges: { Api: { base: 'homolog', em: '2026-11-30T10:00:00Z' }, Web: { base: 'homolog', em: '2026-12-01T10:00:00Z' } } }))
+    )
+    conferir(
+      'situacaoNaBase: concluída com fase que escreve (código ou documento) e sem merge gravado fica FORA; com branch, diz que o código ficou nela',
+      JSON.stringify(s({ estado: 'concluida', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T20:53:14Z', branch: 'feat/renomear', fases: [{ numero: 1, estado: 'ok' }] })) ===
+        JSON.stringify({ fora: true, texto: 'FORA da base, pelo registro: nenhum merge foi gravado (o código ficou na branch dela)' }) &&
+        s({ estado: 'concluida', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T20:53:14Z', branches: { Core: 'feat/x' }, merges: {}, fases: [{ estado: 'ok', documentacao: true }] }).texto.endsWith('(o código ficou na branch dela)') &&
+        s({ estado: 'concluida', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T20:53:14Z', fases: [{ numero: 1, estado: 'ok' }] }).texto === 'FORA da base, pelo registro: nenhum merge foi gravado'
+    )
+    conferir(
+      'situacaoNaBase: cancelada, merge recusado, sem merge a pedido e rodada de teste ficam FORA, cada uma com o seu motivo',
+      s({ estado: 'cancelada', merges: { Api: { base: 'homolog' } } }).texto === 'FORA da base: foi cancelada, nada dela entrou' &&
+        s({ estado: 'concluida', tipo: 'desenvolvimento', mergeRecusadoEm: '2026-11-12T04:48:54Z', branch: 'fix/y' }).texto === 'FORA da base: o merge foi recusado (o código ficou na branch dela)' &&
+        s({ estado: 'concluida', semMergePedidoPeloJean: { origem: 'pedido' } }).texto === 'FORA da base: ficou sem merge a pedido do Jean' &&
+        s({ estado: 'concluida', merge: 'nao-feito-teste' }).texto === 'FORA da base: foi rodada de teste, sem merge' &&
+        [s({ estado: 'cancelada' }), s({ estado: 'concluida', mergeRecusadoEm: 'x' }), s({ estado: 'concluida', teste: { referencia: 'r' } })].every((x) => x.fora)
+    )
+    conferir(
+      'situacaoNaBase: verificação e investigação não têm código a mergear, e atividade de antes do registro de merges não é acusada',
+      JSON.stringify(s({ estado: 'concluida', tipo: 'verificacao', concluidaEm: '2026-12-03T10:00:00Z' })) === JSON.stringify({ fora: false, texto: 'sem código a mergear (atividade de verificação)' }) &&
+        s({ estado: 'concluida', tipo: 'investigacao' }).texto === 'sem código a mergear (atividade de investigação)' &&
+        JSON.stringify(s({ estado: 'concluida', concluidaEm: '2026-10-18T12:00:00Z' })) === JSON.stringify({ fora: false, texto: 'de antes de a plataforma registrar merges: confira no código o que entrou' }) &&
+        s({ estado: 'concluida', concluidaEm: '2026-10-19T12:00:00Z', fases: [{ numero: 1, estado: 'ok' }] }).fora === true
+    )
+    conferir(
+      'situacaoNaBase: sem fase que escreve (consulta, só ambiente ou medição, fase que não fechou) não há o que procurar na base',
+      [
+        s({ estado: 'concluida', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T12:00:00Z' }),
+        s({ estado: 'concluida', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T12:00:00Z', fases: [{ estado: 'ok', tipo: 'ambiente' }, { estado: 'ok', medicao: true }, { estado: 'dispensada' }] })
+      ].every((x) => JSON.stringify(x) === JSON.stringify({ fora: false, texto: 'sem merge gravado e sem fase que escreve: nada dela a procurar na base' }))
+    )
+    const pastaLab = join(home, 'projetos', 'lab')
+    mkdirSync(pastaLab, { recursive: true })
+    const arquivar = (slug, a, historico) => {
+      const p = join(backlog, slug)
+      mkdirSync(p, { recursive: true })
+      writeFileSync(join(p, 'atividade.json'), JSON.stringify({ apelido: 'lab', estado: 'concluida', ...a }))
+      writeFileSync(join(p, 'historico.md'), historico ?? `## Resultado (12:00)\n\nResultado de ${a.titulo}.\n`)
+    }
+    arquivar('lab-2026-12-01-na-base', { titulo: 'Na base', tipo: 'desenvolvimento', concluidaEm: '2026-12-01T12:00:00Z', merges: { lab: { base: 'master', sha: 'abc', em: '2026-12-01T12:05:00Z' } } })
+    arquivar(
+      'lab-2026-12-05-fora',
+      { titulo: 'Fora da base', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T20:53:14Z', branch: 'feat/renomear', fases: [{ numero: 1, estado: 'ok' }] },
+      '## Discovery — o que existe hoje\n\nA master tem listar e nova.\n\n## Resultado (17:53)\n\nO comando renomear está pronto.\n'
+    )
+    const blocoLab = blocoContextoDoProjeto({ apelido: 'lab', pasta: pastaLab }, home, fs, { agora: Date.parse('2026-12-05T21:30:00Z') })
+    conferir(
+      'bloco: cada linha das últimas atividades diz onde o código ficou',
+      blocoLab.includes('**Fora da base** — concluida, 2026-12-05 — FORA da base, pelo registro: nenhum merge foi gravado (o código ficou na branch dela). O comando renomear está pronto.') &&
+        blocoLab.includes('**Na base** — concluida, 2026-12-01 — NA BASE: merge em `master` (2026-12-01). Resultado de Na base.'),
+      blocoLab
+    )
+    conferir(
+      'bloco: a frase de cima diz que só o que está na base existe, e manda conferir antes de contar com atividade fora dela',
+      blocoLab.includes('**Só o que está NA BASE existe no código de hoje.**') && blocoLab.includes('não conte com comando, estado, campo ou tela dela sem conferir na base'),
+      blocoLab
+    )
+    conferir(
+      'bloco: o discovery da concluída recente que ficou fora da base avisa que o que ela construiu não está lá',
+      blocoLab.includes('### O discovery da atividade concluída há 1 h') &&
+        blocoLab.includes('Atenção: ela ficou FORA da base, pelo registro: nenhum merge foi gravado (o código ficou na branch dela). O discovery vale para o que ela MEDIU na base; o que ela construiu não está lá.'),
+      blocoLab
+    )
+    arquivar(
+      'lab-2026-12-05-zz-mergeada',
+      { titulo: 'Mergeada agora', tipo: 'desenvolvimento', concluidaEm: '2026-12-05T21:00:00Z', merges: { lab: { base: 'master', em: '2026-12-05T21:01:00Z' } } },
+      '## Discovery — o que existe hoje\n\nA master tem listar.\n\n## Resultado (18:00)\n\nEntrou.\n'
+    )
+    const blocoLab2 = blocoContextoDoProjeto({ apelido: 'lab', pasta: pastaLab }, home, fs, { agora: Date.parse('2026-12-05T21:30:00Z') })
+    conferir('bloco: o discovery da concluída recente que está na base não leva o aviso', blocoLab2.includes('**Mergeada agora** foi CONCLUÍDA') && !blocoLab2.includes('Atenção: ela ficou'), blocoLab2)
+  }
 
   // CLAUDE.md enorme é cortado, com o caminho para ler o resto.
   writeFileSync(join(pasta, 'CLAUDE.md'), 'r'.repeat(20000))

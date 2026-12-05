@@ -97,7 +97,46 @@ export function resultadoDoHistorico(historico: string): string {
   return paragrafo.length > LIMITE_RESULTADO ? `${paragrafo.slice(0, LIMITE_RESULTADO)}…` : paragrafo
 }
 
-type AtividadeArquivada = { titulo: string; estado: string; quando: string; pasta: string; resultado: string }
+type AtividadeArquivada = { titulo: string; estado: string; quando: string; pasta: string; resultado: string; naBase?: SituacaoNaBase }
+
+/** Desde quando a plataforma grava em `merges` o merge de cada atividade: antes disso, a falta do campo não diz nada. */
+const REGISTRO_DE_MERGES_DESDE = '2026-10-19'
+
+export type SituacaoNaBase = { fora: boolean; texto: string }
+
+/**
+ * Onde ficou o código de uma atividade fechada, pelo que a própria plataforma gravou no `atividade.json`: `merges` (repositório →
+ * base e data), `mergeRecusadoEm`, `semMergePedidoPeloJean`, a rodada de teste.
+ *
+ * 05/12 (Laboratório, "apagar tarefa"): a lista das últimas atividades dizia "concluída" e mandava tratar como evidência, e a PO
+ * leu a SPEC de atividades que nunca foram mergeadas: a SPEC nova saiu prometendo um estado "arquivada" que a master não tem. No
+ * Laboratório as 22 concluídas com código estavam todas fora da base; na REIN, umas 10 (merge recusado, sem merge a pedido).
+ * "Concluída" diz que a atividade terminou, não que o código dela existe. Só campos já gravados: nada de git aqui (a branch
+ * mergeada costuma ser apagada, e este bloco é montado a cada abertura).
+ */
+export function situacaoNaBase(a: Record<string, unknown>): SituacaoNaBase {
+  const texto = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+  const objeto = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
+  if (a.estado === 'cancelada') return { fora: true, texto: 'FORA da base: foi cancelada, nada dela entrou' }
+  const merges = Object.entries(objeto(a.merges)).filter(([, m]) => texto(objeto(m).base))
+  if (merges.length) {
+    const quando = merges.map(([, m]) => texto(objeto(m).em).slice(0, 10)).filter(Boolean).sort().at(-1)
+    const onde = merges.map(([repo, m]) => `${merges.length > 1 ? `${repo} → ` : ''}\`${texto(objeto(m).base)}\``).join(', ')
+    return { fora: false, texto: `NA BASE: merge em ${onde}${quando ? ` (${quando})` : ''}` }
+  }
+  // Sem o nome da branch: ele passa de 80 caracteres por linha, a pasta da atividade já leva o slug, e o `atividade.json` dela o guarda.
+  const naBranch = texto(a.branch) || Object.keys(objeto(a.branches)).length ? ' (o código ficou na branch dela)' : ''
+  if (a.teste || a.merge === 'nao-feito-teste') return { fora: true, texto: 'FORA da base: foi rodada de teste, sem merge' }
+  if (a.mergeRecusadoEm) return { fora: true, texto: `FORA da base: o merge foi recusado${naBranch}` }
+  if (a.semMergePedidoPeloJean) return { fora: true, texto: `FORA da base: ficou sem merge a pedido do Jean${naBranch}` }
+  if (a.tipo === 'verificacao' || a.tipo === 'investigacao') return { fora: false, texto: `sem código a mergear (atividade de ${a.tipo === 'verificacao' ? 'verificação' : 'investigação'})` }
+  const quando = texto(a.concluidaEm) || texto(a.criadaEm)
+  if (quando && quando.slice(0, 10) < REGISTRO_DE_MERGES_DESDE) return { fora: false, texto: 'de antes de a plataforma registrar merges: confira no código o que entrou' }
+  // Consulta, encerramento sem código: sem fase que escreve (ambiente e medição só rodam comando), não há o que procurar na base.
+  const escreveu = (Array.isArray(a.fases) ? a.fases : []).some((f) => objeto(f).estado === 'ok' && objeto(f).tipo !== 'ambiente' && objeto(f).medicao !== true)
+  if (!escreveu) return { fora: false, texto: 'sem merge gravado e sem fase que escreve: nada dela a procurar na base' }
+  return { fora: true, texto: `FORA da base, pelo registro: nenhum merge foi gravado${naBranch}` }
+}
 
 /**
  * Rodada 1 da REIN em modo teste (28/10): a PO e a Arquiteta acharam a rodada 0 da MESMA referência (no backlog, na régua e nos
@@ -225,7 +264,8 @@ export function ultimasAtividades(home: string, apelido: string, fs: Fs, esconde
         estado: String(a.estado ?? '?'),
         quando,
         pasta,
-        resultado: fs.existsSync(historico) ? resultadoDoHistorico(fs.readFileSync(historico, 'utf8')) : ''
+        resultado: fs.existsSync(historico) ? resultadoDoHistorico(fs.readFileSync(historico, 'utf8')) : '',
+        naBase: situacaoNaBase(a)
       })
     } catch {
       // pasta sem atividade.json legível: não é uma atividade arquivada, fica de fora
@@ -261,7 +301,7 @@ export function discoveryDoHistorico(historico: string, limite = LIMITE_DISCOVER
   return texto.length > limite ? `${texto.slice(0, limite).trimEnd()}…` : texto
 }
 
-export type DiscoveryDeAtividadeFechada = { titulo: string; estado: 'concluida' | 'cancelada'; quando: string; motivo: string; discovery: string; pasta: string }
+export type DiscoveryDeAtividadeFechada = { titulo: string; estado: 'concluida' | 'cancelada'; quando: string; motivo: string; discovery: string; pasta: string; naBase?: SituacaoNaBase }
 
 /** O discovery de uma atividade já arquivada (o resumo de `ultimasAtividades`), ou `null` se ela não registrou nenhum. */
 function discoveryDaArquivada(a: AtividadeArquivada, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): DiscoveryDeAtividadeFechada | null {
@@ -272,7 +312,7 @@ function discoveryDaArquivada(a: AtividadeArquivada, fs: Pick<Fs, 'existsSync' |
     const discovery = discoveryDoHistorico(fs.readFileSync(historico, 'utf8'))
     if (!discovery) return null
     const motivo = a.resultado.length > LIMITE_MOTIVO_DA_CANCELADA ? `${a.resultado.slice(0, LIMITE_MOTIVO_DA_CANCELADA)}…` : a.resultado
-    return { titulo: a.titulo, estado: a.estado, quando: a.quando, motivo, discovery, pasta: a.pasta }
+    return { titulo: a.titulo, estado: a.estado, quando: a.quando, motivo, discovery, pasta: a.pasta, ...(a.naBase ? { naBase: a.naBase } : {}) }
   } catch {
     return null
   }
@@ -319,7 +359,8 @@ export function discoveryDaMaeDaEmCurso(home: string, apelido: string, fs: Fs): 
         const historico = join(pasta, 'historico.md')
         const resultado = fs.existsSync(historico) ? resultadoDoHistorico(fs.readFileSync(historico, 'utf8')) : ''
         return discoveryDaArquivada(
-          { titulo: String(mae.titulo ?? origem), estado: mae.estado === 'cancelada' ? 'cancelada' : 'concluida', quando: String(mae.concluidaEm ?? mae.criadaEm ?? ''), pasta, resultado },
+          // A mãe ainda viva (em `~/atividades`) não fechou: não há o que dizer sobre a base.
+          { titulo: String(mae.titulo ?? origem), estado: mae.estado === 'cancelada' ? 'cancelada' : 'concluida', quando: String(mae.concluidaEm ?? mae.criadaEm ?? ''), pasta, resultado, ...(mae.estado === 'concluida' || mae.estado === 'cancelada' ? { naBase: situacaoNaBase(mae) } : {}) },
           fs
         )
       }
@@ -476,10 +517,10 @@ export function blocoContextoDoProjeto(
   const atividades = ultimasAtividades(home, projeto.apelido, fs, new Set(escondidas?.slugs ?? [])).filter((a) => !temCorte || (Date.parse(a.quando) || 0) < corteMs)
   if (atividades.length) {
     const linhas = atividades
-      .map((a) => `- **${a.titulo}** — ${a.estado}, ${a.quando.slice(0, 10)}. ${a.resultado || '(sem resultado registrado)'} Pasta: \`${a.pasta}\``)
+      .map((a) => `- **${a.titulo}** — ${a.estado}, ${a.quando.slice(0, 10)}${a.naBase ? ` — ${a.naBase.texto}` : ''}. ${a.resultado || '(sem resultado registrado)'} Pasta: \`${a.pasta}\``)
       .join('\n')
     partes.push(
-      `### As últimas atividades deste projeto\n\nO que elas provaram vale como evidência: não refaça uma conferência que uma delas acabou de fazer, cite-a (e leia o \`historico.md\` da pasta se precisar do detalhe). O que mudou depois dela, sim, se confere de novo.\n\n${linhas}`
+      `### As últimas atividades deste projeto\n\nO que elas provaram vale como evidência: não refaça uma conferência que uma delas acabou de fazer, cite-a (e leia o \`historico.md\` da pasta se precisar do detalhe). O que mudou depois dela, sim, se confere de novo.\n\n**Só o que está NA BASE existe no código de hoje.** A SPEC e o resultado de uma atividade marcada FORA da base descrevem código que a base não tem: não conte com comando, estado, campo ou tela dela sem conferir na base (o código, o README, a tela).\n\n${linhas}`
     )
   }
 
@@ -488,7 +529,7 @@ export function blocoContextoDoProjeto(
   const agoraMs = temCorte ? corteMs : (extras.agora ?? Date.now())
   const moldura = (cabecalho: string, d: DiscoveryDeAtividadeFechada, situacao: string): string => {
     const quando = d.quando.slice(0, 16).replace('T', ' ')
-    return `### ${cabecalho}\n\n**${d.titulo}** ${situacao} (${quando} UTC).${d.motivo ? ` ${d.estado === 'cancelada' ? 'Motivo' : 'Resultado'}: ${d.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(d.pasta, 'historico.md')}\`):\n\n${d.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.`
+    return `### ${cabecalho}\n\n**${d.titulo}** ${situacao} (${quando} UTC).${d.motivo ? ` ${d.estado === 'cancelada' ? 'Motivo' : 'Resultado'}: ${d.motivo}` : ''}\n\nO que ela registrou no discovery (cortado em ${LIMITE_DISCOVERY_DA_CANCELADA} caracteres; o resto em \`${join(d.pasta, 'historico.md')}\`):\n\n${d.discovery}\n\nReaproveite o que já foi medido; meça de novo só o que pode ter mudado.${d.naBase?.fora ? ` Atenção: ela ficou ${d.naBase.texto}. O discovery vale para o que ela MEDIU na base; o que ela construiu não está lá.` : ''}`
   }
   const fechada = fechadaRecenteComDiscovery(atividades, agoraMs, fs)
   const mae = temCorte ? null : discoveryDaMaeDaEmCurso(home, projeto.apelido, fs)
