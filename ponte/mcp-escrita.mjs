@@ -40,7 +40,14 @@ import {
 } from './tasks.mjs'
 import { existsSync, readFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
-import { dicaDeCard, exigirProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
+import { fileURLToPath } from 'node:url'
+import {
+  cartaoDoProjeto,
+  dicaDeCard,
+  exigirProjeto,
+  lerAtividade,
+  situacaoDe
+} from './mcp-leitura.mjs'
 
 /** A marca de por onde a gravação chegou (ver `comentar` em tasks.mjs). */
 const VIA = 'claude-code'
@@ -54,6 +61,13 @@ const MIN_PEDIDO_DA_ATIVIDADE = 40
 /** Onde a web escuta na VPS (`MIKOSHI_PORTA`, padrão 47840, só em 127.0.0.1: mikoshi-web/servidor/config.ts). */
 const ENDERECO_DA_WEB = `http://127.0.0.1:${process.env.MIKOSHI_PORTA || 47840}`
 const ESPERA_DA_WEB_MS = 60_000
+// O comentário e o texto livre de uma resposta de cartão vão até 4000 caracteres na web (`LIMITE_TEXTO`, servidor/respostas.ts).
+const MAX_RESPOSTA_DO_CARTAO = 4000
+const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
+/** O script que espera o próximo cartão de uma atividade (vizinho deste arquivo na ponte): é o que acorda a sessão sem o Jean perguntar. */
+const ESPERAR_CARTAO = fileURLToPath(new URL('./esperar-cartao.mjs', import.meta.url))
+const comoEsperarOCartao = (slug) =>
+  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`node ${ESPERAR_CARTAO} ${slug}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade, diga o que ele pede e a sua recomendação, e responda com responder_cartao.`
 /** O comando que só o Jean roda, no terminal dele (pede um "sim" digitado): libera a conversa para abrir atividade. */
 const COMANDO_DA_CHAVE = 'ssh -t mikoshi node --no-warnings mikoshi-web/servidor/chave.ts conversa'
 
@@ -61,14 +75,15 @@ const COMANDO_DA_CHAVE = 'ssh -t mikoshi node --no-warnings mikoshi-web/servidor
 export const INSTRUCOES_DA_ESCRITA = [
   // O cliente corta as instruções de um servidor em 2048 caracteres (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), somadas às de
   // leitura: linha nova aqui tem de caber, e a suíte confere. Regra de uma ferramenta só vai na descrição dela.
-  'iniciar_atividade, responder_po, comentar_task e registrar_task GRAVAM na plataforma, e o cliente pede o ok do Jean num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'iniciar_atividade, responder_cartao, responder_po, comentar_task e registrar_task GRAVAM em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
-  'Só grave como do Jean o que ele disse nesta conversa, nas palavras dele. Uma nota sua (análise, achado) vai com autor "chat". Nunca responda à PO por ele nem complete o que ele não disse: pergunte.',
-  'Antes de responder à PO, leia a task (ver_task) e confira com o Jean a resposta de cada pergunta.',
-  'Só registre task quando o Jean pedir para registrar, com o título e o pedido nas palavras dele. Achado ou ideia sua não vira task por conta própria: diga a ele e deixe que ele peça.',
-  'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame iniciar_atividade na mesma fala. Nunca use /exec-spec.'
+  'Só grave como do Jean o que ele disse ou aprovou nesta conversa; nota sua vai com autor "chat". Não complete o que ele não disse: pergunte.',
+  'Só registre task quando o Jean pedir para registrar; achado ou ideia sua não vira task por conta própria.',
+  'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame iniciar_atividade na mesma fala. Nunca use /exec-spec.',
+  // 05/12 (decisão do Jean): o cartão da atividade aparece na conversa, com a recomendação da sessão; não há chat da web para isso.
+  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com responder_cartao. Se há opções ou perguntas, pergunte antes ao Jean (AskUserQuestion).'
 ].join('\n')
 
 const ehTexto = (v) => typeof v === 'string'
@@ -148,6 +163,57 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
   const lerChave = chaveDaConversa ?? (() => chaveDoCofre(casa))
   const projetoDaSessao = () => projetoDaPasta(casa, pastaDaSessao ?? process.cwd())
 
+  /**
+   * Um POST à web da plataforma, com a chave da conversa. Devolve `{ status, ok, corpo }` quando a web respondeu; lança, com o texto
+   * pronto para o modelo, quando não há chave, quando ela foi recusada ou quando a web não respondeu. `oQue` e `comoConferir` entram
+   * nessas mensagens ("abrir atividade" / "veja com listar_atividades se ela nasceu"). A chave nunca entra em texto nenhum.
+   */
+  async function chamarAWeb(caminho, corpoDoPedido, { oQue, comoConferir }) {
+    const chave = lerChave()
+    if (!chave)
+      throw new Error(
+        `A conversa ainda não está liberada para ${oQue}, e nada foi feito. Quem libera é o Jean, uma vez, no terminal dele: \`${COMANDO_DA_CHAVE}\` (pede um "sim" digitado). Enquanto isso, ele faz o mesmo pela web da Mikoshi.`
+      )
+    const controle = new AbortController()
+    const prazo = setTimeout(() => controle.abort(), ESPERA_DA_WEB_MS)
+    let resposta
+    try {
+      resposta = await rede(`${ENDERECO_DA_WEB}${caminho}`, {
+        method: 'POST',
+        // Sem Origin: a web aceita o pedido local que traz a chave (é o mesmo que ela exige do navegador).
+        headers: { 'content-type': 'application/json', 'x-mikoshi-chave': chave },
+        body: JSON.stringify(corpoDoPedido),
+        signal: controle.signal
+      })
+    } catch (e) {
+      const porque =
+        e?.name === 'AbortError'
+          ? `sem resposta em ${ESPERA_DA_WEB_MS / 1000} s`
+          : String(e?.message ?? e)
+      // Sem resposta não dá para saber se a web recebeu: repetir às cegas poderia fazer a mesma coisa duas vezes.
+      throw new Error(
+        `A web da Mikoshi não respondeu (${porque.split(chave).join('***')}). NÃO chame de novo sem conferir: ${comoConferir}, e avise o Jean.`
+      )
+    } finally {
+      clearTimeout(prazo)
+    }
+    let corpo = null
+    try {
+      corpo = await resposta.json()
+    } catch {
+      // resposta sem JSON: vale o status
+    }
+    if (resposta.status === 401)
+      throw new Error(
+        `A plataforma recusou a chave da conversa (não liberada, ou revogada), e nada foi feito. Quem libera é o Jean, no terminal dele: \`${COMANDO_DA_CHAVE}\`.`
+      )
+    const mensagem =
+      ehTexto(corpo?.mensagem) && corpo.mensagem
+        ? corpo.mensagem
+        : `a web respondeu ${resposta.status}`
+    return { status: resposta.status, ok: resposta.ok && corpo?.ok === true, corpo, mensagem }
+  }
+
   return [
     {
       name: 'iniciar_atividade',
@@ -155,7 +221,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Iniciar atividade',
       grava: true,
       description:
-        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Uma atividade por projeto de cada vez: com a Arquiteta ocupada nele, a plataforma recusa. Depois acompanhe com ver_atividade e esperando_voce; os oks (SPEC, plano, merge) continuam nos cartões da web.',
+        'GRAVA em nome do Jean e ABRE uma atividade na Mikoshi: ela começa a rodar e a gastar na hora. Use quando o Jean pedir a atividade (ele pode dizer "gere a SPEC": o que você escreve é o PEDIDO; a SPEC é da PO de dentro da atividade, que pergunta o que faltar pelos cartões). Na mesma fala, escreva o pedido inteiro para ele ler e chame a ferramenta: o cartão de permissão é o botão "Iniciar atividade" dele. `pedido`: a primeira linha é um título curto (vira o nome da atividade); depois, o que ele quer e por quê, nas palavras dele; o que vocês levantaram nesta conversa (onde fica, o que já existe, um exemplo); o card do Azure pelo código e nome, se houver, com o que dele importa (consultar_card); as decisões que ele já tomou e o que fica de fora. Não escreva critérios de aceite, fases nem o como: isso é da PO e da Arquiteta. Nunca comece com /exec-spec. `projeto` é o da pasta desta sessão. Uma atividade por projeto de cada vez: com a Arquiteta ocupada nele, a plataforma recusa. Depois de abrir, siga o `proximoPasso` da resposta para esperar o primeiro cartão; os oks (SPEC, plano, merge) o Jean dá aqui, por responder_cartao, ou na web.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -198,51 +264,17 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           throw new Error(
             `Esta sessão roda na pasta do projeto ${daSessao} e o pedido é para ${apelido}. Nada foi aberto. Se é mesmo em ${apelido}, confirme com o Jean e chame de novo com confirmar_outro_projeto: true.`
           )
-        const chave = lerChave()
-        if (!chave)
-          throw new Error(
-            `A conversa ainda não está liberada para abrir atividade, e nada foi aberto. Quem libera é o Jean, uma vez, no terminal dele: \`${COMANDO_DA_CHAVE}\` (pede um "sim" digitado). Enquanto isso, ele pode abrir pela web, em Nova atividade, com este mesmo pedido.`
-          )
-        const controle = new AbortController()
-        const prazo = setTimeout(() => controle.abort(), ESPERA_DA_WEB_MS)
-        let resposta
-        try {
-          resposta = await rede(`${ENDERECO_DA_WEB}/api/projetos/${apelido}/atividades`, {
-            method: 'POST',
-            // Sem Origin: a web aceita o pedido local que traz a chave (é o mesmo que ela exige do navegador).
-            headers: { 'content-type': 'application/json', 'x-mikoshi-chave': chave },
-            body: JSON.stringify({ pedido: texto }),
-            signal: controle.signal
-          })
-        } catch (e) {
-          const porque =
-            e?.name === 'AbortError'
-              ? `sem resposta em ${ESPERA_DA_WEB_MS / 1000} s`
-              : String(e?.message ?? e)
-          // Sem resposta não dá para saber se abriu: mandar de novo às cegas poderia abrir duas.
-          throw new Error(
-            `A web da Mikoshi não respondeu (${porque.split(chave).join('***')}). NÃO chame de novo sem conferir: veja com listar_atividades se a atividade nasceu, e avise o Jean.`
-          )
-        } finally {
-          clearTimeout(prazo)
-        }
-        let corpo = null
-        try {
-          corpo = await resposta.json()
-        } catch {
-          // resposta sem JSON: vale o status
-        }
-        if (resposta.status === 401)
-          throw new Error(
-            `A plataforma recusou a chave da conversa (não liberada, ou revogada), e nada foi aberto. Quem libera é o Jean, no terminal dele: \`${COMANDO_DA_CHAVE}\`.`
-          )
-        if (!resposta.ok || corpo?.ok !== true) {
-          const mensagem =
-            ehTexto(corpo?.mensagem) && corpo.mensagem
-              ? corpo.mensagem
-              : `a web respondeu ${resposta.status}`
-          throw new Error(`A plataforma não abriu a atividade: ${mensagem} Nada foi aberto.`)
-        }
+        // `semConversa` (05/12, decisão do Jean): a atividade aberta pela conversa nasce SEM o chat da atividade na web. Quem lê o
+        // cartão, recomenda e mostra é esta sessão; o chat seria a segunda avaliação, com custo por atividade.
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/projetos/${apelido}/atividades`,
+          { pedido: texto, semConversa: true },
+          {
+            oQue: 'abrir atividade',
+            comoConferir: 'veja com listar_atividades se a atividade nasceu'
+          }
+        )
+        if (!ok) throw new Error(`A plataforma não abriu a atividade: ${mensagem} Nada foi aberto.`)
         if (corpo.onboarding === true) {
           return {
             iniciada: false,
@@ -260,7 +292,172 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           autor: 'jean',
           via: VIA,
           oQueAconteceAgora:
-            'A atividade está aberta e a Arquiteta já subiu. A PO lê o pedido e escreve a SPEC, ou pergunta o que faltar; o primeiro cartão para o Jean aparece na web da Mikoshi. Acompanhe com ver_atividade e esperando_voce, e diga a ele quando houver cartão.'
+            'A atividade está aberta e a Arquiteta já subiu, sem o chat da web: quem acompanha é esta sessão. A PO lê o pedido e escreve a SPEC, ou pergunta o que faltar.',
+          proximoPasso: ehTexto(corpo.slug) ? comoEsperarOCartao(corpo.slug) : undefined
+        })
+      }
+    },
+    {
+      // 05/12 (pedido do Jean em 02/12: os cartões da Mikoshi na conversa do Claude, com opções, comentário, aprovar e devolver, e a
+      // recomendação da sessão). A resposta é gravada pela web (`POST /api/atividades/<slug>/responder`), com as mesmas conferências
+      // do cartão da tela; aqui se confere antes o que dá para conferir sem ela, para a recusa sair ANTES do cartão de permissão.
+      name: 'responder_cartao',
+      title: 'Responder cartão',
+      grava: true,
+      description:
+        'GRAVA em nome do Jean a resposta ao cartão aberto de uma atividade (ok de SPEC, plano, merge ou conclusão, ou uma pergunta). Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento), e diga ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação com o porquê. Se o cartão só pede aprovar ou devolver, chame já com a resposta que você recomenda: o cartão de permissão é o botão dele, e se ele negar, pergunte o que ele quer. Se há opções ou perguntas da SPEC, pergunte antes com AskUserQuestion (as opções do cartão, a recomendada primeiro; ele pode escrever outra) e grave o que ele escolheu. `cartao` é o `id` do cartão que você leu: se outro abriu no lugar, a ferramenta recusa. Ok (tipo gate-*): `decisao` "aprovar" ou "devolver"; devolver exige `comentario` dizendo o que mudar; `respostas` leva a opção de cada pergunta da SPEC ({"<id>": "<rótulo>"}). Pergunta: `opcao` (o rótulo exato) e/ou `texto`. Nunca aprove merge ou conclusão sem ter lido o cartão inteiro. Depois de responder, siga o `proximoPasso`.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          atividade: { type: 'string', description: 'Nome (slug) da atividade dona do cartão.' },
+          cartao: {
+            type: 'string',
+            description: 'O `id` do cartão, como ver_atividade o devolve.'
+          },
+          decisao: {
+            type: 'string',
+            enum: ['aprovar', 'devolver'],
+            description: 'Só para pedido de ok.'
+          },
+          comentario: {
+            type: 'string',
+            description: `Só para pedido de ok: o que mudar (obrigatório ao devolver) ou uma nota ao aprovar. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+          },
+          respostas: {
+            type: 'object',
+            description:
+              'Só no ok da SPEC com perguntas: {"<id da pergunta>": "<rótulo da opção escolhida, ou o texto do Jean>"}.',
+            additionalProperties: { type: 'string' }
+          },
+          opcao: {
+            type: 'string',
+            description: 'Só para pergunta: o rótulo exato da opção escolhida.'
+          },
+          texto: {
+            type: 'string',
+            description: `Só para pergunta: a resposta do Jean em texto, sozinha ou junto da opção. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+          }
+        },
+        required: ['atividade', 'cartao'],
+        additionalProperties: false
+      },
+      async executar({ atividade, cartao, decisao, comentario, respostas, opcao, texto } = {}) {
+        if (!ehTexto(atividade) || !SLUG_DE_ATIVIDADE_RE.test(atividade))
+          throw new Error(
+            `atividade inválida: ${JSON.stringify(atividade)}. Use o nome que ver_atividade devolve`
+          )
+        const achada = lerAtividade(casa, atividade)
+        if (!achada)
+          throw new Error(
+            `a atividade ${atividade} não existe. Use listar_atividades para ver os nomes`
+          )
+        if (!ehTexto(cartao) || !cartao.trim())
+          throw new Error('cartao: diga o id do cartão que você leu (ver_atividade)')
+        const aberto = ehTexto(achada.a.apelido) ? cartaoDoProjeto(casa, achada.a.apelido) : null
+        if (!aberto || aberto.atividade !== atividade)
+          throw new Error(
+            `A atividade ${atividade} não tem cartão aberto agora: ele pode já ter sido respondido, aqui ou na web. Nada foi gravado. Confira com ver_atividade.`
+          )
+        if (aberto.id !== cartao.trim())
+          throw new Error(
+            `O cartão aberto de ${atividade} não é mais o ${cartao.trim()}: agora é o ${aberto.id} (${aberto.pede ?? aberto.tipo}). Nada foi gravado. Leia o cartão novo com ver_atividade e apresente-o ao Jean antes de responder.`
+          )
+        const limpo = (v, nome) => {
+          if (v === undefined || v === null) return undefined
+          if (!ehTexto(v)) throw new Error(`${nome}: tem de ser texto`)
+          const t = v.trim()
+          if (t.length > MAX_RESPOSTA_DO_CARTAO)
+            throw new Error(
+              `${nome}: passa do limite de ${MAX_RESPOSTA_DO_CARTAO} caracteres (tem ${t.length}). Nada foi gravado.`
+            )
+          return t || undefined
+        }
+        const nota = limpo(comentario, 'comentario')
+        const livre = limpo(texto, 'texto')
+        const ehOk = /^gate-/.test(aberto.tipo ?? '')
+        let pedido
+        if (ehOk) {
+          if (opcao !== undefined || livre !== undefined)
+            throw new Error(
+              `Este cartão é ${aberto.pede ?? 'um pedido de ok'}: responde-se com decisao ("aprovar" ou "devolver") e, se preciso, comentario. opcao e texto são de cartão de pergunta. Nada foi gravado.`
+            )
+          if (decisao !== 'aprovar' && decisao !== 'devolver')
+            throw new Error(
+              `decisao: este cartão é ${aberto.pede ?? 'um pedido de ok'} e pede "aprovar" ou "devolver". Nada foi gravado.`
+            )
+          if (decisao === 'devolver' && !nota)
+            throw new Error(
+              'comentario: para devolver, diga o que está errado ou faltando; é o que quem pediu o ok usa para refazer. Nada foi gravado.'
+            )
+          if (
+            respostas !== undefined &&
+            (respostas === null || typeof respostas !== 'object' || Array.isArray(respostas))
+          )
+            throw new Error(
+              'respostas: tem de ser um objeto {"<id da pergunta>": "<resposta>"}. Nada foi gravado.'
+            )
+          const doCartao = new Set((aberto.perguntasDaSpec ?? []).map((q) => q.id))
+          const estranhas = Object.keys(respostas ?? {}).filter((k) => !doCartao.has(k))
+          if (estranhas.length)
+            throw new Error(
+              `respostas: ${estranhas.join(', ')} não é pergunta deste cartão (${[...doCartao].join(', ') || 'ele não tem perguntas da SPEC'}). Nada foi gravado.`
+            )
+          pedido = {
+            tipo: 'gate',
+            perguntaId: aberto.id,
+            // A web chama de "reprovar" o que o cartão mostra ao Jean como "devolver".
+            decisao: decisao === 'aprovar' ? 'aprovar' : 'reprovar',
+            ...(nota ? { comentario: nota } : {}),
+            ...(respostas && Object.keys(respostas).length ? { respostas } : {})
+          }
+        } else {
+          if (decisao !== undefined || nota !== undefined || respostas !== undefined)
+            throw new Error(
+              'Este cartão é uma pergunta, não um pedido de ok: responde-se com opcao (o rótulo exato) e/ou texto. Nada foi gravado.'
+            )
+          const rotulos = (Array.isArray(aberto.opcoes) ? aberto.opcoes : [])
+            .map((o) => (ehTexto(o) ? o : o?.rotulo))
+            .filter(ehTexto)
+          const escolhida = limpo(opcao, 'opcao')
+          if (escolhida !== undefined && !rotulos.includes(escolhida))
+            throw new Error(
+              `opcao: "${escolhida}" não é uma das opções deste cartão. As opções são: ${rotulos.map((r) => `"${r}"`).join(', ') || '(nenhuma: responda com texto)'}. Nada foi gravado.`
+            )
+          if (escolhida === undefined && livre === undefined)
+            throw new Error(
+              'Escolha uma das opções (opcao) ou escreva a resposta do Jean (texto). Nada foi gravado.'
+            )
+          pedido = {
+            tipo: 'pergunta',
+            perguntaId: aberto.id,
+            ...(escolhida !== undefined ? { opcao: escolhida } : {}),
+            ...(livre !== undefined ? { texto: livre } : {})
+          }
+        }
+        const { ok, mensagem } = await chamarAWeb(
+          `/api/atividades/${atividade}/responder`,
+          pedido,
+          {
+            oQue: 'responder cartão',
+            comoConferir: 'veja com ver_atividade se o cartão ainda está aberto'
+          }
+        )
+        if (!ok)
+          throw new Error(`A plataforma não gravou a resposta: ${mensagem} Nada foi gravado.`)
+        return soOQueTemNaResposta({
+          respondido: true,
+          atividade,
+          cartao: aberto.id,
+          pedia: aberto.pede ?? aberto.tipo,
+          decisao: ehOk ? decisao : undefined,
+          comentario: ehOk ? nota : undefined,
+          respostas: ehOk && pedido.respostas ? pedido.respostas : undefined,
+          opcao: ehOk ? undefined : pedido.opcao,
+          texto: ehOk ? undefined : pedido.texto,
+          autor: 'jean',
+          via: VIA,
+          oQueAconteceAgora: 'A resposta foi entregue a quem perguntou, e a atividade segue.',
+          proximoPasso: comoEsperarOCartao(atividade)
         })
       }
     },

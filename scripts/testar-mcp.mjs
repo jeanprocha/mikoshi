@@ -1289,22 +1289,34 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as oito de leitura e as quatro que gravam, cada uma com a marca certa',
-    anunciadas.length === 12 &&
+    'stdio: o arquivo de verdade anuncia as oito de leitura e as cinco que gravam, cada uma com a marca certa',
+    anunciadas.length === 13 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
-        j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
+        j([
+          'iniciar_atividade',
+          'responder_cartao',
+          'responder_po',
+          'comentar_task',
+          'registrar_task'
+        ]) &&
       anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 8,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as quatro que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as cinco que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
         .map((t) => t.name)
-    ) === j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
-      anunciadas.filter((t) => '_meta' in t).length === 4,
+    ) ===
+      j([
+        'iniciar_atividade',
+        'responder_cartao',
+        'responder_po',
+        'comentar_task',
+        'registrar_task'
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 5,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1316,6 +1328,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       // 02/12 (decisão do Jean): a conversa escreve o PEDIDO e abre a atividade; a SPEC é da PO, e o /exec-spec saiu de uso.
       msgs[0].result.instructions.includes('escreva o PEDIDO, não a SPEC') &&
       msgs[0].result.instructions.includes('Nunca use /exec-spec') &&
+      // 05/12: o cartão da atividade aparece na conversa e se responde por responder_cartao.
+      msgs[0].result.instructions.includes('responder_cartao') &&
+      msgs[0].result.instructions.includes('a sua recomendação') &&
       !msgs[0].result.instructions.includes('Nada aqui abre atividade'),
     msgs[0]?.result?.instructions
   )
@@ -1331,9 +1346,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
     ])
   )
   ok(
-    'stdio: iniciar_atividade sai com o nome de exibição "Iniciar atividade" (o botão do Jean); as outras, sem título',
+    'stdio: iniciar_atividade e responder_cartao saem com o nome de exibição (o botão do Jean); as outras, sem título',
     anunciadas.find((t) => t.name === 'iniciar_atividade')?.title === 'Iniciar atividade' &&
-      anunciadas.filter((t) => 'title' in t).length === 1,
+      anunciadas.find((t) => t.name === 'responder_cartao')?.title === 'Responder cartão' &&
+      anunciadas.filter((t) => 'title' in t).length === 2,
     j(anunciadas.map((t) => [t.name, t.title]))
   )
 
@@ -1428,13 +1444,19 @@ function conversar(arquivo, linhas, ambiente = {}) {
   const lista = await completo.atender({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
   const quemGrava = lista.result.tools.filter((t) => t.annotations.readOnlyHint === false)
   ok(
-    'só iniciar_atividade, responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
+    'só iniciar_atividade, responder_cartao, responder_po, comentar_task e registrar_task se anunciam como quem grava, sem destruir e sem sair da máquina',
     j(quemGrava.map((t) => t.name)) ===
-      j(['iniciar_atividade', 'responder_po', 'comentar_task', 'registrar_task']) &&
+      j([
+        'iniciar_atividade',
+        'responder_cartao',
+        'responder_po',
+        'comentar_task',
+        'registrar_task'
+      ]) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 12,
+      lista.result.tools.length === 13,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1682,7 +1704,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
     'iniciar_atividade sem a chave da conversa: diz que quem libera é o Jean, com o comando, e não chama a web',
     semChave.erro &&
       semChave.texto.includes('chave.ts conversa') &&
-      semChave.texto.includes('nada foi aberto') &&
+      semChave.texto.includes('nada foi feito') &&
       web.chamadas.length === 0,
     semChave.texto
   )
@@ -1702,7 +1724,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
       mandado.init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA &&
       mandado.init.headers['content-type'] === 'application/json' &&
       !Object.keys(mandado.init.headers).some((k) => k.toLowerCase() === 'origin') &&
-      j(JSON.parse(mandado.init.body)) === j({ pedido: PEDIDO_DA_ATIVIDADE }),
+      // `semConversa` (05/12, decisão do Jean): a atividade aberta pela conversa nasce sem o chat da atividade na web.
+      j(JSON.parse(mandado.init.body)) === j({ pedido: PEDIDO_DA_ATIVIDADE, semConversa: true }),
     j(web.chamadas)
   )
   ok(
@@ -1713,7 +1736,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
       i1.dados.titulo === 'Duplicar tarefa pela lista' &&
       i1.dados.autor === 'jean' &&
       i1.dados.via === 'claude-code' &&
-      i1.dados.oQueAconteceAgora.includes('ver_atividade') &&
+      i1.dados.oQueAconteceAgora.includes('sem o chat da web') &&
+      // O despertador: sem ele a sessão só saberia do cartão quando o Jean perguntasse.
+      i1.dados.proximoPasso.includes('esperar-cartao.mjs rein-2026-12-05-duplicar-tarefa') &&
+      i1.dados.proximoPasso.includes('run_in_background') &&
       !i1.texto.includes(CHAVE_DA_CONVERSA),
     i1.texto
   )
@@ -1842,8 +1868,413 @@ function conversar(arquivo, linhas, ambiente = {}) {
       comChave.ok
     )
   }
+  // --- responder_cartao (05/12, pedido do Jean em 02/12: os cartões da Mikoshi na conversa do Claude) ---
+  // O cartão de mentira da casa é o ok do PLANO da atividade viva (`cartao-1`). A resposta vai pela rota da web, como a abertura.
+  const lido = JSON.parse((await gravar('esperando_voce', { projeto: 'rein' })).texto).cartoes?.[0]
   ok(
-    'iniciar_atividade não grava nada na casa: quem abre a atividade é a web',
+    'o cartão lido traz o id, o que pede e como responder por aqui',
+    lido?.id === 'cartao-1' &&
+      lido.atividade === VIVA &&
+      lido.comoResponder.includes('decisao "aprovar" ou "devolver"') &&
+      lido.ondeResponder.includes('responder_cartao') &&
+      !('emConferenciaNaWeb' in lido),
+    j(lido)
+  )
+  const recusasDeCartao = [
+    [
+      'atividade que tenta virar caminho',
+      { atividade: '../../x', cartao: 'cartao-1', decisao: 'aprovar' },
+      'atividade inválida'
+    ],
+    [
+      'atividade que não existe',
+      { atividade: 'rein-2026-01-01-nao-existe', cartao: 'cartao-1', decisao: 'aprovar' },
+      'não existe'
+    ],
+    ['sem dizer o cartão', { atividade: VIVA, decisao: 'aprovar' }, 'falta: cartao'],
+    [
+      'atividade sem cartão aberto',
+      { atividade: FECHADA, cartao: 'cartao-1', decisao: 'aprovar' },
+      'não tem cartão aberto agora'
+    ],
+    // É a guarda contra responder o cartão errado: outro abriu no lugar do que a conversa leu.
+    [
+      'cartão que já não é o aberto',
+      { atividade: VIVA, cartao: 'cartao-velho', decisao: 'aprovar' },
+      'não é mais o cartao-velho: agora é o cartao-1'
+    ],
+    ['ok sem a decisão', { atividade: VIVA, cartao: 'cartao-1' }, 'pede "aprovar" ou "devolver"'],
+    [
+      'ok com decisão que não existe',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'talvez' },
+      'pede "aprovar" ou "devolver"'
+    ],
+    [
+      'devolver sem dizer o que mudar',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'devolver', comentario: '  ' },
+      'para devolver, diga o que está errado'
+    ],
+    [
+      'ok respondido como pergunta',
+      { atividade: VIVA, cartao: 'cartao-1', opcao: 'Aprovar' },
+      'responde-se com decisao'
+    ],
+    [
+      'comentário maior que a web aceita',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', comentario: 'x'.repeat(4001) },
+      'passa do limite de 4000'
+    ],
+    [
+      'resposta a pergunta da SPEC que o cartão não tem',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', respostas: { q9: 'Data' } },
+      'q9 não é pergunta deste cartão'
+    ],
+    [
+      'argumento a mais',
+      { atividade: VIVA, cartao: 'cartao-1', decisao: 'aprovar', aprovado: true },
+      'argumento desconhecido: aprovado'
+    ]
+  ]
+  const antesDasRecusasDeCartao = web.chamadas.length
+  for (const [nome, args, trecho] of recusasDeCartao) {
+    const r = await gravar('responder_cartao', args)
+    ok(
+      `responder_cartao, ${nome}: recusa dizendo o porquê`,
+      r.erro && r.texto.includes(trecho),
+      r.texto
+    )
+  }
+  ok(
+    'nenhuma recusa de responder_cartao chegou à web',
+    web.chamadas.length === antesDasRecusasDeCartao
+  )
+
+  const respostaDaWeb = web.responder
+  web.responder = () => new Response(j({ ok: true }), { status: 202 })
+  const a1 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: ' cartao-1 ',
+    decisao: 'aprovar'
+  })
+  ok(
+    'responder_cartao aprovando: chama a rota de responder da web com a chave, o id do cartão e a decisão',
+    !a1.erro &&
+      web.chamadas.at(-1).url === `http://127.0.0.1:47840/api/atividades/${VIVA}/responder` &&
+      web.chamadas.at(-1).init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({ tipo: 'gate', perguntaId: 'cartao-1', decisao: 'aprovar' }),
+    j(web.chamadas.at(-1))
+  )
+  ok(
+    'responder_cartao: diz o que gravou, em nome de quem, e manda esperar o próximo cartão; a chave não aparece',
+    a1.dados?.respondido === true &&
+      a1.dados.cartao === 'cartao-1' &&
+      a1.dados.pedia === 'o ok do plano' &&
+      a1.dados.decisao === 'aprovar' &&
+      a1.dados.autor === 'jean' &&
+      a1.dados.via === 'claude-code' &&
+      a1.dados.proximoPasso.includes(`esperar-cartao.mjs ${VIVA}`) &&
+      !a1.texto.includes(CHAVE_DA_CONVERSA),
+    a1.texto
+  )
+  const a2 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-1',
+    decisao: 'devolver',
+    comentario: '  A fase 2 não cobre o critério C3.  '
+  })
+  ok(
+    'responder_cartao devolvendo: a web recebe "reprovar" (o nome dela para devolver) com o comentário limpo',
+    !a2.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({
+          tipo: 'gate',
+          perguntaId: 'cartao-1',
+          decisao: 'reprovar',
+          comentario: 'A fase 2 não cobre o critério C3.'
+        }) &&
+      a2.dados.decisao === 'devolver',
+    j(web.chamadas.at(-1))
+  )
+  web.responder = () =>
+    new Response(
+      j({ erro: 'pergunta-mudou', mensagem: 'Esta pergunta já não é a que está aberta.' }),
+      { status: 409 }
+    )
+  const a3 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-1',
+    decisao: 'aprovar'
+  })
+  ok(
+    'responder_cartao com a recusa da web: devolve a mensagem dela e diz que nada foi gravado',
+    a3.erro &&
+      a3.texto.includes('Esta pergunta já não é a que está aberta') &&
+      a3.texto.includes('Nada foi gravado'),
+    a3.texto
+  )
+  web.responder = () => {
+    throw new TypeError('fetch failed')
+  }
+  const a4 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-1',
+    decisao: 'aprovar'
+  })
+  ok(
+    'responder_cartao com a web fora do ar: manda conferir se o cartão ainda está aberto antes de repetir',
+    a4.erro &&
+      a4.texto.includes('NÃO chame de novo sem conferir') &&
+      a4.texto.includes('ver_atividade'),
+    a4.texto
+  )
+  web.responder = () => new Response(j({ ok: true }), { status: 202 })
+
+  // O cartão de PERGUNTA, com opções e a recomendação de quem perguntou.
+  writeFileSync(
+    arquivoDoCartao,
+    j({
+      id: 'cartao-2',
+      tipo: 'pergunta',
+      ator: 'techlead',
+      texto: 'A chave fica no arquivo ou no banco?',
+      opcoes: [{ rotulo: 'No arquivo', porque: 'é o que a ficha já usa' }, 'No banco'],
+      recomendacao: 'No arquivo',
+      em: '2026-11-29T15:00:00.000Z'
+    })
+  )
+  const p1 = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
+  ok(
+    'o cartão de pergunta chega com as opções, a recomendação e o jeito de responder',
+    p1?.id === 'cartao-2' &&
+      p1.opcoes.length === 2 &&
+      p1.recomendacao === 'No arquivo' &&
+      p1.comoResponder.includes('opcao'),
+    j(p1)
+  )
+  const recusasDePergunta = [
+    [
+      'opção que o cartão não tem',
+      { opcao: 'Na memória' },
+      '"Na memória" não é uma das opções deste cartão'
+    ],
+    ['sem opção nem texto', {}, 'Escolha uma das opções'],
+    ['pergunta respondida como ok', { decisao: 'aprovar' }, 'é uma pergunta, não um pedido de ok']
+  ]
+  const antesDasDePergunta = web.chamadas.length
+  for (const [nome, args, trecho] of recusasDePergunta) {
+    const r = await gravar('responder_cartao', { atividade: VIVA, cartao: 'cartao-2', ...args })
+    ok(
+      `responder_cartao numa pergunta, ${nome}: recusa sem chamar a web`,
+      r.erro && r.texto.includes(trecho) && web.chamadas.length === antesDasDePergunta,
+      r.texto
+    )
+  }
+  const p2 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-2',
+    opcao: 'No banco',
+    texto: 'Mas só a de homologação.'
+  })
+  ok(
+    'responder_cartao numa pergunta: manda a opção pelo rótulo exato e o texto do Jean junto',
+    !p2.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({
+          tipo: 'pergunta',
+          perguntaId: 'cartao-2',
+          opcao: 'No banco',
+          texto: 'Mas só a de homologação.'
+        }) &&
+      p2.dados.opcao === 'No banco',
+    j(web.chamadas.at(-1))
+  )
+  const p3 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-2',
+    texto: 'Nenhuma das duas: variável de ambiente.'
+  })
+  ok(
+    'responder_cartao numa pergunta só com o texto do Jean: vale',
+    !p3.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({
+          tipo: 'pergunta',
+          perguntaId: 'cartao-2',
+          texto: 'Nenhuma das duas: variável de ambiente.'
+        }),
+    j(web.chamadas.at(-1))
+  )
+
+  // O ok da SPEC com as perguntas da PO que vão junto: uma resposta por pergunta, no mesmo ok.
+  writeFileSync(
+    arquivoDoCartao,
+    j({
+      id: 'cartao-3',
+      tipo: 'gate-spec',
+      ator: 'po',
+      texto: 'SPEC pronta.',
+      spec: {
+        objetivo: 'Listar por data.',
+        perguntas: [
+          {
+            id: 'q1',
+            texto: 'Ordenar por quê?',
+            opcoes: [{ rotulo: 'Data', porque: 'a tela já usa' }, { rotulo: 'Nome' }],
+            recomendacao: 'Data'
+          },
+          {
+            id: 'q2',
+            texto: 'Mostrar as arquivadas?',
+            opcoes: [{ rotulo: 'Sim' }, { rotulo: 'Não' }]
+          }
+        ]
+      },
+      em: '2026-11-29T15:10:00.000Z'
+    })
+  )
+  const s1 = JSON.parse((await gravar('ver_atividade', { atividade: VIVA })).texto).cartaoAberto
+  ok(
+    'o ok da SPEC chega com as perguntas da PO, as opções de cada uma e a recomendada',
+    s1?.id === 'cartao-3' &&
+      j(s1.perguntasDaSpec.map((q) => [q.id, q.opcoes.length, q.recomendacao ?? null])) ===
+        j([
+          ['q1', 2, 'Data'],
+          ['q2', 2, null]
+        ]) &&
+      s1.comoResponder.includes('respostas'),
+    j(s1)
+  )
+  const s2 = await gravar('responder_cartao', {
+    atividade: VIVA,
+    cartao: 'cartao-3',
+    decisao: 'aprovar',
+    respostas: { q1: 'Data', q2: 'Não' }
+  })
+  ok(
+    'responder_cartao no ok da SPEC: as respostas às perguntas da PO vão no mesmo ok',
+    !s2.erro &&
+      j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+        j({
+          tipo: 'gate',
+          perguntaId: 'cartao-3',
+          decisao: 'aprovar',
+          respostas: { q1: 'Data', q2: 'Não' }
+        }),
+    j(web.chamadas.at(-1))
+  )
+  writeFileSync(arquivoDoCartao, j(CARTAO))
+  web.responder = respostaDaWeb
+
+  // A conferência do chat da web: só segura o cartão da atividade que TEM esse chat, e só nos 3 primeiros minutos.
+  {
+    const c = join(raiz, 'casa-da-conferencia')
+    mkdirSync(join(c, 'mikoshi-ponte', 'conversas', 'ca-rein-com-chat'), { recursive: true })
+    const T0 = Date.parse('2026-12-05T12:00:00.000Z')
+    const pedir = { conferencia: 'pedir', em: '2026-12-05T12:00:00.000Z' }
+    ok(
+      'cartão em conferência na web: só com o chat da atividade, com a marca "pedir" e dentro de 3 minutos',
+      L.emConferenciaNaWeb(c, 'rein-com-chat', pedir, T0 + 60_000) === true &&
+        L.emConferenciaNaWeb(c, 'rein-com-chat', pedir, T0 + 3 * 60_000) === false &&
+        L.emConferenciaNaWeb(c, 'rein-sem-chat', pedir, T0 + 60_000) === false &&
+        L.emConferenciaNaWeb(
+          c,
+          'rein-com-chat',
+          { ...pedir, conferencia: 'feita' },
+          T0 + 60_000
+        ) === false &&
+        L.emConferenciaNaWeb(c, 'rein-com-chat', { conferencia: 'pedir' }, T0 + 60_000) === false
+    )
+  }
+
+  // --- esperar-cartao.mjs: o despertador da sessão (só lê; termina quando há cartão para o Jean, a atividade acaba ou o prazo passa) ---
+  {
+    const W = await import(pathToFileURL(resolve('ponte/esperar-cartao.mjs')).href)
+    const agora = W.olhar({ casa, slug: VIVA })
+    ok(
+      'esperar-cartao: com cartão aberto para a atividade, diz qual é e o que fazer com ele',
+      agora?.evento === 'cartao' &&
+        agora.cartao.id === 'cartao-1' &&
+        agora.cartao.pede === 'o ok do plano' &&
+        agora.oQueFazer.includes('responder_cartao'),
+      j(agora)
+    )
+    ok(
+      'esperar-cartao: atividade fechada é "fim", com o estado em que fechou',
+      W.olhar({ casa, slug: FECHADA })?.evento === 'fim',
+      j(W.olhar({ casa, slug: FECHADA }))
+    )
+    ok(
+      'esperar-cartao: atividade que não existe é "sem-atividade"',
+      W.olhar({ casa, slug: 'rein-2026-01-01-nao-existe' })?.evento === 'sem-atividade'
+    )
+    ok(
+      'esperar-cartao: atividade em curso sem cartão dela segue esperando',
+      W.olhar({ casa, slug: REGISTRADA }) === null,
+      j(W.olhar({ casa, slug: REGISTRADA }))
+    )
+    // O relógio de mentira anda 1 minuto a cada espera; o cartão some e volta na terceira.
+    rmSync(arquivoDoCartao)
+    let t = 0
+    let esperas = 0
+    const chegou = await W.esperarCartao({
+      casa,
+      slug: VIVA,
+      minutos: 100,
+      agora: () => t,
+      dormir: async () => {
+        t += 60_000
+        if (++esperas === 3) writeFileSync(arquivoDoCartao, j(CARTAO))
+      }
+    })
+    ok(
+      'esperar-cartao: espera sem cartão e termina quando ele abre',
+      chegou.evento === 'cartao' && esperas === 3,
+      j([chegou.evento, esperas])
+    )
+    rmSync(arquivoDoCartao)
+    t = 0
+    const venceu = await W.esperarCartao({
+      casa,
+      slug: VIVA,
+      minutos: 5,
+      agora: () => t,
+      dormir: async () => void (t += 60_000)
+    })
+    ok(
+      'esperar-cartao: sem cartão até o prazo, termina em "tempo" e manda rodar de novo',
+      venceu.evento === 'tempo' && venceu.oQueFazer.includes('rode este comando de novo'),
+      j(venceu)
+    )
+    writeFileSync(arquivoDoCartao, j(CARTAO))
+    const linha = spawnSync(
+      process.execPath,
+      [resolve('ponte/esperar-cartao.mjs'), VIVA, '--home', casa],
+      { encoding: 'utf8' }
+    )
+    ok(
+      'esperar-cartao pela linha de comando: uma linha de JSON com o cartão, saída 0',
+      linha.status === 0 &&
+        JSON.parse(linha.stdout).evento === 'cartao' &&
+        JSON.parse(linha.stdout).cartao.id === 'cartao-1',
+      `${linha.status} ${linha.stdout} ${linha.stderr}`
+    )
+    const semNome = spawnSync(process.execPath, [resolve('ponte/esperar-cartao.mjs')], {
+      encoding: 'utf8'
+    })
+    const caminho = spawnSync(
+      process.execPath,
+      [resolve('ponte/esperar-cartao.mjs'), '../../etc', '--home', casa],
+      { encoding: 'utf8' }
+    )
+    ok(
+      'esperar-cartao sem o nome da atividade, ou com um caminho no lugar: recusa com o uso, saída 2',
+      semNome.status === 2 && caminho.status === 2 && semNome.stderr.includes('uso:'),
+      `${semNome.status} ${caminho.status}`
+    )
+  }
+  ok(
+    'iniciar_atividade e responder_cartao não gravam nada na casa: quem abre e quem responde é a web',
     j(retrato(casa)) === j(antesDeGravar)
   )
 
