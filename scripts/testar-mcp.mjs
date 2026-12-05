@@ -2075,6 +2075,39 @@ function conversar(arquivo, linhas, ambiente = {}) {
       p1.comoResponder.includes('opcao'),
     j(p1)
   )
+  // 05/12 (o Jean viu e aprovou o formato): o cartão vem pronto para o cartão de pergunta do Claude, para toda sessão montar igual.
+  {
+    const q = p1?.perguntarAssim?.chamadas?.[0]?.questions?.[0]
+    ok(
+      'pergunta com opções: vem em perguntarAssim, com a recomendada primeiro e marcada e o porquê como descrição',
+      p1?.perguntarAssim?.chamadas.length === 1 &&
+        q?.header === 'Pergunta' &&
+        q.question === 'A chave fica no arquivo ou no banco?' &&
+        q.multiSelect === false &&
+        j(q.options) ===
+          j([
+            { label: 'No arquivo (Recomendado)', description: 'é o que a ficha já usa' },
+            { label: 'No banco', description: 'O cartão não explica esta opção.' }
+          ]) &&
+        p1.comoResponder.includes('perguntarAssim') &&
+        p1.comoResponder.includes('AskUserQuestion') &&
+        p1.perguntarAssim.comoGravar.includes('opcao'),
+      j(p1?.perguntarAssim)
+    )
+    const comMarca = await gravar('responder_cartao', {
+      porque: PORQUE,
+      atividade: VIVA,
+      cartao: 'cartao-2',
+      opcao: 'No arquivo (Recomendado)'
+    })
+    ok(
+      'responder_cartao aceita o rótulo com a marca "(Recomendado)" do cartão do Claude e grava o rótulo da Mikoshi',
+      !comMarca.erro &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+          j({ tipo: 'pergunta', perguntaId: 'cartao-2', opcao: 'No arquivo' }),
+      j(web.chamadas.at(-1))
+    )
+  }
   const recusasDePergunta = [
     [
       'opção que o cartão não tem',
@@ -2194,6 +2227,140 @@ function conversar(arquivo, linhas, ambiente = {}) {
         }),
     j(web.chamadas.at(-1))
   )
+  {
+    const qs = s1?.perguntarAssim?.chamadas?.[0]?.questions ?? []
+    ok(
+      'ok da SPEC com perguntas da PO: um cartão só, uma aba por pergunta e a do ok por último, com a SPEC no painel de "Aprovar"',
+      s1?.perguntarAssim?.chamadas.length === 1 &&
+        j(qs.map((q) => q.header)) === j(['Pergunta 1', 'Pergunta 2', 'Ok da SPEC']) &&
+        j(s1.perguntarAssim.ordem) === j(['q1', 'q2', 'ok']) &&
+        j(qs[0].options.map((o) => o.label)) === j(['Data (Recomendado)', 'Nome']) &&
+        qs[0].options[0].description === 'a tela já usa' &&
+        j(qs[2].options.map((o) => o.label)) === j(['Aprovar', 'Devolver com comentário']) &&
+        qs[2].question.startsWith('O ok da SPEC: aprova') &&
+        qs[2].options[0].preview.includes('OBJETIVO\nListar por data.') &&
+        !('preview' in qs[2].options[1]) &&
+        s1.perguntarAssim.comoGravar.includes('PERGUNTE o que mudar') &&
+        !('perguntarEmTexto' in s1.perguntarAssim),
+      j(s1?.perguntarAssim)
+    )
+    const comMarca = await gravar('responder_cartao', {
+      porque: PORQUE,
+      atividade: VIVA,
+      cartao: 'cartao-3',
+      decisao: 'aprovar',
+      respostas: { q1: 'Data (Recomendado)', q2: 'Só as do mês (Recomendado)' }
+    })
+    ok(
+      'respostas da SPEC: a marca sai quando o resto é o rótulo de uma opção; texto livre do Jean segue como ele escreveu',
+      !comMarca.erro &&
+        j(JSON.parse(web.chamadas.at(-1).init.body).respostas) ===
+          j({ q1: 'Data', q2: 'Só as do mês (Recomendado)' }),
+      j(web.chamadas.at(-1))
+    )
+  }
+  // O formato do cartão do Claude, caso a caso (os limites dele: 4 perguntas por cartão, de 2 a 4 opções cada).
+  {
+    const duas = [{ rotulo: 'Sim' }, { rotulo: 'Não' }]
+    ok(
+      'ok simples (sem perguntas da PO) não vira cartão de pergunta: o cartão de permissão já é o botão',
+      L.cartaoComoPergunta(CARTAO) === null &&
+        L.cartaoComoPergunta({ tipo: 'gate-plano', texto: 'Plano.', spec: { objetivo: 'x' } }) ===
+          null
+    )
+    ok(
+      'pergunta sem opção, com uma só ou com mais de quatro não cabe no cartão do Claude: fica para a fala',
+      L.cartaoComoPergunta({ tipo: 'pergunta', texto: 'Qual o nome?' }) === null &&
+        L.cartaoComoPergunta({ tipo: 'pergunta', texto: 'Qual?', opcoes: ['A'] }) === null &&
+        L.cartaoComoPergunta({
+          tipo: 'pergunta',
+          texto: 'Qual?',
+          opcoes: ['A', 'B', 'C', 'D', 'E']
+        }) === null
+    )
+    const cinco = L.cartaoComoPergunta({
+      tipo: 'gate-spec',
+      texto: 'SPEC.',
+      spec: {
+        perguntas: [1, 2, 3, 4, 5].map((n) => ({
+          id: `q${n}`,
+          texto: `Pergunta ${n}?`,
+          opcoes: duas
+        }))
+      }
+    })
+    ok(
+      'ok da SPEC com mais perguntas do que cabem: dois cartões em sequência, o ok no último',
+      cinco.chamadas.length === 2 &&
+        cinco.chamadas[0].questions.length === 4 &&
+        cinco.chamadas[1].questions.length === 2 &&
+        cinco.chamadas[1].questions[1].header === 'Ok da SPEC' &&
+        j(cinco.ordem) === j(['q1', 'q2', 'q3', 'q4', 'q5', 'ok']),
+      j(cinco)
+    )
+    const mista = L.cartaoComoPergunta({
+      tipo: 'gate-spec',
+      texto: 'SPEC.',
+      spec: {
+        perguntas: [
+          { id: 'q1', texto: 'Aberta: qual o nome do comando?' },
+          { id: 'q2', texto: 'Fechada?', opcoes: duas }
+        ]
+      }
+    })
+    ok(
+      'pergunta da PO sem opções sai do cartão e vai em perguntarEmTexto; as outras seguem no cartão',
+      j(mista.perguntarEmTexto) === j([{ id: 'q1', texto: 'Aberta: qual o nome do comando?' }]) &&
+        j(mista.ordem) === j(['q2', 'ok']) &&
+        mista.chamadas[0].questions.length === 2,
+      j(mista)
+    )
+    const comando = L.cartaoComoPergunta({
+      tipo: 'pergunta',
+      natureza: 'permissao',
+      texto:
+        'Posso rodar em "homologacao":\n\n```\nphp artisan migrate --pretend\n```\n\nPor quê: conferir o SQL.',
+      opcoes: [{ rotulo: 'Executar', porque: 'só leitura' }, { rotulo: 'Não executar' }]
+    })
+    ok(
+      'permissão de comando: título próprio e o comando no painel de todas as opções',
+      comando.chamadas[0].questions[0].header === 'Permissão' &&
+        comando.chamadas[0].questions[0].options.every(
+          (o) => o.preview === 'php artisan migrate --pretend'
+        ),
+      j(comando)
+    )
+    const longa = L.cartaoComoPergunta({
+      tipo: 'pergunta',
+      texto: 'x'.repeat(1200),
+      opcoes: ['A', 'B']
+    })
+    ok(
+      'pergunta longa: o cartão leva o começo e diz onde está o resto',
+      longa.chamadas[0].questions[0].question.length < 1000 &&
+        longa.chamadas[0].questions[0].question.endsWith(
+          '(o resto está no texto do cartão, na conversa)'
+        )
+    )
+    ok(
+      'os títulos das abas cabem no limite do cartão do Claude (12 caracteres)',
+      [cinco, mista, comando, longa, s1.perguntarAssim, p1.perguntarAssim].every((c) =>
+        c.chamadas.every(
+          (ch) =>
+            ch.questions.length <= 4 &&
+            ch.questions.every(
+              (q) => q.header.length <= 12 && q.options.length >= 2 && q.options.length <= 4
+            )
+        )
+      )
+    )
+    ok(
+      'a marca da recomendada sai do fim do rótulo, e só de lá',
+      L.semMarcaDaRecomendada('Data (Recomendado)') === 'Data' &&
+        L.semMarcaDaRecomendada('Cópia limpa (Recomendada) ') === 'Cópia limpa' &&
+        L.semMarcaDaRecomendada('(Recomendado) pelo time') === '(Recomendado) pelo time'
+    )
+  }
   writeFileSync(arquivoDoCartao, j(CARTAO))
   web.responder = respostaDaWeb
 

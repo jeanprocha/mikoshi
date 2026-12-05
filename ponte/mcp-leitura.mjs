@@ -368,6 +368,179 @@ export function emConferenciaNaWeb(casa, slug, p, agora = Date.now()) {
   return p.conferencia === 'pedir' && ehGate(p.tipo) && chatDevolveu(depois.slice(0, fim), p.id)
 }
 
+// O cartão de pergunta do Claude Code (AskUserQuestion): até 4 perguntas por cartão, de 2 a 4 opções cada, título de até 12 caracteres.
+const MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE = 4
+const MIN_OPCOES_NO_CARTAO_DO_CLAUDE = 2
+const MAX_OPCOES_NO_CARTAO_DO_CLAUDE = 4
+const MARCA_DA_RECOMENDADA = ' (Recomendado)'
+const TITULO_DA_NATUREZA = {
+  permissao: 'Permissão',
+  confirmacao: 'Confirmação',
+  replanejamento: 'Replanejar'
+}
+const TITULO_DO_OK = {
+  'gate-spec': 'Ok da SPEC',
+  'gate-plano': 'Ok do plano',
+  'gate-merge': 'Ok do merge',
+  'gate-conclusao': 'Ok do fim'
+}
+
+/** O rótulo como a Mikoshi o conhece: sem a marca que o cartão do Claude põe na opção recomendada. */
+export const semMarcaDaRecomendada = (rotulo) =>
+  ehTexto(rotulo) ? rotulo.replace(/\s*\(Recomendad[oa]\)\s*$/i, '').trim() : rotulo
+
+/** O texto de uma pergunta no cartão do Claude: inteiro até 900 caracteres; acima disso, o começo e onde está o resto. */
+const textoDaPerguntaNoCartao = (texto) =>
+  texto.trim().length <= 900
+    ? texto.trim()
+    : `${texto.trim().slice(0, 900).trimEnd()}…\n(o resto está no texto do cartão, na conversa)`
+
+/** As opções de uma pergunta no formato do cartão do Claude: a recomendada primeiro e marcada, o porquê como descrição. `null` se não cabem. */
+function opcoesParaOClaude(opcoes, recomendacao, painel) {
+  const validas = (Array.isArray(opcoes) ? opcoes : [])
+    .map((o) => (ehTexto(o) ? { rotulo: o } : o))
+    .filter((o) => ehObjeto(o) && ehTexto(o.rotulo) && o.rotulo.trim())
+  if (
+    validas.length < MIN_OPCOES_NO_CARTAO_DO_CLAUDE ||
+    validas.length > MAX_OPCOES_NO_CARTAO_DO_CLAUDE
+  )
+    return null
+  const recomendada = ehTexto(recomendacao) ? recomendacao.trim() : ''
+  const emOrdem = [
+    ...validas.filter((o) => o.rotulo.trim() === recomendada),
+    ...validas.filter((o) => o.rotulo.trim() !== recomendada)
+  ]
+  return emOrdem.map((o) =>
+    soOQueTem({
+      label: `${o.rotulo.trim()}${o.rotulo.trim() === recomendada ? MARCA_DA_RECOMENDADA : ''}`,
+      description:
+        (ehTexto(o.porque) && umaLinha(o.porque, 300)) || 'O cartão não explica esta opção.',
+      preview: painel
+    })
+  )
+}
+
+/** A SPEC que vem no cartão, resumida para o painel ao lado de "Aprovar": o Jean decide olhando para ela, não para a conversa. */
+function resumoDaSpecParaOPainel(spec) {
+  if (!ehObjeto(spec)) return undefined
+  const lista = (titulo, itens, mostra) => {
+    const l = (Array.isArray(itens) ? itens : []).filter((x) => ehTexto(x) && x.trim())
+    if (!l.length) return []
+    return [
+      `${titulo} (${l.length})`,
+      ...l.slice(0, mostra).map((x) => `- ${umaLinha(x, 110)}`),
+      ...(l.length > mostra ? [`  (+${l.length - mostra})`] : []),
+      ''
+    ]
+  }
+  const criterios = (Array.isArray(spec.criterios) ? spec.criterios : []).filter(
+    (c) => ehObjeto(c) && ehTexto(c.texto)
+  )
+  const linhas = [
+    ...(ehTexto(spec.objetivo) && spec.objetivo.trim()
+      ? ['OBJETIVO', umaLinha(spec.objetivo, 400), '']
+      : []),
+    ...lista('DENTRO', spec.dentro, 5),
+    ...lista('FORA', spec.fora, 4),
+    ...(criterios.length
+      ? [
+          `CRITÉRIOS (${criterios.length})`,
+          ...criterios.slice(0, 4).map((c) => `- ${c.id ?? '?'}: ${umaLinha(c.texto, 100)}`),
+          ...(criterios.length > 4 ? [`  (+${criterios.length - 4})`] : []),
+          ''
+        ]
+      : []),
+    ...lista('DECIDIU SEM VOCÊ', spec.decisoes, 3)
+  ]
+  return linhas.join('\n').trim() || undefined
+}
+
+/**
+ * O cartão da Mikoshi no formato do cartão de pergunta do Claude Code (AskUserQuestion), pronto para a sessão abrir como veio.
+ *
+ * 05/12 (decisão do Jean): a interação dele é só pela conversa, e ele aprovou o formato vendo dois cartões reais: uma aba por
+ * pergunta, a recomendada primeiro, o porquê de cada opção, o ok na última aba com a SPEC no painel. A regra virou campo porque,
+ * escrita só em prosa, cada sessão montaria o cartão de um jeito. Medido em 894 cartões desde novembro: todos cabem (no máximo 3
+ * perguntas da PO e 4 opções). O que não cabe (pergunta sem opção, ou com mais de 4) vai em `perguntarEmTexto`, para a sessão
+ * perguntar na fala. O ok simples não vira cartão de pergunta: o cartão de permissão do responder_cartao já é o botão dele.
+ */
+export function cartaoComoPergunta(p) {
+  if (!ehObjeto(p) || !ehTexto(p.tipo)) return null
+  if (ehGate(p.tipo)) {
+    const daSpec = (Array.isArray(p.spec?.perguntas) ? p.spec.perguntas : []).filter(
+      (q) => ehObjeto(q) && ehTexto(q.id) && ehTexto(q.texto)
+    )
+    if (!daSpec.length) return null
+    const perguntas = []
+    const ordem = []
+    const emTexto = []
+    daSpec.forEach((q, i) => {
+      const opcoes = opcoesParaOClaude(q.opcoes, q.recomendacao)
+      if (!opcoes) return emTexto.push({ id: q.id, texto: cortar(q.texto, 1500) })
+      ordem.push(q.id)
+      perguntas.push({
+        question: textoDaPerguntaNoCartao(q.texto),
+        header: `Pergunta ${i + 1}`,
+        multiSelect: false,
+        options: opcoes
+      })
+    })
+    ordem.push('ok')
+    perguntas.push({
+      question: `${(O_QUE_PEDE[p.tipo] ?? 'o ok').replace(/^./, (c) => c.toUpperCase())}: aprova com as respostas acima, ou devolve dizendo o que mudar?`,
+      header: TITULO_DO_OK[p.tipo] ?? 'Ok',
+      multiSelect: false,
+      options: [
+        soOQueTem({
+          label: 'Aprovar',
+          description: 'Libera o passo seguinte. As respostas acima vão junto com o ok.',
+          preview: resumoDaSpecParaOPainel(p.spec)
+        }),
+        {
+          label: 'Devolver com comentário',
+          description:
+            'Volta para quem escreveu. Diga o que mudar nas notas desta opção ou em "Outra".'
+        }
+      ]
+    })
+    const chamadas = []
+    for (let i = 0; i < perguntas.length; i += MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE)
+      chamadas.push({ questions: perguntas.slice(i, i + MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE) })
+    return soOQueTem({
+      chamadas,
+      ordem,
+      perguntarEmTexto: emTexto.length ? emTexto : undefined,
+      comoGravar:
+        'Em responder_cartao: respostas = {"<id>": "<rótulo escolhido>"} para cada pergunta (os ids estão em `ordem`, na ordem das perguntas; resposta escrita em "Outra" vai como o texto dele); decisao = "aprovar" ou "devolver" conforme a última pergunta. Ao devolver, comentario é o que ele escreveu nas notas ou em "Outra"; se não escreveu, PERGUNTE o que mudar antes de gravar, não invente.'
+    })
+  }
+  // Permissão de comando: o comando vai no painel de todas as opções, para estar à vista qualquer que seja a escolhida.
+  const bloco =
+    p.natureza === 'permissao' && ehTexto(p.texto) ? /```[^\n]*\n([\s\S]*?)```/.exec(p.texto) : null
+  const opcoes = opcoesParaOClaude(
+    p.opcoes,
+    p.recomendacao,
+    bloco ? cortar(bloco[1].trim(), 1500) : undefined
+  )
+  if (!opcoes || !ehTexto(p.texto)) return null
+  return {
+    chamadas: [
+      {
+        questions: [
+          {
+            question: textoDaPerguntaNoCartao(p.texto),
+            header: TITULO_DA_NATUREZA[p.natureza] ?? 'Pergunta',
+            multiSelect: false,
+            options: opcoes
+          }
+        ]
+      }
+    ],
+    comoGravar:
+      'Em responder_cartao: opcao = o rótulo escolhido; se ele escreveu em "Outra", mande o que escreveu em texto (com a opção junto, se ele também escolheu uma).'
+  }
+}
+
 /**
  * O cartão aberto do projeto, inteiro: o que pede, o texto, as opções com o porquê, a recomendação de quem perguntou, as perguntas da PO
  * que vão junto no ok da SPEC, e o `id` (05/12: é com ele que `responder_cartao` garante que a resposta vai para o cartão que foi lido).
@@ -381,6 +554,8 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
   const gate = ehGate(p.tipo)
   const daSpec = Array.isArray(p.spec?.perguntas) ? p.spec.perguntas.filter(ehObjeto) : []
   const conferencia = p.conferenciaDoChat
+  // Só o cartão que se responde daqui ganha o formato do cartão do Claude (o do projeto, sem atividade, responde-se na web).
+  const comoPergunta = dona ? cartaoComoPergunta(p) : null
   return soOQueTem({
     projeto: apelido,
     atividade: dona ?? undefined,
@@ -424,11 +599,18 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
         ? cortar(conferencia, 2000)
         : undefined,
     emConferenciaNaWeb: dona && emConferenciaNaWeb(casa, dona, p, agora) ? true : undefined,
+    perguntarAssim: comoPergunta ?? undefined,
     comoResponder: !dona
       ? 'Este cartão é do projeto, sem atividade: responde-se na web da Mikoshi.'
-      : gate
-        ? `responder_cartao com decisao "aprovar" ou "devolver" (devolver pede comentario)${daSpec.length ? ' e, em respostas, a opção escolhida para cada pergunta da SPEC' : ''}.`
-        : 'responder_cartao com opcao (o rótulo exato de uma das opções) e/ou texto.',
+      : `${
+          comoPergunta
+            ? 'Antes de gravar, abra o cartão de pergunta do Claude com o que está em perguntarAssim: uma chamada de AskUserQuestion por item de `chamadas`, com as perguntas e as opções como vieram (pode trocar cada `header` por uma palavra do assunto, até 12 caracteres). O que estiver em `perguntarEmTexto` você pergunta na fala. Depois: '
+            : ''
+        }${
+          gate
+            ? `responder_cartao com decisao "aprovar" ou "devolver" (devolver pede comentario)${daSpec.length ? ' e, em respostas, a opção escolhida para cada pergunta da SPEC' : ''}.`
+            : 'responder_cartao com opcao (o rótulo exato de uma das opções) e/ou texto.'
+        }`,
     ondeResponder: dona
       ? 'aqui, por responder_cartao (o cliente pede o ok do Jean no cartão de permissão), ou na web da Mikoshi'
       : 'na web da Mikoshi'

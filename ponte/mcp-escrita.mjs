@@ -46,6 +46,7 @@ import {
   dicaDeCard,
   exigirProjeto,
   lerAtividade,
+  semMarcaDaRecomendada,
   situacaoDe
 } from './mcp-leitura.mjs'
 
@@ -86,7 +87,7 @@ export const INSTRUCOES_DA_ESCRITA = [
   'Só registre task quando o Jean pedir para registrar; achado ou ideia sua não vira task por conta própria.',
   'Quando o Jean pedir uma atividade (ele pode dizer "gere a SPEC"), escreva o PEDIDO, não a SPEC: quem a escreve é a PO da atividade. Mostre o pedido e chame iniciar_atividade na mesma fala. Nunca use /exec-spec.',
   // 05/12 (decisão do Jean): o cartão da atividade aparece na conversa, com a recomendação da sessão; não há chat da web para isso.
-  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com responder_cartao. Se há opções ou perguntas, pergunte antes ao Jean (AskUserQuestion).'
+  'Cartão aberto de uma atividade: leia-o (ver_atividade), diga em poucas linhas o que ele pede e a sua recomendação, e responda com responder_cartao. Se o cartão traz `perguntarAssim` (opções ou perguntas), abra antes esse cartão de pergunta ao Jean (AskUserQuestion), como veio.'
 ].join('\n')
 
 const ehTexto = (v) => typeof v === 'string'
@@ -308,7 +309,7 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
       title: 'Responder cartão',
       grava: true,
       description:
-        'GRAVA em nome do Jean a resposta ao cartão aberto de uma atividade (ok de SPEC, plano, merge ou conclusão, ou uma pergunta). Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento). Na MESMA fala da chamada, e antes dela, escreva ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação com o porquê, também quando foi a espera em segundo plano que acordou você: sem isso ele só vê o cartão de permissão. `porque` repete isso em 1 a 3 frases: é o que ele lê no cartão de permissão, e não é gravado. Se o cartão só pede aprovar ou devolver, chame já com a resposta que você recomenda: o cartão de permissão é o botão dele, e se ele negar, pergunte o que ele quer. Se há opções ou perguntas da SPEC, pergunte antes com AskUserQuestion (as opções do cartão, a recomendada primeiro; ele pode escrever outra) e grave o que ele escolheu. `cartao` é o `id` do cartão que você leu: se outro abriu no lugar, a ferramenta recusa. Ok (tipo gate-*): `decisao` "aprovar" ou "devolver"; devolver exige `comentario` dizendo o que mudar; `respostas` leva a opção de cada pergunta da SPEC ({"<id>": "<rótulo>"}). Pergunta: `opcao` (o rótulo exato) e/ou `texto`. Nunca aprove merge ou conclusão sem ter lido o cartão inteiro. Depois de responder, siga o `proximoPasso`.',
+        'GRAVA em nome do Jean a resposta ao cartão aberto de uma atividade (ok de SPEC, plano, merge ou conclusão, ou uma pergunta). Antes: leia o cartão (ver_atividade) e o que ele cita (ler_documento). Na MESMA fala da chamada, e antes dela, escreva ao Jean, em poucas linhas, o que o cartão pede e a sua recomendação com o porquê, também quando foi a espera em segundo plano que acordou você: sem isso ele só vê o cartão de permissão. `porque` repete isso em 1 a 3 frases: é o que ele lê no cartão de permissão, e não é gravado. Se o cartão só pede aprovar ou devolver, chame já com a resposta que você recomenda: o cartão de permissão é o botão dele, e se ele negar, pergunte o que ele quer. Se o cartão traz `perguntarAssim` (opções ou perguntas da SPEC), abra antes esse cartão de pergunta com AskUserQuestion, como veio, e grave o que ele escolheu; se ele devolver sem dizer o que mudar, pergunte antes de gravar. `cartao` é o `id` do cartão que você leu: se outro abriu no lugar, a ferramenta recusa. Ok (tipo gate-*): `decisao` "aprovar" ou "devolver"; devolver exige `comentario` dizendo o que mudar; `respostas` leva a opção de cada pergunta da SPEC ({"<id>": "<rótulo>"}). Pergunta: `opcao` (o rótulo exato) e/ou `texto`. Nunca aprove merge ou conclusão sem ter lido o cartão inteiro. Depois de responder, siga o `proximoPasso`.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -426,13 +427,26 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             throw new Error(
               `respostas: ${estranhas.join(', ')} não é pergunta deste cartão (${[...doCartao].join(', ') || 'ele não tem perguntas da SPEC'}). Nada foi gravado.`
             )
+          // O cartão de pergunta do Claude marca a opção recomendada com "(Recomendado)"; a Mikoshi conhece o rótulo sem a marca.
+          const rotulosDe = (id) =>
+            ((aberto.perguntasDaSpec ?? []).find((q) => q.id === id)?.opcoes ?? [])
+              .map((o) => (ehTexto(o) ? o : o?.rotulo))
+              .filter(ehTexto)
+          const semMarca = Object.fromEntries(
+            Object.entries(respostas ?? {}).map(([id, v]) => [
+              id,
+              ehTexto(v) && rotulosDe(id).includes(semMarcaDaRecomendada(v))
+                ? semMarcaDaRecomendada(v)
+                : v
+            ])
+          )
           pedido = {
             tipo: 'gate',
             perguntaId: aberto.id,
             // A web chama de "reprovar" o que o cartão mostra ao Jean como "devolver".
             decisao: decisao === 'aprovar' ? 'aprovar' : 'reprovar',
             ...(nota ? { comentario: nota } : {}),
-            ...(respostas && Object.keys(respostas).length ? { respostas } : {})
+            ...(Object.keys(semMarca).length ? { respostas: semMarca } : {})
           }
         } else {
           if (decisao !== undefined || nota !== undefined || respostas !== undefined)
@@ -442,7 +456,14 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           const rotulos = (Array.isArray(aberto.opcoes) ? aberto.opcoes : [])
             .map((o) => (ehTexto(o) ? o : o?.rotulo))
             .filter(ehTexto)
-          const escolhida = limpo(opcao, 'opcao')
+          const comoVeio = limpo(opcao, 'opcao')
+          // A marca "(Recomendado)" do cartão de pergunta do Claude pode vir junto: vale o rótulo sem ela.
+          const escolhida =
+            comoVeio !== undefined &&
+            !rotulos.includes(comoVeio) &&
+            rotulos.includes(semMarcaDaRecomendada(comoVeio))
+              ? semMarcaDaRecomendada(comoVeio)
+              : comoVeio
           if (escolhida !== undefined && !rotulos.includes(escolhida))
             throw new Error(
               `opcao: "${escolhida}" não é uma das opções deste cartão. As opções são: ${rotulos.map((r) => `"${r}"`).join(', ') || '(nenhuma: responda com texto)'}. Nada foi gravado.`
