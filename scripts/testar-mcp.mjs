@@ -28,6 +28,7 @@ const M = await import(pathToFileURL(ARQUIVO_DO_SERVIDOR).href)
 const L = await import(pathToFileURL(resolve('ponte/mcp-leitura.mjs')).href)
 const E = await import(pathToFileURL(resolve('ponte/mcp-escrita.mjs')).href)
 const A = await import(pathToFileURL(resolve('ponte/mcp-ambiente.mjs')).href)
+const C = await import(pathToFileURL(resolve('ponte/mcp-configuracao.mjs')).href)
 const { pastaDaMemoria } = await import(pathToFileURL(resolve('ponte/memoria-do-projeto.mjs')).href)
 const T = await import(pathToFileURL(resolve('ponte/tasks.mjs')).href)
 
@@ -1290,8 +1291,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as dezesseis que leem e as quinze que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 31 &&
+    'stdio: o arquivo de verdade anuncia as dezessete que leem e as vinte que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 37 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1308,15 +1309,19 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'gravar_no_banco',
           'sincronizar_azure',
           'registrar_decisao',
-
-          'retirar_decisao'
+          'retirar_decisao',
+          'mudar_branch_base',
+          'mudar_regras_do_repositorio',
+          'mudar_itens_do_azure',
+          'testar_rede',
+          'testar_banco'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 16,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 17,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as quinze que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as vinte que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1337,9 +1342,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
-
-        'retirar_decisao'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 15,
+        'retirar_decisao',
+        'mudar_branch_base',
+        'mudar_regras_do_repositorio',
+        'mudar_itens_do_azure',
+        'testar_rede',
+        'testar_banco'
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 20,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1383,7 +1392,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ['gravar_no_banco', 'Gravar no banco'],
         ['sincronizar_azure', 'Sincronizar Azure'],
         ['registrar_decisao', 'Registrar decisão'],
-        ['retirar_decisao', 'Retirar decisão']
+        ['retirar_decisao', 'Retirar decisão'],
+        ['mudar_branch_base', 'Mudar branch base'],
+        ['mudar_regras_do_repositorio', 'Mudar regras do repositório'],
+        ['mudar_itens_do_azure', 'Mudar itens do Azure'],
+        ['testar_rede', 'Testar rede'],
+        ['testar_banco', 'Testar banco']
       ]),
     j(anunciadas.map((t) => [t.name, t.title]))
   )
@@ -1453,6 +1467,11 @@ function conversar(arquivo, linhas, ambiente = {}) {
         casa,
         fetchFn: depsDaWeb.fetchFn,
         chaveDaConversa: depsDaWeb.chaveDaConversa
+      }),
+      ...C.ferramentasDaConfiguracao({
+        casa,
+        fetchFn: depsDaWeb.fetchFn,
+        chaveDaConversa: depsDaWeb.chaveDaConversa
       })
     ],
     {
@@ -1504,13 +1523,17 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
-
-        'retirar_decisao'
+        'retirar_decisao',
+        'mudar_branch_base',
+        'mudar_regras_do_repositorio',
+        'mudar_itens_do_azure',
+        'testar_rede',
+        'testar_banco'
       ]) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 31,
+      lista.result.tools.length === 37,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1528,7 +1551,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   ok(
     'a descrição de quem pede o cartão começa por um verbo em maiúsculas, e a de quem só lê nunca',
     quemGrava.every((t) =>
-      /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA|SINCRONIZA) /.test(t.description)
+      /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA|SINCRONIZA|MUDA|TESTA) /.test(t.description)
     ) &&
       lista.result.tools
         .filter((t) => !quemGrava.includes(t))
@@ -2574,8 +2597,17 @@ function conversar(arquivo, linhas, ambiente = {}) {
           caminho
         )
       const daConfiguracao =
-        /^\/api\/projetos\/rein\/(configuracao|variaveis|tasks-azure|qa)$/.exec(caminho)
-      if (m === 'GET' && daConfiguracao) return mundo.leitura(daConfiguracao[1])
+        /^\/api\/projetos\/(rein|outro)\/(configuracao|variaveis|tasks-azure|qa)$/.exec(caminho)
+      if (m === 'GET' && daConfiguracao) return mundo.leitura(daConfiguracao[2], daConfiguracao[1])
+      const dasBranches =
+        /^\/api\/projetos\/(rein|outro)\/repositorios\/([A-Za-z0-9._-]+)\/branches$/.exec(caminho)
+      if (m === 'GET' && dasBranches) return mundo.branches(dasBranches[2], dasBranches[1])
+      const daMudanca =
+        /^\/api\/projetos\/(rein|outro)\/(branch-base|repositorio-regras|tasks-azure|testar-rede|testar-banco)$/.exec(
+          caminho
+        )
+      if (m === 'POST' && daMudanca)
+        return mundo.mudanca(daMudanca[2], JSON.parse(init.body), daMudanca[1])
       if (caminho === '/api/projetos/rein/decisoes')
         return mundo.decisoes(m, m === 'POST' ? JSON.parse(init.body) : null)
       const doStatus = /^\/api\/projetos\/rein\/tasks\/([A-Za-z0-9.]+)\/status$/.exec(caminho)
@@ -4240,6 +4272,695 @@ function conversar(arquivo, linhas, ambiente = {}) {
           qaFora.texto.includes('não devolveu a ficha de QA'),
         j([semQa, qaQuebrada, qaFora.texto])
       )
+    }
+
+    // O sexto lote (06/12): mudar a Configuração (base, regras do repositório, itens do Azure) e testar rede e banco.
+    {
+      const de = (corpo, status = 200) => new Response(j(corpo), { status })
+      const API = {
+        url: 'https://dev.azure.com/o/C7/_git/Api',
+        pasta: '/proj/x/Api',
+        branchBase: 'homolog',
+        estado: 'pronto',
+        mergeDoJean: true,
+        protegidos: ['app/config/config.php', '.env']
+      }
+      const CTRLE = {
+        url: 'https://dev.azure.com/o/C5/_git/Ctrle',
+        pasta: '/proj/x/Ctrle/',
+        branchBase: 'master',
+        estado: 'pronto',
+        somenteLeitura: false,
+        mergeDoJean: true,
+        escritaSoEm: ['api/v1']
+      }
+      const ALVOS = ['192.168.2.89:22', '192.168.2.90:3306', 'db.cliente.local:1433']
+      const estado = {
+        rede: { tipo: 'openvpn3', perfil: 'ReinVPN', alvos: ALVOS },
+        azure: {
+          conectado: true,
+          organizacao: 'o',
+          config: { projeto: 'C7', itens: [22068, 22460], responsavel: 'jean@exemplo.com' },
+          moduloDasTasks: true,
+          ultima: null
+        },
+        mudancas: [],
+        resposta: {}
+      }
+      mundo.leitura = (qual) =>
+        qual === 'configuracao'
+          ? de({
+              apelido: 'x',
+              projeto: { apelido: 'x', pasta: '/proj/x' },
+              ficha: null,
+              git: {
+                gerenciavel: true,
+                conectado: true,
+                usuario: 'u',
+                azure: { organizacao: 'o', usuario: null },
+                nivel: 'merge-autonomo',
+                identidade: null,
+                repositorios: [API, CTRLE],
+                pastaEhRepositorio: false,
+                niveisDisponiveis: []
+              },
+              integracoes: {},
+              rede: estado.rede,
+              onboarding: { falta: false }
+            })
+          : qual === 'tasks-azure'
+            ? de(estado.azure)
+            : de({ erro: 'x', mensagem: 'não usado aqui' }, 500)
+      mundo.mudanca = (qual, corpo, projeto) => {
+        estado.mudancas.push({ qual, corpo, projeto })
+        return estado.resposta[qual]
+          ? estado.resposta[qual](corpo)
+          : de({ erro: 'x', mensagem: `sem resposta de teste para ${qual}` }, 500)
+      }
+      const zerar = () => {
+        estado.mudancas = []
+        return desde()
+      }
+      const PORQUE = 'O Jean pediu esta mudança na conversa e confirmou o que muda.'
+
+      // ---------------------------------------------------------------- as branches do remoto
+      mundo.branches = () =>
+        de({ branches: ['develop', 'homolog', 'master', 'mikoshi/x'], base: 'homolog' })
+      n0 = zerar()
+      const todas = await gravar('branches_do_repositorio', { projeto: 'rein', repositorio: 'Api' })
+      const filtradas = await gravar('branches_do_repositorio', {
+        projeto: 'rein',
+        repositorio: 'Api',
+        filtro: 'MI'
+      })
+      ok(
+        'branches_do_repositorio: lê as branches do remoto e a base de hoje, só com GET; o filtro não diferencia maiúsculas',
+        !todas.erro &&
+          feitas(n0)[0] === 'GET /api/projetos/rein/repositorios/Api/branches' &&
+          feitas(n0).every((c) => c.startsWith('GET ')) &&
+          todas.dados.branchBase === 'homolog' &&
+          todas.dados.totalNoRemoto === 4 &&
+          j(todas.dados.branches) === j(['develop', 'homolog', 'master', 'mikoshi/x']) &&
+          j(filtradas.dados.branches) === j(['mikoshi/x']),
+        j([todas, filtradas])
+      )
+      n0 = desde()
+      const nomeRuim = await gravar('branches_do_repositorio', {
+        projeto: 'rein',
+        repositorio: '../segredos'
+      })
+      mundo.branches = () =>
+        de(
+          {
+            erro: 'repositorio-inexistente',
+            mensagem: 'Repositório não encontrado neste projeto.'
+          },
+          404
+        )
+      const semRepo = await gravar('branches_do_repositorio', {
+        projeto: 'rein',
+        repositorio: 'Nada'
+      })
+      ok(
+        'branches_do_repositorio: nome que não é de repositório é recusado antes da web; a recusa da web chega com o motivo',
+        nomeRuim.erro &&
+          nomeRuim.texto.includes('o nome do repositório') &&
+          feitas(n0).length === 1 &&
+          semRepo.erro &&
+          semRepo.texto.includes('Repositório não encontrado'),
+        j([nomeRuim.texto, semRepo.texto, feitas(n0)])
+      )
+
+      // ---------------------------------------------------------------- a branch base
+      const BASE = { projeto: 'outro', repositorio: 'Api', branchBase: 'develop', porque: PORQUE }
+      const recusasDaBase = [
+        ['nome de repositório inválido', { ...BASE, repositorio: 'a/b' }, 'o nome do repositório'],
+        ['branch vazia', { ...BASE, branchBase: '  ' }, 'branchBase: diga a branch'],
+        ['porquê curto', { ...BASE, porque: 'porque sim' }, 'porque: diga em 1 a 3 frases'],
+        [
+          'sem o porquê',
+          { projeto: 'outro', repositorio: 'Api', branchBase: 'develop' },
+          'falta: porque'
+        ]
+      ]
+      n0 = zerar()
+      for (const [caso, args, trecho] of recusasDaBase) {
+        const r = await gravar('mudar_branch_base', args)
+        ok(
+          `mudar_branch_base, ${caso}: recusa antes de qualquer chamada à web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+      const repoQueNaoExiste = await gravar('mudar_branch_base', { ...BASE, repositorio: 'Web' })
+      const mesmaBase = await gravar('mudar_branch_base', { ...BASE, branchBase: 'homolog' })
+      const comAtividade = await gravar('mudar_branch_base', { ...BASE, projeto: 'rein' })
+      ok(
+        'mudar_branch_base: repositório que o projeto não tem, base que já é a de hoje e projeto com atividade em andamento recusam sem gravar (o clone trocaria de branch debaixo da atividade)',
+        repoQueNaoExiste.erro &&
+          repoQueNaoExiste.texto.includes('"Api", "Ctrle"') &&
+          mesmaBase.erro &&
+          mesmaBase.texto.includes('já é a branch base') &&
+          comAtividade.erro &&
+          comAtividade.texto.includes('atividade em andamento em rein') &&
+          comAtividade.texto.includes('debaixo dela') &&
+          estado.mudancas.length === 0 &&
+          feitas(n0).every((c) => c.startsWith('GET ')),
+        j([repoQueNaoExiste.texto, mesmaBase.texto, comAtividade.texto, feitas(n0)])
+      )
+      estado.resposta['branch-base'] = () =>
+        de({
+          ok: true,
+          ambientesAtualizados: 2,
+          checkout: { feito: true, mensagem: 'clone em develop' }
+        })
+      n0 = zerar()
+      const trocou = await gravar('mudar_branch_base', BASE)
+      ok(
+        'mudar_branch_base: lê a configuração, manda o repositório e a base nova e diz de onde para onde foi e que o clone acompanhou',
+        !trocou.erro &&
+          j(feitas(n0)) ===
+            j(['GET /api/projetos/outro/configuracao', 'POST /api/projetos/outro/branch-base']) &&
+          j(estado.mudancas) ===
+            j([
+              {
+                qual: 'branch-base',
+                corpo: { repositorio: 'Api', branchBase: 'develop' },
+                projeto: 'outro'
+              }
+            ]) &&
+          trocou.dados.de === 'homolog' &&
+          trocou.dados.para === 'develop' &&
+          trocou.dados.cloneNaBase === true &&
+          trocou.dados.clone === 'clone em develop' &&
+          !trocou.dados.oQueAconteceAgora.includes('NÃO'),
+        j([trocou, feitas(n0), estado.mudancas])
+      )
+      estado.resposta['branch-base'] = () =>
+        de({
+          ok: true,
+          ambientesAtualizados: 0,
+          checkout: {
+            feito: false,
+            mensagem:
+              'fetch de develop falhou: fatal: unable to access https://usuario:TOKEN-NO-GIT@dev.azure.com/o/: Could not resolve 10.1.2.3'
+          }
+        })
+      const semClone = await gravar('mudar_branch_base', BASE)
+      estado.resposta['branch-base'] = () =>
+        de(
+          {
+            erro: 'branch-inexistente',
+            mensagem: 'A branch "develop" não existe no remoto. As que existem: homolog, master.'
+          },
+          400
+        )
+      const semBranch = await gravar('mudar_branch_base', BASE)
+      ok(
+        'mudar_branch_base: clone que não acompanhou é dito, sem credencial nem endereço no motivo; a recusa da web chega com o motivo',
+        !semClone.erro &&
+          semClone.dados.cloneNaBase === false &&
+          semClone.dados.clone.includes('fetch de develop falhou') &&
+          !semClone.texto.includes('TOKEN-NO-GIT') &&
+          !semClone.texto.includes('10.1.2.3') &&
+          semClone.dados.oQueAconteceAgora.includes('NÃO foi levado') &&
+          semBranch.erro &&
+          semBranch.texto.includes('não existe no remoto') &&
+          semBranch.texto.includes('Nada foi mudado'),
+        j([semClone, semBranch.texto])
+      )
+
+      // ---------------------------------------------------------------- as regras do repositório
+      const REGRAS = { projeto: 'rein', repositorio: 'Api', porque: PORQUE }
+      const recusasDasRegras = [
+        [
+          'somenteLeitura que não é sim ou não',
+          { ...REGRAS, somenteLeitura: 'sim' },
+          'somenteLeitura: true ou false'
+        ],
+        [
+          'proteger que não é lista',
+          { ...REGRAS, proteger: 'app/x.php' },
+          'proteger: tem de ser uma lista'
+        ],
+        [
+          'o mesmo arquivo nos dois campos',
+          { ...REGRAS, proteger: ['./a.php'], deixarDeProteger: ['a.php'] },
+          'ao mesmo tempo'
+        ],
+        [
+          'porquê curto',
+          { ...REGRAS, somenteLeitura: true, porque: 'x' },
+          'porque: diga em 1 a 3 frases'
+        ]
+      ]
+      n0 = zerar()
+      for (const [caso, args, trecho] of recusasDasRegras) {
+        const r = await gravar('mudar_regras_do_repositorio', args)
+        ok(
+          `mudar_regras_do_repositorio, ${caso}: recusa antes de qualquer chamada à web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+      const jaProtegido = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        proteger: ['.env']
+      })
+      const naoProtegido = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        deixarDeProteger: ['app/outro.php']
+      })
+      const nadaMuda = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        somenteLeitura: false,
+        mergeDoJean: true
+      })
+      const semCampo = await gravar('mudar_regras_do_repositorio', REGRAS)
+      ok(
+        'mudar_regras_do_repositorio: proteger o que já está, liberar o que não está e pedido que não muda nada recusam sem gravar (o cartão diria uma coisa que não acontece)',
+        jaProtegido.erro &&
+          jaProtegido.texto.includes('já está protegido') &&
+          naoProtegido.erro &&
+          naoProtegido.texto.includes('não está na lista de protegidos') &&
+          nadaMuda.erro &&
+          nadaMuda.texto.includes('Nada a mudar') &&
+          semCampo.erro &&
+          semCampo.texto.includes('Nada a mudar') &&
+          estado.mudancas.length === 0,
+        j([jaProtegido.texto, naoProtegido.texto, nadaMuda.texto, semCampo.texto])
+      )
+      estado.resposta['repositorio-regras'] = () =>
+        de({ ok: true, notas: ['config/app.php ficou ilegível para os agentes'] })
+      n0 = zerar()
+      const protegeu = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        proteger: ['./config/app.php']
+      })
+      ok(
+        'mudar_regras_do_repositorio: a rota grava o estado inteiro, então vão os quatro campos e o que não mudou segue como estava (o merge do Jean não some)',
+        !protegeu.erro &&
+          j(feitas(n0)) ===
+            j([
+              'GET /api/projetos/rein/configuracao',
+              'POST /api/projetos/rein/repositorio-regras'
+            ]) &&
+          j(estado.mudancas[0].corpo) ===
+            j({
+              repositorio: 'Api',
+              somenteLeitura: false,
+              mergeDoJean: true,
+              protegidos: ['app/config/config.php', '.env', 'config/app.php'],
+              escritaSoEm: []
+            }) &&
+          j(protegeu.dados.antes) === j({ protegidos: ['app/config/config.php', '.env'] }) &&
+          j(protegeu.dados.depois) ===
+            j({ protegidos: ['app/config/config.php', '.env', 'config/app.php'] }) &&
+          j(protegeu.dados.notas) === j(['config/app.php ficou ilegível para os agentes']),
+        j([protegeu, estado.mudancas])
+      )
+      zerar()
+      const liberou = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        deixarDeProteger: ['.env'],
+        mergeDoJean: false
+      })
+      const pastas = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Ctrle',
+        escritaSoEm: ['api/v1/', './api/v2']
+      })
+      const tudoLivre = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        repositorio: 'Ctrle',
+        escritaSoEm: [],
+        somenteLeitura: true
+      })
+      ok(
+        'mudar_regras_do_repositorio: liberar um arquivo e tirar o merge do Jean; trocar as pastas de escrita (normalizadas); lista vazia com só leitura',
+        !liberou.erro &&
+          j(estado.mudancas[0].corpo) ===
+            j({
+              repositorio: 'Api',
+              somenteLeitura: false,
+              mergeDoJean: false,
+              protegidos: ['app/config/config.php'],
+              escritaSoEm: []
+            }) &&
+          j(liberou.dados.depois) ===
+            j({ mergeDoJean: false, protegidos: ['app/config/config.php'] }) &&
+          !pastas.erro &&
+          j(estado.mudancas[1].corpo) ===
+            j({
+              repositorio: 'Ctrle',
+              somenteLeitura: false,
+              mergeDoJean: true,
+              protegidos: [],
+              escritaSoEm: ['api/v1', 'api/v2']
+            }) &&
+          j(pastas.dados.antes) === j({ escritaSoEm: ['api/v1'] }) &&
+          !tudoLivre.erro &&
+          j(estado.mudancas[2].corpo) ===
+            j({
+              repositorio: 'Ctrle',
+              somenteLeitura: true,
+              mergeDoJean: true,
+              protegidos: [],
+              escritaSoEm: []
+            }),
+        j([liberou, pastas, tudoLivre, estado.mudancas])
+      )
+      estado.resposta['repositorio-regras'] = () =>
+        de(
+          {
+            erro: 'caminho-invalido',
+            mensagem: '"../fora.php" não é um caminho dentro do repositório.'
+          },
+          400
+        )
+      const caminhoFora = await gravar('mudar_regras_do_repositorio', {
+        ...REGRAS,
+        proteger: ['../fora.php']
+      })
+      ok(
+        'mudar_regras_do_repositorio: a recusa da web chega com o motivo, e nada é dado como mudado',
+        caminhoFora.erro &&
+          caminhoFora.texto.includes('não é um caminho dentro do repositório') &&
+          caminhoFora.texto.includes('Nada foi mudado'),
+        caminhoFora.texto
+      )
+
+      // ---------------------------------------------------------------- os itens do Azure
+      const ITENS = { projeto: 'rein', porque: PORQUE }
+      const recusasDosItens = [
+        ['nada a mudar', ITENS, 'Diga o que muda'],
+        [
+          'número fora da faixa',
+          { ...ITENS, acompanhar: [50] },
+          'acompanhar: uma lista de números'
+        ],
+        [
+          'número repetido',
+          { ...ITENS, deixarDeAcompanhar: [22068, 22068] },
+          'deixarDeAcompanhar: uma lista de números'
+        ],
+        [
+          'o mesmo item nos dois campos',
+          { ...ITENS, acompanhar: [22601], deixarDeAcompanhar: [22601] },
+          'ao mesmo tempo'
+        ],
+        [
+          'porquê curto',
+          { ...ITENS, acompanhar: [22601], porque: 'x' },
+          'porque: diga em 1 a 3 frases'
+        ]
+      ]
+      n0 = zerar()
+      for (const [caso, args, trecho] of recusasDosItens) {
+        const r = await gravar('mudar_itens_do_azure', args)
+        ok(
+          `mudar_itens_do_azure, ${caso}: recusa antes de qualquer chamada à web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+      const jaAcompanha = await gravar('mudar_itens_do_azure', { ...ITENS, acompanhar: [22460] })
+      const naoAcompanha = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        deixarDeAcompanhar: [99999]
+      })
+      const outroProjeto = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: [22601],
+        projetoNoAzure: 'C5'
+      })
+      const demais = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: Array.from({ length: 19 }, (_, i) => 30000 + i)
+      })
+      ok(
+        'mudar_itens_do_azure: item que já está, item que não está, troca do projeto do Azure e mais de 20 itens recusam sem gravar',
+        jaAcompanha.erro &&
+          jaAcompanha.texto.includes('22460 já é acompanhado') &&
+          naoAcompanha.erro &&
+          naoAcompanha.texto.includes('não está entre os itens acompanhados (22068, 22460)') &&
+          outroProjeto.erro &&
+          outroProjeto.texto.includes('já acompanha o projeto "C7"') &&
+          demais.erro &&
+          demais.texto.includes('Ficariam 21 itens') &&
+          estado.mudancas.length === 0,
+        j([jaAcompanha.texto, naoAcompanha.texto, outroProjeto.texto, demais.texto])
+      )
+      estado.resposta['tasks-azure'] = (corpo) => de({ ok: true, config: corpo })
+      n0 = zerar()
+      const trocouItens = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: [22601],
+        deixarDeAcompanhar: [22460]
+      })
+      ok(
+        'mudar_itens_do_azure: a rota grava a configuração inteira, então vão o projeto do Azure e o responsável que já estavam, com a lista nova',
+        !trocouItens.erro &&
+          j(feitas(n0)) ===
+            j(['GET /api/projetos/rein/tasks-azure', 'POST /api/projetos/rein/tasks-azure']) &&
+          j(estado.mudancas[0].corpo) ===
+            j({ projeto: 'C7', itens: [22068, 22601], responsavel: 'jean@exemplo.com' }) &&
+          j(trocouItens.dados.itensAntes) === j([22068, 22460]) &&
+          j(trocouItens.dados.itensAgora) === j([22068, 22601]) &&
+          trocouItens.dados.oQueAconteceAgora.includes('sincronizar_azure'),
+        j([trocouItens, estado.mudancas])
+      )
+      estado.azure = { ...estado.azure, config: null }
+      zerar()
+      const semProjetoNoAzure = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: [22068]
+      })
+      const primeiraVez = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: [22068],
+        projetoNoAzure: ' C7 '
+      })
+      estado.azure = { ...estado.azure, conectado: false }
+      const desconectado = await gravar('mudar_itens_do_azure', {
+        ...ITENS,
+        acompanhar: [22068],
+        projetoNoAzure: 'C7'
+      })
+      ok(
+        'mudar_itens_do_azure: na primeira vez pede o nome do projeto no Azure e o manda; sem o Azure conectado, recusa e diz que é na web',
+        semProjetoNoAzure.erro &&
+          semProjetoNoAzure.texto.includes('mande também projetoNoAzure') &&
+          !primeiraVez.erro &&
+          estado.mudancas.length === 1 &&
+          j(estado.mudancas[0].corpo) === j({ projeto: 'C7', itens: [22068], responsavel: null }) &&
+          desconectado.erro &&
+          desconectado.texto.includes('não está conectado') &&
+          desconectado.texto.includes('na web da Mikoshi'),
+        j([semProjetoNoAzure.texto, primeiraVez, desconectado.texto, estado.mudancas])
+      )
+
+      // ---------------------------------------------------------------- o teste da rede
+      mundo.tipoDaVpn = 'openvpn3'
+      mundo.vpn = { ...ESTADO }
+      const SUBIU = [
+        { texto: 'Conectando em 10.0.0.1…', ok: null },
+        { texto: 'VPN ReinVPN de pé.', ok: true },
+        { texto: '192.168.2.89:22 responde', ok: true },
+        { texto: '192.168.2.90:3306 não respondeu em 5 s', ok: false },
+        { texto: 'db.cliente.local:1433 responde', ok: true },
+        { texto: 'desconectado', ok: null }
+      ]
+      estado.resposta['testar-rede'] = () =>
+        de({ ok: true, resultado: { ok: false, etapas: SUBIU, ms: 21000 } })
+      n0 = zerar()
+      const rede = await gravar('testar_rede', { projeto: 'rein', porque: PORQUE })
+      ok(
+        'testar_rede: vê como a VPN estava, roda o teste e diz, endereço por endereço, quem respondeu, sem repetir os endereços',
+        !rede.erro &&
+          j(feitas(n0)) ===
+            j([
+              'GET /api/projetos/rein/configuracao',
+              'GET /api/projetos/rein/vpn',
+              'POST /api/projetos/rein/testar-rede',
+              'GET /api/projetos/rein/vpn'
+            ]) &&
+          rede.dados.passou === false &&
+          rede.dados.vpn.includes('subiu para o teste e foi derrubada') &&
+          rede.dados.vpnLigadaAgora === false &&
+          j(rede.dados.enderecos) ===
+            j([
+              { endereco: '1 de 3', porta: 22, respondeu: true },
+              { endereco: '2 de 3', porta: 3306, respondeu: false },
+              { endereco: '3 de 3', porta: 1433, respondeu: true }
+            ]) &&
+          ['192.168.2.89', '192.168.2.90', 'db.cliente.local', '10.0.0.1'].every(
+            (e) => !rede.texto.includes(e)
+          ),
+        j([rede, feitas(n0)])
+      )
+      mundo.vpn = { ...ESTADO, ligada: true }
+      estado.resposta['testar-rede'] = () =>
+        de({
+          ok: true,
+          resultado: {
+            ok: true,
+            etapas: [
+              { texto: 'VPN ReinVPN já estava de pé; fica como está.', ok: null },
+              ...SUBIU.slice(2, 5).map((e) => ({
+                ...e,
+                texto: e.texto.replace('não respondeu em 5 s', 'responde'),
+                ok: true
+              }))
+            ],
+            ms: 900
+          }
+        })
+      const jaLigada = await gravar('testar_rede', { projeto: 'rein', porque: PORQUE })
+      mundo.vpn = { ...ESTADO }
+      estado.resposta['testar-rede'] = () =>
+        de({
+          ok: true,
+          resultado: {
+            ok: false,
+            etapas: [
+              { texto: 'AUTH_FAILED em 10.0.0.1', ok: null },
+              { texto: 'VPN ReinVPN não subiu.', ok: false }
+            ],
+            ms: 8000
+          }
+        })
+      const naoSubiu = await gravar('testar_rede', { projeto: 'rein', porque: PORQUE })
+      estado.resposta['testar-rede'] = () =>
+        de(
+          {
+            erro: 'ocupado',
+            mensagem: 'Já tem um teste rodando neste projeto. Espere ele terminar.'
+          },
+          409
+        )
+      const ocupado = await gravar('testar_rede', { projeto: 'rein', porque: PORQUE })
+      ok(
+        'testar_rede: VPN que já estava ligada fica; VPN que não sobe é dita com a última linha (sem endereço) e os endereços ficam como não testados; teste em curso é recusa',
+        jaLigada.dados?.passou === true &&
+          jaLigada.dados.vpn.includes('Já estava ligada') &&
+          jaLigada.dados.enderecos.every((e) => e.respondeu === true) &&
+          naoSubiu.dados?.passou === false &&
+          naoSubiu.dados.vpn.includes('NÃO subiu') &&
+          naoSubiu.dados.vpn.includes('AUTH_FAILED em (endereço)') &&
+          naoSubiu.dados.enderecos.every((e) => e.naoTestado === true && !('respondeu' in e)) &&
+          ocupado.erro &&
+          ocupado.texto.includes('Já tem um teste rodando'),
+        j([jaLigada.dados, naoSubiu.dados, ocupado.texto])
+      )
+      estado.rede = { tipo: 'nenhuma', perfil: null, alvos: [] }
+      n0 = zerar()
+      const nadaATestar = await gravar('testar_rede', { projeto: 'rein', porque: PORQUE })
+      const redeSemPorque = await gravar('testar_rede', { projeto: 'rein' })
+      ok(
+        'testar_rede: projeto sem VPN e sem endereço não tem o que testar, e sem o porquê não há cartão',
+        nadaATestar.erro &&
+          nadaATestar.texto.includes('não tem VPN nem endereço') &&
+          redeSemPorque.erro &&
+          redeSemPorque.texto.includes('falta: porque') &&
+          estado.mudancas.length === 0,
+        j([nadaATestar.texto, redeSemPorque.texto])
+      )
+
+      // ---------------------------------------------------------------- o teste do banco
+      mundo.vpn = { ...ESTADO, ligada: true }
+      estado.resposta['testar-banco'] = () =>
+        de({
+          ok: true,
+          resultado: {
+            ok: true,
+            etapas: [
+              { texto: 'VPN ReinVPN já estava de pé; fica como está.', ok: null },
+              { texto: 'entrou em 10.9.8.7:3306/c7hml como usuario_app', ok: true },
+              { texto: 'MariaDB 10.6.12 · 313 tabelas', ok: null }
+            ],
+            versao: '10.6.12-MariaDB',
+            tabelas: 313,
+            ms: 900
+          }
+        })
+      n0 = zerar()
+      const banco = await gravar('testar_banco', {
+        projeto: 'rein',
+        ambiente: 'HML_',
+        porque: PORQUE
+      })
+      ok(
+        'testar_banco: manda só o ambiente (sem o tipo, que faria a rota gravar), e devolve a versão e as tabelas sem o host e sem o usuário',
+        !banco.erro &&
+          j(feitas(n0)) ===
+            j([
+              'GET /api/projetos/rein/console-banco',
+              'GET /api/projetos/rein/vpn',
+              'POST /api/projetos/rein/testar-banco',
+              'GET /api/projetos/rein/vpn'
+            ]) &&
+          j(estado.mudancas[0].corpo) === j({ prefixo: 'HML_' }) &&
+          banco.dados.entrou === true &&
+          banco.dados.versao === '10.6.12-MariaDB' &&
+          banco.dados.tabelas === 313 &&
+          banco.dados.base === 'c7hml' &&
+          banco.dados.vpn.includes('Já estava ligada') &&
+          !banco.texto.includes('10.9.8.7') &&
+          !banco.texto.includes('usuario_app'),
+        j([banco, feitas(n0), estado.mudancas])
+      )
+      estado.resposta['testar-banco'] = () =>
+        de({
+          ok: true,
+          resultado: {
+            ok: false,
+            etapas: [
+              {
+                texto:
+                  "ERROR 1045 (28000): Access denied for user 'usuario_app'@'10.9.8.7' (using password: YES)",
+                ok: false
+              }
+            ],
+            versao: null,
+            tabelas: null,
+            ms: 400
+          }
+        })
+      const senhaErrada = await gravar('testar_banco', {
+        projeto: 'rein',
+        ambiente: 'HML_',
+        porque: PORQUE
+      })
+      estado.resposta['testar-banco'] = () =>
+        de({ erro: 'credenciais-incompletas', mensagem: 'Falta DB_SENHA em HML_DB_*.' }, 409)
+      const semCredencial = await gravar('testar_banco', {
+        projeto: 'rein',
+        ambiente: 'HML_',
+        porque: PORQUE
+      })
+      n0 = zerar()
+      const ambienteQueNaoExiste = await gravar('testar_banco', {
+        projeto: 'rein',
+        ambiente: 'DEV_',
+        porque: PORQUE
+      })
+      ok(
+        'testar_banco: o erro do banco vem sem o host e sem o usuário; a recusa da web chega com o motivo; ambiente que o projeto não tem é recusado sem rodar o teste',
+        senhaErrada.dados?.entrou === false &&
+          senhaErrada.dados.erro.includes('Access denied') &&
+          senhaErrada.dados.erro.includes('(usuário)') &&
+          !senhaErrada.texto.includes('usuario_app') &&
+          !senhaErrada.texto.includes('10.9.8.7') &&
+          !('versao' in senhaErrada.dados) &&
+          semCredencial.erro &&
+          semCredencial.texto.includes('Falta DB_SENHA') &&
+          ambienteQueNaoExiste.erro &&
+          ambienteQueNaoExiste.texto.includes('"HML_", "PRD_"') &&
+          estado.mudancas.length === 0,
+        j([senhaErrada.dados, semCredencial.texto, ambienteQueNaoExiste.texto])
+      )
+      mundo.vpn = { ...ESTADO }
     }
 
     const chaveDeAntes = web.chave

@@ -190,6 +190,7 @@ if (rodandoDireto) {
   const { ferramentasDeLeitura, INSTRUCOES_DO_SERVIDOR } = await import('./mcp-leitura.mjs')
   const { ferramentasDeEscrita, INSTRUCOES_DA_ESCRITA } = await import('./mcp-escrita.mjs')
   const { ferramentasDoAmbiente } = await import('./mcp-ambiente.mjs')
+  const { ferramentasDaConfiguracao } = await import('./mcp-configuracao.mjs')
   // A casa é onde moram `tasks/`, `atividades/`, `backlog/` e `mikoshi-ponte/`; MIKOSHI_HOME existe para a suíte e
   // para provar contra uma cópia. Nada além do protocolo pode sair no stdout; aviso e erro vão para o stderr.
   const casa = process.env.MIKOSHI_HOME || process.env.HOME
@@ -198,7 +199,8 @@ if (rodandoDireto) {
       [
         ...ferramentasDeLeitura({ casa }),
         ...ferramentasDeEscrita({ casa }),
-        ...ferramentasDoAmbiente({ casa })
+        ...ferramentasDoAmbiente({ casa }),
+        ...ferramentasDaConfiguracao({ casa })
       ],
       {
         instrucoes: `${INSTRUCOES_DO_SERVIDOR}\n${INSTRUCOES_DA_ESCRITA}`

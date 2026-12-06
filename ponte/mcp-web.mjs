@@ -2,8 +2,9 @@
 //
 // A web só aceita escrita (e a leitura do que é do cliente: VPN, banco) de quem traz a chave que o Jean liberou
 // (`mikoshi-web/servidor/chaves.ts`). A conversa do Claude Code tem a sua, guardada no cofre que os agentes da atividade não leem.
-// Quem a usa são as ferramentas que gravam (mcp-escrita.mjs) e as do ambiente do projeto (mcp-ambiente.mjs); este arquivo existe
-// para as duas falarem com a web do mesmo jeito: a mesma espera, as mesmas recusas, e a chave nunca num texto.
+// Quem a usa são as ferramentas que gravam (mcp-escrita.mjs), as do ambiente do projeto (mcp-ambiente.mjs) e as que mudam a
+// Configuração (mcp-configuracao.mjs); este arquivo existe para todas falarem com a web do mesmo jeito: as mesmas recusas, e a
+// chave nunca num texto.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -32,7 +33,8 @@ export function chaveDoCofre(casa) {
  * `{ status, ok, respondeu, corpo, mensagem }` quando a web respondeu: `ok` é o `ok: true` do corpo (as rotas de escrita o mandam),
  * `respondeu` é só o status 2xx (as rotas que devolvem o dado direto, como a da VPN, não mandam `ok`). Lança, com o texto pronto
  * para o modelo, quando não há chave, quando ela foi recusada ou quando a web não respondeu. `oQue` e `comoConferir` entram nessas
- * mensagens ("abrir atividade" / "veja com listar_atividades se ela nasceu"). A chave nunca entra em texto nenhum.
+ * mensagens ("abrir atividade" / "veja com listar_atividades se ela nasceu"). A chave nunca entra em texto nenhum. `esperaMs` só
+ * muda para o que a web demora de propósito (um teste de rede sobe a VPN e confere endereço por endereço).
  */
 export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
   const rede = fetchFn ?? fetch
@@ -40,7 +42,7 @@ export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
   return async function chamarAWeb(
     caminho,
     corpoDoPedido,
-    { oQue, comoConferir, metodo = 'POST' }
+    { oQue, comoConferir, metodo = 'POST', esperaMs = ESPERA_DA_WEB_MS }
   ) {
     const chave = lerChave()
     if (!chave)
@@ -48,7 +50,7 @@ export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
         `A conversa ainda não está liberada para ${oQue}, e nada foi feito. Quem libera é o Jean, uma vez, no terminal dele: \`${COMANDO_DA_CHAVE}\` (pede um "sim" digitado). Enquanto isso, ele faz o mesmo pela web da Mikoshi.`
       )
     const controle = new AbortController()
-    const prazo = setTimeout(() => controle.abort(), ESPERA_DA_WEB_MS)
+    const prazo = setTimeout(() => controle.abort(), esperaMs)
     let resposta
     try {
       resposta = await rede(`${ENDERECO_DA_WEB}${caminho}`, {
@@ -63,9 +65,7 @@ export function criarChamadaAWeb({ casa, fetchFn, chaveDaConversa }) {
       })
     } catch (e) {
       const porque =
-        e?.name === 'AbortError'
-          ? `sem resposta em ${ESPERA_DA_WEB_MS / 1000} s`
-          : String(e?.message ?? e)
+        e?.name === 'AbortError' ? `sem resposta em ${esperaMs / 1000} s` : String(e?.message ?? e)
       // Sem resposta não dá para saber se a web recebeu: repetir às cegas poderia fazer a mesma coisa duas vezes.
       throw new Error(
         `A web da Mikoshi não respondeu (${porque.split(chave).join('***')}). NÃO chame de novo sem conferir: ${comoConferir}, e avise o Jean.`
