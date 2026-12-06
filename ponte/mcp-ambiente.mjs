@@ -1,4 +1,5 @@
-// Servidor MCP da Mikoshi: o AMBIENTE do projeto pela conversa do Claude Code — a VPN e o banco (05/12/2026).
+// Servidor MCP da Mikoshi: o AMBIENTE e a CONFIGURAÇÃO do projeto pela conversa do Claude Code — a VPN e o banco (05/12/2026), e
+// os cards do Azure e as decisões em vigor (06/12).
 //
 // Decisão do Jean (05/12): "o Claude Code precisa conseguir fazer tudo o que a Mikoshi permite dentro de cada projeto". A VPN e o
 // banco só existiam na web (o botão da atividade e a gaveta Banco). Aqui nada é feito por conta própria: cada ferramenta chama a
@@ -31,6 +32,10 @@ const TETO_DO_RESULTADO = 40_000
 const MAX_TABELAS_NA_LISTA = 400
 const MAX_TABELAS_DETALHADAS = 12
 const LIMITE_SQL = 20_000
+// Os mesmos tetos da web (`mikoshi-web/servidor/decisoes.ts`): o que passa disso seria cortado no prompt dos agentes.
+const LIMITE_DA_DECISAO = 400
+const MAX_DECISOES = 20
+const umaLinha = (s) => s.replace(/\s+/g, ' ').trim()
 
 const ehTexto = (v) => typeof v === 'string'
 const soOQueTem = (o) =>
@@ -85,6 +90,22 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     if (!r.respondeu)
       throw new Error(`A plataforma não informou a VPN de ${projeto}: ${r.mensagem}`)
     return r.corpo
+  }
+
+  const decisoesDe = (corpo) =>
+    (Array.isArray(corpo?.decisoes) ? corpo.decisoes : [])
+      .filter((d) => d && ehTexto(d.id) && ehTexto(d.texto))
+      .map((d) => soOQueTem({ id: d.id, texto: d.texto, desde: d.desde }))
+  /** As decisões em vigor do projeto, pela web: o arquivo mora no cofre de acessos, que este servidor não abre. */
+  async function lerDecisoes(projeto) {
+    const r = await chamarAWeb(`/api/projetos/${projeto}/decisoes`, null, {
+      metodo: 'GET',
+      oQue: 'ler as decisões em vigor',
+      comoConferir: 'tente de novo em instantes'
+    })
+    if (!r.respondeu)
+      throw new Error(`A plataforma não informou as decisões de ${projeto}: ${r.mensagem}`)
+    return decisoesDe(r.corpo)
   }
 
   /** O ambiente pedido, conferido contra os que o projeto tem, e a VPN de pé se ele usa uma. Lança com o que fazer. */
@@ -462,6 +483,171 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           cortado: cortes.length ? cortes.join('; ') : undefined,
           ms: res.ms
         })
+      }
+    },
+    {
+      name: 'sincronizar_azure',
+      title: 'Sincronizar Azure',
+      grava: true,
+      description:
+        'SINCRONIZA agora os cards do Azure DevOps de um projeto, com o ok do Jean no cartão de permissão: lê no Azure os cards dos itens que ele marcou para acompanhar e atualiza a cópia de consulta da plataforma (a que consultar_card lê). Só LÊ o Azure, nunca escreve lá, e card não vira task. A plataforma já faz isso sozinha de tempos em tempos: chame quando o Jean pedir, ou quando ele citar um card que consultar_card ainda não conhece. `porque` diz em 1 a 3 frases para que sincronizar agora: é o que ele lê no cartão.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          porque: {
+            type: 'string',
+            description: `Para que sincronizar agora, em 1 a 3 frases (de ${MIN_PORQUE} a ${MAX_PORQUE} caracteres).`
+          }
+        },
+        required: ['projeto', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ projeto, porque } = {}) {
+        exigirProjeto(casa, projeto)
+        exigirPorque(porque, 'sincronizar o Azure')
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/tasks-azure/sincronizar`,
+          {},
+          {
+            oQue: 'sincronizar o Azure',
+            comoConferir: 'é só leitura do Azure: pode repetir'
+          }
+        )
+        if (!r.ok) throw new Error(`O Azure de ${projeto} não foi sincronizado: ${r.mensagem}`)
+        return soOQueTem({
+          projeto,
+          sincronizado: true,
+          cardsLidos: r.corpo.cards,
+          tasksAntigasAtualizadas:
+            Array.isArray(r.corpo.atualizadas) && r.corpo.atualizadas.length
+              ? r.corpo.atualizadas
+              : undefined,
+          oQueAconteceAgora:
+            'A cópia de consulta dos cards está atualizada: consultar_card já lê o que veio.'
+        })
+      }
+    },
+    {
+      name: 'decisoes_em_vigor',
+      description: `As decisões em vigor de um projeto: as regras que o Jean registrou e que valem além de uma conversa ("por ora todo teste da homologação é logado no usuário Suporte"). A PO e a Arquiteta as leem no começo de toda atividade do projeto, e cada uma vale até ele tirar. Devolve o texto, desde quando vale e o \`id\` (é o que retirar_decisao pede). Só lê. Cabem até ${MAX_DECISOES} por projeto.`,
+      inputSchema: {
+        type: 'object',
+        properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
+        required: ['projeto'],
+        additionalProperties: false
+      },
+      async executar({ projeto } = {}) {
+        exigirProjeto(casa, projeto)
+        const decisoes = await lerDecisoes(projeto)
+        return { projeto, total: decisoes.length, maximo: MAX_DECISOES, decisoes }
+      }
+    },
+    {
+      name: 'registrar_decisao',
+      title: 'Registrar decisão',
+      grava: true,
+      description: `GRAVA em nome do Jean uma decisão em vigor do projeto: uma regra que ele disse nesta conversa e que vale além dela. A PO e a Arquiteta passam a lê-la no começo de toda atividade do projeto, até ele tirar. Só registre o que o Jean mandou registrar, numa frase com as palavras dele (até ${LIMITE_DA_DECISAO} caracteres); ideia sua não vira decisão dele. Escreva o texto na fala antes de chamar. Veja antes com decisoes_em_vigor se ela já não está lá.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          texto: {
+            type: 'string',
+            description: `A decisão, numa frase, nas palavras do Jean (até ${LIMITE_DA_DECISAO} caracteres).`
+          }
+        },
+        required: ['projeto', 'texto'],
+        additionalProperties: false
+      },
+      async executar({ projeto, texto } = {}) {
+        exigirProjeto(casa, projeto)
+        const decisao = ehTexto(texto) ? umaLinha(texto) : ''
+        if (!decisao)
+          throw new Error(
+            'texto: escreva a decisão, numa frase, nas palavras do Jean. Nada foi gravado.'
+          )
+        if (decisao.length > LIMITE_DA_DECISAO)
+          throw new Error(
+            `texto: uma decisão vai até ${LIMITE_DA_DECISAO} caracteres (tem ${decisao.length}): é uma frase, não um documento. Nada foi gravado.`
+          )
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/decisoes`,
+          { acao: 'adicionar', texto: decisao },
+          {
+            oQue: 'registrar decisão',
+            comoConferir: 'veja com decisoes_em_vigor se ela entrou'
+          }
+        )
+        if (!r.ok) throw new Error(`A decisão não foi registrada: ${r.mensagem} Nada foi gravado.`)
+        const lista = decisoesDe(r.corpo)
+        return soOQueTem({
+          gravado: true,
+          projeto,
+          decisao: lista.find((d) => d.texto === decisao) ?? { texto: decisao },
+          total: lista.length,
+          autor: 'jean',
+          oQueAconteceAgora:
+            'Vale a partir da próxima atividade aberta no projeto: a que já está correndo leu a lista antes.'
+        })
+      }
+    },
+    {
+      name: 'retirar_decisao',
+      title: 'Retirar decisão',
+      grava: true,
+      description:
+        'GRAVA em nome do Jean a RETIRADA de uma decisão em vigor do projeto: ela deixa de valer para as próximas atividades. Só quando ele pedir. `id` é o da decisão, como decisoes_em_vigor o devolve, e `texto` é o texto dela copiado de lá: é o que o Jean lê no cartão de permissão, e a ferramenta recusa se ele não bater com a decisão desse `id`.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          id: {
+            type: 'string',
+            description: 'O `id` da decisão, como decisoes_em_vigor o devolve.'
+          },
+          texto: {
+            type: 'string',
+            description: 'O texto da decisão a retirar, copiado de decisoes_em_vigor.'
+          }
+        },
+        required: ['projeto', 'id', 'texto'],
+        additionalProperties: false
+      },
+      async executar({ projeto, id, texto } = {}) {
+        exigirProjeto(casa, projeto)
+        if (!ehTexto(id) || !id.trim())
+          throw new Error(
+            'id: diga qual decisão retirar (o `id` que decisoes_em_vigor devolve). Nada foi gravado.'
+          )
+        const atuais = await lerDecisoes(projeto)
+        const alvo = atuais.find((d) => d.id === id.trim())
+        if (!alvo)
+          throw new Error(
+            `Essa decisão não está na lista de ${projeto} (${atuais.length} em vigor). Veja os ids com decisoes_em_vigor. Nada foi gravado.`
+          )
+        // O cartão de permissão mostra o `texto` que veio, não o que está guardado: os dois têm de ser a mesma frase.
+        if (!ehTexto(texto) || umaLinha(texto) !== umaLinha(alvo.texto))
+          throw new Error(
+            `texto: não bate com a decisão desse id, que é "${alvo.texto}". Copie o texto de decisoes_em_vigor, para o Jean ler no cartão o que vai sair. Nada foi gravado.`
+          )
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/decisoes`,
+          { acao: 'remover', id: alvo.id },
+          {
+            oQue: 'retirar decisão',
+            comoConferir: 'veja com decisoes_em_vigor se ela saiu'
+          }
+        )
+        if (!r.ok) throw new Error(`A decisão não foi retirada: ${r.mensagem} Nada foi gravado.`)
+        return {
+          retirada: true,
+          projeto,
+          decisao: alvo,
+          total: decisoesDe(r.corpo).length,
+          autor: 'jean',
+          oQueAconteceAgora: 'Deixa de valer para as próximas atividades do projeto.'
+        }
       }
     }
   ]

@@ -65,6 +65,9 @@ const MAX_RESPOSTA_DO_CARTAO = 4000
 // O porquê que vai no cartão de permissão: curto o bastante para caber no cartão do celular, longo o bastante para dizer algo.
 const MIN_PORQUE_DO_CARTAO = 30
 const MAX_PORQUE_DO_CARTAO = 600
+// Os status que a tela deixa o Jean escolher (`STATUS_DA_TELA`, mikoshi-web/servidor/tasks.ts); os outros são da plataforma.
+const STATUS_QUE_O_JEAN_MUDA = ['nova', 'pendencia', 'bloqueada', 'cancelada', 'finalizada']
+const MAX_MOTIVO_DO_STATUS = 300
 // Menos que isto não é um motivo que a Arquiteta consiga registrar no histórico da atividade cancelada.
 const MIN_MOTIVO_DO_CANCELAMENTO = 10
 const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
@@ -92,7 +95,7 @@ const comoEsperarOCartao = (slug) =>
 export const INSTRUCOES_DA_ESCRITA = [
   // O cliente corta as instruções de um servidor em 2048 caracteres (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), somadas às de
   // leitura: linha nova aqui tem de caber, e a suíte confere. Regra de uma ferramenta só vai na descrição dela.
-  'As ferramentas cuja descrição começa em maiúsculas pelo que fazem (GRAVA, LIGA, DESLIGA, CANCELA, DERRUBA) agem em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'As ferramentas cuja descrição começa por um verbo em MAIÚSCULAS (GRAVA, LIGA, CANCELA, SINCRONIZA e outros) agem em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
@@ -713,6 +716,64 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
             'A PO pega a task de novo sozinha (a fila roda de poucos em poucos minutos) e lê esta resposta: a task vai a "aberta" com a SPEC, ou volta a "espera você" se sobrar dúvida. Confira depois com ver_task.',
           ...refazerIndice({ home: casa, apelido })
         }
+      }
+    },
+    {
+      name: 'mudar_status_da_task',
+      title: 'Mudar status da task',
+      grava: true,
+      description: `GRAVA em nome do Jean o status de uma task, só quando ele pedir. \`para\` é um dos que a tela oferece: ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Os outros ("aberta", "executando", "espera-voce", "erro") são da plataforma e não se mudam por aqui. \`motivo\` (até ${MAX_MOTIVO_DO_STATUS} caracteres) vai só com "bloqueada" ou "cancelada", nas palavras dele. Finalizar ou cancelar a task não mexe na atividade ligada a ela: para parar uma atividade é cancelar_atividade.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          id: { type: 'string', description: 'O id da task (por exemplo 22143.1 ou T3).' },
+          para: {
+            type: 'string',
+            enum: [...STATUS_QUE_O_JEAN_MUDA],
+            description: 'O status novo.'
+          },
+          motivo: {
+            type: 'string',
+            description: `Só com "bloqueada" ou "cancelada": o porquê, nas palavras do Jean (até ${MAX_MOTIVO_DO_STATUS} caracteres).`
+          }
+        },
+        required: ['projeto', 'id', 'para'],
+        additionalProperties: false
+      },
+      async executar({ projeto, id, para, motivo } = {}) {
+        const apelido = exigirProjeto(casa, projeto)
+        exigirId(id)
+        if (!STATUS_QUE_O_JEAN_MUDA.includes(para))
+          throw new Error(
+            `para: ${JSON.stringify(para)} não é um status que se muda por aqui. Use ${STATUS_QUE_O_JEAN_MUDA.join(', ')}. Nada foi gravado.`
+          )
+        const porque = ehTexto(motivo) && motivo.trim() ? motivo.trim() : undefined
+        if (motivo !== undefined && motivo !== null && !ehTexto(motivo))
+          throw new Error('motivo: tem de ser texto. Nada foi gravado.')
+        if (porque && para !== 'bloqueada' && para !== 'cancelada')
+          throw new Error(
+            'motivo: vai só com "bloqueada" ou "cancelada". Para os outros status, registre com comentar_task. Nada foi gravado.'
+          )
+        if (porque && porque.length > MAX_MOTIVO_DO_STATUS)
+          throw new Error(
+            `motivo: passa do limite de ${MAX_MOTIVO_DO_STATUS} caracteres (tem ${porque.length}). Nada foi gravado.`
+          )
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/projetos/${apelido}/tasks/${id}/status`,
+          soOQueTemNaResposta({ para, motivo: porque }),
+          { oQue: 'mudar o status da task', comoConferir: 'veja com ver_task o status que ficou' }
+        )
+        if (!ok) throw new Error(`O status da task ${id} não mudou: ${mensagem} Nada foi gravado.`)
+        return soOQueTemNaResposta({
+          gravado: true,
+          projeto: apelido,
+          id,
+          statusAgora: corpo.task?.status ?? para,
+          motivo: porque,
+          autor: 'jean',
+          via: VIA
+        })
       }
     },
     {

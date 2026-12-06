@@ -1290,8 +1290,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as doze que leem e as dez que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 22 &&
+    'stdio: o arquivo de verdade anuncia as treze que leem e as catorze que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 27 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1300,17 +1300,22 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'cancelar_atividade',
           'derrubar_preview',
           'responder_po',
+          'mudar_status_da_task',
           'comentar_task',
           'registrar_task',
           'ligar_vpn',
-          'desligar_vpn'
+          'desligar_vpn',
+          'sincronizar_azure',
+          'registrar_decisao',
+
+          'retirar_decisao'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 12,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 13,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as dez que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as catorze que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1323,11 +1328,16 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'cancelar_atividade',
         'derrubar_preview',
         'responder_po',
+        'mudar_status_da_task',
         'comentar_task',
         'registrar_task',
         'ligar_vpn',
-        'desligar_vpn'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 10,
+        'desligar_vpn',
+        'sincronizar_azure',
+        'registrar_decisao',
+
+        'retirar_decisao'
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 14,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1365,8 +1375,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ['mandar_recado', 'Mandar recado'],
         ['cancelar_atividade', 'Cancelar atividade'],
         ['derrubar_preview', 'Derrubar preview'],
+        ['mudar_status_da_task', 'Mudar status da task'],
         ['ligar_vpn', 'Ligar VPN'],
-        ['desligar_vpn', 'Desligar VPN']
+        ['desligar_vpn', 'Desligar VPN'],
+        ['sincronizar_azure', 'Sincronizar Azure'],
+        ['registrar_decisao', 'Registrar decisão'],
+        ['retirar_decisao', 'Retirar decisão']
       ]),
     j(anunciadas.map((t) => [t.name, t.title]))
   )
@@ -1479,15 +1493,20 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'cancelar_atividade',
         'derrubar_preview',
         'responder_po',
+        'mudar_status_da_task',
         'comentar_task',
         'registrar_task',
         'ligar_vpn',
-        'desligar_vpn'
+        'desligar_vpn',
+        'sincronizar_azure',
+        'registrar_decisao',
+
+        'retirar_decisao'
       ]) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 22,
+      lista.result.tools.length === 27,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1503,12 +1522,13 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(lista.result.tools.map((t) => [t.name, t._meta]))
   )
   ok(
-    'a descrição de quem pede o cartão começa, em maiúsculas, pelo que ela faz (GRAVA, LIGA, DESLIGA, CANCELA, DERRUBA)',
-    quemGrava.every((t) => /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA) /.test(t.description)) &&
-      quemGrava
-        .filter((t) => !t.description.startsWith('GRAVA'))
-        .map((t) => t.name)
-        .join() === 'cancelar_atividade,derrubar_preview,ligar_vpn,desligar_vpn',
+    'a descrição de quem pede o cartão começa por um verbo em maiúsculas, e a de quem só lê nunca',
+    quemGrava.every((t) =>
+      /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA|SINCRONIZA) /.test(t.description)
+    ) &&
+      lista.result.tools
+        .filter((t) => !quemGrava.includes(t))
+        .every((t) => !/^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{4,} /.test(t.description)),
     j(quemGrava.map((t) => t.description.slice(0, 30)))
   )
 
@@ -2549,6 +2569,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
         /^\/api\/atividades\/([a-z0-9-]+)\/(recado|pedir-cancelamento|cancelar|preview\/derrubar)$/.exec(
           caminho
         )
+      if (caminho === '/api/projetos/rein/decisoes')
+        return mundo.decisoes(m, m === 'POST' ? JSON.parse(init.body) : null)
+      const doStatus = /^\/api\/projetos\/rein\/tasks\/([A-Za-z0-9.]+)\/status$/.exec(caminho)
+      if (m === 'POST' && doStatus) return mundo.status(JSON.parse(init.body), doStatus[1])
+      if (m === 'POST' && caminho === '/api/projetos/rein/tasks-azure/sincronizar')
+        return mundo.azure()
       if (m === 'POST' && daAtividade)
         return mundo.atividade(daAtividade[2], JSON.parse(init.body), daAtividade[1])
       if (m === 'POST' && caminho === '/api/projetos/rein/vpn/ligar') {
@@ -3168,6 +3194,209 @@ function conversar(arquivo, linhas, ambiente = {}) {
           ]),
       j(feitas(n0))
     )
+
+    // O terceiro lote (06/12): status de task, o Azure agora e as decisões em vigor do projeto.
+    {
+      const D1 = {
+        id: 'd-1',
+        texto: 'Por ora todo teste da homologação é logado no usuário Suporte.',
+        desde: '2026-10-21'
+      }
+      const D2 = { id: 'd-2', texto: 'Mensagem de erro sempre em português.', desde: '2026-11-02' }
+      let guardadas = [D1, D2]
+      mundo.decisoes = (metodo, corpo) => {
+        if (metodo === 'GET') return new Response(j({ decisoes: guardadas }), { status: 200 })
+        if (corpo.acao === 'adicionar')
+          guardadas = [...guardadas, { id: 'd-3', texto: corpo.texto, desde: '2026-12-06' }]
+        else guardadas = guardadas.filter((d) => d.id !== corpo.id)
+        return new Response(j({ ok: true, decisoes: guardadas }), { status: 200 })
+      }
+      const corpoDaUltima = () => JSON.parse(web.chamadas.at(-1).init.body)
+      n0 = desde()
+      const lidas = await gravar('decisoes_em_vigor', { projeto: 'rein' })
+      ok(
+        'decisoes_em_vigor: lê pela web (o arquivo mora no cofre) e devolve texto, desde e o id de cada uma',
+        !lidas.erro &&
+          j(feitas(n0)) === j(['GET /api/projetos/rein/decisoes']) &&
+          lidas.dados.total === 2 &&
+          lidas.dados.maximo === 20 &&
+          j(lidas.dados.decisoes) === j([D1, D2]),
+        j([lidas, feitas(n0)])
+      )
+      n0 = desde()
+      const vazia = await gravar('registrar_decisao', { projeto: 'rein', texto: '   ' })
+      const longa = await gravar('registrar_decisao', { projeto: 'rein', texto: 'x'.repeat(401) })
+      ok(
+        'registrar_decisao: texto vazio ou acima de 400 caracteres recusa sem chamar a web',
+        vazia.erro &&
+          vazia.texto.includes('escreva a decisão') &&
+          longa.erro &&
+          longa.texto.includes('até 400 caracteres') &&
+          desde() === n0,
+        j([vazia.texto, longa.texto])
+      )
+      const registrada = await gravar('registrar_decisao', {
+        projeto: 'rein',
+        texto: '  Preview sempre  com dados de demonstração. '
+      })
+      ok(
+        'registrar_decisao: manda a frase do Jean (numa linha) e devolve a decisão com o id que ganhou',
+        !registrada.erro &&
+          j(feitas(n0)) === j(['POST /api/projetos/rein/decisoes']) &&
+          j(corpoDaUltima()) ===
+            j({ acao: 'adicionar', texto: 'Preview sempre com dados de demonstração.' }) &&
+          registrada.dados.decisao.id === 'd-3' &&
+          registrada.dados.total === 3,
+        j([registrada, feitas(n0)])
+      )
+      n0 = desde()
+      const idErrado = await gravar('retirar_decisao', {
+        projeto: 'rein',
+        id: 'd-9',
+        texto: D2.texto
+      })
+      const textoErrado = await gravar('retirar_decisao', {
+        projeto: 'rein',
+        id: 'd-2',
+        texto: D1.texto
+      })
+      ok(
+        'retirar_decisao: id que não está na lista, ou texto que não é o da decisão desse id, recusa sem nenhum POST (o cartão mostraria uma frase e sairia outra)',
+        idErrado.erro &&
+          idErrado.texto.includes('não está na lista') &&
+          textoErrado.erro &&
+          textoErrado.texto.includes(`que é "${D2.texto}"`) &&
+          feitas(n0).every((c) => c.startsWith('GET ')),
+        j([idErrado.texto, textoErrado.texto, feitas(n0)])
+      )
+      n0 = desde()
+      const retirada = await gravar('retirar_decisao', {
+        projeto: 'rein',
+        id: 'd-2',
+        texto: `  ${D2.texto}  `
+      })
+      ok(
+        'retirar_decisao: confere o texto, manda a retirada pelo id e devolve a decisão que saiu',
+        !retirada.erro &&
+          j(feitas(n0)) ===
+            j(['GET /api/projetos/rein/decisoes', 'POST /api/projetos/rein/decisoes']) &&
+          j(corpoDaUltima()) === j({ acao: 'remover', id: 'd-2' }) &&
+          j(retirada.dados.decisao) === j(D2) &&
+          retirada.dados.total === 2,
+        j([retirada, feitas(n0)])
+      )
+
+      mundo.status = (corpo, id) =>
+        new Response(j({ ok: true, task: { id, status: corpo.para } }), { status: 200 })
+      const recusasDoStatus = [
+        [
+          'status que é da plataforma',
+          { projeto: 'rein', id: 'T3', para: 'executando' },
+          'não é um status que se muda por aqui'
+        ],
+        [
+          'motivo com status que não o aceita',
+          { projeto: 'rein', id: 'T3', para: 'finalizada', motivo: 'acabou' },
+          'motivo: vai só com'
+        ],
+        [
+          'motivo acima do limite',
+          { projeto: 'rein', id: 'T3', para: 'bloqueada', motivo: 'x'.repeat(301) },
+          'passa do limite de 300'
+        ],
+        [
+          'id que não é de task',
+          { projeto: 'rein', id: '../x', para: 'nova' },
+          'id de task inválido'
+        ],
+        ['sem o status novo', { projeto: 'rein', id: 'T3' }, 'falta: para']
+      ]
+      n0 = desde()
+      for (const [caso, args, trecho] of recusasDoStatus) {
+        const r = await gravar('mudar_status_da_task', args)
+        ok(
+          `mudar_status_da_task, ${caso}: recusa sem chamar a web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+      const bloqueou = await gravar('mudar_status_da_task', {
+        projeto: 'rein',
+        id: 'T3',
+        para: 'bloqueada',
+        motivo: '  Falta o acesso ao banco de produção.  '
+      })
+      const finalizou = await gravar('mudar_status_da_task', {
+        projeto: 'rein',
+        id: '22143.1',
+        para: 'finalizada'
+      })
+      ok(
+        'mudar_status_da_task: manda o status (e o motivo, quando cabe) à rota da task e devolve o status que ficou',
+        !bloqueou.erro &&
+          j(feitas(n0)) ===
+            j([
+              'POST /api/projetos/rein/tasks/T3/status',
+              'POST /api/projetos/rein/tasks/22143.1/status'
+            ]) &&
+          j(JSON.parse(web.chamadas.at(-2).init.body)) ===
+            j({ para: 'bloqueada', motivo: 'Falta o acesso ao banco de produção.' }) &&
+          j(corpoDaUltima()) === j({ para: 'finalizada' }) &&
+          bloqueou.dados.statusAgora === 'bloqueada' &&
+          finalizou.dados.statusAgora === 'finalizada' &&
+          !('motivo' in finalizou.dados),
+        j([bloqueou, finalizou, feitas(n0)])
+      )
+      mundo.status = () =>
+        new Response(j({ erro: 'task-inexistente', mensagem: 'Task não encontrada.' }), {
+          status: 404
+        })
+      const semTask = await gravar('mudar_status_da_task', {
+        projeto: 'rein',
+        id: 'T99',
+        para: 'nova'
+      })
+      ok(
+        'mudar_status_da_task: a recusa da plataforma chega com o motivo, e nada é dado como gravado',
+        semTask.erro &&
+          semTask.texto.includes('Task não encontrada') &&
+          semTask.texto.includes('Nada foi gravado'),
+        semTask.texto
+      )
+
+      mundo.azure = () =>
+        new Response(j({ ok: true, cards: 37, atualizadas: ['22068.2'] }), { status: 200 })
+      n0 = desde()
+      const semPorque = await gravar('sincronizar_azure', { projeto: 'rein' })
+      const sincronizou = await gravar('sincronizar_azure', {
+        projeto: 'rein',
+        porque: 'O Jean citou o card 22601 e a consulta ainda não o conhece.'
+      })
+      mundo.azure = () =>
+        new Response(
+          j({
+            erro: 'azure-desconectado',
+            mensagem: 'Conecte o Azure DevOps do projeto antes, em Configuração → Git.'
+          }),
+          { status: 409 }
+        )
+      const desconectado = await gravar('sincronizar_azure', {
+        projeto: 'rein',
+        porque: 'O Jean citou o card 22601 e a consulta ainda não o conhece.'
+      })
+      ok(
+        'sincronizar_azure: pede o porquê, chama a rota e diz quantos cards leu; sem o Azure conectado, o erro traz onde conectar',
+        semPorque.erro &&
+          semPorque.texto.includes('falta: porque') &&
+          !sincronizou.erro &&
+          feitas(n0)[0] === 'POST /api/projetos/rein/tasks-azure/sincronizar' &&
+          sincronizou.dados.cardsLidos === 37 &&
+          j(sincronizou.dados.tasksAntigasAtualizadas) === j(['22068.2']) &&
+          desconectado.erro &&
+          desconectado.texto.includes('Configuração → Git'),
+        j([semPorque.texto, sincronizou, desconectado.texto])
+      )
+    }
 
     const chaveDeAntes = web.chave
     web.chave = null
