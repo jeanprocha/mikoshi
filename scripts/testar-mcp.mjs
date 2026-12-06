@@ -1290,8 +1290,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as catorze que leem e as quinze que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 29 &&
+    'stdio: o arquivo de verdade anuncia as dezesseis que leem e as quinze que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 31 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1311,7 +1311,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
           'retirar_decisao'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 14,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 16,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
@@ -1510,7 +1510,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 29,
+      lista.result.tools.length === 31,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -2573,6 +2573,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
         /^\/api\/atividades\/([a-z0-9-]+)\/(recado|pedir-cancelamento|cancelar|preview\/derrubar)$/.exec(
           caminho
         )
+      const daConfiguracao =
+        /^\/api\/projetos\/rein\/(configuracao|variaveis|tasks-azure|qa)$/.exec(caminho)
+      if (m === 'GET' && daConfiguracao) return mundo.leitura(daConfiguracao[1])
       if (caminho === '/api/projetos/rein/decisoes')
         return mundo.decisoes(m, m === 'POST' ? JSON.parse(init.body) : null)
       const doStatus = /^\/api\/projetos\/rein\/tasks\/([A-Za-z0-9.]+)\/status$/.exec(caminho)
@@ -3804,6 +3807,439 @@ function conversar(arquivo, linhas, ambiente = {}) {
         j([travou.texto, gravouOutroTanto.dados, semConfirmar.texto])
       )
       mundo.ambientes = ambientesDeAntes
+    }
+
+    // O quinto lote (06/12): ler a Configuração do projeto e a ficha de QA. Só leitura, e menos do que a tela mostra.
+    {
+      const REPOSITORIOS = [
+        {
+          url: 'https://usuario:TOKEN-NO-REMOTO@dev.azure.com/reinorg/C7/_git/Ctrle7Api',
+          pasta: '/home/jean/projetos/rein/Ctrle7Api',
+          branchBase: 'homolog',
+          estado: 'pronto',
+          branchAtual: 'homolog',
+          baseDaVerdade: true,
+          protegidos: ['app/config/config.php']
+        },
+        {
+          url: 'https://dev.azure.com/reinorg/C5/_git/Ctrle',
+          pasta: '/home/jean/projetos/rein/Ctrle/',
+          branchBase: 'master',
+          estado: 'pronto',
+          somenteLeitura: true,
+          escritaSoEm: ['api/v1'],
+          mergeDoJean: true
+        },
+        {
+          url: 'https://github.com/x/y',
+          pasta: '/home/jean/projetos/rein/Novo',
+          estado: 'clonando'
+        }
+      ]
+      const CONFIG = {
+        apelido: 'rein',
+        projeto: { apelido: 'rein', pasta: '/home/jean/projetos/rein', nome: 'REIN' },
+        ficha: {
+          caminho: '~/acessos/rein/ACESSOS.md',
+          modificadoEm: Date.UTC(2026, 10, 17, 12),
+          documento: 'TEXTO-LIVRE-DA-FICHA',
+          politica: {
+            tipo: 'trabalho',
+            deploy: 'autonomo',
+            criar: false,
+            conta: 'conta-rein',
+            git: { nivel: 'merge-autonomo' },
+            integracoes: { github: { nivel: 'total' } },
+            regrasAntigas: { x: 'DENTRO-DE-OBJETO' },
+            tokenAntigo: 'TOKEN-NA-POLITICA',
+            nota: 'n'.repeat(201)
+          },
+          erroPolitica: null
+        },
+        segredos: { caminho: '~/acessos/rein/segredos.env', nomes: ['HML_DB_SENHA'] },
+        conta: {
+          nome: 'conta-rein',
+          caminho: '~/acessos/_contas/conta-rein.env',
+          nomes: ['GITHUB_PAT']
+        },
+        git: {
+          gerenciavel: true,
+          conta: 'conta-rein',
+          conectado: true,
+          usuario: 'jeanprocha',
+          azure: { organizacao: 'reinorg', usuario: 'alguem@exemplo.com' },
+          nivel: 'merge-autonomo',
+          identidade: { nome: 'Jean', email: 'commits@exemplo.com' },
+          repositorios: REPOSITORIOS,
+          pastaEhRepositorio: false,
+          niveisDisponiveis: ['branch-da-atividade']
+        },
+        integracoes: {
+          gerenciavel: true,
+          vercel: { conectado: false, usuario: null, nivel: 'nenhum', projetos: [] },
+          railway: {
+            conectado: true,
+            usuario: 'jean-na-railway',
+            nivel: 'leitura',
+            projetos: ['api-c7']
+          }
+        },
+        rede: {
+          tipo: 'openvpn3',
+          perfil: 'ReinVPN',
+          alvos: ['192.168.2.89:22', '192.168.2.90:3306']
+        },
+        onboarding: {
+          aplica: false,
+          projeto: { pasta: 'x', pronta: true },
+          repositorios: [],
+          falta: false,
+          fila: { pedidos: [], onboardingEm: null, bloqueio: null }
+        }
+      }
+      const VARIAVEIS = {
+        caminho: '~/acessos/rein/segredos.env',
+        existe: true,
+        modificadoEm: 1,
+        itens: [
+          {
+            nome: 'HML_DB_HOST',
+            ambiente: 'hml',
+            grupo: 'banco',
+            descricao: 'Banco: host',
+            segredo: false,
+            definida: true,
+            atualizadaEm: 'x',
+            valor: 'db-interno.cliente.local'
+          },
+          {
+            nome: 'HML_DB_SENHA',
+            ambiente: 'hml',
+            grupo: 'banco',
+            descricao: '',
+            segredo: true,
+            definida: true,
+            atualizadaEm: 'x'
+          }
+        ]
+      }
+      const AZURE = {
+        conectado: true,
+        organizacao: 'reinorg',
+        config: { projeto: 'C7', itens: [22068, 22460], responsavel: null },
+        moduloDasTasks: true,
+        ultima: { em: '2026-12-06T01:40:00.000Z', ok: true, cards: 67, atualizadas: [] }
+      }
+      const QA = {
+        caminho: 'docs/.IA/environment/navegador.json',
+        existe: true,
+        modificadoEm: Date.UTC(2026, 10, 20, 9),
+        erro: null,
+        ambientes: ['teste05'],
+        variaveis: ['NAVEGADOR_SUPORTE_SENHA'],
+        ficha: {
+          hosts: ['cdn.rein.net.br/ctrle7', '*.rein.net.br'],
+          ambienteDeTeste: 'teste05',
+          podeCriarDados: true,
+          dadosDeTeste: { criar: ['php artisan c7:semente'], limpar: [] },
+          observacoes: '  Todo teste é logado no usuário Suporte.  ',
+          logins: [
+            {
+              nome: 'suporte',
+              descricao: 'Gestor',
+              url: 'https://usuario:SENHA-NA-URL@cdn.rein.net.br/ctrle7/login',
+              segredos: {
+                url: 'https://valor-em-claro.exemplo/login',
+                usuario: 'NAVEGADOR_SUPORTE_USUARIO',
+                senha: 'NAVEGADOR_SUPORTE_SENHA'
+              },
+              passos: [
+                { acao: 'abrir', url: 'https://cdn.rein.net.br/ctrle7/login' },
+                { acao: 'digitar', alvo: '#senha', texto: 'SENHA-DIGITADA-NO-PASSO' },
+                { acao: 'clicar', alvo: 'Entrar' }
+              ],
+              entrouQuando: { texto: 'Painel' }
+            }
+          ],
+          roteiros: [
+            {
+              nome: 'abrir-os',
+              para: 'Abrir uma OS',
+              passos: [{ acao: 'abrir' }, { acao: 'clicar' }],
+              nota: 'pela lista'
+            }
+          ]
+        }
+      }
+      const de = (corpo, status = 200) => new Response(j(corpo), { status })
+      let leituras = {
+        configuracao: () => de(CONFIG),
+        variaveis: () => de(VARIAVEIS),
+        'tasks-azure': () => de(AZURE),
+        qa: () => de(QA)
+      }
+      mundo.leitura = (qual) => leituras[qual]()
+
+      n0 = desde()
+      const cfg = await gravar('configuracao_do_projeto', { projeto: 'rein' })
+      const d = cfg.dados ?? {}
+      ok(
+        'configuracao_do_projeto: lê a configuração, os nomes das variáveis e os itens do Azure, só com GET',
+        !cfg.erro &&
+          j(feitas(n0)) ===
+            j([
+              'GET /api/projetos/rein/configuracao',
+              'GET /api/projetos/rein/variaveis',
+              'GET /api/projetos/rein/tasks-azure'
+            ]) &&
+          d.nome === 'REIN' &&
+          !('naoDeuParaLer' in d) &&
+          !('onboarding' in d),
+        j([cfg, feitas(n0)])
+      )
+      ok(
+        'configuracao_do_projeto: da política saem só os valores simples (tipo, deploy, criar); objeto desconhecido, texto longo e chave com cara de segredo são citados só pelo nome',
+        j(d.ficha?.regras) === j({ tipo: 'trabalho', deploy: 'autonomo', criar: false }) &&
+          j(d.ficha.outrasChavesDaPolitica) === j(['regrasAntigas', 'tokenAntigo', 'nota']) &&
+          d.ficha.modificadaEm === '2026-11-17T12:00:00.000Z',
+        j(d.ficha)
+      )
+      ok(
+        'configuracao_do_projeto: o git com o nível explicado, e cada repositório com a base, o que é só leitura, onde o merge é do Jean e o que não se lê',
+        d.git?.nivel === 'merge-autonomo' &&
+          d.git.oQueONivelQuerDizer.includes('merge na base') &&
+          j(d.git.github) === j({ conectado: true, usuario: 'jeanprocha' }) &&
+          j(d.git.azure) === j({ organizacao: 'reinorg' }) &&
+          !('fichaEscritaAMao' in d.git) &&
+          j(d.repositorios) ===
+            j([
+              {
+                nome: 'Ctrle7Api',
+                pasta: '/home/jean/projetos/rein/Ctrle7Api',
+                url: 'https://dev.azure.com/reinorg/C7/_git/Ctrle7Api',
+                branchBase: 'homolog',
+                branchAtual: 'homolog',
+                baseDaVerdade: true,
+                naoLerNemCitar: ['app/config/config.php']
+              },
+              {
+                nome: 'Ctrle',
+                pasta: '/home/jean/projetos/rein/Ctrle/',
+                url: 'https://dev.azure.com/reinorg/C5/_git/Ctrle',
+                branchBase: 'master',
+                somenteLeitura: true,
+                mergeDoJean: true,
+                escritaSoEm: ['api/v1']
+              },
+              {
+                nome: 'Novo',
+                pasta: '/home/jean/projetos/rein/Novo',
+                url: 'https://github.com/x/y',
+                estado: 'clonando'
+              }
+            ]),
+        j([d.git, d.repositorios])
+      )
+      ok(
+        'configuracao_do_projeto: a rede sem os endereços, as integrações sem o usuário, o Azure com os itens e a última sincronização',
+        j(d.rede) === j({ vpn: 'openvpn3', perfil: 'ReinVPN', enderecosDoTeste: 2 }) &&
+          j(d.integracoes) ===
+            j({
+              vercel: { conectado: false, nivel: 'nenhum' },
+              railway: { conectado: true, nivel: 'leitura', projetos: ['api-c7'] }
+            }) &&
+          j(d.azure) ===
+            j({
+              conectado: true,
+              organizacao: 'reinorg',
+              projetoNoAzure: 'C7',
+              itensAcompanhados: [22068, 22460],
+              ultimaSincronizacao: { em: '2026-12-06T01:40:00.000Z', deuCerto: true, cards: 67 }
+            }),
+        j([d.rede, d.integracoes, d.azure])
+      )
+      ok(
+        'configuracao_do_projeto: das variáveis saem só o nome e o que as descreve, nunca o valor (nem o das que não são segredo)',
+        d.variaveis?.total === 2 &&
+          j(d.variaveis.itens) ===
+            j([
+              {
+                nome: 'HML_DB_HOST',
+                ambiente: 'hml',
+                grupo: 'banco',
+                descricao: 'Banco: host',
+                segredo: false,
+                definida: true
+              },
+              {
+                nome: 'HML_DB_SENHA',
+                ambiente: 'hml',
+                grupo: 'banco',
+                segredo: true,
+                definida: true
+              }
+            ]),
+        j(d.variaveis)
+      )
+      const NAO_PODE_SAIR = [
+        'TEXTO-LIVRE-DA-FICHA',
+        'TOKEN-NO-REMOTO',
+        'db-interno.cliente.local',
+        '192.168.2.89',
+        '192.168.2.90',
+        'alguem@exemplo.com',
+        'GITHUB_PAT',
+        'conta-rein',
+        'jean-na-railway',
+        'DENTRO-DE-OBJETO',
+        'TOKEN-NA-POLITICA'
+      ]
+      ok(
+        'configuracao_do_projeto: não sai o texto livre da ficha, credencial no endereço do remoto, valor de variável, endereço da rede do cliente, nome da conta nem dos tokens',
+        NAO_PODE_SAIR.every((t) => !cfg.texto.includes(t)),
+        NAO_PODE_SAIR.filter((t) => cfg.texto.includes(t)).join(', ')
+      )
+
+      leituras = {
+        ...leituras,
+        configuracao: () =>
+          de({
+            ...CONFIG,
+            projeto: { apelido: 'rein', pasta: 'x' },
+            ficha: null,
+            git: {
+              ...CONFIG.git,
+              gerenciavel: false,
+              conectado: false,
+              usuario: null,
+              azure: null,
+              nivel: null,
+              identidade: null,
+              repositorios: []
+            },
+            onboarding: {
+              ...CONFIG.onboarding,
+              falta: true,
+              fila: {
+                pedidos: [],
+                onboardingEm: null,
+                bloqueio: 'O onboarding parou numa pergunta.'
+              }
+            }
+          }),
+        variaveis: () => de({ erro: 'sem-chave', mensagem: 'falhou aqui' }, 500),
+        'tasks-azure': () =>
+          de({ erro: 'projeto-inexistente', mensagem: 'Projeto não encontrado.' }, 404)
+      }
+      const semFicha = await gravar('configuracao_do_projeto', { projeto: 'rein' })
+      const s = semFicha.dados ?? {}
+      ok(
+        'configuracao_do_projeto: sem ficha diz que valem as regras padrão; ficha escrita à mão e onboarding pendente são ditos; leitura que falha não derruba o resto e é nomeada',
+        !semFicha.erro &&
+          s.ficha?.tem === false &&
+          s.ficha.oQueIssoQuerDizer.includes('regras padrão') &&
+          s.git.fichaEscritaAMao.includes('escrita à mão') &&
+          j(s.git.github) === j({ conectado: false }) &&
+          j(s.repositorios) === j([]) &&
+          s.onboarding?.falta === true &&
+          s.onboarding.bloqueio === 'O onboarding parou numa pergunta.' &&
+          !('variaveis' in s) &&
+          !('azure' in s) &&
+          s.naoDeuParaLer?.length === 2 &&
+          s.naoDeuParaLer[0].includes('nomes das variáveis') &&
+          s.naoDeuParaLer[1].includes('itens do Azure'),
+        j(semFicha)
+      )
+      leituras = { ...leituras, configuracao: () => de({ erro: 'erro interno' }, 500) }
+      const semConfiguracao = await gravar('configuracao_do_projeto', { projeto: 'rein' })
+      const projetoQueNaoExiste = await gravar('configuracao_do_projeto', { projeto: 'naoexiste' })
+      ok(
+        'configuracao_do_projeto: se a configuração não vem, é erro; projeto que não existe é recusado antes da web',
+        semConfiguracao.erro &&
+          semConfiguracao.texto.includes('não devolveu a configuração') &&
+          projetoQueNaoExiste.erro,
+        j([semConfiguracao.texto, projetoQueNaoExiste.texto])
+      )
+
+      n0 = desde()
+      const qa = await gravar('ficha_de_qa', { projeto: 'rein' })
+      const q = qa.dados ?? {}
+      ok(
+        'ficha_de_qa: os hosts, o ambiente de teste, se pode criar dados e como, as observações e os roteiros',
+        !qa.erro &&
+          j(feitas(n0)) === j(['GET /api/projetos/rein/qa']) &&
+          j(q.hosts) === j(['cdn.rein.net.br/ctrle7', '*.rein.net.br']) &&
+          q.ambienteDeTeste === 'teste05' &&
+          q.podeCriarDados === true &&
+          j(q.dadosDeTeste) === j({ criar: ['php artisan c7:semente'] }) &&
+          q.observacoes === 'Todo teste é logado no usuário Suporte.' &&
+          j(q.roteiros) ===
+            j([{ nome: 'abrir-os', para: 'Abrir uma OS', passos: 2, nota: 'pela lista' }]) &&
+          j(q.ambientesDisponiveis) === j(['teste05']) &&
+          q.modificadaEm === '2026-11-20T09:00:00.000Z',
+        j([qa, feitas(n0)])
+      )
+      ok(
+        'ficha_de_qa: do login saem o nome das variáveis e o nome de cada ação, nunca o que se digita, credencial no endereço nem valor posto onde devia haver um nome',
+        j(q.logins) ===
+          j([
+            {
+              nome: 'suporte',
+              descricao: 'Gestor',
+              url: 'https://cdn.rein.net.br/ctrle7/login',
+              variaveis: { usuario: 'NAVEGADOR_SUPORTE_USUARIO', senha: 'NAVEGADOR_SUPORTE_SENHA' },
+              entrouQuando: { texto: 'Painel' },
+              passos: ['abrir', 'digitar', 'clicar']
+            }
+          ]) &&
+          !qa.texto.includes('SENHA-DIGITADA-NO-PASSO') &&
+          !qa.texto.includes('SENHA-NA-URL') &&
+          !qa.texto.includes('valor-em-claro'),
+        j(q.logins)
+      )
+      leituras = {
+        ...leituras,
+        qa: () =>
+          de({
+            caminho: 'x',
+            existe: false,
+            modificadoEm: null,
+            ficha: null,
+            erro: null,
+            ambientes: [],
+            variaveis: []
+          })
+      }
+      const semQa = await gravar('ficha_de_qa', { projeto: 'rein' })
+      leituras = {
+        ...leituras,
+        qa: () =>
+          de({
+            caminho: 'x',
+            existe: true,
+            modificadoEm: 5,
+            ficha: null,
+            erro: 'O arquivo não abre: JSON inválido.',
+            ambientes: ['teste05'],
+            variaveis: []
+          })
+      }
+      const qaQuebrada = await gravar('ficha_de_qa', { projeto: 'rein' })
+      leituras = { ...leituras, qa: () => de({ erro: 'erro interno' }, 500) }
+      const qaFora = await gravar('ficha_de_qa', { projeto: 'rein' })
+      ok(
+        'ficha_de_qa: projeto sem ficha diz o que isso quer dizer; arquivo que não abre traz o erro; web fora é erro',
+        !semQa.erro &&
+          semQa.dados.existe === false &&
+          semQa.dados.semFicha.includes('não tem ficha de QA') &&
+          !qaQuebrada.erro &&
+          qaQuebrada.dados.existe === true &&
+          qaQuebrada.dados.erro.includes('JSON inválido') &&
+          !('semFicha' in qaQuebrada.dados) &&
+          qaFora.erro &&
+          qaFora.texto.includes('não devolveu a ficha de QA'),
+        j([semQa, qaQuebrada, qaFora.texto])
+      )
     }
 
     const chaveDeAntes = web.chave

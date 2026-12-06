@@ -1,5 +1,5 @@
 // Servidor MCP da Mikoshi: o AMBIENTE e a CONFIGURAÇÃO do projeto pela conversa do Claude Code — a VPN e o banco (05/12/2026), e
-// os cards do Azure e as decisões em vigor (06/12).
+// os cards do Azure, as decisões em vigor e a leitura da Configuração e da ficha de QA (06/12).
 //
 // Decisão do Jean (05/12): "o Claude Code precisa conseguir fazer tudo o que a Mikoshi permite dentro de cada projeto". A VPN e o
 // banco só existiam na web (o botão da atividade e a gaveta Banco). Aqui nada é feito por conta própria: cada ferramenta chama a
@@ -23,6 +23,9 @@
 //     verdade, sem cartão. Antes de toda prévia a ferramenta lê quais tabelas da base não são InnoDB e recusa a instrução que cita
 //     alguma. Não vê o que um gatilho ou uma visão alcançam por trás: protege do engano comum, não de tudo.
 //   - A resposta é cortada para caber na conversa: o cliente descarta resposta grande demais sem dizer o porquê.
+//   - A LEITURA DA CONFIGURAÇÃO (06/12) devolve menos do que a tela mostra, de propósito: nenhum valor de variável (nem o das que não
+//     são segredo: host, usuário), nenhum endereço da rede do cliente, nem o texto livre da ficha de acessos, nem o que se digita
+//     nos passos de um login da ficha de QA. A tela mostra isso a quem está olhando; a conversa guarda tudo o que recebe.
 
 import { atividadesVivas, exigirProjeto } from './mcp-leitura.mjs'
 import { criarChamadaAWeb } from './mcp-web.mjs'
@@ -52,9 +55,40 @@ const semWhere = (q) => /^(?:UPDATE|DELETE)\b/i.test(q) && !/\bWHERE\b/i.test(q)
 const SQL_TABELAS_SEM_TRANSACAO =
   "SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE <> 'VIEW' AND (ENGINE IS NULL OR ENGINE <> 'InnoDB')"
 
+// A leitura da Configuração (06/12). Uma regra da política maior que isto não é um valor simples: fica de fora.
+const LIMITE_DE_REGRA = 200
+const MAX_VARIAVEIS_NA_LISTA = 200
+// O que cada nível de git quer dizer, nas palavras da tela (mikoshi-web/web/src/ConfigGit.tsx).
+const NIVEIS_DE_GIT = {
+  'so-local': 'Commit na branch da atividade, sem push.',
+  'branch-da-atividade': 'Push só da branch da atividade. PR e merge são do Jean.',
+  'abre-pr': 'Publica a branch e abre o pull request. O merge é do Jean.',
+  'merge-autonomo':
+    'Abre o PR e faz o merge na base depois da revisão. Onde o merge publica sozinho, isto é deploy autônomo.'
+}
+
 const ehTexto = (v) => typeof v === 'string'
 const soOQueTem = (o) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null))
+const cortado = (t, max) => (t.length > max ? `${t.slice(0, max)}…` : t)
+/** Um instante que a web manda em milissegundos, como data ISO (ou nada, se não for um número). */
+const quando = (ms) =>
+  typeof ms === 'number' && Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+// O endereço de um remoto ou de uma tela pode vir com usuário e senha embutidos (https://usuario:token@host): nunca saem.
+const semCredencialNaUrl = (u) =>
+  ehTexto(u) && u ? u.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@\s]*@/i, '$1') : undefined
+const nomeDaPasta = (p) => (ehTexto(p) ? p.replace(/\/+$/, '').split('/').pop() : undefined)
+// Ficha escrita à mão pode ter qualquer coisa. Uma chave da política com cara de segredo não tem o valor repassado (só o nome),
+// e onde a ficha de QA devia NOMEAR uma variável só passa o que tem forma de nome de variável.
+const PARECE_SEGREDO_RE = /senha|token|secret|segredo|password|chave|key|pat$/i
+const NOME_DE_VARIAVEL_RE = /^[A-Z][A-Z0-9_]*$/
+const soNomesDeVariavel = (s) => {
+  if (!s || typeof s !== 'object') return undefined
+  const nomes = Object.fromEntries(
+    Object.entries(s).filter(([, v]) => ehTexto(v) && NOME_DE_VARIAVEL_RE.test(v))
+  )
+  return Object.keys(nomes).length ? nomes : undefined
+}
 
 /** A instrução de escrita como a web a normaliza: a prévia e o gravar têm de mandar a MESMA. Lança se não for uma escrita. */
 function exigirEscrita(sql, ferramenta) {
@@ -903,6 +937,270 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           autor: 'jean',
           oQueAconteceAgora: 'Deixa de valer para as próximas atividades do projeto.'
         }
+      }
+    },
+    {
+      name: 'configuracao_do_projeto',
+      description:
+        'A Configuração de um projeto na Mikoshi, só para ler: as regras da ficha de acessos (tipo do projeto, deploy), o git (nível, identidade dos commits), os repositórios (branch base, o que é só leitura, os arquivos que não se leem, onde o merge é do Jean), a VPN, as integrações (Vercel, Railway), os itens do Azure acompanhados e os NOMES das variáveis de ambiente. Nenhum valor de variável e nenhum token saem daqui. Use antes de escrever um pedido de atividade, para citar o repositório e a branch base certos e não propor o que a ficha proíbe, e para responder "qual é a base do X?" ou "isso pode mergear sozinho?". Mudar a Configuração ainda é na web da Mikoshi.',
+      inputSchema: {
+        type: 'object',
+        properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
+        required: ['projeto'],
+        additionalProperties: false
+      },
+      async executar({ projeto } = {}) {
+        exigirProjeto(casa, projeto)
+        const ler = (caminho, oQue) =>
+          chamarAWeb(`/api/projetos/${projeto}/${caminho}`, null, {
+            metodo: 'GET',
+            oQue,
+            comoConferir: 'tente de novo em instantes'
+          })
+        const cfg = await ler('configuracao', 'ler a configuração do projeto')
+        const c = cfg.corpo
+        if (!cfg.respondeu || !c || typeof c !== 'object' || !c.git)
+          throw new Error(
+            `A plataforma não devolveu a configuração de ${projeto}: ${cfg.mensagem ?? 'resposta sem o que se esperava'}`
+          )
+        // Estas duas a web só entrega com a chave. Se uma falhar, o resto da configuração ainda serve: a resposta diz qual faltou.
+        const faltou = []
+        const lerOuFaltar = async (caminho, oQue) => {
+          try {
+            const r = await ler(caminho, oQue)
+            if (r.respondeu && r.corpo && typeof r.corpo === 'object') return r.corpo
+            faltou.push(`${oQue}: ${r.mensagem ?? 'sem resposta'}`)
+          } catch (e) {
+            faltou.push(`${oQue}: ${e.message}`)
+          }
+          return null
+        }
+        const [variaveis, azure] = await Promise.all([
+          lerOuFaltar('variaveis', 'ler os nomes das variáveis'),
+          lerOuFaltar('tasks-azure', 'ler os itens do Azure')
+        ])
+
+        const politica =
+          c.ficha?.politica && typeof c.ficha.politica === 'object' ? c.ficha.politica : null
+        // Da política saem só os valores simples (tipo, deploy, criar…): o git e as integrações vêm arrumados abaixo, e o que
+        // for objeto desconhecido de uma ficha escrita à mão é só citado pelo nome.
+        const regras = politica
+          ? Object.fromEntries(
+              Object.entries(politica).filter(
+                ([k, v]) =>
+                  k !== 'conta' &&
+                  !PARECE_SEGREDO_RE.test(k) &&
+                  (typeof v === 'boolean' ||
+                    typeof v === 'number' ||
+                    (ehTexto(v) && v.length <= LIMITE_DE_REGRA))
+              )
+            )
+          : undefined
+        const outras = politica
+          ? Object.keys(politica).filter(
+              (k) => !(k in regras) && !['conta', 'git', 'integracoes'].includes(k)
+            )
+          : []
+        const integracao = (i) =>
+          i
+            ? soOQueTem({
+                conectado: i.conectado === true,
+                nivel: i.nivel,
+                projetos: Array.isArray(i.projetos) && i.projetos.length ? i.projetos : undefined
+              })
+            : undefined
+        const itensDeVariavel = Array.isArray(variaveis?.itens) ? variaveis.itens : []
+        return soOQueTem({
+          projeto,
+          nome: c.projeto?.nome,
+          ficha: c.ficha
+            ? soOQueTem({
+                tem: true,
+                regras,
+                outrasChavesDaPolitica: outras.length ? outras : undefined,
+                erro: c.ficha.erroPolitica,
+                modificadaEm: quando(c.ficha.modificadoEm)
+              })
+            : {
+                tem: false,
+                oQueIssoQuerDizer:
+                  'Sem ficha de acessos: valem as regras padrão (push só da branch da atividade; merge e deploy são do Jean).'
+              },
+          git: soOQueTem({
+            github: soOQueTem({
+              conectado: c.git.conectado === true,
+              usuario: c.git.usuario
+            }),
+            azure: c.git.azure ? { organizacao: c.git.azure.organizacao } : undefined,
+            nivel: c.git.nivel,
+            oQueONivelQuerDizer: NIVEIS_DE_GIT[c.git.nivel],
+            identidadeDosCommits: c.git.identidade,
+            fichaEscritaAMao:
+              c.git.gerenciavel === false
+                ? 'A ficha deste projeto foi escrita à mão: a web não muda git, repositórios nem integrações dele.'
+                : undefined
+          }),
+          repositorios: (Array.isArray(c.git.repositorios) ? c.git.repositorios : []).map((r) =>
+            soOQueTem({
+              nome: nomeDaPasta(r.pasta),
+              pasta: r.pasta,
+              url: semCredencialNaUrl(r.url),
+              branchBase: r.branchBase,
+              branchAtual: r.branchAtual,
+              estado: r.estado === 'pronto' ? undefined : r.estado,
+              somenteLeitura: r.somenteLeitura === true ? true : undefined,
+              mergeDoJean: r.mergeDoJean === true ? true : undefined,
+              baseDaVerdade: r.baseDaVerdade === true ? true : undefined,
+              escritaSoEm:
+                Array.isArray(r.escritaSoEm) && r.escritaSoEm.length ? r.escritaSoEm : undefined,
+              naoLerNemCitar:
+                Array.isArray(r.protegidos) && r.protegidos.length ? r.protegidos : undefined
+            })
+          ),
+          // Os endereços que o teste de rede confere são da rede do cliente: aqui vai só quantos são, como o host do banco.
+          rede: soOQueTem({
+            vpn: c.rede?.tipo ?? 'nenhuma',
+            perfil: c.rede?.perfil,
+            enderecosDoTeste: Array.isArray(c.rede?.alvos) ? c.rede.alvos.length : undefined
+          }),
+          integracoes: soOQueTem({
+            vercel: integracao(c.integracoes?.vercel),
+            railway: integracao(c.integracoes?.railway)
+          }),
+          azure: azure
+            ? soOQueTem({
+                conectado: azure.conectado === true,
+                organizacao: azure.organizacao,
+                projetoNoAzure: azure.config?.projeto,
+                itensAcompanhados: azure.config?.itens,
+                responsavel: azure.config?.responsavel,
+                ultimaSincronizacao: azure.ultima
+                  ? soOQueTem({
+                      em: azure.ultima.em,
+                      deuCerto: azure.ultima.ok === true,
+                      cards: azure.ultima.cards,
+                      mensagem: azure.ultima.mensagem
+                    })
+                  : undefined
+              })
+            : undefined,
+          variaveis: variaveis
+            ? soOQueTem({
+                total: itensDeVariavel.length,
+                soOsNomes:
+                  'O valor de nenhuma variável sai pela conversa, nem o das que não são segredo.',
+                itens: itensDeVariavel.slice(0, MAX_VARIAVEIS_NA_LISTA).map((v) =>
+                  soOQueTem({
+                    nome: v.nome,
+                    ambiente: v.ambiente,
+                    grupo: v.grupo,
+                    descricao: v.descricao || undefined,
+                    segredo: v.segredo === true,
+                    definida: v.definida === true
+                  })
+                ),
+                cortado:
+                  itensDeVariavel.length > MAX_VARIAVEIS_NA_LISTA
+                    ? `vieram as ${MAX_VARIAVEIS_NA_LISTA} primeiras`
+                    : undefined
+              })
+            : undefined,
+          onboarding:
+            c.onboarding?.falta === true
+              ? soOQueTem({
+                  falta: true,
+                  oQueIssoQuerDizer:
+                    'Falta a documentação (.IA) de algum repositório: o próximo pedido começa pelo onboarding.',
+                  bloqueio: c.onboarding.fila?.bloqueio
+                })
+              : undefined,
+          naoDeuParaLer: faltou.length ? faltou : undefined
+        })
+      }
+    },
+    {
+      name: 'ficha_de_qa',
+      description:
+        'A ficha de QA de um projeto, só para ler: os hosts em que a prova de tela e de API pode rodar, os logins declarados (pelo NOME das variáveis, nunca o valor), o ambiente de teste, se a QA pode criar dados e como, os roteiros de tela e as observações. É o que a QA e a Arquiteta leem para provar um critério. Use para saber se um pedido tem como ser provado na tela ("a QA consegue logar aí?", "em que ambiente ela testa?") antes de escrevê-lo. Os passos de um login vêm só pelo nome da ação, sem o que é digitado. Mudar a ficha ainda é na web da Mikoshi.',
+      inputSchema: {
+        type: 'object',
+        properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
+        required: ['projeto'],
+        additionalProperties: false
+      },
+      async executar({ projeto } = {}) {
+        exigirProjeto(casa, projeto)
+        const r = await chamarAWeb(`/api/projetos/${projeto}/qa`, null, {
+          metodo: 'GET',
+          oQue: 'ler a ficha de QA',
+          comoConferir: 'tente de novo em instantes'
+        })
+        const q = r.corpo
+        if (!r.respondeu || !q || typeof q !== 'object')
+          throw new Error(
+            `A plataforma não devolveu a ficha de QA de ${projeto}: ${r.mensagem ?? 'resposta sem o que se esperava'}`
+          )
+        const ambientesDisponiveis =
+          Array.isArray(q.ambientes) && q.ambientes.length ? q.ambientes : undefined
+        const f = q.ficha
+        if (!f || typeof f !== 'object')
+          return soOQueTem({
+            projeto,
+            existe: q.existe === true,
+            erro: q.erro,
+            semFicha: q.existe
+              ? undefined
+              : 'Este projeto não tem ficha de QA: a prova de tela e de API fica sem host liberado. Ela se preenche na web da Mikoshi (Configuração → QA).',
+            ambientesDisponiveis
+          })
+        const linhas = (l) =>
+          Array.isArray(l) && l.length
+            ? l.filter(ehTexto).map((t) => cortado(t, LIMITE_DE_REGRA * 2))
+            : undefined
+        // O passo de um login pode trazer texto digitado: daqui sai só o nome de cada ação, na ordem.
+        const acoes = (passos) =>
+          Array.isArray(passos) ? passos.map((p) => (ehTexto(p?.acao) ? p.acao : '?')) : []
+        return soOQueTem({
+          projeto,
+          existe: true,
+          modificadaEm: quando(q.modificadoEm),
+          hosts: Array.isArray(f.hosts) ? f.hosts : [],
+          ambienteDeTeste: f.ambienteDeTeste,
+          podeCriarDados: typeof f.podeCriarDados === 'boolean' ? f.podeCriarDados : undefined,
+          dadosDeTeste: f.dadosDeTeste
+            ? soOQueTem({
+                criar: linhas(f.dadosDeTeste.criar),
+                limpar: linhas(f.dadosDeTeste.limpar)
+              })
+            : undefined,
+          observacoes:
+            ehTexto(f.observacoes) && f.observacoes.trim()
+              ? cortado(f.observacoes.trim(), 2000)
+              : undefined,
+          logins: (Array.isArray(f.logins) ? f.logins : []).map((l) =>
+            soOQueTem({
+              nome: l.nome,
+              descricao: l.descricao,
+              url: semCredencialNaUrl(l.url),
+              variaveis: soNomesDeVariavel(l.segredos),
+              entrouQuando: l.entrouQuando,
+              passos: acoes(l.passos),
+              hosts: Array.isArray(l.hosts) && l.hosts.length ? l.hosts : undefined
+            })
+          ),
+          roteiros:
+            Array.isArray(f.roteiros) && f.roteiros.length
+              ? f.roteiros.map((t) =>
+                  soOQueTem({
+                    nome: t.nome,
+                    para: t.para,
+                    passos: Array.isArray(t.passos) ? t.passos.length : 0,
+                    nota: t.nota
+                  })
+                )
+              : undefined,
+          ambientesDisponiveis
+        })
       }
     }
   ]
