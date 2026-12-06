@@ -1,0 +1,44 @@
+# O servidor de controle remoto do Claude Code na pasta que contém TODOS os projetos (`~/projetos`): um ambiente só no
+# seletor do aplicativo, e o Jean diz na conversa em qual projeto vai trabalhar (pedido dele, 06/12/2026). Existe ao
+# lado das unidades por projeto (`claude-remoto@.service`), que seguem valendo para quem quer a sessão já na pasta.
+#
+# Por que a pasta-pai: o controle remoto atende UMA pasta por servidor e não deixa escolher a pasta ao criar a sessão;
+# também não dá nome próprio ao ambiente (no seletor fica a máquina com `projetos` embaixo; `--name` nomeia a sessão).
+# As ferramentas da Mikoshi chegam pelo registro de usuário da VPS (`claude mcp add --scope user mikoshi -- node
+# /home/jean/mikoshi-ponte/mcp-da-mikoshi.mjs`) e recebem o projeto pelo nome.
+#
+# O que a sessão daqui NÃO ganha sozinha: o `CLAUDE.md` de cada projeto só carrega quando ela lê arquivo da pasta
+# dele, e a memória é a da pasta-pai, não a do projeto. Quem resolve é o `~/projetos/CLAUDE.md` (só na VPS): manda
+# achar o apelido, ler o `CLAUDE.md` e o índice de memória do projeto, e guardar a nota de um projeto na memória dele.
+#
+# Este arquivo é a referência; o implantador da ponte NÃO o copia. Instalar, na VPS:
+#   cp ponte/claude-remoto-vps.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user enable --now claude-remoto-vps.service
+# Antes da primeira vez o dono aceita, num terminal de verdade, a confiança da pasta: cd ~/projetos && claude
+# ("Enable Remote Control?" é uma resposta só por máquina, e já foi dada.)
+[Unit]
+Description=Claude Code — controle remoto na pasta que contém todos os projetos (um ambiente só; o projeto é dito na conversa)
+After=network-online.target
+
+[Service]
+Type=simple
+# A pasta-pai dos projetos: o controle remoto atende UMA pasta por servidor e não deixa escolher a pasta ao criar a
+# sessão. Daqui a sessão alcança todos, e as ferramentas da Mikoshi (registro de usuário) recebem o projeto pelo nome.
+WorkingDirectory=/home/jean/projetos
+# Pelo bash de login: as sessões que nascem daqui precisam do mesmo PATH de um terminal (node, git, php, docker).
+# `--permission-mode auto`: sem ele, a sessão aberta pelo aplicativo do computador começa em Manual (a do celular
+# já começa em Auto), e quase todo comando de leitura do modelo vira cartão. Em Auto, as ferramentas da Mikoshi
+# que gravam continuam pedindo cartão a cada chamada (a marca delas vale em qualquer modo).
+ExecStart=/bin/bash -lc 'exec claude remote-control --permission-mode auto --name "VPS"'
+# A tela de estado é redesenhada a cada segundo e, sem terminal, vira umas 430 linhas por minuto no diário,
+# o que empurraria para fora o registro da Mikoshi. Os erros saem pelo stderr (medido com o 409), e esse fica.
+StandardOutput=null
+StandardError=journal
+# Sem a confiança da pasta aceita o comando sai com erro na hora; o intervalo evita um laço apertado.
+Restart=on-failure
+RestartSec=30
+KillSignal=SIGINT
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
