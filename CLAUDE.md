@@ -31,7 +31,7 @@ A plataforma que conduz atividades de desenvolvimento com agentes (a Arquiteta e
 - Script mandado do PowerShell para a VPS leva BOM e pode imprimir segredo no erro. Nunca atribua segredo numa linha solta; leia `~/acessos` com `set -a; . arquivo; set +a` dentro de subshell.
 - `ssh mikoshi 'tmux ls'` devolve 1 sem sessão e derruba um `&&`; não encadeie a implantação atrás dele.
 - `ponte/conversa.mjs`, `conversa.bundle.mjs`, `conversa.sh` e `mesa.bundle.mjs` (a persona) e `persona.md`/`LEIA-ME-MESA.md` ficam fora do implantador: têm instalador próprio ou são vivos da VPS.
-- Algumas suítes de `scripts/` não têm entrada no `package.json` e nunca rodam (`testar-lote-0711*.mjs`, `testar-lote-0811.mjs`, `testar-modelo.mjs`, `testar-preview-arvore.mjs`, `testar-valores-do-teste.mjs`, `testar-abertura-na-branch-padrao.mjs`).
+- Algumas suítes de `scripts/` não têm entrada no `package.json` e nunca rodam (`testar-lote-0711*.mjs`, `testar-lote-0811.mjs`, `testar-modelo.mjs`, `testar-preview-arvore.mjs`, `testar-valores-do-teste.mjs`).
 - `ponte/metodologia.md` tem contrato v1 da Arquiteta ainda no arquivo (texto morto, o regex não captura); confira antes de editar ali.
 
 ## Onde está o conhecimento
