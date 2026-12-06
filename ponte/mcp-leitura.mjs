@@ -203,6 +203,21 @@ function atividadesDoProjeto(casa, apelido, raizes) {
   return lista
 }
 
+/** As atividades correndo agora, de um projeto ou de todos: quem mexe na VPN precisa saber quem depende dela (mcp-ambiente.mjs). */
+export function atividadesVivas(casa, apelido) {
+  const projetos = apelido ? [apelido] : listarProjetos(casa).map((p) => p.apelido)
+  return projetos.flatMap((projeto) =>
+    atividadesDoProjeto(casa, projeto, ['atividades'])
+      .filter((x) => situacaoDe(x.a, x.raiz) === 'viva')
+      .map((x) => ({
+        projeto,
+        atividade: x.slug,
+        estado: x.a.estado,
+        titulo: umaLinha(x.a.titulo, 160)
+      }))
+  )
+}
+
 function resumoDaAtividade({ a, slug, raiz }) {
   return soOQueTem({
     atividade: slug,

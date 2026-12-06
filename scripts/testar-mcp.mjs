@@ -27,6 +27,7 @@ const ARQUIVO_DO_SERVIDOR = resolve('ponte/mcp-da-mikoshi.mjs')
 const M = await import(pathToFileURL(ARQUIVO_DO_SERVIDOR).href)
 const L = await import(pathToFileURL(resolve('ponte/mcp-leitura.mjs')).href)
 const E = await import(pathToFileURL(resolve('ponte/mcp-escrita.mjs')).href)
+const A = await import(pathToFileURL(resolve('ponte/mcp-ambiente.mjs')).href)
 const { pastaDaMemoria } = await import(pathToFileURL(resolve('ponte/memoria-do-projeto.mjs')).href)
 const T = await import(pathToFileURL(resolve('ponte/tasks.mjs')).href)
 
@@ -1289,22 +1290,24 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as oito de leitura e as cinco que gravam, cada uma com a marca certa',
-    anunciadas.length === 13 &&
+    'stdio: o arquivo de verdade anuncia as doze que leem e as sete que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 19 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
           'responder_cartao',
           'responder_po',
           'comentar_task',
-          'registrar_task'
+          'registrar_task',
+          'ligar_vpn',
+          'desligar_vpn'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 8,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 12,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as cinco que gravam saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as sete que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1315,8 +1318,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'responder_cartao',
         'responder_po',
         'comentar_task',
-        'registrar_task'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 5,
+        'registrar_task',
+        'ligar_vpn',
+        'desligar_vpn'
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 7,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1346,10 +1351,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
     ])
   )
   ok(
-    'stdio: iniciar_atividade e responder_cartao saem com o nome de exibição (o botão do Jean); as outras, sem título',
-    anunciadas.find((t) => t.name === 'iniciar_atividade')?.title === 'Iniciar atividade' &&
-      anunciadas.find((t) => t.name === 'responder_cartao')?.title === 'Responder cartão' &&
-      anunciadas.filter((t) => 'title' in t).length === 2,
+    'stdio: as que o Jean aciona pelo cartão saem com o nome de exibição (o botão dele); as outras, sem título',
+    j(anunciadas.filter((t) => 'title' in t).map((t) => [t.name, t.title])) ===
+      j([
+        ['iniciar_atividade', 'Iniciar atividade'],
+        ['responder_cartao', 'Responder cartão'],
+        ['ligar_vpn', 'Ligar VPN'],
+        ['desligar_vpn', 'Desligar VPN']
+      ]),
     j(anunciadas.map((t) => [t.name, t.title]))
   )
 
@@ -1411,7 +1420,15 @@ function conversar(arquivo, linhas, ambiente = {}) {
     chaveDaConversa: () => web.chave
   }
   const completo = M.criarServidor(
-    [...L.ferramentasDeLeitura({ casa }), ...E.ferramentasDeEscrita({ casa, ...depsDaWeb })],
+    [
+      ...L.ferramentasDeLeitura({ casa }),
+      ...E.ferramentasDeEscrita({ casa, ...depsDaWeb }),
+      ...A.ferramentasDoAmbiente({
+        casa,
+        fetchFn: depsDaWeb.fetchFn,
+        chaveDaConversa: depsDaWeb.chaveDaConversa
+      })
+    ],
     {
       instrucoes: `${L.INSTRUCOES_DO_SERVIDOR}\n${E.INSTRUCOES_DA_ESCRITA}`
     }
@@ -1451,12 +1468,14 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'responder_cartao',
         'responder_po',
         'comentar_task',
-        'registrar_task'
+        'registrar_task',
+        'ligar_vpn',
+        'desligar_vpn'
       ]) &&
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 13,
+      lista.result.tools.length === 19,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1472,8 +1491,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(lista.result.tools.map((t) => [t.name, t._meta]))
   )
   ok(
-    'a descrição de quem grava começa dizendo que GRAVA',
-    quemGrava.every((t) => t.description.startsWith('GRAVA')),
+    'a descrição de quem pede o cartão começa, em maiúsculas, pelo que ela faz: GRAVA, LIGA ou DESLIGA',
+    quemGrava.every((t) => /^(GRAVA|LIGA|DESLIGA) /.test(t.description)) &&
+      quemGrava
+        .filter((t) => !t.description.startsWith('GRAVA'))
+        .map((t) => t.name)
+        .join() === 'ligar_vpn,desligar_vpn',
     j(quemGrava.map((t) => t.description.slice(0, 30)))
   )
 
@@ -2423,6 +2446,536 @@ function conversar(arquivo, linhas, ambiente = {}) {
   }
   writeFileSync(arquivoDoCartao, j(CARTAO))
   web.responder = respostaDaWeb
+
+  // 05/12 (decisão do Jean: a conversa faz tudo o que a Mikoshi permite no projeto): a VPN e o banco, pelas rotas que a web já tem.
+  {
+    const respostaDeAntes = web.responder
+    const ESTADO = {
+      tipo: 'openvpn3',
+      nome: 'ReinVPN',
+      ligada: false,
+      nossa: false,
+      caiEm: null,
+      erro: null,
+      desligadaPorInatividadeEm: null
+    }
+    const mundo = {
+      vpn: { ...ESTADO },
+      tipoDaVpn: 'openvpn3',
+      ambientes: [
+        {
+          prefixo: 'HML_',
+          ambiente: 'homologacao',
+          tipo: 'mariadb',
+          host: '10.9.8.7',
+          base: 'c7hml',
+          usuario: 'usuario_app',
+          pronto: true,
+          motivo: null,
+          escrita: true
+        },
+        {
+          prefixo: 'PRD_',
+          ambiente: 'producao',
+          tipo: 'mariadb',
+          host: '10.9.8.9',
+          base: 'c7',
+          usuario: 'usuario_app',
+          pronto: false,
+          motivo: 'falta PRD_DB_PASS',
+          escrita: false
+        }
+      ],
+      tabelas: [
+        {
+          nome: 'os',
+          tipo: 'tabela',
+          colunas: [
+            { nome: 'id', tipo: 'int(11)', nula: false, chave: 'PRI' },
+            { nome: 'obs', tipo: 'text', nula: true, chave: null }
+          ]
+        },
+        {
+          nome: 'os_itens',
+          tipo: 'tabela',
+          colunas: [{ nome: 'id', tipo: 'int(11)', nula: false, chave: 'PRI' }]
+        },
+        {
+          nome: 'v_os_abertas',
+          tipo: 'visao',
+          colunas: [{ nome: 'id', tipo: 'int(11)', nula: false, chave: null }]
+        }
+      ],
+      consulta: () =>
+        new Response(
+          j({
+            ok: true,
+            resultado: {
+              colunas: ['id'],
+              linhas: [['1']],
+              cortado: false,
+              max: 500,
+              celulasCortadas: 0,
+              ms: 12,
+              alvo: 'homologacao · c7hml',
+              rede: []
+            }
+          }),
+          { status: 200 }
+        )
+    }
+    web.responder = (url, init) => {
+      const caminho = new URL(url).pathname
+      const m = init.method
+      if (m === 'GET' && caminho === '/api/projetos/rein/vpn')
+        return new Response(j(mundo.vpn), { status: 200 })
+      if (m === 'POST' && caminho === '/api/projetos/rein/vpn/ligar') {
+        if (mundo.vpnNaoSobe)
+          return new Response(
+            j({ erro: 'vpn', mensagem: 'A VPN não subiu: sem resposta do servidor' }),
+            { status: 503 }
+          )
+        mundo.vpn = { ...ESTADO, ligada: true, nossa: true, caiEm: '2026-12-05T12:10:00.000Z' }
+        return new Response(j(mundo.vpn), { status: 200 })
+      }
+      if (m === 'POST' && caminho === '/api/projetos/rein/vpn/desligar') {
+        mundo.vpn = { ...ESTADO }
+        return new Response(j(mundo.vpn), { status: 200 })
+      }
+      if (m === 'GET' && caminho === '/api/projetos/rein/console-banco')
+        return new Response(j({ ok: true, ambientes: mundo.ambientes, vpn: mundo.tipoDaVpn }), {
+          status: 200
+        })
+      if (m === 'POST' && caminho === '/api/projetos/rein/console-banco/esquema')
+        return new Response(j({ ok: true, tabelas: mundo.tabelas, rede: [] }), { status: 200 })
+      if (m === 'POST' && caminho === '/api/projetos/rein/console-banco/consulta')
+        return mundo.consulta(JSON.parse(init.body))
+      return new Response(
+        j({ erro: 'nao-encontrado', mensagem: `rota de teste desconhecida: ${m} ${caminho}` }),
+        { status: 404 }
+      )
+    }
+    const desde = () => web.chamadas.length
+    const feitas = (n) =>
+      web.chamadas.slice(n).map((c) => `${c.init.method} ${new URL(c.url).pathname}`)
+    const PARA_QUE = 'O Jean pediu para conferir no banco de homologação o cadastro da OS 1034.'
+
+    let n0 = desde()
+    const v0 = await gravar('estado_da_vpn', { projeto: 'rein' })
+    ok(
+      'estado_da_vpn: lê o estado pela web, com a chave e sem corpo, e diz se o projeto usa VPN e se ela está ligada',
+      !v0.erro &&
+        j(feitas(n0)) === j(['GET /api/projetos/rein/vpn']) &&
+        web.chamadas.at(-1).init.headers['x-mikoshi-chave'] === CHAVE_DA_CONVERSA &&
+        !('body' in web.chamadas.at(-1).init) &&
+        v0.dados.temVpn === true &&
+        v0.dados.ligada === false &&
+        v0.dados.nome === 'ReinVPN',
+      j([v0, feitas(n0)])
+    )
+    mundo.vpn = { ...ESTADO, tipo: 'nenhuma', nome: null }
+    const semVpn = await gravar('estado_da_vpn', { projeto: 'rein' })
+    ok(
+      'estado_da_vpn: projeto sem VPN diz que não usa, sem inventar estado',
+      semVpn.dados?.temVpn === false && !('ligada' in semVpn.dados),
+      j(semVpn)
+    )
+    mundo.vpn = { ...ESTADO }
+
+    const recusasDaVpn = [
+      ['ligar_vpn', 'sem o porquê', { projeto: 'rein' }, 'falta: porque'],
+      [
+        'ligar_vpn',
+        'porquê que não diz nada',
+        { projeto: 'rein', porque: 'liga aí' },
+        'porque: diga em 1 a 3 frases'
+      ],
+      [
+        'ligar_vpn',
+        'projeto que não existe',
+        { projeto: 'naoexiste', porque: PARA_QUE },
+        'projeto desconhecido'
+      ],
+      ['desligar_vpn', 'sem o porquê', { projeto: 'rein' }, 'falta: porque']
+    ]
+    n0 = desde()
+    for (const [nome, caso, args, trecho] of recusasDaVpn) {
+      const r = await gravar(nome, args)
+      ok(
+        `${nome}, ${caso}: recusa sem chamar a web`,
+        r.erro && r.texto.includes(trecho) && desde() === n0,
+        r.texto
+      )
+    }
+    const ligou = await gravar('ligar_vpn', { projeto: 'rein', porque: PARA_QUE })
+    ok(
+      'ligar_vpn: chama a rota de ligar e devolve o estado novo, com quando ela cai',
+      !ligou.erro &&
+        j(feitas(n0)) === j(['POST /api/projetos/rein/vpn/ligar']) &&
+        ligou.dados.ligada === true &&
+        ligou.dados.caiEm === '2026-12-05T12:10:00.000Z' &&
+        ligou.dados.deQuem.startsWith('da plataforma'),
+      j([ligou, feitas(n0)])
+    )
+    mundo.vpnNaoSobe = true
+    const naoSubiu = await gravar('ligar_vpn', { projeto: 'rein', porque: PARA_QUE })
+    ok(
+      'ligar_vpn: quando a VPN não sobe, o erro traz o motivo que a web deu',
+      naoSubiu.erro &&
+        naoSubiu.texto.includes('não foi ligada') &&
+        naoSubiu.texto.includes('sem resposta do servidor'),
+      naoSubiu.texto
+    )
+    mundo.vpnNaoSobe = false
+
+    n0 = desde()
+    const comViva = await gravar('desligar_vpn', {
+      projeto: 'rein',
+      porque: 'O Jean terminou as consultas e pediu para desligar a VPN.'
+    })
+    ok(
+      'desligar_vpn com atividade correndo no projeto: recusa dizendo qual, sem chamar a web',
+      comViva.erro &&
+        comViva.texto.includes(VIVA) &&
+        comViva.texto.includes('mesmoComAtividadeViva') &&
+        desde() === n0,
+      comViva.texto
+    )
+    const desligou = await gravar('desligar_vpn', {
+      projeto: 'rein',
+      porque: 'O Jean mandou desligar mesmo com a atividade correndo.',
+      mesmoComAtividadeViva: true
+    })
+    ok(
+      'desligar_vpn com o ok explícito do Jean: chama a rota de desligar e devolve a VPN fora',
+      !desligou.erro &&
+        j(feitas(n0)) === j(['POST /api/projetos/rein/vpn/desligar']) &&
+        desligou.dados.ligada === false,
+      j([desligou, feitas(n0)])
+    )
+
+    n0 = desde()
+    const amb = await gravar('ambientes_do_banco', { projeto: 'rein' })
+    ok(
+      'ambientes_do_banco: os ambientes com o que falta em cada um, e nada de host ou usuário',
+      !amb.erro &&
+        j(feitas(n0)) === j(['GET /api/projetos/rein/console-banco']) &&
+        j(amb.dados.ambientes) ===
+          j([
+            { ambiente: 'HML_', tipo: 'mariadb', base: 'c7hml', pronto: true },
+            {
+              ambiente: 'PRD_',
+              tipo: 'mariadb',
+              base: 'c7',
+              pronto: false,
+              oQueFalta: 'falta PRD_DB_PASS'
+            }
+          ]) &&
+        amb.dados.usaVpn === true &&
+        !amb.texto.includes('10.9.8.7') &&
+        !amb.texto.includes('usuario_app'),
+      amb.texto
+    )
+
+    // A VPN está desligada: nem o esquema nem a consulta a ligam.
+    n0 = desde()
+    const esquemaSemVpn = await gravar('esquema_do_banco', { projeto: 'rein', ambiente: 'HML_' })
+    const consultaSemVpn = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT id FROM os'
+    })
+    ok(
+      'com a VPN desligada, esquema_do_banco e consultar_banco recusam mandando ligar, e nenhum POST chega à web',
+      esquemaSemVpn.erro &&
+        consultaSemVpn.erro &&
+        [esquemaSemVpn, consultaSemVpn].every(
+          (r) => r.texto.includes('VPN de rein está desligada') && r.texto.includes('ligar_vpn')
+        ) &&
+        feitas(n0).every((c) => c.startsWith('GET ')),
+      j([esquemaSemVpn.texto, consultaSemVpn.texto, feitas(n0)])
+    )
+    mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+
+    n0 = desde()
+    const nomes = await gravar('esquema_do_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      filtro: 'OS'
+    })
+    ok(
+      'esquema_do_banco sem `tabelas`: só os nomes (com o filtro), a visão marcada, e o pedido leva o ambiente como prefixo',
+      !nomes.erro &&
+        j(nomes.dados.tabelas) === j(['os', 'os_itens', 'v_os_abertas (visão)']) &&
+        nomes.dados.totalNoBanco === 3 &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) === j({ prefixo: 'HML_' }),
+      j([nomes, feitas(n0)])
+    )
+    const colunas = await gravar('esquema_do_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      tabelas: ['OS', 'nao_existe']
+    })
+    ok(
+      'esquema_do_banco com `tabelas`: as colunas de cada uma (nome sem diferenciar maiúsculas) e as que não achou',
+      !colunas.erro &&
+        j(colunas.dados.tabelas) ===
+          j([
+            {
+              nome: 'os',
+              tipo: 'tabela',
+              colunas: [
+                { nome: 'id', tipo: 'int(11)', chave: 'PRI' },
+                { nome: 'obs', tipo: 'text', nula: true }
+              ]
+            }
+          ]) &&
+        j(colunas.dados.naoAchadas) === j(['nao_existe']),
+      j(colunas)
+    )
+
+    const recusasDoBanco = [
+      ['UPDATE', { sql: "UPDATE os SET obs = 'x' WHERE id = 1" }, 'consultar_banco só lê'],
+      ['DELETE disfarçado de espaço', { sql: '   delete from os' }, 'consultar_banco só lê'],
+      ['sql vazio', { sql: '   ' }, 'sql: escreva a consulta'],
+      [
+        'limite fora da faixa',
+        { sql: 'SELECT 1', limite: 500 },
+        'limite: um número inteiro de 1 a 200'
+      ]
+    ]
+    n0 = desde()
+    for (const [caso, args, trecho] of recusasDoBanco) {
+      const r = await gravar('consultar_banco', { projeto: 'rein', ambiente: 'HML_', ...args })
+      ok(
+        `consultar_banco, ${caso}: recusa antes de qualquer chamada à web (lá a escrita já rodaria como prévia)`,
+        r.erro && r.texto.includes(trecho) && desde() === n0,
+        r.texto
+      )
+    }
+    const ambienteErrado = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'DEV_',
+      sql: 'SELECT 1'
+    })
+    const naoPronto = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'PRD_',
+      sql: 'SELECT 1'
+    })
+    ok(
+      'consultar_banco: ambiente que o projeto não tem, ou que não está pronto, recusa dizendo quais existem e o que falta',
+      ambienteErrado.erro &&
+        ambienteErrado.texto.includes('"HML_", "PRD_"') &&
+        naoPronto.erro &&
+        naoPronto.texto.includes('falta PRD_DB_PASS') &&
+        feitas(n0).every((c) => c.startsWith('GET ')),
+      j([ambienteErrado.texto, naoPronto.texto])
+    )
+
+    n0 = desde()
+    const uma = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: '  SELECT id FROM os WHERE id = 1  '
+    })
+    ok(
+      'consultar_banco: confere o ambiente e a VPN, manda a consulta e devolve colunas e linhas',
+      !uma.erro &&
+        j(feitas(n0)) ===
+          j([
+            'GET /api/projetos/rein/console-banco',
+            'GET /api/projetos/rein/vpn',
+            'POST /api/projetos/rein/console-banco/consulta'
+          ]) &&
+        j(JSON.parse(web.chamadas.at(-1).init.body)) ===
+          j({ prefixo: 'HML_', sql: 'SELECT id FROM os WHERE id = 1' }) &&
+        j(uma.dados.colunas) === j(['id']) &&
+        j(uma.dados.linhas) === j([['1']]) &&
+        uma.dados.devolvidas === 1 &&
+        uma.dados.banco === 'homologacao · c7hml' &&
+        !('cortado' in uma.dados),
+      j([uma, feitas(n0)])
+    )
+    mundo.consulta = () =>
+      new Response(
+        j({
+          ok: true,
+          resultado: {
+            colunas: ['id', 'obs'],
+            linhas: Array.from({ length: 120 }, (_, i) => [
+              String(i),
+              i === 0 ? 'y'.repeat(900) : 'curto'
+            ]),
+            cortado: true,
+            max: 500,
+            celulasCortadas: 0,
+            ms: 30,
+            alvo: 'homologacao · c7hml',
+            rede: []
+          }
+        }),
+        { status: 200 }
+      )
+    const muitas = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT id, obs FROM os'
+    })
+    const comLimite = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT id, obs FROM os',
+      limite: 3
+    })
+    ok(
+      'consultar_banco: devolve 50 linhas por padrão (ou o `limite`), corta a célula longa e diz tudo o que cortou',
+      muitas.dados?.devolvidas === 50 &&
+        muitas.dados.linhas[0][1].length === 601 &&
+        muitas.dados.cortado.includes('mais de 500 linhas') &&
+        muitas.dados.cortado.includes('vieram 120 linhas do banco e 50 cabem aqui') &&
+        muitas.dados.cortado.includes('1 célula(s) longa(s)') &&
+        comLimite.dados?.devolvidas === 3,
+      j([muitas.dados?.cortado, comLimite.dados?.devolvidas])
+    )
+    mundo.consulta = () =>
+      new Response(
+        j({
+          ok: true,
+          resultado: {
+            colunas: ['t'],
+            linhas: Array.from({ length: 200 }, () => ['z'.repeat(590)]),
+            cortado: false,
+            max: 500,
+            celulasCortadas: 0,
+            ms: 5,
+            alvo: 'homologacao · c7hml',
+            rede: []
+          }
+        }),
+        { status: 200 }
+      )
+    const grande = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT t FROM x',
+      limite: 200
+    })
+    ok(
+      'consultar_banco: resultado grande demais para a conversa para antes do teto de tamanho e diz quantas linhas ficaram de fora',
+      grande.dados?.devolvidas > 10 &&
+        grande.dados.devolvidas < 200 &&
+        grande.texto.length < 60_000 &&
+        grande.dados.cortado.includes(
+          `vieram 200 linhas do banco e ${grande.dados.devolvidas} cabem aqui`
+        ),
+      j([grande.dados?.devolvidas, grande.texto.length])
+    )
+    mundo.consulta = () =>
+      new Response(
+        j({
+          erro: 'consulta-recusada',
+          mensagem: 'Sem INTO: "SELECT … INTO" cria tabela ou arquivo.'
+        }),
+        { status: 400 }
+      )
+    const recusadaPelaWeb = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT * INTO x FROM os'
+    })
+    ok(
+      'consultar_banco: a recusa da guarda da web chega com o motivo dela',
+      recusadaPelaWeb.erro && recusadaPelaWeb.texto.includes('Sem INTO'),
+      recusadaPelaWeb.texto
+    )
+    mundo.consulta = () =>
+      new Response(
+        j({
+          ok: true,
+          resultado: {
+            colunas: [],
+            linhas: [],
+            cortado: false,
+            max: 500,
+            celulasCortadas: 0,
+            ms: 5,
+            alvo: 'x',
+            rede: [],
+            escrita: { modo: 'previa', afetadas: 3, tabela: 'os', semWhere: false }
+          }
+        }),
+        { status: 200 }
+      )
+    const escreveu = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'WITH x AS (SELECT 1) SELECT * FROM x'
+    })
+    ok(
+      'consultar_banco: se a web disser que tratou como escrita, vira erro com aviso ao Jean',
+      escreveu.erro && escreveu.texto.includes('tratou a instrução como ESCRITA'),
+      escreveu.texto
+    )
+
+    mundo.tipoDaVpn = 'nenhuma'
+    mundo.consulta = () =>
+      new Response(
+        j({
+          ok: true,
+          resultado: {
+            colunas: ['id'],
+            linhas: [['7']],
+            cortado: false,
+            max: 500,
+            celulasCortadas: 0,
+            ms: 3,
+            alvo: 'local',
+            rede: []
+          }
+        }),
+        { status: 200 }
+      )
+    n0 = desde()
+    const semVpnNoProjeto = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT id FROM os'
+    })
+    ok(
+      'consultar_banco em projeto sem VPN: não pergunta o estado da VPN',
+      !semVpnNoProjeto.erro &&
+        j(feitas(n0)) ===
+          j([
+            'GET /api/projetos/rein/console-banco',
+            'POST /api/projetos/rein/console-banco/consulta'
+          ]),
+      j(feitas(n0))
+    )
+
+    const chaveDeAntes = web.chave
+    web.chave = null
+    n0 = desde()
+    const semChave = await gravar('consultar_banco', {
+      projeto: 'rein',
+      ambiente: 'HML_',
+      sql: 'SELECT 1'
+    })
+    const vpnSemChave = await gravar('estado_da_vpn', { projeto: 'rein' })
+    ok(
+      'sem a chave da conversa, banco e VPN recusam dizendo como o Jean libera, e nada vai à web',
+      semChave.erro &&
+        vpnSemChave.erro &&
+        [semChave, vpnSemChave].every(
+          (r) =>
+            r.texto.includes('ainda não está liberada') && r.texto.includes('chave.ts conversa')
+        ) &&
+        desde() === n0,
+      j([semChave.texto, vpnSemChave.texto])
+    )
+    web.chave = chaveDeAntes
+    web.responder = respostaDeAntes
+  }
 
   // A conferência do chat da web: o MCP segue a regra da tela (`cartaoRetido`, na web). Só segura o cartão da atividade que TEM o chat
   // acompanhado, e só até o turno em que esse chat o conferiu terminar (ou 3 minutos).

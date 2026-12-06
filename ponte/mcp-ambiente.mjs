@@ -1,0 +1,452 @@
+// Servidor MCP da Mikoshi: o AMBIENTE do projeto pela conversa do Claude Code — a VPN e o banco (05/12/2026).
+//
+// Decisão do Jean (05/12): "o Claude Code precisa conseguir fazer tudo o que a Mikoshi permite dentro de cada projeto". A VPN e o
+// banco só existiam na web (o botão da atividade e a gaveta Banco). Aqui nada é feito por conta própria: cada ferramenta chama a
+// rota que a web já tem (`mikoshi-web/servidor/console-banco.ts`), com a chave da conversa, então valem as MESMAS regras de lá:
+// a guarda do SQL, a transação só de leitura, o corte de linhas, a senha que nunca sai, o registro de cada consulta.
+//
+// O que é daqui, e não da web:
+//   - LIGAR E DESLIGAR A VPN pedem o cartão de permissão do Jean (`grava: true`). Não gravam dado, mas mexem na rede dele: a VPN
+//     é do perfil, e subi-la na VPS derruba a conexão que ele tiver aberta com o mesmo perfil no computador.
+//   - A CONSULTA NÃO LIGA A VPN. Na web, a primeira consulta sobe a VPN sozinha (a tela mostra); aqui isso aconteceria sem ele ver.
+//     Com a VPN desligada a ferramenta recusa e manda ligar antes, que é o passo com cartão. (Entre a conferência e a consulta a
+//     VPN pode cair e a web a religaria: é uma janela de milissegundos, aceita para não mudar a rota da web.)
+//   - SÓ LEITURA. A web aceita INSERT, UPDATE e DELETE em DEV e HML, com prévia; a conversa ainda não: a ferramenta recusa o que não
+//     começa por SELECT ou WITH ANTES de chamar a web, porque lá uma escrita sem `gravar` já roda como prévia.
+//   - A resposta é cortada para caber na conversa: o cliente descarta resposta grande demais sem dizer o porquê.
+
+import { atividadesVivas, exigirProjeto } from './mcp-leitura.mjs'
+import { criarChamadaAWeb } from './mcp-web.mjs'
+
+// O porquê que o Jean lê no cartão de permissão (os mesmos tetos do responder_cartao).
+const MIN_PORQUE = 30
+const MAX_PORQUE = 600
+/** Quantas linhas a consulta devolve se a sessão não pedir outro tanto, e o teto que ela pode pedir (a web devolve até 500). */
+const LINHAS_PADRAO = 50
+const LINHAS_MAX = 200
+/** Uma célula maior que isto chega cortada: é o que mais incha a resposta (um JSON guardado, um texto longo). */
+const TETO_DA_CELULA = 600
+/** O tamanho do resultado em texto: passou disso, as linhas que sobram ficam de fora e a resposta diz quantas. */
+const TETO_DO_RESULTADO = 40_000
+const MAX_TABELAS_NA_LISTA = 400
+const MAX_TABELAS_DETALHADAS = 12
+const LIMITE_SQL = 20_000
+
+const ehTexto = (v) => typeof v === 'string'
+const soOQueTem = (o) =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null))
+
+function exigirPorque(porque, oQue) {
+  const razao = ehTexto(porque) ? porque.trim() : ''
+  if (razao.length < MIN_PORQUE || razao.length > MAX_PORQUE)
+    throw new Error(
+      `porque: diga em 1 a 3 frases (de ${MIN_PORQUE} a ${MAX_PORQUE} caracteres) por que ${oQue}; é o que o Jean lê no cartão de permissão. Nada foi feito.`
+    )
+  return razao
+}
+
+/** O estado da VPN como a web o devolve, em palavras: de quem ela é e quando cai muda o que a sessão diz ao Jean. */
+function retratoDaVpn(projeto, v) {
+  if (v?.tipo === 'nenhuma' || !v)
+    return {
+      projeto,
+      temVpn: false,
+      oQueIssoQuerDizer: 'Este projeto não usa VPN: o banco e os hosts dele respondem direto.'
+    }
+  return soOQueTem({
+    projeto,
+    temVpn: true,
+    nome: v.nome,
+    ligada: v.ligada === true,
+    deQuem: !v.ligada
+      ? undefined
+      : v.nossa
+        ? 'da plataforma: cai sozinha depois de um tempo sem uso'
+        : 'ligada por fora do botão (uma atividade em curso ou o terminal): a plataforma não a derruba por inatividade',
+    caiEm: v.caiEm,
+    erro: v.erro,
+    desligadaPorInatividadeEm: v.desligadaPorInatividadeEm
+  })
+}
+
+/**
+ * As ferramentas da VPN e do banco do projeto. `fetchFn` (a rede) e `chaveDaConversa` só a suíte troca, como nas que gravam.
+ */
+export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
+  if (!ehTexto(casa) || !casa) throw new Error('ferramentasDoAmbiente: falta a casa da plataforma')
+  const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
+
+  async function lerVpn(projeto) {
+    const r = await chamarAWeb(`/api/projetos/${projeto}/vpn`, null, {
+      metodo: 'GET',
+      oQue: 'ver a VPN do projeto',
+      comoConferir: 'tente de novo em instantes'
+    })
+    if (!r.respondeu)
+      throw new Error(`A plataforma não informou a VPN de ${projeto}: ${r.mensagem}`)
+    return r.corpo
+  }
+
+  /** O ambiente pedido, conferido contra os que o projeto tem, e a VPN de pé se ele usa uma. Lança com o que fazer. */
+  async function ambientePronto(projeto, ambiente, paraQue) {
+    const r = await chamarAWeb(`/api/projetos/${projeto}/console-banco`, null, {
+      metodo: 'GET',
+      oQue: 'ler os ambientes de banco do projeto',
+      comoConferir: 'tente de novo em instantes'
+    })
+    if (!r.ok) throw new Error(`A plataforma não listou os bancos de ${projeto}: ${r.mensagem}`)
+    const ambientes = Array.isArray(r.corpo.ambientes) ? r.corpo.ambientes : []
+    const nomes =
+      ambientes.map((a) => `"${a.prefixo}"`).join(', ') ||
+      '(nenhum: falta configurar em Configuração → Base de dados)'
+    const alvo = ambientes.find((a) => a.prefixo === ambiente)
+    if (!ehTexto(ambiente) || !alvo)
+      throw new Error(
+        `ambiente: ${JSON.stringify(ambiente)} não é um banco deste projeto. Os ambientes de ${projeto} são: ${nomes}. Veja com ambientes_do_banco.`
+      )
+    if (!alvo.pronto)
+      throw new Error(
+        `O ambiente "${ambiente}" de ${projeto} não está pronto: ${alvo.motivo ?? 'falta configuração'}. Isso se acerta na web da Mikoshi (Configuração → Base de dados).`
+      )
+    if (r.corpo.vpn && r.corpo.vpn !== 'nenhuma') {
+      const v = await lerVpn(projeto)
+      if (v?.ligada !== true)
+        throw new Error(
+          `A VPN de ${projeto} está desligada, e ${paraQue} não a liga sozinha. Diga ao Jean e chame ligar_vpn (pede o ok dele no cartão); depois repita.`
+        )
+    }
+    return alvo
+  }
+
+  return [
+    {
+      name: 'estado_da_vpn',
+      description:
+        'A VPN de um projeto, agora: se ele usa VPN, se ela está ligada, de quem é (da plataforma, que a derruba sem uso, ou de uma atividade em curso) e quando cai. Só lê, e ler não conta como uso. Use antes de consultar o banco ou quando o Jean perguntar da VPN. A VPN é do PERFIL: projetos do mesmo perfil (a REIN e a Reforma Tributária) dividem uma só.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto (veja com `projetos`).' }
+        },
+        required: ['projeto'],
+        additionalProperties: false
+      },
+      async executar({ projeto } = {}) {
+        exigirProjeto(casa, projeto)
+        return retratoDaVpn(projeto, await lerVpn(projeto))
+      }
+    },
+    {
+      name: 'ligar_vpn',
+      title: 'Ligar VPN',
+      grava: true,
+      description:
+        'LIGA a VPN de um projeto na VPS, com o ok do Jean no cartão de permissão. Só chame quando ele pedir, ou quando uma consulta ao banco recusou por causa da VPN e ele quer seguir. ANTES de chamar, diga a ele na mesma fala: a VPN é do perfil, e ligá-la na VPS DERRUBA a conexão que ele tiver aberta com o mesmo perfil no computador dele. Se já estava de pé, a plataforma só a assume. Ligada por aqui, ela cai sozinha cerca de 10 minutos depois do último uso (cada consulta conta), salvo se uma atividade em curso a segura. `porque` diz em 1 a 3 frases para que ligar: é o que ele lê no cartão.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          porque: {
+            type: 'string',
+            description: `Para que ligar a VPN agora, em 1 a 3 frases (de ${MIN_PORQUE} a ${MAX_PORQUE} caracteres).`
+          }
+        },
+        required: ['projeto', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ projeto, porque } = {}) {
+        exigirProjeto(casa, projeto)
+        exigirPorque(porque, 'ligar a VPN')
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/vpn/ligar`,
+          {},
+          {
+            oQue: 'ligar a VPN',
+            comoConferir: 'veja com estado_da_vpn se ela subiu'
+          }
+        )
+        if (!r.respondeu) throw new Error(`A VPN de ${projeto} não foi ligada: ${r.mensagem}`)
+        return {
+          ...retratoDaVpn(projeto, r.corpo),
+          oQueAconteceAgora:
+            'A VPN está de pé na VPS. Ela cai sozinha depois de um tempo sem uso; desligar_vpn a derruba antes.'
+        }
+      }
+    },
+    {
+      name: 'desligar_vpn',
+      title: 'Desligar VPN',
+      grava: true,
+      description:
+        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta recusa se ESTE projeto tem atividade correndo, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo; dos outros projetos ela avisa. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          porque: {
+            type: 'string',
+            description: `Por que desligar a VPN agora, em 1 a 3 frases (de ${MIN_PORQUE} a ${MAX_PORQUE} caracteres).`
+          },
+          mesmoComAtividadeViva: {
+            type: 'boolean',
+            description:
+              'true só se o Jean mandou desligar sabendo que há atividade correndo neste projeto.'
+          }
+        },
+        required: ['projeto', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ projeto, porque, mesmoComAtividadeViva } = {}) {
+        exigirProjeto(casa, projeto)
+        exigirPorque(porque, 'desligar a VPN')
+        const vivas = atividadesVivas(casa)
+        const daqui = vivas.filter((a) => a.projeto === projeto)
+        if (daqui.length && mesmoComAtividadeViva !== true)
+          throw new Error(
+            `${projeto} tem atividade correndo (${daqui.map((a) => `${a.atividade}, ${a.estado}`).join('; ')}): desligar a VPN agora tira dela o banco e os hosts. Nada foi feito. Diga isso ao Jean; se ele quiser derrubar assim mesmo, chame de novo com mesmoComAtividadeViva: true.`
+          )
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/vpn/desligar`,
+          {},
+          {
+            oQue: 'desligar a VPN',
+            comoConferir: 'veja com estado_da_vpn se ela caiu'
+          }
+        )
+        if (!r.respondeu) throw new Error(`A VPN de ${projeto} não foi desligada: ${r.mensagem}`)
+        const deFora = vivas.filter((a) => a.projeto !== projeto)
+        return soOQueTem({
+          ...retratoDaVpn(projeto, r.corpo),
+          atividadesCorrendoEmOutrosProjetos: deFora.length
+            ? deFora.map((a) => `${a.projeto}: ${a.atividade}`)
+            : undefined,
+          aviso: deFora.length
+            ? 'Há atividade correndo em outro projeto: se ele divide o perfil desta VPN, ela ficou sem acesso. Avise o Jean.'
+            : undefined
+        })
+      }
+    },
+    {
+      name: 'ambientes_do_banco',
+      description:
+        'Os bancos de dados de um projeto, um por ambiente (os que o Jean configurou em Configuração → Base de dados): o nome do ambiente (é o que as outras ferramentas pedem em `ambiente`, por exemplo "HML_"), o tipo do banco, a base, se está pronto para consultar e, se não, o que falta. Diz também se o projeto usa VPN. Só lê, e não mostra host, usuário nem senha. Comece por aqui quando o Jean pedir algo do banco.',
+      inputSchema: {
+        type: 'object',
+        properties: { projeto: { type: 'string', description: 'O apelido do projeto.' } },
+        required: ['projeto'],
+        additionalProperties: false
+      },
+      async executar({ projeto } = {}) {
+        exigirProjeto(casa, projeto)
+        const r = await chamarAWeb(`/api/projetos/${projeto}/console-banco`, null, {
+          metodo: 'GET',
+          oQue: 'ler os ambientes de banco do projeto',
+          comoConferir: 'tente de novo em instantes'
+        })
+        if (!r.ok) throw new Error(`A plataforma não listou os bancos de ${projeto}: ${r.mensagem}`)
+        const ambientes = (Array.isArray(r.corpo.ambientes) ? r.corpo.ambientes : []).map((a) =>
+          soOQueTem({
+            ambiente: a.prefixo,
+            tipo: a.tipo,
+            base: a.base,
+            pronto: a.pronto === true,
+            oQueFalta: a.pronto ? undefined : a.motivo
+          })
+        )
+        return soOQueTem({
+          projeto,
+          usaVpn: r.corpo.vpn !== 'nenhuma',
+          ambientes,
+          semBanco: ambientes.length
+            ? undefined
+            : 'Este projeto não tem banco configurado: isso se faz na web da Mikoshi (Configuração → Base de dados).',
+          comoConsultar: ambientes.length
+            ? 'esquema_do_banco mostra tabelas e colunas; consultar_banco roda um SELECT. Se o projeto usa VPN, ela tem de estar ligada (estado_da_vpn).'
+            : undefined
+        })
+      }
+    },
+    {
+      name: 'esquema_do_banco',
+      description: `As tabelas de um ambiente de banco do projeto. Sem \`tabelas\`, devolve só os NOMES (com \`filtro\`, os que contêm o texto), até ${MAX_TABELAS_NA_LISTA}. Com \`tabelas\` (até ${MAX_TABELAS_DETALHADAS} nomes exatos), devolve as colunas de cada uma: nome, tipo, se aceita nulo e a chave. Só lê. Use antes de escrever um SELECT, para não chutar nome de tabela nem de coluna. Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          ambiente: {
+            type: 'string',
+            description: 'O ambiente, como ambientes_do_banco o devolve (por exemplo "HML_").'
+          },
+          filtro: {
+            type: 'string',
+            description: 'Só os nomes de tabela que contêm este texto (sem diferenciar maiúsculas).'
+          },
+          tabelas: {
+            type: 'array',
+            items: { type: 'string' },
+            description: `Os nomes exatos das tabelas de que você quer as colunas (até ${MAX_TABELAS_DETALHADAS}).`
+          }
+        },
+        required: ['projeto', 'ambiente'],
+        additionalProperties: false
+      },
+      async executar({ projeto, ambiente, filtro, tabelas } = {}) {
+        exigirProjeto(casa, projeto)
+        if (
+          tabelas !== undefined &&
+          (!Array.isArray(tabelas) || tabelas.some((t) => !ehTexto(t) || !t.trim()))
+        )
+          throw new Error('tabelas: tem de ser uma lista de nomes de tabela')
+        if (Array.isArray(tabelas) && tabelas.length > MAX_TABELAS_DETALHADAS)
+          throw new Error(
+            `tabelas: no máximo ${MAX_TABELAS_DETALHADAS} por chamada (vieram ${tabelas.length})`
+          )
+        if (filtro !== undefined && !ehTexto(filtro)) throw new Error('filtro: tem de ser texto')
+        await ambientePronto(projeto, ambiente, 'a leitura do esquema')
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/console-banco/esquema`,
+          { prefixo: ambiente },
+          {
+            oQue: 'ler o esquema do banco',
+            comoConferir: 'tente de novo em instantes'
+          }
+        )
+        if (!r.ok) throw new Error(`O banco não devolveu o esquema de "${ambiente}": ${r.mensagem}`)
+        const todas = Array.isArray(r.corpo.tabelas) ? r.corpo.tabelas : []
+        if (Array.isArray(tabelas) && tabelas.length) {
+          const pedidas = tabelas.map((t) => t.trim().toLowerCase())
+          const achadas = todas.filter((t) => pedidas.includes(String(t.nome).toLowerCase()))
+          const faltam = pedidas.filter(
+            (p) => !achadas.some((t) => String(t.nome).toLowerCase() === p)
+          )
+          return soOQueTem({
+            projeto,
+            ambiente,
+            tabelas: achadas.map((t) => ({
+              nome: t.nome,
+              tipo: t.tipo,
+              colunas: (t.colunas ?? []).map((c) =>
+                soOQueTem({
+                  nome: c.nome,
+                  tipo: c.tipo,
+                  nula: c.nula === true ? true : undefined,
+                  chave: c.chave
+                })
+              )
+            })),
+            naoAchadas: faltam.length ? faltam : undefined
+          })
+        }
+        const termo = ehTexto(filtro) ? filtro.trim().toLowerCase() : ''
+        const nomes = todas
+          .filter((t) => !termo || String(t.nome).toLowerCase().includes(termo))
+          .map((t) => (t.tipo === 'visao' ? `${t.nome} (visão)` : t.nome))
+        return soOQueTem({
+          projeto,
+          ambiente,
+          totalNoBanco: todas.length,
+          filtro: termo || undefined,
+          tabelas: nomes.slice(0, MAX_TABELAS_NA_LISTA),
+          cortado:
+            nomes.length > MAX_TABELAS_NA_LISTA
+              ? `há ${nomes.length} tabelas com esse critério e vieram ${MAX_TABELAS_NA_LISTA}: use \`filtro\``
+              : undefined
+        })
+      }
+    },
+    {
+      name: 'consultar_banco',
+      description: `Roda UMA consulta de LEITURA (SELECT ou WITH) num ambiente de banco do projeto e devolve as linhas. Quem guarda é a plataforma: uma instrução só, sem comentário, dentro de uma transação só de leitura, e cada consulta fica registrada. Devolve ${LINHAS_PADRAO} linhas por padrão (\`limite\` até ${LINHAS_MAX}); célula longa e resultado grande chegam cortados, e a resposta diz. Peça só as colunas de que precisa e filtre no WHERE: o dado é do cliente e vai para a conversa. NÃO grava: INSERT, UPDATE e DELETE são recusados aqui (isso é na web da Mikoshi). Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha. Confira nomes de tabela e coluna com esquema_do_banco antes. Em ambiente de produção, só consulte o que o Jean pediu.`,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          ambiente: {
+            type: 'string',
+            description: 'O ambiente, como ambientes_do_banco o devolve (por exemplo "HML_").'
+          },
+          sql: {
+            type: 'string',
+            description: 'A consulta: um SELECT ou WITH, uma instrução só, sem comentário.'
+          },
+          limite: {
+            type: 'integer',
+            minimum: 1,
+            maximum: LINHAS_MAX,
+            description: `Quantas linhas devolver (padrão ${LINHAS_PADRAO}, até ${LINHAS_MAX}).`
+          }
+        },
+        required: ['projeto', 'ambiente', 'sql'],
+        additionalProperties: false
+      },
+      async executar({ projeto, ambiente, sql, limite } = {}) {
+        exigirProjeto(casa, projeto)
+        if (!ehTexto(sql) || !sql.trim()) throw new Error('sql: escreva a consulta')
+        const consulta = sql.trim()
+        if (consulta.length > LIMITE_SQL)
+          throw new Error(
+            `sql: longa demais (${consulta.length} caracteres; o limite é ${LIMITE_SQL})`
+          )
+        // Antes de chamar a web: lá, uma escrita em DEV ou HML sem `gravar` já RODA, como prévia.
+        if (!/^(?:SELECT|WITH)\b/i.test(consulta))
+          throw new Error(
+            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Gravar no banco (INSERT, UPDATE, DELETE) ainda não existe pela conversa: é na gaveta Banco da web da Mikoshi. Nada foi executado.'
+          )
+        const maximo = limite === undefined ? LINHAS_PADRAO : limite
+        if (!Number.isInteger(maximo) || maximo < 1 || maximo > LINHAS_MAX)
+          throw new Error(`limite: um número inteiro de 1 a ${LINHAS_MAX}`)
+        await ambientePronto(projeto, ambiente, 'a consulta')
+        const r = await chamarAWeb(
+          `/api/projetos/${projeto}/console-banco/consulta`,
+          { prefixo: ambiente, sql: consulta },
+          {
+            oQue: 'consultar o banco',
+            comoConferir: 'é só leitura: pode repetir a consulta'
+          }
+        )
+        if (!r.ok) throw new Error(`A consulta não rodou em "${ambiente}": ${r.mensagem}`)
+        const res = r.corpo.resultado ?? {}
+        // Não deveria acontecer (a instrução é de leitura), mas se a web disser que escreveu, a conversa precisa saber.
+        if (res.escrita)
+          throw new Error(
+            `A plataforma tratou a instrução como ESCRITA (${res.escrita.modo}). Avise o Jean agora: consultar_banco não deveria escrever.`
+          )
+        const recebidas = Array.isArray(res.linhas) ? res.linhas : []
+        let celulasCortadasAqui = 0
+        const linhas = []
+        let tamanho = 0
+        for (const l of recebidas.slice(0, maximo)) {
+          const linha = l.map((v) => {
+            if (ehTexto(v) && v.length > TETO_DA_CELULA) {
+              celulasCortadasAqui++
+              return `${v.slice(0, TETO_DA_CELULA)}…`
+            }
+            return v
+          })
+          tamanho += JSON.stringify(linha).length
+          if (tamanho > TETO_DO_RESULTADO && linhas.length) break
+          linhas.push(linha)
+        }
+        const cortes = [
+          res.cortado ? `o banco tinha mais de ${res.max ?? 500} linhas` : null,
+          recebidas.length > linhas.length
+            ? `vieram ${recebidas.length} linhas do banco e ${linhas.length} cabem aqui (peça menos colunas, filtre, ou suba o \`limite\` até ${LINHAS_MAX})`
+            : null,
+          celulasCortadasAqui || res.celulasCortadas
+            ? `${celulasCortadasAqui + (res.celulasCortadas ?? 0)} célula(s) longa(s) chegaram cortadas`
+            : null
+        ].filter(Boolean)
+        return soOQueTem({
+          projeto,
+          ambiente,
+          banco: res.alvo,
+          colunas: res.colunas ?? [],
+          linhas,
+          devolvidas: linhas.length,
+          cortado: cortes.length ? cortes.join('; ') : undefined,
+          ms: res.ms
+        })
+      }
+    }
+  ]
+}

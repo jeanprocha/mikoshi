@@ -49,6 +49,7 @@ import {
   semMarcaDaRecomendada,
   situacaoDe
 } from './mcp-leitura.mjs'
+import { criarChamadaAWeb } from './mcp-web.mjs'
 
 /** A marca de por onde a gravação chegou (ver `comentar` em tasks.mjs). */
 const VIA = 'claude-code'
@@ -59,9 +60,6 @@ const MAX_TEXTO = 2000
 const MAX_PEDIDO_DA_ATIVIDADE = 20_000
 // Menos que isto não é um pedido que a PO consiga transformar em SPEC sem perguntar tudo de novo.
 const MIN_PEDIDO_DA_ATIVIDADE = 40
-/** Onde a web escuta na VPS (`MIKOSHI_PORTA`, padrão 47840, só em 127.0.0.1: mikoshi-web/servidor/config.ts). */
-const ENDERECO_DA_WEB = `http://127.0.0.1:${process.env.MIKOSHI_PORTA || 47840}`
-const ESPERA_DA_WEB_MS = 60_000
 // O comentário e o texto livre de uma resposta de cartão vão até 4000 caracteres na web (`LIMITE_TEXTO`, servidor/respostas.ts).
 const MAX_RESPOSTA_DO_CARTAO = 4000
 // O porquê que vai no cartão de permissão: curto o bastante para caber no cartão do celular, longo o bastante para dizer algo.
@@ -72,14 +70,12 @@ const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
 const ESPERAR_CARTAO = fileURLToPath(new URL('./esperar-cartao.mjs', import.meta.url))
 const comoEsperarOCartao = (slug) =>
   `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`node ${ESPERAR_CARTAO} ${slug}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar responder_cartao.`
-/** O comando que só o Jean roda, no terminal dele (pede um "sim" digitado): libera a conversa para abrir atividade. */
-const COMANDO_DA_CHAVE = 'ssh -t mikoshi node --no-warnings mikoshi-web/servidor/chave.ts conversa'
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
   // O cliente corta as instruções de um servidor em 2048 caracteres (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), somadas às de
   // leitura: linha nova aqui tem de caber, e a suíte confere. Regra de uma ferramenta só vai na descrição dela.
-  'iniciar_atividade, responder_cartao, responder_po, comentar_task e registrar_task GRAVAM em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'iniciar_atividade, responder_cartao, responder_po, comentar_task, registrar_task, ligar_vpn e desligar_vpn GRAVAM em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
@@ -148,14 +144,6 @@ function projetoDaPasta(casa, pasta) {
   return achados[0]?.apelido ?? null
 }
 
-/** A chave da conversa, do cofre (ver o cabeçalho). `null` quando o Jean ainda não a liberou. */
-function chaveDoCofre(casa) {
-  const arquivo = join(casa, 'acessos', '_web', 'chave-do-claude-code')
-  if (!existsSync(arquivo)) return null
-  const chave = readFileSync(arquivo, 'utf8').trim()
-  return /^[0-9a-f]{64}$/.test(chave) ? chave : null
-}
-
 /**
  * As ferramentas que gravam, sobre a mesma casa da plataforma que as de leitura. As três últimas opções só a suíte troca:
  * `fetchFn` (a rede), `pastaDaSessao` (a pasta em que a sessão do Claude Code roda; o padrão é a do processo, que o cliente
@@ -163,60 +151,9 @@ function chaveDoCofre(casa) {
  */
 export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConversa }) {
   if (!ehTexto(casa) || !casa) throw new Error('ferramentasDeEscrita: falta a casa da plataforma')
-  const rede = fetchFn ?? fetch
-  const lerChave = chaveDaConversa ?? (() => chaveDoCofre(casa))
+  // A chamada à web (a chave, a espera, as recusas) é a mesma das ferramentas do ambiente: mora em mcp-web.mjs.
+  const chamarAWeb = criarChamadaAWeb({ casa, fetchFn, chaveDaConversa })
   const projetoDaSessao = () => projetoDaPasta(casa, pastaDaSessao ?? process.cwd())
-
-  /**
-   * Um POST à web da plataforma, com a chave da conversa. Devolve `{ status, ok, corpo }` quando a web respondeu; lança, com o texto
-   * pronto para o modelo, quando não há chave, quando ela foi recusada ou quando a web não respondeu. `oQue` e `comoConferir` entram
-   * nessas mensagens ("abrir atividade" / "veja com listar_atividades se ela nasceu"). A chave nunca entra em texto nenhum.
-   */
-  async function chamarAWeb(caminho, corpoDoPedido, { oQue, comoConferir }) {
-    const chave = lerChave()
-    if (!chave)
-      throw new Error(
-        `A conversa ainda não está liberada para ${oQue}, e nada foi feito. Quem libera é o Jean, uma vez, no terminal dele: \`${COMANDO_DA_CHAVE}\` (pede um "sim" digitado). Enquanto isso, ele faz o mesmo pela web da Mikoshi.`
-      )
-    const controle = new AbortController()
-    const prazo = setTimeout(() => controle.abort(), ESPERA_DA_WEB_MS)
-    let resposta
-    try {
-      resposta = await rede(`${ENDERECO_DA_WEB}${caminho}`, {
-        method: 'POST',
-        // Sem Origin: a web aceita o pedido local que traz a chave (é o mesmo que ela exige do navegador).
-        headers: { 'content-type': 'application/json', 'x-mikoshi-chave': chave },
-        body: JSON.stringify(corpoDoPedido),
-        signal: controle.signal
-      })
-    } catch (e) {
-      const porque =
-        e?.name === 'AbortError'
-          ? `sem resposta em ${ESPERA_DA_WEB_MS / 1000} s`
-          : String(e?.message ?? e)
-      // Sem resposta não dá para saber se a web recebeu: repetir às cegas poderia fazer a mesma coisa duas vezes.
-      throw new Error(
-        `A web da Mikoshi não respondeu (${porque.split(chave).join('***')}). NÃO chame de novo sem conferir: ${comoConferir}, e avise o Jean.`
-      )
-    } finally {
-      clearTimeout(prazo)
-    }
-    let corpo = null
-    try {
-      corpo = await resposta.json()
-    } catch {
-      // resposta sem JSON: vale o status
-    }
-    if (resposta.status === 401)
-      throw new Error(
-        `A plataforma recusou a chave da conversa (não liberada, ou revogada), e nada foi feito. Quem libera é o Jean, no terminal dele: \`${COMANDO_DA_CHAVE}\`.`
-      )
-    const mensagem =
-      ehTexto(corpo?.mensagem) && corpo.mensagem
-        ? corpo.mensagem
-        : `a web respondeu ${resposta.status}`
-    return { status: resposta.status, ok: resposta.ok && corpo?.ok === true, corpo, mensagem }
-  }
 
   return [
     {
