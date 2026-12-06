@@ -72,6 +72,7 @@
     "test:lote-0411": "node scripts/testar-lote-0411.mjs",
     "test:assinatura-de-agente": "node scripts/testar-assinatura-de-agente.mjs",
     "test:conta-de-commit": "node scripts/testar-conta-de-commit.mjs",
+    "test:abertura-na-branch-padrao": "node scripts/testar-abertura-na-branch-padrao.mjs",
     "test:lote-0911": "node scripts/testar-lote-0911.mjs",
     "test:lote-1011": "node scripts/testar-lote-1011.mjs",
     "test:lote-1111": "node scripts/testar-lote-1111.mjs",

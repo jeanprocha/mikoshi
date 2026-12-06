@@ -3276,13 +3276,9 @@ function criarBranchDaAtividadeSemAConta(
   // com mais de um, recusa e pede para declarar (adivinhar a base errada é pior).
   let nomeAmbiente = a.ambiente
   let herdado = false
-  if (!nomeAmbiente && opts.integracoes?.politica.deploy === 'autonomo') {
-    let nomes: string[] = []
-    try {
-      nomes = Object.keys(lerAmbientes(opts.projeto.pasta))
-    } catch {
-      nomes = []
-    }
+  if (!nomeAmbiente) {
+    // A mesma lista que a abertura usa para saber de onde ler (`branchBaseDaAbertura`): as duas pontas não podem divergir.
+    const nomes = ambientesQueAAtividadeHerda(opts)
     if (nomes.length === 1) {
       nomeAmbiente = nomes[0]
       herdado = true
@@ -3840,6 +3836,38 @@ export function branchBaseDaAtividade(opts: OpcoesArquiteta, a: Atividade): stri
   if (!a.ambiente) return undefined
   try {
     return lerAmbientes(opts.projeto.pasta)[a.ambiente]?.branchBase
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Os ambientes que uma atividade SEM `ambiente` pode herdar: só em projeto de deploy autônomo (G.22). Um só: é ele; mais de um:
+ * ninguém adivinha. Mora num lugar só porque duas pontas precisam concordar: a abertura (de qual base o clone lê,
+ * `branchBaseDaAbertura`) e a criação da branch (`criarBranchDaAtividadeSemAConta`).
+ */
+function ambientesQueAAtividadeHerda(opts: OpcoesArquiteta): string[] {
+  if (opts.integracoes?.politica.deploy !== 'autonomo') return []
+  try {
+    return Object.keys(lerAmbientes(opts.projeto.pasta))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * A base de onde a atividade LÊ ao abrir, num projeto de uma pasta só. 06/12 (DKT, primeira atividade pela plataforma): a atividade
+ * nasce sem `ambiente`, e a abertura caía na branch padrão do remoto, que na DKT é a `master` (produção). A PO e a Arquiteta leram a
+ * produção para escrever a SPEC e o plano de uma branch que, no `aprovar_plano`, nasceu da `develop` (o ambiente herdado): 213
+ * arquivos de diferença, e só não fez mal porque a atividade era de documentação. Com o ambiente que ela VAI herdar, a leitura é a
+ * da base em que o trabalho acontece. Só lê: quem grava o ambiente continua sendo a criação da branch.
+ */
+export function branchBaseDaAbertura(opts: OpcoesArquiteta, a: Atividade): string | undefined {
+  if (a.ambiente) return branchBaseDaAtividade(opts, a)
+  const herdaveis = ambientesQueAAtividadeHerda(opts)
+  if (herdaveis.length !== 1) return undefined
+  try {
+    return lerAmbientes(opts.projeto.pasta)[herdaveis[0]!]?.branchBase
   } catch {
     return undefined
   }
@@ -6659,13 +6687,14 @@ function avancarParaOrigin(pasta: string, base: string): { ok: boolean; saida: s
 export function atualizarClonesDoProjeto(opts: OpcoesArquiteta, a: Atividade): string[] {
   const alvos = ehMultiRepo(opts.projeto)
     ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, declarada: baseDoRepositorio(a, repo), multi: true }))
-    : [{ nome: 'projeto', pasta: opts.projeto.pasta, declarada: branchBaseDaAtividade(opts, a), multi: false }]
+    : [{ nome: 'projeto', pasta: opts.projeto.pasta, declarada: branchBaseDaAbertura(opts, a), multi: false }]
   const linhas: string[] = []
   for (const { nome, pasta, declarada, multi } of alvos) {
     if (!git(pasta, ['rev-parse', '--is-inside-work-tree']).ok) continue
     // Decisão do Jean (06/11, terceira atividade teste): TODA atividade abre na branch padrão, em dia. O Laboratório não declara
     // base nem tem remoto, e a atividade `duplicar` nasceu em cima da branch da `repetir`, onde o clone tinha ficado. Sem base
-    // declarada vale a branch padrão do clone; sem `origin`, só o checkout (não há o que puxar).
+    // declarada vale a branch padrão do clone; sem `origin`, só o checkout (não há o que puxar). "Declarada" inclui a do ambiente
+    // que a atividade ainda vai herdar (`branchBaseDaAbertura`, 06/12): a branch padrão do remoto pode ser a de produção.
     const temOrigin = git(pasta, ['remote', 'get-url', 'origin']).ok
     const base = declarada ?? branchPadraoDoClone(pasta)
     // Bloco 6: repositório com `partir_de` — o discovery lê o código da branch de onde a da atividade vai nascer, não o da base

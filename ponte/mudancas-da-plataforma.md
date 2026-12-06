@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-06 12:50
+Abertura da atividade: em projeto de uma pasta só, com deploy autônomo e um único ambiente, o clone já abre na base desse ambiente, a mesma de onde a branch nasce no `aprovar_plano`. Antes ia para a branch padrão do remoto, que pode ser a de produção (na DKT, a `master`), e a SPEC e o plano saíam lendo outro código. O que você lê no discovery é a base do trabalho.
+
 ## 2026-12-06 09:13
 Conta de commit: no projeto que declara a conta na ficha (identidade dos commits), a plataforma acerta o `git config` do clone ao criar a branch da atividade, e `concluir_atividade` recusa, antes do cartão de merge, se algum commit da atividade saiu com outro autor ou committer. Não troque autor de commit por conta própria: a recusa lista os commits e traz o comando que o Jean roda.
 
