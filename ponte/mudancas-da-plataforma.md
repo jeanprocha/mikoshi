@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-06 09:13
+Conta de commit: no projeto que declara a conta na ficha (identidade dos commits), a plataforma acerta o `git config` do clone ao criar a branch da atividade, e `concluir_atividade` recusa, antes do cartão de merge, se algum commit da atividade saiu com outro autor ou committer. Não troque autor de commit por conta própria: a recusa lista os commits e traz o comando que o Jean roda.
+
 ## 2026-12-06 07:30
 VPN da DKT (snx-rs): numa atividade viva ela passa a ficar de pé até o fim da atividade, como a openvpn3 já ficava. As ferramentas de ambiente, o preview com "vpn", `chamar_api`, `ver_tela` e `testar_na_tela` a ligam sozinhas; antes ela subia e caía a cada operação, e a prova de tela na homologação não se sustentava. Não peça ao Jean para ligar a VPN: se ela não subir, a resposta traz o motivo.
 

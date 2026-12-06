@@ -126,6 +126,57 @@ export function recusaDeAssinaturaNosCommits(repositorio: string, branch: string
   return `${repositorio ? `${repositorio}: ` : ''}${achados.length === 1 ? 'um commit' : `${achados.length} commits`} de \`${branch}\` ${achados.length === 1 ? 'traz' : 'trazem'} assinatura de agente, e o commit do cliente não leva assinatura:\n${lista}\n\n${saida}`
 }
 
+// ------------------------------------------------------------------------------------------------ a conta de commit do projeto (06/12)
+
+/** O formato do `git log` que `commitsDeOutraConta` lê: sha, autor, committer, a data do commit e o assunto. */
+export const FORMATO_DO_LOG_DE_AUTORES = '--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%cI%x1f%s%x1e'
+
+export type CommitDeOutraConta = { sha: string; assunto: string; autor: string; committer: string }
+
+/**
+ * Da saída de `git log <base>..<branch>` (no `FORMATO_DO_LOG_DE_AUTORES`) os commits cujo AUTOR ou COMMITTER não é a conta declarada
+ * do projeto, do mais novo para o mais antigo. Nome exato e e-mail sem diferença de caixa: é assim que o GitHub atribui o commit.
+ *
+ * `desde` (a criação da atividade): commit mais antigo que ela não é dela. A atividade que continua uma branch que já existia
+ * (`partir_de`) herda commits de outra gente, e recusar por eles prenderia a atividade numa história que não é a sua. Pura.
+ */
+export function commitsDeOutraConta(logCru: string, conta: { nome: string; email: string }, desde?: string): CommitDeOutraConta[] {
+  const mesma = (nome: string, email: string): boolean => nome.trim() === conta.nome.trim() && email.trim().toLowerCase() === conta.email.trim().toLowerCase()
+  const corte = desde ? Date.parse(desde) : NaN
+  const out: CommitDeOutraConta[] = []
+  for (const bloco of logCru.split('\x1e')) {
+    const [shaCru, an = '', ae = '', cn = '', ce = '', quando = '', ...resto] = bloco.split('\x1f')
+    const sha = (shaCru ?? '').trim()
+    if (!sha) continue
+    const t = Date.parse(quando.trim())
+    if (!Number.isNaN(corte) && !Number.isNaN(t) && t < corte) continue
+    if (mesma(an, ae) && mesma(cn, ce)) continue
+    out.push({ sha: sha.slice(0, 9), assunto: resto.join('\x1f').trim().split('\n')[0] ?? '', autor: `${an.trim()} <${ae.trim()}>`, committer: `${cn.trim()} <${ce.trim()}>` })
+  }
+  return out
+}
+
+/**
+ * Antes do cartão de merge: a recusa quando algum commit da atividade não saiu com a conta do projeto. Trocar o autor é reescrita de
+ * história, e a Arquiteta não tem ferramenta para isso: a saída é o Jean, com o comando escrito aqui (uma recusa sem saída prende a
+ * atividade; 18/11, "três travas sem saída").
+ */
+export function recusaDeAutorNosCommits(repositorio: string, branch: string, base: string, achados: readonly CommitDeOutraConta[], conta: { nome: string; email: string }): string | null {
+  if (!achados.length) return null
+  const declarada = `${conta.nome} <${conta.email}>`
+  const lista = achados
+    .slice(0, 15)
+    .map((c) => `- \`${c.sha}\` ${c.assunto.slice(0, 100)} — autor ${c.autor}${c.committer === c.autor ? '' : `, committer ${c.committer}`}`)
+    .join('\n')
+  const mais = achados.length > 15 ? `\n- e mais ${achados.length - 15}` : ''
+  return (
+    `${repositorio ? `${repositorio}: ` : ''}${achados.length === 1 ? 'um commit' : `${achados.length} commits`} de \`${branch}\` não ${achados.length === 1 ? 'saiu' : 'saíram'} com a conta de commit do projeto (${declarada}, declarada na ficha):\n${lista}${mais}\n` +
+    'O commit do cliente leva a conta do projeto, e trocar o autor de um commit é reescrita de história: não faça por conta própria. ' +
+    `Diga ao Jean (perguntar_ao_jean) quais commits são e que a correção é dele, num terminal do projeto: \`git rebase -r --exec 'git commit --amend --no-edit --reset-author' ${base}\` na branch \`${branch}\` ` +
+    '(o clone já está com a conta do projeto no `git config`). Depois chame concluir_atividade de novo.'
+  )
+}
+
 /** A recusa padrão de uma mensagem de commit com rastro (ou `null` quando está limpa). */
 export function recusaDeMensagemComRastro(mensagem: string): string | null {
   // 20/11: as mensagens que a própria plataforma escreve (consolidar, publicar, corrigir_commit) também não levam assinatura.

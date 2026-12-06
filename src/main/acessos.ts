@@ -21,6 +21,9 @@ export type ModoDeDeploy = 'jean' | 'autonomo'
 export type IntegracaoGitHub = { nivel: NivelIntegracao }
 export type IntegracaoComProjetos = { nivel: NivelIntegracao; projetos?: string[] }
 
+/** A conta com que os commits do projeto saem: o `user.name` e o `user.email` do git. */
+export type IdentidadeDeCommit = { nome: string; email: string }
+
 export type PoliticaDeAcessos = {
   tipo: TipoDeProjeto
   conta: string
@@ -31,6 +34,14 @@ export type PoliticaDeAcessos = {
   }
   deploy: ModoDeDeploy
   criar: boolean
+  /**
+   * 06/12 (DKT): a conta de commit que o projeto DECLARA (`git.identidade` do bloco json, o campo que a tela Git da mikoshi-web grava).
+   * Na DKT todo commit tem de sair como a conta do cliente, e isso dependia só do `.git/config` de um clone, posto à mão: clone refeito
+   * commitaria como `jean@<máquina>` sem erro. Com o campo, a plataforma acerta a identidade do clone ao criar a branch da atividade e
+   * confere o autor de cada commit antes do cartão de merge (`recusaDeAutorNosCommitsDaAtividade`, src/main/arquiteta.ts).
+   * Ausente = o projeto não declara, e nada é conferido.
+   */
+  identidadeDosCommits?: IdentidadeDeCommit
 }
 
 export type ResultadoInterpretacao =
@@ -42,6 +53,23 @@ const RE_CONTA = /^[a-z0-9-]+$/
 const NIVEIS: NivelIntegracao[] = ['nenhum', 'leitura', 'total']
 const TIPOS: TipoDeProjeto[] = ['pessoal', 'trabalho']
 const DEPLOYS: ModoDeDeploy[] = ['jean', 'autonomo']
+
+/**
+ * A conta de commit declarada em `git.identidade`, ou `undefined`. Valor torto é ignorado em vez de invalidar a ficha: a ficha inválida
+ * tira do projeto as integrações e o cartão de merge, e isso é pior que uma conferência a menos (a tela já valida o que grava).
+ */
+export function identidadeDeclarada(git: unknown): IdentidadeDeCommit | undefined {
+  if (typeof git !== 'object' || git === null || Array.isArray(git)) return undefined
+  const i = (git as Record<string, unknown>).identidade
+  if (typeof i !== 'object' || i === null || Array.isArray(i)) return undefined
+  const { nome, email } = i as Record<string, unknown>
+  if (typeof nome !== 'string' || typeof email !== 'string') return undefined
+  const n = nome.trim()
+  const e = email.trim()
+  // As mesmas réguas da tela (mikoshi-web, servidor/gitprojeto.ts): nome até 80, e-mail com cara de e-mail, até 120.
+  if (!n || n.length > 80 || e.length > 120 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return undefined
+  return { nome: n, email: e }
+}
 
 /** Acha o PRIMEIRO bloco ```json de um markdown — tolera CRLF. */
 function acharBlocoJson(markdown: string): string | null {
@@ -142,6 +170,8 @@ export function interpretarFicha(markdown: string): ResultadoInterpretacao {
     deploy,
     criar
   }
+  const identidade = identidadeDeclarada(obj.git)
+  if (identidade) politica.identidadeDosCommits = identidade
   return { ok: true, politica, documento: markdown }
 }
 

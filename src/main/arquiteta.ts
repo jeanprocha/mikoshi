@@ -58,7 +58,20 @@ import { areaCortadaNoRegistro, lembrarMedidasDaVerificacao, medidasDoProjeto } 
 import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAmbientesQueExistem } from './contextoDoProjeto'
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
-import { commitsComAssinatura, diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeAssinaturaNosCommits, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
+import {
+  commitsComAssinatura,
+  commitsDeOutraConta,
+  diffSoDaFase,
+  FORMATO_DO_LOG_DE_AUTORES,
+  listaDosRastros,
+  massaNoDiff,
+  rastrosNoDiff,
+  recusaDeAssinaturaNosCommits,
+  recusaDeAutorNosCommits,
+  recusaDeMassaNoDiff,
+  recusaDeMensagemComRastro,
+  termosDaMassa
+} from './rastros'
 import { leitorDeComandoReal, lerEstadoDaVpn, projetoPodeTerVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
@@ -328,7 +341,7 @@ import {
   gravarLicoesDaConclusao
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
-import { mergePeloCartao, type PoliticaDeAcessos } from './acessos'
+import { mergePeloCartao, type IdentidadeDeCommit, type PoliticaDeAcessos } from './acessos'
 import { AVISO_LIXO_DE_EDITOR, SAIDA_DA_ARVORE_SUJA, ignorarLixoDeEditor } from './lixoDeEditor'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
 // oferece ao Jean, mesma forma que a tela e `trabalho.ts` usam.
@@ -3213,7 +3226,41 @@ function criarBranchSemAmbiente(opts: OpcoesArquiteta, atividades: AtividadeServ
   return { ok: true, mensagem: `\n\nBranch da atividade: \`${branch}\`, criada a partir de \`${origem}\` (onde o clone estava; o projeto não tem ambiente com base declarada). Ela fica local.${checkout.aviso ? ` ${checkout.aviso}` : ''}` }
 }
 
+/**
+ * 06/12 (DKT): a conta de commit que o projeto declara na ficha passa a valer no clone ANTES do primeiro commit da atividade. Na DKT
+ * todo commit sai como a conta do cliente, e isso dependia só do `.git/config` do clone, posto à mão; clone refeito commitaria como
+ * `jean@<máquina>`, sem erro (a VPS não tem identidade global e o host tem nome completo). É o mesmo `git config --local` que a tela
+ * Git da mikoshi-web faz ao salvar a identidade, só que ela só alcança os repositórios registrados na ficha.
+ *
+ * Devolve a nota do que mudou, para a Arquiteta relatar (`''` quando já estava certa, quando o projeto não declara conta ou quando o
+ * git não deixou gravar). Nunca segura a branch: a garantia é a conferência antes do merge (`recusaDeAutorNosCommitsDaAtividade`).
+ */
+export function acertarContaDeCommitDoClone(pasta: string, conta: IdentidadeDeCommit | undefined, rotulo = 'o clone'): string {
+  if (!conta) return ''
+  const nome = git(pasta, ['config', '--local', '--get', 'user.name'])
+  const email = git(pasta, ['config', '--local', '--get', 'user.email'])
+  if (nome.ok && email.ok && nome.saida === conta.nome && email.saida.toLowerCase() === conta.email.toLowerCase()) return ''
+  if (!git(pasta, ['config', '--local', 'user.name', conta.nome]).ok || !git(pasta, ['config', '--local', 'user.email', conta.email]).ok) return ''
+  const antes = nome.ok || email.ok ? `${nome.ok ? nome.saida : '(sem nome)'} <${email.ok ? email.saida : 'sem e-mail'}>` : 'nenhuma no clone'
+  return `\n\n(Conta de commit: ${rotulo} passou a usar a do projeto, ${conta.nome} <${conta.email}>; antes: ${antes}.)`
+}
+
+/** A nota da conta de commit entra no fim da mensagem de quem criou a branch; a recusa segue como veio. */
+function comANotaDaConta<R extends { ok: boolean; mensagem: string }>(r: R, nota: string): R {
+  return nota && r.ok ? { ...r, mensagem: `${r.mensagem}${nota}` } : r
+}
+
 export function criarBranchDaAtividade(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade
+): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  // Com vários repositórios quem acerta a conta é `criarBranchesPorRepositorio` (ele também é chamado direto, quando um repositório entra depois).
+  const nota = ehMultiRepo(opts.projeto) ? '' : acertarContaDeCommitDoClone(opts.projeto.pasta, opts.integracoes?.politica.identidadeDosCommits)
+  return comANotaDaConta(criarBranchDaAtividadeSemAConta(opts, atividades, a), nota)
+}
+
+function criarBranchDaAtividadeSemAConta(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade
@@ -3534,6 +3581,23 @@ function repositoriosTocados(opts: OpcoesArquiteta, a: Atividade): RepositorioDo
  * trocaram voltam para onde estavam e a branch recém-criada some.
  */
 export function criarBranchesPorRepositorio(
+  opts: OpcoesArquiteta,
+  atividades: AtividadeService,
+  a: Atividade,
+  apenas?: RepositorioDoProjeto[]
+): { ok: true; mensagem: string } | { ok: false; mensagem: string } {
+  // 06/12: a conta de commit do projeto em cada repositório que vai ganhar branch, antes do primeiro commit (ver `acertarContaDeCommitDoClone`).
+  const conta = opts.integracoes?.politica.identidadeDosCommits
+  const notas = conta
+    ? (apenas ?? repositoriosTocados(opts, a))
+        .filter((r) => !r.somenteLeitura)
+        .map((r) => acertarContaDeCommitDoClone(r.pasta, conta, r.nome))
+        .join('')
+    : ''
+  return comANotaDaConta(criarBranchesPorRepositorioSemAConta(opts, atividades, a, apenas), notas)
+}
+
+function criarBranchesPorRepositorioSemAConta(
   opts: OpcoesArquiteta,
   atividades: AtividadeService,
   a: Atividade,
@@ -8725,22 +8789,53 @@ export function avisoDePendenciaQueBloqueia(pendencias: ReadonlyArray<{ id: stri
  * quem não tem base também não tem o que mergear. `corrigir_commit` serve só para o último commit ainda não publicado (o texto da recusa diz).
  */
 export function recusaDeAssinaturaNosCommitsDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | null {
-  const candidatos = ehMultiRepo(opts.projeto)
-    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
-    : a.branch
-      ? [{ nome: '', pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
-      : []
   const recusas: string[] = []
-  for (const c of candidatos) {
-    if (!c.base) continue
-    const refBase = [`origin/${c.base}`, c.base].find((r) => git(c.pasta, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).ok)
-    if (!refBase) continue
-    const log = git(c.pasta, ['log', '--format=%H%x1f%B%x1e', `${refBase}..${c.branch}`])
+  for (const c of branchesDaAtividadeComBase(opts, a)) {
+    const log = git(c.pasta, ['log', '--format=%H%x1f%B%x1e', `${c.refBase}..${c.branch}`])
     if (!log.ok) continue
     const achados = commitsComAssinatura(log.saida)
     if (!achados.length) continue
     const ultimo = git(c.pasta, ['rev-parse', c.branch])
     const r = recusaDeAssinaturaNosCommits(c.nome, c.branch, achados, ultimo.ok ? ultimo.saida : '')
+    if (r) recusas.push(r)
+  }
+  return recusas.length ? recusas.join('\n\n') : null
+}
+
+/**
+ * As branches da atividade com a base já resolvida no clone (`origin/<base>`, senão a local): `<refBase>..<branch>` é o que a atividade
+ * commitou. Sem a base resolvida (não buscada, sem `origin`) o repositório fica de fora, e quem não tem base também não tem o que mergear.
+ */
+function branchesDaAtividadeComBase(opts: OpcoesArquiteta, a: Atividade): { nome: string; pasta: string; branch: string; refBase: string }[] {
+  const candidatos = ehMultiRepo(opts.projeto)
+    ? repositoriosComBranch(opts, a).map(({ repo, branch }) => ({ nome: repo.nome, pasta: repo.pasta, branch, base: baseDoRepositorio(a, repo) }))
+    : a.branch
+      ? [{ nome: '', pasta: opts.projeto.pasta, branch: a.branch, base: branchBaseDaAtividade(opts, a) }]
+      : []
+  const out: { nome: string; pasta: string; branch: string; refBase: string }[] = []
+  for (const c of candidatos) {
+    if (!c.base) continue
+    const refBase = [`origin/${c.base}`, c.base].find((r) => git(c.pasta, ['rev-parse', '--verify', '--quiet', `${r}^{commit}`]).ok)
+    if (refBase) out.push({ nome: c.nome, pasta: c.pasta, branch: c.branch, refBase })
+  }
+  return out
+}
+
+/**
+ * 06/12 (DKT): todo commit da atividade sai com a conta de commit que o projeto declara na ficha (`identidadeDosCommits`). Lê autor e
+ * committer de `git log <base>..<branch>` em cada repositório da atividade e recusa quando algum não bate. Commit mais antigo que a
+ * atividade fica de fora (a branch que ela continuou por `partir_de`). Projeto que não declara conta não é conferido.
+ * A plataforma já acerta a conta do clone ao criar a branch (`acertarContaDeCommitDoClone`); esta é a conferência do que saiu de fato,
+ * e pega também o commit feito com `--author` ou com `-c user.email=`.
+ */
+export function recusaDeAutorNosCommitsDaAtividade(opts: OpcoesArquiteta, a: Atividade): string | null {
+  const conta = opts.integracoes?.politica.identidadeDosCommits
+  if (!conta) return null
+  const recusas: string[] = []
+  for (const c of branchesDaAtividadeComBase(opts, a)) {
+    const log = git(c.pasta, ['log', FORMATO_DO_LOG_DE_AUTORES, `${c.refBase}..${c.branch}`])
+    if (!log.ok) continue
+    const r = recusaDeAutorNosCommits(c.nome, c.branch, c.refBase, commitsDeOutraConta(log.saida, conta, a.criadaEm), conta)
     if (r) recusas.push(r)
   }
   return recusas.length ? recusas.join('\n\n') : null
@@ -8761,6 +8856,9 @@ async function mergeComOkDoJean(
   // vai publicada do mesmo jeito). O gancho do dev (`hookDoCommit`) já barra na sessão; esta é a conferência da plataforma.
   const comAssinatura = recusaDeAssinaturaNosCommitsDaAtividade(opts, a)
   if (comAssinatura) return { ok: false, mensagem: `Antes do cartão de merge: ${comAssinatura}\n\nA atividade continua aberta.` }
+  // 06/12: nem com outra conta de commit que não a do projeto (a DKT commita como a conta do cliente). Vale pelos dois caminhos, como a assinatura.
+  const deOutraConta = recusaDeAutorNosCommitsDaAtividade(opts, a)
+  if (deOutraConta) return { ok: false, mensagem: `Antes do cartão de merge: ${deOutraConta}\n\nA atividade continua aberta.` }
   const motivo = semProducaoMotivo?.trim()
   const plano = planoDeMerge(opts, a)
   if (motivo) {
