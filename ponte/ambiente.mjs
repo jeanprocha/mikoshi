@@ -39,6 +39,15 @@
  * `~/acessos/bin/vpn-openvpn3.sh`, `snx-rs` pelo `vpn.sh`, `nenhuma` direto.
  * Sem ficha, só o DKT (anterior às fichas) continua na snx-rs; os outros não
  * sobem VPN nenhuma — nunca a de outro projeto.
+ *
+ * A VPN DA ATIVIDADE (09/11 para a openvpn3, 06/12 para a snx-rs da DKT): a regra
+ * da Fase 4 vale FORA de atividade. Com uma atividade viva do projeto, a VPN
+ * sobe na primeira operação e fica de pé até o fim da atividade
+ * (`garantirVpnDaAtividade`, `vpnFimDaAtividade`, e o vigia de 5 min em
+ * `fecharVpnsSemAtividade`). A DKT ficou de fora em 09/11 por decisão do Jean
+ * ("o DKT mantém as regras de antes") e entrou em 06/12, também por decisão
+ * dele: com o "sobe, opera, derruba" a prova de tela na homologação não se
+ * sustentava.
  */
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -59,6 +68,11 @@ const OPENVPN3_SH = process.env.AMBIENTE_OPENVPN3_SH || join(ACESSOS, 'bin', 'vp
 const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
 /** Projetos de antes das fichas de VPN: sem `vpn/config.json`, continuam na VPN que sempre usaram. */
 const LEGADO_SNX = new Set(['dkt'])
+/**
+ * A marca que o `vpn.sh subir-atividade` grava (MARCA_ATIVIDADE no script): a snx-rs de pé é a de uma atividade. Em /run, que some no
+ * reinício da máquina junto com a VPN. Override só para teste.
+ */
+const MARCA_SNX = process.env.AMBIENTE_MARCA_SNX || '/run/mikoshi-vpn-snx.atividade'
 /**
  * Nome/caminho de `ssh` e `php` — override só para teste
  * (`scripts/testar-ambientes.mjs`). Em produção (VPS, Linux) nunca setadas, e
@@ -154,12 +168,12 @@ function execFileP(cmdBruto, argsBrutos, opts = {}) {
  * na VPS), mas o parâmetro `stdin` continua existindo para o caso de um
  * subcomando futuro precisar — nunca em argv, onde apareceria em `ps`/log.
  *
- * `subir`/`descer` mexem na rede da máquina e passam por `sudo -n` (a VPS já
- * tem sudo sem senha para o usuário — docs/G8.8-LEVANTAMENTO.md §1.3). `estado`
- * só lê e não precisa de root.
+ * `subir`/`subir-atividade`/`descer` mexem na rede da máquina e passam por
+ * `sudo -n` (a VPS já tem sudo sem senha para o usuário —
+ * docs/G8.8-LEVANTAMENTO.md §1.3). `estado` só lê e não precisa de root.
  */
 function rodarVpnSh(subcomando, { stdin, timeout = TIMEOUT_VPN_MS } = {}) {
-  const usaSudo = subcomando === 'subir' || subcomando === 'descer'
+  const usaSudo = subcomando === 'subir' || subcomando === 'subir-atividade' || subcomando === 'descer'
   // Override só para teste (`scripts/testar-ambientes.mjs`): esta máquina de
   // desenvolvimento é Windows e alguns Windows já trazem um `sudo.exe`
   // próprio, que resolve pelo PATH ANTES do dublê — dando o comando certo
@@ -234,24 +248,25 @@ function apelidoDe(pastaProjeto) {
 
 /**
  * Qual VPN este projeto usa, pela ficha `~/acessos/<apelido>/vpn/config.json`.
- * Devolve `{ tipo: 'openvpn3', perfil } | { tipo: 'snx-rs' } | { tipo: 'nenhuma' }`
+ * Devolve `{ tipo: 'openvpn3', perfil, alvos } | { tipo: 'snx-rs', alvos } | { tipo: 'nenhuma' }`
  * ou `{ tipo: 'invalida', motivo }` — ficha estragada nunca vira "sobe a do DKT".
  */
 export function vpnDoProjeto(pastaProjeto) {
   const apelido = apelidoDe(pastaProjeto)
   const arquivo = join(ACESSOS, apelido, 'vpn', 'config.json')
-  if (!existsSync(arquivo)) return { tipo: LEGADO_SNX.has(apelido) ? 'snx-rs' : 'nenhuma', apelido }
+  if (!existsSync(arquivo)) return LEGADO_SNX.has(apelido) ? { tipo: 'snx-rs', apelido, alvos: [] } : { tipo: 'nenhuma', apelido }
   let cfg
   try {
     cfg = JSON.parse(readFileSync(arquivo, 'utf8'))
   } catch {
     return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} (vpn/config.json) não é um JSON válido` }
   }
-  if (cfg?.tipo === 'nenhuma' || cfg?.tipo === 'snx-rs') return { tipo: cfg.tipo, apelido }
+  if (cfg?.tipo === 'nenhuma') return { tipo: 'nenhuma', apelido }
+  // `alvos` (05/12): os endereços que o Jean declarou como "atrás desta VPN" na tela Rede (host ou host:porta). Até aqui só o botão
+  // "Testar conexão" os usava; agora dizem também quando uma chamada de API ou de tela precisa da VPN da atividade.
+  const alvos = Array.isArray(cfg?.alvos) ? cfg.alvos.filter((a) => typeof a === 'string' && a.trim()) : []
+  if (cfg?.tipo === 'snx-rs') return { tipo: 'snx-rs', apelido, alvos }
   if (cfg?.tipo === 'openvpn3') {
-    // `alvos` (05/12): os endereços que o Jean declarou como "atrás desta VPN" na tela Rede (host ou host:porta). Até aqui só o botão
-    // "Testar conexão" os usava; agora dizem também quando uma chamada de API ou de tela precisa da VPN da atividade.
-    const alvos = Array.isArray(cfg.alvos) ? cfg.alvos.filter((a) => typeof a === 'string' && a.trim()) : []
     if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido, alvos }
     return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} é openvpn3 sem um perfil válido` }
   }
@@ -259,7 +274,16 @@ export function vpnDoProjeto(pastaProjeto) {
 }
 
 /** Sem projeto (chamada antiga, só a CLI e os testes do DKT): a snx-rs de sempre. */
-const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs' })
+const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs', alvos: [] })
+
+/** As VPNs que uma atividade viva segura de pé (a `nenhuma` e a ficha inválida, não). */
+const ehVpnDeAtividade = (vpn) => vpn.tipo === 'openvpn3' || vpn.tipo === 'snx-rs'
+
+/** Duas fichas apontam para a MESMA VPN? A openvpn3 é uma por perfil; a snx-rs é uma só na máquina (interface e config fixas no vpn.sh). */
+const mesmaVpn = (a, b) => (a.tipo === 'snx-rs' && b.tipo === 'snx-rs') || (a.tipo === 'openvpn3' && b.tipo === 'openvpn3' && a.perfil === b.perfil)
+
+/** A marca "esta VPN de pé é a de uma atividade": a que o `vpn-openvpn3.sh` grava com `VPN_LIMITE=0`, ou a do `vpn.sh subir-atividade`. */
+const marcaDaAtividade = (vpn) => (vpn.tipo === 'openvpn3' ? marcaSemLimite(vpn.perfil) : MARCA_SNX)
 
 async function rodarNaVpn(vpn, subcomando) {
   return vpn.tipo === 'openvpn3' ? rodarOpenvpn3(vpn.perfil, subcomando) : rodarVpnSh(subcomando)
@@ -328,13 +352,15 @@ export function atividadeViva(apelido) {
 }
 
 /**
- * A atividade viva de QUALQUER projeto que usa este perfil openvpn3 (`{ apelido, slug }`), ou null.
+ * A atividade viva de QUALQUER projeto que usa a mesma VPN que `vpn` (`{ apelido, slug }`), ou null.
  *
  * 05/12: REIN e Reforma Tributária usam o mesmo perfil, e a VPN é uma só. Quem decidia derrubar olhava só o projeto da vez: em 04/12 o
  * vigia derrubou a VPN 22 vezes "em nome" da Reforma (sem atividade) enquanto atividades da REIN rodavam nela. A VPN é do PERFIL: só cai
  * quando nenhum projeto que a usa tem atividade viva. Sem a lista de projetos (máquina sem mikoshi-web), vale só o projeto de quem pergunta.
+ * 06/12: o mesmo para a snx-rs, que é uma só na máquina, seja qual for o projeto que a escolheu na tela Rede.
  */
-export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
+export function atividadeVivaNaVpn(vpn) {
+  const apelidoDeQuemPergunta = vpn.apelido
   let lista = []
   try {
     lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
@@ -345,10 +371,10 @@ export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
   for (const p of Array.isArray(lista) ? lista : []) {
     if (!p?.pasta || typeof p.apelido !== 'string' || vistos.has(p.apelido)) continue
     vistos.add(p.apelido)
-    const vpn = vpnDoProjeto(p.pasta)
-    if (vpn.tipo !== 'openvpn3' || vpn.perfil !== perfil) continue
-    const slug = atividadeViva(vpn.apelido)
-    if (slug) return { apelido: vpn.apelido, slug }
+    const outra = vpnDoProjeto(p.pasta)
+    if (!mesmaVpn(outra, vpn)) continue
+    const slug = atividadeViva(outra.apelido)
+    if (slug) return { apelido: outra.apelido, slug }
   }
   if (apelidoDeQuemPergunta && !vistos.has(apelidoDeQuemPergunta)) {
     const slug = atividadeViva(apelidoDeQuemPergunta)
@@ -357,18 +383,29 @@ export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
   return null
 }
 
+/** O caso da openvpn3, pelo nome do perfil (`atividadeVivaNaVpn`). */
+export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
+  return atividadeVivaNaVpn({ tipo: 'openvpn3', perfil, apelido: apelidoDeQuemPergunta })
+}
+
 /**
- * Sobe (ou confirma) a VPN openvpn3 do projeto SEM desligamento automático (`VPN_LIMITE=0`: o script desarma o timer e
- * grava a marca "sem limite", que faz o botão da tela Conexão não rearmar os 5 min enquanto ela valer). Chamar de novo é
- * barato e idempotente: com a VPN de pé, o script só desarma um timer que o botão tenha armado.
+ * Sobe (ou confirma) a VPN do projeto como VPN DA ATIVIDADE: de pé até o fim dela, sem o desligamento de 5 min.
+ *  - openvpn3: `VPN_LIMITE=0` (o script desarma o timer e grava a marca "sem limite", que faz o botão da tela Conexão não rearmar os
+ *    5 min enquanto ela valer);
+ *  - snx-rs (a DKT, desde 06/12): `vpn.sh subir-atividade` (grava a marca e troca o homem-morto de 5 min por um de 12 h, que é só a
+ *    rede de segurança: quem derruba é o fim da atividade e o vigia).
+ * Chamar de novo é barato e idempotente: com a VPN de pé, o script só troca o timer que o botão tenha armado.
  */
 export async function garantirVpnDaAtividade(pastaProjeto) {
   const inicio = agora()
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo === 'nenhuma') return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
   if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
-  // A snx-rs (DKT) segue as regras antigas: sobe, opera, derruba (decisão do Jean, G.22: o DKT mantém as regras de antes).
-  if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'VPN do DKT: segue o ciclo de cada operação', truncado: false, duracaoMs: 0 }
+  if (vpn.tipo === 'snx-rs') {
+    const r = await rodarVpnSh('subir-atividade')
+    const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
+    return { ok: r.codigo === 0, saida: saida || '(sem saída)', truncado, duracaoMs: agora() - inicio }
+  }
   // 09/11: a implantação da mikoshi-web reinstalou o script antigo, que lê VPN_LIMITE=0 como "derrubar já" e derrubou a VPN da
   // prova do preview ctrle no fechamento. Script sem a marca "sem limite": um limite longo no lugar do 0.
   const r = await rodarOpenvpn3(vpn.perfil, 'subir', { VPN_LIMITE: scriptConheceSemLimite() ? '0' : String(LIMITE_COM_SCRIPT_ANTIGO_S) })
@@ -396,20 +433,20 @@ function hostDoEndereco(endereco) {
  *  - o host da URL é um dos ALVOS declarados na Rede do projeto: sobe antes da chamada, e desarma o timer que o botão tenha armado;
  *  - `depoisDeFalha`: a conexão falhou e a VPN estava FORA: sobe, e quem chamou repete a chamada uma vez. Com ela já de pé a falha não é
  *    dela, e nada muda.
- * Só com atividade viva do projeto e só openvpn3 (a snx-rs do DKT segue o ciclo de cada operação). `ligou` diz que ela estava fora e subiu.
+ * Só com atividade viva do projeto (openvpn3 e, desde 06/12, a snx-rs da DKT). `ligou` diz que ela estava fora e subiu.
  */
 export async function garantirVpnParaUrl(pastaProjeto, url, { depoisDeFalha = false } = {}) {
   const nada = (saida) => ({ ok: true, ligou: false, saida })
   const vpn = vpnDoProjeto(pastaProjeto)
-  if (vpn.tipo !== 'openvpn3') return nada('sem VPN de atividade neste projeto')
+  if (!ehVpnDeAtividade(vpn)) return nada('sem VPN de atividade neste projeto')
   if (!atividadeViva(vpn.apelido)) return nada('sem atividade viva: a VPN da atividade não se aplica')
   const host = hostDoEndereco(url)
   const ehAlvo = !!host && vpn.alvos.some((a) => hostDoEndereco(a) === host)
   if (!ehAlvo && !depoisDeFalha) return nada('o endereço não é um alvo declarado da VPN')
   const jaEstava = await vpnJaConectada(vpn)
   if (jaEstava && !ehAlvo) return nada('a VPN já estava de pé: a falha não é dela')
-  // De pé e já sem limite: é a VPN da atividade; chamar o `subir` de novo só gastaria um processo a cada chamada de API.
-  if (jaEstava && existsSync(marcaSemLimite(vpn.perfil))) return nada('a VPN da atividade já estava de pé')
+  // De pé e já com a marca: é a VPN da atividade; chamar o `subir` de novo só gastaria um processo a cada chamada de API.
+  if (jaEstava && existsSync(marcaDaAtividade(vpn))) return nada('a VPN da atividade já estava de pé')
   const r = await garantirVpnDaAtividade(pastaProjeto)
   return { ok: r.ok, ligou: r.ok && !jaEstava, saida: r.saida }
 }
@@ -426,16 +463,19 @@ export function scriptConheceSemLimite(caminho = OPENVPN3_SH) {
   }
 }
 
-/** Derruba a VPN openvpn3 do projeto no fim da atividade (concluída ou cancelada). DKT/sem VPN: nada a fazer. */
+/** Derruba a VPN do projeto no fim da atividade (concluída ou cancelada). Sem VPN: nada a fazer. */
 export async function vpnFimDaAtividade(pastaProjeto) {
   const vpn = vpnDoProjeto(pastaProjeto)
-  if (vpn.tipo !== 'openvpn3') return { ok: true, saida: 'sem VPN de atividade neste projeto', truncado: false, duracaoMs: 0 }
-  // A VPN é do perfil, não do projeto: a atividade de outro projeto que usa o mesmo perfil a segura (ver `atividadeVivaNoPerfil`).
-  const viva = atividadeVivaNoPerfil(vpn.perfil, vpn.apelido)
+  if (!ehVpnDeAtividade(vpn)) return { ok: true, saida: 'sem VPN de atividade neste projeto', truncado: false, duracaoMs: 0 }
+  // A VPN é do perfil, não do projeto: a atividade de outro projeto que usa a mesma VPN a segura (ver `atividadeVivaNaVpn`).
+  const viva = atividadeVivaNaVpn(vpn)
   if (viva) {
     const onde = viva.apelido === vpn.apelido ? 'neste projeto' : `em ${viva.apelido}, que usa a mesma VPN`
     return { ok: true, saida: `ainda há atividade viva ${onde}: a VPN fica`, truncado: false, duracaoMs: 0 }
   }
+  // snx-rs: só cai aqui a VPN que uma atividade ligou (a marca). Sem a marca ela está fora ou foi subida à mão, e quem subiu, derruba.
+  // Também poupa um `sudo` no fim de toda atividade da DKT que não tocou a homologação.
+  if (vpn.tipo === 'snx-rs' && !existsSync(MARCA_SNX)) return { ok: true, saida: 'a VPN não foi ligada por atividade: nada a derrubar', truncado: false, duracaoMs: 0 }
   return vpnDescer(pastaProjeto)
 }
 
@@ -446,7 +486,7 @@ export function marcaSemLimite(perfil, home = homedir()) {
 }
 
 /**
- * O vigia de 5 min (`ponte/vigia.mjs`): derruba a VPN openvpn3 que uma atividade ligou (marca "sem limite") quando o
+ * O vigia de 5 min (`ponte/vigia.mjs`): derruba a VPN que uma atividade ligou (a marca, openvpn3 ou snx-rs) quando o
  * projeto já não tem atividade viva. É a garantia de "cai sempre no fim da atividade" mesmo se o fechamento não a
  * derrubou (ponte que caiu, atividade cancelada pela web). Devolve o que fez, um item por projeto.
  */
@@ -460,15 +500,16 @@ export async function fecharVpnsSemAtividade() {
   }
   // Um perfil compartilhado por dois projetos é UMA VPN: decide-se por perfil, uma vez, e só cai se nenhum projeto que o usa tem
   // atividade viva (05/12; antes o laço olhava projeto a projeto e o que estava parado derrubava a VPN do que estava rodando).
-  const perfisVistos = new Set()
+  const vpnsVistas = new Set()
   for (const p of Array.isArray(lista) ? lista : []) {
     if (!p?.pasta || !p?.apelido) continue
     const vpn = vpnDoProjeto(p.pasta)
-    if (vpn.tipo !== 'openvpn3') continue
-    if (perfisVistos.has(vpn.perfil)) continue
-    perfisVistos.add(vpn.perfil)
-    if (!existsSync(marcaSemLimite(vpn.perfil))) continue
-    if (atividadeVivaNoPerfil(vpn.perfil, vpn.apelido)) continue
+    if (!ehVpnDeAtividade(vpn)) continue
+    const chave = vpn.tipo === 'openvpn3' ? `openvpn3:${vpn.perfil}` : 'snx-rs'
+    if (vpnsVistas.has(chave)) continue
+    vpnsVistas.add(chave)
+    if (!existsSync(marcaDaAtividade(vpn))) continue
+    if (atividadeVivaNaVpn(vpn)) continue
     const r = await vpnDescer(p.pasta)
     feitos.push({ apelido: vpn.apelido, ok: r.ok, saida: r.saida })
   }
@@ -484,7 +525,7 @@ export async function fecharVpnsSemAtividade() {
  * Com openvpn3 já de pé nem se chama o `subir`: ele rearmaria o desligamento
  * automático para 5 min e encurtaria a janela que o Jean abriu à mão (ex.:
  * `VPN_LIMITE=7200`). A snx-rs segue como sempre (o `subir` só rearma o
- * homem-morto dela).
+ * homem-morto dela, e nem isso quando ela é a VPN de uma atividade).
  *
  * `operar()` só roda quando a VPN sobe; se não sobe, devolve o motivo da
  * subida sem tentar nada.
@@ -493,11 +534,12 @@ async function comVpn(pastaProjeto, operar) {
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo === 'invalida') return { ok: false, saida: `VPN não subiu: ${vpn.motivo}`, truncado: false, duracaoMs: 0 }
   if (vpn.tipo === 'nenhuma') return operar()
-  // VPN DA ATIVIDADE (decisão do Jean, 09/11): com uma atividade viva do projeto, a VPN openvpn3 sobe sem desligamento
-  // automático e NÃO cai depois da operação — cai no fim da atividade (`vpnFimDaAtividade` no concluir/cancelar e o vigia
+  // VPN DA ATIVIDADE (decisão do Jean, 09/11): com uma atividade viva do projeto, a VPN sobe sem o desligamento de 5 min
+  // e NÃO cai depois da operação — cai no fim da atividade (`vpnFimDaAtividade` no concluir/cancelar e o vigia
   // de 5 min em `fecharVpnsSemAtividade`). Na atividade do preview ctrle (08/11) o ciclo sobe→opera→desce e o timer de 5
   // min derrubaram a VPN no meio do preview três vezes, e o Jean esperou 2h em cartões de "ligue a VPN".
-  if (vpn.tipo === 'openvpn3' && atividadeViva(vpn.apelido)) {
+  // A snx-rs da DKT entrou em 06/12 (ver `garantirVpnDaAtividade`).
+  if (ehVpnDeAtividade(vpn) && atividadeViva(vpn.apelido)) {
     const subida = await garantirVpnDaAtividade(pastaProjeto)
     if (!subida.ok) return { ok: false, saida: `VPN não subiu: ${subida.saida}`, truncado: false, duracaoMs: subida.duracaoMs }
     return operar()

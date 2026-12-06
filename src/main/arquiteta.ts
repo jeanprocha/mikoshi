@@ -59,7 +59,7 @@ import { ambientesComOrigem, recusaDoMundoDaRodada, rodadasEscondidas, textoDeAm
 import { entradasDaAtividade, registrarNoIndiceDoAmbiente, type EntradaDoIndice, type TipoDeChamada } from './indiceDoAmbiente'
 import { ambienteDeTesteEmDia, contaComoPublicacao, digitaisDosEnvios, digitaisNoAr, enviosSemNovidade, horaLocal, linhasForaDoCommit, planoTrocaCodigoDoServidor, publicacaoDefasada, RE_ARTISAN_QUE_CACHEIA } from './publicacaoNoAr'
 import { commitsComAssinatura, diffSoDaFase, listaDosRastros, massaNoDiff, rastrosNoDiff, recusaDeAssinaturaNosCommits, recusaDeMassaNoDiff, recusaDeMensagemComRastro, termosDaMassa } from './rastros'
-import { leitorDeComandoReal, lerEstadoDaVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
+import { leitorDeComandoReal, lerEstadoDaVpn, projetoPodeTerVpn, textoDoEstadoDaVpn, type LeitorDeComando } from './estadoDaVpn'
 import {
   MAXIMO_OCORRENCIAS_POR_TERMO,
   MAXIMO_TERMOS_DA_PROCURA,
@@ -7197,9 +7197,8 @@ async function garantirVpnDoPreview(opts: OpcoesArquiteta, config: ReturnType<ty
 function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
   const nada = { ok: true, ligou: false, saida: '' }
   return async (url, depoisDeFalha) => {
-    // Só projeto com ficha de VPN: carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
-    const fichaDaVpn = join(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido, 'vpn', 'config.json')
-    if (!existsSync(fichaDaVpn)) return nada
+    // Só projeto com VPN (a ficha, ou a DKT de antes das fichas): carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
+    if (!projetoPodeTerVpn(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido)) return nada
     try {
       const mod = (await import(CAMINHO_AMBIENTE_MJS)) as {
         garantirVpnParaUrl?: (pasta: string, url: string, o: { depoisDeFalha: boolean }) => Promise<{ ok: boolean; ligou: boolean; saida: string }>
@@ -7219,9 +7218,8 @@ function vpnDaChamadaDe(opts: OpcoesArquiteta): VpnDaChamada {
  * (`fecharVpnsSemAtividade`) derruba no tique seguinte.
  */
 async function derrubarVpnDaAtividade(opts: OpcoesArquiteta): Promise<void> {
-  // Só projeto com ficha de VPN: carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
-  const fichaDaVpn = join(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido, 'vpn', 'config.json')
-  if (!existsSync(fichaDaVpn)) return
+  // Só projeto com VPN (a ficha, ou a DKT de antes das fichas): carregar o ambiente.mjs à toa fixa as variáveis dele cedo demais (ele as lê na carga).
+  if (!projetoPodeTerVpn(process.env.AMBIENTE_ACESSOS_DIR || join(opts.home, 'acessos'), opts.projeto.apelido)) return
   try {
     const mod = (await import(CAMINHO_AMBIENTE_MJS)) as { vpnFimDaAtividade?: (pasta: string) => Promise<unknown> }
     if (typeof mod.vpnFimDaAtividade === 'function') await mod.vpnFimDaAtividade(opts.projeto.pasta)

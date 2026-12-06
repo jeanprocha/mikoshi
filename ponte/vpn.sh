@@ -16,13 +16,30 @@
 # segurança: 5 min, rearmado a cada `subir`, para o caso do processo Node
 # morrer entre subir e descer.
 #
-# Três subcomandos:
-#   vpn.sh subir    — sobe a VPN (snx-rs) se não estiver de pé; idempotente.
-#   vpn.sh descer   — derruba a VPN e desarma o homem-morto.
-#   vpn.sh estado   — só lê, não mexe em nada (não precisa de sudo).
+# A VPN DA ATIVIDADE (06/12, decisão do Jean): a regra de cima vale fora de
+# atividade. Com uma atividade viva do projeto, o `ambiente.mjs` chama
+# `subir-atividade`: a VPN fica de pé até o fim da atividade, como a
+# openvpn3 da REIN já ficava. O "sobe, opera, derruba" derrubava a VPN entre
+# uma chamada e outra, e a prova de tela na homologação não se sustentava.
+# Quem derruba é o fim da atividade e o vigia de 5 min (`vpnFimDaAtividade`
+# e `fecharVpnsSemAtividade`, no ambiente.mjs). Dois mecanismos:
+#   - a MARCA (`MARCA_ATIVIDADE`): diz ao `subir` comum (o botão da tela, a
+#     consulta de outra sessão) que NÃO rearme os 5 min por cima de uma VPN
+#     que uma atividade está usando. Mora em /run: some no reinício da
+#     máquina, junto com a VPN. O `sudo -n` não repassa variável de
+#     ambiente, por isso o modo é um subcomando e não um `VPN_LIMITE`;
+#   - o homem-morto continua existindo, de 12 h, rearmado a cada
+#     `subir-atividade`: se o fim da atividade e o vigia falharem os dois, a
+#     VPN do cliente ainda cai sozinha.
 #
-# `subir`/`descer` mexem na rede da máquina: quem chama este script (o
-# `ambiente.mjs`) já roda o script INTEIRO por `sudo -n vpn.sh subir|descer`
+# Quatro subcomandos:
+#   vpn.sh subir            — sobe a VPN (snx-rs) se não estiver de pé; idempotente.
+#   vpn.sh subir-atividade  — o mesmo, como VPN da atividade (marca, 12 h).
+#   vpn.sh descer           — derruba a VPN, desarma o homem-morto e tira a marca.
+#   vpn.sh estado           — só lê, não mexe em nada (não precisa de sudo).
+#
+# `subir`/`subir-atividade`/`descer` mexem na rede da máquina: quem chama este
+# script (o `ambiente.mjs`) já roda o script INTEIRO por `sudo -n vpn.sh <subcomando>`
 # — então aqui dentro já se está como root, e não há um segundo `sudo -n`
 # por cima. A VPS já tem sudo sem senha para o usuário `jean`
 # (docs/G8.8-LEVANTAMENTO.md §1.3; ainda irrestrito, ver
@@ -38,6 +55,10 @@ SNX_LOG="/tmp/mikoshi-vpn-snx.log"
 INTERFACE_VPN="snx-tun"
 UNIDADE_HOMEM_MORTO="mikoshi-vpn-morto"
 HOMEM_MORTO_MINUTOS="5"
+# A VPN da atividade: a marca e o prazo da rede de segurança (ver o topo).
+# O `ambiente.mjs` (MARCA_SNX) e o `estadoDaVpn.ts` (marcaDaSnx) leem o mesmo caminho.
+MARCA_ATIVIDADE="/run/mikoshi-vpn-snx.atividade"
+HOMEM_MORTO_ATIVIDADE="12h"
 # Tempo real medido na VPS (Fase 4): a interface sobe em ~0,5s. 20s é folga
 # generosa para uma rede mais lenta num dia ruim, sem travar para sempre.
 TIMEOUT_SUBIDA_SEGUNDOS="20"
@@ -58,7 +79,9 @@ rota_padrao() {
   ip route show default 2>/dev/null
 }
 
+# $1: o prazo (formato do systemd, ex.: "5min", "12h"); sem ele, os 5 min de sempre.
 rearmar_homem_morto() {
+  local prazo="${1:-${HOMEM_MORTO_MINUTOS}min}"
   # Substitui a unidade anterior a cada uso — sem isto, `subir` chamado duas
   # vezes deixaria o primeiro temporizador ainda de pé, encurtando a janela
   # sem ninguém perceber. `pkill -f snx-rs` é o mesmo padrão que o
@@ -78,7 +101,7 @@ rearmar_homem_morto() {
   systemctl stop "${UNIDADE_HOMEM_MORTO}.timer" "${UNIDADE_HOMEM_MORTO}.service" >/dev/null 2>&1 || true
   systemctl reset-failed "${UNIDADE_HOMEM_MORTO}.timer" "${UNIDADE_HOMEM_MORTO}.service" >/dev/null 2>&1 || true
   systemd-run --collect --unit="${UNIDADE_HOMEM_MORTO}" \
-    --on-active="${HOMEM_MORTO_MINUTOS}min" \
+    --on-active="${prazo}" \
     --description="Derruba a VPN do DKT se ninguem rearmar (homem-morto)" \
     pkill -f snx-rs >/dev/null 2>&1
 }
@@ -96,13 +119,39 @@ cmd_estado() {
   fi
 }
 
+# A VPN passa a ser a de uma atividade: a marca, e o homem-morto longo no
+# lugar do de 5 min. Marca que não grava não segura a subida: a VPN já está
+# de pé e a operação segue; só se perde a proteção contra o `subir` comum.
+marcar_atividade() {
+  : >"${MARCA_ATIVIDADE}" 2>/dev/null || log "não consegui gravar a marca da atividade em ${MARCA_ATIVIDADE}"
+  rearmar_homem_morto "${HOMEM_MORTO_ATIVIDADE}"
+}
+
+# $1: "atividade" quando quem pede é uma atividade viva (`subir-atividade`).
 cmd_subir() {
+  local modo="${1:-}"
   if interface_de_pe; then
+    if [ "${modo}" = "atividade" ]; then
+      # Também vale para a VPN que o botão subiu com 5 min: vira a da atividade, para não cair no meio dela.
+      marcar_atividade
+      echo "já conectada"
+      return 0
+    fi
+    if [ -e "${MARCA_ATIVIDADE}" ]; then
+      # Rearmar aqui trocaria as 12 h por 5 min e derrubaria a VPN no meio da atividade.
+      log "é a VPN de uma atividade — o homem-morto de ${HOMEM_MORTO_MINUTOS} min não é rearmado"
+      echo "já conectada"
+      return 0
+    fi
     log "já estava conectada — só rearmando o homem-morto"
     rearmar_homem_morto
     echo "já conectada"
     return 0
   fi
+
+  # Interface fora com a marca presente: sobrou de uma VPN que caiu sozinha
+  # (o homem-morto de 12 h, o gateway). Não vale para a subida de agora.
+  rm -f "${MARCA_ATIVIDADE}" 2>/dev/null || true
 
   if [ ! -x "${SNX_RS}" ]; then
     echo "cliente snx-rs não encontrado em ${SNX_RS}"
@@ -155,13 +204,18 @@ cmd_subir() {
     return 1
   fi
 
-  rearmar_homem_morto
+  if [ "${modo}" = "atividade" ]; then
+    marcar_atividade
+  else
+    rearmar_homem_morto
+  fi
   echo "conectada"
   return 0
 }
 
 cmd_descer() {
   desarmar_homem_morto
+  rm -f "${MARCA_ATIVIDADE}" 2>/dev/null || true
   if ! interface_de_pe; then
     echo "desconectada"
     return 0
@@ -185,9 +239,10 @@ cmd_descer() {
 case "${acao}" in
   estado) cmd_estado ;;
   subir) cmd_subir ;;
+  subir-atividade) cmd_subir atividade ;;
   descer) cmd_descer ;;
   *)
-    echo "uso: vpn.sh estado|subir|descer" >&2
+    echo "uso: vpn.sh estado|subir|subir-atividade|descer" >&2
     exit 2
     ;;
 esac

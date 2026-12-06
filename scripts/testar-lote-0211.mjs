@@ -302,9 +302,13 @@ console.log('\n(10) Fechamento à mão: sobras do clone na branch da rodada e a 
     fs.writeFileSync(join(y.home, 'atividades', 'lab-outra', 'atividade.json'), JSON.stringify({ apelido: 'lab', slug: 'lab-outra', estado: 'dev' }))
     const r2 = await P.fecharRodadaDeTesteTravada(y.parametros)
     ok('10.5: com OUTRA atividade aberta do projeto, a VPN fica de pé e a saída diz qual', y.vpnChamadas.length === 0 && r2.linhas.some((l) => l.includes('fica de pé') && l.includes('lab-outra')), r2.linhas.join('\n'))
+    // 06/12: a snx-rs da DKT passou a ficar de pé durante a atividade (ambiente.mjs, `garantirVpnDaAtividade`); o fechar a derruba como a openvpn3.
     const z = novo({ tipoVpn: 'snx-rs' })
     const r3 = await P.fecharRodadaDeTesteTravada(z.parametros)
-    ok('10.5: projeto sem VPN de atividade (snx-rs): nada a derrubar', z.vpnChamadas.length === 0 && r3.ok && r3.linhas.some((l) => l.includes('nada a derrubar')), r3.linhas.join('\n'))
+    ok('10.5: a snx-rs (DKT) também é VPN da atividade: o fechamento a derruba', z.vpnChamadas.length === 1 && r3.ok && r3.linhas.some((l) => l.includes('VPN da atividade derrubada')), r3.linhas.join('\n'))
+    const w = novo({ tipoVpn: 'nenhuma' })
+    const r4 = await P.fecharRodadaDeTesteTravada(w.parametros)
+    ok('10.5: projeto sem VPN: nada a derrubar', w.vpnChamadas.length === 0 && r4.ok && r4.linhas.some((l) => l.includes('nada a derrubar')), r4.linhas.join('\n'))
   }
 }
 

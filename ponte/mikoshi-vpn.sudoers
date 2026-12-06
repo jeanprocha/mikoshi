@@ -15,9 +15,11 @@
 # no dia em que a entrada ampla for revogada — decisão do Jean, não desta
 # ponte.
 #
-# `ambiente.mjs` chama exatamente `sudo -n <caminho>/vpn.sh subir` e
-# `sudo -n <caminho>/vpn.sh descer` (nunca `estado`, que não precisa de
-# root) — então é só essas duas formas, com o caminho INTEIRO da ponte
-# instalada, que precisam ser liberadas.
+# `ambiente.mjs` chama exatamente `sudo -n <caminho>/vpn.sh subir`,
+# `sudo -n <caminho>/vpn.sh subir-atividade` (06/12: a VPN que fica de pé
+# durante a atividade) e `sudo -n <caminho>/vpn.sh descer` (nunca `estado`,
+# que não precisa de root) — então é só essas três formas, com o caminho
+# INTEIRO da ponte instalada, que precisam ser liberadas. No dia em que a
+# entrada ampla for revogada, sem a segunda a atividade da DKT não liga a VPN.
 #
-jean ALL=(root) NOPASSWD: /home/jean/mikoshi-ponte/vpn.sh subir, /home/jean/mikoshi-ponte/vpn.sh descer
+jean ALL=(root) NOPASSWD: /home/jean/mikoshi-ponte/vpn.sh subir, /home/jean/mikoshi-ponte/vpn.sh subir-atividade, /home/jean/mikoshi-ponte/vpn.sh descer

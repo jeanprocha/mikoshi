@@ -313,6 +313,9 @@ console.log('\n4) De qual ambientes.json vem cada ambiente; o índice gravado pe
   const naoLeu = lerEstadoDaVpn(home, 'rein', leitor({}))
   ok('comando que não rodou: "não consegui ler", e manda NÃO afirmar ligada nem desligada', naoLeu.estado === 'desconhecido' && /Não afirme que está ligada nem desligada/.test(textoDoEstadoDaVpn(naoLeu)), textoDoEstadoDaVpn(naoLeu))
   writeFileSync(join(home, 'acessos', 'rein', 'vpn', 'config.json'), JSON.stringify({ tipo: 'snx-rs' }))
+  // 06/12: com a marca da VPN da atividade a snx-rs não mostra o timer. Na VPS ela pode existir de verdade (atividade da DKT em curso):
+  // o teste aponta para uma marca que não existe. O caso com a marca está em scripts/testar-vpn-da-dkt.mjs.
+  process.env.AMBIENTE_MARCA_SNX = join(home, 'sem-a-marca-da-snx')
   const snx = lerEstadoDaVpn(home, 'rein', leitor({ 'ip -o link show': '1: lo: <LOOPBACK>\n7: snx-tun: <POINTOPOINT>\n', 'systemctl list-timers --all --no-pager --no-legend': timers }))
   ok('snx-rs: ligada pela interface snx-tun, com o timer', snx.estado === 'ligada' && snx.ate === '2026-10-25T20:32:18.000Z', JSON.stringify(snx))
   ok('snx-rs sem a interface: desligada', lerEstadoDaVpn(home, 'rein', leitor({ 'ip -o link show': '1: lo: <LOOPBACK>\n' })).estado === 'desligada')

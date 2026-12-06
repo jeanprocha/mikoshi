@@ -40,6 +40,7 @@
     "test:persona": "node scripts/testar-persona.mjs",
     "test:persona-migrador": "node scripts/testar-persona-migrador.mjs",
     "test:ambientes": "node scripts/testar-ambientes.mjs",
+    "test:vpn-da-dkt": "node scripts/testar-vpn-da-dkt.mjs",
     "test:pasta-ia": "node scripts/testar-pasta-ia.mjs",
     "test:conferencia-das-bases": "node scripts/testar-conferencia-das-bases.mjs",
     "test:documentacao-da-verdade": "node scripts/testar-documentacao-da-verdade.mjs",

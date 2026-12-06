@@ -42,6 +42,18 @@ const PERFIL_VALIDO = /^[A-Za-z0-9._-]{1,40}$/
 /** Projetos de antes das fichas de VPN continuam na VPN que sempre usaram (como em `ponte/ambiente.mjs`). */
 const LEGADO_SNX = new Set(['dkt'])
 
+/**
+ * A marca que o `vpn.sh subir-atividade` grava: a snx-rs de pé é a VPN de uma atividade (06/12; o mesmo caminho de `MARCA_ATIVIDADE` no
+ * script e de `MARCA_SNX` em ponte/ambiente.mjs). Só o teste troca.
+ */
+export const marcaDaSnx = (): string => process.env.AMBIENTE_MARCA_SNX || '/run/mikoshi-vpn-snx.atividade'
+
+/**
+ * A plataforma tem VPN para cuidar neste projeto? A ficha da tela Rede, ou o projeto de antes das fichas (a DKT, na snx-rs). Quem liga e
+ * derruba a VPN da atividade pergunta isto antes de carregar o `ambiente.mjs`: só "a ficha existe" deixava a DKT sem ficha de fora.
+ */
+export const projetoPodeTerVpn = (pastaDosAcessos: string, apelido: string): boolean => existsSync(join(pastaDosAcessos, apelido, 'vpn', 'config.json')) || LEGADO_SNX.has(apelido)
+
 export function lerEstadoDaVpn(home: string, apelido: string, ler: LeitorDeComando): EstadoDaVpn {
   const arq = join(home, 'acessos', apelido, 'vpn', 'config.json')
   let tipo: string
@@ -101,7 +113,8 @@ function estadoDaSnx(apelido: string, ler: LeitorDeComando): EstadoDaVpn {
   const links = ler('ip', ['-o', 'link', 'show'])
   if (links === null) return { tipo: 'snx-rs', apelido, estado: 'desconhecido', detalhe: 'não consegui rodar `ip -o link show`' }
   if (!/snx-tun:/.test(links)) return { tipo: 'snx-rs', apelido, estado: 'desligada' }
-  return { tipo: 'snx-rs', apelido, estado: 'ligada', ...limiteDeDesligamento(ler, 'mikoshi-vpn-morto.timer') }
+  // Com a marca, o timer que existe é a rede de segurança de 12 h: mostrá-lo faria a Arquiteta tratar um prazo que não é o da atividade.
+  return { tipo: 'snx-rs', apelido, estado: 'ligada', ...(existsSync(marcaDaSnx()) ? { semLimite: true } : limiteDeDesligamento(ler, 'mikoshi-vpn-morto.timer')) }
 }
 
 /**
@@ -139,7 +152,9 @@ export function textoDoEstadoDaVpn(e: EstadoDaVpn): string {
   if (e.estado === 'desconhecido') return `VPN do projeto (${nome}): não consegui ler o estado — ${e.detalhe ?? 'sem detalhe'}. Não afirme que está ligada nem desligada. ${aviso}`
   if (e.estado === 'desligada') return `VPN do projeto (${nome}): DESLIGADA agora. As ferramentas de ambiente a sobem sozinhas quando precisam. ${aviso}`
   const desde = e.desde ? `, desde ${hora(e.desde)}` : ''
-  const ate = e.semLimite ? ', sem desligamento automático (a VPN da atividade: cai no fim dela)' : e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
+  // Na snx-rs a VPN da atividade ainda tem a rede de segurança de 12 h: "sem desligamento automático" seria falso para ela.
+  const daAtividade = e.tipo === 'snx-rs' ? ', é a VPN da atividade: fica de pé até o fim dela' : ', sem desligamento automático (a VPN da atividade: cai no fim dela)'
+  const ate = e.semLimite ? daAtividade : e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
   return `VPN do projeto (${nome}): ${e.estado === 'ligada' ? 'LIGADA' : `SUBINDO (${e.detalhe ?? 'sem detalhe'})`}${desde}${ate}. Uma consulta ao ambiente a deixa como está. ${aviso}`
 }
 

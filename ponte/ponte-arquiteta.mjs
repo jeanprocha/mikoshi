@@ -3476,7 +3476,8 @@ async function tratarVpn({ vpn, projeto, atividade, slug, home, seco }) {
   if (!vpn) return { acao: 'sem-dependencia' }
   try {
     const tipo = vpn.tipo(projeto.pasta)
-    if (tipo !== 'openvpn3') return { acao: 'sem-vpn', texto: `projeto sem VPN de atividade (${tipo})` }
+    // openvpn3 e, desde 06/12, a snx-rs da DKT: as duas ficam de pé durante a atividade (ambiente.mjs, `garantirVpnDaAtividade`).
+    if (tipo !== 'openvpn3' && tipo !== 'snx-rs') return { acao: 'sem-vpn', texto: `projeto sem VPN de atividade (${tipo})` }
     const outra = outraAtividadeViva(home, atividade?.apelido, slug)
     if (outra) return { acao: 'outra-atividade', texto: outra }
     if (seco) return { acao: 'derrubaria' }

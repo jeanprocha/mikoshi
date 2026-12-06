@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-06 07:30
+VPN da DKT (snx-rs): numa atividade viva ela passa a ficar de pé até o fim da atividade, como a openvpn3 já ficava. As ferramentas de ambiente, o preview com "vpn", `chamar_api`, `ver_tela` e `testar_na_tela` a ligam sozinhas; antes ela subia e caía a cada operação, e a prova de tela na homologação não se sustentava. Não peça ao Jean para ligar a VPN: se ela não subir, a resposta traz o motivo.
+
 ## 2026-12-05 20:29
 Contexto do projeto: cada linha de "As últimas atividades" agora diz onde o código dela ficou: "NA BASE: merge em `<base>` (data)" ou "FORA da base" (cancelada, merge recusado, sem merge gravado, rodada de teste). Só o que está na base existe no código de hoje: a SPEC e o resultado de atividade fora da base descrevem código que a base não tem; confira na base antes de contar com comando, estado, campo ou tela dela.
 

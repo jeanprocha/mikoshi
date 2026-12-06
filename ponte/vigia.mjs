@@ -681,7 +681,7 @@ if (!process.env.MIKOSHI_VIGIA_SEM_MAIN) {
 /**
  * VPN DA ATIVIDADE (decisão do Jean, 09/11): a VPN openvpn3 que uma atividade ligou fica de pé sem timer e cai no fim da
  * atividade. O fechamento já a derruba; este tique é a garantia para o fim que não passou por ele (ponte que caiu,
- * cancelamento pela web). Falhar aqui nunca derruba o vigia.
+ * cancelamento pela web). Falhar aqui nunca derruba o vigia. Desde 06/12 vale também para a snx-rs da DKT.
  */
 async function fecharVpnsOrfas() {
   try {
