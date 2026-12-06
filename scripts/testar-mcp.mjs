@@ -1290,8 +1290,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as treze que leem e as catorze que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 27 &&
+    'stdio: o arquivo de verdade anuncia as catorze que leem e as quinze que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 29 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
@@ -1305,17 +1305,18 @@ function conversar(arquivo, linhas, ambiente = {}) {
           'registrar_task',
           'ligar_vpn',
           'desligar_vpn',
+          'gravar_no_banco',
           'sincronizar_azure',
           'registrar_decisao',
 
           'retirar_decisao'
         ]) &&
-      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 13,
+      anunciadas.filter((t) => t.annotations.readOnlyHint === true).length === 14,
     j(anunciadas.map((t) => [t.name, t.annotations.readOnlyHint]))
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as catorze que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as quinze que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1333,11 +1334,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'registrar_task',
         'ligar_vpn',
         'desligar_vpn',
+        'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
 
         'retirar_decisao'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 14,
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 15,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1378,6 +1380,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         ['mudar_status_da_task', 'Mudar status da task'],
         ['ligar_vpn', 'Ligar VPN'],
         ['desligar_vpn', 'Desligar VPN'],
+        ['gravar_no_banco', 'Gravar no banco'],
         ['sincronizar_azure', 'Sincronizar Azure'],
         ['registrar_decisao', 'Registrar decisão'],
         ['retirar_decisao', 'Retirar decisão']
@@ -1498,6 +1501,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         'registrar_task',
         'ligar_vpn',
         'desligar_vpn',
+        'gravar_no_banco',
         'sincronizar_azure',
         'registrar_decisao',
 
@@ -1506,7 +1510,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 27,
+      lista.result.tools.length === 29,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -2549,7 +2553,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
               max: 500,
               celulasCortadas: 0,
               ms: 12,
-              alvo: 'homologacao · c7hml',
+              alvo: 'HML_ · MariaDB · 10.9.8.7/c7hml',
               rede: []
             }
           }),
@@ -2904,7 +2908,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
         j(feitas(n0)) === j(['GET /api/projetos/rein/console-banco']) &&
         j(amb.dados.ambientes) ===
           j([
-            { ambiente: 'HML_', tipo: 'mariadb', base: 'c7hml', pronto: true },
+            { ambiente: 'HML_', tipo: 'mariadb', base: 'c7hml', pronto: true, aceitaEscrita: true },
             {
               ambiente: 'PRD_',
               tipo: 'mariadb',
@@ -3022,7 +3026,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       sql: '  SELECT id FROM os WHERE id = 1  '
     })
     ok(
-      'consultar_banco: confere o ambiente e a VPN, manda a consulta e devolve colunas e linhas',
+      'consultar_banco: confere o ambiente e a VPN, manda a consulta e devolve colunas e linhas, com a base e sem o host do banco',
       !uma.erro &&
         j(feitas(n0)) ===
           j([
@@ -3035,7 +3039,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
         j(uma.dados.colunas) === j(['id']) &&
         j(uma.dados.linhas) === j([['1']]) &&
         uma.dados.devolvidas === 1 &&
-        uma.dados.banco === 'homologacao · c7hml' &&
+        uma.dados.base === 'c7hml' &&
+        !('banco' in uma.dados) &&
+        !uma.texto.includes('10.9.8.7') &&
         !('cortado' in uma.dados),
       j([uma, feitas(n0)])
     )
@@ -3396,6 +3402,408 @@ function conversar(arquivo, linhas, ambiente = {}) {
           desconectado.texto.includes('Configuração → Git'),
         j([semPorque.texto, sincronizou, desconectado.texto])
       )
+    }
+
+    // O quarto lote (06/12): escrever no banco em dois passos, a prévia (desfeita, sem cartão) e o gravar (com cartão).
+    {
+      const ambientesDeAntes = mundo.ambientes
+      const SO_LEITURA = {
+        prefixo: 'REP_',
+        ambiente: 'replica',
+        tipo: 'mariadb',
+        host: '10.9.8.8',
+        base: 'c7rep',
+        usuario: 'usuario_app',
+        pronto: true,
+        motivo: null,
+        escrita: false
+      }
+      mundo.ambientes = [...ambientesDeAntes, SO_LEITURA]
+      mundo.tipoDaVpn = 'openvpn3'
+      mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+      const UPDATE = "UPDATE os SET obs = 'conferido' WHERE id = 1034"
+      const PARA_GRAVAR =
+        'O Jean pediu para marcar a OS 1034 como conferida no banco de homologação.'
+      const CONFERENCIA = /^SELECT TABLE_NAME, ENGINE FROM information_schema\.TABLES /
+      const banco = {
+        semTransacao: [],
+        conferencia: null,
+        previa: { afetadas: 1, semWhere: false },
+        gravada: null,
+        pedidos: []
+      }
+      const resultado = (extra) =>
+        new Response(
+          j({
+            ok: true,
+            resultado: {
+              colunas: [],
+              linhas: [],
+              cortado: false,
+              max: 500,
+              celulasCortadas: 0,
+              ms: 9,
+              alvo: 'HML_ · MariaDB · 10.9.8.7/c7hml',
+              rede: [],
+              ...extra
+            }
+          }),
+          { status: 200 }
+        )
+      mundo.consulta = (corpo) => {
+        banco.pedidos.push(corpo)
+        if (CONFERENCIA.test(corpo.sql))
+          return banco.conferencia
+            ? banco.conferencia()
+            : resultado({ colunas: ['TABLE_NAME', 'ENGINE'], linhas: banco.semTransacao })
+        if (corpo.gravar === true)
+          return banco.gravada
+            ? banco.gravada()
+            : resultado({
+                escrita: {
+                  modo: 'gravada',
+                  afetadas: banco.previa.afetadas,
+                  tabela: 'os',
+                  semWhere: banco.previa.semWhere
+                }
+              })
+        return banco.previa.resposta
+          ? banco.previa.resposta()
+          : resultado({
+              escrita: {
+                modo: 'previa',
+                afetadas: banco.previa.afetadas,
+                tabela: 'os',
+                semWhere: banco.previa.semWhere
+              }
+            })
+      }
+      const zerar = () => {
+        banco.pedidos = []
+        return desde()
+      }
+      const previas = () =>
+        banco.pedidos.filter((c) => !CONFERENCIA.test(c.sql) && c.gravar !== true)
+      const gravacoes = () => banco.pedidos.filter((c) => c.gravar === true)
+      const HML = { projeto: 'rein', ambiente: 'HML_' }
+      const OS_CHAMADAS_DA_PREVIA = [
+        'GET /api/projetos/rein/console-banco',
+        'GET /api/projetos/rein/vpn',
+        'POST /api/projetos/rein/console-banco/consulta',
+        'POST /api/projetos/rein/console-banco/consulta'
+      ]
+
+      const recusasDaPrevia = [
+        ['SELECT', { sql: 'SELECT id FROM os' }, 'previa_no_banco é para INSERT, UPDATE ou DELETE'],
+        ['DROP', { sql: 'DROP TABLE os' }, 'previa_no_banco é para INSERT, UPDATE ou DELETE'],
+        ['sql vazio', { sql: '  ' }, 'sql: escreva a instrução'],
+        [
+          'duas instruções',
+          { sql: "UPDATE os SET obs = 'a' WHERE id = 1; DELETE FROM os" },
+          'uma instrução por vez'
+        ]
+      ]
+      n0 = zerar()
+      for (const [caso, args, trecho] of recusasDaPrevia) {
+        const r = await gravar('previa_no_banco', { ...HML, ...args })
+        ok(
+          `previa_no_banco, ${caso}: recusa antes de qualquer chamada à web`,
+          r.erro &&
+            r.texto.includes(trecho) &&
+            r.texto.includes('Nada foi executado') &&
+            desde() === n0,
+          r.texto
+        )
+      }
+
+      const previaNaReplica = await gravar('previa_no_banco', {
+        projeto: 'rein',
+        ambiente: 'REP_',
+        sql: UPDATE
+      })
+      mundo.vpn = { ...ESTADO }
+      const previaSemVpn = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+      ok(
+        'previa_no_banco: em ambiente só de leitura, ou com a VPN desligada, recusa sem rodar nada no banco (e não liga a VPN)',
+        previaNaReplica.erro &&
+          previaNaReplica.texto.includes('é só leitura') &&
+          previaSemVpn.erro &&
+          previaSemVpn.texto.includes('está desligada') &&
+          previaSemVpn.texto.includes('ligar_vpn') &&
+          banco.pedidos.length === 0 &&
+          feitas(n0).every((c) => c.startsWith('GET ')),
+        j([previaNaReplica.texto, previaSemVpn.texto, feitas(n0)])
+      )
+
+      n0 = zerar()
+      const previa = await gravar('previa_no_banco', { ...HML, sql: `  ${UPDATE} ;  ` })
+      ok(
+        'previa_no_banco: confere o ambiente, a VPN e as tabelas sem transação, roda a instrução SEM `gravar` e devolve quantas linhas mudaria',
+        !previa.erro &&
+          j(feitas(n0)) === j(OS_CHAMADAS_DA_PREVIA) &&
+          CONFERENCIA.test(banco.pedidos[0].sql) &&
+          j(banco.pedidos[1]) === j({ prefixo: 'HML_', sql: UPDATE }) &&
+          previa.dados.previa === true &&
+          previa.dados.linhasQueMudaria === 1 &&
+          previa.dados.tabela === 'os' &&
+          previa.dados.sql === UPDATE &&
+          previa.dados.base === 'c7hml' &&
+          !('semWhere' in previa.dados) &&
+          previa.dados.comoGravar.includes('linhasEsperadas: 1') &&
+          !previa.texto.includes('10.9.8.7'),
+        j([previa, feitas(n0), banco.pedidos])
+      )
+
+      banco.semTransacao = [
+        ['os', 'MyISAM'],
+        ['os_log', 'Aria']
+      ]
+      n0 = zerar()
+      const semDesfazer = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      const naVizinha = await gravar('previa_no_banco', {
+        ...HML,
+        sql: 'INSERT INTO `os_log` (os_id) VALUES (1034)'
+      })
+      ok(
+        'previa_no_banco: instrução que cita tabela sem transação é recusada ANTES da prévia (lá o ROLLBACK não desfaz e ela gravaria de verdade)',
+        semDesfazer.erro &&
+          semDesfazer.texto.includes('"os" (motor MyISAM)') &&
+          !semDesfazer.texto.includes('os_log') &&
+          naVizinha.erro &&
+          naVizinha.texto.includes('"os_log" (motor Aria)') &&
+          !naVizinha.texto.includes('"os" (') &&
+          previas().length === 0,
+        j([semDesfazer.texto, naVizinha.texto, banco.pedidos])
+      )
+      banco.semTransacao = [
+        ['os_log', 'MyISAM'],
+        ['os2', 'MyISAM']
+      ]
+      const naOutra = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      ok(
+        'previa_no_banco: tabela sem transação que a instrução NÃO cita (nome parecido não conta) não barra a prévia',
+        !naOutra.erro && naOutra.dados.linhasQueMudaria === 1 && previas().length === 1,
+        j([naOutra, banco.pedidos])
+      )
+
+      banco.semTransacao = []
+      banco.conferencia = () =>
+        new Response(j({ erro: 'banco', mensagem: 'ERROR 2002: sem conexão' }), { status: 502 })
+      zerar()
+      const semConferir = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.conferencia = () =>
+        resultado({ colunas: ['TABLE_NAME', 'ENGINE'], linhas: [['a', 'MyISAM']], cortado: true })
+      const cortada = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.conferencia = null
+      ok(
+        'previa_no_banco: sem conseguir conferir as tabelas (erro do banco, lista cortada) a prévia não roda',
+        semConferir.erro &&
+          semConferir.texto.includes('Não deu para conferir') &&
+          semConferir.texto.includes('sem conexão') &&
+          cortada.erro &&
+          cortada.texto.includes('Não deu para conferir') &&
+          previas().length === 0,
+        j([semConferir.texto, cortada.texto])
+      )
+
+      mundo.ambientes = [
+        { ...ambientesDeAntes[0], tipo: 'sqlserver' },
+        ...ambientesDeAntes.slice(1)
+      ]
+      n0 = zerar()
+      const noSqlServer = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      mundo.ambientes = [...ambientesDeAntes, SO_LEITURA]
+      ok(
+        'previa_no_banco no SQL Server: toda tabela tem transação, então não há a consulta de conferência',
+        !noSqlServer.erro &&
+          j(feitas(n0)) === j(OS_CHAMADAS_DA_PREVIA.slice(0, 3)) &&
+          banco.pedidos.length === 1 &&
+          !CONFERENCIA.test(banco.pedidos[0].sql),
+        j([noSqlServer, feitas(n0)])
+      )
+
+      banco.previa = { resposta: () => resultado({ colunas: ['id'], linhas: [['1']] }) }
+      const comoLeitura = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.previa = {
+        resposta: () =>
+          new Response(
+            j({
+              erro: 'consulta-recusada',
+              mensagem: 'Tire os comentários: o console não aceita comentário.'
+            }),
+            { status: 400 }
+          )
+      }
+      const recusadaNaWeb = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.previa = { afetadas: 0, semWhere: false }
+      const nenhuma = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.previa = { afetadas: null, semWhere: false }
+      const semNumero = await gravar('previa_no_banco', { ...HML, sql: UPDATE })
+      banco.previa = { afetadas: 40, semWhere: true }
+      const inteira = await gravar('previa_no_banco', { ...HML, sql: 'DELETE FROM os' })
+      ok(
+        'previa_no_banco: resposta que não é de prévia vira erro com aviso ao Jean; a recusa da guarda da web chega com o motivo; zero linhas, número desconhecido e instrução sem WHERE são ditos',
+        comoLeitura.erro &&
+          comoLeitura.texto.includes('não tratou a instrução como PRÉVIA') &&
+          recusadaNaWeb.erro &&
+          recusadaNaWeb.texto.includes('Tire os comentários') &&
+          nenhuma.dados?.linhasQueMudaria === 0 &&
+          nenhuma.dados.comoGravar.includes('não muda nenhuma linha') &&
+          !('linhasQueMudaria' in semNumero.dados) &&
+          semNumero.dados.comoGravar.includes('não soube dizer') &&
+          inteira.dados?.semWhere.includes('tabela inteira') &&
+          inteira.dados.linhasQueMudaria === 40,
+        j([comoLeitura.texto, recusadaNaWeb.texto, nenhuma.dados, semNumero.dados, inteira.dados])
+      )
+      banco.previa = { afetadas: 1, semWhere: false }
+
+      const pedido = { ...HML, sql: UPDATE, linhasEsperadas: 1, porque: PARA_GRAVAR }
+      const recusasDoGravar = [
+        [
+          'SELECT',
+          { ...pedido, sql: 'SELECT 1' },
+          'gravar_no_banco é para INSERT, UPDATE ou DELETE'
+        ],
+        [
+          'sem as linhas esperadas',
+          { ...HML, sql: UPDATE, porque: PARA_GRAVAR },
+          'falta: linhasEsperadas'
+        ],
+        [
+          'linhas esperadas zero',
+          { ...pedido, linhasEsperadas: 0 },
+          'linhasEsperadas: o número de linhas que previa_no_banco devolveu'
+        ],
+        [
+          'linhas esperadas em texto',
+          { ...pedido, linhasEsperadas: '1' },
+          'linhasEsperadas: o número de linhas que previa_no_banco devolveu'
+        ],
+        [
+          'UPDATE sem WHERE sem confirmar',
+          { ...pedido, sql: "UPDATE os SET obs = 'x'" },
+          'não tem WHERE e alcança a tabela inteira'
+        ],
+        [
+          'DELETE sem WHERE com tabelaInteira false',
+          { ...pedido, sql: 'DELETE FROM os', tabelaInteira: false },
+          'não tem WHERE e alcança a tabela inteira'
+        ],
+        [
+          'tabelaInteira numa instrução com WHERE',
+          { ...pedido, tabelaInteira: true },
+          'tabelaInteira: só vai em UPDATE ou DELETE sem WHERE'
+        ],
+        ['porquê curto', { ...pedido, porque: 'porque sim' }, 'porque: diga em 1 a 3 frases'],
+        ['sem o porquê', { ...HML, sql: UPDATE, linhasEsperadas: 1 }, 'falta: porque']
+      ]
+      n0 = zerar()
+      for (const [caso, args, trecho] of recusasDoGravar) {
+        const r = await gravar('gravar_no_banco', args)
+        ok(
+          `gravar_no_banco, ${caso}: recusa antes de qualquer chamada à web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+
+      const gravarNaReplica = await gravar('gravar_no_banco', { ...pedido, ambiente: 'REP_' })
+      banco.semTransacao = [['os', 'MyISAM']]
+      const gravarSemTransacao = await gravar('gravar_no_banco', pedido)
+      banco.semTransacao = []
+      ok(
+        'gravar_no_banco: ambiente só de leitura e tabela sem transação recusam sem prévia e sem gravação',
+        gravarNaReplica.erro &&
+          gravarNaReplica.texto.includes('é só leitura') &&
+          gravarSemTransacao.erro &&
+          gravarSemTransacao.texto.includes('não tem transação') &&
+          previas().length === 0 &&
+          gravacoes().length === 0,
+        j([gravarNaReplica.texto, gravarSemTransacao.texto, banco.pedidos])
+      )
+
+      n0 = zerar()
+      const gravou = await gravar('gravar_no_banco', { ...pedido, sql: `${UPDATE};` })
+      ok(
+        'gravar_no_banco: roda a prévia de novo, confere o número de linhas do cartão e só então manda a MESMA instrução com `gravar`',
+        !gravou.erro &&
+          j(feitas(n0)) ===
+            j([...OS_CHAMADAS_DA_PREVIA, 'POST /api/projetos/rein/console-banco/consulta']) &&
+          CONFERENCIA.test(banco.pedidos[0].sql) &&
+          j(banco.pedidos[1]) === j({ prefixo: 'HML_', sql: UPDATE }) &&
+          j(banco.pedidos[2]) === j({ prefixo: 'HML_', sql: UPDATE, gravar: true }) &&
+          gravou.dados.gravado === true &&
+          gravou.dados.linhasGravadas === 1 &&
+          gravou.dados.linhasEsperadas === 1 &&
+          gravou.dados.tabela === 'os' &&
+          gravou.dados.base === 'c7hml' &&
+          gravou.dados.autor === 'jean' &&
+          !('atencao' in gravou.dados) &&
+          !gravou.texto.includes('10.9.8.7'),
+        j([gravou, feitas(n0), banco.pedidos])
+      )
+
+      banco.previa = { afetadas: 3, semWhere: false }
+      zerar()
+      const mudouNoMeio = await gravar('gravar_no_banco', pedido)
+      banco.previa = { afetadas: null, semWhere: false }
+      const semSaber = await gravar('gravar_no_banco', pedido)
+      ok(
+        'gravar_no_banco: se a prévia de agora muda outro número de linhas (ou não sabe dizer), recusa e NÃO grava: o cartão aprovado dizia outra coisa',
+        mudouNoMeio.erro &&
+          mudouNoMeio.texto.includes('mudaria 3 linha(s) agora') &&
+          mudouNoMeio.texto.includes('dizia 1') &&
+          mudouNoMeio.texto.includes('Nada foi gravado') &&
+          semSaber.erro &&
+          semSaber.texto.includes('não soube dizer') &&
+          previas().length === 2 &&
+          gravacoes().length === 0,
+        j([mudouNoMeio.texto, semSaber.texto, banco.pedidos])
+      )
+
+      banco.previa = { afetadas: 12, semWhere: true }
+      zerar()
+      const tabelaToda = await gravar('gravar_no_banco', {
+        ...pedido,
+        sql: 'DELETE FROM os',
+        linhasEsperadas: 12,
+        tabelaInteira: true
+      })
+      ok(
+        'gravar_no_banco: sem WHERE só grava com tabelaInteira: true (que o Jean vê no cartão)',
+        !tabelaToda.erro &&
+          tabelaToda.dados.linhasGravadas === 12 &&
+          j(banco.pedidos.at(-1)) === j({ prefixo: 'HML_', sql: 'DELETE FROM os', gravar: true }),
+        j([tabelaToda, banco.pedidos])
+      )
+
+      banco.previa = { afetadas: 1, semWhere: false }
+      banco.gravada = () =>
+        new Response(j({ erro: 'banco', mensagem: 'ERROR 1205: Lock wait timeout exceeded' }), {
+          status: 502
+        })
+      const travou = await gravar('gravar_no_banco', pedido)
+      banco.gravada = () =>
+        resultado({ escrita: { modo: 'gravada', afetadas: 2, tabela: 'os', semWhere: false } })
+      const gravouOutroTanto = await gravar('gravar_no_banco', pedido)
+      banco.gravada = () =>
+        resultado({ escrita: { modo: 'previa', afetadas: 1, tabela: 'os', semWhere: false } })
+      const semConfirmar = await gravar('gravar_no_banco', pedido)
+      banco.gravada = null
+      ok(
+        'gravar_no_banco: o erro do banco chega com o motivo; gravar outro tanto de linhas vira ATENÇÃO; resposta sem a marca de gravada manda conferir antes de repetir',
+        travou.erro &&
+          travou.texto.includes('Lock wait timeout') &&
+          travou.texto.includes('nada ficou gravado') &&
+          !gravouOutroTanto.erro &&
+          gravouOutroTanto.dados.linhasGravadas === 2 &&
+          gravouOutroTanto.dados.atencao.includes('gravou 2') &&
+          semConfirmar.erro &&
+          semConfirmar.texto.includes('NÃO repita'),
+        j([travou.texto, gravouOutroTanto.dados, semConfirmar.texto])
+      )
+      mundo.ambientes = ambientesDeAntes
     }
 
     const chaveDeAntes = web.chave

@@ -12,8 +12,16 @@
 //   - A CONSULTA NÃO LIGA A VPN. Na web, a primeira consulta sobe a VPN sozinha (a tela mostra); aqui isso aconteceria sem ele ver.
 //     Com a VPN desligada a ferramenta recusa e manda ligar antes, que é o passo com cartão. (Entre a conferência e a consulta a
 //     VPN pode cair e a web a religaria: é uma janela de milissegundos, aceita para não mudar a rota da web.)
-//   - SÓ LEITURA. A web aceita INSERT, UPDATE e DELETE em DEV e HML, com prévia; a conversa ainda não: a ferramenta recusa o que não
-//     começa por SELECT ou WITH ANTES de chamar a web, porque lá uma escrita sem `gravar` já roda como prévia.
+//   - A CONSULTA SÓ LÊ: consultar_banco recusa o que não começa por SELECT ou WITH ANTES de chamar a web, porque lá uma escrita sem
+//     `gravar` já roda como prévia.
+//   - A ESCRITA (06/12) anda em dois passos, como na web, e só em DEV_ e HML_. previa_no_banco roda a instrução numa transação que a
+//     plataforma desfaz e devolve quantas linhas mudariam: não pede cartão porque nada fica. gravar_no_banco pede o cartão do Jean e
+//     leva o número de linhas da prévia (`linhasEsperadas`): antes do COMMIT ele roda a prévia DE NOVO e só grava se o número de
+//     agora for o que o cartão dizia. Assim o que o Jean aprova no cartão ("muda 3 linhas") é o que é gravado, e a ferramenta não
+//     depende da memória de prévias da web (10 minutos, perdida se o serviço reinicia).
+//   - A PRÉVIA SÓ RODA ONDE DESFAZ. Em tabela sem transação (MyISAM, no MariaDB) o ROLLBACK não desfaz e a "prévia" gravaria de
+//     verdade, sem cartão. Antes de toda prévia a ferramenta lê quais tabelas da base não são InnoDB e recusa a instrução que cita
+//     alguma. Não vê o que um gatilho ou uma visão alcançam por trás: protege do engano comum, não de tudo.
 //   - A resposta é cortada para caber na conversa: o cliente descarta resposta grande demais sem dizer o porquê.
 
 import { atividadesVivas, exigirProjeto } from './mcp-leitura.mjs'
@@ -36,10 +44,38 @@ const LIMITE_SQL = 20_000
 const LIMITE_DA_DECISAO = 400
 const MAX_DECISOES = 20
 const umaLinha = (s) => s.replace(/\s+/g, ' ').trim()
+// O que a escrita do console aceita (`guardaDoConsole`, mikoshi-web/servidor/console-banco.ts). O resto da guarda (comentário,
+// palavra proibida, REPLACE fora do MariaDB) fica com a web, que recusa antes de executar.
+const ESCRITA_RE = /^(?:INSERT|UPDATE|DELETE|REPLACE)\b/i
+const semWhere = (q) => /^(?:UPDATE|DELETE)\b/i.test(q) && !/\bWHERE\b/i.test(q)
+// As tabelas da base em que o ROLLBACK não desfaz. Passa pela guarda de leitura da web (um SELECT só, sem palavra proibida).
+const SQL_TABELAS_SEM_TRANSACAO =
+  "SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE <> 'VIEW' AND (ENGINE IS NULL OR ENGINE <> 'InnoDB')"
 
 const ehTexto = (v) => typeof v === 'string'
 const soOQueTem = (o) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null))
+
+/** A instrução de escrita como a web a normaliza: a prévia e o gravar têm de mandar a MESMA. Lança se não for uma escrita. */
+function exigirEscrita(sql, ferramenta) {
+  if (!ehTexto(sql) || !sql.trim()) throw new Error('sql: escreva a instrução. Nada foi executado.')
+  const q = sql.trim().replace(/;\s*$/, '').trim()
+  if (q.length > LIMITE_SQL)
+    throw new Error(
+      `sql: longa demais (${q.length} caracteres; o limite é ${LIMITE_SQL}). Nada foi executado.`
+    )
+  if (!ESCRITA_RE.test(q))
+    throw new Error(
+      `${ferramenta} é para INSERT, UPDATE ou DELETE (e REPLACE no MariaDB). Para ler, use consultar_banco; DROP, ALTER, TRUNCATE e CREATE ficam fora em qualquer ambiente. Nada foi executado.`
+    )
+  if (q.includes(';'))
+    throw new Error('sql: uma instrução por vez, sem ";" no meio. Nada foi executado.')
+  return q
+}
+
+/** O nome da tabela aparece na instrução como palavra inteira (com ou sem crase, com ou sem esquema na frente)? */
+const citaATabela = (sql, nome) =>
+  new RegExp(`(?<![\\w$])${nome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'i').test(sql)
 
 function exigirPorque(porque, oQue) {
   const razao = ehTexto(porque) ? porque.trim() : ''
@@ -137,6 +173,65 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         )
     }
     return alvo
+  }
+
+  const ROTA_DA_CONSULTA = (projeto) => `/api/projetos/${projeto}/console-banco/consulta`
+
+  /** O ambiente pronto para ESCRITA: existe, tem a VPN de pé e é um dos que a plataforma deixa gravar (DEV_ e HML_). */
+  async function ambienteDeEscrita(projeto, ambiente, paraQue) {
+    const alvo = await ambientePronto(projeto, ambiente, paraQue)
+    if (alvo.escrita !== true)
+      throw new Error(
+        `O ambiente "${ambiente}" de ${projeto} é só leitura: gravar vale só nos bancos de desenvolvimento e de homologação (DEV_ e HML_). Nada foi executado.`
+      )
+    return alvo
+  }
+
+  /**
+   * Recusa a prévia que NÃO seria desfeita. A plataforma roda a prévia numa transação e dá ROLLBACK; em tabela sem transação
+   * (MyISAM e afins, no MariaDB) o ROLLBACK não desfaz nada e a "prévia" gravaria de verdade, sem o cartão do Jean. No SQL Server
+   * toda tabela tem transação.
+   */
+  async function exigirTransacao(projeto, alvo, instrucao) {
+    if (alvo.tipo !== 'mariadb') return
+    const r = await chamarAWeb(
+      ROTA_DA_CONSULTA(projeto),
+      { prefixo: alvo.prefixo, sql: SQL_TABELAS_SEM_TRANSACAO },
+      { oQue: 'conferir as tabelas do banco', comoConferir: 'é só leitura: pode repetir' }
+    )
+    const res = r.corpo?.resultado
+    // Sem a lista não há como saber se a prévia desfaz: na dúvida, não roda.
+    if (!r.ok || !res || res.escrita || res.cortado || !Array.isArray(res.linhas))
+      throw new Error(
+        `Não deu para conferir se as tabelas de "${alvo.prefixo}" desfazem uma prévia${r.ok ? '' : `: ${r.mensagem}`}. Sem essa conferência a prévia não roda. Nada foi executado.`
+      )
+    const citadas = res.linhas.filter(([nome]) => ehTexto(nome) && citaATabela(instrucao, nome))
+    if (citadas.length)
+      throw new Error(
+        `A instrução cita ${citadas.map(([nome, motor]) => `"${nome}" (motor ${motor ?? 'desconhecido'})`).join(', ')}, que não tem transação: a prévia não seria desfeita, gravaria de verdade. Por aqui não dá para escrever nessa tabela. Nada foi executado.`
+      )
+  }
+
+  /** Roda a instrução como PRÉVIA (a plataforma a desfaz) e devolve o que ela mudaria. Lança se a plataforma não a tratou como prévia. */
+  async function rodarPrevia(projeto, alvo, instrucao) {
+    const r = await chamarAWeb(
+      ROTA_DA_CONSULTA(projeto),
+      { prefixo: alvo.prefixo, sql: instrucao },
+      { oQue: 'rodar a prévia da escrita', comoConferir: 'a prévia é desfeita: pode repetir' }
+    )
+    if (!r.ok)
+      throw new Error(`A prévia não rodou em "${alvo.prefixo}": ${r.mensagem} Nada foi gravado.`)
+    const res = r.corpo.resultado ?? {}
+    if (res.escrita?.modo !== 'previa')
+      throw new Error(
+        `A plataforma não tratou a instrução como PRÉVIA (${res.escrita?.modo ?? 'respondeu como leitura'}). Avise o Jean agora, antes de qualquer outra chamada ao banco.`
+      )
+    return {
+      afetadas: Number.isInteger(res.escrita.afetadas) ? res.escrita.afetadas : null,
+      tabela: ehTexto(res.escrita.tabela) ? res.escrita.tabela : undefined,
+      semWhere: res.escrita.semWhere === true,
+      ms: res.ms
+    }
   }
 
   return [
@@ -287,7 +382,8 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
             tipo: a.tipo,
             base: a.base,
             pronto: a.pronto === true,
-            oQueFalta: a.pronto ? undefined : a.motivo
+            oQueFalta: a.pronto ? undefined : a.motivo,
+            aceitaEscrita: a.escrita === true ? true : undefined
           })
         )
         return soOQueTem({
@@ -298,7 +394,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
             ? undefined
             : 'Este projeto não tem banco configurado: isso se faz na web da Mikoshi (Configuração → Base de dados).',
           comoConsultar: ambientes.length
-            ? 'esquema_do_banco mostra tabelas e colunas; consultar_banco roda um SELECT. Se o projeto usa VPN, ela tem de estar ligada (estado_da_vpn).'
+            ? 'esquema_do_banco mostra tabelas e colunas; consultar_banco roda um SELECT. Onde `aceitaEscrita` vem, previa_no_banco e gravar_no_banco escrevem. Se o projeto usa VPN, ela tem de estar ligada (estado_da_vpn).'
             : undefined
         })
       }
@@ -393,7 +489,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
     },
     {
       name: 'consultar_banco',
-      description: `Roda UMA consulta de LEITURA (SELECT ou WITH) num ambiente de banco do projeto e devolve as linhas. Quem guarda é a plataforma: uma instrução só, sem comentário, dentro de uma transação só de leitura, e cada consulta fica registrada. Devolve ${LINHAS_PADRAO} linhas por padrão (\`limite\` até ${LINHAS_MAX}); célula longa e resultado grande chegam cortados, e a resposta diz. Peça só as colunas de que precisa e filtre no WHERE: o dado é do cliente e vai para a conversa. NÃO grava: INSERT, UPDATE e DELETE são recusados aqui (isso é na web da Mikoshi). Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha. Confira nomes de tabela e coluna com esquema_do_banco antes. Em ambiente de produção, só consulte o que o Jean pediu.`,
+      description: `Roda UMA consulta de LEITURA (SELECT ou WITH) num ambiente de banco do projeto e devolve as linhas. Quem guarda é a plataforma: uma instrução só, sem comentário, dentro de uma transação só de leitura, e cada consulta fica registrada. Devolve ${LINHAS_PADRAO} linhas por padrão (\`limite\` até ${LINHAS_MAX}); célula longa e resultado grande chegam cortados, e a resposta diz. Peça só as colunas de que precisa e filtre no WHERE: o dado é do cliente e vai para a conversa. NÃO grava: INSERT, UPDATE e DELETE são recusados aqui (para isso há previa_no_banco e gravar_no_banco). Se o projeto usa VPN e ela está desligada, a ferramenta recusa e diz para ligar: ela não liga sozinha. Confira nomes de tabela e coluna com esquema_do_banco antes. Em ambiente de produção, só consulte o que o Jean pediu.`,
       inputSchema: {
         type: 'object',
         properties: {
@@ -427,14 +523,14 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         // Antes de chamar a web: lá, uma escrita em DEV ou HML sem `gravar` já RODA, como prévia.
         if (!/^(?:SELECT|WITH)\b/i.test(consulta))
           throw new Error(
-            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Gravar no banco (INSERT, UPDATE, DELETE) ainda não existe pela conversa: é na gaveta Banco da web da Mikoshi. Nada foi executado.'
+            'consultar_banco só lê: a instrução tem de começar por SELECT ou WITH. Para INSERT, UPDATE ou DELETE (só em DEV_ e HML_), rode previa_no_banco e depois gravar_no_banco, que pede o ok do Jean. Nada foi executado.'
           )
         const maximo = limite === undefined ? LINHAS_PADRAO : limite
         if (!Number.isInteger(maximo) || maximo < 1 || maximo > LINHAS_MAX)
           throw new Error(`limite: um número inteiro de 1 a ${LINHAS_MAX}`)
-        await ambientePronto(projeto, ambiente, 'a consulta')
+        const alvo = await ambientePronto(projeto, ambiente, 'a consulta')
         const r = await chamarAWeb(
-          `/api/projetos/${projeto}/console-banco/consulta`,
+          ROTA_DA_CONSULTA(projeto),
           { prefixo: ambiente, sql: consulta },
           {
             oQue: 'consultar o banco',
@@ -476,11 +572,170 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
         return soOQueTem({
           projeto,
           ambiente,
-          banco: res.alvo,
+          // O rótulo que a web devolve (`res.alvo`) traz o host do banco: aqui vai só a base, como em ambientes_do_banco.
+          base: alvo.base,
           colunas: res.colunas ?? [],
           linhas,
           devolvidas: linhas.length,
           cortado: cortes.length ? cortes.join('; ') : undefined,
+          ms: res.ms
+        })
+      }
+    },
+    {
+      name: 'previa_no_banco',
+      description:
+        'Roda a PRÉVIA de UMA escrita (INSERT, UPDATE ou DELETE; REPLACE no MariaDB) num banco de desenvolvimento ou de homologação do projeto: a plataforma executa a instrução numa transação e a DESFAZ, e devolve quantas linhas ela mudaria. Nada fica gravado, por isso não pede cartão. É o passo obrigatório antes de gravar_no_banco, que pede o número de linhas que esta prévia devolveu. Só nos ambientes em que ambientes_do_banco diz `aceitaEscrita`; produção é só leitura. Recusa a instrução que cita tabela sem transação (lá a prévia gravaria de verdade). Se o projeto usa VPN e ela está desligada, recusa e diz para ligar. Antes, confira com consultar_banco quais linhas o WHERE alcança: a prévia diz QUANTAS, não QUAIS.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          ambiente: {
+            type: 'string',
+            description:
+              'O ambiente, como ambientes_do_banco o devolve (por exemplo "HML_"): só os que aceitam escrita.'
+          },
+          sql: {
+            type: 'string',
+            description:
+              'A instrução: um INSERT, UPDATE ou DELETE, uma só, sem comentário. A mesma que depois vai a gravar_no_banco.'
+          }
+        },
+        required: ['projeto', 'ambiente', 'sql'],
+        additionalProperties: false
+      },
+      async executar({ projeto, ambiente, sql } = {}) {
+        exigirProjeto(casa, projeto)
+        const instrucao = exigirEscrita(sql, 'previa_no_banco')
+        const alvo = await ambienteDeEscrita(projeto, ambiente, 'a prévia')
+        await exigirTransacao(projeto, alvo, instrucao)
+        const previa = await rodarPrevia(projeto, alvo, instrucao)
+        return soOQueTem({
+          projeto,
+          ambiente,
+          base: alvo.base,
+          previa: true,
+          sql: instrucao,
+          tabela: previa.tabela,
+          linhasQueMudaria: previa.afetadas,
+          semWhere: previa.semWhere
+            ? 'ATENÇÃO: a instrução não tem WHERE e alcança a tabela inteira.'
+            : undefined,
+          nadaFoiGravado: 'A instrução rodou numa transação e foi desfeita.',
+          comoGravar:
+            previa.afetadas === null
+              ? 'A plataforma não soube dizer quantas linhas mudariam: gravar_no_banco não aceita gravar sem esse número. Diga isso ao Jean.'
+              : previa.afetadas === 0
+                ? 'A instrução não muda nenhuma linha: não há o que gravar. Confira o WHERE com consultar_banco.'
+                : `Mostre ao Jean a instrução e que ela muda ${previa.afetadas} linha(s). Só com o pedido dele, chame gravar_no_banco com a MESMA instrução e linhasEsperadas: ${previa.afetadas} (pede o ok dele no cartão).`,
+          ms: previa.ms
+        })
+      }
+    },
+    {
+      name: 'gravar_no_banco',
+      title: 'Gravar no banco',
+      grava: true,
+      description:
+        'GRAVA no banco de desenvolvimento ou de homologação do projeto UMA instrução (INSERT, UPDATE ou DELETE; REPLACE no MariaDB), em nome do Jean e com o ok dele no cartão de permissão. Só quando ele pedir, e só depois de previa_no_banco com a MESMA instrução. `linhasEsperadas` é o número que a prévia devolveu: a ferramenta roda a prévia de novo e só grava se a instrução ainda mudar exatamente esse tanto; se o dado mudou no meio, recusa e nada é gravado. UPDATE ou DELETE sem WHERE só com `tabelaInteira: true`. `porque` diz em 1 a 3 frases para que gravar: é o que ele lê no cartão. Escreva a instrução e o número de linhas na fala antes de chamar. Gravado, fica: não há desfazer. Produção é só leitura.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          projeto: { type: 'string', description: 'O apelido do projeto.' },
+          ambiente: {
+            type: 'string',
+            description:
+              'O ambiente, como ambientes_do_banco o devolve (por exemplo "HML_"): só os que aceitam escrita.'
+          },
+          sql: {
+            type: 'string',
+            description: 'A instrução, igual à que passou por previa_no_banco.'
+          },
+          linhasEsperadas: {
+            type: 'integer',
+            minimum: 1,
+            description: 'Quantas linhas a prévia disse que a instrução muda.'
+          },
+          tabelaInteira: {
+            type: 'boolean',
+            description:
+              'Só para UPDATE ou DELETE sem WHERE: true confirma que é para alcançar a tabela inteira.'
+          },
+          porque: {
+            type: 'string',
+            description: `Para que gravar, em 1 a 3 frases (de ${MIN_PORQUE} a ${MAX_PORQUE} caracteres).`
+          }
+        },
+        required: ['projeto', 'ambiente', 'sql', 'linhasEsperadas', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ projeto, ambiente, sql, linhasEsperadas, tabelaInteira, porque } = {}) {
+        exigirProjeto(casa, projeto)
+        const instrucao = exigirEscrita(sql, 'gravar_no_banco')
+        if (!Number.isInteger(linhasEsperadas) || linhasEsperadas < 1)
+          throw new Error(
+            'linhasEsperadas: o número de linhas que previa_no_banco devolveu para esta instrução (um inteiro a partir de 1). Rode a prévia antes. Nada foi gravado.'
+          )
+        if (tabelaInteira !== undefined && typeof tabelaInteira !== 'boolean')
+          throw new Error('tabelaInteira: true ou false. Nada foi gravado.')
+        const naTabelaInteira = semWhere(instrucao)
+        if (naTabelaInteira && tabelaInteira !== true)
+          throw new Error(
+            'A instrução não tem WHERE e alcança a tabela inteira. Se é isso mesmo que o Jean pediu, chame com tabelaInteira: true (ele vê no cartão). Nada foi gravado.'
+          )
+        // O cartão que diz "tabela inteira" numa instrução com WHERE mostraria ao Jean uma coisa e gravaria outra.
+        if (!naTabelaInteira && tabelaInteira === true)
+          throw new Error(
+            'tabelaInteira: só vai em UPDATE ou DELETE sem WHERE, e esta instrução não é isso. Tire o campo. Nada foi gravado.'
+          )
+        exigirPorque(porque, 'gravar no banco')
+        const alvo = await ambienteDeEscrita(projeto, ambiente, 'a gravação')
+        await exigirTransacao(projeto, alvo, instrucao)
+        // A prévia de AGORA: o cartão que o Jean aprovou dizia `linhasEsperadas`, e o dado pode ter mudado desde a prévia da conversa.
+        const previa = await rodarPrevia(projeto, alvo, instrucao)
+        if (previa.afetadas !== linhasEsperadas)
+          throw new Error(
+            `A instrução mudaria ${previa.afetadas === null ? 'um número de linhas que a plataforma não soube dizer' : `${previa.afetadas} linha(s)`} agora, e o cartão que o Jean aprovou dizia ${linhasEsperadas}. Nada foi gravado: mostre a ele o número de agora e, se ele confirmar, chame de novo.`
+          )
+        if (previa.semWhere && tabelaInteira !== true)
+          throw new Error(
+            'A plataforma diz que a instrução não tem WHERE e alcança a tabela inteira. Nada foi gravado: confirme com o Jean e chame com tabelaInteira: true.'
+          )
+        const r = await chamarAWeb(
+          ROTA_DA_CONSULTA(projeto),
+          { prefixo: alvo.prefixo, sql: instrucao, gravar: true },
+          {
+            oQue: 'gravar no banco',
+            comoConferir:
+              'NÃO repita às cegas: confira antes com consultar_banco se a mudança entrou'
+          }
+        )
+        if (!r.ok)
+          throw new Error(
+            `Não gravou em "${ambiente}": ${r.mensagem} A prévia foi desfeita e nada ficou gravado.`
+          )
+        const res = r.corpo.resultado ?? {}
+        if (res.escrita?.modo !== 'gravada')
+          throw new Error(
+            `A plataforma respondeu sem confirmar a gravação (${res.escrita?.modo ?? 'sem a marca de escrita'}). NÃO repita: confira com consultar_banco se a mudança entrou e avise o Jean.`
+          )
+        const gravadas = Number.isInteger(res.escrita.afetadas) ? res.escrita.afetadas : null
+        return soOQueTem({
+          gravado: true,
+          projeto,
+          ambiente,
+          base: alvo.base,
+          sql: instrucao,
+          tabela: ehTexto(res.escrita.tabela) ? res.escrita.tabela : previa.tabela,
+          linhasGravadas: gravadas,
+          linhasEsperadas,
+          atencao:
+            gravadas === linhasEsperadas
+              ? undefined
+              : `ATENÇÃO: gravou ${gravadas ?? 'um número de linhas não informado'}, e a prévia de instantes antes dizia ${linhasEsperadas}: o dado mudou no meio. Avise o Jean agora.`,
+          autor: 'jean',
+          oQueAconteceAgora:
+            'Ficou gravado (COMMIT): não há desfazer. Confira o resultado com consultar_banco.',
           ms: res.ms
         })
       }
