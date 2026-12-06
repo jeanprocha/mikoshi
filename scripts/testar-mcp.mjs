@@ -1290,12 +1290,15 @@ function conversar(arquivo, linhas, ambiente = {}) {
 
   const anunciadas = msgs[1]?.result?.tools ?? []
   ok(
-    'stdio: o arquivo de verdade anuncia as doze que leem e as sete que pedem o cartão, cada uma com a marca certa',
-    anunciadas.length === 19 &&
+    'stdio: o arquivo de verdade anuncia as doze que leem e as dez que pedem o cartão, cada uma com a marca certa',
+    anunciadas.length === 22 &&
       j(anunciadas.filter((t) => t.annotations.readOnlyHint === false).map((t) => t.name)) ===
         j([
           'iniciar_atividade',
           'responder_cartao',
+          'mandar_recado',
+          'cancelar_atividade',
+          'derrubar_preview',
           'responder_po',
           'comentar_task',
           'registrar_task',
@@ -1307,7 +1310,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
   // É o que sai pelo fio que o cliente lê: a marca tem de sobreviver ao JSON como booleano.
   ok(
-    'stdio: só as sete que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
+    'stdio: só as dez que pedem o ok do Jean saem com a marca que obriga o cartão de permissão, e ela é o booleano true',
     j(
       anunciadas
         .filter((t) => t._meta?.['anthropic/requiresUserInteraction'] === true)
@@ -1316,12 +1319,15 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j([
         'iniciar_atividade',
         'responder_cartao',
+        'mandar_recado',
+        'cancelar_atividade',
+        'derrubar_preview',
         'responder_po',
         'comentar_task',
         'registrar_task',
         'ligar_vpn',
         'desligar_vpn'
-      ]) && anunciadas.filter((t) => '_meta' in t).length === 7,
+      ]) && anunciadas.filter((t) => '_meta' in t).length === 10,
     j(anunciadas.map((t) => [t.name, t._meta]))
   )
   ok(
@@ -1356,6 +1362,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j([
         ['iniciar_atividade', 'Iniciar atividade'],
         ['responder_cartao', 'Responder cartão'],
+        ['mandar_recado', 'Mandar recado'],
+        ['cancelar_atividade', 'Cancelar atividade'],
+        ['derrubar_preview', 'Derrubar preview'],
         ['ligar_vpn', 'Ligar VPN'],
         ['desligar_vpn', 'Desligar VPN']
       ]),
@@ -1466,6 +1475,9 @@ function conversar(arquivo, linhas, ambiente = {}) {
       j([
         'iniciar_atividade',
         'responder_cartao',
+        'mandar_recado',
+        'cancelar_atividade',
+        'derrubar_preview',
         'responder_po',
         'comentar_task',
         'registrar_task',
@@ -1475,7 +1487,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       quemGrava.every(
         (t) => t.annotations.destructiveHint === false && t.annotations.openWorldHint === false
       ) &&
-      lista.result.tools.length === 19,
+      lista.result.tools.length === 22,
     j(lista.result.tools.map((t) => [t.name, t.annotations]))
   )
   // No modo `auto` do cliente a anotação não pede nada a ninguém (a chamada vai a um classificador). O que
@@ -1491,12 +1503,12 @@ function conversar(arquivo, linhas, ambiente = {}) {
     j(lista.result.tools.map((t) => [t.name, t._meta]))
   )
   ok(
-    'a descrição de quem pede o cartão começa, em maiúsculas, pelo que ela faz: GRAVA, LIGA ou DESLIGA',
-    quemGrava.every((t) => /^(GRAVA|LIGA|DESLIGA) /.test(t.description)) &&
+    'a descrição de quem pede o cartão começa, em maiúsculas, pelo que ela faz (GRAVA, LIGA, DESLIGA, CANCELA, DERRUBA)',
+    quemGrava.every((t) => /^(GRAVA|LIGA|DESLIGA|CANCELA|DERRUBA) /.test(t.description)) &&
       quemGrava
         .filter((t) => !t.description.startsWith('GRAVA'))
         .map((t) => t.name)
-        .join() === 'ligar_vpn,desligar_vpn',
+        .join() === 'cancelar_atividade,derrubar_preview,ligar_vpn,desligar_vpn',
     j(quemGrava.map((t) => t.description.slice(0, 30)))
   )
 
@@ -2529,6 +2541,16 @@ function conversar(arquivo, linhas, ambiente = {}) {
       const m = init.method
       if (m === 'GET' && caminho === '/api/projetos/rein/vpn')
         return new Response(j(mundo.vpn), { status: 200 })
+      if (m === 'GET' && caminho === '/api/projetos/outro/vpn')
+        return mundo.vpnDoOutro
+          ? new Response(j(mundo.vpnDoOutro), { status: 200 })
+          : new Response(j({ erro: 'x', mensagem: 'falhou' }), { status: 500 })
+      const daAtividade =
+        /^\/api\/atividades\/([a-z0-9-]+)\/(recado|pedir-cancelamento|cancelar|preview\/derrubar)$/.exec(
+          caminho
+        )
+      if (m === 'POST' && daAtividade)
+        return mundo.atividade(daAtividade[2], JSON.parse(init.body), daAtividade[1])
       if (m === 'POST' && caminho === '/api/projetos/rein/vpn/ligar') {
         if (mundo.vpnNaoSobe)
           return new Response(
@@ -2628,31 +2650,225 @@ function conversar(arquivo, linhas, ambiente = {}) {
     )
     mundo.vpnNaoSobe = false
 
-    n0 = desde()
-    const comViva = await gravar('desligar_vpn', {
+    // Quem perde a VPN é toda atividade correndo em projeto que usa a MESMA VPN. O projeto "outro" ganha uma atividade viva só
+    // aqui, e some no fim (o retrato da casa não pode acusar uma gravação que não houve).
+    const pastaDoOutro = join(casa, 'atividades', 'outro-2026-12-05-atividade-de-fora')
+    mkdirSync(pastaDoOutro, { recursive: true })
+    writeFileSync(
+      join(pastaDoOutro, 'atividade.json'),
+      j({
+        apelido: 'outro',
+        titulo: 'De fora',
+        estado: 'executando',
+        criadaEm: '2026-12-05T10:00:00.000Z'
+      })
+    )
+    const DESLIGAR = {
       projeto: 'rein',
       porque: 'O Jean terminou as consultas e pediu para desligar a VPN.'
-    })
+    }
+    mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+    mundo.vpnDoOutro = { ...ESTADO, tipo: 'nenhuma', nome: null }
+    n0 = desde()
+    const comViva = await gravar('desligar_vpn', DESLIGAR)
     ok(
-      'desligar_vpn com atividade correndo no projeto: recusa dizendo qual, sem chamar a web',
+      'desligar_vpn com atividade correndo no projeto: recusa dizendo qual, e nenhum POST chega à web',
       comViva.erro &&
-        comViva.texto.includes(VIVA) &&
+        comViva.texto.includes(`rein: ${VIVA}`) &&
         comViva.texto.includes('mesmoComAtividadeViva') &&
-        desde() === n0,
-      comViva.texto
+        !comViva.texto.includes('outro:') &&
+        feitas(n0).every((c) => c.startsWith('GET ')),
+      j([comViva.texto, feitas(n0)])
     )
-    const desligou = await gravar('desligar_vpn', {
-      projeto: 'rein',
-      porque: 'O Jean mandou desligar mesmo com a atividade correndo.',
-      mesmoComAtividadeViva: true
-    })
+    mundo.vpnDoOutro = { ...ESTADO, nome: 'ReinVPN', ligada: true }
+    const mesmaVpn = await gravar('desligar_vpn', DESLIGAR)
     ok(
-      'desligar_vpn com o ok explícito do Jean: chama a rota de desligar e devolve a VPN fora',
+      'desligar_vpn: a atividade de OUTRO projeto que usa a mesma VPN também segura (a VPN é do perfil)',
+      mesmaVpn.erro &&
+        mesmaVpn.texto.includes(`rein: ${VIVA}`) &&
+        mesmaVpn.texto.includes('outro: outro-2026-12-05-atividade-de-fora'),
+      mesmaVpn.texto
+    )
+    n0 = desde()
+    const desligou = await gravar('desligar_vpn', { ...DESLIGAR, mesmoComAtividadeViva: true })
+    ok(
+      'desligar_vpn com o ok explícito do Jean: desliga e diz quais atividades ficaram sem a VPN',
       !desligou.erro &&
-        j(feitas(n0)) === j(['POST /api/projetos/rein/vpn/desligar']) &&
-        desligou.dados.ligada === false,
+        feitas(n0).at(-1) === 'POST /api/projetos/rein/vpn/desligar' &&
+        desligou.dados.ligada === false &&
+        j(desligou.dados.atividadesQueFicaramSemAVpn) ===
+          j([`rein: ${VIVA}`, 'outro: outro-2026-12-05-atividade-de-fora']),
       j([desligou, feitas(n0)])
     )
+    // 06/12 (primeiro uso): o aviso citava o Laboratório, que nem tem VPN. Projeto sem VPN, ou com outra, não entra.
+    mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+    mundo.vpnDoOutro = { ...ESTADO, nome: 'OutraVPN', ligada: true }
+    const outraVpn = await gravar('desligar_vpn', { ...DESLIGAR, mesmoComAtividadeViva: true })
+    mundo.vpn = { ...ESTADO, ligada: true, nossa: true }
+    mundo.vpnDoOutro = null
+    const semSaber = await gravar('desligar_vpn', { ...DESLIGAR, mesmoComAtividadeViva: true })
+    ok(
+      'desligar_vpn: atividade de projeto com OUTRA VPN não é citada; se não deu para saber a VPN do projeto, a resposta diz',
+      j(outraVpn.dados?.atividadesQueFicaramSemAVpn) === j([`rein: ${VIVA}`]) &&
+        !('naoDeuParaConferir' in outraVpn.dados) &&
+        semSaber.dados?.naoDeuParaConferir.includes('outro') &&
+        j(semSaber.dados.atividadesQueFicaramSemAVpn) === j([`rein: ${VIVA}`]),
+      j([outraVpn.dados, semSaber.dados])
+    )
+    rmSync(pastaDoOutro, { recursive: true })
+    mundo.vpn = { ...ESTADO }
+
+    // O lote das atividades (06/12): recado, cancelamento e preview, pelas rotas que a tela da atividade já usava.
+    {
+      mundo.atividade = (rota) =>
+        rota === 'cancelar'
+          ? new Response(j({ ok: true, slug: REGISTRADA }), { status: 200 })
+          : rota === 'preview/derrubar'
+            ? new Response(j({ ok: true, derrubado: true }), { status: 200 })
+            : new Response(
+                j({
+                  ok: true,
+                  entrega: 'gravado',
+                  esperaResposta: true,
+                  mensagem: `${rota === 'recado' ? 'Recado' : 'Pedido de cancelamento'} entregue. A Arquiteta está esperando uma resposta sua; ela o lê depois que você responder.`
+                }),
+                { status: 202 }
+              )
+      const corpoDaUltima = () => JSON.parse(web.chamadas.at(-1).init.body)
+      const recusasDaAtividade = [
+        [
+          'mandar_recado',
+          'sem texto',
+          { atividade: VIVA, texto: '   ' },
+          'texto: escreva o recado'
+        ],
+        [
+          'mandar_recado',
+          'atividade que tenta virar caminho',
+          { atividade: '../x', texto: 'oi' },
+          'atividade inválida'
+        ],
+        [
+          'mandar_recado',
+          'texto acima do limite',
+          { atividade: VIVA, texto: 'x'.repeat(4001) },
+          'passa do limite de 4000'
+        ],
+        ['cancelar_atividade', 'sem motivo', { atividade: VIVA }, 'falta: motivo'],
+        [
+          'cancelar_atividade',
+          'motivo que não diz nada',
+          { atividade: VIVA, motivo: 'pq sim' },
+          'motivo: diga por que cancelar'
+        ],
+        [
+          'cancelar_atividade',
+          'atividade que não existe',
+          { atividade: 'rein-2026-01-01-nao-existe', motivo: 'O Jean desistiu deste pedido.' },
+          'não existe'
+        ],
+        ['derrubar_preview', 'sem o porquê', { atividade: VIVA }, 'falta: porque'],
+        [
+          'derrubar_preview',
+          'porquê curto',
+          { atividade: VIVA, porque: 'derruba' },
+          'porque: diga em 1 a 3 frases'
+        ]
+      ]
+      n0 = desde()
+      for (const [nome, caso, args, trecho] of recusasDaAtividade) {
+        const r = await gravar(nome, args)
+        ok(
+          `${nome}, ${caso}: recusa sem chamar a web`,
+          r.erro && r.texto.includes(trecho) && desde() === n0,
+          r.texto
+        )
+      }
+      const recado = await gravar('mandar_recado', {
+        atividade: VIVA,
+        texto: '  Na fase 3, não mexa no índice de os_id.  '
+      })
+      ok(
+        'mandar_recado: manda o texto do Jean à rota do recado e diz quando a Arquiteta vai ler',
+        !recado.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${VIVA}/recado`]) &&
+          j(corpoDaUltima()) === j({ texto: 'Na fase 3, não mexa no índice de os_id.' }) &&
+          recado.dados.entregue === true &&
+          recado.dados.esperaUmCartaoAntes === true &&
+          recado.dados.oQueAconteceAgora.includes('ela o lê depois que você responder'),
+        j([recado, feitas(n0)])
+      )
+      n0 = desde()
+      const cancelarViva = await gravar('cancelar_atividade', {
+        atividade: VIVA,
+        motivo: 'O Jean decidiu fazer isso de outro jeito.'
+      })
+      ok(
+        'cancelar_atividade numa atividade em andamento: PEDE o cancelamento à Arquiteta, com o motivo, e não diz que já cancelou',
+        !cancelarViva.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${VIVA}/pedir-cancelamento`]) &&
+          j(corpoDaUltima()) === j({ motivo: 'O Jean decidiu fazer isso de outro jeito.' }) &&
+          cancelarViva.dados.pedidoEntregue === true &&
+          cancelarViva.dados.cancelada === false &&
+          cancelarViva.dados.oQueAconteceAgora.includes('Quem cancela é a Arquiteta') &&
+          cancelarViva.dados.proximoPasso.includes('esperar-cartao.mjs'),
+        j([cancelarViva, feitas(n0)])
+      )
+      n0 = desde()
+      const cancelarRegistrada = await gravar('cancelar_atividade', {
+        atividade: REGISTRADA,
+        motivo: 'O Jean não quer mais esta atividade.'
+      })
+      ok(
+        'cancelar_atividade numa atividade só registrada: cancela na hora, pela rota própria',
+        !cancelarRegistrada.erro &&
+          j(feitas(n0)) === j([`POST /api/atividades/${REGISTRADA}/cancelar`]) &&
+          cancelarRegistrada.dados.cancelada === true &&
+          cancelarRegistrada.dados.estava === 'registrada',
+        j([cancelarRegistrada, feitas(n0)])
+      )
+      mundo.atividade = () =>
+        new Response(
+          j({ erro: 'recado-pendente', mensagem: 'Já há um recado esperando a Arquiteta ler.' }),
+          { status: 409 }
+        )
+      const recadoPendente = await gravar('mandar_recado', {
+        atividade: VIVA,
+        texto: 'Outro recado.'
+      })
+      const cancelarComPendente = await gravar('cancelar_atividade', {
+        atividade: VIVA,
+        motivo: 'O Jean decidiu fazer isso de outro jeito.'
+      })
+      ok(
+        'recado e cancelamento: a recusa da plataforma (já há um recado esperando) chega com o motivo, e nada é dado como feito',
+        recadoPendente.erro &&
+          recadoPendente.texto.includes('Já há um recado esperando') &&
+          cancelarComPendente.erro &&
+          cancelarComPendente.texto.includes('Nada foi cancelado'),
+        j([recadoPendente.texto, cancelarComPendente.texto])
+      )
+      mundo.atividade = () => new Response(j({ ok: true, derrubado: true }), { status: 200 })
+      n0 = desde()
+      const derrubou = await gravar('derrubar_preview', {
+        atividade: VIVA,
+        porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.'
+      })
+      mundo.atividade = () => new Response(j({ ok: true, derrubado: false }), { status: 200 })
+      const semPreview = await gravar('derrubar_preview', {
+        atividade: VIVA,
+        porque: 'O Jean terminou de olhar a tela e pediu para liberar a porta.'
+      })
+      ok(
+        'derrubar_preview: chama a rota e diz se havia preview de pé',
+        !derrubou.erro &&
+          feitas(n0)[0] === `POST /api/atividades/${VIVA}/preview/derrubar` &&
+          derrubou.dados.derrubado === true &&
+          semPreview.dados.derrubado === false &&
+          semPreview.dados.oQueAconteceAgora.includes('não tinha preview'),
+        j([derrubou, semPreview])
+      )
+    }
 
     n0 = desde()
     const amb = await gravar('ambientes_do_banco', { projeto: 'rein' })
@@ -2975,6 +3191,49 @@ function conversar(arquivo, linhas, ambiente = {}) {
     )
     web.chave = chaveDeAntes
     web.responder = respostaDeAntes
+  }
+
+  // 06/12: o servidor registrado por ssh no computador do Jean. O aviso de cartão é um script da VPS: fora dela, a sessão o chama por ssh.
+  {
+    const local = E.comandoDoDespertador('rein-x', undefined)
+    ok(
+      'aviso de cartão: na VPS o comando roda o script direto; registrado por ssh, roda pelo mesmo host',
+      /^node \/.*\/ponte\/esperar-cartao\.mjs rein-x$/.test(local) &&
+        E.comandoDoDespertador('rein-x', 'mikoshi') ===
+          `ssh mikoshi node --no-warnings ${local.slice('node '.length)}`,
+      j([local, E.comandoDoDespertador('rein-x', 'mikoshi')])
+    )
+    ok(
+      'aviso de cartão: host que não é um nome simples (espaço, ponto e vírgula, opção do ssh) não entra na linha de comando',
+      ['mikoshi; rm -rf ~', '$(reboot)', '-oProxyCommand=x', 'a b', '', 'x'.repeat(81)].every(
+        (h) => E.comandoDoDespertador('rein-x', h) === local
+      )
+    )
+    const antes = process.env.MIKOSHI_VIA_SSH
+    process.env.MIKOSHI_VIA_SSH = 'mikoshi'
+    const porSsh = await gravar('responder_cartao', {
+      porque: PORQUE,
+      atividade: VIVA,
+      cartao: 'cartao-1',
+      decisao: 'aprovar'
+    })
+    if (antes === undefined) delete process.env.MIKOSHI_VIA_SSH
+    else process.env.MIKOSHI_VIA_SSH = antes
+    const naVps = await gravar('responder_cartao', {
+      porque: PORQUE,
+      atividade: VIVA,
+      cartao: 'cartao-1',
+      decisao: 'aprovar'
+    })
+    ok(
+      'responder_cartao: o próximo passo manda esperar o cartão por ssh quando o servidor foi registrado por ssh, e direto na VPS',
+      !porSsh.erro &&
+        porSsh.dados.proximoPasso.includes('`ssh mikoshi node --no-warnings ') &&
+        !naVps.erro &&
+        naVps.dados.proximoPasso.includes('`node /') &&
+        !naVps.dados.proximoPasso.includes('ssh '),
+      j([porSsh.dados?.proximoPasso?.slice(0, 260), naVps.dados?.proximoPasso?.slice(0, 200)])
+    )
   }
 
   // A conferência do chat da web: o MCP segue a regra da tela (`cartaoRetido`, na web). Só segura o cartão da atividade que TEM o chat

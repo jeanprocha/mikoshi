@@ -178,7 +178,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       title: 'Desligar VPN',
       grava: true,
       description:
-        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta recusa se ESTE projeto tem atividade correndo, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo; dos outros projetos ela avisa. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
+        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta confere isso e recusa quando há, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -190,7 +190,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           mesmoComAtividadeViva: {
             type: 'boolean',
             description:
-              'true só se o Jean mandou desligar sabendo que há atividade correndo neste projeto.'
+              'true só se o Jean mandou desligar sabendo que há atividade correndo que usa esta VPN.'
           }
         },
         required: ['projeto', 'porque'],
@@ -199,11 +199,28 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       async executar({ projeto, porque, mesmoComAtividadeViva } = {}) {
         exigirProjeto(casa, projeto)
         exigirPorque(porque, 'desligar a VPN')
-        const vivas = atividadesVivas(casa)
-        const daqui = vivas.filter((a) => a.projeto === projeto)
-        if (daqui.length && mesmoComAtividadeViva !== true)
+        // A VPN é do perfil: quem a perde é toda atividade correndo num projeto que usa a MESMA VPN (a REIN e a Reforma Tributária
+        // dividem uma). 06/12 (primeiro uso): o aviso citava qualquer atividade de qualquer projeto, e o Laboratório, que nem tem
+        // VPN, apareceu como possível prejudicado. Agora a plataforma diz qual VPN cada projeto usa, e só a mesma conta.
+        const minha = await lerVpn(projeto)
+        const vpnDe = new Map([[projeto, minha]])
+        const presas = []
+        const semConferir = []
+        for (const a of atividadesVivas(casa)) {
+          if (!vpnDe.has(a.projeto)) vpnDe.set(a.projeto, await lerVpn(a.projeto).catch(() => null))
+          const v = vpnDe.get(a.projeto)
+          if (
+            a.projeto === projeto ||
+            (v && v.tipo !== 'nenhuma' && ehTexto(v.nome) && v.nome === minha?.nome)
+          )
+            presas.push(a)
+          else if (v === null) semConferir.push(a)
+        }
+        // As do próprio projeto primeiro: é por elas que o Jean começa a ler.
+        presas.sort((a, b) => Number(a.projeto !== projeto) - Number(b.projeto !== projeto))
+        if (presas.length && mesmoComAtividadeViva !== true)
           throw new Error(
-            `${projeto} tem atividade correndo (${daqui.map((a) => `${a.atividade}, ${a.estado}`).join('; ')}): desligar a VPN agora tira dela o banco e os hosts. Nada foi feito. Diga isso ao Jean; se ele quiser derrubar assim mesmo, chame de novo com mesmoComAtividadeViva: true.`
+            `Há atividade correndo que usa esta VPN (${presas.map((a) => `${a.projeto}: ${a.atividade}, ${a.estado}`).join('; ')}): desligar agora tira dela o banco e os hosts. Nada foi feito. Diga isso ao Jean; se ele quiser derrubar assim mesmo, chame de novo com mesmoComAtividadeViva: true.`
           )
         const r = await chamarAWeb(
           `/api/projetos/${projeto}/vpn/desligar`,
@@ -214,14 +231,13 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           }
         )
         if (!r.respondeu) throw new Error(`A VPN de ${projeto} não foi desligada: ${r.mensagem}`)
-        const deFora = vivas.filter((a) => a.projeto !== projeto)
         return soOQueTem({
           ...retratoDaVpn(projeto, r.corpo),
-          atividadesCorrendoEmOutrosProjetos: deFora.length
-            ? deFora.map((a) => `${a.projeto}: ${a.atividade}`)
+          atividadesQueFicaramSemAVpn: presas.length
+            ? presas.map((a) => `${a.projeto}: ${a.atividade}`)
             : undefined,
-          aviso: deFora.length
-            ? 'Há atividade correndo em outro projeto: se ele divide o perfil desta VPN, ela ficou sem acesso. Avise o Jean.'
+          naoDeuParaConferir: semConferir.length
+            ? `não consegui saber a VPN de ${[...new Set(semConferir.map((a) => a.projeto))].join(', ')}, que tem atividade correndo: avise o Jean`
             : undefined
         })
       }

@@ -65,17 +65,34 @@ const MAX_RESPOSTA_DO_CARTAO = 4000
 // O porquê que vai no cartão de permissão: curto o bastante para caber no cartão do celular, longo o bastante para dizer algo.
 const MIN_PORQUE_DO_CARTAO = 30
 const MAX_PORQUE_DO_CARTAO = 600
+// Menos que isto não é um motivo que a Arquiteta consiga registrar no histórico da atividade cancelada.
+const MIN_MOTIVO_DO_CANCELAMENTO = 10
 const SLUG_DE_ATIVIDADE_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
 /** O script que espera o próximo cartão de uma atividade (vizinho deste arquivo na ponte): é o que acorda a sessão sem o Jean perguntar. */
 const ESPERAR_CARTAO = fileURLToPath(new URL('./esperar-cartao.mjs', import.meta.url))
+/**
+ * O comando que a sessão roda em segundo plano para esperar o cartão. O script mora na VPS: a sessão que roda lá o chama direto; a
+ * que roda no computador do Jean (o servidor foi registrado por ssh, com `MIKOSHI_VIA_SSH=<host>` no comando do registro) o chama
+ * por ssh, com o mesmo host.
+ *
+ * 06/12: o Jean abriu uma sessão no Windows dele, onde este servidor não existia, e perguntou da VPN; a sessão foi olhar a VPN do
+ * Windows. Com o servidor registrado por ssh as ferramentas chegam lá, e este era o único texto que mandava rodar um caminho da VPS.
+ * O host vem do ambiente e entra numa linha de comando: só nome simples, ou vale o comando local.
+ */
+export function comandoDoDespertador(slug, viaSsh = process.env.MIKOSHI_VIA_SSH) {
+  const host = ehTexto(viaSsh) && /^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$/.test(viaSsh) ? viaSsh : null
+  return host
+    ? `ssh ${host} node --no-warnings ${ESPERAR_CARTAO} ${slug}`
+    : `node ${ESPERAR_CARTAO} ${slug}`
+}
 const comoEsperarOCartao = (slug) =>
-  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`node ${ESPERAR_CARTAO} ${slug}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar responder_cartao.`
+  `Para apresentar o próximo cartão sem o Jean precisar perguntar, rode AGORA, em segundo plano (Bash com run_in_background), \`${comandoDoDespertador(slug)}\`: ele termina quando a atividade abrir um cartão para o Jean ou acabar. Quando terminar, leia o cartão com ver_atividade e, na mesma fala, ESCREVA ao Jean o que ele pede e a sua recomendação antes de chamar responder_cartao.`
 
 /** O que vale para as ferramentas que gravam; vai ao modelo junto com as instruções de leitura. */
 export const INSTRUCOES_DA_ESCRITA = [
   // O cliente corta as instruções de um servidor em 2048 caracteres (`CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH`), somadas às de
   // leitura: linha nova aqui tem de caber, e a suíte confere. Regra de uma ferramenta só vai na descrição dela.
-  'iniciar_atividade, responder_cartao, responder_po, comentar_task, registrar_task, ligar_vpn e desligar_vpn GRAVAM em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
+  'As ferramentas cuja descrição começa em maiúsculas pelo que fazem (GRAVA, LIGA, DESLIGA, CANCELA, DERRUBA) agem em nome do Jean, e o cliente pede o ok dele num cartão de permissão a cada chamada: esse cartão é o ok dele, não peça para liberar sem cartão.',
   // O cartão é do cliente: não se sabe se o do celular mostra a entrada inteira. O texto na conversa é o que
   // o Jean confere de certeza, e não custa uma ida e volta a mais (vai na mesma fala da chamada).
   'Na mesma fala em que chamar uma delas, escreva antes o texto exato que vai gravar, para o Jean conferir mesmo que o cartão não o mostre inteiro.',
@@ -89,6 +106,15 @@ export const INSTRUCOES_DA_ESCRITA = [
 const ehTexto = (v) => typeof v === 'string'
 const soOQueTemNaResposta = (o) =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined))
+
+/** O nome (slug) de uma atividade tem de ter a forma de um slug antes de virar pedaço de endereço. */
+function exigirAtividade(atividade) {
+  if (!ehTexto(atividade) || !SLUG_DE_ATIVIDADE_RE.test(atividade))
+    throw new Error(
+      `atividade inválida: ${JSON.stringify(atividade)}. Use o nome que ver_atividade devolve`
+    )
+  return atividade
+}
 
 function exigirId(id) {
   if (!ehTexto(id) || !ID_RE.test(id))
@@ -441,6 +467,190 @@ export function ferramentasDeEscrita({ casa, fetchFn, pastaDaSessao, chaveDaConv
           oQueAconteceAgora: 'A resposta foi entregue a quem perguntou, e a atividade segue.',
           proximoPasso: comoEsperarOCartao(atividade)
         })
+      }
+    },
+    {
+      name: 'mandar_recado',
+      title: 'Mandar recado',
+      grava: true,
+      description:
+        'GRAVA em nome do Jean um recado para a Arquiteta de uma atividade EM ANDAMENTO: uma orientação ou correção no meio do caminho, que não é resposta de cartão. Não interrompe nada: ela lê na próxima volta (ao chamar a próxima ferramenta); se estiver parada esperando um cartão, só lê depois que ele for respondido. Cabe um recado por vez: com um ainda não lido, a plataforma recusa. `texto` são as palavras do Jean, como ele disse nesta conversa; escreva-o na fala antes de chamar. Para responder um cartão aberto é responder_cartao; para parar a atividade é cancelar_atividade.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          atividade: {
+            type: 'string',
+            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
+          },
+          texto: {
+            type: 'string',
+            description: `O recado, nas palavras do Jean. Até ${MAX_RESPOSTA_DO_CARTAO} caracteres.`
+          }
+        },
+        required: ['atividade', 'texto'],
+        additionalProperties: false
+      },
+      async executar({ atividade, texto } = {}) {
+        exigirAtividade(atividade)
+        if (!ehTexto(texto) || !texto.trim())
+          throw new Error('texto: escreva o recado, nas palavras do Jean. Nada foi gravado.')
+        const recado = texto.trim()
+        if (recado.length > MAX_RESPOSTA_DO_CARTAO)
+          throw new Error(
+            `texto: passa do limite de ${MAX_RESPOSTA_DO_CARTAO} caracteres (tem ${recado.length}). Nada foi gravado.`
+          )
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/atividades/${atividade}/recado`,
+          { texto: recado },
+          {
+            oQue: 'mandar recado',
+            comoConferir: 'veja com ver_atividade como a atividade está'
+          }
+        )
+        if (!ok) throw new Error(`O recado não foi entregue: ${mensagem} Nada foi gravado.`)
+        return soOQueTemNaResposta({
+          entregue: true,
+          atividade,
+          recado,
+          autor: 'jean',
+          via: VIA,
+          oQueAconteceAgora: corpo.mensagem,
+          esperaUmCartaoAntes: corpo.esperaResposta === true ? true : undefined
+        })
+      }
+    },
+    {
+      name: 'cancelar_atividade',
+      title: 'Cancelar atividade',
+      grava: true,
+      description:
+        'CANCELA uma atividade em nome do Jean, só quando ele pedir. Se ela está EM ANDAMENTO, o pedido vai à Arquiteta, que é quem cancela: ela fecha a fase, a branch e o preview na próxima volta (não é na hora; se estiver parada num cartão, só depois que ele for respondido). Se está só REGISTRADA (anotada para depois, nada rodou), sai na hora para o histórico como cancelada. Atividade já fechada é recusada. `motivo` é o porquê, nas palavras do Jean: vai para a Arquiteta e é o que ele lê no cartão de permissão. Cancelar não desfaz o que já foi mergeado.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          atividade: {
+            type: 'string',
+            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
+          },
+          motivo: {
+            type: 'string',
+            description: `Por que cancelar, nas palavras do Jean (de ${MIN_MOTIVO_DO_CANCELAMENTO} a ${MAX_TEXTO} caracteres).`
+          }
+        },
+        required: ['atividade', 'motivo'],
+        additionalProperties: false
+      },
+      async executar({ atividade, motivo } = {}) {
+        exigirAtividade(atividade)
+        const porque = ehTexto(motivo) ? motivo.trim() : ''
+        if (porque.length < MIN_MOTIVO_DO_CANCELAMENTO || porque.length > MAX_TEXTO)
+          throw new Error(
+            `motivo: diga por que cancelar, nas palavras do Jean (de ${MIN_MOTIVO_DO_CANCELAMENTO} a ${MAX_TEXTO} caracteres). Nada foi cancelado.`
+          )
+        const achada = lerAtividade(casa, atividade)
+        if (!achada)
+          throw new Error(
+            `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi cancelado.`
+          )
+        const situacao = situacaoDe(achada.a, achada.raiz)
+        if (situacao === 'fechada')
+          throw new Error(
+            `A atividade ${atividade} já está fechada (${achada.a.estado}): não há o que cancelar.`
+          )
+        if (situacao === 'registrada') {
+          const { ok, mensagem } = await chamarAWeb(
+            `/api/atividades/${atividade}/cancelar`,
+            {},
+            {
+              oQue: 'cancelar atividade',
+              comoConferir: 'veja com ver_atividade se ela foi cancelada'
+            }
+          )
+          if (!ok) throw new Error(`A atividade não foi cancelada: ${mensagem}`)
+          return {
+            cancelada: true,
+            atividade,
+            estava: 'registrada',
+            oQueAconteceAgora: 'Ela não chegou a rodar e foi para o histórico como cancelada.',
+            autor: 'jean',
+            via: VIA
+          }
+        }
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/atividades/${atividade}/pedir-cancelamento`,
+          { motivo: porque },
+          {
+            oQue: 'pedir o cancelamento',
+            comoConferir: 'veja com ver_atividade se ela ainda está em andamento'
+          }
+        )
+        if (!ok)
+          throw new Error(
+            `O pedido de cancelamento não foi entregue: ${mensagem} Nada foi cancelado.`
+          )
+        return soOQueTemNaResposta({
+          pedidoEntregue: true,
+          cancelada: false,
+          atividade,
+          estava: achada.a.estado,
+          motivo: porque,
+          autor: 'jean',
+          via: VIA,
+          oQueAconteceAgora: `${corpo.mensagem} Quem cancela é a Arquiteta: a atividade só aparece como cancelada depois que ela fechar a fase, a branch e o preview.`,
+          esperaUmCartaoAntes: corpo.esperaResposta === true ? true : undefined,
+          proximoPasso: comoEsperarOCartao(atividade)
+        })
+      }
+    },
+    {
+      name: 'derrubar_preview',
+      title: 'Derrubar preview',
+      grava: true,
+      description:
+        'DERRUBA o preview (o sistema de demonstração) que uma atividade subiu, com o ok do Jean no cartão de permissão. Só quando ele pedir: quem estiver olhando a tela do preview perde o acesso, e a QA que ainda for provar por ele precisa subi-lo de novo. Não mexe no código nem na atividade. `porque` diz em 1 a 3 frases por que derrubar: é o que ele lê no cartão.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          atividade: {
+            type: 'string',
+            description: 'O nome (slug) da atividade, como ver_atividade o devolve.'
+          },
+          porque: {
+            type: 'string',
+            description: `Por que derrubar o preview agora, em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres).`
+          }
+        },
+        required: ['atividade', 'porque'],
+        additionalProperties: false
+      },
+      async executar({ atividade, porque } = {}) {
+        exigirAtividade(atividade)
+        const razao = ehTexto(porque) ? porque.trim() : ''
+        if (razao.length < MIN_PORQUE_DO_CARTAO || razao.length > MAX_PORQUE_DO_CARTAO)
+          throw new Error(
+            `porque: diga em 1 a 3 frases (de ${MIN_PORQUE_DO_CARTAO} a ${MAX_PORQUE_DO_CARTAO} caracteres) por que derrubar o preview; é o que o Jean lê no cartão de permissão. Nada foi feito.`
+          )
+        if (!lerAtividade(casa, atividade))
+          throw new Error(
+            `A atividade ${atividade} não existe. Veja os nomes com listar_atividades. Nada foi feito.`
+          )
+        const { ok, corpo, mensagem } = await chamarAWeb(
+          `/api/atividades/${atividade}/preview/derrubar`,
+          {},
+          {
+            oQue: 'derrubar o preview',
+            comoConferir: 'veja com ver_atividade se o preview ainda aparece'
+          }
+        )
+        if (!ok) throw new Error(`O preview não foi derrubado: ${mensagem}`)
+        return {
+          atividade,
+          derrubado: corpo.derrubado === true,
+          oQueAconteceAgora:
+            corpo.derrubado === true
+              ? 'O preview caiu.'
+              : 'Esta atividade não tinha preview de pé: nada mudou.'
+        }
       }
     },
     {
