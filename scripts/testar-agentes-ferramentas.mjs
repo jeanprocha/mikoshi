@@ -89,7 +89,7 @@ function bundlar(entrada, nome) {
 }
 if (!process.env.ARQUITETA_BUNDLE) execSync('npm run --silent build:ponte:arquiteta', { stdio: 'inherit' })
 const BUNDLE = process.env.ARQUITETA_BUNDLE ?? join(process.cwd(), 'ponte', 'arquiteta.bundle.mjs')
-const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase, correcaoDaDevolucaoDoMergeDisponivel, guardarSuiteEmCurso } = await import(pathToFileURL(BUNDLE).href)
+const { criarFerramentasArquiteta, agruparAchadosPorNivel, arquivosCitados, registrarNoIndiceDoAmbiente, modeloSugeridoParaFase, correcaoDaDevolucaoDoMergeDisponivel, problemaDasFasesDaDevolucaoDoMerge, guardarSuiteEmCurso } = await import(pathToFileURL(BUNDLE).href)
 const estado = await import(bundlar('src/main/agentes/estado.ts', 'estado'))
 const atividadesMod = await import(bundlar('src/main/atividades.ts', 'atividades'))
 const papeis = await import(bundlar('src/main/agentes/papeis.ts', 'papeis'))
@@ -1061,6 +1061,12 @@ try {
     ok('B3: "não faça o merge, conclua sem merge" NÃO é devolução (é o B4)', puro(comJean('Não faça o merge agora: conclua sem merge')) === null)
     ok('B3: comentário já atendido, sem devolução e atividade sem agentes: nada abre', puro(comJean('Ajuste o texto', { atendido: { em: 'x', como: 'feito' } })) === null && puro({ comentariosDoJean: [] }) === null && puro({ agente: 'arquiteta', conferenciaDoChat: { gate: 'gate-spec', em: 'x', pontos: 'p' } }) === null && puro({ ...comJean('Ajuste o texto'), agente: undefined }) === null)
     ok('B3: marca de uso: a segunda correção não abre', puro({ ...comJean('Ajuste o texto'), correcaoDaDevolucaoDoMerge: { em: 'x', origem: 'jean', pontos: 'p', fases: [7] } }) === null)
+    // 07/12 (Reforma Tributária, task 22589): pontos devolvidos em dois repositórios cabem na mesma rodada, uma fase por repositório.
+    const fasesOk = problemaDasFasesDaDevolucaoDoMerge
+    ok('B3: projeto de vários repositórios: uma fase por repositório passa (e uma fase só também)', fasesOk([{ repositorio: 'Ctrle' }, { repositorio: 'Core' }], ['Ctrle', 'Core']) === null && fasesOk([{ repositorio: 'Core' }], ['Ctrle', 'Core']) === null && fasesOk([{}], []) === null)
+    ok('B3: ...duas fases no MESMO repositório são recusadas, dizendo que é uma por repositório', /mais de uma no mesmo repositório/.test(fasesOk([{ repositorio: 'Core' }, { repositorio: 'Core' }], ['Ctrle', 'Core']) ?? ''))
+    ok('B3: ...fase sem repositório do projeto é recusada', /sem "repositorio" do projeto/.test(fasesOk([{ repositorio: 'Core' }, {}], ['Ctrle', 'Core']) ?? '') && /sem "repositorio" do projeto/.test(fasesOk([{ repositorio: 'Core' }, { repositorio: 'Outro' }], ['Ctrle', 'Core']) ?? ''))
+    ok('B3: ...projeto de uma pasta só segue com UMA fase', /UMA fase só/.test(fasesOk([{}, {}], []) ?? '') && /UMA fase só/.test(fasesOk([], ['Ctrle', 'Core']) ?? ''))
   }
 
   // 20/11 (rodada 13, defeito 1): a suíte do review que ainda corre é ESPERADA pelo acrescentar_fase, e a suíte vermelha depois da rodada abre UMA correção a mais.

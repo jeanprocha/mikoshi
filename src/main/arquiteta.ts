@@ -8240,6 +8240,25 @@ export function devolucaoDoCartaoDeMerge(a: Pick<Atividade, 'conferenciaDoChat' 
 }
 
 /**
+ * 07/12 (Reforma Tributária, task 22589): o Jean devolveu o cartão de merge com dois pontos, um no Ctrl-e e outro no Core. A correção da
+ * devolução era UMA fase, e a fase trabalha num repositório só: um dos pontos virou pendência e entrou na base como defeito conhecido.
+ * A rodada continua sendo uma só, mas em projeto de vários repositórios ela pode ter uma fase POR repositório, cada uma num repositório
+ * diferente do projeto e todas na mesma chamada. Projeto de uma pasta só segue com uma fase. Devolve a recusa, ou `null`. Pura.
+ * Exportada para o lab.
+ */
+export function problemaDasFasesDaDevolucaoDoMerge(fases: ReadonlyArray<{ repositorio?: string }>, repositoriosDoProjeto: readonly string[]): string | null {
+  if (fases.length === 1) return null
+  if (fases.length === 0 || repositoriosDoProjeto.length < 2) {
+    return `a correção da devolução do cartão de merge é UMA fase só, para os pontos devolvidos (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`
+  }
+  const repos = fases.map((f) => (f.repositorio ?? '').trim())
+  const foraDoProjeto = repos.some((r) => !repositoriosDoProjeto.includes(r))
+  const repetido = new Set(repos).size !== repos.length
+  if (!foraDoProjeto && !repetido) return null
+  return `a correção da devolução do cartão de merge é UMA rodada, com no máximo UMA fase por repositório do projeto (${repositoriosDoProjeto.join(', ')}): vieram ${fases.length} fases, ${repetido ? 'mais de uma no mesmo repositório' : 'e alguma sem "repositorio" do projeto'}. Junte os pontos de cada repositório numa fase só; o que não couber vira registrar_pendencias.`
+}
+
+/**
  * A correção única da devolução do cartão de merge, se ainda cabe: atividade conduzida por agentes, cartão devolvido e a exceção ainda
  * não usada (uma por atividade — `correcaoDaDevolucaoDoMerge` é a marca). Serve a `acrescentar_fase` e à pergunta ao Jean, que não
  * pode oferecer "corrigir agora" quando a ferramenta recusaria. Pura. Exportada para o lab.
@@ -12288,7 +12307,7 @@ export function criarFerramentasArquiteta(
                 (ativaAntes?.agente && mergeComGate(opts)
                   ? jaUsada
                     ? ` A única correção que a devolução do cartão de merge abre já foi usada (fase ${jaUsada.fases.join(', ')}, ${jaUsada.em.slice(11, 16)} UTC): uma por atividade.`
-                    : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos. Esta atividade não tem devolução registrada.'
+                    : ' Existe UMA saída, e só quando o cartão de merge é DEVOLVIDO (pelo chat, na conferência, ou pelo Jean com comentário que pede mudança): aí você acrescenta uma fase de correção só para os pontos devolvidos (em projeto de vários repositórios, uma por repositório, na mesma chamada). Esta atividade não tem devolução registrada.'
                   : '') +
                 // 20/11 (rodada 13): a exceção da suíte vermelha também é dita (existe, ou já foi usada), como a da devolução do merge.
                 (ativaAntes?.agente
@@ -12299,7 +12318,8 @@ export function criarFerramentasArquiteta(
             )
           }
           if (devolucaoDoMerge) {
-            if (fases.length !== 1) return erro(`a correção da devolução do cartão de merge é UMA fase só, para os pontos devolvidos (vieram ${fases.length}). Junte tudo numa fase, ou o que não couber vira registrar_pendencias.`)
+            const problemaDasFases = problemaDasFasesDaDevolucaoDoMerge(fases, ehMultiRepo(opts.projeto) ? (opts.projeto.repositorios ?? []).map((r) => r.nome) : [])
+            if (problemaDasFases) return erro(problemaDasFases)
             if ((motivo ?? '').trim().length < 30) return erro(`a correção da devolução do cartão de merge exige "motivo" (30 caracteres ou mais) que cite os pontos devolvidos — foram estes, de ${devolucaoDoMerge.origem === 'chat' ? 'o chat, na conferência' : 'o Jean'}:\n\n${devolucaoDoMerge.pontos}`)
           }
           if (daSuiteVermelha) {
@@ -12463,7 +12483,7 @@ export function criarFerramentasArquiteta(
             }
           }
           if (devolucaoDoMerge && novos.length) {
-            notaDoFinal += ` Esta é a ÚNICA correção que a devolução do cartão de merge abre (marca gravada: uma por atividade) — a fase ${novos[0]} cobre só os pontos devolvidos. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
+            notaDoFinal += ` Esta é a ÚNICA correção que a devolução do cartão de merge abre (marca gravada: uma por atividade) — ${novos.length > 1 ? `as fases ${novos.join(', ')} cobrem` : `a fase ${novos[0]} cobre`} só os pontos devolvidos. Depois dela valem as travas de sempre: o techlead entrega, você confere com conferir_correcao (fases: [${novos.join(', ')}]) e a plataforma mede a suíte de novo antes do cartão. O que a correção não resolver vira registrar_pendencias ou pergunta ao Jean.`
             opts.emitir({ event: 'correcao-da-devolucao-do-merge', fases: novos, origem: devolucaoDoMerge.origem })
           }
           if (daSuiteVermelha && novos.length) {

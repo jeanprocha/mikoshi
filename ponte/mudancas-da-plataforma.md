@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-07 20:40
+Devolução do cartão de merge em projeto de vários repositórios: a correção única agora aceita UMA fase por repositório, todas na mesma chamada de `acrescentar_fase` (antes era uma fase só, e o ponto do outro repositório virava pendência). Duas fases no mesmo repositório seguem recusadas, e projeto de uma pasta só segue com uma fase.
+
 ## 2026-12-07 20:10
 Concluir sem commit: a branch da atividade que ficou sem commit nenhum (documentação fora do git, verificação) agora sai do clone no `concluir_atividade`, e a resposta diz "branch apagada do clone". A branch com commit por mergear continua guardada, como sempre.
 
