@@ -170,6 +170,12 @@ const DOCUMENTO_LONGO = Array.from({ length: 4000 }, (_, i) => `linha ${i} do pl
 writeFileSync(join(pastaFechada, 'SPEC.md'), SPEC_DA_ATIVIDADE)
 writeFileSync(join(pastaFechada, 'PLAN.md'), DOCUMENTO_LONGO)
 writeFileSync(join(pastaFechada, 'sessao.jsonl'), '{"segredo":"não sai"}\n')
+// O recado que a atividade deixou para quem acompanha o projeto, no formato que o documentador grava. Sem `recado-entregue.json`: não foi a chat nenhum.
+mkdirSync(join(pastaFechada, 'observacoes'))
+writeFileSync(
+  join(pastaFechada, 'observacoes', 'recado-ao-chat.md'),
+  '\n### atividade (Arquiteta)\n\n<!-- recado: atividade (Arquiteta) -->\n\n- O trecho temporário sai depois da virada.\n\n### Core\n\n<!-- recado: Core -->\n\n- Defeito antigo no XML ficou de fora.\n'
+)
 mkdirSync(join(pastaFechada, 'prompts'))
 writeFileSync(join(pastaFechada, 'prompts', 'arquiteta.md'), 'prompt que não sai')
 writeFileSync(
@@ -841,6 +847,35 @@ const antes = j(retrato(casa))
     'ver_atividade: lista só os .md soltos da pasta',
     j(b.dados?.documentos) === j(['PLAN.md', 'SPEC.md']),
     j(b.dados?.documentos)
+  )
+  ok(
+    'ver_atividade: o recado que a atividade deixou sai item a item, com de quem é, e diz que não foi a chat nenhum',
+    b.dados?.recado?.entregueAoChat === false &&
+      j(b.dados.recado.itens) ===
+        j([
+          { de: 'atividade (Arquiteta)', texto: 'O trecho temporário sai depois da virada.' },
+          { de: 'Core', texto: 'Defeito antigo no XML ficou de fora.' }
+        ]) &&
+      /não foi entregue a chat nenhum/.test(b.dados.recado.oQueFazer),
+    j(b.dados?.recado)
+  )
+  writeFileSync(
+    join(pastaFechada, 'observacoes', 'recado-entregue.json'),
+    '{"em":"2026-11-20T11:30:00.000Z"}\n'
+  )
+  const bEntregue = await chamar('ver_atividade', { atividade: FECHADA, diario: 0 })
+  ok(
+    'ver_atividade: recado já entregue ao chat sai marcado e sem a instrução',
+    bEntregue.dados?.recado?.entregueAoChat === true &&
+      bEntregue.dados.recado.itens.length === 2 &&
+      !('oQueFazer' in bEntregue.dados.recado),
+    j(bEntregue.dados?.recado)
+  )
+  rmSync(join(pastaFechada, 'observacoes', 'recado-entregue.json'))
+  ok(
+    'ver_atividade: atividade sem recado não traz a chave',
+    !('recado' in (a.dados ?? {})),
+    j(a.dados?.recado)
   )
   ok(
     'ver_atividade: o diário no nível 2 pula o passo a passo, em hora de Brasília, e a linha partida não derruba',

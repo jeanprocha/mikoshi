@@ -955,6 +955,37 @@ await verificar('(27) 15/11: projeto que nunca teve chat não ganha um: a pasta 
     const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
     assert(!existsSync(join(p.conversas, 'lab')) && ev && ev.enfileirado === false && ev.motivo.includes('nunca teve chat') && p.subidas.length === 0, `evento: ${JSON.stringify(ev)}`)
     assert(!existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')), 'sem marca: se o chat nascer, a próxima volta entrega')
+    assert(!existsSync(join(c.pasta, 'observacoes', 'pendencias-registradas.json')) && !existsSync(join(c.home, 'tasks')), 'fora do contrato das tasks nada vira pendência')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(27b) 07/12: sem chat e no contrato das tasks, as sobras viram pendência uma vez só; se o chat nascer, recebe o recado sem as sobras', async () => {
+  const c = montarCenario()
+  try {
+    const p = prepararRecado(c, { conversa: false })
+    const T = await import(url('ponte/tasks.mjs'))
+    const { pastaDaMemoria } = await import(url('ponte/memoria-do-projeto.mjs'))
+    mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+    writeFileSync(join(c.home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta: '/proj/lab', nome: 'Lab' }]), 'utf8')
+    mkdirSync(pastaDaMemoria(c.home, '/proj/lab'), { recursive: true })
+    // O `reindexar` escreve os índices da plataforma na memória: é isso que põe o projeto no contrato das tasks.
+    assert(T.reindexar({ home: c.home, apelido: 'lab' }).ok && T.tasksAtivas({ home: c.home, apelido: 'lab' }), 'o projeto entra no contrato das tasks')
+    const d = p.abrir()
+    await d.aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(ev && ev.enfileirado === false && JSON.stringify(ev.pendenciasRegistradas) === '["P1"]' && ev.motivo.includes('nunca teve chat') && ev.motivo.includes('P1') && ev.motivo.includes('ver_atividade'), `evento: ${JSON.stringify(ev)}`)
+    const tasks = () => T.listarTasks({ home: c.home, apelido: 'lab' }).tasks
+    const t = tasks()
+    assert(t.length === 1 && t[0].id === 'P1' && t[0].status === 'pendencia' && t[0].titulo === 'Doc do CEP' && t[0].origem.tipo === 'atividade' && t[0].origem.ref === c.slug && t[0].pedido.includes('nível: medio'), `a pendência: ${JSON.stringify(t)}`)
+    assert(existsSync(join(c.pasta, 'observacoes', 'pendencias-registradas.json')) && !existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')) && !existsSync(join(p.conversas, 'lab')), 'marca das sobras sim; marca do recado e chat não')
+    await d.aoConcluir({ slug: c.slug })
+    assert(tasks().length === 1, 'a segunda volta não cria a pendência de novo')
+    mkdirSync(join(p.conversas, 'lab'), { recursive: true })
+    await d.aoConcluir({ slug: c.slug })
+    const fila = p.fila()
+    assert(fila.length === 1 && fila[0].texto.includes('Recado da atividade') && !fila[0].texto.includes('Sobras da atividade') && tasks().length === 1, `o chat que nasceu depois recebe só o recado: ${JSON.stringify(fila)}`)
   } finally {
     c.limpar()
   }

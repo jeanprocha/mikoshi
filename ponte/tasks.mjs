@@ -1902,6 +1902,93 @@ export function adotarAtividades(args) {
   })
 }
 
+/**
+ * 07/12/2026 (Reforma Tributária): as sobras que uma atividade deixou (`pendencias.json`) viram pendência (`P<n>`) sem passar pelo chat do
+ * projeto. Quem as registrava era o chat da web, ao receber o recado do documentador; projeto acompanhado pelo Claude Code não tem esse
+ * chat, e 11 pendências de quatro atividades ficaram só nas pastas, com a lista de tasks vazia. Regras:
+ * - só no contrato das tasks (`tasksAtivas`): fora dele o `pendencia.md` ainda é escrito à mão e a pendência nova tomaria o número de uma delas;
+ * - a sobra que já virou atividade REGISTRADA (`subAtividade`) nasce ligada a ela, para a adoção (`adotarAtividades`) não criar outra
+ *   por cima; se a registrada já está ligada a alguma task, a sobra é pulada (já tem dono);
+ * - a origem é a atividade que deixou a sobra, e o motivo vai no pedido, com o nível que a Arquiteta deu.
+ * Não guarda marca: quem chama diz se já registrou (o documentador, em `observacoes/pendencias-registradas.json`), senão cada chamada
+ * cria tudo de novo. `sobras`: `[{ titulo, motivo?, nivel?, subAtividade? }]`.
+ */
+export function registrarSobras(args) {
+  return seguro(() => {
+    const { home, apelido, slug, sobras, agora } = args ?? {}
+    if (!ehTexto(apelido) || !APELIDO_RE.test(apelido)) return falha('apelido inválido')
+    if (!ehTexto(slug) || !SLUG_RE.test(slug))
+      return falha(`slug inválido: ${JSON.stringify(slug)}`)
+    if (!Array.isArray(sobras)) return falha('sobras: tem de ser uma lista')
+    if (!tasksAtivas({ home, apelido }))
+      return falha(
+        `o projeto ${apelido} não está no contrato das tasks: a sobra não vira pendência por aqui`
+      )
+    const validas = sobras.filter((s) => ehObjeto(s) && ehTexto(s.titulo) && s.titulo.trim())
+    if (!validas.length) return { ok: true, criadas: [], puladas: [] }
+    return comTrava(
+      home,
+      apelido,
+      () => {
+        const l = listarInterno(home, apelido)
+        if (!l.ok) return l
+        const ligadas = new Set(l.tasks.flatMap((t) => t.atividades))
+        const criadas = []
+        const puladas = []
+        for (const s of validas) {
+          // Só liga à registrada que existe e é deste projeto (o mesmo que `ligarAtividade` confere): slug torto ou de outro projeto vira pendência solta.
+          const sub =
+            ehTexto(s.subAtividade) && SLUG_RE.test(s.subAtividade) ? s.subAtividade : null
+          const raiz = sub
+            ? ['atividades', 'backlog']
+                .map((d) => join(home, d))
+                .find((d) => existsSync(join(d, sub)))
+            : null
+          const daqui = raiz ? lerAtividadeEm(raiz, sub)?.apelido === apelido : false
+          if (sub && daqui && ligadas.has(sub)) {
+            puladas.push({
+              titulo: s.titulo.trim(),
+              motivo: `a atividade registrada ${sub} já está ligada a uma task`
+            })
+            continue
+          }
+          const nivel = ehTexto(s.nivel) && s.nivel.trim() ? ` (nível: ${s.nivel.trim()})` : ''
+          const pedido =
+            `Sobra da atividade ${slug}${nivel}.${ehTexto(s.motivo) && s.motivo.trim() ? `\n\n${s.motivo.trim()}` : ''}`.slice(
+              0,
+              MAX_PEDIDO
+            )
+          const r = criarInterno(
+            {
+              home,
+              apelido,
+              titulo: cortarLinha(s.titulo, MAX_TITULO),
+              pedido,
+              origem: { tipo: 'atividade', ref: slug },
+              pendencia: true,
+              via: 'documentador',
+              agora
+            },
+            sub && daqui ? { atividades: [sub] } : {}
+          )
+          if (!r.ok)
+            return falha(
+              `não consegui registrar a sobra "${cortarLinha(s.titulo, 80)}": ${r.erro}`,
+              { criadas, puladas }
+            )
+          if (sub && daqui) ligadas.add(sub)
+          criadas.push({ id: r.task.id, titulo: r.task.titulo })
+        }
+        if (!criadas.length) return { ok: true, criadas, puladas }
+        const r = reindexarInterno({ home, apelido, agora })
+        if (!r.ok) return { ...r, criadas, puladas }
+        return { ok: true, criadas, puladas }
+      },
+      args.esperaMs
+    )
+  })
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // CLI: `node ponte/tasks.mjs <comando> --projeto <apelido> [--home <dir>] ...`
 // ---------------------------------------------------------------------------------------------------------------------

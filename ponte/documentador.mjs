@@ -68,7 +68,7 @@ import { homedir, tmpdir } from 'os'
 import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
-import { tasksAtivas } from './tasks.mjs'
+import { registrarSobras, tasksAtivas } from './tasks.mjs'
 import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
@@ -934,12 +934,22 @@ export function recadosDoArquivo(texto) {
   return secoes.filter((s) => s.itens.length)
 }
 
-/** `pendencias.json` da atividade: `{ "pendencias": [...] }` (o que `estado.ts` grava) ou a lista na raiz; só o que tem título. Pura. */
+/**
+ * `pendencias.json` da atividade: `{ "pendencias": [...] }` (o que `estado.ts` grava) ou a lista na raiz; só o que tem título. Pura.
+ * `nivel` e `subAtividade` só saem quando vieram: quem registra a sobra como pendência sem o chat (`registrarSobras`) precisa deles.
+ */
 export function pendenciasDoArquivo(texto) {
   try {
     const j = JSON.parse(String(texto ?? ''))
     const lista = Array.isArray(j) ? j : Array.isArray(j?.pendencias) ? j.pendencias : []
-    return lista.filter((p) => p && typeof p.titulo === 'string' && p.titulo.trim()).map((p) => ({ titulo: p.titulo.trim(), motivo: typeof p.motivo === 'string' ? p.motivo.trim() : '' }))
+    return lista
+      .filter((p) => p && typeof p.titulo === 'string' && p.titulo.trim())
+      .map((p) => ({
+        titulo: p.titulo.trim(),
+        motivo: typeof p.motivo === 'string' ? p.motivo.trim() : '',
+        ...(typeof p.nivel === 'string' && p.nivel.trim() ? { nivel: p.nivel.trim() } : {}),
+        ...(typeof p.subAtividade === 'string' && p.subAtividade.trim() ? { subAtividade: p.subAtividade.trim() } : {})
+      }))
   } catch {
     return []
   }
@@ -1970,6 +1980,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
    * linha na fila dele, `conversas/<apelido>/entrada.jsonl`, com a origem `acompanhamento`. Roda DEPOIS de todos os repositórios,
    * inclusive os pulados ou com erro: o recado existe mesmo sem documentação escrita. Nunca lança; o resultado vira o evento
    * `recado-ao-projeto`. Não cria o chat de um projeto que nunca teve um, e entrega uma vez só (`observacoes/recado-entregue.json`).
+   * Sem chat (07/12), as sobras viram pendência direto, uma vez só (`observacoes/pendencias-registradas.json`).
    */
   function entregarRecadoAoProjeto(dados) {
     let evento = { event: 'recado-ao-projeto', slug: dados?.slug ?? null, apelido: null, recado: 0, pendencias: 0, enfileirado: false, subiu: null }
@@ -2020,8 +2031,25 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       const marca = join(pasta, 'observacoes', 'recado-entregue.json')
       if (existsSync(marca)) return emitir?.({ ...evento, motivo: 'já entregue' })
       const pastaConversas = pastaDasConversas ?? [join(home, 'mikoshi-ponte', 'conversas'), join(homedir(), 'mikoshi-ponte', 'conversas')].find((p) => existsSync(p)) ?? join(home, 'mikoshi-ponte', 'conversas')
-      if (!existsSync(join(pastaConversas, apelido))) return emitir?.({ ...evento, motivo: `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um` })
-      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo, comTasks: tasksAtivas({ home, apelido }) ? { home, apelido } : null })
+      // 07/12 (Reforma Tributária): projeto acompanhado pelo Claude Code não tem chat na web, e era o chat que registrava as sobras como
+      // pendência. Sem ele, 11 pendências de quatro atividades ficaram só nas pastas e a lista de tasks do projeto vinha vazia. Aqui as
+      // sobras viram pendência direto (`registrarSobras`, só no contrato das tasks), com marca própria para não repetir. O recado continua
+      // sem marca de entrega: se o chat nascer, ele ainda o recebe, e quem acompanha pelo Claude Code o lê em `ver_atividade`.
+      const marcaDasSobras = join(pasta, 'observacoes', 'pendencias-registradas.json')
+      if (!existsSync(join(pastaConversas, apelido))) {
+        const semChat = `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um`
+        if (!pendencias.length || existsSync(marcaDasSobras) || !tasksAtivas({ home, apelido })) return emitir?.({ ...evento, motivo: semChat })
+        const r = registrarSobras({ home, apelido, slug: dados?.slug ?? ativ.slug, sobras: pendencias, agora: agora() })
+        if (!r.ok) return emitir?.({ ...evento, motivo: `${semChat}; e as sobras não viraram pendência: ${String(r.erro).slice(0, 200)}` })
+        mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+        writeFileSync(marcaDasSobras, `${JSON.stringify({ em: agora().toISOString(), criadas: r.criadas, puladas: r.puladas })}\n`, 'utf8')
+        const ids = r.criadas.map((c) => c.id)
+        return emitir?.({ ...evento, pendenciasRegistradas: ids, motivo: `${semChat}; ${ids.length ? `as sobras viraram pendência (${ids.join(', ')})` : 'as sobras já tinham task'}${nRecado ? ' e o recado sai em ver_atividade' : ''}` })
+      }
+      // As sobras que já viraram pendência (o projeto ganhou chat depois) não voltam ao chat: ele as registraria de novo.
+      const sobrasParaOChat = existsSync(marcaDasSobras) ? [] : pendencias
+      if (!nRecado && !sobrasParaOChat.length && !semCodigo) return emitir?.({ ...evento, motivo: 'as sobras já viraram pendência e não há recado' })
+      const texto = textoDoRecadoAoProjeto({ slug: dados?.slug ?? ativ.slug, titulo: ativ.titulo ?? cabecalho?.titulo, recado, pendencias: sobrasParaOChat, pastaDaAtividade: pasta, encerradaSemCodigo: semCodigo, comTasks: tasksAtivas({ home, apelido }) ? { home, apelido } : null })
       appendFileSync(join(pastaConversas, apelido, 'entrada.jsonl'), `${JSON.stringify({ em: agora().toISOString(), texto, origem: 'acompanhamento' })}\n`, 'utf8')
       mkdirSync(join(pasta, 'observacoes'), { recursive: true })
       writeFileSync(marca, `${JSON.stringify({ em: agora().toISOString(), tamanho: texto.length })}\n`, 'utf8')

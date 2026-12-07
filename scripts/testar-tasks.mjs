@@ -2410,6 +2410,106 @@ console.log('\n14) citações: atividades que falam de uma task (só leitura, 28
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------------------------------
+console.log(
+  '\n15) registrarSobras (07/12): as sobras de uma atividade viram pendência sem o chat do projeto'
+)
+{
+  const c = cena('sobras')
+  ativ(c, 'backlog', 'a-que-deixou', { estado: 'concluida', criadaEm: '2026-12-01T00:00:00Z' })
+  ativ(c, 'atividades', 'a-registrada', { estado: 'registrada', criadaEm: '2026-12-01T01:00:00Z' })
+  const fora = T.registrarSobras({
+    ...c.base,
+    slug: 'a-que-deixou',
+    sobras: [{ titulo: 'X' }],
+    agora: dia(7)
+  })
+  ok(
+    'fora do contrato das tasks a sobra não vira pendência',
+    !fora.ok && /contrato das tasks/.test(fora.erro) && !existsSync(c.tasks),
+    j(fora)
+  )
+  // O `reindexar` escreve os índices da plataforma na memória: é o que põe o projeto no contrato das tasks.
+  T.reindexar({ ...c.base, agora: dia(7) })
+  const r = T.registrarSobras({
+    ...c.base,
+    slug: 'a-que-deixou',
+    agora: dia(7),
+    sobras: [
+      {
+        titulo: 'Conferir a chave no ambiente',
+        motivo: 'O arquivo é protegido.',
+        nivel: 'corrige'
+      },
+      {
+        titulo: 'Defeito antigo no XML',
+        motivo: 'Vira task.',
+        nivel: 'corrige',
+        subAtividade: 'a-registrada'
+      },
+      { titulo: '   ' }
+    ]
+  })
+  ok(
+    'cria uma pendência por sobra com título, na ordem em que vieram',
+    r.ok && r.criadas.map((x) => x.id).join() === 'P1,P2' && r.puladas.length === 0,
+    j(r)
+  )
+  const p1 = tk(c, 'P1')
+  const p2 = tk(c, 'P2')
+  ok(
+    'a pendência guarda a atividade de origem, o nível e o motivo, e diz por onde chegou',
+    p1.status === 'pendencia' &&
+      p1.origem.tipo === 'atividade' &&
+      p1.origem.ref === 'a-que-deixou' &&
+      p1.pedido.includes('nível: corrige') &&
+      p1.pedido.includes('O arquivo é protegido.') &&
+      p1.atividades.length === 0 &&
+      eventos(c, 'P1')[0].via === 'documentador',
+    j(p1)
+  )
+  ok(
+    'a sobra que já é atividade registrada nasce ligada a ela',
+    j(p2.atividades) === '["a-registrada"]',
+    j(p2)
+  )
+  const md = ler(join(c.memoria, 'pendencia.md'))
+  ok('o índice de pendências sai com as duas', md.includes('P1') && md.includes('P2'), md)
+  const ad = T.adotarAtividades({ ...c.base, agora: dia(7) })
+  ok(
+    'a adoção não cria outra pendência para a registrada que já nasceu ligada',
+    ad.ok && !ad.primeiras.some((x) => x.slug === 'a-registrada'),
+    j(ad)
+  )
+  const r2 = T.registrarSobras({
+    ...c.base,
+    slug: 'a-que-deixou',
+    agora: dia(7),
+    sobras: [{ titulo: 'Defeito antigo no XML', subAtividade: 'a-registrada' }]
+  })
+  ok(
+    'a registrada que já tem task é pulada, sem criar nada',
+    r2.ok && r2.criadas.length === 0 && r2.puladas.length === 1 && !existsSync(join(c.tasks, 'P3')),
+    j(r2)
+  )
+  const r3 = T.registrarSobras({
+    ...c.base,
+    slug: 'a-que-deixou',
+    agora: dia(7),
+    sobras: [{ titulo: 'Sobra com registrada que não existe', subAtividade: 'nao-existe' }]
+  })
+  ok(
+    'registrada que não existe no disco: a sobra vira pendência solta',
+    r3.ok && r3.criadas.length === 1 && tk(c, r3.criadas[0].id).atividades.length === 0,
+    j(r3)
+  )
+  ok(
+    'slug torto e sobras que não são lista são recusados',
+    !T.registrarSobras({ ...c.base, slug: 'Não Vale', sobras: [] }).ok &&
+      !T.registrarSobras({ ...c.base, slug: 'a-que-deixou', sobras: 'x' }).ok
+  )
+}
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} conferências ok${falhas ? `, ${falhas} FALHARAM` : ''}`)
 process.exit(falhas ? 1 : 0)

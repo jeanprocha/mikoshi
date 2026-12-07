@@ -104,6 +104,46 @@ function soOQueTem(objeto) {
   return Object.fromEntries(Object.entries(objeto).filter(([, v]) => v !== undefined && v !== null))
 }
 
+const MAX_ITENS_DO_RECADO = 30
+const MAX_ITEM_DO_RECADO = 500
+
+/**
+ * O recado que a atividade deixou para quem acompanha o projeto (`observacoes/recado-ao-chat.md`: seções `### <de quem>` com `- item`).
+ * A plataforma o entrega ao chat do projeto na web; projeto acompanhado pelo Claude Code não tem esse chat, e o recado ficava só na
+ * pasta, sem ninguém ler (Reforma Tributária, 07/12/2026: quatro atividades, nenhum recado entregue). Aqui ele sai junto da atividade,
+ * e `entregueAoChat` diz se já foi para a fila de um chat. O formato é o que `recadosDoArquivo` do documentador lê; a leitura é repetida
+ * aqui porque importar o documentador traria o SDK para dentro do servidor MCP.
+ */
+function recadoDaAtividade(pasta) {
+  let texto = ''
+  try {
+    texto = readFileSync(join(pasta, 'observacoes', 'recado-ao-chat.md'), 'utf8')
+  } catch {
+    return undefined
+  }
+  const itens = []
+  let de = null
+  for (const linha of texto.split(/\r?\n/)) {
+    const titulo = /^###\s+(.+?)\s*$/.exec(linha)
+    if (titulo) {
+      de = titulo[1]
+      continue
+    }
+    const item = /^\s*-\s+(.+?)\s*$/.exec(linha)
+    if (item && de) itens.push({ de, texto: umaLinha(item[1], MAX_ITEM_DO_RECADO) })
+  }
+  if (!itens.length) return undefined
+  const entregueAoChat = existsSync(join(pasta, 'observacoes', 'recado-entregue.json'))
+  return soOQueTem({
+    entregueAoChat,
+    itens: itens.slice(0, MAX_ITENS_DO_RECADO),
+    cortados: itens.length > MAX_ITENS_DO_RECADO ? itens.length - MAX_ITENS_DO_RECADO : undefined,
+    oQueFazer: entregueAoChat
+      ? undefined
+      : 'Este recado não foi entregue a chat nenhum do projeto. Conte ao Jean o que importa e guarde na memória do projeto só o que vale para as próximas atividades e ainda não está lá.'
+  })
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Projetos, atividades e cartão
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1242,7 +1282,7 @@ export function ferramentasDeLeitura({ casa }) {
     {
       name: 'ver_atividade',
       description:
-        'Uma atividade por dentro: objetivo, estado, fases com o estado de cada uma, critérios, QA, nota do juiz, custo, merge, pendências que ela deixou, o cartão aberto (se for dela), os documentos que existem e as últimas linhas do diário. Use para "em que ponto está?", "o que falta?" e para avaliar um cartão antes de o Jean responder. `nivel` do diário: 1 só os marcos, 2 o padrão, 3 cada passo.',
+        'Uma atividade por dentro: objetivo, estado, fases com o estado de cada uma, critérios, QA, nota do juiz, custo, merge, pendências que ela deixou, o recado que ela deixou para quem acompanha o projeto, o cartão aberto (se for dela), os documentos que existem e as últimas linhas do diário. Use para "em que ponto está?", "o que falta?", para avaliar um cartão antes de o Jean responder e, quando a atividade fecha, para ler o recado e as pendências e contar ao Jean. `nivel` do diário: 1 só os marcos, 2 o padrão, 3 cada passo.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -1336,6 +1376,7 @@ export function ferramentasDeLeitura({ casa }) {
                   soOQueTem({ id: p.id, nivel: p.nivel, titulo: umaLinha(p.titulo, 200) })
                 )
               : undefined,
+          recado: recadoDaAtividade(pasta),
           comentariosDoJean:
             Array.isArray(a.comentariosDoJean) && a.comentariosDoJean.length
               ? a.comentariosDoJean.slice(-10).map((c) =>
