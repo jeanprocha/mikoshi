@@ -388,18 +388,10 @@ const MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE = 4
 const MIN_OPCOES_NO_CARTAO_DO_CLAUDE = 2
 const MAX_OPCOES_NO_CARTAO_DO_CLAUDE = 4
 const MARCA_DA_RECOMENDADA = ' (Recomendado)'
-/** Onde a sessão põe, na opção de devolver, o comentário que ela sugere (inteiro, como seria gravado). */
-const LUGAR_DO_COMENTARIO = '{{comentario}}'
 const TITULO_DA_NATUREZA = {
   permissao: 'Permissão',
   confirmacao: 'Confirmação',
   replanejamento: 'Replanejar'
-}
-const TITULO_DO_OK = {
-  'gate-spec': 'Ok da SPEC',
-  'gate-plano': 'Ok do plano',
-  'gate-merge': 'Ok do merge',
-  'gate-conclusao': 'Ok do fim'
 }
 
 /** O rótulo como a Mikoshi o conhece: sem a marca que o cartão do Claude põe na opção recomendada. */
@@ -437,8 +429,11 @@ function opcoesParaOClaude(opcoes, recomendacao, painel) {
   )
 }
 
-/** A SPEC que vem no cartão, resumida para o painel ao lado de "Aprovar": o Jean decide olhando para ela, não para a conversa. */
-function resumoDaSpecParaOPainel(spec) {
+/**
+ * A SPEC que vem no cartão, resumida: é o que o Jean olha antes de dar o ok. Até 06/12 ia no painel da opção "Aprovar" do cartão
+ * de pergunta; o ok passou a ser só o cartão de permissão, que não tem painel, então a sessão mostra este resumo na fala.
+ */
+function resumoDaSpec(spec) {
   if (!ehObjeto(spec)) return undefined
   const lista = (titulo, itens, mostra) => {
     const l = (Array.isArray(itens) ? itens : []).filter((x) => ehTexto(x) && x.trim())
@@ -476,10 +471,11 @@ function resumoDaSpecParaOPainel(spec) {
  * O cartão da Mikoshi no formato do cartão de pergunta do Claude Code (AskUserQuestion), pronto para a sessão abrir como veio.
  *
  * 05/12 (decisão do Jean): a interação dele é só pela conversa, e ele aprovou o formato vendo dois cartões reais: uma aba por
- * pergunta, a recomendada primeiro, o porquê de cada opção, o ok na última aba com a SPEC no painel. A regra virou campo porque,
- * escrita só em prosa, cada sessão montaria o cartão de um jeito. Medido em 894 cartões desde novembro: todos cabem (no máximo 3
- * perguntas da PO e 4 opções). O que não cabe (pergunta sem opção, ou com mais de 4) vai em `perguntarEmTexto`, para a sessão
- * perguntar na fala. O ok simples não vira cartão de pergunta: o cartão de permissão do responder_cartao já é o botão dele.
+ * pergunta, a recomendada primeiro, o porquê de cada opção. A regra virou campo porque, escrita só em prosa, cada sessão montaria
+ * o cartão de um jeito. Medido em 894 cartões desde novembro: todos cabem (no máximo 3 perguntas da PO e 4 opções). O que não
+ * cabe (pergunta sem opção, ou com mais de 4) vai em `perguntarEmTexto`, para a sessão perguntar na fala. O ok NUNCA vira cartão
+ * de pergunta, com ou sem perguntas da PO: o cartão de permissão do responder_cartao é o botão dele (06/12; antes o ok com
+ * perguntas tinha uma aba própria, e o Jean aprovava duas vezes).
  */
 export function cartaoComoPergunta(p) {
   if (!ehObjeto(p) || !ehTexto(p.tipo)) return null
@@ -502,62 +498,22 @@ export function cartaoComoPergunta(p) {
         options: opcoes
       })
     })
-    ordem.push('ok')
-    // A pergunta do ok fica FORA de `chamadas`, em duas versões, e a sessão acrescenta a que corresponde à recomendação DELA.
-    // 05/12 (primeiro ok de SPEC respondido pela conversa, "apagar tarefa"): a pergunta do ok vinha pronta com "Aprovar" em cima; a
-    // sessão recomendou DEVOLVER na fala e o cartão abriu com "Aprovar" primeiro e já selecionado. O Jean aprovou uma SPEC que
-    // citava um estado que a master não tem. Com as duas versões não existe cartão do ok sem a sessão dizer o que recomenda, e o
-    // comentário que ela sugere vai inteiro na opção: escolher "devolver" sem nota é aprovar um texto que ele leu.
-    const pergunta = `${(O_QUE_PEDE[p.tipo] ?? 'o ok').replace(/^./, (c) => c.toUpperCase())}: aprova com as respostas acima, ou devolve dizendo o que mudar?`
-    const header = TITULO_DO_OK[p.tipo] ?? 'Ok'
-    const painel = resumoDaSpecParaOPainel(p.spec)
-    const aprovar = (recomendada) =>
-      soOQueTem({
-        label: `Aprovar${recomendada ? MARCA_DA_RECOMENDADA : ''}`,
-        description: 'Libera o passo seguinte. As respostas acima vão junto com o ok.',
-        preview: painel
-      })
-    const ok = {
-      ondeEntra: 'no fim da última chamada de `chamadas`',
-      seVoceRecomendaAprovar: {
-        question: pergunta,
-        header,
-        multiSelect: false,
-        options: [
-          aprovar(true),
-          {
-            label: 'Devolver com comentário',
-            description:
-              'Volta para quem escreveu. Diga o que mudar nas notas desta opção ou em "Outra".'
-          }
-        ]
-      },
-      seVoceRecomendaDevolver: {
-        question: pergunta,
-        header,
-        multiSelect: false,
-        options: [
-          {
-            label: `Devolver com comentário${MARCA_DA_RECOMENDADA}`,
-            description: `Comentário sugerido: "${LUGAR_DO_COMENTARIO}" Sem nota, é este o texto que vai; com nota ou em "Outra", vai o que você escrever.`
-          },
-          aprovar(false)
-        ]
-      }
-    }
-    // As perguntas da PO em grupos de 4; o ok entra no fim do último grupo, então esse grupo guarda uma vaga para ele.
+    // O cartão de pergunta leva SÓ as perguntas da PO; o ok não é perguntado nele.
+    // 06/12 (primeira atividade de código da DKT): o cartão trazia a aba "O ok da SPEC: aprova ou devolve?", o Jean respondeu a
+    // pergunta da PO e aprovou ali, e em seguida o `responder_cartao` abriu o cartão de permissão, que é o ok que vale (é ele que
+    // garante que nada é gravado sem o clique). Dois oks para a mesma coisa: "outro cartão para aprovar a minha aprovação". Agora o
+    // ok é um só, o do cartão de permissão, como já era no ok simples. A sessão diz a recomendação na fala e chama com ela.
+    // (A aba do ok tinha duas versões desde 05/12, para a recomendada ficar em cima; sem a aba, a decisão que vai no cartão de
+    // permissão já é a que a sessão recomendou.)
     const chamadas = []
     for (let i = 0; i < perguntas.length; i += MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE)
       chamadas.push({ questions: perguntas.slice(i, i + MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE) })
-    if (!chamadas.length || chamadas.at(-1).questions.length === MAX_PERGUNTAS_NO_CARTAO_DO_CLAUDE)
-      chamadas.push({ questions: [] })
     return soOQueTem({
-      chamadas,
-      ok,
+      chamadas: chamadas.length ? chamadas : undefined,
       ordem,
       perguntarEmTexto: emTexto.length ? emTexto : undefined,
       comoGravar:
-        'Em responder_cartao: respostas = {"<id>": "<rótulo escolhido>"} para cada pergunta (os ids estão em `ordem`, na ordem das perguntas; resposta escrita em "Outra" vai como o texto dele); decisao = "aprovar" ou "devolver" conforme a resposta do ok. Ao devolver: comentario é a nota dele ou o que ele escreveu em "Outra"; sem nota, vale o comentário sugerido SE a opção que ele escolheu o mostrava inteiro; fora disso, PERGUNTE o que mudar antes de gravar, não invente.'
+        'Em responder_cartao: respostas = {"<id>": "<rótulo escolhido>"} para cada pergunta (os ids estão em `ordem`, na ordem das perguntas; resposta escrita em "Outra", ou dada na fala, vai como o texto dele); decisao = a que VOCÊ recomendou na fala: "aprovar", ou "devolver" com o comentario inteiro que você mostrou. NÃO pergunte o ok no cartão de pergunta: o ok do Jean é o cartão de permissão do responder_cartao, um só, e ele mostra a decisão, o porquê e as respostas. Se uma resposta dele mudar a sua recomendação, diga isso na fala antes de chamar. Se ele negar, pergunte o que ele quer.'
     })
   }
   // Permissão de comando: o comando vai no painel de todas as opções, para estar à vista qualquer que seja a escolhida.
@@ -602,6 +558,7 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
   const conferencia = p.conferenciaDoChat
   // Só o cartão que se responde daqui ganha o formato do cartão do Claude (o do projeto, sem atividade, responde-se na web).
   const comoPergunta = dona ? cartaoComoPergunta(p) : null
+  const resumo = dona && p.tipo === 'gate-spec' ? resumoDaSpec(p.spec) : undefined
   return soOQueTem({
     projeto: apelido,
     atividade: dona ?? undefined,
@@ -645,22 +602,33 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
         ? cortar(conferencia, 2000)
         : undefined,
     emConferenciaNaWeb: dona && emConferenciaNaWeb(casa, dona, p, agora) ? true : undefined,
+    // O que o Jean olha antes do ok de uma SPEC: vai na fala, porque o cartão de permissão (o ok) não tem painel. Só no ok da
+    // SPEC: nos outros oks a SPEC embutida no cartão não é o assunto (e é grande).
+    resumoDaSpec: resumo,
     perguntarAssim: comoPergunta ?? undefined,
     comoResponder: !dona
       ? 'Este cartão é do projeto, sem atividade: responde-se na web da Mikoshi.'
-      : `${
+      : [
+          resumo
+            ? 'Mostre primeiro, na fala, o `resumoDaSpec` como veio, com a sua recomendação.'
+            : null,
           comoPergunta
-            ? `Antes de gravar, abra o cartão de pergunta do Claude com o que está em perguntarAssim: uma chamada de AskUserQuestion por item de \`chamadas\`, copiando cada pergunta e cada opção INTEIRAS (label, description e preview); só o \`header\` pode virar uma palavra do assunto (até 12 caracteres).${
-                comoPergunta.ok
-                  ? ` No fim da última chamada entra a pergunta do ok: \`ok.seVoceRecomendaAprovar\` ou \`ok.seVoceRecomendaDevolver\`, conforme a SUA recomendação; na de devolver, troque ${LUGAR_DO_COMENTARIO} pelo comentário inteiro que você sugere, como seria gravado.`
+            ? `Antes de gravar${
+                comoPergunta.chamadas
+                  ? ', abra o cartão de pergunta do Claude com o que está em perguntarAssim: uma chamada de AskUserQuestion por item de `chamadas`, copiando cada pergunta e cada opção INTEIRAS (label, description e preview); só o `header` pode virar uma palavra do assunto (até 12 caracteres). O'
+                  : ': o'
+              } que estiver em \`perguntarEmTexto\` você pergunta na fala.${
+                gate
+                  ? ' O cartão de pergunta é só para as perguntas: NÃO pergunte o ok nele, porque o ok do Jean é o cartão de permissão do responder_cartao, e ele dá um ok só.'
                   : ''
-              } O que estiver em \`perguntarEmTexto\` você pergunta na fala. Depois: `
-            : ''
-        }${
+              } Depois:`
+            : null,
           gate
-            ? `responder_cartao com decisao "aprovar" ou "devolver" (devolver pede comentario)${daSpec.length ? ' e, em respostas, a opção escolhida para cada pergunta da SPEC' : ''}.`
+            ? `responder_cartao com decisao "aprovar" ou "devolver", a que você recomenda (devolver pede comentario, mostrado inteiro na fala)${daSpec.length ? ', e, em respostas, a opção escolhida para cada pergunta da SPEC' : ''}. O cartão de permissão é o ok dele; se ele negar, pergunte o que ele quer.`
             : 'responder_cartao com opcao (o rótulo exato de uma das opções) e/ou texto.'
-        }`,
+        ]
+          .filter(Boolean)
+          .join(' '),
     ondeResponder: dona
       ? 'aqui, por responder_cartao (o cliente pede o ok do Jean no cartão de permissão), ou na web da Mikoshi'
       : 'na web da Mikoshi'
