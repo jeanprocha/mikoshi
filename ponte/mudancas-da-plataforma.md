@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-07 19:25
+PLAN.md: ao gravar o plano de novo (`definir_fases` numa revisão), o plano anterior sai do `PLAN.md` e vai inteiro para `PLAN-anteriores.md`. O `PLAN.md` fica só com o plano que vale, mais as seções que você registrou à parte (respostas, roteiros) e o que entrou depois do ok. Para ver um plano descartado, leia `PLAN-anteriores.md`.
+
 ## 2026-12-06 12:50
 Abertura da atividade: em projeto de uma pasta só, com deploy autônomo e um único ambiente, o clone já abre na base desse ambiente, a mesma de onde a branch nasce no `aprovar_plano`. Antes ia para a branch padrão do remoto, que pode ser a de produção (na DKT, a `master`), e a SPEC e o plano saíam lendo outro código. O que você lê no discovery é a base do trabalho.
 

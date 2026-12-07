@@ -196,6 +196,27 @@ console.log('\n(4) o critério revisto segue até o spec.json')
   ok('depois do ok, acrescenta (o cartão do plano mostra o que entrou depois do ok pelo tamanho)', w.spec().includes('antes') && w.spec().includes('depois'))
   const v = S.semAsVersoesAnteriores('# SPEC\n\n## A (10:00)\n\num\n## B (10:01)\n\ndois\n## A (10:02)\n\ntrês\n### sub de A\nx\n## C (10:03)\n\nquatro\n', 'A')
   ok('semAsVersoesAnteriores: tira todas as versões da seção, com o subtítulo, e deixa as outras', v.tirados.length === 2 && !v.fica.includes('um') && !v.fica.includes('três') && !v.fica.includes('sub de A') && v.fica.includes('dois') && v.fica.includes('quatro'), JSON.stringify(v))
+
+  // 07/12 (Reforma Tributária): o PLAN.md fica só com o plano que vale; o anterior vai para o PLAN-anteriores.md.
+  const pl = S.semOsPlanosAnteriores('\n## Plano — respostas às perguntas da PO (10:00)\n\nresposta\n\n## Plano (10:01)\n\n1. [ ] **Um**\n\n## Teste final\n\nt1\n\n## Critérios de aceite\n\nc1\n\n## Plano — revisão (10:05)\n\n1. [ ] **Dois**\n\n## Teste final\n\nt2\n\n## Critérios de aceite\n\nc2\n\n## Plano aprovado pelo Jean (10:09)\n\nok\n')
+  ok(
+    'semOsPlanosAnteriores: tira o plano e a revisão, cada um com o seu teste final e os seus critérios, e deixa as outras seções',
+    pl.tirados.length === 2 && pl.tirados[0].includes('**Um**') && pl.tirados[0].includes('t1') && pl.tirados[0].includes('c1') && pl.tirados[1].includes('**Dois**') && pl.tirados[1].includes('c2') && !pl.fica.includes('**Um**') && !pl.fica.includes('Teste final') && pl.fica.includes('respostas às perguntas da PO') && pl.fica.includes('Plano aprovado pelo Jean'),
+    JSON.stringify(pl)
+  )
+  ok('semOsPlanosAnteriores: sem plano no arquivo, nada sai', S.semOsPlanosAnteriores('## Plano — roteiro (10:00)\n\nx\n').tirados.length === 0)
+  const pr = atividade('plano-revisto', { estado: 'plano', tipo: 'desenvolvimento', porte: 'medio', specAprovadaEm: '2026-12-07T10:00:00.000Z', criterios: [{ id: 'C1', texto: 'quando alguém pede, recebe' }], criteriosAprovados: ['C1: quando alguém pede, recebe'] })
+  const plano = (nome) => pr.svc.definirFases([{ nome, instrucao: `faça ${nome} do começo ao fim`, teste: `rode o teste de ${nome}`, atende: ['C1'], repositorio: undefined }], `teste final de ${nome}`, `aceite de ${nome}`, false, 'testes da área', { exigida: false, motivo: 'só código' })
+  const p1 = plano('primeira versão')
+  pr.svc.registrar('Plano — roteiro de teste', 'o roteiro que a equipe segue')
+  const p2 = plano('segunda versão')
+  const planMd = existsSync(join(pr.raiz, 'PLAN.md')) ? readFileSync(join(pr.raiz, 'PLAN.md'), 'utf8') : ''
+  const anteriores = existsSync(join(pr.raiz, S.ARQUIVO_PLANO_ANTERIORES)) ? readFileSync(join(pr.raiz, S.ARQUIVO_PLANO_ANTERIORES), 'utf8') : ''
+  ok(
+    'plano gravado de novo: o PLAN.md fica só com o que vale (e o roteiro registrado à parte), e o anterior vai inteiro para o PLAN-anteriores.md',
+    p1.ok && p2.ok && planMd.includes('segunda versão') && !planMd.includes('primeira versão') && (planMd.match(/^## Teste final$/gm) ?? []).length === 1 && planMd.includes('o roteiro que a equipe segue') && anteriores.includes('primeira versão') && anteriores.includes('teste final de primeira versão') && anteriores.includes('aceite de primeira versão'),
+    `${p1.mensagem ?? ''} | ${p2.mensagem ?? ''}\n${planMd}`
+  )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

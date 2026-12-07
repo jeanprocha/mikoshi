@@ -1843,6 +1843,36 @@ function localizarSecaoComoSaber(texto: string): string {
 /** Onde a versão anterior de uma seção da SPEC vai quando a seção é registrada de novo (antes do ok). */
 export const ARQUIVO_SPEC_ANTERIORES = 'SPEC-anteriores.md'
 
+/** Onde o plano anterior vai quando a Arquiteta grava um plano novo por cima (revisão). */
+export const ARQUIVO_PLANO_ANTERIORES = 'PLAN-anteriores.md'
+
+/**
+ * 07/12 (Reforma Tributária): tira do `PLAN.md` os planos anteriores. Cada bloco vai do cabeçalho `## Plano (hh:mm)` ou
+ * `## Plano — revisão (hh:mm)` até o próximo `## ` que não seja o `## Teste final` nem o `## Critérios de aceite` dele (ou o fim).
+ * A revisão era só acrescentada, e o PLAN.md da task 22589 chegou a 75 KB com o plano inteiro quatro vezes: o dono teve de reescrever
+ * o roteiro para publicar no card, e os agentes relíam três planos descartados como "a memória da atividade". As seções que a
+ * Arquiteta registra à parte ("Plano — respostas…", "Plano — roteiro…") e o que entra depois do ok ficam. Pura: devolve o texto que
+ * fica e os blocos tirados.
+ */
+export function semOsPlanosAnteriores(conteudo: string): { fica: string; tirados: string[] } {
+  const linhas = conteudo.replace(/\r\n/g, '\n').split('\n')
+  const ehPlano = (l: string): boolean => /^## Plano(?: — revisão)? \(\d{2}:\d{2}\)\s*$/.test(l)
+  const ehDoBloco = (l: string): boolean => /^## (?:Teste final|Critérios de aceite)\s*$/.test(l)
+  const fica: string[] = []
+  const tirados: string[] = []
+  for (let i = 0; i < linhas.length; i++) {
+    if (!ehPlano(linhas[i]!)) {
+      fica.push(linhas[i]!)
+      continue
+    }
+    let j = i + 1
+    while (j < linhas.length && (!linhas[j]!.startsWith('## ') || ehDoBloco(linhas[j]!))) j++
+    tirados.push(linhas.slice(i, j).join('\n').trim())
+    i = j - 1
+  }
+  return { fica: fica.join('\n').replace(/\n{3,}/g, '\n\n'), tirados }
+}
+
 /**
  * 14/11 (ponto 3, mudança 4): tira do `SPEC.md` as versões anteriores da seção `## <secao> (hh:mm)` — cada bloco vai do cabeçalho até o
  * próximo cabeçalho de seção registrada (`## … (hh:mm)`) ou o fim. Na 7.5 (13/11) o SPEC.md final tinha "Experiência" duas vezes e
@@ -3657,8 +3687,20 @@ export class AtividadeService {
       (a.paralelizavel?.length ? `\n\nparalelizáveis (sem arquivo citado em comum): ${a.paralelizavel.map((g) => `[${g.join(',')}]`).join(', ')}` : '')
     // Vai para o PLAN.md, não para a história: o plano é o documento que o
     // Jean aprova, e aprovar ele aprova o envelope de permissão (G8 §4/§5.3).
-    // A revisão é APENDADA, não substitui: o plano descartado e o porquê da
-    // troca fazem parte da história.
+    // 07/12: o PLAN.md fica só com o plano que vale. O plano descartado continua fazendo parte da história, mas em
+    // `PLAN-anteriores.md` (o mesmo que a SPEC faz com `SPEC-anteriores.md`): acrescentado no mesmo arquivo, ele chegou a 75 KB.
+    try {
+      const caminho = join(a.pasta, ARQUIVO_PLANO)
+      if (existsSync(caminho)) {
+        const r = semOsPlanosAnteriores(readFileSync(caminho, 'utf8'))
+        if (r.tirados.length) {
+          appendFileSync(join(a.pasta, ARQUIVO_PLANO_ANTERIORES), `\n<!-- substituído em ${new Date().toISOString()} -->\n${r.tirados.join('\n\n')}\n`, 'utf8')
+          writeFileSync(caminho, r.fica.endsWith('\n') ? r.fica : `${r.fica}\n`, 'utf8')
+        }
+      }
+    } catch {
+      // Sem conseguir reescrever, acrescenta como sempre: dois planos no arquivo é pior que perder o novo.
+    }
     this.apendar(
       a,
       `\n## Plano${revisao ? ' — revisão' : ''} (${horaAgora()})\n\n${checklist}${linhasDoCorte}\n\n## Teste final\n\n${testeFinal.trim()}\n\n## Critérios de aceite\n\n${criteriosAceite.trim()}\n`,
