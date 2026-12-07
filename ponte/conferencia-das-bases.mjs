@@ -216,7 +216,9 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
       const p = problemaDeTeto({ caminho: rel, prefixoIA: prefixo, linhasAntes: antes == null ? null : contarLinhas(antes), linhasDepois: contarLinhas(depois) })
       if (p) problemas.push(p)
     }
-    if (rel.toLowerCase().startsWith(`${prefixo.toLowerCase()}/decisoes/`) && antes != null && corpoDaAdrMudou({ antes, depois })) {
+    // 07/12: a decisão também pode morar em `<.IA>/verdade/decisoes/` (projeto com a base da verdade dentro da `.IA`); vale a mesma regra.
+    const ehDecisao = [`${prefixo}/decisoes/`, `${prefixo}/verdade/decisoes/`].some((d) => rel.toLowerCase().startsWith(d.toLowerCase()))
+    if (ehDecisao && antes != null && corpoDaAdrMudou({ antes, depois })) {
       problemas.push(`${rel} é uma decisão já aceita: só a linha Status pode mudar, o corpo não se edita. Desfaça a edição do corpo e, se a decisão mudou, deixe como pendência no recado ao chat.`)
     }
     const quebrados = ponteirosNovosQuebrados({ antes, depois, existe })

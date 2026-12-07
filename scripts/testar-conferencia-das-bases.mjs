@@ -130,6 +130,11 @@ verificar('conferirMudancas: teto, ADR e ponteiro juntos; apagado e arquivo livr
   assert(r.some((p) => p.startsWith('CLAUDE.md')), 'claude novo acima do teto')
   const ok = conferirMudancas({ raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/ARMADILHAS.md'], lerAntes: () => linhas(300), lerDepois: () => linhas(280), existe: () => true })
   assert(ok.length === 0, `300 para 280 passa: ${JSON.stringify(ok)}`)
+  // 07/12: projeto com a base da verdade dentro da .IA guarda as decisões em `verdade/decisoes/`; a aceita também não se reescreve ali.
+  const naVerdade = (antesTxt, depoisTxt) =>
+    conferirMudancas({ raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/verdade/decisoes/2026-12-05-chave.md'], lerAntes: () => antesTxt, lerDepois: () => depoisTxt, existe: () => true })
+  assert(naVerdade('Status: aceita\n\nCorpo.\n', 'Status: aceita\n\nCorpo reescrito.\n').some((p) => p.includes('verdade/decisoes/2026-12-05-chave.md') && p.includes('decisão já aceita')), 'decisão aceita em verdade/decisoes não se reescreve')
+  assert(naVerdade('Status: aceita\n\nCorpo.\n', 'Status: superada por outra.md\n\nCorpo.\n').length === 0 && naVerdade(null, 'Status: aceita\n\nNova.\n').length === 0, 'só o Status mudando, ou decisão nova, passa')
 })
 
 verificar('criarIndiceDeCaminhos: igual, sufixo no próprio repositório, só no irmão, inexistente, pasta que não é repositório, acento, sem barra', () => {

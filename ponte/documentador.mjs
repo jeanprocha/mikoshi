@@ -544,7 +544,14 @@ function tirarAspasDoGit(nome) {
  * porta dele e tudo o que é verdadeiro acabava ali. O prompt agora dá UM destino por fato (o resto sai do repositório pelo relato),
  * três perguntas para entrar e regras de saída; os tetos são conferidos por máquina (`conferencia-das-bases.mjs`) antes do commit.
  */
-export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
+export function systemPromptDoDocumentador({ repositorio, prefixoIA, verdadeNaIA = false }) {
+  // 07/12 (Reforma Tributária): o time do cliente não aceita `docs/` nosso nos repositórios dele, e o dono decidiu que a base da verdade fica
+  // DENTRO da `.IA`, em `verdade/` (local, sem merge). Sem saber disso o documentador mandava regra e contrato para o "Recado ao chat" como
+  // pendência de base da verdade, a cada atividade, ou os deixava no ARMADILHAS. Quem liga é a existência de `<.IA>/verdade/README.md`.
+  const destinoDaVerdade = verdadeNaIA
+    ? `- Contrato com outro sistema, regra de negócio, infra, decisão de produto ou de arquitetura: neste repositório a base da verdade fica DENTRO da .IA, em \`${prefixoIA}/verdade/\`, por decisão do dono do projeto. Escreva na página que o \`${prefixoIA}/verdade/README.md\` indica para esse tipo de fato; toda página começa com a linha \`Status:\`. Decisão nova é um arquivo novo em \`verdade/decisoes/\`; a que já existe não se edita. O ARMADILHAS só aponta para lá, não repete.`
+    : '- Contrato com outro sistema, regra de negócio, infra, decisão de produto ou de arquitetura: você NÃO escreve. É da base da verdade, que só entra com ok no merge. Liste no "Recado ao chat" como pendência de base da verdade, com o documento onde deveria entrar.'
+  const ondeEstaAVerdade = verdadeNaIA ? `\`${prefixoIA}/verdade/\`` : '`docs/` fora da `.IA`'
   return [
     REGRA_DE_IDIOMA,
     '',
@@ -559,7 +566,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '',
     `- Armadilha do código DESTE repositório: \`${prefixoIA}/ARMADILHAS.md\`.`,
     '- Comando novo ou mudado: `CLAUDE.md`.',
-    '- Contrato com outro sistema, regra de negócio, infra, decisão de produto ou de arquitetura: você NÃO escreve. É da base da verdade, que só entra com ok no merge. Liste no "Recado ao chat" como pendência de base da verdade, com o documento onde deveria entrar.',
+    destinoDaVerdade,
     '- Máquina, rede, estado do ambiente de teste, massa de teste (qual cliente ou registro serve de prova): você NÃO escreve no repositório. Vai no "Recado ao chat".',
     '- Defeito ou lacuna conhecida que ficou: "Recado ao chat", como pendência.',
     '- Lição sobre o processo ou as ferramentas da Mikoshi (o que a QA consegue ler, como provar, cartão, plano): "Lições para a Mikoshi".',
@@ -593,7 +600,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '',
     '- Um teste passou a pegar o problema: o item vira uma linha, o título e "(Teste que pega: <caminho>)".',
     '- O comentário com o porquê já está no código: apague o item.',
-    '- O fato já está na base da verdade (`docs/` fora da `.IA`): apague, ou deixe uma linha de ponteiro.',
+    `- O fato já está na base da verdade (${ondeEstaAVerdade}): apague, ou deixe uma linha de ponteiro.`,
     '- Item repetido: junte.',
     '',
     '## Tetos (a plataforma confere antes de gravar e recusa)',
@@ -612,6 +619,11 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA }) {
     '- O fato vem da nota medida; a base você confere com Grep. Nota que não sustenta o item sozinha, não vira item.',
     // 20/11 (rodada 13): o texto gravado no reensaio colou dois títulos `## ` no parágrafo anterior.
     '- Linha em branco antes de cada título `## ` (e depois dele): título colado ao parágrafo quebra a leitura.',
+    // 07/12 (Reforma Tributária): os itens citavam `arquivo:linha` copiado das notas; duas atividades depois as linhas apontavam para outro
+    // código, a Arquiteta avisou nas notas e o item seguiu defasado. O nome da função atravessa o commit; o número da linha não.
+    '- Nunca número de linha: cite o arquivo e a função, o método ou a classe. O número que vem na nota serve para você achar o trecho; na base ele fica velho no primeiro commit. Ao mexer num item que cita linha, troque pelo nome.',
+    // 07/12: o item 9 do ARMADILHAS virou 16 numa passada, e o plano que citava "item 9" passou a apontar para lugar nenhum.
+    '- Não renumere nem renomeie os itens que já existem: planos e outras páginas os citam. Item novo entra no fim, com o próximo número se os itens forem numerados.',
     '- Nunca diário, inventário do código, relatório de review, data de incidente, hash de commit nem nome de atividade.',
     '- Decisão já aceita (ADR existente) não se edita.',
     '',
@@ -1554,7 +1566,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
 
     try {
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
-      const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA })
+      const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA, verdadeNaIA: existsSync(join(repo.pasta, prefixoIA, 'verdade', 'README.md')) })
       const semBase = (cabecalho.repositorios ?? []).filter((r) => r?.nome && r.nome !== repo.nome && r.escritaSoEm?.length).map((r) => r.nome)
       const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA), sinais: triagem.sinais })
       // 15/11: a conferência por máquina (tetos, ADR reescrita, ponteiro novo quebrado) roda DEPOIS da checagem de caminhos. A `.IA` fora

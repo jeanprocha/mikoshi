@@ -377,6 +377,11 @@ await verificar('(6) puras: caminhoPermitido, caminhosDoPorcelain, lerParaDocume
   assert(sp.includes('(Teste que pega: <caminho>)') && sp.includes('Sintoma: … Causa: … Como evitar: …') && sp.includes('Para onde vai cada fato'), 'regras de saída, formato do item e destinos')
   assert(!sp.includes('PLANO-IA-ENXUTA') && !sp.includes('mapa de onde mora') && !/entra é o que um agente precisaria/.test(sp), 'sem a lista antiga do que entra')
   assert(/NÃO escreve\. É da base da verdade/.test(sp) && sp.indexOf('regra de negócio') > sp.indexOf('Para onde vai cada fato'), '"regra de negócio" só aparece como coisa que NÃO se escreve')
+  // 07/12 (Reforma Tributária): sem número de linha, sem renumerar item, e a base da verdade dentro da .IA quando o projeto a tem lá.
+  assert(sp.includes('Nunca número de linha') && sp.includes('a função, o método ou a classe') && sp.includes('Não renumere nem renomeie os itens que já existem'), 'o system prompt proíbe número de linha e renumerar item')
+  assert(sp.includes('(`docs/` fora da `.IA`)') && !sp.includes('docs/.IA/verdade/'), 'sem a base da verdade na .IA, o destino segue o de sempre')
+  const spVerdade = systemPromptDoDocumentador({ repositorio: 'Core', prefixoIA: 'docs/.IA', verdadeNaIA: true })
+  assert(!/NÃO escreve\. É da base da verdade/.test(spVerdade) && spVerdade.includes('`docs/.IA/verdade/`') && spVerdade.includes('`docs/.IA/verdade/README.md`') && spVerdade.includes('`Status:`') && spVerdade.includes('a que já existe não se edita') && spVerdade.includes('O fato já está na base da verdade (`docs/.IA/verdade/`)'), 'com a base da verdade na .IA, regra e contrato vão para verdade/, e decisão aceita não se edita')
   assert(!promptDoDocumentador({ slug: 's', titulo: 'T', repositorio: 'R', prefixoIA: 'docs/.IA', notas: '', arquivosTocados: [], indice: '', semBase: ['L'] }).includes('entram aqui, em'), 'o pedido não manda mais gravar fato de outro repositório no ARMADILHAS')
   // 15/11: relato -> lições e recado.
   const relatoModelo = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1, saiu 2\n\n## Lições para a Mikoshi\n- a QA não lê o log do seeder\n- prova por tela precisa do preview de pé\n\n## Recado ao chat\n- pendência de base da verdade: contrato do 409 em docs/integracoes/x.md (fonte: src/a.ts)\n\nNão documentei: nada'
