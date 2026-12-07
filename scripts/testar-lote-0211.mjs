@@ -310,6 +310,41 @@ console.log('\n(10) Fechamento à mão: sobras do clone na branch da rodada e a 
     const r4 = await P.fecharRodadaDeTesteTravada(w.parametros)
     ok('10.5: projeto sem VPN: nada a derrubar', w.vpnChamadas.length === 0 && r4.ok && r4.linhas.some((l) => l.includes('nada a derrubar')), r4.linhas.join('\n'))
   }
+  {
+    // 07/12 (Reforma Tributária): no concluir, a branch da atividade que ficou SEM commit sai do clone; a que tem commit por mergear fica, sem aviso.
+    const home = fs.mkdtempSync(join(DIST_TESTE, 'branch-vazia-'))
+    const api = clone(home, 'api')
+    const web = clone(home, 'web')
+    const temBranch = (pasta, b) => {
+      try {
+        git(pasta, 'rev-parse', '-q', '--verify', `refs/heads/${b}`)
+        return true
+      } catch {
+        return false
+      }
+    }
+    for (const r of [api, web]) {
+      git(r, 'checkout', '-q', '-b', 'feat/doc')
+      git(r, 'fetch', '-q', 'origin')
+    }
+    // a `web` ganhou um commit na branch (ficou por mergear); a `api` não ganhou nada
+    fs.writeFileSync(join(web, 'c.txt'), 'trabalho por mergear\n')
+    git(web, 'add', '.')
+    git(web, 'commit', '-q', '-m', 'trabalho')
+    for (const r of [api, web]) git(r, 'checkout', '-q', 'main')
+    const opts = { projeto: { apelido: 'lab', pasta: api, repositorios: [{ nome: 'api', pasta: api, branchBase: 'main' }, { nome: 'web', pasta: web, branchBase: 'main' }] } }
+    const ativ = { apelido: 'lab', slug: 'lab-doc', branch: 'feat/doc', branches: { api: 'feat/doc', web: 'feat/doc' } }
+    const linhas = A.apagarBranchesVaziasDosClones(opts, ativ)
+    ok(
+      '10.6: a branch da atividade sem commit sai do clone; a que tem commit por mergear fica, e sem aviso',
+      !temBranch(api, 'feat/doc') && temBranch(web, 'feat/doc') && linhas.length === 1 && linhas[0].includes('api') && linhas[0].includes('apagada') && !linhas.some((l) => l.includes('⚠')),
+      linhas.join('\n')
+    )
+    git(api, 'checkout', '-q', '-b', 'feat/doc')
+    ok('10.6: com o clone ainda na branch, ela fica (e sem aviso)', A.apagarBranchesVaziasDosClones(opts, ativ).length === 0 && temBranch(api, 'feat/doc'))
+    git(api, 'checkout', '-q', 'main')
+    ok('10.6: rodada de teste não perde a branch (é a referência dela)', A.apagarBranchesVaziasDosClones(opts, { ...ativ, teste: { referencia: 'r', rodada: 1 } }).length === 0 && temBranch(api, 'feat/doc'))
+  }
 }
 
 console.log(`\n${falhas ? `${falhas} de ${total} FALHARAM` : `tudo certo (${total} conferências)`}`)

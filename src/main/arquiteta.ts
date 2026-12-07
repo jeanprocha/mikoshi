@@ -8009,8 +8009,12 @@ type PublicacaoDepoisDoMerge = { repositorio: string; base: string; sha: string;
  * uma rodada de teste são a referência dela (G30). A branch sai só se o commit dela já está em `origin/<base>`, se o clone não
  * está nela e se nenhum worktree a usa; sai também `origin/<branch>`, que o fetch sem --prune deixaria. Nunca bloqueia.
  */
-export function apagarBranchesMergeadasDosClones(mergeados: readonly { nome: string; pasta: string; branch: string; base: string }[]): string[] {
+export function apagarBranchesMergeadasDosClones(mergeados: readonly { nome: string; pasta: string; branch: string; base: string }[], { calado = false }: { calado?: boolean } = {}): string[] {
   const linhas: string[] = []
+  // `calado` (ver `apagarBranchesVaziasDosClones`): a branch que fica não vira aviso, porque ali ficar é o esperado.
+  const ficou = (linha: string): void => {
+    if (!calado) linhas.push(linha)
+  }
   for (const m of mergeados) {
     const b = branchQueSaiDepoisDoMerge(m.branch, m.base)
     if (!b || !git(m.pasta, ['rev-parse', '-q', '--verify', `refs/heads/${b}`]).ok) continue
@@ -8018,22 +8022,39 @@ export function apagarBranchesMergeadasDosClones(mergeados: readonly { nome: str
     const worktrees = git(m.pasta, ['worktree', 'list', '--porcelain'])
     const usada = !atual.ok || atual.saida === b || !worktrees.ok || worktrees.saida.split('\n').some((l) => l.trim() === `branch refs/heads/${b}`)
     if (usada) {
-      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (o clone ou um worktree está nela)`)
+      ficou(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (o clone ou um worktree está nela)`)
       continue
     }
     if (!git(m.pasta, ['merge-base', '--is-ancestor', `refs/heads/${b}`, `origin/${m.base}`]).ok) {
-      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (tem commit que não está em \`origin/${m.base}\`)`)
+      ficou(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (tem commit que não está em \`origin/${m.base}\`)`)
       continue
     }
     const apaga = git(m.pasta, ['update-ref', '-d', `refs/heads/${b}`])
     if (!apaga.ok) {
-      linhas.push(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (${apaga.saida.split('\n')[0] || 'erro do git'})`)
+      ficou(`- ⚠ ${m.nome}: a branch \`${b}\` ficou no clone (${apaga.saida.split('\n')[0] || 'erro do git'})`)
       continue
     }
     if (git(m.pasta, ['rev-parse', '-q', '--verify', `refs/remotes/origin/${b}`]).ok) git(m.pasta, ['update-ref', '-d', `refs/remotes/origin/${b}`])
     linhas.push(`- ${m.nome}: branch \`${b}\` apagada do clone`)
   }
   return linhas
+}
+
+/**
+ * 07/12 (Reforma Tributária): a atividade que fecha sem merge porque a branch dela não ganhou commit (documentação fora do git,
+ * verificação) deixava essa branch vazia no clone: ficaram duas, no Core e no Ctrl-e, depois de uma atividade de documentação. Só o
+ * repositório mergeado era limpo. Aqui sai a branch da atividade que NÃO tem commit além da base, pelo mesmo teste de sempre (o commit
+ * dela já está em `origin/<base>`): a branch guardada de propósito, com commit por mergear, nunca é tocada, e por isso não vira aviso.
+ * Roda só no concluir, depois de `devolverClonesABase`, e fora da rodada de teste (as branches dela são a referência, G30).
+ */
+export function apagarBranchesVaziasDosClones(opts: OpcoesArquiteta, a: Atividade): string[] {
+  if (a.teste) return []
+  const multi = ehMultiRepo(opts.projeto)
+  const alvos = multi
+    ? (opts.projeto.repositorios ?? []).map((repo) => ({ nome: repo.nome, pasta: repo.pasta, base: baseDoRepositorio(a, repo), branch: a.branches?.[repo.nome] }))
+    : [{ nome: 'projeto', pasta: opts.projeto.pasta, base: branchBaseDaAtividade(opts, a), branch: a.branch }]
+  const candidatos = alvos.filter((c): c is { nome: string; pasta: string; base: string; branch: string } => !!c.base && !!c.branch)
+  return apagarBranchesMergeadasDosClones(candidatos, { calado: true })
 }
 
 function branchQueSaiDepoisDoMerge(branch: string | undefined, base: string): string | null {
@@ -16051,6 +16072,10 @@ ${resp.resultado}`
           const devolvidos = a ? devolverClonesABase(opts, a) : []
           // 19/11: a branch que o merge levou à base sai também do clone da VPS (só no concluir; o cancelar guarda as branches).
           devolvidos.push(...apagarBranchesMergeadasDosClones((producaoVerificada as { mergeados?: { nome: string; pasta: string; branch: string; base: string }[] }).mergeados ?? []))
+          // 07/12: e a branch da atividade que ficou sem commit (fechamento sem merge) também sai do clone. A medida de "nada commitado
+          // na branch" (a situação `consolidacao-pendencia`, mais abaixo) conta os commits DESSA branch: é tirada antes de ela sair.
+          const medidaDaBranch = a ? nadaCommitadoNaBranch(opts, a) : null
+          if (a) devolvidos.push(...apagarBranchesVaziasDosClones(opts, a))
           if (devolvidos.length) opts.emitir({ event: 'aviso', tipo: 'clone-na-base', texto: `Clones depois de concluir:\n${devolvidos.join('\n')}` })
           const blocoClones = devolvidos.length ? `\n\n**Clones depois de concluir:**\n${devolvidos.join('\n')}` : ''
           // G.25 §11 (rodada 4e, achado 2) — "um custo só": os TRÊS números
@@ -16172,7 +16197,7 @@ ${resp.resultado}`
           // A contagem da branch é `nadaCommitadoNaBranch` (a mesma do observar_projeto). Projeto multi sem repositório com branch fica
           // `false`, como sempre: a raiz dele nem é repositório para o `git status`.
           let semNadaParaCommitar = false
-          const medidaDaBranch = a ? nadaCommitadoNaBranch(opts, a) : null
+          // `medidaDaBranch` foi tirada acima, antes de a branch sem commit sair do clone.
           if (medidaDaBranch !== null) {
             semNadaParaCommitar = medidaDaBranch
           } else if (!(a && ehMultiRepo(opts.projeto))) {
