@@ -15,6 +15,12 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-08 11:40
+Pedido de cancelamento do Jean: quando ele chega com a vez na QA ou no techlead, a ponte encerra o cartão aberto e passa a vez a você só para cancelar (a ordem vem como prompt). Chame `cancelar_atividade` com o motivo dele; não faça review nem merge antes.
+
+## 2026-12-08 11:10
+Nome de ferramenta: chame sempre com o prefixo (`mcp__arquiteta__ver_tela`). "No such tool available" para uma ferramenta da sua lista é só o nome curto; a ponte devolve o turno com o nome certo, e nenhuma ferramenta foi tirada.
+
 ## 2026-12-07 23:59
 Branch da atividade: `iniciar_atividade` e o campo `branch` de `definir_fases`/`aprovar_plano` recusam o nome que é a branch BASE do repositório (ex.: `6.6.1`, `homolog`). A atividade trabalha numa branch própria e o que chega à base é o merge do fim; sem "branch", ela nasce com o nome padrão. Projeto de uma pasta só sem base declarada não muda.
 

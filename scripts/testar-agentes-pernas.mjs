@@ -2071,6 +2071,131 @@ try {
   }
 
   // =========================================================================
+  console.log('\n(25b) 08/12 (Reforma, verificação no teste04): o nome sem prefixo e o pedido de cancelamento')
+  // =========================================================================
+  // A QA da rodada 2 chamou `entregar_veredito_qa` sem o prefixo, leu "No such tool available" como ferramenta tirada e passou o turno
+  // pedindo ao Jean que a liberasse; o pedido de cancelamento esperou o cartão, e cada resposta gerava outro.
+  const SEM_PREFIXO = '<tool_use_error>Error: No such tool available: entregar_veredito_qa</tool_use_error>'
+  const PEDIDO = 'O Jean pediu para cancelar esta atividade: as ferramentas da QA sumiram. Chame cancelar_atividade.'
+  const gravarPedido = () => writeFileSync(join(sessoes, 'arq-teste.recado.json'), JSON.stringify({ texto: PEDIDO, em: new Date().toISOString() }))
+  limpar()
+  {
+    const svc = ate('qa')
+    mkdirSync(join(pastaViva(), 'provas', 'qa', '1'), { recursive: true })
+    writeFileSync(join(pastaViva(), 'provas', 'qa', '1', 'tela.txt'), 'prova')
+    const r = await rodar(ponte, {
+      roteiro: [
+        { mudar: () => {}, ferramenta: 'entregar_veredito_qa', resultado: SEM_PREFIXO, espera: false, texto: 'As ferramentas ficaram indisponíveis; libere-as.' },
+        { mudar: () => svc.registrarVereditoQa(aprova), ferramenta: 'entregar_veredito_qa' },
+        {}
+      ]
+    })
+    const ev = r.eventos.find((e) => e.event === 'turno-sem-prefixo')
+    conferir(
+      'QA que chamou a ferramenta dela pelo nome curto e terminou em texto: a MESMA sessão volta com o nome completo, antes da cutucada da entrega e sem cartão',
+      ev?.papel === 'qa' && ev.nomes.join() === 'entregar_veredito_qa' && r.pernas[1].resume === r.pernas[0].sessao && r.pernas[1].prompt.includes('`mcp__arquiteta__entregar_veredito_qa`') && r.pernas[1].prompt.includes('Nenhuma ferramenta sua foi tirada') && !r.eventos.some((e) => e.event === 'turno-sem-entrega' || e.event === 'pergunta'),
+      JSON.stringify([ev, r.pernas[1]?.prompt?.slice(0, 200)])
+    )
+    conferir('...o resultado vira o evento ferramenta-sem-prefixo, e depois do veredito a bola vai ao fechamento', r.eventos.some((e) => e.event === 'ferramenta-sem-prefixo' && e.nome === 'entregar_veredito_qa') && agenteDe(r.eventos).join(' ') === 'qa:inicio arquiteta/fechamento:troca', agenteDe(r.eventos).join(' '))
+  }
+  limpar()
+  {
+    // O pedido chega no meio do turno da QA: a QA não o consome (não pode cancelar), e o fim do turno passa a vez à Arquiteta.
+    const svc = ate('qa')
+    let consumidoPelaQa = 'não chamado'
+    const r = await rodar(ponte, {
+      roteiro: [
+        {
+          antes: (perna) => {
+            gravarPedido()
+            consumidoPelaQa = perna.capt.criarOpts?.recadoPendente?.() ?? null
+          },
+          texto: 'Encerrando o turno sem chamar mais nada.'
+        },
+        { mudar: () => svc.cancelar('as ferramentas da QA sumiram'), ferramenta: 'cancelar_atividade' }
+      ]
+    })
+    const enc = r.eventos.find((e) => e.event === 'cancelamento-encaminhado')
+    conferir('pedido de cancelamento com a vez na QA: o retorno de ferramenta da QA não o consome', consumidoPelaQa === null, String(consumidoPelaQa))
+    conferir(
+      '...e o fim do turno da QA passa a vez à Arquiteta, com o pedido como prompt e sem cartão ao Jean',
+      agenteDe(r.eventos).join(' ') === 'qa:inicio arquiteta/fechamento:troca' && enc?.de === 'qa' && r.pernas[1].prompt.startsWith(PEDIDO) && r.pernas[1].prompt.includes('Chame `cancelar_atividade` agora') && r.pernas[1].prompt.includes('a vez da QA') && !r.eventos.some((e) => e.event === 'pergunta'),
+      JSON.stringify([agenteDe(r.eventos), enc, r.pernas[1]?.prompt?.slice(0, 300)])
+    )
+    conferir('...o pedido saiu do disco e a atividade foi cancelada', !existsSync(join(sessoes, 'arq-teste.recado.json')) && !atividadeViva(), String(existsSync(join(sessoes, 'arq-teste.recado.json'))))
+  }
+  limpar()
+  {
+    // Com a vez no techlead no meio das fases, o pedido corta a perna no retorno de ferramenta seguinte, sem esperar o fim do turno.
+    const svc = ate('executando')
+    const r = await rodar(ponte, { roteiro: [{ antes: () => gravarPedido(), mudar: () => {}, ferramenta: 'executar_fase', texto: 'seguiria para a fase 2' }, { mudar: () => svc.cancelar('as ferramentas da QA sumiram'), ferramenta: 'cancelar_atividade' }] })
+    conferir('pedido de cancelamento com a vez no techlead: a perna é interrompida no retorno de ferramenta e a Arquiteta abre com o pedido', r.pernas[0].interrompida === true && agenteDe(r.eventos).join(' ') === 'techlead:inicio arquiteta/fechamento:troca' && r.pernas[1].prompt.includes('a vez do techlead') && !atividadeViva(), JSON.stringify([r.pernas[0]?.interrompida, agenteDe(r.eventos)]))
+  }
+  limpar()
+  {
+    // O vigia relança com o pedido já esperando e a vez na QA: a primeira perna é a da Arquiteta.
+    const svc = ate('qa')
+    gravarPedido()
+    const r = await rodar(ponte, { roteiro: [{ mudar: () => svc.cancelar('as ferramentas da QA sumiram'), ferramenta: 'cancelar_atividade' }] })
+    conferir('relançamento com pedido de cancelamento esperando e a vez na QA: abre a Arquiteta, com o pedido', agenteDe(r.eventos).join(' ') === 'arquiteta/fechamento:inicio' && r.pernas[0].prompt.startsWith(PEDIDO) && r.pernas[0].prompt.includes('a vez da QA') && !atividadeViva(), JSON.stringify([agenteDe(r.eventos), r.pernas[0]?.prompt?.slice(0, 200)]))
+  }
+  limpar()
+  {
+    // O cartão aberto pelo texto da QA não segura o pedido: ele encerra a espera, e a vez vai à Arquiteta.
+    const svc = ate('qa')
+    const arquivoPergunta = join(sessoes, 'arq-teste.pergunta.json')
+    let viuCartao = false
+    const pedir = new Promise((ok) => {
+      const t = setInterval(() => {
+        if (!existsSync(arquivoPergunta)) return
+        viuCartao = true
+        gravarPedido()
+        clearInterval(t)
+        ok()
+      }, 30)
+    })
+    const r = await rodar(ponte, { roteiro: [{ texto: 'Preciso que você libere as ferramentas.' }, { mudar: () => svc.cancelar('as ferramentas da QA sumiram'), ferramenta: 'cancelar_atividade' }] })
+    await pedir
+    const resp = r.eventos.find((e) => e.event === 'resposta')
+    conferir(
+      'cartão aberto pelo texto da QA + pedido de cancelamento: o cartão sai respondido pelo cancelamento e a Arquiteta abre com o pedido',
+      viuCartao && resp?.respondidoPor === 'cancelamento' && !existsSync(arquivoPergunta) && agenteDe(r.eventos).join(' ') === 'qa:inicio arquiteta/fechamento:troca' && r.pernas.length === 2 && r.pernas[1].prompt.startsWith(PEDIDO) && !atividadeViva(),
+      JSON.stringify([viuCartao, resp, agenteDe(r.eventos), r.pernas.length])
+    )
+  }
+  limpar()
+  {
+    // Recado comum segue como sempre: a QA o recebe no retorno da ferramenta.
+    ate('qa')
+    let recebido = null
+    await rodar(ponte, {
+      roteiro: [
+        {
+          antes: (perna) => {
+            writeFileSync(join(sessoes, 'arq-teste.recado.json'), JSON.stringify({ texto: 'use a empresa 3', em: new Date().toISOString() }))
+            recebido = perna.capt.criarOpts?.recadoPendente?.() ?? null
+          },
+          texto: ''
+        }
+      ]
+    })
+    conferir('recado comum com a vez na QA: ela o recebe e ele sai do disco', recebido === 'use a empresa 3' && !existsSync(join(sessoes, 'arq-teste.recado.json')), String(recebido))
+  }
+  {
+    const { nomeSemPrefixoNoResultado, cutucadaDoPrefixo, ehPedidoDeCancelamento, ordemDoCancelamento, linhaDasFerramentasDaPerna } = ponte
+    const perm = ['mcp__arquiteta__ver_tela', 'mcp__arquiteta__entregar_veredito_qa']
+    conferir(
+      'pura: nome curto de ferramenta da perna → o nome; de outro papel, com prefixo ou outro erro → null',
+      nomeSemPrefixoNoResultado('Error: No such tool available: ver_tela', perm) === 'ver_tela' && nomeSemPrefixoNoResultado('Error: No such tool available: observar_projeto', perm) === null && nomeSemPrefixoNoResultado('Error: No such tool available: mcp__arquiteta__ver_tela', perm) === null && nomeSemPrefixoNoResultado('feito', perm) === null
+    )
+    conferir('pura: a cutucada do prefixo dá o nome completo de cada uma, sem repetir', cutucadaDoPrefixo(['ver_tela', 'ver_tela', 'entregar_veredito_qa']).includes('`mcp__arquiteta__ver_tela`, `mcp__arquiteta__entregar_veredito_qa`'))
+    conferir('pura: a frase do pedido de cancelamento da web é reconhecida; recado comum não', ehPedidoDeCancelamento(PEDIDO) && !ehPedidoDeCancelamento('use a empresa 3') && !ehPedidoDeCancelamento('Pode cancelar o teste do C3'))
+    conferir('pura: a ordem do cancelamento diz de quem era a vez e manda só cancelar', ordemDoCancelamento(PEDIDO, 'techlead').includes('a vez do techlead') && ordemDoCancelamento('', 'qa').startsWith('O Jean pediu para cancelar esta atividade.'))
+    const linha = linhaDasFerramentasDaPerna('qa', undefined, ['mcp__arquiteta__estado_da_atividade', 'mcp__arquiteta__ver_tela'])
+    conferir('a linha das ferramentas manda chamar com o prefixo, com um exemplo da própria lista', linha.includes('Suas ferramentas nesta perna: estado_da_atividade, ver_tela. Chame cada uma pelo nome completo, com o prefixo mcp__arquiteta__ (ex.: mcp__arquiteta__estado_da_atividade)') && linha.endsWith('é de outro papel e a chamada é negada.'), linha)
+  }
+
+  // =========================================================================
   console.log('\n(26) Item M: o contexto do projeto por papel')
   // =========================================================================
   {

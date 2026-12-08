@@ -222,7 +222,11 @@ export function linhaDasFerramentasDaPerna(papel, momento, ferramentas) {
   if (!lista.length) return ''
   const chave = papel === 'arquiteta' ? `arquiteta-${momento ?? 'plano'}` : papel
   const confunde = (FERRAMENTAS_QUE_O_PAPEL_CONFUNDE[chave] ?? []).filter((n) => !lista.includes(n))
-  return `Suas ferramentas nesta perna: ${lista.join(', ')}. Não existe outra: o que não está aqui (${confunde.length ? `${confunde.join(', ')}…` : 'as dos outros papéis'}) é de outro papel e a chamada é negada.`
+  // 08/12: a lista vai em nome curto (é mais legível e é como as descrições citam), mas a chamada pelo nome curto falha — ver
+  // `nomeSemPrefixoNoResultado`. A frase fica no meio da linha: o fim dela é conferido por regex nos testes.
+  const exemplo = lista.find((n) => !n.startsWith('mcp__'))
+  const prefixo = exemplo ? ` Chame cada uma pelo nome completo, com o prefixo mcp__arquiteta__ (ex.: mcp__arquiteta__${exemplo}): "No such tool available" quer dizer nome sem o prefixo, nunca ferramenta tirada.` : ''
+  return `Suas ferramentas nesta perna: ${lista.join(', ')}.${prefixo} Não existe outra: o que não está aqui (${confunde.length ? `${confunde.join(', ')}…` : 'as dos outros papéis'}) é de outro papel e a chamada é negada.`
 }
 /**
  * PENDENCIAS-V3 1.36 (BK, 30/10): a função que monta a linha "Tetos de texto" vem do bundle dos papéis (`linhaDosTetosDeTexto`, que lê
@@ -2717,6 +2721,30 @@ export function negadasDaPerna({ agentes, permitidas, subagentes, planoAcessos, 
  * Item D7: o `tool_result` que o SDK devolve quando o modelo chama uma ferramenta em `disallowedTools` (nem o gancho nem o `canUseTool`
  * são consultados; medido em /tmp/teste-hook-disallowed.mjs). Devolve o nome da ferramenta (completo, se o texto o traz) ou `null`.
  */
+/**
+ * 08/12 (Reforma Tributária, verificação no teste04): o modelo chama uma ferramenta que é DELE pelo nome curto (`ver_tela`) e o SDK
+ * devolve "No such tool available" — o nome registrado é `mcp__arquiteta__ver_tela`. Em 209 sessões de agentes da VPS aconteceu pelo
+ * menos uma vez (141 em `observar_projeto`, 99 em `testar_na_tela`); quase sempre o modelo acerta na chamada seguinte, mas a QA da
+ * rodada 2 concluiu que as ferramentas tinham sido tiradas e passou o turno pedindo ao Jean que as liberasse. Devolve o nome curto
+ * quando a perna TEM a ferramenta (o caso a corrigir), ou `null` (outro erro, ou ferramenta de outro papel, que segue sendo negada).
+ */
+export function nomeSemPrefixoNoResultado(texto, permitidas) {
+  const m = /No such tool available: (\w+)/.exec(String(texto ?? ''))
+  if (!m || m[1].startsWith('mcp__')) return null
+  return (Array.isArray(permitidas) ? permitidas : []).includes(`mcp__arquiteta__${m[1]}`) ? m[1] : null
+}
+/** Quantas vezes por perna a ponte devolve o turno por causa do nome sem prefixo, antes de deixar o fim do turno seguir o caminho de sempre. */
+export const MAX_CUTUCADAS_DO_PREFIXO = 2
+/** O prompt que devolve a mesma sessão depois de chamadas pelo nome curto: os nomes certos, e que nada foi tirado. */
+export function cutucadaDoPrefixo(nomes) {
+  const lista = [...new Set(nomes)]
+  return (
+    `As chamadas a ${lista.map((n) => `\`${n}\``).join(', ')} voltaram "No such tool available" só porque foram feitas sem o prefixo: ` +
+    `os nomes são ${lista.map((n) => `\`mcp__arquiteta__${n}\``).join(', ')}. Nenhuma ferramenta sua foi tirada. ` +
+    'Refaça agora o que ia fazer, com o nome completo; não termine o turno com texto por causa disso.'
+  )
+}
+
 export function recusaDoSdkNoResultado(texto) {
   const t = String(texto ?? '')
   const m = /Permission to use (mcp__\w+) has been denied/.exec(t)
@@ -4058,7 +4086,22 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
       }
     }
     function tentarLer() {
-      if (resolvido || !existsSync(ARQUIVO_RESPOSTA)) return
+      if (resolvido) return
+      // 08/12: o pedido de cancelamento não espera o cartão ser respondido (cada resposta à QA sem ferramenta gerava outro cartão, e o
+      // pedido nunca era lido). O cartão sai, e a resposta diz que foi o cancelamento. Quem pode cancelar recebe o pedido aqui e ele sai
+      // do disco; quem não pode deixa o pedido para a perna da Arquiteta, que a ponte abre no fim deste turno.
+      const cancelamento = pedidoDeCancelamentoPendente()
+      if (cancelamento) {
+        resolvido = true
+        parar()
+        rmSync(ARQUIVO_RESPOSTA, { force: true })
+        rmSync(ARQUIVO_PERGUNTA, { force: true })
+        if (!pernaSemCancelar()) consumirPedidoDeCancelamento()
+        enviar({ event: 'resposta', id, tipo, texto: cancelamento, aprovado: false, respondidoPor: 'cancelamento' })
+        resolve({ texto: cancelamento, aprovado: false, cancelamento: true })
+        return
+      }
+      if (!existsSync(ARQUIVO_RESPOSTA)) return
       let r
       try {
         r = JSON.parse(readFileSync(ARQUIVO_RESPOSTA, 'utf8'))
@@ -4157,13 +4200,66 @@ function recadoPendente() {
   } catch {
     return null
   }
+  const t = String(r?.texto ?? '').trim()
+  // O pedido de cancelamento só serve a quem tem `cancelar_atividade`: entregue à QA ou ao techlead, ele se perdia (08/12). Fica no disco
+  // para a ponte passar a vez à Arquiteta (`pernaDoCancelamento`, em `main`).
+  if (ehPedidoDeCancelamento(t) && pernaSemCancelar()) return null
   try {
     rmSync(ARQUIVO_RECADO, { force: true })
   } catch {
     // pior caso: o mesmo recado chega duas vezes — chato, não perigoso
   }
-  const t = String(r?.texto ?? '').trim()
   return t || null
+}
+
+/**
+ * 08/12 (Reforma Tributária, verificação no teste04): o pedido de cancelamento da web e do MCP é um recado com a frase fixa de
+ * `fraseDoCancelamento` (servidor/recado.ts da mikoshi-web) — "O Jean pediu para cancelar esta atividade: <motivo>. Chame
+ * cancelar_atividade.". Como recado comum, ele só era lido no retorno de uma ferramenta, por quem estivesse com a vez, e esperava o cartão
+ * aberto ser respondido. Com a vez na QA (que não tem `cancelar_atividade`) e a QA devolvendo cartão a cada resposta, o pedido de 14:00
+ * nunca chegou à Arquiteta. Agora a ponte o reconhece pela frase: encerra a espera do cartão (`perguntar`) e passa a vez à Arquiteta.
+ */
+export function ehPedidoDeCancelamento(texto) {
+  return /^O Jean pediu para cancelar esta atividade\b/.test(String(texto ?? '').trim())
+}
+
+/** `true` quando a perna corrente não tem `cancelar_atividade` (QA, techlead, triagem). `main` a define; fora dela, ninguém pede. */
+let pernaSemCancelar = () => false
+
+/** O texto do pedido de cancelamento esperando no `.recado.json`, SEM consumir; `null` sem pedido (ou com um recado comum). */
+function pedidoDeCancelamentoPendente() {
+  if (!existsSync(ARQUIVO_RECADO)) return null
+  try {
+    const t = String(JSON.parse(readFileSync(ARQUIVO_RECADO, 'utf8'))?.texto ?? '').trim()
+    return ehPedidoDeCancelamento(t) ? t : null
+  } catch {
+    return null // escrita no meio: a próxima leitura pega
+  }
+}
+
+/** Consome o pedido de cancelamento (só ele: um recado comum fica para `recadoPendente`) e devolve o texto. */
+function consumirPedidoDeCancelamento() {
+  const t = pedidoDeCancelamentoPendente()
+  if (!t) return null
+  try {
+    rmSync(ARQUIVO_RECADO, { force: true })
+  } catch {
+    // pior caso: a Arquiteta recebe o pedido de novo no retorno da ferramenta — e cancela do mesmo jeito
+  }
+  return t
+}
+
+/**
+ * A ordem que abre a perna da Arquiteta chamada só para cancelar. Curta de propósito: o contrato do fechamento (o system prompt da perna)
+ * fala de review e merge, e nada disso vale aqui. Exportada para o teste.
+ */
+export function ordemDoCancelamento(pedido, papelAnterior) {
+  const deQuem = { po: 'da PO', techlead: 'do techlead', qa: 'da QA', arquiteta: 'da Arquiteta' }[papelAnterior] ?? 'de outro papel'
+  return (
+    `${String(pedido ?? '').trim() || 'O Jean pediu para cancelar esta atividade.'}\n\n` +
+    `O pedido chegou com a vez ${deQuem}, que não pode cancelar; a ponte passou a vez a você só para isto. Chame \`cancelar_atividade\` agora, ` +
+    'com o motivo do Jean em poucas palavras e a `fraseParaOJean`. Não faça review, fechamento, merge nem outra chamada antes.'
+  )
 }
 
 /**
@@ -5288,6 +5384,8 @@ export async function main({
   // G.29: `let` — cada perna tem a sua lista (`aplicarPerna`); a da Arquiteta única é a de sempre.
   const permitidasDaArquitetaUnica = [...ferramentasPermitidas(modo, ehGeral), ...(planoAcessos ? planoAcessos.permitidas : [])]
   let permitidas = permitidasDaArquitetaUnica
+  // 08/12: o pedido de cancelamento fica no disco enquanto a perna corrente não pode cumpri-lo (ver `recadoPendente`).
+  pernaSemCancelar = () => !!pernaCorrente && !pernaCorrente.legado && modo !== 'consulta' && !permitidas.includes('mcp__arquiteta__cancelar_atividade')
 
   // As embutidas de HARNESS (subagente, agendamento, outra sessão/canal),
   // negadas pelo nome (§6.7).
@@ -5460,7 +5558,21 @@ export async function main({
    * `pernaPendente` é a perna que o laço vai ABRIR na próxima iteração (`aplicarPerna` troca contrato, ferramentas e modelo);
    * as pernas que continuam a mesma (resposta do Jean, texto que vira pergunta) não a mexem.
    */
+  /**
+   * 08/12: a perna da Arquiteta que só cancela. `fechamento` porque é o momento dela com `cancelar_atividade` em qualquer estado; o
+   * prompt é só a ordem (`ordemDoCancelamento`, posta na abertura da perna pelo laço). `null` sem atividade viva.
+   */
+  const pernaDoCancelamento = () => {
+    const viva = atividadeViva(home, projeto?.apelido)
+    const atividade = viva?.pasta ? lerJsonSeguro(join(viva.pasta, 'atividade.json')) : null
+    if (!viva || !atividade) return null
+    return { papel: 'arquiteta', momento: 'fechamento', legado: false, atividade, pasta: viva.pasta, cancelamento: true }
+  }
   let pernaPendente = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
+  // O vigia relança a perna de quem tem a vez; com um pedido de cancelamento esperando e a vez num papel que não cancela, abre a Arquiteta.
+  if (!pernaPendente.legado && pernaPendente.atividade && modo !== 'consulta' && pedidoDeCancelamentoPendente() && !agentes.ferramentasDoPapel(pernaPendente.papel, pernaPendente.momento, { comPo: pernaPendente.atividade?.comPo === true }).includes('cancelar_atividade')) {
+    pernaPendente = pernaDoCancelamento() ?? pernaPendente
+  }
   // Os eventos do arranque (o aviso de sessão nova, por exemplo) já saem como do papel que vai abrir.
   atorCorrente = pernaPendente.legado ? 'arquiteta' : pernaPendente.papel
   let motivoDaPerna = 'inicio'
@@ -5699,6 +5811,8 @@ ${lancado}` : abertura
     // Item E: as ferramentas chamadas nesta perna e as cutucadas já dadas (a continuação da mesma perna não zera: é a mesma sessão).
     chamadasNaPerna.length = 0
     cutucadasSemEntrega = 0
+    nomesSemPrefixo.clear()
+    cutucadasDoPrefixo = 0
     if (perna.legado) {
       permitidas = permitidasDaArquitetaUnica
       disallowedAtual = disallowedDaArquitetaUnica
@@ -5750,6 +5864,9 @@ ${lancado}` : abertura
   /** Item E: os nomes CURTOS das ferramentas que a perna corrente chamou (zera em `aplicarPerna`) e quantas vezes ela já foi cutucada sem entrega. */
   const chamadasNaPerna = []
   let cutucadasSemEntrega = 0
+  /** 08/12: as ferramentas da perna chamadas pelo nome curto neste turno (e não refeitas com o nome completo depois) e as voltas já dadas por isso. */
+  const nomesSemPrefixo = new Set()
+  let cutucadasDoPrefixo = 0
 
   let sessionId = sessaoArg || null
   // SOMADO por perna, não substituído: `total_cost_usd` de uma sessão
@@ -5779,6 +5896,13 @@ ${lancado}` : abertura
     // diferentes; só a segunda existe na perna `legado`.
     let trocaDePapel = null
     if (pernaPendente) {
+      if (pernaPendente.cancelamento) {
+        // O pedido sai do disco aqui, quando a perna que o cumpre abre (antes, ele ficava esperando por quem não podia cumpri-lo).
+        const papelAnterior = pernaCorrente.legado ? 'arquiteta' : pernaCorrente.papel
+        const pedidoDoCancelamento = consumirPedidoDeCancelamento()
+        promptCorrente = ordemDoCancelamento(pedidoDoCancelamento, motivoDaPerna === 'inicio' ? decidirPerna({ agentes, home, apelido: projeto?.apelido, modo }).papel : papelAnterior)
+        enviar({ event: 'cancelamento-encaminhado', de: motivoDaPerna === 'inicio' ? null : papelAnterior, texto: String(pedidoDoCancelamento ?? '').slice(0, 300) })
+      }
       aplicarPerna(pernaPendente, motivoDaPerna)
       pernaPendente = null
       pernaRecemAberta = true
@@ -6034,6 +6158,8 @@ ${lancado}` : abertura
               inicioDeFerramenta.set(bloco.id, { nome: bloco.name, em: Date.now() })
               // Item E: o que a perna chamou (nome curto) — é por isto que o fim do turno sabe se a entrega foi feita.
               chamadasNaPerna.push(String(bloco.name ?? '').replace(/^mcp__.*?__/, ''))
+              // Refeita com o nome completo, a chamada pelo nome curto deixa de pedir a volta do fim do turno (o modelo já se corrigiu).
+              if (String(bloco.name ?? '').startsWith('mcp__arquiteta__')) nomesSemPrefixo.delete(String(bloco.name).slice('mcp__arquiteta__'.length))
               enviar({
                 event: 'ferramenta-inicio',
                 toolUseId: bloco.id,
@@ -6062,6 +6188,15 @@ ${lancado}` : abertura
             const info = inicioDeFerramenta.get(bloco.tool_use_id)
             inicioDeFerramenta.delete(bloco.tool_use_id)
             const nome = info?.nome ?? null
+            // 08/12: a ferramenta é da perna e foi chamada pelo nome curto. Ela não rodou, então não conta como chamada (era por isso que a
+            // QA sem veredito não ganhava a cutucada "entregue o veredito"), e o fim do turno devolve a sessão com o nome certo.
+            const semPrefixo = nomeSemPrefixoNoResultado(textoDoResultado(bloco.content), permitidas)
+            if (semPrefixo) {
+              nomesSemPrefixo.add(semPrefixo)
+              const k = chamadasNaPerna.lastIndexOf(semPrefixo)
+              if (k >= 0) chamadasNaPerna.splice(k, 1)
+              enviar({ event: 'ferramenta-sem-prefixo', nome: semPrefixo, papel: pernaCorrente.legado ? 'arquiteta' : pernaCorrente.papel })
+            }
             // Item D7: a recusa do SDK a uma ferramenta de outro papel (em `disallowedTools`) vira `permissao-decidida`, para a medição
             // contar como "fora do papel" — o gancho e o `canUseTool` não a veem.
             if (!pernaCorrente.legado) {
@@ -6229,6 +6364,15 @@ ${lancado}` : abertura
         // Item C (rodada 0 da REIN, 28/10): e só quando a ferramenta que acabou de responder é de ENTREGA (`respondeuEntrega`) — o
         // `acrescentar_fase` do fechamento mudava o estado e cortava o turno da Arquiteta no meio (o `[corrige]` do Mobile ficou sem fase);
         // agora qualquer outra mudança de estado espera o fim do turno, onde a checagem do fim da perna já existe.
+        // 08/12: o pedido de cancelamento corta a perna de quem não pode cumpri-lo no primeiro retorno de ferramenta — o techlead no meio
+        // das fases não tem por que seguir. Fora do teto de trocas: é uma passagem só, e a atividade fecha nela.
+        if (msg.type === 'user' && !trocaDePapel && !abrindoSessaoNova && !trocouNestaPerna && !foiInterrompido && pernaSemCancelar() && pedidoDeCancelamentoPendente()) {
+          const alvo = pernaDoCancelamento()
+          if (alvo) {
+            trocaDePapel = alvo
+            await queryAtual.interrupt()
+          }
+        }
         if (!pernaCorrente.legado && msg.type === 'user' && !trocaDePapel && !abrindoSessaoNova && !trocouNestaPerna && !foiInterrompido && trocasDePerna < MAX_TROCAS_DE_PERNA) {
           const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
           if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) {
@@ -6345,6 +6489,9 @@ ${lancado}` : abertura
     // última coisa que o modelo fez, ou o SDK não entregou o `tool_result` como mensagem): relê o estado e, se o papel
     // mudou, abre a perna do papel novo em vez de tratar o fim do turno como texto solto. Só com atividade viva — fechada, o
     // fluxo de sempre (sessão nova por atividade, ou o fim do processo) é quem decide o que vem.
+    // 08/12: o pedido de cancelamento chegou durante o turno de quem não pode cumpri-lo: a vez vai à Arquiteta, antes de qualquer outra regra
+    // do fim do turno (o texto da QA virava cartão, e o pedido esperava a resposta).
+    if (!trocaDePapel && !foiInterrompido && pernaSemCancelar() && pedidoDeCancelamentoPendente()) trocaDePapel = pernaDoCancelamento()
     if (!trocaDePapel && !pernaCorrente.legado && !foiInterrompido && modo !== 'consulta' && trocasDePerna < MAX_TROCAS_DE_PERNA) {
       const alvo = decidirPerna({ agentes, home, apelido: projeto?.apelido, modo })
       if (alvo.atividade && !alvo.legado && !mesmaPerna(pernaCorrente, alvo)) trocaDePapel = alvo
@@ -6369,6 +6516,18 @@ ${lancado}` : abertura
       // `retomada` (motivo) é a volta do techlead depois da triagem, como sempre foi; o resto é `troca` (a sessão está em `sessao`).
       motivoDaPerna = d.sessao === 'retomada' && anterior.papel === 'arquiteta' && anterior.momento === 'triagem' && alvo.papel === 'techlead' ? 'retomada' : 'troca'
       pernaPendente = alvo
+      continue
+    }
+
+    // 08/12: o turno terminou depois de chamar pelo nome curto uma ferramenta da perna (sem refazer com o nome completo). Antes de a
+    // cutucada da entrega ou o cartão ao Jean entrarem, a mesma sessão volta com os nomes certos.
+    if (!foiInterrompido && modo !== 'consulta' && subtype === 'success' && nomesSemPrefixo.size && cutucadasDoPrefixo < MAX_CUTUCADAS_DO_PREFIXO) {
+      cutucadasDoPrefixo++
+      const nomes = [...nomesSemPrefixo]
+      nomesSemPrefixo.clear()
+      enviar({ event: 'turno-sem-prefixo', papel: pernaCorrente.legado ? 'arquiteta' : pernaCorrente.papel, nomes, texto: resultadoTexto.trim().slice(0, 300) })
+      promptCorrente = cutucadaDoPrefixo(nomes)
+      resumeCorrente = sessionId
       continue
     }
 
@@ -6424,6 +6583,15 @@ ${lancado}` : abertura
           texto: `${resultadoTexto.trim()}\n\n---\n\n_${artigo} ${quem} terminou o turno com este texto e a atividade "${viva.titulo}" continua em curso. Responda aqui para ${artigo === 'O' ? 'ele' : 'ela'} seguir._`,
           frase: `${artigo} ${quem === 'Arquiteta' ? 'arquiteta' : quem} do ${projeto?.apelido ?? 'projeto'} deixou um texto para você e está esperando a resposta para seguir.`
         })
+        // 08/12: o cartão foi encerrado pelo pedido de cancelamento; quem não pode cancelar não volta a falar — a vez vai à Arquiteta.
+        const alvoDoCancelamento = resposta.cancelamento && pernaSemCancelar() ? pernaDoCancelamento() : null
+        if (alvoDoCancelamento) {
+          trocasDePerna++
+          escolherSessao(alvoDoCancelamento, { anterior: pernaCorrente })
+          motivoDaPerna = 'troca'
+          pernaPendente = alvoDoCancelamento
+          continue
+        }
         promptCorrente =
           `O Jean respondeu ao texto com que você terminou o turno anterior (a atividade "${viva.titulo}" continua em curso; ` +
           // O techlead e a QA não têm `perguntar_ao_jean`: mandar "pergunte" a quem não pode seria uma instrução impossível.
