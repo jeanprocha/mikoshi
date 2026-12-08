@@ -186,6 +186,25 @@ export function problemasDeDocumentacaoSemDocumentoNaSpec(criterios: ReadonlyArr
 }
 
 /**
+ * 08/12/2026 (Reforma Tributária, task 22626; regra do Jean): a SPEC de desenvolvimento trazia o C9, "a base da verdade da 22624 corrigida". A base
+ * da verdade da Reforma fica em `docs/.IA/verdade`, e o plano foi recusado (fase só de documentação não existe, e o passo da verdade do fechamento não
+ * escreve na `.IA`): a Arquiteta teve de perguntar ao Jean, tirar o critério e regravar a SPEC. Regra: critério sobre a base da verdade ou a `.IA` não
+ * entra numa SPEC que não seja de documentação. A do que ESTA atividade muda o agente de documentação grava no fechamento, sem critério; corrigir a de
+ * outra task é uma atividade de documentação à parte. Recusa por critério; `[]` numa atividade de documentação. Pura.
+ */
+export function problemasDeCriterioDaBaseDaVerdadeNaSpec(criterios: ReadonlyArray<{ id: string; texto: string }>, idsDeDocumentacao: readonly string[], tipo: string | undefined): string[] {
+  if (!tipo || tipo === 'documentacao') return []
+  const ehDoc = new Set(idsDeDocumentacao.map((x) => x.toUpperCase()))
+  return criterios
+    .filter((c) => ehDoc.has(c.id.toUpperCase()) && /\bbase da verdade\b|(?<![\w/])\.IA\b/i.test(c.texto))
+    .map((c) =>
+      `${c.id} pede a base da verdade (ou a \`.IA\`), e isso não é critério de uma atividade de ${tipo}: a do que esta atividade muda o agente de documentação grava ` +
+      'no fechamento, sem critério; corrigir a de outra task é uma atividade de documentação à parte (regra do Jean, 08/12/2026). Tire o critério e, se a correção ' +
+      'é de outra task, diga em `fora` que ela vira atividade de documentação.'
+    )
+}
+
+/**
  * 17/11 (atividade do CLI de tarefas, Laboratório): o pedido dizia "Documente os três no README" e a SPEC tinha o C10 (`provaPor: "codigo"`: "quando a
  * pessoa abre o README, encontra como usar --arquivo…"). Nenhuma fase o atendia e a plataforma respondeu "C10 é documentação: `documentar` no fechamento" e
  * aceitou: mas o projeto não tem cartão de merge, o passo da base da verdade só roda antes dele (e só com `docs/README.md`), e o documentador de fundo só

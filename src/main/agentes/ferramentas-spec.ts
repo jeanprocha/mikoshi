@@ -27,7 +27,7 @@ import type { BlocoDeResposta, CamposDosGates, GanchosDosGates } from './context
 import { linhasDoPedidoRecebido, PROVAS_POR, validarSpec, type SpecJson } from './estado'
 import { avisosDeCriteriosTecnicos, avaliarExperiencia, criteriosDeRegressaoNaTela, decisoesDaSecaoDecidiSozinha, experienciaDaSpec, motivosDeEstrutura, perguntasParaArquitetaDaSpec, problemaDeEstruturaNasDecisoes, TETO_DA_EXPERIENCIA_NO_SPEC_JSON, textoDaRecusaDeRegressao, TETO_DAS_PERGUNTAS_PARA_ARQUITETA, TETO_DE_UMA_PERGUNTA_PARA_ARQUITETA, textoDoAvisoDeCriterios } from './ferramentas-po'
 import { criteriosDeDocumentacao } from './ferramentas-triagem'
-import { problemasDeDocumentacaoSemDocumentoNaSpec } from './prova-executada'
+import { problemasDeCriterioDaBaseDaVerdadeNaSpec, problemasDeDocumentacaoSemDocumentoNaSpec } from './prova-executada'
 import { mascararSegredosConhecidos, segredosDoProjeto } from './ferramentas-qa'
 import type { ContextoDeAgentes, Resposta } from './ferramentas-techlead'
 import { gravarSpecJson, montarSpecJson } from './ferramentas-triagem'
@@ -186,7 +186,7 @@ export function gerarSpecMd(titulo: string, e: EntradaEscreverSpec): string {
 }
 
 /** `decisoesDoJean`: as decisões vêm da SPEC que o Jean escreveu (passagem), não da PO — ver o comentário dentro de `validarEntradaDaSpec`. */
-export type OpcoesDaValidacaoDaSpec = { decisoesDoJean?: boolean }
+export type OpcoesDaValidacaoDaSpec = { decisoesDoJean?: boolean; /** O tipo da atividade (`problemasDeCriterioDaBaseDaVerdadeNaSpec`); sem ele a regra não roda. */ tipo?: string }
 
 /**
  * Valida a entrada INTEIRA e devolve todos os problemas juntos (a recusa em lote do `aprovar_spec`: cada volta custa uma regeração da
@@ -321,7 +321,9 @@ export function validarEntradaDaSpec(
   }
   // 28/11/2026: critério de documentação sem o documento é recusado AQUI, antes do cartão da SPEC (ver `problemasDeDocumentacaoSemDocumentoNaSpec`).
   // SPEC de passagem (`decisoesDoJean`): é a SPEC do Jean, que a PO não reescreve; a recusa viraria beco, então vira aviso e o plano segue recusando como antes.
-  const semDocumento = problemasDeDocumentacaoSemDocumentoNaSpec(criterios, criteriosDeDocumentacao({ criterios: criterios as Array<{ id: string; texto: string; provaPor: string }> }))
+  const idsDeDocumentacao = criteriosDeDocumentacao({ criterios: criterios as Array<{ id: string; texto: string; provaPor: string }> })
+  // 08/12/2026: a base da verdade (ou a `.IA`) numa SPEC que não é de documentação é recusada aqui, e não no plano depois do ok (ver a função).
+  const semDocumento = [...problemasDeDocumentacaoSemDocumentoNaSpec(criterios, idsDeDocumentacao), ...problemasDeCriterioDaBaseDaVerdadeNaSpec(criterios, idsDeDocumentacao, opcoes.tipo)]
   if (opcoes.decisoesDoJean) avisos.push(...semDocumento.map((p) => `⚠ ${p}`))
   else problemas.push(...semDocumento)
   const tecnicos = avisosDeCriteriosTecnicos(criterios)
@@ -356,7 +358,7 @@ export function escreverSpecEstruturada(ctx: ContextoDeAgentes, args: EntradaEsc
   // SPEC de passagem: a ponte marcou (`ARQUIVO_DA_PASSAGEM`) que ESTA chamada grava a SPEC do Jean sem a PO.
   const marcaDaPassagem = lerMarcaDaPassagem(a.pasta)
   const daPassagem = marcaDaPassagem?.aguardando === true
-  const v = validarEntradaDaSpec(entradaBruta, vocabularioDoPedidoDaAtividade(a), { decisoesDoJean: daPassagem })
+  const v = validarEntradaDaSpec(entradaBruta, vocabularioDoPedidoDaAtividade(a), { decisoesDoJean: daPassagem, tipo: a.tipo })
   if (!v.ok) {
     return recusa(`SPEC NÃO gravada (nada mudou): ${v.problemas.length} problema(s) de uma vez, corrija todos e chame escrever_spec de novo.\n${v.problemas.map((p) => `- ${p}`).join('\n')}`)
   }

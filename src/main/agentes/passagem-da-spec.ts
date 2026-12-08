@@ -585,7 +585,7 @@ export function lerSpecPronta(documento: string): LeituraDaSpec {
 
   // As MESMAS validações de conteúdo da PO. O vocabulário do pedido é o título e o objetivo, como em `escrever_spec`; as decisões são do
   // Jean (`decisoesDoJean`), então a régua "a PO não decide estrutura" não vale — ver o comentário em `validarEntradaDaSpec`.
-  const v = validarEntradaDaSpec(entrada, `${titulo}\n${objetivo}`, { decisoesDoJean: true })
+  const v = validarEntradaDaSpec(entrada, `${titulo}\n${objetivo}`, { decisoesDoJean: true, tipo: tipoDito })
   if (!v.ok) return { ok: false, motivo: 'validacao', problemas: v.problemas }
   return {
     ok: true,

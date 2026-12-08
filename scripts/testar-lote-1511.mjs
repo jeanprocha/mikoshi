@@ -2445,6 +2445,20 @@ console.log('\n(33) Rodada 7 da REIN (16/11): a observação recusada sem rodar 
   soTamanho.experiencia.muda = Array.from({ length: 6 }, (_, k) => 'Tela ' + k + ' — ' + 'x'.repeat(380))
   const rt = FS33.validarEntradaDaSpec(soTamanho)
   ok('33.3: só o tamanho grande também é recusado (como antes), com o número', !rt.ok && rt.problemas.length === 1 && rt.problemas[0].startsWith('experiencia: '), JSON.stringify(rt.problemas))
+  // 08/12/2026 (Reforma, 22626; regra do Jean): critério sobre a base da verdade numa SPEC que não é de documentação é recusado na SPEC, não no plano.
+  {
+    const comVerdade = BASE()
+    comVerdade.criterios = [...comVerdade.criterios, { id: 'C2', texto: 'quando a atividade fecha, a base da verdade da 22624 aponta para o N25_TPAMB', provaPor: 'codigo' }]
+    const dev = FS33.validarEntradaDaSpec(comVerdade, '', { tipo: 'desenvolvimento' })
+    ok('08/12: critério da base da verdade numa SPEC de desenvolvimento é recusado, com a saída (atividade de documentação)', !dev.ok && dev.problemas.some((p) => p.startsWith('C2 pede a base da verdade') && p.includes('atividade de documentação à parte')), JSON.stringify(dev.problemas))
+    const doc = FS33.validarEntradaDaSpec(comVerdade, '', { tipo: 'documentacao' })
+    ok('08/12: o mesmo critério numa atividade de documentação passa', doc.ok === true, JSON.stringify(doc.problemas))
+    const daPassagem = FS33.validarEntradaDaSpec(comVerdade, '', { tipo: 'desenvolvimento', decisoesDoJean: true })
+    ok('08/12: na SPEC de passagem (a do Jean) vira aviso, não recusa', daPassagem.ok === true && daPassagem.avisos.some((a) => a.includes('C2 pede a base da verdade')), JSON.stringify(daPassagem))
+    const comReadme = BASE()
+    comReadme.criterios = [...comReadme.criterios, { id: 'C2', texto: 'quando a pessoa abre o README.md, encontra como usar --arquivo', provaPor: 'codigo' }]
+    ok('08/12: critério de README (não é a base da verdade) segue como antes', FS33.validarEntradaDaSpec(comReadme, '', { tipo: 'desenvolvimento' }).ok === true)
+  }
   // léxico: "campo" no pedido não barra; "tabela" ausente do pedido barra
   const comCampo = BASE()
   comCampo.decidiSozinha = ['o campo Observação aceita até 500 caracteres, porque cabe numa linha da ficha']
