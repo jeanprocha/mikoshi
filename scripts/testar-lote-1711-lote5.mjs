@@ -148,6 +148,24 @@ console.log('\n(1) a branch pedida que já existe')
   const abertura = A.partirDeDaBranchPedida(opts, 'feat/x', undefined, {})
   ok('1.8: na abertura, `feat/x` vira o partir_de da Api (e só dela), e a nota diz que a atividade continua a branch', abertura.mapa.Api === 'feat/x' && abertura.mapa.Web === undefined && /já existe no remoto com 2 commit\(s\) fora da `homolog`/.test(abertura.nota) && /NÃO é recriada da base/.test(abertura.nota), JSON.stringify(abertura))
   ok('1.8: o partir_de dito no pedido vence, e nome novo não vira partir_de de ninguém', Object.keys(A.partirDeDaBranchPedida(opts, 'feat/x', undefined, { Api: 'outra' }).mapa).length === 0 && A.partirDeDaBranchPedida(opts, 'feat/nunca-existiu', undefined, {}).nota === '')
+  // 07/12 (Reforma Tributária, task 22624): a PO pediu `branch: "6.6.1"`, a base dos dois repositórios, e a atividade codou na base sem commit.
+  ok('1.9: o nome pedido que é a base dos repositórios é apontado, em cada um que pode commitar', JSON.stringify(A.ondeABranchPedidaEhABase(opts, 'homolog', undefined)) === '["Api","Web"]', JSON.stringify(A.ondeABranchPedidaEhABase(opts, 'homolog', undefined)))
+  ok('1.9: nome que não é base de ninguém passa, e o repositório só de leitura não conta', A.ondeABranchPedidaEhABase(opts, 'feat/x', undefined).length === 0 && JSON.stringify(A.ondeABranchPedidaEhABase({ projeto: { ...opts.projeto, repositorios: [api, { ...web, somenteLeitura: true }] } }, 'homolog', undefined)) === '["Api"]')
+  ok('1.9: projeto de uma pasta só e sem base declarada: nada é recusado (a atividade pode continuar na branch em que o clone está)', A.ondeABranchPedidaEhABase({ projeto: { apelido: 'lab', pasta: api.pasta } }, 'homolog', undefined).length === 0)
+  {
+    // Uma pasta só, com o ambiente declarando a base: o nome da base é recusado; outro nome passa.
+    mkdirSync(join(api.pasta, 'docs', '.IA', 'environment'), { recursive: true })
+    writeFileSync(join(api.pasta, 'docs', '.IA', 'environment', 'ambientes.json'), JSON.stringify({ homologacao: { host: 'localhost', pasta: api.pasta, branchBase: 'homolog' } }), 'utf8')
+    const uma = { projeto: { apelido: 'lab', pasta: api.pasta } }
+    ok('1.9: uma pasta só, com o ambiente que declara a base: `homolog` é a base, `feat/y` não', JSON.stringify(A.ondeABranchPedidaEhABase(uma, 'homolog', 'homologacao')) === '["o projeto"]' && A.ondeABranchPedidaEhABase(uma, 'feat/y', 'homologacao').length === 0, JSON.stringify(A.ondeABranchPedidaEhABase(uma, 'homolog', 'homologacao')))
+    // A troca de nome antes do ok do plano (campo "branch" de definir_fases e aprovar_plano) recusa pelo mesmo motivo, e nada é gravado.
+    let renomeou = false
+    const viva = { obterAtiva: () => ({ slug: 'lab-2026-12-07-teste', estado: 'aguardando-ok', fases: [] }), renomearBranch: () => ((renomeou = true), { ok: true, mensagem: '' }) }
+    const troca = A.renomearBranchDaAtividade(opts, viva, 'homolog')
+    ok('1.9: trocar o nome da branch para a base é recusado, diz de quem ela é a base e não grava nada', troca.ok === false && /é a branch BASE de Api, Web/.test(troca.mensagem) && /merge do fim/.test(troca.mensagem) && renomeou === false, troca.mensagem)
+    const outra = A.renomearBranchDaAtividade(opts, viva, 'feat/task-22624')
+    ok('1.9: trocar para um nome que não é base segue valendo', outra.ok === true && renomeou === true, outra.mensagem)
+  }
 }
 
 console.log('\n(2) a lista de casos em marcadores')

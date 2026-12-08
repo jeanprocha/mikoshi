@@ -3070,6 +3070,35 @@ export function validarNomeDeBranch(branch: string): string | null {
 }
 
 /**
+ * 07/12 (Reforma Tributária, task 22624): a PO abriu a atividade com `branch: "6.6.1"`, que é a BASE dos dois repositórios (a regra
+ * do projeto fala em "branch de trabalho 6.6.1"). A branch da atividade ficou sendo a própria base: as fases codaram nela sem commit,
+ * não havia commit à frente da base para a plataforma ver, e o cartão do fim pediu "concluir, não há merge" com o código solto nos
+ * clones. Quem pegou foi o Jean, lendo o `git status`.
+ *
+ * O nome pedido que é a base de onde a branch nasceria não serve de branch da atividade: devolve ONDE ele é a base (vazio = pode).
+ * Em projeto de vários repositórios, a base de cada um que pode commitar (`baseDoRepositorio`); em projeto de uma pasta só, a base
+ * declarada de onde a atividade abre (`branchBaseDaAbertura`). Sem base declarada nada é recusado: lá a atividade pode continuar,
+ * de propósito, na branch em que o clone já está (`criarBranchSemAmbiente`).
+ */
+export function ondeABranchPedidaEhABase(opts: Pick<OpcoesArquiteta, 'projeto' | 'integracoes'>, branch: string, ambiente: string | undefined): string[] {
+  const pedida = branch.trim()
+  if (!pedida) return []
+  const a = { ambiente } as Atividade
+  if (ehMultiRepo(opts.projeto)) {
+    return (opts.projeto.repositorios ?? []).filter((r) => !r.somenteLeitura && baseDoRepositorio(a, r)?.trim() === pedida).map((r) => r.nome)
+  }
+  return branchBaseDaAbertura(opts as OpcoesArquiteta, a)?.trim() === pedida ? ['o projeto'] : []
+}
+
+/** A recusa da branch pedida que é a base (ver `ondeABranchPedidaEhABase`). `saida` diz o que fazer naquela ferramenta. */
+function recusaDaBranchQueEhABase(branch: string, onde: readonly string[], saida: string): string {
+  return (
+    `branch "${branch.trim()}" é a branch BASE de ${onde.join(', ')}, não serve de branch da atividade: a atividade trabalha numa branch própria, ` +
+    `que nasce da base no ok do plano, e o que chega à base é o merge do fim, com o ok do Jean. ${saida}`
+  )
+}
+
+/**
  * Cria a branch da atividade a partir da BASE do `ambiente` — Fase 6 do
  * G.8.8a (docs/G8.8-AMBIENTE-DKT.md), ajustada depois: o Jean recusou o
  * prefixo fixo `mikoshi/<slug>` num repositório de terceiros ("o nome da
@@ -3731,6 +3760,8 @@ export function renomearBranchDaAtividade(
   }
   const invalido = validarNomeDeBranch(nova)
   if (invalido) return { ok: false, mensagem: `branch "${nova}" inválida: ${invalido}` }
+  const ehABase = ondeABranchPedidaEhABase(opts, nova, a.ambiente)
+  if (ehABase.length) return { ok: false, mensagem: recusaDaBranchQueEhABase(nova, ehABase, 'Passe outro nome no campo "branch", ou não passe nenhum.') }
   const anterior = a.branchPedida ?? a.branch ?? branchPadraoDaAtividade(a.slug)
   if (nova === anterior) return { ok: true, mensagem: `a branch da atividade já é \`${nova}\`` }
   // As que já existem nos clones: nenhuma, no caso comum.
@@ -11851,6 +11882,8 @@ export function criarFerramentasArquiteta(
           if (branch !== undefined) {
             const invalido = validarNomeDeBranch(branch)
             if (invalido) return erro(`branch "${branch}" inválida: ${invalido}`)
+            const ehABase = ondeABranchPedidaEhABase(opts, branch, ambiente)
+            if (ehABase.length) return erro(recusaDaBranchQueEhABase(branch, ehABase, 'Chame de novo sem "branch" (ela nasce com o nome padrão da atividade) ou com outro nome.'))
           }
           // 20/11 (rodada 13): rodada de teste → a branch pedida ganha o sufixo da rodada, já na abertura (ver `branchDaRodadaDeTeste`).
           const daRodada = branchDaRodadaDeTeste(opts, branch)
