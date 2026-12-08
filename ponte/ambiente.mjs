@@ -1555,7 +1555,8 @@ export async function executarPlano(pastaProjeto, nomeAmbiente, passos, conferen
  * um prefixo: qualquer outro valor é ignorado, e nome com `prod` nunca tem banco, nem por esta chave.
  */
 function prefixoDaFicha(nomeAmbiente, bancoDaFicha) {
-  const n = nomeAmbiente.toLowerCase()
+  // 08/12: o nome do ambiente do banco como `ambientes_do_banco` o devolve ("HML_", "DEV_") também vale (ver `sql`).
+  const n = nomeAmbiente.toLowerCase().replace(/_$/, '')
   if (n.includes('prod')) return null
   if (n.includes('homolog') || n === 'hml') return 'HML_'
   if (n.startsWith('dev') || n.startsWith('desenv')) return 'DEV_'
@@ -1632,6 +1633,16 @@ export function fonteDoBanco(pastaProjeto, nomeAmbiente, amb) {
     ok: true,
     dialeto: 'mariadb',
     credencial: { host: g.HOST, porta, base: g.BASE, usuario: g.USUARIO, senha: g.SENHA }
+  }
+}
+
+/** Os prefixos (`HML_`, `DEV_`) que têm banco na ficha da plataforma (`<prefixo>DB_HOST` preenchido); `[]` sem ficha. Só os nomes, nunca o valor. */
+export function prefixosDoBancoDaPlataforma(pastaProjeto) {
+  try {
+    const texto = readFileSync(join(ACESSOS, apelidoDe(pastaProjeto), 'segredos.env'), 'utf8')
+    return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
+  } catch {
+    return []
   }
 }
 
@@ -1743,17 +1754,25 @@ async function sqlSemVpn(pastaProjeto, nomeAmbiente, amb, query) {
  */
 export async function sql(pastaProjeto, nomeAmbiente, query) {
   const inicio = agora()
-  let ambientes
+  let ambientes = {}
+  let semArquivo = null
   try {
     ambientes = lerAmbientes(pastaProjeto)
   } catch (e) {
-    return { ok: false, saida: `não consegui ler os ambientes: ${e.message}`, truncado: false, duracaoMs: agora() - inicio }
+    semArquivo = e
   }
-  const amb = ambientes[nomeAmbiente]
+  // 08/12 (Reforma Tributária): o banco que o Jean configurou na plataforma (Configuração → Base de dados, `<prefixo>DB_*` da ficha) só era
+  // alcançado por um ambiente do `ambientes.json` da RAIZ do projeto. A Reforma não tem esse arquivo (só os repositórios têm), e a Arquiteta e a
+  // QA recebiam recusa num banco pronto, que `consultar_banco` lia pelo chat: o Jean fez todas as leituras e as mandou por cartão. Sem a ficha do
+  // ambiente, o nome que dá prefixo ("HML_", como `ambientes_do_banco` o devolve, ou "homologacao") consulta a ficha direto — só o banco, sem
+  // SSH, com a mesma guarda e a mesma VPN.
+  const amb = ambientes[nomeAmbiente] ?? (prefixoDaFicha(nomeAmbiente) ? {} : null)
   if (!amb) {
+    const daPlataforma = prefixosDoBancoDaPlataforma(pastaProjeto)
+    const opcoes = [...Object.keys(ambientes), ...daPlataforma.map((p) => `${p} (o banco configurado na plataforma)`)]
     return {
       ok: false,
-      saida: `ambiente "${nomeAmbiente}" não existe em ambientes.json (opções: ${Object.keys(ambientes).join(', ') || '(nenhuma)'})`,
+      saida: `${semArquivo ? `não consegui ler os ambientes (${semArquivo.message})` : `ambiente "${nomeAmbiente}" não existe em ambientes.json`} (opções: ${opcoes.join(', ') || '(nenhuma)'})`,
       truncado: false,
       duracaoMs: agora() - inicio
     }

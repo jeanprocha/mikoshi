@@ -470,6 +470,22 @@ export function linhasDeAmbientesComOrigem(achados: AmbienteComOrigem[]): string
   })
 }
 
+/**
+ * 08/12 (Reforma Tributária): os prefixos com banco na ficha da plataforma (`~/acessos/<apelido>/segredos.env`, `<prefixo>DB_HOST` preenchido) —
+ * o banco que o Jean configura em Configuração → Base de dados. `consultar_ambiente` (tipo sql) o lê pelo prefixo, sem `ambientes.json` na raiz
+ * (ver `sql`, ponte/ambiente.mjs). Só os nomes, nunca os valores. `[]` sem ficha.
+ */
+export function prefixosDoBancoDaPlataforma(home: string, apelido: string, fs: Pick<Fs, 'existsSync' | 'readFileSync'>): string[] {
+  const arq = join(home, 'acessos', apelido, 'segredos.env')
+  try {
+    if (!fs.existsSync(arq)) return []
+    const texto = fs.readFileSync(arq, 'utf8')
+    return ['HML_', 'DEV_'].filter((p) => new RegExp(`^${p}(?:[A-Z0-9_]*?)DB_HOST=\\S`, 'm').test(texto))
+  } catch {
+    return []
+  }
+}
+
 /** Para a mensagem de "ambiente não existe": quais existem e de onde, numa frase. */
 export function textoDeAmbientesQueExistem(projeto: Parameters<typeof ambientesComOrigem>[0], fs: Pick<Fs, 'existsSync' | 'readFileSync'>): string {
   const achados = ambientesComOrigem(projeto, fs)
@@ -558,6 +574,10 @@ export function blocoContextoDoProjeto(
   }
 
   const ambientes = linhasDeAmbientesComOrigem(ambientesComOrigem(projeto, fs))
+  const bancosDaPlataforma = prefixosDoBancoDaPlataforma(home, projeto.apelido, fs)
+  if (bancosDaPlataforma.length) {
+    ambientes.push(`- banco da plataforma (Configuração → Base de dados): ${bancosDaPlataforma.join(', ')} ← \`consultar_ambiente\` com tipo "sql" e esse nome em \`ambiente\` lê este banco, mesmo sem \`ambientes.json\` na raiz`)
+  }
   if (ambientes.length) {
     partes.push(`### Os ambientes deste projeto (de qual \`ambientes.json\` vem cada um)\n\nAntes de dizer que um ambiente não existe, procure em TODOS os arquivos abaixo.\n\n${ambientes.join('\n')}`)
   }

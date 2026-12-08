@@ -18,6 +18,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
 ## 2026-12-08 11:40
 Pedido de cancelamento do Jean: quando ele chega com a vez na QA ou no techlead, a ponte encerra o cartão aberto e passa a vez a você só para cancelar (a ordem vem como prompt). Chame `cancelar_atividade` com o motivo dele; não faça review nem merge antes.
 
+## 2026-12-08 11:30
+Banco da plataforma: `consultar_ambiente` com tipo "sql" e ambiente "HML_" (o nome que `ambientes_do_banco` devolve) lê o banco configurado em Configuração → Base de dados, mesmo sem `ambientes.json` na raiz. Antes só um ambiente desse arquivo chegava ao banco.
+
 ## 2026-12-08 11:20
 SPEC que não é de documentação: critério sobre a base da verdade ou a `.IA` é recusado em `escrever_spec` (regra do Jean). A do que a atividade muda o documentador grava no fechamento; corrigir a de outra task é atividade de documentação à parte.
 
