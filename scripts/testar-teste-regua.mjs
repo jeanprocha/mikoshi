@@ -110,6 +110,16 @@ try {
     conferir('iniciar grava o pedido: cmd iniciar, o pedido.md da referência em pedidoBase64 e mensagemJeanBase64, projeto e home do pedido anterior', r.codigo === 0 && pedido.cmd === 'iniciar' && de64(pedido.pedidoBase64).startsWith('Na tela da OS') && de64(pedido.mensagemJeanBase64) === de64(pedido.pedidoBase64) && pedido.projeto.pasta === projRaiz && pedido.projeto.repositorios.length === 2 && pedido.home === home, `${r.erro ?? ''}\n${JSON.stringify(pedido).slice(0, 400)}`)
     conferir('a marca: teste { referencia, desde inicio, ate qa, ritmoDoDubleMs 5 } SEM rodada (a ponte numera) e sem respostaPrevia/modo', JSON.stringify(pedido.teste) === JSON.stringify({ referencia: 'ref-lab', desde: 'inicio', ate: 'qa', ritmoDoDubleMs: 5 }) && pedido.respostaPrevia === undefined && pedido.modo === undefined, JSON.stringify(pedido))
     conferir('lançou pelo lançador do vigia: tmux new-session mikoshi-arq-lab com rodar-arquiteta.sh, Opus, sessão vazia; os sentinelas sumiram e o aviso ficou', lancamentos.length === 1 && lancamentos[0].args.includes('mikoshi-arq-lab') && lancamentos[0].args.at(-1).includes("rodar-arquiteta.sh arq-lab 'claude-opus-5-5' ''") && ['resposta.json', 'interromper', 'recado.json', 'jsonl.visto'].every((f) => !existsSync(join(base, 'sessoes', `arq-lab.${f}`))) && existsSync(join(base, 'sessoes', 'arq-lab.aviso.json')), JSON.stringify(lancamentos))
+    // 08/12 (Reforma): o pedido de cancelamento sobrevive ao relançamento; o recado comum, não.
+    {
+      const recado = join(base, 'sessoes', 'arq-lab.recado.json')
+      const antes = lancamentos.length
+      writeFileSync(recado, JSON.stringify({ texto: 'O Jean pediu para cancelar esta atividade: chega. Chame cancelar_atividade.', em: 'x' }), 'utf8')
+      const ficou = vigia.lancarSessao('arq-lab', { modelo: 'm', tmux: () => {} }).ok && existsSync(recado)
+      writeFileSync(recado, JSON.stringify({ texto: 'use a empresa 3', em: 'x' }), 'utf8')
+      const saiu = vigia.lancarSessao('arq-lab', { modelo: 'm', tmux: () => {} }).ok && !existsSync(recado)
+      conferir('08/12: o lançador do vigia guarda o pedido de cancelamento para a sessão nova e apaga o recado comum', ficou && saiu && lancamentos.length === antes, JSON.stringify({ ficou, saiu }))
+    }
     conferir('a saída diz a rodada que a ponte vai numerar (0) e o comando do tmux', r.saida.includes('vai numerá-la 0') && r.saida.includes('ponte lançada: tmux new-session'), r.saida)
     conferir('--ate fora da lista e --ritmo negativo recusam antes de gravar', (await rodarCli(['iniciar', '--projeto', 'lab', '--referencia', 'ref-lab', '--ate', 'review'])).erro?.includes('--ate') && (await rodarCli(['iniciar', '--projeto', 'lab', '--referencia', 'ref-lab', '--ritmo', '-1'])).erro?.includes('--ritmo'))
     mkdirSync(join(home, 'atividades', 'lab-viva'), { recursive: true })

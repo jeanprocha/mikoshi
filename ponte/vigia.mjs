@@ -302,6 +302,15 @@ export function textoDaRetomada(a, tentativa) {
  * ver os porquês em `retomar`) e NUNCA o `.aviso.json` (o outbox) nem o `.jsonl` (a história, aberta em append pelo
  * `rodar-arquiteta.sh`). `tmux` é injetável: o teste seco e o PC sem tmux só gravam e devolvem o comando.
  */
+/** O `.recado.json` é o pedido de cancelamento da web/MCP (a frase fixa de `fraseDoCancelamento`, servidor/recado.ts da mikoshi-web)? */
+export function ehPedidoDeCancelamentoNoArquivo(arquivo) {
+  try {
+    return /^O Jean pediu para cancelar esta atividade\b/.test(String(JSON.parse(readFileSync(arquivo, 'utf8'))?.texto ?? '').trim())
+  } catch {
+    return false
+  }
+}
+
 export function lancarSessao(chave, { modelo, sessao = '', pedido = null, tmux = (args) => execFileSync('tmux', args, { stdio: 'ignore' }) } = {}) {
   const pedidoArq = join(SESSOES, `${chave}.pedido.json`)
   const argumentos = ['new-session', '-d', '-s', `mikoshi-${chave}`, `${BASE}/rodar-arquiteta.sh ${chave} '${modelo}' '${sessao}'`]
@@ -311,7 +320,12 @@ export function lancarSessao(chave, { modelo, sessao = '', pedido = null, tmux =
     if (pedido) writeFileSync(pedidoArq, `${JSON.stringify(pedido)}\n`, 'utf8')
     else if (!existsSync(pedidoArq)) return { ok: false, motivo: `sem ${chave}.pedido.json — não sei onde o projeto mora` }
     for (const sufixo of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) {
-      rmSync(join(SESSOES, `${chave}.${sufixo}`), { force: true })
+      const arq = join(SESSOES, `${chave}.${sufixo}`)
+      // 08/12 (Reforma, verificação no teste04): o pedido de cancelamento não é sobre o que a sessão morta fazia, é sobre a atividade.
+      // Apagado aqui, ele sumiu às 14:50 sem ninguém o ler, e a atividade rodou mais duas rodadas de QA antes de a Arquiteta cancelar
+      // pelo que leu nos cartões. Ele fica para a sessão nova, que passa a vez à Arquiteta (ponte-arquiteta.mjs, `pernaDoCancelamento`).
+      if (sufixo === 'recado.json' && ehPedidoDeCancelamentoNoArquivo(arq)) continue
+      rmSync(arq, { force: true })
     }
     tmux(argumentos)
     return { ok: true, sessao, modelo, comando, pedido: pedidoArq }
