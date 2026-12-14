@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-13 21:30
+VPN por projeto: com "Ligar a VPN quando uma atividade abrir" (tela Rede), ela já está de pé quando a atividade começa e o vigia a religa se cair, até o fim. Se o Jean a desligar à mão, nada a religa: as ferramentas recusam com o motivo, e aí você diz a ele para que precisa.
+
 ## 2026-12-08 11:40
 Pedido de cancelamento do Jean: quando ele chega com a vez na QA ou no techlead, a ponte encerra o cartão aberto e passa a vez a você só para cancelar (a ordem vem como prompt). Chame `cancelar_atividade` com o motivo dele; não faça review nem merge antes.
 

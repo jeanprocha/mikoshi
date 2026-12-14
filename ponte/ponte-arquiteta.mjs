@@ -3494,6 +3494,30 @@ export function guardarSobrasDosClones({ projeto, atividade, pastaDeGuarda, seco
 }
 
 /**
+ * A VPN que sobe quando a atividade abre (13/12, decisão do Jean, por projeto: `ligarNaAtividade` na tela Rede). Roda no começo de
+ * toda sessão de atividade (a recebida que a web acabou de criar, a retomada, o relançamento): é o caminho por onde toda atividade
+ * passa. Quem decide é `vpnNaAberturaDaAtividade` (ambiente.mjs): sem a opção, sem atividade viva ou com a VPN já de pé, nada.
+ * Espera a subida (até ~1 min, só quando ela estava fora) para a primeira ferramenta já achar a rede. Nunca impede a sessão: o
+ * vigia de 5 min tenta de novo. `carregar` só o teste troca.
+ */
+export async function ligarVpnNaAbertura(home, projeto, emitir, carregar = () => import(new URL('./ambiente.mjs', import.meta.url).href)) {
+  if (!home || !projeto?.apelido || !projeto?.pasta) return null
+  if (!atividadeViva(home, projeto.apelido)) return null
+  // Sem ficha de VPN, nem carrega o ambiente.mjs: ele lê as variáveis de ambiente na carga, e a opção mora na ficha.
+  if (!existsSync(join(home, 'acessos', projeto.apelido, 'vpn', 'config.json'))) return null
+  try {
+    const mod = await carregar()
+    if (typeof mod?.vpnNaAberturaDaAtividade !== 'function') return null
+    const r = await mod.vpnNaAberturaDaAtividade(projeto.pasta)
+    if (r?.ligou || r?.ok === false || r?.desligadaAMao) emitir?.({ event: 'vpn-da-atividade', momento: 'abertura', ok: r.ok !== false, ligou: !!r.ligou, saida: String(r.saida ?? '').slice(0, 400) })
+    return r
+  } catch (err) {
+    emitir?.({ event: 'vpn-da-atividade', momento: 'abertura', ok: false, ligou: false, saida: String(err?.message || err).slice(0, 400) })
+    return null
+  }
+}
+
+/**
  * A VPN da atividade no fechamento à mão. O fim normal (`derrubarVpnDaAtividade`, src/main/arquiteta.ts, depois de concluir/cancelar) chama
  * `vpnFimDaAtividade` do ambiente.mjs; o `fechar` não passa por lá (ele nunca tem uma sessão da Arquiteta, que é quem chama aquela função), e
  * a VPN subida sem timer ficava de pé até o vigia de 5 min (que só roda na ponte viva). `vpn` = `{ tipo(pastaDoProjeto), derrubar(pastaDoProjeto) }`
@@ -4962,6 +4986,7 @@ export async function main({
       projeto = { apelido: projeto.apelido, pasta: projeto.pasta, ...(v.repositorios.length ? { repositorios: v.repositorios } : {}) }
     }
   }
+  if (modo !== 'consulta') await ligarVpnNaAbertura(home, projeto, enviar)
   const contratos = contratosInjetados ?? (await carregarContratosDaVps(home))
   if (!contratos) {
     sair(1)

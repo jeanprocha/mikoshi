@@ -265,16 +265,19 @@ export function vpnDoProjeto(pastaProjeto) {
   // `alvos` (05/12): os endereços que o Jean declarou como "atrás desta VPN" na tela Rede (host ou host:porta). Até aqui só o botão
   // "Testar conexão" os usava; agora dizem também quando uma chamada de API ou de tela precisa da VPN da atividade.
   const alvos = Array.isArray(cfg?.alvos) ? cfg.alvos.filter((a) => typeof a === 'string' && a.trim()) : []
-  if (cfg?.tipo === 'snx-rs') return { tipo: 'snx-rs', apelido, alvos }
+  // `ligarNaAtividade` (13/12, decisão do Jean, por projeto na tela Rede): a VPN sobe quando a atividade ABRE e o vigia a religa se cair,
+  // até o fim dela. Sem a opção, fica como antes: a atividade liga a VPN só quando uma ferramenta precisa, e aí também a segura até o fim.
+  const ligarNaAtividade = cfg?.ligarNaAtividade === true
+  if (cfg?.tipo === 'snx-rs') return { tipo: 'snx-rs', apelido, alvos, ligarNaAtividade }
   if (cfg?.tipo === 'openvpn3') {
-    if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido, alvos }
+    if (typeof cfg.perfil === 'string' && PERFIL_VALIDO.test(cfg.perfil)) return { tipo: 'openvpn3', perfil: cfg.perfil, apelido, alvos, ligarNaAtividade }
     return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} é openvpn3 sem um perfil válido` }
   }
   return { tipo: 'invalida', apelido, motivo: `a ficha de VPN de ${apelido} tem um tipo desconhecido: ${JSON.stringify(cfg?.tipo)}` }
 }
 
 /** Sem projeto (chamada antiga, só a CLI e os testes do DKT): a snx-rs de sempre. */
-const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs', alvos: [] })
+const vpnDe = (pastaProjeto) => (pastaProjeto ? vpnDoProjeto(pastaProjeto) : { tipo: 'snx-rs', alvos: [], ligarNaAtividade: false })
 
 /** As VPNs que uma atividade viva segura de pé (a `nenhuma` e a ficha inválida, não). */
 const ehVpnDeAtividade = (vpn) => vpn.tipo === 'openvpn3' || vpn.tipo === 'snx-rs'
@@ -388,6 +391,60 @@ export function atividadeVivaNoPerfil(perfil, apelidoDeQuemPergunta) {
   return atividadeVivaNaVpn({ tipo: 'openvpn3', perfil, apelido: apelidoDeQuemPergunta })
 }
 
+/** O nome de pasta de uma atividade (o slug): conferido antes de virar caminho, porque vem de um arquivo que a web grava. */
+const SLUG_VALIDO = /^[a-z0-9][a-z0-9._-]{0,200}$/i
+
+/** A atividade desta pasta está viva (fora de `registrada`/`concluida`/`cancelada`)? A mesma regra de `atividadeViva`. */
+function slugVivo(slug) {
+  if (typeof slug !== 'string' || !SLUG_VALIDO.test(slug)) return false
+  try {
+    const a = JSON.parse(readFileSync(join(ATIVIDADES_DIR, slug, 'atividade.json'), 'utf8'))
+    return !['registrada', 'concluida', 'cancelada'].includes(a?.estado)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * A marca "o Jean desligou à mão" (13/12, decisão dele): ele mandou desligar, CONFIRMANDO, a VPN que uma atividade viva usava (o botão
+ * da web ou `desligar_vpn`). Enquanto ela valer, nada da plataforma religa essa VPN sozinho: nem a abertura, nem o vigia, nem as
+ * ferramentas que a ligariam ao precisar — senão o desligar dele duraria até a próxima consulta ao banco. Vale até ele religar (o
+ * `ligar` da web apaga a marca) ou até todas as atividades que ela cita acabarem. Quem grava é a mikoshi-web
+ * (`servidor/console-banco.ts`, mesmo caminho e mesmo formato: `{ quando, atividades: [{ apelido, slug }] }`). Uma por VPN, como a
+ * VPN é uma por perfil.
+ */
+export function marcaDesligadaAMao(vpn, home = homedir()) {
+  const chave = vpn.tipo === 'openvpn3' ? `openvpn3-${vpn.perfil.toLowerCase().replace(/[^a-z0-9-]/g, '-')}` : 'snx-rs'
+  return join(home, '.cache', `mikoshi-vpn-${chave}.desligada-a-mao.json`)
+}
+
+/** A marca de desligada à mão que ainda vale (`{ quando, atividades }`, só as atividades vivas), ou null. */
+export function desligadaAMao(vpn) {
+  if (!ehVpnDeAtividade(vpn)) return null
+  let marca
+  try {
+    marca = JSON.parse(readFileSync(marcaDesligadaAMao(vpn), 'utf8'))
+  } catch {
+    return null
+  }
+  const vivas = (Array.isArray(marca?.atividades) ? marca.atividades : []).filter((a) => slugVivo(a?.slug))
+  return vivas.length ? { quando: typeof marca.quando === 'string' ? marca.quando : null, atividades: vivas } : null
+}
+
+const horaDeBrasilia = (iso) => {
+  const t = Date.parse(iso)
+  return Number.isNaN(t) ? '' : new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Sao_Paulo' }).format(new Date(t))
+}
+
+/** O que a Arquiteta (ou quem chamou) lê quando a VPN foi desligada à mão: por que não subiu e o que fazer. */
+function textoDesligadaAMao(m) {
+  const quando = m.quando ? ` às ${horaDeBrasilia(m.quando)}` : ''
+  return (
+    `o Jean desligou a VPN à mão${quando}, com a atividade ${m.atividades.map((a) => a.slug).join(', ')} viva: ela fica fora até ele ` +
+    'religar (botão VPN da web ou ligar_vpn) ou a atividade acabar. Se o trabalho precisa dela, diga a ele para que precisa'
+  )
+}
+
 /**
  * Sobe (ou confirma) a VPN do projeto como VPN DA ATIVIDADE: de pé até o fim dela, sem o desligamento de 5 min.
  *  - openvpn3: `VPN_LIMITE=0` (o script desarma o timer e grava a marca "sem limite", que faz o botão da tela Conexão não rearmar os
@@ -401,6 +458,13 @@ export async function garantirVpnDaAtividade(pastaProjeto) {
   const vpn = vpnDoProjeto(pastaProjeto)
   if (vpn.tipo === 'nenhuma') return { ok: true, saida: `o projeto ${vpn.apelido} não usa VPN`, truncado: false, duracaoMs: 0 }
   if (vpn.tipo === 'invalida') return { ok: false, saida: vpn.motivo, truncado: false, duracaoMs: 0 }
+  // Desligada à mão pelo Jean com a atividade viva (13/12): não sobe. Se ela está de pé mesmo assim, alguém a religou por fora da web
+  // (a web apaga a marca no `ligar`): a marca já não diz a verdade, sai, e a VPN volta a ser da atividade.
+  const aMao = desligadaAMao(vpn)
+  if (aMao) {
+    if (!(await vpnJaConectada(vpn))) return { ok: false, desligadaAMao: true, saida: textoDesligadaAMao(aMao), truncado: false, duracaoMs: agora() - inicio }
+    rmSync(marcaDesligadaAMao(vpn), { force: true })
+  }
   if (vpn.tipo === 'snx-rs') {
     const r = await rodarVpnSh('subir-atividade')
     const { saida, truncado } = truncarNoFim(`${r.stdout}${r.stderr}`.trim())
@@ -512,6 +576,65 @@ export async function fecharVpnsSemAtividade() {
     if (atividadeVivaNaVpn(vpn)) continue
     const r = await vpnDescer(p.pasta)
     feitos.push({ apelido: vpn.apelido, ok: r.ok, saida: r.saida })
+  }
+  return feitos
+}
+
+/**
+ * Deixa de pé a VPN da atividade de um projeto com `ligarNaAtividade`: nada se ela já está de pé com a marca da atividade; sobe (ou toma
+ * do botão, sem timer) se não. Desligada à mão pelo Jean, não sobe e diz por quê, sem ser erro: foi ele que quis assim.
+ * `ligou` = estava fora e subiu.
+ */
+async function manterVpnDaAtividade(pastaProjeto, vpn) {
+  const jaEstava = await vpnJaConectada(vpn)
+  if (jaEstava && existsSync(marcaDaAtividade(vpn))) return { ok: true, ligou: false, saida: 'a VPN da atividade já estava de pé' }
+  const aMao = desligadaAMao(vpn)
+  if (aMao && !jaEstava) return { ok: true, ligou: false, desligadaAMao: true, saida: textoDesligadaAMao(aMao) }
+  const r = await garantirVpnDaAtividade(pastaProjeto)
+  return { ok: r.ok, ligou: r.ok && !jaEstava, saida: r.saida }
+}
+
+/**
+ * A VPN que sobe quando a atividade ABRE (13/12, decisão do Jean, por projeto: `ligarNaAtividade` na tela Rede). A ponte chama a cada
+ * sessão de atividade que começa (`ligarVpnNaAbertura`, ponte/ponte-arquiteta.mjs): a PO e a Arquiteta já encontram o banco e os hosts
+ * do cliente, e não só depois da primeira ferramenta que precisa. Fica de pé até o fim da atividade, como a que sobe ao precisar
+ * (`vpnFimDaAtividade` e o vigia). Projeto sem a opção, sem VPN de atividade ou sem atividade viva: nada.
+ */
+export async function vpnNaAberturaDaAtividade(pastaProjeto) {
+  const nada = (saida) => ({ ok: true, ligou: false, saida })
+  const vpn = vpnDoProjeto(pastaProjeto)
+  if (!ehVpnDeAtividade(vpn)) return nada('sem VPN de atividade neste projeto')
+  if (!vpn.ligarNaAtividade) return nada('neste projeto a atividade liga a VPN só quando precisa')
+  if (!atividadeViva(vpn.apelido)) return nada('sem atividade viva')
+  return manterVpnDaAtividade(pastaProjeto, vpn)
+}
+
+/**
+ * O vigia de 5 min, depois de `fecharVpnsSemAtividade` (13/12, decisão do Jean: "se cair no meio, religa sozinha"): para cada projeto
+ * com `ligarNaAtividade` e atividade viva, religa a VPN que caiu (rede, servidor da VPN) e toma de volta a que o botão religou com
+ * timer. Uma vez por VPN (o perfil compartilhado é uma VPN só). Devolve só o que mudou ou falhou: a VPN que já estava de pé e a
+ * desligada à mão não viram linha a cada 5 min.
+ */
+export async function religarVpnsDeAtividade() {
+  const feitos = []
+  let lista = []
+  try {
+    lista = JSON.parse(readFileSync(PROJETOS_JSON, 'utf8'))
+  } catch {
+    return feitos
+  }
+  const vpnsVistas = new Set()
+  for (const p of Array.isArray(lista) ? lista : []) {
+    if (!p?.pasta || !p?.apelido) continue
+    const vpn = vpnDoProjeto(p.pasta)
+    if (!ehVpnDeAtividade(vpn) || !vpn.ligarNaAtividade) continue
+    const slug = atividadeViva(vpn.apelido)
+    if (!slug) continue
+    const chave = vpn.tipo === 'openvpn3' ? `openvpn3:${vpn.perfil}` : 'snx-rs'
+    if (vpnsVistas.has(chave)) continue
+    vpnsVistas.add(chave)
+    const r = await manterVpnDaAtividade(p.pasta, vpn)
+    if (r.ligou || !r.ok) feitos.push({ apelido: vpn.apelido, slug, ok: r.ok, ligou: r.ligou, saida: r.saida })
   }
   return feitos
 }

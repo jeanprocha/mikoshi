@@ -690,6 +690,22 @@ function main() {
 if (!process.env.MIKOSHI_VIGIA_SEM_MAIN) {
   main()
   await fecharVpnsOrfas()
+  await religarVpnsDasAtividades()
+}
+
+/**
+ * 13/12 (decisão do Jean): no projeto que liga a VPN quando a atividade abre (`ligarNaAtividade`, tela Rede), a VPN que caiu no meio
+ * da atividade volta neste tique. Roda depois do `fecharVpnsOrfas`, e os dois não se cruzam: um só derruba sem atividade viva, o outro
+ * só religa com ela. Desligada à mão pelo Jean, fica fora (ambiente.mjs, `desligadaAMao`). Falhar aqui nunca derruba o vigia.
+ */
+async function religarVpnsDasAtividades() {
+  try {
+    const { religarVpnsDeAtividade } = await import(new URL('./ambiente.mjs', import.meta.url).href)
+    if (typeof religarVpnsDeAtividade !== 'function') return
+    for (const f of await religarVpnsDeAtividade()) anotar({ vpn: f.apelido, atividade: f.slug, situacao: f.ok ? 'vpn-religada-pela-atividade' : 'vpn-nao-religou', saida: f.saida })
+  } catch (e) {
+    anotar({ situacao: 'vpn-religar-falhou', motivo: String(e?.message ?? e) })
+  }
 }
 
 /**

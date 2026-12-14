@@ -27,7 +27,22 @@ export const COMANDOS_DE_LEITURA: readonly string[] = ['openvpn3 sessions-list',
 export type EstadoDaVpn =
   | { tipo: 'nenhuma'; apelido: string }
   | { tipo: 'invalida'; apelido: string; motivo: string }
-  | { tipo: 'openvpn3' | 'snx-rs'; apelido: string; perfil?: string; estado: 'ligada' | 'desligada' | 'subindo' | 'desconhecido'; detalhe?: string; desde?: string; ate?: string; timer?: string; limiteNaoEncontrado?: boolean; semLimite?: boolean }
+  | {
+      tipo: 'openvpn3' | 'snx-rs'
+      apelido: string
+      perfil?: string
+      estado: 'ligada' | 'desligada' | 'subindo' | 'desconhecido'
+      detalhe?: string
+      desde?: string
+      ate?: string
+      timer?: string
+      limiteNaoEncontrado?: boolean
+      semLimite?: boolean
+      /** 13/12: o projeto liga a VPN quando a atividade abre (`ligarNaAtividade` na ficha). */
+      ligaNaAbertura?: boolean
+      /** 13/12: o Jean a desligou à mão com atividade viva; nada a religa sozinho até ele religar ou a atividade acabar. */
+      desligadaAMao?: { quando: string | null; atividades: string[] }
+    }
 
 /** O nome da unidade do desligamento automático que `vpn-openvpn3.sh` arma (a mesma conta do script). */
 export const unidadeDoOpenvpn3 = (perfil: string): string => `vpn-${perfil.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-limite`
@@ -54,7 +69,48 @@ export const marcaDaSnx = (): string => process.env.AMBIENTE_MARCA_SNX || '/run/
  */
 export const projetoPodeTerVpn = (pastaDosAcessos: string, apelido: string): boolean => existsSync(join(pastaDosAcessos, apelido, 'vpn', 'config.json')) || LEGADO_SNX.has(apelido)
 
+/** O caminho da marca "desligada à mão": o mesmo de `marcaDesligadaAMao` em ponte/ambiente.mjs e do `console-banco.ts` da web. */
+export const marcaDesligadaAMao = (home: string, tipo: 'openvpn3' | 'snx-rs', perfil?: string): string =>
+  join(home, '.cache', `mikoshi-vpn-${tipo === 'openvpn3' ? `openvpn3-${(perfil ?? '').toLowerCase().replace(/[^a-z0-9-]/g, '-')}` : 'snx-rs'}.desligada-a-mao.json`)
+
+const SLUG_VALIDO = /^[a-z0-9][a-z0-9._-]{0,200}$/i
+
+/** A marca de desligada à mão que ainda vale: só as atividades dela que seguem vivas (a mesma regra de ponte/ambiente.mjs). */
+function lerDesligadaAMao(home: string, tipo: 'openvpn3' | 'snx-rs', perfil?: string): { quando: string | null; atividades: string[] } | undefined {
+  try {
+    const m = JSON.parse(readFileSync(marcaDesligadaAMao(home, tipo, perfil), 'utf8')) as { quando?: unknown; atividades?: Array<{ slug?: unknown }> }
+    const vivas = (Array.isArray(m?.atividades) ? m.atividades : [])
+      .map((a) => a?.slug)
+      .filter((slug): slug is string => {
+        if (typeof slug !== 'string' || !SLUG_VALIDO.test(slug)) return false
+        try {
+          const a = JSON.parse(readFileSync(join(home, 'atividades', slug, 'atividade.json'), 'utf8')) as { estado?: string }
+          return !['registrada', 'concluida', 'cancelada'].includes(String(a?.estado))
+        } catch {
+          return false
+        }
+      })
+    return vivas.length ? { quando: typeof m.quando === 'string' ? m.quando : null, atividades: vivas } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function lerEstadoDaVpn(home: string, apelido: string, ler: LeitorDeComando): EstadoDaVpn {
+  const e = lerEstadoCru(home, apelido, ler)
+  if (e.tipo !== 'openvpn3' && e.tipo !== 'snx-rs') return e
+  // 13/12: a opção do projeto e a marca do Jean entram no estado — é por elas que a Arquiteta sabe se a VPN volta sozinha.
+  let ligaNaAbertura = false
+  try {
+    ligaNaAbertura = (JSON.parse(readFileSync(join(home, 'acessos', apelido, 'vpn', 'config.json'), 'utf8')) as { ligarNaAtividade?: unknown })?.ligarNaAtividade === true
+  } catch {
+    // sem ficha (a DKT de antes das fichas): a opção não existe
+  }
+  const aMao = e.estado === 'ligada' ? undefined : lerDesligadaAMao(home, e.tipo, e.perfil)
+  return { ...e, ...(ligaNaAbertura ? { ligaNaAbertura } : {}), ...(aMao ? { desligadaAMao: aMao } : {}) }
+}
+
+function lerEstadoCru(home: string, apelido: string, ler: LeitorDeComando): EstadoDaVpn {
   const arq = join(home, 'acessos', apelido, 'vpn', 'config.json')
   let tipo: string
   let perfil: string | undefined
@@ -149,13 +205,22 @@ export function textoDoEstadoDaVpn(e: EstadoDaVpn): string {
   if (e.tipo === 'nenhuma') return `VPN do projeto: o projeto ${e.apelido} não usa VPN.`
   if (e.tipo === 'invalida') return `VPN do projeto: ficha inválida — ${e.motivo}. ${aviso}`
   const nome = e.tipo === 'openvpn3' ? `openvpn3, perfil ${e.perfil}` : 'snx-rs'
-  if (e.estado === 'desconhecido') return `VPN do projeto (${nome}): não consegui ler o estado — ${e.detalhe ?? 'sem detalhe'}. Não afirme que está ligada nem desligada. ${aviso}`
-  if (e.estado === 'desligada') return `VPN do projeto (${nome}): DESLIGADA agora. As ferramentas de ambiente a sobem sozinhas quando precisam. ${aviso}`
+  // 13/12: o Jean desligou à mão, confirmando, com a atividade viva. É a única hora em que pedir a VPN a ele é o caminho certo.
+  if (e.desligadaAMao && e.estado !== 'ligada')
+    return (
+      `VPN do projeto (${nome}): DESLIGADA À MÃO pelo Jean${e.desligadaAMao.quando ? ` às ${hora(e.desligadaAMao.quando)}` : ''}, com a atividade ${e.desligadaAMao.atividades.join(', ')} viva. ` +
+      'Nada a religa sozinho até ele religar (botão VPN da web ou ligar_vpn) ou a atividade acabar: as ferramentas que precisam dela vão recusar. ' +
+      'Se o trabalho precisa da VPN, diga a ele para que precisa e espere ele religar; não tente contornar.'
+    )
+  // 13/12: no projeto com a opção, a VPN sobe quando a atividade abre e o vigia a religa se cair.
+  const naAbertura = e.ligaNaAbertura ? ' Neste projeto ela sobe quando a atividade abre e, se cair, o vigia de 5 min a religa.' : ''
+  if (e.estado === 'desconhecido') return `VPN do projeto (${nome}): não consegui ler o estado — ${e.detalhe ?? 'sem detalhe'}. Não afirme que está ligada nem desligada.${naAbertura} ${aviso}`
+  if (e.estado === 'desligada') return `VPN do projeto (${nome}): DESLIGADA agora. As ferramentas de ambiente a sobem sozinhas quando precisam.${naAbertura} ${aviso}`
   const desde = e.desde ? `, desde ${hora(e.desde)}` : ''
   // Na snx-rs a VPN da atividade ainda tem a rede de segurança de 12 h: "sem desligamento automático" seria falso para ela.
   const daAtividade = e.tipo === 'snx-rs' ? ', é a VPN da atividade: fica de pé até o fim dela' : ', sem desligamento automático (a VPN da atividade: cai no fim dela)'
   const ate = e.semLimite ? daAtividade : e.ate ? `, o desligamento automático dispara às ${hora(e.ate)}${e.timer ? ` (timer ${e.timer})` : ''}` : e.limiteNaoEncontrado ? ', limite de tempo: não encontrei timer de desligamento' : ''
-  return `VPN do projeto (${nome}): ${e.estado === 'ligada' ? 'LIGADA' : `SUBINDO (${e.detalhe ?? 'sem detalhe'})`}${desde}${ate}. Uma consulta ao ambiente a deixa como está. ${aviso}`
+  return `VPN do projeto (${nome}): ${e.estado === 'ligada' ? 'LIGADA' : `SUBINDO (${e.detalhe ?? 'sem detalhe'})`}${desde}${ate}. Uma consulta ao ambiente a deixa como está.${naAbertura} ${aviso}`
 }
 
 /** O leitor de verdade: roda o comando de leitura, com tempo curto, e devolve a saída (ou `null`). */

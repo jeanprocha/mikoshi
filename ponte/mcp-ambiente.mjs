@@ -140,7 +140,12 @@ function retratoDaVpn(projeto, v) {
         : 'ligada por fora do botão (uma atividade em curso ou o terminal): a plataforma não a derruba por inatividade',
     caiEm: v.caiEm,
     erro: v.erro,
-    desligadaPorInatividadeEm: v.desligadaPorInatividadeEm
+    desligadaPorInatividadeEm: v.desligadaPorInatividadeEm,
+    // 13/12: a opção do projeto e o desligar à mão com atividade viva (a web devolve os dois no estado).
+    ligaQuandoAAtividadeAbre: v.ligaNaAbertura === true ? true : undefined,
+    desligadaAMao: v.desligadaAMao
+      ? `o Jean a desligou à mão${v.desligadaAMao.quando ? ` (${v.desligadaAMao.quando})` : ''} com atividade viva (${(v.desligadaAMao.atividades ?? []).join(', ')}): nada a religa sozinho até ele religar ou a atividade acabar`
+      : undefined
   })
 }
 
@@ -328,7 +333,7 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
       title: 'Desligar VPN',
       grava: true,
       description:
-        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta confere isso e recusa quando há, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
+        'DESLIGA a VPN de um projeto na VPS (seja de quem for), com o ok do Jean no cartão de permissão. Só chame quando ele pedir. A VPN é do perfil: uma atividade em curso neste projeto, ou em outro do mesmo perfil, perde o acesso ao banco e aos hosts no meio do trabalho. A ferramenta confere isso e recusa quando há, a não ser com `mesmoComAtividadeViva: true`, que você só manda se o Jean disse que é para derrubar assim mesmo. Derrubada assim, a plataforma não a religa sozinha até ele religar (ligar_vpn ou o botão) ou a atividade acabar. `porque` diz em 1 a 3 frases por que desligar: é o que ele lê no cartão.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -372,9 +377,11 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           throw new Error(
             `Há atividade correndo que usa esta VPN (${presas.map((a) => `${a.projeto}: ${a.atividade}, ${a.estado}`).join('; ')}): desligar agora tira dela o banco e os hosts. Nada foi feito. Diga isso ao Jean; se ele quiser derrubar assim mesmo, chame de novo com mesmoComAtividadeViva: true.`
           )
+        // 13/12: a web também confere (é ela que grava a marca "desligada à mão", que impede a plataforma de religar até o Jean
+        // religar ou a atividade acabar); a confirmação dele vai junto, senão ela recusa o que esta ferramenta já confirmou.
         const r = await chamarAWeb(
           `/api/projetos/${projeto}/vpn/desligar`,
-          {},
+          { mesmoComAtividadeViva: mesmoComAtividadeViva === true },
           {
             oQue: 'desligar a VPN',
             comoConferir: 'veja com estado_da_vpn se ela caiu'
@@ -1061,6 +1068,9 @@ export function ferramentasDoAmbiente({ casa, fetchFn, chaveDaConversa }) {
           rede: soOQueTem({
             vpn: c.rede?.tipo ?? 'nenhuma',
             perfil: c.rede?.perfil,
+            // 13/12: a VPN sobe quando a atividade abre e fica até o fim dela (a opção da tela Rede, por projeto).
+            ligaQuandoAAtividadeAbre:
+              c.rede?.tipo && c.rede.tipo !== 'nenhuma' ? c.rede.ligarNaAtividade === true : undefined,
             enderecosDoTeste: Array.isArray(c.rede?.alvos) ? c.rede.alvos.length : undefined
           }),
           integracoes: soOQueTem({

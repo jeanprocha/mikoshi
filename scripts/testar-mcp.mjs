@@ -2796,9 +2796,10 @@ function conversar(arquivo, linhas, ambiente = {}) {
     n0 = desde()
     const desligou = await gravar('desligar_vpn', { ...DESLIGAR, mesmoComAtividadeViva: true })
     ok(
-      'desligar_vpn com o ok explícito do Jean: desliga e diz quais atividades ficaram sem a VPN',
+      'desligar_vpn com o ok explícito do Jean: desliga, leva a confirmação à web (13/12) e diz quais atividades ficaram sem a VPN',
       !desligou.erro &&
         feitas(n0).at(-1) === 'POST /api/projetos/rein/vpn/desligar' &&
+        JSON.parse(web.chamadas.at(-1).init.body).mesmoComAtividadeViva === true &&
         desligou.dados.ligada === false &&
         j(desligou.dados.atividadesQueFicaramSemAVpn) ===
           j([`rein: ${VIVA}`, 'outro: outro-2026-12-05-atividade-de-fora']),
@@ -3958,7 +3959,8 @@ function conversar(arquivo, linhas, ambiente = {}) {
         rede: {
           tipo: 'openvpn3',
           perfil: 'ReinVPN',
-          alvos: ['192.168.2.89:22', '192.168.2.90:3306']
+          alvos: ['192.168.2.89:22', '192.168.2.90:3306'],
+          ligarNaAtividade: true
         },
         onboarding: {
           aplica: false,
@@ -4113,7 +4115,7 @@ function conversar(arquivo, linhas, ambiente = {}) {
       )
       ok(
         'configuracao_do_projeto: a rede sem os endereços, as integrações sem o usuário, o Azure com os itens e a última sincronização',
-        j(d.rede) === j({ vpn: 'openvpn3', perfil: 'ReinVPN', enderecosDoTeste: 2 }) &&
+        j(d.rede) === j({ vpn: 'openvpn3', perfil: 'ReinVPN', ligaQuandoAAtividadeAbre: true, enderecosDoTeste: 2 }) &&
           j(d.integracoes) ===
             j({
               vercel: { conectado: false, nivel: 'nenhum' },
