@@ -522,18 +522,18 @@ try {
       `
     )
 
-    // mariadb: argv = [--defaults-extra-file=<cnf>, -B, -e, <script>, <base>]. Registra no FAKE_LOG o
+    // mariadb: argv = [--defaults-file=<cnf>, -B, -e, <script>, <base>] (o `--defaults-file` PRIMEIRO: substitui o ~/.my.cnf do usuário). Registra no FAKE_LOG o
     // que recebeu (sem a senha), prova que a senha só está no arquivo de opções e responde em TSV, como o `-B`.
     const caminhoMariadb = criarDuble(
       'mariadb',
       `
       import { appendFileSync, readFileSync } from 'node:fs'
       const args = process.argv.slice(2)
-      const cnf = (args.find((a) => a.startsWith('--defaults-extra-file=')) || '').slice('--defaults-extra-file='.length)
+      const cnf = (args.find((a) => a.startsWith('--defaults-file=')) || '').slice('--defaults-file='.length)
       const opcoes = cnf ? readFileSync(cnf, 'utf8') : ''
       const senhaNoArgv = args.some((a) => a.includes('S3nh4-Fake'))
       const script = args[args.indexOf('-e') + 1] || ''
-      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'mariadb base=' + args[args.length - 1] + ' senhaNoCnf=' + opcoes.includes('S3nh4-Fake') + ' senhaNoArgv=' + senhaNoArgv + ' script=' + script + '\\n')
+      if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, 'mariadb base=' + args[args.length - 1] + ' senhaNoCnf=' + opcoes.includes('S3nh4-Fake') + ' senhaNoArgv=' + senhaNoArgv + ' defaultsFilePrimeiro=' + args[0].startsWith('--defaults-file=') + ' mysqlHome=' + (process.env.MYSQL_HOME ? 'fixado' : 'solto') + ' script=' + script + '\\n')
       if (script.includes('FAKEMARIADB_FALHA')) { process.stderr.write("ERROR 1045 (28000): Access denied, eco da senha S3nh4-Fake'x\\n"); process.exit(1) }
       process.stdout.write('tipos_os\\tnome\\tvazio\\n4\\tcom\\\\ttab\\tNULL\\n'); process.exit(0)
       `
@@ -1287,6 +1287,11 @@ try {
         conferir(
           'sql() pela ficha: a senha vai no arquivo de opções, nunca no argv',
           chamada.includes('senhaNoCnf=true') && chamada.includes('senhaNoArgv=false'),
+          chamada
+        )
+        conferir(
+          'sql() pela ficha: o cliente não lê configuração do usuário (--defaults-file primeiro, MYSQL_HOME fixado)',
+          chamada.includes('defaultsFilePrimeiro=true') && chamada.includes('mysqlHome=fixado'),
           chamada
         )
         conferir(

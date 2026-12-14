@@ -511,6 +511,8 @@ function pastaDeTarefasDoClaude() {
 function ctxDoEnvelope(input) {
   return {
     raiz: raizEnvelope,
+    // A pasta em que a sessão realmente roda: o piso do cofre resolve o caminho relativo contra ela (`cat acessos/x` com a sessão no home é o cofre).
+    pastaDaSessao: process.cwd(),
     somenteLeitura,
     ...(papel ? { papel } : {}),
     // O observador da PO resolve caminho relativo contra a pasta do projeto (`leitura-da-po.ts`); os outros papéis não olham este campo sem as regras de repositório.
@@ -580,7 +582,10 @@ function hookDoEnvelope() {
     // sempre passa por lá. Aplicada aqui, ela usava a régua do `risco.ts`
     // (bem mais estreita que "leitura") e negou `git log`, `grep` e
     // `git worktree list` ao revisor (sub-atividade do ctrle2, 2026-09-13).
-    const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), somenteLeitura: false })
+    // `entrada.cwd`: a pasta em que o shell da sessão ESTÁ agora. Um `cd Core` fica de um comando para o outro (o Claude Code só volta
+    // para a pasta da sessão quando o `cd` sai dela), e o piso do cofre resolve o caminho relativo contra a pasta de verdade.
+    const pastaAgora = typeof entrada.cwd === 'string' && entrada.cwd.startsWith('/') ? entrada.cwd : process.cwd()
+    const decisao = decidirLocalmente(toolName, input, { ...ctxDoEnvelope(input), pastaDaSessao: pastaAgora, somenteLeitura: false })
     if (decisao.acao !== 'estacionar') return {}
     enviar({ event: 'permissao-decidida', toolName, acao: 'estacionar', motivo: decisao.motivo, tipo: decisao.tipo, via: 'hook', guardados: 0, ...registroDaRecusa(input, 'estacionar') })
     return {

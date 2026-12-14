@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-14 02:30
+O envelope agora julga o caminho resolvido: toda forma de chegar a `~/acessos` é recusada (`./`, `..`, coringa, `cd` antes, atalho, busca ou cópia a partir de `/home/jean`). Gravar em `~/.my.cnf`, `~/.pgpass` e parecidos também. Cliente de banco no shell (`mariadb`, `mysql`, `psql`) só em `127.0.0.1` ou `localhost` e sem `--defaults-file`: banco de ambiente é pela `consultar_ambiente`.
+
 ## 2026-12-13 23:52
 Tela da QA: o roteiro gravado na ficha vai até 30 passos (era 12). `ler` aceita `oculto: true` para campo hidden. O passo que falha lista também links e itens clicáveis com o seletor (`css=…`) e diz quando o campo é somente leitura. O `escolher` que erra o rótulo e recebe a lista de opções não gasta o teto de falhas.
 

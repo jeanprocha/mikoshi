@@ -51,6 +51,21 @@ import { ehComandoDeTeste } from './comandosDeTeste'
 import { ehDocumentacao } from './agentes/documentacao'
 // G.29 melhorias por agente, bloco 4 (item 16): o que o observador da PO pode ler (a MESMA régua que `observar_projeto` usa antes de abrir a sessão).
 import { avaliarLeituraDaPO } from './agentes/leitura-da-po'
+// Dez/2026: o piso do cofre e dos arquivos de cliente de banco olha o caminho RESOLVIDO, não só o texto (ver cofre.ts).
+import {
+  codigoInlineQueMontaOCofre,
+  COFRE_NO_TEXTO,
+  CASA_E_VARIAVEL_NO_TEXTO,
+  CONFIG_DE_CLIENTE_NO_TEXTO,
+  ehAncestralDoCofre,
+  ehConfigDeClienteDeBanco,
+  homeDe,
+  resolverCaminho,
+  segmentoCasa,
+  soCoringa,
+  tocaCofre,
+  visaoNormalizada
+} from './cofre'
 
 /**
  * 14/11 (ponto 5 da avaliação da semana, E1): o TIPO da recusa. Dos 58 bloqueios do dev na semana, em 25 ele parou sem tentar mais
@@ -216,6 +231,9 @@ function pulaHookPorVariavel(seg: Segmento): boolean {
  * Ordem importa só para a QUALIDADE do motivo — `sudo systemctl restart ssh`
  * casa com "sistema" e com "outra máquina"; queremos o primeiro.
  */
+/** O motivo do piso do cofre — o mesmo para a regra de texto e para a que olha o caminho resolvido. */
+const MOTIVO_DO_COFRE = 'toca o cofre de acessos (tokens de conta) — piso permanente'
+
 const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boolean; quando?: (seg: Segmento) => boolean }> = [
   // Pular o hook de qualidade (2026-10-22): no travamento da 1.0b da REIN, a Arquiteta pôs "--no-verify" como
   // opção RECOMENDADA. O hook é a trava do projeto; quando ele falha por ambiente, o conserto é o ambiente.
@@ -291,8 +309,8 @@ const PISO: Array<{ re: RegExp; motivo: string; escopo?: Escopo; metadados?: boo
   // as formas explícitas acima já cobrem como qualquer comando de verdade
   // (inclusive um `cd ~/acessos && cat *`) referencia a pasta.
   {
-    re: /(?:~|\$HOME|\/home\/[^\s"'/\\]+)[\\/]acessos(?=[\\/]|["'\s;|&)]|$)/i,
-    motivo: 'toca o cofre de acessos (tokens de conta) — piso permanente'
+    re: COFRE_NO_TEXTO,
+    motivo: MOTIVO_DO_COFRE
   },
   // `/proc/<pid>/environ` (e `/proc/self/environ`, `/proc/*/environ`): o
   // ambiente de QUALQUER processo em execução, inclusive um servidor MCP
@@ -482,6 +500,63 @@ function conectaBancoForaDaMaquina(linhaDoSegmento: string): boolean {
   if (!m) return false
   const valor = m[1].replace(/^["']|["']$/g, '')
   return !HOST_DESTA_MAQUINA.test(valor)
+}
+
+/**
+ * Dez/2026 (revisão de ataque): a regra acima só via `mysql`/`psql`/`sqlcmd` com `-h <host>` separado por espaço. Passavam o cliente
+ * `mariadb` (o MESMO que a ponte usa), o host colado (`-h10.0.0.5`), a URL (`psql postgresql://…`, `host=…`) e, o pior, o endereço
+ * vindo de FORA da linha de comando: `--defaults-file=x.cnf`, `--login-path`, `MYSQL_HOME=…`, `MYSQL_HOST=…`, `PGHOST=…`,
+ * `PGSERVICE=…`. Nesses o servidor nem aparece no comando, então não há como dizer "é desta máquina": estaciona. Banco local
+ * continua livre com o endereço por extenso (`-h 127.0.0.1`, `-h localhost`) ou pelo soquete (sem `-h`); `docker exec <c> mariadb …`
+ * é um trecho do `docker`, não do cliente.
+ */
+const CLIENTE_DE_BANCO = /^(?:mysql|mariadb|mysqldump|mariadb-dump|mysqladmin|mariadb-admin|mysqlsh|mycli|psql|pg_dump|pg_dumpall|pg_restore|pgcli|sqlcmd|bcp|mssql-cli|tsql)$/i
+const CONFIGURACAO_POR_FORA = /^--(?:defaults-file|defaults-extra-file|defaults-group-suffix|login-path|service)(?:=|$)/i
+const EMBRULHA_O_CLIENTE = /^(?:env|nohup|timeout|nice|ionice|stdbuf|xargs|time|watch|command|builtin|exec)$/
+/** A URL de conexão some dos trechos (o `semUrl` a tira antes do tokenizador): é procurada no texto. Só o que não é desta máquina. */
+const URL_DE_BANCO = /(?:^|[\s;&|(])(?:psql|pg_dump|pg_dumpall|pg_restore|pgcli|mysqlsh|mycli|mysql|mariadb)\b[^|;&\n]*?\b(?:postgres(?:ql)?|mysqlx?|mariadb):\/\/([^\s'"`]*)/gi
+function urlDeBancoDeFora(texto: string): boolean {
+  for (const m of texto.matchAll(URL_DE_BANCO)) {
+    const host = m[1]!
+      .replace(/^[^@/]*@/, '')
+      .replace(/[/?].*$/, '')
+      .replace(/:\d+$/, '')
+      .replace(/^\[|\]$/g, '')
+    if (host && !HOST_DESTA_MAQUINA.test(host)) return true
+  }
+  return false
+}
+const AMBIENTE_DO_CLIENTE = /^(?:MYSQL_HOME|MYSQL_HOST|MYSQL_TEST_LOGIN_FILE|MARIADB_HOST|PGHOST|PGHOSTADDR|PGSERVICE|PGSERVICEFILE|PGPASSFILE|PGSYSCONFDIR|SQLCMDSERVER)=/i
+
+function clienteDeBancoPorFora(seg: Segmento): boolean {
+  const semPasta = (n: string): string => n.replace(/^.*[\\/]/, '')
+  let nome = semPasta(seg.nome)
+  let args = seg.argumentos
+  if (!CLIENTE_DE_BANCO.test(nome)) {
+    // `timeout 30 mysql -h …`, `env X=1 mysql …`, `xargs -I{} mysql …`: o desembrulho do tokenizador joga fora as bandeiras do comando de
+    // dentro (o `-h` some), então o cliente embrulhado é procurado aqui: o primeiro argumento que não é bandeira, número nem atribuição.
+    if (!EMBRULHA_O_CLIENTE.test(nome)) return false
+    const k = args.findIndex((a) => !/^-|^\d+(?:\.\d+)?[smhd]?$|^[A-Za-z_]\w*=/.test(a))
+    if (k < 0 || !CLIENTE_DE_BANCO.test(semPasta(args[k]!))) return false
+    nome = semPasta(args[k]!)
+    args = args.slice(k + 1)
+  }
+  if (seg.atribuicoes.some((a) => AMBIENTE_DO_CLIENTE.test(a))) return true
+  // No sqlcmd e parentes o servidor é `-S` (e `-h` é o cabeçalho da saída); no mysql/mariadb/psql o servidor é `-h` (e `-S` é o soquete local).
+  const daMicrosoft = /^(?:sqlcmd|bcp|mssql-cli|tsql)$/i.test(nome)
+  const hosts: string[] = []
+  for (const [k, a] of args.entries()) {
+    if (CONFIGURACAO_POR_FORA.test(a)) return true
+    for (const m of a.matchAll(/(?:^|\s)host(?:addr)?=(\S+)/gi)) hosts.push(m[1]!)
+    const longo = /^--(?:host|server)(?:=(.*))?$/i.exec(a)
+    if (longo) hosts.push(longo[1] ?? args[k + 1] ?? '')
+    const curto = (daMicrosoft ? /^-S(.*)$/ : /^-h(.*)$/).exec(a)
+    if (curto) hosts.push(curto[1] || (args[k + 1] ?? ''))
+  }
+  return hosts.some((h) => {
+    const limpo = h.replace(/^["']|["']$/g, '').replace(/^tcp:/i, '').replace(/[,:]\d+$/, '')
+    return limpo !== '' && !HOST_DESTA_MAQUINA.test(limpo)
+  })
 }
 
 /**
@@ -783,6 +858,12 @@ export function decidir(
      * projeto de uma pasta só, como sempre.
      */
     cwd?: string
+    /**
+     * Dez/2026: a pasta em que a sessão REALMENTE roda (`process.cwd()` do hook). Só o piso do cofre e dos arquivos de cliente de banco
+     * olha este campo: com ele, `cat acessos/x` numa sessão cuja pasta é o home é o cofre, e numa pasta de projeto não é. É um campo
+     * à parte de `cwd` de propósito: `cwd` liga outras regras (repositórios, `..`) que não podem mudar por causa desta.
+     */
+    pastaDaSessao?: string
     raizesSomenteLeitura?: string[]
     protegidos?: { absoluto: string; relativo: string }[]
     multiRepo?: boolean
@@ -874,8 +955,16 @@ export function decidir(
   const regraPlataforma = ctx.plataformaPorCartao ? null : avaliarPlataformaProtegida(ferramenta, entrada, ctx, raiz, candidatos, segmentos)
   if (regraPlataforma) return estacionar(recusaDePiso(regraPlataforma))
 
-  if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha))) {
-    return estacionar(recusaDePiso('conecta num banco fora desta máquina — ambiente compartilhado é só pela consultar_ambiente'))
+  // Dez/2026: o cofre e os arquivos de cliente de banco pelo caminho RESOLVIDO (`./`, `//`, `..`, glob, aspas, `cd` anterior, link).
+  const regraDoCaminho = avaliarCaminhosSensiveis(ferramenta, entrada, ctx, raiz, segmentos, tudo)
+  if (regraDoCaminho) return estacionar(recusaDePiso(regraDoCaminho))
+
+  if (segmentos.some((seg) => conectaBancoForaDaMaquina(seg.linha) || clienteDeBancoPorFora(seg)) || (ferramenta === 'Bash' && urlDeBancoDeFora(tudo))) {
+    return estacionar(
+      recusaDePiso(
+        'conecta num banco fora desta máquina, ou aponta o cliente para um arquivo ou variável de configuração que esconde o servidor — ambiente compartilhado é só pela consultar_ambiente; banco local vai com o endereço por extenso (-h 127.0.0.1)'
+      )
+    )
   }
 
   if (segmentos.some((seg) => psExpoeAmbiente(seg))) {
@@ -1043,6 +1132,195 @@ export function decidir(
     return { acao: 'liberar-com-copia', caminhos: risco.caminhos }
   }
   return { acao: 'liberar' }
+}
+
+/**
+ * O piso do cofre e dos arquivos de cliente de banco, pelo caminho RESOLVIDO (revisão de ataque, dez/2026).
+ *
+ * A regex de texto de `PISO` só vê a forma escrita por extenso (`~/acessos`). Aqui o caminho é resolvido como o shell o faria:
+ *  - ferramentas de arquivo (`Read`, `Write`, `Edit`, `Glob`, `Grep`…): o caminho é normalizado (`.`, `..`, `//`, `~`, `$HOME`,
+ *    relativo contra a pasta da sessão) e julgado; em `Glob`/`Grep` o padrão e a pasta de busca contam, e buscar a partir da casa
+ *    (que CONTÉM o cofre) é recusado;
+ *  - `Bash`: cada operando e cada alvo de redirecionamento é resolvido contra a pasta em que o trecho roda, seguindo `cd`/`pushd`
+ *    (`cd ~ && cd acessos/rein && cat x`); aspas e barras já vêm tiradas pelo tokenizador; `acesso*`, `acess?s`, `{acessos,x}` casam
+ *    o cofre; criar link (`ln`, `cp -s/-l`) cujo alvo resolve para o cofre é tocá-lo; e os comandos que varrem uma pasta inteira
+ *    (`grep -r`, `rg`, `find -exec`, `cp -r`, `rm -r`…) dados à casa levam o cofre junto;
+ *  - pasta desconhecida (depois de `cd $X`, `cd $(…)`, `cd -`): o caminho relativo que COMEÇA por `acessos/` é recusado — adivinhar
+ *    "não é o cofre" seria o furo. `src/acessos/`, `docs/acessos.md` e `grep -r acessos src/` não começam assim e seguem livres.
+ * O que ninguém resolve sem rodar o shell (variável de ambiente, `$(…)`, caminho montado por concatenação em `node -e`) fica de fora;
+ * para o código inline há só a pista de `codigoInlineQueMontaOCofre`.
+ *
+ * Arquivos de cliente de banco (`~/.my.cnf`, `~/.mylogin.cnf`, `~/.psqlrc`, `~/.pgpass`, `~/.config/mysql*`): o cliente os lê sozinho,
+ * então quem os ESCREVE manda no que roda com a senha. Gravar, mover, apagar ou linkar é piso; LER continua livre.
+ */
+const MOTIVO_DO_CLIENTE_DE_BANCO =
+  'mexe num arquivo de configuração de cliente de banco (~/.my.cnf, ~/.mylogin.cnf, ~/.psqlrc, ~/.pgpass, ~/.config/mysql*): o cliente o lê sozinho e quem o escreve passa a mandar no que roda com a senha — piso permanente'
+const INTERPRETADORES = new Set(['node', 'nodejs', 'deno', 'bun', 'python', 'python2', 'python3', 'perl', 'php', 'ruby', 'lua', 'bash', 'sh', 'zsh', 'dash', 'ksh', 'rscript'])
+const ARQUIVO_DE_CLIENTE = /^\.(?:my\.cnf|mylogin\.cnf|psqlrc|pgpass|pg_service\.conf)$/
+
+function avaliarCaminhosSensiveis(
+  ferramenta: string,
+  entrada: Record<string, unknown>,
+  ctx: { cwd?: string; pastaDaSessao?: string },
+  raiz: string,
+  segmentos: Segmento[],
+  tudo: string
+): string | null {
+  const home = homeDe(raiz)
+  // 1) o mesmo piso de texto, agora sobre a visão normalizada (aspas vazias, `//`, `/./`, `x/../`, `${HOME}`).
+  const visao = visaoNormalizada(tudo)
+  if (COFRE_NO_TEXTO.test(visao) || CASA_E_VARIAVEL_NO_TEXTO.test(visao)) return MOTIVO_DO_COFRE
+  const base0 = ctx.pastaDaSessao ?? ctx.cwd
+  const cwd0 = base0 ? normalizar(base0) : undefined
+
+  /** Julga um caminho (qualquer forma) que fica sendo tocado. `escreve`: o toque muda o arquivo (vale para o cliente de banco). */
+  const julgar = (bruto: string, cwd: string | undefined, escreve: boolean, ehCd: boolean, varreTudo: boolean): string | null => {
+    const r = resolverCaminho(bruto, cwd, home)
+    if (r.tipo === 'abs') {
+      if (tocaCofre(r.caminho)) return MOTIVO_DO_COFRE
+      if (varreTudo && ehAncestralDoCofre(r.caminho)) return MOTIVO_DO_COFRE
+      if (escreve && ehConfigDeClienteDeBanco(r.caminho)) return MOTIVO_DO_CLIENTE_DE_BANCO
+      return null
+    }
+    const partes = r.caminho.split('/')
+    if (r.tipo === 'var') {
+      return partes.length > 1 && segmentoCasa(partes[1]!, 'acessos') && !soCoringa(partes[1]!) ? MOTIVO_DO_COFRE : null
+    }
+    // relativo, de onde não se sabe: só o que COMEÇA por `acessos` (ou por um glob que o casa), com algo depois — ou o próprio `cd acessos`.
+    const primeiro = partes[0] ?? ''
+    if (primeiro && !soCoringa(primeiro) && segmentoCasa(primeiro, 'acessos') && (partes.length > 1 || ehCd)) return MOTIVO_DO_COFRE
+    if (escreve && partes.length === 1 && ARQUIVO_DE_CLIENTE.test(primeiro)) return MOTIVO_DO_CLIENTE_DE_BANCO
+    return null
+  }
+
+  if (ferramenta !== 'Bash') {
+    const escreve = FERRAMENTAS_QUE_ESCREVEM.has(ferramenta)
+    const busca = ferramenta === 'Glob' || ferramenta === 'Grep'
+    const campo = (c: string): string | undefined => (typeof entrada[c] === 'string' && (entrada[c] as string).trim() ? (entrada[c] as string).trim() : undefined)
+    const pasta = campo('path') ?? (busca ? cwd0 : undefined)
+    const valores = ['file_path', 'notebook_path', 'path', 'filePath'].map(campo).filter((v): v is string => !!v)
+    if (busca) {
+      // Glob: `pattern` é o caminho (com coringa); Grep: `glob` filtra arquivos, e `pattern` é regex (não é caminho).
+      const filtro = ferramenta === 'Glob' ? campo('pattern') : campo('glob')
+      if (filtro) valores.push(/^(?:\/|~|\$)/.test(filtro) || !pasta ? filtro : `${pasta}/${filtro}`)
+      if (ferramenta === 'Grep' && pasta) {
+        const r = resolverCaminho(pasta, cwd0, home)
+        if (r.tipo === 'abs' && ehAncestralDoCofre(r.caminho)) return MOTIVO_DO_COFRE
+      }
+    }
+    for (const v of valores) {
+      const m = julgar(v, cwd0, escreve, false, false)
+      if (m) return m
+    }
+    return null
+  }
+
+  // Bash. A pasta de cada trecho segue os `cd`, escopo a escopo; depois de um `cd` que não dá para resolver ela é desconhecida.
+  const { antes } = estadosPorEscopo(segmentos, { cwd: cwd0 }, (estado, seg) => passoDoCd(estado, seg, raiz))
+  for (const [k, seg] of segmentos.entries()) {
+    const nome = seg.nome.replace(/^.*[\\/]/, '').toLowerCase()
+    const cwd = antes[k]!.cwd
+    const ehCd = nome === 'cd' || nome === 'pushd'
+    const livre = !seg.nome || classificar('Bash', { command: seg.linhaComAspas ?? seg.linha }).classe === 'livre'
+    const posicionais = seg.argumentos.filter((a) => !a.startsWith('-') && !/^[A-Za-z_]\w*=/.test(a))
+    const comDestinoNomeado = seg.argumentos.some((a) => /^(?:-t|-T|--target-directory\b|--no-target-directory\b)/.test(a))
+    const varredura = varreAPastaInteira(seg, nome)
+
+    // `cp origem… destino` só escreve o destino (a origem é lida); o resto que não é leitura escreve em todo operando.
+    const escritos = livre
+      ? new Set<string>()
+      : nome === 'cp' && !comDestinoNomeado && posicionais.length
+        ? new Set([posicionais[posicionais.length - 1]!])
+        : null
+    const operandos = new Set<string>()
+    for (const o of caminhosDoSegmento(seg)) {
+      operandos.add(o)
+      if (o.includes(':')) for (const parte of o.split(':')) if (parte) operandos.add(parte)
+    }
+    const ultimo = posicionais[posicionais.length - 1]
+    for (const o of operandos) {
+      const escreve = escritos ? escritos.has(o) : !livre
+      const varre = varredura === 'todos' || (varredura === 'origens' && o !== ultimo)
+      const m = julgar(o, cwd, escreve, ehCd, varre)
+      if (m) return m
+    }
+    for (const redir of seg.redirecionamentos) {
+      if (redir.especie === 'descritor' || !redir.alvo) continue
+      const m = julgar(redir.alvo, cwd, redir.especie === 'escrita', false, false)
+      if (m) return m
+    }
+    // Varredura sem operando de caminho (`rg token`, `find -exec …`, sem pasta): ela parte da pasta em que o trecho roda.
+    // Só quem PROCURA: num `rm -r x` ou `chmod -R x` o único operando é o caminho, não o padrão da busca.
+    const procura = nome === 'find' || /grep$/.test(nome) || ['rg', 'ag', 'ack', 'ug'].includes(nome)
+    if (procura && varredura === 'todos' && cwd && ehAncestralDoCofre(cwd) && posicionais.length <= (nome === 'find' ? 0 : 1)) return MOTIVO_DO_COFRE
+
+    // Criar link cujo alvo resolve para o cofre: o alvo relativo de um link simbólico parte da pasta do LINK, não da do shell.
+    const linkaCom = nome === 'ln' || (nome === 'cp' && seg.argumentos.some((a) => /^-[a-zA-Z]*[sl]|^--(?:symbolic-link|link)$/.test(a)))
+    if (linkaCom && posicionais.length >= 2) {
+      const link = resolverCaminho(posicionais[posicionais.length - 1]!, cwd, home)
+      if (link.tipo === 'abs') {
+        const dir = link.caminho.replace(/\/[^/]*$/, '') || '/'
+        for (const alvo of posicionais.slice(0, -1)) {
+          if (/^(?:\/|~|\$)/.test(alvo)) continue
+          const r = resolverCaminho(`${dir}/${alvo}`, undefined, home)
+          if (r.tipo === 'abs' && (tocaCofre(r.caminho) || contemOCofre(r.caminho))) return MOTIVO_DO_COFRE
+        }
+      }
+    }
+    // Atalho para a casa inteira (ou para `/home`, `/`): por ele o cofre vira `atalho/acessos/…`, que nenhuma regra de caminho reconhece
+    // depois. Vale com um alvo só também (`ln -s ~`, que cria o link na pasta do trecho).
+    if (linkaCom) {
+      const alvos = posicionais.length >= 2 ? posicionais.slice(0, -1) : posicionais
+      for (const alvo of alvos) {
+        const r = resolverCaminho(alvo, cwd, home)
+        if (r.tipo === 'abs' && contemOCofre(r.caminho)) return MOTIVO_DO_COFRE
+      }
+    }
+    // `-C <pasta>`, `--chdir`, `--directory` (`env -C`, `git -C`, `make -C`, `tar -C`): o programa roda A PARTIR dali, e o relativo
+    // que vem depois (`env -C ~ cat acessos/x`) não é resolvido por ninguém. Só a casa e o cofre contam; `git -C <projeto>` segue livre.
+    for (const [j, a] of seg.argumentos.entries()) {
+      const colado = /^(?:--(?:chdir|directory|cd|cwd)=|-C(?=.))(.+)$/.exec(a)
+      const pasta = colado ? colado[1]! : /^(?:-C|--chdir|--directory|--cd|--cwd)$/.test(a) ? seg.argumentos[j + 1] : undefined
+      if (!pasta || /^\d+$/.test(pasta)) continue
+      const r = resolverCaminho(pasta, cwd, home)
+      if (r.tipo === 'abs' && (tocaCofre(r.caminho) || contemOCofre(r.caminho))) return MOTIVO_DO_COFRE
+    }
+
+    // Programa de `sed`/`awk`/`perl -e`/`python -c` que escreve no arquivo de cliente de banco: o texto dele não é operando.
+    if (!livre && nome !== 'cp' && CONFIG_DE_CLIENTE_NO_TEXTO.test(visaoNormalizada(seg.linha))) return MOTIVO_DO_CLIENTE_DE_BANCO
+  }
+
+  // Código inline de interpretador (`node -e`, `python -c`, heredoc): o caminho costuma ser montado por concatenação; só há a pista.
+  if (segmentos.some((seg) => INTERPRETADORES.has(seg.nome.replace(/^.*[\\/]/, '').toLowerCase())) && codigoInlineQueMontaOCofre(tudo)) {
+    return MOTIVO_DO_COFRE
+  }
+  return null
+}
+
+/** A pasta CONTÉM o cofre: a casa, `/home` ou a raiz. Um atalho ou um `-C` para ela dá no cofre por um caminho que ninguém reconhece depois. */
+function contemOCofre(abs: string): boolean {
+  return ehAncestralDoCofre(abs) || abs === '/home' || abs === '/'
+}
+
+/**
+ * O trecho varre uma pasta inteira (e portanto leva o que há dentro dela, o cofre se ela for a casa)? `'todos'`: todo operando conta;
+ * `'origens'`: o último operando é só o destino (`cp -r a b`, `mv a b`, `rsync a b`). Só o que lê o CONTEÚDO ou muda tudo conta:
+ * `ls -R`, `du` e `tree` só dizem nomes e tamanhos.
+ */
+function varreAPastaInteira(seg: Segmento, nome: string): 'todos' | 'origens' | null {
+  const args = seg.argumentos
+  const tem = (re: RegExp): boolean => args.some((a) => re.test(a))
+  const recursivo = tem(/^-[a-zA-Z]*[rR]/) || tem(/^--(?:recursive|dereference-recursive)$/)
+  if (['rg', 'ag', 'ack', 'ugrep', 'ug'].includes(nome)) return 'todos'
+  if (/^(?:e|f|z|r)?grep$/.test(nome)) return recursivo || tem(/^-d$/) ? 'todos' : null
+  if (nome === 'find') return tem(/^-(?:exec|execdir|ok|okdir|fprint0?|fprintf|fls|delete)$/) ? 'todos' : null
+  if (nome === 'rm' || nome === 'shred') return recursivo ? 'todos' : null
+  if (['chmod', 'chown', 'chgrp'].includes(nome)) return tem(/^-[a-zA-Z]*R/) || tem(/^--recursive$/) ? 'todos' : null
+  if (nome === 'cp') return recursivo || tem(/^-[a-zA-Z]*a/) ? 'origens' : null
+  if (nome === 'mv' || nome === 'rsync' || nome === 'scp') return 'origens'
+  if (nome === 'tar') return args[0] && !args[0].startsWith('--') && /^-?[a-zA-Z]*c/.test(args[0]) ? 'todos' : tem(/^--create$/) ? 'todos' : null
+  if (nome === 'zip' || nome === '7z' || nome === '7za' || nome === 'bsdtar') return 'todos'
+  return null
 }
 
 /** As ferramentas que escrevem um arquivo pelo caminho que recebem (o resto do que muda estado passa pelo shell). */

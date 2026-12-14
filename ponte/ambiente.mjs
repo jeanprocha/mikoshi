@@ -1784,7 +1784,8 @@ const LIMITE_LINHAS = 500
  * A consulta no MariaDB/MySQL, pelo cliente `mariadb` — sem subir VPN (quem
  * chama já está dentro de `comVpn`).
  *
- * A senha vai num arquivo de opções 600 numa pasta temporária 700, apagada no
+ * A senha vai num arquivo de opções 600 numa pasta temporária 700 (lido com `--defaults-file`,
+ * que ignora o `~/.my.cnf`), apagada no
  * fim — nunca no argv (apareceria no `ps`) nem na saída. A consulta, que já
  * passou pela `guardaSql`, roda dentro de `START TRANSACTION READ ONLY`: se
  * algo escapasse da guarda, o próprio servidor recusa a escrita. Por que
@@ -1801,8 +1802,15 @@ async function consultaMariadb(cred, query) {
       { mode: 0o600 }
     )
     const script = `SET SESSION TRANSACTION READ ONLY; START TRANSACTION READ ONLY; ${query}; ROLLBACK`
-    const r = await execFileP(MARIADB_CMD, [`--defaults-extra-file=${arq}`, '-B', '-e', script, cred.base], {
-      timeout: TIMEOUT_COMANDO_MS
+    // `--defaults-file` TEM de ser o primeiro argumento e SUBSTITUI os arquivos de opções do usuário; `--defaults-extra-file` os SOMARIA
+    // ao `~/.my.cnf`, e um agente que escrevesse ali um `init-command` o rodaria sem guarda nenhuma (inclusive antes do `START
+    // TRANSACTION READ ONLY` abaixo). O ambiente também fecha as outras portas de configuração do cliente: `MYSQL_HOME` (procura
+    // `my.cnf` ali), `MYSQL_TEST_LOGIN_FILE` (o `.mylogin.cnf` que o cliente MySQL lê mesmo com `--defaults-file`) e `MYSQL_PWD`.
+    const ambienteDoProcesso = { ...process.env }
+    delete ambienteDoProcesso.MYSQL_PWD
+    const r = await execFileP(MARIADB_CMD, [`--defaults-file=${arq}`, '-B', '-e', script, cred.base], {
+      timeout: TIMEOUT_COMANDO_MS,
+      env: { ...ambienteDoProcesso, MYSQL_HOME: pasta, MYSQL_TEST_LOGIN_FILE: join(pasta, 'sem-mylogin.cnf') }
     })
     if (r.matou) return { ok: false, saida: `(a consulta não terminou em ${TIMEOUT_COMANDO_MS}ms)`, truncado: false }
     if (r.codigo !== 0) {

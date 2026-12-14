@@ -39,6 +39,7 @@
     "test:producao-autonoma": "node scripts/testar-producao-autonoma.mjs",
     "test:persona": "node scripts/testar-persona.mjs",
     "test:persona-migrador": "node scripts/testar-persona-migrador.mjs",
+    "test:cliente-de-banco": "node scripts/testar-cliente-de-banco.mjs",
     "test:ambientes": "node scripts/testar-ambientes.mjs",
     "test:vpn-da-dkt": "node scripts/testar-vpn-da-dkt.mjs",
     "test:vpn-na-abertura": "node scripts/testar-vpn-na-abertura.mjs",
