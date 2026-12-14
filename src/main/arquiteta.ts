@@ -14779,6 +14779,7 @@ ${resp.resultado}`
                 ms: z.number().optional().describe('esperar: até quando esperar (ms) ou a pausa; conferir: quanto esperar o texto aparecer (padrão 5000); resposta: quanto esperar a chamada chegar (padrão 10000). Máximo 30000.'),
                 exato: z.boolean().optional().describe('conferir: true compara SEM normalizar (um espaço a mais ou a menos, e a caixa, contam); com alvo de campo, o valor inteiro tem de ser igual a `texto`.'),
                 ausente: z.boolean().optional().describe('conferir: true passa quando `texto` NÃO está visível (some até `ms`) — prova de que um botão ou aviso sumiu.'),
+                oculto: z.boolean().optional().describe('ler com alvo: true lê o valor do campo mesmo oculto (input type="hidden"); sem isso só o visível.'),
                 nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).'),
                 largura: z.number().optional().describe('janela: a largura da janela em px (320 a 1920; 390 = celular), para os passos seguintes — prova de critério no celular.'),
                 altura: z.number().optional().describe('janela: a altura em px (480 a 2000), opcional.'),

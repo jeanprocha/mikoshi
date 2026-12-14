@@ -42,6 +42,8 @@ export type PassoDeTela = {
    * prova de tela não lia estilo — a QA mede os dois botões e compara.
    */
   propriedades?: string[]
+  /** `ler` com `alvo`: lê o valor do campo mesmo oculto (`input type="hidden"`). Padrão: só o visível. */
+  oculto?: boolean
   /**
    * `medir` sem `alvo`: falha se a página rola na horizontal, se algum elemento passa da borda direita ou se algum contêiner rola de
    * lado. 10/11: o critério "390 px sem rolagem horizontal" passou só pela foto. Com `alvo`, mede SÓ aquele elemento e o que está
@@ -212,11 +214,12 @@ export type ValidacaoDePassos = { ok: true; passos: PassoDeTela[] } | { ok: fals
  * são trocados pelo filho com os valores do `segredos.env`; nos passos da Arquiteta eles são recusados — senão ela poderia
  * pedir ao navegador para digitar a senha onde quisesse.
  */
-export function validarPassos(entrada: unknown, opcoes: { max?: number; permitirPlaceholders?: boolean } = {}): ValidacaoDePassos {
+export function validarPassos(entrada: unknown, opcoes: { max?: number; permitirPlaceholders?: boolean; unidade?: string } = {}): ValidacaoDePassos {
   const max = opcoes.max ?? MAX_PASSOS_DE_TELA
+  const unidade = opcoes.unidade ?? 'chamada'
   if (!Array.isArray(entrada)) return { ok: false, motivo: '`passos` precisa ser uma lista' }
   if (entrada.length === 0) return { ok: false, motivo: 'a lista de passos está vazia' }
-  if (entrada.length > max) return { ok: false, motivo: `${entrada.length} passos; o máximo por chamada é ${max} — quebre em duas chamadas` }
+  if (entrada.length > max) return { ok: false, motivo: `${entrada.length} passos; o máximo por ${unidade} é ${max}${unidade === 'chamada' ? ' — quebre em duas chamadas' : ''}` }
   const passos: PassoDeTela[] = []
   for (const [i, bruto] of entrada.entries()) {
     const n = i + 1
@@ -294,6 +297,11 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
       }
       case 'ler': {
         if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        // 13/12: `input type="hidden"` nunca é visível; com `oculto` o passo lê o valor do campo mesmo assim (só campo, só com alvo).
+        if (p.oculto === true) {
+          if (!limpo.alvo) return { ok: false, motivo: `passo ${n} (ler): \`oculto\` precisa de \`alvo\` (o campo cujo valor ler)` }
+          limpo.oculto = true
+        }
         break
       }
       case 'foto': {
@@ -1012,6 +1020,11 @@ export function avaliarLimiteDeProvas(
   return { ok: true }
 }
 
+/** A falha do `escolher` cujo erro lista as opções do select ("não há opção X ... as opções são: ...") ensina a acertar: não conta no teto. */
+export function falhaQueEnsina(r: Pick<ResultadoDePasso, 'acao' | 'detalhe'>): boolean {
+  return r.acao === 'escolher' && /^não há opção /.test(r.detalhe ?? '') && (r.detalhe ?? '').includes('as opções são:')
+}
+
 /**
  * Soma uma chamada que abriu o navegador ao histórico: +1 em `chamadas` e, se um passo da prova falhou, +1 nas falhas dele. `passos` são
  * os validados que a chamada rodou (com o `abrir` da `url_inicial`); o `n` do resultado conta a partir de 1 nessa mesma lista. Falha do
@@ -1029,7 +1042,8 @@ export function somarProvaAoHistorico(historico: HistoricoDeProvasDeTela, passos
   }
   const falhou = resultado?.passos.find((r) => r.fase === 'prova' && r.estado === 'falhou')
   const passo = falhou ? passos[falhou.n - 1] : undefined
-  if (falhou && passo) {
+  // 13/12: o `escolher` estrito que errou o rótulo já devolve a LISTA das opções: a próxima tentativa acerta, então não gasta o teto.
+  if (falhou && passo && !falhaQueEnsina(falhou)) {
     const chave = chaveDoPassoDeTela(passo)
     novo.falhas[chave] = { n: (historico.falhas[chave]?.n ?? 0) + 1, passo: falhou.descricao, ...(pasta ? { pasta } : {}) }
   }

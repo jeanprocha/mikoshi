@@ -125,6 +125,21 @@ if (!NA_VPS) {
     ok('limite: histórico vazio passa', N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
     h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-1')
     h = N.somarProvaAoHistorico(h, passosDaChamada, resultadoQueFalhaNoPasso(2, 'clicar em "Nova OS"'), '/atv/provas/tela-2')
+    // 13/12: a falha do `escolher` estrito, cujo erro já lista as opções, ensina a acertar e não conta para o teto; as outras contam.
+    {
+      const escolherPasso = { acao: 'escolher', alvo: 'css=#modelo', opcao: 'NF-e' }
+      const resEscolher = (detalhe) => ({ ok: false, passos: [{ fase: 'prova', n: 2, acao: 'escolher', descricao: 'escolher "NF-e" em css=#modelo', estado: 'falhou', detalhe, ms: 1 }] })
+      const lista = 'não há opção "NF-e" (nem como value, nem como rótulo exato) — as opções são: "NF-e / NFS-e", "NFC-e" (foto: f.png)'
+      const he = N.somarProvaAoHistorico(N.historicoVazioDeTela(), [{ acao: 'abrir', url: 'http://x/' }, escolherPasso], resEscolher(lista), 'p')
+      ok('falha que ensina: escolher com a lista das opções não entra nas falhas da rodada', Object.keys(he.falhas).length === 0 && he.falhasDeRoteiro === 1, JSON.stringify(he))
+      const hd = N.somarProvaAoHistorico(N.historicoVazioDeTela(), [{ acao: 'abrir', url: 'http://x/' }, escolherPasso], resEscolher('o alvo "css=#modelo" é um <div>, não um <select>'), 'p')
+      ok('falha que ensina: outra falha do escolher (alvo que não é select) continua contando', Object.values(hd.falhas)[0]?.n === 1, JSON.stringify(hd))
+      const hc = N.somarProvaAoHistorico(N.historicoVazioDeTela(), [{ acao: 'abrir', url: 'http://x/' }, clicar('Salvar')], resultadoQueFalhaNoPasso(2, 'clicar em "Salvar"'), 'p')
+      ok('falha que ensina: falha de clicar continua contando', Object.values(hc.falhas)[0]?.n === 1, JSON.stringify(hc))
+      ok('validarPassos: ler com oculto exige alvo e guarda o oculto', N.validarPassos([{ acao: 'ler', oculto: true }]).ok === false && N.validarPassos([{ acao: 'ler', alvo: 'css=#fin', oculto: true }]).passos?.[0]?.oculto === true && N.validarPassos([{ acao: 'ler', alvo: 'css=#fin' }]).passos?.[0]?.oculto === undefined)
+      const longa = N.validarPassos(Array.from({ length: 31 }, () => ({ acao: 'clicar', alvo: 'x' })), { max: 30, unidade: 'roteiro' })
+      ok('validarPassos: a recusa de roteiro diz "por roteiro"; a de chamada segue "por chamada"', longa.ok === false && longa.motivo.includes('por roteiro é 30') && N.validarPassos(Array.from({ length: 41 }, () => ({ acao: 'clicar', alvo: 'x' }))).motivo.includes('por chamada é 40'))
+    }
     ok('limite: duas falhas de roteiro no mesmo passo ainda passam (a 3ª tentativa é permitida) e não gastam o teto de provas', h.chamadas === 0 && h.falhasDeRoteiro === 2 && h.falhas[N.chaveDoPassoDeTela(clicar('Nova OS'))].n === 2 && N.avaliarLimiteDeProvas(h, passosDaChamada, tetos).ok === true)
     h = N.somarProvaAoHistorico(h, [{ acao: 'abrir', url: 'http://x/' }, clicar('NOVA   os')], resultadoQueFalhaNoPasso(2, 'clicar em "NOVA   os"'), '/atv/provas/tela-3')
     const recusado = N.avaliarLimiteDeProvas(h, passosDaChamada, tetos)
@@ -518,6 +533,13 @@ function servidor() {
     if (url.pathname === '/nova-os') {
       return html(`<label for="logr">Logradouro *</label><input id="logr"><button id="criar" data-testid="os-nova-criar" disabled>Criar OS</button><button style="display:none">Excluir</button><div id="st"></div>
 <script>const l=document.getElementById('logr'),b=document.getElementById('criar');l.addEventListener('input',()=>{b.disabled=!l.value});b.onclick=()=>{document.getElementById('st').textContent='OS criada'}</script>`)
+    }
+    // 13/12 (Reforma Tributária): campo somente leitura, input hidden, menu cheio de inputs e seletor de cliente que é um link numa lista.
+    if (url.pathname === '/campos') {
+      const menu = Array.from({ length: 30 }, (_, i) => `<li><input placeholder="Menu ${i}"></li>`).join('')
+      return html(`<nav id="menu"><ul>${menu}</ul></nav><main><label for="frete">Frete</label><input id="frete" value="12,50" readonly>
+<label for="obs">Observação</label><input id="obs"><input type="hidden" id="fin" name="finalidade_emissao" value="1">
+<table><tr class="cltrtab"><td class="clperfil">Padaria Teste</td><td><a class="clSelecionarCadgeral" href="#x" onclick="document.getElementById('st').textContent='cliente escolhido';return false">Selecionar</a></td></tr></table><div id="st"></div></main>`)
     }
     // 08/11 (rodada 4 da REIN): a tela da OS busca a OS na Api com a sessão dela; o passo `resposta` lê esse JSON.
     if (url.pathname === '/os-tela') {
@@ -936,6 +958,26 @@ try {
     // O elemento que não existe ("não está na tela agora" + a lista) é o R2b, acima.
     const certo = await rodar([{ acao: 'digitar', alvo: 'rotulo=Logradouro *', texto: 'Rua A' }, { acao: 'clicar', alvo: 'Criar OS' }, { acao: 'conferir', texto: 'OS criada' }])
     ok('R14: preenchido o campo, o mesmo clique passa', certo.ok === true, JSON.stringify(certo.passos.map((x) => x.detalhe ?? x.estado)))
+  }
+  // R14b — 13/12: readonly, links clicáveis fora do menu, campo hidden e `escolher` que não gasta o teto.
+  {
+    const pasta = join(tmp, 'diagnostico2')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (passos) => executarTela({ apelido: 'x', pasta: (() => { const d = join(pasta, String(++nRodada)); mkdirSync(d); return d })(), passos: [{ acao: 'abrir', url: BASE + '/campos' }, ...passos], hosts: ['127.0.0.1'], tetoMs: 30_000 }, { playwright: PW })
+    const ro = await rodar([{ acao: 'digitar', alvo: 'css=#frete', texto: '99' }])
+    const det = ro.passos.at(-1)?.detalhe ?? ''
+    ok('R14b: digitar em campo readonly diz SOMENTE LEITURA e que o usuário também não edita (não "outro elemento por cima")', ro.ok === false && det.includes('SOMENTE LEITURA') && det.includes('o usuário também não consegue editá-lo') && !det.includes('outro elemento por cima'), det)
+    const lista = await rodar([{ acao: 'clicar', alvo: 'Botao que nao existe' }])
+    const d2 = lista.passos.at(-1)?.detalhe ?? ''
+    ok('R14b: a lista da falha traz o link do cliente e a linha clicável com seletor curto', d2.includes('"Selecionar" [css=a.clSelecionarCadgeral]') && d2.includes('[css=tr.cltrtab]'), d2)
+    ok('R14b: o menu (30 inputs) não tira a vaga do conteúdo: "Frete" e "Observação" aparecem, com o frete marcado SOMENTE LEITURA', d2.includes('"Frete" (SOMENTE LEITURA)') && d2.includes('"Observação" (vazio)'), d2)
+    const oc = await rodar([{ acao: 'ler', alvo: 'css=#fin', oculto: true }])
+    ok('R14b: ler com oculto:true devolve o valor do input hidden', oc.ok === true && (oc.passos.at(-1)?.lido ?? '').includes('1'), JSON.stringify(oc.passos.at(-1)))
+    const semOc = await rodar([{ acao: 'ler', alvo: 'css=#fin' }])
+    ok('R14b: sem oculto o hidden segue não lido (só o visível)', semOc.ok === false, JSON.stringify(semOc.passos.at(-1)))
+    const clique = await rodar([{ acao: 'clicar', alvo: 'css=.clSelecionarCadgeral' }, { acao: 'conferir', texto: 'cliente escolhido' }])
+    ok('R14b: o seletor mostrado pela falha de fato clica', clique.ok === true, JSON.stringify(clique.passos.at(-1)))
   }
   // R16 — o passo `resposta`: a prova de API pela sessão da própria tela (rodada 4 da REIN, 08/11).
   {

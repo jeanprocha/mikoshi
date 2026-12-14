@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-13 23:52
+Tela da QA: o roteiro gravado na ficha vai até 30 passos (era 12). `ler` aceita `oculto: true` para campo hidden. O passo que falha lista também links e itens clicáveis com o seletor (`css=…`) e diz quando o campo é somente leitura. O `escolher` que erra o rótulo e recebe a lista de opções não gasta o teto de falhas.
+
 ## 2026-12-13 23:04
 `perguntar_ao_jean` com `recomendacao`: se o Jean não responder em 15 min, a chamada volta dizendo para você seguir a recomendação. Não é resposta dele: escreva "decidi pela recomendação, por prazo", e a decisão vai em destaque no cartão do merge. Até 3 por atividade. Continuam esperando por ele: pergunta sem recomendação, triagem aberta, fase de ambiente e os oks.
 

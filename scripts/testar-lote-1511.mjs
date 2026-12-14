@@ -1204,7 +1204,8 @@ console.log('\n(15) L1-L3 (avaliação de 14/11, focos 3.1 e 5.1): as descriçõ
     DESCRICAO_VER_TELA: 1850,
     DESCRICAO_ESCREVER_SPEC: 973,
     // 16/11 (rodada 6 da REIN): +266 para a leitura antes da 1ª prova (recusada uma vez), o teto próprio das falhas de seletor/leitura, o `repetir` do `digitar` e a conferência por faixa — regras novas que a QA precisa conhecer.
-    ACRESCIMO_TESTAR_NA_TELA: 2003,
+    // 13/12: +101 para o `oculto` do passo `ler` (lê input hidden) — a QA perdia ~20 provas por não poder ler campo oculto.
+    ACRESCIMO_TESTAR_NA_TELA: 2104,
     // 15/11 (ambiente por atividade, etapa 3a): +148 para a frase do repositório coberto (a entrega exige o ambiente de pé, sem publicação antes, e a fumaça roda nele) — o techlead precisa saber o que a recusa vai pedir.
     // 15/11 (massa de teste): +249 para a frase da massa (depois de reprovação por massa, a entrega leva `massa` ou `massa_impossivel`) — regra nova que o techlead precisa conhecer.
     // 15/11 (rodada 4 da REIN): +171 para a massa valer também com só nao-provado, e massa_impossivel não valer para o dado que o critério cria pela tela — duas recusas novas que o techlead precisa conhecer.

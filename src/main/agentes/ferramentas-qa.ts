@@ -549,7 +549,7 @@ export function herdarDaRodadaAnterior(
 /** Dois passos são "o mesmo" quando têm a mesma chave (ação + alvo/url/tecla) e o mesmo texto/opção/ausente — o que o navegador de fato faz. */
 function mesmoPasso(a: PassoDeTela, b: PassoDeTela): boolean {
   const norm = (s: string | undefined): string => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
-  return chaveDoPassoDeTela(a) === chaveDoPassoDeTela(b) && norm(a.texto) === norm(b.texto) && norm(a.opcao) === norm(b.opcao) && !!a.ausente === !!b.ausente && !!a.exato === !!b.exato
+  return chaveDoPassoDeTela(a) === chaveDoPassoDeTela(b) && norm(a.texto) === norm(b.texto) && norm(a.opcao) === norm(b.opcao) && !!a.ausente === !!b.ausente && !!a.exato === !!b.exato && !!a.oculto === !!b.oculto
 }
 
 /**
@@ -603,7 +603,7 @@ export function validarRoteirosDaQa(pastaDaAtividade: string, roteiros: NonNulla
     if (saida.some((x) => x.nome.toLowerCase() === nome.toLowerCase())) return { ok: false, texto: `roteiro "${nome}": o nome está repetido no mesmo veredito. Nada foi gravado.` }
     const para = String(r.para ?? '').trim()
     if (!para || para.length > 300) return { ok: false, texto: `roteiro "${nome}": "para" é obrigatório — o que o roteiro faz, em uma frase de até 300 caracteres. Nada foi gravado.` }
-    const v = validarPassos(r.passos, { max: PASSOS_POR_ROTEIRO })
+    const v = validarPassos(r.passos, { max: PASSOS_POR_ROTEIRO, unidade: 'roteiro' })
     if (!v.ok) return { ok: false, texto: `roteiro "${nome}": ${v.motivo} (os passos são os de testar_na_tela, até ${PASSOS_POR_ROTEIRO}). Nada foi gravado.` }
     const longo = v.passos.findIndex((p) => JSON.stringify(p).length > CARACTERES_POR_PASSO_DO_ROTEIRO)
     if (longo >= 0) return { ok: false, texto: `roteiro "${nome}": o passo ${longo + 1} tem mais de ${CARACTERES_POR_PASSO_DO_ROTEIRO} caracteres — um roteiro leva passos curtos (o texto digitado numa prova não é roteiro). Nada foi gravado.` }

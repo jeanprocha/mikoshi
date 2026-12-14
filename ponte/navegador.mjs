@@ -123,11 +123,12 @@ function localizador(pagina, a) {
 }
 
 /** Só o que o usuário VÊ: o localizador recalcula a cada tentativa, então um elemento oculto de mesmo texto não atrapalha. */
-const visiveis = (pagina, alvo) => {
+const localizadorDe = (pagina, alvo) => {
   const a = interpretarAlvo(alvo)
   if (!a.ok) throw new Error(a.motivo)
-  return localizador(pagina, a).filter({ visible: true })
+  return localizador(pagina, a)
 }
+const visiveis = (pagina, alvo) => localizadorDe(pagina, alvo).filter({ visible: true })
 
 /**
  * 10/11 (6.6 da REIN): "Padaria Pão Quente Teste C7" estava na sugestão do popover E na lista de OS atrás da gaveta. O `.first()`
@@ -211,7 +212,7 @@ async function rodarOsPassos(ctx, lista) {
       // DESABILITADO (faltava o Logradouro), e a QA tentou outros textos às cegas 4 vezes. Agora o passo que falha diz o que achou.
       if (passo.alvo && ['clicar', 'digitar', 'escolher'].includes(passo.acao) && /visível a tempo|intercepts pointer events/.test(motivo)) {
         const pagina = ctx.atual()
-        const d = pagina ? await diagnosticarAlvo(pagina, passo.alvo) : null
+        const d = pagina ? await diagnosticarAlvo(pagina, passo.alvo, passo.acao) : null
         if (d) motivo = mascararTexto(d, ctx.segredos)
         const naTela = pagina ? await oQueHaNaTela(pagina) : ''
         if (naTela) motivo += ` — ${mascararTexto(naTela, ctx.segredos)}`
@@ -250,7 +251,7 @@ async function exigirHostPermitido(ctx) {
  * desligado: o sistema não deixa agora — quase sempre falta preencher algo; NÃO é seletor errado) ou visível e habilitado (outro
  * elemento por cima, ou a página mudou no meio). `null` quando nem a leitura deu certo.
  */
-async function diagnosticarAlvo(pagina, alvoTexto) {
+async function diagnosticarAlvo(pagina, alvoTexto, acao) {
   try {
     const a = interpretarAlvo(alvoTexto)
     if (!a.ok) return null
@@ -264,6 +265,9 @@ async function diagnosticarAlvo(pagina, alvoTexto) {
     const desabilitado = await el
       .evaluate((x) => x.disabled === true || x.getAttribute('aria-disabled') === 'true' || !!x.closest('fieldset[disabled]'))
       .catch(() => false)
+    // 13/12 (frete da 22650): campo somente leitura aceita foco mas não edição; a frase genérica de "outro elemento por cima" enganava.
+    const somenteLeitura = acao === 'clicar' ? false : await el.evaluate((x) => x.readOnly === true || x.getAttribute('aria-readonly') === 'true').catch(() => false)
+    if (somenteLeitura) return `achei ${rotulo} na tela, mas o campo é SOMENTE LEITURA (readonly): o usuário também não consegue editá-lo. Não é seletor errado nem elemento por cima — o valor vem do sistema (cálculo ou outra tela); leia-o com \`ler\` em vez de digitar, ou prove o critério por outro caminho`
     if (desabilitado) return `achei ${rotulo} na tela, mas ele está DESABILITADO: o sistema não deixa usar agora (em geral falta preencher um campo obrigatório ou escolher algo antes). Não é seletor errado — preencha o que falta antes deste passo`
     // 10/11 (6.6): a frase genérica escondia o "intercepts pointer events" do Playwright. Diga quem cobre.
     const camadas = await camadasDosCandidatos(vis)
@@ -277,7 +281,13 @@ async function diagnosticarAlvo(pagina, alvoTexto) {
   }
 }
 
-/** 08/11: os botões e campos visíveis agora (até 25 de cada), com os desabilitados e os vazios marcados — para a QA acertar na próxima. */
+/**
+ * 08/11: os botões e campos visíveis agora (até 25 de cada), com os desabilitados e os vazios marcados — para a QA acertar na próxima.
+ * 13/12: também links e elementos clicáveis (`a[href]`, `[onclick]`, linhas de tabela clicáveis) com um seletor curto (id ou classe) que a QA
+ * pode usar em `css=`. No Ctrl-e o seletor de cliente é um link numa lista (`.clSelecionarCadgeral`) e a falha nunca o mostrava; e os
+ * inputs do menu ocupavam as 25 vagas. O conteúdo da tela vem ANTES do menu (nav, header, aside, [role=navigation], #menu, .menu,
+ * .navbar…): o que está dentro de um deles só entra com as vagas que sobrarem.
+ */
 async function oQueHaNaTela(pagina) {
   try {
     const t = await pagina.evaluate(() => {
@@ -287,14 +297,17 @@ async function oQueHaNaTela(pagina) {
         return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none'
       }
       const limpo = (x) => String(x ?? '').replace(/\s+/g, ' ').trim().slice(0, 40)
+      const noMenu = (el) => !!el.closest('nav, header, aside, [role="navigation"], [role="menubar"], #menu, .menu, .navbar, .nav, .sidebar')
+      // Conteúdo primeiro, menu depois; dentro de cada grupo, a ordem do documento.
+      const conteudoPrimeiro = (itens) => [...itens.filter((i) => !i.menu), ...itens.filter((i) => i.menu)].map((i) => i.texto)
       const botoes = [...document.querySelectorAll('button, [role="button"], input[type="submit"]')]
         .filter(vis)
         .map((el) => {
           const nome = limpo(el.getAttribute('aria-label') || el.innerText || el.value)
-          if (!nome) return ''
+          if (!nome) return null
           const off = el.disabled || el.getAttribute('aria-disabled') === 'true'
           const tid = el.getAttribute('data-testid')
-          return `"${nome}"${off ? ' (DESABILITADO)' : ''}${tid ? ` [data-testid=${tid}]` : ''}`
+          return { menu: noMenu(el), texto: `"${nome}"${off ? ' (DESABILITADO)' : ''}${tid ? ` [data-testid=${tid}]` : ''}` }
         })
         .filter(Boolean)
       const campos = [...document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]), select, textarea')]
@@ -302,16 +315,39 @@ async function oQueHaNaTela(pagina) {
         .map((el) => {
           const porId = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null
           const nome = limpo(porId?.innerText || el.closest('label')?.innerText || el.getAttribute('aria-label') || el.placeholder || el.name)
-          if (!nome) return ''
+          if (!nome) return null
           const vazio = el.type !== 'password' && el.tagName !== 'SELECT' && !el.value
-          return `"${nome}"${vazio ? ' (vazio)' : ''}${el.disabled ? ' (DESABILITADO)' : ''}`
+          return { menu: noMenu(el), texto: `"${nome}"${vazio ? ' (vazio)' : ''}${el.disabled ? ' (DESABILITADO)' : ''}${el.readOnly ? ' (SOMENTE LEITURA)' : ''}` }
         })
         .filter(Boolean)
-      return { botoes: [...new Set(botoes)].slice(0, 25), campos: [...new Set(campos)].slice(0, 25) }
+      // Seletor curto: #id, senão tag.classe, senão a tag.
+      const seletorCurto = (el) => {
+        const tag = el.tagName.toLowerCase()
+        if (el.id && !/\d{3,}/.test(el.id)) return `#${CSS.escape(el.id)}`
+        const classe = [...el.classList].find((c) => c.length > 2 && !/\d{3,}/.test(c))
+        return classe ? `${tag}.${CSS.escape(classe)}` : tag
+      }
+      const clicaveis = [...document.querySelectorAll('a[href], [onclick], tr[data-href], [role="link"], [role="option"], tr[class*="tab"]')]
+        .filter(vis)
+        .filter((el) => !el.matches('button, [role="button"], input'))
+        .map((el) => {
+          const nome = limpo(el.getAttribute('aria-label') || el.innerText || el.title)
+          if (!nome) return null
+          const href = el.getAttribute('href')
+          if (href && /^(#|javascript:)/i.test(href) && !el.id && !el.classList.length && !el.hasAttribute('onclick')) return null
+          return { menu: noMenu(el), texto: `"${nome}" [css=${seletorCurto(el)}]` }
+        })
+        .filter(Boolean)
+      return {
+        botoes: [...new Set(conteudoPrimeiro(botoes))].slice(0, 25),
+        campos: [...new Set(conteudoPrimeiro(campos))].slice(0, 25),
+        clicaveis: [...new Set(conteudoPrimeiro(clicaveis))].slice(0, 25)
+      }
     })
     const partes = []
     if (t.botoes.length) partes.push(`botões na tela: ${t.botoes.join(', ')}`)
     if (t.campos.length) partes.push(`campos: ${t.campos.join(', ')}`)
+    if (t.clicaveis.length) partes.push(`links e itens clicáveis (use css=…): ${t.clicaveis.join(', ')}`)
     return partes.join('; ')
   } catch {
     return ''
@@ -398,9 +434,10 @@ async function tirarFoto(ctx, nome) {
  * O texto visível de uma região (ou da página), para `ler` e `conferir`. Campo de senha nunca é lido. `ehCampo` diz que o texto
  * é o VALOR de um INPUT/TEXTAREA (sem normalizar em lugar nenhum): `ler` o mostra exato e `conferir exato` o compara inteiro.
  */
-async function lerDe(pagina, alvo) {
+async function lerDe(pagina, alvo, oculto = false) {
   if (!alvo) return lerATelaPorCamadas(pagina)
-  const loc = visiveis(pagina, alvo).first()
+  // `oculto: true` (13/12): `input type="hidden"` (finalidade_emissao, codfornec…) nunca é visível; sem o filtro o passo lê o valor mesmo assim.
+  const loc = oculto ? localizadorDe(pagina, alvo).first() : visiveis(pagina, alvo).first()
   await loc.waitFor({ state: 'attached', timeout: 5000 })
   return loc.evaluate((el) => {
     if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
@@ -684,7 +721,7 @@ async function executarPasso(ctx, p) {
       return {}
     }
     case 'ler': {
-      const { texto: bruto, ehCampo, camada } = await lerDe(pagina, p.alvo)
+      const { texto: bruto, ehCampo, camada } = await lerDe(pagina, p.alvo, p.oculto === true)
       // Campo: o valor EXATO (dois espaços ficam visíveis); o resto da tela continua normalizado.
       if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos) }
       // Espaço colapsado como antes; a quebra entre as camadas ([camada sobreposta] / [principal] / [resto da tela]) fica.
