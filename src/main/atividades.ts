@@ -9,6 +9,7 @@ import {
   statSync,
   writeFileSync
 } from 'fs'
+import type { DecisaoPorPrazo } from './agentes/prazo-da-pergunta'
 import { dirname, join } from 'path'
 import { conferirRepositorioDaFase, RAIZ_DO_PROJETO, repositorioPorNome, type RepositorioDoProjeto } from './repositorios'
 import { PARTES_LOCAIS_DA_IA, pastaIA } from './pastaIA'
@@ -915,6 +916,12 @@ export type Atividade = {
    */
   /** `em` (desde 08/11): a hora da resposta — o vermelho da suíte só se aceita com resposta do Jean posterior à medida. */
   perguntasRespondidas?: { resumo: string; resposta: string; em?: string }[]
+  /**
+   * 14/12: as perguntas em que o prazo venceu e a Arquiteta seguiu a recomendação (`prazo-da-pergunta.ts`). Lista À PARTE de
+   * `perguntasRespondidas` de propósito: não é resposta do Jean, e as guardas que exigem as palavras dele só leem aquela. Só
+   * `suite_vermelha_aceita` e a dispensa da QA leem as duas (`respostasParaAsGuardas`). Aparece no cartão do merge.
+   */
+  decisoesPorPrazo?: DecisaoPorPrazo[]
   /**
    * O ambiente do DKT (docs/G8.8-AMBIENTE-DKT.md) de onde este trabalho
    * partiu, quando `iniciar_atividade` o recebeu — o nome bate com uma chave
@@ -6079,6 +6086,14 @@ export class AtividadeService {
     const lista = a.perguntasRespondidas ?? []
     lista.push({ resumo, resposta, em: new Date().toISOString() })
     a.perguntasRespondidas = lista.slice(-40)
+    this.salvar(a)
+  }
+
+  /** 14/12: guarda a decisão tomada por prazo (ver `decisoesPorPrazo`). Mesmo teto de 40 de `perguntasRespondidas`. */
+  registrarDecisaoPorPrazo(d: DecisaoPorPrazo): void {
+    const a = this.obterAtiva()
+    if (!a) return
+    a.decisoesPorPrazo = [...(a.decisoesPorPrazo ?? []), d].slice(-40)
     this.salvar(a)
   }
 

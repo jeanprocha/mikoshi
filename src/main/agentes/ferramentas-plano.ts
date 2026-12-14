@@ -3,6 +3,7 @@
  * texto de resposta, as mesmas recusas, os mesmos eventos. O que usavam do fecho de `criarFerramentasArquiteta` entra por
  * `GanchosDosGates` (`contexto-dos-gates.ts`), o mesmo molde de `decidirTeste`.
  */
+import { respostasParaAsGuardas } from './prazo-da-pergunta'
 import { ehMultiRepo } from '../repositorios'
 import { z } from 'zod'
 import { blocoDosCriteriosRevistos, ehMarcadorDeIndefinicao, ehNada, gateUnico, MAXIMO_CRITERIOS_SPEC_TRIVIAL } from '../atividades'
@@ -260,7 +261,7 @@ export async function definirFases(g: GanchosDosGates, args: ArgsDefinirFases): 
         const semDono = problemasDeDocumentacaoSemFase(fases, spec.valor.criterios, criteriosDeDocumentacao(spec.valor), g.passoDaVerdadeNoFechamento())
         if (semDono.length) return erro(`plano recusado, nada foi gravado:\n${semDono.map((p) => `- ${p}`).join('\n')}`)
       }
-      const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(atividades.obterAtiva()?.perguntasRespondidas) })
+      const decisaoDeQa = decidirQa(spec.valor, hostsDeProvaDoProjeto(opts.projeto.pasta).length > 0, qa, { jeanDispensouAQa: jeanFoiPerguntadoSobreAQa(respostasParaAsGuardas(atividades.obterAtiva())) })
       if (!decisaoDeQa.ok) return erro(decisaoDeQa.erro)
       // PENDENCIAS-V2 D1 (rodada 0): comoProvar de tela que manda "entrar com o login da ficha" numa atividade com preview — aviso.
       const avisosDoPreview = avisosDeLoginDaFichaNoPreview(fases, spec.valor, { temPreview, logins: loginsDaFicha() })

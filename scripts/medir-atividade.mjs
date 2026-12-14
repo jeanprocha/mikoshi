@@ -568,6 +568,9 @@ export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
     const duble = resp?.respondidoPor === 'duble'
     // 14/11 (ponto 3, mudança 1): o cartão que o chat devolveu na conferência o Jean nunca viu — é tempo do chat, não espera dele.
     const chat = resp?.respondidoPor === 'chat'
+    // 14/12: o prazo venceu e a Arquiteta seguiu a recomendação (`perguntar_ao_jean`): o Jean não respondeu, então não é espera DELE. Soma à parte
+    // (`prazoMs`), como o dublê: o tempo fica na ferramenta, que de fato esperou o relógio.
+    const prazo = resp?.respondidoPor === 'prazo'
     const texto = String(ev.frase ?? ev.texto ?? '')
       .replace(/\s+/g, ' ')
       .trim()
@@ -589,7 +592,7 @@ export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
             ? 'aprovou'
             : 'devolveu'
           : 'respondeu',
-      respondidoPor: duble ? 'duble' : chat ? 'chat' : 'jean',
+      respondidoPor: duble ? 'duble' : chat ? 'chat' : prazo ? 'prazo' : 'jean',
       texto: texto.slice(0, 90)
     })
   }
@@ -599,6 +602,7 @@ export function esperasDoJean(eventos, fimMs, papelEm = () => null) {
     totalMs: somar(doJean.map((e) => e.ms)),
     dubleMs: somar(lista.filter((e) => e.respondidoPor === 'duble').map((e) => e.ms)),
     chatMs: somar(lista.filter((e) => e.respondidoPor === 'chat').map((e) => e.ms)),
+    prazoMs: somar(lista.filter((e) => e.respondidoPor === 'prazo').map((e) => e.ms)),
     previas,
     intervalos: unir(doJean.map((e) => [e.inicio, e.fim]))
   }
@@ -1349,6 +1353,8 @@ export function analisar({
     esperaDoJeanMs: esperas.totalMs,
     // o tempo em que a ferramenta esperou o dublê do Jean (rodada de teste): não é espera pelo Jean, é o ritmo do dublê
     ritmoDoDubleMs: esperas.dubleMs,
+    // 14/12: o tempo dos cartões que o prazo fechou (a recomendação foi seguida sem o Jean): NÃO entra em `esperaDoJeanMs`
+    esperaPorPrazoMs: esperas.prazoMs,
     duracaoSemEsperaMs: duracao !== null ? Math.max(0, duracao - esperas.totalMs) : null,
     paradaMs: comprimento(intervalosDeParada),
     custo: {
@@ -1452,6 +1458,7 @@ export function analisar({
         (cartoes['comando-no-ambiente'] ?? 0),
       respondidosPeloDuble: esperas.lista.filter((x) => x.respondidoPor === 'duble').length,
       respondidosPeloChat: idsDoChat.size,
+      respondidosPorPrazo: esperas.lista.filter((x) => x.respondidoPor === 'prazo').length,
       respostasPrevias: esperas.previas
     },
     observacoes: {
@@ -1681,6 +1688,7 @@ export function analisar({
       ),
       totalMs: esperas.totalMs,
       dubleMs: esperas.dubleMs,
+      prazoMs: esperas.prazoMs,
       previas: esperas.previas
     },
     paradas: paradas.map(([x, y]) => ({ inicio: x, fim: y, ms: y - x })),
@@ -1802,7 +1810,7 @@ export function formatarTexto(r, gabarito = null) {
   )
   kv(
     'duração',
-    `${fmtDur(c.duracaoMs)} no total · ${fmtMin(c.esperaDoJeanMs)} esperando o Jean${c.ritmoDoDubleMs ? ` (e ${fmtMin(c.ritmoDoDubleMs)} de ritmo do dublê, que não conta como espera)` : ''} · ${fmtDur(c.duracaoSemEsperaMs)} sem as esperas${c.paradaMs ? ` · ${fmtMin(c.paradaMs)} parada sem evento (queda/reinício?)` : ''}`
+    `${fmtDur(c.duracaoMs)} no total · ${fmtMin(c.esperaDoJeanMs)} esperando o Jean${c.ritmoDoDubleMs ? ` (e ${fmtMin(c.ritmoDoDubleMs)} de ritmo do dublê, que não conta como espera)` : ''}${c.esperaPorPrazoMs ? ` (e ${fmtMin(c.esperaPorPrazoMs)} em cartões que o prazo fechou, sem o Jean)` : ''} · ${fmtDur(c.duracaoSemEsperaMs)} sem as esperas${c.paradaMs ? ` · ${fmtMin(c.paradaMs)} parada sem evento (queda/reinício?)` : ''}`
   )
   kv(
     'custo',
@@ -1996,13 +2004,15 @@ export function formatarTexto(r, gabarito = null) {
           fmtMin(e.ms).replace(' min', ''),
           // a resposta do dublê (rodada de teste) é o ritmo dele, não espera pelo Jean: a coluna separa as duas
           // 21/11: a devolução da conferência do chat também não é do dono (a coluna dizia "Jean" para ela)
-          e.respondida ? (e.respondidoPor === 'duble' ? 'dublê' : e.respondidoPor === 'chat' ? 'chat (conferência)' : 'Jean') : '-',
+          e.respondida ? (e.respondidoPor === 'duble' ? 'dublê' : e.respondidoPor === 'chat' ? 'chat (conferência)' : e.respondidoPor === 'prazo' ? 'prazo (sem o Jean)' : 'Jean') : '-',
           e.respondida
             ? e.tipo.startsWith('gate-')
               ? e.aprovado === true
                 ? 'aprovou'
                 : 'não aprovou'
-              : 'respondeu'
+              : e.respondidoPor === 'prazo'
+                ? 'seguiu a recomendação'
+                : 'respondeu'
             : 'SEM RESPOSTA',
           e.texto
         ])

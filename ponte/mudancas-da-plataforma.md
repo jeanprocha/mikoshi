@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-13 23:04
+`perguntar_ao_jean` com `recomendacao`: se o Jean não responder em 15 min, a chamada volta dizendo para você seguir a recomendação. Não é resposta dele: escreva "decidi pela recomendação, por prazo", e a decisão vai em destaque no cartão do merge. Até 3 por atividade. Continuam esperando por ele: pergunta sem recomendação, triagem aberta, fase de ambiente e os oks.
+
 ## 2026-12-13 21:30
 VPN por projeto: com "Ligar a VPN quando uma atividade abrir" (tela Rede), ela já está de pé quando a atividade começa e o vigia a religa se cair, até o fim. Se o Jean a desligar à mão, nada a religa: as ferramentas recusam com o motivo, e aí você diz a ele para que precisa.
 

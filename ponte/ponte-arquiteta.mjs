@@ -3984,7 +3984,7 @@ let mensagemDoJean = ''
  * A resposta volta por arquivo, no mesmo padrão do sentinela do `interromper`
  * — e quem apaga é este lado, o que serve de confirmação de que chegou.
  */
-function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo, conferencia, conferenciaDoChat }) {
+export function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, repositorios, spec, natureza, rotulo, conferencia, conferenciaDoChat, prazoMs }) {
   const id = `${Date.now()}`
   if (respostaPrevia && respostaPrevia.tipo === tipo) {
     const previa = respostaPrevia
@@ -4015,6 +4015,10 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
   // G.24 §3.D: `fases`/`decisoes` seguem o MESMO molde — só em `aprovar_plano`
   // (nunca em `perguntar_ao_jean`, que não os manda), ausentes numa sessão
   // presa a um bundle anterior a esta etapa.
+  // 14/12: o PRAZO da pergunta (`perguntar_ao_jean` com `recomendacao`, ver `prazo-da-pergunta.ts`): passado ele, o cartão fecha e a Arquiteta segue a
+  // recomendação. Só `tipo: 'pergunta'` (um gate nunca vence) e nunca na rodada de teste, onde o dublê já responde em 20 s. Sessão que morre durante o
+  // prazo (VPS reiniciada, tmux derrubado) NÃO é tratada: o temporizador morre com o processo e o `.pergunta.json` fica esperando o Jean, como antes do prazo.
+  const prazoDaPergunta = tipo === 'pergunta' && Number.isFinite(prazoMs) && prazoMs > 0 && !(modoTeste?.atual() ?? null) ? Math.round(prazoMs) : null
   const pergunta = {
     id,
     tipo,
@@ -4039,6 +4043,7 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
     // (`respondidoPor: 'chat'`); `feita` — o cartão de depois, com os pontos e a resposta do emissor em `conferenciaDoChat`.
     ...(conferencia === 'pedir' || conferencia === 'feita' ? { conferencia } : {}),
     ...(conferenciaDoChat ? { conferenciaDoChat } : {}),
+    ...(prazoDaPergunta ? { venceEm: new Date(Date.now() + prazoDaPergunta).toISOString() } : {}),
     em: new Date().toISOString()
   }
   try {
@@ -4100,8 +4105,28 @@ function perguntar({ tipo, texto, frase, opcoes, recomendacao, fases, decisoes, 
         tentarLer()
       }, testeDaRodada.ritmoDoDubleMs)
     }
+    // 14/12: o vencimento. Relê ANTES de vencer: a resposta (ou o pedido de cancelamento) que chegou no instante do prazo vale, e o Jean nunca
+    // perde para o relógio. Quem "responde" é o prazo, e o evento diz isso (`respondidoPor: 'prazo'`), para a medição e a tela não o contarem como ele.
+    let temporizadorDoPrazo = null
+    if (prazoDaPergunta) {
+      temporizadorDoPrazo = setTimeout(() => {
+        temporizadorDoPrazo = null
+        if (resolvido) return
+        tentarLer()
+        if (resolvido) return
+        resolvido = true
+        parar()
+        rmSync(ARQUIVO_RESPOSTA, { force: true })
+        rmSync(ARQUIVO_PERGUNTA, { force: true })
+        const minutos = prazoDaPergunta / 60_000
+        const resposta = { texto: `O prazo de ${Number.isInteger(minutos) ? minutos : minutos.toFixed(1)} min venceu sem resposta do Jean: a Arquiteta segue a recomendação${recomendacao ? ` ("${recomendacao}")` : ''}. Não é resposta dele.`, aprovado: false, porPrazo: true }
+        enviar({ event: 'resposta', id, tipo, texto: resposta.texto, aprovado: false, respondidoPor: 'prazo' })
+        resolve(resposta)
+      }, prazoDaPergunta)
+    }
     function parar() {
       clearInterval(poll)
+      if (temporizadorDoPrazo) clearTimeout(temporizadorDoPrazo)
       if (temporizadorDoDuble) clearTimeout(temporizadorDoDuble)
       try {
         watcher?.close()

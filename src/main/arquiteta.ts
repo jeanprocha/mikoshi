@@ -341,6 +341,7 @@ import {
   gravarLicoesDaConclusao
 } from './agentes/ferramentas-fechamento'
 import { criarClienteVercel, type ClienteVercel } from './vercel'
+import { blocoDasDecisoesPorPrazo, motivoDeNaoTerPrazo, notaDoTeto, PRAZO_PADRAO_MIN, prazoDaPerguntaMs, respostasParaAsGuardas, TETO_DE_DECISOES_POR_PRAZO, textoDoPrazoVencido } from './agentes/prazo-da-pergunta'
 import { mergePeloCartao, type IdentidadeDeCommit, type PoliticaDeAcessos } from './acessos'
 import { AVISO_LIXO_DE_EDITOR, SAIDA_DA_ARVORE_SUJA, ignorarLixoDeEditor } from './lixoDeEditor'
 // G.17 §A: só o tipo (apaga na compilação) — as opções que `perguntar_ao_jean`
@@ -1286,6 +1287,11 @@ export type Pergunta = {
    */
   recomendacao?: string
   /**
+   * 14/12: só em `perguntar_ao_jean` com `recomendacao` (e sem nenhuma das exceções de `motivoDeNaoTerPrazo`): depois de tantos ms sem
+   * resposta, a ponte fecha o cartão e devolve `porPrazo` — a Arquiteta segue a recomendação. Ausente = espera o Jean sem limite.
+   */
+  prazoMs?: number
+  /**
    * 30/10 (pedido do Jean, cartão refinado): a NATUREZA do pedido, declarada por quem pergunta — aprovação (gates), permissão
    * (comando/envio/plano no servidor), confirmação (comando que só ele roda), pergunta, replanejamento (checkpoint de fases).
    * A web deduzia pela forma do cartão; declarada aqui, vale para cartão novo que a tela ainda não conhece. `rotulo` é o texto
@@ -1333,6 +1339,11 @@ export type Resposta = {
    * devolução do Jean: nada vai ao SPEC.md como "Devolução do Jean", nem ao caderno, nem conta como merge recusado.
    */
   porChat?: boolean
+  /**
+   * 14/12: o prazo da pergunta venceu e quem "respondeu" foi ele, não o Jean (`prazoMs`). Nunca é palavra do Jean: nem caderno, nem
+   * comentário, nem `perguntasRespondidas` — a ferramenta guarda em `decisoesPorPrazo`.
+   */
+  porPrazo?: boolean
   /** 14/11 (ponto 3, mudança 3): o id (`cj-N`) do comentário do Jean que esta resposta registrou, quando ele escreveu algo além do botão. */
   comentarioId?: string
 }
@@ -7943,7 +7954,13 @@ export function blocoOndeFicouSemMerge(
   return `\n\n**Onde ficou (sem merge):**\n${linhas.join('\n')}`
 }
 
-async function okDaConclusaoSemMerge(
+/** 14/12: as decisões tomadas por prazo vão NO TOPO do cartão do merge e no da conclusão sem merge: é ali que o Jean tem a palavra final. `''` sem decisão. */
+export function blocoDoPrazoNoTopo(a: Pick<Atividade, 'decisoesPorPrazo'>): string {
+  const b = blocoDasDecisoesPorPrazo(a.decisoesPorPrazo).trimStart()
+  return b ? `${b}\n\n---\n\n` : ''
+}
+
+export async function okDaConclusaoSemMerge(
   opts: OpcoesArquiteta,
   a: Atividade,
   resultado: string,
@@ -7958,7 +7975,7 @@ async function okDaConclusaoSemMerge(
     tipo: 'gate-conclusao',
     natureza: 'aprovacao',
     rotulo: 'Aprovação · concluir a atividade',
-    texto: `**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}${blocoSemProva}`,
+    texto: `${blocoDoPrazoNoTopo(a)}**Concluir** — a atividade "${a.titulo}" está pronta para fechar, e ${porque}. Com o seu ok, eu fecho e arquivo a atividade com este resultado.${roteiroTeste?.trim() ? `\n\n**Roteiro para você conferir:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1500)}${blocoSemProva}`,
     frase: `Posso concluir a atividade "${a.titulo}"? Não há merge.`
   })
   if (resposta.aprovado !== true) {
@@ -9029,7 +9046,7 @@ async function mergeComOkDoJean(
     }
     const hora = medida.em.slice(11, 16)
     if (suiteVermelhaAceita?.trim()) {
-      const resposta = respostaQueAceitaVermelho(atividades.obterAtiva()?.perguntasRespondidas, medida.em, suiteVermelhaAceita)
+      const resposta = respostaQueAceitaVermelho(respostasParaAsGuardas(atividades.obterAtiva()), medida.em, suiteVermelhaAceita)
       if (resposta) {
         atividades.aceitarSuiteVermelha(medida.em, resposta)
         opts.emitir({ event: 'suite-vermelha-aceita', repositorio: nome, medidaEm: medida.em, resposta: resposta.slice(0, 200) })
@@ -9179,7 +9196,7 @@ async function mergeComOkDoJean(
       tipo: 'gate-merge',
       natureza: 'aprovacao',
       rotulo: 'Aprovação · merge na base',
-      texto: `${avisoDeBloqueio}**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
+      texto: `${avisoDeBloqueio}${blocoDoPrazoNoTopo(atividades.obterAtiva() ?? a)}**Merge na base** — a atividade "${a.titulo}" está pronta para concluir. Com o seu ok, faço o merge (fast-forward${haMergePelaPlataforma ? ', e merge de verdade onde a linha diz' : ''}) ${n === 1 ? 'deste repositório' : `destes ${n} repositórios`}:\n\n${lista}${plano.fora.length ? `\n\n**Fica de fora:**${notaFora}` : ''}${blocoVerdade}${blocoDocumentar}${blocoComentarios}${blocoNoAr}${blocoVermelhos}${blocoDepois}${blocoPublicacaoDoMerge}${preview}${a.teste ? '\n\nrodada de teste: as branches ficam só nos clones da VPS, sem push.' : ''}${roteiroTeste?.trim() ? `\n\n**Roteiro para você testar:**\n\n${roteiroTeste.trim()}` : ''}\n\n---\n\n**Resultado:** ${truncarNaFrase(resultado.trim(), 1200)}`,
       frase: n === 1 ? `Posso fazer o merge do ${plano.alvos[0]!.nome} na ${plano.alvos[0]!.base}?` : `Posso fazer o merge nos ${n} repositórios?`,
       repositorios: plano.alvos.map(({ nome, branch, base, commits }) => ({ nome, branch, base, commits }))
     })
@@ -10082,7 +10099,7 @@ export function criarFerramentasArquiteta(
     perguntar: async (p) => {
       const r = await optsDaPonte.perguntar(p)
       // 14/11 (ponto 3, mudança 1): a devolução da conferência é do chat, não do Jean — nem caderno, nem comentário.
-      if (r.porChat) return r
+      if (r.porChat || r.porPrazo) return r
       try {
         const complemento = complementoDaResposta(p.opcoes, r.texto)
         const gate = p.tipo === 'gate-spec' || p.tipo === 'gate-plano' || p.tipo === 'gate-merge' || p.tipo === 'gate-conclusao' ? p.tipo : undefined
@@ -12645,7 +12662,7 @@ export function criarFerramentasArquiteta(
 
       tool(
         'perguntar_ao_jean',
-        'Faz uma pergunta ao Jean e ESPERA a resposta. Use quando faltar uma decisão que é dele — uma ambiguidade da SPEC, uma escolha de produto, uma confirmação que nenhuma evidência do repositório responde. A chamada fica parada até ele responder; se ele estiver com a Mikoshi fechada, a pergunta aparece quando ele voltar. Não use para o ok do plano (isso é aprovar_plano) nem para o que você mesma pode descobrir com observar_projeto. Ele vai ver um CARTÃO de decisão no chat — a pergunta em prosa, as "opcoes" (se você as escreveu) como botões, a "recomendacao" marcada, e um campo "outro" para ele escrever livre. G.17 §A: sempre que a dúvida tiver caminhos claros, dê as opções e recomende uma — poupa ele de digitar a resposta óbvia.' + ACRESCIMO_PERGUNTAR_AO_JEAN,
+        'Faz uma pergunta ao Jean e ESPERA a resposta. Use quando faltar uma decisão que é dele — uma ambiguidade da SPEC, uma escolha de produto, uma confirmação que nenhuma evidência do repositório responde. A chamada fica parada até ele responder (a pergunta aparece quando ele voltar, se estiver com a Mikoshi fechada) — MAS com `recomendacao`, passado o prazo (' + PRAZO_PADRAO_MIN + ' min) sem resposta a chamada volta dizendo para você seguir a recomendação (não é resposta dele; a decisão vai em destaque no cartão do merge): recomendar é aceitar isso. Não use para o ok do plano (isso é aprovar_plano) nem para o que você mesma pode descobrir com observar_projeto. Ele vai ver um CARTÃO de decisão no chat — a pergunta em prosa, as "opcoes" (se você as escreveu) como botões, a "recomendacao" marcada, e um campo "outro" para ele escrever livre. G.17 §A: sempre que a dúvida tiver caminhos claros, dê as opções e recomende uma — poupa ele de digitar a resposta óbvia.' + ACRESCIMO_PERGUNTAR_AO_JEAN,
         {
           // G.25 §12 item 3 — sem `.min()` no schema (ver `validarTetos`); o
           // piso de verdade é checado no topo do handler. `opcoes`/`rotulo`/
@@ -12684,7 +12701,7 @@ export function criarFerramentasArquiteta(
             .max(TETOS_DOS_AGENTES.rotuloDaOpcao)
             .optional()
             .describe(
-              'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
+              'O "rotulo" (idêntico, letra por letra) da opção de "opcoes" que você recomenda; se ele não responder no prazo, é esta que você segue. Só faz sentido junto de "opcoes" — precisa bater com um dos rótulos, ou a chamada é recusada.'
             ),
           medido: z
             .string()
@@ -12843,6 +12860,25 @@ export function criarFerramentasArquiteta(
           if (repetida) {
             return erro(`você já tem a resposta: ${repetida.resposta}`)
           }
+          // 14/12: a mesma dúvida que já venceu por prazo não abre outro cartão de 15 min: a decisão está tomada e vai ao cartão do merge.
+          const repetidaPorPrazo = textoDoCheckpoint ? null : perguntaRepetida(pergunta, (atividadeAtiva?.decisoesPorPrazo ?? []).map((d) => ({ resumo: d.resumo, resposta: d.opcao })))
+          if (repetidaPorPrazo) {
+            return erro(`já decidido por prazo: siga ${repetidaPorPrazo.resposta}. Não foi resposta do Jean: a decisão vai em destaque no cartão do merge. Se há um fato novo, pergunte de outro jeito e sem "recomendacao" (assim a pergunta espera por ele).`)
+          }
+          // 14/12 (decisão do Jean): com `recomendacao`, o prazo vencido faz a chamada voltar dizendo para seguir a recomendação. As exceções
+          // (checkpoint, triagem aberta, fase de ambiente em curso, pedido de concluir sem merge, teto de decisões, rodada de teste) esperam
+          // o Jean como sempre: a resposta dele é o que a guarda ou a fase exige, e o prazo nunca a substitui.
+          const prazoMs = prazoDaPerguntaMs()
+          const motivoSemPrazo = motivoDeNaoTerPrazo({
+            prazoMs,
+            recomendacao,
+            checkpoint: !!textoDoCheckpoint,
+            triagemAberta: !!(atividadeAtiva && triagemAberta(atividadeAtiva.pasta)),
+            faseDeAmbienteEmCurso: !!atividadeAtiva?.fases.some((f) => f.estado === 'em-curso' && f.tipo === 'ambiente'),
+            pedeConcluirSemMerge: pedidoDeConcluirSemMerge([pergunta, ...(opcoes ?? []).flatMap((o) => [o.rotulo, o.porque])].join('\n')),
+            decisoesPorPrazo: atividadeAtiva?.decisoesPorPrazo?.length ?? 0,
+            rodadaDeTeste: !!atividadeAtiva?.teste
+          })
           const resposta = await opts.perguntar({
             tipo: 'pergunta',
             natureza: textoDoCheckpoint ? 'replanejamento' : 'pergunta',
@@ -12850,8 +12886,26 @@ export function criarFerramentasArquiteta(
             texto: pergunta,
             frase: fraseParaOJean,
             ...(opcoes ? { opcoes } : {}),
-            ...(recomendacao ? { recomendacao } : {})
+            ...(recomendacao ? { recomendacao } : {}),
+            ...(motivoSemPrazo === null && prazoMs ? { prazoMs } : {})
           })
+          // 14/12: o prazo venceu. NÃO é resposta do Jean: nada de `ultimaRespostaDoJeanEm`, de fase de ambiente (a resposta dele é a prova),
+          // de `perguntasRespondidas` nem de caderno. Fica em `decisoesPorPrazo`, que só `suite_vermelha_aceita` e a dispensa da QA leem.
+          if (resposta.porPrazo) {
+            const seguida = opcoes?.find((o) => o.rotulo === recomendacao)
+            const feitas = (atividadeAtiva?.decisoesPorPrazo?.length ?? 0) + 1
+            if (atividadeAtiva) {
+              atividades.registrarDecisaoPorPrazo({
+                em: new Date().toISOString(),
+                prazoMin: (prazoMs ?? 0) / 60_000,
+                resumo: normalizar(pergunta).slice(0, 120),
+                pergunta: truncarNaFrase(pergunta, 300),
+                opcao: recomendacao ?? '',
+                ...(seguida?.porque ? { porque: seguida.porque } : {})
+              })
+            }
+            return texto(textoDoPrazoVencido({ prazoMin: (prazoMs ?? 0) / 60_000, opcao: recomendacao ?? '', ...(seguida?.porque ? { porque: seguida.porque } : {}), restantes: Math.max(0, TETO_DE_DECISOES_POR_PRAZO - feitas) }))
+          }
           // G.29: a hora da resposta — `responder_triagem` com decisão "jean" só vale depois de uma pergunta respondida DEPOIS da triagem.
           ultimaRespostaDoJeanEm = Date.now()
           // Numa fase de ambiente em curso, o que o Jean viu (a prova no navegador) é a evidência da fase.
@@ -12869,7 +12923,7 @@ export function criarFerramentasArquiteta(
               truncarNaFrase(resposta.texto, 300)
             )
           }
-          return texto(`O Jean respondeu:\n\n${resposta.texto}`)
+          return texto(`O Jean respondeu:\n\n${resposta.texto}${motivoSemPrazo === 'teto' ? notaDoTeto() : ''}`)
         }
       ),
 

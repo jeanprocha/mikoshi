@@ -53,6 +53,7 @@
     "test:aceite-metodo": "node scripts/testar-aceite-metodo.mjs",
     "test:avisos": "node scripts/testar-avisos.mjs",
     "test:uma-decisao-por-pergunta": "node scripts/testar-uma-decisao-por-pergunta.mjs",
+    "test:pergunta-com-prazo": "node scripts/testar-pergunta-com-prazo.mjs",
     "test:log-por-atividade": "node scripts/testar-log-por-atividade.mjs",
     "test:travas": "node scripts/testar-travas.mjs",
     "test:arvore-suja": "node scripts/testar-arvore-suja.mjs",
