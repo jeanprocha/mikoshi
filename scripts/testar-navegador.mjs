@@ -18,6 +18,7 @@ import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { deflateRawSync } from 'node:zlib'
 
 const NA_VPS = process.argv.includes('--na-vps')
 const SEM_VPS = process.argv.includes('--sem-vps')
@@ -33,6 +34,77 @@ function ok(nome, cond, detalhe = '') {
     console.log(`FALHOU - ${nome}${detalhe ? `\n         ${String(detalhe).slice(0, 700).replace(/\n/g, '\n         ')}` : ''}`)
   }
 }
+
+/** Um PDF mínimo e VÁLIDO (tabela de referências com os deslocamentos certos): uma lista de linhas por página. */
+function pdfDeTeste(paginas) {
+  const objs = []
+  objs[1] = '<< /Type /Catalog /Pages 2 0 R >>'
+  objs[2] = `<< /Type /Pages /Kids [${paginas.map((_, i) => `${4 + i * 2} 0 R`).join(' ')}] /Count ${paginas.length} >>`
+  objs[3] = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'
+  paginas.forEach((linhas, i) => {
+    const fluxo = `BT /F1 12 Tf 50 780 Td 16 TL ${linhas.map((l) => `(${l.replace(/[\\()]/g, '\\$&')}) Tj T*`).join(' ')} ET`
+    objs[4 + i * 2] = `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + i * 2} 0 R >>`
+    objs[5 + i * 2] = `<< /Length ${Buffer.byteLength(fluxo, 'latin1')} >>\nstream\n${fluxo}\nendstream`
+  })
+  let corpo = '%PDF-1.4\n'
+  const pos = []
+  for (let k = 1; k < objs.length; k++) {
+    pos[k] = Buffer.byteLength(corpo, 'latin1')
+    corpo += `${k} 0 obj\n${objs[k]}\nendobj\n`
+  }
+  const xref = Buffer.byteLength(corpo, 'latin1')
+  corpo += `xref\n0 ${objs.length}\n0000000000 65535 f \n${pos.slice(1).map((x) => `${String(x).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return Buffer.from(corpo, 'latin1')
+}
+
+/** Um zip montado à mão: `{ nome, dados, metodo?: 0 | 8, flags?, declarado? }` — `declarado` mente o tamanho, `flags: 1` marca senha. */
+function zipDeTeste(entradas) {
+  const locais = []
+  const centrais = []
+  let pos = 0
+  for (const e of entradas) {
+    const nome = Buffer.from(e.nome, 'utf8')
+    const metodo = e.metodo ?? 8
+    const comp = metodo === 0 ? e.dados : deflateRawSync(e.dados)
+    const flags = (e.flags ?? 0) | 0x800
+    const tamanho = e.declarado ?? e.dados.length
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)
+    local.writeUInt16LE(flags, 6)
+    local.writeUInt16LE(metodo, 8)
+    local.writeUInt32LE(comp.length, 18)
+    local.writeUInt32LE(tamanho, 22)
+    local.writeUInt16LE(nome.length, 26)
+    const central = Buffer.alloc(46)
+    central.writeUInt32LE(0x02014b50, 0)
+    central.writeUInt16LE(20, 4)
+    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(flags, 8)
+    central.writeUInt16LE(metodo, 10)
+    central.writeUInt32LE(comp.length, 20)
+    central.writeUInt32LE(tamanho, 24)
+    central.writeUInt16LE(nome.length, 28)
+    central.writeUInt32LE(pos, 42)
+    locais.push(local, nome, comp)
+    centrais.push(central, nome)
+    pos += 30 + nome.length + comp.length
+  }
+  const diretorio = Buffer.concat(centrais)
+  const fim = Buffer.alloc(22)
+  fim.writeUInt32LE(0x06054b50, 0)
+  fim.writeUInt16LE(entradas.length, 8)
+  fim.writeUInt16LE(entradas.length, 10)
+  fim.writeUInt32LE(diretorio.length, 12)
+  fim.writeUInt32LE(pos, 16)
+  return Buffer.concat([...locais, diretorio, fim])
+}
+const XML_DE_TESTE = `<?xml version="1.0" encoding="UTF-8"?><nfeProc><NFe><infNFe Id="NFe1"><ide><nNF>303</nNF></ide><total><ICMSTot><vNF>654.58</vNF></ICMSTot><vNFTot>670.12</vNFTot></total></infNFe><Signature><X509Certificate>${'A'.repeat(900)}</X509Certificate></Signature></NFe></nfeProc>`
+const PDF_DE_TESTE = () =>
+  pdfDeTeste([
+    ['DANFE   FOLHA 1/2', 'CRT - REGIME TRIBUTARIO DO EMITENTE', '3 - REGIME NORMAL', 'DESCRIÇÃO DO PRODUTO / SERVIÇO      VLR TOTAL', 'P001 - Produto 001                    21,82'],
+    ['DANFE   FOLHA 2/2', '3 - REGIME NORMAL', 'DESCRIÇÃO DO PRODUTO / SERVIÇO      VLR TOTAL', 'P013 - Produto 013                    21,82', 'VALOR TOTAL DA NOTA 654,58']
+  ])
 
 if (!NA_VPS) {
   // O bundle é o que a ponte carrega de verdade: compila de novo antes de testar.
@@ -464,12 +536,90 @@ if (!NA_VPS) {
     }
   }
 
+  // --- o arquivo que a tela baixa (14/12, DANFE da 22577): a parte pura
+  {
+    const bytes = (t) => Buffer.from(t, 'latin1')
+    ok('arquivo: o tipo vem do conteúdo — PDF, PDF com lixo antes, zip, XML com BOM, texto e binário', [N.tipoDoArquivo(PDF_DE_TESTE()), N.tipoDoArquivo(bytes('lixo\n%PDF-1.4 x')), N.tipoDoArquivo(zipDeTeste([{ nome: 'a.txt', dados: bytes('oi') }])), N.tipoDoArquivo(Buffer.from('\ufeff<?xml version="1.0"?><a/>', 'utf8')), N.tipoDoArquivo(bytes('col1;col2\n1;2\n')), N.tipoDoArquivo(Buffer.from([1, 2, 0, 3]))].join() === 'pdf,pdf,zip,xml,texto,binario')
+    ok('arquivo: extensão não engana — "nota.pdf" com texto dentro é texto', N.tipoDoArquivo(bytes('isto não é um pdf')) === 'texto')
+    ok('arquivo: texto em UTF-8 e em ISO-8859-1 saem com acento', N.decodificarTexto(Buffer.from('descrição', 'utf8')) === 'descrição' && N.decodificarTexto(Buffer.from('descrição', 'latin1')) === 'descrição')
+    const nomes = [['../../etc/passwd', '01-passwd'], ['_.._etc_lote danfes.zip', '01-etc_lote-danfes.zip'], ['relatório de vendas.csv', '01-relatorio-de-vendas.csv'], ['', '01-arquivo'], ['.htaccess', '01-htaccess'], ['C:\\Users\\x\\DANFE 303.pdf', '01-DANFE-303.pdf'], ['..', '01-arquivo']]
+    ok('arquivo: o nome gravado não sobe de pasta, não fica oculto e perde acento e espaço', nomes.every(([de, para]) => N.nomeSeguroDeArquivo(de, 1) === para), nomes.map(([de]) => N.nomeSeguroDeArquivo(de, 1)).join(' | '))
+    ok('arquivo: nome enorme é cortado e guarda a extensão', N.nomeSeguroDeArquivo(`${'a'.repeat(300)}.pdf`, 12).length <= 80 && N.nomeSeguroDeArquivo(`${'a'.repeat(300)}.pdf`, 12).endsWith('.pdf') && N.nomeSeguroDeArquivo('x.pdf', 12).startsWith('12-'))
+    const paginas = N.paginasDoPdf('A                         B\n\n\n\nC   \n\fpágina dois\n\f')
+    ok('PDF: páginas separadas, colunas com três espaços, sem linha em branco repetida nem espaço no fim', paginas.length === 2 && paginas[0] === 'A   B\n\nC' && paginas[1] === 'página dois', JSON.stringify(paginas))
+    const xml = N.formatarXml(XML_DE_TESTE)
+    ok('XML: uma tag por linha, folha numa linha só, e valor longo vira o tamanho', /\n\s+<vNF>654\.58<\/vNF>\n/.test(xml) && xml.includes('<X509Certificate>…(900 caracteres)</X509Certificate>') && xml.split('\n').length > 10, xml)
+
+    // zip
+    const grande = Buffer.alloc(3 * 1024 * 1024, 0x41)
+    const zip = zipDeTeste([
+      { nome: 'danfe-303.pdf', dados: PDF_DE_TESTE() },
+      { nome: '../../fora/nota.xml', dados: bytes(XML_DE_TESTE), metodo: 0 },
+      { nome: 'pasta/', dados: Buffer.alloc(0), metodo: 0 },
+      { nome: 'segredo.txt', dados: bytes('x'), flags: 1 },
+      { nome: 'bomba.txt', dados: grande, declarado: 10 }
+    ])
+    const idx = N.entradasDoZip(zip)
+    ok('zip: a lista vem do índice, com o nome como está e a pasta marcada', idx.ok && idx.total === 5 && idx.entradas.map((e) => e.nome).join() === 'danfe-303.pdf,../../fora/nota.xml,pasta/,segredo.txt,bomba.txt' && idx.entradas[2].pasta === true, JSON.stringify(idx))
+    const ex = (i, teto) => N.extrairDoZip(zip, idx.entradas[i], teto)
+    ok('zip: extrai compactado e guardado sem compactar, na memória', ex(0).ok && N.tipoDoArquivo(ex(0).dados) === 'pdf' && ex(1).ok && ex(1).dados.toString('latin1') === XML_DE_TESTE)
+    ok('zip: arquivo com senha não é aberto', ex(3).ok === false && /senha/.test(ex(3).motivo), JSON.stringify(ex(3)))
+    ok('zip: tamanho declarado menor que o real é cortado na descompactação (bomba)', ex(4, 1024 * 1024).ok === false && /grande demais/.test(ex(4, 1024 * 1024).motivo), JSON.stringify(ex(4, 1024 * 1024)))
+    ok('zip: arquivo cortado e zip64 são recusados com o motivo', N.entradasDoZip(zip.subarray(0, zip.length - 30)).ok === false && N.entradasDoZip(bytes('PK\u0003\u0004 nada')).ok === false)
+
+    // o documento e os passos ler / conferir / foto
+    const p1 = 'DANFE   FOLHA 1/2\n3 - REGIME NORMAL\nDESCRIÇÃO DO PRODUTO / SERVIÇO   VLR TOTAL\nP001 - Produto 001   21,82'
+    const p2 = 'DANFE   FOLHA 2/2\n3 - REGIME NORMAL\nDESCRIÇÃO DO PRODUTO / SERVIÇO   VLR TOTAL\nVALOR TOTAL\nDA NOTA 654,58'
+    const pdf = { nome: 'DANFE 303.pdf', tipo: 'pdf', bytes: 52000, paginas: [p1, p2], totalDePaginas: 2, fotos: ['arquivo-01-p1.png', 'arquivo-01-p2.png'] }
+    const docPdf = { arquivo: 'arquivos/01-DANFE-303.pdf', nome: 'DANFE 303.pdf', tipo: 'pdf', bytes: 52000, partes: [pdf] }
+    const tudo = N.lerDoDocumento(docPdf)
+    ok('ler o PDF: cabeçalho, as duas páginas inteiras e as linhas preservadas', tudo.ok && tudo.lido.startsWith('[DANFE 303.pdf · PDF · 2 página(s)]\n=== página 1 de 2 ===\nDANFE   FOLHA 1/2\n') && tudo.lido.includes('=== página 2 de 2 ===') && tudo.detalhe.includes('2 de 2 página(s)'), JSON.stringify(tudo))
+    const curto = N.lerDoDocumento(docPdf, {}, 200)
+    ok('ler o PDF sem caber: só páginas INTEIRAS, e diz como ler a que faltou', curto.ok && curto.lido.includes('=== página 1 de 2 ===') && !curto.lido.includes('=== página 2 de 2') && curto.lido.includes('`pagina: 2`'), JSON.stringify(curto))
+    const so2 = N.lerDoDocumento(docPdf, { pagina: 2 })
+    ok('ler pagina: 2 traz só ela', so2.ok && so2.lido.includes('FOLHA 2/2') && !so2.lido.includes('FOLHA 1/2'), JSON.stringify(so2))
+    ok('ler página que não existe diz quantas o PDF tem', N.lerDoDocumento(docPdf, { pagina: 3 }).ok === false && N.lerDoDocumento(docPdf, { pagina: 3 }).motivo.includes('tem 2 página(s); não há página 3'))
+    const trecho = N.lerDoDocumento(docPdf, { alvo: 'regime  NORMAL' })
+    ok('ler com alvo: o trecho em volta, sem diferenciar caixa nem espaço, com a página', trecho.ok && trecho.lido.includes('--- página 1, linha 1 a') && trecho.detalhe.includes('2 ocorrência(s)'), JSON.stringify(trecho))
+    ok('ler com alvo que não existe falha dizendo onde procurou', N.lerDoDocumento(docPdf, { alvo: 'REGIME ESPECIAL' }).ok === false && N.lerDoDocumento(docPdf, { alvo: 'REGIME ESPECIAL', pagina: 2 }).motivo.includes('página 2'))
+    const semTexto = N.lerDoDocumento({ ...docPdf, partes: [{ ...pdf, paginas: ['', ''] }] })
+    ok('PDF só de imagem: diz que não tem texto e aponta as fotos', semTexto.ok && semTexto.lido.includes('não tem texto') && semTexto.lido.includes('arquivo-01-p1.png'), JSON.stringify(semTexto))
+    const confere = (texto, pedido) => N.documentoConfere(docPdf, texto, pedido)
+    ok('conferir no PDF: acha sem caixa e sem espaço, e texto que quebrou de linha', confere('descrição do produto / serviço').confere === true && confere('VALOR TOTAL DA NOTA 654,58').confere === true && confere('REGIME ESPECIAL').confere === false)
+    ok('conferir com pagina olha só a página; com exato, espaço e caixa contam', confere('FOLHA 2/2', { pagina: 1 }).confere === false && confere('FOLHA 2/2', { pagina: 2 }).confere === true && confere('danfe   folha 1/2', { exato: true }).confere === false && confere('DANFE   FOLHA 1/2', { exato: true }).confere === true)
+    ok('conferir diz onde procurou', confere('x', { pagina: 2 }).onde === '"DANFE 303.pdf", página 2', JSON.stringify(confere('x', { pagina: 2 })))
+    ok('foto do PDF: a da página pedida (a 1ª sem pedido); página que não existe é recusada', N.fotoDoDocumento(docPdf).foto === 'arquivo-01-p1.png' && N.fotoDoDocumento(docPdf, { pagina: 2 }).foto === 'arquivo-01-p2.png' && N.fotoDoDocumento(docPdf, { pagina: 5 }).ok === false)
+    ok('descrição do PDF baixado: o que veio, onde ficou, as fotos e como ler', /veio um ARQUIVO.*"DANFE 303\.pdf" \(PDF, 2 página\(s\), 51 KB\), salvo em arquivos\/01-DANFE-303\.pdf\. Foto das páginas: arquivo-01-p1\.png, arquivo-01-p2\.png\..*`pagina: N`/s.test(N.descreverDocumento(docPdf)), N.descreverDocumento(docPdf))
+
+    const parteXml = { nome: 'nota.xml', tipo: 'xml', bytes: 1200, texto: xml }
+    const docXml = { arquivo: 'arquivos/02-nota.xml', nome: 'nota.xml', tipo: 'xml', bytes: 1200, partes: [parteXml] }
+    ok('XML: ler com alvo chega ao bloco de totais; `pagina` é recusada; foto não falha', N.lerDoDocumento(docXml, { alvo: '<total>' }).lido.includes('<vNFTot>670.12</vNFTot>') && N.lerDoDocumento(docXml, { pagina: 1 }).ok === false && N.fotoDoDocumento(docXml).ok === true && N.fotoDoDocumento(docXml).foto === null)
+    ok('XML: ler cortado diz o tamanho e como chegar ao resto', N.lerDoDocumento(docXml, {}, 120).lido.includes('cortado em 120 de'), N.lerDoDocumento(docXml, {}, 120).lido)
+    const semLeitor = { arquivo: 'arquivos/03-x.pdf', nome: 'x.pdf', tipo: 'pdf', bytes: 10, partes: [{ nome: 'x.pdf', tipo: 'pdf', bytes: 10, naoLido: 'esta máquina não tem o leitor de PDF' }] }
+    ok('PDF não lido (sem leitor): ler e conferir falham com o motivo, e a descrição o diz', N.lerDoDocumento(semLeitor).ok === false && N.lerDoDocumento(semLeitor).motivo.includes('não tem o leitor') && N.documentoConfere(semLeitor, 'x').ok === false && N.descreverDocumento(semLeitor).includes('NÃO LIDO'))
+
+    const docZip = { arquivo: 'arquivos/04-lote.zip', nome: 'lote.zip', tipo: 'zip', bytes: 90000, totalDeEntradas: 4, entradas: [], partes: [pdf, { ...pdf, nome: 'DANFE 304.pdf', paginas: ['OUTRA NOTA 304'], totalDePaginas: 1, fotos: [] }, parteXml, { nome: 'logo.png', tipo: 'binario', bytes: 9, naoLido: 'tipo de arquivo que não sei ler' }] }
+    const lista = N.lerDoDocumento(docZip)
+    ok('zip: ler lista o que há dentro (com o não lido) e começa pelo primeiro', lista.ok && lista.lido.startsWith('[lote.zip · zip · 4 arquivo(s)]\n- "DANFE 303.pdf" (PDF, 2 página(s)') && lista.lido.includes('- "logo.png" (binário, 9 B) — NÃO LIDO') && lista.lido.includes('=== página 1 de 2 ==='), JSON.stringify(lista))
+    ok('zip: `arquivo` escolhe por pedaço do nome; ambíguo e inexistente dizem os nomes', N.lerDoDocumento(docZip, { arquivo: '304' }).lido.includes('OUTRA NOTA 304') && N.lerDoDocumento(docZip, { arquivo: 'danfe' }).motivo.includes('casa com 2 arquivos') && N.lerDoDocumento(docZip, { arquivo: 'nada' }).motivo.includes('DANFE 303.pdf'))
+    ok('zip: conferir sem `arquivo` procura em todos os lidos; com `arquivo`, só nele', N.documentoConfere(docZip, 'OUTRA NOTA 304').confere === true && N.documentoConfere(docZip, '<vNFTot>670.12</vNFTot>').confere === true && N.documentoConfere(docZip, 'OUTRA NOTA 304', { arquivo: '303' }).confere === false)
+    ok('`arquivo` fora de zip é recusado', N.lerDoDocumento(docPdf, { arquivo: 'x' }).ok === false && N.lerDoDocumento(docPdf, { arquivo: 'x' }).motivo.includes('de dentro de um zip'))
+
+    // os passos e o resumo
+    const comArquivo = N.validarPassos([{ acao: 'abrir', url: 'https://x.com/danfe.pdf' }, { acao: 'ler', pagina: 2 }, { acao: 'ler', alvo: 'TOTAL', arquivo: ' nota.xml ' }, { acao: 'conferir', texto: 'REGIME', pagina: 2 }, { acao: 'foto', nome: 'p2', pagina: 2 }, { acao: 'esperar', alvo: 'DANFE', pagina: 1 }])
+    ok('passos: `pagina` e `arquivo` passam em ler, conferir, foto e esperar', comArquivo.ok && comArquivo.passos[1].pagina === 2 && comArquivo.passos[2].arquivo === 'nota.xml' && comArquivo.passos[3].pagina === 2 && comArquivo.passos[4].pagina === 2 && comArquivo.passos[5].pagina === 1, JSON.stringify(comArquivo))
+    ok('passos: `pagina` zero, quebrada ou texto e `arquivo` vazio são recusados; em `clicar` são ignorados', [0, 1.5, '2'].every((x) => N.validarPassos([{ acao: 'ler', pagina: x }]).ok === false) && N.validarPassos([{ acao: 'conferir', texto: 'a', arquivo: '  ' }]).ok === false && N.validarPassos([{ acao: 'clicar', alvo: 'x', pagina: 2 }]).passos[0].pagina === undefined)
+    ok('a chave do passo muda com a página e fica igual à de sempre sem ela', N.chaveDoPassoDeTela({ acao: 'ler', pagina: 2 }) !== N.chaveDoPassoDeTela({ acao: 'ler', pagina: 3 }) && N.chaveDoPassoDeTela({ acao: 'ler' }) === 'ler|' && N.chaveDoPassoDeTela({ acao: 'conferir', texto: 'a' }) === 'conferir||a')
+    const resumoDoc = N.montarResumo({ ok: true, geradoEm: '', pasta: 'provas/tela-x', ms: 900, passos: [{ fase: 'prova', n: 1, acao: 'ler', descricao: 'ler a tela', estado: 'ok', ms: 1, lido: 'A   B\nC   D', emLinhas: true }, { fase: 'prova', n: 2, acao: 'ler', descricao: 'ler a tela', estado: 'ok', ms: 1, lido: 'A   B\nC   D' }], fotos: [], arquivos: ['arquivos/01-x.pdf (PDF, 2 página(s), 51 KB)'], rede: { total: 0, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } }, console: { erros: 0, avisos: 0 }, navegacoesBloqueadas: [] })
+    ok('resumo: o texto do arquivo fica em linhas, o da tela continua numa só, e os arquivos são listados', resumoDoc.includes('    texto do arquivo:\n    | A   B\n    | C   D') && resumoDoc.includes('    texto lido: A B C D') && resumoDoc.includes('Arquivos baixados: arquivos/01-x.pdf (PDF, 2 página(s), 51 KB)'), resumoDoc)
+  }
+
   // --- a execução real, na VPS
   if (!SEM_VPS) {
     const dirRemoto = `/tmp/mikoshi-teste-navegador-${process.pid}-${Date.now().toString(36)}`
     const ssh = (cmd, input) => spawnSync('ssh', ['mikoshi', cmd], { input, encoding: input ? undefined : 'utf8', maxBuffer: 64 * 1024 * 1024 })
     try {
-      const tar = spawnSync('tar', ['cf', '-', '-C', 'ponte', 'navegador.mjs', 'navegador.bundle.mjs', '-C', '../scripts', 'testar-navegador.mjs', 'conferir-ficha-navegador.mjs'], { maxBuffer: 64 * 1024 * 1024 })
+      const tar = spawnSync('tar', ['cf', '-', '-C', 'ponte', 'navegador.mjs', 'navegador.bundle.mjs', 'arquivo-baixado.mjs', '-C', '../scripts', 'testar-navegador.mjs', 'conferir-ficha-navegador.mjs'], { maxBuffer: 64 * 1024 * 1024 })
       if (tar.status !== 0) throw new Error(`tar falhou: ${tar.stderr}`)
       const envio = ssh(`mkdir -p ${dirRemoto} && tar xf - -C ${dirRemoto} && ln -s /home/jean/mikoshi-ponte/node_modules ${dirRemoto}/node_modules`, tar.stdout)
       if (envio.status !== 0) throw new Error(`não consegui copiar para a VPS: ${envio.stderr}`)
@@ -522,6 +672,17 @@ function servidor() {
     const html = (corpo, extra = {}) => (res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...extra }), res.end(corpo))
     const logado = /sessao=ok/.test(req.headers.cookie ?? '')
     if (url.pathname === '/') return html(HOME)
+    // 14/12 (DANFE da 22577): a tela entrega ARQUIVO. `inline` é como o sistema PHP serve o PDF; o Chromium sem janela baixa do mesmo jeito.
+    if (url.pathname === '/baixar/danfe.pdf') return (res.writeHead(200, { 'content-type': 'application/pdf', 'content-disposition': 'inline; filename="DANFE 303.pdf"' }), res.end(PDF_DE_TESTE()))
+    if (url.pathname === '/baixar/nota.xml') return (res.writeHead(200, { 'content-type': 'application/xml', 'content-disposition': 'attachment; filename="nota-303.xml"' }), res.end(XML_DE_TESTE))
+    if (url.pathname === '/baixar/lote.zip') {
+      const zip = zipDeTeste([{ nome: 'danfe-303.pdf', dados: PDF_DE_TESTE() }, { nome: '../../fora/nota-303.xml', dados: Buffer.from(XML_DE_TESTE) }, { nome: 'logo.bin', dados: Buffer.from([0, 1, 2, 0]) }])
+      return (res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="../../etc/lote danfes.zip"' }), res.end(zip))
+    }
+    if (url.pathname === '/baixar/tela') {
+      return html(`<h1>Notas fiscais</h1><p>NF-e 303 autorizada</p><a href="/baixar/danfe.pdf">Imprimir DANFE</a> <a href="/baixar/danfe.pdf" target="_blank">DANFE em nova aba</a> <a href="http://localhost:${porta}/baixar/nota.xml">XML de outro host</a>
+<button onclick="const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['col1;col2\\n1;2\\n'],{type:'text/csv'}));a.download='relatório de vendas.csv';a.click()">Exportar CSV</button>`)
+    }
     if (url.pathname === '/api/os') return (res.writeHead(200, { 'content-type': 'application/json' }), res.end('{"id":42}'))
     if (url.pathname === '/api/falha') return (res.writeHead(500, { 'content-type': 'application/json' }), res.end('{"erro":"boom"}'))
     // 30/10 (quinta atividade da REIN): a loja é um <select> nativo; a letra "T" caía em TUBIS. O div#escolhida mostra o que o `change` viu.
@@ -1072,6 +1233,53 @@ ${valores(b)}`)
     ok('R21: o conferir que falha lista o erro do campo e diz que está fora da vista', sv.ok === false && dsv.includes('Razão social') && dsv.includes('Informe a razão social') && dsv.includes('FORA DA VISTA'), dsv)
     const sem = await rodar('/estilo?cabe=1', [{ acao: 'conferir', texto: 'não existe', ms: 300 }])
     ok('R21: sem erro de validação na página, o detalhe não ganha a parte dos erros', sem.ok === false && !(sem.passos[1]?.detalhe ?? '').includes('erros de validação'), sem.passos[1]?.detalhe)
+  }
+  // R22 (14/12, DANFE da 22577): a tela entrega um ARQUIVO. Antes o passo morria em "Download is starting" e a QA fechou 0 de 9.
+  {
+    const pasta = join(tmp, 'r22')
+    mkdirSync(pasta)
+    let nRodada = 0
+    const rodar = (passos) => {
+      const d = join(pasta, String(++nRodada))
+      mkdirSync(d)
+      return executarTela({ apelido: 'x', pasta: d, passos, hosts: ['127.0.0.1'], tetoMs: 60_000 }, { playwright: PW }).then((r) => ({ r, d }))
+    }
+    const det = (r, i) => r.passos[i]?.detalhe ?? ''
+    const estados = (r) => JSON.stringify(r.passos.map((p) => [p.acao, p.estado, p.detalhe]))
+    // O leitor de PDF (poppler) é da máquina: sem ele o arquivo fica salvo e o passo diz o que falta — as duas situações são testadas.
+    const temLeitor = spawnSync('pdftotext', ['-v']).error === undefined
+    console.log(`     (leitor de PDF nesta máquina: ${temLeitor ? 'sim' : 'NÃO — os casos de texto do PDF conferem a mensagem de falta'})`)
+    if (temLeitor) {
+      const { r, d } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/danfe.pdf` }, { acao: 'ler' }, { acao: 'ler', pagina: 2 }, { acao: 'conferir', texto: 'descrição do produto / serviço', pagina: 2 }, { acao: 'conferir', texto: 'REGIME ESPECIAL', ausente: true }, { acao: 'ler', alvo: 'VALOR TOTAL DA NOTA' }, { acao: 'foto', nome: 'tela' }, { acao: 'foto', nome: 'pagina-2', pagina: 2 }])
+      ok('R22: abrir o endereço do PDF passa, e os passos seguintes leem o arquivo', r.ok === true, estados(r))
+      ok('R22: o abrir diz que veio um arquivo, com as páginas e as fotos', /veio um ARQUIVO.*"DANFE 303\.pdf" \(PDF, 2 página\(s\).*arquivo-01-p1\.png, arquivo-01-p2\.png/s.test(det(r, 0)), det(r, 0))
+      ok('R22: ler traz as páginas em linhas, com acento', r.passos[1].emLinhas === true && r.passos[1].lido.includes('=== página 1 de 2 ===') && r.passos[1].lido.includes('DESCRIÇÃO DO PRODUTO / SERVIÇO') && r.passos[1].lido.includes('=== página 2 de 2 ==='), r.passos[1].lido)
+      ok('R22: ler pagina 2 traz só ela; ler com alvo traz o trecho', r.passos[2].lido.includes('FOLHA 2/2') && !r.passos[2].lido.includes('FOLHA 1/2') && r.passos[5].lido.includes('--- página 2, linha'), `${r.passos[2].lido}\n${r.passos[5].lido}`)
+      const naPasta = readdirSync(d)
+      ok('R22: uma foto por página e as cópias com o nome pedido', ['arquivo-01-p1.png', 'arquivo-01-p2.png', 'tela.png', 'pagina-2.png'].every((f) => naPasta.includes(f) && statSync(join(d, f)).size > 2000), naPasta.join(' '))
+      ok('R22: o PDF e o texto dele ficam em arquivos/, e o resultado e o resumo os citam', readdirSync(join(d, 'arquivos')).join(' ') === '01-DANFE-303.pdf 01-DANFE-303.pdf.txt' && /arquivos\/01-DANFE-303\.pdf \(PDF, 2 página\(s\)/.test((r.arquivos ?? []).join()) && readFileSync(join(d, 'resumo.md'), 'utf8').includes('    texto do arquivo:\n    | [DANFE 303.pdf'), readdirSync(join(d, 'arquivos')).join(' '))
+      const { r: nao } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/danfe.pdf` }, { acao: 'conferir', texto: 'REGIME ESPECIAL' }])
+      ok('R22: conferir que não acha falha dizendo o arquivo', nao.ok === false && /não achei .* em "DANFE 303\.pdf" \(arquivo baixado\)/.test(det(nao, 1)), det(nao, 1))
+    } else {
+      const { r, d } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/danfe.pdf` }, { acao: 'ler' }])
+      ok('R22: sem o leitor de PDF, o arquivo fica salvo e o ler falha dizendo o que falta', r.ok === false && r.passos[0].estado === 'ok' && det(r, 0).includes('NÃO LIDO') && det(r, 1).includes('poppler-utils') && existsSync(join(d, 'arquivos', '01-DANFE-303.pdf')), estados(r))
+    }
+    const { r: c } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/tela` }, { acao: 'conferir', texto: 'NF-e 303 autorizada' }, { acao: 'clicar', alvo: 'Imprimir DANFE' }, { acao: 'conferir', texto: 'NF-e 303 autorizada', ausente: !temLeitor ? undefined : true }, { acao: 'clicar', alvo: 'Exportar CSV' }, { acao: 'ler' }, { acao: 'foto' }, { acao: 'clicar', alvo: 'Notas fiscais' }, { acao: 'conferir', texto: 'NF-e 303 autorizada' }])
+    if (temLeitor) ok('R22: o clique que baixa põe o arquivo na frente, e mexer na tela devolve a tela', c.ok === true && det(c, 2).includes('veio um ARQUIVO') && c.passos[8].estado === 'ok', estados(c))
+    else ok('R22: o clique que baixa diz que veio um arquivo (não lido, sem o leitor)', det(c, 2).includes('veio um ARQUIVO') && det(c, 2).includes('NÃO LIDO'), estados(c))
+    if (temLeitor) ok('R22: arquivo montado pela página (blob) é texto, com o nome saneado, e a foto dele não falha', /relatorio-de-vendas\.csv/.test((c.arquivos ?? []).join()) && (c.passos[5].lido ?? '').includes('col1;col2') && det(c, 6).includes('não tem foto'), estados(c))
+    const { r: aba } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/tela` }, { acao: 'clicar', alvo: 'DANFE em nova aba' }, { acao: 'ler', pagina: 1 }])
+    ok('R22: PDF aberto em nova aba também é recebido', det(aba, 1).includes('veio um ARQUIVO') && (temLeitor ? aba.ok === true : det(aba, 2).includes('poppler-utils')), estados(aba))
+    const { r: fora, d: dFora } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/tela` }, { acao: 'clicar', alvo: 'XML de outro host' }, { acao: 'ler', arquivo: 'nota' }])
+    ok('R22: arquivo de host fora da lista não é baixado', fora.ok === false && !existsSync(join(dFora, 'arquivos')) && (fora.arquivos ?? []).length === 0 && fora.navegacoesBloqueadas.some((u) => u.includes('localhost')), `${estados(fora)} ${JSON.stringify(fora.navegacoesBloqueadas)}`)
+    const { r: x, d: dx } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/nota.xml` }, { acao: 'ler' }, { acao: 'ler', alvo: '<total>' }, { acao: 'conferir', texto: '<vNFTot>670.12</vNFTot>' }, { acao: 'foto', nome: 'tela' }])
+    ok('R22: XML baixado: uma tag por linha, o trecho dos totais, conferir, e a foto que não existe não falha a prova', x.ok === true && /\n\s+<vNF>654\.58<\/vNF>\n/.test(x.passos[1].lido) && x.passos[2].lido.includes('<vNFTot>670.12</vNFTot>') && !readdirSync(dx).includes('tela.png'), estados(x))
+    const { r: z, d: dz } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/lote.zip` }, { acao: 'ler' }, { acao: 'conferir', texto: '<vNFTot>670.12</vNFTot>', arquivo: 'nota-303.xml' }])
+    const dentro = existsSync(join(dz, 'arquivos')) ? readdirSync(join(dz, 'arquivos')) : []
+    ok('R22: zip baixado: a lista do que há dentro, o XML de dentro conferido', z.ok === true && z.passos[1].lido.includes('lote danfes.zip · zip · 3 arquivo(s)]') && z.passos[1].lido.includes('- "logo.bin" (binário') && z.passos[1].lido.includes('"../../fora/nota-303.xml" (XML'), estados(z))
+    ok('R22: nem o nome que o servidor sugere nem o de dentro do zip saem da pasta da prova', dentro.includes('01-etc_lote-danfes.zip') && !existsSync(join(pasta, 'fora')) && !existsSync(join(tmp, 'fora')) && dentro.every((f) => !f.includes('..')), dentro.join(' '))
+    const { r: sem } = await rodar([{ acao: 'abrir', url: `${BASE}/baixar/tela` }, { acao: 'ler', pagina: 1 }])
+    ok('R22: `pagina` sem arquivo baixado na frente é recusada com a explicação', sem.ok === false && det(sem, 1).includes('não há nenhum na frente'), det(sem, 1))
   }
   // R13 — nada sobrou de pé.
   await new Promise((ok2) => setTimeout(ok2, 1500))

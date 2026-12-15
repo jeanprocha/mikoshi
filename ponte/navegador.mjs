@@ -22,7 +22,7 @@
  * Playwright vem de `~/mikoshi-ponte/node_modules` (a ponte já o instala). Ver `package.json` da ponte.
  */
 import { createRequire } from 'node:module'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -56,8 +56,17 @@ import {
   MAX_RESPOSTAS_DA_API,
   MAX_TEXTO_LIDO,
   RE_ROTA_DE_SESSAO,
-  SELETORES_DE_CAMADA_SOBREPOSTA
+  SELETORES_DE_CAMADA_SOBREPOSTA,
+  descreverDocumento,
+  documentoConfere,
+  fotoDoDocumento,
+  lerDoDocumento,
+  nomeSeguroDeArquivo,
+  resumoDoArquivo,
+  tamanhoLegivel,
+  MAX_BYTES_DO_ARQUIVO_BAIXADO
 } from './navegador.bundle.mjs'
+import { lerArquivoBaixado } from './arquivo-baixado.mjs'
 
 const ACESSOS = process.env.AMBIENTE_ACESSOS_DIR || join(homedir(), 'acessos')
 /**
@@ -76,6 +85,9 @@ const norm = (s) => String(s).replace(/\s+/g, ' ').trim().toLowerCase()
 /** O passo em palavras, com o valor secreto ainda como `{{senha}}` — é o que vai para o resumo. */
 function descrever(p) {
   const alvo = p.alvo ? ` "${p.alvo}"` : ''
+  // `pagina`/`arquivo`: o passo olha o arquivo que a tela baixou, não a página.
+  const doArquivo = p.pagina !== undefined || p.arquivo !== undefined ? ` — no arquivo baixado${p.arquivo ? ` "${p.arquivo}"` : ''}${p.pagina !== undefined ? `, página ${p.pagina}` : ''}` : ''
+  if (doArquivo && ['ler', 'foto', 'conferir', 'esperar'].includes(p.acao)) return `${descrever({ ...p, pagina: undefined, arquivo: undefined })}${doArquivo}`
   switch (p.acao) {
     case 'abrir':
       return `abrir ${p.url}`
@@ -185,6 +197,85 @@ export async function comNovaTentativaDeRede(executar, { pausaMs = 2000, dormir:
  * Roda a lista de passos (já com os placeholders trocados) até o primeiro que falhar. `registrar(i, patch)` atualiza o
  * resultado do passo `i`. Devolve `true` se todos deram certo.
  */
+const SEM_ARQUIVO_NA_FRENTE =
+  '`pagina` e `arquivo` são do arquivo BAIXADO, e não há nenhum na frente: o passo que baixa (o `abrir` do endereço do PDF, ou o `clicar` no ícone) tem de vir antes, na MESMA chamada, sem outro `abrir`/`clicar`/`digitar` no meio'
+/** As ações que mexem na página: depois delas o arquivo baixado sai da frente e `ler`/`conferir`/`foto` voltam a olhar a tela. */
+const ACOES_QUE_MEXEM_NA_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar']
+
+const comPrazo = (promessa, ms, aoEstourar) => Promise.race([promessa, new Promise((ok) => setTimeout(() => ok(aoEstourar), ms))])
+
+/**
+ * 14/12 (DANFE da 22577): a tela entrega um ARQUIVO (PDF, XML, zip). O download é recebido aqui — host conferido, nome saneado, teto
+ * de tamanho — e lido (`arquivo-baixado.mjs`). Nunca lança: devolve `{ doc }` ou `{ erro }`, e quem decide falhar o passo é quem recolhe.
+ */
+async function receberDownload(ctx, download) {
+  const indice = ctx.proximoArquivo++
+  try {
+    const url = download.url()
+    // `blob:` e `data:` nascem da própria página (já num host declarado); http de outro host é o mesmo vazamento de uma navegação.
+    if (/^https?:/i.test(url)) {
+      const h = hostPermitido(url, ctx.hosts)
+      if (!h.ok) {
+        await download.cancel().catch(() => {})
+        ctx.bloqueadas.push(mascararUrl(url, ctx.segredos))
+        return { erro: `o arquivo viria de um host fora dos declarados do projeto (${mascararUrl(url, ctx.segredos)})` }
+      }
+    }
+    const nome = String(download.suggestedFilename() || 'arquivo').slice(0, 200)
+    const relativo = `arquivos/${nomeSeguroDeArquivo(nome, indice)}`
+    mkdirSync(join(ctx.pasta, 'arquivos'), { recursive: true })
+    const falha = await comPrazo(download.failure(), Math.max(2000, ctx.restante() - 3000), 'não terminou dentro do tempo da prova')
+    if (falha) return { erro: `o download de "${nome}" falhou (${falha})` }
+    await download.saveAs(join(ctx.pasta, relativo))
+    const bytes = statSync(join(ctx.pasta, relativo)).size
+    if (bytes > MAX_BYTES_DO_ARQUIVO_BAIXADO) {
+      rmSync(join(ctx.pasta, relativo), { force: true })
+      return { erro: `"${nome}" tem ${tamanhoLegivel(bytes)}; o teto de um arquivo baixado na prova é ${tamanhoLegivel(MAX_BYTES_DO_ARQUIVO_BAIXADO)}` }
+    }
+    const doc = await lerArquivoBaixado({ pasta: ctx.pasta, arquivoRelativo: relativo, nome, indice, segredos: ctx.segredos, ms: Math.max(3000, Math.min(25_000, ctx.restante() - 2000)) })
+    return { doc }
+  } catch (e) {
+    return { erro: `não consegui guardar o arquivo baixado (${String(e?.message ?? e).split('\n')[0].slice(0, 200)})` }
+  }
+}
+
+/**
+ * Espera os downloads em curso e põe o último NA FRENTE (`ctx.documento`): dali em diante `ler`, `conferir` e `foto` olham o arquivo,
+ * até um passo mexer na tela de novo. `esperado`: o passo só baixa (o `abrir` que virou download) — sem arquivo, é falha.
+ */
+async function recolherDownloads(ctx, { esperado = false } = {}) {
+  if (esperado) {
+    const fim = Date.now() + Math.min(8000, ctx.restante())
+    while (!ctx.baixando.length && Date.now() < fim) await dormir(100)
+    if (!ctx.baixando.length) throw new Error('o endereço começou um download, mas o arquivo não chegou')
+  }
+  if (!ctx.baixando.length) return null
+  let ultimo = null
+  for (const r of await Promise.all(ctx.baixando.splice(0))) {
+    if (r.erro) throw new Error(mascararTexto(r.erro, ctx.segredos))
+    ctx.arquivos.push(r.doc)
+    for (const parte of r.doc.partes) for (const f of parte.fotos ?? []) if (!ctx.fotos.includes(f)) ctx.fotos.push(f)
+    ctx.documento = r.doc
+    ultimo = r.doc
+  }
+  return ultimo
+}
+
+/**
+ * O clique que baixa: o Playwright devolve o `click` antes de o navegador pedir o endereço, e o arquivo chegava DEPOIS de o passo
+ * seguinte já ter olhado a tela (medido em 15/12: `clicar` no link do PDF e `conferir` logo depois leu a página). Dá até 300 ms
+ * para uma navegação de página (ou um download de blob) nascer do clique; se nasceu, espera o pedido terminar — é o servidor
+ * montando o PDF — e uma folga curta para o evento de download entrar na fila. Clique que não navega custa só os 300 ms.
+ */
+async function esperarOQueOCliqueDisparou(ctx, vistasAntes) {
+  const nasce = Date.now() + Math.min(300, ctx.restante())
+  while (ctx.navegacoesVistas === vistasAntes && !ctx.baixando.length && Date.now() < nasce) await dormir(25)
+  if (ctx.navegacoesVistas === vistasAntes) return
+  const fim = Date.now() + Math.min(15_000, ctx.restante())
+  while (ctx.navegacoes.size && !ctx.baixando.length && Date.now() < fim) await dormir(50)
+  if (!ctx.baixando.length) await dormir(150)
+}
+
 async function rodarOsPassos(ctx, lista) {
   for (const item of lista) {
     const { passo, indice } = item
@@ -197,7 +288,15 @@ async function rodarOsPassos(ctx, lista) {
     try {
       if (passo.acao !== 'abrir') await exigirHostPermitido(ctx)
       await ctx.antesDoPasso?.(item)
-      const extra = await comNovaTentativaDeRede(() => executarPasso(ctx, passo), { pausaMs: ctx.pausaDaRedeMs })
+      // Download que chegou depois do passo que o disparou (PDF que o servidor demora a montar): entra na frente antes deste passo.
+      await recolherDownloads(ctx)
+      if (ACOES_QUE_MEXEM_NA_TELA.includes(passo.acao)) ctx.documento = null
+      const vistasAntes = ctx.navegacoesVistas
+      const extra = { ...(await comNovaTentativaDeRede(() => executarPasso(ctx, passo), { pausaMs: ctx.pausaDaRedeMs })) }
+      if (passo.acao === 'clicar' || passo.acao === 'teclar') await esperarOQueOCliqueDisparou(ctx, vistasAntes)
+      // O passo disparou um download (o ícone da DANFE, o exportar): o detalhe diz o que veio e como ler.
+      const baixado = await recolherDownloads(ctx)
+      if (baixado) extra.detalhe = [extra.detalhe, mascararTexto(descreverDocumento(baixado), ctx.segredos)].filter(Boolean).join(' — ')
       await exigirHostPermitido(ctx)
       ctx.registrar(indice, { estado: 'ok', ...extra, ms: Date.now() - inicio })
       await ctx.depoisDoPasso?.(item)
@@ -620,7 +719,16 @@ async function executarPasso(ctx, p) {
     case 'abrir': {
       const h = hostPermitido(p.url, ctx.hosts)
       if (!h.ok) throw new Error(h.motivo)
-      const resposta = await pagina.goto(p.url, { waitUntil: 'load', timeout: Math.max(1000, Math.min(30_000, ctx.restante())) })
+      let resposta
+      try {
+        resposta = await pagina.goto(p.url, { waitUntil: 'load', timeout: Math.max(1000, Math.min(30_000, ctx.restante())) })
+      } catch (e) {
+        // 14/12: o endereço entrega um ARQUIVO (a DANFE em PDF, o XML, o zip). O Chromium não navega, baixa, e o `goto` rejeita com
+        // "Download is starting" — era aqui que a prova morria. O arquivo é recebido e passa a ser o que `ler`/`conferir`/`foto` olham.
+        if (!/download is starting/i.test(String(e?.message ?? e))) throw e
+        const doc = await recolherDownloads(ctx, { esperado: true })
+        return { detalhe: mascararTexto(descreverDocumento(doc), ctx.segredos) }
+      }
       await sossegar(ctx.atual())
       const status = resposta?.status()
       const titulo = await ctx.atual().title().catch(() => '')
@@ -683,6 +791,14 @@ async function executarPasso(ctx, p) {
       return {}
     }
     case 'esperar': {
+      if (p.alvo && ctx.documento) {
+        // Arquivo baixado na frente: não há o que esperar aparecer — o texto está nele ou não está.
+        const r = documentoConfere(ctx.documento, p.alvo, { pagina: p.pagina, arquivo: p.arquivo })
+        if (!r.ok) throw new Error(mascararTexto(r.motivo, ctx.segredos))
+        if (!r.confere) throw new Error(mascararTexto(`não achei ${JSON.stringify(p.alvo)} em ${r.onde} (arquivo baixado)`, ctx.segredos))
+        return { detalhe: mascararTexto(`está em ${r.onde}`, ctx.segredos) }
+      }
+      if (p.pagina !== undefined || p.arquivo !== undefined) throw new Error(SEM_ARQUIVO_NA_FRENTE)
       if (p.alvo) {
         const prazo = Math.min(p.ms ?? 10_000, ctx.restante())
         const fim = Date.now() + prazo
@@ -721,6 +837,12 @@ async function executarPasso(ctx, p) {
       return {}
     }
     case 'ler': {
+      if (ctx.documento && p.oculto !== true) {
+        const r = lerDoDocumento(ctx.documento, { pagina: p.pagina, alvo: p.alvo, arquivo: p.arquivo })
+        if (!r.ok) throw new Error(mascararTexto(r.motivo, ctx.segredos))
+        return { lido: mascararTexto(r.lido, ctx.segredos), emLinhas: true, detalhe: mascararTexto(r.detalhe, ctx.segredos) }
+      }
+      if (p.pagina !== undefined || p.arquivo !== undefined) throw new Error(SEM_ARQUIVO_NA_FRENTE)
       const { texto: bruto, ehCampo, camada } = await lerDe(pagina, p.alvo, p.oculto === true)
       // Campo: o valor EXATO (dois espaços ficam visíveis); o resto da tela continua normalizado.
       if (ehCampo) return { lido: mostrarValorDeCampo(String(bruto), ctx.segredos) }
@@ -786,10 +908,31 @@ async function executarPasso(ctx, p) {
       return { detalhe: texto }
     }
     case 'foto': {
+      if (ctx.documento) {
+        // A foto do arquivo baixado é a da PÁGINA do PDF (tirada quando ele chegou); com `nome`, uma cópia com o nome pedido.
+        const r = fotoDoDocumento(ctx.documento, { pagina: p.pagina, arquivo: p.arquivo })
+        if (!r.ok) throw new Error(mascararTexto(r.motivo, ctx.segredos))
+        if (!r.foto) return { detalhe: mascararTexto(r.detalhe, ctx.segredos) }
+        if (!p.nome) return { detalhe: r.foto }
+        let arquivo = `${p.nome}.png`
+        for (let i = 2; ctx.fotos.includes(arquivo); i++) arquivo = `${p.nome}-${i}.png`
+        copyFileSync(join(ctx.pasta, r.foto), join(ctx.pasta, arquivo))
+        ctx.fotos.push(arquivo)
+        return { detalhe: arquivo }
+      }
+      if (p.pagina !== undefined || p.arquivo !== undefined) throw new Error(SEM_ARQUIVO_NA_FRENTE)
       const arquivo = await tirarFoto(ctx, p.nome ?? `passo-${ctx.proximaFoto++}`)
       return { detalhe: arquivo }
     }
     case 'conferir': {
+      if (ctx.documento) {
+        // Arquivo baixado na frente: procura no texto dele (no zip sem `arquivo`, em todos os que foram lidos). Não espera: o arquivo não muda.
+        const r = documentoConfere(ctx.documento, p.texto, { pagina: p.pagina, arquivo: p.arquivo, exato: p.exato === true })
+        if (!r.ok) throw new Error(mascararTexto(r.motivo, ctx.segredos))
+        if (p.ausente ? !r.confere : r.confere) return { detalhe: mascararTexto(p.ausente ? `${JSON.stringify(p.texto)} não está em ${r.onde}` : `está em ${r.onde}`, ctx.segredos) }
+        throw new Error(mascararTexto(p.ausente ? `${JSON.stringify(p.texto)} está em ${r.onde} (arquivo baixado)` : `não achei ${JSON.stringify(p.texto)} em ${r.onde} (arquivo baixado) — \`ler\` com \`alvo\` mostra o trecho em volta de um texto que exista`, ctx.segredos))
+      }
+      if (p.pagina !== undefined || p.arquivo !== undefined) throw new Error(SEM_ARQUIVO_NA_FRENTE)
       const fim = Date.now() + Math.min(p.ms ?? 5000, ctx.restante())
       let visivel = ''
       let ehCampo = false
@@ -907,6 +1050,15 @@ export async function executarTela(entrada, { playwright } = {}) {
     hosts: entrada.hosts,
     fotos: [],
     proximaFoto: 1,
+    // 14/12: os arquivos que a tela baixou — `baixando` (promessas em curso), `arquivos` (os já lidos) e `documento` (o que está NA
+    // FRENTE: enquanto houver um, `ler`/`conferir`/`foto` olham para ele e não para a página).
+    arquivos: [],
+    baixando: [],
+    documento: null,
+    proximoArquivo: 1,
+    // As navegações de página em curso (pedidas e ainda sem resposta inteira): é como o passo sabe que um clique está baixando algo.
+    navegacoes: new Set(),
+    navegacoesVistas: 0,
     bloqueadas: [],
     segredos: [],
     // 25/10, primeira prova da REIN: o que a página de LOGIN tinha de CAPTCHA, visto durante os passos do login (antes do clique
@@ -1019,6 +1171,7 @@ export async function executarTela(entrada, { playwright } = {}) {
       ms: Date.now() - inicio,
       passos: resultados,
       fotos: ctx.fotos,
+      ...(ctx.arquivos.length ? { arquivos: ctx.arquivos.map(resumoDoArquivo) } : {}),
       rede,
       console: { erros: cons.erros, avisos: cons.avisos },
       navegacoesBloqueadas: ctx.bloqueadas,
@@ -1047,7 +1200,7 @@ export async function executarTela(entrada, { playwright } = {}) {
       resultados[0].detalhe = `não consegui abrir o Chromium (${String(e?.message ?? e).split('\n')[0].slice(0, 200)}) — na VPS: npx playwright install chromium`
       return await fechar()
     }
-    contexto = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: false, ...(sessaoGuardada ? { storageState: sessaoGuardada.storageState } : {}) })
+    contexto = await browser.newContext({ viewport: { width: 1366, height: 900 }, locale: 'pt-BR', timezoneId: 'America/Sao_Paulo', acceptDownloads: true, ...(sessaoGuardada ? { storageState: sessaoGuardada.storageState } : {}) })
     // A lista de hosts vale para NAVEGAÇÃO de página (principal): recurso de CDN, fonte e reCAPTCHA continuam livres, senão o
     // sistema nem desenha. Isto pega a PRIMEIRA navegação (o endereço pedido, o clique que leva a outro host). O Chromium NÃO
     // roteia os saltos de um redirecionamento (medido em 2026-10-25): esses são pegos por `exigirHostPermitido`, que olha a URL
@@ -1066,6 +1219,10 @@ export async function executarTela(entrada, { playwright } = {}) {
           if (principal && !hostPermitido(q.url(), entrada.hosts).ok) {
             ctx.bloqueadas.push(mascararUrl(q.url(), ctx.segredos))
             return rota.abort('blockedbyclient')
+          }
+          if (principal) {
+            ctx.navegacoes.add(q)
+            ctx.navegacoesVistas++
           }
         }
         return rota.continue()
@@ -1100,6 +1257,8 @@ export async function executarTela(entrada, { playwright } = {}) {
         if (/ERR_ABORTED/.test(erro) || eventosDeRede.length >= 3000) return
         eventosDeRede.push({ metodo: q.method(), url: q.url(), erro, tipo: q.resourceType() })
       })
+      // O arquivo que a página entrega (PDF, XML, zip): recebido já, lido, e recolhido pelo passo em curso (`recolherDownloads`).
+      p.on('download', (d) => ctx.baixando.push(receberDownload(ctx, d)))
       p.on('console', (m) => mensagensDeConsole.push({ tipo: m.type(), texto: m.text() }))
       p.on('pageerror', (e) => mensagensDeConsole.push({ tipo: 'pageerror', texto: String(e?.message ?? e) }))
       // Alerta/confirmação do sistema: aceitar e registrar. Em homologação o Jean liberou a escrita; o texto fica no console.txt.
@@ -1108,6 +1267,9 @@ export async function executarTela(entrada, { playwright } = {}) {
         d.accept().catch(() => {})
       })
     }
+    // O pedido de navegação terminou (página carregada, download entregue ou falha): sai da lista do que o passo espera.
+    contexto.on('requestfinished', (q) => ctx.navegacoes.delete(q))
+    contexto.on('requestfailed', (q) => ctx.navegacoes.delete(q))
     contexto.on('page', acompanhar)
     acompanhar(await contexto.newPage())
 

@@ -3557,6 +3557,21 @@ console.log('\n(R) Regra do teste: decidir_teste antes de executar_fase, o coman
     ok('(D1) ...fora do preview vale a regra de sempre (o login da ficha que serve ao host da URL: "admin", o primeiro que declara 127.0.0.1)', chamadas[1]?.entrarComo === 'admin', JSON.stringify(chamadas[1]?.entrarComo))
     ok('(D1) hostsDaChamada (puro): o login preview NÃO abre a porta inteira (só host:porta/prefixo); um login comum com url e sem hosts continua somando o host nu', navegadorMod.hostsDaChamada(null, c1.config.logins.preview, []).join() === `127.0.0.1:${LR.api.porta}/preview/pendencia-na-os/` && navegadorMod.hostsDaChamada(null, { url: 'http://c5.rein.net.br/entrar', passos: [], entrouQuando: { texto: 'x' } }, []).join() === 'c5.rein.net.br')
 
+    // 14/12 (DANFE da 22577): a URL entrega um ARQUIVO. A `ver_tela` diz isso, devolve o texto do arquivo com o teto do documento e não reclama de foto num XML.
+    {
+      const pastaDaTela = join(LR.pastaAtiva(), 'provas', 'tela-arquivo')
+      mkdirSync(pastaDaTela, { recursive: true })
+      writeFileSync(join(pastaDaTela, 'tela.png'), 'png')
+      const paginaLonga = `[DANFE 303.pdf · PDF · 2 página(s)]\n=== página 1 de 2 ===\n${'P001 - Produto   21,82\n'.repeat(260)}VALOR TOTAL DA NOTA 654,58`
+      const comArquivo = (lido, fotos, arquivos) => async () => ({ ok: true, texto: 'ok', recusada: false, pasta: pastaDaTela, resultado: { ok: true, passos: [{ fase: 'prova', n: 2, acao: 'ler', estado: 'ok', lido, emLinhas: true }], fotos, arquivos, rede: { total: 1, falhas: [], api: [], cortadas: { falhas: 0, api: 0 } }, console: { erros: 0, avisos: 0 } } })
+      const urlDoPdf = `http://127.0.0.1:${LR.api.porta}/pdfNFCe.php?numdoc=303`
+      const doPdf = await qaMod.verTela(ctxFalso, { url: urlDoPdf }, { navegadorMjs: 'x', executar: comArquivo(paginaLonga, ['arquivo-01-p1.png', 'arquivo-01-p2.png', 'tela.png'], ['arquivos/01-DANFE-303.pdf (PDF, 2 página(s), 51 KB)']) })
+      ok('ver_tela numa URL que entrega PDF: diz que veio um ARQUIVO, cita-o, devolve o texto dele inteiro (acima dos 4 mil da tela) e a foto da 1ª página', doPdf.ok && doPdf.texto.includes('entregou um ARQUIVO, não uma página: arquivos/01-DANFE-303.pdf (PDF, 2 página(s), 51 KB)') && doPdf.texto.includes('tela.png é a foto da 1ª página') && doPdf.texto.includes('Texto do arquivo (') && doPdf.texto.includes('VALOR TOTAL DA NOTA 654,58') && paginaLonga.length > descricoes.TETOS_DOS_AGENTES.textoDaTela, doPdf.texto.slice(0, 500))
+      const doXml = await qaMod.verTela(ctxFalso, { url: urlDoPdf.replace('pdfNFCe', 'xmlfileNFCe') }, { navegadorMjs: 'x', executar: comArquivo(`[nota.xml · XML]\n${'<det/>\n'.repeat(3000)}`, [], ['arquivos/01-nota.xml (XML, 14 KB)']) })
+      ok('ver_tela numa URL que entrega XML: sem foto não é "a foto não saiu", e o corte manda ler por `alvo` no testar_na_tela', doXml.ok && !doXml.texto.includes('a foto não saiu') && !doXml.texto.includes('tela.png é a foto') && doXml.texto.includes('o resto se lê com testar_na_tela') && doXml.texto.includes('texto.txt)'), doXml.texto.slice(-700))
+      ok('a descrição das duas ferramentas de tela fala do arquivo baixado', descricoes.DESCRICAO_VER_TELA.includes('entrega um ARQUIVO') && descricoes.ACRESCIMO_TESTAR_NA_TELA.includes('ARQUIVO BAIXADO') && descricoes.ACRESCIMO_TESTAR_NA_TELA.includes('NÃO é "não testável aqui"'))
+    }
+
     // (D4) o porta-tokens: guardar_como na chamada que devolve o token; usar na seguinte; o valor nunca aparece.
     qaMod.esquecerTokens(LR.pastaAtiva())
     const guardou = await LR.chamarCompleto('chamar_api', { metodo: 'POST', url: `http://127.0.0.1:${LR.api.porta}/handoff`, corpo: { codigo: 'demo:marcela' }, guardar_como: 'sessao' })

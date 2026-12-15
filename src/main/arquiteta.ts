@@ -14781,6 +14781,8 @@ ${resp.resultado}`
                 ausente: z.boolean().optional().describe('conferir: true passa quando `texto` NÃO está visível (some até `ms`) — prova de que um botão ou aviso sumiu.'),
                 oculto: z.boolean().optional().describe('ler com alvo: true lê o valor do campo mesmo oculto (input type="hidden"); sem isso só o visível.'),
                 nome: z.string().optional().describe('foto: o nome do arquivo, sem extensão (letras, números, - e _).'),
+                pagina: z.number().optional().describe('ler/conferir/foto sobre o ARQUIVO BAIXADO pelo passo anterior: a página do PDF, a partir de 1.'),
+                arquivo: z.string().optional().describe('ler/conferir/foto sobre um ZIP baixado: o nome (ou um pedaço do nome) do arquivo de dentro.'),
                 largura: z.number().optional().describe('janela: a largura da janela em px (320 a 1920; 390 = celular), para os passos seguintes — prova de critério no celular.'),
                 altura: z.number().optional().describe('janela: a altura em px (480 a 2000), opcional.'),
                 propriedades: z.array(z.string()).optional().describe('medir com alvo: as propriedades CSS a ler do estilo calculado (até 12, ex.: ["font-size","color","text-transform"]); sem elas, lê tamanho, peso, caixa, espaçamento, cor, fundo, borda, raio e padding.'),
@@ -14797,7 +14799,7 @@ ${resp.resultado}`
             ator: atorDaSessao(),
             detalhe: true,
             nome: 'testar_na_tela',
-            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, opcao: p.opcao, ms: p.ms, nome: p.nome, tecla: p.tecla, largura: p.largura, propriedades: p.propriedades, semRolagem: p.semRolagem, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}), ...(p.repetir ? { texto_caracteres: p.repetir.texto.length * p.repetir.vezes } : {}) })) }
+            input: { url_inicial, entrar_como, passos: (passos ?? []).map((p) => ({ acao: p.acao, url: p.url, alvo: p.alvo, opcao: p.opcao, ms: p.ms, nome: p.nome, tecla: p.tecla, largura: p.largura, propriedades: p.propriedades, semRolagem: p.semRolagem, pagina: p.pagina, arquivo: p.arquivo, ...(p.texto !== undefined ? { texto_caracteres: p.texto.length } : {}), ...(p.repetir ? { texto_caracteres: p.repetir.texto.length * p.repetir.vezes } : {}) })) }
           })
           const fim = (mensagem: string, falhou: boolean) => {
             opts.emitir({ event: 'ferramenta-fim', ator: atorDaSessao(), detalhe: true, saida: mensagem.slice(0, 4000), erro: falhou })

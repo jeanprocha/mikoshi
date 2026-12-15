@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-15 01:00
+A prova de tela agora lê ARQUIVO baixado: quando o `abrir` ou o `clicar` entrega PDF, XML, zip ou CSV (a DANFE, o XML da nota), ele é salvo na prova e `ler`, `conferir` e `foto` passam a olhar para ele (`pagina: N`, `alvo: "texto"`, `arquivo` de dentro do zip), na mesma chamada. Sai uma foto por página do PDF. Critério de impresso prova-se pelo texto; desenho (linha coberta, corte) é da foto, com uma pessoa.
+
 ## 2026-12-14 02:30
 O envelope agora julga o caminho resolvido: toda forma de chegar a `~/acessos` é recusada (`./`, `..`, coringa, `cd` antes, atalho, busca ou cópia a partir de `/home/jean`). Gravar em `~/.my.cnf`, `~/.pgpass` e parecidos também. Cliente de banco no shell (`mariadb`, `mysql`, `psql`) só em `127.0.0.1` ou `localhost` e sem `--defaults-file`: banco de ambiente é pela `consultar_ambiente`.
 

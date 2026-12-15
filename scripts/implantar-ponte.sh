@@ -54,6 +54,11 @@ if [ "$ACAO" = "implantar" ]; then
   fi
 fi
 
+# O leitor de PDF da prova de tela (`ponte/arquivo-baixado.mjs`) é o poppler, do SISTEMA: o implantador não instala pacote. Sem ele a QA
+# baixa a DANFE e não a lê (o passo diz o que falta). Aviso nos dois modos, nunca falha: instalar é com o ok do Jean.
+command -v pdftotext >/dev/null 2>&1 && command -v pdftoppm >/dev/null 2>&1 \
+  || echo "!! aviso: esta máquina não tem o poppler-utils (pdftotext, pdftoppm): a prova de tela baixa o PDF mas não lê — sudo apt-get install -y poppler-utils" >&2
+
 # Aviso, nunca falha: o `|| true` e o próprio script (sai sempre 0) garantem que ele não derruba a implantação.
 avisar_chats_atrasados() {
   node scripts/chats-com-codigo-antigo.mjs "$PONTE" || true

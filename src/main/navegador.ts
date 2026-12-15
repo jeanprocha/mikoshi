@@ -23,6 +23,10 @@ import { basename, join, relative, resolve, sep } from 'path'
 import { pastaIA } from './pastaIA'
 import { ambienteEmMontagem, esperarAmbiente, hostsDoAmbienteDePe, lerRegistroDoAmbiente } from './ambienteDaAtividade'
 import { repositoriosDefasadosNoPreview } from './preview'
+import { MAX_TEXTO_DE_DOCUMENTO } from './arquivoBaixado'
+
+// O filho (`ponte/arquivo-baixado.mjs`) só importa vizinhos: a parte pura do arquivo baixado sai por este bundle.
+export * from './arquivoBaixado'
 
 /** Um passo é uma das ações simples abaixo. A lista é fechada de propósito: o que não está aqui não existe. */
 export const ACOES_DE_TELA = ['abrir', 'clicar', 'digitar', 'escolher', 'teclar', 'esperar', 'ler', 'foto', 'conferir', 'resposta', 'janela', 'medir'] as const
@@ -44,6 +48,12 @@ export type PassoDeTela = {
   propriedades?: string[]
   /** `ler` com `alvo`: lê o valor do campo mesmo oculto (`input type="hidden"`). Padrão: só o visível. */
   oculto?: boolean
+  /**
+   * `ler`, `conferir` e `foto` quando o passo anterior BAIXOU um arquivo (14/12, DANFE da 22577): a página do PDF (a partir de 1) e, se
+   * o que veio foi um zip, o arquivo de dentro (o nome ou um pedaço dele). Sem arquivo baixado na frente, os dois são recusados no passo.
+   */
+  pagina?: number
+  arquivo?: string
   /**
    * `medir` sem `alvo`: falha se a página rola na horizontal, se algum elemento passa da borda direita ou se algum contêiner rola de
    * lado. 10/11: o critério "390 px sem rolagem horizontal" passou só pela foto. Com `alvo`, mede SÓ aquele elemento e o que está
@@ -235,6 +245,18 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
       return typeof v === 'string' && v.length > 0 && v.length <= teto ? v : null
     }
     const limpo: PassoDeTela = { acao: acao as AcaoDeTela }
+    // `pagina` e `arquivo` (do arquivo baixado) valem em ler, conferir, foto e esperar; devolve o motivo da recusa, ou null.
+    const doArquivo = (): string | null => {
+      if (p.pagina !== undefined) {
+        if (typeof p.pagina !== 'number' || !Number.isInteger(p.pagina) || p.pagina < 1 || p.pagina > 9999) return `passo ${n} (${acao}): \`pagina\` é o número da página do PDF baixado, a partir de 1`
+        limpo.pagina = p.pagina
+      }
+      if (p.arquivo !== undefined) {
+        if (typeof p.arquivo !== 'string' || !p.arquivo.trim() || p.arquivo.length > 200) return `passo ${n} (${acao}): \`arquivo\` é o nome (ou um pedaço do nome) de um arquivo de dentro do zip baixado, até 200 caracteres`
+        limpo.arquivo = p.arquivo.trim()
+      }
+      return null
+    }
     if (!opcoes.permitirPlaceholders) {
       for (const v of Object.values(p)) {
         if (typeof v === 'string' && /\{\{/.test(v)) return { ok: false, motivo: `passo ${n} (${acao}): "{{...}}" não existe aqui — o login é feito por \`entrar_como\`, e a senha nunca passa pelos passos` }
@@ -293,10 +315,14 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
         const alvo = typeof p.alvo === 'string' && p.alvo.length > 0 ? p.alvo.slice(0, 300) : undefined
         if (!alvo && p.ms === undefined) return { ok: false, motivo: `passo ${n} (esperar): informe \`alvo\` (o que esperar aparecer) ou \`ms\` (uma pausa)` }
         if (alvo) limpo.alvo = alvo
+        const recusaDoArquivo = doArquivo()
+        if (recusaDoArquivo) return { ok: false, motivo: recusaDoArquivo }
         break
       }
       case 'ler': {
         if (typeof p.alvo === 'string' && p.alvo.length > 0) limpo.alvo = p.alvo.slice(0, 300)
+        const recusaDoArquivo = doArquivo()
+        if (recusaDoArquivo) return { ok: false, motivo: recusaDoArquivo }
         // 13/12: `input type="hidden"` nunca é visível; com `oculto` o passo lê o valor do campo mesmo assim (só campo, só com alvo).
         if (p.oculto === true) {
           if (!limpo.alvo) return { ok: false, motivo: `passo ${n} (ler): \`oculto\` precisa de \`alvo\` (o campo cujo valor ler)` }
@@ -309,6 +335,8 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
           if (typeof p.nome !== 'string' || !RE_NOME_FOTO.test(p.nome)) return { ok: false, motivo: `passo ${n} (foto): \`nome\` só aceita letras, números, "-" e "_" (até 60), sem extensão` }
           limpo.nome = p.nome
         }
+        const recusaDoArquivo = doArquivo()
+        if (recusaDoArquivo) return { ok: false, motivo: recusaDoArquivo }
         break
       }
       case 'resposta': {
@@ -362,6 +390,8 @@ export function validarPassos(entrada: unknown, opcoes: { max?: number; permitir
           if (typeof p.ausente !== 'boolean') return { ok: false, motivo: `passo ${n} (conferir): \`ausente\` precisa ser true ou false` }
           if (p.ausente) limpo.ausente = true
         }
+        const recusaDoArquivo = doArquivo()
+        if (recusaDoArquivo) return { ok: false, motivo: recusaDoArquivo }
         break
       }
     }
@@ -804,6 +834,8 @@ export type ResultadoDePasso = {
   detalhe?: string
   /** `ler`: o texto visível lido (mascarado e cortado). */
   lido?: string
+  /** `ler` de um arquivo baixado: o texto vem em LINHAS (colunas do PDF, uma tag do XML por linha) e o resumo não as junta. */
+  emLinhas?: boolean
   /** `ler` da tela inteira (D3): quantos caracteres vieram da camada sobreposta (diálogo, doca, painel), que o texto traz primeiro. */
   camada?: number
   ms: number
@@ -819,6 +851,8 @@ export type ResultadoDeTela = {
   ms: number
   passos: ResultadoDePasso[]
   fotos: string[]
+  /** Os arquivos que a tela baixou (PDF, XML, zip…), já gravados em `arquivos/` da pasta da prova: uma linha por arquivo. */
+  arquivos?: string[]
   rede: ResumoDeRede
   console: { erros: number; avisos: number }
   /** Navegações de página que o navegador abortou por host fora da lista. */
@@ -882,7 +916,9 @@ export function montarResumo(r: ResultadoDeTela): string {
   for (const p of r.passos) {
     const marca = p.estado === 'ok' ? 'ok' : p.estado === 'falhou' ? 'FALHOU' : 'não executado'
     linhas.push(`${rotuloFase(p)} · ${p.descricao} → ${marca}${p.detalhe ? ` — ${p.detalhe}` : ''}`)
-    if (p.lido) linhas.push(`    texto lido: ${p.lido.replace(/\s+/g, ' ').slice(0, MAX_TEXTO_LIDO)}`)
+    // Arquivo baixado: as linhas ficam (a coluna do PDF e a tag do XML são a informação), com o teto próprio do documento.
+    if (p.lido && p.emLinhas) linhas.push('    texto do arquivo:', ...p.lido.slice(0, MAX_TEXTO_DE_DOCUMENTO + 600).split('\n').map((l) => `    | ${l}`))
+    else if (p.lido) linhas.push(`    texto lido: ${p.lido.replace(/\s+/g, ' ').slice(0, MAX_TEXTO_LIDO)}`)
     // D3: o resumo diz quanto veio da camada sobreposta — é como a Arquiteta/QA sabe que a doca foi lida (ou que não havia nenhuma).
     if (p.camada !== undefined) linhas.push(`    camada sobreposta: ${p.camada} caracteres`)
   }
@@ -898,6 +934,7 @@ export function montarResumo(r: ResultadoDeTela): string {
   if (r.navegacoesBloqueadas.length) linhas.push(`Navegação bloqueada (host fora da lista): ${r.navegacoesBloqueadas.join(', ')}`)
   if (r.urlFinal) linhas.push(`Terminou em: ${r.urlFinal}`)
   linhas.push(r.fotos.length ? `Fotos: ${r.fotos.join(', ')}` : 'Fotos: nenhuma.')
+  if (r.arquivos?.length) linhas.push(`Arquivos baixados: ${r.arquivos.join('; ')}`)
   return linhas.join('\n')
 }
 
@@ -971,7 +1008,9 @@ export function historicoVazioDeTela(): HistoricoDeProvasDeTela {
 export function chaveDoPassoDeTela(p: PassoDeTela): string {
   const norm = (s: string | undefined): string => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
   const onde = p.alvo ?? p.url ?? p.tecla ?? (p.acao === 'conferir' ? undefined : p.texto)
-  return [p.acao, norm(onde), ...(p.acao === 'conferir' ? [norm(p.texto)] : [])].join('|')
+  // `pagina`/`arquivo` (do arquivo baixado) só entram quando existem: a chave dos passos de tela comuns continua a de sempre.
+  const doArquivo = p.pagina !== undefined || p.arquivo !== undefined ? [`p${p.pagina ?? ''}`, norm(p.arquivo)] : []
+  return [p.acao, norm(onde), ...(p.acao === 'conferir' ? [norm(p.texto)] : []), ...doArquivo].join('|')
 }
 
 /**

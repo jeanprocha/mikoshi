@@ -27,6 +27,7 @@ import {
   gravarHistoricoDeProvas,
   lerHistoricoDeProvas,
   liberarRodadaPelaLeitura,
+  MAX_TEXTO_DE_DOCUMENTO,
   TETO_DE_LIBERACOES_POR_LEITURA,
   TETO_DO_REPETIR_DE_TELA,
   fichaComPreview,
@@ -1910,7 +1911,10 @@ export async function verTela(
   const prova = proximaPastaDeProva(a.pasta)
   const texto = mascararSegredosConhecidos(lido, segredos).texto
   const fotos = r.resultado?.fotos ?? []
-  const nomeDaFoto = fotos.includes('tela.png') ? 'tela.png' : fotos[fotos.length - 1]
+  // 14/12: a URL entregou um ARQUIVO (a DANFE em PDF, o XML): o `ler` trouxe o texto dele, e a foto é a da 1ª página do PDF.
+  const arquivos = r.resultado?.arquivos ?? []
+  const ehArquivo = arquivos.length > 0
+  const nomeDaFoto = fotos.includes('tela.png') ? 'tela.png' : ehArquivo ? undefined : fotos[fotos.length - 1]
   let comFoto = false
   if (r.pasta && nomeDaFoto && !/[\\/]/.test(nomeDaFoto) && existsSync(join(r.pasta, nomeDaFoto))) {
     copyFileSync(join(r.pasta, nomeDaFoto), join(prova.pasta, 'tela.png'))
@@ -1923,12 +1927,18 @@ export async function verTela(
     JSON.stringify({ em: new Date().toISOString(), url: mascararUrl(args.url, segredos), urlFinal: r.resultado?.urlFinal, entrouComo: entrarComo ?? null, provaCompleta }, null, 2) + '\n',
     'utf8'
   )
-  const corte = TETOS_DOS_AGENTES.textoDaTela
-  const devolvido = texto.length > corte ? `${texto.slice(0, corte)}\n…(cortado: o texto inteiro está em ${prova.relativa}/texto.txt)` : texto
+  // Arquivo: o teto é o do documento (uma página de DANFE passa dos 4 mil da tela), e o resto se lê por página ou por trecho.
+  const corte = ehArquivo ? MAX_TEXTO_DE_DOCUMENTO : TETOS_DOS_AGENTES.textoDaTela
+  const devolvido =
+    texto.length > corte
+      ? `${texto.slice(0, corte)}\n…(cortado: ${ehArquivo ? 'o resto se lê com testar_na_tela — `abrir` a mesma URL e `ler` com `pagina` ou `alvo`' : `o texto inteiro está em ${prova.relativa}/texto.txt`})`
+      : texto
   const rede = r.resultado?.rede
   return sucesso(
-    `Tela de ${mascararUrl(args.url, segredos)}: lida${comFoto ? ' e fotografada' : ' (a foto não saiu)'}${entrarComo ? ` (entrou como "${entrarComo}")` : ''}${r.resultado?.urlFinal ? `; terminou em ${r.resultado.urlFinal}` : ''}.\n` +
-      `Texto visível (${texto.length} caractere(s)):\n\`\`\`\n${devolvido || '(vazio)'}\n\`\`\`\n` +
+    (ehArquivo
+      ? `${mascararUrl(args.url, segredos)} entregou um ARQUIVO, não uma página: ${arquivos.join('; ')} — baixado e lido${comFoto ? ' (tela.png é a foto da 1ª página)' : ''}${entrarComo ? ` (entrou como "${entrarComo}")` : ''}.\n`
+      : `Tela de ${mascararUrl(args.url, segredos)}: lida${comFoto ? ' e fotografada' : ' (a foto não saiu)'}${entrarComo ? ` (entrou como "${entrarComo}")` : ''}${r.resultado?.urlFinal ? `; terminou em ${r.resultado.urlFinal}` : ''}.\n`) +
+      `${ehArquivo ? 'Texto do arquivo' : 'Texto visível'} (${texto.length} caractere(s)):\n\`\`\`\n${devolvido || '(vazio)'}\n\`\`\`\n` +
       (rede ? `Rede: ${rede.total} requisição(ões), ${rede.falhas.length + rede.cortadas.falhas} com status >= 400 ou falha. ` : '') +
       (r.resultado ? `Console: ${r.resultado.console.erros} erro(s).\n` : '\n') +
       `Gravado em: ${prova.relativa}/ (${comFoto ? 'tela.png, ' : ''}texto.txt) — cite essa pasta em "prova" do critério; a prova completa (rede e console) está em ${provaCompleta ?? 'provas/'}/.`
