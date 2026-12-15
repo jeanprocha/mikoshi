@@ -1003,6 +1003,19 @@ export const TETO_PARA_DOCUMENTAR = 3000
 /** O nome do arquivo, um lugar só: `concluir_atividade` o grava e `ponte/documentador.mjs` o lê. */
 export const ARQUIVO_PARA_DOCUMENTAR = 'para-documentar.md'
 
+/** A seção do `para-documentar.md` com o campo `documentacao` de concluir_atividade. O mesmo texto está em `ponte/documentador.mjs` (`TITULO_DA_NOTA_DA_VERDADE`), que roda solto. */
+export const TITULO_DA_NOTA_DA_VERDADE = '## Nota da Arquiteta para a base da verdade'
+
+/**
+ * 15/12 (Reforma Tributária): o campo `documentacao` é onde a Arquiteta diz o que vira documento da base da verdade, e ele só ia ao agente de
+ * ANTES do merge. No projeto em que a verdade mora dentro da `.IA` (`docs/.IA/verdade/`) esse agente não roda, e a nota não chegava a quem
+ * escreve (22619: "Base da verdade do Ctrle. Vale registrar: ..."). "nada — porque X" é a resposta padrão e não é nota: devolve vazio. Pura.
+ */
+export function notaParaABaseDaVerdade(documentacao: string | undefined): string {
+  const t = (documentacao ?? '').trim()
+  return !t || /^nada\b/i.test(t) ? '' : t
+}
+
 /** Um repositório tocado pela atividade, como o documentador de fundo precisa: onde ele está, em que base commitar, se pode escrever. */
 export type RepositorioParaDocumentar = { nome: string; pasta: string; base?: string; somenteLeitura?: boolean; escritaSoEm?: readonly string[] }
 
@@ -1010,7 +1023,7 @@ export type RepositorioParaDocumentar = { nome: string; pasta: string; base?: st
  * O texto de `observacoes/para-documentar.md`. A parte MECÂNICA (slug, título, data, repositórios com pasta e base, fases ok com os
  * arquivos tocados) vai num bloco ```json que o documentador lê como dado — mesmo molde da ficha de acessos (`acessos.ts`: markdown
  * para gente, um bloco json para a máquina). As notas da Arquiteta vêm depois, em prosa; sem notas fica dito, e o documentador
- * decide pelo diff. Pura: quem grava é o handler de `concluir_atividade` (`arquiteta.ts`).
+ * só tem a lista de arquivos tocados (ele não vê o diff). Pura: quem grava é o handler de `concluir_atividade` (`arquiteta.ts`).
  */
 export function textoParaDocumentar(dados: {
   slug: string
@@ -1019,6 +1032,8 @@ export function textoParaDocumentar(dados: {
   repositorios: readonly RepositorioParaDocumentar[]
   fases: ReadonlyArray<{ numero: number; nome: string; estado: string; repositorio?: string; arquivosTocados?: readonly string[] }>
   notas?: string
+  /** O campo `documentacao` de concluir_atividade, já sem o "nada" (`notaParaABaseDaVerdade`). Vai em seção própria, depois das notas. */
+  notaDaVerdade?: string
 }): string {
   const fasesOk = dados.fases.filter((f) => f.estado === 'ok').map((f) => ({ numero: f.numero, nome: f.nome, ...(f.repositorio ? { repositorio: f.repositorio } : {}), arquivosTocados: [...(f.arquivosTocados ?? [])] }))
   const mecanico = {
@@ -1050,6 +1065,8 @@ export function textoParaDocumentar(dados: {
     '',
     notas || '(a Arquiteta não deixou notas)',
     '',
+    // O documentador de fundo separa esta seção das notas e só a usa no repositório em que a base da verdade é dele (`<.IA>/verdade/`).
+    ...((dados.notaDaVerdade ?? '').trim() ? [TITULO_DA_NOTA_DA_VERDADE, '', (dados.notaDaVerdade ?? '').trim(), ''] : []),
     '```json',
     JSON.stringify(mecanico, null, 2),
     '```',
@@ -1533,7 +1550,7 @@ export const TETO_PARA_DOCUMENTAR_NO_CARTAO = 1500
  */
 export function blocoParaDocumentarNoCartao(notas: string | undefined): string {
   const t = (notas ?? '').trim()
-  if (!t) return '\n\n**Para a documentação de fundo** (.IA e CLAUDE.md, depois do merge): sem notas da Arquiteta — o documentador decide pelo diff.'
+  if (!t) return '\n\n**Para a documentação de fundo** (.IA e CLAUDE.md, depois do merge): sem notas da Arquiteta. O documentador não vê o diff, só a lista de arquivos tocados, e sem nota quase sempre não documenta nada.'
   const corpo = t.length > TETO_PARA_DOCUMENTAR_NO_CARTAO ? `${t.slice(0, TETO_PARA_DOCUMENTAR_NO_CARTAO).trimEnd()}… _(cortado; o inteiro vai ao documentador)_` : t
   return `\n\n**Para a documentação de fundo** (o documentador grava na .IA e no CLAUDE.md DEPOIS do merge, num commit próprio; não está nos commits acima):\n${corpo}`
 }

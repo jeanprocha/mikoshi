@@ -37,7 +37,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { notaPedeMudancaNaBase, lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada } = await import(url('ponte/documentador.mjs'))
+const { separarNotaDaVerdade, temNota, repositoriosCitadosNoArquivo, TITULO_DA_NOTA_DA_VERDADE, notaPedeMudancaNaBase, lerDoHead, ErroDeLeituraDoGit, tetoPelasNotas, iniciarDocumentador, caminhoPermitido, caminhosDoPorcelain, lerParaDocumentar, fasesPeloAtividadeJson, prefixoDaIA, systemPromptDoDocumentador, promptDoDocumentador, repositoriosCitadosNasNotas, naoDocumenteiDoRelato, refsDaAtividade, conferirCodigoNaBase, MAXIMO_DE_DIVIDAS_POR_CONCLUSAO, mensagemDoCommit, TIMEOUT_POR_REPOSITORIO_MS, licoesDoRelato, recadoDoRelato, apelidoDaAtividade, textoDoRecadoAoProjeto, sinaisDeQueHaAlgoAAprender, notasDoRepositorio, notaDescreveArmadilha, SINAIS_PROCURADOS, criarOrcamentoDeLeitura, hookDoOrcamentoDeLeitura, opcoesDaSessaoDeDocumentacao, resumoDosPassos, LEITURAS_FORA_ANTES_DA_PRIMEIRA_ESCRITA, LEITURAS_FORA_POR_ESCRITA, ESFORCO_DO_DOCUMENTADOR, problemasDaRetomada } = await import(url('ponte/documentador.mjs'))
 
 let falhou = 0
 async function verificar(nome, fn) {
@@ -2329,6 +2329,208 @@ await verificar('(73) 21/11 A8: ponta a ponta — atividade só na base: sem ses
     assert(chamadas.length === 0 && e && e.custoUsd === 0 && /já é a mudança da base de conhecimento deste repositório/.test(e.motivo), `sem sessão e com o motivo: ${JSON.stringify(c.eventos)}`)
   } finally {
     c.limpar()
+  }
+})
+
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 15/12 (auditoria da documentação da Reforma Tributária): a guarda do ponteiro, a falha que vira pendência, a dívida e a nota da verdade
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** A base da verdade DENTRO da `.IA`, fora do git, com o índice em tabela (como Core, Ctrle e CoreFront da Reforma). */
+function comVerdadeNaIA(c) {
+  const v = join(c.repo, 'docs', '.IA', 'verdade')
+  mkdirSync(join(v, 'produto'), { recursive: true })
+  mkdirSync(join(v, 'decisoes'), { recursive: true })
+  writeFileSync(join(v, 'README.md'), '# Base da verdade\n\n| Página | Para quê |\n|---|---|\n| `produto/ibs-cbs.md` | o cálculo |\n', 'utf8')
+  writeFileSync(join(v, 'produto', 'ibs-cbs.md'), 'Status: aceita\n\nO cálculo.\n', 'utf8')
+  writeFileSync(join(v, 'decisoes', '2026-12-04-calculadora.md'), '# Calculadora\n\nStatus: aceita\n\nTexto.\n', 'utf8')
+  tirarIADoGit(c)
+  return v
+}
+
+/** Põe o projeto `lab` no contrato das tasks e diz que a atividade do cenário é dele. Devolve quem lista as tasks. */
+async function comTasks(c, extra = {}) {
+  const T = await import(url('ponte/tasks.mjs'))
+  const { pastaDaMemoria } = await import(url('ponte/memoria-do-projeto.mjs'))
+  writeFileSync(join(c.pasta, 'atividade.json'), JSON.stringify({ slug: c.slug, titulo: 'Busca de peça', projeto: 'lab', ...extra }), 'utf8')
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(join(c.home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta: '/proj/lab', nome: 'Lab' }]), 'utf8')
+  mkdirSync(pastaDaMemoria(c.home, '/proj/lab'), { recursive: true })
+  assert(T.reindexar({ home: c.home, apelido: 'lab' }).ok && T.tasksAtivas({ home: c.home, apelido: 'lab' }), 'o projeto entra no contrato das tasks')
+  return () => T.listarTasks({ home: c.home, apelido: 'lab' }).tasks
+}
+
+await verificar('(70) 15/12 (22675 e 22654): página NOVA da base da verdade, posta no índice a partir de `verdade/`, é gravada; antes a plataforma desfazia tudo', async () => {
+  const c = montarCenario()
+  try {
+    const v = comVerdadeNaIA(c)
+    const indice = readFileSync(join(v, 'README.md'), 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({
+      // a página nova cita a decisão e a vizinha a partir de `verdade/`, como as páginas reais da Reforma
+      'docs/.IA/verdade/produto/vitem-servico.md': 'Status: aceita\n\nItem de serviço não tem vItem. Ver `decisoes/2026-12-04-calculadora.md` e `produto/ibs-cbs.md`.\n',
+      'docs/.IA/verdade/README.md': indice + '| `produto/vitem-servico.md` | item de serviço |\n',
+      'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n## movdevolucao grava 0\nSintoma: 0 em vez de NULL.\n'
+    })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    assert(chamadas.length === 1 && !c.eventos.some((e) => e.event === 'documentador-erro'), `uma sessão só, sem recusa: ${JSON.stringify(c.eventos.filter((e) => e.event === 'documentador-erro'))}`)
+    assert(existsSync(join(v, 'produto', 'vitem-servico.md')) && readFileSync(join(v, 'README.md'), 'utf8').includes('`produto/vitem-servico.md`') && existsSync(join(c.repo, 'docs', '.IA', 'ARMADILHAS.md')), 'a página, a linha do índice e a armadilha ficaram no clone')
+    assert(!existsSync(join(c.pasta, 'observacoes', 'documentacao-pendente.md')), 'nada foi para a pasta de recusados')
+    assert(chamadas[0].systemPrompt.includes('`docs/.IA/verdade/`'), 'a sessão soube que a verdade mora na .IA')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(71) 15/12: ponteiro quebrado de verdade continua recusado, e o pedido de correção não manda mais tirar a citação', async () => {
+  const c = montarCenario()
+  try {
+    const v = comVerdadeNaIA(c)
+    const indice = readFileSync(join(v, 'README.md'), 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/verdade/README.md': indice + '| `produto/nao-existe.md` | página que ninguém escreveu |\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const erro = c.eventos.find((e) => e.event === 'documentador-erro')
+    assert(chamadas.length === 2 && erro && erro.problemas?.[0]?.includes('`produto/nao-existe.md`'), `recusado depois da segunda sessão: ${JSON.stringify(c.eventos)}`)
+    assert(chamadas[1].prompt.includes('Não tire do índice') && !/ou tire a citação/.test(chamadas[1].prompt), 'o pedido de correção diz onde procurou e não manda tirar a citação')
+    assert(readFileSync(join(v, 'README.md'), 'utf8') === indice, 'o índice voltou ao que era')
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(72) 15/12: a documentação que não foi gravada vira pendência do projeto, uma vez só por atividade e repositório; teste e fora do contrato, não', async () => {
+  const c = montarCenario()
+  try {
+    const tasks = await comTasks(c)
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300) })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', agora: () => new Date('2026-12-15T12:00:00Z') })
+    await d.aoConcluir({ slug: c.slug })
+    const ev = c.eventos.find((e) => e.event === 'documentador-pendencia')
+    const t = tasks()
+    assert(c.eventos.some((e) => e.event === 'documentador-erro') && ev && ev.registrada === true && ev.repositorio === 'Repo' && JSON.stringify(ev.ids) === '["P1"]', `evento da pendência: ${JSON.stringify(c.eventos.filter((e) => /documentador-(erro|pendencia)/.test(e.event)))}`)
+    assert(t.length === 1 && t[0].status === 'pendencia' && t[0].titulo === 'Documentar Repo: o documentador falhou em "Busca de peça"' && t[0].origem.ref === c.slug, `a pendência: ${JSON.stringify(t)}`)
+    assert(t[0].pedido.includes('nível: corrige') && t[0].pedido.includes('passou do teto') && t[0].pedido.includes('observacoes/para-documentar.md') && t[0].pedido.includes('observacoes/documentacao-pendente.md') && t[0].pedido.includes('atividade de documentação'), `o pedido diz o que falhou e onde está: ${t[0].pedido}`)
+    const marca = JSON.parse(readFileSync(join(c.pasta, 'observacoes', 'documentacao-falhou.json'), 'utf8'))
+    assert(marca.Repo?.ids?.[0] === 'P1' && marca.Repo.em === '2026-12-15T12:00:00.000Z', `a marca: ${JSON.stringify(marca)}`)
+    await d.aoConcluir({ slug: c.slug })
+    assert(tasks().length === 1, 'a segunda falha da mesma atividade no mesmo repositório não cria outra pendência')
+  } finally {
+    c.limpar()
+  }
+  const teste = montarCenario()
+  try {
+    const tasks = await comTasks(teste, { teste: true })
+    const d = iniciarDocumentador({ home: teste.home, emitir: teste.emitir, rodarSessao: sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300) }).rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: teste.slug })
+    assert(teste.eventos.some((e) => e.event === 'documentador-pulou' && /rodada de teste/.test(e.motivo)) && tasks().length === 0 && !teste.eventos.some((e) => e.event === 'documentador-pendencia'), `rodada de teste: a passada nem roda e nada vai para a lista de verdade do projeto: ${JSON.stringify(teste.eventos.map((e) => e.event))}`)
+  } finally {
+    teste.limpar()
+  }
+  const fora = montarCenario()
+  try {
+    const d = iniciarDocumentador({ home: fora.home, emitir: fora.emitir, rodarSessao: sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': nLinhas(300) }).rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: fora.slug })
+    assert(fora.eventos.some((e) => e.event === 'documentador-erro') && fora.eventos.some((e) => e.event === 'aviso' && e.tipo === 'documentacao-falhou') && !existsSync(join(fora.home, 'tasks')) && !existsSync(join(fora.pasta, 'observacoes', 'documentacao-falhou.json')), 'fora do contrato das tasks fica o aviso de sempre, sem pendência e sem marca')
+  } finally {
+    fora.limpar()
+  }
+})
+
+await verificar('(73) 15/12: clone sujo também é documentação não gravada: vira pendência', async () => {
+  const c = montarCenario()
+  try {
+    const tasks = await comTasks(c)
+    writeFileSync(join(c.repo, 'src', 'a.ts'), 'export const a = 2\n', 'utf8')
+    const { rodarSessao, chamadas } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# x\n' })
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const t = tasks()
+    assert(chamadas.length === 0 && c.eventos.some((e) => e.event === 'documentador-pulou') && t.length === 1 && t[0].titulo.startsWith('Documentar Repo:'), `pulou e registrou: ${JSON.stringify(c.eventos.map((e) => e.event))} ${JSON.stringify(t)}`)
+  } finally {
+    c.limpar()
+  }
+})
+
+await verificar('(74) 15/12 (22577 e 22653): dívida COM nota abre sessão mesmo sem sinal, e o pedido diz que o merge chegou; dívida sem nota segue a triagem', async () => {
+  const c = montarCenario({ notas: 'Nada desta atividade muda a base.' })
+  try {
+    const sha = criarBranchDaAtividade(c)
+    // nota de regra de negócio, sem nenhum sinal da triagem (não nomeia a base, não fala de armadilha, a base não cita o arquivo)
+    const antiga = dividaAntiga(c, 'lab-2026-11-10-divida', sha)
+    const cab = JSON.parse(/```json\n([\s\S]*?)```/.exec(readFileSync(join(antiga, 'observacoes', 'para-documentar.md'), 'utf8'))[1])
+    writeFileSync(join(antiga, 'observacoes', 'para-documentar.md'), `# Para documentar\n\n## Notas da Arquiteta\n\nRegra nova: a linha do total líquido só sai quando há desconto. Documente só depois do merge desta branch.\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`, 'utf8')
+    g(c.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    g(c.repo, ['push', '-q', 'origin', c.base])
+    const { rodarSessao, chamadas } = sessaoQueEscreve({})
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const daDivida = chamadas.filter((x) => x.prompt.includes('lab-2026-11-10-divida'))
+    assert(daDivida.length === 1, `a dívida com nota abriu UMA sessão: ${JSON.stringify(c.eventos.map((e) => [e.event, e.slug, e.motivo]))}`)
+    assert(daDivida[0].prompt.includes('## Esta é a passada DEVIDA') && daDivida[0].prompt.includes('vale agora') && daDivida[0].prompt.includes('divida-com-nota'), 'o pedido diz que o merge chegou e por que a sessão abriu')
+    const paga = c.eventos.find((e) => e.event === 'documentador-divida-paga')
+    assert(paga && paga.resultado === 'nada' && paga.semSessao !== true && lerDividasDe(antiga)[0].paga === true, `paga por uma sessão que rodou: ${JSON.stringify(paga)}`)
+    assert(chamadas.length === 1 && c.eventos.some((e) => e.event === 'documentador-sem-sinal' && e.slug === c.slug), 'a atividade de agora, sem sinal, continua sem sessão')
+  } finally {
+    c.limpar()
+  }
+  const semNota = montarCenario({ notas: 'Nada desta atividade muda a base.' })
+  try {
+    const sha = criarBranchDaAtividade(semNota)
+    const antiga = dividaAntiga(semNota, 'lab-2026-11-10-vazia', sha)
+    const cab = JSON.parse(/```json\n([\s\S]*?)```/.exec(readFileSync(join(antiga, 'observacoes', 'para-documentar.md'), 'utf8'))[1])
+    writeFileSync(join(antiga, 'observacoes', 'para-documentar.md'), `# Para documentar\n\n## Notas da Arquiteta\n\n(a Arquiteta não deixou notas)\n\n\`\`\`json\n${JSON.stringify(cab)}\n\`\`\`\n`, 'utf8')
+    g(semNota.repo, ['merge', '-q', '--ff-only', 'feat/x'])
+    g(semNota.repo, ['push', '-q', 'origin', semNota.base])
+    const { rodarSessao, chamadas } = sessaoQueEscreve({})
+    const d = iniciarDocumentador({ home: semNota.home, emitir: semNota.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: semNota.slug })
+    const paga = semNota.eventos.find((e) => e.event === 'documentador-divida-paga')
+    assert(chamadas.length === 0 && paga && paga.semSessao === true && lerDividasDe(antiga)[0].paga === true, `sem nota não há o que ler: paga sem sessão, e o evento diz: ${JSON.stringify(paga)}`)
+  } finally {
+    semNota.limpar()
+  }
+})
+
+await verificar('(75) 15/12 (22619): a nota para a base da verdade (campo `documentacao`) chega ao documentador só onde a verdade é dele, e abre a sessão', async () => {
+  const NOTA = 'Decisão: nada muda na .IA.'
+  const DA_VERDADE = 'Base da verdade do Repo. Vale registrar: o total líquido soma só os itens de produto.'
+  const arquivo = `${NOTA}\n\n${TITULO_DA_NOTA_DA_VERDADE}\n\n${DA_VERDADE}`
+  // puras
+  const partes = separarNotaDaVerdade(`## Notas da Arquiteta\n\n${arquivo}`)
+  assert(partes.notas === `## Notas da Arquiteta\n\n${NOTA}` && partes.daVerdade === DA_VERDADE, `separa: ${JSON.stringify(partes)}`)
+  assert(separarNotaDaVerdade('só notas').daVerdade === '' && separarNotaDaVerdade('só notas').notas === 'só notas' && separarNotaDaVerdade(undefined).notas === '', 'sem a seção: tudo é nota')
+  assert(temNota('## Notas da Arquiteta\n\nalgo') && !temNota('## Notas da Arquiteta\n\n(a Arquiteta não deixou notas)') && !temNota('') && !temNota('## Notas da Arquiteta\n'), 'temNota: o título e o aviso de vazio não contam')
+  assert(repositoriosCitadosNoArquivo(`Api: mudou a rota.\n\n${TITULO_DA_NOTA_DA_VERDADE}\n\nWeb: regra nova.`, ['Api', 'Web', 'Mobile']).join() === 'Api,Web', 'a nota da verdade SOMA repositório aos citados')
+  assert(repositoriosCitadosNoArquivo(`mudou a rota.\n\n${TITULO_DA_NOTA_DA_VERDADE}\n\nWeb: regra nova.`, ['Api', 'Web']).length === 0, 'sozinha ela não faz pular ninguém: sem nome nas outras notas, todos entram')
+  const sinal = sinaisDeQueHaAlgoAAprender({ repositorio: 'Repo', notas: NOTA, arquivosTocados: ['src/a.ts'], base: '', notaDaVerdade: DA_VERDADE })
+  assert(nomesDoSinal(sinal) === 'nota-para-a-base-da-verdade' && sinaisDeQueHaAlgoAAprender({ repositorio: 'Repo', notas: NOTA, arquivosTocados: ['src/a.ts'], base: '' }).sinais.length === 0 && SINAIS_PROCURADOS.includes('nota-para-a-base-da-verdade'), `o sinal: ${JSON.stringify(sinal)}`)
+  const pedido = promptDoDocumentador({ slug: 's', titulo: 't', repositorio: 'Repo', prefixoIA: 'docs/.IA', notas: NOTA, arquivosTocados: [], indice: '', notaDaVerdade: DA_VERDADE })
+  assert(pedido.includes(TITULO_DA_NOTA_DA_VERDADE) && pedido.includes(DA_VERDADE) && pedido.includes('`docs/.IA/verdade/`') && !promptDoDocumentador({ slug: 's', titulo: 't', repositorio: 'Repo', prefixoIA: 'docs/.IA', notas: NOTA, arquivosTocados: [], indice: '' }).includes(TITULO_DA_NOTA_DA_VERDADE), 'o pedido só traz a seção quando há nota')
+  assert(!promptDoDocumentador({ slug: 's', titulo: 't', repositorio: 'Repo', prefixoIA: 'docs/.IA', notas: '', arquivosTocados: [], indice: '' }).includes('decida pelo diff'), 'sem nota o pedido não promete mais um diff que a sessão não tem')
+  // ponta a ponta: com a verdade na .IA a nota abre a sessão e vai no pedido
+  const c = montarCenario({ notas: arquivo })
+  try {
+    comVerdadeNaIA(c)
+    const { rodarSessao, chamadas } = sessaoQueEscreve({})
+    const d = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: c.slug })
+    const aberta = c.eventos.find((e) => e.event === 'documentador-sessao-aberta')
+    assert(chamadas.length === 1 && aberta?.sinais.map((x) => x.sinal).join() === 'nota-para-a-base-da-verdade', `abriu pelo sinal da nota: ${JSON.stringify(c.eventos.map((e) => [e.event, e.motivo]))}`)
+    assert(chamadas[0].prompt.includes(DA_VERDADE) && chamadas[0].prompt.includes(TITULO_DA_NOTA_DA_VERDADE), 'a nota da verdade está no pedido')
+  } finally {
+    c.limpar()
+  }
+  // onde a verdade entra antes do merge (sem `verdade/` na .IA), a nota não chega aqui: quem a leu foi o agente de lá
+  const outro = montarCenario({ notas: arquivo })
+  try {
+    const { rodarSessao, chamadas } = sessaoQueEscreve({})
+    const d = iniciarDocumentador({ home: outro.home, emitir: outro.emitir, rodarSessao, deploy: 'autonomo' })
+    await d.aoConcluir({ slug: outro.slug })
+    assert(chamadas.length === 0 && outro.eventos.some((e) => e.event === 'documentador-sem-sinal'), `sem a verdade na .IA a nota não abre sessão: ${JSON.stringify(outro.eventos.map((e) => [e.event, e.motivo]))}`)
+  } finally {
+    outro.limpar()
   }
 })
 

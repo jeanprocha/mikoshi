@@ -1150,12 +1150,16 @@ try {
           await fasesOk(L)
           L.R.responder = () => ({ texto: 'pode ir', aprovado: true })
           const antesDosRepos = { api: naBase(L.lab, 'api'), web: naBase(L.lab, 'web') }
-          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, para_documentar: 'Para a .IA da api: a regra da observação do cliente (nota da rodada 10).' })
+          const r = await L.chamar('concluir_atividade', { ...CONCLUIR, para_documentar: 'Para a .IA da api: a regra da observação do cliente (nota da rodada 10).', documentacao: 'Regra de negócio da api: a observação do cliente vale por pedido (nota da verdade de 15/12).' })
           const a = L.atividade()
           const arquivo = join(L.lab, 'atividades', readdirSync(join(L.lab, 'atividades')).filter(semOculto)[0], 'observacoes', 'para-documentar.md')
           const texto = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
           ok('rodada de teste: o cartão do merge saiu e a guarda dura recusou (texto fixo), sem mergear', L.perguntas.some((p) => p.tipo === 'gate-merge') && r.includes('rodada de teste: sem merge') && naBase(L.lab, 'api') === antesDosRepos.api && naBase(L.lab, 'web') === antesDosRepos.web && !!a.teste, r.slice(0, 300))
           ok('rodada de teste: observacoes/para-documentar.md existe depois do concluir_atividade, com as notas do argumento e os repositórios', texto.includes('a regra da observação do cliente (nota da rodada 10)') && texto.includes('"nome": "api"') && texto.includes('"nome": "web"'), texto.slice(0, 600))
+          // 15/12 (Reforma, 22619): o campo `documentacao` também vai no arquivo, em seção própria, DEPOIS das notas e antes do bloco json.
+          const iNotas = texto.indexOf('## Notas da Arquiteta')
+          const iVerdade = texto.indexOf('## Nota da Arquiteta para a base da verdade')
+          ok('15/12: o campo documentacao vai no para-documentar.md, em seção própria entre as notas e o bloco json', iNotas !== -1 && iVerdade > iNotas && texto.indexOf('```json') > iVerdade && texto.includes('a observação do cliente vale por pedido (nota da verdade de 15/12)'), texto.slice(0, 900))
         } finally {
           L.limpar()
         }

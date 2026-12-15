@@ -69,7 +69,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'path'
 import { query } from '@anthropic-ai/claude-agent-sdk'
 import { resolverPasta } from './historiador.mjs'
 import { registrarSobras, tasksAtivas } from './tasks.mjs'
-import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
+import { TETOS, acharIrmaos, conferirMudancas, contarLinhas, criarIndiceDeCaminhos, lerArquivosRastreados, pastasDeQuemCita, podaGrande, tipoDoArquivo } from './conferencia-das-bases.mjs'
 
 /** A mesma frase de `REGRA_DE_IDIOMA` em `src/main/metodologia.ts` — repetida pelo mesmo motivo do historiador (este `.mjs` roda solto na VPS). */
 const REGRA_DE_IDIOMA =
@@ -243,6 +243,37 @@ function notasDoParaDocumentar(texto) {
   return normalizado.slice(inicio, fim === -1 ? undefined : fim).trim()
 }
 
+/** O título da seção que `textoParaDocumentar` (`ferramentas-fechamento.ts`) grava com o campo `documentacao` de concluir_atividade. */
+export const TITULO_DA_NOTA_DA_VERDADE = '## Nota da Arquiteta para a base da verdade'
+
+/**
+ * 15/12 (Reforma Tributária): o campo `documentacao` de concluir_atividade é onde a Arquiteta diz o que vira documento da base da verdade,
+ * e ele ia só para o agente de ANTES do merge. No projeto em que a verdade mora dentro da `.IA` esse agente não roda, e a nota não chegava
+ * a ninguém (22619: "Base da verdade do Ctrle. Vale registrar: ..."). Agora ela vem no `para-documentar.md`, em seção própria, e esta
+ * função a separa das outras notas: quem usa decide se ela vale (só no repositório em que a verdade é deste documentador). Pura.
+ */
+export function separarNotaDaVerdade(notas) {
+  const texto = String(notas ?? '')
+  const i = texto.indexOf(TITULO_DA_NOTA_DA_VERDADE)
+  if (i === -1) return { notas: texto.trim(), daVerdade: '' }
+  return { notas: texto.slice(0, i).trim(), daVerdade: texto.slice(i + TITULO_DA_NOTA_DA_VERDADE.length).trim() }
+}
+
+/**
+ * Os repositórios citados no `para-documentar.md` inteiro. A nota da base da verdade vem no mesmo arquivo e só SOMA repositório à lista dos
+ * citados nas outras notas: sozinha não faz pular nenhum (sem nome nas outras notas todos entram, como sempre). Pura.
+ */
+export function repositoriosCitadosNoArquivo(notas, nomes) {
+  const partes = separarNotaDaVerdade(notas)
+  const citados = repositoriosCitadosNasNotas(partes.notas, nomes)
+  return citados.length ? [...new Set([...citados, ...repositoriosCitadosNasNotas(partes.daVerdade, nomes)])] : []
+}
+
+/** As notas dizem alguma coisa? O título da seção e o aviso de "não deixou notas" não contam. Pura. */
+export function temNota(notas) {
+  return String(notas ?? '').replace(/^##\s+Notas da Arquiteta\s*$/m, '').replace(/\(a Arquiteta não deixou notas[^)]*\)/g, '').trim().length > 0
+}
+
 /**
  * Avaliação de 30/10 (documentador): os repositórios que as notas da Arquiteta citam pelo nome. Quando as notas citam ao menos um,
  * o que elas NÃO citam é pulado sem abrir sessão (o Web gastou US$ 0,24 para concluir que as notas eram todas da Api). Sem nenhum
@@ -273,7 +304,7 @@ export function naoDocumenteiDoRelato(relato, max = 600) {
  * O que ficou de fora de propósito: pendência nova e achado do review (disparam em 20 de 31 passadas, não separam nada) e a palavra
  * "armadilha" solta nas notas (idem). A triagem não decide o que é conhecimento; só poupa a sessão quando nada aponta para a base.
  */
-export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada']
+export const SINAIS_PROCURADOS = ['base-cita-arquivo-tocado', 'comando-ou-ambiente-mudou', 'nota-pede-mudanca-na-base', 'nota-descreve-armadilha', 'fase-reexecutada', 'nota-para-a-base-da-verdade']
 
 /** Nome de arquivo curto ou genérico dá falso positivo na busca na base ("index", "Rota"): só vale com 8 letras ou mais e fora desta lista. */
 const NOMES_GENERICOS = new Set(['index', 'readme', 'router', 'package', 'composer', 'changelog', 'license', 'migration', 'migrations', 'setup', 'helpers'])
@@ -376,8 +407,12 @@ export function notasDoRepositorio(notas, repositorio, nomes = []) {
  * `tentativa`) e `base` (o texto da base de conhecimento do repositório).
  * Devolve `{ sinais: [{ sinal, detalhe }], procurados }`; `procurados` é sempre a lista inteira (vai no evento quando nada se acha). Pura.
  */
-export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], notas = '', arquivosTocados = [], fasesDoRepositorio = [], base = '' }) {
+export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], notas = '', arquivosTocados = [], fasesDoRepositorio = [], base = '', notaDaVerdade = '' }) {
   const sinais = []
+  // 15/12 (Reforma): os outros sinais só olham a base de CONHECIMENTO. A nota que a Arquiteta escreve para a base da verdade (o campo
+  // `documentacao` de concluir_atividade, quando não é "nada") é um pedido explícito de documento: quem chama só a passa no repositório em
+  // que a verdade é escrita por este documentador (`<.IA>/verdade/`), e ela abre a sessão sozinha, mesmo na atividade que só tocou a base.
+  if (String(notaDaVerdade ?? '').trim()) sinais.push({ sinal: 'nota-para-a-base-da-verdade', detalhe: 'a Arquiteta deixou, no fechamento, uma nota do que vira documento da base da verdade deste projeto' })
   const prefixo = `${repositorio}/`
   const tocados = [...new Set((arquivosTocados ?? []).map((t) => String(t).replace(/\\/g, '/')).map((t) => (t.startsWith(prefixo) ? t.slice(prefixo.length) : t)))]
   // A base da verdade (`docs/` fora da `.IA`) e o README da raiz não são "código que a .IA descreve": o nome `publicacao` casava com tudo.
@@ -385,7 +420,7 @@ export function sinaisDeQueHaAlgoAAprender({ repositorio, repositorios = [], not
   // 21/11: a atividade que SÓ tocou a base (a própria poda da ARMADILHAS) abriu duas sessões inúteis (US$ 0,33): o sinal "a base cita o arquivo
   // tocado" era autorreferente. Nada a aprender: nenhum sinal, e o motivo diz por quê.
   if (tocados.length && tocados.every((t) => ARQUIVO_DA_BASE.test(t))) {
-    return { sinais: [], procurados: [...SINAIS_PROCURADOS], motivo: 'a atividade já é a mudança da base de conhecimento deste repositório' }
+    return { sinais, procurados: [...SINAIS_PROCURADOS], ...(sinais.length ? {} : { motivo: 'a atividade já é a mudança da base de conhecimento deste repositório' }) }
   }
   const doTexto = String(base ?? '')
   if (doTexto) {
@@ -645,7 +680,7 @@ export function systemPromptDoDocumentador({ repositorio, prefixoIA, verdadeNaIA
   ].join('\n')
 }
 
-export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [], tamanhos = {}, sinais = [] }) {
+export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, notas, arquivosTocados, indice, semBase = [], tamanhos = {}, sinais = [], notaDaVerdade = '', pagandoDivida = false }) {
   const tocados = arquivosTocados.length ? arquivosTocados.map((a) => `- \`${a}\``).join('\n') : '- (nenhum arquivo medido nas fases)'
   const acima = [
     [`\`${prefixoIA}/ARMADILHAS.md\``, tamanhos.armadilhas, TETOS.armadilhas],
@@ -687,10 +722,26 @@ export function promptDoDocumentador({ slug, titulo, repositorio, prefixoIA, not
           ''
         ]
       : []),
+    // 15/12 (Reforma, 22653): a atividade foi concluída SEM merge e a nota dizia "documente só quando a branch for mergeada". A passada que
+    // paga a dívida roda justamente quando o merge chegou, lia essa frase e não escrevia: a dívida saía paga com "nada".
+    ...(pagandoDivida
+      ? ['## Esta é a passada DEVIDA', '', 'Esta atividade foi concluída sem merge e a documentação dela ficou devida. O código dela CHEGOU à base agora: é este o momento de documentar. Nota que manda esperar o merge ("documente só depois do merge", "fica para a próxima passada") vale agora: escreva o que ela pede.', '']
+      : []),
     '## O que a Arquiteta deixou para você',
     '',
-    (notas || '(a Arquiteta não deixou notas — decida pelo diff: leia os arquivos tocados e compare com o que a .IA diz deles)').slice(0, JANELA_DAS_NOTAS),
+    // 15/12: "decida pelo diff" prometia um diff que esta sessão não tem; sem nota, o que há são os arquivos tocados.
+    (notas || '(a Arquiteta não deixou notas — leia os arquivos tocados acima e compare com o que a .IA diz deles)').slice(0, JANELA_DAS_NOTAS),
     '',
+    ...(String(notaDaVerdade ?? '').trim()
+      ? [
+          TITULO_DA_NOTA_DA_VERDADE,
+          '',
+          `A Arquiteta escreveu isto no fechamento, dizendo o que vira documento da base da verdade. Neste repositório quem escreve a base da verdade é você (\`${prefixoIA}/verdade/\`): o que for regra de negócio, contrato ou decisão DESTE repositório entra na página que o índice de lá indica. O que for de outro repositório fica para a passada dele.`,
+          '',
+          String(notaDaVerdade).trim().slice(0, JANELA_DAS_NOTAS),
+          ''
+        ]
+      : []),
     `## Índice atual da base de conhecimento (\`${prefixoIA}/README.md\`)`,
     '',
     '```',
@@ -1193,6 +1244,56 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
   function falhou(evento) {
     emitir?.({ event: 'documentador-erro', ...evento })
     emitir?.({ event: 'aviso', tipo: 'documentacao-falhou', texto: `A documentação de ${evento.repositorio ?? 'uma atividade'} não foi gravada: ${String(evento.mensagem ?? '').slice(0, 300)} As notas continuam em observacoes/${ARQUIVO_PARA_DOCUMENTAR} da atividade.` })
+    registrarPendenciaDaFalha(evento)
+  }
+
+  /**
+   * 15/12 (Reforma Tributária): de 09 a 14/12 a mesma recusa se repetiu 15 vezes em 12 atividades e ninguém agiu, porque o aviso chega
+   * depois de a atividade fechar, não abre cartão e some na tela. A falha do passo de ANTES do merge já virava pendência
+   * (`registrarPendenciaDaDocumentacao`); a de fundo, não. Agora a documentação que não foi gravada vira pendência do projeto (`P<n>`),
+   * uma por atividade e repositório (`observacoes/documentacao-falhou.json`), com o caminho das notas e do que foi recusado.
+   * Só no contrato das tasks, nunca em ensaio nem em rodada de teste. Nunca lança: a pendência é rastro, não pode derrubar a passada.
+   */
+  function registrarPendenciaDaFalha({ slug, repositorio, mensagem }) {
+    if (ensaioAtual || !slug || !repositorio) return
+    try {
+      const pasta = pastaDaAtividade({ slug })
+      if (!pasta) return
+      const lerJson = (caminho) => {
+        try {
+          return JSON.parse(readFileSync(caminho, 'utf8'))
+        } catch {
+          return null
+        }
+      }
+      const ativ = lerJson(join(pasta, 'atividade.json')) ?? {}
+      if (ativ.teste) return
+      const arquivoDaMarca = join(pasta, 'observacoes', 'documentacao-falhou.json')
+      const marcas = lerJson(arquivoDaMarca) ?? {}
+      if (marcas[repositorio]) return
+      let cabecalho = null
+      try {
+        cabecalho = lerParaDocumentar(readFileSync(join(pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR), 'utf8'))
+      } catch {
+        /* sem o arquivo: vale o atividade.json e o slug */
+      }
+      const apelido = apelidoDaAtividade({ ...ativ, ...(cabecalho ?? {}) }, slug)
+      if (!tasksAtivas({ home, apelido })) return
+      const tituloDaAtividade = String(ativ.titulo ?? cabecalho?.titulo ?? slug).replace(/\s+/g, ' ').trim()
+      const sobra = {
+        titulo: `Documentar ${repositorio}: o documentador falhou em "${tituloDaAtividade}"`.slice(0, 150),
+        motivo: `O documentador de fundo não gravou a documentação de ${repositorio} desta atividade: ${String(mensagem ?? '').replace(/\s+/g, ' ').trim().slice(0, 500)} As notas da Arquiteta estão em observacoes/${ARQUIVO_PARA_DOCUMENTAR} e o que ele chegou a escrever, se escreveu, em observacoes/${ARQUIVO_PENDENTE}, na pasta da atividade (${pasta}). Resolve-se com uma atividade de documentação que parta dessas notas.`,
+        nivel: 'corrige'
+      }
+      const r = registrarSobras({ home, apelido, slug, sobras: [sobra], agora: agora() })
+      if (!r.ok) return emitir?.({ event: 'documentador-pendencia', slug, repositorio, registrada: false, motivo: String(r.erro).slice(0, 200) })
+      const ids = (r.criadas ?? []).map((c) => c.id)
+      mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+      writeFileSync(arquivoDaMarca, `${JSON.stringify({ ...marcas, [repositorio]: { em: agora().toISOString(), ids } })}\n`, 'utf8')
+      emitir?.({ event: 'documentador-pendencia', slug, repositorio, registrada: ids.length > 0, ids })
+    } catch {
+      /* a pendência nunca derruba a passada */
+    }
   }
 
   function pastaDaAtividade(dados) {
@@ -1397,7 +1498,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         if (r?.estado === 'escrito' || r?.estado === 'nada') {
           const todas = lerDividas(pasta)
           gravarDividas(pasta, todas.map((d) => (d === divida || (d.repositorio === divida.repositorio && !d.paga) ? { ...d, paga: true, pagaEm: agora().toISOString(), pagaPor: dados?.slug ?? null, resultado: r.estado } : d)))
-          emitir?.({ event: 'documentador-divida-paga', slug, repositorio: repo.nome, commit: divida.commit, pagaPor: dados?.slug ?? null, resultado: r.estado, custoUsd: Number(r.custoUsd ?? 0) || 0 })
+          emitir?.({ event: 'documentador-divida-paga', slug, repositorio: repo.nome, commit: divida.commit, pagaPor: dados?.slug ?? null, resultado: r.estado, ...(r.semSinal ? { semSessao: true } : {}), custoUsd: Number(r.custoUsd ?? 0) || 0 })
         }
       }
     } catch (err) {
@@ -1454,12 +1555,14 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
    * 15/11: devolve `{ estado, commit?, arquivos?, custoUsd?, motivo? }` — fora do ensaio ninguém lê (a promessa da fila resolve `undefined`
    * como sempre); no ensaio vira a linha do repositório no resultado. `estado`: 'escrito' | 'nada' | 'pulou' | 'erro' | 'teto'.
    */
-  async function documentarRepositorioSemConta(dados, cabecalho, notas, repo) {
+  async function documentarRepositorioSemConta(dados, cabecalho, notasInteiras, repo) {
     const slug = cabecalho.slug
     const motivo = motivoParaPular(repo)
     if (motivo) {
       pulou(dados, repo.nome, motivo)
       emitir?.({ event: 'aviso', tipo: 'documentacao-falhou', texto: `A documentação de ${repo.nome} não foi gravada: ${motivo}. As notas continuam em observacoes/${ARQUIVO_PARA_DOCUMENTAR} da atividade.` })
+      // 15/12: clone sujo ou fora da base também é documentação que não foi gravada: vira pendência como a falha (a dívida não passa aqui).
+      if (!repo.pagandoDivida) registrarPendenciaDaFalha({ slug, repositorio: repo.nome, mensagem: `${motivo}.` })
       return { estado: 'pulou', motivo }
     }
     // 16/11: concluída sem merge, o clone está limpo e na base (passou acima) mas o código da atividade só existe na branch: a sessão não
@@ -1481,6 +1584,12 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     // Sem base declarada (pasta só, sem ambiente): a branch em que o clone está é a base de fato.
     const base = repo.base || git(repo.pasta, ['rev-parse', '--abbrev-ref', 'HEAD']).saida
     const prefixoIA = prefixoDaIA(repo.pasta)
+    // 15/12: a nota da Arquiteta para a base da verdade (campo `documentacao`) só vale onde a verdade é escrita por esta passada. Onde ela
+    // entra antes do merge, com o ok do Jean, o agente de lá já a leu: aqui ela só viraria "pendência de base da verdade" repetida no recado.
+    const verdadeNaIA = existsSync(join(repo.pasta, prefixoIA, 'verdade', 'README.md'))
+    const partesDasNotas = separarNotaDaVerdade(notasInteiras)
+    const notas = partesDasNotas.notas
+    const notaDaVerdade = verdadeNaIA ? partesDasNotas.daVerdade : ''
     const arquivosTocados = [...new Set((cabecalho.fases ?? []).filter((f) => !f.repositorio || f.repositorio === repo.nome).flatMap((f) => f.arquivosTocados ?? []))]
     // 20/11: TRIAGEM SEM MODELO. Em 17 a 20/11, 21 passadas abriram sessão e terminaram em "não mudou nenhum arquivo" (US$ 10,9). Sem
     // nenhum sinal mensurável de que a atividade deixou algo a aprender para este repositório, a sessão nem abre: evento próprio, custo zero.
@@ -1491,8 +1600,15 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       notas,
       arquivosTocados,
       fasesDoRepositorio: (Array.isArray(ativDaPasta?.fases) ? ativDaPasta.fases : cabecalho.fases ?? []).filter((f) => !f.repositorio || f.repositorio === repo.nome),
-      base: textoDaBaseDeConhecimento(repo.pasta, prefixoIA)
+      base: textoDaBaseDeConhecimento(repo.pasta, prefixoIA),
+      notaDaVerdade
     })
+    // 15/12 (Reforma, 22577 e 22653): três dívidas saíram "pagas" sem sessão, porque a triagem não achou sinal e "nada" contava como pagamento.
+    // A dívida existe porque a atividade fechou sem merge COM nota para este repositório: quando o código chega, a nota é lida por uma sessão.
+    // São poucas (uma por atividade sem merge, até `MAXIMO_DE_DIVIDAS_POR_CONCLUSAO` por conclusão). Sem nota não há o que ler: segue a triagem.
+    if (!triagem.sinais.length && repo.pagandoDivida && temNota(notasDoRepositorio(notas, repo.nome, (cabecalho.repositorios ?? []).map((r) => r?.nome).filter(Boolean)))) {
+      triagem.sinais.push({ sinal: 'divida-com-nota', detalhe: 'a atividade foi concluída sem merge e deixou nota para este repositório; o código dela chegou à base agora' })
+    }
     if (!triagem.sinais.length) {
       const porque = triagem.motivo ? `sem sessão: ${triagem.motivo}` : `sem sessão: nenhum sinal de que a atividade deixou algo a aprender para ${repo.nome} (procurei: ${triagem.procurados.join(', ')})`
       emitir?.({ event: 'documentador-sem-sinal', slug, repositorio: repo.nome, motivo: porque, sinaisProcurados: triagem.procurados, custoUsd: 0 })
@@ -1566,9 +1682,9 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
 
     try {
       const podeEscrever = (caminho) => caminhoPermitido(cwd, prefixoIA, caminho)
-      const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA, verdadeNaIA: existsSync(join(repo.pasta, prefixoIA, 'verdade', 'README.md')) })
+      const systemPrompt = systemPromptDoDocumentador({ repositorio: repo.nome, prefixoIA, verdadeNaIA })
       const semBase = (cabecalho.repositorios ?? []).filter((r) => r?.nome && r.nome !== repo.nome && r.escritaSoEm?.length).map((r) => r.nome)
-      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA), sinais: triagem.sinais })
+      const prompt = promptDoDocumentador({ slug, titulo: cabecalho.titulo ?? slug, repositorio: repo.nome, prefixoIA, notas, arquivosTocados, indice, semBase: repo.dono ? semBase : [], tamanhos: tamanhosDaBase(repo.pasta, prefixoIA), sinais: triagem.sinais, notaDaVerdade, pagandoDivida: !!repo.pagandoDivida })
       // 15/11: a conferência por máquina (tetos, ADR reescrita, ponteiro novo quebrado) roda DEPOIS da checagem de caminhos. A `.IA` fora
       // do git não aparece no `status`: o que mudou nela se mede pelo conteúdo e entra na conferência junto.
       const locaisMudados = () => (iaLocal ? Object.entries(arquivosDaIA(cwd, prefixoIA)).filter(([rel, t]) => iaAntes[rel] !== t).map(([rel]) => `${prefixoIA}/${rel}`) : [])
@@ -1585,7 +1701,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           return null
         }
       }
-      const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notas)
+      const tetoMs = tetoPorRepositorioMs ?? tetoPelasNotas(notaDaVerdade ? `${notas}\n\n${notaDaVerdade}` : notas)
       // (a') Avaliação de 30/10: teto POR repositório. Estourou: aborta a sessão, diz o que ficou modificado (sem limpar, sem commitar) e segue.
       // 15/11: a segunda sessão (a da correção da conferência) corre sob o mesmo teto, com o próprio cronômetro.
       let ultimoProgresso = { texto: '' }
@@ -1631,11 +1747,13 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       // 15/11 (ensaio): os irmãos são os da raiz das cópias — nunca os da pasta-mãe do projeto de verdade. Sem `ensaio.raiz`, a pasta-mãe da própria cópia.
       const pastaMae = ensaioAtual?.raiz ?? dirname(repo.pasta)
       const indiceDeCaminhos = criarIndiceDeCaminhos({ repositorio: repo.pasta, irmaos: ensaioAtual?.raiz ? irmaosNaRaiz(ensaioAtual.raiz, repo.pasta) : acharIrmaos(repo.pasta) })
-      const existe = (c) =>
+      // 15/12 (Reforma): e a partir da pasta do arquivo que CITA e das pastas acima dela (`pastasDeQuemCita`). O índice da base da verdade
+      // (`<.IA>/verdade/README.md`) lista `produto/x.md`, relativo a `verdade/`: sem isto toda página nova dali era dada por inexistente.
+      const existe = (c, de) =>
         isAbsolute(c) ||
         c.startsWith('~') ||
         c.startsWith('..') ||
-        [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c)]), join(pastaMae, c)].some((p) => existsSync(p)) ||
+        [...raizesDaBusca.flatMap((r) => [join(r, c), join(r, prefixoIA, c), join(r, 'docs', c), ...pastasDeQuemCita(de).map((p) => join(r, p, c))]), join(pastaMae, c)].some((p) => existsSync(p)) ||
         indiceDeCaminhos.tem(c)
       // 16/11 (tarefa 22549 da REIN): título que o agente removeu e que outro arquivo do repositório cita (o ponteiro de `publicacao.md`
       // para o título fundido do ARMADILHAS) é problema da conferência. Só o repositório do agente, na pasta em que a sessão rodou.
@@ -1955,7 +2073,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       return
     }
     // (b') Avaliação de 30/10: as notas citam ao menos um repositório pelo nome → o que elas não citam é pulado sem sessão.
-    const citados = repositoriosCitadosNasNotas(notas, repositorios.map((r) => r.nome))
+    const citados = repositoriosCitadosNoArquivo(notas, repositorios.map((r) => r.nome))
     // 04/11 (padrao-ia §5): repositório com escrita restrita (o Ctrle: só `api/v1/`) não tem `.IA`. O que for dele vai para o dono, o primeiro
     // repositório que pode escrever e tem a base da verdade (`docs/decisoes`). O dono entra mesmo que as notas só citem o restrito.
     const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
@@ -2154,7 +2272,7 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
           resultado.semParaDocumentar = true
         }
         const cabecalho = { ...(doArquivo ?? {}), slug: doArquivo?.slug ?? slug, titulo: doArquivo?.titulo ?? ativ.titulo ?? slug, repositorios, fases }
-        const citados = repositoriosCitadosNasNotas(notas, repositorios.map((r) => r.nome))
+        const citados = repositoriosCitadosNoArquivo(notas, repositorios.map((r) => r.nome))
         const restritos = repositorios.filter((r) => r.escritaSoEm?.length)
         const candidatos = repositorios.filter((r) => !r.somenteLeitura && !r.escritaSoEm?.length)
         const dono = restritos.length ? (candidatos.find((r) => existsSync(join(r.pasta, 'docs', 'decisoes'))) ?? candidatos[0] ?? null) : null

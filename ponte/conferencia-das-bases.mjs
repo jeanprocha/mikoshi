@@ -91,10 +91,30 @@ export function caminhosCitados(texto) {
   return achados
 }
 
-/** Os caminhos citados em `depois` que não estavam em `antes` e que `existe(caminho)` nega. Ponteiro velho quebrado não é culpa desta passada. Pura. */
-export function ponteirosNovosQuebrados({ antes, depois, existe }) {
+/**
+ * 15/12 (Reforma Tributária): as pastas a partir das quais um documento costuma escrever o caminho que cita — a do próprio arquivo e cada
+ * uma acima dela, da mais perto para a raiz (a raiz em si fica de fora: quem chama já a procura). O índice `docs/.IA/verdade/README.md`
+ * lista as páginas como `produto/x.md`, e uma página de `verdade/produto/` cita a decisão como `decisoes/y.md`: os dois são relativos a
+ * `verdade/`, que só aparece aqui. Sem isto a guarda do ponteiro procurava só na raiz, na `.IA` e em `docs/`, negava toda página NOVA
+ * da base da verdade e a plataforma desfazia o que o documentador tinha escrito certo (15 recusas em 12 atividades, de 09 a 14/12).
+ * Caminho que sobe (`..`) ou absoluto não tem pasta que valha: devolve vazio. Pura.
+ */
+export function pastasDeQuemCita(de) {
+  const c = norm(de)
+  if (!c || c.startsWith('/') || /^[A-Za-z]:/.test(c) || c.split('/').includes('..')) return []
+  const partes = c.split('/').filter(Boolean).slice(0, -1)
+  const pastas = []
+  for (let n = partes.length; n >= 1; n--) pastas.push(partes.slice(0, n).join('/'))
+  return pastas
+}
+
+/**
+ * Os caminhos citados em `depois` que não estavam em `antes` e que `existe(caminho, de)` nega. Ponteiro velho quebrado não é culpa desta
+ * passada. `de` é o arquivo que cita (relativo à raiz do repositório): quem decide onde procurar usa `pastasDeQuemCita(de)`. Pura.
+ */
+export function ponteirosNovosQuebrados({ antes, depois, existe, de }) {
   const jaHavia = new Set(caminhosCitados(antes ?? ''))
-  return caminhosCitados(depois ?? '').filter((c) => !jaHavia.has(c) && !existe(c))
+  return caminhosCitados(depois ?? '').filter((c) => !jaHavia.has(c) && !existe(c, de))
 }
 
 /** Algo além das linhas `Status:` mudou? (ADR aceita não se reescreve: só o status anda.) Pura. */
@@ -194,8 +214,8 @@ export function lerArquivosRastreados(pasta) {
 
 /**
  * Junta tudo para a lista de caminhos mudados e devolve os problemas (vazio = ok). `lerAntes(caminho)` devolve o texto anterior
- * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado)` recebe o caminho como veio no
- * texto: quem chama decide onde procurar. `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
+ * ou `null` (não existia); `lerDepois(caminho)` o atual ou `null` (apagado). `existe(caminhoCitado, de)` recebe o caminho como veio no
+ * texto e o arquivo que o cita: quem chama decide onde procurar (ver `pastasDeQuemCita`). `raiz` fica na assinatura para quem chama; a conferência em si não toca o disco.
  * `lerArquivosDoRepositorio` (opcional, `() => [{ caminho, texto }]`) liga a checagem dos títulos removidos que outro arquivo cita;
  * sem ele essa checagem não roda.
  */
@@ -221,9 +241,11 @@ export function conferirMudancas({ raiz, prefixoIA, mudados, lerAntes, lerDepois
     if (ehDecisao && antes != null && corpoDaAdrMudou({ antes, depois })) {
       problemas.push(`${rel} é uma decisão já aceita: só a linha Status pode mudar, o corpo não se edita. Desfaça a edição do corpo e, se a decisão mudou, deixe como pendência no recado ao chat.`)
     }
-    const quebrados = ponteirosNovosQuebrados({ antes, depois, existe })
+    const quebrados = ponteirosNovosQuebrados({ antes, depois, existe, de: rel })
     if (quebrados.length) {
-      problemas.push(`${rel} cita caminho que não existe: ${quebrados.map((q) => `\`${q}\``).join(', ')}. Confira com Glob/Grep e corrija ou tire a citação.`)
+      // 15/12: "ou tire a citação" ensinou a sessão a tirar do índice a linha da página que ela tinha acabado de criar (a página existia; a
+      // guarda é que não a achava). A saída agora é dizer onde o arquivo está, não esconder o ponteiro.
+      problemas.push(`${rel} cita caminho que não existe: ${quebrados.map((q) => `\`${q}\``).join(', ')}. Procurei a partir da pasta deste arquivo, das pastas acima dela e da raiz do repositório. Confira com Glob: se o arquivo existe, escreva o caminho a partir de uma dessas pastas; se não existe, corrija o nome. Não tire do índice a linha de uma página que existe.`)
     }
     // 16/11: título removido ou renomeado que outro arquivo cita (ponteiro quebrado na base da verdade, que o agente não escreve).
     if (lerArquivosDoRepositorio && antes != null && rel.toLowerCase().endsWith('.md')) {

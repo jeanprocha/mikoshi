@@ -4816,6 +4816,21 @@ console.log('\n(V2) Onda 1-B (15/11, 1.2 e 1.3 no caminho paralelo): duas fases 
 
 L.limpar()
 
+// 15/12 (auditoria da documentação da Reforma, 22619): o campo `documentacao` de concluir_atividade vai no para-documentar.md, e o
+// documentador de fundo (que roda solto, sem o bundle) o separa das notas pelo MESMO título.
+{
+  const D = await import(pathToFileURL(join(process.cwd(), 'ponte', 'documentador.mjs')).href)
+  const base = { slug: 's', titulo: 'T', data: '2026-12-15T00:00:00.000Z', repositorios: [{ nome: 'Ctrle', pasta: '/x/Ctrle', base: '6.6.1' }], fases: [{ numero: 1, nome: 'F', estado: 'ok', repositorio: 'Ctrle', arquivosTocados: ['a.php'] }] }
+  ok('(15/12) notaParaABaseDaVerdade: "nada — porque X" e vazio não são nota; o resto vai inteiro', fechamento.notaParaABaseDaVerdade('nada — só comentário') === '' && fechamento.notaParaABaseDaVerdade('  Nada.') === '' && fechamento.notaParaABaseDaVerdade(undefined) === '' && fechamento.notaParaABaseDaVerdade('  Regra: X.  ') === 'Regra: X.' && fechamento.notaParaABaseDaVerdade('Nadador não é nada') === 'Nadador não é nada')
+  const comNota = fechamento.textoParaDocumentar({ ...base, notas: 'Ctrle: a armadilha do total.', notaDaVerdade: 'Base da verdade do Ctrle. Vale registrar: o total líquido soma só produto.' })
+  const semNota = fechamento.textoParaDocumentar({ ...base, notas: 'Ctrle: a armadilha do total.' })
+  ok('(15/12) o título da seção é o mesmo nos dois lados (o documentador roda solto, sem o bundle)', fechamento.TITULO_DA_NOTA_DA_VERDADE === D.TITULO_DA_NOTA_DA_VERDADE)
+  ok('(15/12) sem nota da verdade o arquivo sai como sempre', !semNota.includes(fechamento.TITULO_DA_NOTA_DA_VERDADE) && D.lerParaDocumentar(semNota)?.slug === 's')
+  const notasLidas = comNota.slice(comNota.indexOf('## Notas da Arquiteta'), comNota.indexOf('```json')).trim()
+  const partes = D.separarNotaDaVerdade(notasLidas)
+  ok('(15/12) com a nota: o documentador lê o cabeçalho, as notas e a nota da verdade, cada uma no seu lugar', D.lerParaDocumentar(comNota)?.repositorios?.[0]?.nome === 'Ctrle' && partes.notas === '## Notas da Arquiteta\n\nCtrle: a armadilha do total.' && partes.daVerdade === 'Base da verdade do Ctrle. Vale registrar: o total líquido soma só produto.', JSON.stringify(partes))
+}
+
 if (falhas) {
   console.log(`\n${falhas} falha(s)`)
   process.exit(1)

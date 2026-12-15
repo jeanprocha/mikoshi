@@ -15,6 +15,9 @@ Formato (lido por `mudancasDesdeAUltimaAtividade`, src/main/contextoDoProjeto.ts
   - Escreva do ponto de vista dela, curto. Este comentário não vai para o prompt.
 -->
 
+## 2026-12-15 08:00
+O documentador de fundo NÃO vê o diff: recebe só a lista de arquivos tocados e as suas notas. Ponha o fato inteiro em `para_documentar`, com arquivo e símbolo. Em projeto com a base da verdade dentro da `.IA` (`docs/.IA/verdade/`), o campo `documentacao` agora chega a ele e abre a sessão. Página nova posta no índice da verdade deixou de ser recusada, e documentação que falha vira pendência do projeto.
+
 ## 2026-12-15 01:00
 A prova de tela agora lê ARQUIVO baixado: quando o `abrir` ou o `clicar` entrega PDF, XML, zip ou CSV (a DANFE, o XML da nota), ele é salvo na prova e `ler`, `conferir` e `foto` passam a olhar para ele (`pagina: N`, `alvo: "texto"`, `arquivo` de dentro do zip), na mesma chamada. Sai uma foto por página do PDF. Critério de impresso prova-se pelo texto; desenho (linha coberta, corte) é da foto, com uma pessoa.
 

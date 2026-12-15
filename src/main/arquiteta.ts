@@ -317,6 +317,7 @@ import {
   ARQUIVO_PARA_DOCUMENTAR,
   TETO_PARA_DOCUMENTAR,
   textoParaDocumentar,
+  notaParaABaseDaVerdade,
   // Avaliação de 30/10 (C1, C6): a suíte do review e a prova da impressão digital.
   PEDIDO_DA_LINHA_DA_SUITE,
   recusaDeConferenciaSemProva,
@@ -8833,13 +8834,13 @@ export function iniciarSuitesInteiras(
  * FLUXO-V3 F4 (30/10, docs/FLUXO-V3.md §4): o que o fechamento deixa para o DOCUMENTADOR DE FUNDO (`observacoes/para-documentar.md`), gravado ANTES
  * de `atividades.concluir` mover a pasta ao backlog. Os repositórios tocados: num projeto com vários, os que têm branch da atividade ou fase ok
  * com arquivo medido neles (`somenteLeitura` vai marcado — o documentador não escreve lá); numa pasta só, a própria pasta do projeto com a base
- * do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou notas)": o documentador decide pelo diff.
+ * do ambiente. Sem `para_documentar` o arquivo sai só com a parte mecânica e "(a Arquiteta não deixou notas)": o documentador só tem a lista de arquivos tocados (não vê o diff).
  * Falha ao gravar NÃO segura a conclusão (o merge já aconteceu): vira aviso.
  *
  * 16/11 (rodada 10 da REIN, item 5): também na rodada de teste. A conclusão dela é recusada no cartão do merge ("rodada de teste: sem merge") antes
  * de chegar aqui pelo caminho normal, e o agente de documentação do merge de ensaio rodava sem a lista de arquivos e sem as notas da Arquiteta.
  */
-function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumentar: string | undefined): void {
+function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumentar: string | undefined, documentacao?: string): void {
   const tocouNaFase = (nome: string): boolean => a.fases.some((f) => f.estado === 'ok' && f.repositorio === nome && (f.arquivosTocados?.length ?? 0) > 0)
   const reposParaDocumentar: RepositorioParaDocumentar[] = ehMultiRepo(opts.projeto)
     ? (opts.projeto.repositorios ?? [])
@@ -8851,7 +8852,7 @@ function gravarParaDocumentar(opts: OpcoesArquiteta, a: Atividade, paraDocumenta
     mkdirSync(join(a.pasta, 'observacoes'), { recursive: true })
     writeFileSync(
       join(a.pasta, 'observacoes', ARQUIVO_PARA_DOCUMENTAR),
-      textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas }),
+      textoParaDocumentar({ slug: a.slug, titulo: a.titulo, data: new Date().toISOString(), repositorios: reposParaDocumentar, fases: a.fases, notas, notaDaVerdade: notaParaABaseDaVerdade(documentacao) }),
       'utf8'
     )
     opts.emitir({ event: 'para-documentar', slug: a.slug, repositorios: reposParaDocumentar.filter((r) => !r.somenteLeitura).map((r) => r.nome), caracteres: notas.length })
@@ -8967,7 +8968,9 @@ async function mergeComOkDoJean(
   roteiroTeste?: string,
   suiteVermelhaAceita?: string,
   paraDocumentar?: string,
-  conferencia?: string
+  conferencia?: string,
+  // 15/12: o campo `documentacao`, só para o `para-documentar.md` da rodada de teste (o caminho normal grava depois do merge, no handler).
+  documentacao?: string
 ): Promise<{ ok: true; bloco: string; linha?: string; publicarDepois?: PublicacaoDepoisDoMerge[]; publicarNaHomologacao?: PublicacaoDaHomologacao[]; mergeados?: { nome: string; pasta: string; branch: string; base: string }[] } | { ok: false; mensagem: string }> {
   // 20/11: nenhum commit da atividade sai com assinatura de agente — nem pelo cartão de merge, nem pela conclusão sem merge (a branch
   // vai publicada do mesmo jeito). O gancho do dev (`hookDoCommit`) já barra na sessão; esta é a conferência da plataforma.
@@ -9210,7 +9213,7 @@ async function mergeComOkDoJean(
   // mostra); daqui em diante quem fecha é a PONTE (fim da rodada da §5: mede, grava a régua, arquiva sem merge), não esta
   // ferramenta — por isso a mensagem manda não chamar de novo.
   if (a.teste) {
-    gravarParaDocumentar(opts, atividades.obterAtiva() ?? a, paraDocumentar)
+    gravarParaDocumentar(opts, atividades.obterAtiva() ?? a, paraDocumentar, documentacao)
     return { ok: false, mensagem: MENSAGEM_SEM_MERGE_NO_TESTE }
   }
   if (resposta.porChat) {
@@ -15806,7 +15809,7 @@ ${resp.resultado}`
             .string()
             .optional()
             .describe(
-              'NOTA para o agente de documentação (15/11: a Arquiteta não decide documentação): "nada — porque X" (a resposta padrão) ou o que você viu que vira documento e onde (ADR, regra de negócio, contrato). Vai para o histórico e para o agente que a plataforma roda NESTA chamada, antes do cartão do merge, para a base da verdade. A .IA em si quem escreve é o documentador de fundo, depois do merge, a partir de `para_documentar`.'
+              'NOTA para o agente de documentação (15/11: a Arquiteta não decide documentação): "nada — porque X" (a resposta padrão) ou o que você viu que vira documento e onde (ADR, regra de negócio, contrato). Vai para o histórico e para o agente que a plataforma roda NESTA chamada, antes do cartão do merge, para a base da verdade. No projeto em que a base da verdade fica dentro da .IA (`docs/.IA/verdade/`) esse agente não roda: a nota segue para o documentador de fundo, que a escreve depois do merge. A .IA em si quem escreve é o documentador de fundo, a partir de `para_documentar`.'
             ),
           sem_producao_motivo: z
             .string()
@@ -15827,7 +15830,7 @@ ${resp.resultado}`
             .string()
             .optional()
             .describe(
-              `NOTAS para os agentes de documentação (a Arquiteta não decide documentação): o agente da base da verdade, que a plataforma roda NESTA chamada antes do cartão do merge, e o documentador de FUNDO (base de conhecimento), depois do merge. O que eles precisam saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, o que o review achou sobre documento, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e o diff do merge e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo ele decide pelo diff. Não repita o resultado nem a história.`
+              `NOTAS para os agentes de documentação (a Arquiteta não decide documentação): o agente da base da verdade, que a plataforma roda NESTA chamada antes do cartão do merge, e o documentador de FUNDO (base de conhecimento), depois do merge. O que eles precisam saber e o diff não diz (até ${TETO_PARA_DOCUMENTAR} caracteres): decisões tomadas e o porquê, o que o review achou sobre documento, armadilhas que a atividade achou, o que mudou de contrato (rota, campo, evento), comandos novos — e, por repositório tocado, o que vale para ele. Vai para observacoes/para-documentar.md; o documentador de fundo lê isto e a LISTA dos arquivos tocados (ele não vê o diff nem reabre o código: o fato tem de vir inteiro na nota, com arquivo e símbolo) e atualiza a docs/.IA e o CLAUDE.md de cada repositório, commitando só isso. Sem o campo, quase sempre nada é documentado. Não repita o resultado nem a história.`
             ),
           // 14/11 (ponto 3, mudança 3): o destino de cada comentário que o Jean escreveu nos cartões (estado_da_atividade os lista).
           comentarios_atendidos: z
@@ -15934,7 +15937,7 @@ ${resp.resultado}`
             {
               nao_confirmado: [0, LIMITE_RESULTADO_CONCLUSAO, undefined, 'resuma numa lista curta.'],
               // FLUXO-V3 F4: notas para o documentador de fundo, não a história — o diff ele lê sozinho.
-              para_documentar: [0, TETO_PARA_DOCUMENTAR, undefined, 'corte para decisões, armadilhas, contratos e comandos novos — o documentador lê o diff do merge sozinho.'],
+              para_documentar: [0, TETO_PARA_DOCUMENTAR, undefined, 'corte para decisões, armadilhas, contratos e comandos novos, sem a história — mas o fato vai inteiro: o documentador não vê o diff.'],
               resultado: [
                 10,
                 LIMITE_RESULTADO_CONCLUSAO,
@@ -16102,7 +16105,7 @@ ${resp.resultado}`
           const producaoVerificada = !a
             ? ({ ok: true, bloco: '', linha: undefined } as const)
             : mergeComGate(opts)
-              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita, para_documentar, conferencia)
+              ? await mergeComOkDoJean(opts, atividades, a, resultado, sem_producao_motivo, roteiro_teste, suite_vermelha_aceita, para_documentar, conferencia, documentacao)
               : a.teste
                 ? ({ ok: true, bloco: '\n\n**Merge:** rodada de teste — sem merge (G30 §3); as branches ficam só nos clones da VPS, sem push.', linha: 'rodada de teste: sem merge' } as const)
                 : await verificarProducaoAoConcluir(opts, a, producao, sem_producao_motivo)
@@ -16135,7 +16138,7 @@ ${resp.resultado}`
           if (a) await varrerSobrasDaAtividade(opts, a, 'conclusao') // 17/11: contêiner de teste e processo esquecidos (varreduraDeSobras.ts)
 
           // O que o fechamento deixa para o documentador de fundo (a mesma gravação da rodada de teste, que recusa antes de chegar aqui).
-          if (a) gravarParaDocumentar(opts, a, para_documentar)
+          if (a) gravarParaDocumentar(opts, a, para_documentar, documentacao)
           // 21/11: o recado e a lição da Arquiteta entram nos arquivos que o `recado-ao-projeto` e a fila da régua já leem. A pasta vai ao
           // backlog na conclusão, então o caminho escrito no recado é o do backlog. Falha de disco vira aviso: não derruba a conclusão.
           if (a && (recadosValidos.itens.length || licoesValidas.itens.length)) {

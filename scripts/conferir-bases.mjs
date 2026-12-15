@@ -10,7 +10,7 @@ import { isAbsolute, join, resolve } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
 const aqui = fileURLToPath(new URL('.', import.meta.url))
-const { TETOS, acharIrmaos, acharPastaIA, caminhosCitados, contarLinhas, criarIndiceDeCaminhos } = await import(pathToFileURL(resolve(aqui, '..', 'ponte', 'conferencia-das-bases.mjs')).href)
+const { TETOS, acharIrmaos, acharPastaIA, caminhosCitados, contarLinhas, criarIndiceDeCaminhos, pastasDeQuemCita } = await import(pathToFileURL(resolve(aqui, '..', 'ponte', 'conferencia-das-bases.mjs')).href)
 
 const pasta = process.argv[2] ? resolve(process.argv[2]) : null
 if (!pasta || !existsSync(pasta)) {
@@ -26,7 +26,8 @@ const arquivos = [
 // O caminho citado é procurado na raiz do repositório, na pasta da .IA e em docs/ (como os documentos costumam citar).
 // Depois, o índice do git do repositório e dos irmãos (caminho igual ou terminando em `/<citado>`).
 const indiceDeCaminhos = criarIndiceDeCaminhos({ repositorio: pasta, irmaos: acharIrmaos(pasta) })
-const existe = (c) => (isAbsolute(c) ? [c] : [join(pasta, c), join(pasta, prefixoIA, c), join(pasta, 'docs', c)]).some((p) => existsSync(p)) || indiceDeCaminhos.tem(c)
+// 15/12: e a partir da pasta do arquivo que cita e das pastas acima dela, como o documentador (`pastasDeQuemCita`).
+const existe = (c, de) => (isAbsolute(c) ? [c] : [join(pasta, c), join(pasta, prefixoIA, c), join(pasta, 'docs', c), ...pastasDeQuemCita(de).map((p) => join(pasta, p, c))]).some((p) => existsSync(p)) || indiceDeCaminhos.tem(c)
 
 let passou = false
 for (const a of arquivos) {
@@ -40,6 +41,6 @@ for (const a of arquivos) {
   const acima = linhas > a.teto
   if (acima) passou = true
   console.log(`${a.rotulo.padEnd(14)} ${a.rel} — ${linhas} linhas, teto ${a.teto}${acima ? ' — ACIMA DO TETO' : ''}`)
-  for (const c of caminhosCitados(texto).filter((x) => !existe(x))) console.log(`  ponteiro quebrado: ${c}`)
+  for (const c of caminhosCitados(texto).filter((x) => !existe(x, a.rel))) console.log(`  ponteiro quebrado: ${c}`)
 }
 process.exit(passou ? 1 : 0)

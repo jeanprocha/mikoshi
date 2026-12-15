@@ -12,7 +12,7 @@ import { join } from 'path'
 import { pathToFileURL } from 'url'
 
 const url = (p) => pathToFileURL(join(process.cwd(), p)).href
-const { TETOS, podaGrande, LIMITE_DA_PODA_GRANDE, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos, titulosQueSumiram, titulosSumidosCitados, lerArquivosRastreados } = await import(url('ponte/conferencia-das-bases.mjs'))
+const { TETOS, podaGrande, LIMITE_DA_PODA_GRANDE, tipoDoArquivo, contarLinhas, problemaDeTeto, caminhosCitados, ponteirosNovosQuebrados, corpoDaAdrMudou, conferirMudancas, criarIndiceDeCaminhos, acharIrmaos, titulosQueSumiram, titulosSumidosCitados, lerArquivosRastreados, pastasDeQuemCita } = await import(url('ponte/conferencia-das-bases.mjs'))
 
 let falhou = 0
 function verificar(nome, fn) {
@@ -98,6 +98,37 @@ verificar('ponteirosNovosQuebrados: só os novos que não existem', () => {
   assert(r.join() === 'src/sumiu.ts', `quebrados: ${r.join()}`)
   assert(ponteirosNovosQuebrados({ antes: null, depois: '`src/ok.ts`', existe }).length === 0, 'arquivo novo com ponteiro bom')
   assert(ponteirosNovosQuebrados({ antes: null, depois: '`a/b.ts`', existe }).join() === 'a/b.ts', 'arquivo novo com ponteiro ruim')
+})
+
+verificar('15/12: pastasDeQuemCita — a pasta de quem cita e as de cima, da mais perto para a raiz', () => {
+  assert(pastasDeQuemCita('docs/.IA/verdade/README.md').join('|') === 'docs/.IA/verdade|docs/.IA|docs', pastasDeQuemCita('docs/.IA/verdade/README.md').join('|'))
+  assert(pastasDeQuemCita('docs/.IA/verdade/produto/x.md').join('|') === 'docs/.IA/verdade/produto|docs/.IA/verdade|docs/.IA|docs', 'página dentro de uma pasta da base')
+  assert(pastasDeQuemCita('docs\\.IA\\README.md').join('|') === 'docs/.IA|docs', 'aceita a barra do Windows')
+  assert(pastasDeQuemCita('CLAUDE.md').length === 0, 'arquivo da raiz: a raiz quem procura é quem chama')
+  assert(pastasDeQuemCita('../fora/x.md').length === 0 && pastasDeQuemCita('/abs/x.md').length === 0 && pastasDeQuemCita('C:/x/y.md').length === 0, 'caminho que sobe ou absoluto não tem pasta que valha')
+  assert(pastasDeQuemCita(undefined).length === 0 && pastasDeQuemCita('').length === 0, 'sem arquivo: vazio')
+})
+
+verificar('15/12 (Reforma, 22675 e 22654): a página NOVA da base da verdade, citada no índice a partir de `verdade/`, deixa de ser "caminho que não existe"', () => {
+  // O disco de mentira, relativo à raiz do repositório. A `.IA` está fora do git: só o disco responde.
+  const noDisco = new Set(['docs/.IA/verdade/produto/vitem-servico.md', 'docs/.IA/verdade/produto/ibs-cbs.md', 'docs/.IA/verdade/decisoes/2026-12-12-modo-de-calculo.md', 'docs/.IA/verdade/integracoes/rota-calcularibscbs.md'])
+  // A guarda de antes: raiz, `.IA` e `docs/`. A de agora soma a pasta de quem cita e as de cima.
+  const antiga = (c) => [c, `docs/.IA/${c}`, `docs/${c}`].some((p) => noDisco.has(p))
+  const nova = (c, de) => antiga(c) || pastasDeQuemCita(de).some((p) => noDisco.has(`${p}/${c}`))
+  const INDICE = '# Base da verdade\n\n| Página | Para quê |\n|---|---|\n| `produto/ibs-cbs.md` | o cálculo |\n'
+  const INDICE_NOVO = INDICE + '| `produto/vitem-servico.md` | item de serviço |\n'
+  const doIndice = (existe) => conferirMudancas({ raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/verdade/README.md'], lerAntes: () => INDICE, lerDepois: () => INDICE_NOVO, existe })
+  assert(doIndice(antiga).length === 1 && doIndice(antiga)[0].includes('`produto/vitem-servico.md`'), 'reproduz o defeito: a guarda de antes nega a página que existe')
+  assert(doIndice(nova).length === 0, `com a pasta de quem cita o índice passa: ${doIndice(nova).join(' | ')}`)
+  // A página nova (não existia) cita a decisão e a vizinha a partir de `verdade/`: tudo nela é citação "nova".
+  const PAGINA = 'Status: aceita\n\nVer `decisoes/2026-12-12-modo-de-calculo.md` e `integracoes/rota-calcularibscbs.md`.\n'
+  const daPagina = (existe, texto = PAGINA) => conferirMudancas({ raiz: '/x', prefixoIA: 'docs/.IA', mudados: ['docs/.IA/verdade/produto/calculo.md'], lerAntes: () => null, lerDepois: () => texto, existe })
+  assert(daPagina(antiga).length === 1, 'reproduz: página nova que cita vizinha antiga era recusada')
+  assert(daPagina(nova).length === 0, `a página nova passa: ${daPagina(nova).join(' | ')}`)
+  // Ponteiro quebrado de verdade continua recusado, e a mensagem não manda mais tirar a citação.
+  const ruim = daPagina(nova, 'Status: aceita\n\nVer `produto/nao-existe.md`.\n')
+  assert(ruim.length === 1 && ruim[0].includes('`produto/nao-existe.md`') && ruim[0].includes('Não tire do índice') && !/ou tire a citação/.test(ruim[0]), `quebrado de verdade: ${ruim.join(' | ')}`)
+  assert(ponteirosNovosQuebrados({ antes: null, depois: '`produto/ibs-cbs.md`', existe: nova, de: 'docs/.IA/verdade/README.md' }).length === 0 && ponteirosNovosQuebrados({ antes: null, depois: '`produto/ibs-cbs.md`', existe: nova }).length === 1, 'sem o arquivo que cita vale só a busca de sempre')
 })
 
 verificar('corpoDaAdrMudou: só Status mudando não conta', () => {
