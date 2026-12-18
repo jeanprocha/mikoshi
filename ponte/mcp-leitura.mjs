@@ -33,6 +33,7 @@ import {
   listarTasks,
   statusAtual
 } from './tasks.mjs'
+import { chaveDe, executorDe } from './chave-da-sessao.mjs'
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,199}$/
 // Só Markdown solto na pasta da atividade: os .json e os .jsonl de lá têm prompt, sessão e saída de comando.
@@ -588,10 +589,19 @@ export function cartaoComoPergunta(p) {
  * que vão junto no ok da SPEC, e o `id` (05/12: é com ele que `responder_cartao` garante que a resposta vai para o cartão que foi lido).
  * Exportado: quem responde (mcp-escrita.mjs) e quem espera o cartão (esperar-cartao.mjs) leem o mesmo cartão que a conversa viu.
  */
-export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
-  const p = lerJson(join(casa, 'mikoshi-ponte', 'sessoes', `arq-${apelido}.pergunta.json`))
+export function cartaoDoProjeto(casa, apelido, agora = Date.now(), slug = undefined) {
+  // Marco 2: projeto COM executor tem um cartão por atividade (`at-<slug>.pergunta.json`), e é a atividade que se pergunta:
+  // sem `slug` só resta o cartão da sessão sem atividade (`arq-<apelido>`). Projeto SEM executor segue com um cartão só, do
+  // projeto, cuja dona é a atividade ativa mais nova.
+  const executor = executorDe(casa, apelido)
+  const chave = chaveDe(apelido, slug, executor)
+  const p = lerJson(join(casa, 'mikoshi-ponte', 'sessoes', `${chave}.pergunta.json`))
   if (!ehObjeto(p) || !ehTexto(p.id) || !ehTexto(p.texto)) return null
-  const { dona } = contextoDasAtividades(casa, apelido)
+  const dona = executor
+    ? chave.startsWith('at-')
+      ? slug
+      : null
+    : contextoDasAtividades(casa, apelido).dona
   const atividade = dona ? lerAtividade(casa, dona) : null
   const gate = ehGate(p.tipo)
   const daSpec = Array.isArray(p.spec?.perguntas) ? p.spec.perguntas.filter(ehObjeto) : []
@@ -673,6 +683,27 @@ export function cartaoDoProjeto(casa, apelido, agora = Date.now()) {
       ? 'aqui, por responder_cartao (o cliente pede o ok do Jean no cartão de permissão), ou na web da Mikoshi'
       : 'na web da Mikoshi'
   })
+}
+
+/**
+ * TODOS os cartões abertos do projeto: sem executor é o cartão único de sempre; com executor, um por atividade ativa (cada uma
+ * com a própria chave) mais o da sessão sem atividade, se houver. É o que `esperando_voce` e `projetos` precisam: o cartão de uma
+ * atividade não esconde o da outra.
+ */
+export function cartoesDoProjeto(casa, apelido, agora = Date.now()) {
+  if (!executorDe(casa, apelido)) {
+    const c = cartaoDoProjeto(casa, apelido, agora)
+    return c ? [c] : []
+  }
+  const cartoes = []
+  const semAtividade = cartaoDoProjeto(casa, apelido, agora)
+  if (semAtividade) cartoes.push(semAtividade)
+  for (const { a, slug } of atividadesDoProjeto(casa, apelido, ['atividades'])) {
+    if (!ESTADOS_ATIVOS.includes(a.estado)) continue
+    const c = cartaoDoProjeto(casa, apelido, agora, slug)
+    if (c) cartoes.push(c)
+  }
+  return cartoes
 }
 
 /**
@@ -874,8 +905,7 @@ export function ferramentasDeLeitura({ casa }) {
         const tasks = []
         const avisos = []
         for (const apelido of apelidos) {
-          const cartao = cartaoDoProjeto(casa, apelido)
-          if (cartao) cartoes.push(cartao)
+          cartoes.push(...cartoesDoProjeto(casa, apelido))
           let linhas
           try {
             linhas = tasksDoProjeto(casa, apelido)
@@ -944,7 +974,7 @@ export function ferramentasDeLeitura({ casa }) {
               pasta: p.pasta,
               tasks,
               atividadesCorrendo: vivas.map((x) => x.slug),
-              cartaoAberto: cartaoDoProjeto(casa, p.apelido) !== null
+              cartaoAberto: cartoesDoProjeto(casa, p.apelido).length > 0
             })
           })
         }
@@ -1311,7 +1341,7 @@ export function ferramentasDeLeitura({ casa }) {
         const quantas = inteiro(diario, 'diario', { padrao: 15, min: 0, max: MAX_DIARIO })
         const nivelMax = inteiro(nivel, 'nivel', { padrao: 2, min: 1, max: 3 })
         const apelido = ehTexto(a.apelido) && APELIDO_RE.test(a.apelido) ? a.apelido : null
-        const cartao = apelido ? cartaoDoProjeto(casa, apelido) : null
+        const cartao = apelido ? cartaoDoProjeto(casa, apelido, Date.now(), atividade) : null
         let documentos = []
         try {
           documentos = readdirSync(pasta)

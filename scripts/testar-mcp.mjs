@@ -5657,6 +5657,171 @@ function conversar(arquivo, linhas, ambiente = {}) {
   )
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Marco 2: projeto COM executor tem um cartão por atividade (`at-<slug>.pergunta.json`); sem executor segue o do projeto
+// ---------------------------------------------------------------------------------------------------------------------
+{
+  const casa2 = join(raiz, 'casa-marco2')
+  for (const p of ['mikoshi-web', 'atividades', 'backlog', join('mikoshi-ponte', 'sessoes')])
+    mkdirSync(join(casa2, p), { recursive: true })
+  writeFileSync(
+    join(casa2, 'mikoshi-web', 'projetos.json'),
+    j([
+      { apelido: 'rein', pasta: '/proj/rein', nome: 'REIN', executor: 'notebook' },
+      { apelido: 'outro', pasta: '/proj/outro', nome: 'Outro' }
+    ])
+  )
+  const SA = 'rein-2026-12-10-atividade-a'
+  const SB = 'rein-2026-12-10-atividade-b'
+  const SO = 'outro-2026-12-10-sem-executor'
+  const fazer = (slug, criadaEm) => {
+    const pasta = join(casa2, 'atividades', slug)
+    mkdirSync(pasta, { recursive: true })
+    writeFileSync(
+      join(pasta, 'atividade.json'),
+      j({ apelido: slug.split('-')[0], slug, titulo: `Título de ${slug}`, estado: 'executando', criadaEm, fases: [], pasta })
+    )
+  }
+  fazer(SA, '2026-12-10T10:00:00.000Z')
+  fazer(SB, '2026-12-10T11:00:00.000Z')
+  fazer(SO, '2026-12-10T11:30:00.000Z')
+  const sess = (nome) => join(casa2, 'mikoshi-ponte', 'sessoes', nome)
+  const cartao = (id, tipo = 'gate-plano') => ({ id, tipo, texto: `Cartão ${id}`, ator: 'arquiteta', em: '2026-12-10T12:00:00.000Z' })
+  writeFileSync(sess(`at-${SA}.pergunta.json`), j(cartao('ca')))
+  writeFileSync(sess(`at-${SB}.pergunta.json`), j(cartao('cb')))
+  writeFileSync(sess('arq-outro.pergunta.json'), j(cartao('co')))
+  // O cartão da sessão SEM atividade (onboarding) do projeto com executor: não é cartão de nenhuma atividade.
+  writeFileSync(sess('arq-rein.pergunta.json'), j(cartao('antigo', 'pergunta')))
+
+  const s2 = M.criarServidor(L.ferramentasDeLeitura({ casa: casa2 }), { instrucoes: L.INSTRUCOES_DO_SERVIDOR })
+  let id2 = 5000
+  const chamar2 = async (name, args) => {
+    const r = await s2.atender({ jsonrpc: '2.0', id: ++id2, method: 'tools/call', params: { name, arguments: args } })
+    let dados = null
+    try {
+      dados = JSON.parse(r.result?.content?.[0]?.text)
+    } catch {
+      // erro de ferramenta vem em texto corrido
+    }
+    return { dados, erro: r.result?.isError === true, texto: r.result?.content?.[0]?.text }
+  }
+
+  ok(
+    'marco 2: cartaoDoProjeto com o slug devolve o cartão DA atividade, um por chave',
+    L.cartaoDoProjeto(casa2, 'rein', Date.now(), SA)?.id === 'ca' &&
+      L.cartaoDoProjeto(casa2, 'rein', Date.now(), SA)?.atividade === SA &&
+      L.cartaoDoProjeto(casa2, 'rein', Date.now(), SB)?.id === 'cb' &&
+      L.cartaoDoProjeto(casa2, 'rein', Date.now(), SB)?.atividade === SB
+  )
+  ok(
+    'marco 2: sem o slug, o projeto com executor só tem o cartão da sessão sem atividade (arq-<apelido>), sem dona',
+    L.cartaoDoProjeto(casa2, 'rein')?.id === 'antigo' && L.cartaoDoProjeto(casa2, 'rein')?.atividade === undefined
+  )
+  const va = await chamar2('ver_atividade', { atividade: SA })
+  const vb = await chamar2('ver_atividade', { atividade: SB })
+  ok(
+    'marco 2: ver_atividade devolve o cartão da própria atividade',
+    va.dados?.cartaoAberto?.id === 'ca' && vb.dados?.cartaoAberto?.id === 'cb',
+    j([va.dados?.cartaoAberto?.id, vb.dados?.cartaoAberto?.id, va.texto?.slice(0, 200)])
+  )
+  const esp = await chamar2('esperando_voce', { projeto: 'rein' })
+  ok(
+    'marco 2: esperando_voce lista TODOS os cartões abertos do projeto com executor, um por atividade (e o da sessão sem atividade)',
+    esp.dados?.cartoes?.length === 3 &&
+      ['ca', 'cb', 'antigo'].every((id) => esp.dados.cartoes.some((c) => c.id === id)) &&
+      esp.dados.cartoes.find((c) => c.id === 'ca').atividade === SA &&
+      esp.dados.cartoes.find((c) => c.id === 'cb').atividade === SB,
+    j(esp.dados?.cartoes?.map((c) => [c.id, c.atividade]))
+  )
+  const pro = await chamar2('projetos', {})
+  ok(
+    'marco 2: projetos mostra cartaoAberto nos dois (com e sem executor)',
+    pro.dados?.projetos?.find((p) => p.apelido === 'rein')?.cartaoAberto === true &&
+      pro.dados?.projetos?.find((p) => p.apelido === 'outro')?.cartaoAberto === true,
+    j(pro.dados?.projetos?.map((p) => [p.apelido, p.cartaoAberto]))
+  )
+  const vo = await chamar2('ver_atividade', { atividade: SO })
+  ok(
+    'marco 2: projeto SEM executor segue como antes: o cartão do projeto (arq-<apelido>) é da atividade dona',
+    vo.dados?.cartaoAberto?.id === 'co' && L.cartaoDoProjeto(casa2, 'outro')?.atividade === SO,
+    j(vo.dados?.cartaoAberto)
+  )
+
+  // responder_cartao confere o cartão DA atividade antes de falar com a web
+  const web2 = { chamadas: [] }
+  const escrita = M.criarServidor(
+    E.ferramentasDeEscrita({
+      casa: casa2,
+      fetchFn: async (url, init) => {
+        web2.chamadas.push({ url, init })
+        return new Response(j({ ok: true, em: '2026-12-10T12:01:00.000Z' }), { status: 202 })
+      },
+      pastaDaSessao: '/proj/rein/Ctrle7Api',
+      chaveDaConversa: () => 'c0de'.repeat(16)
+    })
+  )
+  const gravar2 = async (args) => {
+    const r = await escrita.atender({ jsonrpc: '2.0', id: ++id2, method: 'tools/call', params: { name: 'responder_cartao', arguments: args } })
+    return { erro: r.result?.isError === true, texto: r.result?.content?.[0]?.text ?? '' }
+  }
+  const porque = 'O cartão pede o ok do plano e a recomendação é aprovar, porque cobre o pedido inteiro.'
+  const errado = await gravar2({ atividade: SA, cartao: 'cb', decisao: 'aprovar', porque })
+  ok(
+    'marco 2: responder_cartao recusa o id do cartão de OUTRA atividade do mesmo projeto, sem falar com a web',
+    errado.erro && /agora é o ca /.test(errado.texto) && web2.chamadas.length === 0,
+    errado.texto
+  )
+  const certo = await gravar2({ atividade: SB, cartao: 'cb', decisao: 'aprovar', porque })
+  ok(
+    'marco 2: responder_cartao com o cartão da atividade certa chega à rota dela',
+    !certo.erro && web2.chamadas.length === 1 && web2.chamadas[0].url.includes(`/api/atividades/${SB}/responder`),
+    j([certo, web2.chamadas.map((c) => c.url)])
+  )
+
+  // esperar-cartao: ignora o cartão que já tem a resposta da mesma chave ao lado
+  const W2 = await import(pathToFileURL(resolve('ponte/esperar-cartao.mjs')).href)
+  const resposta = (chave, id) => writeFileSync(sess(`${chave}.resposta.json`), j({ id, texto: 'ok', aprovado: true }))
+  resposta(`at-${SA}`, 'ca')
+  ok(
+    'marco 2 esperar-cartao: cartão com a resposta da mesma chave ao lado não conta (ainda vai sumir da VPS)',
+    W2.olhar({ casa: casa2, slug: SA }) === null && W2.olhar({ casa: casa2, slug: SB })?.cartao?.id === 'cb',
+    j([W2.olhar({ casa: casa2, slug: SA }), W2.olhar({ casa: casa2, slug: SB })])
+  )
+  resposta(`at-${SA}`, 'de-outra-pergunta')
+  ok(
+    'marco 2 esperar-cartao: resposta com o id de OUTRA pergunta não esconde o cartão (a ponte também a ignora)',
+    W2.olhar({ casa: casa2, slug: SA })?.cartao?.id === 'ca'
+  )
+  resposta(`at-${SA}`, 'ca')
+  let t2 = 0
+  let esperas2 = 0
+  const acordou = await W2.esperarCartao({
+    casa: casa2,
+    slug: SA,
+    minutos: 100,
+    agora: () => t2,
+    dormir: async () => {
+      t2 += 60_000
+      if (++esperas2 === 2) {
+        // a sessão remota abre o cartão SEGUINTE: o espelho troca o arquivo de pergunta e some com a resposta velha
+        rmSync(sess(`at-${SA}.resposta.json`))
+        writeFileSync(sess(`at-${SA}.pergunta.json`), j(cartao('ca2', 'gate-merge')))
+      }
+    }
+  })
+  ok(
+    'marco 2 esperar-cartao: continua esperando com o cartão já respondido e acorda com o cartão NOVO',
+    acordou.evento === 'cartao' && acordou.cartao.id === 'ca2' && esperas2 === 2,
+    j([acordou, esperas2])
+  )
+  resposta('arq-outro', 'co')
+  ok(
+    'marco 2 esperar-cartao: sem executor vale a mesma regra, com o arquivo arq-<apelido>',
+    W2.olhar({ casa: casa2, slug: SO }) === null
+  )
+  rmSync(sess('arq-outro.resposta.json'))
+}
+
 rmSync(raiz, { recursive: true, force: true })
 console.log(`\n${total - falhas}/${total} conferências ok${falhas ? `, ${falhas} FALHARAM` : ''}`)
 process.exit(falhas ? 1 : 0)

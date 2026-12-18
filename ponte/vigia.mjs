@@ -44,6 +44,7 @@
 import { execFileSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { chaveDe } from './chave-da-sessao.mjs'
 
 const HOME = process.env.HOME || '/home/jean'
 
@@ -224,7 +225,7 @@ export function sessaoRemotaViva(chave, ctx = CTX_PADRAO) {
 }
 
 /** Pedido de lançamento na fila do executor: temporário + rename (ele nunca lê meio escrito); o mais novo sobrescreve. */
-export function enfileirarLancamento(ctx, { chave, apelido, modelo, sessao }) {
+export function enfileirarLancamento(ctx, { chave, apelido, slug, modelo, sessao }) {
   const fila = join(ctx.executores, 'fila')
   mkdirSync(fila, { recursive: true })
   const agora = ctx.agora()
@@ -232,6 +233,8 @@ export function enfileirarLancamento(ctx, { chave, apelido, modelo, sessao }) {
     id: `vigia-${agora}-${Math.random().toString(36).slice(2, 8)}`,
     chave,
     apelido,
+    // Marco 2: o contrato exige chave === (slug ? 'at-'+slug : 'arq-'+apelido); slug que não casa com a chave não vai.
+    ...(slug && chave === `at-${slug}` ? { slug } : {}),
     modelo,
     sessao: sessao || '',
     em: new Date(agora).toISOString(),
@@ -311,8 +314,12 @@ function impressao(a) {
   return `${a.estado}|${fases}`
 }
 
-function chaveArquiteta(apelido) {
-  return `arq-${String(apelido).replace(/[^A-Za-z0-9._-]/g, '_')}`
+/**
+ * Chave da sessão DESTA atividade (marco 2): projeto com executor tem uma sessão por atividade (`at-<slug>`); sem executor
+ * segue `arq-<apelido>`. Um ponto só: dali em diante tudo recebe `chave`, e duas atividades do mesmo projeto não se tocam.
+ */
+function chaveArquiteta(apelido, slug, executor) {
+  return chaveDe(apelido, slug, executor)
 }
 
 /**
@@ -484,7 +491,7 @@ function retomar(chave, a, tentativa, ctx = CTX_PADRAO, executor = null) {
     ...(executor
       ? {
           enfileirar: () =>
-            enfileirarLancamento(ctx, { chave, apelido: a.apelido, modelo, sessao })
+            enfileirarLancamento(ctx, { chave, apelido: a.apelido, slug: a.slug, modelo, sessao })
         }
       : {}),
     ...(ctx.tmux ? { tmux: ctx.tmux } : {})
@@ -665,9 +672,11 @@ export function main(opcoes = {}) {
     // o vigia os retoma como retoma `executando`; a ponte escolhe o papel pelo estado, então o relançamento cai no agente certo.
     if (['registrada', 'concluida', 'cancelada'].includes(a.estado)) continue
     a.pasta = pasta
+    // O nome da pasta é o slug da atividade; `atividade.json` antigo pode não trazer o campo.
+    if (!a.slug) a.slug = nome
 
-    const chave = chaveArquiteta(a.apelido)
     const executor = executorDoProjeto(a.apelido, ctx)
+    const chave = chaveArquiteta(a.apelido, a.slug, executor)
     const anterior = estado[nome] || { tentativas: 0, impressao: '' }
 
     /**

@@ -15,14 +15,38 @@
 //
 // O prazo padrão fica abaixo do teto de 2 h que o Claude Code dá a um comando em segundo plano.
 
-import { realpathSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cartaoDoProjeto, lerAtividade, situacaoDe } from './mcp-leitura.mjs'
+import { chaveDe, executorDe } from './chave-da-sessao.mjs'
 
 export const MINUTOS_PADRAO = 100
 const PASSO_MS = 3000
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,159}$/
+
+/**
+ * O cartão já foi respondido? A `.resposta.json` da MESMA chave está ao lado dele. Visto em produção: chamada logo depois de uma
+ * resposta devolvia o cartão já respondido, que leva alguns segundos para sumir da VPS quando a sessão é remota (o executor
+ * espelha os arquivos de dez em dez segundos). Mesma regra da ponte: resposta com `id` de OUTRA pergunta não é deste cartão, e
+ * resposta ilegível ainda conta (escrita no meio quer dizer que a resposta chegou).
+ */
+function jaRespondido(casa, apelido, slug, cartao) {
+  const chave = chaveDe(apelido, slug, executorDe(casa, apelido))
+  let texto
+  try {
+    texto = readFileSync(join(casa, 'mikoshi-ponte', 'sessoes', `${chave}.resposta.json`), 'utf8')
+  } catch {
+    return false
+  }
+  try {
+    const r = JSON.parse(texto)
+    return !(r && typeof r.id === 'string' && r.id && r.id !== cartao.id)
+  } catch {
+    return true
+  }
+}
 
 /** O que há para dizer AGORA sobre a atividade, ou `null` se é para continuar esperando. Pura sobre o disco. */
 export function olhar({ casa, slug, agora = Date.now() }) {
@@ -41,8 +65,11 @@ export function olhar({ casa, slug, agora = Date.now() }) {
       oQueFazer: 'A atividade acabou. Leia como ela fechou com ver_atividade e conte ao Jean.'
     }
   const cartao =
-    typeof achada.a.apelido === 'string' ? cartaoDoProjeto(casa, achada.a.apelido, agora) : null
+    typeof achada.a.apelido === 'string'
+      ? cartaoDoProjeto(casa, achada.a.apelido, agora, slug)
+      : null
   if (!cartao || cartao.atividade !== slug || cartao.emConferenciaNaWeb) return null
+  if (jaRespondido(casa, achada.a.apelido, slug, cartao)) return null
   return {
     evento: 'cartao',
     atividade: slug,

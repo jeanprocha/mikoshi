@@ -2681,7 +2681,9 @@ try {
         // mtimes diferentes e estáveis: a ordem de "quem espera há mais tempo" é a da lista.
         const t = new Date(Date.now() - (60 - i) * MIN)
         utimesSync(join(pasta, 'atividade.json'), t, t)
-        const chave = `arq-${apelido}`
+        // Marco 2: projeto com executor tem a chave da ATIVIDADE (`at-<slug>`); sem executor segue `arq-<apelido>`.
+        const comExecutor = Array.isArray(projetos) && projetos.some((x) => x.apelido === apelido && x.executor)
+        const chave = comExecutor ? `at-${nome}` : `arq-${apelido}`
         writeFileSync(join(raiz, 'mikoshi-ponte', 'sessoes', `${chave}.pedido.json`), JSON.stringify({ cmd: 'x', projeto: '/p', home: '/h', pedidoBase64: 'velho', respostaPrevia: 'velha' }))
       })
       return raiz
@@ -2702,7 +2704,7 @@ try {
       return { linhas, tmuxChamado, estado: lerJ(join(raiz, 'mikoshi-ponte', 'vigia.json')) }
     }
     const batimento = (raiz, deslocMs = 0, nome = 'notebook') => writeFileSync(exe(raiz, `${nome}.json`), JSON.stringify({ nome, em: iso(deslocMs), versao: 1, ativas: 0 }))
-    const viva = (raiz, ponte, deslocMs = 0) => writeFileSync(exe(raiz, 'vivas', 'arq-rein.json'), JSON.stringify({ chave: 'arq-rein', apelido: 'rein', instancia: 'i1', ponte, em: iso(deslocMs), pedidoId: 'p' }))
+    const viva = (raiz, ponte, deslocMs = 0) => writeFileSync(exe(raiz, 'vivas', 'at-lista.json'), JSON.stringify({ chave: 'at-lista', apelido: 'rein', instancia: 'i1', ponte, em: iso(deslocMs), pedidoId: 'p' }))
     const PROJ_EXEC = [{ apelido: 'rein', pasta: '/p', executor: 'notebook' }]
 
     // --- leitura do executor no projeto
@@ -2736,38 +2738,38 @@ try {
       conferir('executorNoAr: batimento sem "em" = fora do ar', vigia.executorNoAr('notebook', ctx).noAr === false)
 
       viva(r, 'de-pe', -44_000)
-      conferir('sessaoRemotaViva: sinal "de-pe" de 44 s, viva', vigia.sessaoRemotaViva('arq-rein', ctx) === true)
+      conferir('sessaoRemotaViva: sinal "de-pe" de 44 s, viva', vigia.sessaoRemotaViva('at-lista', ctx) === true)
       viva(r, 'de-pe', -46_000)
-      conferir('sessaoRemotaViva: sinal "de-pe" de 46 s, sem fila, não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
+      conferir('sessaoRemotaViva: sinal "de-pe" de 46 s, sem fila, não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
       viva(r, 'parada', -1_000)
-      conferir('sessaoRemotaViva: sinal recente mas ponte "parada", não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
-      writeFileSync(exe(r, 'vivas', 'arq-rein.json'), 'lixo')
-      conferir('sessaoRemotaViva: sinal corrompido, não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
-      rmSync(exe(r, 'vivas', 'arq-rein.json'))
-      conferir('sessaoRemotaViva: sem sinal e sem fila, não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
+      conferir('sessaoRemotaViva: sinal recente mas ponte "parada", não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
+      writeFileSync(exe(r, 'vivas', 'at-lista.json'), 'lixo')
+      conferir('sessaoRemotaViva: sinal corrompido, não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
+      rmSync(exe(r, 'vivas', 'at-lista.json'))
+      conferir('sessaoRemotaViva: sem sinal e sem fila, não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
       mkdirSync(exe(r, 'fila'), { recursive: true })
-      writeFileSync(exe(r, 'fila', 'arq-rein.json'), JSON.stringify({ id: 'a', chave: 'arq-rein', em: iso(-119_000), origem: 'vigia' }))
-      conferir('sessaoRemotaViva: pedido na fila de 119 s, viva (está subindo)', vigia.sessaoRemotaViva('arq-rein', ctx) === true)
-      writeFileSync(exe(r, 'fila', 'arq-rein.json'), JSON.stringify({ id: 'a', chave: 'arq-rein', em: iso(-121_000), origem: 'vigia' }))
-      conferir('sessaoRemotaViva: pedido na fila de 121 s, não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
-      writeFileSync(exe(r, 'fila', 'arq-rein.json'), '{ lixo')
-      conferir('sessaoRemotaViva: pedido corrompido na fila, não viva', vigia.sessaoRemotaViva('arq-rein', ctx) === false)
+      writeFileSync(exe(r, 'fila', 'at-lista.json'), JSON.stringify({ id: 'a', chave: 'at-lista', em: iso(-119_000), origem: 'vigia' }))
+      conferir('sessaoRemotaViva: pedido na fila de 119 s, viva (está subindo)', vigia.sessaoRemotaViva('at-lista', ctx) === true)
+      writeFileSync(exe(r, 'fila', 'at-lista.json'), JSON.stringify({ id: 'a', chave: 'at-lista', em: iso(-121_000), origem: 'vigia' }))
+      conferir('sessaoRemotaViva: pedido na fila de 121 s, não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
+      writeFileSync(exe(r, 'fila', 'at-lista.json'), '{ lixo')
+      conferir('sessaoRemotaViva: pedido corrompido na fila, não viva', vigia.sessaoRemotaViva('at-lista', ctx) === false)
     }
 
     // --- retomada remota: enfileira, não chama o tmux, regrava o pedido e limpa os sentinelas
     {
       const r = montar({ projetos: PROJ_EXEC })
       batimento(r)
-      for (const s of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) writeFileSync(sess(r, `arq-rein.${s}`), '{}')
-      writeFileSync(sess(r, 'arq-rein.jsonl'), `${JSON.stringify({ event: 'sessao', sessionId: 'sdk-123', modelo: 'claude-sonnet-5-5' })}\n`)
+      for (const s of ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto']) writeFileSync(sess(r, `at-lista.${s}`), '{}')
+      writeFileSync(sess(r, 'at-lista.jsonl'), `${JSON.stringify({ event: 'sessao', sessionId: 'sdk-123', modelo: 'claude-sonnet-5-5' })}\n`)
       const t1 = tique(r)
-      const fila = lerJ(exe(r, 'fila', 'arq-rein.json'))
-      conferir('retomada remota: enfileira o pedido de lançamento com os campos do contrato', !!fila && fila.chave === 'arq-rein' && fila.apelido === 'rein' && fila.modelo === 'claude-sonnet-5-5' && fila.sessao === 'sdk-123' && fila.origem === 'vigia' && typeof fila.id === 'string' && fila.id.length > 0 && Date.parse(fila.em) === T, JSON.stringify(fila))
+      const fila = lerJ(exe(r, 'fila', 'at-lista.json'))
+      conferir('retomada remota: enfileira o pedido de lançamento com os campos do contrato', !!fila && fila.chave === 'at-lista' && fila.slug === 'lista' && fila.apelido === 'rein' && fila.modelo === 'claude-sonnet-5-5' && fila.sessao === 'sdk-123' && fila.origem === 'vigia' && typeof fila.id === 'string' && fila.id.length > 0 && Date.parse(fila.em) === T, JSON.stringify(fila))
       conferir('retomada remota: o tmux NÃO foi chamado', t1.tmuxChamado.length === 0)
       conferir('retomada remota: nada de ".tmp" esquecido na fila', readdirSync(exe(r, 'fila')).every((n) => !n.endsWith('.tmp')))
-      const ped = lerJ(sess(r, 'arq-rein.pedido.json'))
+      const ped = lerJ(sess(r, 'at-lista.pedido.json'))
       conferir('retomada remota: o pedido.json é regravado com o texto da retomada e sem a resposta prévia', Buffer.from(ped.pedidoBase64, 'base64').toString().includes('tentativa 1 de 3') && ped.respostaPrevia === undefined && ped.projeto === '/p')
-      conferir('retomada remota: sentinelas limpos como no tmux', ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto'].every((s) => !existsSync(sess(r, `arq-rein.${s}`))))
+      conferir('retomada remota: sentinelas limpos como no tmux', ['interromper', 'resposta.json', 'recado.json', 'jsonl.visto'].every((s) => !existsSync(sess(r, `at-lista.${s}`))))
       const l = t1.linhas.find((x) => x.atividade === 'lista')
       conferir('retomada remota: o log diz "retomada" com o executor, e a tentativa fica contada', l?.situacao === 'retomada' && l.executor === 'notebook' && t1.estado.lista.tentativas === 1, JSON.stringify(l))
 
@@ -2775,29 +2777,29 @@ try {
       T += MIN
       batimento(r)
       const t2 = tique(r)
-      conferir('pedido na fila de 60 s: sessão viva, não enfileira outro pedido', lerJ(exe(r, 'fila', 'arq-rein.json')).id === fila.id && t2.linhas.some((x) => x.situacao === 'viva') && t2.estado.lista.tentativas === 0)
-      conferir('sessão remota viva: o pulso entra no .jsonl espelhado', readFileSync(sess(r, 'arq-rein.jsonl'), 'utf8').includes('"event":"pulso"'))
+      conferir('pedido na fila de 60 s: sessão viva, não enfileira outro pedido', lerJ(exe(r, 'fila', 'at-lista.json')).id === fila.id && t2.linhas.some((x) => x.situacao === 'viva') && t2.estado.lista.tentativas === 0)
+      conferir('sessão remota viva: o pulso entra no .jsonl espelhado', readFileSync(sess(r, 'at-lista.jsonl'), 'utf8').includes('"event":"pulso"'))
 
       // o executor subiu a sessão (apagou o pedido) e passou a mandar o sinal de vida
-      rmSync(exe(r, 'fila', 'arq-rein.json'))
+      rmSync(exe(r, 'fila', 'at-lista.json'))
       T += MIN
       batimento(r)
       viva(r, 'de-pe')
       const t3 = tique(r)
-      conferir('sinal de vida novo (de-pe): viva, sem fila e sem retomar', t3.linhas.some((x) => x.situacao === 'viva') && !existsSync(exe(r, 'fila', 'arq-rein.json')))
+      conferir('sinal de vida novo (de-pe): viva, sem fila e sem retomar', t3.linhas.some((x) => x.situacao === 'viva') && !existsSync(exe(r, 'fila', 'at-lista.json')))
 
       // sinal velho e fila vazia: retoma de novo, com pedido novo
       T += 10 * MIN
       batimento(r)
       viva(r, 'de-pe', -60_000)
       const t4 = tique(r)
-      conferir('sinal de vida velho e fila vazia: retoma de novo e enfileira', t4.linhas.some((x) => x.situacao === 'retomada') && !!lerJ(exe(r, 'fila', 'arq-rein.json')))
+      conferir('sinal de vida velho e fila vazia: retoma de novo e enfileira', t4.linhas.some((x) => x.situacao === 'retomada') && !!lerJ(exe(r, 'fila', 'at-lista.json')))
       // pedido da fila velho (> 120 s): o novo sobrescreve o antigo
-      const idAntigo = lerJ(exe(r, 'fila', 'arq-rein.json')).id
+      const idAntigo = lerJ(exe(r, 'fila', 'at-lista.json')).id
       T += 3 * MIN
       batimento(r)
       tique(r)
-      conferir('pedido velho na fila (3 min): o novo sobrescreve o antigo', lerJ(exe(r, 'fila', 'arq-rein.json')).id !== idAntigo)
+      conferir('pedido velho na fila (3 min): o novo sobrescreve o antigo', lerJ(exe(r, 'fila', 'at-lista.json')).id !== idAntigo)
     }
 
     // --- executor fora do ar: não retoma, não gasta tentativa, não desiste; avisa UMA vez depois de meia hora
@@ -2812,23 +2814,23 @@ try {
       }
       const l = ultimo.linhas.find((x) => x.atividade === 'lista')
       conferir('executor fora do ar: situação "executor-fora-do-ar" com o nome e há quanto tempo', l?.situacao === 'executor-fora-do-ar' && l.executor === 'notebook' && l.foraHaMin >= 15 && typeof l.semBatimentoHaMin === 'number', JSON.stringify(l))
-      conferir('executor fora do ar: não enfileira, não chama o tmux, não gasta tentativa e não vira "desisti"', !existsSync(exe(r, 'fila', 'arq-rein.json')) && ultimo.tmuxChamado.length === 0 && !existsSync(sess(r, 'arq-rein.pergunta.json')) && (ultimo.estado.lista.tentativas || 0) === 0 && !ultimo.linhas.some((x) => x.situacao === 'desisti'))
-      conferir('executor fora do ar há ~20 min: ainda sem aviso ao dono', !existsSync(sess(r, 'arq-rein.aviso.json')))
+      conferir('executor fora do ar: não enfileira, não chama o tmux, não gasta tentativa e não vira "desisti"', !existsSync(exe(r, 'fila', 'at-lista.json')) && ultimo.tmuxChamado.length === 0 && !existsSync(sess(r, 'at-lista.pergunta.json')) && (ultimo.estado.lista.tentativas || 0) === 0 && !ultimo.linhas.some((x) => x.situacao === 'desisti'))
+      conferir('executor fora do ar há ~20 min: ainda sem aviso ao dono', !existsSync(sess(r, 'at-lista.aviso.json')))
       T += 15 * MIN
       batimento(r, -5 * MIN)
       const t = tique(r)
-      const aviso = lerJ(sess(r, 'arq-rein.aviso.json'))
+      const aviso = lerJ(sess(r, 'at-lista.aviso.json'))
       conferir('executor fora do ar há meia hora: um aviso ao dono, no mesmo outbox da parada', aviso?.tipo === 'parada' && aviso.texto.includes('notebook') && aviso.texto.includes('Não retomei nada') && t.linhas.some((x) => x.situacao === 'executor-fora-do-ar' && x.avisou === true), JSON.stringify(aviso))
-      rmSync(sess(r, 'arq-rein.aviso.json')) // o aviso foi entregue e removido: o próximo tique não o repete
+      rmSync(sess(r, 'at-lista.aviso.json')) // o aviso foi entregue e removido: o próximo tique não o repete
       T += 5 * MIN
       batimento(r, -5 * MIN)
       tique(r)
-      conferir('o aviso não se repete a cada tique', !existsSync(sess(r, 'arq-rein.aviso.json')))
+      conferir('o aviso não se repete a cada tique', !existsSync(sess(r, 'at-lista.aviso.json')))
       // o executor volta: retoma na hora, e o estado de "fora do ar" some
       T += MIN
       batimento(r)
       const volta = tique(r)
-      conferir('executor de volta: retoma e enfileira; o contador de "fora do ar" some do estado', volta.linhas.some((x) => x.situacao === 'retomada') && !!lerJ(exe(r, 'fila', 'arq-rein.json')) && volta.estado.lista.foraDesde === undefined)
+      conferir('executor de volta: retoma e enfileira; o contador de "fora do ar" some do estado', volta.linhas.some((x) => x.situacao === 'retomada') && !!lerJ(exe(r, 'fila', 'at-lista.json')) && volta.estado.lista.foraDesde === undefined)
     }
     {
       // aviso pendente (ainda não entregue) não é sobrescrito
@@ -2837,9 +2839,9 @@ try {
       tique(r)
       T += 31 * MIN
       batimento(r, -5 * MIN)
-      writeFileSync(sess(r, 'arq-rein.aviso.json'), JSON.stringify({ id: 'conclusao', tipo: 'conclusao' }))
+      writeFileSync(sess(r, 'at-lista.aviso.json'), JSON.stringify({ id: 'conclusao', tipo: 'conclusao' }))
       const a = tique(r)
-      conferir('aviso antigo ainda não entregue: não é sobrescrito', lerJ(sess(r, 'arq-rein.aviso.json')).id === 'conclusao' && a.linhas.some((x) => x.situacao === 'executor-fora-do-ar' && x.avisou === false))
+      conferir('aviso antigo ainda não entregue: não é sobrescrito', lerJ(sess(r, 'at-lista.aviso.json')).id === 'conclusao' && a.linhas.some((x) => x.situacao === 'executor-fora-do-ar' && x.avisou === false))
     }
 
     // --- sem batimento nenhum e com batimento corrompido, pela main
@@ -2855,13 +2857,13 @@ try {
     {
       const r = montar({ projetos: PROJ_EXEC })
       batimento(r)
-      writeFileSync(sess(r, 'arq-rein.pergunta.json'), JSON.stringify({ id: 'p', tipo: 'pergunta' }))
+      writeFileSync(sess(r, 'at-lista.pergunta.json'), JSON.stringify({ id: 'p', tipo: 'pergunta' }))
       const t = tique(r)
-      conferir('pergunta pendente: aguardando-jean, nada na fila', t.linhas.some((x) => x.situacao === 'aguardando-jean') && !existsSync(exe(r, 'fila', 'arq-rein.json')))
-      rmSync(sess(r, 'arq-rein.pergunta.json'))
-      writeFileSync(sess(r, 'arq-rein.assumida'), '')
+      conferir('pergunta pendente: aguardando-jean, nada na fila', t.linhas.some((x) => x.situacao === 'aguardando-jean') && !existsSync(exe(r, 'fila', 'at-lista.json')))
+      rmSync(sess(r, 'at-lista.pergunta.json'))
+      writeFileSync(sess(r, 'at-lista.assumida'), '')
       const u = tique(r)
-      conferir('.assumida: o vigia não toca', u.linhas.some((x) => x.situacao === 'assumida') && !existsSync(exe(r, 'fila', 'arq-rein.json')))
+      conferir('.assumida: o vigia não toca', u.linhas.some((x) => x.situacao === 'assumida') && !existsSync(exe(r, 'fila', 'at-lista.json')))
     }
 
     // --- o teto de sessões só conta tmux local; as remotas não entram nem esperam na fila
@@ -2872,12 +2874,37 @@ try {
       const t = tique(r, { exec: () => 'mikoshi-arq-x\nmikoshi-arq-y\noutra' }) // teto (2) cheio de tmux locais
       const rein = t.linhas.find((x) => x.atividade === 'a-lista')
       const dkt = t.linhas.find((x) => x.atividade === 'b-dkt')
-      conferir('teto cheio de tmux locais: a remota é retomada mesmo assim', rein?.situacao === 'retomada' && !!lerJ(exe(r, 'fila', 'arq-rein.json')), JSON.stringify(rein))
+      conferir('teto cheio de tmux locais: a remota é retomada mesmo assim', rein?.situacao === 'retomada' && !!lerJ(exe(r, 'fila', 'at-a-lista.json')), JSON.stringify(rein))
       conferir('teto cheio: a local fica "na-fila" e o tmux não sobe', dkt?.situacao === 'na-fila' && t.tmuxChamado.length === 0, JSON.stringify(dkt))
       const r2 = montar(duas)
       batimento(r2)
       const t2 = tique(r2, { exec: () => 'mikoshi-arq-x' }) // uma vaga livre
       conferir('uma vaga livre: a retomada remota não a consome, a local sobe o tmux', t2.linhas.find((x) => x.atividade === 'b-dkt')?.situacao === 'retomada' && t2.tmuxChamado.length === 1 && t2.tmuxChamado[0].includes('mikoshi-arq-dkt'))
+    }
+
+    // --- marco 2: duas atividades do MESMO projeto com executor, cada uma com a própria chave (at-<slug>)
+    {
+      const r = montar({ projetos: PROJ_EXEC, atividades: [{ nome: 'rein-a', apelido: 'rein' }, { nome: 'rein-b', apelido: 'rein' }] })
+      batimento(r)
+      writeFileSync(exe(r, 'vivas', 'at-rein-a.json'), JSON.stringify({ chave: 'at-rein-a', apelido: 'rein', slug: 'rein-a', instancia: 'i1', ponte: 'de-pe', em: iso(-10_000), pedidoId: 'p', executor: 'notebook' }))
+      mkdirSync(exe(r, 'fila'), { recursive: true })
+      writeFileSync(exe(r, 'fila', 'at-rein-a.json'), JSON.stringify({ id: 'a-id', chave: 'at-rein-a', apelido: 'rein', slug: 'rein-a', modelo: 'm', sessao: '', em: iso(-60_000), origem: 'web' }))
+      for (const c of ['at-rein-a', 'at-rein-b']) writeFileSync(sess(r, `${c}.resposta.json`), '{}')
+      writeFileSync(sess(r, 'at-rein-b.jsonl'), `${JSON.stringify({ event: 'sessao', sessionId: 'sdk-b', modelo: 'claude-opus-4-7' })}\n`)
+      const t = tique(r)
+      const filaB = lerJ(exe(r, 'fila', 'at-rein-b.json'))
+      conferir('marco 2 (duas atividades, uma viva e uma parada): só a parada é enfileirada, com a chave e o slug dela', !!filaB && filaB.chave === 'at-rein-b' && filaB.slug === 'rein-b' && filaB.apelido === 'rein' && filaB.origem === 'vigia' && filaB.sessao === 'sdk-b' && typeof filaB.modelo === 'string', JSON.stringify(filaB))
+      conferir('marco 2: o pedido na fila da viva não é tocado', lerJ(exe(r, 'fila', 'at-rein-a.json')).id === 'a-id')
+      conferir('marco 2: cada atividade é avaliada pela própria chave (a viva é "viva", a parada é "retomada")', t.linhas.find((x) => x.atividade === 'Atividade rein-a')?.situacao === 'viva' && t.linhas.find((x) => x.atividade === 'rein-b')?.situacao === 'retomada', JSON.stringify(t.linhas))
+      conferir('marco 2: a retomada de uma não toca a outra (pedido e resposta da viva ficam; os da parada são renovados e limpos)', lerJ(sess(r, 'at-rein-a.pedido.json')).pedidoBase64 === 'velho' && lerJ(sess(r, 'at-rein-b.pedido.json')).pedidoBase64 !== 'velho' && existsSync(sess(r, 'at-rein-a.resposta.json')) && !existsSync(sess(r, 'at-rein-b.resposta.json')))
+      conferir('marco 2: o pulso vai para o .jsonl da chave da atividade viva, e só para ele', readFileSync(sess(r, 'at-rein-a.jsonl'), 'utf8').includes('"event":"pulso"') && !readFileSync(sess(r, 'at-rein-b.jsonl'), 'utf8').includes('"event":"pulso"'))
+      conferir('marco 2: nada é gravado na chave do projeto (arq-rein) nem no tmux', !existsSync(sess(r, 'arq-rein.jsonl')) && !existsSync(sess(r, 'arq-rein.pedido.json')) && !existsSync(exe(r, 'fila', 'arq-rein.json')) && t.tmuxChamado.length === 0)
+      // A pergunta aberta de uma é dela: a outra, parada, segue sendo retomada; a que espera o Jean não é.
+      const r2 = montar({ projetos: PROJ_EXEC, atividades: [{ nome: 'rein-a', apelido: 'rein' }, { nome: 'rein-b', apelido: 'rein' }] })
+      batimento(r2)
+      writeFileSync(sess(r2, 'at-rein-a.pergunta.json'), JSON.stringify({ id: 'p', tipo: 'pergunta' }))
+      const t2 = tique(r2)
+      conferir('marco 2: o cartão aberto de uma não segura a outra: a de cartão espera o Jean, a outra é enfileirada', t2.linhas.find((x) => x.atividade === 'rein-a')?.situacao === 'aguardando-jean' && t2.linhas.find((x) => x.atividade === 'rein-b')?.situacao === 'retomada' && !existsSync(exe(r2, 'fila', 'at-rein-a.json')) && !!lerJ(exe(r2, 'fila', 'at-rein-b.json')))
     }
 
     // --- projeto sem executor, ao lado: exatamente como sempre

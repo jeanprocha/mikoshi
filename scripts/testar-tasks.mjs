@@ -659,6 +659,49 @@ console.log('\n6) statusAtual')
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
+console.log('\n6b) statusAtual no projeto COM executor (marco 2): o cartão é o do arquivo de cada atividade')
+{
+  const c = cena('status-atual-executor')
+  writeFileSync(
+    join(c.home, 'mikoshi-web', 'projetos.json'),
+    j([
+      { apelido: 'rein', pasta: PROJETO_PASTA, nome: 'REIN', executor: 'notebook' },
+      { apelido: 'outro', pasta: '/proj/outro', nome: 'Outro' }
+    ])
+  )
+  const sessoes = join(c.home, 'mikoshi-ponte', 'sessoes')
+  const pergunta = (chave, obj) => writeFileSync(join(sessoes, `${chave}.pergunta.json`), j(obj))
+  const comAtiv = (slug) => {
+    const id = criar(c).task.id
+    T.ligarAtividade({ ...c.base, id, slug })
+    return tk(c, id)
+  }
+  const sa = (t) => T.statusAtual(t, { home: c.home })
+  ativ(c, 'atividades', 'velha-e', { estado: 'executando', criadaEm: '2026-11-10T10:00:00Z' })
+  ativ(c, 'atividades', 'nova-e', { estado: 'plano', criadaEm: '2026-11-11T10:00:00Z' })
+  const tv = comAtiv('velha-e')
+  const tn = comAtiv('nova-e')
+  ok('com executor e sem cartão nenhum: as duas executando', sa(tv) === 'executando' && sa(tn) === 'executando')
+  pergunta('at-velha-e', { id: 'p1', texto: 'Qual?' })
+  ok(
+    'com executor: o cartão da MAIS VELHA vale para ela, mesmo havendo uma mais nova (a "dona" só existe sem executor)',
+    sa(tv) === 'espera-voce' && sa(tn) === 'executando'
+  )
+  pergunta('at-nova-e', { id: 'p2', texto: 'E agora?' })
+  ok('com executor: as duas esperam o Jean, cada uma pelo seu arquivo', sa(tv) === 'espera-voce' && sa(tn) === 'espera-voce')
+  rmSync(join(sessoes, 'at-velha-e.pergunta.json'))
+  ok('com executor: respondido o cartão de uma, só ela volta a executando', sa(tv) === 'executando' && sa(tn) === 'espera-voce')
+  pergunta('at-velha-e', { id: 'p3' })
+  ok('com executor: cartão sem texto não vale', sa(tv) === 'executando')
+  rmSync(join(sessoes, 'at-nova-e.pergunta.json'))
+  pergunta('arq-rein', { id: 'antigo', texto: 'Do projeto?' })
+  ok(
+    'com executor: o cartão do projeto (arq-<apelido>) não é de nenhuma atividade',
+    sa(tv) === 'executando' && sa(tn) === 'executando'
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n7) reconciliar')
 {
   const c = cena('reconciliar')

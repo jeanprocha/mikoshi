@@ -568,7 +568,7 @@ export async function montarCenario({ raiz, ponte, agora = new Date() }) {
     JSON.stringify([{ apelido: APELIDO, nome: NOME, pasta }])
   )
   // O que o chat chama pelo Bash (`node <home>/mikoshi-ponte/tasks.mjs`) precisa existir na casa de mentira.
-  for (const nome of ['tasks.mjs', 'memoria-do-projeto.mjs', 'agentes.bundle.mjs']) {
+  for (const nome of ['tasks.mjs', 'chave-da-sessao.mjs', 'memoria-do-projeto.mjs', 'agentes.bundle.mjs']) {
     if (!existsSync(join(ponte, nome)))
       throw new Error(
         `falta ${join(ponte, nome)} (rode \`npm run build:ponte:agentes\` se for o bundle)`

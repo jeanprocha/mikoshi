@@ -208,6 +208,7 @@
     "test:medir": "node scripts/testar-medir-atividade.mjs",
     "teste": "node scripts/teste-regua.mjs",
     "test:teste-regua": "node scripts/testar-teste-regua.mjs",
+    "test:chave-da-sessao": "node scripts/testar-chave-da-sessao.mjs",
     "test:executor": "node scripts/testar-executor.mjs"
   },
   "dependencies": {

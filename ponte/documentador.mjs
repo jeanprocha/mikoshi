@@ -1221,6 +1221,44 @@ function jaTemMarcador(caminho, marcador) {
   }
 }
 
+
+/**
+ * Marco 2: a ponte está DENTRO de uma instância do executor (`MIKOSHI_EXECUTOR` no ambiente)? O que ela grava fora da pasta da
+ * atividade morre com a instância, e a VPS (regua, tasks, conversas) não está ali. Lido a cada chamada, não na carga: o
+ * teste liga e desliga a variável. Sem a variável nada muda, e é o caso de todo projeto sem executor.
+ */
+export function naInstanciaDoExecutor() {
+  return Boolean(process.env.MIKOSHI_EXECUTOR)
+}
+
+/**
+ * Acrescenta `linhas` ao `arquivo` sem repetir uma que já está lá (a mesma passada, ou o pós-fechamento, pode rodar duas vezes).
+ * Devolve quantas entraram. Criar a pasta fica por conta de quem chama, que sabe o que é erro e o que não é.
+ */
+export function acrescentarLinhasNovas(arquivo, linhas) {
+  const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
+  const existentes = new Set(atual.split('\n'))
+  const novas = linhas.filter((l) => l && !existentes.has(l))
+  if (novas.length) appendFileSync(arquivo, `${atual && !atual.endsWith('\n') ? '\n' : ''}${novas.join('\n')}\n`, 'utf8')
+  return novas.length
+}
+
+/**
+ * As sobras da atividade (`pendencias.json`) viram pendência UMA vez só, pela marca `observacoes/pendencias-registradas.json`. É a
+ * regra do ramo "projeto sem chat" do recado, extraída para o pós-fechamento (na VPS) reusar: a mesma marca faz o documentador e o
+ * pós-fechamento nunca registrarem a mesma sobra duas vezes. `feito: false` sem erro = nada a fazer (sem sobras, já registradas ou
+ * projeto fora do contrato das tasks).
+ */
+export function registrarSobrasDaPasta({ home, pasta, apelido, slug, sobras, agora = () => new Date() }) {
+  const marca = join(pasta, 'observacoes', 'pendencias-registradas.json')
+  if (!sobras.length || existsSync(marca) || !tasksAtivas({ home, apelido })) return { ok: true, feito: false, ids: [] }
+  const r = registrarSobras({ home, apelido, slug, sobras, agora: agora() })
+  if (!r.ok) return { ok: false, erro: String(r.erro) }
+  mkdirSync(join(pasta, 'observacoes'), { recursive: true })
+  writeFileSync(marca, `${JSON.stringify({ em: agora().toISOString(), criadas: r.criadas, puladas: r.puladas })}\n`, 'utf8')
+  return { ok: true, feito: true, ids: r.criadas.map((c) => c.id), criadas: r.criadas, puladas: r.puladas }
+}
+
 /**
  * `iniciarDocumentador` — ver o comentário do topo para o contrato inteiro.
  *
@@ -1256,6 +1294,11 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
    */
   function registrarPendenciaDaFalha({ slug, repositorio, mensagem }) {
     if (ensaioAtual || !slug || !repositorio) return
+    // Dentro da instância do executor (marco 2) a pendência NÃO se registra: `registrarSobras` mexeria nas tasks da VPS, que a
+    // instância não tem (o portão `tasksAtivas` já devolvia falso lá, por acidente, porque lê um `projetos.json` que ela não possui).
+    // Explícito agora, para não depender do acidente. O pós-fechamento registra o que está em `pendencias.json`; a falha da
+    // documentação de fundo fica só no evento `documentador-erro` e no aviso.
+    if (naInstanciaDoExecutor()) return
     try {
       const pasta = pastaDaAtividade({ slug })
       if (!pasta) return
@@ -1355,14 +1398,20 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
         pasta = join(daAtividade, 'observacoes')
         nomeDoArquivo = 'licoes-ensaio.md'
       }
+      // Marco 2: dentro da instância do executor `<home>/regua` morre com a instância. As lições ficam na pasta da atividade
+      // (que o executor devolve à VPS) e o pós-fechamento as leva à fila da régua. O ensaio, que já tem o seu arquivo, vem antes.
+      if (!ensaioAtual && naInstanciaDoExecutor()) {
+        const daAtividade = pastaDaAtividade(dados)
+        if (!daAtividade) return 'não gravei as lições: sem pasta da atividade'
+        pasta = join(daAtividade, 'observacoes')
+        nomeDoArquivo = 'licoes.md'
+      }
       mkdirSync(pasta, { recursive: true })
       const arquivo = join(pasta, nomeDoArquivo)
       const d = new Date()
       const dois = (n) => String(n).padStart(2, '0')
       const hoje = `${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}`
-      const atual = existsSync(arquivo) ? readFileSync(arquivo, 'utf8') : ''
-      const novas = itens.map((t) => `- ${hoje} · ${slug} · ${repositorio}: ${t}`).filter((l) => !atual.includes(l))
-      if (novas.length) appendFileSync(arquivo, `${atual && !atual.endsWith('\n') ? '\n' : ''}${novas.join('\n')}\n`, 'utf8')
+      acrescentarLinhasNovas(arquivo, itens.map((t) => `- ${hoje} · ${slug} · ${repositorio}: ${t}`))
       return null
     } catch (err) {
       return `não gravei as lições: ${String(err?.message || err).slice(0, 160)}`
@@ -2158,6 +2207,9 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       }
       if (!nRecado && !pendencias.length && !semCodigo) return // nada a dizer: nada é entregue e nem evento sai
       if (ativ.teste) return emitir?.({ ...evento, motivo: 'rodada de teste' }) // rodada de teste não mexe na memória de verdade do projeto
+      // Marco 2: dentro da instância do executor não há chat do projeto nem tasks (e o que se gravasse em `conversas/` morreria com a
+      // instância). O texto fica na pasta (`recado-ao-chat.md`, `pendencias.json`) e o pós-fechamento, na VPS, entrega e registra.
+      if (naInstanciaDoExecutor()) return emitir?.({ ...evento, motivo: 'dentro da instância do executor: o recado e as sobras seguem na pasta e o pós-fechamento os entrega na VPS' })
       const marca = join(pasta, 'observacoes', 'recado-entregue.json')
       if (existsSync(marca)) return emitir?.({ ...evento, motivo: 'já entregue' })
       const pastaConversas = pastaDasConversas ?? [join(home, 'mikoshi-ponte', 'conversas'), join(homedir(), 'mikoshi-ponte', 'conversas')].find((p) => existsSync(p)) ?? join(home, 'mikoshi-ponte', 'conversas')
@@ -2169,11 +2221,9 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
       if (!existsSync(join(pastaConversas, apelido))) {
         const semChat = `o projeto ${apelido} nunca teve chat (sem conversas/${apelido}): não criei um`
         if (!pendencias.length || existsSync(marcaDasSobras) || !tasksAtivas({ home, apelido })) return emitir?.({ ...evento, motivo: semChat })
-        const r = registrarSobras({ home, apelido, slug: dados?.slug ?? ativ.slug, sobras: pendencias, agora: agora() })
-        if (!r.ok) return emitir?.({ ...evento, motivo: `${semChat}; e as sobras não viraram pendência: ${String(r.erro).slice(0, 200)}` })
-        mkdirSync(join(pasta, 'observacoes'), { recursive: true })
-        writeFileSync(marcaDasSobras, `${JSON.stringify({ em: agora().toISOString(), criadas: r.criadas, puladas: r.puladas })}\n`, 'utf8')
-        const ids = r.criadas.map((c) => c.id)
+        const r = registrarSobrasDaPasta({ home, pasta, apelido, slug: dados?.slug ?? ativ.slug, sobras: pendencias, agora })
+        if (!r.ok) return emitir?.({ ...evento, motivo: `${semChat}; e as sobras não viraram pendência: ${r.erro.slice(0, 200)}` })
+        const ids = r.ids
         return emitir?.({ ...evento, pendenciasRegistradas: ids, motivo: `${semChat}; ${ids.length ? `as sobras viraram pendência (${ids.join(', ')})` : 'as sobras já tinham task'}${nRecado ? ' e o recado sai em ver_atividade' : ''}` })
       }
       // As sobras que já viraram pendência (o projeto ganhou chat depois) não voltam ao chat: ele as registraria de novo.
@@ -2378,5 +2428,5 @@ export function iniciarDocumentador({ home, emitir: emitirBruto, modelo = MODELO
     ])
   }
 
-  return { aoConcluir, fechar }
+  return { aoConcluir, fechar, entregarRecadoAoProjeto }
 }

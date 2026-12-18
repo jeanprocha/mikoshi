@@ -34,6 +34,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { pastaDaMemoria } from './memoria-do-projeto.mjs'
+import { chaveDe, executorDe } from './chave-da-sessao.mjs'
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Contratos e limites
@@ -399,9 +400,16 @@ export function contextoDasAtividades(home, apelido) {
   } catch {
     // sem a pasta de atividades: ninguém é dono
   }
-  const p = lerJson(join(home, 'mikoshi-ponte', 'sessoes', `arq-${apelido}.pergunta.json`))
-  const temPergunta = ehObjeto(p) && ehTexto(p.id) && ehTexto(p.texto)
-  return { dona, temPergunta }
+  const abertaEm = (chave) => {
+    const p = lerJson(join(home, 'mikoshi-ponte', 'sessoes', `${chave}.pergunta.json`))
+    return ehObjeto(p) && ehTexto(p.id) && ehTexto(p.texto)
+  }
+  // Marco 2: projeto com executor tem um cartão POR atividade (`at-<slug>.pergunta.json`) e várias rodam ao mesmo tempo; a "dona"
+  // (a mais recente) só vale sem executor, onde o projeto inteiro tem um cartão só. `perguntaDe` diz se ESTA atividade tem cartão.
+  if (executorDe(home, apelido)) {
+    return { dona, temPergunta: false, comExecutor: true, perguntaDe: (slug) => abertaEm(chaveDe(apelido, slug, true)) }
+  }
+  return { dona, temPergunta: abertaEm(chaveDe(apelido, undefined, null)), comExecutor: false, perguntaDe: () => false }
 }
 
 /**
@@ -418,7 +426,8 @@ export function statusAtual(task, { home, contexto } = {}) {
       const a = lerAtividadeEm(join(home, 'atividades'), slug)
       if (!a || !ESTADOS_ATIVOS.includes(a.estado)) return task.status
       const ctx = contexto ?? contextoDasAtividades(home, task.apelido)
-      return ctx.dona === slug && ctx.temPergunta ? 'espera-voce' : 'executando'
+      const comCartao = ctx.comExecutor ? ctx.perguntaDe(slug) : ctx.dona === slug && ctx.temPergunta
+      return comCartao ? 'espera-voce' : 'executando'
     }
     if (existsSync(join(home, 'backlog', slug))) {
       const a = lerAtividadeEm(join(home, 'backlog'), slug)

@@ -30,7 +30,7 @@
  *
  * Rode com `node scripts/testar-documentador.mjs`.
  */
-import { execFileSync } from 'child_process'
+import { execFileSync, spawnSync } from 'child_process'
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
@@ -2531,6 +2531,148 @@ await verificar('(75) 15/12 (22619): a nota para a base da verdade (campo `docum
     assert(chamadas.length === 0 && outro.eventos.some((e) => e.event === 'documentador-sem-sinal'), `sem a verdade na .IA a nota não abre sessão: ${JSON.stringify(outro.eventos.map((e) => [e.event, e.motivo]))}`)
   } finally {
     outro.limpar()
+  }
+})
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// Marco 2: a ponte DENTRO da instância do executor (MIKOSHI_EXECUTOR) e o pós-fechamento, na VPS
+// ---------------------------------------------------------------------------------------------------------------------------------
+
+/** Põe o projeto `lab` no contrato das tasks (como no caso 27b): é o que deixa `registrarSobras` valer. */
+async function projetoNoContratoDasTasks(c) {
+  const T = await import(url('ponte/tasks.mjs'))
+  const { pastaDaMemoria } = await import(url('ponte/memoria-do-projeto.mjs'))
+  mkdirSync(join(c.home, 'mikoshi-web'), { recursive: true })
+  writeFileSync(join(c.home, 'mikoshi-web', 'projetos.json'), JSON.stringify([{ apelido: 'lab', pasta: '/proj/lab', nome: 'Lab' }]), 'utf8')
+  mkdirSync(pastaDaMemoria(c.home, '/proj/lab'), { recursive: true })
+  assert(T.reindexar({ home: c.home, apelido: 'lab' }).ok && T.tasksAtivas({ home: c.home, apelido: 'lab' }), 'o projeto entra no contrato das tasks')
+  return T
+}
+
+const RELATO_COM_LICOES = '## Arquivos\n- docs/.IA/ARMADILHAS.md: entrou 1\n\n## Lições para a Mikoshi\n- a QA não lê o log do seeder\n- prova por tela precisa do preview de pé\n\n## Recado ao chat\n- pendência de base da verdade: contrato do 409\n\nNão documentei: nada'
+
+await verificar('(76) marco 2: com MIKOSHI_EXECUTOR as lições ficam em observacoes/licoes.md da atividade e o recado e as sobras NÃO são entregues nem registradas; sem a variável, tudo como antes', async () => {
+  const c = montarCenario()
+  const antes = process.env.MIKOSHI_EXECUTOR
+  try {
+    const T = await projetoNoContratoDasTasks(c)
+    const p = prepararRecado(c)
+    const subidas = []
+    const abrirComRelato = () => iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' }, { relato: RELATO_COM_LICOES }).rodarSessao, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: (a) => (subidas.push(a), true), agora: () => new Date('2026-11-15T12:00:00Z') })
+    process.env.MIKOSHI_EXECUTOR = 'notebook'
+    await abrirComRelato().aoConcluir({ slug: c.slug })
+    const licoes = readFileSync(join(c.pasta, 'observacoes', 'licoes.md'), 'utf8').trim().split('\n')
+    assert(licoes.length === 2 && /^- \d{4}-\d{2}-\d{2} · busca-de-peca · Repo: a QA não lê o log do seeder$/.test(licoes[0]), `lições na pasta da atividade:\n${licoes.join('\n')}`)
+    assert(!existsSync(join(c.home, 'regua')), 'a régua da VPS não é tocada dentro da instância')
+    assert(p.fila().length === 0 && subidas.length === 0 && !existsSync(join(c.pasta, 'observacoes', 'recado-entregue.json')), 'nada entregue ao chat do projeto')
+    assert(!existsSync(join(c.pasta, 'observacoes', 'pendencias-registradas.json')) && T.listarTasks({ home: c.home, apelido: 'lab' }).tasks.length === 0, 'nenhuma sobra registrada (mesmo com o projeto no contrato das tasks)')
+    assert(existsSync(join(c.pasta, 'observacoes', 'recado-ao-chat.md')) && existsSync(join(c.pasta, 'pendencias.json')), 'o texto do recado e as pendências seguem na pasta')
+    const ev = c.eventos.find((e) => e.event === 'recado-ao-projeto')
+    assert(ev && ev.enfileirado === false && /instância/.test(ev.motivo), `evento: ${JSON.stringify(ev)}`)
+    // De novo: a mesma lição não duplica no arquivo da atividade.
+    await abrirComRelato().aoConcluir({ slug: c.slug })
+    assert(readFileSync(join(c.pasta, 'observacoes', 'licoes.md'), 'utf8').trim().split('\n').length === 2, 'a lição não duplica')
+    // A falha da documentação de fundo também não registra pendência lá dentro.
+    c.eventos.length = 0
+    const quebra = iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao: async () => { throw new Error('sessão caiu') }, deploy: 'autonomo', pastaDasConversas: p.conversas, subirChat: () => true })
+    writeFileSync(join(c.repo, 'src', 'a.ts'), 'export const a = 2\n', 'utf8')
+    g(c.repo, ['add', '.'])
+    g(c.repo, ['commit', '-q', '-m', 'muda'])
+    await quebra.aoConcluir({ slug: c.slug })
+    assert(T.listarTasks({ home: c.home, apelido: 'lab' }).tasks.length === 0, 'a falha da documentação não vira pendência na instância')
+
+    // SEM a variável: o caminho de sempre (régua, chat do projeto, marca de entrega).
+    delete process.env.MIKOSHI_EXECUTOR
+    const c2 = montarCenario()
+    try {
+      const p2 = prepararRecado(c2)
+      const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' }, { relato: RELATO_COM_LICOES })
+      const d = iniciarDocumentador({ home: c2.home, emitir: c2.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: p2.conversas, subirChat: () => true, agora: () => new Date('2026-11-15T12:00:00Z') })
+      await d.aoConcluir({ slug: c2.slug })
+      assert(readFileSync(join(c2.home, 'regua', 'licoes', 'geral.md'), 'utf8').trim().split('\n').length === 2 && !existsSync(join(c2.pasta, 'observacoes', 'licoes.md')), 'sem a variável as lições vão para a régua')
+      assert(p2.fila().length === 1 && existsSync(join(c2.pasta, 'observacoes', 'recado-entregue.json')), 'sem a variável o recado vai ao chat do projeto')
+    } finally {
+      c2.limpar()
+    }
+  } finally {
+    if (antes === undefined) delete process.env.MIKOSHI_EXECUTOR
+    else process.env.MIKOSHI_EXECUTOR = antes
+    c.limpar()
+  }
+})
+
+await verificar('(77) marco 2: pos-fechamento registra as pendências, leva as lições à régua e entrega o recado; rodar duas vezes não duplica nada', async () => {
+  const c = montarCenario()
+  const antes = process.env.MIKOSHI_EXECUTOR
+  try {
+    const T = await projetoNoContratoDasTasks(c)
+    const { posFechamento } = await import(url('ponte/pos-fechamento.mjs'))
+    prepararRecado(c)
+    const conversas = join(c.home, 'mikoshi-ponte', 'conversas')
+    mkdirSync(join(conversas, 'lab'), { recursive: true })
+    // 1) o que a ponte da instância deixa na pasta
+    process.env.MIKOSHI_EXECUTOR = 'notebook'
+    const { rodarSessao } = sessaoQueEscreve({ 'docs/.IA/ARMADILHAS.md': '# Armadilhas\n\n- o seeder exige APP_KEY\n' }, { relato: RELATO_COM_LICOES })
+    await iniciarDocumentador({ home: c.home, emitir: c.emitir, rodarSessao, deploy: 'autonomo', pastaDasConversas: conversas, subirChat: () => true }).aoConcluir({ slug: c.slug })
+    delete process.env.MIKOSHI_EXECUTOR
+    assert(!existsSync(join(conversas, 'lab', 'entrada.jsonl')) && !existsSync(join(c.home, 'regua')), 'antes do pós-fechamento nada saiu da pasta')
+    // 2) o pós-fechamento, na VPS
+    const subidas = []
+    const opcoes = { raiz: c.home, slug: c.slug, subirChat: (a) => (subidas.push(a), true), agora: () => new Date('2026-12-18T12:00:00Z') }
+    const r1 = await posFechamento(opcoes)
+    assert(r1.ok === true && JSON.stringify(r1.registradas) === '["P1"]' && r1.licoes === 2 && r1.recado === true && r1.erro === undefined, `1ª rodada: ${JSON.stringify(r1)}`)
+    const tasks = () => T.listarTasks({ home: c.home, apelido: 'lab' }).tasks
+    assert(tasks().length === 1 && tasks()[0].titulo === 'Doc do CEP' && tasks()[0].status === 'pendencia', `a pendência: ${JSON.stringify(tasks())}`)
+    assert(readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8').trim().split('\n').length === 2, 'as lições entraram na régua')
+    const fila = existsSync(join(conversas, 'lab', 'entrada.jsonl')) ? readFileSync(join(conversas, 'lab', 'entrada.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []
+    assert(fila.length === 1 && fila[0].origem === 'acompanhamento' && fila[0].texto.includes('Recado da atividade') && !fila[0].texto.includes('Sobras da atividade') && subidas.join() === 'lab', `o recado vai ao chat, sem as sobras (já registradas): ${JSON.stringify(fila)} ${subidas}`)
+    // 3) a segunda rodada não repete nada
+    const r2 = await posFechamento(opcoes)
+    assert(r2.ok === true && r2.registradas.length === 0 && r2.licoes === 0 && r2.recado === false, `2ª rodada: ${JSON.stringify(r2)}`)
+    assert(tasks().length === 1 && readFileSync(join(c.home, 'regua', 'licoes', 'geral.md'), 'utf8').trim().split('\n').length === 2 && readFileSync(join(conversas, 'lab', 'entrada.jsonl'), 'utf8').trim().split('\n').length === 1 && subidas.length === 1, 'nada duplicou')
+  } finally {
+    if (antes === undefined) delete process.env.MIKOSHI_EXECUTOR
+    else process.env.MIKOSHI_EXECUTOR = antes
+    c.limpar()
+  }
+})
+
+await verificar('(78) marco 2: pos-fechamento sem chat registra as sobras uma vez; ia-em-conflito.md vira UMA pendência; falhas viram {ok:false} e saída diferente de zero na linha de comando', async () => {
+  const c = montarCenario()
+  try {
+    const T = await projetoNoContratoDasTasks(c)
+    const { posFechamento } = await import(url('ponte/pos-fechamento.mjs'))
+    prepararRecado(c, { recado: false, conversa: false })
+    writeFileSync(join(c.pasta, 'observacoes', 'ia-em-conflito.md'), '# Arquivos em conflito\n\n- docs/.IA/ARMADILHAS.md\n- CLAUDE.md\n', 'utf8')
+    const opcoes = { raiz: c.home, slug: c.slug, subirChat: () => true, agora: () => new Date('2026-12-18T12:00:00Z') }
+    const r1 = await posFechamento(opcoes)
+    assert(r1.ok === true && JSON.stringify(r1.registradas) === '["P1","P2"]' && r1.licoes === 0 && r1.recado === false, `1ª rodada: ${JSON.stringify(r1)}`)
+    const t = T.listarTasks({ home: c.home, apelido: 'lab' }).tasks
+    const conflito = t.find((x) => x.id === 'P2')
+    assert(t.length === 2 && conflito.status === 'pendencia' && conflito.titulo.includes('Documentação em conflito') && conflito.pedido.includes('docs/.IA/ARMADILHAS.md') && conflito.pedido.includes('CLAUDE.md'), `a pendência do conflito: ${JSON.stringify(conflito)}`)
+    const r2 = await posFechamento(opcoes)
+    assert(r2.ok === true && r2.registradas.length === 0 && T.listarTasks({ home: c.home, apelido: 'lab' }).tasks.length === 2, `2ª rodada não duplica: ${JSON.stringify(r2)}`)
+    // Linha de comando: uma linha de JSON, saída 0; e saída 1 com {ok:false} quando a pasta não existe ou o slug é torto.
+    const rodar = (...args) => spawnSync(process.execPath, [join(process.cwd(), 'ponte', 'pos-fechamento.mjs'), ...args], { encoding: 'utf8' })
+    const bom = rodar(c.slug, '--home', c.home)
+    const linhaBoa = JSON.parse(bom.stdout.trim())
+    assert(bom.status === 0 && bom.stdout.trim().split('\n').length === 1 && linhaBoa.ok === true && Array.isArray(linhaBoa.registradas) && typeof linhaBoa.licoes === 'number' && typeof linhaBoa.recado === 'boolean', `linha de comando: ${bom.status} ${bom.stdout} ${bom.stderr}`)
+    const sem = rodar('nao-existe-1', '--home', c.home)
+    const linhaSem = JSON.parse(sem.stdout.trim())
+    assert(sem.status !== 0 && linhaSem.ok === false && /não está em/.test(linhaSem.erro), `pasta ausente: ${sem.status} ${sem.stdout}`)
+    const torto = rodar('../fora', '--home', c.home)
+    assert(torto.status !== 0 && JSON.parse(torto.stdout.trim()).ok === false, `slug torto: ${torto.stdout}`)
+    // Projeto fora do contrato das tasks: as pendências ficam na pasta e nada quebra.
+    const fora = montarCenario()
+    try {
+      prepararRecado(fora, { recado: false, conversa: false })
+      const r = await posFechamento({ raiz: fora.home, slug: fora.slug })
+      assert(r.ok === true && r.registradas.length === 0, `fora do contrato: ${JSON.stringify(r)}`)
+    } finally {
+      fora.limpar()
+    }
+  } finally {
+    c.limpar()
   }
 })
 
