@@ -1563,11 +1563,17 @@ await caso(
   }
 )
 
+// O "no ar" do main.mjs é o sinal de pronto: só depois dele o SIGTERM prova o desligamento do regime (fecha os laços e retira o
+// batimento). Esperar só a trava era corrida: ela aparece antes de a subida terminar.
 await caso('trava: o main.mjs toma a trava ao subir e a solta no SIGTERM (saída 0)', async () => {
   const w = mundoDoMain()
   const r = w.rodar()
   try {
-    for (let i = 0; i < 200 && !travaExiste(w.dirEstado); i++) await dormir(25)
+    for (let i = 0; i < 400 && !/executor "notebook" no ar/.test(r.saida); i++) await dormir(25)
+    assert.ok(
+      /executor "notebook" no ar/.test(r.saida),
+      `o executor não chegou ao "no ar"\n${r.saida}`
+    )
     assert.ok(travaExiste(w.dirEstado), `a trava não apareceu\n${r.saida}`)
     const dados = JSON.parse(readFileSync(caminhoDaTrava(w.dirEstado), 'utf8'))
     igual(dados.pid, r.p.pid)
@@ -1580,6 +1586,28 @@ await caso('trava: o main.mjs toma a trava ao subir e a solta no SIGTERM (saída
     rmSync(w.raiz, { recursive: true, force: true })
   }
 })
+
+await caso(
+  'trava: o SIGTERM que chega DURANTE a subida (trava tomada, ainda sem "no ar") sai com 0 e solta a trava',
+  async () => {
+    // Várias voltas: a janela é de milissegundos e, sem o tratador instalado no início do processo, cada uma morria pelo sinal.
+    for (let volta = 0; volta < 5; volta++) {
+      const w = mundoDoMain()
+      const r = w.rodar()
+      try {
+        for (let i = 0; i < 4000 && !travaExiste(w.dirEstado); i++) await dormir(1)
+        assert.ok(travaExiste(w.dirEstado), `a trava não apareceu\n${r.saida}`)
+        r.p.kill('SIGTERM')
+        const codigo = await Promise.race([r.fim, dormir(30_000).then(() => 'estourou')])
+        igual(codigo, 0, r.saida)
+        assert.ok(!travaExiste(w.dirEstado), 'a trava foi removida mesmo com o sinal na subida')
+      } finally {
+        r.p.kill('SIGKILL')
+        rmSync(w.raiz, { recursive: true, force: true })
+      }
+    }
+  }
+)
 
 await caso(
   'sinal de vida: sessão encerrada tem o arquivo REMOVIDO da VPS, mesmo que uma gravação atrasada o tenha recriado',
