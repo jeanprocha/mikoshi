@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   appendFileSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -749,10 +750,48 @@ async function main() {
         mkdirSync(raizDe(a.raiz), { recursive: true })
         const velho = `${destino}.velho-${process.pid}-${Date.now()}`
         if (!existsSync(origem)) mkdirSync(origem, { recursive: true })
+        // Arquivos que nascem na VPS (o diário e o resumo do plano, gravados pela web) não existem na instância: sem isto a troca
+        // da pasta os apagaria. Vão por cima do que tiver vindo no tar. Origem: a pasta de destino atual; senão, no backlog, a
+        // `atividades/<slug>` (a web grava lá durante a atividade, e a primeira troca do fechamento ainda não tem backlog na VPS).
+        // Valida e copia para dentro de `origem` (ainda no `tmp`, que o `finally` limpa) ANTES de criar a `.novo-*`: uma falha aqui
+        // não pode deixar ao lado do destino uma pasta com `atividade.json` que a web e a ponte varreriam como atividade.
+        const preservados = []
+        for (const nome of a.preservar ?? []) {
+          if (
+            typeof nome !== 'string' ||
+            !nome ||
+            nome.includes('/') ||
+            nome.includes('..') ||
+            nome.includes('\0')
+          )
+            throw new Error('nome a preservar inválido')
+          const candidatos = [join(destino, nome)]
+          if (a.raiz === 'backlog') candidatos.push(join(HOME, 'atividades', slug, nome))
+          const fonte = candidatos.find((c) => existsSync(c))
+          if (!fonte) continue
+          const tamanho = statSync(fonte).size
+          copyFileSync(fonte, join(origem, nome))
+          preservados.push({ nome, fonte, tamanho, daPastaAtual: fonte === join(destino, nome) })
+        }
         const novo = `${destino}.novo-${process.pid}-${Date.now()}`
         renameSync(origem, novo)
         if (existsSync(destino)) renameSync(destino, velho)
         renameSync(novo, destino)
+        // Corrida com a web: ela pode ter gravado na pasta velha entre a cópia e a troca. Cauda do .jsonl é acrescentada; os
+        // outros, copiados de novo inteiros. Melhor esforço: a troca já foi feita, então uma falha aqui (arquivo que sumiu) não pode
+        // impedir o `rmSync(velho)` nem fazer a operação falhar.
+        try {
+          for (const { nome, fonte: f0, tamanho, daPastaAtual } of preservados) {
+            const fonte = daPastaAtual ? join(velho, nome) : f0 // a pasta de destino antiga agora é a `velho`
+            if (!existsSync(fonte) || statSync(fonte).size === tamanho) continue
+            if (!nome.endsWith('.jsonl')) copyFileSync(fonte, join(destino, nome))
+            else if (statSync(fonte).size > tamanho)
+              appendFileSync(join(destino, nome), readFileSync(fonte).subarray(tamanho))
+            else copyFileSync(fonte, join(destino, nome))
+          }
+        } catch {
+          // engolido de propósito (ver acima)
+        }
         rmSync(velho, { recursive: true, force: true })
       } else {
         if (existsSync(origem)) moverArquivos(origem, destino)

@@ -18,6 +18,7 @@ import {
 import { dirname, join } from 'node:path'
 import { aspas, canalizar, comandoDoAuxiliar, executar } from './transportes.mjs'
 import {
+  ARQUIVOS_DA_VPS,
   LIMITES,
   NOME_APELIDO,
   chaveDoApelido,
@@ -1190,7 +1191,8 @@ export class Executor {
         : { cmd: `tar -c -C "${H}/${raiz}" ${slug}`, entrada: null }
     const enviar = async (slug, raiz, modo, lista, remover) => {
       const t = tar(slug, raiz, lista)
-      const args = { raiz, slug, modo, remover }
+      // O auxiliar viaja sozinho (não importa o nucleo.mjs): a lista dos arquivos que nascem na VPS chega pelos args.
+      const args = { raiz, slug, modo, remover, preservar: ARQUIVOS_DA_VPS }
       const r = await canalizar(
         () => this.instancia.spawnarNa(nome, t.cmd),
         () =>

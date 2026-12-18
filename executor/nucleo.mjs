@@ -289,21 +289,31 @@ export function decidirPasta({
   return { incremental: false, reconciliar: false, motivo: 'em dia' }
 }
 
+/**
+ * Arquivos da raiz da pasta da atividade que NASCEM NA VPS: quem os grava é a web (`servidor/diario.ts`, um tique a cada 15 s) e a
+ * instância nunca os tem. Remover ou sobrescrever qualquer um apaga o diário da atividade de vez, porque a web guarda em memória os
+ * ids que já gravou e não regrava. Vale só para o nome na RAIZ da pasta (`observacoes/diario.jsonl` não é protegido).
+ */
+export const ARQUIVOS_DA_VPS = ['diario.jsonl', 'resumo-do-plano.json']
+
 /** Incremental: o que a instância tem de novo ou diferente do que já enviamos (`{ rel: 'tam:mtimeSeg' }`). Nunca remove. */
 export function diffIncremental(listaInst, enviado = {}) {
   const enviar = Object.keys(listaInst)
-    .filter((rel) => enviado[rel] !== listaInst[rel])
+    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && enviado[rel] !== listaInst[rel])
     .sort()
   return { enviar }
 }
 
-/** Reconciliação: compara com o que a VPS tem de verdade. Remove na VPS o que a instância não tem (dentro da pasta, nunca a pasta). */
+/**
+ * Reconciliação: compara com o que a VPS tem de verdade. Remove na VPS o que a instância não tem (dentro da pasta, nunca a pasta),
+ * menos os `ARQUIVOS_DA_VPS`: esses nunca são removidos nem enviados.
+ */
 export function diffReconciliar(listaInst, listaVps = {}) {
   const enviar = Object.keys(listaInst)
-    .filter((rel) => listaVps[rel] !== listaInst[rel])
+    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && listaVps[rel] !== listaInst[rel])
     .sort()
   const remover = Object.keys(listaVps)
-    .filter((rel) => !(rel in listaInst))
+    .filter((rel) => !ARQUIVOS_DA_VPS.includes(rel) && !(rel in listaInst))
     .sort()
   return { enviar, remover }
 }

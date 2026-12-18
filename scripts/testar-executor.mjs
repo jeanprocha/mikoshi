@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
 import { EXCLUIR_DA_PONTE, Executor } from '../executor/executor.mjs'
 import {
+  ARQUIVOS_DA_VPS,
   cortarEmLinha,
   decidirEspelho,
   decidirFechamento,
@@ -373,6 +374,37 @@ await caso(
       enviar: ['b'],
       remover: ['c']
     })
+  }
+)
+await caso(
+  'diário da VPS: a reconciliação não remove nem envia diario.jsonl e resumo-do-plano.json da raiz (outro arquivo só da VPS segue removido; subpasta não é protegida); o incremental não os envia',
+  () => {
+    igual(ARQUIVOS_DA_VPS, ['diario.jsonl', 'resumo-do-plano.json'])
+    igual(
+      diffReconciliar(
+        { 'a.txt': '1:1' },
+        {
+          'a.txt': '1:1',
+          'diario.jsonl': '9:9',
+          'resumo-do-plano.json': '9:9',
+          'lixo.txt': '1:1',
+          'observacoes/diario.jsonl': '1:1'
+        }
+      ),
+      { enviar: [], remover: ['lixo.txt', 'observacoes/diario.jsonl'] }
+    )
+    // mesmo que a instância tenha uma cópia (velha), ela nunca sobe
+    const inst = {
+      'a.txt': '1:1',
+      'diario.jsonl': '5:5',
+      'resumo-do-plano.json': '5:5',
+      'observacoes/diario.jsonl': '5:5'
+    }
+    igual(diffReconciliar(inst, { 'diario.jsonl': '9:9' }), {
+      enviar: ['a.txt', 'observacoes/diario.jsonl'],
+      remover: []
+    })
+    igual(diffIncremental(inst, {}), { enviar: ['a.txt', 'observacoes/diario.jsonl'] })
   }
 )
 await caso('I3 fechamento: backlog primeiro, atividades da VPS depois (a ordem da lista)', () => {
@@ -2637,6 +2669,111 @@ await caso(
       )
     } finally {
       await limpar(ctx)
+    }
+  }
+)
+
+// O diário e o resumo do plano nascem na VPS (a web os grava): nem a reconciliação nem a troca do backlog podem apagá-los.
+await caso(
+  'diário da VPS: atividade viva, passam as reconciliações e diario.jsonl/resumo-do-plano.json continuam iguais na VPS (lixo da VPS é removido)',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m } = ctx
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const propria = join(m.vpsHome, 'atividades', SLUG_A)
+      writeFileSync(join(propria, 'diario.jsonl'), '{"id":1}\n{"id":2}\n')
+      writeFileSync(join(propria, 'resumo-do-plano.json'), '{"fases":3}')
+      writeFileSync(join(propria, 'lixo-da-vps.txt'), 'x')
+      for (let i = 0; i < 4; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      assert.ok(!existsSync(join(propria, 'lixo-da-vps.txt')), 'a reconciliação rodou')
+      igual(readFileSync(join(propria, 'diario.jsonl'), 'utf8'), '{"id":1}\n{"id":2}\n')
+      igual(readFileSync(join(propria, 'resumo-do-plano.json'), 'utf8'), '{"fases":3}')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'diário da VPS: o fechamento leva o diário para o backlog, a segunda troca do backlog mantém as linhas que a web acrescentou, e diario.jsonl velho da instância nunca sobrescreve o da VPS',
+  async () => {
+    const ctx = iniciarAt({ slugs: [SLUG_A] })
+    const { m, d } = ctx
+    const nA = nomeAt(SLUG_A)
+    pedirAt(m, SLUG_A)
+    try {
+      await ate(ctx, () => existsSync(vpsAt(m, SLUG_A, 'pergunta.json')), 'o cartão')
+      const propria = join(m.vpsHome, 'atividades', SLUG_A)
+      writeFileSync(join(propria, 'diario.jsonl'), '{"id":1}\n{"id":2}\n')
+      writeFileSync(join(propria, 'resumo-do-plano.json'), '{"fases":3}')
+      // uma cópia VELHA dentro da instância (nunca deveria existir, mas se existir não pode ganhar)
+      const naInst = join(d.casa(nA), 'atividades', SLUG_A)
+      writeFileSync(join(naInst, 'diario.jsonl'), 'VELHO DA INSTANCIA\n')
+      for (let i = 0; i < 3; i++) {
+        ctx.t += 90_000
+        await ctx.exe.ciclo()
+      }
+      igual(readFileSync(join(propria, 'diario.jsonl'), 'utf8'), '{"id":1}\n{"id":2}\n')
+      responderAt(m, SLUG_A, 'ok')
+      const bk = join(m.vpsHome, 'backlog', SLUG_A)
+      await ate(
+        ctx,
+        () => existsSync(join(bk, 'fases', '1.json')) && !existsSync(propria),
+        'a primeira entrega do backlog'
+      )
+      // a primeira troca levou o diário e o resumo da atividade da VPS, e a cópia velha da instância (que viajou no tar) perdeu
+      igual(readFileSync(join(bk, 'diario.jsonl'), 'utf8'), '{"id":1}\n{"id":2}\n')
+      igual(readFileSync(join(bk, 'resumo-do-plano.json'), 'utf8'), '{"fases":3}')
+      assert.ok(d.instancias.has(nA), 'a instância ainda existe para forçar a segunda troca')
+      // a web (aqui, nós) acrescenta uma linha no backlog da VPS; a instância muda a pasta do backlog: segunda troca
+      appendFileSync(join(bk, 'diario.jsonl'), '{"id":3}\n')
+      writeFileSync(join(d.casa(nA), 'backlog', SLUG_A, 'JUIZ.md'), 'veredito\n')
+      await ate(ctx, () => existsSync(join(bk, 'JUIZ.md')), 'a segunda troca')
+      igual(readFileSync(join(bk, 'diario.jsonl'), 'utf8'), '{"id":1}\n{"id":2}\n{"id":3}\n')
+      igual(readFileSync(join(bk, 'resumo-do-plano.json'), 'utf8'), '{"fases":3}')
+      igual(readFileSync(join(bk, 'JUIZ.md'), 'utf8'), 'veredito\n')
+    } finally {
+      await limpar(ctx)
+    }
+  }
+)
+
+await caso(
+  'diário da VPS: `receber` em modo substituir com nome inválido em `preservar` falha sem deixar .novo-*/.velho-* e com o destino antigo intacto',
+  async () => {
+    const m = montarMundo()
+    const d = criarDubles(m)
+    const exe = novoExecutor(m, d, () => Date.now())
+    const dest = join(m.vpsHome, 'backlog', 'x-slug')
+    mkdirSync(dest, { recursive: true })
+    writeFileSync(join(dest, 'atividade.json'), '{"antigo":true}')
+    writeFileSync(join(dest, 'diario.jsonl'), 'linha\n')
+    for (const ruim of ['../x', 'a/b', '']) {
+      let erro = null
+      try {
+        await exe.vpsOp(
+          'receber',
+          {
+            raiz: 'backlog',
+            slug: 'x-slug',
+            modo: 'substituir',
+            remover: [],
+            preservar: ['diario.jsonl', ruim]
+          },
+          { entrada: Buffer.alloc(1024) }
+        )
+      } catch (e) {
+        erro = e
+      }
+      assert.ok(erro, `nome ${JSON.stringify(ruim)} recusado`)
+      igual(readdirSync(join(m.vpsHome, 'backlog')), ['x-slug'])
+      igual(readFileSync(join(dest, 'atividade.json'), 'utf8'), '{"antigo":true}')
+      igual(readFileSync(join(dest, 'diario.jsonl'), 'utf8'), 'linha\n')
     }
   }
 )
